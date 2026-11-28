@@ -2,7 +2,7 @@
   description = "A fast, modular operating system, sandboxed by default";
 
   nixConfig = {
-    extra-substituters = ["https://cache.homelab.sacha.house"];
+    extra-substituters = ["https://cache.homelab.sacha.house?priority=50"];
     extra-trusted-public-keys = ["homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg="];
   };
 
@@ -409,6 +409,43 @@
       STAGE0_POSIX_SOURCE = "${stage0PosixSource}";
     };
 
+    # Unpatched upstream GNU Mes 0.28 and NYACC 1.00.2-lb1 archives for Tier 2
+    # bootstrap Stage 4 (mes-m2 and mescc). Scoped to the default shell, tool
+    # unit tests, and the bootstrap and guest_build machine test parts so
+    # unrelated derivations keep their store hashes.
+    mesSource = pkgs.stdenvNoCC.mkDerivation {
+      name = "mes-0.28-source";
+      src = pkgs.fetchurl {
+        url = "https://mirrors.kernel.org/gnu/mes/mes-0.28.tar.gz";
+        hash = "sha256-ItkuC3bUE9rNLqptuGQJOSbxETiapRWkR1VdSi/weEI=";
+      };
+      dontConfigure = true;
+      dontBuild = true;
+      installPhase = ''
+        runHook preInstall
+        cp -r . $out
+        runHook postInstall
+      '';
+    };
+    nyaccSource = pkgs.stdenvNoCC.mkDerivation {
+      name = "nyacc-1.00.2-lb1-source";
+      src = pkgs.fetchurl {
+        url = "https://github.com/Googulator/nyacc/releases/download/V1.00.2-lb1/nyacc-1.00.2-lb1.tar.gz";
+        hash = "sha256-cIyUP4nJcpEOlUTuB3dxrL0KLA/G0zSW/hWCZN22Uyc=";
+      };
+      dontConfigure = true;
+      dontBuild = true;
+      installPhase = ''
+        runHook preInstall
+        cp -r . $out
+        runHook postInstall
+      '';
+    };
+    mesSources = {
+      MES_SOURCE = "${mesSource}";
+      NYACC_SOURCE = "${nyaccSource}";
+    };
+
     preCommitCheck = inputs.git-hooks.lib.${system}.run {
       package = pkgs.prek;
       src = ./.;
@@ -659,7 +696,8 @@
         // firmware
         // outsideSources
         // lib.optionalAttrs (part == "bootstrap") cProgramSources
-        // lib.optionalAttrs (part == "bootstrap" || part == "guest_build") stage0PosixSources);
+        // lib.optionalAttrs (part == "bootstrap" || part == "guest_build") stage0PosixSources
+        // lib.optionalAttrs (part == "bootstrap" || part == "guest_build") mesSources);
     testParts = lib.genAttrs testPartNames machineTestPart;
 
     # The names of the pictures of docs/screenshots, not their bytes: the
@@ -760,7 +798,8 @@
       // scriptFontSources
       // outsideSources
       // cProgramSources
-      // stage0PosixSources);
+      // stage0PosixSources
+      // mesSources);
 
     # Sharded fuzzing (4 balanced strided shards): narrow inputs include only
     # the fuzz runner sources, library/kernel-part sources, font fixtures, and
@@ -1112,7 +1151,8 @@
         // scriptFontSources
         // outsideSources
         // cProgramSources
-        // stage0PosixSources);
+        // stage0PosixSources
+        // mesSources);
 
       # The shell of the release workflow: the build tools and the firmware,
       # with no pointer theme of the owner and no hook. `modustool release
