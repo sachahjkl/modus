@@ -198,11 +198,12 @@ tier2_guest_bootstrap_bundle_and_chibicc_c_builder_recipes :: proc(t: ^testing.T
 	testing.expect(t, found_s2, "Stage 2 recipe object must be stored in bundle")
 
 	// Verify readiness table covers all 8 stages and honestly separates
-	// executable guest stages from upstream archive-gated stages.
+	// executable guest stages (Stages 1 to 3) from downstream gated stages.
 	testing.expect_value(t, len(TIER2_BOOTSTRAP_STAGES), 8)
 	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[0].readiness, Tier2_Stage_Readiness.Executable_In_Guest)
 	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[1].readiness, Tier2_Stage_Readiness.Executable_In_Guest)
-	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[2].readiness, Tier2_Stage_Readiness.Gated_Upstream_Archive_Pin)
+	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[2].readiness, Tier2_Stage_Readiness.Executable_In_Guest)
+	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[3].readiness, Tier2_Stage_Readiness.Gated_Upstream_Archive_Pin)
 	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[7].readiness, Tier2_Stage_Readiness.Gated_Multi_Hour_Guest_Budget)
 
 	// Verify real multi-unit c_builder recipe construction for chibicc Stage 1 & Stage 2.
@@ -231,5 +232,163 @@ tier2_guest_bootstrap_bundle_and_chibicc_c_builder_recipes :: proc(t: ^testing.T
 			testing.expect_value(t, s1_spec.input_count, u32(4))
 			testing.expect_value(t, s1_spec.arguments_length, s2_spec.arguments_length)
 		}
+	}
+}
+
+// Verify edge-first refusals for Stage 3 source validation, STAGE0_POSIX_SOURCE
+// environment lookup, and guest_builder Stage 3 recipe construction, followed
+// by deterministic Stage 3 Recipe_Spec + Guest_Build_Spec verification.
+@(test)
+tier2_stage3_refusals_and_guest_recipe_spec :: proc(t: ^testing.T) {
+	// Refusal 1: empty and whitespace-only source paths must be refused.
+	r_empty, _ := tier2_stage3_source_dir_validate("")
+	testing.expect_value(t, r_empty, Tier2_Stage3_Refusal.Empty_Source_Path)
+	r_space, _ := tier2_stage3_source_dir_validate("   \t\n ")
+	testing.expect_value(t, r_space, Tier2_Stage3_Refusal.Empty_Source_Path)
+	res_empty := tier2_stage3_m2_planet_verify("")
+	defer delete(res_empty.detail)
+	testing.expect_value(t, res_empty.refusal, Tier2_Stage3_Refusal.Empty_Source_Path)
+
+	// Refusal 2: absent source directory must be refused.
+	missing_dir := "/nonexistent/modus_stage0_posix_absent"
+	r_missing, _ := tier2_stage3_source_dir_validate(missing_dir)
+	testing.expect_value(t, r_missing, Tier2_Stage3_Refusal.Missing_Source_Directory)
+	res_missing := tier2_stage3_m2_planet_verify(missing_dir)
+	defer delete(res_missing.detail)
+	testing.expect_value(t, res_missing.refusal, Tier2_Stage3_Refusal.Missing_Source_Directory)
+
+	// Refusal 3: existing directory missing required upstream files must be refused.
+	temp_base, _ := os.temp_dir(context.temp_allocator)
+	if temp_base == "" {
+		temp_base = "/tmp"
+	}
+	stub_dir := fmt.aprintf("%s/modus_tier2_stage3_stub_%d", strings.trim_right(temp_base, "/"), os.get_pid())
+	defer delete(stub_dir)
+	_ = os.remove_all(stub_dir)
+	testing.expect(t, os.make_directory_all(stub_dir) == nil)
+	defer os.remove_all(stub_dir)
+
+	r_incomplete, missing_file := tier2_stage3_source_dir_validate(stub_dir)
+	testing.expect_value(t, r_incomplete, Tier2_Stage3_Refusal.Missing_Required_File)
+	testing.expect(t, missing_file != "", "missing required file name must be reported")
+
+	// Refusal 4: directory with all expected filenames present but damaged hex0-seed.
+	for rel in TIER2_STAGE3_REQUIRED_FILES {
+		full := foundation.join(stub_dir, "/", rel)
+		slash := strings.last_index_byte(full, '/')
+		if slash > 0 {
+			testing.expect(t, foundation.make_folder(full[:slash]))
+		}
+		testing.expect(t, os.write_entire_file(full, []u8{'b', 'a', 'd'}) == nil)
+	}
+	res_bad_seed := tier2_stage3_m2_planet_verify(stub_dir)
+	defer delete(res_bad_seed.detail)
+	testing.expect_value(t, res_bad_seed.refusal, Tier2_Stage3_Refusal.Hex0_Seed_Mismatch)
+
+	// Refusal 5: absent or missing-path environment variable must be refused.
+	// Use dedicated test env names so parallel tests reading STAGE0_POSIX_SOURCE never race.
+	test_unset_var := "MODUS_TIER2_STAGE3_TEST_UNSET"
+	test_missing_var := "MODUS_TIER2_STAGE3_TEST_MISSING"
+	_ = os.unset_env(test_unset_var)
+	_, env_empty_ref := tier2_stage3_source_from_env(env_var = test_unset_var)
+	testing.expect_value(t, env_empty_ref, Tier2_Stage3_Refusal.Empty_Source_Path)
+
+	_ = os.set_env(test_missing_var, missing_dir)
+	defer _ = os.unset_env(test_missing_var)
+	_, env_bad_ref := tier2_stage3_source_from_env(env_var = test_missing_var)
+	testing.expect_value(t, env_bad_ref, Tier2_Stage3_Refusal.Missing_Source_Directory)
+
+	// Refusal 6: tier2_stage3_guest_recipe_make refuses empty kernel/archive or zero hashes.
+	kernel := []u8{'k', 'e', 'r', 'n', 'e', 'l', '-', 's', '3'}
+	archive := []u8{'0', '7', '0', '7', '0', '1', 'c', 'p', 'i', 'o'}
+	catm_tree := blake3.hash(transmute([]u8)string("stage2_catm_tree"))
+	stage0_tree := blake3.hash(transmute([]u8)string("stage0_posix_1_9_1_tree"))
+
+	_, ok_no_k := tier2_stage3_guest_recipe_make(nil, archive, catm_tree, stage0_tree)
+	testing.expect(t, !ok_no_k, "empty kernel must be refused")
+	_, ok_no_a := tier2_stage3_guest_recipe_make(kernel, nil, catm_tree, stage0_tree)
+	testing.expect(t, !ok_no_a, "empty archive must be refused")
+	_, ok_zero_catm := tier2_stage3_guest_recipe_make(kernel, archive, {}, stage0_tree)
+	testing.expect(t, !ok_zero_catm, "zero Stage 2 catm output hash must be refused")
+	_, ok_zero_src := tier2_stage3_guest_recipe_make(kernel, archive, catm_tree, {})
+	testing.expect(t, !ok_zero_src, "zero stage0-posix source tree hash must be refused")
+
+	// Success case last: deterministic Stage 3 guest_builder recipe packaging.
+	rec1, ok1 := tier2_stage3_guest_recipe_make(kernel, archive, catm_tree, stage0_tree)
+	rec2, ok2 := tier2_stage3_guest_recipe_make(kernel, archive, catm_tree, stage0_tree)
+	if !testing.expect(t, ok1 && ok2, "Stage 3 guest_builder recipe must validate deterministically") {
+		return
+	}
+	testing.expect_value(t, rec1.recipe_hash, rec2.recipe_hash)
+	testing.expect(t, slice.equal(rec1.recipe_object, rec2.recipe_object), "Stage 3 recipe object encoding must be deterministic")
+
+	decoded_spec := new(pr.Recipe_Spec, context.temp_allocator)
+	decoded_hash, dec_ref := pr.recipe_object_decode(rec1.recipe_object, decoded_spec)
+	testing.expect_value(t, dec_ref, pr.Recipe_Refusal.None)
+	testing.expect_value(t, decoded_hash, rec1.recipe_hash)
+	testing.expect_value(t, decoded_spec.source_date_unix, u64(0))
+	testing.expect_value(t, decoded_spec.input_count, u32(2))
+	testing.expect_value(t, string(decoded_spec.inputs[0].name_bytes[:decoded_spec.inputs[0].name_length]), "stage0_catm")
+	testing.expect_value(t, decoded_spec.inputs[0].hash, catm_tree)
+	testing.expect_value(t, string(decoded_spec.inputs[1].name_bytes[:decoded_spec.inputs[1].name_length]), "stage0_posix")
+	testing.expect_value(t, decoded_spec.inputs[1].hash, stage0_tree)
+
+	decoded_guest, gb_ref := gb.decode_build_spec(decoded_spec.arguments[:decoded_spec.arguments_length])
+	testing.expect_value(t, gb_ref, gb.Guest_Builder_Refusal.None)
+	testing.expect(t, !decoded_guest.allow_network)
+	testing.expect(t, !decoded_guest.allow_real_clock)
+	testing.expect(t, !decoded_guest.allow_writable_inputs)
+	testing.expect_value(t, decoded_guest.frozen_epoch_seconds, u64(0))
+	testing.expect_value(t, decoded_guest.input_count, u32(0))
+	testing.expect_value(t, string(decoded_guest.command[:decoded_guest.command_length]), TIER2_STAGE3_M2_PLANET_COMMAND)
+}
+
+// End-to-end Linux x86-64 verification of Tier 2 Stage 3 using unpatched
+// upstream stage0-posix 1.9.1 (STAGE0_POSIX_SOURCE): builds hex0 -> kaem-0 ->
+// hex1 -> hex2-0 -> catm -> M0 -> cc_amd64 -> M2 -> blood-elf-0 -> M1-0 ->
+// hex2-1 -> M1 -> hex2 -> kaem -> M2-Mesoplanet -> blood-elf -> get_machine ->
+// M2-Planet with zero host C compiler, verifies upstream amd64.answers SHA-256
+// hashes and Stage 3 M2-Planet self-rebuild fixed point, and compiles and runs
+// a minimal C test program deterministically across two runs.
+@(test)
+tier2_stage3_m2_planet_end_to_end_linux_amd64 :: proc(t: ^testing.T) {
+	when ODIN_OS == .Linux && ODIN_ARCH == .amd64 {
+		source_dir, env_ref := tier2_stage3_source_from_env()
+		if !testing.expectf(t, env_ref == .None, "%s must point to pinned stage0-posix 1.9.1 (refusal: %v)", STAGE0_POSIX_SOURCE_ENV, env_ref) {
+			return
+		}
+
+		res := tier2_stage3_m2_planet_verify(source_dir)
+		defer delete(res.detail)
+		defer delete(res.probe_stdout)
+
+		if !testing.expectf(t, res.refusal == .None, "Stage 3 stage0-posix verify refused (%v): %s", res.refusal, res.detail) {
+			return
+		}
+		testing.expect(t, res.m1_bytes > 0, "M1 binary must be non-empty")
+		testing.expect(t, res.hex2_bytes > 0, "hex2 binary must be non-empty")
+		testing.expect(t, res.m2_planet_bytes > 0, "M2-Planet binary must be non-empty")
+		testing.expect(t, res.probe_elf_bytes > 0, "compiled C probe ELF must be non-empty")
+		testing.expect_value(t, res.m2_planet_hash, res.m2_planet_stage2_hash)
+		testing.expect_value(t, res.probe_elf_run1_hash, res.probe_elf_run2_hash)
+		testing.expect_value(t, res.probe_exit_code, TIER2_STAGE3_PROBE_EXPECTED_EXIT)
+		testing.expect_value(t, res.probe_stdout, TIER2_STAGE3_PROBE_EXPECTED_STDOUT)
+
+		hex_of :: proc(h: blake3.Hash) -> string {
+			b := strings.builder_make(context.temp_allocator)
+			for v in h {
+				fmt.sbprintf(&b, "%02x", v)
+			}
+			return strings.to_string(b)
+		}
+		fmt.printfln(
+			"tier2 stage3 stage0-posix 1.9.1 verified in %d ms: M1=%dB(%s) hex2=%dB(%s) M2-Planet=%dB(%s) probe=%dB(%s) exit=%d",
+			res.elapsed_milliseconds,
+			res.m1_bytes, hex_of(res.m1_hash),
+			res.hex2_bytes, hex_of(res.hex2_hash),
+			res.m2_planet_bytes, hex_of(res.m2_planet_hash),
+			res.probe_elf_bytes, hex_of(res.probe_elf_run1_hash),
+			res.probe_exit_code,
+		)
 	}
 }
