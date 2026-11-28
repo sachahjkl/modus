@@ -11,13 +11,13 @@
 //      a 191-byte streaming concatenator corresponding to stage0-posix's `catm`),
 //      assembled by Stage 1 `hex0` to demonstrate chained Tier 2 execution.
 //   3. Real `guest_builder` multi-stage recipe builders (`tier2_guest_bootstrap_make`,
-//      `tier2_stage3_guest_recipe_make`, and `tier2_stage4_guest_recipe_make`)
-//      producing validated `plans_recipes.Recipe_Spec`,
+//      `tier2_stage3_guest_recipe_make`, `tier2_stage4_guest_recipe_make`, and
+//      `tier2_stage5_guest_recipe_make`) producing validated `plans_recipes.Recipe_Spec`,
 //      `guest_builder.Guest_Build_Spec`, content-addressed private-store objects,
 //      and deterministic expected `MODTREE1` output hashes for the executable
-//      `hex0` -> `catm` -> `M2-Planet` -> `mes` stages, paired with an honest
-//      readiness table for downstream upstream stages (`tcc` -> `gcc` ->
-//      `LLVM 18` -> `Odin` fork).
+//      `hex0` -> `catm` -> `M2-Planet` -> `mes` -> `tcc` stages, paired with an honest
+//      readiness table for downstream upstream stages (`gcc` -> `LLVM 18` ->
+//      `Odin` fork).
 //   4. End-to-end Stage 3 verification (`tier2_stage3_m2_planet_verify`) running
 //      unpatched upstream `stage0-posix` 1.9.1 from its 229-byte `hex0-seed`
 //      through `M1` and `M2-Planet` with a stripped environment and no host C
@@ -30,7 +30,14 @@
 //      evaluation, and compiling a minimal C probe twice through `mes-m2` +
 //      `mescc.scm` + `nyacc-1.00.2-lb1` -> `M1` -> `hex2` into identical
 //      runnable x86-64 ELF binaries.
-//   6. Real `c_builder` multi-unit recipe encoding (`bootstrap_chibicc_c_builder_recipe_make`)
+//   6. End-to-end Stage 5 verification (`tier2_stage5_tcc_verify` and fast
+//      `tier2_stage5_tcc_smoke_verify`) compiling unpatched upstream TinyCC
+//      `0.9.26-1147-gee75a10c` through Stage 3 and Stage 4 (`mes-m2` +
+//      `mescc.scm --arch=x86 -m 32` + `nyacc-1.00.2-lb1`) into `tcc-mes`,
+//      rebuilding `crt*.o`, `libc.a`, and `libtcc1.a`, self-hosting `tcc-boot0`
+//      through `tcc-boot5 == tcc-boot6`, compiling a C99 probe twice to identical
+//      runnable ELFs, and verifying `tcc-x86_64` `ELF64` object emission.
+//   7. Real `c_builder` multi-unit recipe encoding (`bootstrap_chibicc_c_builder_recipe_make`)
 //      turning the 14 chibicc C sources, `self_host/jump.s`, headers, and
 //      `compile_record_at` export into canonical `plans_recipes.Recipe_Spec`
 //      records executed by `recipes` through `c_builder`.
@@ -187,6 +194,82 @@ _start (void)
 `
 TIER2_STAGE4_PROBE_EXPECTED_STDOUT :: "modus-mescc-ok\n"
 TIER2_STAGE4_PROBE_EXPECTED_EXIT :: 42
+
+// Environment variable exported by flake.nix pointing to unpatched upstream
+// TinyCC 0.9.26-1147-gee75a10c source tree.
+TCC_SOURCE_ENV :: "TCC_SOURCE"
+
+// Opt-in environment variable enabling the full multi-minute Stage 5 self-host
+// chain inside tier2_stage5_tcc_end_to_end_linux_amd64.
+TIER2_STAGE5_FULL_ENV :: "MODUS_TIER2_STAGE5_FULL"
+
+// Pinned upstream TinyCC release metadata matching flake.nix (zero patches).
+TIER2_TCC_RELEASE :: "tinycc@0.9.26-1147-gee75a10c"
+TIER2_TCC_ARCHIVE_SHA256_SRI :: "sha256-a4y9Cl/tBjbU8PdjpgMke8GTXiBuHMW9pqKBi6tugZ8="
+TIER2_TCC_VERSION_PREFIX :: "tcc version 0.9.26"
+
+// Format property: exact deterministic byte length and SHA-256 digest of
+// tcc-mes built from unpatched tcc-0.9.26-1147-gee75a10c and mes-0.28 using
+// Stage 3 and Stage 4 tools (zero host C compilers, zero patches).
+TIER2_TCC_MES_BYTES :: 439_580
+TIER2_TCC_MES_SHA256 :: "b3fe437e91979d1b5972aab3aa69846fa55916abe2569feadf3f9c3ff9991239"
+
+// Format property: exact deterministic byte length and SHA-256 digest of the
+// self-hosted TinyCC fixed point (tcc-boot5 == tcc-boot6).
+TIER2_TCC_BOOT_BYTES :: 246_060
+TIER2_TCC_BOOT_SHA256 :: "ee11eda0cd2d228d0dd94792f51fb0fd5c5f391909315587cffc7487b914651b"
+
+// Plan value: 1 GiB guest RAM, 16 MiB output disk bound, and VM exit ceiling
+// for Stage 5 TinyCC bootstrap inside guest_builder; defaults hold the 40M-cell
+// Mes arena compiling tccgen.c plus the TinyCC self-hosting output artifacts.
+TIER2_STAGE5_MEMORY_PAGES :: u64(262_144)
+TIER2_STAGE5_OUTPUT_BYTES :: u64(16 * 1024 * 1024)
+TIER2_STAGE5_EXITS_MOST :: u64(8_000_000_000)
+
+// Plan value: 40M-cell Mes arena and 60000-slot evaluation stack chosen from
+// live measurement of tccgen.c so mes-m2 completes without exhausting cells
+// while staying below Mes src/gc.c STACK_SIZE < (2 << 16).
+TIER2_STAGE5_MES_ARENA :: "40000000"
+TIER2_STAGE5_MES_STACK :: "60000"
+
+// Plan value: maximum concurrent mes-m2 child processes during Stage 5 host
+// verification; default bounds peak memory while keeping multi-core utilization.
+TIER2_STAGE5_MAX_WORKERS :: 8
+
+// Exact guest command executed by linux_build_init for Stage 5 (tcc).
+TIER2_STAGE5_TCC_COMMAND :: "cp -r m2_planet /tmp/b && cp -r mes /tmp/mb && chmod 755 /tmp/b/* /tmp/mb/* && cp -r mes_source /tmp/m && cp -r tcc_source /tmp/t && mkdir -p /tmp/m/include/arch && cp /tmp/m/include/linux/x86/*.h /tmp/m/include/arch/ && touch /tmp/t/config.h && cd /tmp/t && MES=/tmp/mb/mes-m2 M1=/tmp/b/M1 HEX2=/tmp/b/hex2 MES_PREFIX=/tmp/m GUILE_LOAD_PATH=/tmp/m/mes/module:/tmp/m/module:/inputs/nyacc_source/module MES_ARENA=40000000 MES_STACK=60000 sh bootstrap.sh && cp tcc /outputs/tcc"
+
+#assert(len(TIER2_STAGE5_TCC_COMMAND) <= gb.MAX_COMMAND_BYTES)
+
+// C99 probe (structs, 64-bit integers, stdio.h, loops) compiled twice by the
+// self-hosted TinyCC compiler to verify deterministic ELF output and execution.
+TIER2_STAGE5_PROBE_C_SOURCE :: `#include <stdio.h>
+#include <stdint.h>
+
+typedef struct {
+  int64_t a;
+  int64_t b;
+} Pair;
+
+static int64_t fib(int n) {
+  Pair p = { .a = 0, .b = 1 };
+  for (int i = 0; i < n; i++) {
+    int64_t next = p.a + p.b;
+    p.a = p.b;
+    p.b = next;
+  }
+  return p.a;
+}
+
+int main(void) {
+  int64_t v = fib(10);
+  int iv = (int)v;
+  printf("modus-tcc-ok:%d\n", iv);
+  return iv - 13;
+}
+`
+TIER2_STAGE5_PROBE_EXPECTED_STDOUT :: "modus-tcc-ok:55\n"
+TIER2_STAGE5_PROBE_EXPECTED_EXIT :: 42
 
 // Pinned upstream commits from flake.nix for the final Tier 2 targets.
 TIER2_PINNED_LLVM18_DSE_COMMIT :: "c833746c6c062677a040d18d837c7fad71939171"
@@ -416,9 +499,9 @@ TIER2_BOOTSTRAP_STAGES := [?]Tier2_Stage_Status {
 	{
 		name           = "tcc",
 		upstream_stage = "mes",
-		readiness      = .Gated_Upstream_Archive_Pin,
-		pinned_ref     = "tinycc (pending flake.nix source archive pin)",
-		command        = "/inputs/mes/mescc --build-tcc",
+		readiness      = .Executable_In_Guest,
+		pinned_ref     = TIER2_TCC_RELEASE + " (" + TIER2_TCC_ARCHIVE_SHA256_SRI + ")",
+		command        = TIER2_STAGE5_TCC_COMMAND,
 	},
 	{
 		name           = "gcc",
@@ -2089,5 +2172,1388 @@ tier2_stage4_guest_recipe_make :: proc(
 	result.upstream_m2_planet_hash = stage3_m2_planet_output_tree
 	result.mes_source_hash = mes_source_tree
 	result.nyacc_source_hash = nyacc_source_tree
+	return result, true
+}
+
+// Closed set of refusals returned by Stage 5 (TinyCC 0.9.26-1147-gee75a10c)
+// source validation and end-to-end verification.
+Tier2_Stage5_Refusal :: enum u8 {
+	None                          = 0,
+	Empty_Source_Path             = 1,
+	Missing_Source_Directory      = 2,
+	Missing_Required_File         = 3,
+	Stage3_Bootstrap_Refused      = 4,
+	Stage4_Bootstrap_Refused      = 5,
+	Unsupported_Host              = 6,
+	Workspace_Setup_Refused       = 7,
+	Mescc_Lib_Build_Nonzero       = 8,
+	Tcc_Mes_Compile_Nonzero       = 9,
+	Tcc_Mes_Link_Nonzero          = 10,
+	Tcc_Mes_Output_Hash_Mismatch  = 11,
+	Tcc_Mes_Version_Mismatch      = 12,
+	Tcc_Libc_Rebuild_Nonzero      = 13,
+	Tcc_Self_Host_Nonzero         = 14,
+	Tcc_Self_Host_Mismatch        = 15,
+	Tcc_Probe_Compile_Nonzero     = 16,
+	Tcc_Probe_Determinism_Mismatch = 17,
+	Tcc_Probe_Execution_Mismatch  = 18,
+	Tcc_X86_64_Object_Mismatch    = 19,
+	Tcc_Smoke_Determinism_Mismatch = 20,
+}
+
+// Validated upstream source directories required for Tier 2 Stage 5.
+Tier2_Stage5_Sources :: struct {
+	stage0_posix_dir: string,
+	mes_dir:          string,
+	nyacc_dir:        string,
+	tcc_dir:          string,
+}
+
+// Fast unit-test verification result for Tier 2 Stage 5 (validates Stage 3,
+// Stage 4 mes-m2, x86-mes runtime objects, and deterministic mescc compilation
+// of unpatched upstream TinyCC source with zero host C compilers).
+Tier2_Stage5_Smoke_Result :: struct {
+	refusal:                 Tier2_Stage5_Refusal,
+	detail:                  string,
+	mes_m2_hash:             blake3.Hash,
+	crt1_hash:               blake3.Hash,
+	libmescc_hash:           blake3.Hash,
+	tcc_unit_run1_hash:      blake3.Hash,
+	tcc_unit_run2_hash:      blake3.Hash,
+	tcc_unit_bytes:          int,
+	stage3_elapsed_ms:       i64,
+	mes_build_elapsed_ms:    i64,
+	mescc_tcc_elapsed_ms:    i64,
+	elapsed_milliseconds:    i64,
+}
+
+// Full end-to-end verification result for Tier 2 Stage 5 (unpatched TinyCC
+// 0.9.26-1147-gee75a10c from Stage 3 + Stage 4 through tcc-mes and self-hosted
+// tcc-boot5 == tcc-boot6 fixed point plus C99 probe and ELF64 x86-64 object).
+Tier2_Stage5_Verify_Result :: struct {
+	refusal:                  Tier2_Stage5_Refusal,
+	detail:                   string,
+	mes_m2_hash:              blake3.Hash,
+	tcc_mes_hash:             blake3.Hash,
+	tcc_mes_sha256:           string,
+	tcc_mes_bytes:            int,
+	tcc_mes_version_stdout:   string,
+	tcc_boot5_hash:           blake3.Hash,
+	tcc_boot6_hash:           blake3.Hash,
+	tcc_boot_sha256:          string,
+	tcc_boot_bytes:           int,
+	probe_elf_run1_hash:      blake3.Hash,
+	probe_elf_run2_hash:      blake3.Hash,
+	probe_elf_bytes:          int,
+	probe_exit_code:          int,
+	probe_stdout:             string,
+	x86_64_obj_hash:          blake3.Hash,
+	x86_64_obj_bytes:         int,
+	stage3_elapsed_ms:        i64,
+	mes_build_elapsed_ms:     i64,
+	mescc_libs_elapsed_ms:    i64,
+	tcc_mes_elapsed_ms:       i64,
+	tcc_self_host_elapsed_ms: i64,
+	probe_elapsed_ms:         i64,
+	elapsed_milliseconds:     i64,
+}
+
+// Validated guest_builder Recipe_Spec and Guest_Build_Spec bundle for Stage 5
+// (TinyCC 0.9.26-1147-gee75a10c from pinned unpatched upstream sources).
+Tier2_Stage5_Guest_Recipe :: struct {
+	recipe_spec:             pr.Recipe_Spec,
+	guest_spec:              gb.Guest_Build_Spec,
+	recipe_hash:             blake3.Hash,
+	recipe_object:           []u8,
+	upstream_m2_planet_hash: blake3.Hash,
+	upstream_mes_hash:       blake3.Hash,
+	mes_source_hash:         blake3.Hash,
+	nyacc_source_hash:       blake3.Hash,
+	tcc_source_hash:         blake3.Hash,
+}
+
+// Files required inside TCC_SOURCE for unpatched TinyCC 0.9.26-1147-gee75a10c bootstrap.
+@(rodata)
+TIER2_STAGE5_TCC_REQUIRED_FILES := [?]string {
+	"VERSION",
+	"bootstrap.sh",
+	"boot.sh",
+	"tcc.h",
+	"elf.h",
+	"tcc.c",
+	"libtcc.c",
+	"tcctools.c",
+	"tccpp.c",
+	"tccgen.c",
+	"tccelf.c",
+	"tccrun.c",
+	"tccasm.c",
+	"i386-gen.c",
+	"i386-link.c",
+	"i386-asm.c",
+	"x86_64-gen.c",
+	"x86_64-link.c",
+}
+
+// Additional x86 files required inside MES_SOURCE for Stage 5 TinyCC bootstrap.
+@(rodata)
+TIER2_STAGE5_MES_X86_REQUIRED_FILES := [?]string {
+	"include/linux/x86/kernel-stat.h",
+	"include/linux/x86/signal.h",
+	"include/linux/x86/syscall.h",
+	"lib/x86-mes/x86.M1",
+	"lib/linux/x86-mes/elf32-header.hex2",
+	"lib/linux/x86-mes/elf32-footer-single-main.hex2",
+	"lib/linux/x86-mes-mescc/crt1.c",
+	"lib/linux/x86-mes-mescc/_exit.c",
+	"lib/linux/x86-mes-mescc/_write.c",
+	"lib/linux/x86-mes-mescc/syscall.c",
+	"lib/linux/x86-mes-mescc/syscall-internal.c",
+	"lib/x86-mes-mescc/setjmp.c",
+	"lib/linux/x86-mes-gcc/crt1.c",
+	"lib/linux/x86-mes-gcc/crti.c",
+	"lib/linux/x86-mes-gcc/crtn.c",
+	"lib/linux/x86-mes-gcc/_exit.c",
+	"lib/linux/x86-mes-gcc/_write.c",
+	"lib/linux/x86-mes-gcc/syscall.c",
+	"lib/linux/x86-mes-gcc/syscall-internal.c",
+	"lib/x86-mes-gcc/setjmp.c",
+	"lib/libtcc1.c",
+	"lib/stdlib/abort.c",
+}
+
+// The 10 TinyCC translation units compiled by mes-m2 + mescc.scm into tcc-mes.
+@(rodata)
+TIER2_STAGE5_TCC_UNITS := [10]string {
+	"tccpp",
+	"tccgen",
+	"tccelf",
+	"tccrun",
+	"i386-gen",
+	"i386-link",
+	"i386-asm",
+	"tccasm",
+	"libtcc",
+	"tcc",
+}
+
+// Upstream mes-0.28 build-aux/configure-lib.sh libc_tcc_SOURCES plus abort.c,
+// split into 12 chunks for bounded parallel compilation through mescc.
+@(private = "file")
+tier2_stage5_mescc_libc_chunks :: proc() -> [12][]string {
+	@(static) c00 := [?]string {
+		"lib/mes/__init_io.c", "lib/mes/eputs.c", "lib/mes/oputs.c", "lib/mes/globals.c",
+		"lib/stdlib/exit.c", "lib/linux/x86-mes-mescc/_exit.c", "lib/linux/x86-mes-mescc/_write.c",
+		"lib/stdlib/puts.c", "lib/string/strlen.c", "lib/ctype/isnumber.c",
+		"lib/mes/abtol.c", "lib/mes/cast.c", "lib/mes/eputc.c",
+	}
+	@(static) c01 := [?]string {
+		"lib/mes/fdgetc.c", "lib/mes/fdputc.c", "lib/mes/fdputs.c", "lib/mes/fdungetc.c",
+		"lib/mes/itoa.c", "lib/mes/ltoa.c", "lib/mes/ltoab.c", "lib/mes/mes_open.c",
+		"lib/mes/ntoab.c", "lib/mes/oputc.c", "lib/mes/ultoa.c", "lib/mes/utoa.c",
+		"lib/stub/__raise.c",
+	}
+	@(static) c02 := [?]string {
+		"lib/ctype/isdigit.c", "lib/ctype/isspace.c", "lib/ctype/isxdigit.c",
+		"lib/mes/assert_msg.c", "lib/posix/write.c", "lib/stdlib/atoi.c",
+		"lib/linux/lseek.c", "lib/dirent/__getdirentries.c", "lib/dirent/closedir.c",
+		"lib/dirent/opendir.c", "lib/mes/__assert_fail.c", "lib/mes/__buffered_read.c",
+		"lib/mes/__mes_debug.c",
+	}
+	@(static) c03 := [?]string {
+		"lib/posix/execv.c", "lib/posix/getcwd.c", "lib/posix/getenv.c",
+		"lib/posix/isatty.c", "lib/posix/open.c", "lib/posix/buffered-read.c",
+		"lib/posix/setenv.c", "lib/posix/wait.c", "lib/stdio/fgetc.c",
+		"lib/stdio/fputc.c", "lib/stdio/fputs.c", "lib/stdio/getc.c",
+		"lib/stdio/getchar.c",
+	}
+	@(static) c04 := [?]string {
+		"lib/stdio/putc.c", "lib/stdio/putchar.c", "lib/stdio/ungetc.c",
+		"lib/stdlib/calloc.c", "lib/stdlib/free.c", "lib/stdlib/realloc.c",
+		"lib/string/memchr.c", "lib/string/memcmp.c", "lib/string/memcpy.c",
+		"lib/string/memmove.c", "lib/string/memset.c", "lib/string/strcmp.c",
+		"lib/string/strcpy.c", "lib/string/strncmp.c", "lib/posix/raise.c",
+		"lib/x86-mes-mescc/setjmp.c",
+	}
+	@(static) c05 := [?]string {
+		"lib/linux/access.c", "lib/linux/brk.c", "lib/linux/chdir.c", "lib/linux/chmod.c",
+		"lib/linux/clock_gettime.c", "lib/linux/close.c", "lib/linux/dup.c", "lib/linux/dup2.c",
+		"lib/linux/execve.c", "lib/linux/fcntl.c", "lib/linux/fork.c", "lib/linux/fstat.c",
+		"lib/linux/fsync.c", "lib/linux/_getcwd.c", "lib/linux/getdents.c",
+		"lib/linux/gettimeofday.c", "lib/linux/ioctl3.c", "lib/linux/link.c", "lib/linux/lstat.c",
+	}
+	@(static) c06 := [?]string {
+		"lib/linux/_open3.c", "lib/linux/malloc.c", "lib/linux/mkdir.c", "lib/linux/nanosleep.c",
+		"lib/linux/pipe.c", "lib/linux/_read.c", "lib/linux/readdir.c", "lib/linux/rename.c",
+		"lib/linux/rmdir.c", "lib/linux/stat.c", "lib/linux/symlink.c", "lib/linux/time.c",
+		"lib/linux/umask.c", "lib/linux/uname.c", "lib/linux/unlink.c", "lib/linux/utimensat.c",
+		"lib/linux/wait4.c", "lib/linux/waitpid.c", "lib/linux/x86-mes-mescc/syscall.c",
+		"lib/linux/getpid.c", "lib/linux/kill.c",
+	}
+	@(static) c07 := [?]string {
+		"lib/ctype/islower.c", "lib/ctype/isupper.c", "lib/ctype/tolower.c", "lib/ctype/toupper.c",
+		"lib/mes/abtod.c", "lib/mes/dtoab.c", "lib/mes/search-path.c", "lib/posix/execvp.c",
+		"lib/stdio/fclose.c", "lib/stdio/fdopen.c", "lib/stdio/ferror.c", "lib/stdio/fflush.c",
+		"lib/stdio/fopen.c", "lib/stdio/fprintf.c", "lib/stdio/fread.c", "lib/stdio/fseek.c",
+		"lib/stdio/ftell.c", "lib/stdio/fwrite.c", "lib/stdio/printf.c", "lib/stdio/remove.c",
+	}
+	@(static) c08 := [?]string {
+		"lib/stdio/snprintf.c", "lib/stdio/sprintf.c", "lib/stdio/sscanf.c",
+		"lib/stdio/vfprintf.c", "lib/stdio/vprintf.c", "lib/stdio/vsnprintf.c",
+		"lib/stdio/vsprintf.c",
+	}
+	@(static) c09 := [?]string {
+		"lib/stdio/vsscanf.c", "lib/stdlib/qsort.c", "lib/stdlib/strtod.c", "lib/stdlib/strtof.c",
+		"lib/stdlib/strtol.c", "lib/stdlib/strtold.c", "lib/stdlib/strtoll.c",
+		"lib/stdlib/strtoul.c", "lib/stdlib/strtoull.c",
+	}
+	@(static) c10 := [?]string {
+		"lib/string/memmem.c", "lib/string/strcat.c", "lib/string/strchr.c",
+		"lib/string/strerror.c", "lib/string/strlwr.c", "lib/string/strncpy.c",
+		"lib/string/strpbrk.c", "lib/string/strrchr.c", "lib/string/strstr.c",
+		"lib/string/strupr.c", "lib/stdlib/abort.c",
+	}
+	@(static) c11 := [?]string {
+		"lib/stub/sigaction.c", "lib/stub/ldexp.c", "lib/stub/mprotect.c",
+		"lib/stub/localtime.c", "lib/stub/putenv.c", "lib/stub/realpath.c",
+		"lib/stub/sigemptyset.c",
+	}
+	return [12][]string {
+		c00[:], c01[:], c02[:], c03[:], c04[:], c05[:],
+		c06[:], c07[:], c08[:], c09[:], c10[:], c11[:],
+	}
+}
+
+// Validate that stage0_posix_dir, mes_dir, nyacc_dir, and tcc_dir exist and
+// hold every upstream file required for Stage 5 (TinyCC bootstrap).
+tier2_stage5_source_validate :: proc(
+	stage0_posix_dir: string,
+	mes_dir: string,
+	nyacc_dir: string,
+	tcc_dir: string,
+) -> (refusal: Tier2_Stage5_Refusal, detail: string) {
+	s4_refusal, s4_detail := tier2_stage4_sources_validate(stage0_posix_dir, mes_dir, nyacc_dir)
+	switch s4_refusal {
+	case .None:
+	case .Empty_Source_Path:
+		return .Empty_Source_Path, s4_detail
+	case .Missing_Source_Directory:
+		return .Missing_Source_Directory, s4_detail
+	case .Missing_Required_File:
+		return .Missing_Required_File, s4_detail
+	case .Stage3_Bootstrap_Refused:
+		return .Stage3_Bootstrap_Refused, s4_detail
+	case .Unsupported_Host,
+	     .Workspace_Setup_Refused,
+	     .Stage3_Extra_Tool_Nonzero,
+	     .Mes_Build_Nonzero,
+	     .Mes_Output_Hash_Mismatch,
+	     .Mes_Determinism_Mismatch,
+	     .Mes_Scheme_Eval_Mismatch,
+	     .Mescc_Probe_Compile_Nonzero,
+	     .Mescc_Probe_Determinism_Mismatch,
+	     .Mescc_Probe_Execution_Mismatch:
+		return .Stage4_Bootstrap_Refused, s4_detail
+	}
+
+	for rel in TIER2_STAGE5_MES_X86_REQUIRED_FILES {
+		if !os.is_file(foundation.join(mes_dir, "/", rel)) {
+			return .Missing_Required_File, rel
+		}
+	}
+
+	if len(strings.trim_space(tcc_dir)) == 0 {
+		return .Empty_Source_Path, TCC_SOURCE_ENV
+	}
+	if !os.is_dir(tcc_dir) {
+		return .Missing_Source_Directory, tcc_dir
+	}
+	for rel in TIER2_STAGE5_TCC_REQUIRED_FILES {
+		if !os.is_file(foundation.join(tcc_dir, "/", rel)) {
+			return .Missing_Required_File, rel
+		}
+	}
+
+	return .None, ""
+}
+
+// Read STAGE0_POSIX_SOURCE, MES_SOURCE, NYACC_SOURCE, and TCC_SOURCE from the
+// environment and validate their contents.
+tier2_stage5_source_from_env :: proc(
+	allocator := context.temp_allocator,
+	stage0_env := STAGE0_POSIX_SOURCE_ENV,
+	mes_env := MES_SOURCE_ENV,
+	nyacc_env := NYACC_SOURCE_ENV,
+	tcc_env := TCC_SOURCE_ENV,
+) -> (sources: Tier2_Stage5_Sources, refusal: Tier2_Stage5_Refusal, detail: string) {
+	s0 := os.get_env(stage0_env, allocator)
+	mes := os.get_env(mes_env, allocator)
+	nyacc := os.get_env(nyacc_env, allocator)
+	tcc := os.get_env(tcc_env, allocator)
+	val_refusal, val_detail := tier2_stage5_source_validate(s0, mes, nyacc, tcc)
+	if val_refusal != .None {
+		return {}, val_refusal, val_detail
+	}
+	return Tier2_Stage5_Sources{
+		stage0_posix_dir = s0,
+		mes_dir          = mes,
+		nyacc_dir        = nyacc,
+		tcc_dir          = tcc,
+	}, .None, ""
+}
+
+// One child process job executed by tier2_stage5_run_batch.
+@(private = "file")
+Tier2_Stage5_Job :: struct {
+	label:       string,
+	command:     []string,
+	working_dir: string,
+	env:         []string,
+	log_path:    string,
+}
+
+// Execute jobs in bounded parallel waves of at most max_workers concurrent
+// child processes (no host shell, no threads). Returns the first failing label
+// and exit code, or ("", 0, true) when every job exits 0.
+@(private = "file")
+tier2_stage5_run_batch :: proc(
+	jobs: []Tier2_Stage5_Job,
+	max_workers := TIER2_STAGE5_MAX_WORKERS,
+) -> (failed_label: string, failed_rc: int, ok: bool) {
+	limit := max_workers
+	if limit < 1 {
+		limit = 1
+	}
+	Active_Proc :: struct {
+		label:  string,
+		proc_h: os.Process,
+		log_fd: ^os.File,
+	}
+	active := make([dynamic]Active_Proc, 0, limit, context.temp_allocator)
+
+	idx := 0
+	for idx < len(jobs) {
+		clear(&active)
+		for idx < len(jobs) && len(active) < limit {
+			job := jobs[idx]
+			idx += 1
+			log_fd, open_err := os.open(job.log_path, {.Read, .Write, .Create, .Trunc}, os.Permissions_Default_File)
+			if open_err != nil {
+				for a in active {
+					_, _ = os.process_wait(a.proc_h)
+					os.close(a.log_fd)
+				}
+				return job.label, -1, false
+			}
+			child, start_err := os.process_start({
+				command     = job.command,
+				working_dir = job.working_dir,
+				env         = job.env,
+				stdout      = log_fd,
+				stderr      = log_fd,
+			})
+			if start_err != nil {
+				os.close(log_fd)
+				for a in active {
+					_, _ = os.process_wait(a.proc_h)
+					os.close(a.log_fd)
+				}
+				return job.label, -1, false
+			}
+			append(&active, Active_Proc{label = job.label, proc_h = child, log_fd = log_fd})
+		}
+
+		wave_ok := true
+		for a in active {
+			state, wait_err := os.process_wait(a.proc_h)
+			os.close(a.log_fd)
+			if wave_ok && (wait_err != nil || !state.exited || state.exit_code != 0) {
+				wave_ok = false
+				failed_label = a.label
+				failed_rc = state.exit_code if (wait_err == nil && state.exited) else -1
+			}
+		}
+		if !wave_ok {
+			return failed_label, failed_rc, false
+		}
+	}
+	return "", 0, true
+}
+
+// Prepared Stage 3 + Stage 4 workspace paths shared by Stage 5 smoke and full
+// verification routines.
+@(private = "file")
+Tier2_Stage5_Base_Workspace :: struct {
+	stage3_bin_dir: string,
+	mes_work_dir:   string,
+	inc_x86_dir:    string,
+	mes_m2_bin:     string,
+	mescc_scm:      string,
+	guile_path:     string,
+	mes_m2_hash:    blake3.Hash,
+	stage3_ms:      i64,
+	mes_build_ms:   i64,
+}
+
+// Bootstrap Stage 3 (stage0-posix AMD64 plus mkdir/cp) and Stage 4 (bin/mes-m2,
+// scripts/mescc.scm, and x86 include tree) inside work using zero host C
+// compilers and zero host PATH entries.
+@(private = "file")
+tier2_stage5_setup_stage3_and_stage4 :: proc(
+	stage0_posix_dir: string,
+	mes_dir: string,
+	nyacc_dir: string,
+	work: string,
+	allocator := context.allocator,
+) -> (base: Tier2_Stage5_Base_Workspace, refusal: Tier2_Stage5_Refusal, detail: string) {
+	// Step 1: Run Stage 3 stage0-posix AMD64 bootstrap from 229-byte hex0-seed.
+	s3_started := time.tick_now()
+	stage3_dir := foundation.join(work, "/stage3")
+	stage3_res := Tier2_Stage3_Verify_Result{}
+	_, s3_ok := tier2_stage3_bootstrap_workspace(stage0_posix_dir, stage3_dir, true, &stage3_res, context.temp_allocator)
+	if !s3_ok {
+		return {}, .Stage3_Bootstrap_Refused, fmt.aprintf("Stage 3 refused (%v): %s", stage3_res.refusal, stage3_res.detail, allocator = allocator)
+	}
+
+	extra_dir := foundation.join(stage3_dir, "/mescc-tools-extra")
+	extra_log := foundation.join(work, "/stage3_extra.log")
+	extra_env := [?]string {
+		"SOURCE_DATE_EPOCH=0",
+		"M2LIBC_PATH=../M2libc",
+		"PATH=../AMD64/bin",
+		"TMPDIR=../AMD64/artifact",
+	}
+	meso_bin := foundation.join(stage3_dir, "/AMD64/bin/M2-Mesoplanet")
+	extra_tools := [2]string{"mkdir", "cp"}
+	for tool_name in extra_tools {
+		cmd := [?]string {
+			meso_bin, "--operating-system", "Linux", "--architecture", "amd64",
+			"-f", fmt.tprintf("%s.c", tool_name), "-o", fmt.tprintf("../AMD64/bin/%s", tool_name),
+		}
+		if rc, ran := tier2_stage3_run_exec(cmd[:], extra_dir, extra_env[:], extra_log); !ran || rc != 0 {
+			return {}, .Stage3_Bootstrap_Refused, fmt.aprintf("M2-Mesoplanet failed building %s (exit %d)", tool_name, rc, allocator = allocator)
+		}
+	}
+	base.stage3_ms = i64(time.duration_milliseconds(time.tick_since(s3_started)))
+	base.stage3_bin_dir = foundation.join(stage3_dir, "/AMD64/bin")
+
+	// Step 2: Build bin/mes-m2 from unpatched mes-0.28 using only Stage 3 tools.
+	mes_started := time.tick_now()
+	base.mes_work_dir = foundation.join(work, "/mes")
+	if !tier2_stage4_prepare_mes_workspace(mes_dir, base.mes_work_dir) {
+		return {}, .Workspace_Setup_Refused, strings.clone("cannot prepare Mes 0.28 workspace", allocator)
+	}
+	kaem_bin := foundation.join(base.stage3_bin_dir, "/kaem")
+	mes_env := [?]string {
+		"SOURCE_DATE_EPOCH=0",
+		fmt.tprintf("PATH=%s", base.stage3_bin_dir),
+	}
+	kaem_cmd := [4]string{kaem_bin, "--strict", "--file", "kaem.x86_64"}
+	if rc, ran := tier2_stage3_run_exec(kaem_cmd[:], base.mes_work_dir, mes_env[:], foundation.join(work, "/mes_build.log")); !ran || rc != 0 {
+		return {}, .Stage4_Bootstrap_Refused, fmt.aprintf("mes-m2 kaem.x86_64 exited %d", rc, allocator = allocator)
+	}
+	base.mes_build_ms = i64(time.duration_milliseconds(time.tick_since(mes_started)))
+
+	base.mes_m2_bin = foundation.join(base.mes_work_dir, "/bin/mes-m2")
+	mes_bytes, mes_err := os.read_entire_file(base.mes_m2_bin, context.temp_allocator)
+	if mes_err != nil || len(mes_bytes) != TIER2_MES_M2_BYTES || tier2_sha256_hex(mes_bytes, context.temp_allocator) != TIER2_MES_M2_SHA256 {
+		return {}, .Stage4_Bootstrap_Refused, strings.clone("bin/mes-m2 output hash mismatch", allocator)
+	}
+	base.mes_m2_hash = blake3.hash(mes_bytes)
+
+	// Instantiate scripts/mescc.scm from scripts/mescc.scm.in.
+	mescc_in, mescc_err := os.read_entire_file(foundation.join(base.mes_work_dir, "/scripts/mescc.scm.in"), context.temp_allocator)
+	if mescc_err != nil {
+		return {}, .Workspace_Setup_Refused, strings.clone("cannot read scripts/mescc.scm.in", allocator)
+	}
+	mescc_txt := string(mescc_in)
+	mescc_txt, _ = strings.replace_all(mescc_txt, "@prefix@", base.mes_work_dir, context.temp_allocator)
+	mescc_txt, _ = strings.replace_all(mescc_txt, "@VERSION@", "0.28", context.temp_allocator)
+	mescc_txt, _ = strings.replace_all(mescc_txt, "@mes_cpu@", "x86_64", context.temp_allocator)
+	mescc_txt, _ = strings.replace_all(mescc_txt, "@mes_kernel@", "linux", context.temp_allocator)
+	base.mescc_scm = foundation.join(base.mes_work_dir, "/scripts/mescc.scm")
+	if os.write_entire_file(base.mescc_scm, transmute([]u8)mescc_txt) != nil {
+		return {}, .Workspace_Setup_Refused, strings.clone("cannot write scripts/mescc.scm", allocator)
+	}
+
+	// Build a dedicated x86 include tree so mescc --arch=x86 -m 32 reads i386
+	// syscall numbers from include/arch/ rather than x86_64 syscall numbers.
+	base.inc_x86_dir = foundation.join(work, "/mes_inc_x86")
+	if !tier2_copy_tree(foundation.join(base.mes_work_dir, "/include"), base.inc_x86_dir) {
+		return {}, .Workspace_Setup_Refused, strings.clone("cannot copy x86 Mes include tree", allocator)
+	}
+	x86_arch_headers := [3]string{"kernel-stat.h", "signal.h", "syscall.h"}
+	for hdr in x86_arch_headers {
+		if !tier2_copy_file(
+			foundation.join(base.inc_x86_dir, "/linux/x86/", hdr),
+			foundation.join(base.inc_x86_dir, "/arch/", hdr),
+		) {
+			return {}, .Workspace_Setup_Refused, strings.clone("cannot populate x86 arch headers", allocator)
+		}
+	}
+
+	base.guile_path = fmt.tprintf("%s/mes/module:%s/module:%s/module", base.mes_work_dir, base.mes_work_dir, nyacc_dir)
+	return base, .None, ""
+}
+
+// Build an explicit stripped environment for mes-m2 + mescc.scm targeting x86.
+@(private = "file")
+tier2_stage5_mescc32_env :: proc(base: ^Tier2_Stage5_Base_Workspace, arena: string) -> []string {
+	env := make([]string, 10, context.temp_allocator)
+	env[0] = "SOURCE_DATE_EPOCH=0"
+	env[1] = fmt.tprintf("MES_ARENA=%s", arena)
+	env[2] = "MES_STACK=" + TIER2_STAGE5_MES_STACK
+	env[3] = fmt.tprintf("MES_PREFIX=%s", base.mes_work_dir)
+	env[4] = fmt.tprintf("includedir=%s", base.inc_x86_dir)
+	env[5] = fmt.tprintf("libdir=%s/lib", base.mes_work_dir)
+	env[6] = fmt.tprintf("GUILE_LOAD_PATH=%s", base.guile_path)
+	env[7] = fmt.tprintf("M1=%s/M1", base.stage3_bin_dir)
+	env[8] = fmt.tprintf("HEX2=%s/hex2", base.stage3_bin_dir)
+	env[9] = fmt.tprintf("BLOOD_ELF=%s/blood-elf", base.stage3_bin_dir)
+	return env
+}
+
+// Build the mescc.scm --arch=x86 -m 32 argv for compiling one TinyCC unit.
+@(private = "file")
+tier2_stage5_mescc_tcc_unit_cmd :: proc(
+	base: ^Tier2_Stage5_Base_Workspace,
+	out_s: string,
+	src_c: string,
+) -> []string {
+	args := [?]string {
+		base.mes_m2_bin,
+		"--no-auto-compile",
+		"-e",
+		"main",
+		base.mescc_scm,
+		"--",
+		"--arch=x86",
+		"-m",
+		"32",
+		"-S",
+		"-o",
+		out_s,
+		"-I",
+		base.inc_x86_dir,
+		"-I",
+		foundation.join(base.mes_work_dir, "/lib"),
+		"-I",
+		".",
+		"-D",
+		"BOOTSTRAP=1",
+		"-D",
+		"TCC_TARGET_I386=1",
+		"-D",
+		"inline=",
+		"-D",
+		"CONFIG_TCCDIR=\".\"",
+		"-D",
+		"CONFIG_SYSROOT=\"/\"",
+		"-D",
+		"CONFIG_TCC_CRTPREFIX=\".\"",
+		"-D",
+		"CONFIG_TCC_ELFINTERP=\"/mes/loader\"",
+		"-D",
+		"CONFIG_TCC_LIBPATHS=\".\"",
+		"-D",
+		"CONFIG_TCC_SYSINCLUDEPATHS=\".\"",
+		"-D",
+		"TCC_LIBGCC=\"./libc.a\"",
+		"-D",
+		"CONFIG_TCC_LIBTCC1_MES=0",
+		"-D",
+		"CONFIG_TCCBOOT=1",
+		"-D",
+		"CONFIG_TCC_STATIC=1",
+		"-D",
+		"CONFIG_USE_LIBGCC=1",
+		"-D",
+		"TCC_MES_LIBC=1",
+		"-D",
+		"TCC_VERSION=\"0.9.26\"",
+		src_c,
+	}
+	out := make([]string, len(args), context.temp_allocator)
+	copy(out, args[:])
+	return out
+}
+
+// Concatenate source files under base_dir into dst_file using Odin file I/O.
+@(private = "file")
+tier2_stage5_concat_c_sources :: proc(base_dir: string, rel_files: []string, dst_file: string) -> bool {
+	buf := make([dynamic]u8, context.temp_allocator)
+	for rel in rel_files {
+		header := fmt.tprintf("// %s\n", rel)
+		append(&buf, ..transmute([]u8)header)
+		data, err := os.read_entire_file(foundation.join(base_dir, "/", rel), context.temp_allocator)
+		if err != nil {
+			return false
+		}
+		append(&buf, ..data)
+		append(&buf, '\n')
+	}
+	return os.write_entire_file(dst_file, buf[:]) == nil
+}
+
+// Concatenate existing files into dst_file using Odin file I/O alone.
+@(private = "file")
+tier2_stage5_concat_files :: proc(paths: []string, dst_file: string) -> bool {
+	buf := make([dynamic]u8, context.temp_allocator)
+	for p in paths {
+		data, err := os.read_entire_file(p, context.temp_allocator)
+		if err != nil {
+			return false
+		}
+		append(&buf, ..data)
+	}
+	return os.write_entire_file(dst_file, buf[:]) == nil
+}
+
+// Fast Stage 5 smoke verification designed for toolUnitTests on 4-vCPU CI:
+// runs Stage 3 + Stage 4 (mes-m2), compiles x86-mes crt1.o and libmescc.a,
+// and compiles unpatched upstream TinyCC i386-link.c twice in parallel through
+// mes-m2 + mescc.scm --arch=x86 -m 32 + nyacc with zero host C compilers,
+// asserting byte-for-byte deterministic M1 assembly output.
+tier2_stage5_tcc_smoke_verify :: proc(
+	stage0_posix_dir: string,
+	mes_dir: string,
+	nyacc_dir: string,
+	tcc_dir: string,
+	allocator := context.allocator,
+) -> Tier2_Stage5_Smoke_Result {
+	result := Tier2_Stage5_Smoke_Result{}
+	started := time.tick_now()
+
+	src_refusal, src_detail := tier2_stage5_source_validate(stage0_posix_dir, mes_dir, nyacc_dir, tcc_dir)
+	if src_refusal != .None {
+		result.refusal = src_refusal
+		result.detail = strings.clone(src_detail, allocator)
+		return result
+	}
+
+	when ODIN_OS != .Linux || ODIN_ARCH != .amd64 {
+		result.refusal = .Unsupported_Host
+		result.detail = strings.clone("Stage 5 execution requires Linux x86-64", allocator)
+		return result
+	} else {
+		temp_base, _ := os.temp_dir(context.temp_allocator)
+		if temp_base == "" {
+			temp_base = "/tmp"
+		}
+		work := fmt.tprintf("%s/modus_tier2_stage5_smoke_%d_%d", strings.trim_right(temp_base, "/"), os.get_pid(), time.tick_now()._nsec)
+		_ = os.remove_all(work)
+		if !foundation.make_folder(work) {
+			result.refusal = .Workspace_Setup_Refused
+			result.detail = strings.clone("cannot create temporary Stage 5 smoke workspace", allocator)
+			return result
+		}
+		defer os.remove_all(work)
+
+		base, base_ref, base_detail := tier2_stage5_setup_stage3_and_stage4(stage0_posix_dir, mes_dir, nyacc_dir, work, allocator)
+		if base_ref != .None {
+			result.refusal = base_ref
+			result.detail = base_detail
+			return result
+		}
+		result.stage3_elapsed_ms = base.stage3_ms
+		result.mes_build_elapsed_ms = base.mes_build_ms
+		result.mes_m2_hash = base.mes_m2_hash
+
+		tcc_work1 := foundation.join(work, "/tcc_run1")
+		tcc_work2 := foundation.join(work, "/tcc_run2")
+		lib_out_dir := foundation.join(work, "/libcat/x86-mes")
+		if !foundation.make_folder(lib_out_dir) ||
+			!tier2_copy_tree(tcc_dir, tcc_work1) ||
+			!tier2_copy_tree(tcc_dir, tcc_work2) ||
+			os.write_entire_file(foundation.join(tcc_work1, "/config.h"), nil) != nil ||
+			os.write_entire_file(foundation.join(tcc_work2, "/config.h"), nil) != nil {
+			result.refusal = .Workspace_Setup_Refused
+			result.detail = strings.clone("cannot prepare Stage 5 smoke workspaces", allocator)
+			return result
+		}
+
+		compile_started := time.tick_now()
+		env20 := tier2_stage5_mescc32_env(&base, TIER2_STAGE4_MES_ARENA)
+		crt1_out := foundation.join(lib_out_dir, "/crt1.o")
+		libmescc_out := foundation.join(lib_out_dir, "/libmescc.a")
+		crt1_cmd := [?]string {
+			base.mes_m2_bin, "--no-auto-compile", "-e", "main", base.mescc_scm, "--",
+			"--arch=x86", "-m", "32", "-c", "-D", "HAVE_CONFIG_H=1",
+			"-I", base.inc_x86_dir, "-L", "lib", "-o", crt1_out, "lib/linux/x86-mes-mescc/crt1.c",
+		}
+		libmescc_cmd := [?]string {
+			base.mes_m2_bin, "--no-auto-compile", "-e", "main", base.mescc_scm, "--",
+			"--arch=x86", "-m", "32", "-c", "-D", "HAVE_CONFIG_H=1",
+			"-I", base.inc_x86_dir, "-L", "lib", "-o", libmescc_out, "lib/linux/x86-mes-mescc/syscall-internal.c",
+		}
+		unit1_cmd := tier2_stage5_mescc_tcc_unit_cmd(&base, "i386-link.s", "i386-link.c")
+		unit2_cmd := tier2_stage5_mescc_tcc_unit_cmd(&base, "i386-link.s", "i386-link.c")
+
+		jobs := [4]Tier2_Stage5_Job {
+			{"crt1.o", crt1_cmd[:], base.mes_work_dir, env20, foundation.join(work, "/crt1.log")},
+			{"libmescc.a", libmescc_cmd[:], base.mes_work_dir, env20, foundation.join(work, "/libmescc.log")},
+			{"i386-link.c(run1)", unit1_cmd, tcc_work1, env20, foundation.join(work, "/unit1.log")},
+			{"i386-link.c(run2)", unit2_cmd, tcc_work2, env20, foundation.join(work, "/unit2.log")},
+		}
+		fail_label, fail_rc, batch_ok := tier2_stage5_run_batch(jobs[:], 4)
+		result.mescc_tcc_elapsed_ms = i64(time.duration_milliseconds(time.tick_since(compile_started)))
+		if !batch_ok {
+			if fail_label == "crt1.o" || fail_label == "libmescc.a" {
+				result.refusal = .Mescc_Lib_Build_Nonzero
+			} else {
+				result.refusal = .Tcc_Mes_Compile_Nonzero
+			}
+			result.detail = fmt.aprintf("Stage 5 smoke job %s exited %d", fail_label, fail_rc, allocator = allocator)
+			return result
+		}
+
+		crt1_bytes, e0 := os.read_entire_file(crt1_out, context.temp_allocator)
+		libm_bytes, e1 := os.read_entire_file(libmescc_out, context.temp_allocator)
+		u1_bytes, e2 := os.read_entire_file(foundation.join(tcc_work1, "/i386-link.s"), context.temp_allocator)
+		u2_bytes, e3 := os.read_entire_file(foundation.join(tcc_work2, "/i386-link.s"), context.temp_allocator)
+		if e0 != nil || e1 != nil || len(crt1_bytes) == 0 || len(libm_bytes) == 0 {
+			result.refusal = .Mescc_Lib_Build_Nonzero
+			result.detail = strings.clone("missing x86-mes crt1.o or libmescc.a output", allocator)
+			return result
+		}
+		if e2 != nil || e3 != nil || len(u1_bytes) == 0 || !slice.equal(u1_bytes, u2_bytes) {
+			result.refusal = .Tcc_Smoke_Determinism_Mismatch
+			result.detail = strings.clone("unpatched TinyCC i386-link.s bytes differ across two runs", allocator)
+			return result
+		}
+
+		result.crt1_hash = blake3.hash(crt1_bytes)
+		result.libmescc_hash = blake3.hash(libm_bytes)
+		result.tcc_unit_run1_hash = blake3.hash(u1_bytes)
+		result.tcc_unit_run2_hash = blake3.hash(u2_bytes)
+		result.tcc_unit_bytes = len(u1_bytes)
+		result.elapsed_milliseconds = i64(time.duration_milliseconds(time.tick_since(started)))
+		return result
+	}
+}
+
+// Build TinyCC with a TinyCC compiler binary during the Stage 5 self-hosting
+// progression (tcc-mes -> tcc-boot0..6 and tcc-x86_64).
+@(private = "file")
+tier2_stage5_tcc_compile_self :: proc(
+	cc_path: string,
+	work_dir: string,
+	inc_dir: string,
+	mes_lib_dir: string,
+	out_name: string,
+	target_define: string,
+	extra_defines: []string,
+	log_path: string,
+) -> bool {
+	cmd := make([dynamic]string, 0, 48, context.temp_allocator)
+	append(&cmd, cc_path, "-static", "-o", out_name, "-B", ".")
+	append(&cmd, "-I", ".", "-I", inc_dir, "-I", mes_lib_dir)
+	append(&cmd, "-D", "BOOTSTRAP=1", "-D", "HAVE_SETJMP=1", "-D", target_define, "-D", "inline=")
+	for def in extra_defines {
+		append(&cmd, "-D", def)
+	}
+	append(
+		&cmd,
+		"-D", "CONFIG_TCCDIR=\".\"",
+		"-D", "CONFIG_SYSROOT=\"/\"",
+		"-D", "CONFIG_TCC_CRTPREFIX=\".\"",
+		"-D", "CONFIG_TCC_ELFINTERP=\"/mes/loader\"",
+		"-D", "CONFIG_TCC_LIBPATHS=\".\"",
+		"-D", "CONFIG_TCC_SYSINCLUDEPATHS=\".\"",
+		"-D", "TCC_LIBGCC=\"./libc.a\"",
+		"-D", "CONFIG_TCC_LIBTCC1_MES=0",
+		"-D", "CONFIG_TCCBOOT=1",
+		"-D", "CONFIG_TCC_STATIC=1",
+		"-D", "CONFIG_USE_LIBGCC=1",
+		"-D", "TCC_MES_LIBC=1",
+		"-D", "TCC_VERSION=\"0.9.26\"",
+		"-D", "ONE_SOURCE=1",
+		"-L", ".",
+		"tcc.c",
+	)
+	stripped_env := [1]string{"SOURCE_DATE_EPOCH=0"}
+	rc, ran := tier2_stage3_run_exec(cmd[:], work_dir, stripped_env[:], log_path)
+	if !ran || rc != 0 {
+		return false
+	}
+	return os.chmod(foundation.join(work_dir, "/", out_name), {.Read_User, .Write_User, .Execute_User}) == nil
+}
+
+// Execute the complete Tier 2 Stage 5 bootstrap on Linux x86-64 from the
+// 229-byte hex0-seed with zero host C compilers, zero host PATH binaries, and
+// zero upstream patches:
+//   1. Runs Stage 3 (stage0-posix 1.9.1) and Stage 4 (mes-0.28 bin/mes-m2).
+//   2. Compiles x86-mes crt1.o, libmescc.a, and libc+tcc.a via mes-m2 + mescc.scm.
+//   3. Compiles all 10 unpatched TinyCC 0.9.26-1147-gee75a10c units and links
+//      tcc-mes, verifying byte length, SHA-256, and -version output.
+//   4. Uses tcc-mes to rebuild crt1.o, crti.o, crtn.o, libc.a, and libtcc1.a,
+//      then self-hosts tcc-boot0 -> tcc-boot1 -> tcc-boot2 -> libtcc1.a
+//      (HAVE_FLOAT=1) -> tcc-boot3 -> tcc-boot4 -> tcc-boot5 -> tcc-boot6,
+//      proving exact byte-for-byte fixed-point equality (tcc-boot5 == tcc-boot6).
+//   5. Compiles a C99 probe twice in separate directories through tcc-boot5,
+//      proves byte-for-byte ELF equality, and executes it checking stdout/exit.
+//   6. Compiles cross-target tcc-x86_64 via tcc-boot1 and verifies valid ELF64
+//      EM_X86_64 ET_REL object emission for the C99 probe.
+tier2_stage5_tcc_verify :: proc(
+	stage0_posix_dir: string,
+	mes_dir: string,
+	nyacc_dir: string,
+	tcc_dir: string,
+	allocator := context.allocator,
+) -> Tier2_Stage5_Verify_Result {
+	result := Tier2_Stage5_Verify_Result{}
+	started := time.tick_now()
+
+	src_refusal, src_detail := tier2_stage5_source_validate(stage0_posix_dir, mes_dir, nyacc_dir, tcc_dir)
+	if src_refusal != .None {
+		result.refusal = src_refusal
+		result.detail = strings.clone(src_detail, allocator)
+		return result
+	}
+
+	when ODIN_OS != .Linux || ODIN_ARCH != .amd64 {
+		result.refusal = .Unsupported_Host
+		result.detail = strings.clone("Stage 5 execution requires Linux x86-64", allocator)
+		return result
+	} else {
+		temp_base, _ := os.temp_dir(context.temp_allocator)
+		if temp_base == "" {
+			temp_base = "/tmp"
+		}
+		work := fmt.tprintf("%s/modus_tier2_stage5_%d_%d", strings.trim_right(temp_base, "/"), os.get_pid(), time.tick_now()._nsec)
+		_ = os.remove_all(work)
+		if !foundation.make_folder(work) {
+			result.refusal = .Workspace_Setup_Refused
+			result.detail = strings.clone("cannot create temporary Stage 5 workspace", allocator)
+			return result
+		}
+		defer os.remove_all(work)
+
+		// Steps 1 & 2: Stage 3 + Stage 4 mes-m2.
+		base, base_ref, base_detail := tier2_stage5_setup_stage3_and_stage4(stage0_posix_dir, mes_dir, nyacc_dir, work, allocator)
+		if base_ref != .None {
+			result.refusal = base_ref
+			result.detail = base_detail
+			return result
+		}
+		result.stage3_elapsed_ms = base.stage3_ms
+		result.mes_build_elapsed_ms = base.mes_build_ms
+		result.mes_m2_hash = base.mes_m2_hash
+
+		// Step 3: Build x86-mes crt1.o, libmescc.a, and 12 libc+tcc chunks in parallel.
+		libs_started := time.tick_now()
+		libcat_dir := foundation.join(work, "/libcat")
+		lib_arch_dir := foundation.join(libcat_dir, "/x86-mes")
+		if !foundation.make_folder(lib_arch_dir) {
+			result.refusal = .Workspace_Setup_Refused
+			result.detail = strings.clone("cannot create libcat directory", allocator)
+			return result
+		}
+		chunks := tier2_stage5_mescc_libc_chunks()
+		env20 := tier2_stage5_mescc32_env(&base, TIER2_STAGE4_MES_ARENA)
+		lib_jobs := make([dynamic]Tier2_Stage5_Job, 0, 14, context.temp_allocator)
+
+		crt1_cmd := [?]string {
+			base.mes_m2_bin, "--no-auto-compile", "-e", "main", base.mescc_scm, "--",
+			"--arch=x86", "-m", "32", "-c", "-D", "HAVE_CONFIG_H=1",
+			"-I", base.inc_x86_dir, "-L", "lib",
+			"-o", foundation.join(lib_arch_dir, "/crt1.o"), "lib/linux/x86-mes-mescc/crt1.c",
+		}
+		libm_cmd := [?]string {
+			base.mes_m2_bin, "--no-auto-compile", "-e", "main", base.mescc_scm, "--",
+			"--arch=x86", "-m", "32", "-c", "-D", "HAVE_CONFIG_H=1",
+			"-I", base.inc_x86_dir, "-L", "lib",
+			"-o", foundation.join(lib_arch_dir, "/libmescc.a"), "lib/linux/x86-mes-mescc/syscall-internal.c",
+		}
+		append(&lib_jobs, Tier2_Stage5_Job{"crt1.o", crt1_cmd[:], base.mes_work_dir, env20, foundation.join(libcat_dir, "/crt1.log")})
+		append(&lib_jobs, Tier2_Stage5_Job{"libmescc.a", libm_cmd[:], base.mes_work_dir, env20, foundation.join(libcat_dir, "/libmescc.log")})
+
+		chunk_o_paths := make([]string, len(chunks), context.temp_allocator)
+		chunk_s_paths := make([]string, len(chunks), context.temp_allocator)
+		for i in 0 ..< len(chunks) {
+			c_path := fmt.tprintf("%s/c%02d.c", libcat_dir, i)
+			o_path := fmt.tprintf("%s/c%02d.o", libcat_dir, i)
+			s_path := fmt.tprintf("%s/c%02d.s", libcat_dir, i)
+			if !tier2_stage5_concat_c_sources(base.mes_work_dir, chunks[i], c_path) {
+				result.refusal = .Workspace_Setup_Refused
+				result.detail = fmt.aprintf("cannot materialize libc+tcc chunk %02d", i, allocator = allocator)
+				return result
+			}
+			chunk_o_paths[i] = o_path
+			chunk_s_paths[i] = s_path
+			cmd := make([]string, 19, context.temp_allocator)
+			cmd[0] = base.mes_m2_bin
+			cmd[1] = "--no-auto-compile"
+			cmd[2] = "-e"
+			cmd[3] = "main"
+			cmd[4] = base.mescc_scm
+			cmd[5] = "--"
+			cmd[6] = "--arch=x86"
+			cmd[7] = "-m"
+			cmd[8] = "32"
+			cmd[9] = "-c"
+			cmd[10] = "-D"
+			cmd[11] = "HAVE_CONFIG_H=1"
+			cmd[12] = "-I"
+			cmd[13] = base.inc_x86_dir
+			cmd[14] = "-L"
+			cmd[15] = "lib"
+			cmd[16] = "-o"
+			cmd[17] = o_path
+			cmd[18] = c_path
+			append(&lib_jobs, Tier2_Stage5_Job{fmt.tprintf("libc_chunk_%02d", i), cmd, base.mes_work_dir, env20, fmt.tprintf("%s/c%02d.log", libcat_dir, i)})
+		}
+		if fail_lbl, fail_rc, ok := tier2_stage5_run_batch(lib_jobs[:]); !ok {
+			result.refusal = .Mescc_Lib_Build_Nonzero
+			result.detail = fmt.aprintf("mescc lib job %s exited %d", fail_lbl, fail_rc, allocator = allocator)
+			return result
+		}
+		if !tier2_stage5_concat_files(chunk_o_paths, foundation.join(lib_arch_dir, "/libc+tcc.a")) ||
+			!tier2_stage5_concat_files(chunk_s_paths, foundation.join(lib_arch_dir, "/libc+tcc.s")) {
+			result.refusal = .Mescc_Lib_Build_Nonzero
+			result.detail = strings.clone("cannot archive libc+tcc.a from compiled chunks", allocator)
+			return result
+		}
+		result.mescc_libs_elapsed_ms = i64(time.duration_milliseconds(time.tick_since(libs_started)))
+
+		// Step 4: Compile all 10 unpatched TinyCC units in parallel and link tcc-mes.
+		tcc_mes_started := time.tick_now()
+		tcc_mes_dir := foundation.join(work, "/tcc_mes")
+		if !tier2_copy_tree(tcc_dir, tcc_mes_dir) ||
+			os.write_entire_file(foundation.join(tcc_mes_dir, "/config.h"), nil) != nil {
+			result.refusal = .Workspace_Setup_Refused
+			result.detail = strings.clone("cannot prepare tcc-mes build workspace", allocator)
+			return result
+		}
+		env40 := tier2_stage5_mescc32_env(&base, TIER2_STAGE5_MES_ARENA)
+		tcc_jobs := make([dynamic]Tier2_Stage5_Job, 0, len(TIER2_STAGE5_TCC_UNITS), context.temp_allocator)
+		for unit in TIER2_STAGE5_TCC_UNITS {
+			cmd := tier2_stage5_mescc_tcc_unit_cmd(&base, fmt.tprintf("%s.s", unit), fmt.tprintf("%s.c", unit))
+			append(&tcc_jobs, Tier2_Stage5_Job{unit, cmd, tcc_mes_dir, env40, fmt.tprintf("%s/%s.log", tcc_mes_dir, unit)})
+		}
+		if fail_lbl, fail_rc, ok := tier2_stage5_run_batch(tcc_jobs[:]); !ok {
+			result.refusal = .Tcc_Mes_Compile_Nonzero
+			result.detail = fmt.aprintf("mescc compile of %s.c exited %d", fail_lbl, fail_rc, allocator = allocator)
+			return result
+		}
+
+		link_cmd := [?]string {
+			base.mes_m2_bin, "--no-auto-compile", "-e", "main", base.mescc_scm, "--",
+			"--arch=x86", "-m", "32", "-o", "tcc-mes", "-nodefaultlibs",
+			"-L", libcat_dir, "-L", foundation.join(base.mes_work_dir, "/lib"),
+			"tccpp.s", "tccgen.s", "tccelf.s", "tccrun.s", "i386-gen.s",
+			"i386-link.s", "i386-asm.s", "tccasm.s", "libtcc.s", "tcc.s",
+			"-l", "c+tcc", "-l", "mescc",
+		}
+		if rc, ran := tier2_stage3_run_exec(link_cmd[:], tcc_mes_dir, env20, foundation.join(tcc_mes_dir, "/link.log")); !ran || rc != 0 {
+			result.refusal = .Tcc_Mes_Link_Nonzero
+			result.detail = fmt.aprintf("mescc link of tcc-mes exited %d", rc, allocator = allocator)
+			return result
+		}
+		result.tcc_mes_elapsed_ms = i64(time.duration_milliseconds(time.tick_since(tcc_mes_started)))
+
+		tcc_mes_path := foundation.join(tcc_mes_dir, "/tcc-mes")
+		if os.chmod(tcc_mes_path, {.Read_User, .Write_User, .Execute_User}) != nil {
+			result.refusal = .Workspace_Setup_Refused
+			result.detail = strings.clone("cannot mark tcc-mes executable", allocator)
+			return result
+		}
+		tcc_mes_bytes, tcc_mes_err := os.read_entire_file(tcc_mes_path, context.temp_allocator)
+		if tcc_mes_err != nil || len(tcc_mes_bytes) != TIER2_TCC_MES_BYTES {
+			result.refusal = .Tcc_Mes_Output_Hash_Mismatch
+			result.detail = fmt.aprintf("tcc-mes length mismatch: got %d expected %d", len(tcc_mes_bytes), TIER2_TCC_MES_BYTES, allocator = allocator)
+			return result
+		}
+		tcc_mes_sha := tier2_sha256_hex(tcc_mes_bytes, context.temp_allocator)
+		result.tcc_mes_bytes = len(tcc_mes_bytes)
+		result.tcc_mes_sha256 = strings.clone(tcc_mes_sha, allocator)
+		result.tcc_mes_hash = blake3.hash(tcc_mes_bytes)
+		if tcc_mes_sha != TIER2_TCC_MES_SHA256 {
+			result.refusal = .Tcc_Mes_Output_Hash_Mismatch
+			result.detail = fmt.aprintf("tcc-mes sha256 mismatch: got %s expected %s", tcc_mes_sha, TIER2_TCC_MES_SHA256, allocator = allocator)
+			return result
+		}
+
+		// Verify tcc-mes -version with zero PATH.
+		stripped_env := [1]string{"SOURCE_DATE_EPOCH=0"}
+		ver_out := foundation.join(work, "/tcc_mes_version.txt")
+		ver_cmd := [2]string{tcc_mes_path, "-version"}
+		ver_rc, ver_ran := tier2_stage3_run_exec(ver_cmd[:], tcc_mes_dir, stripped_env[:], ver_out)
+		ver_bytes, ver_err := os.read_entire_file(ver_out, context.temp_allocator)
+		if ver_err == nil {
+			result.tcc_mes_version_stdout = strings.clone(string(ver_bytes), allocator)
+		}
+		if !ver_ran || ver_rc != 0 || !strings.has_prefix(result.tcc_mes_version_stdout, TIER2_TCC_VERSION_PREFIX) {
+			result.refusal = .Tcc_Mes_Version_Mismatch
+			result.detail = fmt.aprintf("tcc-mes -version exited %d with output %q", ver_rc, result.tcc_mes_version_stdout, allocator = allocator)
+			return result
+		}
+
+		// Step 5: Rebuild crt1.o, crti.o, crtn.o, libc.a, and libtcc1.a with tcc-mes,
+		// then self-host tcc-boot0 through tcc-boot5 == tcc-boot6.
+		self_started := time.tick_now()
+		boot_dir := foundation.join(work, "/tcc_boot")
+		obj_dir := foundation.join(boot_dir, "/obj")
+		tcc_lib_dir := foundation.join(boot_dir, "/lib/tcc")
+		if !tier2_copy_tree(tcc_dir, boot_dir) ||
+			!foundation.make_folder(obj_dir) ||
+			!foundation.make_folder(tcc_lib_dir) ||
+			os.write_entire_file(foundation.join(boot_dir, "/config.h"), nil) != nil {
+			result.refusal = .Workspace_Setup_Refused
+			result.detail = strings.clone("cannot prepare tcc self-host workspace", allocator)
+			return result
+		}
+		mes_lib_dir := foundation.join(base.mes_work_dir, "/lib")
+		crt_names := [3]string{"crt1", "crti", "crtn"}
+		for crt in crt_names {
+			cmd := [?]string {
+				tcc_mes_path, "-c", "-static", "-nostdlib", "-nostdinc",
+				"-D", "HAVE_CONFIG_H=1", "-D", "BOOTSTRAP=1",
+				"-I", base.inc_x86_dir, "-I", mes_lib_dir,
+				"-o", fmt.tprintf("%s.o", crt),
+				fmt.tprintf("%s/linux/x86-mes-gcc/%s.c", mes_lib_dir, crt),
+			}
+			if rc, ran := tier2_stage3_run_exec(cmd[:], boot_dir, stripped_env[:], foundation.join(boot_dir, "/crt.log")); !ran || rc != 0 {
+				result.refusal = .Tcc_Libc_Rebuild_Nonzero
+				result.detail = fmt.aprintf("tcc-mes failed compiling %s.c (exit %d)", crt, rc, allocator = allocator)
+				return result
+			}
+		}
+
+		// Compile all libc_tcc_SOURCES (using x86-mes-gcc for arch files, excluding
+		// lib/stub/__raise.c since syscall-internal.c provides __raise) with tcc-mes.
+		ar_cmd := make([dynamic]string, 0, 160, context.temp_allocator)
+		append(&ar_cmd, tcc_mes_path, "-ar", "cr", "libc.a")
+		obj_idx := 0
+		for chunk in chunks {
+			for rel in chunk {
+				if rel == "lib/stub/__raise.c" {
+					continue
+				}
+				src_rel := rel
+				if strings.contains(rel, "x86-mes-mescc") {
+					src_rel, _ = strings.replace_all(rel, "x86-mes-mescc", "x86-mes-gcc", context.temp_allocator)
+				}
+				obj_rel := fmt.tprintf("obj/l%03d.o", obj_idx)
+				obj_idx += 1
+				cmd := [?]string {
+					tcc_mes_path, "-c", "-D", "HAVE_CONFIG_H=1", "-D", "BOOTSTRAP=1",
+					"-I", base.inc_x86_dir, "-I", mes_lib_dir,
+					"-o", obj_rel, foundation.join(base.mes_work_dir, "/", src_rel),
+				}
+				if rc, ran := tier2_stage3_run_exec(cmd[:], boot_dir, stripped_env[:], foundation.join(boot_dir, "/libc.log")); !ran || rc != 0 {
+					result.refusal = .Tcc_Libc_Rebuild_Nonzero
+					result.detail = fmt.aprintf("tcc-mes failed compiling %s (exit %d)", src_rel, rc, allocator = allocator)
+					return result
+				}
+				append(&ar_cmd, obj_rel)
+			}
+		}
+		// Include x86-mes-gcc/syscall-internal.c in libc.a.
+		sys_int_obj := fmt.tprintf("obj/l%03d.o", obj_idx)
+		sys_int_cmd := [?]string {
+			tcc_mes_path, "-c", "-D", "HAVE_CONFIG_H=1", "-D", "BOOTSTRAP=1",
+			"-I", base.inc_x86_dir, "-I", mes_lib_dir,
+			"-o", sys_int_obj, foundation.join(mes_lib_dir, "/linux/x86-mes-gcc/syscall-internal.c"),
+		}
+		if rc, ran := tier2_stage3_run_exec(sys_int_cmd[:], boot_dir, stripped_env[:], foundation.join(boot_dir, "/libc.log")); !ran || rc != 0 {
+			result.refusal = .Tcc_Libc_Rebuild_Nonzero
+			result.detail = fmt.aprintf("tcc-mes failed compiling syscall-internal.c (exit %d)", rc, allocator = allocator)
+			return result
+		}
+		append(&ar_cmd, sys_int_obj)
+		if rc, ran := tier2_stage3_run_exec(ar_cmd[:], boot_dir, stripped_env[:], foundation.join(boot_dir, "/ar.log")); !ran || rc != 0 {
+			result.refusal = .Tcc_Libc_Rebuild_Nonzero
+			result.detail = fmt.aprintf("tcc-mes -ar libc.a exited %d", rc, allocator = allocator)
+			return result
+		}
+
+		// Build initial libtcc1.a with tcc-mes.
+		lt1_cmd := [?]string {
+			tcc_mes_path, "-c", "-D", "HAVE_CONFIG_H=1", "-D", "BOOTSTRAP=1",
+			"-I", base.inc_x86_dir, "-I", mes_lib_dir,
+			"-o", "libtcc1.o", foundation.join(mes_lib_dir, "/libtcc1.c"),
+		}
+		lt1_ar := [5]string{tcc_mes_path, "-ar", "cr", "libtcc1.a", "libtcc1.o"}
+		if rc, ran := tier2_stage3_run_exec(lt1_cmd[:], boot_dir, stripped_env[:], foundation.join(boot_dir, "/lt1.log")); !ran || rc != 0 {
+			result.refusal = .Tcc_Libc_Rebuild_Nonzero
+			result.detail = fmt.aprintf("tcc-mes failed compiling libtcc1.c (exit %d)", rc, allocator = allocator)
+			return result
+		}
+		if rc, ran := tier2_stage3_run_exec(lt1_ar[:], boot_dir, stripped_env[:], foundation.join(boot_dir, "/lt1.log")); !ran || rc != 0 {
+			result.refusal = .Tcc_Libc_Rebuild_Nonzero
+			result.detail = fmt.aprintf("tcc-mes -ar libtcc1.a exited %d", rc, allocator = allocator)
+			return result
+		}
+		if !tier2_copy_file(foundation.join(boot_dir, "/libtcc1.a"), foundation.join(tcc_lib_dir, "/libtcc1.a")) {
+			result.refusal = .Workspace_Setup_Refused
+			result.detail = strings.clone("cannot copy libtcc1.a into lib/tcc", allocator)
+			return result
+		}
+
+		// Self-hosting progression matching upstream boot.sh:
+		//   tcc-mes    -> tcc-boot0 (HAVE_LONG_LONG_STUB=1)
+		//   tcc-boot0  -> tcc-boot1 (HAVE_LONG_LONG=1, HAVE_BITFIELD=1)
+		//   tcc-boot1  -> tcc-boot2 (HAVE_LONG_LONG=1, HAVE_BITFIELD=1, HAVE_FLOAT_STUB=1)
+		//   rebuild libtcc1.a with HAVE_FLOAT=1 using tcc-boot2
+		//   tcc-boot2  -> tcc-boot3 -> tcc-boot4 -> tcc-boot5 -> tcc-boot6 (HAVE_FLOAT=1)
+		d_boot0 := [1]string{"HAVE_LONG_LONG_STUB=1"}
+		d_boot1 := [2]string{"HAVE_LONG_LONG=1", "HAVE_BITFIELD=1"}
+		d_boot2 := [3]string{"HAVE_LONG_LONG=1", "HAVE_BITFIELD=1", "HAVE_FLOAT_STUB=1"}
+		d_float := [3]string{"HAVE_LONG_LONG=1", "HAVE_BITFIELD=1", "HAVE_FLOAT=1"}
+
+		if !tier2_stage5_tcc_compile_self(tcc_mes_path, boot_dir, base.inc_x86_dir, mes_lib_dir, "tcc-boot0", "TCC_TARGET_I386=1", d_boot0[:], foundation.join(boot_dir, "/boot0.log")) ||
+			!tier2_stage5_tcc_compile_self(foundation.join(boot_dir, "/tcc-boot0"), boot_dir, base.inc_x86_dir, mes_lib_dir, "tcc-boot1", "TCC_TARGET_I386=1", d_boot1[:], foundation.join(boot_dir, "/boot1.log")) ||
+			!tier2_stage5_tcc_compile_self(foundation.join(boot_dir, "/tcc-boot1"), boot_dir, base.inc_x86_dir, mes_lib_dir, "tcc-boot2", "TCC_TARGET_I386=1", d_boot2[:], foundation.join(boot_dir, "/boot2.log")) {
+			result.refusal = .Tcc_Self_Host_Nonzero
+			result.detail = strings.clone("TinyCC self-host progression boot0..boot2 failed", allocator)
+			return result
+		}
+
+		boot2_path := foundation.join(boot_dir, "/tcc-boot2")
+		lt1_flt_cmd := [?]string {
+			boot2_path, "-c", "-D", "TCC_TARGET_I386=1", "-D", "HAVE_FLOAT=1",
+			"-I", base.inc_x86_dir, "-I", mes_lib_dir,
+			"-o", "libtcc1.o", foundation.join(mes_lib_dir, "/libtcc1.c"),
+		}
+		lt1_flt_ar := [5]string{boot2_path, "-ar", "cr", "libtcc1.a", "libtcc1.o"}
+		if rc, ran := tier2_stage3_run_exec(lt1_flt_cmd[:], boot_dir, stripped_env[:], foundation.join(boot_dir, "/lt1_flt.log")); !ran || rc != 0 {
+			result.refusal = .Tcc_Libc_Rebuild_Nonzero
+			result.detail = fmt.aprintf("tcc-boot2 failed rebuilding libtcc1.c with HAVE_FLOAT=1 (exit %d)", rc, allocator = allocator)
+			return result
+		}
+		if rc, ran := tier2_stage3_run_exec(lt1_flt_ar[:], boot_dir, stripped_env[:], foundation.join(boot_dir, "/lt1_flt.log")); !ran || rc != 0 {
+			result.refusal = .Tcc_Libc_Rebuild_Nonzero
+			result.detail = fmt.aprintf("tcc-boot2 -ar libtcc1.a exited %d", rc, allocator = allocator)
+			return result
+		}
+		if !tier2_copy_file(foundation.join(boot_dir, "/libtcc1.a"), foundation.join(tcc_lib_dir, "/libtcc1.a")) {
+			result.refusal = .Workspace_Setup_Refused
+			result.detail = strings.clone("cannot update lib/tcc/libtcc1.a", allocator)
+			return result
+		}
+
+		if !tier2_stage5_tcc_compile_self(boot2_path, boot_dir, base.inc_x86_dir, mes_lib_dir, "tcc-boot3", "TCC_TARGET_I386=1", d_float[:], foundation.join(boot_dir, "/boot3.log")) ||
+			!tier2_stage5_tcc_compile_self(foundation.join(boot_dir, "/tcc-boot3"), boot_dir, base.inc_x86_dir, mes_lib_dir, "tcc-boot4", "TCC_TARGET_I386=1", d_float[:], foundation.join(boot_dir, "/boot4.log")) ||
+			!tier2_stage5_tcc_compile_self(foundation.join(boot_dir, "/tcc-boot4"), boot_dir, base.inc_x86_dir, mes_lib_dir, "tcc-boot5", "TCC_TARGET_I386=1", d_float[:], foundation.join(boot_dir, "/boot5.log")) ||
+			!tier2_stage5_tcc_compile_self(foundation.join(boot_dir, "/tcc-boot5"), boot_dir, base.inc_x86_dir, mes_lib_dir, "tcc-boot6", "TCC_TARGET_I386=1", d_float[:], foundation.join(boot_dir, "/boot6.log")) {
+			result.refusal = .Tcc_Self_Host_Nonzero
+			result.detail = strings.clone("TinyCC self-host progression boot3..boot6 failed", allocator)
+			return result
+		}
+		result.tcc_self_host_elapsed_ms = i64(time.duration_milliseconds(time.tick_since(self_started)))
+
+		b5_bytes, b5_err := os.read_entire_file(foundation.join(boot_dir, "/tcc-boot5"), context.temp_allocator)
+		b6_bytes, b6_err := os.read_entire_file(foundation.join(boot_dir, "/tcc-boot6"), context.temp_allocator)
+		if b5_err != nil || b6_err != nil || len(b5_bytes) != TIER2_TCC_BOOT_BYTES || !slice.equal(b5_bytes, b6_bytes) {
+			result.refusal = .Tcc_Self_Host_Mismatch
+			result.detail = fmt.aprintf("tcc-boot5 (%dB) and tcc-boot6 (%dB) did not reach fixed point (expected %dB)", len(b5_bytes), len(b6_bytes), TIER2_TCC_BOOT_BYTES, allocator = allocator)
+			return result
+		}
+		boot_sha := tier2_sha256_hex(b5_bytes, context.temp_allocator)
+		result.tcc_boot_bytes = len(b5_bytes)
+		result.tcc_boot_sha256 = strings.clone(boot_sha, allocator)
+		result.tcc_boot5_hash = blake3.hash(b5_bytes)
+		result.tcc_boot6_hash = blake3.hash(b6_bytes)
+		if boot_sha != TIER2_TCC_BOOT_SHA256 {
+			result.refusal = .Tcc_Self_Host_Mismatch
+			result.detail = fmt.aprintf("tcc-boot5 sha256 mismatch: got %s expected %s", boot_sha, TIER2_TCC_BOOT_SHA256, allocator = allocator)
+			return result
+		}
+
+		// Step 6: Compile the C99 probe twice in independent directories with
+		// tcc-boot5, prove byte-for-byte ELF equality, and execute it.
+		probe_started := time.tick_now()
+		boot5_path := foundation.join(boot_dir, "/tcc-boot5")
+		probe_run1 := foundation.join(work, "/probe_run1")
+		probe_run2 := foundation.join(work, "/probe_run2")
+		if !foundation.make_folder(probe_run1) || !foundation.make_folder(probe_run2) {
+			result.refusal = .Workspace_Setup_Refused
+			result.detail = strings.clone("cannot create C99 probe run directories", allocator)
+			return result
+		}
+		p_src1 := foundation.join(probe_run1, "/probe.c")
+		p_src2 := foundation.join(probe_run2, "/probe.c")
+		p_bin1 := foundation.join(probe_run1, "/probe")
+		p_bin2 := foundation.join(probe_run2, "/probe")
+		if os.write_entire_file(p_src1, transmute([]u8)string(TIER2_STAGE5_PROBE_C_SOURCE)) != nil ||
+			os.write_entire_file(p_src2, transmute([]u8)string(TIER2_STAGE5_PROBE_C_SOURCE)) != nil {
+			result.refusal = .Tcc_Probe_Compile_Nonzero
+			result.detail = strings.clone("cannot write C99 probe sources", allocator)
+			return result
+		}
+		p_cmd1 := [?]string{boot5_path, "-static", "-B", boot_dir, "-I", base.inc_x86_dir, "-L", boot_dir, "-o", p_bin1, p_src1}
+		p_cmd2 := [?]string{boot5_path, "-static", "-B", boot_dir, "-I", base.inc_x86_dir, "-L", boot_dir, "-o", p_bin2, p_src2}
+		if rc1, ok1 := tier2_stage3_run_exec(p_cmd1[:], boot_dir, stripped_env[:], foundation.join(probe_run1, "/cc.log")); !ok1 || rc1 != 0 {
+			result.refusal = .Tcc_Probe_Compile_Nonzero
+			result.detail = fmt.aprintf("tcc-boot5 probe run 1 exited %d", rc1, allocator = allocator)
+			return result
+		}
+		if rc2, ok2 := tier2_stage3_run_exec(p_cmd2[:], boot_dir, stripped_env[:], foundation.join(probe_run2, "/cc.log")); !ok2 || rc2 != 0 {
+			result.refusal = .Tcc_Probe_Compile_Nonzero
+			result.detail = fmt.aprintf("tcc-boot5 probe run 2 exited %d", rc2, allocator = allocator)
+			return result
+		}
+		p1_bytes, pe1 := os.read_entire_file(p_bin1, context.temp_allocator)
+		p2_bytes, pe2 := os.read_entire_file(p_bin2, context.temp_allocator)
+		if pe1 != nil || pe2 != nil || len(p1_bytes) == 0 || !slice.equal(p1_bytes, p2_bytes) {
+			result.refusal = .Tcc_Probe_Determinism_Mismatch
+			result.detail = strings.clone("tcc-boot5 C99 probe ELF bytes differ across two runs", allocator)
+			return result
+		}
+		result.probe_elf_bytes = len(p1_bytes)
+		result.probe_elf_run1_hash = blake3.hash(p1_bytes)
+		result.probe_elf_run2_hash = blake3.hash(p2_bytes)
+		_ = os.chmod(p_bin1, {.Read_User, .Write_User, .Execute_User})
+
+		probe_out := foundation.join(work, "/probe_stdout.txt")
+		run_probe_cmd := [1]string{p_bin1}
+		p_rc, p_ran := tier2_stage3_run_exec(run_probe_cmd[:], work, stripped_env[:], probe_out)
+		p_stdout, p_so_err := os.read_entire_file(probe_out, context.temp_allocator)
+		result.probe_exit_code = p_rc
+		if p_so_err == nil {
+			result.probe_stdout = strings.clone(string(p_stdout), allocator)
+		}
+		if !p_ran || p_rc != TIER2_STAGE5_PROBE_EXPECTED_EXIT || result.probe_stdout != TIER2_STAGE5_PROBE_EXPECTED_STDOUT {
+			result.refusal = .Tcc_Probe_Execution_Mismatch
+			result.detail = fmt.aprintf("tcc C99 probe exited %d with stdout %q", p_rc, result.probe_stdout, allocator = allocator)
+			return result
+		}
+
+		// Step 7: Build cross-targeting tcc-x86_64 from tcc-boot1 and verify valid
+		// ELF64 EM_X86_64 ET_REL relocatable object emission for the C99 probe.
+		if !tier2_stage5_tcc_compile_self(foundation.join(boot_dir, "/tcc-boot1"), boot_dir, base.inc_x86_dir, mes_lib_dir, "tcc-x86_64", "TCC_TARGET_X86_64=1", d_boot1[:], foundation.join(boot_dir, "/x64.log")) {
+			result.refusal = .Tcc_X86_64_Object_Mismatch
+			result.detail = strings.clone("tcc-boot1 failed building tcc-x86_64 cross-compiler", allocator)
+			return result
+		}
+		obj64_path := foundation.join(work, "/probe64.o")
+		x64_cmd := [?]string {
+			foundation.join(boot_dir, "/tcc-x86_64"), "-c",
+			"-I", foundation.join(base.mes_work_dir, "/include"),
+			"-o", obj64_path, p_src1,
+		}
+		if rc64, ok64 := tier2_stage3_run_exec(x64_cmd[:], boot_dir, stripped_env[:], foundation.join(work, "/x64_obj.log")); !ok64 || rc64 != 0 {
+			result.refusal = .Tcc_X86_64_Object_Mismatch
+			result.detail = fmt.aprintf("tcc-x86_64 -c exited %d", rc64, allocator = allocator)
+			return result
+		}
+		obj64_bytes, obj64_err := os.read_entire_file(obj64_path, context.temp_allocator)
+		// Check ELF64 header: magic 0x7F 'E' 'L' 'F', ELFCLASS64 (2), ELFDATA2LSB (1),
+		// e_type == ET_REL (1), e_machine == EM_X86_64 (0x3E).
+		if obj64_err != nil ||
+			len(obj64_bytes) < 64 ||
+			obj64_bytes[0] != 0x7F || obj64_bytes[1] != 'E' || obj64_bytes[2] != 'L' || obj64_bytes[3] != 'F' ||
+			obj64_bytes[4] != 2 || obj64_bytes[5] != 1 ||
+			obj64_bytes[16] != 1 || obj64_bytes[17] != 0 ||
+			obj64_bytes[18] != 0x3E || obj64_bytes[19] != 0 {
+			result.refusal = .Tcc_X86_64_Object_Mismatch
+			result.detail = strings.clone("tcc-x86_64 output is not a valid ELF64 EM_X86_64 ET_REL object", allocator)
+			return result
+		}
+		result.x86_64_obj_bytes = len(obj64_bytes)
+		result.x86_64_obj_hash = blake3.hash(obj64_bytes)
+		result.probe_elapsed_ms = i64(time.duration_milliseconds(time.tick_since(probe_started)))
+
+		result.elapsed_milliseconds = i64(time.duration_milliseconds(time.tick_since(started)))
+		return result
+	}
+}
+
+// Package a validated plans_recipes.Recipe_Spec and guest_builder.Guest_Build_Spec
+// for Tier 2 Stage 5 (TinyCC 0.9.26-1147-gee75a10c from pinned unpatched upstream
+// sources), cryptographically linked to Stage 3 m2_planet, Stage 4 mes,
+// mes_source, nyacc_source, and tcc_source, with read-only inputs, zero network,
+// and frozen epoch 0.
+tier2_stage5_guest_recipe_make :: proc(
+	kernel: []u8,
+	archive: []u8,
+	stage3_m2_planet_output_tree: blake3.Hash,
+	stage4_mes_output_tree: blake3.Hash,
+	mes_source_tree: blake3.Hash,
+	nyacc_source_tree: blake3.Hash,
+	tcc_source_tree: blake3.Hash,
+	allocator := context.temp_allocator,
+) -> (result: Tier2_Stage5_Guest_Recipe, ok: bool) {
+	if len(kernel) == 0 ||
+		len(archive) == 0 ||
+		bootstrap_hash_is_zero(stage3_m2_planet_output_tree) ||
+		bootstrap_hash_is_zero(stage4_mes_output_tree) ||
+		bootstrap_hash_is_zero(mes_source_tree) ||
+		bootstrap_hash_is_zero(nyacc_source_tree) ||
+		bootstrap_hash_is_zero(tcc_source_tree) {
+		return {}, false
+	}
+
+	kernel_hash := blake3.hash(kernel)
+	guest: gb.Guest_Build_Spec
+	guest.kernel_hash = kernel_hash
+	guest.root_image_hash = kernel_hash
+	guest.frozen_epoch_seconds = TIER2_FROZEN_EPOCH
+	guest.memory_pages = TIER2_STAGE5_MEMORY_PAGES
+	guest.output_size_bound = TIER2_STAGE5_OUTPUT_BYTES
+	guest.max_guest_exits = TIER2_STAGE5_EXITS_MOST
+	guest.allow_network = false
+	guest.allow_real_clock = false
+	guest.allow_writable_inputs = false
+	if gb.build_spec_set_command(&guest, TIER2_STAGE5_TCC_COMMAND) != .None {
+		return {}, false
+	}
+	if gb.build_spec_set_initial_archive(&guest, archive) != .None {
+		return {}, false
+	}
+	if gb.validate_build_spec(&guest) != .None {
+		return {}, false
+	}
+
+	in_m2, r0 := pr.recipe_input_make("m2_planet", .Tree, stage3_m2_planet_output_tree)
+	in_mes_bin, r1 := pr.recipe_input_make("mes", .Tree, stage4_mes_output_tree)
+	in_mes_src, r2 := pr.recipe_input_make("mes_source", .Tree, mes_source_tree)
+	in_nyacc, r3 := pr.recipe_input_make("nyacc_source", .Tree, nyacc_source_tree)
+	in_tcc, r4 := pr.recipe_input_make("tcc_source", .Tree, tcc_source_tree)
+	if r0 != .None || r1 != .None || r2 != .None || r3 != .None || r4 != .None {
+		return {}, false
+	}
+
+	spec: pr.Recipe_Spec
+	spec.builder_hash = pr.guest_builder_hash()
+	spec.output_kind = .Tree
+	spec.source_date_unix = TIER2_FROZEN_EPOCH
+	spec.output_block_limit = TIER2_STAGE5_OUTPUT_BYTES / gb.GUEST_PAGE_BYTES
+	spec.input_count = 5
+	spec.inputs[0] = in_m2
+	spec.inputs[1] = in_mes_bin
+	spec.inputs[2] = in_mes_src
+	spec.inputs[3] = in_nyacc
+	spec.inputs[4] = in_tcc
+
+	written, spec_refusal := gb.encode_build_spec(&guest, spec.arguments[:])
+	if spec_refusal != .None {
+		return {}, false
+	}
+	spec.arguments_length = u32(written)
+
+	if val_ref, _ := pr.recipe_validate(&spec); val_ref != .None {
+		return {}, false
+	}
+	rh, hash_ref := pr.recipe_hash(&spec)
+	if hash_ref != .None {
+		return {}, false
+	}
+	rec_buf := make([]u8, pr.MAX_RECIPE_OBJECT_BYTES, allocator)
+	rec_written, enc_ref := pr.recipe_object_encode(&spec, rec_buf)
+	if enc_ref != .None {
+		return {}, false
+	}
+
+	result.recipe_spec = spec
+	result.guest_spec = guest
+	result.recipe_hash = rh
+	result.recipe_object = rec_buf[:rec_written]
+	result.upstream_m2_planet_hash = stage3_m2_planet_output_tree
+	result.upstream_mes_hash = stage4_mes_output_tree
+	result.mes_source_hash = mes_source_tree
+	result.nyacc_source_hash = nyacc_source_tree
+	result.tcc_source_hash = tcc_source_tree
 	return result, true
 }

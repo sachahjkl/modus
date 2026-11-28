@@ -198,13 +198,14 @@ tier2_guest_bootstrap_bundle_and_chibicc_c_builder_recipes :: proc(t: ^testing.T
 	testing.expect(t, found_s2, "Stage 2 recipe object must be stored in bundle")
 
 	// Verify readiness table covers all 8 stages and honestly separates
-	// executable guest stages (Stages 1 to 4) from downstream gated stages.
+	// executable guest stages (Stages 1 to 5) from downstream gated stages.
 	testing.expect_value(t, len(TIER2_BOOTSTRAP_STAGES), 8)
 	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[0].readiness, Tier2_Stage_Readiness.Executable_In_Guest)
 	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[1].readiness, Tier2_Stage_Readiness.Executable_In_Guest)
 	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[2].readiness, Tier2_Stage_Readiness.Executable_In_Guest)
 	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[3].readiness, Tier2_Stage_Readiness.Executable_In_Guest)
-	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[4].readiness, Tier2_Stage_Readiness.Gated_Upstream_Archive_Pin)
+	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[4].readiness, Tier2_Stage_Readiness.Executable_In_Guest)
+	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[5].readiness, Tier2_Stage_Readiness.Gated_Multi_Hour_Guest_Budget)
 	testing.expect_value(t, TIER2_BOOTSTRAP_STAGES[7].readiness, Tier2_Stage_Readiness.Gated_Multi_Hour_Guest_Budget)
 
 	// Verify real multi-unit c_builder recipe construction for chibicc Stage 1 & Stage 2.
@@ -608,6 +609,285 @@ tier2_stage4_mes_end_to_end_linux_amd64 :: proc(t: ^testing.T) {
 			res.mes_m2_bytes, res.mes_m2_sha256, hex_of(res.mes_m2_run1_hash),
 			res.probe_elf_bytes, hex_of(res.probe_elf_run1_hash),
 			res.probe_exit_code,
+		)
+	}
+}
+
+// Verify edge-first refusals for Stage 5 source validation, environment lookup,
+// and guest_builder Stage 5 recipe construction, followed by deterministic
+// Stage 5 Recipe_Spec + Guest_Build_Spec verification.
+@(test)
+tier2_stage5_refusals_and_guest_recipe_spec :: proc(t: ^testing.T) {
+	temp_base, _ := os.temp_dir(context.temp_allocator)
+	if temp_base == "" {
+		temp_base = "/tmp"
+	}
+	stub_root := fmt.aprintf("%s/modus_tier2_stage5_stub_%d", strings.trim_right(temp_base, "/"), os.get_pid())
+	defer delete(stub_root)
+	_ = os.remove_all(stub_root)
+	testing.expect(t, os.make_directory_all(stub_root) == nil)
+	defer os.remove_all(stub_root)
+
+	populate_stub :: proc(t: ^testing.T, root: string, files: []string) {
+		testing.expect(t, foundation.make_folder(root))
+		for rel in files {
+			full := foundation.join(root, "/", rel)
+			slash := strings.last_index_byte(full, '/')
+			if slash > 0 {
+				testing.expect(t, foundation.make_folder(full[:slash]))
+			}
+			testing.expect(t, os.write_entire_file(full, []u8{'x'}) == nil)
+		}
+	}
+
+	s0_stub := foundation.join(stub_root, "/stage0")
+	mes_stub := foundation.join(stub_root, "/mes")
+	nyacc_stub := foundation.join(stub_root, "/nyacc")
+	tcc_stub := foundation.join(stub_root, "/tcc")
+	empty_dir := foundation.join(stub_root, "/empty")
+	testing.expect(t, os.make_directory_all(empty_dir) == nil)
+
+	s3_req := TIER2_STAGE3_REQUIRED_FILES
+	s4_extra := TIER2_STAGE4_STAGE0_EXTRA_FILES
+	mes_req := TIER2_STAGE4_MES_REQUIRED_FILES
+	mes_x86_req := TIER2_STAGE5_MES_X86_REQUIRED_FILES
+	nyacc_req := TIER2_STAGE4_NYACC_REQUIRED_FILES
+	tcc_req := TIER2_STAGE5_TCC_REQUIRED_FILES
+	populate_stub(t, s0_stub, s3_req[:])
+	populate_stub(t, s0_stub, s4_extra[:])
+	populate_stub(t, mes_stub, mes_req[:])
+	populate_stub(t, mes_stub, mes_x86_req[:])
+	populate_stub(t, nyacc_stub, nyacc_req[:])
+	populate_stub(t, tcc_stub, tcc_req[:])
+
+	// Refusal 1: empty and whitespace-only paths for each input source.
+	r_empty_s0, _ := tier2_stage5_source_validate("", mes_stub, nyacc_stub, tcc_stub)
+	testing.expect_value(t, r_empty_s0, Tier2_Stage5_Refusal.Empty_Source_Path)
+	r_space_mes, _ := tier2_stage5_source_validate(s0_stub, "  \t\n ", nyacc_stub, tcc_stub)
+	testing.expect_value(t, r_space_mes, Tier2_Stage5_Refusal.Empty_Source_Path)
+	r_empty_nyacc, _ := tier2_stage5_source_validate(s0_stub, mes_stub, "", tcc_stub)
+	testing.expect_value(t, r_empty_nyacc, Tier2_Stage5_Refusal.Empty_Source_Path)
+	r_space_tcc, _ := tier2_stage5_source_validate(s0_stub, mes_stub, nyacc_stub, "   ")
+	testing.expect_value(t, r_space_tcc, Tier2_Stage5_Refusal.Empty_Source_Path)
+
+	res_empty := tier2_stage5_tcc_verify(s0_stub, mes_stub, nyacc_stub, "")
+	defer delete(res_empty.detail)
+	testing.expect_value(t, res_empty.refusal, Tier2_Stage5_Refusal.Empty_Source_Path)
+
+	smoke_empty := tier2_stage5_tcc_smoke_verify(s0_stub, mes_stub, nyacc_stub, "")
+	defer delete(smoke_empty.detail)
+	testing.expect_value(t, smoke_empty.refusal, Tier2_Stage5_Refusal.Empty_Source_Path)
+
+	// Refusal 2: nonexistent directory for each input source.
+	missing_dir := "/nonexistent/modus_stage5_absent"
+	r_miss_s0, _ := tier2_stage5_source_validate(missing_dir, mes_stub, nyacc_stub, tcc_stub)
+	testing.expect_value(t, r_miss_s0, Tier2_Stage5_Refusal.Missing_Source_Directory)
+	r_miss_mes, _ := tier2_stage5_source_validate(s0_stub, missing_dir, nyacc_stub, tcc_stub)
+	testing.expect_value(t, r_miss_mes, Tier2_Stage5_Refusal.Missing_Source_Directory)
+	r_miss_nyacc, _ := tier2_stage5_source_validate(s0_stub, mes_stub, missing_dir, tcc_stub)
+	testing.expect_value(t, r_miss_nyacc, Tier2_Stage5_Refusal.Missing_Source_Directory)
+	r_miss_tcc, _ := tier2_stage5_source_validate(s0_stub, mes_stub, nyacc_stub, missing_dir)
+	testing.expect_value(t, r_miss_tcc, Tier2_Stage5_Refusal.Missing_Source_Directory)
+
+	// Refusal 3: existing directories missing required upstream files.
+	r_inc_s0, d_inc_s0 := tier2_stage5_source_validate(empty_dir, mes_stub, nyacc_stub, tcc_stub)
+	testing.expect_value(t, r_inc_s0, Tier2_Stage5_Refusal.Missing_Required_File)
+	testing.expect(t, d_inc_s0 != "")
+	r_inc_mes, d_inc_mes := tier2_stage5_source_validate(s0_stub, empty_dir, nyacc_stub, tcc_stub)
+	testing.expect_value(t, r_inc_mes, Tier2_Stage5_Refusal.Missing_Required_File)
+	testing.expect(t, d_inc_mes != "")
+	r_inc_nyacc, d_inc_nyacc := tier2_stage5_source_validate(s0_stub, mes_stub, empty_dir, tcc_stub)
+	testing.expect_value(t, r_inc_nyacc, Tier2_Stage5_Refusal.Missing_Required_File)
+	testing.expect(t, d_inc_nyacc != "")
+	r_inc_tcc, d_inc_tcc := tier2_stage5_source_validate(s0_stub, mes_stub, nyacc_stub, empty_dir)
+	testing.expect_value(t, r_inc_tcc, Tier2_Stage5_Refusal.Missing_Required_File)
+	testing.expect(t, d_inc_tcc != "")
+
+	// Refusal 4: all stub files exist, but damaged hex0-seed refuses Stage 3 inside Stage 5.
+	when ODIN_OS == .Linux && ODIN_ARCH == .amd64 {
+		res_bad_seed := tier2_stage5_tcc_smoke_verify(s0_stub, mes_stub, nyacc_stub, tcc_stub)
+		defer delete(res_bad_seed.detail)
+		testing.expect_value(t, res_bad_seed.refusal, Tier2_Stage5_Refusal.Stage3_Bootstrap_Refused)
+	}
+
+	// Refusal 5: absent or missing-path environment variables must be refused.
+	// Use dedicated test env names so parallel tests never race on shared variables.
+	env_s0 := "MODUS_TIER2_STAGE5_TEST_S0"
+	env_mes := "MODUS_TIER2_STAGE5_TEST_MES"
+	env_nyacc := "MODUS_TIER2_STAGE5_TEST_NYACC"
+	env_tcc := "MODUS_TIER2_STAGE5_TEST_TCC"
+	_ = os.unset_env(env_s0)
+	_ = os.unset_env(env_mes)
+	_ = os.unset_env(env_nyacc)
+	_ = os.unset_env(env_tcc)
+	defer _ = os.unset_env(env_s0)
+	defer _ = os.unset_env(env_mes)
+	defer _ = os.unset_env(env_nyacc)
+	defer _ = os.unset_env(env_tcc)
+
+	_, env_empty_ref, _ := tier2_stage5_source_from_env(stage0_env = env_s0, mes_env = env_mes, nyacc_env = env_nyacc, tcc_env = env_tcc)
+	testing.expect_value(t, env_empty_ref, Tier2_Stage5_Refusal.Empty_Source_Path)
+
+	_ = os.set_env(env_s0, s0_stub)
+	_ = os.set_env(env_mes, mes_stub)
+	_ = os.set_env(env_nyacc, nyacc_stub)
+	_ = os.set_env(env_tcc, missing_dir)
+	_, env_bad_ref, _ := tier2_stage5_source_from_env(stage0_env = env_s0, mes_env = env_mes, nyacc_env = env_nyacc, tcc_env = env_tcc)
+	testing.expect_value(t, env_bad_ref, Tier2_Stage5_Refusal.Missing_Source_Directory)
+
+	// Refusal 6: tier2_stage5_guest_recipe_make refuses empty buffers or zero hashes.
+	kernel := []u8{'k', 'e', 'r', 'n', 'e', 'l', '-', 's', '5'}
+	archive := []u8{'0', '7', '0', '7', '0', '1', 'c', 'p', 'i', 'o'}
+	m2_tree := blake3.hash(transmute([]u8)string("stage3_m2_planet_tree"))
+	mes_out_tree := blake3.hash(transmute([]u8)string("stage4_mes_output_tree"))
+	mes_src_tree := blake3.hash(transmute([]u8)string("mes_0_28_tree"))
+	nyacc_tree := blake3.hash(transmute([]u8)string("nyacc_1_00_2_lb1_tree"))
+	tcc_tree := blake3.hash(transmute([]u8)string("tcc_0_9_26_1147_tree"))
+
+	_, ok_no_k := tier2_stage5_guest_recipe_make(nil, archive, m2_tree, mes_out_tree, mes_src_tree, nyacc_tree, tcc_tree)
+	testing.expect(t, !ok_no_k, "empty kernel must be refused")
+	_, ok_no_a := tier2_stage5_guest_recipe_make(kernel, nil, m2_tree, mes_out_tree, mes_src_tree, nyacc_tree, tcc_tree)
+	testing.expect(t, !ok_no_a, "empty archive must be refused")
+	_, ok_zero_m2 := tier2_stage5_guest_recipe_make(kernel, archive, {}, mes_out_tree, mes_src_tree, nyacc_tree, tcc_tree)
+	testing.expect(t, !ok_zero_m2, "zero Stage 3 m2_planet output hash must be refused")
+	_, ok_zero_mes_out := tier2_stage5_guest_recipe_make(kernel, archive, m2_tree, {}, mes_src_tree, nyacc_tree, tcc_tree)
+	testing.expect(t, !ok_zero_mes_out, "zero Stage 4 mes output hash must be refused")
+	_, ok_zero_mes_src := tier2_stage5_guest_recipe_make(kernel, archive, m2_tree, mes_out_tree, {}, nyacc_tree, tcc_tree)
+	testing.expect(t, !ok_zero_mes_src, "zero mes source tree hash must be refused")
+	_, ok_zero_nyacc := tier2_stage5_guest_recipe_make(kernel, archive, m2_tree, mes_out_tree, mes_src_tree, {}, tcc_tree)
+	testing.expect(t, !ok_zero_nyacc, "zero nyacc source tree hash must be refused")
+	_, ok_zero_tcc := tier2_stage5_guest_recipe_make(kernel, archive, m2_tree, mes_out_tree, mes_src_tree, nyacc_tree, {})
+	testing.expect(t, !ok_zero_tcc, "zero tcc source tree hash must be refused")
+
+	// Success case last: deterministic Stage 5 guest_builder recipe packaging.
+	rec1, ok1 := tier2_stage5_guest_recipe_make(kernel, archive, m2_tree, mes_out_tree, mes_src_tree, nyacc_tree, tcc_tree)
+	rec2, ok2 := tier2_stage5_guest_recipe_make(kernel, archive, m2_tree, mes_out_tree, mes_src_tree, nyacc_tree, tcc_tree)
+	if !testing.expect(t, ok1 && ok2, "Stage 5 guest_builder recipe must validate deterministically") {
+		return
+	}
+	testing.expect_value(t, rec1.recipe_hash, rec2.recipe_hash)
+	testing.expect(t, slice.equal(rec1.recipe_object, rec2.recipe_object), "Stage 5 recipe object encoding must be deterministic")
+
+	decoded_spec := new(pr.Recipe_Spec, context.temp_allocator)
+	decoded_hash, dec_ref := pr.recipe_object_decode(rec1.recipe_object, decoded_spec)
+	testing.expect_value(t, dec_ref, pr.Recipe_Refusal.None)
+	testing.expect_value(t, decoded_hash, rec1.recipe_hash)
+	testing.expect_value(t, decoded_spec.source_date_unix, u64(0))
+	testing.expect_value(t, decoded_spec.input_count, u32(5))
+	testing.expect_value(t, string(decoded_spec.inputs[0].name_bytes[:decoded_spec.inputs[0].name_length]), "m2_planet")
+	testing.expect_value(t, decoded_spec.inputs[0].hash, m2_tree)
+	testing.expect_value(t, string(decoded_spec.inputs[1].name_bytes[:decoded_spec.inputs[1].name_length]), "mes")
+	testing.expect_value(t, decoded_spec.inputs[1].hash, mes_out_tree)
+	testing.expect_value(t, string(decoded_spec.inputs[2].name_bytes[:decoded_spec.inputs[2].name_length]), "mes_source")
+	testing.expect_value(t, decoded_spec.inputs[2].hash, mes_src_tree)
+	testing.expect_value(t, string(decoded_spec.inputs[3].name_bytes[:decoded_spec.inputs[3].name_length]), "nyacc_source")
+	testing.expect_value(t, decoded_spec.inputs[3].hash, nyacc_tree)
+	testing.expect_value(t, string(decoded_spec.inputs[4].name_bytes[:decoded_spec.inputs[4].name_length]), "tcc_source")
+	testing.expect_value(t, decoded_spec.inputs[4].hash, tcc_tree)
+
+	decoded_guest, gb_ref := gb.decode_build_spec(decoded_spec.arguments[:decoded_spec.arguments_length])
+	testing.expect_value(t, gb_ref, gb.Guest_Builder_Refusal.None)
+	testing.expect(t, !decoded_guest.allow_network)
+	testing.expect(t, !decoded_guest.allow_real_clock)
+	testing.expect(t, !decoded_guest.allow_writable_inputs)
+	testing.expect_value(t, decoded_guest.frozen_epoch_seconds, u64(0))
+	testing.expect_value(t, decoded_guest.input_count, u32(0))
+	testing.expect_value(t, string(decoded_guest.command[:decoded_guest.command_length]), TIER2_STAGE5_TCC_COMMAND)
+}
+
+// End-to-end Linux x86-64 verification of Tier 2 Stage 5 using unpatched
+// upstream stage0-posix 1.9.1, mes-0.28, nyacc-1.00.2-lb1, and
+// tcc-0.9.26-1147-gee75a10c with zero host C compilers and zero host PATH:
+//   - Default mode (toolUnitTests on 4-vCPU CI): runs tier2_stage5_tcc_smoke_verify
+//     (Stage 3 + Stage 4 mes-m2 + x86-mes crt1.o/libmescc.a + deterministic
+//     mescc --arch=x86 -m 32 compilation of unpatched TinyCC i386-link.c twice).
+//   - Full mode (MODUS_TIER2_STAGE5_FULL=1): runs tier2_stage5_tcc_verify
+//     (full tcc-mes build, libc rebuild, tcc-boot0..6 byte-for-byte fixed point,
+//     deterministic C99 probe execution, and tcc-x86_64 ELF64 object emission).
+@(test)
+tier2_stage5_tcc_end_to_end_linux_amd64 :: proc(t: ^testing.T) {
+	when ODIN_OS == .Linux && ODIN_ARCH == .amd64 {
+		sources, env_ref, env_detail := tier2_stage5_source_from_env()
+		if !testing.expectf(
+			t,
+			env_ref == .None,
+			"Stage 5 env vars (%s, %s, %s, %s) must point to pinned upstream trees (refusal: %v, detail: %s)",
+			STAGE0_POSIX_SOURCE_ENV,
+			MES_SOURCE_ENV,
+			NYACC_SOURCE_ENV,
+			TCC_SOURCE_ENV,
+			env_ref,
+			env_detail,
+		) {
+			return
+		}
+
+		hex_of :: proc(h: blake3.Hash) -> string {
+			b := strings.builder_make(context.temp_allocator)
+			for v in h {
+				fmt.sbprintf(&b, "%02x", v)
+			}
+			return strings.to_string(b)
+		}
+
+		full_flag := os.get_env(TIER2_STAGE5_FULL_ENV, context.temp_allocator)
+		if full_flag == "1" {
+			res := tier2_stage5_tcc_verify(sources.stage0_posix_dir, sources.mes_dir, sources.nyacc_dir, sources.tcc_dir)
+			defer delete(res.detail)
+			defer delete(res.tcc_mes_sha256)
+			defer delete(res.tcc_mes_version_stdout)
+			defer delete(res.tcc_boot_sha256)
+			defer delete(res.probe_stdout)
+
+			if !testing.expectf(t, res.refusal == .None, "Stage 5 full tcc verify refused (%v): %s", res.refusal, res.detail) {
+				return
+			}
+			testing.expect_value(t, res.tcc_mes_bytes, TIER2_TCC_MES_BYTES)
+			testing.expect_value(t, res.tcc_mes_sha256, TIER2_TCC_MES_SHA256)
+			testing.expect(t, strings.has_prefix(res.tcc_mes_version_stdout, TIER2_TCC_VERSION_PREFIX), "tcc-mes -version must identify TinyCC 0.9.26")
+			testing.expect_value(t, res.tcc_boot_bytes, TIER2_TCC_BOOT_BYTES)
+			testing.expect_value(t, res.tcc_boot_sha256, TIER2_TCC_BOOT_SHA256)
+			testing.expect_value(t, res.tcc_boot5_hash, res.tcc_boot6_hash)
+			testing.expect(t, res.probe_elf_bytes > 0, "tcc-boot5 compiled C99 probe ELF must be non-empty")
+			testing.expect_value(t, res.probe_elf_run1_hash, res.probe_elf_run2_hash)
+			testing.expect_value(t, res.probe_exit_code, TIER2_STAGE5_PROBE_EXPECTED_EXIT)
+			testing.expect_value(t, res.probe_stdout, TIER2_STAGE5_PROBE_EXPECTED_STDOUT)
+			testing.expect(t, res.x86_64_obj_bytes > 64, "tcc-x86_64 must emit valid ELF64 EM_X86_64 object")
+
+			fmt.printfln(
+				"tier2 stage5 tcc-0.9.26 FULL verified in %d ms (stage3=%d ms, mes=%d ms, libs=%d ms, tcc_mes=%d ms, self_host=%d ms, probe=%d ms): tcc-mes=%dB(sha256=%s blake3=%s) tcc-boot5==6=%dB(sha256=%s blake3=%s) probe=%dB(blake3=%s) exit=%d obj64=%dB(blake3=%s)",
+				res.elapsed_milliseconds,
+				res.stage3_elapsed_ms,
+				res.mes_build_elapsed_ms,
+				res.mescc_libs_elapsed_ms,
+				res.tcc_mes_elapsed_ms,
+				res.tcc_self_host_elapsed_ms,
+				res.probe_elapsed_ms,
+				res.tcc_mes_bytes, res.tcc_mes_sha256, hex_of(res.tcc_mes_hash),
+				res.tcc_boot_bytes, res.tcc_boot_sha256, hex_of(res.tcc_boot5_hash),
+				res.probe_elf_bytes, hex_of(res.probe_elf_run1_hash), res.probe_exit_code,
+				res.x86_64_obj_bytes, hex_of(res.x86_64_obj_hash),
+			)
+			return
+		}
+
+		smoke := tier2_stage5_tcc_smoke_verify(sources.stage0_posix_dir, sources.mes_dir, sources.nyacc_dir, sources.tcc_dir)
+		defer delete(smoke.detail)
+		if !testing.expectf(t, smoke.refusal == .None, "Stage 5 smoke tcc verify refused (%v): %s", smoke.refusal, smoke.detail) {
+			return
+		}
+		testing.expect(t, smoke.tcc_unit_bytes > 0, "compiled TinyCC i386-link.s must be non-empty")
+		testing.expect_value(t, smoke.tcc_unit_run1_hash, smoke.tcc_unit_run2_hash)
+		fmt.printfln(
+			"tier2 stage5 tcc-0.9.26 smoke verified in %d ms (stage3=%d ms, mes=%d ms, mescc_tcc=%d ms): crt1=%s libmescc=%s i386-link.s=%dB(blake3=%s)",
+			smoke.elapsed_milliseconds,
+			smoke.stage3_elapsed_ms,
+			smoke.mes_build_elapsed_ms,
+			smoke.mescc_tcc_elapsed_ms,
+			hex_of(smoke.crt1_hash),
+			hex_of(smoke.libmescc_hash),
+			smoke.tcc_unit_bytes,
+			hex_of(smoke.tcc_unit_run1_hash),
 		)
 	}
 }
