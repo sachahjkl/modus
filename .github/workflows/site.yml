@@ -26,6 +26,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: nixbuild/nix-quick-install-action@v35
+        with:
+          nix_conf: |
+            extra-substituters = https://cache.homelab.sacha.house
+            extra-trusted-public-keys = homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg=
       # The store of the development shell, with the LLVM, the QEMU and the
       # Odin that the flake builds, back from the last run with the same
       # flake.

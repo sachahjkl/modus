@@ -294,10 +294,16 @@ The guides below give the details. `docs/DEMONSTRATIONS.md` says what the test s
 
 ## Use
 
-The Nix flake supplies the compiler, the linker, the assembler, QEMU and the UEFI firmware.
+Try the latest signed release image in a local QEMU virtual machine without compiling the toolchain:
 
 ```
-nix develop
+nix run github:sachahjkl/modus#try
+```
+
+To build and run from source, enter the Nix development shell (which pulls the prebuilt toolchain from the public binary cache configured in `flake.nix`):
+
+```
+nix develop --accept-flake-config
 modustool run
 ```
 

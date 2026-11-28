@@ -1,6 +1,11 @@
 {
   description = "A fast, modular operating system, sandboxed by default";
 
+  nixConfig = {
+    extra-substituters = ["https://cache.homelab.sacha.house"];
+    extra-trusted-public-keys = ["homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg="];
+  };
+
   inputs = {
     nixpkgs.url = "https://flakehub.com/f/NixOS/nixpkgs/0.2605";
     git-hooks = {
@@ -910,12 +915,157 @@
         hostChecksDerivation = hostChecks.drvPath;
       };
     };
+    # Prebuilt custom toolchain closure for populating the public binary cache
+    # (`nix copy --no-check-sigs --to ssh-ng://homelab .#toolchain`).
+    toolchainClosure = pkgs.linkFarm "modus-toolchain" [
+      {
+        name = "odin";
+        path = odin;
+      }
+      {
+        name = "llvm";
+        path = llvm;
+      }
+      {
+        name = "llvm-lib";
+        path = llvm.lib;
+      }
+      {
+        name = "llvm-dev";
+        path = llvm.dev;
+      }
+      {
+        name = "qemu";
+        path = qemu;
+      }
+      {
+        name = "ovmf-tpm";
+        path = ovmfWithTpm.fd;
+      }
+      {
+        name = "modustool";
+        path = modustoolBinary;
+      }
+    ];
+
+    # Instant local VM runner using only stock cached nixpkgs packages (zero
+    # LLVM, Odin, or custom QEMU compilation). Fetches the latest signed
+    # release image, verifies its Ed25519 signature against the repository's
+    # release signing public key, and boots it in QEMU.
+    tryModus = pkgs.writeShellApplication {
+      name = "modus-try";
+      runtimeInputs = [
+        pkgs.coreutils
+        pkgs.curl
+        pkgs.jq
+        pkgs.openssl
+        pkgs.qemu
+        pkgs.zstd
+      ];
+      text = ''
+        set -euo pipefail
+        cache_dir="''${XDG_CACHE_HOME:-$HOME/.cache}/modus/releases"
+        state_dir="''${XDG_STATE_HOME:-$HOME/.local/state}/modus"
+        mkdir -p "$cache_dir" "$state_dir"
+
+        tag="''${1:-}"
+        if [ -z "$tag" ]; then
+          tag="$(curl -fsSL "https://api.github.com/repos/sachahjkl/modus/releases/latest" | jq -r '.tag_name')"
+        fi
+        if [ -z "$tag" ] || [ "$tag" = "null" ]; then
+          echo "modus-try: cannot resolve latest release tag from GitHub" >&2
+          exit 1
+        fi
+
+        version="''${tag#v}"
+        img_name="modus-''${version}-x86_64.img.zst"
+        rel_dir="$cache_dir/$tag"
+        img_raw="$rel_dir/modus-''${version}-x86_64.img"
+        base_url="https://github.com/sachahjkl/modus/releases/download/$tag"
+        mkdir -p "$rel_dir"
+
+        if [ ! -f "$img_raw" ]; then
+          echo "modus-try: fetching $tag..."
+          curl -fL --progress-bar "$base_url/$img_name" -o "$rel_dir/$img_name"
+          curl -fsSL "$base_url/SHA256SUMS.txt" -o "$rel_dir/SHA256SUMS.txt"
+          curl -fsSL "$base_url/SHA256SUMS.txt.sig" -o "$rel_dir/SHA256SUMS.txt.sig"
+
+          echo "modus-try: verifying Ed25519 release signature..."
+          pub_pem="$rel_dir/release_signing_key.pem"
+          {
+            printf '\x30\x2a\x30\x05\x06\x03\x2b\x65\x70\x03\x21\x00'
+            printf '%s=' "$(tr -d '\r\n' < ${./resources/keys/release_signing_key.public})" | basenc --base64url -d
+          } | openssl pkey -pubin -inform DER -outform PEM > "$pub_pem"
+
+          printf 'modus release checksums 1\n' > "$rel_dir/signed_message"
+          cat "$rel_dir/SHA256SUMS.txt" >> "$rel_dir/signed_message"
+          printf '%s==' "$(tr -d '\r\n' < "$rel_dir/SHA256SUMS.txt.sig")" | basenc --base64url -d > "$rel_dir/signature.bin"
+
+          openssl pkeyutl -verify -pubin -inkey "$pub_pem" -rawin -in "$rel_dir/signed_message" -sigfile "$rel_dir/signature.bin"
+          (cd "$rel_dir" && sha256sum -c SHA256SUMS.txt)
+
+          echo "modus-try: decompressing $img_name..."
+          zstd -d -f "$rel_dir/$img_name" -o "$img_raw"
+        fi
+
+        ovmf_vars="$state_dir/ovmf_vars.fd"
+        if [ ! -f "$ovmf_vars" ]; then
+          cp "${pkgs.OVMF.fd}/FV/OVMF_VARS.fd" "$ovmf_vars"
+          chmod u+w "$ovmf_vars"
+        fi
+
+        data_disk="$state_dir/data_disk.img"
+        if [ ! -f "$data_disk" ]; then
+          truncate -s 128M "$data_disk"
+        fi
+
+        scratch_disk="$state_dir/scratch_disk.img"
+        if [ ! -f "$scratch_disk" ]; then
+          truncate -s 32M "$scratch_disk"
+        fi
+
+        echo "modus-try: starting modus $tag in QEMU..."
+        exec qemu-system-x86_64 \
+          -machine q35 \
+          -accel kvm \
+          -accel tcg \
+          -cpu max \
+          -m 1024 \
+          -smp 4 \
+          -device isa-debug-exit,iobase=0xf4,iosize=0x04 \
+          -no-reboot \
+          -rtc base=utc \
+          -net none \
+          -netdev user,id=network \
+          -device virtio-net-pci,netdev=network,disable-legacy=on,addr=0x12 \
+          -drive "if=pflash,format=raw,readonly=on,file=${pkgs.OVMF.fd}/FV/OVMF_CODE.fd" \
+          -drive "if=pflash,format=raw,file=$ovmf_vars" \
+          -drive "if=none,id=boot,format=raw,snapshot=on,file=$img_raw" \
+          -device virtio-blk-pci,drive=boot,bootindex=0 \
+          -drive "if=none,id=data,format=raw,file=$data_disk" \
+          -device virtio-blk-pci,drive=data,disable-legacy=on,addr=0x10 \
+          -drive "if=none,id=scratch,format=raw,file=$scratch_disk" \
+          -device virtio-blk-pci,drive=scratch,disable-legacy=on,addr=0x11 \
+          -device virtio-rng-pci,disable-legacy=on,vectors=2,addr=0x13 \
+          -device virtio-tablet-pci,disable-legacy=on,addr=0x15 \
+          -vga virtio \
+          -display sdl,gl=on \
+          -serial stdio
+      '';
+    };
   in {
     formatter.${system} = pkgs.alejandra;
 
     packages.${system} = {
       default = modustoolBinary;
       modustool = modustoolBinary;
+      toolchain = toolchainClosure;
+      try = tryModus;
+    };
+
+    apps.${system}.try = {
+      type = "app";
+      program = "${tryModus}/bin/modus-try";
     };
 
     checks.${system} = {
