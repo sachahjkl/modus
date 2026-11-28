@@ -1,7 +1,8 @@
-# The check of each push: `nix flake check`, the checks of the flake (the
-# hooks, and `modustool check` in an empty folder, with the machine
-# tests). Each step calls the tool, Nix or an action; the workflow holds no
-# logic of its own.
+# The check of each push: the exact derivations of `nix flake check`,
+# split across parallel GitHub Actions runners so 4-vCPU hosted runners
+# finish in under an hour instead of starving over a 3-hour serial run
+# (src/md/infrastructure/full_check.md). All sharding lives in `flake.nix`;
+# this workflow holds no sharding logic of its own.
 name: check
 
 on:
@@ -17,22 +18,69 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  static:
     runs-on: ubuntu-24.04
     steps:
       # Each action is pinned by the commit of its version.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
-      # The flake builds its own LLVM, QEMU, OVMF and Odin, which no public
-      # cache holds: the store of the last run with the same flake comes
-      # back from the cache of GitHub Actions, so that they are built once.
       - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
         with:
-          primary-key: check-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
-          restore-prefixes-first-match: check-${{ runner.os }}-
-      # Nix goes on past a failed test part, and the list names each one
-      # with its first failed step. Bound concurrent jobs to 2 so a 4-vCPU
-      # runner does not starve while running QEMU machine tests.
-      - run: nix flake check --keep-going --max-jobs 2
+          primary-key: check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-${{ github.sha }}
+          restore-prefixes-first-match: |
+            check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-
+            check-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+            check-${{ runner.os }}-
+          save: false
+      - run: nix build --no-link .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static
+
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
+      # The flake builds its own LLVM, QEMU, OVMF and Odin, which no public
+      # cache holds: restore the prior store and save the built systemBuild,
+      # bootSnapshot, and hostChecks under this commit key for the machine shards.
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-${{ github.sha }}
+          restore-prefixes-first-match: |
+            check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-
+            check-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+            check-${{ runner.os }}-
+          save: true
+      - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.boot-test.systemBuild .#checks.x86_64-linux.boot-test.bootSnapshot .#checks.x86_64-linux.boot-test.hostChecks
+
+  machines:
+    needs: build
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-${{ github.sha }}
+          restore-prefixes-first-match: |
+            check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-
+            check-${{ runner.os }}-
+          save: false
+      - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.boot-test.machineShards.shard${{ matrix.shard }}
       - if: failure()
         run: nix develop -c modustool failed_parts
+
+  check:
+    needs: [static, build, machines]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify all sharded checks passed
+        run: |
+          if [ "${{ needs.static.result }}" != "success" ] || [ "${{ needs.build.result }}" != "success" ] || [ "${{ needs.machines.result }}" != "success" ]; then
+            echo "check failed: static=${{ needs.static.result }} build=${{ needs.build.result }} machines=${{ needs.machines.result }}" >&2
+            exit 1
+          fi

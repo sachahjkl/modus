@@ -9,7 +9,7 @@ A full check is `nix flake check` and `modustool screenshots`, both passed. This
 
 ## Constraints
 
-- The flake check must prove everything alone, in its sandbox: the check workflow and the release workflow run only `nix flake check`.
+- The flake check must prove everything alone, in its sandbox. Locally and in the release workflow, `nix flake check` builds `pre-commit`, `static`, and `boot-test`. The check workflow builds those exact same flake derivations across parallel runners so 4-vCPU hosted runners do not starve over a 3-hour serial run.
 - A rate is measured on the host, with no other machine ([`docs/TOOLS.md`](../../../docs/TOOLS.md), "A check by count, a measure by time").
 - The pictures and the record go into the work tree of the developer, which the sandbox cannot write.
 
@@ -48,7 +48,7 @@ The machine test takes most of the time of a full check: 12 to 25 minutes on a h
    - `reproducibleCheck` (`modus-reproducible-build`): `modustool-repro-runner reproducible-build` on `src/`, `resources/` (without `src/md` or host tests), and Markdown files under `docs/` for `manual_pages` (whole build of the main volume, debug object check, and reproducible second build).
    - `scenarioWaitsCheck` (`modus-scenario-waits`): `modustool fact_waits from <testInputs>` against the pre-built module catalog.
    `hostChecks` merges their `logs/*.txt` and sums `checks_passed.txt`, keeping the interface expected by `boot-test`, `test_join`, `screenshots`, `part_cache`, and `failed_parts`.
-8. `boot-test`: `modustool test_join` joins the outputs of `hostChecks` and of each part derivation in the layout that `screenshots` reads.
+8. `boot-test`: `modustool test_join` joins the outputs of `hostChecks` and of each part derivation in the layout that `screenshots` reads. Its `passthru` also exposes `systemBuild`, `bootSnapshot`, `hostChecks`, and four strided `machineShards` (`shard1`..`shard4`, selecting `index % 4 == shard - 1` over the longest-first `testPartNames` list, the same striding used by `fuzzChecks`). The GitHub check workflow (`.github/workflows/ci.yml`) holds no sharding logic of its own: it runs `pre-commit` and `static` first, builds `systemBuild`, `bootSnapshot`, and `hostChecks` while saving the Nix cache, then runs `shard1`..`shard4` in parallel from that cache.
 
 **What a part reads of the build.** Past its boot volumes, a part reads files of each module: the engine of a machine reads the module files and the debug objects, and the part `host_modules` also reads the sources of each compile and the fact keys that it found. Each kind of such a file is a member of `Build_File_Kind`; a part declares the kinds that its own procedures read (`reads` of its row), and the engine adds its own. `test_inputs` refuses, in the whole build and before any machine of any part starts, a part that declares a kind that the test inputs drop, or whose file of a module the inputs lack; `test <part> from` refuses the same before its first machine. A host test reads the sources of the tool: each procedure of a row that names a file of a kind must be of a declared kind, and each procedure that names a dropped kind (the linked file, the list of the compiler, a build record) must be a step of the build or of `check`, in a list that names each one.
 

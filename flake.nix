@@ -850,6 +850,42 @@
     # parts that Nix takes from the store), `modustool part_cache` (the
     # proof that a change of a document runs no part again) and `modustool
     # failed_parts` (the parts that failed, after a build with --keep-going).
+    # Strided 4-way machine-test shards for CI runners (index % 4 over the
+    # longest-first testPartNames list, matching fuzzChecks). Keeps ci.yml
+    # free of sharding logic while local `nix flake check` still builds
+    # bootTest whole.
+    machineShardCount = 4;
+    machineShardParts = shard:
+      builtins.map (entry: entry.name) (
+        builtins.filter (entry: lib.mod entry.index machineShardCount == shard - 1) (
+          lib.imap0 (index: name: {inherit index name;}) testPartNames
+        )
+      );
+    machineShard = shard: let
+      names = machineShardParts shard;
+    in
+      pkgs.stdenvNoCC.mkDerivation {
+        name = "modus-machine-shard-${toString shard}";
+        dontUnpack = true;
+        buildPhase = ''
+          mkdir -p $out/logs
+          printf '%s\n' ${lib.concatMapStringsSep " " lib.escapeShellArg names} > $out/logs/parts.txt
+          for part in ${lib.concatMapStringsSep " " (name: toString testParts.${name}) names}; do
+            test -d "$part/logs"
+          done
+        '';
+        dontInstall = true;
+        passthru = {
+          parts = names;
+        };
+      };
+    machineShards = {
+      shard1 = machineShard 1;
+      shard2 = machineShard 2;
+      shard3 = machineShard 3;
+      shard4 = machineShard 4;
+    };
+
     bootTest = pkgs.stdenvNoCC.mkDerivation {
       name = "kernel-boot-test";
       dontUnpack = true;
@@ -860,6 +896,7 @@
       '';
       dontInstall = true;
       passthru = {
+        inherit hostChecks systemBuild bootSnapshot machineShards;
         partOutputs = lib.mapAttrs (_: partCheck: partCheck.outPath) testParts;
         partDerivations = lib.mapAttrs (_: partCheck: partCheck.drvPath) testParts;
         # The binary of the tool of each part. Its evaluation builds nothing:
