@@ -65,6 +65,7 @@ While iterating on a bug or a machine test, compiling all 179 modules with `-o:s
 - Boot volumes record the requested `Optimization_Mode` (`.Speed` or `.None`) even though `src/boot` compiles at `-o:speed`, so volume records also invalidate explicitly across mode switches alongside their boot image hashes.
 - `modustool check`, `modustool repeat`, `modustool release image`, `modustool screenshots` and `nix flake check` always force `Optimization_Mode.Speed`, disable the shared cache, build all modules, and keep full screenshot verification.
 - In `test --fast <part>`, `host_modules` (which validates descriptions of every module) and `release_image` (which compares `BOOT_VOLUME_SECURE_BOOT` against `BOOT_IMAGE`) run without module filtering so their cross-image invariants remain complete.
+- **A snapshot holds the state of the processor of its host.** QEMU saves the registers of the virtualization of the host (AMD SVM or Intel VMX) and the features of `-cpu max`, and a `loadvm` on another vendor or another model fails (`Command_Failed`). So `bootSnapshot` has `allowSubstitutes = false`: Nix captures it on the machine that runs the parts and never takes one from the binary cache. The results of the parts stay substitutable: a pass is a pass on any host.
 - Restoring a `bootSnapshot` captured earlier adjusts `machine.clock_offset_seconds` from `snapshot.meta`'s `guest_clock_unix`, so `Date`, `Appearance_Auto`, `Bar_Local_Time`, and `date.now()` checks remain valid even when Nix restores `bootSnapshot` from a prior day's store entry.
 
 ## State

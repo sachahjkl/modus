@@ -667,6 +667,10 @@
         src = partSources;
         nativeBuildInputs = buildTools ++ [bootSnapshotToolBinary];
         requiredSystemFeatures = ["kvm"];
+        # The snapshot holds the state of the processor of its host: a
+        # loadvm on another vendor or model fails, so each host captures
+        # its own (src/md/infrastructure/fast_build.md).
+        allowSubstitutes = false;
         buildPhase = ''
           export HOME=$TMPDIR
           touch flake.nix
