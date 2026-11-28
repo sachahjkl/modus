@@ -1,18 +1,18 @@
-# The release workflow: on a tag v<release number>, the full check of the
-# commit, then the tool builds the release volume with the keys of the
-# publisher, then the files of the release go on the release of the tag
-# (docs/INSTALL.md, src/md/infrastructure/release_image.md), then the files
-# of its boot image go on the public object cache
-# (src/md/infrastructure/cache_publication.md). Each step
-# calls the tool, Nix or an action; the workflow holds no logic of its own.
+# The release workflow: on a tag v<release number>, the sharded full check of
+# the commit (with no secret), then the tool builds the release volume with
+# the keys of the publisher, then the files of the release go on the release
+# of the tag (docs/INSTALL.md, src/md/infrastructure/release_image.md), then
+# the files of its boot image go on the public object cache
+# (src/md/infrastructure/cache_publication.md). Each step calls the tool, Nix
+# or an action; the workflow holds no logic of its own.
 #
-# Each action is pinned by the commit of its version. No cache action runs
-# here: the cache daemon and its post step would run while the keys are on
-# the disk of the runner. The keys are secrets of the environment
-# `release`, and the cache signing key of the environment `cache`; only a
-# tag v* may use either (secrets/README.md). The runner
-# must be a hosted runner: it is discarded after the job, with the key
-# folder.
+# Each action is pinned by the commit of its version. No cache action runs in
+# `build` or `cache`: the cache daemon and its post step would run while the
+# keys are on the disk of the runner. Only the secret-free check jobs use the
+# Nix store cache. The keys are secrets of the environment `release`, and the
+# cache signing key of the environment `cache`; only a tag v* may use either
+# (secrets/README.md). Each runner is a hosted runner, discarded after its job
+# with the key folder.
 name: release
 
 on:
@@ -26,25 +26,83 @@ concurrency:
 
 jobs:
   # The release ships the bytes that the tests ran: the full check of the
-  # tagged commit, with no secret.
-  check:
+  # tagged commit, with no secret, sharded via flake.nix machineShards so
+  # 4-vCPU hosted runners do not starve over a 3-hour serial run.
+  check_static:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-      # Nix goes on past a failed test part, and the list names each one
-      # with its first failed step. Bound concurrent jobs to 2 so a 4-vCPU
-      # runner does not starve while running QEMU machine tests.
-      - run: nix flake check --keep-going --max-jobs 2
+      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-${{ github.sha }}
+          restore-prefixes-first-match: |
+            check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-
+            check-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+            check-${{ runner.os }}-
+          save: false
+      - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static
+
+  check_build:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-${{ github.sha }}
+          restore-prefixes-first-match: |
+            check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-
+            check-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
+            check-${{ runner.os }}-
+          save: true
+      - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.boot-test.systemBuild .#checks.x86_64-linux.boot-test.bootSnapshot .#checks.x86_64-linux.boot-test.hostChecks
+
+  check_machines:
+    needs: check_build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
+      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
+        with:
+          primary-key: check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-${{ github.sha }}
+          restore-prefixes-first-match: |
+            check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-
+            check-${{ runner.os }}-
+          save: false
+      - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.boot-test.machineShards.shard${{ matrix.shard }}
       - if: failure()
         run: nix develop -c modustool failed_parts
+
+  check:
+    needs: [check_static, check_build, check_machines]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Verify all sharded checks passed
+        run: |
+          if [ "${{ needs.check_static.result }}" != "success" ] || [ "${{ needs.check_build.result }}" != "success" ] || [ "${{ needs.check_machines.result }}" != "success" ]; then
+            echo "check failed: static=${{ needs.check_static.result }} build=${{ needs.check_build.result }} machines=${{ needs.check_machines.result }}" >&2
+            exit 1
+          fi
 
   # The keys exist only in this job, which cannot write to the repository.
   # Each step runs in the shell `release` of the flake, which has no
   # pointer theme of the owner: a release image holds the theme of the
-  # system only.
+  # system only. No cache action runs here.
   build:
     needs: check
     runs-on: ubuntu-24.04
@@ -103,9 +161,10 @@ jobs:
   # (src/md/infrastructure/cache_publication.md). This job holds the cache
   # signing key alone, from the environment cache, which holds no other
   # secret; the jobs of the environment release never see it. It runs after
-  # publish: a failed upload leaves the release published, and this job
-  # fails with the refusal in its log. Its last step reads each file and the
+  # publish: a failed upload leaves the release published and fails this job
+  # (with the refusal in its log). Its last step reads each file and the
   # realisation back, so a green job says that the cache holds the release.
+  # No cache action runs here.
   cache:
     needs: publish
     runs-on: ubuntu-24.04

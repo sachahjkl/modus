@@ -9,7 +9,7 @@ A full check is `nix flake check` and `modustool screenshots`, both passed. This
 
 ## Constraints
 
-- The flake check must prove everything alone, in its sandbox. Locally and in the release workflow, `nix flake check` builds `pre-commit`, `static`, and `boot-test`. The check workflow builds those exact same flake derivations across parallel runners so 4-vCPU hosted runners do not starve over a 3-hour serial run.
+- The flake check must prove everything alone, in its sandbox. Locally, `nix flake check` builds `pre-commit`, `static`, and `boot-test`. Both the check workflow and the secret-free check phase of the release workflow build those exact same flake derivations across parallel runners so 4-vCPU hosted runners do not starve over a 3-hour serial run.
 - A rate is measured on the host, with no other machine ([`docs/TOOLS.md`](../../../docs/TOOLS.md), "A check by count, a measure by time").
 - The pictures and the record go into the work tree of the developer, which the sandbox cannot write.
 
