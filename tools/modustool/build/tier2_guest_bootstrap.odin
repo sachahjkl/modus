@@ -10,24 +10,36 @@
 //   2. A second auditable hex0-authored x86-64 Linux ELF tool (`catm_x86_64.hex0`,
 //      a 191-byte streaming concatenator corresponding to stage0-posix's `catm`),
 //      assembled by Stage 1 `hex0` to demonstrate chained Tier 2 execution.
-//   3. Real `guest_builder` multi-stage recipe builders (`tier2_guest_bootstrap_make`)
-//      producing validated `plans_recipes.Recipe_Spec`, `guest_builder.Guest_Build_Spec`,
+//   3. Real `guest_builder` multi-stage recipe builders (`tier2_guest_bootstrap_make`
+//      and `tier2_stage3_guest_recipe_make`) producing validated
+//      `plans_recipes.Recipe_Spec`, `guest_builder.Guest_Build_Spec`,
 //      content-addressed private-store objects, and deterministic expected
-//      `MODTREE1` output hashes for the executable `hex0` -> `catm` stages,
-//      paired with an honest readiness table for downstream upstream stages
-//      (`M2-Planet` -> `mes` -> `tcc` -> `gcc` -> `LLVM 18` -> `Odin` fork).
-//   4. Real `c_builder` multi-unit recipe encoding (`bootstrap_chibicc_c_builder_recipe_make`)
+//      `MODTREE1` output hashes for the executable `hex0` -> `catm` -> `M2-Planet`
+//      stages, paired with an honest readiness table for downstream upstream stages
+//      (`mes` -> `tcc` -> `gcc` -> `LLVM 18` -> `Odin` fork).
+//   4. End-to-end Stage 3 verification (`tier2_stage3_m2_planet_verify`) running
+//      unpatched upstream `stage0-posix` 1.9.1 from its 229-byte `hex0-seed`
+//      through `M1` and `M2-Planet` with a stripped environment and no host C
+//      compiler, proving upstream SHA-256 hash matches, `M2-Planet` fixed-point
+//      self-rebuild, and deterministic C compilation into a runnable x86-64 ELF.
+//   5. Real `c_builder` multi-unit recipe encoding (`bootstrap_chibicc_c_builder_recipe_make`)
 //      turning the 14 chibicc C sources, `self_host/jump.s`, headers, and
 //      `compile_record_at` export into canonical `plans_recipes.Recipe_Spec`
 //      records executed by `recipes` through `c_builder`.
 package build
 
+import "core:crypto/sha2"
+import "core:fmt"
+import "core:os"
+import "core:slice"
 import "core:strings"
+import "core:time"
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
 import gb "modus:contract/guest_builder"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/tree_hash"
+import "modustool:foundation"
 
 // Format property: exact byte length of the auditable x86-64 Linux ELF hex0 seed
 // (64-byte ELF64 header + 56-byte PT_LOAD header + 142 bytes of machine code).
@@ -45,9 +57,52 @@ TIER2_STAGE0_MEMORY_PAGES :: u64(32_768)
 TIER2_STAGE0_OUTPUT_BYTES :: u64(1024 * 1024)
 TIER2_STAGE0_EXITS_MOST :: u64(200_000_000)
 
-// Exact guest commands executed by linux_build_init for Stage 1 and Stage 2.
+// Environment variable exported by flake.nix pointing to unpatched upstream
+// stage0-posix 1.9.1 source tree.
+STAGE0_POSIX_SOURCE_ENV :: "STAGE0_POSIX_SOURCE"
+
+// Pinned upstream stage0-posix release metadata matching flake.nix (zero patches).
+TIER2_STAGE0_POSIX_RELEASE :: "oriansj/stage0-posix@Release_1.9.1"
+TIER2_STAGE0_POSIX_ARCHIVE_SHA256_SRI :: "sha256-9P3aZ13pCrA0/TRn70PN3/YbPTcvjg5cLSXRRfIkIm8="
+
+// Format property: exact byte length of upstream stage0-posix 1.9.1 AMD64 hex0-seed.
+TIER2_STAGE0_POSIX_HEX0_SEED_BYTES :: 229
+
+// Format property: canonical SHA-256 digests published in upstream
+// stage0-posix 1.9.1 amd64.answers for the core AMD64 Stage 3 binaries.
+TIER2_STAGE0_POSIX_M1_SHA256 :: "fc68c115384852b827a35b607de382592a475c324e1e11ca7cf5b9e840ce15a9"
+TIER2_STAGE0_POSIX_HEX2_SHA256 :: "f782df6d59f7ff930e67f34dde7ea62288b12d6d1a0b036ef465ad06b4a4b97a"
+TIER2_STAGE0_POSIX_KAEM_SHA256 :: "6364de59b36f8575fd938779476a9a121878fc0e2d65cc01ae5372aad2d028b5"
+TIER2_STAGE0_POSIX_BLOOD_ELF_SHA256 :: "6d1c534225ac7a3e74e29cb17579f5dd720547c19e7eea6bfe742326fb4a0bc7"
+TIER2_STAGE0_POSIX_M2_PLANET_SHA256 :: "7cf19de29a4ae63637898f6093d0526b73108040ab3634f11232030439602fc1"
+
+// Plan value: 256 MiB guest RAM, 4 MiB output disk bound, and exit ceiling for
+// Stage 3 stage0-posix AMD64 execution inside guest_builder.
+TIER2_STAGE3_MEMORY_PAGES :: u64(65_536)
+TIER2_STAGE3_OUTPUT_BYTES :: u64(4 * 1024 * 1024)
+TIER2_STAGE3_EXITS_MOST :: u64(2_000_000_000)
+
+// Exact guest commands executed by linux_build_init for Stages 1, 2, and 3.
 TIER2_STAGE1_HEX0_COMMAND :: "cp hex0 /tmp/hex0 && chmod 755 /tmp/hex0 && /tmp/hex0 < hex0_x86_64.hex0 > /outputs/hex0"
 TIER2_STAGE2_CATM_COMMAND :: "cp hex0_stage1/hex0 /tmp/hex0 && chmod 755 /tmp/hex0 && /tmp/hex0 < catm_x86_64.hex0 > /outputs/catm"
+TIER2_STAGE3_M2_PLANET_COMMAND :: "cp -r stage0_posix /tmp/s && cd /tmp/s && chmod 755 bootstrap-seeds/POSIX/AMD64/hex0-seed && mkdir -p AMD64/artifact AMD64/bin && ./bootstrap-seeds/POSIX/AMD64/hex0-seed AMD64/hex0_AMD64.hex0 AMD64/artifact/hex0 && ./AMD64/artifact/hex0 AMD64/kaem-minimal.hex0 AMD64/artifact/kaem-0 && ./AMD64/artifact/kaem-0 AMD64/mescc-tools-mini-kaem.kaem && ./AMD64/bin/kaem --strict --file AMD64/kaem.run && cp AMD64/bin/M1 AMD64/bin/M2-Planet AMD64/bin/hex2 /outputs/"
+
+#assert(len(TIER2_STAGE3_M2_PLANET_COMMAND) <= gb.MAX_COMMAND_BYTES)
+
+// Minimal C probe compiled by bootstrapped M2-Planet -> M1 -> hex2 to verify
+// runnable x86-64 code generation and deterministic output across two runs.
+TIER2_STAGE3_PROBE_C_SOURCE :: `int add(int a, int b) {
+	return a + b;
+}
+
+int main() {
+	int sum = add(19, 23);
+	fputs("modus-m2-planet-ok\n", stdout);
+	return sum;
+}
+`
+TIER2_STAGE3_PROBE_EXPECTED_STDOUT :: "modus-m2-planet-ok\n"
+TIER2_STAGE3_PROBE_EXPECTED_EXIT :: 42
 
 // Pinned upstream commits from flake.nix for the final Tier 2 targets.
 TIER2_PINNED_LLVM18_DSE_COMMIT :: "c833746c6c062677a040d18d837c7fad71939171"
@@ -263,9 +318,9 @@ TIER2_BOOTSTRAP_STAGES := [?]Tier2_Stage_Status {
 	{
 		name           = "m2_planet",
 		upstream_stage = "stage0_catm",
-		readiness      = .Gated_Upstream_Archive_Pin,
-		pinned_ref     = "stage0-posix/M2-Planet (pending flake.nix source archive pin)",
-		command        = "/inputs/stage0/M2-Planet --architecture amd64",
+		readiness      = .Executable_In_Guest,
+		pinned_ref     = TIER2_STAGE0_POSIX_RELEASE + " (" + TIER2_STAGE0_POSIX_ARCHIVE_SHA256_SRI + ")",
+		command        = TIER2_STAGE3_M2_PLANET_COMMAND,
 	},
 	{
 		name           = "mes",
@@ -615,4 +670,662 @@ bootstrap_chibicc_c_builder_recipe_make :: proc(
 		return {}, false
 	}
 	return rh, true
+}
+
+// Closed set of refusals returned by Stage 3 (stage0-posix M2-Planet + M1)
+// source validation and end-to-end verification.
+Tier2_Stage3_Refusal :: enum u8 {
+	None                         = 0,
+	Empty_Source_Path            = 1,
+	Missing_Source_Directory     = 2,
+	Missing_Required_File        = 3,
+	Hex0_Seed_Mismatch           = 4,
+	Unsupported_Host             = 5,
+	Workspace_Setup_Refused      = 6,
+	Bootstrap_Step_Nonzero       = 7,
+	Output_Hash_Mismatch         = 8,
+	M2_Planet_Self_Host_Mismatch = 9,
+	Probe_Compile_Nonzero        = 10,
+	Probe_Determinism_Mismatch   = 11,
+	Probe_Execution_Mismatch     = 12,
+}
+
+// End-to-end verification result for Tier 2 Stage 3 (stage0-posix 1.9.1 AMD64).
+Tier2_Stage3_Verify_Result :: struct {
+	refusal:               Tier2_Stage3_Refusal,
+	detail:                string,
+	hex0_seed_hash:        blake3.Hash,
+	m1_hash:               blake3.Hash,
+	hex2_hash:             blake3.Hash,
+	kaem_hash:             blake3.Hash,
+	blood_elf_hash:        blake3.Hash,
+	m2_planet_hash:        blake3.Hash,
+	m2_planet_stage2_hash: blake3.Hash,
+	probe_elf_run1_hash:   blake3.Hash,
+	probe_elf_run2_hash:   blake3.Hash,
+	m1_bytes:              int,
+	hex2_bytes:            int,
+	m2_planet_bytes:       int,
+	probe_elf_bytes:       int,
+	probe_exit_code:       int,
+	probe_stdout:          string,
+	elapsed_milliseconds:  i64,
+}
+
+// Validated guest_builder Recipe_Spec and Guest_Build_Spec bundle for Stage 3
+// (M2-Planet + M1 from pinned unpatched upstream stage0-posix 1.9.1).
+Tier2_Stage3_Guest_Recipe :: struct {
+	recipe_spec:        pr.Recipe_Spec,
+	guest_spec:         gb.Guest_Build_Spec,
+	recipe_hash:        blake3.Hash,
+	recipe_object:      []u8,
+	stage0_source_hash: blake3.Hash,
+	upstream_catm_hash: blake3.Hash,
+}
+
+// Files required inside STAGE0_POSIX_SOURCE for the AMD64 Stage 3 chain.
+@(rodata)
+TIER2_STAGE3_REQUIRED_FILES := [?]string {
+	"bootstrap-seeds/POSIX/AMD64/hex0-seed",
+	"AMD64/hex0_AMD64.hex0",
+	"AMD64/kaem-minimal.hex0",
+	"AMD64/mescc-tools-mini-kaem.kaem",
+	"AMD64/mescc-tools-full-kaem.kaem",
+	"AMD64/kaem.run",
+	"AMD64/amd64_defs.M1",
+	"AMD64/libc-core.M1",
+	"AMD64/ELF-amd64.hex2",
+	"M2-Planet/cc.c",
+	"M2libc/amd64/linux/bootstrap.c",
+	"mescc-tools/M1-macro.c",
+	"amd64.answers",
+}
+
+// Subdirectories of STAGE0_POSIX_SOURCE copied into the isolated workspace.
+@(rodata)
+TIER2_STAGE3_WORKSPACE_SUBDIRS := [?]string {
+	"bootstrap-seeds/POSIX/AMD64",
+	"AMD64",
+	"M2-Planet",
+	"M2-Mesoplanet",
+	"M2libc",
+	"mescc-tools",
+}
+
+// Validate that source_dir exists and holds every upstream stage0-posix 1.9.1
+// AMD64 file required to run hex0-seed through M1 and M2-Planet.
+tier2_stage3_source_dir_validate :: proc(source_dir: string) -> (refusal: Tier2_Stage3_Refusal, missing_path: string) {
+	if len(strings.trim_space(source_dir)) == 0 {
+		return .Empty_Source_Path, ""
+	}
+	if !os.is_dir(source_dir) {
+		return .Missing_Source_Directory, source_dir
+	}
+	for rel in TIER2_STAGE3_REQUIRED_FILES {
+		full := foundation.join(source_dir, "/", rel)
+		if !os.is_file(full) {
+			return .Missing_Required_File, rel
+		}
+	}
+	return .None, ""
+}
+
+// Read env_var (default STAGE0_POSIX_SOURCE) from the environment and validate its contents.
+tier2_stage3_source_from_env :: proc(allocator := context.temp_allocator, env_var := STAGE0_POSIX_SOURCE_ENV) -> (source_dir: string, refusal: Tier2_Stage3_Refusal) {
+	val := os.get_env(env_var, allocator)
+	val_refusal, _ := tier2_stage3_source_dir_validate(val)
+	if val_refusal != .None {
+		return "", val_refusal
+	}
+	return val, .None
+}
+
+// Compute lowercase hexadecimal SHA-256 of data to check upstream amd64.answers.
+@(private = "file")
+tier2_sha256_hex :: proc(data: []u8, allocator := context.temp_allocator) -> string {
+	ctx: sha2.Context_256
+	sha2.init_256(&ctx)
+	sha2.update(&ctx, data)
+	digest: [sha2.DIGEST_SIZE_256]u8
+	sha2.final(&ctx, digest[:])
+	b := strings.builder_make(allocator)
+	for byte_val in digest {
+		fmt.sbprintf(&b, "%02x", byte_val)
+	}
+	return strings.to_string(b)
+}
+
+// Recursively copy a read-only upstream directory tree into a writable workspace
+// using Odin file I/O alone, with no host shell command.
+@(private = "file")
+tier2_copy_tree :: proc(src_dir: string, dst_dir: string) -> bool {
+	if !foundation.make_folder(dst_dir) {
+		return false
+	}
+	entries, list_err := os.read_directory_by_path(src_dir, -1, context.temp_allocator)
+	if list_err != nil {
+		return false
+	}
+	for entry in entries {
+		src_path := foundation.join(src_dir, "/", entry.name)
+		dst_path := foundation.join(dst_dir, "/", entry.name)
+		if entry.type == .Directory {
+			if !tier2_copy_tree(src_path, dst_path) {
+				return false
+			}
+		} else if entry.type == .Regular {
+			data, read_err := os.read_entire_file(src_path, context.temp_allocator)
+			if read_err != nil {
+				return false
+			}
+			if os.write_entire_file(dst_path, data) != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// Run one Stage 3 executable with an explicit stripped environment (no host
+// PATH or compiler variables) and capture stdout/stderr to log_path.
+@(private = "file")
+tier2_stage3_run_exec :: proc(
+	command: []string,
+	working_dir: string,
+	env: []string,
+	log_path: string,
+) -> (exit_code: int, ok: bool) {
+	log_fd, open_err := os.open(log_path, {.Read, .Write, .Create, .Trunc}, os.Permissions_Default_File)
+	if open_err != nil {
+		return -1, false
+	}
+	defer os.close(log_fd)
+
+	child, start_err := os.process_start({
+		command     = command,
+		working_dir = working_dir,
+		env         = env,
+		stdout      = log_fd,
+		stderr      = log_fd,
+	})
+	if start_err != nil {
+		return -1, false
+	}
+	state, wait_err := os.process_wait(child)
+	if wait_err != nil || !state.exited {
+		return -1, false
+	}
+	return state.exit_code, true
+}
+
+// Compile a single C probe through the freshly bootstrapped Stage 3 M2-Planet,
+// M1 assembler, and hex2 linker inside run_dir and return the linked ELF bytes.
+@(private = "file")
+tier2_stage3_compile_probe :: proc(
+	work_dir: string,
+	run_dir: string,
+	source_path: string,
+	env: []string,
+	allocator := context.temp_allocator,
+) -> (elf_bytes: []u8, elf_path: string, ok: bool) {
+	if !foundation.make_folder(run_dir) {
+		return nil, "", false
+	}
+	m2_bin := foundation.join(work_dir, "/AMD64/bin/M2-Planet")
+	m1_bin := foundation.join(work_dir, "/AMD64/bin/M1")
+	hex2_bin := foundation.join(work_dir, "/AMD64/bin/hex2")
+
+	bootstrap_c := foundation.join(work_dir, "/M2libc/amd64/linux/bootstrap.c")
+	defs_m1 := foundation.join(work_dir, "/M2libc/amd64/amd64_defs.M1")
+	libc_core_m1 := foundation.join(work_dir, "/M2libc/amd64/libc-core.M1")
+	elf_hex2 := foundation.join(work_dir, "/M2libc/amd64/ELF-amd64.hex2")
+
+	probe_m1 := foundation.join(run_dir, "/probe.M1")
+	probe_hex2 := foundation.join(run_dir, "/probe.hex2")
+	probe_elf := foundation.join(run_dir, "/probe")
+	log_path := foundation.join(run_dir, "/compile.log")
+
+	m2_cmd := [?]string {
+		m2_bin,
+		"--architecture",
+		"amd64",
+		"-f",
+		bootstrap_c,
+		"-f",
+		source_path,
+		"--bootstrap-mode",
+		"-o",
+		probe_m1,
+	}
+	if rc, ran := tier2_stage3_run_exec(m2_cmd[:], work_dir, env, log_path); !ran || rc != 0 {
+		return nil, "", false
+	}
+
+	m1_cmd := [?]string {
+		m1_bin,
+		"--architecture",
+		"amd64",
+		"--little-endian",
+		"-f",
+		defs_m1,
+		"-f",
+		libc_core_m1,
+		"-f",
+		probe_m1,
+		"-o",
+		probe_hex2,
+	}
+	if rc, ran := tier2_stage3_run_exec(m1_cmd[:], work_dir, env, log_path); !ran || rc != 0 {
+		return nil, "", false
+	}
+
+	hex2_cmd := [?]string {
+		hex2_bin,
+		"--architecture",
+		"amd64",
+		"--little-endian",
+		"--base-address",
+		"0x00600000",
+		"-f",
+		elf_hex2,
+		"-f",
+		probe_hex2,
+		"-o",
+		probe_elf,
+	}
+	if rc, ran := tier2_stage3_run_exec(hex2_cmd[:], work_dir, env, log_path); !ran || rc != 0 {
+		return nil, "", false
+	}
+
+	data, read_err := os.read_entire_file(probe_elf, allocator)
+	if read_err != nil || len(data) == 0 {
+		return nil, "", false
+	}
+	return data, probe_elf, true
+}
+
+// Execute the unpatched upstream stage0-posix 1.9.1 AMD64 bootstrap chain on
+// Linux x86-64 starting from the 229-byte hex0-seed with a stripped environment
+// and zero host C compilers:
+//   hex0-seed -> hex0 -> kaem-0 -> hex1 -> hex2-0 -> catm -> M0 -> cc_amd64
+//   -> M2 -> blood-elf-0 -> M1-0 -> hex2-1 -> M1 -> hex2 -> kaem
+//   -> M2-Mesoplanet -> blood-elf -> get_machine -> M2-Planet.
+// Verifies upstream amd64.answers SHA-256 digests, a Stage 3 M2-Planet
+// self-rebuild fixed point, and deterministic C compilation into a runnable ELF.
+tier2_stage3_m2_planet_verify :: proc(source_dir: string, allocator := context.allocator) -> Tier2_Stage3_Verify_Result {
+	result := Tier2_Stage3_Verify_Result{}
+	started := time.tick_now()
+
+	src_refusal, missing := tier2_stage3_source_dir_validate(source_dir)
+	if src_refusal != .None {
+		result.refusal = src_refusal
+		result.detail = strings.clone(missing, allocator)
+		return result
+	}
+
+	// Verify upstream 229-byte hex0-seed matches hex0_AMD64.hex0 byte-for-byte.
+	seed_bytes, seed_read_err := os.read_entire_file(foundation.join(source_dir, "/bootstrap-seeds/POSIX/AMD64/hex0-seed"), context.temp_allocator)
+	if seed_read_err != nil || len(seed_bytes) != TIER2_STAGE0_POSIX_HEX0_SEED_BYTES {
+		result.refusal = .Hex0_Seed_Mismatch
+		result.detail = strings.clone("upstream hex0-seed length does not match 229 bytes", allocator)
+		return result
+	}
+	hex0_src_bytes, hex0_src_err := os.read_entire_file(foundation.join(source_dir, "/AMD64/hex0_AMD64.hex0"), context.temp_allocator)
+	if hex0_src_err != nil {
+		result.refusal = .Hex0_Seed_Mismatch
+		result.detail = strings.clone("cannot read AMD64/hex0_AMD64.hex0", allocator)
+		return result
+	}
+	ref_seed, ref_ok := tier2_hex0_assemble_reference(string(hex0_src_bytes), context.temp_allocator)
+	if !ref_ok || !slice.equal(seed_bytes, ref_seed) {
+		result.refusal = .Hex0_Seed_Mismatch
+		result.detail = strings.clone("upstream hex0-seed differs from hex0_AMD64.hex0 reference assembly", allocator)
+		return result
+	}
+	result.hex0_seed_hash = blake3.hash(seed_bytes)
+
+	when ODIN_OS != .Linux || ODIN_ARCH != .amd64 {
+		result.refusal = .Unsupported_Host
+		result.detail = strings.clone("Stage 3 execution requires Linux x86-64", allocator)
+		return result
+	} else {
+		temp_base, _ := os.temp_dir(context.temp_allocator)
+		if temp_base == "" {
+			temp_base = "/tmp"
+		}
+		work := fmt.tprintf("%s/modus_tier2_stage3_%d_%d", strings.trim_right(temp_base, "/"), os.get_pid(), time.tick_now()._nsec)
+		_ = os.remove_all(work)
+		if !foundation.make_folder(work) {
+			result.refusal = .Workspace_Setup_Refused
+			result.detail = strings.clone("cannot create temporary Stage 3 workspace", allocator)
+			return result
+		}
+		defer os.remove_all(work)
+
+		for sub in TIER2_STAGE3_WORKSPACE_SUBDIRS {
+			if !tier2_copy_tree(foundation.join(source_dir, "/", sub), foundation.join(work, "/", sub)) {
+				result.refusal = .Workspace_Setup_Refused
+				result.detail = fmt.aprintf("cannot copy upstream directory %s", sub, allocator = allocator)
+				return result
+			}
+		}
+		if !foundation.make_folder(foundation.join(work, "/AMD64/artifact")) ||
+			!foundation.make_folder(foundation.join(work, "/AMD64/bin")) {
+			result.refusal = .Workspace_Setup_Refused
+			result.detail = strings.clone("cannot create AMD64 artifact and bin directories", allocator)
+			return result
+		}
+		hex0_seed_path := foundation.join(work, "/bootstrap-seeds/POSIX/AMD64/hex0-seed")
+		if os.chmod(hex0_seed_path, {.Read_User, .Write_User, .Execute_User}) != nil {
+			result.refusal = .Workspace_Setup_Refused
+			result.detail = strings.clone("cannot mark hex0-seed executable", allocator)
+			return result
+		}
+
+		// Explicit stripped environment with zero PATH and zero host C compilers.
+		stripped_env := [1]string{"SOURCE_DATE_EPOCH=0"}
+		log_path := foundation.join(work, "/stage3_step.log")
+
+		// Phase 0: hex0-seed self-assembles AMD64/hex0_AMD64.hex0 into artifact/hex0.
+		phase0_cmd := [3]string{hex0_seed_path, "./AMD64/hex0_AMD64.hex0", "./AMD64/artifact/hex0"}
+		if rc, ran := tier2_stage3_run_exec(phase0_cmd[:], work, stripped_env[:], log_path); !ran || rc != 0 {
+			result.refusal = .Bootstrap_Step_Nonzero
+			result.detail = fmt.aprintf("hex0-seed self-assembly exited %d", rc, allocator = allocator)
+			return result
+		}
+		hex0_built, hex0_built_err := os.read_entire_file(foundation.join(work, "/AMD64/artifact/hex0"), context.temp_allocator)
+		if hex0_built_err != nil || !slice.equal(hex0_built, seed_bytes) {
+			result.refusal = .Hex0_Seed_Mismatch
+			result.detail = strings.clone("AMD64/artifact/hex0 differs from hex0-seed", allocator)
+			return result
+		}
+
+		// Phase 0b: artifact/hex0 assembles kaem-minimal.hex0 into artifact/kaem-0.
+		hex0_art_path := foundation.join(work, "/AMD64/artifact/hex0")
+		phase0b_cmd := [3]string{hex0_art_path, "./AMD64/kaem-minimal.hex0", "./AMD64/artifact/kaem-0"}
+		if rc, ran := tier2_stage3_run_exec(phase0b_cmd[:], work, stripped_env[:], log_path); !ran || rc != 0 {
+			result.refusal = .Bootstrap_Step_Nonzero
+			result.detail = fmt.aprintf("kaem-0 assembly exited %d", rc, allocator = allocator)
+			return result
+		}
+
+		// Phases 1..11: kaem-0 runs mescc-tools-mini-kaem.kaem to build M1, hex2, kaem.
+		kaem0_path := foundation.join(work, "/AMD64/artifact/kaem-0")
+		mini_cmd := [2]string{kaem0_path, "./AMD64/mescc-tools-mini-kaem.kaem"}
+		if rc, ran := tier2_stage3_run_exec(mini_cmd[:], work, stripped_env[:], log_path); !ran || rc != 0 {
+			result.refusal = .Bootstrap_Step_Nonzero
+			result.detail = fmt.aprintf("mescc-tools-mini-kaem.kaem exited %d", rc, allocator = allocator)
+			return result
+		}
+
+		// Phases 12..15: kaem runs mescc-tools-full-kaem.kaem with the upstream
+		// AMD64/kaem.run variables (still zero PATH and zero host tools) to build
+		// M2-Mesoplanet, blood-elf, get_machine, and M2-Planet.
+		full_env := [?]string {
+			"SOURCE_DATE_EPOCH=0",
+			"ARCH=amd64",
+			"ARCH_DIR=AMD64",
+			"M2LIBC=../M2libc",
+			"TOOLS=../AMD64/bin",
+			"BLOOD_FLAG=--64",
+			"BASE_ADDRESS=0x00600000",
+			"ENDIAN_FLAG=--little-endian",
+			"BINDIR=../AMD64/bin",
+			"BUILDDIR=../AMD64/artifact",
+			"TMPDIR=../AMD64/artifact",
+			"OPERATING_SYSTEM=Linux",
+		}
+		kaem_bin_path := foundation.join(work, "/AMD64/bin/kaem")
+		full_cmd := [4]string{kaem_bin_path, "--strict", "--file", "./AMD64/mescc-tools-full-kaem.kaem"}
+		if rc, ran := tier2_stage3_run_exec(full_cmd[:], work, full_env[:], log_path); !ran || rc != 0 {
+			result.refusal = .Bootstrap_Step_Nonzero
+			result.detail = fmt.aprintf("mescc-tools-full-kaem.kaem exited %d", rc, allocator = allocator)
+			return result
+		}
+
+		// Check every core Stage 3 binary against upstream amd64.answers SHA-256.
+		Expected_Artifact :: struct {
+			rel_path:    string,
+			sha256_hex:  string,
+			out_hash:    ^blake3.Hash,
+			out_bytes:   ^int,
+		}
+		kaem_bytes_count := 0
+		blood_bytes_count := 0
+		artifacts := [5]Expected_Artifact {
+			{"AMD64/bin/M1", TIER2_STAGE0_POSIX_M1_SHA256, &result.m1_hash, &result.m1_bytes},
+			{"AMD64/bin/hex2", TIER2_STAGE0_POSIX_HEX2_SHA256, &result.hex2_hash, &result.hex2_bytes},
+			{"AMD64/bin/kaem", TIER2_STAGE0_POSIX_KAEM_SHA256, &result.kaem_hash, &kaem_bytes_count},
+			{"AMD64/bin/blood-elf", TIER2_STAGE0_POSIX_BLOOD_ELF_SHA256, &result.blood_elf_hash, &blood_bytes_count},
+			{"AMD64/bin/M2-Planet", TIER2_STAGE0_POSIX_M2_PLANET_SHA256, &result.m2_planet_hash, &result.m2_planet_bytes},
+		}
+		m2_planet_bin_bytes: []u8
+		for item in artifacts {
+			bytes, read_err := os.read_entire_file(foundation.join(work, "/", item.rel_path), context.temp_allocator)
+			if read_err != nil || len(bytes) == 0 {
+				result.refusal = .Output_Hash_Mismatch
+				result.detail = fmt.aprintf("missing output binary %s", item.rel_path, allocator = allocator)
+				return result
+			}
+			got_sha := tier2_sha256_hex(bytes)
+			if got_sha != item.sha256_hex {
+				result.refusal = .Output_Hash_Mismatch
+				result.detail = fmt.aprintf("%s sha256 mismatch: got %s expected %s", item.rel_path, got_sha, item.sha256_hex, allocator = allocator)
+				return result
+			}
+			item.out_hash^ = blake3.hash(bytes)
+			item.out_bytes^ = len(bytes)
+			if item.rel_path == "AMD64/bin/M2-Planet" {
+				m2_planet_bin_bytes = bytes
+			}
+		}
+
+		// Self-hosting fixed-point verification: rebuild M2-Planet from C sources
+		// using the newly built bin/M2-Planet, bin/blood-elf, bin/M1, and bin/hex2.
+		amd64_dir := foundation.join(work, "/AMD64")
+		m2_self_cmd := [?]string {
+			foundation.join(amd64_dir, "/bin/M2-Planet"),
+			"--architecture",
+			"amd64",
+			"-f", "../M2libc/sys/types.h",
+			"-f", "../M2libc/stddef.h",
+			"-f", "../M2libc/sys/utsname.h",
+			"-f", "../M2libc/amd64/linux/unistd.c",
+			"-f", "../M2libc/amd64/linux/fcntl.c",
+			"-f", "../M2libc/fcntl.c",
+			"-f", "../M2libc/ctype.c",
+			"-f", "../M2libc/stdlib.c",
+			"-f", "../M2libc/stdarg.h",
+			"-f", "../M2libc/stdio.h",
+			"-f", "../M2libc/stdio.c",
+			"-f", "../M2libc/bootstrappable.c",
+			"-f", "../M2-Planet/cc.h",
+			"-f", "../M2-Planet/cc_globals.c",
+			"-f", "../M2-Planet/cc_reader.c",
+			"-f", "../M2-Planet/cc_strings.c",
+			"-f", "../M2-Planet/cc_types.c",
+			"-f", "../M2-Planet/cc_emit.c",
+			"-f", "../M2-Planet/cc_core.c",
+			"-f", "../M2-Planet/cc_macro.c",
+			"-f", "../M2-Planet/cc.c",
+			"--debug",
+			"-o", "./artifact/M2-2.M1",
+		}
+		if rc, ran := tier2_stage3_run_exec(m2_self_cmd[:], amd64_dir, stripped_env[:], log_path); !ran || rc != 0 {
+			result.refusal = .M2_Planet_Self_Host_Mismatch
+			result.detail = fmt.aprintf("M2-Planet self-rebuild compile exited %d", rc, allocator = allocator)
+			return result
+		}
+		be_self_cmd := [?]string {
+			foundation.join(amd64_dir, "/bin/blood-elf"),
+			"--little-endian", "--64",
+			"-f", "./artifact/M2-2.M1",
+			"-o", "./artifact/M2-2-footer.M1",
+		}
+		if rc, ran := tier2_stage3_run_exec(be_self_cmd[:], amd64_dir, stripped_env[:], log_path); !ran || rc != 0 {
+			result.refusal = .M2_Planet_Self_Host_Mismatch
+			result.detail = fmt.aprintf("M2-Planet self-rebuild blood-elf exited %d", rc, allocator = allocator)
+			return result
+		}
+		m1_self_cmd := [?]string {
+			foundation.join(amd64_dir, "/bin/M1"),
+			"--architecture", "amd64",
+			"--little-endian",
+			"-f", "../M2libc/amd64/amd64_defs.M1",
+			"-f", "../M2libc/amd64/libc-full.M1",
+			"-f", "./artifact/M2-2.M1",
+			"-f", "./artifact/M2-2-footer.M1",
+			"-o", "./artifact/M2-2.hex2",
+		}
+		if rc, ran := tier2_stage3_run_exec(m1_self_cmd[:], amd64_dir, stripped_env[:], log_path); !ran || rc != 0 {
+			result.refusal = .M2_Planet_Self_Host_Mismatch
+			result.detail = fmt.aprintf("M2-Planet self-rebuild M1 exited %d", rc, allocator = allocator)
+			return result
+		}
+		hex2_self_cmd := [?]string {
+			foundation.join(amd64_dir, "/bin/hex2"),
+			"--architecture", "amd64",
+			"--little-endian",
+			"--base-address", "0x00600000",
+			"-f", "../M2libc/amd64/ELF-amd64-debug.hex2",
+			"-f", "./artifact/M2-2.hex2",
+			"-o", "./artifact/M2-Planet-stage2",
+		}
+		if rc, ran := tier2_stage3_run_exec(hex2_self_cmd[:], amd64_dir, stripped_env[:], log_path); !ran || rc != 0 {
+			result.refusal = .M2_Planet_Self_Host_Mismatch
+			result.detail = fmt.aprintf("M2-Planet self-rebuild hex2 exited %d", rc, allocator = allocator)
+			return result
+		}
+		m2_stage2_bytes, m2_s2_err := os.read_entire_file(foundation.join(amd64_dir, "/artifact/M2-Planet-stage2"), context.temp_allocator)
+		if m2_s2_err != nil || !slice.equal(m2_planet_bin_bytes, m2_stage2_bytes) {
+			result.refusal = .M2_Planet_Self_Host_Mismatch
+			result.detail = strings.clone("M2-Planet Stage 2 self-rebuild bytes diverge from Stage 1", allocator)
+			return result
+		}
+		result.m2_planet_stage2_hash = blake3.hash(m2_stage2_bytes)
+
+		// Compile minimal C probe twice in separate directories to prove real
+		// C -> M1 -> hex2 ELF generation and byte-for-byte determinism across runs.
+		probe_src_path := foundation.join(work, "/probe.c")
+		if os.write_entire_file(probe_src_path, transmute([]u8)string(TIER2_STAGE3_PROBE_C_SOURCE)) != nil {
+			result.refusal = .Probe_Compile_Nonzero
+			result.detail = strings.clone("cannot write C probe source", allocator)
+			return result
+		}
+		probe_elf1, probe_path1, ok1 := tier2_stage3_compile_probe(work, foundation.join(work, "/probe_run1"), probe_src_path, stripped_env[:])
+		probe_elf2, _, ok2 := tier2_stage3_compile_probe(work, foundation.join(work, "/probe_run2"), probe_src_path, stripped_env[:])
+		if !ok1 || !ok2 {
+			result.refusal = .Probe_Compile_Nonzero
+			result.detail = strings.clone("M2-Planet -> M1 -> hex2 probe compile did not succeed", allocator)
+			return result
+		}
+		result.probe_elf_run1_hash = blake3.hash(probe_elf1)
+		result.probe_elf_run2_hash = blake3.hash(probe_elf2)
+		result.probe_elf_bytes = len(probe_elf1)
+		if !slice.equal(probe_elf1, probe_elf2) || result.probe_elf_run1_hash != result.probe_elf_run2_hash {
+			result.refusal = .Probe_Determinism_Mismatch
+			result.detail = strings.clone("compiled probe ELF bytes differ across two runs", allocator)
+			return result
+		}
+
+		// Execute the compiled x86-64 ELF probe and verify stdout and exit code.
+		probe_out_path := foundation.join(work, "/probe_stdout.txt")
+		probe_cmd := [1]string{probe_path1}
+		probe_rc, probe_ran := tier2_stage3_run_exec(probe_cmd[:], work, stripped_env[:], probe_out_path)
+		stdout_bytes, stdout_err := os.read_entire_file(probe_out_path, context.temp_allocator)
+		result.probe_exit_code = probe_rc
+		if stdout_err == nil {
+			result.probe_stdout = strings.clone(string(stdout_bytes), allocator)
+		}
+		if !probe_ran || probe_rc != TIER2_STAGE3_PROBE_EXPECTED_EXIT || result.probe_stdout != TIER2_STAGE3_PROBE_EXPECTED_STDOUT {
+			result.refusal = .Probe_Execution_Mismatch
+			result.detail = fmt.aprintf("probe exited %d with stdout %q", probe_rc, result.probe_stdout, allocator = allocator)
+			return result
+		}
+
+		result.elapsed_milliseconds = i64(time.duration_milliseconds(time.tick_since(started)))
+		return result
+	}
+}
+
+// Package a validated plans_recipes.Recipe_Spec and guest_builder.Guest_Build_Spec
+// for Tier 2 Stage 3 (M2-Planet + M1 from pinned unpatched stage0-posix 1.9.1),
+// cryptographically linked to Stage 2 catm output and read-only stage0-posix source,
+// with zero network, read-only inputs, and frozen epoch 0.
+tier2_stage3_guest_recipe_make :: proc(
+	kernel: []u8,
+	archive: []u8,
+	stage2_catm_output_tree: blake3.Hash,
+	stage0_posix_source_tree: blake3.Hash,
+	allocator := context.temp_allocator,
+) -> (result: Tier2_Stage3_Guest_Recipe, ok: bool) {
+	if len(kernel) == 0 ||
+		len(archive) == 0 ||
+		bootstrap_hash_is_zero(stage2_catm_output_tree) ||
+		bootstrap_hash_is_zero(stage0_posix_source_tree) {
+		return {}, false
+	}
+
+	kernel_hash := blake3.hash(kernel)
+	guest: gb.Guest_Build_Spec
+	guest.kernel_hash = kernel_hash
+	guest.root_image_hash = kernel_hash
+	guest.frozen_epoch_seconds = TIER2_FROZEN_EPOCH
+	guest.memory_pages = TIER2_STAGE3_MEMORY_PAGES
+	guest.output_size_bound = TIER2_STAGE3_OUTPUT_BYTES
+	guest.max_guest_exits = TIER2_STAGE3_EXITS_MOST
+	guest.allow_network = false
+	guest.allow_real_clock = false
+	guest.allow_writable_inputs = false
+	if gb.build_spec_set_command(&guest, TIER2_STAGE3_M2_PLANET_COMMAND) != .None {
+		return {}, false
+	}
+	if gb.build_spec_set_initial_archive(&guest, archive) != .None {
+		return {}, false
+	}
+	if gb.validate_build_spec(&guest) != .None {
+		return {}, false
+	}
+
+	in_catm, r0 := pr.recipe_input_make("stage0_catm", .Tree, stage2_catm_output_tree)
+	in_src, r1 := pr.recipe_input_make("stage0_posix", .Tree, stage0_posix_source_tree)
+	if r0 != .None || r1 != .None {
+		return {}, false
+	}
+
+	spec: pr.Recipe_Spec
+	spec.builder_hash = pr.guest_builder_hash()
+	spec.output_kind = .Tree
+	spec.source_date_unix = TIER2_FROZEN_EPOCH
+	spec.output_block_limit = TIER2_STAGE3_OUTPUT_BYTES / gb.GUEST_PAGE_BYTES
+	spec.input_count = 2
+	spec.inputs[0] = in_catm
+	spec.inputs[1] = in_src
+
+	written, spec_refusal := gb.encode_build_spec(&guest, spec.arguments[:])
+	if spec_refusal != .None {
+		return {}, false
+	}
+	spec.arguments_length = u32(written)
+
+	if val_ref, _ := pr.recipe_validate(&spec); val_ref != .None {
+		return {}, false
+	}
+	rh, hash_ref := pr.recipe_hash(&spec)
+	if hash_ref != .None {
+		return {}, false
+	}
+	rec_buf := make([]u8, pr.MAX_RECIPE_OBJECT_BYTES, allocator)
+	rec_written, enc_ref := pr.recipe_object_encode(&spec, rec_buf)
+	if enc_ref != .None {
+		return {}, false
+	}
+
+	result.recipe_spec = spec
+	result.guest_spec = guest
+	result.recipe_hash = rh
+	result.recipe_object = rec_buf[:rec_written]
+	result.stage0_source_hash = stage0_posix_source_tree
+	result.upstream_catm_hash = stage2_catm_output_tree
+	return result, true
 }

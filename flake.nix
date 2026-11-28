@@ -387,6 +387,28 @@
       ZSTD_SOURCE = "${cProgramRecipe "zstd"}";
     };
 
+    # Unpatched upstream stage0-posix 1.9.1 archive for Tier 2 bootstrap
+    # Stage 3 (hex0 through M1 and M2-Planet). Scoped to the default shell,
+    # tool unit tests, and the bootstrap and guest_build machine test parts
+    # so unrelated derivations keep their store hashes.
+    stage0PosixSource = pkgs.stdenvNoCC.mkDerivation {
+      name = "stage0-posix-1.9.1-source";
+      src = pkgs.fetchurl {
+        url = "https://github.com/oriansj/stage0-posix/releases/download/Release_1.9.1/stage0-posix-1.9.1.tar.gz";
+        hash = "sha256-9P3aZ13pCrA0/TRn70PN3/YbPTcvjg5cLSXRRfIkIm8=";
+      };
+      dontConfigure = true;
+      dontBuild = true;
+      installPhase = ''
+        runHook preInstall
+        cp -r . $out
+        runHook postInstall
+      '';
+    };
+    stage0PosixSources = {
+      STAGE0_POSIX_SOURCE = "${stage0PosixSource}";
+    };
+
     preCommitCheck = inputs.git-hooks.lib.${system}.run {
       package = pkgs.prek;
       src = ./.;
@@ -636,7 +658,8 @@
         // guestImages
         // firmware
         // outsideSources
-        // lib.optionalAttrs (part == "bootstrap") cProgramSources);
+        // lib.optionalAttrs (part == "bootstrap") cProgramSources
+        // lib.optionalAttrs (part == "bootstrap" || part == "guest_build") stage0PosixSources);
     testParts = lib.genAttrs testPartNames machineTestPart;
 
     # The names of the pictures of docs/screenshots, not their bytes: the
@@ -736,7 +759,8 @@
       // vectorFontSources
       // scriptFontSources
       // outsideSources
-      // cProgramSources);
+      // cProgramSources
+      // stage0PosixSources);
 
     # Sharded fuzzing (4 balanced strided shards): narrow inputs include only
     # the fuzz runner sources, library/kernel-part sources, font fixtures, and
@@ -1087,7 +1111,8 @@
         // vectorFontSources
         // scriptFontSources
         // outsideSources
-        // cProgramSources);
+        // cProgramSources
+        // stage0PosixSources);
 
       # The shell of the release workflow: the build tools and the firmware,
       # with no pointer theme of the owner and no hook. `modustool release
