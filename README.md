@@ -15,7 +15,7 @@ Every compiled program is one self-describing module format: the same file runs 
 
 ![The desktop: console, life, monitor and plasma. The title bar of the window in front goes from blue to a darker blue; the others are quiet](docs/screenshots/desktop.png)
 
-Try the desktop live in your browser at **[modus.systems](https://modus.systems/)**, or boot it locally with `nix develop -c modustool run`.
+Try the desktop live in your browser at **[modus.systems](https://modus.systems/)**, boot the latest signed release locally with `nix run github:sachahjkl/modus#try`, or build from source with `nix develop --accept-flake-config -c modustool run`.
 
 The project has three names: **`modus`** is the operating system (the kernel, services, desktop, modules and tools), **`modulus`** is its kernel, and **`lex`** is its console language and runtime.
 
