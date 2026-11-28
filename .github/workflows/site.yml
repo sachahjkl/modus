@@ -25,18 +25,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7.0.1
-      - uses: nixbuild/nix-quick-install-action@v35
-        with:
-          nix_conf: |
-            extra-substituters = https://cache.homelab.sacha.house?priority=50
-            extra-trusted-public-keys = homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg=
-      # The store of the development shell, with the LLVM, the QEMU and the
-      # Odin that the flake builds, back from the last run with the same
-      # flake.
-      - uses: nix-community/cache-nix-action@v7
-        with:
-          primary-key: site-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
-          restore-prefixes-first-match: site-${{ runner.os }}-
+      # Nix with the binary cache cache.froment.software; a job with the
+      # permission id-token: write pushes each derivation that it builds.
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
       # The boot image gives the tiles of the home, the sizes of the module
       # pages and the column "in the boot image" of the licenses.
       - run: nix develop -c modustool build

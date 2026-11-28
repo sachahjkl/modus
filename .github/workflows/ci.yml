@@ -2,7 +2,9 @@
 # split across parallel GitHub Actions runners so 4-vCPU hosted runners
 # finish in under an hour instead of starving over a 3-hour serial run
 # (src/md/infrastructure/full_check.md). All sharding lives in `flake.nix`;
-# this workflow holds no sharding logic of its own.
+# this workflow holds no sharding logic of its own. Each job pushes the
+# derivations that it builds to the binary cache cache.froment.software:
+# the machine shards substitute systemBuild and bootSnapshot from it.
 name: check
 
 on:
@@ -11,6 +13,8 @@ on:
 
 permissions:
   contents: read
+  # The binary cache accepts a push with the OIDC token of the job.
+  id-token: write
 
 # A newer push of the same branch makes an older check useless.
 concurrency:
@@ -23,41 +27,18 @@ jobs:
     steps:
       # Each action is pinned by the commit of its version.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
-        with:
-          nix_conf: |
-            extra-substituters = https://cache.homelab.sacha.house?priority=50
-            extra-trusted-public-keys = homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg=
-      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
-        with:
-          primary-key: check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-${{ github.sha }}
-          restore-prefixes-first-match: |
-            check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-
-            check-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
-            check-${{ runner.os }}-
-          save: false
+      # Nix with the binary cache cache.froment.software; a job with the
+      # permission id-token: write pushes each derivation that it builds.
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
       - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static
 
   build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
-        with:
-          nix_conf: |
-            extra-substituters = https://cache.homelab.sacha.house?priority=50
-            extra-trusted-public-keys = homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg=
-      # The flake builds its own LLVM, QEMU, OVMF and Odin, which no public
-      # cache holds: restore the prior store and save the built systemBuild,
-      # bootSnapshot, and hostChecks under this commit key for the machine shards.
-      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
-        with:
-          primary-key: check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-${{ github.sha }}
-          restore-prefixes-first-match: |
-            check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-
-            check-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
-            check-${{ runner.os }}-
-          save: true
+      # Nix with the binary cache cache.froment.software; a job with the
+      # permission id-token: write pushes each derivation that it builds.
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
       - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.boot-test.systemBuild .#checks.x86_64-linux.boot-test.bootSnapshot .#checks.x86_64-linux.boot-test.hostChecks
 
   machines:
@@ -69,19 +50,9 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
-        with:
-          nix_conf: |
-            extra-substituters = https://cache.homelab.sacha.house?priority=50
-            extra-trusted-public-keys = homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg=
-      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
-        with:
-          primary-key: check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-${{ github.sha }}
-          restore-prefixes-first-match: |
-            check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-
-            check-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
-            check-${{ runner.os }}-
-          save: false
+      # Nix with the binary cache cache.froment.software; a job with the
+      # permission id-token: write pushes each derivation that it builds.
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
       - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.boot-test.machineShards.shard${{ matrix.shard }}
       - if: failure()
         run: nix develop -c modustool failed_parts

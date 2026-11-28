@@ -7,9 +7,10 @@
 # or an action; the workflow holds no logic of its own.
 #
 # Each action is pinned by the commit of its version. No cache action runs in
-# `build` or `cache`: the cache daemon and its post step would run while the
-# keys are on the disk of the runner. Only the secret-free check jobs use the
-# Nix store cache. The keys are secrets of the environment `release`, and the
+# `build` or `cache`: the upload daemon and its post step would run while the
+# keys are on the disk of the runner. Those two jobs only read the binary
+# cache cache.froment.software, as a substituter. Only the secret-free check
+# jobs push to it. The keys are secrets of the environment `release`, and the
 # cache signing key of the environment `cache`; only a tag v* may use either
 # (secrets/README.md). Each runner is a hosted runner, discarded after its job
 # with the key folder.
@@ -32,42 +33,24 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
-        with:
-          nix_conf: |
-            extra-substituters = https://cache.homelab.sacha.house?priority=50
-            extra-trusted-public-keys = homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg=
-      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
-        with:
-          primary-key: check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-${{ github.sha }}
-          restore-prefixes-first-match: |
-            check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-
-            check-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
-            check-${{ runner.os }}-
-          save: false
+      # Nix with the binary cache cache.froment.software; a job with the
+      # permission id-token: write pushes each derivation that it builds.
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
       - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static
 
   check_build:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
-        with:
-          nix_conf: |
-            extra-substituters = https://cache.homelab.sacha.house?priority=50
-            extra-trusted-public-keys = homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg=
-      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
-        with:
-          primary-key: check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-${{ github.sha }}
-          restore-prefixes-first-match: |
-            check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-
-            check-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
-            check-${{ runner.os }}-
-          save: true
+      # Nix with the binary cache cache.froment.software; a job with the
+      # permission id-token: write pushes each derivation that it builds.
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
       - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.boot-test.systemBuild .#checks.x86_64-linux.boot-test.bootSnapshot .#checks.x86_64-linux.boot-test.hostChecks
 
   check_machines:
@@ -75,24 +58,16 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: nixbuild/nix-quick-install-action@9f63be77f412a248c9d9a65a4c82cf066cdf8f0c # v35
-        with:
-          nix_conf: |
-            extra-substituters = https://cache.homelab.sacha.house?priority=50
-            extra-trusted-public-keys = homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg=
-      - uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7
-        with:
-          primary-key: check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-${{ github.sha }}
-          restore-prefixes-first-match: |
-            check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-
-            check-${{ runner.os }}-
-          save: false
+      # Nix with the binary cache cache.froment.software; a job with the
+      # permission id-token: write pushes each derivation that it builds.
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
       - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.boot-test.machineShards.shard${{ matrix.shard }}
       - if: failure()
         run: nix develop -c modustool failed_parts
@@ -124,6 +99,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            extra-substituters = https://cache.froment.software
+            extra-trusted-public-keys = homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg=
       # The tag must name the release number of the commit.
       - run: nix develop .#release -c modustool release tag-check "$GITHUB_REF_NAME"
       # The key folder, outside the repository, from the secrets of the
@@ -189,6 +168,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
+        with:
+          extra-conf: |
+            extra-substituters = https://cache.froment.software
+            extra-trusted-public-keys = homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg=
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release_boot_image
