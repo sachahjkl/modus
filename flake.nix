@@ -843,17 +843,10 @@
       dontInstall = true;
     };
 
-    # The join of the host checks and of every test part, in the layout that
-    # `modustool screenshots` reads: logs/ and screenshots/. The tool refuses
-    # a join that lacks a part, or where two parts wrote one file.
-    # partOutputs and partDerivations are read by `modustool screenshots` (the
-    # parts that Nix takes from the store), `modustool part_cache` (the
-    # proof that a change of a document runs no part again) and `modustool
-    # failed_parts` (the parts that failed, after a build with --keep-going).
-    # Strided 4-way machine-test shards for CI runners (index % 4 over the
-    # longest-first testPartNames list, matching fuzzChecks). Keeps ci.yml
-    # free of sharding logic while local `nix flake check` still builds
-    # bootTest whole.
+    # Strided 4-way machine-test shards for CI runners (plan value of 4
+    # runners, matching fuzzChecks; index % 4 over the longest-first
+    # testPartNames list). Keeps ci.yml free of sharding logic while local
+    # `nix flake check` still builds bootTest whole.
     machineShardCount = 4;
     machineShardParts = shard:
       builtins.map (entry: entry.name) (
@@ -886,6 +879,13 @@
       shard4 = machineShard 4;
     };
 
+    # The join of the host checks and of every test part, in the layout that
+    # `modustool screenshots` reads: logs/ and screenshots/. The tool refuses
+    # a join that lacks a part, or where two parts wrote one file.
+    # partOutputs and partDerivations are read by `modustool screenshots` (the
+    # parts that Nix takes from the store), `modustool part_cache` (the
+    # proof that a change of a document runs no part again) and `modustool
+    # failed_parts` (the parts that failed, after a build with --keep-going).
     bootTest = pkgs.stdenvNoCC.mkDerivation {
       name = "kernel-boot-test";
       dontUnpack = true;

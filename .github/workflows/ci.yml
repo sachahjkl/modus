@@ -32,7 +32,7 @@ jobs:
             check-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
             check-${{ runner.os }}-
           save: false
-      - run: nix build --no-link .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static
+      - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static
 
   build:
     runs-on: ubuntu-24.04
@@ -67,6 +67,7 @@ jobs:
           primary-key: check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-${{ github.sha }}
           restore-prefixes-first-match: |
             check-build-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}-
+            check-${{ runner.os }}-${{ hashFiles('flake.nix', 'flake.lock') }}
             check-${{ runner.os }}-
           save: false
       - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.boot-test.machineShards.shard${{ matrix.shard }}

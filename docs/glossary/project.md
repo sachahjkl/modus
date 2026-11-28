@@ -908,11 +908,11 @@ Do not use: release pipeline, deploy script.
 
 ### Check workflow
 
-The check workflow is the workflow of GitHub Actions `.github/workflows/ci.yml`, which runs `nix flake check` at each push.
+The check workflow is the workflow of GitHub Actions `.github/workflows/ci.yml`, which builds the derivations of `nix flake check` across parallel runners at each push.
 
-It holds no logic: one step calls Nix. `nix flake check` runs the hooks, the host checks and each part derivation of the machine test in an empty folder. A newer push of the same branch cancels an older run.
+All sharding lives in `flake.nix`. A `static` job builds `pre-commit` and `static`, a `build` job builds `systemBuild`, `bootSnapshot`, and `hostChecks` into the Nix store cache, four `machines` jobs restore that cache to run `boot-test.machineShards.shard1` through `shard4`, and a final `check` job confirms every job succeeded. A newer push of the same branch cancels an older run.
 
-The design: `docs/TOOLS.md`, "The commands of the tool".
+The design: `src/md/infrastructure/full_check.md`, "The derivations of the check".
 
 Do not use: CI pipeline, build job.
 
