@@ -6,7 +6,7 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Next
 
-- **Tier 2 guest bootstrap stages 4 to 8 (`mes` to `Odin`).** Execute the remaining Tier 2 stages (`mes` → `tcc` → `gcc` → `LLVM 18` → `Odin`) inside `guest_builder` once pinned upstream source archives and multi-hour guest build budgets are provisioned, building on the verified `hex0` → `catm` → `M2-Planet` stages and `chibicc`-compiled `lua`, `zstd`, and `sqlite` modules. [Design](src/md/features/bootstrap.md)
+- **Tier 2 guest bootstrap stages 5 to 8 (`tcc` to `Odin`).** Execute the remaining Tier 2 stages (`tcc` → `gcc` → `LLVM 18` → `Odin`) inside `guest_builder` once pinned upstream source archives and multi-hour guest build budgets are provisioned, building on the verified `hex0` → `catm` → `M2-Planet` → `mes` stages and `chibicc`-compiled `lua`, `zstd`, and `sqlite` modules. [Design](src/md/features/bootstrap.md)
 - **The native viewer of the remote display.** A principal sees and drives the desktop of a machine from a program of its own on Linux, macOS and Windows that uses gui_toolkit, with the key that it allowed, in place of the peer of the tool. [Design](src/md/features/remote_display.md)
 
 ## Later
