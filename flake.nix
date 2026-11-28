@@ -446,6 +446,28 @@
       NYACC_SOURCE = "${nyaccSource}";
     };
 
+    # Unpatched upstream TinyCC 0.9.26-1147-gee75a10c archive for Tier 2
+    # bootstrap Stage 5 (tcc-mes and tcc-boot0). Scoped to the default shell,
+    # tool unit tests, and the bootstrap and guest_build machine test parts so
+    # unrelated derivations keep their store hashes.
+    tccSource = pkgs.stdenvNoCC.mkDerivation {
+      name = "tcc-0.9.26-1147-gee75a10c-source";
+      src = pkgs.fetchurl {
+        url = "https://lilypond.org/janneke/tcc/tcc-0.9.26-1147-gee75a10c.tar.gz";
+        hash = "sha256-a4y9Cl/tBjbU8PdjpgMke8GTXiBuHMW9pqKBi6tugZ8=";
+      };
+      dontConfigure = true;
+      dontBuild = true;
+      installPhase = ''
+        runHook preInstall
+        cp -r . $out
+        runHook postInstall
+      '';
+    };
+    tccSources = {
+      TCC_SOURCE = "${tccSource}";
+    };
+
     preCommitCheck = inputs.git-hooks.lib.${system}.run {
       package = pkgs.prek;
       src = ./.;
@@ -697,7 +719,8 @@
         // outsideSources
         // lib.optionalAttrs (part == "bootstrap") cProgramSources
         // lib.optionalAttrs (part == "bootstrap" || part == "guest_build") stage0PosixSources
-        // lib.optionalAttrs (part == "bootstrap" || part == "guest_build") mesSources);
+        // lib.optionalAttrs (part == "bootstrap" || part == "guest_build") mesSources
+        // lib.optionalAttrs (part == "bootstrap" || part == "guest_build") tccSources);
     testParts = lib.genAttrs testPartNames machineTestPart;
 
     # The names of the pictures of docs/screenshots, not their bytes: the
@@ -799,7 +822,8 @@
       // outsideSources
       // cProgramSources
       // stage0PosixSources
-      // mesSources);
+      // mesSources
+      // tccSources);
 
     # Sharded fuzzing (4 balanced strided shards): narrow inputs include only
     # the fuzz runner sources, library/kernel-part sources, font fixtures, and
@@ -1152,7 +1176,8 @@
         // outsideSources
         // cProgramSources
         // stage0PosixSources
-        // mesSources);
+        // mesSources
+        // tccSources);
 
       # The shell of the release workflow: the build tools and the firmware,
       # with no pointer theme of the owner and no hook. `modustool release
