@@ -2,7 +2,7 @@
   description = "A fast, modular operating system, sandboxed by default";
 
   nixConfig = {
-    extra-substituters = ["https://cache.homelab.sacha.house?priority=50"];
+    extra-substituters = ["https://cache.froment.software"];
     extra-trusted-public-keys = ["homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg="];
   };
 
@@ -978,8 +978,8 @@
         hostChecksDerivation = hostChecks.drvPath;
       };
     };
-    # Prebuilt custom toolchain closure for populating the public binary cache
-    # (`nix copy --no-check-sigs --to ssh-ng://homelab .#toolchain`).
+    # The closure of the toolchain that the flake builds itself: the check
+    # workflow pushes it to cache.froment.software with each build.
     toolchainClosure = pkgs.linkFarm "modus-toolchain" [
       {
         name = "odin";

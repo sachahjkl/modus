@@ -133,7 +133,7 @@ The release workflow, `.github/workflows/release.yml`, runs on a tag `v*`. Each 
    - `publish`: `contents: write`, no key, no code of the repository: `gh release create <tag> --verify-tag --notes-file build/release_notes.md` with the files of the artifact.
    - `cache`: after `publish`, the environment `cache`, `contents: read`, a bound of the whole job, the cache signing key alone: `key write cache`, `cache-put cache.modus.systems:5010 ... release <boot image>`, then `cache-get ... release <boot image>`, which reads each file and the realisation back. A failed upload leaves the release published and fails this job ([cache_publication.md](cache_publication.md)).
 
-Each action is pinned by the commit of its version, with the version in a comment: a moved tag of an action cannot change the code that runs beside the keys. No cache action runs in `build` or `cache`: its daemon and its post step would run while the keys are on the disk. Only the secret-free check jobs restore or save the Nix store cache. Each job runs on a separate hosted runner, which is discarded after the job with any key folder; a runner that stays would keep the keys.
+Each action is pinned by the commit of its version, with the version in a comment: a moved tag of an action cannot change the code that runs beside the keys. No cache action runs in `build` or `cache`: its upload daemon and its post step would run while the keys are on the disk. These two jobs read the binary cache `cache.froment.software` as a substituter only. Only the secret-free check jobs push to it. Each job runs on a separate hosted runner, which is discarded after the job with any key folder; a runner that stays would keep the keys.
 
 ## Refused forms
 

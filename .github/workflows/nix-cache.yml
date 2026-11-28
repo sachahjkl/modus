@@ -1,0 +1,26 @@
+# Each push to master builds the packages of the flake and pushes them to
+# the binary cache cache.froment.software, so `nix run github:sachahjkl/modus`
+# downloads modustool and `nix run github:sachahjkl/modus#try` downloads its
+# launcher instead of building them (src/md/infrastructure/full_check.md).
+name: nix cache
+
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+concurrency:
+  group: nix-cache-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  default:
+    uses: sachahjkl/deployment-actions/.github/workflows/nix-package.yml@v6.2.0
+  try:
+    uses: sachahjkl/deployment-actions/.github/workflows/nix-package.yml@v6.2.0
+    with:
+      package: try
