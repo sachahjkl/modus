@@ -66,7 +66,8 @@ Site_Flake_Fetcher :: struct {
 //   buildTools = [<item> <item> ...];
 //   config.allowUnfreePredicate = package: inputs.nixpkgs.lib.getName package == "<name>";
 //   <fetcher> = name: hash: (and its url line)
-//   "<font>=${<fetcher> "<file>" "<hash>"}" or "<font>=${pkgs.<package>}/<path>"
+//   <binding> = <fetcher> "<file>" "<hash>";
+//   "<font>=${<fetcher> "<file>" "<hash>"}", "<font>=${<binding>}" or "<font>=${pkgs.<package>}/<path>"
 //   OVMF_CODE = "${pkgs.<package>.fd}/<path>";
 //   FONT_SOURCE = "${pkgs.<package>}/<path>";
 Site_Flake :: struct {
@@ -102,6 +103,9 @@ site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string
 	lines := foundation.lines_of_text(content)
 	odin_line := -1
 	current_fetcher := ""
+	// A file of a fetcher bound to a name, so that the list of the software
+	// bill of materials reads the same fetch.
+	bound_files := make(map[string]Site_Flake_Source, context.temp_allocator)
 	for raw_line, index in lines {
 		line := strings.trim_space(raw_line)
 		switch {
@@ -134,6 +138,23 @@ site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string
 				flake.fetchers[current_fetcher] = {owner = parts[0], repository = parts[1], commit = parts[2]}
 			}
 			current_fetcher = ""
+		case strings.has_suffix(line, "\";") && strings.index_byte(line, ' ') > 0 && strings.index_byte(line, ' ') == strings.index(line, " = ") && !strings.has_prefix(line[strings.index(line, " = ") + len(" = "):], "\""):
+			// "<binding> = <fetcher> "<file>" "<hash>";" when <fetcher> is a fetcher.
+			binding := line[:strings.index(line, " = ")]
+			rest := line[len(binding) + len(" = "):]
+			space := strings.index_byte(rest, ' ')
+			if space > 0 {
+				if _, is_fetcher := flake.fetchers[rest[:space]]; is_fetcher {
+					source := Site_Flake_Source{fetcher = rest[:space]}
+					end: int
+					found, hash_found: bool
+					source.file, end, found = foundation.quoted_text_after(rest, space)
+					source.hash, _, hash_found = foundation.quoted_text_after(rest, end)
+					if found && hash_found {
+						bound_files[binding] = source
+					}
+				}
+			}
 		case strings.has_prefix(line, "OVMF_CODE = "):
 			flake.firmware_package = site_package_after(line)
 		case strings.has_prefix(line, "FONT_SOURCE = "):
@@ -146,6 +167,8 @@ site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string
 			source: Site_Flake_Source
 			if strings.has_prefix(rest, "pkgs.") {
 				source.nix_package = site_package_after(line)
+			} else if bound, is_bound := bound_files[strings.trim_suffix(strings.trim_suffix(rest, "\""), "}")]; is_bound {
+				source = bound
 			} else {
 				space := strings.index_byte(rest, ' ')
 				if space < 0 {

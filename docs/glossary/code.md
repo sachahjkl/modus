@@ -784,6 +784,26 @@ The design: `src/md/features/declarations.md`, "One parser, one lazy evaluator, 
 
 Do not use: handle (for this), pointer, thunk (for this).
 
+### Canonical output
+
+The canonical output is the value of a declaration as the evaluator writes it: a header, then each value as a tag and its bytes, with the fields of a record in the byte order of their names.
+
+The evaluation process gives it to its caller, which checks it whole before it reads it (`declaration_eval.output_validate`). Its bytes are the same for the same value, whatever the text that gave it, so a hash of it names the value. A refusal has the same header, with its failure kind and its place. It is not the text of the declaration.
+
+The design: `src/md/features/declarations.md`, "Text stops at the evaluation".
+
+Do not use: serialization, dump, AST.
+
+### JSON projection
+
+The JSON projection is the JSON form of the canonical output of a declaration, which `modustool lex eval --json` writes on demand for a program of the host.
+
+A text, an integer within ±(2^53 − 1), a boolean, a list and a record are their JSON forms; each other kind is an object with one key that starts with `$` (`{"$hash": "blake3:..."}`), which no field of a record can have. Two values never have one form, and a function has none. It is never stored: Lex stays the one source of the value.
+
+The design: `src/md/features/lex_json_projection.md`.
+
+Do not use: JSON export, JSON lock, conversion.
+
 ### Plan
 
 A plan is the typed record that an evaluation gives and the root service applies: the hashes of modules, start rows, wirings, rows of the disk grant table, settings and a substitution policy.

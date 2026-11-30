@@ -932,11 +932,12 @@ modustool: src/library/modus/contract/root_delegation/role_catalog.odin:368: the
 
 ## The reuse list
 
-`CREDITS.md` is the one checked document for reused code, reimplemented algorithms, design inspirations, and upstream funding links. `modustool check` runs `reuse_list_check` (`tools/modustool/checks/reuse_list.odin`), which verifies all three tables of `CREDITS.md` and compares Reused code with the records of the repository. The design: `src/md/infrastructure/credits_and_licences.md`.
+`CREDITS.md` is the one checked document for reused code, the licenses of the build inputs, reimplemented algorithms, design inspirations, and upstream funding links. `modustool check` runs `reuse_list_check` (`tools/modustool/checks/reuse_list.odin`), which verifies all four tables of `CREDITS.md` and compares Reused code with the records of the repository. The design: `src/md/infrastructure/credits_and_licences.md`.
 
-**The form of the three tables.**
+**The form of the four tables.**
 
 - `## Reused code`: `| Work | Place | Upstream | Authors | License | License file | Funding |`. `Place` and `License file` are code spans; `License` is an SPDX expression (or `NONE`); every cell is non-empty (`—` for Funding when none is known).
+- `## Build inputs`: `| Input | Upstream | License | Funding |`. `Input` is a code span, the name of a component of the software bill of materials, and no two rows share it; `License` is an SPDX expression (identifiers joined by `OR`, `AND` and `WITH`); every cell is non-empty. `modustool sbom` refuses a row that names no component whose record lacks a license ("The software bill of materials").
 - `## Reimplemented algorithms`: `| Algorithm | Authors | Upstream | Reference license | Place | Funding |`. `Place` is a code span naming an existing path in `src/`; every cell is non-empty.
 - `## Inspirations`: `| System or idea | Authors | Took and left | Link | Funding |`. Every cell is non-empty and no two rows share a system or idea name.
 
@@ -968,6 +969,36 @@ modustool: docs/PROPERTIES.md: the package core:reflect of the Odin compiler (`c
 ```
 
 **What it does not prove.** It does not read a license at the source of a work: it compares the list with what the repository recorded when the work was taken. A new source of a work is a new record, in the same commit. A package that an imported package of `core:` imports in its turn is not named: it has the same license and the same license file.
+
+## The software bill of materials
+
+`modustool sbom` writes the dependencies of modus as a CycloneDX 1.6 document in JSON, for a scanner of known faults and licenses (OSV-Scanner, Dependency-Track, the dependency submission of GitHub). The design: `src/md/infrastructure/software_bill_of_materials.md`.
+
+```
+nix develop -c modustool sbom --output build/sbom.cdx.json
+nix develop -c modustool sbom --timestamp 2026-11-30T12:00:00Z | jq '.components | length'
+```
+
+**The records.** The command reads each fact from its one record:
+
+| Components | Record | License |
+|---|---|---|
+| The inputs of the flake | `flake.lock`, each node but the root | The row of the input in `CREDITS.md`, section Build inputs |
+| The sources that the flake fetches and the packages of Nixpkgs that the build and the tests use | The JSON list that `flake.nix` writes at evaluation, named by `MODUS_SBOM_COMPONENTS` in the development shell and in the check `static` | The `meta.license` of the package; for a fetch, its row of Build inputs |
+| The copies that the repository holds | Each row of Reused code whose place is a path of the repository | The License cell of the row |
+| The pins | `pins.lex` at the root when it exists, read through `lex eval --json` | The row of the pin in Build inputs |
+
+A row of Reused code whose place is an import path (`base:runtime`) is a part of the component `odin`.
+
+**The document.** The root component is `modus` at `RELEASE_NUMBER`. Each component has a `bom-ref` (`flake:`, `source:`, `package:`, `copy:` or `pin:`, then its name or its place), a purl, a SHA-256 hash and an SPDX expression; a copy and a pin also have a BLAKE3 hash. The properties `modus:sha256_of` and `modus:blake3_of` say what each hash covers: `file`, `nix_output` (the output of a fetch as Nix checks it, not the bytes of the download), `listing` (the files of a folder), or `tree` (the tree hash of modus). The components are in the order of their references; the document has no time unless `--timestamp` gives one; its serial number is a UUID of version 8 made from the BLAKE3 hash of the document with no serial number. Two runs on the same records write the same bytes.
+
+**The faults.** The command writes nothing and prints each fault: a component with no license (the sentence names it and the section Build inputs), with no hash, no version, no address, or a type that CycloneDX does not name; two components with one reference; a row of Build inputs that names no component whose record lacks a license; a type of `flake.lock` other than `github` and `tarball`; a pin with no `address`, `commit`, `nix_archive_hash` or `tree`; and a shell with no `MODUS_SBOM_COMPONENTS`.
+
+```
+modustool: sbom: the component tool has no license: its record gives none, and docs/CREDITS.md, section Build inputs, has no row for it
+```
+
+**The check.** `modustool check static` writes the document to `build/sbom.cdx.json` and fails on any fault.
 
 ## The similarity finder
 
@@ -1309,6 +1340,8 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `module-hashes write <file>`, `module-hashes compare <file>` | Records the hash of each module of the build in a file, or compares the build with such a record and fails when a module has another hash ("The hashes of the modules of two builds") |
 | `site` | Writes the site in `build/site/` |
 | `browser-machine`, `browser-machine boot [<boot image>]`, `browser-machine console` | Builds the kernel for `freestanding_wasm64p32` in `build/browser_machine/modulus_kernel.wasm`, refuses a file whose imports are not the six functions of `modus_page` or whose exports are not `memory`, `entry` and `modus_processor_loop_run`, and writes the page of the browser machine, its worker, the host of the kernel and the boot image of the build beside it. Beside each signed boot image of the page it writes `<image>.trust`, the hash of its system description in hexadecimal, which the worker of the page gives to the trust of the boot record. `boot` first runs the tests of the stage tracker of the host in Node, as `modustool check` does, then starts the kernel in Node 24 with the host of the page, prints the time of each stage of the start as a measure, prints its serial port, and fails with no line `kernel: ok`, with a boot image and no line of the stage of the root service, or on a trap of WebAssembly. It then runs a copy of the image with one byte of the module `console` changed, `damaged_module.image`, and fails unless the root service writes the fact `root.Image_File_Hash_Wrong` at the load of that module: a line of the module `root`, with the module tag of `root`, the key tag of that fact, and the name `console` as its one value. It also fails on a line of `console`: the changed module must not run. Each run ends when the machine stops, or at the hang bound (`src/md/features/browser_machine.md`, "The page and its host"). `console` then writes the console page, `console/index.html`, and its signed boot image, `console.image`, from the boot image of the build: the console and `dom_terminal` on the second serial port, with no compositor, drawing module, input service or font; it refuses an image that would hold one (`src/md/features/console_renderers.md`, "The console image") |
+| `lex fmt [--check] <file>...`, `lex lint <file>...`, `lex eval <file> [--json]` | Format, lint, or evaluate a Lex declaration file with the one evaluator; `eval` prints the value in Lex notation, or its JSON projection with `--json` (`docs/LEX.md`, section 9; `src/md/features/lex_json_projection.md`) |
+| `sbom [--format cyclonedx] [--output <file>] [--timestamp <time>]` | Writes the software bill of materials of modus, a CycloneDX 1.6 document, to the file or to the standard output ("The software bill of materials") |
 | `changelog ...`, `news ...`, `release_number` | The fragments of the changelog and its releases, the news entries, the number of the newest release |
 | `ship step`, `ship correction`, `ship <release number>` | The release in one command: the changelog, a commit, a signed release tag, one atomic push to `master` ("The release") |
 | `queue <branch>...` | Merges a batch of branches into `master` after one full check, splits a batch that fails in halves to name the branch at fault, pushes `master`, and removes the merged branches and their worktrees ("The merge queue") |
@@ -1346,6 +1379,8 @@ Each package is a folder of `tools/modustool`. A package imports only the packag
 | `machine` | QEMU, the parts of the machine test with their scenarios, the peer, the films, the measure runs, and the fuzzing of the kernel operations on machines | `foundation`, `resources`, `build`, `checks`, `fuzz` |
 | `site` | The pages of the site, the byte layouts, and the pointers of an intent file | `foundation`, `resources`, `build`, `checks` |
 | `pins` | The read of `project.lex` and `pins.lex` through the evaluator of Lex, the canonical pins form, the tree hash of a folder of the host, the resolve on the host, and the reader of `pins.lex` for Nix | `foundation` |
+| `lex_cli` | The commands `lex fmt`, `lex lint` and `lex eval`, and the JSON projection of a canonical output | `foundation` |
+| `sbom` | The software bill of materials: the readers of its records and the CycloneDX writer | `foundation`, `build`, `checks`, `lex_cli` |
 
 The command package is `tools/modustool` itself: `main.odin` holds the table of the commands, its dispatch, and the commands that reach several packages: `run`, `test`, `screenshots`, `measure`, `check` and `fuzz`. It is the only package that imports all the others, and it gives its table to the site as an argument.
 

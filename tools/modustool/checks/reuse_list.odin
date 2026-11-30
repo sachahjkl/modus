@@ -20,6 +20,10 @@ REUSE_LIST_HEADING :: "## Reused code"
 REUSE_LIST_HEADER_ROW :: "| Work | Place | Upstream | Authors | License | License file | Funding |"
 REUSE_LIST_COLUMN_COUNT :: 7
 
+CREDITS_BUILD_INPUTS_HEADING :: "## Build inputs"
+CREDITS_BUILD_INPUTS_HEADER_ROW :: "| Input | Upstream | License | Funding |"
+CREDITS_BUILD_INPUTS_COLUMN_COUNT :: 4
+
 CREDITS_ALGORITHMS_HEADING :: "## Reimplemented algorithms"
 CREDITS_ALGORITHMS_HEADER_ROW :: "| Algorithm | Authors | Upstream | Reference license | Place | Funding |"
 CREDITS_ALGORITHMS_COLUMN_COUNT :: 6
@@ -60,6 +64,16 @@ Reuse_Row :: struct {
 	funding:      string,
 }
 
+// One row of the Build inputs table: the license of a source that the build
+// fetches or pins, whose own record gives none.
+Build_Input_Row :: struct {
+	line:     int,
+	input:    string, // The name of the component in the software bill of materials.
+	upstream: string,
+	license:  string,
+	funding:  string,
+}
+
 // One row of the Reimplemented algorithms table.
 Algorithm_Row :: struct {
 	line:              int,
@@ -81,16 +95,18 @@ Inspiration_Row :: struct {
 	funding:       string,
 }
 
-// All three tables parsed from docs/CREDITS.md.
+// All four tables parsed from docs/CREDITS.md.
 Credits_Document :: struct {
 	reused:       []Reuse_Row,
+	build_inputs: []Build_Input_Row,
 	algorithms:   []Algorithm_Row,
 	inspirations: []Inspiration_Row,
 }
 
 // reuse_license_is_spdx_expression tells whether a cell is an SPDX
-// identifier, or identifiers joined by OR and AND. Words such as "SIL OFL
-// 1.1" are refused: a reader must find the license by its identifier.
+// identifier, or identifiers joined by OR, AND and WITH (an exception after
+// WITH). Words such as "SIL OFL 1.1" are refused: a reader must find the
+// license by its identifier.
 reuse_license_is_spdx_expression :: proc(cell: string) -> bool {
 	words := strings.split(cell, " ", context.temp_allocator)
 	if len(words) % 2 == 0 {
@@ -98,12 +114,12 @@ reuse_license_is_spdx_expression :: proc(cell: string) -> bool {
 	}
 	for word, index in words {
 		if index % 2 == 1 {
-			if word != "OR" && word != "AND" {
+			if word != "OR" && word != "AND" && word != "WITH" {
 				return false
 			}
 			continue
 		}
-		if word == "" || word == "OR" || word == "AND" {
+		if word == "" || word == "OR" || word == "AND" || word == "WITH" {
 			return false
 		}
 		for character in transmute([]u8)word {
@@ -126,6 +142,7 @@ reuse_code_span :: proc(cell: string) -> (text: string, found: bool) {
 Credits_Section :: enum {
 	None,
 	Reused_Code,
+	Build_Inputs,
 	Reimplemented_Algorithms,
 	Inspirations,
 }
@@ -146,15 +163,17 @@ credits_table_cells :: proc(line: string) -> []string {
 	return raw
 }
 
-// credits_parse reads all three tables of docs/CREDITS.md: Reused code,
-// Reimplemented algorithms, and Inspirations.
+// credits_parse reads all four tables of docs/CREDITS.md: Reused code,
+// Build inputs, Reimplemented algorithms, and Inspirations.
 credits_parse :: proc(document: string, problems: ^[dynamic]string) -> Credits_Document {
 	reused := make([dynamic]Reuse_Row, context.temp_allocator)
+	build_inputs := make([dynamic]Build_Input_Row, context.temp_allocator)
 	algorithms := make([dynamic]Algorithm_Row, context.temp_allocator)
 	inspirations := make([dynamic]Inspiration_Row, context.temp_allocator)
 
 	section: Credits_Section = .None
 	found_reused := false
+	found_build_inputs := false
 	found_algorithms := false
 	found_inspirations := false
 	table_line := 0
@@ -167,6 +186,9 @@ credits_parse :: proc(document: string, problems: ^[dynamic]string) -> Credits_D
 			case REUSE_LIST_HEADING:
 				section = .Reused_Code
 				found_reused = true
+			case CREDITS_BUILD_INPUTS_HEADING:
+				section = .Build_Inputs
+				found_build_inputs = true
 			case CREDITS_ALGORITHMS_HEADING:
 				section = .Reimplemented_Algorithms
 				found_algorithms = true
@@ -229,6 +251,48 @@ credits_parse :: proc(document: string, problems: ^[dynamic]string) -> Credits_D
 				append(problems, fmt.tprintf("%s:%d: a row of Reused code has an empty Funding cell (use — when none is known)", REUSE_LIST_DOCUMENT, number))
 			case:
 				append(&reused, row)
+			}
+
+		case .Build_Inputs:
+			if table_line == 1 {
+				if line != CREDITS_BUILD_INPUTS_HEADER_ROW {
+					append(problems, fmt.tprintf("%s:%d: the header of %s must be %q", REUSE_LIST_DOCUMENT, number, CREDITS_BUILD_INPUTS_HEADING, CREDITS_BUILD_INPUTS_HEADER_ROW))
+				}
+				continue
+			}
+			if table_line == 2 {
+				continue
+			}
+			cells := credits_table_cells(line)
+			if len(cells) != CREDITS_BUILD_INPUTS_COLUMN_COUNT {
+				append(problems, fmt.tprintf("%s:%d: a row of Build inputs has %d cells, not %d", REUSE_LIST_DOCUMENT, number, len(cells), CREDITS_BUILD_INPUTS_COLUMN_COUNT))
+				continue
+			}
+			input, input_found := reuse_code_span(cells[0])
+			row := Build_Input_Row {
+				line     = number,
+				input    = input,
+				upstream = cells[1],
+				license  = cells[2],
+				funding  = cells[3],
+			}
+			duplicate := false
+			for earlier in build_inputs {
+				duplicate ||= earlier.input == row.input
+			}
+			switch {
+			case !input_found:
+				append(problems, fmt.tprintf("%s:%d: the input of a row of Build inputs is one code span: the name of a component", REUSE_LIST_DOCUMENT, number))
+			case duplicate:
+				append(problems, fmt.tprintf("%s:%d: the input %s has two rows in Build inputs", REUSE_LIST_DOCUMENT, number, row.input))
+			case row.upstream == "":
+				append(problems, fmt.tprintf("%s:%d: a row of Build inputs has an empty Upstream cell", REUSE_LIST_DOCUMENT, number))
+			case !reuse_license_is_spdx_expression(row.license):
+				append(problems, fmt.tprintf("%s:%d: the license %q is not an SPDX identifier, or identifiers joined by OR, AND and WITH", REUSE_LIST_DOCUMENT, number, row.license))
+			case row.funding == "":
+				append(problems, fmt.tprintf("%s:%d: a row of Build inputs has an empty Funding cell (use — when none is known)", REUSE_LIST_DOCUMENT, number))
+			case:
+				append(&build_inputs, row)
 			}
 
 		case .Reimplemented_Algorithms:
@@ -315,13 +379,16 @@ credits_parse :: proc(document: string, problems: ^[dynamic]string) -> Credits_D
 	if !found_reused {
 		append(problems, fmt.tprintf("%s: no section %q", REUSE_LIST_DOCUMENT, REUSE_LIST_HEADING))
 	}
+	if !found_build_inputs {
+		append(problems, fmt.tprintf("%s: no section %q", REUSE_LIST_DOCUMENT, CREDITS_BUILD_INPUTS_HEADING))
+	}
 	if !found_algorithms {
 		append(problems, fmt.tprintf("%s: no section %q", REUSE_LIST_DOCUMENT, CREDITS_ALGORITHMS_HEADING))
 	}
 	if !found_inspirations {
 		append(problems, fmt.tprintf("%s: no section %q", REUSE_LIST_DOCUMENT, CREDITS_INSPIRATIONS_HEADING))
 	}
-	return Credits_Document{reused = reused[:], algorithms = algorithms[:], inspirations = inspirations[:]}
+	return Credits_Document{reused = reused[:], build_inputs = build_inputs[:], algorithms = algorithms[:], inspirations = inspirations[:]}
 }
 
 // reuse_list_problems checks all three tables of docs/CREDITS.md against

@@ -16,11 +16,31 @@ Do not use: principle (for this), requirement, axiom.
 
 The reuse list is the "Reused code" table of `docs/CREDITS.md` that names each reused work: a work of others that the system ships in a module or in the boot image, or that the repository holds as a copy.
 
-Each row gives the work, its place in the repository, its upstream project, its authors, its license as an SPDX identifier, the file with the text of that license, and an upstream funding link. A font subset, a pointer theme, the copied cryptography and each portrait of the hall of fame are reused works. A tool of the host that builds or tests the system (QEMU, the compiler) is not, and neither is a design or a standard that the system follows. `modustool check` compares the list with the records of the repository.
+Each row gives the work, its place in the repository, its upstream project, its authors, its license as an SPDX identifier, the file with the text of that license, and an upstream funding link. A font subset, a pointer theme, the copied cryptography and each portrait of the hall of fame are reused works. A tool of the host that builds or tests the system (QEMU, the compiler) is not, and neither is a design or a standard that the system follows. `modustool check` compares it with the records of the repository.
 
 The design: `src/md/infrastructure/credits_and_licences.md`.
 
-Do not use: third-party list, dependency list, bill of materials.
+Do not use: third-party list, dependency list.
+
+### Build input
+
+A build input is a source that the build fetches or pins and whose own record gives no license: an input of `flake.lock`, a fetch of `flake.nix`, or a pin of `pins.lex`.
+
+The section "Build inputs" of `docs/CREDITS.md` gives the license of each one, under the name of its component in the software bill of materials. A package of Nixpkgs is not a build input: its record holds its license. A reused work is a copy that the system ships; a build input is what the build reads. Example: `chibicc`, the source of the C compiler at one commit.
+
+The design: `src/md/infrastructure/software_bill_of_materials.md`.
+
+Do not use: dependency (for this), vendored source.
+
+### Software bill of materials
+
+The software bill of materials is the CycloneDX document of every work that modus builds with, tests with, or holds a copy of, with its version, its address, its hashes and its license.
+
+`modustool sbom` computes it from the records: `flake.lock`, the list that `flake.nix` writes from its fetches and its packages, the reuse list, the build inputs and `pins.lex`. It is never stored in the repository: the same records give the same bytes, and its serial number comes from its hash. A scanner reads it for the known faults and the licenses of each component.
+
+The design: `src/md/infrastructure/software_bill_of_materials.md`.
+
+Do not use: SBOM (in prose), dependency list, manifest.
 
 ### Step
 

@@ -41,7 +41,11 @@ REUSE_TEST_ALGO_SECTION :: "\n" + CREDITS_ALGORITHMS_HEADING + "\n\n" + CREDITS_
 REUSE_TEST_INSP_SECTION :: "\n" + CREDITS_INSPIRATIONS_HEADING + "\n\n" + CREDITS_INSPIRATIONS_HEADER_ROW + "\n|---|---|---|---|---|\n" +
 	"| seL4 | seL4 Foundation | Took microkernel; left proofs. | https://sel4.systems/ | https://sel4.systems/Foundation/Donate/ |\n"
 
-REUSE_TEST_TAIL :: REUSE_TEST_ALGO_SECTION + REUSE_TEST_INSP_SECTION
+REUSE_TEST_BUILD_HEAD :: "\n" + CREDITS_BUILD_INPUTS_HEADING + "\n\n" + CREDITS_BUILD_INPUTS_HEADER_ROW + "\n|---|---|---|---|\n"
+
+REUSE_TEST_BUILD_SECTION :: REUSE_TEST_BUILD_HEAD + "| `nixpkgs` | Nixpkgs | MIT | — |\n| `patch` | LLVM | Apache-2.0 WITH LLVM-exception | — |\n"
+
+REUSE_TEST_TAIL :: REUSE_TEST_BUILD_SECTION + REUSE_TEST_ALGO_SECTION + REUSE_TEST_INSP_SECTION
 
 REUSE_TEST_GOOD_LIST :: REUSE_TEST_HEAD +
 	"| Font A, as a subset | `resources/fonts/a.ttf` | Font A | Author A | OFL-1.1 | `resources/fonts/OFL.txt` | — |\n" +
@@ -110,6 +114,7 @@ reuse_list_refuses_a_row_out_of_its_form :: proc(t: ^testing.T) {
 	}
 	no_sections := reuse_list_problems("# Credits\n", nil, reuse_test_every_file_exists)
 	testing.expect(t, reuse_test_some_problem_holds(no_sections, "no section", REUSE_LIST_HEADING))
+	testing.expect(t, reuse_test_some_problem_holds(no_sections, "no section", CREDITS_BUILD_INPUTS_HEADING))
 	testing.expect(t, reuse_test_some_problem_holds(no_sections, "no section", CREDITS_ALGORITHMS_HEADING))
 	testing.expect(t, reuse_test_some_problem_holds(no_sections, "no section", CREDITS_INSPIRATIONS_HEADING))
 }
@@ -200,4 +205,34 @@ reuse_list_of_the_repository_is_whole :: proc(t: ^testing.T) {
 		runtime_found ||= work.place == REUSE_COMPILER_RUNTIME
 	}
 	testing.expect(t, runtime_found)
+}
+
+@(test)
+credits_build_inputs_read_and_refusals :: proc(t: ^testing.T) {
+	problems := make([dynamic]string, context.temp_allocator)
+	credits := credits_parse(REUSE_TEST_GOOD_LIST, &problems)
+	testing.expect_value(t, len(problems), 0)
+	testing.expect_value(t, len(credits.build_inputs), 2)
+	testing.expect_value(t, credits.build_inputs[0].input, "nixpkgs")
+	testing.expect_value(t, credits.build_inputs[1].license, "Apache-2.0 WITH LLVM-exception")
+	cases := [?]struct {
+		row:   string,
+		words: string,
+	} {
+		{"| nixpkgs | Nixpkgs | MIT | — |\n", "one code span"},
+		{"| `a` | A | MIT | — |\n| `a` | A | MIT | — |\n", "two rows"},
+		{"| `a` | | MIT | — |\n", "empty Upstream"},
+		{"| `a` | A | The MIT License | — |\n", "not an SPDX identifier"},
+		{"| `a` | A | MIT WITH | — |\n", "not an SPDX identifier"},
+		{"| `a` | A | WITH MIT | — |\n", "not an SPDX identifier"},
+		{"| `a` | A | MIT | |\n", "empty Funding"},
+		{"| `a` | A | MIT |\n", "cells"},
+	}
+	for test_case in cases {
+		text := strings.concatenate({REUSE_TEST_HEAD, REUSE_TEST_BUILD_HEAD, test_case.row, REUSE_TEST_ALGO_SECTION, REUSE_TEST_INSP_SECTION}, context.temp_allocator)
+		clear(&problems)
+		_ = credits_parse(text, &problems)
+		testing.expectf(t, reuse_test_some_problem_holds(problems[:], test_case.words), "the row %q gives no problem with %q", test_case.row, test_case.words)
+	}
+	testing.expect(t, reuse_license_is_spdx_expression("Apache-2.0 WITH LLVM-exception"))
 }

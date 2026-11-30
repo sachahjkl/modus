@@ -786,7 +786,7 @@ site_credits_link_cell :: proc(b: ^strings.Builder, value: string) {
 	}
 }
 
-// site_credits_tables writes the three tables of docs/CREDITS.md onto the
+// site_credits_tables writes the four tables of docs/CREDITS.md onto the
 // "Credits and licences" page.
 site_credits_tables :: proc(site: ^Site, b: ^strings.Builder, credits: checks.Credits_Document) {
 	strings.write_string(b, "<h2 id=\"reused-code\">Reused code</h2>\n")
@@ -803,6 +803,18 @@ site_credits_tables :: proc(site: ^Site, b: ^strings.Builder, credits: checks.Cr
 		strings.write_string(b, "</tr>\n")
 	}
 	site_table_end(b, reused_table)
+
+	strings.write_string(b, "<h2 id=\"build-inputs\">Build inputs</h2>\n")
+	inputs_table := site_table_start(b, "Build inputs", {{"Input", .Name}, {"Upstream", .Short}, {"License", .Short}, {"Funding", .Short}}, {.None, .None, .None, .None})
+	for row in credits.build_inputs {
+		strings.write_string(b, "<tr>")
+		site_cell(b, row.input, "code")
+		site_cell(b, row.upstream)
+		site_cell(b, row.license, "code")
+		site_credits_link_cell(b, row.funding)
+		strings.write_string(b, "</tr>\n")
+	}
+	site_table_end(b, inputs_table)
 
 	strings.write_string(b, "<h2 id=\"reimplemented-algorithms\">Reimplemented algorithms</h2>\n")
 	algo_table := site_table_start(b, "Reimplemented algorithms", {{"Algorithm", .Prose}, {"Authors", .Prose}, {"Upstream", .Short}, {"Reference license", .Short}, {"Place", .Name}, {"Funding", .Short}}, {.None, .None, .None, .None, .File, .None})

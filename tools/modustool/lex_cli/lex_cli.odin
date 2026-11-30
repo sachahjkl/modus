@@ -1,9 +1,11 @@
-// Host CLI subcommands for canonical Lex formatting and static linting
-// (`modustool lex fmt [--check] <file>...` and `modustool lex lint <file>...`).
+// Host CLI subcommands for canonical Lex formatting, static linting and
+// evaluation (`modustool lex fmt [--check] <file>...`, `modustool lex lint
+// <file>...` and `modustool lex eval <file> [--json]`).
 package lex_cli
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "modus:lex_parser"
 import "modus:lex_tools"
 import "modustool:foundation"
@@ -26,6 +28,8 @@ run_lex_cli :: proc(args: []string) -> int {
 		return run_lex_fmt(args[1:])
 	case "lint":
 		return run_lex_lint(args[1:])
+	case "eval":
+		return run_lex_eval(args[1:])
 	case:
 		fmt.eprintfln("modustool: lex: unknown subcommand %q", args[0])
 		lex_cli_print_usage()
@@ -37,6 +41,57 @@ run_lex_cli :: proc(args: []string) -> int {
 lex_cli_print_usage :: proc() {
 	fmt.eprintln("usage: modustool lex fmt [--check] <file>...")
 	fmt.eprintln("       modustool lex lint <file>...")
+	fmt.eprintln("       modustool lex eval <file> [--json]")
+}
+
+// run_lex_eval evaluates one .lex file with the one evaluator and prints
+// its value in Lex notation, or its JSON projection with `--json`
+// (src/md/features/lex_json_projection.md).
+run_lex_eval :: proc(args: []string) -> int {
+	form := Value_Form.Lex
+	path := ""
+	for arg in args {
+		if arg == "--json" {
+			form = .Json
+		} else if len(arg) > 0 && arg[0] == '-' {
+			fmt.eprintfln("modustool: lex eval: unknown option %q", arg)
+			lex_cli_print_usage()
+			return foundation.EXIT_USAGE
+		} else if path != "" {
+			fmt.eprintln("modustool: lex eval: one file only")
+			lex_cli_print_usage()
+			return foundation.EXIT_USAGE
+		} else {
+			path = arg
+		}
+	}
+	if path == "" {
+		lex_cli_print_usage()
+		return foundation.EXIT_USAGE
+	}
+	text, problem := lex_eval_text(path, form)
+	if problem != "" {
+		fmt.eprintfln("modustool: lex eval: %s", problem)
+		return foundation.EXIT_FAILURE
+	}
+	fmt.print(text)
+	return 0
+}
+
+// lex_eval_text evaluates the file at path and gives its value in form,
+// with a newline at its end.
+lex_eval_text :: proc(path: string, form: Value_Form, allocator := context.allocator) -> (text: string, problem: string) {
+	output, refusal := lex_evaluate_file(path, context.temp_allocator)
+	if refusal != "" {
+		return "", refusal
+	}
+	builder := strings.builder_make(allocator)
+	if write_problem := lex_write_output(&builder, output, form); write_problem != "" {
+		strings.builder_destroy(&builder)
+		return "", fmt.tprintf("%s: the value of the declaration was not written: %s", path, write_problem)
+	}
+	strings.write_byte(&builder, '\n')
+	return strings.to_string(builder), ""
 }
 
 // run_lex_fmt formats one or more `.lex` files in place, or verifies they

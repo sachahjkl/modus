@@ -212,4 +212,4 @@ lexicon {
 
 ## State
 
-Left: each layer above. Today the reader of a project refuses each field other than `source`, `development`, `inputs` and `outputs` with `Unknown_Field`, and the system has no command of a bill of materials.
+Left: each layer above. Today the reader of a project refuses each field other than `source`, `development`, `inputs` and `outputs` with `Unknown_Field`, and no command writes the bill of materials of a lexicon: `modustool sbom` writes the one of modus ([../infrastructure/software_bill_of_materials.md](../infrastructure/software_bill_of_materials.md)).

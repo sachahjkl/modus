@@ -513,17 +513,24 @@ error: Rectangle has no field widht; its fields are x, y, width, height
 | Update pinned declaration inputs in `pins.lex` | `projects.update(kernel)`, `projects.update(kernel, inputs.gt)` |
 | Enter and leave the console of a project | `projects.enter(kernel)`, then `exit()` |
 
-## 9. Formatting and linting (`modustool lex`)
+## 9. Formatting, linting and evaluation (`modustool lex`)
 
-`modustool` includes a canonical formatter and a static linter backed by the freestanding `modus:lex_tools` package (`src/md/features/lex_tools.md`).
+`modustool` includes a canonical formatter and a static linter backed by the freestanding `modus:lex_tools` package (`src/md/features/lex_tools.md`), and an evaluation through the one evaluator (`src/md/features/lex_json_projection.md`).
 
 ```
 nix develop -c modustool lex fmt project.lex pins.lex
 nix develop -c modustool lex fmt --check project.lex
 nix develop -c modustool lex lint project.lex
+nix develop -c modustool lex eval pins.lex --json | jq .
 ```
 
 - **`modustool lex fmt [--check] <file>...`:** Formats each `.lex` file in place with 2-space indentation, canonical spacing around operators and delimiters, preserved record field order, preserved comments and string literals (including escapes and `${...}` interpolations), and one trailing newline. Formatting is strictly idempotent (`format(format(x)) == format(x)`). With `--check`, the command modifies no file and exits with status 1 if any file differs from its canonical form.
 - **`modustool lex lint <file>...`:** Checks each file without evaluating effects and prints `path:line:column: severity: kind: message` diagnostics, exiting with status 1 when any diagnostic is found. Checked conditions:
   - **Errors:** malformed tokens (unterminated strings, unrecognized bytes, malformed `blake3:...` hashes), parse errors, duplicate record fields, and empty or non-callable `|>` targets.
   - **Warnings:** empty or comment-only files, unused `let` bindings, shadowed `let` bindings, redundant parentheses (`((expr))` or single-atom `(atom)`), empty records (`{}`), and empty lists (`[]`).
+- **`modustool lex eval <file> [--json]`:** Evaluates the file in mode `declaration` with the evaluator of modus, forces each field, and prints the value on one line: in Lex notation, or, with `--json`, as its JSON projection. `import("path.lex")` reads a file of the folder of the file; `here()`, `catalog` and `declaration(blake3:...)` have no value on the host, and the command prints the refusal of the evaluator, with its place, and exits with status 1. The JSON projection:
+  - A record is an object with its fields in the byte order of their names, a list an array, a text a string, a boolean `true` or `false`.
+  - An integer within ±9007199254740991 (2^53 − 1, the largest integer that every JSON reader keeps exactly) is a number; past it, `{"$integer": "<decimal>"}`. An integer with a unit is always `{"$integer": "64", "$unit": "MiB"}`.
+  - Each other kind is an object with one `$` key, which no field name of Lex can be: `{"$member": "Read"}`, `{"$hash": "blake3:..."}`, `{"$module": "blake3:..."}`, `{"$tree": "blake3:..."}`, `{"$follow": {"name": ..., "publisher": ...}}`, `{"$store": {"name": ..., "rights": [...]}}`, `{"$recipe": {"arguments": ..., "builder": ..., "recipe": ...}}`, `{"$plan": {...}}`, `{"$project": {...}}`.
+  - A value that holds a function has no form: the command refuses it.
+  - The JSON is computed when a program asks. No JSON file stands beside a `.lex` file.

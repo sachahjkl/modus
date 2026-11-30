@@ -2,7 +2,7 @@
 
 This document is the single checked source of truth for every work of others that `modus` ships, reimplements, or draws ideas from. It records who produced the code, algorithms, and ideas, under which licence, and how to fund or repay upstream authors.
 
-`modustool check` verifies all three tables (`TOOLS.md`, "The reuse list"): every reused work in the repository must have a row with its recorded SPDX licence and licence file, every path in Reused code and Reimplemented algorithms must exist in the repository, no required cell may be empty, and no duplicate entry is allowed. Where no funding link is known, the Funding column holds `—`.
+`modustool check` verifies all four tables (`TOOLS.md`, "The reuse list"): every reused work in the repository must have a row with its recorded SPDX licence and licence file, every path in Reused code and Reimplemented algorithms must exist in the repository, no required cell may be empty, and no duplicate entry is allowed. `modustool sbom` reads the licences of Build inputs, and refuses a row that names no input. Where no funding link is known, the Funding column holds `—`.
 
 The tools of the host that build and test the system (the compiler, LLVM, QEMU, OVMF, swtpm, OpenSSL) are listed on the site page "Credits and licences" (`SITE.md`, "The pages").
 
@@ -37,6 +37,32 @@ Each work of others that the system ships in a module or in the boot image, or t
 | The portrait of Michael Paulson | `resources/hall_of_fame/theprimeagen.png` | Hall of fame portrait | See `resources/hall_of_fame/CREDITS.md` | CC-BY-4.0 | `resources/hall_of_fame/CREDITS.md` | — |
 | The portrait of Linus Torvalds | `resources/hall_of_fame/linus_torvalds.png` | Hall of fame portrait | See `resources/hall_of_fame/CREDITS.md` | CC-BY-SA-4.0 | `resources/hall_of_fame/CREDITS.md` | — |
 | The portrait of John Carmack | `resources/hall_of_fame/john_carmack.png` | Hall of fame portrait | See `resources/hall_of_fame/CREDITS.md` | CC0-1.0 | `resources/hall_of_fame/CREDITS.md` | — |
+
+## Build inputs
+
+Each source that the build fetches or pins and whose record gives no licence: the inputs of `flake.lock`, the sources that `flake.nix` fetches, and the pins of `pins.lex`. A package of Nixpkgs has its licence in its own record and no row here. Input is the name of the component in the software bill of materials (`TOOLS.md`, "The software bill of materials").
+
+| Input | Upstream | License | Funding |
+|---|---|---|---|
+| `b612-bold` | B612 | OFL-1.1 | — |
+| `b612-regular` | B612 | OFL-1.1 | — |
+| `chibicc` | chibicc | MIT | https://github.com/sponsors/rui314 |
+| `doomgeneric` | doomgeneric | GPL-2.0-or-later | — |
+| `flake-compat` | flake-compat | MIT | https://opencollective.com/nixos |
+| `git-hooks` | git-hooks.nix | Apache-2.0 | — |
+| `lexpkgs` | lexpkgs | MIT | — |
+| `llvm-dead-store-elimination-deterministic-order.patch` | LLVM | Apache-2.0 WITH LLVM-exception | — |
+| `lua` | Lua | MIT | — |
+| `mes` | GNU Mes | GPL-3.0-or-later | https://www.fsf.org/about/ways-to-donate/ |
+| `nixpkgs` | Nixpkgs | MIT | https://opencollective.com/nixos |
+| `nyacc` | NYACC | LGPL-3.0-or-later AND GPL-3.0-or-later | — |
+| `odin` | Odin, the fork of this system | Zlib | https://github.com/sponsors/gingerBill |
+| `paper-mono-regular` | Paper Mono | OFL-1.1 | — |
+| `paper-mono-semibold` | Paper Mono | OFL-1.1 | — |
+| `sqlite` | SQLite | blessing | — |
+| `stage0-posix` | stage0-posix | GPL-3.0-or-later | — |
+| `tcc` | TinyCC | LGPL-2.1-or-later | — |
+| `zstd` | Zstandard | BSD-3-Clause OR GPL-2.0-only | — |
 
 ## Reimplemented algorithms
 

@@ -30,17 +30,14 @@
     # The commit keeps the order of insertion. It changes no instruction
     # (docs/REPRODUCIBLE_BUILD.md, "9. The order of dead store elimination").
     # No binary cache has this build: a machine builds LLVM once.
+    llvmDeadStorePatch = pkgs.fetchpatch {
+      name = "llvm-dead-store-elimination-deterministic-order.patch";
+      url = "https://github.com/llvm/llvm-project/commit/c833746c6c062677a040d18d837c7fad71939171.patch";
+      relative = "llvm";
+      hash = "sha256-AW11MQuxd82OLePO/x7vBnE/ozUD4qUjoF3cZQ1tE7A=";
+    };
     llvm = pkgs.llvmPackages_18.llvm.overrideAttrs (old: {
-      patches =
-        old.patches
-        ++ [
-          (pkgs.fetchpatch {
-            name = "llvm-dead-store-elimination-deterministic-order.patch";
-            url = "https://github.com/llvm/llvm-project/commit/c833746c6c062677a040d18d837c7fad71939171.patch";
-            relative = "llvm";
-            hash = "sha256-AW11MQuxd82OLePO/x7vBnE/ozUD4qUjoF3cZQ1tE7A=";
-          })
-        ];
+      patches = old.patches ++ [llvmDeadStorePatch];
       # The tests of LLVM take longer than its build. The commit is tested
       # upstream, and the full check of the system builds every module.
       doCheck = false;
@@ -177,6 +174,10 @@
         url = "https://raw.githubusercontent.com/polarsys/b612/48ac6ba67ecab8123e8e36d6aa05367db0c7b638/fonts/ttf/${name}";
         inherit hash;
       };
+    paperMonoRegular = paperMonoFile "PaperMono-Regular.ttf" "sha256-Ew4aCbZLTxUNNMk6a3vVLWxcNRN2HR+8e+QtaDmLjBA=";
+    paperMonoSemiBold = paperMonoFile "PaperMono-SemiBold.ttf" "sha256-Gx5gctnLUz5DBacHayRKoSEnElaJyTSf25d1c6Naxl4=";
+    b612Regular = b612File "B612-Regular.ttf" "sha256-E53OZZEAqDv5W0hHRpbkSL7pVjHvhP09BDfO0r8zz3M=";
+    b612Bold = b612File "B612-Bold.ttf" "sha256-kXSVQax7LDKLWIMrfixN+AnX4ro41io6WqP444snGBQ=";
     scriptFontSources = {
       # The script fonts (src/md/features/script_fonts.md): whole files,
       # for the command "script_fonts", the system build, and the host tests of the text.
@@ -206,16 +207,16 @@
     };
     vectorFontSources = {
       VECTOR_FONT_SOURCES = builtins.concatStringsSep ";" [
-        "paper_mono=${paperMonoFile "PaperMono-Regular.ttf" "sha256-Ew4aCbZLTxUNNMk6a3vVLWxcNRN2HR+8e+QtaDmLjBA="}"
-        "paper_mono_semibold=${paperMonoFile "PaperMono-SemiBold.ttf" "sha256-Gx5gctnLUz5DBacHayRKoSEnElaJyTSf25d1c6Naxl4="}"
+        "paper_mono=${paperMonoRegular}"
+        "paper_mono_semibold=${paperMonoSemiBold}"
         "dejavu_sans_mono=${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf"
         "jetbrains_mono=${pkgs.jetbrains-mono}/share/fonts/truetype/JetBrainsMono-Regular.ttf"
         "ibm_mono=${pkgs.ibm-plex}/share/fonts/truetype/IBMPlexMono-Regular.ttf"
         "fira_mono=${pkgs.fira-mono}/share/fonts/truetype/FiraMono-Regular.ttf"
         "commit_mono=${pkgs.commit-mono}/share/fonts/truetype/CommitMono-400-Regular.ttf"
         "iosevka=${pkgs.iosevka-bin}/share/fonts/truetype/Iosevka-Regular.ttc"
-        "b612=${b612File "B612-Regular.ttf" "sha256-E53OZZEAqDv5W0hHRpbkSL7pVjHvhP09BDfO0r8zz3M="}"
-        "b612_bold=${b612File "B612-Bold.ttf" "sha256-kXSVQax7LDKLWIMrfixN+AnX4ro41io6WqP444snGBQ="}"
+        "b612=${b612Regular}"
+        "b612_bold=${b612Bold}"
         "noto_sans=${pkgs.noto-fonts}/share/fonts/noto/NotoSans.ttf"
       ];
       # The Unicode Character Database, for the command "unicode_tables"
@@ -472,6 +473,176 @@
     };
     tccSources = {
       TCC_SOURCE = "${tccSource}";
+    };
+
+    # The list of the software bill of materials (`modustool sbom`,
+    # src/md/infrastructure/software_bill_of_materials.md): each source that
+    # the flake fetches and each package of Nixpkgs that the build and the
+    # tests use, read back from the fetch and the package, so that no
+    # address, commit or hash is written twice. The values are strings of
+    # the evaluation: the file depends on no package, and writing it builds
+    # none.
+    sbomHashOf = fetch: {
+      sha256 = builtins.convertHash {
+        hash = fetch.outputHash;
+        hashAlgo = "sha256";
+        toHashFormat = "base16";
+      };
+      # A flat hash with no step after the download is the hash of the file
+      # at the address; any other hash is the one of the output of the fetch.
+      sha256_of =
+        if (fetch.outputHashMode or null) == "flat" && (fetch.postFetch or "") == ""
+        then "file"
+        else "nix_output";
+    };
+    sbomAddress = fetch:
+      builtins.replaceStrings ["mirror://kernel/" "mirror://gnu/"] ["https://cdn.kernel.org/pub/" "https://ftpmirror.gnu.org/"]
+      (builtins.head (fetch.urls or [fetch.url]));
+    # The SPDX expression of the license of a package of Nixpkgs, or "" when
+    # one of its parts has no SPDX identifier.
+    sbomLicense = license: let
+      parts = map sbomLicense license;
+      simple = license.licenseType or "simple";
+    in
+      if builtins.isList license
+      then
+        (
+          if builtins.elem "" parts || parts == []
+          then ""
+          else builtins.concatStringsSep " AND " parts
+        )
+      else if simple == "compound"
+      then let
+        inner = map sbomLicense license.licenses;
+      in
+        if builtins.elem "" inner
+        then ""
+        else "(" + builtins.concatStringsSep " ${license.operator} " inner + ")"
+      else if simple == "exception"
+      then let
+        base = sbomLicense license.license;
+      in
+        if base == "" || !(license.exception ? spdxId)
+        then ""
+        else "${base} WITH ${license.exception.spdxId}"
+      else license.spdxId or "";
+    sbomSource = {
+      name,
+      version,
+      fetch,
+      type ? "library",
+      license ? "",
+      origin ? "source",
+      dependsOn ? [],
+    }:
+      {
+        inherit name version type license origin;
+        depends_on = dependsOn;
+        address = sbomAddress fetch;
+        github =
+          if fetch ? owner && fetch ? repo && fetch ? rev
+          then {inherit (fetch) owner repo rev;}
+          else null;
+      }
+      // sbomHashOf fetch;
+    # A source that a derivation of this flake unpacks: its name and version
+    # from the name of the derivation, or its commit when the name has no
+    # version.
+    sbomDerivationSource = derivation: let
+      parsed = builtins.parseDrvName (lib.removeSuffix "-source" derivation.name);
+    in
+      sbomSource {
+        inherit (parsed) name;
+        version =
+          if parsed.version != ""
+          then parsed.version
+          else derivation.src.rev;
+        fetch = derivation.src;
+      };
+    # A file of a repository at one commit: the commit is its version.
+    sbomRepositoryFile = name: fetch:
+      sbomSource {
+        inherit name fetch;
+        type = "file";
+        version = builtins.head (builtins.match "https://raw.githubusercontent.com/[^/]+/[^/]+/([0-9a-f]+)/.*" (sbomAddress fetch));
+      };
+    sbomPackage = {
+      package,
+      type ? "application",
+      fetch ? package.src,
+    }:
+      sbomSource {
+        inherit fetch type;
+        origin = "package";
+        name = lib.getName package;
+        inherit (package) version;
+        license = sbomLicense (package.meta.license or []);
+      };
+    sbomComponents = pkgs.writeText "modus-sbom-components.json" (builtins.unsafeDiscardStringContext (builtins.toJSON [
+      (sbomSource {
+        name = "odin";
+        version = odinRelease;
+        type = "application";
+        fetch = odin.src;
+        dependsOn = ["llvm"];
+      })
+      ((sbomPackage {
+          package = llvm;
+          fetch = llvm.monorepoSrc;
+        })
+        // {depends_on = ["llvm-dead-store-elimination-deterministic-order.patch"];})
+      (sbomSource {
+        inherit (llvmDeadStorePatch) name;
+        version = builtins.head (builtins.match ".*/commit/([0-9a-f]+)[.]patch" (sbomAddress llvmDeadStorePatch));
+        fetch = llvmDeadStorePatch;
+        type = "file";
+      })
+      (sbomDerivationSource chibiccSource)
+      (sbomDerivationSource doomgenericSource)
+      (sbomDerivationSource (cProgramRecipe "sqlite"))
+      (sbomDerivationSource (cProgramRecipe "lua"))
+      (sbomDerivationSource (cProgramRecipe "zstd"))
+      (sbomDerivationSource stage0PosixSource)
+      (sbomDerivationSource mesSource)
+      (sbomDerivationSource nyaccSource)
+      (sbomDerivationSource tccSource)
+      (sbomRepositoryFile "paper-mono-regular" paperMonoRegular)
+      (sbomRepositoryFile "paper-mono-semibold" paperMonoSemiBold)
+      (sbomRepositoryFile "b612-regular" b612Regular)
+      (sbomRepositoryFile "b612-bold" b612Bold)
+      (sbomPackage {package = qemu;})
+      (sbomPackage {package = pkgs.nasm;})
+      (sbomPackage {package = pkgs.swtpm;})
+      (sbomPackage {package = pkgs.openssl;})
+      (sbomPackage {package = pkgs.zstd;})
+      (sbomPackage {
+        package = pkgs.OVMF;
+        type = "firmware";
+      })
+      (sbomPackage {
+        package = pkgs.linux;
+        type = "operating-system";
+      })
+      (sbomPackage {package = pkgs.pkgsStatic.busybox;})
+      (sbomPackage {
+        package = pkgs.freedoom;
+        type = "data";
+      })
+      (sbomPackage {
+        package = pkgs.spleen;
+        type = "file";
+      })
+      (sbomPackage {
+        package = pkgs.noto-fonts;
+        type = "file";
+      })
+      (sbomPackage {
+        package = pkgs.unicode-character-database;
+        type = "data";
+      })
+    ]));
+    sbomList = {
+      MODUS_SBOM_COMPONENTS = "${sbomComponents}";
     };
 
     preCommitCheck = inputs.git-hooks.lib.${system}.run {
@@ -777,6 +948,7 @@
         fileset = checkFiles;
       };
       inherit screenshotNames;
+      inherit (sbomList) MODUS_SBOM_COMPONENTS;
       nativeBuildInputs = [odin modustoolBinary];
       buildPhase = ''
         export HOME=$TMPDIR
@@ -1212,7 +1384,8 @@
         // cProgramSources
         // stage0PosixSources
         // mesSources
-        // tccSources);
+        // tccSources
+        // sbomList);
 
       # The shell of the release workflow: the build tools and the firmware,
       # with no pointer theme of the owner and no hook. `modustool release

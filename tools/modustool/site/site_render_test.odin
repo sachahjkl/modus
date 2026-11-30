@@ -345,6 +345,10 @@ site_licenses_readers :: proc(t: ^testing.T) {
 	testing.expect_value(t, flake.firmware_package, "OVMF")
 	testing.expect(t, "paper_mono" in flake.font_sources && "dejavu_sans_mono" in flake.font_sources)
 	testing.expect(t, flake.font_sources["paper_mono"].hash != "" && flake.fetchers["paperMonoFile"].commit != "")
+	// A font source that names a binding reads the fetch of that binding.
+	testing.expect_value(t, flake.font_sources["paper_mono"].fetcher, "paperMonoFile")
+	testing.expect_value(t, flake.font_sources["paper_mono"].file, "PaperMono-Regular.ttf")
+	testing.expect_value(t, flake.font_sources["b612_bold"].file, "B612-Bold.ttf")
 	testing.expect_value(t, flake.font_sources["dejavu_sans_mono"].nix_package, "dejavu_fonts")
 	for damage in ([]string{"odinRelease = ", "buildTools = [", "OVMF_CODE = "}) {
 		damaged, _ := strings.replace_all(string(flake_data), damage, "renamed = ", context.temp_allocator)
