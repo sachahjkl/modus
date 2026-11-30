@@ -555,9 +555,10 @@ inputs = {
 
 - **A project** is the tree that a principal shares, on GitHub too: `project.lex`, `pins.lex` and its sources. Its tree hash covers both files, so a project given by its hash is wholly fixed, on each machine. Each project that its inputs bring carries its own `pins.lex`, so its inputs do not move either, down the whole graph.
 - **No second format.** The one parser reads `pins.lex`, and the evaluation process evaluates it in mode `declaration`, with no effect. The record of the pins types its literal, as each receiver types a record literal.
-- **Only `projects.update` writes it**, never a hand. A hand edit cannot pass other bytes: each hash checks itself at the fetch. It can only name another state, which a review sees.
+- **Only `projects.update` writes it** (on the host, `modustool pins update`), never a hand. A hand edit cannot pass other bytes: each hash checks itself at the fetch. It can only name another state, which a review sees.
 - **Why a text.** A project shared on GitHub must be reviewable. One changed line of `pins.lex` is one input that moved; a binary record shows no useful difference.
 - A plan that has no project holds its pins itself.
+- The one form that a tool writes, and the host tier that resolves the pins of this repository on the host until modus fetches over HTTPS: [../infrastructure/host_pins.md](../infrastructure/host_pins.md).
 
 The commands:
 

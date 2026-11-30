@@ -736,3 +736,40 @@ declaration_shape_hash_index_and_overlay_compaction :: proc(t: ^testing.T) {
 	testing.expect(t, prof.overlay_compacts >= 1)
 	testing.expect(t, prof.shape_indices_built >= 1)
 }
+
+// A function of a bound declaration, called by its dotted name, takes the
+// default of each parameter that the call omits, as a function of the
+// declaration itself does; a given argument still wins, an annotation still
+// checks, a default sees the let of its declaration, and a call that omits
+// a required parameter or gives too many is refused.
+@(test)
+a_dotted_call_into_a_binding_takes_its_defaults :: proc(t: ^testing.T) {
+	ws := new_workspace()
+	bindings := [2]Declaration_Binding {
+		{name = "catalog", kind = .Lex_Source, source = "{ source = (repository: Text, branch: Text = \"main\", tag: Text = \"\") => { repository = repository, branch = branch, tag = tag } }"},
+		{name = "captured", kind = .Lex_Source, source = "let d = \"main\" in { source = (r: Text, b: Text = d) => b }"},
+	}
+	cfg := Declaration_Config{bindings = bindings[:], stack_bytes = DECL_TEST_STACK}
+
+	// The required parameter omitted: the refusal names it.
+	res := declaration_evaluate(ws, "catalog.source(branch = \"dev\")", "branch", cfg)
+	testing.expectf(t, !res.ok && res.failure_kind == .Type_Error && ws.evaluation.refusal.refusal == .Argument_Missing && ws.evaluation.refusal.field == "repository", "omitted: %v %v %q", res.failure_kind, ws.evaluation.refusal.refusal, ws.evaluation.refusal.field)
+	// An annotation that the given value breaks.
+	res = declaration_evaluate(ws, "catalog.source(repository = \"a/b\", tag = 1)", "tag", cfg)
+	testing.expectf(t, !res.ok && res.failure_kind == .Type_Error && ws.evaluation.refusal.refusal == .Parameter_Kind && ws.evaluation.refusal.field == "tag", "annotation: %v %v %q", res.failure_kind, ws.evaluation.refusal.refusal, ws.evaluation.refusal.field)
+	// Too many positional arguments: the host refuses the call.
+	res = declaration_evaluate(ws, "catalog.source(\"a/b\", \"x\", \"y\", \"z\")", "tag", cfg)
+	testing.expectf(t, !res.ok && res.failure_kind == .Type_Error && ws.host_failure_kind == .Type_Error && res.detail == "catalog.source", "too many: %v %v %q", res.failure_kind, ws.host_failure_kind, res.detail)
+	// A given argument wins over its default.
+	res = declaration_evaluate(ws, "catalog.source(repository = \"a/b\", branch = \"dev\")", "branch", cfg)
+	testing.expect(t, res.ok && res.value.kind == .Text && value_text(&ws.evaluation, res.value) == "dev")
+
+	// Omitted by name and by position: the defaults, not absent values.
+	res = declaration_evaluate(ws, "catalog.source(repository = \"a/b\")", "branch", cfg)
+	testing.expectf(t, res.ok && res.value.kind == .Text && value_text(&ws.evaluation, res.value) == "main", "named: ok=%v kind=%v", res.ok, res.value.kind)
+	res = declaration_evaluate(ws, "catalog.source(\"a/b\")", "tag", cfg)
+	testing.expectf(t, res.ok && res.value.kind == .Text && value_text(&ws.evaluation, res.value) == "", "positional: ok=%v kind=%v", res.ok, res.value.kind)
+	// A default that names a let of its declaration.
+	res = declaration_evaluate(ws, "{ b = captured.source(\"a/b\") }", "b", cfg)
+	testing.expectf(t, res.ok && res.value.kind == .Text && value_text(&ws.evaluation, res.value) == "main", "captured: ok=%v kind=%v failure=%v", res.ok, res.value.kind, res.failure_kind)
+}

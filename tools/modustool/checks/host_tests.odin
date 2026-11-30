@@ -284,6 +284,7 @@ HOST_TEST_FOLDERS :: [?]string {
 	foundation.TOOL_SOURCE_FOLDER + "/similarity",
 	foundation.TOOL_SOURCE_FOLDER + "/cache_server",
 	foundation.TOOL_SOURCE_FOLDER + "/lex_cli",
+	foundation.TOOL_SOURCE_FOLDER + "/pins",
 	foundation.TOOL_SOURCE_FOLDER + "/agent_bridge",
 	foundation.TOOL_SOURCE_FOLDER + "/agent_runner",
 	foundation.TOOL_SOURCE_FOLDER + "/foundation",
