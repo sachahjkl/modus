@@ -1,6 +1,6 @@
 # The first compiler in modus
 
-No program of modus writes a module file today: the modus tool writes each one, on the host. This file states the path to the first programs of modus that write modules, in five steps. Each step is also a stage of the native tier of the bootstrap ([bootstrap.md](bootstrap.md), "Three tiers").
+No program of modus writes a module file today: the modus tool writes each one, on the host. This file states the path to the first programs of modus that write modules, in five steps. Each step is also a stage of the native chain of the bootstrap ([bootstrap.md](bootstrap.md), "The native chain").
 
 The terms Module file writer and Builder are in [`docs/glossary/code.md`](../../../docs/glossary/code.md).
 
@@ -77,7 +77,7 @@ For Odin, Rust and every other compiler that is not native, the guest builder of
 
 ## The refused forms
 
-- **A second writer of the module format in each program.** Two writers drift apart; a fault of one gives files that the other never writes.
+- **A second writer of the module format in each program.** Two writers drift apart; a fault of one gives files that the other never writes. The module template of `hex2` and the stage assembler of the bootstrap are no such writer: they run only in the chain, and its check refuses a module of theirs that differs from the module of `assemble` by one byte ([bootstrap.md](bootstrap.md), "The native chain").
 - **The writer as a support package.** The tool cannot import a support package, which calls the kernel. The writer is pure, so it is a contract package.
 - **A writer that allocates the file.** The code of the system has no allocator of the language (property 14). The caller asks the size first, and gives the memory.
 - **Checks of the descriptions written again in the writer.** The writer reads the written file with `module.record_type`, `module.function` and `module.fact`, the checks of each reader. A second copy of those rules would drift from the readers.

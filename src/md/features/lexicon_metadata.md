@@ -139,7 +139,7 @@ lexicon {
 ### Source provenance
 
 - **An input says when it is a binary.** `github_release(…, provenance = .Native_Code)` and `archive(…, provenance = .Source)` state it: `provenance` is a member of `Source_Provenance`, `.Source`, `.Native_Code`, `.Firmware` or `.Bytecode`, and these two source functions require it, because a release file or an archive holds either. `github` and `git` give `.Source`, because a repository holds sources; a repository that holds a binary states it.
-- **The provenance of an output is computed.** It is the set of the provenances of the inputs that its recipes reach, with the name and the size of each binary input. So each module of modus shows that it is built from source with one binary input: the toolchain seed. Tier 2 replaces the seed by the bootstrap seed, a binary of a few hundred bytes that a reader checks byte by byte, and the provenance then names that input and its size ([bootstrap.md](bootstrap.md), "Three tiers").
+- **The provenance of an output is computed.** It is the set of the provenances of the inputs that its recipes reach, with the name and the size of each binary input. So each module of modus shows that it is built from source with one binary input: the toolchain seed. Tier 2 replaces the seed by the bootstrap seed, a binary of a few hundred bytes that a reader checks byte by byte, and the provenance then names that input and its size ([bootstrap.md](bootstrap.md), "Two tiers").
 - **Why not a field of the output.** The author of an output can be wrong about an input three levels below. The inputs are the place where a binary enters.
 
 ### The module description

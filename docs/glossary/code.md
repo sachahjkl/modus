@@ -1218,7 +1218,7 @@ Do not use: build farm, remote builder (alone), distributed cache.
 
 The bootstrap seed is the one object of the chain of the bootstrap that no recipe made: a program small enough that a reader checks it byte by byte.
 
-In the chain of live-bootstrap, it is hex0, about 500 bytes, which reads hexadecimal text and writes bytes. Each stage after it is the output of a recipe whose builder is the stage before. It is not the random seed of a process.
+In modus, it is the module `hex0`: a pure function that reads commented hexadecimal text in lent memory and writes bytes, with the header and the tables of a module file around about 200 bytes of code. It is the trust root of the system. Each stage after it is the output of a recipe whose builder is the stage before. It is not the random seed of a process.
 
 The design: `src/md/features/bootstrap.md`.
 
@@ -1228,7 +1228,7 @@ Do not use: seed (for this), bootstrap binary, trusted compiler.
 
 The toolchain seed is the one input of the lexicon of modus that no recipe of modus makes: the compilers and the guest image of the build, in one archive pinned by its tree hash.
 
-It holds the Odin fork, LLVM, clang, and the kernel and the initial archive of the guest, as the flake builds them. Each module recipe takes it. Its pin moves when the toolchain changes, never at a release, and the check `toolchain` of the flake refuses a build whose toolchain does not give the pin. It is the end of tier 1 of the bootstrap; tier 2 replaces it with recipes from the bootstrap seed. It is not the bootstrap seed, which a reader checks byte by byte.
+It holds the Odin fork, LLVM, clang, and the kernel and the initial archive of the guest, as the flake builds them. Each module recipe takes it. Its pin moves when the toolchain changes, never at a release, and the check `toolchain` of the flake refuses a build whose toolchain does not give the pin. It is the end of tier 1 of the bootstrap; the native chain replaces it with the native compiler from the bootstrap seed. It is not the bootstrap seed, which a reader checks byte by byte.
 
 The design: `src/md/features/lexicon_inputs.md`, "The lexicon of modus".
 
@@ -1243,6 +1243,36 @@ The tool of release N − 1 builds the source of release N, which gives N₁; N�
 The design: `src/md/features/bootstrap.md`.
 
 Do not use: stage comparison, triple test.
+
+### Native compiler
+
+The native compiler is the compiler of the Odin that the sources of `src` use, written in C, which the chain of the bootstrap builds from the bootstrap seed.
+
+It compiles each module of `src` and the `base:` packages that they import into the assembly text of modus, which `assemble` reads, with no LLVM and no C++. `chibicc` builds it in the chain and clang builds it on the host, and the two give the same image of modus. It is not the Odin fork of the flake, which stays the compiler of the tool and of the outside modules, and the optimised build.
+
+The design: `src/md/features/bootstrap.md`, "The last mile: LLVM blocks everything".
+
+Do not use: bootstrap compiler, Odin backend, second compiler.
+
+### Stage assembler
+
+The stage assembler is a small assembler of the assembly text of modus, written in C, that the chain of the bootstrap uses before `assemble` exists.
+
+`assemble` is an Odin module, so the native compiler must build it first. The stage assembler writes the modules of the C stage, then `assemble` replaces it, and the check gives each text to both and refuses a different byte. It is not a second writer of the module format for the system: no program of a boot image uses it.
+
+The design: `src/md/features/bootstrap.md`, "The native chain".
+
+Do not use: first assembler, bootstrap assembler.
+
+### Diverse double compilation
+
+Diverse double compilation is the check that the source of a compiler, built by two compilers of different origin, gives two compilers whose outputs are equal byte for byte.
+
+It is the method of David A. Wheeler against a compiler that plants code in its own successor. In modus, `chibicc` built by clang and `chibicc` built by `mescc` give the same stage 1, and the native compiler built by clang and the native compiler built by the `chibicc` of the chain give the same image of modus. A planted compiler then has to falsify two lineages that share no code, in the same way.
+
+The design: `src/md/features/bootstrap.md`, "The checks".
+
+Do not use: DDC (in a text), double build, cross-check.
 
 ### Turn
 
