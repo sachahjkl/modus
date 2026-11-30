@@ -1,19 +1,6 @@
-// A system tool: the log of the machine, as records.
-//
-// Each record has a time, a process, a thread, a level and a text. The
-// kernel writes the records in one memory object; this process maps it with
-// the right Read, and waits on its counter. The top part counts the records
-// of each process. The bottom part shows the last records: the color of the
-// mark is the level, and the color of the name is the process. Each value
-// of a text is in the color of its value kind, as the record keeps it
-// (modus:contract/value_kinds); the head of the column of the text is the
-// legend of the kinds. A text that starts with its process and ": " shows
-// without that start: the column at its left already says it. The record
-// keeps its text whole.
-//
-// The process needs the grant to read the records of the log. It is also a
-// service: records() and value_runs() give the records and their value runs
-// as tables (exports.odin).
+// A system tool: the log of the machine, as rows that a developer filters,
+// searches, follows and reads field by field
+// (src/md/features/log_window.md).
 //
 // **What it is for.** The log is the one record of what the machine did:
 // the kernel and every process write to it, and the serial port prints the
@@ -21,36 +8,27 @@
 // with typed fields, not as lines of text: a reader sees at once which
 // process wrote a record, at which [level](term:level), and which parts of
 // the text are values (a number, a size, a time, a module, a version, a
-// status: the [value runs](term:value-run)). It shows that a log is data,
-// not text to parse again.
+// status: the [value runs](term:value-run)).
 //
 // **What a reader sees.** Start it from the start menu, or with
 // `start("log")` in the console. The window has:
 //
-// - a top line: the count of records read, the count gone before its
-//   start, the count lost since, and the count of each level;
-// - the processes, each with its count of records, as many as two lines
-//   hold; the others count together in the last card;
-// - the newest records, in 30 lines: the time in seconds, the process and
-//   the text, with the legend of the value kinds over the column of the
-//   text. A text is whole, on the lines that it needs. A
-//   [log fact](term:log-fact) is the sentence of its fact template with
-//   its values, which the window writes from the module file of the boot
-//   image that the fact names; a fact whose module the image does not hold
-//   is its raw form, the line of the serial port: `#`, the module tag,
-//   `:`, the key tag and the value bytes in hexadecimal, with each run of
-//   zero bytes as a letter.
+// - the filter bar: the levels, each with its count of kept rows, the
+//   search, and the toggle Follow;
+// - the processes, each with its count of kept rows: a choice filters the
+//   rows;
+// - the table of the rows: the time in seconds, the process, the level
+//   and the text, each value in the color of its kind. A
+//   [log fact](term:log-fact) is the sentence of its fact template, which
+//   the window writes from the module file of the boot image that the fact
+//   names; a fact whose module the image does not hold is its raw form;
+// - the chosen row with each of its fields, and the fields of a fact;
+// - the rows shown and kept, the records gone before its start and the
+//   records lost since.
 //
 // At its start it writes two records: `log: the memory of the log: <count>
 // records in <size>` and `log: ok, <count> records, <count> gone before its
 // start, <count> lost since, <count> processes`.
-//
-// **Lost records.** The kernel keeps the last 2047 records in a ring of
-// memory, and writes over the oldest one when the ring is full. The records
-// that the kernel wrote over before this process kept its first record are
-// gone before its start: their count says how long the machine ran before
-// it. A reader that is slower than the writers loses records after that:
-// this process counts them as lost since, in red when the count is not 0.
 //
 // **Its grants**: **Log_Records**, the memory of the log records with the
 // right Read; **Serve**, its exports; **Image**, the boot image read-only,
@@ -72,13 +50,16 @@
 // ```
 package log
 
-import "modus:contract/call_outcome"
 import "base:intrinsics"
+import "internal:log/log_history"
+import "modus:contract/accessibility"
+import "modus:contract/call_outcome"
 import "modus:contract/enum_word"
-import module "modus:contract/module"
 import "modus:contract/isolated"
 import "modus:contract/log_scope"
+import module "modus:contract/module"
 import op "modus:contract/operation"
+import "modus:contract/scale_factor"
 import "modus:contract/value_kinds"
 import "modus:display"
 import "modus:graphics"
@@ -86,40 +67,94 @@ import "modus:interface"
 import "modus:layout"
 import "modus:system"
 
-ROWS :: 30
-// The processes that the window counts one by one: two for each process
-// slot, so the processes that stopped count beside the ones that run. The
-// records of a process past them count with the others.
-COUNTED_PROCESSES :: 2 * op.PROCESS_SLOTS_MOST
-MARGIN :: 12
-LINE :: 16
-COLUMN_PROCESS :: 11 * 8 // After "00000.000" and two spaces.
-COLUMN_TEXT :: COLUMN_PROCESS + 13 * 8
-// The top line of the counts sets the width of the window; the text takes
-// the rest of it.
-TEXT_CHARACTERS :: 91
-// Literals, so the tool reads the window of the budget; the assertions
-// keep them the sizes of the layout at the start. Each place in the window
-// comes from its layout tree (log_layout), from the size of its picture.
-WIDTH :: 944
-#assert(WIDTH == 2 * MARGIN + COLUMN_TEXT + TEXT_CHARACTERS * 8)
-TOP_LINES :: 4
-HEIGHT :: 568
-#assert(HEIGHT == 2 * MARGIN + (TOP_LINES + ROWS) * LINE)
-// The tool counts the module, its stack, and its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
+// The size of the window at its start, and its bounds. At the least size
+// the filter bar, the head of the detail pane and four rows fit, and the
+// window fits the least work area with its title.
+WIDTH :: 1040
+HEIGHT :: 680
+LEAST_WIDTH :: 720
+LEAST_HEIGHT :: 320
+#assert(LEAST_HEIGHT + 40 <= scale_factor.WORK_AREA_LEAST_HEIGHT)
+LARGEST_WIDTH :: 1440
+LARGEST_HEIGHT :: 900
+// The tool counts the module, its stack, and its window at the largest size
+// and scale.
+MODULE_BUDGET :: system.Stated_Budget{window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT}
 
-// Inline capacity: 1024 draw records and 16 KiB of text hold the counts line,
-// two lines of process cards, the legend, 30 wrapped record rows with typed
-// value runs, and scroll bars without filling the table.
-WINDOW_RECORDS_CAPACITY :: 1024
-WINDOW_TEXT_CAPACITY :: 16384
+// Inline capacity: the records of a frame at the largest size: the rows of
+// the table (a band, a row element, two cells, the mark of the level and a
+// piece for each value run), the rows of the processes, the filter bar and
+// the detail pane with the fields of a fact. A table that is full draws the
+// rest at the next whole frame.
+WINDOW_RECORDS_CAPACITY :: 3072
+WINDOW_TEXT_CAPACITY :: 32768
 window_memory: interface.Window_Memory(WINDOW_RECORDS_CAPACITY, WINDOW_TEXT_CAPACITY)
+
+MARGIN :: 12
+GAP :: graphics.GAP
+BAR_HEIGHT :: 32
+FOLLOW_WIDTH :: 176
+PROCESSES_WIDTH :: 232
+DETAIL_HEIGHT :: 200
+STATUS_HEIGHT :: 20
+DETAIL_LABEL_WIDTH :: 96 // The labels of the fields, the longest "own number", and a gap.
+DETAIL_FIELDS_WIDTH :: 344 // The fields of the head of a row; the text takes the rest of the pane.
+
+// Computed: the rows of a table or of a list at the largest height, and the
+// row that the body cuts.
+TABLE_ROWS_MOST :: LARGEST_HEIGHT / interface.DATA_TABLE_ROW_HEIGHT + 2
+PROCESS_ROWS_MOST :: LARGEST_HEIGHT / interface.TABLE_LINE + 2
+
+// The rows, the filter, the view, and what the window took.
+history: log_history.History
+filter: log_history.Filter
+view: log_history.View
+take_state: log_history.Take_State
+gone_before_start: u64 // The records that the kernel wrote over before this reader kept its first record.
+lost: u64 // The records after the first kept record that this reader did not read.
+
+// The colors of the frame, from the appearance in force.
+element_tokens: layout.Element_Tokens
+
+// The columns of the table of the rows.
+Table_Column :: enum u8 {
+	Time    = 0,
+	Process = 1,
+	Level   = 2,
+	Text    = 3,
+}
+
+// The columns in the order of Table_Column: the table takes slices.
+@(rodata)
+table_columns := [len(Table_Column)]interface.Data_Table_Column {
+	{title = "Time (s)", min_width = 88, alignment = .Right},
+	{title = "Process", min_width = 96},
+	{title = "Level", min_width = 80},
+	{title = "Text", min_width = 160},
+}
+table_widths := [len(Table_Column)]int{96, 128, 88, 400}
+table_state := interface.Data_Table_State{active_row = -1}
+
+@(rodata)
+level_names := [op.Log_Level]string {
+	.Info    = "info",
+	.Debug   = "debug",
+	.Warning = "warning",
+	.Error   = "error",
+}
+
+@(rodata)
+form_names := [log_history.Entry_Form]string {
+	.Text         = "text",
+	.Fact         = "fact",
+	.Fact_Raw     = "raw fact",
+	.Unknown_Form = "unknown form",
+}
 
 // level_color gives the color of a level in the appearance in force: a
 // record of a process that runs as it must, in the color of a process; a
 // debug record of less weight; a warning; a failure.
-level_color :: proc "contextless" (level: system.Log_Level) -> graphics.Color {
+level_color :: proc "contextless" (level: op.Log_Level) -> graphics.Color {
 	switch level {
 	case .Info:
 		return element_tokens.expected
@@ -133,614 +168,548 @@ level_color :: proc "contextless" (level: system.Log_Level) -> graphics.Color {
 	return element_tokens.text
 }
 
-// The count of the records of one process. The process slot and the process
-// serial name the process, as the log scope names it: two processes with
-// one name are two counts.
-Process_Count :: struct {
-	slot:   u16,
-	serial: u32,
-	name:   [32]u8,
-	count:  u64,
-}
-
-rows: [ROWS]system.Log_Record // The last records: rows[n % ROWS] is record n of this reader.
-row_count: u64
-gone_before_start: u64 // The records that the kernel wrote over before this reader kept its first record.
-lost: u64 // The records after the first kept record that this reader did not read.
-process_counts: [COUNTED_PROCESSES]Process_Count
-process_count: int // The places of `process_counts` in use.
-other_processes: u64 // Records of the processes that have no place in `process_counts`.
-level_counts: [system.Log_Level]u64
-
-// The kinds that the legend shows: the kinds that the logs of the system
-// write.
-@(rodata)
-legend_kinds := [?]value_kinds.Value_Kind{.Number, .Size, .Time, .Module, .Version, .Status}
-
-@(rodata)
-legend_names := [?]string{"number", "size", "time", "module", "version", "status"}
-
-// repeated_start gives the count of bytes at the start of a text that say
-// its process, followed by ": ": "kernel: " in a record of the kernel.
-repeated_start :: proc "contextless" (record: ^system.Log_Record, text: string) -> int {
-	name := system.name_of(record.name[:])
-	if name != "" && len(text) >= len(name) + 2 && text[:len(name)] == name && text[len(name):][:2] == ": " {
-		return len(name) + 2
-	}
-	return 0
-}
-
-// One text of the log, as the window shows it. The kernel keeps a text
-// longer than one record in several records, cut at a count of bytes
-// (Log_Record.more): the window joins them again, so that the text is whole
-// and its lines end at a space (docs/INTERFACE.md, "The text in a box"),
-// never inside a word where a record ended.
-// The records of one text that the window joins: a text of system.log has
-// at most 512 bytes, and a fact has at most op.LOG_FACT_RECORDS_MOST
-// records. More records start a second text.
-JOIN_PARTS :: max(4, op.LOG_FACT_RECORDS_MOST)
-RECORD_TEXT_SIZE :: size_of(system.Log_Record) - offset_of(system.Log_Record, text)
-JOIN_CAPACITY :: JOIN_PARTS * RECORD_TEXT_SIZE
-JOIN_RUN_CAPACITY :: 64 // The value runs of one joined text that keep their color; a run past them is plain.
-NAME_GAP :: 8 // The room between the name of the process and the text.
-CARD_LINES :: TOP_LINES - 2 // The lines of the cards of the processes, between the top line and the heads of the columns.
-
-// The columns of the table of the records.
-Record_Column :: enum u8 {
-	Time    = 0,
-	Process = 1,
-	Text    = 2,
-}
-
-// The time and the process keep their widths; the text takes the rest of
-// the width of the window.
-@(rodata)
-record_column_widths := [Record_Column]layout.Table_Column {
-	.Time    = {width = COLUMN_PROCESS},
-	.Process = {width = COLUMN_TEXT - COLUMN_PROCESS},
-	.Text    = {weight = 1, least = 16 * graphics.CELL_WIDTH},
-}
-
-// The places of the window that the draw reads after the solve, in the
-// pixels of its picture.
+// The places of a frame, from the size of the window.
 Log_Places :: struct {
-	counts:       interface.Area, // The top line: the counts of the records and of each level.
-	processes:    interface.Area, // The cards of the processes, with their counts.
-	heads:        interface.Area, // The heads of the columns and the legend of the value kinds.
-	records:      interface.Area, // The newest records.
-	record_lines: int, // The lines of the records, at most ROWS: the window holds ROWS records.
-	columns:      [Record_Column]layout.Table_Column_Place,
-	name_room:    int, // The box of the name of the process.
-	text_room:    int, // The box of the text.
+	levels:    interface.Area,
+	search:    interface.Area,
+	follow:    interface.Area,
+	processes: interface.Area,
+	records:   interface.Area,
+	detail:    interface.Area,
+	status:    interface.Area,
 }
 
-// The places of the frame that the draw builds.
-places: Log_Places
-
-// The layout tree of a frame. A global: the tree is too large for the stack.
-layout_tree: layout.Box_Tree
-
-// The colors of the frame, from the appearance in force.
-element_tokens: layout.Element_Tokens
-
-// line_box gives a box of a height across the whole width.
-line_box :: proc "contextless" (height: i32) -> layout.Box_Description {
-	return {size = {.X = layout.fill(), .Y = layout.px(height)}}
-}
-
-// log_layout builds and solves the layout tree of the picture of the window:
-// the top line of the counts, the cards of the processes, the heads of the
-// columns, then the records in the height left, and the columns of the
-// table of the records. ok false: the tree or the table refused, and the
-// caller keeps the places before.
-log_layout :: proc "contextless" (width, height: int) -> (laid_out: Log_Places, ok: bool) {
-	tree := &layout_tree
-	if width <= 0 || height <= 0 || width > layout.LENGTH_LIMIT || height > layout.LENGTH_LIMIT {
-		return {}, false
+// log_places splits the window: the filter bar at the top, the status line
+// at the bottom, the detail pane over it, and the processes beside the
+// table in the height left. The levels take the room of their labels, the
+// search the rest of the bar.
+log_places :: proc "contextless" (table: ^interface.Draw_Table, width, height: int, level_labels: []string) -> (places: Log_Places) {
+	inner := interface.area_inset({0, 0, width, height}, MARGIN)
+	column := interface.column_of(inner, GAP)
+	bar := interface.column_take(&column, BAR_HEIGHT)
+	rest := interface.column_rest(&column)
+	places.status = {rest.x, rest.y + rest.height - STATUS_HEIGHT, rest.width, STATUS_HEIGHT}
+	// A low window gives the table two parts of the height and the detail
+	// pane one, down to the title of the pane and two lines.
+	detail_height := clamp((rest.height - STATUS_HEIGHT - GAP) / 3, graphics.TITLE + 2 * DETAIL_LINE, DETAIL_HEIGHT)
+	places.detail = {rest.x, places.status.y - GAP - detail_height, rest.width, detail_height}
+	body := interface.Area{rest.x, rest.y, rest.width, max(places.detail.y - GAP - rest.y, 0)}
+	// The segmented control gives each label the same width: the widest
+	// label sets it, so no count is cut.
+	widest := 0
+	for label in level_labels {
+		widest = max(widest, interface.text_measured_width(table, interface.FONT_INTERFACE_BOLD, label))
 	}
-	if layout.tree_begin(tree, i32(width), i32(height), {child_axis = .Y, padding = {.X = MARGIN, .Y = MARGIN}}) != .Done {
-		return {}, false
-	}
-	counts, counts_status := layout.box_add(tree, line_box(LINE))
-	processes, processes_status := layout.box_add(tree, line_box(CARD_LINES * LINE))
-	heads, heads_status := layout.box_add(tree, line_box(LINE))
-	records, records_status := layout.box_add(tree, {size = {.X = layout.fill(), .Y = layout.fill()}, overflow = {.X = .Visible, .Y = .Clip}})
-	if counts_status != .Done || processes_status != .Done || heads_status != .Done || records_status != .Done || layout.solve(tree) != .Done {
-		return {}, false
-	}
-	area_of :: proc "contextless" (tree: ^layout.Box_Tree, index: layout.Box_Index) -> interface.Area {
-		rect := tree.boxes[index].rect
-		return {int(rect.x), int(rect.y), int(rect.width), int(rect.height)}
-	}
-	laid_out = {
-		counts    = area_of(tree, counts),
-		processes = area_of(tree, processes),
-		heads     = area_of(tree, heads),
-		records   = area_of(tree, records),
-	}
-	laid_out.record_lines = min(laid_out.records.height / LINE, ROWS)
-	widths := record_column_widths
-	rect := tree.boxes[records].rect
-	if layout.table_columns(([^]layout.Table_Column)(&widths)[:len(widths)], ([^]layout.Table_Column_Place)(&laid_out.columns)[:len(laid_out.columns)], rect, 0) != .Done {
-		return {}, false
-	}
-	laid_out.name_room = max(int(laid_out.columns[.Process].width) - NAME_GAP, graphics.CELL_WIDTH)
-	laid_out.text_room = int(laid_out.columns[.Text].width)
-	return laid_out, true
+	levels_width := len(level_labels) * (widest + 2 * GAP) + 4
+	bar_sizes := [3]interface.Size{interface.pixels(levels_width), interface.share(1), interface.pixels(FOLLOW_WIDTH)}
+	bar_areas: [3]interface.Area
+	interface.row_split(bar, bar_sizes[:], bar_areas[:], GAP)
+	places.levels, places.search, places.follow = bar_areas[0], bar_areas[1], bar_areas[2]
+	body_sizes := [2]interface.Size{interface.pixels(PROCESSES_WIDTH), interface.share(1)}
+	body_areas: [2]interface.Area
+	interface.row_split(body, body_sizes[:], body_areas[:], GAP)
+	places.processes, places.records = body_areas[0], body_areas[1]
+	return
 }
 
-// A value run of a joined text: its bytes in the joined text.
-Joined_Run :: struct {
-	start, end: int,
-	kind:       value_kinds.Value_Kind,
-}
+// The labels of the levels, with the count of the kept rows of each one.
+// All has no count: the status line gives the total.
+level_label_builders: [len(log_history.Level_Choice)]interface.Text_Builder
 
-Joined :: struct {
-	bytes:     [JOIN_CAPACITY]u8,
-	count:     int,
-	runs:      [JOIN_RUN_CAPACITY]Joined_Run,
-	run_count: int,
-	from:      int, // The bytes at the start that repeat the process: not shown.
-}
-
-joined_text: Joined // The text that the window measures or draws now: not on the stack, it has 2 KiB.
-
-// A text of the window: `count` records from the place `first` of the
-// records that the window holds, and the lines that it takes.
-Group :: struct {
-	first, count, lines: int,
-}
-
-// record_shown gives the record at a place of the records that the window
-// holds, the oldest at 0.
-record_shown :: proc "contextless" (place: int) -> ^system.Log_Record {
-	held := min(row_count, ROWS)
-	return &rows[(row_count - held + u64(place)) % ROWS]
-}
-
-// The boot image: the catalog in which the window finds the module file of
-// a log fact. Empty with no grant: each fact then shows its raw form.
-image: []u8
-
-// The last modules that the window found by their hash, and the last
-// hashes that no module of the image has: the facts of one writer cost one
-// search of the image, and a fact of a disk process costs one search too.
-FACT_MODULE_CACHE :: 8
-Fact_Module :: struct {
-	hash: [32]u8,
-	file: []u8,
-}
-fact_modules: [FACT_MODULE_CACHE]Fact_Module
-fact_module_next: int
-fact_hashes_missing: [FACT_MODULE_CACHE][32]u8
-fact_hash_missing_next: int
-
-// fact_module_of_hash gives the module file of the boot image with a hash,
-// checked, or nil: no module, a hash of zero, or a file that the checks of
-// the module format refuse. The entry of the image states the hash, and the
-// boot program hashed each file of the image against the signed system
-// description before the kernel ran (src/boot/trust.odin, trust_check,
-// which calls system_description.image_check: it compares the hash of the
-// bytes of each module with its entry). The image is granted read-only, so
-// the bytes at an entry still have its hash: the window does not hash them
-// again.
-fact_module_of_hash :: proc "contextless" (hash: [32]u8) -> []u8 {
-	zero: [32]u8
-	if hash == zero {
-		return nil
+// The labels are in the order of Level_Choice: the segmented control takes
+// a slice, and gives the index of its label.
+level_labels_write :: proc "contextless" () -> (labels: [len(log_history.Level_Choice)]string) {
+	for choice in log_history.Level_Choice {
+		builder := &level_label_builders[int(choice)]
+		builder.count = 0
+		switch choice {
+		case .All:
+			interface.text_put(builder, "All")
+		case .Info:
+			interface.text_put(builder, "Info ")
+			interface.text_put_number(builder, history.level_rows[.Info])
+		case .Warning:
+			interface.text_put(builder, "Warning ")
+			interface.text_put_number(builder, history.level_rows[.Warning])
+		case .Error:
+			interface.text_put(builder, "Error ")
+			interface.text_put_number(builder, history.level_rows[.Error])
+		case .Debug:
+			interface.text_put(builder, "Debug ")
+			interface.text_put_number(builder, history.level_rows[.Debug])
+		}
+		labels[int(choice)] = interface.text_of(builder)
 	}
-	for item in fact_modules {
-		if item.file != nil && item.hash == hash {
-			return item.file
+	return
+}
+
+// filter_changed builds the rows of the view again, frees the place of a
+// process that the filter named and that has no kept row, and finds the
+// row of the chosen process in the list.
+filter_changed :: proc "contextless" () {
+	log_history.matches_rebuild(&history, &filter)
+	log_history.history_process_release(&history, &filter)
+	process_choice_find()
+}
+
+// The row of the list of the processes that the filter names: 0 is All
+// processes, n is the place process_order[n - 1]. It is found again when
+// the list or the filter changes, never at a frame.
+process_choice_row: int
+process_list_first: int
+
+process_choice_find :: proc "contextless" () {
+	process_choice_row = 0
+	if !filter.process_chosen {
+		return
+	}
+	for index in 0 ..< history.process_count {
+		counted := &history.processes[history.process_order[index]]
+		if counted.process == filter.process && counted.serial == filter.serial {
+			process_choice_row = index + 1
+			return
 		}
 	}
-	for missing in fact_hashes_missing {
-		if missing == hash {
-			return nil
-		}
-	}
-	file: []u8
-	if entry := system.image_entry_of(image, hash); entry != nil {
-		file = image[entry.offset:][:entry.size]
-		if module.validate(file) != .None {
-			file = nil
-		}
-	}
-	if file == nil {
-		fact_hashes_missing[fact_hash_missing_next % FACT_MODULE_CACHE] = hash
-		fact_hash_missing_next += 1
-		return nil
-	}
-	fact_modules[fact_module_next % FACT_MODULE_CACHE] = {hash = hash, file = file}
-	fact_module_next += 1
-	return file
 }
 
-// The sentence of a fact, rendered once when the window takes its record:
-// a frame draws it and renders nothing. The bytes are as many as a joined
-// text holds, so a sentence that fits here fits in the text of its group.
-FACT_RUN_CAPACITY :: 16 // The value runs of one sentence that keep their color; a run past them is plain.
-Rendered_Fact :: struct {
-	bytes:     [JOIN_CAPACITY]u8,
-	count:     int,
-	runs:      [FACT_RUN_CAPACITY]Joined_Run,
-	run_count: int,
-}
-rendered_facts: [ROWS]Rendered_Fact // rendered_facts[n % ROWS] is the fact of record n of this reader, when it is one.
-
-// fact_render writes the sentence of a whole fact into the place of its
-// last record, each value with its value run, from the values of each of
-// its records joined. false: the image has no module or no valid
-// description for it, or the sentence is longer than the room of a joined
-// text: the caller shows the raw form, and no text is cut.
-fact_render :: proc "contextless" (rendered: ^Rendered_Fact, record: ^system.Log_Record, values: []u8) -> bool {
-	rendered.count, rendered.run_count = 0, 0
-	fact := op.log_record_fact(record)
-	file := fact_module_of_hash(fact.module_hash)
-	if file == nil {
-		return false
+// process_choose takes a row of the list as the process of the filter.
+process_choose :: proc "contextless" (row: int) {
+	if row <= 0 || row > history.process_count {
+		filter.process_chosen = false
+	} else {
+		counted := &history.processes[history.process_order[row - 1]]
+		filter.process_chosen, filter.process, filter.serial = true, counted.process, counted.serial
 	}
-	runs: [module.FACT_SENTENCE_RUNS_MOST]value_kinds.Value_Run_In_Call
-	written, run_count, refusal := module.fact_sentence_write(file, fact.key, values, rendered.bytes[:], runs[:])
-	if refusal != .None {
-		return false
-	}
-	for run in runs[:run_count] {
-		kind, kind_ok := value_kinds.value_kind_of(run.kind)
-		if kind_ok && kind != .None && rendered.run_count < FACT_RUN_CAPACITY {
-			rendered.runs[rendered.run_count] = {int(run.start), int(run.start) + int(run.length), kind}
-			rendered.run_count += 1
-		}
-	}
-	rendered.count = written
-	return true
+	filter_changed()
 }
 
-// fact_raw writes the raw form of one record of a fact: its part of the
-// line of the serial port. A record after the first that continues the
-// raw form of the record before it writes "/" and its values, so the
-// joined text of the records is the line of the fact; a record of a fact
-// that the window cannot join writes the mark first, and its part alone.
-fact_raw :: proc "contextless" (rendered: ^Rendered_Fact, record: ^system.Log_Record, continuation: bool, marked: bool) {
-	rendered.count, rendered.run_count = 0, 0
-	if marked {
-		rendered.count = copy(rendered.bytes[:], op.LOG_FACT_JOIN_BROKEN_MARK)
-	}
-	raw: [op.LOG_FACT_LINE_BYTES_MOST]u8
-	rendered.count += copy(rendered.bytes[rendered.count:], raw[:op.log_fact_line(op.log_record_fact(record), &raw, continuation)])
-}
-
-// The join of the records of a fact of several records, in the order in
-// which the window takes them, and the place of the first record of the
-// open fact among the records that the window took.
-fact_records_join: op.Log_Fact_Join
-fact_records_join_first: u64
-
-// fact_parts_raw writes again the raw form of the records of the window
-// from the place first to the place end, which the window took: the
-// records of a fact that it cannot join (marked), or that it cannot render
-// (a raw line). A record that the window no longer holds is not written.
-fact_parts_raw :: proc "contextless" (first, end: u64, marked: bool) {
-	for place in first ..< end {
-		if row_count - place > ROWS {
-			continue
-		}
-		fact_raw(&rendered_facts[place % ROWS], &rows[place % ROWS], !marked && place != first, marked)
-	}
-}
-
-// fact_take takes the record of a fact into the join, and writes what the
-// window shows for it: nothing for a record of a fact that waits for its
-// next record, the sentence of a whole fact in the place of its last
-// record, or the raw forms. A broken fact shows each of its records raw,
-// after the mark.
-fact_take :: proc "contextless" (record: ^system.Log_Record) {
-	was_open, first := fact_records_join.open, fact_records_join_first
-	whole, fault := op.log_fact_join_take(&fact_records_join, op.log_fact_part_of_record(record, record.sequence))
-	if fault != .None && was_open {
-		fact_parts_raw(first, row_count, true)
-	}
-	rendered := &rendered_facts[row_count % ROWS]
-	rendered.count, rendered.run_count = 0, 0
-	switch {
-	case whole:
-		started := fact_records_join.part_count == 1 ? row_count : fact_records_join_first
-		if !fact_render(rendered, record, fact_records_join.values[:fact_records_join.value_count]) {
-			fact_parts_raw(started, row_count, false)
-			fact_raw(rendered, record, started != row_count, false)
-		}
-	case fact_records_join.open:
-		// The record waits for the next records of its fact: the first
-		// record keeps the place of the fact.
-		if op.log_record_fact(record).part == 0 {
-			fact_records_join_first = row_count
-		}
-	case:
-		fact_raw(rendered, record, false, true)
-	}
-}
-
-// fact_join adds the sentence that take() rendered for the record at a
-// place of the window to a joined text: a copy, with no render.
-fact_join :: proc "contextless" (joined: ^Joined, place: int) {
-	held := min(row_count, ROWS)
-	rendered := &rendered_facts[(row_count - held + u64(place)) % ROWS]
-	base := joined.count
-	written := copy(joined.bytes[base:], rendered.bytes[:rendered.count])
-	for run in rendered.runs[:rendered.run_count] {
-		if run.end <= written && joined.run_count < JOIN_RUN_CAPACITY {
-			joined.runs[joined.run_count] = {base + run.start, base + run.end, run.kind}
-			joined.run_count += 1
+// filter_bar_draw draws the levels, the search and the toggle Follow. It
+// says if the filter or the view changed: the frame shows the state before
+// the change, so the caller draws again.
+filter_bar_draw :: proc "contextless" (frame: ^interface.Frame, places: Log_Places, labels: ^[len(log_history.Level_Choice)]string, first_row: int) -> (again: bool) {
+	chosen := int(filter.level)
+	if interface.segmented_control(frame, places.levels, interface.identity("levels"), labels[:], &chosen).changed {
+		// The control gives the index of a label of this list.
+		if level, level_ok := enum_word.member_of_word(log_history.Level_Choice, u64(chosen)); level_ok {
+			filter.level = level
+			filter_changed()
+			again = true
 		}
 	}
-	joined.count += written
-}
-
-// join makes the text of a group: the texts of its records, one after the
-// other, and their value runs at their places in the joined text. A fact
-// is its sentence; a record of a form that the window does not know shows
-// that, with no body.
-join :: proc "contextless" (joined: ^Joined, group: Group) {
-	joined.count, joined.run_count = 0, 0
-	for part in 0 ..< group.count {
-		record := record_shown(group.first + part)
-		form, known := op.log_record_form(record)
-		if !known {
-			joined.count += copy(joined.bytes[joined.count:], "a record of an unknown form")
-			continue
-		}
-		switch form {
-		case .Text:
-		case .Fact:
-			fact_join(joined, group.first + part)
-			continue
-		}
-		text_count := min(int(record.text_count), len(record.text))
-		base := joined.count
-		for index in 0 ..< min(int(record.run_count), len(record.runs)) {
-			start, end, kind, ok := value_kinds.value_run_in_text(record.runs[index], text_count)
-			if ok && joined.run_count < JOIN_RUN_CAPACITY {
-				joined.runs[joined.run_count] = {base + start, base + end, kind}
-				joined.run_count += 1
-			}
-		}
-		joined.count += copy(joined.bytes[joined.count:], record.text[:text_count])
+	if interface.text_input(frame, places.search, interface.identity("search"), filter.search[:], &filter.search_count, "Search the text and the processes", "search").changed {
+		filter_changed()
+		again = true
 	}
-	joined.from = repeated_start(record_shown(group.first), string(joined.bytes[:joined.count]))
+	follow_label: interface.Text_Builder
+	interface.text_put(&follow_label, "Follow")
+	if view.follow == .Paused && view.new_rows > 0 {
+		interface.text_put(&follow_label, ", ")
+		interface.text_put_number(&follow_label, view.new_rows)
+		interface.text_put(&follow_label, " new")
+	}
+	toggle := view.follow == .Following ? accessibility.Toggle_State.True : accessibility.Toggle_State.False
+	if interface.button(frame, places.follow, interface.identity("follow"), interface.text_of(&follow_label), toggle = toggle).activated {
+		log_history.view_follow_toggle(&history, &view, first_row)
+		again = true
+	}
+	return
 }
 
-// group_lines gives the lines of a group: the most of the lines of its
-// text and of the name of its process, each in its box.
-group_lines :: proc "contextless" (table: ^interface.Draw_Table, joined: ^Joined, group: Group) -> int {
-	record := record_shown(group.first)
-	text_lines := interface.text_wrapped_line_count(table, {}, string(joined.bytes[joined.from:joined.count]), places.text_room)
-	name_lines := interface.text_wrapped_line_count(table, {}, system.name_of(record.name[:]), places.name_room)
-	return max(text_lines, name_lines, 1)
-}
+// process_list_draw draws the list of the processes, with the count of the
+// kept rows of each one. It takes the keys and the pointer as a list with
+// a choice; the rows that it draws are the rows in view only.
+process_count_builders: [PROCESS_ROWS_MOST]interface.Text_Builder
 
-// joined_text_draw draws the text of a group in its box: each line of the
-// text, each value run in the color of its kind and the rest in plain. A
-// run that a break of a line cuts has its color on both lines.
-joined_text_draw :: proc "contextless" (table: ^interface.Draw_Table, x, y: int, joined: ^Joined, plain: graphics.Color) {
-	text := string(joined.bytes[:joined.count])
-	rest := text[joined.from:]
-	for line_y := y; len(rest) > 0; line_y += LINE {
-		line_start := len(text) - len(rest)
-		line: string
-		line, rest = interface.text_wrap_line(table, {}, rest, places.text_room)
-		line_end := line_start + len(line)
-		at := line_start
-		left := x
-		for run in joined.runs[:joined.run_count] {
-			start, end := max(run.start, at), min(run.end, line_end)
-			if start >= end {
+process_list_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) -> (again: bool) {
+	element := interface.identity("processes")
+	total := history.process_count + 1
+	visible := max(area.height / interface.TABLE_LINE, 1)
+	result := interface.element_interact(frame, element, area, .List)
+	choice := process_choice_row
+	if result.focused {
+		for &key in frame.input.keys[:frame.input.key_count] {
+			if key.taken {
 				continue
 			}
-			if start > at {
-				left = interface.draw_text(table, left, line_y, text[at:start], plain)
+			switch key.code {
+			case display.KEY_UP:
+				choice = max(choice - 1, 0)
+				key.taken = true
+			case display.KEY_DOWN:
+				choice = min(choice + 1, total - 1)
+				key.taken = true
+			case display.KEY_HOME:
+				choice = 0
+				key.taken = true
+			case display.KEY_END:
+				choice = total - 1
+				key.taken = true
+			case display.KEY_PAGE_UP:
+				choice = max(choice - visible, 0)
+				key.taken = true
+			case display.KEY_PAGE_DOWN:
+				choice = min(choice + visible, total - 1)
+				key.taken = true
 			}
-			left = interface.draw_text(table, left, line_y, text[start:end], graphics.value_kind_color(run.kind, graphics.appearance, plain))
-			at = end
-		}
-		if at < line_end {
-			interface.draw_text(table, left, line_y, text[at:line_end], plain)
 		}
 	}
-}
-
-// take keeps one new record: it is the newest of the last 30 rows, and it
-// counts for its level and for its process. A process that finds no free
-// place counts in `other_processes`. The sentence of a fact is rendered
-// here, once. The record is in memory that the kernel writes: its level
-// byte becomes the enum at this one place, and a byte that names no level
-// gives false: the caller counts the record as lost.
-take :: proc "contextless" (record: ^system.Log_Record) -> bool {
-	level, level_ok := enum_word.member_of_word(op.Log_Level, u64(transmute(u8)record.level))
-	if !level_ok {
-		return false
-	}
-	if form, form_known := op.log_record_form(record); form_known && form == .Fact {
-		fact_take(record)
-	} else if fact_records_join.open && op.log_fact_join_other_record(&fact_records_join, record.sequence, op.log_fact_writer(record)) != .None {
-		fact_parts_raw(fact_records_join_first, row_count, true)
-	}
-	rows[row_count % ROWS] = record^
-	row_count += 1
-	level_counts[level] += 1
-	for &counted in process_counts[:process_count] {
-		if counted.slot == record.process && counted.serial == record.process_serial {
-			counted.count += 1
-			return true
+	scroll_width := total > visible ? interface.LIST_ROW_SCROLL_WIDTH : 0
+	if result.under_pointer && frame.input.pressed && frame.input.pointer_x < area.x + area.width - scroll_width {
+		if row := process_list_first + (frame.input.pointer_y - area.y) / interface.TABLE_LINE; row < total {
+			choice = row
 		}
 	}
-	if process_count == COUNTED_PROCESSES {
-		other_processes += 1
-		return true
+	if choice != process_choice_row {
+		process_choose(choice)
+		// The view follows the choice of a key.
+		if choice < process_list_first {
+			process_list_first = choice
+		} else if choice >= process_list_first + visible {
+			process_list_first = choice - visible + 1
+		}
+		again = true
 	}
-	process_counts[process_count] = {slot = record.process, serial = record.process_serial, name = record.name, count = 1}
-	process_count += 1
-	return true
+	process_list_first = clamp(process_list_first, 0, max(total - visible, 0))
+	rows: [PROCESS_ROWS_MOST]interface.List_Row
+	shown := clamp(total - process_list_first, 0, min(visible + 1, PROCESS_ROWS_MOST))
+	for index in 0 ..< shown {
+		row := process_list_first + index
+		if row == 0 {
+			rows[index] = {name = "All processes"}
+			continue
+		}
+		counted := &history.processes[history.process_order[row - 1]]
+		rows[index] = {
+			name       = log_history.name_of_bytes(counted.name[:]),
+			right_text = interface.number_text(&process_count_builders[index], counted.rows),
+		}
+	}
+	interface.draw_rectangle(frame.table, area.x, area.y, area.width, area.height, element_tokens.surface_recess)
+	scrolled: interface.Scroll_Bar_Result
+	interface.list_of_rows(frame, area, rows[:shown], {
+		chosen          = process_choice_row - process_list_first,
+		first           = process_list_first,
+		total           = total,
+		scroll_bar      = interface.identity_in(element, "scroll bar"),
+		scrolled        = &scrolled,
+		scroll_bar_name = "processes",
+		element         = element,
+		name            = "processes",
+	})
+	if scrolled.changed {
+		process_list_first = scrolled.first
+		again = true
+	}
+	if result.focused {
+		interface.draw_focus_ring(frame.table, area, u32(element))
+	}
+	return
 }
 
-// card_width gives the width of the card of a count: its name, a space, the
-// digits of the count, and the gap to the next card.
-card_width :: proc "contextless" (name: string, count: u64) -> int {
-	digits := 1
-	for rest := count / 10; rest != 0; rest /= 10 {
-		digits += 1
+// Per frame: the texts of the cells of the rows in view, and the name of
+// each row for the semantic tree. Globals: they are too large for the stack.
+table_cells: [TABLE_ROWS_MOST * len(Table_Column)]string
+table_row_names: [TABLE_ROWS_MOST]string
+time_builders: [TABLE_ROWS_MOST]interface.Text_Builder
+
+// time_text writes a time of the log, in microseconds, as seconds with
+// three decimals: "12.345".
+time_text :: proc "contextless" (builder: ^interface.Text_Builder, microseconds: u64, decimals: int = 3) -> string {
+	builder.count = 0
+	unit := u64(1)
+	for _ in 0 ..< decimals {
+		unit *= 10
 	}
-	return interface.text_width({}, name) + 8 + digits * interface.text_width({}, "0") + 12
+	interface.text_put_number(builder, microseconds / 1_000_000)
+	interface.text_put(builder, ".")
+	interface.text_put_number(builder, microseconds % 1_000_000 / (1_000_000 / unit), decimals)
+	return interface.text_of(builder)
 }
 
-// card_draw draws the card of a count at its place: a band, its name, and
-// the count.
-card_draw :: proc "contextless" (table: ^interface.Draw_Table, x, y, width: int, name: string, count: u64) {
-	interface.draw_rectangle(table, x - 4, y, width - 8, LINE, element_tokens.surface_card)
-	after := interface.draw_text(table, x, y, name, element_tokens.text)
-	interface.draw_unsigned(table, after + 8, y, count, element_tokens.text)
+// runs_line_draw draws one line of a text from the byte at: the line that
+// room holds, cut (wrap false) or ended at a space (wrap true). Each value
+// run is in the color of its kind, the rest in plain. It gives the byte
+// where the next line starts. A run that the end of a line cuts keeps its
+// color on the next line.
+runs_line_draw :: proc "contextless" (table: ^interface.Draw_Table, x, y, room: int, text: string, at: int, runs: []log_history.Entry_Run, plain: graphics.Color, wrap: bool) -> (next: int) {
+	line, rest: string
+	if wrap {
+		line, rest = interface.text_wrap_line(table, {}, text[at:], room)
+		next = len(text) - len(rest)
+	} else {
+		line = interface.text_fit(table, {}, text[at:], room)
+		next = at + len(line)
+	}
+	end := at + len(line)
+	left := x
+	place := at
+	for run in runs {
+		start, stop := max(int(run.start), place), min(int(run.end), end)
+		if start >= stop {
+			continue
+		}
+		if start > place {
+			left = interface.draw_text(table, left, y, text[place:start], plain)
+		}
+		left = interface.draw_text(table, left, y, text[start:stop], graphics.value_kind_color(run.kind, graphics.appearance, plain))
+		place = stop
+	}
+	if place < end {
+		interface.draw_text(table, left, y, text[place:end], plain)
+	}
+	return
 }
 
-// draw draws the whole window: the counts, the processes, the legend of the
-// value kinds, and the last records, each in the place that the layout
-// tree gave. A text drops the start that repeats its process
-// (`repeated_start`).
-draw :: proc "contextless" (frame: ^interface.Frame, width, height: int) {
-	// graphics holds only members of the appearance: the tokens of the
-	// standard contrast are the colors that the window drew with before.
-	element_tokens, _ = layout.tokens_for(graphics.appearance, .Standard)
-	// The size of the window now. A size that the tree refuses keeps the
-	// places before.
-	if laid_out, laid_out_ok := log_layout(width, height); laid_out_ok {
-		places = laid_out
+// text_color gives the plain color of the text of a row: a record of the
+// level error is in the color of a failure.
+text_color :: proc "contextless" (level: op.Log_Level) -> graphics.Color {
+	return level == .Error ? element_tokens.failed : element_tokens.text
+}
+
+// records_table_draw draws the table of the rows in view. It gives the
+// cells of the rows in view only, draws the level and the text of each row
+// itself, and turns the choice and the scroll of the table into entry
+// numbers. again: a key, the wheel or the scroll bar moved the view after
+// the cells were given, or the choice changed.
+records_table_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) -> (again: bool) {
+	visible := interface.data_table_visible_rows(area)
+	count := log_history.matches_count(&history)
+	first := log_history.view_first_row(&history, &view, visible)
+	table_state.scroll_row = first
+	table_state.active_row = log_history.view_chosen_row(&history, &view)
+	shown := clamp(count - first, 0, min(visible + 1, TABLE_ROWS_MOST))
+	columns := len(Table_Column)
+	for index in 0 ..< shown {
+		entry := log_history.history_entry(&history, log_history.matches_at(&history, first + index))
+		cells := table_cells[index * columns:][:columns]
+		cells[int(Table_Column.Time)] = time_text(&time_builders[index], entry.time)
+		cells[int(Table_Column.Process)] = log_history.entry_process_name(&history, entry)
+		cells[int(Table_Column.Level)] = ""
+		cells[int(Table_Column.Text)] = ""
+		table_row_names[index] = log_history.entry_shown_text(&history, entry)
 	}
-	interface.background(frame, {0, 0, width, height})
+	options := interface.Data_Table_Options {
+		cells_first_row         = first,
+		chosen_is_active        = true,
+		columns_drawn_by_caller = {int(Table_Column.Level), int(Table_Column.Text)},
+		name                    = "records",
+		row_names               = table_row_names[:shown],
+	}
+	columns_described := table_columns
+	result := interface.data_table(frame, area, interface.identity("records"), columns_described[:], table_widths[:], count, table_cells[:shown * columns], nil, &table_state, false, options)
+	if result.first_row == first {
+		cells_draw(frame, result, first, shown)
+	} else {
+		log_history.view_scrolled(&history, &view, result.first_row, visible)
+		again = true
+	}
+	if result.selection_changed {
+		log_history.view_choose(&history, &view, table_state.active_row)
+		again = true
+	}
+	return
+}
+
+// cells_draw draws the cells of the level and of the text of the rows in
+// view, inside the body of the table.
+cells_draw :: proc "contextless" (frame: ^interface.Frame, result: interface.Data_Table_Result, first, shown: int) {
 	table := frame.table
-	// The log is a ring of the kernel: its title in the color of the kernel.
-	counts := places.counts
-	interface.draw_rectangle(table, counts.x, counts.y - 4, counts.width, 2, graphics.colors.kernel)
-	x := interface.draw_text(table, counts.x, counts.y, "the log  ", graphics.colors.kernel)
-	x = interface.draw_unsigned(table, x, counts.y, row_count, element_tokens.text)
-	x = interface.draw_text(table, x, counts.y, " read, ", element_tokens.text_dim)
+	theme := interface.theme_current(frame)
+	interface.draw_clip_push(table, result.body.x, result.body.y, result.body.width, result.body.height)
+	defer interface.draw_clip_pop(table)
+	for index in 0 ..< shown {
+		row := first + index
+		entry := log_history.history_entry(&history, log_history.matches_at(&history, row))
+		chosen := row == table_state.active_row
+		if cell, ok := interface.data_table_cell(result, row, int(Table_Column.Level)); ok {
+			interface.draw_rectangle(table, cell.x, cell.y + 8, 8, 8, level_color(entry.level))
+			interface.draw_text(table, cell.x + 14, cell.y + 4, interface.text_fit(table, {}, level_names[entry.level], cell.width - 14), chosen ? theme.text_on_chosen : theme.text)
+		}
+		if cell, ok := interface.data_table_cell(result, row, int(Table_Column.Text)); ok {
+			plain := chosen ? theme.text_on_chosen : text_color(entry.level)
+			// A chosen row is one color: the colors of the kinds do not
+			// keep their contrast on the fill of a chosen row.
+			runs: []log_history.Entry_Run
+			if !chosen {
+				runs = log_history.entry_runs(&history, entry)
+			}
+			runs_line_draw(table, cell.x, cell.y + 4, cell.width, log_history.entry_text(&history, entry), int(entry.shown_from), runs, plain, false)
+		}
+	}
+}
+
+// The fields of the fact of the chosen row, written when the choice
+// changes, never at a frame.
+detail_number: u64
+detail_known: bool
+detail_template: string
+detail_fields: [module.FACT_FIELD_CAPACITY]module.Fact_Field_Text
+detail_field_count: int
+detail_values: [module.FACT_SENTENCE_BYTES_MOST]u8
+
+detail_fields_write :: proc "contextless" (entry: ^log_history.Entry) {
+	if detail_known && detail_number == view.chosen {
+		return
+	}
+	detail_known, detail_number = true, view.chosen
+	detail_template, detail_field_count = "", 0
+	if entry.form != .Fact {
+		return
+	}
+	file := fact_module_of_hash(entry.module_hash)
+	if file == nil {
+		return
+	}
+	template, count, refusal := module.fact_fields_write(file, entry.key, log_history.entry_values(&history, entry), detail_values[:], detail_fields[:])
+	if refusal == .None {
+		detail_template, detail_field_count = template, count
+	}
+}
+
+DETAIL_LINE :: 18
+
+// detail_draw draws the chosen row: the fields of its head at the left;
+// at the right its whole text, then for a fact its template and each field
+// with its value and its value kind.
+detail_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) {
+	table := frame.table
+	if !view.has_chosen {
+		content := interface.card(frame, area, "Record", "", element_tokens.text_dim)
+		interface.draw_text(table, content.x, content.y, "Choose a row to see each of its fields.", element_tokens.text_dim, interface.FONT_INTERFACE)
+		return
+	}
+	entry := log_history.history_entry(&history, view.chosen)
+	detail_fields_write(entry)
+	title: interface.Text_Builder
+	interface.text_put(&title, "Record ")
+	interface.text_put_number(&title, entry.number)
+	content := interface.card(frame, area, interface.text_of(&title), "", level_color(entry.level))
+	interface.draw_clip_push(table, content.x, content.y, content.width, content.height)
+	defer interface.draw_clip_pop(table)
+
+	fields := interface.column_of({content.x, content.y, min(DETAIL_FIELDS_WIDTH, content.width), content.height})
+	value: interface.Text_Builder
+	line :: proc "contextless" (frame: ^interface.Frame, fields: ^interface.Column, label, value: string, color: Maybe(graphics.Color) = nil) {
+		interface.label_value_line(frame, interface.column_take(fields, DETAIL_LINE), label, value, color, DETAIL_LABEL_WIDTH)
+	}
+	line(frame, &fields, "time", time_text(&value, entry.time, 6))
+	line(frame, &fields, "process", log_history.entry_process_name(&history, entry))
+	value.count = 0
+	interface.text_put_number(&value, u64(entry.process))
+	interface.text_put(&value, ", serial ")
+	interface.text_put_number(&value, u64(entry.process_serial))
+	interface.text_put(&value, ", thread ")
+	interface.text_put_number(&value, u64(entry.thread))
+	line(frame, &fields, "slot", interface.text_of(&value))
+	line(frame, &fields, "own number", interface.number_text(&value, u64(entry.own_number)))
+	line(frame, &fields, "level", level_names[entry.level], level_color(entry.level))
+	value.count = 0
+	interface.text_put(&value, form_names[entry.form])
+	interface.text_put(&value, ", ")
+	interface.text_put_number(&value, u64(entry.record_count))
+	interface.text_put(&value, entry.record_count == 1 ? " record" : " records")
+	line(frame, &fields, "form", interface.text_of(&value))
+
+	x := content.x + DETAIL_FIELDS_WIDTH + GAP
+	room := content.x + content.width - x
+	if room <= 0 {
+		return
+	}
+	bottom := content.y + content.height
+	y := content.y
+	text := log_history.entry_text(&history, entry)
+	runs := log_history.entry_runs(&history, entry)
+	for at := 0; at < len(text) && y < bottom; y += DETAIL_LINE {
+		at = runs_line_draw(table, x, y, room, text, at, runs, text_color(entry.level), true)
+	}
+	if detail_field_count == 0 && detail_template == "" {
+		return
+	}
+	y += GAP / 2
+	if y < bottom {
+		after := interface.draw_text(table, x, y, "template ", element_tokens.text_dim)
+		interface.draw_text(table, after, y, interface.text_fit(table, {}, detail_template, x + room - after), element_tokens.text_dim)
+		y += DETAIL_LINE
+	}
+	for item in detail_fields[:detail_field_count] {
+		if y >= bottom {
+			break
+		}
+		name_end := interface.draw_text(table, x, y, interface.text_fit(table, {}, item.name, DETAIL_LABEL_WIDTH * 2 - GAP), element_tokens.text_dim)
+		value_x := max(x + DETAIL_LABEL_WIDTH * 2, name_end + GAP)
+		kind_name := value_kinds.VALUE_KIND_NAMES[item.kind]
+		kind_room := kind_name != "" ? interface.text_measured_width(table, {}, kind_name) + 2 * GAP : 0
+		shown := interface.text_fit(table, {}, string(detail_values[item.start:item.end]), x + room - value_x - kind_room)
+		value_end := interface.draw_text(table, value_x, y, shown, graphics.value_kind_color(item.kind, graphics.appearance, element_tokens.text))
+		if kind_name != "" {
+			interface.draw_text(table, value_end + 2 * GAP, y, kind_name, element_tokens.text_dim)
+		}
+		y += DETAIL_LINE
+	}
+}
+
+// status_draw draws the rows that the view shows, the rows that the window
+// keeps, and the records that the window did not read.
+status_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) {
+	table := frame.table
+	y := area.y + 2
+	x := interface.draw_unsigned(table, area.x, y, u64(log_history.matches_count(&history)), element_tokens.text)
+	x = interface.draw_text(table, x, y, " of ", element_tokens.text_dim)
+	x = interface.draw_unsigned(table, x, y, u64(log_history.history_count(&history)), element_tokens.text)
+	x = interface.draw_text(table, x, y, " rows, ", element_tokens.text_dim)
 	// Records gone before the start are a fact of the boot, not a fault
 	// of this reader: only the count lost since is in the color of a
 	// failure (src/md/features/log_window_losses.md).
-	x = interface.draw_unsigned(table, x, counts.y, gone_before_start, element_tokens.text)
-	x = interface.draw_text(table, x, counts.y, " gone before its start, ", element_tokens.text_dim)
-	x = interface.draw_unsigned(table, x, counts.y, lost, lost == 0 ? element_tokens.text : element_tokens.failed)
-	x = interface.draw_text(table, x, counts.y, " lost since    ", element_tokens.text_dim)
-	for count, level in level_counts {
-		names := [system.Log_Level]string {
-			.Info    = "info ",
-			.Debug   = "debug ",
-			.Warning = "warning ",
-			.Error   = "error ",
-		}
-		interface.draw_rectangle(table, x, counts.y + 4, 8, 8, level_color(level))
-		x = interface.draw_text(table, x + 12, counts.y, names[level], element_tokens.text_dim)
-		x = interface.draw_unsigned(table, x, counts.y, count, element_tokens.text) + 16
-	}
+	x = interface.draw_unsigned(table, x, y, gone_before_start, element_tokens.text)
+	x = interface.draw_text(table, x, y, " gone before its start, ", element_tokens.text_dim)
+	not_read := lost_since()
+	x = interface.draw_unsigned(table, x, y, not_read, not_read == 0 ? element_tokens.text : element_tokens.failed)
+	interface.draw_text(table, x, y, " lost since", element_tokens.text_dim)
+}
 
-	// The processes, with the count of records of each one, on the lines
-	// between the top line and the heads of the columns. A card that does
-	// not fit there counts with the others, in the last card, so no card
-	// covers the heads of the columns.
-	cards := places.processes
-	cards_left := cards.x + interface.text_width({}, "processes ")
-	cards_right := cards.x + cards.width
-	interface.draw_text(table, cards.x, cards.y, "processes ", element_tokens.text_dim)
-	others_width := card_width("others", max(u64))
-	x = cards_left
-	y := cards.y
-	last_line_y := cards.y + cards.height - LINE
-	others := other_processes
-	for &counted, index in process_counts[:process_count] {
-		name := system.name_of(counted.name[:])
-		card_w := card_width(name, counted.count)
-		card_x, card_y := x, y
-		if card_x + card_w > cards_right {
-			card_x = cards_left
-			card_y += LINE
-		}
-		// The last line keeps the room of the card of the others while a
-		// card of the others can come after this one.
-		room := cards_right
-		if card_y == last_line_y && (index < process_count - 1 || other_processes > 0) {
-			room -= others_width
-		}
-		if card_y > last_line_y || card_x + card_w > room {
-			for &rest in process_counts[index:process_count] {
-				others += rest.count
-			}
-			break
-		}
-		card_draw(table, card_x, card_y, card_w, name, counted.count)
-		x, y = card_x + card_w, card_y
-	}
-	if others > 0 {
-		// The room is kept on the last line: the card fits there, or on
-		// the line of the cards when that line is before the last one.
-		if x + others_width > cards_right {
-			x = cards_left
-			y += LINE
-		}
-		card_draw(table, x, y, card_width("others", others), "others", others)
-	}
+// lost_since gives the records after the first kept record that the
+// window did not read, and the rows that the history refused, which the
+// window read and does not show.
+lost_since :: proc "contextless" () -> u64 {
+	return lost + take_state.rows_refused
+}
 
-	columns := &places.columns
-	heads := places.heads
-	interface.draw_text(table, int(columns[.Time].x), heads.y, "time (s)", element_tokens.text_dim)
-	interface.draw_text(table, int(columns[.Process].x), heads.y, "process", element_tokens.text_dim)
-	x = interface.draw_text(table, int(columns[.Text].x), heads.y, "text   ", element_tokens.text_dim)
-	for kind, index in legend_kinds {
-		x = interface.draw_text(table, x, heads.y, legend_names[index], graphics.value_kind_color(kind, graphics.appearance)) + 16
+// The line of the chosen row that the key of the copy gives: the time, the
+// process, the level and the whole text.
+copy_bytes: [log_history.ENTRY_TEXT_BYTES_MOST + 128]u8
+
+copy_answer :: proc "contextless" (frame: ^interface.Frame) {
+	if !frame.input.copy_asked || frame.copy_given || !view.has_chosen {
+		return
 	}
-	// The texts of the records that the window holds: a record whose text
-	// continues is one text with the records after it.
-	held := int(min(row_count, ROWS))
-	joined := &joined_text
-	groups: [ROWS]Group
-	group_count := 0
-	for place := 0; place < held; {
-		group := Group{first = place, count = 1}
-		for group.count < JOIN_PARTS && place + group.count < held && record_shown(place + group.count - 1).more != 0 {
-			group.count += 1
-		}
-		join(joined, group)
-		group.lines = group_lines(table, joined, group)
-		groups[group_count] = group
-		group_count += 1
-		place += group.count
-	}
-	// The window shows the newest texts that fit whole in the lines of its
-	// records. The older ones are in the log, as each record that left the
-	// window.
-	first_group, used := group_count, 0
-	for first_group > 0 && used + groups[first_group - 1].lines <= places.record_lines {
-		first_group -= 1
-		used += groups[first_group].lines
-	}
-	records := places.records
-	y = records.y
-	for group, index in groups[first_group:group_count] {
-		record := record_shown(group.first)
-		row_height := group.lines * LINE
-		// Every second row on a band of the top of a card, as a table of
-		// the rules (docs/DESIGN.md, "10. Elements").
-		if index % 2 == 1 {
-			interface.draw_rectangle(table, records.x - 4, y, records.width + 8, row_height, element_tokens.surface_card)
-		}
-		interface.draw_rectangle(table, records.x - 4, y, 3, row_height, level_color(record.level))
-		milliseconds := record.time / 1000
-		time_text: interface.Text_Builder
-		interface.text_put_number(&time_text, milliseconds / 1000, 4)
-		interface.text_put(&time_text, ".")
-		interface.text_put_number(&time_text, milliseconds % 1000, 3)
-		interface.draw_text(table, int(columns[.Time].x) + 4, y, interface.text_of(&time_text), element_tokens.text_dim)
-		interface.draw_text_wrapped(table, int(columns[.Process].x), y, places.name_room, system.name_of(record.name[:]), record.process == 0 ? element_tokens.text : graphics.colors.series[record.process % graphics.SERIES_COLOR_COUNT])
-		join(joined, group)
-		joined_text_draw(table, int(columns[.Text].x), y, joined, record.level == .Error ? element_tokens.failed : element_tokens.text)
-		y += row_height
-	}
+	entry := log_history.history_entry(&history, view.chosen)
+	time: interface.Text_Builder
+	count := copy(copy_bytes[:], time_text(&time, entry.time, 6))
+	count += copy(copy_bytes[count:], " ")
+	count += copy(copy_bytes[count:], log_history.entry_process_name(&history, entry))
+	count += copy(copy_bytes[count:], " ")
+	count += copy(copy_bytes[count:], level_names[entry.level])
+	count += copy(copy_bytes[count:], " ")
+	count += copy(copy_bytes[count:], log_history.entry_text(&history, entry))
+	frame.copied, frame.copy_given = copy_bytes[:count], true
+}
+
+// draw draws the whole window. again: the input of this frame changed the
+// filter or the view, which the next frame shows.
+draw :: proc "contextless" (frame: ^interface.Frame, width, height: int) -> (again: bool) {
+	element_tokens, _ = layout.tokens_for(graphics.appearance, .Standard)
+	table := frame.table
+	interface.draw_rectangle(table, 0, 0, width, height, element_tokens.surface_background)
+	labels := level_labels_write()
+	places := log_places(table, width, height, labels[:])
+	first := log_history.view_first_row(&history, &view, interface.data_table_visible_rows(places.records))
+	again |= filter_bar_draw(frame, places, &labels, first)
+	again |= process_list_draw(frame, places.processes)
+	again |= records_table_draw(frame, places.records)
+	detail_draw(frame, places.detail)
+	status_draw(frame, places.status)
+	copy_answer(frame)
+	return
 }
 
 // entry opens the window of the log and runs its loop: it shows each new
@@ -751,11 +720,11 @@ draw :: proc "contextless" (frame: ^interface.Frame, width, height: int) {
 // and the service ring of its exports, which read the same memory.
 //
 // **The loop.** One wait covers the window, the counter of the log and the
-// service ring. After each wake it takes every new record (`take`): the
-// counts of each level and of each process, and the last 30 records. It
-// adds the records that the kernel wrote over before the read to the count
-// gone before its start while it kept no record, and to the count lost
-// since after that. It draws the window again only when a record came. At
+// service ring. After each wake it takes every new record (log_history.take_record):
+// each whole text and each whole fact becomes a row of the history. It adds
+// the records that the kernel wrote over before the read to the count gone
+// before its start while it kept no record, and to the count lost since
+// after that. It draws the window again when a record or an event came. At
 // the first turn it writes two records of its own: the records that the
 // ring keeps and the size of the memory of the log, then `log: ok, <count>
 // records, <count> gone before its start, <count> lost since, <count>
@@ -771,6 +740,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if !ok {
 		system.stop(.Failed)
 	}
+	_, _ = display.resizable_set(&window, {least_width = LEAST_WIDTH, least_height = LEAST_HEIGHT, largest_width = LARGEST_WIDTH, largest_height = LARGEST_HEIGHT})
 	reader, status := system.log_open(ctx.handles[system.GRANT_LOG_RECORDS])
 	if status != .Succeeded {
 		system.log_fact(.Error, Records_Not_Readable{status = call_outcome.Call_Outcome_Word(status)})
@@ -785,6 +755,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	session_table_open(ctx) // principal_scope.odin
 	follow_next = intrinsics.atomic_load(&reader_head.written)
 	window_scope := log_scope.Scope{kind = .Principal_Records, principal = window_principal}
+	take_state = {history = &history, filter = &filter, view = &view, fact_module = fact_module_of_hash}
 	// The catalog of the facts: with no image, each fact shows raw.
 	if address, mapped := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}); mapped == .Succeeded {
 		image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
@@ -792,17 +763,18 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	service, _ = system.service_open(ctx)
 	system.wiring_ring_open()
 	logged := false
-	picture_owed := true // The window does not show each record that was taken.
+	picture_owed := true // The window does not show the last state.
 	for {
 		// The pass first: the window takes the settled records of its
 		// principal only (principal_scope.odin).
 		settle_deadline := principals_settle()
+		taken_before := take_state.records_taken
 		for reader.next < settled_next {
 			record, late, has := system.log_next(&reader)
 			// Before the first kept record, a gap only says how long the
 			// machine ran before this process; after it, a gap is a
 			// record that this reader was too slow to read.
-			if row_count == 0 {
+			if take_state.records_taken == 0 {
 				gone_before_start += late
 			} else {
 				lost += late
@@ -814,43 +786,41 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			if !settled || !log_scope.record_in_scope(window_scope, place.principal, place.known) {
 				continue
 			}
-			if !take(&record) {
+			if !log_history.take_record(&take_state, &record) {
 				// A level byte that names no member: no reader can read
 				// the record, so it counts as a record that this reader
 				// did not read.
-				if row_count == 0 {
+				if take_state.records_taken == 0 {
 					gone_before_start += 1
 				} else {
 					lost += 1
 				}
-				continue
 			}
+		}
+		if take_state.records_taken != taken_before {
+			// A new process or a process that left moves the rows of the
+			// list.
+			process_choice_find()
 			picture_owed = true
 		}
 		// The followers of log.follow: the records since the last pass, or
 		// the record that a full ring refused at it, and a gap where the
 		// kernel wrote over records first (follow.odin).
 		follow_pump()
-		for event in interface.window_next_event(&window_memory.drawing, &window) {
-			// A new appearance, font, or scaled surface: each pixel of the
-			// window changes, with no new record.
-			if event.kind == .Presentation || event.kind == .Surface_Answer {
-				picture_owed = true
-			}
-		}
-		// The scroll of a window that does not fit the work area: its bars,
-		// the wheel and the page keys need a picture.
-		if interface.window_scroll_frame_take(&window_memory.drawing) {
+		// The keys, the pointer, a new appearance, font, size or scaled
+		// surface: each needs a picture.
+		if interface.window_events(&window_memory.drawing, &window) {
 			picture_owed = true
 		}
 		// This service never waits for the compositor: while the
 		// compositor did not take the last picture, the window owes its
 		// picture, and the wait below ends when the compositor has read.
+		// An input that changed the filter or the view owes one more.
 		if picture_owed && display.canvas_free(&window) {
 			frame := interface.window_frame_start(&window_memory, &window)
-			draw(&frame, window.width, window.height)
+			again := draw(&frame, window.width, window.height)
 			interface.window_frame_end(&window_memory.drawing, &frame, &window)
-			picture_owed = window_memory.drawing.late
+			picture_owed = again || window_memory.drawing.late
 		}
 		if !logged {
 			logged = true
@@ -858,7 +828,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			// each of the size of one record.
 			memory_bytes := (reader.head.capacity + 1) * size_of(system.Log_Record)
 			system.log_fact(.Info, Log_Memory{capacity = reader.head.capacity, memory = value_kinds.Size_In_Kibibytes(memory_bytes / 1024)})
-			system.log_fact(.Info, Window_Ready{records = row_count, gone_before_start = gone_before_start, lost = lost, processes = u64(process_count)})
+			system.log_fact(.Info, Window_Ready{records = take_state.records_taken, gone_before_start = gone_before_start, lost = lost_since(), processes = u64(history.process_count)})
 			continue
 		}
 		// The list comes after the reads and after the question to the
@@ -880,7 +850,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		follow_rings := max(system.wait_room_left(&wait) - 2 * (1 + isolated.SERVICE_CONNECTION_CAPACITY), 0) / system.OUTPUT_ROOM_WAIT_WORDS
 		_ = system.wait_output_room(&wait, &follow, follow_rings)
 		system.service_wait(&wait, &service)
-		system.wait_end(&wait, settle_deadline)
+		// A picture that the window owes for an input, with a free canvas,
+		// is drawn at once.
+		deadline := settle_deadline
+		if picture_owed && display.canvas_free(&window) {
+			deadline = system.time()
+		}
+		system.wait_end(&wait, deadline)
 		system.service_run(&service)
 	}
 }

@@ -5,6 +5,7 @@
 // Every widget resolves colors from theme_current(frame) with zero heap allocation.
 package interface
 
+import "modus:contract/accessibility"
 import "modus:contract/draw_record"
 import "modus:display"
 import "modus:graphics"
@@ -67,12 +68,42 @@ Data_Table_Column :: struct {
 	sortable:  bool,
 }
 
+// What a data_table shows beside its cells. The zero value is a table
+// whose caller gives the cells of each row and a selection of its own.
+Data_Table_Options :: struct {
+	// The row of cells_flat[0]. A caller of many rows gives the cells of
+	// the rows in view only, from data_table_view_first_row for
+	// data_table_visible_rows rows (and one more for a part row), so a
+	// frame costs the rows on the screen. A row with no cells draws none.
+	cells_first_row:         int,
+	// One chosen row: the active row is filled as chosen, also without the
+	// focus, and selected_rows is not read. The active row -1 is no chosen
+	// row; a key or a press chooses one. selection_changed says that the
+	// active row moved.
+	chosen_is_active:        bool,
+	// The table draws no text in these columns: the caller draws each
+	// cell, in data_table_cell of the result, after the call.
+	columns_drawn_by_caller: bit_set[0 ..< DATA_TABLE_MAX_COLUMNS],
+	name:                    string, // The accessible name of the table.
+	// The accessible name of each row given, from cells_first_row: a
+	// caller that draws a cell itself names the row with its text.
+	row_names:               []string,
+}
+
 // Outcome of one data_table frame.
 Data_Table_Result :: struct {
 	sort_changed:      bool,
 	selection_changed: bool,
 	width_changed:     bool,
 	activated_row:     int, // >= 0 on Enter or double-click on a row, else -1.
+	// The places of the frame, for a caller that draws cells itself
+	// (data_table_cell).
+	body:              Area, // The rows, under the header, left of the scroll bar.
+	first_row:         int, // The row at the top of the body after the input of this frame.
+	visible_rows:      int, // The whole rows that the body holds.
+	column_count:      int,
+	column_x:          [DATA_TABLE_MAX_COLUMNS]int,
+	column_width:      [DATA_TABLE_MAX_COLUMNS]int,
 }
 
 // One visible row of tree_view supplied by the caller.
@@ -220,6 +251,24 @@ split_pane_divider :: proc "contextless" (
 	return
 }
 
+// data_table_visible_rows gives the whole rows that the body of a table
+// of this area holds: a caller that gives the cells of the rows in view
+// only gives this count, and one more for the row that the body cuts.
+data_table_visible_rows :: proc "contextless" (area: Area) -> int {
+	return max((area.height - DATA_TABLE_HEADER_HEIGHT - 2) / DATA_TABLE_ROW_HEIGHT, 1)
+}
+
+// data_table_cell gives the box of the text of a cell that a frame of the
+// table drew: the cell of a row in view, inside its padding. ok is false
+// for a row out of view and a column past the columns of the table.
+data_table_cell :: proc "contextless" (result: Data_Table_Result, row, column: int) -> (cell: Area, ok: bool) {
+	if column < 0 || column >= result.column_count || row < result.first_row || row > result.first_row + result.visible_rows {
+		return {}, false
+	}
+	y := result.body.y + (row - result.first_row) * DATA_TABLE_ROW_HEIGHT
+	return {result.column_x[column] + 6, y, max(result.column_width[column] - 12, 0), DATA_TABLE_ROW_HEIGHT}, true
+}
+
 // data_table renders a reusable interactive table with clickable sortable
 // column headers, draggable column-width dividers, single or multi-row
 // selection (Ctrl+Click toggles, Shift+Click extends range), keyboard
@@ -236,6 +285,7 @@ data_table :: proc "contextless" (
 	selected_rows: []bool,
 	state: ^Data_Table_State,
 	multi_select := true,
+	options: Data_Table_Options = {},
 ) -> (result: Data_Table_Result) {
 	result.activated_row = -1
 	col_n := min(len(columns), min(len(col_widths), DATA_TABLE_MAX_COLUMNS))
@@ -251,20 +301,32 @@ data_table :: proc "contextless" (
 	theme := theme_current(frame)
 	el := u32(element)
 	body_h := max(area.height - DATA_TABLE_HEADER_HEIGHT - 2, 0)
-	visible_rows := max(body_h / DATA_TABLE_ROW_HEIGHT, 1)
+	visible_rows := data_table_visible_rows(area)
+	// A table of one chosen row reads no selection of its caller.
+	selected_rows := options.chosen_is_active ? nil : selected_rows
 	needs_scroll := row_count > visible_rows
 	sb_w := needs_scroll ? SCROLL_BAR_THICKNESS : 0
 	content_w := max(area.width - 2 - sb_w, 0)
 
+	// A table of one chosen row can have no chosen row: the active row -1.
+	least_active := options.chosen_is_active ? -1 : 0
 	if row_count > 0 {
-		state.active_row = clamp(state.active_row, 0, row_count - 1)
+		state.active_row = clamp(state.active_row, least_active, row_count - 1)
 		state.anchor_row = clamp(state.anchor_row, 0, row_count - 1)
 	} else {
-		state.active_row = 0
+		state.active_row = least_active
 		state.anchor_row = 0
 	}
 	max_scroll := max(row_count - visible_rows, 0)
 	state.scroll_row = clamp(state.scroll_row, 0, max_scroll)
+	active_before := state.active_row
+
+	table_states := accessibility.Element_States{.Focusable}
+	if frame.state.focus == element {
+		table_states += {.Focused}
+	}
+	draw_element_push(table, area, el, .Table, {states = table_states, actions = {.Focus}, name = options.name, row_count = u32(row_count), column_count = u32(col_n)})
+	defer draw_element_pop(table)
 
 	// Outer frame.
 	draw_rectangle(table, area.x, area.y, area.width, area.height, theme.recess, el)
@@ -382,6 +444,12 @@ data_table :: proc "contextless" (
 			case display.KEY_END:
 				state.active_row = row_count - 1
 				key.taken = true
+			case display.KEY_PAGE_UP:
+				state.active_row = max(state.active_row - visible_rows, 0)
+				key.taken = true
+			case display.KEY_PAGE_DOWN:
+				state.active_row = min(state.active_row + visible_rows, row_count - 1)
+				key.taken = true
 			case display.KEY_ENTER:
 				result.activated_row = state.active_row
 				key.taken = true
@@ -444,8 +512,19 @@ data_table :: proc "contextless" (
 				result.selection_changed = true
 			}
 		}
-		is_sel := row_idx < len(selected_rows) && selected_rows[row_idx]
+		is_sel := options.chosen_is_active ? row_idx == state.active_row : row_idx < len(selected_rows) && selected_rows[row_idx]
 		is_active := row_idx == state.active_row
+		row_name := ""
+		if name_index := row_idx - options.cells_first_row; name_index >= 0 && name_index < len(options.row_names) {
+			row_name = options.row_names[name_index]
+		}
+		row_id := u32(identity_with(element, row_idx))
+		draw_element_push(table, row_area, row_id, .Row, {
+			states    = is_sel ? {.Selected} : {},
+			actions   = {.Select},
+			name      = row_name,
+			row_index = u32(row_idx + 1),
+		})
 		if is_sel {
 			draw_rectangle(table, row_area.x, row_area.y, row_area.width, row_area.height, theme.chosen, el)
 		} else if row_hot {
@@ -458,8 +537,11 @@ data_table :: proc "contextless" (
 		}
 		text_col := is_sel ? theme.text_on_chosen : (row_hot ? theme.text_strong : theme.text)
 		for c in 0 ..< col_n {
-			cell_idx := row_idx * len(columns) + c
-			if cell_idx >= len(cells_flat) {
+			if c in options.columns_drawn_by_caller {
+				continue
+			}
+			cell_idx := (row_idx - options.cells_first_row) * len(columns) + c
+			if row_idx < options.cells_first_row || cell_idx >= len(cells_flat) {
 				break
 			}
 			val := cells_flat[cell_idx]
@@ -473,6 +555,7 @@ data_table :: proc "contextless" (
 				draw_text_right(table, cell_box.x + cell_box.width, ty, shown, text_col, {}, el)
 			}
 		}
+		draw_element_pop(table)
 	}
 	draw_clip_pop(table)
 
@@ -485,6 +568,17 @@ data_table :: proc "contextless" (
 	}
 	if interact.focus_ring_shown {
 		draw_focus_ring(table, area, el)
+	}
+	if options.chosen_is_active && row_count > 0 && state.active_row != active_before {
+		result.selection_changed = true
+	}
+	result.body = body_area
+	result.first_row = state.scroll_row
+	result.visible_rows = visible_rows
+	result.column_count = col_n
+	for c in 0 ..< col_n {
+		result.column_x[c] = col_x[c]
+		result.column_width[c] = col_w[c]
 	}
 	return result
 }

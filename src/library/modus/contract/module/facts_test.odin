@@ -4,6 +4,7 @@ package module
 
 import "core:testing"
 import op "modus:contract/operation"
+import "modus:contract/value_kinds"
 
 // The parts of a module file of these tests: a code segment of one page,
 // then a data segment of one page, one record, its fields, the strings,
@@ -322,4 +323,62 @@ a_template_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	second, second_record, _ := fact(file, 2)
 	testing.expect_value(t, fact_template_valid(file, second, second_record), Fact_Template_Fault.Unknown_Field)
 	testing.expect_value(t, fact_template_valid(file, first, first_record), Fact_Template_Fault.None)
+}
+
+// fact_fields_write gives the fields of a fact one by one, as the sentence
+// writes them. It refuses each input that the sentence refuses, and a
+// buffer or a list of fields that cannot hold each field: an unknown key,
+// the key 0, one value byte too few and too many, a template that names
+// another field, no room for the fields, one field place too few, one
+// buffer byte too few. The fields of a valid fact are the last case.
+@(test)
+fact_fields_write_refuses_what_the_sentence_refuses :: proc(t: ^testing.T) {
+	file := facts_file(facts_file_parts())
+	values: [16]u8
+	values[0] = 7
+	values[8] = 9
+	buffer: [64]u8
+	fields: [4]Fact_Field_Text
+	Case :: struct {
+		name:    string,
+		key:     u64,
+		values:  []u8,
+		buffer:  []u8,
+		fields:  []Fact_Field_Text,
+		refusal: Fact_Render_Refusal,
+	}
+	cases := [?]Case {
+		{"an unknown key", FIRST_KEY + 1, values[:], buffer[:], fields[:], .No_Fact_Type},
+		{"the key 0", 0, values[:], buffer[:], fields[:], .No_Fact_Type},
+		{"one value byte too few", FIRST_KEY, values[:15], buffer[:], fields[:], .Value_Count},
+		{"no value byte", FIRST_KEY, nil, buffer[:], fields[:], .Value_Count},
+		{"a template that names another field", SECOND_KEY, values[:], buffer[:], fields[:], .Template},
+		{"no field place", FIRST_KEY, values[:], buffer[:], nil, .Too_Long},
+		{"one field place too few", FIRST_KEY, values[:], buffer[:], fields[:1], .Too_Long},
+		{"one buffer byte too few", FIRST_KEY, values[:], buffer[:1], fields[:], .Too_Long},
+		{"no buffer", FIRST_KEY, values[:], nil, fields[:], .Too_Long},
+	}
+	for item in cases {
+		template, count, refusal := fact_fields_write(file, item.key, item.values, item.buffer, item.fields)
+		testing.expectf(t, refusal == item.refusal && count == 0 && template == "", "%s: %v, %d fields", item.name, refusal, count)
+	}
+	more: [17]u8
+	_, more_count, more_refusal := fact_fields_write(file, FIRST_KEY, more[:], buffer[:], fields[:])
+	testing.expect(t, more_refusal == .Value_Count && more_count == 0, "one value byte too many is taken")
+
+	// The exact room is taken: two places, two bytes.
+	template, count, refusal := fact_fields_write(file, FIRST_KEY, values[:], buffer[:2], fields[:2])
+	testing.expect_value(t, refusal, Fact_Render_Refusal.None)
+	testing.expect_value(t, count, 2)
+	testing.expect_value(t, template, "the value {value} and the mark {mark}")
+	testing.expect_value(t, fields[0].name, "value")
+	testing.expect_value(t, string(buffer[fields[0].start:fields[0].end]), "7")
+	testing.expect_value(t, fields[0].kind, value_kinds.Value_Kind.Number)
+	testing.expect_value(t, fields[1].name, "mark")
+	testing.expect_value(t, string(buffer[fields[1].start:fields[1].end]), "9")
+	// The sentence writes the same values.
+	sentence: [64]u8
+	runs: [4]value_kinds.Value_Run_In_Call
+	written, _, sentence_refusal := fact_sentence_write(file, FIRST_KEY, values[:], sentence[:], runs[:])
+	testing.expect(t, sentence_refusal == .None && string(sentence[:written]) == "the value 7 and the mark 9")
 }

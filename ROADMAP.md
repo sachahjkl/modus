@@ -4,7 +4,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Now
 
-- **A log window built from the interface library.** The log window shows the records in a table with filters by level and process, a search, a follow mode and a detail pane, with keyboard access to everything.
 - **A console that closes without stopping the machine.** Closing a console window leaves the rest of the desktop running.
 - **Console lines that wrap.** A long line of the console continues on the next rows and wraps again at a resize, in place of a mark of overflow.
 - **A resize of the window during the boot.** A change of the size of the display while the system starts does not stop the start.

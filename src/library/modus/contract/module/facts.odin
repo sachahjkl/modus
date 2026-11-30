@@ -638,25 +638,12 @@ fact_value_write :: proc "contextless" (sentence: []u8, written: ^int, values: [
 // 0x231a and expected = 0x2b1a gives "storage: the block 12 has a wrong
 // check 0x0000231a, expected 0x00002b1a" and three runs of the kind Number.
 fact_sentence_write :: proc "contextless" (file: []u8, key: u64, values: []u8, sentence: []u8, runs: []value_kinds.Value_Run_In_Call) -> (count: int, run_count: int, refusal: Fact_Render_Refusal) {
-	_, row, description, found := fact_find(file, key)
-	if !found {
-		return 0, 0, .No_Fact_Type
-	}
-	// The values are the record, then the out-of-line area of its text
-	// views, which only a record with a text view has.
-	has_text_view := record_has_text_view(file, description)
-	if len(values) < int(description.size) || !has_text_view && len(values) != int(description.size) || len(values) > int(description.size) + op.LOG_FACT_TEXT_AREA_BYTES_MOST {
-		return 0, 0, .Value_Count
-	}
-	if fact_template_valid(file, row, description) != .None {
-		return 0, 0, .Template
-	}
 	copied: [op.LOG_FACT_VALUES_MOST]u8
-	own := copied[:copy(copied[:], values)]
-	area := own[description.size:]
-	if !fact_text_views_valid(file, description, own[:description.size], area) {
-		return 0, 0, .Text_View
+	row, description, own, checked := fact_values_checked(file, key, values, &copied)
+	if checked != .None {
+		return 0, 0, checked
 	}
+	area := own[description.size:]
 	// The sentence and its runs go to memory of this procedure first: a
 	// refusal leaves the buffer and the runs of the caller as they were.
 	local_sentence: [FACT_SENTENCE_BYTES_MOST]u8
@@ -706,4 +693,77 @@ fact_sentence_write :: proc "contextless" (file: []u8, key: u64, values: []u8, s
 	copy(sentence, kept_sentence[:written])
 	copy(runs, kept_runs[:runs_written])
 	return written, runs_written, .None
+}
+
+// fact_values_checked finds the row of a fact key and checks the value
+// bytes of a fact against its record, in a copy that it writes in copied:
+// the count of the bytes, the template and the text views. The sentence
+// and the fields of a fact take the same checks, so a reader never shows
+// a field of a fact whose sentence it refuses.
+@(private = "file")
+fact_values_checked :: proc "contextless" (file: []u8, key: u64, values: []u8, copied: ^[op.LOG_FACT_VALUES_MOST]u8) -> (row: Fact, description: Record, own: []u8, refusal: Fact_Render_Refusal) {
+	found: bool
+	_, row, description, found = fact_find(file, key)
+	if !found {
+		return {}, {}, nil, .No_Fact_Type
+	}
+	// The values are the record, then the out-of-line area of its text
+	// views, which only a record with a text view has.
+	has_text_view := record_has_text_view(file, description)
+	if len(values) < int(description.size) || !has_text_view && len(values) != int(description.size) || len(values) > int(description.size) + op.LOG_FACT_TEXT_AREA_BYTES_MOST {
+		return {}, {}, nil, .Value_Count
+	}
+	if fact_template_valid(file, row, description) != .None {
+		return {}, {}, nil, .Template
+	}
+	own = copied[:copy(copied[:], values)]
+	if !fact_text_views_valid(file, description, own[:description.size], own[description.size:]) {
+		return {}, {}, nil, .Text_View
+	}
+	return row, description, own, .None
+}
+
+// One field of a log fact as a reader shows it apart from the sentence:
+// its name, its value as the sentence writes it, and its value kind.
+Fact_Field_Text :: struct {
+	name:  string, // The name of the field, in the module file.
+	start: int, // The value is buffer[start:end] of fact_fields_write.
+	end:   int,
+	kind:  value_kinds.Value_Kind, // None for a plain text, which has no color of its own.
+}
+
+// fact_fields_write writes the value of each field of a log fact, in the
+// order of the fields of its record, one after the other in buffer, each
+// as the sentence writes it, and gives the fact template. A reader that
+// shows the fields of a fact one by one calls it, so a field and the
+// sentence never show two forms of one value. It refuses as
+// fact_sentence_write refuses, and with Too_Long when buffer or fields
+// cannot hold each field: then field_count is 0 and the bytes of buffer
+// mean nothing.
+//
+// Example: the template "the value {value} and the mark {mark}" with value
+// = 7 and mark = 9 gives the fields "value" (buffer "7", Number) and
+// "mark" (buffer "9", Number).
+fact_fields_write :: proc "contextless" (file: []u8, key: u64, values: []u8, buffer: []u8, fields: []Fact_Field_Text) -> (template: string, field_count: int, refusal: Fact_Render_Refusal) {
+	copied: [op.LOG_FACT_VALUES_MOST]u8
+	row, description, own, checked := fact_values_checked(file, key, values, &copied)
+	if checked != .None {
+		return "", 0, checked
+	}
+	if int(description.field_count) > len(fields) {
+		return "", 0, .Too_Long
+	}
+	area := own[description.size:]
+	written := 0
+	for number in 0 ..< description.field_count {
+		// fact_template_valid read each field of the description.
+		item, _ := field(file, description, number)
+		start := written
+		kind := fact_value_write(buffer, &written, own, item, area)
+		fields[number] = {name = string_at(file, item.name_offset, item.name_count), start = start, end = written, kind = kind}
+	}
+	if written > len(buffer) {
+		return "", 0, .Too_Long
+	}
+	return string_at(file, row.template_offset, row.template_count), int(description.field_count), .None
 }
