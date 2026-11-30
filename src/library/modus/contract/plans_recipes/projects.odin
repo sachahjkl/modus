@@ -1,5 +1,5 @@
 // Projects contract: pins.lex canonical formatting and strict parsing,
-// unified source resolver-plus-fetch records, and project console
+// unified source resolver-plus-fetch records, and project development
 // specifications for projects.enter and exit (src/md/features/declarations.md).
 //
 // This is a contract package: it imports base and contract packages only,
@@ -12,18 +12,19 @@ import "modus:contract/object_cache"
 import "modus:contract/powerbox"
 import "modus:contract/text_encoding"
 
-// Structural bounds on project pins, source resolver requests, and project consoles.
+// Structural bounds on project pins, source resolver requests, and the
+// development field of a project.
 MAX_PROJECT_PINS :: 32
 MAX_UPSTREAM_REF_BYTES :: 128
 MAX_SOURCE_ADDRESS_BYTES :: 256
-MAX_CONSOLE_MODULES :: 16
-MAX_CONSOLE_STORES :: 8
+MAX_DEVELOPMENT_MODULES :: 16
+MAX_DEVELOPMENT_STORES :: 8
 MAX_PROJECT_CONSOLE_DEPTH :: 4
 MAX_PINS_LEX_BYTES :: 16384
-MAX_CONSOLE_CANONICAL_BYTES :: 4096
+MAX_DEVELOPMENT_CANONICAL_BYTES :: 4096
 
-// Domain separation string for canonical project-console grant digests.
-PROJECT_CONSOLE_HASH_DOMAIN :: "modus project console v1"
+// Domain separation string for canonical project development grant digests.
+PROJECT_DEVELOPMENT_HASH_DOMAIN :: "modus project development v1"
 
 // Exact byte length of a Lex BLAKE3 hash literal: "blake3:" + 64 lowercase hex digits.
 BLAKE3_LITERAL_PREFIX :: "blake3:"
@@ -56,7 +57,8 @@ Source_Resolver_Status :: enum u8 {
 	Not_Found         = 6,
 }
 
-// Closed set of refusal reasons for pins.lex, source resolution, and project consoles.
+// Closed set of refusal reasons for pins.lex, source resolution, and the
+// development field of a project.
 Project_Refusal :: enum u8 {
 	None                  = 0,
 	Invalid_Pin_Name      = 1,
@@ -88,7 +90,7 @@ Project_Refusal :: enum u8 {
 	Pin_Not_Found          = 27,
 	Console_Limit_Reached  = 28,
 	Unknown_Console        = 29,
-	Empty_Console          = 30,
+	Empty_Development      = 30,
 	Unknown_Project        = 31,
 	Nesting_Depth_Exceeded = 32,
 	No_Active_Console      = 33,
@@ -152,14 +154,14 @@ Source_Resolver_Response :: struct {
 }
 
 // One module connected when entering a project's child console.
-Project_Console_Module :: struct {
+Project_Development_Module :: struct {
 	name_bytes:  [MAX_ENTRY_NAME_BYTES]u8,
 	name_length: u8,
 	module_hash: blake3.Hash,
 }
 
 // One store granted to a project's child console with attenuated rights.
-Project_Console_Store :: struct {
+Project_Development_Store :: struct {
 	name_bytes:  [MAX_ENTRY_NAME_BYTES]u8,
 	name_length: u8,
 	rights_word: u64,
@@ -168,43 +170,43 @@ Project_Console_Store :: struct {
 // Declarative specification for projects.enter(project): connects modules by
 // hash and grants only stores the project explicitly names, leaving nothing
 // installed globally and never modifying the principal's applied plan.
-Project_Console_Spec :: struct {
+Project_Development_Spec :: struct {
 	project_tree_hash: blake3.Hash,
 	principal:         u64,
 	parent_console_id: u64,
 	module_count:      u32,
-	modules:           [MAX_CONSOLE_MODULES]Project_Console_Module,
+	modules:           [MAX_DEVELOPMENT_MODULES]Project_Development_Module,
 	store_count:       u32,
-	stores:            [MAX_CONSOLE_STORES]Project_Console_Store,
+	stores:            [MAX_DEVELOPMENT_STORES]Project_Development_Store,
 }
 
 // Itemized grants added beyond the caller's current console session when
 // entering a project console. Any non-empty diff requires verified consent.
-Project_Console_Grant_Diff :: struct {
+Project_Development_Grant_Diff :: struct {
 	spec_hash:          blake3.Hash,
 	added_module_count: u32,
-	added_modules:      [MAX_CONSOLE_MODULES]Project_Console_Module,
+	added_modules:      [MAX_DEVELOPMENT_MODULES]Project_Development_Module,
 	added_store_count:  u32,
-	added_stores:       [MAX_CONSOLE_STORES]Project_Console_Store,
+	added_stores:       [MAX_DEVELOPMENT_STORES]Project_Development_Store,
 	needs_consent:      bool,
 }
 
-// Evaluated project declaration carrying its console field (or output builders
-// and source store when the project omits the console field).
+// Evaluated project declaration carrying its development field (or output
+// builders and source store when the project omits the development field).
 Project_Declaration :: struct {
-	name_bytes:           [MAX_ENTRY_NAME_BYTES]u8,
-	name_length:          u8,
-	project_tree_hash:    blake3.Hash,
-	has_console_field:    bool,
-	console_module_count: u32,
-	console_modules:      [MAX_CONSOLE_MODULES]Project_Console_Module,
-	console_store_count:  u32,
-	console_stores:       [MAX_CONSOLE_STORES]Project_Console_Store,
-	builder_module_count: u32,
-	builder_modules:      [MAX_CONSOLE_MODULES]Project_Console_Module,
-	has_source_store:     bool,
-	source_store_bytes:   [MAX_ENTRY_NAME_BYTES]u8,
-	source_store_length:  u8,
+	name_bytes:               [MAX_ENTRY_NAME_BYTES]u8,
+	name_length:              u8,
+	project_tree_hash:        blake3.Hash,
+	has_development_field:    bool,
+	development_module_count: u32,
+	development_modules:      [MAX_DEVELOPMENT_MODULES]Project_Development_Module,
+	development_store_count:  u32,
+	development_stores:       [MAX_DEVELOPMENT_STORES]Project_Development_Store,
+	builder_module_count:     u32,
+	builder_modules:          [MAX_DEVELOPMENT_MODULES]Project_Development_Module,
+	has_source_store:         bool,
+	source_store_bytes:       [MAX_ENTRY_NAME_BYTES]u8,
+	source_store_length:      u8,
 }
 
 // Single borders converting transport words into closed enum members.
@@ -928,8 +930,8 @@ store_rights_cover :: proc "contextless" (held, requested: Plan_Store_Rights) ->
 	return false
 }
 
-// project_console_module_make constructs a validated Project_Console_Module.
-project_console_module_make :: proc "contextless" (name: string, module_hash: blake3.Hash) -> (mod: Project_Console_Module, refusal: Project_Refusal) {
+// project_development_module_make constructs a validated Project_Development_Module.
+project_development_module_make :: proc "contextless" (name: string, module_hash: blake3.Hash) -> (mod: Project_Development_Module, refusal: Project_Refusal) {
 	raw := transmute([]u8)name
 	if !lex_field_name_valid(raw) {
 		return {}, .Invalid_Module_Name
@@ -943,8 +945,8 @@ project_console_module_make :: proc "contextless" (name: string, module_hash: bl
 	return mod, .None
 }
 
-// project_console_store_make constructs a validated Project_Console_Store.
-project_console_store_make :: proc "contextless" (name: string, rights: Plan_Store_Rights) -> (store: Project_Console_Store, refusal: Project_Refusal) {
+// project_development_store_make constructs a validated Project_Development_Store.
+project_development_store_make :: proc "contextless" (name: string, rights: Plan_Store_Rights) -> (store: Project_Development_Store, refusal: Project_Refusal) {
 	raw := transmute([]u8)name
 	if len(raw) == 0 || len(raw) > MAX_ENTRY_NAME_BYTES {
 		return {}, .Invalid_Store_Name
@@ -961,24 +963,24 @@ project_console_store_make :: proc "contextless" (name: string, rights: Plan_Sto
 	return store, .None
 }
 
-// project_console_spec_validate_structure validates the standalone structural
-// invariants of a Project_Console_Spec: non-zero project tree hash, non-empty
-// console specification, bounded counts, valid non-duplicate module names and
+// project_development_spec_validate_structure validates the standalone structural
+// invariants of a Project_Development_Spec: non-zero project tree hash, non-empty
+// development specification, bounded counts, valid non-duplicate module names and
 // hashes, and valid non-duplicate store names and rights words.
-project_console_spec_validate_structure :: proc "contextless" (
-	spec: ^Project_Console_Spec,
+project_development_spec_validate_structure :: proc "contextless" (
+	spec: ^Project_Development_Spec,
 ) -> (refusal: Project_Refusal, bad_index: u32) {
 	if spec == nil || hash_is_zero(spec.project_tree_hash) {
 		return .Zero_Hash, 0
 	}
-	if spec.module_count > MAX_CONSOLE_MODULES {
+	if spec.module_count > MAX_DEVELOPMENT_MODULES {
 		return .Too_Many_Modules, 0
 	}
-	if spec.store_count > MAX_CONSOLE_STORES {
+	if spec.store_count > MAX_DEVELOPMENT_STORES {
 		return .Too_Many_Stores, 0
 	}
 	if spec.module_count == 0 && spec.store_count == 0 {
-		return .Empty_Console, 0
+		return .Empty_Development, 0
 	}
 
 	for index in u32(0) ..< spec.module_count {
@@ -1020,16 +1022,16 @@ project_console_spec_validate_structure :: proc "contextless" (
 	return .None, 0
 }
 
-// project_console_spec_validate validates a Project_Console_Spec for
+// project_development_spec_validate validates a Project_Development_Spec for
 // projects.enter(project) against the caller's held stores. Refuses zero
-// project tree hash, empty console specs, duplicate or invalid modules/stores,
+// project tree hash, empty development specs, duplicate or invalid modules/stores,
 // any store not declared in caller_stores, and any store whose requested
 // rights exceed what the caller holds.
-project_console_spec_validate :: proc "contextless" (
-	spec: ^Project_Console_Spec,
-	caller_stores: []Project_Console_Store,
+project_development_spec_validate :: proc "contextless" (
+	spec: ^Project_Development_Spec,
+	caller_stores: []Project_Development_Store,
 ) -> (refusal: Project_Refusal, bad_index: u32) {
-	if struct_ref, struct_bad := project_console_spec_validate_structure(spec); struct_ref != .None {
+	if struct_ref, struct_bad := project_development_spec_validate_structure(spec); struct_ref != .None {
 		return struct_ref, struct_bad
 	}
 
@@ -1064,15 +1066,15 @@ project_console_spec_validate :: proc "contextless" (
 	return .None, 0
 }
 
-// project_console_spec_hash computes the order-independent canonical BLAKE3
-// digest of a validated Project_Console_Spec so trusted Display consent binds
+// project_development_spec_hash computes the order-independent canonical BLAKE3
+// digest of a validated Project_Development_Spec so trusted Display consent binds
 // to the exact modules and store grants of the child console.
-project_console_spec_hash :: proc "contextless" (spec: ^Project_Console_Spec) -> (digest: blake3.Hash, refusal: Project_Refusal) {
-	if struct_ref, _ := project_console_spec_validate_structure(spec); struct_ref != .None {
+project_development_spec_hash :: proc "contextless" (spec: ^Project_Development_Spec) -> (digest: blake3.Hash, refusal: Project_Refusal) {
+	if struct_ref, _ := project_development_spec_validate_structure(spec); struct_ref != .None {
 		return {}, struct_ref
 	}
 
-	mod_order: [MAX_CONSOLE_MODULES]u32
+	mod_order: [MAX_DEVELOPMENT_MODULES]u32
 	for i in u32(0) ..< spec.module_count {
 		mod_order[i] = i
 	}
@@ -1091,7 +1093,7 @@ project_console_spec_hash :: proc "contextless" (spec: ^Project_Console_Spec) ->
 		mod_order[j + 1] = key
 	}
 
-	store_order: [MAX_CONSOLE_STORES]u32
+	store_order: [MAX_DEVELOPMENT_STORES]u32
 	for i in u32(0) ..< spec.store_count {
 		store_order[i] = i
 	}
@@ -1110,7 +1112,7 @@ project_console_spec_hash :: proc "contextless" (spec: ^Project_Console_Spec) ->
 		store_order[j + 1] = key
 	}
 
-	buf: [MAX_CONSOLE_CANONICAL_BYTES]u8
+	buf: [MAX_DEVELOPMENT_CANONICAL_BYTES]u8
 	enc := Canonical_Encoder{buffer = buf[:]}
 	encoder_raw_bytes(&enc, spec.project_tree_hash[:])
 	encoder_u64(&enc, spec.principal)
@@ -1129,18 +1131,18 @@ project_console_spec_hash :: proc "contextless" (spec: ^Project_Console_Spec) ->
 	if enc.overflow {
 		return {}, .Buffer_Too_Small
 	}
-	return blake3.derive_key(PROJECT_CONSOLE_HASH_DOMAIN, buf[:enc.position]), .None
+	return blake3.derive_key(PROJECT_DEVELOPMENT_HASH_DOMAIN, buf[:enc.position]), .None
 }
 
-// project_console_grant_diff computes which module connections and store
+// project_development_grant_diff computes which module connections and store
 // grants requested by spec lie outside the caller's current console session.
 // Any added module or uncovered/widened store sets needs_consent = true.
-project_console_grant_diff :: proc "contextless" (
-	spec: ^Project_Console_Spec,
-	session_stores: []Project_Console_Store,
-	session_modules: []Project_Console_Module,
-) -> (diff: Project_Console_Grant_Diff, refusal: Project_Refusal) {
-	spec_hash, hash_ref := project_console_spec_hash(spec)
+project_development_grant_diff :: proc "contextless" (
+	spec: ^Project_Development_Spec,
+	session_stores: []Project_Development_Store,
+	session_modules: []Project_Development_Module,
+) -> (diff: Project_Development_Grant_Diff, refusal: Project_Refusal) {
+	spec_hash, hash_ref := project_development_spec_hash(spec)
 	if hash_ref != .None {
 		return {}, hash_ref
 	}
@@ -1192,15 +1194,16 @@ project_console_grant_diff :: proc "contextless" (
 	return diff, .None
 }
 
-// project_console_spec_from_declaration constructs an isolated
-// Project_Console_Spec from a Project_Declaration's console field (or from its
-// output builders and source store with Read_Write when no console field is
-// declared). Refuses unknown projects and empty console fields cleanly.
-project_console_spec_from_declaration :: proc "contextless" (
+// project_development_spec_from_declaration constructs an isolated
+// Project_Development_Spec from a Project_Declaration's development field (or
+// from its output builders and source store with Read_Write when no development
+// field is declared). Refuses unknown projects and empty development fields
+// cleanly.
+project_development_spec_from_declaration :: proc "contextless" (
 	decl: ^Project_Declaration,
 	principal: u64,
 	parent_console_id: u64 = 0,
-) -> (spec: Project_Console_Spec, refusal: Project_Refusal) {
+) -> (spec: Project_Development_Spec, refusal: Project_Refusal) {
 	if decl == nil || hash_is_zero(decl.project_tree_hash) {
 		return {}, .Unknown_Project
 	}
@@ -1208,23 +1211,23 @@ project_console_spec_from_declaration :: proc "contextless" (
 	spec.principal = principal
 	spec.parent_console_id = parent_console_id
 
-	if decl.has_console_field {
-		if decl.console_module_count > MAX_CONSOLE_MODULES {
+	if decl.has_development_field {
+		if decl.development_module_count > MAX_DEVELOPMENT_MODULES {
 			return {}, .Too_Many_Modules
 		}
-		if decl.console_store_count > MAX_CONSOLE_STORES {
+		if decl.development_store_count > MAX_DEVELOPMENT_STORES {
 			return {}, .Too_Many_Stores
 		}
-		spec.module_count = decl.console_module_count
-		for i in u32(0) ..< decl.console_module_count {
-			spec.modules[i] = decl.console_modules[i]
+		spec.module_count = decl.development_module_count
+		for i in u32(0) ..< decl.development_module_count {
+			spec.modules[i] = decl.development_modules[i]
 		}
-		spec.store_count = decl.console_store_count
-		for i in u32(0) ..< decl.console_store_count {
-			spec.stores[i] = decl.console_stores[i]
+		spec.store_count = decl.development_store_count
+		for i in u32(0) ..< decl.development_store_count {
+			spec.stores[i] = decl.development_stores[i]
 		}
 	} else {
-		if decl.builder_module_count > MAX_CONSOLE_MODULES {
+		if decl.builder_module_count > MAX_DEVELOPMENT_MODULES {
 			return {}, .Too_Many_Modules
 		}
 		spec.module_count = decl.builder_module_count
@@ -1244,7 +1247,7 @@ project_console_spec_from_declaration :: proc "contextless" (
 		}
 	}
 
-	if struct_ref, _ := project_console_spec_validate_structure(&spec); struct_ref != .None {
+	if struct_ref, _ := project_development_spec_validate_structure(&spec); struct_ref != .None {
 		return {}, struct_ref
 	}
 	return spec, .None

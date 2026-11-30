@@ -65,9 +65,9 @@ Child_Console_Context :: struct {
 	applied_plan_hash_snapshot: blake3.Hash,
 	consent_verified:           bool,
 	module_count:               u32,
-	modules:                    [pr.MAX_CONSOLE_MODULES]pr.Project_Console_Module,
+	modules:                    [pr.MAX_DEVELOPMENT_MODULES]pr.Project_Development_Module,
 	store_count:                u32,
-	stores:                     [pr.MAX_CONSOLE_STORES]pr.Project_Console_Store,
+	stores:                     [pr.MAX_DEVELOPMENT_STORES]pr.Project_Development_Store,
 }
 
 // Teardown report returned by exit(): lists every temporary module connection
@@ -79,9 +79,9 @@ Exit_Teardown_Report :: struct {
 	principal:                  u64,
 	applied_plan_hash_snapshot: blake3.Hash,
 	revoked_module_count:       u32,
-	revoked_modules:            [pr.MAX_CONSOLE_MODULES]pr.Project_Console_Module,
+	revoked_modules:            [pr.MAX_DEVELOPMENT_MODULES]pr.Project_Development_Module,
 	revoked_store_count:        u32,
-	revoked_stores:             [pr.MAX_CONSOLE_STORES]pr.Project_Console_Store,
+	revoked_stores:             [pr.MAX_DEVELOPMENT_STORES]pr.Project_Development_Store,
 }
 
 // Aggregate counters for status inspection.
@@ -297,9 +297,9 @@ update_pins :: proc "contextless" (
 }
 
 // register_project stores a project declaration by name for lookup during
-// projects.enter(project). The console field itself is validated lazily when
-// entering so declarations with empty or invalid console fields are refused
-// at enter time.
+// projects.enter(project). The development field itself is validated lazily
+// when entering so declarations with empty or invalid development fields are
+// refused at enter time.
 // register_project_check gives the refusal that register_project gives for
 // decl, and changes nothing: a load checks it before it writes the store.
 register_project_check :: proc "contextless" (state: ^Projects_State, decl: ^pr.Project_Declaration) -> pr.Project_Refusal {
@@ -423,8 +423,8 @@ verify_console_consent :: proc "contextless" (
 // globally and the principal's applied plan is untouched.
 enter_project :: proc "contextless" (
 	state: ^Projects_State,
-	spec: ^pr.Project_Console_Spec,
-	caller_stores: []pr.Project_Console_Store,
+	spec: ^pr.Project_Development_Spec,
+	caller_stores: []pr.Project_Development_Store,
 ) -> (ctx: Child_Console_Context, refusal: pr.Project_Refusal) {
 	if spec == nil {
 		state.counters.total_refusals += 1
@@ -448,12 +448,12 @@ enter_project :: proc "contextless" (
 		effective_stores = parent.stores[:parent.store_count]
 	}
 
-	border_refusal, _ := pr.project_console_spec_validate(spec, effective_stores)
+	border_refusal, _ := pr.project_development_spec_validate(spec, effective_stores)
 	if border_refusal != .None {
 		state.counters.total_refusals += 1
 		return {}, border_refusal
 	}
-	spec_hash, hash_ref := pr.project_console_spec_hash(spec)
+	spec_hash, hash_ref := pr.project_development_spec_hash(spec)
 	if hash_ref != .None {
 		state.counters.total_refusals += 1
 		return {}, hash_ref
@@ -502,13 +502,13 @@ enter_project :: proc "contextless" (
 // On any refusal, zero state changes occur.
 enter_project_session :: proc "contextless" (
 	state: ^Projects_State,
-	spec: ^pr.Project_Console_Spec,
-	session_stores: []pr.Project_Console_Store,
-	session_modules: []pr.Project_Console_Module,
+	spec: ^pr.Project_Development_Spec,
+	session_stores: []pr.Project_Development_Store,
+	session_modules: []pr.Project_Development_Module,
 	consent_dialog: ^powerbox.Dialog_Record = nil,
 	consent_answer: ^powerbox.Grant_Answer = nil,
 	applied_plan_hash: blake3.Hash = {},
-) -> (ctx: Child_Console_Context, diff: pr.Project_Console_Grant_Diff, refusal: pr.Project_Refusal) {
+) -> (ctx: Child_Console_Context, diff: pr.Project_Development_Grant_Diff, refusal: pr.Project_Refusal) {
 	if spec == nil {
 		state.counters.total_refusals += 1
 		return {}, {}, .Zero_Hash
@@ -533,7 +533,7 @@ enter_project_session :: proc "contextless" (
 		effective_modules = parent.modules[:parent.module_count]
 	}
 
-	diff, refusal = pr.project_console_grant_diff(spec, effective_stores, effective_modules)
+	diff, refusal = pr.project_development_grant_diff(spec, effective_stores, effective_modules)
 	if refusal != .None {
 		state.counters.total_refusals += 1
 		return {}, {}, refusal
@@ -586,25 +586,25 @@ enter_project_session :: proc "contextless" (
 }
 
 // enter_named_project resolves project_name from the service's registered
-// project declarations, derives its isolated Project_Console_Spec, and enters
+// project declarations, derives its isolated Project_Development_Spec, and enters
 // the child console session. Refuses unknown projects with Unknown_Project.
 enter_named_project :: proc "contextless" (
 	state: ^Projects_State,
 	principal: u64,
 	project_name: string,
 	parent_console_id: u64,
-	session_stores: []pr.Project_Console_Store,
-	session_modules: []pr.Project_Console_Module,
+	session_stores: []pr.Project_Development_Store,
+	session_modules: []pr.Project_Development_Module,
 	consent_dialog: ^powerbox.Dialog_Record = nil,
 	consent_answer: ^powerbox.Grant_Answer = nil,
 	applied_plan_hash: blake3.Hash = {},
-) -> (ctx: Child_Console_Context, diff: pr.Project_Console_Grant_Diff, refusal: pr.Project_Refusal) {
+) -> (ctx: Child_Console_Context, diff: pr.Project_Development_Grant_Diff, refusal: pr.Project_Refusal) {
 	decl, found := lookup_project(state, project_name)
 	if !found {
 		state.counters.total_refusals += 1
 		return {}, {}, .Unknown_Project
 	}
-	spec, spec_ref := pr.project_console_spec_from_declaration(&decl, principal, parent_console_id)
+	spec, spec_ref := pr.project_development_spec_from_declaration(&decl, principal, parent_console_id)
 	if spec_ref != .None {
 		state.counters.total_refusals += 1
 		return {}, {}, spec_ref

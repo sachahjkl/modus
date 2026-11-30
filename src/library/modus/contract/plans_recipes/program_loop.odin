@@ -142,14 +142,14 @@ c_build_recipe :: proc "contextless" (compiler_hash, assembler_hash: blake3.Hash
 PROJECT_NEW_EVALUATION_BYTES :: 256
 
 // project_new_evaluation writes the evaluation of the project that
-// projects.new makes for name: its source the empty tree, and its console
-// the store of the same name, with Read and Write, the store of its
-// source. ok is false when the buffer is too small or the empty tree has
-// no hash.
+// projects.new makes for name: its source the empty tree, and its
+// development field the store of the same name, with Read and Write, the
+// store of its source. ok is false when the buffer is too small or the
+// empty tree has no hash.
 //
 // Example: project_new_evaluation("hello", buffer[:]) gives the
-// evaluation of project { source = <empty tree>, console = { stores =
-// [store("hello", .Read, .Write)] } }.
+// evaluation of project { development = { stores =
+// [store("hello", .Read, .Write)] }, source = <empty tree> }.
 project_new_evaluation :: proc "contextless" (name: string, buffer: []u8) -> (written: int, ok: bool) {
 	empty: [tree_hash.HEADER_SIZE]u8
 	encoded, encode_refusal := tree_hash.tree_encode(nil, empty[:])
@@ -165,7 +165,7 @@ project_new_evaluation :: proc "contextless" (name: string, buffer: []u8) -> (wr
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 	// The fields of a record come in the order of their names.
 	declaration_eval.output_write_u32(&writer, 2)
-	declaration_eval.output_write_string(&writer, "console")
+	declaration_eval.output_write_string(&writer, "development")
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 	declaration_eval.output_write_u32(&writer, 1)
 	declaration_eval.output_write_string(&writer, "stores")

@@ -377,7 +377,7 @@ site_style_sheet_scroll_bars :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
-LEX_SAMPLE :: "// Lex sample < with > & \"quotes\" and café\nlet\n  size = 64 MiB + 512 KiB,\n  delay = 120 ms,\n  hash = blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef,\n  f = (src: Tree_Ref, limit: Integer[MiB], opt: Enum = .Prefer_Cache) =>\n    if true && !false then src.path ?? \"evening\" else \"day\",\n  m = match cfg {\n    { mode = .Verify, port = p, ... } if p >= 1024 => p,\n    _ => 80,\n  },\n  rec = { for x in xs: x = x },\n  fields = { store = \"ok\" },\n  proj = project {\n    outputs = { default = recipe(catalog.odin, { src = here() }) },\n    console = { stores = [store(\"kernel\", .Read, .Write)] },\n  },\nin\n  plan { locks = { settings = { appearance = .dark } } }\n  |> plans.apply(\"evening\", _)\n  |> log.records\n"
+LEX_SAMPLE :: "// Lex sample < with > & \"quotes\" and café\nlet\n  size = 64 MiB + 512 KiB,\n  delay = 120 ms,\n  hash = blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef,\n  f = (src: Tree_Ref, limit: Integer[MiB], opt: Enum = .Prefer_Cache) =>\n    if true && !false then src.path ?? \"evening\" else \"day\",\n  m = match cfg {\n    { mode = .Verify, port = p, ... } if p >= 1024 => p,\n    _ => 80,\n  },\n  rec = { for x in xs: x = x },\n  fields = { store = \"ok\" },\n  proj = project {\n    outputs = { default = recipe(catalog.odin, { src = here() }) },\n    development = { stores = [store(\"kernel\", .Read, .Write)] },\n  },\nin\n  plan { locks = { settings = { appearance = .dark } } }\n  |> plans.apply(\"evening\", _)\n  |> log.records\n"
 
 // Lex syntax highlighting colors every token kind with Site_Code_Class and
 // preserves every byte of source verbatim.

@@ -497,13 +497,13 @@ Project_Evaluation_Shape :: enum {
 	No_Source,
 	Zero_Source,
 	Bare_Source, // A source that is a bare hash, not a tree: it names no kind.
-	Bare_Module, // A module of the console that is a bare hash, not a module file.
+	Bare_Module, // A module of the development field that is a bare hash, not a module file.
 	Write_Only_Store,
 	Unknown_Right,
 	Right_Twice,
 	Store_Twice,
 	Module_Twice,
-	Unknown_Console_Field,
+	Unknown_Development_Field,
 	Text_Module,
 	Not_A_Project,
 	Trailing_Byte,
@@ -521,9 +521,9 @@ project_evaluation :: proc(buffer: []u8, shape: Project_Evaluation_Shape) -> int
 	field_count: u32 = shape == .No_Source ? 2 : 3
 	declaration_eval.output_write_u32(&writer, field_count)
 
-	declaration_eval.output_write_string(&writer, "console")
+	declaration_eval.output_write_string(&writer, "development")
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
-	declaration_eval.output_write_u32(&writer, shape == .Unknown_Console_Field ? 3 : 2)
+	declaration_eval.output_write_u32(&writer, shape == .Unknown_Development_Field ? 3 : 2)
 	declaration_eval.output_write_string(&writer, "modules")
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.List))
 	declaration_eval.output_write_u32(&writer, 2)
@@ -537,7 +537,7 @@ project_evaluation :: proc(buffer: []u8, shape: Project_Evaluation_Shape) -> int
 	} else {
 		declaration_eval.output_write_module_ref(&writer, blake3.Hash(row_hash(shape == .Module_Twice ? 1 : 2)))
 	}
-	if shape == .Unknown_Console_Field {
+	if shape == .Unknown_Development_Field {
 		declaration_eval.output_write_string(&writer, "network")
 		declaration_eval.output_write_integer(&writer, 1)
 	}
@@ -557,7 +557,7 @@ project_evaluation :: proc(buffer: []u8, shape: Project_Evaluation_Shape) -> int
 		declaration_eval.output_write_u32(&writer, 2)
 		declaration_eval.output_write_string(&writer, "Read")
 		declaration_eval.output_write_string(&writer, "Read")
-	case .Whole, .No_Source, .Zero_Source, .Bare_Source, .Bare_Module, .Store_Twice, .Module_Twice, .Unknown_Console_Field, .Text_Module, .Not_A_Project, .Trailing_Byte:
+	case .Whole, .No_Source, .Zero_Source, .Bare_Source, .Bare_Module, .Store_Twice, .Module_Twice, .Unknown_Development_Field, .Text_Module, .Not_A_Project, .Trailing_Byte:
 		declaration_eval.output_write_u32(&writer, 2)
 		declaration_eval.output_write_string(&writer, "Read")
 		declaration_eval.output_write_string(&writer, "Write")
@@ -586,7 +586,7 @@ project_evaluation :: proc(buffer: []u8, shape: Project_Evaluation_Shape) -> int
 }
 
 @(test)
-project_of_evaluation_reads_source_and_console :: proc(t: ^testing.T) {
+project_of_evaluation_reads_source_and_development :: proc(t: ^testing.T) {
 	buffer: [2048]u8
 	length := project_evaluation(buffer[:], .Whole)
 	declaration: Project_Declaration
@@ -594,14 +594,14 @@ project_of_evaluation_reads_source_and_console :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal, Project_Refusal.None)
 	testing.expect(t, declaration.project_tree_hash == blake3.Hash(row_hash(7)), "the tree of the project is its field source")
 	testing.expect_value(t, string(declaration.name_bytes[:declaration.name_length]), "kernel")
-	testing.expect(t, declaration.has_console_field)
-	testing.expect_value(t, declaration.console_module_count, u32(2))
-	testing.expect_value(t, declaration.console_store_count, u32(2))
-	testing.expect_value(t, declaration.console_stores[0].rights_word, u64(Plan_Store_Rights.Read_Write))
-	testing.expect_value(t, declaration.console_stores[1].rights_word, u64(Plan_Store_Rights.Read_Only))
-	name := console_module_name(blake3.Hash(row_hash(1)))
-	testing.expect_value(t, string(declaration.console_modules[0].name_bytes[:declaration.console_modules[0].name_length]), string(name[:]))
-	testing.expect(t, lex_field_name_valid(name[:]), "the name of a console module is a Lex name")
+	testing.expect(t, declaration.has_development_field)
+	testing.expect_value(t, declaration.development_module_count, u32(2))
+	testing.expect_value(t, declaration.development_store_count, u32(2))
+	testing.expect_value(t, declaration.development_stores[0].rights_word, u64(Plan_Store_Rights.Read_Write))
+	testing.expect_value(t, declaration.development_stores[1].rights_word, u64(Plan_Store_Rights.Read_Only))
+	name := development_module_name(blake3.Hash(row_hash(1)))
+	testing.expect_value(t, string(declaration.development_modules[0].name_bytes[:declaration.development_modules[0].name_length]), string(name[:]))
+	testing.expect(t, lex_field_name_valid(name[:]), "the name of a development module is a Lex name")
 }
 
 @(test)
@@ -630,7 +630,7 @@ project_of_evaluation_refuses_each_damaged_evaluation :: proc(t: ^testing.T) {
 		{.Right_Twice, .Bad_Store_Rights},
 		{.Store_Twice, .Duplicate_Store},
 		{.Module_Twice, .Duplicate_Module},
-		{.Unknown_Console_Field, .Unknown_Field},
+		{.Unknown_Development_Field, .Unknown_Field},
 		{.Text_Module, .Invalid_Module_Name},
 		{.Trailing_Byte, .Bad_Evaluation},
 	}

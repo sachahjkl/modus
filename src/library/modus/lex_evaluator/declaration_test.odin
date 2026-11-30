@@ -351,7 +351,7 @@ declaration_end_to_end_pins_project_and_plan :: proc(t: ^testing.T) {
 		"    wren_lib = wren.lib,\n",
 		"    unused_broken = 1 / 0,\n",
 		"  },\n",
-		"  console = {\n",
+		"  development = {\n",
 		"    modules = [catalog.odin.builder, catalog.nasm],\n",
 		"    stores = [store(\"kernel\", .Read, .Write)],\n",
 		"  },\n",
@@ -413,7 +413,7 @@ declaration_end_to_end_pins_project_and_plan :: proc(t: ^testing.T) {
 	testing.expect_value(t, got_tool, tool_tree_hash)
 
 	// 2. Evaluate project.lex lazily: select outputs.tools, outputs.wren_lib,
-	// inputs.gt, console — NEVER triggering outputs.unused_broken or wren.broken!
+	// inputs.gt, development — NEVER triggering outputs.unused_broken or wren.broken!
 	tools_len, tools_ok := declaration_evaluate_to_buffer(ws, project_source, "outputs.tools", cfg, out_buf[:])
 	testing.expect(t, tools_ok)
 	tools_hdr, tools_err := declaration_eval.output_validate(out_buf[:tools_len])
@@ -431,11 +431,11 @@ declaration_end_to_end_pins_project_and_plan :: proc(t: ^testing.T) {
 	follow_pub, _ := hash_of(&ws.evaluation, gt_follow.value)
 	testing.expect_value(t, follow_pub, gt_key_hash)
 
-	console_len, console_ok := declaration_evaluate_to_buffer(ws, project_source, "console", cfg, out_buf[:])
-	testing.expect(t, console_ok)
-	console_hdr, console_err := declaration_eval.output_validate(out_buf[:console_len])
-	testing.expect_value(t, console_err, declaration_eval.Output_Refusal.None)
-	testing.expect_value(t, console_hdr.status, declaration_eval.Output_Status.Ok)
+	development_len, development_ok := declaration_evaluate_to_buffer(ws, project_source, "development", cfg, out_buf[:])
+	testing.expect(t, development_ok)
+	development_hdr, development_err := declaration_eval.output_validate(out_buf[:development_len])
+	testing.expect_value(t, development_err, declaration_eval.Output_Refusal.None)
+	testing.expect_value(t, development_hdr.status, declaration_eval.Output_Status.Ok)
 
 	src_res := declaration_evaluate(ws, project_source, "source", cfg)
 	// here() is a tree, an input that names its kind.

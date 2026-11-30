@@ -50,7 +50,7 @@ in
       default = recipe(catalog.modules.c_builder, release_build),
       source  = here(),
     },
-    console = {
+    development = {
       modules = [catalog.modules.c_builder],
       stores  = [store("calc", .read, .write)],
     },

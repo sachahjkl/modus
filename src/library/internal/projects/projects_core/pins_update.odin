@@ -6,7 +6,7 @@
 // untouched pin lines stay byte-for-byte identical.
 //
 // `Project_Enter_Scope` validates the modules and stores of `projects.enter`
-// before constructing a `Project_Console_Spec`, explicitly refusing ambient
+// before constructing a `Project_Development_Spec`, explicitly refusing ambient
 // host paths, duplicate modules or stores, unknown store rights, and any store
 // grant escalation past what the caller already holds.
 //
@@ -48,15 +48,15 @@ Pin_Line_Update :: struct {
 	written:             int,
 }
 
-// Scoped console plan validated prior to projects.enter(project).
+// Scoped development plan validated prior to projects.enter(project).
 Project_Enter_Scope :: struct {
 	project_tree_hash: blake3.Hash,
 	principal:         u64,
 	parent_console_id: u64,
 	module_count:      u32,
-	modules:           [pr.MAX_CONSOLE_MODULES]pr.Project_Console_Module,
+	modules:           [pr.MAX_DEVELOPMENT_MODULES]pr.Project_Development_Module,
 	store_count:       u32,
-	stores:            [pr.MAX_CONSOLE_STORES]pr.Project_Console_Store,
+	stores:            [pr.MAX_DEVELOPMENT_STORES]pr.Project_Development_Store,
 }
 
 // enter_scope_refusal_of_word is the single border converting a raw word into
@@ -246,7 +246,7 @@ pins_lex_update_entry :: proc "contextless" (
 // right not already held by caller_stores.
 project_enter_scope_validate :: proc "contextless" (
 	scope: ^Project_Enter_Scope,
-	caller_stores: []pr.Project_Console_Store,
+	caller_stores: []pr.Project_Development_Store,
 ) -> (refusal: Enter_Scope_Refusal, bad_index: u32) {
 	if scope == nil {
 		return .Bad_Scope, 0
@@ -254,10 +254,10 @@ project_enter_scope_validate :: proc "contextless" (
 	if hash_is_all_zero(scope.project_tree_hash) {
 		return .Zero_Project_Hash, 0
 	}
-	if scope.module_count > pr.MAX_CONSOLE_MODULES {
+	if scope.module_count > pr.MAX_DEVELOPMENT_MODULES {
 		return .Too_Many_Modules, 0
 	}
-	if scope.store_count > pr.MAX_CONSOLE_STORES {
+	if scope.store_count > pr.MAX_DEVELOPMENT_STORES {
 		return .Too_Many_Stores, 0
 	}
 	if scope.module_count == 0 && scope.store_count == 0 {
@@ -340,13 +340,13 @@ project_enter_scope_validate :: proc "contextless" (
 	return .None, 0
 }
 
-// project_enter_scope_to_console_spec validates scope against caller_stores
-// and returns the canonical Project_Console_Spec ready for enter_project.
+// project_enter_scope_to_development_spec validates scope against caller_stores
+// and returns the canonical Project_Development_Spec ready for enter_project.
 // Any refusal returns a zero spec.
-project_enter_scope_to_console_spec :: proc "contextless" (
+project_enter_scope_to_development_spec :: proc "contextless" (
 	scope: ^Project_Enter_Scope,
-	caller_stores: []pr.Project_Console_Store,
-) -> (spec: pr.Project_Console_Spec, refusal: Enter_Scope_Refusal) {
+	caller_stores: []pr.Project_Development_Store,
+) -> (spec: pr.Project_Development_Spec, refusal: Enter_Scope_Refusal) {
 	refusal, _ = project_enter_scope_validate(scope, caller_stores)
 	if refusal != .None {
 		return {}, refusal
@@ -360,7 +360,7 @@ project_enter_scope_to_console_spec :: proc "contextless" (
 		store_count       = scope.store_count,
 		stores            = scope.stores,
 	}
-	if border_ref, _ := pr.project_console_spec_validate(&spec, caller_stores); border_ref != .None {
+	if border_ref, _ := pr.project_development_spec_validate(&spec, caller_stores); border_ref != .None {
 		return {}, .Bad_Scope
 	}
 	return spec, .None

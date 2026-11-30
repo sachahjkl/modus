@@ -888,7 +888,7 @@ Do not use: channel, tag, latest version.
 
 A project is a tree that a principal shares: `project.lex`, its declaration, `pins.lex`, its pins, and its sources.
 
-`project.lex` holds `project { source = here(), inputs = {…}, outputs = {…}, console = {…} }`. The tree hash covers both files, so a project given by its hash is wholly fixed. `recipes.build(p)` realises `outputs.default`, `recipes.build(p.tools)` one output, and `projects.enter(p)` starts its child console (`docs/glossary/desktop.md`, "Console of a project"). It is not the work of the repository of modus, which the group Project of this glossary names.
+`project.lex` holds `project { source = here(), inputs = {…}, outputs = {…}, development = {…} }`. The tree hash covers both files, so a project given by its hash is wholly fixed. `recipes.build(p)` realises `outputs.default`, `recipes.build(p.tools)` one output, and `projects.enter(p)` starts its child console (`docs/glossary/desktop.md`, "Console of a project"). It is not the work of the repository of modus, which the group Project of this glossary names.
 
 The design: `src/md/features/declarations.md`, "Projects".
 

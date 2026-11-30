@@ -46,7 +46,7 @@ project {
 
 The recipe that a project names and the recipe that the service `recipes` builds are one record with one hash: `plans_recipes.recipe_hash`, over the builder, the output kind, the source date, the input table and the argument bytes. The evaluator computes no hash of its own.
 
-**An input carries its kind.** `here()` gives a tree, and `module(hash)` gives a module file, an object: each is a typed value, written in the output with its own tag (`Tree_Ref`, `Module_Ref`). A bare hash literal names no kind, so it names no input: a recipe whose arguments hold one is refused, and so is a builder given by a bare hash, the field `source` of a project, which is a tree, and a module of the field `console` of a project, which is a module file.
+**An input carries its kind.** `here()` gives a tree, and `module(hash)` gives a module file, an object: each is a typed value, written in the output with its own tag (`Tree_Ref`, `Module_Ref`). A bare hash literal names no kind, so it names no input: a recipe whose arguments hold one is refused, and so is a builder given by a bare hash, the field `source` of a project, which is a tree, and a module of the field `development` of a project, which is a module file.
 
 **`declaration` takes a tree.** A declaration is a tree, so `declaration(here())` reads the declaration of the source tree. `declaration(blake3:…)` stays: the function itself names the kind of its hash, the tree of one exact declaration ([declarations.md](declarations.md), "Declaration inputs, pins and release pointers"), and no other form names a declaration by its hash. A module file or a text is refused.
 

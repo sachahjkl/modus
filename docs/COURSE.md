@@ -300,7 +300,7 @@ in
       default = recipe(catalog.modules.host, release_build),
       source  = here(),
     },
-    console = {
+    development = {
       modules = [catalog.modules.host],
       stores  = [store("db_browser", .read, .write)],
     },

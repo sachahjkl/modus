@@ -94,7 +94,7 @@ in
       default = recipe(catalog.modules.c_builder, release_build),
       source  = here(),
     },
-    console = {
+    development = {
       modules = [catalog.modules.c_builder],
       stores  = [store("calc", .read, .write)],
     },
@@ -108,7 +108,7 @@ Every piece has one explicit role:
 - **`2 MiB` and `default_build with { heap = 4 MiB }`** attach checked size units directly to numbers and override record fields strictly (misspelled field names refuse during evaluation).
 - **`catalog.modules.*`** pins the exact BLAKE3 hashes of `c_builder`, `c_compiler`, `assemble`, and `host` from the system catalog (`catalog.lex`).
 - **`recipe(catalog.modules.c_builder, release_build)`** constructs a content-addressed build recipe naming its exact builder module, inputs, and arguments.
-- **`console = { modules = [...], stores = [store("calc", .read, .write)] }`** declares the least-privilege modules and store scopes for a project console.
+- **`development = { modules = [...], stores = [store("calc", .read, .write)] }`** declares the least-privilege modules and store scopes that `projects.enter` gives the console of the project.
 
 ## Lesson 4: Content-addressed ingestion and sandboxed builds
 

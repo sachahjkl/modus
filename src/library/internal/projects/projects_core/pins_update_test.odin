@@ -13,8 +13,8 @@ pu_hash :: proc(tag: string) -> blake3.Hash {
 }
 
 @(private = "file")
-pu_make_raw_store :: proc(name: string, rights_word: u64) -> pr.Project_Console_Store {
-	st: pr.Project_Console_Store
+pu_make_raw_store :: proc(name: string, rights_word: u64) -> pr.Project_Development_Store {
+	st: pr.Project_Development_Store
 	raw := transmute([]u8)name
 	copy(st.name_bytes[:len(raw)], raw)
 	st.name_length = u8(len(raw))
@@ -23,8 +23,8 @@ pu_make_raw_store :: proc(name: string, rights_word: u64) -> pr.Project_Console_
 }
 
 @(private = "file")
-pu_make_raw_module :: proc(name: string, hash: blake3.Hash) -> pr.Project_Console_Module {
-	mod: pr.Project_Console_Module
+pu_make_raw_module :: proc(name: string, hash: blake3.Hash) -> pr.Project_Development_Module {
+	mod: pr.Project_Development_Module
 	raw := transmute([]u8)name
 	copy(mod.name_bytes[:len(raw)], raw)
 	mod.name_length = u8(len(raw))
@@ -124,16 +124,16 @@ pins_lex_update_entry_single_line_diff_and_refusals :: proc(t: ^testing.T) {
 @(test)
 project_enter_scope_refuses_ambient_paths_duplicates_and_escalation :: proc(t: ^testing.T) {
 	proj_hash := pu_hash("project-root")
-	mod_odin, mr0 := pr.project_console_module_make("odin", pu_hash("mod-odin"))
-	mod_nasm, mr1 := pr.project_console_module_make("nasm", pu_hash("mod-nasm"))
+	mod_odin, mr0 := pr.project_development_module_make("odin", pu_hash("mod-odin"))
+	mod_nasm, mr1 := pr.project_development_module_make("nasm", pu_hash("mod-nasm"))
 	testing.expect_value(t, mr0, pr.Project_Refusal.None)
 	testing.expect_value(t, mr1, pr.Project_Refusal.None)
 
-	held_kernel, sr0 := pr.project_console_store_make("kernel", .Read_Write)
-	held_docs, sr1 := pr.project_console_store_make("docs", .Read_Only)
+	held_kernel, sr0 := pr.project_development_store_make("kernel", .Read_Write)
+	held_docs, sr1 := pr.project_development_store_make("docs", .Read_Only)
 	testing.expect_value(t, sr0, pr.Project_Refusal.None)
 	testing.expect_value(t, sr1, pr.Project_Refusal.None)
-	caller_stores := [2]pr.Project_Console_Store{held_kernel, held_docs}
+	caller_stores := [2]pr.Project_Development_Store{held_kernel, held_docs}
 
 	// Nil, zero project hash, empty scope, and count overflows.
 	r_nil, _ := project_enter_scope_validate(nil, caller_stores[:])
@@ -148,12 +148,12 @@ project_enter_scope_refuses_ambient_paths_duplicates_and_escalation :: proc(t: ^
 	testing.expect_value(t, r_empty, Enter_Scope_Refusal.Empty_Scope)
 
 	too_many_mods := scope
-	too_many_mods.module_count = pr.MAX_CONSOLE_MODULES + 1
+	too_many_mods.module_count = pr.MAX_DEVELOPMENT_MODULES + 1
 	r_tmm, _ := project_enter_scope_validate(&too_many_mods, caller_stores[:])
 	testing.expect_value(t, r_tmm, Enter_Scope_Refusal.Too_Many_Modules)
 
 	too_many_stores := scope
-	too_many_stores.store_count = pr.MAX_CONSOLE_STORES + 1
+	too_many_stores.store_count = pr.MAX_DEVELOPMENT_STORES + 1
 	r_tms, _ := project_enter_scope_validate(&too_many_stores, caller_stores[:])
 	testing.expect_value(t, r_tms, Enter_Scope_Refusal.Too_Many_Stores)
 
@@ -230,7 +230,7 @@ project_enter_scope_refuses_ambient_paths_duplicates_and_escalation :: proc(t: ^
 	valid.stores[0] = pu_make_raw_store("kernel", u64(pr.Plan_Store_Rights.Read_Only))
 	valid.stores[1] = held_docs
 
-	spec, conv_ref := project_enter_scope_to_console_spec(&valid, caller_stores[:])
+	spec, conv_ref := project_enter_scope_to_development_spec(&valid, caller_stores[:])
 	testing.expect_value(t, conv_ref, Enter_Scope_Refusal.None)
 
 	state: Projects_State

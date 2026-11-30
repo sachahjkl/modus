@@ -1,6 +1,6 @@
 # Declarations
 
-A principal describes a system, a session or a project, with the console of that project, as one lazy value of Lex, the language of the console, in the manner of Nix. The evaluation of that value has no effect: it gives a typed record, the plan. An explicit command applies the plan, and the root service writes it as one applied plan, which a rollback can select again. The root service and the services never read the text of a declaration.
+A principal describes a system, a session or a project, with the development field of that project, as one lazy value of Lex, the language of the console, in the manner of Nix. The evaluation of that value has no effect: it gives a typed record, the plan. An explicit command applies the plan, and the root service writes it as one applied plan, which a rollback can select again. The root service and the services never read the text of a declaration.
 
 The terms Plan, Applied plan, Declaration, Catalog declaration, Declaration input, Pin, Source module, Release pointer, Project, Plans service, Projects service, Recipes service and Declaration reference are in [`docs/glossary/code.md`](../../../docs/glossary/code.md); Lex, Console of a project, Evaluation budget, Evaluation stack bound, List, Comment of Lex, Evaluation mode, Thunk, Record literal, Named argument and Anonymous function are in [`docs/glossary/desktop.md`](../../../docs/glossary/desktop.md). The recipes that a plan names, the cache and the substitution policy are in [recipes.md](recipes.md).
 
@@ -39,7 +39,7 @@ Text exists only between the principal and Lex. Lex has two readers, with one pa
 - **The console** reads the line that the principal types, as today, and evaluates it in mode `console`.
 - **The evaluation process** evaluates in mode `declaration`. It reads the text of a declaration object. The service of the declarations that needs a value starts it as a sandboxed child for each evaluation ("The services of the declarations"): it holds a connection that reads only the trees of the declarations that the evaluation names, and nothing else. No network, no store that it can write, no root ring.
 
-The service sends the evaluation process typed values only: a declaration reference, which is the hash of a declaration, the list of the field names to force, and the typed records that a `with` composed with it. The evaluation process sends back typed values only: a plan, a table of recipes, the console of a project, or an error record with its place. No line of the principal crosses to it, and no text comes back. The text of a declaration is a document that a principal wrote, as the source of a module is: a reader of its language reads it, as a compiler reads a source. No process sends text to another process for it to parse.
+The service sends the evaluation process typed values only: a declaration reference, which is the hash of a declaration, the list of the field names to force, and the typed records that a `with` composed with it. The evaluation process sends back typed values only: a plan, a table of recipes, the development field of a project, or an error record with its place. No line of the principal crosses to it, and no text comes back. The text of a declaration is a document that a principal wrote, as the source of a module is: a reader of its language reads it, as a compiler reads a source. No process sends text to another process for it to parse.
 
 The root service and every service read the plan, a typed record, through one border of a contract package. None of them reads the text of a declaration.
 
@@ -83,7 +83,7 @@ What changes when:
 
 - The plan changes no process that runs. A grant of a disk process takes effect at its next start, as `allow` does today.
 - The start list and the start policy of the plan of principal 0 take effect at the next start of the machine, as the choice of a start policy does today.
-- The console of a project of the plan takes effect at the next `projects.enter`.
+- The development field of a project of the plan takes effect at the next `projects.enter`.
 
 So the authority is in `plans.apply`, not in the evaluation. A foreign plan cannot take a grant in silence: its grants are in the difference that the principal accepts.
 
@@ -238,7 +238,7 @@ The other forms of the declarations are names of functions and values, with no f
 
 - **A reference by hash.** `module(blake3:…)` is one exact module. `declaration(blake3:…)` is one exact declaration. A name of a catalog declaration, `catalog.odin`, is a field of its record; the plan records the hash that it gave.
 - **`recipe(builder, arguments)`.** A lazy value whose identity is its recipe hash. Forcing it does not build it: a build is a command ([recipes.md](recipes.md)).
-- **`plan { … }`, `project { … }`.** The record of a plan, which `plans.apply` takes; of a project, with its console ("The console of a project").
+- **`plan { … }`, `project { … }`.** The record of a plan, which `plans.apply` takes; of a project, with its development field ("The console of a project").
 - **The values of the declaration inputs.** `catalog`, `inputs`, `keys` (the table of the publisher keys that the principal trusts), `follow(publisher, name)` and `here()` ("Declaration inputs, pins and release pointers", "Sources and the identity of a source").
 - **`map(list, function)`.** It gives a list with the function applied to each item.
 
@@ -592,10 +592,10 @@ Git is an import format and an export format, never a dependency:
 
 ### The console of a project
 
-The field `console` of a project names what a child console of the project has: the modules that it connects, so that their commands are available, and the stores that it grants.
+The field `development` of a project names what a child console of the project has: the modules that it connects, so that their commands are available, and the stores that it grants.
 
 ```
-console = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read, .Write)] }
+development = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read, .Write)] }
 ```
 
 - `modules` is a list of module values: `catalog.odin`, `module(blake3:…)`, an output of a declaration input, or a name that a `let` binds to one of them. The name of a module is the name of its commands, as with `connect`: the commands of `odin` are `odin.…`.
@@ -605,15 +605,15 @@ console = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read, .Writ
 - `exit()` stops the child console and gives the line back to the console before. It stays a bare name: the console itself does it.
 - Nothing is installed. The modules are objects of `module_files`, which a build or the cache gave. Another console sees none of these names.
 
-**Why `console`.** The interface where a principal types is the console, one term for one concept: the field says which console the project gives. The field describes the commands that are available, and nothing more.
+**Why `development`.** The field holds the grants of a project console: the modules and stores that `projects.enter` gives the console. It is not the console itself, which "Console of a project" names. It describes the commands that are available, and nothing more.
 
 ### Projects
 
-A project is a record with a source, its declaration inputs, its outputs and its console: `project { source = here(), inputs = {…}, outputs = {…}, console = {…} }`. `project` is the function `modus.project` of the catalog declaration, under a short name (property 22): it adds no mechanism.
+A project is a record with a source, its declaration inputs, its outputs and its development field: `project { source = here(), inputs = {…}, outputs = {…}, development = {…} }`. `project` is the function `modus.project` of the catalog declaration, under a short name (property 22): it adds no mechanism.
 
 - `outputs.default` is the output that `recipes.build(p)` realises.
 - Each other output is a field: `recipes.build(kernel.tools)`.
-- `projects.enter(kernel)` starts a child console with the field `console` of the project. With no such field, the console connects the builders of the outputs of the project, and grants the store of its source with Read and Write.
+- `projects.enter(kernel)` starts a child console with the field `development` of the project. With no such field, the console connects the builders of the outputs of the project, and grants the store of its source with Read and Write.
 
 An output names an entry of the source tree by the names of its entries from the root of the tree, separated by `/`: `odin.module("src/modules/server")`. The evaluation process takes each name in turn; a name is never `.` or `..`, so the text never reaches above the source tree.
 
@@ -694,7 +694,7 @@ Lex v3 extends both `Console` and `Declaration` modes through the same parser an
 | See the difference before a change of the system | `plans.difference(system)`; `plans.apply(system)` shows it first too |
 | Go back to the system before | `plans.rollback()` |
 | Go back to one applied plan | `plans.rollback(4)` |
-| Declare the console of a project | `console = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read, .Write)] }`, a field of `project { … }` |
+| Declare the grants of a project console | `development = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read, .Write)] }`, a field of `project { … }` |
 | Work in the console of a project, then leave it | `projects.enter(kernel)`, then `exit()` |
 | Change one recipe of the catalog declaration | `catalog with { odin = recipe(…) }` |
 | Change a catalog declaration with the function of an input | `gt.overlay(catalog)` |
@@ -754,7 +754,7 @@ Lex v3 extends both `Console` and `Declaration` modes through the same parser an
 - **`here()` needs the hash of a tree.** Today a tree that changes has no hash ([`docs/glossary/storage.md`](../../../docs/glossary/storage.md), "Tree"). The design needs it ([recipes.md](recipes.md), "Trees").
 - **A lazy record can refer to itself.** `outputs.image` can name `outputs.default`. A cycle stops at the thunk that its own computation forces again, with its place; a work with no end and no cycle stops at the evaluation budget.
 - **The plan of principal 0 is measured as the list of its start policy.** A plan with no start policy of its own changes no measure. Its disk processes are measured at their start, as today.
-- **A module of the console of a project has no name in Lex.** `modules = [odin, nasm]` evaluates to hashes. `projects.load` names each one `module_` and the first 16 hexadecimal digits of its hash, so two modules of one project never share a name; the console of the project shows that name until a module carries its own name in its module file.
+- **A module of the development field of a project has no name in Lex.** `modules = [odin, nasm]` evaluates to hashes. `projects.load` names each one `module_` and the first 16 hexadecimal digits of its hash, so two modules of one project never share a name; the console of the project shows that name until a module carries its own name in its module file.
 - **The services act for the principal that the root service wrote.** An export of `plans`, `projects` and the collector takes no principal: it reads the principal of the connection and refuses a caller that does not act for it. A caller cannot see or change the plans of another principal by naming it.
 - **A ticket is a serial of one run of the trusted display.** A display that started again gives serials from 1 again. A call to a display that stopped fails, and `plans` drops the pending apply then, so a ticket never reads the decision of a dialog of a later run.
 - **The store `module_files` of the machine is shared.** Two principals with one module store it once. A question `Has` from one principal tells it whether another holds an object: the cache protocol answers only for the objects that the principal of the connection reaches.
@@ -785,7 +785,7 @@ Built: layers 1 to 5 of the build order, and the immutable tree format and garba
 
 The canonical encoding and domain-separated BLAKE3 hash of an immutable tree live in `src/library/modus/contract/tree_hash`, using BLAKE3 derive-key mode so a tree hash never collides with an object hash. Bottom-up tree freezing, verified reads and lookups live in `src/library/internal/storage/immutable_tree`, and the mark-and-sweep collector of `module_files` lives in `src/library/internal/storage/module_gc` (iterative traversal, depth bound, cycle and integrity refusal with zero deletions). Both private parts are wired into `src/modules/system/storage` (`freeze_tree`, `tree_read`, `tree_entry`, `collect_garbage`), with host tests for each package.
 
-The shared contract for plans, recipes, and projects lives in `src/library/modus/contract/plans_recipes`: canonical order-independent plan hashing (`"modus plan v1"`), strict border validation (including cyclic role-chain and trusted-path refusal), `plan_diff_compute` feeding into `powerbox` (`Show_Plan_Difference`), 104-byte `applied_plans` store records and rollback validation, deterministic `pins.lex` formatting and strict parsing, the unified `Source_Resolver_Request`/`Source_Resolver_Response` contract, and the full project-console lifecycle contract (`Project_Declaration`, `Project_Console_Spec`, canonical `project_console_spec_hash`, `project_console_grant_diff`, and `MAX_PROJECT_CONSOLE_DEPTH`). The pure state machines live in `src/library/internal/plans/plans_core`, `src/library/internal/recipes/recipes_core`, and `src/library/internal/projects/projects_core`, wired into the freestanding service modules `src/modules/system/plans`, `src/modules/system/recipes`, and `src/modules/system/projects`, with adversarial host tests for each package. In `projects_core`, `projects.enter` constructs an isolated child-console grant specification from the project's `console` field (refusing unknown projects, empty console fields, duplicate module names, and nesting past `MAX_PROJECT_CONSOLE_DEPTH`), tracks active child consoles per principal, requires verified trusted Display consent when entering adds a store or module grant outside the active session, never modifies the principal's applied plan or installs anything globally, and `exit()` (also registered as a built-in command in `src/modules/system/console`) tears down the innermost child console, revokes its temporary module connections and store shares, and restores the parent console cleanly.
+The shared contract for plans, recipes, and projects lives in `src/library/modus/contract/plans_recipes`: canonical order-independent plan hashing (`"modus plan v1"`), strict border validation (including cyclic role-chain and trusted-path refusal), `plan_diff_compute` feeding into `powerbox` (`Show_Plan_Difference`), 104-byte `applied_plans` store records and rollback validation, deterministic `pins.lex` formatting and strict parsing, the unified `Source_Resolver_Request`/`Source_Resolver_Response` contract, and the full project-console lifecycle contract (`Project_Declaration`, `Project_Development_Spec`, canonical `project_development_spec_hash`, `project_development_grant_diff`, and `MAX_PROJECT_CONSOLE_DEPTH`). The pure state machines live in `src/library/internal/plans/plans_core`, `src/library/internal/recipes/recipes_core`, and `src/library/internal/projects/projects_core`, wired into the freestanding service modules `src/modules/system/plans`, `src/modules/system/recipes`, and `src/modules/system/projects`, with adversarial host tests for each package. In `projects_core`, `projects.enter` constructs an isolated child-console grant specification from the project's `development` field (refusing unknown projects, empty development fields, duplicate module names, and nesting past `MAX_PROJECT_CONSOLE_DEPTH`), tracks active child consoles per principal, requires verified trusted Display consent when entering adds a store or module grant outside the active session, never modifies the principal's applied plan or installs anything globally, and `exit()` (also registered as a built-in command in `src/modules/system/console`) tears down the innermost child console, revokes its temporary module connections and store shares, and restores the parent console cleanly.
 
 Built with the exports of the services: `src/library/modus/contract/plans_recipes/service_records.odin` holds the rows of the exports and their borders (`plan_of_rows`, `plan_difference_summary_of`, `plan_generation_row_of`, `project_declaration_of_evaluation`, `pins_lex_line_difference`), with host tests of each refusal. The service `plans` exports `difference`, `apply`, `apply_poll`, `rollback`, `rollback_poll` and `generations`, each for the principal of the caller, as "The apply as built" says: `apply` shows the difference with `plan_diff_ask` of the holder of Display and gives a ticket, `apply_poll` reads `plan_diff_poll` and commits an accepted plan to the private store of `plans`, `rollback` shows the difference back to the generation before and gives a ticket, and `rollback_poll` writes the current object once the principal accepted; with no generation before the current one `rollback` is refused with `Absent` and the unit `Versions`. The port of the trusted display is `src/modules/system/plans/ports.odin`; the port of a private store over the storage client is `modus:storage_port`, shared by the three services; the objects and their checks are `src/library/modus/contract/plans_recipes/private_store.odin`. The service `projects` exports `load` (the evaluation of `project.lex` from the evaluation process, and the text of `pins.lex`), `update` (one input to a new tree hash, with the new `pins.lex` and its one changed line), `pins` and `build_recipe` (the recipe of the inputs tree of a project: one input for each pin), from `src/library/internal/projects/projects_core/loaded.odin`; each load and update writes the project object first, and a project that the memory does not hold is read back from the store.
 

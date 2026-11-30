@@ -25,12 +25,12 @@ INPUTS_TREE_BUILDER_DOMAIN :: "modus builder inputs tree v1"
 // builder runs its deterministic build in a sandboxed Linux guest.
 GUEST_BUILDER_DOMAIN :: "modus builder guest linux v1"
 
-// The prefix of the name of a module of the console of a project: Lex gives
-// a module of the list `modules` as its hash only.
-CONSOLE_MODULE_NAME_PREFIX :: "module_"
+// The prefix of the name of a module of the development field of a project:
+// Lex gives a module of the list `modules` as its hash only.
+DEVELOPMENT_MODULE_NAME_PREFIX :: "module_"
 
-// The hexadecimal digits of the hash that the name of a console module keeps.
-CONSOLE_MODULE_NAME_DIGITS :: 16
+// The hexadecimal digits of the hash that the name of a development module keeps.
+DEVELOPMENT_MODULE_NAME_DIGITS :: 16
 
 // One entry of a plan, as a row of the table that plans.difference and
 // plans.apply take. A row is a record that a call carries, at most
@@ -621,7 +621,7 @@ line_split :: proc "contextless" (text: []u8) -> (line, rest: []u8) {
 // project_declaration_of_evaluation is the border of the evaluation of a
 // project.lex: the canonical output of the evaluation process
 // (modus:contract/declaration_eval), whose value is a project. It keeps the
-// field `source` as the tree of the project and the field `console` with
+// field `source` as the tree of the project and the field `development` with
 // its lists `modules` and `stores`, and skips each other field, which a
 // later command reads. The name of the project comes from its tree, as Lex
 // gives a project no name. On a refusal, out is zero.
@@ -689,8 +689,8 @@ project_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Project_
 			}
 			out.project_tree_hash = source_hash
 			has_source = true
-		case "console":
-			if refusal := project_console_read(&reader, out); refusal != .None {
+		case "development":
+			if refusal := project_development_read(&reader, out); refusal != .None {
 				return refusal
 			}
 		case:
@@ -709,15 +709,15 @@ project_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Project_
 }
 
 @(private = "file")
-project_console_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out: ^Project_Declaration) -> Project_Refusal {
+project_development_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out: ^Project_Declaration) -> Project_Refusal {
 	if tag, tag_refusal := declaration_eval.output_read_tag(reader); tag_refusal != .None || tag != .Record {
-		return .Empty_Console
+		return .Empty_Development
 	}
 	field_count, count_refusal := declaration_eval.output_read_u32(reader)
 	if count_refusal != .None {
 		return .Bad_Evaluation
 	}
-	out.has_console_field = true
+	out.has_development_field = true
 	for _ in 0 ..< field_count {
 		field_name, name_refusal := declaration_eval.output_read_string(reader)
 		if name_refusal != .None {
@@ -725,25 +725,25 @@ project_console_read :: proc "contextless" (reader: ^declaration_eval.Output_Rea
 		}
 		switch field_name {
 		case "modules":
-			if refusal := console_modules_read(reader, out); refusal != .None {
+			if refusal := development_modules_read(reader, out); refusal != .None {
 				return refusal
 			}
 		case "stores":
-			if refusal := console_stores_read(reader, out); refusal != .None {
+			if refusal := development_stores_read(reader, out); refusal != .None {
 				return refusal
 			}
 		case:
 			return .Unknown_Field
 		}
 	}
-	if out.console_module_count == 0 && out.console_store_count == 0 {
-		return .Empty_Console
+	if out.development_module_count == 0 && out.development_store_count == 0 {
+		return .Empty_Development
 	}
 	return .None
 }
 
 @(private = "file")
-console_modules_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out: ^Project_Declaration) -> Project_Refusal {
+development_modules_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out: ^Project_Declaration) -> Project_Refusal {
 	if tag, tag_refusal := declaration_eval.output_read_tag(reader); tag_refusal != .None || tag != .List {
 		return .Invalid_Module_Name
 	}
@@ -751,13 +751,13 @@ console_modules_read :: proc "contextless" (reader: ^declaration_eval.Output_Rea
 	if count_refusal != .None {
 		return .Bad_Evaluation
 	}
-	if count > MAX_CONSOLE_MODULES {
+	if count > MAX_DEVELOPMENT_MODULES {
 		return .Too_Many_Modules
 	}
 	for index in 0 ..< int(count) {
 		tag, tag_refusal := declaration_eval.output_read_tag(reader)
-		// A module of the console is a module file: a bare hash names no
-		// kind (src/md/features/application_projects.md).
+		// A module of the development field is a module file: a bare hash
+		// names no kind (src/md/features/application_projects.md).
 		if tag_refusal != .None || tag != .Module_Ref {
 			return .Invalid_Module_Name
 		}
@@ -765,30 +765,30 @@ console_modules_read :: proc "contextless" (reader: ^declaration_eval.Output_Rea
 		if hash_refusal != .None {
 			return .Bad_Evaluation
 		}
-		name := console_module_name(module_hash)
-		module, module_refusal := project_console_module_make(string(name[:]), module_hash)
+		name := development_module_name(module_hash)
+		module, module_refusal := project_development_module_make(string(name[:]), module_hash)
 		if module_refusal != .None {
 			return module_refusal
 		}
-		for earlier in out.console_modules[:index] {
+		for earlier in out.development_modules[:index] {
 			if earlier.module_hash == module_hash {
 				return .Duplicate_Module
 			}
 		}
-		out.console_modules[index] = module
-		out.console_module_count = u32(index + 1)
+		out.development_modules[index] = module
+		out.development_module_count = u32(index + 1)
 	}
 	return .None
 }
 
-// console_module_name gives the name of a console module from its hash: Lex
-// gives a module of a list as its hash only, and the console names its
-// commands by a name.
-console_module_name :: proc "contextless" (module_hash: blake3.Hash) -> (name: [len(CONSOLE_MODULE_NAME_PREFIX) + CONSOLE_MODULE_NAME_DIGITS]u8) {
-	prefix := CONSOLE_MODULE_NAME_PREFIX
+// development_module_name gives the name of a development module from its
+// hash: Lex gives a module of a list as its hash only, and the console names
+// its commands by a name.
+development_module_name :: proc "contextless" (module_hash: blake3.Hash) -> (name: [len(DEVELOPMENT_MODULE_NAME_PREFIX) + DEVELOPMENT_MODULE_NAME_DIGITS]u8) {
+	prefix := DEVELOPMENT_MODULE_NAME_PREFIX
 	copy(name[:len(prefix)], prefix)
 	digits := "0123456789abcdef"
-	for index in 0 ..< CONSOLE_MODULE_NAME_DIGITS / 2 {
+	for index in 0 ..< DEVELOPMENT_MODULE_NAME_DIGITS / 2 {
 		value := module_hash[index]
 		name[len(prefix) + index * 2] = digits[value >> 4]
 		name[len(prefix) + index * 2 + 1] = digits[value & 0x0F]
@@ -797,7 +797,7 @@ console_module_name :: proc "contextless" (module_hash: blake3.Hash) -> (name: [
 }
 
 @(private = "file")
-console_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out: ^Project_Declaration) -> Project_Refusal {
+development_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out: ^Project_Declaration) -> Project_Refusal {
 	if tag, tag_refusal := declaration_eval.output_read_tag(reader); tag_refusal != .None || tag != .List {
 		return .Invalid_Store_Name
 	}
@@ -805,7 +805,7 @@ console_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_Read
 	if count_refusal != .None {
 		return .Bad_Evaluation
 	}
-	if count > MAX_CONSOLE_STORES {
+	if count > MAX_DEVELOPMENT_STORES {
 		return .Too_Many_Stores
 	}
 	for index in 0 ..< int(count) {
@@ -851,17 +851,17 @@ console_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_Read
 		} else {
 			return .Bad_Store_Rights
 		}
-		store, store_refusal := project_console_store_make(store_name, rights)
+		store, store_refusal := project_development_store_make(store_name, rights)
 		if store_refusal != .None {
 			return store_refusal
 		}
-		for &earlier in out.console_stores[:index] {
+		for &earlier in out.development_stores[:index] {
 			if bytes_equal(earlier.name_bytes[:earlier.name_length], store.name_bytes[:store.name_length]) {
 				return .Duplicate_Store
 			}
 		}
-		out.console_stores[index] = store
-		out.console_store_count = u32(index + 1)
+		out.development_stores[index] = store
+		out.development_store_count = u32(index + 1)
 	}
 	return .None
 }

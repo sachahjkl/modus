@@ -116,7 +116,7 @@ project_refusal_fail :: proc "contextless" (error: ^errors.Error_Record, refusal
 		return call_outcome.fail(error, .Data_Damaged, .Damaged, .Store, argument, 0, 0, found)
 	case .Bad_Evaluation, .Evaluation_Refused, .Not_A_Project, .Malformed_Syntax, .Trailing_Tokens:
 		return call_outcome.fail(error, .Argument_Refused, .Malformed, .None, argument, 0, 0, found)
-	case .None, .Invalid_Pin_Name, .Zero_Hash, .Duplicate_Pin, .Invalid_Upstream_Ref, .Invalid_Hash_Literal, .Unknown_Field, .Missing_Field, .Duplicate_Field, .Bad_Resolver_Action, .Bad_Resolver_Status, .Invalid_Address, .Host_Mismatch, .Hash_Mismatch, .Invalid_Module_Name, .Duplicate_Module, .Invalid_Store_Name, .Duplicate_Store, .Bad_Store_Rights, .Empty_Console:
+	case .None, .Invalid_Pin_Name, .Zero_Hash, .Duplicate_Pin, .Invalid_Upstream_Ref, .Invalid_Hash_Literal, .Unknown_Field, .Missing_Field, .Duplicate_Field, .Bad_Resolver_Action, .Bad_Resolver_Status, .Invalid_Address, .Host_Mismatch, .Hash_Mismatch, .Invalid_Module_Name, .Duplicate_Module, .Invalid_Store_Name, .Duplicate_Store, .Bad_Store_Rights, .Empty_Development:
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument, 0, 0, found)
 	}
 	return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument, 0, 0, found)
@@ -164,8 +164,8 @@ load :: proc "c" (tree_name: ^string, project_evaluation: ^system.Bytes_To_Read,
 
 // new makes a project of the principal of the caller with no project.lex
 // (src/md/features/program_loop.md, "The loop, line by line"): its source
-// is the empty tree, and its console has the store of its name, with Read
-// and Write, which holds its source. The project is kept as each loaded
+// is the empty tree, and its development field has the store of its name,
+// with Read and Write, which holds its source. The project is kept as each loaded
 // project is, in the private store of the service. Its name has the rules
 // of a nickname of a disk process, so its module can have its name in the
 // store module_files.

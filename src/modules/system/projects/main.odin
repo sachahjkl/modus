@@ -36,8 +36,8 @@ service_region_bytes: u64
 // Private BSS buffers for copy-then-check reading of shared memory.
 copied_pins_lex: [pr.MAX_PINS_LEX_BYTES]u8
 staged_pins: [pr.MAX_PROJECT_PINS]pr.Pin_Entry
-copied_console_spec: pr.Project_Console_Spec
-copied_caller_stores: [pr.MAX_CONSOLE_STORES]pr.Project_Console_Store
+copied_development_spec: pr.Project_Development_Spec
+copied_caller_stores: [pr.MAX_DEVELOPMENT_STORES]pr.Project_Development_Store
 staged_console_ctx: projects_core.Child_Console_Context
 
 @(private = "file")
@@ -180,7 +180,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		caller_stores_offset := command.values[1]
 		caller_stores_count := command.values[2]
 		ctx_out_offset := command.values[3]
-		if caller_stores_count > pr.MAX_CONSOLE_STORES || !region_range_valid(spec_offset, size_of(pr.Project_Console_Spec)) {
+		if caller_stores_count > pr.MAX_DEVELOPMENT_STORES || !region_range_valid(spec_offset, size_of(pr.Project_Development_Spec)) {
 			ring.push(
 				&service_ring.completions,
 				ring.Record{
@@ -191,10 +191,10 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			)
 			return
 		}
-		intrinsics.mem_copy_non_overlapping(&copied_console_spec, rawptr(&service_region_base[spec_offset]), size_of(pr.Project_Console_Spec))
-		caller_slice: []pr.Project_Console_Store = nil
+		intrinsics.mem_copy_non_overlapping(&copied_development_spec, rawptr(&service_region_base[spec_offset]), size_of(pr.Project_Development_Spec))
+		caller_slice: []pr.Project_Development_Store = nil
 		if caller_stores_count > 0 {
-			stores_bytes := caller_stores_count * size_of(pr.Project_Console_Store)
+			stores_bytes := caller_stores_count * size_of(pr.Project_Development_Store)
 			if !region_range_valid(caller_stores_offset, stores_bytes) {
 				ring.push(
 					&service_ring.completions,
@@ -209,7 +209,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			intrinsics.mem_copy_non_overlapping(&copied_caller_stores[0], rawptr(&service_region_base[caller_stores_offset]), int(stores_bytes))
 			caller_slice = copied_caller_stores[:caller_stores_count]
 		}
-		ctx, refusal := projects_core.enter_project(&service_state, &copied_console_spec, caller_slice)
+		ctx, refusal := projects_core.enter_project(&service_state, &copied_development_spec, caller_slice)
 		if refusal != .None {
 			system.log_fact(.Warning, Project_Command_Refused{refusal_code = u64(refusal)})
 			ring.push(

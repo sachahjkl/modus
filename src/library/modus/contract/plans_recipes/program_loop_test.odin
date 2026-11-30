@@ -66,7 +66,7 @@ project_new_evaluation_is_a_project_with_its_store :: proc(t: ^testing.T) {
 	name := "hello"
 	declaration: Project_Declaration
 	testing.expect_value(t, project_declaration_of_evaluation(transmute([]u8)name, buffer[:written], &declaration), Project_Refusal.None)
-	testing.expect_value(t, declaration.console_store_count, u32(1))
-	testing.expect(t, declaration.has_console_field)
+	testing.expect_value(t, declaration.development_store_count, u32(1))
+	testing.expect(t, declaration.has_development_field)
 	testing.expect(t, declaration.project_tree_hash != {}, "the empty tree has a hash")
 }

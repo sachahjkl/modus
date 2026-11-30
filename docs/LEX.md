@@ -117,7 +117,7 @@ Every value of Lex carries one explicit kind (`lex_evaluator.Kind`).
 | `Tree_Ref` | `here()` | A tree reference: the tree hash of the source tree of the current project, typed as a tree. A bare `Hash` names no kind, so only a `Tree_Ref` or a `Module_Ref` is an input of a recipe. |
 | `Recipe_Ref` | `recipe(module(blake3:...), args)` | Lazy build specification identified by its recipe hash. Forcing it does not run a build. |
 | `Follow_Ref` | `follow(publisher, name)` | Publisher-signed release pointer input in a declaration. |
-| `Store_Ref` | `store("kernel", .Read, .Write)` | Store grant specification inside a project console or plan. |
+| `Store_Ref` | `store("kernel", .Read, .Write)` | Store grant specification inside the development field of a project or a plan. |
 | `Plan_Value` / `Project_Value` | `plan { ... }`, `project { ... }` | Tagged lazy record values passed to `plans` and `projects` services. In the console, a plan given to `plans.apply` or `plans.difference` becomes the rows of the plan, each value typed by the description of its owner ("A plan in the console"). |
 
 ### Integers with units
@@ -276,10 +276,10 @@ Declarations describe a whole system, session, or project as one lazy value in a
 | `import("path.lex")` | Loads a relative `.lex` file inside the current tree; refuses `..`, leading `/`, `\\`, and non-`.lex` paths |
 | `recipe(module(blake3:...), args)` | Lazy build value. The builder is a module file; a bare hash is refused. Each field of `args` that is a tree reference or a module file is an input under its name; the other fields are the arguments; an integer `source_date` of 0 or more is the date of the recipe. Its `recipe_hash` binds the builder, the output kind (a tree), the date, the inputs sorted by name, and the argument record. A bare hash, a tree or module file below the first level, and a `source_date` that is not such an integer are refused with `Recipe_Refused` and the words of the refusal |
 | `plan { ... }` | Tagged plan record consumed by the `plans` service |
-| `project { ... }` | Tagged project record with `source`, `inputs`, `outputs`, and `console` |
+| `project { ... }` | Tagged project record with `source`, `inputs`, `outputs`, and `development` |
 | `follow(publisher, name)` | Release pointer input signed by a trusted publisher key from `keys` |
 | `here()` | A tree reference (`Tree_Ref`): the tree hash of the current project source tree |
-| `store(name, .Read, .Write)` | Store access grant declared for a project console or plan |
+| `store(name, .Read, .Write)` | Store access grant declared in the development field of a project or a plan |
 
 ### Writing a project (`project.lex`) and its pins (`pins.lex`)
 
@@ -298,7 +298,7 @@ project {
     default = gt.window_app(here()),
     tools   = recipe(catalog.odin_builder, { target = "tools", src = here() }),
   },
-  console = {
+  development = {
     modules = [catalog.odin, catalog.nasm, catalog.qemu],
     stores  = [store("kernel", .Read, .Write)],
   },

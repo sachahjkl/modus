@@ -117,19 +117,19 @@ test_projects_enter_and_exit_leave_nothing_installed :: proc(t: ^testing.T) {
 	defer free(state)
 	state_init(state)
 
-	caller_src, _ := pr.project_console_store_make("kernel", .Read_Write)
-	caller_ro, _ := pr.project_console_store_make("docs", .Read_Only)
-	caller_stores := [2]pr.Project_Console_Store{caller_src, caller_ro}
+	caller_src, _ := pr.project_development_store_make("kernel", .Read_Write)
+	caller_ro, _ := pr.project_development_store_make("docs", .Read_Only)
+	caller_stores := [2]pr.Project_Development_Store{caller_src, caller_ro}
 
 	// Undeclared store refused with zero active consoles.
-	bad_spec := pr.Project_Console_Spec {
+	bad_spec := pr.Project_Development_Spec {
 		project_tree_hash = make_hash(70),
 		principal         = 1,
 		module_count      = 1,
 		store_count       = 1,
 	}
-	bad_spec.modules[0], _ = pr.project_console_module_make("odin", make_hash(71))
-	bad_spec.stores[0], _ = pr.project_console_store_make("other_store", .Read_Only)
+	bad_spec.modules[0], _ = pr.project_development_module_make("odin", make_hash(71))
+	bad_spec.stores[0], _ = pr.project_development_store_make("other_store", .Read_Only)
 
 	_, bad_ref := enter_project(state, &bad_spec, caller_stores[:])
 	testing.expect_value(t, bad_ref, pr.Project_Refusal.Undeclared_Store)
@@ -137,7 +137,7 @@ test_projects_enter_and_exit_leave_nothing_installed :: proc(t: ^testing.T) {
 
 	// Valid enter opens ephemeral console with connected modules and declared stores.
 	good_spec := bad_spec
-	good_spec.stores[0], _ = pr.project_console_store_make("kernel", .Read_Write)
+	good_spec.stores[0], _ = pr.project_development_store_make("kernel", .Read_Write)
 
 	ctx, enter_ref := enter_project(state, &good_spec, caller_stores[:])
 	testing.expect_value(t, enter_ref, pr.Project_Refusal.None)
@@ -210,10 +210,10 @@ make_trusted_console_consent :: proc(
 }
 
 @(private = "file")
-make_project_decl :: proc(name: string, tree_tag: u8, has_console: bool) -> pr.Project_Declaration {
+make_project_decl :: proc(name: string, tree_tag: u8, has_development: bool) -> pr.Project_Declaration {
 	decl := pr.Project_Declaration {
 		project_tree_hash = make_hash(tree_tag),
-		has_console_field = has_console,
+		has_development_field = has_development,
 	}
 	copy(decl.name_bytes[:], name)
 	decl.name_length = u8(len(name))
@@ -227,12 +227,12 @@ test_project_console_adversarial_refusals_and_nesting_depth :: proc(t: ^testing.
 	defer free(state)
 	state_init(state, TRUSTED_DISPLAY)
 
-	base_store_rw, _ := pr.project_console_store_make("kernel", .Read_Write)
-	base_store_ro, _ := pr.project_console_store_make("docs", .Read_Only)
-	base_stores := [2]pr.Project_Console_Store{base_store_rw, base_store_ro}
-	mod_odin, _ := pr.project_console_module_make("odin", make_hash(101))
-	mod_nasm, _ := pr.project_console_module_make("nasm", make_hash(102))
-	base_modules := [2]pr.Project_Console_Module{mod_odin, mod_nasm}
+	base_store_rw, _ := pr.project_development_store_make("kernel", .Read_Write)
+	base_store_ro, _ := pr.project_development_store_make("docs", .Read_Only)
+	base_stores := [2]pr.Project_Development_Store{base_store_rw, base_store_ro}
+	mod_odin, _ := pr.project_development_module_make("odin", make_hash(101))
+	mod_nasm, _ := pr.project_development_module_make("nasm", make_hash(102))
+	base_modules := [2]pr.Project_Development_Module{mod_odin, mod_nasm}
 	applied_plan_before := make_hash(200)
 
 	// 1. Exit with no active project console is refused cleanly.
@@ -246,20 +246,20 @@ test_project_console_adversarial_refusals_and_nesting_depth :: proc(t: ^testing.
 	testing.expect_value(t, unk_ref, pr.Project_Refusal.Unknown_Project)
 	testing.expect_value(t, state.counters.active_consoles, u64(0))
 
-	// 3. Registered project with empty console field refused cleanly.
+	// 3. Registered project with an empty development field refused cleanly.
 	empty_decl := make_project_decl("empty_proj", 110, true)
 	testing.expect_value(t, register_project(state, &empty_decl), pr.Project_Refusal.None)
 	_, _, empty_ref := enter_named_project(state, 1, "empty_proj", 0, base_stores[:], base_modules[:], nil, nil, applied_plan_before)
-	testing.expect_value(t, empty_ref, pr.Project_Refusal.Empty_Console)
+	testing.expect_value(t, empty_ref, pr.Project_Refusal.Empty_Development)
 	testing.expect_value(t, state.counters.active_consoles, u64(0))
 
-	// 4. Duplicate module names in console field refused cleanly.
+	// 4. Duplicate module names in the development field refused cleanly.
 	dup_decl := make_project_decl("dup_proj", 111, true)
-	dup_decl.console_module_count = 2
-	dup_decl.console_modules[0] = mod_odin
-	dup_decl.console_modules[1], _ = pr.project_console_module_make("odin", make_hash(109))
-	dup_decl.console_store_count = 1
-	dup_decl.console_stores[0] = base_store_rw
+	dup_decl.development_module_count = 2
+	dup_decl.development_modules[0] = mod_odin
+	dup_decl.development_modules[1], _ = pr.project_development_module_make("odin", make_hash(109))
+	dup_decl.development_store_count = 1
+	dup_decl.development_stores[0] = base_store_rw
 	testing.expect_value(t, register_project(state, &dup_decl), pr.Project_Refusal.None)
 	_, _, dup_ref := enter_named_project(state, 1, "dup_proj", 0, base_stores[:], base_modules[:], nil, nil, applied_plan_before)
 	testing.expect_value(t, dup_ref, pr.Project_Refusal.Duplicate_Module)
@@ -267,11 +267,11 @@ test_project_console_adversarial_refusals_and_nesting_depth :: proc(t: ^testing.
 
 	// 5. Register valid project covered by current session grants and nest up to MAX_PROJECT_CONSOLE_DEPTH.
 	valid_decl := make_project_decl("kernel_proj", 112, true)
-	valid_decl.console_module_count = 2
-	valid_decl.console_modules[0] = mod_odin
-	valid_decl.console_modules[1] = mod_nasm
-	valid_decl.console_store_count = 1
-	valid_decl.console_stores[0] = base_store_rw
+	valid_decl.development_module_count = 2
+	valid_decl.development_modules[0] = mod_odin
+	valid_decl.development_modules[1] = mod_nasm
+	valid_decl.development_store_count = 1
+	valid_decl.development_stores[0] = base_store_rw
 	testing.expect_value(t, register_project(state, &valid_decl), pr.Project_Refusal.None)
 
 	ids: [pr.MAX_PROJECT_CONSOLE_DEPTH]u64
@@ -346,24 +346,24 @@ test_project_console_consent_required_for_extra_grants :: proc(t: ^testing.T) {
 	state_init(state, TRUSTED_DISPLAY)
 
 	// Base session holds only docs (Read_Only) and odin.
-	base_docs, _ := pr.project_console_store_make("docs", .Read_Only)
-	base_stores := [1]pr.Project_Console_Store{base_docs}
-	mod_odin, _ := pr.project_console_module_make("odin", make_hash(120))
-	base_modules := [1]pr.Project_Console_Module{mod_odin}
+	base_docs, _ := pr.project_development_store_make("docs", .Read_Only)
+	base_stores := [1]pr.Project_Development_Store{base_docs}
+	mod_odin, _ := pr.project_development_module_make("odin", make_hash(120))
+	base_modules := [1]pr.Project_Development_Module{mod_odin}
 
 	// Project requests an additional module (qemu) and an additional store (kernel, Read_Write).
-	spec := pr.Project_Console_Spec {
+	spec := pr.Project_Development_Spec {
 		project_tree_hash = make_hash(121),
 		principal         = 1,
 		module_count      = 2,
 		store_count       = 2,
 	}
 	spec.modules[0] = mod_odin
-	spec.modules[1], _ = pr.project_console_module_make("qemu", make_hash(122))
+	spec.modules[1], _ = pr.project_development_module_make("qemu", make_hash(122))
 	spec.stores[0] = base_docs
-	spec.stores[1], _ = pr.project_console_store_make("kernel", .Read_Write)
+	spec.stores[1], _ = pr.project_development_store_make("kernel", .Read_Write)
 
-	spec_hash, href := pr.project_console_spec_hash(&spec)
+	spec_hash, href := pr.project_development_spec_hash(&spec)
 	testing.expect_value(t, href, pr.Project_Refusal.None)
 
 	// Without consent: refused with Consent_Required, zero state mutation.
@@ -405,7 +405,7 @@ test_project_console_consent_required_for_extra_grants :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.counters.active_consoles, u64(1))
 
 	// Nested child trying to add a store outside its parent console ALSO requires consent.
-	nested_spec := pr.Project_Console_Spec {
+	nested_spec := pr.Project_Development_Spec {
 		project_tree_hash = make_hash(123),
 		principal         = 1,
 		parent_console_id = ctx.console_id,
@@ -413,7 +413,7 @@ test_project_console_consent_required_for_extra_grants :: proc(t: ^testing.T) {
 		store_count       = 1,
 	}
 	nested_spec.modules[0] = mod_odin
-	nested_spec.stores[0], _ = pr.project_console_store_make("secrets", .Read_Only)
+	nested_spec.stores[0], _ = pr.project_development_store_make("secrets", .Read_Only)
 	_, nested_diff, nested_ref := enter_project_session(state, &nested_spec, base_stores[:], base_modules[:])
 	testing.expect_value(t, nested_ref, pr.Project_Refusal.Consent_Required)
 	testing.expect_value(t, nested_diff.added_store_count, u32(1))

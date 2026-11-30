@@ -43,7 +43,7 @@ The linter runs two complementary passes over caller-owned buffers and reports s
 ## Refused forms
 
 - **Regex or line-by-line formatting:** Fails on string interpolations (`"${a + b}"`), comments containing quotes or braces, and nested expressions.
-- **Sorting record fields during formatting:** Moving fields across inline or leading comments breaks comment ownership and surprises authors who group fields logically (`source`, `inputs`, `outputs`, `console`). Canonical sorted order belongs in the evaluator's `Record_Shape` and `pins.lex` writer, not in a general source formatter.
+- **Sorting record fields during formatting:** Moving fields across inline or leading comments breaks comment ownership and surprises authors who group fields logically (`source`, `inputs`, `outputs`, `development`). Canonical sorted order belongs in the evaluator's `Record_Shape` and `pins.lex` writer, not in a general source formatter.
 - **Heap allocation inside `modus:lex_tools`:** Modules of `modus` have no ambient heap allocator; keeping the core caller-buffered allows one implementation across host tools and in-OS modules.
 - **Duplicate scanner tables:** Re-implementing tokenization risks drift from `console_language` and `lex_parser`.
 

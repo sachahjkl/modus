@@ -1372,15 +1372,25 @@ The design: `src/md/features/gpu_access.md`.
 
 Do not use: WebGPU implementation, software WebGPU.
 
-### Console of a project
+### Development of a project
 
-The console of a project is the field `console` of a project: the modules that a child console of the project connects, and the stores of the principal that it grants, with their rights.
+The development of a project is the grants of its console: the modules and stores that `projects.enter` gives the console of the project.
 
-Example: `console = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read, .Write)] }`. `modules` is a list of module values, and the name of a module is the name of its commands, as with `connect`. `projects.enter(p)` starts a child console that connects each module, by its hash, as `connect` does, and holds a connection to each store; `exit()` stops it. Nothing is installed, and no other console sees these commands. It is not a set of environment variables, and not the context of a process.
+It is the field `development` of `project { … }`: `development = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read, .Write)] }`. `modules` lists module values, and the name of a module names its commands, as `connect` does. `stores` lists the stores of the principal, each with its rights, which `projects.enter(p)` gives to the child console: it connects each module by its hash, and holds each store; `exit()` stops it. Nothing is installed, and no other console sees them. It is not an environment.
 
 The design: `src/md/features/declarations.md`, "The console of a project".
 
-Do not use: environment record, env, environment (for this), shell, packages, workspace, bench, dev shell, virtualenv.
+Do not use: console (for this field), environment record, env, environment, shell, packages, workspace, bench, dev shell, virtualenv.
+
+### Console of a project
+
+The console of a project is the child console that `projects.enter` starts for a project: it runs the commands of the modules that the development field of the project names.
+
+`exit()` stops it and gives the line back to the console before. It connects each module of the development field, by its hash, as `connect` does, and holds a connection to each store, with the rights of the record. Nothing is installed, and no other console sees these commands.
+
+The design: `src/md/features/declarations.md`, "The console of a project".
+
+Do not use: development (for this console), workspace, shell, environment.
 
 ### Evaluation budget
 
