@@ -11,7 +11,7 @@ A source of another project (`lexpkgs`, and later the Odin fork and the C works 
 ## Constraints
 
 - [`docs/PROPERTIES.md`](../../../docs/PROPERTIES.md), "11. Reproducible system": an input is named by the hash of its content.
-- [../features/declarations.md](../features/declarations.md), "Declaration inputs, pins and release pointers": `pins.lex` is a reviewable Lex text that the one parser reads; pins in a second text format are refused there.
+- [../features/declarations.md](../features/declarations.md), "Declaration inputs and pins": `pins.lex` is a reviewable Lex text that the one parser reads; pins in a second text format are refused there.
 - [../features/sources_over_https.md](../features/sources_over_https.md): the source functions of the catalog declaration, and the refusal of the archive that `codeload.github.com` makes of a commit.
 - Nix evaluates a flake in pure mode: a fetch at evaluation needs a fixed commit and the Nix archive hash of its result.
 - All automation is a command of the tool. A test never reaches the network.
@@ -29,6 +29,8 @@ project {
   },
 }
 ```
+
+What changes: in a lexicon, `catalog.github.source(repository = …)` becomes the source function `github("owner/repository", …)`, a name of the evaluation, and a call with no reference follows the default branch ([../features/lexicon_inputs.md](../features/lexicon_inputs.md), "An input names where it comes from").
 
 `catalog.github.source` takes `repository` and exactly one of four references:
 

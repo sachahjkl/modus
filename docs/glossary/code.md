@@ -424,6 +424,16 @@ The design: `docs/MODULE_CONTRACT.md`, "Enum parameters".
 
 Do not use: enumerator, enum case, enum variant.
 
+
+### Flag set
+
+A flag set is a set of members of one enum, written with `|`: `.Read | .Write`, with no member twice and no order.
+
+A parameter of the type `Enum_Set` takes one, and a call carries it as one word whose bit n is the member of value n, as a `bit_set` of Odin. One member alone is a set of one. A set given to an Enum parameter is refused, and so are two enums in one set. It is not a list, which keeps an order.
+
+The design: `src/md/features/flag_sets.md`.
+
+Do not use: bit mask, flags (for this), options.
 ### Display text
 
 A display text is the text that a principal reads for a member, for one language tag, which a module file holds apart from the name of the member.
@@ -818,27 +828,25 @@ Do not use: staged rollback, rollback request.
 
 A catalog declaration is a declaration whose value is a record of recipes, modules and functions.
 
-A declaration takes the recipes, the tools and the functions that it uses from catalog declarations. `catalog`, the catalog declaration of the system, is the default one, with no mechanism of its own. `gt.overlay(catalog)` and `catalog with { odin = … }` give a new catalog declaration. It is not the catalog of an information function, which is the modules that a process can see.
+A declaration takes the recipes, the tools and the functions that it uses from catalog declarations. The catalog of the system is the output `catalog` of the lexicon of modus, which a lexicon takes as any input: `modus.catalog.c.module(here(), "tool.c")`. `gt.overlay(modus.catalog)` and `modus.catalog with { odin = … }` give a new catalog declaration. It is not the catalog of an information function, which is the modules that a process can see.
 
-The design: `src/md/features/declarations.md`.
+The design: `src/md/features/lexicon_inputs.md`, "The catalog of modus is an output of the lexicon of modus".
 
 Do not use: catalog (for this), package set, registry, channel.
-
 ### Declaration input
 
-A declaration input is a declaration that a project or a plan names in its record `inputs`: a catalog declaration, one exact declaration by hash, or a reference that a source module resolves.
+A declaration input is a declaration that a lexicon or a plan names in its record `inputs`, with the place that it comes from: a source with its address, or one exact declaration by hash.
 
-`declaration(hash)` names one exact declaration; `follow(publisher, name)` names a release pointer; `catalog.git.source(…)` names a branch of a repository. The evaluation takes the hash of each from its pin, never from the network. It is not the input of the keys and the pointer, and not an input of a recipe, which is a tree that a builder reads.
+`declaration(hash)` names one exact declaration; `github("owner/repository")` names the default branch of a repository. The evaluation takes the hash of each from its pin, never from the network, and a parent can replace it with an input override. No input is a name that the machine resolves. It is not an input of a recipe, which is a tree that a builder reads.
 
-The design: `src/md/features/declarations.md`.
+The design: `src/md/features/declarations.md`, "Declaration inputs and pins".
 
 Do not use: input (for this), dependency, flake input.
-
 ### Pin
 
-A pin is the tree hash that a declaration input resolved to, with the identity of its state in its format, kept in `pins.lex` of the source tree of a project or in a plan.
+A pin is the tree hash that a declaration input resolved to, with the identity of its state in its format, kept in `pins.lex` of the source tree of a lexicon or in a plan.
 
-`pins.lex` is a record literal of Lex in the canonical pins form, one block for each input, so a review sees each input that moved. An evaluation reads the pins and never the network, so one declaration gives one plan. The tree hash of a project covers `pins.lex`. Only `projects.update` writes it, and on the host `modustool pins update`; `projects.inputs(kernel)` shows each pin. It is not a pinned key of TLS.
+`pins.lex` is a record literal of Lex in the canonical pins form, one block for each input, so a review sees each input that moved. An evaluation reads the pins and never the network, so one declaration gives one plan. The tree hash of a lexicon covers `pins.lex`. An override whose value is an input source has a nested pin under its path. Only `lexicons.update` writes it, and on the host `modustool pins update`; `lexicons.inputs(kernel)` shows each pin. It is not a pinned key of TLS.
 
 The design: `src/md/features/declarations.md`.
 
@@ -864,11 +872,56 @@ The design: `src/md/infrastructure/host_pins.md`.
 
 Do not use: stub catalog, fake catalog.
 
+### Transient catalog
+
+The transient catalog is the catalog declaration of the release that a machine runs, which the console names `catalog`.
+
+A system update changes it. Only the console reads it: a plan written at the console records its hash. A declaration has no name `catalog`, so a lexicon does not move when the system moves; it reads `modus.catalog` at a pinned release. It is not the output `catalog` of the lexicon of modus.
+
+The design: `src/md/features/lexicon_inputs.md`, "The transient catalog is in the console only".
+
+Do not use: installed catalog, system catalog (for this), current catalog.
+### Sub-lexicon
+
+A sub-lexicon is a lexicon that another lexicon, its parent, reads as one of its inputs.
+
+`lexpkgs` is a sub-lexicon of a lexicon that has the input `lexpkgs = github("sachahjkl/lexpkgs")`. The parent reads its outputs, `lexpkgs.zstd`, and can give one of its inputs another value with an input override. Its own `pins.lex` fixes each input that no override replaces. It is not a folder of the source of the parent.
+
+The design: `src/md/features/lexicon_inputs.md`.
+
+Do not use: dependency, child project, subflake.
+### Input source
+
+An input source is the value that a lexicon writes for one input in its record `inputs`, which `lexicons.update` resolves into a pin.
+
+A call of a source function, `github("sachahjkl/lexpkgs")`, and `declaration(hash)` are input sources. The evaluation replaces each one with the declaration of its pin; `declaration(hash)` needs no pin. A `with` on an input source is recorded with it and checked on the value of the pinned tree. It is not the source of a lexicon, `source = here()`, which is its own tree.
+
+The design: `src/md/features/lexicon_inputs.md`, "A lexicon is a fixpoint over its inputs".
+
+Do not use: spec, input spec, flake reference.
+### Input override
+
+An input override is a `with` that gives an input of a sub-lexicon another value: `lexpkgs with { inputs.modus = modus }`.
+
+The path is checked at each segment, so an input that the sub-lexicon does not have is refused. The outputs of the sub-lexicon read `inputs`, so they read the new value. The parent writes it in its own `lexicon.lex`; its `pins.lex` holds a pin for it only when its value is an input source. It is not the `follows` of Nix, which is a path in a text.
+
+The design: `src/md/features/lexicon_inputs.md`, "The override".
+
+Do not use: follows, input follow, patch (for this).
+### Source function
+
+A source function is a name of the evaluation that gives an input source with the place that it comes from: `github`, `git`, `archive` and `github_release`.
+
+Its first argument is the repository or the address. A reference (`branch`, `tag`, `commit` or `newest_tag`) is optional: with none, the input follows the default branch. `signed_by = ed25519:…` writes the key that must sign the commit or the tag. The service `lexicons` holds the resolver of each kind. It is not a function of a catalog declaration.
+
+The design: `src/md/features/lexicon_inputs.md`, "An input names where it comes from".
+
+Do not use: short name, shorturl, fetcher (for this).
 ### Source module
 
-A source module is a module of the catalog declaration that turns a reference of one format of versions into a modus tree: a resolver that `projects.update` runs, and a fetch recipe.
+A source module is the module that turns the reference of one source function into a modus tree: a resolver that `lexicons.update` runs, and a fetch recipe.
 
-Git, Jujutsu, Mercurial, Pijul and an archive at an address are each one source module: `catalog.git.source(address, branch)`, `catalog.jj.source(address, change)`. The resolver has a network grant for the host of the address only; the fetch recipe refuses a tree whose hash is not the hash of the pin. A new format is one more module, with no change of Lex or of `projects.update`. It is not a substituter, which gives the output of a recipe.
+`github`, `git` and `archive` each have one source module, which the service `lexicons` holds. The resolver has a network grant for the host of the address only, and checks the signature of a signed input; the fetch recipe refuses a tree whose hash is not the hash of the pin. A new format is one more source function in a release of the system. It is not a substituter, which gives the output of a recipe.
 
 The design: `src/md/features/declarations.md`.
 
@@ -878,22 +931,20 @@ Do not use: fetcher plugin, VCS backend, remote.
 
 A release pointer is a record that a publisher signs: a name, a number that only grows, the hash of a tree, and the signature.
 
-`follow(publisher, name)` takes the newest release pointer of that name, and `projects.update` asks the sources of the substitution policy for it. Any source can give it, because the signature is checked against the key of the publisher. It does the work of a channel, with no server of authority. It is not a release of the changelog.
+A release puts its release pointer on the object cache, and `modustool cache-get … release` checks it against the key of the publisher. No form of Lex follows it: a lexicon takes a release by a signed tag, with `newest_tag` and `signed_by` in its file. It is not a release of the changelog, and not a channel.
 
-The design: `src/md/features/declarations.md`.
+The design: `src/md/features/lexicon_inputs.md`, "The release pointer".
 
 Do not use: channel, tag, latest version.
+### Lexicon
 
-### Project
+A lexicon is a tree that a principal shares: `lexicon.lex`, its declaration, `pins.lex`, its pins, and its sources.
 
-A project is a tree that a principal shares: `project.lex`, its declaration, `pins.lex`, its pins, and its sources.
+`lexicon.lex` holds `lexicon { source = here(), inputs = {…}, outputs = {…}, development = {…} }`. The tree hash covers both files, so a lexicon given by its hash is wholly fixed. Its value is its outputs: `recipes.build(p.tools)`, and an input reads `lexpkgs.zstd`. `lexicons.enter(p)` starts its child console. The code names it `project` until its rename. It is not the work of the repository of modus, which the group Project of this glossary names.
 
-`project.lex` holds `project { source = here(), inputs = {…}, outputs = {…}, development = {…} }`. The tree hash covers both files, so a project given by its hash is wholly fixed. `recipes.build(p)` realises `outputs.default`, `recipes.build(p.tools)` one output, and `projects.enter(p)` starts its child console (`docs/glossary/desktop.md`, "Console of a project"). It is not the work of the repository of modus, which the group Project of this glossary names.
+The design: `src/md/features/lexicon_inputs.md`; `src/md/features/declarations.md`, "Lexicons".
 
-The design: `src/md/features/declarations.md`, "Projects".
-
-Do not use: package, flake, workspace.
-
+Do not use: project (for this), flake, package, workspace.
 ### Plans service
 
 The plans service is the service `plans`: it gives the commands `plans.apply`, `plans.apply_poll`, `plans.difference` and `plans.rollback`.
@@ -904,16 +955,15 @@ The design: `src/md/features/declarations.md`, "The services of the declarations
 
 Do not use: declarations service, system manager.
 
-### Projects service
+### Lexicons service
 
-The projects service is the service `projects`: it gives the commands `projects.update`, `projects.enter` and `projects.inputs`.
+The lexicons service is the service `lexicons`: it gives the commands `lexicons.new`, `lexicons.update`, `lexicons.enter` and `lexicons.inputs`.
 
-`projects.update` runs the resolvers of the source modules and writes `pins.lex` in the store of the project, which the caller gives with Write. `projects.enter` asks the root service for a child console. In that console, a command with no project acts on the project of `here()`: `projects.update()`. It acts for the principal of the caller, and cannot apply a system.
+`lexicons.update` runs the resolvers of the source functions and writes `pins.lex` in the store of the lexicon, which the caller gives with Write. `lexicons.new` writes a lexicon on the release that the machine runs. `lexicons.enter` asks the root service for a child console. It acts for the principal of the caller, and cannot apply a system. The code names it `projects` until its rename.
 
 The design: `src/md/features/declarations.md`, "The services of the declarations".
 
-Do not use: package manager, project manager.
-
+Do not use: projects service, package manager, project manager.
 ### Recipes service
 
 The recipes service is the service `recipes`: it gives the commands `recipes.build` and `recipes.provenance`.

@@ -1,12 +1,12 @@
 # Declarations
 
-A principal describes a system, a session or a project, with the development field of that project, as one lazy value of Lex, the language of the console, in the manner of Nix. The evaluation of that value has no effect: it gives a typed record, the plan. An explicit command applies the plan, and the root service writes it as one applied plan, which a rollback can select again. The root service and the services never read the text of a declaration.
+A principal describes a system, a session or a lexicon, with the development field of that lexicon, as one lazy value of Lex, the language of the console, in the manner of Nix. The evaluation of that value has no effect: it gives a typed record, the plan. An explicit command applies the plan, and the root service writes it as one applied plan, which a rollback can select again. The root service and the services never read the text of a declaration.
 
-The terms Plan, Applied plan, Declaration, Catalog declaration, Declaration input, Pin, Source module, Release pointer, Project, Plans service, Projects service, Recipes service and Declaration reference are in [`docs/glossary/code.md`](../../../docs/glossary/code.md); Lex, Console of a project, Evaluation budget, Evaluation stack bound, List, Comment of Lex, Evaluation mode, Thunk, Record literal, Named argument and Anonymous function are in [`docs/glossary/desktop.md`](../../../docs/glossary/desktop.md). The recipes that a plan names, the cache and the substitution policy are in [recipes.md](recipes.md).
+The terms Plan, Applied plan, Declaration, Catalog declaration, Declaration input, Pin, Source module, Release pointer, Lexicon, Plans service, Lexicons service, Recipes service and Declaration reference are in [`docs/glossary/code.md`](../../../docs/glossary/code.md); Lex, Console of a lexicon, Evaluation budget, Evaluation stack bound, List, Comment of Lex, Evaluation mode, Thunk, Record literal, Named argument and Anonymous function are in [`docs/glossary/desktop.md`](../../../docs/glossary/desktop.md). The recipes that a plan names, the cache and the substitution policy are in [recipes.md](recipes.md).
 
 ## Purpose
 
-A principal does each day the same few tasks: start the system that it chose, go back to the system before, work in a project with the commands of its modules, build an output of a project. Today each one is a sequence of console commands that the principal keeps in memory. A declaration states the result once, with the hashes that it resolves to, and one command applies it. A second machine with the same declaration and the same pins gets the same hashes.
+A principal does each day the same few tasks: start the system that it chose, go back to the system before, work in a lexicon with the commands of its modules, build an output of a lexicon. Today each one is a sequence of console commands that the principal keeps in memory. A declaration states the result once, with the hashes that it resolves to, and one command applies it. A second machine with the same declaration and the same pins gets the same hashes.
 
 ## Constraints
 
@@ -39,13 +39,13 @@ Text exists only between the principal and Lex. Lex has two readers, with one pa
 - **The console** reads the line that the principal types, as today, and evaluates it in mode `console`.
 - **The evaluation process** evaluates in mode `declaration`. It reads the text of a declaration object. The service of the declarations that needs a value starts it as a sandboxed child for each evaluation ("The services of the declarations"): it holds a connection that reads only the trees of the declarations that the evaluation names, and nothing else. No network, no store that it can write, no root ring.
 
-The service sends the evaluation process typed values only: a declaration reference, which is the hash of a declaration, the list of the field names to force, and the typed records that a `with` composed with it. The evaluation process sends back typed values only: a plan, a table of recipes, the development field of a project, or an error record with its place. No line of the principal crosses to it, and no text comes back. The text of a declaration is a document that a principal wrote, as the source of a module is: a reader of its language reads it, as a compiler reads a source. No process sends text to another process for it to parse.
+The service sends the evaluation process typed values only: a declaration reference, which is the hash of a declaration, the list of the field names to force, and the typed records that a `with` composed with it. The evaluation process sends back typed values only: a plan, a table of recipes, the development field of a lexicon, or an error record with its place. No line of the principal crosses to it, and no text comes back. The text of a declaration is a document that a principal wrote, as the source of a module is: a reader of its language reads it, as a compiler reads a source. No process sends text to another process for it to parse.
 
 The root service and every service read the plan, a typed record, through one border of a contract package. None of them reads the text of a declaration.
 
 ### A declaration is an object
 
-A declaration is a tree in a store, with its hash, as a module is. Its root holds one text object in Lex, whose name has the extension `.lex`, and whose value is one record: `project.lex` for a project. `pins.lex`, the pins of a project beside it, is no declaration ("Where the pins live"). A tree whose root holds no other entry `.lex`, or two, is no declaration: `declaration(hash)` refuses it with an error record that names the tree. A project keeps its declaration in its source tree; a principal keeps the declaration of its session in a store of its own.
+A declaration is a tree in a store, with its hash, as a module is. Its root holds one text object in Lex, whose name has the extension `.lex`, and whose value is one record: `lexicon.lex` for a lexicon. `pins.lex`, the pins of a lexicon beside it, is no declaration ("Where the pins live"). A tree whose root holds no other entry `.lex`, or two, is no declaration: `declaration(hash)` refuses it with an error record that names the tree. A lexicon keeps its declaration in its source tree; a principal keeps the declaration of its session in a store of its own.
 
 The value of a declaration is lazy: the evaluator reads it in mode `declaration` ("One parser, one lazy evaluator, two modes").
 
@@ -83,7 +83,7 @@ What changes when:
 
 - The plan changes no process that runs. A grant of a disk process takes effect at its next start, as `allow` does today.
 - The start list and the start policy of the plan of principal 0 take effect at the next start of the machine, as the choice of a start policy does today.
-- The development field of a project of the plan takes effect at the next `projects.enter`.
+- The development field of a lexicon of the plan takes effect at the next `lexicons.enter`.
 
 So the authority is in `plans.apply`, not in the evaluation. A foreign plan cannot take a grant in silence: its grants are in the difference that the principal accepts.
 
@@ -231,15 +231,15 @@ The language of a declaration is Lex, the language of the console ([`docs/CONSOL
 4. **The literals that a use types.** A list `[a, b]`, a member of an enum `.Verify`, and a hash `blake3:…`. A list and a member take their type from their receiver, as a record literal does.
 5. **The anonymous function.** `(name) => odin.module(name)`. A function is a value: it can be a field, an argument and a result.
 6. **`with`.** `a with b` composes two records: the result is `a`, with each field of `b` in place of the field of the same name ("Composition").
-7. **The call on a record literal.** `plan { … }` is `plan({ … })`. `plan` and `project` are functions of the catalog declaration that take one record literal.
+7. **The call on a record literal.** `plan { … }` is `plan({ … })`. `plan` and `lexicon` are names of the evaluation that take one record literal.
 8. **The placeholder `_` of `|>`.** `compile(src, t) |> bytes(t, 0, _) |> assemble(f)`: the value on the left takes the place of `_`, one whole argument of the call on the right ([pipe_operator.md](pipe_operator.md), "The placeholder `_`").
 
 The other forms of the declarations are names of functions and values, with no form of grammar of their own. Both modes know them; in mode `console`, a name that gives a value of a declaration gives a declaration reference:
 
 - **A reference by hash.** `module(blake3:…)` is one exact module. `declaration(blake3:…)` is one exact declaration. A name of a catalog declaration, `catalog.odin`, is a field of its record; the plan records the hash that it gave.
 - **`recipe(builder, arguments)`.** A lazy value whose identity is its recipe hash. Forcing it does not build it: a build is a command ([recipes.md](recipes.md)).
-- **`plan { … }`, `project { … }`.** The record of a plan, which `plans.apply` takes; of a project, with its development field ("The console of a project").
-- **The values of the declaration inputs.** `catalog`, `inputs`, `keys` (the table of the publisher keys that the principal trusts), `follow(publisher, name)` and `here()` ("Declaration inputs, pins and release pointers", "Sources and the identity of a source").
+- **`plan { … }`, `lexicon { … }`.** The record of a plan, which `plans.apply` takes; of a lexicon, with its development field ("The console of a lexicon").
+- **The inputs of a lexicon.** `inputs`, the name of each input, the source functions `github(…)`, `git(…)` and `archive(…)`, and `here()` ("Declaration inputs and pins", "Sources and the identity of a source", [lexicon_inputs.md](lexicon_inputs.md), "The names of a lexicon"). In mode `console`, `catalog` is the transient catalog of the machine; a declaration has no `catalog`.
 - **`map(list, function)`.** It gives a list with the function applied to each item.
 
 ### One parser, one lazy evaluator, two modes
@@ -251,7 +251,7 @@ The evaluator runs in one of two evaluation modes, a closed set:
 - **Mode `declaration`** runs in the evaluation process, in its sandbox. An export with an effect is refused at its border: the evaluator does not call it, and gives an error record that names the export, the declaration, its line and column, and the chain of fields that it forced. The evaluator forces nothing beyond the fields that the console asked for, so `kernel.tools` forces the recipe of the tools and nothing of the image.
 - **Mode `console`** runs in the console. Exports with an effect are allowed. Each line is forced whole, each binding of its `let` too, so no effect is skipped because its value went unused.
 
-The exports with an effect are each command of the services `plans`, `projects` and `recipes`, the command `exit` of the console, and each export of a module or of another service: the evaluator cannot know that an export of a module has no effect. The names of the evaluation (`module`, `declaration`, `recipe`, `catalog`, `inputs`, `keys`, `follow`, `here`, `map`, `plan`, `project`) have none. A Stream is a wiring, an effect: mode `declaration` refuses it, and mode `console` holds it while its line runs, as today.
+The exports with an effect are each command of the services `plans`, `lexicons` and `recipes`, the command `exit` of the console, and each export of a module or of another service: the evaluator cannot know that an export of a module has no effect. The names of the evaluation (`module`, `declaration`, `recipe`, `catalog`, `inputs`, `keys`, `follow`, `here`, `map`, `plan`, `lexicon`) have none. A Stream is a wiring, an effect: mode `declaration` refuses it, and mode `console` holds it while its line runs, as today.
 
 **Why one meaning everywhere.** An export forces its arguments from the left to the right before it is called. So the effects run in the order of the data: `assemble(bytes(t, 0, compile(src, t)), f)` compiles, then reads, then assembles, as the eager console of today does. The one difference that laziness can make is a value that nothing uses, whose effect then never runs. That cannot happen in mode `console`, because the line is forced whole. So a line means the same thing in both modes; mode `declaration` only refuses the effects.
 
@@ -495,83 +495,75 @@ Recursion is allowed. Each evaluation, in either mode, has the evaluation budget
 
 The budget is one constant of the evaluator, the same in both modes:
 
-- A measure sets it when the evaluator first runs a declaration: the largest count of steps over the declarations of the system (the catalog declaration, the system plan and the project of this repository) and the lines of the console tests, with a margin that the measure states. Until then it is 2^25, far above each line of the console ("The evaluator package").
+- A measure sets it when the evaluator first runs a declaration: the largest count of steps over the declarations of the system (the catalog declaration, the system plan and the lexicon of this repository) and the lines of the console tests, with a margin that the measure states. Until then it is 2^25, far above each line of the console ("The evaluator package").
 - The tool prints the count of steps of each of these declarations as a measure, never as a condition.
 - A declaration cannot ask for more: a foreign declaration then takes the processor time that it wants, and the bound protects nothing. A declaration that needs more is a declaration to change, or a change of the constant, with its measure.
 
-### Declaration inputs, pins and release pointers
+### Declaration inputs and pins
 
-A project or a plan names its declaration inputs in one record:
+A lexicon or a plan names its declaration inputs in one record, and each input names where it comes from in the file itself:
 
 ```
-project {
+lexicon {
+  source = here(),
   inputs = {
-    modus = catalog,
-    gt    = follow(publisher = keys.gui_toolkit, name = "gui_toolkit"),
+    modus = github("sachahjkl/modus", newest_tag = "v{version}", signed_by = ed25519:…),
+    gt    = git("https://codeberg.org/someone/gui_toolkit"),
     wren  = declaration(blake3:…),
   },
   outputs = { default = gt.window_app(here()) },
 }
 ```
 
-- `catalog` is the catalog declaration of the system: a declaration whose value is a record of recipes, modules and functions. It is one catalog declaration among others, the default, with no mechanism of its own.
+- `github(…)`, `git(…)` and `archive(…)` are the source functions: names of the evaluation that give an input source with its address, its reference and, for a signed input, its key (`signed_by`). With no reference, an input follows the default branch of the repository.
 - `declaration(hash)` names one exact declaration.
-- `follow(publisher, name)` names the newest release pointer that a publisher signed for a name. A release pointer is a record: the name, a number that only grows, the hash of a tree, and the signature of the publisher. It does the work of a channel of Nix, with no server of authority.
+- The catalog of the system is the output `catalog` of the lexicon of modus: `modus.catalog.c.module(here(), "tool.c")`. The console alone reads the transient catalog of the machine, as `catalog`.
+- No input is a name that the machine resolves: no channel, no table of publisher keys, no registry ([lexicon_inputs.md](lexicon_inputs.md), "The decisions against the designs").
 
-The bytes and the trust are two separate things. The bytes of a declaration come from any source of the substitution policy, because a hash checks itself. The trust comes from the key of the publisher, which the principal names in `keys`, its table of the publisher keys that it trusts.
+The bytes and the trust are two separate things. The bytes of a declaration come from any source of the substitution policy, because a hash checks itself. The trust comes from the key that the file writes beside the input.
 
-**The source of an input.** An input that is no exact declaration names a reference that moves: a branch of git, a bookmark or a change of Jujutsu, a branch of Mercurial, a channel of Pijul, an archive at an address, a name that a publisher follows. Each one resolves to a state that does not move, and the system needs only one thing of that state: a modus tree by its hash. So each kind of source is a **source module** of the catalog declaration, with no word of Lex of its own, and fills one contract:
+**The source of an input.** An input that is no exact declaration names a reference that moves: a branch or a tag of git, a bookmark or a change of Jujutsu, an archive at an address. Each one resolves to a state that does not move, and the system needs only one thing of that state: a modus tree by its hash. Each kind of source has:
 
-- **A resolver**, an export that only `projects.update` runs, with a network grant for the host of the address and nothing else. It turns the reference into the identity of the state in its format (a commit, a changeset, a state of Pijul, the number of a release pointer) and into the tree hash that the fetcher gives.
-- **A fetch recipe**, as `git_fetch` ([recipes.md](recipes.md), "The fetcher"): from the identity, it writes the modus tree and refuses a tree whose hash is not the hash of the pin.
+- **A resolver**, which only `lexicons.update` runs, with a network grant for the host of the address and nothing else. It turns the reference into the identity of the state in its format (a commit, a change, the version of a tag) and into the tree hash that the fetcher gives, and it checks the signature of a signed input.
+- **A fetch recipe**, as `git_fetch` ([recipes.md](recipes.md), "The fetcher"): from the identity, it writes the modus tree and refuses a tree whose hash is not the hash of the pin, or a signed input whose signature does not hold.
 
-```
-inputs = {
-  a  = catalog.git.source(address = "https://…/a", branch = "main"),
-  b  = catalog.jj.source(address = "https://…/b", bookmark = "main"),
-  c  = catalog.jj.source(address = "https://…/c", change = "kxqzv…"),
-  d  = catalog.archive.source(address = "https://…/d-1.2.tar.gz"),
-  gt = follow(publisher = keys.gui_toolkit, name = "gui_toolkit"),
-}
-```
-
-- `follow` is the source of a release pointer: it fills the same contract, and its resolver also checks the signature of the publisher.
-- A new kind of source is one more module, which a principal can take from a publisher by `follow`: it changes neither Lex, nor the evaluator, nor `projects.update`.
+- Each kind of source is a name of the evaluation, and the service `lexicons` holds its resolver. A catalog cannot give them: the input that gives a catalog is declared before any catalog exists. A new kind is a new name in a release of the system. The meaning of an input does not depend on its resolver: the pin holds the tree hash, which the fetch checks.
 - Jujutsu keeps its states in a git store, so its fetch recipe is the one of git; its resolver reads bookmarks and change ids, which outlive a rebase.
 - A neighbour machine of modus needs no resolver: the tree is exchanged by its hash, with the protocol of the cache.
 - The sources of the hosts that exist (GitHub, any git host, an HTTPS address, a release file), their grants, the certificate path and the trust store: [sources_over_https.md](sources_over_https.md).
 - The identity in the format is provenance, kept in the pin. The tree hash is the one identity that the evaluation and the plan use.
 
-**When the resolution happens.** An evaluation never reads the network to resolve a name, because it has no effect. It uses the pins: for each declaration input, the identity of its state, its tree hash and its publisher when it has one, as it was resolved.
+**When the resolution happens.** An evaluation never reads the network to resolve a name, because it has no effect. It uses the pins: for each declaration input, the identity of its state and its tree hash, as it was resolved.
 
-**Where the pins live.** The pins of a project are a Lex file, `pins.lex`, beside `project.lex` at the root of its source tree. Its value is one record literal of hashes, with one field for each declaration input:
+**Where the pins live.** The pins of a lexicon are a Lex file, `pins.lex`, beside `lexicon.lex` at the root of its source tree. Its value is one record literal, with one field for each input that needs a resolve:
 
 ```
 {
-  tool = { commit = "a1b2c3…", tree = blake3:9e7a… },
-  gt   = { publisher = keys.gui_toolkit, number = 41, tree = blake3:5f0d… },
+  gt = { address = "https://codeberg.org/someone/gui_toolkit", branch = "main", commit = "a1b2c3…", tree = blake3:9e7a… },
 }
 ```
 
-- **A project** is the tree that a principal shares, on GitHub too: `project.lex`, `pins.lex` and its sources. Its tree hash covers both files, so a project given by its hash is wholly fixed, on each machine. Each project that its inputs bring carries its own `pins.lex`, so its inputs do not move either, down the whole graph.
+- **A lexicon** is the tree that a principal shares, on GitHub too: `lexicon.lex`, `pins.lex` and its sources. Its tree hash covers both files, so a lexicon given by its hash is wholly fixed, on each machine. Each lexicon that its inputs bring carries its own `pins.lex`, so its inputs do not move either, down the whole graph.
 - **No second format.** The one parser reads `pins.lex`, and the evaluation process evaluates it in mode `declaration`, with no effect. The record of the pins types its literal, as each receiver types a record literal.
-- **Only `projects.update` writes it** (on the host, `modustool pins update`), never a hand. A hand edit cannot pass other bytes: each hash checks itself at the fetch. It can only name another state, which a review sees.
-- **Why a text.** A project shared on GitHub must be reviewable. One changed line of `pins.lex` is one input that moved; a binary record shows no useful difference.
-- A plan that has no project holds its pins itself.
+- **Only `lexicons.update` writes it** (on the host, `modustool pins update`), never a hand. A hand edit cannot pass other bytes: each hash checks itself at the fetch, and the fetch of a signed input checks its signature. It can only name another state, which a review sees.
+- **Why a text.** A lexicon shared on GitHub must be reviewable. One changed line of `pins.lex` is one input that moved; a binary record shows no useful difference.
+- A plan that has no lexicon holds its pins itself.
 - The one form that a tool writes, and the host tier that resolves the pins of this repository on the host until modus fetches over HTTPS: [../infrastructure/host_pins.md](../infrastructure/host_pins.md).
 
 The commands:
 
-- `projects.update(kernel)` runs the resolver of each input again and writes a new `pins.lex`: a new version of the source tree, whose difference names the lines of the pins that moved. `projects.update(kernel, inputs.gt)` resolves one. With no `projects.update`, the inputs never move.
-- The store keeps the tree before as a version (property 9), so the pins of each earlier state of a project stay readable.
-- An evaluation with an input that has no pin stops with an error record that names the input and the command `projects.update(kernel, inputs.<name>)`.
-- `projects.inputs(kernel)` shows each pin, with its publisher and its hash.
+- `lexicons.update(kernel)` runs the resolver of each input again and writes a new `pins.lex`: a new version of the source tree, whose difference names the lines of the pins that moved. `lexicons.update(kernel, inputs.gt)` resolves one. With no `lexicons.update`, the inputs never move.
+- The store keeps the tree before as a version (property 9), so the pins of each earlier state of a lexicon stay readable.
+- An evaluation with an input that has no pin stops with an error record that names the input and the command `lexicons.update(kernel, inputs.<name>)`.
+- `lexicons.inputs(kernel)` shows each pin, with its address and its hash.
 
-**Composition.** `with` has one meaning: the composition of two records. `a with b` gives the record `a`, with each field of `b` in place of the field of the same name. A field of `b` that `a` does not have is refused, as in a record literal ("A record literal is typed by its use"): the type of `a` receives `b`. So `catalog with { odin = recipe(…) }` changes one recipe.
+**Composition.** `with` has one meaning: the composition of two records. `a with b` gives the record `a`, with each field of `b` in place of the field of the same name. A field of `b` that `a` does not have is refused, as in a record literal ("A record literal is typed by its use"): the type of `a` receives `b`. So `modus.catalog with { odin = recipe(…) }` changes one recipe.
 
-A declaration input can give a function that changes a catalog declaration. It is called as any function: `gt.overlay(catalog)`, or `catalog |> gt.overlay()` ([pipe_operator.md](pipe_operator.md)). `gt.window_app(here())` is a call of the same kind.
+A declaration input can give a function that changes a catalog declaration. It is called as any function: `gt.overlay(modus.catalog)`, or `modus.catalog |> gt.overlay()` ([pipe_operator.md](pipe_operator.md)). `gt.window_app(here())` is a call of the same kind.
 
 An option of a command is a named argument, never a `with` after the call: `recipes.build(kernel, substitution = { mode = .Verify })`. A `with` after a call composes the record that the call gives; it changes nothing of the call.
+
+A parent gives an input of a sub-lexicon another value with an input override, `lexpkgs with { inputs.modus = modus }`: the outputs of the sub-lexicon read the name `inputs`, so they read the new value, and `with` keeps its one meaning ([lexicon_inputs.md](lexicon_inputs.md), "A lexicon is a fixpoint over its inputs").
 
 ### A foreign declaration is safe to evaluate
 
@@ -582,7 +574,7 @@ An option of a command is a named argument, never a `with` after the call: `reci
 
 ### Sources and the identity of a source
 
-The identity of a source is the hash of a tree in a store. `here()` gives the tree of the current version of the store of the source of the current project, as a tree reference: a typed value that holds its tree hash and says that it is a tree, so the source of a project is a tree with a hash. A bare hash names no kind, and the field `source` of a project refuses it ([application_projects.md](application_projects.md), "One identity for a recipe"). The versions of property 9 give the history of a source.
+The identity of a source is the hash of a tree in a store. `here()` gives the tree of the current version of the store of the source of the current lexicon, as a tree reference: a typed value that holds its tree hash and says that it is a tree, so the source of a lexicon is a tree with a hash. A bare hash names no kind, and the field `source` of a lexicon refuses it ([application_projects.md](application_projects.md), "One identity for a recipe"). The versions of property 9 give the history of a source.
 
 Git is an import format and an export format, never a dependency:
 
@@ -590,30 +582,31 @@ Git is an import format and an export format, never a dependency:
 - Two machines exchange sources as they exchange modules: a store exchange by hash, with the protocol of the cache. A tree is an object, as a module is.
 - Two machines that change one source give two versions with a common version. A three-way merge by the merge export of the module of the store joins them, and a conflict stays in the data as a conflict value, which the principal resolves once ([several_machines.md](several_machines.md), "The exchange of a store between machines").
 
-### The console of a project
+### The console of a lexicon
 
-The field `development` of a project names what a child console of the project has: the modules that it connects, so that their commands are available, and the stores that it grants.
+The field `development` of a lexicon names what a child console of the lexicon has: the modules that it connects, so that their commands are available, and the stores that it grants.
 
 ```
-development = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read, .Write)] }
+development = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read | .Write)] }
 ```
 
 - `modules` is a list of module values: `catalog.odin`, `module(blake3:…)`, an output of a declaration input, or a name that a `let` binds to one of them. The name of a module is the name of its commands, as with `connect`: the commands of `odin` are `odin.…`.
 - `stores` is a list of stores of the principal, each with its rights.
-- `projects.enter(p)`: the service `projects` asks the root service to start a child console of the principal of the caller. At its start, the child console connects each module of `modules`, by its hash: it is what `connect("odin")` does, declared in advance. Its context holds a connection to each store of `stores`, with the rights of the record. Each such store is a store of the principal, and each right is a right that the console that asks already holds.
-- Inside the child console, a command of `projects` with no project argument acts on the project that `projects.enter` opened, the project of `here()`: `projects.update()`, `projects.inputs()`.
+- `lexicons.enter(p)`: the service `lexicons` asks the root service to start a child console of the principal of the caller. At its start, the child console connects each module of `modules`, by its hash: it is what `connect("odin")` does, declared in advance. Its context holds a connection to each store of `stores`, with the rights of the record. Each such store is a store of the principal, and each right is a right that the console that asks already holds.
+- Inside the child console, a command of `lexicons` with no lexicon argument acts on the lexicon that `lexicons.enter` opened, the lexicon of `here()`: `lexicons.update()`, `lexicons.inputs()`.
 - `exit()` stops the child console and gives the line back to the console before. It stays a bare name: the console itself does it.
 - Nothing is installed. The modules are objects of `module_files`, which a build or the cache gave. Another console sees none of these names.
 
-**Why `development`.** The field holds the grants of a project console: the modules and stores that `projects.enter` gives the console. It is not the console itself, which "Console of a project" names. It describes the commands that are available, and nothing more.
+**Why `development`.** The field holds the grants of a lexicon console: the modules and stores that `lexicons.enter` gives the console. It is not the console itself, which "Console of a lexicon" names. It describes the commands that are available, and nothing more.
 
-### Projects
+### Lexicons
 
-A project is a record with a source, its declaration inputs, its outputs and its development field: `project { source = here(), inputs = {…}, outputs = {…}, development = {…} }`. `project` is the function `modus.project` of the catalog declaration, under a short name (property 22): it adds no mechanism.
+A lexicon is a record with a source, its declaration inputs, its outputs and its development field: `lexicon { source = here(), inputs = {…}, outputs = {…}, development = {…} }`. `lexicon` is a name of the evaluation: the record that it takes names the input that gives a catalog, so no catalog can give it. The value of a lexicon is its outputs ([lexicon_inputs.md](lexicon_inputs.md), "The value of a lexicon is its outputs").
 
-- `outputs.default` is the output that `recipes.build(p)` realises.
-- Each other output is a field: `recipes.build(kernel.tools)`.
-- `projects.enter(kernel)` starts a child console with the field `development` of the project. With no such field, the console connects the builders of the outputs of the project, and grants the store of its source with Read and Write.
+- The output `default` is the one that `recipes.build(p)` realises.
+- Each other output is a field of the value: `recipes.build(kernel.tools)`, and an input reads `lexpkgs.zstd`, never `lexpkgs.outputs.zstd`.
+- `kernel.inputs` and `kernel.source` are no outputs: the record of the inputs, the place of an override, and the tree. `development` is read by `lexicons.enter` only.
+- `lexicons.enter(kernel)` starts a child console with the field `development` of the lexicon. With no such field, the console connects the builders of the outputs of the lexicon, and grants the store of its source with Read and Write.
 
 An output names an entry of the source tree by the names of its entries from the root of the tree, separated by `/`: `odin.module("src/modules/server")`. The evaluation process takes each name in turn; a name is never `.` or `..`, so the text never reaches above the source tree.
 
@@ -622,7 +615,7 @@ An output names an entry of the source tree by the names of its entries from the
 Three services give the commands of the declarations. A command of a service is always `service.command`, as `monitor.count` is:
 
 - **`plans`**: `apply`, `apply_poll`, `rollback`, `rollback_poll`, `difference`. It holds the right to send `Apply` and `Rollback` to the root service for the principal of the caller. The root service computes the difference itself, so `plans` can hide nothing. As built, `plans` computes the difference and keeps the applied plans ("The apply as built").
-- **`projects`**: `update`, `enter`, `inputs`. During `update` it runs the resolvers of the source modules, and it writes `pins.lex` in the store of the project, which the caller gives with Write. For `enter` it asks the root service to start a child console.
+- **`lexicons`**: `update`, `enter`, `inputs`. During `update` it runs the resolvers of the source modules, and it writes `pins.lex` in the store of the lexicon, which the caller gives with Write. For `enter` it asks the root service to start a child console.
 - **`recipes`**: `build`, `provenance` ([recipes.md](recipes.md)). It asks the root service to realise a recipe, and applies the substitution policy.
 
 The evaluation process is no service. Each of the three starts one when it reads Lex, and the evaluation process holds no right.
@@ -631,7 +624,7 @@ Each of the three is a role, with its role contract and its conformance suite: `
 
 Each service acts for the principal of the caller, as the remote display does ([remote_display.md](remote_display.md)). The root service decides each command, with the grants of that principal.
 
-**Why three services, and not one.** Least authority. `recipes` cannot apply a system, and neither can `projects`. A compromised service does only its own part.
+**Why three services, and not one.** Least authority. `recipes` cannot apply a system, and neither can `lexicons`. A compromised service does only its own part.
 
 **A bare name means one thing only:** the console itself does it, as `where`, `sort`, `start`, `processes` and `exit` ("Bare names for the commands of the declarations" in the refused forms).
 
@@ -639,7 +632,7 @@ Each service acts for the principal of the caller, as the remote display does ([
 
 - **The store `module_files` of the machine** holds the objects by hash: module files, debug objects, trees, release pointers, realisations. A tree is the list of the name, the kind and the hash of each entry, and its hash is the hash of that list ([recipes.md](recipes.md), "Trees").
 - **The store `applied_plans` of each principal** holds its applied plans, each as an object named by its number. As built, the private store of the service `plans` holds them, for each principal ("The apply as built").
-- **The private store of the service `projects`** holds one object for each loaded project of a principal, `project_<principal>_` and 24 hexadecimal digits of the hash of its name: the name, the evaluation of its `project.lex` and the text of its `pins.lex`, in one write. `projects.update` writes the new `pins.lex` in that object before it moves the pin, so a store that refuses the write moves nothing. The object names the whole name, which the reader checks.
+- **The private store of the service `lexicons`** holds one object for each loaded lexicon of a principal, `project_<principal>_` and 24 hexadecimal digits of the hash of its name: the name, the evaluation of its `lexicon.lex` and the text of its `pins.lex`, in one write. `lexicons.update` writes the new `pins.lex` in that object before it moves the pin, so a store that refuses the write moves nothing. The object names the whole name, which the reader checks.
 - **The disk grant table** of each principal holds the row "current plan".
 
 ### The garbage collector
@@ -649,7 +642,7 @@ The garbage collector of `module_files` keeps an object only when a root reaches
 - each applied plan that the store `applied_plans` of a principal keeps;
 - the signed system description;
 - the hash of each row of each disk grant table;
-- the modules of each child console of a project that runs, and the recipe of each build that runs.
+- the modules of each child console of a lexicon that runs, and the recipe of each build that runs.
 
 From each root it follows the imports of each module, the debug object of each module, the entries of each tree, and the output of each realisation. It deletes the rest. An object that two principals reach is kept while one of them reaches it.
 
@@ -694,25 +687,28 @@ Lex v3 extends both `Console` and `Declaration` modes through the same parser an
 | See the difference before a change of the system | `plans.difference(system)`; `plans.apply(system)` shows it first too |
 | Go back to the system before | `plans.rollback()` |
 | Go back to one applied plan | `plans.rollback(4)` |
-| Declare the grants of a project console | `development = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read, .Write)] }`, a field of `project { … }` |
-| Work in the console of a project, then leave it | `projects.enter(kernel)`, then `exit()` |
+| Declare the grants of a lexicon console | `development = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read | .Write)] }`, a field of `lexicon { … }` |
+| Work in the console of a lexicon, then leave it | `lexicons.enter(kernel)`, then `exit()` |
 | Change one recipe of the catalog declaration | `catalog with { odin = recipe(…) }` |
+| Give a sub-lexicon the catalog of the lexicon | `lexpkgs = github("sachahjkl/lexpkgs") with { inputs.modus = modus }` |
 | Change a catalog declaration with the function of an input | `gt.overlay(catalog)` |
 | Build with an option | `recipes.build(kernel, substitution = { mode = .Verify })` |
-| Declare a project | `kernel = project { source = here(), outputs = { default = odin.module("src/modules/server"), tools = …, image = modus.image([…]) } }` in `project.lex` |
-| Read a project from its source tree | `kernel = declaration(here())` |
-| Build a project, or one output | `recipes.build(kernel)`, `recipes.build(kernel.tools)` |
-| Resolve each followed input again | `projects.update(kernel)`; in the console of the project, `projects.update()` |
-| Resolve one input again | `projects.update(kernel, inputs.gt)` |
-| See each pin, with its publisher and its hash | `projects.inputs(kernel)` |
-| Take a project from a git repository | `inputs = { tool = catalog.git.source(address = "https://…", branch = "main") }`, then `projects.update(kernel, inputs.tool)` |
-| Take a project from Jujutsu by a change | `inputs = { tool = catalog.jj.source(address = "https://…", change = "kxqzv…") }` |
+| Declare a lexicon | `kernel = lexicon { source = here(), outputs = { default = odin.module("src/modules/server"), tools = …, image = modus.image([…]) } }` in `lexicon.lex` |
+| Read a lexicon from its source tree | `kernel = declaration(here())` |
+| Build a lexicon, or one output | `recipes.build(kernel)`, `recipes.build(kernel.tools)` |
+| Resolve each input again | `lexicons.update(kernel)`; in the console of the lexicon, `lexicons.update()` |
+| Resolve one input again | `lexicons.update(kernel, inputs.gt)` |
+| See each pin, with its address and its hash | `lexicons.inputs(kernel)` |
+| Take a lexicon from a git repository | `inputs = { tool = git("https://…", branch = "main") }`, then `lexicons.update(kernel, inputs.tool)` |
+| Start a lexicon on the release that the machine runs | `lexicons.new("tool")` |
+| Read an output of an input | `lexpkgs.zstd` |
+| Take the catalog of the system at the newest signed release | `modus = github("sachahjkl/modus", newest_tag = "v{version}", signed_by = ed25519:…)`, then `modus.catalog` |
 
-**The check for an incantation.** Each expression names its service and its task: `plans.apply`, `plans.rollback`, `projects.enter`, `projects.update`, `recipes.build`. None names a store of the system, a number of a format, a hash to copy by hand, or an order of two commands.
+**The check for an incantation.** Each expression names its service and its task: `plans.apply`, `plans.rollback`, `lexicons.enter`, `lexicons.update`, `recipes.build`. None names a store of the system, a number of a format, a hash to copy by hand, or an order of two commands.
 
 ## The refused forms
 
-- **Environment variables, `PATH` and shared configuration files.** They are ambient state that each process reads (property 8, property 19). The console of a project is a record that one child console starts with.
+- **Environment variables, `PATH` and shared configuration files.** They are ambient state that each process reads (property 8, property 19). The console of a lexicon is a record that one child console starts with.
 - **`env` and an environment record, with `tools` as a record of names.** The field says what the principal gets: a console, with modules. A second word for that console, and a record of names beside the names that the modules already have, are two terms for one concept.
 - **`shell`.** modus has no shell: the interface where a principal types is the console.
 - **`packages`.** A loan from Nix. What a console makes available is modules and their commands.
@@ -728,17 +724,17 @@ Lex v3 extends both `Console` and `Declaration` modes through the same parser an
 - **An anonymous function in `where`.** The root service cannot turn a function into wiring terms, and runs no Lex ("`where` keeps the form of a condition").
 - **A budget that a declaration asks for.** A foreign declaration then chooses its own bound ("The evaluation budget").
 - **A budget set by hand.** A guess has no measure; the measure over the declarations of the system gives the bound and its margin.
-- **The resolution of a name during an evaluation.** Such an evaluation reads the network, so two evaluations of one declaration can give two plans. The pins hold the resolution, and `projects.update` changes them.
+- **The resolution of a name during an evaluation.** Such an evaluation reads the network, so two evaluations of one declaration can give two plans. The pins hold the resolution, and `lexicons.update` changes them.
 - **A lock file in a second text format**, such as the JSON of a `flake.lock`. A second format needs a second parser and a second set of rules. `pins.lex` is Lex, which the one parser reads.
-- **The pins as a binary typed record.** A project shared on GitHub must be reviewable, and a binary file shows no useful difference. One changed line of `pins.lex` is one input that moved.
+- **The pins as a binary typed record.** A lexicon shared on GitHub must be reviewable, and a binary file shows no useful difference. One changed line of `pins.lex` is one input that moved.
 - **The pins outside the tree, in a store of the machine.** The source then travels with no pins: a second machine resolves again and gets other states. `pins.lex` is an entry of the tree, which its hash covers.
 - **Bare names for the commands of the declarations (`apply`, `update`, `build`, `enter`).** They look like words of the language, and they take generic names that every module wants. A command of a service is always `service.command`, as `monitor.count` is; a bare name is a command that the console itself runs, as `exit`.
 - **One service `declarations` with every right.** A fault in its build code could then apply a system. Three services each hold one part ("The services of the declarations").
-- **`git(...)` as a word of Lex, or a kind of source in `projects.update`.** Each new format (Jujutsu, Mercurial, Pijul, an archive) would change the language or the command. A source module fills one contract, and the catalog lists them.
+- **`git(...)` as a word of the grammar.** A source function is a name of the evaluation, as `declaration` is, with no form of grammar. Refused before: each kind of source as a module of the catalog declaration. A catalog is now an input, and the input that gives it is declared before any catalog exists ([lexicon_inputs.md](lexicon_inputs.md), "The decisions against the designs").
 - **The commit of git as the identity of an input.** Two formats then give two identities for one tree. The tree hash is the identity; the commit is provenance in the pin.
-- **A central registry of names that the system trusts.** A server of authority for every name. A release pointer is trusted by the key of its publisher, and its bytes come from any source.
+- **A central registry of names, a channel, the flake registry of Nix, `follow(publisher, name)` and a table `keys` of the principal.** Each is a name that the machine or a server resolves, so two machines give one file two meanings. An input writes its address, and its key when it is signed ([lexicon_inputs.md](lexicon_inputs.md), "Refused forms").
 - **The grants of a foreign plan applied with no view of their difference.** With it, a plan takes a grant in silence. `plans.apply` shows the difference first.
-- **A signature on each object.** A hash checks itself. Only a realisation and a release pointer are signed ([recipes.md](recipes.md)).
+- **A signature on each object.** A hash checks itself. Only a realisation, a release pointer and the commit or tag of a signed input are signed ([recipes.md](recipes.md)).
 - **A store at a fixed place.** Property 11: a module holds no place, so the store `module_files` needs none.
 - **Git as the identity of a source.** One source then has two identities, and the system depends on a tool that it does not need.
 - **An apply that changes the processes that run.** A process that runs holds the handles of its start. A start, or the next start of the machine, gives one state.
@@ -754,8 +750,8 @@ Lex v3 extends both `Console` and `Declaration` modes through the same parser an
 - **`here()` needs the hash of a tree.** Today a tree that changes has no hash ([`docs/glossary/storage.md`](../../../docs/glossary/storage.md), "Tree"). The design needs it ([recipes.md](recipes.md), "Trees").
 - **A lazy record can refer to itself.** `outputs.image` can name `outputs.default`. A cycle stops at the thunk that its own computation forces again, with its place; a work with no end and no cycle stops at the evaluation budget.
 - **The plan of principal 0 is measured as the list of its start policy.** A plan with no start policy of its own changes no measure. Its disk processes are measured at their start, as today.
-- **A module of the development field of a project has no name in Lex.** `modules = [odin, nasm]` evaluates to hashes. `projects.load` names each one `module_` and the first 16 hexadecimal digits of its hash, so two modules of one project never share a name; the console of the project shows that name until a module carries its own name in its module file.
-- **The services act for the principal that the root service wrote.** An export of `plans`, `projects` and the collector takes no principal: it reads the principal of the connection and refuses a caller that does not act for it. A caller cannot see or change the plans of another principal by naming it.
+- **A module of the development field of a lexicon has no name in Lex.** `modules = [odin, nasm]` evaluates to hashes. `lexicons.load` names each one `module_` and the first 16 hexadecimal digits of its hash, so two modules of one lexicon never share a name; the console of the lexicon shows that name until a module carries its own name in its module file.
+- **The services act for the principal that the root service wrote.** An export of `plans`, `lexicons` and the collector takes no principal: it reads the principal of the connection and refuses a caller that does not act for it. A caller cannot see or change the plans of another principal by naming it.
 - **A ticket is a serial of one run of the trusted display.** A display that started again gives serials from 1 again. A call to a display that stopped fails, and `plans` drops the pending apply then, so a ticket never reads the decision of a dialog of a later run.
 - **The store `module_files` of the machine is shared.** Two principals with one module store it once. A question `Has` from one principal tells it whether another holds an object: the cache protocol answers only for the objects that the principal of the connection reaches.
 

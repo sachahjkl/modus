@@ -2,7 +2,7 @@
 
 A program of the system is described as a Lex project: its source by hash, how it is built, and the module that it gives. The project travels as a tree, a machine builds it or takes its realisation from a cache, and it runs from the store. This file records the path from one project to a running module, layer by layer, what each layer can do today, and where it stops.
 
-The terms Project, Recipe, Realisation, Builder and Object cache are in [`docs/glossary/code.md`](../../../docs/glossary/code.md). The mechanisms are [declarations.md](declarations.md) ("Projects", "Declaration inputs, pins and release pointers"), [recipes.md](recipes.md) and [c_compiler.md](c_compiler.md).
+The terms Lexicon, Recipe, Realisation, Builder and Object cache are in [`docs/glossary/code.md`](../../../docs/glossary/code.md). The mechanisms are [declarations.md](declarations.md) ("Projects", "Declaration inputs, pins and release pointers"), [recipes.md](recipes.md) and [c_compiler.md](c_compiler.md).
 
 ## Purpose
 
@@ -21,7 +21,7 @@ The system describes how a program is made, and a machine checks it, but no prog
 
 A project is a folder of its own, outside the sources of the system: `src/outside/projects/<name>`, as the outside modules are ([../infrastructure/third_party_module.md](../infrastructure/third_party_module.md)). It holds `project.lex`, `pins.lex` and its sources, and nothing of the system.
 
-- **Why outside.** A program of the system imports the source library of the system, which changes at most commits. A project whose pins named that library would move at each commit, so its pins would be written by the build, not by an update. A project outside the sources names what it takes from the system through `catalog`, the catalog declaration of the system it is built on, and pins only its own declaration inputs.
+- **Why outside.** A program of the system imports the source library of the system, which changes at most commits. A project whose pins named that library would move at each commit, so its pins would be written by the build, not by an update. A project outside the sources names what it takes from the system through its input of the lexicon of modus, at the release that its `pins.lex` fixes, and reads `modus.catalog` ([lexicon_inputs.md](lexicon_inputs.md), "The catalog of modus is an output of the lexicon of modus").
 - **Refused: `project.lex` beside a module of the system** (`src/modules/...`). Its pins would name the library tree, which moves at each commit.
 - **Refused: a project with no `pins.lex`.** The design puts `pins.lex` beside each `project.lex`; a project with no declaration input has an empty record, `{}`, so a reader sees that it pins nothing, not that the file was forgotten.
 
@@ -41,6 +41,8 @@ project {
 - `source = here()` is the tree hash of the folder of the project.
 - `catalog.c.module(path)` is the recipe of the C module of a file of the source: its builder is the C builder of the catalog, its argument record names the file. The project names no hash of the system: the catalog gives them.
 - `pins.lex` is `{}`: the program has no declaration input.
+
+What changes: a project becomes a lexicon, and this form reads the transient catalog, which no lexicon reads. The file becomes `lexicon.lex` with `inputs = { modus = github("sachahjkl/modus", newest_tag = "v{version}", signed_by = ed25519:…) }` and `default = modus.catalog.c.module(here(), "collatz.c")`, and `pins.lex` pins the release ([lexicon_inputs.md](lexicon_inputs.md), "`here()` is the tree of its own declaration").
 
 ### One identity for a recipe
 

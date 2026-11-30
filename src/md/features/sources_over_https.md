@@ -42,6 +42,8 @@ inputs = {
 
 Then `projects.update(kernel)` writes `pins.lex`, and `recipes.build(kernel)` fetches the pinned trees.
 
+What changes: the source functions are names of the evaluation, not functions of the catalog, because a lexicon declares its catalog as an input: `catalog.github.source(repository = …)` becomes `github("owner/repository", …)`, `catalog.git.source` becomes `git(…)`, `catalog.archive.source` becomes `archive(…)` and `catalog.github.release` becomes `github_release(…)`, each with `signed_by` for a signed input ([lexicon_inputs.md](lexicon_inputs.md), "An input names where it comes from").
+
 - **`catalog.github.source(repository, …)`** is the git source at `https://github.com/<repository>`. It takes exactly one of four named references: `branch`, `tag`, `commit` (40 hexadecimal digits, which the resolver checks that the host has) and `newest_tag` (a version pattern such as `"v{version}"`). One argument for each kind replaces one `reference` text: the reader sees whether the input moves, and no name is both a branch and a tag ([../infrastructure/host_pins.md](../infrastructure/host_pins.md), "What the repository declares").
 - **`catalog.git.source(address, branch)`** is any git host that serves the smart HTTP protocol of git, version 2: GitLab, Codeberg, Gitea, Forgejo, a self-hosted cgit with `git http-backend`. No module for each host: they all speak one protocol.
 - **`catalog.github.release(repository, tag, file)`** is the archive at `https://github.com/<repository>/releases/download/<tag>/<file>`.

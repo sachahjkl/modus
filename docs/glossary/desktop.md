@@ -1372,23 +1372,23 @@ The design: `src/md/features/gpu_access.md`.
 
 Do not use: WebGPU implementation, software WebGPU.
 
-### Development of a project
+### Development of a lexicon
 
-The development of a project is the grants of its console: the modules and stores that `projects.enter` gives the console of the project.
+The development of a lexicon is the grants of its console: the modules and stores that `lexicons.enter` gives the console of the lexicon.
 
-It is the field `development` of `project { … }`: `development = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read, .Write)] }`. `modules` lists module values, and the name of a module names its commands, as `connect` does. `stores` lists the stores of the principal, each with its rights, which `projects.enter(p)` gives to the child console: it connects each module by its hash, and holds each store; `exit()` stops it. Nothing is installed, and no other console sees them. It is not an environment.
+It is the field `development` of `lexicon { … }`: `development = { modules = [odin, nasm, qemu], stores = [store("kernel", .Read | .Write)] }`. `modules` lists module values, and the name of a module names its commands, as `connect` does. `stores` lists the stores of the principal, each with its rights, which `lexicons.enter(p)` gives to the child console: it connects each module by its hash, and holds each store; `exit()` stops it. Nothing is installed, and no other console sees them. It is not an environment.
 
-The design: `src/md/features/declarations.md`, "The console of a project".
+The design: `src/md/features/declarations.md`, "The console of a lexicon".
 
 Do not use: console (for this field), environment record, env, environment, shell, packages, workspace, bench, dev shell, virtualenv.
 
-### Console of a project
+### Console of a lexicon
 
-The console of a project is the child console that `projects.enter` starts for a project: it runs the commands of the modules that the development field of the project names.
+The console of a lexicon is the child console that `lexicons.enter` starts for a lexicon: it runs the commands of the modules that the development field of the lexicon names.
 
 `exit()` stops it and gives the line back to the console before. It connects each module of the development field, by its hash, as `connect` does, and holds a connection to each store, with the rights of the record. Nothing is installed, and no other console sees these commands.
 
-The design: `src/md/features/declarations.md`, "The console of a project".
+The design: `src/md/features/declarations.md`, "The console of a lexicon".
 
 Do not use: development (for this console), workspace, shell, environment.
 
