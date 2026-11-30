@@ -2,7 +2,7 @@
 
 A recipe names how an output is made: a builder, its inputs and its arguments, each by hash or as a typed record. The service `recipes` realises a recipe in a sandbox, or a machine takes its realisation from a cache: a signed record that says which output the recipe gave. One rule, the substitution policy, chooses between the two, with no hidden configuration. The service `recipes` gives the commands, `recipes.build` and `recipes.provenance` ([declarations.md](declarations.md), "The services of the declarations").
 
-The terms Recipe, Realisation, Builder, Guest builder, Fetcher, Substitution policy and Object cache are in [`docs/glossary/code.md`](../../../docs/glossary/code.md); Tree hash is in [`docs/glossary/storage.md`](../../../docs/glossary/storage.md). The declarations that name the recipes are in [declarations.md](declarations.md).
+The terms Recipe, Realisation, Output entry, Builder, Guest builder, Fetcher, Substitution policy and Object cache are in [`docs/glossary/code.md`](../../../docs/glossary/code.md); Tree hash is in [`docs/glossary/storage.md`](../../../docs/glossary/storage.md). The declarations that name the recipes are in [declarations.md](declarations.md).
 
 ## Purpose
 
@@ -25,7 +25,7 @@ A system is a list of hashes (property 11). A hash says which bytes run. It does
 A recipe is three things:
 
 - the hash of a builder module;
-- an input table: a name and a hash for each input, sorted by name, with no name twice;
+- an input table: a name and a hash for each input, sorted by name, with no name twice; an input that is an output entry holds a recipe hash and an entry name ("An output entry as an input");
 - an argument record: a typed record of the builder, which its module describes.
 
 The recipe hash is the BLAKE3 hash of the builder hash, then of each input name and hash in the order of the table, then of the bytes of the argument record. The recipe hash is the identity of the recipe: two recipes with one hash are one recipe.
@@ -37,6 +37,17 @@ In Lex, `recipe(builder, arguments)` is a lazy value. Its inputs are the hashes 
 The output of a recipe is a tree, never one file: one module, several modules, a module and its debug object, a boot image, data. A tree here is the tree of the storage service, with a hash: the tree hash is the BLAKE3 hash of the list of its entries, each the name, the kind and the hash of the entry, sorted by name. A tree that never changes after its commit has one tree hash.
 
 The output hash of a recipe is the tree hash of its output. `recipe(...).server` names the entry `server` of the output.
+
+### An output entry as an input
+
+An output entry, `r.server`, is an input of a recipe, and the builder of a recipe can be one: `recipe(system.c_builder, { compiler = system.c_compiler, … })`. The catalog of modus is made of them ([lexicon_inputs.md](lexicon_inputs.md), "The catalog of modus is an output of the lexicon of modus").
+
+- **The identity is the recipe, not the result.** In the input table, an output entry is its kind, the recipe hash of `r` and the entry name. The recipe hash covers them, never the output hash of `r`. So an evaluation computes the hash of each recipe of a graph with no build and no cache, as an evaluation that reads no network must.
+- **The service realises the input first.** Before it builds, `recipes` realises each recipe that an input names, by the substitution policy, then reads the entry and gives the builder the object by its hash. A recipe that a substitution realises needs none of its inputs on the machine.
+- **The entry must exist.** An output with no entry of that name refuses the build with `Entry_Absent`, the recipe and the name, and nothing is kept.
+- **The cost.** A change of a deep input (a toolchain, a compiler) changes the recipe hash of each recipe above it, also when its output bytes stay. A cache holds each output object once; only the realisations are new.
+- **Refused: an output hash in the input table.** The evaluation would need a realisation to give a recipe hash, so it would read a cache, an effect. It is the form of the committed catalog that [lexicon_inputs.md](lexicon_inputs.md) refuses.
+- **Refused: a recipe below the first level of the arguments.** `Nested_Input` holds for an output entry as for a tree: an input is a field of the first level, so the input table is the one list of the inputs.
 
 ### The builder
 
@@ -96,10 +107,13 @@ A realisation is a signed record:
 
 A machine signs the realisations of its own builds with the key of the principal that asked, and keeps them in `module_files`. A realisation is trusted when the key of a publisher that the substitution policy names signed it.
 
+- **The builder of a realisation** is the hash of the module that ran. When the recipe names its builder as an output entry, that is the module that the entry gave.
+- **The realisation of a boot image.** The boot image holds the realisation of the system recipe that built it, with no signature, in the resource `modus_source`. The system description covers the resource and the boot program checks it, so `recipes` keeps it with the origin `Boot_Image`: its trust is the signing key of the system that the machine started. The mode `Build_Only` does not use it ([lexicon_inputs.md](lexicon_inputs.md), "The running system").
+
 ### The three kinds of builder
 
-1. **A native builder**, such as `catalog.odin_build`, which wraps a compiler that is itself a module.
-2. **The guest builder**, `catalog.linux_build`, which uses the guest of [guest.md](guest.md). It runs a minimal Linux whose image is an object by hash. The inputs enter as a read-only disk, and the output leaves as a blank disk, which the guest builder reads into the store "out". Its argument record holds the command to run in the guest: `run = ["cargo", "build", "--release", "--offline"]`. The text of `run` goes into the guest, a foreign world, and not between two modus processes, so property 19 holds. It builds with any existing tool at once.
+1. **A native builder**, such as `modus.catalog.c.builder`, which wraps a compiler that is itself a module, an output entry of the system recipe.
+2. **The guest builder**, `linux_build`, a name of the evaluation, which uses the guest of [guest.md](guest.md). It runs a minimal Linux whose image is an object by hash. The inputs enter as a read-only disk, and the output leaves as a blank disk, which the guest builder reads into the store "out". Its argument record holds the command to run in the guest: `run = ["cargo", "build", "--release", "--offline"]`. The text of `run` goes into the guest, a foreign world, and not between two modus processes, so property 19 holds. It builds with any existing tool at once.
 3. **A builder of your own**: a small module that exports `build`.
 
 ### The inputs tree builder
@@ -152,7 +166,7 @@ All content-addressed objects in the private store of `recipes` — outputs of b
 A declaration names a recipe with `recipe(module(builder), arguments)`; its hash is the hash of this service, `recipe_hash`, over the builder, the output kind, the source date, the input table and the argument bytes. One conversion of the contract, `plans_recipes.recipe_spec_of_arguments`, gives the record from the value: each first-level field that is a tree reference or a module file is an input with its kind, the other fields are the argument record ([application_projects.md](application_projects.md), "One identity for a recipe").
 
 - **`register_evaluation`** takes the output of an evaluation whose value is a recipe, copies it into the memory of the service, converts it, and registers it under the hash that the evaluator wrote. `register` takes a recipe in its parts.
-- **Its refusals**, each an error record with the refusal as its value: `Untyped_Hash` (a bare hash), `Nested_Input` (a tree or module file below the first level), `Not_A_Recipe` (another value, or a refused evaluation), `Damaged_Recipe` (bytes that do not decode, a form that is not canonical, a written hash that is not the hash of the record), `Unsupported_Argument` (a recipe, a follow, a store, a plan or a project among the arguments, a `source_date` that is not an integer of 0 or more).
+- **Its refusals**, each an error record with the refusal as its value: `Untyped_Hash` (a bare hash), `Nested_Input` (a tree or module file below the first level), `Not_A_Recipe` (another value, or a refused evaluation), `Damaged_Recipe` (bytes that do not decode, a form that is not canonical, a written hash that is not the hash of the record), `Unsupported_Argument` (a recipe that is not an output entry, a follow, a store, a plan or a project among the arguments, a `source_date` that is not an integer of 0 or more).
 
 ### The local store of the realisations
 
@@ -338,7 +352,8 @@ The ideas taken from Nix are the closure, the content address and the substituti
 | Check a cache against a local build | `recipes.build(kernel, substitution = { mode = .Verify })` |
 | See where each output of the system came from | `recipes.provenance(system)` |
 | Fetch a git repository at one commit | `git_fetch("https://…", commit = "…", tree = blake3:…)` |
-| Name the output of a guest build | `catalog.linux_build({ inputs = { source = here() }, run = ["cargo", "build", "--release", "--offline"] })` |
+| Name the output of a guest build | `linux_build({ inputs = { source = here() }, run = ["cargo", "build", "--release", "--offline"] })` |
+| Build a C file with the C tools of a release of modus | `modus.catalog.c.module(here(), "tool.c")` |
 | Name one entry of an output | `recipe(…).server` |
 
 ## The refused forms
@@ -400,7 +415,7 @@ Built in `tools/modustool/cache_server`, `src/library/modus/contract/object_cach
 
 - **Unified `<64-hex>` private store layout**: `recipes` stores every content-addressed blob and canonical `MODTREE2` tree at `storage.ROOT` under its exact 64 lowercase hexadecimal BLAKE3 hash (eliminating `blob_<52-hex>` and the separate `objects/` subtree), with `Retention_Names` tracking full 32-byte hashes and enforcing the 75% `RETENTION_PERCENT` store guard across builds, cache fetches, and puts.
 - **QUIC UDP:5010 object cache transport and `Get_References`**: `modus:contract/object_cache` adds `DEFAULT_QUIC_PORT` (5010) and `Get_References` (returning tree entry hashes, module `.Imports` hashes, or realisation output hashes). `modustool cache-serve` serves the exact v2 Bao-framed handler over QUIC on UDP (`ALPN = "modus-object-cache"`, `--quic-key`) alongside TCP on port 5010, with host tests covering QUIC `Put_Object` / `Put_Object_Frame` / `Get_Object` (multi-frame Bao), `Get_References`, `Get_Release_Pointer`, wrong-pinned-key refusal, and bad-frame/tampered-object refusal. `recipes_core/cache_client.odin` and `recipes/remote_cache.odin` implement the one in-modus QUIC client (`modus:quic`, pinned Ed25519 server key, 1 MiB Bao frame verification, Ed25519 realisation signature verification, iterative `MODTREE2` closure fetch, `.Prefer_Cache` / `.Cache_Only` / `.Verify` modes) wired directly into `recipes` with UDP:5010 client grant (`10.0.2.100:5010`).
-- **C builder module**: `src/modules/system/c_builder` exports `build(inputs, arguments)` of `modus:contract/builder`, verifies `host`, `compiler`, `assembler`, and the target C file inside the `source` tree, runs `c_compiler` and `assemble` inside zero-grant child call hosts, validates the output module, and writes `"module"` into the output store. `tools/modustool/build/system_catalog.odin` points `catalog.c.module(path)` to `c_builder`.
+- **C builder module**: `src/modules/system/c_builder` exports `build(inputs, arguments)` of `modus:contract/builder`, verifies `host`, `compiler`, `assembler`, and the target C file inside the `source` tree, runs `c_compiler` and `assemble` inside zero-grant child call hosts, validates the output module, and writes `"module"` into the output store. `tools/modustool/build/system_catalog.odin` points `catalog.c.module(path)` to `c_builder` by the hash of its module, until the catalog of recipes removes that file ([lexicon_inputs.md](lexicon_inputs.md), "State").
 - **Source-tree ingestion and console wiring**: `recipes` exports `put_memory` (enforcing `PUT_OBJECTS_PER_PRINCIPAL_MOST = 256/hour`, `PUT_BYTES_PER_PRINCIPAL_MOST = 64 MiB/hour`, and the 75% `RETENTION_PERCENT` guard) and `read_output` (returning verified blob or named tree-entry bytes). `src/modules/system/declaration_eval` binds `catalog` when the bundle provides `catalog.lex`. `src/modules/system/console` wires the dotted commands `recipes.ingest_tree`, `recipes.build_project`, `recipes.provenance`, `recipes.deliver_module`, `projects.install` (ingesting, building or fetching, verifying, and delivering a project module into `module_files` in one step with no bare `install` command), and `recipes.collect_garbage`.
 - **Per-share block quota**: `internal:storage/share_quota` defines `effective_share_limit`, `effective_pending_limit`, `effective_usage_limit`, and `check_commit`; `recipes_core.builder_output_block_limit` computes each builder's `"out"` share quota. `storage.share(place, read_only, block_limit)` accepts a per-share block cap (`0` inherits the store limit; negative values, values above the store limit, or non-zero limits on read-only shares are refused), enforces the cap against the share's own tree blocks on every mutating commit and pending range buffer without ever thinning versions of the parent store, and reports the share's own limit in `usage()`. `recipes` computes and enforces the `"out"` share block quota before starting each builder call host.
 - **Garbage collection of unreferenced objects in `recipes`**: `recipes_core.retention_collect` marks live realisations, recipes, queued/active builds, explicit pins, and recent puts (walking canonical `MODTREE2` trees to their leaves) and sweeps unmarked `<64-hex>` objects. `retention_make_room` collects unreferenced objects before evicting live realisations; `recipes` runs collection on startup, after builds that write or replace outputs, and on demand via `recipes.collect_garbage` (returning `{marked, kept, removed}`).

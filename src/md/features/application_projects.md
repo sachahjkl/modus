@@ -79,6 +79,8 @@ Refused: **a kind guessed from the hash** (a lookup in the store). The evaluatio
 
 ### The catalog of the system
 
+This section records the catalog that the build writes today, with the hash of each module. The catalog of recipes replaces it, and removes these files and their generator: [lexicon_inputs.md](lexicon_inputs.md), "The catalog of modus is an output of the lexicon of modus".
+
 The catalog declaration of the system is the declaration that a project reads under the name `catalog`: a record of the release number, the modules and the builders of the system on which a project is built. Its hashes come from the built boot image, so the build writes it deterministically after the boot image exists, never by hand in the repository.
 
 The build writes two files:

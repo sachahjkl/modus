@@ -2,7 +2,7 @@
 
 A lexicon names where each of its inputs comes from in its own file, and pins each one in `pins.lex` beside it. The value of a lexicon is its outputs. A parent lexicon gives a sub-lexicon another value for one of its inputs with `with`, in its own two files: the value of a lexicon is a fixpoint over its own inputs, so an override changes each output that reads the input.
 
-The terms Lexicon, Sub-lexicon, Transient catalog, Input source, Source function, Input override and Pin are in [`docs/glossary/code.md`](../../../docs/glossary/code.md), with Catalog declaration, Declaration input and Declaration reference. The declarations, `with`, the thunks and the pins are in [declarations.md](declarations.md); the sources over HTTPS are in [sources_over_https.md](sources_over_https.md); the host tier of the pins is [../infrastructure/host_pins.md](../infrastructure/host_pins.md); the operator `|` of the rights is in [flag_sets.md](flag_sets.md).
+The terms Lexicon, Sub-lexicon, Transient catalog, Input source, Source function, Input override and Pin are in [`docs/glossary/code.md`](../../../docs/glossary/code.md), with Catalog declaration, Declaration input, Declaration reference, Output entry, Realisation and Toolchain seed. The declarations, `with`, the thunks and the pins are in [declarations.md](declarations.md); the sources over HTTPS are in [sources_over_https.md](sources_over_https.md); the host tier of the pins is [../infrastructure/host_pins.md](../infrastructure/host_pins.md); the operator `|` of the rights is in [flag_sets.md](flag_sets.md).
 
 ## Purpose
 
@@ -31,6 +31,7 @@ These decisions change designs that existed. Each change is stated with the form
 5. **A self-binding of `inputs`.** A record literal has no self-binding, so a bare `modus` inside `inputs = { … }` names nothing. The nearest form: the evaluator binds the name of each input to its value ("The names of a lexicon").
 6. **A re-evaluation by `with`.** `a with b` keeps each other field of `a`. The nearest form: `with` keeps its meaning, and the late binding is in the name `inputs`, which the evaluator binds to the record after its overrides ("A lexicon is a fixpoint over its inputs").
 7. **The parent does not record the hashes that an override gives** in its `pins.lex`: they follow from the files. It records each resolve, the resolve of an override too ("What `pins.lex` records").
+8. **The catalog is recipes, not a committed file of results.** This file had `modustool ship` build the release image and commit `catalog.lex`, the hashes of its modules, before the signed tag. That put results of a build in the source, made a release run a build, and gave the catalog a mechanism of its own beside the recipes and the caches. The nearest form: the catalog is the recipes that the lexicon of modus computes, and a release publishes their realisations ("The catalog of modus is an output of the lexicon of modus").
 
 ## The chosen form
 
@@ -59,7 +60,7 @@ An input source is one of:
 
 ### The catalog of modus is an output of the lexicon of modus
 
-`lexicon.lex` at the root of the repository of modus has the output `catalog`: `catalog = import("catalog.lex")`. A lexicon takes it as any input:
+`lexicon.lex` at the root of the repository of modus gives the output `catalog`. A lexicon takes it as any input:
 
 ```
 modus = github("sachahjkl/modus", newest_tag = "v{version}", signed_by = ed25519:…),
@@ -67,10 +68,86 @@ modus = github("sachahjkl/modus", newest_tag = "v{version}", signed_by = ed25519
 
 and reads `modus.catalog.c.module(here(), "tool.c")`. Nothing in the evaluator knows the catalog.
 
-- **The release commit holds `catalog.lex`.** `modustool ship` builds the release boot image, writes `catalog.lex` from it ([application_projects.md](application_projects.md), "The catalog of the system"), and commits it with the changelog, before the signed tag. The build of the boot image does not read `catalog.lex`, so the file does not change the hashes that it lists. The release workflow builds the image again from the tag and stops the release when its catalog differs from the committed one; the reproducible check makes the two builds give the same bytes.
-- **The object cache.** The release puts the module files, the tree of `catalog.lex` and the tree of the source of the tag on `cache.modus.systems:5010` by their hashes ([../infrastructure/cache_publication.md](../infrastructure/cache_publication.md)). An evaluation reads only the objects that it reaches (`lexicon.lex`, `pins.lex`, `catalog.lex` and the tree nodes above them), so another machine fetches those objects and not the whole source.
-- **The release notes** give the tag, the commit, the tree hash of the source and `declaration(blake3:<tree hash of catalog.lex>)`. That declaration is the catalog record alone: a lexicon that needs no source of modus names it.
-- **The release image holds the same objects**, so `lexicons.new` pins the release that the machine runs with no network.
+**The rule: the repository holds the hashes of what enters the build, never of what leaves it.** The catalog is a record of recipes that the evaluation of `lexicon.lex` computes. The hash of a module is the output of a recipe, and a signed realisation states it on an object cache ([recipes.md](recipes.md), "The realisation"). A release commits nothing more than its changelog, and `modustool ship` builds nothing. The model is nixpkgs and a binary cache.
+
+#### The lexicon of modus
+
+```
+// modus/lexicon.lex
+let system = linux_build({
+  inputs = { toolchain = toolchain, source = here() },
+  run = ["modustool", "build", "catalog"],
+}) in
+lexicon {
+  source = here(),
+  inputs = {
+    toolchain = github_release("sachahjkl/modus", tag = "toolchain-1", file = "toolchain.tar.zst"),
+  },
+  outputs = {
+    catalog = {
+      modules = system,
+      c = {
+        builder   = system.c_builder,
+        compiler  = system.c_compiler,
+        assembler = system.assemble,
+        libc      = system.thin_libc,
+        module    = (source, path) => recipe(system.c_builder, {
+          assembler = system.assemble,
+          compiler  = system.c_compiler,
+          host      = system.host,
+          libc      = system.thin_libc,
+          path      = path,
+          source    = source,
+        }),
+      },
+    },
+  },
+}
+```
+
+- **The system recipe.** `system` is one recipe of the guest builder. Its inputs are the toolchain seed and the source tree of modus, each by its tree hash. Its command is the command of the tool that makes the modules of the release boot image. Its output is a tree: each module file of the release boot image under its module name, and the thin libc. The file `lexicon.lex` names no module and no hash of a result.
+- **A module of the catalog is an output entry.** `modus.catalog.modules.console` is the entry `console` of the output of the system recipe ([recipes.md](recipes.md), "An output entry as an input"). The catalog has no list of modules to keep beside the folders of `src/modules`: the output of the build is the list.
+- **The C tools are output entries too.** `c.module(source, path)` is a recipe whose builder is the entry `c_builder` and whose inputs are the entries `c_compiler`, `assemble`, `host` and `thin_libc`, with the source and the path of the caller. A machine of modus runs it natively, in the time of one compile ([program_loop.md](program_loop.md)). The source is an argument because `here()` in the lexicon of modus is the tree of modus ("`here()` is the tree of its own declaration").
+- **Why one recipe for the system, and not one for each module.** The bytes of a module depend on the hashes of the modules that it imports, and the tool finds those imports in the Odin source. A recipe for each module needs the imports in Lex: a second description of the build beside the tool, which drifts from it. One recipe whose command is the build of the tool keeps one description. The cost is stated in "A consumer obtains a module".
+- **The toolchain seed** is the one input of the lexicon of modus that no recipe of modus makes: the Odin fork, LLVM, clang, and the kernel and the initial archive of the guest, as the flake builds them, in one archive that a release file of GitHub holds. Its pin holds its tree hash. It moves with `lexicons.update` when the toolchain changes, never at a release. It is the end of the chain of tier 1 ([bootstrap.md](bootstrap.md), "Three tiers"); tier 2 replaces it with recipes from the bootstrap seed.
+- **The host build is the system recipe.** The flake builds the system with the store paths of the toolchain, and runs the command of the recipe. Its check `toolchain` computes the tree hash of those store paths and fails when it is not the pin of the seed. So the build that a release signs ran the inputs that the recipe names.
+
+#### What names a recipe, and what names a result
+
+- **A recipe hash names a computation**: the builder, the inputs and the arguments ([recipes.md](recipes.md), "The recipe"). The hash of the system recipe covers the tree hash of the toolchain seed and the tree hash of the source of modus. An output entry used as an input is named by the recipe hash and the entry name, never by its output hash. So the evaluation computes each recipe hash of the catalog with no build and no cache.
+- **An output hash names a result**: the tree hash of the output of the system recipe, and the BLAKE3 hash of each module file in it, the hash by which the loader finds the module.
+- **A realisation joins the two**: "the system recipe R gave the tree T". It is the one record that states a result. It lives on an object cache and in the local store of a machine, never in the repository.
+- **A commit of modus changes the system recipe, not always its outputs.** The source tree is an input, so a change of any file gives another recipe hash. A module whose bytes did not change keeps its hash, and a cache holds its object once.
+
+#### The release publishes realisations
+
+- **`modustool ship` does not change.** It assembles the changelog, commits, makes the signed tag and pushes. It runs no build and writes no file of hashes.
+- **The job `build`** of the release workflow builds the release image as today. Beside it, as an artifact, it writes the hash of the system recipe at the tag, from the evaluation of `lexicon.lex` with the tree of the tag, and the tree of the module files of the release boot image.
+- **The job `cache`** puts the module files, the output tree, the objects of the source tree of the tag and the toolchain seed on `cache.modus.systems:5010` ([../infrastructure/cache_publication.md](../infrastructure/cache_publication.md)). It checks that the output tree names each module file of the release boot image by its hash. Then it signs the realisation of the system recipe with the cache signing key and puts it, after its output closure. It holds no other key, as today.
+- **A failed job `cache`** leaves the release published, as today. Until a new run of the job, a lexicon on that release builds the system or uses the realisation of the release image ("The running system").
+- **The release notes** give the tag, the commit and the tree hash of the source of the tag.
+
+#### A consumer obtains a module
+
+For `modus.catalog.modules.console` or `modus.catalog.c.module(here(), "tool.c")`, the evaluation gives a recipe hash. The command that needs the module (`recipes.build`, `plans.apply`) follows the substitution policy ([recipes.md](recipes.md), "The substitution policy"):
+
+1. **The local store** holds a realisation of the recipe: the machine uses it, and reads the entry.
+2. **A source of the policy** gives `Realisation(R)` signed by a key that the policy trusts. The system plan trusts the cache signing key of the publisher. The machine then fetches the node of the output tree and the entries that it needs, each checked by its hash, and not the whole tree.
+3. **Else the machine builds.** A local build of the system recipe is the whole build of the system in the guest builder: the fetch of the toolchain seed and of the source tree, the compile of each module of the release, and a guest with the memory that the compile needs. A machine whose budget does not hold that guest refuses with `Memory_Past_Bound`. The size of the seed and the time of the build are measures that the layer of the catalog states. A recipe of `c.module` builds natively from the realised C tools.
+
+- **A realisation signed by a key that the policy does not trust is refused** with `Untrusted_Signer`. The machine does not keep it, the log names the signer, and the machine asks the next source, then builds. With `Cache_Only`, it refuses with the recipe named.
+- **Two builders of one recipe give one output.** The check `reproducibleCheck` of the flake builds the system twice on two builders and compares each hash, and a release waits for it. In mode `Verify`, a realisation that differs from the local build is the log fact `Realisation_Disagreement`.
+
+#### The running system
+
+- **The boot image names its source.** The build writes the resource `modus_source` into the boot image: the tree hash of the source of modus, the realisation of the system recipe with no signature, and the objects of the source that the evaluation of `catalog` reaches (`lexicon.lex` and the tree nodes above it). Each is a function of the source tree and of the toolchain seed, so the boot image stays reproducible.
+- **Its realisation needs no key of the cache.** The system description covers the resource, and the boot program checks it at the start. So `recipes` keeps that realisation in its local store with the origin `Boot_Image` and no signer: its trust is the signing key of the system that the machine started. The mode `Build_Only` does not use it.
+- **A release volume adds the identity of the tag.** The release command writes the resource `release_source` into the release volume: the commit, the version, the hash of the signed tag object and the public key that signed the tag. The boot image of the build stays a function of the tree, and a test volume has no such resource.
+- **The transient catalog** of the console is `catalog` of the declaration whose tree `modus_source` names.
+
+### `declaration(blake3:…)` names a source of modus, not a catalog alone
+
+`declaration(blake3:<tree hash of the source of a release>)` gives the lexicon of modus at that release, and `old.catalog` reads its catalog. An evaluation fetches only the objects that it reaches, so the whole source costs nothing that a record of the catalog alone would save. A record of the catalog alone is refused ("Refused forms").
 
 ### `lexicons.new`
 
@@ -88,7 +165,10 @@ lexicon {
 }
 ```
 
-The input names its place and its key, and the pin names the release that the machine runs: its commit, its signature and the tree of its source, all from the release image.
+The input names its place and its key, and the pin names the release that the machine runs: its commit, its signature and the tree of its source, from the resources `release_source` and `modus_source` of its image.
+
+- **No network.** The evaluation reads the objects of the source that the image holds, and each module of the catalog substitutes from the realisation of origin `Boot_Image`. `lexicons.new` opens no connection and builds nothing.
+- **A build with no release.** A volume with no `release_source` (a build of a developer, a test volume) gets `modus = declaration(blake3:<tree hash>)` from `modus_source`. That input needs no pin.
 
 ### The value of a lexicon is its outputs
 
@@ -104,9 +184,10 @@ The input names its place and its key, and the pin names the release that the ma
 |---|---|
 | `inputs` | for each input, its value: the declaration of its pin, with its overrides |
 | the name of each input (`modus`, `lexpkgs`) | `inputs.<name>` |
-| the names of the evaluation (`lexicon`, `plan`, `declaration`, `github`, `git`, `archive`, `github_release`, `here`, `import`, `module`, `recipe`, `store`, `map`) | as in [declarations.md](declarations.md), "Lex: the console with eight forms of grammar and the names of the evaluation" |
+| the names of the evaluation (`lexicon`, `plan`, `declaration`, `github`, `git`, `archive`, `github_release`, `here`, `import`, `module`, `recipe`, `linux_build`, `store`, `map`) | as in [declarations.md](declarations.md), "Lex: the console with eight forms of grammar and the names of the evaluation" |
 
 - **The order of a lookup.** A `let` binding or a parameter hides a name, as today; then the names of the evaluation; then the input names.
+- **`linux_build` is a name of the evaluation.** It gives a recipe of the guest builder, which the service `recipes` holds ([recipes.md](recipes.md), "The guest builder in the service"). The lexicon of modus makes its catalog with it, so no catalog can give it, as for the source functions.
 - **An input with the name of a name of the evaluation is refused** with `Input_Name_Reserved`. Such an input gives `github` or `here` two meanings in one file.
 - **The input names are known with no force of a value**: they are the fields of the shape of the record `inputs`. A name that is no input is refused with `Unknown_Name` and the nearest names.
 
@@ -144,14 +225,14 @@ lexicon {
   source = here(),
   inputs = {
     modus   = github("sachahjkl/modus", newest_tag = "v{version}", signed_by = ed25519:3b6a…),
-    old     = declaration(blake3:9f2c…),        // the catalog of an older release, alone
+    old     = declaration(blake3:9f2c…),        // the source of an older release of modus
     lexpkgs = github("sachahjkl/lexpkgs") with { inputs.modus = modus },
   },
   outputs = {
     default = lexpkgs.lua,
     zstd    = lexpkgs.zstd,
     probe   = modus.catalog.c.module(here(), "probe.c"),
-    probe_on_old = old.c.module(here(), "probe.c"),
+    probe_on_old = old.catalog.c.module(here(), "probe.c"),
   },
   development = { modules = [lexpkgs.lua], stores = [store("kiln", .Read | .Write)] },
 }
@@ -171,7 +252,7 @@ lexicon {
 }
 ```
 
-- **Two catalogs.** `kiln` builds `probe` with the catalog of the newest signed release of modus, and `probe_on_old` with the catalog of an older release, named by the hash in its release notes. `old` is a catalog record, not a lexicon, so `old.c.module` reads it with no `catalog`.
+- **Two catalogs.** `kiln` builds `probe` with the catalog of the newest signed release of modus, and `probe_on_old` with the catalog of an older release. `old` is the lexicon of modus at that release, named by the tree hash of its source in its release notes. Each `c.module` is a recipe whose C tools are the output entries of the system recipe of its release, so `probe` and `probe_on_old` have two recipe hashes, and each substitutes from the realisation of its own release.
 - **The override.** `kiln.zstd` forces `inputs.lexpkgs` of `kiln`: the reference (the tree of the pin of `lexpkgs`, override `inputs.modus = modus`). In it, `modus` of `lexpkgs` is the modus of `kiln`, not its own pin at `v0.116.0`. That pin is not read, and its tree is not fetched. `lua` and `zstd` get the builders of the catalog of `kiln`.
 - **Two levels.** `gt` of `lexpkgs` has the override `inputs.modus = modus`, where `modus` is the input of `lexpkgs`: the modus of `kiln`. The modus of `kiln` reaches `gt` through the override that `lexpkgs` wrote, with nothing more in `kiln`.
 - **The outermost decides.** If `kiln` also writes `inputs.gt.inputs.modus = other` on `lexpkgs`, the reference of `gt` holds two overrides of `inputs.modus`, that of `lexpkgs` then that of `kiln`: `other` decides.
@@ -189,6 +270,7 @@ lexicon {
 
 - **One pin for each input source that needs a resolve**: its provenance (`address`, `branch` when the default branch was followed, `commit`, `version` for `newest_tag`, `signature` for a signed input) and its `tree`.
 - **No pin for `declaration(hash)`**: the hash is its own pin.
+- **The pin of modus names its source.** It holds the commit, the version, the signature and the tree of the source of modus. It names no catalog file and no module hash: the catalog follows from the tree.
 - **No line for an override whose value is a declaration value.** `lexicon.lex` shows the override, and the pins of the parent already fix each value that it names.
 - **A nested pin for an override whose value is an input source.** The parent resolves it, so the pin is in the `pins.lex` of the parent, under the path of the override:
 
@@ -259,6 +341,13 @@ The release pointer stays what a release signs and puts on the object cache, whi
 - **One `here()` for the whole evaluation.** With it, a sub-lexicon reads the tree of its parent.
 - **A function of the parent in an override.** It has no hash, so the identity of the reference cannot name it.
 - **A key in a text (`signed_by = "ed25519:…"`).** A grammar inside a text, which the evaluator does not check.
+- **A `catalog.lex` of module hashes, committed in the release commit.** It puts results of a build in the source, it makes `modustool ship` run a release build, and the release must stop when a second build differs from the file. It is also a mechanism of its own beside the recipes and the caches, which already state a result.
+- **The catalog as a file of the release assets only.** No lexicon names it by the hash of a source, the host of the downloads becomes its place, and it is again a file of results beside the realisations.
+- **A catalog repository separate from modus.** The catalog lists what the build of modus produces, so its recipes change with the source of modus, in the same commit. A second repository moves apart from it. Another catalog is another lexicon, whose outputs read `modus.catalog`, as `gt.overlay(modus.catalog)` does.
+- **A record of the catalog alone, named by its hash (`declaration(blake3:<catalog>)`).** A second identity of a value that the source of modus already names. It needs a writer at each release, and its functions (`c.module`) have no serial form (`Unserializable_Value`).
+- **One recipe for each module of the system.** It needs the imports of each module in Lex, a second description of the build beside the tool. It gives cheaper local builds; it waits for a build graph of the tool that is a value of Lex.
+- **A realisation signed by the cache signing key inside the boot image.** The job that builds the image never holds that key. The system description already covers the image, and the boot program checks it.
+- **A check in the release workflow that compares a committed catalog with a second build.** A release then stops for a fact that a recipe already fixes. `reproducibleCheck` compares two builders before any release.
 
 ## Subtle points and hazards
 
@@ -267,6 +356,10 @@ The release pointer stays what a release signs and puts on the object cache, whi
 - **The first update of an input of modus resolves the whole source tree** to hash it. Later evaluations, here and on other machines, fetch only the objects that they reach.
 - **A key that a publisher replaces** changes `signed_by` in each lexicon that names it: a review shows it as one line. The key of the tags of modus is in its release notes.
 - **A later name of the evaluation refuses a lexicon with an input of that name.** Such a name comes with a release and its changelog fragment.
+- **The realisation of a release is a claim of its publisher.** Its signer says who built it, not that the build is right. `reproducibleCheck` compares two host builders; the tier 2 of the bootstrap compares the host with the guest.
+- **A move of the toolchain seed moves each recipe of the catalog.** The outputs stay when the new toolchain gives the same bytes; the realisations are new.
+- **A local build of one module of the system is the build of the whole system.** That is the cost of one description of the build. A machine that cannot pay it uses `Cache_Only`, or the realisation of its boot image.
+- **The catalog of the running system needs no cache.** The realisation of origin `Boot_Image` covers each module that the machine already holds. A module of another release needs that release's realisation, or a build.
 - **The host tier** writes `modus = github("sachahjkl/modus", …)` in the `lexicon.lex` of this repository only when a host build needs the catalog of a release; it reads `github` as a name of the evaluation, as modus does.
 
 ## The tests that must break the design
@@ -288,20 +381,28 @@ Each test gives an input that the design must refuse, and checks the refusal, it
 - **`newest_tag` when the host shows only a tag older than the pin**: `lexicons.update` refuses it, and the pin does not move.
 - **`github("o/r", branch = "a", tag = "b")`**: refused, with the two references.
 - **`here()` in a sub-lexicon** gives the tree of the sub-lexicon, never the tree of its parent.
+- **A realisation of the system recipe signed by a key that the policy does not trust**: refused with `Untrusted_Signer`, not kept, the signer named in the log; `Cache_Only` then refuses with the recipe named, and nothing is delivered.
+- **A realisation whose output tree has no entry that the catalog reads** (`modules.consol`): refused with `Entry_Absent`, the recipe and the name, and no module is delivered.
+- **A toolchain seed whose bytes do not give its pin**: the fetch refuses it. The check `toolchain` of the flake fails when the store paths of the toolchain do not give the pin.
+- **A boot image whose `modus_source` changed by one byte**: the boot program refuses the system description, and no realisation of origin `Boot_Image` exists.
+- **The hash of the system recipe that the job `build` writes**, against the hash that `declaration_eval` gives on modus for the same tree: one conversion of a recipe, so one hash, or the release stops before the job `cache`.
+- **`lexicons.new` on a machine with no network**, last: it writes the two files, `modus.catalog.c.builder` substitutes from the boot image, and no connection opens.
 
 ## The layers
 
 Each layer adds one capability to a system that works:
 
 1. The rename: `lexicon`, `lexicon.lex`, the service `lexicons`, and the glossary, in the code and in the guides.
-2. The catalog of each release: `catalog.lex` in the release commit, its objects on the object cache, its hashes in the notes, its objects in the release image.
-3. The evaluator: the binding of `inputs`, of the input names and of the pins of each declaration reference; the value of a lexicon as its outputs; `declaration(…)` through the pins; `here()` of each declaration; the output of an input as a declaration reference; `Tree_Absent`.
+2. The evaluator: the binding of `inputs`, of the input names and of the pins of each declaration reference; the value of a lexicon as its outputs; `declaration(…)` through the pins; `here()` of each declaration; the output of an input as a declaration reference; `Tree_Absent`.
+3. The catalog as recipes: an output entry as an input of a recipe; `linux_build`; the lexicon of modus with the toolchain seed and `catalog`; the check `toolchain` of the flake; the resources `modus_source` and `release_source`; the realisation of origin `Boot_Image`; the realisation of the system recipe that the job `cache` signs and puts. It needs the binding of `inputs` of layer 2, since the lexicon of modus reads its seed.
 4. The source functions `github`, `git` and `archive` with `signed_by` and the default branch, `lexicons.update` that resolves them, `lexicons.new`, and the lexicons of `src/outside/projects` that read `modus`.
 5. The overrides through declaration references, with their nested pins.
 6. One form, one reader and one writer of `pins.lex`.
 
 ## State
 
-Built: the dotted path on the right of `with` in the parser and in the evaluator, for records; the catalog declaration of each build (`build/catalog.lex`, `build/catalog_release.lex`); the canonical pins form and `modustool pins` of the host tier.
+Built: the dotted path on the right of `with` in the parser and in the evaluator, for records; the canonical pins form and `modustool pins` of the host tier.
 
-Left: each layer above. Today `declaration_eval` binds only `catalog`, to the `catalog.lex` of its bundle; `inputs` and `declaration(…)` through the pins are not wired; `inputs = { modus = catalog }` is refused with `Unserializable_Value`; `here()` is one tree for the whole evaluation; the catalog of a release is not published; `src/outside/projects/db_browser/project.lex` names `.read` and `.write`.
+Built, and removed by layer 3: the catalog declarations of each build, `build/catalog.lex` and `build/catalog_release.lex`, which `tools/modustool/build/system_catalog.odin` writes with the hash of each module (`module(blake3:…)`). They serve the console as its transient catalog and the host tests of the projects. Layer 3 removes them with their generator: the console reads the transient catalog through `modus_source`, and the host tests evaluate the lexicon of modus with the tree of the source and the realisation of the build. No file of the hashes of results remains, in the repository or in `build/`.
+
+Left: each layer above. Today `declaration_eval` binds only `catalog`, to the `catalog.lex` of its bundle; a recipe refuses another recipe among its arguments (`Unsupported_Argument`); the release volume adds three resources, and no `release_source` ([../infrastructure/release_image.md](../infrastructure/release_image.md), "What the release command refuses"); `inputs` and `declaration(…)` through the pins are not wired; `inputs = { modus = catalog }` is refused with `Unserializable_Value`; `here()` is one tree for the whole evaluation; the catalog of a release is not published; `src/outside/projects/db_browser/project.lex` names `.read` and `.write`.

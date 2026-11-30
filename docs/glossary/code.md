@@ -828,7 +828,7 @@ Do not use: staged rollback, rollback request.
 
 A catalog declaration is a declaration whose value is a record of recipes, modules and functions.
 
-A declaration takes the recipes, the tools and the functions that it uses from catalog declarations. The catalog of the system is the output `catalog` of the lexicon of modus, which a lexicon takes as any input: `modus.catalog.c.module(here(), "tool.c")`. `gt.overlay(modus.catalog)` and `modus.catalog with { odin = … }` give a new catalog declaration. It is not the catalog of an information function, which is the modules that a process can see.
+A declaration takes the recipes, the tools and the functions that it uses from catalog declarations. The catalog of the system is the output `catalog` of the lexicon of modus, which a lexicon takes as any input: `modus.catalog.c.module(here(), "tool.c")`. It holds recipes, never the hash of a result. `gt.overlay(modus.catalog)` and `modus.catalog with { odin = … }` give a new catalog declaration. It is not the catalog of an information function, which is the modules that a process can see.
 
 The design: `src/md/features/lexicon_inputs.md`, "The catalog of modus is an output of the lexicon of modus".
 
@@ -874,7 +874,7 @@ Do not use: stub catalog, fake catalog.
 
 ### Transient catalog
 
-The transient catalog is the catalog declaration of the release that a machine runs, which the console names `catalog`.
+The transient catalog is the catalog declaration of the release that a machine runs, which the console names `catalog`: the output `catalog` of the source of modus that its boot image names.
 
 A system update changes it. Only the console reads it: a plan written at the console records its hash. A declaration has no name `catalog`, so a lexicon does not move when the system moves; it reads `modus.catalog` at a pinned release. It is not the output `catalog` of the lexicon of modus.
 
@@ -998,7 +998,7 @@ Do not use: derivation, build script, makefile.
 
 A realisation is a signed record that says which output a recipe gave: the recipe hash, the output hash, the builder hash, and the key and the signature of its signer.
 
-A machine that holds a realisation and its output skips the build. A realisation is used only when a key that the substitution policy trusts signed it; a fetch needs none, because its recipe holds its output hash. Two realisations of one recipe with two outputs give the log fact `Realisation_Disagreement`.
+A machine that holds a realisation and its output skips the build. A realisation is used only when a key that the substitution policy trusts signed it; a fetch needs none, because its recipe holds its output hash. The realisation in a boot image has no signature: the system description covers it (origin `Boot_Image`). Two realisations of one recipe with two outputs give the log fact `Realisation_Disagreement`.
 
 The design: `src/md/features/recipes.md`.
 
@@ -1013,6 +1013,26 @@ A realisation names its recipe by hash only. A publisher puts the recipe object 
 The design: `src/md/infrastructure/cache_browser.md`, "A realisation and its recipe".
 
 Do not use: recipe file, recipe manifest, derivation.
+
+### Output entry
+
+An output entry is the entry of one name in the output of a recipe, written `r.name` in Lex, and used as a value, an input or a builder.
+
+An input table names it by the recipe hash of `r` and the name, never by its output hash, so an evaluation computes each recipe hash with no build and no cache. Before a build, the service `recipes` realises `r` and gives the builder the object of the entry. Each module of the catalog of modus is an output entry of the system recipe: `modus.catalog.modules.console`. It is not a module file named by its hash, `module(blake3:…)`.
+
+The design: `src/md/features/recipes.md`, "An output entry as an input".
+
+Do not use: output path, derivation output, build product.
+
+### System recipe
+
+The system recipe is the recipe of the guest builder in the lexicon of modus whose output is the tree of the module files of the release boot image and of the thin libc.
+
+Its inputs are the toolchain seed and the source tree of modus, by their tree hashes, and its command is the build of the tool. The catalog of modus is its output entries. A release puts its realisation on the object cache, and a boot image holds the realisation of the system recipe that built it. One recipe for the whole system keeps one description of the build, the tool; the cost is that a local build of one module builds the system.
+
+The design: `src/md/features/lexicon_inputs.md`, "The lexicon of modus".
+
+Do not use: system derivation, release build (for this), catalog build.
 
 ### Builder
 
@@ -1113,6 +1133,16 @@ In the chain of live-bootstrap, it is hex0, about 500 bytes, which reads hexadec
 The design: `src/md/features/bootstrap.md`.
 
 Do not use: seed (for this), bootstrap binary, trusted compiler.
+
+### Toolchain seed
+
+The toolchain seed is the one input of the lexicon of modus that no recipe of modus makes: the compilers and the guest image of the build, in one archive pinned by its tree hash.
+
+It holds the Odin fork, LLVM, clang, and the kernel and the initial archive of the guest, as the flake builds them. The system recipe takes it with the source of modus. Its pin moves when the toolchain changes, never at a release, and the check `toolchain` of the flake refuses a build whose toolchain does not give the pin. It is the end of tier 1 of the bootstrap; tier 2 replaces it with recipes from the bootstrap seed. It is not the bootstrap seed, which a reader checks byte by byte.
+
+The design: `src/md/features/lexicon_inputs.md`, "The lexicon of modus".
+
+Do not use: bootstrap tools, stdenv, seed (for this).
 
 ### Self-hosting
 
