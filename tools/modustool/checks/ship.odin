@@ -156,8 +156,16 @@ ship_restore :: proc() {
 // passed the full check before ship is not the commit that ships. Each result
 // that this build makes goes to the binary cache, so the release workflow
 // substitutes it and runs no machine of its own (src/md/infrastructure/releases.md).
+//
+// Plan value: two builds at a time, each with at most 8 threads. With the
+// default of Nix (as many builds as threads, each with every thread), the
+// compiles starved the machine parts of a 16-thread host of their processor
+// past the hang bound of a step, and two parts failed for that cause alone.
+SHIP_CHECK_BUILDS_AT_ONCE :: "2"
+SHIP_CHECK_THREADS_PER_BUILD :: "8"
+
 ship_check_command :: proc() -> []string {
-	return command_words("nix", "build", "--no-link", "--keep-going", ".#checks.x86_64-linux.pre-commit", ".#checks.x86_64-linux.static", ".#checks.x86_64-linux.boot-test")
+	return command_words("nix", "build", "--no-link", "--keep-going", "--max-jobs", SHIP_CHECK_BUILDS_AT_ONCE, "--cores", SHIP_CHECK_THREADS_PER_BUILD, ".#checks.x86_64-linux.pre-commit", ".#checks.x86_64-linux.static", ".#checks.x86_64-linux.boot-test")
 }
 
 // The commands that publish one release, in their order. The add names the

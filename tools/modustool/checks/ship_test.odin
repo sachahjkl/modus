@@ -86,7 +86,7 @@ ship_plan_is_one_atomic_push_of_a_signed_tag :: proc(t: ^testing.T) {
 	testing.expect_value(t, command_text(undo[0]), "git tag -d v0.93.0")
 	testing.expect_value(t, command_text(undo[1]), "git reset -q --hard HEAD~1")
 	// The checks of the flake run on the release commit, before its tag.
-	testing.expect_value(t, command_text(ship_check_command()), "nix build --no-link --keep-going .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static .#checks.x86_64-linux.boot-test")
+	testing.expect_value(t, command_text(ship_check_command()), "nix build --no-link --keep-going --max-jobs 2 --cores 8 .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static .#checks.x86_64-linux.boot-test")
 	testing.expect_value(t, command_text(ship_fetch_command()), "git fetch -q --tags origin master")
 	testing.expect_value(t, command_text(ship_holds_remote_command()), "git merge-base --is-ancestor origin/master HEAD")
 	testing.expect_value(t, command_text(ship_merge_command()), "git merge -q --no-edit origin/master")
