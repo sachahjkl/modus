@@ -1,37 +1,37 @@
 measure record 1
-time 2026-11-28 19:59 UTC
+time 2026-11-30 08:44 UTC
 release 0.115.0
-commit 9583ed1cbf23d6bed936200fec54e520abd5aab0
+commit d8d0a941f50d0e160d44d4b659cc65cc8d5d2f5c
 tree clean
 host Intel(R) Xeon(R) E-2388G CPU @ 3.20GHz, 16 logical processors; QEMU with KVM
-checks 17320
+checks 17322
 number Kernel entries in one second, with 1, 2 and 4 processes that each take the locks of their own objects
 log build/test_output_measure.txt
 line 195
 matching 1
 machine The machine of `modustool measure`: a measure run, only the desktop and the process that measures run
-text [locks] locks: kernel entries in one second, each locker on its own objects: 1 locker 3915306, 2 lockers 7214293, 4 lockers 14220373
+text [locks] locks: kernel entries in one second, each locker on its own objects: 1 locker 3935786, 2 lockers 7148160, 4 lockers 13874346
 number Reads of the time in one second from the time page, with no kernel entry
 log build/test_output_measure_time_page.txt
 line 196
 matching 1
 machine The machine of `modustool measure time_page`: a measure run, only the desktop and the process `time_page` run
-text [time_page] time_page: the time page: 1167118011 reads in one second, 0 kernel entries for one million reads
+text [time_page] time_page: the time page: 1165418466 reads in one second, 0 kernel entries for one million reads
 number Wakes in one second of two threads that wake each other on a busy machine, under the strategy EEVDF
 log build/test_output_scheduler_1.txt
-line 225
+line 226
 matching 1
 machine The machine of `modustool measure scheduler`: a measure run, only the desktop and the process `scheduler` run
-text [scheduler] scheduler: EEVDF: two threads that wake each other, a spinner on each processor: 96976 wakes in one second (38671 stints ended on the processor of the waker, 88 by an interrupt, 365 moves); a thread that sleeps 2 ms among 8 spinners: late by 297 us in the middle, 1242 us at worst
+text [scheduler] scheduler: EEVDF: two threads that wake each other, a spinner on each processor: 90257 wakes in one second (34869 stints ended on the processor of the waker, 65 by an interrupt, 336 moves); a thread that sleeps 2 ms among 8 spinners: late by 976 us in the middle, 2120 us at worst
 number One glyph of the vector font, from its outline and from the glyph cache
 log build/test_output_main_notes_editor_inspect_and_ui.txt
 line 939
 matching 1
 machine The `main_notes_editor_inspect_and_ui` shard of `modustool test`
-text [vector_glyphs] vector_glyphs: one glyph from its outline, in fixed point, with the stripes (the least of batches): scale 1 3374 ns, scale 2 8150 ns, scale 3 14928 ns; from the private glyph cache: 444 ns; Spleen 8x16: 23 ns
+text [vector_glyphs] vector_glyphs: one glyph from its outline, in fixed point, with the stripes (the least of batches): scale 1 3481 ns, scale 2 8312 ns, scale 3 15300 ns; from the private glyph cache: 447 ns; Spleen 8x16: 23 ns
 number The handles and the mappings of the root service in the main test, after the stop of the asker of the record outputs
 log build/test_output_main_log_and_streams.txt
-line 4834
+line 4835
 matching 1
 machine The `main_log_and_streams` shard of `modustool test`
 text [root] root: the tables of this service after the stop of output_wiring: 138 handles, 49 of them prepared parts, and 50 mappings, of 1024 each
@@ -40,97 +40,97 @@ log build/test_output.txt
 line 418
 matching 7
 machine The main machine of `modustool test`, while the other processes of the test run
-text [compositor] compositor: a full frame of 1920x1080 with 5 windows in 2118 us
+text [compositor] compositor: a full frame of 1920x1080 with 5 windows in 2236 us
 number A clear and a present of a frame of 1920 x 1080 on the processor
 log build/test_output_measure.txt
 line 299
 matching 1
 machine The machine of `modustool measure`: a measure run, only the desktop and the process that measures run
-text [processor_frame] processor_frame: measure: a clear and a present of 1920x1080: least 437.9 us, median 450.6 us, 2219 frames in one second at the median, over 21 frames
+text [processor_frame] processor_frame: measure: a clear and a present of 1920x1080: least 446.6 us, median 456.2 us, 2191 frames in one second at the median, over 21 frames
 number A full frame of the compositor at 1920 x 1080 with 4 windows, on the processor
 log build/test_output_measure.txt
 line 300
 matching 1
 machine The machine of `modustool measure`: a measure run, only the desktop and the process that measures run
-text [processor_frame] processor_frame: measure: a full frame of the compositor at 1920x1080 with 4 windows: least 1764.3 us, median 1817.6 us, 550 frames in one second at the median, over 21 frames
+text [processor_frame] processor_frame: measure: a full frame of the compositor at 1920x1080 with 4 windows: least 1822.1 us, median 1864.6 us, 536 frames in one second at the median, over 21 frames
 number A frame of the compositor at 1920 x 1080 in its damage, on the processor
 log build/test_output_measure.txt
 line 301
 matching 1
 machine The machine of `modustool measure`: a measure run, only the desktop and the process that measures run
-text [processor_frame] processor_frame: measure: a frame of the compositor at 1920x1080 with 4 windows in its damage of 2 rectangles, 122432 pixels: least 145.9 us, median 154.1 us, 6486 frames in one second at the median, over 21 frames
+text [processor_frame] processor_frame: measure: a frame of the compositor at 1920x1080 with 4 windows in its damage of 2 rectangles, 122432 pixels: least 150.0 us, median 155.1 us, 6445 frames in one second at the median, over 21 frames
 number The execution of a draw table of a desktop at 1920 x 1080, on the processor
 log build/test_output_measure.txt
 line 302
 matching 1
 machine The machine of `modustool measure`: a measure run, only the desktop and the process that measures run
-text [processor_frame] processor_frame: measure: the execution of a draw table of 1920x1080 with 339 records: 38 opaque rectangles and gradients, 120 texts in the font of the cells, 144 in the interface font, 12 opaque pictures, 25 rectangles and pictures with alpha: least 2912.9 us, median 2921.4 us, 342 frames in one second at the median, over 21 frames
+text [processor_frame] processor_frame: measure: the execution of a draw table of 1920x1080 with 339 records: 38 opaque rectangles and gradients, 120 texts in the font of the cells, 144 in the interface font, 12 opaque pictures, 25 rectangles and pictures with alpha: least 2894.1 us, median 2901.3 us, 344 frames in one second at the median, over 21 frames
 number The time of a frame of the compositor, from the first record that it reads to the flip
 log build/test_output_measure.txt
 line 306
 matching 3
 machine The machine of `modustool measure`: a measure run, only the desktop and the process that measures run
-text [compositor] compositor: measure: the time of a frame, from the first record that the compositor reads to the flip: least 43.4 us, median 128.8 us, over 64 frames
+text [compositor] compositor: measure: the time of a frame, from the first record that the compositor reads to the flip: least 45.3 us, median 81.7 us, over 64 frames
 number The time of a key to the screen, through the console
 log build/test_output_measure.txt
 line 307
 matching 3
 machine The machine of `modustool measure`: a measure run, only the desktop and the process that measures run
-text [compositor] compositor: measure: the time of a key to the screen, from its record in the input service to the flip that shows it: least 410.8 us, median 1104.0 us, over 17 keys
+text [compositor] compositor: measure: the time of a key to the screen, from its record in the input service to the flip that shows it: least 414.1 us, median 1128.5 us, over 16 keys
 number The start of a window, from Process_Start to its first frame
 log build/test_output_measure.txt
 line 192
 matching 1
 machine The machine of `modustool measure`: a measure run, only the desktop and the process that measures run
-text [compositor] compositor: measure: the start of the window locks, from Process_Start to its first frame: 9658.3 us
+text [compositor] compositor: measure: the start of the window locks, from Process_Start to its first frame: 9473.0 us
 number Blocks read in one second from a virtio disk, through the block service in user space
 log build/test_output_measure_disk.txt
 line 201
 matching 1
 machine The machine of `modustool measure disk`: a measure run, only the desktop and the process `disk` run
-text [disk] disk: read, 1 block in each request, 32 in flight: 724206 blocks in one second, kernel entries for 100 requests: 7 of this process, 13 of the block service, 0 errors
+text [disk] disk: read, 1 block in each request, 32 in flight: 670227 blocks in one second, kernel entries for 100 requests: 7 of this process, 13 of the block service, 0 errors
 number 1000 commits of a process to its private store, one commit for each step
 log build/test_output_persist_1.txt
 line 199
 matching 1
 machine The first machine of the test of persistence of `modustool test`, on a new data disk
-text [persistence_check] persistence_check: count 1000, stopped: 1000 commits in 12015 ms
+text [persistence_check] persistence_check: count 1000, stopped: 1000 commits in 11468 ms
 number The header and the checksum of one UDP datagram, in the process that sends it
 log build/test_output_network.txt
 line 221
 matching 1
 machine The network machine of `modustool test`: the remote is the peer of the tool, on the loopback of the host
-text [net] net: the header and the checksum of a datagram of 1472 bytes: 477 ns, in this process (no offload)
+text [net] net: the header and the checksum of a datagram of 1472 bytes: 437 ns, in this process (no offload)
 number The round trip of one UDP datagram
 log build/test_output_network.txt
 line 222
 matching 1
 machine The network machine of `modustool test`: the remote is the peer of the tool, on the loopback of the host
-text [net] net: the round trip of one datagram of 64 bytes: 24 us at least, 32 us in the middle, over 1000
+text [net] net: the round trip of one datagram of 64 bytes: 30 us at least, 35 us in the middle, over 1000
 number UDP datagrams in one second, with 64 in flight
 log build/test_output_network.txt
 line 226
 matching 1
 machine The network machine of `modustool test`: the remote is the peer of the tool, on the loopback of the host
-text [net] net: a burst with 64 datagrams in flight: 172094 datagrams in one second, sent and answered, 0 lost
+text [net] net: a burst with 64 datagrams in flight: 171848 datagrams in one second, sent and answered, 0 lost
 number TCP: 1 MiB that the process `fetch` receives from a server of the host
 log build/test_output_tcp_real.txt
 line 269
 matching 1
 machine The machine of `modustool test` with QEMU user networking: the remote is the TCP of the host, through libslirp
-text [fetch] fetch: GET /large: 1048576 bytes, fnv1a64 e7867887f2822325 as expected, 158.70 MB/s
+text [fetch] fetch: GET /large: 1048576 bytes, fnv1a64 e7867887f2822325 as expected, 186.56 MB/s
 number TCP: 1 MiB that the process `fetch` sends to a server of the host
 log build/test_output_tcp_real.txt
 line 270
 matching 1
 machine The machine of `modustool test` with QEMU user networking: the remote is the TCP of the host, through libslirp
-text [fetch] fetch: POST /sink, 1 MiB: the remote got the same hash, 21.01 MB/s
+text [fetch] fetch: POST /sink, 1 MiB: the remote got the same hash, 22.53 MB/s
 number ChaCha20-Poly1305: the seal of one QUIC datagram of 1200 bytes, through the module `cryptography`
 log build/test_output_cryptography.txt
 line 191
 matching 1
 machine The machine of `modustool test crypto`
-text [cryptography_vectors] cryptography_vectors: seal ChaCha20-Poly1305: 2512 ns for 1200 bytes, 477 MB/s
+text [cryptography_vectors] cryptography_vectors: seal ChaCha20-Poly1305: 2685 ns for 1200 bytes, 446 MB/s
 number The same bytes after a second build
 log build/reproducible_build.txt
 line 1
@@ -142,18 +142,18 @@ log build/log_measures.txt
 line 1
 matching 1
 machine Written by `modustool test`, after the main machine, from its serial log and the module files of the build
-text modustool: measure: the records of the log of build/test_output.txt: 14 up to "kernel: ok", 124 up to "root: the machine is usable"
+text modustool: measure: the records of the log of build/test_output.txt: 14 up to "kernel: ok", 126 up to "root: the machine is usable"
 number The module files of the root service and of the compositor
 log build/log_measures.txt
 line 2
 matching 1
 machine Written by `modustool test`, after the main machine, from its serial log and the module files of the build
 text modustool: measure: the module files: root 1461489 bytes, 913408 bytes of code; compositor 891371 bytes, 688128 bytes of code
-boot kernel: boot: firmware: 507468 us
-boot kernel: boot: boot program: load the kernel, the boot image: 50426 us
-boot kernel: boot: boot program: page tables, memory map, jump: 34385 us
-boot kernel: boot: kernel: page frames, kernel page table: 4060 us
-boot kernel: boot: kernel: first processor, timer: 15819 us
-boot kernel: boot: kernel: other processors: 33043 us
-boot kernel: boot: kernel: root service: 3047 us
+boot kernel: boot: firmware: 511254 us
+boot kernel: boot: boot program: load the kernel, the boot image: 50285 us
+boot kernel: boot: boot program: page tables, memory map, jump: 35172 us
+boot kernel: boot: kernel: page frames, kernel page table: 4039 us
+boot kernel: boot: kernel: first processor, timer: 13880 us
+boot kernel: boot: kernel: other processors: 33052 us
+boot kernel: boot: kernel: root service: 2095 us
 end
