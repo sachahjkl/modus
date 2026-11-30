@@ -6,6 +6,14 @@ The project has steps, not separate releases. The merge of step N on `master` is
 
 What is not in a release yet is in `changelog.d/`, one fragment for each change. `modustool ship` writes a release from the fragments, commits it, tags it and pushes it. Nobody edits this file by hand.
 
+## [0.117.0] - 2026-11-30 13:47
+
+### Fixed
+
+- **CI and release workflows split heavy builds across separate runners.** `systemBuild`, host tests, and `reproducibleCheck` now run in separate `--max-jobs 1` GitHub Actions jobs instead of competing inside one 16 GB runner, preventing OOM kills when a commit rebuilds the system, and `ci.yml` ignores `v*` tag pushes already checked by `release.yml`.
+- **Intel `rdseed` retries in the `random` test and cross-CPU QMP boot-snapshot fallback.** The `random` machine test no longer requires zero transient `rdseed` underflow retries (which Intel hardware DRNG emits legitimately while collecting all 8 good 64-bit hardware entropy values), and `main_*` test shards now fall back cleanly to a cold boot when a substituted QMP snapshot was captured on another CPU vendor.
+- **Each release publishes its image again.** `modustool ship` builds the checks of the flake on the release commit before it makes the tag, and pushes nothing when a check fails. The release workflow then takes the machine test results from the binary cache, so a tag no longer ends as a release with no image, as from 0.106.0 to 0.116.0.
+
 ## [0.116.0] - 2026-11-30 08:48
 
 ### Added
@@ -2199,6 +2207,7 @@ What is not in a release yet is in `changelog.d/`, one fragment for each change.
 - **The desktop**: the compositor with a bar, a clock, windows, focus, drag and close; it draws only the damaged rectangles. The programs `monitor`, `plasma`, `life`, `paint` and `temple`; `fault` shows that a fault stops one program only.
 - **The module format**: a module is named by the BLAKE3 hash of its content. The kernel tool converts a linked ELF image to a module, builds the boot image, and tests the machine under QEMU.
 
+[0.117.0]: https://github.com/sachahjkl/modus/releases/tag/v0.117.0
 [0.116.0]: https://github.com/sachahjkl/modus/releases/tag/v0.116.0
 [0.115.0]: https://github.com/sachahjkl/modus/releases/tag/v0.115.0
 [0.114.0]: https://github.com/sachahjkl/modus/releases/tag/v0.114.0
