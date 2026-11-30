@@ -11,8 +11,25 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 - **A resize of the window during the boot.** A change of the size of the display while the system starts does not stop the start.
 - **A pass over every window of the desktop.** Each window is used as a principal uses it, and each defect becomes an entry of this file, so a release shows no defect that a first user finds in ten minutes.
 
+- **Typed exports for the C programs.** The exports of zstd, Lua and the C programs take typed bytes and records and give an error record, as SQLite does, so a call host checks and isolates each call and a size is never read as an error. Their sources move to lexpkgs, and modus takes them from there.
+- **A bootstrap check that compares real outputs.** The check of the bootstrap chains compares the hashes of the compilers that each stage really built, in place of hashes of labels that always agree; the state of Tier 2 says which stages ran in a guest and which on the host.
+- **One Lex parser.** The `projects` service reads the typed output of `declaration_eval` for `pins.lex`, in place of a second parser of its own, so each refusal names its line and its column.
+- **A verify build that refuses with nothing to compare.** `recipes.build` in the mode `Verify` refuses when no signed realisation was found, in place of a local build that reports success.
+- **A Lex guide that describes what exists.** `docs/LEX.md` describes the commands of `projects` and `recipes` that exist, and `follow` checks its publisher, so each example of the guide evaluates.
+- **A close that keeps the work.** The close button asks the process to stop and waits a bounded time, so a process keeps its last change before it stops.
+- **Workspaces and bar edges that do what they say.** A workspace shows only its windows and a window moves between workspaces; the bar offers only the edges that it draws.
+- **A debugger window that never blocks.** The debugger window calls the debugger service off the window thread, with a bound on each call, and shows the sentence of each refusal.
+- **Windows of the system built from the interface library.** Settings, inspect, monitor, manual, unlock and remote use the widgets of the interface library: text fields, tables that scroll and sort, copy, and no demonstration data in a tool of the system.
+- **No code that claims a feature it does not have.** The machine-check hook of the kernel, the unwired contract packages, the claim of the storage history and the claim of a live NVMe driver go, or get their wiring and a machine test.
+- **Doom that starts.** The image ships a free WAD, or doom imports one through the powerbox.
+- **A text area that edits text.** `interface.text_area` wraps, pastes, copies the selection, types Latin-1, moves by character and places the caret by the font.
+- **A browser test that runs a browser.** The part `browser_machine` gets Chromium in its derivation and fails when no browser is found.
+
 ## Next
 
+- **Exact causes in each refusal.** The guest builder, the SQLite adapter, `c_builder`, the TPM flush, the entropy ring border, the block device faults and the partial switches of the contract packages report the cause that happened, and a failed write leaves no part of an object.
+- **Lex input under the fuzzer, with places in each refusal.** Fuzz targets read Lex lines, declaration bundles and outputs, and each refusal names its file, its line and its column.
+- **Small defects of the desktop.** Fixed windows hide maximize, the protected field hides its text, the powerbox picker has a bound, the menus show titles, notifications can be dismissed, and the names in settings are complete words.
 - **Tier 2 guest bootstrap stages 6 to 8 (`gcc` to `Odin`).** Execute the remaining Tier 2 stages (`gcc` → `LLVM 18` → `Odin`) inside `guest_builder` once pinned upstream source archives and multi-hour guest build budgets are provisioned, building on the verified `hex0` → `catm` → `M2-Planet` → `mes` → `tcc` stages and `chibicc`-compiled `lua`, `zstd`, and `sqlite` modules. [Design](src/md/features/bootstrap.md)
 - **The native viewer of the remote display.** A principal sees and drives the desktop of a machine from a program of its own on Linux, macOS and Windows that uses gui_toolkit, with the key that it allowed, in place of the peer of the tool. [Design](src/md/features/remote_display.md)
 
