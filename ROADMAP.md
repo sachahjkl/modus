@@ -4,6 +4,14 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Now
 
+- **A focus ring only after keyboard navigation.** A click on an element gives it the focus with no outline; Tab and the other keys that move the focus show it, as `:focus-visible` does in a browser. [Design](src/md/features/accessibility.md)
+- **A log window built from the interface library.** The log window shows the records in a table with filters by level and process, a search, a follow mode and a detail pane, with keyboard access to everything.
+- **A console that closes without stopping the machine.** Closing a console window leaves the rest of the desktop running.
+- **Console lines that wrap.** A long line of the console continues on the next rows and wraps again at a resize, in place of a mark of overflow.
+- **A text editor for daily use.** The editor has selection, the clipboard, undo, find and replace, go to line, line numbers and indentation.
+- **A resize of the window during the boot.** A change of the size of the display while the system starts does not stop the start.
+- **A pass over every window of the desktop.** Each window is used as a principal uses it, and each defect becomes an entry of this file, so a release shows no defect that a first user finds in ten minutes.
+
 ## Next
 
 - **Tier 2 guest bootstrap stages 6 to 8 (`gcc` to `Odin`).** Execute the remaining Tier 2 stages (`gcc` → `LLVM 18` → `Odin`) inside `guest_builder` once pinned upstream source archives and multi-hour guest build budgets are provisioned, building on the verified `hex0` → `catm` → `M2-Planet` → `mes` → `tcc` stages and `chibicc`-compiled `lua`, `zstd`, and `sqlite` modules. [Design](src/md/features/bootstrap.md)
