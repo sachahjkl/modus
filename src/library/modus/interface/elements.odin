@@ -409,7 +409,7 @@ list_with_choice :: proc "contextless" (frame: ^Frame, area: Area, element: Elem
 	defer draw_element_pop(frame.table)
 	// The outline of the focus lies outside the area: it is drawn after the
 	// clip of the lines closes, so the clip does not cut it.
-	defer if result.focused {
+	defer if result.focus_ring_shown {
 		draw_focus_ring(frame.table, area, u32(element))
 	}
 	draw_clip_push(frame.table, area.x, area.y, area.width, area.height)
@@ -905,7 +905,7 @@ text_input :: proc "contextless" (frame: ^Frame, area: Area, element: Element_Id
 	if count^ == 0 && placeholder != "" {
 		draw_text(table, after + 8, y, text_fit(table, FONT_INTERFACE, placeholder, area.x + area.width - 8 - (after + 8)), graphics.colors.dim, FONT_INTERFACE, u32(element))
 	}
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, u32(element))
 	}
 	return result

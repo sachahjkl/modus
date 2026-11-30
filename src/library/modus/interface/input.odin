@@ -51,6 +51,16 @@ identity_with :: proc "contextless" (base: Element_Identity, index: int) -> Elem
 	return Element_Identity(hash | 1)
 }
 
+// Where the last move of the focus came from: the outline of the focus
+// shows only for the keyboard, as :focus-visible in CSS
+// (src/md/features/accessibility.md, "The outline follows the origin of
+// the focus"). A pointer principal sees what was clicked by its pressed
+// state, so an outline after each click is noise.
+Focus_Origin :: enum u8 {
+	Pointer, // A press of a pointer button: the focus moves, no outline shows.
+	Keyboard, // A key, the palette or the assistive role: the outline shows.
+}
+
 // One key that went down in a frame, from a display event.
 Key_Press :: struct {
 	code:      u32, // The code of the key, as the input service gives it.
@@ -85,6 +95,11 @@ Input :: struct {
 	copy_asked:           bool, // A copy waits for the text of the element with the focus.
 	paste:                display.Event, // A paste (kind Pasted) for the element with the focus, or kind None.
 	paste_window:         ^display.Window, // The window of the paste: the element reads it with display.paste_read.
+	// The origin of the last pointer press or key press of the frame, in
+	// the order of the events, or nil when the frame has neither: a frame
+	// with a press and a key keeps the later one. frame_begin moves it into
+	// the state.
+	focus_origin:         Maybe(Focus_Origin),
 }
 
 // input_add adds one display event to the input of a frame. It gives false
@@ -99,6 +114,10 @@ input_add :: proc "contextless" (input: ^Input, event: display.Event) -> bool {
 		held := event.buttons & display.BUTTON_LEFT != 0
 		if held && !input.button_held {
 			input.press_x, input.press_y = event.x, event.y
+		}
+		right_went_down := event.buttons & display.BUTTON_RIGHT != 0 && !input.right_held
+		if held && !input.button_held || right_went_down {
+			input.focus_origin = .Pointer
 		}
 		input.pressed ||= held && !input.button_held
 		input.released ||= !held && input.button_held
@@ -120,6 +139,11 @@ input_add :: proc "contextless" (input: ^Input, event: display.Event) -> bool {
 		}
 		input.keys[input.key_count] = {code = event.code, character = event.character, modifiers = event.modifiers}
 		input.key_count += 1
+		// A key with Control or Alt is a shortcut (a copy, a zoom), not a
+		// walk of the keyboard: it leaves the outline as the last press set it.
+		if event.modifiers & (display.MODIFIER_CONTROL | display.MODIFIER_ALT) == 0 {
+			input.focus_origin = .Keyboard
+		}
 		return true
 	}
 	return false
@@ -140,6 +164,7 @@ input_clear :: proc "contextless" (input: ^Input) {
 	input.right_released = false
 	input.wheel = 0
 	input.key_count = 0
+	input.focus_origin = nil
 }
 
 // Plan value: standard desktop multi-click interval in milliseconds.
@@ -160,6 +185,7 @@ Interface_State :: struct {
 	focus_grow:           Focus_Order_Grow,
 	focus_grow_data:      rawptr,
 	focus_in_overflow:    bool, // True when the last frame's focus order lives in focus_external.
+	focus_origin:         Focus_Origin, // Where the last move of the focus came from: the outline shows for Keyboard only.
 	focus_overflow_moves: u64, // Count of moves to or growths of the slower focus tier, visible as a measure.
 	view_zoom:     scale_factor.View_Zoom, // Independent per-view zoom in eighths (0 reads as .One).
 	// The scroll bar that holds the press (`pressed` is its identity): one
@@ -277,6 +303,9 @@ focus_by_act_name :: proc "contextless" (state: ^Interface_State, hash: u32) -> 
 	for &kept in state.act_names[:clamp(state.act_name_count, 0, display.ACT_NAME_SET_CAPACITY)] {
 		if kept.hash == hash {
 			state.focus = kept.element
+			// No pointer chose the element: the principal must see where the
+			// palette put the focus.
+			state.focus_origin = .Keyboard
 			return act_name_text(&kept), true
 		}
 	}
@@ -323,6 +352,9 @@ Frame :: struct {
 // system in milliseconds: a held arrow button of a scroll bar repeats by it.
 frame_begin :: proc "contextless" (table: ^Draw_Table, state: ^Interface_State, input: ^Input, time: u64 = 0) -> Frame {
 	draw_table_clear(table)
+	if origin, known := input.focus_origin.?; known {
+		state.focus_origin = origin
+	}
 	order := state_focus_order(state)
 	for &key in input.keys[:input.key_count] {
 		if key.code != KEY_TAB || len(order) == 0 {
@@ -341,6 +373,8 @@ frame_begin :: proc "contextless" (table: ^Draw_Table, state: ^Interface_State, 
 		}
 		step := backward ? len(order) - 1 : 1
 		state.focus = order[(position + step) % len(order)]
+		// Tab walks the keyboard with any modifier, Control+Tab too.
+		state.focus_origin = .Keyboard
 	}
 	view_zoom_apply_keys(state, input)
 	return {table = table, state = state, input = input, time = time}
@@ -378,7 +412,8 @@ frame_end :: proc "contextless" (frame: ^Frame) {
 // What the input did to one element in one frame.
 Element_Result :: struct {
 	activated:      bool, // Pressed and released on it, or Enter or Space with the focus.
-	focused:        bool, // It has the focus.
+	focused:        bool, // It has the focus: the semantic tree marks it Focused, whatever the origin.
+	focus_ring_shown: bool, // It has the focus and the focus came from the keyboard: the element draws the outline of the focus.
 	under_pointer:  bool, // The pointer is over it.
 	changed:        bool, // A text input: the text changed. A list: the choice changed.
 	double_clicked: bool, // Second rapid left press on this element within DOUBLE_CLICK_MILLISECONDS.
@@ -475,6 +510,7 @@ element_interact :: proc "contextless" (frame: ^Frame, element: Element_Identity
 		}
 	}
 	result.focused = state.focus == element
+	result.focus_ring_shown = result.focused && state.focus_origin == .Keyboard
 	if result.focused {
 		frame.focus_area, frame.focus_area_known = area, true
 	}

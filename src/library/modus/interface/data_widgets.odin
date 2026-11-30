@@ -214,7 +214,7 @@ split_pane_divider :: proc "contextless" (
 		}
 	}
 	result.changed = ratio^ != before
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, divider, el)
 	}
 	return
@@ -483,7 +483,7 @@ data_table :: proc "contextless" (
 			state.scroll_row = clamp(sb.first, 0, max_scroll)
 		}
 	}
-	if interact.focused {
+	if interact.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return result
@@ -664,7 +664,7 @@ tree_view :: proc "contextless" (
 			state.scroll_row = clamp(sb.first, 0, max_scroll)
 		}
 	}
-	if interact.focused {
+	if interact.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return result
@@ -873,7 +873,7 @@ text_area :: proc "contextless" (
 			state.scroll_row = clamp(sb.first, 0, max_scroll)
 		}
 	}
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return result

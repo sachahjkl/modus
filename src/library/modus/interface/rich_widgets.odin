@@ -235,7 +235,7 @@ button_styled :: proc "contextless" (frame: ^Frame, area: Area, element: Element
 	text_y := area.y + (area.height - LINE) / 2 + (pressed_down ? 1 : 0)
 	draw_text(table, text_x, text_y, shown, text_color, font, el)
 
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return
@@ -320,7 +320,7 @@ toggle_switch :: proc "contextless" (frame: ^Frame, area: Area, element: Element
 		draw_rectangle(table, thumb_x, thumb_y, SWITCH_THUMB_WIDTH, SWITCH_THUMB_HEIGHT, thumb_col, el)
 	}
 
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return
@@ -429,7 +429,7 @@ segmented_control :: proc "contextless" (frame: ^Frame, area: Area, element: Ele
 	}
 
 	result.changed = chosen^ != before
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return
@@ -528,7 +528,7 @@ tab_bar :: proc "contextless" (frame: ^Frame, area: Area, element: Element_Ident
 	}
 
 	result.changed = active^ != before
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return
@@ -648,7 +648,7 @@ slider :: proc "contextless" (frame: ^Frame, area: Area, element: Element_Identi
 	draw_rectangle(table, thumb_x, thumb_y, SLIDER_THUMB_WIDTH, SLIDER_THUMB_HEIGHT, thumb_bg, el)
 	draw_outline(table, thumb_x, thumb_y, SLIDER_THUMB_WIDTH, SLIDER_THUMB_HEIGHT, 1, dragging || result.under_pointer ? graphics.colors.title : graphics.colors.edge, el)
 
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return
@@ -904,7 +904,7 @@ slider_with_value :: proc "contextless" (frame: ^Frame, area: Area, element: Ele
 			}
 			draw_text_right(table, box_area.x + box_area.width - 6, y, text_fit(table, {}, text_of(&val_buf), max(box_area.width - 12, 0)), disabled ? graphics.colors.dim : (hovered ? graphics.colors.text_strong : graphics.colors.text), {}, el)
 		}
-		if box_res.focused && !edit.editing {
+		if box_res.focus_ring_shown && !edit.editing {
 			draw_focus_ring(table, box_area, el)
 		}
 	}
@@ -1118,7 +1118,7 @@ reorder_list :: proc "contextless" (frame: ^Frame, area: Area, element: Element_
 		draw_text(table, area.x + REORDER_GRIP_WIDTH + 14, ghost_y + (REORDER_ROW_HEIGHT - LINE) / 2, shown, graphics.colors.text_strong, FONT_INTERFACE_BOLD, el)
 	}
 
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return

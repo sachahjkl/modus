@@ -1882,7 +1882,7 @@ scale_track_draw :: proc "contextless" (frame: ^interface.Frame, area: interface
 			col := (in_use || result.under_pointer) ? graphics.COLOR_WHITE : graphics.colors.text
 			interface.draw_text(frame.table, label_x, label_y, short, col, font, u32(element))
 		}
-		if result.focused {
+		if result.focus_ring_shown {
 			interface.draw_focus_ring(frame.table, stop, u32(element))
 			focus_area^ = stop
 		}
@@ -2179,7 +2179,7 @@ sidebar_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Are
 		col := is_active ? graphics.colors.text_strong : (hovered ? graphics.colors.text : graphics.colors.dim)
 		interface.draw_text(table, row_area.x + 12, row_area.y + (row_area.height - interface.LINE) / 2, shown, col, font)
 	}
-	if nav_res.focused {
+	if nav_res.focus_ring_shown {
 		interface.draw_focus_ring(table, nav_area, u32(nav_id))
 	}
 	return changed

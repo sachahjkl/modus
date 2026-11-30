@@ -205,7 +205,7 @@ checkbox_tri :: proc "contextless" (frame: ^Frame, area: Area, element: Element_
 		col := disabled ? theme.text_dim : (hovered ? theme.text_strong : theme.text)
 		draw_text(table, label_x, area.y + (area.height - LINE) / 2, shown, col, FONT_INTERFACE, el)
 	}
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return
@@ -326,7 +326,7 @@ radio_group :: proc "contextless" (
 		draw_element_pop(table)
 	}
 	result.changed = chosen^ != before
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return
@@ -402,7 +402,7 @@ dropdown_trigger :: proc "contextless" (
 		draw_line(table, cx - 4, cy - 2, cx, cy + 2, 1, chev_col, el)
 		draw_line(table, cx, cy + 2, cx + 4, cy - 2, 1, chev_col, el)
 	}
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return
@@ -694,6 +694,7 @@ multi_select_trigger :: proc "contextless" (
 	if !disabled && !chip_removed {
 		interact := element_interact(frame, element, area, .Button)
 		result.focused = interact.focused
+		result.focus_ring_shown = interact.focus_ring_shown
 		result.under_pointer = interact.under_pointer
 		result.activated = interact.activated
 		if interact.activated {
@@ -720,7 +721,7 @@ multi_select_trigger :: proc "contextless" (
 			}
 		}
 	}
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return
@@ -1040,7 +1041,7 @@ number_stepper :: proc "contextless" (
 	draw_text(table, val_area.x + max((val_area.width - tw) / 2, 2), val_area.y + (val_area.height - LINE) / 2, shown, disabled ? theme.text_dim : theme.text_strong, {}, el)
 
 	result.changed = value^ != before
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return
@@ -1102,7 +1103,7 @@ disclosure :: proc "contextless" (
 	}
 	shown := text_fit(table, FONT_INTERFACE_BOLD, title, max(area.width - 26 - right_used, 0))
 	draw_text(table, area.x + 24, area.y + (area.height - LINE) / 2, shown, open^ || hovered ? theme.text_strong : theme.text, FONT_INTERFACE_BOLD, el)
-	if result.focused {
+	if result.focus_ring_shown {
 		draw_focus_ring(table, area, el)
 	}
 	return

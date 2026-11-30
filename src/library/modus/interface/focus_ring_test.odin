@@ -62,6 +62,7 @@ the_outline_of_a_button_with_the_focus :: proc(t: ^testing.T) {
 		input: Input
 		if focused {
 			state.focus = identity("press")
+			state.focus_origin = .Keyboard
 		}
 		frame := frame_begin(&table, &state, &input)
 		result := button(&frame, AREA, identity("press"), "press")
@@ -120,6 +121,7 @@ the_outline_of_a_list_is_outside_its_clip :: proc(t: ^testing.T) {
 	state: Interface_State
 	input: Input
 	state.focus = identity("list")
+	state.focus_origin = .Keyboard
 	names := [?]string{"one", "two", "three", "four"}
 	choice := 0
 	frame := frame_begin(&table, &state, &input)
@@ -153,6 +155,7 @@ the_outline_of_a_text_input_with_the_focus :: proc(t: ^testing.T) {
 		input: Input
 		if focused {
 			state.focus = identity("field")
+			state.focus_origin = .Keyboard
 		}
 		typed: [32]u8
 		count := copy(typed[:], "text")

@@ -1445,7 +1445,7 @@ palette_row :: proc "contextless" (frame: ^interface.Frame, area: interface.Area
 			interface.draw_outline(frame.table, x, y, PALETTE_CELL, PALETTE_CELL, 3, paint_tokens.text_strong)
 			interface.draw_outline(frame.table, x + 3, y + 3, PALETTE_CELL - 6, PALETTE_CELL - 6, 1, paint_tokens.surface_background)
 		}
-		if result.focused {
+		if result.focus_ring_shown {
 			interface.draw_focus_ring(frame.table, cell, u32(element))
 		}
 		if result.activated {
@@ -1505,7 +1505,7 @@ color_panel :: proc "contextless" (frame: ^interface.Frame, places: ^paint_model
 		}
 		interface.draw_rectangle(frame.table, bar.x, bar.y, bar.width, bar.height, paint_tokens.surface_track)
 		interface.draw_rectangle(frame.table, bar.x, bar.y, int(value) * bar.width / 255, bar.height, paint_model.channel_set(0, channel, 255))
-		if result.focused {
+		if result.focus_ring_shown {
 			interface.draw_focus_ring(frame.table, bar, u32(element))
 		}
 		if interface.button(frame, rect_area(ch.more), interface.identity_in(parent, "more"), "+16").activated {
