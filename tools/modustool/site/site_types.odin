@@ -313,6 +313,7 @@ site_contract_type_rows :: proc() -> []Site_Type_Row {
 		{"module", "Parameter_Setting", type_info_of(module.Parameter_Setting)},
 		{"module", "Parameter_Setting_Problem", type_info_of(module.Parameter_Setting_Problem)},
 		{"module", "Fact_Render_Refusal", type_info_of(module.Fact_Render_Refusal)},
+		{"module", "Fact_Field_Text", type_info_of(module.Fact_Field_Text)},
 		{"module", "Error", type_info_of(module.Error)},
 		{"module", "Bound_Import", type_info_of(module.Bound_Import)},
 		{"module", "Replacement", type_info_of(module.Replacement)},
