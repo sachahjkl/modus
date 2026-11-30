@@ -3,6 +3,7 @@
 // the two files (src/md/infrastructure/host_pins.md).
 package pins
 
+import "core:encoding/hex"
 import "core:encoding/json"
 import "core:fmt"
 import "core:os"
@@ -148,9 +149,11 @@ pin_changes_print :: proc(old: Pin, pinned: bool, new: Pin) {
 		fmt.printfln("%s.address: %s -> %s", new.name, old.address, new.address)
 	}
 	if old.tree != new.tree {
-		// A fixed array prints as a list of bytes with %x; a slice prints as one hexadecimal word.
+		// The format verb %x prints an array of bytes as a list of numbers, so each hash is encoded first.
 		old_tree, new_tree := old.tree, new.tree
-		fmt.printfln("%s.tree: blake3:%x -> blake3:%x", new.name, old_tree[:], new_tree[:])
+		old_text := string(hex.encode(old_tree[:], context.temp_allocator))
+		new_text := string(hex.encode(new_tree[:], context.temp_allocator))
+		fmt.printfln("%s.tree: blake3:%s -> blake3:%s", new.name, old_text, new_text)
 	}
 	if old.nix_archive_hash != new.nix_archive_hash {
 		fmt.printfln("%s.nix_archive_hash: %s -> %s", new.name, old.nix_archive_hash, new.nix_archive_hash)
