@@ -61,7 +61,8 @@ The plan is the typed record that an evaluation gives and the root service appli
 - the settings, each a member of `Setting` with its value;
 - the substitution policy, `Substitution` ([recipes.md](recipes.md), "The substitution policy");
 - the pins of each declaration input, with its publisher;
-- the provenance of each realisation that it uses: the source and the signer ([recipes.md](recipes.md)).
+- the provenance of each realisation that it uses: the source and the signer ([recipes.md](recipes.md));
+- the trust store that the resolvers and the fetcher of its sources read ([sources_over_https.md](sources_over_https.md), "The trust store").
 
 A plan names each object by its hash, so it is complete in itself: the root service never asks what a name means.
 
@@ -538,6 +539,7 @@ inputs = {
 - A new kind of source is one more module, which a principal can take from a publisher by `follow`: it changes neither Lex, nor the evaluator, nor `projects.update`.
 - Jujutsu keeps its states in a git store, so its fetch recipe is the one of git; its resolver reads bookmarks and change ids, which outlive a rebase.
 - A neighbour machine of modus needs no resolver: the tree is exchanged by its hash, with the protocol of the cache.
+- The sources of the hosts that exist (GitHub, any git host, an HTTPS address, a release file), their grants, the certificate path and the trust store: [sources_over_https.md](sources_over_https.md).
 - The identity in the format is provenance, kept in the pin. The tree hash is the one identity that the evaluation and the plan use.
 
 **When the resolution happens.** An evaluation never reads the network to resolve a name, because it has no effect. It uses the pins: for each declaration input, the identity of its state, its tree hash and its publisher when it has one, as it was resolved.

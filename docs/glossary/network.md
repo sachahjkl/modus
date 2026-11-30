@@ -410,3 +410,43 @@ A press must land where the step wants it, and the tool does not trust its count
 The design: `docs/TOOLS.md`, "How the tool sends input and waits".
 
 Do not use: pointer sync, warp.
+
+### Host name grant
+
+A host name grant is a client grant whose remotes are host names and their TCP ports, which the network service resolves as a part of the grant.
+
+The network service asks the name server that DHCP or the plan gave, and admits the addresses of the answer for its time to live. The process sends no DNS query itself, so the grant names what it says. A resolver of `projects.update` gets one for the hosts of its source: `github.com` port 443. It is not a rule of a firewall over all names.
+
+The design: `src/md/features/sources_over_https.md`.
+
+Do not use: DNS permission, outbound rule.
+
+### Trust store
+
+The trust store is the object, named by its hash, that holds the trust roots against which a TLS client checks the certificate path of a host of the internet.
+
+A recipe makes it from the `cacert` package of nixpkgs, with the roots of server authentication only. The catalog declaration names it as `catalog.trust_store`, and the plan of a principal selects one; a change shows on the trusted display. A resolver or the fetcher reads it through a grant of its tree. It is not compiled into a module, and the machines of modus do not use it: they pin a key.
+
+The design: `src/md/features/sources_over_https.md`.
+
+Do not use: CA bundle, certificate store, system store.
+
+### Trust root
+
+A trust root is a certificate of the trust store at which a certificate path must end.
+
+A trust root vouches for the certificates that it signs, down to the certificate of a host. It can carry a date of distrust from Mozilla: a certificate that it signed after that date is refused. A principal adds or removes one only through its plan. It is not a pinned key, which vouches for one server alone.
+
+The design: `src/md/features/sources_over_https.md`.
+
+Do not use: trust anchor, root certificate, CA.
+
+### Certificate path
+
+A certificate path is the chain of X.509 certificates from the certificate of a host up to a trust root, each signed by the next.
+
+The TLS client of a host of the internet builds it from the Certificate message of the server and the trust store, then checks each signature, each validity at the date of the system, the constraints of each authority, and the name of the host in the subject alternative names. The packages that check it are taken from the cryptography of Odin. A path with no trust root at its end is refused.
+
+The design: `src/md/features/sources_over_https.md`.
+
+Do not use: certificate chain, chain of trust.
