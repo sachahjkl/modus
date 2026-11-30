@@ -1292,6 +1292,10 @@ Machine_Options :: struct {
 	// the serial log, starts QEMU paused, restores the VM snapshot over QMP,
 	// and runs the scenario from the post-prelude state.
 	snapshot_restore_folder:      string,
+	// Optional out-flag set to true when qmp_snapshot_restore fails (for
+	// example when a binary cache substitutes a snapshot captured on another
+	// CPU vendor), allowing the caller to fall back cleanly to cold boot.
+	snapshot_restore_failed:      ^bool,
 }
 
 // machine_test runs a scenario on a machine of a part. It passes when each
@@ -1531,7 +1535,12 @@ machine_test :: proc(part: ^Test_Part_Run, steps: []Step, options: Machine_Optio
 	if restoring_snapshot && qmp_opened {
 		restore_ref := qmp_snapshot_restore(&machine.qmp, restore_meta.tag)
 		if restore_ref != .None {
-			fmt.eprintfln("modustool: test failed: cannot restore usable-boot QMP snapshot %s (%v)", restore_meta.tag, restore_ref)
+			if options.snapshot_restore_failed != nil {
+				options.snapshot_restore_failed^ = true
+				fmt.printfln("modustool: usable-boot QMP snapshot %s did not restore (%v); falling back to cold boot", restore_meta.tag, restore_ref)
+			} else {
+				fmt.eprintfln("modustool: test failed: cannot restore usable-boot QMP snapshot %s (%v)", restore_meta.tag, restore_ref)
+			}
 			qmp_opened = false
 		} else {
 			machine.started_at = time.tick_now()

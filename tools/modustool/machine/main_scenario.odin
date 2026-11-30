@@ -34,14 +34,47 @@ main_shard_tests_run :: proc(part: ^Test_Part_Run, shard_name, output_path, volu
 		return false
 	}
 	defer delete(steps)
+	if part.snapshot_folder != "" {
+		restore_failed := false
+		if machine_test(
+			part,
+			steps,
+			{
+				volume                  = volume_path,
+				output                  = output_path,
+				exit_status             = build.MACHINE_STOP_OK,
+				snapshot_restore_folder = part.snapshot_folder,
+				snapshot_restore_failed = &restore_failed,
+			},
+		) {
+			return true
+		}
+		if !restore_failed {
+			return false
+		}
+		cold_steps, cold_ref := main_shard_runnable_steps(scenario[:], shard, true, context.allocator)
+		if cold_ref != .None {
+			fmt.eprintfln("modustool: test failed: cannot materialize cold-boot main scenario shard %s (%v)", shard_name, cold_ref)
+			return false
+		}
+		defer delete(cold_steps)
+		return machine_test(
+			part,
+			cold_steps,
+			{
+				volume      = volume_path,
+				output      = output_path,
+				exit_status = build.MACHINE_STOP_OK,
+			},
+		)
+	}
 	return machine_test(
 		part,
 		steps,
 		{
-			volume                  = volume_path,
-			output                  = output_path,
-			exit_status             = build.MACHINE_STOP_OK,
-			snapshot_restore_folder = part.snapshot_folder,
+			volume      = volume_path,
+			output      = output_path,
+			exit_status = build.MACHINE_STOP_OK,
 		},
 	)
 }
