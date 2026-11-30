@@ -1,6 +1,5 @@
 // The projects that a principal loaded, with their pins
-// (src/md/features/declarations.md, "Declaration inputs, pins and release
-// pointers").
+// (src/md/features/declarations.md, "Declaration inputs and pins").
 //
 // projects.load reads the evaluation of project.lex and the text of
 // pins.lex once; projects.update then moves one input and gives the new

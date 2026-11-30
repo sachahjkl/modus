@@ -1,5 +1,5 @@
 // The exports of the projects service that act for the principal of the
-// caller (src/md/features/declarations.md, "Projects").
+// caller (src/md/features/declarations.md, "Lexicons").
 package projects_service
 
 import "base:intrinsics"

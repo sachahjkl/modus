@@ -2,7 +2,7 @@
 
 A program of the system is described as a Lex project: its source by hash, how it is built, and the module that it gives. The project travels as a tree, a machine builds it or takes its realisation from a cache, and it runs from the store. This file records the path from one project to a running module, layer by layer, what each layer can do today, and where it stops.
 
-The terms Lexicon, Recipe, Realisation, Builder and Object cache are in [`docs/glossary/code.md`](../../../docs/glossary/code.md). The mechanisms are [declarations.md](declarations.md) ("Projects", "Declaration inputs, pins and release pointers"), [recipes.md](recipes.md) and [c_compiler.md](c_compiler.md).
+The terms Lexicon, Recipe, Realisation, Builder and Object cache are in [`docs/glossary/code.md`](../../../docs/glossary/code.md). The mechanisms are [declarations.md](declarations.md) ("Lexicons", "Declaration inputs and pins"), [recipes.md](recipes.md) and [c_compiler.md](c_compiler.md).
 
 ## Purpose
 
@@ -50,7 +50,7 @@ The recipe that a project names and the recipe that the service `recipes` builds
 
 **An input carries its kind.** `here()` gives a tree, and `module(hash)` gives a module file, an object: each is a typed value, written in the output with its own tag (`Tree_Ref`, `Module_Ref`). A bare hash literal names no kind, so it names no input: a recipe whose arguments hold one is refused, and so is a builder given by a bare hash, the field `source` of a project, which is a tree, and a module of the field `development` of a project, which is a module file.
 
-**`declaration` takes a tree.** A declaration is a tree, so `declaration(here())` reads the declaration of the source tree. `declaration(blake3:…)` stays: the function itself names the kind of its hash, the tree of one exact declaration ([declarations.md](declarations.md), "Declaration inputs, pins and release pointers"), and no other form names a declaration by its hash. A module file or a text is refused.
+**`declaration` takes a tree.** A declaration is a tree, so `declaration(here())` reads the declaration of the source tree. `declaration(blake3:…)` stays: the function itself names the kind of its hash, the tree of one exact declaration ([declarations.md](declarations.md), "Declaration inputs and pins"), and no other form names a declaration by its hash. A module file or a text is refused.
 
 **The conversion has one place.** `plans_recipes.recipe_spec_of_arguments` reads a recipe as the evaluator writes it (its builder, then its argument record) and gives the record of the service; `recipe_spec_of_output` does it for the whole output of an evaluation whose value is a recipe, and checks that the hash that the evaluator wrote is the hash of the record:
 

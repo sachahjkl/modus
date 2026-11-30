@@ -66,7 +66,7 @@ A row for each entry: its name, its kind, its size, and its hash as a link to it
 
 ## The release pointers
 
-A release pointer is the record that a publisher signs for a name: its key, the name, a number that only grows, the hash of a tree, and the signature ([../features/declarations.md](../features/declarations.md), "Declaration inputs, pins and release pointers"). The protocol carries it with two requests of `modus:contract/object_cache`: `Put_Release_Pointer`, which needs a key of the host and a signature that verifies, and `Get_Release_Pointer`, which takes a publisher key and a name and answers the pointer with the highest number.
+A release pointer is the record that a publisher signs for a name: its key, the name, a number that only grows, the hash of a tree, and the signature ([../features/lexicon_inputs.md](../features/lexicon_inputs.md), "The release pointer"). The protocol carries it with two requests of `modus:contract/object_cache`: `Put_Release_Pointer`, which needs a key of the host and a signature that verifies, and `Get_Release_Pointer`, which takes a publisher key and a name and answers the pointer with the highest number.
 
 - **The server keeps each pointer**, in `release_pointers/<hash of the record>`. The start reads each file of that folder, checks its signature, and keeps the list in memory: a release adds one record of 208 bytes. Refused: only the newest pointer of a name, because the browser lists what each publication put.
 - **The number only grows.** A put whose number is not higher than the highest number of the same publisher and name is refused. The same record again is accepted and changes nothing, so a release job that runs again does not fail.
