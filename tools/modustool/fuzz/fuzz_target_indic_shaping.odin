@@ -37,6 +37,8 @@ FUZZ_INDIC_INPUT_LIMIT :: 4 << 10
 fuzz_indic_fonts: ^text_rendering.Font_Set
 @(private = "file")
 fuzz_indic_words: []u64
+@(private = "file")
+fuzz_indic_mutable_bytes: []u8
 
 fuzz_indic_shaping_start :: proc() -> bool {
 	// With no Noto Sans Devanagari the target has nothing to shape: it does
@@ -71,7 +73,13 @@ fuzz_indic_shaping_start :: proc() -> bool {
 	outline := text_rendering.outline_of(memory)
 	_ = text_rendering.fonts_open(fuzz_indic_fonts, &outlines, &outline)
 	missing := text_rendering.script_fonts_open_in(fuzz_indic_fonts, &outlines, &outline)
-	return .Noto_Sans_Devanagari not_in missing
+	if .Noto_Sans_Devanagari in missing {
+		return false
+	}
+	shared := text_rendering.font_at(fuzz_indic_fonts, .Noto_Sans_Devanagari)
+	fuzz_indic_mutable_bytes = make([]u8, len(shared.file.bytes))
+	copy(fuzz_indic_mutable_bytes, shared.file.bytes)
+	return true
 }
 
 // fuzz_indic_text writes the text of an input: each byte a character of
@@ -108,16 +116,20 @@ fuzz_indic_shaping_execute :: proc(input: []u8) -> Fuzz_Verdict {
 	text_count := min(int(head.text_count), len(rest))
 	text := fuzz_indic_text(rest[:text_count])
 	rest = rest[text_count:]
-	// A copy of the font, with the changes of the input in its tables.
+	// Reuse the single mutable copy of the font and restore only mutated bytes
+	// on return instead of copying the whole font on every execution.
 	shared := text_rendering.font_at(fuzz_indic_fonts, .Noto_Sans_Devanagari)
 	font := shared^
-	bytes := make([]u8, len(shared.file.bytes), context.temp_allocator)
-	copy(bytes, shared.file.bytes)
+	bytes := fuzz_indic_mutable_bytes
 	font.file.bytes = bytes
 	parts := [3]vector_font.Table{font.file.gsub, font.file.gpos, font.file.gdef}
 	span := 0
 	for part in parts {
 		span += part.length
+	}
+	mutated_offsets := make([dynamic]int, context.temp_allocator)
+	defer for offset in mutated_offsets {
+		bytes[offset] = shared.file.bytes[offset]
 	}
 	for len(rest) >= size_of(Fuzz_Indic_Change) && span > 0 {
 		change: Fuzz_Indic_Change
@@ -126,7 +138,9 @@ fuzz_indic_shaping_execute :: proc(input: []u8) -> Fuzz_Verdict {
 		place := int(change.place) % span
 		for part in parts {
 			if place < part.length {
-				bytes[part.offset + place] = change.value
+				offset := part.offset + place
+				append(&mutated_offsets, offset)
+				bytes[offset] = change.value
 				break
 			}
 			place -= part.length

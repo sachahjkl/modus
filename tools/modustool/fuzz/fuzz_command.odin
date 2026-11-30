@@ -17,10 +17,15 @@ import "modustool:foundation"
 // executions, and turns what the child left in its mailbox into a fuzz
 // finding with a signature and a minimized input.
 
-// The new executions of each target in `modustool check`, after its
-// corpus: a count, never a time. A target can ask for fewer when one
-// execution does much (Fuzz_Target.check_executions).
-FUZZ_CHECK_EXECUTIONS :: 20_000
+// Plan value: deterministic corpus and seed replay in `modustool check` runs
+// zero exploratory mutations; exploratory fuzzing runs outside the push gate
+// via `modustool fuzz <target>` or `modustool fuzz all`
+// (src/md/infrastructure/fuzzing.md, "The run of the check and the long runs").
+FUZZ_CHECK_EXECUTIONS :: 0
+
+// Plan value: default exploratory executions for `modustool fuzz <target>`
+// when no count is passed, matching the prior check batch size.
+FUZZ_RUN_DEFAULT_EXECUTIONS :: 20_000
 
 // The candidates that the minimizer runs, at most, for one finding.
 FUZZ_MINIMIZE_CANDIDATE_LIMIT :: 4096
@@ -548,10 +553,9 @@ fuzz_check_shard :: proc(shard, total: int) -> bool {
 	seed := fuzz_sources_seed()
 	runs := make([]Fuzz_Check_Child, len(targets), context.temp_allocator)
 	for &target, place in targets {
-		executions := target.check_executions > 0 ? target.check_executions : FUZZ_CHECK_EXECUTIONS
 		runs[place] = {
 			target      = &target,
-			executions  = u64(executions),
+			executions  = u64(FUZZ_CHECK_EXECUTIONS),
 			output_path = strings.concatenate({fuzz_target_folder(target.name), "/check_output.txt"}, context.temp_allocator),
 		}
 	}

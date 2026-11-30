@@ -104,7 +104,7 @@ The corpus of one target holds at most 512 inputs and 1 MiB; the whole corpus ho
 
 ### The run of the check and the long runs
 
-**`modustool check`** runs, for each host target, each input of its corpus, then a fixed count of new executions (a named constant of the tool; a target whose execution does much, such as a whole handshake, states a smaller count). The seed of the generator is the BLAKE3 hash of the paths and the bytes of the sources of the tool and of the source library, the inputs of the child, so the same sources run the same inputs, and a change of the code under test explores other inputs. The check fails on any fuzz finding and prints it. It prints the executions in one second as a measure.
+**`modustool check`** runs deterministic corpus and seed replay for every host target: every regression input, every reach input (each in both guard-page positions), and every seed of the target, checked against every oracle, with zero exploratory mutations (`FUZZ_CHECK_EXECUTIONS :: 0`). Exploratory fuzzing is search, not a push gate: it runs outside the blocking check via `modustool fuzz <target>` or `modustool fuzz all` (default `FUZZ_RUN_DEFAULT_EXECUTIONS :: 20 000`), and any minimized finding enters the repository corpus so every future check replays it in seconds.
 
 **The children of the check at once.** The targets share no state: each child has its own folder, its own mailbox and its own corpus, and a check child keeps no input. So the check runs several children at once, one for each processor that the check counts on and at most `FUZZ_CHECK_CHILDREN_LIMIT` (8), in the order of the targets. Each child writes its standard output to a file of its folder. A finding or a stall of one child ends that child only, as when the children ran one after the other: each target gets its own verdict. The check then prints, in the order of the targets, the output and the line of each one, and minimizes each finding only after every child ended: the report does not depend on which child ended first. The counts are counts of executions, never times, so a child that runs beside others runs the same inputs. The long runs keep their own watch: their children fuzz one target together, and one finding ends them all.
 
@@ -112,7 +112,7 @@ The corpus of one target holds at most 512 inputs and 1 MiB; the whole corpus ho
 
 **The long runs** are commands of the tool, never a part of a check:
 
-- `fuzz <target> [executions] [host_processes]`: runs a target for a count of executions: by default the count of the check, and a count of 0 is refused, so that a forgotten argument never starts a run with no end; with several host processes, each host process runs a child, and the children share the kept inputs through the folder of the run in `build/fuzzing/`.
+- `fuzz <target> [executions] [host_processes]`: runs a target for a count of executions: by default `FUZZ_RUN_DEFAULT_EXECUTIONS` (20 000), and a count of 0 is refused, so that a forgotten argument never starts a run with no end; with several host processes, each host process runs a child, and the children share the kept inputs through the folder of the run in `build/fuzzing/`.
 - `fuzz all [executions]`: each host target in turn.
 - `fuzz operations <executions> [<seed>]`: the kernel operations in a test machine, one machine at a time, with no default count ([kernel_fuzzing.md](kernel_fuzzing.md), "The loop and the speed").
 - `fuzz list`: the targets and the inputs of their corpus.

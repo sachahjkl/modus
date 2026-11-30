@@ -1,8 +1,6 @@
 package machine
 
 import "core:fmt"
-import "core:os"
-import "core:strings"
 import "modustool:foundation"
 import "modustool:build"
 
@@ -30,38 +28,8 @@ Host_Avx_512 :: enum {
 	Foundation_And_Byte_Word, // AVX-512 F and BW: the opmasks move 64 bits (kmovq).
 }
 
-// host_avx_512 reads the flags of the host processor. Without KVM, QEMU
-// emulates the processor (TCG), and the emulation has no AVX-512.
-host_avx_512 :: proc() -> Host_Avx_512 {
-	if !os.exists("/dev/kvm") {
-		return .None
-	}
-	bytes, err := os.read_entire_file("/proc/cpuinfo", context.temp_allocator)
-	if err != nil {
-		return .None
-	}
-	text := string(bytes)
-	for line in strings.split_lines_iterator(&text) {
-		if !strings.has_prefix(line, "flags") {
-			continue
-		}
-		foundation, byte_word := false, false
-		flags := line
-		for flag in strings.fields_iterator(&flags) {
-			if flag == "avx512f" {
-				foundation = true
-			}
-			if flag == "avx512bw" {
-				byte_word = true
-			}
-		}
-		if !foundation {
-			return .None
-		}
-		return byte_word ? .Foundation_And_Byte_Word : .Foundation
-	}
-	return .None
-}
+// host_avx_512 is implemented per platform in extended_state_host_linux.odin
+// (querying KVM_GET_SUPPORTED_CPUID on /dev/kvm) and extended_state_host_other.odin.
 
 // The lines of the first machine, by what the host gives it.
 @(rodata)

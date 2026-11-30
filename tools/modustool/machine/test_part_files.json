@@ -28,7 +28,7 @@
   "tablet": ["tablet_scenario.odin"],
   "power": ["power_loss.odin", "dropped_write.odin", "silent_disk.odin"],
   "persist": ["persistence_scenario.odin", "plan_and_audit_scenario.odin"],
-  "extended_state": ["extended_state_scenario.odin"],
+  "extended_state": ["extended_state_scenario.odin", "extended_state_host_linux.odin", "extended_state_host_other.odin"],
   "return_fault": ["return_fault_scenario.odin"],
   "kernel_events": ["kernel_events_scenario.odin"],
   "self_tests": ["self_tests_scenario.odin"],

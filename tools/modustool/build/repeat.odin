@@ -1,6 +1,8 @@
 package build
 
+import "modus:contract/blake3"
 import module "modus:contract/module"
+import "core:encoding/hex"
 import "core:fmt"
 import "core:os"
 import "core:slice"
@@ -339,6 +341,170 @@ outputs_same_after_second_build :: proc() -> bool {
 	same_bytes_line := fmt.tprintf("%d modules, their LLVM IR, their objects and their debug objects, %d pointer theme files, and the boot program and its object are the same bytes after a second build", len(foundation.module_builds), len(theme_paths))
 	foundation.test_passed_print("%s", same_bytes_line)
 	// The command `site` quotes this line.
+	if err := os.write_entire_file(REPRODUCIBLE_BUILD_RECORD, strings.concatenate({same_bytes_line, "\n"}, context.temp_allocator)); err != nil {
+		fmt.eprintfln("modustool: cannot write %s: %v", REPRODUCIBLE_BUILD_RECORD, err)
+		return false
+	}
+	return modules_same_without_debug_information()
+}
+
+// repro_hashes_text computes the sorted BLAKE3 hash manifest of every module
+// output (module, LLVM IR, object, debug object), every pointer theme file,
+// and the main boot program outputs in build/.
+repro_hashes_text :: proc(allocator := context.temp_allocator) -> (text: string, theme_count: int, ok: bool) {
+	all := make([dynamic]Distinct_Results, context.temp_allocator)
+	for mod in foundation.module_builds {
+		for output in module_build_outputs(mod) {
+			append(&all, Distinct_Results{owner = mod.name, output = output})
+		}
+	}
+	theme_paths := foundation.files_with_suffix(resources.POINTER_BUILD_FOLDER, ".pointers") or_return
+	slice.sort(theme_paths)
+	for path in theme_paths {
+		append(&all, Distinct_Results{owner = "pointers", output = {kind = "pointer theme file", path = path}})
+	}
+	for output in BOOT_PROGRAM_OUTPUTS {
+		append(&all, Distinct_Results{owner = "boot", output = output})
+	}
+	b := strings.builder_make(allocator)
+	for entry in all {
+		data, read_err := os.read_entire_file(entry.output.path, context.temp_allocator)
+		if read_err != nil {
+			fmt.eprintfln("modustool: cannot read %s %s for reproducibility hash: %v", entry.output.kind, entry.output.path, read_err)
+			return "", 0, false
+		}
+		digest := blake3.hash(data)
+		hex_bytes := hex.encode(digest[:], context.temp_allocator)
+		fmt.sbprintfln(&b, "%s\t%s\t%s\t%s", string(hex_bytes), entry.output.kind, entry.owner, entry.output.path)
+	}
+	return strings.to_string(b), len(theme_paths), true
+}
+
+// repro_hashes_write writes the BLAKE3 reproducibility manifest of the
+// current build to path, so a separate sandbox build can compare against it
+// without rebuilding the first pass.
+repro_hashes_write :: proc(path: string) -> bool {
+	if path == "" {
+		fmt.eprintln("modustool: repro_hashes_write requires a non-empty path")
+		return false
+	}
+	text, _, ok := repro_hashes_text()
+	if !ok {
+		return false
+	}
+	if err := os.write_entire_file(path, transmute([]u8)text); err != nil {
+		fmt.eprintfln("modustool: cannot write %s: %v", path, err)
+		return false
+	}
+	return true
+}
+
+// Repro_Hash_Entry is one parsed line of a repro_hashes manifest.
+Repro_Hash_Entry :: struct {
+	hash:  string,
+	kind:  string,
+	owner: string,
+	path:  string,
+}
+
+@(private = "file")
+repro_hash_hex_valid :: proc(text: string) -> bool {
+	if len(text) != 64 {
+		return false
+	}
+	for c in transmute([]u8)text {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			return false
+		}
+	}
+	return true
+}
+
+@(private = "file")
+repro_hashes_parse :: proc(text: string, allocator := context.temp_allocator) -> (entries: map[string]Repro_Hash_Entry, theme_count: int, ok: bool) {
+	entries = make(map[string]Repro_Hash_Entry, allocator = allocator)
+	rest := text
+	count := 0
+	for line in strings.split_lines_iterator(&rest) {
+		if line == "" {
+			continue
+		}
+		fields := strings.split(line, "\t", context.temp_allocator)
+		if len(fields) != 4 || !repro_hash_hex_valid(fields[0]) || fields[1] == "" || fields[2] == "" || fields[3] == "" {
+			return nil, 0, false
+		}
+		if fields[3] in entries {
+			return nil, 0, false
+		}
+		entries[fields[3]] = {hash = fields[0], kind = fields[1], owner = fields[2], path = fields[3]}
+		if fields[1] == "pointer theme file" {
+			theme_count += 1
+		}
+		count += 1
+	}
+	return entries, theme_count, count > 0
+}
+
+// repro_hashes_compare compares two reproducibility hash manifests and
+// returns any mismatches. Refuses empty, malformed, duplicate, missing, or
+// extra entries.
+repro_hashes_compare :: proc(expected_text, actual_text: string, allocator := context.temp_allocator) -> (problems: []string, theme_count: int, ok: bool) {
+	list := make([dynamic]string, allocator)
+	expected, exp_themes, exp_ok := repro_hashes_parse(expected_text, context.temp_allocator)
+	if !exp_ok {
+		append(&list, "expected reproducibility manifest is empty or malformed")
+		return list[:], 0, false
+	}
+	actual, _, act_ok := repro_hashes_parse(actual_text, context.temp_allocator)
+	if !act_ok {
+		append(&list, "actual reproducibility manifest is empty or malformed")
+		return list[:], 0, false
+	}
+	for path, exp in expected {
+		act, found := actual[path]
+		if !found {
+			append(&list, fmt.aprintf("missing %s %s in second build", exp.kind, path, allocator = allocator))
+			continue
+		}
+		if act.hash != exp.hash {
+			append(&list, fmt.aprintf("the %s %s differs between independent builds: expected %s, got %s", exp.kind, path, exp.hash, act.hash, allocator = allocator))
+		}
+	}
+	for path, act in actual {
+		if path not_in expected {
+			append(&list, fmt.aprintf("unexpected extra %s %s in second build", act.kind, path, allocator = allocator))
+		}
+	}
+	return list[:], exp_themes, len(list) == 0
+}
+
+// outputs_match_repro_hashes compares the current build's outputs against a
+// prior independent build's reproducibility hash manifest (such as the one
+// produced by systemBuild in a separate Nix sandbox), writes the record that
+// `site` quotes, and checks `modules_same_without_debug_information`.
+outputs_match_repro_hashes :: proc(expected_path: string) -> bool {
+	if expected_path == "" {
+		fmt.eprintln("modustool: outputs_match_repro_hashes requires a manifest path")
+		return false
+	}
+	expected_bytes, read_err := os.read_entire_file(expected_path, context.temp_allocator)
+	if read_err != nil {
+		fmt.eprintfln("modustool: cannot read reproducibility manifest %s: %v", expected_path, read_err)
+		return false
+	}
+	actual_text, theme_count, ok := repro_hashes_text()
+	if !ok {
+		return false
+	}
+	problems, _, matched := repro_hashes_compare(string(expected_bytes), actual_text)
+	if !matched {
+		for problem in problems {
+			fmt.eprintfln("modustool: test failed: %s", problem)
+		}
+		return false
+	}
+	same_bytes_line := fmt.tprintf("%d modules, their LLVM IR, their objects and their debug objects, %d pointer theme files, and the boot program and its object are the same bytes after a second build", len(foundation.module_builds), theme_count)
+	foundation.test_passed_print("%s", same_bytes_line)
 	if err := os.write_entire_file(REPRODUCIBLE_BUILD_RECORD, strings.concatenate({same_bytes_line, "\n"}, context.temp_allocator)); err != nil {
 		fmt.eprintfln("modustool: cannot write %s: %v", REPRODUCIBLE_BUILD_RECORD, err)
 		return false

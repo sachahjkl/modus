@@ -35,11 +35,8 @@ JOINED_PICTURE_FOLDER_NAME :: "screenshots"
 // fixed-output derivation must hold no path of the store. The build records,
 // the lists of the compiler and the logs hold the sources and the times of
 // one build, so they would make the hash new at each build.
-TEST_INPUT_REFUSED_SUFFIXES :: [?]string{".build_record", ".json", ".ll", ".bc", ".o", ".obj", ".lib", ".elf", ".txt", ".log"}
-
-// The folders of a build that hold no test input: the parts of the build of
-// a module that name the compiler, and the folders of the other commands.
-TEST_INPUT_REFUSED_FOLDERS :: [?]string{"llvm_ir", "objects", "tool", "screenshots", "host_tests", "fuzzing", "different_builds", "modules_without_debug_information", "flake_check", "site", "films", "similarity", "part_cache"}
+TEST_INPUT_REFUSED_SUFFIXES :: build.TEST_INPUT_REFUSED_SUFFIXES
+TEST_INPUT_REFUSED_FOLDERS :: build.TEST_INPUT_REFUSED_FOLDERS
 
 // The kinds of the files of a build, one of each module, that a test part
 // can read past its boot volumes. A kind is a test input when the test
@@ -148,28 +145,7 @@ test_part_build_files_problem :: proc(part: Test_Part, held: map[string]bool) ->
 // to that folder, is a test input. A path that leaves the folder, or that
 // names no file, is refused.
 test_input_kept :: proc(relative_path: string) -> bool {
-	if relative_path == "" || strings.has_prefix(relative_path, "/") {
-		return false
-	}
-	parts := strings.split(relative_path, "/", context.temp_allocator)
-	for part in parts {
-		if part == "" || part == "." || part == ".." {
-			return false
-		}
-	}
-	refused_folders := TEST_INPUT_REFUSED_FOLDERS
-	for folder in parts[:len(parts) - 1] {
-		if slice.contains(refused_folders[:], folder) {
-			return false
-		}
-	}
-	refused_suffixes := TEST_INPUT_REFUSED_SUFFIXES
-	for suffix in refused_suffixes {
-		if strings.has_suffix(relative_path, suffix) {
-			return false
-		}
-	}
-	return true
+	return build.test_input_kept_path(relative_path)
 }
 
 // test_input_is_linked says if a test input is a boot volume of a part or a
@@ -250,38 +226,30 @@ test_parts_names_text :: proc(parts: []Test_Part) -> string {
 	return strings.to_string(b)
 }
 
+// test_parts_names_write writes the ordered JSON list of test part names to
+// target_file, used by the flake's lightweight testPartsManifest derivation.
+test_parts_names_write :: proc(target_file: string) -> bool {
+	if target_file == "" {
+		fmt.eprintln("modustool: test_parts_json requires a file path")
+		return false
+	}
+	foundation.make_folder(folder_of_path(target_file)) or_return
+	if write_error := os.write_entire_file(target_file, test_parts_names_text(test_parts[:])); write_error != nil {
+		fmt.eprintfln("modustool: cannot write %s: %v", target_file, write_error)
+		return false
+	}
+	return true
+}
+
 // test_inputs_write copies the test inputs of the build folder into
 // <target>/test_inputs, a new folder, and writes the names of the test
 // parts into <target>/test_parts.json. It refuses a build that lacks a boot
 // volume of a part: the inputs of every part come from one whole build.
 test_inputs_write :: proc(target: string) -> bool {
 	inputs_folder := foundation.join(target, "/", TEST_INPUTS_FOLDER_NAME)
-	if os.exists(inputs_folder) {
-		fmt.eprintfln("modustool: %s exists: the test inputs go to a new folder", inputs_folder)
+	kept, copied, copied_bytes, ok := build.test_inputs_copy_to_folder(inputs_folder)
+	if !ok {
 		return false
-	}
-	paths := make([dynamic]string, context.temp_allocator)
-	relative_files_collect(foundation.BUILD_FOLDER, "", &paths) or_return
-	slice.sort(paths[:])
-	kept := make(map[string]bool, allocator = context.temp_allocator)
-	copied := 0
-	copied_bytes: i64 = 0
-	for path in paths {
-		if !test_input_kept(path) {
-			continue
-		}
-		source := foundation.join(foundation.BUILD_FOLDER, "/", path)
-		copy_target := foundation.join(inputs_folder, "/", path)
-		foundation.make_folder(folder_of_path(copy_target)) or_return
-		if copy_error := os.copy_file(copy_target, source); copy_error != nil {
-			fmt.eprintfln("modustool: cannot copy %s to %s: %v", source, copy_target, copy_error)
-			return false
-		}
-		if information, stat_error := os.stat(copy_target, context.temp_allocator); stat_error == nil {
-			copied_bytes += information.size
-		}
-		kept[path] = true
-		copied += 1
 	}
 	// Each part finds in the inputs what it reads: this refusal comes in the
 	// whole build, before any machine of any part starts.
@@ -680,7 +648,7 @@ PART_CACHE_TREES :: [?]Part_Cache_Tree {
 part_derivations_compare :: proc(unchanged, changed: map[string]string, part_names: []string, unchanged_build, changed_build, what: string, changed_part: string = "") -> []string {
 	problems := make([dynamic]string, context.temp_allocator)
 	if unchanged_build == "" || unchanged_build == changed_build {
-		append(&problems, fmt.tprintf("after %s the whole build has the same derivation: the change did not reach the check, so it proves nothing", what))
+		append(&problems, fmt.tprintf("after %s the host checks have the same derivation: the change did not reach the check, so it proves nothing", what))
 	}
 	if changed_part != "" && !slice.contains(part_names, changed_part) {
 		append(&problems, fmt.tprintf("after %s the derivation of %s must change, and %s is no test part", what, changed_part, changed_part))
@@ -769,6 +737,7 @@ part_cache_check :: proc(flake_check_attribute: string) -> bool {
 	trees := PART_CACHE_TREES
 	derivations: [len(PART_CACHE_TREES)]map[string]string
 	builds: [len(PART_CACHE_TREES)]string
+	system_build_unchanged: string
 	for tree, place in trees {
 		folder := part_cache_tree_write(tree, tracked[:]) or_return
 		flake := foundation.join("path:", working_folder, "/", folder)
@@ -780,8 +749,16 @@ part_cache_check :: proc(flake_check_attribute: string) -> bool {
 			fmt.eprintfln("modustool: the derivations of the parts of the tree %s are no object of texts: %s", tree.name, output)
 			return false
 		}
-		build_derivation := host_command_output({"nix", "eval", "--raw", foundation.join(flake, "#", attribute, ".systemBuildDerivation")}) or_return
-		builds[place] = strings.trim_space(build_derivation)
+		host_derivation := host_command_output({"nix", "eval", "--raw", foundation.join(flake, "#", attribute, ".hostChecksDerivation")}) or_return
+		builds[place] = strings.trim_space(host_derivation)
+		sys_derivation := host_command_output({"nix", "eval", "--raw", foundation.join(flake, "#", attribute, ".systemBuildDerivation")}) or_return
+		if place > 0 && strings.trim_space(sys_derivation) != system_build_unchanged {
+			fmt.eprintfln("modustool: test failed: after %s systemBuild changed (%s -> %s)", tree.what, system_build_unchanged, strings.trim_space(sys_derivation))
+			return false
+		}
+		if place == 0 {
+			system_build_unchanged = strings.trim_space(sys_derivation)
+		}
 	}
 	passed := true
 	for tree, place in trees[1:] {

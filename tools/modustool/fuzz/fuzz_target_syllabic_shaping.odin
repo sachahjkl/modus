@@ -61,6 +61,8 @@ fuzz_syllabic_scripts := [?]Fuzz_Syllabic_Script {
 fuzz_syllabic_fonts: ^text_rendering.Font_Set
 @(private = "file")
 fuzz_syllabic_words: []u64
+@(private = "file")
+fuzz_syllabic_mutable_bytes: [len(fuzz_syllabic_scripts)][]u8
 
 fuzz_syllabic_shaping_start :: proc() -> bool {
 	fonts := make([dynamic]font_outlines.Font_Input)
@@ -95,10 +97,14 @@ fuzz_syllabic_shaping_start :: proc() -> bool {
 	outline := text_rendering.outline_of(memory)
 	_ = text_rendering.fonts_open(fuzz_syllabic_fonts, &outlines, &outline)
 	missing := text_rendering.script_fonts_open_in(fuzz_syllabic_fonts, &outlines, &outline)
-	for script in fuzz_syllabic_scripts {
+	for script, script_index in fuzz_syllabic_scripts {
 		if script.font in missing {
 			return false
 		}
+		shared := text_rendering.font_at(fuzz_syllabic_fonts, script.font)
+		buf := make([]u8, len(shared.file.bytes))
+		copy(buf, shared.file.bytes)
+		fuzz_syllabic_mutable_bytes[script_index] = buf
 	}
 	return true
 }
@@ -140,20 +146,25 @@ fuzz_syllabic_shaping_execute :: proc(input: []u8) -> Fuzz_Verdict {
 	head: Fuzz_Syllabic_Head
 	copy(mem.ptr_to_bytes(&head), input)
 	rest := input[min(len(input), size_of(head)):]
-	script := fuzz_syllabic_scripts[int(head.script) % len(fuzz_syllabic_scripts)]
+	script_index := int(head.script) % len(fuzz_syllabic_scripts)
+	script := fuzz_syllabic_scripts[script_index]
 	text_count := min(int(head.text_count), len(rest))
 	text := fuzz_syllabic_text(script, rest[:text_count])
 	rest = rest[text_count:]
-	// A copy of the font, with the changes of the input in its tables.
+	// Reuse the single mutable copy of this script font and restore only
+	// mutated bytes on return instead of copying the whole font per execution.
 	shared := text_rendering.font_at(fuzz_syllabic_fonts, script.font)
 	font := shared^
-	bytes := make([]u8, len(shared.file.bytes), context.temp_allocator)
-	copy(bytes, shared.file.bytes)
+	bytes := fuzz_syllabic_mutable_bytes[script_index]
 	font.file.bytes = bytes
 	parts := [3]vector_font.Table{font.file.gsub, font.file.gpos, font.file.gdef}
 	span := 0
 	for part in parts {
 		span += part.length
+	}
+	mutated_offsets := make([dynamic]int, context.temp_allocator)
+	defer for offset in mutated_offsets {
+		bytes[offset] = shared.file.bytes[offset]
 	}
 	for len(rest) >= size_of(Fuzz_Syllabic_Change) && span > 0 {
 		change: Fuzz_Syllabic_Change
@@ -162,7 +173,9 @@ fuzz_syllabic_shaping_execute :: proc(input: []u8) -> Fuzz_Verdict {
 		place := int(change.place) % span
 		for part in parts {
 			if place < part.length {
-				bytes[part.offset + place] = change.value
+				offset := part.offset + place
+				append(&mutated_offsets, offset)
+				bytes[offset] = change.value
 				break
 			}
 			place -= part.length

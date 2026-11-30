@@ -608,25 +608,50 @@
     # carries; the build reads the guides for the pages of the manual.
     checkFiles = lib.fileset.unions [./flake.nix ./flake.lock ./CHANGELOG.md ./ROADMAP.md ./CONTRIBUTING.md ./changelog.d ./news ./README.md ./AGENTS.md ./LICENSE (lib.fileset.fileFilter (file: file.hasExt "md") ./docs) (lib.fileset.maybeMissing ./docs/films) ./resources ./src ./tools ./.project];
 
-    # A whole build of the tree, then the test inputs and the hash of their
-    # folder, as Nix hashes a path, and the names of the test parts, in the
-    # order of the table of the tool. Its output changes with any change of
-    # the tree; the derivations of the parts depend on the hash of its test
-    # inputs only, through testInputs.
+    # Narrow source set for systemBuild and reproducibleCheck: only src/
+    # (excluding src/md and host tests), resources/, and docs/**/*.md needed
+    # for manual_pages. Edits to flake.nix, README, CHANGELOG, changelog.d,
+    # news, ROADMAP, AGENTS, host tests, intent files, or unrelated tool
+    # packages never invalidate systemBuild or reproducibleCheck.
+    isTestFile = file: builtins.match ".*_test(_[a-z0-9]+)*\\.odin" file.name != null;
+    systemBuildSrc = lib.fileset.toSource {
+      root = ./.;
+      fileset = lib.fileset.unions [
+        (lib.fileset.difference (lib.fileset.unions [./src ./resources]) (lib.fileset.unions [./src/md (lib.fileset.fileFilter isTestFile ./src)]))
+        (lib.fileset.fileFilter (file: file.hasExt "md") ./docs)
+      ];
+    };
+
+    # Lightweight manifest of ordered test part names from the core tool
+    # binary, decoupled from systemBuild.
+    testPartsManifest = pkgs.stdenvNoCC.mkDerivation {
+      name = "modus-test-parts-manifest";
+      dontUnpack = true;
+      nativeBuildInputs = [bootSnapshotToolBinary];
+      buildPhase = ''
+        touch flake.nix
+        mkdir -p $out
+        modustool test_parts_json $out/test_parts.json
+      '';
+      dontInstall = true;
+    };
+
+    # A whole build of the system from systemBuildSrc alone, writing
+    # $out/test_inputs, its Nix hash, and $out/repro_hashes.txt (consumed by
+    # reproducibleCheck so Nix builds the system twice across two independent
+    # sandboxes instead of three times).
     systemBuild = pkgs.stdenvNoCC.mkDerivation ({
         name = "modus-system-build";
-        src = lib.fileset.toSource {
-          root = ./.;
-          fileset = checkFiles;
-        };
-        nativeBuildInputs = buildTools ++ [modustoolBinary pkgs.nix];
+        src = systemBuildSrc;
+        nativeBuildInputs = buildTools ++ [reproToolBinary pkgs.nix];
         buildPhase = ''
           export HOME=$TMPDIR
-          mkdir -p build
-          modustool build whole
+          mkdir -p build tools/modustool
+          touch flake.nix
         '';
         installPhase = ''
-          modustool test_inputs $out
+          mkdir -p $out
+          modustool-repro-runner system-build $out
           nix-hash --type sha256 --base32 $out/test_inputs | tr -d '\n' > $out/test_inputs.sha256
         '';
       }
@@ -648,12 +673,11 @@
     };
 
     # The names of the test parts: the table of the tool is the one list.
-    testPartNames = builtins.fromJSON (builtins.readFile "${systemBuild}/test_parts.json");
+    testPartNames = builtins.fromJSON (builtins.readFile "${testPartsManifest}/test_parts.json");
 
     # What a test part reads of the sources at its run: the sources of the
     # system and the resources, with no host test and no intent file, so a
     # change of a test or of a design runs no machine again.
-    isTestFile = file: builtins.match ".*_test(_[a-z0-9]+)*\\.odin" file.name != null;
     partSources = lib.fileset.toSource {
       root = ./.;
       fileset = lib.fileset.difference (lib.fileset.unions [./src ./resources]) (lib.fileset.unions [./src/md (lib.fileset.fileFilter isTestFile ./src)]);
@@ -857,20 +881,13 @@
         // scriptFontSources))
     [1 2 3 4];
 
-    # Reproducible second build and debug-object check: runs on src, resources
-    # (without src/md or host tests), and Markdown docs needed by
-    # build_manual_pages, so edits to site, cache_server, machine scenarios,
-    # news, ROADMAP, CHANGELOG, or tests never trigger a second optimized build.
-    reproducibleCheckSrc = lib.fileset.toSource {
-      root = ./.;
-      fileset = lib.fileset.unions [
-        (lib.fileset.difference (lib.fileset.unions [./src ./resources]) (lib.fileset.unions [./src/md (lib.fileset.fileFilter isTestFile ./src)]))
-        (lib.fileset.fileFilter (file: file.hasExt "md") ./docs)
-      ];
-    };
+    # Reproducible second build and debug-object check: builds once in a
+    # fresh independent Nix sandbox from systemBuildSrc and compares every
+    # output BLAKE3 digest against systemBuild/repro_hashes.txt, then checks
+    # debug objects and -debug-info:same-code.
     reproducibleCheck = pkgs.stdenvNoCC.mkDerivation ({
         name = "modus-reproducible-build";
-        src = reproducibleCheckSrc;
+        src = systemBuildSrc;
         nativeBuildInputs = buildTools ++ [reproToolBinary];
         buildPhase = ''
           export HOME=$TMPDIR
@@ -879,7 +896,7 @@
           # this derivation independent of tool edits.
           mkdir -p build tools/modustool
           touch flake.nix
-          modustool-repro-runner reproducible-build
+          modustool-repro-runner reproducible-build ${systemBuild}/repro_hashes.txt
         '';
         installPhase = ''
           mkdir -p $out/logs

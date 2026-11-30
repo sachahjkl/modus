@@ -43,7 +43,7 @@ Fuzz_Child_State :: enum u32 {
 // The mode of the child: what the parent asks of it.
 Fuzz_Child_Mode :: enum {
 	Run, // Fuzz: the corpus, the folder of the run, then new executions.
-	Check, // The corpus, then a fixed count of new executions, for `modustool check`.
+	Check, // Deterministic corpus and seed replay (with optional new executions) for `modustool check`.
 	Replay, // One input, in each of its two places.
 	Corpus, // The smallest set of the kept inputs that gives each edge class: the reach inputs.
 }
@@ -279,7 +279,7 @@ fuzz_child_fuzz :: proc(engine: ^Fuzz_Engine, mode: Fuzz_Child_Mode, executions:
 	fuzz_child_report(engine)
 	started := time.tick_now()
 	done: u64
-	for executions == 0 || done < executions {
+	for (mode == .Run && executions == 0) || done < executions {
 		if verdict := fuzz_engine_step(engine); verdict.oracle != .None {
 			return fuzz_child_finding(verdict)
 		}

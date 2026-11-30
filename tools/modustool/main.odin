@@ -249,6 +249,7 @@ COMMANDS :: [?]foundation.Command {
 	// derivation of the whole build of the flake runs it
 	// (src/md/infrastructure/full_check.md, "The derivations of the check").
 	{name = "test_inputs", about = "copy the test inputs of the build folder into <folder>/test_inputs, and the names of the test parts into <folder>/test_parts.json, for the derivations of the check of the flake", run = run_test_inputs},
+	{name = "test_parts_json", about = "write the ordered JSON array of test part names to <file>, for the flake's testPartsManifest derivation", run = run_test_parts_json},
 	// Joins the output of the host checks and of each part derivation into
 	// the output of the check `boot-test` of the flake: the logs, the
 	// pictures, and the count of the checks of all. It refuses a join that
@@ -981,6 +982,14 @@ run_test_inputs :: proc(args: []string) -> int {
 	return machine.test_inputs_write(args[0]) ? 0 : foundation.EXIT_FAILURE
 }
 
+run_test_parts_json :: proc(args: []string) -> int {
+	if len(args) != 1 || args[0] == "" {
+		fmt.eprintln("modustool: test_parts_json <file>")
+		return foundation.EXIT_USAGE
+	}
+	return machine.test_parts_names_write(args[0]) ? 0 : foundation.EXIT_FAILURE
+}
+
 // run_boot_snapshot is the command `boot-snapshot <target> [from <inputs>]`
 // (qmp_snapshot.odin).
 run_boot_snapshot :: proc(args: []string) -> int {
@@ -1574,7 +1583,7 @@ run_fuzz :: proc(args: []string) -> int {
 	// A run always has a count: a forgotten argument must not start a run
 	// with no end, so the default is the count of the check, and 0 is
 	// refused. A long run names its count.
-	executions := u64(fuzz.FUZZ_CHECK_EXECUTIONS)
+	executions := u64(fuzz.FUZZ_RUN_DEFAULT_EXECUTIONS)
 	host_processes := 1
 	seed := fuzz.fuzz_sources_seed() ~ u64(time.time_to_unix_nano(time.now()))
 	if len(args) >= 2 {
