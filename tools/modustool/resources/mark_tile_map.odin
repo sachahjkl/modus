@@ -161,8 +161,8 @@ mark_sheet_layout :: proc(picture: Mark_Picture, sprite_count, form_count: int, 
 	layout.width = layout.sprite_width * columns
 	layout.height = layout.sprite_height * rows
 	layout.form_top = layout.height
-	layout.form_width = MARK_FORM_BOX_COLUMNS * picture.heron_cell
-	layout.form_height = MARK_FORM_BOX_ROWS * picture.heron_cell
+	layout.form_width = MARK_FORM_BOX_COLUMNS * picture.mark_cell
+	layout.form_height = MARK_FORM_BOX_ROWS * picture.mark_cell
 	layout.form_columns = 1
 	if form_count > 0 {
 		layout.width = max(layout.width, layout.form_width)
@@ -179,7 +179,7 @@ mark_sheet_layout :: proc(picture: Mark_Picture, sprite_count, form_count: int, 
 // mark_form_pixels draws one form in its box, in the colors of a
 // picture of the mark: four bytes for each pixel, by row.
 mark_form_pixels :: proc(picture: Mark_Picture, drawn: ^mark.Form_Cells) -> []u8 {
-	cell := picture.heron_cell
+	cell := picture.mark_cell
 	width := MARK_FORM_BOX_COLUMNS * cell
 	height := MARK_FORM_BOX_ROWS * cell
 	pixels := make([]u8, width * height * 4, context.temp_allocator)
@@ -280,9 +280,9 @@ mark_tile_map_png :: proc(tile_map: ^Mark_Tile_Map) -> (file: []u8, ok: bool) {
 mark_tile_map_table_fields_write :: proc(b: ^strings.Builder, tile_map: ^Mark_Tile_Map) {
 	layout := tile_map.layout
 	// The braces are written as text, never through a format of fmt.
-	fmt.sbprintf(b, "\"sprites\":%d,\"columns\":%d,\"cells\":%d,\"tile\":", len(tile_map.sprites.cells), layout.sprite_columns, mark.HERON_GRID_SIZE)
+	fmt.sbprintf(b, "\"sprites\":%d,\"columns\":%d,\"cells\":%d,\"tile\":", len(tile_map.sprites.cells), layout.sprite_columns, mark.MARK_GRID_SIZE)
 	strings.write_string(b, "{")
-	fmt.sbprintf(b, "\"width\":%d,\"height\":%d,\"water\":%d", layout.sprite_width, layout.sprite_height, mark.WATER_ROWS * tile_map.picture.heron_cell)
+	fmt.sbprintf(b, "\"width\":%d,\"height\":%d,\"water\":%d", layout.sprite_width, layout.sprite_height, mark.WATER_ROWS * tile_map.picture.mark_cell)
 	strings.write_string(b, "},\"forms\":")
 	mark_forms_table_write(b, tile_map.picture, &tile_map.forms, layout)
 	strings.write_string(b, ",\"animations\":[")
@@ -317,14 +317,14 @@ mark_tile_map_table_fields_write :: proc(b: ^strings.Builder, tile_map: ^Mark_Ti
 // same cells (a frame of an animation that is the still heron again, a pose
 // that an animation takes two times) are one sprite.
 Mark_Sprites :: struct {
-	cells:    [dynamic]mark.Heron_Cells, // The first is the still heron.
+	cells:    [dynamic]mark.Mark_Cells, // The first is the still heron.
 	of_frame: [mark.Animation][]int, // For each animation of the tile map, the sprite of its frames 1, 2, ...; none for the others.
 }
 
 // mark_sprites gives the sprites of every animation, or of one.
 mark_sprites :: proc(has_animation := false, only := mark.Animation.Blink) -> (sprites: Mark_Sprites, ok: bool) {
-	sprites.cells = make([dynamic]mark.Heron_Cells, context.temp_allocator)
-	append(&sprites.cells, mark.still_cells())
+	sprites.cells = make([dynamic]mark.Mark_Cells, context.temp_allocator)
+	append(&sprites.cells, mark.still_cells(.Modus_Heron))
 	for animation in mark.Animation {
 		if has_animation && animation != only {
 			continue
@@ -395,8 +395,8 @@ mark_forms_table_write :: proc(b: ^strings.Builder, home: Mark_Picture, forms: ^
 		layout.form_top,
 		layout.form_width,
 		layout.form_height,
-		mark.FORM_REACH_LEFT * home.heron_cell,
-		mark.FORM_REACH_UP * home.heron_cell,
+		mark.FORM_REACH_LEFT * home.mark_cell,
+		mark.FORM_REACH_UP * home.mark_cell,
 		mark.FORM_REACH_LEFT,
 		mark.FORM_REACH_RIGHT,
 	}
@@ -505,11 +505,11 @@ mark_animation_forms_draw :: proc(canvas: graphics.Canvas, x, y: int, animation:
 		water_y := heron_y + mark.BODY_ROWS * cell
 		water := graphics.Canvas {
 			pixels = canvas.pixels[water_y * canvas.stride + heron_x:],
-			width  = mark.heron_size(cell),
+			width  = mark.mark_size(cell),
 			height = mark.WATER_ROWS * cell,
 			stride = canvas.stride,
 		}
-		mark.cells_draw(water, &sprites.cells[step.sprite], 0, -mark.BODY_ROWS * cell, cell, .Smooth, false)
+		mark.cells_draw(water, .Modus_Heron, &sprites.cells[step.sprite], 0, -mark.BODY_ROWS * cell, cell, .Smooth, false)
 		mark.form_cells_draw(canvas, drawn, heron_x, heron_y, cell, .Smooth, false)
 		origin := "the frame"
 		switch mark.form_origin(forms.forms[step.form]) {

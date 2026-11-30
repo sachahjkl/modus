@@ -728,14 +728,16 @@ animation_changes := [?]Cell_Change {
 	{.Flap, 3, 11, 21, 'o'},
 }
 
-// The letter of each cell of the heron, by row, then by column.
-Heron_Cells :: [HERON_GRID_SIZE][HERON_GRID_SIZE]u8
+// The letter of each cell of a mark, by row, then by column: the still
+// mark, or a frame of an animation of the heron.
+Mark_Cells :: [MARK_GRID_SIZE][MARK_GRID_SIZE]u8
 
-// still_cells gives the letters of the still heron.
-still_cells :: proc "contextless" () -> (cells: Heron_Cells) {
-	for row in 0 ..< HERON_GRID_SIZE {
-		for column in 0 ..< HERON_GRID_SIZE {
-			cells[row][column] = heron_rows[row][column]
+// still_cells gives the letters of a still mark.
+still_cells :: proc "contextless" (which: Mark) -> (cells: Mark_Cells) {
+	rows := mark_rows(which)
+	for row in 0 ..< MARK_GRID_SIZE {
+		for column in 0 ..< MARK_GRID_SIZE {
+			cells[row][column] = rows[row][column]
 		}
 	}
 	return
@@ -785,7 +787,7 @@ BASE_FRAME_DEPTH_LIMIT :: 8
 // frame 0 is the still heron. found is false for a frame that the animation
 // does not have. A change outside the grid, or to a letter that is not a
 // part, is not applied: the host tests refuse such a table.
-animation_frame_cells :: proc "contextless" (animation: Animation, frame: int) -> (cells: Heron_Cells, found: bool) {
+animation_frame_cells :: proc "contextless" (animation: Animation, frame: int) -> (cells: Mark_Cells, found: bool) {
 	// The chain of frames from this one down to the still heron.
 	chain: [BASE_FRAME_DEPTH_LIMIT]int
 	depth := 0
@@ -799,15 +801,15 @@ animation_frame_cells :: proc "contextless" (animation: Animation, frame: int) -
 		depth += 1
 		number = int(row.base_frame)
 	}
-	cells = still_cells()
+	cells = still_cells(.Modus_Heron)
 	// From the frame nearest the still heron up to the asked frame.
 	for level := depth - 1; level >= 0; level -= 1 {
 		for change in animation_changes {
 			if change.animation != animation || int(change.frame) != chain[level] {
 				continue
 			}
-			_, is_part := part_of_letter(change.letter)
-			if int(change.column) >= HERON_GRID_SIZE || int(change.row) >= HERON_GRID_SIZE || (change.letter != '.' && !is_part) {
+			_, is_part := part_of_letter(.Modus_Heron, change.letter)
+			if int(change.column) >= MARK_GRID_SIZE || int(change.row) >= MARK_GRID_SIZE || (change.letter != '.' && !is_part) {
 				continue
 			}
 			cells[change.row][change.column] = change.letter
@@ -818,10 +820,10 @@ animation_frame_cells :: proc "contextless" (animation: Animation, frame: int) -
 
 // cells_differ_count gives the count of the cells that two frames do not
 // share.
-cells_differ_count :: proc "contextless" (first, second: ^Heron_Cells) -> int {
+cells_differ_count :: proc "contextless" (first, second: ^Mark_Cells) -> int {
 	count := 0
-	for row in 0 ..< HERON_GRID_SIZE {
-		for column in 0 ..< HERON_GRID_SIZE {
+	for row in 0 ..< MARK_GRID_SIZE {
+		for column in 0 ..< MARK_GRID_SIZE {
 			if first[row][column] != second[row][column] {
 				count += 1
 			}
@@ -830,31 +832,32 @@ cells_differ_count :: proc "contextless" (first, second: ^Heron_Cells) -> int {
 	return count
 }
 
-// cells_pixel gives the color of the pixel (x, y) of a frame of the heron,
-// as mark_pixel does for the still heron: the same cell sizes, the same
-// variants, the same colors and gradients.
-cells_pixel :: proc "contextless" (cells: ^Heron_Cells, cell_size, x, y: int, variant: Variant, on_light: bool) -> (color: u32, covered: bool) {
-	if !variant_is_drawn(variant, cell_size) || x < 0 || y < 0 || x >= heron_size(cell_size) || y >= heron_size(cell_size) {
+// cells_pixel gives the color of the pixel (x, y) of cells of a mark (its
+// still cells, or a frame of the heron), as mark_pixel does for the still
+// mark: the same cell sizes, the same variants, the same colors and
+// gradients. A letter is a part of the mark that the caller names.
+cells_pixel :: proc "contextless" (which: Mark, cells: ^Mark_Cells, cell_size, x, y: int, variant: Variant, on_light: bool) -> (color: u32, covered: bool) {
+	if !variant_is_drawn(variant, cell_size) || x < 0 || y < 0 || x >= mark_size(cell_size) || y >= mark_size(cell_size) {
 		return 0, false
 	}
-	index, found := part_of_letter(cells[y / cell_size][x / cell_size])
+	index, found := part_of_letter(which, cells[y / cell_size][x / cell_size])
 	if !found {
 		return 0, false
 	}
-	return part_pixel(index, cell_size, x, y, variant, on_light), true
+	return part_pixel(which, index, cell_size, x, y, variant, on_light), true
 }
 
-// cells_draw draws a frame of the heron into a canvas, as mark_draw draws
-// the still heron: the covered pixels only, nothing outside the canvas.
-cells_draw :: proc "contextless" (canvas: graphics.Canvas, cells: ^Heron_Cells, x, y, cell_size: int, variant: Variant, on_light: bool, order := Channel_Order.Red_In_High_Byte) {
-	size := heron_size(cell_size)
+// cells_draw draws cells of a mark into a canvas, as mark_draw draws the
+// still mark: the covered pixels only, nothing outside the canvas.
+cells_draw :: proc "contextless" (canvas: graphics.Canvas, which: Mark, cells: ^Mark_Cells, x, y, cell_size: int, variant: Variant, on_light: bool, order := Channel_Order.Red_In_High_Byte) {
+	size := mark_size(cell_size)
 	first_x, first_y, last_x, last_y, inside := place_in_canvas(canvas, x, y, size, size)
 	if !inside {
 		return
 	}
 	for canvas_y in first_y ..< last_y {
 		for canvas_x in first_x ..< last_x {
-			if color, covered := cells_pixel(cells, cell_size, canvas_x - x, canvas_y - y, variant, on_light); covered {
+			if color, covered := cells_pixel(which, cells, cell_size, canvas_x - x, canvas_y - y, variant, on_light); covered {
 				canvas.pixels[canvas_y * canvas.stride + canvas_x] = color_in_order(color, order)
 			}
 		}

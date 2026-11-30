@@ -40,7 +40,28 @@ run_logo :: proc(args: []string) -> int {
 			return foundation.EXIT_FAILURE
 		}
 		width, height := mark_picture_size(picture)
-		fmt.printfln("modustool: wrote %s (%s, %d pixels for a cell, %d by %d pixels, %d bytes)", picture.file_name, mark.variant_names[picture.variant], picture.heron_cell, width, height, len(file))
+		fmt.printfln("modustool: wrote %s (%s, %d pixels for a cell, %d by %d pixels, %d bytes)", picture.file_name, mark.variant_names[picture.variant], picture.mark_cell, width, height, len(file))
+	}
+	// The marks of lexpkgs, in the build folder: the pictures and
+	// the vector file of the cells of each.
+	if !foundation.make_folder(LEXPKGS_LOGO_FOLDER) {
+		return foundation.EXIT_FAILURE
+	}
+	written := make(map[string]bool, context.temp_allocator)
+	for use in mark_uses {
+		if use.place != .Build_Folder || use.picture.file_name in written {
+			continue
+		}
+		written[use.picture.file_name] = true
+		file := mark_use_file(use.picture.file_name) or_else nil
+		if file == nil {
+			return foundation.EXIT_FAILURE
+		}
+		if err := os.write_entire_file(use.picture.file_name, file); err != nil {
+			fmt.eprintfln("modustool: cannot write %s: %v", use.picture.file_name, err)
+			return foundation.EXIT_FAILURE
+		}
+		fmt.printfln("modustool: wrote %s (%s, %s, %d pixels for a cell, %d bytes)", use.picture.file_name, mark.mark_names[use.picture.drawn_mark], mark.variant_names[use.picture.variant], use.picture.mark_cell, len(file))
 	}
 	// The font of the name of the mark, from the same letters as the pictures.
 	if !mark_font_write() {
@@ -61,8 +82,8 @@ run_logo :: proc(args: []string) -> int {
 // the Odin release, the pixels do not. The font of the name is compared by
 // its bytes: the tool writes each of them.
 logo_check :: proc() -> bool {
-	still := mark.still_cells()
 	for picture in mark_uses_pictures(.Repository, .Picture) {
+		still := mark.still_cells(picture.drawn_mark)
 		data, read_error := os.read_entire_file(picture.file_name, context.temp_allocator)
 		if read_error != nil {
 			fmt.eprintfln("modustool: test failed: cannot read %s (%v): run modustool logo", picture.file_name, read_error)

@@ -22,7 +22,7 @@ MARK_ANIMATIONS_GAP :: 16
 MARK_ANIMATIONS_LINE :: 24 // A line of text of the font of 8 by 16.
 
 mark_animations_picture_write :: proc() -> bool {
-	heron := mark.heron_size(MARK_ANIMATIONS_CELL_SIZE)
+	heron := mark.mark_size(MARK_ANIMATIONS_CELL_SIZE)
 	most_frames := 0
 	for animation in mark.Animation {
 		most_frames = max(most_frames, mark.animation_frame_count(animation))
@@ -58,11 +58,11 @@ mark_animations_picture_write :: proc() -> bool {
 			x := MARK_ANIMATIONS_MARGIN + frame * column_width
 			cells, _ := mark.animation_frame_cells(animation, frame)
 			graphics.fill(canvas, x, y + MARK_ANIMATIONS_LINE, heron, heron, graphics.DARK_CARD_TOP)
-			mark.cells_draw(canvas, &cells, x, y + MARK_ANIMATIONS_LINE, MARK_ANIMATIONS_CELL_SIZE, .Smooth, false)
+			mark.cells_draw(canvas, .Modus_Heron, &cells, x, y + MARK_ANIMATIONS_LINE, MARK_ANIMATIONS_CELL_SIZE, .Smooth, false)
 			caption := "still"
 			if frame > 0 {
 				row, _ := mark.animation_frame(animation, frame)
-				still := mark.still_cells()
+				still := mark.still_cells(.Modus_Heron)
 				caption = fmt.tprintf("%d: %d ms, %d cells", frame, row.duration_milliseconds, mark.cells_differ_count(&cells, &still))
 			}
 			fmt.assertf(len(caption) * MARK_ANIMATIONS_CHARACTER_WIDTH <= heron, "the text %q under a frame is wider than its box", caption)

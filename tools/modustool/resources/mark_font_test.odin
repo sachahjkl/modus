@@ -61,7 +61,7 @@ mark_font_glyphs_are_the_cells_of_the_letters :: proc(t: ^testing.T) {
 	contour_ends: [16]int
 	cell :: MARK_FONT_UNITS_OF_A_CELL
 	letters := MARK_FONT_LETTERS
-	for letter in 0 ..< mark.NAME_LETTER_COUNT {
+	for letter in 0 ..< mark.MODUS_NAME_LETTER_COUNT {
 		name := letters[letter:letter + 1]
 		glyph, glyph_problem := vector_font.glyph_of(&font, rune(letters[letter]))
 		testing.expectf(t, glyph_problem == .None && glyph == MARK_FONT_GLYPH_FIRST_LETTER + letter, "%s has the glyph %d (%v)", name, glyph, glyph_problem)
@@ -79,13 +79,13 @@ mark_font_glyphs_are_the_cells_of_the_letters :: proc(t: ^testing.T) {
 			testing.expectf(t, point.on_curve && int(point.x) % cell == 0 && int(point.y) % cell == 0, "%s: the point (%d, %d) is not a corner of a cell", name, point.x, point.y)
 		}
 		filled_count := 0
-		for row in 0 ..< mark.NAME_ROWS {
+		for row in 0 ..< mark.MODUS_NAME_ROWS {
 			for column in 0 ..< mark.NAME_LETTER_COLUMNS {
-				filled := mark.name_letters[letter][row][column] == '1'
+				filled := mark.modus_name_letters[letter][row][column] == '1'
 				if filled {
 					filled_count += 1
 				}
-				winding := mark_font_test_winding(&outline, column * cell + cell / 2, (mark.NAME_ROWS - 1 - row) * cell + cell / 2)
+				winding := mark_font_test_winding(&outline, column * cell + cell / 2, (mark.MODUS_NAME_ROWS - 1 - row) * cell + cell / 2)
 				testing.expectf(t, winding == (-1 if filled else 0), "%s: the cell at the column %d and the row %d is %v in src/library/modus/mark, and the outline turns %d times around its centre", name, column, row, filled, winding)
 			}
 		}
@@ -120,8 +120,8 @@ mark_font_glyphs_are_the_cells_of_the_letters :: proc(t: ^testing.T) {
 // point on a straight line between its neighbours.
 @(test)
 mark_font_outlines_are_merged :: proc(t: ^testing.T) {
-	expected_contours := [mark.NAME_LETTER_COUNT]int{1, 2, 2, 1, 1}
-	for letter in 0 ..< mark.NAME_LETTER_COUNT {
+	expected_contours := [mark.MODUS_NAME_LETTER_COUNT]int{1, 2, 2, 1, 1}
+	for letter in 0 ..< mark.MODUS_NAME_LETTER_COUNT {
 		contours, ok := mark_font_letter_contours(letter)
 		testing.expect(t, ok)
 		testing.expect_value(t, len(contours), expected_contours[letter])
@@ -137,7 +137,7 @@ mark_font_outlines_are_merged :: proc(t: ^testing.T) {
 			}
 		}
 	}
-	_, outside := mark_font_letter_contours(mark.NAME_LETTER_COUNT)
+	_, outside := mark_font_letter_contours(mark.MODUS_NAME_LETTER_COUNT)
 	testing.expect(t, outside, "a letter that the name does not have is not an empty outline")
 	missing, missing_ok := mark_font_glyph_contours(MARK_FONT_GLYPH_COUNT)
 	testing.expect(t, !missing_ok && len(missing) == 0)
@@ -155,7 +155,7 @@ mark_font_characters :: proc(t: ^testing.T) {
 	}
 	small := MARK_FONT_LETTERS
 	capitals := strings.to_upper(MARK_FONT_LETTERS, context.temp_allocator)
-	for index in 0 ..< mark.NAME_LETTER_COUNT {
+	for index in 0 ..< mark.MODUS_NAME_LETTER_COUNT {
 		for character in ([]rune{rune(small[index]), rune(capitals[index])}) {
 			glyph, glyph_problem := vector_font.glyph_of(&font, character)
 			testing.expectf(t, glyph_problem == .None && glyph == MARK_FONT_GLYPH_FIRST_LETTER + index, "%v has the glyph %d (%v)", character, glyph, glyph_problem)
@@ -170,7 +170,7 @@ mark_font_characters :: proc(t: ^testing.T) {
 	// The characters are in order and no two are the same: the segments of
 	// the table are read by a search.
 	mappings := mark_font_mappings()
-	testing.expect_value(t, len(mappings), 1 + 2 * mark.NAME_LETTER_COUNT)
+	testing.expect_value(t, len(mappings), 1 + 2 * mark.MODUS_NAME_LETTER_COUNT)
 	for index in 1 ..< len(mappings) {
 		testing.expect(t, mappings[index - 1].character < mappings[index].character)
 	}
@@ -194,8 +194,8 @@ mark_font_measures_are_those_of_the_name :: proc(t: ^testing.T) {
 	}
 	cell :: MARK_FONT_UNITS_OF_A_CELL
 	testing.expect_value(t, MARK_FONT_ADVANCE, (mark.NAME_LETTER_COLUMNS + mark.NAME_GAP_COLUMNS) * cell)
-	testing.expect_value(t, mark.NAME_LETTER_COUNT * MARK_FONT_ADVANCE - mark.NAME_GAP_COLUMNS * cell, mark.NAME_COLUMNS * cell)
-	testing.expect_value(t, MARK_FONT_ASCENT, mark.NAME_ROWS * cell)
+	testing.expect_value(t, mark.MODUS_NAME_LETTER_COUNT * MARK_FONT_ADVANCE - mark.NAME_GAP_COLUMNS * cell, mark.MODUS_NAME_COLUMNS * cell)
+	testing.expect_value(t, MARK_FONT_ASCENT, mark.MODUS_NAME_ROWS * cell)
 	testing.expect_value(t, MARK_FONT_UNITS_OF_THE_EM, MARK_FONT_CELLS_OF_THE_EM * cell)
 }
 

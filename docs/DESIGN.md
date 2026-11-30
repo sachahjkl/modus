@@ -622,7 +622,7 @@ The mark is drawn from data, not from a file: one table of cells in `src/library
 The mark is the picture that stands for the system: a heron in pixel cells, and the name "modus".
 
 - The form: a heron on a grid of 24 by 24 square cells. It stands on one leg in water. Its parts: the crest and the tail (one part, in the color of the firmware), the head and the neck (the text color), the eye, the beak and the legs (two parts, in the color of the boot program), the body (the kernel), the wing (`0x2F6FC0`), the water (memory). No line goes around it.
-- The data: `src/library/modus/mark` holds the rows of the cells, the table of the parts with their colors and their boxes, and the letters of the name of the mark. Its procedures are pure: `mark_pixel(cell_size, x, y, variant, on_light)` gives the color of one pixel of the heron, `name_pixel` one pixel of the name, `heron_size` and `name_size` their sizes. `mark_draw(canvas, x, y, cell_size, variant, on_light)` and `name_draw` draw into a canvas of `src/library/modus/graphics`: the covered pixels only, cut to the canvas. Each procedure that draws the heron takes the variant: see "The variants of the mark".
+- The data: `src/library/modus/mark` holds the rows of the cells, the table of the parts with their colors and their boxes, and the letters of the name of the mark. The heron is the member `Modus_Heron` of the enum `Mark`; the other members are the marks of lexpkgs, the catalog of libraries, drawn on the same grid by the same procedures (see "The marks of lexpkgs"). Its procedures are pure and take the mark: `mark_pixel(mark, cell_size, x, y, variant, on_light)` gives the color of one pixel of a mark, `name_pixel` one pixel of its name, `mark_size` and `name_size` their sizes. `mark_draw(canvas, mark, x, y, cell_size, variant, on_light)` and `name_draw` draw into a canvas of `src/library/modus/graphics`: the covered pixels only, cut to the canvas. Each procedure that draws a mark takes the variant: see "The variants of the mark".
 - The cell size: 1 to `CELL_SIZE_LIMIT` (65 536). Another cell size draws nothing and has a size of 0. A pixel outside the heron or the name is not covered.
 - The gradient: each part is filled with one linear gradient, from the top left corner of the box of the part (the color moved 30 % toward white) to its bottom right corner (the color moved 30 % toward black). In the smooth variant a pixel takes the gradient at its centre; in the cells variant each pixel of a cell takes the gradient at the centre of the cell. The eye is one flat color. The arithmetic is in integers, rounded to the nearest value, so that every machine gives the same pixels.
 - The two backgrounds: the background of the system `0x0B1018`, and the light background `0xF4F6F8` of a page of another process. On the light background the neck is darker (`0x9FB2C8`), and the name is in `0x0B1018` instead of the text color.
@@ -696,7 +696,7 @@ What the system draws is not a file, and follows the same rule. The process `her
 
 ### The font of the name
 
-The font of the name of the mark (`glossary/project.md`) is the letters of `mark.name_letters` as a TrueType file. A page that writes "modus" in it shows the letters of the files of the mark, and the text stays text.
+The font of the name of the mark (`glossary/project.md`) is the letters of `mark.modus_name_letters` as a TrueType file. A page that writes "modus" in it shows the letters of the files of the mark, and the text stays text.
 
 - The file: `resources/logo/modus_mark.ttf`, written by `modustool logo` (`tools/modustool/resources/mark_font.odin`). The tool writes each table itself: `OS/2`, `cmap`, `glyf`, `head`, `hhea`, `hmtx`, `loca`, `maxp`, `name` and `post`. The file holds no date: the same letters and the same license give the same bytes. `modustool check` compares the bytes of the file with the bytes that the data gives.
 - The glyphs, 7: the glyph of a character that the font does not have (no contour), the space, and `m`, `o`, `d`, `u`, `s`. The capitals `M`, `O`, `D`, `U`, `S` have the glyphs of the small letters: the name of the mark has small letters only, so a text "Modus" still shows the mark. No other character has a glyph: a browser takes it from the next font.
@@ -705,8 +705,30 @@ The font of the name of the mark (`glossary/project.md`) is the letters of `mark
 - The advance of each glyph is 896 units: the 5 columns of a letter and the gap of 2 columns. So "modus" in the font has the proportions of `name_draw`: 33 columns from the left of the `m` to the right of the `s`, and the gap after the `s` is empty.
 - The sizes: a font size of 8 pixels gives cells of one pixel. A font size that is a multiple of 8 pixels draws whole cells; another size blurs the squares. A text in this font starts on a whole pixel.
 - The names in the file: the family "modus mark", the style "Regular", the line of the copyright and the text of the license of the repository (`LICENSE`).
-- The test (`tools/modustool/resources/mark_font_test.odin`): the reader of fonts of the system (`src/library/modus/vector_font`), which did not write the file, opens it. For each letter, the outline sampled at the centre of each cell, with the rule of the winding that is not zero, is the cells of `mark.name_letters`, and the area of the outline is the area of those cells. The test also checks the checksum of each table and of the file, the glyph of each character, the advances, and that two builds give the same bytes.
+- The test (`tools/modustool/resources/mark_font_test.odin`): the reader of fonts of the system (`src/library/modus/vector_font`), which did not write the file, opens it. For each letter, the outline sampled at the centre of each cell, with the rule of the winding that is not zero, is the cells of `mark.modus_name_letters`, and the area of the outline is the area of those cells. The test also checks the checksum of each table and of the file, the glyph of each character, the advances, and that two builds give the same bytes.
 - Where it is used: the site (`SITE.md`, "The name of the mark"). The system draws the name from the cells with `name_draw`, with no font.
+
+### The marks of lexpkgs
+
+lexpkgs, the catalog of libraries of modus, has its mark drawn by the same data package and the same generator as the heron: the grid of 24 by 24 cells, the colors of the parts of the heron, the gradient of a part, the two variants. It has two marks, members of `mark.Mark` (`src/md/features/lexpkgs_mark.md`): the crates are the main mark, for every place that shows one mark of lexpkgs (the header of the README, the icons); the heron with a crate is the secondary mark, for a place that says that lexpkgs comes from modus. It is never the icon of lexpkgs.
+
+| Member | Name for `--mark` | What it shows |
+|---|---|---|
+| `Modus_Heron` | `modus_heron` | The heron of modus, with the name "modus" |
+| `Lexpkgs_Crates` | `lexpkgs_crates` | The main mark of lexpkgs: three crates stacked on the water: blue, purple and orange bodies, pale lids, handles in the flat color of the eye; the name "lexpkgs" |
+| `Lexpkgs_Heron_With_Crate` | `lexpkgs_heron_with_crate` | The secondary mark of lexpkgs: the heron of modus, its cells unchanged, with a crate that hangs from its beak by a pale cord; the name "lexpkgs" |
+
+- The name "lexpkgs" is 7 letters of 9 rows: 2 rows above the letters for the stems of the `l` and the `k`, 2 rows under them for the tails of the `p` and the `g`. The `l` is 1 column wide and the other letters 5, with 2 columns between two letters: 43 columns. At cells of 15 pixels it is 645 pixels wide, near the 660 of "modus" at cells of 20.
+- The animations, the frames and the tile maps are of the heron only: a request for one of them with another mark is refused.
+- `modustool logo` writes the files of each mark into `build/lexpkgs_logo`: they are rows of the table of the uses with the place "the build folder", and no check compares them. The repository of lexpkgs copies them. For each mark `<mark>`:
+
+| File | Size | What it shows |
+|---|---|---|
+| `<mark>.png`, `<mark>_light.png` | 1024 x 1024 | The mark (cells of 24) and the name "lexpkgs" under it (cells of 15), on the dark or on the light background |
+| `<mark>_transparent.png`, `<mark>_light_transparent.png` | 1024 x 1024 | The same in the colors of each scheme, on a transparent background |
+| `<mark>_768.png`, `_192`, `_96`, `_48` | 768 to 48 | The mark alone, smooth, cells of 32, 8, 4 and 2 pixels, on a transparent background |
+| `<mark>_24.png`, `<mark>_24_light.png` | 24 x 24 | The mark alone, the cells variant at one pixel for a cell, in the colors of each scheme |
+| `<mark>.svg` | 24 x 24 units | The cells as rectangles, with the rule of the dark scheme |
 
 ### The animations
 

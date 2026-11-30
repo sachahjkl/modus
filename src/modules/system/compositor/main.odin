@@ -2511,7 +2511,7 @@ bar_mark_build :: proc "contextless" () {
 		// The mark of the button is a small icon, one pixel for a cell: the
 		// cells variant. On the light plate it has the colors of the light
 		// background, as the mark of the bar of the light page of the site.
-		mark.mark_draw(picture, 0, 0, bar.MARK_CELL_SIZE, .Cells, graphics.appearance == .Light)
+		mark.mark_draw(picture, .Modus_Heron, 0, 0, bar.MARK_CELL_SIZE, .Cells, graphics.appearance == .Light)
 	}
 }
 

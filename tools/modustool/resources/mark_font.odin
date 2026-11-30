@@ -36,18 +36,18 @@ MARK_FONT_STYLE :: "Regular"
 MARK_FONT_POSTSCRIPT_NAME :: "modusmark-Regular"
 MARK_FONT_VERSION :: "Version 1.000"
 
-// The letters of the name, in the order of mark.name_letters.
+// The letters of the name, in the order of mark.modus_name_letters.
 MARK_FONT_LETTERS :: "modus"
-#assert(len(MARK_FONT_LETTERS) == mark.NAME_LETTER_COUNT)
+#assert(len(MARK_FONT_LETTERS) == mark.MODUS_NAME_LETTER_COUNT)
 
 MARK_FONT_UNITS_OF_A_CELL :: 128
-MARK_FONT_CELLS_OF_THE_EM :: mark.NAME_ROWS + 1
+MARK_FONT_CELLS_OF_THE_EM :: mark.MODUS_NAME_ROWS + 1
 MARK_FONT_UNITS_OF_THE_EM :: MARK_FONT_CELLS_OF_THE_EM * MARK_FONT_UNITS_OF_A_CELL
 // The rows of the name are above the baseline: the letters stand on it.
-MARK_FONT_ASCENT :: mark.NAME_ROWS * MARK_FONT_UNITS_OF_A_CELL
+MARK_FONT_ASCENT :: mark.MODUS_NAME_ROWS * MARK_FONT_UNITS_OF_A_CELL
 MARK_FONT_DESCENT :: MARK_FONT_UNITS_OF_THE_EM - MARK_FONT_ASCENT
 // The letters with no stem start on the third row: five rows high.
-MARK_FONT_LETTER_HEIGHT :: (mark.NAME_ROWS - 2) * MARK_FONT_UNITS_OF_A_CELL
+MARK_FONT_LETTER_HEIGHT :: (mark.MODUS_NAME_ROWS - 2) * MARK_FONT_UNITS_OF_A_CELL
 // A letter and the gap after it, as name_draw places them. Each glyph has
 // this advance, the space too.
 MARK_FONT_ADVANCE :: (mark.NAME_LETTER_COLUMNS + mark.NAME_GAP_COLUMNS) * MARK_FONT_UNITS_OF_A_CELL
@@ -58,7 +58,7 @@ MARK_FONT_ADVANCE :: (mark.NAME_LETTER_COLUMNS + mark.NAME_GAP_COLUMNS) * MARK_F
 MARK_FONT_GLYPH_MISSING :: 0
 MARK_FONT_GLYPH_SPACE :: 1
 MARK_FONT_GLYPH_FIRST_LETTER :: 2
-MARK_FONT_GLYPH_COUNT :: MARK_FONT_GLYPH_FIRST_LETTER + mark.NAME_LETTER_COUNT
+MARK_FONT_GLYPH_COUNT :: MARK_FONT_GLYPH_FIRST_LETTER + mark.MODUS_NAME_LETTER_COUNT
 
 // A corner of an outline, in cells: x from the left of the letter, y up from
 // the baseline.
@@ -94,10 +94,10 @@ append_units :: proc(bytes: ^[dynamic]u8, value: int) {
 // mark_font_letter_cell_is_filled tells whether a cell of a letter is
 // filled. A cell outside the letter is empty.
 mark_font_letter_cell_is_filled :: proc(letter, column, row: int) -> bool {
-	if letter < 0 || letter >= mark.NAME_LETTER_COUNT || column < 0 || row < 0 || column >= mark.NAME_LETTER_COLUMNS || row >= mark.NAME_ROWS {
+	if letter < 0 || letter >= mark.MODUS_NAME_LETTER_COUNT || column < 0 || row < 0 || column >= mark.NAME_LETTER_COLUMNS || row >= mark.MODUS_NAME_ROWS {
 		return false
 	}
-	return mark.name_letters[letter][row][column] == '1'
+	return mark.modus_name_letters[letter][row][column] == '1'
 }
 
 // mark_font_letter_contours gives the outline of a letter: the limit of the
@@ -111,14 +111,14 @@ mark_font_letter_cell_is_filled :: proc(letter, column, row: int) -> bool {
 // contour takes the one most to the right, and stays around its own cell.
 mark_font_letter_contours :: proc(letter: int) -> (contours: [][]Mark_Font_Point, ok: bool) {
 	edges := make([dynamic]Mark_Font_Edge, context.temp_allocator)
-	for row in 0 ..< mark.NAME_ROWS {
+	for row in 0 ..< mark.MODUS_NAME_ROWS {
 		for column in 0 ..< mark.NAME_LETTER_COLUMNS {
 			if !mark_font_letter_cell_is_filled(letter, column, row) {
 				continue
 			}
 			left := column
 			right := column + 1
-			top := mark.NAME_ROWS - row
+			top := mark.MODUS_NAME_ROWS - row
 			bottom := top - 1
 			if !mark_font_letter_cell_is_filled(letter, column - 1, row) {
 				append(&edges, Mark_Font_Edge{from = {left, bottom}, to = {left, top}})

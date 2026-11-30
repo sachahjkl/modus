@@ -1,9 +1,11 @@
-// The mark of the system (docs/DESIGN.md, section "The mark"), as data: a
-// heron drawn on a grid of 24 by 24 square cells, and the name "modus" in
-// letters of square cells. The modus tool writes the files of the mark from
-// this package, and a process of the system can draw the mark from the same
-// data. Pure code: no kernel operation, no allocation, so the modus tool
-// tests it on the host.
+// The marks, as data (docs/DESIGN.md, section "The mark"). A mark is a
+// drawing on a grid of 24 by 24 square cells, its parts with their colors,
+// and a name in letters of square cells. The heron is the mark of the
+// system, with the name "modus"; the other members of Mark are the marks of
+// lexpkgs, the catalog of libraries (lexpkgs.odin). The modus tool writes
+// the files of each mark from this package, and a process of the system can
+// draw the heron from the same data. Pure code: no kernel operation, no
+// allocation, so the modus tool tests it on the host.
 //
 // Each part of the heron (all the cells of one letter of the rows) is filled
 // with one linear gradient: from the top left corner of the box of the part,
@@ -16,7 +18,7 @@
 //
 // - `heron_rows`, `parts`, `Part`: the heron as cells.
 // - `mark_pixel`, `mark_draw`: the heron at a cell size.
-// - `name_letters`, `name_pixel`, `name_draw`: the name.
+// - `modus_name_letters`, `name_pixel`, `name_draw`: the name.
 // - `Animation`, `animation_frames`, `animation_changes` (`animation.odin`):
 //   the idle movements.
 // - `Form`, `form_lines`, `form_cells`, `move_keys`, `move_pose`
@@ -28,8 +30,63 @@ package mark
 
 import "modus:graphics"
 
-// The heron is a square of this many cells on each side.
-HERON_GRID_SIZE :: 24
+// A mark is a square of this many cells on each side.
+MARK_GRID_SIZE :: 24
+
+// The marks that this package draws. Each is cells, parts and a name on the
+// same grid, drawn by the same procedures, so that a pixel of every mark is
+// computed in one way (src/md/features/mark_pictures.md).
+Mark :: enum u8 {
+	Modus_Heron, // The mark of the system: the heron in its water, with the name "modus".
+	Lexpkgs_Crates, // The main mark of lexpkgs: three crates stacked on the water, with the name "lexpkgs".
+	Lexpkgs_Heron_With_Crate, // The secondary mark of lexpkgs: the heron with a crate in its beak, with the name "lexpkgs".
+}
+
+// The name of each mark, for a command and a caption. A word becomes a
+// mark only through this table: a word that names no mark is refused.
+@(rodata)
+mark_names := [Mark]string {
+	.Modus_Heron              = "modus_heron",
+	.Lexpkgs_Crates           = "lexpkgs_crates",
+	.Lexpkgs_Heron_With_Crate = "lexpkgs_heron_with_crate",
+}
+
+// mark_of_name gives the mark of a word of a command. A word that names no
+// mark gives found false.
+mark_of_name :: proc "contextless" (name: string) -> (which: Mark, found: bool) {
+	for candidate_name, candidate in mark_names {
+		if candidate_name == name {
+			return candidate, true
+		}
+	}
+	return .Modus_Heron, false
+}
+
+// mark_rows gives the rows of the cells of a mark, from the top.
+mark_rows :: proc "contextless" (which: Mark) -> ^[MARK_GRID_SIZE]string {
+	switch which {
+	case .Modus_Heron:
+		return &heron_rows
+	case .Lexpkgs_Crates:
+		return &lexpkgs_crates_rows
+	case .Lexpkgs_Heron_With_Crate:
+		return &lexpkgs_heron_with_crate_rows
+	}
+	return &heron_rows
+}
+
+// mark_parts gives the table of the parts of a mark.
+mark_parts :: proc "contextless" (which: Mark) -> []Part {
+	switch which {
+	case .Modus_Heron:
+		return heron_parts[:]
+	case .Lexpkgs_Crates:
+		return lexpkgs_crates_parts[:]
+	case .Lexpkgs_Heron_With_Crate:
+		return lexpkgs_heron_with_crate_parts[:]
+	}
+	return heron_parts[:]
+}
 
 // The largest cell size that the procedures of this package accept. A larger
 // cell is refused: the mark is then 0 by 0 pixels and no pixel is covered.
@@ -54,7 +111,7 @@ BACKGROUND_LIGHT :: 0xF4F6F8 // The light background: a page of the site.
 // The heron, one string for each row of cells, from the top. A "." is an
 // empty cell; each other letter is a part.
 @(rodata)
-heron_rows := [HERON_GRID_SIZE]string {
+heron_rows := [MARK_GRID_SIZE]string {
 	"..............vv........",
 	"...............hhhh.....",
 	"..............hhhkhyyyyy",
@@ -88,7 +145,7 @@ Cell_Box :: struct {
 	first_column, first_row, last_column, last_row: int, // In cells, from the top left of the heron.
 }
 
-// A part of the heron. The box is written in the table so that a pixel needs
+// A part of a mark. The box is written in the table so that a pixel needs
 // no scan of the rows; a host test checks each box against the rows.
 Part :: struct {
 	letter:         u8, // The letter of the part in the rows.
@@ -101,7 +158,7 @@ Part :: struct {
 // The pale neck is darker on a light background, so that it stays visible
 // there. The eye has the color of the dark background on both.
 @(rodata)
-parts := [?]Part {
+heron_parts := [?]Part {
 	{letter = 'v', color_on_dark = graphics.DARK_FIRMWARE, color_on_light = graphics.DARK_FIRMWARE, box = {0, 0, 15, 15}}, // The crest and the tail: one part.
 	{letter = 'h', color_on_dark = graphics.DARK_TEXT, color_on_light = 0x9FB2C8, box = {13, 1, 18, 12}}, // The head and the neck.
 	{letter = 'k', color_on_dark = BACKGROUND_DARK, color_on_light = BACKGROUND_DARK, flat = true, box = {17, 2, 17, 2}}, // The eye.
@@ -112,10 +169,10 @@ parts := [?]Part {
 	{letter = 't', color_on_dark = graphics.DARK_MEMORY, color_on_light = graphics.DARK_MEMORY, box = {2, 22, 19, 23}}, // The water.
 }
 
-// part_of_letter gives the index in `parts` of the part of a letter of the
-// rows. A "." or an unknown letter has no part.
-part_of_letter :: proc "contextless" (letter: u8) -> (index: int, found: bool) {
-	for part, part_index in parts {
+// part_of_letter gives the index in the parts of a mark of the part of a
+// letter of its rows. A "." or an unknown letter has no part.
+part_of_letter :: proc "contextless" (which: Mark, letter: u8) -> (index: int, found: bool) {
+	for part, part_index in mark_parts(which) {
 		if part.letter == letter {
 			return part_index, true
 		}
@@ -123,23 +180,22 @@ part_of_letter :: proc "contextless" (letter: u8) -> (index: int, found: bool) {
 	return 0, false
 }
 
-// heron_cell_part gives the part of one cell of the heron. An empty cell, or
-// a cell outside the grid, has no part.
-heron_cell_part :: proc "contextless" (column, row: int) -> (index: int, found: bool) {
-	if column < 0 || row < 0 || column >= HERON_GRID_SIZE || row >= HERON_GRID_SIZE {
+// mark_cell_part gives the part of one cell of a mark. An empty cell, or a
+// cell outside the grid, has no part.
+mark_cell_part :: proc "contextless" (which: Mark, column, row: int) -> (index: int, found: bool) {
+	if column < 0 || row < 0 || column >= MARK_GRID_SIZE || row >= MARK_GRID_SIZE {
 		return 0, false
 	}
-	return part_of_letter(heron_rows[row][column])
+	return part_of_letter(which, mark_rows(which)[row][column])
 }
 
-// heron_size gives the width and the height in pixels of the heron, when a
-// cell is a square of cell_size pixels. A cell size that is not accepted
-// gives 0.
-heron_size :: proc "contextless" (cell_size: int) -> int {
+// mark_size gives the width and the height in pixels of a mark, when a cell
+// is a square of cell_size pixels. A cell size that is not accepted gives 0.
+mark_size :: proc "contextless" (cell_size: int) -> int {
 	if !cell_size_is_accepted(cell_size) {
 		return 0
 	}
-	return HERON_GRID_SIZE * cell_size
+	return MARK_GRID_SIZE * cell_size
 }
 
 // A variant of the mark: how the gradient of a part is drawn. The mark is
@@ -170,20 +226,20 @@ variant_is_drawn :: proc "contextless" (variant: Variant, cell_size: int) -> boo
 	return cell_size_is_accepted(cell_size) && (variant == .Cells || cell_size >= SMOOTH_CELL_SIZE_LEAST)
 }
 
-// mark_pixel gives the color of the pixel (x, y) of the heron, from its top
+// mark_pixel gives the color of the pixel (x, y) of a mark, from its top
 // left corner, when a cell is a square of cell_size pixels, in a variant.
-// A pixel of an empty cell, or outside the heron, is not covered: the
+// A pixel of an empty cell, or outside the mark, is not covered: the
 // background shows. A variant that is not drawn at the cell size covers no
 // pixel.
-mark_pixel :: proc "contextless" (cell_size, x, y: int, variant: Variant, on_light: bool) -> (color: u32, covered: bool) {
-	if !variant_is_drawn(variant, cell_size) || x < 0 || y < 0 || x >= heron_size(cell_size) || y >= heron_size(cell_size) {
+mark_pixel :: proc "contextless" (which: Mark, cell_size, x, y: int, variant: Variant, on_light: bool) -> (color: u32, covered: bool) {
+	if !variant_is_drawn(variant, cell_size) || x < 0 || y < 0 || x >= mark_size(cell_size) || y >= mark_size(cell_size) {
 		return 0, false
 	}
-	index, found := heron_cell_part(x / cell_size, y / cell_size)
+	index, found := mark_cell_part(which, x / cell_size, y / cell_size)
 	if !found {
 		return 0, false
 	}
-	return part_pixel(index, cell_size, x, y, variant, on_light), true
+	return part_pixel(which, index, cell_size, x, y, variant, on_light), true
 }
 
 // cell_of_pixel gives the cell of a line of cells that holds a pixel: the
@@ -197,17 +253,17 @@ cell_of_pixel :: proc "contextless" (pixel, cell_size: int) -> int {
 	return -((-pixel + cell_size - 1) / cell_size)
 }
 
-// part_pixel gives the color of the pixel (x, y) of the heron in a cell of
-// the part number index: its flat color, or its gradient over the box of the
-// part in the still heron. A frame of an animation colors its cells with the
+// part_pixel gives the color of the pixel (x, y) of a mark in a cell of the
+// part number index of that mark: its flat color, or its gradient over the
+// box of the part in the still mark. A frame of an animation colors its cells with the
 // same procedure, so a cell that moves keeps the gradient of its part. In
 // the smooth variant the gradient is taken at the centre of the pixel; in
 // the cells variant at the centre of the cell of the pixel, which is the
 // pixel of the same place when a cell is one pixel. The caller checks that
 // the variant is drawn at the cell size.
 @(private)
-part_pixel :: proc "contextless" (index, cell_size, x, y: int, variant: Variant, on_light: bool) -> u32 {
-	part := parts[index]
+part_pixel :: proc "contextless" (which: Mark, index, cell_size, x, y: int, variant: Variant, on_light: bool) -> u32 {
+	part := mark_parts(which)[index]
 	base := part.color_on_light if on_light else part.color_on_dark
 	if part.flat {
 		return base
@@ -262,18 +318,22 @@ gradient_color :: proc "contextless" (base: u32, box: Cell_Box, cell_size, x, y:
 	return color
 }
 
-// The letters of the name, each on a grid of 5 columns and 7 rows of cells.
-// The two rows at the top are for the stem of the d; the other letters start
-// on the third row.
+// The letters of a name, with 2 empty columns between two letters. Each
+// name has its own count of rows. A letter is at most 5 columns wide; a
+// narrow letter, such as the l, is narrower, so that the gaps of a word look
+// even. The width of a letter is the length of its rows.
 NAME_LETTER_COLUMNS :: 5
-NAME_ROWS :: 7 // The rows of cells of the name.
 NAME_GAP_COLUMNS :: 2 // Empty columns between two letters.
 
-NAME_LETTER_COUNT :: 5 // The letters of "modus".
+// The name "modus" has 7 rows: the two rows at the top are for the stem of
+// the d; the other letters start on the third row.
+MODUS_NAME_ROWS :: 7
+MODUS_NAME_LETTER_COUNT :: 5 // The letters of "modus".
 
-// The cells of each letter of the name, by row: '1' is a filled cell.
+// The cells of each letter of the name "modus", by row: '1' is a filled
+// cell. The font of the name (the modus tool) is made from this table.
 @(rodata)
-name_letters := [NAME_LETTER_COUNT][NAME_ROWS]string {
+modus_name_letters := [MODUS_NAME_LETTER_COUNT][MODUS_NAME_ROWS]string {
 	{".....", ".....", "11111", "1.1.1", "1.1.1", "1.1.1", "1.1.1"}, // m
 	{".....", ".....", "11111", "1...1", "1...1", "1...1", "11111"}, // o
 	{"....1", "....1", "11111", "1...1", "1...1", "1...1", "11111"}, // d
@@ -281,39 +341,84 @@ name_letters := [NAME_LETTER_COUNT][NAME_ROWS]string {
 	{".....", ".....", "11111", "1....", "11111", "....1", "11111"}, // s
 }
 
-// The columns of cells of the whole name, the gaps included.
-NAME_COLUMNS :: NAME_LETTER_COUNT * NAME_LETTER_COLUMNS + (NAME_LETTER_COUNT - 1) * NAME_GAP_COLUMNS
+// The columns of cells of the whole name "modus", the gaps included.
+MODUS_NAME_COLUMNS :: MODUS_NAME_LETTER_COUNT * NAME_LETTER_COLUMNS + (MODUS_NAME_LETTER_COUNT - 1) * NAME_GAP_COLUMNS
 
-// name_size gives the width and the height in pixels of the name, when a
-// cell is a square of cell_size pixels. A cell size that is not accepted
-// gives 0 by 0.
-name_size :: proc "contextless" (cell_size: int) -> (width, height: int) {
+// name_grid gives the count of the columns and of the rows of cells of the
+// name of a mark.
+name_grid :: proc "contextless" (which: Mark) -> (columns, rows: int) {
+	switch which {
+	case .Modus_Heron:
+		return MODUS_NAME_COLUMNS, MODUS_NAME_ROWS
+	case .Lexpkgs_Crates, .Lexpkgs_Heron_With_Crate:
+		return LEXPKGS_NAME_COLUMNS, LEXPKGS_NAME_ROWS
+	}
+	return 0, 0
+}
+
+// name_letter_count gives the count of the letters of the name of a mark.
+name_letter_count :: proc "contextless" (which: Mark) -> int {
+	switch which {
+	case .Modus_Heron:
+		return MODUS_NAME_LETTER_COUNT
+	case .Lexpkgs_Crates, .Lexpkgs_Heron_With_Crate:
+		return LEXPKGS_NAME_LETTER_COUNT
+	}
+	return 0
+}
+
+// name_letter_row gives one row of cells of one letter of the name of a
+// mark. The caller keeps the letter and the row inside the name.
+name_letter_row :: proc "contextless" (which: Mark, letter, row: int) -> string {
+	switch which {
+	case .Modus_Heron:
+		return modus_name_letters[letter][row]
+	case .Lexpkgs_Crates, .Lexpkgs_Heron_With_Crate:
+		return lexpkgs_name_letters[letter][row]
+	}
+	return ""
+}
+
+// name_size gives the width and the height in pixels of the name of a mark,
+// when a cell is a square of cell_size pixels. A cell size that is not
+// accepted gives 0 by 0.
+name_size :: proc "contextless" (which: Mark, cell_size: int) -> (width, height: int) {
 	if !cell_size_is_accepted(cell_size) {
 		return 0, 0
 	}
-	return NAME_COLUMNS * cell_size, NAME_ROWS * cell_size
+	columns, rows := name_grid(which)
+	return columns * cell_size, rows * cell_size
 }
 
-// name_cell_is_filled tells whether the cell (column, row) of the name is
-// filled. The columns count across all the letters and the gaps.
-name_cell_is_filled :: proc "contextless" (column, row: int) -> bool {
-	if column < 0 || row < 0 || column >= NAME_COLUMNS || row >= NAME_ROWS {
+// name_cell_is_filled tells whether the cell (column, row) of the name of a
+// mark is filled. The columns count across all the letters and the gaps.
+name_cell_is_filled :: proc "contextless" (which: Mark, column, row: int) -> bool {
+	columns, rows := name_grid(which)
+	if column < 0 || row < 0 || column >= columns || row >= rows {
 		return false
 	}
-	letter := column / (NAME_LETTER_COLUMNS + NAME_GAP_COLUMNS)
-	column_in_letter := column % (NAME_LETTER_COLUMNS + NAME_GAP_COLUMNS)
-	if column_in_letter >= NAME_LETTER_COLUMNS {
-		return false
+	// The letters from the left: each takes its own width, then the gap.
+	letter_left := 0
+	for letter in 0 ..< name_letter_count(which) {
+		cells := name_letter_row(which, letter, row)
+		if column < letter_left + len(cells) {
+			return cells[column - letter_left] == '1'
+		}
+		letter_left += len(cells) + NAME_GAP_COLUMNS
+		if column < letter_left {
+			return false // A gap.
+		}
 	}
-	return name_letters[letter][row][column_in_letter] == '1'
+	return false
 }
 
-// name_pixel gives whether the pixel (x, y) of the name, from its top left
-// corner, is covered, and its color. The name is one flat color: the text
-// color on the dark background, the dark background color on the light one.
-name_pixel :: proc "contextless" (cell_size, x, y: int, on_light: bool) -> (color: u32, covered: bool) {
-	width, height := name_size(cell_size)
-	if !cell_size_is_accepted(cell_size) || x < 0 || y < 0 || x >= width || y >= height || !name_cell_is_filled(x / cell_size, y / cell_size) {
+// name_pixel gives whether the pixel (x, y) of the name of a mark, from its
+// top left corner, is covered, and its color. The name is one flat color:
+// the text color on the dark background, the dark background color on the
+// light one.
+name_pixel :: proc "contextless" (which: Mark, cell_size, x, y: int, on_light: bool) -> (color: u32, covered: bool) {
+	width, height := name_size(which, cell_size)
+	if !cell_size_is_accepted(cell_size) || x < 0 || y < 0 || x >= width || y >= height || !name_cell_is_filled(which, x / cell_size, y / cell_size) {
 		return 0, false
 	}
 	return name_color(on_light), true
@@ -348,45 +453,45 @@ color_in_order :: #force_inline proc "contextless" (color: u32, order: Channel_O
 	return color
 }
 
-// mark_draw draws the heron into a canvas, with its top left corner at
+// mark_draw draws a mark into a canvas, with its top left corner at
 // (x, y) of the canvas, at a cell size, in a variant that the caller names.
 // It writes only the covered pixels, so the empty cells keep what the
 // canvas had there. It writes nothing outside the canvas: a place partly or
 // fully outside draws the part that is inside. A variant that is not drawn
 // at the cell size (variant_is_drawn) draws nothing.
 //
-// The cost: one call of mark_pixel for each pixel of the heron inside the
+// The cost: one call of mark_pixel for each pixel of the mark inside the
 // canvas, 576 * cell_size * cell_size at most. A call makes two integer
 // divisions to find the cell, and one more for each of the three channels of
-// a pixel of a gradient. A caller that draws the heron each
+// a pixel of a gradient. A caller that draws the mark each
 // frame draws it once into a picture of its own and copies that picture.
-mark_draw :: proc "contextless" (canvas: graphics.Canvas, x, y, cell_size: int, variant: Variant, on_light: bool, order := Channel_Order.Red_In_High_Byte) {
-	size := heron_size(cell_size)
+mark_draw :: proc "contextless" (canvas: graphics.Canvas, which: Mark, x, y, cell_size: int, variant: Variant, on_light: bool, order := Channel_Order.Red_In_High_Byte) {
+	size := mark_size(cell_size)
 	first_x, first_y, last_x, last_y, inside := place_in_canvas(canvas, x, y, size, size)
 	if !inside {
 		return
 	}
 	for canvas_y in first_y ..< last_y {
 		for canvas_x in first_x ..< last_x {
-			if color, covered := mark_pixel(cell_size, canvas_x - x, canvas_y - y, variant, on_light); covered {
+			if color, covered := mark_pixel(which, cell_size, canvas_x - x, canvas_y - y, variant, on_light); covered {
 				canvas.pixels[canvas_y * canvas.stride + canvas_x] = color_in_order(color, order)
 			}
 		}
 	}
 }
 
-// name_draw draws the name of the mark into a canvas, with its top left
+// name_draw draws the name of a mark into a canvas, with its top left
 // corner at (x, y) of the canvas, at a cell size, in the same way as
 // mark_draw: the covered pixels only, nothing outside the canvas.
-name_draw :: proc "contextless" (canvas: graphics.Canvas, x, y, cell_size: int, on_light: bool, order := Channel_Order.Red_In_High_Byte) {
-	width, height := name_size(cell_size)
+name_draw :: proc "contextless" (canvas: graphics.Canvas, which: Mark, x, y, cell_size: int, on_light: bool, order := Channel_Order.Red_In_High_Byte) {
+	width, height := name_size(which, cell_size)
 	first_x, first_y, last_x, last_y, inside := place_in_canvas(canvas, x, y, width, height)
 	if !inside {
 		return
 	}
 	for canvas_y in first_y ..< last_y {
 		for canvas_x in first_x ..< last_x {
-			if color, covered := name_pixel(cell_size, canvas_x - x, canvas_y - y, on_light); covered {
+			if color, covered := name_pixel(which, cell_size, canvas_x - x, canvas_y - y, on_light); covered {
 				canvas.pixels[canvas_y * canvas.stride + canvas_x] = color_in_order(color, order)
 			}
 		}
@@ -396,7 +501,7 @@ name_draw :: proc "contextless" (canvas: graphics.Canvas, x, y, cell_size: int, 
 // place_in_canvas gives the part of a rectangle at (x, y) that is inside the
 // canvas: the first and the last pixel (the last one is not in it). inside is
 // false when no pixel of the rectangle is in the canvas. The rectangle has a
-// size of at most 33 * CELL_SIZE_LIMIT pixels, so x + width does not wrap
+// size of at most 43 * CELL_SIZE_LIMIT pixels (the name "lexpkgs"), so x + width does not wrap
 // for an x that a screen can have; an x near the limits of int is refused.
 @(private)
 place_in_canvas :: proc "contextless" (canvas: graphics.Canvas, x, y, width, height: int) -> (first_x, first_y, last_x, last_y: int, inside: bool) {

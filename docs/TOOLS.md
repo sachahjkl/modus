@@ -2126,7 +2126,7 @@ One generator makes each file of the mark (`tools/modustool/resources/mark_pictu
 
 | Command | What it asks |
 |---|---|
-| `logo` | Each row of the repository of the table of the uses of the mark, then the font of the name and the picture for a developer |
+| `logo` | Each row of the repository of the table of the uses of the mark, then the files of the two marks of lexpkgs in `build/lexpkgs_logo` (`DESIGN.md`, "The marks of lexpkgs"), then the font of the name and the picture for a developer |
 | `site` | Each row of the site of the table of the uses: the pictures, the tile maps, the icons, the icon file and the vector icon |
 | `mark` | One request, from the words of the command |
 
@@ -2140,12 +2140,13 @@ A request says what to draw and how:
 | `--format` | `png`, `ico`, `svg`, `apng`, `json` | The format of the file: see "The formats" below. With no format: `png` for a picture and a tile map, `apng` for an animation, `json` for a table |
 | `--entry` | `<variant>:<cell>:<pixels>` | One more entry of an icon file: its variant, its cell size and the side of its square picture. It takes the color scheme and the background of the request. The option can come several times |
 | `--dark-rule` | `yes`, `no` | A vector file with the rule that gives the colors of the dark scheme to a reader that asks for dark. The default is `no` |
+| `--mark` | `modus_heron`, `lexpkgs_crates`, `lexpkgs_heron_with_crate` | The mark (`DESIGN.md`, "The marks of lexpkgs"). The default is `modus_heron`. A word that names no mark is refused. Only the heron has animations: a frame, an animation, a tile map or a table of another mark is refused |
 | `--variant` | `smooth`, `cells` | The variant of the mark. The default is `smooth` |
-| `--cell` | A whole count of pixels | The side of a cell of the heron. The default is 8 |
+| `--cell` | A whole count of pixels | The side of a cell of the mark. The default is 8 |
 | `--scheme` | `dark`, `light` | The colors. The default is `dark` |
 | `--background` | `none`, `scheme` | On nothing, or on the background of the color scheme. The default is `none` |
 | `--size` | `<pixels>` or `<width>x<height>` | The drawing is centred in a picture of that size. With no size the picture has the size of its drawing |
-| `--name-cell`, `--gap` | Whole counts of pixels | The name under the heron, at that cell size, that many pixels under it |
+| `--name-cell`, `--gap` | Whole counts of pixels | The name of the mark under it, at that cell size, that many pixels under it: "modus" under the heron, "lexpkgs" under a mark of lexpkgs |
 | `--animation` | A name of `DESIGN.md`, "The animations" | The animation of a frame. For a tile map: that animation only; with no name, every animation |
 | `--frame` | A number from 0 | The frame of the animation; 0 is the still heron |
 | `--forms` | `yes`, `no` | A tile map with the drawn forms of the moves, or with the frames only. The default is `yes` |
@@ -2164,9 +2165,10 @@ modustool mark table --forms no --variant cells --cell 1
 modustool mark still --format ico --variant cells --cell 1 --size 32 --scheme light --entry smooth:2:48
 modustool mark still --format svg --variant cells --cell 1 --scheme light --dark-rule yes
 modustool mark animation --animation dash --format apng
+modustool mark still --mark lexpkgs_crates --variant cells --cell 1 --scheme light
 ```
 
-The fifth example writes the bytes of `favicon.ico` of the site, and the sixth the bytes of its `icon.svg`.
+The fifth example writes the bytes of `favicon.ico` of the site, and the sixth the bytes of its `icon.svg`. The last writes the icon of 24 pixels of the main mark of lexpkgs.
 
 **The formats.** Each format starts from the pixels of one picture, which one procedure of the generator draws. No format computes a color of the heron a second time.
 

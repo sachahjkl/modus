@@ -28,8 +28,8 @@ import "modus:graphics"
 // move takes with it.
 WATER_ROWS :: 2
 // The part of the heron above the water, in cells: what a form draws.
-BODY_COLUMNS :: HERON_GRID_SIZE
-BODY_ROWS :: HERON_GRID_SIZE - WATER_ROWS
+BODY_COLUMNS :: MARK_GRID_SIZE
+BODY_ROWS :: MARK_GRID_SIZE - WATER_ROWS
 // The column of the leg that the heron stands on. Its foot is in the rows
 // of the water, which stay: so this column is at the same place in every
 // form, and no form draws it two times or leaves it out.
@@ -41,7 +41,7 @@ HEAD_FIRST_COLUMN :: 13
 HEAD_LAST_ROW :: 3
 
 // A set of columns, or of rows, of the heron.
-Line_Set :: bit_set[0 ..< HERON_GRID_SIZE;u32]
+Line_Set :: bit_set[0 ..< MARK_GRID_SIZE;u32]
 
 // A form of the heron: one drawing of the part above the water.
 Form :: enum u8 {
@@ -309,7 +309,7 @@ form_cells :: proc "contextless" (form: Form, animation: Animation, frame: int) 
 		if correction.frame != 0 && (correction.animation != animation || int(correction.frame) != pose) {
 			continue
 		}
-		_, is_part := part_of_letter(correction.letter)
+		_, is_part := part_of_letter(.Modus_Heron, correction.letter)
 		if int(correction.column) >= drawn.columns || int(correction.row) >= drawn.rows || (correction.letter != '.' && !is_part) {
 			continue
 		}
@@ -332,11 +332,11 @@ form_cells_pixel :: proc "contextless" (drawn: ^Form_Cells, cell_size, x, y: int
 	if from_left < 0 || from_top < 0 || from_left >= drawn.columns * cell_size || from_top >= drawn.rows * cell_size {
 		return 0, false
 	}
-	index, found := part_of_letter(drawn.cells[from_top / cell_size][from_left / cell_size])
+	index, found := part_of_letter(.Modus_Heron, drawn.cells[from_top / cell_size][from_left / cell_size])
 	if !found {
 		return 0, false
 	}
-	return part_pixel(index, cell_size, x, y, variant, on_light), true
+	return part_pixel(.Modus_Heron, index, cell_size, x, y, variant, on_light), true
 }
 
 // form_cells_draw draws a form into a canvas. (x, y) is the place in the
@@ -366,9 +366,9 @@ form_cells_draw :: proc "contextless" (canvas: graphics.Canvas, drawn: ^Form_Cel
 // cells_have_foot_in_water tells whether a frame has a cell that is not
 // water in the rows of the water: a foot, which stays with the water when
 // the part above it moves.
-cells_have_foot_in_water :: proc "contextless" (cells: ^Heron_Cells) -> bool {
-	for row in BODY_ROWS ..< HERON_GRID_SIZE {
-		for column in 0 ..< HERON_GRID_SIZE {
+cells_have_foot_in_water :: proc "contextless" (cells: ^Mark_Cells) -> bool {
+	for row in BODY_ROWS ..< MARK_GRID_SIZE {
+		for column in 0 ..< MARK_GRID_SIZE {
 			if cells[row][column] != '.' && cells[row][column] != 't' {
 				return true
 			}

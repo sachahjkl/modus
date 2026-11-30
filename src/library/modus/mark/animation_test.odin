@@ -12,12 +12,12 @@ import "modus:graphics"
 @(test)
 every_change_is_a_cell_of_the_grid :: proc(t: ^testing.T) {
 	for change, index in animation_changes {
-		testing.expectf(t, int(change.column) < HERON_GRID_SIZE && int(change.row) < HERON_GRID_SIZE, "change %d: the cell %d, %d is outside the grid", index, change.column, change.row)
-		_, is_part := part_of_letter(change.letter)
+		testing.expectf(t, int(change.column) < MARK_GRID_SIZE && int(change.row) < MARK_GRID_SIZE, "change %d: the cell %d, %d is outside the grid", index, change.column, change.row)
+		_, is_part := part_of_letter(.Modus_Heron, change.letter)
 		testing.expectf(t, change.letter == '.' || is_part, "change %d: the letter %c is not a part", index, change.letter)
 		row, found := animation_frame(change.animation, int(change.frame))
 		testing.expectf(t, found, "change %d: %v has no frame %d", index, change.animation, change.frame)
-		if !found || int(change.column) >= HERON_GRID_SIZE || int(change.row) >= HERON_GRID_SIZE {
+		if !found || int(change.column) >= MARK_GRID_SIZE || int(change.row) >= MARK_GRID_SIZE {
 			continue
 		}
 		base, base_found := animation_frame_cells(change.animation, int(row.base_frame))
@@ -56,7 +56,7 @@ frames_are_numbered_in_order :: proc(t: ^testing.T) {
 // animation. No frame is further from the still heron than that limit either.
 @(test)
 each_animation_starts_and_ends_at_the_still_heron :: proc(t: ^testing.T) {
-	still := still_cells()
+	still := still_cells(.Modus_Heron)
 	for animation in Animation {
 		start, start_found := animation_frame_cells(animation, 0)
 		testing.expect(t, start_found)
@@ -112,13 +112,13 @@ durations_are_in_range :: proc(t: ^testing.T) {
 // cells_draw writes the pixels of cells_pixel and nothing outside the canvas.
 @(test)
 frame_pixels_are_the_pixels_of_the_mark :: proc(t: ^testing.T) {
-	still := still_cells()
+	still := still_cells(.Modus_Heron)
 	backgrounds := [2]bool{false, true}
 	for on_light in backgrounds {
-		for y in 0 ..< heron_size(2) {
-			for x in 0 ..< heron_size(2) {
-				frame_color, frame_covered := cells_pixel(&still, 2, x, y, .Smooth, on_light)
-				still_color, still_covered := mark_pixel(2, x, y, .Smooth, on_light)
+		for y in 0 ..< mark_size(2) {
+			for x in 0 ..< mark_size(2) {
+				frame_color, frame_covered := cells_pixel(.Modus_Heron, &still, 2, x, y, .Smooth, on_light)
+				still_color, still_covered := mark_pixel(.Modus_Heron, 2, x, y, .Smooth, on_light)
 				if frame_color != still_color || frame_covered != still_covered {
 					testing.expectf(t, false, "pixel %d, %d differs from mark_pixel", x, y)
 					return
@@ -126,7 +126,7 @@ frame_pixels_are_the_pixels_of_the_mark :: proc(t: ^testing.T) {
 			}
 		}
 	}
-	_, refused := cells_pixel(&still, CELL_SIZE_LIMIT + 1, 0, 0, .Smooth, false)
+	_, refused := cells_pixel(.Modus_Heron, &still, CELL_SIZE_LIMIT + 1, 0, 0, .Smooth, false)
 	testing.expect(t, !refused)
 	look, _ := animation_frame_cells(.Look, 1)
 	SIDE :: 64
@@ -139,12 +139,12 @@ frame_pixels_are_the_pixels_of_the_mark :: proc(t: ^testing.T) {
 	view := graphics.Canvas{pixels = ([^]graphics.Color)(&buffer[VIEW_LEFT * SIDE + VIEW_LEFT]), width = VIEW_SIDE, height = VIEW_SIDE, stride = SIDE}
 	PLACE_X :: -9
 	PLACE_Y :: 3
-	cells_draw(view, &look, PLACE_X, PLACE_Y, 2, .Smooth, false)
+	cells_draw(view, .Modus_Heron, &look, PLACE_X, PLACE_Y, 2, .Smooth, false)
 	for y in 0 ..< SIDE {
 		for x in 0 ..< SIDE {
 			expected := DRAW_TEST_SENTINEL
 			if x >= VIEW_LEFT && x < VIEW_LEFT + VIEW_SIDE && y >= VIEW_LEFT && y < VIEW_LEFT + VIEW_SIDE {
-				if color, covered := cells_pixel(&look, 2, x - VIEW_LEFT - PLACE_X, y - VIEW_LEFT - PLACE_Y, .Smooth, false); covered {
+				if color, covered := cells_pixel(.Modus_Heron, &look, 2, x - VIEW_LEFT - PLACE_X, y - VIEW_LEFT - PLACE_Y, .Smooth, false); covered {
 					expected = color
 				}
 			}
@@ -192,7 +192,7 @@ the_limit_of_each_animation :: proc(t: ^testing.T) {
 // water, and the water is whole there.
 @(test)
 new_animations_pinned_cells :: proc(t: ^testing.T) {
-	still := still_cells()
+	still := still_cells(.Modus_Heron)
 	knee_in, _ := animation_frame_cells(.Leg, 2)
 	wind_up, _ := animation_frame_cells(.Dash, 1)
 	testing.expect_value(t, cells_differ_count(&wind_up, &knee_in), 0)
@@ -229,8 +229,8 @@ new_animations_pinned_cells :: proc(t: ^testing.T) {
 	for entry in lifted {
 		cells, found := animation_frame_cells(entry.animation, entry.frame)
 		testing.expect(t, found)
-		for row in HERON_GRID_SIZE - 2 ..< HERON_GRID_SIZE {
-			for column in 0 ..< HERON_GRID_SIZE {
+		for row in MARK_GRID_SIZE - 2 ..< MARK_GRID_SIZE {
+			for column in 0 ..< MARK_GRID_SIZE {
 				letter := cells[row][column]
 				testing.expectf(t, letter == '.' || letter == 't', "%v frame %d: the cell %d, %d of the water is %c", entry.animation, entry.frame, column, row, letter)
 			}
@@ -268,12 +268,12 @@ new_animations_pinned_cells :: proc(t: ^testing.T) {
 // the leg animation, and its foot on the row of the ground.
 @(test)
 preen_and_scratch_pinned_cells :: proc(t: ^testing.T) {
-	still := still_cells()
+	still := still_cells(.Modus_Heron)
 	on_the_back, _ := animation_frame_cells(.Preen, 3)
 	testing.expect_value(t, on_the_back[9][11], u8('k')) // The eye, lower and to the left.
 	testing.expect_value(t, on_the_back[10][7], u8('y')) // The tip of the beak on the body.
 	testing.expect_value(t, on_the_back[2][17], u8('.')) // The place of the eye of the still heron is empty.
-	for column in 0 ..< HERON_GRID_SIZE {
+	for column in 0 ..< MARK_GRID_SIZE {
 		testing.expectf(t, on_the_back[0][column] == '.' && on_the_back[6][column] == '.', "the column %d above the folded head is not empty", column)
 	}
 	testing.expect_value(t, cells_differ_count(&on_the_back, &still), 47)

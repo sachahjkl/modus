@@ -127,7 +127,7 @@ ICON_GAP :: 8
 // The mark of the system: the heron at a cell size of 1, 24 by 24 pixels,
 // in the middle of the heron button.
 MARK_CELL_SIZE :: 1 // One pixel for each cell of the heron.
-MARK_SIZE :: mark.HERON_GRID_SIZE * MARK_CELL_SIZE // The side of the mark: 24 pixels.
+MARK_SIZE :: mark.MARK_GRID_SIZE * MARK_CELL_SIZE // The side of the mark: 24 pixels.
 MARK_X :: START_BUTTON_X + (START_BUTTON_WIDTH - MARK_SIZE) / 2
 MARK_Y :: PLATE_Y + (PLATE_HEIGHT - MARK_SIZE) / 2 // The top of the mark in the bar.
 #assert(MARK_X >= START_BUTTON_X && MARK_X + MARK_SIZE <= START_BUTTON_X + START_BUTTON_WIDTH)

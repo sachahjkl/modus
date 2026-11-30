@@ -124,7 +124,7 @@ vector_pixels :: proc(svg: string, dark: bool) -> (pixels: []u8, width, height: 
 // scheme draws it, has the pixels of a picture: the same size, the same
 // covered pixels, the same color in each.
 @(private = "file")
-vector_is_picture :: proc(t: ^testing.T, svg: string, dark: bool, picture: Mark_Picture, cells: ^mark.Heron_Cells) -> bool {
+vector_is_picture :: proc(t: ^testing.T, svg: string, dark: bool, picture: Mark_Picture, cells: ^mark.Mark_Cells) -> bool {
 	drawn, width, height, problem := vector_pixels(svg, dark)
 	if problem != "" {
 		testing.expectf(t, false, "the vector file of %s: %s", picture.file_name, problem)
@@ -169,7 +169,7 @@ mark_icon_file_holds_the_png_file_of_each_entry :: proc(t: ^testing.T) {
 	if len(directory) != len(rows) || len(rows) != 2 {
 		return
 	}
-	still := mark.still_cells()
+	still := mark.still_cells(.Modus_Heron)
 	for row, index in rows {
 		entry := directory[index]
 		width, height := mark_picture_size(row)
@@ -188,7 +188,7 @@ mark_icon_file_holds_the_png_file_of_each_entry :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal, "")
 	testing.expect(t, string(requested) == string(file), "the request for the icon file of the site gives other bytes")
 	// One entry, of a frame: the cells of the frame, not of the still heron.
-	frame := Mark_Request{what = .Frame, format = .ICO, has_animation = true, animation = .Dash, frame = 2, picture = Mark_Picture{file_name = "test.ico", variant = .Cells, heron_cell = 1, on_light = true, width = 32, height = 32}}
+	frame := Mark_Request{what = .Frame, format = .ICO, has_animation = true, animation = .Dash, frame = 2, picture = Mark_Picture{file_name = "test.ico", variant = .Cells, mark_cell = 1, on_light = true, width = 32, height = 32}}
 	frame_file, frame_refusal := mark_generate(frame)
 	testing.expect_value(t, frame_refusal, "")
 	frame_directory, frame_problem := mark_ico_read(frame_file)
@@ -208,7 +208,7 @@ mark_icon_file_holds_the_png_file_of_each_entry :: proc(t: ^testing.T) {
 // rectangle or a part of one at each cell size.
 @(test)
 mark_vector_file_has_the_pixels_of_its_picture :: proc(t: ^testing.T) {
-	still := mark.still_cells()
+	still := mark.still_cells(.Modus_Heron)
 	// The vector icon of the site: the row of the table of the uses.
 	icon, icon_found := mark_use_picture(SITE_ICON_SVG)
 	testing.expect(t, icon_found && icon.on_light && icon.variant == .Cells)
@@ -237,7 +237,7 @@ mark_vector_file_has_the_pixels_of_its_picture :: proc(t: ^testing.T) {
 	// At 4 pixels for a cell the file has the same rectangles, each 4
 	// times as large: a cell is never cut into pixels.
 	large := icon
-	large.heron_cell = 4
+	large.mark_cell = 4
 	large_file, large_refusal := mark_generate(Mark_Request{what = .Still, format = .SVG, picture = large})
 	testing.expect_value(t, large_refusal, "")
 	testing.expect(t, vector_is_picture(t, string(large_file), false, large, &still))
@@ -246,7 +246,7 @@ mark_vector_file_has_the_pixels_of_its_picture :: proc(t: ^testing.T) {
 	// The whole of a picture: the name under the heron, on the background
 	// of the scheme, centred in a larger picture; and its dark scheme by
 	// the rule, where the background and the name differ too.
-	whole := Mark_Picture{file_name = "test.svg", variant = .Cells, heron_cell = 4, name_cell = 2, gap = 6, on_light = true, opaque = true, width = 128, height = 160}
+	whole := Mark_Picture{file_name = "test.svg", variant = .Cells, mark_cell = 4, name_cell = 2, gap = 6, on_light = true, opaque = true, width = 128, height = 160}
 	whole_dark := whole
 	whole_dark.on_light = false
 	whole_file, whole_refusal := mark_generate(Mark_Request{what = .Still, format = .SVG, picture = whole, dark_rule = true})
@@ -273,8 +273,8 @@ mark_generator_refuses_a_format_with_no_sense :: proc(t: ^testing.T) {
 		request: Mark_Request,
 		words:   string, // Words of the sentence of the refusal.
 	}
-	cells_light := Mark_Picture{file_name = "test", variant = .Cells, heron_cell = 1, on_light = true}
-	smooth := Mark_Picture{file_name = "test", variant = .Smooth, heron_cell = 8}
+	cells_light := Mark_Picture{file_name = "test", variant = .Cells, mark_cell = 1, on_light = true}
+	smooth := Mark_Picture{file_name = "test", variant = .Smooth, mark_cell = 8}
 	cells_dark := cells_light
 	cells_dark.on_light = false
 	entry_32 := cells_light
@@ -289,7 +289,7 @@ mark_generator_refuses_a_format_with_no_sense :: proc(t: ^testing.T) {
 		{{what = .Still, format = .ICO, picture = entry_512}, "at most 256 pixels on a side"},
 		{{what = .Still, format = .ICO, picture = entry_32, entries = []Mark_Picture{entry_512}}, "at most 256 pixels on a side"},
 		{{what = .Still, format = .ICO, picture = entry_32, entries = []Mark_Picture{entry_32}}, "two entries of an icon file"},
-		{{what = .Still, format = .ICO, picture = entry_32, entries = []Mark_Picture{Mark_Picture{variant = .Smooth, heron_cell = 1, width = 48, height = 48}}}, "the smooth variant needs at least 2 pixels for a cell"},
+		{{what = .Still, format = .ICO, picture = entry_32, entries = []Mark_Picture{Mark_Picture{variant = .Smooth, mark_cell = 1, width = 48, height = 48}}}, "the smooth variant needs at least 2 pixels for a cell"},
 		{{what = .Still, format = .APNG, picture = smooth}, "does not hold what is asked"},
 		{{what = .Still, format = .JSON, picture = smooth}, "does not hold what is asked"},
 		{{what = .Tile_Map, format = .SVG, picture = cells_light}, "does not hold what is asked"},
@@ -330,7 +330,7 @@ chunk_number :: proc(bytes: []u8) -> int {
 // builds one PNG file from the data of each frame and decodes it.
 @(test)
 mark_animated_file_holds_each_frame_for_its_time :: proc(t: ^testing.T) {
-	picture := Mark_Picture{file_name = "test.apng", variant = .Smooth, heron_cell = 2}
+	picture := Mark_Picture{file_name = "test.apng", variant = .Smooth, mark_cell = 2}
 	request := Mark_Request{what = .Animation, has_animation = true, animation = .Dash, picture = picture}
 	file, refusal := mark_generate(request)
 	testing.expect_value(t, refusal, "")

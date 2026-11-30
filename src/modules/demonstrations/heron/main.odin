@@ -200,7 +200,7 @@ stage_pixels: [STAGE_WIDTH * STAGE_HEIGHT]graphics.Color
 stage: graphics.Canvas
 form_pixels: [FORM_PICTURE_WIDTH * FORM_PICTURE_HEIGHT]graphics.Color
 form_drawn: mark.Form_Cells // The cells of the form that the form picture shows.
-frame_cells: mark.Heron_Cells // The cells of the frame on the stage.
+frame_cells: mark.Mark_Cells // The cells of the frame on the stage.
 tile_generations: [TILE_COUNT]u32
 pictures: [TILE_COUNT]graphics.Canvas
 // The one picture memory of the draw tables: each tile is a part of the
@@ -504,7 +504,7 @@ water_draw :: proc "contextless" (water: interface.Rectangle, cell: int) {
 	first_line := mark.BODY_ROWS * cell
 	for y in 0 ..< water.bottom - water.top {
 		for x in 0 ..< water.right - water.left {
-			if color, covered := mark.cells_pixel(&frame_cells, cell, x, first_line + y, .Smooth, false); covered {
+			if color, covered := mark.cells_pixel(.Modus_Heron, &frame_cells, cell, x, first_line + y, .Smooth, false); covered {
 				graphics.pixel(stage, water.left + x, water.top + y, color)
 			}
 		}
@@ -521,7 +521,7 @@ water_draw :: proc "contextless" (water: interface.Rectangle, cell: int) {
 // changed. A new cell size draws the whole stage.
 stage_draw :: proc "contextless" () {
 	cell := cell_sizes[cell_size_index]
-	size := mark.heron_size(cell)
+	size := mark.mark_size(cell)
 	home_left := (STAGE_WIDTH - size) / 2
 	water_height := mark.WATER_ROWS * cell
 	water_top := STAGE_HEIGHT - GROUND_MARGIN - water_height
@@ -635,7 +635,7 @@ lines_draw :: proc "contextless" (body, water: interface.Rectangle, cell: int, d
 		graphics.fill(stage, body.left, body.top + row_edges[row], width, 1, COLOR_LINES)
 	}
 	graphics.fill(stage, body.left, body.bottom - 1, width, 1, COLOR_LINES)
-	still := mark.still_cells()
+	still := mark.still_cells(.Modus_Heron)
 	for row in 0 ..< rows {
 		for column in 0 ..< columns {
 			if frame_cells[row_sources[row]][column_sources[column]] == still[row_sources[row]][column_sources[column]] {
@@ -668,7 +668,7 @@ lines_draw :: proc "contextless" (body, water: interface.Rectangle, cell: int, d
 // changed_cells gives the count of the cells of the frame on the stage
 // that differ from the still heron.
 changed_cells :: proc "contextless" () -> int {
-	still := mark.still_cells()
+	still := mark.still_cells(.Modus_Heron)
 	return mark.cells_differ_count(&frame_cells, &still)
 }
 

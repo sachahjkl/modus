@@ -169,7 +169,7 @@ site_bar_fits_one_line_at_720_pixels :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(style, ".bar-sections ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }"))
 	testing.expect(t, strings.contains(style, ".bar-sections a { display: inline-block; padding: 0 8px;"))
 	testing.expect(t, strings.contains(style, ".search input { width: 224px;"))
-	name_width, _ := mark.name_size(SITE_MARK_NAME_CELL_SIZE)
+	name_width, _ := mark.name_size(.Modus_Heron, SITE_MARK_NAME_CELL_SIZE)
 	home := 24 + 8 + name_width // The heron, the gap of .bar-home, the name.
 	sections := 0
 	for section in site_bar_buttons {

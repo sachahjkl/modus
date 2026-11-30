@@ -86,7 +86,7 @@ forms_have_their_sizes_and_keep_the_standing_leg :: proc(t: ^testing.T) {
 			changed := column in lines.columns_twice || column in lines.columns_out
 			testing.expectf(t, !changed || (column != STANDING_LEG_COLUMN && column < HEAD_FIRST_COLUMN), "%v changes the column %d", form, column)
 		}
-		for row in 0 ..< HERON_GRID_SIZE {
+		for row in 0 ..< MARK_GRID_SIZE {
 			changed := row in lines.rows_twice || row in lines.rows_out
 			testing.expectf(t, !changed || (row > HEAD_LAST_ROW && row < BODY_ROWS), "%v changes the row %d", form, row)
 		}
@@ -135,7 +135,7 @@ forms_have_their_sizes_and_keep_the_standing_leg :: proc(t: ^testing.T) {
 // count_letter gives the count of the cells of one letter in the part of a
 // frame above the water.
 @(private = "file")
-count_letter_of_frame :: proc(cells: ^Heron_Cells, letter: u8) -> int {
+count_letter_of_frame :: proc(cells: ^Mark_Cells, letter: u8) -> int {
 	count := 0
 	for row in 0 ..< BODY_ROWS {
 		for column in 0 ..< BODY_COLUMNS {
@@ -176,7 +176,7 @@ longest_leg_run_of_form :: proc(drawn: ^Form_Cells) -> int {
 }
 
 @(private = "file")
-longest_leg_run_of_frame :: proc(cells: ^Heron_Cells) -> int {
+longest_leg_run_of_frame :: proc(cells: ^Mark_Cells) -> int {
 	longest := 0
 	for row in 0 ..< BODY_ROWS {
 		run := 0
@@ -237,7 +237,7 @@ drawn_forms_keep_the_eye_the_beak_and_the_legs :: proc(t: ^testing.T) {
 		for row in 0 ..< FORM_ROWS_MOST {
 			for column in 0 ..< FORM_COLUMNS_MOST {
 				letter := drawn.cells[row][column]
-				_, is_part := part_of_letter(letter)
+				_, is_part := part_of_letter(.Modus_Heron, letter)
 				inside := row < drawn.rows && column < drawn.columns
 				testing.expectf(t, letter == '.' || (inside && is_part), "%v frame %d as %v: the cell %d, %d holds %c", entry.animation, entry.frame, entry.form, column, row, letter)
 			}
@@ -249,7 +249,7 @@ drawn_forms_keep_the_eye_the_beak_and_the_legs :: proc(t: ^testing.T) {
 		}
 	}
 	// The natural form of a frame is the frame.
-	still := still_cells()
+	still := still_cells(.Modus_Heron)
 	natural, _ := form_cells(.Natural, .Blink, 0)
 	testing.expect_value(t, natural.columns, BODY_COLUMNS)
 	testing.expect_value(t, natural.rows, BODY_ROWS)
@@ -327,7 +327,7 @@ every_correction_is_a_cell_of_its_form :: proc(t: ^testing.T) {
 	for correction, index in form_corrections {
 		columns, rows := form_size(correction.form)
 		testing.expectf(t, int(correction.column) < columns && int(correction.row) < rows, "correction %d: the cell %d, %d is outside %v", index, correction.column, correction.row, correction.form)
-		_, is_part := part_of_letter(correction.letter)
+		_, is_part := part_of_letter(.Modus_Heron, correction.letter)
 		testing.expectf(t, correction.letter == '.' || is_part, "correction %d: the letter %c is not a part", index, correction.letter)
 		applies := 0
 		for entry in used {
@@ -482,7 +482,7 @@ form_pixels_are_the_pixels_of_their_cells :: proc(t: ^testing.T) {
 	for y in 0 ..< BODY_ROWS * 2 {
 		for x in 0 ..< BODY_COLUMNS * 2 {
 			form_color, form_covered := form_cells_pixel(&natural, 2, x, y, .Smooth, false)
-			still_color, still_covered := mark_pixel(2, x, y, .Smooth, false)
+			still_color, still_covered := mark_pixel(.Modus_Heron, 2, x, y, .Smooth, false)
 			if form_color != still_color || form_covered != still_covered {
 				testing.expectf(t, false, "pixel %d, %d of the natural form differs from mark_pixel", x, y)
 				return

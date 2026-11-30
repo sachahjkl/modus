@@ -318,11 +318,21 @@ Do not use: search box, search bar, omnibox.
 
 The mark is the picture that stands for the system: a heron on a grid of 24 by 24 square cells, each part filled with one gradient.
 
-`src/library/modus/mark` holds it as data: the rows of the still heron, the colors of each part and the animations of the mark. Every picture of the mark comes from that one table. One generator of the tool draws each picture file, in the variant of the mark that its use names: `modustool logo` for `resources/logo`, `modustool site` for the site, and `modustool mark` for one picture. The system draws the mark on the boot display and in the bar.
+`src/library/modus/mark` holds it as data: the rows of the still heron, the colors of each part and the animations of the mark. The marks of lexpkgs are beside it ("Mark of lexpkgs"). Every picture of a mark comes from that one table. One generator of the tool draws each picture file, in the variant of the mark that its use names: `modustool logo` for `resources/logo`, `modustool site` for the site, and `modustool mark` for one picture. The system draws the mark on the boot display and in the bar.
 
 The design: `docs/DESIGN.md`, "11. The mark".
 
 Do not use: logo, icon, emblem, mascot.
+
+### Mark of lexpkgs
+
+A mark of lexpkgs is a mark of the catalog of libraries of modus, drawn on the grid, in the colors and by the generator of the heron.
+
+lexpkgs publishes libraries that are built in a sandbox as modules that their content names. Two are members of the enum `Mark`: the main mark, three stacked crates, and a secondary mark, the heron with a crate in its beak. `modustool logo` writes their files into `build/lexpkgs_logo`, and `modustool mark --mark <name>` draws one. A mark of lexpkgs has no animation.
+
+The design: `src/md/features/lexpkgs_mark.md`, and `docs/DESIGN.md`, "The marks of lexpkgs".
+
+Do not use: lexpkgs logo, lexpkgs icon.
 
 ### Name of the mark
 
@@ -338,7 +348,7 @@ Do not use: wordmark, logotype.
 
 The font of the name of the mark is a font file whose glyphs are the cells of the letters of the name of the mark.
 
-It lets a page write the name as text and show the letters of the mark: a reader selects the text, and a screen reader says it. `modustool logo` writes it from `mark.name_letters` as `resources/logo/modus_mark.ttf`. It has only the letters of "modus" and the space: it is not a font for a text. One em is 8 cells, so a font size that is a multiple of 8 pixels draws whole cells. Example: the bar of the site shows "modus" in this font at 16 pixels: cells of 2 pixels.
+It lets a page write the name as text and show the letters of the mark: a reader selects the text, and a screen reader says it. `modustool logo` writes it from `mark.modus_name_letters` as `resources/logo/modus_mark.ttf`. It has only the letters of "modus" and the space: it is not a font for a text. One em is 8 cells, so a font size that is a multiple of 8 pixels draws whole cells. Example: the bar of the site shows "modus" in this font at 16 pixels: cells of 2 pixels.
 
 The design: `docs/DESIGN.md`, "The font of the name".
 

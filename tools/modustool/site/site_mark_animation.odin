@@ -38,7 +38,7 @@ SITE_MARK_ANIMATION_SCRIPT :: "mark_animation.js"
 // of the icon of favicon.ico whose cells are one pixel, and the empty
 // pixels around the heron in it, at each side.
 SITE_MARK_ANIMATION_ICON_SIZE :: 32
-SITE_MARK_ANIMATION_ICON_MARGIN :: (SITE_MARK_ANIMATION_ICON_SIZE - mark.HERON_GRID_SIZE) / 2
+SITE_MARK_ANIMATION_ICON_MARGIN :: (SITE_MARK_ANIMATION_ICON_SIZE - mark.MARK_GRID_SIZE) / 2
 
 // The classes of the page that the script and the style sheet share. The
 // stage takes the place of the still picture while the script plays; it
@@ -76,7 +76,7 @@ site_mark_tile_maps :: proc() -> (tile_maps: Site_Mark_Tile_Maps, ok: bool) {
 	// A tile of the home is the still picture of the home, so that the
 	// heron does not change when the script starts; the two tile maps of
 	// the home differ by their colors only.
-	if !has_dark || !has_light || !has_icon || !has_home || dark.variant != home.variant || dark.heron_cell != home.heron_cell || light.variant != dark.variant || light.heron_cell != dark.heron_cell {
+	if !has_dark || !has_light || !has_icon || !has_home || dark.variant != home.variant || dark.mark_cell != home.mark_cell || light.variant != dark.variant || light.mark_cell != dark.mark_cell {
 		fmt.eprintln("modustool: site: the tile maps of the home and of the icon of the tab are not in the table of the uses of the mark, or a tile of the home is not drawn as the still picture of the home")
 		return {}, false
 	}
@@ -320,14 +320,14 @@ SITE_MARK_NO_SMOOTHING :: "image-rendering: crisp-edges; image-rendering: pixela
 // in the page.
 site_mark_animation_rules :: proc() -> string {
 	home, _ := resources.mark_use_picture(resources.SITE_MARK_HOME)
-	factor := home.heron_cell
+	factor := home.mark_cell
 	b := strings.builder_make(context.temp_allocator)
 	// The braces are written as text, never through a format of fmt.
 	strings.write_string(&b, "/* The heron of the home: its pictures have ")
 	fmt.sbprintf(&b, "%d", factor)
 	strings.write_string(&b, " pixels for a cell, and the page shows them at their own size. */\n")
 	strings.write_string(&b, "." + SITE_MARK_STAGE_CLASS + " { display: block; position: relative; ")
-	fmt.sbprintf(&b, "width: %dpx; height: %dpx; ", mark.HERON_GRID_SIZE * factor, mark.HERON_GRID_SIZE * factor)
+	fmt.sbprintf(&b, "width: %dpx; height: %dpx; ", mark.MARK_GRID_SIZE * factor, mark.MARK_GRID_SIZE * factor)
 	strings.write_string(&b, "}\n")
 	strings.write_string(&b, "." + SITE_MARK_STAGE_CLASS + " canvas { display: block; position: absolute; left: 0; " + SITE_MARK_NO_SMOOTHING + "pointer-events: none; }\n")
 	// The canvas of the heron is the box of a form: it passes the stage at
@@ -344,7 +344,7 @@ site_mark_animation_rules :: proc() -> string {
 	)
 	strings.write_string(&b, "}\n")
 	strings.write_string(&b, "." + SITE_MARK_STAGE_CLASS + " ." + SITE_MARK_WATER_CLASS + " { bottom: 0; ")
-	fmt.sbprintf(&b, "width: %dpx; height: %dpx; ", mark.HERON_GRID_SIZE * factor, mark.WATER_ROWS * factor)
+	fmt.sbprintf(&b, "width: %dpx; height: %dpx; ", mark.MARK_GRID_SIZE * factor, mark.WATER_ROWS * factor)
 	strings.write_string(&b, "}\n")
 	strings.write_string(&b, ".home-head picture." + SITE_MARK_REPLACED_CLASS + " { display: none; }\n")
 	strings.write_string(&b, "html." + SITE_MARK_TRAVEL_CLASS + " { overflow-x: clip; }\n")

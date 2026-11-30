@@ -375,7 +375,7 @@ COMMANDS :: [?]foundation.Command {
 	// - `check`: draws them again and compares them with the files of the
 	//   repository; `modustool check` runs it, so a mark that changed in
 	//   the code and not in the files fails.
-	{name = "logo", about = "draw the files of the mark of the system from " + resources.MARK_SOURCE_FOLDER + ": " + resources.LOGO_FOLDER + " and " + resources.PROJECT_IMAGE + "; `check` verifies them; and " + resources.MARK_ANIMATIONS_PICTURE + ", every frame of the animations of the mark", run = resources.run_logo},
+	{name = "logo", about = "draw the files of the mark of the system from " + resources.MARK_SOURCE_FOLDER + ": " + resources.LOGO_FOLDER + " and " + resources.PROJECT_IMAGE + "; `check` verifies them; the marks of lexpkgs in " + resources.LEXPKGS_LOGO_FOLDER + "; and " + resources.MARK_ANIMATIONS_PICTURE + ", every frame of the animations of the mark", run = resources.run_logo},
 	// Draws one picture of the mark: the one entry to the generator of the
 	// pictures of the mark, which `logo` and `site` also ask.
 	//

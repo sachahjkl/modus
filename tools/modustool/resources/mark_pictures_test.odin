@@ -11,7 +11,7 @@ import "modustool:foundation"
 // The request of a test: the still picture of the home of the site.
 @(private = "file")
 home_request :: proc(what: Mark_What) -> Mark_Request {
-	return Mark_Request{what = what, picture = Mark_Picture{file_name = "test.png", variant = .Smooth, heron_cell = 8}, with_forms = true}
+	return Mark_Request{what = what, picture = Mark_Picture{file_name = "test.png", variant = .Smooth, mark_cell = 8}, with_forms = true}
 }
 
 // Each kind of request gives its file: the still mark and a frame are PNG
@@ -22,12 +22,12 @@ mark_generator_serves_each_kind_of_request :: proc(t: ^testing.T) {
 	// The still mark, smooth, 8 pixels for a cell: 192 by 192 pixels.
 	still_file, still_refusal := mark_generate(home_request(.Still))
 	testing.expect_value(t, still_refusal, "")
-	still := mark.still_cells()
+	still := mark.still_cells(.Modus_Heron)
 	still_request := home_request(.Still)
 	testing.expect(t, png_has_pixels(still_file, 192, 192, 4, mark_picture_pixels(still_request.picture, &still)))
 	// The same in the cells variant at one pixel for a cell, on the
 	// background of the light scheme, centred in 32 by 32: no alpha.
-	icon := Mark_Request{what = .Still, picture = Mark_Picture{file_name = "test.png", variant = .Cells, heron_cell = 1, on_light = true, opaque = true, width = 32, height = 32}}
+	icon := Mark_Request{what = .Still, picture = Mark_Picture{file_name = "test.png", variant = .Cells, mark_cell = 1, on_light = true, opaque = true, width = 32, height = 32}}
 	icon_file, icon_refusal := mark_generate(icon)
 	testing.expect_value(t, icon_refusal, "")
 	icon_pixels := mark_picture_pixels(icon.picture, &still)
@@ -43,9 +43,9 @@ mark_generator_serves_each_kind_of_request :: proc(t: ^testing.T) {
 	background := mark.background_color(true)
 	testing.expect_value(t, icon_pixels[0], u8(background >> 16))
 	covered_count := 0
-	for row in 0 ..< mark.HERON_GRID_SIZE {
-		for column in 0 ..< mark.HERON_GRID_SIZE {
-			color, covered := mark.mark_pixel(1, column, row, .Cells, true)
+	for row in 0 ..< mark.MARK_GRID_SIZE {
+		for column in 0 ..< mark.MARK_GRID_SIZE {
+			color, covered := mark.mark_pixel(.Modus_Heron, 1, column, row, .Cells, true)
 			if !covered {
 				continue
 			}
@@ -109,7 +109,7 @@ mark_generator_serves_each_kind_of_request :: proc(t: ^testing.T) {
 	}
 	// The tile map of the frames only, in the cells variant: no form, and
 	// each step shows the sprite of its frame.
-	frames_only, frames_built := mark_tile_map_build(Mark_Picture{variant = .Cells, heron_cell = 1, on_light = true}, false, .Blink, false, 0)
+	frames_only, frames_built := mark_tile_map_build(Mark_Picture{variant = .Cells, mark_cell = 1, on_light = true}, false, .Blink, false, 0)
 	testing.expect(t, frames_built)
 	testing.expect_value(t, len(frames_only.forms.drawn), 0)
 	testing.expect_value(t, frames_only.layout.width, 384)
@@ -120,12 +120,12 @@ mark_generator_serves_each_kind_of_request :: proc(t: ^testing.T) {
 	// Each pixel of a tile of the cells tile map is the color of its cell.
 	cells_pixels, cells_width, _, _ := mark_tile_map_pixels(&frames_only)
 	for &cells, index in frames_only.sprites.cells {
-		left := (index % MARK_TILE_MAP_COLUMNS) * mark.HERON_GRID_SIZE
-		top := (index / MARK_TILE_MAP_COLUMNS) * mark.HERON_GRID_SIZE
-		for row in 0 ..< mark.HERON_GRID_SIZE {
-			for column in 0 ..< mark.HERON_GRID_SIZE {
+		left := (index % MARK_TILE_MAP_COLUMNS) * mark.MARK_GRID_SIZE
+		top := (index / MARK_TILE_MAP_COLUMNS) * mark.MARK_GRID_SIZE
+		for row in 0 ..< mark.MARK_GRID_SIZE {
+			for column in 0 ..< mark.MARK_GRID_SIZE {
 				pixel := cells_pixels[((top + row) * cells_width + left + column) * 4:][:4]
-				color, covered := mark.cells_pixel(&cells, 1, column, row, .Cells, true)
+				color, covered := mark.cells_pixel(.Modus_Heron, &cells, 1, column, row, .Cells, true)
 				written := u32(pixel[0]) << 16 | u32(pixel[1]) << 8 | u32(pixel[2])
 				if covered != (pixel[3] == 0xFF) || (covered && written != color) {
 					testing.expectf(t, false, "the pixel %d, %d of the sprite %d of the cells tile map is not its cell", column, row, index)
@@ -145,17 +145,17 @@ mark_generator_refuses_a_request_with_no_sense :: proc(t: ^testing.T) {
 		words:   string, // Words of the sentence of the refusal.
 	}
 	smooth_at_one := home_request(.Still)
-	smooth_at_one.picture.heron_cell = 1
+	smooth_at_one.picture.mark_cell = 1
 	no_cell := home_request(.Still)
-	no_cell.picture.heron_cell = 0
+	no_cell.picture.mark_cell = 0
 	too_large_cell := home_request(.Still)
-	too_large_cell.picture.heron_cell = mark.CELL_SIZE_LIMIT + 1
+	too_large_cell.picture.mark_cell = mark.CELL_SIZE_LIMIT + 1
 	half_size := home_request(.Still)
 	half_size.picture.width = 400
 	too_small := home_request(.Still)
 	too_small.picture.width, too_small.picture.height = 100, 100
 	too_wide := home_request(.Still)
-	too_wide.picture.heron_cell = 400
+	too_wide.picture.mark_cell = 400
 	gap_alone := home_request(.Still)
 	gap_alone.picture.gap = 8
 	still_frame := home_request(.Still)
@@ -194,10 +194,10 @@ mark_generator_refuses_a_request_with_no_sense :: proc(t: ^testing.T) {
 	// The same pictures with sense are served: the cells variant at one
 	// pixel for a cell, and the smooth one at two.
 	cells_at_one := home_request(.Still)
-	cells_at_one.picture.variant, cells_at_one.picture.heron_cell = .Cells, 1
+	cells_at_one.picture.variant, cells_at_one.picture.mark_cell = .Cells, 1
 	testing.expect_value(t, mark_request_refusal(cells_at_one), "")
 	smooth_at_two := home_request(.Still)
-	smooth_at_two.picture.heron_cell = 2
+	smooth_at_two.picture.mark_cell = 2
 	testing.expect_value(t, mark_request_refusal(smooth_at_two), "")
 	frame_zero := home_request(.Frame)
 	frame_zero.has_animation, frame_zero.animation = true, .Blink
@@ -212,7 +212,9 @@ mark_generator_refuses_a_request_with_no_sense :: proc(t: ^testing.T) {
 // uses` prints it.
 @(test)
 mark_uses_name_a_variant_that_fits_each_file :: proc(t: ^testing.T) {
-	testing.expect_value(t, len(mark_uses), 25)
+	testing.expect_value(t, len(mark_uses), 47)
+	testing.expect_value(t, len(mark_uses_pictures(.Build_Folder, .Picture)), 20)
+	testing.expect_value(t, len(mark_uses_pictures(.Build_Folder, .Vector_Of_Both_Schemes)), 2)
 	testing.expect_value(t, len(mark_uses_pictures(.Repository, .Picture)), 10)
 	testing.expect_value(t, len(mark_uses_pictures(.Site, .Picture)), 9)
 	testing.expect_value(t, len(mark_uses_pictures(.Site, .Tile_Map)), 2)
@@ -222,7 +224,7 @@ mark_uses_name_a_variant_that_fits_each_file :: proc(t: ^testing.T) {
 	for use, index in mark_uses {
 		picture := use.picture
 		testing.expectf(t, mark_picture_refusal(picture) == "", "%s is refused: %s", picture.file_name, mark_picture_refusal(picture))
-		testing.expectf(t, (picture.heron_cell == 1) == (picture.variant == .Cells), "%s: %v at %d pixels for a cell", picture.file_name, picture.variant, picture.heron_cell)
+		testing.expectf(t, (picture.mark_cell == 1) == (picture.variant == .Cells), "%s: %v at %d pixels for a cell", picture.file_name, picture.variant, picture.mark_cell)
 		// One row is one file, but for an icon file: its rows are its
 		// entries, and each has the kind and the place of the others.
 		for other in mark_uses[index + 1:] {
@@ -280,12 +282,12 @@ mark_uses_name_a_variant_that_fits_each_file :: proc(t: ^testing.T) {
 	}
 	for entry in pinned {
 		picture, found := mark_use_picture(entry.file_name)
-		testing.expectf(t, found && picture.variant == entry.variant && picture.heron_cell == entry.cell, "%s: %v at %d pixels for a cell", entry.file_name, picture.variant, picture.heron_cell)
+		testing.expectf(t, found && picture.variant == entry.variant && picture.mark_cell == entry.cell, "%s: %v at %d pixels for a cell", entry.file_name, picture.variant, picture.mark_cell)
 	}
 	favicon, _ := mark_use_entries(SITE_FAVICON)
 	testing.expect_value(t, len(favicon), 2)
 	if len(favicon) == 2 {
-		testing.expect_value(t, favicon[1], Mark_Picture{file_name = SITE_FAVICON, variant = .Smooth, heron_cell = 2, on_light = true, width = 48, height = 48})
+		testing.expect_value(t, favicon[1], Mark_Picture{file_name = SITE_FAVICON, drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 2, on_light = true, width = 48, height = 48})
 	}
 	_, missing := mark_use_picture("no_such_file.png")
 	testing.expect(t, !missing)
@@ -307,8 +309,8 @@ mark_uses_name_a_variant_that_fits_each_file :: proc(t: ^testing.T) {
 // bytes at each call.
 @(test)
 mark_png_is_the_smallest_of_the_encoder :: proc(t: ^testing.T) {
-	picture := Mark_Picture{file_name = "test.png", variant = .Smooth, heron_cell = 4}
-	still := mark.still_cells()
+	picture := Mark_Picture{file_name = "test.png", variant = .Smooth, mark_cell = 4}
+	still := mark.still_cells(.Modus_Heron)
 	pixels := mark_picture_pixels(picture, &still)
 	smallest, smallest_ok := mark_pixels_png("test.png", 96, 96, 4, pixels)
 	common, common_ok := mark_pixels_png_quick("test.png", 96, 96, 4, pixels)
@@ -331,7 +333,7 @@ mark_command_reads_a_request :: proc(t: ^testing.T) {
 	testing.expect_value(t, request.what, Mark_What.Tile_Map)
 	testing.expect(t, request.has_animation && request.animation == .Dash && request.with_forms)
 	testing.expect_value(t, request.picture.variant, mark.Variant.Smooth)
-	testing.expect_value(t, request.picture.heron_cell, 8)
+	testing.expect_value(t, request.picture.mark_cell, 8)
 	testing.expect(t, request.picture.on_light && !request.picture.opaque)
 	testing.expect_value(t, request.width_most, 1024)
 	testing.expect_value(t, mark_request_refusal(request), "")
@@ -340,14 +342,14 @@ mark_command_reads_a_request :: proc(t: ^testing.T) {
 	request, out, problem = mark_command_request([]string{"still"})
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, out, foundation.BUILD_FOLDER + "/mark_still.png")
-	testing.expect_value(t, request.picture, Mark_Picture{file_name = foundation.BUILD_FOLDER + "/mark_still.png", variant = .Smooth, heron_cell = 8})
+	testing.expect_value(t, request.picture, Mark_Picture{file_name = foundation.BUILD_FOLDER + "/mark_still.png", variant = .Smooth, mark_cell = 8})
 	request, out, problem = mark_command_request([]string{"table", "--forms", "no"})
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, out, foundation.BUILD_FOLDER + "/mark_table.json")
 	testing.expect(t, request.what == .Table && !request.with_forms)
 	request, _, problem = mark_command_request([]string{"still", "--variant", "cells", "--cell", "1", "--background", "scheme", "--size", "32"})
 	testing.expect_value(t, problem, "")
-	testing.expect(t, request.picture.variant == .Cells && request.picture.heron_cell == 1 && request.picture.opaque && request.picture.width == 32 && request.picture.height == 32)
+	testing.expect(t, request.picture.variant == .Cells && request.picture.mark_cell == 1 && request.picture.opaque && request.picture.width == 32 && request.picture.height == 32)
 	// The card for other sites, as a request of the command: the row of the
 	// table of the uses, but for the name of the file.
 	request, _, problem = mark_command_request([]string{"still", "--cell", "16", "--name-cell", "12", "--gap", "32", "--background", "scheme", "--size", "1200x630", "--out", SITE_MARK_CARD})
@@ -484,7 +486,7 @@ only_the_generator_draws_the_mark :: proc(t: ^testing.T) {
 		if strings.has_suffix(path, "site_icons.odin") {
 			icons_file_read = true
 			testing.expect(t, !strings.contains(string(bytes), "support/mark\""), "site_icons.odin reads the data of the mark: an icon is a row of the table of the uses")
-			testing.expect(t, !strings.contains(string(bytes), "heron_cell"), "site_icons.odin holds a number of a picture of the mark")
+			testing.expect(t, !strings.contains(string(bytes), "mark_cell"), "site_icons.odin holds a number of a picture of the mark")
 		}
 	}
 	testing.expect(t, read > 50)

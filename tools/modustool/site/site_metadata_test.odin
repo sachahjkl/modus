@@ -500,7 +500,7 @@ site_icons_of_the_site :: proc(t: ^testing.T) {
 	for icon in raster_icons {
 		picture, in_table := resources.mark_use_picture(icon.file_name)
 		testing.expectf(t, in_table, "%s is not a row of the table of the uses of the mark", icon.file_name)
-		drawing := 24 * picture.heron_cell
+		drawing := 24 * picture.mark_cell
 		testing.expectf(t, drawing <= icon.size && (icon.size - drawing) % 2 == 0, "the icon of %d has a drawing of %d", icon.size, drawing)
 		testing.expect_value(t, picture.opaque, icon.opaque)
 		testing.expect_value(t, picture.on_light, !icon.opaque)
@@ -521,7 +521,7 @@ site_icons_of_the_site :: proc(t: ^testing.T) {
 	testing.expect_value(t, favicon_kind, resources.Mark_Use_Kind.Icon_File_Entry)
 	for entry in favicon_entries {
 		entry_width, entry_height := resources.mark_picture_size(entry)
-		testing.expect(t, entry_width == entry_height && (entry_width - 24 * entry.heron_cell) % 2 == 0 && entry_width >= 24 * entry.heron_cell)
+		testing.expect(t, entry_width == entry_height && (entry_width - 24 * entry.mark_cell) % 2 == 0 && entry_width >= 24 * entry.mark_cell)
 		testing.expect(t, entry.on_light && !entry.opaque)
 	}
 	// Each icon of the manifest is a row of the table.
@@ -539,7 +539,7 @@ site_icons_of_the_site :: proc(t: ^testing.T) {
 	covered := 0
 	for row in 0 ..< 24 {
 		for column in 0 ..< 24 {
-			if _, found := mark.heron_cell_part(column, row); found {
+			if _, found := mark.mark_cell_part(.Modus_Heron, column, row); found {
 				covered += 1
 			}
 		}

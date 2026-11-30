@@ -82,7 +82,7 @@ site_mark_animation_sheets_read_back :: proc(t: ^testing.T) {
 site_mark_sprites_are_distinct :: proc(t: ^testing.T) {
 	sprites, ok := resources.mark_sprites()
 	testing.expect(t, ok)
-	still := mark.still_cells()
+	still := mark.still_cells(.Modus_Heron)
 	testing.expect_value(t, mark.cells_differ_count(&sprites.cells[0], &still), 0)
 	for index in 0 ..< len(sprites.cells) {
 		for other in index + 1 ..< len(sprites.cells) {
@@ -117,8 +117,8 @@ site_mark_sprites_are_distinct :: proc(t: ^testing.T) {
 	// decodes.
 	home, _ := resources.mark_use_picture(resources.SITE_MARK_HOME)
 	sprite_width, sprite_height := resources.mark_picture_size(home)
-	testing.expect_value(t, sprite_width, mark.heron_size(home.heron_cell))
-	testing.expect_value(t, sprite_height, mark.heron_size(home.heron_cell))
+	testing.expect_value(t, sprite_width, mark.mark_size(home.mark_cell))
+	testing.expect_value(t, sprite_height, mark.mark_size(home.mark_cell))
 	columns, rows := resources.mark_sheet_shape(len(sprites.cells))
 	testing.expect(t, columns * rows >= len(sprites.cells))
 	testing.expect(t, columns <= resources.MARK_TILE_MAP_COLUMNS)
@@ -176,7 +176,7 @@ site_mark_animation_table_parses :: proc(t: ^testing.T) {
 	water, _ := tile_table["water"].(json.Float)
 	sprite_width, _ := tile_table["width"].(json.Float)
 	sprite_height, _ := tile_table["height"].(json.Float)
-	testing.expect_value(t, int(water), mark.WATER_ROWS * home.heron_cell)
+	testing.expect_value(t, int(water), mark.WATER_ROWS * home.mark_cell)
 	testing.expect_value(t, int(sprite_width), 192)
 	testing.expect_value(t, int(sprite_height), 192)
 	testing.expect_value(t, int(water), 16)
@@ -205,8 +205,8 @@ site_mark_animation_table_parses :: proc(t: ^testing.T) {
 		{"top", layout.form_top},
 		{"width", layout.form_width},
 		{"height", layout.form_height},
-		{"left", mark.FORM_REACH_LEFT * home.heron_cell},
-		{"up", mark.FORM_REACH_UP * home.heron_cell},
+		{"left", mark.FORM_REACH_LEFT * home.mark_cell},
+		{"up", mark.FORM_REACH_UP * home.mark_cell},
 		{"reachLeft", mark.FORM_REACH_LEFT},
 		{"reachRight", mark.FORM_REACH_RIGHT},
 	}
@@ -344,7 +344,7 @@ site_mark_animation_rules_keep_the_page :: proc(t: ^testing.T) {
 	sheet := site_style_sheet("")
 	home, home_found := resources.mark_use_picture(resources.SITE_MARK_HOME)
 	testing.expect(t, home_found)
-	factor := home.heron_cell
+	factor := home.mark_cell
 	testing.expect_value(t, factor, 8)
 	testing.expect_value(t, home.variant, mark.Variant.Smooth)
 	testing.expect(t, strings.contains(sheet, ".mark-stage { display: block; position: relative; width: 192px; height: 192px; }"))
@@ -419,8 +419,8 @@ site_mark_tab_icon_is_a_tile_of_its_tile_map :: proc(t: ^testing.T) {
 	testing.expect_value(t, resources.mark_picture_channels(icon), 4)
 	testing.expect(t, heron_light.on_light)
 	testing.expect_value(t, heron_light.variant, icon.variant)
-	testing.expect_value(t, heron_light.heron_cell, icon.heron_cell)
-	still := mark.still_cells()
+	testing.expect_value(t, heron_light.mark_cell, icon.mark_cell)
+	still := mark.still_cells(.Modus_Heron)
 	icon_pixels := resources.mark_picture_pixels(icon, &still)
 	heron_pixels := resources.mark_picture_pixels(heron_light, &still)
 	for row in 0 ..< SITE_MARK_ANIMATION_ICON_SIZE {
@@ -429,8 +429,8 @@ site_mark_tab_icon_is_a_tile_of_its_tile_map :: proc(t: ^testing.T) {
 			expected := [4]u8{}
 			in_row := row - SITE_MARK_ANIMATION_ICON_MARGIN
 			in_column := column - SITE_MARK_ANIMATION_ICON_MARGIN
-			if in_row >= 0 && in_row < mark.HERON_GRID_SIZE && in_column >= 0 && in_column < mark.HERON_GRID_SIZE {
-				copy(expected[:], heron_pixels[(in_row * mark.HERON_GRID_SIZE + in_column) * 4:][:4])
+			if in_row >= 0 && in_row < mark.MARK_GRID_SIZE && in_column >= 0 && in_column < mark.MARK_GRID_SIZE {
+				copy(expected[:], heron_pixels[(in_row * mark.MARK_GRID_SIZE + in_column) * 4:][:4])
 			}
 			if from_icon[0] != expected[0] || from_icon[1] != expected[1] || from_icon[2] != expected[2] || from_icon[3] != expected[3] {
 				testing.expectf(t, false, "the pixel %d, %d of the icon is not the heron of its tile map", column, row)

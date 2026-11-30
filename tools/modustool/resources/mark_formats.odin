@@ -63,6 +63,9 @@ mark_icon_file_refusal :: proc(entries: []Mark_Picture) -> string {
 		if refusal := mark_picture_refusal(entry); refusal != "" {
 			return refusal
 		}
+		if entry.drawn_mark != entries[0].drawn_mark {
+			return "the entries of an icon file are pictures of one mark"
+		}
 		width, height := mark_picture_size(entry)
 		if width > MARK_ICON_FILE_SIDE_MOST || height > MARK_ICON_FILE_SIDE_MOST {
 			return fmt.tprintf("an entry of an icon file is at most %d pixels on a side, not %d by %d", MARK_ICON_FILE_SIDE_MOST, width, height)
@@ -80,7 +83,7 @@ mark_icon_file_refusal :: proc(entries: []Mark_Picture) -> string {
 // mark_icon_file gives an icon file whose entries are the pictures, each
 // drawn with the same cells and encoded as the PNG file of the generator.
 // The caller asks mark_icon_file_refusal first.
-mark_icon_file :: proc(entries: []Mark_Picture, cells: ^mark.Heron_Cells) -> (file: []u8, ok: bool) {
+mark_icon_file :: proc(entries: []Mark_Picture, cells: ^mark.Mark_Cells) -> (file: []u8, ok: bool) {
 	pictures := make([dynamic][]u8, context.temp_allocator)
 	for entry in entries {
 		data := mark_frame_png(entry, cells) or_return
@@ -232,7 +235,7 @@ mark_pixel_color :: proc(pixels: []u8, channels, index: int) -> (color: u32, cov
 // reader that does not apply the rule shows the light scheme.
 //
 // The caller asks mark_vector_refusal first.
-mark_picture_svg :: proc(picture: Mark_Picture, cells: ^mark.Heron_Cells, dark_rule: bool) -> string {
+mark_picture_svg :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells, dark_rule: bool) -> string {
 	width, height := mark_picture_size(picture)
 	channels := mark_picture_channels(picture)
 	row_bytes := width * channels

@@ -70,9 +70,9 @@ site_mark_name_rules :: proc() -> string {
 // the baseline.
 @(private = "file")
 site_mark_name_size_write :: proc(b: ^strings.Builder, cell_size: int) {
-	width, _ := mark.name_size(cell_size)
+	width, _ := mark.name_size(.Modus_Heron, cell_size)
 	font_size := site_mark_name_font_size(cell_size)
-	fmt.sbprintf(b, "width: %dpx; height: %dpx; font-size: %dpx; line-height: %dpx; vertical-align: -%dpx; ", width, font_size, font_size, font_size, font_size - mark.NAME_ROWS * cell_size)
+	fmt.sbprintf(b, "width: %dpx; height: %dpx; font-size: %dpx; line-height: %dpx; vertical-align: -%dpx; ", width, font_size, font_size, font_size, font_size - mark.MODUS_NAME_ROWS * cell_size)
 }
 
 // site_mark_font_preload writes the line of the head of a page that asks

@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The mark is data in `src/library/modus/mark`: the cells of the heron, the colors of its parts, the animations and the moves. Many files show it: the files of the repository, the pictures and the icons of the site, the tile maps of the animations, a picture for a developer. One generator of the tool turns a request into the bytes of a file, so that a change of the mark changes each picture, and no two places compute the same picture.
+A mark is data in `src/library/modus/mark`: its cells on a grid of 24 by 24, its parts with their colors, and the name under it. The heron is the mark of modus, with its animations and its moves. The marks of lexpkgs, the catalog of libraries of modus, are other marks of the same package ([lexpkgs_mark.md](lexpkgs_mark.md)). Many files show the heron: the files of the repository, the pictures and the icons of the site, the tile maps of the animations, a picture for a developer. One generator of the tool turns a request into the bytes of a file, so that a change of the mark changes each picture, and no two places compute the same picture.
 
 The command and its options are in [`docs/TOOLS.md`](../../../docs/TOOLS.md), "The pictures of the mark". The variants and the table of the uses are in [`docs/DESIGN.md`](../../../docs/DESIGN.md), "The variants of the mark".
 
@@ -16,6 +16,12 @@ The command and its options are in [`docs/TOOLS.md`](../../../docs/TOOLS.md), "T
 - A request with no sense is refused with a sentence. It is never bent into another request.
 
 ## The chosen form
+
+**More than one mark, named by the request.** `mark.Mark` is a closed set: `Modus_Heron`, and the marks of lexpkgs. Each member gives its rows, its table of parts and its name; the procedures that compute a pixel (`mark_pixel`, `cells_pixel`, `name_pixel`) and that draw take the mark as a required argument, as they take the variant. So a pixel of every mark comes from one gradient, one rule of the variants and one encoder: a mark of lexpkgs looks like a member of the family because it is drawn by the same arithmetic, not because a second drawing copies the first. A picture of the generator names its mark (`drawn_mark`), and the command reads `--mark <name>`: the word becomes a member at one place, `mark.mark_of_name`, which refuses a word that names no mark.
+
+**The animations are of the heron.** A frame, an animation, a tile map and its table exist for `Modus_Heron` only. A request for one of them with another mark is refused with a sentence; it is not drawn with the heron in its place.
+
+**The data of lexpkgs is beside the heron.** The rows of the marks of lexpkgs are in `src/library/modus/mark/lexpkgs.odin`. The tool that draws them is the tool of modus, its generator reads only this package, and a host test checks every mark of the enum with the same rules. A copy of the data in the repository of lexpkgs would need a second generator, or a tool that reads a file of another project at run time. lexpkgs copies the files that `modustool logo` writes; it holds no drawing of its own.
 
 **Two variants, named by the request.** In the smooth variant a pixel takes the gradient of its part at the centre of the pixel. In the cells variant a pixel takes the gradient at the centre of its cell, so a cell is one color at every cell size. Each drawing procedure of `src/library/modus/mark` takes the variant as a required argument: the choice is which mark a place wants, not an option of a renderer, and a caller that does not think about it does not compile.
 
@@ -34,6 +40,9 @@ The command and its options are in [`docs/TOOLS.md`](../../../docs/TOOLS.md), "T
 **The smallest file of the encoder.** The generator encodes at the highest level of the deflate of the standard library, once with each row filter, and keeps the smallest. The pixels decide the result, so the same pixels give the same bytes.
 
 ## Refused forms
+
+- **A mark as a word past the command.** A picture that carried the name "lexpkgs_crates" to the drawing procedures would compare texts at each pixel, and a typing error would draw nothing, or the heron. The word becomes a member of `mark.Mark` at the border, and the switches on it are whole.
+- **A second generator, or a picture editor, for lexpkgs.** Two ways to compute a pixel drift: a change of the gradient or of the encoder would reach one mark and not the other, and the family look would be lost.
 
 - **One pixel for a cell on the home, made larger by the page.** The file is small, but a cell is then one color: the gradient of a part goes from cell to cell, and the heron loses its look.
 - **A gradient that the script of the page draws.** It gives the same pixels from a small file, but the browser then computes the picture. The pictures of the site are made by the tool.
@@ -60,10 +69,12 @@ The command and its options are in [`docs/TOOLS.md`](../../../docs/TOOLS.md), "T
 - **A vector file can hold the two color schemes.** Its rectangles have the colors of the light scheme, and one rule of style gives the colors of the dark scheme to a reader that asks for dark, for the rectangles whose two colors differ. Both colors of a rectangle come from the pixels of the two pictures. A raster file holds one scheme, so the request for that rule with another format is refused.
 - **An entry of an icon file is at most 256 pixels on a side.** The directory of the file holds a side in one byte. No two entries have one size: a reader chooses an entry by its size.
 - **An animated PNG file shows the frames in their place.** It holds each frame of one animation for its time, and plays without an end. The move of the heron across a page is the work of the script of the home: the file does not show it.
+- **The files of lexpkgs are in the build folder.** The rows of the table of the uses with the place `Build_Folder` are the files of the marks of lexpkgs: `modustool logo` writes them into `build/lexpkgs_logo`, and no check compares them, since the repository of modus does not hold them.
+- **A name has its own count of rows.** "modus" has 7 rows: two above the letters for the stem of the d. "lexpkgs" has 9: two more under the letters, for the tails of the p and the g. A letter takes the width of its rows, so the l of "lexpkgs" is one column and the gaps of the word stay even. The font file of the name is the font of "modus" only, whose letters are all 5 columns.
 - **The names of the files of the site stay names of the site.** A constant such as the name of the picture of the home says where the file goes. The types and the procedures of the generator say nothing of the site: the command and the files of the repository use them too.
 
 ## State
 
-Built: the two variants in `src/library/modus/mark`; the generator for the still mark, a frame, an animation, a tile map, its table and the picture for a developer; the formats PNG, icon file, vector file and animated PNG; the command; the one table of the uses, with the icons of the site; the two commands that write the files as callers; the host tests of each kind of request, of each format and of each refusal.
+Built: the marks as members of `mark.Mark`, with the heron and the two marks of lexpkgs (the crates, main; the heron with a crate, secondary); the two variants in `src/library/modus/mark`; the generator for the still mark, a frame, an animation, a tile map, its table and the picture for a developer; the formats PNG, icon file, vector file and animated PNG; the command; the one table of the uses, with the icons of the site; the two commands that write the files as callers; the host tests of each kind of request, of each format and of each refusal.
 
 Left: nothing of this design.

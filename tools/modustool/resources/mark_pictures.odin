@@ -24,16 +24,19 @@ import "core:fmt"
 import "core:image/png"
 import "core:strings"
 import "modus:mark"
+import "modustool:foundation"
 
-// One picture of the mark: how it is drawn. The heron is in a variant that
-// the request names (docs/DESIGN.md, "The variants of the mark"), at a
+// One picture of a mark: how it is drawn. The mark is a member of
+// mark.Mark: the heron of modus, or a mark of lexpkgs. It is in a variant
+// that the request names (docs/DESIGN.md, "The variants of the mark"), at a
 // whole count of pixels for a cell, in the colors of a color scheme, alone
-// or with the name under it, on nothing or on the background of its
+// or with its name under it, on nothing or on the background of its
 // scheme, at its own size or centred in a larger picture.
 Mark_Picture :: struct {
 	file_name:  string, // The file: a path of the repository, or a name in the picture folder or at the root of the site.
+	drawn_mark: mark.Mark, // Which mark: the heron of modus, or a mark of lexpkgs.
 	variant:    mark.Variant, // Smooth or cells.
-	heron_cell: int, // The pixels of a side of a cell of the heron.
+	mark_cell:  int, // The pixels of a side of a cell of the mark.
 	name_cell:  int, // The pixels of a side of a cell of the name; 0: the heron alone.
 	gap:        int, // Pixels between the heron and the name.
 	on_light:   bool, // The colors of the light scheme: the darker neck, the dark name.
@@ -50,11 +53,14 @@ MARK_PICTURE_SIDE_MOST :: 8192
 // be drawn, or "" for a picture that can. The generator guesses nothing: a
 // request with no sense is refused, not bent into another one.
 mark_picture_refusal :: proc(picture: Mark_Picture) -> string {
-	if !mark.cell_size_is_accepted(picture.heron_cell) {
-		return fmt.tprintf("a cell of the heron is a whole count of pixels from 1 to %d, not %d", mark.CELL_SIZE_LIMIT, picture.heron_cell)
+	if picture.drawn_mark < min(mark.Mark) || picture.drawn_mark > max(mark.Mark) {
+		return "the picture names no mark"
 	}
-	if !mark.variant_is_drawn(picture.variant, picture.heron_cell) {
-		return fmt.tprintf("the smooth variant needs at least %d pixels for a cell: with %d, a cell is one color, and that picture is the cells variant; ask for the cells variant", mark.SMOOTH_CELL_SIZE_LEAST, picture.heron_cell)
+	if !mark.cell_size_is_accepted(picture.mark_cell) {
+		return fmt.tprintf("a cell of the mark is a whole count of pixels from 1 to %d, not %d", mark.CELL_SIZE_LIMIT, picture.mark_cell)
+	}
+	if !mark.variant_is_drawn(picture.variant, picture.mark_cell) {
+		return fmt.tprintf("the smooth variant needs at least %d pixels for a cell: with %d, a cell is one color, and that picture is the cells variant; ask for the cells variant", mark.SMOOTH_CELL_SIZE_LEAST, picture.mark_cell)
 	}
 	if picture.name_cell < 0 || picture.gap < 0 || (picture.name_cell > 0 && !mark.cell_size_is_accepted(picture.name_cell)) {
 		return "the cell of the name and the gap under the heron are whole counts of pixels, 0 or more"
@@ -76,13 +82,13 @@ mark_picture_refusal :: proc(picture: Mark_Picture) -> string {
 	return ""
 }
 
-// mark_picture_drawing_size gives the size of the heron and the name under
+// mark_picture_drawing_size gives the size of the mark and the name under
 // it.
 mark_picture_drawing_size :: proc(picture: Mark_Picture) -> (width, height: int) {
-	heron := mark.heron_size(picture.heron_cell)
+	heron := mark.mark_size(picture.mark_cell)
 	width, height = heron, heron
 	if picture.name_cell > 0 {
-		name_width, name_height := mark.name_size(picture.name_cell)
+		name_width, name_height := mark.name_size(picture.drawn_mark, picture.name_cell)
 		width = max(width, name_width)
 		height = heron + picture.gap + name_height
 	}
@@ -104,18 +110,19 @@ mark_picture_channels :: proc(picture: Mark_Picture) -> int {
 }
 
 // mark_picture_pixels draws one picture with the cells of one frame of the
-// heron (the still heron, or a frame of an animation): the bytes of each
-// pixel, row by row. The caller asks mark_picture_refusal first.
-mark_picture_pixels :: proc(picture: Mark_Picture, cells: ^mark.Heron_Cells) -> []u8 {
+// mark of the picture (the still mark, or a frame of an animation of the
+// heron): the bytes of each pixel, row by row. The caller asks
+// mark_picture_refusal first.
+mark_picture_pixels :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells) -> []u8 {
 	width, height := mark_picture_size(picture)
 	drawing_width, drawing_height := mark_picture_drawing_size(picture)
 	left := (width - drawing_width) / 2
 	top := (height - drawing_height) / 2
-	heron := mark.heron_size(picture.heron_cell)
+	heron := mark.mark_size(picture.mark_cell)
 	heron_left := left + (drawing_width - heron) / 2
 	name_width := 0
 	if picture.name_cell > 0 {
-		name_width, _ = mark.name_size(picture.name_cell)
+		name_width, _ = mark.name_size(picture.drawn_mark, picture.name_cell)
 	}
 	name_left := left + (drawing_width - name_width) / 2
 	name_top := top + heron + picture.gap
@@ -123,9 +130,9 @@ mark_picture_pixels :: proc(picture: Mark_Picture, cells: ^mark.Heron_Cells) -> 
 	pixels := make([]u8, width * height * channels, context.temp_allocator)
 	for y in 0 ..< height {
 		for x in 0 ..< width {
-			color, covered := mark.cells_pixel(cells, picture.heron_cell, x - heron_left, y - top, picture.variant, picture.on_light)
+			color, covered := mark.cells_pixel(picture.drawn_mark, cells, picture.mark_cell, x - heron_left, y - top, picture.variant, picture.on_light)
 			if !covered && picture.name_cell > 0 {
-				color, covered = mark.name_pixel(picture.name_cell, x - name_left, y - name_top, picture.on_light)
+				color, covered = mark.name_pixel(picture.drawn_mark, picture.name_cell, x - name_left, y - name_top, picture.on_light)
 			}
 			if !covered && picture.opaque {
 				color, covered = mark.background_color(picture.on_light), true
@@ -198,13 +205,17 @@ mark_pixels_png_quick :: proc(name: string, width, height, channels: int, pixels
 // file. A picture that is refused gives no file, and its sentence on the
 // standard error.
 mark_picture_png :: proc(picture: Mark_Picture) -> (file: []u8, ok: bool) {
-	still := mark.still_cells()
+	if refusal := mark_picture_refusal(picture); refusal != "" {
+		fmt.eprintfln("modustool: the picture %s of the mark is refused: %s", picture.file_name, refusal)
+		return nil, false
+	}
+	still := mark.still_cells(picture.drawn_mark)
 	return mark_frame_png(picture, &still)
 }
 
 // mark_frame_png draws one picture with the cells of a frame and gives its
 // PNG file.
-mark_frame_png :: proc(picture: Mark_Picture, cells: ^mark.Heron_Cells) -> (file: []u8, ok: bool) {
+mark_frame_png :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells) -> (file: []u8, ok: bool) {
 	if refusal := mark_picture_refusal(picture); refusal != "" {
 		fmt.eprintfln("modustool: the picture %s of the mark is refused: %s", picture.file_name, refusal)
 		return nil, false
@@ -218,6 +229,7 @@ Mark_Use_Place :: enum {
 	Repository, // A file of the repository: `modustool logo` writes it, `modustool check` compares it.
 	Site, // A file of the picture folder of the site: `modustool site` writes it.
 	Site_Root, // A file of the root of the site, where a browser asks for it by default: `modustool site` writes it.
+	Build_Folder, // A file of a mark of lexpkgs, in the build folder: `modustool logo` writes it; no check compares it, since the repository does not hold it.
 }
 
 // What a file of the mark holds.
@@ -241,6 +253,9 @@ Mark_Use :: struct {
 // the project, where the other projects of the same publisher keep theirs.
 LOGO_FOLDER :: "resources/logo"
 PROJECT_IMAGE :: ".project/image.png"
+// The files of the marks of lexpkgs: in the build folder, since
+// they belong to another project, which copies the chosen one.
+LEXPKGS_LOGO_FOLDER :: foundation.BUILD_FOLDER + "/lexpkgs_logo"
 
 SITE_MARK_HOME :: "mark_home.png"
 SITE_MARK_HOME_LIGHT :: "mark_home_light.png"
@@ -300,31 +315,57 @@ SITE_ICON_MASKABLE :: "icon_512_maskable.png"
 // background of the system, in the dark scheme: a phone fills or cuts the
 // transparent part.
 mark_uses := [?]Mark_Use {
-	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus.png", variant = .Smooth, heron_cell = 24, name_cell = 20, gap = 44, opaque = true, width = 1024, height = 1024}},
-	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus_light.png", variant = .Smooth, heron_cell = 24, name_cell = 20, gap = 44, on_light = true, opaque = true, width = 1024, height = 1024}},
-	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus_transparent.png", variant = .Smooth, heron_cell = 24, name_cell = 20, gap = 44, width = 1024, height = 1024}},
-	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus_light_transparent.png", variant = .Smooth, heron_cell = 24, name_cell = 20, gap = 44, on_light = true, width = 1024, height = 1024}},
-	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/heron_768.png", variant = .Smooth, heron_cell = 32}},
-	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/heron_24.png", variant = .Cells, heron_cell = 1}},
-	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/heron_48.png", variant = .Smooth, heron_cell = 2}},
-	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/heron_96.png", variant = .Smooth, heron_cell = 4}},
-	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/heron_192.png", variant = .Smooth, heron_cell = 8}},
-	{.Repository, .Picture, {file_name = PROJECT_IMAGE, variant = .Smooth, heron_cell = 16, opaque = true, width = 512, height = 512}},
-	{.Site, .Picture, {file_name = SITE_MARK_HOME, variant = .Smooth, heron_cell = 8}},
-	{.Site, .Picture, {file_name = SITE_MARK_HOME_LIGHT, variant = .Smooth, heron_cell = 8, on_light = true}},
-	{.Site, .Picture, {file_name = SITE_MARK_BAR, variant = .Cells, heron_cell = 1}},
-	{.Site, .Picture, {file_name = SITE_MARK_BAR_LIGHT, variant = .Cells, heron_cell = 1, on_light = true}},
-	{.Site, .Picture, {file_name = SITE_MARK_CARD, variant = .Smooth, heron_cell = 16, name_cell = 12, gap = 32, opaque = true, width = 1200, height = 630}},
-	{.Site, .Tile_Map, {file_name = SITE_MARK_ANIMATION_HOME, variant = .Smooth, heron_cell = 8}},
-	{.Site, .Tile_Map, {file_name = SITE_MARK_ANIMATION_HOME_LIGHT, variant = .Smooth, heron_cell = 8, on_light = true}},
-	{.Site, .Tile_Map_Of_Frames, {file_name = SITE_MARK_ANIMATION_ICON, variant = .Cells, heron_cell = 1, on_light = true}},
-	{.Site_Root, .Icon_File_Entry, {file_name = SITE_FAVICON, variant = .Cells, heron_cell = 1, on_light = true, width = 32, height = 32}},
-	{.Site_Root, .Icon_File_Entry, {file_name = SITE_FAVICON, variant = .Smooth, heron_cell = 2, on_light = true, width = 48, height = 48}},
-	{.Site, .Vector_Of_Both_Schemes, {file_name = SITE_ICON_SVG, variant = .Cells, heron_cell = 1, on_light = true}},
-	{.Site, .Picture, {file_name = SITE_ICON_TOUCH, variant = .Smooth, heron_cell = 7, opaque = true, width = 180, height = 180}},
-	{.Site, .Picture, {file_name = SITE_ICON_192, variant = .Smooth, heron_cell = 8, on_light = true, width = 192, height = 192}},
-	{.Site, .Picture, {file_name = SITE_ICON_512, variant = .Smooth, heron_cell = 21, on_light = true, width = 512, height = 512}},
-	{.Site, .Picture, {file_name = SITE_ICON_MASKABLE, variant = .Smooth, heron_cell = 12, opaque = true, width = 512, height = 512}},
+	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 24, name_cell = 20, gap = 44, opaque = true, width = 1024, height = 1024}},
+	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus_light.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 24, name_cell = 20, gap = 44, on_light = true, opaque = true, width = 1024, height = 1024}},
+	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus_transparent.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 24, name_cell = 20, gap = 44, width = 1024, height = 1024}},
+	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/modus_light_transparent.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 24, name_cell = 20, gap = 44, on_light = true, width = 1024, height = 1024}},
+	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/heron_768.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 32}},
+	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/heron_24.png", drawn_mark = .Modus_Heron, variant = .Cells, mark_cell = 1}},
+	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/heron_48.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 2}},
+	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/heron_96.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 4}},
+	{.Repository, .Picture, {file_name = LOGO_FOLDER + "/heron_192.png", drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 8}},
+	{.Repository, .Picture, {file_name = PROJECT_IMAGE, drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 16, opaque = true, width = 512, height = 512}},
+	{.Site, .Picture, {file_name = SITE_MARK_HOME, drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 8}},
+	{.Site, .Picture, {file_name = SITE_MARK_HOME_LIGHT, drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 8, on_light = true}},
+	{.Site, .Picture, {file_name = SITE_MARK_BAR, drawn_mark = .Modus_Heron, variant = .Cells, mark_cell = 1}},
+	{.Site, .Picture, {file_name = SITE_MARK_BAR_LIGHT, drawn_mark = .Modus_Heron, variant = .Cells, mark_cell = 1, on_light = true}},
+	{.Site, .Picture, {file_name = SITE_MARK_CARD, drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 16, name_cell = 12, gap = 32, opaque = true, width = 1200, height = 630}},
+	{.Site, .Tile_Map, {file_name = SITE_MARK_ANIMATION_HOME, drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 8}},
+	{.Site, .Tile_Map, {file_name = SITE_MARK_ANIMATION_HOME_LIGHT, drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 8, on_light = true}},
+	{.Site, .Tile_Map_Of_Frames, {file_name = SITE_MARK_ANIMATION_ICON, drawn_mark = .Modus_Heron, variant = .Cells, mark_cell = 1, on_light = true}},
+	{.Site_Root, .Icon_File_Entry, {file_name = SITE_FAVICON, drawn_mark = .Modus_Heron, variant = .Cells, mark_cell = 1, on_light = true, width = 32, height = 32}},
+	{.Site_Root, .Icon_File_Entry, {file_name = SITE_FAVICON, drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 2, on_light = true, width = 48, height = 48}},
+	{.Site, .Vector_Of_Both_Schemes, {file_name = SITE_ICON_SVG, drawn_mark = .Modus_Heron, variant = .Cells, mark_cell = 1, on_light = true}},
+	{.Site, .Picture, {file_name = SITE_ICON_TOUCH, drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 7, opaque = true, width = 180, height = 180}},
+	{.Site, .Picture, {file_name = SITE_ICON_192, drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 8, on_light = true, width = 192, height = 192}},
+	{.Site, .Picture, {file_name = SITE_ICON_512, drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 21, on_light = true, width = 512, height = 512}},
+	{.Site, .Picture, {file_name = SITE_ICON_MASKABLE, drawn_mark = .Modus_Heron, variant = .Smooth, mark_cell = 12, opaque = true, width = 512, height = 512}},
+	// The marks of lexpkgs, in the build folder: the main mark, the crates,
+	// then the secondary mark, the heron with a crate. The name "lexpkgs" has
+	// 43 columns: at cells of 15 it is 645 pixels wide, near the 660 of
+	// "modus" at cells of 20.
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_crates.png", drawn_mark = .Lexpkgs_Crates, variant = .Smooth, mark_cell = 24, name_cell = 15, gap = 44, opaque = true, width = 1024, height = 1024}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_crates_light.png", drawn_mark = .Lexpkgs_Crates, variant = .Smooth, mark_cell = 24, name_cell = 15, gap = 44, on_light = true, opaque = true, width = 1024, height = 1024}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_crates_transparent.png", drawn_mark = .Lexpkgs_Crates, variant = .Smooth, mark_cell = 24, name_cell = 15, gap = 44, width = 1024, height = 1024}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_crates_light_transparent.png", drawn_mark = .Lexpkgs_Crates, variant = .Smooth, mark_cell = 24, name_cell = 15, gap = 44, on_light = true, width = 1024, height = 1024}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_crates_768.png", drawn_mark = .Lexpkgs_Crates, variant = .Smooth, mark_cell = 32}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_crates_192.png", drawn_mark = .Lexpkgs_Crates, variant = .Smooth, mark_cell = 8}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_crates_96.png", drawn_mark = .Lexpkgs_Crates, variant = .Smooth, mark_cell = 4}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_crates_48.png", drawn_mark = .Lexpkgs_Crates, variant = .Smooth, mark_cell = 2}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_crates_24.png", drawn_mark = .Lexpkgs_Crates, variant = .Cells, mark_cell = 1}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_crates_24_light.png", drawn_mark = .Lexpkgs_Crates, variant = .Cells, mark_cell = 1, on_light = true}},
+	{.Build_Folder, .Vector_Of_Both_Schemes, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_crates.svg", drawn_mark = .Lexpkgs_Crates, variant = .Cells, mark_cell = 1, on_light = true}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate.png", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Smooth, mark_cell = 24, name_cell = 15, gap = 44, opaque = true, width = 1024, height = 1024}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate_light.png", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Smooth, mark_cell = 24, name_cell = 15, gap = 44, on_light = true, opaque = true, width = 1024, height = 1024}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate_transparent.png", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Smooth, mark_cell = 24, name_cell = 15, gap = 44, width = 1024, height = 1024}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate_light_transparent.png", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Smooth, mark_cell = 24, name_cell = 15, gap = 44, on_light = true, width = 1024, height = 1024}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate_768.png", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Smooth, mark_cell = 32}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate_192.png", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Smooth, mark_cell = 8}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate_96.png", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Smooth, mark_cell = 4}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate_48.png", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Smooth, mark_cell = 2}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate_24.png", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Cells, mark_cell = 1}},
+	{.Build_Folder, .Picture, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate_24_light.png", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Cells, mark_cell = 1, on_light = true}},
+	{.Build_Folder, .Vector_Of_Both_Schemes, {file_name = LEXPKGS_LOGO_FOLDER + "/lexpkgs_heron_with_crate.svg", drawn_mark = .Lexpkgs_Heron_With_Crate, variant = .Cells, mark_cell = 1, on_light = true}},
 }
 
 // mark_uses_pictures gives the pictures of the uses of one place and one
@@ -376,7 +417,7 @@ mark_use_file :: proc(file_name: string) -> (file: []u8, ok: bool) {
 		fmt.eprintfln("modustool: %s is not a file of the table of the uses of the mark", file_name)
 		return nil, false
 	}
-	still := mark.still_cells()
+	still := mark.still_cells(entries[0].drawn_mark)
 	refusal := ""
 	switch kind {
 	case .Picture:
@@ -415,7 +456,7 @@ mark_use_site_path :: proc(use: Mark_Use) -> string {
 mark_site_files :: proc() -> (files: map[string][]u8, ok: bool) {
 	files = make(map[string][]u8, context.temp_allocator)
 	for use in mark_uses {
-		if use.place == .Repository || use.kind == .Tile_Map || use.kind == .Tile_Map_Of_Frames {
+		if use.place == .Repository || use.place == .Build_Folder || use.kind == .Tile_Map || use.kind == .Tile_Map_Of_Frames {
 			continue
 		}
 		path := mark_use_site_path(use)
@@ -511,6 +552,9 @@ mark_request_refusal :: proc(request: Mark_Request) -> string {
 	if !format_fits {
 		return fmt.tprintf("the format %s does not hold what is asked: the still mark and a frame are a PNG file, an icon file (ico) or a vector file (svg); an animation is an animated PNG file (apng); a tile map is a PNG file; a table is JSON", mark_format_names[format])
 	}
+	if request.what != .Still && request.picture.drawn_mark != .Modus_Heron {
+		return fmt.tprintf("the animations, the frames and the tile maps are of the heron of modus: the mark %s is still; ask for the still mark", mark.mark_names[request.picture.drawn_mark])
+	}
 	if len(request.entries) > 0 && format != .ICO {
 		return "only an icon file has more entries than one picture: ask for the format ico"
 	}
@@ -544,9 +588,9 @@ mark_request_refusal :: proc(request: Mark_Request) -> string {
 		if request.frame != 0 {
 			return "a tile map holds every frame of its animations: it takes no frame"
 		}
-		widest_tile := mark.heron_size(picture.heron_cell)
+		widest_tile := mark.mark_size(picture.mark_cell)
 		if request.with_forms {
-			widest_tile = MARK_FORM_BOX_COLUMNS * picture.heron_cell
+			widest_tile = MARK_FORM_BOX_COLUMNS * picture.mark_cell
 		}
 		if request.width_most != 0 && request.width_most < widest_tile {
 			return fmt.tprintf("the widest tile map is %d pixels, and one tile is wider", request.width_most)
@@ -568,7 +612,7 @@ mark_request_refusal :: proc(request: Mark_Request) -> string {
 // mark_cells_file gives the file of a request for one picture, drawn with
 // the cells of the still heron or of a frame, in the format of the
 // request.
-mark_cells_file :: proc(request: Mark_Request, cells: ^mark.Heron_Cells) -> (file: []u8, ok: bool) {
+mark_cells_file :: proc(request: Mark_Request, cells: ^mark.Mark_Cells) -> (file: []u8, ok: bool) {
 	switch mark_request_format(request) {
 	case .ICO:
 		return mark_icon_file(mark_request_entries(request), cells)
@@ -590,7 +634,7 @@ mark_generate :: proc(request: Mark_Request) -> (file: []u8, refusal: string) {
 	ok: bool
 	switch request.what {
 	case .Still:
-		still := mark.still_cells()
+		still := mark.still_cells(request.picture.drawn_mark)
 		file, ok = mark_cells_file(request, &still)
 	case .Frame:
 		cells, found := mark.animation_frame_cells(request.animation, request.frame)

@@ -552,21 +552,21 @@ draw_panel :: proc "contextless" (canvas: graphics.Canvas, data: ^Data, eighths:
 		MARK_TOP :: 12
 		MARK_SIDE :: 48
 		NAME_GAP :: 12
-		heron_cell := max(2 * scale_eighths / SCALE_ONE, 1)
+		mark_cell := max(2 * scale_eighths / SCALE_ONE, 1)
 		name_cell := max(3 * scale_eighths / SCALE_ONE, 1)
 		channel_order := mark.Channel_Order.Red_In_Low_Byte if red_first else mark.Channel_Order.Red_In_High_Byte
 		box_left, box_top := to_screen(MARK_LEFT), to_screen(MARK_TOP)
 		box_side := to_screen(MARK_TOP + MARK_SIDE) - box_top
-		heron_side := mark.heron_size(heron_cell)
+		heron_side := mark.mark_size(mark_cell)
 		heron_left := box_left + (box_side - heron_side) / 2
 		heron_top := box_top + (box_side - heron_side) / 2
 		// A cell of more than one pixel: the smooth variant.
-		mark.mark_draw(panel, heron_left, heron_top, heron_cell, .Smooth, false, channel_order)
+		mark.mark_draw(panel, .Modus_Heron, heron_left, heron_top, mark_cell, .Smooth, false, channel_order)
 		box_record(.Element, WHOLE, heron_left, heron_top, heron_left + heron_side, heron_top + heron_side)
-		name_width, name_height := mark.name_size(name_cell)
+		name_width, name_height := mark.name_size(.Modus_Heron, name_cell)
 		name_left := to_screen(MARK_LEFT + MARK_SIDE + NAME_GAP)
 		name_top := heron_top + heron_side - name_height
-		mark.name_draw(panel, name_left, name_top, name_cell, false, channel_order)
+		mark.name_draw(panel, .Modus_Heron, name_left, name_top, name_cell, false, channel_order)
 		box_record(.Element, WHOLE, name_left, name_top, name_left + name_width, name_top + name_height)
 	}
 	state_color := graphics.Color(graphics.DARK_BOOT_PROGRAM)

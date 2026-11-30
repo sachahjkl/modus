@@ -13,13 +13,13 @@ import "modus:mark"
 import "modustool:foundation"
 
 MARK_COMMAND_USAGE :: "modustool mark still | frame | animation | tile_map | table | uses | developer" +
-	" [--variant smooth|cells] [--cell <pixels>] [--scheme dark|light] [--background none|scheme]" +
+	" [--mark modus_heron|lexpkgs_crates|lexpkgs_heron_with_crate] [--variant smooth|cells] [--cell <pixels>] [--scheme dark|light] [--background none|scheme]" +
 	" [--size <pixels> | <width>x<height>] [--name-cell <pixels>] [--gap <pixels>]" +
 	" [--animation <name>] [--frame <number>] [--forms yes|no] [--width <pixels>]" +
 	" [--format png|ico|svg|apng|json] [--entry <variant>:<cell>:<pixels>] [--dark-rule yes|no] [--out <file>]"
 
 // The defaults of a request of the command: the picture of the home of the
-// site, the smooth heron at 8 pixels for a cell in the dark scheme, on
+// site, the smooth heron of modus at 8 pixels for a cell in the dark scheme, on
 // nothing; a tile map with the drawn forms.
 MARK_COMMAND_CELL :: 8
 
@@ -40,8 +40,9 @@ mark_command_request :: proc(args: []string) -> (request: Mark_Request, out: str
 		return {}, "", fmt.tprintf("%s is not a kind of picture of the mark", args[0])
 	}
 	request.picture = Mark_Picture {
+		drawn_mark = .Modus_Heron,
 		variant    = .Smooth,
-		heron_cell = MARK_COMMAND_CELL,
+		mark_cell = MARK_COMMAND_CELL,
 	}
 	request.with_forms = true
 	// The other entries of an icon file: each takes the color scheme and
@@ -72,6 +73,12 @@ mark_command_request :: proc(args: []string) -> (request: Mark_Request, out: str
 		number, is_whole := whole(value)
 		not_whole := fmt.tprintf("%s takes a whole count of pixels, not %s: a cell and a picture have no part of a pixel", option, value)
 		switch option {
+		case "--mark":
+			which, known := mark.mark_of_name(value)
+			if !known {
+				return {}, "", fmt.tprintf("%s is not a mark: modus_heron, lexpkgs_crates or lexpkgs_heron_with_crate", value)
+			}
+			request.picture.drawn_mark = which
 		case "--variant":
 			known := false
 			for name, variant in mark.variant_names {
@@ -86,7 +93,7 @@ mark_command_request :: proc(args: []string) -> (request: Mark_Request, out: str
 			if !is_whole {
 				return {}, "", not_whole
 			}
-			request.picture.heron_cell = number
+			request.picture.mark_cell = number
 		case "--scheme":
 			if value != "dark" && value != "light" {
 				return {}, "", fmt.tprintf("%s is not a color scheme: dark or light", value)
@@ -176,7 +183,7 @@ mark_command_request :: proc(args: []string) -> (request: Mark_Request, out: str
 			if !cell_is_whole || !side_is_whole {
 				return {}, "", fmt.tprintf("--entry takes whole counts of pixels for its cell size and its size, as cells:1:32, not %s", value)
 			}
-			entry.heron_cell, entry.width, entry.height = cell, side, side
+			entry.mark_cell, entry.width, entry.height = cell, side, side
 			append(&entries, entry)
 		case "--dark-rule":
 			if value != "yes" && value != "no" {
@@ -195,6 +202,7 @@ mark_command_request :: proc(args: []string) -> (request: Mark_Request, out: str
 	request.picture.file_name = out
 	for &entry in entries {
 		entry.file_name = out
+		entry.drawn_mark = request.picture.drawn_mark
 		entry.on_light = request.picture.on_light
 		entry.opaque = request.picture.opaque
 	}
@@ -214,6 +222,8 @@ mark_uses_print :: proc() {
 			place = "the site"
 		case .Site_Root:
 			place = "the root of the site"
+		case .Build_Folder:
+			place = "the build folder"
 		}
 		kind := "the still mark"
 		switch use.kind {
@@ -230,7 +240,7 @@ mark_uses_print :: proc() {
 		width, height := mark_picture_size(picture)
 		scheme: string = "light" if picture.on_light else "dark"
 		background: string = "on the background of the scheme" if picture.opaque else "on nothing"
-		fmt.printfln("%s, %s: %s: %s, %d pixels for a cell, the %s scheme, %s; a tile or the picture is %d by %d pixels", picture.file_name, place, kind, mark.variant_names[picture.variant], picture.heron_cell, scheme, background, width, height)
+		fmt.printfln("%s, %s: %s of %s: %s, %d pixels for a cell, the %s scheme, %s; a tile or the picture is %d by %d pixels", picture.file_name, place, kind, mark.mark_names[picture.drawn_mark], mark.variant_names[picture.variant], picture.mark_cell, scheme, background, width, height)
 	}
 }
 
@@ -261,6 +271,6 @@ run_mark :: proc(args: []string) -> int {
 		return foundation.EXIT_FAILURE
 	}
 	scheme: string = "light" if request.picture.on_light else "dark"
-	fmt.printfln("modustool: wrote %s (%s, %s, %s, %d pixels for a cell, the %s scheme, %d bytes)", out, mark_what_names[request.what], mark_format_names[mark_request_format(request)], mark.variant_names[request.picture.variant], request.picture.heron_cell, scheme, len(file))
+	fmt.printfln("modustool: wrote %s (%s, %s, %s, %d pixels for a cell, the %s scheme, %d bytes)", out, mark_what_names[request.what], mark_format_names[mark_request_format(request)], mark.variant_names[request.picture.variant], request.picture.mark_cell, scheme, len(file))
 	return 0
 }
