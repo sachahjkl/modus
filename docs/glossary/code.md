@@ -1018,21 +1018,91 @@ Do not use: recipe file, recipe manifest, derivation.
 
 An output entry is the entry of one name in the output of a recipe, written `r.name` in Lex, and used as a value, an input or a builder.
 
-An input table names it by the recipe hash of `r` and the name, never by its output hash, so an evaluation computes each recipe hash with no build and no cache. Before a build, the service `recipes` realises `r` and gives the builder the object of the entry. Each module of the catalog of modus is an output entry of the system recipe: `modus.catalog.modules.console`. It is not a module file named by its hash, `module(blake3:…)`.
+An input table names it by the recipe hash of `r` and the name, never by its output hash, so an evaluation computes each recipe hash with no build and no cache. Before a build, the service `recipes` realises `r` and gives the builder the object of the entry. The module file of each module of the catalog of modus is the entry `module` of its module recipe: `modus.catalog.modules.console.module`. It is not a module file named by its hash, `module(blake3:…)`.
 
 The design: `src/md/features/recipes.md`, "An output entry as an input".
 
 Do not use: output path, derivation output, build product.
 
-### System recipe
+### Module description
 
-The system recipe is the recipe of the guest builder in the lexicon of modus whose output is the tree of the module files of the release boot image and of the thin libc.
+A module description is the file `module.lex` in the folder of a module: the one record of its name, its about sentence, its form, its imports, its settings and its placement.
 
-Its inputs are the toolchain seed and the source tree of modus, by their tree hashes, and its command is the build of the tool. The catalog of modus is its output entries. A release puts its realisation on the object cache, and a boot image holds the realisation of the system recipe that built it. One recipe for the whole system keeps one description of the build, the tool; the cost is that a local build of one module builds the system.
+The tool reads it through the Lex evaluator to build the module, and the lexicon of modus reads it to make the module recipe; no other place describes the module. Its value is `module_description { … }`, or a list of them when one source gives several modules. It replaces the table of the modules of the tool and the module build file. It is not the module metadata, which the build writes into the module file from it.
 
-The design: `src/md/features/lexicon_inputs.md`, "The lexicon of modus".
+The design: `src/md/features/module_descriptions.md`.
 
-Do not use: system derivation, release build (for this), catalog build.
+Do not use: module manifest, module row, build file (for this).
+
+### Module recipe
+
+A module recipe is the recipe of one module in the lexicon of modus, whose output is the tree of its module file and its debug object.
+
+Its inputs are the toolchain seed, the folder of the module, the source library, the runtime, the tool and the module recipe of each import, and its arguments are its module description and the build parameters. `modus.catalog.modules.console` is one. A release signs one realisation for each module recipe of its release boot image, so a change of one module re-signs that module and its importers, and a consumer builds or fetches one module and its imports.
+
+The design: `src/md/features/module_descriptions.md`, "One recipe for each module".
+
+Do not use: system recipe, module derivation, module package.
+
+### Lexicon metadata
+
+The lexicon metadata is the set of known fields of a lexicon that say what it gives, under which license and where to read more.
+
+The fields are `about` and `license`, which each lexicon has, and `documentation`, `changelog`, `home`, `issues`, `security_contact`, `funding`, `mark`, `screenshots`, `subjects`, `keywords` and `deprecated`. `lexicons.inputs`, the console completion, the search and the bill of materials read them. A fact that the system holds elsewhere is not a field: the version is in the pin, the repository in the input source, the authors in git.
+
+The design: `src/md/features/lexicon_metadata.md`.
+
+Do not use: package metadata, meta, manifest.
+
+### About sentence
+
+An about sentence is the one sentence, of at most 160 bytes, that says what a lexicon, an output or a module gives its user: the field `about`.
+
+It names no platform and no language. A lexicon, each output of the first level of a lexicon and each module description have one. The console completion shows it after a name, as the palette shows the about of a command, and the search matches its words. The build writes the about sentence of a module as the first sentence of its documentation.
+
+The design: `src/md/features/lexicon_metadata.md`, "The fields of a lexicon".
+
+Do not use: summary, short description, tagline (for this).
+
+### Output description
+
+An output description is the record that `described(value, { … })` puts beside a value of a lexicon: its about sentence, its license, its subjects, its keywords and the other fields that say what the output is.
+
+The value stays itself for every use, and no hash covers the description, so a correction of a sentence rebuilds nothing. A parent that re-exports an output keeps its description. Each output of the first level of a lexicon has one. The lexicon of modus gives each module recipe the description from its `module.lex`.
+
+The design: `src/md/features/lexicon_metadata.md`, "The description of an output".
+
+Do not use: output metadata, meta, annotation.
+
+### Subject
+
+A subject is a member of the closed set `Subject` that says what a module, an output or a lexicon is about: graphics, text, network, storage, security, processes, memory, time, sound, input, faults or kernel.
+
+A module file holds its subjects as 16 bits, and the manual filters on them; the search gives a subject a higher rank than a keyword. A new subject is a member that a release adds. The code names it `Module_Tag` until the layer of the module descriptions renames it. It is not a keyword, which is a free word, and not a module tag, which is part of a hash.
+
+The design: `src/md/features/lexicon_metadata.md`, "Subjects and keywords".
+
+Do not use: tag (for this), category (for this), topic.
+
+### Keyword
+
+A keyword is a free word of lower-case ASCII letters and digits, with `_` between two of them, that a lexicon, an output or a module gives for the search.
+
+It names what the closed set of the subjects cannot name, such as `compression`. A keyword that is the name of a subject is refused, so a word is in one of the two fields only. The search matches it with a rank under a subject and over a word of the about sentence.
+
+The design: `src/md/features/lexicon_metadata.md`, "Subjects and keywords".
+
+Do not use: tag (for this), label.
+
+### Source provenance
+
+The source provenance is whether an input of a lexicon is source or a binary: a member of `Source_Provenance`, `.Source`, `.Native_Code`, `.Firmware` or `.Bytecode`.
+
+`github_release` and `archive` state it, and `github` and `git` give `.Source`. The provenance of an output is computed: the set over the inputs that its recipes reach, with the name and the size of each binary input. So each module of modus shows one binary input, the toolchain seed, until tier 2 of the bootstrap replaces it.
+
+The design: `src/md/features/lexicon_metadata.md`, "Source provenance".
+
+Do not use: binary flag, source kind.
 
 ### Builder
 
@@ -1138,7 +1208,7 @@ Do not use: seed (for this), bootstrap binary, trusted compiler.
 
 The toolchain seed is the one input of the lexicon of modus that no recipe of modus makes: the compilers and the guest image of the build, in one archive pinned by its tree hash.
 
-It holds the Odin fork, LLVM, clang, and the kernel and the initial archive of the guest, as the flake builds them. The system recipe takes it with the source of modus. Its pin moves when the toolchain changes, never at a release, and the check `toolchain` of the flake refuses a build whose toolchain does not give the pin. It is the end of tier 1 of the bootstrap; tier 2 replaces it with recipes from the bootstrap seed. It is not the bootstrap seed, which a reader checks byte by byte.
+It holds the Odin fork, LLVM, clang, and the kernel and the initial archive of the guest, as the flake builds them. Each module recipe takes it. Its pin moves when the toolchain changes, never at a release, and the check `toolchain` of the flake refuses a build whose toolchain does not give the pin. It is the end of tier 1 of the bootstrap; tier 2 replaces it with recipes from the bootstrap seed. It is not the bootstrap seed, which a reader checks byte by byte.
 
 The design: `src/md/features/lexicon_inputs.md`, "The lexicon of modus".
 

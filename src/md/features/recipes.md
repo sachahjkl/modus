@@ -40,7 +40,7 @@ The output hash of a recipe is the tree hash of its output. `recipe(...).server`
 
 ### An output entry as an input
 
-An output entry, `r.server`, is an input of a recipe, and the builder of a recipe can be one: `recipe(system.c_builder, { compiler = system.c_compiler, … })`. The catalog of modus is made of them ([lexicon_inputs.md](lexicon_inputs.md), "The catalog of modus is an output of the lexicon of modus").
+An output entry, `r.server`, is an input of a recipe, and the builder of a recipe can be one: `recipe(system.c_builder, { compiler = system.c_compiler, … })`. The catalog of modus is made of them: one module recipe for each module, whose imports are the entries `module` of the recipes of the modules that it imports ([module_descriptions.md](module_descriptions.md), "One recipe for each module").
 
 - **The identity is the recipe, not the result.** In the input table, an output entry is its kind, the recipe hash of `r` and the entry name. The recipe hash covers them, never the output hash of `r`. So an evaluation computes the hash of each recipe of a graph with no build and no cache, as an evaluation that reads no network must.
 - **The service realises the input first.** Before it builds, `recipes` realises each recipe that an input names, by the substitution policy, then reads the entry and gives the builder the object by its hash. A recipe that a substitution realises needs none of its inputs on the machine.
@@ -108,11 +108,11 @@ A realisation is a signed record:
 A machine signs the realisations of its own builds with the key of the principal that asked, and keeps them in `module_files`. A realisation is trusted when the key of a publisher that the substitution policy names signed it.
 
 - **The builder of a realisation** is the hash of the module that ran. When the recipe names its builder as an output entry, that is the module that the entry gave.
-- **The realisation of a boot image.** The boot image holds the realisation of the system recipe that built it, with no signature, in the resource `modus_source`. The system description covers the resource and the boot program checks it, so `recipes` keeps it with the origin `Boot_Image`: its trust is the signing key of the system that the machine started. The mode `Build_Only` does not use it ([lexicon_inputs.md](lexicon_inputs.md), "The running system").
+- **The realisation of a boot image.** The boot image holds the realisation of each module recipe that built it, with no signature, in the resource `modus_source`. The system description covers the resource and the boot program checks it, so `recipes` keeps them with the origin `Boot_Image`: its trust is the signing key of the system that the machine started. The mode `Build_Only` does not use it ([lexicon_inputs.md](lexicon_inputs.md), "The running system").
 
 ### The three kinds of builder
 
-1. **A native builder**, such as `modus.catalog.c.builder`, which wraps a compiler that is itself a module, an output entry of the system recipe.
+1. **A native builder**, such as `modus.catalog.c.builder`, which wraps a compiler that is itself a module, the output entry `module` of its module recipe.
 2. **The guest builder**, `linux_build`, a name of the evaluation, which uses the guest of [guest.md](guest.md). It runs a minimal Linux whose image is an object by hash. The inputs enter as a read-only disk, and the output leaves as a blank disk, which the guest builder reads into the store "out". Its argument record holds the command to run in the guest: `run = ["cargo", "build", "--release", "--offline"]`. The text of `run` goes into the guest, a foreign world, and not between two modus processes, so property 19 holds. It builds with any existing tool at once.
 3. **A builder of your own**: a small module that exports `build`.
 

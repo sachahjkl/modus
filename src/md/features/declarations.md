@@ -238,7 +238,10 @@ The other forms of the declarations are names of functions and values, with no f
 
 - **A reference by hash.** `module(blake3:…)` is one exact module. `declaration(blake3:…)` is one exact declaration: the source of modus at a release is one, by the tree hash that its release notes give. A name of a catalog declaration, `catalog.odin`, is a field of its record; the plan records the hash that it gave. A catalog declaration holds recipes and output entries, never the hash of a result: the plan records the recipe hash and the realisation that gave each module ([lexicon_inputs.md](lexicon_inputs.md), "What names a recipe, and what names a result").
 - **`recipe(builder, arguments)`.** A lazy value whose identity is its recipe hash. Forcing it does not build it: a build is a command ([recipes.md](recipes.md)).
-- **`plan { … }`, `lexicon { … }`.** The record of a plan, which `plans.apply` takes; of a lexicon, with its development field ("The console of a lexicon").
+- **`plan { … }`, `lexicon { … }`.** The record of a plan, which `plans.apply` takes; of a lexicon, with its development field ("The console of a lexicon") and the fields of its metadata ([lexicon_metadata.md](lexicon_metadata.md)).
+- **`described(value, description)`.** The value with an output description beside it, which no hash covers ([lexicon_metadata.md](lexicon_metadata.md), "The description of an output").
+- **`module_description { … }`.** The record of a module description, the value of a `module.lex` ([module_descriptions.md](module_descriptions.md)).
+- **`subtree(tree, path)`, `entries(tree)`, `field(record, name)`.** The tree or the file at a path of a tree, the names of the entries of a tree node, and the field of a record by a Text name; each reads by hash and has no effect ([module_descriptions.md](module_descriptions.md), "One recipe for each module").
 - **The inputs of a lexicon.** `inputs`, the name of each input, the source functions `github(…)`, `git(…)` and `archive(…)`, and `here()` ("Declaration inputs and pins", "Sources and the identity of a source", [lexicon_inputs.md](lexicon_inputs.md), "The names of a lexicon"). In mode `console`, `catalog` is the transient catalog of the machine; a declaration has no `catalog`.
 - **`map(list, function)`.** It gives a list with the function applied to each item.
 
@@ -251,7 +254,7 @@ The evaluator runs in one of two evaluation modes, a closed set:
 - **Mode `declaration`** runs in the evaluation process, in its sandbox. An export with an effect is refused at its border: the evaluator does not call it, and gives an error record that names the export, the declaration, its line and column, and the chain of fields that it forced. The evaluator forces nothing beyond the fields that the console asked for, so `kernel.tools` forces the recipe of the tools and nothing of the image.
 - **Mode `console`** runs in the console. Exports with an effect are allowed. Each line is forced whole, each binding of its `let` too, so no effect is skipped because its value went unused.
 
-The exports with an effect are each command of the services `plans`, `lexicons` and `recipes`, the command `exit` of the console, and each export of a module or of another service: the evaluator cannot know that an export of a module has no effect. The names of the evaluation (`module`, `declaration`, `recipe`, `linux_build`, `catalog`, `inputs`, `keys`, `follow`, `here`, `map`, `plan`, `lexicon`) have none. A Stream is a wiring, an effect: mode `declaration` refuses it, and mode `console` holds it while its line runs, as today.
+The exports with an effect are each command of the services `plans`, `lexicons` and `recipes`, the command `exit` of the console, and each export of a module or of another service: the evaluator cannot know that an export of a module has no effect. The names of the evaluation (`module`, `declaration`, `recipe`, `linux_build`, `catalog`, `inputs`, `keys`, `follow`, `here`, `map`, `plan`, `lexicon`, `described`, `module_description`, `subtree`, `entries`, `field`) have none. A Stream is a wiring, an effect: mode `declaration` refuses it, and mode `console` holds it while its line runs, as today.
 
 **Why one meaning everywhere.** An export forces its arguments from the left to the right before it is called. So the effects run in the order of the data: `assemble(bytes(t, 0, compile(src, t)), f)` compiles, then reads, then assembles, as the eager console of today does. The one difference that laziness can make is a value that nothing uses, whose effect then never runs. That cannot happen in mode `console`, because the line is forced whole. So a line means the same thing in both modes; mode `declaration` only refuses the effects.
 
@@ -505,15 +508,19 @@ A lexicon or a plan names its declaration inputs in one record, and each input n
 
 ```
 lexicon {
-  source = here(),
+  about   = "Draws a window with the widgets of the toolkit.",
+  license = "MIT",
+  source  = here(),
   inputs = {
     modus = github("sachahjkl/modus", newest_tag = "v{version}", signed_by = ed25519:…),
     gt    = git("https://codeberg.org/someone/gui_toolkit"),
     wren  = declaration(blake3:…),
   },
-  outputs = { default = gt.window_app(here()) },
+  outputs = { default = described(gt.window_app(here()), { about = "Draws a window with the widgets of the toolkit." }) },
 }
 ```
+
+- `about` and `license` are the required fields of the metadata of a lexicon, and each output says what it is with `described` ([lexicon_metadata.md](lexicon_metadata.md)).
 
 - `github(…)`, `git(…)` and `archive(…)` are the source functions: names of the evaluation that give an input source with its address, its reference and, for a signed input, its key (`signed_by`). With no reference, an input follows the default branch of the repository.
 - `declaration(hash)` names one exact declaration.
