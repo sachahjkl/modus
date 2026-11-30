@@ -504,6 +504,7 @@ Project_Evaluation_Shape :: enum {
 	Store_Twice,
 	Module_Twice,
 	Unknown_Development_Field,
+	Unknown_Project_Field, // A field of the project that names no part of it, as the former name console.
 	Text_Module,
 	Not_A_Project,
 	Trailing_Byte,
@@ -519,7 +520,15 @@ project_evaluation :: proc(buffer: []u8, shape: Project_Evaluation_Shape) -> int
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Project))
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 	field_count: u32 = shape == .No_Source ? 2 : 3
+	if shape == .Unknown_Project_Field {
+		field_count += 1
+	}
 	declaration_eval.output_write_u32(&writer, field_count)
+	if shape == .Unknown_Project_Field {
+		declaration_eval.output_write_string(&writer, "console")
+		declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
+		declaration_eval.output_write_u32(&writer, 0)
+	}
 
 	declaration_eval.output_write_string(&writer, "development")
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
@@ -557,7 +566,7 @@ project_evaluation :: proc(buffer: []u8, shape: Project_Evaluation_Shape) -> int
 		declaration_eval.output_write_u32(&writer, 2)
 		declaration_eval.output_write_string(&writer, "Read")
 		declaration_eval.output_write_string(&writer, "Read")
-	case .Whole, .No_Source, .Zero_Source, .Bare_Source, .Bare_Module, .Store_Twice, .Module_Twice, .Unknown_Development_Field, .Text_Module, .Not_A_Project, .Trailing_Byte:
+	case .Whole, .No_Source, .Zero_Source, .Bare_Source, .Bare_Module, .Store_Twice, .Module_Twice, .Unknown_Development_Field, .Unknown_Project_Field, .Text_Module, .Not_A_Project, .Trailing_Byte:
 		declaration_eval.output_write_u32(&writer, 2)
 		declaration_eval.output_write_string(&writer, "Read")
 		declaration_eval.output_write_string(&writer, "Write")
@@ -631,6 +640,7 @@ project_of_evaluation_refuses_each_damaged_evaluation :: proc(t: ^testing.T) {
 		{.Store_Twice, .Duplicate_Store},
 		{.Module_Twice, .Duplicate_Module},
 		{.Unknown_Development_Field, .Unknown_Field},
+		{.Unknown_Project_Field, .Unknown_Field},
 		{.Text_Module, .Invalid_Module_Name},
 		{.Trailing_Byte, .Bad_Evaluation},
 	}

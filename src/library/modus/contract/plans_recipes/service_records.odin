@@ -622,8 +622,10 @@ line_split :: proc "contextless" (text: []u8) -> (line, rest: []u8) {
 // project.lex: the canonical output of the evaluation process
 // (modus:contract/declaration_eval), whose value is a project. It keeps the
 // field `source` as the tree of the project and the field `development` with
-// its lists `modules` and `stores`, and skips each other field, which a
-// later command reads. The name of the project comes from its tree, as Lex
+// its lists `modules` and `stores`, and skips `inputs` and `outputs`,
+// which a later command reads. Any other field is refused: a field with a
+// misspelt or former name would otherwise load a project that silently
+// lacks what its author wrote. The name of the project comes from its tree, as Lex
 // gives a project no name. On a refusal, out is zero.
 project_declaration_of_evaluation :: proc "contextless" (name: []u8, evaluation: []u8, out: ^Project_Declaration) -> Project_Refusal {
 	if out == nil {
@@ -693,10 +695,12 @@ project_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Project_
 			if refusal := project_development_read(&reader, out); refusal != .None {
 				return refusal
 			}
-		case:
+		case "inputs", "outputs":
 			if declaration_eval.output_skip_value(&reader, 2) != .None {
 				return .Bad_Evaluation
 			}
+		case:
+			return .Unknown_Field
 		}
 	}
 	if !has_source {
