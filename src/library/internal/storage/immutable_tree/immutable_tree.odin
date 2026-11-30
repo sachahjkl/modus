@@ -84,38 +84,22 @@ Freeze_Frame :: struct {
 	root:         format.Pointer,
 	cursor:       format.Entry_Name,
 	has_cursor:   bool,
-	entry_start:  int,
-	entry_count:  int,
 	pending_name: format.Entry_Name,
-	part_start:   int, // The first part of this tree on the part pool.
-	level_counts: [tree_hash.PART_LEVEL_LIMIT + 1]int, // The parts of this tree on each level, from 1, on the pool: the higher level deeper.
+	cut:          tree_hash.Cut_Folder, // The nodes of this tree in progress, on the pools of the work.
 }
 
 // Caller-owned fixed workspace for freeze_tree (zero dynamic allocation).
-// The size of the nodes of a frozen folder: the entries of a node of
-// entries and the parts of a node of parts. A folder has one form for one
-// shape. The service freezes with FOLDER_SHAPE, the bounds of the format;
-// a host test takes small nodes, so that its folders of a few dozen entries
-// reach each path of the cut (src/md/data/storage_capacity.md, "A folder of
-// more than 4096 entries is a tree of several nodes").
-Folder_Shape :: struct {
-	node_entries: int, // 2 ..= tree_hash.MAX_TREE_ENTRIES.
-	part_fanout:  int, // 2 ..= tree_hash.PART_FANOUT.
-}
-FOLDER_SHAPE :: Folder_Shape{node_entries = tree_hash.MAX_TREE_ENTRIES, part_fanout = tree_hash.PART_FANOUT}
-
-// folder_shape_valid says if a shape fits the bounds of the format.
-folder_shape_valid :: proc "contextless" (shape: Folder_Shape) -> bool {
-	return shape.node_entries >= 2 && shape.node_entries <= tree_hash.MAX_TREE_ENTRIES && shape.part_fanout >= 2 && shape.part_fanout <= tree_hash.PART_FANOUT
-}
-
+// The service freezes with tree_hash.FOLDER_SHAPE, the bounds of the
+// format; a host test takes small nodes, so that its folders of a few dozen
+// entries reach each path of the cut (src/md/data/storage_capacity.md, "A
+// folder of more than 4096 entries is a tree of several nodes"). The cut
+// itself is tree_hash.cut_entry_add and tree_hash.cut_folder_finish.
 Freeze_Work :: struct {
-	shape:         Folder_Shape, // The shape of the freeze in progress.
+	shape:         tree_hash.Folder_Shape, // The shape of the freeze in progress.
 	frames:        [format.NESTING_LIMIT + 1]Freeze_Frame,
 	entries:       [FREEZE_ENTRY_POOL_CAPACITY]tree_hash.Tree_Entry,
-	entry_top:     int,
 	parts:         [FREEZE_PART_POOL_CAPACITY]tree_hash.Tree_Entry,
-	part_top:      int,
+	pools:         tree_hash.Cut_Pools, // Over entries and parts above.
 	encode_buffer: [tree_hash.MAX_ENCODED_TREE_BYTES]u8,
 	stats:         Freeze_Stats,
 }
@@ -224,95 +208,53 @@ node_write :: proc "contextless" (work: ^Freeze_Work, backend: ^Store_Backend, e
 	return node_hash, .Ok
 }
 
-// part_of gives the part of a node: the first name under it, and its hash.
+// The writer of the nodes of a freeze: it writes each node under its hash,
+// and keeps the cause of a failed write for the status of the freeze.
 @(private)
-part_of :: proc "contextless" (first: ^tree_hash.Tree_Entry, hash: blake3.Hash) -> tree_hash.Tree_Entry {
-	part := first^
-	part.kind = .Part
-	part.hash = hash
-	return part
+Freeze_Writer :: struct {
+	work:    ^Freeze_Work,
+	backend: ^Store_Backend,
+	status:  Tree_Store_Status,
 }
 
-// part_add adds a part to a level of a tree. A level that holds a whole
-// node of parts already becomes that node first, whose part goes one level
-// up: a node is whole only when one more comes, so a level of a whole node
-// of parts at the end stays the last node of its level. The run of
-// the level is on top of the pool: each level below it has just ended.
 @(private)
-part_add :: proc "contextless" (work: ^Freeze_Work, frame: ^Freeze_Frame, backend: ^Store_Backend, level: int, part: tree_hash.Tree_Entry) -> Tree_Store_Status {
-	if level > tree_hash.PART_LEVEL_LIMIT {
+freeze_node_write :: proc "contextless" (data: rawptr, entries: []tree_hash.Tree_Entry) -> (hash: blake3.Hash, ok: bool) {
+	writer := (^Freeze_Writer)(data)
+	hash, writer.status = node_write(writer.work, writer.backend, entries)
+	return hash, writer.status == .Ok
+}
+
+@(private)
+cut_status :: proc "contextless" (refusal: tree_hash.Cut_Refusal, writer: ^Freeze_Writer) -> Tree_Store_Status {
+	switch refusal {
+	case .None:
+		return .Ok
+	case .Writer_Failed:
+		return writer.status
+	case .Too_Many_Levels:
 		return .Too_Many_Entries
-	}
-	if frame.level_counts[level] == work.shape.part_fanout {
-		run := work.parts[work.part_top - work.shape.part_fanout:work.part_top]
-		hash := node_write(work, backend, run) or_return
-		upper := part_of(&run[0], hash)
-		work.part_top -= work.shape.part_fanout
-		frame.level_counts[level] = 0
-		part_add(work, frame, backend, level + 1, upper) or_return
-	}
-	if work.part_top >= FREEZE_PART_POOL_CAPACITY {
+	case .Pool_Full:
 		return .Capacity_Exceeded
 	}
-	work.parts[work.part_top] = part
-	work.part_top += 1
-	frame.level_counts[level] += 1
-	return .Ok
+	return .Damaged
 }
 
-// entry_add adds an entry to a tree. A tree that holds a whole node of
-// entries already writes that node first, as a part of level 1.
+// entry_add adds the next entry of a tree to its cut.
 @(private)
 entry_add :: proc "contextless" (work: ^Freeze_Work, frame: ^Freeze_Frame, backend: ^Store_Backend, entry: tree_hash.Tree_Entry) -> Tree_Store_Status {
-	if frame.entry_count == work.shape.node_entries {
-		node := work.entries[frame.entry_start:][:frame.entry_count]
-		hash := node_write(work, backend, node) or_return
-		part_add(work, frame, backend, 1, part_of(&node[0], hash)) or_return
-		frame.entry_count = 0
-		work.entry_top = frame.entry_start
-	}
-	if work.entry_top >= FREEZE_ENTRY_POOL_CAPACITY {
-		return .Capacity_Exceeded
-	}
-	work.entries[work.entry_top] = entry
-	work.entry_top += 1
-	frame.entry_count += 1
-	return .Ok
+	writer := Freeze_Writer{work = work, backend = backend}
+	refusal := tree_hash.cut_entry_add(&work.pools, &frame.cut, work.shape, {data = &writer, write = freeze_node_write}, entry)
+	return cut_status(refusal, &writer)
 }
 
 // frame_finish writes the last nodes of a tree whose entries are all added,
-// and gives its hash: one node when it never held more than a node, else
-// the last node of each level, up to the root of parts.
+// and gives its hash.
 @(private)
 frame_finish :: proc "contextless" (work: ^Freeze_Work, frame: ^Freeze_Frame, backend: ^Store_Backend) -> (hash: blake3.Hash, status: Tree_Store_Status) {
-	node := work.entries[frame.entry_start:][:frame.entry_count]
-	hash = node_write(work, backend, node) or_return
-	work.entry_top = frame.entry_start
-	if frame.level_counts[1] == 0 {
-		return hash, .Ok
-	}
-	// A tree of several nodes: its last node of entries holds at least one
-	// entry, since a node is written only when one more entry comes.
-	part_add(work, frame, backend, 1, part_of(&node[0], hash)) or_return
-	for level in 1 ..= tree_hash.PART_LEVEL_LIMIT {
-		count := frame.level_counts[level]
-		higher := false
-		for above in level + 1 ..= tree_hash.PART_LEVEL_LIMIT {
-			higher ||= frame.level_counts[above] != 0
-		}
-		run := work.parts[work.part_top - count:work.part_top]
-		hash = node_write(work, backend, run) or_return
-		upper := part_of(&run[0], hash)
-		work.part_top -= count
-		frame.level_counts[level] = 0
-		if !higher {
-			// The root of parts: it holds at least two, the whole node
-			// before and the last one.
-			return hash, .Ok
-		}
-		part_add(work, frame, backend, level + 1, upper) or_return
-	}
-	return {}, .Too_Many_Entries
+	writer := Freeze_Writer{work = work, backend = backend}
+	refusal: tree_hash.Cut_Refusal
+	hash, refusal = tree_hash.cut_folder_finish(&work.pools, &frame.cut, work.shape, {data = &writer, write = freeze_node_write})
+	return hash, cut_status(refusal, &writer)
 }
 
 // freeze_tree hashes a mutable B+ tree subtree bottom-up into canonical
@@ -325,7 +267,7 @@ freeze_tree :: proc "contextless" (
 	root_pointer: format.Pointer,
 	backend: ^Store_Backend,
 	max_depth: int = format.NESTING_LIMIT,
-	shape: Folder_Shape = FOLDER_SHAPE,
+	shape: tree_hash.Folder_Shape = tree_hash.FOLDER_SHAPE,
 ) -> (root_hash: blake3.Hash, status: Tree_Store_Status) {
 	if work == nil || tree_source == nil || tree_pool == nil || backend == nil || backend.has_object == nil || backend.write_object == nil {
 		return {}, .Damaged
@@ -333,14 +275,13 @@ freeze_tree :: proc "contextless" (
 	if max_depth < 0 || max_depth > format.NESTING_LIMIT {
 		return {}, .Depth_Exceeded
 	}
-	if !folder_shape_valid(shape) {
+	if !tree_hash.folder_shape_valid(shape) {
 		return {}, .Damaged
 	}
 	work.shape = shape
-	work.entry_top = 0
-	work.part_top = 0
+	work.pools = {entries = work.entries[:], parts = work.parts[:]}
 	work.stats = {}
-	work.frames[0] = {root = root_pointer, entry_start = 0}
+	work.frames[0] = {root = root_pointer, cut = tree_hash.cut_folder_start(&work.pools)}
 	frame_depth := 0
 
 	for frame_depth >= 0 {
@@ -426,9 +367,8 @@ freeze_tree :: proc "contextless" (
 			frame.pending_name = key
 			frame_depth += 1
 			work.frames[frame_depth] = {
-				root        = entry.pointer,
-				entry_start = work.entry_top,
-				part_start  = work.part_top,
+				root = entry.pointer,
+				cut  = tree_hash.cut_folder_start(&work.pools),
 			}
 		}
 	}
@@ -459,8 +399,8 @@ tree_read :: proc "contextless" (backend: ^Store_Backend, hash: blake3.Hash, buf
 }
 
 // tree_entry looks up a single entry by name inside the immutable tree root_hash.
-tree_entry :: proc "contextless" (backend: ^Store_Backend, root_hash: blake3.Hash, name: string, scratch: []u8, shape: Folder_Shape = FOLDER_SHAPE) -> (entry: tree_hash.Tree_Entry, status: Tree_Store_Status) {
-	if !folder_shape_valid(shape) {
+tree_entry :: proc "contextless" (backend: ^Store_Backend, root_hash: blake3.Hash, name: string, scratch: []u8, shape: tree_hash.Folder_Shape = tree_hash.FOLDER_SHAPE) -> (entry: tree_hash.Tree_Entry, status: Tree_Store_Status) {
+	if !tree_hash.folder_shape_valid(shape) {
 		return {}, .Damaged
 	}
 	if name_refusal := tree_hash.tree_name_validate(transmute([]u8)name); name_refusal != .None {
@@ -522,7 +462,7 @@ tree_walk_path :: proc "contextless" (
 	path: []string,
 	scratch: []u8,
 	max_depth: int = format.NESTING_LIMIT,
-	shape: Folder_Shape = FOLDER_SHAPE,
+	shape: tree_hash.Folder_Shape = tree_hash.FOLDER_SHAPE,
 ) -> (entry: tree_hash.Tree_Entry, status: Tree_Store_Status) {
 	if len(path) == 0 {
 		return {}, .Invalid_Name

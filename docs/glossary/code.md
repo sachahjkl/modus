@@ -838,11 +838,31 @@ Do not use: input (for this), dependency, flake input.
 
 A pin is the tree hash that a declaration input resolved to, with the identity of its state in its format, kept in `pins.lex` of the source tree of a project or in a plan.
 
-`pins.lex` is a record literal of Lex, one line for each input, so a review sees each input that moved. An evaluation reads the pins and never the network, so one declaration gives one plan. The tree hash of a project covers `pins.lex`. Only `projects.update` writes it; `projects.inputs(kernel)` shows each pin. It is not a pinned key of TLS.
+`pins.lex` is a record literal of Lex in the canonical pins form, one block for each input, so a review sees each input that moved. An evaluation reads the pins and never the network, so one declaration gives one plan. The tree hash of a project covers `pins.lex`. Only `projects.update` writes it, and on the host `modustool pins update`; `projects.inputs(kernel)` shows each pin. It is not a pinned key of TLS.
 
 The design: `src/md/features/declarations.md`.
 
 Do not use: lock file, lock entry, `flake.lock`, pinned key (for this).
+
+### Canonical pins form
+
+The canonical pins form is the one text of `pins.lex` that a tool writes for a set of pins: one pin for each block, one field for each line, in the byte order of the names, with no comment and no expression.
+
+`modustool pins update` writes it, and `modustool pins check` refuses a `pins.lex` that is not byte for byte its canonical rewrite. The reader of `pins.lex` in Nix reads this form only, line by line, so it needs no parser of Lex. The form is a formatted Lex text: `modustool lex fmt` leaves it as it is. A pin of this form holds `address`, `commit`, `nix_archive_hash` and `tree`.
+
+The design: `src/md/infrastructure/host_pins.md`.
+
+Do not use: lock format, normal form (for this).
+
+### Host catalog
+
+The host catalog is the source of Lex that the tool binds to the name `catalog` when it evaluates `project.lex` on the host: its source functions give a source record and do nothing else.
+
+It gives `catalog.github.source` with the arguments of the source module of the catalog declaration, so a `project.lex` keeps its text when modus resolves its inputs. It is not the catalog declaration of the system, and it has no recipe and no module.
+
+The design: `src/md/infrastructure/host_pins.md`.
+
+Do not use: stub catalog, fake catalog.
 
 ### Source module
 

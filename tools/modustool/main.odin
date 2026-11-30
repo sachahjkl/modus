@@ -54,6 +54,7 @@ import "modustool:machine"
 import "modustool:site"
 import "modustool:cache_server"
 import "modustool:lex_cli"
+import "modustool:pins"
 import "modustool:agent_bridge"
 import "modustool:agent_runner"
 
@@ -671,7 +672,7 @@ COMMANDS :: [?]foundation.Command {
 	// kernel for `freestanding_wasm64p32`, rule checks, cryptography origin,
 	// mark, README pictures, fixed addresses, test bounds, text cuts, cut
 	// line marks, comments, glossary, intent index, source paths, changelog,
-	// news, roadmap, byte layouts, and reuse list. Then the host tests, the
+	// news, roadmap, pins, byte layouts, and reuse list. Then the host tests, the
 	// fuzz targets, the machine test (unless omitted), the debug object
 	// check, and the reproducible second build.
 	//
@@ -760,6 +761,17 @@ COMMANDS :: [?]foundation.Command {
 	// Formats and statically lints Lex declaration files using freestanding
 	// `modus:lex_tools` (src/md/features/lex_tools.md).
 	{name = "lex", about = "lex fmt [--check] <file>... | lex lint <file>...: format or statically lint Lex declaration files", run = lex_cli.run_lex_cli},
+	// Resolves and checks the external inputs of the repository: the
+	// declaration project.lex and the lock pins.lex, in Lex
+	// (src/md/infrastructure/host_pins.md).
+	//
+	// - `update [<input>]`: resolves each declared input, or the one named,
+	//   on the host (git for the commit, nix flake prefetch for the tree),
+	//   and writes pins.lex in its canonical form. It reaches the network.
+	// - `check`: with no network, refuses a declaration or a lock that does
+	//   not read, a lock that is not canonical, and an input and its pin that
+	//   do not agree. `check static` runs it.
+	{name = "pins", about = "pins update [<input>] | pins check: resolve the inputs of project.lex on the host and write pins.lex, or check the two files with no network", run = pins.run_pins},
 	// Diagnoses a recorded process input history on the host
 	// (src/md/features/record_and_replay.md).
 	{name = "replay", about = "replay <part> <process>: diagnose a recorded process input history on the host", run = machine.run_replay_cli},
@@ -1356,6 +1368,9 @@ run_check_static :: proc() -> bool {
 		return false
 	}
 	if !checks.roadmap_check() {
+		return false
+	}
+	if !pins.pins_check_command() {
 		return false
 	}
 	if !site.byte_layouts_check() {

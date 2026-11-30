@@ -141,7 +141,7 @@ expect_parts :: proc(t: ^testing.T, env: ^Large_Env, root: blake3.Hash, children
 }
 
 @(private = "file")
-large_freeze :: proc(t: ^testing.T, env: ^Large_Env, shape: Folder_Shape) -> blake3.Hash {
+large_freeze :: proc(t: ^testing.T, env: ^Large_Env, shape: tree_hash.Folder_Shape) -> blake3.Hash {
 	hash, status := freeze_tree(&env.work, &env.source, &env.pool, env.root, &env.backend, shape = shape)
 	testing.expect_value(t, status, Tree_Store_Status.Ok)
 	return hash
@@ -150,7 +150,7 @@ large_freeze :: proc(t: ^testing.T, env: ^Large_Env, shape: Folder_Shape) -> bla
 // Each lookup finds its name, and a name between two parts, before the
 // first, or after the last is absent.
 @(private = "file")
-large_lookups :: proc(t: ^testing.T, env: ^Large_Env, root: blake3.Hash, scratch: []u8, shape: Folder_Shape, label: string) {
+large_lookups :: proc(t: ^testing.T, env: ^Large_Env, root: blake3.Hash, scratch: []u8, shape: tree_hash.Folder_Shape, label: string) {
 	for number in ([?]int{0, 1, shape.node_entries - 1, shape.node_entries, env.count / 2, env.count - 1}) {
 		if number >= env.count {
 			continue
@@ -168,7 +168,7 @@ large_lookups :: proc(t: ^testing.T, env: ^Large_Env, root: blake3.Hash, scratch
 // entries; one entry more is two nodes under a root of two parts; a whole
 // level of parts is one root; one entry more makes a level of parts more.
 @(private = "file")
-folder_edges :: proc(t: ^testing.T, shape: Folder_Shape, label: string) {
+folder_edges :: proc(t: ^testing.T, shape: tree_hash.Folder_Shape, label: string) {
 	env := large_env_make()
 	defer large_env_free(env)
 	scratch := make([]u8, tree_hash.MAX_ENCODED_TREE_BYTES)
@@ -202,11 +202,11 @@ folder_edges :: proc(t: ^testing.T, shape: Folder_Shape, label: string) {
 	level_two := large_freeze(t, env, shape)
 	expect_parts(t, env, level_two, {shape.part_fanout, 1}, true, label)
 	large_lookups(t, env, level_two, scratch, shape, label)
-	testing.expect_value(t, env.work.part_top, 0)
-	testing.expect_value(t, env.work.entry_top, 0)
+	testing.expect_value(t, env.work.pools.part_top, 0)
+	testing.expect_value(t, env.work.pools.entry_top, 0)
 	// A lookup with another shape than the freeze sees a form that is not
 	// canonical for it.
-	if shape != FOLDER_SHAPE {
+	if shape != tree_hash.FOLDER_SHAPE {
 		_, status := tree_entry(&env.backend, two_nodes, large_name(0), scratch)
 		testing.expect_value(t, status, Tree_Store_Status.Corrupt_Tree)
 	}
@@ -223,7 +223,7 @@ a_folder_of_more_than_one_node_freezes_in_parts :: proc(t: ^testing.T) {
 // 8 * 2^PART_LEVEL_LIMIT entries freeze, and one more is refused.
 @(test)
 the_levels_of_parts_have_a_bound :: proc(t: ^testing.T) {
-	shape := Folder_Shape{node_entries = 8, part_fanout = 2}
+	shape := tree_hash.Folder_Shape{node_entries = 8, part_fanout = 2}
 	most := 8
 	for _ in 0 ..< tree_hash.PART_LEVEL_LIMIT {
 		most *= 2
@@ -245,7 +245,7 @@ a_shape_out_of_the_format_is_refused :: proc(t: ^testing.T) {
 	defer large_env_free(env)
 	scratch := make([]u8, 1024)
 	defer delete(scratch)
-	refused := [?]Folder_Shape{{0, 8}, {1, 8}, {8, 1}, {8, 0}, {tree_hash.MAX_TREE_ENTRIES + 1, 8}, {8, tree_hash.PART_FANOUT + 1}, {-1, -1}}
+	refused := [?]tree_hash.Folder_Shape{{0, 8}, {1, 8}, {8, 1}, {8, 0}, {tree_hash.MAX_TREE_ENTRIES + 1, 8}, {8, tree_hash.PART_FANOUT + 1}, {-1, -1}}
 	for shape in refused {
 		_, status := freeze_tree(&env.work, &env.source, &env.pool, env.root, &env.backend, shape = shape)
 		testing.expectf(t, status == .Damaged, "the shape %v is refused at the freeze", shape)
@@ -262,7 +262,7 @@ FULL_SIZE_FOLDERS :: #config(FULL_SIZE_FOLDERS, false)
 @(test)
 opt_in_a_folder_of_the_format_size_freezes_in_parts :: proc(t: ^testing.T) {
 	when FULL_SIZE_FOLDERS {
-		folder_edges(t, FOLDER_SHAPE, "nodes of 4096")
+		folder_edges(t, tree_hash.FOLDER_SHAPE, "nodes of 4096")
 	}
 }
 

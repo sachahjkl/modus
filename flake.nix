@@ -344,6 +344,12 @@
       done
     '';
 
+    # The external sources of the system: declared in project.lex, locked
+    # in pins.lex, read here by the reader of the canonical form of the lock
+    # (src/md/infrastructure/host_pins.md). Each pin is a fetch of one
+    # commit, checked by its Nix archive hash.
+    sourcePins = import ./tools/modustool/pins/pins_reader.nix {} ./pins.lex;
+
     # The folders of the store of the outside sources, for the tool: each
     # shell and the check set them.
     outsideSources = {
@@ -606,7 +612,7 @@
     # (docs/films: absent in a tree where no entry names a film); the check of
     # the font of the name of the mark reads LICENSE, whose text the font
     # carries; the build reads the guides for the pages of the manual.
-    checkFiles = lib.fileset.unions [./flake.nix ./flake.lock ./CHANGELOG.md ./ROADMAP.md ./CONTRIBUTING.md ./changelog.d ./news ./README.md ./AGENTS.md ./LICENSE (lib.fileset.fileFilter (file: file.hasExt "md") ./docs) (lib.fileset.maybeMissing ./docs/films) ./resources ./src ./tools ./.project];
+    checkFiles = lib.fileset.unions [./flake.nix ./flake.lock ./project.lex ./pins.lex ./CHANGELOG.md ./ROADMAP.md ./CONTRIBUTING.md ./changelog.d ./news ./README.md ./AGENTS.md ./LICENSE (lib.fileset.fileFilter (file: file.hasExt "md") ./docs) (lib.fileset.maybeMissing ./docs/films) ./resources ./src ./tools ./.project];
 
     # Narrow source set for systemBuild and reproducibleCheck: only src/
     # (excluding src/md and host tests), resources/, and docs/**/*.md needed
@@ -1164,6 +1170,9 @@
   in {
     formatter.${system} = pkgs.alejandra;
 
+    # The tree of the input lexpkgs, as pins.lex locks it.
+    lexpkgsSource = sourcePins.lexpkgs;
+
     packages.${system} = {
       default = modustoolBinary;
       modustool = modustoolBinary;
@@ -1179,6 +1188,11 @@
     checks.${system} = {
       pre-commit = preCommitCheck;
       static = staticChecks;
+      # The reader of pins.lex on fixtures, with a stub fetch: no network.
+      pins-reader = import ./tools/modustool/pins/pins_reader_check.nix {
+        inherit pkgs;
+        pinsFile = ./pins.lex;
+      };
       boot-test = bootTest;
     };
 

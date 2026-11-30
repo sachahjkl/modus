@@ -1383,6 +1383,10 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			return {}, false
 		}
 		vm_args: [lex_parser.ARGUMENT_CAPACITY]Value
+		// The call site gives an omitted optional argument as an absent
+		// value: it is not given, so its default runs. Lex has no absent
+		// value, so .None at this border always means omitted.
+		given: [lex_parser.ARGUMENT_CAPACITY]bool
 		for i in 0 ..< len(arguments) {
 			v, vok := host_to_value(&ws.evaluation, arguments[i])
 			if !vok {
@@ -1390,10 +1394,11 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 				return {}, false
 			}
 			vm_args[i] = v
+			given[i] = v.kind != .None
 		}
 		prepared: [lex_parser.ARGUMENT_CAPACITY]Value
 		pcount := int(cproto.param_count)
-		if !vm_prepare_fn_args(&ws.evaluation, cl, cproto, vm_args[:len(arguments)], nil, prepared[:pcount], 0, lex_parser.NO_NODE, name) {
+		if !vm_prepare_fn_args(&ws.evaluation, cl, cproto, vm_args[:pcount], given[:pcount], prepared[:pcount], 0, lex_parser.NO_NODE, name) {
 			return {}, false
 		}
 		res := vm_exec_proto(&ws.evaluation, cl.chunk_id, cl.proto_id, cl.upval_off, cl.upval_len, prepared[:pcount], NO_THUNK, lex_parser.NO_NODE) or_return

@@ -33,7 +33,7 @@ The request asked for primitives of Lex that talk to GitHub and do the downloads
 
 ```
 inputs = {
-  odin    = catalog.github.source(repository = "odin-lang/Odin", reference = "dev-2026-11"),
+  odin    = catalog.github.source(repository = "odin-lang/Odin", tag = "dev-2026-11"),
   tool    = catalog.git.source(address = "https://codeberg.org/someone/tool", branch = "main"),
   fonts   = catalog.github.release(repository = "someone/fonts", tag = "v3.1", file = "fonts-3.1.tar.gz"),
   library = catalog.archive.source(address = "https://example.org/library-1.2.tar.gz"),
@@ -42,7 +42,7 @@ inputs = {
 
 Then `projects.update(kernel)` writes `pins.lex`, and `recipes.build(kernel)` fetches the pinned trees.
 
-- **`catalog.github.source(repository, reference)`** is the git source at `https://github.com/<repository>`. `reference` names a branch or a git tag. A name that is both a branch and a tag is refused with a sentence that names the two full references (`refs/heads/x`, `refs/tags/x`); a full reference is accepted. A commit given as 40 hexadecimal digits is also accepted: the resolver then checks that the host has it.
+- **`catalog.github.source(repository, …)`** is the git source at `https://github.com/<repository>`. It takes exactly one of four named references: `branch`, `tag`, `commit` (40 hexadecimal digits, which the resolver checks that the host has) and `newest_tag` (a version pattern such as `"v{version}"`). One argument for each kind replaces one `reference` text: the reader sees whether the input moves, and no name is both a branch and a tag ([../infrastructure/host_pins.md](../infrastructure/host_pins.md), "What the repository declares").
 - **`catalog.git.source(address, branch)`** is any git host that serves the smart HTTP protocol of git, version 2: GitLab, Codeberg, Gitea, Forgejo, a self-hosted cgit with `git http-backend`. No module for each host: they all speak one protocol.
 - **`catalog.github.release(repository, tag, file)`** is the archive at `https://github.com/<repository>/releases/download/<tag>/<file>`.
 - **`catalog.archive.source(address)`** is an archive at an HTTPS address. The format comes from the first bytes of the file, never from its name: a tar file, and a tar file compressed with gzip, first; zip and zstd when a source needs them. A file in any other format is refused with a sentence that names its first bytes.
@@ -173,6 +173,6 @@ Tests never reach the internet. An opt-in command of the tool resolves real sour
 
 ## State
 
-Built: nothing of this design. What exists: `tls_tcp` (TLS 1.3, client and server, with a pinned Ed25519 key only), `tcp`, the small HTTP/1.1 of the tests in `web`, the contract `Source_Resolver_Request` and `Source_Resolver_Response` with one allowed host (it gets a list of hosts), and the format of `pins.lex`.
+Built: nothing of this design on modus. The host tier is built: the same `project.lex` and `pins.lex`, resolved by `modustool pins update` on the host and fetched by Nix for the build of this repository ([../infrastructure/host_pins.md](../infrastructure/host_pins.md)). What exists on modus: `tls_tcp` (TLS 1.3, client and server, with a pinned Ed25519 key only), `tcp`, the small HTTP/1.1 of the tests in `web`, the contract `Source_Resolver_Request` and `Source_Resolver_Response` with one allowed host (it gets a list of hosts), and the format of `pins.lex`.
 
 Left: the six layers above, the token of a private repository, and the "Maybe" entries of `ROADMAP.md` (TLS 1.2, a filter of revoked certificates, DNS over HTTPS, HTTP/2 and HTTP/3).
