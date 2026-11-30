@@ -7,7 +7,8 @@
 //
 // It refuses a branch other than master, a tree with changes that are not
 // committed, and a master that does not hold origin/master. It writes the
-// release (`changelog release`), commits it, makes its signed release tag,
+// release (`changelog release`), commits it, builds the checks of the flake
+// on that commit, makes its signed release tag,
 // and pushes the commit and the tag in one atomic push. When origin moved,
 // the server refuses the push and nothing goes out: ship undoes the commit
 // and the tag, merges origin, and tries again with the next number.
@@ -150,6 +151,15 @@ ship_restore :: proc() {
 	_ = foundation.run(ship_measure_history_clean_command())
 }
 
+// The checks of the flake on the release commit, before its tag. The release
+// commit changes RELEASE_NUMBER, an input of every module, so the commit that
+// passed the full check before ship is not the commit that ships. Each result
+// that this build makes goes to the binary cache, so the release workflow
+// substitutes it and runs no machine of its own (src/md/infrastructure/releases.md).
+ship_check_command :: proc() -> []string {
+	return command_words("nix", "build", "--no-link", "--keep-going", ".#checks.x86_64-linux.pre-commit", ".#checks.x86_64-linux.static", ".#checks.x86_64-linux.boot-test")
+}
+
 // The commands that publish one release, in their order. The add names the
 // fragment folder, whose deleted fragments are part of the commit, and the
 // folder of the measure history, which holds the copy of the measure record
@@ -266,7 +276,11 @@ run_ship :: proc(args: []string) -> int {
 		if dry_run {
 			fmt.printfln("modustool: ship: the release %s after %s, its release tag %s; the commands:", number_text, release_number_text(newest), release_tag_name(number))
 			fmt.printfln("  modustool changelog release %s", number_text)
-			for command in ship_publish_commands(number) {
+			publish := ship_publish_commands(number)
+			for command, index in publish {
+				if index == 2 {
+					fmt.printfln("  %s", strings.join(ship_check_command(), " ", context.temp_allocator))
+				}
 				fmt.printfln("  %s", strings.join(command, " ", context.temp_allocator))
 			}
 			if !changelog_assemble() {
@@ -289,6 +303,11 @@ run_ship :: proc(args: []string) -> int {
 				fmt.eprintln("modustool: ship: the release was not committed; nothing was published")
 				return foundation.EXIT_FAILURE
 			}
+		}
+		if !foundation.run(ship_check_command()) {
+			_ = foundation.run(ship_undo_commands(number)[1])
+			fmt.eprintfln("modustool: ship: the checks of the flake failed on the release commit of %s; the commit is undone; nothing was published", number_text)
+			return foundation.EXIT_FAILURE
 		}
 		if !foundation.run(publish[2]) {
 			_ = foundation.run(ship_undo_commands(number)[1])
