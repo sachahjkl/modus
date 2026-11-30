@@ -208,3 +208,28 @@ Window_Stays_Fixed :: struct {
 Text_Pasted :: struct {
 	length: value_kinds.Size_In_Bytes,
 }
+
+// Ctrl+G put the caret at the start of the line that its field named.
+@(log_fact = "edit: the caret is at the start of line {line}")
+Line_Reached :: struct {
+	line: u64,
+}
+
+// Ctrl+Enter in the replacement field replaced each match of the search.
+@(log_fact = "edit: replaced {matches} matches, the text has {length}")
+Matches_Replaced :: struct {
+	matches: u64,
+	length:  value_kinds.Size_In_Bytes,
+}
+
+// The bytes of the Text field of the name of a command on lines: the
+// longest name, "comment", "duplicate", "move down", and a zero byte.
+COMMAND_FIELD_BYTES :: 16
+
+// A command on the lines of the selection changed the text.
+@(log_fact = "edit: {command}: the text has {length}, the caret at byte {caret}")
+Lines_Changed :: struct {
+	command: [16]u8,
+	length:  value_kinds.Size_In_Bytes,
+	caret:   u64,
+}

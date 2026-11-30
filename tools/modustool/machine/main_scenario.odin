@@ -2812,6 +2812,21 @@ scenario := [?]Step {
 	{kind = .Wait, text = "edit: redo: the text has 22 bytes, the caret at byte 22, the version of generation "},
 	{kind = .Key, text = "shift-up"},
 	{kind = .Wait, text = "edit: the selection has 12 bytes, from byte 10 to byte 22, over 2 lines"},
+	// Ctrl+G goes to line 1, Ctrl+D copies that line after it, and Ctrl+R
+	// with the query "line", Tab and the replacement "row" replaces the 3
+	// matches with Ctrl+Enter: each command is a group of its own.
+	{kind = .Key, text = "ctrl-g"},
+	{kind = .Keys, text = "1"},
+	{kind = .Key, text = "ret"},
+	{kind = .Wait, text = "edit: the caret is at the start of line 1"},
+	{kind = .Key, text = "ctrl-d"},
+	{kind = .Wait, text = "edit: duplicate: the text has 33 bytes, the caret at byte 11"},
+	{kind = .Key, text = "ctrl-r"},
+	{kind = .Keys, text = "line"},
+	{kind = .Key, text = "tab"},
+	{kind = .Keys, text = "row"},
+	{kind = .Key, text = "ctrl-ret"},
+	{kind = .Wait, text = "edit: replaced 3 matches, the text has 30 bytes"},
 	{kind = .Shot, text = "edit"},
 	{kind = .Front, text = "console"},
 	{kind = .Type, text = "stop(\"edit\")"},

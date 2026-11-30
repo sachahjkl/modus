@@ -273,6 +273,57 @@ place_at_column :: proc "contextless" (layout: ^Layout, text: ^Text, row: int, c
 	return end
 }
 
+// place_of_line gives the start of a line, from 0, by a binary search
+// over the rows: the rows are in the order of their lines. found false: the
+// text has no such line, and the place is 0.
+place_of_line :: proc "contextless" (layout: ^Layout, line: int) -> (place: int, found: bool) {
+	if line < 0 || line >= layout.line_count || layout.row_count <= 0 {
+		return 0, false
+	}
+	low, high := 0, layout.row_count - 1
+	for low < high {
+		middle := (low + high) / 2
+		if int(layout.rows[middle].line) < line {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	if int(layout.rows[low].line) != line {
+		return 0, false
+	}
+	return int(layout.rows[low].start), true
+}
+
+// line_first_row gives the first display row of the line of a row, by a
+// binary search: a reader never walks the rows of a long line.
+line_first_row :: proc "contextless" (layout: ^Layout, row: int) -> int {
+	line := layout.rows[row].line
+	low, high := 0, row
+	for low < high {
+		middle := (low + high) / 2
+		if layout.rows[middle].line < line {
+			low = middle + 1
+		} else {
+			high = middle
+		}
+	}
+	return low
+}
+
+// column_in_line gives the cell column of a place from the start of its
+// line, over each row of the line before the row of the place. Its cost
+// follows the line: a caller computes it when the caret moves, not in a
+// frame.
+column_in_line :: proc "contextless" (layout: ^Layout, text: ^Text, place: int) -> int {
+	row := row_of(layout, place)
+	column := 0
+	for earlier in line_first_row(layout, row) ..< row {
+		column += column_of(layout, text, earlier, row_bytes_end(layout, text, earlier))
+	}
+	return column + column_of(layout, text, row, place)
+}
+
 // The moves of the caret.
 Motion :: enum u8 {
 	Left       = 0, // The character before.
@@ -285,6 +336,8 @@ Motion :: enum u8 {
 	Page_Down  = 7, // The rows of one page after.
 	Text_Start = 8, // Control with Home.
 	Text_End   = 9, // Control with End.
+	Word_Left  = 10, // Control with Left: the start of the word before.
+	Word_Right = 11, // Control with Right: the end of the word after.
 }
 
 // caret_move moves the caret. With extend (Shift), the anchor stays and
@@ -344,6 +397,10 @@ caret_move :: proc "contextless" (text: ^Text, layout: ^Layout, motion: Motion, 
 		text.caret = 0
 	case .Text_End:
 		text.caret = length
+	case .Word_Left:
+		text.caret = word_start_before(text, text.caret)
+	case .Word_Right:
+		text.caret = word_end_after(text, text.caret)
 	}
 	if !keeps_goal {
 		text.has_goal = false

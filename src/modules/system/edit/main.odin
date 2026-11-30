@@ -18,17 +18,25 @@
 //
 // **Start**: `start("edit")` or `edit(store, name)` in the console. Keys:
 // a character goes in at the caret, in place of the selection; the
-// arrows, Home, End, Page Up and Page Down move the caret, and Control
-// with Home or End goes to the start or the end of the text; with Shift
-// each of them selects; Ctrl+A selects all. Ctrl+H shows or hides the
-// pane of the versions of the text. Backspace and Delete remove
-// the selection or one character. Escape ends the selection or closes
-// search. Ctrl+C copies, Ctrl+X cuts, Ctrl+V pastes multi-line UTF-8 text
-// through the compositor clipboard. Ctrl+F opens incremental search;
-// Enter or F3 finds next, Shift+Enter or Shift+F3 finds previous,
-// wrapping around the text. Ctrl+Z is undo, Ctrl+Y is redo. A press of
-// the pointer places the caret, a drag selects, and the wheel or the scroll
-// bar scrolls. A drag of the divider resizes the pane of the versions.
+// arrows, Home, End, Page Up and Page Down move the caret, Control with
+// Left or Right moves by word, and Control with Home or End goes to the
+// start or the end of the text; with Shift each of them selects; Ctrl+A
+// selects all. Ctrl+H shows or hides the pane of the versions of the
+// text. Backspace and Delete remove the selection or one character, and
+// with Control one word. Enter keeps the indentation of the line; Tab over
+// lines indents them and Shift+Tab outdents them; Ctrl+/ comments or
+// uncomments them, Ctrl+D copies them, Alt+Up and Alt+Down move them.
+// Escape ends the selection or closes the bar of the top band. Ctrl+C
+// copies, Ctrl+X cuts, Ctrl+V pastes multi-line UTF-8 text through the
+// compositor clipboard. Ctrl+F opens incremental search; Enter or F3 finds
+// next, Shift+Enter or Shift+F3 finds previous, wrapping around the text;
+// Alt+C keeps the case of the letters. Ctrl+R adds the replacement field:
+// Enter replaces the active match, Ctrl+Enter each match. Ctrl+G goes to a
+// line. Alt+Z wraps at words or at characters. Ctrl+Z is undo, Ctrl+Y or
+// Ctrl+Shift+Z is redo. A press of the pointer places the caret, Shift
+// with a press extends the selection, a double press selects a word, a
+// triple press a line, a drag selects, and the wheel or the scroll bar
+// scrolls. A drag of the divider resizes the pane of the versions.
 //
 // **Grants**, as the root service gives them:
 //
@@ -71,6 +79,7 @@ import "modus:text_model"
 import "modus:display"
 import "modus:graphics"
 import "modus:interface"
+import "modus:line_editor"
 import box_layout "modus:layout"
 import "modus:storage"
 import "modus:system"
@@ -143,6 +152,7 @@ Window_Problem :: enum u8 {
 	Full               = 5, // The budget of the editor holds no more bytes: a key or paste that adds one is refused.
 	Selection_Too_Long = 6, // The budget of the editor cannot hold a copy of the selection: copy or cut is refused.
 	Invalid_Target     = 7, // The target store or object path is invalid: nothing is kept.
+	No_Such_Line       = 8, // The field of Ctrl+G names no line of the text: the caret did not move.
 }
 
 // The text of each problem. Each fits on one line of the status.
@@ -156,14 +166,38 @@ window_problem_texts := [Window_Problem]string {
 	.Full               = "The memory of the editor is full: a key that adds a byte is refused.",
 	.Selection_Too_Long = "The memory of the editor cannot hold a copy of the selection.",
 	.Invalid_Target     = "The target object path is refused: nothing is kept.",
+	.No_Such_Line       = "The caret did not move: the text has no line of that number.",
 }
 
 // The keys of the window, in its action bar (docs/INTERFACE.md, "4.4 The
 // action bar"). A procedure, not a global array: an item is made by a
 // call, and a freestanding process runs no call before its entry.
-bar_items :: proc "contextless" () -> (items: [5]interface.Action_Bar_Item, count: int) {
-	items[0] = interface.action_bar_item("Find", 4, "Ctrl", "F")
-	count = 1
+bar_items :: proc "contextless" () -> (items: [8]interface.Action_Bar_Item, count: int) {
+	// A field of the top band shows the keys of that field: the keys of the
+	// text do not reach the text while the field has them.
+	switch field_focus {
+	case .Text:
+	case .Find:
+		items[0] = interface.action_bar_item("Next", 4, "Enter")
+		items[1] = interface.action_bar_item("Previous", 3, "Shift", "Enter")
+		items[2] = interface.action_bar_item("Match case", 2, "Alt", "C")
+		items[3] = interface.action_bar_item("Close", 1, "Esc")
+		return items, 4
+	case .Replace:
+		items[0] = interface.action_bar_item("Replace", 4, "Enter")
+		items[1] = interface.action_bar_item("Replace all", 3, "Ctrl", "Enter")
+		items[2] = interface.action_bar_item("Match case", 2, "Alt", "C")
+		items[3] = interface.action_bar_item("Close", 1, "Esc")
+		return items, 4
+	case .Line_Number:
+		items[0] = interface.action_bar_item("Go", 2, "Enter")
+		items[1] = interface.action_bar_item("Close", 1, "Esc")
+		return items, 2
+	}
+	items[0] = interface.action_bar_item("Find", 6, "Ctrl", "F")
+	items[1] = interface.action_bar_item("Replace", 5, "Ctrl", "R")
+	items[2] = interface.action_bar_item("Go to line", 4, "Ctrl", "G")
+	count = 3
 	if syntax_language == .Lex {
 		items[count] = interface.action_bar_item("Format", 3, "Ctrl", "Shift", "F")
 		count += 1
@@ -188,6 +222,13 @@ Edit_Menu_Action :: enum u32 {
 	Go_Start        = 7,
 	Go_End          = 8,
 	Open_Palette    = 9,
+	Replace         = 10,
+	Go_To_Line      = 11,
+	Duplicate_Lines = 12,
+	Move_Lines_Up   = 13,
+	Move_Lines_Down = 14,
+	Toggle_Comment  = 15,
+	Toggle_Wrap     = 16,
 }
 
 edit_ctx_menu: interface.Context_Menu_State
@@ -195,13 +236,22 @@ edit_palette: interface.Command_Palette_State
 
 edit_ctx_menu_open :: proc "contextless" (x, y, w, h: int) {
 	interface.command_palette_close(&edit_palette)
-	items: [8]interface.Context_Menu_Item
+	items: [14]interface.Context_Menu_Item
 	n := 0
 	items[n] = {id = u32(Edit_Menu_Action.Select_All), label = "Select all", shortcut = "Ctrl+A"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Find), label = "Find", shortcut = "Ctrl+F"}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Replace), label = "Replace", shortcut = "Ctrl+R"}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Go_To_Line), label = "Go to line", shortcut = "Ctrl+G"}; n += 1
+	if line_comment_prefix() != "" {
+		items[n] = {id = u32(Edit_Menu_Action.Toggle_Comment), label = "Comment lines", shortcut = "Ctrl+/", separator_before = true}; n += 1
+	}
+	items[n] = {id = u32(Edit_Menu_Action.Duplicate_Lines), label = "Duplicate lines", shortcut = "Ctrl+D", separator_before = line_comment_prefix() == ""}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Move_Lines_Up), label = "Move lines up", shortcut = "Alt+Up"}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Move_Lines_Down), label = "Move lines down", shortcut = "Alt+Down"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Undo), label = "Undo", shortcut = "Ctrl+Z", separator_before = true}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Redo), label = "Redo", shortcut = "Ctrl+Y"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Toggle_Versions), label = versions_shown ? "Hide versions" : "Show versions", shortcut = "Ctrl+H", separator_before = true}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Toggle_Wrap), label = row_wrap == .Character ? "Wrap at words" : "Wrap at characters", shortcut = "Alt+Z"}; n += 1
 	if syntax_language == .Lex {
 		items[n] = {id = u32(Edit_Menu_Action.Format_Lex), label = "Format Lex", shortcut = "Ctrl+Shift+F"}; n += 1
 	}
@@ -211,9 +261,18 @@ edit_ctx_menu_open :: proc "contextless" (x, y, w, h: int) {
 
 edit_palette_open :: proc "contextless" (h: int) {
 	interface.context_menu_close(&edit_ctx_menu)
-	items: [9]interface.Command_Palette_Item
+	items: [16]interface.Command_Palette_Item
 	n := 0
 	items[n] = {id = u32(Edit_Menu_Action.Find), label = "Find in document", category = "Search", shortcut = "Ctrl+F"}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Replace), label = "Replace in document", category = "Search", shortcut = "Ctrl+R"}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Go_To_Line), label = "Go to line", category = "Navigate", shortcut = "Ctrl+G"}; n += 1
+	if line_comment_prefix() != "" {
+		items[n] = {id = u32(Edit_Menu_Action.Toggle_Comment), label = "Comment or uncomment lines", category = "Edit", shortcut = "Ctrl+/"}; n += 1
+	}
+	items[n] = {id = u32(Edit_Menu_Action.Duplicate_Lines), label = "Duplicate lines", category = "Edit", shortcut = "Ctrl+D"}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Move_Lines_Up), label = "Move lines up", category = "Edit", shortcut = "Alt+Up"}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Move_Lines_Down), label = "Move lines down", category = "Edit", shortcut = "Alt+Down"}; n += 1
+	items[n] = {id = u32(Edit_Menu_Action.Toggle_Wrap), label = row_wrap == .Character ? "Wrap long lines at words" : "Wrap long lines at characters", category = "View", shortcut = "Alt+Z"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Select_All), label = "Select all text", category = "Edit", shortcut = "Ctrl+A"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Undo), label = "Undo change", category = "History", shortcut = "Ctrl+Z"}; n += 1
 	items[n] = {id = u32(Edit_Menu_Action.Redo), label = "Redo change", category = "History", shortcut = "Ctrl+Y"}; n += 1
@@ -251,11 +310,57 @@ edit_menu_action_run :: proc "contextless" (action_word: u32, h: int) {
 		key_run({code = display.KEY_END, modifiers = display.MODIFIER_CONTROL})
 	case .Open_Palette:
 		edit_palette_open(h)
+	case .Replace:
+		key_run({character = 'r', modifiers = display.MODIFIER_CONTROL})
+	case .Go_To_Line:
+		key_run({character = 'g', modifiers = display.MODIFIER_CONTROL})
+	case .Duplicate_Lines:
+		key_run({character = 'd', modifiers = display.MODIFIER_CONTROL})
+	case .Move_Lines_Up:
+		key_run({code = display.KEY_UP, modifiers = display.MODIFIER_ALT})
+	case .Move_Lines_Down:
+		key_run({code = display.KEY_DOWN, modifiers = display.MODIFIER_ALT})
+	case .Toggle_Comment:
+		key_run({character = '/', modifiers = display.MODIFIER_CONTROL})
+	case .Toggle_Wrap:
+		key_run({character = 'z', modifiers = display.MODIFIER_ALT})
 	}
 }
 
 text: text_model.Text
 layout: text_model.Layout // Computed after each change of the text, never in a frame.
+// Counts the layouts, so a value that a layout makes old (the column of the
+// caret in the status band) is computed again only after a new one.
+layout_serial: u64
+row_wrap: text_model.Wrap // Where a long line goes on the next row: Alt+Z chooses.
+
+// The field of the top band that takes the keys.
+Field_Focus :: enum u8 {
+	Text        = 0, // No field: the keys go to the text.
+	Find        = 1, // The search field.
+	Replace     = 2, // The replacement field, beside the search field.
+	Line_Number = 3, // The field of Ctrl+G.
+}
+field_focus: Field_Focus
+// Ctrl+R showed the replacement field beside the search field; it stays
+// while the search bar is open.
+replace_shown: bool
+replacement: line_editor.Line
+line_number: line_editor.Line
+// The modifiers of the last key event: a press of the pointer carries
+// none, and Shift with a press extends the selection.
+modifiers_held: u32
+// The presses of the pointer in a row at one place, 1 to 3, with the time
+// and the place of the last one: a double press selects a word, a triple
+// press a line.
+press_count: int
+press_time: u64
+press_x, press_y: int
+// The column of the caret in its line, for the status band: computed when
+// the caret or the layout changes, never in each frame.
+status_column: int
+status_caret := -1
+status_layout_serial: u64
 syntax: text_model.Syntax_States // Precomputed per-row carry state, never in a frame.
 syntax_language: text_model.Syntax_Language
 walk: text_model.Version_Walk
@@ -484,7 +589,7 @@ store_open :: proc "contextless" (ctx: ^system.Context) {
 		}
 		text_model.selection_set(&text, 0, 0)
 		keeping = true
-		text_model.layout_compute(&layout, &text, ROW_COLUMNS, .Character)
+		text_model.layout_compute(&layout, &text, ROW_COLUMNS, row_wrap)
 		if replaced > 0 {
 			system.log_fact(.Info, Text_Restored_With_Replacements{length = value_kinds.Size_In_Bytes(count), lines = u64(layout.line_count), replaced = u64(replaced)})
 		} else {
@@ -570,7 +675,8 @@ scroll_to_caret :: proc "contextless" () {
 
 // layout_refresh computes the rows and per-row syntax carry of the text after it changed.
 layout_refresh :: proc "contextless" () {
-	text_model.layout_compute(&layout, &text, ROW_COLUMNS, .Character)
+	text_model.layout_compute(&layout, &text, ROW_COLUMNS, row_wrap)
+	layout_serial += 1
 	text_model.syntax_compute(&syntax, &layout, &text, syntax_language)
 	scroll_to_caret()
 }
@@ -599,7 +705,7 @@ change_end :: proc "contextless" (kind: text_model.Change_Kind) {
 
 insert_typed :: proc "contextless" (character: rune) {
 	change_begin(.Insert)
-	switch text_model.text_insert_character(&text, character) {
+	switch text_model.text_insert_character_with_indent(&text, character, indentation()) {
 	case .None:
 	case .Too_Long:
 		problem_shown = .Full
@@ -626,6 +732,162 @@ delete_key :: proc "contextless" (after: bool) {
 	if removed {
 		change_end(.Delete)
 	}
+}
+
+// delete_word is Ctrl+Backspace and Ctrl+Delete: a deletion, as Backspace.
+delete_word :: proc "contextless" (after: bool) {
+	change_begin(.Delete)
+	removed: bool
+	if after {
+		removed = text_model.text_delete_word_after(&text)
+	} else {
+		removed = text_model.text_delete_word_before(&text)
+	}
+	if removed {
+		change_end(.Delete)
+	}
+}
+
+// indentation gives the rule of the indentation of the document: two
+// spaces in Lex, its canonical form, a tab elsewhere; in a source, a line
+// end after an open bracket adds one unit.
+indentation :: proc "contextless" () -> text_model.Indentation {
+	switch syntax_language {
+	case .Plain:
+		return {unit = .Tab}
+	case .Lex:
+		return {unit = .Two_Spaces, after_open_bracket = true}
+	case .C, .Odin:
+		return {unit = .Tab, after_open_bracket = true}
+	}
+	return {unit = .Tab}
+}
+
+// line_comment_prefix gives the prefix of a line comment of the document,
+// or "" for a text with no comments.
+line_comment_prefix :: proc "contextless" () -> string {
+	switch syntax_language {
+	case .Plain:
+		return ""
+	case .C, .Lex, .Odin:
+		return "//"
+	}
+	return ""
+}
+
+// insert_problem_show says what a refused insert means for the principal:
+// only a text that cannot grow has a sentence.
+insert_problem_show :: proc "contextless" (problem: text_model.Edit_Problem) {
+	switch problem {
+	case .Too_Long:
+		problem_shown = .Full
+	case .None, .Empty, .Not_Text:
+	}
+}
+
+// line_end_typed is Enter: a line end with the indentation of the line. It
+// ends the group, as a typed line end does.
+line_end_typed :: proc "contextless" () {
+	change_begin(.Insert)
+	problem := text_model.text_insert_line_end_with_indent(&text, indentation())
+	if problem != .None {
+		insert_problem_show(problem)
+		return
+	}
+	change_end(.Insert)
+	group_commit()
+}
+
+// tab_typed is Tab: over a selection of lines it indents them; else one
+// unit in place of the selection, which ends the group as a typed tab does.
+tab_typed :: proc "contextless" () {
+	if text_model.selection_spans_lines(&text) {
+		lines_command(.Indent)
+		return
+	}
+	change_begin(.Insert)
+	problem := text_model.text_insert_indent(&text, indentation().unit)
+	if problem != .None {
+		insert_problem_show(problem)
+		return
+	}
+	change_end(.Insert)
+	group_commit()
+}
+
+// The commands on the lines of the selection.
+Lines_Command :: enum u8 {
+	Indent         = 0,
+	Outdent        = 1,
+	Toggle_Comment = 2,
+	Duplicate      = 3,
+	Move_Up        = 4,
+	Move_Down      = 5,
+}
+
+@(rodata)
+lines_command_names := [Lines_Command]string {
+	.Indent         = "indent",
+	.Outdent        = "outdent",
+	.Toggle_Comment = "comment",
+	.Duplicate      = "duplicate",
+	.Move_Up        = "move up",
+	.Move_Down      = "move down",
+}
+
+// lines_command runs a command on the lines of the selection as a group
+// of its own: the group in progress is committed before it, and the
+// command after it, so Ctrl+Z restores the text before the command.
+lines_command :: proc "contextless" (command: Lines_Command) {
+	group_commit()
+	problem := text_model.Edit_Problem.None
+	changed := false
+	switch command {
+	case .Indent:
+		problem = text_model.lines_indent(&text, indentation().unit)
+		changed = problem == .None
+	case .Outdent:
+		changed = text_model.lines_outdent(&text, indentation().unit)
+	case .Toggle_Comment:
+		prefix := line_comment_prefix()
+		if prefix == "" {
+			return
+		}
+		problem = text_model.lines_toggle_comment(&text, prefix)
+		changed = problem == .None
+	case .Duplicate:
+		problem = text_model.lines_duplicate(&text)
+		changed = problem == .None
+	case .Move_Up:
+		changed = text_model.lines_move(&text, .Up)
+	case .Move_Down:
+		changed = text_model.lines_move(&text, .Down)
+	}
+	insert_problem_show(problem)
+	if !changed {
+		return
+	}
+	change_end(.Insert)
+	group_commit()
+	system.log_fact(.Info, Lines_Changed{command = value_kinds.text_field(lines_command_names[command], COMMAND_FIELD_BYTES), length = value_kinds.Size_In_Bytes(text_model.text_length(&text)), caret = u64(text.caret)})
+}
+
+// wrap_toggle is Alt+Z: the long lines go on the next rows at words, or
+// at characters. The rows are computed again once, at the key.
+wrap_toggle :: proc "contextless" () {
+	row_wrap = row_wrap == .Character ? .Word : .Character
+	layout_refresh()
+}
+
+// caret_column gives the column of the caret in its line for the status
+// band, computed again only when the caret or the layout changed: its cost
+// follows the line.
+caret_column :: proc "contextless" () -> int {
+	if text.caret != status_caret || layout_serial != status_layout_serial {
+		status_column = text_model.column_in_line(&layout, &text, text.caret)
+		status_caret, status_layout_serial = text.caret, layout_serial
+	}
+	return status_column
 }
 
 // move moves the caret. A move to another line ends the group.
@@ -766,19 +1028,74 @@ versions_refresh :: proc "contextless" () {
 	}
 }
 
-// search_key_run handles one key while the search bar is active.
-search_key_run :: proc "contextless" (press: interface.Key_Press) {
-	shift := press.modifiers & display.MODIFIER_SHIFT != 0
-	if press.modifiers & display.MODIFIER_CONTROL != 0 {
-		switch press.character {
-		case 'f', 'F':
-			// Already in search mode.
-		}
-		return
+// find_open opens the search bar, with the replacement field when asked,
+// and gives the keys to the search field: the query comes first, and Tab
+// moves to the replacement. A bar that is open keeps its query.
+find_open :: proc "contextless" (with_replace: bool) {
+	if !search.active {
+		group_commit()
+		text_model.search_open(&search, &text)
+		replace_shown = false
 	}
+	if with_replace {
+		replace_shown = true
+	}
+	field_focus = .Find
+}
+
+// line_number_open opens the field of Ctrl+G in place of the search bar.
+line_number_open :: proc "contextless" () {
+	bar_close()
+	group_commit()
+	line_editor.line_clear(&line_number)
+	field_focus = .Line_Number
+}
+
+// bar_close closes the bar of the top band and gives the keys back to the
+// text. The last query stays for F3 and Shift+F3.
+bar_close :: proc "contextless" () {
+	text_model.search_close(&search)
+	replace_shown = false
+	field_focus = .Text
+	if problem_shown == .No_Such_Line {
+		problem_shown = .None
+	}
+}
+
+// line_field_key runs one key in a field of one line: the moves of the
+// caret, Backspace, Delete and the characters. A field of digits takes no
+// other character. false: the key changed nothing.
+line_field_key :: proc "contextless" (line: ^line_editor.Line, press: interface.Key_Press, digits_only: bool) -> bool {
+	key := line_editor.Edit_Key.None
 	switch press.code {
-	case display.KEY_ESCAPE:
-		text_model.search_close(&search)
+	case display.KEY_LEFT:
+		key = .Left
+	case display.KEY_RIGHT:
+		key = .Right
+	case display.KEY_HOME:
+		key = .Home
+	case display.KEY_END:
+		key = .End
+	case display.KEY_BACKSPACE:
+		key = .Backspace
+	case display.KEY_DELETE:
+		key = .Delete
+	case:
+		if press.character == 0 || press.modifiers & (display.MODIFIER_CONTROL | display.MODIFIER_ALT) != 0 {
+			return false
+		}
+		if digits_only && (press.character < '0' || press.character > '9') {
+			return false
+		}
+		key = .Character
+	}
+	return line_editor.line_key(line, key, press.character)
+}
+
+// find_field_key runs one key in the search field.
+find_field_key :: proc "contextless" (press: interface.Key_Press) {
+	shift := press.modifiers & display.MODIFIER_SHIFT != 0
+	switch press.code {
 	case display.KEY_ENTER, display.KEY_F3:
 		moved := shift ? text_model.search_previous(&search, &text) : text_model.search_next(&search, &text)
 		if moved {
@@ -807,11 +1124,140 @@ search_key_run :: proc "contextless" (press: interface.Key_Press) {
 	}
 }
 
+// replace_run replaces the active match, or each match, as one group of
+// changes of its own: Ctrl+Z restores the text before it.
+replace_run :: proc "contextless" (each: bool) {
+	group_commit()
+	bytes := transmute([]u8)line_editor.line_text(&replacement)
+	problem: text_model.Edit_Problem
+	replaced := 0
+	if each {
+		replaced, _, problem = text_model.search_replace_all(&search, &text, bytes)
+	} else {
+		problem = text_model.search_replace_active(&search, &text, bytes)
+	}
+	if problem != .None {
+		insert_problem_show(problem)
+		return
+	}
+	change_end(.Insert)
+	group_commit()
+	if each {
+		system.log_fact(.Info, Matches_Replaced{matches = u64(replaced), length = value_kinds.Size_In_Bytes(text_model.text_length(&text))})
+	}
+}
+
+// line_number_go puts the caret at the start of the line that the field
+// names, and closes the field. A number that names no line moves nothing,
+// and the status band says why.
+line_number_go :: proc "contextless" () {
+	digits := line_editor.line_text(&line_number)
+	if len(digits) == 0 {
+		return
+	}
+	// The number stops growing past the lines of the text: a long run of
+	// digits never overflows.
+	number := 0
+	for index in 0 ..< len(digits) {
+		if digits[index] < '0' || digits[index] > '9' {
+			problem_shown = .No_Such_Line
+			return
+		}
+		number = number * 10 + int(digits[index] - '0')
+		if number > layout.line_count {
+			break
+		}
+	}
+	place, found := text_model.place_of_line(&layout, number - 1)
+	if !found {
+		problem_shown = .No_Such_Line
+		return
+	}
+	line_before := line_of_caret()
+	text_model.selection_set(&text, place, place)
+	if line_of_caret() != line_before {
+		group_commit()
+	}
+	bar_close()
+	scroll_to_caret()
+	system.log_fact(.Info, Line_Reached{line = u64(number)})
+}
+
+// field_key_run runs one key while a field of the top band has the keys.
+// taken false: the field has no use for the key, and it goes to the text
+// (Ctrl+Z, Ctrl+D).
+field_key_run :: proc "contextless" (press: interface.Key_Press) -> (taken: bool) {
+	control := press.modifiers & display.MODIFIER_CONTROL != 0
+	alt := press.modifiers & display.MODIFIER_ALT != 0
+	searching := field_focus == .Find || field_focus == .Replace
+	if alt && !control {
+		if searching && (press.character == 'c' || press.character == 'C') {
+			text_model.search_match_case_set(&search, &text, !search.match_case)
+			scroll_to_caret()
+			return true
+		}
+		return false
+	}
+	if control {
+		switch press.character {
+		case 'f', 'F':
+			find_open(false)
+			return true
+		case 'r', 'R':
+			find_open(true)
+			return true
+		case 'g', 'G':
+			line_number_open()
+			return true
+		case 'a', 'A':
+			// The fields have no selection: Ctrl+A selects nothing in them
+			// and nothing in the text behind them.
+			return true
+		}
+		if press.code == display.KEY_ENTER && field_focus == .Replace {
+			replace_run(true)
+			return true
+		}
+		return false
+	}
+	switch press.code {
+	case display.KEY_ESCAPE:
+		bar_close()
+		return true
+	case display.KEY_TAB:
+		if replace_shown {
+			field_focus = field_focus == .Find ? .Replace : .Find
+		}
+		return true
+	}
+	switch field_focus {
+	case .Text:
+		return false
+	case .Find:
+		find_field_key(press)
+	case .Replace:
+		switch press.code {
+		case display.KEY_ENTER:
+			replace_run(false)
+		case display.KEY_F3:
+			find_field_key(press)
+		case:
+			line_field_key(&replacement, press, false)
+		}
+	case .Line_Number:
+		if press.code == display.KEY_ENTER {
+			line_number_go()
+		} else if line_field_key(&line_number, press, true) && problem_shown == .No_Such_Line {
+			problem_shown = .None
+		}
+	}
+	return true
+}
+
 // key_run runs one key: a typed key, or the key of an item of the action
 // bar that a press ran.
 key_run :: proc "contextless" (press: interface.Key_Press) {
-	if search.active {
-		search_key_run(press)
+	if field_focus != .Text && field_key_run(press) {
 		return
 	}
 	shift := press.modifiers & display.MODIFIER_SHIFT != 0
@@ -822,6 +1268,18 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 			return
 		case display.KEY_END:
 			move(.Text_End, shift)
+			return
+		case display.KEY_LEFT:
+			move(.Word_Left, shift)
+			return
+		case display.KEY_RIGHT:
+			move(.Word_Right, shift)
+			return
+		case display.KEY_BACKSPACE:
+			delete_word(false)
+			return
+		case display.KEY_DELETE:
+			delete_word(true)
 			return
 		}
 		// The character of a letter depends on the layout of the
@@ -835,15 +1293,43 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 			if shift && syntax_language == .Lex {
 				format_lex_document()
 			} else {
-				group_commit()
-				text_model.search_open(&search, &text)
+				find_open(false)
 			}
+		case 'r', 'R':
+			find_open(true)
+		case 'g', 'G':
+			line_number_open()
 		case 'z', 'Z':
-			undo()
+			if shift {
+				redo()
+			} else {
+				undo()
+			}
 		case 'y', 'Y':
 			redo()
 		case 'h', 'H':
 			versions_toggle()
+		case 'd', 'D':
+			lines_command(.Duplicate)
+		case '/':
+			lines_command(.Toggle_Comment)
+		}
+		return
+	}
+	// The left Alt key changes no character: a key with it is a command,
+	// never a character of the text.
+	if press.modifiers & display.MODIFIER_ALT != 0 {
+		switch press.code {
+		case display.KEY_UP:
+			lines_command(.Move_Up)
+			return
+		case display.KEY_DOWN:
+			lines_command(.Move_Down)
+			return
+		}
+		switch press.character {
+		case 'z', 'Z':
+			wrap_toggle()
 		}
 		return
 	}
@@ -874,9 +1360,13 @@ key_run :: proc "contextless" (press: interface.Key_Press) {
 	case display.KEY_DELETE:
 		delete_key(true)
 	case display.KEY_ENTER:
-		insert_typed(text_model.LINE_END)
+		line_end_typed()
 	case display.KEY_TAB:
-		insert_typed(text_model.TAB)
+		if shift {
+			lines_command(.Outdent)
+		} else {
+			tab_typed()
+		}
 	case display.KEY_ESCAPE:
 		text.anchor = text.caret
 	case:
@@ -925,7 +1415,11 @@ format_lex_document :: proc "contextless" () {
 // On Cut, the selection is deleted and committed only after copy_send
 // succeeds, so a refused copy never loses text.
 copy_event :: proc "contextless" (window: ^display.Window, action: display.Copy_Action) {
-	if search.active {
+	// A field of the top band gives its whole text: a field has no
+	// selection.
+	switch field_focus {
+	case .Text:
+	case .Find:
 		if search.query_count == 0 {
 			display.copy_decline(window)
 			return
@@ -933,6 +1427,17 @@ copy_event :: proc "contextless" (window: ^display.Window, action: display.Copy_
 		problem, _ := display.copy_send(window, text_model.search_query_bytes(&search))
 		if action == .Cut && problem == .None {
 			_ = text_model.search_query_set(&search, &text, nil)
+		}
+		return
+	case .Replace, .Line_Number:
+		line := field_focus == .Replace ? &replacement : &line_number
+		if line.count == 0 {
+			display.copy_decline(window)
+			return
+		}
+		problem, _ := display.copy_send(window, transmute([]u8)line_editor.line_text(line))
+		if action == .Cut && problem == .None {
+			line_editor.line_clear(line)
 		}
 		return
 	}
@@ -978,13 +1483,28 @@ paste_event :: proc "contextless" (window: ^display.Window, event: display.Event
 	// paste is refused whole.
 	room := transfer_bytes(0, max(event.byte_count, 0))
 	defer system.arena_reset(&transfer_arena)
-	if search.active {
+	if field_focus != .Text {
 		pasted, paste_problem := display.paste_read(window, event, room, .Single_Line)
 		if paste_problem != .None {
 			return
 		}
-		if text_model.search_query_insert(&search, &text, room[:pasted]) == .None {
-			scroll_to_caret()
+		switch field_focus {
+		case .Text:
+		case .Find:
+			if text_model.search_query_insert(&search, &text, room[:pasted]) == .None {
+				scroll_to_caret()
+			}
+		case .Replace:
+			_ = line_editor.line_paste(&replacement, string(room[:pasted]))
+		case .Line_Number:
+			// The field holds digits only: a paste with another character
+			// is refused whole.
+			for index in 0 ..< pasted {
+				if room[index] < '0' || room[index] > '9' {
+					return
+				}
+			}
+			_ = line_editor.line_paste(&line_number, string(room[:pasted]))
 		}
 		return
 	}
@@ -1035,15 +1555,39 @@ pointer_event :: proc "contextless" (event: display.Event) {
 	// A press that the action bar takes (its list is open, or the press is
 	// on it) is not a press in the text.
 	case pressed && inside_text(event.x, event.y) && !interface.action_bar_takes_pointer(&bar, event.x, event.y):
-		if search.active {
-			text_model.search_close(&search)
+		if field_focus != .Text {
+			bar_close()
 		}
-		pointer_dragging = true
+		// A press near the last one, soon after it, counts in a row: the
+		// pointer events carry no count of their own.
+		now := system.time()
+		near := abs(event.x - press_x) <= interface.DOUBLE_CLICK_SLOP && abs(event.y - press_y) <= interface.DOUBLE_CLICK_SLOP
+		soon := now >= press_time && now - press_time <= interface.DOUBLE_CLICK_MILLISECONDS
+		press_count = press_count > 0 && near && soon ? press_count % 3 + 1 : 1
+		press_time, press_x, press_y = now, event.x, event.y
 		place := place_of_pointer(event.x, event.y)
 		line_before := line_of_caret()
-		text_model.selection_set(&text, place, place)
+		switch press_count {
+		case 2:
+			first, last := text_model.word_range_at(&text, place)
+			text_model.selection_set(&text, first, last)
+		case 3:
+			first, last := text_model.line_range_at(&text, place)
+			text_model.selection_set(&text, first, last)
+		case:
+			anchor := modifiers_held & display.MODIFIER_SHIFT != 0 ? text.anchor : place
+			text_model.selection_set(&text, anchor, place)
+		}
+		// A drag after a double or a triple press would lose the word or
+		// the line that it selected: only a single press drags.
+		pointer_dragging = press_count == 1
 		if line_of_caret() != line_before {
 			group_commit()
+		}
+		// A single press logs its selection at the release of the drag.
+		if !pointer_dragging {
+			scroll_to_caret()
+			selection_log()
 		}
 	case left && pointer_dragging:
 		line_before := line_of_caret()
@@ -1186,64 +1730,97 @@ run_draw :: proc "contextless" (table: ^interface.Draw_Table, column: int, y: in
 	interface.draw_text(table, text_left + column * graphics.CELL_WIDTH, y, run, color)
 }
 
-// search_bar_draw draws the incremental search field in an area of the
-// top band: the query with its caret on the left, the index of the match and
-// the count ("2 of 5" or "no match") on the right, with room between them.
-search_bar_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area) {
+// field_draw draws a field of one line in an area of the top band: its
+// text with its caret on the left, or a dim placeholder while it is empty,
+// and a note at the right, with room between them. The line under the
+// field is the focus outline while the field has the keys.
+field_draw :: proc "contextless" (table: ^interface.Draw_Table, area: interface.Area, bytes: []u8, caret: int, placeholder: string, note: string, note_color: graphics.Color, focused: bool) {
 	gap := int(tokens.gap)
 	interface.draw_rectangle(table, area.x, area.y, area.width, area.height, tokens.surface_track)
-	interface.draw_rectangle(table, area.x, area.y + area.height - 2, area.width, 2, tokens.focus_outline)
+	interface.draw_rectangle(table, area.x, area.y + area.height - 2, area.width, 2, focused ? tokens.focus_outline : tokens.border)
 	text_y := area.y + (area.height - graphics.CELL_HEIGHT) / 2
-	// The status of the matches at the right: only with a typed query.
-	count_buffer: [32]u8
-	count_text := ""
-	count_color := tokens.text_dim
-	if search.query_count > 0 {
-		if search.match_count == 0 {
-			count_text = "no match"
-			count_color = tokens.failed
-		} else {
-			writer := system.Writer{buffer = count_buffer[:]}
-			system.write_number(&writer, u64(search.active_match + 1))
-			system.write_part(&writer, " of ")
-			system.write_number(&writer, u64(search.match_count))
-			count_text = system.written(&writer)
-		}
-		interface.draw_text_right(table, area.x + area.width - gap, text_y, count_text, count_color)
+	if note != "" {
+		interface.draw_text_right(table, area.x + area.width - gap, text_y, note, note_color)
 	}
-	query_left := area.x + gap
-	right_reserve := len(count_text) > 0 ? len(count_text) * graphics.CELL_WIDTH + 3 * gap : 2 * gap
+	field_left := area.x + gap
+	right_reserve := len(note) > 0 ? interface.text_measured_width(table, {}, note) + 3 * gap : 2 * gap
 	visible_cells := max((area.width - gap - right_reserve) / graphics.CELL_WIDTH, 1)
-	if search.query_count == 0 {
-		interface.draw_rectangle(table, query_left, text_y, CARET_WIDTH, graphics.CELL_HEIGHT, tokens.text_strong)
-		interface.draw_text(table, query_left + gap, text_y, "find", tokens.text_dim)
+	if len(bytes) == 0 {
+		if focused {
+			interface.draw_rectangle(table, field_left, text_y, CARET_WIDTH, graphics.CELL_HEIGHT, tokens.text_strong)
+		}
+		interface.draw_text(table, field_left + gap, text_y, interface.text_fit(table, {}, placeholder, max(visible_cells * graphics.CELL_WIDTH - gap, 0)), tokens.text_dim)
 		return
 	}
-	// The part of the query that the field shows moves with the caret, so
-	// the caret stays in view and never passes the room of the count.
-	query := text_model.search_query_bytes(&search)
-	caret_cells := text_encoding.character_count(query[:search.query_caret])
+	// The part of the text that the field shows moves with the caret, so
+	// the caret stays in view and never passes the room of the note.
+	caret_cells := text_encoding.character_count(bytes[:caret])
 	skip_cells := caret_cells >= visible_cells ? caret_cells - visible_cells + 1 : 0
 	byte_start := 0
-	for skipped := 0; skipped < skip_cells && byte_start < len(query); skipped += 1 {
-		_, length, _ := text_encoding.character_decode(query, byte_start)
+	for skipped := 0; skipped < skip_cells && byte_start < len(bytes); skipped += 1 {
+		_, length, _ := text_encoding.character_decode(bytes, byte_start)
 		byte_start += max(length, 1)
 	}
 	byte_end := byte_start
 	shown_cells := 0
-	for byte_end < len(query) && shown_cells < visible_cells {
-		_, length, _ := text_encoding.character_decode(query, byte_end)
+	for byte_end < len(bytes) && shown_cells < visible_cells {
+		_, length, _ := text_encoding.character_decode(bytes, byte_end)
 		byte_end += max(length, 1)
 		shown_cells += 1
 	}
-	interface.draw_text(table, query_left, text_y, string(query[byte_start:byte_end]), tokens.text_strong)
-	caret_x := query_left + (caret_cells - skip_cells) * graphics.CELL_WIDTH
-	interface.draw_rectangle(table, caret_x, text_y, CARET_WIDTH, graphics.CELL_HEIGHT, tokens.text_strong)
+	interface.draw_text(table, field_left, text_y, string(bytes[byte_start:byte_end]), tokens.text_strong)
+	if focused {
+		caret_x := field_left + (caret_cells - skip_cells) * graphics.CELL_WIDTH
+		interface.draw_rectangle(table, caret_x, text_y, CARET_WIDTH, graphics.CELL_HEIGHT, tokens.text_strong)
+	}
+}
+
+// search_note gives the note of the search field: the index of the active
+// match and the count ("2 of 5", or "no match") with a typed query, and
+// whether the search keeps the case of the letters.
+search_note :: proc "contextless" (buffer: []u8) -> (note: string, color: graphics.Color) {
+	writer := system.Writer{buffer = buffer}
+	color = tokens.text_dim
+	if search.query_count > 0 {
+		if search.match_count == 0 {
+			system.write_part(&writer, "no match")
+			color = tokens.failed
+		} else {
+			system.write_number(&writer, u64(search.active_match + 1))
+			system.write_part(&writer, " of ")
+			system.write_number(&writer, u64(search.match_count))
+		}
+	}
+	if search.match_case {
+		system.write_part(&writer, writer.count > 0 ? ", match case" : "match case")
+	}
+	return system.written(&writer), color
+}
+
+// search_bar_draw draws the fields of the bar of the top band that is
+// open: the search field and the replacement field beside it, or the
+// field of a line number.
+search_bar_draw :: proc "contextless" (table: ^interface.Draw_Table, boxes: Window_Boxes) {
+	switch field_focus {
+	case .Text:
+	case .Find, .Replace:
+		note_buffer: [48]u8
+		note, note_color := search_note(note_buffer[:])
+		query := text_model.search_query_bytes(&search)
+		field_draw(table, area_of(boxes.search_field), query, search.query_caret, "find", note, note_color, field_focus == .Find)
+		if replace_shown {
+			field_draw(table, area_of(boxes.replace_field), replacement.bytes[:replacement.count], replacement.caret, "replace with", "", {}, field_focus == .Replace)
+		}
+	case .Line_Number:
+		note_buffer: [48]u8
+		note := system.format(note_buffer[:], "1 to ", u64(layout.line_count))
+		field_draw(table, area_of(boxes.line_field), line_number.bytes[:line_number.count], line_number.caret, "line number", note, tokens.text_dim, true)
+	}
 }
 
 // The boxes of the window whose rectangles a frame reads after the solve.
 Window_Boxes :: struct {
-	top_band, search_field, state_label, editor, gutter, text_view, scroll_bar, divider, versions, status, status_problem, status_position, action_bar: box_layout.Box_Index,
+	top_band, search_field, replace_field, line_field, state_label, editor, gutter, text_view, scroll_bar, divider, versions, status, status_problem, status_position, action_bar: box_layout.Box_Index,
 }
 
 // The identity of the divider: its state keeps the split ratio across
@@ -1279,23 +1856,6 @@ state_words :: proc "contextless" () -> (words: string, color: graphics.Color) {
 	return "kept", tokens.expected
 }
 
-// line_start_row gives the first display row of the line of a row: a
-// binary search, as the rows are in the order of their lines, so a frame
-// never walks the rows of a long line.
-line_start_row :: proc "contextless" (row: int) -> int {
-	line := layout.rows[row].line
-	low, high := 0, row
-	for low < high {
-		middle := (low + high) / 2
-		if layout.rows[middle].line < line {
-			low = middle + 1
-		} else {
-			high = middle
-		}
-	}
-	return low
-}
-
 // layout_build makes the layout tree of the window at its size, and solves
 // it. The workspace is split by the ratio of the divider when the pane of
 // the versions is shown.
@@ -1303,10 +1863,23 @@ layout_build :: proc "contextless" (window: ^display.Window, table: ^interface.D
 	width := i32(clamp(window.width, 0, box_layout.LENGTH_LIMIT))
 	height := i32(clamp(window.height, 0, box_layout.LENGTH_LIMIT))
 	_ = box_layout.tree_begin(&box_tree, width, height, {label = "edit", child_axis = .Y})
-	// The top band: the search field takes the room while search is open,
-	// and the state label sits at the right.
+	// The top band: the fields of the open bar share the room, and the
+	// state label sits at the right.
 	boxes.top_band, _ = box_layout.box_open(&box_tree, {size = band(TOP_BAND_HEIGHT), child_axis = .X, cross_align = .Center, padding = {.X = tokens.gap, .Y = 0}, gap = tokens.gap})
-	boxes.search_field, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(search.active ? SEARCH_BAR_HEIGHT : 0)}})
+	field_size := [box_layout.Axis]box_layout.Size{.X = box_layout.fill(), .Y = box_layout.px(SEARCH_BAR_HEIGHT)}
+	switch field_focus {
+	case .Text:
+		// An empty box that takes the room, so the state label stays at
+		// the right.
+		boxes.search_field, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(0)}})
+	case .Find, .Replace:
+		boxes.search_field, _ = box_layout.box_add(&box_tree, {size = field_size})
+		if replace_shown {
+			boxes.replace_field, _ = box_layout.box_add(&box_tree, {size = field_size})
+		}
+	case .Line_Number:
+		boxes.line_field, _ = box_layout.box_add(&box_tree, {size = field_size})
+	}
 	if state_label_words != "" {
 		boxes.state_label, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.text_size(tokens.gap), .Y = box_layout.px(STATE_LABEL_HEIGHT)}, text_width = i32(interface.text_measured_width(table, {}, state_label_words))})
 	}
@@ -1432,9 +2005,17 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	problem := window_problem_texts[problem_shown]
 	state_label_words, state_label_color := state_words()
 	caret_row := text_model.row_of(&layout, text.caret)
-	column := text_model.column_of(&layout, &text, caret_row, text.caret) + (caret_row - line_start_row(caret_row)) * ROW_COLUMNS
-	position_buffer: [80]u8
-	position := system.format(position_buffer[:], "line ", u64(layout.rows[caret_row].line) + 1, ", column ", u64(column) + 1, ", ", u64(text_model.text_length(&text)), " bytes")
+	caret_line := layout.rows[caret_row].line
+	position_buffer: [96]u8
+	// The bytes of the text, or of the selection of the bytes of the text:
+	// one fact, never twice.
+	selected := text_model.selection_count(&text)
+	position: string
+	if selected > 0 {
+		position = system.format(position_buffer[:], "line ", u64(caret_line) + 1, ", column ", u64(caret_column()) + 1, ", ", u64(selected), " of ", u64(text_model.text_length(&text)), " bytes selected")
+	} else {
+		position = system.format(position_buffer[:], "line ", u64(caret_line) + 1, ", column ", u64(caret_column()) + 1, ", ", u64(text_model.text_length(&text)), " bytes")
+	}
 	boxes := layout_build(window, table, split_ratio, state_label_words, position, problem)
 
 	// The surfaces: the bands on the card surface, the text on the
@@ -1468,13 +2049,19 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 	end_row := min(top_row + visible_rows, layout.row_count)
 	for row in top_row ..< end_row {
 		y := text_top + (row - top_row) * graphics.CELL_HEIGHT
+		on_caret_line := layout.rows[row].line == caret_line
+		// The line of the caret is on the card surface while nothing is
+		// selected: a selection shows its own place.
+		if on_caret_line && first == last {
+			interface.draw_rectangle(table, text_left, y, text_view.width, graphics.CELL_HEIGHT, tokens.surface_card)
+		}
 		if text_model.row_first_of_line(&layout, row) {
 			number: [12]u8
-			interface.draw_text_right(table, text_left - graphics.CELL_WIDTH, y, system.format(number[:], u64(layout.rows[row].line) + 1), tokens.text_dim)
+			interface.draw_text_right(table, text_left - graphics.CELL_WIDTH, y, system.format(number[:], u64(layout.rows[row].line) + 1), on_caret_line ? tokens.text_strong : tokens.text_dim)
 		}
 		row_draw(table, row, y, first, last)
 	}
-	if !search.active && caret_row >= top_row && caret_row < end_row {
+	if field_focus == .Text && caret_row >= top_row && caret_row < end_row {
 		caret_column := text_model.column_of(&layout, &text, caret_row, text.caret)
 		interface.draw_rectangle(table, text_left + caret_column * graphics.CELL_WIDTH, text_top + (caret_row - top_row) * graphics.CELL_HEIGHT, CARET_WIDTH, graphics.CELL_HEIGHT, tokens.text_strong)
 	}
@@ -1487,9 +2074,7 @@ draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Res
 		versions_draw(table, area_of(boxes.versions))
 	}
 
-	if search.active {
-		search_bar_draw(table, area_of(boxes.search_field))
-	}
+	search_bar_draw(table, boxes)
 	if state_label_words != "" {
 		state_label := area_of(boxes.state_label)
 		interface.draw_rectangle(table, state_label.x, state_label.y, state_label.width, state_label.height, tokens.surface_track)
@@ -1604,6 +2189,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					pointer_buttons_before = event.buttons
 				}
 			case .Key:
+				// A release of Shift carries the modifiers without it, so
+				// the last key event says whether Shift is held.
+				modifiers_held = event.modifiers
 				if !event.pressed {
 					continue
 				}
@@ -1662,3 +2250,4 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 	}
 }
+

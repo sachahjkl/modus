@@ -46,6 +46,10 @@ Search :: struct {
 	match_count:       int,
 	active_match:      int, // Index in matches[:match_count], or -1 when there is no match.
 	matches_truncated: bool, // True if the text had more matches than the caller's match budget held.
+	// A letter of ASCII matches its other case unless this is set. A
+	// character past ASCII matches only itself: a fold of each script
+	// needs the tables of Unicode, which the system does not carry.
+	match_case:        bool,
 	tier_moves:        u64, // Visible counter of moves onto or growths of external_matches.
 }
 
@@ -144,7 +148,11 @@ search_recompute :: proc "contextless" (search: ^Search, text: ^Text, from_place
 	for place <= limit {
 		matched := true
 		for offset in 0 ..< query_length {
-			if byte_at(text, place + offset) != search.query[offset] {
+			found, wanted := byte_at(text, place + offset), search.query[offset]
+			if !search.match_case {
+				found, wanted = ascii_lower(found), ascii_lower(wanted)
+			}
+			if found != wanted {
 				matched = false
 				break
 			}
@@ -375,4 +383,93 @@ search_first_match_overlapping :: proc "contextless" (search: ^Search, start: in
 		}
 	}
 	return low
+}
+// ascii_lower gives the lower case of a letter of ASCII, and each other
+// byte as it is: a byte of a character past ASCII is never a letter of
+// ASCII, so a match never starts or ends inside a character.
+@(private = "file")
+ascii_lower :: proc "contextless" (value: u8) -> u8 {
+	if value >= 'A' && value <= 'Z' {
+		return value + ('a' - 'A')
+	}
+	return value
+}
+
+// search_match_case_set chooses whether a match keeps the case of the
+// letters, and finds the matches again from the origin of the search.
+search_match_case_set :: proc "contextless" (search: ^Search, text: ^Text, match_case: bool) {
+	search.match_case = match_case
+	if search.query_count > 0 {
+		search_recompute(search, text, search.origin, true)
+	}
+}
+
+// replacement_valid says if bytes can replace a match: text of one line,
+// as a query is. An empty replacement removes the match.
+replacement_valid :: proc "contextless" (bytes: []u8) -> bool {
+	return len(bytes) == 0 || search_query_valid(bytes)
+}
+
+// search_replace_active replaces the active match with the replacement,
+// then makes the next match after it active and puts the caret there.
+// Empty: no match is active. Not_Text: the replacement is not one line of
+// text. Too_Long: the text cannot grow. A refusal changes nothing.
+search_replace_active :: proc "contextless" (search: ^Search, text: ^Text, replacement: []u8) -> Edit_Problem {
+	if search.query_count == 0 || search.active_match < 0 || search.active_match >= search.match_count {
+		return .Empty
+	}
+	if !replacement_valid(replacement) {
+		return .Not_Text
+	}
+	first := int(search.matches[search.active_match])
+	last := first + search.query_count
+	if last > text_length(text) {
+		return .Empty
+	}
+	if len(replacement) > search.query_count && !room_for(text, len(replacement) - search.query_count) {
+		return .Too_Long
+	}
+	bytes_remove_at(text, first, last)
+	if len(replacement) > 0 {
+		bytes_insert_at(text, first, replacement)
+	}
+	after := first + len(replacement)
+	text.caret, text.anchor, text.has_goal = after, after, false
+	search.origin = after
+	search_recompute(search, text, after, true)
+	return .None
+}
+
+// search_replace_all replaces each match that the last search found, in
+// one pass from the last match to the first, so the gap moves over the text
+// once. The caret goes after the first replacement. A refusal (Empty,
+// Not_Text, Too_Long) changes nothing. truncated: the search kept fewer
+// matches than the text has (matches_truncated), and those after them stay.
+search_replace_all :: proc "contextless" (search: ^Search, text: ^Text, replacement: []u8) -> (replaced: int, truncated: bool, problem: Edit_Problem) {
+	if search.query_count == 0 || search.match_count == 0 {
+		return 0, false, .Empty
+	}
+	if !replacement_valid(replacement) {
+		return 0, false, .Not_Text
+	}
+	difference := len(replacement) - search.query_count
+	if difference > 0 {
+		if search.match_count > (max(int) - text_length(text)) / difference || !room_for(text, search.match_count * difference) {
+			return 0, false, .Too_Long
+		}
+	}
+	truncated = search.matches_truncated
+	for index := search.match_count - 1; index >= 0; index -= 1 {
+		first := int(search.matches[index])
+		bytes_remove_at(text, first, first + search.query_count)
+		if len(replacement) > 0 {
+			bytes_insert_at(text, first, replacement)
+		}
+	}
+	replaced = search.match_count
+	after := int(search.matches[0]) + len(replacement)
+	text.caret, text.anchor, text.has_goal = after, after, false
+	search.origin = after
+	search_recompute(search, text, after, false)
+	return replaced, truncated, .None
 }

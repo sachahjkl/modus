@@ -192,7 +192,7 @@ action_bar_face_count :: proc "contextless" (item: ^Action_Bar_Item) -> int {
 KEY_SPACE :: 0x39
 
 // action_bar_key_of gives the key that a press on an item gives its
-// process, from its faces: a modifier ("Shift", "Ctrl"), then one key: a
+// process, from its faces: a modifier ("Shift", "Ctrl", "Alt"), then one key: a
 // name of a key ("Enter", "Tab", "Esc", "Backspace", "Delete", "Space",
 // "Home", "End", "Up", "Down", "Left", "Right", "Page Up", "Page Down"), or
 // one printable ASCII character, which gives the character with the code
@@ -210,6 +210,8 @@ action_bar_key_of :: proc "contextless" (item: ^Action_Bar_Item) -> (press: Key_
 			press.modifiers |= display.MODIFIER_SHIFT
 		case "Ctrl":
 			press.modifiers |= display.MODIFIER_CONTROL
+		case "Alt":
+			press.modifiers |= display.MODIFIER_ALT
 		case:
 			return {}, false
 		}
