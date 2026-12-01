@@ -302,7 +302,14 @@ the_facts_of_edit_write_the_lines_of_before :: proc(t: ^testing.T) {
 			facts_expect_line(t, render(t, file, "Walk_Refused", {{"action", action}, {"walk_problem", problem}}), line_of_before("edit: ", action, ": ", problem))
 		}
 	}
-	facts_expect_text_fields_last(t, file, text_bytes_most_of({"action", 4}, {"replaced_words", u32(len(replaced_words[1]))}, {"walk_problem", u32(len(problems[1]))}, {"cause", 63}))
+	// The longest name of a command on the lines of the selection is "duplicate".
+	commands := [3]string{"indent", "duplicate", "move up"}
+	for command in commands {
+		for size in UNIT_VALUES {
+			facts_expect_line(t, render(t, file, "Lines_Changed", {{"length", size}, {"caret", u64(7)}, {"command", command}}), line_of_before("edit: ", command, ": the text has ", size, " bytes, the caret at byte ", u64(7)))
+		}
+	}
+	facts_expect_text_fields_last(t, file, text_bytes_most_of({"action", 4}, {"replaced_words", u32(len(replaced_words[1]))}, {"walk_problem", u32(len(problems[1]))}, {"cause", 63}, {"command", u32(len("duplicate"))}))
 }
 
 // The facts of the terminal: the counts at their edges, the longest name of
