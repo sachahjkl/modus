@@ -142,32 +142,32 @@ result_snapshot_drops_partial_row_and_sorts_deterministically :: proc(t: ^testin
 	// Sort col 0 ascending: -5, 2.5, 10, NULL (NULLs always last).
 	testing.expect(t, snapshot_sort_by_column(snap, 0, .Ascending))
 	buf: [64]u8
-	t0, a0, k0, _ := snapshot_cell_display(snap, 0, 0, buf[:])
+	t0, a0, k0 := snapshot_cell_display(snap, 0, 0, buf[:])
 	testing.expect(t, t0 == "-5" && a0 == .Right && k0 == .Integer)
-	t1, a1, k1, _ := snapshot_cell_display(snap, 1, 0, buf[:])
+	t1, a1, k1 := snapshot_cell_display(snap, 1, 0, buf[:])
 	testing.expect(t, t1 == "2.5" && a1 == .Right && k1 == .Real_Bits)
-	t2, _, _, _ := snapshot_cell_display(snap, 2, 0, buf[:])
+	t2, _, _ := snapshot_cell_display(snap, 2, 0, buf[:])
 	testing.expect_value(t, t2, "10")
-	t3, a3, k3, _ := snapshot_cell_display(snap, 3, 0, buf[:])
+	t3, a3, k3 := snapshot_cell_display(snap, 3, 0, buf[:])
 	testing.expect(t, t3 == "NULL" && a3 == .Left && k3 == .Null)
 
 	// Sort col 0 descending: 10, 2.5, -5, NULL (NULLs still last).
 	testing.expect(t, snapshot_sort_by_column(snap, 0, .Descending))
-	t0, _, _, _ = snapshot_cell_display(snap, 0, 0, buf[:])
+	t0, _, _ = snapshot_cell_display(snap, 0, 0, buf[:])
 	testing.expect_value(t, t0, "10")
-	t3, _, _, _ = snapshot_cell_display(snap, 3, 0, buf[:])
+	t3, _, _ = snapshot_cell_display(snap, 3, 0, buf[:])
 	testing.expect_value(t, t3, "NULL")
 
 	// Sort direction .None restores original order (row 0 = NULL).
 	testing.expect(t, snapshot_sort_by_column(snap, 0, .None))
-	t0, _, _, _ = snapshot_cell_display(snap, 0, 0, buf[:])
+	t0, _, _ = snapshot_cell_display(snap, 0, 0, buf[:])
 	testing.expect_value(t, t0, "NULL")
 
 	// Sort col 1 ascending: alpha, beta, gamma, <16 B> (TEXT < BLOB).
 	testing.expect(t, snapshot_sort_by_column(snap, 1, .Ascending))
-	t0, _, _, _ = snapshot_cell_display(snap, 0, 1, buf[:])
+	t0, _, _ = snapshot_cell_display(snap, 0, 1, buf[:])
 	testing.expect_value(t, t0, "alpha")
-	t3, a3, k3, _ = snapshot_cell_display(snap, 3, 1, buf[:])
+	t3, a3, k3 = snapshot_cell_display(snap, 3, 1, buf[:])
 	testing.expect(t, t3 == "<16 B>" && a3 == .Right && k3 == .Blob)
 }
 
@@ -287,6 +287,7 @@ worker_sync_handles_vacuum_shrink_and_post_error_dirty_pages :: proc(t: ^testing
 		fail_commit:     bool,
 		marked_synced:   bool,
 		writes:          int,
+		result_too_large: bool,
 		set_size_called: bool,
 		set_size_value:  u64,
 		committed_bytes: u64,
@@ -318,8 +319,15 @@ worker_sync_handles_vacuum_shrink_and_post_error_dirty_pages :: proc(t: ^testing
 		) -> call_outcome.Call_Outcome {
 			m := (^Mock_State)(ud)
 			summary^ = {dirty_pages = u64(m.dirty_count), database_bytes = m.new_db_size}
+			if m.result_too_large {
+				// pkgs/sqlite/sqlite_entry.c of lexpkgs: the cells place (argument 4) has
+				// room for 64 rows, the result needs 65; value is the room, not a place in the SQL.
+				err^ = errors.Error_Record{kind = i64(errors.Kind.Too_Small), argument = 4, value = 64, limit = 65}
+				diag_count^ = 0
+				return .Budget_Or_Capacity_Exhausted
+			}
 			if m.fail_execute {
-				// Matches modus_sqlite_entry.c: argument=1 (sql param), value=byte offset on line 2.
+				// pkgs/sqlite/sqlite_entry.c of lexpkgs: argument=1 (sql param), value=byte offset on line 2.
 				err^ = errors.error_make(.Bad_Value, .None, 1, 14)
 				diag_count^ = 0
 				return .Argument_Refused
@@ -415,6 +423,16 @@ worker_sync_handles_vacuum_shrink_and_post_error_dirty_pages :: proc(t: ^testing
 	testing.expect(t, err_valid && err_line == 2 && err_col == 5, "multi-line error offset maps to line 2 column 5")
 	testing.expect_value(t, string(scratch.diagnostic[:diag_len]), "no such table: missing")
 	testing.expect(t, mock.marked_synced, "residual dirty pages after SQL error must still be synced")
+
+	// 4. A result that does not fit is refused with Too_Small: its own problem,
+	// and its value, the room of the place, is no place in the SQL.
+	mock.fail_execute = false
+	mock.result_too_large = true
+	mock.dirty_count = 0
+	outcome, prob, err_off, _, _ = worker_execute_and_sync(&bridge, &sync, "SELECT * FROM t;", db_buf, &db_size, false, snap, scratch)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted)
+	testing.expect_value(t, prob, Problem_Kind.Result_Too_Large)
+	testing.expect_value(t, err_off, i32(-1))
 }
 
 @(test)

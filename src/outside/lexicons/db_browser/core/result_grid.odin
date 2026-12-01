@@ -96,7 +96,6 @@ snapshot_populate_query :: proc "contextless" (
 	snap.database_bytes = summary.database_bytes
 	snap.changes = summary.changes
 	snap.has_rows = summary.has_rows != 0
-	snap.truncated_rows = summary.truncated_rows != 0
 
 	col_count := min(len(columns), SNAPSHOT_MAX_COLUMNS)
 	snap.column_count = col_count
@@ -138,7 +137,7 @@ snapshot_populate_query :: proc "contextless" (
 	tmp: [96]u8
 	for r in 0 ..< sample_rows {
 		for c in 0 ..< col_count {
-			text, _, _, _ := snapshot_cell_display(snap, r, c, tmp[:])
+			text, _, _ := snapshot_cell_display(snap, r, c, tmp[:])
 			needed := i32(len(text) * COLUMN_CHAR_WIDTH + 20)
 			if needed > snap.column_widths[c] {
 				snap.column_widths[c] = min(needed, COLUMN_MAX_WIDTH)
@@ -185,37 +184,36 @@ snapshot_cell_display :: proc "contextless" (
 	visual_row: int,
 	col: int,
 	out: []u8,
-) -> (text: string, alignment: Cell_Alignment, kind: Value_Kind, truncated: bool) {
+) -> (text: string, alignment: Cell_Alignment, kind: Value_Kind) {
 	cell, ok := snapshot_cell_at(snap, visual_row, col)
 	if !ok {
-		return "", .Left, .None, false
+		return "", .Left, .None
 	}
 	vk, vk_ok := value_kind_of_word(cell.value_kind)
 	if !vk_ok {
-		return "", .Left, .None, false
+		return "", .Left, .None
 	}
-	truncated = cell.truncated != 0
 	switch vk {
 	case .None:
-		return "", .Left, .None, false
+		return "", .Left, .None
 	case .Null:
-		return string(out[:copy(out, "NULL")]), .Left, .Null, false
+		return string(out[:copy(out, "NULL")]), .Left, .Null
 	case .Integer:
-		return format_i64(cell.integer_or_bits, out), .Right, .Integer, false
+		return format_i64(cell.integer_or_bits, out), .Right, .Integer
 	case .Real_Bits:
-		return format_f64_bits(u64(cell.integer_or_bits), out), .Right, .Real_Bits, false
+		return format_f64_bits(u64(cell.integer_or_bits), out), .Right, .Real_Bits
 	case .Text:
 		start := int(cell.payload_offset)
 		length := int(cell.payload_length)
 		if start < 0 || length < 0 || start > snap.payload_len || length > snap.payload_len - start {
-			return "", .Left, .Text, truncated
+			return "", .Left, .Text
 		}
 		written := sanitize_single_line_text(snap.payload[start:][:length], out)
-		return string(out[:written]), .Left, .Text, truncated
+		return string(out[:written]), .Left, .Text
 	case .Blob:
-		return format_blob_badge(cell.integer_or_bits, out), .Right, .Blob, truncated
+		return format_blob_badge(cell.integer_or_bits, out), .Right, .Blob
 	}
-	return "", .Left, .None, false
+	return "", .Left, .None
 }
 
 // next_sort_direction cycles None -> Ascending -> Descending -> None on header clicks.

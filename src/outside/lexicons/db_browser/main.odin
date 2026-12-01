@@ -885,7 +885,7 @@ draw_result_grid :: proc "contextless" (frame: ^interface.Frame, lay: ^core.Wind
 		for c in 0 ..< snap.column_count {
 			cw := int(snap.column_widths[c])
 			if x + cw > int(body.x) && x < int(body.x + body.width) {
-				txt, align, kind, _ := core.snapshot_cell_display(snap, vr, c, cell_buf[:])
+				txt, align, kind := core.snapshot_cell_display(snap, vr, c, cell_buf[:])
 				color := (kind == .Null || kind == .Blob) ? tokens.text_dim : tokens.text
 				cell_room := max(cw - 12, 0)
 				fitted := interface.text_fit(table, {}, txt, cell_room)
@@ -948,7 +948,7 @@ draw_frame :: proc "contextless" (window: ^display.Window) -> interface.Action_B
 			left_color = session.mode == .Versions ? tokens.warning : tokens.text_dim
 		case .No_Store, .Store_Revoked, .Read_Only:
 			left_color = tokens.warning
-		case .Store_Write_Refused, .Database_Too_Large, .Database_Damaged, .Engine_Unavailable, .Engine_Crashed, .Engine_Timeout, .Sql_Error, .Out_Of_Budget, .Queue_Full, .Version_Unreadable, .Store_Pick_Unavailable, .Selection_Too_Long, .Editor_Full:
+		case .Store_Write_Refused, .Database_Too_Large, .Database_Damaged, .Engine_Unavailable, .Engine_Crashed, .Engine_Timeout, .Sql_Error, .Out_Of_Budget, .Queue_Full, .Version_Unreadable, .Store_Pick_Unavailable, .Selection_Too_Long, .Editor_Full, .Result_Too_Large:
 			left_color = tokens.failed
 		}
 		interface.draw_text(

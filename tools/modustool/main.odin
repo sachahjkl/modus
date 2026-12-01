@@ -195,6 +195,7 @@ COMMANDS :: [?]foundation.Command {
 	// `_Static_assert` size and offset checks derived from Odin's `size_of` and `offset_of`.
 	//
 	// - `output-dir`: target directory where the C11 header files are written.
+	{name = "c-module", about = "c-module <recipe> <source root> <out>: build the C module of the recipe of a C package (pkgs/<name>/<name>.recipe of lexpkgs) over its patched source with clang, check it and convert it with its manifest", run = build.run_c_module},
 	{name = "c-headers", about = "c-headers <output-dir>: generate self-contained C11 contract headers (modus_types.h, modus_operation.h, modus_errors.h, modus_call_outcome.h, modus_ring.h, modus_module.h) with _Static_assert sizeof and offsetof checks", run = build.run_c_headers},
 	{name = "module-disk", about = "module-disk <disk file to write> <module file> [<module file> ...]: write a data disk whose store `module_files` holds each module file under the name of its file, with the debug object `<name>.debug` beside it under the hash of the module, and print the line of the console that starts each one", run = build.run_module_disk},
 	{name = "module-build", about = "module-build <folder of the module> [--system <folder of the system>] [--out <folder of the outputs>]: build one module from a folder outside the repository, with its module description `" + foundation.MODULE_DESCRIPTION_FILE_NAME + "`: write <name>.module and <name>.debug, and print the hash of the module and the names of its exports", run = build.run_module_build},

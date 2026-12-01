@@ -1,9 +1,8 @@
 // The part of the interface of SQLite 3 that a VFS implements, with the
-// layout and the values of sqlite3.h. A build with the SQLite source defines
-// MODUS_VFS_WITH_SQLITE and reads sqlite3.h itself; the host test of the
-// adapter reads this file, and compares both when sqlite3.h is at hand.
-#ifndef MODUS_SQLITE3_ABI_H
-#define MODUS_SQLITE3_ABI_H
+// layout and the values of sqlite3.h, for the store VFS of the test programs
+// (store_vfs.h). The test programs hold no SQLite.
+#ifndef SQLITE3_VFS_INTERFACE_H
+#define SQLITE3_VFS_INTERFACE_H
 
 typedef long long int sqlite3_int64;
 typedef const char *sqlite3_filename;

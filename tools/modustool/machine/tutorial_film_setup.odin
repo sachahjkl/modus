@@ -31,8 +31,6 @@ import "modustool:cache_server"
 import "modustool:foundation"
 
 TUTORIAL_DB_BROWSER_DIR :: "src/outside/lexicons/db_browser"
-TUTORIAL_C_PROGRAMS_DIR :: "src/outside/c_programs"
-TUTORIAL_SQLITE_RECIPE :: "src/outside/c_programs/recipes/sqlite.recipe"
 
 // Deterministic seed SQL that creates generation v1 of main.db before the
 // interactive INSERT in the tutorial film creates v2.
@@ -303,98 +301,14 @@ tutorial_evaluate_lexicon_recipe :: proc(lexicon_lex: string, here_hash: blake3.
 	return workspace.evaluation.recipes[int(result.value.data)].recipe_hash, true
 }
 
-// tutorial_build_sqlite_module compiles src/outside/c_programs/recipes/sqlite.recipe
-// against SQLITE_SOURCE and converts the linked object with sqlite.manifest.
+// tutorial_build_sqlite_module builds the sqlite module of lexpkgs with the
+// one C build of the tool (build.c_world_build_recipe_module).
 tutorial_build_sqlite_module :: proc(work_dir: string, allocator := context.allocator) -> (bytes: []u8, ok: bool) {
-	sqlite_root := os.get_env("SQLITE_SOURCE", context.temp_allocator)
-	if sqlite_root == "" {
-		fmt.eprintln("modustool: tutorial: SQLITE_SOURCE is not set in the environment (run inside `nix develop`)")
-		return nil, false
-	}
-	recipe_bytes, recipe_err := os.read_entire_file(TUTORIAL_SQLITE_RECIPE, context.temp_allocator)
-	if recipe_err != nil {
-		fmt.eprintfln("modustool: tutorial: cannot read %s: %v", TUTORIAL_SQLITE_RECIPE, recipe_err)
-		return nil, false
-	}
-	flags := make([dynamic]string, context.temp_allocator)
-	include_flags := make([dynamic]string, context.temp_allocator)
-	sources := make([dynamic]string, context.temp_allocator)
-	manifest_path := ""
-
-	for line in strings.split_lines(string(recipe_bytes), context.temp_allocator) {
-		trimmed := strings.trim_space(line)
-		if trimmed == "" || strings.has_prefix(trimmed, "#") {
-			continue
-		}
-		colon := strings.index(trimmed, ": ")
-		if colon <= 0 {
-			continue
-		}
-		key := trimmed[:colon]
-		value := trimmed[colon + 2:]
-		switch key {
-		case "flag":
-			append(&flags, value)
-		case "define":
-			append(&flags, strings.concatenate({"-D", value}, context.temp_allocator))
-		case "include":
-			append(&include_flags, "-I", strings.concatenate({TUTORIAL_C_PROGRAMS_DIR, "/", value}, context.temp_allocator))
-		case "compile":
-			append(&sources, strings.concatenate({sqlite_root, "/", value}, context.temp_allocator))
-		case "adapter":
-			append(&sources, strings.concatenate({TUTORIAL_C_PROGRAMS_DIR, "/", value}, context.temp_allocator))
-		case "manifest":
-			manifest_path = strings.concatenate({TUTORIAL_C_PROGRAMS_DIR, "/", value}, context.temp_allocator)
-		}
-	}
-	append(&flags, ..include_flags[:])
-	append(&flags, "-I", sqlite_root)
-
-	obj_dir := foundation.join(work_dir, "/sqlite_build")
-	foundation.reset_folder(obj_dir) or_return
-
-	objects := make([dynamic]string, context.temp_allocator)
-	for source, index in sources {
-		obj := fmt.tprintf("%s/unit_%d.o", obj_dir, index)
-		cmd := make([dynamic]string, context.temp_allocator)
-		append(&cmd, "clang")
-		append(&cmd, ..flags[:])
-		append(&cmd, "-c", "-o", obj, source)
-		foundation.run(cmd[:]) or_return
-		append(&objects, obj)
-	}
-	combined := foundation.join(obj_dir, "/combined.o")
-	link_cmd := make([dynamic]string, context.temp_allocator)
-	append(&link_cmd, "ld.lld", "-r", "-o", combined)
-	append(&link_cmd, ..objects[:])
-	foundation.run(link_cmd[:]) or_return
-
-	elf, elf_err := os.read_entire_file(combined, context.temp_allocator)
-	if elf_err != nil {
-		fmt.eprintfln("modustool: tutorial: cannot read %s: %v", combined, elf_err)
-		return nil, false
-	}
-	manifest_bytes, man_err := os.read_entire_file(manifest_path, context.temp_allocator)
-	if man_err != nil {
-		fmt.eprintfln("modustool: tutorial: cannot read %s: %v", manifest_path, man_err)
-		return nil, false
-	}
-	manifest, man_problem := build.manifest_parse(string(manifest_bytes))
-	if man_problem != "" {
-		fmt.eprintfln("modustool: tutorial: sqlite.manifest refused: %s", man_problem)
-		return nil, false
-	}
-	mod_file, converted := build.convert_elf_with_manifest(elf, manifest, nil)
-	defer delete(mod_file)
-	if !converted || module.validate(mod_file) != .None {
-		fmt.eprintln("modustool: tutorial: sqlite.module conversion or validation failed")
-		return nil, false
-	}
-	return slice.clone(mod_file, allocator), true
+	return build.c_world_build_recipe_module(.Sqlite, work_dir, allocator)
 }
 
-// ABI records matching src/outside/c_programs/sqlite/sqlite.manifest for
-// host-side seeding of main.db directly through the built sqlite.module.
+// The records of pkgs/sqlite/sqlite.manifest of lexpkgs, for the host-side
+// seeding of main.db directly through the built sqlite.module.
 @(private = "file")
 Tutorial_Sqlite_Open_Options :: struct {
 	fresh:          u8,
@@ -436,8 +350,7 @@ Tutorial_Sqlite_Cell_Row :: struct {
 	row_index:       u32,
 	column_index:    u32,
 	value_kind:      u8,
-	truncated:       u8,
-	reserved:        [6]u8,
+	reserved:        [7]u8,
 	integer_or_bits: i64,
 	payload_offset:  u32,
 	payload_length:  u32,
@@ -451,9 +364,8 @@ Tutorial_Sqlite_Query_Summary :: struct {
 	changes:        i64,
 	dirty_pages:    u64,
 	database_bytes: u64,
-	truncated_rows: u8,
 	has_rows:       u8,
-	reserved:       [6]u8,
+	reserved:       [7]u8,
 }
 #assert(size_of(Tutorial_Sqlite_Query_Summary) == 40)
 
@@ -499,9 +411,9 @@ tutorial_build_initial_main_db :: proc(sqlite_module: []u8, allocator := context
 			}
 		}
 
-		open_addr, open_found := module.export_address(sqlite_module, uintptr(raw_data(memory)), module.export_find(sqlite_module, "session_open"))
-		exec_addr, exec_found := module.export_address(sqlite_module, uintptr(raw_data(memory)), module.export_find(sqlite_module, "session_execute"))
-		close_addr, close_found := module.export_address(sqlite_module, uintptr(raw_data(memory)), module.export_find(sqlite_module, "session_close"))
+		open_addr, open_found := module.export_address(sqlite_module, uintptr(raw_data(memory)), module.export_find(sqlite_module, "sqlite_session_open"))
+		exec_addr, exec_found := module.export_address(sqlite_module, uintptr(raw_data(memory)), module.export_find(sqlite_module, "sqlite_session_execute"))
+		close_addr, close_found := module.export_address(sqlite_module, uintptr(raw_data(memory)), module.export_find(sqlite_module, "sqlite_session_close"))
 		if !open_found || !exec_found || !close_found {
 			return nil, false
 		}
@@ -522,7 +434,7 @@ tutorial_build_initial_main_db :: proc(sqlite_module: []u8, allocator := context
 		err: errors.Error_Record
 		ans := fn_open(&opts, &db_place, &info_place, &err)
 		if ans.outcome != .Succeeded {
-			fmt.eprintfln("modustool: tutorial: sqlite session_open failed (%v)", ans.outcome)
+			fmt.eprintfln("modustool: tutorial: sqlite_session_open failed (%v)", ans.outcome)
 			return nil, false
 		}
 		defer {

@@ -96,7 +96,7 @@ Running unmodified Linux x86-64 Bun inside `src/modules/system/linux/` aligns wi
 | **Stage 1 (Guest storage & quota)** | Wire writable store-backed `virtio-blk` into `src/modules/system/linux/` and raise `linux` store/RAM limits via plan values. | Persistent rootfs + offline `bun run` / `bun test` with `JSC_useJIT=0`. |
 | **Stage 2 (Guest network)** | Add `virtio-net` MMIO in `guest_os` translated to `linux`'s explicit `modus:tcp`/`udp` network grants (scoped by destination grants). | `bun install`, `bunx`, and sandboxed dev servers inside the guest. |
 | **Stage 3 (Guest SMP)** | Implement local APIC + multi-vCPU startup in `guest_os` / `linux` (1 thread per vCPU from budget). | Full multi-core Bun bundling, test parallelism, and Linux developer workloads. |
-| **Stage 4 (Optional native embedded JS)** | Package QuickJS-NG (`src/outside/c_programs/recipes/quickjs.recipe`) as a `library: no`, zero-grant call-host module with typed `eval` exports. | Lightweight sandboxed JS for native `modus` web browser or app plugins without booting Linux. |
+| **Stage 4 (Optional native embedded JS)** | Package QuickJS-NG as a C package of lexpkgs (`pkgs/quickjs/quickjs.recipe`) as a `library: no`, zero-grant call-host module with typed `eval` exports. | Lightweight sandboxed JS for native `modus` web browser or app plugins without booting Linux. |
 
 ## Decision points for the owner
 

@@ -1,11 +1,11 @@
-// A key-value store in C over the VFS of SQLite: a B+ tree of pages, read and
+// A key-value store in C over the store VFS: a B+ tree of pages, read and
 // written through the methods of sqlite3_io_methods, with a rollback journal
 // that a later open plays back, as SQLite plays back a hot journal.
 #ifndef MODUS_KV_STORE_H
 #define MODUS_KV_STORE_H
 
 #include "modus_thin_libc.h"
-#include "modus_vfs.h"
+#include "store_vfs.h"
 
 #define KV_PAGE_SIZE 512
 #define KV_PAGE_LIMIT 512

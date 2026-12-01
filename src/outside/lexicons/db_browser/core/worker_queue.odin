@@ -253,8 +253,12 @@ worker_execute_and_sync :: proc "contextless" (
 
 	if outcome != .Succeeded {
 		problem = problem_of_sqlite_outcome(outcome)
-		// modus_sqlite_entry stores sqlite3_error_offset in err.value (-1 when none).
-		if err.value >= 0 {
+		if err.kind == i64(errors.Kind.Too_Small) {
+			// The result does not fit the places of the grid: sqlite writes
+			// nothing, and value holds the room, not a place in the SQL.
+			problem = .Result_Too_Large
+		} else if err.value >= 0 {
+			// For an SQL error, sqlite stores sqlite3_error_offset in value (-1 when none).
 			error_offset = i32(err.value)
 		}
 		// Isolated calls drop non-error append tables on failure; fetch the

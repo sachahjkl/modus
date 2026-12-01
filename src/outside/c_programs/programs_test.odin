@@ -346,8 +346,8 @@ Lock_Level :: enum i64 {
 	Exclusive = 4,
 }
 
-// The place of the size of the first file in a Modus_Vfs_Store: after its
-// name of 64 bytes, its address and its capacity (sqlite/modus_vfs.h).
+// The place of the size of the first file in a Store_Vfs_Store: after its
+// name of 64 bytes, its address and its capacity (sqlite/store_vfs.h).
 FIRST_SLOT_SIZE_OFFSET :: 64 + 8 + 8
 
 Vfs_Fixture :: struct {

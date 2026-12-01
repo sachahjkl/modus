@@ -1,6 +1,6 @@
-// The test programs of the thin libc and of its adapters: a codec that uses
-// the configuration of zstd, a scripting language that uses the configuration
-// of Lua, and a key-value store that uses the VFS of SQLite.
+// The test programs of the thin libc: a codec that uses
+// the heap of the thin libc, a scripting language with the numbers of Lua
+// and an output in lent memory, and a key-value store over the store VFS.
 #ifndef MODUS_C_PROGRAMS_H
 #define MODUS_C_PROGRAMS_H
 
@@ -36,8 +36,8 @@ typedef enum Script_Status {
 #define SCRIPT_STEP_LIMIT 5000000
 
 // Compiles a source to the code of a stack machine and runs it. print writes
-// through lua_writestring; an error writes its line through
-// lua_writestringerror. Each allocation is released before the return.
+// through script_output_write; an error writes its line through
+// script_diagnostic_write. Each allocation is released before the return.
 Script_Status script_run(const char *source, size_t source_count, char *output, size_t output_capacity,
                          char *diagnostic, size_t diagnostic_capacity, Modus_Heap *heap);
 

@@ -3,8 +3,8 @@
 // thin libc, of an adapter or of a test program. An address is an integer: the
 // host test lends the memory and reads it back.
 #include "kv_store.h"
-#include "modus_lua_conf.h"
-#include "modus_vfs.h"
+#include "script_output.h"
+#include "store_vfs.h"
 #include "programs.h"
 
 typedef long long Word;
@@ -254,26 +254,26 @@ Word call_script_run(Word request_address) {
   Script_Status status = script_run(request->source, (size_t)request->source_count, request->output,
                                     (size_t)request->output_capacity, request->diagnostic,
                                     (size_t)request->diagnostic_capacity, request->heap);
-  request->output_length = (Word)modus_lua_output_length();
-  request->diagnostic_length = (Word)modus_lua_diagnostic_length();
+  request->output_length = (Word)script_output_length();
+  request->diagnostic_length = (Word)script_diagnostic_length();
   return status;
 }
 
 Word call_vfs_record_sizes(Word place) {
   Word *sizes = (Word *)place;
-  sizes[0] = (Word)sizeof(Modus_Vfs_Store);
+  sizes[0] = (Word)sizeof(Store_Vfs_Store);
   sizes[1] = (Word)sizeof(sqlite3_vfs);
-  sizes[2] = (Word)sizeof(Modus_Vfs_File);
+  sizes[2] = (Word)sizeof(Store_Vfs_File);
   return 0;
 }
 
 Word call_vfs_store_init(Word store, Word bytes, Word byte_count, Word capacities, Word slot_count, Word seed) {
-  return modus_vfs_store_init((Modus_Vfs_Store *)store, (unsigned char *)bytes, byte_count,
+  return store_vfs_store_init((Store_Vfs_Store *)store, (unsigned char *)bytes, byte_count,
                               (const sqlite3_int64 *)capacities, (int)slot_count, (unsigned long long)seed);
 }
 
 Word call_vfs_make(Word vfs, Word store) {
-  return (Word)modus_vfs_make((sqlite3_vfs *)vfs, (Modus_Vfs_Store *)store, "modus");
+  return (Word)store_vfs_make((sqlite3_vfs *)vfs, (Store_Vfs_Store *)store, "modus");
 }
 
 Word call_vfs_open(Word vfs, Word name, Word file, Word flags) {

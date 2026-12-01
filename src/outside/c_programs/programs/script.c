@@ -1,10 +1,10 @@
-// A scripting language in C, the test program of the configuration of Lua:
+// A scripting language in C, a test program of the thin libc in the manner of
 // a compiler of one pass to the code of a stack machine, with the numbers of
 // Lua 5.4 (integers that wrap, floats, floor division, the modulo of Lua),
 // strings on the heap, and errors that leave through longjmp, as Lua raises
-// them. print writes through lua_writestring of modus_lua_conf.h.
+// them. print writes through script_output_write (script_output.h).
 #include "programs.h"
-#include "modus_lua_conf.h"
+#include "script_output.h"
 
 #define SCRIPT_LOCAL_LIMIT 64
 #define SCRIPT_CONSTANT_LIMIT 256
@@ -106,7 +106,7 @@ typedef struct Script {
 static _Noreturn void script_fail(Script *script, Script_Status status, const char *message) {
   char line[200];
   snprintf(line, sizeof line, "line %d: %s\n", script->line, message);
-  lua_writestringerror("%s", line);
+  script_diagnostic_write("%s", line);
   script->failure = status;
   longjmp(script->escape, 1);
 }
@@ -591,7 +591,7 @@ static size_t value_text(Value value, char *text, size_t capacity) {
   case VALUE_FLOAT:
     count = snprintf(text, capacity, "%.14g", value.number);
     if (text[strspn(text, "-0123456789")] == 0) {
-      text[count++] = lua_getlocaledecpoint();
+      text[count++] = '.';
       text[count++] = '0';
       text[count] = 0;
     }
@@ -728,16 +728,16 @@ static void print_values(Script *script, int count) {
   Value *values = script->stack + script->stack_count - count;
   for (int index = 0; index < count; index++) {
     if (index > 0)
-      lua_writestring("\t", 1);
+      script_output_write("\t", 1);
     if (values[index].kind == VALUE_STRING) {
-      lua_writestring(values[index].string->bytes, values[index].string->length);
+      script_output_write(values[index].string->bytes, values[index].string->length);
     } else {
       char text[64];
       size_t length = value_text(values[index], text, sizeof text);
-      lua_writestring(text, length);
+      script_output_write(text, length);
     }
   }
-  lua_writeline();
+  script_output_write("\n", 1);
   script->stack_count -= count;
 }
 
@@ -875,7 +875,7 @@ Script_Status script_run(const char *source, size_t source_count, char *output, 
                          char *diagnostic, size_t diagnostic_capacity, Modus_Heap *heap) {
   if ((!source && source_count > 0) || !heap)
     return SCRIPT_STATUS_BAD_ARGUMENT;
-  modus_lua_output_bind(output, output_capacity, diagnostic, diagnostic_capacity);
+  script_output_bind(output, output_capacity, diagnostic, diagnostic_capacity);
   Modus_Heap *previous_heap = modus_heap_current();
   modus_heap_use(heap);
   Script *script = malloc(sizeof(Script));
@@ -901,7 +901,7 @@ Script_Status script_run(const char *source, size_t source_count, char *output, 
   } else {
     status = script->failure;
   }
-  if (status == SCRIPT_STATUS_DONE && modus_lua_output_overflowed())
+  if (status == SCRIPT_STATUS_DONE && script_output_overflowed())
     status = SCRIPT_STATUS_OUTPUT_OVERFLOW;
   while (script->allocations) {
     Script_String *next = script->allocations->next_allocation;

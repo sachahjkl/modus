@@ -1,8 +1,8 @@
 {
   lexpkgs = {
     address = "https://github.com/sachahjkl/lexpkgs",
-    commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e",
-    nix_archive_hash = "sha256-to1wplLNmLX/EgGLe4Ox+/v96uW3t0e4JMUOKROBrSc=",
-    tree = blake3:e3656f5b8df738f4449c857c833ac4638c1cb41bd122dff4b9b6fd20c689de54,
+    commit = "5d7b2a7536611e3df0b57031bb9ce6ec2d42ebca",
+    nix_archive_hash = "sha256-zwRoLbkrv6a5U6W03OLq51UkRY/9r5JAXPwlLZ56JyE=",
+    tree = blake3:3f268f455a3c6d1b172f2be926c783e783dcbf4f69e90288bc1852d5913a17a4,
   },
 }

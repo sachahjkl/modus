@@ -39,6 +39,7 @@ Problem_Kind :: enum u8 {
 	Store_Pick_Unavailable = 14,
 	Selection_Too_Long     = 15,
 	Editor_Full            = 16,
+	Result_Too_Large       = 17,
 }
 
 @(rodata)
@@ -60,6 +61,7 @@ PROBLEM_SENTENCES := [Problem_Kind]string {
 	.Store_Pick_Unavailable = "The store picker is not available for this window.",
 	.Selection_Too_Long     = "The selection does not fit the copy buffer.",
 	.Editor_Full            = "The SQL editor buffer is full.",
+	.Result_Too_Large       = "The result was not shown: it has more rows or bytes than the grid holds. Add a LIMIT to the query.",
 }
 
 Version_Entry :: struct {

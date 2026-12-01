@@ -10,6 +10,7 @@ package build
 import "core:fmt"
 import "core:strconv"
 import "core:strings"
+import "modus:contract/errors"
 import module "modus:contract/module"
 import "modus:contract/module_file_writer"
 import op "modus:contract/operation"
@@ -171,6 +172,9 @@ Manifest_Export_Builder :: struct {
 	result:              module.Type,
 	result_detail:       u32,
 	error_record:        u32,
+	// `error_record: errors`: the record is errors.Error_Record of the
+	// contract, which the parser adds once to the records of the manifest.
+	error_record_of_contract: bool,
 }
 
 // manifest_parse parses a strict plain-text language-neutral module manifest.
@@ -271,6 +275,12 @@ manifest_parse :: proc(text: string) -> (manifest: Module_Manifest, problem: str
 			unsigned = builder.unsigned,
 			members  = builder.members[:],
 		}
+	}
+
+	// The record of the contract, added once after the records that the
+	// manifest declares, so their indexes do not move.
+	if contract_problem := manifest_add_contract_error_record(&record_builders, export_builders[:]); contract_problem != "" {
+		return {}, contract_problem
 	}
 
 	// Finalize records.
@@ -736,6 +746,10 @@ manifest_parse_export_line :: proc(line_number: int, line: string, builder: ^Man
 		}
 		builder.has_error_record = true
 		record_name := strings.trim_space(line[len("error_record:"):])
+		if record_name == MANIFEST_CONTRACT_ERROR_RECORD_WORD {
+			builder.error_record_of_contract = true
+			return ""
+		}
 		record_index, record_found := manifest_find_record(records, record_name)
 		if !record_found {
 			return fmt.tprintf("line %d: export %s: error_record `%s` names no declared record", line_number, builder.name, record_name)
@@ -747,6 +761,70 @@ manifest_parse_export_line :: proc(line_number: int, line: string, builder: ^Man
 		return ""
 	}
 	return fmt.tprintf("line %d: unknown directive inside export %s: `%s`", line_number, builder.name, line)
+}
+
+// The word of `error_record:` that names errors.Error_Record of the contract
+// in place of a record of the manifest.
+MANIFEST_CONTRACT_ERROR_RECORD_WORD :: "errors"
+// The name that the record of the contract takes among the records of the
+// manifest, as in the contract package.
+MANIFEST_CONTRACT_ERROR_RECORD_NAME :: "Error_Record"
+
+// manifest_add_contract_error_record adds errors.Error_Record to the records
+// when an export names `error_record: errors`, and points each such export at
+// it. A manifest that also declares a record of that name is refused: two
+// records of one name and two layouts would reach a reader.
+@(private = "file")
+manifest_add_contract_error_record :: proc(records: ^[dynamic]Manifest_Record_Builder, exports: []Manifest_Export_Builder) -> string {
+	first_line := 0
+	for builder in exports {
+		if builder.error_record_of_contract {
+			first_line = builder.line
+			break
+		}
+	}
+	if first_line == 0 {
+		return ""
+	}
+	for record in records {
+		if record.name == MANIFEST_CONTRACT_ERROR_RECORD_NAME {
+			return fmt.tprintf("line %d: the manifest declares the record %s, and the export at line %d names `error_record: errors`: remove the record, the contract gives it", record.line, MANIFEST_CONTRACT_ERROR_RECORD_NAME, first_line)
+		}
+	}
+	Contract_Field :: struct {
+		name:   string,
+		offset: uintptr,
+	}
+	fields := [?]Contract_Field {
+		{"kind", offset_of(errors.Error_Record, kind)},
+		{"unit", offset_of(errors.Error_Record, unit)},
+		{"operation", offset_of(errors.Error_Record, operation)},
+		{"argument", offset_of(errors.Error_Record, argument)},
+		{"value", offset_of(errors.Error_Record, value)},
+		{"limit", offset_of(errors.Error_Record, limit)},
+		{"found", offset_of(errors.Error_Record, found)},
+	}
+	builder := Manifest_Record_Builder {
+		name   = MANIFEST_CONTRACT_ERROR_RECORD_NAME,
+		size   = u32(size_of(errors.Error_Record)),
+		line   = first_line,
+		fields = make([dynamic]Field_Description, context.temp_allocator),
+	}
+	for field in fields {
+		description, _, _, problem := manifest_parse_field_type(first_line, field.name, u32(field.offset), "i64")
+		if problem != "" {
+			return problem
+		}
+		append(&builder.fields, description)
+	}
+	append(records, builder)
+	index := u32(len(records))
+	for &export_builder in exports {
+		if export_builder.error_record_of_contract {
+			export_builder.error_record = index
+		}
+	}
+	return ""
 }
 
 @(private = "file")

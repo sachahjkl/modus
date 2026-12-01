@@ -3,6 +3,7 @@ package build
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "modus:contract/errors"
 import module "modus:contract/module"
 import op "modus:contract/operation"
 import "modus:contract/value_kinds"
@@ -128,6 +129,48 @@ manifest_parse_outcome_without_value :: proc(t: ^testing.T) {
 			testing.expect_value(t, manifest.description.exports[0].error_record, u32(1))
 		}
 	}
+}
+
+// `error_record: errors` names the record of the contract: the parser adds it
+// once, after the records of the manifest, with the layout of
+// errors.Error_Record, and refuses a manifest that declares a record of its
+// name too.
+@(test)
+manifest_parse_contract_error_record :: proc(t: ^testing.T) {
+	clash := "module: m\nabout: Ok.\nrecord Error_Record size=8\n  field c offset=0 type=i64\nexport f\n  about: Test.\n  error_record: errors\n"
+	_, clash_problem := manifest_parse(clash)
+	testing.expect(t, strings.contains(clash_problem, "declares the record Error_Record"), clash_problem)
+
+	unknown := "module: m\nabout: Ok.\nexport f\n  about: Test.\n  error_record: Errors\n"
+	_, unknown_problem := manifest_parse(unknown)
+	testing.expect(t, strings.contains(unknown_problem, "names no declared record"), unknown_problem)
+
+	twice := "module: m\nabout: Ok.\nexport f\n  about: Test.\n  error_record: errors\n  error_record: errors\n"
+	_, twice_problem := manifest_parse(twice)
+	testing.expect(t, strings.contains(twice_problem, "two `error_record:` lines"), twice_problem)
+
+	source := "module: m\nabout: Ok.\nrecord Row size=8\n  field c offset=0 type=i64\nexport f\n  about: Test.\n  param rows: table(Row, append)\n  result: integer\n  error_record: errors\nexport g\n  about: Test.\n  error_record: errors\nexport h\n  about: Test.\n  result: integer\n"
+	manifest, problem := manifest_parse(source)
+	if !testing.expectf(t, problem == "", "refused: %s", problem) {
+		return
+	}
+	records := manifest.description.records
+	if !testing.expect_value(t, len(records), 2) {
+		return
+	}
+	testing.expect_value(t, records[0].name, "Row")
+	testing.expect_value(t, records[1].name, "Error_Record")
+	testing.expect_value(t, records[1].size, u32(size_of(errors.Error_Record)))
+	names := [?]string{"kind", "unit", "operation", "argument", "value", "limit", "found"}
+	if testing.expect_value(t, len(records[1].fields), len(names)) {
+		for name, index in names {
+			testing.expect_value(t, records[1].fields[index].name, name)
+			testing.expect_value(t, records[1].fields[index].offset, u32(index * 8))
+		}
+	}
+	testing.expect_value(t, manifest.description.exports[0].error_record, u32(2))
+	testing.expect_value(t, manifest.description.exports[1].error_record, u32(2))
+	testing.expect_value(t, manifest.description.exports[2].error_record, u32(0))
 }
 
 // Adversarial manifest inputs: edges (0, 1, bound, one past bound, negative)

@@ -1,7 +1,7 @@
-// Compile upstream C library recipes (Lua 5.4.7, zstd 1.5.7, SQLite 3.54.1)
-// using chibicc itself (Stage 1 self-hosted or Stage 0) and the modus native
-// x86-64 assembler instead of host clang (src/md/features/bootstrap.md;
-// src/md/features/c_compiler.md).
+// Compile the recipes of the C packages of lexpkgs (Lua 5.4.7, zstd 1.5.7,
+// SQLite 3.54.1) with chibicc itself (stage 1 self-hosted or stage 0) and
+// the x86-64 assembler of modus in place of the clang of the host
+// (src/md/features/bootstrap.md; src/md/features/c_compiler.md).
 package build
 
 import "core:fmt"
@@ -309,174 +309,135 @@ c_world_assemble_with_manifest :: proc(
 	}
 }
 
-// c_world_build_recipe_with_chibicc compiles one upstream C library recipe
-// (Lua 5.4.7, zstd 1.5.7, or SQLite 3.54.1) using the given chibicc stage
-// module (e.g. Stage 1 self-hosted chibicc) and the modus native x86-64
-// assembler, returning a validated freestanding `.modus` module with its full
-// manifest description and zero host clang or ld.lld invocation.
+// c_world_build_recipe_with_chibicc compiles the recipe of a C package of
+// lexpkgs (Lua 5.4.7, zstd 1.5.7 or SQLite 3.54.1) with the given chibicc
+// stage module (for example the self-hosted stage 1) and the x86-64
+// assembler of modus, and gives a checked module with the description of its
+// manifest. It reads the recipe through the one reader (c_recipe_read) and
+// runs no clang and no ld.lld. work_dir holds the contract headers.
 c_world_build_recipe_with_chibicc :: proc(
 	stage_compiler: []u8,
 	program: C_World_Program,
+	work_dir: string,
 	allocator := context.allocator,
 ) -> (mod_bytes: []u8, report: C_World_Chibicc_Build_Report, ok: bool) {
 	report.program = program
 	spec := C_WORLD_PROGRAM_SPECS[program]
+	if module.validate(stage_compiler) != .None {
+		report.diagnostic = "the compiler stage module is refused by its check"
+		return nil, report, false
+	}
 	source_root := os.get_env(spec.env_var, context.temp_allocator)
 	if source_root == "" {
 		report.diagnostic = fmt.tprintf("%s is not set in the environment", spec.env_var)
 		return nil, report, false
 	}
-	recipe_bytes, recipe_err := os.read_entire_file(spec.recipe_file, context.temp_allocator)
-	if recipe_err != nil {
-		report.diagnostic = fmt.tprintf("cannot read %s: %v", spec.recipe_file, recipe_err)
+	recipe_path := c_world_recipe_path(program)
+	if recipe_path == "" {
+		report.diagnostic = fmt.tprintf("%s is not set in the environment", LEXPKGS_SOURCE_VARIABLE)
 		return nil, report, false
 	}
-
-	defines := make([dynamic]string, context.temp_allocator)
-	include_dirs := make([dynamic]string, context.temp_allocator)
-	forced := make([dynamic]string, context.temp_allocator)
-	compiled := make([dynamic]string, context.temp_allocator)
-	adapters := make([dynamic]string, context.temp_allocator)
-	manifest_path := ""
-
-	for line in strings.split_lines(string(recipe_bytes), context.temp_allocator) {
-		trimmed := strings.trim_space(line)
-		if trimmed == "" || strings.has_prefix(trimmed, "#") {
-			continue
-		}
-		colon := strings.index(trimmed, ": ")
-		if colon <= 0 {
-			continue
-		}
-		key := trimmed[:colon]
-		value := trimmed[colon + 2:]
-		switch key {
-		case "define":
-			append(&defines, value)
-		case "include":
-			append(&include_dirs, value)
-		case "force_include":
-			append(&forced, value)
-		case "compile":
-			append(&compiled, value)
-		case "adapter":
-			append(&adapters, value)
-		case "manifest":
-			manifest_path = strings.concatenate({C_WORLD_PROGRAMS_DIR, "/", value}, context.temp_allocator)
-		}
-	}
-	if len(compiled) == 0 || manifest_path == "" {
-		report.diagnostic = fmt.tprintf("recipe %s has no sources or manifest", spec.recipe_file)
+	_, folders, folders_problem := c_package_folders(recipe_path, source_root, work_dir)
+	if folders_problem != "" {
+		report.diagnostic = folders_problem
 		return nil, report, false
 	}
-
-	manifest_bytes, man_err := os.read_entire_file(manifest_path, context.temp_allocator)
-	if man_err != nil {
-		report.diagnostic = fmt.tprintf("cannot read manifest %s: %v", manifest_path, man_err)
+	recipe, recipe_problem := c_recipe_read(spec.name, recipe_path)
+	if recipe_problem != "" {
+		report.diagnostic = recipe_problem
 		return nil, report, false
 	}
-	manifest, man_problem := manifest_parse(string(manifest_bytes))
+	plan, plan_problem := c_recipe_module_plan(recipe, folders)
+	if plan_problem != "" {
+		report.diagnostic = plan_problem
+		return nil, report, false
+	}
+	manifest, man_problem := manifest_parse(plan.manifest_text)
 	if man_problem != "" {
 		report.diagnostic = fmt.tprintf("manifest refused: %s", man_problem)
 		return nil, report, false
 	}
 
-	// Build the in-memory header table for chibicc.
+	// The header table of chibicc. Each folder of the plan registers its
+	// headers under "libc/include", the folder that chibicc searches; the
+	// package and the source also register them under the name of the
+	// package, the folder of their C files, for a quoted include.
 	headers := make([dynamic]C_Readable_File, context.temp_allocator)
 	seen := make(map[string]bool, 256, context.temp_allocator)
-
-	// 1. Recipe `include:` folders first (thin_libc/include, thin_libc, program adapters).
-	for rel_dir in include_dirs {
-		full_dir := strings.concatenate({C_WORLD_PROGRAMS_DIR, "/", rel_dir}, context.temp_allocator)
-		is_libc_include := rel_dir == "thin_libc/include"
-		prefixes: []string
-		if rel_dir == "thin_libc/include" {
-			prefixes = {"libc/include"}
-		} else if rel_dir == "thin_libc" {
-			// Register under both `libc/` (for `../modus_thin_libc.h` from
-			// `libc/include/*.h`) and `libc/include/` (for `#include "modus_thin_libc.h"`).
-			prefixes = {"libc", "libc/include", "thin_libc"}
-		} else {
-			prefixes = {"libc/include", rel_dir}
-		}
-		if !c_world_collect_headers_recursive(full_dir, "", prefixes, is_libc_include, &headers, &seen) {
-			report.diagnostic = fmt.tprintf("cannot collect headers from %s", full_dir)
+	Header_Folder :: struct {
+		folder:            string,
+		prefixes:          []string,
+		skip_chibicc_own:  bool,
+	}
+	thin_libc_include := strings.concatenate({folders.thin_libc, "/include"}, context.temp_allocator)
+	header_folders := [?]Header_Folder {
+		{folders.package_folder, {"libc/include", spec.name}, false},
+		{folders.glue, {"libc/include"}, false},
+		{folders.contract_headers, {"libc/include"}, false},
+		{thin_libc_include, {"libc/include"}, true},
+		// Under "libc" too, for "../modus_thin_libc.h" from libc/include/*.h.
+		{folders.thin_libc, {"libc", "libc/include", "thin_libc"}, false},
+		{folders.source_root, {spec.name, "libc/include"}, false},
+	}
+	for item in header_folders {
+		if !c_world_collect_headers_recursive(item.folder, "", item.prefixes, item.skip_chibicc_own, &headers, &seen) {
+			report.diagnostic = fmt.tprintf("cannot collect headers from %s", item.folder)
 			return nil, report, false
 		}
 	}
 
-	// 2. Upstream source tree headers under `<program>/<relpath>` and `libc/include/<relpath>`.
-	if !c_world_collect_headers_recursive(source_root, "", {spec.name, "libc/include"}, false, &headers, &seen) {
-		report.diagnostic = fmt.tprintf("cannot collect headers from %s", source_root)
-		return nil, report, false
-	}
-
-	// Build shared define prologue and forced-include prologue.
+	// The definitions of the recipe, then its forced headers, as a prologue of
+	// each file of the source; the adapters get the definitions only.
 	define_builder := strings.builder_make(context.temp_allocator)
-	for def in defines {
+	for def in recipe.defines {
 		c_world_format_define_line(&define_builder, def)
 	}
 	define_prologue := strings.to_string(define_builder)
-
 	source_prologue_builder := strings.builder_make(context.temp_allocator)
 	strings.write_string(&source_prologue_builder, define_prologue)
-	for inc in forced {
-		// Forced headers live in C_WORLD_PROGRAMS_DIR/<inc> and were added to libc/include.
-		slash := strings.last_index_byte(inc, '/')
-		inc_name := slash >= 0 ? inc[slash + 1:] : inc
-		fmt.sbprintf(&source_prologue_builder, "#include %q\n", inc_name)
+	for header in recipe.force_includes {
+		fmt.sbprintf(&source_prologue_builder, "#include %q\n", header)
 	}
 	source_prologue := strings.to_string(source_prologue_builder)
 
-	joined := strings.builder_make(context.allocator)
-	defer strings.builder_destroy(&joined)
-
-	// Compile every upstream C translation unit with chibicc.
-	for rel_src in compiled {
-		full_path := strings.concatenate({source_root, "/", rel_src}, context.temp_allocator)
-		raw_bytes, read_err := os.read_entire_file(full_path, context.temp_allocator)
-		if read_err != nil {
-			report.failing_unit = rel_src
-			report.diagnostic = fmt.tprintf("cannot read source %s: %v", full_path, read_err)
-			return nil, report, false
+	Chibicc_Unit :: struct {
+		path:     string,
+		logical:  string,
+		prologue: string,
+	}
+	units := make([dynamic]Chibicc_Unit, context.temp_allocator)
+	for path in recipe.compiles {
+		append(&units, Chibicc_Unit{strings.concatenate({folders.source_root, "/", path}, context.temp_allocator), strings.concatenate({spec.name, "/", path}, context.temp_allocator), source_prologue})
+	}
+	for path in recipe.adapters {
+		append(&units, Chibicc_Unit{c_package_path(folders, path), strings.concatenate({spec.name, "/", path}, context.temp_allocator), define_prologue})
+	}
+	switch recipe.runtime {
+	case .Thin_Libc:
+		for file in C_THIN_LIBC_FILES {
+			append(&units, Chibicc_Unit{strings.concatenate({folders.thin_libc, "/", file}, context.temp_allocator), strings.concatenate({"thin_libc/", file}, context.temp_allocator), ""})
 		}
-		logical_name := strings.concatenate({spec.name, "/", rel_src}, context.temp_allocator)
-		unit_bytes := raw_bytes
-		if len(source_prologue) > 0 {
-			combined := make([]u8, len(source_prologue) + len(raw_bytes), context.temp_allocator)
-			copy(combined, source_prologue)
-			copy(combined[len(source_prologue):], raw_bytes)
-			unit_bytes = combined
-		}
-		asm_text, diag, compiled_ok := c_world_chibicc_compile_unit(stage_compiler, headers[:], {name = logical_name, bytes = unit_bytes}, context.temp_allocator)
-		if !compiled_ok {
-			report.failing_unit = logical_name
-			report.diagnostic = diag
-			return nil, report, false
-		}
-		strings.write_bytes(&joined, asm_text)
-		report.unit_count += 1
 	}
 
-	// Compile every adapter C translation unit with chibicc.
-	for rel_adapter in adapters {
-		full_path := strings.concatenate({C_WORLD_PROGRAMS_DIR, "/", rel_adapter}, context.temp_allocator)
-		raw_bytes, read_err := os.read_entire_file(full_path, context.temp_allocator)
+	joined := strings.builder_make(context.allocator)
+	defer strings.builder_destroy(&joined)
+	for unit in units {
+		raw_bytes, read_err := os.read_entire_file(unit.path, context.temp_allocator)
 		if read_err != nil {
-			report.failing_unit = rel_adapter
-			report.diagnostic = fmt.tprintf("cannot read adapter %s: %v", full_path, read_err)
+			report.failing_unit = unit.logical
+			report.diagnostic = fmt.tprintf("cannot read %s: %v", unit.path, read_err)
 			return nil, report, false
 		}
 		unit_bytes := raw_bytes
-		if len(define_prologue) > 0 {
-			combined := make([]u8, len(define_prologue) + len(raw_bytes), context.temp_allocator)
-			copy(combined, define_prologue)
-			copy(combined[len(define_prologue):], raw_bytes)
+		if len(unit.prologue) > 0 {
+			combined := make([]u8, len(unit.prologue) + len(raw_bytes), context.temp_allocator)
+			copy(combined, unit.prologue)
+			copy(combined[len(unit.prologue):], raw_bytes)
 			unit_bytes = combined
 		}
-		asm_text, diag, compiled_ok := c_world_chibicc_compile_unit(stage_compiler, headers[:], {name = rel_adapter, bytes = unit_bytes}, context.temp_allocator)
+		asm_text, diag, compiled_ok := c_world_chibicc_compile_unit(stage_compiler, headers[:], {name = unit.logical, bytes = unit_bytes}, context.temp_allocator)
 		if !compiled_ok {
-			report.failing_unit = rel_adapter
+			report.failing_unit = unit.logical
 			report.diagnostic = diag
 			return nil, report, false
 		}

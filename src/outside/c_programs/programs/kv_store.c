@@ -1,4 +1,4 @@
-// A key-value store over the VFS of SQLite (programs/kv_store.h). Each read
+// A key-value store over the store VFS (programs/kv_store.h). Each read
 // and each write of a page goes through sqlite3_io_methods, as the pager of
 // SQLite does, so the store tests the VFS with the calls of a database.
 #include "kv_store.h"
@@ -30,8 +30,8 @@ struct Kv_Store {
   sqlite3_vfs *vfs;
   sqlite3_file *database;
   sqlite3_file *journal;
-  char database_name[MODUS_VFS_NAME_LIMIT];
-  char journal_name[MODUS_VFS_NAME_LIMIT];
+  char database_name[STORE_VFS_NAME_LIMIT];
+  char journal_name[STORE_VFS_NAME_LIMIT];
   Kv_Page *pages[KV_PAGE_LIMIT];
   unsigned int page_count;
   unsigned int original_page_count;
@@ -363,7 +363,7 @@ Kv_Status kv_open(Kv_Store **store_out, Modus_Heap *heap, sqlite3_vfs *vfs, cons
     return KV_STATUS_MISUSE;
   *store_out = 0;
   size_t name_length = strlen(name);
-  if (name_length == 0 || name_length + sizeof "-journal" > MODUS_VFS_NAME_LIMIT)
+  if (name_length == 0 || name_length + sizeof "-journal" > STORE_VFS_NAME_LIMIT)
     return KV_STATUS_MISUSE;
   Kv_Store *store = modus_heap_allocate(heap, sizeof(Kv_Store));
   if (!store)

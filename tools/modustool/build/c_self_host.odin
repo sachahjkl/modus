@@ -545,7 +545,7 @@ run_c_self_host :: proc(args: []string) -> int {
 		defer delete(stage_one)
 		for prog in ([3]C_World_Program{.Lua, .Zstd, .Sqlite}) {
 			spec := C_WORLD_PROGRAM_SPECS[prog]
-			mod_bytes, lib_rep, lib_ok := c_world_build_recipe_with_chibicc(stage_one, prog)
+			mod_bytes, lib_rep, lib_ok := c_world_build_recipe_with_chibicc(stage_one, prog, C_SELF_HOST_FOLDER)
 			if !lib_ok {
 				fmt.eprintfln("c-self-host: chibicc failed on %s (%s): %s", spec.name, lib_rep.failing_unit, lib_rep.diagnostic)
 				return 1

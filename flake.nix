@@ -320,15 +320,18 @@
       MODUS_FREEDOOM_WAD = "${pkgs.freedoom}/share/games/doom/freedoom1.wad";
     };
 
-    # The C programs of others that the host test of src/outside/c_programs
-    # builds into modules: each recipe of src/outside/c_programs/recipes
+    # The C packages of lexpkgs that the tests of the C compiler build into
+    # modules: the recipe pkgs/<name>/<name>.recipe of the pinned lexpkgs
     # names its archive, its hash, its root and its patches, and the flake
     # reads them from there, so the hash is written once. Each folder of the
     # store is the root of the archive, patched; the variables SQLITE_SOURCE,
-    # LUA_SOURCE and ZSTD_SOURCE name them. Only the host checks and the
-    # default shell read them: no module of the system build holds them.
+    # LUA_SOURCE and ZSTD_SOURCE name them, and LEXPKGS_SOURCE names the tree
+    # of lexpkgs for the one reader of the recipes of the tool. Only the host
+    # checks, the bootstrap part and the default shell read them: no module
+    # of the system build holds them.
     cProgramRecipe = name: let
-      lines = builtins.filter (line: builtins.isString line && line != "" && builtins.substring 0 1 line != "#") (builtins.split "\n" (builtins.readFile (./src/outside/c_programs/recipes + "/${name}.recipe")));
+      folder = "${sourcePins.lexpkgs}/pkgs/${name}";
+      lines = builtins.filter (line: builtins.isString line && line != "" && builtins.substring 0 1 line != "#") (builtins.split "\n" (builtins.readFile "${folder}/${name}.recipe"));
       pairs = builtins.filter (pair: pair != null) (map (line: builtins.match "([a-z_]+): (.*)" line) lines);
       valuesOf = key: map (pair: builtins.elemAt pair 1) (builtins.filter (pair: builtins.head pair == key) pairs);
       single = key: builtins.head (valuesOf key);
@@ -341,7 +344,7 @@
         };
         nativeBuildInputs = lib.optional (single "unpack" == "zip") pkgs.unzip;
         sourceRoot = single "root";
-        patches = map (patch: ./src/outside/c_programs + "/${patch}") (valuesOf "patch");
+        patches = map (patch: "${folder}/${patch}") (valuesOf "patch");
         dontConfigure = true;
         dontBuild = true;
         installPhase = ''
@@ -351,6 +354,7 @@
         '';
       };
     cProgramSources = {
+      LEXPKGS_SOURCE = "${sourcePins.lexpkgs}";
       SQLITE_SOURCE = "${cProgramRecipe "sqlite"}";
       LUA_SOURCE = "${cProgramRecipe "lua"}";
       ZSTD_SOURCE = "${cProgramRecipe "zstd"}";

@@ -124,7 +124,7 @@ Owned_Buffer :: struct {
 	bytes:  []u8,
 }
 
-// SQLite typed ABI matching src/outside/c_programs/sqlite/sqlite.manifest.
+// The records of pkgs/sqlite/sqlite.manifest of lexpkgs.
 Sqlite_Value_Kind :: enum u8 {
 	None      = 0,
 	Null      = 1,
@@ -171,8 +171,7 @@ Sqlite_Cell_Row :: struct {
 	row_index:       u32,
 	column_index:    u32,
 	value_kind:      u8,
-	truncated:       u8,
-	reserved:        [6]u8,
+	reserved:        [7]u8,
 	integer_or_bits: i64,
 	payload_offset:  u32,
 	payload_length:  u32,
@@ -185,9 +184,8 @@ Sqlite_Query_Summary :: struct {
 	changes:        i64,
 	dirty_pages:    u64,
 	database_bytes: u64,
-	truncated_rows: u8,
 	has_rows:       u8,
-	reserved:       [6]u8,
+	reserved:       [7]u8,
 }
 #assert(size_of(Sqlite_Query_Summary) == 40)
 
@@ -197,41 +195,56 @@ Sqlite_Dirty_Range_Row :: struct {
 }
 #assert(size_of(Sqlite_Dirty_Range_Row) == 16)
 
-Sqlite_Text_Slice :: struct {
+// A Text argument of an export: the address of its UTF-8 bytes and their count.
+Text_Argument :: struct {
 	address: [^]u8,
 	count:   u64,
 }
-#assert(size_of(Sqlite_Text_Slice) == 16)
+#assert(size_of(Text_Argument) == 16)
 
-Sqlite_Answer :: struct {
+// The answer of an export that can fail: the call outcome and the value.
+Export_Answer :: struct {
 	outcome: call_outcome.Call_Outcome,
 	value:   i64,
 }
-#assert(size_of(Sqlite_Answer) == 16)
+#assert(size_of(Export_Answer) == 16)
 
-// Lua ABI matching src/outside/c_programs/lua/modus_lua_entry.c.
-Lua_Status :: enum i64 {
-	Ok           = 0,
-	Error_Run    = 2,
-	Error_Syntax = 3,
-	Error_Memory = 4,
-	Error_Error  = 5,
+// The Run_Status of pkgs/lua/lua.manifest of lexpkgs: a result of the run,
+// not a failure of the call.
+Lua_Run_Status :: enum u8 {
+	Ok            = 0,
+	Syntax_Error  = 1,
+	Runtime_Error = 2,
+	Memory_Error  = 3,
+	Handler_Error = 4,
 }
 
-Lua_Run_Request :: struct {
-	arena:                  rawptr,
-	arena_size:             i64,
-	source:                 cstring,
-	output:                 [^]u8,
-	output_capacity:        i64,
-	diagnostic:             [^]u8,
-	diagnostic_capacity:    i64,
-	status:                 i64,
-	output_length:          i64,
-	diagnostic_length:      i64,
-	live_bytes_after_close: i64,
+// The record Run_Summary of pkgs/lua/lua.manifest of lexpkgs.
+Lua_Run_Summary :: struct {
+	status:                 u8, // A Lua_Run_Status.
+	output_cut:             u8,
+	diagnostic_cut:         u8,
+	reserved:               [5]u8,
+	output_bytes:           u64,
+	diagnostic_bytes:       u64,
+	heap_bytes_after_close: u64,
 }
-#assert(size_of(Lua_Run_Request) == 11 * 8)
+#assert(size_of(Lua_Run_Summary) == 32)
+
+// The record Frame_Info of pkgs/zstd/zstd.manifest of lexpkgs.
+Zstd_Frame_Info :: struct {
+	content_bytes:      u64,
+	has_checksum:       u8,
+	content_size_known: u8,
+	reserved:           [6]u8,
+}
+#assert(size_of(Zstd_Frame_Info) == 16)
+
+// Format property: the codes of zstd that the probe reads (zstd_errors.h): a
+// frame whose magic number zstd does not know, and a frame shorter than its
+// header.
+ZSTD_ERROR_PREFIX_UNKNOWN :: i64(10)
+ZSTD_ERROR_SOURCE_SIZE_WRONG :: i64(72)
 
 // Static BSS state so large tables stay off the process stack.
 store_client: storage.Client
@@ -268,6 +281,12 @@ lua_output: [4096]u8
 lua_diagnostic: [512]u8
 zstd_payload: [ZSTD_VECTOR_BYTES]u8
 zstd_restored: [ZSTD_VECTOR_BYTES]u8
+
+// place_of gives the place of bytes with count bytes in use.
+@(private = "file")
+place_of :: proc "contextless" (bytes: []u8, count: int) -> module.Table_Place {
+	return {address = u64(uintptr(raw_data(bytes))), count = u64(count), capacity = u64(len(bytes))}
+}
 
 @(private = "file")
 wrong :: proc "contextless" (what: string, got: u64, expected: u64) -> ! {
@@ -804,12 +823,12 @@ run_sqlite_live :: proc "contextless" () {
 	}
 	base := space.modules[place].base
 
-	version_fn := (proc "c" () -> i64)(module_export_ptr(file, base, "version_number"))
-	open_fn := (proc "c" (^Sqlite_Open_Options, ^module.Table_Place, ^module.Table_Place, ^errors.Error_Record) -> Sqlite_Answer)(module_export_ptr(file, base, "session_open"))
-	exec_fn := (proc "c" (^Sqlite_Text_Slice, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^errors.Error_Record) -> Sqlite_Answer)(module_export_ptr(file, base, "session_execute"))
-	dirty_fn := (proc "c" (^module.Table_Place, ^errors.Error_Record) -> Sqlite_Answer)(module_export_ptr(file, base, "session_dirty_ranges"))
-	synced_fn := (proc "c" (^errors.Error_Record) -> Sqlite_Answer)(module_export_ptr(file, base, "session_mark_synced"))
-	close_fn := (proc "c" (^module.Table_Place, ^errors.Error_Record) -> Sqlite_Answer)(module_export_ptr(file, base, "session_close"))
+	version_fn := (proc "c" () -> i64)(module_export_ptr(file, base, "sqlite_version_number"))
+	open_fn := (proc "c" (^Sqlite_Open_Options, ^module.Table_Place, ^module.Table_Place, ^errors.Error_Record) -> Export_Answer)(module_export_ptr(file, base, "sqlite_session_open"))
+	exec_fn := (proc "c" (^Text_Argument, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^errors.Error_Record) -> Export_Answer)(module_export_ptr(file, base, "sqlite_session_execute"))
+	dirty_fn := (proc "c" (^module.Table_Place, ^errors.Error_Record) -> Export_Answer)(module_export_ptr(file, base, "sqlite_session_dirty_ranges"))
+	synced_fn := (proc "c" (^errors.Error_Record) -> Export_Answer)(module_export_ptr(file, base, "sqlite_session_mark_synced"))
+	close_fn := (proc "c" (^module.Table_Place, ^errors.Error_Record) -> Export_Answer)(module_export_ptr(file, base, "sqlite_session_close"))
 
 	version := version_fn()
 	if version != 3054001 {
@@ -823,7 +842,7 @@ run_sqlite_live :: proc "contextless" () {
 	// Refusals first: execute while closed -> Wrong_State; invalid page_size -> Argument_Refused.
 	{
 		sql := "SELECT 1;"
-		sql_slice := Sqlite_Text_Slice{address = raw_data(sql), count = u64(len(sql))}
+		sql_slice := Text_Argument{address = raw_data(sql), count = u64(len(sql))}
 		db_place := module.Table_Place{address = u64(uintptr(raw_data(db_buf.bytes))), count = u64(len(db_buf.bytes)), capacity = u64(len(db_buf.bytes))}
 		col_place := module.Table_Place{address = u64(uintptr(&sqlite_cols[0])), count = 0, capacity = len(sqlite_cols)}
 		cell_place := module.Table_Place{address = u64(uintptr(&sqlite_cells[0])), count = 0, capacity = len(sqlite_cells)}
@@ -834,7 +853,7 @@ run_sqlite_live :: proc "contextless" () {
 		err: errors.Error_Record
 		ans := exec_fn(&sql_slice, &db_place, &col_place, &cell_place, &pay_place, &diag_place, &sum_place, &err)
 		if ans.outcome != .Wrong_State {
-			wrong("sqlite session_execute before open must return Wrong_State", u64(ans.outcome), u64(call_outcome.Call_Outcome.Wrong_State))
+			wrong("sqlite_session_execute before open must return Wrong_State", u64(ans.outcome), u64(call_outcome.Call_Outcome.Wrong_State))
 		}
 
 		bad_opts := Sqlite_Open_Options{fresh = 1, page_size = 1024}
@@ -854,15 +873,15 @@ run_sqlite_live :: proc "contextless" () {
 	err: errors.Error_Record
 	ans := open_fn(&open_opts, &db_place, &info_place, &err)
 	if ans.outcome != .Succeeded || info_place.count != 1 || info_buf[0].open != 1 {
-		wrong("sqlite session_open failed", u64(ans.outcome), u64(call_outcome.Call_Outcome.Succeeded))
+		wrong("sqlite_session_open failed", u64(ans.outcome), u64(call_outcome.Call_Outcome.Succeeded))
 	}
 
 	exec_sql :: proc "contextless" (
-		exec_fn: proc "c" (^Sqlite_Text_Slice, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^errors.Error_Record) -> Sqlite_Answer,
+		exec_fn: proc "c" (^Text_Argument, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^module.Table_Place, ^errors.Error_Record) -> Export_Answer,
 		sql: string,
 		db_bytes: []u8,
 	) -> (summary: Sqlite_Query_Summary, cells_count: u64) {
-		sql_slice := Sqlite_Text_Slice{address = raw_data(sql), count = u64(len(sql))}
+		sql_slice := Text_Argument{address = raw_data(sql), count = u64(len(sql))}
 		db_p := module.Table_Place{address = u64(uintptr(raw_data(db_bytes))), count = u64(len(db_bytes)), capacity = u64(len(db_bytes))}
 		col_p := module.Table_Place{address = u64(uintptr(&sqlite_cols[0])), count = 0, capacity = len(sqlite_cols)}
 		cell_p := module.Table_Place{address = u64(uintptr(&sqlite_cells[0])), count = 0, capacity = len(sqlite_cells)}
@@ -873,7 +892,7 @@ run_sqlite_live :: proc "contextless" () {
 		e: errors.Error_Record
 		a := exec_fn(&sql_slice, &db_p, &col_p, &cell_p, &pay_p, &diag_p, &sum_p, &e)
 		if a.outcome != .Succeeded || sum_p.count != 1 {
-			wrong("sqlite session_execute failed", u64(a.outcome), u64(call_outcome.Call_Outcome.Succeeded))
+			wrong("sqlite_session_execute failed", u64(a.outcome), u64(call_outcome.Call_Outcome.Succeeded))
 		}
 		return sum_buf[0], cell_p.count
 	}
@@ -896,15 +915,15 @@ run_sqlite_live :: proc "contextless" () {
 	dirty_place := module.Table_Place{address = u64(uintptr(&sqlite_dirty[0])), count = 0, capacity = len(sqlite_dirty)}
 	dirty_ans := dirty_fn(&dirty_place, &err)
 	if dirty_ans.outcome != .Succeeded || dirty_place.count == 0 {
-		wrong("sqlite session_dirty_ranges returned no dirty ranges", dirty_place.count, 1)
+		wrong("sqlite_session_dirty_ranges returned no dirty ranges", dirty_place.count, 1)
 	}
 	sync_ans := synced_fn(&err)
 	if sync_ans.outcome != .Succeeded {
-		wrong("sqlite session_mark_synced failed", u64(sync_ans.outcome), u64(call_outcome.Call_Outcome.Succeeded))
+		wrong("sqlite_session_mark_synced failed", u64(sync_ans.outcome), u64(call_outcome.Call_Outcome.Succeeded))
 	}
 	close_ans := close_fn(&db_place, &err)
 	if close_ans.outcome != .Succeeded {
-		wrong("sqlite session_close failed", u64(close_ans.outcome), u64(call_outcome.Call_Outcome.Succeeded))
+		wrong("sqlite_session_close failed", u64(close_ans.outcome), u64(call_outcome.Call_Outcome.Succeeded))
 	}
 
 	system.log_fact(.Info, Sqlite_Verified{version = u64(version), sum = 42, rows = 2, module_hash = value_kinds.Hash_Field(mod_hash)})
@@ -928,55 +947,87 @@ run_lua_live :: proc "contextless" () {
 	}
 	base := space.modules[place].base
 
-	req_size_fn := (proc "c" () -> i64)(module_export_ptr(file, base, "script_request_size"))
-	run_fn := (proc "c" (request_address: i64) -> i64)(module_export_ptr(file, base, "script_run"))
-	if req_size_fn() != size_of(Lua_Run_Request) {
-		wrong("lua script_request_size ABI mismatch", u64(req_size_fn()), size_of(Lua_Run_Request))
-	}
+	Lua_Run :: proc "c" (script: ^Text_Argument, output: ^module.Table_Place, diagnostic: ^module.Table_Place, arena: ^module.Table_Place, summary: ^module.Table_Place, error: ^errors.Error_Record) -> Export_Answer
+	run_fn := Lua_Run(module_export_ptr(file, base, "lua_run"))
 
 	heap_buf := buffer_alloc(LIB_HEAP_BYTES / system.PAGE_SIZE)
 	defer buffer_free(&heap_buf)
 
-	// Refusal first: syntax error must return Error_Syntax and zero leaked bytes.
-	{
-		bad_src := cstring("print('a' ..)")
-		req := Lua_Run_Request{
-			arena               = raw_data(heap_buf.bytes),
-			arena_size          = i64(len(heap_buf.bytes)),
-			source              = bad_src,
-			output              = &lua_output[0],
-			output_capacity     = len(lua_output),
-			diagnostic          = &lua_diagnostic[0],
-			diagnostic_capacity = len(lua_diagnostic),
+	run_script :: proc "contextless" (run_fn: Lua_Run, script: string, arena: []u8) -> (answer: Export_Answer, summary: Lua_Run_Summary, output_count: u64, error: errors.Error_Record) {
+		text := Text_Argument{address = raw_data(script), count = u64(len(script))}
+		output_place := place_of(lua_output[:], 0)
+		diagnostic_place := place_of(lua_diagnostic[:], 0)
+		arena_place := place_of(arena, len(arena))
+		rows: [1]Lua_Run_Summary
+		summary_place := module.Table_Place{address = u64(uintptr(&rows[0])), count = 0, capacity = 1}
+		answer = run_fn(&text, &output_place, &diagnostic_place, &arena_place, &summary_place, &error)
+		if answer.outcome == .Succeeded && summary_place.count != 1 {
+			wrong("lua_run gave no summary row", summary_place.count, 1)
 		}
-		status := run_fn(i64(uintptr(&req)))
-		if status != i64(Lua_Status.Error_Syntax) || req.live_bytes_after_close != 0 {
-			wrong("lua syntax error refusal failed", u64(status), u64(Lua_Status.Error_Syntax))
+		return answer, rows[0], output_place.count, error
+	}
+
+	// Refusals first: an empty script fails the call with the error record;
+	// an arena too small for a state fails it too.
+	{
+		answer, _, _, error := run_script(run_fn, "", heap_buf.bytes)
+		if answer.outcome != .Argument_Refused || error.kind != i64(errors.Kind.Empty) || error.argument != 1 {
+			wrong("lua_run of an empty script must return Argument_Refused with Empty", u64(answer.outcome), u64(call_outcome.Call_Outcome.Argument_Refused))
+		}
+		answer, _, _, error = run_script(run_fn, "return 1", heap_buf.bytes[:1024])
+		if answer.outcome != .Budget_Or_Capacity_Exhausted || error.kind != i64(errors.Kind.Full) {
+			wrong("lua_run in an arena of 1 KiB must return Budget_Or_Capacity_Exhausted with Full", u64(answer.outcome), u64(call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted))
+		}
+	}
+
+	// A syntax error is a status of the run: the call succeeds, the summary
+	// names the status, and the heap is empty after the close.
+	{
+		answer, summary, _, _ := run_script(run_fn, "print('a' ..)", heap_buf.bytes)
+		if answer.outcome != .Succeeded || summary.status != u8(Lua_Run_Status.Syntax_Error) || summary.heap_bytes_after_close != 0 || summary.diagnostic_bytes == 0 {
+			wrong("lua syntax error must give the status Syntax_Error", u64(summary.status), u64(Lua_Run_Status.Syntax_Error))
 		}
 	}
 
 	// Real Lua script exercising closures, tables, coroutines, math, string, and utf8.
-	script := cstring("local function acc(s) return function(x) s = s + x return s end end local a = acc(10) local t = {a(5), a(27)} local co = coroutine.wrap(function() coroutine.yield(t[1] + t[2]) end) print(string.format('%d|%d|%d|%d', t[1], t[2], co(), math.floor(math.sqrt(144)) + utf8.len('modus')))")
+	script := "local function acc(s) return function(x) s = s + x return s end end local a = acc(10) local t = {a(5), a(27)} local co = coroutine.wrap(function() coroutine.yield(t[1] + t[2]) end) print(string.format('%d|%d|%d|%d', t[1], t[2], co(), math.floor(math.sqrt(144)) + utf8.len('modus')))"
 	expected := "15|42|57|17\n"
-	req := Lua_Run_Request{
-		arena               = raw_data(heap_buf.bytes),
-		arena_size          = i64(len(heap_buf.bytes)),
-		source              = script,
-		output              = &lua_output[0],
-		output_capacity     = len(lua_output),
-		diagnostic          = &lua_diagnostic[0],
-		diagnostic_capacity = len(lua_diagnostic),
+	answer, summary, output_count, _ := run_script(run_fn, script, heap_buf.bytes)
+	if answer.outcome != .Succeeded || summary.status != u8(Lua_Run_Status.Ok) || summary.heap_bytes_after_close != 0 {
+		wrong("lua script execution failed or leaked heap", u64(summary.status), u64(Lua_Run_Status.Ok))
 	}
-	status := run_fn(i64(uintptr(&req)))
-	if status != i64(Lua_Status.Ok) || req.live_bytes_after_close != 0 {
-		wrong("lua script execution failed or leaked heap", u64(status), u64(Lua_Status.Ok))
-	}
-	got := lua_output[:min(int(req.output_length), len(lua_output))]
+	got := lua_output[:min(int(output_count), len(lua_output))]
 	if !bytes_equal(got, transmute([]u8)expected) {
 		wrong("lua script output mismatch", u64(len(got)), u64(len(expected)))
 	}
 
 	system.log_fact(.Info, Lua_Verified{output_bytes = u64(len(got)), module_hash = value_kinds.Hash_Field(mod_hash)})
+}
+
+Zstd_Decompress :: proc "c" (frame: ^module.Table_Place, content: ^module.Table_Place, arena: ^module.Table_Place, error: ^errors.Error_Record) -> Export_Answer
+
+// zstd_expect_damaged checks that zstd refuses a frame as damaged data, with
+// its code in found, and writes nothing.
+@(private = "file")
+zstd_expect_damaged :: proc "contextless" (decompress: Zstd_Decompress, frame: []u8, arena: []u8, code: i64, what: string) {
+	scratch: [64]u8
+	frame_place := place_of(frame, len(frame))
+	output_place := place_of(scratch[:], 0)
+	arena_place := place_of(arena, len(arena))
+	error: errors.Error_Record
+	answer := decompress(&frame_place, &output_place, &arena_place, &error)
+	if answer.outcome != .Data_Damaged {
+		wrong(what, u64(answer.outcome), u64(call_outcome.Call_Outcome.Data_Damaged))
+	}
+	if error.kind != i64(errors.Kind.Damaged) {
+		wrong(what, u64(error.kind), u64(errors.Kind.Damaged))
+	}
+	if error.found != code {
+		wrong(what, u64(error.found), u64(code))
+	}
+	if output_place.count != 0 {
+		wrong(what, output_place.count, 0)
+	}
 }
 
 @(private = "file")
@@ -998,12 +1049,10 @@ run_zstd_live :: proc "contextless" () {
 	base := space.modules[place].base
 
 	version_fn := (proc "c" () -> i64)(module_export_ptr(file, base, "zstd_version_number"))
-	bind_fn := (proc "c" (arena, size: i64) -> i64)(module_export_ptr(file, base, "zstd_heap_bind"))
-	live_fn := (proc "c" () -> i64)(module_export_ptr(file, base, "zstd_heap_live_bytes"))
-	bound_fn := (proc "c" (count: i64) -> i64)(module_export_ptr(file, base, "zstd_compress_bound"))
-	comp_fn := (proc "c" (src, count, dst, cap, level: i64) -> i64)(module_export_ptr(file, base, "zstd_compress"))
-	decomp_fn := (proc "c" (src, count, dst, cap: i64) -> i64)(module_export_ptr(file, base, "zstd_decompress"))
-	content_size_fn := (proc "c" (src, count: i64) -> i64)(module_export_ptr(file, base, "zstd_frame_content_size"))
+	bound_fn := (proc "c" (count: i64, error: ^errors.Error_Record) -> Export_Answer)(module_export_ptr(file, base, "zstd_compress_bound"))
+	comp_fn := (proc "c" (content: ^module.Table_Place, frame: ^module.Table_Place, level: i64, arena: ^module.Table_Place, error: ^errors.Error_Record) -> Export_Answer)(module_export_ptr(file, base, "zstd_compress"))
+	decomp_fn := Zstd_Decompress(module_export_ptr(file, base, "zstd_decompress"))
+	info_fn := (proc "c" (frame: ^module.Table_Place, info: ^module.Table_Place, error: ^errors.Error_Record) -> Export_Answer)(module_export_ptr(file, base, "zstd_frame_info"))
 
 	version := version_fn()
 	if version != 10507 {
@@ -1012,15 +1061,12 @@ run_zstd_live :: proc "contextless" () {
 
 	heap_buf := buffer_alloc(LIB_HEAP_BYTES / system.PAGE_SIZE)
 	defer buffer_free(&heap_buf)
-	if bind_fn(i64(uintptr(raw_data(heap_buf.bytes))), i64(len(heap_buf.bytes))) != 0 {
-		wrong("zstd_heap_bind failed", 1, 0)
-	}
+	error: errors.Error_Record
 
-	// Refusal first: decompressing invalid magic bytes returns negative error.
-	bad_frame := [8]u8{'B', 'A', 'D', '!', 0, 0, 0, 0}
-	if bad_res := decomp_fn(i64(uintptr(&bad_frame[0])), len(bad_frame), i64(uintptr(&zstd_restored[0])), ZSTD_VECTOR_BYTES); bad_res >= 0 {
-		wrong("zstd must refuse invalid magic frame", u64(bad_res), 0)
-	}
+	// Refusal first: a frame shorter than its header is damaged data, and the
+	// record carries the code of zstd.
+	cut_frame := [3]u8{0x28, 0xb5, 0x2f}
+	zstd_expect_damaged(decomp_fn, cut_frame[:], heap_buf.bytes, ZSTD_ERROR_SOURCE_SIZE_WRONG, "a frame shorter than its header")
 
 	// Fill deterministic 16 KiB payload matching tools/modustool/build/c_world_recipes.odin.
 	phrase := ZSTD_VECTOR_PHRASE
@@ -1028,27 +1074,50 @@ run_zstd_live :: proc "contextless" () {
 		zstd_payload[i] = phrase[i % len(phrase)] ~ u8((i / len(phrase)) & 0x1F)
 	}
 
-	cap_bytes := bound_fn(ZSTD_VECTOR_BYTES)
-	if cap_bytes <= 0 {
-		wrong("zstd_compress_bound failed", 0, 1)
+	bound := bound_fn(ZSTD_VECTOR_BYTES, &error)
+	if bound.outcome != .Succeeded || bound.value <= 0 {
+		wrong("zstd_compress_bound failed", u64(bound.outcome), u64(call_outcome.Call_Outcome.Succeeded))
 	}
-	comp_pages := (u64(cap_bytes) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+	comp_pages := (u64(bound.value) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	comp_buf := buffer_alloc(comp_pages)
 	defer buffer_free(&comp_buf)
 
-	comp_len := comp_fn(i64(uintptr(&zstd_payload[0])), ZSTD_VECTOR_BYTES, i64(uintptr(raw_data(comp_buf.bytes))), cap_bytes, ZSTD_VECTOR_LEVEL)
-	if comp_len <= 0 || comp_len > cap_bytes {
-		wrong("zstd_compress failed", u64(comp_len), u64(cap_bytes))
+	// An output one byte too small for the frame writes nothing and fails
+	// with Too_Small and the bytes that the frame needs.
+	content_place := place_of(zstd_payload[:], ZSTD_VECTOR_BYTES)
+	tiny_place := place_of(comp_buf.bytes[:1], 0)
+	arena_place := place_of(heap_buf.bytes, len(heap_buf.bytes))
+	tiny := comp_fn(&content_place, &tiny_place, ZSTD_VECTOR_LEVEL, &arena_place, &error)
+	if tiny.outcome != .Budget_Or_Capacity_Exhausted || error.kind != i64(errors.Kind.Too_Small) || tiny_place.count != 0 {
+		wrong("zstd_compress into 1 byte must fail with Too_Small", u64(tiny.outcome), u64(call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted))
 	}
-	if declared := content_size_fn(i64(uintptr(raw_data(comp_buf.bytes))), comp_len); declared != ZSTD_VECTOR_BYTES {
-		wrong("zstd_frame_content_size mismatch", u64(declared), ZSTD_VECTOR_BYTES)
+
+	frame_place := place_of(comp_buf.bytes[:bound.value], 0)
+	arena_place = place_of(heap_buf.bytes, len(heap_buf.bytes))
+	compressed := comp_fn(&content_place, &frame_place, ZSTD_VECTOR_LEVEL, &arena_place, &error)
+	comp_len := compressed.value
+	if compressed.outcome != .Succeeded || comp_len <= 0 || comp_len > bound.value || frame_place.count != u64(comp_len) {
+		wrong("zstd_compress failed", u64(compressed.outcome), u64(call_outcome.Call_Outcome.Succeeded))
 	}
-	decomp_len := decomp_fn(i64(uintptr(raw_data(comp_buf.bytes))), comp_len, i64(uintptr(&zstd_restored[0])), ZSTD_VECTOR_BYTES)
-	if decomp_len != ZSTD_VECTOR_BYTES || !bytes_equal(zstd_restored[:], zstd_payload[:]) {
-		wrong("zstd round-trip mismatch", u64(decomp_len), ZSTD_VECTOR_BYTES)
+	// A whole frame whose first byte changed has a magic number that zstd
+	// does not know. The copy goes in the output buffer, which the round trip
+	// writes again below.
+	copy(zstd_restored[:comp_len], comp_buf.bytes[:comp_len])
+	zstd_restored[0] ~= 0xff
+	zstd_expect_damaged(decomp_fn, zstd_restored[:comp_len], heap_buf.bytes, ZSTD_ERROR_PREFIX_UNKNOWN, "a frame with an unknown magic number")
+
+	info_rows: [1]Zstd_Frame_Info
+	info_place := module.Table_Place{address = u64(uintptr(&info_rows[0])), count = 0, capacity = 1}
+	frame_read := place_of(comp_buf.bytes[:comp_len], int(comp_len))
+	info := info_fn(&frame_read, &info_place, &error)
+	if info.outcome != .Succeeded || info_place.count != 1 || info_rows[0].content_bytes != ZSTD_VECTOR_BYTES || info_rows[0].content_size_known != 1 || info_rows[0].has_checksum != 1 {
+		wrong("zstd_frame_info mismatch", info_rows[0].content_bytes, ZSTD_VECTOR_BYTES)
 	}
-	if live := live_fn(); live != 0 {
-		wrong("zstd leaked heap bytes", u64(live), 0)
+	restored_place := place_of(zstd_restored[:], 0)
+	arena_place = place_of(heap_buf.bytes, len(heap_buf.bytes))
+	decompressed := decomp_fn(&frame_read, &restored_place, &arena_place, &error)
+	if decompressed.outcome != .Succeeded || decompressed.value != ZSTD_VECTOR_BYTES || !bytes_equal(zstd_restored[:], zstd_payload[:]) {
+		wrong("zstd round-trip mismatch", u64(decompressed.value), ZSTD_VECTOR_BYTES)
 	}
 
 	frame_hash := blake3.hash(comp_buf.bytes[:comp_len])

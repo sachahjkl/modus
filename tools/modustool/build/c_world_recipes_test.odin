@@ -39,7 +39,7 @@ c_world_build_recipe_module_refusals_and_zstd_reference :: proc(t: ^testing.T) {
 	_, _, garbage_zstd_ok := c_world_zstd_reference_frame(garbage[:])
 	testing.expect(t, !garbage_zstd_ok, "corrupted zstd module bytes must be refused")
 
-	if os.get_env("ZSTD_SOURCE", context.temp_allocator) == "" {
+	if os.get_env("ZSTD_SOURCE", context.temp_allocator) == "" || os.get_env(LEXPKGS_SOURCE_VARIABLE, context.temp_allocator) == "" {
 		return
 	}
 	temp_base, _ := os.temp_dir(context.temp_allocator)

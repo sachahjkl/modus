@@ -1,6 +1,6 @@
-// Odin mirror of sqlite.manifest records and closed Value_Kind enum
-// (src/md/features/db_browser.md). Every struct size and field offset matches
-// src/outside/c_programs/sqlite/modus_sqlite_contract.h byte for byte.
+// The records and the closed Value_Kind enum of pkgs/sqlite/sqlite.manifest
+// of lexpkgs (src/md/features/db_browser.md). Each size and each offset
+// matches the C types of pkgs/sqlite/sqlite_entry.c there.
 package db_browser_core
 
 import "modus:contract/call_outcome"
@@ -91,8 +91,7 @@ Cell_Row :: struct {
 	row_index:       u32,
 	column_index:    u32,
 	value_kind:      u8,
-	truncated:       u8,
-	reserved:        [6]u8,
+	reserved:        [7]u8,
 	integer_or_bits: i64,
 	payload_offset:  u32,
 	payload_length:  u32,
@@ -101,7 +100,6 @@ Cell_Row :: struct {
 #assert(offset_of(Cell_Row, row_index) == 0)
 #assert(offset_of(Cell_Row, column_index) == 4)
 #assert(offset_of(Cell_Row, value_kind) == 8)
-#assert(offset_of(Cell_Row, truncated) == 9)
 #assert(offset_of(Cell_Row, integer_or_bits) == 16)
 #assert(offset_of(Cell_Row, payload_offset) == 24)
 #assert(offset_of(Cell_Row, payload_length) == 28)
@@ -112,9 +110,8 @@ Query_Summary :: struct {
 	changes:        i64,
 	dirty_pages:    u64,
 	database_bytes: u64,
-	truncated_rows: u8,
 	has_rows:       u8,
-	reserved:       [6]u8,
+	reserved:       [7]u8,
 }
 #assert(size_of(Query_Summary) == 40)
 #assert(offset_of(Query_Summary, column_count) == 0)
@@ -122,8 +119,7 @@ Query_Summary :: struct {
 #assert(offset_of(Query_Summary, changes) == 8)
 #assert(offset_of(Query_Summary, dirty_pages) == 16)
 #assert(offset_of(Query_Summary, database_bytes) == 24)
-#assert(offset_of(Query_Summary, truncated_rows) == 32)
-#assert(offset_of(Query_Summary, has_rows) == 33)
+#assert(offset_of(Query_Summary, has_rows) == 32)
 
 Dirty_Range_Row :: struct {
 	byte_offset: u64,

@@ -1222,7 +1222,15 @@ modustool: the module c_compiler compiles in the C files of chibicc, and the var
 
 **A new patch.** Make the change in a checkout of the work at the pinned commit, write it with `git diff` as a file of `src/outside/<work>/patches/` with a name after the last one, add the file to git, and build: Nix applies it, and a patch that does not apply stops the shell with the line of the patch.
 
-**The C programs.** SQLite, Lua and zstd are not modules of the system build. Each has a recipe in `src/outside/c_programs/recipes` (its format is in the `README.md` there): the flake reads its archive, its hash, its root and its patches, and the variables `SQLITE_SOURCE`, `LUA_SOURCE` and `ZSTD_SOURCE` name the patched roots in the default shell and in the host checks. The host test of `src/outside/c_programs` builds the module of each recipe with clang and runs SQL, Lua scripts and zstd frames through its exports. With no variable, the test of the program writes one line and does not run. A patch of a recipe is a file of the folder of the program, named by a line `patch:` of the recipe, with its paths relative to the root.
+**The C packages.** SQLite, Lua and zstd are not modules of the system build. They are C packages of lexpkgs, which `pins.lex` pins: each has its recipe at `pkgs/<name>/<name>.recipe` there, with its glue, its manifest and its patches, and its paths relative to `pkgs/<name>/`. The flake reads the archive, the hash, the root and the patches of each recipe; the variable `LEXPKGS_SOURCE` names the tree of lexpkgs, and `SQLITE_SOURCE`, `LUA_SOURCE` and `ZSTD_SOURCE` name the patched roots, in the default shell, in the host checks and in the machine part `bootstrap`. `nix develop -c modustool pins update lexpkgs` pins the newest commit of lexpkgs.
+
+The tool reads a recipe with one reader: it refuses a key that it does not know, a single key written twice, a missing key (`recipe`, `version`, `license`, `source`, `source_hash`, `unpack`, `root`, `runtime`, `compile`, `adapter`, `manifest`, `test`), a runtime other than `thin_libc`, and a path that is absolute or holds `..`. Each refusal names its line.
+
+```
+modustool c-module <recipe> <source root> <out>
+```
+
+builds the module of a recipe with clang: each file with the flags of a C file of a module and the flags and definitions of the recipe, the package, the glue of the catalog (`<catalog>/glue`), the contract headers and the thin libc (`src/outside/c_programs/thin_libc`) before the root of the source; then `ld.lld -r`, the checks (no undefined symbol, no instruction that reaches the host, no header outside these folders) and the conversion with the manifest. It runs from the root of the repository and writes the module to `<out>`. The recipe must be at `pkgs/<name>/<name>.recipe` of a catalog with a folder `glue`.
 
 ## The SDK
 
@@ -1274,7 +1282,7 @@ modustool c-self-host [--libraries]
 2. Stage 0 compiles each C source of the folder and of its folder `self_host`, each in a fresh copy of the module, and writes each text in `build/c_self_host/stage_zero/texts`. The texts and `self_host/jump.s` are one text of the assembler, whose module is `build/c_self_host/stage_one/chibicc.modus`.
 3. Stage 1 compiles the same sources into `build/c_self_host/stage_one/texts`, and the assembler writes `build/c_self_host/stage_two/chibicc.modus`.
 4. The tool prints the sources, says whether stage 1 gave the text of stage 0 for each, prints the size and the BLAKE3 hash of the two modules, and fails when they differ, with the first byte where they differ. A refusal of a stage prints the diagnostic of `chibicc`; a refusal of the assembler prints the line, the column, the sentence and the line of the text.
-5. When `--libraries` is passed, the tool also compiles upstream `lua`, `zstd`, and `sqlite` from `LUA_SOURCE`, `ZSTD_SOURCE`, and `SQLITE_SOURCE` using Stage 1 `chibicc` and the native assembler of modus, writing validated `.modus` modules into `build/c_self_host/libraries`.
+5. When `--libraries` is passed, the tool also compiles the C packages `lua`, `zstd` and `sqlite` of lexpkgs (`LEXPKGS_SOURCE`), over `LUA_SOURCE`, `ZSTD_SOURCE` and `SQLITE_SOURCE`, using Stage 1 `chibicc` and the native assembler of modus, writing validated `.modus` modules into `build/c_self_host/libraries`.
 
 The host tests `chibicc_builds_itself_to_the_same_bytes` and `chibicc_compiles_upstream_c_libraries_and_refuses_bad_inputs` run these chains in a temporary folder.
 

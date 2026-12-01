@@ -468,13 +468,13 @@ sqlite_host_start :: proc "contextless" (ctx: ^system.Context) -> bool {
 	}
 
 	f := sqlite_host.sqlite_file
-	sqlite_host.exp_open = module.export_find(f, "session_open")
-	sqlite_host.exp_execute = module.export_find(f, "session_execute")
-	sqlite_host.exp_dirty_ranges = module.export_find(f, "session_dirty_ranges")
-	sqlite_host.exp_mark_synced = module.export_find(f, "session_mark_synced")
-	sqlite_host.exp_info = module.export_find(f, "session_info")
-	sqlite_host.exp_last_diag = module.export_find(f, "session_last_diagnostic")
-	sqlite_host.exp_close = module.export_find(f, "session_close")
+	sqlite_host.exp_open = module.export_find(f, "sqlite_session_open")
+	sqlite_host.exp_execute = module.export_find(f, "sqlite_session_execute")
+	sqlite_host.exp_dirty_ranges = module.export_find(f, "sqlite_session_dirty_ranges")
+	sqlite_host.exp_mark_synced = module.export_find(f, "sqlite_session_mark_synced")
+	sqlite_host.exp_info = module.export_find(f, "sqlite_session_info")
+	sqlite_host.exp_last_diag = module.export_find(f, "sqlite_session_last_diagnostic")
+	sqlite_host.exp_close = module.export_find(f, "sqlite_session_close")
 	if sqlite_host.exp_open == 0 || sqlite_host.exp_execute == 0 || sqlite_host.exp_dirty_ranges == 0 || sqlite_host.exp_mark_synced == 0 || sqlite_host.exp_info == 0 || sqlite_host.exp_last_diag == 0 || sqlite_host.exp_close == 0 {
 		sqlite_host_stop()
 		return false

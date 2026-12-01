@@ -1,9 +1,8 @@
-// A compression codec in C, the test program of the configuration of zstd:
-// LZ77 with a hash table, runs as matches at distance 1, and a frame with
-// the size and the CRC32 of the content. Its memory comes from the custom
-// memory callbacks of modus_zstd_conf.h, as the contexts of zstd do.
+// A compression codec in C, a test program of the thin libc: LZ77 with a
+// hash table, runs as matches at distance 1, and a frame with the size and
+// the CRC32 of the content. Its memory comes from a heap that the caller
+// lends.
 #include "programs.h"
-#include "modus_zstd_conf.h"
 
 #define CODEC_MAGIC 0x315a434dU // "MCZ1"
 #define CODEC_HEADER_SIZE 12
@@ -96,7 +95,7 @@ long codec_compress(Modus_Heap *heap, const unsigned char *input, size_t input_c
     return CODEC_REFUSAL_INPUT_TOO_LARGE;
   if (output_capacity < CODEC_HEADER_SIZE + 1)
     return CODEC_REFUSAL_OUTPUT_TOO_SMALL;
-  unsigned int *table = modus_zstd_allocate(heap, sizeof(unsigned int) << CODEC_HASH_BITS);
+  unsigned int *table = modus_heap_allocate(heap, sizeof(unsigned int) << CODEC_HASH_BITS);
   if (!table)
     return CODEC_REFUSAL_OUT_OF_MEMORY;
   memset(table, 0xFF, sizeof(unsigned int) << CODEC_HASH_BITS);
@@ -129,7 +128,7 @@ long codec_compress(Modus_Heap *heap, const unsigned char *input, size_t input_c
     at++;
   }
   put_sequence(&writer, input + anchor, input_count - anchor, 0, 0);
-  modus_zstd_free(heap, table);
+  modus_heap_release(heap, table);
   if (writer.full)
     return CODEC_REFUSAL_OUTPUT_TOO_SMALL;
   return (long)writer.length;

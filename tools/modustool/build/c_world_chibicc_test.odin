@@ -7,29 +7,35 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 import "modus:contract/blake3"
-import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import module "modus:contract/module"
 import "modustool:foundation"
 
-// Lua ABI matching src/outside/c_programs/lua/modus_lua_entry.c.
+// The records of the Lua module of lexpkgs (pkgs/lua/lua.manifest).
 @(private = "file")
-Test_Lua_Run_Request :: struct {
-	arena:                  rawptr,
-	arena_size:             i64,
-	source:                 cstring,
-	output:                 [^]u8,
-	output_capacity:        i64,
-	diagnostic:             [^]u8,
-	diagnostic_capacity:    i64,
-	status:                 i64,
-	output_length:          i64,
-	diagnostic_length:      i64,
-	live_bytes_after_close: i64,
+Test_Lua_Run_Summary :: struct {
+	status:                 u8, // A Run_Status: 0 ok, 1 syntax error, 2 runtime error.
+	output_cut:             u8,
+	diagnostic_cut:         u8,
+	reserved:               [5]u8,
+	output_bytes:           u64,
+	diagnostic_bytes:       u64,
+	heap_bytes_after_close: u64,
 }
-#assert(size_of(Test_Lua_Run_Request) == 11 * 8)
+#assert(size_of(Test_Lua_Run_Summary) == 32)
 
-// SQLite typed ABI matching src/outside/c_programs/sqlite/sqlite.manifest.
+// The status of a syntax error in Run_Status of lua.manifest.
+@(private = "file")
+TEST_LUA_RUN_STATUS_SYNTAX_ERROR :: 1
+
+@(private = "file")
+Test_Text :: struct {
+	address: [^]u8,
+	count:   u64,
+}
+#assert(size_of(Test_Text) == 16)
+
+// The records of the SQLite module of lexpkgs (pkgs/sqlite/sqlite.manifest).
 @(private = "file")
 Test_Sqlite_Open_Options :: struct {
 	fresh:          u8,
@@ -71,8 +77,7 @@ Test_Sqlite_Cell_Row :: struct {
 	row_index:       u32,
 	column_index:    u32,
 	value_kind:      u8,
-	truncated:       u8,
-	reserved:        [6]u8,
+	reserved:        [7]u8,
 	integer_or_bits: i64,
 	payload_offset:  u32,
 	payload_length:  u32,
@@ -86,127 +91,106 @@ Test_Sqlite_Query_Summary :: struct {
 	changes:        i64,
 	dirty_pages:    u64,
 	database_bytes: u64,
-	truncated_rows: u8,
 	has_rows:       u8,
-	reserved:       [6]u8,
+	reserved:       [7]u8,
 }
 #assert(size_of(Test_Sqlite_Query_Summary) == 40)
 
 @(private = "file")
-Test_Sqlite_Text_Slice :: struct {
-	address: [^]u8,
-	count:   u64,
+test_place :: proc(memory: rawptr, count: int, capacity: int) -> module.Table_Place {
+	return {address = u64(uintptr(memory)), count = u64(count), capacity = u64(capacity)}
 }
-#assert(size_of(Test_Sqlite_Text_Slice) == 16)
 
+// c_world_test_load maps a copy of a module on the host and gives the
+// address of its memory, or 0.
 @(private = "file")
-Test_Sqlite_Table_Place :: struct {
-	address:  rawptr,
-	count:    u64,
-	capacity: u64,
-}
-#assert(size_of(Test_Sqlite_Table_Place) == 24)
-
-@(private = "file")
-Test_Sqlite_Answer :: struct {
-	outcome: call_outcome.Call_Outcome,
-	value:   i64,
-}
-#assert(size_of(Test_Sqlite_Answer) == 16)
-
-@(private = "file")
-c_world_test_run_lua :: proc(lua_mod: []u8, script: cstring) -> (status: i64, output: string, diag: string, live_bytes: i64, ok: bool) {
-	if module.validate(lua_mod) != .None {
-		return -1, "", "invalid lua module", -1, false
+c_world_test_load :: proc(file: []u8) -> (memory: []u8, ok: bool) {
+	if module.validate(file) != .None {
+		return nil, false
 	}
-	head, _ := module.header(lua_mod)
-	memory, mem_err := virtual.reserve_and_commit(uint(head.memory_size))
+	head, _ := module.header(file)
+	reserved, mem_err := virtual.reserve_and_commit(uint(head.memory_size))
 	if mem_err != nil {
-		return -1, "", "oom", -1, false
+		return nil, false
 	}
-	defer virtual.release(raw_data(memory), uint(head.memory_size))
-	module.copy_segments(lua_mod, memory)
-	if module.rebase(lua_mod, memory, uintptr(raw_data(memory))) != .None {
-		return -1, "", "rebase failed", -1, false
+	module.copy_segments(file, reserved)
+	if module.rebase(file, reserved, uintptr(raw_data(reserved))) != .None {
+		virtual.release(raw_data(reserved), uint(head.memory_size))
+		return nil, false
 	}
-	for index in 1 ..< module.count(lua_mod, .Segments) {
-		segment, _ := module.record(lua_mod, .Segments, index, module.Segment)
-		if .Execute in segment.flags && !virtual.protect(&memory[segment.memory_offset], uint(segment.memory_size), {.Read, .Execute}) {
-			return -1, "", "mprotect failed", -1, false
+	for index in 1 ..< module.count(file, .Segments) {
+		segment, _ := module.record(file, .Segments, index, module.Segment)
+		if .Execute in segment.flags && !virtual.protect(&reserved[segment.memory_offset], uint(segment.memory_size), {.Read, .Execute}) {
+			virtual.release(raw_data(reserved), uint(head.memory_size))
+			return nil, false
 		}
 	}
-	base := uintptr(raw_data(memory))
-	run_idx := module.export_find(lua_mod, "script_run")
-	size_idx := module.export_find(lua_mod, "script_request_size")
-	run_addr, run_ok := module.export_address(lua_mod, base, run_idx)
-	size_addr, size_ok := module.export_address(lua_mod, base, size_idx)
-	if !run_ok || !size_ok {
-		return -1, "", "missing exports", -1, false
-	}
-	script_request_size := (proc "c" () -> i64)(rawptr(size_addr))
-	if script_request_size() != size_of(Test_Lua_Run_Request) {
-		return -1, "", "request size mismatch", -1, false
-	}
-	script_run := (proc "c" (req: i64) -> i64)(rawptr(run_addr))
+	return reserved, true
+}
 
-	heap := make([]u8, 4 << 20)
-	defer delete(heap)
+@(private = "file")
+c_world_test_export :: proc(file: []u8, memory: []u8, name: string) -> (address: rawptr, found: bool) {
+	index := module.export_find(file, name)
+	if index == 0 {
+		return nil, false
+	}
+	place, place_found := module.export_address(file, uintptr(raw_data(memory)), index)
+	return rawptr(place), place_found
+}
+
+@(private = "file")
+c_world_test_run_lua :: proc(lua_mod: []u8, script: string) -> (summary: Test_Lua_Run_Summary, output: string, diag: string, ok: bool) {
+	memory, loaded := c_world_test_load(lua_mod)
+	if !loaded {
+		return {}, "", "the module does not load", false
+	}
+	defer virtual.release(raw_data(memory), uint(len(memory)))
+	address, found := c_world_test_export(lua_mod, memory, "lua_run")
+	if !found {
+		return {}, "", "the module has no export lua_run", false
+	}
+	lua_run := (proc "c" (script: ^Test_Text, output: ^module.Table_Place, diagnostic: ^module.Table_Place, arena: ^module.Table_Place, summary: ^module.Table_Place, error: ^errors.Error_Record) -> C_Answer)(address)
+
+	arena := make([]u8, 4 << 20)
+	defer delete(arena)
 	out_buf := make([]u8, 4096)
 	defer delete(out_buf)
 	diag_buf := make([]u8, 4096)
 	defer delete(diag_buf)
+	rows: [1]Test_Lua_Run_Summary
 
-	req := Test_Lua_Run_Request{
-		arena               = raw_data(heap),
-		arena_size          = i64(len(heap)),
-		source              = script,
-		output              = raw_data(out_buf),
-		output_capacity     = i64(len(out_buf)),
-		diagnostic          = raw_data(diag_buf),
-		diagnostic_capacity = i64(len(diag_buf)),
+	text := Test_Text{raw_data(script), u64(len(script))}
+	output_place := test_place(raw_data(out_buf), 0, len(out_buf))
+	diagnostic_place := test_place(raw_data(diag_buf), 0, len(diag_buf))
+	arena_place := test_place(raw_data(arena), len(arena), len(arena))
+	summary_place := test_place(&rows[0], 0, len(rows))
+	error: errors.Error_Record
+	answer := lua_run(&text, &output_place, &diagnostic_place, &arena_place, &summary_place, &error)
+	if answer.outcome != .Succeeded || summary_place.count != 1 {
+		return {}, "", fmt.tprintf("lua_run failed: %v, kind %d", answer.outcome, error.kind), false
 	}
-	st := script_run(i64(uintptr(&req)))
-	return st, strings.clone(string(out_buf[:max(req.output_length, 0)]), context.temp_allocator), strings.clone(string(diag_buf[:max(req.diagnostic_length, 0)]), context.temp_allocator), req.live_bytes_after_close, true
+	output = strings.clone(string(out_buf[:min(output_place.count, u64(len(out_buf)))]), context.temp_allocator)
+	diag = strings.clone(string(diag_buf[:min(diagnostic_place.count, u64(len(diag_buf)))]), context.temp_allocator)
+	return rows[0], output, diag, true
 }
 
 @(private = "file")
 c_world_test_run_sqlite :: proc(sqlite_mod: []u8) -> (version: i64, query_sum: i64, integrity: string, ok: bool) {
-	if module.validate(sqlite_mod) != .None {
-		return 0, 0, "invalid sqlite module", false
+	memory, loaded := c_world_test_load(sqlite_mod)
+	if !loaded {
+		return 0, 0, "the module does not load", false
 	}
-	head, _ := module.header(sqlite_mod)
-	memory, mem_err := virtual.reserve_and_commit(uint(head.memory_size))
-	if mem_err != nil {
-		return 0, 0, "oom", false
-	}
-	defer virtual.release(raw_data(memory), uint(head.memory_size))
-	module.copy_segments(sqlite_mod, memory)
-	if module.rebase(sqlite_mod, memory, uintptr(raw_data(memory))) != .None {
-		return 0, 0, "rebase failed", false
-	}
-	for index in 1 ..< module.count(sqlite_mod, .Segments) {
-		segment, _ := module.record(sqlite_mod, .Segments, index, module.Segment)
-		if .Execute in segment.flags && !virtual.protect(&memory[segment.memory_offset], uint(segment.memory_size), {.Read, .Execute}) {
-			return 0, 0, "mprotect failed", false
-		}
-	}
-	base := uintptr(raw_data(memory))
-	find_fn :: proc(file: []u8, b: uintptr, name: string) -> (addr: uintptr, found: bool) {
-		idx := module.export_find(file, name)
-		if idx == 0 {
-			return 0, false
-		}
-		return module.export_address(file, b, idx)
-	}
-	ver_addr := find_fn(sqlite_mod, base, "version_number") or_return
-	open_addr := find_fn(sqlite_mod, base, "session_open") or_return
-	exec_addr := find_fn(sqlite_mod, base, "session_execute") or_return
-	close_addr := find_fn(sqlite_mod, base, "session_close") or_return
+	defer virtual.release(raw_data(memory), uint(len(memory)))
+	ver_addr := c_world_test_export(sqlite_mod, memory, "sqlite_version_number") or_return
+	open_addr := c_world_test_export(sqlite_mod, memory, "sqlite_session_open") or_return
+	exec_addr := c_world_test_export(sqlite_mod, memory, "sqlite_session_execute") or_return
+	close_addr := c_world_test_export(sqlite_mod, memory, "sqlite_session_close") or_return
 
-	version_fn := (proc "c" () -> i64)(rawptr(ver_addr))
-	open_fn := (proc "c" (options: ^Test_Sqlite_Open_Options, database: ^Test_Sqlite_Table_Place, info: ^Test_Sqlite_Table_Place, err: ^errors.Error_Record) -> Test_Sqlite_Answer)(rawptr(open_addr))
-	exec_fn := (proc "c" (sql: ^Test_Sqlite_Text_Slice, database: ^Test_Sqlite_Table_Place, columns: ^Test_Sqlite_Table_Place, cells: ^Test_Sqlite_Table_Place, payload: ^Test_Sqlite_Table_Place, diag: ^Test_Sqlite_Table_Place, summary: ^Test_Sqlite_Table_Place, err: ^errors.Error_Record) -> Test_Sqlite_Answer)(rawptr(exec_addr))
-	close_fn := (proc "c" (database: ^Test_Sqlite_Table_Place, err: ^errors.Error_Record) -> Test_Sqlite_Answer)(rawptr(close_addr))
+	Execute :: proc "c" (sql: ^Test_Text, database: ^module.Table_Place, columns: ^module.Table_Place, cells: ^module.Table_Place, payload: ^module.Table_Place, diag: ^module.Table_Place, summary: ^module.Table_Place, err: ^errors.Error_Record) -> C_Answer
+	version_fn := (proc "c" () -> i64)(ver_addr)
+	open_fn := (proc "c" (options: ^Test_Sqlite_Open_Options, database: ^module.Table_Place, info: ^module.Table_Place, err: ^errors.Error_Record) -> C_Answer)(open_addr)
+	exec_fn := Execute(exec_addr)
+	close_fn := (proc "c" (database: ^module.Table_Place, err: ^errors.Error_Record) -> C_Answer)(close_addr)
 
 	version = version_fn()
 	if version != 3054001 {
@@ -215,9 +199,9 @@ c_world_test_run_sqlite :: proc(sqlite_mod: []u8) -> (version: i64, query_sum: i
 
 	db_buf := make([]u8, 256 * 1024)
 	defer delete(db_buf)
-	db_place := Test_Sqlite_Table_Place{address = raw_data(db_buf), count = u64(len(db_buf)), capacity = u64(len(db_buf))}
+	db_place := test_place(raw_data(db_buf), len(db_buf), len(db_buf))
 	info_rows: [2]Test_Sqlite_Session_Info
-	info_place := Test_Sqlite_Table_Place{address = &info_rows[0], count = 0, capacity = len(info_rows)}
+	info_place := test_place(&info_rows[0], 0, len(info_rows))
 	opts := Test_Sqlite_Open_Options{fresh = 1, page_size = 4096, random_seed = 42, heap_bytes = 2 * 1024 * 1024}
 	err_rec: errors.Error_Record
 	open_ans := open_fn(&opts, &db_place, &info_place, &err_rec)
@@ -233,24 +217,15 @@ c_world_test_run_sqlite :: proc(sqlite_mod: []u8) -> (version: i64, query_sum: i
 	defer delete(diag_buf)
 	summaries: [4]Test_Sqlite_Query_Summary
 
-	run_sql :: proc(
-		exec_fn: proc "c" (sql: ^Test_Sqlite_Text_Slice, database: ^Test_Sqlite_Table_Place, columns: ^Test_Sqlite_Table_Place, cells: ^Test_Sqlite_Table_Place, payload: ^Test_Sqlite_Table_Place, diag: ^Test_Sqlite_Table_Place, summary: ^Test_Sqlite_Table_Place, err: ^errors.Error_Record) -> Test_Sqlite_Answer,
-		text: string,
-		db_place: ^Test_Sqlite_Table_Place,
-		cols: []Test_Sqlite_Column_Row,
-		cells: []Test_Sqlite_Cell_Row,
-		payload_buf: []u8,
-		diag_buf: []u8,
-		summaries: []Test_Sqlite_Query_Summary,
-	) -> (ans: Test_Sqlite_Answer, cell_count: u64, payload_len: u64) {
-		sql_slice := Test_Sqlite_Text_Slice{address = raw_data(text), count = u64(len(text))}
-		col_p := Test_Sqlite_Table_Place{address = raw_data(cols), capacity = u64(len(cols))}
-		cell_p := Test_Sqlite_Table_Place{address = raw_data(cells), capacity = u64(len(cells))}
-		pay_p := Test_Sqlite_Table_Place{address = raw_data(payload_buf), capacity = u64(len(payload_buf))}
-		diag_p := Test_Sqlite_Table_Place{address = raw_data(diag_buf), capacity = u64(len(diag_buf))}
-		sum_p := Test_Sqlite_Table_Place{address = raw_data(summaries), capacity = u64(len(summaries))}
+	run_sql :: proc(exec_fn: Execute, text: string, db_place: ^module.Table_Place, cols: []Test_Sqlite_Column_Row, cells: []Test_Sqlite_Cell_Row, payload_buf: []u8, diag_buf: []u8, summaries: []Test_Sqlite_Query_Summary) -> (ans: C_Answer, cell_count: u64, payload_len: u64) {
+		sql := Test_Text{raw_data(text), u64(len(text))}
+		col_p := test_place(raw_data(cols), 0, len(cols))
+		cell_p := test_place(raw_data(cells), 0, len(cells))
+		pay_p := test_place(raw_data(payload_buf), 0, len(payload_buf))
+		diag_p := test_place(raw_data(diag_buf), 0, len(diag_buf))
+		sum_p := test_place(raw_data(summaries), 0, len(summaries))
 		err_r: errors.Error_Record
-		ans = exec_fn(&sql_slice, db_place, &col_p, &cell_p, &pay_p, &diag_p, &sum_p, &err_r)
+		ans = exec_fn(&sql, db_place, &col_p, &cell_p, &pay_p, &diag_p, &sum_p, &err_r)
 		return ans, cell_p.count, pay_p.count
 	}
 
@@ -285,7 +260,10 @@ c_world_test_run_sqlite :: proc(sqlite_mod: []u8) -> (version: i64, query_sum: i
 @(test)
 chibicc_compiles_upstream_c_libraries_and_refuses_bad_inputs :: proc(t: ^testing.T) {
 	// Adversarial refusals first: invalid compiler module and empty assembly text.
-	_, bad_comp_rep, bad_comp_ok := c_world_build_recipe_with_chibicc(nil, .Lua)
+	temp_root, _ := os.temp_dir(context.temp_allocator)
+	refusal_work := fmt.tprintf("%s/modus_chibicc_refusal_%d", strings.trim_right(temp_root, "/"), os.get_pid())
+	defer os.remove_all(refusal_work)
+	_, bad_comp_rep, bad_comp_ok := c_world_build_recipe_with_chibicc(nil, .Lua, refusal_work)
 	testing.expect(t, !bad_comp_ok, "nil compiler module must be refused")
 	testing.expect(t, len(bad_comp_rep.diagnostic) > 0)
 
@@ -325,30 +303,31 @@ chibicc_compiles_upstream_c_libraries_and_refuses_bad_inputs :: proc(t: ^testing
 
 	// 1. Lua 5.4.7 compiled with self-hosted Stage 1 chibicc + modus assembler.
 	if os.get_env("LUA_SOURCE", context.temp_allocator) != "" {
-		lua_mod, lua_rep, lua_ok := c_world_build_recipe_with_chibicc(stage_one, .Lua)
+		lua_mod, lua_rep, lua_ok := c_world_build_recipe_with_chibicc(stage_one, .Lua, work)
 		testing.expectf(t, lua_ok, "chibicc must compile Lua 5.4.7 (unit=%s): %s", lua_rep.failing_unit, lua_rep.diagnostic)
 		if lua_ok {
 			defer delete(lua_mod)
 			fmt.printfln("chibicc built lua 5.4.7: %d units, %d B asm, %d B module, hash %s", lua_rep.unit_count, lua_rep.assembly_bytes, lua_rep.module_size, hash_as_hexadecimal(lua_rep.module_hash))
-			st, out, diag, live, ran := c_world_test_run_lua(lua_mod, `
+			summary, out, diag, ran := c_world_test_run_lua(lua_mod, `
 local function fib(n) if n < 2 then return n end return fib(n-1) + fib(n-2) end
 local ok, err = pcall(function() error("boom") end)
 local root = math.floor(math.sqrt(144) + 0.5)
 print(fib(10), ok, root, utf8.len("modus"))
 `)
-			testing.expectf(t, ran && st == 0, "chibicc-built Lua script failed (st=%d, diag=%q)", st, diag)
+			testing.expectf(t, ran && summary.status == 0, "the Lua of chibicc failed (status %d, diagnostic %q)", summary.status, diag)
 			testing.expect_value(t, out, "55\tfalse\t12\t5\n")
-			testing.expect_value(t, live, i64(0))
-			// Syntax error refusal must return LUA_ERRSYNTAX (3) and zero leaked heap.
-			bad_st, _, _, bad_live, bad_ran := c_world_test_run_lua(lua_mod, "function broken( end")
-			testing.expect(t, bad_ran && bad_st == 3, "chibicc-built Lua must refuse syntax error with status 3")
-			testing.expect_value(t, bad_live, i64(0))
+			testing.expect_value(t, summary.heap_bytes_after_close, u64(0))
+			// A syntax error is a status of the run, and the heap is empty after it.
+			bad_summary, _, bad_diag, bad_ran := c_world_test_run_lua(lua_mod, "function broken( end")
+			testing.expectf(t, bad_ran && bad_summary.status == TEST_LUA_RUN_STATUS_SYNTAX_ERROR, "the Lua of chibicc must give the status of a syntax error: %d %q", bad_summary.status, bad_diag)
+			testing.expect_value(t, bad_summary.heap_bytes_after_close, u64(0))
+			testing.expect(t, len(bad_diag) > 0, "a syntax error writes its diagnostic")
 		}
 	}
 
 	// 2. zstd 1.5.7 compiled with self-hosted Stage 1 chibicc + modus assembler.
 	if os.get_env("ZSTD_SOURCE", context.temp_allocator) != "" {
-		zstd_mod, zstd_rep, zstd_ok := c_world_build_recipe_with_chibicc(stage_one, .Zstd)
+		zstd_mod, zstd_rep, zstd_ok := c_world_build_recipe_with_chibicc(stage_one, .Zstd, work)
 		testing.expectf(t, zstd_ok, "chibicc must compile zstd 1.5.7 (unit=%s): %s", zstd_rep.failing_unit, zstd_rep.diagnostic)
 		if zstd_ok {
 			defer delete(zstd_mod)
@@ -369,7 +348,7 @@ print(fib(10), ok, root, utf8.len("modus"))
 
 	// 3. SQLite 3.54.1 compiled with self-hosted Stage 1 chibicc + modus assembler.
 	if os.get_env("SQLITE_SOURCE", context.temp_allocator) != "" {
-		sqlite_mod, sqlite_rep, sqlite_ok := c_world_build_recipe_with_chibicc(stage_one, .Sqlite)
+		sqlite_mod, sqlite_rep, sqlite_ok := c_world_build_recipe_with_chibicc(stage_one, .Sqlite, work)
 		testing.expectf(t, sqlite_ok, "chibicc must compile SQLite 3.54.1 (unit=%s): %s", sqlite_rep.failing_unit, sqlite_rep.diagnostic)
 		if sqlite_ok {
 			defer delete(sqlite_mod)
