@@ -588,6 +588,7 @@ disk_processes_budget_get :: proc "contextless" (name: string) -> (budget: syste
 	budget, status = system.budget_create({pages = shared.pages, processes = shared.processes, threads = shared.threads, processor = min(shared_processor, own.processor), log_records = shared.processes * LOG_RECORDS_OF_A_PROCESS})
 	if status != .Succeeded {
 		system.log_fact(.Warning, Disk_Processes_Budget_Refused{status = status})
+		system.log_fact(.Warning, Disk_Processes_Budget_Slots{needed_processes = shared.processes, needed_threads = shared.threads, needed_log_records = shared.processes * LOG_RECORDS_OF_A_PROCESS, held_processes = own.processes, held_threads = own.threads, held_log_records = own.log_records})
 		return 0, status
 	}
 	disk_processes_budget = budget

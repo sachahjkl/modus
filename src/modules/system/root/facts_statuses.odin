@@ -16,6 +16,19 @@ Disk_Processes_Budget_Refused :: struct {
 	status: call_outcome.Call_Outcome,
 }
 
+// The slots that the budget of the disk processes asks and that the budget
+// of this service holds, beside the refusal: the status alone does not say
+// which amount is short.
+@(log_fact = "root: the budget of the disk processes asks {needed_processes} process slots, {needed_threads} thread slots and {needed_log_records} log records a second; this service holds {held_processes}, {held_threads} and {held_log_records}")
+Disk_Processes_Budget_Slots :: struct {
+	needed_processes:   u64,
+	needed_threads:     u64,
+	needed_log_records: u64,
+	held_processes:     u64,
+	held_threads:       u64,
+	held_log_records:   u64,
+}
+
 @(log_fact = "root: cannot read the configuration of the bus for the entropy device: status {status}: the random seed of the system has the sources of the processor only")
 Entropy_Configuration_Unread :: struct {
 	status: call_outcome.Call_Outcome,
