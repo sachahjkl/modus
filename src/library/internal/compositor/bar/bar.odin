@@ -119,6 +119,18 @@ PLATES_X :: DIVIDER_X + 1 + DIVIDER_GAP
 PLATE_WIDTH :: 160
 PLATE_GAP :: 2
 
+// The bar at the left or the right edge: a column (src/md/features/bar_edge.md).
+// Its width is computed: the date of the clock in the font of the cells, ten
+// cells, with PADDING on each side. The heron button and the button of the
+// windows fit side by side in it, at their places of a row.
+SIDE_WIDTH :: 10 * CHARACTER_WIDTH + 2 * PADDING
+SIDE_INSET :: START_BUTTON_X // Between the column and a plate, on each side.
+SIDE_INNER_WIDTH :: SIDE_WIDTH - 2 * SIDE_INSET // The width of a plate and of a row of the tray in the column.
+#assert(WINDOWS_BUTTON_X + WINDOWS_BUTTON_WIDTH + SIDE_INSET <= SIDE_WIDTH)
+// The divider of the column, under the buttons, and the first plate under it.
+DIVIDER_Y :: PLATE_Y + PLATE_HEIGHT + DIVIDER_GAP
+PLATES_Y :: DIVIDER_Y + 1 + DIVIDER_GAP
+
 // An icon of the system: a square of ICON_SIZE pixels (icons.odin), and
 // the gap between it and the text after it.
 ICON_SIZE :: 16
@@ -166,29 +178,82 @@ ACTION_COUNT :: len(Start_Action) - 1
 // tool measures the same layout from the same font file.
 //
 // The layout also holds the edge of the screen that the bar is on, and the
-// logical height of the screen: every place below comes from them, so a
+// logical size of the screen: every place below comes from them, so a
 // reader of the places never adds an offset of its own
 // (src/md/features/bar_edge.md). The zero value is a bar at the top.
 Layout :: struct {
 	longest_name_width:  int, // The widest of the labels of the names.
 	edge:                Edge, // The edge of the screen that holds the bar.
-	screen_height:       int, // The logical height of the screen: the place of a bar at the bottom.
+	screen_width:        int, // The logical width of the screen: the place of a bar at the right.
+	screen_height:       int, // The logical height of the screen: the place of a bar at the bottom, the height of a column.
 	demonstrations_open: bool, // The start menu shows its right pane, the demonstrations.
 }
 
 // The edge of the screen that holds the bar. A menu of the bar opens away
-// from it.
+// from it. At the top and the bottom the bar is a row; at the left and the
+// right it is a column of SIDE_WIDTH.
 Edge :: enum u8 {
-	Top, // The menus open down from the bar.
-	Bottom, // The menus open up from the bar.
+	Top, // A row; the menus open down from it.
+	Bottom, // A row; the menus open up from it.
+	Left, // A column; the menus open at its right.
+	Right, // A column; the menus open at its left.
 }
 
 // placed gives a layout with the same widths on an edge of a screen.
-placed :: proc "contextless" (layout: Layout, edge: Edge, screen_height: int) -> Layout {
+placed :: proc "contextless" (layout: Layout, edge: Edge, screen_width, screen_height: int) -> Layout {
 	result := layout
 	result.edge = edge
+	result.screen_width = max(screen_width, 0)
 	result.screen_height = max(screen_height, 0)
 	return result
+}
+
+// is_column reports whether the bar is a column: at the left or the right.
+is_column :: proc "contextless" (layout: Layout) -> bool {
+	switch layout.edge {
+	case .Top, .Bottom:
+		return false
+	case .Left, .Right:
+		return true
+	}
+	return false
+}
+
+// left gives the logical x of the first column of the bar. A screen
+// narrower than a column keeps the column at 0.
+left :: proc "contextless" (layout: Layout) -> int {
+	switch layout.edge {
+	case .Top, .Bottom, .Left:
+		return 0
+	case .Right:
+		return max(0, layout.screen_width - SIDE_WIDTH)
+	}
+	return 0
+}
+
+// box gives the place of the whole bar on the screen.
+box :: proc "contextless" (layout: Layout) -> (x, y, width, height: int) {
+	if is_column(layout) {
+		return left(layout), 0, SIDE_WIDTH, layout.screen_height
+	}
+	return 0, top(layout), layout.screen_width, HEIGHT
+}
+
+// work_box gives the work area: the screen less the bar. A screen smaller
+// than the bar gives a work area of no room, never a negative size.
+work_box :: proc "contextless" (layout: Layout) -> Box {
+	width, height := layout.screen_width, layout.screen_height
+	switch layout.edge {
+	case .Top:
+		return {0, min(HEIGHT, height), width, max(0, height - HEIGHT)}
+	case .Bottom:
+		return {0, 0, width, top(layout)}
+	case .Left:
+		return {min(SIDE_WIDTH, width), 0, max(0, width - SIDE_WIDTH), height}
+	case .Right:
+		return {0, 0, left(layout), height}
+	}
+	return {0, 0, width, height}
 }
 
 // with_demonstrations gives a layout with the same widths and edge whose
@@ -200,10 +265,11 @@ with_demonstrations :: proc "contextless" (layout: Layout, open: bool) -> Layout
 }
 
 // top gives the logical y of the first row of the bar. A screen lower than
-// the bar keeps the bar at 0, so no row of it is above the screen.
+// the bar keeps the bar at 0, so no row of it is above the screen. A column
+// starts at the top of the screen.
 top :: proc "contextless" (layout: Layout) -> int {
 	switch layout.edge {
-	case .Top:
+	case .Top, .Left, .Right:
 		return 0
 	case .Bottom:
 		return max(0, layout.screen_height - HEIGHT)
@@ -211,22 +277,34 @@ top :: proc "contextless" (layout: Layout) -> int {
 	return 0
 }
 
-// menu_top gives the y of a menu or a popover of the bar of a height:
-// under a bar at the top, over a bar at the bottom, never above the screen.
-menu_top :: proc "contextless" (layout: Layout, height: int) -> int {
+// menu_corner gives the corner of a menu or a card of the bar of a size at
+// its button, whose corner is at (anchor_x, anchor_y): under a row at the
+// top, over a row at the bottom, never above the screen; beside a column,
+// at the top of its button.
+menu_corner :: proc "contextless" (layout: Layout, anchor_x, anchor_y, width, height: int) -> (x, y: int) {
 	switch layout.edge {
 	case .Top:
-		return top(layout) + HEIGHT
+		return anchor_x, top(layout) + HEIGHT
 	case .Bottom:
-		return max(0, top(layout) - height)
+		return anchor_x, max(0, top(layout) - height)
+	case .Left:
+		return left(layout) + SIDE_WIDTH, anchor_y
+	case .Right:
+		return max(0, left(layout) - width), anchor_y
 	}
-	return top(layout) + HEIGHT
+	return anchor_x, top(layout) + HEIGHT
 }
 
-// inside_bar reports whether a point is on a row of the bar.
-inside_bar :: proc "contextless" (layout: Layout, point_y: int) -> bool {
-	bar_top := top(layout)
-	return point_y >= bar_top && point_y < bar_top + HEIGHT
+// inside_bar reports whether a point is on the bar.
+inside_bar :: proc "contextless" (layout: Layout, point_x, point_y: int) -> bool {
+	x, y, width, height := box(layout)
+	return inside(point_x, point_y, x, y, width, height)
+}
+
+// along gives the place of a point along the bar: its x in a row, its y in
+// a column. The plates and the tray grow along the bar.
+along :: proc "contextless" (layout: Layout, point_x, point_y: int) -> int {
+	return is_column(layout) ? point_y : point_x
 }
 
 // text_width_in gives the width of a text in pixels in a face at the text
@@ -252,6 +330,11 @@ layout_of :: proc "contextless" (face: text_rendering.Face) -> (layout: Layout) 
 	return layout
 }
 
+// mark_x gives the x of the mark on the screen.
+mark_x :: proc "contextless" (layout: Layout) -> int {
+	return left(layout) + MARK_X
+}
+
 // mark_y gives the y of the mark on the screen.
 mark_y :: proc "contextless" (layout: Layout) -> int {
 	return top(layout) + MARK_Y
@@ -265,7 +348,17 @@ inside :: proc "contextless" (point_x, point_y, x, y, width, height: int) -> boo
 
 // button gives the place of the heron button, which opens the start menu.
 button :: proc "contextless" (layout: Layout) -> (x, y, width, height: int) {
-	return START_BUTTON_X, top(layout) + PLATE_Y, START_BUTTON_WIDTH, PLATE_HEIGHT
+	return left(layout) + START_BUTTON_X, top(layout) + PLATE_Y, START_BUTTON_WIDTH, PLATE_HEIGHT
+}
+
+// divider gives the place of the groove between the buttons and the
+// plates: a line of one pixel across the bar. The compositor draws a line
+// of light after it, at the right in a row, under it in a column.
+divider :: proc "contextless" (layout: Layout) -> (x, y, width, height: int) {
+	if is_column(layout) {
+		return left(layout) + DIVIDER_GAP, DIVIDER_Y, SIDE_WIDTH - 2 * DIVIDER_GAP, 1
+	}
+	return DIVIDER_X, top(layout) + DIVIDER_GAP, 1, HEIGHT - 2 * DIVIDER_GAP
 }
 
 // button_center gives the middle of the heron button.
@@ -338,7 +431,9 @@ menu :: proc "contextless" (layout: Layout) -> (x, y, width, height: int) {
 		height = 2 * BORDER + 2 * PANE_PADDING + max(left_height, right_height)
 		width += 1 + 2 * PANE_PADDING + COLUMNS * column_width(layout)
 	}
-	return START_BUTTON_X, menu_top(layout, height), width, height
+	button_x, button_y, _, _ := button(layout)
+	x, y = menu_corner(layout, button_x, button_y, width, height)
+	return x, y, width, height
 }
 
 // right_pane gives the place of the right pane of the start menu: after the
@@ -449,29 +544,32 @@ WINDOWS_TITLE_X :: WINDOWS_ICON_X + ICON_SIZE + ICON_GAP
 
 // windows_button gives the place of the button that opens the menu of the windows.
 windows_button :: proc "contextless" (layout: Layout) -> (x, y, width, height: int) {
-	return WINDOWS_BUTTON_X, top(layout) + PLATE_Y, WINDOWS_BUTTON_WIDTH, PLATE_HEIGHT
+	return left(layout) + WINDOWS_BUTTON_X, top(layout) + PLATE_Y, WINDOWS_BUTTON_WIDTH, PLATE_HEIGHT
 }
 
 // windows_menu gives the place of the menu of count windows, at its
 // button, away from the edge of the bar.
 windows_menu :: proc "contextless" (layout: Layout, count: int) -> (x, y, width, height: int) {
 	height = TITLE + count * LINE_HEIGHT + 2 * BORDER
-	return WINDOWS_BUTTON_X, menu_top(layout, height), WINDOWS_TITLE_X + WINDOWS_TITLE_ROOM + PADDING + 2 * BORDER, height
+	width = WINDOWS_TITLE_X + WINDOWS_TITLE_ROOM + PADDING + 2 * BORDER
+	button_x, button_y, _, _ := windows_button(layout)
+	x, y = menu_corner(layout, button_x, button_y, width, height)
+	return x, y, width, height
 }
 
 // windows_line gives the place of a line of the menu of the windows. Over a
-// bar at the bottom the first line is next to the bar and the next ones go
+// row at the bottom the first line is next to the bar and the next ones go
 // up: the place of a line then needs no count of the windows, as under a
-// bar at the top.
+// row at the top and beside a column.
 windows_line :: proc "contextless" (layout: Layout, index: int) -> (x, y, width, height: int) {
-	left, menu_y, menu_width, _ := windows_menu(layout, 0)
+	menu_x, menu_y, menu_width, _ := windows_menu(layout, 0)
 	switch layout.edge {
-	case .Top:
-		return left + BORDER, menu_y + BORDER + TITLE + index * LINE_HEIGHT, menu_width - 2 * BORDER, LINE_HEIGHT
+	case .Top, .Left, .Right:
+		return menu_x + BORDER, menu_y + BORDER + TITLE + index * LINE_HEIGHT, menu_width - 2 * BORDER, LINE_HEIGHT
 	case .Bottom:
-		return left + BORDER, top(layout) - BORDER - (index + 1) * LINE_HEIGHT, menu_width - 2 * BORDER, LINE_HEIGHT
+		return menu_x + BORDER, top(layout) - BORDER - (index + 1) * LINE_HEIGHT, menu_width - 2 * BORDER, LINE_HEIGHT
 	}
-	return left + BORDER, menu_y + BORDER + TITLE + index * LINE_HEIGHT, menu_width - 2 * BORDER, LINE_HEIGHT
+	return menu_x + BORDER, menu_y + BORDER + TITLE + index * LINE_HEIGHT, menu_width - 2 * BORDER, LINE_HEIGHT
 }
 
 // windows_line_at gives the index of the line of the menu of count windows
@@ -498,26 +596,42 @@ windows_line_center :: proc "contextless" (layout: Layout, index: int) -> (cente
 }
 
 // plate gives the place of the plate of a slot of the bar: the plates of
-// the groups of windows, from the left, after the divider.
+// the groups of windows after the divider, from the left in a row, from the
+// top in a column.
 plate :: proc "contextless" (layout: Layout, slot: int) -> (x, y, width, height: int) {
+	if is_column(layout) {
+		return left(layout) + SIDE_INSET, PLATES_Y + slot * (PLATE_HEIGHT + PLATE_GAP), SIDE_INNER_WIDTH, PLATE_HEIGHT
+	}
 	return PLATES_X + slot * (PLATE_WIDTH + PLATE_GAP), top(layout) + PLATE_Y, PLATE_WIDTH, PLATE_HEIGHT
 }
 
+// plate_end gives the place along the bar after the plate of a slot: the
+// first place that it does not reach.
+plate_end :: proc "contextless" (layout: Layout, slot: int) -> int {
+	x, y, width, height := plate(layout, slot)
+	return is_column(layout) ? y + height : x + width
+}
+
 // plate_at gives the slot of the plate at a point, or -1: a point in the
-// gap between two plates, above or under the plates, or before the first,
-// is on no plate. right is the first column that no plate reaches: a slot
-// whose plate does not end before it is not drawn.
-plate_at :: proc "contextless" (layout: Layout, right, point_x, point_y: int) -> int {
-	_, y, _, height := plate(layout, 0)
-	if point_x < PLATES_X || point_y < y || point_y >= y + height {
+// gap between two plates, beside the plates, or before the first, is on no
+// plate. end is the first place along the bar that no plate reaches: a
+// slot whose plate does not end before it is not drawn.
+plate_at :: proc "contextless" (layout: Layout, end, point_x, point_y: int) -> int {
+	first_x, first_y, width, height := plate(layout, 0)
+	start, across, across_start, across_size, step, size := first_x, point_y, first_y, height, PLATE_WIDTH + PLATE_GAP, PLATE_WIDTH
+	if is_column(layout) {
+		start, across, across_start, across_size, step, size = first_y, point_x, first_x, width, PLATE_HEIGHT + PLATE_GAP, PLATE_HEIGHT
+	}
+	point := along(layout, point_x, point_y)
+	if point < start || across < across_start || across >= across_start + across_size {
 		return -1
 	}
-	offset := point_x - PLATES_X
-	slot := offset / (PLATE_WIDTH + PLATE_GAP)
-	if offset % (PLATE_WIDTH + PLATE_GAP) >= PLATE_WIDTH {
+	offset := point - start
+	slot := offset / step
+	if offset % step >= size {
 		return -1
 	}
-	if PLATES_X + (slot + 1) * (PLATE_WIDTH + PLATE_GAP) - PLATE_GAP > right {
+	if plate_end(layout, slot) > end {
 		return -1
 	}
 	return slot

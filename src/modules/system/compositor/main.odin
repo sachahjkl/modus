@@ -601,13 +601,13 @@ bar_measure :: proc "contextless" () {
 bar_layout_update :: proc "contextless" () {
 	font := display.interface_font_of()
 	in_interface_font := font != nil && graphics.text_state.font == .Vector
-	layout := bar.placed(bar.layout_of(in_interface_font ? text_rendering.Face.Interface : text_rendering.Face.None), bar_edge_of(desktop_bar_position), desktop_height)
+	layout := bar.placed(bar.layout_of(in_interface_font ? text_rendering.Face.Interface : text_rendering.Face.None), bar_edge_of(desktop_bar_position), desktop_width, desktop_height)
 	if bar_layout_known && layout == bar_layout && in_interface_font == bar_in_interface_font {
 		return
 	}
 	// A move of the bar alone writes no line: the line says the font and the
 	// widths that the modus tool measures, and a move changes neither.
-	measured_again := !bar_layout_known || in_interface_font != bar_in_interface_font || bar.placed(layout, .Top, 0) != bar.placed(bar_layout, .Top, 0)
+	measured_again := !bar_layout_known || in_interface_font != bar_in_interface_font || bar.placed(layout, .Top, 0, 0) != bar.placed(bar_layout, .Top, 0, 0)
 	if bar_layout_known {
 		damage_menu_of(bar_layout)
 		damage_bar()
@@ -699,13 +699,17 @@ next_second_of_bar :: proc "contextless" (now: u64) -> u64 {
 	return (now / 1000 + 1) * 1000
 }
 
+// damage_clock records the plate of the clock, which holds its text in a
+// row and in a column.
 damage_clock :: proc "contextless" () {
-	damage_add(bar.clock_x(desktop_width), desktop_bar_y() + bar.CLOCK_TEXT_Y, CLOCK_WIDTH, graphics.CELL_HEIGHT)
+	x, y, width, height := bar.tray_widget_button(bar_layout, desktop_width, .Calendar)
+	damage_add(x, y, width, height)
 }
 
-// damage_bar records each row of the bar, at its edge now.
+// damage_bar records the whole bar, at its edge now.
 damage_bar :: proc "contextless" () {
-	damage_add(0, desktop_bar_y(), desktop_width, BAR_HEIGHT)
+	x, y, width, height := bar.box(bar_layout)
+	damage_add(x, y, width, height)
 }
 
 // canvas_create_with_handle makes a picture of the size of the screen at
@@ -1394,8 +1398,8 @@ presentation_told: [settings.PRESENTATION_WORDS]u64
 // work_area_send names the work area to a window, as the display contract
 // asks of each holder: the desktop without the bar, in logical pixels.
 work_area_send :: proc "contextless" (client: ^Client) {
-	height := desktop_work_bottom() - desktop_work_top()
-	send(client, .Work_Area, {0 = u64(max(desktop_width, 1)), 1 = u64(max(height, 1))})
+	work := bar.work_box(bar_layout)
+	send(client, .Work_Area, {0 = u64(max(work.width, 1)), 1 = u64(max(work.height, 1))})
 }
 
 // The bar fits the lines that the display contract lets a holder keep, so
@@ -1633,7 +1637,7 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	if x, y, found := bar.new_window_free_place(desktop_work_box(), shown_window_boxes(index), frame.outer_width, client.height + frame.title_height + frame.border, frame.title_height); found {
 		client.x, client.y = x, y
 	} else {
-		client.x, client.y = bar.new_window_place(bar.CASCADE_X, bar.CASCADE_Y, frame, client.height, desktop_width, desktop_height)
+		client.x, client.y = bar.new_window_place(bar.CASCADE_X, bar.CASCADE_Y, frame, client.height, desktop_work_box())
 	}
 	pointer_lock_release(.Focus_Lost)
 	pointer_leaves_front()
@@ -1807,7 +1811,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			damage_window(&clients[dragging])
 			// The window follows the pointer to the pixel, and a part
 			// of its title stays on the screen at each edge.
-			clients[dragging].x, clients[dragging].y = bar.dragged_window_place(pointer_x, pointer_y, drag_x, drag_y, window_frame_of(&clients[dragging]), desktop_width, desktop_height)
+			clients[dragging].x, clients[dragging].y = bar.dragged_window_place(pointer_x, pointer_y, drag_x, drag_y, window_frame_of(&clients[dragging]), desktop_work_box())
 			damage_window(&clients[dragging])
 		} else {
 			// The input put the window down: the log has its new place.
@@ -1851,7 +1855,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			_, _, on_window_surface = surface_point(&clients[order[position]], pointer_x, pointer_y)
 		}
 		overlay_open := menu_open != .None || tray_state.open != .None || capture_viewer_popover.open
-		switch bar.right_click_decide(false, overlay_open, bar.inside_bar(bar_layout, pointer_y), position, on_window_surface) {
+		switch bar.right_click_decide(false, overlay_open, bar.inside_bar(bar_layout, pointer_x, pointer_y), position, on_window_surface) {
 		case .Open_Desktop_Menu:
 			desktop_context_menu_open(pointer_x, pointer_y)
 			return
@@ -1877,7 +1881,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			}
 			// Right-clicking a taskbar plate opens its window action menu;
 			// empty bar space or any open overlay never leaks to a window.
-			if !overlay_open && bar.inside_bar(bar_layout, pointer_y) {
+			if !overlay_open && bar.inside_bar(bar_layout, pointer_x, pointer_y) {
 				_ = desktop_taskbar_menu_open(pointer_x, pointer_y)
 			}
 			return
@@ -1927,10 +1931,10 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		if under == .Windows && was_open != .Windows {
 			menu_show(.Windows)
 		}
-		if was_open == .None && bar.inside_bar(bar_layout, pointer_y) && desktop_taskbar_press(pointer_x, pointer_y) {
+		if was_open == .None && bar.inside_bar(bar_layout, pointer_x, pointer_y) && desktop_taskbar_press(pointer_x, pointer_y) {
 			return
 		}
-		if was_open != .None || bar.inside_bar(bar_layout, pointer_y) {
+		if was_open != .None || bar.inside_bar(bar_layout, pointer_x, pointer_y) {
 			return
 		}
 		// Titlebar buttons (Close, Maximize, Minimize) take priority over the
@@ -2517,21 +2521,33 @@ BAR_MARK_GENERATION :: 1 // The generation of the look Rest; each next look adds
 bar_mark_pixels: [Start_Button_Look][bar.MARK_SIZE * bar.MARK_SIZE]graphics.Color
 bar_mark_pictures: [Start_Button_Look]graphics.Canvas
 
-// bar_background_records appends the surface of the bar, with its corner
-// at (x, y): its gradient and the line on the side of the windows. The
-// gradient has the same rows at both edges, so the one picture of the mark,
-// built at the top, shows the bar around the heron at the bottom too.
-bar_background_records :: proc "contextless" (table: ^interface.Draw_Table, x, y, width: int, edge: bar.Edge) {
-	interface.draw_vertical_gradient(table, x, y, width, BAR_HEIGHT - 1, graphics.colors.card_top, graphics.colors.card_bottom)
-	switch edge {
+// bar_background_records appends the surface of the bar: its gradient and
+// the line on the side of the windows. A row has the gradient of a card
+// over its height; a column has the gradient of a card over the height of
+// the screen, as a tall card. The picture of the mark holds only the plate
+// of the heron button, so it shows the same at each edge.
+bar_background_records :: proc "contextless" (table: ^interface.Draw_Table, layout: bar.Layout) {
+	x, y, width, height := bar.box(layout)
+	switch layout.edge {
 	case .Top:
-		interface.draw_rectangle(table, x, y + BAR_HEIGHT - 1, width, 1, graphics.colors.track)
+		interface.draw_vertical_gradient(table, x, y, width, height - 1, graphics.colors.card_top, graphics.colors.card_bottom)
+		interface.draw_rectangle(table, x, y + height - 1, width, 1, graphics.colors.track)
 	case .Bottom:
 		// The line faces the windows over the bar, with the light of a
 		// plate under it; the last row of the screen ends the gradient.
+		interface.draw_vertical_gradient(table, x, y, width, height - 1, graphics.colors.card_top, graphics.colors.card_bottom)
 		interface.draw_rectangle(table, x, y, width, 1, graphics.colors.track)
 		interface.draw_rectangle(table, x, y + 1, width, 1, graphics.shade(graphics.colors.card_top, 125))
-		interface.draw_rectangle(table, x, y + BAR_HEIGHT - 1, width, 1, graphics.colors.card_bottom)
+		interface.draw_rectangle(table, x, y + height - 1, width, 1, graphics.colors.card_bottom)
+	case .Left:
+		interface.draw_vertical_gradient(table, x, y, width - 1, height, graphics.colors.card_top, graphics.colors.card_bottom)
+		interface.draw_rectangle(table, x + width - 1, y, 1, height, graphics.colors.track)
+	case .Right:
+		// The line faces the windows at the left of the column, with the
+		// light of a plate after it.
+		interface.draw_vertical_gradient(table, x + 1, y, width - 1, height, graphics.colors.card_top, graphics.colors.card_bottom)
+		interface.draw_rectangle(table, x, y, 1, height, graphics.colors.track)
+		interface.draw_rectangle(table, x + 1, y, 1, height, graphics.shade(graphics.colors.card_top, 125))
 	}
 }
 
@@ -2723,36 +2739,44 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	// since boot when the system has no date), at the right.
 	bar_first := table.record_count
 	width := desktop_width
-	bar_top := desktop_bar_y()
-	bar_background_records(table, 0, bar_top, width, bar_layout.edge)
+	bar_background_records(table, bar_layout)
 	look := start_button_look()
 	start_x, start_y, _, _ := bar.button(bar_layout)
 	start_button_records(table, start_x, start_y, look) // start_menu.odin
-	screen_picture_append(bar.MARK_X, bar.mark_y(bar_layout), bar_mark_pictures[look], bar_mark_pixels[look][:], BAR_MARK_GENERATION + u32(look))
+	screen_picture_append(bar.mark_x(bar_layout), bar.mark_y(bar_layout), bar_mark_pictures[look], bar_mark_pixels[look][:], BAR_MARK_GENERATION + u32(look))
 	windows_button_records(table) // start_menu.odin
 	seconds := now / 1000
-	clock_x := bar.clock_x(width)
-	x := clock_x
+	date_x, date_y, time_x, time_y := bar.clock_lines(bar_layout, width)
 	clock_text, clock_separator := tray_clock_plate_records(table) // tray_widgets.odin: the clock opens the calendar.
 	if milliseconds, known := date.milliseconds_now(date_page, now); known {
 		// The local time: the date of UTC and the time zone of the date
-		// page (src/md/features/time_zone.md).
+		// page (src/md/features/time_zone.md). The date and the time of day
+		// are two parts: one line in a row, two lines in a column.
 		zone := date.zone_offset_seconds_read(date_page)
 		date_text: [24]u8
 		shown := calendar.iso_text(date_text[:], milliseconds / 1000 + zone)
-		interface.draw_text(table, x, bar_top + bar.CLOCK_TEXT_Y, shown, clock_text)
+		space := len(shown)
+		for character, index in transmute([]u8)shown {
+			if character == ' ' {
+				space = index
+			}
+		}
+		interface.draw_text(table, date_x, date_y, shown[:space], clock_text)
+		if space < len(shown) {
+			interface.draw_text(table, time_x, time_y, shown[space + 1:], clock_text)
+		}
 		if zone != bar_zone_logged {
 			bar_zone_logged = zone
 			zone_buffer: [settings.ZONE_TEXT_SIZE]u8
 			system.log_fact(.Info, Bar_Local_Time{date = value_kinds.Time_In_Seconds(milliseconds / 1000), local_time = value_kinds.text_field(shown, LOCAL_TIME_FIELD_BYTES), zone = value_kinds.text_field(settings.zone_text(zone_buffer[:], i32(zone / 60)), ZONE_FIELD_BYTES)})
 		}
 	} else {
-		x += CLOCK_WIDTH - 8 * 8
-		x = interface.draw_unsigned(table, x, bar_top + bar.CLOCK_TEXT_Y, seconds / 3600, clock_text, 2)
-		x = interface.draw_text(table, x, bar_top + bar.CLOCK_TEXT_Y, ":", clock_separator)
-		x = interface.draw_unsigned(table, x, bar_top + bar.CLOCK_TEXT_Y, seconds / 60 % 60, clock_text, 2)
-		x = interface.draw_text(table, x, bar_top + bar.CLOCK_TEXT_Y, ":", clock_separator)
-		interface.draw_unsigned(table, x, bar_top + bar.CLOCK_TEXT_Y, seconds % 60, clock_text, 2)
+		x := time_x
+		x = interface.draw_unsigned(table, x, time_y, seconds / 3600, clock_text, 2)
+		x = interface.draw_text(table, x, time_y, ":", clock_separator)
+		x = interface.draw_unsigned(table, x, time_y, seconds / 60 % 60, clock_text, 2)
+		x = interface.draw_text(table, x, time_y, ":", clock_separator)
+		interface.draw_unsigned(table, x, time_y, seconds % 60, clock_text, 2)
 	}
 
 	// The tray, from the clock to the left: the hairline of the clock, the
@@ -2761,20 +2785,22 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	// display (capture.odin), the mark of each assistive holder
 	// (assistive.odin), which are never left out, then the pills of the
 	// tray. The plates of the windows take the room that is left.
-	interface.draw_rectangle(table, bar.tray_right(width) + bar.TRAY_CLOCK_GAP / 2, bar_top + 6, 1, BAR_HEIGHT - 12, graphics.colors.track)
+	hairline_x, hairline_y, hairline_width, hairline_height := bar.clock_hairline(bar_layout, width)
+	interface.draw_rectangle(table, hairline_x, hairline_y, hairline_width, hairline_height, graphics.colors.track)
 	tray_buttons_records(table)
-	tray_right := bar.tray_buttons_left(width) - TRAY_BADGE_GAP
-	capture_mark_records(table, tray_right + 16)
-	if capture_is_open() && capture_mark_drawn {
-		tray_right = capture_mark_x - TRAY_BADGE_GAP
+	// tray_end is a place along the bar: a column of pixels in a row, a
+	// line of pixels in a column (bar.tray_item).
+	tray_end := bar.tray_end(bar_layout, width) - TRAY_BADGE_GAP
+	if mark_start, drawn := capture_mark_records(table, tray_end); drawn {
+		tray_end = mark_start - TRAY_BADGE_GAP
 	}
-	if assistive_left := assistive_marks_records(table, tray_right); assistive_left < tray_right {
-		tray_right = assistive_left - TRAY_BADGE_GAP
+	if assistive_start := assistive_marks_records(table, tray_end); assistive_start < tray_end {
+		tray_end = assistive_start - TRAY_BADGE_GAP
 	}
-	if lock_left := pointer_lock_mark_records(table, tray_right); lock_left < tray_right {
-		tray_right = lock_left - TRAY_BADGE_GAP
+	if lock_start := pointer_lock_mark_records(table, tray_end); lock_start < tray_end {
+		tray_end = lock_start - TRAY_BADGE_GAP
 	}
-	desktop_taskbar_and_tray_records(table, tray_right) // desktop_features.odin
+	desktop_taskbar_and_tray_records(table, tray_end) // desktop_features.odin
 	bar_focus_records(table) // keyboard_desktop.odin: after each item of the bar, so none covers the outline.
 
 	// The menus of the bar, as cards in the look of the start menu.
@@ -2803,8 +2829,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 // surface of a client, for the places of src/library/internal/compositor/bar.
 // desktop_work_box gives the work area: the desktop less the bar.
 desktop_work_box :: proc "contextless" () -> bar.Box {
-	top := desktop_work_top()
-	return {0, top, desktop_width, desktop_work_bottom() - top}
+	return bar.work_box(bar_layout)
 }
 
 // The outer boxes of the shown windows, for the place of a new window.

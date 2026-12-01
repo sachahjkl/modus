@@ -132,7 +132,7 @@ windows_menu_press_revokes_on_the_button_only :: proc(t: ^testing.T) {
 	count := windows_menu_rows(&table, names[:], rows[:])
 	testing.expect_value(t, count, 3)
 	for edge in Edge {
-		layout := placed(layout_of(.None), edge, 768)
+		layout := placed(layout_of(.None), edge, 1920, 768)
 		// The button of the grant row: its middle, its corners, and one
 		// pixel past each edge.
 		x, y, width, height := windows_revoke_button(layout, 2)

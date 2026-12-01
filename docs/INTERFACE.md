@@ -254,9 +254,9 @@ A `Path` record draws lines and quadratic curves from a list of points: `draw_pa
 
 The compositor puts each window where the principal puts it, to the pixel (`src/library/internal/compositor/bar/window_place.odin`, procedures with no state and their host test; `DESIGN.md`, "6. Spacing").
 
-- A window that the pointer drags goes to the point under the pointer, then stays where a `gap` of its title (`bar.TITLE_KEPT`, 8 pixels) is on the screen, under the bar. At the left, the end of the title is at 8 or more, so the close button is on the screen too. Without that bound, a window dragged past an edge could not come back: the menu of the windows only brings a window to the front.
+- A window that the pointer drags goes to the point under the pointer, then stays where a `gap` of its title (`bar.TITLE_KEPT`, 8 pixels) is in the work area (`bar.work_box`): the screen less the bar, at whichever edge the bar is. At the left, the end of the title is 8 or more into the work area, so the close button is on the screen too. Without that bound, a window dragged past an edge could not come back: the menu of the windows only brings a window to the front.
 - A drag of an edge of a resizable window gives the size that the pointer gives, to the pixel, within the least and the largest size of the window and within the screen.
-- A new window that fits stays at the place that the compositor chose, moved up and left until it fits. A window wider than the screen puts its close button at the right of the screen; a drag shows its left part. A window higher than the screen starts under the bar.
+- A new window that fits stays at the place that the compositor chose, moved up and left until it fits in the work area. A window wider than the work area puts its close button at the right of the work area; a drag shows its left part. A window higher than the work area starts at its top.
 
 ## 3. Layout
 

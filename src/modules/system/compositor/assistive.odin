@@ -79,16 +79,16 @@ assistive_magnify_stop :: proc "contextless" () {
 	damage_whole_screen()
 }
 
-// assistive_marks_records draws one mark for each holder at the right of the
-// tray, which ends at right, and gives the first column of the leftmost
-// mark. A mark has the form of the mark of a viewer: an outline in the
+// assistive_marks_records draws one mark for each holder as the next items
+// of the tray before end, a place along the bar, and gives the place along
+// the bar where the last mark starts. A mark has the form of the mark of a viewer: an outline in the
 // warning color, which both appearances keep at a contrast of 3 to 1 on the
 // bar, and the text in the text color of the appearance. A mark with no
 // room is the square, so a holder never reads with no mark.
-assistive_marks_records :: proc "contextless" (table: ^interface.Draw_Table, right: int) -> (left: int) {
+assistive_marks_records :: proc "contextless" (table: ^interface.Draw_Table, end: int) -> (start: int) {
 	assistive_mark_layout = {}
 	if !bar.assistive_mark_shown(&assistive_registry) {
-		return right
+		return end
 	}
 	texts: [bar.ASSISTIVE_HOLDER_LIMIT][bar.ASSISTIVE_MARK_TEXT_BYTES]u8
 	widths: [bar.ASSISTIVE_HOLDER_LIMIT]int
@@ -97,18 +97,15 @@ assistive_marks_records :: proc "contextless" (table: ^interface.Draw_Table, rig
 			widths[slot] = interface.text_measured_width(table, interface.FONT_INTERFACE, bar.assistive_mark_text(&holder, &texts[slot]))
 		}
 	}
-	assistive_mark_layout = bar.assistive_marks_place(&assistive_registry, widths, right, bar.PLATES_X + bar.PLATE_WIDTH + 16)
-	bar_top := desktop_bar_y()
+	assistive_mark_layout = bar.assistive_marks_place(&assistive_registry, widths, bar_layout, end)
 	for &mark in assistive_mark_layout.marks[:assistive_mark_layout.count] {
 		if mark.square {
-			y := bar_top + bar.TRAY_Y + (bar.TRAY_HEIGHT - bar.ASSISTIVE_MARK_SQUARE) / 2
-			interface.draw_rectangle(table, mark.x, y, bar.ASSISTIVE_MARK_SQUARE, bar.ASSISTIVE_MARK_SQUARE, graphics.colors.warning)
+			interface.draw_rectangle(table, mark.x, mark.y, bar.ASSISTIVE_MARK_SQUARE, bar.ASSISTIVE_MARK_SQUARE, graphics.colors.warning)
 			continue
 		}
-		y := bar_top + bar.TRAY_Y
 		text := bar.assistive_mark_text(&assistive_registry.holders[mark.slot], &texts[mark.slot])
-		interface.draw_outline(table, mark.x, y, mark.width, bar.TRAY_HEIGHT, 2, graphics.colors.warning)
-		interface.draw_text(table, mark.x + bar.PADDING, y + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, text, graphics.colors.text, interface.FONT_INTERFACE)
+		interface.draw_outline(table, mark.x, mark.y, mark.width, bar.TRAY_HEIGHT, 2, graphics.colors.warning)
+		interface.draw_text(table, mark.x + bar.PADDING, mark.y + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, text, graphics.colors.text, interface.FONT_INTERFACE)
 	}
-	return assistive_mark_layout.left
+	return assistive_mark_layout.start
 }

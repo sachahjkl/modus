@@ -47,9 +47,9 @@ arrow_step :: proc "contextless" (arrow: Arrow, fine: bool) -> (step_x, step_y: 
 // the mode Move: one step from its place, then kept on the screen by the
 // rule of a drag (window_place_kept), so a part of its title always stays
 // where the pointer and the keys can take it again.
-keyboard_move_place :: proc "contextless" (x, y: int, arrow: Arrow, fine: bool, frame: Window_Frame, screen_width, screen_height: int) -> (moved_x, moved_y: int) {
+keyboard_move_place :: proc "contextless" (x, y: int, arrow: Arrow, fine: bool, frame: Window_Frame, work: Box) -> (moved_x, moved_y: int) {
 	step_x, step_y := arrow_step(arrow, fine)
-	return window_place_kept(x + step_x, y + step_y, frame, screen_width, screen_height)
+	return window_place_kept(x + step_x, y + step_y, frame, work)
 }
 
 // keyboard_resize_size gives the size of the surface of a window after one

@@ -249,7 +249,7 @@ pointer_shape_under :: proc "contextless" () -> pointer_pictures.Pointer_Shape {
 	if bar.button_at(bar_layout, pointer_x, pointer_y) != .None {
 		return .Pointing_Hand
 	}
-	if bar.inside_bar(bar_layout, pointer_y) {
+	if bar.inside_bar(bar_layout, pointer_x, pointer_y) {
 		return .Arrow
 	}
 	// Titlebar buttons take priority over the top resize border so hovering the

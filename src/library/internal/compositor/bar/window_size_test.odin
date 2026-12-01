@@ -440,7 +440,7 @@ resized_window_place_is_kept_on_screen :: proc(t: ^testing.T) {
 	frame := Window_Frame{outer_width = 1216 + FRAME_WIDTH_OF_TEST, border = BORDER_OF_TEST, close_size = 24, title_height = 24}
 	places := [?][2]int{{-2000, -2000}, {-1216, 0}, {0, HEIGHT - 1}, {SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST}}
 	for place in places {
-		x, y := window_place_kept(place[0], place[1], frame, SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST)
+		x, y := window_place_kept(place[0], place[1], frame, top_bar_work(SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST))
 		title_end := x + frame.outer_width - frame.border - frame.close_size
 		testing.expectf(t, y >= HEIGHT && title_end >= TITLE_KEPT && x <= SCREEN_WIDTH_OF_TEST - TITLE_KEPT, "the place %v gives %d,%d", place, x, y)
 	}

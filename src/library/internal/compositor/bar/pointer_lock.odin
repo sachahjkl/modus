@@ -142,21 +142,24 @@ Pointer_Lock_Mark_Form :: enum u8 {
 
 Pointer_Lock_Mark :: struct {
 	x:     int,
+	y:     int,
 	width: int,
+	start: int, // The place along the bar where the mark starts.
 	form:  Pointer_Lock_Mark_Form,
 }
 
-// pointer_lock_mark_place places the pointer lock bar mark ending at right and
-// staying at or right of left_floor so it never overlaps window plates.
-pointer_lock_mark_place :: proc "contextless" (full_text_width, short_text_width, right, left_floor: int) -> Pointer_Lock_Mark {
-	room := right - left_floor
-	full_width := full_text_width + 2 * PADDING
-	if full_width <= room {
-		return {x = right - full_width, width = full_width, form = .Full}
+// pointer_lock_mark_place places the pointer lock mark of the bar before
+// end along the bar (tray_item): its full text when it fits the room of
+// the tray (tray_room), else its short text, else the square alone, so it
+// never covers the first window plate and is never left out.
+pointer_lock_mark_place :: proc "contextless" (full_text_width, short_text_width: int, layout: Layout, end: int) -> Pointer_Lock_Mark {
+	room := tray_room(layout, end, TRAY_PLATE_KEEP)
+	width, height, form := POINTER_LOCK_MARK_SQUARE, POINTER_LOCK_MARK_SQUARE, Pointer_Lock_Mark_Form.Square
+	if full_width := full_text_width + 2 * PADDING; full_width <= room {
+		width, height, form = full_width, TRAY_HEIGHT, .Full
+	} else if short_width := short_text_width + 2 * PADDING; short_width <= room {
+		width, height, form = short_width, TRAY_HEIGHT, .Short
 	}
-	short_width := short_text_width + 2 * PADDING
-	if short_width <= room {
-		return {x = right - short_width, width = short_width, form = .Short}
-	}
-	return {x = right - POINTER_LOCK_MARK_SQUARE, width = POINTER_LOCK_MARK_SQUARE, form = .Square}
+	x, y, start := tray_item(layout, end, width, height)
+	return {x = x, y = y, width = width, start = start, form = form}
 }

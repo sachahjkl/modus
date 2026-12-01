@@ -27,7 +27,7 @@ DISPLAY_MODULE_EXPORT_COUNT :: 11
 @(private = "file", rodata)
 display_value_field := [1]module_file_writer.Field_Description{{name = "value", offset = 0, type = .Integer, detail = 8}}
 @(private = "file", rodata)
-display_edge_members := [2]module_file_writer.Member_Description{{name = "top", value = 1}, {name = "bottom", value = 2}}
+display_edge_members := [4]module_file_writer.Member_Description{{name = "top", value = 1}, {name = "bottom", value = 2}, {name = "left", value = 3}, {name = "right", value = 4}}
 @(private = "file", rodata)
 display_quiet_members := [2]module_file_writer.Member_Description{{name = "off", value = 0}, {name = "on", value = 1}}
 @(private = "file", rodata)

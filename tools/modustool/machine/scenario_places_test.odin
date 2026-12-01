@@ -25,7 +25,7 @@ scenario_places_are_on_the_reference_screen :: proc(t: ^testing.T) {
 	testing.expect(t, SCREEN_CORNER_X > 0 && SCREEN_CORNER_X < LOGICAL_SCREEN_WIDTH && SCREEN_CORNER_Y > bar.HEIGHT && SCREEN_CORNER_Y < LOGICAL_SCREEN_HEIGHT)
 
 	frame := bar.Window_Frame{outer_width = 1004, border = WINDOW_BORDER, close_size = 24, title_height = WINDOW_TITLE_HEIGHT}
-	_, kept_y := bar.window_place_kept(64, WINDOW_TITLE_ONLY_Y, frame, LOGICAL_SCREEN_WIDTH, LOGICAL_SCREEN_HEIGHT)
+	_, kept_y := bar.window_place_kept(64, WINDOW_TITLE_ONLY_Y, frame, bar.work_box(bar.placed({}, .Top, LOGICAL_SCREEN_WIDTH, LOGICAL_SCREEN_HEIGHT)))
 	testing.expect_value(t, kept_y, WINDOW_TITLE_ONLY_Y)
 	testing.expect_value(t, WINDOW_TITLE_ONLY_Y + WINDOW_TITLE_HEIGHT, LOGICAL_SCREEN_HEIGHT)
 	// The drag holds the title at WINDOW_GRAB_Y: the pointer of the move

@@ -105,8 +105,8 @@ each_entry_maps_back_to_itself :: proc(t: ^testing.T) {
 		entries_round_trip(t, with_demonstrations({}, open), "no name")
 		b612_open(t)
 		entries_round_trip(t, with_demonstrations(layout_of(.Interface), open), "B612")
-		entries_round_trip(t, with_demonstrations(placed(layout_of(.None), .Bottom, 1080), open), "the font of the cells, at the bottom")
-		entries_round_trip(t, with_demonstrations(placed({longest_name_width = 260}, .Bottom, 1200), open), "wider, at the bottom")
+		entries_round_trip(t, with_demonstrations(placed(layout_of(.None), .Bottom, 1920, 1080), open), "the font of the cells, at the bottom")
+		entries_round_trip(t, with_demonstrations(placed({longest_name_width = 260}, .Bottom, 1920, 1200), open), "wider, at the bottom")
 	}
 }
 
@@ -119,7 +119,7 @@ each_entry_maps_back_to_itself :: proc(t: ^testing.T) {
 // places of its lines and actions as the open card at the top.
 @(test)
 the_start_menu_has_its_sections :: proc(t: ^testing.T) {
-	for widths in ([?]Layout{layout_of(.None), {longest_name_width = 260}, placed(layout_of(.None), .Bottom, 1080)}) {
+	for widths in ([?]Layout{layout_of(.None), {longest_name_width = 260}, placed(layout_of(.None), .Bottom, 1920, 1080)}) {
 		open := with_demonstrations(widths, true)
 		menu_x, menu_y, menu_width, menu_height := menu(open)
 		pane_x, pane_y, pane_width_right, pane_height := right_pane(open)
@@ -210,7 +210,7 @@ a_label_reads_as_words :: proc(t: ^testing.T) {
 a_bar_at_the_top_keeps_its_places :: proc(t: ^testing.T) {
 	widths := layout_of(.None)
 	for height in ([?]int{0, 1, HEIGHT, 720, 1080, max(int)}) {
-		layout := placed(widths, .Top, height)
+		layout := placed(widths, .Top, 1920, height)
 		testing.expect_value(t, top(layout), 0)
 		_, button_y, _, _ := button(layout)
 		testing.expect_value(t, button_y, PLATE_Y)
@@ -240,7 +240,7 @@ button_center_matches :: proc(widths, layout: Layout) -> bool {
 // menu ends on the first row of the bar.
 @(test)
 a_bar_at_the_bottom_opens_its_menus_up :: proc(t: ^testing.T) {
-	layout := placed(layout_of(.None), .Bottom, 1080)
+	layout := placed(layout_of(.None), .Bottom, 1920, 1080)
 	testing.expect_value(t, top(layout), 1080 - HEIGHT)
 	_, button_y, _, button_height := button(layout)
 	testing.expect_value(t, button_y, 1080 - HEIGHT + PLATE_Y)
@@ -261,8 +261,8 @@ a_bar_at_the_bottom_opens_its_menus_up :: proc(t: ^testing.T) {
 	_, first_y, _, first_height := windows_line(layout, 0)
 	testing.expect_value(t, first_y + first_height, top(layout) - BORDER)
 	// A press on the bar is on the bar, one row past it on either side is not.
-	testing.expect(t, inside_bar(layout, top(layout)) && inside_bar(layout, 1079))
-	testing.expect(t, !inside_bar(layout, top(layout) - 1) && !inside_bar(layout, 1080) && !inside_bar(layout, 0))
+	testing.expect(t, inside_bar(layout, 0, top(layout)) && inside_bar(layout, 1919, 1079))
+	testing.expect(t, !inside_bar(layout, 0, top(layout) - 1) && !inside_bar(layout, 0, 1080) && !inside_bar(layout, 0, 0) && !inside_bar(layout, 1920, 1079) && !inside_bar(layout, -1, 1079))
 	// A button of a bar at the bottom is not at the place of the button of
 	// a bar at the top.
 	testing.expect_value(t, button_at(layout, START_BUTTON_X + 1, PLATE_Y + 1), Bar_Button.None)
@@ -276,20 +276,114 @@ a_bar_at_the_bottom_opens_its_menus_up :: proc(t: ^testing.T) {
 @(test)
 a_bar_at_the_bottom_stays_on_a_small_screen :: proc(t: ^testing.T) {
 	widths := layout_of(.None)
-	testing.expect_value(t, top(placed(widths, .Bottom, 0)), 0)
-	testing.expect_value(t, top(placed(widths, .Bottom, HEIGHT - 1)), 0)
-	testing.expect_value(t, top(placed(widths, .Bottom, HEIGHT)), 0)
-	testing.expect_value(t, top(placed(widths, .Bottom, HEIGHT + 1)), 1)
-	testing.expect_value(t, placed(widths, .Bottom, -5).screen_height, 0)
-	testing.expect_value(t, top(placed(widths, .Bottom, -5)), 0)
-	small := placed(widths, .Bottom, 200)
+	testing.expect_value(t, top(placed(widths, .Bottom, 1920, 0)), 0)
+	testing.expect_value(t, top(placed(widths, .Bottom, 1920, HEIGHT - 1)), 0)
+	testing.expect_value(t, top(placed(widths, .Bottom, 1920, HEIGHT)), 0)
+	testing.expect_value(t, top(placed(widths, .Bottom, 1920, HEIGHT + 1)), 1)
+	testing.expect_value(t, placed(widths, .Bottom, 1920, -5).screen_height, 0)
+	testing.expect_value(t, top(placed(widths, .Bottom, 1920, -5)), 0)
+	small := placed(widths, .Bottom, 1920, 200)
 	_, menu_y, _, menu_height := menu(small)
 	testing.expect(t, menu_height > 200 - HEIGHT)
 	testing.expect_value(t, menu_y, 0)
-	testing.expect_value(t, menu_top(small, 0), 200 - HEIGHT)
-	testing.expect_value(t, menu_top(small, 200 - HEIGHT), 0)
-	testing.expect_value(t, menu_top(small, 200 - HEIGHT + 1), 0)
-	testing.expect_value(t, menu_top(small, max(int)), 0)
+	for case_ in ([?][2]int{{0, 200 - HEIGHT}, {200 - HEIGHT, 0}, {200 - HEIGHT + 1, 0}, {max(int), 0}}) {
+		_, corner_y := menu_corner(small, 0, 0, 100, case_[0])
+		testing.expect_value(t, corner_y, case_[1])
+	}
+}
+
+// A column at the left or the right: the buttons keep their row at the top,
+// moved by the left of the column; the plates go down from the divider, one
+// under the other, inside the column; a press on a plate maps back to its
+// slot, and the gap, the room beside them and a plate past the end of the
+// plates are no plate. The smallest screen and a screen where the plates
+// do not fit.
+@(test)
+a_column_stacks_its_plates :: proc(t: ^testing.T) {
+	for edge in ([2]Edge{.Left, .Right}) {
+		for size in ([?][2]int{{SIDE_WIDTH, PLATES_Y + PLATE_HEIGHT}, {1280, 720}, {1920, 1080}}) {
+			layout := placed(layout_of(.None), edge, size[0], size[1])
+			testing.expect(t, is_column(layout))
+			column_x, column_y, column_width, column_height := box(layout)
+			testing.expect_value(t, column_x, edge == .Left ? 0 : size[0] - SIDE_WIDTH)
+			testing.expect(t, column_y == 0 && column_width == SIDE_WIDTH && column_height == size[1])
+			button_x, button_y, _, _ := button(layout)
+			testing.expect(t, button_x == column_x + START_BUTTON_X && button_y == PLATE_Y)
+			testing.expect_value(t, mark_x(layout), column_x + MARK_X)
+			windows_x, _, windows_width, _ := windows_button(layout)
+			testing.expect(t, windows_x + windows_width <= column_x + column_width)
+			divider_x, divider_y, divider_width, divider_height := divider(layout)
+			testing.expect(t, divider_height == 1 && divider_x > column_x && divider_x + divider_width < column_x + column_width && divider_y > button_y)
+			// The work area is beside the column, of the whole height.
+			work := work_box(layout)
+			testing.expect(t, work.y == 0 && work.height == size[1] && work.width == size[0] - SIDE_WIDTH)
+			testing.expect_value(t, work.x, edge == .Left ? SIDE_WIDTH : 0)
+			// The plates that fit the height, and the end of the last of them.
+			fitting := (size[1] - PLATES_Y + PLATE_GAP) / (PLATE_HEIGHT + PLATE_GAP)
+			end := PLATES_Y + fitting * (PLATE_HEIGHT + PLATE_GAP) - PLATE_GAP
+			testing.expectf(t, fitting >= 1, "%v %v: one plate fits", edge, size)
+			for slot in 0 ..< fitting {
+				x, y, width, height := plate(layout, slot)
+				testing.expect(t, x == column_x + SIDE_INSET && width == SIDE_INNER_WIDTH && height == PLATE_HEIGHT)
+				testing.expect(t, y >= divider_y + 1 && y + height <= size[1])
+				testing.expect_value(t, plate_end(layout, slot), y + height)
+				testing.expect_value(t, plate_at(layout, end, x + width / 2, y + height / 2), slot)
+				testing.expect_value(t, plate_at(layout, end, x, y), slot)
+				testing.expect_value(t, plate_at(layout, end, x + width - 1, y + height - 1), slot)
+				testing.expect_value(t, plate_at(layout, end, x - 1, y), -1)
+				testing.expect_value(t, plate_at(layout, end, x + width, y), -1)
+				testing.expect_value(t, plate_at(layout, end, x, y - 1), -1)
+				if slot + 1 < fitting {
+					testing.expect_value(t, plate_at(layout, end, x, y + height), -1) // The gap.
+				}
+			}
+			// The plate that does not fit the end is not drawn: no press finds it.
+			past_x, past_y, _, _ := plate(layout, fitting)
+			testing.expect_value(t, plate_at(layout, end, past_x + 1, past_y + 1), -1)
+			testing.expect_value(t, plate_at(layout, 0, past_x + 1, PLATES_Y + 1), -1)
+			// A press on the column is on the bar, one pixel beside it is not.
+			testing.expect(t, inside_bar(layout, column_x, 0) && inside_bar(layout, column_x + SIDE_WIDTH - 1, size[1] - 1))
+			testing.expect(t, !inside_bar(layout, column_x - 1, 0) && !inside_bar(layout, column_x + SIDE_WIDTH, 0) && !inside_bar(layout, column_x, size[1]))
+		}
+	}
+	// A screen narrower than the column keeps it at 0.
+	testing.expect_value(t, left(placed({}, .Right, SIDE_WIDTH - 1, 720)), 0)
+	testing.expect_value(t, work_box(placed({}, .Left, SIDE_WIDTH - 1, 720)).width, 0)
+	testing.expect_value(t, work_box(placed({}, .Top, 1280, HEIGHT - 1)).height, 0)
+}
+
+// A menu beside a column: the start menu and the menu of the windows open
+// at the right of a column at the left and at the left of a column at the
+// right, at the top of their button; their lines keep their places with
+// no count of the windows; a menu wider than the room beside a column at
+// the right starts at the left edge of the screen, never before it.
+@(test)
+a_column_opens_its_menus_beside_it :: proc(t: ^testing.T) {
+	for edge in ([2]Edge{.Left, .Right}) {
+		layout := placed(layout_of(.None), edge, 1280, 720)
+		column_x, _, _, _ := box(layout)
+		_, button_y, _, _ := button(layout)
+		menu_x, menu_y, menu_width, _ := menu(layout)
+		testing.expect_value(t, menu_y, button_y)
+		testing.expect_value(t, menu_x, edge == .Left ? SIDE_WIDTH : column_x - menu_width)
+		entries_round_trip(t, layout, "beside a column")
+		_, windows_button_y, _, _ := windows_button(layout)
+		for count in ([?]int{0, 1, 5}) {
+			windows_x, windows_y, windows_width, windows_height := windows_menu(layout, count)
+			testing.expect_value(t, windows_y, windows_button_y)
+			testing.expect_value(t, windows_x, edge == .Left ? SIDE_WIDTH : column_x - windows_width)
+			for index in 0 ..< count {
+				_, line_y, _, line_height := windows_line(layout, index)
+				testing.expect(t, line_y >= windows_y + BORDER + TITLE && line_y + line_height <= windows_y + windows_height - BORDER)
+			}
+		}
+		// The menu at the edge of a screen that has no room beside the column.
+		narrow := placed(layout_of(.None), edge, SIDE_WIDTH + 10, 720)
+		narrow_x, _, _, _ := menu(narrow)
+		testing.expect(t, narrow_x >= 0)
+		corner_x, corner_y := menu_corner(narrow, 0, 7, max(int) / 2, 100)
+		testing.expect(t, corner_x >= 0 && corner_y == 7)
+	}
 }
 
 // The plates of the windows: they start after the divider, which follows
@@ -355,7 +449,7 @@ places_follow_the_measured_widths :: proc(t: ^testing.T) {
 		testing.expectf(t, text_width_in(.Interface, label_of(process, &buffer)) + ICON_SIZE + ICON_GAP + 2 * PADDING <= line_width, "%s fits its line", process)
 	}
 	// The labels of the quick actions fit the least column in both fonts.
-	for label in ([?]string{"Demonstrations", "Bar to bottom", "Bar to top", "Magnifier"}) {
+	for label in ([?]string{"Demonstrations", "Bar to bottom", "Bar to left", "Bar to right", "Bar to top", "Magnifier"}) {
 		testing.expectf(t, text_width_in(.Interface, label) + ICON_SIZE + ICON_GAP + 2 * PADDING <= COLUMN_LEAST, "%s fits an action line", label)
 		testing.expectf(t, text_width_in(.None, label) + ICON_SIZE + ICON_GAP + 2 * PADDING <= COLUMN_LEAST, "%s fits an action line in the cells", label)
 	}

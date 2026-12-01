@@ -48,28 +48,28 @@ the_arrows_step_by_the_token_and_by_one_pixel :: proc(t: ^testing.T) {
 @(test)
 a_move_by_keys_keeps_the_title_on_the_screen :: proc(t: ^testing.T) {
 	// Up from under the bar stays under the bar.
-	x, y := keyboard_move_place(100, HEIGHT, .Up, false, FRAME_OF_TEST, SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST)
+	x, y := keyboard_move_place(100, HEIGHT, .Up, false, FRAME_OF_TEST, top_bar_work(SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST))
 	testing.expect_value(t, y, HEIGHT)
 	testing.expect_value(t, x, 100)
 	// Right past the edge keeps TITLE_KEPT pixels of the title.
-	x, _ = keyboard_move_place(SCREEN_WIDTH_OF_TEST - TITLE_KEPT, 200, .Right, false, FRAME_OF_TEST, SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST)
+	x, _ = keyboard_move_place(SCREEN_WIDTH_OF_TEST - TITLE_KEPT, 200, .Right, false, FRAME_OF_TEST, top_bar_work(SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST))
 	testing.expect_value(t, x, SCREEN_WIDTH_OF_TEST - TITLE_KEPT)
 	// Down past the bottom keeps TITLE_KEPT lines.
-	_, y = keyboard_move_place(100, SCREEN_HEIGHT_OF_TEST - TITLE_KEPT, .Down, true, FRAME_OF_TEST, SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST)
+	_, y = keyboard_move_place(100, SCREEN_HEIGHT_OF_TEST - TITLE_KEPT, .Down, true, FRAME_OF_TEST, top_bar_work(SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST))
 	testing.expect_value(t, y, SCREEN_HEIGHT_OF_TEST - TITLE_KEPT)
 	// Left past the edge keeps the end of the title and the close button.
 	title_width := FRAME_OF_TEST.outer_width - FRAME_OF_TEST.border - FRAME_OF_TEST.close_size
 	left_bound := TITLE_KEPT - title_width
-	x, _ = keyboard_move_place(left_bound, 200, .Left, false, FRAME_OF_TEST, SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST)
+	x, _ = keyboard_move_place(left_bound, 200, .Left, false, FRAME_OF_TEST, top_bar_work(SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST))
 	testing.expect_value(t, x, left_bound)
 	// A place far outside comes back to the bound in one step.
-	x, y = keyboard_move_place(max(int) / 2, max(int) / 2, .Down, false, FRAME_OF_TEST, SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST)
+	x, y = keyboard_move_place(max(int) / 2, max(int) / 2, .Down, false, FRAME_OF_TEST, top_bar_work(SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST))
 	testing.expect_value(t, x, SCREEN_WIDTH_OF_TEST - TITLE_KEPT)
 	testing.expect_value(t, y, SCREEN_HEIGHT_OF_TEST - TITLE_KEPT)
 	// Inside the bounds: one token, or one pixel with Shift.
-	x, y = keyboard_move_place(300, 200, .Left, false, FRAME_OF_TEST, SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST)
+	x, y = keyboard_move_place(300, 200, .Left, false, FRAME_OF_TEST, top_bar_work(SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST))
 	testing.expect(t, x == 300 - KEYBOARD_STEP && y == 200)
-	x, y = keyboard_move_place(300, 200, .Down, true, FRAME_OF_TEST, SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST)
+	x, y = keyboard_move_place(300, 200, .Down, true, FRAME_OF_TEST, top_bar_work(SCREEN_WIDTH_OF_TEST, SCREEN_HEIGHT_OF_TEST))
 	testing.expect(t, x == 300 && y == 201)
 }
 
@@ -243,8 +243,8 @@ the_outline_of_the_focus_fits_around_each_item_of_the_bar :: proc(t: ^testing.T)
 	testing.expect(t, PLATE_GAP >= interface.FOCUS_RING_WIDTH)
 	testing.expect(t, BUTTON_GAP >= interface.FOCUS_RING_WIDTH)
 	for edge in Edge {
-		layout := placed({}, edge, SCREEN_HEIGHT_OF_TEST)
-		bar_top := top(layout)
+		layout := placed({}, edge, 1920, SCREEN_HEIGHT_OF_TEST)
+		bar_x, bar_y, bar_width, bar_height := box(layout)
 		items: [4]interface.Area
 		items[0].x, items[0].y, items[0].width, items[0].height = button(layout)
 		items[1].x, items[1].y, items[1].width, items[1].height = windows_button(layout)
@@ -252,11 +252,17 @@ the_outline_of_the_focus_fits_around_each_item_of_the_bar :: proc(t: ^testing.T)
 		items[3].x, items[3].y, items[3].width, items[3].height = plate(layout, 1)
 		for item, index in items {
 			ring := interface.focus_ring_area(item)
-			testing.expectf(t, ring.x >= 0 && ring.y >= bar_top && ring.y + ring.height <= bar_top + HEIGHT, "%v edge: the outline of item %d is %v", edge, index, ring)
+			testing.expectf(t, ring.x >= bar_x && ring.x + ring.width <= bar_x + bar_width && ring.y >= bar_y && ring.y + ring.height <= bar_y + bar_height, "%v edge: the outline of item %d is %v", edge, index, ring)
 			if index + 1 < len(items) {
 				// The outline of an item ends where the outline of the next
-				// one starts, at most: two outlines never cover an item.
-				testing.expectf(t, ring.x + ring.width <= items[index + 1].x, "%v edge: the outline of item %d covers the next", edge, index)
+				// one starts, at most: two outlines never cover an item. In a
+				// column, the plates are under the buttons and under each other.
+				next := items[index + 1]
+				if is_column(layout) && index >= 1 {
+					testing.expectf(t, ring.y + ring.height <= next.y, "%v edge: the outline of item %d covers the next", edge, index)
+				} else {
+					testing.expectf(t, ring.x + ring.width <= next.x, "%v edge: the outline of item %d covers the next", edge, index)
+				}
 			}
 		}
 	}

@@ -2910,8 +2910,19 @@ scenario := [?]Step {
 	{kind = .Key, text = "ret"},
 	{kind = .Wait, text = "compositor: window console went to workspace 1"},
 	{kind = .Wait, text = "compositor: workspace 1 shown"},
-	// The bar offers only the edges that the compositor draws.
-	{kind = .Call, text = "compositor.set(bar_edge = .left)", outcome = .Wrong, expected = "error: the parameter bar_edge of compositor.set is the enum Bar_Position, which has no member left: its members are .top, .bottom"},
+	// The bar at each side of the screen (src/md/features/bar_edge.md): a
+	// column at the left, then at the right, with the plates of the windows
+	// one under the other; then the bar at the top again, at the places
+	// that the next steps click. A word that names no edge is refused.
+	{kind = .Call, text = "compositor.set(bar_edge = .left)", expected = "1"},
+	{kind = .Wait, text = "compositor: the bar is at the edge Left"},
+	{kind = .Shot, text = "bar_left"},
+	{kind = .Call, text = "compositor.set(bar_edge = .right)", expected = "1"},
+	{kind = .Wait, text = "compositor: the bar is at the edge Right"},
+	{kind = .Shot, text = "bar_right"},
+	{kind = .Call, text = "compositor.set(bar_edge = .top)", expected = "1"},
+	{kind = .Wait, text = "compositor: the bar is at the edge Top"},
+	{kind = .Call, text = "compositor.set(bar_edge = .middle)", outcome = .Wrong, expected = "error: the parameter bar_edge of compositor.set is the enum Bar_Position, which has no member middle: its members are .top, .bottom, .left, .right"},
 	// Keys typed on an empty workspace reach no window: the console, on the
 	// workspace 1 and last in front, must not get them (its next line
 	// below has no "zq"). A new window opens on the shown workspace.

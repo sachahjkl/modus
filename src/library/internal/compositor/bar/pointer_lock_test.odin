@@ -131,18 +131,36 @@ right_click_decision_separates_window_and_empty_desktop :: proc(t: ^testing.T) {
 // Bar mark picks full text, short text, or warning square based on room.
 @(test)
 pointer_lock_mark_place_fits_available_room :: proc(t: ^testing.T) {
-	full := pointer_lock_mark_place(140, 96, 800, 300)
+	row := placed({}, .Top, 1920, 1080)
+	least := PLATES_X + PLATE_WIDTH + TRAY_PLATE_KEEP // The first plate stays.
+	full := pointer_lock_mark_place(140, 96, row, least + 500)
 	testing.expect_value(t, full.form, Pointer_Lock_Mark_Form.Full)
 	testing.expect_value(t, full.width, 140 + 2 * PADDING)
-	testing.expect_value(t, full.x + full.width, 800)
+	testing.expect_value(t, full.x + full.width, least + 500)
+	testing.expect_value(t, full.start, full.x)
+	testing.expect_value(t, full.y, TRAY_Y)
 
-	short := pointer_lock_mark_place(140, 96, 420, 300)
+	// The full text one pixel too wide: the short text.
+	short := pointer_lock_mark_place(140, 96, row, least + 140 + 2 * PADDING - 1)
 	testing.expect_value(t, short.form, Pointer_Lock_Mark_Form.Short)
 	testing.expect_value(t, short.width, 96 + 2 * PADDING)
-	testing.expect_value(t, short.x + short.width, 420)
 
-	sq := pointer_lock_mark_place(140, 96, 350, 300)
+	sq := pointer_lock_mark_place(140, 96, row, least + 96 + 2 * PADDING - 1)
 	testing.expect_value(t, sq.form, Pointer_Lock_Mark_Form.Square)
 	testing.expect_value(t, sq.width, POINTER_LOCK_MARK_SQUARE)
-	testing.expect_value(t, sq.x + sq.width, 350)
+	testing.expect_value(t, sq.x + sq.width, least + 96 + 2 * PADDING - 1)
+
+	// A column: the text that fits its width, else the square; with no row
+	// left before the first plate, the square, never left out.
+	column := placed({}, .Left, 1280, 720)
+	end := tray_end(column, 1280) - 4
+	column_full := pointer_lock_mark_place(SIDE_INNER_WIDTH - 2 * PADDING, 40, column, end)
+	testing.expect_value(t, column_full.form, Pointer_Lock_Mark_Form.Full)
+	testing.expect_value(t, column_full.y + TRAY_HEIGHT, end)
+	column_short := pointer_lock_mark_place(SIDE_INNER_WIDTH - 2 * PADDING + 1, 40, column, end)
+	testing.expect_value(t, column_short.form, Pointer_Lock_Mark_Form.Short)
+	column_square := pointer_lock_mark_place(140, 96, column, end)
+	testing.expect_value(t, column_square.form, Pointer_Lock_Mark_Form.Square)
+	no_row := pointer_lock_mark_place(10, 10, column, PLATES_Y)
+	testing.expect_value(t, no_row.form, Pointer_Lock_Mark_Form.Square)
 }

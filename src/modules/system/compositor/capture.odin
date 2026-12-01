@@ -534,16 +534,17 @@ capture_after_draw :: proc "contextless" (areas: []Rectangle) {
 }
 
 // capture_mark_records appends the mark of a viewer to the bar while the
-// capture face is open, at the right of the tray, which ends 16 pixels
-// before right. The text that fits in the room after the first plate of the
-// windows goes: each key and its input, then the count of the viewers, then
-// the mark alone; no text is cut.
-capture_mark_records :: proc "contextless" (table: ^interface.Draw_Table, right: int) {
+// capture face is open, as the next item of the tray before end, a place
+// along the bar (bar.tray_item). The text that fits the room of the tray
+// goes: each key and its input, then the count of the viewers, then the
+// mark alone; no text is cut. start is the place along the bar where the
+// mark starts.
+capture_mark_records :: proc "contextless" (table: ^interface.Draw_Table, end: int) -> (start: int, drawn: bool) {
 	if capture.client < 0 {
 		capture_mark_drawn = false
-		return
+		return end, false
 	}
-	room := capture_mark_room(right)
+	room := bar.tray_room(bar_layout, end, bar.TRAY_PLATE_KEEP)
 	full: [96]u8
 	full_writer := system.Writer{buffer = full[:]}
 	system.write_part(&full_writer, capture.viewer_count > 1 ? "viewers: " : "viewer")
@@ -565,8 +566,7 @@ capture_mark_records :: proc "contextless" (table: ^interface.Draw_Table, right:
 		if width > room {
 			continue
 		}
-		x := right - 16 - width
-		y := desktop_bar_y() + bar.TRAY_Y
+		x, y, item_start := bar.tray_item(bar_layout, end, width, bar.TRAY_HEIGHT)
 		capture_mark_x, capture_mark_y, capture_mark_width, capture_mark_height = x, y, width, bar.TRAY_HEIGHT
 		capture_mark_drawn = true
 		if capture_viewer_popover.open {
@@ -574,26 +574,19 @@ capture_mark_records :: proc "contextless" (table: ^interface.Draw_Table, right:
 		}
 		interface.draw_outline(table, x, y, width, bar.TRAY_HEIGHT, 2, graphics.colors.warning)
 		interface.draw_text(table, x + bar.PADDING, y + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, text, capture_viewer_popover.open ? graphics.COLOR_WHITE : graphics.colors.text, interface.FONT_INTERFACE)
-		return
+		return item_start, true
 	}
 	// The square alone: it needs no room of its own, so the mark is always
 	// drawn.
-	x := right - 16 - CAPTURE_MARK_SQUARE
-	y := desktop_bar_y() + bar.TRAY_Y + (bar.TRAY_HEIGHT - CAPTURE_MARK_SQUARE) / 2
+	x, y, item_start := bar.tray_item(bar_layout, end, CAPTURE_MARK_SQUARE, CAPTURE_MARK_SQUARE)
 	capture_mark_x, capture_mark_y, capture_mark_width, capture_mark_height = x, y, CAPTURE_MARK_SQUARE, CAPTURE_MARK_SQUARE
 	capture_mark_drawn = true
 	interface.draw_rectangle(table, x, y, CAPTURE_MARK_SQUARE, CAPTURE_MARK_SQUARE, graphics.colors.warning)
+	return item_start, true
 }
 
 // The mark of a viewer with no text.
 CAPTURE_MARK_SQUARE :: 16
-
-// capture_mark_room gives the room of the mark between the first plate of
-// the windows and an element of the bar that starts at right: the plates
-// give way to the mark.
-capture_mark_room :: proc "contextless" (right: int) -> int {
-	return right - 16 - (bar.PLATES_X + bar.PLATE_WIDTH + 16)
-}
 
 // capture_mark_contains reports whether (x, y) lies inside the visible viewer
 // mark while at least one viewer is connected.
@@ -604,20 +597,27 @@ capture_mark_contains :: proc "contextless" (x, y: int) -> bool {
 	return x >= capture_mark_x && x < capture_mark_x + capture_mark_width && y >= capture_mark_y && y < capture_mark_y + capture_mark_height
 }
 
-// capture_popover_shift gives the vertical move from the place of the
-// viewer card that the bar package gives, under a bar at the top, to its
-// place on the screen: over the bar when the bar is at the bottom
-// (src/md/features/bar_edge.md). It is 0 for a bar at the top.
-capture_popover_shift :: proc "contextless" (count: int) -> int {
-	_, y, _, height := bar.viewer_popover_rect(capture_mark_x, capture_mark_width, desktop_width, count)
-	return bar.menu_top(bar_layout, height) - y
+// capture_popover_shift gives the move from the place of the viewer card
+// that the bar package gives, under a row at the top, to its place on the
+// screen (src/md/features/bar_edge.md): over a row at the bottom; beside a
+// column, its bottom on the bottom of the mark, as a card of the tray. It
+// is (0, 0) for a row at the top.
+capture_popover_shift :: proc "contextless" (count: int) -> (shift_x, shift_y: int) {
+	x, y, width, height := bar.viewer_popover_rect(capture_mark_x, capture_mark_width, desktop_width, count)
+	if bar.is_column(bar_layout) {
+		corner_x, _ := bar.menu_corner(bar_layout, capture_mark_x, capture_mark_y, width, height)
+		return corner_x - x, max(0, capture_mark_y + capture_mark_height - height) - y
+	}
+	_, corner_y := bar.menu_corner(bar_layout, x, capture_mark_y, width, height)
+	return 0, corner_y - y
 }
 
 // damage_capture_popover marks the bar mark and viewer list popover card dirty.
 damage_capture_popover :: proc "contextless" (count: int) {
 	damage_bar()
 	x, y, width, height := bar.viewer_popover_rect(capture_mark_x, capture_mark_width, desktop_width, max(count, 1))
-	damage_add(x, y + capture_popover_shift(max(count, 1)), width, height)
+	shift_x, shift_y := capture_popover_shift(max(count, 1))
+	damage_add(x + shift_x, y + shift_y, width, height)
 }
 
 // capture_popover_close closes the viewer popover if open and damages its area.
@@ -646,7 +646,8 @@ capture_popover_escape :: proc "contextless" () -> bool {
 
 // capture_popover_pointer_move updates hover state on the open viewer popover.
 capture_popover_pointer_move :: proc "contextless" (x, y: int) {
-	if bar.viewer_popover_pointer_move(&capture_viewer_popover, capture_mark_x, capture_mark_width, desktop_width, x, y - capture_popover_shift(capture_viewer_popover.count)) {
+	shift_x, shift_y := capture_popover_shift(capture_viewer_popover.count)
+	if bar.viewer_popover_pointer_move(&capture_viewer_popover, capture_mark_x, capture_mark_width, desktop_width, x - shift_x, y - shift_y) {
 		damage_capture_popover(capture_viewer_popover.count)
 	}
 }
@@ -661,7 +662,8 @@ capture_popover_press :: proc "contextless" (x, y: int) -> bool {
 			damage_capture_popover(old_count)
 			return true
 		}
-		action := bar.viewer_popover_click(&capture_viewer_popover, capture_mark_x, capture_mark_width, desktop_width, x, y - capture_popover_shift(capture_viewer_popover.count))
+		shift_x, shift_y := capture_popover_shift(capture_viewer_popover.count)
+		action := bar.viewer_popover_click(&capture_viewer_popover, capture_mark_x, capture_mark_width, desktop_width, x - shift_x, y - shift_y)
 		switch action.kind {
 		case .None:
 			return true
@@ -707,9 +709,10 @@ capture_popover_records :: proc "contextless" (frame: ^interface.Frame) {
 		return
 	}
 	table := frame.table
-	shift := capture_popover_shift(capture_viewer_popover.count)
+	shift_x, shift_y := capture_popover_shift(capture_viewer_popover.count)
 	pop_x, pop_y, pop_w, pop_h := bar.viewer_popover_rect(capture_mark_x, capture_mark_width, desktop_width, capture_viewer_popover.count)
-	pop_y += shift
+	pop_x += shift_x
+	pop_y += shift_y
 	count: interface.Text_Builder
 	interface.card(frame, {pop_x, pop_y, pop_w, pop_h}, "VIEWERS", "remote display", graphics.colors.warning, interface.number_text(&count, u64(capture_viewer_popover.count)))
 	for index in 0 ..< capture_viewer_popover.count {
@@ -718,8 +721,10 @@ capture_popover_records :: proc "contextless" (frame: ^interface.Frame) {
 		if !row_ok || !btn_ok {
 			continue
 		}
-		row_y += shift
-		btn_y += shift
+		row_x += shift_x
+		row_y += shift_y
+		btn_x += shift_x
+		btn_y += shift_y
 		viewer := capture_viewer_popover.viewers[index]
 		label_buf: [bar.VIEWER_LABEL_CAPACITY]u8
 		label := bar.viewer_key_label(viewer.key_head, viewer.has_input, label_buf[:])

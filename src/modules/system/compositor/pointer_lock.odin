@@ -145,26 +145,24 @@ pointer_lock_deliver_delta :: proc "contextless" (dx, dy: int, new_buttons: u32,
 
 // pointer_lock_mark_records draws the warning-outlined bar indicator while a
 // window holds pointer lock so the principal always sees the Super escape key.
-pointer_lock_mark_records :: proc "contextless" (table: ^interface.Draw_Table, right: int) -> (left: int) {
+// The mark is the next item of the tray before end, a place along the bar;
+// it gives the place along the bar where the mark starts.
+pointer_lock_mark_records :: proc "contextless" (table: ^interface.Draw_Table, end: int) -> (start: int) {
 	if !pointer_lock_state.active {
-		return right
+		return end
 	}
 	full_width := interface.text_measured_width(table, interface.FONT_INTERFACE, bar.POINTER_LOCK_MARK_TEXT)
 	short_width := interface.text_measured_width(table, interface.FONT_INTERFACE, bar.POINTER_LOCK_MARK_SHORT)
-	mark := bar.pointer_lock_mark_place(full_width, short_width, right, bar.PLATES_X + bar.PLATE_WIDTH + 16)
-	bar_top := desktop_bar_y()
+	mark := bar.pointer_lock_mark_place(full_width, short_width, bar_layout, end)
 	switch mark.form {
 	case .Full:
-		y := bar_top + bar.TRAY_Y
-		interface.draw_outline(table, mark.x, y, mark.width, bar.TRAY_HEIGHT, 2, graphics.colors.warning)
-		interface.draw_text(table, mark.x + bar.PADDING, y + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, bar.POINTER_LOCK_MARK_TEXT, graphics.colors.text, interface.FONT_INTERFACE)
+		interface.draw_outline(table, mark.x, mark.y, mark.width, bar.TRAY_HEIGHT, 2, graphics.colors.warning)
+		interface.draw_text(table, mark.x + bar.PADDING, mark.y + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, bar.POINTER_LOCK_MARK_TEXT, graphics.colors.text, interface.FONT_INTERFACE)
 	case .Short:
-		y := bar_top + bar.TRAY_Y
-		interface.draw_outline(table, mark.x, y, mark.width, bar.TRAY_HEIGHT, 2, graphics.colors.warning)
-		interface.draw_text(table, mark.x + bar.PADDING, y + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, bar.POINTER_LOCK_MARK_SHORT, graphics.colors.text, interface.FONT_INTERFACE)
+		interface.draw_outline(table, mark.x, mark.y, mark.width, bar.TRAY_HEIGHT, 2, graphics.colors.warning)
+		interface.draw_text(table, mark.x + bar.PADDING, mark.y + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, bar.POINTER_LOCK_MARK_SHORT, graphics.colors.text, interface.FONT_INTERFACE)
 	case .Square:
-		y := bar_top + bar.TRAY_Y + (bar.TRAY_HEIGHT - bar.POINTER_LOCK_MARK_SQUARE) / 2
-		interface.draw_rectangle(table, mark.x, y, bar.POINTER_LOCK_MARK_SQUARE, bar.POINTER_LOCK_MARK_SQUARE, graphics.colors.warning)
+		interface.draw_rectangle(table, mark.x, mark.y, bar.POINTER_LOCK_MARK_SQUARE, bar.POINTER_LOCK_MARK_SQUARE, graphics.colors.warning)
 	}
-	return mark.x
+	return mark.start
 }

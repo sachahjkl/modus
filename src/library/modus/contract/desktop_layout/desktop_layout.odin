@@ -17,11 +17,14 @@ Rect :: struct {
 	height: i32,
 }
 
-// Logical screen work area excluding the reserved top system bar.
+// The work area: the rectangle of the logical screen that the bar of the
+// desktop does not cover, at whichever edge the bar is
+// (src/md/features/bar_edge.md).
 Work_Area :: struct {
-	screen_width:  i32,
-	screen_height: i32,
-	bar_height:    i32,
+	x:      i32,
+	y:      i32,
+	width:  i32,
+	height: i32,
 }
 
 // ============================================================================
@@ -219,19 +222,20 @@ notification_dismiss :: proc "contextless" (q: ^Notification_Queue, id: u64) -> 
 	return .Not_Found
 }
 
-// notification_corner_rect computes the reserved top-right card rect for slot_rank (0-based).
+// notification_corner_rect computes the card rect for slot_rank (0-based)
+// in the top-right corner of the work area.
 notification_corner_rect :: proc "contextless" (area: Work_Area, slot_rank: int) -> (rect: Rect, ok: bool) {
 	if !work_area_valid(area) || slot_rank < 0 || slot_rank >= MAX_NOTIFICATIONS {
 		return {}, false
 	}
-	avail_w := area.screen_width - 2 * NOTIFICATION_CARD_MARGIN
+	avail_w := area.width - 2 * NOTIFICATION_CARD_MARGIN
 	if avail_w <= 0 {
 		return {}, false
 	}
 	w := min(NOTIFICATION_CARD_WIDTH, avail_w)
-	x := area.screen_width - NOTIFICATION_CARD_MARGIN - w
-	y := area.bar_height + NOTIFICATION_CARD_MARGIN + i32(slot_rank) * (NOTIFICATION_CARD_HEIGHT + NOTIFICATION_CARD_GAP)
-	if y + NOTIFICATION_CARD_HEIGHT > area.screen_height {
+	x := area.x + area.width - NOTIFICATION_CARD_MARGIN - w
+	y := area.y + NOTIFICATION_CARD_MARGIN + i32(slot_rank) * (NOTIFICATION_CARD_HEIGHT + NOTIFICATION_CARD_GAP)
+	if y + NOTIFICATION_CARD_HEIGHT > area.y + area.height {
 		return {}, false
 	}
 	return Rect{x = x, y = y, width = w, height = NOTIFICATION_CARD_HEIGHT}, true
@@ -262,11 +266,10 @@ Window_Snap_State :: struct {
 	has_floating:  bool,
 }
 
+// work_area_valid refuses a work area with no room, or with a corner
+// before the screen.
 work_area_valid :: proc "contextless" (area: Work_Area) -> bool {
-	if area.screen_width <= 0 || area.screen_height <= 0 || area.bar_height < 0 {
-		return false
-	}
-	return area.bar_height < area.screen_height
+	return area.x >= 0 && area.y >= 0 && area.width > 0 && area.height > 0
 }
 
 rect_valid :: proc "contextless" (r: Rect) -> bool {
@@ -279,10 +282,8 @@ snap_zone_rect :: proc "contextless" (area: Work_Area, zone: Snap_Zone) -> (rect
 	if !work_area_valid(area) {
 		return {}, false
 	}
-	usable_y := area.bar_height
-	usable_h := area.screen_height - area.bar_height
-	half_w := area.screen_width / 2
-	half_h := usable_h / 2
+	half_w := area.width / 2
+	half_h := area.height / 2
 	if half_w <= 0 || half_h <= 0 {
 		return {}, false
 	}
@@ -290,15 +291,15 @@ snap_zone_rect :: proc "contextless" (area: Work_Area, zone: Snap_Zone) -> (rect
 	case .Floating, .Minimized:
 		return {}, false
 	case .Left_Half:
-		return Rect{x = 0, y = usable_y, width = half_w, height = usable_h}, true
+		return Rect{x = area.x, y = area.y, width = half_w, height = area.height}, true
 	case .Right_Half:
-		return Rect{x = half_w, y = usable_y, width = area.screen_width - half_w, height = usable_h}, true
+		return Rect{x = area.x + half_w, y = area.y, width = area.width - half_w, height = area.height}, true
 	case .Top_Half:
-		return Rect{x = 0, y = usable_y, width = area.screen_width, height = half_h}, true
+		return Rect{x = area.x, y = area.y, width = area.width, height = half_h}, true
 	case .Bottom_Half:
-		return Rect{x = 0, y = usable_y + half_h, width = area.screen_width, height = usable_h - half_h}, true
+		return Rect{x = area.x, y = area.y + half_h, width = area.width, height = area.height - half_h}, true
 	case .Maximized:
-		return Rect{x = 0, y = usable_y, width = area.screen_width, height = usable_h}, true
+		return Rect{x = area.x, y = area.y, width = area.width, height = area.height}, true
 	}
 	return {}, false
 }

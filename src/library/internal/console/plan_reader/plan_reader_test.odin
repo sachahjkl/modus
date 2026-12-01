@@ -211,7 +211,7 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 		{"plan { values = { assistive = { x = 1 } } }", .Owner_Unknown, ""},
 		{"plan { values = { display = { bar_edg = .top } } }", .Field_Unknown, "the owner display has no value bar_edg: its values are bar_edge, do_not_disturb, notification_show_milliseconds, magnifier_eighths, consent_arm_milliseconds, store_blocks, budget_pages, budget_share_parts, budget_ceiling_pages, budget_growth_reserve_pages, budget_processor, budget_log_records, budget_screen_pages"},
 		{"plan { values = { display = { bar_edge = 2 } } }", .Value_Kind, "display.bar_edge takes a member, as .name"},
-		{"plan { values = { display = { bar_edge = .botom } } }", .Member_Unknown, "display.bar_edge has no member .botom: its members are .top, .bottom"},
+		{"plan { values = { display = { bar_edge = .botom } } }", .Member_Unknown, "display.bar_edge has no member .botom: its members are .top, .bottom, .left, .right"},
 		{"plan { values = { display = { notification_show_milliseconds = .on } } }", .Value_Kind, "display.notification_show_milliseconds takes a number"},
 		{"plan { values = { display = { notification_show_milliseconds = 999 } } }", .Out_Of_Range, "display.notification_show_milliseconds is 999, outside its range 1000 to 60000"},
 		{"plan { values = { display = { notification_show_milliseconds = 60001 } } }", .Out_Of_Range, ""},

@@ -889,6 +889,17 @@ LOCAL_TIME_FIELD_BYTES :: 24
 ZONE_FIELD_BYTES :: 8
 #assert(ZONE_FIELD_BYTES > settings.ZONE_TEXT_SIZE)
 
+// The bar went to an edge of the screen: the machine test waits for this
+// line before its picture of the bar at that edge.
+@(log_fact = "compositor: the bar is at the edge {edge}")
+Bar_Edge_Shown :: struct {
+	edge: [8]u8,
+}
+
+// The bytes of the Text field of the edge of the bar: the longest name of
+// an edge, "Bottom", and a zero byte.
+BAR_EDGE_FIELD_BYTES :: 8
+
 // The lines of the compositor with no value: each is a fact type with no
 // field, whose sentence is its template.
 

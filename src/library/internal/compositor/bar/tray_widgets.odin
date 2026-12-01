@@ -23,9 +23,15 @@ tray_widget_of_word :: proc "contextless" (word: u64) -> (widget: Tray_Widget, o
 	return enum_word.member_of_word(Tray_Widget, word)
 }
 
-// The clock at the right end of the bar: the date and the time of day in
-// the font of the cells, "2026-11-11 16:30:05".
+// The clock at the right end of a row: the date and the time of day in
+// the font of the cells, "2026-11-11 16:30:05". At the foot of a column it
+// has two lines: the date, then the time of day.
 CLOCK_WIDTH :: 19 * CHARACTER_WIDTH
+CLOCK_DATE_WIDTH :: 10 * CHARACTER_WIDTH // "2026-11-11".
+CLOCK_TIME_WIDTH :: 8 * CHARACTER_WIDTH // "16:30:05".
+CLOCK_TIME_OFFSET :: CLOCK_WIDTH - CLOCK_TIME_WIDTH // The time of day after the date and a space, in a row.
+CLOCK_LINE_HEIGHT :: 16 // A line of the font of the cells.
+CLOCK_COLUMN_MARGIN :: 8 // Between the clock and the foot of the screen, in a column.
 CLOCK_MARGIN :: 16 // Between the clock and the right edge of the screen.
 CLOCK_TEXT_Y :: 8 // The top of the text of the clock in the bar.
 TRAY_CLOCK_GAP :: 12 // Between the tray and the clock: the hairline of the clock is in its middle.
@@ -86,21 +92,69 @@ CALENDAR_WEEKDAYS := [CALENDAR_COLUMNS]string{"Mo", "Tu", "We", "Th", "Fr", "Sa"
 @(rodata)
 CALENDAR_MONTHS := [12]string{"January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"}
 
-// clock_x gives the first column of the text of the clock.
+// clock_x gives the first column of the text of the clock in a row.
 clock_x :: proc "contextless" (screen_width: int) -> int {
 	return screen_width - CLOCK_WIDTH - CLOCK_MARGIN
 }
 
-// tray_right gives the first column after the tray: the hairline of the
-// clock is in the gap after it.
+// tray_right gives the first column after the tray in a row: the hairline
+// of the clock is in the gap after it.
 tray_right :: proc "contextless" (screen_width: int) -> int {
 	return clock_x(screen_width) - TRAY_CLOCK_GAP
 }
 
+// clock_column_top gives the y of the plate of the clock at the foot of a
+// column: two lines of text and the inset of the plate around them.
+clock_column_top :: proc "contextless" (layout: Layout) -> int {
+	return layout.screen_height - CLOCK_COLUMN_MARGIN - 2 * CLOCK_LINE_HEIGHT - 2 * CLOCK_PLATE_INSET
+}
+
+// clock_lines gives the places of the two parts of the text of the clock:
+// the date and the time of day. In a row they are one line, the time after
+// the date and a space; at the foot of a column, the time is under the
+// date, each in the middle of the column. With no date, the clock shows the
+// time since the start at the place of the time of day.
+clock_lines :: proc "contextless" (layout: Layout, screen_width: int) -> (date_x, date_y, time_x, time_y: int) {
+	if is_column(layout) {
+		date_y = clock_column_top(layout) + CLOCK_PLATE_INSET
+		return left(layout) + (SIDE_WIDTH - CLOCK_DATE_WIDTH) / 2, date_y, left(layout) + (SIDE_WIDTH - CLOCK_TIME_WIDTH) / 2, date_y + CLOCK_LINE_HEIGHT
+	}
+	x := clock_x(screen_width)
+	y := top(layout) + CLOCK_TEXT_Y
+	return x, y, x + CLOCK_TIME_OFFSET, y
+}
+
+// clock_hairline gives the place of the hairline between the tray and the
+// clock: a line of one pixel across the bar, in the gap before the clock.
+clock_hairline :: proc "contextless" (layout: Layout, screen_width: int) -> (x, y, width, height: int) {
+	if is_column(layout) {
+		return left(layout) + DIVIDER_GAP, clock_column_top(layout) - TRAY_CLOCK_GAP / 2, SIDE_WIDTH - 2 * DIVIDER_GAP, 1
+	}
+	return tray_right(screen_width) + TRAY_CLOCK_GAP / 2, top(layout) + DIVIDER_GAP, 1, HEIGHT - 2 * DIVIDER_GAP
+}
+
 // tray_widget_button gives the place of the part of the bar that opens a
-// widget: from the right, the clock, the button of the notifications, the
-// button of the control center. None has no place: its width is 0.
+// widget: the clock, the button of the notifications, the button of the
+// control center, from the right of a row; in a column, the clock at its
+// foot and the two buttons side by side above it. None has no place: its
+// width is 0.
 tray_widget_button :: proc "contextless" (layout: Layout, screen_width: int, widget: Tray_Widget) -> (x, y, width, height: int) {
+	if is_column(layout) {
+		clock_y := clock_column_top(layout)
+		buttons_y := clock_y - TRAY_CLOCK_GAP - TRAY_HEIGHT
+		notifications_x := left(layout) + SIDE_WIDTH - SIDE_INSET - TRAY_BUTTON_WIDTH
+		switch widget {
+		case .None:
+			return 0, 0, 0, 0
+		case .Notifications:
+			return notifications_x, buttons_y, TRAY_BUTTON_WIDTH, TRAY_HEIGHT
+		case .Control_Center:
+			return notifications_x - TRAY_BUTTON_GAP - TRAY_BUTTON_WIDTH, buttons_y, TRAY_BUTTON_WIDTH, TRAY_HEIGHT
+		case .Calendar:
+			return left(layout) + SIDE_INSET, clock_y, SIDE_INNER_WIDTH, 2 * CLOCK_LINE_HEIGHT + 2 * CLOCK_PLATE_INSET
+		}
+		return 0, 0, 0, 0
+	}
 	y = top(layout) + TRAY_Y
 	right := tray_right(screen_width)
 	switch widget {
@@ -116,12 +170,44 @@ tray_widget_button :: proc "contextless" (layout: Layout, screen_width: int, wid
 	return 0, 0, 0, 0
 }
 
-// tray_buttons_left gives the first column of the leftmost tray button:
-// the rest of the tray (the mark of a viewer, the marks of the assistive
-// holders, the pills) ends before it.
-tray_buttons_left :: proc "contextless" (screen_width: int) -> int {
-	x, _, _, _ := tray_widget_button({}, screen_width, .Control_Center)
-	return x
+// tray_end gives the place along the bar where the tray buttons start: the
+// rest of the tray (the mark of a viewer, the marks of the assistive
+// holders, the pointer lock, the pills) ends before it. It is the first
+// column of the leftmost button in a row, the first line of the row of
+// the buttons in a column.
+tray_end :: proc "contextless" (layout: Layout, screen_width: int) -> int {
+	x, y, _, _ := tray_widget_button(layout, screen_width, .Control_Center)
+	return along(layout, x, y)
+}
+
+// tray_item places the next item of the tray, of a size, before end along
+// the bar: at the left of end in a row, in the middle of its height; in a
+// row of the column above end, at the left of the column. start is the
+// place along the bar where the item starts: the end of the next item, with
+// a gap.
+tray_item :: proc "contextless" (layout: Layout, end, width, height: int) -> (x, y, start: int) {
+	if is_column(layout) {
+		row_top := end - TRAY_HEIGHT
+		return left(layout) + SIDE_INSET, row_top + (TRAY_HEIGHT - height) / 2, row_top
+	}
+	x = end - width
+	return x, top(layout) + TRAY_Y + (TRAY_HEIGHT - height) / 2, x
+}
+
+// The room that a mark of the tray keeps after the first window plate.
+TRAY_PLATE_KEEP :: 16
+
+// tray_room gives the width of the widest item of the tray that fits
+// before end and keep pixels after the first plate: the plates give way to
+// the tray, but the first plate stays. In a column it is the width of the
+// column while a row of the tray fits there, and 0 past it. A caller with
+// no room shows the short form of its item or its icon alone.
+tray_room :: proc "contextless" (layout: Layout, end, keep: int) -> int {
+	least := plate_end(layout, 0) + keep
+	if is_column(layout) {
+		return end - TRAY_HEIGHT >= least ? SIDE_INNER_WIDTH : 0
+	}
+	return end - least
 }
 
 // tray_widget_button_at gives the widget whose button is at a point, or None.
@@ -155,16 +241,23 @@ tray_card_size :: proc "contextless" (widget: Tray_Widget, notification_count: i
 }
 
 // tray_card gives the place of the card of a widget: away from the bar
-// edge, its right edge on the right edge of its button, kept
-// TRAY_CARD_MARGIN inside the screen. None has no place: its width is 0.
+// edge. In a row, its right edge is on the right edge of its button, kept
+// TRAY_CARD_MARGIN inside the screen; beside a column, its bottom edge is
+// on the bottom edge of its button, never above the screen. None has no
+// place: its width is 0.
 tray_card :: proc "contextless" (layout: Layout, screen_width: int, widget: Tray_Widget, notification_count: int) -> (x, y, width, height: int) {
 	if widget == .None {
 		return 0, 0, 0, 0
 	}
 	width, height = tray_card_size(widget, notification_count)
-	button_x, _, button_width, _ := tray_widget_button(layout, screen_width, widget)
+	button_x, button_y, button_width, button_height := tray_widget_button(layout, screen_width, widget)
+	if is_column(layout) {
+		x, _ = menu_corner(layout, button_x, button_y, width, height)
+		return x, max(0, button_y + button_height - height), width, height
+	}
 	x = clamp(button_x + button_width - width, TRAY_CARD_MARGIN, max(TRAY_CARD_MARGIN, screen_width - width - TRAY_CARD_MARGIN))
-	return x, menu_top(layout, height), width, height
+	_, y = menu_corner(layout, button_x, button_y, width, height)
+	return x, y, width, height
 }
 
 // tray_card_inside reports whether a point is on the card of a widget.

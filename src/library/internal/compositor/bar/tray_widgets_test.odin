@@ -38,6 +38,9 @@ SCREEN_WIDTHS_OF_TEST := [?]int{1920, 1280, 1024}
 SCREEN_HEIGHT_OF_TEST :: 1080
 @(private = "file")
 TRAY_WIDGETS_WITH_CARD := [?]Tray_Widget{.Control_Center, .Notifications, .Calendar}
+// The edges where the bar is a row, and where it is a column.
+ROW_EDGES :: [2]Edge{.Top, .Bottom}
+COLUMN_EDGES :: [2]Edge{.Left, .Right}
 
 @(private = "file")
 Box :: struct {
@@ -84,9 +87,9 @@ a_word_that_names_no_tray_widget_is_refused :: proc(t: ^testing.T) {
 @(test)
 the_tray_buttons_keep_apart_and_in_the_bar :: proc(t: ^testing.T) {
 	testing.expect(t, TRAY_BUTTON_GAP >= interface.FOCUS_RING_WIDTH)
-	for edge in Edge {
+	for edge in ROW_EDGES {
 		for screen_width in SCREEN_WIDTHS_OF_TEST {
-			layout := placed({}, edge, SCREEN_HEIGHT_OF_TEST)
+			layout := placed({}, edge, screen_width, SCREEN_HEIGHT_OF_TEST)
 			bar_top := top(layout)
 			hairline := tray_right(screen_width) + TRAY_CLOCK_GAP / 2
 			boxes: [3]Box
@@ -107,7 +110,9 @@ the_tray_buttons_keep_apart_and_in_the_bar :: proc(t: ^testing.T) {
 			testing.expect(t, boxes[0].x < boxes[1].x && boxes[1].x < hairline && hairline < boxes[2].x)
 			clock := boxes[2]
 			testing.expect(t, clock.x <= clock_x(screen_width) && clock.x + clock.width >= clock_x(screen_width) + CLOCK_WIDTH)
-			testing.expect_value(t, tray_buttons_left(screen_width), boxes[0].x)
+			testing.expect_value(t, tray_end(layout, screen_width), boxes[0].x)
+			hairline_x, _, _, _ := clock_hairline(layout, screen_width)
+			testing.expect_value(t, hairline_x, hairline)
 			// None has no place.
 			_, _, none_width, _ := tray_widget_button(layout, screen_width, .None)
 			testing.expect_value(t, none_width, 0)
@@ -117,13 +122,85 @@ the_tray_buttons_keep_apart_and_in_the_bar :: proc(t: ^testing.T) {
 	testing.expect_value(t, clock_x(1920), 1920 - 152 - 16)
 }
 
+// In a column the clock is at the foot, in two lines inside its plate,
+// under the hairline; the two buttons are side by side over it; each part
+// is inside the column, the outline of the focus too, and none meets
+// another. The smallest screen that holds the tray, and the reference
+// screen, at the left and at the right.
+@(test)
+the_tray_of_a_column_stacks_from_its_foot :: proc(t: ^testing.T) {
+	for edge in COLUMN_EDGES {
+		for size in ([?][2]int{{1280, 720}, {1920, 1080}, {640, 200}}) {
+			layout := placed({}, edge, size[0], size[1])
+			column := box_of(box(layout))
+			testing.expect_value(t, column.width, SIDE_WIDTH)
+			testing.expect_value(t, column.height, size[1])
+			testing.expect_value(t, column.x, edge == .Left ? 0 : size[0] - SIDE_WIDTH)
+			boxes: [3]Box
+			for widget, index in TRAY_WIDGETS_WITH_CARD {
+				boxes[index] = box_of(tray_widget_button(layout, size[0], widget))
+				testing.expectf(t, box_holds(column, boxes[index]), "%v %v: %v leaves the column", edge, size, widget)
+				ring := interface.focus_ring_area({boxes[index].x, boxes[index].y, boxes[index].width, boxes[index].height})
+				testing.expectf(t, box_holds(column, {ring.x, ring.y, ring.width, ring.height}), "%v %v: the outline of %v leaves the column", edge, size, widget)
+			}
+			control, bell, clock := boxes[0], boxes[1], boxes[2]
+			testing.expect(t, !boxes_meet(control, bell) && !boxes_meet(bell, clock) && !boxes_meet(control, clock))
+			testing.expect(t, control.y == bell.y && control.x + control.width + interface.FOCUS_RING_WIDTH <= bell.x)
+			hairline := box_of(clock_hairline(layout, size[0]))
+			testing.expect(t, box_holds(column, hairline) && hairline.height == 1)
+			testing.expect(t, bell.y + bell.height <= hairline.y && hairline.y < clock.y)
+			testing.expect_value(t, clock.y + clock.height + CLOCK_COLUMN_MARGIN, size[1])
+			// The date and the time are inside the plate of the clock.
+			date_x, date_y, time_x, time_y := clock_lines(layout, size[0])
+			testing.expect(t, box_holds(clock, {date_x, date_y, CLOCK_DATE_WIDTH, CLOCK_LINE_HEIGHT}))
+			testing.expect(t, box_holds(clock, {time_x, time_y, CLOCK_TIME_WIDTH, CLOCK_LINE_HEIGHT}))
+			testing.expect(t, time_y >= date_y + CLOCK_LINE_HEIGHT)
+			// The tray ends at the row of the buttons.
+			testing.expect_value(t, tray_end(layout, size[0]), control.y)
+		}
+	}
+	// The text of the date with a padding on each side fills the column.
+	testing.expect_value(t, SIDE_WIDTH, CLOCK_DATE_WIDTH + 2 * PADDING)
+}
+
+// The items of the tray of a column stack from its end up, one row each,
+// at the left of the column; the room is the width of the column while a
+// row fits before the first plate, and none past it. In a row the room
+// ends one plate and its gap after the divider.
+@(test)
+the_tray_items_stack_in_a_column :: proc(t: ^testing.T) {
+	for edge in COLUMN_EDGES {
+		layout := placed({}, edge, 1280, 720)
+		end := tray_end(layout, 1280) - 4
+		x, y, start := tray_item(layout, end, 40, TRAY_HEIGHT)
+		testing.expect_value(t, x, left(layout) + SIDE_INSET)
+		testing.expect_value(t, y + TRAY_HEIGHT, end)
+		testing.expect_value(t, start, y)
+		// A square goes in the middle of its row.
+		_, square_y, square_start := tray_item(layout, end, 16, 16)
+		testing.expect_value(t, square_y, end - TRAY_HEIGHT + (TRAY_HEIGHT - 16) / 2)
+		testing.expect_value(t, square_start, end - TRAY_HEIGHT)
+		testing.expect_value(t, tray_room(layout, end, 8), SIDE_INNER_WIDTH)
+		// The last row that fits before the first plate, then one line past it.
+		least := plate_end(layout, 0) + 8
+		testing.expect_value(t, tray_room(layout, least + TRAY_HEIGHT, 8), SIDE_INNER_WIDTH)
+		testing.expect_value(t, tray_room(layout, least + TRAY_HEIGHT - 1, 8), 0)
+		testing.expect_value(t, tray_room(layout, min(int) / 2, 8), 0)
+	}
+	row := placed({}, .Top, 1920, 1080)
+	testing.expect_value(t, tray_room(row, PLATES_X + PLATE_WIDTH + 16 + 100, 16), 100)
+	testing.expect(t, tray_room(row, PLATES_X, 16) < 0)
+	x, y, start := tray_item(row, 1000, 40, TRAY_HEIGHT)
+	testing.expect(t, x == 960 && y == TRAY_Y && start == 960)
+}
+
 // A press finds the button that the eye sees: the middle of each, and
 // nothing in the gap, on the hairline, over or under the band, or one
 // pixel past an edge.
 @(test)
 a_press_finds_the_tray_button_under_it :: proc(t: ^testing.T) {
 	for edge in Edge {
-		layout := placed({}, edge, SCREEN_HEIGHT_OF_TEST)
+		layout := placed({}, edge, 1920, SCREEN_HEIGHT_OF_TEST)
 		for widget in TRAY_WIDGETS_WITH_CARD {
 			x, y, width, height := tray_widget_button(layout, 1920, widget)
 			testing.expect_value(t, tray_widget_button_at(layout, 1920, x + width / 2, y + height / 2), widget)
@@ -135,7 +212,8 @@ a_press_finds_the_tray_button_under_it :: proc(t: ^testing.T) {
 		control_x, control_y, control_width, _ := tray_widget_button(layout, 1920, .Control_Center)
 		testing.expect_value(t, tray_widget_button_at(layout, 1920, control_x + control_width, control_y + 4), Tray_Widget.None) // The gap.
 		testing.expect_value(t, tray_widget_button_at(layout, 1920, control_x - 1, control_y + 4), Tray_Widget.None)
-		testing.expect_value(t, tray_widget_button_at(layout, 1920, tray_right(1920) + TRAY_CLOCK_GAP / 2, control_y + 4), Tray_Widget.None) // The hairline.
+		hairline_x, hairline_y, hairline_width, hairline_height := clock_hairline(layout, 1920)
+		testing.expect_value(t, tray_widget_button_at(layout, 1920, hairline_x + hairline_width / 2, hairline_y + hairline_height / 2), Tray_Widget.None) // The hairline.
 		testing.expect_value(t, tray_widget_button_at(layout, 1920, -1, -1), Tray_Widget.None)
 		testing.expect_value(t, tray_widget_button_at(layout, 1920, max(int) / 2, control_y + 4), Tray_Widget.None)
 	}
@@ -148,7 +226,8 @@ a_press_finds_the_tray_button_under_it :: proc(t: ^testing.T) {
 @(test)
 the_marks_of_the_tray_end_before_the_tray_buttons :: proc(t: ^testing.T) {
 	BADGE_GAP :: 4 // The gap of the compositor between two parts of the tray.
-	right := tray_buttons_left(1920) - BADGE_GAP
+	layout := placed({}, .Top, 1920, SCREEN_HEIGHT_OF_TEST)
+	right := tray_end(layout, 1920) - BADGE_GAP
 	registry: Assistive_Registry
 	_, refusal := assistive_attach(&registry, "orca", .Screen_Reader)
 	testing.expect_value(t, refusal, Assistive_Attach_Refusal.None)
@@ -158,7 +237,7 @@ the_marks_of_the_tray_end_before_the_tray_buttons :: proc(t: ^testing.T) {
 	for &width in widths {
 		width = 120
 	}
-	marks := assistive_marks_place(&registry, widths, right, PLATES_X + PLATE_WIDTH + 16)
+	marks := assistive_marks_place(&registry, widths, layout, right)
 	testing.expect_value(t, marks.count, 2)
 	for mark in marks.marks[:marks.count] {
 		testing.expectf(t, mark.x + mark.width <= right && !mark.square, "a mark %v reaches the buttons", mark)
@@ -175,19 +254,30 @@ the_marks_of_the_tray_end_before_the_tray_buttons :: proc(t: ^testing.T) {
 the_cards_open_away_from_the_bar_edge :: proc(t: ^testing.T) {
 	for edge in Edge {
 		for screen_width in SCREEN_WIDTHS_OF_TEST {
-			layout := placed({}, edge, SCREEN_HEIGHT_OF_TEST)
+			layout := placed({}, edge, screen_width, SCREEN_HEIGHT_OF_TEST)
 			for widget in TRAY_WIDGETS_WITH_CARD {
 				for count in ([?]int{0, 1, NOTIFICATION_HISTORY_CAPACITY}) {
 					x, y, width, height := tray_card(layout, screen_width, widget, count)
+					button_x, button_y, button_width, button_height := tray_widget_button(layout, screen_width, widget)
 					switch edge {
 					case .Top:
 						testing.expectf(t, y == HEIGHT, "%v under a bar at the top starts at %d", widget, y)
 					case .Bottom:
 						testing.expectf(t, y + height == top(layout), "%v over a bar at the bottom ends at %d", widget, y + height)
+					case .Left:
+						testing.expectf(t, x == SIDE_WIDTH, "%v beside a column at the left starts at %d", widget, x)
+					case .Right:
+						testing.expectf(t, x + width == screen_width - SIDE_WIDTH, "%v beside a column at the right ends at %d", widget, x + width)
 					}
-					testing.expect(t, x >= TRAY_CARD_MARGIN && x + width <= screen_width - TRAY_CARD_MARGIN)
-					button_x, _, button_width, _ := tray_widget_button(layout, screen_width, widget)
-					testing.expectf(t, x + width == button_x + button_width || x == TRAY_CARD_MARGIN || x + width == screen_width - TRAY_CARD_MARGIN, "%v is not on its button", widget)
+					if is_column(layout) {
+						// Its bottom on the bottom of its button, or at the top of
+						// the screen for a card taller than the room over it.
+						testing.expectf(t, y + height == button_y + button_height || y == 0, "%v %v is not at its button", edge, widget)
+						testing.expect(t, y >= 0 && x >= 0 && x + width <= screen_width)
+					} else {
+						testing.expect(t, x >= TRAY_CARD_MARGIN && x + width <= screen_width - TRAY_CARD_MARGIN)
+						testing.expectf(t, x + width == button_x + button_width || x == TRAY_CARD_MARGIN || x + width == screen_width - TRAY_CARD_MARGIN, "%v is not on its button", widget)
+					}
 				}
 			}
 		}
@@ -218,7 +308,7 @@ the_notification_card_grows_with_the_history :: proc(t: ^testing.T) {
 	testing.expect(t, empty < one && one < full)
 	// Each row is inside the card, under the head, and the rows never meet.
 	for edge in Edge {
-		layout := placed({}, edge, SCREEN_HEIGHT_OF_TEST)
+		layout := placed({}, edge, 1920, SCREEN_HEIGHT_OF_TEST)
 		card := box_of(tray_card(layout, 1920, .Notifications, 3))
 		for index in 0 ..< 3 {
 			x, y, width, height, ok := notification_row(layout, 1920, 3, index)
@@ -241,7 +331,7 @@ the_notification_card_grows_with_the_history :: proc(t: ^testing.T) {
 @(test)
 the_parts_of_the_control_center_are_where_the_eye_sees_them :: proc(t: ^testing.T) {
 	for edge in Edge {
-		layout := placed({}, edge, SCREEN_HEIGHT_OF_TEST)
+		layout := placed({}, edge, 1920, SCREEN_HEIGHT_OF_TEST)
 		card := box_of(tray_card(layout, 1920, .Control_Center, 0))
 		groove := control_center_hairline_y(card.y)
 		parts: [dynamic]Box
@@ -295,7 +385,7 @@ clear_all_is_in_the_head_of_a_history_only :: proc(t: ^testing.T) {
 		testing.expectf(t, !ok, "Clear all with %d notifications", count)
 	}
 	for edge in Edge {
-		layout := placed({}, edge, SCREEN_HEIGHT_OF_TEST)
+		layout := placed({}, edge, 1920, SCREEN_HEIGHT_OF_TEST)
 		card := box_of(tray_card(layout, 1920, .Notifications, 2))
 		x, y, width, height, ok := tray_part_place(layout, 1920, .Clear_All, 2)
 		testing.expect(t, ok && box_holds(card, {x, y, width, height}))
@@ -343,7 +433,7 @@ the_keys_walk_the_parts_of_a_card :: proc(t: ^testing.T) {
 @(test)
 a_press_opens_and_closes_one_card_at_a_time :: proc(t: ^testing.T) {
 	for edge in Edge {
-		layout := placed({}, edge, SCREEN_HEIGHT_OF_TEST)
+		layout := placed({}, edge, 1920, SCREEN_HEIGHT_OF_TEST)
 		center :: proc(layout: Layout, widget: Tray_Widget) -> (int, int) {
 			x, y, width, height := tray_widget_button(layout, 1920, widget)
 			return x + width / 2, y + height / 2
@@ -564,7 +654,7 @@ the_calendar_title_names_the_month :: proc(t: ^testing.T) {
 @(test)
 the_calendar_grid_fits_its_card :: proc(t: ^testing.T) {
 	for edge in Edge {
-		layout := placed({}, edge, SCREEN_HEIGHT_OF_TEST)
+		layout := placed({}, edge, 1920, SCREEN_HEIGHT_OF_TEST)
 		card := box_of(tray_card(layout, 1920, .Calendar, 0))
 		grid := box_of(calendar_grid(layout, 1920))
 		testing.expect(t, box_holds(card, grid))

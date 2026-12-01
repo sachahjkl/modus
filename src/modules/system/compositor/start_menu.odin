@@ -70,10 +70,14 @@ windows_button_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	}
 	bar.icon_records(table, x + (width - bar.ICON_SIZE) / 2, y + (height - bar.ICON_SIZE) / 2, .Windows_List, color, accent)
 	// The divider between the buttons and the plates of the windows: a dark
-	// line and a line of light, as a groove in the bar.
-	bar_top := desktop_bar_y()
-	interface.draw_rectangle(table, bar.DIVIDER_X, bar_top + 6, 1, BAR_HEIGHT - 12, graphics.colors.track)
-	interface.draw_rectangle(table, bar.DIVIDER_X + 1, bar_top + 6, 1, BAR_HEIGHT - 12, graphics.shade(graphics.colors.card_top, 125))
+	// line and a line of light after it, as a groove in the bar.
+	divider_x, divider_y, divider_width, divider_height := bar.divider(bar_layout)
+	interface.draw_rectangle(table, divider_x, divider_y, divider_width, divider_height, graphics.colors.track)
+	light_x, light_y := divider_x + 1, divider_y
+	if bar.is_column(bar_layout) {
+		light_x, light_y = divider_x, divider_y + 1
+	}
+	interface.draw_rectangle(table, light_x, light_y, divider_width, divider_height, graphics.shade(graphics.colors.card_top, 125))
 }
 
 // menu_card_records appends the card of a menu of the bar: a sharp shadow
@@ -83,12 +87,16 @@ windows_button_records :: proc "contextless" (table: ^interface.Draw_Table) {
 menu_card_records :: proc "contextless" (table: ^interface.Draw_Table, x, y, width, height: int) {
 	SHADOW :: 3
 	shadow := graphics.colors.shadow
-	interface.draw_rectangle(table, x + width, y + SHADOW, SHADOW, height - SHADOW, shadow)
 	switch bar_layout.edge {
-	case .Top:
+	case .Top, .Left:
+		interface.draw_rectangle(table, x + width, y + SHADOW, SHADOW, height - SHADOW, shadow)
 		interface.draw_rectangle(table, x + SHADOW, y + height, width, SHADOW, shadow)
 	case .Bottom:
 		// The menu ends on the bar: its shadow is on its right side only.
+		interface.draw_rectangle(table, x + width, y + SHADOW, SHADOW, height - SHADOW, shadow)
+	case .Right:
+		// The menu ends on the column at its right: its shadow is under it only.
+		interface.draw_rectangle(table, x + SHADOW, y + height, width - SHADOW, SHADOW, shadow)
 	}
 	interface.draw_rectangle(table, x, y, width, height, graphics.colors.edge)
 	interface.draw_vertical_gradient(table, x + bar.BORDER, y + bar.BORDER, width - 2 * bar.BORDER, height - 2 * bar.BORDER, graphics.colors.card_top, graphics.colors.card_bottom)
@@ -112,8 +120,14 @@ menu_line_records :: proc "contextless" (table: ^interface.Draw_Table, x, y, wid
 
 // The labels of the quick actions of the start menu.
 START_ACTION_DEMONSTRATIONS :: "Demonstrations"
-START_ACTION_BAR_TO_BOTTOM :: "Bar to bottom"
-START_ACTION_BAR_TO_TOP :: "Bar to top"
+// The quick action of the bar names the next edge (bar_edge_next).
+@(rodata)
+start_action_bar_labels := [bar.Edge]string {
+	.Top    = "Bar to bottom",
+	.Bottom = "Bar to left",
+	.Left   = "Bar to right",
+	.Right  = "Bar to top",
+}
 START_ACTION_MAGNIFIER :: "Magnifier"
 
 // start_menu_records appends the start menu: the applications and the
@@ -155,13 +169,7 @@ start_menu_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		case .Demonstrations:
 			icon, label = .Window, START_ACTION_DEMONSTRATIONS
 		case .Bar_Edge:
-			icon = .Bar_Edge
-			switch bar_layout.edge {
-			case .Top:
-				label = START_ACTION_BAR_TO_BOTTOM
-			case .Bottom:
-				label = START_ACTION_BAR_TO_TOP
-			}
+			icon, label = .Bar_Edge, start_action_bar_labels[bar_layout.edge]
 		case .Magnifier:
 			icon, label = .Magnifier, START_ACTION_MAGNIFIER
 		}
@@ -306,12 +314,7 @@ start_action_do :: proc "contextless" (action: bar.Start_Action) {
 	case .Demonstrations:
 		// menu_choice_do keeps the menu open for it and toggles there.
 	case .Bar_Edge:
-		switch bar_layout.edge {
-		case .Top:
-			display_bar_edge_choose(.Bottom)
-		case .Bottom:
-			display_bar_edge_choose(.Top)
-		}
+		display_bar_edge_choose(bar_edge_next[bar_layout.edge])
 	case .Magnifier:
 		desktop_magnifier_toggle(i32(pointer_x), i32(pointer_y))
 	}

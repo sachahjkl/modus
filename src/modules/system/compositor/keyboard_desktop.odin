@@ -175,7 +175,7 @@ keyboard_window_key :: proc "contextless" (code: u32, shift: bool) {
 	case .None:
 	case .Move:
 		damage_window(client)
-		client.x, client.y = bar.keyboard_move_place(client.x, client.y, arrow, shift, window_frame_of(client), desktop_width, desktop_height)
+		client.x, client.y = bar.keyboard_move_place(client.x, client.y, arrow, shift, window_frame_of(client), desktop_work_box())
 		damage_window(client)
 	case .Resize:
 		keyboard_resize_width, keyboard_resize_height = bar.keyboard_resize_size(client.x, client.y, keyboard_resize_width, keyboard_resize_height, arrow, shift, size_range_of(client), 2 * BORDER, TITLE_HEIGHT + BORDER, desktop_width, desktop_height)

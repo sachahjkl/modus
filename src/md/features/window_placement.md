@@ -34,7 +34,7 @@ A minimized window does not count: it does not show.
 ## Subtle points
 
 - **The gap counts as cover.** A window that touches another reads as one block; the gap of `graphics.GAP` between them is part of the room that a window takes.
-- **The bar is outside the work area**, at the top or at the bottom: a candidate never puts a title under the bar.
+- **The bar is outside the work area**, at whichever edge it is (`bar.work_box`): a candidate never puts a title under the bar.
 
 ## State
 

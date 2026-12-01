@@ -74,7 +74,7 @@ desktop_scale_take :: proc "contextless" (choice: settings.Choice, read_ok: bool
 desktop_size_follow_screen :: proc "contextless" (zones: bool) {
 	desktop_width, desktop_height = logical_pixel_of(screen.width), logical_pixel_of(screen.height)
 	if zones {
-		desktop_features_resize(i32(desktop_width), i32(desktop_height), i32(BAR_HEIGHT)) // desktop_features.odin
+		desktop_features_resize() // desktop_features.odin
 	}
 	before_x, before_y := pointer_x, pointer_y
 	pointer_x = clamp(pointer_x, 0, desktop_width - 1)
@@ -197,8 +197,8 @@ window_fit_target :: proc "contextless" (client: ^Client) -> (x, y, width, heigh
 		}
 	}
 	wanted_width, wanted_height = width, height
-	top := desktop_work_top()
-	work := bar.Work_Box{left = 0, top = top, width = desktop_width, height = desktop_work_bottom() - top}
+	work_box := bar.work_box(bar_layout)
+	work := bar.Work_Box{left = work_box.x, top = work_box.y, width = work_box.width, height = work_box.height}
 	fitted_x, fitted_y: int
 	fitted_x, fitted_y, width, height = bar.window_fit({x = x, y = y, width = width, height = height, chrome_width = chrome_width, chrome_height = chrome_height}, work)
 	if !maximized {

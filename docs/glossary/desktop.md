@@ -282,7 +282,7 @@ Do not use: recording light, share indicator.
 
 ### Bar
 
-The bar is the line at the top or at the bottom of the screen that the compositor draws: the heron button, the button of the windows, the window plates, the tray, and the clock.
+The bar is the row at the top or at the bottom of the screen, or the column at its left or its right, that the compositor draws: the heron button, the button of the windows, the window plates, the tray, and the clock.
 
 The bar is the fixed place of the desktop where the input starts a process or finds a window. A press on a button opens its menu away from the bar edge. `src/library/internal/compositor/bar` holds the places of the buttons, of the window plates and of the lines of the menus, and the table `bar.names`: the compositor draws from it, and the modus tool presses the same places in the machine tests. The bar is not a dock: a window plate shows only a window that is open.
 
@@ -292,7 +292,7 @@ Do not use: task bar, panel, dock.
 
 ### Bar layout
 
-The bar layout is the width of the widest name of the start menu, measured in the font that draws it, with the bar edge and the height of the screen, from which come the place of each button and of each line of a menu.
+The bar layout is the width of the widest name of the start menu, measured in the font that draws it, with the bar edge and the size of the screen, from which come the place of each button and of each line of a menu.
 
 The names of the start menu are in the interface font, which has proportional widths. With places from a fixed width, a press can land beside the entry that the eye sees. So the compositor measures `bar.Layout` at its start and when the font changes, and writes it on the log. The modus tool measures the same layout from the same font file. The bar layout depends on the font in use and on the bar edge. Its zero value is a bar at the top.
 
@@ -302,9 +302,9 @@ Do not use: bar geometry, bar metrics.
 
 ### Bar edge
 
-The bar edge is the edge of the screen that holds the bar: the top or the bottom.
+The bar edge is the edge of the screen that holds the bar: the top, the bottom, the left or the right.
 
-The principal chooses it with the setter `compositor.set(bar_edge = .bottom)` or with the context menu of the desktop. The whole bar moves, and each menu and popover of the bar opens away from the edge: down from a bar at the top, up from a bar at the bottom. The setting `desktop_shell.Bar_Position` names the top and the bottom only: the compositor draws no vertical bar. The bar edge is a field of the bar layout (`bar.Edge`), not an offset that each drawer adds.
+The principal chooses it with the setter `compositor.set(bar_edge = .left)`, the context menu of the desktop, the quick action of the start menu or the tile of the control center. The whole bar moves, and each menu and popover of the bar opens away from the bar: down from a row at the top, up from a row at the bottom, beside a column at the left or the right. A column is a second layout of the bar, not the row turned: its plates are one under the other, and the work area is beside it. The bar edge is a field of the bar layout (`bar.Edge`), not an offset that each drawer adds.
 
 The design: `src/md/features/bar_edge.md`.
 

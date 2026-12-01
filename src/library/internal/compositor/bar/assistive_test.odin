@@ -102,8 +102,10 @@ assistive_holders_run_together_and_detach_cleanly :: proc(t: ^testing.T) {
 @(test)
 assistive_marks_place_from_the_right_and_never_vanish :: proc(t: ^testing.T) {
 	registry: Assistive_Registry
-	none := assistive_marks_place(&registry, {}, 900, 400)
-	testing.expect(t, none.count == 0 && none.left == 900, "no holder: no mark, no room taken")
+	row := placed({}, .Top, 1920, 1080)
+	least := PLATES_X + PLATE_WIDTH + TRAY_PLATE_KEEP // The first plate stays.
+	none := assistive_marks_place(&registry, {}, row, 900)
+	testing.expect(t, none.count == 0 && none.start == 900, "no holder: no mark, no room taken")
 
 	reader, _ := assistive_attach(&registry, "orca", .Screen_Reader)
 	_, _ = assistive_attach(&registry, "zoom", .Magnifier)
@@ -112,26 +114,37 @@ assistive_marks_place_from_the_right_and_never_vanish :: proc(t: ^testing.T) {
 	testing.expect_value(t, assistive_mark_text(&registry.holders[1], &buffer), "assistive zoom")
 
 	widths := [ASSISTIVE_HOLDER_LIMIT]int{100, 120, 0, 0}
-	layout := assistive_marks_place(&registry, widths, 900, 400)
-	testing.expect_value(t, layout.count, 2)
-	testing.expect(t, layout.marks[0] == Assistive_Mark{slot = 0, x = 900 - 116, width = 116}, "the first holder is at the right")
-	testing.expect(t, layout.marks[1] == Assistive_Mark{slot = 1, x = 900 - 116 - ASSISTIVE_MARK_GAP - 136, width = 136}, "the second is at its left")
-	testing.expect_value(t, layout.left, layout.marks[1].x)
+	marks := assistive_marks_place(&registry, widths, row, 900)
+	testing.expect_value(t, marks.count, 2)
+	testing.expect(t, marks.marks[0] == Assistive_Mark{slot = 0, x = 900 - 116, y = TRAY_Y, width = 116}, "the first holder is at the right")
+	testing.expect(t, marks.marks[1] == Assistive_Mark{slot = 1, x = 900 - 116 - ASSISTIVE_MARK_GAP - 136, y = TRAY_Y, width = 136}, "the second is at its left")
+	testing.expect_value(t, marks.start, marks.marks[1].x)
 
 	// No room for the words of the second: it is the square.
-	tight := assistive_marks_place(&registry, widths, 900, 900 - 116 - ASSISTIVE_MARK_GAP - 135)
+	tight := assistive_marks_place(&registry, widths, row, least + 116 + ASSISTIVE_MARK_GAP + 135)
 	testing.expect(t, !tight.marks[0].square && tight.marks[1].square && tight.marks[1].width == ASSISTIVE_MARK_SQUARE, "a mark with no room is the square")
 
 	// No room at all: each mark is the square, and none is left out.
-	none_room := assistive_marks_place(&registry, widths, 10, 1000)
+	none_room := assistive_marks_place(&registry, widths, row, 10)
 	testing.expect(t, none_room.count == 2 && none_room.marks[0].square && none_room.marks[1].square, "with no room each holder keeps its square")
 
 	// A damaged width never makes a mark narrower than its padding.
-	negative := assistive_marks_place(&registry, {-50, -1, 0, 0}, 900, 0)
+	negative := assistive_marks_place(&registry, {-50, -1, 0, 0}, row, 900)
 	testing.expect(t, negative.marks[0].width == 2 * PADDING && negative.marks[1].width == 2 * PADDING, "a negative width counts as 0")
 
+	// In a column the marks stack from the end up, one row each; a text
+	// wider than the column is the square.
+	column := placed({}, .Right, 1280, 720)
+	end := tray_end(column, 1280) - 4
+	stacked := assistive_marks_place(&registry, {40, SIDE_INNER_WIDTH, 0, 0}, column, end)
+	testing.expect_value(t, stacked.count, 2)
+	testing.expect(t, !stacked.marks[0].square && stacked.marks[1].square, "the text wider than the column is the square")
+	testing.expect_value(t, stacked.marks[0].y + TRAY_HEIGHT, end)
+	testing.expect_value(t, stacked.marks[0].x, left(column) + SIDE_INSET)
+	testing.expect_value(t, stacked.start, end - 2 * TRAY_HEIGHT - ASSISTIVE_MARK_GAP)
+
 	_, _ = assistive_detach(&registry, reader)
-	after := assistive_marks_place(&registry, widths, 900, 400)
+	after := assistive_marks_place(&registry, widths, row, 900)
 	testing.expect(t, after.count == 1 && after.marks[0].slot == 1, "the mark of a detached holder goes")
 }
 

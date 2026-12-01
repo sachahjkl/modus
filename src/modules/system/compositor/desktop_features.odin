@@ -12,6 +12,7 @@ import "modus:contract/notifications"
 import "modus:contract/ring"
 import "modus:contract/screen_reader"
 import "modus:contract/settings"
+import "modus:contract/value_kinds"
 import "modus:system"
 import "modus:display"
 import "modus:graphics"
@@ -49,6 +50,8 @@ Desktop_Context_Action :: enum u32 {
 	Window_To_Workspace_Two   = 18,
 	Window_To_Workspace_Three = 19,
 	Window_To_Workspace_Four  = 20,
+	Bar_Left                  = 21,
+	Bar_Right                 = 22,
 }
 
 // The entry of the menu of a title bar that moves its window to a workspace.
@@ -69,7 +72,6 @@ workspace_move_labels := [bar.Workspace]string {
 
 // The workspace that the screen shows (src/md/features/workspaces.md).
 desktop_workspace_shown: bar.Workspace
-desktop_work_area: desktop_layout.Work_Area
 desktop_notifications: notifications.Notification_Queue
 desktop_magnifier: screen_reader.Magnifier_State
 desktop_bar_position: desktop_shell.Bar_Position = .Top
@@ -83,28 +85,54 @@ desktop_bar_y :: proc "contextless" () -> int {
 	return bar.top(bar_layout)
 }
 
-// desktop_work_top gives the first row of the desktop under a bar at the
-// top, or the first row of the screen over a bar at the bottom: the place of
-// a maximized window and of the first notification.
+// desktop_work_top gives the first row of the work area: under a row at
+// the top, the first row of the screen at each other edge. It is the place
+// of a maximized window and of the first notification.
 desktop_work_top :: proc "contextless" () -> int {
-	switch bar_layout.edge {
-	case .Top:
-		return BAR_HEIGHT
-	case .Bottom:
-		return 0
-	}
-	return BAR_HEIGHT
+	return bar.work_box(bar_layout).y
 }
 
-// desktop_work_bottom gives the row after the last row of the desktop.
+// desktop_work_bottom gives the row after the last row of the work area.
 desktop_work_bottom :: proc "contextless" () -> int {
-	switch bar_layout.edge {
-	case .Top:
-		return desktop_height
-	case .Bottom:
-		return desktop_bar_y()
-	}
-	return desktop_height
+	work := bar.work_box(bar_layout)
+	return work.y + work.height
+}
+
+// desktop_work_left gives the first column of the work area.
+desktop_work_left :: proc "contextless" () -> int {
+	return bar.work_box(bar_layout).x
+}
+
+// desktop_work_right gives the column after the last column of the work area.
+desktop_work_right :: proc "contextless" () -> int {
+	work := bar.work_box(bar_layout)
+	return work.x + work.width
+}
+
+// desktop_work_area_of gives the work area of the layout of the bar in
+// force, in the type of the snap zones and of the notifications.
+desktop_work_area_of :: proc "contextless" () -> desktop_layout.Work_Area {
+	work := bar.work_box(bar_layout)
+	return {x = i32(work.x), y = i32(work.y), width = i32(work.width), height = i32(work.height)}
+}
+
+// The next edge of the quick action of the start menu and of the tile of
+// the control center: the order of the members, around the end.
+@(rodata)
+bar_edge_next := [bar.Edge]desktop_shell.Bar_Position {
+	.Top    = .Bottom,
+	.Bottom = .Left,
+	.Left   = .Right,
+	.Right  = .Top,
+}
+
+// The word of each edge, as the tile of the control center shows it.
+@(rodata)
+bar_edge_names := [bar.Edge]string {
+	.Top    = "Top",
+	.Bottom = "Bottom",
+	.Left   = "Left",
+	.Right  = "Right",
 }
 
 // bar_edge_of gives the edge that the compositor draws for a setting of the
@@ -116,38 +144,50 @@ bar_edge_of :: proc "contextless" (position: desktop_shell.Bar_Position) -> bar.
 		return .Top
 	case .Bottom:
 		return .Bottom
+	case .Left:
+		return .Left
+	case .Right:
+		return .Right
 	}
 	unreachable()
 }
 
-// desktop_bar_position_set takes a new setting of the bar and moves the bar,
-// its menus and the windows maximized against it.
+// desktop_bar_position_set takes a new setting of the bar and moves the bar
+// and its menus. A maximized window takes the new work area; each other
+// window keeps its place, moved only so that a part of its title stays in
+// the work area. Each window is told its new work area.
 desktop_bar_position_set :: proc "contextless" (position: desktop_shell.Bar_Position) {
-	before_top := desktop_work_top()
+	before := bar.work_box(bar_layout)
 	desktop_bar_position = position
 	bar_layout_update()
-	if after_top := desktop_work_top(); after_top != before_top {
+	work := bar.work_box(bar_layout)
+	if work != before {
 		for &client in clients {
-			if client.created && client.maximized {
-				client.y = after_top
+			if !client.created {
+				continue
+			}
+			if client.maximized && !window_waits_for_answer(&client) {
+				window_fit_now(&client) // scale.odin
+			} else {
+				client.x, client.y = bar.window_place_kept(client.x, client.y, window_frame_of(&client), work)
+			}
+			if client.ring.head != nil {
+				work_area_send(&client) // main.odin
 			}
 		}
 	}
+	system.log_fact(.Info, Bar_Edge_Shown{edge = value_kinds.text_field(bar_edge_names[bar_layout.edge], BAR_EDGE_FIELD_BYTES)})
 	damage_whole_screen()
 }
 
-desktop_features_init :: proc "contextless" (screen_w, screen_h, bar_h: i32) {
-	desktop_work_area = desktop_layout.Work_Area{
-		screen_width  = screen_w,
-		screen_height = screen_h,
-		bar_height    = bar_h,
-	}
+desktop_features_init :: proc "contextless" () {
+	desktop_bar_position = display_choices_in_force.bar_edge
+	bar_layout_update() // main.odin
 	notifications.queue_init(&desktop_notifications)
-	mag_w := i32(frame.width > 0 ? frame.width : int(screen_w))
-	mag_h := i32(frame.height > 0 ? frame.height : int(screen_h))
+	mag_w := i32(frame.width > 0 ? frame.width : desktop_width)
+	mag_h := i32(frame.height > 0 ? frame.height : desktop_height)
 	_ = screen_reader.magnifier_init(&desktop_magnifier, mag_w, mag_h, u16(display_choices_in_force.magnifier_eighths))
 	desktop_magnifier.enabled = false
-	desktop_bar_position = display_choices_in_force.bar_edge
 	desktop_notifications.do_not_disturb = display_choices_in_force.do_not_disturb == .On
 	desktop_tray = {}
 	desktop_shell.tray_set(&desktop_tray, .Locale, true, false, "EN")
@@ -176,18 +216,16 @@ desktop_notifications_reset :: proc "contextless" () {
 	desktop_notifications.do_not_disturb = display_choices_in_force.do_not_disturb == .On
 }
 
-desktop_features_resize :: proc "contextless" (screen_w, screen_h, bar_h: i32) {
+// desktop_features_resize follows a new size of the screen: the layout of
+// the bar, then the work area of the zones and the notifications.
+desktop_features_resize :: proc "contextless" () {
 	if !desktop_features_ready {
-		desktop_features_init(screen_w, screen_h, bar_h)
+		desktop_features_init()
 		return
 	}
-	desktop_work_area = desktop_layout.Work_Area{
-		screen_width  = screen_w,
-		screen_height = screen_h,
-		bar_height    = bar_h,
-	}
-	desktop_magnifier.screen_w = i32(frame.width > 0 ? frame.width : int(screen_w))
-	desktop_magnifier.screen_h = i32(frame.height > 0 ? frame.height : int(screen_h))
+	bar_layout_update() // main.odin
+	desktop_magnifier.screen_w = i32(frame.width > 0 ? frame.width : desktop_width)
+	desktop_magnifier.screen_h = i32(frame.height > 0 ? frame.height : desktop_height)
 	if desktop_magnifier.enabled {
 		desktop_magnifier_focus_logical(pointer_x, pointer_y)
 	}
@@ -230,20 +268,22 @@ desktop_features_tick :: proc "contextless" (now_ns: u64) {
 }
 
 desktop_damage_notifications :: proc "contextless" () {
-	x := max(0, desktop_width - NOTIFICATION_BANNER_WIDTH - NOTIFICATION_BANNER_MARGIN - 2)
+	right := desktop_work_right()
+	x := max(0, right - NOTIFICATION_BANNER_WIDTH - NOTIFICATION_BANNER_MARGIN - 2)
 	h := NOTIFICATION_MAX_VISIBLE * (NOTIFICATION_BANNER_HEIGHT + NOTIFICATION_BANNER_GAP) + NOTIFICATION_BANNER_MARGIN * 2
 	work_top := desktop_work_top()
-	damage_add(x, work_top, desktop_width - x, min(h, max(0, desktop_work_bottom() - work_top)))
+	damage_add(x, work_top, right - x, min(h, max(0, desktop_work_bottom() - work_top)))
 }
 
 // desktop_notifications_records draws urgency-badged rectangular notification
-// cards with symmetric top/bottom padding in the top-right corner below the bar.
+// cards with symmetric top/bottom padding in the top-right corner of the
+// work area.
 desktop_notifications_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	if !desktop_features_ready {
 		return
 	}
 	shown := 0
-	x := max(0, desktop_width - NOTIFICATION_BANNER_WIDTH - NOTIFICATION_BANNER_MARGIN)
+	x := max(0, desktop_work_right() - NOTIFICATION_BANNER_WIDTH - NOTIFICATION_BANNER_MARGIN)
 	for &item in desktop_notifications.items {
 		if !item.active {
 			continue
@@ -306,11 +346,11 @@ desktop_context_menu_open :: proc "contextless" (x, y: int) {
 	tray_widget_close() // tray_widgets.odin: one card at a time.
 	// A shortcut is shown only for an act that desktop_shortcut_key does
 	// with the same keys. The edge that the bar holds now is disabled.
-	at_bottom := bar_layout.edge == .Bottom
+	edge := bar_layout.edge
 	// The entry of the toggle names what it does to the window in front.
 	front_index, front_shown := front_window_shown()
 	front_maximized := front_shown && clients[front_index].maximized
-	items := [10]interface.Context_Menu_Item{
+	items := [12]interface.Context_Menu_Item{
 		{id = u32(Desktop_Context_Action.New_Console), label = "New console"},
 		{id = u32(Desktop_Context_Action.Open_Monitor), label = "Open monitor"},
 		{id = u32(Desktop_Context_Action.Open_Clock), label = "Open clock"},
@@ -319,11 +359,13 @@ desktop_context_menu_open :: proc "contextless" (x, y: int) {
 		{id = u32(Desktop_Context_Action.Maximize), label = front_maximized ? "Restore window" : "Maximize window", shortcut = "Ctrl+Shift+Up"},
 		{id = u32(Desktop_Context_Action.Toggle_Mag), label = "Toggle magnifier", shortcut = "Ctrl+Shift+M"},
 		{id = u32(Desktop_Context_Action.Restore_All), label = "Restore minimized"},
-		{id = u32(Desktop_Context_Action.Bar_Top), label = "Bar position top", disabled = !at_bottom},
-		{id = u32(Desktop_Context_Action.Bar_Bottom), label = "Bar position bottom", disabled = at_bottom},
+		{id = u32(Desktop_Context_Action.Bar_Top), label = "Bar position top", disabled = edge == .Top},
+		{id = u32(Desktop_Context_Action.Bar_Bottom), label = "Bar position bottom", disabled = edge == .Bottom},
+		{id = u32(Desktop_Context_Action.Bar_Left), label = "Bar position left", disabled = edge == .Left},
+		{id = u32(Desktop_Context_Action.Bar_Right), label = "Bar position right", disabled = edge == .Right},
 	}
-	// The menu stays on the desktop: it never covers the bar at the bottom.
-	interface.context_menu_open(&desktop_context_menu, x, y, desktop_width, desktop_work_bottom(), items[:])
+	// The menu stays in the work area: it never covers the bar.
+	interface.context_menu_open(&desktop_context_menu, max(x, desktop_work_left()), y, desktop_work_right(), desktop_work_bottom(), items[:])
 	damage_whole_screen()
 }
 
@@ -402,6 +444,10 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 			display_bar_edge_choose(.Top)
 		case .Bar_Bottom:
 			display_bar_edge_choose(.Bottom)
+		case .Bar_Left:
+			display_bar_edge_choose(.Left)
+		case .Bar_Right:
+			display_bar_edge_choose(.Right)
 		case .Snap_Left:
 			_ = desktop_snap_front_window(.Left_Half)
 		case .Snap_Right:
@@ -484,8 +530,8 @@ TASKBAR_TRAY_GAP :: 8 // Between the last plate and the tray.
 // shows (bar.Taskbar_Preview): a change draws the plates and the preview
 // again.
 taskbar_preview_state: bar.Taskbar_Preview
-// The first column that no plate reaches, in the last frame: the left of
-// the tray. A press and a move read the plates that the eye sees.
+// The first place along the bar that no plate reaches, in the last frame:
+// the start of the tray. A press and a move read the plates that the eye sees.
 taskbar_plates_right: int
 // The plates that the last frame drew: the keys walk the plates that the
 // eye sees.
@@ -495,7 +541,8 @@ taskbar_preview_area: interface.Area
 // The group of the plate under the pointer in this frame: the plates find
 // it, and the preview is drawn over the menus after them. A count of 0: none.
 taskbar_preview_group: struct {
-	x:     int,
+	x:     int, // The corner of the plate of the group.
+	y:     int,
 	title: string, // The name as the plate shows it: cut to its room.
 	name:  string, // The name of the windows of the group.
 	count: int,
@@ -507,17 +554,23 @@ taskbar_preview_height :: proc "contextless" (count: int) -> int {
 	return TASKBAR_PREVIEW_TITLE + max(count, 1) * TASKBAR_PREVIEW_LINE + TASKBAR_PREVIEW_FOOT
 }
 
-// taskbar_preview_top gives the y of a preview of a height: next to the
-// bar, away from its edge, with a gap of its own.
-taskbar_preview_top :: proc "contextless" (height: int) -> int {
-	y := bar.menu_top(bar_layout, height + TASKBAR_PREVIEW_GAP)
+// taskbar_preview_corner gives the corner of the preview of a height of
+// the plate at (plate_x, plate_y): next to the bar, away from its edge,
+// with a gap of its own. Beside a row it starts at the left of the plate,
+// beside a column at the top of the plate; both stay on the screen.
+taskbar_preview_corner :: proc "contextless" (plate_x, plate_y, height: int) -> (x, y: int) {
+	x, y = bar.menu_corner(bar_layout, plate_x, plate_y, TASKBAR_PREVIEW_WIDTH, height)
 	switch bar_layout.edge {
 	case .Top:
-		return y + TASKBAR_PREVIEW_GAP
+		return clamp(plate_x, 0, max(0, desktop_width - TASKBAR_PREVIEW_WIDTH)), y + TASKBAR_PREVIEW_GAP
 	case .Bottom:
-		return y
+		return clamp(plate_x, 0, max(0, desktop_width - TASKBAR_PREVIEW_WIDTH)), max(0, y - TASKBAR_PREVIEW_GAP)
+	case .Left:
+		return x + TASKBAR_PREVIEW_GAP, clamp(plate_y, 0, max(0, desktop_height - height))
+	case .Right:
+		return max(0, x - TASKBAR_PREVIEW_GAP), clamp(plate_y, 0, max(0, desktop_height - height))
 	}
-	return y
+	return x, y
 }
 
 // desktop_taskbar_preview_records draws the preview of the group of the
@@ -531,8 +584,7 @@ desktop_taskbar_preview_records :: proc "contextless" (table: ^interface.Draw_Ta
 		return
 	}
 	height := taskbar_preview_height(group.count)
-	left := clamp(group.x, 0, max(0, desktop_width - TASKBAR_PREVIEW_WIDTH))
-	y := taskbar_preview_top(height)
+	left, y := taskbar_preview_corner(group.x, group.y, height)
 	taskbar_preview_area = {left, y, TASKBAR_PREVIEW_WIDTH, height}
 	interface.draw_vertical_gradient(table, left, y, TASKBAR_PREVIEW_WIDTH, height, graphics.colors.card_top, graphics.colors.card_bottom)
 	interface.draw_outline(table, left, y, TASKBAR_PREVIEW_WIDTH, height, 1, graphics.colors.title)
@@ -574,9 +626,9 @@ desktop_taskbar_pointer_move :: proc "contextless" (x, y: int) {
 	taskbar_preview_damage()
 	if slot >= 0 {
 		height := taskbar_preview_height(order_count)
-		plate_x, _, _, _ := bar.plate(bar_layout, slot)
-		left := clamp(plate_x, 0, max(0, desktop_width - TASKBAR_PREVIEW_WIDTH))
-		damage_add(left, taskbar_preview_top(height), TASKBAR_PREVIEW_WIDTH, height)
+		plate_x, plate_y, _, _ := bar.plate(bar_layout, slot)
+		left, top := taskbar_preview_corner(plate_x, plate_y, height)
+		damage_add(left, top, TASKBAR_PREVIEW_WIDTH, height)
 	}
 }
 
@@ -588,11 +640,18 @@ taskbar_preview_reaches :: proc "contextless" (x, y: int) -> bool {
 	if area.width == 0 {
 		return false
 	}
-	top, height := area.y, area.height + TASKBAR_PREVIEW_GAP
-	if bar_layout.edge == .Top {
-		top -= TASKBAR_PREVIEW_GAP
+	left, top, width, height := area.x, area.y, area.width, area.height
+	switch bar_layout.edge {
+	case .Top:
+		top, height = top - TASKBAR_PREVIEW_GAP, height + TASKBAR_PREVIEW_GAP
+	case .Bottom:
+		height += TASKBAR_PREVIEW_GAP
+	case .Left:
+		left, width = left - TASKBAR_PREVIEW_GAP, width + TASKBAR_PREVIEW_GAP
+	case .Right:
+		width += TASKBAR_PREVIEW_GAP
 	}
-	return inside(x, y, area.x, top, area.width, height)
+	return inside(x, y, left, top, width, height)
 }
 
 // taskbar_preview_damage draws the plates and the card of the last frame
@@ -730,8 +789,8 @@ desktop_taskbar_menu_open :: proc "contextless" (x, y: int) -> bool {
 		{id = u32(Desktop_Context_Action.Window_Minimize), label = "Minimize", disabled = client.minimized},
 		{id = u32(Desktop_Context_Action.Window_Close), label = "Close", danger = true, separator_before = true},
 	}
-	open_y := bar_layout.edge == .Top ? max(y, desktop_work_top()) : y
-	interface.context_menu_open_compact(&desktop_context_menu, x, open_y, desktop_width, desktop_work_bottom(), items[:])
+	// The menu of a plate opens in the work area, at the pointer.
+	interface.context_menu_open_compact(&desktop_context_menu, max(x, desktop_work_left()), max(y, desktop_work_top()), desktop_work_right(), desktop_work_bottom(), items[:])
 	damage_whole_screen()
 	return true
 }
@@ -763,7 +822,7 @@ desktop_window_menu_open :: proc "contextless" (client_index, x, y: int) {
 	}
 	items[count] = {id = u32(Desktop_Context_Action.Window_Close), label = "Close", danger = true, separator_before = true}
 	count += 1
-	interface.context_menu_open_compact(&desktop_context_menu, x, max(y, desktop_work_top()), desktop_width, desktop_work_bottom(), items[:count])
+	interface.context_menu_open_compact(&desktop_context_menu, max(x, desktop_work_left()), max(y, desktop_work_top()), desktop_work_right(), desktop_work_bottom(), items[:count])
 	damage_whole_screen()
 }
 
@@ -815,44 +874,54 @@ tray_icon_of :: proc "contextless" (kind: desktop_shell.Tray_Icon_Kind) -> (icon
 	return .Window, false
 }
 
-// desktop_taskbar_and_tray_records draws the pills of the tray from right
-// to the left, then the plates of the groups of windows from the divider
-// to the tray: one plate for each name, with its icon, its name, the count
+// desktop_taskbar_and_tray_records draws the pills of the tray from end, a
+// place along the bar, toward the plates, then the plates of the groups of
+// windows from the divider to the tray: one plate for each name, with its icon, its name, the count
 // of its windows when there are several, and the accent of the group of the
 // window in front.
-desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_Table, right: int) {
+desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_Table, end: int) {
 	taskbar_preview_area = {}
 	taskbar_preview_group = {}
 	if !desktop_features_ready {
 		taskbar_plates_right, taskbar_plate_count = 0, 0
 		return
 	}
-	bar_top := desktop_bar_y()
-	// 1. The tray: a pill keeps the room of one plate at least.
-	tray_x := right
+	// 1. The tray, from end along the bar toward the plates
+	// (bar.tray_item): a pill keeps the room of one plate at least. A pill
+	// too wide for a column shows its icon alone, or its label cut to the
+	// column.
+	tray_end := end
 	for &entry in desktop_tray.entries {
 		if !entry.active {
 			continue
 		}
 		label := string(entry.label[:entry.len])
 		icon, has_icon := tray_icon_of(entry.kind)
+		room := bar.tray_room(bar_layout, tray_end, TASKBAR_TRAY_GAP)
 		content := label != "" ? interface.text_measured_width(table, interface.FONT_INTERFACE, label) : 0
 		if has_icon {
 			content += bar.ICON_SIZE + (label != "" ? 4 : 0)
 		}
+		if content + 2 * bar.PADDING > room && bar.is_column(bar_layout) && room > 0 {
+			if has_icon {
+				label, content = "", bar.ICON_SIZE
+			} else {
+				label = interface.text_fit(table, interface.FONT_INTERFACE, label, room - 2 * bar.PADDING)
+				content = interface.text_measured_width(table, interface.FONT_INTERFACE, label)
+			}
+		}
 		pill_width := content + 2 * bar.PADDING
-		if tray_x - pill_width < bar.PLATES_X + bar.PLATE_WIDTH + TASKBAR_TRAY_GAP {
+		if pill_width > room {
 			break
 		}
-		tray_x -= pill_width
-		pill_y := bar_top + bar.TRAY_Y
+		pill_x, pill_y, pill_start := bar.tray_item(bar_layout, tray_end, pill_width, bar.TRAY_HEIGHT)
 		foreground := graphics.colors.text
 		if entry.alert {
-			interface.draw_vertical_gradient(table, tray_x, pill_y, pill_width, bar.TRAY_HEIGHT, graphics.shade(graphics.colors.stop_process, 115), graphics.shade(graphics.colors.stop_process, 85))
-			interface.draw_rectangle(table, tray_x, pill_y, pill_width, 1, graphics.shade(graphics.colors.stop_process, 140))
+			interface.draw_vertical_gradient(table, pill_x, pill_y, pill_width, bar.TRAY_HEIGHT, graphics.shade(graphics.colors.stop_process, 115), graphics.shade(graphics.colors.stop_process, 85))
+			interface.draw_rectangle(table, pill_x, pill_y, pill_width, 1, graphics.shade(graphics.colors.stop_process, 140))
 			foreground = graphics.COLOR_WHITE
 		}
-		content_x := tray_x + bar.PADDING
+		content_x := pill_x + bar.PADDING
 		if has_icon {
 			bar.icon_records(table, content_x, pill_y + (bar.TRAY_HEIGHT - bar.ICON_SIZE) / 2, icon, foreground, entry.alert ? graphics.COLOR_WHITE : graphics.colors.title)
 			content_x += bar.ICON_SIZE + 4
@@ -860,9 +929,9 @@ desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_T
 		if label != "" {
 			interface.draw_text(table, content_x, pill_y + (bar.TRAY_HEIGHT - graphics.CELL_HEIGHT) / 2, label, foreground, interface.FONT_INTERFACE)
 		}
-		tray_x -= TRAY_BADGE_GAP
+		tray_end = pill_start - TRAY_BADGE_GAP
 	}
-	taskbar_plates_right = tray_x - TASKBAR_TRAY_GAP
+	taskbar_plates_right = tray_end - TASKBAR_TRAY_GAP
 	// 2. The plates of the groups of windows, in the order in which their
 	// first windows opened: the focus changes the look of a plate, never its
 	// place.
@@ -872,7 +941,7 @@ desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_T
 			continue
 		}
 		x, y, width, height := bar.plate(bar_layout, slot)
-		if x + width > taskbar_plates_right {
+		if bar.plate_end(bar_layout, slot) > taskbar_plates_right {
 			break
 		}
 		client := &clients[opened[position]]
@@ -931,7 +1000,7 @@ desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_T
 		// The preview lists the windows of a group of several, under the
 		// pointer: a plate of one window says all that the preview would.
 		if hovered && taskbar_preview_state.shown && same_count > 1 && !desktop_context_menu.open {
-			taskbar_preview_group = {x = x, title = fit, name = name, count = same_count}
+			taskbar_preview_group = {x = x, y = y, title = fit, name = name, count = same_count}
 		}
 		slot += 1
 	}
@@ -1169,13 +1238,11 @@ desktop_snap_front_window :: proc "contextless" (zone: desktop_layout.Snap_Zone)
 // desktop_zone_frame gives the frame of a zone of the work area: its place
 // and its outer size, in logical pixels.
 desktop_zone_frame :: proc "contextless" (zone: desktop_layout.Snap_Zone) -> (x, y, outer_width, outer_height: int, ok: bool) {
-	rect, found := desktop_layout.snap_zone_rect(desktop_work_area, zone)
+	rect, found := desktop_layout.snap_zone_rect(desktop_work_area_of(), zone)
 	if !found {
 		return 0, 0, 0, 0, false
 	}
-	// The zones of the layout start under a bar at the top: over a bar at
-	// the bottom they start at the first row of the screen.
-	return int(rect.x), int(rect.y) - BAR_HEIGHT + desktop_work_top(), int(rect.width), int(rect.height), true
+	return int(rect.x), int(rect.y), int(rect.width), int(rect.height), true
 }
 
 // desktop_toggle_maximize gives a window the whole work area, or gives a
@@ -1367,7 +1434,7 @@ MAGNIFIER_BUTTON_HEIGHT :: 22
 // desktop_magnifier_bar_layout gives the logical rectangles of the floating
 // magnifier control bar and its zoom-out, zoom-in, and off buttons.
 desktop_magnifier_bar_layout :: proc "contextless" () -> (bar_rect, minus_rect, plus_rect, off_rect: Rectangle) {
-	bx := max(MAGNIFIER_BAR_MARGIN, (desktop_width - MAGNIFIER_BAR_WIDTH) / 2)
+	bx := max(desktop_work_left() + MAGNIFIER_BAR_MARGIN, (desktop_work_left() + desktop_work_right() - MAGNIFIER_BAR_WIDTH) / 2)
 	by := desktop_work_top() + MAGNIFIER_BAR_MARGIN
 	bar_rect = {bx, by, bx + MAGNIFIER_BAR_WIDTH, by + MAGNIFIER_BAR_HEIGHT}
 	btn_y := by + (MAGNIFIER_BAR_HEIGHT - MAGNIFIER_BUTTON_HEIGHT) / 2

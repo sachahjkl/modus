@@ -6,15 +6,19 @@ import "core:testing"
 
 @(test)
 bar_positions_grouping_csd_and_system_tray :: proc(t: ^testing.T) {
-	// The words of no edge, and the left and the right, which the
-	// compositor does not draw.
-	for word in ([?]u64{0, 3, 4, 99, max(u64)}) {
+	// The words of no edge: 0, one past the last member, a word past a
+	// byte that would wrap onto a member, and the largest word.
+	for word in ([?]u64{0, 5, 99, 256 + 1, 256 + 3, max(u64)}) {
 		_, bad_p := bar_position_of_word(word)
 		testing.expect(t, !bad_p)
 	}
-	bottom, bottom_ok := bar_position_of_word(2)
-	testing.expect(t, bottom_ok)
-	testing.expect_value(t, bottom, Bar_Position.Bottom)
+	// Each edge, the last member last.
+	expected := [4]Bar_Position{.Top, .Bottom, .Left, .Right}
+	for word, index in ([?]u64{1, 2, 3, 4}) {
+		position, position_ok := bar_position_of_word(word)
+		testing.expect(t, position_ok)
+		testing.expect_value(t, position, expected[index])
+	}
 	_, bad_d := window_decoration_of_word(99)
 	testing.expect(t, !bad_d)
 	_, bad_t := tray_icon_kind_of_word(99)

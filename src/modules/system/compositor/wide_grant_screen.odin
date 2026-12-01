@@ -24,6 +24,8 @@ import "modus:system"
 WIDE_GRANT_SCREEN_WIDTH :: 480
 WIDE_GRANT_SCREEN_LINE :: 24
 WIDE_GRANT_MARK_WIDTH :: 120
+WIDE_GRANT_MARK_COLUMN_HEIGHT :: 2 * WIDE_GRANT_MARK_LINE + 8 // The word and the time left, in two lines, in a column.
+WIDE_GRANT_MARK_LINE :: 18 // A line of the interface font in the mark.
 WIDE_GRANT_REVOKE_WIDTH :: 96
 
 wide_grant_screen: wide_grant_view.Screen
@@ -222,8 +224,13 @@ wide_grant_screen_key :: proc "contextless" (code: u32, pressed: bool) -> bool {
 	return true
 }
 
+// mark_place gives the place of the mark of a wide grant: in the middle of
+// a row, or across a column in the middle of the screen, in two lines.
 @(private = "file")
 mark_place :: proc "contextless" () -> (x, y, width, height: int) {
+	if bar.is_column(bar_layout) {
+		return bar.left(bar_layout) + bar.SIDE_INSET, max(0, desktop_height / 2 - WIDE_GRANT_MARK_COLUMN_HEIGHT / 2), bar.SIDE_INNER_WIDTH, WIDE_GRANT_MARK_COLUMN_HEIGHT
+	}
 	return max(0, desktop_width / 2 - WIDE_GRANT_MARK_WIDTH / 2), desktop_bar_y() + 3, WIDE_GRANT_MARK_WIDTH, BAR_HEIGHT - 6
 }
 
@@ -344,7 +351,7 @@ viewer_pointer_surface :: proc "contextless" (x, y: int) -> (surface: wide_grant
 		return .Trusted, 0
 	case overlay_takes_input():
 		return .Overlay, 0
-	case bar.inside_bar(bar_layout, y):
+	case bar.inside_bar(bar_layout, x, y):
 		return .Bar, 0
 	}
 	if index, edges := resize_edges_at(x, y); edges != {} && index >= 0 {
@@ -528,7 +535,14 @@ wide_grant_records :: proc "contextless" (table: ^interface.Draw_Table) {
 		x, y, width, height := mark_place()
 		text: [32]u8
 		interface.draw_rectangle(table, x, y, width, height, graphics.colors.stop_process)
-		interface.draw_text(table, x + 8, y + 4, minutes_text(text[:], "AGENT ", wide_grant_display.mark.ends_at_ms), graphics.COLOR_WHITE, interface.FONT_INTERFACE)
+		if bar.is_column(bar_layout) {
+			// The column is narrower than the line of a row: the word, then
+			// the time left under it.
+			interface.draw_text(table, x + 8, y + 4, "AGENT", graphics.COLOR_WHITE, interface.FONT_INTERFACE)
+			interface.draw_text(table, x + 8, y + 4 + WIDE_GRANT_MARK_LINE, minutes_text(text[:], "", wide_grant_display.mark.ends_at_ms), graphics.COLOR_WHITE, interface.FONT_INTERFACE)
+		} else {
+			interface.draw_text(table, x + 8, y + 4, minutes_text(text[:], "AGENT ", wide_grant_display.mark.ends_at_ms), graphics.COLOR_WHITE, interface.FONT_INTERFACE)
+		}
 	}
 	if wide_grant_display.card_open {
 		x, y, width, height := card_place()

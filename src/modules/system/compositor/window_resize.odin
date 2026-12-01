@@ -294,7 +294,7 @@ resize_surface_take :: proc "contextless" (client: ^Client) {
 	client.resize_pending_edges = {}
 	client.surface = {pixels = client.pictures, width = client.resize_width, height = client.resize_height, stride = client.resize_width}
 	client.width, client.height = width, height
-	client.x, client.y = bar.window_place_kept(client.x, client.y, window_frame_of(client), desktop_width, desktop_height)
+	client.x, client.y = bar.window_place_kept(client.x, client.y, window_frame_of(client), desktop_work_box())
 	damage_window(client)
 	// The line of a new surface, as surface_create writes it: a reader of
 	// the log finds the size and the place of the window in the last one.
@@ -370,7 +370,7 @@ surface_release_take :: proc "contextless" (index: int, record: ring.Record) {
 		client.width, client.height = client.resize_asked_width, client.resize_asked_height
 		client.wanted_width, client.wanted_height = client.resize_asked_wanted_width, client.resize_asked_wanted_height
 		client.clamp_asks = 0
-		client.x, client.y = bar.window_place_kept(client.x, client.y, window_frame_of(client), desktop_width, desktop_height)
+		client.x, client.y = bar.window_place_kept(client.x, client.y, window_frame_of(client), desktop_work_box())
 		damage_window(client)
 		if client.width != old_width || client.height != old_height {
 			system.log_fact(.Info, Window_Resized{old_width = u64(old_width), old_height = u64(old_height), width = u64(client.width), height = u64(client.height), window = window_field(client.title[:])})

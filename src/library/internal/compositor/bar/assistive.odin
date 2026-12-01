@@ -162,41 +162,46 @@ assistive_mark_text :: proc "contextless" (holder: ^Assistive_Holder, buffer: ^[
 Assistive_Mark :: struct {
 	slot:   int, // The slot of its holder in the registry.
 	x:      int,
+	y:      int,
 	width:  int,
 	square: bool, // No room for the words: the square alone.
 }
 
-// The marks of the holders, from the right to the left.
+// The marks of the holders, from the end of the tray toward the plates.
 Assistive_Mark_Layout :: struct {
 	marks: [ASSISTIVE_HOLDER_LIMIT]Assistive_Mark,
 	count: int,
-	left:  int, // The first column of the leftmost mark; right when there is no mark.
+	start: int, // The place along the bar where the last mark starts; the end when there is no mark.
 }
 
 // assistive_marks_place places one mark for each active holder, in the
-// order of the slots, from the right to the left. text_widths holds the
-// width of the text of the mark of each slot, as the font of the bar
-// measures it. A mark shows its words when they fit after least_left, else
-// the square alone, which is never left out: a holder always shows that it
-// reads.
-assistive_marks_place :: proc "contextless" (registry: ^Assistive_Registry, text_widths: [ASSISTIVE_HOLDER_LIMIT]int, right, least_left: int) -> (layout: Assistive_Mark_Layout) {
-	x := right
+// order of the slots, from end along the bar toward the plates (tray_item).
+// text_widths holds the width of the text of the mark of each slot, as the
+// font of the bar measures it. A mark shows its words when they fit the
+// room of the tray (tray_room), else the square alone, which is never left
+// out: a holder always shows that it reads.
+assistive_marks_place :: proc "contextless" (registry: ^Assistive_Registry, text_widths: [ASSISTIVE_HOLDER_LIMIT]int, layout: Layout, end: int) -> (marks: Assistive_Mark_Layout) {
+	at := end
 	for &holder, slot in registry.holders {
 		if !holder.active {
 			continue
 		}
 		width := max(text_widths[slot], 0) + 2 * PADDING
-		square := x - width < least_left
+		square := width > tray_room(layout, at, TRAY_PLATE_KEEP)
+		height := TRAY_HEIGHT
 		if square {
-			width = ASSISTIVE_MARK_SQUARE
+			width, height = ASSISTIVE_MARK_SQUARE, ASSISTIVE_MARK_SQUARE
 		}
-		x -= width
-		layout.marks[layout.count] = {slot = slot, x = x, width = width, square = square}
-		layout.count += 1
-		x -= ASSISTIVE_MARK_GAP
+		x, y, start := tray_item(layout, at, width, height)
+		marks.marks[marks.count] = {slot = slot, x = x, y = y, width = width, square = square}
+		marks.count += 1
+		marks.start = start
+		at = start - ASSISTIVE_MARK_GAP
 	}
-	layout.left = layout.count > 0 ? layout.marks[layout.count - 1].x : right
-	return layout
+	if marks.count == 0 {
+		marks.start = end
+	}
+	return marks
 }
 
 // The least and the largest factor of magnification, in eighths: 1.5 and 8

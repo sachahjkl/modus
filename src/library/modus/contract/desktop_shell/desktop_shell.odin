@@ -1,5 +1,5 @@
-// Pure freestanding desktop shell primitives: the edge of the bar (the top
-// or the bottom, src/md/features/bar_edge.md), window decoration mode (Server vs Client CSD),
+// Pure freestanding desktop shell primitives: the edge of the bar
+// (src/md/features/bar_edge.md), window decoration mode (Server vs Client CSD),
 // grouped taskbar entries for multi-window modules, and system tray icons
 // (src/md/features/desktop_to_browser.md, "A. The desktop foundations").
 package desktop_shell
@@ -9,12 +9,14 @@ import "modus:contract/enum_word"
 MAX_TASKBAR_GROUPS :: 24
 MAX_TRAY_ICONS :: 8
 
-// The edge of the screen that holds the bar: only the edges that the
-// compositor draws. Its values cross the border of the setter and of the
-// role store.
+// The edge of the screen that holds the bar: a row at the top or the
+// bottom, a column at the left or the right. Its values cross the border of
+// the setter and of the role store; the word 0 names no edge.
 Bar_Position :: enum u8 {
 	Top    = 1,
 	Bottom = 2,
+	Left   = 3,
+	Right  = 4,
 }
 
 bar_position_of_word :: proc "contextless" (word: u64) -> (pos: Bar_Position, ok: bool) {

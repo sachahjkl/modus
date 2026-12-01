@@ -152,12 +152,7 @@ tray_part_do :: proc "contextless" (part: bar.Tray_Part) {
 	case .Appearance_Tile:
 		appearance_next_ask()
 	case .Bar_Edge_Tile:
-		switch bar_layout.edge {
-		case .Top:
-			display_bar_edge_choose(.Bottom)
-		case .Bottom:
-			display_bar_edge_choose(.Top)
-		}
+		display_bar_edge_choose(bar_edge_next[bar_layout.edge])
 	case .Magnifier_Tile:
 		desktop_magnifier_toggle(i32(pointer_x), i32(pointer_y))
 		tray_card_damage(.Control_Center)
@@ -306,13 +301,7 @@ control_center_tile_records :: proc "contextless" (table: ^interface.Draw_Table,
 control_center_records :: proc "contextless" (table: ^interface.Draw_Table, x, y, width: int) {
 	appearance := graphics.appearance == .Dark ? "Dark" : "Light"
 	control_center_tile_records(table, .Appearance_Tile, .Contrast, "Appearance", appearance, false)
-	edge := "Top"
-	switch bar_layout.edge {
-	case .Top:
-	case .Bottom:
-		edge = "Bottom"
-	}
-	control_center_tile_records(table, .Bar_Edge_Tile, .Bar_Edge, "Bar", edge, false)
+	control_center_tile_records(table, .Bar_Edge_Tile, .Bar_Edge, "Bar", bar_edge_names[bar_layout.edge], false)
 	magnified := desktop_magnifier.enabled
 	control_center_tile_records(table, .Magnifier_Tile, .Magnifier, "Magnifier", magnified ? "On" : "Off", magnified)
 	size: [32]u8
