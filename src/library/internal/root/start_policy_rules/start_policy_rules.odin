@@ -17,11 +17,20 @@ Stage :: enum u8 {
 	No_Policy, // The rescue start policy failed too: no start policy runs, and the root service starts nothing more by itself.
 }
 
+// Who asked for the process of a name that runs, as the root service reads
+// it for a Start of a start policy.
+Name_Runs :: enum u8 {
+	Not_Running,         // No process of the name runs.
+	Asked_By_Another,    // A process of the name runs, and another asker asked for it: a console of the menu, or a start policy that stopped.
+	Asked_By_The_Sender, // The start policy that sends the Start asked for a process of the name, and it runs.
+}
+
 // The facts of a Start from a holder of the grant Start_Policy, as the
 // root service reads them before it starts anything.
 Start_Facts :: struct {
 	sender_runs:               bool, // The sender is the start policy that the root service waits for.
-	name_runs:                 bool, // A process of the name runs.
+	name_runs:                 Name_Runs,
+	name_is_a_part:            bool, // The root service starts the name by a procedure of its own, which keeps one process of it.
 	name_is_a_start_policy:    bool, // The start grant set of the name holds Start_Policy: only the root service starts it.
 	name_is_of_a_test_machine: bool, // shortage or operation_fuzzing, which take the machine.
 	name_in_image:             bool, // The boot image holds a module of the name.
@@ -31,11 +40,15 @@ Start_Facts :: struct {
 // order of the checks, and gives the outcome and the error record of a
 // refusal, or Succeeded: a start policy is never started by a start policy
 // (Grant_Or_Right_Missing, Reserved), a start policy that no longer runs
-// starts nothing (Nothing_Has_That_Name, Absent of the processes), a name
-// that runs does not start twice (Name_Already_Taken, Exists of the
-// processes), and a process of a test machine starts only from the image
-// that holds it (Nothing_Has_That_Name, Absent of the modules), as its
-// procedure takes the budget of the machine and can stop it.
+// starts nothing (Nothing_Has_That_Name, Absent of the processes), a start
+// policy does not start twice a name that it asked for and that runs, and a
+// part of the system that runs does not start twice whoever asked for it
+// (Name_Already_Taken, Exists of the processes), and a process of a test
+// machine starts only from the image that holds it (Nothing_Has_That_Name,
+// Absent of the modules), as its procedure takes the budget of the machine
+// and can stop it. A process of the name that another asker asked for
+// refuses nothing: a principal runs several consoles, and the rescue must
+// start its own console beside them.
 start_refusal :: proc "contextless" (facts: Start_Facts) -> (outcome: call_outcome.Call_Outcome, refusal: [7]u64) {
 	kind := u32(root_ring.Root_Command.Start)
 	switch {
@@ -43,7 +56,7 @@ start_refusal :: proc "contextless" (facts: Start_Facts) -> (outcome: call_outco
 		return .Grant_Or_Right_Missing, errors.ring_fail(kind, .Reserved, .None, 1)
 	case !facts.sender_runs:
 		return .Nothing_Has_That_Name, errors.ring_fail(kind, .Absent, .Processes)
-	case facts.name_runs:
+	case facts.name_runs == .Asked_By_The_Sender || facts.name_runs == .Asked_By_Another && facts.name_is_a_part:
 		return .Name_Already_Taken, errors.ring_fail(kind, .Exists, .Processes, 1)
 	case facts.name_is_of_a_test_machine && !facts.name_in_image:
 		return .Nothing_Has_That_Name, errors.ring_fail(kind, .Absent, .Modules, 1)

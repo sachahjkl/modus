@@ -15,7 +15,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Next
 
-- **A rescue that starts while a console of the desktop runs.** The rescue start policy starts its console when a console that the menu started still runs: today its Start of `console` is refused with `Exists`, the rescue stops before `Machine_Usable`, and the machine shows the failure on the boot display. A fault of the boot console with a second console open then leaves no desktop. [Design](src/md/features/start_policy.md)
 - **Lexicons that read their inputs through their pins.** The evaluator binds `inputs`, the name of each input and `declaration(…)` to the pinned declarations, gives the outputs of a lexicon as its value, and binds `here()` to the tree of each declaration, so a lexicon gives the same hashes on every machine from its two files. [Design](src/md/features/lexicon_inputs.md)
 - **One recipe for each module in the catalog of modus.** `modus.catalog.modules.console` is the recipe of the console, made from its `module.lex`, its source and the recipes of its imports, and the boot images are recipes over them, so a lexicon that needs one module builds only that module and its imports. [Design](src/md/features/module_descriptions.md)
 - **Signed realisations of each module of a release.** Each release puts one signed realisation for each module of its release boot image on `cache.modus.systems`, and the running system holds the realisations of its own modules, so a machine takes one module by substitution with no network to its own release, and a change of one module re-signs only that module and its importers. [Design](src/md/features/module_descriptions.md)
@@ -41,6 +40,7 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Later
 
+- **Modules that run once on a machine say so.** A module that holds one resource of the machine, as `remote` holds its UDP port, declares one process, so the root service refuses a second start of it for each asker with `Exists`, and the rescue no longer starts a `remote` that stops at once beside the `remote` of the menu. [Design](src/md/features/start_policy.md)
 - **The page tables of every ring and region of a start in its floor.** The floor of each start holds the tables of the display ring, the root ring, the storage ring and region and the other objects of its start, as it holds those of the boot image, so no start depends on the slack of its counted parts. [Design](src/md/features/module_budget_request.md)
 - **About sentences written by hand.** Each `module.lex` holds a whole about sentence of at most 160 bytes in place of the first line of the comment of its package, and that comment loses its first sentence, so the manual, the site and a search show one sentence for each module. [Design](src/md/features/module_descriptions.md)
 - **A bar on the left or the right edge of the screen.** The principal puts the bar on a side of the screen: the plates in a column, the menus that open beside the bar, and a work area beside it. [Design](src/md/features/bar_edge.md)

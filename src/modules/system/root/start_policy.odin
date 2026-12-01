@@ -604,7 +604,7 @@ start_policy_start :: proc "contextless" (sender: ^Started, tag: u32, name: stri
 		}
 		return root_ring.refuse(values, .Nothing_Has_That_Name, kind, .Absent, .None, 1)
 	}
-	facts := start_policy_facts(sender, module_name)
+	facts := start_policy_facts(sender, name, module_name)
 	step := start_policy_rules.start_step(listed, facts, &start_policy_name_counts, start_policy_from_disk, name)
 	if step.outcome != .Succeeded {
 		if step.lent_close {
@@ -654,10 +654,11 @@ start_policy_start :: proc "contextless" (sender: ^Started, tag: u32, name: stri
 	if step.counted != nil {
 		step.counted.starts += 1
 	}
-	// The start step refused a name that runs, so the process that a name
-	// finds is the one that this Start made, and a second give of a handle
-	// to one process cannot come; if it came, start_policy_handle_take keeps
-	// the last handle and forgets the mark of the one before.
+	// The start step refused a part of the system that runs, so the process
+	// that the name of a part finds is the one that this Start made; each
+	// other start gives its place. A second give of a handle to one process
+	// cannot come; if it came, start_policy_handle_take keeps the last
+	// handle and forgets the mark of the one before.
 	slot := started_place
 	if slot == nil {
 		slot = find_running(module_name)
@@ -679,15 +680,36 @@ start_policy_start :: proc "contextless" (sender: ^Started, tag: u32, name: stri
 }
 
 // start_policy_facts reads the facts of a Start of a start policy from the
-// state of this service, for start_policy_rules.
-start_policy_facts :: proc "contextless" (sender: ^Started, name: string) -> start_policy_rules.Start_Facts {
+// state of this service, for start_policy_rules: row_name is the name that
+// the Start gives, which picks the procedure of a part, and name the module
+// that holds it.
+start_policy_facts :: proc "contextless" (sender: ^Started, row_name: string, name: string) -> start_policy_rules.Start_Facts {
 	return {
 		sender_runs               = sender == start_policy_process,
-		name_runs                 = find_running(name) != nil,
+		name_runs                 = name_runs_for(sender, name),
+		name_is_a_part            = start_list.root_procedure_of(row_name) != .None,
 		name_is_a_start_policy    = .Start_Policy in start_grant_set_of(name).grants,
 		name_is_of_a_test_machine = start_list.root_procedure_of(name) == .Shortage || start_list.root_procedure_of(name) == .Operation_Fuzzing,
 		name_in_image             = len(system.image_find(image, name)) != 0,
 	}
+}
+
+// name_runs_for says who asked for a process of the name that runs: the
+// asker of a start, which the stop of the asker clears, tells the row of a
+// start policy from a console that the menu started with the same name.
+name_runs_for :: proc "contextless" (sender: ^Started, name: string) -> start_policy_rules.Name_Runs {
+	runs := start_policy_rules.Name_Runs.Not_Running
+	for &item in started {
+		if item.process != 0 && !item.is_terminal && system.name_of(item.name[:]) == name {
+			if state, _, _ := system.process_state(item.process); state != .Stopped {
+				if item.asker == sender {
+					return .Asked_By_The_Sender
+				}
+				runs = .Asked_By_Another
+			}
+		}
+	}
+	return runs
 }
 
 // find_running gives the process with a name that runs: a process that

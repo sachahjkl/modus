@@ -347,6 +347,24 @@ scenario := [?]Step {
 	{kind = .Click, text = BAR_WINDOWS_BUTTON},
 	{kind = .Front, text = "console"},
 	{kind = .Front, text = "plasma"},
+	// A second console from the menu, then a stop of the start policy: the
+	// root service stops each process of the start policy, the boot console
+	// too, and the rescue starts its own console beside the console of the
+	// menu, which the start policy did not ask for. The stop names the start
+	// policy, as a stop of "console" would stop the first of two consoles.
+	{kind = .Launch, text = "console"},
+	{kind = .Wait, text = "root: started console, with a terminal"},
+	{kind = .Wait, text = "display: console" + WINDOW_TAKEN, any_order = true},
+	{kind = .Front, text = "console"},
+	{kind = .Type, text = "40 + 1"},
+	{kind = .Wait, text = "[console] 41"},
+	{kind = .Type, text = "stop(\"start_policy\")"},
+	{kind = .Wait, text = "after the machine was usable; the rescue start policy starts"},
+	{kind = .Wait, text = "display: console" + WINDOW_TAKEN, any_order = true, fails_on = "start_policy: cannot start console"},
+	{kind = .Wait, text = "start_policy: each needed row runs: the machine is usable", fails_on = "start_policy: cannot start console"},
+	{kind = .Front, text = "console"},
+	{kind = .Type, text = "40 + 4"},
+	{kind = .Wait, text = "[console] 44"},
 
 	// A process that fails stops alone.
 	{kind = .Launch, text = "fault"},
@@ -2744,6 +2762,11 @@ scenario := [?]Step {
 	// come in either order.
 	{kind = .Wait, text = "display: console" + WINDOW_TAKEN, any_order = true},
 	{kind = .Wait, text = "start_policy: each needed row runs: the machine is usable"},
+	// The remote of the rescue finds the UDP port taken by the remote that
+	// the menu started, and stops with its line; its window can come to
+	// the front before it stops.
+	{kind = .Wait, text = "root: remote stopped: itself, failed", any_order = true},
+	{kind = .Front, text = "console"},
 	// The rescue started a new compositor, and remote still holds its
 	// connection to the one before: a new remote, whose key the tool reads.
 	// The tool reads the places of the windows in the log until a call with

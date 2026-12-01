@@ -37,7 +37,7 @@ a_start_with_a_list_is_refused_before_any_start :: proc(t: ^testing.T) {
 		testing.expect_value(t, start_step(false, RUNS, &counts, false, name).outcome, call_outcome.Call_Outcome.Succeeded)
 	}
 	runs := RUNS
-	runs.name_runs = true
+	runs.name_runs = .Asked_By_The_Sender
 	step := start_step(true, runs, &counts, true, "wired_writer")
 	testing.expect_value(t, step, Start_Step{outcome = .Name_Already_Taken, refusal = errors.ring_fail(start, .Exists, .Processes, 1), lent_close = true})
 	testing.expect_value(t, counts, Name_Counts{})
@@ -81,14 +81,27 @@ a_start_of_a_start_policy_is_refused_by_its_facts :: proc(t: ^testing.T) {
 	itself := RUNS
 	itself.name_is_a_start_policy = true
 	expect(t, itself, .Grant_Or_Right_Missing, .Reserved, .None)
-	itself.name_runs = true
+	itself.name_runs = .Asked_By_The_Sender
 	expect(t, itself, .Grant_Or_Right_Missing, .Reserved, .None)
 	gone := RUNS
 	gone.sender_runs = false
 	expect(t, gone, .Nothing_Has_That_Name, .Absent, .Processes)
 	twice := RUNS
-	twice.name_runs = true
+	twice.name_runs = .Asked_By_The_Sender
 	expect(t, twice, .Name_Already_Taken, .Exists, .Processes)
+	twice.name_is_a_part = true
+	expect(t, twice, .Name_Already_Taken, .Exists, .Processes)
+	part_of_another := RUNS
+	part_of_another.name_is_a_part = true
+	part_of_another.name_runs = .Asked_By_Another
+	expect(t, part_of_another, .Name_Already_Taken, .Exists, .Processes)
+	// A sender that no longer runs learns nothing of the process of the
+	// name, whoever asked for it.
+	for runs in Name_Runs {
+		gone_with_name := gone
+		gone_with_name.name_runs = runs
+		expect(t, gone_with_name, .Nothing_Has_That_Name, .Absent, .Processes)
+	}
 	absent_test := RUNS
 	absent_test.name_is_of_a_test_machine = true
 	absent_test.name_in_image = false
@@ -101,6 +114,54 @@ a_start_of_a_start_policy_is_refused_by_its_facts :: proc(t: ^testing.T) {
 		testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
 		testing.expect_value(t, refusal, [7]u64{})
 	}
+}
+
+// The process of the name that a Start finds, by who asked for it and by
+// whether the name is a part of the system that the root service starts
+// by its own procedure. Refused first: the sender asked for it (a start
+// policy that asks twice), and a part that another asker asked for (one
+// process of a part). Then the starts: a console that the menu started,
+// or that a stopped start policy asked for, does not keep the rescue from
+// its own console; and no process of the name.
+@(test)
+a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
+	Case :: struct {
+		runs:    Name_Runs,
+		is_part: bool,
+		outcome: call_outcome.Call_Outcome,
+	}
+	cases := [?]Case {
+		{.Asked_By_The_Sender, false, .Name_Already_Taken},
+		{.Asked_By_The_Sender, true, .Name_Already_Taken},
+		{.Asked_By_Another, true, .Name_Already_Taken},
+		{.Asked_By_Another, false, .Succeeded},
+		{.Not_Running, true, .Succeeded},
+		{.Not_Running, false, .Succeeded},
+	}
+	for item in cases {
+		facts := RUNS
+		facts.name_runs = item.runs
+		facts.name_is_a_part = item.is_part
+		outcome, refusal := start_refusal(facts)
+		testing.expectf(t, outcome == item.outcome, "%v, part %v: %v", item.runs, item.is_part, outcome)
+		if item.outcome == .Succeeded {
+			testing.expect_value(t, refusal, [7]u64{})
+		} else {
+			testing.expect_value(t, refusal, errors.ring_fail(u32(root_ring.Root_Command.Start), .Exists, .Processes, 1))
+		}
+	}
+	// The step of a Start with a list: the refusal closes the lent numbers
+	// and counts nothing; the start beside a console of the menu counts.
+	counts: Name_Counts
+	of_the_sender := RUNS
+	of_the_sender.name_runs = .Asked_By_The_Sender
+	step := start_step(true, of_the_sender, &counts, true, "console")
+	testing.expect(t, step.outcome == .Name_Already_Taken && step.lent_close && step.counted == nil, "a second start of a row of the sender runs")
+	testing.expect_value(t, counts, Name_Counts{})
+	beside := RUNS
+	beside.name_runs = .Asked_By_Another
+	step = start_step(true, beside, &counts, true, "console")
+	testing.expect(t, step.outcome == .Succeeded && !step.lent_close && step.counted == &counts[0], "the start beside a console of the menu is refused")
 }
 
 // Machine_Usable: from a sender that no longer runs, in each stage, and a
