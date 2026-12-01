@@ -1621,6 +1621,20 @@ wait_events :: proc "contextless" (list: ^system.Wait, window: ^Window) {
 	if window.wake_when_free {
 		canvas_event_wait(list, window)
 	}
+	// An answer of the close that waits for room in the command ring: the
+	// wait ends when the compositor reads the ring, so the next call sends
+	// the answer (src/md/features/window_close.md).
+	if close_answer_held(window) {
+		system.wait_room(list, &window.ring.commands)
+	}
+}
+
+// close_answer_held says if Close_Ready is due and not sent: a full command
+// ring refused it, or a process that keeps changes said "nothing unkept"
+// before the close came and has not called unkept_changes_set since.
+@(private)
+close_answer_held :: proc "contextless" (window: ^Window) -> bool {
+	return window.close_asked && !window.close_answered && (!window.keeps_changes || !window.unkept_changes)
 }
 
 // key_character_of gives the character of a key record: its code point, or

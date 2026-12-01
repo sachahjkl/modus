@@ -1821,6 +1821,13 @@ events_take :: proc "contextless" (window: ^display.Window) {
 			// The principal closed the window: the keep of the picture is
 			// due now, with no pause (src/md/features/window_close.md).
 			keep.closing = true
+			// Whether the close keeps a change: a reader of the log knows
+			// which path the close took.
+			if paint_model.unkept_changes(&keep, system.time()) || change_running() {
+				system.log_fact(.Info, Close_Keeps_First{})
+			} else {
+				system.log_fact(.Info, Close_With_Nothing_Unkept{})
+			}
 		case .None, .Go_To, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed:
 			// next_event never gives None, and this window does nothing for the other events.
 		}

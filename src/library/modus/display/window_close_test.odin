@@ -3,6 +3,7 @@
 package display
 
 import "modus:contract/ring"
+import "modus:system"
 import "core:testing"
 
 // The close of a window (src/md/features/window_close.md): the event
@@ -130,6 +131,34 @@ a_change_of_the_turn_of_the_close_holds_the_answer :: proc(t: ^testing.T) {
 	testing.expect_value(t, close_answers(&window), 0)
 	unkept_changes_set(&window, false)
 	testing.expect_value(t, close_answers(&window), 1)
+}
+
+// A held answer adds the room of the command ring to the wait of the window,
+// so the wait ends when the compositor reads the ring; a window with no close,
+// with its answer sent, or with an unkept change adds nothing.
+@(test)
+a_held_answer_waits_for_room_in_the_command_ring :: proc(t: ^testing.T) {
+	ring_memory := make([]u8, ring.PAGE_COUNT * ring.PAGE_SIZE)
+	defer delete(ring_memory)
+	window := close_window_of_test(ring_memory)
+	words_of_wait :: proc(window: ^Window) -> int {
+		list: system.Wait
+		wait_events(&list, window)
+		return list.count
+	}
+	plain := words_of_wait(&window)
+	unkept_changes_set(&window, true)
+	close_asked_push(&window)
+	_, _ = next_event(&window)
+	testing.expect_value(t, words_of_wait(&window), plain)
+	for ring.push(&window.ring.commands, ring.Record{kind = u32(Command.Picture_Due)}) {}
+	unkept_changes_set(&window, false)
+	testing.expect(t, !window.close_answered)
+	testing.expect_value(t, words_of_wait(&window), plain + 1)
+	_ = close_answers(&window)
+	unkept_changes_set(&window, false)
+	testing.expect(t, window.close_answered)
+	testing.expect_value(t, words_of_wait(&window), plain)
 }
 
 // A full command ring keeps the answer due: no answer is lost, and none is

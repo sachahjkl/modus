@@ -680,11 +680,13 @@ Window_Close_Unanswered :: struct {
 	window: value_kinds.Module_Name_Field,
 }
 
-// A window sent Close_Ready with no close before it: it stops nothing. The
-// next ones are counted.
-@(log_fact = "compositor: the window {window} answered a close that the principal did not ask: the answer stops nothing")
-Window_Close_Answer_Refused :: struct {
-	window: value_kinds.Module_Name_Field,
+// A window closed after Close_Ready records that the compositor refused:
+// with no press before them, or with a value. None of them stopped a
+// process.
+@(log_fact = "compositor: window {window} closed after {refused} answers of a close that no press asked or that had a value")
+Window_Closed_After_Refused_Close_Answers :: struct {
+	refused: u64,
+	window:  value_kinds.Module_Name_Field,
 }
 
 // A press put the caret of the palette in a field.

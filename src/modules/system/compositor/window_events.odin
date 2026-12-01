@@ -76,7 +76,7 @@ window_event_send :: proc "contextless" (client: ^Client, kind: display.Event_Ki
 	// A closed window gets no key and no pointer: a change after the press
 	// would delay the answer of the close, and the principal does not
 	// expect to keep it (src/md/features/window_close.md).
-	if client.close_asked_at != 0 {
+	if client.close.asked_at != 0 {
 		switch kind {
 		case .Key, .Pointer, .Pointer_Delta:
 			return
@@ -98,6 +98,19 @@ window_event_send :: proc "contextless" (client: ^Client, kind: display.Event_Ki
 			system.wake_reader(target)
 		} else if !bar.answer_slot_keep(&client.answer_due, record) {
 			other_records_refused += 1
+		}
+		return
+	}
+	// The close of the window is never lost either: a process that never
+	// sees it is stopped at the bound with its change unkept. It goes to the
+	// ring, or else to its own flag, which window_events_pass sends first.
+	// The compositor sends it once for each window (bar.close_press).
+	if kind == .Close_Asked {
+		if !client.close_event_due && ring.push(target, record) {
+			queue.delivered += 1
+			system.wake_reader(target)
+		} else {
+			client.close_event_due = true
 		}
 		return
 	}
@@ -143,13 +156,22 @@ window_event_send :: proc "contextless" (client: ^Client, kind: display.Event_Ki
 	}
 }
 
+// The record of the event Close_Asked, which has no value.
+@(private = "file")
+close_asked_record := ring.Record{kind = u32(display.Event_Kind.Close_Asked)}
+
 // window_events_pass sends the records that wait to each window whose ring
 // has room again, and writes the end of a loss period in the log. The loop
 // of the compositor calls it one time in each turn: it reads one count for
 // each client, and it writes only for a window that had a full ring.
 window_events_pass :: proc "contextless" () {
-	// The answers due go first, before the records of the queues.
+	// The answers due go first, before the records of the queues, then the
+	// close of a window.
 	for &client in clients {
+		if client.close_event_due && client.ring.head != nil && ring.push(&client.ring.completions, close_asked_record) {
+			client.close_event_due = false
+			system.wake_reader(&client.ring.completions)
+		}
 		if !client.answer_due.due || client.ring.head == nil {
 			continue
 		}
@@ -167,7 +189,7 @@ window_events_pass :: proc "contextless" () {
 			continue
 		}
 		client := &clients[index]
-		if client.ring.head == nil || client.answer_due.due {
+		if client.ring.head == nil || client.answer_due.due || client.close_event_due {
 			continue
 		}
 		if key_path.window_queue_send_waiting(&queue, &client.ring.completions) {
@@ -203,6 +225,26 @@ window_events_wait :: proc "contextless" (wait: ^system.Wait) {
 		// once: the kernel refuses a word twice, and the words of the wait
 		// count 2 for the room of each client.
 		wrote_any := false
+		// The close of the window, before any queued event: a full ring
+		// wakes the loop when the window reads it.
+		if client.close_event_due {
+			close_record := close_asked_record
+			close_action, close_wrote := key_path.window_record_wait_prepare(&client.close_event_due, &close_record, target, TRIES)
+			if close_wrote {
+				queue.delivered += 1
+				system.wake_reader(target)
+			}
+			if client.close_event_due {
+				switch close_action {
+				case .None:
+				case .Wait_Room:
+					system.wait_room(wait, target)
+				case .Continue_Now:
+					wait.full = true
+				}
+				continue
+			}
+		}
 		if client.answer_due.due {
 			answer_action, answer_wrote := key_path.window_record_wait_prepare(&client.answer_due.due, &client.answer_due.record, target, TRIES)
 			if answer_wrote {

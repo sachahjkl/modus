@@ -269,6 +269,9 @@ scenario := [?]Step {
 	// pause first: the steps pass in both orders.
 	{kind = .Close, text = "paint"},
 	{kind = .Wait, text = "compositor: the close of the window paint is asked"},
+	// The line of paint says which path the close took: the keep at the
+	// close, or nothing left after a pause. The tool prints it.
+	{kind = .Remember, text = "paint: the close is asked: "},
 	{kind = .Wait, text = "compositor: the window paint answered the close: its process stops", fails_on = "compositor: the window paint did not answer the close"},
 	{kind = .Wait, text = "root: paint stopped"},
 	{kind = .Launch, text = "paint"},

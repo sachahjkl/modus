@@ -202,14 +202,12 @@ CLOCK_WIDTH :: bar.CLOCK_WIDTH // "2026-11-11 16:30:05", or the time since boot 
 Client :: struct {
 	ring_memory: system.Handle, // 0: the slot is free.
 	ring:        ring.Ring,
-	// The close of the window (window_close.odin): the time of the system
-	// of the press in milliseconds, or 0; the stop is due, at the answer
-	// Close_Ready or at the bound; the stop went to the root service; the
-	// Close_Ready records with no press before them.
-	close_asked_at:        u64,
-	close_stop_due:        bool,
-	close_stop_sent:       bool,
-	close_answers_refused: u64,
+	// The close of the window (window_close.odin, bar.Window_Close), and the
+	// event Close_Asked that the full ring of the window did not take yet:
+	// it goes first when the ring has room, and is never dropped
+	// (window_events.odin).
+	close:           bar.Window_Close,
+	close_event_due: bool,
 	// The window exists: the process created its surface. It keeps its
 	// frame, its place and its line in the menu while a rescale released
 	// its surface (src/md/features/window_resize.md, "The rescale").
@@ -970,9 +968,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if wake := palette_wake(); wake != 0 {
 			deadline = min(deadline, wake) // A held arrow button of the scroll bar of the palette takes its next step.
 		}
-		if wake, due := window_close_wake(); due {
-			deadline = min(deadline, wake) // The bound of the close of a window.
-		}
+		deadline = window_close_wait(&wait, deadline) // The bound of the close of a window, and the room for its stop.
 		if display.settings_page != nil {
 			system.wait_word(&wait, &display.settings_page.change_count, settings_seen)
 		}
@@ -983,7 +979,6 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		now := system.wait_end(&wait, deadline)
 		gpu_scanout_poll(now)
-		window_close_turn(now) // window_close.odin
 		display_choices_step()
 		desktop_features_tick(now) // desktop_features.odin
 		quality_turn_start() // quality_measures.odin
@@ -1258,7 +1253,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				case .Pointer_Lock:
 					pointer_lock_command(index, record) // pointer_lock.odin
 				case .Close_Ready:
-					window_close_ready_take(&client) // window_close.odin
+					window_close_ready_take(&client, record) // window_close.odin
 				}
 			}
 			// The process can wait until this loop took its last picture
@@ -1272,6 +1267,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				system.wake_writer(&client.ring.commands)
 			}
 		}
+		window_close_turn(system.time()) // After the records of the windows: an answer of this turn goes before its bound.
 		windows_at_scale_check() // After the records of the windows: the line of a change of the scale.
 		palette_turn() // A list of the ranking thread, an answer of the palette provider.
 		// The calls read the place of the pointer after the input records,
@@ -1453,6 +1449,9 @@ client_remove :: proc "contextless" (memory: system.Handle) {
 		window_leave(index)
 		if client.commands_refused != 0 {
 			system.log_fact(.Info, Window_Closed_After_Refused_Commands{window = window_field(client.title[:]), refused = client.commands_refused})
+		}
+		if client.close.answers_refused != 0 {
+			system.log_fact(.Info, Window_Closed_After_Refused_Close_Answers{window = window_field(client.title[:]), refused = client.close.answers_refused})
 		}
 		clipboard_client_remove(index) // clipboard.odin
 		if capture.client == index {

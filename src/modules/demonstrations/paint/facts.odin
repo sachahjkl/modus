@@ -23,6 +23,17 @@ Window_Stays_Fixed :: struct {
 @(log_fact = "paint: no store: the pictures cannot be saved")
 No_Store :: struct {}
 
+// The principal closed the window while a change waited for the store: the
+// keep starts now, and the process stops when it is whole
+// (src/md/features/window_close.md).
+@(log_fact = "paint: the close is asked: the store keeps the picture first")
+Close_Keeps_First :: struct {}
+
+// The principal closed the window, and no change waited: the process stops
+// at once.
+@(log_fact = "paint: the close is asked: no change waits for the store")
+Close_With_Nothing_Unkept :: struct {}
+
 // The store kept the changed rows of the open picture, in one commit.
 @(log_fact = "paint: the store keeps the picture: {rows} rows in {bytes} bytes of {name}")
 Picture_Kept :: struct {
