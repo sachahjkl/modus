@@ -70,6 +70,16 @@ The rules: `docs/PROPERTIES.md`, "12. Module metadata in flat tables, read throu
 
 Do not use: section, blob.
 
+### Format header
+
+A format header is the first 12 bytes of a binary format that crosses time or machines: a magic of 8 bytes that names the format, then its version as a u32.
+
+A file, an object of a store, a block of the boot volume and a message to another machine start with it. The magic is unique in the whole system, and one table, `modus:contract/format_header`, holds the magic and the version of each format. Each format reads its header at one border, which refuses another magic, another version and a header that its bytes do not hold, and names the found value and the expected value. A structure that lives only in memory between the modules of one boot image has no format header. Example: a module file starts with the bytes `MODULE`, two zero bytes, then the version 8.
+
+The design: `src/md/data/format_headers.md`.
+
+Do not use: magic header, version header.
+
 ### Contract description
 
 The contract description is a file of the module format, with no code and no export, that describes the records, the enums and the constants of the contract packages.
