@@ -424,7 +424,7 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 			}
 		case .Window_Close:
 			if index, window_there := taskbar_menu_window_take(); window_there {
-				system.send(&control.completions, ring.Record{kind = u32(display.Control.Stop), values = {0 = u64(clients[index].ring_memory)}})
+				window_close_ask(&clients[index]) // window_close.odin
 			}
 		case .Window_Maximize:
 			if index, window_there := taskbar_menu_window_take(); window_there {

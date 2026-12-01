@@ -491,6 +491,9 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	{name = "operation_sequence_runner", scope = .Machine},
 	// A load that never ends and never waits for an input.
 	{name = "plasma", scope = .Session},
+	// A test window that never answers the close: a window is all that it
+	// needs.
+	{name = "close_unanswered", scope = .Session},
 	// It writes to an address that it does not have.
 	{name = "fault", scope = .Session},
 	// The cards of the people whose work inspired the system.
@@ -744,6 +747,7 @@ font_consumer_names := [?]string{
 	"browser",
 	"budget",
 	"clock",
+	"close_unanswered",
 	"code",
 	"compositor",
 	"crowd",

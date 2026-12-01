@@ -189,7 +189,7 @@ events_drain :: proc "contextless" (s: ^Doom_State) {
 				state  = value_kinds.text_field(state_text, STATE_FIELD_BYTES),
 				reason = value_kinds.text_field(reason_text, REASON_FIELD_BYTES),
 			})
-		case .None, .Presentation, .Go_To, .Resized, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Surface_Answer, .Capture_Disconnect, .Work_Area, .Capture_Opened:
+		case .None, .Presentation, .Go_To, .Resized, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Surface_Answer, .Capture_Disconnect, .Work_Area, .Capture_Opened, .Close_Asked:
 		}
 	}
 }

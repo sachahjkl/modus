@@ -262,13 +262,27 @@ scenario := [?]Step {
 	{kind = .Drag, x = 800, y = 600, to_x = 960, to_y = 600},
 	// No save action (docs/PROPERTIES.md, "Persistence: no save action,
 	// and versions for all processes"): the store keeps the picture after a
-	// pause of a second. A new start of paint opens it with its drawing.
-	{kind = .Wait, text = "paint: the store keeps the picture: "},
+	// pause of a second, and a close in that second keeps it before the stop
+	// (src/md/features/window_close.md). The close comes at once after the
+	// last stroke, so a new start of paint opens the picture with its
+	// drawing. A loaded host that is slower than the pause keeps it by the
+	// pause first: the steps pass in both orders.
 	{kind = .Close, text = "paint"},
+	{kind = .Wait, text = "compositor: the close of the window paint is asked"},
+	{kind = .Wait, text = "compositor: the window paint answered the close: its process stops", fails_on = "compositor: the window paint did not answer the close"},
 	{kind = .Wait, text = "root: paint stopped"},
 	{kind = .Launch, text = "paint"},
-	{kind = .Wait, text = "paint: the picture is open with a drawing: 640 x 352 pixels, "},
+	{kind = .Wait, text = "paint: the picture is open with a drawing: 640 x 352 pixels, ", fails_on = "paint: the picture is open, all paper"},
 	{kind = .Move, text = "paint", to_x = 520, to_y = 408},
+	// A window that never answers the close stops at the bound of the close.
+	{kind = .Front, text = "console"},
+	{kind = .Type, text = "start(\"close_unanswered\")"},
+	{kind = .Wait, text = "close_unanswered: the window is shown, with a change that it never keeps", any_order = true},
+	{kind = .Wait, text = "compositor: surface close_unanswered"},
+	{kind = .Close, text = "close_unanswered"},
+	{kind = .Wait, text = "close_unanswered: the close is asked, and this window never answers it"},
+	{kind = .Wait, text = "compositor: the window close_unanswered did not answer the close within ", fails_on = "compositor: the window close_unanswered answered the close"},
+	{kind = .Wait, text = "root: close_unanswered stopped"},
 	// The palette: the key super opens it. With no letter it lists the
 	// windows, the front one first, then the processes.
 	{kind = .Key, text = "meta_l"},

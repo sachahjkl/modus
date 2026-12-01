@@ -784,7 +784,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 						system.close(budget)
 					}
 					send_event(&client, .Surface_Answer, {0 = u64(display.Surface_Answer_Kind.Resize_Refused), 1 = record.values[3]})
-				case .Pointer_Shape, .Act_Names, .Resizable, .Resize_Declined, .Copy, .Copy_Declined, .Paste_Taken, .Capture_Size_Ask, .Capture_Open, .Capture_Taken, .Capture_Close, .Capture_Viewers, .Remote_Key, .Remote_Pointer, .Surface_Declined, .Screen_Size_Set, .Pointer_Lock:
+				case .Pointer_Shape, .Act_Names, .Resizable, .Resize_Declined, .Copy, .Copy_Declined, .Paste_Taken, .Capture_Size_Ask, .Capture_Open, .Capture_Taken, .Capture_Close, .Capture_Viewers, .Remote_Key, .Remote_Pointer, .Surface_Declined, .Screen_Size_Set, .Pointer_Lock, .Close_Ready:
 				}
 			}
 			if taken && client.ring.head != nil {

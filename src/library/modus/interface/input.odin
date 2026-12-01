@@ -107,7 +107,7 @@ Input :: struct {
 // for an event that it does not take (a key released).
 input_add :: proc "contextless" (input: ^Input, event: display.Event) -> bool {
 	switch event.kind {
-	case .None, .Presentation, .Go_To, .Resized, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Surface_Answer, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed:
+	case .None, .Presentation, .Go_To, .Resized, .Copy_Asked, .Pasted, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Surface_Answer, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed, .Close_Asked:
 		// The window layer takes these events itself (window_events).
 	case .Pointer:
 		input.pointer_x, input.pointer_y = event.x, event.y

@@ -1445,6 +1445,9 @@ Keep_State :: struct {
 	keep_top:    int,
 	keep_bottom: int,
 	keep_done:   int,
+	// The principal closed the window: the changes are due at once, with no
+	// pause (src/md/features/window_close.md).
+	closing:     bool,
 }
 
 // The bytes of one piece of a keep: a call of the store carries 64 KiB at
@@ -1580,7 +1583,7 @@ keep_step :: proc "contextless" (state: ^Keep_State, now: u64, job_running, drag
 		return .Pending
 	}
 	keep_waits := state.named && state.rows.changed
-	if keep_waits && now >= state.retry_at && (keep_due(&state.rows, now) || state.pending != .None) {
+	if keep_waits && now >= state.retry_at && (keep_due(&state.rows, now) || state.pending != .None || state.closing) {
 		return .Keep
 	}
 	switch state.pending {
@@ -1610,7 +1613,26 @@ keep_wake :: proc "contextless" (state: ^Keep_State, job_running: bool) -> (time
 	if !state.named || !state.rows.changed {
 		return 0, false
 	}
+	if state.closing {
+		return max(1, state.retry_at), true
+	}
 	return max(keep_due_time(&state.rows), state.retry_at), true
+}
+
+// unkept_changes says if the open picture holds a change that the store
+// does not hold yet and that a keep can still give it: a keep that runs, or
+// a band of changed rows of a named picture in an open store. During the
+// wait after a refused keep, the store said no already, and the status
+// line says so: the close of the window does not wait for a second
+// refusal (src/md/features/window_close.md).
+unkept_changes :: proc "contextless" (state: ^Keep_State, now: u64) -> bool {
+	if !state.store_open {
+		return false
+	}
+	if state.keeping {
+		return true
+	}
+	return state.named && state.rows.changed && now >= state.retry_at
 }
 
 // keep_refused takes a keep that the store refused: its rows go back to the

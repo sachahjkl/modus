@@ -658,6 +658,35 @@ Palette_Closes_Window :: struct {
 	window: value_kinds.Module_Name_Field,
 }
 
+// The principal closed a window: its process keeps its unkept changes, then
+// stops (src/md/features/window_close.md).
+@(log_fact = "compositor: the close of the window {window} is asked")
+Window_Close_Asked :: struct {
+	window: value_kinds.Module_Name_Field,
+}
+
+// The process of a closed window answered Close_Ready: the stop goes to the
+// root service.
+@(log_fact = "compositor: the window {window} answered the close: its process stops")
+Window_Close_Answered :: struct {
+	window: value_kinds.Module_Name_Field,
+}
+
+// The process of a closed window did not answer within the bound: the stop
+// goes to the root service, and a change that it did not keep is lost.
+@(log_fact = "compositor: the window {window} did not answer the close within {bound}: its process stops")
+Window_Close_Unanswered :: struct {
+	bound:  value_kinds.Time_In_Milliseconds,
+	window: value_kinds.Module_Name_Field,
+}
+
+// A window sent Close_Ready with no close before it: it stops nothing. The
+// next ones are counted.
+@(log_fact = "compositor: the window {window} answered a close that the principal did not ask: the answer stops nothing")
+Window_Close_Answer_Refused :: struct {
+	window: value_kinds.Module_Name_Field,
+}
+
 // A press put the caret of the palette in a field.
 @(log_fact = "compositor: a press puts the caret of the palette in the field {field}, after {characters} characters")
 Palette_Caret_Put :: struct {

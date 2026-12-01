@@ -75,7 +75,7 @@ A commit writes the whole text with one `storage.write`, at the end of a group. 
 - when the caret moves to another line, by a key or by the pointer;
 - before an undo and before a redo.
 
-A stop of the process loses the group in progress: at most a word, or the deletions since the last word.
+A close of the window commits the group in progress before the stop ([window_close.md](window_close.md)). Another stop of the process loses it: at most a word, or the deletions since the last word.
 
 ### The walk over the versions
 
@@ -110,7 +110,7 @@ The walk keeps the generation that the editor shows after a restore, and a list 
 - **A read of the versions in a frame.** A frame calls no service: the pane reads the list before the frame, only when a commit or a restore made it old and the pane is shown.
 - **Buttons for find, undo and redo in the top band.** The action bar names each key once, and a press on its item runs the key: a second button would say the same thing twice.
 - **An undo list in memory with its own groups of typing.** The groups of changes already are the groups of typing, and the store keeps each one: Ctrl+Z walks the versions.
-- **Open, save, a marker of a text not saved, and a question at the close.** Property 9 has no save action. The state label says "a change waits" while a group waits for its commit, which is the one thing that a close can lose: at most a word.
+- **Open, save, a marker of a text not saved, and a question at the close.** Property 9 has no save action. The state label says "a change waits" while a group waits for its commit. A close commits it before the stop ([window_close.md](window_close.md)); a stop of another cause can lose it: at most a word.
 - **Ctrl+H for replace.** Ctrl+H shows the pane of the versions; replace takes Ctrl+R, with the same bar as search.
 - **Rows with no wrap and a horizontal scroll.** A row cut at the edge of the window breaks the design rules of the text. Alt+Z chooses between the two wraps of the layout, at characters and at words.
 - **A fold of the case of each script in a search.** It needs the tables of Unicode, which the system does not carry. The fold covers the letters of ASCII; a character past ASCII matches only itself.

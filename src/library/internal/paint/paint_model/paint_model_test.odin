@@ -1023,6 +1023,75 @@ a_refused_keep_drops_its_act_and_waits :: proc(t: ^testing.T) {
 	testing.expect_value(t, keep_step(&state, 1200 + KEEP_RETRY_MILLISECONDS, false, false), Keep_Step.Keep)
 }
 
+// A close makes the keep of a change due at once, with no pause, and the
+// picture holds an unkept change until the keep is whole. A close with
+// nothing to keep, or with no store or no name, holds no unkept change.
+@(test)
+a_close_keeps_the_change_with_no_pause :: proc(t: ^testing.T) {
+	state: Keep_State
+	state.closing = true
+	// The edges first: no change, no store, no name.
+	testing.expect(t, !unkept_changes(&state, 1000), "no change: nothing is unkept")
+	testing.expect_value(t, keep_step(&state, 1000, false, false), Keep_Step.Nothing)
+	_, wake := keep_wake(&state, false)
+	testing.expect(t, !wake, "no change: the close wakes no keep")
+	changed_rows_add(&state.rows, {0, 0, 10, 10}, 1000)
+	testing.expect(t, !unkept_changes(&state, 1000), "no store: no keep can give it to a store")
+	testing.expect_value(t, keep_step(&state, 1000, false, false), Keep_Step.Nothing)
+	state.store_open = true
+	testing.expect(t, !unkept_changes(&state, 1000), "no name: the picture is never kept")
+	testing.expect_value(t, keep_step(&state, 1000, false, false), Keep_Step.Nothing)
+	state.named = true
+	// The change of the same millisecond is due: no pause.
+	testing.expect(t, unkept_changes(&state, 1000))
+	testing.expect_value(t, keep_step(&state, 1000, false, false), Keep_Step.Keep)
+	time: u64
+	time, wake = keep_wake(&state, false)
+	testing.expect(t, wake && time < 1000, "the loop wakes at once")
+	// A job that runs holds the keep: its end wakes the loop.
+	testing.expect_value(t, keep_step(&state, 1000, true, false), Keep_Step.Nothing)
+	_, wake = keep_wake(&state, true)
+	testing.expect(t, !wake)
+	// The keep runs: the change is unkept until its last piece.
+	keep_begin(&state, 10, 10)
+	testing.expect(t, unkept_changes(&state, 1000), "a keep that runs is unkept")
+	testing.expect(t, !state.rows.changed, "the band went to the keep")
+	piece := keep_piece(&state)
+	testing.expect(t, piece.last)
+	testing.expect(t, keep_piece_written(&state, piece))
+	testing.expect(t, !unkept_changes(&state, 1000), "the store holds the change")
+	testing.expect_value(t, keep_step(&state, 1000, false, false), Keep_Step.Nothing)
+}
+
+// With no close, the same change waits for its pause: the close alone makes
+// it due at once.
+@(test)
+a_change_with_no_close_waits_for_its_pause :: proc(t: ^testing.T) {
+	state := Keep_State{store_open = true, named = true}
+	changed_rows_add(&state.rows, {0, 0, 10, 10}, 1000)
+	testing.expect(t, unkept_changes(&state, 1000))
+	testing.expect_value(t, keep_step(&state, 1000, false, false), Keep_Step.Nothing)
+	time, wake := keep_wake(&state, false)
+	testing.expect(t, wake && time == 1000 + KEEP_PAUSE_MILLISECONDS)
+}
+
+// A keep that the store refused holds no unkept change during its wait: a
+// close stops the process with no second try, and the try after the wait
+// comes back at its time.
+@(test)
+a_close_after_a_refused_keep_waits_for_no_second_refusal :: proc(t: ^testing.T) {
+	state := Keep_State{store_open = true, named = true}
+	changed_rows_add(&state.rows, {0, 0, 10, 10}, 1000)
+	keep_begin(&state, 10, 10)
+	_ = keep_refused(&state, 1200, 10)
+	state.closing = true
+	testing.expect(t, !unkept_changes(&state, 1200), "the store refused: the close does not wait")
+	testing.expect(t, !unkept_changes(&state, 1200 + KEEP_RETRY_MILLISECONDS - 1))
+	testing.expect_value(t, keep_step(&state, 1200 + KEEP_RETRY_MILLISECONDS - 1, false, false), Keep_Step.Nothing)
+	testing.expect(t, unkept_changes(&state, 1200 + KEEP_RETRY_MILLISECONDS), "the next try is a keep again")
+	testing.expect_value(t, keep_step(&state, 1200 + KEEP_RETRY_MILLISECONDS, false, false), Keep_Step.Keep)
+}
+
 // A delete does not wait for the keep: the store can be full, and the
 // delete is what makes room.
 @(test)

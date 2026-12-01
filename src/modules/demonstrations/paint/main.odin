@@ -1817,6 +1817,10 @@ events_take :: proc "contextless" (window: ^display.Window) {
 				display.paste_refuse(window, drawing.input.paste)
 			}
 			drawing.input.paste, drawing.input.paste_window = event, window
+		case .Close_Asked:
+			// The principal closed the window: the keep of the picture is
+			// due now, with no pause (src/md/features/window_close.md).
+			keep.closing = true
 		case .None, .Go_To, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed:
 			// next_event never gives None, and this window does nothing for the other events.
 		}
@@ -1888,6 +1892,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			key_run(bar_result.run)
 			continue
 		}
+		// After the events and the ask of the keep of this turn: a close
+		// is answered when the store holds each change. A long change puts
+		// its rows in the band at its end, so it is unkept too.
+		display.unkept_changes_set(&window, paint_model.unkept_changes(&keep, system.time()) || change_running())
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		// The calls of the console change the picture: while it must not

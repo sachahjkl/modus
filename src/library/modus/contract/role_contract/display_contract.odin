@@ -19,11 +19,13 @@ import "modus:contract/palette_table"
 // next number.
 // 6: opt-in relative pointer lock on the window ring (Command.Pointer_Lock,
 // Event_Kind.Pointer_Delta, and Event_Kind.Pointer_Lock_Changed).
-DISPLAY_CONTRACT_VERSION :: u32(6)
+// 7: the close of a window that keeps its unkept changes
+// (Event_Kind.Close_Asked and Command.Close_Ready).
+DISPLAY_CONTRACT_VERSION :: u32(7)
 
 // Closed counts of the Display ring protocols, matching the compositor faces.
-DISPLAY_WINDOW_COMMAND_COUNT :: u32(23)
-DISPLAY_WINDOW_EVENT_COUNT :: u32(15)
+DISPLAY_WINDOW_COMMAND_COUNT :: u32(24)
+DISPLAY_WINDOW_EVENT_COUNT :: u32(16)
 DISPLAY_CONTROL_COMMAND_COUNT :: u32(7)
 DISPLAY_CONTROL_EVENT_COUNT :: u32(2)
 DISPLAY_INPUT_COMMAND_COUNT :: u32(2)

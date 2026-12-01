@@ -1482,7 +1482,7 @@ palette_entry_run :: proc "contextless" (picked: ^palette.Entry) {
 		// the title.
 		close_start := palette.CLOSE_NAME_START
 		if number < CLIENT_CAPACITY && clients[number].created && len(name_text) > len(close_start) && system.name_of(clients[number].title[:]) == name_text[len(close_start):] {
-			system.send(&control.completions, ring.Record{kind = u32(display.Control.Stop), values = {0 = u64(clients[number].ring_memory)}})
+			window_close_ask(&clients[number]) // window_close.odin
 			system.log_fact(.Info, Palette_Closes_Window{window = window_field(clients[number].title[:])})
 		}
 	case .Move_Window, .Resize_Window:

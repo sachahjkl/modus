@@ -201,7 +201,20 @@ Command :: enum u32 {
 	// pointer, sends coalesced relative motion via Event_Kind.Pointer_Delta,
 	// and notifies lock state changes via Event_Kind.Pointer_Lock_Changed.
 	Pointer_Lock     = 23,
+	// The answer to Close_Asked: the window holds no unkept change, and the
+	// compositor asks the root service to stop the process now
+	// (src/md/features/window_close.md). values: all 0. The compositor
+	// refuses it with no Close_Asked before it.
+	Close_Ready      = 24,
 }
+
+// The longest time from a press of the close button to the stop of the
+// process of the window, in milliseconds: past it, the compositor stops a
+// process that did not answer Close_Ready. Plan value: a keep at a close is
+// one commit of the store, a few milliseconds, and 5 seconds is already the
+// longest wait of a change for its keep in paint and notes
+// (src/md/features/window_close.md, "The bound").
+CLOSE_ANSWER_BOUND_MILLISECONDS :: 5000
 
 // Whether a window asks to release or acquire pointer lock (Command.Pointer_Lock).
 // A word of a record becomes a member at pointer_lock_mode_of_word only.
@@ -631,6 +644,13 @@ Event_Kind :: enum u32 {
 	// values[1]: Pointer_Lock_Reason (Acquire allows Window_Request only).
 	// values[2..6]: 0.
 	Pointer_Lock_Changed = 15,
+	// The principal pressed the close button of the window: the process
+	// keeps its unkept changes, then the library answers Close_Ready
+	// (unkept_changes_set). The compositor sends no more keys and no more
+	// pointer events, and stops the process at the answer or at
+	// CLOSE_ANSWER_BOUND_MILLISECONDS (src/md/features/window_close.md).
+	// values: all 0.
+	Close_Asked          = 16,
 }
 
 // The largest width and height of a work area, in logical pixels: a place
@@ -962,6 +982,15 @@ Window :: struct {
 	picture_count:      u64, // The pictures presented.
 	picture_time:       u64, // Nanoseconds: the sum of the times of the pictures.
 	pointer_locked:     bool, // True while the compositor confirmed pointer lock for this window.
+	// The close of the window (src/md/features/window_close.md): the
+	// process called unkept_changes_set at least once, so only that call
+	// answers; the process holds a change that its store does not hold
+	// yet; Close_Asked came; Close_Ready is in the command ring. Only the
+	// thread of the window reads and writes them.
+	keeps_changes:  bool,
+	unkept_changes: bool,
+	close_asked:    bool,
+	close_answered: bool,
 }
 
 PICTURES_MEASURED :: 10 // The pictures after which a measure run writes its last line.
@@ -1436,6 +1465,30 @@ pointer_lock_set :: proc "contextless" (window: ^Window, locked: bool) -> bool {
 	return system.send(&window.ring.commands, ring.Record{kind = u32(Command.Pointer_Lock), values = {0 = u64(mode)}})
 }
 
+// unkept_changes_set says whether the process holds a change that its store
+// does not hold yet. After Close_Asked, the first call with false answers
+// Close_Ready, and the compositor stops the process
+// (src/md/features/window_close.md). From its first call, only this call
+// answers the close: a process calls it in each turn of its loop, after it
+// took its events and asked for its keep.
+unkept_changes_set :: proc "contextless" (window: ^Window, unkept: bool) {
+	window.keeps_changes = true
+	window.unkept_changes = unkept
+	close_answer_send(window)
+}
+
+// close_answer_send sends Close_Ready once, when the close is asked and no
+// change waits. A full command ring keeps it due for the next call.
+@(private)
+close_answer_send :: proc "contextless" (window: ^Window) {
+	if !window.close_asked || window.close_answered || window.unkept_changes {
+		return
+	}
+	if system.send(&window.ring.commands, ring.Record{kind = u32(Command.Close_Ready)}) {
+		window.close_answered = true
+	}
+}
+
 // pointer_locked reports whether the compositor confirmed pointer lock for
 // this window.
 pointer_locked :: proc "contextless" (window: ^Window) -> bool {
@@ -1583,6 +1636,12 @@ key_character_of :: proc "contextless" (value: u64) -> rune {
 next_event :: proc "contextless" (window: ^Window) -> (event: Event, ok: bool) {
 	// A record of the rescale that a full ring did not take goes first.
 	rescale_due_run(window)
+	// An answer of the close that a full ring did not take, for a process
+	// that keeps no change: the answer of one that keeps changes goes with
+	// its next unkept_changes_set.
+	if !window.keeps_changes {
+		close_answer_send(window)
+	}
 	for {
 		record: ring.Record
 		if window.early_count > 0 {
@@ -1650,6 +1709,17 @@ next_event :: proc "contextless" (window: ^Window) -> (event: Event, ok: bool) {
 		}
 		if read.kind == .Pointer_Lock_Changed {
 			window.pointer_locked = read.pointer_locked
+		}
+		// A process that never said that it keeps changes answers at once,
+		// so it stops as soon as the principal closes it. A process that
+		// keeps changes answers through unkept_changes_set, after it took
+		// the events before this one: a stroke whose release came in the
+		// same turn is not marked yet.
+		if read.kind == .Close_Asked {
+			window.close_asked = true
+			if !window.keeps_changes {
+				close_answer_send(window)
+			}
 		}
 		return read, true
 	}
@@ -1799,6 +1869,14 @@ event_of_record :: proc "contextless" (record: ring.Record) -> (event: Event, ok
 		}
 		event.pointer_locked = mode == .Acquire
 		event.pointer_lock_reason = reason
+	case .Close_Asked:
+		// The event has no value: a word that is not 0 is no close of
+		// this contract.
+		for value in record.values {
+			if value != 0 {
+				return {}, false
+			}
+		}
 	}
 	return event, true
 }

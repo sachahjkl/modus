@@ -202,6 +202,14 @@ CLOCK_WIDTH :: bar.CLOCK_WIDTH // "2026-11-11 16:30:05", or the time since boot 
 Client :: struct {
 	ring_memory: system.Handle, // 0: the slot is free.
 	ring:        ring.Ring,
+	// The close of the window (window_close.odin): the time of the system
+	// of the press in milliseconds, or 0; the stop is due, at the answer
+	// Close_Ready or at the bound; the stop went to the root service; the
+	// Close_Ready records with no press before them.
+	close_asked_at:        u64,
+	close_stop_due:        bool,
+	close_stop_sent:       bool,
+	close_answers_refused: u64,
 	// The window exists: the process created its surface. It keeps its
 	// frame, its place and its line in the menu while a rescale released
 	// its surface (src/md/features/window_resize.md, "The rescale").
@@ -962,6 +970,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if wake := palette_wake(); wake != 0 {
 			deadline = min(deadline, wake) // A held arrow button of the scroll bar of the palette takes its next step.
 		}
+		if wake, due := window_close_wake(); due {
+			deadline = min(deadline, wake) // The bound of the close of a window.
+		}
 		if display.settings_page != nil {
 			system.wait_word(&wait, &display.settings_page.change_count, settings_seen)
 		}
@@ -972,6 +983,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		}
 		now := system.wait_end(&wait, deadline)
 		gpu_scanout_poll(now)
+		window_close_turn(now) // window_close.odin
 		display_choices_step()
 		desktop_features_tick(now) // desktop_features.odin
 		quality_turn_start() // quality_measures.odin
@@ -1245,6 +1257,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					capture_command(index, command, record) // capture.odin
 				case .Pointer_Lock:
 					pointer_lock_command(index, record) // pointer_lock.odin
+				case .Close_Ready:
+					window_close_ready_take(&client) // window_close.odin
 				}
 			}
 			// The process can wait until this loop took its last picture
@@ -1926,7 +1940,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 				switch btn {
 				case .None:
 				case .Close:
-					system.send(&control.completions, ring.Record{kind = u32(display.Control.Stop), values = {0 = u64(hit_client.ring_memory)}})
+					window_close_ask(hit_client) // window_close.odin
 				case .Maximize:
 					_ = desktop_toggle_maximize(hit_client)
 				case .Minimize:

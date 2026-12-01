@@ -174,11 +174,21 @@ Do not use: keyboard drag, move mode, resize mode.
 
 The title bar is the top part of the frame of a window, 24 pixels high: the title and the close button.
 
-The title bar says which window has the focus: its title bar is blue with a white title, and the title bar of another window is a quiet grey with a dim title. The close button at its right end is a deep red square, the color of the concept "stop a process": a press on it stops the process of the window. A drag of the title bar moves the window. The compositor draws the title bar, not the process: a process cannot hide the close button.
+The title bar says which window has the focus: its title bar is blue with a white title, and the title bar of another window is a quiet grey with a dim title. The close button at its right end is a deep red square, the color of the concept "stop a process": a press on it asks the process of the window to keep its unkept changes, then stops it. A drag of the title bar moves the window. The compositor draws the title bar, not the process: a process cannot hide the close button.
 
 The design: `docs/DESIGN.md`, "Windows".
 
 Do not use: header, caption, decoration.
+
+### Unkept change
+
+An unkept change is a change that a process of a window made and that its store does not hold yet.
+
+A process that keeps its changes after a pause, as `paint` and `notes` do, holds an unkept change during the pause; `edit` holds one during a group of changes. The process says it with `display.unkept_changes_set`. At a press of the close button, the process keeps its unkept changes before the compositor stops it, within `display.CLOSE_ANSWER_BOUND_MILLISECONDS`. An unkept change is not a pending change of the storage service: the storage service does not have it yet.
+
+The design: `src/md/features/window_close.md`.
+
+Do not use: dirty state, unsaved change, modified flag.
 
 ### Resizable window
 

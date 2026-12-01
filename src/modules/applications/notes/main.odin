@@ -274,6 +274,10 @@ tokens: box_layout.Element_Tokens
 window_request: store_work.Request
 window_result: store_work.Result
 write_gate: store_work.Write_Gate // The one Write in flight, which owns the write memory.
+// The principal closed the window: the change that waits is due with no
+// pause, and the close is answered when the store holds it
+// (src/md/features/window_close.md).
+closing: bool
 
 // The arenas of the window (src/md/features/memory_without_a_bound.md):
 // each holds one buffer that grows in place, paid by the budget of this
@@ -1372,7 +1376,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				system.event_wake(&read_released_event)
 			}
 		}
-		if note_list.change_wait_due(&change_wait, system.time()) {
+		// At a close, the change is due as soon as no Write runs: a Write in
+		// flight wakes this loop with its result.
+		if note_list.change_wait_due(&change_wait, system.time()) || closing && !write_gate.in_flight {
 			commit()
 		}
 		bar_result := draw(&window)
@@ -1386,6 +1392,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			key_run(bar_result.run)
 			continue
 		}
+		// After the events and the commit of this turn: a close is answered
+		// when no change waits and the store answered the last Write.
+		display.unkept_changes_set(&window, change_wait.waiting || write_gate.in_flight)
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		system.wait_event(&wait, &results_event, results_seen)
@@ -1487,6 +1496,8 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					columns = width_columns
 					layout_refresh()
 				}
+			case .Close_Asked:
+				closing = true
 			case .None, .Go_To, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed:
 			// next_event never gives None, and this window does nothing for the other events.
 			}

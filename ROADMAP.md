@@ -15,7 +15,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 - **The lexicons of the repository pass their checks.** `modustool lex lint` accepts `{}`, the pins of a lexicon with no input, and the lexicon of db_browser names the store rights `.Read` and `.Write`, so each lexicon of `src/outside/lexicons` evaluates.
 - **A verify build that refuses with nothing to compare.** `recipes.build` in the mode `Verify` refuses when no signed realisation was found, in place of a local build that reports success.
 - **A Lex guide that describes what exists.** `docs/LEX.md` describes the commands of `lexicons` and `recipes` that exist, and `follow` checks its publisher, so each example of the guide evaluates.
-- **A close that keeps the work.** The close button asks the process to stop and waits a bounded time, so a process keeps its last change before it stops.
 - **Windows of the system built from the interface library.** Settings, inspect, monitor, manual, unlock and remote use the widgets of the interface library: text fields, tables that scroll and sort, copy, and no demonstration data in a tool of the system.
 - **No code that claims a feature it does not have.** The machine-check hook of the kernel, the unwired contract packages, the claim of the storage history and the claim of a live NVMe driver go, or get their wiring and a machine test.
 

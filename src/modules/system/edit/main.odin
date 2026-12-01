@@ -2144,6 +2144,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			key_run(bar_result.run)
 			continue
 		}
+		// After the events of the last turn: a close is answered when no
+		// group of changes waits for its commit
+		// (src/md/features/window_close.md).
+		display.unkept_changes_set(&window, waiting_kind != .None && keeping)
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		system.wait_end(&wait)
@@ -2244,6 +2248,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			case .Presentation, .Surface_Answer:
 				// A new appearance or a new surface: each pixel changes.
 				interface.draw_whole_window_next(&window_memory.drawing)
+			case .Close_Asked:
+				// The principal closed the window: the group in progress is
+				// committed now, and the next turn answers the close.
+				group_commit()
 			case .None, .Go_To, .Capture_Size, .Capture_Frame, .Capture_Disconnect, .Capture_Opened, .Work_Area, .Pointer_Delta, .Pointer_Lock_Changed:
 			// next_event never gives None, and this window does nothing for the other events.
 			}

@@ -53,11 +53,11 @@ The window thread makes no call of the storage service: no read, no write, no li
 - **An index object with the order and the titles of the notes.** A second source of the titles, which a stop between two commits would make wrong; the names give the order, and the first bytes give the titles.
 - **A pane of the versions beside the list.** At the least width the text then had no room for a row.
 - **The calls of the store on the window thread.** A slow disk or a busy storage service stopped the frames and the keys; the window thread hands each call to the store thread.
-- **A save action, or a commit when the window closes.** The system has no save action; the close of a window stops the process with no event, so the wait is the bound of what a stop loses: the keys of the last second, or of the last 5 seconds when the keys never pause.
+- **A save action.** The system has no save action. A close of the window commits the change that waits, with no pause, before the stop ([window_close.md](window_close.md)); the wait is the bound of what another stop loses: the keys of the last second, or of the last 5 seconds when the keys never pause.
 
 ## Subtle points and hazards
 
-- **A stop loses at most 5 seconds.** A change waits for its commit up to one second after the last key, and never more than 5 seconds after the first change that waits; a stop of the process in that wait loses it. A full queue starts the wait again from the time of the refusal. The status band says "a change waits" while it waits.
+- **A stop loses at most 5 seconds.** A change waits for its commit up to one second after the last key, and never more than 5 seconds after the first change that waits; a stop of the process in that wait loses it, except a close of its window, which commits it first ([window_close.md](window_close.md)). A full queue starts the wait again from the time of the refusal. The status band says "a change waits" while it waits.
 - **A note that cannot be read is never written.** A note larger than the budget of `notes` holds, or that the store cannot give, is not shown and keeps its bytes; a damaged note shows empty, and its next change writes a new text with the damaged one kept as a version.
 - **The serials end.** After `note_999999`, no new name exists: the window says that the store refused the note. A deletion does not give a serial back.
 - **The interface of the storage service that a large note needs.** A commit of ranges holds its pending changes for the connection, sized to the commit; a version is read in pieces, and a room smaller than the version says `Too_Small`. A note larger than what the storage service holds pending is refused by that service as a write, and the status band says "not kept".
