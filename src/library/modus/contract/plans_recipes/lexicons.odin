@@ -1,6 +1,7 @@
-// Lexicons contract: pins.lex canonical formatting and strict parsing,
-// unified source resolver-plus-fetch records, and lexicon development
-// specifications for lexicons.enter and exit (src/md/features/declarations.md).
+// Lexicons contract: unified source resolver-plus-fetch records, and
+// lexicon development specifications for lexicons.enter and exit
+// (src/md/features/declarations.md). The pins of a lexicon are in the
+// contract lexicon_pins.
 //
 // This is a contract package: it imports base and contract packages only,
 // calls no kernel operation, and allocates no memory.
@@ -12,31 +13,22 @@ import "modus:contract/object_cache"
 import "modus:contract/powerbox"
 import "modus:contract/text_encoding"
 
-// Structural bounds on lexicon pins, source resolver requests, and the
-// development field of a lexicon.
-MAX_LEXICON_PINS :: 32
+// Structural bounds on source resolver requests, and the development
+// field of a lexicon.
 MAX_UPSTREAM_REF_BYTES :: 128
 MAX_SOURCE_ADDRESS_BYTES :: 256
 MAX_DEVELOPMENT_MODULES :: 16
 MAX_DEVELOPMENT_STORES :: 8
 MAX_LEXICON_CONSOLE_DEPTH :: 4
-MAX_PINS_LEX_BYTES :: 16384
 MAX_DEVELOPMENT_CANONICAL_BYTES :: 4096
 
 // Domain separation string for canonical lexicon development grant digests.
 LEXICON_DEVELOPMENT_HASH_DOMAIN :: "modus lexicon development v1"
 
-// Exact byte length of a Lex BLAKE3 hash literal: "blake3:" + 64 lowercase hex digits.
-BLAKE3_LITERAL_PREFIX :: "blake3:"
-BLAKE3_HEX_LENGTH :: blake3.HASH_SIZE * 2
-BLAKE3_LITERAL_LENGTH :: len(BLAKE3_LITERAL_PREFIX) + BLAKE3_HEX_LENGTH
-
 // Context slots for the delegated lexicons service.
 LEXICONS_SERVICE_RING_SLOT :: 10
 LEXICONS_SERVICE_REGION_SLOT :: 11
 LEXICONS_CONTEXT_VALUE_DISPLAY_SLOT :: 0
-
-#assert(BLAKE3_LITERAL_LENGTH == 71)
 
 // Closed set of actions handled by a source module under the unified resolver
 // and fetcher contract.
@@ -57,21 +49,17 @@ Source_Resolver_Status :: enum u8 {
 	Not_Found         = 6,
 }
 
-// Closed set of refusal reasons for pins.lex, source resolution, and the
+// Closed set of refusal reasons for the pins, source resolution, and the
 // development field of a lexicon.
 Lexicon_Refusal :: enum u8 {
 	None                  = 0,
 	Invalid_Pin_Name      = 1,
 	Zero_Hash             = 2,
-	Duplicate_Pin         = 3,
 	Too_Many_Pins         = 4,
 	Invalid_Upstream_Ref  = 5,
 	Buffer_Too_Small      = 6,
-	Malformed_Syntax      = 7,
-	Invalid_Hash_Literal  = 8,
 	Unknown_Field         = 9,
 	Missing_Field         = 10,
-	Duplicate_Field       = 11,
 	Trailing_Tokens       = 12,
 	Bad_Resolver_Action   = 13,
 	Bad_Resolver_Status   = 14,
@@ -103,25 +91,15 @@ Lexicon_Refusal :: enum u8 {
 	Not_A_Lexicon          = 40,
 	Store_Failed           = 41, // The private store did not take the write: the lexicon and its pins did not change.
 	Store_Damaged          = 42, // The lexicon object of the private store does not decode, or names another lexicon.
+	Pins_Refused           = 43, // The evaluation of pins.lex is not the one form of the pins (modus:contract/lexicon_pins).
 }
 
-// Closed set of commands accepted on the lexicons service ring.
+// Closed set of commands accepted on the lexicons service ring. The pins
+// of a lexicon are read and moved through the exports of the service.
 Lexicons_Ring_Command :: enum u32 {
 	None          = 0,
-	List_Inputs   = 1,
-	Update_Pins   = 2,
 	Enter_Lexicon = 3,
 	Exit_Lexicon  = 4,
-}
-
-// One pinned declaration input recorded in pins.lex beside lexicon.lex.
-Pin_Entry :: struct {
-	name_bytes:          [MAX_ENTRY_NAME_BYTES]u8,
-	name_length:         u8,
-	source_module_hash:  blake3.Hash,
-	tree_hash:           blake3.Hash,
-	upstream_ref_bytes:  [MAX_UPSTREAM_REF_BYTES]u8,
-	upstream_ref_length: u16,
 }
 
 // Unified resolver-plus-fetch request sent to any source module
@@ -285,501 +263,6 @@ upstream_ref_valid :: proc "contextless" (bytes: []u8) -> bool {
 		}
 	}
 	return true
-}
-
-// pin_entry_make constructs a validated Pin_Entry with zero-padded fixed arrays.
-pin_entry_make :: proc "contextless" (
-	name: string,
-	source_module_hash: blake3.Hash,
-	tree_hash: blake3.Hash,
-	upstream_ref: string = "",
-) -> (entry: Pin_Entry, refusal: Lexicon_Refusal) {
-	name_raw := transmute([]u8)name
-	if !lex_field_name_valid(name_raw) {
-		return {}, .Invalid_Pin_Name
-	}
-	if hash_is_zero(source_module_hash) || hash_is_zero(tree_hash) {
-		return {}, .Zero_Hash
-	}
-	ref_raw := transmute([]u8)upstream_ref
-	if !upstream_ref_valid(ref_raw) {
-		return {}, .Invalid_Upstream_Ref
-	}
-	copy(entry.name_bytes[:len(name_raw)], name_raw)
-	entry.name_length = u8(len(name_raw))
-	entry.source_module_hash = source_module_hash
-	entry.tree_hash = tree_hash
-	if len(ref_raw) > 0 {
-		copy(entry.upstream_ref_bytes[:len(ref_raw)], ref_raw)
-		entry.upstream_ref_length = u16(len(ref_raw))
-	}
-	return entry, .None
-}
-
-// pin_entry_validate checks all invariants of one Pin_Entry, including
-// zero-padded tails past name_length and upstream_ref_length.
-pin_entry_validate :: proc "contextless" (entry: ^Pin_Entry) -> Lexicon_Refusal {
-	if entry == nil {
-		return .Invalid_Pin_Name
-	}
-	if int(entry.name_length) == 0 || int(entry.name_length) > MAX_ENTRY_NAME_BYTES {
-		return .Invalid_Pin_Name
-	}
-	if !lex_field_name_valid(entry.name_bytes[:entry.name_length]) {
-		return .Invalid_Pin_Name
-	}
-	for pad in entry.name_bytes[entry.name_length:] {
-		if pad != 0 {
-			return .Invalid_Pin_Name
-		}
-	}
-	if hash_is_zero(entry.source_module_hash) || hash_is_zero(entry.tree_hash) {
-		return .Zero_Hash
-	}
-	if int(entry.upstream_ref_length) > MAX_UPSTREAM_REF_BYTES {
-		return .Invalid_Upstream_Ref
-	}
-	if !upstream_ref_valid(entry.upstream_ref_bytes[:entry.upstream_ref_length]) {
-		return .Invalid_Upstream_Ref
-	}
-	for pad in entry.upstream_ref_bytes[entry.upstream_ref_length:] {
-		if pad != 0 {
-			return .Invalid_Upstream_Ref
-		}
-	}
-	return .None
-}
-
-@(private = "file", rodata)
-LOWER_HEX_DIGITS := [16]u8{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'}
-
-@(private = "file")
-encoder_blake3_literal :: proc "contextless" (encoder: ^Canonical_Encoder, hash: blake3.Hash) {
-	prefix := BLAKE3_LITERAL_PREFIX
-	encoder_raw_bytes(encoder, transmute([]u8)prefix)
-	hex_pair: [2]u8
-	for value in hash {
-		hex_pair[0] = LOWER_HEX_DIGITS[value >> 4]
-		hex_pair[1] = LOWER_HEX_DIGITS[value & 0x0F]
-		encoder_raw_bytes(encoder, hex_pair[:])
-	}
-}
-
-@(private = "file")
-hex_nibble_lowercase :: proc "contextless" (character: u8) -> (nibble: u8, ok: bool) {
-	if character >= '0' && character <= '9' {
-		return character - '0', true
-	}
-	if character >= 'a' && character <= 'f' {
-		return 10 + (character - 'a'), true
-	}
-	return 0, false
-}
-
-// blake3_literal_parse parses an exact 71-byte "blake3:<64 lowercase hex>"
-// literal and refuses uppercase hex, wrong length, or all-zero digests.
-blake3_literal_parse :: proc "contextless" (bytes: []u8) -> (hash: blake3.Hash, refusal: Lexicon_Refusal) {
-	prefix := BLAKE3_LITERAL_PREFIX
-	if len(bytes) != BLAKE3_LITERAL_LENGTH {
-		return {}, .Invalid_Hash_Literal
-	}
-	for index in 0 ..< len(prefix) {
-		if bytes[index] != prefix[index] {
-			return {}, .Invalid_Hash_Literal
-		}
-	}
-	hex_bytes := bytes[len(prefix):]
-	for byte_index in 0 ..< blake3.HASH_SIZE {
-		high, high_ok := hex_nibble_lowercase(hex_bytes[byte_index * 2])
-		low, low_ok := hex_nibble_lowercase(hex_bytes[byte_index * 2 + 1])
-		if !high_ok || !low_ok {
-			return {}, .Invalid_Hash_Literal
-		}
-		hash[byte_index] = (high << 4) | low
-	}
-	if hash_is_zero(hash) {
-		return {}, .Zero_Hash
-	}
-	return hash, .None
-}
-
-// pins_lex_format formats pins into canonical deterministic Lex record syntax
-// sorted strictly by input name:
-//
-//   {
-//     alpha = { tree = blake3:<64hex>, source = blake3:<64hex> },
-//     beta = { tree = blake3:<64hex>, source = blake3:<64hex>, ref = "..." },
-//   }
-//
-// All pins are validated and required length is checked before writing any
-// byte to output, so a refused call leaves output untouched.
-pins_lex_format :: proc "contextless" (pins: []Pin_Entry, output: []u8) -> (written: int, refusal: Lexicon_Refusal) {
-	if len(pins) > MAX_LEXICON_PINS {
-		return 0, .Too_Many_Pins
-	}
-
-	for index in 0 ..< len(pins) {
-		pin := pins[index]
-		if pin_refusal := pin_entry_validate(&pin); pin_refusal != .None {
-			return 0, pin_refusal
-		}
-		for earlier in 0 ..< index {
-			prev := pins[earlier]
-			if bytes_equal(prev.name_bytes[:prev.name_length], pin.name_bytes[:pin.name_length]) {
-				return 0, .Duplicate_Pin
-			}
-		}
-	}
-
-	// Sort indices strictly by UTF-8 byte order of pin name.
-	order: [MAX_LEXICON_PINS]int
-	for index in 0 ..< len(pins) {
-		order[index] = index
-	}
-	for i in 1 ..< len(pins) {
-		key_index := order[i]
-		key_name := pins[key_index].name_bytes[:pins[key_index].name_length]
-		j := i - 1
-		for j >= 0 {
-			cur := pins[order[j]]
-			if compare_bytes(cur.name_bytes[:cur.name_length], key_name) <= 0 {
-				break
-			}
-			order[j + 1] = order[j]
-			j -= 1
-		}
-		order[j + 1] = key_index
-	}
-
-	// Compute exact byte length first so output stays untouched on Buffer_Too_Small.
-	required := 4 // "{\n}\n"
-	for pos in 0 ..< len(pins) {
-		pin := pins[order[pos]]
-		// "  <name> = { tree = <71>, source = <71> },\n"
-		line_len := 2 + int(pin.name_length) + len(" = { tree = ") + BLAKE3_LITERAL_LENGTH + len(", source = ") + BLAKE3_LITERAL_LENGTH + len(" },\n")
-		if pin.upstream_ref_length > 0 {
-			line_len += len(", ref = \"\"") + int(pin.upstream_ref_length)
-		}
-		required += line_len
-	}
-	if required > MAX_PINS_LEX_BYTES || len(output) < required {
-		return 0, .Buffer_Too_Small
-	}
-
-	encoder := Canonical_Encoder{buffer = output}
-	encoder_raw_bytes(&encoder, transmute([]u8)string("{\n"))
-	for pos in 0 ..< len(pins) {
-		pin := pins[order[pos]]
-		encoder_raw_bytes(&encoder, transmute([]u8)string("  "))
-		encoder_raw_bytes(&encoder, pin.name_bytes[:pin.name_length])
-		encoder_raw_bytes(&encoder, transmute([]u8)string(" = { tree = "))
-		encoder_blake3_literal(&encoder, pin.tree_hash)
-		encoder_raw_bytes(&encoder, transmute([]u8)string(", source = "))
-		encoder_blake3_literal(&encoder, pin.source_module_hash)
-		if pin.upstream_ref_length > 0 {
-			encoder_raw_bytes(&encoder, transmute([]u8)string(", ref = \""))
-			encoder_raw_bytes(&encoder, pin.upstream_ref_bytes[:pin.upstream_ref_length])
-			encoder_byte(&encoder, '"')
-		}
-		encoder_raw_bytes(&encoder, transmute([]u8)string(" },\n"))
-	}
-	encoder_raw_bytes(&encoder, transmute([]u8)string("}\n"))
-	if encoder.overflow {
-		return 0, .Buffer_Too_Small
-	}
-	return encoder.position, .None
-}
-
-@(private = "file")
-Lex_Scanner :: struct {
-	bytes:  []u8,
-	offset: int,
-}
-
-@(private = "file")
-scanner_skip_ws_and_comments :: proc "contextless" (scanner: ^Lex_Scanner) -> bool {
-	for scanner.offset < len(scanner.bytes) {
-		ch := scanner.bytes[scanner.offset]
-		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' {
-			scanner.offset += 1
-			continue
-		}
-		if ch == '/' && scanner.offset + 1 < len(scanner.bytes) && scanner.bytes[scanner.offset + 1] == '/' {
-			scanner.offset += 2
-			for scanner.offset < len(scanner.bytes) && scanner.bytes[scanner.offset] != '\n' {
-				if scanner.bytes[scanner.offset] == 0 {
-					return false
-				}
-				scanner.offset += 1
-			}
-			continue
-		}
-		if ch < 0x20 || ch == 0x7F {
-			return false
-		}
-		break
-	}
-	return true
-}
-
-@(private = "file")
-scanner_consume_byte :: proc "contextless" (scanner: ^Lex_Scanner, expected: u8) -> bool {
-	if !scanner_skip_ws_and_comments(scanner) {
-		return false
-	}
-	if scanner.offset >= len(scanner.bytes) || scanner.bytes[scanner.offset] != expected {
-		return false
-	}
-	scanner.offset += 1
-	return true
-}
-
-@(private = "file")
-scanner_read_token :: proc "contextless" (scanner: ^Lex_Scanner) -> (token: []u8, ok: bool) {
-	if !scanner_skip_ws_and_comments(scanner) || scanner.offset >= len(scanner.bytes) {
-		return nil, false
-	}
-	start := scanner.offset
-	for scanner.offset < len(scanner.bytes) {
-		ch := scanner.bytes[scanner.offset]
-		if ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '=' || ch == '{' || ch == '}' || ch == ',' || ch == '"' {
-			break
-		}
-		scanner.offset += 1
-	}
-	if scanner.offset == start {
-		return nil, false
-	}
-	return scanner.bytes[start:scanner.offset], true
-}
-
-@(private = "file")
-scanner_read_quoted_string :: proc "contextless" (scanner: ^Lex_Scanner) -> (content: []u8, ok: bool) {
-	if !scanner_consume_byte(scanner, '"') {
-		return nil, false
-	}
-	start := scanner.offset
-	for scanner.offset < len(scanner.bytes) {
-		ch := scanner.bytes[scanner.offset]
-		if ch == '"' {
-			slice := scanner.bytes[start:scanner.offset]
-			scanner.offset += 1
-			return slice, true
-		}
-		if ch == '\\' || ch == '\n' || ch == '\r' || ch < 0x20 || ch == 0x7F {
-			return nil, false
-		}
-		scanner.offset += 1
-	}
-	return nil, false
-}
-
-// pins_lex_parse strictly parses canonical Lex pin syntax into out_pins (sorted
-// by name). Refuses malformed syntax, duplicate pin names, duplicate or unknown
-// fields, missing tree or source hashes, uppercase or malformed blake3 literals,
-// zero hashes, path traversal or reserved keywords as names, and trailing tokens.
-pins_lex_parse :: proc "contextless" (text: []u8, out_pins: []Pin_Entry) -> (count: int, refusal: Lexicon_Refusal) {
-	if len(text) == 0 || len(text) > MAX_PINS_LEX_BYTES {
-		return 0, .Malformed_Syntax
-	}
-	// Reject NUL bytes anywhere in input.
-	for item in text {
-		if item == 0 {
-			return 0, .Malformed_Syntax
-		}
-	}
-
-	scanner := Lex_Scanner{bytes = text, offset = 0}
-	if !scanner_consume_byte(&scanner, '{') {
-		return 0, .Malformed_Syntax
-	}
-
-	parsed: [MAX_LEXICON_PINS]Pin_Entry
-	parsed_count := 0
-
-	for {
-		if !scanner_skip_ws_and_comments(&scanner) {
-			return 0, .Malformed_Syntax
-		}
-		if scanner.offset >= len(scanner.bytes) {
-			return 0, .Malformed_Syntax
-		}
-		if scanner.bytes[scanner.offset] == '}' {
-			scanner.offset += 1
-			break
-		}
-
-		pin_name_token, name_ok := scanner_read_token(&scanner)
-		if !name_ok {
-			return 0, .Malformed_Syntax
-		}
-		if !lex_field_name_valid(pin_name_token) {
-			return 0, .Invalid_Pin_Name
-		}
-		if !scanner_consume_byte(&scanner, '=') {
-			return 0, .Malformed_Syntax
-		}
-		if !scanner_consume_byte(&scanner, '{') {
-			return 0, .Malformed_Syntax
-		}
-
-		has_tree := false
-		has_source := false
-		has_ref := false
-		tree_digest: blake3.Hash
-		source_digest: blake3.Hash
-		ref_slice: []u8
-
-		for {
-			if !scanner_skip_ws_and_comments(&scanner) {
-				return 0, .Malformed_Syntax
-			}
-			if scanner.offset >= len(scanner.bytes) {
-				return 0, .Malformed_Syntax
-			}
-			if scanner.bytes[scanner.offset] == '}' {
-				scanner.offset += 1
-				break
-			}
-
-			field_token, field_ok := scanner_read_token(&scanner)
-			if !field_ok {
-				return 0, .Malformed_Syntax
-			}
-			if !scanner_consume_byte(&scanner, '=') {
-				return 0, .Malformed_Syntax
-			}
-
-			field_name := string(field_token)
-			switch field_name {
-			case "tree":
-				if has_tree {
-					return 0, .Duplicate_Field
-				}
-				val_token, val_ok := scanner_read_token(&scanner)
-				if !val_ok {
-					return 0, .Invalid_Hash_Literal
-				}
-				digest, hash_refusal := blake3_literal_parse(val_token)
-				if hash_refusal != .None {
-					return 0, hash_refusal
-				}
-				tree_digest = digest
-				has_tree = true
-			case "source":
-				if has_source {
-					return 0, .Duplicate_Field
-				}
-				val_token, val_ok := scanner_read_token(&scanner)
-				if !val_ok {
-					return 0, .Invalid_Hash_Literal
-				}
-				digest, hash_refusal := blake3_literal_parse(val_token)
-				if hash_refusal != .None {
-					return 0, hash_refusal
-				}
-				source_digest = digest
-				has_source = true
-			case "ref":
-				if has_ref {
-					return 0, .Duplicate_Field
-				}
-				str_bytes, str_ok := scanner_read_quoted_string(&scanner)
-				if !str_ok || !upstream_ref_valid(str_bytes) {
-					return 0, .Invalid_Upstream_Ref
-				}
-				ref_slice = str_bytes
-				has_ref = true
-			case:
-				return 0, .Unknown_Field
-			}
-
-			if !scanner_skip_ws_and_comments(&scanner) {
-				return 0, .Malformed_Syntax
-			}
-			if scanner.offset >= len(scanner.bytes) {
-				return 0, .Malformed_Syntax
-			}
-			if scanner.bytes[scanner.offset] == ',' {
-				scanner.offset += 1
-				continue
-			}
-			if scanner.bytes[scanner.offset] == '}' {
-				scanner.offset += 1
-				break
-			}
-			return 0, .Malformed_Syntax
-		}
-
-		if !has_tree || !has_source {
-			return 0, .Missing_Field
-		}
-
-		for earlier in 0 ..< parsed_count {
-			prev := &parsed[earlier]
-			if bytes_equal(prev.name_bytes[:prev.name_length], pin_name_token) {
-				return 0, .Duplicate_Pin
-			}
-		}
-		if parsed_count >= MAX_LEXICON_PINS {
-			return 0, .Too_Many_Pins
-		}
-
-		entry := Pin_Entry {
-			name_length         = u8(len(pin_name_token)),
-			source_module_hash  = source_digest,
-			tree_hash           = tree_digest,
-			upstream_ref_length = u16(len(ref_slice)),
-		}
-		copy(entry.name_bytes[:len(pin_name_token)], pin_name_token)
-		if len(ref_slice) > 0 {
-			copy(entry.upstream_ref_bytes[:len(ref_slice)], ref_slice)
-		}
-		parsed[parsed_count] = entry
-		parsed_count += 1
-
-		if !scanner_skip_ws_and_comments(&scanner) {
-			return 0, .Malformed_Syntax
-		}
-		if scanner.offset >= len(scanner.bytes) {
-			return 0, .Malformed_Syntax
-		}
-		if scanner.bytes[scanner.offset] == ',' {
-			scanner.offset += 1
-			continue
-		}
-		if scanner.bytes[scanner.offset] == '}' {
-			scanner.offset += 1
-			break
-		}
-		return 0, .Malformed_Syntax
-	}
-
-	if !scanner_skip_ws_and_comments(&scanner) {
-		return 0, .Malformed_Syntax
-	}
-	if scanner.offset != len(scanner.bytes) {
-		return 0, .Trailing_Tokens
-	}
-	if parsed_count > len(out_pins) {
-		return 0, .Buffer_Too_Small
-	}
-
-	// Sort parsed pins canonically by name before writing out_pins.
-	for i in 1 ..< parsed_count {
-		key := parsed[i]
-		key_name := key.name_bytes[:key.name_length]
-		j := i - 1
-		for j >= 0 && compare_bytes(parsed[j].name_bytes[:parsed[j].name_length], key_name) > 0 {
-			parsed[j + 1] = parsed[j]
-			j -= 1
-		}
-		parsed[j + 1] = key
-	}
-	for index in 0 ..< parsed_count {
-		out_pins[index] = parsed[index]
-	}
-	return parsed_count, .None
 }
 
 // extract_address_host returns the host portion of an "https://host/..." or

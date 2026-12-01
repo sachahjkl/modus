@@ -1,15 +1,16 @@
 // The pins of the repository on the host: the declared inputs of
 // lexicon.lex and the lock pins.lex, both read through the one evaluator of
-// Lex, and the one canonical form of pins.lex that the tool writes
-// (src/md/infrastructure/host_pins.md).
+// Lex. The pins and their canonical form are those of the contract
+// lexicon_pins, which the lexicons service shares; this file adds the rules
+// of the host tier (src/md/infrastructure/host_pins.md).
 package pins
 
 import "core:fmt"
 import "core:mem"
-import "core:slice"
 import "core:strings"
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
+import "modus:contract/lexicon_pins"
 import "modus:lex_evaluator"
 import "modus:lex_parser"
 
@@ -39,16 +40,6 @@ HOST_CATALOG_SOURCE :: `{
 // The address of a repository of GitHub, before its owner and its name.
 GITHUB_ADDRESS_PREFIX :: "https://github.com/"
 
-// Format property: the prefix of the Nix archive hash, SHA-256 in the
-// form of a subresource integrity hash.
-NIX_ARCHIVE_HASH_PREFIX :: "sha256-"
-
-// Format property: 32 bytes of SHA-256 in base64 with padding.
-NIX_ARCHIVE_HASH_BASE64_LENGTH :: 44
-
-// Format property: a commit of git is a SHA-1 of 20 bytes in hexadecimal.
-COMMIT_HEXADECIMAL_LENGTH :: 40
-
 // The one place of the version in a pattern of tags.
 VERSION_PLACEHOLDER :: "{version}"
 
@@ -77,15 +68,8 @@ Declared_Input :: struct {
 	reference:      string,
 }
 
-// One pin of pins.lex. Its fields are in the byte order of their names,
-// the order of the canonical form.
-Pin :: struct {
-	name:             string,
-	address:          string,
-	commit:           string,
-	nix_archive_hash: string,
-	tree:             blake3.Hash,
-}
+// One pin of pins.lex, in the one form of the contract.
+Pin :: lexicon_pins.Pin
 
 // Why the tool refuses a declaration, a lock or a resolve.
 Pins_Refusal :: enum u8 {
@@ -94,14 +78,11 @@ Pins_Refusal :: enum u8 {
 	Evaluation_Refused         = 2,
 	Not_A_Record               = 3,
 	Name_Not_Valid             = 4,
-	Pin_Not_A_Record           = 5,
+	Pin_Refused                = 5, // The contract refused pins.lex: the problem is in pin_problem.
 	Field_Missing              = 6,
 	Field_Unknown              = 7,
-	Field_Wrong_Kind           = 8,
-	Text_Not_Literal           = 9,
 	Address_Not_Valid          = 10,
 	Commit_Not_Valid           = 11,
-	Nix_Archive_Hash_Not_Valid = 12,
 	Not_Canonical              = 13,
 	Pin_Not_Declared           = 14,
 	Input_Not_Pinned           = 15,
@@ -127,9 +108,10 @@ Pins_Refusal :: enum u8 {
 // A refusal with the input or the field that it names, and a detail that
 // the sentence gives when the tool knows it.
 Pins_Problem :: struct {
-	refusal: Pins_Refusal,
-	subject: string,
-	detail:  string,
+	refusal:     Pins_Refusal,
+	subject:     string,
+	detail:      string,
+	pin_problem: lexicon_pins.Pins_Problem,
 }
 
 // problem_sentence gives the sentence of a refusal: what did not happen,
@@ -147,22 +129,16 @@ problem_sentence :: proc(problem: Pins_Problem) -> string {
 		return fmt.tprintf("%s was not read: its value is not a record of inputs.", s)
 	case .Name_Not_Valid:
 		return fmt.tprintf("The input %q was not read: a name has lower case letters, digits and _, and starts with a letter.", s)
-	case .Pin_Not_A_Record:
-		return fmt.tprintf("The pin %s was not read: its value is not a record.", s)
+	case .Pin_Refused:
+		return pin_problem_sentence(s, problem.pin_problem)
 	case .Field_Missing:
-		return fmt.tprintf("The pin %s was not read: it has no field %s.", s, d)
+		return fmt.tprintf("The pin %s was not read: it has no field %s, which the Nix reader of the host needs.", s, d)
 	case .Field_Unknown:
-		return fmt.tprintf("The pin %s was not read: the field %s is not a field of a pin.", s, d)
-	case .Field_Wrong_Kind:
-		return fmt.tprintf("The pin %s was not read: the field %s is not of its kind.", s, d)
-	case .Text_Not_Literal:
-		return fmt.tprintf("The pin %s was not read: the field %s holds a quote, a backslash, a dollar sign or a control character.", s, d)
+		return fmt.tprintf("The pin %s was not read: the field %s is not a field of a pin of the host tier, which the Nix reader reads.", s, d)
 	case .Address_Not_Valid:
 		return fmt.tprintf("The pin %s was not read: the address %q is not an address of a repository of GitHub.", s, d)
 	case .Commit_Not_Valid:
-		return fmt.tprintf("The pin %s was not read: the commit %q is not 40 lower case hexadecimal digits.", s, d)
-	case .Nix_Archive_Hash_Not_Valid:
-		return fmt.tprintf("The pin %s was not read: the Nix archive hash %q is not sha256- and 44 characters of base64.", s, d)
+		return fmt.tprintf("The input %s was not read: the commit %q is not 40 lower case hexadecimal digits.", s, d)
 	case .Not_Canonical:
 		return fmt.tprintf("%s was not accepted: it is not in its canonical form. Run modustool pins update to write it again.", s)
 	case .Pin_Not_Declared:
@@ -207,6 +183,55 @@ problem_sentence :: proc(problem: Pins_Problem) -> string {
 	return ""
 }
 
+// pin_problem_sentence gives the sentence of a refusal of the contract for
+// the file named file: the place of a refused evaluation, else the pin and
+// the field.
+pin_problem_sentence :: proc(file: string, problem: lexicon_pins.Pins_Problem) -> string {
+	p, f, d := problem.pin, problem.field, problem.detail
+	switch problem.refusal {
+	case .None:
+		return ""
+	case .Output_Not_Read:
+		return fmt.tprintf("%s was not read: the evaluator wrote an output that its reader refuses.", file)
+	case .Evaluation_Refused:
+		if d == "" {
+			return fmt.tprintf("%s:%d:%d: %s was not evaluated: %v.", file, problem.line, problem.column, file, problem.failure_kind)
+		}
+		return fmt.tprintf("%s:%d:%d: %s was not evaluated: %v (%s).", file, problem.line, problem.column, file, problem.failure_kind, d)
+	case .Not_A_Record:
+		return fmt.tprintf("%s was not read: its value is not a record of pins.", file)
+	case .Too_Many_Pins:
+		return fmt.tprintf("%s was not read: it has more than %d pins.", file, lexicon_pins.PINS_MOST)
+	case .Name_Not_Valid:
+		return fmt.tprintf("%s was not read: the name %q of a pin is not lower case letters, digits and _ from a letter, or it is a word of Lex.", file, p)
+	case .Name_Twice:
+		return fmt.tprintf("%s was not written: the pin %s is there twice.", file, p)
+	case .Pin_Not_A_Record:
+		return fmt.tprintf("The pin %s of %s was not read: its value is not a record.", p, file)
+	case .Field_Unknown:
+		return fmt.tprintf("The pin %s of %s was not read: the field %s is not a field of a pin.", p, file, f)
+	case .Field_Missing:
+		return fmt.tprintf("The pin %s of %s was not read: it has no field %s.", p, file, f)
+	case .Field_Wrong_Kind:
+		return fmt.tprintf("The pin %s of %s was not read: the field %s is not of its kind.", p, file, f)
+	case .Text_Not_Literal:
+		return fmt.tprintf("The pin %s of %s was not read: the field %s holds a quote, a backslash, a dollar sign or a control character.", p, file, f)
+	case .Text_Too_Long:
+		return fmt.tprintf("The pin %s of %s was not read: the field %s is empty or longer than %d bytes.", p, file, f, lexicon_pins.REFERENCE_BYTES_MOST)
+	case .Address_Not_Valid:
+		return fmt.tprintf("The pin %s of %s was not read: the address %q is not an HTTPS address.", p, file, d)
+	case .Commit_Not_Valid:
+		return fmt.tprintf("The pin %s of %s was not read: the commit %q is not 40 lower case hexadecimal digits.", p, file, d)
+	case .Nix_Archive_Hash_Not_Valid:
+		return fmt.tprintf("The pin %s of %s was not read: the Nix archive hash %q is not sha256- and 44 characters of base64.", p, file, d)
+	case .Hash_Zero:
+		return fmt.tprintf("The pin %s of %s was not read: the hash of the field %s is zero.", p, file, f)
+	case .Buffer_Too_Small:
+		return fmt.tprintf("%s was not written: its text is larger than the room for it.", file)
+	}
+	return ""
+}
+
 // A value of the canonical output of the evaluator, as the pins read it.
 Lex_Value_Kind :: enum u8 {
 	Text   = 1,
@@ -229,9 +254,39 @@ Lex_Field :: struct {
 }
 
 // evaluate reads source with the one evaluator of Lex, forces field_path,
-// and gives its value from the canonical output. The pools grow by scale
-// until the declaration fits, as the evaluation process does.
+// and gives its value from the canonical output.
 evaluate :: proc(subject, source, field_path: string, bindings: []lex_evaluator.Declaration_Binding) -> (value: Lex_Value, problem: Pins_Problem) {
+	output: []u8
+	output, problem = evaluate_output(subject, source, field_path, bindings)
+	if problem.refusal != .None {
+		return {}, problem
+	}
+	header, reader, header_refusal := declaration_eval.output_read_header(output)
+	if header_refusal != .None {
+		return {}, {refusal = .Evaluation_Refused, subject = subject, detail = fmt.tprintf("its output was refused (%v)", header_refusal)}
+	}
+	switch header.status {
+	case .Refused:
+		detail, _ := declaration_eval.output_read_string(&reader)
+		text := fmt.tprintf("line %d, column %d: %v", header.line, header.column, header.failure_kind)
+		if detail != "" {
+			text = fmt.tprintf("%s, %s", text, detail)
+		}
+		return {}, {refusal = .Evaluation_Refused, subject = subject, detail = text}
+	case .Ok:
+	}
+	read_value, read_refusal := value_read(&reader, 0)
+	if read_refusal != .None || reader.offset != len(output) {
+		return {}, {refusal = .Evaluation_Refused, subject = subject, detail = fmt.tprintf("its output was refused (%v)", read_refusal)}
+	}
+	return read_value, {}
+}
+
+// evaluate_output reads source with the one evaluator of Lex, forces
+// field_path, and gives the canonical output: a value, or a refusal with
+// its place. The pools grow by scale until the declaration fits, as the
+// evaluation process does.
+evaluate_output :: proc(subject, source, field_path: string, bindings: []lex_evaluator.Declaration_Binding) -> (output: []u8, problem: Pins_Problem) {
 	workspace := new(lex_evaluator.Declaration_Workspace)
 	defer free(workspace)
 	scale := lex_evaluator.declaration_scale_of_text(u64(len(source)))
@@ -255,8 +310,8 @@ evaluate :: proc(subject, source, field_path: string, bindings: []lex_evaluator.
 			bindings    = bindings,
 			stack_bytes = EVALUATION_STACK_BYTES,
 		}
-		output := make([]u8, output_bytes, context.temp_allocator)
-		written, ok := lex_evaluator.declaration_evaluate_to_buffer(workspace, source, field_path, config, output)
+		buffer := make([]u8, output_bytes, context.temp_allocator)
+		written, ok := lex_evaluator.declaration_evaluate_to_buffer(workspace, source, field_path, config, buffer)
 		if next_scale, grow := lex_evaluator.declaration_scale_after(workspace, scale); grow {
 			scale = next_scale
 			continue
@@ -265,25 +320,7 @@ evaluate :: proc(subject, source, field_path: string, bindings: []lex_evaluator.
 			output_bytes *= 2
 			continue
 		}
-		header, reader, header_refusal := declaration_eval.output_read_header(output[:written])
-		if header_refusal != .None {
-			return {}, {refusal = .Evaluation_Refused, subject = subject, detail = fmt.tprintf("its output was refused (%v)", header_refusal)}
-		}
-		switch header.status {
-		case .Refused:
-			detail, _ := declaration_eval.output_read_string(&reader)
-			text := fmt.tprintf("line %d, column %d: %v", header.line, header.column, header.failure_kind)
-			if detail != "" {
-				text = fmt.tprintf("%s, %s", text, detail)
-			}
-			return {}, {refusal = .Evaluation_Refused, subject = subject, detail = text}
-		case .Ok:
-		}
-		read_value, read_refusal := value_read(&reader, 0)
-		if read_refusal != .None || reader.offset != written {
-			return {}, {refusal = .Evaluation_Refused, subject = subject, detail = fmt.tprintf("its output was refused (%v)", read_refusal)}
-		}
-		return read_value, {}
+		return buffer[:written], {}
 	}
 }
 
@@ -341,14 +378,7 @@ input_name_valid :: proc(name: string) -> bool {
 
 // literal_text_valid keeps a text that a Lex literal holds as its bytes,
 // with no escape and no interpolation.
-literal_text_valid :: proc(text: string) -> bool {
-	for character in transmute([]u8)text {
-		if character < 0x20 || character == 0x7F || character == '"' || character == '\\' || character == '$' {
-			return false
-		}
-	}
-	return true
-}
+literal_text_valid :: lexicon_pins.literal_text_valid
 
 // repository_valid keeps an owner and a name of GitHub: letters, digits,
 // '.', '-' and '_', with one '/' between them.
@@ -371,34 +401,9 @@ repository_valid :: proc(repository: string) -> bool {
 	return true
 }
 
-commit_valid :: proc(commit: string) -> bool {
-	if len(commit) != COMMIT_HEXADECIMAL_LENGTH {
-		return false
-	}
-	for character in transmute([]u8)commit {
-		if !(character >= '0' && character <= '9' || character >= 'a' && character <= 'f') {
-			return false
-		}
-	}
-	return true
-}
+commit_valid :: lexicon_pins.commit_valid
 
-nix_archive_hash_valid :: proc(text: string) -> bool {
-	if len(text) != len(NIX_ARCHIVE_HASH_PREFIX) + NIX_ARCHIVE_HASH_BASE64_LENGTH || !strings.has_prefix(text, NIX_ARCHIVE_HASH_PREFIX) {
-		return false
-	}
-	digits := text[len(NIX_ARCHIVE_HASH_PREFIX):]
-	// 32 bytes take 43 characters of base64 and one '=' of padding.
-	if digits[len(digits) - 1] != '=' {
-		return false
-	}
-	for character in transmute([]u8)digits[:len(digits) - 1] {
-		if !(character >= 'a' && character <= 'z' || character >= 'A' && character <= 'Z' || character >= '0' && character <= '9' || character == '+' || character == '/') {
-			return false
-		}
-	}
-	return true
-}
+nix_archive_hash_valid :: lexicon_pins.nix_archive_hash_valid
 
 // version_pattern_valid keeps a pattern with {version} once and no other
 // brace, around text that a name of a tag of git holds.
@@ -513,126 +518,55 @@ declared_input_of :: proc(field: Lex_Field) -> (input: Declared_Input, problem: 
 	return input, {}
 }
 
-// pins_read evaluates pins.lex with no binding and gives its pins, sorted
-// by name: the canonical output of a record is in the byte order of its
-// field names.
+// pins_read evaluates pins.lex with no binding and reads its output with
+// the one reader of the contract, then keeps the rules of the host tier:
+// each pin has the Nix archive hash that the Nix reader needs, no field
+// that the Nix reader does not read, and the address of a repository of
+// GitHub. The pins are sorted by name: the canonical output of a record is
+// in the byte order of its field names.
 pins_read :: proc(pins_text: string) -> (pins: []Pin, problem: Pins_Problem) {
-	value: Lex_Value
-	value, problem = evaluate(PINS_FILE, pins_text, "", nil)
+	output: []u8
+	output, problem = evaluate_output(PINS_FILE, pins_text, "", nil)
 	if problem.refusal != .None {
 		return nil, problem
 	}
-	if value.kind != .Record {
-		return nil, {refusal = .Not_A_Record, subject = PINS_FILE}
+	room := make([]Pin, lexicon_pins.PINS_MOST, context.temp_allocator)
+	count, pin_problem := lexicon_pins.pins_read(output, room)
+	if pin_problem.refusal != .None {
+		return nil, {refusal = .Pin_Refused, subject = PINS_FILE, pin_problem = pin_problem}
 	}
-	result := make([]Pin, len(value.fields), context.temp_allocator)
-	for field, index in value.fields {
-		result[index], problem = pin_of(field)
-		if problem.refusal != .None {
-			return nil, problem
+	pins = room[:count]
+	for &pin in pins {
+		name := lexicon_pins.pin_name(&pin)
+		if pin.branch_length > 0 || pin.version_length > 0 {
+			return nil, {refusal = .Field_Unknown, subject = name, detail = pin.branch_length > 0 ? "branch" : "version"}
+		}
+		if _, signed := pin.signature.?; signed {
+			return nil, {refusal = .Field_Unknown, subject = name, detail = "signature"}
+		}
+		if pin.nix_archive_hash_length == 0 {
+			return nil, {refusal = .Field_Missing, subject = name, detail = "nix_archive_hash"}
+		}
+		address := lexicon_pins.pin_address(&pin)
+		if !strings.has_prefix(address, GITHUB_ADDRESS_PREFIX) || !repository_valid(address[len(GITHUB_ADDRESS_PREFIX):]) {
+			return nil, {refusal = .Address_Not_Valid, subject = name, detail = address}
 		}
 	}
-	return result, {}
+	return pins, {}
 }
 
-@(private = "file")
-Pin_Field :: enum u8 {
-	Address          = 1,
-	Commit           = 2,
-	Nix_Archive_Hash = 3,
-	Tree             = 4,
-}
-
-@(private = "file")
-PIN_FIELD_NAMES :: [Pin_Field]string {
-	.Address          = "address",
-	.Commit           = "commit",
-	.Nix_Archive_Hash = "nix_archive_hash",
-	.Tree             = "tree",
-}
-
-@(private = "file")
-pin_of :: proc(field: Lex_Field) -> (pin: Pin, problem: Pins_Problem) {
-	name := field.name
-	if !input_name_valid(name) {
-		return {}, {refusal = .Name_Not_Valid, subject = name}
-	}
-	if field.value.kind != .Record {
-		return {}, {refusal = .Pin_Not_A_Record, subject = name}
-	}
-	pin.name = name
-	seen: bit_set[Pin_Field]
-	for pin_field in field.value.fields {
-		member: Pin_Field
-		known := false
-		for field_name, candidate in PIN_FIELD_NAMES {
-			if field_name == pin_field.name {
-				member, known = candidate, true
-			}
-		}
-		if !known {
-			return {}, {refusal = .Field_Unknown, subject = name, detail = pin_field.name}
-		}
-		seen += {member}
-		wanted: Lex_Value_Kind = member == .Tree ? .Hash : .Text
-		if pin_field.value.kind != wanted {
-			return {}, {refusal = .Field_Wrong_Kind, subject = name, detail = pin_field.name}
-		}
-		text := pin_field.value.text
-		if wanted == .Text && !literal_text_valid(text) {
-			return {}, {refusal = .Text_Not_Literal, subject = name, detail = pin_field.name}
-		}
-		switch member {
-		case .Address:
-			repository := strings.trim_prefix(text, GITHUB_ADDRESS_PREFIX)
-			if !strings.has_prefix(text, GITHUB_ADDRESS_PREFIX) || !repository_valid(repository) {
-				return {}, {refusal = .Address_Not_Valid, subject = name, detail = text}
-			}
-			pin.address = text
-		case .Commit:
-			if !commit_valid(text) {
-				return {}, {refusal = .Commit_Not_Valid, subject = name, detail = text}
-			}
-			pin.commit = text
-		case .Nix_Archive_Hash:
-			if !nix_archive_hash_valid(text) {
-				return {}, {refusal = .Nix_Archive_Hash_Not_Valid, subject = name, detail = text}
-			}
-			pin.nix_archive_hash = text
-		case .Tree:
-			pin.tree = pin_field.value.hash
-		}
-	}
-	for field_name, member in PIN_FIELD_NAMES {
-		if member not_in seen {
-			return {}, {refusal = .Field_Missing, subject = name, detail = field_name}
-		}
-	}
-	return pin, {}
-}
-
-// pins_canonical_text writes the one canonical form of a lock: the pins
-// in the byte order of their names, one field for each line in the byte
-// order of the field names. The pins must be valid: the writer adds no
-// escape.
+// pins_canonical_text writes the one canonical form of a lock with the
+// writer of the contract. The pins come from pins_read or pin_resolve,
+// which checked them, so a refusal here is a fault of the tool.
 pins_canonical_text :: proc(pins: []Pin, allocator := context.allocator) -> string {
-	sorted := slice.clone(pins, context.temp_allocator)
-	slice.sort_by(sorted, proc(left, right: Pin) -> bool {return left.name < right.name})
-	builder := strings.builder_make(allocator)
-	strings.write_string(&builder, "{\n")
-	for pin in sorted {
-		fmt.sbprintf(&builder, "  %s = {{\n", pin.name)
-		fmt.sbprintf(&builder, "    address = \"%s\",\n", pin.address)
-		fmt.sbprintf(&builder, "    commit = \"%s\",\n", pin.commit)
-		fmt.sbprintf(&builder, "    nix_archive_hash = \"%s\",\n", pin.nix_archive_hash)
-		strings.write_string(&builder, "    tree = blake3:")
-		for value in pin.tree {
-			fmt.sbprintf(&builder, "%02x", value)
-		}
-		strings.write_string(&builder, ",\n  },\n")
+	length := 64
+	for &pin in pins {
+		length += 512 + int(pin.address_length)
 	}
-	strings.write_string(&builder, "}\n")
-	return strings.to_string(builder)
+	buffer := make([]u8, length, allocator)
+	written, problem := lexicon_pins.pins_write_text(pins, buffer)
+	assert(problem.refusal == .None, "the tool gave the writer of pins.lex a pin that the contract refuses")
+	return string(buffer[:written])
 }
 
 // pins_check reads both files and refuses the first fault: a declaration
@@ -651,16 +585,17 @@ pins_check :: proc(lexicon_text, pins_text: string) -> (inputs: []Declared_Input
 	if pins_canonical_text(pins, context.temp_allocator) != pins_text {
 		return nil, nil, {refusal = .Not_Canonical, subject = PINS_FILE}
 	}
-	for pin in pins {
-		input, declared := input_named(inputs, pin.name)
+	for &pin in pins {
+		name := lexicon_pins.pin_name(&pin)
+		input, declared := input_named(inputs, name)
 		if !declared {
-			return nil, nil, {refusal = .Pin_Not_Declared, subject = pin.name}
+			return nil, nil, {refusal = .Pin_Not_Declared, subject = name}
 		}
-		if pin.address != input.address {
-			return nil, nil, {refusal = .Address_Not_Declared, subject = pin.name, detail = pin.address}
+		if lexicon_pins.pin_address(&pin) != input.address {
+			return nil, nil, {refusal = .Address_Not_Declared, subject = name, detail = lexicon_pins.pin_address(&pin)}
 		}
-		if input.reference_kind == .Commit && pin.commit != input.reference {
-			return nil, nil, {refusal = .Commit_Not_Declared, subject = pin.name, detail = input.reference}
+		if input.reference_kind == .Commit && lexicon_pins.pin_commit(&pin) != input.reference {
+			return nil, nil, {refusal = .Commit_Not_Declared, subject = name, detail = input.reference}
 		}
 	}
 	for input in inputs {
@@ -681,8 +616,8 @@ input_named :: proc(inputs: []Declared_Input, name: string) -> (input: Declared_
 }
 
 pin_named :: proc(pins: []Pin, name: string) -> (pin: Pin, found: bool) {
-	for candidate in pins {
-		if candidate.name == name {
+	for &candidate in pins {
+		if lexicon_pins.pin_name(&candidate) == name {
 			return candidate, true
 		}
 	}

@@ -450,6 +450,7 @@ HOST_TEST_FOLDERS :: [?]string {
 	foundation.SOURCE_FOLDER_CONTRACT + "/wiring_service",
 	foundation.SOURCE_FOLDER_INTERNAL + "/wiring/wiring_core",
 	foundation.SOURCE_FOLDER_CONTRACT + "/declaration_eval",
+	foundation.SOURCE_FOLDER_CONTRACT + "/lexicon_pins",
 	foundation.SOURCE_FOLDER_CONTRACT + "/tree_hash",
 	foundation.SOURCE_FOLDER_INTERNAL + "/storage/immutable_tree",
 	foundation.SOURCE_FOLDER_INTERNAL + "/storage/module_gc",

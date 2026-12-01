@@ -12,6 +12,7 @@ package plans_recipes
 import "modus:contract/blake3"
 import "modus:contract/chosen_values"
 import "modus:contract/declaration_eval"
+import "modus:contract/lexicon_pins"
 import "modus:contract/object_cache"
 import "modus:contract/plans_recipes_status"
 import "modus:contract/tree_hash"
@@ -200,16 +201,19 @@ Publish_Row :: struct {
 #assert(offset_of(Publish_Row, objects_skipped) == 104)
 #assert(offset_of(Publish_Row, bytes_uploaded) == 112)
 
-// One pin of a lexicon, as lexicons.pins gives it.
+// One pin of a lexicon, as lexicons.pins gives it: its name, the tree that
+// it pins and the commit that the resolve named. The address of its source
+// is in pins.lex: a row of a description holds at most 256 bytes, and an
+// address alone can take them.
 Pin_Row :: struct {
-	tree_hash:          value_kinds.Hash_Field,
-	source_module_hash: value_kinds.Hash_Field,
-	name:               [64]u8,
-	upstream_ref:       [128]u8,
+	tree_hash: value_kinds.Hash_Field,
+	name:      [64]u8,
+	commit:    [40]u8,
 }
 
-#assert(size_of(Pin_Row) == 256)
-#assert(len(Pin_Row{}.upstream_ref) == MAX_UPSTREAM_REF_BYTES)
+#assert(size_of(Pin_Row) == 136)
+#assert(len(Pin_Row{}.name) == lexicon_pins.NAME_BYTES_MOST)
+#assert(len(Pin_Row{}.commit) == lexicon_pins.COMMIT_LENGTH)
 
 // The pin that lexicons.update moved, and the one line of pins.lex that
 // changed: changed_lines is 0 when the pin already had the new hash.
@@ -572,14 +576,11 @@ realisation_row_of :: proc "contextless" (record: ^object_cache.Realisation_Reco
 	}
 }
 
-// pin_row_of_entry gives the row of one pin.
-pin_row_of_entry :: proc "contextless" (pin: ^Pin_Entry) -> (row: Pin_Row) {
-	name_length := min(int(pin.name_length), MAX_ENTRY_NAME_BYTES)
-	reference_length := min(int(pin.upstream_ref_length), MAX_UPSTREAM_REF_BYTES)
-	copy(row.name[:name_length], pin.name_bytes[:name_length])
-	copy(row.upstream_ref[:reference_length], pin.upstream_ref_bytes[:reference_length])
-	row.tree_hash = value_kinds.Hash_Field(pin.tree_hash)
-	row.source_module_hash = value_kinds.Hash_Field(pin.source_module_hash)
+// pin_row_of_pin gives the row of one pin.
+pin_row_of_pin :: proc "contextless" (pin: ^lexicon_pins.Pin) -> (row: Pin_Row) {
+	copy(row.name[:], lexicon_pins.pin_name(pin))
+	copy(row.commit[:], lexicon_pins.pin_commit(pin))
+	row.tree_hash = value_kinds.Hash_Field(pin.tree)
 	return row
 }
 

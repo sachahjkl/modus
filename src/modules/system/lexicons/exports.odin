@@ -8,6 +8,7 @@ import "modus:contract/blake3"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import "modus:contract/isolated"
+import "modus:contract/lexicon_pins"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/value_kinds"
 import "modus:disk_process"
@@ -31,10 +32,10 @@ loaded_lexicons: lexicons_core.Loaded_Lexicons
 copied_lexicon_name: [pr.MAX_ENTRY_NAME_BYTES]u8
 copied_input_name: [pr.MAX_ENTRY_NAME_BYTES]u8
 copied_evaluation: [LEXICON_EVALUATION_BYTES_MOST]u8
-copied_update_pins: [pr.MAX_PINS_LEX_BYTES]u8
+copied_pins_evaluation: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
 copied_target: pr.Pin_Target
-old_pins_text: [pr.MAX_PINS_LEX_BYTES]u8
-new_pins_text: [pr.MAX_PINS_LEX_BYTES]u8
+old_pins_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
+new_pins_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
 
 // caller_principal gives the principal of the caller of the export that
 // runs. When acts is true it refuses a caller that does not act for it: a
@@ -105,7 +106,7 @@ lexicon_refusal_fail :: proc "contextless" (error: ^errors.Error_Record, refusal
 	case .Too_Many_Pins, .Too_Many_Modules, .Too_Many_Stores, .Lexicon_Limit_Reached, .Console_Limit_Reached, .Nesting_Depth_Exceeded:
 		return call_outcome.fail(error, .Budget_Or_Capacity_Exhausted, .Full, .None, argument, 0, 0, found)
 	case .Buffer_Too_Small:
-		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, argument, 0, pr.MAX_PINS_LEX_BYTES, found)
+		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, argument, 0, lexicon_pins.PINS_TEXT_BYTES_MOST, found)
 	case .Consent_Required, .Untrusted_Consent, .Store_Rights_Exceeded, .Undeclared_Store:
 		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Stores, argument, 0, 0, found)
 	case .Child_Console_Active:
@@ -114,26 +115,30 @@ lexicon_refusal_fail :: proc "contextless" (error: ^errors.Error_Record, refusal
 		return call_outcome.fail(error, .Callee_Unavailable, .Device, .Store, argument, 0, 0, found)
 	case .Store_Damaged:
 		return call_outcome.fail(error, .Data_Damaged, .Damaged, .Store, argument, 0, 0, found)
-	case .Bad_Evaluation, .Evaluation_Refused, .Not_A_Lexicon, .Malformed_Syntax, .Trailing_Tokens:
+	case .Bad_Evaluation, .Evaluation_Refused, .Not_A_Lexicon, .Trailing_Tokens, .Pins_Refused:
 		return call_outcome.fail(error, .Argument_Refused, .Malformed, .None, argument, 0, 0, found)
-	case .None, .Invalid_Pin_Name, .Zero_Hash, .Duplicate_Pin, .Invalid_Upstream_Ref, .Invalid_Hash_Literal, .Unknown_Field, .Missing_Field, .Duplicate_Field, .Bad_Resolver_Action, .Bad_Resolver_Status, .Invalid_Address, .Host_Mismatch, .Hash_Mismatch, .Invalid_Module_Name, .Duplicate_Module, .Invalid_Store_Name, .Duplicate_Store, .Bad_Store_Rights, .Empty_Development:
+	case .None, .Invalid_Pin_Name, .Zero_Hash, .Invalid_Upstream_Ref, .Unknown_Field, .Missing_Field, .Bad_Resolver_Action, .Bad_Resolver_Status, .Invalid_Address, .Host_Mismatch, .Hash_Mismatch, .Invalid_Module_Name, .Duplicate_Module, .Invalid_Store_Name, .Duplicate_Store, .Bad_Store_Rights, .Empty_Development:
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument, 0, 0, found)
 	}
 	return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument, 0, 0, found)
 }
 
 // load reads a lexicon for the principal of the caller: the evaluation of
-// its lexicon.lex, which the evaluation process gave, and its pins.lex.
+// its lexicon.lex and the evaluation of its pins.lex, which the evaluation
+// process gave. The service reads no text of Lex.
 //
 // - **tree_name**: the name of the lexicon, a Lex name.
 // - **lexicon_evaluation**: the canonical output of the evaluation of
 //   lexicon.lex, whose value is a lexicon with a field source.
-// - **pins_lex**: the text of pins.lex; empty for a lexicon with no input.
+// - **pins_evaluation**: the canonical output of the evaluation of
+//   pins.lex, in the one form of the pins; empty for a lexicon with no
+//   input.
 //
 // The value is the count of pins. A failure gives its outcome and its error
-// record (the list above), with the refusal as the value found.
+// record (the list above), with the refusal as the value found:
+// Pins_Refused for pins that are not the one form.
 @(export, link_name = "load")
-load :: proc "c" (tree_name: ^string, lexicon_evaluation: ^system.Bytes_To_Read, pins_lex: ^system.Bytes_To_Read, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+load :: proc "c" (tree_name: ^string, lexicon_evaluation: ^system.Bytes_To_Read, pins_evaluation: ^system.Bytes_To_Read, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	principal, failure, allowed := caller_principal(true, error)
 	if !allowed {
 		return failure, 0
@@ -146,15 +151,15 @@ load :: proc "c" (tree_name: ^string, lexicon_evaluation: ^system.Bytes_To_Read,
 	if !evaluation_ok {
 		return evaluation_failure, 0
 	}
-	pins_text, pins_failure, pins_ok := bytes_copy(pins_lex, copied_update_pins[:], 3, error)
+	pins_output, pins_failure, pins_ok := bytes_copy(pins_evaluation, copied_pins_evaluation[:], 3, error)
 	if !pins_ok {
 		return pins_failure, 0
 	}
-	pin_count, refusal := lexicons_core.load_lexicon(&loaded_lexicons, &service_state, principal, name, evaluation, pins_text)
+	pin_count, refusal := lexicons_core.load_lexicon(&loaded_lexicons, &service_state, principal, name, evaluation, pins_output)
 	if refusal != .None {
 		system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
 		argument := i64(2)
-		if refusal == .Malformed_Syntax || refusal == .Invalid_Hash_Literal || refusal == .Unknown_Field || refusal == .Missing_Field || refusal == .Duplicate_Field || refusal == .Duplicate_Pin || refusal == .Too_Many_Pins || refusal == .Invalid_Pin_Name || refusal == .Invalid_Upstream_Ref {
+		if refusal == .Pins_Refused {
 			argument = 3
 		}
 		return lexicon_refusal_fail(error, refusal, argument)
@@ -315,7 +320,7 @@ pins :: proc "c" (lexicon_name: ^string, result: ^[]pr.Pin_Row, error: ^errors.E
 	}
 	for index in 0 ..< lexicon.pin_count {
 		if index < len(result^) {
-			result[index] = pr.pin_row_of_entry(&lexicon.pins[index])
+			result[index] = pr.pin_row_of_pin(&lexicon.pins[index])
 		}
 	}
 	return .Succeeded, i64(lexicon.pin_count)

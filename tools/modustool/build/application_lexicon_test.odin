@@ -5,12 +5,15 @@ import "base:runtime"
 import "core:crypto/ed25519"
 import "core:mem"
 import "core:os"
+import "core:path/filepath"
 import "core:slice"
+import "core:strings"
 import "core:testing"
 import "internal:lexicons/lexicons_core"
 import "internal:recipes/recipes_core"
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
+import "modus:contract/lexicon_pins"
 import "modus:contract/object_cache"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/release"
@@ -140,6 +143,17 @@ generated_test_catalogs :: proc(t: ^testing.T, c_builder_text, c_compiler_text, 
 	return dev_catalog, release_catalog, blake3.hash(cb_bytes), blake3.hash(cc_bytes), blake3.hash(asm_bytes), blake3.hash(host_bytes), true
 }
 
+// pins_evaluation evaluates a text of pins.lex with no binding, as the
+// evaluation process does before lexicons.load.
+@(private = "file")
+pins_evaluation :: proc(text: string) -> []u8 {
+	workspace := application_test_workspace()
+	output := make([]u8, lexicon_pins.PINS_OUTPUT_BYTES_MOST, context.temp_allocator)
+	written, fits := lex_evaluator.declaration_evaluate_to_buffer(workspace, text, "", {stack_bytes = 2 * 1024 * 1024}, output)
+	assert(fits)
+	return output[:written]
+}
+
 @(private = "file")
 evaluation_config :: proc(here: blake3.Hash, catalog_lex: string, bindings: ^[1]lex_evaluator.Declaration_Binding) -> lex_evaluator.Declaration_Config {
 	bindings[0] = {name = "catalog", kind = .Lex_Source, source = catalog_lex}
@@ -218,21 +232,24 @@ the_collatz_lexicon_refuses_what_layer_one_must_refuse :: proc(t: ^testing.T) {
 	lexicons_core.loaded_lexicons_init(table, pr.memory_private_store_port(store))
 	name := transmute([]u8)string("collatz")
 
-	// A pins.lex whose hash is not 64 hexadecimal digits.
+	// A pins.lex whose hash is not 64 hexadecimal digits: the evaluation
+	// refuses it at its place, and the service refuses the pins.
 	damaged := "{\n  tool = { tree = blake3:12 },\n}\n"
-	_, refusal := lexicons_core.load_lexicon(table, state, 1, name, evaluation[:evaluation_length], transmute([]u8)damaged)
-	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Invalid_Hash_Literal)
+	pins_problem: lexicon_pins.Pins_Problem
+	_, refusal := lexicons_core.load_lexicon(table, state, 1, name, evaluation[:evaluation_length], pins_evaluation(damaged), &pins_problem)
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Pins_Refused)
+	testing.expect(t, pins_problem.refusal == .Evaluation_Refused && pins_problem.line == 2, "the refusal names the line of the hash")
 	testing.expect(t, lexicons_core.find_loaded(table, 1, name) == nil, "a refused load keeps no lexicon")
 
 	// A lexicon whose source is a text, and one whose source is a bare
 	// hash: neither is a tree.
 	texted := "lexicon {\n  source = \"collatz\",\n}\n"
 	text_length, _ := lex_evaluator.declaration_evaluate_to_buffer(workspace, texted, "", config, evaluation[:])
-	_, refusal = lexicons_core.load_lexicon(table, state, 1, name, evaluation[:text_length], file_bytes(files, "pins.lex"))
+	_, refusal = lexicons_core.load_lexicon(table, state, 1, name, evaluation[:text_length], pins_evaluation(string(file_bytes(files, "pins.lex"))))
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Missing_Field)
 	bare := concat({"lexicon {\n  source = ", hash_literal(here), ",\n}\n"})
 	bare_length, _ := lex_evaluator.declaration_evaluate_to_buffer(workspace, bare, "", config, evaluation[:])
-	_, refusal = lexicons_core.load_lexicon(table, state, 1, name, evaluation[:bare_length], file_bytes(files, "pins.lex"))
+	_, refusal = lexicons_core.load_lexicon(table, state, 1, name, evaluation[:bare_length], pins_evaluation(string(file_bytes(files, "pins.lex"))))
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Missing_Field)
 
 	// A recipe whose arguments name the source by a bare hash: the
@@ -249,7 +266,7 @@ the_collatz_lexicon_refuses_what_layer_one_must_refuse :: proc(t: ^testing.T) {
 
 	// Loaded right, the lexicon has no pin, so no recipe of its inputs.
 	evaluation_length, _ = lex_evaluator.declaration_evaluate_to_buffer(workspace, lexicon_lex, "", config, evaluation[:])
-	count, loaded := lexicons_core.load_lexicon(table, state, 1, name, evaluation[:evaluation_length], file_bytes(files, "pins.lex"))
+	count, loaded := lexicons_core.load_lexicon(table, state, 1, name, evaluation[:evaluation_length], pins_evaluation(string(file_bytes(files, "pins.lex"))))
 	testing.expect_value(t, loaded, pr.Lexicon_Refusal.None)
 	testing.expect_value(t, count, 0)
 	inputs_spec := new(pr.Recipe_Spec, context.temp_allocator)
@@ -331,7 +348,7 @@ the_collatz_lexicon_evaluates_loads_and_names_its_output :: proc(t: ^testing.T) 
 	store := new(pr.Memory_Private_Store, context.temp_allocator)
 	lexicons_core.state_init(state)
 	lexicons_core.loaded_lexicons_init(table, pr.memory_private_store_port(store))
-	count, refusal := lexicons_core.load_lexicon(table, state, 1, transmute([]u8)string("collatz"), evaluation[:evaluation_length], file_bytes(files, "pins.lex"))
+	count, refusal := lexicons_core.load_lexicon(table, state, 1, transmute([]u8)string("collatz"), evaluation[:evaluation_length], pins_evaluation(string(file_bytes(files, "pins.lex"))))
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
 	testing.expect_value(t, count, 0)
 
@@ -421,4 +438,61 @@ application_test_workspace :: proc() -> ^lex_evaluator.Declaration_Workspace {
 	memory, _ := mem.alloc_bytes(lex_evaluator.declaration_workspace_bytes(pools), 64, context.temp_allocator)
 	lex_evaluator.declaration_workspace_carve(workspace, memory, pools)
 	return workspace
+}
+
+// Each lexicon of src/outside/lexicons evaluates whole with the catalog
+// declaration of a build, its default output evaluates, its pins.lex is the
+// canonical form, and the lexicons service loads the two evaluations.
+@(test)
+each_lexicon_of_the_repository_evaluates_and_loads :: proc(t: ^testing.T) {
+	catalog_lex, _, _, _, _, _, catalog_ok := generated_test_catalogs(t, "c_builder-module", "c_compiler-module", "assemble-module", "host-module")
+	if !catalog_ok {
+		return
+	}
+	folders, list_error := os.read_all_directory_by_path("src/outside/lexicons", context.temp_allocator)
+	testing.expectf(t, list_error == nil, "src/outside/lexicons cannot be listed: %v", list_error)
+	state := new(lexicons_core.Lexicons_State, context.temp_allocator)
+	table := new(lexicons_core.Loaded_Lexicons, context.temp_allocator)
+	store := new(pr.Memory_Private_Store, context.temp_allocator)
+	lexicons_core.state_init(state)
+	lexicons_core.loaded_lexicons_init(table, pr.memory_private_store_port(store))
+	checked := 0
+	for folder in folders {
+		lexicon_path, _ := filepath.join({folder.fullpath, "lexicon.lex"}, context.temp_allocator)
+		pins_path, _ := filepath.join({folder.fullpath, "pins.lex"}, context.temp_allocator)
+		lexicon_bytes, lexicon_error := os.read_entire_file(lexicon_path, context.temp_allocator)
+		if lexicon_error != nil {
+			continue
+		}
+		pins_bytes, pins_error := os.read_entire_file(pins_path, context.temp_allocator)
+		testing.expectf(t, pins_error == nil, "%s has a lexicon.lex and no pins.lex", folder.name)
+		// here() is the tree of the folder; its value does not change what
+		// evaluates, so the test names it by the name of the folder.
+		here := blake3.hash(transmute([]u8)folder.name)
+		bindings: [1]lex_evaluator.Declaration_Binding
+		config := evaluation_config(here, catalog_lex, &bindings)
+		workspace := application_test_workspace()
+		for field in ([?]string{"", "outputs.default"}) {
+			result := lex_evaluator.declaration_evaluate(workspace, string(lexicon_bytes), field, config)
+			testing.expectf(t, result.ok, "%s/lexicon.lex %q does not evaluate: %v at %d:%d (%s)", folder.name, field, result.failure_kind, result.line, result.column, result.detail)
+		}
+		evaluation := make([]u8, 64 * 1024, context.temp_allocator)
+		evaluation_length, evaluated := lex_evaluator.declaration_evaluate_to_buffer(workspace, string(lexicon_bytes), "", config, evaluation)
+		testing.expectf(t, evaluated, "%s/lexicon.lex does not fit its output", folder.name)
+
+		pins_output := pins_evaluation(string(pins_bytes))
+		pins := make([]lexicon_pins.Pin, lexicon_pins.PINS_MOST, context.temp_allocator)
+		count, problem := lexicon_pins.pins_read(pins_output, pins)
+		testing.expectf(t, problem.refusal == .None, "%s/pins.lex does not read: %v", folder.name, problem)
+		canonical := make([]u8, lexicon_pins.PINS_TEXT_BYTES_MOST, context.temp_allocator)
+		written, _ := lexicon_pins.pins_write_text(pins[:count], canonical)
+		testing.expectf(t, string(canonical[:written]) == string(pins_bytes), "%s/pins.lex is not its canonical form", folder.name)
+
+		_, refusal := lexicons_core.load_lexicon(table, state, 1, transmute([]u8)strings.clone(folder.name, context.temp_allocator), evaluation[:evaluation_length], pins_output)
+		testing.expectf(t, refusal == .None, "%s does not load: %v", folder.name, refusal)
+		checked += 1
+	}
+	// collatz, db_browser and store_explorer: a check that finds fewer read
+	// the wrong folder.
+	testing.expectf(t, checked >= 3, "%d lexicons checked; src/outside/lexicons holds at least three", checked)
 }

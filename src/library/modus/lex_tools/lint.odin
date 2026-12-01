@@ -720,7 +720,10 @@ lint_walk_node :: proc "contextless" (w: ^Lint_Walker, idx: lex_parser.Node_Inde
 		}
 	case .Record_Literal:
 		children := lex_parser.node_children(w.tree, idx)
-		if len(children) == 0 {
+		// A record that is the whole value of its file is data, not an
+		// expression that lost its fields: {} is the pins of a lexicon
+		// with no input.
+		if len(children) == 0 && idx != w.tree.root {
 			_, end := lex_parser.node_span(w.tree, idx)
 			lint_emit(w.sink, {
 				kind     = .Empty_Record,

@@ -350,10 +350,28 @@ lint_detects_every_diagnostic_kind :: proc(t: ^testing.T) {
 	count, _ = lex_lint("let x = (42) in x", diags[:])
 	testing.expect(t, has_lint_kind(diags[:count], .Redundant_Parentheses))
 
-	// 6. Empty record and empty list.
-	count, _ = lex_lint("{}", diags[:])
+	// 6. Empty record and empty list. An empty record inside a value is
+	// refused at each depth; an empty record that is the whole file is the
+	// pins of a lexicon with no input, and gives no diagnostic.
+	count, _ = lex_lint("{ a = {} }", diags[:])
 	testing.expect_value(t, count, 1)
 	testing.expect_value(t, diags[0].kind, Lint_Kind.Empty_Record)
+
+	count, _ = lex_lint("{ a = { b = {} } }", diags[:])
+	testing.expect_value(t, count, 1)
+	testing.expect_value(t, diags[0].kind, Lint_Kind.Empty_Record)
+
+	count, _ = lex_lint("let x = {} in x", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Empty_Record))
+
+	count, _ = lex_lint("[{}]", diags[:])
+	testing.expect(t, has_lint_kind(diags[:count], .Empty_Record))
+
+	count, _ = lex_lint("{}", diags[:])
+	testing.expect_value(t, count, 0)
+
+	count, _ = lex_lint("// the pins of a lexicon with no input\n{}\n", diags[:])
+	testing.expect_value(t, count, 0)
 
 	count, _ = lex_lint("[]", diags[:])
 	testing.expect_value(t, count, 1)

@@ -9,6 +9,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "modus:contract/blake3"
+import "modus:contract/lexicon_pins"
 import "modustool:foundation"
 
 // run_pins dispatches modustool pins update [name] and modustool pins check.
@@ -103,9 +104,9 @@ pins_update_command :: proc(only: string) -> bool {
 		pin_changes_print(old, pinned, pin)
 		append(&after, pin)
 	}
-	for old in before {
-		if _, declared := input_named(inputs, old.name); !declared {
-			fmt.printfln("%s: removed, lexicon.lex declares it no more", old.name)
+	for &old in before {
+		if _, declared := input_named(inputs, lexicon_pins.pin_name(&old)); !declared {
+			fmt.printfln("%s: removed, lexicon.lex declares it no more", lexicon_pins.pin_name(&old))
 		}
 	}
 	for input in inputs {
@@ -138,28 +139,30 @@ pins_file_write :: proc(text: string) -> bool {
 
 @(private = "file")
 pin_changes_print :: proc(old: Pin, pinned: bool, new: Pin) {
+	old, new := old, new
+	name := lexicon_pins.pin_name(&new)
 	if !pinned {
-		fmt.printfln("%s: pinned at %s", new.name, new.commit)
+		fmt.printfln("%s: pinned at %s", name, lexicon_pins.pin_commit(&new))
 		return
 	}
-	if old.commit != new.commit {
-		fmt.printfln("%s.commit: %s -> %s", new.name, old.commit, new.commit)
+	if lexicon_pins.pin_commit(&old) != lexicon_pins.pin_commit(&new) {
+		fmt.printfln("%s.commit: %s -> %s", name, lexicon_pins.pin_commit(&old), lexicon_pins.pin_commit(&new))
 	}
-	if old.address != new.address {
-		fmt.printfln("%s.address: %s -> %s", new.name, old.address, new.address)
+	if lexicon_pins.pin_address(&old) != lexicon_pins.pin_address(&new) {
+		fmt.printfln("%s.address: %s -> %s", name, lexicon_pins.pin_address(&old), lexicon_pins.pin_address(&new))
 	}
 	if old.tree != new.tree {
 		// The format verb %x prints an array of bytes as a list of numbers, so each hash is encoded first.
 		old_tree, new_tree := old.tree, new.tree
 		old_text := string(hex.encode(old_tree[:], context.temp_allocator))
 		new_text := string(hex.encode(new_tree[:], context.temp_allocator))
-		fmt.printfln("%s.tree: blake3:%s -> blake3:%s", new.name, old_text, new_text)
+		fmt.printfln("%s.tree: blake3:%s -> blake3:%s", name, old_text, new_text)
 	}
-	if old.nix_archive_hash != new.nix_archive_hash {
-		fmt.printfln("%s.nix_archive_hash: %s -> %s", new.name, old.nix_archive_hash, new.nix_archive_hash)
+	if lexicon_pins.pin_nix_archive_hash(&old) != lexicon_pins.pin_nix_archive_hash(&new) {
+		fmt.printfln("%s.nix_archive_hash: %s -> %s", name, lexicon_pins.pin_nix_archive_hash(&old), lexicon_pins.pin_nix_archive_hash(&new))
 	}
 	if old == new {
-		fmt.printfln("%s: no change", new.name)
+		fmt.printfln("%s: no change", name)
 	}
 }
 
@@ -210,7 +213,11 @@ pin_resolve :: proc(input: Declared_Input) -> (pin: Pin, problem: Pins_Problem) 
 	if problem.refusal != .None {
 		return {}, problem
 	}
-	return {name = input.name, address = input.address, commit = commit, nix_archive_hash = nix_archive_hash, tree = tree}, {}
+	made, refusal, field := lexicon_pins.pin_make(input.name, input.address, commit, tree)
+	if refusal != .None || !lexicon_pins.pin_nix_archive_hash_set(&made, nix_archive_hash) {
+		return {}, {refusal = .Pin_Refused, subject = PINS_FILE, pin_problem = {refusal = refusal == .None ? .Nix_Archive_Hash_Not_Valid : refusal, pin = input.name, field = field, detail = nix_archive_hash}}
+	}
+	return made, {}
 }
 
 @(private = "file")

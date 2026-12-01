@@ -1,19 +1,23 @@
 // The lexicons that a principal loaded, with their pins
 // (src/md/features/declarations.md, "Declaration inputs and pins").
 //
-// lexicons.load reads the evaluation of lexicon.lex and the text of
-// pins.lex once; lexicons.update then moves one input and gives the new
-// pins.lex, which differs from the old one in the one line of that input,
-// so a principal reviews each moved input as one line.
+// lexicons.load reads the evaluation of lexicon.lex and the evaluation of
+// pins.lex once, each the canonical output of the evaluation process: the
+// service parses no text. lexicons.update then moves one input and gives
+// the new pins.lex in its canonical form, which differs from the old one in
+// the one line of that input, so a principal reviews each moved input as
+// one line.
 //
 // Each loaded lexicon is one object of the private store of the service
-// (plans_recipes/private_store.odin): its name, the evaluation and the
-// pins.lex text. A load and an update write that object whole before the
+// (plans_recipes/private_store.odin): its name, the evaluation of
+// lexicon.lex and the pins, in the canonical output that lexicon_pins
+// reads. A load and an update write that object whole before the
 // memory changes, so a refusal of the store changes nothing, and a service
 // that starts again reads each lexicon back at its first use.
 package lexicons_core
 
 import "modus:contract/blake3"
+import "modus:contract/lexicon_pins"
 import pr "modus:contract/plans_recipes"
 
 // The lexicons that the service keeps loaded at once, across principals.
@@ -22,8 +26,8 @@ MAX_LOADED_LEXICONS :: 8
 // The bytes of the evaluation of a lexicon.lex that a load takes.
 MAX_LEXICON_EVALUATION_BYTES :: 16384
 
-// The most bytes of a lexicon object: its head, the evaluation and pins.lex.
-MAX_LEXICON_OBJECT_BYTES :: 20 + pr.MAX_ENTRY_NAME_BYTES + MAX_LEXICON_EVALUATION_BYTES + pr.MAX_PINS_LEX_BYTES
+// The most bytes of a lexicon object: its head, the evaluation and the pins.
+MAX_LEXICON_OBJECT_BYTES :: 20 + pr.MAX_ENTRY_NAME_BYTES + MAX_LEXICON_EVALUATION_BYTES + lexicon_pins.PINS_OUTPUT_BYTES_MOST
 
 // One loaded lexicon of one principal, with the evaluation that a later
 // update writes again beside the new pins.
@@ -32,7 +36,7 @@ Loaded_Lexicon :: struct {
 	principal:         u64,
 	declaration:       pr.Lexicon_Declaration,
 	pin_count:         int,
-	pins:              [pr.MAX_LEXICON_PINS]pr.Pin_Entry,
+	pins:              [lexicon_pins.PINS_MOST]lexicon_pins.Pin,
 	evaluation_length: int,
 	evaluation:        [MAX_LEXICON_EVALUATION_BYTES]u8,
 }
@@ -44,7 +48,7 @@ Loaded_Lexicons :: struct {
 	updates:      u64,
 	store:        pr.Private_Store_Port,
 	object_bytes: [MAX_LEXICON_OBJECT_BYTES]u8,
-	pins_bytes:   [pr.MAX_PINS_LEX_BYTES]u8,
+	pins_output:  [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8,
 }
 
 // loaded_lexicons_init empties table and binds the private store.
@@ -54,10 +58,14 @@ loaded_lexicons_init :: proc "contextless" (table: ^Loaded_Lexicons, store: pr.P
 }
 
 // lexicon_persist writes the lexicon object of name: its evaluation and its
-// pins.lex text, in one write.
+// pins, in one write.
 @(private = "file")
-lexicon_persist :: proc "contextless" (table: ^Loaded_Lexicons, principal: u64, name: []u8, evaluation: []u8, pins_lex: []u8) -> pr.Lexicon_Refusal {
-	written, ok := pr.encode_lexicon_object(name, evaluation, pins_lex, table.object_bytes[:])
+lexicon_persist :: proc "contextless" (table: ^Loaded_Lexicons, principal: u64, name: []u8, evaluation: []u8, pins: []lexicon_pins.Pin) -> pr.Lexicon_Refusal {
+	pins_written, pins_problem := lexicon_pins.pins_write_output(pins, table.pins_output[:])
+	if pins_problem.refusal != .None {
+		return .Pins_Refused
+	}
+	written, ok := pr.encode_lexicon_object(name, evaluation, table.pins_output[:pins_written], table.object_bytes[:])
 	if !ok {
 		return .Buffer_Too_Small
 	}
@@ -89,11 +97,11 @@ lexicon_of :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_Stat
 	case .Failed:
 		return nil, .Store_Failed
 	}
-	evaluation, pins_lex, decoded := pr.decode_lexicon_object(bytes, name)
+	evaluation, pins_evaluation, decoded := pr.decode_lexicon_object(bytes, name)
 	if !decoded || len(evaluation) > MAX_LEXICON_EVALUATION_BYTES {
 		return nil, .Store_Damaged
 	}
-	if _, load_refusal := lexicon_take(table, state, principal, name, evaluation, pins_lex, false); load_refusal != .None {
+	if _, load_refusal := lexicon_take(table, state, principal, name, evaluation, pins_evaluation, false); load_refusal != .None {
 		if load_refusal == .Lexicon_Limit_Reached || load_refusal == .Too_Many_Modules || load_refusal == .Too_Many_Stores {
 			return nil, load_refusal
 		}
@@ -124,19 +132,22 @@ find_loaded :: proc "contextless" (table: ^Loaded_Lexicons, principal: u64, name
 	return nil
 }
 
-// load_lexicon reads the evaluation of lexicon.lex and the text of pins.lex
-// of the lexicon name, for principal. It registers the lexicon for
-// lexicons.enter. A load of a name that principal already loaded replaces
-// it. On a refusal, nothing changes.
+// load_lexicon reads the evaluation of lexicon.lex and the evaluation of
+// pins.lex of the lexicon name, for principal; an empty pins_evaluation is a
+// lexicon with no input. It registers the lexicon for lexicons.enter. A load
+// of a name that principal already loaded replaces it. On a refusal,
+// nothing changes; a refusal of the pins gives Pins_Refused, and the
+// problem of the contract in pins_problem.
 load_lexicon :: proc "contextless" (
 	table: ^Loaded_Lexicons,
 	state: ^Lexicons_State,
 	principal: u64,
 	name: []u8,
 	evaluation: []u8,
-	pins_lex: []u8,
+	pins_evaluation: []u8,
+	pins_problem: ^lexicon_pins.Pins_Problem = nil,
 ) -> (pin_count: int, refusal: pr.Lexicon_Refusal) {
-	return lexicon_take(table, state, principal, name, evaluation, pins_lex, true)
+	return lexicon_take(table, state, principal, name, evaluation, pins_evaluation, true, pins_problem)
 }
 
 // lexicon_take checks a lexicon whole and takes it into the memory. With
@@ -149,8 +160,9 @@ lexicon_take :: proc "contextless" (
 	principal: u64,
 	name: []u8,
 	evaluation: []u8,
-	pins_lex: []u8,
+	pins_evaluation: []u8,
 	persist: bool,
+	pins_problem: ^lexicon_pins.Pins_Problem = nil,
 ) -> (pin_count: int, refusal: pr.Lexicon_Refusal) {
 	if len(evaluation) > MAX_LEXICON_EVALUATION_BYTES {
 		state.counters.total_refusals += 1
@@ -161,12 +173,16 @@ lexicon_take :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return 0, refusal
 	}
-	pins: [pr.MAX_LEXICON_PINS]pr.Pin_Entry
-	if len(pins_lex) > 0 {
-		pin_count, refusal = pr.pins_lex_parse(pins_lex, pins[:])
-		if refusal != .None {
+	pins: [lexicon_pins.PINS_MOST]lexicon_pins.Pin
+	if len(pins_evaluation) > 0 {
+		problem: lexicon_pins.Pins_Problem
+		pin_count, problem = lexicon_pins.pins_read(pins_evaluation, pins[:])
+		if problem.refusal != .None {
+			if pins_problem != nil {
+				pins_problem^ = problem
+			}
 			state.counters.total_refusals += 1
-			return 0, refusal
+			return 0, .Pins_Refused
 		}
 	}
 	slot := find_loaded(table, principal, name)
@@ -187,7 +203,7 @@ lexicon_take :: proc "contextless" (
 		return 0, refusal
 	}
 	if persist {
-		if refusal = lexicon_persist(table, principal, name, evaluation, pins_lex); refusal != .None {
+		if refusal = lexicon_persist(table, principal, name, evaluation, pins[:pin_count]); refusal != .None {
 			state.counters.total_refusals += 1
 			return 0, refusal
 		}
@@ -203,8 +219,9 @@ lexicon_take :: proc "contextless" (
 
 // update_pin moves the input input_name of the loaded lexicon name of
 // principal to new_tree_hash. It writes the old pins.lex into old_text and
-// the new one into new_text, and gives the one line that changed: none when
-// the input already had that hash. On a refusal, the pins do not change.
+// the new one into new_text, each in the canonical form, and gives the one
+// line that changed: none when the input already had that hash. On a
+// refusal, the pins do not change.
 update_pin :: proc "contextless" (
 	table: ^Loaded_Lexicons,
 	state: ^Lexicons_State,
@@ -230,8 +247,7 @@ update_pin :: proc "contextless" (
 	}
 	found := -1
 	for index in 0 ..< lexicon.pin_count {
-		pin := &lexicon.pins[index]
-		if bytes_equal(pin.name_bytes[:pin.name_length], input_name) {
+		if lexicon_pins.pin_name(&lexicon.pins[index]) == string(input_name) {
 			found = index
 			break
 		}
@@ -240,26 +256,26 @@ update_pin :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return {}, .Pin_Not_Found
 	}
-	old_length, old_refusal := pr.pins_lex_format(lexicon.pins[:lexicon.pin_count], old_text)
-	if old_refusal != .None {
+	old_length, old_problem := lexicon_pins.pins_write_text(lexicon.pins[:lexicon.pin_count], old_text)
+	if old_problem.refusal != .None {
 		state.counters.total_refusals += 1
-		return {}, old_refusal
+		return {}, old_problem.refusal == .Buffer_Too_Small ? .Buffer_Too_Small : .Pins_Refused
 	}
 	moved := lexicon.pins
-	outcome.old_tree_hash = moved[found].tree_hash
-	moved[found].tree_hash = new_tree_hash
+	outcome.old_tree_hash = moved[found].tree
+	moved[found].tree = new_tree_hash
 	outcome.new_tree_hash = new_tree_hash
-	new_length, new_refusal := pr.pins_lex_format(moved[:lexicon.pin_count], new_text)
-	if new_refusal != .None {
+	new_length, new_problem := lexicon_pins.pins_write_text(moved[:lexicon.pin_count], new_text)
+	if new_problem.refusal != .None {
 		state.counters.total_refusals += 1
-		return {}, new_refusal
+		return {}, new_problem.refusal == .Buffer_Too_Small ? .Buffer_Too_Small : .Pins_Refused
 	}
 	outcome.new_length = new_length
 	outcome.changed_lines, outcome.line_number, outcome.old_line, outcome.new_line = pr.pins_lex_line_difference(old_text[:old_length], new_text[:new_length])
 	// The new pins.lex goes to the store first, in the one object of the
 	// lexicon: a refusal of the store leaves the pins as they were.
 	if outcome.changed_lines > 0 {
-		if refusal = lexicon_persist(table, principal, name, lexicon.evaluation[:lexicon.evaluation_length], new_text[:new_length]); refusal != .None {
+		if refusal = lexicon_persist(table, principal, name, lexicon.evaluation[:lexicon.evaluation_length], moved[:lexicon.pin_count]); refusal != .None {
 			state.counters.total_refusals += 1
 			return {}, refusal
 		}
@@ -293,7 +309,7 @@ inputs_recipe :: proc "contextless" (table: ^Loaded_Lexicons, state: ^Lexicons_S
 	spec.output_kind = .Tree
 	for index in 0 ..< lexicon.pin_count {
 		pin := &lexicon.pins[index]
-		input, input_refusal := pr.recipe_input_make(string(pin.name_bytes[:pin.name_length]), .Tree, pin.tree_hash)
+		input, input_refusal := pr.recipe_input_make(lexicon_pins.pin_name(pin), .Tree, pin.tree)
 		if input_refusal != .None {
 			state.counters.total_refusals += 1
 			spec^ = {}

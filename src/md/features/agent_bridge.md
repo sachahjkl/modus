@@ -57,7 +57,7 @@ Each decoder checks the magic, version, reserved word of a command, the outcome 
 | `log` | `records`, `process_records`, `value_runs`, `process_value_runs`, `fact_records` |
 | `plans` | `status`, `current_generation`, `diff_count`, `difference`, `generations` |
 | `recipes` | `status`, `build_count`, `cache_hits`, `builds`, `realisations` |
-| `lexicons` | `status`, `active_console_count`, `pin_count`, `pins` |
+| `lexicons` | `status`, `active_console_count`, `pins` |
 | `monitor` | `processes`, `counts`, `count`, `counts_named`, `served` |
 | `compositor` | `pointer`, `windows`, `screen`, `gpu_info` |
 | `manual` | `modules`, `exports`, `signature` |

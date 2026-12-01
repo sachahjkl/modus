@@ -1,9 +1,4 @@
-// Deterministic single-line pins.lex updates and scoped lexicons.enter
-// validation (src/md/features/declarations.md).
-//
-// `pins_lex_update_entry` rewrites exactly one named input pin in canonical
-// sorted Lex form so a review sees one changed line per moved input while all
-// untouched pin lines stay byte-for-byte identical.
+// Scoped lexicons.enter validation (src/md/features/declarations.md).
 //
 // `Lexicon_Enter_Scope` validates the modules and stores of `lexicons.enter`
 // before constructing a `Lexicon_Development_Spec`, explicitly refusing ambient
@@ -37,17 +32,6 @@ Enter_Scope_Refusal :: enum u8 {
 	Store_Rights_Exceeded = 14,
 }
 
-// Result of rewriting one named input pin in canonical pins.lex format.
-Pin_Line_Update :: struct {
-	refusal:             pr.Lexicon_Refusal,
-	changed:             bool,
-	inserted:            bool,
-	changed_line_number: u32, // 1-based line number of the rewritten pin line inside pins.lex.
-	old_tree_hash:       blake3.Hash,
-	new_tree_hash:       blake3.Hash,
-	written:             int,
-}
-
 // Scoped development plan validated prior to lexicons.enter(lexicon).
 Lexicon_Enter_Scope :: struct {
 	lexicon_tree_hash: blake3.Hash,
@@ -72,26 +56,6 @@ hash_is_all_zero :: proc "contextless" (value: blake3.Hash) -> bool {
 		accum |= item
 	}
 	return accum == 0
-}
-
-@(private = "file")
-compare_utf8_bytes :: proc "contextless" (left, right: []u8) -> int {
-	limit := min(len(left), len(right))
-	for index in 0 ..< limit {
-		if left[index] < right[index] {
-			return -1
-		}
-		if left[index] > right[index] {
-			return 1
-		}
-	}
-	if len(left) < len(right) {
-		return -1
-	}
-	if len(left) > len(right) {
-		return 1
-	}
-	return 0
 }
 
 // has_ambient_path_syntax reports whether raw bytes contain path traversal,
@@ -150,94 +114,6 @@ rights_cover_request :: proc "contextless" (held, requested: pr.Plan_Store_Right
 		return requested == .Read_Only || requested == .Read_Write
 	}
 	return false
-}
-
-// pins_lex_update_entry parses current_pins_lex, updates (or inserts when
-// allow_insert is true) one named input pin, and writes canonical sorted
-// pins.lex bytes into output so a review shows at most one changed line.
-// Any refusal leaves output completely untouched.
-pins_lex_update_entry :: proc "contextless" (
-	current_pins_lex: []u8,
-	input_name: string,
-	new_source_module_hash: blake3.Hash,
-	new_tree_hash: blake3.Hash,
-	new_upstream_ref: string,
-	allow_insert: bool,
-	output: []u8,
-) -> (result: Pin_Line_Update) {
-	updated_pin, pin_ref := pr.pin_entry_make(input_name, new_source_module_hash, new_tree_hash, new_upstream_ref)
-	if pin_ref != .None {
-		result.refusal = pin_ref
-		return result
-	}
-
-	pins: [pr.MAX_LEXICON_PINS]pr.Pin_Entry
-	pin_count := 0
-	if len(current_pins_lex) > 0 {
-		parsed_count, parse_ref := pr.pins_lex_parse(current_pins_lex, pins[:])
-		if parse_ref != .None {
-			result.refusal = parse_ref
-			return result
-		}
-		pin_count = parsed_count
-	}
-
-	target_name := updated_pin.name_bytes[:updated_pin.name_length]
-	found_index := -1
-	for index in 0 ..< pin_count {
-		existing := &pins[index]
-		if bytes_equal(existing.name_bytes[:existing.name_length], target_name) {
-			found_index = index
-			break
-		}
-	}
-
-	if found_index < 0 {
-		if !allow_insert {
-			result.refusal = .Pin_Not_Found
-			return result
-		}
-		if pin_count >= pr.MAX_LEXICON_PINS {
-			result.refusal = .Too_Many_Pins
-			return result
-		}
-		pins[pin_count] = updated_pin
-		pin_count += 1
-		result.inserted = true
-		result.changed = true
-		result.new_tree_hash = updated_pin.tree_hash
-	} else {
-		old_pin := pins[found_index]
-		old_ref := old_pin.upstream_ref_bytes[:old_pin.upstream_ref_length]
-		new_ref := updated_pin.upstream_ref_bytes[:updated_pin.upstream_ref_length]
-		moved := old_pin.tree_hash != updated_pin.tree_hash ||
-		         old_pin.source_module_hash != updated_pin.source_module_hash ||
-		         !bytes_equal(old_ref, new_ref)
-		pins[found_index] = updated_pin
-		result.changed = moved
-		result.old_tree_hash = old_pin.tree_hash
-		result.new_tree_hash = updated_pin.tree_hash
-	}
-
-	written, format_ref := pr.pins_lex_format(pins[:pin_count], output)
-	if format_ref != .None {
-		result = Pin_Line_Update{refusal = format_ref}
-		return result
-	}
-
-	// Determine the exact 1-based line number of target_name inside the
-	// canonical "{\n  <sorted pin>\n}\n" layout (line 1 is "{", pins start on line 2).
-	rank := u32(0)
-	for index in 0 ..< pin_count {
-		candidate := &pins[index]
-		if compare_utf8_bytes(candidate.name_bytes[:candidate.name_length], target_name) < 0 {
-			rank += 1
-		}
-	}
-	result.changed_line_number = 2 + rank
-	result.written = written
-	result.refusal = .None
-	return result
 }
 
 // lexicon_enter_scope_validate checks every module and store of scope before

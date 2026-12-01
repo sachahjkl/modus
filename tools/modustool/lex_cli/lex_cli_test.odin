@@ -2,6 +2,7 @@ package lex_cli
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "core:testing"
 import "modustool:foundation"
 
@@ -66,4 +67,17 @@ lex_cli_lint_clean_and_dirty :: proc(t: ^testing.T) {
 	testing.expect_value(t, run_lex_cli({"lint", clean_path}), 0)
 	testing.expect_value(t, run_lex_cli({"lint", dirty_path}), foundation.EXIT_FAILURE)
 	testing.expect_value(t, run_lex_cli({"lint", clean_path, dirty_path}), foundation.EXIT_FAILURE)
+}
+
+// A file that is not Lex gives the refusal of the parser with its place,
+// never a refusal of the output that the evaluator wrote.
+@(test)
+lex_eval_of_a_text_that_is_not_lex_names_its_place :: proc(t: ^testing.T) {
+	for source in ([?]string{"hello world: not lex\n", "# A heading\n\nsome words\n"}) {
+		output, refusal := foundation.lex_evaluate_source("notes.lex", source, ".", context.temp_allocator)
+		testing.expect(t, output == nil)
+		testing.expectf(t, strings.has_prefix(refusal, "notes.lex:1:"), "the refusal %q names no place", refusal)
+		testing.expectf(t, strings.contains(refusal, "the text does not parse"), "the refusal %q is not the refusal of the parser", refusal)
+		testing.expectf(t, !strings.contains(refusal, "reader refuses"), "the refusal %q is a refusal of the output", refusal)
+	}
 }

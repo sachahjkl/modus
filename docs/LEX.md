@@ -308,15 +308,28 @@ lexicon {
 }
 ```
 
-`pins.lex` lives beside `lexicon.lex` and holds one canonical sorted record literal of resolved hashes. Only `lexicons.update` writes it; hand-edited hashes still verify against every fetched tree hash.
+`pins.lex` lives beside `lexicon.lex` and holds the pins in one canonical form: one pin for each input, in the byte order of the names, one field for each line, in the byte order of the field names. `lexicons.update` and `modustool pins update` write it; a hand-edited hash still fails against the tree that a fetch reads.
 
 ```lex
 // pins.lex (written by lexicons.update)
 {
-  gt = { tree = blake3:1111111111111111111111111111111111111111111111111111111111111111, source = blake3:2222222222222222222222222222222222222222222222222222222222222222, ref = "41" },
-  tool = { tree = blake3:3333333333333333333333333333333333333333333333333333333333333333, source = blake3:4444444444444444444444444444444444444444444444444444444444444444, ref = "a1b2c3" },
+  gt = {
+    address = "https://github.com/sachahjkl/gui_toolkit",
+    commit = "a2fced8cfaca4c44b980fabed8702575b2a9558e",
+    tree = blake3:1111111111111111111111111111111111111111111111111111111111111111,
+  },
+  tool = {
+    address = "https://example.org/tool",
+    branch = "main",
+    commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e",
+    tree = blake3:3333333333333333333333333333333333333333333333333333333333333333,
+  },
 }
 ```
+
+- **The fields of a pin**: `address`, `commit` and `tree` always; `branch` when the input follows the default branch, `version` for `newest_tag`, `signature` for a signed input, and `nix_archive_hash` on the host tier only. A field of another name is refused.
+- **A lexicon with no input** has the pins `{}`.
+- **One reader.** The text is read only by the evaluator of Lex. The tool on the host and the evaluation process on modus give the value to one reader, `modus:contract/lexicon_pins`, so a refusal of the text names its line and its column, and a refusal of a pin names the pin and the field. The service `lexicons` takes the evaluation of `pins.lex`, never its text.
 
 ### Applying plans, building recipes, and entering lexicons
 
@@ -335,7 +348,7 @@ Three separated services hold least authority (`src/library/modus/contract/plans
   - `recipes.configure_publisher(seed_hex)` sets the caller principal's Ed25519 cache publisher key from a 64-hex non-zero seed inside `recipes` and returns only the 64-hex public key.
   - `recipes.publish(recipe_hash)` verifies and uploads a locally realised recipe's output closure bottom-up over QUIC and then uploads its signed `Realisation_Record` to the caller principal's configured object cache, returning a `Publish_Result` record (`recipe`, `output`, `signer`, `objects_uploaded`, `objects_skipped`, `bytes_uploaded`).
 - **Lexicons (`lexicons` service):**
-  - `lexicons.inputs(p)` lists each pinned input with its tree hash and source provenance.
+  - `lexicons.pins(p)` lists each pinned input with its name, its tree hash and its commit.
   - `lexicons.update(p)` (or `lexicons.update(p, inputs.gt)`) runs each input's source resolver with a network grant restricted to that source's host and writes a new version of `pins.lex`.
   - `lexicons.enter(p)` starts a child console connected to the hashes in `console.modules` and granted only attenuated rights to stores already held by the caller. Nothing is installed globally.
   - `exit()` stops the child console and returns control to the parent console.

@@ -339,7 +339,6 @@ READ_ONLY_EXPORTS := [?]Read_Only_Export {
 	{"recipes", "realisations"},
 	{"lexicons", "status"},
 	{"lexicons", "active_console_count"},
-	{"lexicons", "pin_count"},
 	{"lexicons", "pins"},
 	{"monitor", "processes"},
 	{"monitor", "counts"},

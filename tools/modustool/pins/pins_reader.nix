@@ -14,7 +14,8 @@
 {fetch ? builtins.fetchTree}: pinsFile: let
   inherit (builtins) elemAt filter genList isString length listToAttrs match readFile split toString;
 
-  lines = filter isString (split "\n" (readFile pinsFile));
+  text = readFile pinsFile;
+  lines = filter isString (split "\n" text);
   count = length lines;
 
   refuse = number: expected:
@@ -57,6 +58,8 @@
   shape =
     if count < 3 || (count - 3) - pinCount * linesOfPin != 0
     then throw "pins.lex: the file is not in the canonical form of the lock (a { line, blocks of 6 lines, a } line). Run modustool pins update to write it again."
+    else if pinCount == 0
+    then throw "pins.lex: the file is not in the canonical form of the lock (a lock with no pin is {} on one line). Run modustool pins update to write it again."
     else if elemAt lines (count - 1) != ""
     then refuse count "a newline at the end"
     else builtins.seq (lineMatch 0 "[{]" "{") (lineMatch (count - 2) "[}]" "}");
@@ -74,13 +77,17 @@
     }
     // {modusTree = pin.tree;};
 in
-  builtins.seq shape (
-    if builtins.all (x: x) sorted
-    then
-      listToAttrs (map (pin: {
-          inherit (pin) name;
-          value = fetchPin pin;
-        })
-        pins)
-    else throw "pins.lex: the pins are not in the byte order of their names. Run modustool pins update to write it again."
-  )
+  # The canonical form of a lock with no pin is {} on one line.
+  if text == "{}\n"
+  then {}
+  else
+    builtins.seq shape (
+      if builtins.all (x: x) sorted
+      then
+        listToAttrs (map (pin: {
+            inherit (pin) name;
+            value = fetchPin pin;
+          })
+          pins)
+      else throw "pins.lex: the pins are not in the byte order of their names. Run modustool pins update to write it again."
+    )

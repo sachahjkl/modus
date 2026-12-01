@@ -1,9 +1,11 @@
 #+build !freestanding
 package lexicons_core
 
+import "core:strings"
 import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
+import "modus:contract/lexicon_pins"
 import pr "modus:contract/plans_recipes"
 
 @(private = "file")
@@ -23,14 +25,6 @@ lexicon_evaluation_bytes :: proc(buffer: []u8) -> int {
 	return writer.written
 }
 
-@(private = "file")
-pins_text :: proc(buffer: []u8) -> int {
-	pins: [2]pr.Pin_Entry
-	pins[0], _ = pr.pin_entry_make("kernel", loaded_hash(1), loaded_hash(2))
-	pins[1], _ = pr.pin_entry_make("odin", loaded_hash(3), loaded_hash(4))
-	written, _ := pr.pins_lex_format(pins[:], buffer)
-	return written
-}
 
 @(test)
 an_update_moves_one_input_as_one_line :: proc(t: ^testing.T) {
@@ -43,26 +37,29 @@ an_update_moves_one_input_as_one_line :: proc(t: ^testing.T) {
 	defer free(store)
 	evaluation: [512]u8
 	evaluation_length := lexicon_evaluation_bytes(evaluation[:])
-	pins: [pr.MAX_PINS_LEX_BYTES]u8
-	pins_length := pins_text(pins[:])
+	pins := lexicons_test_pins_evaluation(lexicons_test_pins_text(loaded_hash(2), loaded_hash(4)))
 	kernel := transmute([]u8)string("kernel")
-	count, refusal := load_lexicon(table, state, 1, kernel, evaluation[:evaluation_length], pins[:pins_length])
+	count, refusal := load_lexicon(table, state, 1, kernel, evaluation[:evaluation_length], pins)
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
 	testing.expect_value(t, count, 2)
 	_, registered := lookup_lexicon(state, "kernel")
 	testing.expect(t, registered, "a loaded lexicon is registered for enter")
 
-	old_text, new_text: [pr.MAX_PINS_LEX_BYTES]u8
+	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
 	outcome: Pin_Update_Outcome
 	outcome, refusal = update_pin(table, state, 1, kernel, transmute([]u8)string("odin"), loaded_hash(9), old_text[:], new_text[:])
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
 	testing.expect_value(t, outcome.changed_lines, 1)
-	testing.expect_value(t, outcome.line_number, 3)
+	// The tree of odin is line 10: "{", five lines of kernel, then the
+	// name, the address and the commit of odin.
+	testing.expect_value(t, outcome.line_number, 10)
+	testing.expect(t, string(outcome.new_line) == strings.concatenate({"    tree = blake3:", hash_hex(loaded_hash(9)), ","}, context.temp_allocator), "the new line is the tree of odin")
 	testing.expect(t, outcome.old_tree_hash == loaded_hash(4), "the old tree of the input")
 	testing.expect(t, outcome.new_tree_hash == loaded_hash(9), "the new tree of the input")
 	lexicon := find_loaded(table, 1, kernel)
-	testing.expect(t, lexicon.pins[1].tree_hash == loaded_hash(9), "the pin moved")
-	testing.expect(t, lexicon.pins[1].source_module_hash == loaded_hash(3), "the source module of the pin stays")
+	testing.expect(t, lexicon.pins[1].tree == loaded_hash(9), "the pin moved")
+	testing.expect(t, lexicon_pins.pin_commit(&lexicon.pins[1]) == LEXICONS_TEST_COMMIT, "the commit of the pin stays")
+	testing.expect(t, lexicon.pins[0].tree == loaded_hash(2), "the other pin stays")
 
 	outcome, refusal = update_pin(table, state, 1, kernel, transmute([]u8)string("odin"), loaded_hash(9), old_text[:], new_text[:])
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
@@ -80,12 +77,11 @@ an_update_refuses_and_leaves_the_pins :: proc(t: ^testing.T) {
 	defer free(store)
 	evaluation: [512]u8
 	evaluation_length := lexicon_evaluation_bytes(evaluation[:])
-	pins: [pr.MAX_PINS_LEX_BYTES]u8
-	pins_length := pins_text(pins[:])
+	pins := lexicons_test_pins_evaluation(lexicons_test_pins_text(loaded_hash(2), loaded_hash(4)))
 	kernel := transmute([]u8)string("kernel")
-	load_lexicon(table, state, 1, kernel, evaluation[:evaluation_length], pins[:pins_length])
+	load_lexicon(table, state, 1, kernel, evaluation[:evaluation_length], pins)
 	before := find_loaded(table, 1, kernel).pins
-	old_text, new_text: [pr.MAX_PINS_LEX_BYTES]u8
+	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
 
 	cases := [?]struct {
 		principal: u64,
@@ -122,9 +118,8 @@ a_refused_load_changes_no_lexicon :: proc(t: ^testing.T) {
 	evaluation: [512]u8
 	evaluation_length := lexicon_evaluation_bytes(evaluation[:])
 	kernel := transmute([]u8)string("kernel")
-	bad_pins := "{ kernel = nonsense }"
-	_, refusal := load_lexicon(table, state, 1, kernel, evaluation[:evaluation_length], transmute([]u8)bad_pins)
-	testing.expect(t, refusal != .None, "a damaged pins.lex is refused")
+	_, refusal := load_lexicon(table, state, 1, kernel, evaluation[:evaluation_length], lexicons_test_pins_evaluation("{ kernel = nonsense }"))
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Pins_Refused)
 	testing.expect(t, find_loaded(table, 1, kernel) == nil, "a refused load keeps no lexicon")
 	_, refusal = load_lexicon(table, state, 1, kernel, evaluation[:10], nil)
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Bad_Evaluation)
@@ -140,4 +135,15 @@ a_refused_load_changes_no_lexicon :: proc(t: ^testing.T) {
 	name[1] = 'a'
 	_, refusal = load_lexicon(table, state, 1, name[:], evaluation[:evaluation_length], nil)
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
+}
+
+@(private = "file")
+hash_hex :: proc(hash: blake3.Hash) -> string {
+	digits := "0123456789abcdef"
+	text := make([]u8, 2 * len(hash), context.temp_allocator)
+	for value, index in hash {
+		text[2 * index] = digits[value >> 4]
+		text[2 * index + 1] = digits[value & 0x0F]
+	}
+	return string(text)
 }

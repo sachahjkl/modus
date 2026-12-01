@@ -68,7 +68,7 @@ The tool evaluates `lexicon.lex` with the one evaluator (`lex_evaluator.declarat
 
 ### The canonical pins form
 
-`modustool pins update` writes `pins.lex` in one canonical form, the same bytes for the same pins:
+`modustool pins update` writes `pins.lex` in one canonical form, the same bytes for the same pins. The service `lexicons` writes the same form for `lexicons.update`: one reader and one writer, in the contract package `modus:contract/lexicon_pins`, which the tool and the service share.
 
 ```
 {
@@ -81,17 +81,18 @@ The tool evaluates `lexicon.lex` with the one evaluator (`lex_evaluator.declarat
 }
 ```
 
-- The pins in the byte order of their names; one pin for each block; one field for each line, in the byte order of the field names; two spaces of indentation; a comma after each field and each pin; one newline at the end. No pin is `{` and `}` on two lines.
+- The pins in the byte order of their names; one pin for each block; one field for each line, in the byte order of the field names; two spaces of indentation; a comma after each field and each pin; one newline at the end. A lock with no pin is `{}` on one line, which `modustool lex lint` accepts: a record that is the whole value of its file gives no `empty_record`.
 - No comment, no `let`, no expression: text literals and one hash literal only. A text holds no quote, no backslash, no `$` and no control character, so a literal is its bytes with no escape.
 - The canonical form is a formatted form: `modustool lex fmt --check pins.lex` accepts it.
+- **One reader, at one border.** The text is read only by the evaluator of Lex. Its canonical output crosses into `lexicon_pins.pins_read`, which gives typed pins or the first fault. A text that does not evaluate is refused with its line and its column; a pin of a wrong form is refused with the name of the pin and of the field, as the canonical output of a value holds no place. The service takes the evaluation of `pins.lex` from the evaluation process and keeps the pins in that output form, so it parses no text.
 - **`pins check` refuses a `pins.lex` that is not byte for byte its canonical rewrite.** It reads the file with the one evaluator, writes the pins again in the canonical form, and compares the bytes. A hand edit that keeps the form passes the comparison and then fails on its hash at the fetch; a hand edit that changes the form fails here.
 
-The fields of a pin:
+The fields of a pin, of which `address`, `commit` and `tree` are in each pin. `branch`, `version` and `signature` come with the source functions on modus ([../features/lexicon_inputs.md](../features/lexicon_inputs.md), "What `pins.lex` records"); the host tier writes none of them, and refuses them, as the Nix reader does not read them:
 
-- **`address`**: the place that the fetch reads, the HTTPS address of the git repository. The pin holds it so that a reader of `pins.lex` alone (the Nix reader) can fetch; `pins check` refuses an address that is not the one that `lexicon.lex` gives.
+- **`address`**: the place that the fetch reads, the HTTPS address of the git repository. On the host tier, a repository of GitHub only. The pin holds it so that a reader of `pins.lex` alone (the Nix reader) can fetch; `pins check` refuses an address that is not the one that `lexicon.lex` gives.
 - **`commit`**: the commit that the reference named at the resolve, 40 lower case hexadecimal digits. Provenance, as in [../features/declarations.md](../features/declarations.md).
 - **`tree`**: the BLAKE3 tree hash of the tree of the commit, in the canonical tree format of modus (`modus:contract/tree_hash`). It is the identity of the input for modus: the value that the native fetcher checks.
-- **`nix_archive_hash`**: the SHA-256 of the Nix archive of the same tree, as Nix writes it (`sha256-` and 44 characters of base64). Nix needs it: a pure fetch at evaluation is refused with no such hash, and Nix checks its own hash only.
+- **`nix_archive_hash`**: the SHA-256 of the Nix archive of the same tree, as Nix writes it (`sha256-` and 44 characters of base64). Only the host tier writes it, and each pin of the host tier holds it. Nix needs it: a pure fetch at evaluation is refused with no such hash, and Nix checks its own hash only.
 
 **Why two hashes of one tree.** Nix and modus hash a tree in two formats, and neither can check the hash of the other. The tree hash is the identity, and the one that stays: when Nix no longer fetches, `nix_archive_hash` leaves the pin and `tree` does not change. Both come from one resolve, from one copy of the tree, so they name the same bytes.
 
@@ -112,11 +113,11 @@ With no network: `lexicon.lex` evaluates and each input names one reference of a
 
 ### How Nix reads `pins.lex`
 
-`tools/modustool/pins/pins_reader.nix` reads `pins.lex` line by line with `builtins.split` and `builtins.match`. It accepts only the canonical pins form: it checks every line and the order of the names before it gives any pin, and throws on another line with its number and the form that it expected. An address is a repository of GitHub only, the set that the tool keeps. For each pin it calls the fetch that it takes as its argument, by default `builtins.fetchTree { type = "git"; url = address; rev = commit; narHash = nix_archive_hash; shallow = true; }`, and adds `modusTree`, the tree hash. `flake.nix` gives the result as `lexpkgsSource`, the tree of the input `lexpkgs`.
+`tools/modustool/pins/pins_reader.nix` reads `pins.lex` line by line with `builtins.split` and `builtins.match`. It accepts only the canonical pins form: it checks every line and the order of the names before it gives any pin, and throws on another line with its number and the form that it expected. `{}` on one line gives no pin. An address is a repository of GitHub only, the set that the tool keeps. For each pin it calls the fetch that it takes as its argument, by default `builtins.fetchTree { type = "git"; url = address; rev = commit; narHash = nix_archive_hash; shallow = true; }`, and adds `modusTree`, the tree hash. `flake.nix` gives the result as `lexpkgsSource`, the tree of the input `lexpkgs`.
 
 - **Why the reader beside the writer.** The format and its readers change together; the folder of the package of the tool holds them.
 - **Why `fetchTree` and not `fetchGit`.** `fetchGit` applies `export-ignore` since Nix 2.20, so its tree is not the tree of the commit; `nix flake prefetch`, which gives the hash, fetches as `fetchTree` does.
-- **What proves it.** Each reader is checked on its own side. `pins check` proves that the evaluator reads `pins.lex` and that the file is canonical. The check `pins-reader` of the flake (`pins_reader_check.nix`) runs the Nix reader with a stub fetch and no network: on the `pins.lex` of the repository, on a file of two pins whose names and commits it knows, and on each form that it must refuse (line ends of CR, no final newline, two fields swapped, names out of order, a name twice, an address that is not GitHub, a commit of 39 digits, `{}` on one line). No test reads one file with both readers and compares them.
+- **What proves it.** Each reader is checked on its own side. `pins check` proves that the evaluator reads `pins.lex` and that the file is canonical. The check `pins-reader` of the flake (`pins_reader_check.nix`) runs the Nix reader with a stub fetch and no network: on the `pins.lex` of the repository, on a file of two pins whose names and commits it knows, and on each form that it must refuse (line ends of CR, no final newline, two fields swapped, names out of order, a name twice, an address that is not GitHub, a commit of 39 digits, a lock with no pin on two lines or with no final newline). No test reads one file with both readers and compares them.
 
 ### Which inputs move
 
@@ -140,12 +141,13 @@ With no network: `lexicon.lex` evaluates and each input names one reference of a
 - **The tree hash comes from the copy of Nix in the store.** The folder that `nix flake prefetch` writes is the tree of the commit with no `.git` and no `export-ignore` applied; a tree with submodules is refused. The native fetcher must write the same tree; a difference shows as another tree hash for one commit.
 - **The order of the names in a tree** is the byte order of UTF-8, the order of `tree_hash`, which is not the order of a listing of the host.
 - **A tag that the host moves** changes the commit at the next `pins update`; the line of `commit` shows it in the review.
-- **Two forms of `pins.lex` exist today.** The service `lexicons` writes and reads pins with the fields `tree`, `source` and `ref`, through a reader of its own (`pins_lex_parse` in `src/library/modus/contract/plans_recipes/lexicons.odin`), which the audit of unfinished code found. When that reader moves to the one evaluator, the service takes the canonical pins form of this file, less `nix_archive_hash`.
+- **The contract keeps its own list of the words of Lex.** A contract package imports no support package, so `lexicon_pins` cannot ask the parser whether a name is a word of Lex. A host test of the tool compares the two lists.
+- **A form refusal has no line.** The canonical output of an evaluation holds values, not places. A refusal of the evaluation names its line and its column; a pin of a wrong form names the pin and the field, which find the line in a canonical file.
 - **`lexpkgs` has its own `pins.lex`** with other fields (the metadata of its packages). It is not in the canonical pins form, and the host tier never reads it.
 - **The first evaluation of `lexpkgsSource`** fetches from GitHub; later ones read the store.
 
 ## State
 
-Built: `lexicon.lex` and `pins.lex` at the root with the input `lexpkgs`; the package `tools/modustool/pins` (the host catalog, the read of both files through the evaluator, the canonical pins form and its writer, the tree hash of a folder, `pins update` and `pins check`); `pins check` in `modustool check static`; the Nix reader and its check `pins-reader`, and `lexpkgsSource` in `flake.nix`; the cut of a large folder in `tree_hash`, which the freeze of the storage service and the tool share.
+Built: `lexicon.lex` and `pins.lex` at the root with the input `lexpkgs`; the contract package `lexicon_pins` (the typed pins, the one reader of the evaluation of `pins.lex`, the writers of the canonical text and of the canonical output), which the tool and the service `lexicons` share; the package `tools/modustool/pins` (the host catalog, the read of both files through the evaluator, the rules of the host tier, the tree hash of a folder, `pins update` and `pins check`); `pins check` in `modustool check static`; the Nix reader and its check `pins-reader`, and `lexpkgsSource` in `flake.nix`; the cut of a large folder in `tree_hash`, which the freeze of the storage service and the tool share.
 
-Left: the sources of `flake.nix` that move to `lexicon.lex` (the Odin fork, the C works of `src/outside`, the fonts), the other source kinds when an input needs them, and the native tier of [../features/sources_over_https.md](../features/sources_over_https.md), which reads the same two files.
+Left: `lexicons.update` on modus moves the tree of a pin and keeps its commit, until the resolve of the source functions writes both; the sources of `flake.nix` that move to `lexicon.lex` (the Odin fork, the C works of `src/outside`, the fonts), the other source kinds when an input needs them, and the native tier of [../features/sources_over_https.md](../features/sources_over_https.md), which reads the same two files.

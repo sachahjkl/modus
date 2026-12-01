@@ -11,6 +11,7 @@ import "modus:console_language"
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
 import "modus:contract/plans_recipes"
+import "modus:contract/text_encoding"
 import "modus:hash_table"
 import "modus:lex_parser"
 
@@ -614,7 +615,7 @@ declaration_evaluate :: proc "contextless" (ws: ^Declaration_Workspace, source: 
 			line         = r.place.line,
 			column       = r.place.column,
 			offset       = r.place.offset,
-			detail       = lex_parser.node_text(&ws.trees[0], ws.trees[0].root),
+			detail       = parse_refusal_detail(source, int(r.place.offset)),
 		}
 	}
 	ws.tree_count = 1
@@ -876,6 +877,25 @@ parse_refusal_to_failure_kind :: proc "contextless" (r: lex_parser.Refusal) -> d
 		return .Parse_Error
 	}
 	return .Parse_Error
+}
+
+// parse_refusal_detail gives the rest of the line at the place of a parse
+// refusal. The detail of a refusal crosses the border as one text, which
+// holds no line end and no control character; a source that is not UTF-8
+// at that place gives no detail rather than bytes that the reader refuses.
+parse_refusal_detail :: proc "contextless" (source: string, offset: int) -> string {
+	if offset < 0 || offset >= len(source) {
+		return ""
+	}
+	end := offset
+	for end < len(source) && source[end] >= 0x20 && source[end] != 0x7F {
+		end += 1
+	}
+	rest := source[offset:end]
+	if !text_encoding.text_valid(transmute([]u8)rest) {
+		return ""
+	}
+	return rest
 }
 
 @(private)
@@ -1555,7 +1575,7 @@ decl_load_source_into_chunk :: proc "contextless" (ws: ^Declaration_Workspace, s
 		if r.refusal == .Nodes_Full {
 			ws.exhausted = .Nodes
 		}
-		decl_host_fail(ws, parse_refusal_to_failure_kind(r.refusal), lex_parser.node_text(tree, tree.root), r.place)
+		decl_host_fail(ws, parse_refusal_to_failure_kind(r.refusal), parse_refusal_detail(source, int(r.place.offset)), r.place)
 		return {}, false
 	}
 	ws.nodes_used += tree.node_count

@@ -46,7 +46,15 @@
     }
     {
       name = "an empty lock reads";
-      ok = attrNames (readText "{\n}\n") == [];
+      ok = attrNames (readText "{}\n") == [];
+    }
+    {
+      name = "an empty lock on two lines is refused";
+      ok = refused "{\n}\n";
+    }
+    {
+      name = "an empty lock with no final newline is refused";
+      ok = refused "{}";
     }
     {
       name = "CR line endings are refused";
@@ -75,10 +83,6 @@
     {
       name = "a commit of 39 digits is refused";
       ok = refused (lock (pinLines "alpha" "https://github.com/a/alpha" "111111111111111111111111111111111111111"));
-    }
-    {
-      name = "{} on one line is refused";
-      ok = refused "{}\n";
     }
   ];
   failed = filter (case: !case.ok) cases;

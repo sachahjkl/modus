@@ -1,10 +1,9 @@
 // Delegated lexicons service implementing Role.Lexicons
 // (src/md/features/declarations.md, "The services of the declarations").
 //
-// Reads pins.lex for lexicons.inputs, coordinates canonical pins.lex-only
-// updates through the unified Source_Resolver contract for lexicons.update,
-// and manages ephemeral child console contexts for lexicons.enter and exit
-// with zero installed state.
+// Keeps the loaded lexicons and their pins for lexicons.load, update and
+// pins (exports.odin), and manages ephemeral child console contexts for
+// lexicons.enter and exit with zero installed state.
 package lexicons_service
 
 import "base:intrinsics"
@@ -19,7 +18,6 @@ import "modus:system"
 
 // Status record returned by the status() export.
 Lexicons_Status :: struct {
-	total_inputs_queries: i64,
 	total_updates:        i64,
 	total_enters:         i64,
 	total_exits:          i64,
@@ -34,8 +32,6 @@ service_region_base: [^]u8
 service_region_bytes: u64
 
 // Private BSS buffers for copy-then-check reading of shared memory.
-copied_pins_lex: [pr.MAX_PINS_LEX_BYTES]u8
-staged_pins: [pr.MAX_LEXICON_PINS]pr.Pin_Entry
 copied_development_spec: pr.Lexicon_Development_Spec
 copied_caller_stores: [pr.MAX_DEVELOPMENT_STORES]pr.Lexicon_Development_Store
 staged_console_ctx: lexicons_core.Child_Console_Context
@@ -66,7 +62,6 @@ status :: proc "c" (result: ^Lexicons_Status, error: ^errors.Error_Record) -> ca
 		return outcome
 	}
 	result^ = {
-		total_inputs_queries = i64(service_state.counters.total_inputs_queries),
 		total_updates        = i64(service_state.counters.total_updates),
 		total_enters         = i64(service_state.counters.total_enters),
 		total_exits          = i64(service_state.counters.total_exits),
@@ -83,17 +78,6 @@ active_console_count :: proc "c" (error: ^errors.Error_Record) -> (outcome: call
 		return call_outcome.fail(error, .Wrong_State, .State, .Requests)
 	}
 	return .Succeeded, i64(service_state.counters.active_consoles)
-}
-
-// pin_count returns the pins of the last pins.lex that a command List_Inputs
-// read whole, or 0 before the first one. A pins.lex that the service refuses
-// does not change it.
-@(export)
-pin_count :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
-	if !service_state.initialized {
-		return call_outcome.fail(error, .Wrong_State, .State, .Requests)
-	}
-	return .Succeeded, i64(service_state.counters.last_pin_count)
 }
 
 @(private = "file")
@@ -119,60 +103,6 @@ handle_command :: proc "contextless" (command: ring.Record) {
 				kind   = u32(pr.Service_Ring_Status.Bad_Command),
 				tag    = command.tag,
 				values = errors.ring_fail(command.kind, .Unsupported, .None, 0, i64(command.kind)),
-			},
-		)
-	case .List_Inputs:
-		pins_offset := command.values[0]
-		pins_length := command.values[1]
-		out_offset := command.values[2]
-		if pins_length == 0 || pins_length > pr.MAX_PINS_LEX_BYTES || !region_range_valid(pins_offset, pins_length) {
-			ring.push(
-				&service_ring.completions,
-				ring.Record{
-					kind   = u32(pr.Service_Ring_Status.Bad_Command),
-					tag    = command.tag,
-					values = errors.ring_fail(command.kind, .Out_Of_Range, .Bytes, 1, i64(pins_length), pr.MAX_PINS_LEX_BYTES),
-				},
-			)
-			return
-		}
-		intrinsics.mem_copy_non_overlapping(&copied_pins_lex[0], rawptr(&service_region_base[pins_offset]), int(pins_length))
-		count, refusal := lexicons_core.list_inputs(&service_state, copied_pins_lex[:pins_length], staged_pins[:])
-		if refusal != .None {
-			system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
-			ring.push(
-				&service_ring.completions,
-				ring.Record{
-					kind   = u32(pr.Service_Ring_Status.Refused),
-					tag    = command.tag,
-					values = {u64(refusal), 0, 0, 0, 0, 0, 0},
-				},
-			)
-			return
-		}
-		if count > 0 {
-			byte_len := u64(count) * size_of(pr.Pin_Entry)
-			if region_range_valid(out_offset, byte_len) {
-				intrinsics.mem_copy_non_overlapping(rawptr(&service_region_base[out_offset]), &staged_pins[0], int(byte_len))
-			}
-		}
-		ring.push(
-			&service_ring.completions,
-			ring.Record{
-				kind   = u32(pr.Service_Ring_Status.Ok),
-				tag    = command.tag,
-				values = {u64(count), 0, 0, 0, 0, 0, 0},
-			},
-		)
-	case .Update_Pins:
-		// Without an attached source resolver module on the ring, refuse cleanly.
-		system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(pr.Lexicon_Refusal.Bad_Resolver_Status)})
-		ring.push(
-			&service_ring.completions,
-			ring.Record{
-				kind   = u32(pr.Service_Ring_Status.Refused),
-				tag    = command.tag,
-				values = {u64(pr.Lexicon_Refusal.Bad_Resolver_Status), 0, 0, 0, 0, 0, 0},
 			},
 		)
 	case .Enter_Lexicon:

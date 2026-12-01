@@ -886,7 +886,7 @@ Do not use: lock file, lock entry, `flake.lock`, pinned key (for this).
 
 The canonical pins form is the one text of `pins.lex` that a tool writes for a set of pins: one pin for each block, one field for each line, in the byte order of the names, with no comment and no expression.
 
-`modustool pins update` writes it, and `modustool pins check` refuses a `pins.lex` that is not byte for byte its canonical rewrite. The reader of `pins.lex` in Nix reads this form only, line by line, so it needs no parser of Lex. The form is a formatted Lex text: `modustool lex fmt` leaves it as it is. A pin of this form holds `address`, `commit`, `nix_archive_hash` and `tree`.
+`modustool pins update` and `lexicons.update` write it with one writer, the contract package `lexicon_pins`, and `modustool pins check` refuses a `pins.lex` that is not byte for byte its canonical rewrite. The reader of `pins.lex` in Nix reads this form only, line by line, so it needs no parser of Lex. A pin holds `address`, `commit` and `tree`, and the other fields that its resolve wrote. A lexicon with no input has the pins `{}`.
 
 The design: `src/md/infrastructure/host_pins.md`.
 

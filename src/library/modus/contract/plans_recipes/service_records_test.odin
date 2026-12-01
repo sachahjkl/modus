@@ -2,9 +2,11 @@
 #+build !modus
 package plans_recipes
 
+import "core:strings"
 import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
+import "modus:contract/lexicon_pins"
 import "modus:contract/object_cache"
 import "modus:contract/tree_hash"
 import "modus:contract/value_kinds"
@@ -478,17 +480,22 @@ pins_lex_line_difference_counts_each_changed_line :: proc(t: ^testing.T) {
 
 @(test)
 pins_lex_update_changes_one_line_of_the_canonical_form :: proc(t: ^testing.T) {
-	pins: [2]Pin_Entry
-	pins[0], _ = pin_entry_make("kernel", blake3.Hash(row_hash(1)), blake3.Hash(row_hash(2)))
-	pins[1], _ = pin_entry_make("odin", blake3.Hash(row_hash(3)), blake3.Hash(row_hash(4)), "v1")
-	old_text, new_text: [MAX_PINS_LEX_BYTES]u8
-	old_length, _ := pins_lex_format(pins[:], old_text[:])
-	pins[1].tree_hash = blake3.Hash(row_hash(5))
-	new_length, _ := pins_lex_format(pins[:], new_text[:])
+	COMMIT :: "6e8a012f30289ebcf888dd6f41e99ace06f3b84e"
+	pins: [2]lexicon_pins.Pin
+	pins[0], _, _ = lexicon_pins.pin_make("kernel", "https://github.com/sachahjkl/modus", COMMIT, blake3.Hash(row_hash(2)))
+	pins[1], _, _ = lexicon_pins.pin_make("odin", "https://github.com/sachahjkl/odin", COMMIT, blake3.Hash(row_hash(4)))
+	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
+	old_length, _ := lexicon_pins.pins_write_text(pins[:], old_text[:])
+	pins[1].tree = blake3.Hash(row_hash(5))
+	new_length, _ := lexicon_pins.pins_write_text(pins[:], new_text[:])
 	changed, line_number, _, new_line := pins_lex_line_difference(old_text[:old_length], new_text[:new_length])
 	testing.expect_value(t, changed, 1)
-	testing.expect_value(t, line_number, 3)
-	testing.expect(t, len(new_line) > 0 && new_line[2] == 'o', "the line of odin moved")
+	testing.expect_value(t, line_number, 10)
+	testing.expect(t, strings.has_prefix(string(new_line), "    tree = blake3:"), "the tree of odin moved")
+	row := pin_row_of_pin(&pins[1])
+	length, ok := text_field_length(row.name[:])
+	testing.expect(t, ok && string(row.name[:length]) == "odin")
+	testing.expect(t, string(row.commit[:]) == COMMIT && blake3.Hash(row.tree_hash) == blake3.Hash(row_hash(5)))
 }
 
 @(private = "file")

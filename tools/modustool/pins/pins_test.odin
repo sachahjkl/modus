@@ -6,7 +6,9 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 import "modus:contract/blake3"
+import "modus:contract/lexicon_pins"
 import "modus:contract/tree_hash"
+import "modus:lex_parser"
 import "modus:lex_tools"
 
 @(private = "file")
@@ -50,6 +52,16 @@ expect_refusal :: proc(t: ^testing.T, lexicon_text, pins_text: string, wanted: P
 	testing.expect(t, problem_sentence(problem) != "", loc = loc)
 }
 
+// expect_pin_refusal checks a refusal of the reader of the contract, which
+// the tool gives as Pin_Refused.
+@(private = "file")
+expect_pin_refusal :: proc(t: ^testing.T, lexicon_text, pins_text: string, wanted: lexicon_pins.Pins_Refusal, loc := #caller_location) -> lexicon_pins.Pins_Problem {
+	_, _, problem := pins_check(lexicon_text, pins_text)
+	testing.expectf(t, problem.refusal == .Pin_Refused && problem.pin_problem.refusal == wanted, "refusal %v %v, wanted Pin_Refused %v (%s)", problem.refusal, problem.pin_problem.refusal, wanted, problem_sentence(problem), loc = loc)
+	testing.expect(t, problem_sentence(problem) != "", loc = loc)
+	return problem.pin_problem
+}
+
 // A pin with each field of a wrong form is refused, before any pin is
 // accepted: the edges of each format first.
 @(test)
@@ -59,32 +71,41 @@ pins_refuse_each_field_of_a_wrong_form :: proc(t: ^testing.T) {
 	nix_hash := "\"" + NIX_HASH + "\""
 	tree := "blake3:" + TREE_HEX
 
-	// A pin with no commit.
+	// A pin with no commit, and a pin of the host with no Nix archive hash.
 	no_commit := strings.concatenate({"{\n  lexpkgs = {\n    address = ", address, ",\n    nix_archive_hash = ", nix_hash, ",\n    tree = ", tree, ",\n  },\n}\n"}, context.temp_allocator)
-	expect_refusal(t, LEXICON, no_commit, .Field_Missing)
-	// A field that no pin has.
+	missing := expect_pin_refusal(t, LEXICON, no_commit, .Field_Missing)
+	testing.expect(t, missing.pin == "lexpkgs" && missing.field == "commit")
+	no_nix_hash := strings.concatenate({"{\n  lexpkgs = {\n    address = ", address, ",\n    commit = ", commit, ",\n    tree = ", tree, ",\n  },\n}\n"}, context.temp_allocator)
+	expect_refusal(t, LEXICON, no_nix_hash, .Field_Missing)
+	// A field of the one form that the Nix reader of the host does not read.
 	extra := strings.concatenate({"{\n  lexpkgs = {\n    address = ", address, ",\n    branch = \"main\",\n    commit = ", commit, ",\n    nix_archive_hash = ", nix_hash, ",\n    tree = ", tree, ",\n  },\n}\n"}, context.temp_allocator)
 	expect_refusal(t, LEXICON, extra, .Field_Unknown)
+	// A field that no pin has: the fields of the old form of the service.
+	old_form := strings.concatenate({"{\n  lexpkgs = {\n    ref = \"main\",\n    source = ", tree, ",\n    tree = ", tree, ",\n  },\n}\n"}, context.temp_allocator)
+	unknown := expect_pin_refusal(t, LEXICON, old_form, .Field_Unknown)
+	testing.expect_value(t, unknown.field, "ref")
 
 	// A commit of 39 digits, of 41, with an upper case digit, with a letter past f, empty.
 	for bad in ([?]string{COMMIT[:39], COMMIT + "0", "A" + COMMIT[1:], "g" + COMMIT[1:], ""}) {
-		expect_refusal(t, LEXICON, pin_text("lexpkgs", address, strings.concatenate({"\"", bad, "\""}, context.temp_allocator), nix_hash, tree), .Commit_Not_Valid)
+		expect_pin_refusal(t, LEXICON, pin_text("lexpkgs", address, strings.concatenate({"\"", bad, "\""}, context.temp_allocator), nix_hash, tree), .Commit_Not_Valid)
 	}
 	// A commit given as a hash, not a text.
-	expect_refusal(t, LEXICON, pin_text("lexpkgs", address, tree, nix_hash, tree), .Field_Wrong_Kind)
+	expect_pin_refusal(t, LEXICON, pin_text("lexpkgs", address, tree, nix_hash, tree), .Field_Wrong_Kind)
 
 	// A tree hash of 63 digits, of 65, in upper case, of another algorithm:
 	// the one parser refuses the literal.
 	for bad in ([?]string{"blake3:" + TREE_HEX[:63], "blake3:" + TREE_HEX + "0", strings.concatenate({"blake3:", strings.to_upper(TREE_HEX, context.temp_allocator)}, context.temp_allocator), "sha256:" + TREE_HEX}) {
-		expect_refusal(t, LEXICON, pin_text("lexpkgs", address, commit, nix_hash, bad), .Evaluation_Refused)
+		refused := expect_pin_refusal(t, LEXICON, pin_text("lexpkgs", address, commit, nix_hash, bad), .Evaluation_Refused)
+		// The literal is on line 6 of the pin text: the refusal names its place.
+		testing.expectf(t, refused.line == 6 && refused.column > 0, "%q: place %d:%d", bad, refused.line, refused.column)
 	}
 	// A tree hash given as a text.
-	expect_refusal(t, LEXICON, pin_text("lexpkgs", address, commit, nix_hash, "\"blake3:" + TREE_HEX + "\""), .Field_Wrong_Kind)
+	expect_pin_refusal(t, LEXICON, pin_text("lexpkgs", address, commit, nix_hash, "\"blake3:" + TREE_HEX + "\""), .Field_Wrong_Kind)
 
 	// A Nix archive hash with no padding, one character short, of another
 	// algorithm, with a character outside base64, in hexadecimal.
 	for bad in ([?]string{NIX_HASH[:len(NIX_HASH) - 1] + "A", NIX_HASH[1:], "sha512-" + NIX_HASH[7:], NIX_HASH[:20] + "-" + NIX_HASH[21:], "sha256:" + TREE_HEX}) {
-		expect_refusal(t, LEXICON, pin_text("lexpkgs", address, commit, strings.concatenate({"\"", bad, "\""}, context.temp_allocator), tree), .Nix_Archive_Hash_Not_Valid)
+		expect_pin_refusal(t, LEXICON, pin_text("lexpkgs", address, commit, strings.concatenate({"\"", bad, "\""}, context.temp_allocator), tree), .Nix_Archive_Hash_Not_Valid)
 	}
 
 	// An address of another host, with no repository name, with a quote or
@@ -92,15 +113,18 @@ pins_refuse_each_field_of_a_wrong_form :: proc(t: ^testing.T) {
 	// address, and its text is not the canonical form.
 	expect_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://gitlab.com/sachahjkl/lexpkgs\"", commit, nix_hash, tree), .Address_Not_Valid)
 	expect_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://github.com/sachahjkl\"", commit, nix_hash, tree), .Address_Not_Valid)
-	expect_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://github.com/sachahjkl/lex\\\"pkgs\"", commit, nix_hash, tree), .Text_Not_Literal)
-	expect_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://github.com/sachahjkl/lex\\$pkgs\"", commit, nix_hash, tree), .Text_Not_Literal)
+	expect_pin_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://github.com/sachahjkl/lex\\\"pkgs\"", commit, nix_hash, tree), .Text_Not_Literal)
+	expect_pin_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://github.com/sachahjkl/lex\\$pkgs\"", commit, nix_hash, tree), .Text_Not_Literal)
 	expect_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://github.com/$" + "{\"sachahjkl\"}/lexpkgs\"", commit, nix_hash, tree), .Not_Canonical)
 
 	// A name with an upper case letter, which the Nix reader does not match.
-	expect_refusal(t, LEXICON, pin_text("Lexpkgs", address, commit, nix_hash, tree), .Name_Not_Valid)
+	expect_pin_refusal(t, LEXICON, pin_text("Lexpkgs", address, commit, nix_hash, tree), .Name_Not_Valid)
 	// A pin that is not a record, and a lock that is not a record.
-	expect_refusal(t, LEXICON, "{\n  lexpkgs = \"main\",\n}\n", .Pin_Not_A_Record)
-	expect_refusal(t, LEXICON, "\"lexpkgs\"\n", .Not_A_Record)
+	expect_pin_refusal(t, LEXICON, "{\n  lexpkgs = \"main\",\n}\n", .Pin_Not_A_Record)
+	expect_pin_refusal(t, LEXICON, "\"lexpkgs\"\n", .Not_A_Record)
+	// A text that is not Lex: the refusal of the parser, with its place.
+	not_lex := expect_pin_refusal(t, LEXICON, "lexpkgs: pinned\n", .Evaluation_Refused)
+	testing.expect(t, not_lex.line == 1 && not_lex.column > 0)
 }
 
 // The lock and the declaration must agree, name for name, and the lock
@@ -112,11 +136,13 @@ pins_refuse_a_lock_that_does_not_agree :: proc(t: ^testing.T) {
 	// A pin that lexicon.lex does not declare.
 	other_name := strings.concatenate({good[:len(good) - 2], "  other = {\n    address = \"https://github.com/sachahjkl/other\",\n    commit = \"", COMMIT, "\",\n    nix_archive_hash = \"", NIX_HASH, "\",\n    tree = blake3:", TREE_HEX, ",\n  },\n}\n"}, context.temp_allocator)
 	expect_refusal(t, LEXICON, other_name, .Pin_Not_Declared)
-	// An input that has no pin: an empty lock.
-	expect_refusal(t, LEXICON, "{\n}\n", .Input_Not_Pinned)
+	// An input that has no pin: an empty lock, in its canonical form.
+	expect_refusal(t, LEXICON, "{}\n", .Input_Not_Pinned)
+	// An empty lock on two lines is not the canonical form.
+	expect_refusal(t, LEXICON, "{\n}\n", .Not_Canonical)
 	// A duplicate name: the one parser refuses it.
 	duplicate := strings.concatenate({good[:len(good) - 2], good[2:]}, context.temp_allocator)
-	expect_refusal(t, LEXICON, duplicate, .Evaluation_Refused)
+	expect_pin_refusal(t, LEXICON, duplicate, .Evaluation_Refused)
 	// A pin whose address is not the declared one.
 	expect_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://github.com/sachahjkl/other\"", "\"" + COMMIT + "\"", "\"" + NIX_HASH + "\"", "blake3:" + TREE_HEX), .Address_Not_Declared)
 	// A fixed commit in the declaration that the pin does not hold.
@@ -191,10 +217,10 @@ pins_canonical_form_round_trips :: proc(t: ^testing.T) {
 		tree_a[index] = u8(index)
 		tree_b[index] = u8(255 - index)
 	}
-	written := []Pin {
-		{name = "zeta", address = "https://github.com/a/zeta", commit = COMMIT, nix_archive_hash = NIX_HASH, tree = tree_b},
-		{name = "alpha_1", address = "https://github.com/a/alpha", commit = COMMIT, nix_archive_hash = NIX_HASH, tree = tree_a},
-	}
+	zeta, _, _ := lexicon_pins.pin_make("zeta", "https://github.com/a/zeta", COMMIT, tree_b)
+	alpha, _, _ := lexicon_pins.pin_make("alpha_1", "https://github.com/a/alpha", COMMIT, tree_a)
+	testing.expect(t, lexicon_pins.pin_nix_archive_hash_set(&zeta, NIX_HASH) && lexicon_pins.pin_nix_archive_hash_set(&alpha, NIX_HASH))
+	written := []Pin{zeta, alpha}
 	text := pins_canonical_text(written, context.temp_allocator)
 	read, problem := pins_read(text)
 	testing.expectf(t, problem.refusal == .None, "%s", problem_sentence(problem))
@@ -210,11 +236,31 @@ pins_canonical_form_round_trips :: proc(t: ^testing.T) {
 	testing.expect_value(t, format_error, lex_tools.Format_Error.None)
 	testing.expect_value(t, string(formatted[:length]), text)
 
-	// An empty lock reads as no pin and writes the same bytes.
+	// An empty lock is {} on one line: a formatted text of Lex with no
+	// lint diagnostic. It reads as no pin and writes the same bytes.
 	empty := pins_canonical_text(nil, context.temp_allocator)
+	testing.expect_value(t, empty, "{}\n")
 	none, empty_problem := pins_read(empty)
 	testing.expectf(t, empty_problem.refusal == .None, "%s", problem_sentence(empty_problem))
 	testing.expect_value(t, len(none), 0)
+	empty_formatted := make([]u8, 64, context.temp_allocator)
+	empty_length, empty_format_error := lex_tools.lex_format(empty, empty_formatted)
+	testing.expect(t, empty_format_error == .None && string(empty_formatted[:empty_length]) == empty)
+	diagnostics: [8]lex_tools.Lint_Diagnostic
+	diagnostic_count, _ := lex_tools.lex_lint(empty, diagnostics[:])
+	testing.expect_value(t, diagnostic_count, 0)
+}
+
+// The contract keeps its own list of the words of Lex, as it cannot import
+// the parser: each word of the parser is no name of a pin, and a name that
+// the parser takes is one.
+@(test)
+pin_names_refuse_each_word_of_lex :: proc(t: ^testing.T) {
+	testing.expect_value(t, len(lexicon_pins.WORDS_OF_LEX), len(lex_parser.WORDS_OF_LEX))
+	for word in lex_parser.WORDS_OF_LEX {
+		testing.expectf(t, !lexicon_pins.name_valid(word), "%q is a word of Lex and a valid name of a pin", word)
+	}
+	testing.expect(t, lexicon_pins.name_valid("lexpkgs") && lex_parser.name_valid("lexpkgs"))
 }
 
 // The answer of git ls-remote, read with no network.

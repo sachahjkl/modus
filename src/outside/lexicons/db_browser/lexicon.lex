@@ -10,9 +10,6 @@ let
 in
   lexicon {
     source = here(),
-    inputs = {
-      modus = catalog,
-    },
     outputs = {
       default = recipe(catalog.modules.host, release_build),
       source  = here(),

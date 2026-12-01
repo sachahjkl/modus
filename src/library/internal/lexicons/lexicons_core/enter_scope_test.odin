@@ -1,8 +1,6 @@
 #+build !freestanding
 package lexicons_core
 
-import "core:slice"
-import "core:strings"
 import "core:testing"
 import "modus:contract/blake3"
 import pr "modus:contract/plans_recipes"
@@ -43,82 +41,6 @@ enter_scope_refusal_border_refuses_unknown_words :: proc(t: ^testing.T) {
 	_, bad_2 := enter_scope_refusal_of_word(max(u64))
 	testing.expect(t, !bad_1)
 	testing.expect(t, !bad_2)
-}
-
-@(test)
-pins_lex_update_entry_single_line_diff_and_refusals :: proc(t: ^testing.T) {
-	src_git := pu_hash("catalog.git")
-	src_follow := pu_hash("catalog.follow")
-
-	pin_alpha, r0 := pr.pin_entry_make("alpha", src_git, pu_hash("alpha-v1"), "commit-a1")
-	pin_gt, r1 := pr.pin_entry_make("gt", src_follow, pu_hash("gt-v1"), "rel-41")
-	pin_zebra, r2 := pr.pin_entry_make("zebra", src_git, pu_hash("zebra-v1"), "commit-z1")
-	testing.expect_value(t, r0, pr.Lexicon_Refusal.None)
-	testing.expect_value(t, r1, pr.Lexicon_Refusal.None)
-	testing.expect_value(t, r2, pr.Lexicon_Refusal.None)
-
-	initial_pins := [3]pr.Pin_Entry{pin_alpha, pin_gt, pin_zebra}
-	initial_buf: [pr.MAX_PINS_LEX_BYTES]u8
-	initial_len, fmt_ref := pr.pins_lex_format(initial_pins[:], initial_buf[:])
-	testing.expect_value(t, fmt_ref, pr.Lexicon_Refusal.None)
-	initial_bytes := initial_buf[:initial_len]
-
-	// Update ONLY "gt" -> review diff must change exactly 1 line (line 3).
-	updated_buf: [pr.MAX_PINS_LEX_BYTES]u8
-	upd := pins_lex_update_entry(initial_bytes, "gt", src_follow, pu_hash("gt-v2"), "rel-42", false, updated_buf[:])
-	testing.expect_value(t, upd.refusal, pr.Lexicon_Refusal.None)
-	testing.expect(t, upd.changed)
-	testing.expect(t, !upd.inserted)
-	testing.expect_value(t, upd.changed_line_number, u32(3))
-	testing.expect_value(t, upd.old_tree_hash, pu_hash("gt-v1"))
-	testing.expect_value(t, upd.new_tree_hash, pu_hash("gt-v2"))
-
-	old_lines := strings.split_lines(string(initial_bytes), context.temp_allocator)
-	new_lines := strings.split_lines(string(updated_buf[:upd.written]), context.temp_allocator)
-	testing.expect_value(t, len(new_lines), len(old_lines))
-	diff_count := 0
-	diff_line_1based := u32(0)
-	for idx in 0 ..< len(old_lines) {
-		if old_lines[idx] != new_lines[idx] {
-			diff_count += 1
-			diff_line_1based = u32(idx + 1)
-		}
-	}
-	testing.expect_value(t, diff_count, 1)
-	testing.expect_value(t, diff_line_1based, upd.changed_line_number)
-
-	// Re-applying identical values reports changed == false and identical bytes.
-	noop_buf: [pr.MAX_PINS_LEX_BYTES]u8
-	noop := pins_lex_update_entry(updated_buf[:upd.written], "gt", src_follow, pu_hash("gt-v2"), "rel-42", false, noop_buf[:])
-	testing.expect_value(t, noop.refusal, pr.Lexicon_Refusal.None)
-	testing.expect(t, !noop.changed)
-	testing.expect(t, slice.equal(noop_buf[:noop.written], updated_buf[:upd.written]))
-
-	// Missing pin refused when allow_insert is false, leaving output untouched.
-	sentinel: [pr.MAX_PINS_LEX_BYTES]u8
-	sentinel[0] = 0xCC
-	miss := pins_lex_update_entry(initial_bytes, "beta", src_git, pu_hash("beta-v1"), "main", false, sentinel[:])
-	testing.expect_value(t, miss.refusal, pr.Lexicon_Refusal.Pin_Not_Found)
-	testing.expect_value(t, sentinel[0], u8(0xCC))
-
-	// Inserting "beta" with allow_insert == true places it at sorted line 3.
-	ins_buf: [pr.MAX_PINS_LEX_BYTES]u8
-	ins := pins_lex_update_entry(initial_bytes, "beta", src_git, pu_hash("beta-v1"), "main", true, ins_buf[:])
-	testing.expect_value(t, ins.refusal, pr.Lexicon_Refusal.None)
-	testing.expect(t, ins.inserted)
-	testing.expect(t, ins.changed)
-	testing.expect_value(t, ins.changed_line_number, u32(3))
-
-	// Adversarial refusals leave output completely untouched.
-	testing.expect_value(t, pins_lex_update_entry(initial_bytes, "", src_git, pu_hash("x"), "", false, sentinel[:]).refusal, pr.Lexicon_Refusal.Invalid_Pin_Name)
-	testing.expect_value(t, pins_lex_update_entry(initial_bytes, "let", src_git, pu_hash("x"), "", false, sentinel[:]).refusal, pr.Lexicon_Refusal.Invalid_Pin_Name)
-	testing.expect_value(t, pins_lex_update_entry(initial_bytes, "../gt", src_git, pu_hash("x"), "", false, sentinel[:]).refusal, pr.Lexicon_Refusal.Invalid_Pin_Name)
-	testing.expect_value(t, pins_lex_update_entry(initial_bytes, "gt", {}, pu_hash("x"), "", false, sentinel[:]).refusal, pr.Lexicon_Refusal.Zero_Hash)
-	testing.expect_value(t, pins_lex_update_entry(initial_bytes, "gt", src_git, {}, "", false, sentinel[:]).refusal, pr.Lexicon_Refusal.Zero_Hash)
-	testing.expect_value(t, pins_lex_update_entry(initial_bytes, "gt", src_git, pu_hash("x"), "bad\"ref", false, sentinel[:]).refusal, pr.Lexicon_Refusal.Invalid_Upstream_Ref)
-	testing.expect_value(t, pins_lex_update_entry(transmute([]u8)string("not lex"), "gt", src_git, pu_hash("x"), "", false, sentinel[:]).refusal, pr.Lexicon_Refusal.Malformed_Syntax)
-	testing.expect_value(t, pins_lex_update_entry(initial_bytes, "gt", src_follow, pu_hash("gt-v2"), "rel-42", false, sentinel[:upd.written - 1]).refusal, pr.Lexicon_Refusal.Buffer_Too_Small)
-	testing.expect_value(t, sentinel[0], u8(0xCC))
 }
 
 @(test)

@@ -822,3 +822,54 @@ a_dotted_call_into_a_binding_takes_its_defaults :: proc(t: ^testing.T) {
 	res = declaration_evaluate(ws, "{ b = captured.source(\"a/b\") }", "b", cfg)
 	testing.expectf(t, res.ok && res.value.kind == .Text && value_text(&ws.evaluation, res.value) == "main", "captured: ok=%v kind=%v failure=%v", res.ok, res.value.kind, res.failure_kind)
 }
+
+// A text that is not Lex gives the parse refusal with its place, and an
+// output that its reader accepts: the detail is one line of text, never the
+// rest of the source with its line ends or its bytes that are not UTF-8.
+@(test)
+declaration_parse_refusal_output_reads :: proc(t: ^testing.T) {
+	Case :: struct {
+		source: string,
+		line:   u32,
+		detail: string,
+	}
+	cases := [?]Case {
+		{source = "hello world: not lex\n", line = 1, detail = "world: not lex"},
+		{source = "# The intent\n\nsome text\n", line = 1, detail = "# The intent"},
+		{source = "{ a = 1,\n  b = = 2 }\n", line = 2},
+		{source = "{ a = \t1 2 }", line = 1},
+		{source = "{ a = 1 } \xff\xfe rest", line = 1, detail = ""},
+		{source = "{", line = 1, detail = ""},
+	}
+	out_buf := make([]u8, 4096, context.temp_allocator)
+	for test_case in cases {
+		ws := new_workspace()
+		written, fits := declaration_evaluate_to_buffer(ws, test_case.source, "", {stack_bytes = DECL_TEST_STACK}, out_buf)
+		testing.expectf(t, fits, "%q: the refusal did not fit", test_case.source)
+		header, refusal := declaration_eval.output_validate(out_buf[:written])
+		testing.expectf(t, refusal == .None, "%q: the reader refused the output (%v)", test_case.source, refusal)
+		testing.expectf(t, header.status == .Refused && header.failure_kind == .Parse_Error, "%q: got %v %v", test_case.source, header.status, header.failure_kind)
+		testing.expectf(t, header.line == test_case.line && header.column != 0, "%q: place %d:%d", test_case.source, header.line, header.column)
+		reader := declaration_eval.Output_Reader{bytes = out_buf[:written], offset = declaration_eval.OUTPUT_HEADER_BYTES}
+		detail, _ := declaration_eval.output_read_string(&reader)
+		testing.expectf(t, strings.index_any(detail, "\n\r\t") < 0, "%q: the detail %q holds a control character", test_case.source, detail)
+		if test_case.detail != "" || test_case.source == "{" {
+			testing.expectf(t, detail == test_case.detail, "%q: the detail is %q, want %q", test_case.source, detail, test_case.detail)
+		}
+	}
+
+	// An imported file that does not parse: the same one line of detail.
+	bundle_buffer := make([]u8, 4096, context.temp_allocator)
+	entries := [1]declaration_eval.Bundle_Input_Entry{{kind = .File_Path, path = "broken.lex", content = "# not lex\nat all\n"}}
+	bundle_length, bundle_refusal := declaration_eval.bundle_write(bundle_buffer, entries[:])
+	testing.expect_value(t, bundle_refusal, declaration_eval.Bundle_Refusal.None)
+	bundle := bundle_buffer[:bundle_length]
+	ws := new_workspace()
+	written, fits := declaration_evaluate_to_buffer(ws, "import(\"broken.lex\")", "", {stack_bytes = DECL_TEST_STACK, loader = bundle_loader(&bundle)}, out_buf)
+	testing.expect(t, fits)
+	header, refusal := declaration_eval.output_validate(out_buf[:written])
+	testing.expectf(t, refusal == .None && header.failure_kind == .Parse_Error, "an import that does not parse: %v %v", refusal, header.failure_kind)
+	reader := declaration_eval.Output_Reader{bytes = out_buf[:written], offset = declaration_eval.OUTPUT_HEADER_BYTES}
+	detail, _ := declaration_eval.output_read_string(&reader)
+	testing.expect_value(t, detail, "# not lex")
+}
