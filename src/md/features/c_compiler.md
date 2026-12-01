@@ -128,7 +128,7 @@ So the C subset that passes today covers signed and unsigned `char`, `short`, `i
 
 ## The C programs
 
-SQLite 3.54.1, Lua 5.4.7 and zstd 1.5.7 are C programs of others that the system wants as modules: a database for a service that brings its own, a scripting language that tests a C compiler hard, and the compression of the cache and of the images. They are C packages of lexpkgs (`pkgs/sqlite`, `pkgs/lua`, `pkgs/zstd`): the recipe, the glue, the manifest and the patches of each have one place, there (the design of lexpkgs, `src/md/c_packages.md`). modus holds no copy. It holds the thin libc, the C runtime of the platform, and the test programs of the thin libc in `src/outside/c_programs`.
+SQLite 3.54.1, Lua 5.4.7 and zstd 1.5.7 are C programs of others that the system wants as modules: a database for a service that brings its own, a scripting language that tests a C compiler hard, and the compression of the cache and of the images. They are C packages of lexpkgs (`pkgs/sqlite`, `pkgs/lua`, `pkgs/zstd`): the recipe, the glue, the manifest and the patches of each have one place, there (the design of lexpkgs: the file `c_packages.md` of its intent folder). modus holds no copy. It holds the thin libc, the C runtime of the platform, and the test programs of the thin libc in `src/outside/c_programs`.
 
 ### The C packages of lexpkgs
 
