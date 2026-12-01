@@ -76,6 +76,7 @@ Fact_Wait_Verdict :: enum u8 {
 	Not_A_Fact_Wait, // Its words start with no fact prefix: a line of the kernel, of the boot program, of a process that writes text.
 	Matches,         // Some template with its prefix can render it.
 	Matches_None,    // A fact wait that no template can render: the fault.
+	Matches_Only_A_Free_Place, // Only a free place renders it (fact_wait_template_match): its words are not checked.
 }
 
 // fact_prefix_of gives the fact prefix of a sentence: its first word, made
@@ -220,19 +221,26 @@ fact_wait_verdict :: proc(known: ^Fact_Wait_Templates, text: string) -> (verdict
 		}
 	}
 	matched = -1
+	free_renders := false
 	for template in known.templates {
 		// A quick refusal: a template that does not hold the prefix
 		// cannot hold it in its literals.
 		if !strings.contains(template.template, prefix) {
 			continue
 		}
-		reached, whole := fact_wait_template_match(template.items, body, prefix)
+		reached, whole, free := fact_wait_template_match(template.items, body, prefix)
+		free_renders ||= free
 		if whole {
 			return .Matches, template, len(body)
 		}
-		if template.prefix == prefix && reached > matched {
+		// A template whose places are all free reaches 0 bytes: it is no
+		// nearest template, since it names no word to compare.
+		if template.prefix == prefix && reached > 0 && reached > matched {
 			nearest, matched = template, reached
 		}
+	}
+	if free_renders {
+		return .Matches_Only_A_Free_Place, nearest, max(matched, 0)
 	}
 	return .Matches_None, nearest, max(matched, 0)
 }
@@ -241,8 +249,12 @@ fact_wait_verdict :: proc(known: ^Fact_Wait_Templates, text: string) -> (verdict
 // that holds body from some place where the prefix of the body stands in
 // the literals of the template: its fact prefix, or the same words later,
 // as "display: monitor: the surface" in a sentence of `display`. reached
-// is the most bytes of the body that one such place renders.
-fact_wait_template_match :: proc(items: []Fact_Wait_Item, body: string, prefix: string) -> (reached: int, whole: bool) {
+// is the most bytes of the body that one such place renders. A place whose
+// prefix is followed by one field of any characters and nothing else,
+// "block: {failure}", or "... takes no block: {verdict}" in a sentence of
+// `ranges`, renders every text of that prefix: it is free, never whole,
+// since it checks no word of the wait.
+fact_wait_template_match :: proc(items: []Fact_Wait_Item, body: string, prefix: string) -> (reached: int, whole: bool, free: bool) {
 	for start in 0 ..= len(items) - len(prefix) {
 		literal := true
 		for index in 0 ..< len(prefix) {
@@ -254,13 +266,18 @@ fact_wait_template_match :: proc(items: []Fact_Wait_Item, body: string, prefix: 
 		if !literal {
 			continue
 		}
+		rest := items[start + len(prefix):]
+		if len(rest) == 1 && rest[0].kind == .Any {
+			free = true
+			continue
+		}
 		count := fact_wait_items_render(items[start:], body)
 		if count == len(body) {
-			return count, true
+			return count, true, free
 		}
 		reached = max(reached, count)
 	}
-	return reached, false
+	return reached, false, free
 }
 
 // fact_wait_items_render gives how many bytes of the start of a text some

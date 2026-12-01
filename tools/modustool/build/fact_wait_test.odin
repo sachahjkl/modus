@@ -127,3 +127,37 @@ the_fact_prefix_is_a_name_then_a_colon :: proc(t: ^testing.T) {
 		testing.expectf(t, prefix == item.prefix && ok == item.ok, "the fact prefix of %q is %q, %v: got %q, %v", item.text, item.prefix, item.ok, prefix, ok)
 	}
 }
+
+// A free template, a fact prefix and one text field ("block: {failure}"),
+// renders every text of its prefix: it decides no wait. The wait of a
+// sentence with one wrong byte must still fail against the template of
+// that sentence.
+@(test)
+a_free_template_checks_no_words :: proc(t: ^testing.T) {
+	known := templates_of({"block: {failure}", "block: ok, {disk_size} of 4096 bytes, flush: yes"}, {{name = "failure", class = .Any}, {name = "disk_size", class = .Word, unit = " blocks"}})
+	// The wrong byte: only the free place renders it.
+	verdict, nearest, matched := fact_wait_verdict(&known, "block: ok, 16384 blocks of 4097 bytes")
+	testing.expect_value(t, verdict, Fact_Wait_Verdict.Matches_Only_A_Free_Place)
+	testing.expect_value(t, nearest.template, "block: ok, {disk_size} of 4096 bytes, flush: yes")
+	testing.expect_value(t, matched, len("block: ok, 16384 blocks of 409"))
+	// Words that no other template has: only the free one renders them.
+	testing.expect_value(t, verdict_of(&known, "block: the device has no registers"), Fact_Wait_Verdict.Matches_Only_A_Free_Place)
+	// The prefix alone: the specific template renders it too.
+	testing.expect_value(t, verdict_of(&known, "block: "), Fact_Wait_Verdict.Matches)
+	// The right sentence: the specific template decides.
+	testing.expect_value(t, verdict_of(&known, "block: ok, 16384 blocks of 4096 bytes, flush: yes"), Fact_Wait_Verdict.Matches)
+	// A free template alone, with no other template of its prefix.
+	alone := templates_of({"rings: {cause}"}, {{name = "cause", class = .Any}})
+	testing.expect_value(t, verdict_of(&alone, "rings: anything at all"), Fact_Wait_Verdict.Matches_Only_A_Free_Place)
+	// A free template does not make a text of another prefix a fact wait.
+	testing.expect_value(t, verdict_of(&alone, "kernel: anything"), Fact_Wait_Verdict.Not_A_Fact_Wait)
+	// The prefix later in the words of another module, followed by one
+	// free field, is a free place too: it checks no word of the wait.
+	later := templates_of({"ranges: the second name takes no block: {verdict}", "block: ok, {disk_size} of 4096 bytes"}, {{name = "verdict", class = .Any}, {name = "disk_size", class = .Word, unit = " blocks"}})
+	testing.expect_value(t, verdict_of(&later, "block: ok, 16384 blocks of 4097 bytes"), Fact_Wait_Verdict.Matches_Only_A_Free_Place)
+	testing.expect_value(t, verdict_of(&later, "block: ok, 16384 blocks of 4096 bytes"), Fact_Wait_Verdict.Matches)
+	// The same words later with literals after the field still render a
+	// sentence and decide it.
+	display := templates_of({"display: {window}: the surface {size}", "monitor: the process {name}"}, {{name = "window", class = .Any}, {name = "size", class = .Word}, {name = "name", class = .Word}})
+	testing.expect_value(t, verdict_of(&display, "monitor: the process clock"), Fact_Wait_Verdict.Matches)
+}

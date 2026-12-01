@@ -295,13 +295,19 @@ scenario_waits_check :: proc() -> bool {
 		fmt.eprintfln("modustool: test failed: %s", problem)
 	}
 	fact_waits := 0
+	// The texts fails_on that only a free place renders: the problems
+	// refuse each other text of that verdict.
+	free_failure_texts := 0
 	for wait in found.waits {
 		verdict, _, _ := build.fact_wait_verdict(&known, wait.text)
 		if verdict != .Not_A_Fact_Wait {
 			fact_waits += 1
 		}
+		if verdict == .Matches_Only_A_Free_Place && wait.field == "fails_on" {
+			free_failure_texts += 1
+		}
 	}
-	fmt.printfln("modustool: measure: the check of the fact waits read %d texts of steps in %.2f s: %d fact waits, %d texts that the code formats and the check cannot read", len(found.waits), time.duration_seconds(time.tick_since(started)), fact_waits, found.unread)
+	fmt.printfln("modustool: measure: the check of the fact waits read %d texts of steps in %.2f s: %d fact waits, %d texts that the code formats and the check cannot read, %d failure texts that only a free place renders", len(found.waits), time.duration_seconds(time.tick_since(started)), fact_waits, found.unread, free_failure_texts)
 	if len(problems) > 0 {
 		return false
 	}
@@ -311,15 +317,34 @@ scenario_waits_check :: proc() -> bool {
 
 // scenario_wait_problems gives one line for each fact wait that no
 // template renders: its place, its text, and the template of its prefix
-// that renders the longest start of it.
+// that renders the longest start of it. A wait that only a free place
+// renders ("block: {failure}", build.fact_wait_template_match) is a
+// problem too: that place renders every text of its prefix, so nothing
+// checks the words of the wait. The
+// one exception is a text fails_on: it names a failure, whose words a
+// free fact carries, and a wrong one only makes the step fail at its
+// bound in place of at once.
 scenario_wait_problems :: proc(known: ^build.Fact_Wait_Templates, waits: []Scenario_Wait) -> []string {
 	problems := make([dynamic]string, context.temp_allocator)
 	for wait in waits {
 		verdict, nearest, matched := build.fact_wait_verdict(known, wait.text)
-		if verdict != .Matches_None {
-			continue
-		}
 		body := build.fact_wait_body(wait.text)
+		switch verdict {
+		case .Not_A_Fact_Wait, .Matches:
+			continue
+		case .Matches_Only_A_Free_Place:
+			if wait.field == "fails_on" {
+				continue
+			}
+			if nearest.template == "" {
+				append(&problems, fmt.tprintf("%s:%d: the step %s waits for the fact text \"%s\" (%s), which only a free place of a template renders, its prefix then one text field and nothing else: such a place renders every text of its prefix, so the words of the wait are not checked; give the sentence a fact of its own", wait.path, wait.line, wait.kind, wait.text, wait.field))
+			} else {
+				owner := len(nearest.modules) > 0 ? nearest.modules[0] : "no module"
+				append(&problems, fmt.tprintf("%s:%d: the step %s waits for the fact text \"%s\" (%s), which only a free place of a template renders, its prefix then one text field and nothing else: such a place renders every text of its prefix, so the words of the wait are not checked; the nearest other template, of %s, renders \"%s\" then not \"%s\": \"%s\"", wait.path, wait.line, wait.kind, wait.text, wait.field, owner, body[:matched], body[matched:], nearest.template))
+			}
+			continue
+		case .Matches_None:
+		}
 		owner := len(nearest.modules) > 0 ? nearest.modules[0] : "no module"
 		append(&problems, fmt.tprintf("%s:%d: the step %s waits for the fact text \"%s\" (%s), which no fact template and no text line of the build renders; the nearest, of %s, renders \"%s\" then not \"%s\": \"%s\"", wait.path, wait.line, wait.kind, wait.text, wait.field, owner, body[:matched], body[matched:], nearest.template))
 	}

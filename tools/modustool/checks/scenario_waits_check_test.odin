@@ -69,3 +69,29 @@ a_finding_names_its_place_and_the_nearest_template :: proc(t: ^testing.T) {
 		testing.expect_value(t, problems[0], "a.odin:3: the step Wait waits for the fact text \"storage: opened a store\" (text), which no fact template and no text line of the build renders; the nearest, of storage, renders \"storage: opened \" then not \"a store\": \"storage: opened the store {store}\"")
 	}
 }
+
+// A text that only a free place renders is a problem, with the nearest
+// other template; a text fails_on that only a free place renders is
+// not: it names a failure, whose words the free fact carries.
+@(test)
+a_wait_that_only_a_free_template_renders_is_a_finding :: proc(t: ^testing.T) {
+	free := build.fact_wait_template_make("block: {failure}", {{name = "failure", class = .Any}}, "block", context.temp_allocator)
+	ready := build.fact_wait_template_make("block: ok, {disk_size} of 4096 bytes", {{name = "disk_size", class = .Word, unit = " blocks"}}, "block", context.temp_allocator)
+	known := build.fact_wait_templates_make({free, ready}, context.temp_allocator)
+	problems := scenario_wait_problems(&known, {
+		{path = "a.odin", line = 5, kind = "Wait", field = "text", text = "block: ok, 16384 blocks of 4097 bytes"},
+		{path = "a.odin", line = 6, kind = "Wait", field = "fails_on", text = "block: the device did not start"},
+		{path = "a.odin", line = 7, kind = "Wait", field = "text", text = "block: ok, 16384 blocks of 4096 bytes"},
+	})
+	testing.expect_value(t, len(problems), 1)
+	if len(problems) == 1 {
+		testing.expect_value(t, problems[0], "a.odin:5: the step Wait waits for the fact text \"block: ok, 16384 blocks of 4097 bytes\" (text), which only a free place of a template renders, its prefix then one text field and nothing else: such a place renders every text of its prefix, so the words of the wait are not checked; the nearest other template, of block, renders \"block: ok, 16384 blocks of 409\" then not \"7 bytes\": \"block: ok, {disk_size} of 4096 bytes\"")
+	}
+	// With no other template of the prefix, the line asks for a fact of its own.
+	alone := build.fact_wait_templates_make({free}, context.temp_allocator)
+	lone := scenario_wait_problems(&alone, {{path = "b.odin", line = 2, kind = "Wait", field = "text", text = "block: anything"}})
+	testing.expect_value(t, len(lone), 1)
+	if len(lone) == 1 {
+		testing.expect_value(t, lone[0], "b.odin:2: the step Wait waits for the fact text \"block: anything\" (text), which only a free place of a template renders, its prefix then one text field and nothing else: such a place renders every text of its prefix, so the words of the wait are not checked; give the sentence a fact of its own")
+	}
+}
