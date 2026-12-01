@@ -198,6 +198,8 @@ Root_Request :: struct {
 	store:      bool, // The command Debug_Store: the connection to the store of the debug object of a disk process.
 	kept:       bool, // With store: the connection is for the stop report that the root service kept, not for a debug access.
 	start:      root_ring.Debug_Start_Step, // Not None: the command Debug_Start with this step (record, replay_start).
+	list:       bool, // The command Debuggable: one name of the list of a caller, from list_place (processes).
+	list_place: u64,
 	abandoned:  bool, // No export waits for the completion.
 	unsent:     bool, // The root ring was full: the loop of the entry sends it again.
 }
@@ -310,6 +312,9 @@ root_request_send :: proc "contextless" (name: string, connection_ring: system.H
 
 // root_request_put writes the command of a request in the root ring.
 root_request_put :: proc "contextless" (request: ^Root_Request) -> bool {
+	if request.list {
+		return system.send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Debuggable), tag = request.tag, values = {4 = u64(request.ring), 5 = request.list_place}})
+	}
 	packed := system.name_pack(string(request.name[:request.name_count]))
 	if request.start != .None {
 		return system.send(&requests.commands, ring.Record{kind = u32(root_ring.Root_Command.Debug_Start), tag = request.tag, values = {0 = packed[0], 1 = packed[1], 2 = packed[2], 3 = packed[3], 4 = u64(request.ring), 5 = u64(request.start)}})
@@ -331,6 +336,10 @@ root_completion_take :: proc "contextless" (record: ring.Record) {
 		}
 		request := item
 		item = {}
+		// A name of a list holds no handle: a late one needs nothing.
+		if request.list {
+			return
+		}
 		// A connection to the store that came after the export stopped
 		// waiting: its handles are closed, the page of a kept stop report
 		// too. The root service ends the connection of an attach with the
@@ -489,6 +498,35 @@ root_debug_start :: proc "contextless" (name: string, connection_ring: system.Ha
 		return {}, false
 	}
 	return root_answer_wait(tag, system.time() + ROOT_ANSWER_MILLISECONDS)
+}
+
+// root_debuggable asks the root service for the next name of the list of
+// the processes that the caller of the connection with a call ring can
+// debug, from a place of the table of the root service, and waits for the
+// answer until the time limit. answered is false when no completion came:
+// the request stays, and its late completion needs nothing.
+root_debuggable :: proc "contextless" (connection_ring: system.Handle, place: u64, limit: u64) -> (completion: ring.Record, answered: bool) {
+	if requests.head == nil {
+		return {}, false
+	}
+	free: ^Root_Request
+	for &item in root_requests {
+		if item.tag == 0 {
+			free = &item
+			break
+		}
+	}
+	if free == nil {
+		system.log_fact(.Info, Root_Commands_Full{capacity = u64(ROOT_REQUEST_CAPACITY)})
+		return {}, false
+	}
+	request_count += 1
+	free^ = {tag = request_count, ring = connection_ring, list = true, list_place = place}
+	if !root_request_put(free) {
+		free^ = {}
+		return {}, false
+	}
+	return root_answer_wait(free.tag, limit)
 }
 
 // root_debug_end tells the root service that the debugging of a process

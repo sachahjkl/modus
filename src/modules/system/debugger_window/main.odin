@@ -8,28 +8,35 @@
 // and shows their rows in one window: a developer follows a thread with a
 // key or a click for each act.
 //
-// **Start**: the start menu, or `start("debugger_window")`. Type
-// the name of a process and press Enter: the window attaches to it.
+// **Start**: the start menu, or `start("debugger_window")`. Choose a
+// process in the list, with a click or with up, down and Enter: the window
+// attaches to it.
 //
 // **Grants**: Connect, for a connection to the service `debugger` and to
 // no other service; Image, to read the description of the exports of that
 // service in the boot image; Acts_For_Principal, because the service
 // debugs a process only for a caller that acts for the principal. It holds
 // no right over a process: the service does, and the root service decides
-// which process a caller can debug.
+// which process a caller can debug, and so which processes the list shows.
+//
+// **No call on the thread of the window.** Each call of the service runs
+// in a job of interface.Background_Work (work.odin): the thread of the
+// window draws, takes the input and copies the view of the last job. A key
+// or a click while a job runs waits in the queue of the acts
+// (src/md/features/debugger_window.md).
 //
 // **What a reader sees.** A window that the principal resizes, laid out by
 // the layout tree of modus:layout (src/md/features/box_layout.md). In the
-// top band: the name field, or, with a process attached, a state label
-// with the process and the state of its chosen thread, the debug place
-// field and its three buttons. Under it two panes, with a divider that a
-// drag moves: at the left the threads and the breakpoints; at the right the
-// source line of the chosen frame, the memory view, the stack of the chosen
-// thread and the variables of the chosen frame, in columns. Then the status
-// band: what the last act did, and how the debug place field reads its
-// text. The action bar at the bottom names the keys; a press on an item
-// does what its key does, and the items that do not fit are behind its
-// button "more".
+// top band: a state label with the process and the state of its chosen
+// thread, the debug place field and its three buttons. Under it two panes,
+// with a divider that a drag moves: at the left the threads and the
+// breakpoints, or the processes that the window can debug; at the right
+// the source line of the chosen frame, the memory view, the stack of the
+// chosen thread and the variables of the chosen frame, in columns. Then
+// the status band: what the last act did, or the sentence of a refusal,
+// and how the debug place field reads its text. The action bar at the
+// bottom names the keys; a press on an item does what its key does, and
+// the items that do not fit are behind its button "more".
 //
 // **Keys**, with a process attached and no focus in the field:
 //
@@ -47,11 +54,7 @@
 // breakpoint, a breakpoint is removed.
 package debugger_window
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/module"
-import "modus:contract/ring"
+import "modus:contract/operation"
 import "modus:contract/value_kinds"
 import "modus:display"
 import "modus:graphics"
@@ -59,15 +62,16 @@ import "modus:interface"
 import box_layout "modus:layout"
 import "modus:system"
 
-// The tool counts the module, its load, its stacks and its window at the largest scale.
-MODULE_BUDGET :: system.Stated_Budget{window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT}
+// The tool counts the module, its load, its two threads (the window and the
+// worker of interface.Background_Work, which runs each call of the service)
+// with their stacks, and its window at the largest scale.
+MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT}
 
 LINE :: graphics.LINE_HEIGHT
 ROW_HEIGHT :: interface.TABLE_LINE // A text field and a button.
 // The top band: a text field or a button, with a gap above and below.
 TOP_BAND_HEIGHT :: ROW_HEIGHT + 2 * graphics.GAP
 BUTTON_WIDTH :: 96
-NAME_FIELD_WIDTH :: 320
 STATE_LABEL_HEIGHT :: 20
 DIVIDER_THICKNESS :: 8
 // The part of the workspace that the left pane takes at the start, in
@@ -100,17 +104,32 @@ LEAST_HEIGHT :: 600
 LARGEST_WIDTH :: 1440
 LARGEST_HEIGHT :: 960
 
-REFRESH_MILLISECONDS :: 500 // The threads are read again: a stop of a thread that ran shows then.
-NAME_LIMIT :: 31 // The bytes of the name of a process, as the service takes it.
-PLACE_LIMIT :: 160 // The bytes of a debug place, as the service takes a text.
+// Plan value: the period of the read again. A thread that ran and stopped
+// at a breakpoint shows within it, and the list of the processes follows
+// the starts and the stops; a job that runs longer than it shows on the
+// status band as a wait.
+REFRESH_MILLISECONDS :: 500
+PLACE_LIMIT :: 160 // Format property: the bytes of a text that the service takes as a debug place.
 THREAD_ROWS :: 32
 FRAME_ROWS :: 16
 VARIABLE_ROWS :: 16
 SOURCE_ROWS :: 16
 EVENT_ROWS :: 8
-BREAK_ROWS :: 4 // The breakpoints of a process: the debug address registers of a thread.
+BREAK_ROWS :: 4 // Format property: the breakpoints of a process are the debug address registers of a thread.
 REGISTER_ROWS :: 24
 WATCH_LENGTH :: 8 // The bytes of a watch whose place names no length.
+// Format property: the kernel has at most this many processes, and the
+// list names each one once, so it holds each row that the service gives.
+// The rows of 32 bytes fit the call region of a connection.
+PROCESS_ROWS :: operation.PROCESS_SLOTS_MOST
+// Plan value: the bytes of the status line. A sentence of an error record
+// of the service, with the name of its export, holds less than 400 bytes;
+// the writer of the sentence marks a longer one as cut.
+STATUS_BYTES :: 512
+// Plan value: the acts that wait while a job runs. A developer presses a
+// few keys during one call; past them, an act does not run, and the
+// status band says so.
+ACT_QUEUE_CAPACITY :: 8
 
 // The memory view: eight rows of 16 bytes, the height of its card.
 MEMORY_ROWS :: 8
@@ -129,10 +148,14 @@ MEMORY_ROW_WIDTH :: MEMORY_TEXT_X + MEMORY_ROW_BYTES * graphics.CELL_WIDTH
 #assert(MEMORY_ROWS * LINE <= MEMORY_HEIGHT - graphics.TITLE - 8)
 
 // The records of the exports of the service, as its description has them
-// (src/modules/system/debugger/exports.odin). The process checks at its start
-// that the description of each one has the size of its record here, and
-// attaches to nothing when one differs: it never reads a row by a layout
+// (src/modules/system/debugger/exports.odin). The first job checks that
+// the description of each one has the size of its record here, and the
+// window calls nothing when one differs: it never reads a row by a layout
 // that the service does not have.
+Process_Row :: struct {
+	process: [32]u8,
+}
+
 Attached :: struct {
 	process:   [32]u8,
 	slot:      i64,
@@ -220,6 +243,7 @@ Memory_Row :: struct {
 // One export of the service that the window calls, and the size of the
 // record of its rows here.
 Export :: enum {
+	Processes,
 	Attach,
 	Detach,
 	Threads,
@@ -243,6 +267,7 @@ Export :: enum {
 
 @(rodata)
 export_names := [Export]string {
+	.Processes    = "processes",
 	.Attach       = "attach",
 	.Detach       = "detach",
 	.Threads      = "threads",
@@ -266,6 +291,7 @@ export_names := [Export]string {
 
 @(rodata)
 export_row_sizes := [Export]u32 {
+	.Processes    = size_of(Process_Row),
 	.Attach       = size_of(Attached),
 	.Detach       = size_of(Detached),
 	.Threads      = size_of(Thread_Row),
@@ -287,28 +313,115 @@ export_row_sizes := [Export]u32 {
 	.Memory       = size_of(Memory_Row),
 }
 
-// What an element of a frame asks the window to do. The window does it
-// after the frame, then draws the frame again: the act changes the rows
-// that the frame drew.
-Element_Act :: enum u8 {
-	None,
-	Attach, // Enter in the name field.
+// What the window shows: the rows that the last job read, and the status
+// line. The window draws the shown view; a job fills the work view, which
+// the window copies before the ask and back after the take
+// (src/md/features/debugger_window.md, "No call on the thread of the
+// window").
+Debugger_View :: struct {
+	reached:            bool, // A connection to the service is open, and each record has the size of its description.
+	attached:           bool,
+	attached_row:       Attached,
+	// The last thing that the window did, in words, or the sentence of a
+	// refusal, and whether it failed.
+	status_text:        [STATUS_BYTES]u8,
+	status_count:       int,
+	status_failed:      bool,
+	process_rows:       [PROCESS_ROWS]Process_Row,
+	process_count:      int,
+	thread_rows:        [THREAD_ROWS]Thread_Row,
+	thread_count:       int,
+	thread_chosen:      int, // The place of the chosen thread in thread_rows.
+	frame_rows:         [FRAME_ROWS]Frame_Row,
+	frame_count:        int,
+	frame_chosen:       int,
+	variable_rows:      [VARIABLE_ROWS]Variable_Row,
+	variable_count:     int,
+	source_rows:        [SOURCE_ROWS]Source_Row,
+	source_count:       int,
+	break_rows:         [BREAK_ROWS]Break_Row,
+	break_count:        int,
+	register_rows:      [REGISTER_ROWS]Register_Row,
+	register_count:     int,
+	registers_shown:    bool, // The card of the variables shows the registers of the chosen thread.
+	// The memory view: the place that the button memory took, and its rows.
+	memory_place:       [PLACE_LIMIT]u8,
+	memory_place_count: int,
+	memory_rows:        [MEMORY_ROWS]Memory_Row,
+	memory_count:       int,
+	// The service took the text of the debug place field: the window
+	// empties the field when it still holds that text.
+	place_taken:        bool,
+}
+
+// One act of the developer: a key, a click on a row or a button. A closed
+// set: each one is a key or an element of the window.
+Window_Act :: enum u8 {
+	Attach, // A click on a process, or Enter on the chosen one.
+	Detach,
+	Hold,
+	Release,
+	Continue_All,
+	Step,
+	Step_Line,
+	Step_Over,
+	Thread_Before,
+	Thread_After,
+	Choose_Thread, // A click on a row of the threads.
+	Frame_Before,
+	Frame_After,
+	Choose_Frame, // A click on a row of the stack.
+	Break_At_Frame_Line,
+	Break_At_Source_Row, // A click on a row of the source.
 	Break_At_Place, // The button break at, or Enter in the debug place field.
 	Watch_Place, // The button watch.
 	Memory_Place, // The button memory.
-	Choose_Thread, // A click on a row of the threads.
-	Choose_Frame, // A click on a row of the stack.
-	Break_At_Source_Row, // A click on a row of the source.
-	Remove_Breakpoint, // A click on a row of the breakpoints.
+	Remove_Breakpoint, // A click on a row of the breakpoints, or the key of its number.
+	Registers_Toggle,
 }
 
-// The acts of one frame: the one act of an element (one press, or one
-// Enter, in a frame), and the keys that no element took.
-Frame_Acts :: struct {
-	act:       Element_Act,
-	index:     int, // The row of the act: the place in its table, or the number of a breakpoint.
-	keys:      [interface.KEY_CAPACITY]interface.Key_Press,
-	key_count: int,
+// What the status band says while a job of an act waits for the service.
+@(rodata)
+act_words := [Window_Act]string {
+	.Attach              = "the attach",
+	.Detach              = "the detach",
+	.Hold                = "the hold of the thread",
+	.Release             = "the release of the thread",
+	.Continue_All        = "the release of each thread",
+	.Step                = "one instruction",
+	.Step_Line           = "one line",
+	.Step_Over           = "one line, over each call",
+	.Thread_Before       = "the thread before",
+	.Thread_After        = "the thread after",
+	.Choose_Thread       = "the chosen thread",
+	.Frame_Before        = "the frame before",
+	.Frame_After         = "the frame after",
+	.Choose_Frame        = "the chosen frame",
+	.Break_At_Frame_Line = "the breakpoint at the line of the frame",
+	.Break_At_Source_Row = "the breakpoint at the source line",
+	.Break_At_Place      = "the breakpoint at the debug place",
+	.Watch_Place         = "the watch at the debug place",
+	.Memory_Place        = "the memory at the debug place",
+	.Remove_Breakpoint   = "the removal of the breakpoint",
+	.Registers_Toggle    = "the registers or the variables",
+}
+
+// One act in the queue, with what it needs: the row of a click, the
+// number of a breakpoint, the name of a process or the debug place, copied
+// when the act came.
+Queued_Act :: struct {
+	act:        Window_Act,
+	index:      int,
+	text:       [PLACE_LIMIT]u8,
+	text_count: int,
+}
+
+// The acts of one frame: the keys that no element took, and whether the
+// action bar gave a key to the next frame. The acts of the elements go to
+// the queue as the frame draws them.
+Frame_Keys :: struct {
+	keys:          [interface.KEY_CAPACITY]interface.Key_Press,
+	key_count:     int,
 	// A press on an item of the action bar put its key in the input of the
 	// next frame: that frame runs it.
 	bar_key_given: bool,
@@ -339,58 +452,37 @@ attached_items :: proc "contextless" () -> [14]interface.Action_Bar_Item {
 		interface.action_bar_item("Detach", 0, "d"),
 	}
 }
-detached_items :: proc "contextless" () -> [2]interface.Action_Bar_Item {
-	return {interface.action_bar_item("Attach", 2, "Enter"), interface.action_bar_item("Remove character", 1, "Backspace")}
+detached_items :: proc "contextless" () -> [3]interface.Action_Bar_Item {
+	return {interface.action_bar_item("Process before", 1, "Up"), interface.action_bar_item("Process after", 1, "Down"), interface.action_bar_item("Attach", 2, "Enter")}
 }
 bar: interface.Action_Bar_State
 
-image: []u8
-service_file: []u8 // The file of the service `debugger` in the boot image: the description of its exports.
-export_indexes: [Export]u32
-requests: ring.Ring
-has_requests: bool
-connection: system.Call_Connection
-connected: bool
-ready: bool // The connection is open and each record has the size of its description.
-
-name: [NAME_LIMIT]u8 // The name that the name field holds.
-name_count: int
-attached: bool
-attached_row: Attached
-// The last thing that the window did, in words, and whether it failed.
-status_text: [160]u8
-status_count: int
-status_failed: bool
+// The state of the thread of the window. The job never reads it.
+shown: Debugger_View
 // The text of the debug place field.
 place_text: [PLACE_LIMIT]u8
 place_count: int
-
-thread_rows: [THREAD_ROWS]Thread_Row
-thread_count: int
-thread_chosen: int // The place of the chosen thread in thread_rows.
-frame_rows: [FRAME_ROWS]Frame_Row
-frame_count: int
-frame_chosen: int
-variable_rows: [VARIABLE_ROWS]Variable_Row
-variable_count: int
-source_rows: [SOURCE_ROWS]Source_Row
-source_count: int
-event_rows: [EVENT_ROWS]Event_Row
-break_rows: [BREAK_ROWS]Break_Row
-break_count: int
-register_rows: [REGISTER_ROWS]Register_Row
-register_count: int
-registers_shown: bool // The card of the variables shows the registers of the chosen thread.
-scratch_rows: [THREAD_ROWS]Thread_Row // The rows of an export whose rows the window reads again.
-// The memory view: the place that the button memory took, and its rows.
-memory_place: [PLACE_LIMIT]u8
-memory_place_count: int
-memory_rows: [MEMORY_ROWS]Memory_Row
-memory_count: int
+// The chosen row of the list of the processes, and the first row that its
+// card shows: the window alone moves them, with no call.
+process_chosen: int
+process_first: int
+// The acts that wait for the end of the job, oldest first.
+act_queue: [ACT_QUEUE_CAPACITY]Queued_Act
+act_queue_count: int
+// A fact of the window itself, not of the service: an act that did not
+// run, or a worker that did not start. The take of the next act clears it.
+window_note: [160]u8
+window_note_count: int
+// The job that runs, what it does, and when the window asked it.
+worker_started: bool
+job_asked_at: u64
+job_kind_asked: Job_Kind
+job_act_asked: Window_Act
+next_read: u64 // The time of the next read again.
 
 window_memory: interface.Window_Memory(2048, 32768)
 frame_table: ^interface.Draw_Table
-frame_acts: Frame_Acts // The acts of the frame that draw builds now.
+frame_keys: Frame_Keys // The keys of the frame that draw builds now.
 
 // The layout tree of each frame and the state of its boxes across frames.
 // They are large: they live in the memory of the module, never on the
@@ -402,32 +494,27 @@ tokens: box_layout.Element_Tokens // The tokens of the frame in progress.
 // ratio by its distance from there.
 divider_ratio_at_press: i32
 
-status_set :: proc "contextless" (failed: bool, parts: ..system.Part) {
-	writer := system.Writer{buffer = status_text[:]}
+status_set :: proc "contextless" (view: ^Debugger_View, failed: bool, parts: ..system.Part) {
+	writer := system.Writer{buffer = view.status_text[:]}
 	for part in parts {
 		system.write_part(&writer, part)
 	}
-	status_count = len(system.written(&writer))
-	status_failed = failed
+	view.status_count = len(system.written(&writer))
+	view.status_failed = failed
 }
 
-// A status line kept across a read that can fail: a read again of the
-// tables must not hide what the last act of the developer did.
-Status_Kept :: struct {
-	text:   [160]u8,
-	count:  int,
-	failed: bool,
+note_set :: proc "contextless" (parts: ..system.Part) {
+	writer := system.Writer{buffer = window_note[:]}
+	for part in parts {
+		system.write_part(&writer, part)
+	}
+	window_note_count = len(system.written(&writer))
 }
 
-status_keep :: proc "contextless" () -> (kept: Status_Kept) {
-	copy(kept.text[:], status_text[:])
-	kept.count, kept.failed = status_count, status_failed
-	return
-}
-
-status_restore :: proc "contextless" (kept: ^Status_Kept) {
-	copy(status_text[:], kept.text[:])
-	status_count, status_failed = kept.count, kept.failed
+// view_tables_clear forgets the rows of a process: none is attached.
+view_tables_clear :: proc "contextless" (view: ^Debugger_View) {
+	view.thread_count, view.frame_count, view.variable_count, view.source_count = 0, 0, 0, 0
+	view.break_count, view.register_count, view.memory_count = 0, 0, 0
 }
 
 // bytes_of gives the memory of a table of rows, for a call.
@@ -435,238 +522,21 @@ bytes_of :: proc "contextless" (rows: []$T) -> []u8 {
 	return ([^]u8)(raw_data(rows))[:len(rows) * size_of(T)]
 }
 
-// call runs one export of the service, and copies the rows of its result.
-// It gives the count of the rows. false: the service refused, or the call
-// did not come back; the status line says which, with the code that the
-// export gave.
-call :: proc "contextless" (export: Export, arguments: []isolated.Argument, rows: []u8) -> (count: int, ok: bool) {
-	if !ready {
-		return 0, false
-	}
-	error: errors.Error_Record
-	result, outcome := system.call_isolated(&connection, service_file, export_indexes[export], arguments, &error, false, rows)
-	if outcome != .Succeeded {
-		if system.connection_to_renew(outcome) {
-			status_set(true, "the call of debugger.", export_names[export], " did not come back from the service")
-		} else {
-			status_set(true, "debugger.", export_names[export], " ended with ", call_outcome.CALL_OUTCOME_NAMES[outcome], ": the console gives its sentence")
-		}
-		return 0, false
-	}
-	return int(result), true
-}
-
-thread_number :: proc "contextless" () -> i64 {
-	if thread_chosen < thread_count {
-		return thread_rows[thread_chosen].thread
+thread_number :: proc "contextless" (view: ^Debugger_View) -> i64 {
+	if view.thread_chosen < view.thread_count {
+		return view.thread_rows[view.thread_chosen].thread
 	}
 	return -1
 }
 
 // thread_can_be_read says if the chosen thread is held or stopped: its
 // stack, its variables and its source line exist only then.
-thread_can_be_read :: proc "contextless" () -> bool {
-	if thread_chosen >= thread_count {
+thread_can_be_read :: proc "contextless" (view: ^Debugger_View) -> bool {
+	if view.thread_chosen >= view.thread_count {
 		return false
 	}
-	state := system.name_of(thread_rows[thread_chosen].state[:])
+	state := system.name_of(view.thread_rows[view.thread_chosen].state[:])
 	return state == "held" || state == "stopped"
-}
-
-// tables_read reads the threads again, then the stack, the variables and
-// the source line of the chosen thread and frame, and the memory view. A
-// thread that runs has none of the three first; the memory of a process
-// is read with no held thread.
-tables_read :: proc "contextless" () {
-	frame_count, variable_count, source_count = 0, 0, 0
-	if !attached {
-		thread_count, break_count, register_count, memory_count = 0, 0, 0, 0
-		return
-	}
-	// The stops since the last read: the service keeps them until a
-	// caller takes them, and the rows of the threads show their result.
-	call(.Events, nil, bytes_of(event_rows[:]))
-	count, ok := call(.Threads, nil, bytes_of(thread_rows[:]))
-	if !ok {
-		thread_count = 0
-		return
-	}
-	thread_count = min(count, THREAD_ROWS)
-	thread_chosen = min(thread_chosen, max(thread_count - 1, 0))
-	break_count, register_count = 0, 0
-	if breaks, read := call(.Breaks, nil, bytes_of(break_rows[:])); read {
-		break_count = min(breaks, BREAK_ROWS)
-	}
-	kept := status_keep()
-	memory_read()
-	status_restore(&kept)
-	if !thread_can_be_read() {
-		return
-	}
-	if registers_shown {
-		of_thread := [1]isolated.Argument{{integer = u64(thread_number())}}
-		if registers, read := call(.Registers, of_thread[:], bytes_of(register_rows[:])); read {
-			register_count = min(registers, REGISTER_ROWS)
-		}
-	}
-	thread := [1]isolated.Argument{{integer = u64(thread_number())}}
-	if frames, read := call(.Stack, thread[:], bytes_of(frame_rows[:])); read {
-		frame_count = min(frames, FRAME_ROWS)
-	}
-	frame_chosen = min(frame_chosen, max(frame_count - 1, 0))
-	place := [2]isolated.Argument{{integer = u64(thread_number())}, {integer = u64(frame_chosen)}}
-	// A frame with no debug object has no variable and no line: the two
-	// exports fail, and the cards say that they have nothing.
-	kept = status_keep()
-	if variables, read := call(.Locals, place[:], bytes_of(variable_rows[:])); read {
-		variable_count = min(variables, VARIABLE_ROWS)
-	}
-	place = {{integer = u64(thread_number())}, {integer = u64(frame_chosen)}}
-	if lines, read := call(.Source, place[:], bytes_of(source_rows[:])); read {
-		source_count = min(lines, SOURCE_ROWS)
-	}
-	status_restore(&kept)
-}
-
-// memory_read reads the rows of the memory view at its place. A view with
-// no place reads nothing.
-memory_read :: proc "contextless" () -> bool {
-	memory_count = 0
-	if !attached || memory_place_count == 0 {
-		return false
-	}
-	place := string(memory_place[:memory_place_count])
-	arguments := [2]isolated.Argument{{text = transmute([]u8)place}, {integer = MEMORY_BYTES}}
-	count, ok := call(.Memory, arguments[:], bytes_of(memory_rows[:]))
-	if !ok {
-		return false
-	}
-	memory_count = clamp(count, 0, MEMORY_ROWS)
-	return true
-}
-
-attach :: proc "contextless" () {
-	if name_count == 0 {
-		return
-	}
-	rows: [1]Attached
-	arguments := [1]isolated.Argument{{text = name[:name_count]}}
-	count, ok := call(.Attach, arguments[:], bytes_of(rows[:]))
-	if !ok || count != 1 {
-		return
-	}
-	attached, attached_row = true, rows[0]
-	thread_chosen, frame_chosen = 0, 0
-	place_count, memory_place_count = 0, 0
-	status_set(false, "attached to ", system.name_of(attached_row.process[:]), ": ", attached_row.threads, " threads, ", attached_row.described, " of ", attached_row.modules, " modules with a debug object")
-	system.log_fact(.Info, Attached_To{debugged_process = process_field(attached_row.process[:])})
-	tables_read()
-}
-
-detach :: proc "contextless" () {
-	rows: [1]Detached
-	if _, ok := call(.Detach, nil, bytes_of(rows[:])); ok {
-		status_set(false, "detached from ", system.name_of(rows[0].process[:]))
-		system.log_fact(.Info, Detached_From{debugged_process = process_field(rows[0].process[:])})
-	}
-	attached = false
-	memory_place_count = 0
-	tables_read()
-}
-
-// act runs one export on the chosen thread, then reads the tables again.
-act :: proc "contextless" (export: Export, words: string) {
-	if thread_count == 0 {
-		return
-	}
-	number := thread_number()
-	arguments := [1]isolated.Argument{{integer = u64(number)}}
-	count, ok := call(export, export == .Continue_All ? nil : arguments[:], bytes_of(scratch_rows[:]))
-	if ok {
-		pending: string = count > 0 && scratch_rows[0].pending != 0 ? PENDING_WORDS : ""
-		if export == .Continue_All {
-			status_set(false, words)
-			system.log_fact(.Info, Act_On_Each_Thread{act = value_kinds.text_field(words, ACT_WORDS_FIELD_BYTES)})
-		} else {
-			status_set(false, words, " the thread ", number, pending)
-			system.log_fact(.Info, Act_On_Thread{thread = number, act = value_kinds.text_field(words, ACT_WORDS_FIELD_BYTES), pending = value_kinds.text_field(pending, PENDING_WORDS_FIELD_BYTES)})
-		}
-	}
-	tables_read()
-}
-
-// thread_choose chooses a thread by its place in the rows: a click on its
-// row, as up and down do.
-thread_choose :: proc "contextless" (index: int) {
-	if index < 0 || index >= thread_count {
-		return
-	}
-	thread_chosen, frame_chosen = index, 0
-	tables_read()
-	system.log_fact(.Info, Thread_Chosen{thread = thread_number()})
-}
-
-// frame_choose chooses a frame of the chosen thread: a click on its row,
-// or page up and page down. One line of the log: a reader knows which
-// frame the cards show.
-frame_choose :: proc "contextless" (index: int) {
-	frame_chosen = clamp(index, 0, max(frame_count - 1, 0))
-	tables_read()
-	if frame_chosen < frame_count {
-		system.log_fact(.Info, Frame_Chosen{frame = frame_rows[frame_chosen].frame, thread = thread_number(), variables = u64(variable_count), source_lines = u64(source_count), procedure = value_kinds.text_field(system.name_of(frame_rows[frame_chosen].procedure[:]), PROCEDURE_FIELD_BYTES)})
-	}
-}
-
-// break_at_place puts a breakpoint at a debug place, as `break_at` takes
-// it: a procedure name, or a file and a line. The service parses it; the
-// window computes no address. It gives false when the service refused.
-break_at_place :: proc "contextless" (place: string) -> bool {
-	rows: [BREAK_ROWS]Break_Row
-	arguments := [1]isolated.Argument{{text = transmute([]u8)place}}
-	_, ok := call(.Break_At, arguments[:], bytes_of(rows[:]))
-	if ok {
-		status_set(false, "a breakpoint at ", place)
-		system.log_fact(.Info, Breakpoint_Placed{}, place)
-	}
-	tables_read()
-	return ok
-}
-
-// break_at_line puts a breakpoint at a source line: the place is the path
-// of its file and its line.
-break_at_line :: proc "contextless" (file: string, line: i64) {
-	buffer: [PLACE_LIMIT]u8
-	place := system.format(buffer[:], file, ":", line)
-	break_at_place(place)
-}
-
-// break_at_the_line puts a breakpoint at the source line of the chosen
-// frame. A frame with no line has no such place.
-break_at_the_line :: proc "contextless" () {
-	if frame_chosen >= frame_count || frame_rows[frame_chosen].line == 0 {
-		status_set(true, "the chosen frame has no source line: choose a frame with one (page up, page down)")
-		return
-	}
-	break_at_line(system.name_of(frame_rows[frame_chosen].file[:]), frame_rows[frame_chosen].line)
-}
-
-// break_at_source_row puts a breakpoint at the line of a row of the source.
-break_at_source_row :: proc "contextless" (index: int) {
-	if index < 0 || index >= source_count || source_rows[index].line == 0 {
-		return
-	}
-	break_at_line(system.name_of(source_rows[index].path[:]), source_rows[index].line)
-}
-
-// break_remove removes the breakpoint with a number.
-break_remove :: proc "contextless" (number: i64) {
-	rows: [BREAK_ROWS]Break_Row
-	arguments := [1]isolated.Argument{{integer = u64(number)}}
-	if _, ok := call(.Break_Remove, arguments[:], bytes_of(rows[:])); ok {
-		status_set(false, "removed the breakpoint ", number)
-		system.log_fact(.Info, Breakpoint_Removed{breakpoint = number})
-	}
-	tables_read()
 }
 
 // text_trimmed gives a text with no space at its start or at its end.
@@ -696,133 +566,92 @@ watch_place_and_length :: proc "contextless" (text: string) -> (place: string, l
 	return
 }
 
-// place_typed gives the text of the debug place field, or says on the
-// status line that it is empty.
-place_typed :: proc "contextless" (what: string) -> (place: string, typed: bool) {
-	place = text_trimmed(string(place_text[:place_count]))
-	if place == "" {
-		status_set(true, "type a debug place first: ", what)
-		return "", false
-	}
-	return place, true
-}
-
-// place_break_at puts a breakpoint at the debug place. A breakpoint that
-// the service took empties the field: its text is in the card of the
-// breakpoints now.
-place_break_at :: proc "contextless" () {
-	place, typed := place_typed("a procedure, or a file and a line")
-	if typed && break_at_place(place) {
-		place_count = 0
-	}
-}
-
-// place_watch puts a watch at the debug place.
-place_watch :: proc "contextless" () {
-	text, typed := place_typed("an address or a global")
-	if !typed {
+// act_queue_add puts an act at the end of the queue. A full queue takes
+// no act, and the status band says so.
+act_queue_add :: proc "contextless" (act: Window_Act, index := 0, text := "") {
+	if act_queue_count >= ACT_QUEUE_CAPACITY {
+		note_set("the window holds ", u64(ACT_QUEUE_CAPACITY), " acts that wait for the service debugger already: ", act_words[act], " did not run")
 		return
 	}
-	place, length := watch_place_and_length(text)
-	rows: [BREAK_ROWS]Break_Row
-	arguments := [2]isolated.Argument{{text = transmute([]u8)place}, {integer = u64(length)}}
-	if _, ok := call(.Watch, arguments[:], bytes_of(rows[:])); ok {
-		status_set(false, "a watch of ", length, " bytes at ", place)
-		system.log_fact(.Info, Watch_Placed{watch_length = value_kinds.Size_In_Bytes(length)}, place)
-		place_count = 0
-	}
-	tables_read()
+	queued := &act_queue[act_queue_count]
+	queued^ = {act = act, index = index}
+	queued.text_count = copy(queued.text[:], text)
+	act_queue_count += 1
 }
 
-// place_memory shows the memory at the debug place. The field keeps its
-// text: the developer reads near it with one edit.
-place_memory :: proc "contextless" () {
-	place, typed := place_typed("an address or a global")
-	if !typed {
+// act_queue_take takes the oldest act of the queue.
+act_queue_take :: proc "contextless" () -> (act: Queued_Act, taken: bool) {
+	if act_queue_count == 0 {
+		return {}, false
+	}
+	act = act_queue[0]
+	copy(act_queue[:act_queue_count - 1], act_queue[1:act_queue_count])
+	act_queue_count -= 1
+	return act, true
+}
+
+// place_act puts an act of the debug place field in the queue, with the
+// text of the field as it is now.
+place_act :: proc "contextless" (act: Window_Act) {
+	act_queue_add(act, 0, text_trimmed(string(place_text[:place_count])))
+}
+
+// process_attach puts the attach to a row of the list in the queue.
+process_attach :: proc "contextless" (index: int) {
+	if index < 0 || index >= shown.process_count {
 		return
 	}
-	memory_place_count = copy(memory_place[:], place)
-	if memory_read() {
-		shown := string(memory_place[:memory_place_count])
-		status_set(false, "the memory at ", shown, ": ", u64(memory_count), " rows of 16 bytes")
-		system.log_fact(.Info, Memory_Shown{rows = u64(memory_count)}, shown)
-	}
+	act_queue_add(.Attach, index, system.name_of(shown.process_rows[index].process[:]))
 }
 
-// key_act runs a key that no element of the frame took.
+// key_act maps a key that no element of the frame took to an act.
 key_act :: proc "contextless" (press: interface.Key_Press) {
 	if press.code == display.KEY_ESCAPE {
 		// The letters act again: no element has the focus.
 		window_memory.drawing.state.focus = 0
 		return
 	}
-	if !attached {
+	if !shown.attached {
+		switch press.code {
+		case display.KEY_UP:
+			process_chosen = max(process_chosen - 1, 0)
+		case display.KEY_DOWN:
+			process_chosen = clamp(process_chosen + 1, 0, max(shown.process_count - 1, 0))
+		case display.KEY_ENTER:
+			process_attach(process_chosen)
+		}
 		return
 	}
 	switch {
 	case press.code == display.KEY_UP:
-		thread_chosen = max(thread_chosen - 1, 0)
-		frame_chosen = 0
-		tables_read()
+		act_queue_add(.Thread_Before)
 	case press.code == display.KEY_DOWN:
-		thread_chosen = min(thread_chosen + 1, max(thread_count - 1, 0))
-		frame_chosen = 0
-		tables_read()
+		act_queue_add(.Thread_After)
 	case press.code == display.KEY_PAGE_UP:
-		frame_choose(frame_chosen - 1)
+		act_queue_add(.Frame_Before)
 	case press.code == display.KEY_PAGE_DOWN:
-		frame_choose(frame_chosen + 1)
+		act_queue_add(.Frame_After)
 	case press.character == 'h':
-		act(.Hold, "held")
+		act_queue_add(.Hold)
 	case press.character == 'r':
-		act(.Release, "let run")
+		act_queue_add(.Release)
 	case press.character == 'c':
-		act(.Continue_All, "let each thread run")
+		act_queue_add(.Continue_All)
 	case press.character == 's':
-		act(.Step, "one instruction of")
+		act_queue_add(.Step)
 	case press.character == 'l':
-		act(.Step_Line, "one line of")
+		act_queue_add(.Step_Line)
 	case press.character == 'o':
-		act(.Step_Over, "one line, over each call, of")
+		act_queue_add(.Step_Over)
 	case press.character == 'd':
-		detach()
+		act_queue_add(.Detach)
 	case press.character == 'b':
-		break_at_the_line()
+		act_queue_add(.Break_At_Frame_Line)
 	case press.character >= '0' && press.character < '0' + BREAK_ROWS:
-		break_remove(i64(press.character - '0'))
+		act_queue_add(.Remove_Breakpoint, int(press.character - '0'))
 	case press.character == 'g':
-		registers_shown = !registers_shown
-		tables_read()
-		system.log_fact(.Info, Variables_Card_Shown{rows = u64(registers_shown ? register_count : variable_count), card = value_kinds.text_field(registers_shown ? "the registers" : "the variables", CARD_WORDS_FIELD_BYTES)})
+		act_queue_add(.Registers_Toggle)
 	}
-}
-
-// acts_run runs the act of the element of a frame, then the keys that no
-// element took, in their order. It gives true when there was one.
-acts_run :: proc "contextless" (acts: ^Frame_Acts) -> bool {
-	switch acts.act {
-	case .None:
-	case .Attach:
-		attach()
-	case .Break_At_Place:
-		place_break_at()
-	case .Watch_Place:
-		place_watch()
-	case .Memory_Place:
-		place_memory()
-	case .Choose_Thread:
-		thread_choose(acts.index)
-	case .Choose_Frame:
-		frame_choose(acts.index)
-	case .Break_At_Source_Row:
-		break_at_source_row(acts.index)
-	case .Remove_Breakpoint:
-		break_remove(i64(acts.index))
-	}
-	for press in acts.keys[:acts.key_count] {
-		key_act(press)
-	}
-	return acts.act != .None || acts.key_count > 0
 }
 
 write :: proc "contextless" (area: interface.Area, x, y: int, characters: string, color: graphics.Color) -> int {
@@ -842,21 +671,25 @@ line_count :: proc "contextless" (characters: string, width: int) -> int {
 }
 
 // rest_line says how many rows a card does not show.
-rest_line :: proc "contextless" (area: interface.Area, y: int, shown, total: int, what: string) {
-	if shown < total {
+rest_line :: proc "contextless" (area: interface.Area, y: int, shown_rows, total: int, what: string) {
+	if shown_rows < total {
 		buffer: [64]u8
-		write(area, 0, y, system.format(buffer[:], "and ", u64(total - shown), " more ", what), tokens.text_dim)
+		write(area, 0, y, system.format(buffer[:], "and ", u64(total - shown_rows), " more ", what), tokens.text_dim)
 	}
 }
 
 // row_element makes a row of a card an element of the frame: a press and a
 // release on it activate it, with the focus, Tab and Enter of each other
 // element. The row is lit while the pointer is over it, under its text.
-// The name of the row and its number are its element name: "frame 0".
-row_element :: proc "contextless" (frame: ^interface.Frame, element: interface.Element_Identity, area: interface.Area, chosen: bool, row_name: string, row_number: u64) -> bool {
+// The name of the row is its element name: "frame 0", "process clock".
+row_element :: proc "contextless" (frame: ^interface.Frame, element: interface.Element_Identity, area: interface.Area, chosen: bool, parts: ..system.Part) -> bool {
 	result := interface.element_interact(frame, element, area, .Button)
 	name_buffer: [interface.ELEMENT_NAME_CAPACITY]u8
-	interface.element_name(frame, area, system.format(name_buffer[:], row_name, " ", row_number))
+	writer := system.Writer{buffer = name_buffer[:]}
+	for part in parts {
+		system.write_part(&writer, part)
+	}
+	interface.element_name(frame, area, system.written(&writer))
 	switch {
 	case chosen:
 		interface.draw_rectangle(frame_table, area.x, area.y, area.width, area.height, tokens.surface_chosen)
@@ -864,11 +697,6 @@ row_element :: proc "contextless" (frame: ^interface.Frame, element: interface.E
 		interface.draw_rectangle(frame_table, area.x, area.y, area.width, area.height, tokens.surface_pointer_over)
 	}
 	return result.activated
-}
-
-// act_ask records the act of an element for the end of the frame.
-act_ask :: proc "contextless" (act: Element_Act, index: int = 0) {
-	frame_acts.act, frame_acts.index = act, index
 }
 
 state_color :: proc "contextless" (state: string) -> graphics.Color {
@@ -883,16 +711,16 @@ state_color :: proc "contextless" (state: string) -> graphics.Color {
 
 // The boxes of the window whose rectangles a frame reads after the solve.
 Window_Boxes :: struct {
-	top_band, state_label, field, status, status_text, status_help, action_bar: box_layout.Box_Index,
-	buttons:                                                                [3]box_layout.Box_Index,
-	threads, breakpoints, divider, source, memory, stack, variables:        box_layout.Box_Index,
+	top_band, state_label, field, status, status_text, status_notice, status_help, action_bar: box_layout.Box_Index,
+	buttons:                                                                               [3]box_layout.Box_Index,
+	threads, breakpoints, divider, source, memory, stack, variables:                       box_layout.Box_Index,
 }
 
 // The labels of the three buttons of the debug place field, and their acts.
 @(rodata)
 place_button_labels := [3]string{"Break at", "Watch", "Memory"}
 @(rodata)
-place_button_acts := [3]Element_Act{.Break_At_Place, .Watch_Place, .Memory_Place}
+place_button_acts := [3]Window_Act{.Break_At_Place, .Watch_Place, .Memory_Place}
 
 // The identity of the divider between the panes: its state keeps the split
 // ratio across frames, and its input gives the drag.
@@ -908,21 +736,40 @@ area_of :: proc "contextless" (index: box_layout.Box_Index) -> interface.Area {
 	return {int(box.rect.x), int(box.rect.y), int(box.rect.width), int(box.rect.height)}
 }
 
-// The state label of the top band: the attached process, and the state of
-// its chosen thread.
+// The state label of the top band: the attached process and the state of
+// its chosen thread, or what to do with none.
 state_label_words :: proc "contextless" (buffer: []u8) -> (words: string, color: graphics.Color) {
-	if !attached {
-		return "", {}
+	if !shown.attached {
+		return "choose a process to debug in the list", tokens.text_dim
 	}
-	state := thread_chosen < thread_count ? system.name_of(thread_rows[thread_chosen].state[:]) : ""
+	state := shown.thread_chosen < shown.thread_count ? system.name_of(shown.thread_rows[shown.thread_chosen].state[:]) : ""
 	if state == "" {
-		return system.format(buffer, system.name_of(attached_row.process[:])), tokens.text
+		return system.format(buffer, system.name_of(shown.attached_row.process[:])), tokens.text
 	}
-	return system.format(buffer, system.name_of(attached_row.process[:]), ": thread ", thread_number(), " ", state), state_color(state)
+	return system.format(buffer, system.name_of(shown.attached_row.process[:]), ": thread ", thread_number(&shown), " ", state), state_color(state)
 }
 
 // The help of the debug place field, under the status.
 PLACE_HELP :: "break at: a procedure, or file:line. watch, memory: an address or a global; a last word 1, 2, 4 or 8 is the bytes of a watch"
+
+// notice_words gives the line of the status band that the window writes
+// itself: an act that did not run, or the act that waits for the service
+// longer than one period. An empty text: none.
+notice_words :: proc "contextless" (buffer: []u8, now: u64) -> string {
+	if window_note_count > 0 {
+		return string(window_note[:window_note_count])
+	}
+	if !interface.background_work_busy(&work) || now < job_asked_at + REFRESH_MILLISECONDS {
+		return ""
+	}
+	switch job_kind_asked {
+	case .Act:
+		return system.format(buffer, "waiting for the service debugger: ", act_words[job_act_asked])
+	case .Read_Again:
+		return system.format(buffer, "waiting for the service debugger: ", shown.attached ? "the read of the threads" : "the list of the processes")
+	}
+	return ""
+}
 
 // divider_drag gives the split ratio of this frame, which the state of the
 // divider keeps across frames, moved by a drag of the divider since its
@@ -949,18 +796,16 @@ divider_drag :: proc "contextless" (room: i32) -> (ratio: i32, held: bool) {
 // layout_build makes the layout tree of the window at its size, and solves
 // it: the top band, the two panes and their divider, the status band and
 // the action bar.
-layout_build :: proc "contextless" (window: ^display.Window, split_ratio: i32, state_label: string) -> (boxes: Window_Boxes) {
+layout_build :: proc "contextless" (window: ^display.Window, split_ratio: i32, state_label: string, notice: string) -> (boxes: Window_Boxes) {
 	width := i32(clamp(window.width, 0, box_layout.LENGTH_LIMIT))
 	height := i32(clamp(window.height, 0, box_layout.LENGTH_LIMIT))
 	gap := tokens.gap
 	_ = box_layout.tree_begin(&box_tree, width, height, {label = "debugger_window", child_axis = .Y})
-	// The top band: the name field alone, or the state label, the debug
+	// The top band: the state label, and with a process attached the debug
 	// place field and its buttons.
 	boxes.top_band, _ = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(TOP_BAND_HEIGHT)}, child_axis = .X, cross_align = .Center, padding = {.X = gap, .Y = 0}, gap = gap})
-	if !attached {
-		boxes.field, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(NAME_FIELD_WIDTH, 0), .Y = box_layout.px(ROW_HEIGHT)}})
-	} else {
-		boxes.state_label, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.text_size(gap, 5_000), .Y = box_layout.px(STATE_LABEL_HEIGHT)}, text_width = i32(interface.text_measured_width(frame_table, {}, state_label))})
+	boxes.state_label, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.text_size(gap, 5_000), .Y = box_layout.px(STATE_LABEL_HEIGHT)}, text_width = i32(interface.text_measured_width(frame_table, {}, state_label))})
+	if shown.attached {
 		boxes.field, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill_least(120), .Y = box_layout.px(ROW_HEIGHT)}})
 		for &button in boxes.buttons {
 			button, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.px(BUTTON_WIDTH), .Y = box_layout.px(ROW_HEIGHT)}})
@@ -989,13 +834,16 @@ layout_build :: proc "contextless" (window: ^display.Window, split_ratio: i32, s
 	_ = box_layout.box_close(&box_tree)
 	_ = box_layout.box_close(&box_tree)
 	_ = box_layout.box_close(&box_tree)
-	// The status band: the last act, then the help of the field, each on
-	// the lines that it needs, so no text is cut.
+	// The status band: the last act, the notice of the window, then the
+	// help of the field, each on the lines that it needs, so no text is
+	// cut.
 	text_room := int(max(width - 2 * gap, 1))
-	status_lines := status_count > 0 ? min(line_count(string(status_text[:status_count]), text_room), 4) : 0
-	help_lines := attached ? min(line_count(PLACE_HELP, text_room), 3) : 0
+	status_lines := shown.status_count > 0 ? min(line_count(string(shown.status_text[:shown.status_count]), text_room), 4) : 0
+	notice_lines := notice != "" ? min(line_count(notice, text_room), 2) : 0
+	help_lines := shown.attached ? min(line_count(PLACE_HELP, text_room), 3) : 0
 	boxes.status, _ = box_layout.box_open(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.children_sum()}, minimum = {.X = 0, .Y = ROW_HEIGHT}, child_axis = .Y, padding = {.X = gap, .Y = 4}})
 	boxes.status_text, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(i32(status_lines * LINE))}})
+	boxes.status_notice, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(i32(notice_lines * LINE))}})
 	boxes.status_help, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(i32(help_lines * LINE))}})
 	_ = box_layout.box_close(&box_tree)
 	boxes.action_bar, _ = box_layout.box_add(&box_tree, {size = {.X = box_layout.fill(), .Y = box_layout.px(interface.ACTION_BAR_ROW_HEIGHT)}})
@@ -1004,72 +852,107 @@ layout_build :: proc "contextless" (window: ^display.Window, split_ratio: i32, s
 	return
 }
 
-// draw_top_band draws the name field, or the state label of the attached
-// process, the debug place field and its buttons.
+// draw_top_band draws the state label, and with a process attached the
+// debug place field and its buttons.
 draw_top_band :: proc "contextless" (frame: ^interface.Frame, boxes: ^Window_Boxes, state_label: string, state_label_color: graphics.Color) {
 	top_band := area_of(boxes.top_band)
 	interface.draw_rectangle(frame_table, top_band.x, top_band.y, top_band.width, top_band.height, tokens.surface_card)
 	interface.draw_rectangle(frame_table, top_band.x, top_band.y + top_band.height - 1, top_band.width, 1, tokens.divider)
-	if !attached {
-		// With no process, the name field is the one element: it keeps the
-		// focus, so the keys type the name.
-		name_field := interface.identity("debugger_window name field")
-		frame.state.focus = name_field
-		if interface.text_input(frame, area_of(boxes.field), name_field, name[:], &name_count, "the name of a process").activated {
-			act_ask(.Attach)
-		}
+	state_label_area := area_of(boxes.state_label)
+	text_left := state_label_area.x + int(tokens.gap)
+	if shown.attached {
+		interface.draw_rectangle(frame_table, state_label_area.x, state_label_area.y, state_label_area.width, state_label_area.height, tokens.surface_track)
+		interface.draw_outline(frame_table, state_label_area.x, state_label_area.y, state_label_area.width, state_label_area.height, 1, state_label_color)
+	}
+	interface.draw_text(frame_table, text_left, state_label_area.y + (state_label_area.height - LINE) / 2, interface.text_fit(frame_table, {}, state_label, state_label_area.width - 2 * int(tokens.gap)), state_label_color)
+	if !shown.attached {
 		return
 	}
-	state_label_area := area_of(boxes.state_label)
-	interface.draw_rectangle(frame_table, state_label_area.x, state_label_area.y, state_label_area.width, state_label_area.height, tokens.surface_track)
-	interface.draw_outline(frame_table, state_label_area.x, state_label_area.y, state_label_area.width, state_label_area.height, 1, state_label_color)
-	text_left := state_label_area.x + int(tokens.gap)
-	interface.draw_text(frame_table, text_left, state_label_area.y + (state_label_area.height - LINE) / 2, interface.text_fit(frame_table, {}, state_label, state_label_area.width - 2 * int(tokens.gap)), state_label_color)
 	place_field := interface.identity("debugger_window debug place field")
 	if interface.text_input(frame, area_of(boxes.field), place_field, place_text[:], &place_count, "the debug place").activated {
-		act_ask(.Break_At_Place)
+		place_act(.Break_At_Place)
 	}
 	for label, index in place_button_labels {
 		if interface.button(frame, area_of(boxes.buttons[index]), interface.identity_in(place_field, label), label).activated {
-			act_ask(place_button_acts[index])
+			place_act(place_button_acts[index])
 		}
 	}
 }
 
 // draw_status draws the status band: what the last act did, or the
-// code of an export that failed, and the help of the debug place field.
-draw_status :: proc "contextless" (boxes: ^Window_Boxes) {
+// sentence of a refusal, the notice of the window, and the help of the
+// debug place field.
+draw_status :: proc "contextless" (boxes: ^Window_Boxes, notice: string) {
 	band := area_of(boxes.status)
 	interface.draw_rectangle(frame_table, band.x, band.y, band.width, band.height, tokens.surface_card)
 	interface.draw_rectangle(frame_table, band.x, band.y, band.width, 1, tokens.divider)
-	if status_count > 0 {
+	if shown.status_count > 0 {
 		area := area_of(boxes.status_text)
-		interface.draw_text_wrapped(frame_table, area.x, area.y, area.width, string(status_text[:status_count]), status_failed ? tokens.failed : tokens.text)
+		interface.draw_text_wrapped(frame_table, area.x, area.y, area.width, string(shown.status_text[:shown.status_count]), shown.status_failed ? tokens.failed : tokens.text)
 	}
-	if attached {
+	if notice != "" {
+		area := area_of(boxes.status_notice)
+		interface.draw_text_wrapped(frame_table, area.x, area.y, area.width, notice, window_note_count > 0 ? tokens.failed : tokens.text_dim)
+	}
+	if shown.attached {
 		area := area_of(boxes.status_help)
 		interface.draw_text_wrapped(frame_table, area.x, area.y, area.width, PLACE_HELP, tokens.text_dim)
 	}
 }
 
+// draw_processes draws the processes that this window can debug, one name
+// for each row. A click on a row, or Enter on the chosen one, attaches.
+draw_processes :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) {
+	count_buffer: [32]u8
+	count := shown.reached ? system.format(count_buffer[:], u64(shown.process_count), " processes") : ""
+	inside := interface.card(frame, area, "PROCESSES", "debugger.processes", graphics.colors.process, count)
+	if shown.process_count == 0 {
+		lines(inside, 0, 0, inside.width, shown.reached ? "no process that this window can debug runs" : "the service debugger did not answer: the status band says why", tokens.text_dim)
+		return
+	}
+	process_chosen = clamp(process_chosen, 0, shown.process_count - 1)
+	// Each row is one line high: the card keeps the chosen row in sight.
+	row_height := LINE + 2
+	visible := max((inside.height - LINE) / row_height, 1)
+	process_first = clamp(process_first, max(process_chosen - visible + 1, 0), process_chosen)
+	process_row := interface.identity("debugger_window process row")
+	y := 0
+	shown_rows := 0
+	for index in process_first ..< shown.process_count {
+		if shown_rows >= visible {
+			break
+		}
+		name := system.name_of(shown.process_rows[index].process[:])
+		chosen := index == process_chosen
+		if row_element(frame, interface.identity_with(process_row, index), {inside.x - 4, inside.y + y - 2, inside.width + 8, row_height}, chosen, "process ", name) {
+			process_chosen = index
+			process_attach(index)
+		}
+		write(inside, 0, y, interface.text_fit(frame_table, {}, name, inside.width), chosen ? tokens.text_on_chosen : tokens.text)
+		y += row_height
+		shown_rows += 1
+	}
+	rest_line(inside, y, process_first + shown_rows, shown.process_count, "processes")
+}
+
 // draw_threads draws the threads of the attached process in three columns:
 // the number, the state and the place. A click on a row chooses the thread.
 draw_threads :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) {
-	count_buffer: [32]u8
-	count := attached ? system.format(count_buffer[:], u64(thread_count), " threads") : ""
-	inside := interface.card(frame, area, "THREADS", "debugger.threads", graphics.colors.process, count)
-	if !attached {
-		lines(inside, 0, 0, inside.width, ready ? "type the name of a process that runs, then Enter" : "the service debugger is not reachable: this window can attach to nothing", tokens.text_dim)
+	if !shown.attached {
+		draw_processes(frame, area)
 		return
 	}
+	count_buffer: [32]u8
+	count := system.format(count_buffer[:], u64(shown.thread_count), " threads")
+	inside := interface.card(frame, area, "THREADS", "debugger.threads", graphics.colors.process, count)
 	columns := [3]box_layout.Table_Column{{width = 24}, {width = 72}, {weight = 1, least = 96}}
 	places: [3]box_layout.Table_Column_Place
 	_ = box_layout.table_columns(columns[:], places[:], {0, 0, i32(max(inside.width, 0)), 0}, 0)
 	place_x, place_width := int(places[2].x), int(places[2].width)
 	y := 0
-	shown := 0
+	shown_rows := 0
 	thread_row := interface.identity("debugger_window thread row")
-	for &row, index in thread_rows[:thread_count] {
+	for &row, index in shown.thread_rows[:shown.thread_count] {
 		buffer: [200]u8
 		state := system.name_of(row.state[:])
 		procedure := system.name_of(row.procedure[:])
@@ -1078,18 +961,18 @@ draw_threads :: proc "contextless" (frame: ^interface.Frame, area: interface.Are
 		if y + height > inside.height - LINE {
 			break
 		}
-		chosen := index == thread_chosen
-		if row_element(frame, interface.identity_with(thread_row, index), {inside.x - 4, inside.y + y - 2, inside.width + 8, height + 2}, chosen, "thread", u64(max(row.thread, 0))) {
-			act_ask(.Choose_Thread, index)
+		chosen := index == shown.thread_chosen
+		if row_element(frame, interface.identity_with(thread_row, index), {inside.x - 4, inside.y + y - 2, inside.width + 8, height + 2}, chosen, "thread ", u64(max(row.thread, 0))) {
+			act_queue_add(.Choose_Thread, index)
 		}
 		number: [24]u8
 		write(inside, int(places[0].x), y, system.format(number[:], row.thread), chosen ? tokens.text_on_chosen : tokens.text)
 		write(inside, int(places[1].x), y, state, chosen ? tokens.text_on_chosen : state_color(state))
 		interface.draw_text_wrapped(frame_table, inside.x + place_x, inside.y + y, place_width, text, chosen ? tokens.text_on_chosen : tokens.text)
 		y += height + 2
-		shown += 1
+		shown_rows += 1
 	}
-	rest_line(inside, y, shown, thread_count, "threads")
+	rest_line(inside, y, shown_rows, shown.thread_count, "threads")
 }
 
 // draw_breakpoints draws the breakpoints and the watches: the number that
@@ -1097,18 +980,18 @@ draw_threads :: proc "contextless" (frame: ^interface.Frame, area: interface.Are
 // it. A click on a row removes it.
 draw_breakpoints :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) {
 	inside := interface.card(frame, area, "BREAKPOINTS", "debugger.breaks", graphics.colors.boot_program)
-	if !attached {
+	if !shown.attached {
 		lines(inside, 0, 0, inside.width, "no process is attached", tokens.text_dim)
 		return
 	}
-	if break_count == 0 {
+	if shown.break_count == 0 {
 		lines(inside, 0, 0, inside.width, "none: b, a click on a source line, or break at and watch with a debug place", tokens.text_dim)
 		return
 	}
 	y := 0
-	shown := 0
+	shown_rows := 0
 	break_row := interface.identity("debugger_window breakpoint row")
-	for &row in break_rows[:break_count] {
+	for &row in shown.break_rows[:shown.break_count] {
 		buffer: [220]u8
 		kind := system.name_of(row.kind[:])
 		place := system.name_of(row.place[:])
@@ -1118,28 +1001,28 @@ draw_breakpoints :: proc "contextless" (frame: ^interface.Frame, area: interface
 		if y + height > inside.height - LINE {
 			break
 		}
-		if row_element(frame, interface.identity_with(break_row, int(row.number)), {inside.x - 4, inside.y + y - 2, inside.width + 8, height + 2}, false, "breakpoint", u64(max(row.number, 0))) {
-			act_ask(.Remove_Breakpoint, int(row.number))
+		if row_element(frame, interface.identity_with(break_row, int(row.number)), {inside.x - 4, inside.y + y - 2, inside.width + 8, height + 2}, false, "breakpoint ", u64(max(row.number, 0))) {
+			act_queue_add(.Remove_Breakpoint, int(row.number))
 		}
 		number: [24]u8
 		write(inside, 0, y, system.format(number[:], row.number), graphics.colors.boot_program)
 		interface.draw_text_wrapped(frame_table, inside.x + text_x, inside.y + y, inside.width - text_x, text, tokens.text)
 		y += height + 2
-		shown += 1
+		shown_rows += 1
 	}
-	rest_line(inside, y, shown, break_count, "breakpoints")
+	rest_line(inside, y, shown_rows, shown.break_count, "breakpoints")
 }
 
 draw_source :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) {
 	inside := interface.card(frame, area, "SOURCE", "debugger.source", graphics.colors.resource)
-	if source_count == 0 {
-		lines(inside, 0, 0, inside.width, !attached ? "no process is attached" : thread_can_be_read() ? "the frame has no source line: its module has no debug object, or the service does not have the file" : "the thread runs: hold it (h) to read its line", tokens.text_dim)
+	if shown.source_count == 0 {
+		lines(inside, 0, 0, inside.width, !shown.attached ? "no process is attached" : thread_can_be_read(&shown) ? "the frame has no source line: its module has no debug object, or the service does not have the file" : "the thread runs: hold it (h) to read its line", tokens.text_dim)
 		return
 	}
-	y := lines(inside, 0, 0, inside.width, system.name_of(source_rows[0].path[:]), tokens.text_dim) + 4
-	shown := 0
+	y := lines(inside, 0, 0, inside.width, system.name_of(shown.source_rows[0].path[:]), tokens.text_dim) + 4
+	shown_rows := 0
 	source_row := interface.identity("debugger_window source row")
-	for &row, index in source_rows[:source_count] {
+	for &row, index in shown.source_rows[:shown.source_count] {
 		text := system.name_of(row.text[:])
 		text_x := 80
 		height := line_count(text, inside.width - text_x) * LINE
@@ -1147,8 +1030,8 @@ draw_source :: proc "contextless" (frame: ^interface.Frame, area: interface.Area
 			break
 		}
 		// A row with a line takes a click: a breakpoint at that line.
-		if row.line != 0 && row_element(frame, interface.identity_with(source_row, index), {inside.x - 4, inside.y + y - 2, inside.width + 8, height + 2}, false, "source row", u64(index)) {
-			act_ask(.Break_At_Source_Row, index)
+		if row.line != 0 && row_element(frame, interface.identity_with(source_row, index), {inside.x - 4, inside.y + y - 2, inside.width + 8, height + 2}, false, "source row ", u64(index)) {
+			act_queue_add(.Break_At_Source_Row, index)
 		}
 		marked := system.name_of(row.mark[:]) != ""
 		number: [24]u8
@@ -1156,9 +1039,9 @@ draw_source :: proc "contextless" (frame: ^interface.Frame, area: interface.Area
 		write(inside, 24, y, system.format(number[:], row.line), tokens.text_dim)
 		interface.draw_text_wrapped(frame_table, inside.x + text_x, inside.y + y, inside.width - text_x, text, marked ? tokens.text : tokens.text_dim)
 		y += height + 2
-		shown += 1
+		shown_rows += 1
 	}
-	rest_line(inside, y, shown, source_count, "lines")
+	rest_line(inside, y, shown_rows, shown.source_count, "lines")
 }
 
 // draw_memory draws the memory view: for each row its address with no
@@ -1166,48 +1049,48 @@ draw_source :: proc "contextless" (frame: ^interface.Frame, area: interface.Area
 // a fixed place in the font of the cells.
 draw_memory :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) {
 	count_buffer: [32]u8
-	count := memory_place_count > 0 && memory_count > 0 ? system.format(count_buffer[:], u64(memory_count), " rows") : ""
+	count := shown.memory_place_count > 0 && shown.memory_count > 0 ? system.format(count_buffer[:], u64(shown.memory_count), " rows") : ""
 	inside := interface.card(frame, area, "MEMORY", "debugger.memory", graphics.colors.memory, count)
-	if !attached {
+	if !shown.attached {
 		lines(inside, 0, 0, inside.width, "no process is attached", tokens.text_dim)
 		return
 	}
-	if memory_place_count == 0 {
+	if shown.memory_place_count == 0 {
 		lines(inside, 0, 0, inside.width, "type an address or a global in the debug place field, then memory", tokens.text_dim)
 		return
 	}
-	if memory_count == 0 {
+	if shown.memory_count == 0 {
 		buffer: [PLACE_LIMIT + 64]u8
-		lines(inside, 0, 0, inside.width, system.format(buffer[:], "the service read no byte at ", string(memory_place[:memory_place_count])), tokens.text_dim)
+		lines(inside, 0, 0, inside.width, system.format(buffer[:], "the service read no byte at ", string(shown.memory_place[:shown.memory_place_count])), tokens.text_dim)
 		return
 	}
-	shown := 0
-	for &row in memory_rows[:memory_count] {
+	shown_rows := 0
+	for &row in shown.memory_rows[:shown.memory_count] {
 		address := value_short(system.name_of(row.address[:]))
 		// The kernel reads only below the end of the user half; a longer
 		// address would pass the column of the bytes.
 		if len(address) > MEMORY_ADDRESS_DIGITS {
 			continue
 		}
-		y := shown * LINE
+		y := shown_rows * LINE
 		write(inside, 0, y, address, tokens.text_dim)
 		write(inside, MEMORY_BYTES_X, y, system.name_of(row.bytes[:]), tokens.text)
 		write(inside, MEMORY_TEXT_X, y, system.name_of(row.text[:]), graphics.colors.memory)
-		shown += 1
+		shown_rows += 1
 	}
-	rest_line(inside, shown * LINE, shown, memory_count, "rows")
+	rest_line(inside, shown_rows * LINE, shown_rows, shown.memory_count, "rows")
 }
 
 draw_stack :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) {
 	inside := interface.card(frame, area, "STACK", "debugger.stack", graphics.colors.kernel)
-	if frame_count == 0 {
-		lines(inside, 0, 0, inside.width, !attached ? "no process is attached" : "the thread runs: it has no stack to read", tokens.text_dim)
+	if shown.frame_count == 0 {
+		lines(inside, 0, 0, inside.width, !shown.attached ? "no process is attached" : "the thread runs: it has no stack to read", tokens.text_dim)
 		return
 	}
 	y := 0
-	shown := 0
+	shown_rows := 0
 	frame_row := interface.identity("debugger_window frame row")
-	for &row, index in frame_rows[:frame_count] {
+	for &row, index in shown.frame_rows[:shown.frame_count] {
 		buffer: [200]u8
 		procedure := system.name_of(row.procedure[:])
 		text := procedure == "" ? system.format(buffer[:], system.name_of(row.module[:]), " + ", row.offset) : row.line != 0 ? system.format(buffer[:], procedure, ":", row.line) : system.format(buffer[:], procedure)
@@ -1216,23 +1099,23 @@ draw_stack :: proc "contextless" (frame: ^interface.Frame, area: interface.Area)
 		if y + height > inside.height - LINE {
 			break
 		}
-		chosen := index == frame_chosen
-		if row_element(frame, interface.identity_with(frame_row, index), {inside.x - 4, inside.y + y - 2, inside.width + 8, height + 2}, chosen, "frame", u64(index)) {
-			act_ask(.Choose_Frame, index)
+		chosen := index == shown.frame_chosen
+		if row_element(frame, interface.identity_with(frame_row, index), {inside.x - 4, inside.y + y - 2, inside.width + 8, height + 2}, chosen, "frame ", u64(index)) {
+			act_queue_add(.Choose_Frame, index)
 		}
 		number: [24]u8
 		write(inside, 0, y, system.format(number[:], row.frame), chosen ? tokens.text_on_chosen : tokens.text_dim)
 		interface.draw_text_wrapped(frame_table, inside.x + text_x, inside.y + y, inside.width - text_x, text, chosen ? tokens.text_on_chosen : tokens.text)
 		y += height + 2
-		shown += 1
+		shown_rows += 1
 	}
-	rest_line(inside, y, shown, frame_count, "frames")
+	rest_line(inside, y, shown_rows, shown.frame_count, "frames")
 }
 
 draw_registers :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) {
 	inside := interface.card(frame, area, "REGISTERS", "debugger.registers", graphics.colors.machine)
-	if register_count == 0 {
-		lines(inside, 0, 0, inside.width, !attached ? "no process is attached" : "the thread runs: hold it (h) to read its registers", tokens.text_dim)
+	if shown.register_count == 0 {
+		lines(inside, 0, 0, inside.width, !shown.attached ? "no process is attached" : "the thread runs: hold it (h) to read its registers", tokens.text_dim)
 		return
 	}
 	// A column holds a name and a value of up to 16 digits after its "0x".
@@ -1242,8 +1125,8 @@ draw_registers :: proc "contextless" (frame: ^interface.Frame, area: interface.A
 	columns := clamp(inside.width / REGISTER_COLUMN_WIDTH, 1, 4)
 	column_width := inside.width / columns
 	rows_of_a_column := (inside.height - LINE) / LINE
-	shown := 0
-	for &row, index in register_rows[:register_count] {
+	shown_rows := 0
+	for &row, index in shown.register_rows[:shown.register_count] {
 		column, line := index / max(rows_of_a_column, 1), index % max(rows_of_a_column, 1)
 		if column >= columns {
 			break
@@ -1253,9 +1136,9 @@ draw_registers :: proc "contextless" (frame: ^interface.Frame, area: interface.A
 		// "0x" stays, dim: a reader knows that the digits are hexadecimal.
 		write(inside, column * column_width + 56, line * LINE, "0x", tokens.text_dim)
 		write(inside, column * column_width + 72, line * LINE, value_short(system.name_of(row.value[:])), tokens.text)
-		shown += 1
+		shown_rows += 1
 	}
-	rest_line(inside, inside.height - LINE, shown, register_count, "registers")
+	rest_line(inside, inside.height - LINE, shown_rows, shown.register_count, "registers")
 }
 
 // value_short gives a hexadecimal value with no zero before its first
@@ -1276,13 +1159,13 @@ value_short :: proc "contextless" (value: string) -> string {
 // table_columns shares by their weights. Each cell takes the lines that its
 // text needs, so no text is cut.
 draw_variables :: proc "contextless" (frame: ^interface.Frame, area: interface.Area) {
-	if registers_shown {
+	if shown.registers_shown {
 		draw_registers(frame, area)
 		return
 	}
 	inside := interface.card(frame, area, "VARIABLES", "debugger.locals", graphics.colors.machine)
-	if variable_count == 0 {
-		lines(inside, 0, 0, inside.width, !attached ? "no process is attached" : thread_can_be_read() ? "the frame has no variable that the debug object describes" : "the thread runs: it has no variable to read", tokens.text_dim)
+	if shown.variable_count == 0 {
+		lines(inside, 0, 0, inside.width, !shown.attached ? "no process is attached" : thread_can_be_read(&shown) ? "the frame has no variable that the debug object describes" : "the thread runs: it has no variable to read", tokens.text_dim)
 		return
 	}
 	COLUMN_GAP :: 8
@@ -1298,8 +1181,8 @@ draw_variables :: proc "contextless" (frame: ^interface.Frame, area: interface.A
 		}
 	}
 	y := LINE + 4
-	shown := 0
-	for &row in variable_rows[:variable_count] {
+	shown_rows := 0
+	for &row in shown.variable_rows[:shown.variable_count] {
 		cells := [3]string{system.name_of(row.name[:]), system.name_of(row.type[:]), system.name_of(row.value[:])}
 		height := 0
 		for cell, index in cells {
@@ -1313,15 +1196,15 @@ draw_variables :: proc "contextless" (frame: ^interface.Frame, area: interface.A
 			interface.draw_text_wrapped(frame_table, inside.x + int(places[index].x), inside.y + y, int(places[index].width) - COLUMN_GAP, cell, colors[index])
 		}
 		y += height + 2
-		shown += 1
+		shown_rows += 1
 	}
-	rest_line(inside, y, shown, variable_count, "variables")
+	rest_line(inside, y, shown_rows, shown.variable_count, "variables")
 }
 
-// draw builds one frame from the input of the window, and gives what its
-// elements asked and the keys that no element took.
-draw :: proc "contextless" (window: ^display.Window) -> Frame_Acts {
-	frame_acts = {}
+// draw builds one frame from the input of the window. The elements put
+// their acts in the queue; draw gives the keys that no element took.
+draw :: proc "contextless" (window: ^display.Window, now: u64) -> Frame_Keys {
+	frame_keys = {}
 	frame := interface.window_frame_start(&window_memory, window)
 	frame_table = frame.table
 	tokens, _ = box_layout.tokens_for(graphics.appearance, .Standard)
@@ -1335,7 +1218,9 @@ draw :: proc "contextless" (window: ^display.Window) -> Frame_Acts {
 	split_ratio, divider_held := divider_drag(room)
 	state_label_buffer: [96]u8
 	state_label, state_label_color := state_label_words(state_label_buffer[:])
-	boxes := layout_build(window, split_ratio, state_label)
+	notice_buffer: [128]u8
+	notice := notice_words(notice_buffer[:], now)
+	boxes := layout_build(window, split_ratio, state_label, notice)
 	draw_top_band(&frame, &boxes, state_label, state_label_color)
 	draw_threads(&frame, area_of(boxes.threads))
 	draw_breakpoints(&frame, area_of(boxes.breakpoints))
@@ -1345,89 +1230,85 @@ draw :: proc "contextless" (window: ^display.Window) -> Frame_Acts {
 	draw_memory(&frame, area_of(boxes.memory))
 	draw_stack(&frame, area_of(boxes.stack))
 	draw_variables(&frame, area_of(boxes.variables))
-	draw_status(&boxes)
+	draw_status(&boxes, notice)
 	// The bar comes last: its list opens over the cards.
 	when_attached, when_detached := attached_items(), detached_items()
-	bar_result := interface.action_bar(&frame, area_of(boxes.action_bar), attached ? when_attached[:] : when_detached[:], &bar)
+	bar_result := interface.action_bar(&frame, area_of(boxes.action_bar), shown.attached ? when_attached[:] : when_detached[:], &bar)
 	// The input is cleared at the end of the frame: the keys that no
 	// element took are kept first.
 	for press in frame.input.keys[:frame.input.key_count] {
-		if !press.taken && frame_acts.key_count < len(frame_acts.keys) {
-			frame_acts.keys[frame_acts.key_count] = press
-			frame_acts.key_count += 1
+		if !press.taken && frame_keys.key_count < len(frame_keys.keys) {
+			frame_keys.keys[frame_keys.key_count] = press
+			frame_keys.key_count += 1
 		}
 	}
 	interface.window_frame_end(&window_memory.drawing, &frame, window)
 	if bar_result.ran {
-		// A press on an item acts as its key. With a process attached the
-		// letters are acts, so the debug place field gives up the focus:
-		// else `h` would type in the field and not hold the thread. With
-		// none, the name field keeps it, and Enter attaches.
-		if attached {
-			window_memory.drawing.state.focus = 0
-		}
-		frame_acts.bar_key_given = interface.input_key_add(&window_memory.drawing.input, bar_result.run)
+		// A press on an item acts as its key, so the debug place field
+		// gives up the focus: else h would type in the field and not hold
+		// the thread.
+		window_memory.drawing.state.focus = 0
+		frame_keys.bar_key_given = interface.input_key_add(&window_memory.drawing.input, bar_result.run)
 	}
-	return frame_acts
+	return frame_keys
 }
 
-// The frames that one event can build: the frame of the event, the frame
-// that runs the key of an item of the action bar, and the frame that shows
-// what an act changed.
-FRAME_ROUNDS :: 3
-
-// frame_build draws a frame, runs what it asked, and draws again while an
-// act changed the rows or the action bar gave a key to the next frame.
-frame_build :: proc "contextless" (window: ^display.Window) {
-	acts := draw(window)
-	for _ in 1 ..< FRAME_ROUNDS {
-		ran := acts_run(&acts)
-		if !ran && !acts.bar_key_given {
-			return
+// frame_build draws a frame and maps its keys to acts, and draws again
+// when the action bar gave a key to the next frame. The acts wait in the
+// queue: no act runs here.
+frame_build :: proc "contextless" (window: ^display.Window, now: u64) {
+	keys := draw(window, now)
+	for press in keys.keys[:keys.key_count] {
+		key_act(press)
+	}
+	if keys.bar_key_given {
+		keys = draw(window, now)
+		for press in keys.keys[:keys.key_count] {
+			key_act(press)
 		}
-		acts = draw(window)
 	}
 }
 
-// service_reach opens the connection to the service, finds each export
-// that the window calls, and compares the size of each record of its rows
-// with the description of the service. It gives the reason of a failure.
-service_reach :: proc "contextless" (ctx: ^system.Context) -> (problem: string) {
-	if address, status := system.memory_map(ctx.handles[system.GRANT_IMAGE], {}); status == .Succeeded {
-		image = ([^]u8)(address)[:ctx.values[system.GRANT_VALUE_IMAGE_SIZE]]
+// job_ask gives the worker the next job when none runs: the oldest act of
+// the queue, else a read again when its time came. The work view starts
+// as a copy of the shown view.
+job_ask :: proc "contextless" (now: u64) -> bool {
+	if !worker_started || interface.background_work_busy(&work) {
+		return false
 	}
-	service_file = system.image_find(image, "debugger")
-	if service_file == nil {
-		return "the boot image has no module debugger"
+	act, has_act := act_queue_take()
+	if !has_act && now < next_read {
+		return false
 	}
-	for export in Export {
-		index := module.export_find(service_file, export_names[export])
-		function, described := module.function(service_file, index)
-		if index == 0 || !described {
-			return "the service debugger has no export that this window calls"
+	job_view = shown
+	job_request = has_act ? Job_Request{kind = .Act, act = act} : Job_Request{kind = .Read_Again}
+	if !interface.background_work_ask(&work, debugger_job, nil) {
+		return false
+	}
+	job_asked_at, job_kind_asked, job_act_asked = now, job_request.kind, act.act
+	if !has_act {
+		next_read = now + REFRESH_MILLISECONDS
+	}
+	return true
+}
+
+// job_take copies the work view of a job that ended into the shown view.
+// A debug place that the service took leaves the field, when the field
+// still holds it.
+job_take :: proc "contextless" () -> bool {
+	if !interface.background_work_take(&work) {
+		return false
+	}
+	shown = job_view
+	if job_request.kind == .Act {
+		window_note_count = 0
+		act := &job_request.act
+		if shown.place_taken && text_trimmed(string(place_text[:place_count])) == string(act.text[:act.text_count]) {
+			place_count = 0
 		}
-		record, has_record := module.record_type(service_file, function.result_detail)
-		if !has_record || record.size != export_row_sizes[export] {
-			return "a record of the service debugger has another size than in this window"
-		}
-		export_indexes[export] = index
 	}
-	if ctx.handles[system.GRANT_ROOT] == 0 {
-		return "this process has no ring to the root service"
-	}
-	status: call_outcome.Call_Outcome
-	requests, status = system.ring_open(ctx.handles[system.GRANT_ROOT], receive_handles = true)
-	if status != .Succeeded {
-		return "the ring to the root service does not open"
-	}
-	has_requests = true
-	outcome: call_outcome.Call_Outcome
-	connection, outcome = system.service_connection(&requests, 1, "debugger")
-	if outcome != .Succeeded {
-		return "the root service gave no connection to the service debugger"
-	}
-	connected = true
-	return ""
+	shown.place_taken = false
+	return true
 }
 
 @(export, link_name = "entry")
@@ -1445,30 +1326,32 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	} else if !sent {
 		system.log_fact(.Info, Window_Stays_Fixed{cause = value_kinds.text_field("the command ring of the window is full", STAYS_FIXED_CAUSE_FIELD_BYTES)})
 	}
-	if problem := service_reach(ctx); problem != "" {
-		status_set(true, problem)
-		system.log_fact(.Info, Service_Not_Reached{problem = value_kinds.text_field(problem, SERVICE_PROBLEM_FIELD_BYTES)})
+	// The job reads the grants; the window writes them before the first
+	// ask, and never again.
+	service.image_handle, service.image_size = ctx.handles[system.GRANT_IMAGE], ctx.values[system.GRANT_VALUE_IMAGE_SIZE]
+	service.root_handle = ctx.handles[system.GRANT_ROOT]
+	if interface.background_work_start(&work) == .Succeeded {
+		worker_started = true
 	} else {
-		ready = true
-		system.log_fact(.Info, Window_Ready{exports = u64(len(Export))})
+		note_set("the worker thread of the window did not start: this window calls no service")
+		system.log_fact(.Info, Worker_Not_Started{})
 	}
 	for {
-		frame_build(&window)
-		next := system.time() + REFRESH_MILLISECONDS
-		for {
-			wait: system.Wait
-			display.wait_events(&wait, &window)
-			now := system.wait_end(&wait, next)
-			if interface.window_events(&window_memory.drawing, &window) {
-				frame_build(&window)
-			}
-			if now >= next {
-				break
-			}
+		now := system.time()
+		job_take()
+		job_ask(now)
+		frame_build(&window, now)
+		// The loop wakes for an event of the window, the end of a job, the
+		// next read again, and the time when a job that runs shows as a
+		// wait.
+		wake := next_read
+		if interface.background_work_busy(&work) && job_asked_at + REFRESH_MILLISECONDS > now {
+			wake = min(wake, job_asked_at + REFRESH_MILLISECONDS)
 		}
-		// A thread that ran can be stopped now: the rows are read again.
-		if attached {
-			tables_read()
-		}
+		wait: system.Wait
+		display.wait_events(&wait, &window)
+		ready := worker_started && interface.background_work_wait(&wait, &work)
+		system.wait_end(&wait, ready ? now : max(wake, now))
+		interface.window_events(&window_memory.drawing, &window)
 	}
 }

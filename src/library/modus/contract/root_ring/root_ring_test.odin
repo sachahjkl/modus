@@ -110,6 +110,59 @@ debug_start_step_of_word_refuses_a_word_that_names_no_member :: proc(t: ^testing
 	testing.expect_value(t, root_argument_name(i64(Root_Command.Debug_Start), 1), "name")
 }
 
+// Only the debugger sends a Debuggable: the console, which debugs through
+// the service, does not list the processes of a caller by itself.
+@(test)
+debuggable_is_sent_by_the_debugger_only :: proc(t: ^testing.T) {
+	testing.expect(t, sender_allowed(.Debuggable, {.Debugger}))
+	testing.expect(t, !sender_allowed(.Debuggable, {.Root_Ring}))
+	testing.expect(t, !sender_allowed(.Debuggable, {.Root_Ring, .Connect, .Principals, .Start_Policy, .Grants_Manage}))
+	testing.expect(t, !sender_allowed(.Debuggable, {}))
+	decision := dispatch_decide(u32(Root_Command.Debuggable), {.Root_Ring}, false)
+	testing.expect_value(t, decision.step, Dispatch_Step.Sender)
+	testing.expect_value(t, decision.outcome, call_outcome.Call_Outcome.Grant_Or_Right_Missing)
+	testing.expect_value(t, root_command_name(i64(Root_Command.Debuggable)), "Debuggable")
+}
+
+// The border of a Debuggable: a word of values[0..3], where another command
+// has a name, then values[6], each not 0 (1, the largest word), refused
+// with Argument_Refused and the record Bad_Value of its argument; values[0]
+// is read before values[6]. Each place, 0 and the largest too, passes with
+// the other words 0, last: the root service ends a search past its table.
+@(test)
+debuggable_border_refuses_each_word_it_does_not_take :: proc(t: ^testing.T) {
+	for index in 0 ..< 4 {
+		for word in ([?]u64{1, 1 << 62, max(u64)}) {
+			values: [7]u64
+			values[index] = word
+			place, status, refusal := debuggable_border(values)
+			testing.expect_value(t, place, u64(0))
+			testing.expect_value(t, status, call_outcome.Call_Outcome.Argument_Refused)
+			record := errors.completion_record(refusal)
+			testing.expect_value(t, errors.Kind(record.kind), errors.Kind.Bad_Value)
+			testing.expect_value(t, record.operation, i64(Root_Command.Debuggable))
+			testing.expect_value(t, record.argument, i64(1))
+			testing.expect_value(t, record.value, i64(min(word, 1 << 62)))
+		}
+	}
+	for word in ([?]u64{1, 1 << 62, max(u64)}) {
+		place, status, refusal := debuggable_border({5 = 3, 6 = word})
+		testing.expect_value(t, place, u64(0))
+		testing.expect_value(t, status, call_outcome.Call_Outcome.Argument_Refused)
+		record := errors.completion_record(refusal)
+		testing.expect_value(t, record.argument, i64(3))
+		testing.expect_value(t, record.limit, i64(0))
+	}
+	_, _, both := debuggable_border({0 = 5, 6 = 7})
+	testing.expect_value(t, errors.completion_record(both).argument, i64(1))
+	for start in ([?]u64{0, 1, 1 << 32, max(u64)}) {
+		place, status, refusal := debuggable_border({4 = 9, 5 = start})
+		testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
+		testing.expect_value(t, place, start)
+		testing.expect_value(t, refusal, [7]u64{})
+	}
+}
+
 // The border of a Debug_Start: a step that names nothing, then values[6]
 // not 0 (1, the largest word), each refused with Argument_Refused and the
 // record Bad_Value of its argument; the step is read before values[6].

@@ -23,6 +23,11 @@ Attached :: struct {
 	described: i64, // The modules that have a debug object: the others show addresses only.
 }
 
+// A process that the caller can debug: processes().
+Process_Row :: struct {
+	process: [32]u8,
+}
+
 // What a detach gave back to the process: detach().
 Detached :: struct {
 	process:     [32]u8,
@@ -359,6 +364,66 @@ attach :: proc "c" (process: ^string, result: ^[]Attached, error: ^errors.Error_
 		system.format(row.process[:], name)
 	}
 	return .Succeeded, 1
+}
+
+// processes gives one row for each process that the caller can debug: the name that `attach` takes.
+//
+// The service does not decide the list. It asks the root service, with
+// the command Debuggable of the root ring, on behalf of the caller, and
+// the root service applies the rule of `attach` to each process
+// (docs/TOOLS.md, "Who can debug which process"): a process is in the
+// list when the root service gives its debug access to this caller. A
+// process that another caller debugs is in the list too: its attach says
+// that it is taken. A name is listed once: `attach` takes the first
+// process with it.
+//
+// **Errors**:
+//
+// - `No_Grant`, `Acts_For_Principal`: the caller does not act for the
+//   principal.
+// - the record of the root service: `No_Grant`, `Debug_Access` when the
+//   grant debug of the caller was revoked; `No_Answer` when the root
+//   service did not answer in 60 000 ms.
+//
+// ```
+// debugger.processes()
+// ```
+@(export, link_name = "processes")
+processes :: proc "c" (result: ^[]Process_Row, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	caller := system.service_caller()
+	if caller == nil || caller.grant & isolated.CALLER_ACTS_FOR_PRINCIPAL == 0 {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
+	}
+	// One bound for the whole list: each command gives one name, and the
+	// root service answers each in microseconds.
+	limit := system.answer_deadline(system.time())
+	total: i64
+	place: u64
+	for {
+		completion, answered := root_debuggable(caller.ring_memory, place, limit)
+		if !answered {
+			return call_outcome.fail(error, .Callee_Unavailable, .No_Answer, .Milliseconds, 0, 0, ROOT_ANSWER_MILLISECONDS)
+		}
+		if completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
+			return root_refusal_taken(error, completion), 0
+		}
+		name_bytes := system.name_unpack({completion.values[0], completion.values[1], completion.values[2], completion.values[3]})
+		name := system.name_of(name_bytes[:])
+		if name == "" {
+			return .Succeeded, total
+		}
+		// The place comes from another process: a place that does not move
+		// forward would make this loop endless.
+		if completion.values[4] <= place {
+			return party_answer_refused(error), 0
+		}
+		place = completion.values[4]
+		if total < i64(len(result^)) {
+			result[total] = {}
+			system.format(result[total].process[:], name)
+		}
+		total += 1
+	}
 }
 
 // detach ends the debugging of the process, and gives one row: the process, the breakpoints that the debugger had and the threads that it held.

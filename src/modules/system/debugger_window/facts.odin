@@ -114,6 +114,18 @@ Memory_Shown :: struct {
 	place: value_kinds.Text_View,
 }
 
+// A call of the service did not succeed: the sentence of its error record,
+// which the status band shows. A sentence has up to STATUS_BYTES bytes: a
+// text view. The window writes the line once for each new sentence.
+@(log_fact = "debugger_window: {sentence}")
+Call_Refused :: struct {
+	sentence: value_kinds.Text_View,
+}
+
+// The worker thread did not start: the window draws, and calls no service.
+@(log_fact = "debugger_window: the worker thread of the window did not start: this window calls no service")
+Worker_Not_Started :: struct {}
+
 // The window did not reach the service debugger: the sentence of the step
 // that failed, one of the closed set of service_reach.
 @(log_fact = "debugger_window: {problem}")

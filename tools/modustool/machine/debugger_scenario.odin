@@ -271,7 +271,8 @@ scenario_debugger_commands := [?]Step {
 	{kind = .Wait, text = DEBUG_TARGET_RUNS},
 
 	// The window of the debugger: the same exports, through a connection of
-	// its own. It attaches by a typed name, holds the main thread, runs one
+	// its own. It attaches by a click on a row of its list of the processes
+	// that it can debug, holds the main thread, runs one
 	// line of it over each call, puts a breakpoint, a watch and a memory
 	// view at a typed debug place, takes a click on a row of the source, of
 	// the stack and of the breakpoints, and detaches. Each act is one line
@@ -280,8 +281,7 @@ scenario_debugger_commands := [?]Step {
 	{kind = .Wait, text = "debugger_window: ok, connected to the service debugger", any_order = true},
 	{kind = .Wait, text = "display: debugger_window" + WINDOW_TAKEN, any_order = true},
 	{kind = .Front, text = "debugger_window"},
-	{kind = .Keys, text = "debug_target"},
-	{kind = .Key, text = "ret"},
+	{kind = .Click_Element, text = "debugger_window", element = "process debug_target"},
 	{kind = .Wait, text = "debugger_window: attached to debug_target"},
 	{kind = .Key, text = "h"},
 	{kind = .Wait, text = "debugger_window: held the thread 0"},
@@ -429,6 +429,23 @@ scenario_debugger_commands := [?]Step {
 	{kind = .Call, text = "debugger.detach()", expected = "1 rows of Detached"},
 	{kind = .Wait, text = DEBUG_TARGET_RUNS},
 	{kind = .Call, text = "debugger.attach(\"notes\")", outcome = .Failed, expected = "error: " + DEBUG_ACCESS_REFUSED_BY_THE_GRANT + "Store" + REFUSES_THE_DEBUG_ACCESS},
+
+	// The window of the debugger never waits for the service. It reads its
+	// list of the processes each period; the service stops between two
+	// reads. The next call gives the sentence of its error record, and the
+	// window draws on: it opens a new connection, the root service starts
+	// the service again on demand, the list comes back, and a click on a
+	// row attaches.
+	{kind = .Launch, text = "debugger_window"},
+	{kind = .Wait, text = "debugger_window: ok, connected to the service debugger", any_order = true},
+	{kind = .Wait, text = "display: debugger_window" + WINDOW_TAKEN, any_order = true},
+	{kind = .Front, text = "console"},
+	{kind = .Type, text = "stop(\"debugger\")"},
+	{kind = .Wait, text = "debugger_window: debugger.processes: "},
+	{kind = .Wait, text = "debugger_window: ok, connected to the service debugger"},
+	{kind = .Front, text = "debugger_window"},
+	{kind = .Click_Element, text = "debugger_window", element = "process debug_target"},
+	{kind = .Wait, text = "debugger_window: attached to debug_target"},
 
 	// The console lost the machine: QEMU ends the machine.
 	{kind = .Quit},

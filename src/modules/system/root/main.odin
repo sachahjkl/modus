@@ -1766,6 +1766,66 @@ debug :: proc "contextless" (holder: ^Started, name: string, connection_ring: u6
 	return debug_give(holder, caller, caller_principal, caller_row, target, name, kind, values)
 }
 
+// debuggable gives the name of the next process, from a place of the table
+// of the started processes, whose debug access debug would give to the
+// caller of the debugger service with this call ring: the same checks, in
+// the same order, with no handle given and nothing recorded. So the list of
+// a debugger window and its attach never disagree. A process that another
+// caller debugs is listed: its attach says that it is taken. values is the
+// completion: the packed name and the place after it, or zeros when no
+// process is left (src/md/features/debugger_window.md, "The list of the
+// processes").
+debuggable :: proc "contextless" (holder: ^Started, command: [7]u64, values: ^[7]u64) -> call_outcome.Call_Outcome {
+	kind := u32(root_ring.Root_Command.Debuggable)
+	place, border, refusal := root_ring.debuggable_border(command)
+	if border != .Succeeded {
+		values^ = refusal
+		return border
+	}
+	caller, caller_principal, _ := debug_caller_of(holder, command[4])
+	if caller == nil {
+		return root_ring.refuse(values, .Nothing_Has_That_Name, kind, .Absent, .Connections, 2)
+	}
+	// The grants of the caller first: a caller with no grant learns no
+	// name.
+	if .Debug in caller.revoked {
+		return root_ring.refuse(values, .Grant_Or_Right_Missing, kind, .No_Grant, .Debug_Access, 1)
+	}
+	if .Acts_For_Principal not_in grants_held(caller) {
+		return root_ring.refuse(values, .Grant_Or_Right_Missing, kind, .No_Grant, .Acts_For_Principal, 1)
+	}
+	values^ = {}
+	// The place comes from another process: a place past the table ends
+	// the search, whatever its size.
+	if place >= u64(len(started)) {
+		return .Succeeded
+	}
+	for index in int(place) ..< len(started) {
+		target := &started[index]
+		// The checks of debug, past the name: find skips a free place and a
+		// terminal.
+		if target.process == 0 || target.is_terminal || target == caller || target == holder || target.principal != caller_principal {
+			continue
+		}
+		if _, refuses := debug_refusing_grant(caller, target); refuses {
+			continue
+		}
+		// debug names a process by its name, and takes the first process
+		// with it: a later process with the same name is not the one that
+		// an attach reaches, and the name is listed once. find runs only
+		// for a process that passed the rule, so the walk stays one pass
+		// for a caller that can debug few processes.
+		name := system.name_of(target.name[:])
+		if find(name) != target {
+			continue
+		}
+		packed := system.name_pack(name)
+		values^ = {packed[0], packed[1], packed[2], packed[3], u64(index) + 1, 0, 0}
+		return .Succeeded
+	}
+	return .Succeeded
+}
+
 // debug_caller_of gives the caller of the debugger service whose connection
 // has this call ring, the principal that it acts for through that
 // connection, and the row of the client table of that connection. A

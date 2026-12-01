@@ -627,6 +627,19 @@ Root_Command :: enum u32 {
 	// to prove the actor's passphrase without reading any secret of the target;
 	// completion arrives when `unlock` finishes or stops.
 	Principal_Remove_By_Grant = 46,
+	// Debuggable gives the name of one process whose debug access the root
+	// service gives to one caller of the debugger service, under the rule
+	// of Debug: values[4] is the call ring of the connection of that
+	// caller, as for Debug, and values[5] the place in the table of the
+	// root service where the search starts (0 for the first). values[0..3]
+	// and values[6] must be 0 (debuggable_border). The completion:
+	// values[0..3] the packed name, and values[4] the place to send for the
+	// next name; a name of zeros says that no process is left. The caller,
+	// the grant to act for the principal and the grant debug are checked
+	// as for Debug, so a caller with no grant learns no name. Only the
+	// process with the grant Debugger sends this command
+	// (src/md/features/debugger_window.md, "The list of the processes").
+	Debuggable = 47,
 }
 
 // The kind of a Grants_Read query, in values[0].
@@ -834,6 +847,24 @@ debug_start_border :: proc "contextless" (values: [7]u64) -> (step: Debug_Start_
 		return .None, .Argument_Refused, word_refusal(.Debug_Start, 4, values[6], 0)
 	}
 	return read, .Succeeded, {}
+}
+
+// debuggable_border is the border of the values of a Debuggable that are
+// not the call ring: values[0..3], where another command has a name, and
+// values[6] must be 0; values[5] is the place where the search starts. A
+// refusal gives Argument_Refused and the error record Bad_Value of the
+// argument (1 for values[0..3], 3 for values[6]), and the root service
+// runs nothing.
+debuggable_border :: proc "contextless" (values: [7]u64) -> (place: u64, outcome: call_outcome.Call_Outcome, refusal: [7]u64) {
+	for index in 0 ..< 4 {
+		if word := values[index]; word != 0 {
+			return 0, .Argument_Refused, word_refusal(.Debuggable, 1, word, 0)
+		}
+	}
+	if values[6] != 0 {
+		return 0, .Argument_Refused, word_refusal(.Debuggable, 3, values[6], 0)
+	}
+	return values[5], .Succeeded, {}
 }
 
 // values[0] of a Wire: what it does.
@@ -1090,6 +1121,7 @@ ROOT_COMMAND_SENDERS := [Root_Command]Root_Command_Sender {
 	.Grants_Read            = .Root_Ring_Or_Grants_Manage,
 	.Principal_Stores_Reclaim = .Principals,
 	.Principal_Remove_By_Grant = .Root_Ring,
+	.Debuggable             = .Debugger,
 }
 
 // The start grants that give a process a root ring. A process with none of
@@ -1578,6 +1610,7 @@ root_command_names := [Root_Command]string {
 	.Grants_Read            = "Grants_Read",
 	.Principal_Stores_Reclaim = "Principal_Stores_Reclaim",
 	.Principal_Remove_By_Grant = "Principal_Remove_By_Grant",
+	.Debuggable             = "Debuggable",
 }
 
 // The name of the argument 1 of an error record of each command: the name
@@ -1631,6 +1664,7 @@ root_first_argument_names := [Root_Command]string {
 	.Grants_Read            = "kind",
 	.Principal_Stores_Reclaim = "identifier",
 	.Principal_Remove_By_Grant = "principal",
+	.Debuggable             = "name",
 }
 
 // The name of the argument 2 of an error record of each command: values[4],
@@ -1685,6 +1719,7 @@ root_second_argument_names := [Root_Command]string {
 	.Grants_Read            = "index",
 	.Principal_Stores_Reclaim = "slot",
 	.Principal_Remove_By_Grant = "target",
+	.Debuggable             = "",
 }
 
 // command_of_record reads the command that an error record names: the

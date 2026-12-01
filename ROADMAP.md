@@ -17,7 +17,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 - **A Lex guide that describes what exists.** `docs/LEX.md` describes the commands of `lexicons` and `recipes` that exist, and `follow` checks its publisher, so each example of the guide evaluates.
 - **A close that keeps the work.** The close button asks the process to stop and waits a bounded time, so a process keeps its last change before it stops.
 - **Workspaces and bar edges that do what they say.** A workspace shows only its windows and a window moves between workspaces; the bar offers only the edges that it draws.
-- **A debugger window that never blocks.** The debugger window calls the debugger service off the window thread, with a bound on each call, and shows the sentence of each refusal.
 - **Windows of the system built from the interface library.** Settings, inspect, monitor, manual, unlock and remote use the widgets of the interface library: text fields, tables that scroll and sort, copy, and no demonstration data in a tool of the system.
 - **No code that claims a feature it does not have.** The machine-check hook of the kernel, the unwired contract packages, the claim of the storage history and the claim of a live NVMe driver go, or get their wiring and a machine test.
 - **Doom that starts.** The image ships a free WAD, or doom imports one through the powerbox.

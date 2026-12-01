@@ -22,15 +22,16 @@ A process with a window draws on one thread, the thread of the window. A call th
 ## The users
 
 - `paint` opens its store, keeps the changed rows of its picture, reads, creates, renames, deletes and lists its pictures in jobs. The window copies the rows into the file buffer of the job before the ask, and decodes a read picture after the take: the work in proportion to a picture runs once for each act, never in a frame. While a job runs, the principal draws on.
+- `debugger_window` opens its connection to the service `debugger` and runs each call of that service in a job: the window copies its shown view into the work view of the job before the ask, and back after the take. The acts that come while a job runs wait in a queue of the window, which asks the next job after each take ([debugger_window.md](debugger_window.md)).
 - `clock` asks the root service for its connection to the compositor, and calls `compositor.notify`, in a job at the end of its timer. An end while a job runs waits, and is asked at the next turn of the loop.
 
 ## Refused forms
 
 - **A thread for each call.** A thread costs a stack and a kernel entry to start; the jobs of a window come one at a time.
-- **A queue of jobs.** The two users have one act at a time; a refused ask is a state that the window shows. A queue waits for a user that needs one.
+- **A queue of jobs.** A job is one act at a time; a window that takes acts during a job keeps them in its own queue (`debugger_window`), and asks the next job after the take. A queue in the helper would hold the memory of several jobs at once.
 - **The call on the thread of the window with a short deadline.** A deadline bounds the wait; it does not remove it.
 - **A lock around the shared memory.** The ownership of the memory moves with the state word: the window before the ask and after the take, the job between them.
 
 ## State
 
-Built: the helper and its host tests, `paint` and `clock` on it. Left: no other window uses it yet.
+Built: the helper and its host tests, `paint`, `clock` and `debugger_window` on it.

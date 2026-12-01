@@ -236,6 +236,8 @@ root_command_run :: proc "contextless" (item: ^Started, command: root_ring.Root_
 		key_ring_erase(&item.requests.commands)
 	case .Debug:
 		answer.outcome = debug(item, name, record.values[4], record.values[5] != 0, &answer.values)
+	case .Debuggable:
+		answer.outcome = debuggable(item, record.values, &answer.values)
 	case .Palette_Provide:
 		answer.outcome = palette_provide(item, &answer.values)
 	case .Start_From_Disk:

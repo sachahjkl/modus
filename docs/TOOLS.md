@@ -44,7 +44,7 @@ A tool with no grant to inspect the machine reads nothing. It says so in its win
 | `scheduler` | machine, Inspect and Schedule | `Processor_Report`, `System_Report.strategy`, `Thread_Table_Report` (the machine number of its own threads; for the share policy, the threads of each process), `Process_Report` (the run time of each process) |
 | `manual` | machine, Inspect; boot image; replacement table | the flat tables of the modules, `Module_Report` of each slot |
 | `log` | the log records, Read | `op.Log_Record`. It serves `records(after)` and `value_runs(after)`, to each caller in its log scope, and `process_records(process, after)` and `process_value_runs(process, after)`, the records of a process whose handle the caller lends ("Who reads which records") |
-| `debugger` | machine, Inspect; boot image; debug image; the commands `Debug`, `Debug_Store` and `Debug_Start` of the root ring | `Process_Report`, `Module_Report` and `Thread_Table_Report` of the process that it debugs; the registers and the memory of that process through its handle with `Debug` ("The debugger"). It serves the exports of the debugger |
+| `debugger` | machine, Inspect; boot image; debug image; the commands `Debug`, `Debuggable`, `Debug_Store` and `Debug_Start` of the root ring | `Process_Report`, `Module_Report` and `Thread_Table_Report` of the process that it debugs; the registers and the memory of that process through its handle with `Debug` ("The debugger"). It serves the exports of the debugger |
 | `inspect` | machine, Inspect; boot image; debug image | `Process_Report`, `Module_Report`, and the four reports below, of the process that the principal chooses. It serves `mappings()`, `threads()` and `modules()` |
 
 ## The window of `monitor`
@@ -335,7 +335,7 @@ The code is `src/modules/system/debugger` (the service), `src/library/internal/d
 ### The service
 
 - **Its start.** The root service starts `debugger` when a caller asks for a connection to it: `connect("debugger")`, or the first command of the debugger in the console. It has no window.
-- **Its grants.** Serve (its exports); Debugger (the commands `Debug`, `Debug_Store` and `Debug_Start` of the root ring, and no other command: `Debug_Store` gives a connection that reads only to the store of the debug object of a disk process that the service debugs, or that stopped on a fault, with the stop report that the root service kept of it; `Debug_Start` starts a module for the caller held before its first instruction, under the rule of `Debug`, and lets it run or stops it when the service asks); Inspect (the thread report and the module report of a process); Debug_Image (the debug objects); Image (the name of each module, from its hash).
+- **Its grants.** Serve (its exports); Debugger (the commands `Debug`, `Debuggable`, `Debug_Store` and `Debug_Start` of the root ring, and no other command: `Debuggable` gives the names of the processes whose debug access the root service gives to a caller, under the rule of `Debug`; `Debug_Store` gives a connection that reads only to the store of the debug object of a disk process that the service debugs, or that stopped on a fault, with the stop report that the root service kept of it; `Debug_Start` starts a module for the caller held before its first instruction, under the rule of `Debug`, and lets it run or stops it when the service asks); Inspect (the thread report and the module report of a process); Debug_Image (the debug objects); Image (the name of each module, from its hash).
 - **How it debugs.** The service is the debugger of the process for the kernel: its main thread is the debug handler, so each breakpoint and each single step of the process is a fault record of that thread. It reads the threads and the module records with `Inspect`, the registers and the memory with `Thread_Control`, and the names, the lines, the types and the variables in the debug object of each module, by the hash of the module. It writes no byte in the process.
 - **One process at a time.** The service debugs one process, for one caller. A second `attach` while it does gets the error `Full` (`Debugged_Processes`). Each export but `attach` acts only for the caller that attached.
 - **The end of the debugging.** `detach()`; the end of the connection of the caller, or of the caller; the revocation of the grant `debug` of the caller; the stop of the process. The kernel then removes the breakpoints, clears the trap flag that the debugger wrote, and resumes each thread that the debugger held.
@@ -387,6 +387,7 @@ Each export gives a table, or a failure with its call outcome and an error recor
 
 | Export | What it gives |
 |---|---|
+| `processes()` | With no attach: one row for each process that the caller can debug, by its name. The service asks the root service with the command `Debuggable`, which applies the rule of "Who can debug which process" to the caller: a process is in the list when `attach` gives its debug access |
 | `attach(process)` | One row: the process, its slot, its threads, its modules, and how many modules have a debug object |
 | `detach()` | One row: the process, the breakpoints that the debugger had, the threads that it held |
 | `threads()` | One row for each thread: its number, its state (`ready`, `waiting`, `held`, `stopped`), and for a thread that is held or stopped its instruction, with its module, its procedure, its offset, its file and its line |
@@ -527,7 +528,7 @@ The process `debugger_window` shows the rows of the service in one window, with 
 
 ![The window of the debugger, attached to a process, with the frame of the caller of a held thread](screenshots/debugger_window.png)
 
-With no process attached, the keys type a name in the name field, then Enter attaches. With a process attached, and no focus in the debug place field:
+With no process attached, the left pane lists the processes that the window can debug (the export `processes`): a click on a row attaches, and so does Enter on the row that up and down choose. With a process attached, and no focus in the debug place field:
 
 | Key | What it does | The export |
 |---|---|---|
@@ -553,19 +554,21 @@ With no process attached, the keys type a name in the name field, then Enter att
 | watch | An address (`0x403010`) or a global (`debug_target::rounds`). A last word `1`, `2`, `4` or `8` after a space is the bytes of the watch: 8 with none | `watch` |
 | memory | An address or a global: the memory view shows 128 bytes from it | `memory` |
 
-A breakpoint or a watch that the service took empties the field: its text is in the card of the breakpoints. The memory view keeps the text in the field. The service parses the place: a place that it refuses gives the code of its error on the status line.
+A breakpoint or a watch that the service took empties the field: its text is in the card of the breakpoints. The memory view keeps the text in the field. The service parses the place: a place that it refuses gives the sentence of its error on the status line.
 
 **A click on a row** does what a key does: a row of the threads chooses that thread; a row of the stack chooses that frame; a row of the source puts a breakpoint at its line; a row of the breakpoints removes that breakpoint.
 
 ![The window of the debugger with a breakpoint and a watch at typed places, and the memory view of a global](screenshots/debugger_window_memory.png)
 
-The top band holds the name field, or, with a process attached, the state label (the process and the state of its chosen thread), the debug place field and its three buttons. Under it, two panes with a divider between them: a drag of the divider moves it. The left pane: the threads, each with its number, its state and its place in three columns; under them the breakpoints and the watches, each with the number that removes it. The right pane: the source line of the chosen frame; the memory view, each row an address, 16 bytes in hexadecimal and their printable characters; the stack of the chosen thread; the variables of the chosen frame in three columns (the name, the type and the value), or the registers of the chosen thread in as many columns as the card holds. A thread that runs has no stack to read: the cards say so, and `h` holds it. The window reads the threads and the memory view again each 500 ms, so a thread that stops at a breakpoint shows as stopped with no key, and a byte that the process writes shows at the next read. The status band above the action bar says what the last act did, or the code of an export that failed, and how the debug place field reads its text.
+The top band holds the state label (the process and the state of its chosen thread), and with a process attached the debug place field and its three buttons. Under it, two panes with a divider between them: a drag of the divider moves it. The left pane: the processes that the window can debug, or, with a process attached, the threads, each with its number, its state and its place in three columns; under them the breakpoints and the watches, each with the number that removes it. The right pane: the source line of the chosen frame; the memory view, each row an address, 16 bytes in hexadecimal and their printable characters; the stack of the chosen thread; the variables of the chosen frame in three columns (the name, the type and the value), or the registers of the chosen thread in as many columns as the card holds. A thread that runs has no stack to read: the cards say so, and `h` holds it. The window reads the threads and the memory view again each 500 ms, or the list of the processes with none attached, so a thread that stops at a breakpoint shows as stopped with no key, and a byte that the process writes shows at the next read. The status band above the action bar says what the last act did, or the sentence of the error of an export that failed, and how the debug place field reads its text.
+
+**The window never waits.** Each call of the service runs on a worker thread of the window, with the 60 s hang bound (`ANSWER_BOUND_MILLISECONDS`). The window draws and takes keys while a call runs: a key or a click waits in a queue of 8 acts, which run in order. A call that runs longer than 500 ms shows on the status band as a wait for the service. When the service stops, the status band gives the sentence of the failed call, the window shows no process attached, and the next read opens a new connection: the root service starts the service again on demand.
 
 The principal resizes the window from 912 × 600 to 1440 × 960. The layout tree (`src/md/features/box_layout.md`) places each part at each size, with the element tokens of the appearance: a taller window gives the source and the cards of the stack and the variables more rows, and each pane keeps its least width (a row of the threads, a row of the memory view) while the window has room for both.
 
 **What the window holds.** A connection to the service `debugger` and to no other service, the boot image to read the description of the exports of that service, and the grant to act for the principal, which the service asks of each caller. It holds no right over a process. The service debugs one process at a time: while the console is attached, the window attaches to nothing, and the other way.
 
-**The records.** The window reads the rows by the layout of the records of the service. At its start it compares the size of each of those records with the description in the file of the service; when one differs it attaches to nothing and says why.
+**The records.** The window reads the rows by the layout of the records of the service. Before its first call it compares the size of each of those records with the description in the file of the service; when one differs it calls nothing and says why.
 
 ## The debugger: the design
 
