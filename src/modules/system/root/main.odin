@@ -1815,8 +1815,10 @@ debuggable :: proc "contextless" (holder: ^Started, command: [7]u64, values: ^[7
 		// an attach reaches, and the name is listed once. find runs only
 		// for a process that passed the rule, so the walk stays one pass
 		// for a caller that can debug few processes.
+		// A name of zeros ends the list for the reader: a process with no
+		// name is not listed, and an attach cannot name it.
 		name := system.name_of(target.name[:])
-		if find(name) != target {
+		if name == "" || find(name) != target {
 			continue
 		}
 		packed := system.name_pack(name)

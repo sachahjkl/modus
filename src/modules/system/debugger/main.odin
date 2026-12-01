@@ -118,6 +118,10 @@ ROOT_ANSWER_MILLISECONDS :: system.ANSWER_BOUND_MILLISECONDS // `attach` and `De
 STEP_WAIT_MILLISECONDS :: system.ANSWER_BOUND_MILLISECONDS // `step`: wait for one step record. A thread in a wait of the kernel steps only when its wait ends: its stop then comes as an event.
 STEP_LINE_WAIT_MILLISECONDS :: system.ANSWER_BOUND_MILLISECONDS // `step_line` and `step_over`: whole export across its steps together.
 WAIT_STOP_LIMIT_MILLISECONDS :: system.ANSWER_BOUND_MILLISECONDS // `wait_stop`: longest wait, whatever the caller asks.
+// Plan value: the wait of processes() for its whole list. Strictly shorter
+// than the answer bound that a caller gives its call (60 s), so the caller
+// reads the sentence of this service, not the end of its own wait.
+PROCESSES_LIST_MILLISECONDS :: system.ANSWER_BOUND_MILLISECONDS / 2
 ROOT_REQUEST_CAPACITY :: 8 // The commands to the root service whose completion did not come yet.
 STEP_LINE_INSTRUCTION_LIMIT :: 4096 // The instructions of one `step_line`.
 MEMORY_COUNT_LIMIT :: op.THREAD_MEMORY_READ_LIMIT // The bytes of one `memory`.

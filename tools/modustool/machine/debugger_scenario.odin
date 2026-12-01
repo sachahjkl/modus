@@ -361,6 +361,12 @@ scenario_debugger_commands := [?]Step {
 	{kind = .Wait, text = DEBUG_ACCESS_REFUSED_BY_THE_GRANT + "Serve" + REFUSES_THE_DEBUG_ACCESS},
 	{kind = .Type, text = "debug(\"block\")"},
 	{kind = .Wait, text = DEBUG_ACCESS_REFUSED_BY_THE_GRANT + "System_Part" + REFUSES_THE_DEBUG_ACCESS},
+	// The list of the processes that the console can debug is the rule of
+	// the attach: notes runs and is not in it; debug_target is.
+	{kind = .Type, text = "columns(where(debugger.processes(), process = \"notes\"), process)"},
+	{kind = .Wait, text = "[console] 0 rows of Process_Row"},
+	{kind = .Type, text = "columns(where(debugger.processes(), process = \"debug_target\"), process)"},
+	{kind = .Wait, text = "[console] debug_target"},
 
 	// A revocation ends a debugging that the rule no longer gives.
 	// time_page holds the machine with Inspect, and so does the console:
@@ -429,6 +435,16 @@ scenario_debugger_commands := [?]Step {
 	{kind = .Call, text = "debugger.detach()", expected = "1 rows of Detached"},
 	{kind = .Wait, text = DEBUG_TARGET_RUNS},
 	{kind = .Call, text = "debugger.attach(\"notes\")", outcome = .Failed, expected = "error: " + DEBUG_ACCESS_REFUSED_BY_THE_GRANT + "Store" + REFUSES_THE_DEBUG_ACCESS},
+	// The list for the host, then for a caller whose grant debug was
+	// revoked: the root service names no process to it. The grant debug
+	// exists while the caller debugs a process, so the host attaches
+	// first; the process that it debugs stays in its list.
+	{kind = .Call, text = "debugger.attach(\"debug_target\")", expected = "1 rows of Attached"},
+	{kind = .Call, text = "debugger.processes()", expected = "debug_target"},
+	{kind = .Front, text = "console"},
+	{kind = .Type, text = "revoke(\"remote\", \"debug\")"},
+	{kind = .Wait, text = "root: revoked the grant debug of remote"},
+	{kind = .Call, text = "debugger.processes()", outcome = .Failed, expected = "error: debugger.processes: the caller has no grant for this: the debug access"},
 
 	// The window of the debugger never waits for the service. It reads its
 	// list of the processes each period; the service stops between two

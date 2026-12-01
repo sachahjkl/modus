@@ -382,8 +382,10 @@ attach :: proc "c" (process: ^string, result: ^[]Attached, error: ^errors.Error_
 // - `No_Grant`, `Acts_For_Principal`: the caller does not act for the
 //   principal.
 // - the record of the root service: `No_Grant`, `Debug_Access` when the
-//   grant debug of the caller was revoked; `No_Answer` when the root
-//   service did not answer in 60 000 ms.
+//   grant debug of the caller was revoked.
+// - `No_Answer`, `Milliseconds`: the root service did not give the whole
+//   list in 30 000 ms.
+// - `Refused`: the root service gave a place that does not move forward.
 //
 // ```
 // debugger.processes()
@@ -396,34 +398,70 @@ processes :: proc "c" (result: ^[]Process_Row, error: ^errors.Error_Record) -> (
 	}
 	// One bound for the whole list: each command gives one name, and the
 	// root service answers each in microseconds.
-	limit := system.answer_deadline(system.time())
+	limit := system.time() + PROCESSES_LIST_MILLISECONDS
 	total: i64
 	place: u64
 	for {
 		completion, answered := root_debuggable(caller.ring_memory, place, limit)
 		if !answered {
-			return call_outcome.fail(error, .Callee_Unavailable, .No_Answer, .Milliseconds, 0, 0, ROOT_ANSWER_MILLISECONDS)
+			return call_outcome.fail(error, .Callee_Unavailable, .No_Answer, .Milliseconds, 0, 0, PROCESSES_LIST_MILLISECONDS)
 		}
 		if completion.kind != u32(call_outcome.Call_Outcome.Succeeded) {
 			return root_refusal_taken(error, completion), 0
 		}
-		name_bytes := system.name_unpack({completion.values[0], completion.values[1], completion.values[2], completion.values[3]})
-		name := system.name_of(name_bytes[:])
-		if name == "" {
+		name_bytes, next, read := debuggable_answer_read(completion.values, place)
+		switch read {
+		case .End:
 			return .Succeeded, total
-		}
-		// The place comes from another process: a place that does not move
-		// forward would make this loop endless.
-		if completion.values[4] <= place {
+		case .Place_Not_Forward:
 			return party_answer_refused(error), 0
+		case .Name:
 		}
-		place = completion.values[4]
-		if total < i64(len(result^)) {
-			result[total] = {}
-			system.format(result[total].process[:], name)
+		place = next
+		name := system.name_of(name_bytes[:])
+		// The root service names each process once; a name that came twice
+		// from it is shown once all the same.
+		if !process_row_holds(result^[:min(total, i64(len(result^)))], name) {
+			if total < i64(len(result^)) {
+				result[total] = {}
+				system.format(result[total].process[:], name)
+			}
+			total += 1
 		}
-		total += 1
 	}
+}
+
+// What one completion of Debuggable gives the list.
+Debuggable_Answer :: enum u8 {
+	Name, // A name, and the place of the next one.
+	End, // No process is left.
+	// The place of the next name does not move forward: it comes from
+	// another process, and the loop over the list would never end.
+	Place_Not_Forward,
+}
+
+// debuggable_answer_read reads the completion of a Debuggable sent at a
+// place: the end of the list is a name of zeros, and each other answer
+// moves the place forward.
+debuggable_answer_read :: proc "contextless" (values: [7]u64, place: u64) -> (name: system.Name, next: u64, read: Debuggable_Answer) {
+	name = system.name_unpack({values[0], values[1], values[2], values[3]})
+	if system.name_of(name[:]) == "" {
+		return {}, place, .End
+	}
+	if values[4] <= place {
+		return {}, place, .Place_Not_Forward
+	}
+	return name, values[4], .Name
+}
+
+// process_row_holds says if a row of the list has this name already.
+process_row_holds :: proc "contextless" (rows: []Process_Row, name: string) -> bool {
+	for &row in rows {
+		if system.name_of(row.process[:]) == name {
+			return true
+		}
+	}
+	return false
 }
 
 // detach ends the debugging of the process, and gives one row: the process, the breakpoints that the debugger had and the threads that it held.

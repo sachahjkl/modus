@@ -1285,11 +1285,31 @@ job_ask :: proc "contextless" (now: u64) -> bool {
 	if !interface.background_work_ask(&work, debugger_job, nil) {
 		return false
 	}
-	job_asked_at, job_kind_asked, job_act_asked = now, job_request.kind, act.act
-	if !has_act {
+	job_asked_at, job_kind_asked = now, job_request.kind
+	if has_act {
+		job_act_asked = act.act
+	} else {
 		next_read = now + REFRESH_MILLISECONDS
 	}
 	return true
+}
+
+// loop_wake gives the time when the loop wakes with no event of the window
+// and no end of a job: the next read again while no job runs; while a job
+// runs, the time when the status band shows it as a wait, once; else none.
+// A wake that changes nothing would spin the loop, so a time that passed
+// gives no wake.
+loop_wake :: proc "contextless" (now: u64, worker_started: bool, busy: bool, job_asked_at: u64, next_read: u64) -> u64 {
+	if !worker_started {
+		return system.WAIT_FOREVER
+	}
+	if !busy {
+		return max(next_read, now)
+	}
+	if shown_as_wait := job_asked_at + REFRESH_MILLISECONDS; now < shown_as_wait {
+		return shown_as_wait
+	}
+	return system.WAIT_FOREVER
 }
 
 // job_take copies the work view of a job that ended into the shown view.
@@ -1344,14 +1364,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// The loop wakes for an event of the window, the end of a job, the
 		// next read again, and the time when a job that runs shows as a
 		// wait.
-		wake := next_read
-		if interface.background_work_busy(&work) && job_asked_at + REFRESH_MILLISECONDS > now {
-			wake = min(wake, job_asked_at + REFRESH_MILLISECONDS)
-		}
+		wake := loop_wake(now, worker_started, interface.background_work_busy(&work), job_asked_at, next_read)
 		wait: system.Wait
 		display.wait_events(&wait, &window)
 		ready := worker_started && interface.background_work_wait(&wait, &work)
-		system.wait_end(&wait, ready ? now : max(wake, now))
+		system.wait_end(&wait, ready ? now : wake)
 		interface.window_events(&window_memory.drawing, &window)
 	}
 }

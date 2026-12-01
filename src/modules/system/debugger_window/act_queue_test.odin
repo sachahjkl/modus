@@ -3,6 +3,7 @@ package debugger_window
 
 import "base:intrinsics"
 import "core:testing"
+import "modus:system"
 
 // The test runs on the host: the module links src/library/modus/system,
 // whose call of an export is an entry of the machine that the host does
@@ -71,6 +72,24 @@ act_queue_cuts_a_text_at_the_bytes_of_a_place :: proc(t: ^testing.T) {
 	act_queue_add(.Break_At_Place, 0, "")
 	act, _ = act_queue_take()
 	testing.expect_value(t, act.text_count, 0)
+}
+
+// The wake of the loop. Idle: the next read again, and a read that is due
+// now wakes now, never in the past. A job under one period: the time when
+// it shows as a wait, at the edge one millisecond before it too. A job at
+// that time or past it, and a window whose worker did not start: no timed
+// wake, so the loop sleeps until an event; a wake in the past would spin.
+@(test)
+loop_wake_never_gives_a_time_that_passed :: proc(t: ^testing.T) {
+	testing.expect_value(t, loop_wake(1000, true, false, 0, 1500), u64(1500))
+	testing.expect_value(t, loop_wake(1000, true, false, 0, 1000), u64(1000))
+	testing.expect_value(t, loop_wake(1000, true, false, 0, 0), u64(1000))
+	testing.expect_value(t, loop_wake(1000, true, true, 800, 0), u64(800 + REFRESH_MILLISECONDS))
+	testing.expect_value(t, loop_wake(800 + REFRESH_MILLISECONDS - 1, true, true, 800, 0), u64(800 + REFRESH_MILLISECONDS))
+	testing.expect_value(t, loop_wake(800 + REFRESH_MILLISECONDS, true, true, 800, 0), system.WAIT_FOREVER)
+	testing.expect_value(t, loop_wake(60_000, true, true, 800, 0), system.WAIT_FOREVER)
+	testing.expect_value(t, loop_wake(1000, false, false, 0, 0), system.WAIT_FOREVER)
+	testing.expect_value(t, loop_wake(1000, false, true, 800, 0), system.WAIT_FOREVER)
 }
 
 // The length of a watch: a last word 1, 2, 4 or 8 after a space. Each
