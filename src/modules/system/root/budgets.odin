@@ -505,8 +505,15 @@ start_own_reserve_pages :: proc "contextless" (file: []u8) -> u64 {
 // a row ends at start_budget_note, after its start succeeded. ok is false
 // when the start must not happen: the file gives no floor, or its floor is
 // more than this service can give; one line says why, and no page moves.
-budget_of :: proc "contextless" (file: []u8, name: string, principal: u64 = principals.MACHINE) -> (budget: Start_Budget, ok: bool) {
+// given_table_pages are the page tables that the process pays at its start
+// to map objects that this service gives it and whose size only this
+// service knows (wiring_given_table_pages): they join the floor.
+budget_of :: proc "contextless" (file: []u8, name: string, principal: u64 = principals.MACHINE, given_table_pages: u64 = 0) -> (budget: Start_Budget, ok: bool) {
 	floor, floor_ok := start_floor_of(file, name, principal, true)
+	if floor_ok && floor.pages > max(u64) - given_table_pages {
+		floor_ok = false
+	}
+	floor.pages += given_table_pages
 	if !floor_ok {
 		system.log_fact(.Warning, Start_Refused_No_Floor{refused_process = module_name_field(name)})
 		return {}, false

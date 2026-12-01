@@ -112,6 +112,21 @@ core_resolved_req: ws.Resolved_Wiring_Request
 core_prepared_resp: ws.Prepared_Start_Ends
 core_child_ends: [output.WIRING_LIST_ROW_LIMIT]output.Given_End
 
+// wiring_given_table_pages gives the page tables that `wiring` pays at its
+// start to map the objects that this service gives it (its two rings, the
+// transfer region and the boot image), each priced at the most that its
+// mapping costs (op.mapping_table_pages_most). The module file cannot count
+// them: the boot image holds the file, so its size is a fact of the image
+// that runs, and it differs between builds. The size of each object is
+// read from the object.
+wiring_given_table_pages :: proc "contextless" (objects: ..system.Handle) -> (pages: u64) {
+	for object in objects {
+		object_pages, _ := system.memory_size(object)
+		pages += op.mapping_table_pages_most(object_pages)
+	}
+	return pages
+}
+
 // wiring_service_start launches `wiring` with only its four attenuated
 // context handles and logs its start. Returns false past WIRING_RESTART_LIMIT
 // or on failure.
@@ -158,7 +173,7 @@ wiring_service_start :: proc "contextless" () -> bool {
 		budget_ok: bool
 		if context_refused("wiring", &grants, &values) {
 			status = .Wrong_State
-		} else if wiring_budget, budget_ok = budget_of(file, "wiring"); !budget_ok {
+		} else if wiring_budget, budget_ok = budget_of(file, "wiring", given_table_pages = wiring_given_table_pages(ring_mem, stops_mem, reg_mem, image_memory)); !budget_ok {
 			status = .Budget_Or_Capacity_Exhausted
 		} else {
 			process, status = system.process_start(file, "wiring", grants.grants, random.values_with_seed(&process_generator, values.values), wiring_budget.amounts, nil, &prepared, load_source(), ready = &slot.ready)

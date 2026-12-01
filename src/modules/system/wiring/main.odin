@@ -1171,7 +1171,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	region = ([^]u8)(reg_addr)[:ws.SERVICE_REGION_SIZE]
 
-	wiring_core.state_init(&state, wiring_tables_reserve()) // wiring_tables.odin
+	wiring_core.state_init(&state, wiring_tables_port()) // wiring_tables.odin
 	system.log_fact(.Info, Ready{image_bytes = image_size})
 
 	// The start is done: the first state of work of the process

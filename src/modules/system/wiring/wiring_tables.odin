@@ -2,7 +2,9 @@
 // bounds of the wirings"): no count of them is fixed. Each table grows in an
 // arena of the budget of the service, never moves, and the tables beside it
 // grow with it, so an index of a process or of a wiring names one entry of
-// each.
+// each. A wiring needs a registered process, so the growth of the processes
+// reserves the arenas before any growth of the wirings; a growth of the
+// wirings before it pushes into zero arenas, which refuse.
 package wiring
 
 import "base:intrinsics"
@@ -19,32 +21,52 @@ Wiring_Tables :: struct {
 	actions:        system.Arena,
 	process_count:  int,
 	wiring_count:   int,
+	reserved:       bool, // The arenas exist: the first growth reserved them.
 }
 
 wiring_tables: Wiring_Tables
 
-// wiring_tables_reserve reserves the arenas from the budget that the
-// service holds at its start, and gives the port of the tables. A
-// reservation that the kernel refuses gives a port that grows nothing, so
-// each registration is refused with its cause.
-wiring_tables_reserve :: proc "contextless" () -> wiring_core.Wiring_Tables_Port {
+// wiring_tables_port gives the port of the tables. The arenas are reserved
+// at the first growth, which comes with the first registration, after the
+// first state of work: the tables are the state of the work, and their
+// frame lists and page tables are no part of the floor of the start
+// (src/md/features/module_budget_request.md, "The peak of a budget").
+wiring_tables_port :: proc "contextless" () -> wiring_core.Wiring_Tables_Port {
+	return {user = &wiring_tables, processes_grow = processes_grow, wirings_grow = wirings_grow}
+}
+
+// wiring_tables_reserve reserves the seven arenas from the budget that the
+// service holds at its first growth, each as large as that budget, so a
+// table never outgrows its arena before the budget refuses its pages. A
+// reservation that the kernel refuses ends the arenas that this call made
+// and gives false: the growth is refused with its cause, and the next
+// growth tries again.
+@(private = "file")
+wiring_tables_reserve :: proc "contextless" (tables: ^Wiring_Tables) -> bool {
+	if tables.reserved {
+		return true
+	}
 	amounts, read := system.budget_read()
 	if read != .Succeeded || amounts.pages == 0 {
-		return {}
+		return false
 	}
 	pages := system.arena_reservation_pages(amounts.pages)
-	arenas := [?]^system.Arena{&wiring_tables.processes, &wiring_tables.handles, &wiring_tables.wirings, &wiring_tables.end_memory, &wiring_tables.ring_memory, &wiring_tables.ring_capacity, &wiring_tables.actions}
-	for arena in arenas {
+	arenas := [?]^system.Arena{&tables.processes, &tables.handles, &tables.wirings, &tables.end_memory, &tables.ring_memory, &tables.ring_capacity, &tables.actions}
+	for arena, index in arenas {
 		made, status := system.arena_create(pages)
 		if status != .Succeeded {
-			return {}
+			for made_before in arenas[:index] {
+				_ = system.arena_end(made_before)
+			}
+			return false
 		}
 		// Exact commits keep each of the seven small tables to one page per
 		// growth instead of committing ARENA_GROWTH_STEP_FIRST_PAGES each.
 		made.exact_commits = true
 		arena^ = made
 	}
-	return {user = &wiring_tables, processes_grow = processes_grow, wirings_grow = wirings_grow}
+	tables.reserved = true
+	return true
 }
 
 // arena_extend pushes the entries of a table past its count, zeroed: the
@@ -67,6 +89,9 @@ arena_extend :: proc "contextless" (arena: ^system.Arena, $T: typeid, before, co
 processes_grow :: proc "contextless" (user: rawptr, count: int) -> []wiring_core.Process_Entry {
 	tables := (^Wiring_Tables)(user)
 	if count > tables.process_count {
+		if !wiring_tables_reserve(tables) {
+			return nil
+		}
 		// Each table of a process grows, or none counts the new entries.
 		if !arena_extend(&tables.processes, wiring_core.Process_Entry, tables.process_count, count) {
 			return nil
