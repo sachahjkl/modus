@@ -332,6 +332,9 @@ Client :: struct {
 	given_name:        [process_page.NICKNAME_LIMIT]u8,
 	given_name_length: int,
 	minimized:       bool,
+	// The workspace of the window: the screen shows it only while its
+	// workspace is shown (src/md/features/workspaces.md).
+	workspace:       bar.Workspace,
 	maximized:       bool,
 	// The place and the size of a maximized window before its maximize: the
 	// second toggle gives them back.
@@ -612,11 +615,12 @@ bar_layout_update :: proc "contextless" () {
 	}
 }
 
-// window_of_line gives the client of a line of the menu of the windows, or -1.
+// window_of_line gives the client of a line of the menu of the windows, or
+// -1. The menu lists the windows of the shown workspace.
 window_of_line :: proc "contextless" (line: int) -> int {
 	count := 0
 	for &client, index in clients {
-		if !client.created {
+		if !window_listed(&client) {
 			continue
 		}
 		if count == line {
@@ -633,13 +637,13 @@ window_of_line :: proc "contextless" (line: int) -> int {
 windows_log :: proc "contextless" () {
 	windows: u64 = 0
 	for &client in clients {
-		if client.created {
+		if window_listed(&client) {
 			windows += 1
 		}
 	}
 	place: u64 = 0
 	for &client in clients {
-		if !client.created {
+		if !window_listed(&client) {
 			continue
 		}
 		place += 1
@@ -648,7 +652,7 @@ windows_log :: proc "contextless" () {
 	// The line of a disk process shows the hash prefix that the root
 	// service gave, faded beside its nickname.
 	for &client in clients {
-		if client.created && client.from_disk {
+		if window_listed(&client) && client.from_disk {
 			system.log_fact(.Info, Disk_Process_In_Menu{hash_prefix = value_kinds.text_field(string(client.hash_prefix[:]), HASH_PREFIX_FIELD_BYTES), window = window_field(client.title[:])})
 		}
 	}
@@ -1064,9 +1068,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 					// A key of the clipboard goes to no process (clipboard.odin).
 				case desktop_shortcut_key(u32(record.values[0]), character, record.values[2] != 0, u32(record.values[3])):
 					// Workspace switch, window snap, or magnifier toggle (desktop_features.odin).
-				case order_count > 0 && !clients[order[order_count - 1]].minimized:
-					// A minimized window gets no key: with every window
-					// minimized, a key goes to none.
+				case order_count > 0 && window_shown(&clients[order[order_count - 1]]):
+					// A window that the screen does not show gets no key: with
+					// every window of the shown workspace minimized, a key goes
+					// to none.
 					in_front := order[order_count - 1]
 					send(&clients[in_front], .Key, quality_key_values(in_front, record.values))
 				}
@@ -1662,14 +1667,28 @@ lower :: proc "contextless" (position: int) {
 
 raise :: proc "contextless" (position: int) {
 	index := order[position]
-	if position == order_count - 1 {
+	at := position
+	// A window of another workspace shows its workspace first, which moves
+	// the places of the order (src/md/features/workspaces.md).
+	if clients[index].workspace != desktop_workspace_shown {
+		if !desktop_workspace_show(clients[index].workspace) {
+			return
+		}
+		for place in 0 ..< order_count {
+			if order[place] == index {
+				at = place
+				break
+			}
+		}
+	}
+	if at == order_count - 1 {
 		return
 	}
 	pointer_lock_release(.Focus_Lost)
 	pointer_leaves_front()
 	damage_focus()
 	damage_window(&clients[index])
-	copy(order[position:order_count - 1], order[position + 1:order_count]) // The last place has no next one.
+	copy(order[at:order_count - 1], order[at + 1:order_count]) // The last place has no next one.
 	order[order_count - 1] = index
 	palette_entries_refresh() // Another window is in front.
 	taskbar_preview_dismiss()
@@ -1937,9 +1956,9 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		}
 	}
 	// The process with focus receives the pointer when it is over its surface,
-	// and while a button is down. A minimized window has no surface on the
-	// screen: it receives none.
-	if order_count > 0 && !clients[order[order_count - 1]].minimized {
+	// and while a button is down. A minimized window, and a window of
+	// another workspace, has no surface on the screen: it receives none.
+	if order_count > 0 && window_shown(&clients[order[order_count - 1]]) {
 		client := &clients[order[order_count - 1]]
 		// One event more when the pointer leaves the surface: the process
 		// then draws at rest what the pointer was over (a scroll bar).
@@ -2003,7 +2022,7 @@ window_outer_size :: proc "contextless" (client: ^Client) -> (width, height: int
 window_position_at :: proc "contextless" (x, y: int) -> int {
 	for position := order_count - 1; position >= 0; position -= 1 {
 		client := &clients[order[position]]
-		if client.minimized {
+		if !window_shown(client) {
 			continue
 		}
 		width, height := window_outer_size(client)
@@ -2605,7 +2624,7 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	pointer_close := close_button_under_pointer()
 	for position in 0 ..< order_count {
 		client := &clients[order[position]]
-		if client.minimized {
+		if !window_shown(client) {
 			continue
 		}
 		focus := position == order_count - 1
@@ -2769,13 +2788,14 @@ desktop_work_box :: proc "contextless" () -> bar.Box {
 shown_boxes: [CLIENT_CAPACITY]bar.Box
 
 // shown_window_boxes gives the outer box of each window that shows, but the
-// window of a client index: a minimized window does not show.
+// window of a client index: a minimized window, and a window of another
+// workspace, does not show.
 shown_window_boxes :: proc "contextless" (except: int) -> []bar.Box {
 	count := 0
 	for position in 0 ..< opened_count {
 		other := opened[position]
 		client := &clients[other]
-		if other == except || !client.created || client.minimized || count >= len(shown_boxes) {
+		if other == except || !client.created || !window_shown(client) || count >= len(shown_boxes) {
 			continue
 		}
 		frame := window_frame_of(client)

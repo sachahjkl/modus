@@ -31,12 +31,18 @@ window_switcher_key :: proc "contextless" (code: u32, pressed: bool, modifiers: 
 	if !window_switcher.open && (palette_is_open() || keyboard_window_mode != .None || bar_focus.kind != .None || trusted_dialog_open() || desktop_context_menu.open) {
 		return false
 	}
+	// The windows of the shown workspace, from the front
+	// (src/md/features/workspaces.md).
 	front_to_back: [CLIENT_CAPACITY]int
-	for position in 0 ..< order_count {
-		front_to_back[position] = order[order_count - 1 - position]
+	listed := 0
+	for position := order_count - 1; position >= 0; position -= 1 {
+		if window_listed(&clients[order[position]]) {
+			front_to_back[listed] = order[position]
+			listed += 1
+		}
 	}
 	opened := window_switcher.open
-	outcome := bar.switcher_key(&window_switcher, code, pressed, modifiers, front_to_back[:order_count])
+	outcome := bar.switcher_key(&window_switcher, code, pressed, modifiers, front_to_back[:listed])
 	if outcome.changed {
 		window_switcher_damage()
 	}

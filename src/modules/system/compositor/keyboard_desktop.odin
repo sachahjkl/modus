@@ -121,7 +121,7 @@ keyboard_window_begin :: proc "contextless" (mode: bar.Keyboard_Window_Mode) {
 	}
 	index := order[order_count - 1]
 	client := &clients[index]
-	if !client.created || client.minimized {
+	if !client.created || !window_shown(client) {
 		return
 	}
 	if mode == .Resize && (!client.resizable || client.resize_asked || client.resize_pictures != nil || client.released) {

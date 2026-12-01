@@ -225,7 +225,7 @@ capture_command :: proc "contextless" (index: int, command: display.Command, rec
 		case pointer_lock_key(u32(code), pressed != 0, u32(modifiers), {0 = code, 1 = u64(character), 2 = pressed, 3 = modifiers}):
 		case palette_key(u32(code), character, pressed != 0, u32(modifiers)):
 		case clipboard_key(character, u32(modifiers), pressed != 0):
-		case order_count > 0:
+		case order_count > 0 && window_shown(&clients[order[order_count - 1]]):
 			send(&clients[order[order_count - 1]], .Key, {0 = code, 1 = u64(character), 2 = pressed, 3 = modifiers})
 		}
 	case .Screen_Size_Set:
@@ -465,7 +465,7 @@ capture_after_draw :: proc "contextless" (areas: []Rectangle) {
 	excluded: [CLIENT_CAPACITY]capture_filter.Rect
 	excluded_count := 0
 	for &client in clients {
-		if client.ring_memory == 0 || !client.created || client.minimized || !client.exclude_from_capture {
+		if client.ring_memory == 0 || !client.created || !window_shown(&client) || !client.exclude_from_capture {
 			continue
 		}
 		outer_w, outer_h := window_outer_size(&client)

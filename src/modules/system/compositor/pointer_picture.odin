@@ -265,7 +265,7 @@ pointer_shape_under :: proc "contextless" () -> pointer_pictures.Pointer_Shape {
 	}
 	for position := order_count - 1; position >= 0; position -= 1 {
 		client := &clients[order[position]]
-		if client.minimized {
+		if !window_shown(client) {
 			continue
 		}
 		outer_width, outer_height := window_outer_size(client)

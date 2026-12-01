@@ -6,23 +6,19 @@ import "core:testing"
 
 @(test)
 bar_positions_grouping_csd_and_system_tray :: proc(t: ^testing.T) {
-	_, bad_p := bar_position_of_word(99)
-	testing.expect(t, !bad_p)
+	// The words of no edge, and the left and the right, which the
+	// compositor does not draw.
+	for word in ([?]u64{0, 3, 4, 99, max(u64)}) {
+		_, bad_p := bar_position_of_word(word)
+		testing.expect(t, !bad_p)
+	}
+	bottom, bottom_ok := bar_position_of_word(2)
+	testing.expect(t, bottom_ok)
+	testing.expect_value(t, bottom, Bar_Position.Bottom)
 	_, bad_d := window_decoration_of_word(99)
 	testing.expect(t, !bad_d)
 	_, bad_t := tray_icon_kind_of_word(99)
 	testing.expect(t, !bad_t)
-
-	// Bottom bar reserves bottom 32px; Left bar reserves left 48px.
-	bb, bw, bok := bar_and_work_rects(1920, 1080, .Bottom)
-	testing.expect(t, bok)
-	testing.expect_value(t, bb, Shell_Rect{0, 1048, 1920, 32})
-	testing.expect_value(t, bw, Shell_Rect{0, 0, 1920, 1048})
-
-	lb, lw, lok := bar_and_work_rects(1920, 1080, .Left)
-	testing.expect(t, lok)
-	testing.expect_value(t, lb, Shell_Rect{0, 0, 48, 1080})
-	testing.expect_value(t, lw, Shell_Rect{48, 0, 1872, 1080})
 
 	// Two terminal windows (1 minimized, 1 focused) + 1 console -> 2 taskbar groups.
 	wins := [3]Window_Entry{

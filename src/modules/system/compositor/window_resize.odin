@@ -515,16 +515,25 @@ resize_edges_under_pointer :: proc "contextless" () -> (index: int, edges: bar.R
 // (x, y), and the edges, as resize_edges_under_pointer: the pointer of a
 // viewer of a wide grant is not the local pointer.
 resize_edges_at :: proc "contextless" (x, y: int) -> (index: int, edges: bar.Resize_Edges) {
+	// The windows that the screen shows, from the front: a minimized window
+	// and a window of another workspace have no edge.
 	hits: [CLIENT_CAPACITY]bar.Window_Hit
-	for row in 0 ..< order_count {
-		client := &clients[order[order_count - 1 - row]]
-		hits[row] = {outer = outer_rectangle_of(client), resizable = client.resizable && !client.resize_asked && client.resize_pictures == nil && !client.released}
+	clients_of_rows: [CLIENT_CAPACITY]int
+	count := 0
+	for position := order_count - 1; position >= 0; position -= 1 {
+		client := &clients[order[position]]
+		if !window_shown(client) {
+			continue
+		}
+		hits[count] = {outer = outer_rectangle_of(client), resizable = client.resizable && !client.resize_asked && client.resize_pictures == nil && !client.released}
+		clients_of_rows[count] = order[position]
+		count += 1
 	}
-	row, found := bar.resize_target(hits[:order_count], BORDER, x, y)
+	row, found := bar.resize_target(hits[:count], BORDER, x, y)
 	if row < 0 {
 		return -1, {}
 	}
-	return order[order_count - 1 - row], found
+	return clients_of_rows[row], found
 }
 
 // outer_rectangle_of gives the frame of a window on the screen.

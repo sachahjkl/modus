@@ -104,6 +104,27 @@ Window_Shown :: struct {
 	window: value_kinds.Module_Name_Field,
 }
 
+// The screen shows another workspace (src/md/features/workspaces.md).
+@(log_fact = "compositor: workspace {workspace} shown")
+Workspace_Shown :: struct {
+	workspace: u64,
+}
+
+// A window moved to another workspace, by its keys or by the menu of its
+// title bar. The sentence is not "moved to": the modus tool reads that one
+// as the place of a window.
+@(log_fact = "compositor: window {window} went to workspace {workspace}")
+Window_Moved_To_Workspace :: struct {
+	window:    value_kinds.Module_Name_Field,
+	workspace: u64,
+}
+
+// Alt+Space opened the menu of the title bar of the window in front.
+@(log_fact = "compositor: the menu of the window {window} is open")
+Window_Menu_Opened_By_Key :: struct {
+	window: value_kinds.Module_Name_Field,
+}
+
 // A window came to the front: by the menu of the windows or by the
 // palette.
 @(log_fact = "compositor: window {window} in front")

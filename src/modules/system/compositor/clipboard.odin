@@ -136,11 +136,14 @@ clipboard_lend_end :: proc "contextless" () {
 // process that lost the event answers the newest one.
 clipboard_copy_key :: proc "contextless" (action: display.Copy_Action = .Copy) {
 	clipboard_lend_end()
-	if order_count == 0 {
+	// The window that the keys reach: a window that the screen does not
+	// show copies nothing that the principal did not see.
+	in_front, shown := front_window_shown()
+	if !shown {
 		system.log_fact(.Info, Copy_Key_Without_Window{})
 		return
 	}
-	client := &clients[order[order_count - 1]]
+	client := &clients[in_front]
 	serial := clipboard_rules.serial_next(&clipboard_serials)
 	clipboard_rules.copy_key_take(&client.clipboard, serial)
 	send(client, .Copy_Asked, {0 = serial, 1 = u64(action)})
@@ -160,8 +163,8 @@ clipboard_paste_key :: proc "contextless" () {
 	empty_state: clipboard_rules.Window_State
 	client: ^Client
 	index := -1
-	if order_count > 0 {
-		index = order[order_count - 1]
+	if in_front, shown := front_window_shown(); shown {
+		index = in_front
 		client = &clients[index]
 	}
 	state := client != nil ? &client.clipboard : &empty_state

@@ -96,37 +96,3 @@ window_snapping_saves_and_restores_floating_geometry :: proc(t: ^testing.T) {
 	testing.expect(t, !window_snap_apply(&s, Work_Area{0, 1080, 32}, .Maximized))
 	testing.expect_value(t, s.zone, Snap_Zone.Floating)
 }
-
-@(test)
-workspaces_isolate_windows_and_remember_focus :: proc(t: ^testing.T) {
-	m: Workspace_Manager
-	testing.expect_value(t, workspace_manager_init(&m, 0), Workspace_Refusal.Invalid_Workspace)
-	testing.expect_value(t, workspace_manager_init(&m, MAX_WORKSPACES + 1), Workspace_Refusal.Invalid_Workspace)
-	testing.expect_value(t, workspace_manager_init(&m, 4), Workspace_Refusal.None)
-
-	testing.expect_value(t, workspace_add_window(&m, 0, 0), Workspace_Refusal.Invalid_Window)
-	testing.expect_value(t, workspace_add_window(&m, 10, 4), Workspace_Refusal.Invalid_Workspace)
-	testing.expect_value(t, workspace_add_window(&m, 10, 0), Workspace_Refusal.None)
-	testing.expect_value(t, workspace_add_window(&m, 10, 1), Workspace_Refusal.Window_Already_Open)
-	testing.expect_value(t, workspace_add_window(&m, 20, 1), Workspace_Refusal.None)
-
-	testing.expect(t, workspace_window_visible(&m, 10))
-	testing.expect(t, !workspace_window_visible(&m, 20))
-
-	// Switching workspace restores remembered focus and visibility.
-	f1, r1 := workspace_switch(&m, 1)
-	testing.expect_value(t, r1, Workspace_Refusal.None)
-	testing.expect_value(t, f1, u64(20))
-	testing.expect(t, workspace_window_visible(&m, 20))
-	testing.expect(t, !workspace_window_visible(&m, 10))
-
-	// Move window 20 from workspace 1 -> 2 clears workspace 1's focus cleanly.
-	testing.expect_value(t, workspace_move_window(&m, 20, 2), Workspace_Refusal.None)
-	testing.expect_value(t, m.focused_window[1], u64(0))
-	testing.expect_value(t, m.focused_window[2], u64(20))
-
-	// Removing window leaves zero dangling focus.
-	testing.expect_value(t, workspace_remove_window(&m, 20), Workspace_Refusal.None)
-	testing.expect_value(t, m.focused_window[2], u64(0))
-	testing.expect_value(t, workspace_remove_window(&m, 20), Workspace_Refusal.Window_Not_Found)
-}

@@ -44,9 +44,31 @@ Desktop_Context_Action :: enum u32 {
 	Window_Maximize   = 14,
 	Window_Snap_Left  = 15,
 	Window_Snap_Right = 16,
+	// The menu of a title bar: the move of its window to a workspace.
+	Window_To_Workspace_One   = 17,
+	Window_To_Workspace_Two   = 18,
+	Window_To_Workspace_Three = 19,
+	Window_To_Workspace_Four  = 20,
 }
 
-desktop_workspaces: desktop_layout.Workspace_Manager
+// The entry of the menu of a title bar that moves its window to a workspace.
+@(rodata)
+workspace_move_actions := [bar.Workspace]Desktop_Context_Action {
+	.One   = .Window_To_Workspace_One,
+	.Two   = .Window_To_Workspace_Two,
+	.Three = .Window_To_Workspace_Three,
+	.Four  = .Window_To_Workspace_Four,
+}
+@(rodata)
+workspace_move_labels := [bar.Workspace]string {
+	.One   = "Move to workspace 1",
+	.Two   = "Move to workspace 2",
+	.Three = "Move to workspace 3",
+	.Four  = "Move to workspace 4",
+}
+
+// The workspace that the screen shows (src/md/features/workspaces.md).
+desktop_workspace_shown: bar.Workspace
 desktop_work_area: desktop_layout.Work_Area
 desktop_notifications: notifications.Notification_Queue
 desktop_magnifier: screen_reader.Magnifier_State
@@ -86,10 +108,11 @@ desktop_work_bottom :: proc "contextless" () -> int {
 }
 
 // bar_edge_of gives the edge that the compositor draws for a setting of the
-// bar. A vertical bar is not drawn yet: the bar then stays at the top.
+// bar. The two enums have the same members: the setting starts at the word 1
+// at its border, the place at 0 so that the zero layout is a bar at the top.
 bar_edge_of :: proc "contextless" (position: desktop_shell.Bar_Position) -> bar.Edge {
 	switch position {
-	case .Top, .Left, .Right:
+	case .Top:
 		return .Top
 	case .Bottom:
 		return .Bottom
@@ -119,7 +142,6 @@ desktop_features_init :: proc "contextless" (screen_w, screen_h, bar_h: i32) {
 		screen_height = screen_h,
 		bar_height    = bar_h,
 	}
-	_ = desktop_layout.workspace_manager_init(&desktop_workspaces)
 	notifications.queue_init(&desktop_notifications)
 	mag_w := i32(frame.width > 0 ? frame.width : int(screen_w))
 	mag_h := i32(frame.height > 0 ? frame.height : int(screen_h))
@@ -178,7 +200,8 @@ desktop_window_opened :: proc "contextless" (index: int) {
 	if !desktop_features_ready || index < 0 {
 		return
 	}
-	_ = desktop_layout.workspace_add_window(&desktop_workspaces, u64(index + 1), desktop_workspaces.active_index)
+	// A window opens on the workspace that the screen shows.
+	clients[index].workspace = desktop_workspace_shown
 	damage_bar()
 }
 
@@ -196,7 +219,6 @@ desktop_window_closed :: proc "contextless" (index: int) {
 	if !desktop_features_ready || index < 0 {
 		return
 	}
-	_ = desktop_layout.workspace_remove_window(&desktop_workspaces, u64(index + 1))
 	damage_bar()
 }
 
@@ -364,8 +386,9 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 		case .Toggle_Mag:
 			desktop_magnifier_toggle(i32(pointer_x), i32(pointer_y))
 		case .Restore_All:
+			// The windows of the shown workspace: the others stay off the screen.
 			for &c in clients {
-				if c.created && c.minimized {
+				if window_listed(&c) && c.minimized {
 					c.minimized = false
 				}
 			}
@@ -430,6 +453,14 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 				}
 				_ = desktop_snap_window(&clients[index], .Right_Half)
 			}
+		case .Window_To_Workspace_One:
+			desktop_menu_window_workspace_move(.One)
+		case .Window_To_Workspace_Two:
+			desktop_menu_window_workspace_move(.Two)
+		case .Window_To_Workspace_Three:
+			desktop_menu_window_workspace_move(.Three)
+		case .Window_To_Workspace_Four:
+			desktop_menu_window_workspace_move(.Four)
 		}
 		damage_whole_screen()
 	}
@@ -506,7 +537,7 @@ desktop_taskbar_preview_records :: proc "contextless" (table: ^interface.Draw_Ta
 	row := 0
 	for position in 0 ..< opened_count {
 		client := &clients[opened[position]]
-		if !client.created || system.name_of(client.title[:]) != group.name {
+		if !window_listed(client) || system.name_of(client.title[:]) != group.name {
 			continue
 		}
 		line_y := y + TASKBAR_PREVIEW_TITLE + row * TASKBAR_PREVIEW_LINE
@@ -588,16 +619,17 @@ taskbar_preview_press :: proc "contextless" (x, y: int) {
 }
 
 // taskbar_group_first reports whether the window at a position of the
-// order of opening is the first of its name: the plate of a group stands
-// for it, at the place of the first window of the group that opened.
+// order of opening is the first of its name on the shown workspace: the
+// plate of a group stands for it, at the place of the first window of the
+// group that opened. The bar has the plates of the shown workspace only.
 taskbar_group_first :: proc "contextless" (position: int) -> bool {
 	client := &clients[opened[position]]
-	if !client.created {
+	if !window_listed(client) {
 		return false
 	}
 	name := system.name_of(client.title[:])
 	for earlier in 0 ..< position {
-		if clients[opened[earlier]].created && system.name_of(clients[opened[earlier]].title[:]) == name {
+		if window_listed(&clients[opened[earlier]]) && system.name_of(clients[opened[earlier]].title[:]) == name {
 			return false
 		}
 	}
@@ -605,12 +637,12 @@ taskbar_group_first :: proc "contextless" (position: int) -> bool {
 }
 
 // taskbar_group_last_used gives the position in order of the window of a
-// name used last: among the windows shown, or among the minimized ones;
-// -1 when the group has none of them.
+// name used last on the shown workspace: among the windows shown, or among
+// the minimized ones; -1 when the group has none of them.
 taskbar_group_last_used :: proc "contextless" (name: string, minimized: bool) -> int {
 	for position := order_count - 1; position >= 0; position -= 1 {
 		client := &clients[order[position]]
-		if client.created && client.minimized == minimized && system.name_of(client.title[:]) == name {
+		if window_listed(client) && client.minimized == minimized && system.name_of(client.title[:]) == name {
 			return position
 		}
 	}
@@ -620,7 +652,31 @@ taskbar_group_last_used :: proc "contextless" (name: string, minimized: bool) ->
 // window_in_front reports whether a client is the window in front and is
 // shown: the one that receives the keys.
 window_in_front :: proc "contextless" (index: int) -> bool {
-	return order_count > 0 && order[order_count - 1] == index && !clients[index].minimized
+	return order_count > 0 && order[order_count - 1] == index && window_shown(&clients[index])
+}
+
+// window_shown says whether the screen shows a window: on the shown
+// workspace and not minimized. A window that the screen does not show takes
+// no press, no key and no pointer event (src/md/features/workspaces.md).
+window_shown :: proc "contextless" (client: ^Client) -> bool {
+	return !client.minimized && client.workspace == desktop_workspace_shown
+}
+
+// window_listed says whether the lists of the desktop name a window: the
+// menu of the windows, the plates and the switcher. A minimized window of
+// the shown workspace is listed, so the principal can restore it.
+window_listed :: proc "contextless" (client: ^Client) -> bool {
+	return client.created && client.workspace == desktop_workspace_shown
+}
+
+// front_window_shown gives the client of the window in front when the
+// screen shows it: the one that receives the keys. ok is false with no such
+// window, as when every window of the shown workspace is minimized.
+front_window_shown :: proc "contextless" () -> (index: int, ok: bool) {
+	if order_count == 0 || !window_shown(&clients[order[order_count - 1]]) {
+		return -1, false
+	}
+	return order[order_count - 1], true
 }
 
 // window_minimize minimizes a window and moves it to the back, so the
@@ -684,15 +740,47 @@ desktop_window_menu_open :: proc "contextless" (client_index, x, y: int) {
 	tray_widget_close()
 	taskbar_menu_window = client_index
 	client := &clients[client_index]
-	items := [5]interface.Context_Menu_Item {
-		{id = u32(Desktop_Context_Action.Window_Maximize), label = client.maximized ? "Restore" : "Maximize", shortcut = "Ctrl+Shift+Up", disabled = !client.resizable && !client.maximized},
-		{id = u32(Desktop_Context_Action.Window_Minimize), label = "Minimize"},
-		{id = u32(Desktop_Context_Action.Window_Snap_Left), label = "Snap left", shortcut = "Ctrl+Shift+Left", separator_before = true},
-		{id = u32(Desktop_Context_Action.Window_Snap_Right), label = "Snap right", shortcut = "Ctrl+Shift+Right"},
-		{id = u32(Desktop_Context_Action.Window_Close), label = "Close", danger = true, separator_before = true},
+	items: [4 + len(bar.Workspace) - 1 + 1]interface.Context_Menu_Item
+	items[0] = {id = u32(Desktop_Context_Action.Window_Maximize), label = client.maximized ? "Restore" : "Maximize", shortcut = "Ctrl+Shift+Up", disabled = !client.resizable && !client.maximized}
+	items[1] = {id = u32(Desktop_Context_Action.Window_Minimize), label = "Minimize"}
+	items[2] = {id = u32(Desktop_Context_Action.Window_Snap_Left), label = "Snap left", shortcut = "Ctrl+Shift+Left", separator_before = true}
+	items[3] = {id = u32(Desktop_Context_Action.Window_Snap_Right), label = "Snap right", shortcut = "Ctrl+Shift+Right"}
+	// The other workspaces, in their order. The keys Ctrl+Alt+Shift with a
+	// digit do the same; their text does not fit the compact menu.
+	count := 4
+	for workspace in bar.Workspace {
+		if workspace == client.workspace {
+			continue
+		}
+		items[count] = {id = u32(workspace_move_actions[workspace]), label = workspace_move_labels[workspace], separator_before = count == 4}
+		count += 1
 	}
-	interface.context_menu_open_compact(&desktop_context_menu, x, max(y, desktop_work_top()), desktop_width, desktop_work_bottom(), items[:])
+	items[count] = {id = u32(Desktop_Context_Action.Window_Close), label = "Close", danger = true, separator_before = true}
+	count += 1
+	interface.context_menu_open_compact(&desktop_context_menu, x, max(y, desktop_work_top()), desktop_width, desktop_work_bottom(), items[:count])
 	damage_whole_screen()
+}
+
+// desktop_front_window_menu_open opens the menu of the title bar of the
+// window in front, under its title bar: Alt+Space, so each act of that menu
+// has a key too.
+desktop_front_window_menu_open :: proc "contextless" () -> bool {
+	index, shown := front_window_shown()
+	if !desktop_features_ready || !shown || !clients[index].created {
+		return false
+	}
+	client := &clients[index]
+	desktop_window_menu_open(index, max(client.x, 0), client.y + TITLE_HEIGHT)
+	system.log_fact(.Info, Window_Menu_Opened_By_Key{window = window_field(client.title[:])})
+	return true
+}
+
+// desktop_menu_window_workspace_move moves the window of the menu of a title
+// bar to a workspace.
+desktop_menu_window_workspace_move :: proc "contextless" (workspace: bar.Workspace) {
+	if index, window_there := taskbar_menu_window_take(); window_there {
+		_ = desktop_window_workspace_move(index, workspace)
+	}
 }
 
 // taskbar_menu_window_take gives the window of the menu of a plate, if it
@@ -788,7 +876,7 @@ desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_T
 		all_minimized := true
 		for other in position ..< opened_count {
 			other_client := &clients[opened[other]]
-			if !other_client.created || system.name_of(other_client.title[:]) != name {
+			if !window_listed(other_client) || system.name_of(other_client.title[:]) != name {
 				continue
 			}
 			same_count += 1
@@ -883,15 +971,25 @@ desktop_taskbar_slot_activate :: proc "contextless" (wanted: int) -> bool {
 		return false
 	}
 	name := system.name_of(clients[opened[first]].title[:])
+	// The windows of the shown workspace, from the back: the last is the
+	// window in front, since a switch puts them in front of the others.
 	windows: [CLIENT_CAPACITY]bar.Plate_Window
+	positions: [CLIENT_CAPACITY]int
+	count := 0
 	for position in 0 ..< order_count {
 		client := &clients[order[position]]
-		windows[position] = {name = system.name_of(client.title[:]), minimized = client.minimized}
+		if !window_listed(client) {
+			continue
+		}
+		windows[count] = {name = system.name_of(client.title[:]), minimized = client.minimized}
+		positions[count] = position
+		count += 1
 	}
-	act, position, found := bar.plate_press(windows[:order_count], name)
+	act, place, found := bar.plate_press(windows[:count], name)
 	if !found {
 		return false
 	}
+	position := positions[place]
 	index := order[position]
 	switch act {
 	case .Minimize:
@@ -935,25 +1033,69 @@ desktop_magnifier_sample :: proc "contextless" (dst_x, dst_y: int) -> graphics.C
 	return color
 }
 
-desktop_workspace_select :: proc "contextless" (index: u8) -> bool {
-	if !desktop_features_ready {
+// desktop_workspace_show shows a workspace. Its windows go in front of the
+// others in the order, each group in its order, so the window that had the
+// focus on that workspace has it again (src/md/features/workspaces.md).
+// false: a drag holds a window, and would go on with a window that the
+// screen no longer shows.
+desktop_workspace_show :: proc "contextless" (workspace: bar.Workspace) -> bool {
+	if !desktop_features_ready || dragging >= 0 || resizing >= 0 {
 		return false
 	}
-	focused_id, refusal := desktop_layout.workspace_switch(&desktop_workspaces, index)
-	if refusal != .None {
-		return false
+	if workspace == desktop_workspace_shown {
+		return true
 	}
 	pointer_lock_release(.Focus_Lost)
-	if focused_id > 0 {
-		target := int(focused_id - 1)
-		for position in 0 ..< order_count {
-			if order[position] == target {
-				raise(position)
-				break
-			}
+	pointer_leaves_front()
+	workspace_of: [CLIENT_CAPACITY]bar.Workspace
+	for &client, index in clients {
+		workspace_of[index] = client.workspace
+	}
+	ordered: [CLIENT_CAPACITY]int
+	if bar.workspace_order(order[:order_count], workspace_of[:], workspace, ordered[:]) {
+		copy(order[:order_count], ordered[:order_count])
+	}
+	desktop_workspace_shown = workspace
+	// What names a window of the workspace that leaves the screen closes.
+	window_switcher_cancel()
+	taskbar_preview_dismiss()
+	if desktop_context_menu.open {
+		desktop_context_menu_damage()
+		desktop_context_menu.open = false
+	}
+	taskbar_menu_window = -1
+	if menu_open != .None {
+		menu_close()
+	}
+	windows_menu_rows_build() // start_menu.odin
+	palette_entries_refresh()
+	damage_whole_screen()
+	system.log_fact(.Info, Workspace_Shown{workspace = u64(bar.workspace_number(workspace))})
+	return true
+}
+
+// desktop_window_workspace_move moves a window to a workspace, shows that
+// workspace and brings the window to its front: the principal sees where
+// the window went, and the window keeps the focus. A move to the workspace
+// of the window changes nothing.
+desktop_window_workspace_move :: proc "contextless" (index: int, workspace: bar.Workspace) -> bool {
+	if !desktop_features_ready || index < 0 || index >= CLIENT_CAPACITY || !clients[index].created || dragging >= 0 || resizing >= 0 {
+		return false
+	}
+	client := &clients[index]
+	if client.workspace == workspace {
+		return true
+	}
+	client.workspace = workspace
+	system.log_fact(.Info, Window_Moved_To_Workspace{window = window_field(client.title[:]), workspace = u64(bar.workspace_number(workspace))})
+	_ = desktop_workspace_show(workspace)
+	client.minimized = false
+	for position in 0 ..< order_count {
+		if order[position] == index {
+			raise(position)
+			break
 		}
 	}
-	damage_whole_screen()
 	return true
 }
 
@@ -987,10 +1129,11 @@ desktop_snap_window :: proc "contextless" (client: ^Client, zone: desktop_layout
 // of the work area. The zone Maximized toggles the maximized state, so the
 // button of the title bar, the menu and Ctrl+Shift+Up take one path.
 desktop_snap_front_window :: proc "contextless" (zone: desktop_layout.Snap_Zone) -> bool {
-	if !desktop_features_ready || order_count == 0 {
+	index, shown := front_window_shown()
+	if !desktop_features_ready || !shown {
 		return false
 	}
-	return desktop_snap_window(&clients[order[order_count - 1]], zone)
+	return desktop_snap_window(&clients[index], zone)
 }
 
 // desktop_zone_frame gives the frame of a zone of the work area: its place
@@ -1289,8 +1432,20 @@ desktop_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed:
 		return false
 	}
 	ctrl_shift := u32(display.MODIFIER_CONTROL | display.MODIFIER_SHIFT)
+	if code == display.KEY_SPACE && modifiers & (ctrl_shift | display.MODIFIER_ALT) == display.MODIFIER_ALT {
+		return desktop_front_window_menu_open()
+	}
 	if (modifiers & ctrl_shift) != ctrl_shift {
 		return false
+	}
+	// Control+Shift with a digit shows a workspace; with Alt too, the
+	// window in front moves there (src/md/features/workspaces.md).
+	if workspace, is_digit := bar.workspace_of_key(character); is_digit {
+		if modifiers & display.MODIFIER_ALT == 0 {
+			return desktop_workspace_show(workspace)
+		}
+		index, shown := front_window_shown()
+		return shown && desktop_window_workspace_move(index, workspace)
 	}
 	switch code {
 	case display.KEY_LEFT:
@@ -1301,14 +1456,6 @@ desktop_shortcut_key :: proc "contextless" (code: u32, character: rune, pressed:
 		return desktop_snap_front_window(.Maximized)
 	}
 	switch character {
-	case '1', '!':
-		return desktop_workspace_select(0)
-	case '2', '@':
-		return desktop_workspace_select(1)
-	case '3', '#':
-		return desktop_workspace_select(2)
-	case '4', '$':
-		return desktop_workspace_select(3)
 	case 'm', 'M':
 		desktop_magnifier_toggle(i32(pointer_x), i32(pointer_y))
 		return true

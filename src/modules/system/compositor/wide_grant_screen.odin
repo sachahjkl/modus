@@ -92,7 +92,7 @@ wide_grant_screen_open_now :: proc "contextless" (show: wide_grants.Screen_Show)
 	count := 0
 	for position := order_count - 1; position >= 0 && count < len(windows); position -= 1 {
 		client := &clients[order[position]]
-		if client.minimized || !client.created || client.local_input_only || client.window_serial == 0 {
+		if !window_shown(client) || !client.created || client.local_input_only || client.window_serial == 0 {
 			continue
 		}
 		windows[count] = client.window_serial
@@ -329,7 +329,7 @@ viewer_key_surface :: proc "contextless" () -> (surface: wide_grant_view.Surface
 		return .Trusted, 0
 	case overlay_takes_input():
 		return .Overlay, 0
-	case order_count == 0 || clients[order[order_count - 1]].minimized:
+	case order_count == 0 || !window_shown(&clients[order[order_count - 1]]):
 		return .Desktop, 0
 	}
 	return .Window, clients[order[order_count - 1]].window_serial

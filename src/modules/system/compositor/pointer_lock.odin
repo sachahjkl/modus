@@ -45,9 +45,8 @@ pointer_lock_command :: proc "contextless" (index: int, record: ring.Record) {
 		client.commands_refused += 1
 		return
 	}
-	has_focused := order_count > 0 && !clients[order[order_count - 1]].minimized
-	focused := has_focused ? order[order_count - 1] : -1
-	eligible_focus := has_focused && client.created && !client.minimized
+	focused, has_focused := front_window_shown()
+	eligible_focus := has_focused && client.created && window_shown(client)
 	switch bar.pointer_lock_request(&pointer_lock_state, index, focused, eligible_focus, pointer_lock_modal_open(), mode) {
 	case .None:
 	case .Acquired:
@@ -120,7 +119,7 @@ pointer_lock_key :: proc "contextless" (code: u32, pressed: bool, modifiers: u32
 		return true
 	case .Deliver_To_Window:
 		index := pointer_lock_state.client
-		if index >= 0 && index < len(clients) && clients[index].ring.head != nil && !clients[index].minimized {
+		if index >= 0 && index < len(clients) && clients[index].ring.head != nil && window_shown(&clients[index]) {
 			send(&clients[index], .Key, quality_key_values(index, raw_values))
 		}
 		return true
@@ -135,7 +134,7 @@ pointer_lock_deliver_delta :: proc "contextless" (dx, dy: int, new_buttons: u32,
 	// display.event_of_record to reject the Pointer_Delta record.
 	buttons = new_buttons & u32(display.BUTTON_LEFT | display.BUTTON_RIGHT)
 	index := pointer_lock_state.client
-	if index < 0 || index >= len(clients) || clients[index].ring.head == nil || clients[index].minimized {
+	if index < 0 || index >= len(clients) || clients[index].ring.head == nil || !window_shown(&clients[index]) {
 		pointer_lock_release(.Focus_Lost)
 		return
 	}

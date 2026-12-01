@@ -15,14 +15,14 @@ import "modus:contract/powerbox"
 @(test)
 the_border_of_each_setting_refuses_its_edges :: proc(t: ^testing.T) {
 	refused := [Setting][]u64 {
-		.Bar_Edge               = {0, 5, 255, max(u64)},
+		.Bar_Edge               = {0, 3, 4, 255, max(u64)},
 		.Do_Not_Disturb         = {2, max(u64)},
 		.Notification_Show_Time = {0, 999, 60_001, max(u64)},
 		.Magnifier_Factor       = {0, 11, 65, max(u64)},
 		.Consent_Arm_Time       = {0, 1, powerbox.CONSENT_ARM_MILLISECONDS - 1, 10_001, max(u64)},
 	}
 	taken := [Setting][]u64 {
-		.Bar_Edge               = {1, 2, 3, 4},
+		.Bar_Edge               = {1, 2},
 		.Do_Not_Disturb         = {0, 1},
 		.Notification_Show_Time = {1_000, 8_000, 60_000},
 		.Magnifier_Factor       = {12, 16, 64},
@@ -95,7 +95,9 @@ a_set_that_its_border_refuses_changes_nothing :: proc(t: ^testing.T) {
 	}
 	quiet_given := Set_Arguments{do_not_disturb_presence = .Given, do_not_disturb = .On}
 	cases := make([dynamic]Case, context.temp_allocator)
-	for word in ([?]u8{0, 5, 0xFE, 0xFF}) {
+	// 3 and 4, the words after the bottom, name no edge: the compositor
+	// draws no vertical bar.
+	for word in ([?]u8{0, 3, 4, 5, 0xFE, 0xFF}) {
 		with := quiet_given
 		with.bar_edge_presence, with.bar_edge = .Given, desktop_shell.Bar_Position(word)
 		append(&cases, Case{with, 1})

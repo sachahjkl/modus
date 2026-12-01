@@ -203,6 +203,8 @@ menu_close :: proc "contextless" () {
 // grant comes or goes, never in a frame.
 windows_menu_rows: [bar.WINDOWS_MENU_ROW_CAPACITY]bar.Windows_Menu_Row
 windows_menu_row_count: int
+// The windows of the shown workspace, which the heading of the menu counts.
+windows_menu_listed: int
 // The pointer is on the button that revokes the grant of the chosen row.
 menu_on_revoke: bool
 
@@ -212,11 +214,12 @@ windows_menu_rows_build :: proc "contextless" () {
 	names: [CLIENT_CAPACITY]string
 	count := 0
 	for &client in clients {
-		if client.created {
+		if window_listed(&client) {
 			names[count] = system.name_of(client.title[:])
 			count += 1
 		}
 	}
+	windows_menu_listed = count
 	windows_menu_row_count = bar.windows_menu_rows(&window_grants, names[:count], windows_menu_rows[:])
 	if menu_open == .Windows {
 		menu_line = bar.windows_menu_row_after_change(menu_line, windows_menu_row_count)
@@ -315,8 +318,17 @@ start_action_do :: proc "contextless" (action: bar.Start_Action) {
 	}
 }
 
+// The heading of the menu of the windows on each workspace.
+@(rodata)
+workspace_headings := [bar.Workspace]string {
+	.One   = "Workspace 1",
+	.Two   = "Workspace 2",
+	.Three = "Workspace 3",
+	.Four  = "Workspace 4",
+}
+
 // windows_menu_records appends the menu of the windows: a heading with the
-// count of the windows, then one line for each window, with its icon and
+// shown workspace and the count of its windows, then one line for each window, with its icon and
 // its title; the window in front has a bar of the title blue at the left
 // of its line, and its title in white. Under a window, one row for each
 // requested grant of its process.
@@ -326,9 +338,10 @@ windows_menu_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	defer interface.draw_element_pop(table)
 	menu_card_records(table, x, y, width, height)
 	heading_y := y + bar.BORDER + (bar.TITLE - graphics.CELL_HEIGHT) / 2
-	interface.draw_text(table, x + bar.BORDER + bar.WINDOWS_ICON_X, heading_y, "Windows", graphics.colors.dim, interface.FONT_CAPTION)
+	// The heading names the shown workspace: the menu lists its windows only.
+	interface.draw_text(table, x + bar.BORDER + bar.WINDOWS_ICON_X, heading_y, workspace_headings[desktop_workspace_shown], graphics.colors.dim, interface.FONT_CAPTION)
 	count: interface.Text_Builder
-	interface.draw_text_right(table, x + width - bar.BORDER - bar.PADDING, heading_y, interface.number_text(&count, u64(order_count)), graphics.colors.text)
+	interface.draw_text_right(table, x + width - bar.BORDER - bar.PADDING, heading_y, interface.number_text(&count, u64(windows_menu_listed)), graphics.colors.text)
 	interface.draw_rectangle(table, x + bar.BORDER + bar.PADDING, y + bar.BORDER + bar.TITLE - 4, width - 2 * bar.BORDER - 2 * bar.PADDING, 1, graphics.colors.track)
 	for line in 0 ..< windows_menu_row_count {
 		row := windows_menu_rows[line]

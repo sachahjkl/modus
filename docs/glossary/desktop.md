@@ -294,7 +294,7 @@ Do not use: bar geometry, bar metrics.
 
 The bar edge is the edge of the screen that holds the bar: the top or the bottom.
 
-The principal chooses it with the export `bar_position` of the compositor or with the context menu of the desktop. The whole bar moves, and each menu and popover of the bar opens away from the edge: down from a bar at the top, up from a bar at the bottom. The setting `desktop_shell.Bar_Position` also names the left and the right; the compositor draws no vertical bar yet and keeps the bar at the top for them. The bar edge is a field of the bar layout (`bar.Edge`), not an offset that each drawer adds.
+The principal chooses it with the setter `compositor.set(bar_edge = .bottom)` or with the context menu of the desktop. The whole bar moves, and each menu and popover of the bar opens away from the edge: down from a bar at the top, up from a bar at the bottom. The setting `desktop_shell.Bar_Position` names the top and the bottom only: the compositor draws no vertical bar. The bar edge is a field of the bar layout (`bar.Edge`), not an offset that each drawer adds.
 
 The design: `src/md/features/bar_edge.md`.
 
@@ -379,6 +379,16 @@ Its lines are in the order of use. Alt+Tab chooses the window used before the on
 The design: `src/md/features/window_switcher.md`.
 
 Do not use: task switcher, Alt-Tab menu, window cycler.
+
+### Workspace
+
+A workspace is a group of windows that the desktop shows together, one workspace at a time.
+
+Each window is on one of four workspaces; a new window opens on the shown workspace. Control+Shift with a digit shows a workspace; with Alt too, the window in front moves there. The screen, the bar, the menu of the windows and the window switcher show only the windows of the shown workspace; the palette lists each window. A workspace is not a minimized state: a minimized window keeps its plate on the bar of its workspace.
+
+The design: `src/md/features/workspaces.md`.
+
+Do not use: desktop (for this), virtual desktop, space, tag.
 
 ### Palette
 

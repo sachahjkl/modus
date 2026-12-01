@@ -2783,6 +2783,35 @@ scenario := [?]Step {
 	{kind = .Wait, text = "compositor: the plate of console minimized it"},
 	{kind = .Click, text = BAR_FIRST_PLATE},
 	{kind = .Wait, text = "compositor: the plate of console restored it"},
+	// Workspaces (src/md/features/workspaces.md): Control+Alt+Shift+2 moves
+	// the console to the workspace 2 and shows that workspace, with the
+	// console in front. The menu of the windows lists the console alone.
+	{kind = .Key, text = "ctrl-alt-shift-2"},
+	{kind = .Wait, text = "compositor: window console went to workspace 2"},
+	{kind = .Wait, text = "compositor: workspace 2 shown"},
+	{kind = .Click, text = BAR_WINDOWS_BUTTON},
+	{kind = .Wait, text = "compositor: windows: console, the window 1 of 1"},
+	{kind = .Shot, text = "workspace_2"},
+	{kind = .Key, text = "esc"},
+	// An empty workspace, then the workspace 2 again.
+	{kind = .Key, text = "ctrl-shift-3"},
+	{kind = .Wait, text = "compositor: workspace 3 shown"},
+	{kind = .Key, text = "ctrl-shift-2"},
+	{kind = .Wait, text = "compositor: workspace 2 shown"},
+	// Alt+Space opens the menu of the title bar of the console. Its fifth
+	// line, after the two snaps, moves the console back to the workspace 1,
+	// where the other windows are; the console keeps the keys.
+	{kind = .Key, text = "alt-spc"},
+	{kind = .Wait, text = "compositor: the menu of the window console is open"},
+	{kind = .Key, text = "down"},
+	{kind = .Key, text = "down"},
+	{kind = .Key, text = "down"},
+	{kind = .Key, text = "down"},
+	{kind = .Key, text = "ret"},
+	{kind = .Wait, text = "compositor: window console went to workspace 1"},
+	{kind = .Wait, text = "compositor: workspace 1 shown"},
+	// The bar offers only the edges that the compositor draws.
+	{kind = .Call, text = "compositor.set(bar_edge = .left)", outcome = .Wrong, expected = "error: the parameter bar_edge of compositor.set is the enum Bar_Position, which has no member left: its members are .top, .bottom"},
 	// A result of 324 bytes on one line: before, the console cut it at 256
 	// bytes in the terminal and at 192 bytes in the log, with no sign.
 	{kind = .Type, text = "repeat(\"0123456789\", 30) + \"the end of a long result\""},

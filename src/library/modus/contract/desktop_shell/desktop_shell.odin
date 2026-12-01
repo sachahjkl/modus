@@ -1,5 +1,5 @@
-// Pure freestanding desktop shell primitives: positionable taskbar
-// (Top/Bottom/Left/Right), window decoration mode (Server vs Client CSD),
+// Pure freestanding desktop shell primitives: the edge of the bar (the top
+// or the bottom, src/md/features/bar_edge.md), window decoration mode (Server vs Client CSD),
 // grouped taskbar entries for multi-window modules, and system tray icons
 // (src/md/features/desktop_to_browser.md, "A. The desktop foundations").
 package desktop_shell
@@ -8,14 +8,13 @@ import "modus:contract/enum_word"
 
 MAX_TASKBAR_GROUPS :: 24
 MAX_TRAY_ICONS :: 8
-BAR_THICKNESS_HORIZONTAL :: i32(32)
-BAR_THICKNESS_VERTICAL :: i32(48)
 
+// The edge of the screen that holds the bar: only the edges that the
+// compositor draws. Its values cross the border of the setter and of the
+// role store.
 Bar_Position :: enum u8 {
 	Top    = 1,
 	Bottom = 2,
-	Left   = 3,
-	Right  = 4,
 }
 
 bar_position_of_word :: proc "contextless" (word: u64) -> (pos: Bar_Position, ok: bool) {
@@ -41,36 +40,6 @@ Tray_Icon_Kind :: enum u8 {
 
 tray_icon_kind_of_word :: proc "contextless" (word: u64) -> (kind: Tray_Icon_Kind, ok: bool) {
 	return enum_word.member_of_word(Tray_Icon_Kind, word)
-}
-
-Shell_Rect :: struct {
-	x:      i32,
-	y:      i32,
-	width:  i32,
-	height: i32,
-}
-
-// bar_and_work_rects computes the exact bar rectangle and remaining desktop
-// work area for any Bar_Position (Top, Bottom, Left, Right).
-bar_and_work_rects :: proc "contextless" (screen_w, screen_h: i32, pos: Bar_Position) -> (bar_rect, work_rect: Shell_Rect, ok: bool) {
-	if screen_w <= BAR_THICKNESS_VERTICAL || screen_h <= BAR_THICKNESS_HORIZONTAL {
-		return {}, {}, false
-	}
-	switch pos {
-	case .Top:
-		return {0, 0, screen_w, BAR_THICKNESS_HORIZONTAL},
-			{0, BAR_THICKNESS_HORIZONTAL, screen_w, screen_h - BAR_THICKNESS_HORIZONTAL}, true
-	case .Bottom:
-		return {0, screen_h - BAR_THICKNESS_HORIZONTAL, screen_w, BAR_THICKNESS_HORIZONTAL},
-			{0, 0, screen_w, screen_h - BAR_THICKNESS_HORIZONTAL}, true
-	case .Left:
-		return {0, 0, BAR_THICKNESS_VERTICAL, screen_h},
-			{BAR_THICKNESS_VERTICAL, 0, screen_w - BAR_THICKNESS_VERTICAL, screen_h}, true
-	case .Right:
-		return {screen_w - BAR_THICKNESS_VERTICAL, 0, BAR_THICKNESS_VERTICAL, screen_h},
-			{0, 0, screen_w - BAR_THICKNESS_VERTICAL, screen_h}, true
-	}
-	return {}, {}, false
 }
 
 // ============================================================================

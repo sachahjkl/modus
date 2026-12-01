@@ -527,8 +527,8 @@ powerbox_pick_store_export :: proc "c" (process_name: ^string, mode: ^string, er
 // that the kept record has no room for, Refused with the unit Store when
 // the compositor has no role store, No_Grant with the unit Plan_Lock for a
 // setting that a lock of the plan holds (argument: its place). A refused
-// call changes nothing. The edges left and right are kept and draw the bar at the top:
-// the compositor draws no vertical bar yet (src/md/features/bar_edge.md).
+// call changes nothing. The edge of the bar is the top or the bottom: the
+// compositor draws no vertical bar (src/md/features/bar_edge.md).
 //
 // **Grant**: the caller must **act for the principal**.
 //
