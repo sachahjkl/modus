@@ -77,6 +77,15 @@ scenario_tablet := [?]Step {
 	{kind = .Release_Absolute},
 	{kind = .Wait, text = "compositor: window console asked to draw at ", fails_on = "compositor: window console maximized"},
 	{kind = .Wait, text = "compositor: window console resized from ", fails_on = "compositor: window console asked to draw at "},
+	// A switch of the workspace while a drag of the title holds the
+	// console is refused: the drag would go on with a window that the
+	// screen no longer shows (src/md/features/workspaces.md).
+	{kind = .Press_Absolute, inside_window = "console", x = TITLE_POINT_X, y = MAXIMIZE_BUTTON_Y},
+	{kind = .Key, text = "ctrl-shift-2"},
+	{kind = .Wait, text = "compositor: workspace 2 is not shown: a drag holds a window"},
+	{kind = .Move_Absolute, x = 20, y = 20},
+	{kind = .Release_Absolute},
+	{kind = .Wait, text = "compositor: window console moved to ", fails_on = "compositor: workspace 2 shown"},
 	// A stop of the input service: the start policy starts it again, and
 	// the root service arms the tablet again.
 	{kind = .Type, text = "stop(\"input\")"},

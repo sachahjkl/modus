@@ -66,11 +66,13 @@ window_bring_to_front :: proc "contextless" (index: int) {
 			continue
 		}
 		client := &clients[index]
+		if !raise(position) {
+			return
+		}
 		if client.minimized {
 			client.minimized = false
 			damage_whole_screen()
 		}
-		raise(position)
 		system.log_fact(.Info, Window_Switched{window = window_field(client.title[:])})
 		return
 	}

@@ -840,7 +840,9 @@ palette_go_to :: proc "contextless" () {
 	index := order[position]
 	palette.recent_note(panel, picked)
 	palette_close("")
-	raise(position)
+	if !raise(position) {
+		return
+	}
 	send(&clients[index], .Go_To, {0 = u64(act)})
 	system.log_fact(.Info, Palette_Goes_To_Window{entry = entry_field(name_text), window = window_field(clients[index].title[:])})
 	palette_entries_refresh()
@@ -852,8 +854,9 @@ palette_go_to :: proc "contextless" () {
 palette_window_to_front :: proc "contextless" (title: string) {
 	for position := order_count - 1; position >= 0; position -= 1 {
 		if index := order[position]; system.name_of(clients[index].title[:]) == title {
-			raise(position)
-			system.log_fact(.Info, Window_In_Front{window = window_field(clients[index].title[:])})
+			if raise(position) {
+				system.log_fact(.Info, Window_In_Front{window = window_field(clients[index].title[:])})
+			}
 			return
 		}
 	}
@@ -1466,8 +1469,9 @@ palette_entry_run :: proc "contextless" (picked: ^palette.Entry) {
 			// the title is checked, so the choice never reaches a window
 			// that the row did not name.
 			if order[position] == number && system.name_of(clients[number].title[:]) == name_text {
-				raise(position)
-				system.log_fact(.Info, Window_In_Front{window = window_field(clients[number].title[:])})
+				if raise(position) {
+					system.log_fact(.Info, Window_In_Front{window = window_field(clients[number].title[:])})
+				}
 				break
 			}
 		}

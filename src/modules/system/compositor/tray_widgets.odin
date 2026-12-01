@@ -515,7 +515,9 @@ settings_raise :: proc "contextless" (word: u64, focus_word: u64) {
 		return
 	}
 	index := order[position]
-	raise(position)
+	if !raise(position) {
+		return
+	}
 	switch focus {
 	case .Keep:
 		system.log_fact(.Info, Settings_Window_Raised{})

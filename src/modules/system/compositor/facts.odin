@@ -110,6 +110,13 @@ Workspace_Shown :: struct {
 	workspace: u64,
 }
 
+// A switch of the workspace, or a move of a window to it, was refused:
+// the drag would go on with a window that the screen no longer shows.
+@(log_fact = "compositor: workspace {workspace} is not shown: a drag holds a window")
+Workspace_Refused_During_Drag :: struct {
+	workspace: u64,
+}
+
 // A window moved to another workspace, by its keys or by the menu of its
 // title bar. The sentence is not "moved to": the modus tool reads that one
 // as the place of a window.

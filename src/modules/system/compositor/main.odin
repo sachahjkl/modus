@@ -1590,6 +1590,9 @@ surface_create :: proc "contextless" (index: int, record: ring.Record) {
 	}
 	send(client, .Surface_Answer, {0 = u64(display.Surface_Answer_Kind.Create_Taken), 1 = 1, 2 = u64(given)})
 	client.created = true
+	// A window opens on the workspace that the screen shows
+	// (src/md/features/workspaces.md).
+	client.workspace = desktop_workspace_shown
 	desktop_window_opened(index) // desktop_features.odin
 	client.pictures, client.pictures_memory = pictures, memory
 	client.surface = {pixels = client.pictures, width = int(screen_width), height = int(screen_height), stride = int(screen_width)}
@@ -1665,14 +1668,16 @@ lower :: proc "contextless" (position: int) {
 	taskbar_preview_dismiss()
 }
 
-raise :: proc "contextless" (position: int) {
+// raise brings the window at a position of the order to the front. false:
+// the window stays where it is, because its workspace cannot be shown now.
+raise :: proc "contextless" (position: int) -> bool {
 	index := order[position]
 	at := position
 	// A window of another workspace shows its workspace first, which moves
 	// the places of the order (src/md/features/workspaces.md).
 	if clients[index].workspace != desktop_workspace_shown {
 		if !desktop_workspace_show(clients[index].workspace) {
-			return
+			return false
 		}
 		for place in 0 ..< order_count {
 			if order[place] == index {
@@ -1682,7 +1687,7 @@ raise :: proc "contextless" (position: int) {
 		}
 	}
 	if at == order_count - 1 {
-		return
+		return true
 	}
 	pointer_lock_release(.Focus_Lost)
 	pointer_leaves_front()
@@ -1692,6 +1697,7 @@ raise :: proc "contextless" (position: int) {
 	order[order_count - 1] = index
 	palette_entries_refresh() // Another window is in front.
 	taskbar_preview_dismiss()
+	return true
 }
 
 inside :: proc "contextless" (x, y, left, top, width, height: int) -> bool {

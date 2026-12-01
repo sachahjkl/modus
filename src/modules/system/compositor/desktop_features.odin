@@ -117,7 +117,7 @@ bar_edge_of :: proc "contextless" (position: desktop_shell.Bar_Position) -> bar.
 	case .Bottom:
 		return .Bottom
 	}
-	return .Top
+	unreachable()
 }
 
 // desktop_bar_position_set takes a new setting of the bar and moves the bar,
@@ -200,8 +200,6 @@ desktop_window_opened :: proc "contextless" (index: int) {
 	if !desktop_features_ready || index < 0 {
 		return
 	}
-	// A window opens on the workspace that the screen shows.
-	clients[index].workspace = desktop_workspace_shown
 	damage_bar()
 }
 
@@ -310,7 +308,8 @@ desktop_context_menu_open :: proc "contextless" (x, y: int) {
 	// with the same keys. The edge that the bar holds now is disabled.
 	at_bottom := bar_layout.edge == .Bottom
 	// The entry of the toggle names what it does to the window in front.
-	front_maximized := order_count > 0 && clients[order[order_count - 1]].maximized
+	front_index, front_shown := front_window_shown()
+	front_maximized := front_shown && clients[front_index].maximized
 	items := [10]interface.Context_Menu_Item{
 		{id = u32(Desktop_Context_Action.New_Console), label = "New console"},
 		{id = u32(Desktop_Context_Action.Open_Monitor), label = "Open monitor"},
@@ -386,12 +385,19 @@ desktop_context_action :: proc "contextless" (act_id: u32) {
 		case .Toggle_Mag:
 			desktop_magnifier_toggle(i32(pointer_x), i32(pointer_y))
 		case .Restore_All:
-			// The windows of the shown workspace: the others stay off the screen.
+			// The windows of the shown workspace: the others stay off the
+			// screen. A minimized window went to the back of the order,
+			// behind the windows of the other workspaces: the order is
+			// made again, so the window in front is a window that shows.
 			for &c in clients {
 				if window_listed(&c) && c.minimized {
 					c.minimized = false
 				}
 			}
+			pointer_lock_release(.Focus_Lost)
+			pointer_leaves_front()
+			workspace_order_apply()
+			palette_entries_refresh()
 		case .Bar_Top:
 			display_bar_edge_choose(.Top)
 		case .Bar_Bottom:
@@ -996,12 +1002,14 @@ desktop_taskbar_slot_activate :: proc "contextless" (wanted: int) -> bool {
 		window_minimize(index)
 		system.log_fact(.Info, Plate_Minimized{window = window_field(clients[index].title[:])})
 	case .Raise:
-		raise(position)
-		system.log_fact(.Info, Plate_Raised{window = window_field(clients[index].title[:])})
+		if raise(position) {
+			system.log_fact(.Info, Plate_Raised{window = window_field(clients[index].title[:])})
+		}
 	case .Restore:
-		clients[index].minimized = false
-		raise(position)
-		system.log_fact(.Info, Plate_Restored{window = window_field(clients[index].title[:])})
+		if raise(position) {
+			clients[index].minimized = false
+			system.log_fact(.Info, Plate_Restored{window = window_field(clients[index].title[:])})
+		}
 	}
 	damage_whole_screen()
 	return true
@@ -1039,7 +1047,7 @@ desktop_magnifier_sample :: proc "contextless" (dst_x, dst_y: int) -> graphics.C
 // false: a drag holds a window, and would go on with a window that the
 // screen no longer shows.
 desktop_workspace_show :: proc "contextless" (workspace: bar.Workspace) -> bool {
-	if !desktop_features_ready || dragging >= 0 || resizing >= 0 {
+	if !desktop_features_ready || workspace_refused_during_drag(workspace) {
 		return false
 	}
 	if workspace == desktop_workspace_shown {
@@ -1047,15 +1055,11 @@ desktop_workspace_show :: proc "contextless" (workspace: bar.Workspace) -> bool 
 	}
 	pointer_lock_release(.Focus_Lost)
 	pointer_leaves_front()
-	workspace_of: [CLIENT_CAPACITY]bar.Workspace
-	for &client, index in clients {
-		workspace_of[index] = client.workspace
-	}
-	ordered: [CLIENT_CAPACITY]int
-	if bar.workspace_order(order[:order_count], workspace_of[:], workspace, ordered[:]) {
-		copy(order[:order_count], ordered[:order_count])
-	}
+	// A mode of the arrow keys keeps what it did, as a press of the pointer
+	// does: its window leaves the screen.
+	keyboard_window_end(true)
 	desktop_workspace_shown = workspace
+	workspace_order_apply()
 	// What names a window of the workspace that leaves the screen closes.
 	window_switcher_cancel()
 	taskbar_preview_dismiss()
@@ -1064,7 +1068,9 @@ desktop_workspace_show :: proc "contextless" (workspace: bar.Workspace) -> bool 
 		desktop_context_menu.open = false
 	}
 	taskbar_menu_window = -1
-	if menu_open != .None {
+	if bar_focus.kind != .None {
+		bar_focus_leave() // keyboard_desktop.odin: it closes the menu too.
+	} else if menu_open != .None {
 		menu_close()
 	}
 	windows_menu_rows_build() // start_menu.odin
@@ -1074,12 +1080,36 @@ desktop_workspace_show :: proc "contextless" (workspace: bar.Workspace) -> bool 
 	return true
 }
 
+// workspace_refused_during_drag says whether a drag of a window holds it,
+// and logs the refusal of the workspace: the drag would go on with a window
+// that the screen no longer shows. The workspace already shown is no change.
+workspace_refused_during_drag :: proc "contextless" (workspace: bar.Workspace) -> bool {
+	if workspace == desktop_workspace_shown || (dragging < 0 && resizing < 0) {
+		return false
+	}
+	system.log_fact(.Info, Workspace_Refused_During_Drag{workspace = u64(bar.workspace_number(workspace))})
+	return true
+}
+
+// workspace_order_apply puts the windows of the shown workspace in front of
+// the others in the order, each group in its order (bar.workspace_order).
+workspace_order_apply :: proc "contextless" () {
+	workspace_of: [CLIENT_CAPACITY]bar.Workspace
+	for &client, index in clients {
+		workspace_of[index] = client.workspace
+	}
+	ordered: [CLIENT_CAPACITY]int
+	if bar.workspace_order(order[:order_count], workspace_of[:], desktop_workspace_shown, ordered[:]) {
+		copy(order[:order_count], ordered[:order_count])
+	}
+}
+
 // desktop_window_workspace_move moves a window to a workspace, shows that
 // workspace and brings the window to its front: the principal sees where
 // the window went, and the window keeps the focus. A move to the workspace
 // of the window changes nothing.
 desktop_window_workspace_move :: proc "contextless" (index: int, workspace: bar.Workspace) -> bool {
-	if !desktop_features_ready || index < 0 || index >= CLIENT_CAPACITY || !clients[index].created || dragging >= 0 || resizing >= 0 {
+	if !desktop_features_ready || index < 0 || index >= CLIENT_CAPACITY || !clients[index].created || workspace_refused_during_drag(workspace) {
 		return false
 	}
 	client := &clients[index]

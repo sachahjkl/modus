@@ -265,17 +265,16 @@ menu_choice_do :: proc "contextless" (from_keys: bool, unbounded := false) -> bo
 			menu_close()
 			return false
 		}
-		if clients[index].minimized {
-			clients[index].minimized = false
-			damage_whole_screen()
-		}
 		for position in 0 ..< order_count {
-			if order[position] == index {
-				raise(position)
+			if order[position] == index && raise(position) {
+				if clients[index].minimized {
+					clients[index].minimized = false
+					damage_whole_screen()
+				}
+				system.log_fact(.Info, Window_In_Front{window = window_field(clients[index].title[:])})
 				break
 			}
 		}
-		system.log_fact(.Info, Window_In_Front{window = window_field(clients[index].title[:])})
 	}
 	chosen_action := menu_open == .Start ? menu_action : bar.Start_Action.None
 	menu_close()

@@ -2812,6 +2812,76 @@ scenario := [?]Step {
 	{kind = .Wait, text = "compositor: workspace 1 shown"},
 	// The bar offers only the edges that the compositor draws.
 	{kind = .Call, text = "compositor.set(bar_edge = .left)", outcome = .Wrong, expected = "error: the parameter bar_edge of compositor.set is the enum Bar_Position, which has no member left: its members are .top, .bottom"},
+	// Keys typed on an empty workspace reach no window: the console, on the
+	// workspace 1 and last in front, must not get them (its next line
+	// below has no "zq"). A new window opens on the shown workspace.
+	{kind = .Key, text = "ctrl-shift-3"},
+	{kind = .Wait, text = "compositor: workspace 3 shown"},
+	{kind = .Keys, text = "zq"},
+	{kind = .Launch, text = "tally"},
+	{kind = .Wait, text = "tally: ok", any_order = true},
+	{kind = .Wait, text = "compositor: surface tally"},
+	{kind = .Click, text = BAR_WINDOWS_BUTTON},
+	{kind = .Wait, text = "compositor: windows: tally, the window 1 of 1"},
+	{kind = .Key, text = "esc"},
+	{kind = .Launch, text = "clock"},
+	{kind = .Wait, text = "clock: ok, the first frame is drawn"},
+	// The console joins them. Each of the three is minimized, the console
+	// first: each minimized window goes to the back of the order, behind
+	// the windows of the workspace 1. "Restore minimized" of the menu of
+	// the desktop makes the order again, so the console is in front and
+	// takes the keys.
+	{kind = .Key, text = "ctrl-shift-1"},
+	{kind = .Wait, text = "compositor: workspace 1 shown"},
+	{kind = .Key, text = "ctrl-alt-shift-3"},
+	{kind = .Wait, text = "compositor: window console went to workspace 3"},
+	{kind = .Wait, text = "compositor: workspace 3 shown"},
+	{kind = .Key, text = "alt-spc"},
+	{kind = .Wait, text = "compositor: the menu of the window console is open"},
+	{kind = .Key, text = "down"},
+	{kind = .Key, text = "ret"},
+	{kind = .Key, text = "alt-spc"},
+	{kind = .Wait, text = "compositor: the menu of the window clock is open"},
+	{kind = .Key, text = "down"},
+	{kind = .Key, text = "ret"},
+	{kind = .Key, text = "alt-spc"},
+	{kind = .Wait, text = "compositor: the menu of the window tally is open"},
+	{kind = .Key, text = "down"},
+	{kind = .Key, text = "ret"},
+	{kind = .Call, text = "compositor.open_context_menu(1800, 900)", expected = "1"},
+	{kind = .Keys, text = "restore minimized"},
+	{kind = .Key, text = "ret"},
+	{kind = .Type, text = "1 + 1"},
+	{kind = .Wait, text = "[console] 2", fails_on = "zq"},
+	// A window that closes while its workspace is hidden leaves the bar
+	// and the menu of the windows of that workspace: the first plate of
+	// the workspace 3 is then the clock, in front, which its press
+	// minimizes and a second press restores.
+	{kind = .Key, text = "ctrl-alt-shift-1"},
+	{kind = .Wait, text = "compositor: window console went to workspace 1"},
+	{kind = .Wait, text = "compositor: workspace 1 shown"},
+	{kind = .Type, text = "stop(\"tally\")"},
+	{kind = .Wait, text = "root: tally stopped"},
+	{kind = .Key, text = "ctrl-shift-3"},
+	{kind = .Wait, text = "compositor: workspace 3 shown"},
+	{kind = .Click, text = BAR_WINDOWS_BUTTON},
+	{kind = .Wait, text = "compositor: windows: clock, the window 1 of 1"},
+	{kind = .Key, text = "esc"},
+	{kind = .Click, text = BAR_FIRST_PLATE},
+	{kind = .Wait, text = "compositor: the plate of clock minimized it"},
+	{kind = .Click, text = BAR_FIRST_PLATE},
+	{kind = .Wait, text = "compositor: the plate of clock restored it"},
+	// The last window of a workspace moves: the workspace 3 is empty.
+	{kind = .Key, text = "ctrl-alt-shift-4"},
+	{kind = .Wait, text = "compositor: window clock went to workspace 4"},
+	{kind = .Wait, text = "compositor: workspace 4 shown"},
+	// A digit past the workspaces is a key of the window: no workspace
+	// changes.
+	{kind = .Key, text = "ctrl-shift-1"},
+	{kind = .Wait, text = "compositor: workspace 1 shown"},
+	{kind = .Key, text = "ctrl-shift-5"},
+	{kind = .Type, text = "stop(\"clock\")"},
+	{kind = .Wait, text = "root: clock stopped", fails_on = "compositor: workspace "},
 	// A result of 324 bytes on one line: before, the console cut it at 256
 	// bytes in the terminal and at 192 bytes in the log, with no sign.
 	{kind = .Type, text = "repeat(\"0123456789\", 30) + \"the end of a long result\""},

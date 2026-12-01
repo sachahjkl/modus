@@ -38,7 +38,9 @@ A principal who works on two tasks keeps the windows of each task apart. One key
 
 ## Subtle points
 
-- **A switch while a drag holds a window is refused.** The drag would go on with a window that the screen does not show.
+- **A switch while a drag holds a window is refused**, with a line on the log. The drag would go on with a window that the screen does not show. A mode of the arrow keys (Control+Shift+F7 or F8) ends at a switch and keeps what it did, as a press of the pointer does: `raise` from the palette or the control center can switch while it is active. The bar gives back the focus of the keys.
+- **A restore with no raise makes the order again.** A minimized window goes to the back of `order`, behind the windows of the other workspaces. "Restore minimized" clears the flags of the shown workspace and then runs the partition, so the window in front is a window that shows; with no partition, the last of `order` is a window of another workspace, and the keys go to no window.
+- **`raise` gives false when it cannot show the workspace of its window.** Its callers then write no fact and send no event of a window in front.
 - **A switch closes what names a window**: the menu of a window, the preview of a group and the card of the switcher. It builds the lines of the menu of the windows again.
 - **The pointer lock ends at a switch**, as at each change of the focus ([doom.md](doom.md)).
 - **The workspace entries of the menu of a title bar show no keys.** The compact menu has the room of "Snap right" and its keys; a label with Control+Alt+Shift+2 does not fit.
