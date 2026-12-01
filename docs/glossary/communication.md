@@ -656,7 +656,7 @@ Do not use: alias, shortcut, wrapper command.
 
 The pipe operator `|>` of a line of the console gives the value on its left as the first argument of the call on its right: `a |> f(b)` is `f(a, b)`.
 
-A line then reads in the order in which its calls run: `processes() |> where(name = "server") |> rows` is `rows(where(processes(), name = "server"))`. The operator has the lowest priority and adds no meaning: the console writes the line with calls in calls before it runs it, and a fault of the operator fails the line before any call. It is not a pipe between processes: no text goes from one process to another. `|` alone is no operator.
+A line then reads in the order in which its calls run: `processes() |> where(name = "server") |> rows` is `rows(where(processes(), name = "server"))`. The operator has the lowest priority and adds no meaning: the console writes the line with calls in calls before it runs it, and a fault of the operator fails the line before any call. It is not a pipe between processes: no text goes from one process to another. `|` alone joins members into a flag set.
 
 The design: `docs/CONSOLE.md`, "The pipe operator".
 

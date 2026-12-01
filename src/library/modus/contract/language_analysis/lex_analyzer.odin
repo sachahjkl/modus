@@ -189,7 +189,7 @@ builtin_hover_info :: proc "contextless" (word: string) -> (sig, summary: string
 	case "recipe":
 		return "recipe(builder, arguments) -> Recipe_Ref", "Content-addressed build recipe declaration", true
 	case "store":
-		return "store(name, rights...) -> Store_Ref", "Least-privilege store grant declaration", true
+		return "store(name, rights) -> Store_Ref", "Least-privilege store grant declaration: the rights are one flag set, .Read | .Write", true
 	case "lexicon":
 		return "lexicon { source, inputs, outputs, console }", "Declarative Lex lexicon specification", true
 	case "plan":

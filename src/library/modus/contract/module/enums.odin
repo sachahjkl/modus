@@ -53,10 +53,40 @@ Enum_Problem :: enum u8 {
 	Bad_Size         = 2, // The size is not 1, 2, 4 or 8, or a reserved byte is not 0.
 	Bad_Member_Count = 3, // No member, more than ENUM_MEMBER_CAPACITY, or members outside the table Members.
 	Bad_Member_Name  = 4, // A name that is empty, too long, not a name of Lex in lower case, outside the string table, or given twice.
-	Bad_Member_Value = 5, // A value that the size and the sign do not hold, or a value given twice.
+	Bad_Member_Value = 5, // A value that the size and the sign do not hold, a value given twice, or a value outside 0 to 63 in the enum of an Enum_Set.
 	No_Getter        = 6, // The getter names no export of the module.
 	Bad_Getter       = 7, // The getter takes a parameter, gives an error record, or gives no Enum.
 	Getter_Type      = 8, // The getter gives another enum than its parameter takes.
+}
+
+// ENUM_SET_MEMBER_VALUE_MOST is the largest value of a member of an enum
+// that an Enum_Set names. Format property: a call carries the set in one
+// register of 64 bits, and bit n is the member of value n.
+ENUM_SET_MEMBER_VALUE_MOST :: 63
+
+// enum_set_values_fit says if each member of an enum has a value that a bit
+// of a word holds, from 0 to ENUM_SET_MEMBER_VALUE_MOST: false else.
+enum_set_values_fit :: proc "contextless" (file: []u8, of: Enum_Type) -> bool {
+	for number in 0 ..< of.member_count {
+		item := enum_member(file, of, number) or_return
+		if item.value < 0 || item.value > ENUM_SET_MEMBER_VALUE_MOST {
+			return false
+		}
+	}
+	return true
+}
+
+// enum_set_bits_fit says if each bit of a word of an Enum_Set names a
+// member of its enum: the border of a word that a call carries.
+enum_set_bits_fit :: proc "contextless" (file: []u8, of: Enum_Type, bits: u64) -> bool {
+	known: u64
+	for number in 0 ..< of.member_count {
+		item := enum_member(file, of, number) or_return
+		if item.value >= 0 && item.value <= ENUM_SET_MEMBER_VALUE_MOST {
+			known |= u64(1) << uint(item.value)
+		}
+	}
+	return bits & ~known == 0
 }
 
 // enum_detail_of reads the detail of an Enum parameter: the index of its
@@ -234,20 +264,25 @@ enums_equal :: proc "contextless" (file: []u8, index: u32, other_file: []u8, oth
 }
 
 // function_enums_check checks the enums of the description of an export:
-// each Enum parameter names a valid enum, and a getter that is an export
-// with no parameter and no error record whose result is an equal enum; an
-// Enum result names a valid enum and no getter. parameter is the parameter
-// of the problem, from 0, or -1 for the result.
+// each Enum or Enum_Set parameter names a valid enum, and a getter that is
+// an export with no parameter and no error record whose result is an equal
+// enum of the same type; an Enum or Enum_Set result names a valid enum and
+// no getter. The enum of an Enum_Set has its member values from 0 to 63.
+// parameter is the parameter of the problem, from 0, or -1 for the result.
 function_enums_check :: proc "contextless" (file: []u8, function: Function) -> (parameter: int, problem: Enum_Problem) {
 	function := function
 	count := min(int(function.parameter_count), PARAMETER_CAPACITY)
 	for word, index in function.parameters[:count] {
-		if word != u8(Type.Enum) {
+		if word != u8(Type.Enum) && word != u8(Type.Enum_Set) {
 			continue
 		}
 		enum_index, getter := enum_detail_of(function.parameter_details[index])
-		if _, found := enum_type(file, enum_index); found != .None {
+		described, found := enum_type(file, enum_index)
+		if found != .None {
 			return index, found
+		}
+		if word == u8(Type.Enum_Set) && !enum_set_values_fit(file, described) {
+			return index, .Bad_Member_Value
 		}
 		if getter == 0 {
 			continue
@@ -256,20 +291,24 @@ function_enums_check :: proc "contextless" (file: []u8, function: Function) -> (
 		if !getter_found {
 			return index, .No_Getter
 		}
-		if getter_function.parameter_count != 0 || getter_function.error_record != 0 || getter_function.result != u8(Type.Enum) {
+		if getter_function.parameter_count != 0 || getter_function.error_record != 0 || getter_function.result != word {
 			return index, .Bad_Getter
 		}
 		if !enums_equal(file, enum_index, file, getter_function.result_detail) {
 			return index, .Getter_Type
 		}
 	}
-	if function.result == u8(Type.Enum) {
+	if function.result == u8(Type.Enum) || function.result == u8(Type.Enum_Set) {
 		enum_index, getter := enum_detail_of(function.result_detail)
 		if getter != 0 {
 			return -1, .No_Enum
 		}
-		if _, found := enum_type(file, enum_index); found != .None {
+		described, found := enum_type(file, enum_index)
+		if found != .None {
 			return -1, found
+		}
+		if function.result == u8(Type.Enum_Set) && !enum_set_values_fit(file, described) {
+			return -1, .Bad_Member_Value
 		}
 	}
 	return -1, .None

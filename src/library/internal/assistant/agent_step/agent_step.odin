@@ -564,7 +564,7 @@ host_name_value :: proc "contextless" (data: rawptr, name: string) -> (value: le
 			return {}, false
 		}
 		return {kind = .List, integer = i64(first), detail = u32(v.list_count)}, true
-	case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref:
+	case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set:
 		set_refusal(session, .Evaluation_Refused, name)
 		return {}, false
 	}
@@ -719,7 +719,7 @@ host_condition_value :: proc "contextless" (data: rawptr, evaluation: ^lex_evalu
 		cond.is_integer = false
 		b := rhs_val.integer != 0 ? "true" : "false"
 		cond.text_len = u8(copy(cond.text_val[:], b))
-	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref:
+	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set:
 		set_refusal(session, .Invalid_Argument, "where")
 		return {}, false
 	}
@@ -1089,7 +1089,7 @@ host_call_run :: proc "contextless" (data: rawptr, name: string, arguments: []le
 			member_bufs[i][0] = '.'
 			copied := copy(member_bufs[i][1:], member_name)
 			args_buf[i] = {kind = .Member, text = string(member_bufs[i][:1 + copied])}
-		case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref:
+		case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set:
 			set_refusal(session, .Invalid_Argument, name)
 			return {}, false
 		}
@@ -1223,7 +1223,7 @@ bind_variable :: proc "contextless" (session: ^Step_Session, name: string, value
 			list_count = len(items),
 		}
 		slot.name_count = u8(copy(slot.name[:], name))
-	case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref:
+	case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set:
 		return .Invalid_Argument
 	}
 	recompute_pinned_tables(session)
@@ -1322,12 +1322,12 @@ summarize_value :: proc "contextless" (session: ^Step_Session, value: lex_evalua
 				write_str(out.summary[:], &pos, item.integer != 0 ? "true" : "false")
 			case .Text:
 				write_str(out.summary[:], &pos, item.text)
-			case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref:
+			case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set:
 				write_str(out.summary[:], &pos, "?")
 			}
 		}
 		write_str(out.summary[:], &pos, "]")
-	case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref:
+	case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set:
 		write_str(out.summary[:], &pos, "ok")
 	}
 	out.summary_len = pos

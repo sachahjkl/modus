@@ -205,6 +205,14 @@ decode_remote_call_result :: proc(
 			text_value    = fmt.aprintf("%d", answer.value, allocator = allocator),
 		}, "", true
 
+	case .Enum_Set:
+		// The word of bits: the agent reads a flag set as its number.
+		return Lex_Eval_Result {
+			value_kind    = .Integer,
+			integer_value = answer.value,
+			text_value    = fmt.aprintf("%d", answer.value, allocator = allocator),
+		}, "", true
+
 	case .Text:
 		return Lex_Eval_Result {
 			value_kind = .Text,

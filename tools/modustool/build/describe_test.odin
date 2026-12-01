@@ -642,3 +642,36 @@ describe_refuses_an_enum_parameter_that_breaks_a_rule :: proc(t: ^testing.T) {
 	testing.expect(t, text_setter.parameters[0] == .Text && len(text_setter.needs) == 1 && text_setter.needs[0] == .Optional)
 	testing.expect(t, len(text_setter.setting_rows) == 1 && text_setter.setting_rows[0] == {export_index = 1, parameter = 0, has_range = 1, least = 0, most = 160})
 }
+
+// A flag set is bit_set[Name; u64] of an enum of the package whose members
+// have values from 0 to 63 (src/md/features/flag_sets.md): a bit_set of
+// another word, of no enum, or of an enum with a value past a word is
+// refused, and a getter of a set gives the set. The successes come last.
+@(test)
+describe_reads_a_flag_set :: proc(t: ^testing.T) {
+	HEAD :: "package p\nRight :: enum u8 {Read = 0, Write = 1, Last = 63}\n"
+	refused := [?][2]string {
+		{"a bit_set of no word", HEAD + "// f sets x.\n@(export)\nf :: proc \"c\" (rights: bit_set[Right]) -> i64 {return 0}\n"},
+		{"a bit_set of u32", HEAD + "// f sets x.\n@(export)\nf :: proc \"c\" (rights: bit_set[Right; u32]) -> i64 {return 0}\n"},
+		{"a bit_set of a range", HEAD + "// f sets x.\n@(export)\nf :: proc \"c\" (rights: bit_set[0 ..< 8; u64]) -> i64 {return 0}\n"},
+		{"an enum with a value of 64", "package p\nWide :: enum u8 {Low = 0, High = 64}\n// f sets x.\n@(export)\nf :: proc \"c\" (wide: bit_set[Wide; u64]) -> i64 {return 0}\n"},
+		{"an enum with a negative value", "package p\nSigned :: enum i8 {Low = -1, High = 1}\n// f sets x.\n@(export)\nf :: proc \"c\" (signed: bit_set[Signed; u64]) -> i64 {return 0}\n"},
+		{"a set result of a value of 64", "package p\nWide :: enum u8 {Low = 0, High = 64}\n// f gives x.\n@(export)\nf :: proc \"c\" () -> bit_set[Wide; u64] {return {}}\n"},
+		{"a getter of a set that gives a member", HEAD + "// g gives x.\n@(export)\ng :: proc \"c\" () -> Right {return .Read}\n// f sets x.\n@(export, enum_getters = \"rights = g\")\nf :: proc \"c\" (rights: bit_set[Right; u64]) -> i64 {return 0}\n"},
+		{"a getter of a member that gives a set", HEAD + "// g gives x.\n@(export)\ng :: proc \"c\" () -> bit_set[Right; u64] {return {}}\n// f sets x.\n@(export, enum_getters = \"right = g\")\nf :: proc \"c\" (right: Right) -> i64 {return 0}\n"},
+	}
+	for item in refused {
+		list := make([dynamic]Export_Description, context.temp_allocator)
+		testing.expectf(t, !describe_source("case.odin", item[1], &list), "%s", item[0])
+	}
+	source := HEAD + "import \"modus:contract/module\"\n// rights gives x.\n@(export, link_name = \"rights\")\nrights_get :: proc \"c\" () -> bit_set[Right; u64] {return {}}\n// f sets x.\n@(export, enum_getters = \"rights = rights\")\nf :: proc \"c\" (rights_presence: module.Presence, rights: bit_set[Right; u64]) -> i64 {return 0}\n"
+	list := make([dynamic]Export_Description, context.temp_allocator)
+	enums: []Enum_Description
+	if !testing.expect(t, describe_source("case.odin", source, &list, nil, nil, &enums)) || !testing.expect_value(t, len(list), 2) || !testing.expect_value(t, len(enums), 1) {
+		return
+	}
+	testing.expect(t, list[0].result == .Enum_Set && list[0].result_detail == 1)
+	enum_index, getter := module.enum_detail_of(list[1].details[0])
+	testing.expect(t, list[1].parameters[0] == .Enum_Set && enum_index == 1 && getter == 1 && list[1].needs[0] == .Optional)
+	testing.expect(t, enums[0].members[2] == {"last", 63})
+}

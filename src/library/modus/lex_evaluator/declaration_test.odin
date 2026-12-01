@@ -38,6 +38,55 @@ hash_literal_of :: proc(tag: string) -> (hash: blake3.Hash, text: string) {
 	return hash, string(buf)
 }
 
+// store(name, rights) takes its rights as one flag set, and one member alone
+// is a set of one (src/md/features/flag_sets.md). It refuses no rights, the
+// rights as more arguments, a number as the rights, and a right twice. A
+// flag set crosses no border of a declaration but as the rights of a store.
+@(test)
+declaration_store_takes_one_flag_set :: proc(t: ^testing.T) {
+	ws := new_workspace()
+	cfg := Declaration_Config{stack_bytes = DECL_TEST_STACK}
+	refusals := [?]string {
+		"store(\"kiln\")",
+		"store(\"kiln\", .Read, .Write)",
+		"store(\"kiln\", 3)",
+		"store(\"kiln\", [.Read, .Write])",
+		"store(\"kiln\", .Read | .Read)",
+		"store(\"kiln\", .Read | 1)",
+		"store(\"kiln\", .Read || .Write)",
+	}
+	for text in refusals {
+		res := declaration_evaluate(ws, text, "", cfg)
+		testing.expectf(t, !res.ok && res.failure_kind == .Type_Error, "%q: %v %v", text, res.ok, res.failure_kind)
+	}
+	out_buffer: [256]u8
+	written, _ := declaration_evaluate_to_buffer(ws, "{ rights = .Read | .Write }", "", cfg, out_buffer[:])
+	header, _, header_refusal := declaration_eval.output_read_header(out_buffer[:written])
+	testing.expect(t, header_refusal == .None && header.status == .Refused && header.failure_kind == .Unserializable_Value)
+
+	Case :: struct {
+		text:   string,
+		rights: []string,
+	}
+	cases := [?]Case {
+		{"store(\"kiln\", .Read)", {"Read"}},
+		{"store(\"kiln\", .Write | .Read)", {"Read", "Write"}},
+		{"store(\"kiln\", .Read | .Write)", {"Read", "Write"}},
+		{"let rights = .Read | .Write in store(\"kiln\", rights)", {"Read", "Write"}},
+	}
+	for item in cases {
+		res := declaration_evaluate(ws, item.text, "", cfg)
+		if !testing.expectf(t, res.ok && res.value.kind == .Store_Ref, "%q: %v %v", item.text, res.ok, res.failure_kind) {
+			continue
+		}
+		rights := list_items_of(&ws.evaluation, res.value)
+		testing.expectf(t, len(rights) == len(item.rights), "%q: %d rights", item.text, len(rights))
+		for right, index in rights[:min(len(rights), len(item.rights))] {
+			testing.expect_value(t, member_name_of(&ws.evaluation, right), item.rights[index])
+		}
+	}
+}
+
 // Laziness proven: unforced fields with errors, effects, or unknown names
 // never fail evaluation of another field; lazy `with`, lazy `if`, lazy `let`,
 // and thunk memoization.
@@ -353,7 +402,7 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 		"  },\n",
 		"  development = {\n",
 		"    modules = [catalog.odin.builder, catalog.nasm],\n",
-		"    stores = [store(\"kernel\", .Read, .Write)],\n",
+		"    stores = [store(\"kernel\", .Read | .Write)],\n",
 		"  },\n",
 		"}\n",
 	}, context.temp_allocator)

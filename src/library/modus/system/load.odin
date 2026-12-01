@@ -1386,6 +1386,9 @@ load_error_text :: proc "contextless" (writer: ^Writer, error: ^module.Load_Erro
 		case .Enum:
 			write_part(writer, "the enum ")
 			write_part(writer, module.name_get(&value.record))
+		case .Enum_Set:
+			write_part(writer, "a flag set of the enum ")
+			write_part(writer, module.name_get(&value.record))
 		case .Text, .Handle, .Bytes:
 			write_parameter_type(writer, nil, type, value.detail, value.direction)
 		}

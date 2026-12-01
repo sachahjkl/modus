@@ -88,6 +88,8 @@ kind_of_type :: proc "contextless" (type: module.Type) -> (kind: Kind) {
 		kind = .Bytes
 	case .Enum:
 		kind = .Enum
+	case .Enum_Set:
+		kind = .Enum_Set
 	}
 	return kind
 }
@@ -111,7 +113,9 @@ type_of_kind :: proc "contextless" (kind: Kind) -> (type: module.Type) {
 		type = .Bytes
 	case .Enum:
 		type = .Enum
-	case .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+	case .Enum_Set:
+		type = .Enum_Set
+	case .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set:
 		// No type of the module contract: no export takes one, and
 		// type_text names it itself.
 		type = .None
@@ -153,13 +157,15 @@ kind_names := [Kind]string {
 	.Plan_Value     = "a plan",
 	.Lexicon_Value  = "a lexicon",
 	.Tree_Ref       = "a tree",
+	.Enum_Set       = "Enum_Set",
+	.Flag_Set       = "a flag set",
 }
 
 // type_text gives the name of a type: "Integer", the name of a record or of
 // an enum, "Handle(Read)", or "Stream(Counted)". The text lasts for one
 // line.
 type_text :: proc "contextless" (file: []u8, kind: Kind, detail: u32) -> string {
-	if kind == .None || kind == .Record_Literal || kind == .Member || kind == .Function || kind == .List {
+	if kind == .None || kind == .Record_Literal || kind == .Member || kind == .Function || kind == .List || kind == .Flag_Set {
 		return kind_names[kind]
 	}
 	if kind == .Stream || kind == .Record_Input {
@@ -540,11 +546,12 @@ assign :: proc "contextless" (name: string, value: Value) {
 	switch value.kind {
 	case .List:
 		kept_bytes = list_keeping.item_count * size_of(Value) + list_keeping.byte_count
-	case .None, .Integer, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+	case .None, .Integer, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Enum_Set, .Member, .Flag_Set, .Function, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 		// The value holds no memory of the line: the slot keeps it as it is.
 		// A Bytes value and a Stream were refused above; the evaluator
-		// refuses a literal and a member that nothing typed. An Enum names
-		// the module file of its enum, which stays while the module does.
+		// refuses a literal, a member and a flag set that nothing typed. An
+		// Enum and a typed flag set name the module file of their enum,
+		// which stays while the module does.
 	case .Text:
 		kept_bytes = len(value.text)
 	case .Record, .Table:
@@ -581,7 +588,7 @@ assign :: proc "contextless" (name: string, value: Value) {
 	switch value.kind {
 	case .List:
 		list_keeping_commit(slot)
-	case .None, .Integer, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+	case .None, .Integer, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Enum_Set, .Member, .Flag_Set, .Function, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 	case .Text:
 		count := copy(memory_bytes, value.text)
 		slot.value.text = string(memory_bytes[:count])
@@ -769,7 +776,37 @@ evaluation_refusal_fail :: proc "contextless" (record: lex_evaluator.Refusal_Rec
 		}
 	case .Member_Unknown:
 		described, _ := module.enum_type(record.file, record.detail)
-		fail(record.command, ": ", module.enum_name(record.file, described), " has no member .", record.field, "; its members are ", enum_members_text(record.file, record.detail))
+		if record.command == "" {
+			// A member of a set that a typed member types, with no call.
+			fail(module.enum_name(record.file, described), " has no member .", record.field, "; its members are ", enum_members_text(record.file, record.detail))
+		} else {
+			fail(record.command, ": ", module.enum_name(record.file, described), " has no member .", record.field, "; its members are ", enum_members_text(record.file, record.detail))
+		}
+	case .Set_Enums_Differ:
+		// The two enums of one flag set (src/md/features/flag_sets.md).
+		first, _ := module.enum_type(record.file, record.detail)
+		second, _ := module.enum_type(record.other_file, record.other_detail)
+		if record.command == "" {
+			fail("the flag set joins members of ", module.enum_name(record.file, first), " and of ", module.enum_name(record.other_file, second), ": one set holds the members of one enum")
+		} else {
+			fail(record.command, ": argument ", i64(record.parameter), " holds members of ", module.enum_name(record.file, first), ", and the parameter takes a set of ", module.enum_name(record.other_file, second))
+		}
+	case .Not_A_Flag_Set:
+		switch {
+		case record.field != "":
+			described, _ := module.enum_type(record.file, record.detail)
+			fail(record.command, ": the member .", record.field, " of ", module.enum_name(record.file, described), " has the value ", record.left, ", and a flag set holds the values 0 to ", i64(lex_evaluator.FLAG_SET_MEMBER_VALUE_MOST))
+		case record.parameter == 0:
+			fail("a member of the value ", record.left, " is in no flag set: a flag set holds the values 0 to ", i64(lex_evaluator.FLAG_SET_MEMBER_VALUE_MOST))
+		case record.right_kind == .Enum:
+			fail(record.command, ": argument ", i64(record.parameter), " is a flag set, and the parameter takes one member of ", type_text(record.file, .Enum, record.detail), ": give it one member")
+		case:
+			fail(record.command, ": argument ", i64(record.parameter), " is a flag set, and the parameter takes ", kind_names[record.right_kind])
+		}
+	case .Set_Operand_Kind:
+		fail("\"|\" joins members into a flag set, and does not take ", kind_names[record.left_kind])
+	case .Set_Member_Twice:
+		fail("the flag set names .", record.field, " twice: give each member once")
 	case .Not_A_Function:
 		if record.parameter == 2 {
 			fail("map: argument 2 is ", kind_names[record.left_kind], ", not a function")
@@ -810,7 +847,12 @@ evaluation_refusal_fail :: proc "contextless" (record: lex_evaluator.Refusal_Rec
 	case .Not_A_List:
 		fail(record.command, ": argument 1 is ", kind_names[record.left_kind], ", not a list")
 	case .Condition_Not_Boolean:
-		fail("a condition needs a Boolean value, not ", kind_names[record.left_kind])
+		if record.operator == .Logical_Or && (record.left_kind == .Member || record.left_kind == .Enum) {
+			// .read || .write: the members of a set join with one "|".
+			fail("\"||\" needs a Boolean value, not ", kind_names[record.left_kind], ": \"|\" joins members into a flag set")
+		} else {
+			fail("a condition needs a Boolean value, not ", kind_names[record.left_kind])
+		}
 	case .Depth_Exceeded:
 		fail("the line nests deeper than the evaluator allows: ", record.right, " levels")
 	case .With_Pairs_Full, .Imports_Full:
@@ -1018,7 +1060,7 @@ text_refusal_fail :: proc "contextless" (record: lex_evaluator.Refusal_Record) {
 	case .Pipe_Not_A_Call:
 		fail("|> takes a call or the name of a command on its right, not \"", lex_parser.node_text(&line_tree, record.node), "\"")
 	case .Lone_Bar:
-		fail("\"|\" is no operator: the pipe operator is \"|>\"")
+		fail("\"|\" has no value on its left: \"|>\" is the pipe, and \"|\" joins members into a flag set")
 	case .Placeholder_Not_Whole:
 		fail("|>: _ must be a whole argument of the call on the right, not part of an expression")
 	case .Placeholder_Twice:
@@ -1115,7 +1157,7 @@ host_command_find :: proc "contextless" (data: rawptr, name: string) -> (signatu
 		}
 		// An Enum parameter: its enum names the members that a line gives
 		// it, and an optional one may be left out.
-		if item.parameters[index] == .Enum {
+		if item.parameters[index] == .Enum || item.parameters[index] == .Enum_Set {
 			enum_index, _ := module.enum_detail_of(item.function.parameter_details[index])
 			signature.files[index], signature.details[index] = item.file, enum_index
 		}
@@ -1432,8 +1474,9 @@ argument_accepted :: proc "contextless" (found: ^Command, index: int, argument: 
 		return false
 	}
 	// An Enum agrees when the two enums are one description: a member of
-	// another enum with the same value is no member of this one.
-	if kind == .Enum {
+	// another enum with the same value is no member of this one. A flag set
+	// agrees as an Enum does.
+	if kind == .Enum || kind == .Enum_Set {
 		enum_index, _ := module.enum_detail_of(found.function.parameter_details[index])
 		return module.enums_equal(found.file, enum_index, argument.file, argument.detail)
 	}
@@ -1652,14 +1695,14 @@ result_knowledge :: proc "contextless" (found: ^Command) -> (value: Value, knowl
 			value.file, value.detail = found.file, found.function.result_detail
 			knowledge = .Whole
 		}
-	case .Enum:
+	case .Enum, .Enum_Set:
 		// The enum of an export is in its description.
 		value.file, value.detail = found.file, found.function.result_detail
 		knowledge = .Whole
 	case .Handle, .Bytes:
 		// The rights of a Handle come with the value.
 		knowledge = .Kind
-	case .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+	case .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set:
 		// A command of the console makes a Stream, and the record of the
 		// record output comes with the value when the line runs.
 		knowledge = .Kind

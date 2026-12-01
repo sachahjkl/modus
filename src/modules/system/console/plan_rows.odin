@@ -39,9 +39,9 @@ plan_name_signature :: proc "contextless" (name: string) -> (signature: lex_eval
 		signature.names[0] = "hash"
 		return signature, true
 	case STORE_NAME:
-		// store(name, .read, .write): a text, then the rights.
-		signature = {parameter_count = 1, untyped = true}
-		signature.names[0] = "name"
+		// store(name, .Read | .Write): a text, then the rights as one flag set.
+		signature = {parameter_count = 2, untyped = true}
+		signature.names[0], signature.names[1] = "name", "rights"
 		return signature, true
 	}
 	return {}, false
@@ -58,7 +58,7 @@ plan_name_run :: proc "contextless" (name: string, arguments: []Value) -> Value 
 		switch problem {
 		case .None:
 			return made
-		case .Not_A_Record:
+		case .Not_A_Record, .Rights_Missing, .Rights_Not_A_Set:
 			return fail("plan takes one record: plan { values = { owner = { field = value } } }")
 		case .Pool_Full:
 			return fail("a line holds ", i64(lex_evaluator.TAGGED_RECORD_CAPACITY), " plans at most")
@@ -74,7 +74,11 @@ plan_name_run :: proc "contextless" (name: string, arguments: []Value) -> Value 
 		case .None:
 			return made
 		case .Not_A_Record:
-			return fail("store takes a name and its rights: store(\"notes\", .read, .write)")
+			return fail("store takes a name and its rights: store(\"notes\", .Read | .Write)")
+		case .Rights_Missing:
+			return fail("store has no rights: give them after the name, store(\"notes\", .Read | .Write)")
+		case .Rights_Not_A_Set:
+			return fail("store takes its rights as one flag set of members joined by |: store(\"notes\", .Read | .Write)")
 		case .Pool_Full:
 			return fail("the line has too many items of lists")
 		}

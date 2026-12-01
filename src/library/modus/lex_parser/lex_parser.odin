@@ -292,6 +292,7 @@ Operator :: enum u8 {
 	Logical_Or       = 14,
 	List_Concat      = 15,
 	Coalesce         = 16,
+	Flag_Set         = 17, // "|": the flag set of the members on its two sides (src/md/features/flag_sets.md).
 }
 
 @(rodata)
@@ -313,6 +314,7 @@ OPERATOR_TEXTS := [Operator]string {
 	.Logical_Or       = "||",
 	.List_Concat      = "++",
 	.Coalesce         = "??",
+	.Flag_Set         = "|",
 }
 
 @(rodata)
@@ -379,7 +381,7 @@ Refusal :: enum u8 {
 	Pipe_No_Left              = 33, // "|>" with no expression on its left.
 	Pipe_Line_End             = 34, // Text ends after "|>".
 	Pipe_Not_A_Call           = 35, // "|>" not followed by a call or command name.
-	Lone_Bar                  = 36, // "|" with no ">" after it.
+	Lone_Bar                  = 36, // "|" with no expression on its left.
 	Placeholder_Not_Whole       = 37, // "_" used inside an expression in a piped call argument.
 	Placeholder_Twice           = 38, // Two "_" placeholders in one piped call.
 	Placeholder_Nested          = 39, // "_" inside a call nested in a piped call.
@@ -792,6 +794,7 @@ OPERATORS_IN_ORDER := [len(Operator)]Operator {
 	.Logical_Or,
 	.List_Concat,
 	.Coalesce,
+	.Flag_Set,
 }
 
 @(rodata)
@@ -1427,7 +1430,10 @@ pipeline_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
 		}
 		pipe_start := parser.position
 		if pipe_start + 1 >= len(text) || text[pipe_start + 1] != '>' {
-			return refuse(parser, .Lone_Bar, pipe_start, pipe_start + 1, left)
+			// A "|" or a "||" after the call of a pipe stage: the stage is a
+			// call alone, and no operator joins it.
+			operator_end := pipe_start + 1 < len(text) && text[pipe_start + 1] == '|' ? pipe_start + 2 : pipe_start + 1
+			return refuse(parser, .Unexpected, pipe_start, operator_end, left)
 		}
 		parser.position = pipe_start + 2
 		// Pipe operand clears direct-placeholder state for anything past the stage.
@@ -1703,7 +1709,7 @@ sum_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
 
 @(private)
 term_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
-	left := factor_read(parser)
+	left := set_read(parser)
 	for !refused(parser) {
 		operator: Operator
 		switch peek(parser) {
@@ -1716,7 +1722,26 @@ term_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
 		case:
 			return left
 		}
-		left = binary_read(parser, operator, left, factor_read)
+		left = binary_read(parser, operator, left, set_read)
+	}
+	return left
+}
+
+// set_read reads a flag set, `.read | .write`: one level above "*", so a
+// set binds before any other binary operator. A "|" that ">" or "|"
+// follows is the pipe or the logical or, which the levels below read.
+@(private)
+set_read :: proc "contextless" (parser: ^Parser) -> Node_Index {
+	left := factor_read(parser)
+	text := parser.tree.text
+	for !refused(parser) {
+		if peek(parser) != '|' {
+			return left
+		}
+		if parser.position + 1 < len(text) && (text[parser.position + 1] == '>' || text[parser.position + 1] == '|') {
+			return left
+		}
+		left = binary_read(parser, .Flag_Set, left, factor_read)
 	}
 	return left
 }

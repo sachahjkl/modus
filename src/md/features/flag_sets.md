@@ -30,7 +30,7 @@ The terms Flag set, Enum parameter and Member are in [`docs/glossary/code.md`](.
 
 - **The type `Enum_Set`** (`module.Type`, the word 8) is a parameter or a result that takes a flag set of one enum. Its detail is the detail of an Enum parameter: the index of the enum in the table `Enums`, and the index of its getter, which gives the set in use.
 - **Why a type of the parameter, and not a mark of the enum.** One enum serves as one choice in one export and as a set in another, as `bit_set[Right]` and `Right` do in Odin. The parameter says which.
-- **The word.** A call carries the set in a register: bit n is the member whose value is n. An enum that a `Enum_Set` names has member values from 0 to 63; `module.enum_type` refuses another value for it with `Bad_Member_Value`. The callee reads a `bit_set[E; u64]`. A word with a bit that names no member is refused at the border of the callee, as a word that names no member is.
+- **The word.** A call carries the set in a register: bit n is the member whose value is n. An enum that a `Enum_Set` names has member values from 0 to 63; `module.function_enums_check` refuses another value for it with `Bad_Member_Value`. `module.enum_type` cannot: it reads an enum, and one enum is a choice in one export and a set in another. The callee reads a `bit_set[E; u64]`, whose bits Odin numbers by the value of the member, with no offset. A word with a bit that names no member is refused at the border of the callee (`enum_word.set_of_argument`), as a word that names no member is; the console refuses such a result word (`module.enum_set_bits_fit`).
 - **An empty set.** Lex has no literal of the empty set. An optional `Enum_Set` parameter that a call leaves out is the empty set ([enum_parameters.md](enum_parameters.md)); a parameter that is not optional must be given, and a call without it is refused with `Argument_Missing`.
 - **A field of a record is never an `Enum_Set`**, as it is never an Enum.
 - **The names of the evaluation** that take a set state it in the evaluator, with the same rules: `store(name, rights)` takes one set of `Store_Right`, `store("kiln", .Read | .Write)`, and one member alone is a set of one, `store("notes", .Read)`.
@@ -59,6 +59,14 @@ A set is drawn as its members joined by `|`, in the order of their values: `.Rea
 - **A repeat that is accepted.** `.Read | .Read` is a typo of another member in most texts.
 - **A mark of a flag set on the enum.** One enum is a choice in one place and a set in another.
 
+## As built
+
+- **Two kinds of value.** `Flag_Set` is a set that no receiver typed: its member literals, kept in `list_items` in the byte order of their names, so two equal sets have one form and `=` compares them item by item. `Enum_Set` is a typed set: a host value with the word of bits, the module file and the index of its enum, as an `Enum` is. A typed operand of `|`, a getter result or a typed member, types the whole set.
+- **The place of a refusal.** A refusal of a whole set, at the border or between two typed operands, points at its `|`, as a refusal of another binary operator does. A refusal of one member literal points at that member.
+- **A set and the comparison.** `=` compares two untyped sets, or two typed sets of one enum. A typed set and an untyped one are refused with `Operator_Kinds`, as a typed and an untyped member are.
+- **A set in a declaration.** A set crosses the border of a declaration as the rights of `store` only: `store_ref_make` keeps its members, and the output writes them as before. A set elsewhere in the output is `Unserializable_Value`. A pattern of `match` takes no set.
+- **The readers.** A module file writes the type in its source as `bit_set[Name; u64]`, and a manifest as `enum_set(Name)`. The manual, the site and the signatures name it `Set(Name)`. `modustool call` takes one member, a set of one: the host has no `|`. The palette table and the settings have no control for a set.
+
 ## The subtle points
 
 - **`|>` needs no space before `>`, and `|` needs none after it.** `a|>f` is a pipe and `a|b` a set: the scanner reads two bytes first.
@@ -66,4 +74,6 @@ A set is drawn as its members joined by `|`, in the order of their values: `.Rea
 
 ## State
 
-Left: all of it. Today a lone `|` is refused with `Lone_Bar`, `store` takes its rights as more arguments (`.Read, .Write`), and `module.Type` has no `Enum_Set`.
+Built: the token `Bar` and the grammar, the two kinds of value and the refusals, the type `Enum_Set` with its checks, its call border and its readers, `store(name, rights)`, the drawing of a set and the completion after a `|`.
+
+Left: no export of the system takes a set yet, and the palette and the settings show no control for one.

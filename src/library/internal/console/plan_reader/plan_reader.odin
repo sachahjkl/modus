@@ -35,8 +35,8 @@ LOCKS_FIELD :: "locks"
 PLAN_FIELDS := [4]string{ROLES_FIELD, STORES_FIELD, VALUES_FIELD, LOCKS_FIELD}
 
 // The members of the rights of a store.
-READ_RIGHT :: "read"
-WRITE_RIGHT :: "write"
+READ_RIGHT :: "Read"
+WRITE_RIGHT :: "Write"
 
 // Why the reader refuses a plan. Each refusal reads nothing more.
 Problem :: enum u8 {
@@ -48,9 +48,9 @@ Problem :: enum u8 {
 	Role_Unknown        = 5, // A role that the role contract does not have (name).
 	Role_Not_A_Module   = 6, // A role given something other than module(blake3:…) (name).
 	Stores_Not_A_List   = 7,
-	Store_Not_A_Store   = 8, // An item of stores that is no store(name, rights…).
-	Store_Right_Unknown = 9, // A right other than .read and .write (name: the store, member: the right).
-	Store_Right_Missing = 10, // No .read, or a right twice (name: the store).
+	Store_Not_A_Store   = 8, // An item of stores that is no store(name, rights).
+	Store_Right_Unknown = 9, // A right other than .Read and .Write (name: the store, member: the right).
+	Store_Right_Missing = 10, // No .Read, or a right twice (name: the store).
 	Owner_Unknown       = 11, // An owner that is no module of the image and no role with a holder (name).
 	Field_Unknown       = 12, // A field that its owner does not describe (name, field).
 	Value_Kind          = 13, // A value of another kind than its parameter (name, field, expected).
@@ -568,18 +568,18 @@ refusal_write :: proc "contextless" (writer: ^sentence.Writer, refusal: Refusal)
 		part(writer, refusal.name)
 		part(writer, " = module(blake3:…)")
 	case .Stores_Not_A_List:
-		part(writer, "stores is no list: write stores = [store(\"name\", .read)]")
+		part(writer, "stores is no list: write stores = [store(\"name\", .Read)]")
 	case .Store_Not_A_Store:
-		part(writer, "an item of stores is no store: write store(\"name\", .read) or store(\"name\", .read, .write)")
+		part(writer, "an item of stores is no store: write store(\"name\", .Read) or store(\"name\", .Read | .Write)")
 	case .Store_Right_Unknown:
 		part(writer, "the store ")
 		part(writer, refusal.name)
-		part(writer, " takes .read, or .read and .write, not .")
+		part(writer, " takes .Read, or .Read and .Write, not .")
 		part(writer, refusal.member)
 	case .Store_Right_Missing:
 		part(writer, "the store ")
 		part(writer, refusal.name)
-		part(writer, " takes .read, or .read and .write, each once")
+		part(writer, " takes .Read, or .Read and .Write, each once")
 	case .Owner_Unknown:
 		part(writer, "the plan names the owner ")
 		part(writer, refusal.name)

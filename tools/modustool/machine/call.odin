@@ -361,7 +361,7 @@ table_bytes :: proc(file: []u8, detail: u32, rows: [][]Call_Argument) -> (bytes:
 					return nil, fmt.tprintf("row %d: the field %s is a Text of %d bytes at most", number + 1, module.string_at(file, item.name_offset, item.name_count), item.detail)
 				}
 				copy(record[item.offset:], value.text)
-			case .None, .Record, .Handle, .Table, .Bytes, .Enum:
+			case .None, .Record, .Handle, .Table, .Bytes, .Enum, .Enum_Set:
 				// A handle of the host has no meaning in the machine, and
 				// record_type refuses the other types in a record.
 				return nil, fmt.tprintf("row %d: the field %s has no text form", number + 1, module.string_at(file, item.name_offset, item.name_count))
@@ -468,7 +468,7 @@ call_prepare_values :: proc(client: ^Call_Client, service, export: string, argum
 		if !type_ok {
 			return {}, fmt.tprintf("the parameter %s of %s.%s has the byte %d of a type, which names no type", name, service, export, function.parameters[number])
 		}
-		if argument.is_member && type != .Enum {
+		if argument.is_member && type != .Enum && type != .Enum_Set {
 			return {}, fmt.tprintf("the parameter %s of %s.%s is %s, the argument is a member of an enum", name, service, export, parameter_type_name(file, function, number))
 		}
 		// An optional parameter: Absent when the call leaves it out, as the
@@ -495,6 +495,24 @@ call_prepare_values :: proc(client: ^Call_Client, service, export: string, argum
 				return {}, fmt.tprintf("the parameter %s of %s.%s is the enum %s, which has no member %s: its members are %s", name, service, export, module.enum_name(file, described), argument.text, enum_members_text(file, described))
 			}
 			encoded[number].integer = u64(value)
+		case .Enum_Set:
+			// One member is a set of one: the host gives no "|".
+			enum_index, _ := module.enum_detail_of(function.parameter_details[number])
+			described, problem := module.enum_type(file, enum_index)
+			if problem != .None {
+				return {}, fmt.tprintf("the parameter %s of %s.%s names an enum that the module file does not describe: %v", name, service, export, problem)
+			}
+			if !argument.is_member {
+				return {}, fmt.tprintf("the parameter %s of %s.%s is a flag set of %s: give one of its members, %s", name, service, export, module.enum_name(file, described), enum_members_text(file, described))
+			}
+			value, found := module.enum_value_of_name(file, described, argument.text)
+			if !found {
+				return {}, fmt.tprintf("the parameter %s of %s.%s is a flag set of %s, which has no member %s: its members are %s", name, service, export, module.enum_name(file, described), argument.text, enum_members_text(file, described))
+			}
+			if value < 0 || value > module.ENUM_SET_MEMBER_VALUE_MOST {
+				return {}, fmt.tprintf("the parameter %s of %s.%s is a flag set of %s, whose member %s has the value %d: no bit of a word holds it", name, service, export, module.enum_name(file, described), argument.text, value)
+			}
+			encoded[number].integer = u64(1) << u64(value)
 		case .Integer:
 			if argument.is_text {
 				return {}, fmt.tprintf("the parameter %s of %s.%s is an Integer, the argument is a Text", name, service, export)
@@ -561,7 +579,7 @@ call_prepare_values :: proc(client: ^Call_Client, service, export: string, argum
 			return {}, fmt.tprintf("the parameter %d of %s.%s has the byte %d of a type, which names no type", number + 1, service, export, word)
 		}
 		switch type {
-		case .None, .Integer, .Handle, .Enum:
+		case .None, .Integer, .Handle, .Enum, .Enum_Set:
 			// The field of the argument record holds the whole value: it
 			// names no bytes of the region.
 		case .Text:
@@ -584,7 +602,7 @@ call_prepare_values :: proc(client: ^Call_Client, service, export: string, argum
 		return {}, fmt.tprintf("the result of %s.%s has the byte %d of a type, which names no type", service, export, function.result)
 	}
 	switch result_type {
-	case .None, .Integer, .Enum:
+	case .None, .Integer, .Enum, .Enum_Set:
 		// No buffer: the result is in the answer.
 	case .Handle, .Bytes:
 		// isolated.record_size refuses these results, and encode before.
@@ -610,7 +628,7 @@ call_prepare_values :: proc(client: ^Call_Client, service, export: string, argum
 		result_unit  = unit,
 		details_end  = u32(details_end),
 	}
-	if result_type == .Integer || result_type == .None || result_type == .Enum {
+	if result_type == .Integer || result_type == .None || result_type == .Enum || result_type == .Enum_Set {
 		request.result_start, request.result_count = 0, 0
 	}
 	remote.name_set(&request.service, service)
@@ -830,6 +848,22 @@ call_run_prepared :: proc(client: ^Call_Client, prepared: ^Prepared_Call, proble
 		} else {
 			append(&outcome.lines, fmt.tprintf("%d", value))
 		}
+	case .Enum_Set:
+		// The members joined by "|", in the order of their values; a bit
+		// that names no member is its number.
+		described, problem := module.enum_type(call.file, call.function.result_detail)
+		parts := make([dynamic]string, context.temp_allocator)
+		for bit in 0 ..= module.ENUM_SET_MEMBER_VALUE_MOST {
+			if u64(answer.value) & (u64(1) << u64(bit)) == 0 {
+				continue
+			}
+			if name, named := module.enum_name_of_value(call.file, described, i64(bit)); problem == .None && named {
+				append(&parts, fmt.tprintf(".%s", name))
+			} else {
+				append(&parts, fmt.tprintf("%d", bit))
+			}
+		}
+		append(&outcome.lines, strings.join(parts[:], " | ", context.temp_allocator))
 	case .Text:
 		outcome.text = strings.clone(string(result), context.temp_allocator)
 		for line in strings.split_lines(string(result), context.temp_allocator) {

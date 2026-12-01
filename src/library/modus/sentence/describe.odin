@@ -97,6 +97,16 @@ write_type :: proc "contextless" (writer: ^Writer, file: []u8, type: module.Type
 		} else {
 			write_part(writer, "Enum")
 		}
+	case .Enum_Set:
+		// A flag set of members of its enum: "Set(Right)".
+		enum_index, _ := module.enum_detail_of(detail)
+		write_part(writer, "Set(")
+		if described, problem := module.enum_type(file, enum_index); problem == .None {
+			write_part(writer, module.enum_name(file, described))
+		} else {
+			write_part(writer, "Enum")
+		}
+		write_part(writer, ")")
 	}
 }
 
@@ -144,7 +154,7 @@ write_parameter_type :: proc "contextless" (writer: ^Writer, file: []u8, type: m
 		write_part(writer, "Bytes(")
 		write_part(writer, name)
 		write_part(writer, ")")
-	case .None, .Integer, .Text, .Record, .Handle, .Enum:
+	case .None, .Integer, .Text, .Record, .Handle, .Enum, .Enum_Set:
 		write_type(writer, file, type, detail)
 	}
 }

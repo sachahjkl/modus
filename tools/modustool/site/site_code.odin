@@ -575,7 +575,7 @@ site_code_lex_tokens :: proc(source: string) -> []Site_Lex_Token {
 			} else {
 				append(&tokens, Site_Lex_Token{kind = .Member, start = tok.start, end = tok.end})
 			}
-		case .Operator, .Arrow, .Pipe, .Function_Arrow:
+		case .Operator, .Arrow, .Pipe, .Bar, .Function_Arrow:
 			append(&tokens, Site_Lex_Token{kind = .Operator, start = tok.start, end = tok.end})
 		case .Unknown:
 			append(&tokens, Site_Lex_Token{kind = .Unknown, start = tok.start, end = tok.end})

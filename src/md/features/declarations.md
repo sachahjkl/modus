@@ -135,7 +135,7 @@ What is left of the chosen form: the root service does not hold the applied plan
 The record has four fields, each optional. Any other field is refused, with the four names:
 
 - `roles = { display = module(blake3:…) }`: one `Role_Holder` row for each role, named by its role name (`role_contract.role_properties`), its module by its hash.
-- `stores = [store("notes", .read), store("documents", .read, .write)]`: one `Store_Grant` row for each store; `.read` gives `Read_Only`, `.read, .write` gives `Read_Write`.
+- `stores = [store("notes", .Read), store("documents", .Read | .Write)]`: one `Store_Grant` row for each store; `.Read` gives `Read_Only`, `.Read | .Write` gives `Read_Write` ([flag_sets.md](flag_sets.md)).
 - `values = { owner = { field = value } }`: the defaults of the plan, of the layer `Plan_Default`.
 - `locks = { owner = { field = value } }`: the locks, of the layer `Locked`. A field in both is refused.
 
@@ -147,7 +147,7 @@ The record has four fields, each optional. Any other field is refused, with the 
 - In that module, the field is the parameter of that name of its export `set`, else of its export `plan_only`. A plan-only value has no setter; `plan_only` describes the plan-only values of its owner, with their ranges, and refuses each call (`src/md/features/module_settings.md`, "Plan records").
 - An Enum takes a member, `.bottom`, and gives its word; an Integer takes a number in its range; a Text takes a text of UTF-8 in its bound, with no control byte, of at most `PLAN_VALUE_TEXT_BYTES` bytes.
 
-Each refusal fails the line with a sentence that names what is wrong: the owner that names no module and no role, the field that its owner does not have (with the fields that it has), the member that the enum does not have (with its members), the number out of its range, the text past its bound, a text that is not UTF-8 or holds a control byte, a role that the contract does not have, a store right that is neither `.read` nor `.write`, more rows than the region of one call holds.
+Each refusal fails the line with a sentence that names what is wrong: the owner that names no module and no role, the field that its owner does not have (with the fields that it has), the member that the enum does not have (with its members), the number out of its range, the text past its bound, a text that is not UTF-8 or holds a control byte, a role that the contract does not have, a store right that is neither `.Read` nor `.Write`, more rows than the region of one call holds.
 
 **Where the plan becomes rows.** The console converts a value of `plan { … }` given to a Table parameter whose record has the layout of `Plan_Entry_Row`: `plan_reader.rows_layout_matches` compares the name, the offset and the size of each field of the description of the export with the contract. A plan given to any other parameter is refused. So any holder of the role Plans whose `apply` takes those rows takes a plan written in the console.
 

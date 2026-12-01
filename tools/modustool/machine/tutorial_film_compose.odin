@@ -298,7 +298,7 @@ tutorial_captions := [15]Tutorial_Caption {
 		accent   = .Grant,
 		kicker   = "01 / LEXICON DECLARATION",
 		heading  = "Declared outputs and least-privilege store access",
-		body     = "recipe(...) pins the builder and inputs; store(\"db_browser\", .read, .write) states exact storage scope.",
+		body     = "recipe(...) pins the builder and inputs; store(\"db_browser\", .Read | .Write) states exact storage scope.",
 	},
 	{
 		cue_name = "tutorial.cache_start",

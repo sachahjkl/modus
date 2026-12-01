@@ -128,6 +128,26 @@ scanner_of_the_parser :: proc(t: ^testing.T) {
 	testing.expect(t, token.kind == .Unknown && token.end == 1)
 }
 
+// The scanner reads "|>" and "||" first, by the longest match: a "|" that
+// neither follows is the bar of a flag set, also at the end of the text.
+@(test)
+bar_after_pipe_and_logical_or :: proc(t: ^testing.T) {
+	token := token_next("a|>f", 1)
+	testing.expect(t, token.kind == .Pipe && token.end == 3)
+	token = token_next("a||b", 1)
+	testing.expect(t, token.kind == .Operator && token.end == 3)
+	token = token_next(".read|.write", 5)
+	testing.expect(t, token.kind == .Bar && token.start == 5 && token.end == 6)
+	token = token_next("a |", 1)
+	testing.expect(t, token.kind == .Bar && token.end == 3)
+	token = token_next("| >", 0)
+	testing.expect(t, token.kind == .Bar && token.end == 1)
+	runs: [16]terminal.Code_Run
+	text := ".read | .write"
+	count := line_runs(text, 0, NO_CARET, test_names, runs[:])
+	expect_runs(t, text, runs[:count], []Expected_Run{{".read", .Parameter}, {"|", .Operator}, {".write", .Parameter}})
+}
+
 // Each kind of a line, in a finished line.
 @(test)
 line_runs_of_each_kind :: proc(t: ^testing.T) {

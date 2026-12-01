@@ -52,7 +52,7 @@ in
     },
     development = {
       modules = [catalog.modules.c_builder],
-      stores  = [store("calc", .read, .write)],
+      stores  = [store("calc", .Read | .Write)],
     },
   }
 `

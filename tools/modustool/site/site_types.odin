@@ -875,7 +875,7 @@ site_record_field_type_text :: proc(field: build.Field_Description, size: int) -
 		return fmt.tprintf("%s%d", field.unsigned ? "u" : "i", size * 8)
 	case .Text:
 		return fmt.tprintf("Text(%d)", field.detail)
-	case .None, .Record, .Handle, .Table, .Bytes, .Enum:
+	case .None, .Record, .Handle, .Table, .Bytes, .Enum, .Enum_Set:
 	}
 	return fmt.tprintf("%v", field.type)
 }

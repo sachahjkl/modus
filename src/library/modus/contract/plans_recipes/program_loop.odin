@@ -149,7 +149,7 @@ LEXICON_NEW_EVALUATION_BYTES :: 256
 //
 // Example: lexicon_new_evaluation("hello", buffer[:]) gives the
 // evaluation of lexicon { development = { stores =
-// [store("hello", .Read, .Write)] }, source = <empty tree> }.
+// [store("hello", .Read | .Write)] }, source = <empty tree> }.
 lexicon_new_evaluation :: proc "contextless" (name: string, buffer: []u8) -> (written: int, ok: bool) {
 	empty: [tree_hash.HEADER_SIZE]u8
 	encoded, encode_refusal := tree_hash.tree_encode(nil, empty[:])

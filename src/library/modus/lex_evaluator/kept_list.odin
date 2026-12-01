@@ -60,7 +60,7 @@ list_keep_items :: proc "contextless" (keeping: ^List_Keeping, evaluation: ^Eval
 		hv := value_to_host(evaluation, item)
 		hv.vm_value = {}
 		switch hv.kind {
-		case .Integer, .Boolean, .Handle, .Enum:
+		case .Integer, .Boolean, .Handle, .Enum, .Enum_Set:
 		case .Text:
 			bytes, kept := kept_bytes_add(keeping, transmute([]u8)hv.text, 1)
 			if !kept {
@@ -89,7 +89,7 @@ list_keep_items :: proc "contextless" (keeping: ^List_Keeping, evaluation: ^Eval
 			return 0, {refusal = .Table, kind = .Table}
 		case .Hash:
 			return 0, {refusal = .Hash, kind = .Hash}
-		case .None, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+		case .None, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set:
 			return 0, {refusal = .Kind, kind = hv.kind}
 		}
 		keeping.items[first + index] = hv

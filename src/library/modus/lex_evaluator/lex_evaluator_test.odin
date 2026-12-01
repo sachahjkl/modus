@@ -40,17 +40,25 @@ Fake :: struct {
 	memory:                [512]u8, // The records that literals make.
 	memory_used:           int,
 	enum_memory:           [4096]u8,
-	enum_file:             []u8, // A module file with two enums: 1 Keyboard_Layout {united_states, french}, 2 Font {vector, spleen}.
+	enum_file:             []u8, // A module file with four enums: 1 Keyboard_Layout {united_states, french}, 2 Font {vector, spleen}, 3 Right {read, write, run}, 4 Wide {low = 0, high = 64}.
 }
 
-// fake_enums_make writes the module file of the two enums of the fake. The
+// fake_enums_make writes the module file of the enums of the fake. The
 // command `set(layout: Keyboard_Layout, font: Font)` takes both, each
 // optional; it gives layout * 10 + font, with 9 for a setting left out.
+// The flag sets (src/md/features/flag_sets.md): `allow(rights: Right set,
+// [extra: Right set])` gives the bits of rights plus 1000 times the bits of
+// extra, with -1 for a value of another kind; `wide(w: Wide set)` takes a
+// set of an enum with a value past the bits of a word; `right()` gives the
+// Right .write, `rights()` the Right set .read | .run, and `font_now()`
+// the Font .spleen.
 @(private = "file")
 fake_enums_make :: proc(fake: ^Fake) {
 	layout := [2]module_file_writer.Member_Description{{"united_states", 0}, {"french", 1}}
 	font := [2]module_file_writer.Member_Description{{"vector", 0}, {"spleen", 1}}
-	enums := [2]module_file_writer.Enum_Description{{"Keyboard_Layout", 4, true, layout[:]}, {"Font", 4, true, font[:]}}
+	right := [3]module_file_writer.Member_Description{{"read", 0}, {"write", 1}, {"run", 2}}
+	wide := [2]module_file_writer.Member_Description{{"low", 0}, {"high", 64}}
+	enums := [4]module_file_writer.Enum_Description{{"Keyboard_Layout", 4, true, layout[:]}, {"Font", 4, true, font[:]}, {"Right", 1, true, right[:]}, {"Wide", 4, true, wide[:]}}
 	size, refusal := module_file_writer.write({enums = enums[:]}, fake.enum_memory[:])
 	assert(refusal.refusal == .None)
 	fake.enum_file = fake.enum_memory[:size]
@@ -106,6 +114,13 @@ fake_command_find :: proc "contextless" (data: rawptr, name: string) -> (signatu
 		signature.parameter_count = 2
 		signature.names[0], signature.kinds[0], signature.files[0], signature.details[0], signature.optional[0] = "layout", .Enum, fake.enum_file, 1, true
 		signature.names[1], signature.kinds[1], signature.files[1], signature.details[1], signature.optional[1] = "font", .Enum, fake.enum_file, 2, true
+	case "allow":
+		signature.parameter_count = 2
+		signature.names[0], signature.kinds[0], signature.files[0], signature.details[0] = "rights", .Enum_Set, fake.enum_file, 3
+		signature.names[1], signature.kinds[1], signature.files[1], signature.details[1], signature.optional[1] = "extra", .Enum_Set, fake.enum_file, 3, true
+	case "wide":
+		signature.parameter_count = 1
+		signature.names[0], signature.kinds[0], signature.files[0], signature.details[0] = "w", .Enum_Set, fake.enum_file, 4
 	}
 	signature.has_effect = name != "pure"
 	return signature, true
@@ -150,6 +165,26 @@ fake_call_run :: proc "contextless" (data: rawptr, name: string, arguments: []Ho
 			return value.integer
 		}
 		return {kind = .Integer, integer = given(arguments[0], 1) * 10 + given(arguments[1], 2)}, true
+	case "allow":
+		bits_of :: proc "contextless" (value: Host_Value) -> i64 {
+			if value.kind != .Enum_Set || value.detail != 3 {
+				return -1
+			}
+			return value.integer
+		}
+		extra := i64(0)
+		if len(arguments) > 1 && arguments[1].kind != .None {
+			extra = bits_of(arguments[1])
+		}
+		return {kind = .Integer, integer = bits_of(arguments[0]) + 1000 * extra}, true
+	case "wide":
+		return {kind = .Integer, integer = arguments[0].integer}, true
+	case "right":
+		return {kind = .Enum, integer = 1, file = fake.enum_file, detail = 3}, true
+	case "rights":
+		return {kind = .Enum_Set, integer = 0b101, file = fake.enum_file, detail = 3}, true
+	case "font_now":
+		return {kind = .Enum, integer = 1, file = fake.enum_file, detail = 2}, true
 	}
 	return {kind = .Integer, integer = i64(fake.log_count)}, true
 }
@@ -759,6 +794,110 @@ evaluation_of_members :: proc(t: ^testing.T) {
 	for item in values {
 		value_run := run_of(item.text)
 		testing.expectf(t, value_run.ok && value_run.value.integer == item.integer, "%q: %v %d, not %d (%v)", item.text, value_run.ok, value_run.value.integer, item.integer, value_run.evaluation.refusal.refusal)
+	}
+}
+
+// A flag set is refused at its place: a member twice, a member that its
+// enum does not have, an operand that is no member, "||" on members, a set
+// given to a parameter that takes no set, two enums in one set, a member
+// whose value no bit of a word holds, a set that nothing types, a required
+// set left out. The successes come last: the order of the members does not
+// count, one member is a set of one, and typed members type the others.
+@(test)
+evaluation_of_flag_sets :: proc(t: ^testing.T) {
+	Case :: struct {
+		text:       string,
+		refusal:    Refusal,
+		column:     u32,
+		field:      string,
+		left_kind:  Kind,
+		right_kind: Kind,
+	}
+	cases := [?]Case {
+		{"allow(.read | .read)", .Set_Member_Twice, 15, "read", .None, .None},
+		{"allow(.read | .write | .read)", .Set_Member_Twice, 24, "read", .None, .None},
+		{"allow(.read | .execute)", .Member_Unknown, 15, "execute", .None, .None},
+		{"allow(.Read | .write)", .Member_Unknown, 7, "Read", .None, .None},
+		{"allow(.read | 1)", .Set_Operand_Kind, 13, "", .Integer, .None},
+		{"allow(1 | .read)", .Set_Operand_Kind, 9, "", .Integer, .None},
+		{"allow(\"a\" | .read)", .Set_Operand_Kind, 11, "", .Text, .None},
+		{"allow(true | .read)", .Set_Operand_Kind, 12, "", .Boolean, .None},
+		{"allow(.read || .write)", .Condition_Not_Boolean, 13, "", .Member, .None},
+		{"set(layout = .french | .united_states)", .Not_A_Flag_Set, 22, "", .Flag_Set, .Enum},
+		{"set(rights())", .Not_A_Flag_Set, 5, "", .Enum_Set, .Enum},
+		{"pair(.read | .write, 1)", .Not_A_Flag_Set, 12, "", .Flag_Set, .Integer},
+		{"allow(right() | font_now())", .Set_Enums_Differ, 15, "", .None, .None},
+		{"allow(font_now())", .Set_Enums_Differ, 7, "", .None, .None},
+		{"allow(right() | .write)", .Set_Member_Twice, 15, "write", .None, .None},
+		{"allow(rights() | .read)", .Set_Member_Twice, 16, "read", .None, .None},
+		{"allow(rights() | right() | .run)", .Set_Member_Twice, 26, "run", .None, .None},
+		{"allow(right() | .exec)", .Member_Unknown, 17, "exec", .None, .None},
+		{"wide(.high)", .Not_A_Flag_Set, 6, "high", .None, .None},
+		{"wide(.low | .high)", .Not_A_Flag_Set, 13, "high", .None, .None},
+		{".read | .write", .Member_No_Type, 1, "", .None, .None},
+		{"v = .write | .read", .Member_No_Type, 14, "", .None, .None},
+		{"allow(extra = .read)", .Argument_Missing, 1, "rights", .None, .None},
+		{".read | .write < .read | .write", .Operator_Kinds, 16, "", .Flag_Set, .Flag_Set},
+		{".read | .write = .read", .Operator_Kinds, 16, "", .Flag_Set, .Member},
+		{"rights() = .read | .run", .Operator_Kinds, 10, "", .Enum_Set, .Flag_Set},
+		{"\"${.read | .write}\"", .Interpolation_Kind, 10, "", .Flag_Set, .None},
+	}
+	for item in cases {
+		run := run_of(item.text)
+		record := run.evaluation.refusal
+		testing.expectf(t, !run.ok && record.refusal == item.refusal && record.place.column == item.column && record.field == item.field, "%q: %v at column %d, field %q; not %v at column %d, field %q", item.text, record.refusal, record.place.column, record.field, item.refusal, item.column, item.field)
+		if item.left_kind != .None || item.right_kind != .None {
+			testing.expectf(t, record.left_kind == item.left_kind && record.right_kind == item.right_kind, "%q: the kinds %v and %v, not %v and %v", item.text, record.left_kind, record.right_kind, item.left_kind, item.right_kind)
+		}
+	}
+	// The refusal of a set at the border names its call and its parameter.
+	run := run_of("allow(.read | .execute)")
+	testing.expect(t, run.evaluation.refusal.command == "allow" && run.evaluation.refusal.parameter == 1 && run.evaluation.refusal.detail == 3 && raw_data(run.evaluation.refusal.file) == raw_data(run.fake.enum_file))
+	expect_log(t, run, {}, "allow(.read | .execute)")
+
+	Value_Case :: struct {
+		text:    string,
+		integer: i64,
+	}
+	values := [?]Value_Case {
+		{"allow(.read | .write)", 0b011},
+		{"allow(.write | .read)", 0b011},
+		{"allow(.read|.write)", 0b011},
+		{"allow(.run | .read | .write)", 0b111},
+		{"allow(.read)", 0b001},
+		{"allow(rights = .write)", 0b010},
+		{"let r = .read | .write in allow(r)", 0b011},
+		{"let r = .read in allow(r | .run)", 0b101},
+		{"allow(right() | .read)", 0b011},
+		{"allow(.read | right())", 0b011},
+		{"allow(right())", 0b010},
+		{"allow(rights())", 0b101},
+		{"allow(rights() | right())", 0b111},
+		{"allow(rights = .read, extra = .write | .run)", 0b001 + 1000 * 0b110},
+		{"wide(.low)", 1},
+	}
+	for item in values {
+		value_run := run_of(item.text)
+		testing.expectf(t, value_run.ok && value_run.value.integer == item.integer, "%q: %v %d, not %d (%v)", item.text, value_run.ok, value_run.value.integer, item.integer, value_run.evaluation.refusal.refusal)
+	}
+
+	// Two sets of the same members are one value, whatever their order.
+	Equal_Case :: struct {
+		text:  string,
+		equal: bool,
+	}
+	equals := [?]Equal_Case {
+		{".read | .write = .write | .read", true},
+		{".read | .write != .write | .read", false},
+		{".read | .write = .read | .run", false},
+		{".read | .write = .read | .write | .run", false},
+		{"rights() = rights()", true},
+		{"rights() = right() | .read", false},
+		{"match .write | .read { _ => true }", true},
+	}
+	for item in equals {
+		equal_run := run_of(item.text)
+		testing.expectf(t, equal_run.ok && equal_run.value.kind == .Boolean && (equal_run.value.integer != 0) == item.equal, "%q: %v %v, not %v (%v)", item.text, equal_run.ok, equal_run.value.integer, item.equal, equal_run.evaluation.refusal.refusal)
 	}
 }
 

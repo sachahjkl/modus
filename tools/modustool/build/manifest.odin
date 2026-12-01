@@ -306,7 +306,7 @@ manifest_parse :: proc(text: string) -> (manifest: Module_Manifest, problem: str
 		// An export with an error record can fail: it gives the call outcome
 		// in rax and its value in rdx, so its value is an integer, a count of
 		// text or of rows, or nothing (src/md/api/call_outcome.md).
-		if builder.error_record != 0 && builder.result == .Enum {
+		if builder.error_record != 0 && (builder.result == .Enum || builder.result == .Enum_Set) {
 			return {}, fmt.tprintf("line %d: export %s has an error_record, so it can fail: the value of its pair is an integer, and its result cannot be an enum", builder.line, builder.name)
 		}
 		words := len(builder.parameters)
@@ -353,8 +353,8 @@ manifest_parse :: proc(text: string) -> (manifest: Module_Manifest, problem: str
 			}
 			getter := exports[getter_index - 1]
 			enum_index, _ := module.enum_detail_of(export_item.details[parameter_index])
-			if len(getter.parameters) != 0 || getter.error_record != 0 || getter.result != .Enum {
-				return {}, fmt.tprintf("line %d: export %s: getter %s must take no parameter, give no error record, and return an enum", export_item.line, export_item.name, getter_name)
+			if len(getter.parameters) != 0 || getter.error_record != 0 || getter.result != export_item.parameters[parameter_index] {
+				return {}, fmt.tprintf("line %d: export %s: getter %s must take no parameter, give no error record, and return the type of its parameter: its enum, or its flag set", export_item.line, export_item.name, getter_name)
 			}
 			if getter.result_detail != enum_index {
 				return {}, fmt.tprintf("line %d: export %s: getter %s returns another enum than parameter %s takes", export_item.line, export_item.name, getter_name, export_item.names[parameter_index])
@@ -947,6 +947,20 @@ manifest_parse_export_parameter :: proc(line_number: int, line: string, builder:
 		}
 		param_type = .Enum
 		param_detail = enum_index
+	case strings.has_prefix(type_spec, "enum_set("):
+		inner, ok := manifest_unwrap_call(type_spec, "enum_set")
+		if !ok {
+			return fmt.tprintf("line %d: export %s: malformed flag set parameter type `%s`", line_number, builder.name, type_spec)
+		}
+		enum_index, found := manifest_find_enum(enums, inner)
+		if !found {
+			return fmt.tprintf("line %d: export %s: parameter `%s` names undeclared enum `%s`", line_number, builder.name, param_name, inner)
+		}
+		if problem := manifest_enum_set_values_check(line_number, builder.name, enums[enum_index - 1]); problem != "" {
+			return problem
+		}
+		param_type = .Enum_Set
+		param_detail = enum_index
 	case:
 		return fmt.tprintf("line %d: export %s: unknown parameter type `%s`", line_number, builder.name, type_spec)
 	}
@@ -957,15 +971,15 @@ manifest_parse_export_parameter :: proc(line_number: int, line: string, builder:
 		switch {
 		case modifier == "optional":
 			if !module.optional_type_allowed(param_type) {
-				return fmt.tprintf("line %d: export %s: `optional` is allowed on integer, handle, enum and text parameters only: the call gives a presence word, then the value", line_number, builder.name)
+				return fmt.tprintf("line %d: export %s: `optional` is allowed on integer, handle, enum, enum_set and text parameters only: the call gives a presence word, then the value", line_number, builder.name)
 			}
 			if is_optional {
 				return fmt.tprintf("line %d: export %s: `optional` is written twice on parameter `%s`", line_number, builder.name, param_name)
 			}
 			is_optional = true
 		case strings.has_prefix(modifier, "getter="):
-			if param_type != .Enum {
-				return fmt.tprintf("line %d: export %s: `getter=` is allowed on enum parameters only", line_number, builder.name)
+			if param_type != .Enum && param_type != .Enum_Set {
+				return fmt.tprintf("line %d: export %s: `getter=` is allowed on enum and flag set parameters only", line_number, builder.name)
 			}
 			if getter_name != "" {
 				return fmt.tprintf("line %d: export %s: `getter=` is written twice on parameter `%s`", line_number, builder.name, param_name)
@@ -1048,8 +1062,36 @@ manifest_parse_export_result :: proc(line_number: int, spec: string, builder: ^M
 		builder.result = .Enum
 		builder.result_detail = enum_index
 		return ""
+	case strings.has_prefix(spec, "enum_set("):
+		inner, ok := manifest_unwrap_call(spec, "enum_set")
+		if !ok {
+			return fmt.tprintf("line %d: export %s: malformed flag set result type `%s`", line_number, builder.name, spec)
+		}
+		enum_index, found := manifest_find_enum(enums, inner)
+		if !found {
+			return fmt.tprintf("line %d: export %s: result names undeclared enum `%s`", line_number, builder.name, inner)
+		}
+		if problem := manifest_enum_set_values_check(line_number, builder.name, enums[enum_index - 1]); problem != "" {
+			return problem
+		}
+		builder.result = .Enum_Set
+		builder.result_detail = enum_index
+		return ""
 	}
 	return fmt.tprintf("line %d: export %s: unknown result type `%s`", line_number, builder.name, spec)
+}
+
+// manifest_enum_set_values_check refuses the enum of a flag set when a
+// member has a value outside 0 to 63: a call carries the set in one word,
+// and bit n is the member of value n (src/md/features/flag_sets.md).
+@(private = "file")
+manifest_enum_set_values_check :: proc(line_number: int, export_name: string, item: Manifest_Enum_Builder) -> string {
+	for member in item.members {
+		if member.value < 0 || member.value > module.ENUM_SET_MEMBER_VALUE_MOST {
+			return fmt.tprintf("line %d: export %s: the enum %s of a flag set has the member %s = %d, outside 0 to %d: no bit of a word holds it", line_number, export_name, item.name, member.name, member.value, module.ENUM_SET_MEMBER_VALUE_MOST)
+		}
+	}
+	return ""
 }
 
 @(private = "file")

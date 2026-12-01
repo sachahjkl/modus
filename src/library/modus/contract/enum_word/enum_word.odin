@@ -43,3 +43,24 @@ member_of_word :: proc "contextless" ($Enum: typeid, word: u64) -> (member: Enum
 member_of_argument :: proc "contextless" (argument: $Enum) -> (member: Enum, ok: bool) where intrinsics.type_is_enum(Enum) {
 	return member_of_word(Enum, u64(argument))
 }
+
+// set_of_argument is the border of an Enum_Set parameter of an export
+// (src/md/features/flag_sets.md): the caller wrote the word, bit n for the
+// member of value n, so it can hold a bit that names no member. ok is false
+// for such a word: the export answers it with an error record, and never
+// reads the set.
+//
+// Example: with `Right :: enum u8 {Read = 0, Write = 1}`,
+// `set_of_argument(bit_set[Right; u64]{.Read, .Write})` is `{.Read, .Write},
+// true`, and a word with the bit 2 is `{}, false`.
+set_of_argument :: proc "contextless" (argument: bit_set[$Enum; u64]) -> (set: bit_set[Enum; u64], ok: bool) where intrinsics.type_is_enum(Enum) {
+	// The compiler refuses a bit_set[Enum; u64] of a member value past 63.
+	known: u64
+	for candidate in Enum {
+		known |= u64(1) << u64(candidate)
+	}
+	if transmute(u64)argument & ~known != 0 {
+		return {}, false
+	}
+	return argument, true
+}

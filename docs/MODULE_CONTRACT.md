@@ -1400,6 +1400,7 @@ The description of an export names each parameter and the result with one member
 | `Table` | Records of one description that follow each other, with a direction | The address of a table place `{address, count, capacity}` | One more argument, the address of a buffer record `{address, capacity in records}`; the integer result is the count of records of the full table | Not allowed |
 | `Bytes` | Bytes with no description, with a direction | The address of a table place, with the count and the capacity in bytes | Not allowed | A hash, in a field of 1 to 32 bytes of the kind `Hash`, or the values of a log fact, in a field of 144 bytes of the kind `Fact_Values` ("The kind of a field") |
 | `Enum` | One member of an enum that the tables `Enums` and `Members` describe ("Enum parameters") | The value of the member, in a register; the callee reads the low bytes of the size of the enum | The value, in the low bytes of the result register | Not allowed: a field of a contract enum is an `Integer` of the kind `Status` |
+| `Enum_Set` | A flag set: members of one enum, with no order and no member twice ("Flag sets") | One word in a register: bit n is the member of value n | The word, in the result register | Not allowed |
 
 - **A direction** (`module.Direction`) says what the callee does with the memory of a Table or Bytes parameter: `Read` (it reads and writes nothing), `Change` (it reads and writes the records that exist), `Append` (it writes after the records that exist). `Read` is the value 0: the direction with the least power is the default (section 4, "Tables and bytes as parameters").
 - **A count larger than the capacity** means "the answer did not fit" for a Text result and for a Table result. The caller owns all the memory, and the callee allocates no larger buffer.
@@ -1431,6 +1432,7 @@ The description of an export names each parameter and the result with one member
 | A parameter `^system.Table_To_Read(Name)`, `_To_Change`, `_To_Append` | `Table`, with the direction of its name |
 | A parameter `^system.Bytes_To_Read`, `_To_Change`, `_To_Append` | `Bytes`, with the direction of its name |
 | A parameter or a result of an enum of the package or of an imported package, with a backing type of 1, 2, 4 or 8 bytes | `Enum`, with its enum in the tables `Enums` and `Members` ("Enum parameters") |
+| A parameter or a result `bit_set[Name; u64]`, `Name` such an enum whose members have values from 0 to 63 | `Enum_Set`, with its enum in the tables `Enums` and `Members` ("Flag sets") |
 | A field `i64`, `u64`, `u8`, `i8`, `u16`, `i16`, `u32`, `i32`, or an enum with such a backing type | An `Integer` field of that size |
 | A field `system.Lent({...})` | A `Handle` field |
 | A field `[N]u8` | A `Text` field of N bytes |
@@ -1458,7 +1460,7 @@ grow :: proc "c" (rectangle: ^Rectangle, by: i64, result: ^Rectangle)
 fill :: proc "c" (memory: system.Lent({.Read, .Write}), value: i64) -> i64
 ```
 
-**What is not built.** Floating-point values, an unsigned Integer parameter, flags as their own type and variants have no member of `module.Type`. A set of flags crosses the boundary as an `Integer`, and an enum of a module in a field of a record is an `Integer` field. A struct of a record has the layout of the C language: no `#packed`, no `#align`, no `using`.
+**What is not built.** Floating-point values, an unsigned Integer parameter and variants have no member of `module.Type`. A set of flags of a field of a record is an `Integer` field, and so is an enum of a module in a field of a record. A struct of a record has the layout of the C language: no `#packed`, no `#align`, no `using`.
 
 ### Enum parameters
 
@@ -1481,6 +1483,17 @@ An export takes a value of a closed set as an enum, and its module file names th
 - **The border in the export**: an argument comes in a register that the caller wrote, so it can hold a value that names no member. `enum_word.member_of_argument` gives the member, or a refusal that the export answers with an error record; `enum_word.optional_member_of_arguments` reads the Presence word first, `given` false for Absent.
 - **The readers**: the console types a member `.french` by its parameter (`CONSOLE.md`, "Values and their kinds"); `modustool call` takes `settings.set(keyboard_layout = .french)`, with the named arguments and the members of a line, and prints a result `.french`; the manual, the site and the signature that the console prints name an Enum parameter by the name of its enum.
 - **Not built**: an import declaration of an export with an Enum parameter, and an enum of a module as the field kind of a record.
+
+### Flag sets
+
+An export takes a set of members of one enum as one parameter of the type `Enum_Set`: `store("kiln", .Read | .Write)`. The design is `src/md/features/flag_sets.md`.
+
+- **In the file**: the type `Enum_Set` (the word 8) of a parameter or of a result. Its detail is the detail of an Enum: the index of its enum in the table `Enums`, and for a parameter the index of its getter export, which gives the set in use. The members of its enum have values from 0 to 63.
+- **The call**: one word in a register, bit n for the member of value n, as a `bit_set[Name; u64]` of Odin. An optional `Enum_Set` parameter that a call leaves out is the empty set; Lex has no literal of the empty set.
+- **The checks**: `module.function_enums_check` refuses an `Enum_Set` parameter or result whose enum has a member value outside 0 to 63 (`Bad_Member_Value`), and a getter that gives no `Enum_Set` of an equal enum (`Bad_Getter`, `Getter_Type`). `module.enum_set_bits_fit` says if each bit of a word names a member.
+- **In the source**: the type `bit_set[Name; u64]`. The tool refuses a `bit_set` of another word, of no enum, or of an enum with a value outside 0 to 63. In a manifest, the type is `enum_set(Name)`.
+- **The border in the export**: `enum_word.set_of_argument` gives the set, or a refusal for a word with a bit that names no member. The console refuses a result word with such a bit.
+- **The readers**: the console types `.read | .write` by its parameter and draws a set as `.read | .write`, in the order of the values; the manual, the site and the signature name the type `Set(Name)`. `modustool call` takes one member, a set of one. The palette and the settings show no control for a flag set.
 
 ### Optional parameters and the settings of a parameter
 

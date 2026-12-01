@@ -93,6 +93,7 @@ Each value has one kind. The kinds are those of the module contract (`MODULE_CON
 | `Bytes` | Bytes with no description | Rows of 16 bytes: the place of the row, the bytes in hexadecimal, their characters; then the count |
 | `Stream` | A record output of a process, by its typed name: `output_counter.counts` | A line of the names of the fields, then a line for each record as it comes, until the end of the record stream or Escape ("Streams") |
 | `Enum` | One member of an enum that a module file describes: its value, with the enum | The member as a line names it, in the color of a status: `.french` |
+| `Enum_Set` | A flag set of members of one enum that a module file describes: one word, with the enum | The members joined by `\|`, in the order of their values: `.read \| .write` |
 | `Function` | A function of Lex, `(x) => x * 2`, with the bindings that its body reads | Its text: `(x) => x * 2` |
 | `List` | Values in order, `[1, 2, 3]` | `[2, 4, 6]` on one line when its items are integers, texts, members, functions or such lists; else each item in turn |
 
@@ -108,6 +109,8 @@ Each value has one kind. The kinds are those of the module contract (`MODULE_CON
 > settings.set(font = .comic)
 error: settings.set: Font has no member .comic; its members are .vector, .spleen
 ```
+
+**A flag set** joins members of one enum with `|`: `.read | .write`. A parameter of the type `Enum_Set` types it, as an Enum parameter types a member, and one member alone is a set of one. The order does not count, and a member named twice is refused. A set given to an Enum parameter, members of two enums and an operand that is no member are refused at the place of the `|`, before the call. After a `|`, the completion offers the members of the enum of the parameter that are not in the set yet (`src/md/features/flag_sets.md`).
 
 A parameter of the kind `Bytes` takes a `Text` value as its argument, or the `Bytes` of a memory object that `bytes(memory, first, count)` read: `as.assemble(bytes(t, 0, n), f)` gives the text that `cc.compile` wrote to the assembler. A built-in command can have a parameter of the kind `Value`, which takes a value of any kind; the command checks it itself (the third parameter of `where`).
 
@@ -191,7 +194,7 @@ A record is a group of named fields, as a module describes it. The command with 
 | Field | Form | Rows |
 |---|---|---|
 | `roles` | `{ display = module(blake3:…) }` | The holder of each role, by the hash of its module |
-| `stores` | `[store("notes", .read), store("documents", .read, .write)]` | A store grant, read or read and write |
+| `stores` | `[store("notes", .Read), store("documents", .Read \| .Write)]` | A store grant, read or read and write |
 | `values` | `{ browser = { home = "modus://guide" } }` | A default of the plan for a value of an owner |
 | `locks` | `{ settings = { appearance = .dark } }` | A lock of the plan over the choice of the principal |
 
@@ -462,9 +465,9 @@ They are `where(processes(), name = "server")`, `columns(where(processes(), name
 
 **What is refused before any call.** A line with a fault of the operator runs nothing: the console finds the fault in the text and in the command table, before the first call. These faults are the form of the operator; a name on the right that no command has; a command on the right that takes no argument, or 12 arguments already, or another count; and a first parameter that does not take the value on the left, when the console knows that value before the run. It knows the value of a literal, of a variable, and the result of an export, whose description gives its record. A built-in command makes the description of its table when it runs: the check of the call then refuses the value, after the left part ran, with the sentence of the same line with calls in calls.
 
-`|` alone is no operator of Lex: a line with it fails before any call, and says so.
+`|` joins members into a flag set ("Values and their kinds"). A `|` with no value on its left fails the line before any call, and says so.
 
-**Why `|>`, and not `|`.** `|>` has no other meaning in Lex, so a reader and the parser never take it for another operator, and `|` stays free for a union of sets. The arrow reads as "goes to". Elixir, Gleam and R give the same sign this meaning: the value on the left is the first argument of the call on the right. F#, where the sign comes from, gives the value to a function of one argument, so `x |> f a` there is `f a x`, with the value last.
+**Why `|>`, and not `|`.** `|>` has no other meaning in Lex, so a reader and the parser never take it for another operator, and `|` joins members into a flag set. The arrow reads as "goes to". Elixir, Gleam and R give the same sign this meaning: the value on the left is the first argument of the call on the right. F#, where the sign comes from, gives the value to a function of one argument, so `x |> f a` there is `f a x`, with the value last.
 
 ### Errors
 
@@ -489,7 +492,7 @@ A line that fails has one result: its error. The first error ends the line: the 
 | After `\|>`: an integer, a text, `(`, another `\|>`, or more after the call | `error: \|> takes a call or the name of a command on its right, not "12"` |
 | A command after `\|>` that takes no argument | `error: processes takes no argument, and \|> gives it the value on its left` |
 | A command after `\|>` with 12 arguments in its parentheses | `error: f has 12 arguments already, and \|> gives it one more: a call takes at most 12` |
-| A `\|` alone | `error: "\|" is no operator: the pipe operator is "\|>"` |
+| A `\|` with no value on its left | `error: "\|" has no value on its left: "\|>" is the pipe, and "\|" joins members into a flag set` |
 | A field that the records do not have | `error: where: the records ... have no field x; their fields are ...` |
 | A field that the records do not have, with fields near it by their letters or by their unit | `error: where: the records Process have no field pages; did you mean resident or mapped? Their fields are ...` |
 | A value of the wrong kind for a field | `error: where: the field code is Integer, the value is Text` |
@@ -854,6 +857,7 @@ The console completes the name at the caret from what it knows at that moment: i
 | A name in the body of a function | The parameters of each function whose body holds the caret, with the other names; `map` is among the names everywhere | The line |
 | After a `.` that starts an argument of an Enum parameter, by its place or after its name and `=` (`settings.set(font = .sp`) | The members of its enum, each with its display text at the right, `.fourteen_eighths   1.75`, or the name of its enum when it has none; the list inserts the name | The module file of the export (`MODULE_CONTRACT.md`, "Enum parameters" and "The display text of a member") |
 | With Tab, at the start of an argument of an Enum parameter | The members with their dot, `.vector`, and the names of the parameters | The module file of the export |
+| After a `\|` in an argument of an `Enum_Set` parameter (`allow(.read \| .w`) | The members of its enum that the set does not hold yet | The module file of the export |
 
 Not completed: the second argument of a call (the grant names of `revoke`), the fields of a record variable (`r.x`), the common start of several names (the list replaces it). After `|>`, the hint line marks the parameter by the count of the arguments in the parentheses: one place before the parameter that takes the argument at the caret.
 

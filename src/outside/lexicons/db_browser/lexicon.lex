@@ -19,6 +19,6 @@ in
     },
     development = {
       modules = [catalog.modules.host],
-      stores  = [store("db_browser", .read, .write)],
+      stores  = [store("db_browser", .Read | .Write)],
     },
   }

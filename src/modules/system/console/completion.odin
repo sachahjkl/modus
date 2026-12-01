@@ -703,10 +703,12 @@ processes_collect :: proc "contextless" (quote_place: int) {
 completion_member_names: [CANDIDATE_CAPACITY * (module.ENUM_MEMBER_NAME_CAPACITY + 1)]u8
 
 // members_of_an_argument fills a table of candidates with the members of
-// the enum of an Enum parameter of an export, when the caret is in a member
-// of an argument of its call (`settings.set(font = .sp`), by the name of
-// the argument or by its place; or, with Tab, at the start of such an
-// argument, where each member comes with its ".". It gives the place of
+// the enum of an Enum or Enum_Set parameter of an export, when the caret is
+// in a member of an argument of its call (`settings.set(font = .sp`), by
+// the name of the argument or by its place; or, with Tab, at the start of
+// such an argument, where each member comes with its ".". After a "|" of a
+// flag set (`allow(.read | .w`), it offers the members of the enum of an
+// Enum_Set parameter, less those already in the set. It gives the place of
 // the completion, and false for another place.
 members_of_an_argument :: proc "contextless" (table: ^Candidate_Table, text: string, caret_asked: int, by_tab: bool) -> (place: line_editor.Completion_Context, is_member: bool) {
 	caret := clamp(caret_asked, 0, len(text))
@@ -727,6 +729,22 @@ members_of_an_argument :: proc "contextless" (table: ^Candidate_Table, text: str
 	}
 	argument_place := has_dot ? start - 1 : start
 	before := completion_token_before(text, argument_place)
+	// After a "|": the members before it are in the set, and the argument
+	// starts at the first of them (src/md/features/flag_sets.md).
+	taken: [module.ENUM_MEMBER_CAPACITY]string
+	taken_count := 0
+	for before.kind == .Bar {
+		member := completion_token_before(text, before.start)
+		if member.kind != .Member {
+			return {}, false
+		}
+		if taken_count < len(taken) {
+			taken[taken_count] = text[member.start + 1:member.end]
+			taken_count += 1
+		}
+		argument_place = member.start
+		before = completion_token_before(text, member.start)
+	}
 	if before.kind != .Operator || (text[before.start] != '(' && text[before.start] != ',' && text[before.start] != '=') {
 		return {}, false
 	}
@@ -750,7 +768,10 @@ members_of_an_argument :: proc "contextless" (table: ^Candidate_Table, text: str
 			}
 		}
 	}
-	if parameter < 0 || parameter >= item.parameter_count || item.parameters[parameter] != .Enum {
+	if parameter < 0 || parameter >= item.parameter_count {
+		return {}, false
+	}
+	if item.parameters[parameter] != .Enum_Set && (item.parameters[parameter] != .Enum || taken_count > 0) {
 		return {}, false
 	}
 	enum_index, _ := module.enum_detail_of(item.function.parameter_details[parameter])
@@ -763,9 +784,14 @@ members_of_an_argument :: proc "contextless" (table: ^Candidate_Table, text: str
 		completion.members_file, completion.members_enum = item.file, enum_index
 	}
 	used := 0
-	for number in 0 ..< described.member_count {
+	each_member: for number in 0 ..< described.member_count {
 		member, _ := module.enum_member(item.file, described, number)
 		member_name := module.string_at(item.file, member.name_offset, member.name_count)
+		for taken_name in taken[:taken_count] {
+			if taken_name == member_name {
+				continue each_member
+			}
+		}
 		if has_dot {
 			candidate_add(table, member_name, .Member, int(number))
 			continue

@@ -503,7 +503,7 @@ course_building_captions := [28]Tutorial_Caption {
 		accent   = .System,
 		kicker   = "LESSON 3  |  RECIPE & LEXICON CONSOLE",
 		heading  = "`recipe(catalog.modules.c_builder, release_build)` defines `outputs.default`",
-		body     = "Evaluating `outputs.default` produces one deterministic BLAKE3 recipe hash from the builder and all inputs.\nThe `console` block declares least-privilege modules (`c_builder`) and store rights (`store(\"calc\", .read, .write)`).",
+		body     = "Evaluating `outputs.default` produces one deterministic BLAKE3 recipe hash from the builder and all inputs.\nThe `console` block declares least-privilege modules (`c_builder`) and store rights (`store(\"calc\", .Read | .Write)`).",
 	},
 	{
 		cue_name = "cb.l4_start",

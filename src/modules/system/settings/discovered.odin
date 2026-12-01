@@ -331,7 +331,9 @@ module_settings_discover_file :: proc "contextless" (name: string, file: []u8, o
 				param.range_most = setting.most
 				recognized = true
 			}
-		case .None, .Record, .Handle, .Table, .Bytes:
+		case .None, .Record, .Handle, .Table, .Bytes, .Enum_Set:
+			// The settings show one control for one value: a flag set has
+			// no control yet.
 		}
 		if recognized {
 			format_param_caption(param)

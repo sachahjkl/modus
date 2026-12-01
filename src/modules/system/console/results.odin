@@ -222,6 +222,10 @@ value_draw :: proc "contextless" (value: Value) {
 	output_continuation = 0
 }
 
+// Computed: the text of the largest flag set, 64 members of the longest
+// name, each with its "." and a " | ": each set fits whole.
+FLAG_SET_TEXT_CAPACITY :: (lex_evaluator.FLAG_SET_MEMBER_VALUE_MOST + 1) * (1 + module.ENUM_MEMBER_NAME_CAPACITY + 3)
+
 // value_parts_draw draws one value into a sink: the value of the line, or
 // an item of a list of it. The caller holds output_lock.
 value_parts_draw :: proc "contextless" (sink: ^console_results.Sink, value: Value, depth: int) {
@@ -265,6 +269,13 @@ value_parts_draw :: proc "contextless" (sink: ^console_results.Sink, value: Valu
 		console_results.draw_bytes(sink, value.record, RESULT_BYTE_LIMIT, u64(value.integer))
 	case .Enum:
 		console_results.draw_member(sink, value.file, value.detail, value.integer)
+	case .Enum_Set:
+		// The members joined by "|", in the order of their values.
+		set_buffer: [FLAG_SET_TEXT_CAPACITY]u8
+		written := lex_evaluator.flag_set_write(value.file, value.detail, u64(value.integer), set_buffer[:])
+		sink.continuation = 0
+		sink.write(sink, string(set_buffer[:min(written, len(set_buffer))]), .Type)
+		sink.end_line(sink)
 	case .Boolean:
 		sink.continuation = 0
 		sink.write(sink, value.integer != 0 ? "true" : "false", .Number)
@@ -276,9 +287,10 @@ value_parts_draw :: proc "contextless" (sink: ^console_results.Sink, value: Valu
 			sink.write(sink, console_language.hash_format(hash, &buf), .Version)
 			sink.end_line(sink)
 		}
-	case .None, .Stream, .Record_Input, .Record_Literal, .Member, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+	case .None, .Stream, .Record_Input, .Record_Literal, .Member, .Flag_Set, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 		// run_line draws a Stream one row at a time, with no lock held
-		// while it waits (stream_draw).
+		// while it waits (stream_draw). The evaluator refuses a flag set
+		// that nothing typed.
 	}
 }
 
@@ -308,12 +320,12 @@ list_inline :: proc "contextless" (value: Value, depth: int) -> bool {
 	}
 	for item in lex_evaluator.list_items_of(&line_evaluation, value.vm_value) {
 		switch item.kind {
-		case .Integer, .Text, .Enum, .Function, .Boolean, .Hash:
+		case .Integer, .Text, .Enum, .Enum_Set, .Function, .Boolean, .Hash:
 		case .List:
 			if !list_inline(lex_evaluator.value_to_host(&line_evaluation, item), depth + 1) {
 				return false
 			}
-		case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+		case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Flag_Set, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 			return false
 		}
 	}
@@ -360,9 +372,13 @@ list_inline_write :: proc "contextless" (sink: ^console_results.Sink, value: Val
 				hbuf: [console_language.HASH_LITERAL_BYTES]u8
 				sink.write(sink, console_language.hash_format(hash, &hbuf), .Version)
 			}
+		case .Enum_Set:
+			set_buffer: [FLAG_SET_TEXT_CAPACITY]u8
+			written := lex_evaluator.flag_set_write(item.file, item.detail, u64(item.integer), set_buffer[:])
+			sink.write(sink, string(set_buffer[:min(written, len(set_buffer))]), .Type)
 		case .List:
 			list_inline_write(sink, item, depth + 1)
-		case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+		case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Flag_Set, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 		}
 	}
 	sink.write(sink, "]", .Plain)

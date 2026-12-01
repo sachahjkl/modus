@@ -292,7 +292,7 @@ lint_scan_tokens :: proc "contextless" (source: string, sink: ^Lint_Sink) -> int
 					bad_target = true
 				}
 			case .None, .Number, .Text, .Text_Unfinished, .Operator, .Arrow,
-			     .Unknown, .Pipe, .Member, .Function_Arrow, .Hash:
+			     .Unknown, .Pipe, .Bar, .Member, .Function_Arrow, .Hash:
 				bad_target = true
 			}
 			if bad_target {
@@ -336,7 +336,7 @@ lint_scan_tokens :: proc "contextless" (source: string, sink: ^Lint_Sink) -> int
 			if tok_text == "(" {
 				lint_check_redundant_paren(source, prev, tok, sink)
 			}
-		case .None, .Name, .Number, .Text, .Arrow, .Pipe, .Member, .Function_Arrow:
+		case .None, .Name, .Number, .Text, .Arrow, .Pipe, .Bar, .Member, .Function_Arrow:
 		}
 
 		prev = tok
@@ -454,7 +454,7 @@ lint_check_redundant_paren :: proc "contextless" (
 					end      = u32(close_tok.end),
 				})
 			}
-		case .None, .Text_Unfinished, .Operator, .Arrow, .Unknown, .Pipe, .Function_Arrow:
+		case .None, .Text_Unfinished, .Operator, .Arrow, .Unknown, .Pipe, .Bar, .Function_Arrow:
 		}
 	}
 }

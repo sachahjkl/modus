@@ -310,7 +310,9 @@ palette_value_kind_of :: proc "contextless" (kind: Kind) -> (value_kind: palette
 		value_kind = .Bytes
 	case .Enum:
 		value_kind = .Enum
-	case .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+	case .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Enum_Set, .Flag_Set:
+		// The palette table has no value of a flag set: a row of buttons
+		// chooses one member.
 		value_kind = .None
 	}
 	return value_kind
@@ -1879,7 +1881,7 @@ palette_line_ended :: proc "contextless" () {
 			console_results.draw_record(&sink, value.file, value.detail, value.record)
 		case .Enum:
 			console_results.draw_member(&sink, value.file, value.detail, value.integer)
-		case .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+		case .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Enum_Set, .Flag_Set:
 			// The panel has no drawer for these: the console window shows them.
 			writer.fits = false
 		}

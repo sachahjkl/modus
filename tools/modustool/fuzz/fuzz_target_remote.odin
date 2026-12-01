@@ -498,7 +498,7 @@ fuzz_isolated_call_seeds :: proc(seeds: ^[dynamic][]u8) {
 				arguments[index].record = record
 			case .Handle:
 				arguments[index].integer = 5
-			case .None, .Table, .Bytes, .Enum:
+			case .None, .Table, .Bytes, .Enum, .Enum_Set:
 				// The seeds name no such parameter.
 			}
 		}

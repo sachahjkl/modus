@@ -358,8 +358,11 @@ parse_refusals_with_their_places :: proc(t: ^testing.T) {
 		{"f(1,1,1,1,1,1,1,1,1,1,1,1,1)", .Too_Many_Arguments, 27, "f(1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, !Too_Many_Arguments)"},
 		{"#", .Unexpected, 1, "!Unexpected"},
 		{"1 # 2", .Unexpected, 3, "!Unexpected(1)"},
-		{"1 | 2", .Lone_Bar, 3, "!Lone_Bar(1)"},
+		{"1 |", .Line_Ends_Too_Soon, 4, "(1 | !Line_Ends_Too_Soon)"},
 		{"|", .Lone_Bar, 1, "!Lone_Bar"},
+		{"| .read", .Lone_Bar, 1, "!Lone_Bar"},
+		{".read | | .write", .Lone_Bar, 9, "(.read | !Lone_Bar)"},
+		{".read | > .write", .Unexpected, 9, "(.read | !Unexpected)"},
 		{"1\n+ 2", .Unexpected, 2, "!Unexpected(1)"},
 		{"\xc3\xa9", .Unexpected, 1, "!Unexpected"},
 		{"= 3", .Unexpected, 1, "!Unexpected"},
@@ -674,7 +677,10 @@ parse_native_pipe_and_placeholders :: proc(t: ^testing.T) {
 		{"a |> \"x\"", .Pipe_Not_A_Call},
 		{"a |> (f)", .Pipe_Not_A_Call},
 		{"a |> |> f", .Pipe_Not_A_Call},
-		{"a | f", .Lone_Bar},
+		{"a |> f | g", .Unexpected},
+		{"a |> f || g", .Unexpected},
+		// A pattern of a match is no flag set.
+		{"match x { .read | .write => 1, _ => 2 }", .Match_Arrow_Missing},
 		{"a |> f(_ + 1)", .Placeholder_Not_Whole},
 		{"a |> f((_))", .Placeholder_Not_Whole},
 		{"a |> f({ x = _ })", .Placeholder_Not_Whole},
@@ -687,6 +693,36 @@ parse_native_pipe_and_placeholders :: proc(t: ^testing.T) {
 	for item in refusals {
 		rt := parse_of(item.text)
 		testing.expectf(t, rt.refusal.refusal == item.refusal, "%q: got %v, expected %v", item.text, rt.refusal.refusal, item.refusal)
+	}
+}
+
+// A flag set binds before any other binary operator, and "|>" and "||"
+// keep their meaning, also with no space around them.
+@(test)
+parse_flag_sets :: proc(t: ^testing.T) {
+	Case :: struct {
+		text: string,
+		form: string,
+	}
+	cases := [?]Case {
+		{".read | .write", "(.read | .write)"},
+		{".read|.write", "(.read | .write)"},
+		{".read | .write | .run", "((.read | .write) | .run)"},
+		{"a | b * c", "((a | b) * c)"},
+		{"a * b | c", "(a * (b | c))"},
+		{"a | b + c", "((a | b) + c)"},
+		{"a | b = c | d", "((a | b) = (c | d))"},
+		{"a || b", "(a || b)"},
+		{"a||b", "(a || b)"},
+		{"a | b || c", "((a | b) || c)"},
+		{"a|>f", "(a |> f())"},
+		{"a | b |> f", "((a | b) |> f())"},
+		{"store(\"kiln\", .Read | .Write)", "store(\"kiln\", (.Read | .Write))"},
+	}
+	for item in cases {
+		tree := parse_of(item.text)
+		form := tree_form(tree, tree.root)
+		testing.expectf(t, tree.refusal.refusal == .None && form == item.form, "%q: %v %q, not %q", item.text, tree.refusal.refusal, form, item.form)
 	}
 }
 

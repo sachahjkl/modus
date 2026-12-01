@@ -92,3 +92,29 @@ member_of_argument_refuses_a_value_past_the_enum :: proc(t: ^testing.T) {
 		testing.expect(t, ok && read == member)
 	}
 }
+
+// A word of a set with a bit that names no member is refused: the bit just
+// past the last member, a bit between two members, the highest bit, and
+// each bit. The sets of members come back last, the empty set too.
+@(test)
+set_of_argument_refuses_a_bit_that_names_no_member :: proc(t: ^testing.T) {
+	Right :: enum u8 {
+		Read  = 0,
+		Write = 1,
+		Last  = 63,
+	}
+	With_A_Gap :: enum u8 {
+		First = 0,
+		Third = 2,
+	}
+	for word in ([?]u64{1 << 2, 1 << 62, max(u64), 0b111}) {
+		_, ok := set_of_argument(transmute(bit_set[Right; u64])word)
+		testing.expectf(t, !ok, "the word %b of Right is taken", word)
+	}
+	_, gap_ok := set_of_argument(transmute(bit_set[With_A_Gap; u64])u64(0b010))
+	testing.expect(t, !gap_ok)
+	for set in ([?]bit_set[Right; u64]{{}, {.Read}, {.Read, .Write}, {.Last}, {.Read, .Write, .Last}}) {
+		read, ok := set_of_argument(set)
+		testing.expect(t, ok && read == set)
+	}
+}

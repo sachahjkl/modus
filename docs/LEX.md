@@ -43,7 +43,8 @@ comparison    = coalesce [ ("=" | "!=" | "<" | "<=" | ">" | ">=") coalesce ]
 coalesce      = with_expr [ "??" coalesce ]
 with_expr     = sum { "with" sum }
 sum           = term { ("+" | "-" | "++") term }
-term          = factor { ("*" | "/" | "%") factor }
+term          = set { ("*" | "/" | "%") set }
+set           = factor { "|" factor }
 factor        = ("-" | "!") factor
               | "if" pipeline "then" pipeline "else" pipeline
               | "let" binding { "," binding } "in" pipeline
@@ -106,6 +107,7 @@ Every value of Lex carries one explicit kind (`lex_evaluator.Kind`).
 | `Text` | `"hello ${name}"` | Valid UTF-8 text between double quotes (per `src/md/data/text_encoding.md`, no control characters). Supports `\\`, `\"`, `\$`, `\u{XXXXXX}` (rejecting control characters, surrogates, and values above `0x10FFFF`), and `${expr}` interpolation (formatting `Text`, `Integer`, `Boolean`, `Hash`, and `Member`). |
 | `Hash` | `blake3:<64 lowercase hex>` | Exact 32-byte BLAKE3 digest. Uppercase hex, wrong length, or invalid hex is refused as `Hash_Not_Valid`. |
 | `Enum` / `Member` | `.french`, `.Verify`, or getter call | A member literal `.name` has no enum until its receiving parameter types it. Numbers are refused where an enum is required. |
+| `Enum_Set` / `Flag_Set` | `.read \| .write`, or getter call | A flag set of members of one enum, with no order and no member twice. It has no enum until its receiving parameter `Enum_Set` types it. |
 | `Record` / `Record_Literal` | `{ x = 0, width = 10 }` | Untyped until received by a typed parameter or `with`. Unknown fields, missing fields, and wrong field kinds are refused. |
 | `List` | `[1, 2, 3]`, `[]` | Ordered values of any kind except `None`, `Stream`, and `Record_Input`. Stays inside the evaluation; never crosses an export border. |
 | `Function` | `(x) => x * 2`, `() => 1` | Up to 12 parameters. Captures enclosing `let` bindings and parameters by thunk reference, never by eager copy. |
@@ -117,7 +119,7 @@ Every value of Lex carries one explicit kind (`lex_evaluator.Kind`).
 | `Tree_Ref` | `here()` | A tree reference: the tree hash of the source tree of the current lexicon, typed as a tree. A bare `Hash` names no kind, so only a `Tree_Ref` or a `Module_Ref` is an input of a recipe. |
 | `Recipe_Ref` | `recipe(module(blake3:...), args)` | Lazy build specification identified by its recipe hash. Forcing it does not run a build. |
 | `Follow_Ref` | `follow(publisher, name)` | Publisher-signed release pointer input in a declaration. |
-| `Store_Ref` | `store("kernel", .Read, .Write)` | Store grant specification inside the development field of a lexicon or a plan. |
+| `Store_Ref` | `store("kernel", .Read \| .Write)` | Store grant specification inside the development field of a lexicon or a plan. |
 | `Plan_Value` / `Lexicon_Value` | `plan { ... }`, `lexicon { ... }` | Tagged lazy record values passed to `plans` and `lexicons` services. In the console, a plan given to `plans.apply` or `plans.difference` becomes the rows of the plan, each value typed by the description of its owner ("A plan in the console"). |
 
 ### Integers with units
@@ -142,6 +144,7 @@ Unit arithmetic enforces exact overflow-checked integer conversions with zero si
 - **Comparisons:** `=`, `!=`, `<`, `<=`, `>`, `>=` return a `Boolean`. Equality (`=` and `!=`) compares `Integer`, `Boolean`, `Text`, `Hash`, and `Member` values of matching kinds. Ordering (`<`, `<=`, `>`, `>=`) compares `Integer` and `Text` (lexicographic byte order).
 - **Boolean logic:** `&&`, `||`, and `!` operate strictly on `Boolean` values (non-booleans are refused). `&&` and `||` short-circuit: the right operand is never evaluated when the left determines the result.
 - **List concatenation:** `++` concatenates two `List` values (`[1, 2] ++ [3, 4]` gives `[1, 2, 3, 4]`) and refuses non-list operands.
+- **Flag sets:** `|` joins members of one enum into a flag set: `.read | .write`. It binds before any other binary operator. The set has no order and no member twice: `.read | .write = .write | .read` is `true`, and `.read | .read` is refused (`Set_Member_Twice`). Its receiver types it: a parameter `Enum_Set` takes a set, and one member alone is a set of one. A set given to an `Enum` parameter (`Not_A_Flag_Set`), members of two enums (`Set_Enums_Differ`) and an operand that is no member (`Set_Operand_Kind`) are refused. `.read || .write` is refused: `||` takes `Boolean` values. A set that nothing types is refused as a member is (`Member_No_Type`), and a set crosses no border of a declaration but as the rights of `store` ([`src/md/features/flag_sets.md`](../src/md/features/flag_sets.md)).
 - **Conditionals:** `if condition then first else second` forces `condition`, refuses any non-`Boolean` result (`Condition_Not_Boolean`), and forces only the chosen branch.
 - **Bindings and record destructuring (`let ... in ...`, function parameters):**
   ```lex
@@ -191,7 +194,7 @@ a |> f(by = _)  // rewrites to: f(by = a)
 **Native parsing.** The parser parses `|>` and `_` directly into `Pipe` and `Placeholder` AST nodes with zero source rewriting and no stage limit, preserving exact original byte spans for diagnostics. In `g() |> f(h(), _)`, argument 1 (`h()`) forces before argument 2 (`g()`).
 
 **Refusals before any call runs:**
-- `|` alone is not an operator; write `|>` for pipes or `||` for logical OR.
+- `|` alone joins a flag set ("Operators"); `|>` is the pipe and `||` the logical OR, also with no space: `a|>f` is a pipe and `a|b` a set. A `|` with no left operand is refused (`Lone_Bar`).
 - Missing left operand (`|> f`), missing right stage (`a |>`), or non-call right stage (`a |> 12`).
 - `_` used as part of a larger expression (`a |> f(_ + 1)`), repeated twice in one call (`a |> f(_, _)`), placed inside a nested call (`a |> f(g(_))`), or used without a preceding `|>`.
 
@@ -279,7 +282,7 @@ Declarations describe a whole system, session, or lexicon as one lazy value in a
 | `lexicon { ... }` | Tagged lexicon record with `source`, `inputs`, `outputs`, and `development` |
 | `follow(publisher, name)` | Release pointer input signed by a trusted publisher key from `keys` |
 | `here()` | A tree reference (`Tree_Ref`): the tree hash of the current lexicon source tree |
-| `store(name, .Read, .Write)` | Store access grant declared in the development field of a lexicon or a plan |
+| `store(name, .Read \| .Write)` | Store access grant declared in the development field of a lexicon or a plan |
 
 ### Writing a lexicon (`lexicon.lex`) and its pins (`pins.lex`)
 
@@ -300,7 +303,7 @@ lexicon {
   },
   development = {
     modules = [catalog.odin, catalog.nasm, catalog.qemu],
-    stores  = [store("kernel", .Read, .Write)],
+    stores  = [store("kernel", .Read | .Write)],
   },
 }
 ```

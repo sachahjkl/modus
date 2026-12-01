@@ -561,7 +561,7 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 		return hash_value_stream(ws, h, ws.evaluation.tagged_records[idx], depth + 1)
 	case .Function:
 		return false, true
-	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Enum:
+	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Enum, .Enum_Set, .Flag_Set:
 		return false, false
 	}
 	return false, false

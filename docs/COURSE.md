@@ -302,7 +302,7 @@ in
     },
     development = {
       modules = [catalog.modules.host],
-      stores  = [store("db_browser", .read, .write)],
+      stores  = [store("db_browser", .Read | .Write)],
     },
   }
 ```
@@ -310,7 +310,7 @@ in
 - `here()` binds the lexicon folder by its canonical BLAKE3 tree hash.
 - `default_build with { heap = 4 MiB }` overrides a typed size unit with strict field checking.
 - `recipe(...)` pins the exact builder module and inputs.
-- `store("db_browser", .read, .write)` states the exact storage scope for a lexicon console.
+- `store("db_browser", .Read | .Write)` states the exact storage scope for a lexicon console.
 
 ### Step 2: One-step `lexicons.install` and the four `recipes.*` steps
 

@@ -766,6 +766,7 @@ compile_expr :: proc "contextless" (c: ^Compiler, node_idx: lex_parser.Node_Inde
 		case .Divide:           vm_op = .Div
 		case .Remainder:        vm_op = .Rem
 		case .List_Concat:      vm_op = .List_Concat
+		case .Flag_Set:         vm_op = .Flag_Set
 		case .Equal:            vm_op = .Eq
 		case .Not_Equal:        vm_op = .Neq
 		case .Less:             vm_op = .Lt

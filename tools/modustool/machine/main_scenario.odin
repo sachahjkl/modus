@@ -1054,12 +1054,15 @@ scenario := [?]Step {
 	// The pipe operator: the value on its left is the first argument of the
 	// call on its right, so this line is the line with calls in calls
 	// columns(where(processes(), name = "console"), name, slot). A '|'
-	// alone is no operator: its line fails before any call.
+	// with nothing on its left fails before any call, and a '|' joins
+	// members into a flag set, never a number.
 	{kind = .Type, text = "processes() |> where(name = \"console\") |> columns(name, slot)"},
 	{kind = .Wait, text = "[console] name     slot"},
 	{kind = .Wait, text = "[console] 1 row of Process"},
-	{kind = .Type, text = "processes() | rows"},
-	{kind = .Wait, text = "[console] error: \"|\" is no operator: the pipe operator is \"|>\""},
+	{kind = .Type, text = "| rows"},
+	{kind = .Wait, text = "[console] error: \"|\" has no value on its left: \"|>\" is the pipe, and \"|\" joins members into a flag set"},
+	{kind = .Type, text = ".read | 1"},
+	{kind = .Wait, text = "[console] error: \"|\" joins members into a flag set, and does not take Integer"},
 
 	// Revocation. The console revokes what it lent at the end of each
 	// call: the mapping that the module kept is gone, and the next read

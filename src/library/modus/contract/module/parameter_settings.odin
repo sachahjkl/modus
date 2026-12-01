@@ -89,9 +89,10 @@ parameter_optional :: proc "contextless" (function: Function, index: int) -> boo
 // Record, a Table and Bytes are places that the callee reads or writes in
 // the memory of the caller, and have no value to leave out.
 optional_type_allowed :: proc "contextless" (type: Type) -> bool {
-	#partial switch type {
-	case .Integer, .Handle, .Enum, .Text:
+	switch type {
+	case .Integer, .Handle, .Enum, .Enum_Set, .Text:
 		return true
+	case .None, .Record, .Table, .Bytes:
 	}
 	return false
 }

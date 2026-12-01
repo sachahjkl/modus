@@ -1013,14 +1013,15 @@ load_on_host :: proc(name: string, imports: []Host_Module) -> (loaded: Host_Modu
 // file, and compares it with the source of the module.
 test_descriptions :: proc() -> bool {
 	type_names := [module.Type]string {
-		.None    = "None",
-		.Integer = "Integer",
-		.Text    = "Text",
-		.Record  = "Record",
-		.Handle  = "Handle",
-		.Table   = "Table",
-		.Bytes   = "Bytes",
-		.Enum    = "Enum",
+		.None     = "None",
+		.Integer  = "Integer",
+		.Text     = "Text",
+		.Record   = "Record",
+		.Handle   = "Handle",
+		.Table    = "Table",
+		.Bytes    = "Bytes",
+		.Enum     = "Enum",
+		.Enum_Set = "Enum_Set",
 	}
 	defer free_all(context.temp_allocator)
 	for build in foundation.module_descriptions() {

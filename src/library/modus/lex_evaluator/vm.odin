@@ -686,7 +686,7 @@ value_to_host :: proc "contextless" (eval: ^Evaluation, v: Value) -> Host_Value 
 			return {kind = .Store_Ref, text = value_text(eval, st.name), integer = i64(st.rights_off), detail = st.rights_len, vm_value = v}
 		}
 		return {kind = .Store_Ref, vm_value = v}
-	case .Record, .Table, .Bytes, .Stream, .Record_Input, .Enum:
+	case .Record, .Table, .Bytes, .Stream, .Record_Input, .Enum, .Enum_Set:
 		idx := int(v.data)
 		if idx >= 0 && idx < eval.host_obj_count {
 			obj := eval.host_objs[idx]
@@ -702,7 +702,7 @@ value_to_host :: proc "contextless" (eval: ^Evaluation, v: Value) -> Host_Value 
 			}
 		}
 		return {kind = v.kind, detail = v.meta, vm_value = v}
-	case .Record_Literal, .Record_With, .Member, .Function, .Recipe_Ref, .Plan_Value, .Lexicon_Value:
+	case .Record_Literal, .Record_With, .Member, .Function, .Recipe_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set:
 		return {kind = v.kind, integer = i64(v.data), detail = v.meta, vm_value = v}
 	}
 	return {}
@@ -739,7 +739,7 @@ host_to_value :: proc "contextless" (eval: ^Evaluation, hv: Host_Value) -> (v: V
 		eval.host_objs[idx] = {text = hv.text}
 		eval.host_obj_count += 1
 		return {kind = .Text, flags = u8(Text_Storage.Host), meta = u32(len(hv.text)), data = u64(idx)}, true
-	case .Record, .Table, .Bytes, .Stream, .Record_Input, .Enum:
+	case .Record, .Table, .Bytes, .Stream, .Record_Input, .Enum, .Enum_Set:
 		if eval.host_obj_count >= len(eval.host_objs) {
 			return {}, false
 		}
@@ -764,7 +764,7 @@ host_to_value :: proc "contextless" (eval: ^Evaluation, hv: Host_Value) -> (v: V
 			return hv.vm_value, true
 		}
 		return {kind = hv.kind, meta = hv.detail}, true
-	case .Record_Literal, .Record_With, .Member, .Function, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+	case .Record_Literal, .Record_With, .Member, .Function, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set:
 		if hv.vm_value.kind == hv.kind {
 			return hv.vm_value, true
 		}
@@ -920,7 +920,7 @@ lazy_record_base_shape :: proc "contextless" (eval: ^Evaluation, v: Value) -> (s
 			cur = eval.tagged_records[idx]
 		case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input,
 		     .Enum, .Member, .Function, .List, .Hash, .Boolean, .Module_Ref, .Recipe_Ref,
-		     .Follow_Ref, .Store_Ref, .Tree_Ref:
+		     .Follow_Ref, .Store_Ref, .Tree_Ref, .Enum_Set, .Flag_Set:
 			return 0, false
 		}
 	}
@@ -954,7 +954,7 @@ lazy_record_import_owner :: proc "contextless" (eval: ^Evaluation, v: Value) -> 
 			cur = eval.tagged_records[idx]
 		case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input,
 		     .Enum, .Member, .Function, .List, .Hash, .Boolean, .Module_Ref, .Recipe_Ref,
-		     .Follow_Ref, .Store_Ref, .Tree_Ref:
+		     .Follow_Ref, .Store_Ref, .Tree_Ref, .Enum_Set, .Flag_Set:
 			return -1
 		}
 	}
@@ -1002,7 +1002,7 @@ lazy_record_lookup_thunk :: proc "contextless" (eval: ^Evaluation, v: Value, sym
 			cur = eval.tagged_records[idx]
 		case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input,
 		     .Enum, .Member, .Function, .List, .Hash, .Boolean, .Module_Ref, .Recipe_Ref,
-		     .Follow_Ref, .Store_Ref, .Tree_Ref:
+		     .Follow_Ref, .Store_Ref, .Tree_Ref, .Enum_Set, .Flag_Set:
 			return NO_THUNK, false
 		}
 	}
@@ -1164,6 +1164,10 @@ line_force_value :: proc "contextless" (eval: ^Evaluation) -> (value: Value, ok:
 		if untyped.kind == .Member {
 			return refuse(eval, {refusal = .Member_No_Type, chunk_id = untyped.aux, node = lex_parser.Node_Index(i32(u32(untyped.data)))})
 		}
+		// A flag set that no parameter typed: its first member names the place.
+		if members := flag_set_members_of(eval, untyped); len(members) > 0 {
+			return refuse(eval, {refusal = .Member_No_Type, chunk_id = members[0].aux, node = lex_parser.Node_Index(i32(u32(members[0].data)))})
+		}
 	}
 	eval.root_forced = true
 	eval.root_value = val
@@ -1242,11 +1246,11 @@ field_force :: proc "contextless" (eval: ^Evaluation, base: Value, field_name: s
 	return refuse(eval, {refusal = .Field_Unknown, chunk_id = chunk_id, node = node_idx, field = field_name, left_kind = base.kind})
 }
 
-// untyped_find finds the first untyped Record_Literal or Member inside a
-// console result (or nested List).
+// untyped_find finds the first untyped Record_Literal, Member or flag set
+// inside a console result (or nested List).
 @(private)
 untyped_find :: proc "contextless" (eval: ^Evaluation, value: Value, depth: int) -> Value {
-	if value.kind == .Record_Literal || value.kind == .Record_With || value.kind == .Member {
+	if value.kind == .Record_Literal || value.kind == .Record_With || value.kind == .Member || value.kind == .Flag_Set {
 		return value
 	}
 	if value.kind != .List || depth > 64 {
@@ -1681,6 +1685,15 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			rv := eval.reg_stack[reg_base + int(inst_c(inst))]
 			res, lok := vm_list_concat(eval, lv, rv, frame.chunk_id, node_idx)
 			if !lok {
+				return false
+			}
+			eval.reg_stack[reg_base + a] = res
+
+		case .Flag_Set:
+			lv := eval.reg_stack[reg_base + int(inst_b(inst))]
+			rv := eval.reg_stack[reg_base + int(inst_c(inst))]
+			res, sok := vm_flag_set(eval, lv, rv, frame.chunk_id, node_idx)
+			if !sok {
 				return false
 			}
 			eval.reg_stack[reg_base + a] = res
@@ -2945,7 +2958,7 @@ vm_compare :: proc "contextless" (eval: ^Evaluation, op: Opcode, left, right: Va
 	case .Ge:  cmp_op, parser_op = .Ge,  .Greater_Or_Equal
 	case .Nop, .Move, .Load_None, .Load_Bool, .Load_Int_Imm, .Load_Const,
 	     .Get_Upval, .Get_Let, .Let_Enter, .Neg, .Not, .Add, .Sub, .Mul, .Div, .Rem,
-	     .List_Concat, .Jmp, .Jmp_If_False, .Jmp_If_False_Keep, .Jmp_If_True_Keep,
+	     .List_Concat, .Flag_Set, .Jmp, .Jmp_If_False, .Jmp_If_False_Keep, .Jmp_If_True_Keep,
 	     .Check_Bool, .Closure, .Check_Call, .Call, .Tail_Call, .Call_Builtin,
 	     .Call_Site, .Ret, .Make_Record, .Get_Field, .Try_Get_Field, .With,
 	     .Make_Rec_Comp, .Destructure, .Set_Let_Val, .Match_Eq,
@@ -3021,6 +3034,31 @@ vm_compare :: proc "contextless" (eval: ^Evaluation, op: Opcode, left, right: Va
 			return false, false
 		}
 		same := left.meta == right.meta
+		return op == .Eq ? same : !same, true
+	case .Flag_Set:
+		// Each untyped set keeps its members in one order, so two sets of
+		// the same members are equal whatever order the text gave.
+		if is_order {
+			refuse(eval, {refusal = .Operator_Kinds, chunk_id = chunk_id, node = node_idx, operator = parser_op, left_kind = left.kind, right_kind = right.kind})
+			return false, false
+		}
+		left_members := flag_set_members_of(eval, left)
+		right_members := flag_set_members_of(eval, right)
+		same := len(left_members) == len(right_members)
+		for index in 0 ..< len(left_members) {
+			if !same {
+				break
+			}
+			same = left_members[index].meta == right_members[index].meta
+		}
+		return op == .Eq ? same : !same, true
+	case .Enum_Set:
+		if is_order {
+			refuse(eval, {refusal = .Operator_Kinds, chunk_id = chunk_id, node = node_idx, operator = parser_op, left_kind = left.kind, right_kind = right.kind})
+			return false, false
+		}
+		left_host, right_host := value_to_host(eval, left), value_to_host(eval, right)
+		same := left_host.integer == right_host.integer && module.enums_equal(left_host.file, left_host.detail, right_host.file, right_host.detail)
 		return op == .Eq ? same : !same, true
 	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Record_With, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 	}
@@ -3498,9 +3536,21 @@ vm_match_eq :: proc "contextless" (eval: ^Evaluation, left, right: Value, chunk_
 		return lok && rok && lh == rh, true
 	case .Member:
 		return left.meta == right.meta, true
+	case .Flag_Set:
+		left_members := flag_set_members_of(eval, left)
+		right_members := flag_set_members_of(eval, right)
+		if len(left_members) != len(right_members) {
+			return false, true
+		}
+		for index in 0 ..< len(left_members) {
+			if left_members[index].meta != right_members[index].meta {
+				return false, true
+			}
+		}
+		return true, true
 	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal,
 	     .Enum, .Function, .List, .Record_With, .Recipe_Ref, .Follow_Ref, .Store_Ref,
-	     .Plan_Value, .Lexicon_Value:
+	     .Plan_Value, .Lexicon_Value, .Enum_Set:
 		return false, true
 	}
 	return false, true
@@ -3850,10 +3900,28 @@ call_site_border_check :: #force_no_inline proc "contextless" (
 		}
 		return converted, true
 	}
-	if val_vm.kind == .Member {
+	if val_vm.kind == .Member || val_vm.kind == .Flag_Set || val_vm.kind == .Enum_Set || val_vm.kind == .Enum {
 		_, _, sig, sok := call_site_resolve_callee(eval, chunk_id, site, name, fn_val)
 		if !sok {
 			return {}, false
+		}
+		receiver := Kind.None
+		receiver_file: []u8
+		receiver_detail: u32
+		if slot < param_count {
+			receiver, receiver_file, receiver_detail = sig.kinds[slot], sig.files[slot], sig.details[slot]
+		}
+		// A set is typed by an Enum_Set parameter alone; one member, typed
+		// or not, given to one is a set of one.
+		if receiver == .Enum_Set && receiver_file != nil {
+			return flag_set_typed(eval, val_vm, receiver_file, receiver_detail, chunk_id, sarg.val_node, name, slot + 1)
+		}
+		if val_vm.kind == .Flag_Set || val_vm.kind == .Enum_Set {
+			refuse(eval, {refusal = .Not_A_Flag_Set, chunk_id = chunk_id, node = sarg.val_node, command = name, parameter = slot + 1, left_kind = val_vm.kind, right_kind = receiver, file = receiver_file, detail = receiver_detail})
+			return {}, false
+		}
+		if val_vm.kind == .Enum {
+			return val_vm, true
 		}
 		if slot >= param_count || sig.kinds[slot] != .Enum || sig.files[slot] == nil {
 			rk := slot < param_count ? sig.kinds[slot] : Kind.None
@@ -3986,7 +4054,8 @@ vm_exec_call_site :: #force_no_inline proc "contextless" (eval: ^Evaluation, fra
 					return false
 				}
 			} else if sarg.is_member {
-				if slot >= param_count || sig.kinds[slot] != .Enum || sig.files[slot] == nil {
+				// One member alone is a set of one for an Enum_Set parameter.
+				if slot >= param_count || (sig.kinds[slot] != .Enum && sig.kinds[slot] != .Enum_Set) || sig.files[slot] == nil {
 					rk := slot < param_count ? sig.kinds[slot] : Kind.None
 					refuse(eval, {refusal = .Member_No_Type, chunk_id = frame.chunk_id, node = sarg.val_node, command = name, parameter = slot + 1, right_kind = rk})
 					return false
@@ -4467,7 +4536,7 @@ literal_type_to_record :: proc "contextless" (eval: ^Evaluation, lit_val: Value,
 				return {}, false
 			}
 			copy(bytes[int(item.offset):int(item.offset) + 32], hash_bytes[:])
-		case .None, .Record, .Table, .Enum:
+		case .None, .Record, .Table, .Enum, .Enum_Set:
 			refuse(eval, {refusal = .Literal_Field_Kind, chunk_id = rec.chunk_id, node = fnode, field = fname, field_item = item, left_kind = fval.kind, file = file, detail = detail})
 			return {}, false
 		}
@@ -4493,7 +4562,7 @@ record_field_value :: proc "contextless" (value: Host_Value, name: string) -> (r
 			return {kind = .Text, text = module.field_text(value.record, item)}, true
 		case .Bytes:
 			return {kind = .Bytes, record = module.field_bytes(value.record, item)}, true
-		case .None, .Record, .Table, .Enum:
+		case .None, .Record, .Table, .Enum, .Enum_Set:
 			return {}, false
 		}
 	}

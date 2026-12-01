@@ -35,6 +35,7 @@ Opcode :: enum u8 {
 	Div,               // R[A] = R[B] / R[C]
 	Rem,               // R[A] = R[B] % R[C]
 	List_Concat,       // R[A] = R[B] ++ R[C] (List ++ List)
+	Flag_Set,          // R[A] = R[B] | R[C] (members and flag sets)
 	Eq,                // R[A] = (R[B] == R[C])
 	Neq,               // R[A] = (R[B] != R[C])
 	Lt,                // R[A] = (R[B] <  R[C])
@@ -149,6 +150,7 @@ OPCODES_IN_ORDER := [len(Opcode)]Opcode {
 	.Div,
 	.Rem,
 	.List_Concat,
+	.Flag_Set,
 	.Eq,
 	.Neq,
 	.Lt,

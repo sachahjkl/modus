@@ -26,11 +26,12 @@ Token_Kind :: enum u8 {
 	Text_Unfinished = 4, // A quote and the rest of the line: no end quote yet.
 	Operator        = 5, // One byte of OPERATOR_BYTES: an operator of two bytes, as "<=", is two tokens.
 	Arrow           = 6, // '->'.
-	Unknown         = 7, // One byte of no other token. A '|' with no '>' after it is one.
+	Unknown         = 7, // One byte of no other token.
 	Pipe            = 8, // '|>': the value on its left is the first argument of the call on its right.
 	Member          = 9, // A '.', then a name: a member of an enum, `.french`, which the parameter that receives it names.
 	Function_Arrow  = 10, // '=>': between the parameters of a function and its body.
 	Hash            = 11, // A BLAKE3 hash literal: "blake3:" followed by 64 lowercase hexadecimal digits.
+	Bar             = 12, // A '|' that neither '>' nor '|' follows: it joins members into a flag set, `.read | .write`.
 }
 
 HASH_PREFIX :: "blake3:"
@@ -272,6 +273,8 @@ token_next :: proc "contextless" (text: string, position: int, multiline := fals
 		return {kind = .Pipe, start = start, end = start + 2}
 	case character == '|' && start + 1 < len(text) && text[start + 1] == '|':
 		return {kind = .Operator, start = start, end = start + 2}
+	case character == '|':
+		return {kind = .Bar, start = start, end = start + 1}
 	case character == '&' && start + 1 < len(text) && text[start + 1] == '&':
 		return {kind = .Operator, start = start, end = start + 2}
 	case character == '+' && start + 1 < len(text) && text[start + 1] == '+':
@@ -511,7 +514,7 @@ line_runs :: proc "contextless" (text: string, first: int, caret: int, lookup: N
 			count = run_add(runs, count, token.start, token.end, .Text)
 		case .Text_Unfinished:
 			count = run_add(runs, count, token.start, token.end, .Text_Unfinished)
-		case .Operator, .Pipe, .Function_Arrow:
+		case .Operator, .Pipe, .Bar, .Function_Arrow:
 			count = run_add(runs, count, token.start, token.end, .Operator)
 		case .Arrow:
 			count = run_add(runs, count, token.start, token.end, .Arrow)
@@ -1007,7 +1010,7 @@ signature_runs :: proc "contextless" (text: string, first: int, runs: []terminal
 			}
 		case .Member:
 			kind = .Parameter
-		case .Unknown, .Pipe, .Function_Arrow:
+		case .Unknown, .Pipe, .Bar, .Function_Arrow:
 			if place == .Words {
 				kind = .Words
 			}

@@ -726,6 +726,42 @@ enum_of :: proc(state: ^Describe_State, type: ^ast.Expr) -> (number: u32, is_enu
 	return u32(len(state.enum_descriptions)), true, true
 }
 
+// enum_set_of reads a flag set (src/md/features/flag_sets.md): the type
+// bit_set[Name; u64], with Name an enum of the package, whose members have
+// values from 0 to 63, as a call carries the set in one register. is_set is
+// false for a type that is no bit_set; ok is false, with a line, for a
+// bit_set of another form.
+@(private = "file")
+enum_set_of :: proc(state: ^Describe_State, path: string, type: ^ast.Expr) -> (number: u32, is_set, ok: bool) {
+	set, is_bit_set := type.derived.(^ast.Bit_Set_Type)
+	if !is_bit_set {
+		return 0, false, false
+	}
+	word_ok := false
+	if set.underlying != nil {
+		if underlying, is_name := set.underlying.derived.(^ast.Ident); is_name {
+			word_ok = underlying.name == "u64"
+		}
+	}
+	if !word_ok {
+		return 0, true, describe_fail(path, type, "a flag set is bit_set[Name; u64]: the call carries it in one register of 64 bits")
+	}
+	enum_number, is_enum, enum_ok := enum_of(state, set.elem)
+	if !is_enum {
+		return 0, true, describe_fail(path, type, "a flag set is bit_set[Name; u64], with Name an enum with a backing type")
+	}
+	if !enum_ok {
+		return 0, true, false
+	}
+	described := state.enum_descriptions[enum_number - 1]
+	for member in described.members {
+		if member.value < 0 || member.value > module.ENUM_SET_MEMBER_VALUE_MOST {
+			return 0, true, describe_fail(path, type, "the enum %s of a flag set: the value %d of %s is outside 0 to %d, so no bit of a word holds it", described.name, member.value, member.name, module.ENUM_SET_MEMBER_VALUE_MOST)
+		}
+	}
+	return enum_number, true, true
+}
+
 // text_size reads a type [N]u8: a Text field of N bytes. is_text is false
 // for another type.
 @(private = "file")
@@ -1266,6 +1302,13 @@ describe_file :: proc(file: ^ast.File, list: ^[dynamic]Export_Description, state
 					kind, detail = .Enum, number
 					break
 				}
+				if number, is_set, set_ok := enum_set_of(state, path, field.type); is_set {
+					if !set_ok {
+						return false
+					}
+					kind, detail = .Enum_Set, number
+					break
+				}
 				if table_kind, number, table_direction, is_parameter, parameter_ok := table_parameter(state, field.type); is_parameter {
 					if !parameter_ok {
 						return describe_fail(path, field, "%s: a table parameter is ^Table_To_Read(Name), ^Table_To_Change(Name) or ^Table_To_Append(Name), with Name a struct with no handle, or ^Bytes_To_Read, ^Bytes_To_Change or ^Bytes_To_Append", name)
@@ -1313,7 +1356,7 @@ describe_file :: proc(file: ^ast.File, list: ^[dynamic]Export_Description, state
 						return describe_fail(path, field, "%s: the parameter %s%s comes just before the parameter %s, alone in its declaration", name, presence_of, PRESENCE_SUFFIX, presence_of)
 					}
 					if !module.optional_type_allowed(kind) {
-						return describe_fail(path, field, "%s: the parameter %s is optional, and only an Integer, a Handle, an Enum or a Text can be: a Record, a Table and Bytes are places in the memory of the caller", name, parameter.name)
+						return describe_fail(path, field, "%s: the parameter %s is optional, and only an Integer, a Handle, an Enum, a flag set or a Text can be: a Record, a Table and Bytes are places in the memory of the caller", name, parameter.name)
 					}
 					need, presence_of = .Optional, ""
 				}
@@ -1328,13 +1371,20 @@ describe_file :: proc(file: ^ast.File, list: ^[dynamic]Export_Description, state
 			return describe_fail(path, declaration, "%s: the parameter %s%s names no parameter after it", name, presence_of, PRESENCE_SUFFIX)
 		}
 		result_enum: u32
-		result_is_enum := false
+		result_is_enum, result_is_set := false, false
 		if result_text != "" && result_text != "i64" && description.result == .None {
 			number, is_enum, enum_ok := enum_of(state, type.results.list[0].type)
 			if is_enum && !enum_ok {
 				return false
 			}
 			result_enum, result_is_enum = number, is_enum
+			if !is_enum {
+				set_number, is_set, set_ok := enum_set_of(state, path, type.results.list[0].type)
+				if is_set && !set_ok {
+					return false
+				}
+				result_enum, result_is_set = set_number, is_set
+			}
 		}
 		switch {
 		case description.result == .Record:
@@ -1343,6 +1393,8 @@ describe_file :: proc(file: ^ast.File, list: ^[dynamic]Export_Description, state
 			}
 		case result_is_enum:
 			description.result, description.result_detail = .Enum, result_enum
+		case result_is_set:
+			description.result, description.result_detail = .Enum_Set, result_enum
 		case result_text == "i64":
 			if description.result != .Text && description.result != .Table {
 				description.result = .Integer
@@ -1363,7 +1415,7 @@ describe_file :: proc(file: ^ast.File, list: ^[dynamic]Export_Description, state
 		if returns_outcome && description.error_record == 0 {
 			return describe_fail(path, declaration, "%s gives a call outcome, so it can fail: its last parameter is the error record, error: ^errors.Error_Record", name)
 		}
-		if returns_outcome && description.result == .Enum {
+		if returns_outcome && (description.result == .Enum || description.result == .Enum_Set) {
 			return describe_fail(path, declaration, "%s can fail: the value of the pair is an i64", name)
 		}
 		if len(parameters) > module.PARAMETER_CAPACITY {
@@ -1449,8 +1501,8 @@ parameter_attributes_read :: proc(path: string, declaration: ^ast.Value_Decl, de
 		switch {
 		case index < 0:
 			return describe_fail(path, declaration, "%s: the attribute %s names %q, which is no parameter", description.name, foundation.ENUM_GETTERS_ATTRIBUTE_NAME, parameter_name)
-		case description.parameters[index] != .Enum:
-			return describe_fail(path, declaration, "%s: the attribute %s names %s, which is no enum: a getter gives the member in use of an enum parameter", description.name, foundation.ENUM_GETTERS_ATTRIBUTE_NAME, parameter_name)
+		case description.parameters[index] != .Enum && description.parameters[index] != .Enum_Set:
+			return describe_fail(path, declaration, "%s: the attribute %s names %s, which is no enum and no flag set: a getter gives the member or the set in use of its parameter", description.name, foundation.ENUM_GETTERS_ATTRIBUTE_NAME, parameter_name)
 		case description.getter_names[index] != "":
 			return describe_fail(path, declaration, "%s: the attribute %s names %s twice", description.name, foundation.ENUM_GETTERS_ATTRIBUTE_NAME, parameter_name)
 		case getter_name == "":
@@ -1611,8 +1663,8 @@ enum_getters_resolve :: proc(exports: []Export_Description, enums: []Enum_Descri
 				return false
 			}
 			found := exports[getter]
-			if len(found.parameters) != 0 || found.error_record != 0 || found.result != .Enum {
-				fmt.eprintfln("modustool: describe %s(%d): %s: the getter %s of the parameter %s must take no parameter, give no error record, and give the enum of the parameter", item.file, item.line, item.name, getter_name, item.names[index])
+			if len(found.parameters) != 0 || found.error_record != 0 || found.result != item.parameters[index] {
+				fmt.eprintfln("modustool: describe %s(%d): %s: the getter %s of the parameter %s must take no parameter, give no error record, and give the type of the parameter: its enum, or its flag set", item.file, item.line, item.name, getter_name, item.names[index])
 				return false
 			}
 			enum_number := item.details[index]
@@ -2069,7 +2121,7 @@ field_value :: proc(record: []u8, item: module.Field) -> string {
 		return strings.clone(text, context.temp_allocator)
 	}
 	switch type {
-	case .None, .Record, .Table, .Enum:
+	case .None, .Record, .Table, .Enum, .Enum_Set:
 		// record_type refuses a field of these types: it has no value.
 	case .Bytes:
 		bytes := module.field_bytes(record, item)

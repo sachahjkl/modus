@@ -105,8 +105,8 @@ getter_of :: proc(enum_index: u32) -> Function {
 	return {result = u8(Type.Enum), result_detail = enum_index}
 }
 
-// A byte of a type past Enum names no type: the first one past the last
-// member, and the largest byte.
+// A byte of a type past the last type names no type: the first one past
+// the last member, and the largest byte.
 @(test)
 a_type_byte_past_enum_is_refused :: proc(t: ^testing.T) {
 	for word in ([2]u8{u8(max(Type)) + 1, max(u8)}) {
@@ -115,6 +115,75 @@ a_type_byte_past_enum_is_refused :: proc(t: ^testing.T) {
 	}
 	type, ok := type_of_word(u8(Type.Enum))
 	testing.expect(t, ok && type == .Enum)
+	type, ok = type_of_word(8)
+	testing.expect(t, ok && type == .Enum_Set)
+}
+
+// An Enum_Set names an enum whose members have values from 0 to 63
+// (src/md/features/flag_sets.md): a value of 64, or below 0, is refused for
+// a parameter and for a result. The getter of an Enum_Set gives an
+// Enum_Set, and the getter of an Enum an Enum. A word of a set holds the
+// bits of the members of its enum alone.
+@(test)
+an_enum_set_of_values_past_a_word_is_refused :: proc(t: ^testing.T) {
+	set_setter_of :: proc(enum_index, getter: u32) -> Function {
+		function := setter_of(enum_index, getter, false)
+		function.parameters[0] = u8(Type.Enum_Set)
+		return function
+	}
+	set_getter_of :: proc(enum_index: u32) -> Function {
+		return {result = u8(Type.Enum_Set), result_detail = enum_index}
+	}
+	enums := []Test_Enum {
+		{"Right", 1, true, {{"read", 0}, {"write", 1}, {"run", 63}}, {}},
+		{"Wide", 1, true, {{"low", 0}, {"high", 64}}, {}},
+		{"Signed", 1, false, {{"low", -1}, {"high", 1}}, {}},
+		{"Font", 4, true, FONT_MEMBERS[:], {}},
+	}
+	Case :: struct {
+		functions: []Function,
+		problem:   Enum_Problem,
+		parameter: int,
+	}
+	cases := [?]Case {
+		{{set_setter_of(2, 0)}, .Bad_Member_Value, 0},
+		{{set_setter_of(3, 0)}, .Bad_Member_Value, 0},
+		{{set_getter_of(2)}, .Bad_Member_Value, -1},
+		{{set_getter_of(3)}, .Bad_Member_Value, -1},
+		{{set_setter_of(1, 2), getter_of(1)}, .Bad_Getter, 0},
+		{{setter_of(1, 2, false), set_getter_of(1)}, .Bad_Getter, 0},
+		{{set_setter_of(1, 2), set_getter_of(4)}, .Getter_Type, 0},
+		{{set_setter_of(0, 0)}, .No_Enum, 0},
+		{{set_setter_of(5, 0)}, .No_Enum, 0},
+	}
+	for item in cases {
+		file := file_of(item.functions, enums)
+		described, _ := function(file, 1)
+		parameter, problem := function_enums_check(file, described)
+		testing.expectf(t, problem == item.problem && parameter == item.parameter, "%v gives %v at %d, not %v at %d", item.functions, problem, parameter, item.problem, item.parameter)
+	}
+	// An Enum of the same enum keeps its values past a word.
+	file := file_of({setter_of(2, 0, false), set_setter_of(1, 3), set_getter_of(1), set_getter_of(4)}, enums)
+	described, _ := function(file, 1)
+	_, enum_problem := function_enums_check(file, described)
+	testing.expect_value(t, enum_problem, Enum_Problem.None)
+	// The words of a set: a bit of no member, the bit past the members,
+	// and the highest bit of no member are refused; the bits of members
+	// are taken, with the empty set and the bit 63.
+	right, _ := enum_type(file, 1)
+	for bits in ([3]u64{0b100, 1 << 62, max(u64)}) {
+		testing.expectf(t, !enum_set_bits_fit(file, right, bits), "the bits %b are taken", bits)
+	}
+	for bits in ([4]u64{0, 0b11, 1 << 63, 0b11 | 1 << 63}) {
+		testing.expectf(t, enum_set_bits_fit(file, right, bits), "the bits %b are refused", bits)
+	}
+	// The successes come last: a set with a getter of its set, and a set
+	// result.
+	for export in ([2]u32{2, 3}) {
+		set_function, _ := function(file, export)
+		_, problem := function_enums_check(file, set_function)
+		testing.expectf(t, problem == .None, "the export %d is refused: %v", export, problem)
+	}
 }
 
 // Each rule of an enum refuses its edges: the size, the reserved bytes,

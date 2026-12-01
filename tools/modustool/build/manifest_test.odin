@@ -117,6 +117,43 @@ export add_pair
 	testing.expect_value(t, add_pair.error_record, u32(2))
 }
 
+// A flag set parameter and result (src/md/features/flag_sets.md): the type
+// Enum_Set with the detail of an Enum, optional, with a getter that gives
+// the set in use; member values at the edges 0 and 63 are taken.
+@(test)
+manifest_parse_enum_set :: proc(t: ^testing.T) {
+	source := `
+module: rights_c
+about: Rights of a store.
+
+enum Right u8
+  member read = 0
+  member write = 1
+  member last = 63
+
+export rights_now
+  about: The rights in use.
+  result: enum_set(Right)
+
+export allow
+  about: Allow the rights.
+  param rights: enum_set(Right) optional getter=rights_now
+  result: integer
+`
+	manifest, problem := manifest_parse(source)
+	testing.expect_value(t, problem, "")
+	if problem != "" {
+		return
+	}
+	rights_now := manifest.description.exports[0]
+	testing.expect_value(t, rights_now.result, module.Type.Enum_Set)
+	testing.expect_value(t, rights_now.result_detail, u32(1))
+	allow := manifest.description.exports[1]
+	testing.expect_value(t, allow.parameters[0], module.Type.Enum_Set)
+	enum_index, getter := module.enum_detail_of(allow.details[0])
+	testing.expect(t, enum_index == 1 && getter == 1 && allow.needs[0] == .Optional)
+}
+
 // An export that can fail and has no value gives its call outcome alone: an
 // error record with no result, or with a record result, is accepted.
 @(test)
@@ -225,9 +262,15 @@ manifest_parse_refusals :: proc(t: ^testing.T) {
 		{"entry with parameter", "module: m\nabout: Ok.\nexport entry\n  param x: integer\n", "takes no described parameter"},
 		{"export unknown param type", "module: m\nabout: Ok.\nexport f\n  about: Test.\n  param x: float\n", "unknown parameter type"},
 		{"export unknown result type", "module: m\nabout: Ok.\nexport f\n  about: Test.\n  result: float\n", "unknown result type"},
-		{"export optional bytes", "module: m\nabout: Ok.\nexport f\n  about: Test.\n  param x: bytes(read) optional\n", "allowed on integer, handle, enum and text parameters only"},
+		{"export optional bytes", "module: m\nabout: Ok.\nexport f\n  about: Test.\n  param x: bytes(read) optional\n", "allowed on integer, handle, enum, enum_set and text parameters only"},
 		{"export getter missing", "module: m\nabout: Ok.\nenum E u32\n  member a = 0\nexport f\n  about: Test.\n  param e: enum(E) getter=missing\n", "names no export"},
-		{"export getter wrong return", "module: m\nabout: Ok.\nenum E u32\n  member a = 0\nexport g\n  about: Bad getter.\n  result: integer\nexport f\n  about: Test.\n  param e: enum(E) getter=g\n", "return an enum"},
+		{"export getter wrong return", "module: m\nabout: Ok.\nenum E u32\n  member a = 0\nexport g\n  about: Bad getter.\n  result: integer\nexport f\n  about: Test.\n  param e: enum(E) getter=g\n", "return the type of its parameter"},
+		{"enum_set of a value past a word", "module: m\nabout: Ok.\nenum E u32\n  member a = 0\n  member b = 64\nexport f\n  about: Test.\n  param e: enum_set(E)\n", "outside 0 to 63"},
+		{"enum_set of a negative value", "module: m\nabout: Ok.\nenum E i32\n  member a = -1\nexport f\n  about: Test.\n  result: enum_set(E)\n", "outside 0 to 63"},
+		{"enum_set of no enum", "module: m\nabout: Ok.\nexport f\n  about: Test.\n  param e: enum_set(E)\n", "undeclared enum"},
+		{"enum_set getter gives an enum", "module: m\nabout: Ok.\nenum E u32\n  member a = 0\nexport g\n  about: Getter.\n  result: enum(E)\nexport f\n  about: Test.\n  param e: enum_set(E) getter=g\n", "return the type of its parameter"},
+		{"enum getter gives an enum_set", "module: m\nabout: Ok.\nenum E u32\n  member a = 0\nexport g\n  about: Getter.\n  result: enum_set(E)\nexport f\n  about: Test.\n  param e: enum(E) getter=g\n", "return the type of its parameter"},
+		{"export error_record with enum_set result", "module: m\nabout: Ok.\nenum E u32\n  member a = 0\nrecord Err size=8\n  field c offset=0 type=i64\nexport f\n  about: Test.\n  result: enum_set(E)\n  error_record: Err\n", "cannot be an enum"},
 		{"export error_record with enum result", "module: m\nabout: Ok.\nenum E u32\n  member a = 0\nrecord Err size=8\n  field c offset=0 type=i64\nexport f\n  about: Test.\n  result: enum(E)\n  error_record: Err\n", "cannot be an enum"},
 		{"export table record with handle", "module: m\nabout: Ok.\nrecord With_Handle size=8\n  field h offset=0 type=handle(read)\nexport f\n  about: Test.\n  param t: table(With_Handle, read)\n", "cannot contain a handle"},
 		{"export 13 parameters", "module: m\nabout: Ok.\nexport f\n  about: Test.\n  param p1: integer\n  param p2: integer\n  param p3: integer\n  param p4: integer\n  param p5: integer\n  param p6: integer\n  param p7: integer\n  param p8: integer\n  param p9: integer\n  param p10: integer\n  param p11: integer\n  param p12: integer\n  param p13: integer\n", "has more than 12 parameters"},

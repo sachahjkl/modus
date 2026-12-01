@@ -17,9 +17,11 @@ import "modus:lex_parser"
 // ---- Plan value constructors shared by both modes.
 
 Plan_Make_Problem :: enum u8 {
-	None         = 0,
-	Not_A_Record = 1,
-	Pool_Full    = 2,
+	None             = 0,
+	Not_A_Record     = 1,
+	Pool_Full        = 2,
+	Rights_Missing   = 3, // store(name) with no rights.
+	Rights_Not_A_Set = 4, // The rights of a store are no member and no flag set, or more arguments follow them.
 }
 
 // plan_value_make tags a lazy record as a plan.
@@ -38,27 +40,38 @@ plan_value_make :: proc "contextless" (eval: ^Evaluation, record: Host_Value) ->
 	return value_to_host(eval, v), .None
 }
 
-// store_ref_make constructs `store(name, rights...)`: a Text followed by Members.
+// store_ref_make constructs `store(name, rights)`: a Text, then the rights
+// as one flag set of Store_Right, `.read | .write`; one member alone is a
+// set of one (src/md/features/flag_sets.md).
 store_ref_make :: proc "contextless" (eval: ^Evaluation, arguments: []Host_Value) -> (value: Host_Value, problem: Plan_Make_Problem) {
 	if len(arguments) < 1 || arguments[0].kind != .Text {
 		return {}, .Not_A_Record
 	}
-	right_count := len(arguments) - 1
-	if eval.store_count >= len(eval.stores) || right_count > len(eval.list_items) - eval.list_item_count {
+	if len(arguments) < 2 {
+		return {}, .Rights_Missing
+	}
+	if len(arguments) > 2 {
+		return {}, .Rights_Not_A_Set
+	}
+	if eval.store_count >= len(eval.stores) {
 		return {}, .Pool_Full
 	}
-	first := eval.list_item_count
-	for i in 0 ..< right_count {
-		if arguments[i + 1].kind != .Member {
-			return {}, .Not_A_Record
-		}
-		v, ok := host_to_value(eval, arguments[i + 1])
-		if !ok {
+	rights := arguments[1].vm_value
+	first, right_count := 0, 0
+	switch rights.kind {
+	case .Member:
+		if eval.list_item_count >= len(eval.list_items) {
 			return {}, .Pool_Full
 		}
-		eval.list_items[first + i] = v
+		first, right_count = eval.list_item_count, 1
+		eval.list_items[first] = rights
+		eval.list_item_count += 1
+	case .Flag_Set:
+		// The members of a set never change: the store keeps them in place.
+		first, right_count = int(rights.data), len(flag_set_members_of(eval, rights))
+	case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set:
+		return {}, .Rights_Not_A_Set
 	}
-	eval.list_item_count += right_count
 	name_vm, nok := host_to_value(eval, arguments[0])
 	if !nok {
 		return {}, .Pool_Full
@@ -840,6 +853,10 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		return serialize_value_into(ws, writer, ws.evaluation.tagged_records[idx], depth + 1)
 	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Enum, .Function:
 		return .Unserializable_Value
+	case .Enum_Set, .Flag_Set:
+		// A flag set crosses no border of a declaration but as the rights
+		// of a store, which store_ref_make keeps as its members.
+		return .Unserializable_Value
 	}
 	return .Unserializable_Value
 }
@@ -935,7 +952,7 @@ decl_result_from_refusal :: proc "contextless" (ws: ^Declaration_Workspace) -> D
 	case .Field_Unknown, .Literal_Field_Unknown, .Pattern_Extra_Field:
 		kind = .Field_Unknown
 		detail = r.field
-	case .Operator_Kinds, .Negate_Kind, .With_Kinds, .With_Records_Differ, .Not_A_Function, .Function_Arguments, .Not_A_List, .Condition_Not_Boolean, .Argument_Unknown, .Argument_Twice, .Argument_Missing, .Literal_No_Type, .Literal_Field_Missing, .Literal_Field_Kind, .Literal_Field_Range, .Member_No_Type, .Member_Unknown, .Value_At_Border, .List_Item_Kind, .Interpolation_Kind, .Pattern_Not_A_Record, .Unit_Mismatch, .Duplicate_Field, .Field_Name_Invalid, .Index_Out_Of_Bounds, .Parameter_Kind, .Empty_Separator:
+	case .Operator_Kinds, .Negate_Kind, .With_Kinds, .With_Records_Differ, .Not_A_Function, .Function_Arguments, .Not_A_List, .Condition_Not_Boolean, .Argument_Unknown, .Argument_Twice, .Argument_Missing, .Literal_No_Type, .Literal_Field_Missing, .Literal_Field_Kind, .Literal_Field_Range, .Member_No_Type, .Member_Unknown, .Value_At_Border, .List_Item_Kind, .Interpolation_Kind, .Pattern_Not_A_Record, .Unit_Mismatch, .Duplicate_Field, .Field_Name_Invalid, .Index_Out_Of_Bounds, .Parameter_Kind, .Empty_Separator, .Set_Enums_Differ, .Not_A_Flag_Set, .Set_Operand_Kind, .Set_Member_Twice:
 		kind = .Type_Error
 		if len(detail) == 0 {
 			detail = r.field
@@ -1090,8 +1107,8 @@ decl_host_command_find :: proc "contextless" (data: rawptr, name: string) -> (si
 		signature.names[0], signature.names[1] = "publisher", "name"
 		return signature, true
 	case "store":
-		signature = {parameter_count = 1, untyped = true}
-		signature.names[0] = "name"
+		signature = {parameter_count = 2, untyped = true}
+		signature.names[0], signature.names[1] = "name", "rights"
 		return signature, true
 	case "plan":
 		signature = {parameter_count = 1, untyped = true}
@@ -1253,7 +1270,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 		switch problem {
 		case .None:
 			return made, true
-		case .Not_A_Record:
+		case .Not_A_Record, .Rights_Missing, .Rights_Not_A_Set:
 			decl_host_fail(ws, .Type_Error, "store", {})
 		case .Pool_Full:
 			decl_host_fail(ws, .Pool_Exhausted, "store", {})
@@ -1269,7 +1286,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 		switch problem {
 		case .None:
 			return made, true
-		case .Not_A_Record:
+		case .Not_A_Record, .Rights_Missing, .Rights_Not_A_Set:
 			decl_host_fail(ws, .Type_Error, "plan", {})
 		case .Pool_Full:
 			decl_host_fail(ws, .Pool_Exhausted, "plan", {})

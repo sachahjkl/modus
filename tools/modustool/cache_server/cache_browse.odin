@@ -507,6 +507,15 @@ module_type_text :: proc(file: []u8, type: module.Type, detail: u32, direction: 
 			}
 		}
 		return "Enum"
+	case .Enum_Set:
+		enum_index, _ := module.enum_detail_of(detail)
+		if described, prob := module.enum_type(file, enum_index); prob == .None {
+			name := browse_module_text(module.enum_name(file, described), BROWSE_MODULE_NAME_BYTES)
+			if name != "" {
+				return strings.concatenate({"Set(", name, ")"}, context.temp_allocator)
+			}
+		}
+		return "Set(Enum)"
 	}
 	return "Unknown"
 }

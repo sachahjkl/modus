@@ -141,7 +141,7 @@ functions_compare :: proc "contextless" (file: []u8, index: u32, other_file: []u
 				name_set(&value.record, string_at(file, described.name_offset, described.name_count))
 			}
 		}
-		if type == u8(Type.Enum) {
+		if type == u8(Type.Enum) || type == u8(Type.Enum_Set) {
 			enum_index, _ := enum_detail_of(detail)
 			if described, problem := enum_type(file, enum_index); problem == .None {
 				name_set(&value.record, enum_name(file, described))
@@ -184,15 +184,15 @@ functions_compare :: proc "contextless" (file: []u8, index: u32, other_file: []u
 }
 
 // details_equal: two Records or two Tables with equal record descriptions,
-// two Enums with equal enum descriptions, or two equal details. The getter
-// of an Enum parameter is an index in its own file, and says nothing of
-// the call: it is not compared.
+// two Enums or two flag sets with equal enum descriptions, or two equal
+// details. The getter of an Enum or Enum_Set parameter is an index in its
+// own file, and says nothing of the call: it is not compared.
 @(private)
 details_equal :: proc "contextless" (file, other_file: []u8, expected, found: Described) -> bool {
 	if expected.type == u8(Type.Record) || expected.type == u8(Type.Table) {
 		return records_equal(file, expected.detail, other_file, found.detail)
 	}
-	if expected.type == u8(Type.Enum) {
+	if expected.type == u8(Type.Enum) || expected.type == u8(Type.Enum_Set) {
 		expected_enum, _ := enum_detail_of(expected.detail)
 		found_enum, _ := enum_detail_of(found.detail)
 		return enums_equal(file, expected_enum, other_file, found_enum)

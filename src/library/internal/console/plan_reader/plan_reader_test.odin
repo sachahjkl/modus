@@ -93,9 +93,13 @@ fake_image_make :: proc(t: ^testing.T) -> ^Fake_Image {
 @(private = "file")
 host_command_find :: proc "contextless" (data: rawptr, name: string) -> (signature: lex_evaluator.Command_Signature, found: bool) {
 	switch name {
-	case "plan", "module", "store":
+	case "plan", "module":
 		signature = {parameter_count = 1, untyped = true}
 		signature.names[0] = "value"
+		return signature, true
+	case "store":
+		signature = {parameter_count = 2, untyped = true}
+		signature.names[0], signature.names[1] = "name", "rights"
 		return signature, true
 	}
 	return {}, false
@@ -198,10 +202,11 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 		{"plan { roles = 4 }", .Not_A_Record, "roles is no record: write roles = { name = value }"},
 		{"plan { stores = 4 }", .Stores_Not_A_List, ""},
 		{"plan { stores = [4] }", .Store_Not_A_Store, ""},
-		{"plan { stores = [store(\"notes\", .read, .execute)] }", .Store_Right_Unknown, "the store notes takes .read, or .read and .write, not .execute"},
-		{"plan { stores = [store(\"notes\", .write)] }", .Store_Right_Missing, ""},
-		{"plan { stores = [store(\"notes\", .read, .read)] }", .Store_Right_Missing, ""},
-		{"plan { stores = [store(\"notes\")] }", .Store_Right_Missing, ""},
+		{"plan { stores = [store(\"notes\", .Read | .execute)] }", .Store_Right_Unknown, "the store notes takes .Read, or .Read and .Write, not .execute"},
+		{"plan { stores = [store(\"notes\", .Write)] }", .Store_Right_Missing, ""},
+		{"plan { stores = [store(\"notes\", .Write | .execute)] }", .Store_Right_Unknown, ""},
+		// A plan names the rights as a lexicon does: .Read and .Write.
+		{"plan { stores = [store(\"notes\", .read)] }", .Store_Right_Unknown, "the store notes takes .Read, or .Read and .Write, not .read"},
 		{"plan { values = { nowhere = { x = 1 } } }", .Owner_Unknown, "the plan names the owner nowhere, which is no module of the image and no role with a holder"},
 		{"plan { values = { assistive = { x = 1 } } }", .Owner_Unknown, ""},
 		{"plan { values = { display = { bar_edg = .top } } }", .Field_Unknown, "the owner display has no value bar_edg: its values are bar_edge, do_not_disturb, notification_show_milliseconds, magnifier_eighths, consent_arm_milliseconds, store_blocks, budget_pages, budget_share_parts, budget_ceiling_pages, budget_growth_reserve_pages, budget_processor, budget_log_records, budget_screen_pages"},
@@ -244,6 +249,24 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 		if item.sentence != "" {
 			testing.expect_value(t, sentence_of(run.refusal), item.sentence)
 		}
+	}
+	// The evaluation refuses the rights of a store before the reader sees
+	// them: a right twice, no rights, the rights as more arguments, and a
+	// number as the rights.
+	Evaluation_Case :: struct {
+		text:    string,
+		refusal: lex_evaluator.Refusal,
+	}
+	evaluation_cases := [?]Evaluation_Case {
+		{"plan { stores = [store(\"notes\", .Read | .Read)] }", .Set_Member_Twice},
+		{"plan { stores = [store(\"notes\")] }", .Host_Refused},
+		{"plan { stores = [store(\"notes\", .Read, .Write)] }", .Host_Refused},
+		{"plan { stores = [store(\"notes\", 3)] }", .Host_Refused},
+		{"plan { stores = [store(\"notes\", .Read || .Write)] }", .Condition_Not_Boolean},
+	}
+	for item in evaluation_cases {
+		run := read_text(image, item.text)
+		testing.expectf(t, !run.evaluated && run.evaluation.refusal.refusal == item.refusal, "%q: evaluated %v, %v, not %v", item.text, run.evaluated, run.evaluation.refusal.refusal, item.refusal)
 	}
 	// No plan: a number.
 	none := read_text(image, "4")
@@ -312,7 +335,7 @@ a_plan_becomes_its_rows :: proc(t: ^testing.T) {
 	image := fake_image_make(t)
 	// A plan of one line of the console: the roles, the stores and the values
 	// of the core.
-	run := read_text(image, "plan { roles = { display = module(blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef) }, stores = [store(\"notes\", .read), store(\"documents\", .read, .write)] }")
+	run := read_text(image, "plan { roles = { display = module(blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef) }, stores = [store(\"notes\", .Read), store(\"documents\", .Read | .Write)] }")
 	testing.expect(t, run.evaluated && run.refusal.problem == .None && run.count == 3)
 	// The values of the owners, at the ends of their ranges, a lock apart.
 	values := read_text(image, "plan { values = { display = { bar_edge = .bottom, notification_show_milliseconds = 1000 }, root = { budget_share = 64 } }, locks = { browser = { store_blocks = 1 } } }")

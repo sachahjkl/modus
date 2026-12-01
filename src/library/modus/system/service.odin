@@ -647,7 +647,7 @@ lend :: proc "contextless" (file: []u8, function: module.Function, arguments: []
 			continue
 		}
 		switch type {
-		case .None, .Integer, .Text, .Enum:
+		case .None, .Integer, .Text, .Enum, .Enum_Set:
 			// No handle and no memory object: nothing to lend.
 		case .Handle:
 			result: Handle

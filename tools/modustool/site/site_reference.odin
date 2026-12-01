@@ -361,6 +361,8 @@ site_type_text :: proc(description: build.Source_Description, type: module.Type,
 		return parameter ? fmt.tprintf("Bytes(%s)", direction_name) : "Bytes"
 	case .Enum:
 		return site_enum_name(description, detail)
+	case .Enum_Set:
+		return fmt.tprintf("Set(%s)", site_enum_name(description, detail))
 	}
 	return "?"
 }
@@ -446,6 +448,8 @@ site_type_html :: proc(site: ^Site, module_name: string, description: build.Sour
 	case .Enum:
 		// The name of the enum: the page of the export lists its members.
 		foundation.html_escape(&b, site_enum_name(description, detail))
+	case .Enum_Set:
+		foundation.html_escape(&b, site_type_text(description, type, detail, direction, parameter))
 	}
 	return strings.to_string(b)
 }

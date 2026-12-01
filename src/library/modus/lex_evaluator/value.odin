@@ -122,6 +122,14 @@ Kind :: enum u8 {
 	Plan_Value     = 21,
 	Lexicon_Value  = 22,
 	Tree_Ref       = 23,
+	// A flag set typed by its enum (src/md/features/flag_sets.md): a host
+	// object whose integer is the word of bits, bit n the member of value
+	// n, and whose detail is the index of the enum in the table Enums.
+	Enum_Set       = 24,
+	// A flag set of members that no receiver typed yet: data is the first
+	// of its members in list_items, meta their count, in the byte order of
+	// their names, so two equal sets have one form.
+	Flag_Set       = 25,
 }
 
 // Backing storage tag in Value.flags for .Text values.
@@ -243,7 +251,7 @@ Follow_Value :: struct {
 	name:      Value, // .Text VM value.
 }
 
-// `store(name, rights...)` value.
+// `store(name, rights)` value.
 Store_Value :: struct {
 	name:       Value, // .Text VM value.
 	rights_off: u32,
@@ -327,6 +335,10 @@ Refusal :: enum u8 {
 	Index_Out_Of_Bounds       = 45,
 	Parameter_Kind            = 46,
 	Empty_Separator           = 47,
+	Set_Enums_Differ          = 48, // A flag set of typed members of two enums.
+	Not_A_Flag_Set            = 49, // A flag set given to a receiver that takes no Enum_Set, or a member whose value no bit of a word holds.
+	Set_Operand_Kind          = 50, // An operand of "|" that is no member and no flag set.
+	Set_Member_Twice          = 51, // A member named twice in one flag set.
 }
 
 // First refusal of an evaluation, with exact diagnostic fields, byte span,
@@ -578,6 +590,20 @@ hash_of :: proc "contextless" (eval: ^Evaluation, v: Value) -> (hash: blake3.Has
 		return {}, false
 	}
 	return eval.hashes[idx], true
+}
+
+// flag_set_members_of gives the members of an untyped flag set, in the byte
+// order of their names.
+flag_set_members_of :: proc "contextless" (eval: ^Evaluation, v: Value) -> []Value {
+	if eval == nil || v.kind != .Flag_Set {
+		return nil
+	}
+	first := int(v.data)
+	count := int(v.meta)
+	if first < 0 || first > eval.list_item_count || count > eval.list_item_count - first {
+		return nil
+	}
+	return eval.list_items[first:first + count]
 }
 
 // list_items_of returns the items slice of a .List or the rights slice of a .Store_Ref.

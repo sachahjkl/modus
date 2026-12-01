@@ -463,14 +463,15 @@ integer_unit_words :: proc(integer_unit: value_kinds.Integer_Unit) -> string {
 // the declaration passes what the export reads.
 call_forms_difference :: proc(declared, described: Call_Form) -> string {
 	type_names := [module.Type]string {
-		.None    = "None",
-		.Integer = "Integer",
-		.Text    = "Text",
-		.Record  = "Record",
-		.Handle  = "Handle",
-		.Table   = "Table",
-		.Bytes   = "Bytes",
-		.Enum    = "Enum",
+		.None     = "None",
+		.Integer  = "Integer",
+		.Text     = "Text",
+		.Record   = "Record",
+		.Handle   = "Handle",
+		.Table    = "Table",
+		.Bytes    = "Bytes",
+		.Enum     = "Enum",
+		.Enum_Set = "Enum_Set",
 	}
 	direction_names := [module.Direction]string {
 		.Read   = "Read",

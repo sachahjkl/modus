@@ -142,9 +142,9 @@ lex_json_text_escapes :: proc(t: ^testing.T) {
 
 @(test)
 lex_json_tagged_kinds :: proc(t: ^testing.T) {
-	text, refusal := json_of_source(t, "{ member = .Read, hash = blake3:1111111111111111111111111111111111111111111111111111111111111111, grant = store(\"kernel\", .Read, .Write), none = store(\"x\"), integer = \"5\" }")
+	text, refusal := json_of_source(t, "{ member = .Read, hash = blake3:1111111111111111111111111111111111111111111111111111111111111111, grant = store(\"kernel\", .Write | .Read), one = store(\"x\", .Read), integer = \"5\" }")
 	testing.expect_value(t, refusal, "")
-	testing.expect_value(t, text, `{"grant":{"$store":{"name":"kernel","rights":["Read","Write"]}},"hash":{"$hash":"blake3:1111111111111111111111111111111111111111111111111111111111111111"},"integer":"5","member":{"$member":"Read"},"none":{"$store":{"name":"x","rights":[]}}}`)
+	testing.expect_value(t, text, `{"grant":{"$store":{"name":"kernel","rights":["Read","Write"]}},"hash":{"$hash":"blake3:1111111111111111111111111111111111111111111111111111111111111111"},"integer":"5","member":{"$member":"Read"},"one":{"$store":{"name":"x","rights":["Read"]}}}`)
 
 	output := canonical_of(proc(writer: ^declaration_eval.Output_Writer) {
 		hash: blake3.Hash

@@ -612,10 +612,10 @@ field_size :: proc "contextless" (item: Field) -> u32 {
 		return 4
 	case .Text, .Bytes:
 		return detail <= RECORD_SIZE_LIMIT ? detail : 0
-	case .None, .Record, .Table, .Enum:
+	case .None, .Record, .Table, .Enum, .Enum_Set:
 		// A record holds values only: no record in a record, and no table.
 		// An enum field is an Integer of the field kind Status, whose enum
-		// the contract names.
+		// the contract names, and a field is never a flag set.
 	}
 	return 0
 }

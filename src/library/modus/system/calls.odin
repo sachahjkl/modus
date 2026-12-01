@@ -49,7 +49,7 @@ Call_Connection :: struct {
 // an error record can fail: it writes the record at `error`, and the call
 // outcome says how it ended (src/md/api/call_outcome.md). An export that
 // cannot fail gives Succeeded.
-// It does the descriptions with an Integer, an Enum or no result; another
+// It does the descriptions with an Integer, an Enum, a flag set or no result; another
 // result gives Operation_Unsupported with Unsupported: else it gives the
 // address of the error record where the export reads its buffer. It checks the
 // description as the receiver of an isolated call does (record_size), and
@@ -67,7 +67,7 @@ call_direct :: proc "contextless" (file: []u8, address: uintptr, function: modul
 	if len(arguments) != int(function.parameter_count) {
 		return path_failure(error, .Argument_Refused, errors.error_make(.Bad_Value, .None, 0, i64(len(arguments)), i64(function.parameter_count)))
 	}
-	if function.result != u8(module.Type.Integer) && function.result != u8(module.Type.None) && function.result != u8(module.Type.Enum) {
+	if function.result != u8(module.Type.Integer) && function.result != u8(module.Type.None) && function.result != u8(module.Type.Enum) && function.result != u8(module.Type.Enum_Set) {
 		return not_done(error, 0, u64(function.result))
 	}
 	integers: [CALL_INTEGERS]u64
@@ -91,7 +91,7 @@ call_direct :: proc "contextless" (file: []u8, address: uintptr, function: modul
 			}
 		}
 		switch type {
-		case .None, .Integer, .Handle, .Enum:
+		case .None, .Integer, .Handle, .Enum, .Enum_Set:
 			integers[word_index] = argument.integer
 		case .Text:
 			slices[index] = {u64(uintptr(raw_data(argument.text))), u64(len(argument.text))}

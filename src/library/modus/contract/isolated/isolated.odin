@@ -366,7 +366,7 @@ field_size :: proc "contextless" (word: u8) -> u64 {
 		return 0
 	}
 	switch type {
-	case .Integer, .Record, .Handle, .Enum:
+	case .Integer, .Record, .Handle, .Enum, .Enum_Set:
 		return 8
 	case .Text:
 		return size_of(Slice)
@@ -384,7 +384,7 @@ field_size :: proc "contextless" (word: u8) -> u64 {
 result_field_size :: proc "contextless" (word: u8) -> (size: u64, ok: bool) {
 	type := module.type_of_word(word) or_return
 	switch type {
-	case .None, .Integer, .Enum:
+	case .None, .Integer, .Enum, .Enum_Set:
 		return 0, true
 	case .Text, .Table:
 		return size_of(Slice), true
@@ -481,9 +481,10 @@ encode :: proc "contextless" (file: []u8, function: module.Function, arguments: 
 		switch type {
 		case .None:
 			// record_size refused a parameter of no type.
-		case .Integer, .Enum:
-			// An Enum is the value of its member: the export checks it at
-			// its border (enum_word.member_of_argument).
+		case .Integer, .Enum, .Enum_Set:
+			// An Enum is the value of its member, and a flag set the bits of
+			// its members: the export checks it at its border
+			// (enum_word.member_of_argument, enum_word.set_of_argument).
 			store(region, field, arguments[index].integer)
 		case .Text:
 			text := arguments[index].text
@@ -522,7 +523,7 @@ encode :: proc "contextless" (file: []u8, function: module.Function, arguments: 
 		return 0, 0, {}, false
 	}
 	switch result_type {
-	case .None, .Integer, .Enum:
+	case .None, .Integer, .Enum, .Enum_Set:
 		// No buffer: the result is in the completion.
 	case .Handle, .Bytes:
 		// record_size refused these results.
@@ -658,7 +659,7 @@ decode :: proc "contextless" (file: []u8, function: module.Function, offset, siz
 		switch type {
 		case .None:
 			// record_size refused a parameter of no type.
-		case .Integer, .Enum:
+		case .Integer, .Enum, .Enum_Set:
 			call.arguments[word_index] = load(record[:], field, u64)
 		case .Text:
 			slice := load(record[:], field, Slice)
@@ -713,7 +714,7 @@ decode :: proc "contextless" (file: []u8, function: module.Function, offset, siz
 		return refuse(refusal, .Bad_Value, .Region, 0, u64(function.result), 0)
 	}
 	switch result_type {
-	case .None, .Integer, .Enum:
+	case .None, .Integer, .Enum, .Enum_Set:
 		// No buffer: the result is in the completion.
 	case .Handle, .Bytes:
 		// record_size refused these results.
@@ -854,7 +855,7 @@ completion_value :: proc "contextless" (function: module.Function, register: u64
 		return 0
 	}
 	switch type {
-	case .Integer, .Enum, .Text, .Table:
+	case .Integer, .Enum, .Enum_Set, .Text, .Table:
 		return register
 	case .None, .Record, .Handle, .Bytes:
 	}

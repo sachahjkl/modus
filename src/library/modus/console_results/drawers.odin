@@ -157,7 +157,7 @@ field_at_the_right :: proc "contextless" (item: module.Field) -> bool {
 		return kind == .Plain || kind == .Hexadecimal || kind == .Hexadecimal_Sixteen_Digits || kind == .Hundredths || kind == .Nanoseconds_As_Microseconds || kind == .Tenths || kind == .Hexadecimal_No_Leading_Zero || kind == .Time_Of_Day
 	case .Handle:
 		return true
-	case .None, .Text, .Record, .Table, .Bytes, .Enum:
+	case .None, .Text, .Record, .Table, .Bytes, .Enum, .Enum_Set:
 	}
 	return false
 }
@@ -207,7 +207,7 @@ cell_of :: proc "contextless" (row: []u8, item: module.Field, buffer: []u8) -> C
 		return {text = text, number = type == .Integer, part = value_kind_part(value_kind)}
 	}
 	switch type {
-	case .None, .Record, .Table, .Enum:
+	case .None, .Record, .Table, .Enum, .Enum_Set:
 		// A record holds no such field (module.field_size): an empty cell.
 	case .Bytes:
 		// A Bytes field is a hash or the values of a log fact
@@ -727,7 +727,7 @@ field_width :: proc "contextless" (item: module.Field) -> int {
 	}
 	size := module.field_size(item)
 	switch type {
-	case .None, .Record, .Table, .Enum:
+	case .None, .Record, .Table, .Enum, .Enum_Set:
 		return 0
 	case .Bytes:
 		return 2 * int(size)

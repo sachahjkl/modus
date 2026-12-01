@@ -19,6 +19,7 @@ import "modus:random"
 import "modus:contract/root_plan_values"
 import "modus:contract/root_ring"
 import "modus:contract/enum_word"
+import "modus:lex_evaluator"
 import "modus:lex_parser"
 import "modus:system"
 import "base:intrinsics"
@@ -1203,7 +1204,7 @@ help :: proc "contextless" (arguments: []Value) -> Value {
 				return fail("help: that module handle is already unloaded")
 			}
 			filter_handle = item.handle_id
-		case .None, .Integer, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+		case .None, .Integer, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Enum_Set, .Flag_Set:
 			return fail("help: argument 1 must be a command name Text or a module handle Record, not ", type_text(arguments[0].file, arguments[0].kind, arguments[0].detail))
 		}
 	}
@@ -2499,7 +2500,7 @@ callable_by_console :: proc "contextless" (file: []u8, function: module.Function
 		case .None:
 			return false
 		case .Integer, .Text, .Handle:
-		case .Enum:
+		case .Enum, .Enum_Set:
 			// function_enums_check below reads the enum and its getter.
 		case .Record:
 			if _, ok := module.record_type(file, function.parameter_details[index]); !ok {
@@ -2612,7 +2613,7 @@ call_export :: proc "contextless" (item: ^Command, arguments: []Value) -> Value 
 			integers[word] = u64(uintptr(&argument.text))
 		case .Record:
 			integers[word] = u64(uintptr(raw_data(argument.record)))
-		case .None, .Integer, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+		case .None, .Integer, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Enum_Set, .Flag_Set:
 			// The check of the line gave each other kind its integer: a
 			// handle is its number, a member its value, and a Table or
 			// Bytes parameter took its place above. An export takes no
@@ -2683,6 +2684,8 @@ call_export :: proc "contextless" (item: ^Command, arguments: []Value) -> Value 
 		return {kind = .Integer, integer = i64(results[0])}
 	case .Enum:
 		return enum_result(item, i64(results[0]))
+	case .Enum_Set:
+		return enum_set_result(item, results[0])
 	case .Text:
 		if results[0] > u64(len(buffer)) {
 			return fail("the result of ", item.name, " has ", results[0], " bytes: it does not fit")
@@ -2693,11 +2696,26 @@ call_export :: proc "contextless" (item: ^Command, arguments: []Value) -> Value 
 		return {kind = .Record, record = record, file = item.file, detail = item.function.result_detail}
 	case .Table:
 		return table_take(item, &table, results[0])
-	case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+	case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set:
 		// None gives no value; callable_by_console refuses an export with
 		// a Handle or a Bytes result, and no export gives a Stream.
 	}
 	return {}
+}
+
+// enum_set_result gives the flag set of the result of an export: the word
+// of bits, bit n for the member of value n. A bit that names no member is
+// refused: the export broke its contract, and the line never holds a
+// member that the enum does not have (src/md/features/flag_sets.md).
+enum_set_result :: proc "contextless" (item: ^Command, register: u64) -> Value {
+	described, problem := module.enum_type(item.file, item.function.result_detail)
+	if problem != .None {
+		return fail("the result of ", item.name, " names an enum that its module file does not describe")
+	}
+	if !module.enum_set_bits_fit(item.file, described, register) {
+		return fail(item.name, " gave the flag set ", register, ", whose bits name no member of ", module.enum_name(item.file, described))
+	}
+	return {kind = .Enum_Set, integer = i64(register), file = item.file, detail = item.function.result_detail}
 }
 
 // enum_result gives the Enum value of the integer result of an export: the
@@ -3205,7 +3223,9 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value) -> Valu
 				return {kind = .Table, record = bytes, file = item.file, detail = item.function.result_detail}
 			case .Enum:
 				return enum_result(item, value)
-			case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+			case .Enum_Set:
+				return enum_set_result(item, u64(value))
+			case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set:
 				// None gives no value; callable_by_console refuses an
 				// export with a Handle or a Bytes result, and no export
 				// gives a Stream.
@@ -3562,7 +3582,7 @@ start_process :: proc "contextless" (arguments: []Value) -> Value {
 			} else {
 				return start_from_disk_run("start", name, arguments[1].text, unified_no_hash = false)
 			}
-		case .None, .Integer, .Record, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+		case .None, .Integer, .Record, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Enum_Set, .Flag_Set:
 			return fail("start: argument 2 must be a wiring Table or a hash Text, or \"unbounded\", not ", type_text(arguments[1].file, arguments[1].kind, arguments[1].detail))
 		}
 	}
@@ -4420,9 +4440,14 @@ list_variables :: proc "contextless" (arguments: []Value) -> Value {
 		case .List:
 			system.write_part(&value_writer, i64(value.detail))
 			system.write_part(&value_writer, value.detail == 1 ? " item" : " items")
-		case .None, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Function, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+		case .None, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Flag_Set, .Function, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 			// No value, and bytes with no description: the cell stays empty.
-			// No variable keeps a Stream or a member not typed.
+			// No variable keeps a Stream, or a member or a set not typed.
+		case .Enum_Set:
+			// The members, as a line names them.
+			set_buffer: [FLAG_SET_TEXT_CAPACITY]u8
+			written := lex_evaluator.flag_set_write(value.file, value.detail, u64(value.integer), set_buffer[:])
+			system.write_part(&value_writer, string(set_buffer[:min(written, len(set_buffer))]))
 		case .Integer:
 			system.write_part(&value_writer, value.integer)
 		case .Enum:

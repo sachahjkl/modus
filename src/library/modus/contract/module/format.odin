@@ -270,6 +270,12 @@ Type :: enum u8 {
 	// index of the description of the enum, and the callee gives the value
 	// in the low bytes of its integer result. A field of a record is never
 	// an Enum.
+	Enum_Set = 8, // A flag set of members of one enum, as one word in a register (enums.odin).
+	// Bit n of the word is the member of value n, as a bit_set[E; u64] of
+	// Odin: each member of its enum has a value from 0 to 63. The detail is
+	// the detail of an Enum: the enum, and a getter that gives the set in
+	// use (enum_detail_of). An optional parameter left out is the empty
+	// set. A field of a record is never an Enum_Set.
 }
 
 // type_of_word is the border of the byte of a Type in a module file

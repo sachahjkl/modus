@@ -481,7 +481,7 @@ fmt_next_item :: proc "contextless" (source: string, pos: int) -> (item: Fmt_Ite
 		return {kind = .Hash, start = tok.start, end = tok.end, newlines_before = nl}, tok.end
 	case .Member:
 		return {kind = .Member, start = tok.start, end = tok.end, newlines_before = nl}, tok.end
-	case .Pipe, .Function_Arrow, .Arrow:
+	case .Pipe, .Bar, .Function_Arrow, .Arrow:
 		return {kind = .Operator, start = tok.start, end = tok.end, newlines_before = nl}, tok.end
 	case .Operator:
 		if tok.end - tok.start == 1 {

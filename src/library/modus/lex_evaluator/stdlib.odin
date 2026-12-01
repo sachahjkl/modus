@@ -94,7 +94,7 @@ format_i64_into :: proc "contextless" (v: i64, buf: []u8) -> string {
 vm_str_interp_push :: proc "contextless" (eval: ^Evaluation, val: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> bool {
 	switch val.kind {
 	case .Text, .Integer, .Boolean, .Hash, .Member:
-	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref:
+	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set:
 		refuse(eval, {refusal = .Interpolation_Kind, chunk_id = chunk_id, node = node_idx, left_kind = val.kind})
 		return false
 	}
@@ -152,7 +152,7 @@ vm_str_interp_end :: proc "contextless" (eval: ^Evaluation, chunk_id: u16, node_
 			seg = member_name_of(eval, piece)
 		case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum,
 		     .Function, .List, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref,
-		     .Plan_Value, .Lexicon_Value, .Tree_Ref:
+		     .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set:
 			return refuse(eval, {refusal = .Interpolation_Kind, chunk_id = chunk_id, node = node_idx, left_kind = piece.kind})
 		}
 		if len(seg) > len(eval.text_arena) - cur {
@@ -1377,7 +1377,7 @@ vm_builtin_unique :: proc "contextless" (eval: ^Evaluation, list_val: Value, chu
 		case .Integer, .Boolean, .Text, .Hash, .Module_Ref, .Tree_Ref, .Member:
 		case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal,
 		     .Enum, .Function, .List, .Record_With, .Recipe_Ref, .Follow_Ref, .Store_Ref,
-		     .Plan_Value, .Lexicon_Value:
+		     .Plan_Value, .Lexicon_Value, .Enum_Set, .Flag_Set:
 			eval.list_scratch_top = mark
 			return refuse(eval, {refusal = .Operator_Kinds, chunk_id = chunk_id, node = node_idx, command = UNIQUE_NAME, left_kind = item.kind})
 		}
