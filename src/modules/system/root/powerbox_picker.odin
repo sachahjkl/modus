@@ -100,7 +100,7 @@ powerbox_context_give :: proc "contextless" (work: ^Start_Work) {
 	if status != .Succeeded {
 		return
 	}
-	region, region_status := system.memory_create(4)
+	region, region_status := system.memory_create(powerbox.SERVICE_REGION_PAGES)
 	if region_status != .Succeeded {
 		system.ring_close(&opened)
 		system.close(memory)

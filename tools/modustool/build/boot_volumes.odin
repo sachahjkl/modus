@@ -379,6 +379,9 @@ boot_volume_build :: proc(volume: Boot_Volume) -> bool {
 		fmt.eprintfln("modustool: the kernel module of %s is %s, and the build key expects %s", volume.path, signed.kernel_module_path, boot_volume_kernel_module_path(volume))
 		return false
 	}
+	// The floors of the lists of the image fit in the least machine, with
+	// the page tables of the image that runs, whose size is known now.
+	start_list_floors_check(volume.image, image_modules_of_entries(signed.module_names), signed.image_pages) or_return
 	signed_image_time := time.tick_since(step_started)
 	step_started = time.tick_now()
 	foundation.reset_folder(folder) or_return

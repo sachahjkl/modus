@@ -1,5 +1,6 @@
 package root
 
+import "internal:root/role_policy"
 import "internal:root/session_budgets"
 import "internal:root/start_policy_rules"
 import "modus:contract/call_outcome"
@@ -7,6 +8,7 @@ import "modus:contract/isolated"
 import module "modus:contract/module"
 import op "modus:contract/operation"
 import "modus:contract/reference_screen"
+import rd "modus:contract/root_delegation"
 import "modus:contract/ring"
 import "modus:contract/root_plan_values"
 import "modus:contract/root_ring"
@@ -316,8 +318,12 @@ disk_processes_class_budget :: proc "contextless" () -> (amounts: system.Budget_
 // start_floor_of gives the floor of the start of a module: the floor of its
 // file, the pages of its screen pictures at the screen of this machine,
 // and, for a module of the boot image, the pages that this service adds
-// from the plan: the audits of the collector of principal 0 and the
-// wirings of the start list for the start policy. A disk process gets no
+// from the plan and the image: the audits of the collector of principal 0,
+// the wirings of the start list for the start policy, and the page tables
+// of the objects that its starter gives it (rd.given_table_pages, from its
+// row of the start grant sets and the pages of the boot image). The
+// reserve of a row, the share kept for the starts that are no row and the
+// budget of a start read this one floor. A disk process gets no
 // such part: its name is a nickname that a file chooses. ok is false for a file that is not valid, a file with no table
 // Floor, a floor of no process or no thread, a floor of screen pictures
 // past the limit, and a sum past 64 bits: the start does not happen, and
@@ -351,6 +357,13 @@ start_floor_of :: proc "contextless" (file: []u8, name: string, principal: u64, 
 	if is_role_holder(name, .Start_Policy) {
 		added += start_list_wiring_pages
 	}
+	row_name := role_policy.grant_row_name_of_module(&role_holder_names, name)
+	given := rd.given_objects_of(row_name, .Image in start_grant_set_of(row_name).grants)
+	given_pages := rd.given_table_pages(given, image_pages) or_return
+	if added > max(u64) - given_pages {
+		return {}, false
+	}
+	added += given_pages
 	if floor.pages > max(u64) - added {
 		return {}, false
 	}
@@ -505,15 +518,8 @@ start_own_reserve_pages :: proc "contextless" (file: []u8) -> u64 {
 // a row ends at start_budget_note, after its start succeeded. ok is false
 // when the start must not happen: the file gives no floor, or its floor is
 // more than this service can give; one line says why, and no page moves.
-// given_table_pages are the page tables that the process pays at its start
-// to map objects that this service gives it and whose size only this
-// service knows (wiring_given_table_pages): they join the floor.
-budget_of :: proc "contextless" (file: []u8, name: string, principal: u64 = principals.MACHINE, given_table_pages: u64 = 0) -> (budget: Start_Budget, ok: bool) {
+budget_of :: proc "contextless" (file: []u8, name: string, principal: u64 = principals.MACHINE) -> (budget: Start_Budget, ok: bool) {
 	floor, floor_ok := start_floor_of(file, name, principal, true)
-	if floor_ok && floor.pages > max(u64) - given_table_pages {
-		floor_ok = false
-	}
-	floor.pages += given_table_pages
 	if !floor_ok {
 		system.log_fact(.Warning, Start_Refused_No_Floor{refused_process = module_name_field(name)})
 		return {}, false

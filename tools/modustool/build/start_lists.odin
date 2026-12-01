@@ -2,10 +2,13 @@ package build
 
 import "core:fmt"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "modus:contract/module"
 import "modus:contract/output"
 import "modus:contract/reference_screen"
+import rd "modus:contract/root_delegation"
+import "modus:contract/start_grant"
 import "modus:contract/start_list"
 import "modus:contract/wide_grants"
 import "modus:disk_process"
@@ -544,17 +547,33 @@ start_list_floor_names :: proc(rows: []Start_List_Row, system_parts: []string, i
 // the largest floor of the renderers of the console in the image, and the
 // budget of the disk processes, which the root service makes at the first
 // disk process and keeps; at the reference screen, with the pages that the
-// root service adds: the audits of the collector and the wirings of the
-// list for the start policy. problem names a module with no file or no
-// table Floor.
-start_list_floors :: proc(names: []string, files: Module_Files, audits: u64, wiring_pages: u64) -> (floors: []Start_List_Floor, problem: string) {
+// root service adds: the audits of the collector, the wirings of the list
+// for the start policy, and the page tables of the objects that the
+// starter of each module gives it (rd.given_table_pages, from its row of
+// grant_rows and the image_pages of the boot image that runs), as the
+// root service counts them in start_floor_of. problem names a module with
+// no file or no table Floor.
+start_list_floors :: proc(names: []string, files: Module_Files, audits: u64, wiring_pages: u64, grant_rows: []foundation.Start_Grant_Set_Row, image_pages: u64) -> (floors: []Start_List_Floor, problem: string) {
+	given_pages :: proc(name: string, grant_rows: []foundation.Start_Grant_Set_Row, image_pages: u64) -> (pages: u64, ok: bool) {
+		image_grant := false
+		for row in grant_rows {
+			if row.name == name {
+				image_grant = slice.contains(row.grants, start_grant.GRANT_NAMES[.Image])
+			}
+		}
+		return rd.given_table_pages(rd.given_objects_of(name, image_grant), image_pages)
+	}
 	list := make([dynamic]Start_List_Floor, context.temp_allocator)
 	renderer := Start_List_Floor{name = "the renderer of the console"}
 	for name in START_LIST_CONSOLE_RENDERERS {
 		if file, found := files[name]; found && module.validate(file) == .None {
 			if floor, has_floor := module.floor_read(file); has_floor {
 				if with_screen, screen_ok := module.floor_of_screen(floor, reference_screen.WIDTH, reference_screen.HEIGHT); screen_ok {
-					renderer.pages = max(renderer.pages, with_screen.pages)
+					given, given_ok := given_pages(name, grant_rows, image_pages)
+					if !given_ok {
+						return nil, fmt.tprintf("the page tables of the objects that %s gets at its start pass 64 bits", name)
+					}
+					renderer.pages = max(renderer.pages, with_screen.pages + given)
 				}
 			}
 		}
@@ -584,6 +603,11 @@ start_list_floors :: proc(names: []string, files: Module_Files, audits: u64, wir
 		if name == foundation.START_POLICY_MODULE {
 			pages += wiring_pages
 		}
+		given, given_ok := given_pages(name, grant_rows, image_pages)
+		if !given_ok {
+			return nil, fmt.tprintf("the page tables of the objects that %s gets at its start pass 64 bits", name)
+		}
+		pages += given
 		append(&list, Start_List_Floor{name = name, pages = pages})
 	}
 	return list[:], ""
@@ -686,53 +710,9 @@ start_list_resources :: proc(path: string, without: string) -> (files: []resourc
 				}
 			}
 		}
+		// The floors of the list are proven on the image that runs, once its
+		// size is known (start_list_floors_check).
 		problems := start_list_problems(kind.rows, modules, kind.rescue, kind.wirings, files)
-		// The floors of the list fit in the least machine: the image starts
-		// there. The files of each row, of the root service and of the start
-		// policy.
-		if len(problems) == 0 {
-			grant_text, grant_read := foundation.read_text_file(foundation.ROOT_START_GRANT_SETS_FILE)
-			if !grant_read {
-				return nil, false
-			}
-			_, system_parts, grant_problem := start_grant_sets_read(grant_text)
-			if grant_problem != "" {
-				fmt.eprintfln("modustool: the parts of the system cannot be read for the floors of %s: %s", path, grant_problem)
-				return nil, false
-			}
-			floor_files := make(Module_Files, context.temp_allocator)
-			floor_names := start_list_floor_names(kind.rows, system_parts, modules)
-			read_names := make([dynamic]string, context.temp_allocator)
-			append(&read_names, ..floor_names)
-			for name in START_LIST_CONSOLE_RENDERERS {
-				for module_name in modules {
-					if module_name == name {
-						append(&read_names, name)
-					}
-				}
-			}
-			for name in read_names {
-				if file, read := foundation.read_file(foundation.module_path(name)); read {
-					floor_files[name] = file
-				}
-			}
-			records, sizes, _ := start_list_wiring_records(kind.rows, kind.wirings, files)
-			_, list, _ := start_list_bytes(kind.rows, records, sizes)
-			audits: u64 = 0
-			for wiring in kind.wirings {
-				audits += u64(wiring.audit_bound != 0)
-			}
-			floors, floors_problem := start_list_floors(floor_names, floor_files, audits, list.wiring_pages)
-			if floors_problem == "" {
-				with_kept := make([dynamic]Start_List_Floor, context.temp_allocator)
-				append(&with_kept, ..floors)
-				append(&with_kept, start_list_kept_share(floors, kind.rows, module.TEST_MACHINE_LARGEST_BUDGET_PAGES))
-				floors_problem = start_list_floors_problem(with_kept[:], module.TEST_MACHINE_ROOT_PAGES)
-			}
-			if floors_problem != "" {
-				problems = []string{floors_problem}
-			}
-		}
 		refused_on_purpose := lists.start_refused_on_purpose && !kind.rescue
 		if refused_on_purpose {
 			if !refused_for_the_rows(problems, REFUSED_ON_PURPOSE_ROWS[:]) {
@@ -759,6 +739,104 @@ start_list_resources :: proc(path: string, without: string) -> (files: []resourc
 		append(&written, resources.Resource_File{name = kind.resource, path = file})
 	}
 	return written[:], true
+}
+
+// start_list_floors_check proves that the floors of each list of the image
+// of the build at path fit in the least machine, so the image starts
+// there. image_modules are the modules with an entry of that image, and
+// image_pages the pages of the signed image of a volume, as the boot
+// program gives it to the root service: the floors hold the page tables of
+// its mapping (start_list_floors). The list that the image refuses on
+// purpose is not proven. A list whose floors do not fit stops the build,
+// with its problem.
+start_list_floors_check :: proc(path: string, image_modules: []string, image_pages: u64) -> bool {
+	lists := start_lists_of_image(path)
+	grant_text, grant_read := foundation.read_text_file(foundation.ROOT_START_GRANT_SETS_FILE)
+	if !grant_read {
+		return false
+	}
+	grant_rows, system_parts, grant_problem := start_grant_sets_read(grant_text)
+	if grant_problem != "" {
+		fmt.eprintfln("modustool: the parts of the system cannot be read for the floors of %s: %s", path, grant_problem)
+		return false
+	}
+	kinds := [2]struct {
+		rows:     []Start_List_Row,
+		wirings:  []Start_List_Wiring,
+		resource: string,
+		proven:   bool,
+	}{{lists.start, lists.start_wirings, start_list.START_LIST_RESOURCE, !lists.start_refused_on_purpose}, {lists.rescue, lists.rescue_wirings, start_list.RESCUE_LIST_RESOURCE, true}}
+	for kind in kinds {
+		if !kind.proven {
+			continue
+		}
+		// The module files of the rows that a wiring row names, and of each
+		// floor: the build wrote each one before the image.
+		files := make(Module_Files, context.temp_allocator)
+		for wiring in kind.wirings {
+			for name in ([2]string{wiring.writer, wiring.reader}) {
+				if name in files {
+					continue
+				}
+				if file, read := foundation.read_file(foundation.module_path(name)); read {
+					files[name] = file
+				}
+			}
+		}
+		floor_files := make(Module_Files, context.temp_allocator)
+		floor_names := start_list_floor_names(kind.rows, system_parts, image_modules)
+		read_names := make([dynamic]string, context.temp_allocator)
+		append(&read_names, ..floor_names)
+		for name in START_LIST_CONSOLE_RENDERERS {
+			for module_name in image_modules {
+				if module_name == name {
+					append(&read_names, name)
+				}
+			}
+		}
+		for name in read_names {
+			if file, read := foundation.read_file(foundation.module_path(name)); read {
+				floor_files[name] = file
+			}
+		}
+		records, sizes, _ := start_list_wiring_records(kind.rows, kind.wirings, files)
+		_, list, _ := start_list_bytes(kind.rows, records, sizes)
+		audits: u64 = 0
+		for wiring in kind.wirings {
+			audits += u64(wiring.audit_bound != 0)
+		}
+		floors, floors_problem := start_list_floors(floor_names, floor_files, audits, list.wiring_pages, grant_rows, image_pages)
+		if floors_problem == "" {
+			with_kept := make([dynamic]Start_List_Floor, context.temp_allocator)
+			append(&with_kept, ..floors)
+			append(&with_kept, start_list_kept_share(floors, kind.rows, module.TEST_MACHINE_LARGEST_BUDGET_PAGES))
+			floors_problem = start_list_floors_problem(with_kept[:], module.TEST_MACHINE_ROOT_PAGES)
+		}
+		if floors_problem != "" {
+			fmt.eprintfln("modustool: the list %s of %s is refused: %s", kind.resource, path, floors_problem)
+			return false
+		}
+	}
+	return true
+}
+
+// image_modules_of_entries gives the modules with an entry among the names
+// of the modules of a boot image: the names whose module description has
+// the form Process, as image_modules_with_an_entry chooses them.
+image_modules_of_entries :: proc(names: []string) -> []string {
+	modules := make([dynamic]string, context.temp_allocator)
+	for build in foundation.module_descriptions() {
+		if build.form != .Process {
+			continue
+		}
+		for name in names {
+			if name == build.name {
+				append(&modules, build.name)
+				break
+			}
+		}
+	}
+	return modules[:]
 }
 
 // refused_for_the_rows says if the problems are one problem of the module

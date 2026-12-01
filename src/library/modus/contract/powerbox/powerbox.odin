@@ -83,6 +83,11 @@ CONTEXT_VALUE_IMAGE_SIZE :: 3
 DISPLAY_PICKER_RING_SLOT :: 10
 DISPLAY_PICKER_REGION_SLOT :: 11
 
+// The service region of the root service and the powerbox: one page for
+// each direction of its records and two spare pages, as the root service
+// makes it.
+SERVICE_REGION_PAGES :: 4
+
 // The picker region: the request of a page from the trusted display at
 // one place, the page that the powerbox writes at the other.
 PICKER_REGION_PAGES :: 4

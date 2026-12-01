@@ -9,9 +9,18 @@ package wiring
 
 import "base:intrinsics"
 import "internal:wiring/wiring_core"
+import "modus:contract/call_outcome"
 import "modus:system"
 
+// The calls of the reservation of the arenas: the kernel in the service,
+// fakes in a host test, which has no kernel.
+Wiring_Reservation :: struct {
+	budget_pages: proc "contextless" () -> (pages: u64, status: call_outcome.Call_Outcome),
+	arena_create: proc "contextless" (reserve_pages: u64) -> (arena: system.Arena, status: call_outcome.Call_Outcome),
+}
+
 Wiring_Tables :: struct {
+	reservation:    Wiring_Reservation,
 	processes:      system.Arena,
 	handles:        system.Arena,
 	wirings:        system.Arena,
@@ -24,7 +33,21 @@ Wiring_Tables :: struct {
 	reserved:       bool, // The arenas exist: the first growth reserved them.
 }
 
-wiring_tables: Wiring_Tables
+wiring_tables := Wiring_Tables {
+	reservation = {budget_pages = kernel_budget_pages, arena_create = kernel_arena_create},
+}
+
+@(private = "file")
+kernel_budget_pages :: proc "contextless" () -> (pages: u64, status: call_outcome.Call_Outcome) {
+	amounts: system.Budget_Amounts
+	amounts, status = system.budget_read()
+	return amounts.pages, status
+}
+
+@(private = "file")
+kernel_arena_create :: proc "contextless" (reserve_pages: u64) -> (arena: system.Arena, status: call_outcome.Call_Outcome) {
+	return system.arena_create(reserve_pages)
+}
 
 // wiring_tables_port gives the port of the tables. The arenas are reserved
 // at the first growth, which comes with the first registration, after the
@@ -41,19 +64,19 @@ wiring_tables_port :: proc "contextless" () -> wiring_core.Wiring_Tables_Port {
 // reservation that the kernel refuses ends the arenas that this call made
 // and gives false: the growth is refused with its cause, and the next
 // growth tries again.
-@(private = "file")
+@(private)
 wiring_tables_reserve :: proc "contextless" (tables: ^Wiring_Tables) -> bool {
 	if tables.reserved {
 		return true
 	}
-	amounts, read := system.budget_read()
-	if read != .Succeeded || amounts.pages == 0 {
+	budget_pages, read := tables.reservation.budget_pages()
+	if read != .Succeeded || budget_pages == 0 {
 		return false
 	}
-	pages := system.arena_reservation_pages(amounts.pages)
+	pages := system.arena_reservation_pages(budget_pages)
 	arenas := [?]^system.Arena{&tables.processes, &tables.handles, &tables.wirings, &tables.end_memory, &tables.ring_memory, &tables.ring_capacity, &tables.actions}
 	for arena, index in arenas {
-		made, status := system.arena_create(pages)
+		made, status := tables.reservation.arena_create(pages)
 		if status != .Succeeded {
 			for made_before in arenas[:index] {
 				_ = system.arena_end(made_before)
@@ -112,7 +135,7 @@ processes_grow :: proc "contextless" (user: rawptr, count: int) -> []wiring_core
 // wirings_grow grows the tables of the wirings from the service's own budget
 // (Memory_Commit requires the budget that created each arena), after verifying
 // that the asker holds a wiring budget so an asker without one cannot grow them.
-@(private = "file")
+@(private)
 wirings_grow :: proc "contextless" (user: rawptr, count: int, payer: int) -> []wiring_core.Wiring_Entry {
 	tables := (^Wiring_Tables)(user)
 	if count > tables.wiring_count {

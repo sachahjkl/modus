@@ -453,7 +453,7 @@ the_floors_of_the_least_machine_hold_each_start_of_the_root_service :: proc(t: ^
 	}
 	// With no file, the first module is named, and the budget of the disk
 	// processes and no renderer are counted before it.
-	_, problem := start_list_floors(names, nil, 0, 0)
+	_, problem := start_list_floors(names, nil, 0, 0, nil, 0)
 	testing.expect(t, strings.contains(problem, "root has no table Floor"), problem)
 	// When storage is in the boot image, root starts it before the start policy
 	// so start_list_floor_names includes storage in the floor sum.

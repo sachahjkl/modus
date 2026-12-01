@@ -487,6 +487,10 @@ STARTED_CAPACITY :: op.PROCESS_SLOTS_MOST - 1
 machine: system.Handle
 image: []u8
 image_memory: system.Handle
+// The pages of the memory of the boot image, which a process that gets it
+// maps whole: the floor of its start holds the tables of that mapping
+// (start_floor_of).
+image_pages: u64
 started: []Started // root_tables_start.
 // The shared code of the modules of the processes that this service starts.
 prepared: system.Prepared_Modules
@@ -915,6 +919,11 @@ boot_image_take :: proc "contextless" (ctx: ^system.Context) {
 		fail("cannot map the boot image", status)
 	}
 	image = ([^]u8)(address)[:ctx.values[op.ROOT_VALUE_BOOT_IMAGE_SIZE]]
+	size_status: call_outcome.Call_Outcome
+	image_pages, size_status = system.memory_size(image_memory)
+	if size_status != .Succeeded {
+		fail("cannot read the size of the boot image", size_status)
+	}
 	system.log_fact(.Info, Root_Ready{image_modules = u64(len(system.image_entries(image)))})
 	debug_image_take(ctx)
 }

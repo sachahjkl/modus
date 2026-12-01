@@ -90,6 +90,8 @@ Image_Change :: struct {
 Signed_Image :: struct {
 	kernel_module_path: string, // The kernel module that the boot program holds.
 	signed_by_test_key: bool,
+	image_pages:        u64, // The pages of the signed image: the memory of the boot image of the root service.
+	module_names:       []string, // The modules of the image, in the order of its table.
 }
 
 // The two texts of the file beside a boot volume that says which key
@@ -349,6 +351,12 @@ boot_image_signed_write :: proc(base_path, kernel_name, output_path: string, cha
 		append(&files, Image_File{name = system_description.RESOURCE_DESCRIPTION, file = description[:]}, Image_File{name = system_description.RESOURCE_SIGNATURE, file = signature[:]})
 	}
 	image := boot_image_encode(files[:], module_count)
+	signed.image_pages = u64((len(image) + info.PAGE_SIZE - 1) / info.PAGE_SIZE)
+	names := make([]string, module_count, context.temp_allocator)
+	for item, index in files[:module_count] {
+		names[index] = item.name
+	}
+	signed.module_names = names
 	if change.stated_hash_changed_module != "" {
 		image_stated_hash_change(image, change.stated_hash_changed_module) or_return
 	}
