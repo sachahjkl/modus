@@ -3,6 +3,7 @@
 package wide_grants
 
 import "core:fmt"
+import "core:strings"
 import "core:testing"
 import "modus:contract/format_header"
 import "modus:contract/blake3"
@@ -992,4 +993,48 @@ space_verify_finds_a_segment_changed_after_the_start :: proc(t: ^testing.T) {
 	broken, failing_serial = space_verify(&fixture.store, space_number)
 	testing.expect_value(t, broken, Space_Refusal.Chain_Broken)
 	testing.expect_value(t, failing_serial, u64(3 * SPACE_SEGMENT_RECORDS))
+}
+
+// Each case of the format header in each stored object of the collector
+// (the index, each segment and each slot map): the version 0, one before,
+// one after, the largest u32, another magic and 11 bytes refuse the whole
+// restart; the store whole again reads last.
+@(test)
+each_header_case_in_a_stored_object_refuses_the_restart :: proc(t: ^testing.T) {
+	fixture := damaged_fixture(t)
+	defer free(fixture)
+	for &object in fixture.failing.memory.objects {
+		if !object.used {
+			continue
+		}
+		name := string(object.name[:object.name_length])
+		format: format_header.Format
+		found := true
+		switch {
+		case name == SPACE_INDEX_OBJECT_NAME:
+			format = .Collector_Space_Index
+		case strings.has_suffix(name, "_slots"):
+			format = .Collector_Slot_Map
+		case strings.contains(name, "_segment_"):
+			format = .Collector_Segment
+		case:
+			found = false
+		}
+		if !testing.expectf(t, found, "the object %s has no format", name) {
+			continue
+		}
+		saved_length := object.length
+		saved: [format_header.HEADER_SIZE]u8
+		copy(saved[:], object.bytes[:format_header.HEADER_SIZE])
+		for header_case in format_header.Header_Case {
+			changed := format_header.header_case_write(object.bytes[:object.length], format, header_case)
+			object.length = len(changed)
+			restart(fixture)
+			testing.expectf(t, space_store_ready(&fixture.store) != .None, "%s, %v: the restart took it", name, header_case)
+			object.length = saved_length
+			copy(object.bytes[:format_header.HEADER_SIZE], saved[:])
+		}
+	}
+	restart(fixture)
+	testing.expect_value(t, space_store_ready(&fixture.store), Space_Refusal.None)
 }

@@ -26,9 +26,7 @@
 package recipes_core
 
 import "modus:contract/blake3"
-import "modus:contract/format_header"
 import "modus:contract/object_cache"
-import "modus:contract/byte_order"
 import pr "modus:contract/plans_recipes"
 
 // The entries of the index of the local store in memory. A full index
@@ -572,17 +570,17 @@ retention_scan :: proc "contextless" (state: ^Recipes_State, oldest: []Retention
 			candidate.length = copy(candidate.name[:], name)
 			output_blocks: i64 = 0
 			head, head_status := pr.private_store_read(&state.store, name, state.store_head[:])
-			if head_status == .Ok && len(head) == pr.REALISATION_OBJECT_HEAD_SIZE {
-				// The hashes are read as they are: a head that does not
-				// decode goes too.
-				hashes_at := format_header.HEADER_SIZE
-				copy(candidate.recipe_hash[:], head[hashes_at:][:blake3.HASH_SIZE])
-				copy(candidate.output_hash[:], head[hashes_at + blake3.HASH_SIZE:][:blake3.HASH_SIZE])
-				if retention_protected(state, candidate.output_hash) {
-					continue
+			// The head is read at its one border: a head that it refuses
+			// (another magic, another version, a damage) names no output,
+			// and goes too.
+			if head_status == .Ok {
+				if record, _, output_length, head_refusal := pr.realisation_object_head_read(head); head_refusal == .None {
+					candidate.recipe_hash, candidate.output_hash = record.recipe_hash, record.output_hash
+					if retention_protected(state, candidate.output_hash) {
+						continue
+					}
+					output_blocks = blocks_of_bytes(min(output_length, OUTPUT_BYTES_MOST)) + 1
 				}
-				output_length := byte_order.read_u64_little_endian(head, pr.REALISATION_OBJECT_HEAD_SIZE - 8)
-				output_blocks = blocks_of_bytes(min(output_length, OUTPUT_BYTES_MOST)) + 1
 			}
 			removable += blocks_of_bytes(u64(row.size)) + 1 + output_blocks
 			// The candidates stay sorted, the oldest first: a newer one than

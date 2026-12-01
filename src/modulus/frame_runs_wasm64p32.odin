@@ -21,7 +21,7 @@ frame_runs_report_counts :: proc "contextless" (table: ^frame_runs.Table) -> (fr
 }
 
 // framebuffer_device_pages includes the browser machine's full live-resize
-// backing framebuffer and trailing MODVRES1 control page when present.
+// backing framebuffer and trailing Browser_Resize control page when present.
 framebuffer_device_pages :: proc "contextless" (fb: info.Framebuffer, direct_map_size: u64) -> u64 {
 	pixel_pages := (u64(fb.pixels_per_line) * u64(fb.height) * 4 + PAGE_SIZE - 1) / PAGE_SIZE
 	control_address := fb.address + info.BROWSER_RESIZE_MAX_BYTES
@@ -29,7 +29,7 @@ framebuffer_device_pages :: proc "contextless" (fb: info.Framebuffer, direct_map
 		(control_address & 7) == 0 &&
 		direct_map_size >= PAGE_SIZE &&
 		control_address <= direct_map_size - PAGE_SIZE {
-		if format_header.accepted(format_header.header_check(direct(control_address, format_header.Header)^, .Browser_Resize)) {
+		if _, accepted := info.browser_resize_header_check(direct(control_address, format_header.Header)^); accepted {
 			return max(pixel_pages, info.BROWSER_RESIZE_TOTAL_PAGES)
 		}
 	}

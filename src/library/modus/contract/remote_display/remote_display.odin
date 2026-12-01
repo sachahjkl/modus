@@ -79,7 +79,7 @@ Display_Error :: enum u64 {
 	// The Session_Start of the viewer has the magic of another format or
 	// another version of the protocol: a viewer of another build. The
 	// service writes both versions on its log.
-	Other_Version     = 8,
+	Other_Format      = 8,
 }
 
 // The name of each code, for the log of the two sides.
@@ -92,7 +92,7 @@ DISPLAY_ERROR_NAMES := [Display_Error]string {
 	.Revoked           = "Revoked",
 	.Out_Of_Order      = "Out_Of_Order",
 	.Timeout           = "Timeout",
-	.Other_Version     = "Other_Version",
+	.Other_Format      = "Other_Format",
 	.Screen_Not_Held   = "Screen_Not_Held",
 }
 

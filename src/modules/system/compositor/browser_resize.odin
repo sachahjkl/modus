@@ -1,7 +1,7 @@
 package compositor
 
 // Live browser viewport resize (src/md/features/browser_machine.md):
-// when the browser machine backs GRANT_FRAMEBUFFER with a trailing MODVRES1
+// when the browser machine backs GRANT_FRAMEBUFFER with a trailing Browser_Resize
 // control page, the browser host can request new pixel dimensions at runtime.
 // The compositor reallocates its frame and background canvases, updates
 // desktop layout, bar, snap zones, and open windows, paints the full new frame
@@ -25,7 +25,7 @@ browser_resize_keyboard_layout_last_seq: u32
 browser_resize_dirty: Rectangle
 browser_resize_has_dirty: bool
 
-// browser_resize_open attaches the trailing MODVRES1 control page when present
+// browser_resize_open attaches the trailing Browser_Resize control page when present
 // on a single-page browser machine framebuffer. On QEMU and real hardware no
 // such magic page exists and browser_resize_page stays nil.
 browser_resize_open :: proc "contextless" (framebuffer_pages: u64) {
@@ -43,7 +43,7 @@ browser_resize_open :: proc "contextless" (framebuffer_pages: u64) {
 	// rest of the header and of the fields after it.
 	expected_magic := format_header.header_of(.Browser_Resize).magic
 	first_word := intrinsics.atomic_load_explicit((^u32)(&candidate.format), .Acquire)
-	if first_word != (transmute([2]u32)expected_magic)[0] || !format_header.accepted(format_header.header_check(candidate.format, .Browser_Resize)) {
+	if _, accepted := info.browser_resize_header_check(candidate.format); first_word != (transmute([2]u32)expected_magic)[0] || !accepted {
 		return
 	}
 	browser_resize_page = candidate
@@ -59,7 +59,7 @@ browser_resize_open :: proc "contextless" (framebuffer_pages: u64) {
 }
 
 // browser_keyboard_layout_poll checks for an updated browser keyboard layout
-// hint in the MODVRES1 control page and forwards valid layout choices to root.
+// hint in the Browser_Resize control page and forwards valid layout choices to root.
 browser_keyboard_layout_poll :: proc "contextless" () {
 	page := browser_resize_page
 	if page == nil {

@@ -1,4 +1,4 @@
-// Canonical IMGTREE1 manifest packing for boot images
+// Canonical image tree manifest packing for boot images
 // (src/md/features/objects_by_hash.md).
 //
 // Maps every non-boot-record data resource of a boot image into its structured
@@ -42,7 +42,7 @@ image_tree_object_path :: proc(resource_name: string) -> (path: string, include:
 	return resource_name, true, ""
 }
 
-// image_tree_manifest_of_resources encodes the canonical IMGTREE1 manifest for
+// image_tree_manifest_of_resources encodes the canonical image tree manifest for
 // resource_files (whose 0-based indices match the resource table of the boot
 // image). All root-only boot and trust records are strictly excluded.
 image_tree_manifest_of_resources :: proc(resource_files: []Image_File, allocator := context.temp_allocator) -> (manifest: []u8, problem: string) {
@@ -93,7 +93,7 @@ image_tree_manifest_of_resources :: proc(resource_files: []Image_File, allocator
 	return encoded, ""
 }
 
-// image_tree_append_to_files builds the canonical IMGTREE1 manifest for
+// image_tree_append_to_files builds the canonical image tree manifest for
 // files[module_count:] and appends it as the resource named image_tree.RESOURCE_NAME.
 image_tree_append_to_files :: proc(files: ^[dynamic]Image_File, module_count: int, allocator := context.temp_allocator) -> string {
 	if module_count < 0 || module_count > len(files) {

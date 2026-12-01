@@ -313,3 +313,22 @@ the_signed_message_is_the_label_and_the_hash :: proc(t: ^testing.T) {
 	digits := hexadecimal(hash)
 	testing.expect_value(t, len(digits), 64)
 }
+
+// Each case of the format header goes through the border of the format:
+// the version 0, one before, one after, the largest u32, another magic and
+// a header of 11 bytes are each refused; the good bytes read last.
+@(test)
+the_system_description_refuses_each_header_case :: proc(t: ^testing.T) {
+	system := system_make()
+	good := system.description
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(good), context.temp_allocator)
+		copy(changed, good)
+		changed = format_header.header_case_write(changed, .System_Description, header_case)
+		_, valid := entries(changed)
+		refused := !valid
+		testing.expectf(t, refused, "%v: taken", header_case)
+	}
+	_, good_valid := entries(good)
+	testing.expect(t, good_valid)
+}

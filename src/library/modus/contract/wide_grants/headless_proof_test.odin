@@ -127,6 +127,11 @@ test_headless_proof_wire_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, ok_enc, Headless_Proof_Refusal.None)
 	testing.expect_value(t, written, HEADLESS_PROOF_WIRE_BYTES)
 
+	for header_case in format_header.Header_Case {
+		changed := wire_buf
+		_, case_refusal := headless_proof_decode(format_header.header_case_write(changed[:], .Headless_Proof, header_case))
+		testing.expectf(t, case_refusal != .None, "%v: taken", header_case)
+	}
 	decoded, ok_dec := headless_proof_decode(wire_buf[:])
 	testing.expect_value(t, ok_dec, Headless_Proof_Refusal.None)
 	testing.expect_value(t, decoded, proof)

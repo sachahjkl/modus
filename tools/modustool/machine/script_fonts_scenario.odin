@@ -222,14 +222,14 @@ script_fonts_cache_seed :: proc() -> (seed: [32]u8) {
 // deterministic busy refusal for script fonts on a machine whose local data
 // disk holds module_files with visitor and no script_fonts store:
 //   - starts an ephemeral local host QUIC object cache seeded with the 21-font
-//     script_fonts.bin blob and a MODSFP01 Script_Font_Pack_Manifest pointing
+//     script_fonts.bin blob and a Script_Font_Pack_Manifest pointing
 //     every script entry to it;
 //   - Machine 8 (module_files disk with visitor, no script_fonts store):
 //     principal 0 applies a plan setting root.script_fonts_cache_key and
 //     root.script_fonts_manifest_hash;
 //   - Machine 9 (same data disk, with cache_endpoint and cache_running wired,
 //     and set_hash held open on the host QUIC cache server): root fetches and
-//     resolves the MODSFP01 manifest, then begins fetching set_hash so
+//     resolves the manifest, then begins fetching set_hash so
 //     disk_load_running() is deterministically true; console runs
 //     start_from_disk("visitor", <hash>) and receives the busy refusal without
 //     starting visitor; Release_Cache_Hold releases set_hash so root verifies
@@ -255,7 +255,7 @@ script_fonts_cache_fetch_run :: proc(part: ^Test_Part_Run, set: []u8, set_hash: 
 		return false
 	}
 
-	// Build a valid MODSFP01 Script_Font_Pack_Manifest mapping every extra
+	// Build a valid Script_Font_Pack_Manifest mapping every extra
 	// script to the single deduplicated script font set hash and exact size.
 	manifest: ilp.Script_Font_Pack_Manifest
 	manifest.unicode_version = 16

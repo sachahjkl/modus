@@ -140,7 +140,7 @@ storage_object_holdings_query :: proc "contextless" (memory_handle: u64, _: rawp
 }
 
 // storage_image_tree_init maps the read-only boot image, verifies and validates
-// the canonical IMGTREE1 manifest against the boot-image resource table, and
+// the canonical image tree manifest against the boot-image resource table, and
 // sets readiness.image_tree_ready before storage touches any data disk.
 storage_image_tree_init :: proc "contextless" (ctx: ^system.Context) {
 	image_handle := ctx.handles[system.GRANT_IMAGE]

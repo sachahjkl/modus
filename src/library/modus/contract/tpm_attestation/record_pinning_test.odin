@@ -91,6 +91,14 @@ machine_key_pin_payload_refuses_damage :: proc(t: ^testing.T) {
 	checksum := reference_pin_checksum(MACHINE_KEY_PIN_DOMAIN, payload[:86])
 	testing.expect(t, string(payload[86:]) == string(checksum[:]))
 	pin, decode_refusal := machine_key_pin_decode(payload[:])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(payload[:]), context.temp_allocator)
+		copy(changed, payload[:])
+		_, case_refusal := machine_key_pin_decode(format_header.header_case_write(changed, .Machine_Key_Pin, header_case))
+		testing.expectf(t, case_refusal != .None, "%v: taken", header_case)
+	}
 	testing.expect_value(t, decode_refusal, Pin_Refusal.None)
 	testing.expect_value(t, pin, pinned)
 
@@ -324,6 +332,14 @@ principal_file_pin_payload_refuses_damage :: proc(t: ^testing.T) {
 		testing.expect_value(t, older_refusal, Pin_Refusal.Unknown_Format)
 	}
 	decoded, decode_refusal := principal_file_pin_decode(payload[:])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(payload[:]), context.temp_allocator)
+		copy(changed, payload[:])
+		_, case_refusal := principal_file_pin_decode(format_header.header_case_write(changed, .Principal_File_Pin, header_case))
+		testing.expectf(t, case_refusal != .None, "%v: taken", header_case)
+	}
 	testing.expect_value(t, decode_refusal, Pin_Refusal.None)
 	testing.expect_value(t, decoded, pin)
 

@@ -106,6 +106,16 @@ remote_tree_wire_round_trip_strips_protected_and_refuses_corruption :: proc(t: ^
 	// Decode back and verify exact fields + protected value stripping.
 	decoded: Semantic_Tree
 	gen, dec_r := remote_tree_decode(wire, &decoded)
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(wire), context.temp_allocator)
+		copy(changed, wire)
+		changed = format_header.header_case_write(changed, .Remote_Semantic_Tree, header_case)
+		case_tree: Semantic_Tree
+		_, case_refusal := remote_tree_decode(changed, &case_tree)
+		testing.expectf(t, case_refusal != .None, "Remote_Semantic_Tree, %v: taken", header_case)
+	}
 	testing.expect_value(t, dec_r, Remote_Tree_Wire_Refusal.None)
 	testing.expect_value(t, gen, u32(42))
 	testing.expect_value(t, decoded.node_count, 4)

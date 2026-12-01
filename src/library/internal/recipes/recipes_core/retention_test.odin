@@ -3,6 +3,8 @@ package recipes_core
 
 import "core:testing"
 import "modus:contract/blake3"
+import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import gb "modus:contract/guest_builder"
 import "modus:contract/object_cache"
 import pr "modus:contract/plans_recipes"
@@ -128,6 +130,45 @@ retention_keeps_what_is_named_and_removes_the_rest :: proc(t: ^testing.T) {
 	again := retention_collect(test.state, test.registry, extra[:], test.workspace)
 	testing.expect_value(t, again.removed, 0)
 	testing.expect_value(t, again.kept, 7)
+}
+
+// A realisation is read at the border of its head: one of another magic,
+// of the version 0, one past, the largest u32, or cut to 11 bytes, names
+// nothing, and the output that only it named goes; the realisation of this
+// version keeps its output, last.
+@(test)
+retention_reads_a_realisation_only_through_its_header :: proc(t: ^testing.T) {
+	Change :: enum {Magic, Version_Zero, Version_Next, Version_Largest, Cut, None}
+	for change in Change {
+		test := retention_test_make()
+		defer retention_test_end(test)
+		output := []u8{'x'}
+		put_object(test, output)
+		output_hash, _ := pr.recipe_hash_output(.Blob, output)
+		record := object_cache.Realisation_Record{recipe_hash = blake3.hash([]u8{'r'}), output_hash = output_hash, output_kind = .Blob}
+		object: [pr.REALISATION_OBJECT_HEAD_SIZE]u8
+		written, _ := pr.encode_realisation_object(&record, 1, u64(len(output)), object[:])
+		bytes := object[:written]
+		this_version := format_header.identity(.Realisation_Object).version
+		switch change {
+		case .Magic:
+			bytes[0] ~= 0x20
+		case .Version_Zero:
+			byte_order.write_u32_little_endian(bytes, format_header.VERSION_OFFSET, 0)
+		case .Version_Next:
+			byte_order.write_u32_little_endian(bytes, format_header.VERSION_OFFSET, this_version + 1)
+		case .Version_Largest:
+			byte_order.write_u32_little_endian(bytes, format_header.VERSION_OFFSET, max(u32))
+		case .Cut:
+			bytes = bytes[:format_header.HEADER_SIZE - 1]
+		case .None:
+		}
+		name := pr.realisation_object_name(record.recipe_hash)
+		assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&name), bytes) == .Ok)
+		result := retention_collect(test.state, test.registry, nil, test.workspace)
+		testing.expect_value(t, result.refusal, Retention_Refusal.None)
+		testing.expectf(t, has_blob(test, output_hash) == (change == .None), "%v: the output stays only for a realisation of this version", change)
+	}
 }
 
 // A pass that cannot see everything removes nothing: a tree deeper than

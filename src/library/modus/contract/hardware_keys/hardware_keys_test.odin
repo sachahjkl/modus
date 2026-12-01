@@ -256,6 +256,14 @@ hardware_key_all_protocols_and_purposes_round_trip :: proc(t: ^testing.T) {
 		testing.expect_value(t, enc_ref, Hardware_Key_Refusal.None)
 
 		decoded, dec_ref := hardware_key_assertion_decode(wire[:written])
+		// Each case of the format header: the version 0, one before, one after,
+		// the largest u32, another magic and 11 bytes are refused.
+		for header_case in format_header.Header_Case {
+			changed := make([]u8, len(wire[:written]), context.temp_allocator)
+			copy(changed, wire[:written])
+			_, case_refusal := hardware_key_assertion_decode(format_header.header_case_write(changed, .Hardware_Key_Record, header_case))
+			testing.expectf(t, case_refusal != .None, "%v: taken", header_case)
+		}
 		testing.expect_value(t, dec_ref, Hardware_Key_Refusal.None)
 		testing.expect_value(t, hardware_key_assertion_scope(&decoded), entry.scope)
 		testing.expect_value(t, hardware_key_assertion_verify(&ch, &decoded, pub, 0, ed25519_verify_callback), Hardware_Key_Refusal.None)

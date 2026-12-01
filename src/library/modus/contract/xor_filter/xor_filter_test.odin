@@ -415,3 +415,29 @@ measure_xor_filter_latency_and_density :: proc(t: ^testing.T) {
 		)
 	}
 }
+
+// Each case of the format header goes through the border of the format:
+// the version 0, one before, one after, the largest u32, another magic and
+// a header of 11 bytes are each refused; the good bytes read last.
+@(test)
+the_set_filter_refuses_each_header_case :: proc(t: ^testing.T) {
+	buffers, _, ok := allocate_test_buffers(0)
+	testing.expect(t, ok)
+	defer destroy_test_buffers(&buffers)
+	filter, refusal := filter_build(nil, buffers.fingerprints, scratch_of(&buffers))
+	testing.expect_value(t, refusal, Refusal.None)
+	size, _ := filter_encoded_size(&filter)
+	good := make([]u8, size, context.temp_allocator)
+	written, _ := filter_encode(&filter, good)
+	good = good[:written]
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(good), context.temp_allocator)
+		copy(changed, good)
+		changed = format_header.header_case_write(changed, .Binary_Fuse_Filter, header_case)
+		_, decode_refusal := filter_decode(changed)
+		refused := decode_refusal != .None
+		testing.expectf(t, refused, "Binary_Fuse_Filter, %v: taken", header_case)
+	}
+	_, good_refusal := filter_decode(good)
+	testing.expect_value(t, good_refusal, Refusal.None)
+}

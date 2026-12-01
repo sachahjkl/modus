@@ -110,7 +110,7 @@ Viewer_Record_Refused :: struct {
 
 // A viewer of another build: its Session_Start names another version of
 // the protocol. A Session_Start of another magic is a Viewer_Record_Refused.
-@(log_fact = "remote_display: the viewer key {viewer_key_head} speaks version {found_version} of the protocol, and this service speaks version {version} only: the connection ends with the code Other_Version")
+@(log_fact = "remote_display: the viewer key {viewer_key_head} speaks version {found_version} of the protocol, and this service speaks version {version} only: the connection ends with the code Other_Format")
 Viewer_Version_Refused :: struct {
 	found_version:   u64,
 	version:         u64,

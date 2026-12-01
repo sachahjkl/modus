@@ -12,7 +12,7 @@ package root
 // another hash, or no data disk is present) and principal 0 configured
 // root.script_fonts_cache_key, this service fetches the object over QUIC from
 // the configured object cache through disk_processes, checks the BLAKE3 hash
-// on its own mapping after loan end, resolves one MODSFP01 manifest hop if
+// on its own mapping after loan end, resolves one manifest hop if
 // named, validates font_outlines, maps the set read-only at Script_Fonts, and
 // persists the verified bytes asynchronously to the local script_fonts store
 // when a data disk is present.
@@ -39,9 +39,9 @@ script_fonts_image_named: blake3.Hash
 // The explicit Script_Fonts entry from principal 0's role plan, if any.
 script_fonts_plan_entry: blake3.Hash
 // True when script_fonts_named came from root.script_fonts_manifest_hash and
-// must decode as a MODSFP01 Script_Font_Pack_Manifest.
+// must decode as a Script_Font_Pack_Manifest.
 script_fonts_expect_manifest: bool
-// True after one MODSFP01 manifest has resolved to its target set hash:
+// True after one manifest has resolved to its target set hash:
 // enforces maximum indirection depth 1.
 script_fonts_manifest_resolved: bool
 // Exact byte size declared by a resolved manifest (0 when not from manifest).

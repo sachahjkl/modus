@@ -4,6 +4,7 @@ package wide_grants
 
 import "core:testing"
 import "modus:contract/blake3"
+import "modus:contract/format_header"
 import op "modus:contract/operation"
 import "modus:contract/output"
 import pr "modus:contract/plans_recipes"
@@ -653,6 +654,31 @@ test_the_seventeenth_grant_rotates_the_oldest_out :: proc(t: ^testing.T) {
 	testing.expect_value(t, act_wiring_attach(&restarted, again, 18, 0, {.View_Screen}, 60_000, now), Act_Wiring_Refusal.None)
 	testing.expect_value(t, restarted.retained.count, ACT_SPACE_PLAN.retained_grants)
 	testing.expect_value(t, restarted.retained.rows[0].grant_serial, u64(18 - ACT_SPACE_PLAN.retained_grants + 1))
+
+	// Each case of the format header of the ring: the version 0, one
+	// before, one after, the largest u32, another magic and 11 bytes are
+	// refused by retained_grants_load; the ring whole again reads.
+	ring_object := pr.memory_private_store_find(memory, RETAINED_GRANTS_OBJECT_NAME)
+	testing.expect(t, ring_object != nil)
+	saved_length := ring_object.length
+	saved_header: [format_header.HEADER_SIZE]u8
+	copy(saved_header[:], ring_object.bytes[:format_header.HEADER_SIZE])
+	for header_case in format_header.Header_Case {
+		ring_object.length = len(format_header.header_case_write(ring_object.bytes[:saved_length], .Retained_Grants, header_case))
+		case_store := new(Space_Store)
+		space_store_init(case_store, 0, TEST_COLLECTOR_IDENTIFIER, pr.memory_private_store_port(memory), space_window_heap_port())
+		case_router: Grant_Act_Router
+		testing.expectf(t, act_wiring_attach(&case_router, case_store, 18, 0, {.View_Screen}, 60_000, now) != .None, "%v: the ring is taken", header_case)
+		free(case_store)
+		ring_object.length = saved_length
+		copy(ring_object.bytes[:format_header.HEADER_SIZE], saved_header[:])
+	}
+	whole_store := new(Space_Store)
+	defer free(whole_store)
+	space_store_init(whole_store, 0, TEST_COLLECTOR_IDENTIFIER, pr.memory_private_store_port(memory), space_window_heap_port())
+	whole: Grant_Act_Router
+	testing.expect_value(t, act_wiring_attach(&whole, whole_store, 18, 0, {.View_Screen}, 60_000, now), Act_Wiring_Refusal.None)
+	testing.expect_value(t, whole.retained.count, ACT_SPACE_PLAN.retained_grants)
 
 	// A small plan: two grants of 16 records of remote fill its space.
 	small := Act_Space_Plan{bound_records = 64, retained_grants = 2, records_per_minute = 1, grant_records_least = 1}

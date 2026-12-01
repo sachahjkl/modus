@@ -125,3 +125,24 @@ refusal_text_fits_its_capacity :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal_text({refusal = .Other_Version, format = .Module_File, found_version = 3}, short[:]), "The modu")
 	testing.expect_value(t, guard, [4]u8{})
 }
+
+// Each case of header_case_write is refused by header_read of its format,
+// for each format: the version 0, one before, one after, the largest u32,
+// another magic and 11 bytes; the bytes of the writer are taken last.
+@(test)
+each_header_case_is_refused_for_each_format :: proc(t: ^testing.T) {
+	for format in Format {
+		for header_case in Header_Case {
+			bytes: [HEADER_SIZE]u8
+			header_write(bytes[:], format)
+			changed := header_case_write(bytes[:], format, header_case)
+			if header_case == .Version_Before && format_identities[format].version == 1 {
+				testing.expect_value(t, header_read(changed, format).found_version, 0)
+			}
+			testing.expectf(t, !accepted(header_read(changed, format)), "%v, %v: taken", format, header_case)
+		}
+		good: [HEADER_SIZE]u8
+		header_write(good[:], format)
+		testing.expect(t, accepted(header_read(good[:], format)))
+	}
+}

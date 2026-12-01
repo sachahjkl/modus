@@ -149,8 +149,8 @@ The first record of each direction carries the format header of the protocol, th
 | Service to viewer | `Service_Start` (10) | the format header of the service, a reserved word (16 bytes) | as `Session_Start`; it is the first record of the service, once |
 
 - **The service answers the start with its own header.** It sends `Service_Start` after the `Session_Start` that it took, before `Screen_Size`: a viewer reads the version of the service before any record of the screen. The peer of the tool refuses a record before `Service_Start` and a second one.
-- **A refused start ends with `Other_Version` and names both versions.** The service closes the connection with the code `Other_Version` (8) and writes one line: "the viewer key … speaks version 5 of the protocol, and this service speaks version 4 only". A magic of another format gives the line of a refused record with the same code.
-- **Refused: a `Service_Start` before the close of a refused start.** The close of QUIC drops the bytes that wait on a stream, so the viewer would not read it; the code `Other_Version` says the cause, and the line names the versions.
+- **A refused start ends with `Other_Format` and names both versions.** The service closes the connection with the code `Other_Format` (8) and writes one line: "the viewer key … speaks version 5 of the protocol, and this service speaks version 4 only". A magic of another format gives the line of a refused record with the same code.
+- **Refused: a `Service_Start` before the close of a refused start.** The close of QUIC drops the bytes that wait on a stream, so the viewer would not read it; the code `Other_Format` says the cause, and the line names the versions.
 - **Refused: the format header in `Screen_Size`.** `Screen_Size` comes again after each change of the size: the version would cross the stream at each change, and a record of the screen would carry a fact of the session.
 
 ### The authority

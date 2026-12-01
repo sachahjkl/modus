@@ -8,6 +8,8 @@ package site
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import info "modus:contract/boot_info"
+import "modus:contract/format_header"
 import "modustool:foundation"
 import "modustool:resources"
 import "modustool:build"
@@ -496,35 +498,35 @@ site_boot_image_read :: proc(path: string) -> (entries: []Site_Image_Entry, prob
 	if err != nil {
 		return nil, fmt.tprintf("%s: cannot read: %v", path, err)
 	}
-	HEADER_SIZE :: 16 // magic (8 bytes), count (4), resource_count (4).
-	ENTRY_SIZE :: 32 + 32 + 8 + 8 // name, hash, offset, size.
-	little :: proc(bytes: []u8) -> u64 {
-		value: u64
-		for index := len(bytes) - 1; index >= 0; index -= 1 {
-			value = value << 8 | u64(bytes[index])
+	return site_boot_image_entries(data, path)
+}
+
+// site_boot_image_entries reads the entries of the bytes of a boot image
+// through the border of boot_info, so the page reads the layout that the
+// build writes.
+site_boot_image_entries :: proc(data: []u8, path: string) -> (entries: []Site_Image_Entry, problem: string) {
+	if _, reading, header_valid := info.image_header_read(data); !header_valid {
+		if !format_header.accepted(reading) {
+			text: [format_header.REFUSAL_TEXT_CAPACITY]u8
+			return nil, fmt.tprintf("%s: %s", path, format_header.refusal_text(reading, text[:]))
 		}
-		return value
+		return nil, fmt.tprintf("%s: the header of the boot image is not whole", path)
 	}
-	if len(data) < HEADER_SIZE || little(data[0:8]) != 0x4547414D49544F42 {
-		return nil, fmt.tprintf("%s: not a boot image (no magic \"BOTIMAGE\")", path)
-	}
-	count := int(little(data[8:12]))
-	resource_count := int(little(data[12:16]))
-	total := count + resource_count
-	if total < 0 || total > 4096 || HEADER_SIZE + total * ENTRY_SIZE > len(data) {
+	modules, resources, tables_valid := info.image_tables(data)
+	if !tables_valid {
 		return nil, fmt.tprintf("%s: the table of the boot image does not fit in the file", path)
 	}
-	list := make([]Site_Image_Entry, total, context.temp_allocator)
-	for index in 0 ..< total {
-		entry := data[HEADER_SIZE + index * ENTRY_SIZE:][:ENTRY_SIZE]
+	list := make([]Site_Image_Entry, len(modules) + len(resources), context.temp_allocator)
+	for index in 0 ..< len(list) {
+		entry := index < len(modules) ? modules[index] : resources[index - len(modules)]
 		name_end := 0
-		for name_end < 32 && entry[name_end] != 0 {
+		for name_end < len(entry.name) && entry.name[name_end] != 0 {
 			name_end += 1
 		}
-		list[index].name = string(entry[:name_end])
-		copy(list[index].hash[:], entry[32:64])
-		list[index].size = little(entry[72:80])
-		list[index].resource = index >= count
+		list[index].name = strings.clone(string(entry.name[:name_end]), context.temp_allocator)
+		list[index].hash = entry.hash
+		list[index].size = entry.size
+		list[index].resource = index >= len(modules)
 	}
 	return list, ""
 }

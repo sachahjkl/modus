@@ -3,6 +3,7 @@
 package input_history
 
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/call_outcome"
 import op "modus:contract/operation"
 
@@ -105,6 +106,9 @@ reader_refuses_corrupt_headers :: proc(t: ^testing.T) {
 		proc(h: ^History_Header) { h.reserved[0] = 1 },
 		proc(h: ^History_Header) { h.reserved[len(h.reserved) - 1] = 0x80 },
 	}
+	// A header cut to 11 bytes, with the header cases of the version above.
+	_, cut_opened := history_reader_open(base[:format_header.HEADER_SIZE - 1])
+	testing.expect(t, !cut_opened)
 	for edit in bad_cases {
 		buf := mutate(base[:], edit)
 		_, opened := history_reader_open(buf[:])

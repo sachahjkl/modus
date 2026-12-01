@@ -120,6 +120,15 @@ replay_engine_step_back_watch_back_and_rdrand_divergence :: proc(t: ^testing.T) 
 
 	decoded := new(Replay_History_Index, context.temp_allocator)
 	damaged := make([]u8, written, context.temp_allocator)
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(buf[:written]), context.temp_allocator)
+		copy(changed, buf[:written])
+		changed = format_header.header_case_write(changed, .Replay_History, header_case)
+		case_refusal := replay_history_decode(changed, decoded)
+		testing.expectf(t, case_refusal != .None, "Replay_History, %v: taken", header_case)
+	}
 	copy(damaged, buf[:written])
 	damaged[0] = 'X'
 	testing.expect_value(t, replay_history_decode(damaged, decoded), Replay_Refusal.Bad_Header)

@@ -213,6 +213,14 @@ request_and_response_roundtrips :: proc(t: ^testing.T) {
 	testing.expect_value(t, written, expected_size)
 
 	decoded_has, dec_ref := decode_request(buffer[:written])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(buffer[:written]), context.temp_allocator)
+		copy(changed, buffer[:written])
+		_, case_refusal := decode_request(format_header.header_case_write(changed, .Object_Cache_Request, header_case))
+		testing.expectf(t, case_refusal != .None, "Object_Cache_Request, %v: taken", header_case)
+	}
 	testing.expect_value(t, dec_ref, Wire_Refusal.None)
 	testing.expect_value(t, decoded_has.kind, Cache_Request_Kind.Has)
 	testing.expect_value(t, decoded_has.hash_count, u8(MAX_HAS_HASHES))
@@ -229,6 +237,14 @@ request_and_response_roundtrips :: proc(t: ^testing.T) {
 	resp_written, resp_ref := encode_response(&has_resp, buffer[:])
 	testing.expect_value(t, resp_ref, Wire_Refusal.None)
 	dec_has_resp, dec_has_resp_ref := decode_response(buffer[:resp_written])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(buffer[:resp_written]), context.temp_allocator)
+		copy(changed, buffer[:resp_written])
+		_, case_refusal := decode_response(format_header.header_case_write(changed, .Object_Cache_Response, header_case))
+		testing.expectf(t, case_refusal != .None, "Object_Cache_Response, %v: taken", header_case)
+	}
 	testing.expect_value(t, dec_has_resp_ref, Wire_Refusal.None)
 	testing.expect_value(t, dec_has_resp.request_kind, Cache_Request_Kind.Has)
 	testing.expect_value(t, dec_has_resp.status, Cache_Response_Status.Ok)

@@ -3,6 +3,7 @@
 package plans_recipes
 
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/blake3"
 import "modus:contract/object_cache"
 import "modus:contract/powerbox"
@@ -309,6 +310,15 @@ test_applied_plan_wire_and_rollback :: proc(t: ^testing.T) {
 	testing.expect_value(t, written, APPLIED_PLAN_WIRE_SIZE)
 
 	decoded, dec_ref := decode_applied_plan_record(wire[:])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(wire[:]), context.temp_allocator)
+		copy(changed, wire[:])
+		changed = format_header.header_case_write(changed, .Applied_Plan, header_case)
+		_, case_refusal := decode_applied_plan_record(changed)
+		testing.expectf(t, case_refusal != .None, "Applied_Plan, %v: taken", header_case)
+	}
 	testing.expect_value(t, dec_ref, Plan_Refusal.None)
 	testing.expect_value(t, decoded, rec2)
 

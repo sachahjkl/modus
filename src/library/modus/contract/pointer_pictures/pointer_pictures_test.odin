@@ -253,3 +253,19 @@ the_sentence_of_a_problem :: proc(t: ^testing.T) {
 	text = sentence({kind = .Wrong_Magic, part = .Header, field = .Magic, value = 7, limit = transmute(u64)format_header.header_of(.Pointer_Pictures).magic}, buffer[:])
 	testing.expect_value(t, text, "the header: magic is not the magic \"POINTERS\" (value 7, limit 6003937481631289168)")
 }
+
+// Each case of the format header goes through the border of the format:
+// the version 0, one before, one after, the largest u32, another magic and
+// a header of 11 bytes are each refused; the good bytes read last.
+@(test)
+the_pointer_pictures_refuses_each_header_case :: proc(t: ^testing.T) {
+	good := sample_file()
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(good), context.temp_allocator)
+		copy(changed, good)
+		changed = format_header.header_case_write(changed, .Pointer_Pictures, header_case)
+		refused := validate(changed).kind != .None
+		testing.expectf(t, refused, "%v: taken", header_case)
+	}
+	testing.expect_value(t, validate(good).kind, Problem_Kind.None)
+}

@@ -139,6 +139,13 @@ a_table_through_its_persisted_form :: proc(t: ^testing.T) {
 	scratch.persistence = .Forget
 	bytes: [TABLE_SIZE]u8
 	table_encode(&table, &key, &bytes)
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := bytes
+		_, case_problem := table_decode(format_header.header_case_write(changed[:], .Disk_Grant_Table, header_case), &key)
+		testing.expectf(t, case_problem != .None, "%v: taken", header_case)
+	}
 	read, problem := table_decode(bytes[:], &key)
 	testing.expect_value(t, problem, Table_File_Problem.None)
 	testing.expect_value(t, read.count, 2)

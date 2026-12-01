@@ -2,6 +2,7 @@
 #+build !modus
 package boot_info
 
+import "base:intrinsics"
 import "core:testing"
 import "modus:contract/format_header"
 
@@ -286,4 +287,52 @@ debug_image_bound_and_pages_check_edges :: proc(t: ^testing.T) {
 	testing.expect(t, ok_exact && pages_exact == boot_pages)
 	pages_sub, ok_sub := debug_image_pages(boot_base + PAGE_SIZE, (boot_pages - 1) * PAGE_SIZE - 7, ranges[:], SPAN)
 	testing.expect(t, ok_sub && pages_sub == boot_pages - 1)
+}
+
+// Each case of the format header goes through the border of each format of
+// the start: the boot information (boot_info_check), the boot image
+// (image_header_read), the load options (load_options_read) and the page
+// of the browser (browser_resize_header_check). The version 0, one before,
+// one after, the largest u32 and another magic are refused; a header of 11
+// bytes is refused where the border reads bytes. The boot information and
+// the page of the browser are records in memory, which a reader takes
+// whole: they have no case of 11 bytes. The good headers read last.
+@(test)
+the_formats_of_the_start_refuse_each_header_case :: proc(t: ^testing.T) {
+	boot: Boot_Info
+	boot.format = format_header.header_of(.Boot_Information)
+	image_bytes: [size_of(Image_Header)]u8
+	image_header := image_header_of(1, 0)
+	intrinsics.mem_copy_non_overlapping(&image_bytes, &image_header, size_of(Image_Header))
+	options := load_options_write(.Rescue)
+	options_bytes := transmute([LOAD_OPTIONS_SIZE]u8)options
+	for header_case in format_header.Header_Case {
+		changed_image := image_bytes
+		_, _, image_valid := image_header_read(format_header.header_case_write(changed_image[:], .Boot_Image, header_case))
+		testing.expectf(t, !image_valid, "the boot image, %v: taken", header_case)
+		changed_options := options_bytes
+		request, reading, _ := load_options_read(format_header.header_case_write(changed_options[:], .Boot_Load_Options, header_case))
+		testing.expectf(t, reading != .Read && request == .Chosen, "the load options, %v: taken", header_case)
+		if header_case == .Cut {
+			continue
+		}
+		changed_boot := boot
+		boot_bytes := transmute([size_of(format_header.Header)]u8)changed_boot.format
+		format_header.header_case_write(boot_bytes[:], .Boot_Information, header_case)
+		changed_boot.format = transmute(format_header.Header)boot_bytes
+		_, boot_valid := boot_info_check(&changed_boot)
+		testing.expectf(t, !boot_valid, "the boot information, %v: taken", header_case)
+		page_bytes := transmute([size_of(format_header.Header)]u8)format_header.header_of(.Browser_Resize)
+		format_header.header_case_write(page_bytes[:], .Browser_Resize, header_case)
+		_, page_accepted := browser_resize_header_check(transmute(format_header.Header)page_bytes)
+		testing.expectf(t, !page_accepted, "the page of the browser, %v: taken", header_case)
+	}
+	_, boot_valid := boot_info_check(&boot)
+	testing.expect(t, boot_valid)
+	_, _, image_valid := image_header_read(image_bytes[:])
+	testing.expect(t, image_valid)
+	request, reading, _ := load_options_read(options_bytes[:])
+	testing.expect(t, reading == .Read && request == .Rescue)
+	_, page_accepted := browser_resize_header_check(format_header.header_of(.Browser_Resize))
+	testing.expect(t, page_accepted)
 }

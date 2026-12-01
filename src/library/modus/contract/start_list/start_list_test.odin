@@ -4,6 +4,7 @@ package start_list
 
 import "base:intrinsics"
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import "modus:contract/memory_screen"
@@ -949,4 +950,24 @@ a_row_whose_module_stops_is_asked_again :: proc(t: ^testing.T) {
 	for outcome in call_outcome.Call_Outcome {
 		testing.expectf(t, row_start_waits(outcome, stops) == (outcome == .Callee_Busy), "the outcome %v", outcome)
 	}
+}
+
+// Each case of the format header goes through the border of the format:
+// the version 0, one before, one after, the largest u32, another magic and
+// a header of 11 bytes are each refused; the good bytes read last.
+@(test)
+the_start_list_refuses_each_header_case :: proc(t: ^testing.T) {
+	_, good := three_rows()
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(good), context.temp_allocator)
+		copy(changed, good)
+		changed = format_header.header_case_write(changed, .Start_List, header_case)
+		list: List
+		problem, _ := list_rows_read(changed, &list)
+		refused := problem != .None && list.row_count == 0
+		testing.expectf(t, refused, "%v: taken", header_case)
+	}
+	good_list: List
+	good_problem, _ := list_rows_read(good, &good_list)
+	testing.expect_value(t, good_problem, List_Problem.None)
 }

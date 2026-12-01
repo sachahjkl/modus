@@ -7,6 +7,7 @@ import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/store"
 import "modus:graphics"
 
@@ -688,6 +689,23 @@ the_picture_file_refuses_each_damaged_field :: proc(t: ^testing.T) {
 	other := picture_make(10, 10, room = 40 * 30)
 	defer delete(other.pixels)
 	other.pixels[0] = 0xABCDEF
+	// Each case of the format header, with its problem; the picture stays.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(bytes))
+		defer delete(changed)
+		copy(changed, bytes)
+		wanted: File_Problem
+		switch header_case {
+		case .Version_Zero, .Version_Before, .Version_Next, .Version_Largest:
+			wanted = .Bad_Version
+		case .Other_Magic:
+			wanted = .Bad_Magic
+		case .Cut:
+			wanted = .Too_Short
+		}
+		testing.expectf(t, picture_decode(format_header.header_case_write(changed, .Paint_Picture, header_case), &other) == wanted, "%v", header_case)
+		testing.expect_value(t, other.pixels[0], graphics.Color(0xABCDEF))
+	}
 	cases := []struct {
 		offset:  int,
 		value:   u8,

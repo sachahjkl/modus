@@ -147,6 +147,16 @@ resumable_upload_rejects_corrupt_bitmap_state_and_commits_single_frame_and_empty
 	raw: [RESUMABLE_STATE_SIZE]u8
 	decoded: object_cache.Resumable_Put_Session
 
+	// Each case of the format header of the state: the version 0, one
+	// before, one after, the largest u32, another magic and 11 bytes are
+	// refused; the state of base reads.
+	encode_resumable_state(&base, &raw)
+	for header_case in format_header.Header_Case {
+		changed := raw
+		testing.expectf(t, !decode_resumable_state(format_header.header_case_write(changed[:], .Resumable_Put_State, header_case), .Blob, fake_hash, total_size, &decoded), "%v: taken", header_case)
+	}
+	testing.expect(t, decode_resumable_state(raw[:], .Blob, fake_hash, total_size, &decoded))
+
 	// 1. Bit 0 set while contiguous < frame_count -> refused.
 	bad_bit0 := base
 	bad_bit0.received_count = 1

@@ -520,3 +520,32 @@ object_pages_total_counts_each_object_in_its_own_pages :: proc(t: ^testing.T) {
 	damaged[0] ~= 0xFF
 	testing.expect_value(t, object_pages_total(damaged[:written], 4096), u64(0))
 }
+
+// Each case of the format header goes through validate: the version 0, one
+// before, one after, the largest u32, another magic and a header of 11
+// bytes are each refused; the good manifest reads last.
+@(test)
+the_image_tree_refuses_each_header_case :: proc(t: ^testing.T) {
+	nodes_scratch: [4]Draft_Node
+	entries_scratch: [4]Draft_Entry
+	buffer: [512]u8
+	specs := [?]Object_Spec{{path = "a", image_entry_index = 0, size = 10, hash = sample_hash(1)}}
+	written, encode_problem := encode_from_objects(specs[:], nodes_scratch[:], entries_scratch[:], buffer[:])
+	testing.expect_value(t, encode_problem, Problem.None)
+	for header_case in format_header.Header_Case {
+		changed := buffer
+		_, problem := validate(format_header.header_case_write(changed[:written], .Image_Tree, header_case))
+		wanted: Problem
+		switch header_case {
+		case .Version_Zero, .Version_Before, .Version_Next, .Version_Largest:
+			wanted = .Bad_Version
+		case .Other_Magic:
+			wanted = .Bad_Magic
+		case .Cut:
+			wanted = .Truncated
+		}
+		testing.expectf(t, problem == wanted, "%v gives %v, not %v", header_case, problem, wanted)
+	}
+	_, good_problem := validate(buffer[:written])
+	testing.expect_value(t, good_problem, Problem.None)
+}

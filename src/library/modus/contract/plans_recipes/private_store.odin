@@ -986,6 +986,18 @@ encode_realisation_object :: proc "contextless" (record: ^object_cache.Realisati
 // against expected_kind. Any fault is Store_Damaged. The reader then checks
 // the bytes of the output against the output hash before it takes them.
 decode_realisation_object :: proc "contextless" (input: []u8, recipe_hash: blake3.Hash, expected_kind: object_cache.Cache_Object_Kind) -> (record: object_cache.Realisation_Record, origin_word: u64, output_length: u64, refusal: Recipe_Refusal) {
+	record, origin_word, output_length, refusal = realisation_object_head_read(input)
+	if refusal != .None || record.output_kind != expected_kind || record.recipe_hash != recipe_hash {
+		return {}, 0, 0, .Store_Damaged
+	}
+	return record, origin_word, output_length, .None
+}
+
+// realisation_object_head_read is the one border of the head of a
+// realisation object: its size, its format header, its output kind and the
+// bound of its output. A reader that does not know the recipe or the kind
+// yet (the retention) takes them from here; any fault is Store_Damaged.
+realisation_object_head_read :: proc "contextless" (input: []u8) -> (record: object_cache.Realisation_Record, origin_word: u64, output_length: u64, refusal: Recipe_Refusal) {
 	if len(input) != REALISATION_OBJECT_HEAD_SIZE {
 		return {}, 0, 0, .Store_Damaged
 	}
@@ -1006,7 +1018,7 @@ decode_realisation_object :: proc "contextless" (input: []u8, recipe_hash: blake
 	place += object_cache.SIGNATURE_SIZE
 	output_length = byte_order.read_u64_little_endian(input, place)
 	kind, kind_ok := object_cache.cache_object_kind_of_word(kind_word)
-	if !kind_ok || kind != expected_kind || record.recipe_hash != recipe_hash || output_length > RECIPE_OUTPUT_BYTES_MOST {
+	if !kind_ok || output_length > RECIPE_OUTPUT_BYTES_MOST {
 		return {}, 0, 0, .Store_Damaged
 	}
 	record.output_kind = kind

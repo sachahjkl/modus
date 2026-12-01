@@ -23,6 +23,14 @@ BROWSER_RESIZE_TOTAL_PAGES :: BROWSER_RESIZE_MAX_PAGES + 1
 // the page and the kernel are two programs, so the compositor takes the
 // page only with the magic and the version of this system.
 
+// browser_resize_header_check is the one border of the header of the
+// control page: the kernel and the compositor both take the page through
+// it, so a host of another build is refused by its version.
+browser_resize_header_check :: proc "contextless" (header: format_header.Header) -> (reading: format_header.Header_Reading, accepted: bool) {
+	reading = format_header.header_check(header, .Browser_Resize)
+	return reading, format_header.accepted(reading)
+}
+
 // Closed set of keyboard layout hints published by the browser host in
 // Browser_Resize_Page. Values cross the shared control page, so they are
 // explicit; browser_keyboard_layout_hint_of_word is their single border.

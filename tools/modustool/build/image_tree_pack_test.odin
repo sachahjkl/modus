@@ -33,7 +33,7 @@ extract_image_tree_manifest :: proc(t: ^testing.T, image: []u8) -> (manifest: []
 	return nil, res
 }
 
-// Packing every real system resource produces a valid IMGTREE1 manifest that
+// Packing every real system resource produces a valid image tree manifest that
 // passes image_tree.validate_against_resources, maps every data resource to
 // its canonical structured path, and strictly excludes every root-only boot
 // and trust record.
@@ -120,7 +120,7 @@ image_tree_pack_maps_all_system_resources_and_excludes_boot_records :: proc(t: ^
 
 // Browser-machine trimmed desktop boot images (which drop the second pointer
 // theme and test modules) and console boot images both pack a freshly matched
-// IMGTREE1 manifest passing image_tree.validate_against_resources.
+// image tree manifest passing image_tree.validate_against_resources.
 @(test)
 browser_machine_trimmed_images_pack_matching_image_tree :: proc(t: ^testing.T) {
 	files := make([dynamic]Image_File, context.temp_allocator)
@@ -170,7 +170,7 @@ browser_machine_trimmed_images_pack_matching_image_tree :: proc(t: ^testing.T) {
 	testing.expect_value(t, font_prob, image_tree.Lookup_Problem.None)
 
 	// Trimmed browser console image holds only start_list, rescue_list, and an
-	// empty valid IMGTREE1 manifest.
+	// empty valid image tree manifest.
 	cons_files, cons_mod_count, cons_prob := browser_machine_page_image_files(base_image, .Console)
 	testing.expect_value(t, cons_prob, "")
 	cons_image := boot_image_encode(cons_files, cons_mod_count)

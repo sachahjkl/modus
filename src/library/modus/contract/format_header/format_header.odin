@@ -314,6 +314,38 @@ header_read :: proc "contextless" (bytes: []u8, format: Format) -> Header_Readin
 	return header_check(header, format)
 }
 
+// Each header that a border must refuse, for the tests of each format: the
+// edges of the version first, then another magic and a header cut short.
+Header_Case :: enum u8 {
+	Version_Zero,
+	Version_Before, // One before the version of the row: the same as Version_Zero for a row of version 1.
+	Version_Next,
+	Version_Largest,
+	Other_Magic, // The first byte of the magic changed.
+	Cut, // 11 bytes: the header one byte short.
+}
+
+// header_case_write changes the header of a copy of good bytes of the
+// format into one case, and gives the bytes that the border must refuse.
+header_case_write :: proc "contextless" (bytes: []u8, format: Format, header_case: Header_Case) -> []u8 {
+	version := format_identities[format].version
+	switch header_case {
+	case .Version_Zero:
+		byte_order.write_u32_little_endian(bytes, VERSION_OFFSET, 0)
+	case .Version_Before:
+		byte_order.write_u32_little_endian(bytes, VERSION_OFFSET, version - 1)
+	case .Version_Next:
+		byte_order.write_u32_little_endian(bytes, VERSION_OFFSET, version + 1)
+	case .Version_Largest:
+		byte_order.write_u32_little_endian(bytes, VERSION_OFFSET, max(u32))
+	case .Other_Magic:
+		bytes[0] ~= 0x20
+	case .Cut:
+		return bytes[:HEADER_SIZE - 1]
+	}
+	return bytes
+}
+
 // accepted says if a reading lets the reader go on.
 accepted :: proc "contextless" (reading: Header_Reading) -> bool {
 	return reading.refusal == .Accepted

@@ -110,7 +110,7 @@ ROOT_NAME :: "root"
 entry :: proc "c" (boot: ^info.Boot_Info) -> ! {
 	stage_end(.Boot_Program_Tables)
 	serial_start()
-	if reading := format_header.header_check(boot.format, .Boot_Information); !format_header.accepted(reading) || boot.reserved != 0 {
+	if reading, valid := info.boot_info_check(boot); !valid {
 		// The boot program and the kernel are two files: the line names the
 		// magic or the version that the boot program wrote.
 		sentence: [format_header.REFUSAL_TEXT_CAPACITY]u8

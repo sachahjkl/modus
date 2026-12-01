@@ -567,6 +567,14 @@ machine_list_valid_sign_update_and_instant_revocation :: proc(t: ^testing.T) {
 	written, enc_st := machine_list_encode(&state, wire_buf[:])
 	testing.expect_value(t, enc_st, Machine_List_Status.Accepted)
 	decoded, dec_st := machine_list_decode(wire_buf[:written])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(wire_buf[:written]), context.temp_allocator)
+		copy(changed, wire_buf[:written])
+		_, case_refusal := machine_list_decode(format_header.header_case_write(changed, .Machine_List, header_case))
+		testing.expectf(t, case_refusal != .Accepted && case_refusal != .Accepted_Without_Tpm_Warning, "Machine_List, %v: taken", header_case)
+	}
 	testing.expect_value(t, dec_st, Machine_List_Status.Accepted)
 	testing.expect_value(t, machine_list_validate(nil, &decoded, policy, ed25519_verify_callback), Machine_List_Status.Accepted)
 
@@ -804,6 +812,14 @@ address_hint_default_off_keyed_tag_and_refusals :: proc(t: ^testing.T) {
 	}
 
 	decoded, st_dec := address_hint_decode(wire[:])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(wire[:]), context.temp_allocator)
+		copy(changed, wire[:])
+		_, case_refusal := address_hint_decode(format_header.header_case_write(changed, .Address_Hint, header_case))
+		testing.expectf(t, case_refusal != .Ok, "Address_Hint, %v: taken", header_case)
+	}
 	testing.expect_value(t, st_dec, Address_Hint_Status.Ok)
 	testing.expect_value(t, address_hint_verify(enabled_cfg, hint_key, &decoded), Address_Hint_Status.Ok)
 
@@ -1075,6 +1091,14 @@ signed_grant_refuses_all_adversarial_inputs :: proc(t: ^testing.T) {
 	testing.expect_value(t, enc_st, Grant_Check_Status.Accepted)
 	testing.expect_value(t, written, SIGNED_GRANT_WIRE_SIZE)
 	decoded, dec_st := signed_grant_decode(wire[:])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(wire[:]), context.temp_allocator)
+		copy(changed, wire[:])
+		_, case_refusal := signed_grant_decode(format_header.header_case_write(changed, .Signed_Grant, header_case))
+		testing.expectf(t, case_refusal != .Accepted, "Signed_Grant, %v: taken", header_case)
+	}
 	testing.expect_value(t, dec_st, Grant_Check_Status.Accepted)
 	testing.expect_value(t, signed_grant_check(&decoded, &grantor_list, machine_entry.machine_id, grantee_root_pub, 5_500, nil, ed25519_verify_callback), Grant_Check_Status.Accepted)
 
@@ -1238,6 +1262,14 @@ sync_wire_roundtrip_and_strict_refusals :: proc(t: ^testing.T) {
 	written, ref = sync_frame_encode(&refusal_frame, frame_buf[:])
 	testing.expect_value(t, ref, Sync_Wire_Refusal.None)
 	dec_refusal, dec_refusal_err := sync_frame_decode(frame_buf[:written])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(frame_buf[:written]), context.temp_allocator)
+		copy(changed, frame_buf[:written])
+		_, case_refusal := sync_frame_decode(format_header.header_case_write(changed, .Store_Sync_Message, header_case))
+		testing.expectf(t, case_refusal != .None, "Store_Sync_Message, %v: taken", header_case)
+	}
 	testing.expect_value(t, dec_refusal_err, Sync_Wire_Refusal.None)
 	testing.expect_value(t, dec_refusal.refusal_reason, Sync_Refusal_Reason.Revoked)
 

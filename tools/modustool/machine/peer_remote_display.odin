@@ -790,7 +790,7 @@ remote_display_case_run :: proc(machine: ^Machine, name: string) -> (passed: boo
 	case "other session header":
 		// A viewer of another build: a Session_Start with no magic, the
 		// version 0, one past the version of this build and the largest
-		// u32. The service ends each connection with Other_Version before
+		// u32. The service ends each connection with Other_Format before
 		// any record of its own.
 		this_version := protocol.session_start_body().format.version
 		changes := [?]struct {
@@ -809,7 +809,7 @@ remote_display_case_run :: proc(machine: ^Machine, name: string) -> (passed: boo
 			if !change.magic {
 				start.format.magic = {}
 			}
-			if !peer_display_begin(state, viewer_key, false, peer_display_record_bytes(.Session_Start, start)) || !peer_display_wait(state, .End) || !peer_display_ended_with(state, .Other_Version) {
+			if !peer_display_begin(state, viewer_key, false, peer_display_record_bytes(.Session_Start, start)) || !peer_display_wait(state, .End) || !peer_display_ended_with(state, .Other_Format) {
 				return false, fmt.tprintf("a Session_Start with %s: %s", change.what, peer_display_end_text(state))
 			}
 			sync.mutex_lock(&state.lock)
@@ -819,7 +819,7 @@ remote_display_case_run :: proc(machine: ^Machine, name: string) -> (passed: boo
 				return false, fmt.tprintf("a Session_Start with %s: the service sent its Service_Start", change.what)
 			}
 		}
-		return true, "a Session_Start with no magic, the version 0, the next version and the largest version: the service ended each connection with the code Other_Version"
+		return true, "a Session_Start with no magic, the version 0, the next version and the largest version: the service ended each connection with the code Other_Format"
 	case "taken out of order":
 		return peer_display_refusal_case(state, viewer_key, "a Viewer_Frame_Taken of no viewer frame in flight", peer_display_record_bytes(.Viewer_Frame_Taken, protocol.Viewer_Frame_Taken_Body{serial = 1 << 40}), .Out_Of_Order)
 	case "unknown kind":

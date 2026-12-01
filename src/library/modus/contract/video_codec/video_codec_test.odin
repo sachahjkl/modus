@@ -24,6 +24,16 @@ video_codec_keyframe_and_sparse_delta_lossless_round_trip :: proc(t: ^testing.T)
 
 	recon: [len(frame1)]u8
 	dec_tiles, r2 := decode_frame(wire[:key_n], W, H, recon[:])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(wire[:key_n]), context.temp_allocator)
+		copy(changed, wire[:key_n])
+		changed = format_header.header_case_write(changed, .Video_Frame, header_case)
+		case_recon: [len(frame1)]u8
+		_, case_refusal := decode_frame(changed, W, H, case_recon[:])
+		testing.expectf(t, case_refusal != .None, "Video_Frame, %v: taken", header_case)
+	}
 	testing.expect_value(t, r2, Codec_Refusal.None)
 	testing.expect_value(t, dec_tiles, 12)
 	testing.expect(t, recon == frame1)

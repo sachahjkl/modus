@@ -587,10 +587,10 @@ viewer_read :: proc "contextless" (connection: ^quic.Connection, viewer: ^Viewer
 				intrinsics.mem_copy_non_overlapping(&start, &viewer.incoming[protocol.RECORD_HEADER_SIZE], size_of(start))
 				reading := protocol.session_start_reading(start)
 				if reading.refusal != .Other_Version {
-					viewer_refuse(connection, viewer, .Other_Version, protocol.RECORD_PROBLEM_SENTENCES[problem])
+					viewer_refuse(connection, viewer, .Other_Format, protocol.RECORD_PROBLEM_SENTENCES[problem])
 					return
 				}
-				viewer_close(connection, viewer, .Other_Version)
+				viewer_close(connection, viewer, .Other_Format)
 				if log_allowed() {
 					system.log_fact(.Info, Viewer_Version_Refused{viewer_key_head = key_head_field(viewer.key), found_version = u64(reading.found_version), version = u64(start_version_of_this_build())})
 				}

@@ -187,6 +187,16 @@ check_refuses_a_kernel_entry_past_its_most :: proc(t: ^testing.T) {
 	sequence.step_count = ENTRY_STEPS_MOST
 	read: Sequence
 	testing.expect_value(t, check(test_bytes(t, &sequence), &read), Refusal{.None, -1, -1})
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(test_bytes(t, &sequence)), context.temp_allocator)
+		copy(changed, test_bytes(t, &sequence))
+		changed = format_header.header_case_write(changed, .Operation_Sequence, header_case)
+		case_read: Sequence
+		case_refusal := check(changed, &case_read)
+		testing.expectf(t, case_refusal.problem != .None, "Operation_Sequence, %v: taken", header_case)
+	}
 }
 
 @(test)

@@ -4,6 +4,7 @@ package plan_values
 
 import "core:testing"
 import "modus:contract/chosen_values"
+import "modus:contract/format_header"
 
 // record_of writes a record of chosen values of changes into a buffer.
 @(private = "file")
@@ -69,6 +70,21 @@ a_set_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		item.change(changed[:], written)
 		_, refused := set_check(changed[:])
 		testing.expectf(t, refused == item.problem, "case %d gives %v, not %v", index, refused, item.problem)
+	}
+	// Each case of the format header, with its problem.
+	for header_case in format_header.Header_Case {
+		changed := buffer
+		_, refused := set_check(format_header.header_case_write(changed[:], .Plan_Value_Set, header_case))
+		wanted: Set_Problem
+		switch header_case {
+		case .Version_Zero, .Version_Before, .Version_Next, .Version_Largest:
+			wanted = .Bad_Version
+		case .Other_Magic:
+			wanted = .Bad_Magic
+		case .Cut:
+			wanted = .Too_Short
+		}
+		testing.expectf(t, refused == wanted, "%v gives %v, not %v", header_case, refused, wanted)
 	}
 	_, short := set_check(buffer[:SET_HEADER_SIZE - 1])
 	testing.expect_value(t, short, Set_Problem.Too_Short)

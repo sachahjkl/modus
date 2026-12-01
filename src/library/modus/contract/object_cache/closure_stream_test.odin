@@ -100,6 +100,14 @@ closure_header_and_record_headers_refuse_every_edge_and_corruption :: proc(t: ^t
 	testing.expect_value(t, n, CLOSURE_STREAM_HEADER_SIZE)
 
 	got_hdr, rref := closure_header_read(hdr_buf[:])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(hdr_buf[:]), context.temp_allocator)
+		copy(changed, hdr_buf[:])
+		_, case_refusal := closure_header_read(format_header.header_case_write(changed, .Closure_Stream, header_case))
+		testing.expectf(t, case_refusal != .None, "Closure_Stream, %v: taken", header_case)
+	}
 	testing.expect_value(t, rref, Closure_Stream_Refusal.None)
 	testing.expect_value(t, got_hdr, valid_hdr)
 

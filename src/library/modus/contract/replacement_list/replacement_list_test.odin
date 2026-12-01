@@ -155,3 +155,22 @@ test_the_signed_message_holds_each_field :: proc(t: ^testing.T) {
 	testing.expect(t, message != signed_message(hash_filled(1), hash_filled(2), u32(Scope.System), 0x0403_0201))
 	testing.expect(t, message != signed_message(hash_filled(1), hash_filled(2), u32(Scope.Principal), 1))
 }
+
+// Each case of the format header goes through the border of the format:
+// the version 0, one before, one after, the largest u32, another magic and
+// a header of 11 bytes are each refused; the good bytes read last.
+@(test)
+the_replacement_list_refuses_each_header_case :: proc(t: ^testing.T) {
+	good_rows := [?]Row{row_of(1, 2)}
+	good := list_of(good_rows[:])
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(good), context.temp_allocator)
+		copy(changed, good)
+		changed = format_header.header_case_write(changed, .Replacement_List, header_case)
+		_, problem := rows(changed)
+		refused := problem != .None
+		testing.expectf(t, refused, "%v: taken", header_case)
+	}
+	_, good_problem := rows(good)
+	testing.expect_value(t, good_problem, List_Problem.None)
+}

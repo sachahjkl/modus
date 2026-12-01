@@ -88,6 +88,21 @@ a_damaged_regression_input_is_refused :: proc(t: ^testing.T) {
 	record :: fuzz.Operation_Expectation_Record
 	_ = expect_refused(t, nil, .Too_Small, -1)
 	_ = expect_refused(t, bytes[:size_of(header) - 1], .Too_Small, -1)
+	// Each case of the format header, with its problem.
+	for header_case in format_header.Header_Case {
+		changed := slice.clone(bytes, context.temp_allocator)
+		changed = format_header.header_case_write(changed, .Operation_Regression, header_case)
+		wanted: fuzz.Operation_Regression_Problem
+		switch header_case {
+		case .Version_Zero, .Version_Before, .Version_Next, .Version_Largest:
+			wanted = .Format
+		case .Other_Magic:
+			wanted = .Magic
+		case .Cut:
+			wanted = .Too_Small
+		}
+		_ = expect_refused(t, changed, wanted, -1)
+	}
 	_ = expect_refused(t, with_word(bytes, 0, 0), .Magic, -1)
 	_ = expect_refused(t, with_word(bytes, 0, max(u64)), .Magic, -1)
 	current_version := u64(format_header.identity(.Operation_Regression).version)

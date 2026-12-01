@@ -340,6 +340,14 @@ attestation_round_trip_and_verify_succeed :: proc(t: ^testing.T) {
 	testing.expect_value(t, written, ATTESTATION_PAYLOAD_WIRE_SIZE)
 
 	decoded, dec_ref := attestation_decode(wire[:])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(wire[:]), context.temp_allocator)
+		copy(changed, wire[:])
+		_, case_refusal := attestation_decode(format_header.header_case_write(changed, .Attestation_Quote, header_case))
+		testing.expectf(t, case_refusal != .None, "%v: taken", header_case)
+	}
 	testing.expect_value(t, dec_ref, Attestation_Refusal.None)
 	testing.expect_value(t, decoded, payload)
 	testing.expect_value(t, attestation_verify(&decoded, payload.signer_public_key, nonce, boot, plan, roles_digest, ed25519_verify_callback), Attestation_Refusal.None)

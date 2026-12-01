@@ -8,10 +8,7 @@
 package recipes_core
 
 import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
 import gb "modus:contract/guest_builder"
-import "modus:contract/object_cache"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/tree_hash"
 
@@ -373,20 +370,13 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 			// A realisation names its output object under its exact 64-hex hash.
 			// hash, and its output tree names the rest. A damaged realisation
 			// names nothing: no build takes it.
-			if len(bytes) < pr.REALISATION_OBJECT_HEAD_SIZE {
-				continue
-			}
-			recipe_hash: blake3.Hash
-			copy(recipe_hash[:], bytes[format_header.HEADER_SIZE:][:blake3.HASH_SIZE])
-			kind, kind_ok := object_cache.cache_object_kind_of_word(byte_order.read_u64_little_endian(bytes, format_header.HEADER_SIZE + 2 * blake3.HASH_SIZE))
-			if !kind_ok {
-				continue
-			}
-			record, _, _, decode_refusal := pr.decode_realisation_object(bytes, recipe_hash, kind)
+			// The head is read at its one border, which refuses another magic
+			// and another version.
+			record, _, _, decode_refusal := pr.realisation_object_head_read(bytes)
 			if decode_refusal != .None {
 				continue
 			}
-			output_kind: Retention_Kind = kind == .Tree ? .Tree : .Blob
+			output_kind: Retention_Kind = record.output_kind == .Tree ? .Tree : .Blob
 			if refusal := retention_mark_object(workspace, port, output_kind, record.output_hash, 0); refusal != .None {
 				result.refusal = refusal
 				return result

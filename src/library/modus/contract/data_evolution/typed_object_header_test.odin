@@ -33,6 +33,11 @@ a_typed_object_of_another_format_or_version_is_refused :: proc(t: ^testing.T) {
 		_, result := typed_object_validate(changed[:written])
 		testing.expectf(t, result.err == .Unsupported_Version, "version %d gave %v", version, result.err)
 	}
+	for header_case in format_header.Header_Case {
+		changed := object
+		_, case_result := typed_object_validate(format_header.header_case_write(changed[:written], .Typed_Object, header_case))
+		testing.expectf(t, case_result.err != .None, "%v: taken", header_case)
+	}
 	_, result := typed_object_validate(object[:written])
 	testing.expect_value(t, result.err, Object_Error.None)
 }

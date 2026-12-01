@@ -380,6 +380,15 @@ gateway_frame_encode_decode_shared_and_adversarial :: proc(t: ^testing.T) {
 
 	// Decode round-trip for both transports.
 	dec_hdr, dec_pay, dec_prob := gateway_frame_decode(buf_wt[:n_wt])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(buf_wt[:n_wt]), context.temp_allocator)
+		copy(changed, buf_wt[:n_wt])
+		changed = format_header.header_case_write(changed, .Remote_Display_Gateway_Frame, header_case)
+		_, _, case_problem := gateway_frame_decode(changed)
+		testing.expectf(t, case_problem != .None, "Remote_Display_Gateway_Frame, %v: taken", header_case)
+	}
 	testing.expect_value(t, dec_prob, Gateway_Frame_Problem.None)
 	testing.expect_value(t, dec_hdr.transport, Gateway_Transport.WebTransport)
 	testing.expect_value(t, dec_hdr.kind, Gateway_Frame_Kind.Display_Record)

@@ -122,6 +122,14 @@ storage_hierarchy_auth_seal_refusals_and_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, written, STORAGE_AUTH_SEAL_WIRE_SIZE)
 
 	decoded, dec_ref := storage_auth_seal_decode(wire[:])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(wire[:]), context.temp_allocator)
+		copy(changed, wire[:])
+		_, case_refusal := storage_auth_seal_decode(format_header.header_case_write(changed, .Storage_Authorization_Seal, header_case))
+		testing.expectf(t, case_refusal != .None, "%v: taken", header_case)
+	}
 	testing.expect_value(t, dec_ref, Tpm_Policy_Refusal.None)
 	testing.expect_value(t, decoded, seal)
 
@@ -177,6 +185,14 @@ authorized_policy_refusals_and_pcr7_transition :: proc(t: ^testing.T) {
 	_, envelope_magic_refusal := authorized_policy_decode(bad_envelope_magic[:])
 	testing.expect_value(t, envelope_magic_refusal, Tpm_Policy_Refusal.Bad_Magic)
 	decoded, dec_ref := authorized_policy_decode(wire[:])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(wire[:]), context.temp_allocator)
+		copy(changed, wire[:])
+		_, case_refusal := authorized_policy_decode(format_header.header_case_write(changed, .Authorized_Tpm_Policy, header_case))
+		testing.expectf(t, case_refusal != .None, "%v: taken", header_case)
+	}
 	testing.expect_value(t, dec_ref, Tpm_Policy_Refusal.None)
 	testing.expect_value(t, decoded, env_v3)
 

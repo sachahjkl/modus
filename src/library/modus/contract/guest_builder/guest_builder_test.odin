@@ -541,6 +541,15 @@ a_disk_image_holds_a_path_of_one_whole_store_name :: proc(t: ^testing.T) {
 	// A directory entry that states a path length of 256: the image is
 	// refused.
 	forged := disk
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(disk[:written]), context.temp_allocator)
+		copy(changed, disk[:written])
+		changed = format_header.header_case_write(changed, .Guest_Builder_Disk, header_case)
+		_, case_refusal := validate_disk_image(changed, .Output_Writable, 4096)
+		testing.expectf(t, case_refusal != .None, "Guest_Builder_Disk, %v: taken", header_case)
+	}
 	byte_order.write_u16_little_endian(forged[:], DISK_HEADER_SIZE, MAX_DISK_PATH_BYTES + 1)
 	_, forged_refusal := validate_disk_image(forged[:written], .Output_Writable, 4096)
 	testing.expect_value(t, forged_refusal, Guest_Builder_Refusal.Malformed_Disk_Image)
@@ -907,6 +916,15 @@ build_spec_wire_round_trip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, written, expected_size)
 
 	decoded, dec_ref := decode_build_spec(wire[:written])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(wire[:written]), context.temp_allocator)
+		copy(changed, wire[:written])
+		changed = format_header.header_case_write(changed, .Guest_Builder_Specification, header_case)
+		_, case_refusal := decode_build_spec(changed)
+		testing.expectf(t, case_refusal != .None, "Guest_Builder_Specification, %v: taken", header_case)
+	}
 	testing.expect_value(t, dec_ref, Guest_Builder_Refusal.None)
 	testing.expect_value(t, decoded, spec)
 

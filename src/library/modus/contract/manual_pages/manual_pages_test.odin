@@ -173,3 +173,21 @@ encode_refuses_what_validate_refuses :: proc(t: ^testing.T) {
 	testing.expect(t, !encode(small[:], buffer[:HEADER_SIZE]))
 	testing.expect(t, encode(small[:], buffer[:]))
 }
+
+// Each case of the format header goes through the border of the format:
+// the version 0, one before, one after, the largest u32, another magic and
+// a header of 11 bytes are each refused; the good bytes read last.
+@(test)
+the_manual_pages_refuses_each_header_case :: proc(t: ^testing.T) {
+	good := sample_file()
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(good), context.temp_allocator)
+		copy(changed, good)
+		changed = format_header.header_case_write(changed, .Manual_Pages, header_case)
+		_, problem := validate(changed)
+		refused := problem != .None
+		testing.expectf(t, refused, "%v: taken", header_case)
+	}
+	_, good_problem := validate(good)
+	testing.expect_value(t, good_problem, Problem.None)
+}

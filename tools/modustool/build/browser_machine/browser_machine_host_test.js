@@ -530,7 +530,7 @@ for (const name of ["root::Boot_Image_Agrees", "root::Image_Checked_At_Load"]) {
 }
 
 // Browser keyboard layout auto-detection (KeyboardLayoutMap, BCP-47 languages,
-// runtime keydown disambiguation, and MODVRES1 control-page publication).
+// runtime keydown disambiguation, and Browser_Resize control-page publication).
 {
   const H = host.BrowserKeyboardLayoutHint;
   expect(host.normalizeKeyboardLayoutHint(H.None) === H.None, "None hint normalizes to None");

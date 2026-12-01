@@ -506,6 +506,15 @@ Image_Header :: struct {
 }
 #assert(size_of(Image_Header) == 24)
 
+// boot_info_check is the border of the boot information in the kernel: the
+// format header of the row Boot_Information and the reserved word. The
+// boot program and the kernel are two files, so the reading names the
+// magic or the version that the boot program wrote.
+boot_info_check :: proc "contextless" (boot: ^Boot_Info) -> (reading: format_header.Header_Reading, valid: bool) {
+	reading = format_header.header_check(boot.format, .Boot_Information)
+	return reading, format_header.accepted(reading) && boot.reserved == 0
+}
+
 // image_header_of gives the header of a boot image of count modules and
 // resource_count resources: the one writer of the header.
 image_header_of :: proc "contextless" (count, resource_count: u32) -> Image_Header {

@@ -35,3 +35,23 @@ a_module_header_of_another_format_or_version_is_refused :: proc(t: ^testing.T) {
 	_, error := header(bytes[:])
 	testing.expect_value(t, error, Error.None)
 }
+
+// Each case of the format header goes through the border of the format:
+// the version 0, one before, one after, the largest u32, another magic and
+// a header of 11 bytes are each refused; the good bytes read last.
+@(test)
+the_module_file_refuses_each_header_case :: proc(t: ^testing.T) {
+	header_record: Header = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
+	good_array := transmute([size_of(Header)]u8)header_record
+	good := good_array[:]
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(good), context.temp_allocator)
+		copy(changed, good)
+		changed = format_header.header_case_write(changed, .Module_File, header_case)
+		_, error := header(changed)
+		refused := error != .None
+		testing.expectf(t, refused, "%v: taken", header_case)
+	}
+	_, good_error := header(good)
+	testing.expect_value(t, good_error, Error.None)
+}

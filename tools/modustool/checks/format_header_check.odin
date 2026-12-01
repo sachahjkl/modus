@@ -3,6 +3,7 @@ package checks
 import "core:fmt"
 import "core:os"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "modus:contract/format_header"
 import "modustool:foundation"
@@ -37,7 +38,7 @@ Foreign_Format_Magic :: struct {
 	standard: string,
 }
 
-FOREIGN_FORMAT_MAGICS :: [?]Foreign_Format_Magic {
+FOREIGN_FORMAT_CONSTANTS :: [?]Foreign_Format_Magic {
 	{file = foundation.SOURCE_FOLDER_INTERNAL + "/network/dhcp_client/dhcp_client.odin", name = "MAGIC_COOKIE", standard = "DHCP, RFC 2131"},
 	{file = foundation.SOURCE_FOLDER_CONTRACT + "/guest_os/guest_os.odin", name = "LINUX_BOOT_HEADER_MAGIC", standard = "the boot protocol of Linux"},
 	{file = foundation.SOURCE_FOLDER_CONTRACT + "/guest_os/guest_os.odin", name = "PE_DOS_MAGIC", standard = "the PE format"},
@@ -123,10 +124,97 @@ format_magic_declarations_of_source :: proc(file, source: string) -> []Format_Ma
 	return found[:]
 }
 
+// A literal of the bytes of a magic of the table, outside the table: a
+// string, a u64 written in hexadecimal (its bytes in little-endian order)
+// or a run of character literals.
+Format_Magic_Literal :: struct {
+	file:    string,
+	line:    int,
+	format:  format_header.Format,
+	literal: string,
+}
+
+// format_magic_literals_of_source finds each literal of one source, past
+// its comments, whose bytes are the magic of a row of the table: a reader
+// or a writer that does not go through the border of its format.
+format_magic_literals_of_source :: proc(file, source: string, rows: [format_header.Format]format_header.Format_Identity) -> []Format_Magic_Literal {
+	found := make([dynamic]Format_Magic_Literal, context.temp_allocator)
+	rest := source
+	line_number := 0
+	for line in strings.split_lines_iterator(&rest) {
+		line_number += 1
+		code := line
+		if comment := strings.index(code, "//"); comment >= 0 {
+			code = code[:comment]
+		}
+		candidates := make([dynamic][]u8, context.temp_allocator)
+		characters := make([dynamic]u8, context.temp_allocator)
+		index := 0
+		for index < len(code) {
+			switch {
+			case code[index] == '"':
+				// A string literal, with its escapes decoded.
+				bytes := make([dynamic]u8, context.temp_allocator)
+				index += 1
+				for index < len(code) && code[index] != '"' {
+					if code[index] == '\\' && index + 1 < len(code) {
+						escape := code[index + 1]
+						if escape == 'x' && index + 3 < len(code) {
+							value, value_ok := strconv.parse_u64_of_base(code[index + 2:index + 4], 16)
+							append(&bytes, value_ok ? u8(value) : 0)
+							index += 4
+							continue
+						}
+						append(&bytes, escape == '0' ? 0 : escape)
+						index += 2
+						continue
+					}
+					append(&bytes, code[index])
+					index += 1
+				}
+				append(&candidates, bytes[:])
+				index += 1
+			case code[index] == '\'' && index + 2 < len(code) && code[index + 2] == '\'':
+				append(&characters, code[index + 1])
+				index += 3
+			case code[index] == '0' && index + 1 < len(code) && (code[index + 1] == 'x' || code[index + 1] == 'X') && (index == 0 || !is_name_byte(code[index - 1])):
+				end := index + 2
+				digits := make([dynamic]u8, context.temp_allocator)
+				for end < len(code) && (is_name_byte(code[end]) || code[end] == '_') {
+					if code[end] != '_' {
+						append(&digits, code[end])
+					}
+					end += 1
+				}
+				if value, value_ok := strconv.parse_u64_of_base(string(digits[:]), 16); value_ok && len(digits) <= 16 {
+					word := transmute([8]u8)value
+					append(&candidates, slice.clone(word[:], context.temp_allocator))
+				}
+				index = end
+			case:
+				index += 1
+			}
+		}
+		// A string and a word are the magic when they are equal to it; a run
+		// of characters, when it holds it.
+		character_run := len(candidates)
+		append(&candidates, characters[:])
+		for candidate, place in candidates {
+			for format in format_header.Format {
+				magic := rows[format].magic
+				if place == character_run ? strings.contains(string(candidate), magic) : string(candidate) == magic {
+					append(&found, Format_Magic_Literal{file = file, line = line_number, format = format, literal = strings.trim_space(code)})
+				}
+			}
+		}
+	}
+	return found[:]
+}
+
 // format_magic_declaration_foreign says if a declaration is a constant of
 // a format that another body defines.
 format_magic_declaration_foreign :: proc(declaration: Format_Magic_Declaration) -> bool {
-	foreign_magics := FOREIGN_FORMAT_MAGICS
+	foreign_magics := FOREIGN_FORMAT_CONSTANTS
 	for foreign_magic in foreign_magics {
 		if foreign_magic.file == declaration.file && foreign_magic.name == declaration.name {
 			return true
@@ -169,11 +257,15 @@ format_header_check :: proc() -> bool {
 			fmt.eprintfln("modustool: %s:%d: the constant %s is a magic outside the table of the format headers: give its format a row in %s, and read its header with format_header.header_read", declaration.file, declaration.line, declaration.name, FORMAT_HEADER_PACKAGE_FOLDER)
 			refused += 1
 		}
+		for literal in format_magic_literals_of_source(file, source, format_header.format_identities) {
+			fmt.eprintfln("modustool: %s:%d: a literal holds the magic of the format %v outside %s: read and write it with format_header.header_read and format_header.header_write (%s)", literal.file, literal.line, literal.format, FORMAT_HEADER_PACKAGE_FOLDER, literal.literal)
+			refused += 1
+		}
 	}
 	if len(problems) > 0 || refused > 0 {
-		fmt.eprintfln("modustool: test failed: %d faults of the table of the format headers, and %d magic constants outside it", len(problems), refused)
+		fmt.eprintfln("modustool: test failed: %d faults of the table of the format headers, and %d magic constants or literals outside it", len(problems), refused)
 		return false
 	}
-	foundation.test_passed_print("the %d formats of the table have %d different magics, and none of the %d source files that are not tests declares another magic of the system", len(format_header.Format), len(format_header.Format), file_count)
+	foundation.test_passed_print("the %d formats of the table have %d different magics, and none of the %d source files that are not tests declares another magic of the system or writes a magic of the table as a literal", len(format_header.Format), len(format_header.Format), file_count)
 	return true
 }

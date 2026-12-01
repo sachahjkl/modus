@@ -37,6 +37,15 @@ recipe_object_refuses_each_damaged_form :: proc(t: ^testing.T) {
 	testing.expect_value(t, refusal, Recipe_Refusal.None)
 	object := buffer[:written]
 	decoded := new(Recipe_Spec, context.temp_allocator)
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(object), context.temp_allocator)
+		copy(changed, object)
+		changed = format_header.header_case_write(changed, .Recipe_Object, header_case)
+		_, case_refusal := recipe_object_decode(changed, decoded)
+		testing.expectf(t, case_refusal != .None, "Recipe_Object, %v: taken", header_case)
+	}
 
 	_, empty := recipe_object_decode(nil, decoded)
 	testing.expect_value(t, empty, Recipe_Refusal.Damaged_Recipe)

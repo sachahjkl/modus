@@ -170,3 +170,19 @@ a_name_or_a_path_with_a_control_byte_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, name_bytes_valid("sentence::[error.odin]::rights_text"))
 	testing.expect(t, !path_has_parent_part("programs/fault/main.odin") && !path_has_parent_part("a/..b/c") && path_has_parent_part(".."))
 }
+
+// Each case of the format header goes through the border of the format:
+// the version 0, one before, one after, the largest u32, another magic and
+// a header of 11 bytes are each refused; the good bytes read last.
+@(test)
+the_debug_object_refuses_each_header_case :: proc(t: ^testing.T) {
+	good := sample_object()
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(good), context.temp_allocator)
+		copy(changed, good)
+		changed = format_header.header_case_write(changed, .Debug_Object, header_case)
+		refused := check(changed) != .None
+		testing.expectf(t, refused, "%v: taken", header_case)
+	}
+	testing.expect_value(t, check(good), Fault.None)
+}

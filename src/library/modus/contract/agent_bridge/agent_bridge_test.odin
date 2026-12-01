@@ -215,6 +215,15 @@ test_command_and_response_wire_framing_roundtrip_and_refusals :: proc(t: ^testin
 	testing.expect_value(t, written, COMMAND_HEADER_SIZE + len(payload_bytes))
 
 	decoded, dec_refusal := decode_command_frame(buf[:written])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(buf[:written]), context.temp_allocator)
+		copy(changed, buf[:written])
+		changed = format_header.header_case_write(changed, .Agent_Bridge_Message, header_case)
+		_, case_refusal := decode_command_frame(changed)
+		testing.expectf(t, case_refusal != .None, "Agent_Bridge_Message, %v: taken", header_case)
+	}
 	testing.expect_value(t, dec_refusal, Bridge_Refusal.None)
 	testing.expect_value(t, decoded.command, Bridge_Command_Kind.Eval_Lex)
 	testing.expect_value(t, decoded.request_id, u64(42))
@@ -297,6 +306,15 @@ test_command_and_response_wire_framing_roundtrip_and_refusals :: proc(t: ^testin
 	testing.expect_value(t, resp_written, RESPONSE_HEADER_SIZE + len(resp.payload))
 
 	dec_resp, resp_dec := decode_response_frame(resp_buf[:resp_written])
+	// Each case of the format header: the version 0, one before, one after,
+	// the largest u32, another magic and 11 bytes are refused.
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(resp_buf[:resp_written]), context.temp_allocator)
+		copy(changed, resp_buf[:resp_written])
+		changed = format_header.header_case_write(changed, .Agent_Bridge_Message, header_case)
+		_, case_refusal := decode_response_frame(changed)
+		testing.expectf(t, case_refusal != .None, "Agent_Bridge_Message, %v: taken", header_case)
+	}
 	testing.expect_value(t, resp_dec, Bridge_Refusal.None)
 	testing.expect_value(t, dec_resp.state, Bridge_Request_State.Awaiting_Principal_Approval)
 	testing.expect_value(t, dec_resp.outcome, call_outcome.Call_Outcome.Succeeded)

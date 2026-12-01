@@ -4,6 +4,7 @@ package font_outlines
 
 import "core:strings"
 import "core:testing"
+import "modus:contract/format_header"
 
 // A room for the records of any resource of the format, for each test.
 @(private = "file")
@@ -266,4 +267,23 @@ the_characters_past_the_glyph_cache :: proc(t: ^testing.T) {
 		}
 		testing.expect_value(t, count, each.count)
 	}
+}
+
+// Each case of the format header goes through the border of the format:
+// the version 0, one before, one after, the largest u32, another magic and
+// a header of 11 bytes are each refused; the good bytes read last.
+@(test)
+the_font_outlines_refuses_each_header_case :: proc(t: ^testing.T) {
+	words, good := resource_make(t)
+	defer delete(words)
+	for header_case in format_header.Header_Case {
+		changed := make([]u8, len(good), context.temp_allocator)
+		copy(changed, good)
+		changed = format_header.header_case_write(changed, .Font_Outlines, header_case)
+		_, problem := validate(changed, test_room[:])
+		refused := problem.kind != .None
+		testing.expectf(t, refused, "%v: taken", header_case)
+	}
+	_, good_problem := validate(good, test_room[:])
+	testing.expect_value(t, good_problem.kind, Problem_Kind.None)
 }
