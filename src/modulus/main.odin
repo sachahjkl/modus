@@ -80,9 +80,9 @@ ROOT_NAME :: "root"
 //
 // **What it does**, in order:
 //
-// 1. It starts the serial port, then checks the magic number of the boot
-//    record. A wrong number writes `kernel: the boot record is not valid`
-//    and stops the machine with the code 1.
+// 1. It starts the serial port, then checks the format header of the boot
+//    record. A wrong header writes `kernel: ` and the sentence of its
+//    refusal, and stops the machine with the code 1.
 // 2. It takes the free page frames and builds the page table of the kernel
 //    (`memory_start`).
 // 3. It starts this processor (`processor_start`), chooses the strategy of
@@ -114,7 +114,11 @@ entry :: proc "c" (boot: ^info.Boot_Info) -> ! {
 		// The boot program and the kernel are two files: the line names the
 		// magic or the version that the boot program wrote.
 		sentence: [format_header.REFUSAL_TEXT_CAPACITY]u8
-		log("kernel: the boot record is not valid: ", format_header.refusal_text(reading, sentence[:]))
+		if format_header.accepted(reading) {
+			log("kernel: the boot record is not read: its reserved word is not 0")
+		} else {
+			log("kernel: ", format_header.refusal_text(reading, sentence[:]))
+		}
 		machine_stop(.Start_Failed)
 	}
 	boot_record = boot^

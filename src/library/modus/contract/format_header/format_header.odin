@@ -353,7 +353,8 @@ accepted :: proc "contextless" (reading: Header_Reading) -> bool {
 
 // Format property: the longest sentence of refusal_text: the longest name,
 // two magics of 8 bytes as \xNN each, two numbers of 10 digits and the
-// fixed words.
+// fixed words. A buffer of this size holds each sentence whole, so the
+// text of a refusal has no cut and needs no cut mark.
 REFUSAL_TEXT_CAPACITY :: 256
 
 // refusal_text writes the sentence of a refused header into buffer, and
@@ -362,59 +363,59 @@ REFUSAL_TEXT_CAPACITY :: 256
 // system reads version 8 only". A buffer of REFUSAL_TEXT_CAPACITY bytes
 // holds each sentence; a shorter buffer cuts it after a whole byte.
 refusal_text :: proc "contextless" (reading: Header_Reading, buffer: []u8) -> string {
-	writer := Text_Writer {
+	target := Refusal_Text {
 		buffer = buffer,
 	}
 	row := format_identities[reading.format]
-	text_name_capitalised(&writer, row.name)
+	text_name_capitalised(&target, row.name)
 	switch reading.refusal {
 	case .Accepted:
-		text_add(&writer, " is read: its header is the header of this system")
+		text_add(&target, " is read: its header is the header of this system")
 	case .Truncated:
-		text_add(&writer, " is not read: it has ")
-		text_number(&writer, u64(reading.byte_count))
-		text_add(&writer, " bytes, and its header has ")
-		text_number(&writer, HEADER_SIZE)
+		text_add(&target, " is not read: it has ")
+		text_number(&target, u64(reading.byte_count))
+		text_add(&target, " bytes, and its header has ")
+		text_number(&target, HEADER_SIZE)
 	case .Other_Magic:
 		found := reading.found_magic
-		text_add(&writer, " is not read: its magic is \"")
-		text_magic(&writer, found[:])
-		text_add(&writer, "\", and the magic of this format is \"")
-		text_magic(&writer, transmute([]u8)row.magic)
-		text_add(&writer, "\"")
+		text_add(&target, " is not read: its magic is \"")
+		text_magic(&target, found[:])
+		text_add(&target, "\", and the magic of this format is \"")
+		text_magic(&target, transmute([]u8)row.magic)
+		text_add(&target, "\"")
 	case .Other_Version:
-		text_add(&writer, " is not read: its version is ")
-		text_number(&writer, u64(reading.found_version))
-		text_add(&writer, ", and this system reads version ")
-		text_number(&writer, u64(row.version))
-		text_add(&writer, " only")
+		text_add(&target, " is not read: its version is ")
+		text_number(&target, u64(reading.found_version))
+		text_add(&target, ", and this system reads version ")
+		text_number(&target, u64(row.version))
+		text_add(&target, " only")
 	}
-	return string(writer.buffer[:writer.length])
+	return string(target.buffer[:target.length])
 }
 
 @(private)
-Text_Writer :: struct {
+Refusal_Text :: struct {
 	buffer: []u8,
 	length: int,
 }
 
 @(private)
-text_add_byte :: proc "contextless" (writer: ^Text_Writer, value: u8) {
-	if writer.length < len(writer.buffer) {
-		writer.buffer[writer.length] = value
-		writer.length += 1
+text_add_byte :: proc "contextless" (target: ^Refusal_Text, value: u8) {
+	if target.length < len(target.buffer) {
+		target.buffer[target.length] = value
+		target.length += 1
 	}
 }
 
 @(private)
-text_add :: proc "contextless" (writer: ^Text_Writer, text: string) {
+text_add :: proc "contextless" (target: ^Refusal_Text, text: string) {
 	for index in 0 ..< len(text) {
-		text_add_byte(writer, text[index])
+		text_add_byte(target, text[index])
 	}
 }
 
 @(private)
-text_name_capitalised :: proc "contextless" (writer: ^Text_Writer, name: string) {
+text_name_capitalised :: proc "contextless" (target: ^Refusal_Text, name: string) {
 	if len(name) == 0 {
 		return
 	}
@@ -422,12 +423,12 @@ text_name_capitalised :: proc "contextless" (writer: ^Text_Writer, name: string)
 	if first >= 'a' && first <= 'z' {
 		first -= 'a' - 'A'
 	}
-	text_add_byte(writer, first)
-	text_add(writer, name[1:])
+	text_add_byte(target, first)
+	text_add(target, name[1:])
 }
 
 @(private)
-text_number :: proc "contextless" (writer: ^Text_Writer, value: u64) {
+text_number :: proc "contextless" (target: ^Refusal_Text, value: u64) {
 	digits: [20]u8
 	count := 0
 	rest := value
@@ -439,21 +440,21 @@ text_number :: proc "contextless" (writer: ^Text_Writer, value: u64) {
 			break
 		}
 	}
-	text_add(writer, string(digits[len(digits) - count:]))
+	text_add(target, string(digits[len(digits) - count:]))
 }
 
 // text_magic writes each printable ASCII byte as itself and each other byte
 // as \xNN, so a magic of binary bytes stays readable and cannot break a line.
 @(private)
-text_magic :: proc "contextless" (writer: ^Text_Writer, magic: []u8) {
+text_magic :: proc "contextless" (target: ^Refusal_Text, magic: []u8) {
 	for byte_value in magic {
 		if byte_value >= 0x20 && byte_value < 0x7F && byte_value != '"' && byte_value != '\\' {
-			text_add_byte(writer, byte_value)
+			text_add_byte(target, byte_value)
 		} else {
-			text_add_byte(writer, '\\')
-			text_add_byte(writer, 'x')
-			text_add_byte(writer, hex_digit(byte_value >> 4))
-			text_add_byte(writer, hex_digit(byte_value & 0xF))
+			text_add_byte(target, '\\')
+			text_add_byte(target, 'x')
+			text_add_byte(target, hex_digit(byte_value >> 4))
+			text_add_byte(target, hex_digit(byte_value & 0xF))
 		}
 	}
 }
