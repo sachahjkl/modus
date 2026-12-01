@@ -227,7 +227,7 @@ c_self_host_stage_zero :: proc(work_folder: string) -> (file: []u8, ok: bool) {
 // rebased at its place, then a call of its export. ok is false when the
 // module does not load or the stage refuses the source; diagnostic then
 // holds the words of chibicc.
-c_stage_compile :: proc(stage: []u8, program: C_Program, source: C_Program_File, allocator := context.allocator) -> (text: []u8, diagnostic: string, ok: bool) {
+c_stage_compile :: proc(stage: []u8, program: C_Program, source: C_Program_File, allocator := context.allocator, arena_bytes: uint = C_SELF_HOST_ARENA_BYTES) -> (text: []u8, diagnostic: string, ok: bool) {
 	when ODIN_ARCH != .amd64 {
 		return nil, "a stage runs on an x86-64 host only", false
 	} else {
@@ -256,11 +256,11 @@ c_stage_compile :: proc(stage: []u8, program: C_Program, source: C_Program_File,
 			return nil, "the module has no export " + C_SELF_HOST_EXPORT, false
 		}
 
-		arena_memory, arena_error := virtual.reserve_and_commit(C_SELF_HOST_ARENA_BYTES)
+		arena_memory, arena_error := virtual.reserve_and_commit(arena_bytes)
 		if arena_error != nil {
 			return nil, "the host gave no memory for the arena", false
 		}
-		defer virtual.release(raw_data(arena_memory), C_SELF_HOST_ARENA_BYTES)
+		defer virtual.release(raw_data(arena_memory), arena_bytes)
 		arena := C_Arena{memory = arena_memory}
 		diagnostic_bytes: [C_SELF_HOST_DIAGNOSTIC_BYTES]u8
 		call := C_Compile_Call {

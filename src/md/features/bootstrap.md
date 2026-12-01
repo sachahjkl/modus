@@ -45,7 +45,7 @@ The tool is a program of the host, and it is not a builder of tier 2: on modus, 
 
 `modustool c-self-host` proves that `chibicc` builds itself through the assembler of modus ([c_compiler.md](c_compiler.md), [assembler.md](assembler.md)):
 
-1. **Stage 0.** clang compiles the C files of the outside source of `chibicc` (its sources with the eight patches, the entry `compile.c`, the thin libc and the table of its include files) with the flags of a module, and the tool links and converts them as a module, with the one export `compile_record_at`.
+1. **Stage 0.** clang compiles the C files of the outside source of `chibicc` (its sources with the patches, the entry `compile.c`, the thin libc and the table of its include files) with the flags of a module, and the tool links and converts them as a module, with the one export `compile_record_at`.
 2. **Stage 1.** Stage 0 compiles each C source of that folder and `self_host/bytes.c`, 14 sources, each into one assembly unit. The texts, then `self_host/jump.s`, are one text; the assembler of modus writes the module of stage 1.
 3. **Stage 2.** Stage 1 compiles the same 14 sources, and the assembler writes the module of stage 2 of their texts.
 4. **The check.** Stage 1 gives the text of stage 0 for each source, and `blake3(stage 1) == blake3(stage 2)`. When two texts or the two modules differ, the command names the first source and the first byte.
@@ -91,7 +91,7 @@ Each arrow is a recipe. Its builder is the stage before it, its inputs are the s
 - **Why `mescc` and not a C compiler of our own after M2-Planet.** M2-Planet compiles a subset of C that `chibicc` does not fit: `chibicc` uses unions, compound literals and variadic functions. `mescc` compiled TinyCC in the reference runs, and TinyCC is larger than `chibicc`. The patches that `chibicc` needs under `mescc` are a measure of the second step. If `mescc` refuses `chibicc`, TinyCC built by `mescc` builds `chibicc`; TinyCC writes machine code, so that path needs a writer of the module format in TinyCC, which "TCC first" of [first_compiler.md](first_compiler.md) refuses as the first compiler.
 - **Why a stage assembler.** `assemble` is an Odin module, so the native compiler must exist before it. The C stage needs an assembler of the text of modus before that point. The stage assembler is that program, used for the stage that builds the native compiler and `assemble`. It is small: the assembler of the system is 3,424 lines of Odin, measured on 2026-11-30.
 - **Why the stage assembler is not a second writer.** [first_compiler.md](first_compiler.md) refuses a second writer of the module format because two writers drift apart. The stage assembler and the module template of `hex2` run only in the chain. The check of the chain gives each text of the C stage to both the stage assembler and `assemble`, and refuses a different byte. So a drift is a failed check, not two formats.
-- **The stages of stage0 keep their source.** The port of each stage changes its input and its output only, as the eight patches of `chibicc` do. Each change is a patch beside the upstream source, so a reader sees what the system changed.
+- **The stages of stage0 keep their source.** The port of each stage changes its input and its output only, as the patches of `chibicc` do. Each change is a patch beside the upstream source, so a reader sees what the system changed.
 
 ### The last mile: LLVM blocks everything
 

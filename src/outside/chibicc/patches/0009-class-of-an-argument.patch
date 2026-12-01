@@ -1,0 +1,314 @@
+The class of an argument of System V AMD64 (section 3.2.3), in one place for
+the caller and the callee.
+
+A struct or a union of at most 16 bytes takes one register for each of its
+eightbytes: an XMM register when the eightbyte holds floating-point members
+only, else a general register. An argument that the registers that are left
+cannot hold goes whole on the stack, and an argument after it can still take
+a register. chibicc decided the place of an argument in three copies, and the
+copies did not agree: the callee read the second eightbyte of a struct of 8
+bytes with a wrong offset and counted two general registers for a struct of
+two 32-bit integers, so it read each argument after it from the wrong place.
+The caller counted an XMM register for each struct of at most 8 bytes and
+refused the last free register of each kind. The return of a struct of 12
+bytes whose last 4 bytes are a float read 8 bytes past its start. A variadic
+function counted one register for each named struct, and started its stack
+arguments at the first stack word even when a named argument was there.
+
+--- a/codegen.c
++++ b/codegen.c
+@@ -427,12 +427,65 @@
+   return offset < lo || hi <= offset || ty->kind == TY_FLOAT || ty->kind == TY_DOUBLE;
+ }
+ 
+-static bool has_flonum1(Type *ty) {
+-  return has_flonum(ty, 0, 8, 0);
++// modus: the class of an argument is in one place, so that the caller and
++// the callee give each argument the same registers (System V AMD64, 3.2.3).
++// A struct or a union of at most 16 bytes takes one register for each of
++// its eightbytes: an XMM register when the eightbyte holds floating-point
++// members only, else a general register. A struct of two 32-bit integers is
++// one eightbyte, so it takes one register, not two. When the registers that
++// are left cannot hold the whole argument, the argument goes whole on the
++// stack, and an argument after it can still take a register that is left.
++static int eightbyte_count(Type *ty) {
++  return (ty->size + 7) / 8;
+ }
+ 
+-static bool has_flonum2(Type *ty) {
+-  return has_flonum(ty, 8, 16, 0);
++static bool eightbyte_is_floating(Type *ty, int index) {
++  return has_flonum(ty, index * 8, index * 8 + 8, 0);
++}
++
++// Gives true, and counts the registers in *gp and *fp, when the argument
++// goes in registers; gives false, and counts nothing, when it goes on the
++// stack.
++static bool argument_takes_registers(Type *ty, int *gp, int *fp) {
++  switch (ty->kind) {
++  case TY_STRUCT:
++  case TY_UNION: {
++    if (ty->size > 16)
++      return false;
++    int needed_gp = 0, needed_fp = 0;
++    for (int i = 0; i < eightbyte_count(ty); i++) {
++      if (eightbyte_is_floating(ty, i))
++        needed_fp++;
++      else
++        needed_gp++;
++    }
++    if (*gp + needed_gp > GP_MAX || *fp + needed_fp > FP_MAX)
++      return false;
++    *gp += needed_gp;
++    *fp += needed_fp;
++    return true;
++  }
++  case TY_FLOAT:
++  case TY_DOUBLE:
++    if (*fp >= FP_MAX)
++      return false;
++    (*fp)++;
++    return true;
++  case TY_LDOUBLE:
++    return false;
++  default:
++    if (*gp >= GP_MAX)
++      return false;
++    (*gp)++;
++    return true;
++  }
++}
++
++// The count of 8-byte words that an argument takes on the stack.
++static int argument_stack_words(Type *ty) {
++  if (ty->kind == TY_LDOUBLE)
++    return 2;
++  return align_to(ty->size, 8) / 8;
+ }
+ 
+ static void push_struct(Type *ty) {
+@@ -504,44 +557,10 @@
+ 
+   // Load as many arguments to the registers as possible.
+   for (Node *arg = node->args; arg; arg = arg->next) {
+-    Type *ty = arg->ty;
+-
+-    switch (ty->kind) {
+-    case TY_STRUCT:
+-    case TY_UNION:
+-      if (ty->size > 16) {
+-        arg->pass_by_stack = true;
+-        stack += align_to(ty->size, 8) / 8;
+-      } else {
+-        bool fp1 = has_flonum1(ty);
+-        bool fp2 = has_flonum2(ty);
+-
+-        if (fp + fp1 + fp2 < FP_MAX && gp + !fp1 + !fp2 < GP_MAX) {
+-          fp = fp + fp1 + fp2;
+-          gp = gp + !fp1 + !fp2;
+-        } else {
+-          arg->pass_by_stack = true;
+-          stack += align_to(ty->size, 8) / 8;
+-        }
+-      }
+-      break;
+-    case TY_FLOAT:
+-    case TY_DOUBLE:
+-      if (fp++ >= FP_MAX) {
+-        arg->pass_by_stack = true;
+-        stack++;
+-      }
+-      break;
+-    case TY_LDOUBLE:
+-      arg->pass_by_stack = true;
+-      stack += 2;
+-      break;
+-    default:
+-      if (gp++ >= GP_MAX) {
+-        arg->pass_by_stack = true;
+-        stack++;
+-      }
+-    }
++    if (argument_takes_registers(arg->ty, &gp, &fp))
++      continue;
++    arg->pass_by_stack = true;
++    stack += argument_stack_words(arg->ty);
+   }
+ 
+   if ((depth + stack) % 2 == 1) {
+@@ -567,7 +586,7 @@
+   Type *ty = var->ty;
+   int gp = 0, fp = 0;
+ 
+-  if (has_flonum1(ty)) {
++  if (eightbyte_is_floating(ty, 0)) {
+     assert(ty->size == 4 || 8 <= ty->size);
+     if (ty->size == 4)
+       println("  movss %%xmm0, %d(%%rbp)", var->offset);
+@@ -583,7 +602,7 @@
+   }
+ 
+   if (ty->size > 8) {
+-    if (has_flonum2(ty)) {
++    if (eightbyte_is_floating(ty, 1)) {
+       assert(ty->size == 12 || ty->size == 16);
+       if (ty->size == 12)
+         println("  movss %%xmm%d, %d(%%rbp)", fp, var->offset + 8);
+@@ -606,7 +625,7 @@
+ 
+   println("  mov %%rax, %%rdi");
+ 
+-  if (has_flonum(ty, 0, 8, 0)) {
++  if (eightbyte_is_floating(ty, 0)) {
+     assert(ty->size == 4 || 8 <= ty->size);
+     if (ty->size == 4)
+       println("  movss (%%rdi), %%xmm0");
+@@ -623,9 +642,11 @@
+   }
+ 
+   if (ty->size > 8) {
+-    if (has_flonum(ty, 8, 16, 0)) {
++    if (eightbyte_is_floating(ty, 1)) {
+       assert(ty->size == 12 || ty->size == 16);
+-      if (ty->size == 4)
++      // modus: the second eightbyte of a struct of 12 bytes is one float;
++      // reading 8 bytes would read past the end of the struct.
++      if (ty->size == 12)
+         println("  movss 8(%%rdi), %%xmm%d", fp);
+       else
+         println("  movsd 8(%%rdi), %%xmm%d", fp);
+@@ -883,42 +904,29 @@
+     if (node->ret_buffer && node->ty->size > 16)
+       pop(argreg64[gp++]);
+ 
++    // push_args decided the place of each argument: an argument that is
++    // not on the stack takes its registers in order.
+     for (Node *arg = node->args; arg; arg = arg->next) {
+       Type *ty = arg->ty;
++      if (arg->pass_by_stack)
++        continue;
+ 
+       switch (ty->kind) {
+       case TY_STRUCT:
+       case TY_UNION:
+-        if (ty->size > 16)
+-          continue;
+-
+-        bool fp1 = has_flonum1(ty);
+-        bool fp2 = has_flonum2(ty);
+-
+-        if (fp + fp1 + fp2 < FP_MAX && gp + !fp1 + !fp2 < GP_MAX) {
+-          if (fp1)
++        for (int i = 0; i < eightbyte_count(ty); i++) {
++          if (eightbyte_is_floating(ty, i))
+             popf(fp++);
+           else
+             pop(argreg64[gp++]);
+-
+-          if (ty->size > 8) {
+-            if (fp2)
+-              popf(fp++);
+-            else
+-              pop(argreg64[gp++]);
+-          }
+         }
+         break;
+       case TY_FLOAT:
+       case TY_DOUBLE:
+-        if (fp < FP_MAX)
+-          popf(fp++);
+-        break;
+-      case TY_LDOUBLE:
++        popf(fp++);
+         break;
+       default:
+-        if (gp < GP_MAX)
+-          pop(argreg64[gp++]);
++        pop(argreg64[gp++]);
+       }
+     }
+ 
+@@ -1313,32 +1321,8 @@
+ 
+     // Assign offsets to pass-by-stack parameters.
+     for (Obj *var = fn->params; var; var = var->next) {
+-      Type *ty = var->ty;
+-
+-      switch (ty->kind) {
+-      case TY_STRUCT:
+-      case TY_UNION:
+-        if (ty->size <= 16) {
+-          bool fp1 = has_flonum(ty, 0, 8, 0);
+-          bool fp2 = has_flonum(ty, 8, 16, 8);
+-          if (fp + fp1 + fp2 < FP_MAX && gp + !fp1 + !fp2 < GP_MAX) {
+-            fp = fp + fp1 + fp2;
+-            gp = gp + !fp1 + !fp2;
+-            continue;
+-          }
+-        }
+-        break;
+-      case TY_FLOAT:
+-      case TY_DOUBLE:
+-        if (fp++ < FP_MAX)
+-          continue;
+-        break;
+-      case TY_LDOUBLE:
+-        break;
+-      default:
+-        if (gp++ < GP_MAX)
+-          continue;
+-      }
++      if (argument_takes_registers(var->ty, &gp, &fp))
++        continue;
+ 
+       top = align_to(top, 8);
+       var->offset = top;
+@@ -1509,12 +1493,12 @@
+ 
+     // Save arg registers if function is variadic
+     if (fn->va_area) {
+-      int gp = 0, fp = 0;
++      // modus: the named parameters take the registers and the stack words
++      // that the caller gave them; the variadic arguments come after them.
++      int gp = 0, fp = 0, overflow_offset = 16;
+       for (Obj *var = fn->params; var; var = var->next) {
+-        if (is_flonum(var->ty))
+-          fp++;
+-        else
+-          gp++;
++        if (!argument_takes_registers(var->ty, &gp, &fp))
++          overflow_offset += argument_stack_words(var->ty) * 8;
+       }
+ 
+       int off = fn->va_area->offset;
+@@ -1523,7 +1507,7 @@
+       println("  movl $%d, %d(%%rbp)", gp * 8, off);          // gp_offset
+       println("  movl $%d, %d(%%rbp)", fp * 8 + 48, off + 4); // fp_offset
+       println("  movq %%rbp, %d(%%rbp)", off + 8);            // overflow_arg_area
+-      println("  addq $16, %d(%%rbp)", off + 8);
++      println("  addq $%d, %d(%%rbp)", overflow_offset, off + 8);
+       println("  movq %%rbp, %d(%%rbp)", off + 16);           // reg_save_area
+       println("  addq $%d, %d(%%rbp)", off + 24, off + 16);
+ 
+@@ -1556,16 +1540,12 @@
+       case TY_STRUCT:
+       case TY_UNION:
+         assert(ty->size <= 16);
+-        if (has_flonum(ty, 0, 8, 0))
+-          store_fp(fp++, var->offset, MIN(8, ty->size));
+-        else
+-          store_gp(gp++, var->offset, MIN(8, ty->size));
+-
+-        if (ty->size > 8) {
+-          if (has_flonum(ty, 8, 16, 0))
+-            store_fp(fp++, var->offset + 8, ty->size - 8);
++        for (int i = 0; i < eightbyte_count(ty); i++) {
++          int size = MIN(8, ty->size - i * 8);
++          if (eightbyte_is_floating(ty, i))
++            store_fp(fp++, var->offset + i * 8, size);
+           else
+-            store_gp(gp++, var->offset + 8, ty->size - 8);
++            store_gp(gp++, var->offset + i * 8, size);
+         }
+         break;
+       case TY_FLOAT:
