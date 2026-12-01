@@ -2,7 +2,7 @@
 // (src/md/features/recipes.md, "The object cache and its protocol").
 //
 // Runs on its own thread alongside the TCP listener in cache_server.odin,
-// serving the exact same v2 MOCQ/MOCR binary framing over QUIC streams
+// serving the exact same MODOCREQ/MODOCRSP binary framing over QUIC streams
 // (ALPN = "modus-object-cache", raw Ed25519 server public key).
 package cache_server
 

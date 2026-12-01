@@ -340,7 +340,7 @@ Do not use: superblock, uberblock, meta page.
 
 The store table is the list of the stores of a data disk: pages of 63 cells that the root block names, each cell the name, the limit, the blocks used and the store block of one store.
 
-Each store keeps its cell for the disk's life, giving it a stable index in service tables. A commit rewrites the cell's page with copy on write and updates the root. Up to 251 root pages hold 15 813 stores per disk. A page with a wrong check damages only its 63 stores. It is not a shared directory: a process reaches only its own store, and `stores()` lists the stores it can name.
+Each store keeps its cell for the disk's life, giving it a stable index in service tables. A commit rewrites the cell's page with copy on write and updates the root. Up to 251 root pages hold 15 750 stores per disk. A page with a wrong check damages only its 63 stores. It is not a shared directory: a process reaches only its own store, and `stores()` lists the stores it can name.
 
 The design: `src/md/data/storage_capacity.md`.
 

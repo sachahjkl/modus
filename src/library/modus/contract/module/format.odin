@@ -38,11 +38,26 @@
 package module
 
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 import op "modus:contract/operation"
 import "modus:contract/value_kinds"
 
-MAGIC :: u64(0x0000_454C_5544_4F4D) // The bytes "MODULE", then two zero bytes.
-VERSION :: 9 // The version of the format that this code reads and writes. A file of another version is refused. 8: an optional parameter of any word type, as a Presence word then its value, and the table Parameter_Settings. 9: the processes byte.
+// The magic and the version of a module file are the row Module_File of
+// format_header: the bytes "MODULE", two zero bytes, then the version. A
+// file of another version is refused. Version 8: an optional parameter of
+// any word type, as a Presence word then its value, and the table
+// Parameter_Settings. Version 9: the processes byte.
+//
+// file_format_header gives the first 12 bytes of a module file.
+file_format_header :: proc "contextless" () -> format_header.Header {
+	return format_header.header_of(.Module_File)
+}
+
+// header_reading reads the format header of a module file, for a text that
+// names the found magic or version and the expected one.
+header_reading :: proc "contextless" (file: []u8) -> format_header.Header_Reading {
+	return format_header.header_read(file, .Module_File)
+}
 PAGE_SIZE :: 4096 // The alignment of each segment in the file and in memory: one page of the processor.
 HASH_SIZE :: 32 // The bytes of a BLAKE3 hash: the name of a module.
 
@@ -61,11 +76,10 @@ Machine :: enum u32 {
 // the file when one field is not one that it takes (`validate`).
 //
 // Example: the header of a module with an entry starts with the bytes "MODULE", the
-// version 7, the machine `X86_64`, and `entry_export` the index of its
+// version 9, the machine `X86_64`, and `entry_export` the index of its
 // export `main`.
 Header :: struct {
-	magic:           u64, // `MAGIC`.
-	version:         u32, // `VERSION`.
+	format:          format_header.Header, // file_format_header: the magic and the version.
 	header_size:     u32, // The table directory starts at this offset.
 	must_understand: u64, // Feature bits: a reader refuses a file with a bit outside `UNDERSTOOD_FEATURES`.
 	machine:         Machine, // The processor of the code.

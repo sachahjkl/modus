@@ -3,6 +3,7 @@
 package manual_pages
 
 import "core:testing"
+import "modus:contract/format_header"
 
 // sample_file makes a valid file of three pages, in the order of their
 // targets.
@@ -87,8 +88,14 @@ a_hostile_file_is_refused :: proc(t: ^testing.T) {
 	expect_problem(t, changed, .Magic)
 
 	copy(changed, file)
-	word(changed, 8, VERSION + 1)
-	expect_problem(t, changed, .Version)
+	changed[7] ~= 1
+	expect_problem(t, changed, .Magic)
+
+	for version in ([]u32{0, format_header.identity(.Manual_Pages).version + 1, max(u32)}) {
+		copy(changed, file)
+		word(changed, 8, version)
+		expect_problem(t, changed, .Version)
+	}
 
 	copy(changed, file)
 	word(changed, 12, PAGE_COUNT_LIMIT + 1)

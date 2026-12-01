@@ -84,12 +84,25 @@ record_length_problem_refuses_each_header_that_breaks_a_rule :: proc(t: ^testing
 viewer_record_check_refuses_each_field_out_of_its_range :: proc(t: ^testing.T) {
 	_, problem := viewer_check(.Viewer_Frame_Taken, Viewer_Frame_Taken_Body{serial = 0})
 	testing.expect_value(t, problem, Record_Problem.Bad_Field)
-	starts := [?]Session_Start_Body{{version = 0}, {version = 1}, {version = PROTOCOL_VERSION + 1}, {version = max(u32)}, {version = PROTOCOL_VERSION, reserved = 1}}
+	good := session_start_body()
+	starts := [dynamic]Session_Start_Body{}
+	defer delete(starts)
+	for version in ([]u32{0, good.format.version - 1, good.format.version + 1, max(u32)}) {
+		start := good
+		start.format.version = version
+		append(&starts, start)
+	}
+	for place in ([]int{0, 7}) {
+		start := good
+		start.format.magic[place] ~= 0x20
+		append(&starts, start)
+	}
+	append(&starts, Session_Start_Body{}, Session_Start_Body{format = good.format, reserved = 1})
 	for start in starts {
 		_, refused := viewer_check(.Session_Start, start)
 		testing.expectf(t, refused == .Bad_Field, "the start %v gave %v", start, refused)
 	}
-	_, start_held := viewer_check(.Session_Start, Session_Start_Body{version = PROTOCOL_VERSION})
+	_, start_held := viewer_check(.Session_Start, good)
 	testing.expect_value(t, start_held, Record_Problem.None)
 	requests := [?]struct {
 		body:    Screen_Piece_Request_Body,

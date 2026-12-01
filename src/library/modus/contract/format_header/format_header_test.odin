@@ -1,4 +1,5 @@
 #+build !freestanding
+#+build !modus
 package format_header
 
 import "core:testing"
@@ -90,7 +91,7 @@ refusal_text_names_both_values :: proc(t: ^testing.T) {
 	bytes: [HEADER_SIZE]u8
 	header_write(bytes[:], .Module_File)
 	bytes[8] = 3
-	testing.expect_value(t, refusal_text(header_read(bytes[:], .Module_File), buffer[:]), "The module file is not read: its version is 3, and this system reads version 8 only")
+	testing.expect_value(t, refusal_text(header_read(bytes[:], .Module_File), buffer[:]), "The module file is not read: its version is 3, and this system reads version 9 only")
 
 	header_write(bytes[:], .Boot_Image)
 	testing.expect_value(t, refusal_text(header_read(bytes[:], .Module_File), buffer[:]), "The module file is not read: its magic is \"BOTIMAGE\", and the magic of this format is \"MODULE\\x00\\x00\"")

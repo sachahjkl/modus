@@ -23,7 +23,7 @@ module_with_imports :: proc(storage: []u8, imports: [][32]u8) -> []u8 {
 		(^module.Import)(&storage[offset])^ = {hash = hash}
 		offset += size_of(module.Import)
 	}
-	(^module.Header)(&storage[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	(^module.Header)(&storage[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^Directory)(&storage[size_of(module.Header)])^ = directory
 	return storage[:offset]
 }
@@ -39,7 +39,7 @@ Image_Item :: struct {
 
 @(private = "file")
 image_of :: proc(storage: []u8, items: []Image_Item) -> []u8 {
-	(^info.Image_Header)(&storage[0])^ = {magic = info.IMAGE_MAGIC, count = u32(len(items))}
+	(^info.Image_Header)(&storage[0])^ = info.image_header_of(u32(len(items)), 0)
 	entries := ([^]info.Image_Entry)(&storage[size_of(info.Image_Header)])[:len(items)]
 	offset := u64(size_of(info.Image_Header) + len(items) * size_of(info.Image_Entry))
 	for item, index in items {

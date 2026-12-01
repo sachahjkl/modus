@@ -9,7 +9,7 @@
 //   modus_errors.h     structured error records, kinds, units, and handle ends
 //   modus_call_outcome.h  the call outcome, its effect group, and the answer pair
 //   modus_ring.h       shared-memory ring queues, headers, and record layout
-//   modus_module.h     module binary format version 7 tables and descriptions
+//   modus_module.h     module binary format version 9 tables and descriptions
 package build
 
 import "core:fmt"
@@ -17,6 +17,7 @@ import "core:os"
 import "core:strings"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
+import "modus:contract/format_header"
 import module "modus:contract/module"
 import op "modus:contract/operation"
 import "modus:contract/release"
@@ -624,8 +625,11 @@ c_render_modus_module_h :: proc(allocator := context.temp_allocator) -> string {
 	out := strings.builder_make(allocator)
 	c_header_begin(&out, "MODUS_MODULE_H", "modus_module.h - Module binary format contract for modus", {"\"modus_types.h\""})
 
-	fmt.sbprintfln(&out, "#define MODUS_MODULE_MAGIC ((uint64_t)0x%016XULL)", module.MAGIC)
-	fmt.sbprintfln(&out, "#define MODUS_MODULE_VERSION ((uint32_t)%dU)", module.VERSION)
+	// The first 8 bytes of a module file as one little-endian word, then
+	// its version: the row Module_File of the table of the format headers.
+	module_format_header := module.file_format_header()
+	fmt.sbprintfln(&out, "#define MODUS_MODULE_MAGIC ((uint64_t)0x%016XULL)", transmute(u64)module_format_header.magic)
+	fmt.sbprintfln(&out, "#define MODUS_MODULE_VERSION ((uint32_t)%dU)", module_format_header.version)
 	fmt.sbprintfln(&out, "#define MODUS_MODULE_PAGE_SIZE ((uint64_t)%dULL)", module.PAGE_SIZE)
 	fmt.sbprintfln(&out, "#define MODUS_MODULE_HASH_SIZE ((uint32_t)%dU)", module.HASH_SIZE)
 	fmt.sbprintfln(&out, "#define MODUS_MODULE_UNDERSTOOD_FEATURES ((uint64_t)0x%016XULL)", module.UNDERSTOOD_FEATURES)
@@ -660,9 +664,14 @@ c_render_modus_module_h :: proc(allocator := context.temp_allocator) -> string {
 	c_emit_size_assert(&out, "Modus_Subjects", size_of(module.Subjects))
 	fmt.sbprintln(&out)
 
-	fmt.sbprintln(&out, "typedef struct Modus_Module_Header {")
-	fmt.sbprintln(&out, "\tuint64_t magic;")
+	fmt.sbprintln(&out, "typedef struct Modus_Format_Header {")
+	fmt.sbprintln(&out, "\tuint8_t magic[8];")
 	fmt.sbprintln(&out, "\tuint32_t version;")
+	fmt.sbprintln(&out, "} Modus_Format_Header;")
+	c_emit_size_assert(&out, "Modus_Format_Header", size_of(format_header.Header))
+	fmt.sbprintln(&out)
+	fmt.sbprintln(&out, "typedef struct Modus_Module_Header {")
+	fmt.sbprintln(&out, "\tModus_Format_Header format;")
 	fmt.sbprintln(&out, "\tuint32_t header_size;")
 	fmt.sbprintln(&out, "\tuint64_t must_understand;")
 	fmt.sbprintln(&out, "\tModus_Module_Machine machine;")
@@ -674,8 +683,7 @@ c_render_modus_module_h :: proc(allocator := context.temp_allocator) -> string {
 	fmt.sbprintln(&out, "\tModus_Subjects subjects;")
 	fmt.sbprintln(&out, "} Modus_Module_Header;")
 	c_emit_size_assert(&out, "Modus_Module_Header", size_of(module.Header))
-	c_emit_offset_assert(&out, "Modus_Module_Header", "magic", offset_of(module.Header, magic))
-	c_emit_offset_assert(&out, "Modus_Module_Header", "version", offset_of(module.Header, version))
+	c_emit_offset_assert(&out, "Modus_Module_Header", "format", offset_of(module.Header, format))
 	c_emit_offset_assert(&out, "Modus_Module_Header", "header_size", offset_of(module.Header, header_size))
 	c_emit_offset_assert(&out, "Modus_Module_Header", "must_understand", offset_of(module.Header, must_understand))
 	c_emit_offset_assert(&out, "Modus_Module_Header", "machine", offset_of(module.Header, machine))

@@ -245,7 +245,7 @@ State :: struct {
 // check, not value_check(child.value).
 node_valid :: proc "contextless" (node: ^Node, level: int, base: u64, size: u64, encrypted := false) -> bool {
 	head := &node.header
-	if head.magic != format.OBJECT_NODE_MAGIC || int(head.level) != level || level < 1 || level > LEVEL_LIMIT {
+	if head.kind != u32(format.Block_Kind.Object_Node) || int(head.level) != level || level < 1 || level > LEVEL_LIMIT {
 		return false
 	}
 	span := format.object_span(level - 1)

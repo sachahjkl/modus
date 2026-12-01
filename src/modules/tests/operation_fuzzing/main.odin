@@ -88,8 +88,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if status != .Succeeded {
 		failed("Memory_Physical refused the mailbox", status)
 	}
-	header.format = operation_sequence.MAILBOX_FORMAT
-	intrinsics.atomic_store(&header.magic, operation_sequence.MAILBOX_MAGIC)
+	intrinsics.atomic_store(&header.state, u64(operation_sequence.Mailbox_State.Ready))
 	system.log_fact(.Info, Mailbox_Ready{mailbox_address = results[0], mailbox_pages = u64(operation_sequence.MAILBOX_PAGES)})
 	for {
 		executions := intrinsics.atomic_load(&header.executions)

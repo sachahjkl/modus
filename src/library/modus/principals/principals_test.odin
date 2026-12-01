@@ -4,6 +4,7 @@ package principals
 
 import "core:testing"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import "modus:contract/settings"
@@ -161,18 +162,18 @@ hostile_files_are_refused :: proc(t: ^testing.T) {
 	changed[0] = 'X'
 	expect(t, changed[:], .Wrong_Magic)
 	changed = good
-	changed[OFFSET_FORMAT] = u8(FILE_FORMAT + 1) // A format that this system does not know.
+	changed[format_header.VERSION_OFFSET] = u8(format_header.identity(.Principal_File).version + 1) // A format that this system does not know.
 	expect(t, changed[:], .Wrong_Format)
 	// The format of the release before: refused with the sentence that
 	// says what to do; the formats 0 and the largest name no release.
 	changed = good
-	changed[OFFSET_FORMAT] = u8(OLDER_FILE_FORMAT)
+	changed[format_header.VERSION_OFFSET] = u8((format_header.identity(.Principal_File).version - 1))
 	expect(t, changed[:], .Older_Format)
 	changed = good
-	changed[OFFSET_FORMAT] = 0
+	changed[format_header.VERSION_OFFSET] = 0
 	expect(t, changed[:], .Wrong_Format)
 	changed = good
-	changed[OFFSET_FORMAT], changed[OFFSET_FORMAT + 1], changed[OFFSET_FORMAT + 2], changed[OFFSET_FORMAT + 3] = 0xff, 0xff, 0xff, 0xff
+	changed[format_header.VERSION_OFFSET], changed[format_header.VERSION_OFFSET + 1], changed[format_header.VERSION_OFFSET + 2], changed[format_header.VERSION_OFFSET + 3] = 0xff, 0xff, 0xff, 0xff
 	expect(t, changed[:], .Wrong_Format)
 	// A file of no identifier; one byte of the identifier suffices.
 	changed = good
@@ -264,7 +265,7 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 	file_encode(&file, &encoded)
 	for older in ([?]u32{1, 2}) {
 		old_bytes := encoded
-		byte_order.write_u32_little_endian(old_bytes[OFFSET_FORMAT:], 0, older)
+		byte_order.write_u32_little_endian(old_bytes[format_header.VERSION_OFFSET:], 0, older)
 		_, _, problem := file_decode(old_bytes[:])
 		testing.expect_value(t, problem, File_Problem.Older_Format)
 	}
@@ -292,7 +293,7 @@ unlock_hints_refuse_hostile_bytes_and_bind_to_seal_aad :: proc(t: ^testing.T) {
 
 	for older in ([?]u32{1, 2}) {
 		old_tpm := tpm_encoded
-		byte_order.write_u32_little_endian(old_tpm[OFFSET_FORMAT:], 0, older)
+		byte_order.write_u32_little_endian(old_tpm[format_header.VERSION_OFFSET:], 0, older)
 		_, _, problem := principal_tpm_file_decode(old_tpm[:])
 		testing.expect_value(t, problem, File_Problem.Older_Format)
 	}
@@ -428,7 +429,7 @@ hostile_machine_records_are_refused :: proc(t: ^testing.T) {
 	changed[1] = 'X'
 	expect(t, changed[:], .Wrong_Magic)
 	changed = good
-	changed[MACHINE_OFFSET_FORMAT] = u8(MACHINE_FORMAT + 1) // A format that this system does not know.
+	changed[format_header.VERSION_OFFSET] = u8(format_header.identity(.Machine_Key_Record).version + 1) // A format that this system does not know.
 	expect(t, changed[:], .Wrong_Format)
 	changed = good
 	changed[MACHINE_OFFSET_MEMORY] = 8
@@ -523,7 +524,7 @@ a_record_sealed_by_the_tpm_round_trip :: proc(t: ^testing.T) {
 		testing.expect_value(t, pair[0], pair[1])
 	}
 	// Each field at its offset.
-	testing.expect_value(t, bytes[MACHINE_OFFSET_FORMAT], u8(MACHINE_TPM_FORMAT))
+	testing.expect_value(t, bytes[format_header.VERSION_OFFSET], u8(format_header.identity(.Machine_Tpm_Record).version))
 	testing.expect_value(t, bytes[MACHINE_TPM_OFFSET_PCRS], u8(0x80)) // PCR 7 and PCR 11: 0x880, little-endian.
 	testing.expect_value(t, bytes[MACHINE_TPM_OFFSET_PCRS + 1], u8(0x08))
 	testing.expect_value(t, int(bytes[MACHINE_TPM_OFFSET_PUBLIC_BYTES]), file.public_bytes)
@@ -568,7 +569,7 @@ hostile_records_sealed_by_the_tpm_are_refused :: proc(t: ^testing.T) {
 	changed[7] = 'K'
 	expect(t, changed[:], .Wrong_Magic)
 	changed = good
-	changed[MACHINE_OFFSET_FORMAT] = u8(MACHINE_TPM_FORMAT + 1) // A format that this system does not know.
+	changed[format_header.VERSION_OFFSET] = u8(format_header.identity(.Machine_Tpm_Record).version + 1) // A format that this system does not know.
 	expect(t, changed[:], .Wrong_Format)
 	changed = good
 	changed[MACHINE_TPM_OFFSET_PCRS] = 0x00 // PCR 11 only: no PCR 7.
@@ -619,8 +620,8 @@ hostile_records_sealed_by_the_tpm_are_refused :: proc(t: ^testing.T) {
 	short_bytes[MACHINE_TPM_OFFSET_TICKET + short.ticket_bytes] = 1
 	expect(t, short_bytes[:], .Bad_Area)
 	changed = good
-	changed[MACHINE_OFFSET_FORMAT] = u8(MACHINE_TPM_FORMAT - 1) // The format before had no proof of the creation.
-	expect(t, changed[:], .Wrong_Format)
+	changed[format_header.VERSION_OFFSET] = u8(format_header.identity(.Machine_Tpm_Record).version - 1) // The format before had no proof of the creation.
+	expect(t, changed[:], .Older_Format)
 	// A record of the machine passphrase is no record sealed by the TPM.
 	passphrase_file := test_machine_file()
 	passphrase_bytes: [MACHINE_FILE_SIZE]u8
@@ -734,7 +735,7 @@ a_principal_file_sealed_by_the_tpm_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, File_Problem.None)
 	testing.expect(t, decoded == file)
 	testing.expect(t, kept == bytes)
-	testing.expect_value(t, string(bytes[:8]), PRINCIPAL_TPM_MAGIC)
+	testing.expect_value(t, string(bytes[:8]), format_header.identity(.Principal_Tpm_File).magic)
 	// The offsets of the table of the guide (docs/PRINCIPALS.md).
 	guide_offsets := [?][2]int {
 		{OFFSET_IDENTIFIER, 44},
@@ -792,10 +793,10 @@ hostile_principal_files_sealed_by_the_tpm_are_refused :: proc(t: ^testing.T) {
 	changed[7] = 'L'
 	expect(t, changed[:], .Wrong_Magic)
 	changed = good
-	changed[OFFSET_FORMAT] = u8(PRINCIPAL_TPM_FORMAT + 1) // A format that this system does not know.
+	changed[format_header.VERSION_OFFSET] = u8(format_header.identity(.Principal_Tpm_File).version + 1) // A format that this system does not know.
 	expect(t, changed[:], .Wrong_Format)
 	changed = good
-	changed[OFFSET_FORMAT] = u8(OLDER_PRINCIPAL_TPM_FORMAT)
+	changed[format_header.VERSION_OFFSET] = u8((format_header.identity(.Principal_Tpm_File).version - 1))
 	expect(t, changed[:], .Older_Format)
 	changed = good
 	for index in 0 ..< PRINCIPAL_IDENTIFIER_SIZE {
@@ -1295,7 +1296,7 @@ a_record_sealed_by_the_tpm_with_the_machine_passphrase_round_trip :: proc(t: ^te
 	testing.expect_value(t, problem, File_Problem.None)
 	testing.expect(t, decoded == file)
 	testing.expect(t, kept == bytes)
-	testing.expect_value(t, string(bytes[:8]), MACHINE_TPM_PASSPHRASE_MAGIC)
+	testing.expect_value(t, string(bytes[:8]), format_header.identity(.Machine_Tpm_Passphrase_Record).magic)
 	// The offsets of the table of the guide (docs/PRINCIPALS.md).
 	guide_offsets := [?][2]int {
 		{MACHINE_OFFSET_SALT, 20},
@@ -1315,7 +1316,7 @@ a_record_sealed_by_the_tpm_with_the_machine_passphrase_round_trip :: proc(t: ^te
 		testing.expect_value(t, pair[0], pair[1])
 	}
 	// Each field at its offset.
-	testing.expect_value(t, bytes[MACHINE_OFFSET_FORMAT], u8(MACHINE_TPM_PASSPHRASE_FORMAT))
+	testing.expect_value(t, bytes[format_header.VERSION_OFFSET], u8(format_header.identity(.Machine_Tpm_Passphrase_Record).version))
 	testing.expect_value(t, bytes[MACHINE_OFFSET_SALT], file.salt[0])
 	testing.expect_value(t, bytes[MACHINE_TPM_PASSPHRASE_OFFSET_PCRS], u8(0x80)) // PCR 7 and PCR 11: 0x880, little-endian.
 	testing.expect_value(t, bytes[MACHINE_TPM_PASSPHRASE_OFFSET_PCRS + 1], u8(0x08))
@@ -1356,7 +1357,7 @@ hostile_records_sealed_by_the_tpm_with_the_machine_passphrase_are_refused :: pro
 	changed[7] = 'T'
 	expect(t, changed[:], .Wrong_Magic)
 	changed = good
-	changed[MACHINE_OFFSET_FORMAT] = u8(MACHINE_TPM_PASSPHRASE_FORMAT + 1) // A format that this system does not know.
+	changed[format_header.VERSION_OFFSET] = u8(format_header.identity(.Machine_Tpm_Passphrase_Record).version + 1) // A format that this system does not know.
 	expect(t, changed[:], .Wrong_Format)
 	changed = good
 	changed[MACHINE_OFFSET_PASSES] = u8(DERIVATION_PASSES - 1) // A cheaper derivation.

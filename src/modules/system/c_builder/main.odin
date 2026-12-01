@@ -108,7 +108,7 @@ fail_outcome :: proc "contextless" (
 	return res
 }
 
-// resolve_source_in_tree walks relative path segments through verified MODTREE2
+// resolve_source_in_tree walks relative path segments through verified content tree
 // nodes in input_store and returns the BLAKE3 hash of the target C source file.
 @(private = "file")
 resolve_source_in_tree :: proc "contextless" (

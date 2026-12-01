@@ -5,6 +5,8 @@ package remote_display
 import "base:runtime"
 import "core:crypto/ed25519"
 import "core:testing"
+import "modus:contract/byte_order"
+import "modus:contract/format_header"
 
 @(private = "file")
 make_test_keypair :: proc(seed_byte: u8) -> (private_key: ed25519.Private_Key, public_bytes: [DISPLAY_TOKEN_PUBLIC_KEY_SIZE]u8) {
@@ -366,9 +368,9 @@ gateway_frame_encode_decode_shared_and_adversarial :: proc(t: ^testing.T) {
 	testing.expect_value(t, n_wt, GATEWAY_FRAME_HEADER_SIZE + len(payload))
 	testing.expect_value(t, n_ws, n_wt)
 
-	// Only byte 3 (the transport enum byte) differs between WebTransport and WebSocket frames.
+	// Only byte 12 (the transport enum byte) differs between WebTransport and WebSocket frames.
 	for i in 0 ..< n_wt {
-		if i == 3 {
+		if i == 12 {
 			testing.expect_value(t, buf_wt[i], u8(Gateway_Transport.WebTransport))
 			testing.expect_value(t, buf_ws[i], u8(Gateway_Transport.WebSocket))
 		} else {
@@ -420,37 +422,36 @@ gateway_frame_encode_decode_shared_and_adversarial :: proc(t: ^testing.T) {
 	_, _, dp = gateway_frame_decode(corrupt[:n_wt])
 	testing.expect_value(t, dp, Gateway_Frame_Problem.Bad_Magic)
 
-	corrupt = buf_wt
-	corrupt[2] = 2
-	_, _, dp = gateway_frame_decode(corrupt[:n_wt])
-	testing.expect_value(t, dp, Gateway_Frame_Problem.Unsupported_Version)
+	for version in ([]u32{0, format_header.identity(.Remote_Display_Gateway_Frame).version - 1, format_header.identity(.Remote_Display_Gateway_Frame).version + 1, max(u32)}) {
+		corrupt = buf_wt
+		byte_order.write_u32_little_endian(corrupt[:], format_header.VERSION_OFFSET, version)
+		_, _, dp = gateway_frame_decode(corrupt[:n_wt])
+		testing.expect_value(t, dp, Gateway_Frame_Problem.Unsupported_Version)
+	}
 
 	corrupt = buf_wt
-	corrupt[3] = 0
+	corrupt[12] = 0
 	_, _, dp = gateway_frame_decode(corrupt[:n_wt])
 	testing.expect_value(t, dp, Gateway_Frame_Problem.Unknown_Transport)
 
 	corrupt = buf_wt
-	corrupt[4] = 99
+	corrupt[13] = 99
 	_, _, dp = gateway_frame_decode(corrupt[:n_wt])
 	testing.expect_value(t, dp, Gateway_Frame_Problem.Unknown_Kind)
 
 	corrupt = buf_wt
-	corrupt[5] = 0x02
+	corrupt[14] = 0x02
 	_, _, dp = gateway_frame_decode(corrupt[:n_wt])
 	testing.expect_value(t, dp, Gateway_Frame_Problem.Invalid_Flags)
 
 	corrupt = buf_wt
-	corrupt[6] = 1
+	corrupt[15] = 1
 	_, _, dp = gateway_frame_decode(corrupt[:n_wt])
 	testing.expect_value(t, dp, Gateway_Frame_Problem.Non_Zero_Reserved)
 
 	corrupt = buf_wt
 	oversized := GATEWAY_FRAME_PAYLOAD_LIMIT + 1
-	corrupt[12] = u8(oversized)
-	corrupt[13] = u8(oversized >> 8)
-	corrupt[14] = u8(oversized >> 16)
-	corrupt[15] = u8(oversized >> 24)
+	byte_order.write_u32_little_endian(corrupt[:], 20, u32(oversized))
 	_, _, dp = gateway_frame_decode(corrupt[:n_wt])
 	testing.expect_value(t, dp, Gateway_Frame_Problem.Payload_Too_Large)
 

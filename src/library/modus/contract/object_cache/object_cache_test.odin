@@ -7,6 +7,7 @@ import "core:crypto/ed25519"
 import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/tree_hash"
 
 @(private = "file")
@@ -437,7 +438,7 @@ request_and_response_roundtrips :: proc(t: ^testing.T) {
 	for cut_length in ([2]u32{BUSY_RESPONSE_BODY_SIZE - 1, BUSY_RESPONSE_BODY_SIZE + 1}) {
 		odd: [FRAME_HEADER_SIZE + BUSY_RESPONSE_BODY_SIZE + 1]u8
 		copy(odd[:], buffer[:n_busy])
-		byte_order.write_u32_little_endian(odd[:], 8, cut_length)
+		byte_order.write_u32_little_endian(odd[:], 16, cut_length)
 		_, odd_ref := decode_response(odd[:FRAME_HEADER_SIZE + int(cut_length)])
 		testing.expect(t, odd_ref == .Truncated || odd_ref == .Trailing_Bytes)
 	}
@@ -471,47 +472,51 @@ wire_decoder_refuses_hostile_and_malformed_frames :: proc(t: ^testing.T) {
 	_, trail_ref := decode_request(buffer[:n + 1])
 	testing.expect_value(t, trail_ref, Wire_Refusal.Trailing_Bytes)
 
-	// Bad magic (including swapping request/response magic).
+	// Bad magic: the magic of a response, and a changed last byte.
 	bad_magic := buffer[:n]
-	saved_magic := bad_magic[3]
-	bad_magic[3] = 'R'
+	format_header.header_write(bad_magic, .Object_Cache_Response)
 	_, magic_ref := decode_request(bad_magic)
 	testing.expect_value(t, magic_ref, Wire_Refusal.Bad_Magic)
-	bad_magic[3] = saved_magic
+	format_header.header_write(bad_magic, .Object_Cache_Request)
+	bad_magic[7] ~= 1
+	_, magic_ref = decode_request(bad_magic)
+	testing.expect_value(t, magic_ref, Wire_Refusal.Bad_Magic)
+	bad_magic[7] ~= 1
 
-	// Unsupported version: 0, 1, 3, 255.
-	for bad_ver in ([]u8{0, 1, 3, 255}) {
-		bad_magic[4] = bad_ver
+	// Unsupported version: 0, the version before, the next one, the largest u32.
+	request_version := format_header.identity(.Object_Cache_Request).version
+	for bad_ver in ([]u32{0, request_version - 1, request_version + 1, max(u32)}) {
+		byte_order.write_u32_little_endian(bad_magic, format_header.VERSION_OFFSET, bad_ver)
 		_, ver_ref := decode_request(bad_magic)
 		testing.expect_value(t, ver_ref, Wire_Refusal.Unsupported_Version)
 	}
-	bad_magic[4] = WIRE_VERSION
+	byte_order.write_u32_little_endian(bad_magic, format_header.VERSION_OFFSET, request_version)
 
 	// Unknown request kind words: 0, one past the last kind, 255.
 	for bad_kind in ([]u8{0, 10, 255}) {
-		bad_magic[5] = bad_kind
+		bad_magic[12] = bad_kind
 		_, kind_ref := decode_request(bad_magic)
 		testing.expect_value(t, kind_ref, Wire_Refusal.Bad_Request_Kind)
 	}
-	bad_magic[5] = u8(Cache_Request_Kind.Get_Object)
+	bad_magic[12] = u8(Cache_Request_Kind.Get_Object)
 
 	// Non-zero reserved header bytes.
-	bad_magic[6] = 1
+	bad_magic[13] = 1
 	_, res6_ref := decode_request(bad_magic)
 	testing.expect_value(t, res6_ref, Wire_Refusal.Reserved_Nonzero)
-	bad_magic[6] = 0
-	bad_magic[7] = 0xFF
+	bad_magic[13] = 0
+	bad_magic[15] = 0xFF
 	_, res7_ref := decode_request(bad_magic)
 	testing.expect_value(t, res7_ref, Wire_Refusal.Reserved_Nonzero)
-	bad_magic[7] = 0
+	bad_magic[15] = 0
 
 	// Oversized request header body_length (MAX_REQUEST_BODY_BYTES + 1 and max u32).
 	for bad_len in ([]u32{u32(MAX_REQUEST_BODY_BYTES) + 1, max(u32)}) {
-		byte_order.write_u32_little_endian(bad_magic, 8, bad_len)
+		byte_order.write_u32_little_endian(bad_magic, 16, bad_len)
 		_, big_ref := decode_request(bad_magic)
 		testing.expect_value(t, big_ref, Wire_Refusal.Too_Large)
 	}
-	byte_order.write_u32_little_endian(bad_magic, 8, u32(GET_OBJECT_BODY_SIZE))
+	byte_order.write_u32_little_endian(bad_magic, 16, u32(GET_OBJECT_BODY_SIZE))
 
 	// Unknown object kind inside Get_Object body: 0, 3, 255.
 	for bad_obj in ([]u8{0, 3, 255}) {
@@ -546,11 +551,9 @@ wire_decoder_refuses_hostile_and_malformed_frames :: proc(t: ^testing.T) {
 		testing.expect_value(t, enc_count_ref, Wire_Refusal.Bad_Count)
 
 		raw_has: [FRAME_HEADER_SIZE + HAS_HEADER_SIZE]u8
-		magic := REQUEST_MAGIC
-		copy(raw_has[0:4], magic[:])
-		raw_has[4] = WIRE_VERSION
-		raw_has[5] = u8(Cache_Request_Kind.Has)
-		byte_order.write_u32_little_endian(raw_has[:], 8, HAS_HEADER_SIZE)
+		format_header.header_write(raw_has[:], .Object_Cache_Request)
+		raw_has[12] = u8(Cache_Request_Kind.Has)
+		byte_order.write_u32_little_endian(raw_has[:], 16, HAS_HEADER_SIZE)
 		raw_has[FRAME_HEADER_SIZE] = bad_count
 		_, dec_count_ref := decode_request(raw_has[:])
 		testing.expect_value(t, dec_count_ref, Wire_Refusal.Bad_Count)
@@ -591,11 +594,9 @@ wire_decoder_refuses_hostile_and_malformed_frames :: proc(t: ^testing.T) {
 
 	// Put_Object claiming Tree size past MAX_TREE_PAYLOAD_BYTES or Blob size past MAX_OBJECT_BYTES refused as Too_Large.
 	raw_put_tree: [FRAME_HEADER_SIZE + PUT_OBJECT_BODY_SIZE]u8
-	magic := REQUEST_MAGIC
-	copy(raw_put_tree[0:4], magic[:])
-	raw_put_tree[4] = WIRE_VERSION
-	raw_put_tree[5] = u8(Cache_Request_Kind.Put_Object)
-	byte_order.write_u32_little_endian(raw_put_tree[:], 8, PUT_OBJECT_BODY_SIZE)
+	format_header.header_write(raw_put_tree[:], .Object_Cache_Request)
+	raw_put_tree[12] = u8(Cache_Request_Kind.Put_Object)
+	byte_order.write_u32_little_endian(raw_put_tree[:], 16, PUT_OBJECT_BODY_SIZE)
 	sample_h := make_sample_hash(12)
 	copy(raw_put_tree[FRAME_HEADER_SIZE:FRAME_HEADER_SIZE + 32], sample_h[:])
 	raw_put_tree[FRAME_HEADER_SIZE + 32] = u8(Cache_Object_Kind.Tree)
@@ -636,19 +637,17 @@ wire_decoder_refuses_hostile_and_malformed_frames :: proc(t: ^testing.T) {
 	rn, rr := encode_response(&resp_ok, buffer[:])
 	testing.expect_value(t, rr, Wire_Refusal.None)
 	for bad_status in ([]u8{0, 10, 255}) {
-		buffer[6] = bad_status
+		buffer[13] = bad_status
 		_, st_ref := decode_response(buffer[:rn])
 		testing.expect_value(t, st_ref, Wire_Refusal.Bad_Response_Status)
 	}
 	// Put_Object Ok response refuses unknown state, non-zero offset for Already_Present, and unaligned offset for Accept_Frames.
 	for bad_state in ([]u8{0, 3, 255}) {
 		raw_po_resp: [FRAME_HEADER_SIZE + PUT_OBJECT_RESPONSE_BODY_SIZE]u8
-		rmagic := RESPONSE_MAGIC
-		copy(raw_po_resp[0:4], rmagic[:])
-		raw_po_resp[4] = WIRE_VERSION
-		raw_po_resp[5] = u8(Cache_Request_Kind.Put_Object)
-		raw_po_resp[6] = u8(Cache_Response_Status.Ok)
-		byte_order.write_u32_little_endian(raw_po_resp[:], 8, PUT_OBJECT_RESPONSE_BODY_SIZE)
+		format_header.header_write(raw_po_resp[:], .Object_Cache_Response)
+		raw_po_resp[12] = u8(Cache_Request_Kind.Put_Object)
+		raw_po_resp[13] = u8(Cache_Response_Status.Ok)
+		byte_order.write_u32_little_endian(raw_po_resp[:], 16, PUT_OBJECT_RESPONSE_BODY_SIZE)
 		raw_po_resp[FRAME_HEADER_SIZE] = bad_state
 		_, ps_ref := decode_response(raw_po_resp[:])
 		testing.expect_value(t, ps_ref, Wire_Refusal.Bad_Put_State)
@@ -672,14 +671,14 @@ wire_decoder_refuses_hostile_and_malformed_frames :: proc(t: ^testing.T) {
 	}
 	_, sp_ref := encode_response(&short_proof_resp, buffer[:])
 	testing.expect_value(t, sp_ref, Wire_Refusal.Bad_Range)
-	buffer[6] = u8(Cache_Response_Status.Not_Found)
+	buffer[13] = u8(Cache_Response_Status.Not_Found)
 	// Non-zero body on non-Ok status refused as Trailing_Bytes.
-	byte_order.write_u32_little_endian(buffer[:], 8, 1)
+	byte_order.write_u32_little_endian(buffer[:], 16, 1)
 	buffer[FRAME_HEADER_SIZE] = 0xAA
 	_, err_body_ref := decode_response(buffer[:FRAME_HEADER_SIZE + 1])
 	testing.expect_value(t, err_body_ref, Wire_Refusal.Trailing_Bytes)
 	// Oversized response header refused as Too_Large.
-	byte_order.write_u32_little_endian(buffer[:], 8, u32(MAX_RESPONSE_BODY_BYTES) + 1)
+	byte_order.write_u32_little_endian(buffer[:], 16, u32(MAX_RESPONSE_BODY_BYTES) + 1)
 	_, resp_big_ref := decode_response(buffer[:rn])
 	testing.expect_value(t, resp_big_ref, Wire_Refusal.Too_Large)
 }

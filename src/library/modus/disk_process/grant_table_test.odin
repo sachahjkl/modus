@@ -3,6 +3,7 @@
 package disk_process
 
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/byte_order"
 import "modus:contract/remote"
 import "modus:contract/root_ring"
@@ -308,8 +309,11 @@ hostile_tables :: proc(t: ^testing.T) {
 		problem: Table_File_Problem,
 	}
 	changes := [?]Change {
-		{TABLE_OFFSET_MAGIC, 'X', .Wrong_Magic},
-		{TABLE_OFFSET_FORMAT, u8(TABLE_FORMAT + 1), .Wrong_Format},
+		{0, 'X', .Wrong_Magic},
+		{format_header.MAGIC_SIZE - 1, 'X', .Wrong_Magic},
+		{format_header.VERSION_OFFSET, u8(format_header.identity(.Disk_Grant_Table).version + 1), .Wrong_Format},
+		{format_header.VERSION_OFFSET, 0, .Wrong_Format},
+		{format_header.VERSION_OFFSET + 3, 0xFF, .Wrong_Format},
 		{TABLE_OFFSET_COUNT, ROW_CAPACITY + 1, .Too_Many_Rows},
 		{TABLE_OFFSET_SETTING, 2, .Bad_Setting},
 		{TABLE_OFFSET_CLIENT_KEY_COUNT, CLIENT_KEY_CAPACITY + 1, .Bad_Client_Keys},

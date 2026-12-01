@@ -115,7 +115,7 @@ stream_file :: proc(parts: Stream_File) -> []u8 {
 	if parts.input_count != 0 {
 		directory[Table_Kind.Record_Inputs].count = parts.input_count
 	}
-	(^Header)(&file[0])^ = {magic = MAGIC, version = VERSION, header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
+	(^Header)(&file[0])^ = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
 	(^[TABLE_COUNT]Table_Entry)(&file[size_of(Header)])^ = directory
 	return file[:]
 }

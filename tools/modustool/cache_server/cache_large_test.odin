@@ -10,6 +10,7 @@ import "core:testing"
 import "core:thread"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/object_cache"
 
 // A loopback server whose worker thread tracks every heap allocation so tests
@@ -152,7 +153,7 @@ scripted_server_start :: proc(t: ^testing.T, answers: [][]u8) -> ^Scripted_Serve
 			if ok, _ := tcp_read_exact(client, header[:], false); !ok {
 				return
 			}
-			body_len := int(byte_order.read_u32_little_endian(header[:], 8))
+			body_len := int(byte_order.read_u32_little_endian(header[:], object_cache.FRAME_HEADER_SIZE - 4))
 			if body_len > 0 {
 				body := make([]u8, body_len)
 				ok, _ := tcp_read_exact(client, body, false)
@@ -206,11 +207,9 @@ large_object_refusals_ranges_alignment_lying_sender_and_halfway_stop :: proc(t: 
 
 	// 1. Frame past the bound (Put_Object_Frame header claiming FRAME_PAYLOAD_BYTES + 1) -> Too_Large.
 	oversize_frame: [object_cache.FRAME_HEADER_SIZE]u8
-	magic := object_cache.REQUEST_MAGIC
-	copy(oversize_frame[0:4], magic[:])
-	oversize_frame[4] = object_cache.WIRE_VERSION
-	oversize_frame[5] = u8(object_cache.Cache_Request_Kind.Put_Object_Frame)
-	byte_order.write_u32_little_endian(oversize_frame[:], 8, u32(object_cache.MAX_REQUEST_BODY_BYTES) + 1)
+	format_header.header_write(oversize_frame[:], .Object_Cache_Request)
+	oversize_frame[12] = u8(object_cache.Cache_Request_Kind.Put_Object_Frame)
+	byte_order.write_u32_little_endian(oversize_frame[:], 16, u32(object_cache.MAX_REQUEST_BODY_BYTES) + 1)
 	_, over_status := cache_server_handle_connection_frame(&server, &conn, oversize_frame[:])
 	testing.expect_value(t, over_status, object_cache.Cache_Response_Status.Too_Large)
 
@@ -218,10 +217,9 @@ large_object_refusals_ranges_alignment_lying_sender_and_halfway_stop :: proc(t: 
 	sample_h := blake3.hash(transmute([]u8)string("sample"))
 	for bad_off in ([]u64{1, 1024, object_cache.FRAME_PAYLOAD_BYTES - 1, object_cache.FRAME_PAYLOAD_BYTES + 1}) {
 		raw_get: [object_cache.FRAME_HEADER_SIZE + object_cache.GET_OBJECT_BODY_SIZE]u8
-		copy(raw_get[0:4], magic[:])
-		raw_get[4] = object_cache.WIRE_VERSION
-		raw_get[5] = u8(object_cache.Cache_Request_Kind.Get_Object)
-		byte_order.write_u32_little_endian(raw_get[:], 8, object_cache.GET_OBJECT_BODY_SIZE)
+		format_header.header_write(raw_get[:], .Object_Cache_Request)
+		raw_get[12] = u8(object_cache.Cache_Request_Kind.Get_Object)
+		byte_order.write_u32_little_endian(raw_get[:], 16, object_cache.GET_OBJECT_BODY_SIZE)
 		copy(raw_get[object_cache.FRAME_HEADER_SIZE:object_cache.FRAME_HEADER_SIZE + 32], sample_h[:])
 		raw_get[object_cache.FRAME_HEADER_SIZE + 32] = u8(object_cache.Cache_Object_Kind.Blob)
 		byte_order.write_u64_little_endian(raw_get[:], object_cache.FRAME_HEADER_SIZE + 36, bad_off)
@@ -229,10 +227,9 @@ large_object_refusals_ranges_alignment_lying_sender_and_halfway_stop :: proc(t: 
 		testing.expect_value(t, st_g, object_cache.Cache_Response_Status.Refused)
 
 		raw_pf: [object_cache.FRAME_HEADER_SIZE + object_cache.PUT_OBJECT_FRAME_HEADER_SIZE]u8
-		copy(raw_pf[0:4], magic[:])
-		raw_pf[4] = object_cache.WIRE_VERSION
-		raw_pf[5] = u8(object_cache.Cache_Request_Kind.Put_Object_Frame)
-		byte_order.write_u32_little_endian(raw_pf[:], 8, object_cache.PUT_OBJECT_FRAME_HEADER_SIZE)
+		format_header.header_write(raw_pf[:], .Object_Cache_Request)
+		raw_pf[12] = u8(object_cache.Cache_Request_Kind.Put_Object_Frame)
+		byte_order.write_u32_little_endian(raw_pf[:], 16, object_cache.PUT_OBJECT_FRAME_HEADER_SIZE)
 		copy(raw_pf[object_cache.FRAME_HEADER_SIZE:object_cache.FRAME_HEADER_SIZE + 32], sample_h[:])
 		byte_order.write_u64_little_endian(raw_pf[:], object_cache.FRAME_HEADER_SIZE + 32, bad_off)
 		byte_order.write_u32_little_endian(raw_pf[:], object_cache.FRAME_HEADER_SIZE + 40, 0)
@@ -623,7 +620,7 @@ hostile_server_refused_on_short_proof_corrupt_chunk_and_lying_size :: proc(t: ^t
 	defer delete(short_proof_wire)
 	copy(short_proof_wire[:object_cache.FRAME_HEADER_SIZE + object_cache.GET_OBJECT_RESPONSE_HEADER_SIZE], f0_wire[:object_cache.FRAME_HEADER_SIZE + object_cache.GET_OBJECT_RESPONSE_HEADER_SIZE])
 	short_proof_wire[object_cache.FRAME_HEADER_SIZE + 1] = 0
-	byte_order.write_u32_little_endian(short_proof_wire, 8, u32(len(short_proof_wire) - object_cache.FRAME_HEADER_SIZE))
+	byte_order.write_u32_little_endian(short_proof_wire, object_cache.FRAME_HEADER_SIZE - 4, u32(len(short_proof_wire) - object_cache.FRAME_HEADER_SIZE))
 	copy(short_proof_wire[object_cache.FRAME_HEADER_SIZE + object_cache.GET_OBJECT_RESPONSE_HEADER_SIZE:], data[:object_cache.FRAME_PAYLOAD_BYTES])
 
 	{

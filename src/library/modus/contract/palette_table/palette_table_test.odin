@@ -13,7 +13,7 @@ table_of_test :: proc(count: int) -> []u8 {
 	assert(ok)
 	memory := make([]u8, int(bytes))
 	header := (^Header)(raw_data(memory))
-	header^ = {magic = MAGIC, version = VERSION, change_count = 2, entry_count = u32(count), byte_length = bytes}
+	header^ = {state = u32(Table_State.Written), change_count = 2, entry_count = u32(count), byte_length = bytes}
 	for index in 0 ..< count {
 		entry := (^Entry)(&memory[ENTRIES_OFFSET + index * size_of(Entry)])
 		entry.name_length = u8(copy(entry.name[:], "time"))
@@ -738,7 +738,7 @@ chunked_text_arguments_and_twelve_parameters :: proc(t: ^testing.T) {
 
 // A concurrent writer changing entry_count and byte_length under the seqlock
 // protocol must never cause snapshot_take to return a false hard error
-// (Bad_Byte_Length, Bad_Magic, Bad_Version, Too_Small, Too_Many_Entries):
+// (Bad_Byte_Length, Not_Written, Bad_Reserved, Too_Small, Too_Many_Entries):
 // torn header reads must retry and return either None or Never_Stable.
 @(test)
 concurrent_seqlock_writer_never_causes_torn_read_refusal :: proc(t: ^testing.T) {

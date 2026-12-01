@@ -4,9 +4,9 @@
 //
 // Format layout (little-endian, zero implicit padding):
 //   Header (PERSIST_HEADER_BYTES = 80):
-//     [0..8]   magic:         "MODASCV1"
-//     [8..40]  digest:        BLAKE3 derive_key over bytes [40 .. 80 + payload_bytes]
-//     [40..44] version:       u32 (1)
+//     [0..12]  the row Assistant_Conversation of format_header: the magic
+//              "MODASCNV" and the version, which the border checks first
+//     [12..44] digest:        BLAKE3 derive_key over bytes [44 .. 80 + payload_bytes]
 //     [44..48] entry_count:   u32 (0 .. CONVERSATION_ENTRY_CAPACITY)
 //     [48..56] last_serial:   u64
 //     [56..64] last_act:      u64
@@ -26,22 +26,17 @@ import assistant_contract "modus:contract/assistant"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 import "modus:contract/errors"
 
-// Format property: canonical 8-byte magic identifying stored assistant
-// conversations.
-PERSIST_MAGIC :: [8]u8{'M', 'O', 'D', 'A', 'S', 'C', 'V', '1'}
-
-// Format property: current canonical encoding version.
-PERSIST_VERSION :: u32(1)
 
 // Format property: BLAKE3 derive_key domain separation context.
 PERSIST_HASH_DOMAIN :: "modus assistant conversation v1"
 
-// Format property: fixed header size (8 magic + 32 digest + 40 metadata).
+// Format property: fixed header size (12 format header + 32 digest + 36 metadata).
 PERSIST_HEADER_BYTES :: 80
-PERSIST_HASH_OFFSET :: 8
-PERSIST_SIGNED_OFFSET :: 40
+PERSIST_HASH_OFFSET :: format_header.HEADER_SIZE
+PERSIST_SIGNED_OFFSET :: PERSIST_HASH_OFFSET + 32
 
 // Format property: fixed per-entry header size before variable-length text,
 // line, service, and export byte slices.
@@ -106,10 +101,8 @@ persist_encode :: proc "contextless" (conversation: ^Conversation, destination: 
 	if len(destination) < needed {
 		return 0, .Buffer_Too_Small
 	}
-	magic := PERSIST_MAGIC
-	copy(destination[0:8], magic[:])
+	format_header.header_write(destination, .Assistant_Conversation)
 	payload_bytes := needed - PERSIST_HEADER_BYTES
-	byte_order.write_u32_little_endian(destination, 40, PERSIST_VERSION)
 	byte_order.write_u32_little_endian(destination, 44, u32(conversation.entry_count))
 	byte_order.write_u64_little_endian(destination, 48, conversation.last_serial)
 	byte_order.write_u64_little_endian(destination, 56, conversation.last_act)
@@ -198,14 +191,11 @@ persist_decode :: proc "contextless" (destination: ^Conversation, data: []u8) ->
 	if len(data) < PERSIST_HEADER_BYTES {
 		return .Truncated
 	}
-	magic := PERSIST_MAGIC
-	for i in 0 ..< 8 {
-		if data[i] != magic[i] {
-			return .Bad_Magic
-		}
-	}
-	version := byte_order.read_u32_little_endian(data, 40)
-	if version != PERSIST_VERSION {
+	switch format_header.header_read(data, .Assistant_Conversation).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
+		return .Bad_Magic
+	case .Other_Version:
 		return .Unsupported_Version
 	}
 	entry_count := int(byte_order.read_u32_little_endian(data, 44))

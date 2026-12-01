@@ -3,6 +3,7 @@
 package boot_info
 
 import "core:testing"
+import "modus:contract/format_header"
 
 // A word of the self test or of a floor state that names no member is
 // refused: one past the last member, a word past 255 and the largest word.
@@ -147,16 +148,22 @@ the_load_options_refuse_a_tagged_record_that_is_wrong :: proc(t: ^testing.T) {
 	short_request, short_reading, _ := load_options_read(bytes[:LOAD_OPTIONS_SIZE - 1])
 	testing.expect_value(t, short_reading, Load_Options_Reading.Wrong_Size)
 	testing.expect_value(t, short_request, Start_Request.Chosen)
+	for length in ([]int{format_header.MAGIC_SIZE, format_header.HEADER_SIZE - 1}) {
+		cut_request, cut_reading, _ := load_options_read(bytes[:length])
+		testing.expect_value(t, cut_reading, Load_Options_Reading.Wrong_Size)
+		testing.expect_value(t, cut_request, Start_Request.Chosen)
+	}
 	long_request, long_reading, _ := load_options_read(longer[:])
 	testing.expect_value(t, long_reading, Load_Options_Reading.Wrong_Size)
 	testing.expect_value(t, long_request, Start_Request.Chosen)
-	for version in ([?]u32{0, LOAD_OPTIONS_VERSION + 1, max(u32)}) {
+	for version in ([?]u32{0, format_header.identity(.Boot_Load_Options).version + 1, max(u32)}) {
 		record := whole
-		record.version = version
+		record.format.version = version
 		changed := transmute([LOAD_OPTIONS_SIZE]u8)record
-		request, reading, _ := load_options_read(changed[:])
+		request, reading, read_version := load_options_read(changed[:])
 		testing.expect_value(t, reading, Load_Options_Reading.Wrong_Version)
 		testing.expect_value(t, request, Start_Request.Chosen)
+		testing.expect_value(t, read_version, version)
 	}
 	for word in ([?]u32{u32(max(Start_Request)) + 1, max(u32)}) {
 		record := whole

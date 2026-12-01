@@ -8,6 +8,7 @@ import "core:testing"
 import "core:time"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 
 MEASURE :: #config(MEASURE, false)
 
@@ -291,20 +292,25 @@ sizing_scratch_and_wire_border_refusals :: proc(t: ^testing.T) {
 	_, r_magic := filter_decode(bad_magic)
 	testing.expect_value(t, r_magic, Refusal.Bad_Header)
 
-	// Non-zero reserved word.
-	bad_reserved := make([]u8, wire_size)
-	defer delete(bad_reserved)
-	copy(bad_reserved, wire[:wire_size])
-	byte_order.write_u32_little_endian(bad_reserved, 28, 1)
-	_, r_res := filter_decode(bad_reserved)
-	testing.expect_value(t, r_res, Refusal.Reserved_Nonzero)
+	// Another version: 0, the version before, the next one, the largest u32.
+	expected_version := format_header.identity(.Binary_Fuse_Filter).version
+	for version in ([]u32{0, expected_version - 1, expected_version + 1, max(u32)}) {
+		bad_version := make([]u8, wire_size)
+		defer delete(bad_version)
+		copy(bad_version, wire[:wire_size])
+		byte_order.write_u32_little_endian(bad_version, format_header.VERSION_OFFSET, version)
+		_, r_version := filter_decode(bad_version)
+		testing.expectf(t, r_version == .Other_Version, "version %d got %v", version, r_version)
+	}
+	_, r_short := filter_decode(wire[:format_header.HEADER_SIZE - 1])
+	testing.expect_value(t, r_short, Refusal.Truncated)
 
 	// Zero, non-power-of-two, below-min, and above-max segment lengths refused.
 	for bad_seg_len in ([?]u32{0, 1, 2, 3, 5, 6, 12, MAXIMUM_SEGMENT_LENGTH * 2, max(u32)}) {
 		mut := make([]u8, wire_size)
 		defer delete(mut)
 		copy(mut, wire[:wire_size])
-		byte_order.write_u32_little_endian(mut, 20, bad_seg_len)
+		byte_order.write_u32_little_endian(mut, SEGMENT_LENGTH_OFFSET, bad_seg_len)
 		_, r_seg := filter_decode(mut)
 		testing.expectf(t, r_seg == .Bad_Segment_Length, "segment_length=%d got %v", bad_seg_len, r_seg)
 	}
@@ -313,7 +319,7 @@ sizing_scratch_and_wire_border_refusals :: proc(t: ^testing.T) {
 	bad_seg_cnt := make([]u8, wire_size)
 	defer delete(bad_seg_cnt)
 	copy(bad_seg_cnt, wire[:wire_size])
-	byte_order.write_u32_little_endian(bad_seg_cnt, 24, 0)
+	byte_order.write_u32_little_endian(bad_seg_cnt, SEGMENT_COUNT_OFFSET, 0)
 	_, r_sc := filter_decode(bad_seg_cnt)
 	testing.expect_value(t, r_sc, Refusal.Bad_Segment_Count)
 
@@ -321,15 +327,15 @@ sizing_scratch_and_wire_border_refusals :: proc(t: ^testing.T) {
 	bad_keys := make([]u8, wire_size)
 	defer delete(bad_keys)
 	copy(bad_keys, wire[:wire_size])
-	byte_order.write_u32_little_endian(bad_keys, 16, MAXIMUM_KEYS + 1)
+	byte_order.write_u32_little_endian(bad_keys, KEY_COUNT_OFFSET, MAXIMUM_KEYS + 1)
 	_, r_over_k := filter_decode(bad_keys)
 	testing.expect_value(t, r_over_k, Refusal.Oversized_Filter)
 
 	bad_fp_count := make([]u8, wire_size)
 	defer delete(bad_fp_count)
 	copy(bad_fp_count, wire[:wire_size])
-	byte_order.write_u32_little_endian(bad_fp_count, 20, MAXIMUM_SEGMENT_LENGTH)
-	byte_order.write_u32_little_endian(bad_fp_count, 24, max(u32))
+	byte_order.write_u32_little_endian(bad_fp_count, SEGMENT_LENGTH_OFFSET, MAXIMUM_SEGMENT_LENGTH)
+	byte_order.write_u32_little_endian(bad_fp_count, SEGMENT_COUNT_OFFSET, max(u32))
 	_, r_over_fp := filter_decode(bad_fp_count)
 	testing.expect_value(t, r_over_fp, Refusal.Oversized_Filter)
 }

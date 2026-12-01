@@ -68,7 +68,7 @@ description_file_write :: proc "contextless" (into: []u8, file: []u8, index: u32
 	directory[module.Table_Kind.Records] = {offset = u64(records_at), count = 2, record_size = size_of(module.Record)}
 	directory[module.Table_Kind.Fields] = {offset = u64(fields_at), count = described.field_count + 1, record_size = size_of(module.Field)}
 	directory[module.Table_Kind.Strings] = {offset = u64(strings_at), count = u32(strings_count), record_size = 1}
-	header := module.Header{magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	header := module.Header{format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	intrinsics.mem_copy_non_overlapping(raw_data(into), &header, size_of(header))
 	intrinsics.mem_copy_non_overlapping(&into[size_of(module.Header)], &directory, size_of(directory))
 	return size, true

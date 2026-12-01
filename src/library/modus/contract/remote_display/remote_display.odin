@@ -26,6 +26,7 @@
 package remote_display
 
 import "base:intrinsics"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 import "modus:contract/memory_screen"
 import "modus:contract/pointer_pictures"
@@ -123,17 +124,22 @@ Record_Kind :: enum u32 {
 	Screen_Size_Ask      = 21,
 }
 
-// The version of the protocol that Session_Start names. A viewer of
-// another version is refused.
-PROTOCOL_VERSION :: 3
+// The magic and the version of the protocol are the format header of
+// Session_Start, the row Remote_Display_Session of format_header. A viewer
+// of another version is refused.
 
 // The allowed pixel side of a pointer picture in protocol version 2.
 POINTER_SIZE_MINIMUM :: 24
 POINTER_SIZE_MAXIMUM :: 48
 
 Session_Start_Body :: struct {
-	version:  u32, // PROTOCOL_VERSION.
+	format:   format_header.Header, // The row Remote_Display_Session of format_header.
 	reserved: u32, // 0.
+}
+
+// session_start_body gives the first record of a viewer.
+session_start_body :: proc "contextless" () -> Session_Start_Body {
+	return {format = format_header.header_of(.Remote_Display_Session)}
 }
 
 // The direction of a record on the stream.
@@ -482,7 +488,7 @@ viewer_record_check :: proc "contextless" (header: Record_Header, body: []u8, sc
 		record.screen_size_ask = ask
 	case .Session_Start:
 		start := body_read(body, Session_Start_Body)
-		if start.version != PROTOCOL_VERSION || start.reserved != 0 {
+		if !format_header.accepted(format_header.header_check(start.format, .Remote_Display_Session)) || start.reserved != 0 {
 			return {}, .Bad_Field
 		}
 		record.session_start = start

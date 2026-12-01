@@ -27,6 +27,7 @@ import "modus:contract/block"
 import "modus:contract/date"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
+import "modus:contract/format_header"
 import "modus:contract/isolated"
 import module "modus:contract/module"
 import "modus:contract/ring"
@@ -1603,9 +1604,9 @@ disk_open :: proc "contextless" () {
 			return
 		}
 		system.stop(.Failed)
-	case mounted.failed && mounted.older_format:
+	case mounted.failed && mounted.other_format_version:
 		disk_state_advance(.Open_Unusable)
-		system.log_fact(.Error, Disk_Of_An_Older_Format{})
+		system.log_fact(.Error, Disk_Of_Another_Format_Version{found_version = u64(mounted.found_format_version), expected_version = u64(format_header.identity(.Store_Root).version)})
 		if readiness.image_tree_ready {
 			broken = true
 			return

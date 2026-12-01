@@ -24,16 +24,15 @@ import "base:intrinsics"
 import "modus:contract/blake3"
 import info "modus:contract/boot_info"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 import "modus:contract/store"
 import "modus:contract/system_description"
 
 // Resource name of the canonical image-tree manifest in the boot image.
 RESOURCE_NAME :: "image_tree"
 
-// Format property: 8-byte header magic identifying version 1 of the canonical
-// boot-image tree manifest.
-MAGIC :: [8]u8{'I', 'M', 'G', 'T', 'R', 'E', 'E', '1'}
-VERSION :: u32(1)
+// The magic and the version of the manifest are the row Image_Tree of
+// format_header.
 
 // Format property: fixed byte sizes of wire records.
 HEADER_SIZE :: 24
@@ -70,8 +69,8 @@ Problem :: enum u8 {
 	None                 = 0,
 	Truncated            = 1, // Input or output buffer is smaller than required.
 	Trailing_Bytes       = 2, // Bytes follow the end of the name pool.
-	Bad_Magic            = 3, // Header magic is not MAGIC.
-	Bad_Version          = 4, // Header version is not VERSION.
+	Bad_Magic            = 3, // Header magic is not the magic of the row Image_Tree.
+	Bad_Version          = 4, // Header version is not the version of the row Image_Tree.
 	Bad_Counts           = 5, // node_count is 0 or exceeds NODE_CAPACITY, or entry/name counts exceed bounds.
 	Bad_Node             = 6, // Node reserved word is non-zero, entry span mismatches, or parent mismatches.
 	Bad_Entry            = 7, // Entry reserved fields or Tree size/hash are non-zero.
@@ -116,8 +115,7 @@ lookup_problem_of_word :: proc "contextless" (word: u64) -> (problem: Lookup_Pro
 
 // Wire header of the canonical image-tree manifest (24 bytes).
 Header :: struct {
-	magic:       [8]u8,
-	version:     u32,
+	format:      format_header.Header, // The row Image_Tree of format_header.
 	node_count:  u32,
 	entry_count: u32,
 	names_bytes: u32,
@@ -352,10 +350,11 @@ validate :: proc "contextless" (bytes: []u8) -> (header: Header, problem: Proble
 	if !ok {
 		return {}, .Truncated
 	}
-	if header.magic != MAGIC {
+	switch format_header.header_check(header.format, .Image_Tree).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, .Bad_Magic
-	}
-	if header.version != VERSION {
+	case .Other_Version:
 		return {}, .Bad_Version
 	}
 	if header.node_count == 0 || header.node_count > NODE_CAPACITY || header.entry_count > ENTRY_CAPACITY || header.names_bytes > NAMES_BYTES_LIMIT {
@@ -607,8 +606,7 @@ encode_nodes :: proc "contextless" (nodes: []Build_Node, entries: []Build_Entry,
 
 	// Pass 2: emit canonical bytes.
 	header := Header {
-		magic       = MAGIC,
-		version     = VERSION,
+		format       = format_header.header_of(.Image_Tree),
 		node_count  = u32(len(nodes)),
 		entry_count = u32(len(entries)),
 		names_bytes = u32(total_names),
@@ -831,8 +829,7 @@ encode_from_objects :: proc "contextless" (
 
 	// Emit canonical binary bytes in pre-order.
 	header := Header {
-		magic       = MAGIC,
-		version     = VERSION,
+		format       = format_header.header_of(.Image_Tree),
 		node_count  = node_count,
 		entry_count = entry_count,
 		names_bytes = u32(total_names),

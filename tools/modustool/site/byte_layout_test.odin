@@ -82,8 +82,7 @@ expected_fields :: proc() -> []Expected_Field {
 	release_list: store.Release_List
 	release_state: store.Release_State
 	rows := [?]Expected_Field {
-		{"module.Header", "magic", offset_of(module.Header, magic), size_of(header.magic)},
-		{"module.Header", "version", offset_of(module.Header, version), size_of(header.version)},
+		{"module.Header", "format", offset_of(module.Header, format), size_of(header.format)},
 		{"module.Header", "header_size", offset_of(module.Header, header_size), size_of(header.header_size)},
 		{"module.Header", "must_understand", offset_of(module.Header, must_understand), size_of(header.must_understand)},
 		{"module.Header", "machine", offset_of(module.Header, machine), size_of(header.machine)},
@@ -337,7 +336,8 @@ expected_fields :: proc() -> []Expected_Field {
 		{"operation.Fault_Record", "kind", offset_of(op.Fault_Record, kind), size_of(fault_record.kind)},
 		{"operation.Fault_Record", "error_code", offset_of(op.Fault_Record, error_code), size_of(fault_record.error_code)},
 		{"operation.Fault_Record", "reserved", offset_of(op.Fault_Record, reserved), size_of(fault_record.reserved)},
-		{"store.Root", "magic", offset_of(store.Root, magic), size_of(root.magic)},
+		{"store.Root", "format", offset_of(store.Root, format), size_of(root.format)},
+		{"store.Root", "reserved", offset_of(store.Root, reserved), size_of(root.reserved)},
 		{"store.Root", "generation", offset_of(store.Root, generation), size_of(root.generation)},
 		{"store.Root", "disk_blocks", offset_of(store.Root, disk_blocks), size_of(root.disk_blocks)},
 		{"store.Root", "time", offset_of(store.Root, time), size_of(root.time)},
@@ -346,8 +346,9 @@ expected_fields :: proc() -> []Expected_Field {
 		{"store.Root", "counts", offset_of(store.Root, counts), size_of(root.counts)},
 		{"store.Root", "store_pages", offset_of(store.Root, store_pages), size_of(root.store_pages)},
 		{"store.Root", "counts_complete", offset_of(store.Root, counts_complete), size_of(root.counts_complete)},
+		{"store.Root", "reserved_tail", offset_of(store.Root, reserved_tail), size_of(root.reserved_tail)},
 		{"store.Root", "check", offset_of(store.Root, check), size_of(root.check)},
-		{"store.Store_Table_Page", "magic", offset_of(store.Store_Table_Page, magic), size_of(store_page.magic)},
+		{"store.Store_Table_Page", "kind", offset_of(store.Store_Table_Page, kind), size_of(store_page.kind)},
 		{"store.Store_Table_Page", "reserved", offset_of(store.Store_Table_Page, reserved), size_of(store_page.reserved)},
 		{"store.Store_Table_Page", "unused", offset_of(store.Store_Table_Page, unused), size_of(store_page.unused)},
 		{"store.Store_Table_Page", "cells", offset_of(store.Store_Table_Page, cells), size_of(store_page.cells)},
@@ -376,7 +377,7 @@ expected_fields :: proc() -> []Expected_Field {
 		{"store.Store_Block", "padding", offset_of(store.Store_Block, padding), size_of(store_block.padding)},
 		{"store.Tree_Header", "level", offset_of(store.Tree_Header, level), size_of(tree_header.level)},
 		{"store.Tree_Header", "count", offset_of(store.Tree_Header, count), size_of(tree_header.count)},
-		{"store.Tree_Header", "magic", offset_of(store.Tree_Header, magic), size_of(tree_header.magic)},
+		{"store.Tree_Header", "kind", offset_of(store.Tree_Header, kind), size_of(tree_header.kind)},
 		{"store.Tree_Header", "reserved", offset_of(store.Tree_Header, reserved), size_of(tree_header.reserved)},
 		{"store.Tree_Header", "mac", offset_of(store.Tree_Header, mac), size_of(tree_header.mac)},
 		{"store.Entry", "kind", offset_of(store.Entry, kind), size_of(store_record.kind)},
@@ -412,13 +413,13 @@ expected_fields :: proc() -> []Expected_Field {
 		{"store.Version_Entry", "time", offset_of(store.Version_Entry, time), size_of(version_entry.time)},
 		{"store.Version_Entry", "date", offset_of(store.Version_Entry, date), size_of(version_entry.date)},
 		{"store.Version_Entry", "data_check", offset_of(store.Version_Entry, data_check), size_of(version_entry.data_check)},
-		{"store.Count_Page", "magic", offset_of(store.Count_Page, magic), size_of(count_page.magic)},
+		{"store.Count_Page", "kind", offset_of(store.Count_Page, kind), size_of(count_page.kind)},
 		{"store.Count_Page", "level", offset_of(store.Count_Page, level), size_of(count_page.level)},
 		{"store.Count_Page", "first", offset_of(store.Count_Page, first), size_of(count_page.first)},
 		{"store.Count_Page", "counts", offset_of(store.Count_Page, counts), size_of(count_page.counts)},
 		{"store.Count_Page", "owners", offset_of(store.Count_Page, owners), size_of(count_page.owners)},
 		{"store.Count_Page", "padding", offset_of(store.Count_Page, padding), size_of(count_page.padding)},
-		{"store.Count_Directory", "magic", offset_of(store.Count_Directory, magic), size_of(count_directory.magic)},
+		{"store.Count_Directory", "kind", offset_of(store.Count_Directory, kind), size_of(count_directory.kind)},
 		{"store.Count_Directory", "level", offset_of(store.Count_Directory, level), size_of(count_directory.level)},
 		{"store.Count_Directory", "first", offset_of(store.Count_Directory, first), size_of(count_directory.first)},
 		{"store.Count_Directory", "children", offset_of(store.Count_Directory, children), size_of(count_directory.children)},
@@ -427,7 +428,7 @@ expected_fields :: proc() -> []Expected_Field {
 		{"store.Count_Child", "block", offset_of(store.Count_Child, block), size_of(count_child.block)},
 		{"store.Count_Child", "check", offset_of(store.Count_Child, check), size_of(count_child.check)},
 		{"store.Count_Child", "free", offset_of(store.Count_Child, free), size_of(count_child.free)},
-		{"store.Release_List", "magic", offset_of(store.Release_List, magic), size_of(release_list.magic)},
+		{"store.Release_List", "kind", offset_of(store.Release_List, kind), size_of(release_list.kind)},
 		{"store.Release_List", "count", offset_of(store.Release_List, count), size_of(release_list.count)},
 		{"store.Release_List", "next", offset_of(store.Release_List, next), size_of(release_list.next)},
 		{"store.Release_List", "mac", offset_of(store.Release_List, mac), size_of(release_list.mac)},
@@ -551,7 +552,11 @@ byte_layout_tall_rectangles_fold :: proc(t: ^testing.T) {
 	root_offsets := byte_layout_grid_row_offsets(layouts["store.Root"])
 	pages_offset := int(offset_of(store.Root, store_pages))
 	complete_offset := int(offset_of(store.Root, counts_complete))
-	expected_root := [?]int{0, 8, 16, 24, 32, 40, 48, 56, pages_offset, complete_offset - BYTE_LAYOUT_ROW_BYTES, complete_offset, int(offset_of(store.Root, check))}
+	expected_root := make([dynamic]int, context.temp_allocator)
+	for offset := 0; offset < pages_offset; offset += BYTE_LAYOUT_ROW_BYTES {
+		append(&expected_root, offset)
+	}
+	append(&expected_root, pages_offset, complete_offset - BYTE_LAYOUT_ROW_BYTES, complete_offset, int(offset_of(store.Root, reserved_tail)), int(offset_of(store.Root, check)))
 	if testing.expect_value(t, len(root_offsets), len(expected_root)) {
 		for offset, index in expected_root {
 			testing.expect_value(t, root_offsets[index], offset)
@@ -690,8 +695,7 @@ byte_layout_text_of_the_header :: proc(t: ^testing.T) {
 	expected := fmt.tprintf(
 		"module.Header, %d bytes: the start of the file\n" +
 		"offset  size  field            type\n" +
-		"     0     8  magic            u64\n" +
-		"     8     4  version          u32\n" +
+		"     0    12  format           format_header.Header\n" +
 		"    12     4  header_size      u32\n" +
 		"    16     8  must_understand  u64\n" +
 		"    24     4  machine          Machine\n" +
@@ -786,9 +790,10 @@ byte_layout_fence_on_a_page :: proc(t: ^testing.T) {
 	root_renderer := site_renderer_make(&site, "docs/guides/TEST/index.html", "docs/TEST.md")
 	site_render_markdown(&root_renderer, strings.concatenate({"```byte-layout store.Root\n", byte_layouts_text(root_layout), "```\n"}, context.temp_allocator))
 	root_html := strings.to_string(root_renderer.builder)
-	testing.expect(t, strings.contains(root_html, "<div class=\"byte-cell byte-cell-folded byte-column-1 byte-span-8 byte-row-9 byte-rows-2\" title=\"store_pages:"), "the array of the pages of the store table is folded to two rows of the grid")
+	pages_row := int(offset_of(store.Root, store_pages)) / BYTE_LAYOUT_ROW_BYTES + 1
+	testing.expect(t, strings.contains(root_html, fmt.tprintf("<div class=\"byte-cell byte-cell-folded byte-column-1 byte-span-8 byte-row-%d byte-rows-2\" title=\"store_pages:", pages_row)), "the array of the pages of the store table is folded to two rows of the grid")
 	testing.expect(t, strings.contains(root_html, fmt.tprintf("%d rows folded", size_of(store.Root{}.store_pages) / BYTE_LAYOUT_ROW_BYTES)), "a folded rectangle says how many rows it folds")
-	testing.expect(t, strings.contains(root_html, fmt.tprintf("<span class=\"byte-offset byte-row-11\">%d</span>", offset_of(store.Root, counts_complete))), "the row after a fold has its own offset")
+	testing.expect(t, strings.contains(root_html, fmt.tprintf("<span class=\"byte-offset byte-row-%d\">%d</span>", pages_row + 2, offset_of(store.Root, counts_complete))), "the row after a fold has its own offset")
 	testing.expectf(t, len(site.byte_layout_problems) == 0, "no fault: %v", site.byte_layout_problems)
 
 	// The rules of the rows reach the largest grid of a layout, folds

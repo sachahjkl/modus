@@ -299,6 +299,12 @@ Image_Check_Failed_Outside_Image :: struct {
 	checked_entry: value_kinds.Module_Name_Field,
 }
 
+@(log_fact = "root: the system description has another version of its format: expected version {expected_version}, found version {found_version}")
+Image_Check_Failed_Format_Version_Differs :: struct {
+	expected_version: u64,
+	found_version:    u64,
+}
+
 // A fresh authority key for wide grants was generated from strong entropy at
 // boot and stays inside the unlock authority and the collector only.
 @(log_fact = "root: generated fresh authority key for wide grants")

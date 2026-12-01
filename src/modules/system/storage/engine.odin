@@ -1,6 +1,7 @@
 package storage_service
 
 import "base:intrinsics"
+import "modus:contract/format_header"
 import "modus:contract/block"
 import "modus:contract/date"
 import "modus:contract/call_outcome"
@@ -25,7 +26,6 @@ import "modus:system"
 // docs/STORAGE.md. The versions: docs/ARCHITECTURE.md, "Versions".
 
 BLOCK_SIZE :: format.BLOCK_SIZE
-ROOT_MAGIC :: format.ROOT_MAGIC
 STORE_CAPACITY :: format.STORE_CAPACITY
 NAME_CAPACITY :: format.NAME_CAPACITY
 OBJECT_LEVEL_LIMIT :: format.OBJECT_LEVEL_LIMIT
@@ -775,7 +775,7 @@ mount :: proc "contextless" (disk_blocks: u64) -> (result: Mount) {
 	}
 	if result.needs_format {
 		// A new disk: each count is 0, so no count tree holds them all.
-		root = {magic = ROOT_MAGIC, generation = 1, disk_blocks = disk_size, date = date_now(), counts_complete = 1}
+		root = {format = format_header.header_of(.Store_Root), generation = 1, disk_blocks = disk_size, date = date_now(), counts_complete = 1}
 		root.check = root_check(&root)
 		intrinsics.mem_copy_non_overlapping(raw_data(slot(0)), &root, BLOCK_SIZE)
 		root_place = 1
@@ -1258,7 +1258,7 @@ plan_reset :: proc "contextless" (store_index: int) {
 	if store_index >= 0 {
 		page, _ := format.store_place(store_index)
 		plan.page_index = page
-		plan.page = page < int(root.store_page_count) ? opened.store_pages[page] : Store_Table_Page{magic = format.STORE_TABLE_MAGIC}
+		plan.page = page < int(root.store_page_count) ? opened.store_pages[page] : Store_Table_Page{kind = u32(format.Block_Kind.Store_Table_Page)}
 	}
 	plan.entry_count = 0
 	plan_trees_reset()
@@ -1300,7 +1300,7 @@ plan_reset_reclaim :: proc "contextless" (store_index: int, sb: Store_Block) {
 	plan.page_written = {}
 	page, _ := format.store_place(store_index)
 	plan.page_index = page
-	plan.page = page < int(root.store_page_count) ? opened.store_pages[page] : Store_Table_Page{magic = format.STORE_TABLE_MAGIC}
+	plan.page = page < int(root.store_page_count) ? opened.store_pages[page] : Store_Table_Page{kind = u32(format.Block_Kind.Store_Table_Page)}
 	plan.entry_count = 0
 	plan_trees_reset()
 }
@@ -1696,7 +1696,7 @@ release_queue :: proc "contextless" (root: Pointer, size: u64) {
 	list := &plan_fixed.release_lists[plan.release_count / format.RELEASES_OF_A_LIST]
 	place := plan.release_count % format.RELEASES_OF_A_LIST
 	if place == 0 {
-		list^ = {magic = format.RELEASE_LIST_MAGIC}
+		list^ = {kind = u32(format.Block_Kind.Release_List)}
 	}
 	list.states[place] = {root = root, size = size}
 	list.count = u32(place + 1)
@@ -1796,7 +1796,7 @@ release_node_read :: proc "contextless" (_: ^storage_release.Releaser, child: Ob
 		return .Wrong
 	case .Good:
 	}
-	if into.header.magic != format.OBJECT_NODE_MAGIC || int(into.header.level) != level {
+	if into.header.kind != u32(format.Block_Kind.Object_Node) || int(into.header.level) != level {
 		storage_mount.wrong_block_set(&opened, child.block)
 		return .Wrong
 	}
@@ -1829,7 +1829,7 @@ child_release :: proc "contextless" (child: Object_Child, level: int) {
 		plan.release_damaged += 1
 		plan.dead_blocks += max(child.blocks, 1) - 1
 	case .Good:
-		if node.header.magic != format.OBJECT_NODE_MAGIC || int(node.header.level) != level {
+		if node.header.kind != u32(format.Block_Kind.Object_Node) || int(node.header.level) != level {
 			storage_mount.wrong_block_set(&opened, child.block)
 			plan.release_damaged += 1
 			plan.dead_blocks += max(child.blocks, 1) - 1

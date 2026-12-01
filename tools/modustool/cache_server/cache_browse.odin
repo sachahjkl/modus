@@ -10,8 +10,8 @@ import "core:os"
 import "core:strings"
 import "core:unicode/utf8"
 import "modus:contract/blake3"
-import "modus:contract/byte_order"
 import "modus:contract/module"
+import "modus:contract/format_header"
 import "modus:contract/object_cache"
 import "modus:contract/plans_recipes"
 import "modus:contract/tree_hash"
@@ -206,12 +206,12 @@ browse_object_looks_like_tree :: proc(server: ^Cache_Server, digest: blake3.Hash
 		return false
 	}
 	defer os.close(file)
-	head: [8]u8
+	head: [format_header.HEADER_SIZE]u8
 	count, read_err := os.read(file, head[:])
 	if read_err != nil || count < len(head) {
 		return false
 	}
-	return head == tree_hash.HEADER_MAGIC
+	return format_header.accepted(format_header.header_read(head[:], .Content_Tree))
 }
 
 // browse_blob_is_text reports whether bytes is non-empty valid UTF-8 with no
@@ -309,7 +309,8 @@ browse_module_name :: proc(file: []u8, offset, count: u32, bound := BROWSE_MODUL
 // browse_classify_blob detects the kind of a verified blob in fixed order:
 // modus module (validated or damaged), PNG image, UTF-8 text, or other bytes.
 browse_classify_blob :: proc(data: []u8) -> (kind: Browse_Blob_Kind, module_error: module.Error) {
-	if len(data) >= 8 && byte_order.read_u64_little_endian(data, 0) == module.MAGIC {
+	// A file with the magic of a module and another version is a damaged module.
+	if refusal := module.header_reading(data).refusal; refusal == .Accepted || refusal == .Other_Version {
 		if !browse_module_tables_within_bounds(data) {
 			return .Module_Past_Bounds, .None
 		}

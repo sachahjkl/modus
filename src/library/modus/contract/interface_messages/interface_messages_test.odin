@@ -6,8 +6,9 @@ import "core:strings"
 import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 
-// Helper to reseal a mutated MODLANG1 pack's BLAKE3 trailer so tests exercise
+// Helper to reseal a mutated interface language pack pack's BLAKE3 trailer so tests exercise
 // structural and semantic validation past the digest check.
 @(private = "file")
 reseal_pack_digest :: proc(pack_bytes: []u8) {
@@ -628,7 +629,7 @@ one {{unexpected}}
 	testing.expect_value(t, string(buffer[:w_ja]), "1件のファイル")
 }
 
-// MODLANG1 binary language pack encode, validate, and O(log N) lookup across
+// interface language pack binary language pack encode, validate, and O(log N) lookup across
 // 0, 1, and multiple entries, plus end-to-end formatting.
 @(test)
 binary_pack_encode_validate_lookup_and_format :: proc(t: ^testing.T) {
@@ -641,7 +642,7 @@ binary_pack_encode_validate_lookup_and_format :: proc(t: ^testing.T) {
 
 	header, val_status := pack_validate(pack_buf[:written])
 	testing.expect_value(t, val_status, Pack_Status.Ok)
-	testing.expect_value(t, header.version, PACK_FORMAT_VERSION)
+	testing.expect_value(t, header.version, format_header.identity(.Interface_Language_Pack).version)
 	testing.expect_value(t, header.entry_count, u32(0))
 	testing.expect_value(t, pack_language_tag(&header), "en")
 
@@ -714,7 +715,7 @@ binary_pack_encode_validate_lookup_and_format :: proc(t: ^testing.T) {
 	testing.expect_value(t, string(out_buf[:out_len]), "2 fichiers")
 }
 
-// Adversarial tests for MODLANG1 encoding and validation: bad magic, bad
+// Adversarial tests for interface language pack encoding and validation: bad magic, bad
 // version, non-zero reserved, non-canonical tag, size mismatch, bit-flipped
 // BLAKE3 digest, unsorted IDs, duplicate IDs, truncated offsets, overlapping
 // offsets, payload gaps, and corrupted MF2 payloads are all refused.
@@ -779,18 +780,14 @@ binary_pack_adversarial_refusals :: proc(t: ^testing.T) {
 	_, s = pack_validate(mut[:written])
 	testing.expect_value(t, s, Pack_Status.Bad_Magic)
 
-	// Unsupported version (0 and 2).
-	copy(mut[:written], baseline)
-	byte_order.write_u32_little_endian(mut[:], 8, 2)
-	reseal_pack_digest(mut[:written])
-	_, s = pack_validate(mut[:written])
-	testing.expect_value(t, s, Pack_Status.Unsupported_Version)
-
-	copy(mut[:written], baseline)
-	byte_order.write_u32_little_endian(mut[:], 8, 0)
-	reseal_pack_digest(mut[:written])
-	_, s = pack_validate(mut[:written])
-	testing.expect_value(t, s, Pack_Status.Unsupported_Version)
+	// Unsupported version: 0, the next one, the largest u32.
+	for version in ([]u32{0, format_header.identity(.Interface_Language_Pack).version + 1, max(u32)}) {
+		copy(mut[:written], baseline)
+		byte_order.write_u32_little_endian(mut[:], 8, version)
+		reseal_pack_digest(mut[:written])
+		_, s = pack_validate(mut[:written])
+		testing.expect_value(t, s, Pack_Status.Unsupported_Version)
+	}
 
 	// Non-zero reserved field.
 	copy(mut[:written], baseline)
@@ -912,7 +909,7 @@ binary_pack_adversarial_refusals :: proc(t: ^testing.T) {
 }
 
 // End-to-end pipeline: language preference list + RFC 4647 fallback +
-// validated MODLANG1 packs + MF2 multi-language formatting.
+// validated interface language pack packs + MF2 multi-language formatting.
 @(test)
 end_to_end_language_list_and_pack_resolution :: proc(t: ^testing.T) {
 	en_entries := [1]Pack_Entry_Input{

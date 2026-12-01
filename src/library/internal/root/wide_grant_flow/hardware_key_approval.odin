@@ -1,7 +1,7 @@
 // Hardware security key consent proof verification for wide-grant approval
 // in root (src/md/features/hardware_keys.md; src/md/features/wide_grants.md).
 //
-// Verifies canonical "MODHWK01" hardware-key assertions bound strictly to
+// Verifies canonical hardware-key assertions bound strictly to
 // Hardware_Key_Purpose.Approve_Wide_Grant, "modus.wide_grant" scope, User
 // Presence and User Verification, single-use challenge consumption, and
 // per-principal monotonic sign counters without heap allocation.

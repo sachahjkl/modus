@@ -4,7 +4,7 @@
 //
 // Builds real outside modules (sqlite.module, db_browser.module), seeds an
 // initial 4 KiB-page SQLite main.db by executing sqlite.module in memory,
-// writes a STORAGE7 data disk (db_browser source store and disk-db_browser
+// writes a data disk (db_browser source store and disk-db_browser
 // private store), starts an ephemeral host QUIC cache-serve on 127.0.0.1:0
 // with deterministic Ed25519 keys, and expands scenario_tutorial_film
 // placeholders with the computed 64-hex hashes.
@@ -133,7 +133,7 @@ tutorial_film_steps_free :: proc(steps: []Step, allocator := context.allocator) 
 	delete(steps, allocator)
 }
 
-// tutorial_tree_hash_of computes the canonical MODTREE2 BLAKE3 hash matching
+// tutorial_tree_hash_of computes the canonical content tree BLAKE3 hash matching
 // console/recipes_wiring.odin:recipes_ingest_place over objects and nested trees.
 tutorial_tree_hash_of :: proc(objects: []build.Module_File, trees: []build.Data_Disk_Tree) -> (hash: blake3.Hash, ok: bool) {
 	Entry_Ref :: struct {
@@ -188,7 +188,7 @@ tutorial_tree_hash_of :: proc(objects: []build.Module_File, trees: []build.Data_
 
 // tutorial_read_lexicon_tree recursively loads a lexicon directory into
 // Data_Disk_Store objects/trees (skipping hidden entries and any local build/
-// directory) and returns its canonical MODTREE2 here() hash.
+// directory) and returns its canonical content tree here() hash.
 tutorial_read_lexicon_tree :: proc(dir: string, allocator := context.allocator) -> (objects: []build.Module_File, trees: []build.Data_Disk_Tree, here_hash: blake3.Hash, ok: bool) {
 	handle, open_err := os.open(dir)
 	if open_err != nil {
@@ -492,7 +492,7 @@ tutorial_build_outside_module :: proc(lexicon_dir, module_name, work_dir: string
 }
 
 // tutorial_film_prepare builds the outside modules, seeds main.db, writes the
-// multi-store STORAGE7 tutorial data disk, and starts an ephemeral local
+// multi-store store tutorial data disk, and starts an ephemeral local
 // signed QUIC object cache on 127.0.0.1:0.
 tutorial_film_prepare :: proc() -> (fixture: ^Tutorial_Film_Fixture, ok: bool) {
 	work_dir := fmt.aprintf("%s/tutorial_film_%d", foundation.BUILD_FOLDER, os.get_pid())
@@ -536,7 +536,7 @@ tutorial_film_prepare :: proc() -> (fixture: ^Tutorial_Film_Fixture, ok: bool) {
 	}
 	db_recipe := tutorial_evaluate_lexicon_recipe(string(db_lexicon_lex), db_here, catalog_lex) or_return
 
-	// 3. Write the STORAGE7 tutorial data disk (db_browser source + private store).
+	// 3. Write the store tutorial data disk (db_browser source + private store).
 	fixture.data_disk_path = fmt.aprintf("%s/tutorial_data_disk.img", work_dir)
 	disk_db_objects := [?]build.Module_File{
 		{name = "host.module", bytes = host_bytes},
@@ -607,7 +607,7 @@ tutorial_film_prepare :: proc() -> (fixture: ^Tutorial_Film_Fixture, ok: bool) {
 	return fixture, true
 }
 
-// tutorial_module_output_tree encodes a canonical MODTREE2 tree containing one
+// tutorial_module_output_tree encodes a canonical content tree containing one
 // Object entry named "module" pointing to module_hash.
 tutorial_module_output_tree :: proc(module_hash: blake3.Hash, allocator := context.allocator) -> (encoded: []u8, ok: bool) {
 	entry, entry_ref := tree_hash.tree_entry_make(.Object, "module", module_hash)

@@ -390,8 +390,8 @@ sdk_manifest_parse :: proc(text: string, allocator := context.temp_allocator) ->
 				manifest.target_triple = strings.clone(value, allocator)
 			case .Module_Format:
 				parsed, parsed_ok := strconv.parse_int(value)
-				if !parsed_ok || parsed != module.VERSION {
-					return {}, fmt.tprintf("line %d: incompatible module_format `%s` (expected %d)", line_number, value, module.VERSION)
+				if !parsed_ok || parsed != int(module.file_format_header().version) {
+					return {}, fmt.tprintf("line %d: incompatible module_format `%s` (expected %d)", line_number, value, module.file_format_header().version)
 				}
 				manifest.module_format = parsed
 			case .Compiler:
@@ -796,7 +796,7 @@ sdk_build :: proc(output_dir: string, options := Sdk_Build_Options{}) -> (manife
 		sdk_format       = SDK_FORMAT_VERSION,
 		release_version  = release_version,
 		target_triple    = SDK_TARGET_TRIPLE,
-		module_format    = module.VERSION,
+		module_format    = int(module.file_format_header().version),
 		compiler_version = compiler_version,
 		files            = entries,
 	}

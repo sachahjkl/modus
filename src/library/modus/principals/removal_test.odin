@@ -3,6 +3,7 @@
 package principals
 
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/byte_order"
 import "modus:contract/tpm_attestation"
 import "modus:contract/tpm_service"
@@ -33,7 +34,7 @@ removal_record_codec_and_transitions_refuse_bad_inputs :: proc(t: ^testing.T) {
 	_, prob = removal_record_decode(bad[:])
 	testing.expect_value(t, prob, Removal_Problem.Wrong_Magic)
 	bad = buf
-	byte_order.write_u32_little_endian(bad[REMOVAL_OFFSET_FORMAT:], 0, 2)
+	byte_order.write_u32_little_endian(bad[format_header.VERSION_OFFSET:], 0, 2)
 	_, prob = removal_record_decode(bad[:])
 	testing.expect_value(t, prob, Removal_Problem.Wrong_Format)
 	bad = buf

@@ -84,7 +84,7 @@ program_tree_validate_refuses_every_malformed_and_illegal_layout :: proc(t: ^tes
 	testing.expect_value(t, ref, Program_Tree_Refusal.Malformed_Tree)
 	testing.expect_value(t, sum, Program_Tree_Summary{})
 
-	// Empty MODTREE2 tree -> Missing_Entry_Module.
+	// Empty content tree -> Missing_Entry_Module.
 	empty_tree, _ := encode_test_tree(t, nil, buf[:])
 	sum, ref = program_tree_validate(empty_tree)
 	testing.expect_value(t, ref, Program_Tree_Refusal.Missing_Entry_Module)

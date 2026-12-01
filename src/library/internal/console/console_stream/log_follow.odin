@@ -226,8 +226,7 @@ follow_row_description_write :: proc "contextless" (into: []u8) -> (size: int, o
 	directory[module.Table_Kind.Fields] = {offset = u64(fields_at), count = u32(len(follow_row_fields)) + 1, record_size = size_of(module.Field)}
 	directory[module.Table_Kind.Strings] = {offset = u64(strings_at), count = u32(strings_count), record_size = 1}
 	header := module.Header {
-		magic       = module.MAGIC,
-		version     = module.VERSION,
+		format       = module.file_format_header(),
 		header_size = size_of(module.Header),
 		machine     = .X86_64,
 		table_count = module.TABLE_COUNT,

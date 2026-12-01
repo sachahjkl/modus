@@ -5,6 +5,7 @@ package agent_bridge
 import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/call_outcome"
 import "modus:contract/remote"
 import "modus:contract/remote_display"
@@ -242,41 +243,41 @@ test_command_and_response_wire_framing_roundtrip_and_refusals :: proc(t: ^testin
 		testing.expect_value(t, mr, Bridge_Refusal.Bad_Header)
 	}
 	// The version before and the version after.
-	for version in ([]u16{BRIDGE_WIRE_VERSION - 1, BRIDGE_WIRE_VERSION + 1}) {
+	for version in ([]u32{0, format_header.identity(.Agent_Bridge_Message).version - 1, format_header.identity(.Agent_Bridge_Message).version + 1, max(u32)}) {
 		mut := buf
-		byte_order.write_u16_little_endian(mut[:], 6, version)
+		byte_order.write_u32_little_endian(mut[:], format_header.VERSION_OFFSET, version)
 		_, mr := decode_command_frame(mut[:written])
 		testing.expect_value(t, mr, Bridge_Refusal.Bad_Header)
 	}
 	{
 		mut := buf
-		byte_order.write_u32_little_endian(mut[:], 8, 99)
+		byte_order.write_u32_little_endian(mut[:], 12, 99)
 		_, mr := decode_command_frame(mut[:written])
 		testing.expect_value(t, mr, Bridge_Refusal.Unknown_Command)
 	}
 	{
 		mut := buf
-		byte_order.write_u64_little_endian(mut[:], 12, 0)
+		byte_order.write_u64_little_endian(mut[:], 16, 0)
 		_, mr := decode_command_frame(mut[:written])
 		testing.expect_value(t, mr, Bridge_Refusal.Invalid_Field)
 	}
 	{
 		mut := buf
 		for i in 0 ..< blake3.HASH_SIZE {
-			mut[44 + i] = 0
+			mut[48 + i] = 0
 		}
 		_, mr := decode_command_frame(mut[:written])
 		testing.expect_value(t, mr, Bridge_Refusal.Client_Key_Missing)
 	}
 	{
 		mut := buf
-		byte_order.write_u32_little_endian(mut[:], 80, 1)
+		byte_order.write_u32_little_endian(mut[:], 84, 1)
 		_, mr := decode_command_frame(mut[:written])
 		testing.expect_value(t, mr, Bridge_Refusal.Bad_Header)
 	}
 	{
 		mut := buf
-		byte_order.write_u32_little_endian(mut[:], 76, MAX_BRIDGE_PAYLOAD_BYTES + 1)
+		byte_order.write_u32_little_endian(mut[:], 80, MAX_BRIDGE_PAYLOAD_BYTES + 1)
 		_, mr := decode_command_frame(mut[:written])
 		testing.expect_value(t, mr, Bridge_Refusal.Payload_Too_Large)
 	}
@@ -310,26 +311,26 @@ test_command_and_response_wire_framing_roundtrip_and_refusals :: proc(t: ^testin
 	// truncated, trailing
 	for word in ([]u32{0, u32(max(Bridge_Request_State)) + 1, max(u32)}) {
 		mut := resp_buf
-		byte_order.write_u32_little_endian(mut[:], 8, word)
+		byte_order.write_u32_little_endian(mut[:], 12, word)
 		_, mr := decode_response_frame(mut[:resp_written])
 		testing.expect_value(t, mr, Bridge_Refusal.Unknown_State)
 	}
 	{
 		mut := resp_buf
-		byte_order.write_u32_little_endian(mut[:], 12, 999)
+		byte_order.write_u32_little_endian(mut[:], 16, 999)
 		_, mr := decode_response_frame(mut[:resp_written])
 		testing.expect_value(t, mr, Bridge_Refusal.Bad_Header)
 	}
 	{
 		mut := resp_buf
-		byte_order.write_u32_little_endian(mut[:], 68, u32(call_outcome.Call_Outcome.Argument_Refused))
+		byte_order.write_u32_little_endian(mut[:], 72, u32(call_outcome.Call_Outcome.Argument_Refused))
 		_, mr := decode_response_frame(mut[:resp_written])
 		testing.expect_value(t, mr, Bridge_Refusal.Bad_Header)
 	}
 	for word in ([]u32{u32(max(call_outcome.Call_Outcome)) + 1, max(u32)}) {
 		mut := resp_buf
-		byte_order.write_u32_little_endian(mut[:], 8, u32(Bridge_Request_State.Ended))
-		byte_order.write_u32_little_endian(mut[:], 68, word)
+		byte_order.write_u32_little_endian(mut[:], 12, u32(Bridge_Request_State.Ended))
+		byte_order.write_u32_little_endian(mut[:], 72, word)
 		_, mr := decode_response_frame(mut[:resp_written])
 		testing.expect_value(t, mr, Bridge_Refusal.Bad_Header)
 	}
@@ -350,8 +351,8 @@ test_command_and_response_wire_framing_roundtrip_and_refusals :: proc(t: ^testin
 		testing.expect_value(t, contradiction_enc, Bridge_Refusal.Invalid_Field)
 		written_ended, _ := encode_response_frame(&ended, ended_buf[:])
 		mut := ended_buf
-		byte_order.write_u32_little_endian(mut[:], 12, u32(Bridge_Refusal.Permission_Denied))
-		byte_order.write_u32_little_endian(mut[:], 68, u32(call_outcome.Call_Outcome.Succeeded))
+		byte_order.write_u32_little_endian(mut[:], 16, u32(Bridge_Refusal.Permission_Denied))
+		byte_order.write_u32_little_endian(mut[:], 72, u32(call_outcome.Call_Outcome.Succeeded))
 		_, contradiction_dec := decode_response_frame(mut[:written_ended])
 		testing.expect_value(t, contradiction_dec, Bridge_Refusal.Bad_Header)
 		// A request that waits carries no outcome.

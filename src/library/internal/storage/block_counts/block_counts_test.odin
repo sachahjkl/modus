@@ -432,7 +432,7 @@ a_failed_read_of_a_count_refuses_the_commit :: proc(t: ^testing.T) {
 	for number, bytes in disk.blocks {
 		copied := bytes
 		page := (^format.Count_Page)(&copied)
-		if page.magic == format.COUNT_PAGE_MAGIC && page.first == page_first(0, 199_000) {
+		if page.kind == u32(format.Block_Kind.Count_Page) && page.first == page_first(0, 199_000) {
 			disk.broken[number] = true
 		}
 	}

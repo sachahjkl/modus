@@ -20,7 +20,7 @@ course_building_film_scenario_cues_and_slides :: proc(t: ^testing.T) {
 	testing.expect(t, found, "course_building film is registered in film_of_name")
 	testing.expect_value(t, film.name, "course_building")
 	testing.expect_value(t, film.output, TEST_OUTPUT_FILM_COURSE_BUILDING)
-	testing.expect(t, film.needs_data_disk, "course_building attaches a STORAGE7 data disk")
+	testing.expect(t, film.needs_data_disk, "course_building attaches a data disk")
 	testing.expect(t, film.needs_cache_peer, "course_building starts a local QUIC cache peer")
 
 	opts, problem := film_arguments_parse({"--fast", "course_building"})
@@ -85,7 +85,7 @@ course_building_film_scenario_cues_and_slides :: proc(t: ^testing.T) {
 		{name = "lexicon.lex", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_LEXICON_LEX)},
 	}
 	here_hash, here_ok := tutorial_tree_hash_of(calc_objects[:], nil)
-	testing.expect(t, here_ok, "calc lexicon tree hashes cleanly into MODTREE2")
+	testing.expect(t, here_ok, "calc lexicon tree hashes cleanly into content tree")
 	fake_catalog := strings.concatenate({
 		"{\n  modules = {\n",
 		"    c_builder  = module(blake3:", strings.repeat("1", 64, context.temp_allocator), "),\n",

@@ -3,6 +3,7 @@
 package disk_process
 
 import "core:testing"
+import "modus:contract/format_header"
 
 // The table that the principals service gives the root service is read
 // again with table_body_decode: a forged or damaged table gives no row. Each
@@ -43,8 +44,11 @@ table_body_decode_refuses_each_forged_field :: proc(t: ^testing.T) {
 	}
 	second_row := TABLE_HEADER_SIZE + ROW_SIZE
 	cases := [?]Case {
-		{TABLE_OFFSET_MAGIC, 'X', .Wrong_Magic},
-		{TABLE_OFFSET_FORMAT, u8(TABLE_FORMAT + 1), .Wrong_Format},
+		{0, 'X', .Wrong_Magic},
+		{format_header.MAGIC_SIZE - 1, 'X', .Wrong_Magic},
+		{format_header.VERSION_OFFSET, u8(format_header.identity(.Disk_Grant_Table).version + 1), .Wrong_Format},
+		{format_header.VERSION_OFFSET, 0, .Wrong_Format},
+		{format_header.VERSION_OFFSET + 3, 0xFF, .Wrong_Format},
 		// A count past the bound, and the largest count of the byte.
 		{TABLE_OFFSET_COUNT, ROW_CAPACITY + 1, .Too_Many_Rows},
 		{TABLE_OFFSET_COUNT, 255, .Too_Many_Rows},

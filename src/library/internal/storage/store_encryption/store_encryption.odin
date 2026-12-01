@@ -277,7 +277,7 @@ store_block_verify :: proc "contextless" (keys: ^Store_Keys, block: u64, expecte
 
 @(private = "file")
 tree_header_valid :: proc "contextless" (header: ^store.Tree_Header) -> bool {
-	if header.magic != store.NODE_MAGIC || header.reserved != 0 || header.level > store.TREE_DEPTH_LIMIT {
+	if header.kind != u32(store.Block_Kind.Tree_Node) || header.reserved != 0 || header.level > store.TREE_DEPTH_LIMIT {
 		return false
 	}
 	limit := header.level == 0 ? u32(store.LEAF_CAPACITY) : u32(store.BRANCH_CAPACITY)
@@ -374,7 +374,7 @@ tree_node_open :: proc "contextless" (keys: ^Store_Keys, block: u64, expected_ch
 
 @(private = "file")
 object_node_header_valid :: proc "contextless" (node: ^store.Object_Node) -> bool {
-	if node.header.magic != store.OBJECT_NODE_MAGIC || node.header.reserved != 0 {
+	if node.header.kind != u32(store.Block_Kind.Object_Node) || node.header.reserved != 0 {
 		return false
 	}
 	if node.header.level == 0 || node.header.level > store.OBJECT_LEVEL_LIMIT {

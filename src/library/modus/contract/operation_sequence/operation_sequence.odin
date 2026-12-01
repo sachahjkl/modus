@@ -35,11 +35,12 @@ package operation_sequence
 
 import "modus:contract/byte_order"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 import "modus:contract/operation"
 import "modus:contract/ring"
 
-MAGIC :: u64(0x5351_4553_5245_504F) // The bytes "OPERSEQS".
-FORMAT :: 1 // The format of the bytes. The reader refuses another.
+// A sequence starts with the row Operation_Sequence of format_header. The
+// reader refuses another magic and another version.
 
 // The most sequence steps of one sequence. Each one is a kernel entry or a
 // part of one, and one sequence runs in one new process, so a short
@@ -71,8 +72,7 @@ SEQUENCE_BYTES_MOST :: HEADER_SIZE + AREAS_MOST * AREA_SIZE + STEPS_MOST * STEP_
 
 // The first 16 bytes of a sequence.
 Header_Record :: struct {
-	magic:      u64, // `MAGIC`.
-	format:     u32, // `FORMAT`.
+	format:     format_header.Header, // The row Operation_Sequence.
 	step_count: u16, // The sequence steps: at most `STEPS_MOST`. 0 is a valid sequence.
 	area_count: u16, // The sequence areas: at most `AREAS_MOST`.
 }
@@ -184,8 +184,8 @@ Sequence :: struct {
 Problem :: enum u8 {
 	None              = 0, // The sequence follows its format.
 	Too_Small         = 1, // It has fewer bytes than a header.
-	Magic             = 2, // It does not start with `MAGIC`.
-	Format            = 3, // It has another format.
+	Magic             = 2, // It does not start with the magic of the row Operation_Sequence.
+	Format            = 3, // It has another version of that row.
 	Step_Count        = 4, // It counts more steps than `STEPS_MOST`.
 	Area_Count        = 5, // It counts more areas than `AREAS_MOST`.
 	Size              = 6, // Its size is not its header, its areas, its steps and their contents exactly.
@@ -238,10 +238,13 @@ check_into :: proc "contextless" (bytes: []u8, sequence: ^Sequence) -> Refusal {
 	if len(bytes) < HEADER_SIZE {
 		return {.Too_Small, -1, -1}
 	}
-	if byte_order.read_u64_little_endian(bytes, int(offset_of(Header_Record, magic))) != MAGIC {
+	switch format_header.header_read(bytes, .Operation_Sequence).refusal {
+	case .Accepted:
+	case .Truncated:
+		return {.Too_Small, -1, -1}
+	case .Other_Magic:
 		return {.Magic, -1, -1}
-	}
-	if byte_order.read_u32_little_endian(bytes, int(offset_of(Header_Record, format))) != FORMAT {
+	case .Other_Version:
 		return {.Format, -1, -1}
 	}
 	step_count := int(byte_order.read_u16_little_endian(bytes, int(offset_of(Header_Record, step_count))))
@@ -426,8 +429,7 @@ write :: proc "contextless" (out: []u8, sequence: ^Sequence) -> (written: []u8, 
 		return nil, false
 	}
 	bytes := out[:total]
-	byte_order.write_u64_little_endian(bytes, int(offset_of(Header_Record, magic)), MAGIC)
-	byte_order.write_u32_little_endian(bytes, int(offset_of(Header_Record, format)), FORMAT)
+	format_header.header_write(bytes, .Operation_Sequence)
 	byte_order.write_u16_little_endian(bytes, int(offset_of(Header_Record, step_count)), u16(sequence.step_count))
 	byte_order.write_u16_little_endian(bytes, int(offset_of(Header_Record, area_count)), u16(sequence.area_count))
 	content_total := 0

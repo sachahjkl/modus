@@ -1,14 +1,15 @@
 // Shared-memory language analysis protocol records, closed enums, border
-// converters, and MODLAEF1 snapshot header (src/md/features/language_analysis.md).
+// converters, and the snapshot header (src/md/features/language_analysis.md).
+//
+// The snapshot lives in memory that edit lends to an analyzer module of the
+// same boot image: it carries no format header, as the contract and the
+// hash of each module check it (src/md/data/format_headers.md). Its first
+// 12 bytes are zero.
 package language_analysis
 
 import "modus:contract/byte_order"
 import "modus:contract/enum_word"
 
-// Format property: 8-byte ASCII signature for Language Analysis Exchange Format v1.
-SNAPSHOT_MAGIC :: [8]u8{'M', 'O', 'D', 'L', 'A', 'E', 'F', '1'}
-// Format property: current binary layout version.
-SNAPSHOT_VERSION :: u32(1)
 // Format property: fixed serialized header size in bytes (64-bit aligned).
 SNAPSHOT_HEADER_SIZE :: 72
 // Format property: fixed ring request and response record sizes in bytes.
@@ -61,8 +62,7 @@ Completion_Kind :: enum u8 {
 Analysis_Refusal :: enum u8 {
 	None                  = 0,
 	Buffer_Too_Small      = 1,
-	Bad_Magic             = 2,
-	Unsupported_Version   = 3,
+	Reserved_Not_Zero     = 2, // A byte of the 12 zero bytes at the start of a snapshot is not zero.
 	Bad_Size              = 4,
 	Bad_Alignment         = 5,
 	Section_Out_Of_Bounds = 6,
@@ -116,10 +116,9 @@ Analysis_Ring_Response :: struct {
 }
 #assert(size_of(Analysis_Ring_Response) == RING_RESPONSE_SIZE)
 
-// Header of one contiguous MODLAEF1 snapshot in lent shared memory.
+// Header of one contiguous snapshot in lent shared memory.
 Analysis_Snapshot_Header :: struct {
-	magic:               [8]u8,
-	version:             u32,
+	reserved:            [3]u32, // 0.
 	total_bytes:         u32,
 	document_generation: u64,
 	diagnostics_offset:  u32,
@@ -172,10 +171,9 @@ snapshot_header_write :: proc "contextless" (out: []u8, header: Analysis_Snapsho
 	if len(out) < SNAPSHOT_HEADER_SIZE {
 		return .Buffer_Too_Small
 	}
-	for index in 0 ..< 8 {
-		out[index] = header.magic[index]
-	}
-	byte_order.write_u32_little_endian(out, 8, header.version)
+	byte_order.write_u32_little_endian(out, 0, header.reserved[0])
+	byte_order.write_u32_little_endian(out, 4, header.reserved[1])
+	byte_order.write_u32_little_endian(out, 8, header.reserved[2])
 	byte_order.write_u32_little_endian(out, 12, header.total_bytes)
 	byte_order.write_u64_little_endian(out, 16, header.document_generation)
 	byte_order.write_u32_little_endian(out, 24, header.diagnostics_offset)
@@ -198,10 +196,7 @@ snapshot_header_read :: proc "contextless" (bytes: []u8) -> (header: Analysis_Sn
 	if len(bytes) < SNAPSHOT_HEADER_SIZE {
 		return {}, .Buffer_Too_Small
 	}
-	for index in 0 ..< 8 {
-		header.magic[index] = bytes[index]
-	}
-	header.version = byte_order.read_u32_little_endian(bytes, 8)
+	header.reserved = {byte_order.read_u32_little_endian(bytes, 0), byte_order.read_u32_little_endian(bytes, 4), byte_order.read_u32_little_endian(bytes, 8)}
 	header.total_bytes = byte_order.read_u32_little_endian(bytes, 12)
 	header.document_generation = byte_order.read_u64_little_endian(bytes, 16)
 	header.diagnostics_offset = byte_order.read_u32_little_endian(bytes, 24)

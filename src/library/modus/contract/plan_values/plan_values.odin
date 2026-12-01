@@ -16,7 +16,9 @@ package plan_values
 
 import "base:intrinsics"
 import "modus:contract/chosen_values"
+import "modus:contract/enum_word"
 import "modus:contract/fixed_addresses"
+import "modus:contract/format_header"
 
 // Where an owner maps the page of its plan values.
 OWNER_PAGE_ADDRESS :: fixed_addresses.PLAN_VALUES_PAGE_ADDRESS
@@ -30,11 +32,14 @@ DEFAULT_IMAGE_PLAN_RESOURCE :: "default_plan_values"
 // (src/md/features/module_budget_request.md).
 TEST_IMAGE_PLAN_RESOURCE :: "test_plan_values"
 
-// The bytes "PLANVAL1": a set of plan values.
-SET_MAGIC :: u64(0x314C_4156_4E41_4C50)
-// The bytes "OWNVAL02": the page of the values of one owner, with its
-// sequence word.
-OWNER_MAGIC :: u64(0x3230_4C41_564E_574F)
+// The magic and the version of a set are the row Plan_Value_Set of
+// format_header. The page of one owner lives in memory between the core
+// and the owner, so it has no format header: its first word says that the
+// core wrote it (src/md/data/format_headers.md).
+Owner_Page_State :: enum u64 {
+	Not_Written = 0,
+	Written     = 1,
+}
 // The pages of a set: the room for each owner of the plan with a few dozen
 // values each.
 SET_PAGES :: 4
@@ -43,13 +48,16 @@ SET_SIZE :: SET_PAGES * 4096
 OWNER_PAGE_SIZE :: 4096
 // The owners of one set at most.
 OWNER_CAPACITY :: 32
-// The header of a set: the magic, the principal, the generation, the count
-// of the owners and four zero bytes.
-SET_HEADER_SIZE :: 32
+// The header of a set: the format header, four zero bytes, the principal,
+// the generation, the count of the owners and four zero bytes.
+SET_HEADER_SIZE :: 40
+SET_PRINCIPAL_OFFSET :: 16
+SET_GENERATION_OFFSET :: 24
+SET_COUNT_OFFSET :: 32
 // The head of the block of one owner: its name, then the bytes of its
 // defaults and of its locks, each a record of chosen values.
 OWNER_HEAD_SIZE :: chosen_values.NAME_SIZE + 8
-// The header of the page of one owner: the magic, the bytes of its
+// The header of the page of one owner: the state word, the bytes of its
 // defaults and of its locks, then the sequence word and four zero bytes.
 // The core writes the page again when the plan values change: the sequence
 // is odd while it writes, and even after; an owner copies the page and
@@ -73,6 +81,7 @@ Set_Problem :: enum u8 {
 	Reserved_Not_Zero = 10, // The reserved bytes of the header, or bytes after the last block that are not zero.
 	Owner_Too_Large   = 11, // The two records of an owner do not fit its page (OWNER_PAGE_SIZE): the core could not give them.
 	Too_Large         = 12, // More bytes than SET_SIZE.
+	Bad_Version       = 13, // The magic of a set, and another version.
 }
 
 // The name of each problem, for a line of the log.
@@ -91,6 +100,7 @@ SET_PROBLEM_NAMES := [Set_Problem]string {
 	.Reserved_Not_Zero = "reserved bytes",
 	.Owner_Too_Large   = "an owner past its page",
 	.Too_Large         = "too large",
+	.Bad_Version       = "another version",
 }
 
 // The values of one owner in a checked set or page: two records of chosen
@@ -174,12 +184,16 @@ set_walk :: proc "contextless" (bytes: []u8, owner: string) -> (head: Set_Head, 
 	if len(bytes) < SET_HEADER_SIZE {
 		return {}, {}, false, .Too_Short
 	}
-	if word_at(bytes, 0) != SET_MAGIC {
+	switch format_header.header_read(bytes, .Plan_Value_Set).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, {}, false, .Bad_Magic
+	case .Other_Version:
+		return {}, {}, false, .Bad_Version
 	}
-	head = {principal = word_at(bytes, 8), generation = word_at(bytes, 16)}
-	count_word := word_at(bytes, 24)
-	if count_word >> 32 != 0 {
+	head = {principal = word_at(bytes, SET_PRINCIPAL_OFFSET), generation = word_at(bytes, SET_GENERATION_OFFSET)}
+	count_word := word_at(bytes, SET_COUNT_OFFSET)
+	if word_at(bytes, format_header.VERSION_OFFSET) >> 32 != 0 || count_word >> 32 != 0 {
 		return {}, {}, false, .Reserved_Not_Zero
 	}
 	switch {
@@ -281,10 +295,10 @@ set_write :: proc "contextless" (out: []u8, principal, generation: u64, blocks: 
 	if len(out) < SET_HEADER_SIZE {
 		return 0
 	}
-	word_put(out, 0, SET_MAGIC)
-	word_put(out, 8, principal)
-	word_put(out, 16, generation)
-	word_put(out, 24, u64(len(blocks)))
+	format_header.header_write(out, .Plan_Value_Set)
+	word_put(out, SET_PRINCIPAL_OFFSET, principal)
+	word_put(out, SET_GENERATION_OFFSET, generation)
+	word_put(out, SET_COUNT_OFFSET, u64(len(blocks)))
 	at := SET_HEADER_SIZE
 	for block in blocks {
 		need := OWNER_HEAD_SIZE + len(block.defaults) + len(block.locks)
@@ -318,7 +332,7 @@ owner_page_write :: proc "contextless" (page: []u8, values: Owner_Values) -> (ok
 	if len(page) < OWNER_PAGE_HEADER_SIZE || defaults_length + locks_length > len(page) - OWNER_PAGE_HEADER_SIZE {
 		return false
 	}
-	word_put(page, 0, OWNER_MAGIC)
+	word_put(page, 0, u64(Owner_Page_State.Written))
 	word_put(page, 8, u64(defaults_length) | u64(locks_length) << 32)
 	defaults_written, defaults_problem := chosen_values.write_record(values.defaults, nil, page[OWNER_PAGE_HEADER_SIZE:][:defaults_length])
 	locks_written, locks_problem := chosen_values.write_record(values.locks, nil, page[OWNER_PAGE_HEADER_SIZE + defaults_length:][:locks_length])
@@ -329,8 +343,17 @@ owner_page_write :: proc "contextless" (page: []u8, values: Owner_Values) -> (ok
 // defaults and the locks, or false and no value for a page that is no page
 // of plan values. An owner with no page has no value of the plan.
 owner_page_read :: proc "contextless" (page: []u8) -> (values: Owner_Values, ok: bool) {
-	if len(page) < OWNER_PAGE_HEADER_SIZE || word_at(page, 0) != OWNER_MAGIC {
+	if len(page) < OWNER_PAGE_HEADER_SIZE {
 		return {}, false
+	}
+	state, state_known := enum_word.member_of_word(Owner_Page_State, word_at(page, 0))
+	if !state_known {
+		return {}, false
+	}
+	switch state {
+	case .Not_Written:
+		return {}, false
+	case .Written:
 	}
 	lengths := word_at(page, 8)
 	defaults_length, locks_length := int(lengths & 0xFFFF_FFFF), int(lengths >> 32)

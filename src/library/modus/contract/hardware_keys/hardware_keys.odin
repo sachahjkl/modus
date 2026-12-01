@@ -11,16 +11,14 @@
 package hardware_keys
 
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 
 // Format property: domain separation prefix prepended to signed assertion bytes.
 HARDWARE_KEY_DOMAIN :: "modus hardware key assertion v1"
 
-// Format property: 8-byte wire magic identifying a Hardware_Key_Assertion record.
-HARDWARE_KEY_MAGIC :: [8]u8{'M', 'O', 'D', 'H', 'W', 'K', '0', '1'}
-
-// Format property: canonical wire format version.
-HARDWARE_KEY_VERSION :: u32(1)
+// An assertion starts with the row Hardware_Key_Record of format_header.
+// Its version field is the version of that row.
 
 // Format property: byte length of a fresh challenge nonce.
 HARDWARE_KEY_CHALLENGE_SIZE :: 32
@@ -246,7 +244,7 @@ assertion_unsigned_check :: proc "contextless" (assertion: ^Hardware_Key_Asserti
 	if assertion == nil {
 		return .Bad_Wire_Length
 	}
-	if assertion.version != HARDWARE_KEY_VERSION {
+	if assertion.version != format_header.identity(.Hardware_Key_Record).version {
 		return .Unsupported_Version
 	}
 	if _, ok := hardware_key_protocol_from_word(u64(assertion.protocol)); !ok {
@@ -281,12 +279,8 @@ assertion_unsigned_check :: proc "contextless" (assertion: ^Hardware_Key_Asserti
 // assertion_write_unsigned writes the canonical unsigned prefix (header + scope).
 @(private = "file")
 assertion_write_unsigned :: proc "contextless" (assertion: ^Hardware_Key_Assertion, dst: []u8) -> int {
-	magic := HARDWARE_KEY_MAGIC
-	offset := 0
-	copy(dst[offset:][:len(magic)], magic[:])
-	offset += len(magic)
-	byte_order.write_u32_little_endian(dst, offset, assertion.version)
-	offset += 4
+	format_header.header_write(dst, .Hardware_Key_Record)
+	offset := format_header.HEADER_SIZE
 	dst[offset] = u8(assertion.protocol)
 	dst[offset + 1] = u8(assertion.purpose)
 	dst[offset + 2] = hardware_key_flags_to_word(assertion.flags)
@@ -356,16 +350,15 @@ hardware_key_assertion_decode :: proc "contextless" (
 	if len(wire) < min_wire || len(wire) > HARDWARE_KEY_WIRE_LIMIT {
 		return {}, .Bad_Wire_Length
 	}
-	magic := HARDWARE_KEY_MAGIC
-	if !constant_time_equal(wire[:len(magic)], magic[:]) {
+	switch format_header.header_read(wire, .Hardware_Key_Record).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, .Bad_Magic
-	}
-	offset := len(magic)
-	version := byte_order.read_u32_little_endian(wire, offset)
-	offset += 4
-	if version != HARDWARE_KEY_VERSION {
+	case .Other_Version:
 		return {}, .Unsupported_Version
 	}
+	version := format_header.identity(.Hardware_Key_Record).version
+	offset := format_header.HEADER_SIZE
 	protocol, proto_ok := hardware_key_protocol_from_word(u64(wire[offset]))
 	if !proto_ok {
 		return {}, .Unknown_Protocol

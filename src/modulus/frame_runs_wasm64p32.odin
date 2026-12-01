@@ -1,6 +1,7 @@
 package kernel
 
 import info "modus:contract/boot_info"
+import "modus:contract/format_header"
 import "modulus:frame_runs"
 
 // Architecture-specific frame-run support on a browser machine (wasm64p32)
@@ -28,7 +29,7 @@ framebuffer_device_pages :: proc "contextless" (fb: info.Framebuffer, direct_map
 		(control_address & 7) == 0 &&
 		direct_map_size >= PAGE_SIZE &&
 		control_address <= direct_map_size - PAGE_SIZE {
-		if direct(control_address, u64)^ == info.BROWSER_RESIZE_MAGIC {
+		if format_header.accepted(format_header.header_check(direct(control_address, format_header.Header)^, .Browser_Resize)) {
 			return max(pixel_pages, info.BROWSER_RESIZE_TOTAL_PAGES)
 		}
 	}

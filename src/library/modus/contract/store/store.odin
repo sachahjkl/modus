@@ -86,24 +86,35 @@ package store
 
 import "base:intrinsics"
 import "modus:contract/blake3"
+import "modus:contract/format_header"
 import "modus:contract/text_encoding"
 
 BLOCK_SIZE :: 4096 // The bytes of one block of the disk: one page, one block of the block service.
-ROOT_MAGIC :: u64(0x37454741524F5453) // The bytes "STORAGE7": a paged store table, names of 255 bytes, the counts of names in a count tree whose top directory names the leaves to recount, and the owner of each store.
+// The root block starts with the row Store_Root of format_header: the
+// bytes "MODSTORE", then the version of the whole disk. Version 8: a paged
+// store table, names of 255 bytes, the counts of names in a count tree
+// whose top directory names the leaves to recount, the owner of each store,
+// and the format header. A root of another version is refused whole with
+// a sentence that names both versions: before 1.0 a format changes with no
+// migration, and a disk of another version is never taken for a disk to
+// format.
 
-// root_magic_older says if the first word of a block is the mark of an
-// earlier format of the root ("STORAGE1" to "STORAGE6"), which this format
-// does not read: the open refuses the disk with a sentence, and never
-// takes it for a disk to format.
-root_magic_older :: proc "contextless" (magic: u64) -> bool {
-	digit := magic >> 56
-	return magic & 0x00FF_FFFF_FFFF_FFFF == ROOT_MAGIC & 0x00FF_FFFF_FFFF_FFFF && digit >= '1' && digit < ROOT_MAGIC >> 56
+// The kind of a block of the data disk past the root: the first word of a
+// page of the store table, of the count tree, of a release list or of a
+// repair, and the third word of a node. A block whose word is not the kind
+// that its reader expects is damage. The root names the version of each
+// kind, so a block has no format header of its own. The values are the
+// four bytes of a name, as the blocks of the disk hold them.
+Block_Kind :: enum u32 {
+	Store_Table_Page    = 0x524F5453, // The bytes "STOR".
+	Count_Page          = 0x53544E43, // The bytes "CNTS".
+	Release_List        = 0x534C4552, // The bytes "RELS".
+	Count_Directory     = 0x52494443, // The bytes "CDIR".
+	Tree_Node           = 0x45455254, // The bytes "TREE".
+	Object_Node         = 0x424F4C42, // The bytes "BLOB".
+	Repair_Scratch_Page = 0x50524353, // The bytes "SCRP".
+	Repair_Tally_Page   = 0x594C4154, // The bytes "TALY".
 }
-
-// The root of the release before: no owner in a store block and no record of
-// leaves to recount. The open refuses it whole, with a sentence that says what
-// to do: before 1.0 a format changes with no migration.
-OLDER_ROOT_MAGIC :: u64(0x36454741524F5453) // The bytes "STORAGE6".
 // The first byte of the name field of a cell of a store of a named
 // principal: its name tag follows (src/md/features/store_encryption.md,
 // "The owner of a store"). A name of a store is text with no control
@@ -188,14 +199,13 @@ Store_Entry :: struct {
 // tables of stores by it. A commit changes one store, so it writes one page
 // again, with copy on write as each other block. A store is never removed,
 // so the pages fill in order: each page before the last one is full.
-STORE_TABLE_MAGIC :: u32(0x524F5453) // The bytes "STOR".
 STORES_OF_A_PAGE :: 63 // The cells of 64 bytes that fit in a block after the 16 bytes of the head of a page.
-STORE_PAGE_CAPACITY :: 251 // The Pointers of 16 bytes that fit in the root after its head of 64 bytes and its check.
-STORE_CAPACITY :: STORE_PAGE_CAPACITY * STORES_OF_A_PAGE // 15813 stores on one disk.
+STORE_PAGE_CAPACITY :: 250 // Format property: the Pointers of 16 bytes that fit in the root after its head of 72 bytes, with its last two words.
+STORE_CAPACITY :: STORE_PAGE_CAPACITY * STORES_OF_A_PAGE // 15750 stores on one disk.
 
 // One page of the store table. 4096 bytes.
 Store_Table_Page :: struct {
-	magic:    u32, // STORE_TABLE_MAGIC: a block of another kind is damage.
+	kind:     u32, // Block_Kind.Store_Table_Page: a block of another kind is damage.
 	reserved: u32, // 0.
 	unused:   u64, // 0.
 	cells:    [STORES_OF_A_PAGE]Store_Entry, // A free cell has no name.
@@ -208,7 +218,8 @@ Store_Table_Page :: struct {
 // (`root_valid`). The service takes the valid root with the highest
 // generation. 4096 bytes. See [root block](term:root-block).
 Root :: struct {
-	magic:            u64, // `ROOT_MAGIC`.
+	format:           format_header.Header, // The row Store_Root of format_header.
+	reserved:         u32, // 0.
 	generation:       u64, // The count of commits of the disk: one more at each commit.
 	disk_blocks:      u64, // The blocks of the disk that the format uses: DISK_BLOCKS_MIN ..= DISK_BLOCKS_MAX, at most the blocks of the disk.
 	time:             u64, // The time since the format of the disk at this commit, in milliseconds.
@@ -217,6 +228,7 @@ Root :: struct {
 	counts:           Pointer, // The top directory of the count tree. No block: the root names no count tree.
 	store_pages:      [STORE_PAGE_CAPACITY]Pointer, // The pages of the store table, in the order of the numbers of the stores.
 	counts_complete:  u64, // 1: the count tree holds the count of each block of the disk; 0: some leaves are still to write.
+	reserved_tail:    u64, // 0: the bytes that no page pointer fills.
 	check:            u64, // The hash of the bytes before it.
 }
 #assert(size_of(Root) == BLOCK_SIZE)
@@ -232,14 +244,12 @@ Root :: struct {
 // directory. Every page of the tree is copy on write.
 COUNTS_OF_A_PAGE :: 512
 COUNT_DIRECTORY_FANOUT :: 128
-COUNT_PAGE_MAGIC :: u32(0x53544E43) // The bytes "CNTS".
 // A list of the states that one commit gave to the removal queue
 // (Entry_Kind.Release): one block of up to 126 states, which names the next
 // list of the same commit, so a commit that releases any count of large
 // states makes one entry of the queue. A block of the store, counted as
 // each block of its store; the list before names it, and the entry names
 // the first.
-RELEASE_LIST_MAGIC :: u32(0x534C4552) // The bytes "RELS".
 RELEASES_OF_A_LIST :: 126
 
 // One state of a release list. 32 bytes.
@@ -252,7 +262,7 @@ Release_State :: struct {
 
 // A release list. 4096 bytes.
 Release_List :: struct {
-	magic:   u32, // RELEASE_LIST_MAGIC.
+	kind:    u32, // Block_Kind.Release_List.
 	count:   u32, // The states: 1 ..= RELEASES_OF_A_LIST.
 	next:    Pointer, // The next list of the commit: no block and the check 0 for the last.
 	mac:     [MAC_SIZE]u8, // 128-bit SIV tag for encrypted stores; zero for clear stores.
@@ -261,12 +271,12 @@ Release_List :: struct {
 }
 #assert(size_of(Release_List) == BLOCK_SIZE)
 
-// release_list_valid says if a block is a release list: its magic, a count
+// release_list_valid says if a block is a release list: its kind, a count
 // in its bound, a next list of a block past the two roots or none (then
 // with the check 0), and zero bytes in the places of no state and in the
 // padding.
 release_list_valid :: proc "contextless" (list: ^Release_List) -> bool {
-	if list.magic != RELEASE_LIST_MAGIC || list.count == 0 || list.count > RELEASES_OF_A_LIST {
+	if list.kind != u32(Block_Kind.Release_List) || list.count == 0 || list.count > RELEASES_OF_A_LIST {
 		return false
 	}
 	if list.next.block == 1 || list.next.block == 0 && list.next.check != 0 {
@@ -291,14 +301,13 @@ release_list_valid :: proc "contextless" (list: ^Release_List) -> bool {
 STORE_TABLE_OWNER :: max(u16)
 COUNT_TREE_OWNER :: max(u16) - 1
 #assert(STORE_CAPACITY < int(COUNT_TREE_OWNER))
-COUNT_DIRECTORY_MAGIC :: u32(0x52494443) // The bytes "CDIR".
 // The levels of directories that the largest disk needs: 512 * 128^7 is
 // 2^58 blocks, more than DISK_BLOCKS_MAX.
 COUNT_LEVEL_LIMIT :: 7
 
 // A leaf of the count tree. 4096 bytes.
 Count_Page :: struct {
-	magic:   u32, // COUNT_PAGE_MAGIC.
+	kind:    u32, // Block_Kind.Count_Page.
 	level:   u32, // 0.
 	first:   u64, // The first block that it holds: a multiple of COUNTS_OF_A_PAGE.
 	counts:  [COUNTS_OF_A_PAGE]u32, // The count of names of each block.
@@ -317,7 +326,7 @@ Count_Child :: struct {
 
 // A directory of the count tree. 4096 bytes.
 Count_Directory :: struct {
-	magic:    u32, // COUNT_DIRECTORY_MAGIC.
+	kind:     u32, // Block_Kind.Count_Directory.
 	level:    u32, // 1 or more: its children are of the level below.
 	first:    u64, // The first block under it: a multiple of count_span(level).
 	children: [COUNT_DIRECTORY_FANOUT]Count_Child,
@@ -475,14 +484,13 @@ Entry :: struct {
 // the record 1. A node that a tree names is never empty; the records of a
 // leaf, and the records from 1 of a branch, are in the order of their
 // names, each name once.
-NODE_MAGIC :: u32(0x45455254) // The bytes "TREE".
 
 TREE_HEADER_SIZE :: 32 // The bytes of the header of a node and of an object node.
 // The first 32 bytes of a node of a B+ tree, and of an object node.
 Tree_Header :: struct {
 	level:    u32, // 0: a leaf.
 	count:    u32, // The records in use.
-	magic:    u32, // NODE_MAGIC: a block of another kind is damage.
+	kind:     u32, // Block_Kind.Tree_Node or Block_Kind.Object_Node: a block of another kind is damage.
 	reserved: u32, // 0.
 	mac:      [MAC_SIZE]u8, // 128-bit SIV tag for encrypted stores; zero for clear stores.
 }
@@ -558,13 +566,12 @@ Object_Child :: struct {
 
 // An object node. Its header has the level (1 to OBJECT_LEVEL_LIMIT), the
 // count of the children that are not holes (never 0: a node with no child
-// is a hole), and OBJECT_NODE_MAGIC. A child whose blocks start at or past
+// is a hole), and the kind Object_Node. A child whose blocks start at or past
 // the size of the state is a hole.
-OBJECT_NODE_MAGIC :: u32(0x424F4C42) // The bytes "BLOB".
 
 // One node of the block tree of an object. 4096 bytes.
 Object_Node :: struct {
-	header:   Tree_Header, // The level, the count of children that are not holes, `OBJECT_NODE_MAGIC`.
+	header:   Tree_Header, // The level, the count of children that are not holes, the kind Object_Node.
 	children: [OBJECT_FANOUT]Object_Child, // Child n covers the blocks from n * 64^(level - 1) under the node.
 	padding:  [BLOCK_SIZE - TREE_HEADER_SIZE - OBJECT_FANOUT * size_of(Object_Child)]u8, // 0.
 }
@@ -643,9 +650,15 @@ root_check :: proc "contextless" (value: ^Root) -> u64 {
 	return check(([^]u8)(value)[:offset_of(Root, check)])
 }
 
+// root_format_reading reads the format header of a root block, for the
+// sentence of a disk of another format or version.
+root_format_reading :: proc "contextless" (value: ^Root) -> format_header.Header_Reading {
+	return format_header.header_check(value.format, .Store_Root)
+}
+
 // root_valid says if a root block is one that a commit finished.
 root_valid :: proc "contextless" (value: ^Root, disk_blocks: u64) -> bool {
-	if value.magic != ROOT_MAGIC || value.check != root_check(value) {
+	if !format_header.accepted(format_header.header_check(value.format, .Store_Root)) || value.reserved != 0 || value.reserved_tail != 0 || value.check != root_check(value) {
 		return false
 	}
 	if !disk_blocks_valid(value.disk_blocks) || value.disk_blocks > disk_blocks {

@@ -1,6 +1,7 @@
 package module
 
 import "base:intrinsics"
+import "modus:contract/format_header"
 import "modus:contract/value_kinds"
 
 // What is not valid in a module file: the result of `header`, `validate` and
@@ -9,8 +10,8 @@ import "modus:contract/value_kinds"
 Error :: enum u32 {
 	None            = 0, // The file is valid for this check.
 	Too_Small       = 1, // The file is shorter than a `Header`.
-	Bad_Magic       = 2, // The file does not start with `MAGIC`: it is not a module.
-	Unknown_Version = 3, // The version is not `VERSION`.
+	Bad_Magic       = 2, // The file does not start with the magic of the row Module_File of format_header: it is not a module.
+	Unknown_Version = 3, // The version is not the version of the row Module_File; header_reading names both.
 	Unknown_Feature = 4, // `must_understand` has a bit outside `UNDERSTOOD_FEATURES`.
 	Unknown_Machine = 5, // The machine is not `X86_64`.
 	Bad_Table       = 6, // A table is not inside the file, has records of no byte, or is the rebase table with records that are not words of 8 bytes.
@@ -47,9 +48,9 @@ header :: proc "contextless" (file: []u8) -> (value: Header, error: Error) {
 	switch {
 	case !ok:
 		return {}, .Too_Small
-	case value.magic != MAGIC:
+	case format_header.header_check(value.format, .Module_File).refusal == .Other_Magic:
 		return {}, .Bad_Magic
-	case value.version != VERSION:
+	case format_header.header_check(value.format, .Module_File).refusal == .Other_Version:
 		return {}, .Unknown_Version
 	case value.must_understand & ~UNDERSTOOD_FEATURES != 0:
 		return {}, .Unknown_Feature

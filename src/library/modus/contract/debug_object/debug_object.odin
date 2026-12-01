@@ -57,9 +57,10 @@
 package debug_object
 
 import "base:intrinsics"
+import "modus:contract/format_header"
 
-MAGIC :: u64(0x4A424F4755424544) // The bytes "DEBUGOBJ".
-VERSION :: 2 // The version of the format. A reader refuses another.
+// The magic and the version are the row Debug_Object of format_header: the
+// bytes "DEBUGOBJ", then the version. A reader refuses another.
 
 // The bounds of a reader. The console module of today has about 210
 // procedures and 270 KiB of code.
@@ -77,8 +78,7 @@ VARIABLE_RANGE_SIZE_LIMIT :: 0xFFFF // The bytes of one record of a range. A lon
 
 // The first 88 bytes of a debug object.
 Header :: struct {
-	magic:                   u64, // MAGIC.
-	version:                 u32, // VERSION.
+	format:                  format_header.Header, // The row Debug_Object of format_header.
 	procedure_count:         u32, // The records of the procedure table.
 	module_hash:             [32]u8, // The BLAKE3 hash of the module file that this object describes.
 	file_count:              u32, // With the file 0.
@@ -380,10 +380,11 @@ tables :: proc "contextless" (object: []u8) -> (result: Tables, fault: Fault) {
 		return {}, .Too_Small
 	}
 	header := intrinsics.unaligned_load((^Header)(raw_data(object)))
-	if header.magic != MAGIC {
+	switch format_header.header_check(header.format, .Debug_Object).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, .Not_A_Debug_Object
-	}
-	if header.version != VERSION {
+	case .Other_Version:
 		return {}, .Version
 	}
 	if header.procedure_count > PROCEDURE_CAPACITY || header.file_count > FILE_CAPACITY || header.line_count > LINE_CAPACITY || header.string_size > STRING_CAPACITY {
@@ -1134,8 +1135,7 @@ encode :: proc "contextless" (parts: Encode_Parts, into: []u8) -> bool {
 		return false
 	}
 	header := Header {
-		magic                   = MAGIC,
-		version                 = VERSION,
+		format                  = format_header.header_of(.Debug_Object),
 		procedure_count         = u32(len(parts.procedures)),
 		module_hash             = parts.module_hash,
 		file_count              = u32(len(parts.files)),

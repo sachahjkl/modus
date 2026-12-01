@@ -2,6 +2,7 @@
 package storage_mount
 
 import "base:runtime"
+import "modus:contract/format_header"
 import "core:fmt"
 import "core:testing"
 import format "modus:contract/store"
@@ -208,7 +209,7 @@ the_form_count_tree_opens_from_the_tree :: proc(t: ^testing.T) {
 	// A disk with no store and no tree, complete: every count is 0.
 	empty := disk_make(64)
 	defer delete(empty.bytes)
-	fresh := format.Root{magic = format.ROOT_MAGIC, generation = 1, disk_blocks = 64, counts_complete = 1}
+	fresh := format.Root{format = format_header.header_of(.Store_Root), generation = 1, disk_blocks = 64, counts_complete = 1}
 	fresh.check = format.root_check(&fresh)
 	copy(empty.bytes[BLOCK_SIZE:][:BLOCK_SIZE], ([^]u8)(&fresh)[:BLOCK_SIZE])
 	opened := mount(state, &empty, 64)
@@ -398,7 +399,7 @@ disk_queue :: proc(disk: ^Test_Disk, entry: format.Entry, in_tree: bool = false)
 // pointer.
 @(private = "file")
 disk_release_list :: proc(disk: ^Test_Disk, states: []format.Release_State, count: u32 = 0) -> format.Pointer {
-	list := format.Release_List{magic = format.RELEASE_LIST_MAGIC, count = count != 0 ? count : u32(len(states))}
+	list := format.Release_List{kind = u32(format.Block_Kind.Release_List), count = count != 0 ? count : u32(len(states))}
 	copy(list.states[:], states)
 	return disk_put(disk, &list)
 }
@@ -636,10 +637,10 @@ counts_expect :: proc(t: ^testing.T, state: ^State, tables: ^State, label: strin
 @(private = "file")
 disk_deep_object :: proc(disk: ^Test_Disk, children: int) -> (blocks: Object_Blocks) {
 	root: format.Object_Node
-	root.header = {level = 2, count = u32(children), magic = format.OBJECT_NODE_MAGIC}
+	root.header = {level = 2, count = u32(children), kind = u32(format.Block_Kind.Object_Node)}
 	for child in 0 ..< children {
 		node: format.Object_Node
-		node.header = {level = 1, count = 2, magic = format.OBJECT_NODE_MAGIC}
+		node.header = {level = 1, count = 2, kind = u32(format.Block_Kind.Object_Node)}
 		for index in 0 ..< 2 {
 			data: block_tree.Block
 			for &byte, place in data {
@@ -680,7 +681,7 @@ a_repair_counts_a_shared_tree_once :: proc(t: ^testing.T) {
 	}
 	branch: [BLOCK_SIZE]u8
 	header := (^format.Tree_Header)(&branch)
-	header^ = {level = 1, count = 4, magic = format.NODE_MAGIC}
+	header^ = {level = 1, count = 4, kind = u32(format.Block_Kind.Tree_Node)}
 	for leaf, place in leaves {
 		record := branch[format.TREE_HEADER_SIZE + place * (size_of(format.Entry_Name) + size_of(format.Pointer)):]
 		copy(record, names[place * 10])
@@ -917,7 +918,7 @@ a_chain_of_release_lists :: proc(t: ^testing.T) {
 	LISTS :: 70
 	next: format.Pointer
 	for list_index := LISTS - 1; list_index >= 0; list_index -= 1 {
-		list := format.Release_List{magic = format.RELEASE_LIST_MAGIC, count = format.RELEASES_OF_A_LIST, next = next}
+		list := format.Release_List{kind = u32(format.Block_Kind.Release_List), count = format.RELEASES_OF_A_LIST, next = next}
 		for &released in list.states {
 			released = {root = object.root, size = object.size}
 		}
@@ -953,7 +954,7 @@ a_wrong_release_list_drops_its_entry_only :: proc(t: ^testing.T) {
 		other := disk_object(&disk)
 		third := disk_object(&disk)
 		last := disk_release_list(&disk, {{root = third.root, size = third.size}})
-		middle_list := format.Release_List{magic = format.RELEASE_LIST_MAGIC, count = 1, next = last}
+		middle_list := format.Release_List{kind = u32(format.Block_Kind.Release_List), count = 1, next = last}
 		middle_list.states[0] = {root = other.root, size = other.size}
 		switch broken {
 		case .Check:
@@ -968,7 +969,7 @@ a_wrong_release_list_drops_its_entry_only :: proc(t: ^testing.T) {
 		if broken == .Check {
 			middle.check ~= 1
 		}
-		first_list := format.Release_List{magic = format.RELEASE_LIST_MAGIC, count = 1, next = middle}
+		first_list := format.Release_List{kind = u32(format.Block_Kind.Release_List), count = 1, next = middle}
 		first_list.states[0] = {root = object.root, size = object.size}
 		first := disk_put(&disk, &first_list)
 		disk_queue(&disk, {kind = u64(format.Entry_Kind.Release), pointer = first})
@@ -981,7 +982,7 @@ a_wrong_release_list_drops_its_entry_only :: proc(t: ^testing.T) {
 		testing.expectf(t, result.wrong >= 1, "%v: the wrong list is a wrong block", broken)
 	}
 	// The border of the list: padding, next, count.
-	list := format.Release_List{magic = format.RELEASE_LIST_MAGIC, count = 1}
+	list := format.Release_List{kind = u32(format.Block_Kind.Release_List), count = 1}
 	testing.expect(t, format.release_list_valid(&list))
 	list.padding[len(list.padding) - 1] = 1
 	testing.expect(t, !format.release_list_valid(&list))
@@ -1194,7 +1195,7 @@ disk_folder :: proc(disk: ^Test_Disk, entries: int, object: Object_Blocks) -> (r
 		node: [BLOCK_SIZE]u8
 		count := min(format.LEAF_CAPACITY, entries - first)
 		header := (^format.Tree_Header)(&node)
-		header^ = {magic = format.NODE_MAGIC, count = u32(count)}
+		header^ = {kind = u32(format.Block_Kind.Tree_Node), count = u32(count)}
 		for index in 0 ..< count {
 			record := node[format.TREE_HEADER_SIZE + index * LEAF_RECORD_SIZE:]
 			name := (^format.Entry_Name)(raw_data(record))
@@ -1218,7 +1219,7 @@ disk_folder :: proc(disk: ^Test_Disk, entries: int, object: Object_Blocks) -> (r
 			node: [BLOCK_SIZE]u8
 			count := min(format.BRANCH_CAPACITY, len(pointers) - first)
 			header := (^format.Tree_Header)(&node)
-			header^ = {magic = format.NODE_MAGIC, level = level, count = u32(count)}
+			header^ = {kind = u32(format.Block_Kind.Tree_Node), level = level, count = u32(count)}
 			for index in 0 ..< count {
 				record := node[format.TREE_HEADER_SIZE + index * BRANCH_RECORD_SIZE:]
 				(^format.Entry_Name)(raw_data(record))^ = names[first + index]
@@ -1955,29 +1956,26 @@ a_record_past_the_leaves_makes_the_top_wrong :: proc(t: ^testing.T) {
 	testing.expect_value(t, format.count_tree_leaves(format.COUNTS_OF_A_PAGE + 1), u64(2))
 }
 
-// A disk of an earlier format is refused whole, never formatted: the marks
-// STORAGE1 to STORAGE6 are older, STORAGE7 is this one, and STORAGE0,
-// STORAGE8 and other bytes are no mark of a format.
+// A disk of another version of the format is refused whole, never
+// formatted, and the open names the version of the disk: version 0, the
+// version before, the version after and the largest u32.
 @(test)
-a_disk_of_an_older_format_is_refused :: proc(t: ^testing.T) {
-	disk := disk_make(64)
-	defer delete(disk.bytes)
-	object := disk_object(&disk)
-	disk_root(&disk, disk_store(&disk, object, {}), 1)
-	root := (^format.Root)(raw_data(disk.bytes))
-	root.magic = 0x36454741524F5453
-	root.check = format.root_check(root)
-	state := test_state_make(64)
-	defer test_state_free(state)
-	result := mount(state, &disk, 64)
-	testing.expect(t, result.failed && result.older_format && !result.needs_format, "an older disk is refused, not formatted")
-	testing.expect(t, format.root_magic_older(0x31454741524F5453), "STORAGE1 is older")
-	testing.expect(t, format.root_magic_older(0x36454741524F5453), "STORAGE6 is older")
-	testing.expect(t, !format.root_magic_older(format.ROOT_MAGIC), "STORAGE7 is this format")
-	testing.expect(t, !format.root_magic_older(0x30454741524F5453), "STORAGE0 is no format")
-	testing.expect(t, !format.root_magic_older(0x38454741524F5453), "STORAGE8 is no older format")
-	testing.expect(t, !format.root_magic_older(0x36454741524F5452), "other bytes are no format")
-	testing.expect(t, !format.root_magic_older(0), "zero bytes are no format")
+a_disk_of_another_format_version_is_refused :: proc(t: ^testing.T) {
+	expected := format_header.identity(.Store_Root).version
+	for version in ([]u32{0, expected - 1, expected + 1, max(u32)}) {
+		disk := disk_make(64)
+		defer delete(disk.bytes)
+		object := disk_object(&disk)
+		disk_root(&disk, disk_store(&disk, object, {}), 1)
+		root := (^format.Root)(raw_data(disk.bytes))
+		root.format.version = version
+		root.check = format.root_check(root)
+		state := test_state_make(64)
+		defer test_state_free(state)
+		result := mount(state, &disk, 64)
+		testing.expectf(t, result.failed && result.other_format_version && !result.needs_format, "a disk of version %d is not refused whole", version)
+		testing.expect_value(t, result.found_format_version, version)
+	}
 }
 
 // A disk whose top directory says that it has 10 free blocks: the tally
@@ -2197,10 +2195,10 @@ the_cost_of_the_tally_on_an_aged_disk :: proc(t: ^testing.T) {
 	names: [11]string
 	for object in 0 ..< 11 {
 		root: format.Object_Node
-		root.header = {level = 2, count = NODES, magic = format.OBJECT_NODE_MAGIC}
+		root.header = {level = 2, count = NODES, kind = u32(format.Block_Kind.Object_Node)}
 		for child in 0 ..< NODES {
 			node: format.Object_Node
-			node.header = {level = 1, count = format.OBJECT_FANOUT, magic = format.OBJECT_NODE_MAGIC}
+			node.header = {level = 1, count = format.OBJECT_FANOUT, kind = u32(format.Block_Kind.Object_Node)}
 			for index in 0 ..< format.OBJECT_FANOUT {
 				data: block_tree.Block
 				for &byte, place in data {

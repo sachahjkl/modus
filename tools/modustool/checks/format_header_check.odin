@@ -41,6 +41,8 @@ FOREIGN_FORMAT_MAGICS :: [?]Foreign_Format_Magic {
 	{file = foundation.SOURCE_FOLDER_INTERNAL + "/network/dhcp_client/dhcp_client.odin", name = "MAGIC_COOKIE", standard = "DHCP, RFC 2131"},
 	{file = foundation.SOURCE_FOLDER_CONTRACT + "/guest_os/guest_os.odin", name = "LINUX_BOOT_HEADER_MAGIC", standard = "the boot protocol of Linux"},
 	{file = foundation.SOURCE_FOLDER_CONTRACT + "/guest_os/guest_os.odin", name = "PE_DOS_MAGIC", standard = "the PE format"},
+	{file = foundation.SOURCE_FOLDER_CONTRACT + "/guest_os/guest_os.odin", name = "PE_OPT_MAGIC_PE32_PLUS", standard = "the PE format"},
+	{file = foundation.SOURCE_FOLDER_MODULES + "/applications/doom/wad_header.odin", name = "IWAD_MAGIC", standard = "the WAD file of Doom"},
 	{file = foundation.SOURCE_FOLDER_CONTRACT + "/guest_os/linux_boot.odin", name = "SETUP_HEADER_MAGIC", standard = "the boot protocol of Linux"},
 	{file = foundation.SOURCE_FOLDER_CONTRACT + "/guest_os/virtio_mmio.odin", name = "VIRTIO_MAGIC", standard = "virtio MMIO"},
 	{file = foundation.SOURCE_FOLDER_CONTRACT + "/venus_vulkan/venus_vulkan.odin", name = "SPIRV_MAGIC", standard = "SPIR-V"},
@@ -54,6 +56,7 @@ FOREIGN_FORMAT_MAGICS :: [?]Foreign_Format_Magic {
 	{file = foundation.TOOL_SOURCE_FOLDER + "/machine/network_block_device.odin", name = "NBD_REQUEST_MAGIC", standard = "NBD"},
 	{file = foundation.TOOL_SOURCE_FOLDER + "/machine/network_block_device.odin", name = "NBD_SIMPLE_REPLY_MAGIC", standard = "NBD"},
 	{file = foundation.TOOL_SOURCE_FOLDER + "/machine/peer_dhcp.odin", name = "DHCP_MAGIC_COOKIE", standard = "DHCP, RFC 2131"},
+	{file = foundation.TOOL_SOURCE_FOLDER + "/resources/freedoom.odin", name = "IWAD_MAGIC", standard = "the WAD file of Doom"},
 	{file = foundation.TOOL_SOURCE_FOLDER + "/resources/pointers.odin", name = "XCURSOR_MAGIC", standard = "Xcursor"},
 }
 

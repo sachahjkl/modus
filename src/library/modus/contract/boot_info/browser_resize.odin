@@ -1,6 +1,7 @@
 package boot_info
 
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 
 // Browser machine live viewport resize control page (src/md/features/browser_machine.md).
 //
@@ -18,9 +19,9 @@ BROWSER_RESIZE_MAX_BYTES :: BROWSER_RESIZE_MAX_WIDTH * BROWSER_RESIZE_MAX_HEIGHT
 BROWSER_RESIZE_MAX_PAGES :: BROWSER_RESIZE_MAX_BYTES / 4096
 BROWSER_RESIZE_TOTAL_PAGES :: BROWSER_RESIZE_MAX_PAGES + 1
 
-// Format property: little-endian ASCII "MODVRES1" magic identifying the live
-// browser viewport resize control page.
-BROWSER_RESIZE_MAGIC :: u64(0x3153_4552_5644_4F4D)
+// The page starts with the row Browser_Resize of format_header: the host of
+// the page and the kernel are two programs, so the compositor takes the
+// page only with the magic and the version of this system.
 
 // Closed set of keyboard layout hints published by the browser host in
 // Browser_Resize_Page. Values cross the shared control page, so they are
@@ -38,42 +39,42 @@ browser_keyboard_layout_hint_of_word :: proc "contextless" (word: u32) -> (hint:
 }
 
 Browser_Resize_Page :: struct {
-	magic:                u64, // 0:  BROWSER_RESIZE_MAGIC ("MODVRES1").
-	max_width:            u32, // 8:  Maximum pixel width backed by the framebuffer.
-	max_height:           u32, // 12: Maximum pixel height backed by the framebuffer.
-	req_width:            u32, // 16: Requested viewport width from the browser host.
-	req_height:           u32, // 20: Requested viewport height from the browser host.
-	req_seq:              u32, // 24: Monotonic sequence incremented by the browser host.
-	ack_width:            u32, // 28: Active compositor width after full redraw.
-	ack_height:           u32, // 32: Active compositor height after full redraw.
-	ack_seq:              u32, // 36: Sequence written with .Release after screen.pixels is painted.
-	frame_seq:            u32, // 40: Monotonic frame counter written with .Release after every draw().
-	dirty_x:              u32, // 44: Left X of the bounding box painted in this frame.
-	dirty_y:              u32, // 48: Top Y of the bounding box painted in this frame.
-	dirty_w:              u32, // 52: Width of the bounding box painted in this frame.
-	dirty_h:              u32, // 56: Height of the bounding box painted in this frame.
-	desktop_width:        u32, // 60: Active compositor logical desktop width (for 1:1 pointer mapping).
-	desktop_height:       u32, // 64: Active compositor logical desktop height (for 1:1 pointer mapping).
-	keyboard_layout_hint: u32, // 68: Browser_Keyboard_Layout_Hint word written by the browser host.
-	keyboard_layout_seq:  u32, // 72: Monotonic sequence written with .Release when keyboard_layout_hint updates.
+	format:               format_header.Header, // 0:  The row Browser_Resize of format_header.
+	max_width:            u32, // 12: Maximum pixel width backed by the framebuffer.
+	max_height:           u32, // 16: Maximum pixel height backed by the framebuffer.
+	req_width:            u32, // 20: Requested viewport width from the browser host.
+	req_height:           u32, // 24: Requested viewport height from the browser host.
+	req_seq:              u32, // 28: Monotonic sequence incremented by the browser host.
+	ack_width:            u32, // 32: Active compositor width after full redraw.
+	ack_height:           u32, // 36: Active compositor height after full redraw.
+	ack_seq:              u32, // 40: Sequence written with .Release after screen.pixels is painted.
+	frame_seq:            u32, // 44: Monotonic frame counter written with .Release after every draw().
+	dirty_x:              u32, // 48: Left X of the bounding box painted in this frame.
+	dirty_y:              u32, // 52: Top Y of the bounding box painted in this frame.
+	dirty_w:              u32, // 56: Width of the bounding box painted in this frame.
+	dirty_h:              u32, // 60: Height of the bounding box painted in this frame.
+	desktop_width:        u32, // 64: Active compositor logical desktop width (for 1:1 pointer mapping).
+	desktop_height:       u32, // 68: Active compositor logical desktop height (for 1:1 pointer mapping).
+	keyboard_layout_hint: u32, // 72: Browser_Keyboard_Layout_Hint word written by the browser host.
+	keyboard_layout_seq:  u32, // 76: Monotonic sequence written with .Release when keyboard_layout_hint updates.
 }
 
 #assert(size_of(Browser_Resize_Page) == 80)
-#assert(offset_of(Browser_Resize_Page, magic) == 0)
-#assert(offset_of(Browser_Resize_Page, max_width) == 8)
-#assert(offset_of(Browser_Resize_Page, max_height) == 12)
-#assert(offset_of(Browser_Resize_Page, req_width) == 16)
-#assert(offset_of(Browser_Resize_Page, req_height) == 20)
-#assert(offset_of(Browser_Resize_Page, req_seq) == 24)
-#assert(offset_of(Browser_Resize_Page, ack_width) == 28)
-#assert(offset_of(Browser_Resize_Page, ack_height) == 32)
-#assert(offset_of(Browser_Resize_Page, ack_seq) == 36)
-#assert(offset_of(Browser_Resize_Page, frame_seq) == 40)
-#assert(offset_of(Browser_Resize_Page, dirty_x) == 44)
-#assert(offset_of(Browser_Resize_Page, dirty_y) == 48)
-#assert(offset_of(Browser_Resize_Page, dirty_w) == 52)
-#assert(offset_of(Browser_Resize_Page, dirty_h) == 56)
-#assert(offset_of(Browser_Resize_Page, desktop_width) == 60)
-#assert(offset_of(Browser_Resize_Page, desktop_height) == 64)
-#assert(offset_of(Browser_Resize_Page, keyboard_layout_hint) == 68)
-#assert(offset_of(Browser_Resize_Page, keyboard_layout_seq) == 72)
+#assert(offset_of(Browser_Resize_Page, format) == 0)
+#assert(offset_of(Browser_Resize_Page, max_width) == 12)
+#assert(offset_of(Browser_Resize_Page, max_height) == 16)
+#assert(offset_of(Browser_Resize_Page, req_width) == 20)
+#assert(offset_of(Browser_Resize_Page, req_height) == 24)
+#assert(offset_of(Browser_Resize_Page, req_seq) == 28)
+#assert(offset_of(Browser_Resize_Page, ack_width) == 32)
+#assert(offset_of(Browser_Resize_Page, ack_height) == 36)
+#assert(offset_of(Browser_Resize_Page, ack_seq) == 40)
+#assert(offset_of(Browser_Resize_Page, frame_seq) == 44)
+#assert(offset_of(Browser_Resize_Page, dirty_x) == 48)
+#assert(offset_of(Browser_Resize_Page, dirty_y) == 52)
+#assert(offset_of(Browser_Resize_Page, dirty_w) == 56)
+#assert(offset_of(Browser_Resize_Page, dirty_h) == 60)
+#assert(offset_of(Browser_Resize_Page, desktop_width) == 64)
+#assert(offset_of(Browser_Resize_Page, desktop_height) == 68)
+#assert(offset_of(Browser_Resize_Page, keyboard_layout_hint) == 72)
+#assert(offset_of(Browser_Resize_Page, keyboard_layout_seq) == 76)

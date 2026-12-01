@@ -56,7 +56,7 @@ PROBLEM_SENTENCES := [Problem_Kind]string {
 	.Read_Only          = "The store is read only. Changes are refused.",
 }
 
-// Format property: STORAGE7 entry name maximum is 255 bytes, so prompts
+// Format property: store entry name maximum is 255 bytes, so prompts
 // (Confirm_Remove, New_Object, New_Tree) never truncate a valid entry name.
 PROMPT_INPUT_MAX :: ENTRY_NAME_MAX_BYTES
 

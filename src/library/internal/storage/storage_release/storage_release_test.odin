@@ -89,7 +89,7 @@ object_free :: proc(object: ^Test_Object) {
 @(private = "file")
 node_make :: proc(object: ^Test_Object, level: int, first: u64, count: u64, data_block: proc(n: u64) -> u64) -> Object_Child {
 	node: Object_Node
-	node.header = {level = u32(level), magic = format.OBJECT_NODE_MAGIC}
+	node.header = {level = u32(level), kind = u32(format.Block_Kind.Object_Node)}
 	span := format.object_span(level - 1)
 	blocks: u64 = 1
 	for place in u64(0) ..< format.OBJECT_FANOUT {
@@ -280,7 +280,7 @@ thousands_of_versions_release_their_own_blocks :: proc(t: ^testing.T) {
 		// 63 of the state that stays.
 		changed := version % format.OBJECT_FANOUT
 		own: Object_Node
-		own.header = {level = 1, magic = format.OBJECT_NODE_MAGIC}
+		own.header = {level = 1, kind = u32(format.Block_Kind.Object_Node)}
 		base := object.nodes_of[kept_node.children[changed].block]
 		own.children = base.children
 		block := 50_000_000 + u64(version)
@@ -294,7 +294,7 @@ thousands_of_versions_release_their_own_blocks :: proc(t: ^testing.T) {
 		object.nodes_of[own_number] = own
 		object.counts[own_number] = 1
 		top: Object_Node
-		top.header = {level = 2, magic = format.OBJECT_NODE_MAGIC}
+		top.header = {level = 2, kind = u32(format.Block_Kind.Object_Node)}
 		top.children = kept_node.children
 		top.children[changed] = {block = own_number, blocks = 65}
 		for item, place in top.children {

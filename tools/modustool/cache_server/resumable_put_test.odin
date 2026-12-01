@@ -4,6 +4,8 @@ import "core:os"
 import "core:slice"
 import "core:testing"
 import "modus:contract/blake3"
+import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/object_cache"
 
 @(private = "file")
@@ -186,4 +188,29 @@ resumable_upload_rejects_corrupt_bitmap_state_and_commits_single_frame_and_empty
 	testing.expect_value(t, wref_s, object_cache.Resumable_Put_Refusal.None)
 	testing.expect(t, done_s)
 	testing.expect(t, cache_server_has(&server, small_hash))
+}
+
+// The state file is read only with the format header of this system: another
+// magic, another version, or too few bytes is refused, and the good file is
+// read.
+@(test)
+resumable_state_refuses_other_format_header :: proc(t: ^testing.T) {
+	fake_hash := blake3.hash(transmute([]u8)string("format-header-test"))
+	total_size := u64(3 * object_cache.FRAME_PAYLOAD_BYTES)
+	base: object_cache.Resumable_Put_Session
+	testing.expect_value(t, object_cache.resumable_put_init(&base, .Blob, fake_hash, total_size), object_cache.Resumable_Put_Refusal.None)
+	good: [RESUMABLE_STATE_SIZE]u8
+	encode_resumable_state(&base, &good)
+	decoded: object_cache.Resumable_Put_Session
+
+	damaged := good
+	damaged[0] = 'X'
+	testing.expect(t, !decode_resumable_state(damaged[:], .Blob, fake_hash, total_size, &decoded))
+	for version in ([]u32{0, format_header.identity(.Resumable_Put_State).version - 1, format_header.identity(.Resumable_Put_State).version + 1, max(u32)}) {
+		damaged = good
+		byte_order.write_u32_little_endian(damaged[:], format_header.VERSION_OFFSET, version)
+		testing.expect(t, !decode_resumable_state(damaged[:], .Blob, fake_hash, total_size, &decoded))
+	}
+	testing.expect(t, !decode_resumable_state(good[:format_header.HEADER_SIZE - 1], .Blob, fake_hash, total_size, &decoded))
+	testing.expect(t, decode_resumable_state(good[:], .Blob, fake_hash, total_size, &decoded))
 }

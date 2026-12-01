@@ -65,7 +65,7 @@ texts_file_of :: proc(rows: []Test_Text) -> []u8 {
 	}
 	offset := size_of(Header) + TABLE_COUNT * size_of(Table_Entry)
 	file := make([dynamic]u8, offset, context.temp_allocator)
-	(^Header)(&file[0])^ = {magic = MAGIC, version = VERSION, header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
+	(^Header)(&file[0])^ = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
 	place :: proc(file: ^[dynamic]u8, kind: Table_Kind, bytes: []u8, count: int, record_size: int) {
 		entry := Table_Entry{offset = u64(len(file)), count = u32(count), record_size = u32(record_size)}
 		append(file, ..bytes)

@@ -121,7 +121,7 @@ script_fonts_manifest_resolve_adversarial :: proc(t: ^testing.T) {
 	testing.expect(t, !script_fonts_is_manifest_bytes(transmute([]u8)string("OUTLINES")))
 
 	// 2. Corrupted/truncated wire bytes refused with Decode_Failed.
-	_, _, _, dec, ref := script_fonts_manifest_resolve(transmute([]u8)string("MODSFP01bad"), false)
+	_, _, _, dec, ref := script_fonts_manifest_resolve(transmute([]u8)string("MODSFPMFbad"), false)
 	testing.expect(t, ref == .Decode_Failed && dec == .Buffer_Too_Small)
 
 	// 3. Empty manifest (0 entries) refused with Empty_Manifest.

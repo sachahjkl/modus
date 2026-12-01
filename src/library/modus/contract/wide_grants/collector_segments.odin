@@ -28,6 +28,7 @@ package wide_grants
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/value_kinds"
@@ -44,17 +45,11 @@ SPACE_AUDIT_BOUND_MOST :: SPACE_SEGMENT_SLOTS * SPACE_SEGMENT_RECORDS
 #assert(SPACE_RECORDS_MOST % SPACE_SEGMENT_RECORDS == 0)
 #assert(SPACE_RECORDS_MOST >= SPACE_SEGMENT_RECORDS)
 
-// The first bytes of a segment and of the index, and the version of each.
-SEGMENT_MAGIC :: "mcolsegm"
-SPACE_INDEX_MAGIC :: "mcolspcs"
-// Version 2 of a segment and version 4 of the index name their principal
+// A segment and the index start with their rows of format_header,
+// Collector_Segment and Collector_Space_Index. They name their principal
 // by its principal identifier, not by its slot (src/md/features/several_principals.md,
-// "The identity: three names"). An object of an older version is refused
+// "The identity: three names"). An index of an older version is refused
 // with Older_Format, and none of its bytes is read.
-SEGMENT_VERSION :: 2
-OLDER_SEGMENT_VERSION :: 1
-SPACE_INDEX_VERSION :: 4
-OLDER_SPACE_INDEX_VERSION :: 3
 // The bytes of a principal identifier (modus:principals, Principal_Identifier).
 COLLECTOR_IDENTIFIER_SIZE :: 32
 
@@ -66,8 +61,6 @@ SPACE_INDEX_HASH_DOMAIN :: "modus collector spaces v1"
 SPACE_INDEX_OBJECT_NAME :: "collector_spaces"
 
 // The places of the head of a segment, in bytes, all little-endian.
-SEGMENT_MAGIC_AT :: 0
-SEGMENT_VERSION_AT :: 8
 SEGMENT_KIND_AT :: 12
 SEGMENT_FORWARDING_AT :: 16
 SEGMENT_SPACE_AT :: 20
@@ -96,8 +89,6 @@ SEGMENT_BYTES_MOST :: SEGMENT_HEAD_BYTES + SPACE_SEGMENT_RECORDS * (SEGMENT_RECO
 #assert(SEGMENT_BYTES_MOST == 4608)
 
 // The places of the head of the index, and of each row after it.
-SPACE_INDEX_MAGIC_AT :: 0
-SPACE_INDEX_VERSION_AT :: 8
 SPACE_INDEX_COUNT_AT :: 12
 SPACE_INDEX_IDENTIFIER_AT :: 16
 SPACE_INDEX_HEAD_BYTES :: SPACE_INDEX_IDENTIFIER_AT + COLLECTOR_IDENTIFIER_SIZE
@@ -142,8 +133,7 @@ SEGMENT_OBJECT_NAME_BYTES :: 48
 // bytes, the version, the context string of its hash, and its size. It
 // names the segment of each slot, so a start reads the map and the last
 // segments only, never each slot.
-SLOT_MAP_MAGIC :: "mcolslot"
-SLOT_MAP_VERSION :: 1
+// The map starts with the row Collector_Slot_Map of format_header.
 SLOT_MAP_HASH_DOMAIN :: "modus collector slot map v1"
 SLOT_MAP_HEAD_BYTES :: 16
 SLOT_MAP_BYTES :: SLOT_MAP_HEAD_BYTES + SPACE_SEGMENT_SLOTS * 8 + blake3.HASH_SIZE
@@ -224,8 +214,7 @@ slot_map_object_name :: proc "contextless" (into: ^[SEGMENT_OBJECT_NAME_BYTES]u8
 // holds it.
 slot_map_persist :: proc "contextless" (store: ^Space_Store, space_number: u32) -> Space_Refusal {
 	bytes: [SLOT_MAP_BYTES]u8
-	copy(bytes[:8], SLOT_MAP_MAGIC)
-	byte_order.write_u32_little_endian(bytes[:], 8, SLOT_MAP_VERSION)
+	format_header.header_write(bytes[:], .Collector_Slot_Map)
 	byte_order.write_u32_little_endian(bytes[:], 12, space_number)
 	ring := store.spaces[space_number - 1].ring
 	if ring == nil {
@@ -265,7 +254,7 @@ slot_map_load :: proc "contextless" (store: ^Space_Store, space_number: u32, rin
 	case .Failed:
 		return false, .Store_Failed
 	}
-	if len(bytes) != SLOT_MAP_BYTES || string(bytes[:8]) != SLOT_MAP_MAGIC || byte_order.read_u32_little_endian(bytes, 8) != SLOT_MAP_VERSION || byte_order.read_u32_little_endian(bytes, 12) != space_number {
+	if len(bytes) != SLOT_MAP_BYTES || !format_header.accepted(format_header.header_read(bytes, .Collector_Slot_Map)) || byte_order.read_u32_little_endian(bytes, 12) != space_number {
 		return false, .Store_Damaged
 	}
 	at := SLOT_MAP_HEAD_BYTES + SPACE_SEGMENT_SLOTS * 8
@@ -317,8 +306,7 @@ segment_head_write :: proc "contextless" (
 	previous: blake3.Hash,
 ) {
 	first_serial := segment * SPACE_SEGMENT_RECORDS
-	copy(into[SEGMENT_MAGIC_AT:][:8], SEGMENT_MAGIC)
-	byte_order.write_u32_little_endian(into, SEGMENT_VERSION_AT, SEGMENT_VERSION)
+	format_header.header_write(into, .Collector_Segment)
 	byte_order.write_u32_little_endian(into, SEGMENT_KIND_AT, u32(space.kind))
 	byte_order.write_u32_little_endian(into, SEGMENT_FORWARDING_AT, u32(space.forwarding))
 	byte_order.write_u32_little_endian(into, SEGMENT_SPACE_AT, space_number)
@@ -436,6 +424,9 @@ segment_check :: proc "contextless" (
 	if len(bytes) < SEGMENT_HEAD_BYTES + SEGMENT_TAIL_BYTES {
 		return {}, 0, false
 	}
+	if !format_header.accepted(format_header.header_read(bytes, .Collector_Segment)) {
+		return {}, 0, false
+	}
 	count_word := byte_order.read_u64_little_endian(bytes, SEGMENT_RECORD_COUNT_AT)
 	if count_word < 1 || count_word > SPACE_SEGMENT_RECORDS {
 		return {}, 0, false
@@ -548,8 +539,7 @@ space_index_persist :: proc "contextless" (store: ^Space_Store) -> Space_Refusal
 		return .Memory_Refused
 	}
 	bytes := store.index_bytes
-	copy(bytes[SPACE_INDEX_MAGIC_AT:][:8], SPACE_INDEX_MAGIC)
-	byte_order.write_u32_little_endian(bytes, SPACE_INDEX_VERSION_AT, SPACE_INDEX_VERSION)
+	format_header.header_write(bytes, .Collector_Space_Index)
 	copy(bytes[SPACE_INDEX_IDENTIFIER_AT:][:COLLECTOR_IDENTIFIER_SIZE], store.identifier[:])
 	count: u32 = 0
 	at := SPACE_INDEX_HEAD_BYTES
@@ -633,7 +623,8 @@ space_index_load :: proc "contextless" (store: ^Space_Store) -> Space_Refusal {
 	}
 	// The index of an older release names its principal by its slot: it is
 	// refused whole, and so are the segments that it names.
-	if len(bytes) >= SPACE_INDEX_VERSION_AT + 4 && string(bytes[SPACE_INDEX_MAGIC_AT:][:8]) == SPACE_INDEX_MAGIC && byte_order.read_u32_little_endian(bytes, SPACE_INDEX_VERSION_AT) == OLDER_SPACE_INDEX_VERSION {
+	index_reading := format_header.header_read(bytes, .Collector_Space_Index)
+	if index_reading.refusal == .Other_Version && index_reading.found_version >= 1 && index_reading.found_version < format_header.identity(.Collector_Space_Index).version {
 		return .Older_Format
 	}
 	if len(bytes) < SPACE_INDEX_HEAD_BYTES + blake3.HASH_SIZE {
@@ -648,7 +639,7 @@ space_index_load :: proc "contextless" (store: ^Space_Store) -> Space_Refusal {
 	if string(index_hash[:]) != string(bytes[hash_at:]) {
 		return .Store_Damaged
 	}
-	if string(bytes[SPACE_INDEX_MAGIC_AT:][:8]) != SPACE_INDEX_MAGIC || byte_order.read_u32_little_endian(bytes, SPACE_INDEX_VERSION_AT) != SPACE_INDEX_VERSION {
+	if !format_header.accepted(index_reading) {
 		return .Store_Damaged
 	}
 	// The index of another principal, or of no identifier: never read.

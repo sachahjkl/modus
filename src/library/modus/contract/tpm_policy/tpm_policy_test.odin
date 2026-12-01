@@ -4,6 +4,7 @@ package tpm_policy
 
 import "base:runtime"
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import ed25519 "core:crypto/ed25519"
@@ -54,7 +55,7 @@ make_signed_policy :: proc(
 	pcr7_digest: [TPM_POLICY_DIGEST_SIZE]u8,
 ) -> Authorized_Policy_Envelope {
 	env := Authorized_Policy_Envelope {
-		version                = TPM_POLICY_FORMAT_VERSION,
+		version                = format_header.identity(.Authorized_Tpm_Policy).version,
 		kind                   = kind,
 		key_number             = key_number,
 		version_floor          = version_floor,
@@ -72,7 +73,7 @@ make_signed_policy :: proc(
 @(test)
 storage_hierarchy_auth_seal_refusals_and_round_trip :: proc(t: ^testing.T) {
 	seal := Storage_Hierarchy_Auth_Seal {
-		version                   = TPM_POLICY_FORMAT_VERSION,
+		version                   = format_header.identity(.Storage_Authorization_Seal).version,
 		persistent_storage_handle = 0x8100_0001,
 		policy_digest             = test_digest(1),
 		auth_value                = test_digest(2),
@@ -137,10 +138,12 @@ storage_hierarchy_auth_seal_refusals_and_round_trip :: proc(t: ^testing.T) {
 	_, magic_ref := storage_auth_seal_decode(bad_magic[:])
 	testing.expect_value(t, magic_ref, Tpm_Policy_Refusal.Bad_Magic)
 
-	bad_ver := wire
-	byte_order.write_u32_little_endian(bad_ver[:], 8, 9)
-	_, ver_ref := storage_auth_seal_decode(bad_ver[:])
-	testing.expect_value(t, ver_ref, Tpm_Policy_Refusal.Unsupported_Version)
+	for version in ([]u32{0, format_header.identity(.Storage_Authorization_Seal).version - 1, format_header.identity(.Storage_Authorization_Seal).version + 1, max(u32)}) {
+		bad_ver := wire
+		byte_order.write_u32_little_endian(bad_ver[:], format_header.VERSION_OFFSET, version)
+		_, ver_ref := storage_auth_seal_decode(bad_ver[:])
+		testing.expect_value(t, ver_ref, Tpm_Policy_Refusal.Unsupported_Version)
+	}
 
 	bad_res := wire
 	byte_order.write_u32_little_endian(bad_res[:], 12, 1)
@@ -163,6 +166,16 @@ authorized_policy_refusals_and_pcr7_transition :: proc(t: ^testing.T) {
 	testing.expect_value(t, enc_ref, Tpm_Policy_Refusal.None)
 	testing.expect_value(t, written, AUTHORIZED_POLICY_WIRE_SIZE)
 
+	for version in ([]u32{0, format_header.identity(.Authorized_Tpm_Policy).version - 1, format_header.identity(.Authorized_Tpm_Policy).version + 1, max(u32)}) {
+		bad_version := wire
+		byte_order.write_u32_little_endian(bad_version[:], format_header.VERSION_OFFSET, version)
+		_, version_refusal := authorized_policy_decode(bad_version[:])
+		testing.expect_value(t, version_refusal, Tpm_Policy_Refusal.Unsupported_Version)
+	}
+	bad_envelope_magic := wire
+	bad_envelope_magic[7] ~= 0x01
+	_, envelope_magic_refusal := authorized_policy_decode(bad_envelope_magic[:])
+	testing.expect_value(t, envelope_magic_refusal, Tpm_Policy_Refusal.Bad_Magic)
 	decoded, dec_ref := authorized_policy_decode(wire[:])
 	testing.expect_value(t, dec_ref, Tpm_Policy_Refusal.None)
 	testing.expect_value(t, decoded, env_v3)

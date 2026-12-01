@@ -102,7 +102,10 @@ validate_refuses_a_damaged_resource :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem.kind, Problem_Kind.Too_Short)
 	Damage :: enum {
 		Magic,
+		Magic_Last_Byte,
 		Version,
+		Version_Zero,
+		Version_Largest,
 		Size_Above,
 		Size_Below,
 		Count_Zero,
@@ -120,7 +123,10 @@ validate_refuses_a_damaged_resource :: proc(t: ^testing.T) {
 	}
 	expected := [Damage]Problem_Kind {
 		.Magic                          = .Bad_Magic,
+		.Magic_Last_Byte                = .Bad_Magic,
 		.Version                        = .Bad_Version,
+		.Version_Zero                   = .Bad_Version,
+		.Version_Largest                = .Bad_Version,
 		.Size_Above                     = .Bad_Size,
 		.Size_Below                     = .Bad_Size,
 		.Count_Zero                     = .Bad_Count,
@@ -143,9 +149,15 @@ validate_refuses_a_damaged_resource :: proc(t: ^testing.T) {
 		checked := bytes
 		switch damage {
 		case .Magic:
-			header.magic ~= 1
+			header.format.magic[0] ~= 1
+		case .Magic_Last_Byte:
+			header.format.magic[7] ~= 1
 		case .Version:
-			header.version = VERSION + 1
+			header.format.version += 1
+		case .Version_Zero:
+			header.format.version = 0
+		case .Version_Largest:
+			header.format.version = max(u32)
 		case .Size_Above:
 			header.file_size += 1
 		case .Size_Below:

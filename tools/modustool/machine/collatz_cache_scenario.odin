@@ -3,7 +3,7 @@
 //
 // Starts one ephemeral host QUIC object cache on 127.0.0.1:0 authorizing a
 // deterministic test-only Ed25519 publisher key, then runs two machines on
-// separate fresh STORAGE7 data disks seeded only with `collatz` sources:
+// separate fresh data disks seeded only with `collatz` sources:
 //
 //   1. Builder machine: builds `collatz` with `recipes.build_lexicon("build_only")`,
 //      delivers and executes `collatz.steps(27)` (111) and `collatz.steps(0)` (-1),
@@ -200,7 +200,7 @@ collatz_cache_steps_free :: proc(steps: []Step, allocator := context.allocator) 
 }
 
 // collatz_cache_prepare reads src/outside/lexicons/collatz, writes two fresh
-// STORAGE7 data disks (builder and consumer) seeded only with the collatz
+// data disks (builder and consumer) seeded only with the collatz
 // source store, and starts one empty ephemeral QUIC object cache on 127.0.0.1:0
 // authorizing a deterministic test-only Ed25519 publisher key.
 collatz_cache_prepare :: proc() -> (fixture: ^Collatz_Cache_Fixture, ok: bool) {
@@ -238,12 +238,12 @@ collatz_cache_prepare :: proc() -> (fixture: ^Collatz_Cache_Fixture, ok: bool) {
 	}
 	fixture.builder_disk_path = fmt.aprintf("%s/collatz_builder_disk.img", work_dir)
 	if !build.data_disk_write_stores(fixture.builder_disk_path, stores[:], build.DATA_DISK_SIZE) {
-		fmt.eprintln("modustool: collatz_cache: cannot write builder STORAGE7 data disk")
+		fmt.eprintln("modustool: collatz_cache: cannot write builder data disk")
 		return nil, false
 	}
 	fixture.consumer_disk_path = fmt.aprintf("%s/collatz_consumer_disk.img", work_dir)
 	if !build.data_disk_write_stores(fixture.consumer_disk_path, stores[:], build.DATA_DISK_SIZE) {
-		fmt.eprintln("modustool: collatz_cache: cannot write consumer STORAGE7 data disk")
+		fmt.eprintln("modustool: collatz_cache: cannot write consumer data disk")
 		return nil, false
 	}
 

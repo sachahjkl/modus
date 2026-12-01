@@ -12,15 +12,16 @@
 //     is ever silently overwritten by last-writer-wins.
 package machine_mesh
 
+import "modus:contract/format_header"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import "modus:contract/enum_word"
 import "modus:contract/tree_hash"
 
-// Wire magic, version, and frame header size for store sync frames.
-SYNC_WIRE_MAGIC :: [4]u8{'M', 'S', 'Y', 'N'}
-SYNC_WIRE_VERSION :: u8(1)
-SYNC_FRAME_HEADER_SIZE :: 12
+// Format property: the frame header of store sync frames: the row
+// Store_Sync_Message of format_header, the kind, three zero bytes and the
+// length of the body.
+SYNC_FRAME_HEADER_SIZE :: format_header.HEADER_SIZE + 1 + 3 + 4
 
 // Domain separation contexts for deterministic version node, conflict fork,
 // and conflict value hashes.
@@ -48,7 +49,7 @@ SYNC_REFUSAL_BODY_SIZE :: blake3.HASH_SIZE + 1 + 3
 
 MAX_SYNC_BODY_BYTES :: SYNC_SEND_OBJECT_HEADER_SIZE + SYNC_CHUNK_BYTES
 
-#assert(SYNC_FRAME_HEADER_SIZE == 12)
+#assert(SYNC_FRAME_HEADER_SIZE == 20)
 #assert(SYNC_HEADS_OFFER_HEADER_SIZE == 68)
 #assert(SYNC_WANT_OBJECTS_HEADER_SIZE == 36)
 #assert(SYNC_SEND_OBJECT_HEADER_SIZE == 88)
@@ -334,13 +335,10 @@ sync_frame_encode :: proc "contextless" (frame: ^Sync_Frame, output: []u8) -> (w
 	if len(output) < total_size {
 		return 0, .Buffer_Too_Small
 	}
-	magic := SYNC_WIRE_MAGIC
-	copy(output[0:4], magic[:])
-	output[4] = SYNC_WIRE_VERSION
-	output[5] = u8(kind)
-	output[6] = 0
-	output[7] = 0
-	byte_order.write_u32_little_endian(output, 8, u32(body_length))
+	format_header.header_write(output, .Store_Sync_Message)
+	output[12] = u8(kind)
+	output[13], output[14], output[15] = 0, 0, 0
+	byte_order.write_u32_little_endian(output, 16, u32(body_length))
 	body := output[SYNC_FRAME_HEADER_SIZE:total_size]
 	copy(body[0:32], frame.store_id[:])
 	switch kind {
@@ -385,29 +383,27 @@ sync_frame_encode :: proc "contextless" (frame: ^Sync_Frame, output: []u8) -> (w
 	return total_size, .None
 }
 
-// sync_frame_inspect_header validates the 12-byte sync frame header and returns
+// sync_frame_inspect_header validates the 20-byte sync frame header and returns
 // the expected body length so stream readers can bound frame reads up front.
 sync_frame_inspect_header :: proc "contextless" (header: []u8) -> (kind: Sync_Frame_Kind, body_length: int, refusal: Sync_Wire_Refusal) {
 	if len(header) < SYNC_FRAME_HEADER_SIZE {
 		return {}, 0, .Truncated
 	}
-	magic := SYNC_WIRE_MAGIC
-	for index in 0 ..< len(magic) {
-		if header[index] != magic[index] {
-			return {}, 0, .Bad_Magic
-		}
-	}
-	if header[4] != SYNC_WIRE_VERSION {
+	switch format_header.header_read(header, .Store_Sync_Message).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
+		return {}, 0, .Bad_Magic
+	case .Other_Version:
 		return {}, 0, .Unsupported_Version
 	}
-	checked_kind, kind_ok := sync_frame_kind_of_word(u64(header[5]))
+	checked_kind, kind_ok := sync_frame_kind_of_word(u64(header[12]))
 	if !kind_ok {
 		return {}, 0, .Bad_Frame_Kind
 	}
-	if header[6] != 0 || header[7] != 0 {
+	if header[13] != 0 || header[14] != 0 || header[15] != 0 {
 		return {}, 0, .Reserved_Nonzero
 	}
-	raw_body_length := byte_order.read_u32_little_endian(header, 8)
+	raw_body_length := byte_order.read_u32_little_endian(header, 16)
 	if u64(raw_body_length) > u64(MAX_SYNC_BODY_BYTES) {
 		return {}, 0, .Too_Large
 	}

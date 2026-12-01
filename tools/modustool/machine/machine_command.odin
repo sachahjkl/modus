@@ -3,13 +3,13 @@
 // test (docs/TOOLS.md, "The parts of the machine test").
 package machine
 
-import "core:encoding/endian"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import module "modus:contract/module"
 import "modus:contract/reference_screen"
 import "modus:contract/remote"
+import "modus:contract/format_header"
 import "modus:contract/store"
 import "modus:contract/timed_stream"
 import "modus:bochs_display"
@@ -635,28 +635,28 @@ disk_prepare :: proc(path: string, size: int, fresh: bool) -> bool {
 	return true
 }
 
-// root_blocks_have_older_format says if the magic words of root blocks 0 and 1
-// belong to an earlier storage format ("STORAGE1" to "STORAGE6") with neither
-// block holding the current format. Unrecognized bytes and blank disks give
-// false so an unknown file is never overwritten.
-root_blocks_have_older_format :: proc(block0_head, block1_head: []u8) -> bool {
-	m0, ok0 := endian.get_u64(block0_head, .Little)
-	m1, ok1 := endian.get_u64(block1_head, .Little)
-	if (ok0 && m0 == store.ROOT_MAGIC) || (ok1 && m1 == store.ROOT_MAGIC) {
+// root_blocks_have_other_format_version says if the format header of root
+// block 0 or 1 holds the magic of the root of the data disk with another
+// version, and neither holds this version. Other bytes and blank disks give
+// false, so an unknown file is never overwritten.
+root_blocks_have_other_format_version :: proc(block0_head, block1_head: []u8) -> bool {
+	first := format_header.header_read(block0_head, .Store_Root)
+	second := format_header.header_read(block1_head, .Store_Root)
+	if format_header.accepted(first) || format_header.accepted(second) {
 		return false
 	}
-	return (ok0 && store.root_magic_older(m0)) || (ok1 && store.root_magic_older(m1))
+	return first.refusal == .Other_Version || second.refusal == .Other_Version
 }
 
-// data_disk_has_older_format reads the first 8 bytes of root blocks 0 and 1 of
-// an existing disk image and reports whether it uses an older storage format.
-data_disk_has_older_format :: proc(path: string) -> bool {
+// data_disk_has_other_format_version reads the format headers of root blocks
+// 0 and 1 of an existing disk image and says if they hold another version.
+data_disk_has_other_format_version :: proc(path: string) -> bool {
 	file, open_error := os.open(path, {.Read})
 	if open_error != nil {
 		return false
 	}
 	defer os.close(file)
-	head: [store.BLOCK_SIZE + size_of(u64)]u8
+	head: [store.BLOCK_SIZE + format_header.HEADER_SIZE]u8
 	total := 0
 	for total < len(head) {
 		count, read_error := os.read(file, head[total:])
@@ -667,18 +667,18 @@ data_disk_has_older_format :: proc(path: string) -> bool {
 			break
 		}
 	}
-	block0 := head[:min(total, size_of(u64))]
+	block0 := head[:min(total, format_header.HEADER_SIZE)]
 	block1 := total > store.BLOCK_SIZE ? head[store.BLOCK_SIZE:total] : nil
-	return root_blocks_have_older_format(block0, block1)
+	return root_blocks_have_other_format_version(block0, block1)
 }
 
 // run_data_disk_prepare prepares the persistent data disk for interactive
-// `modustool run` sessions. Before 1.0, storage refuses disks of earlier
-// formats, so an obsolete local data disk is replaced with a fresh zeroed disk
-// instead of leaving settings and stores unwritable.
+// `modustool run` sessions. Before 1.0, storage refuses a disk of another
+// version of its format, so such a local data disk is replaced with a fresh
+// zeroed disk instead of leaving settings and stores unwritable.
 run_data_disk_prepare :: proc(path: string, size: int) -> bool {
-	if os.exists(path) && data_disk_has_older_format(path) {
-		fmt.printfln("modustool: %s uses an older storage format; replacing it with a fresh disk", path)
+	if os.exists(path) && data_disk_has_other_format_version(path) {
+		fmt.printfln("modustool: %s holds another version of the format of the data disk; replacing it with a fresh disk", path)
 		return disk_prepare(path, size, true)
 	}
 	return disk_prepare(path, size, false)

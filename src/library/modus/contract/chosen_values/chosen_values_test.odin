@@ -3,6 +3,7 @@
 package chosen_values
 
 import "core:testing"
+import "modus:contract/format_header"
 
 // A record of nothing is the empty record: a principal who chose nothing.
 @(test)
@@ -32,6 +33,22 @@ a_damaged_record_is_refused_whole :: proc(t: ^testing.T) {
 	other[0] ~= 1
 	_, magic := read_record(other[:])
 	testing.expect_value(t, magic, Record_Problem.Bad_Magic)
+	other = good
+	other[7] ~= 1
+	_, magic = read_record(other[:])
+	testing.expect_value(t, magic, Record_Problem.Bad_Magic)
+	// Another version: 0, the one before, the next one, the largest u32.
+	for version in ([?]u32{0, format_header.identity(.Chosen_Values).version - 1, format_header.identity(.Chosen_Values).version + 1, max(u32)}) {
+		other_version := good
+		write_u32(other_version[format_header.VERSION_OFFSET:], version)
+		_, version_problem := read_record(other_version[:])
+		testing.expect_value(t, version_problem, Record_Problem.Other_Version)
+	}
+	// The reserved word of the header.
+	reserved_header := good
+	reserved_header[RESERVED_OFFSET] = 1
+	_, reserved_header_problem := read_record(reserved_header[:])
+	testing.expect_value(t, reserved_header_problem, Record_Problem.Reserved_Not_Zero)
 	// A reserved byte of an entry, at the first and the last place.
 	for place in ([?]int{NAME_SIZE + 1, NAME_SIZE + 7}) {
 		reserved := good
@@ -49,7 +66,7 @@ a_damaged_record_is_refused_whole :: proc(t: ^testing.T) {
 	// Text bytes that no entry covers, and a length of texts past the bytes.
 	for text_bytes in ([?]u32{1, max(u32)}) {
 		loose := good
-		loose[12], loose[13], loose[14], loose[15] = u8(text_bytes), u8(text_bytes >> 8), u8(text_bytes >> 16), u8(text_bytes >> 24)
+		write_u32(loose[TEXT_BYTES_OFFSET:], text_bytes)
 		with_room: [len(good) + 1]u8
 		copy(with_room[:], loose[:])
 		_, loose_problem := read_record(with_room[:])
@@ -58,7 +75,7 @@ a_damaged_record_is_refused_whole :: proc(t: ^testing.T) {
 	// A count one past the bytes, and the largest count.
 	for count in ([?]u32{3, max(u32)}) {
 		past := good
-		past[8], past[9], past[10], past[11] = u8(count), u8(count >> 8), u8(count >> 16), u8(count >> 24)
+		write_u32(past[COUNT_OFFSET:], count)
 		_, count_problem := read_record(past[:])
 		testing.expect_value(t, count_problem, Record_Problem.Count_Past_Bytes)
 	}

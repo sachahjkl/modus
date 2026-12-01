@@ -7,11 +7,11 @@ package interface_language_pack
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 
-// Format property: 8-byte ASCII magics for language and script-font manifests.
-LANGUAGE_PACK_MANIFEST_MAGIC :: [8]u8{'M', 'O', 'D', 'L', 'P', 'K', '0', '1'}
-SCRIPT_FONT_MANIFEST_MAGIC :: [8]u8{'M', 'O', 'D', 'S', 'F', 'P', '0', '1'}
-PACK_MANIFEST_VERSION :: u32(1)
+// The magics and the versions of the two manifests are the rows
+// Language_Pack_Manifest and Script_Font_Manifest of format_header.
+// Format property: the format header, then three words of 4 bytes.
 PACK_MANIFEST_HEADER_SIZE :: 24
 LANGUAGE_PACK_ENTRY_SIZE :: 80
 SCRIPT_FONT_ENTRY_SIZE :: 48
@@ -127,11 +127,7 @@ language_pack_manifest_encode :: proc "contextless" (manifest: ^Language_Pack_Ma
 		}
 	}
 
-	magic := LANGUAGE_PACK_MANIFEST_MAGIC
-	for i in 0 ..< 8 {
-		out[i] = magic[i]
-	}
-	byte_order.write_u32_little_endian(out, 8, PACK_MANIFEST_VERSION)
+	format_header.header_write(out, .Language_Pack_Manifest)
 	byte_order.write_u32_little_endian(out, 12, manifest.cldr_version)
 	byte_order.write_u32_little_endian(out, 16, manifest.entry_count)
 	byte_order.write_u32_little_endian(out, 20, u32(total))
@@ -160,13 +156,11 @@ language_pack_manifest_decode :: proc "contextless" (bytes: []u8, manifest: ^Lan
 	if manifest == nil || len(bytes) < PACK_MANIFEST_HEADER_SIZE {
 		return .Buffer_Too_Small
 	}
-	magic := LANGUAGE_PACK_MANIFEST_MAGIC
-	for i in 0 ..< 8 {
-		if bytes[i] != magic[i] {
-			return .Bad_Magic
-		}
-	}
-	if byte_order.read_u32_little_endian(bytes, 8) != PACK_MANIFEST_VERSION {
+	switch format_header.header_read(bytes, .Language_Pack_Manifest).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
+		return .Bad_Magic
+	case .Other_Version:
 		return .Unsupported_Version
 	}
 	cldr_ver := byte_order.read_u32_little_endian(bytes, 12)
@@ -253,11 +247,7 @@ script_font_manifest_encode :: proc "contextless" (manifest: ^Script_Font_Pack_M
 		}
 	}
 
-	magic := SCRIPT_FONT_MANIFEST_MAGIC
-	for i in 0 ..< 8 {
-		out[i] = magic[i]
-	}
-	byte_order.write_u32_little_endian(out, 8, PACK_MANIFEST_VERSION)
+	format_header.header_write(out, .Script_Font_Manifest)
 	byte_order.write_u32_little_endian(out, 12, manifest.unicode_version)
 	byte_order.write_u32_little_endian(out, 16, manifest.entry_count)
 	byte_order.write_u32_little_endian(out, 20, u32(total))
@@ -280,13 +270,11 @@ script_font_manifest_decode :: proc "contextless" (bytes: []u8, manifest: ^Scrip
 	if manifest == nil || len(bytes) < PACK_MANIFEST_HEADER_SIZE {
 		return .Buffer_Too_Small
 	}
-	magic := SCRIPT_FONT_MANIFEST_MAGIC
-	for i in 0 ..< 8 {
-		if bytes[i] != magic[i] {
-			return .Bad_Magic
-		}
-	}
-	if byte_order.read_u32_little_endian(bytes, 8) != PACK_MANIFEST_VERSION {
+	switch format_header.header_read(bytes, .Script_Font_Manifest).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
+		return .Bad_Magic
+	case .Other_Version:
 		return .Unsupported_Version
 	}
 	unicode_ver := byte_order.read_u32_little_endian(bytes, 12)

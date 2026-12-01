@@ -19,6 +19,7 @@ package disk_process
 // See [disk grant table](term:disk-grant-table) and [nickname](term:nickname).
 
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 import "modus:contract/remote"
 import "modus:contract/start_grant"
@@ -523,12 +524,10 @@ row_persists :: proc "contextless" (table: ^Grant_Table, row: ^Grant_Row) -> boo
 
 // The persisted table: the object that the root service keeps in a store
 // of the principal. Each number is little-endian.
-TABLE_MAGIC :: "DISKGRNT" // The first 8 bytes.
-TABLE_FORMAT :: u32(5) // A table of another format number is refused.
+// The table starts with the row Disk_Grant_Table of format_header
+// ("DISKGRNT" and the version). A table of another version is refused.
 KEY_SIZE :: 32 // The bytes of the key of the tag.
 TAG_SIZE :: 32 // The bytes of the tag: keyed BLAKE2b with an output of 32 bytes.
-TABLE_OFFSET_MAGIC :: 0 // 8 bytes.
-TABLE_OFFSET_FORMAT :: 8 // u32.
 TABLE_OFFSET_COUNT :: 12 // u8: the rows that follow, ROW_CAPACITY at most.
 TABLE_OFFSET_SETTING :: 13 // u8: 1 when the global setting is to forget, else 0.
 TABLE_OFFSET_CLIENT_KEY_COUNT :: 14 // u8: the client key rows after the disk grant rows, CLIENT_KEY_CAPACITY at most.
@@ -677,8 +676,7 @@ table_tag_put :: proc "contextless" (key: ^[KEY_SIZE]u8, out: ^[TABLE_SIZE]u8) {
 // writes it; the principals service, which holds the key, adds the tag.
 table_body_encode :: proc "contextless" (table: ^Grant_Table, out: ^[TABLE_SIZE]u8) {
 	out^ = {}
-	copy(out^[TABLE_OFFSET_MAGIC:][:8], TABLE_MAGIC)
-	byte_order.write_u32_little_endian(out^[TABLE_OFFSET_FORMAT:], 0, TABLE_FORMAT)
+	format_header.header_write(out^[:], .Disk_Grant_Table)
 	out^[TABLE_OFFSET_SETTING] = table.forget_by_default ? 1 : 0
 	count := 0
 	for &row in table.rows[:clamp(table.count, 0, ROW_CAPACITY)] {
@@ -748,10 +746,11 @@ table_decode_kept :: proc "contextless" (bytes: []u8, key: ^[KEY_SIZE]u8, kept: 
 // each table that the principals service gives with it, so a table that the
 // disk could not give gives no row. The caller copied the bytes once.
 table_body_decode :: proc "contextless" (kept: ^[TABLE_SIZE]u8) -> (table: Grant_Table, problem: Table_File_Problem) {
-	if string(kept[TABLE_OFFSET_MAGIC:][:8]) != TABLE_MAGIC {
+	switch format_header.header_read(kept[:], .Disk_Grant_Table).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, .Wrong_Magic
-	}
-	if byte_order.read_u32_little_endian(kept[TABLE_OFFSET_FORMAT:], 0) != TABLE_FORMAT {
+	case .Other_Version:
 		return {}, .Wrong_Format
 	}
 	count := int(kept[TABLE_OFFSET_COUNT])

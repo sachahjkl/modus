@@ -21,45 +21,29 @@ package tpm_attestation
 
 import "modus:contract/byte_order"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 
-// The format of both payloads. A new layout is a new format, refused by a
-// reader of this one. Format 1 had no record digest in the pin of the
-// machine key, and no announced digest.
-PIN_RECORD_FORMAT :: u16(2)
-// The format of the payload of a principal file pin. Format 4 adds
-// Principal_Pin_State (`Active` vs `Free`, carrying "free, generation g"
-// after deliberate removal); older formats 2 and 3 are refused as unknown.
-PRINCIPAL_FILE_PIN_FORMAT :: u16(4)
-
-// The magics of the two payloads, and the texts of their checksums. Two
-// texts keep a payload of one kind from passing the checksum of the other.
-MACHINE_KEY_PIN_MAGIC :: "MODUSMKP"
+// Each payload starts with its row of format_header: Machine_Key_Pin
+// ("MODUSMKP") and Principal_File_Pin ("MODUSPFP"). A new layout is a new
+// version, refused by a reader of this one. The texts of their checksums
+// keep a payload of one kind from passing the checksum of the other.
 MACHINE_KEY_PIN_DOMAIN :: "MODUS_MACHINE_KEY_PIN_V2"
-PRINCIPAL_FILE_PIN_MAGIC :: "MODUSPFP"
 PRINCIPAL_FILE_PIN_DOMAIN :: "MODUS_PRINCIPAL_FILE_PIN_V4"
 
-// The bytes of the first word of a record of the machine key: its magic,
-// which names its form.
-MACHINE_KEY_RECORD_MAGIC_SIZE :: 8
-
-// The layout of the payload of the machine key pin.
-MACHINE_KEY_PIN_OFFSET_MAGIC :: 0
-MACHINE_KEY_PIN_OFFSET_FORMAT :: 8
-MACHINE_KEY_PIN_OFFSET_FORM :: 10
-MACHINE_KEY_PIN_OFFSET_RESERVED :: 11
-MACHINE_KEY_PIN_OFFSET_EPOCH :: 12
-MACHINE_KEY_PIN_OFFSET_RECORD_DIGEST :: 20
+// The layout of the payload of the machine key pin, after its format header.
+MACHINE_KEY_PIN_OFFSET_FORM :: format_header.HEADER_SIZE
+MACHINE_KEY_PIN_OFFSET_RESERVED :: MACHINE_KEY_PIN_OFFSET_FORM + 1
+MACHINE_KEY_PIN_OFFSET_EPOCH :: MACHINE_KEY_PIN_OFFSET_RESERVED + 1
+MACHINE_KEY_PIN_OFFSET_RECORD_DIGEST :: MACHINE_KEY_PIN_OFFSET_EPOCH + 8
 MACHINE_KEY_PIN_OFFSET_NEXT_DIGEST :: MACHINE_KEY_PIN_OFFSET_RECORD_DIGEST + SHA256_SIZE
 MACHINE_KEY_PIN_OFFSET_CHECKSUM :: MACHINE_KEY_PIN_OFFSET_NEXT_DIGEST + SHA256_SIZE
 MACHINE_KEY_PIN_RECORD_SIZE :: MACHINE_KEY_PIN_OFFSET_CHECKSUM + SHA256_SIZE
 
-// The layout of the payload of a principal file pin.
-PRINCIPAL_FILE_PIN_OFFSET_MAGIC :: 0
-PRINCIPAL_FILE_PIN_OFFSET_FORMAT :: 8
-PRINCIPAL_FILE_PIN_OFFSET_STATE :: 10 // u16: Principal_Pin_State (Active = 0, Free = 1).
-PRINCIPAL_FILE_PIN_OFFSET_PRINCIPAL :: 12
-PRINCIPAL_FILE_PIN_OFFSET_GENERATION :: 16
-PRINCIPAL_FILE_PIN_OFFSET_IDENTIFIER :: 24
+// The layout of the payload of a principal file pin, after its format header.
+PRINCIPAL_FILE_PIN_OFFSET_STATE :: format_header.HEADER_SIZE // u16: Principal_Pin_State (Active = 0, Free = 1).
+PRINCIPAL_FILE_PIN_OFFSET_PRINCIPAL :: PRINCIPAL_FILE_PIN_OFFSET_STATE + 2
+PRINCIPAL_FILE_PIN_OFFSET_GENERATION :: PRINCIPAL_FILE_PIN_OFFSET_PRINCIPAL + 4
+PRINCIPAL_FILE_PIN_OFFSET_IDENTIFIER :: PRINCIPAL_FILE_PIN_OFFSET_GENERATION + 8
 PRINCIPAL_FILE_PIN_OFFSET_DIGEST :: PRINCIPAL_FILE_PIN_OFFSET_IDENTIFIER + IDENTIFIER_SIZE
 PRINCIPAL_FILE_PIN_OFFSET_NEXT_DIGEST :: PRINCIPAL_FILE_PIN_OFFSET_DIGEST + SHA256_SIZE
 PRINCIPAL_FILE_PIN_OFFSET_CHECKSUM :: PRINCIPAL_FILE_PIN_OFFSET_NEXT_DIGEST + SHA256_SIZE
@@ -203,18 +187,21 @@ machine_key_form_of_word :: proc "contextless" (word: u64) -> (form: Machine_Key
 	return form, true
 }
 
-// machine_key_form_of_record_magic reads the first 8 bytes of a record of
-// the machine key as its form.
+// machine_key_form_of_record_magic reads the magic of a record of the
+// machine key as its form, whatever its version: the decoder of the form
+// then refuses another version.
 machine_key_form_of_record_magic :: proc "contextless" (record: []u8) -> (form: Machine_Key_Form, ok: bool) {
-	if len(record) < MACHINE_KEY_RECORD_MAGIC_SIZE {
-		return .None, false
+	// The form is named by the magic alone: the reader of the record checks
+	// its version at its own border.
+	has_magic :: proc "contextless" (record: []u8, format: format_header.Format) -> bool {
+		return len(record) >= format_header.MAGIC_SIZE && string(record[:format_header.MAGIC_SIZE]) == format_header.identity(format).magic
 	}
-	switch string(record[:MACHINE_KEY_RECORD_MAGIC_SIZE]) {
-	case "MACHINET":
+	switch {
+	case has_magic(record, .Machine_Tpm_Record):
 		return .MachineT, true
-	case "MACHINEP":
+	case has_magic(record, .Machine_Tpm_Passphrase_Record):
 		return .MachineP, true
-	case "MACHINEK":
+	case has_magic(record, .Machine_Key_Record):
 		return .MachineK, true
 	}
 	return .None, false
@@ -242,17 +229,18 @@ pin_checksum :: proc "contextless" (domain: string, covered: []u8) -> Digest {
 }
 
 @(private = "file")
-pin_payload_frame_check :: proc "contextless" (bytes: []u8, size: int, magic: string, domain: string, checksum_offset: int, format: u16 = PIN_RECORD_FORMAT) -> Pin_Refusal {
+pin_payload_frame_check :: proc "contextless" (bytes: []u8, size: int, format: format_header.Format, domain: string, checksum_offset: int) -> Pin_Refusal {
 	if len(bytes) < size {
 		return .Truncated
 	}
 	if len(bytes) > size {
 		return .Trailing_Bytes
 	}
-	if string(bytes[:len(magic)]) != magic {
+	switch format_header.header_read(bytes, format).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return .Bad_Magic
-	}
-	if byte_order.read_u16_big_endian(bytes, len(magic)) != format {
+	case .Other_Version:
 		return .Unknown_Format
 	}
 	expected := pin_checksum(domain, bytes[:checksum_offset])
@@ -296,8 +284,7 @@ machine_key_pin_encode :: proc "contextless" (pin: Machine_Key_Pin, out: []u8) -
 	}
 	payload := out[:MACHINE_KEY_PIN_RECORD_SIZE]
 	record_digest, next_digest := pin.record_digest, pin.next_digest
-	copy(payload[MACHINE_KEY_PIN_OFFSET_MAGIC:], MACHINE_KEY_PIN_MAGIC)
-	byte_order.write_u16_big_endian(payload, MACHINE_KEY_PIN_OFFSET_FORMAT, PIN_RECORD_FORMAT)
+	format_header.header_write(payload, .Machine_Key_Pin)
 	payload[MACHINE_KEY_PIN_OFFSET_FORM] = u8(pin.form)
 	payload[MACHINE_KEY_PIN_OFFSET_RESERVED] = 0
 	byte_order.write_u64_big_endian(payload, MACHINE_KEY_PIN_OFFSET_EPOCH, pin.epoch)
@@ -311,7 +298,7 @@ machine_key_pin_encode :: proc "contextless" (pin: Machine_Key_Pin, out: []u8) -
 // machine_key_pin_decode reads the payload of a pin, as the TPM index gave
 // it. The bytes come from a device that another system can write.
 machine_key_pin_decode :: proc "contextless" (bytes: []u8) -> (pin: Machine_Key_Pin, refusal: Pin_Refusal) {
-	refusal = pin_payload_frame_check(bytes, MACHINE_KEY_PIN_RECORD_SIZE, MACHINE_KEY_PIN_MAGIC, MACHINE_KEY_PIN_DOMAIN, MACHINE_KEY_PIN_OFFSET_CHECKSUM)
+	refusal = pin_payload_frame_check(bytes, MACHINE_KEY_PIN_RECORD_SIZE, .Machine_Key_Pin, MACHINE_KEY_PIN_DOMAIN, MACHINE_KEY_PIN_OFFSET_CHECKSUM)
 	if refusal != .None {
 		return {}, refusal
 	}
@@ -372,7 +359,7 @@ machine_key_pin_advance :: proc "contextless" (current: Machine_Key_Pin, propose
 // current digest or the announced one. Not_Pinned leaves the decision to
 // the caller: a machine before its first pin.
 machine_key_record_matches_pin :: proc "contextless" (pin: Machine_Key_Pin, record: []u8) -> (match: Pin_Match, refusal: Pin_Refusal) {
-	if len(record) < MACHINE_KEY_RECORD_MAGIC_SIZE {
+	if len(record) < format_header.MAGIC_SIZE {
 		return .Current, .Truncated
 	}
 	form, form_ok := machine_key_form_of_record_magic(record)
@@ -475,8 +462,7 @@ principal_file_pin_encode :: proc "contextless" (pin: Principal_File_Pin, out: [
 	}
 	payload := out[:PRINCIPAL_FILE_PIN_RECORD_SIZE]
 	digest, next_digest := pin.file_digest, pin.next_digest
-	copy(payload[PRINCIPAL_FILE_PIN_OFFSET_MAGIC:], PRINCIPAL_FILE_PIN_MAGIC)
-	byte_order.write_u16_big_endian(payload, PRINCIPAL_FILE_PIN_OFFSET_FORMAT, PRINCIPAL_FILE_PIN_FORMAT)
+	format_header.header_write(payload, .Principal_File_Pin)
 	byte_order.write_u16_big_endian(payload, PRINCIPAL_FILE_PIN_OFFSET_STATE, u16(pin.state))
 	byte_order.write_u32_big_endian(payload, PRINCIPAL_FILE_PIN_OFFSET_PRINCIPAL, pin.principal)
 	byte_order.write_u64_big_endian(payload, PRINCIPAL_FILE_PIN_OFFSET_GENERATION, pin.generation)
@@ -524,7 +510,7 @@ principal_file_pin_fields_check :: proc "contextless" (pin: Principal_File_Pin) 
 // principal_file_pin_decode reads the payload of a pin, as the TPM index
 // gave it.
 principal_file_pin_decode :: proc "contextless" (bytes: []u8) -> (pin: Principal_File_Pin, refusal: Pin_Refusal) {
-	refusal = pin_payload_frame_check(bytes, PRINCIPAL_FILE_PIN_RECORD_SIZE, PRINCIPAL_FILE_PIN_MAGIC, PRINCIPAL_FILE_PIN_DOMAIN, PRINCIPAL_FILE_PIN_OFFSET_CHECKSUM, PRINCIPAL_FILE_PIN_FORMAT)
+	refusal = pin_payload_frame_check(bytes, PRINCIPAL_FILE_PIN_RECORD_SIZE, .Principal_File_Pin, PRINCIPAL_FILE_PIN_DOMAIN, PRINCIPAL_FILE_PIN_OFFSET_CHECKSUM)
 	if refusal != .None {
 		return {}, refusal
 	}

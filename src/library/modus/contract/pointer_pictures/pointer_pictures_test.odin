@@ -2,6 +2,7 @@
 #+build !modus
 package pointer_pictures
 
+import "modus:contract/format_header"
 import "core:testing"
 
 // sample_file makes a valid file: the arrow at the sizes 4 and 8, one frame
@@ -30,7 +31,7 @@ sample_file :: proc(form_count: u32 = 1) -> []u8 {
 	offset := pixel_offset_for(u64(entry_count), len(pictures))
 	file := make([]u8, offset + pixel_size)
 	head := (^Header)(raw_data(file))
-	head^ = {magic = MAGIC, version = VERSION, shape_count = shape_count, picture_count = len(pictures), form_count = form_count, pixel_offset = offset, pixel_size = pixel_size, file_size = u64(len(file))}
+	head^ = {format = format_header.header_of(.Pointer_Pictures), shape_count = shape_count, picture_count = len(pictures), form_count = form_count, pixel_offset = offset, pixel_size = pixel_size, file_size = u64(len(file))}
 	copy(head.theme_name[:], "sample")
 	copy(head.license[:], "MIT")
 	copy(head.attribution[:], "made by the test")
@@ -166,8 +167,11 @@ picture_at :: proc(file: []u8, index: int) -> ^Picture_Entry {
 @(test)
 each_damaged_field_is_found :: proc(t: ^testing.T) {
 	damages := [?]Damage {
-		{"magic", proc(file: []u8) {head_of(file).magic += 1}, .Wrong_Magic, .Magic},
-		{"version", proc(file: []u8) {head_of(file).version = VERSION + 1}, .Wrong_Version, .Version},
+		{"magic", proc(file: []u8) {head_of(file).format.magic[0] += 1}, .Wrong_Magic, .Magic},
+		{"magic last byte", proc(file: []u8) {head_of(file).format.magic[7] += 1}, .Wrong_Magic, .Magic},
+		{"version", proc(file: []u8) {head_of(file).format.version += 1}, .Wrong_Version, .Version},
+		{"version 0", proc(file: []u8) {head_of(file).format.version = 0}, .Wrong_Version, .Version},
+		{"version largest", proc(file: []u8) {head_of(file).format.version = max(u32)}, .Wrong_Version, .Version},
 		{"form_count 0", proc(file: []u8) {head_of(file).form_count = 0}, .Zero, .Form_Count},
 		{"form_count too many", proc(file: []u8) {head_of(file).form_count = FORM_COUNT_LIMIT + 1}, .Too_Many, .Form_Count},
 		{"file_size", proc(file: []u8) {head_of(file).file_size -= 4}, .Wrong_Size, .File_Size},
@@ -246,6 +250,6 @@ the_sentence_of_a_problem :: proc(t: ^testing.T) {
 	buffer: [256]u8
 	text := sentence({kind = .Hot_Spot_Outside, part = .Pictures, field = .Hot_Spot_X, index = 3, value = 40, limit = 31}, buffer[:])
 	testing.expect_value(t, text, "the picture table, entry 3: hot_spot_x is not a pixel of the picture (value 40, limit 31)")
-	text = sentence({kind = .Wrong_Magic, part = .Header, field = .Magic, value = 7, limit = u64(MAGIC)}, buffer[:])
+	text = sentence({kind = .Wrong_Magic, part = .Header, field = .Magic, value = 7, limit = transmute(u64)format_header.header_of(.Pointer_Pictures).magic}, buffer[:])
 	testing.expect_value(t, text, "the header: magic is not the magic \"POINTERS\" (value 7, limit 6003937481631289168)")
 }

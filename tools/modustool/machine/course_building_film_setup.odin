@@ -2,7 +2,7 @@
 // signed QUIC object cache for `modustool film course_building`
 // (src/md/infrastructure/course_building_film.md; docs/COURSE_BUILDING.md).
 //
-// Writes a lightweight STORAGE7 data disk containing the `"calc"` lexicon
+// Writes a lightweight data disk containing the `"calc"` lexicon
 // (`main.c` and `lexicon.lex`), starts an empty ephemeral host QUIC cache
 // server on 127.0.0.1:0 authorizing a deterministic test-only Ed25519
 // publisher key (so Lesson 5 publishes live objects and a signed realisation
@@ -140,7 +140,7 @@ course_building_film_steps_free :: proc(steps: []Step, allocator := context.allo
 	delete(steps, allocator)
 }
 
-// course_building_film_prepare writes the STORAGE7 data disk with the `"calc"`
+// course_building_film_prepare writes the data disk with the `"calc"`
 // lexicon and starts an empty ephemeral QUIC object cache on 127.0.0.1:0
 // authorizing the deterministic test-only publisher key.
 course_building_film_prepare :: proc() -> (fixture: ^Course_Building_Fixture, ok: bool) {
@@ -170,13 +170,13 @@ course_building_film_prepare :: proc() -> (fixture: ^Course_Building_Fixture, ok
 	calc_here := tutorial_tree_hash_of(calc_objects[:], nil) or_return
 	calc_recipe := tutorial_evaluate_lexicon_recipe(COURSE_BUILDING_CALC_LEXICON_LEX, calc_here, catalog_lex) or_return
 
-	// Write the lightweight STORAGE7 data disk holding only the `"calc"` source store.
+	// Write the lightweight data disk holding only the `"calc"` source store.
 	fixture.data_disk_path = fmt.aprintf("%s/course_building_data_disk.img", work_dir)
 	stores := [?]build.Data_Disk_Store{
 		{name = "calc", limit = 2048, objects = calc_objects[:]},
 	}
 	if !build.data_disk_write_stores(fixture.data_disk_path, stores[:], build.DATA_DISK_SIZE) {
-		fmt.eprintln("modustool: course_building: cannot write STORAGE7 data disk")
+		fmt.eprintln("modustool: course_building: cannot write data disk")
 		return nil, false
 	}
 

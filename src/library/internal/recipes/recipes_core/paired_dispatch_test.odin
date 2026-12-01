@@ -419,7 +419,7 @@ paired_dispatch_cache_only_build_only_and_verify_modes :: proc(t: ^testing.T) {
 	testing.expect_value(t, mesh.remote_calls, 0)
 	testing.expect_value(t, mesh.local_calls, 1)
 
-	// Verify succeeds when remote and local produce identical MODTREE2 output.
+	// Verify succeeds when remote and local produce identical content tree output.
 	hooks.mode = .Verify
 	res_agree := recipe_graph_dispatch_step(&table, spec, sandbox, &hooks, out_buf[:], verify_buf[:])
 	testing.expect_value(t, res_agree.outcome, Paired_Dispatch_Outcome.Verify_Agreed)

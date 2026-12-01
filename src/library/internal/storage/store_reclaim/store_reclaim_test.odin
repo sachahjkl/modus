@@ -2,6 +2,7 @@
 package store_reclaim
 
 import "core:testing"
+import "modus:contract/format_header"
 import "internal:storage/storage_mount"
 import block_tree "internal:storage/storage_object"
 import "internal:storage/storage_release"
@@ -10,7 +11,7 @@ import format "modus:contract/store"
 import "modus:principals"
 
 // ---------------------------------------------------------------------
-// In-memory STORAGE7 test disk with real Copy-on-Write commits and full
+// In-memory store test disk with real Copy-on-Write commits and full
 // storage_mount verification after every step.
 
 @(private = "file")
@@ -44,11 +45,11 @@ test_disk_init :: proc(d: ^Test_Disk) {
 	d.refs[0] = 1
 	d.refs[1] = 1
 	d.alloc_cursor = 2
-	d.store_page = {magic = format.STORE_TABLE_MAGIC}
+	d.store_page = {kind = u32(format.Block_Kind.Store_Table_Page)}
 	page_blk := disk_alloc_raw(d, storage_mount.STORE_TABLE_OWNER)
 	d.blocks[page_blk] = ((^Block)(&d.store_page))^
 	d.root = {
-		magic            = format.ROOT_MAGIC,
+		format            = format_header.header_of(.Store_Root),
 		generation       = 1,
 		disk_blocks      = TEST_DISK_BLOCKS,
 		store_page_count = 1,
@@ -301,7 +302,7 @@ ops_make :: proc(d: ^Test_Disk, direct_limit := 0) -> Ops {
 						return .Wrong
 					}
 					into^ = (^format.Object_Node)(&d.blocks[child.block])^
-					if format.check((^Block)(into)[:]) != child.check || into.header.magic != format.OBJECT_NODE_MAGIC || int(into.header.level) != level {
+					if format.check((^Block)(into)[:]) != child.check || into.header.kind != u32(format.Block_Kind.Object_Node) || int(into.header.level) != level {
 						d.wrong[child.block] = true
 						return .Wrong
 					}
@@ -347,7 +348,7 @@ add_clear_machine_store :: proc(d: ^Test_Disk, slot: int, name: string) {
 	dv := block_tree.block_value(&d.blocks[data_blk], 0)
 	leaf_blk := disk_alloc_raw(d, owner)
 	leaf := &d.blocks[leaf_blk]
-	(^format.Tree_Header)(leaf)^ = {level = 0, count = 1, magic = format.NODE_MAGIC}
+	(^format.Tree_Header)(leaf)^ = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 	copy(leaf[format.TREE_HEADER_SIZE:][:format.ENTRY_NAME_STORAGE], "machine_obj")
 	entry := (^format.Entry)(&leaf[format.TREE_HEADER_SIZE + format.ENTRY_NAME_STORAGE])
 	entry^ = {
@@ -416,7 +417,7 @@ add_encrypted_principal_store :: proc(t: ^testing.T, d: ^Test_Disk, slot: int, p
 	// 3. Sealed Object_Node (level 1, 2 children: shared_data_blk + data2_blk).
 	obj_node_blk := disk_alloc_raw(d, owner)
 	obj_node: format.Object_Node
-	obj_node.header = {level = 1, count = 2, magic = format.OBJECT_NODE_MAGIC}
+	obj_node.header = {level = 1, count = 2, kind = u32(format.Block_Kind.Object_Node)}
 	obj_node.children[0] = {block = shared_data_blk, check = shared_check, blocks = 1, value = shared_val}
 	obj_node.children[1] = {block = data2_blk, check = check2, blocks = 1, value = val2}
 	obj_node_check, on_ok := store_encryption.object_node_seal(&keys, obj_node_blk, &obj_node)
@@ -450,7 +451,7 @@ add_encrypted_principal_store :: proc(t: ^testing.T, d: ^Test_Disk, slot: int, p
 	d.refs[shared_data_blk] += 1
 	nested_leaf_blk := disk_alloc_raw(d, owner)
 	nested_leaf: Block
-	(^format.Tree_Header)(&nested_leaf)^ = {level = 0, count = 1, magic = format.NODE_MAGIC}
+	(^format.Tree_Header)(&nested_leaf)^ = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 	copy(nested_leaf[format.TREE_HEADER_SIZE:][:format.ENTRY_NAME_STORAGE], "child_obj")
 	(^format.Entry)(&nested_leaf[format.TREE_HEADER_SIZE + format.ENTRY_NAME_STORAGE])^ = {
 		kind       = u64(format.Entry_Kind.Object),
@@ -466,7 +467,7 @@ add_encrypted_principal_store :: proc(t: ^testing.T, d: ^Test_Disk, slot: int, p
 	// 6. Top tree leaf holding 2 entries: entry 0 = nested subtree, entry 1 = 2-block versioned object.
 	top_leaf_blk := disk_alloc_raw(d, owner)
 	top_leaf: Block
-	(^format.Tree_Header)(&top_leaf)^ = {level = 0, count = 2, magic = format.NODE_MAGIC}
+	(^format.Tree_Header)(&top_leaf)^ = {level = 0, count = 2, kind = u32(format.Block_Kind.Tree_Node)}
 	stride := format.ENTRY_NAME_STORAGE + size_of(format.Entry)
 	copy(top_leaf[format.TREE_HEADER_SIZE:][:format.ENTRY_NAME_STORAGE], "a_sub")
 	(^format.Entry)(&top_leaf[format.TREE_HEADER_SIZE + format.ENTRY_NAME_STORAGE])^ = {
@@ -496,7 +497,7 @@ add_encrypted_principal_store :: proc(t: ^testing.T, d: ^Test_Disk, slot: int, p
 
 	rl_blk := disk_alloc_raw(d, owner)
 	rl: format.Release_List
-	rl.magic = format.RELEASE_LIST_MAGIC
+	rl.kind = u32(format.Block_Kind.Release_List)
 	rl.count = 1
 	rl.states[0] = {root = {block = queued_data_blk, check = qcheck}, size = format.BLOCK_SIZE}
 	rl_check, rl_ok := store_encryption.release_list_seal(&keys, rl_blk, &rl)
@@ -505,7 +506,7 @@ add_encrypted_principal_store :: proc(t: ^testing.T, d: ^Test_Disk, slot: int, p
 
 	rem_leaf_blk := disk_alloc_raw(d, owner)
 	rem_leaf: Block
-	(^format.Tree_Header)(&rem_leaf)^ = {level = 0, count = 1, magic = format.NODE_MAGIC}
+	(^format.Tree_Header)(&rem_leaf)^ = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 	rkey := format.removal_name(1)
 	copy(rem_leaf[format.TREE_HEADER_SIZE:][:format.ENTRY_NAME_STORAGE], rkey[:])
 	(^format.Entry)(&rem_leaf[format.TREE_HEADER_SIZE + format.ENTRY_NAME_STORAGE])^ = {
@@ -597,7 +598,7 @@ run_mark_and_reclaim :: proc(t: ^testing.T, d: ^Test_Disk, store_index: int, dir
 		testing.expect_value(t, res, Step_Outcome.Progressed)
 		// If any large state was deferred, write a clear Release_List and prepend to sb.removals.
 		if d.queued_count > 0 {
-			rl: format.Release_List = {magic = format.RELEASE_LIST_MAGIC, count = u32(d.queued_count)}
+			rl: format.Release_List = {kind = u32(format.Block_Kind.Release_List), count = u32(d.queued_count)}
 			for i in 0 ..< d.queued_count {
 				rl.states[i] = d.queued[i]
 			}
@@ -706,7 +707,7 @@ keyless_reclaim_handles_max_nesting_depth_in_removals :: proc(t: ^testing.T) {
 	data_ptr := format.Pointer{block = data_blk, check = format.check(d.blocks[data_blk][:])}
 
 	child_blk := disk_alloc_raw(d, owner)
-	(^format.Tree_Header)(&d.blocks[child_blk])^ = {level = 0, count = 1, magic = format.NODE_MAGIC}
+	(^format.Tree_Header)(&d.blocks[child_blk])^ = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 	copy(d.blocks[child_blk][format.TREE_HEADER_SIZE:], "deep")
 	test_leaf_entry_at(&d.blocks[child_blk], 0)^ = {
 		kind    = u64(format.Entry_Kind.Object),
@@ -720,7 +721,7 @@ keyless_reclaim_handles_max_nesting_depth_in_removals :: proc(t: ^testing.T) {
 	// sb.removals as nesting 0, queued tree as 1, down to NESTING_LIMIT = 16).
 	for lvl in 0 ..< format.NESTING_LIMIT - 1 {
 		wrap_blk := disk_alloc_raw(d, owner)
-		(^format.Tree_Header)(&d.blocks[wrap_blk])^ = {level = 0, count = 1, magic = format.NODE_MAGIC}
+		(^format.Tree_Header)(&d.blocks[wrap_blk])^ = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 		name_buf := [4]u8{'t', u8('0' + lvl / 10), u8('0' + lvl % 10), 0}
 		copy(d.blocks[wrap_blk][format.TREE_HEADER_SIZE:], name_buf[:3])
 		test_leaf_entry_at(&d.blocks[wrap_blk], 0)^ = {
@@ -733,7 +734,7 @@ keyless_reclaim_handles_max_nesting_depth_in_removals :: proc(t: ^testing.T) {
 
 	// Queue the outermost tree as a .Tree entry inside sb.removals.
 	rem_blk := disk_alloc_raw(d, owner)
-	(^format.Tree_Header)(&d.blocks[rem_blk])^ = {level = 0, count = 1, magic = format.NODE_MAGIC}
+	(^format.Tree_Header)(&d.blocks[rem_blk])^ = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 	rem_key := format.removal_name(1)
 	copy(d.blocks[rem_blk][format.TREE_HEADER_SIZE:][:format.ENTRY_NAME_STORAGE], rem_key[:])
 	test_leaf_entry_at(&d.blocks[rem_blk], 0)^ = {
@@ -797,7 +798,7 @@ keyless_reclaim_handles_corrupt_removals_reread_safely :: proc(t: ^testing.T) {
 	data_blk := disk_alloc_raw(d, owner)
 	d.blocks[data_blk][0] = 0x42
 	child_blk := disk_alloc_raw(d, owner)
-	(^format.Tree_Header)(&d.blocks[child_blk])^ = {level = 0, count = 1, magic = format.NODE_MAGIC}
+	(^format.Tree_Header)(&d.blocks[child_blk])^ = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 	copy(d.blocks[child_blk][format.TREE_HEADER_SIZE:], "item")
 	test_leaf_entry_at(&d.blocks[child_blk], 0)^ = {
 		kind    = u64(format.Entry_Kind.Object),
@@ -805,7 +806,7 @@ keyless_reclaim_handles_corrupt_removals_reread_safely :: proc(t: ^testing.T) {
 		pointer = {block = data_blk, check = format.check(d.blocks[data_blk][:])},
 	}
 	rem_blk := disk_alloc_raw(d, owner)
-	(^format.Tree_Header)(&d.blocks[rem_blk])^ = {level = 0, count = 1, magic = format.NODE_MAGIC}
+	(^format.Tree_Header)(&d.blocks[rem_blk])^ = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 	rem_key := format.removal_name(1)
 	copy(d.blocks[rem_blk][format.TREE_HEADER_SIZE:][:format.ENTRY_NAME_STORAGE], rem_key[:])
 	test_leaf_entry_at(&d.blocks[rem_blk], 0)^ = {
@@ -889,7 +890,7 @@ keyless_reclaim_bounds_deferred_states_to_one_object_per_step :: proc(t: ^testin
 		d.blocks[b1][0] = seed + 1
 		node_blk := disk_alloc_raw(d, owner)
 		node := format.Object_Node{
-			header = {magic = format.OBJECT_NODE_MAGIC, level = 1, count = 2},
+			header = {kind = u32(format.Block_Kind.Object_Node), level = 1, count = 2},
 			children = {
 				0 = {block = b0, check = format.check(d.blocks[b0][:]), blocks = 1},
 				1 = {block = b1, check = format.check(d.blocks[b1][:]), blocks = 1},
@@ -929,7 +930,7 @@ keyless_reclaim_bounds_deferred_states_to_one_object_per_step :: proc(t: ^testin
 
 	// Two adjacent objects in one leaf: each has 3 large states (3 + 3 = 6 > cap 4).
 	leaf_blk := disk_alloc_raw(d, owner)
-	(^format.Tree_Header)(&d.blocks[leaf_blk])^ = {level = 0, count = 2, magic = format.NODE_MAGIC}
+	(^format.Tree_Header)(&d.blocks[leaf_blk])^ = {level = 0, count = 2, kind = u32(format.Block_Kind.Tree_Node)}
 	stride := format.ENTRY_NAME_STORAGE + size_of(format.Entry)
 	copy(d.blocks[leaf_blk][format.TREE_HEADER_SIZE:], "obj_a")
 	test_leaf_entry_at(&d.blocks[leaf_blk], 0)^ = make_versioned_entry(d, owner, 0x10)
@@ -988,7 +989,7 @@ keyless_reclaim_bounds_deferred_states_to_one_object_per_step :: proc(t: ^testin
 		}
 		testing.expect_value(t, res, Step_Outcome.Progressed)
 		if d.queued_count > 0 {
-			rl := format.Release_List{magic = format.RELEASE_LIST_MAGIC, count = u32(d.queued_count)}
+			rl := format.Release_List{kind = u32(format.Block_Kind.Release_List), count = u32(d.queued_count)}
 			for i in 0 ..< d.queued_count {
 				rl.states[i] = d.queued[i]
 			}

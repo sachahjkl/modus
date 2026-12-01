@@ -389,7 +389,9 @@ for (const name of ["root::Boot_Image_Agrees", "root::Image_Checked_At_Load"]) {
   host.writeBootRecord(memory, layout, { bootImageSize: 4096, framebufferWidth: 1000, framebufferHeight: 640, startNanoseconds: 0n });
   const view = new DataView(memory.buffer);
   const base = layout.framebufferResizeControl;
-  expect(view.getBigUint64(base + host.BROWSER_RESIZE_OFFSETS.magic, true) === host.BROWSER_RESIZE_MAGIC, "MODVRES1 magic written");
+  const resizeMagic = new TextDecoder().decode(new Uint8Array(view.buffer, base + host.BROWSER_RESIZE_OFFSETS.format, 8));
+  expect(resizeMagic === host.BROWSER_RESIZE_FORMAT_MAGIC, "the magic of the resize page written");
+  expect(view.getUint32(base + host.BROWSER_RESIZE_OFFSETS.format + 8, true) === host.BROWSER_RESIZE_FORMAT_VERSION, "the version of the resize page written");
   expect(view.getUint32(base + host.BROWSER_RESIZE_OFFSETS.max_width, true) === host.BROWSER_RESIZE_MAX_WIDTH, "max_width written");
   expect(view.getUint32(base + host.BROWSER_RESIZE_OFFSETS.max_height, true) === host.BROWSER_RESIZE_MAX_HEIGHT, "max_height written");
   expect(view.getUint32(base + host.BROWSER_RESIZE_OFFSETS.ack_width, true) === 1000, "initial ack_width matches boot width");

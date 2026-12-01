@@ -5,6 +5,7 @@
 package build
 
 import "core:fmt"
+import "modus:contract/format_header"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -97,7 +98,7 @@ module_object_child :: proc(disk: ^Module_Disk, object: ^Module_Object, level: i
 	if count == 0 {
 		return {}
 	}
-	node.header = {level = u32(level), count = count, magic = format.OBJECT_NODE_MAGIC}
+	node.header = {level = u32(level), count = count, kind = u32(format.Block_Kind.Object_Node)}
 	bytes := ([^]u8)(&node)[:format.BLOCK_SIZE]
 	number := module_disk_put(disk, bytes)
 	return {block = number, check = format.check(bytes), blocks = held + 1, value = block_tree.node_value(&node)}
@@ -280,7 +281,7 @@ module_files_store_put :: proc(disk: ^Module_Disk, store_name: string, sorted: [
 // and the root that names it in block 0. false: the page does not fit.
 module_disk_root :: proc(disk: ^Module_Disk, cells: []format.Store_Entry, disk_size: int) -> bool {
 	page := new(format.Store_Table_Page, context.temp_allocator)
-	page.magic = format.STORE_TABLE_MAGIC
+	page.kind = u32(format.Block_Kind.Store_Table_Page)
 	copy(page.cells[:], cells)
 	page_bytes := ([^]u8)(page)[:format.BLOCK_SIZE]
 	page_number := module_disk_put(disk, page_bytes)
@@ -289,7 +290,7 @@ module_disk_root :: proc(disk: ^Module_Disk, cells: []format.Store_Entry, disk_s
 		return false
 	}
 	root := new(format.Root, context.temp_allocator)
-	root.magic = format.ROOT_MAGIC
+	root.format = format_header.header_of(.Store_Root)
 	root.generation = MODULE_DISK_GENERATION
 	root.disk_blocks = u64(disk_size) / format.BLOCK_SIZE
 	root.store_page_count = 1
@@ -477,7 +478,7 @@ data_disk_store_put :: proc(disk: ^Module_Disk, store: Data_Disk_Store, disk_siz
 }
 
 // data_disk_encode_stores encodes one or more private stores (each with
-// optional nested subdirectories) into a STORAGE7 data disk image as one
+// optional nested subdirectories) into a data disk image as one
 // commit. Refuses an empty store list, duplicate store names, invalid entry
 // names, empty objects, or images that do not fit in disk_size bytes.
 data_disk_encode_stores :: proc(stores: []Data_Disk_Store, disk_size: int, allocator := context.allocator) -> (image: []u8, ok: bool) {
@@ -518,7 +519,7 @@ data_disk_encode :: proc(store: Data_Disk_Store, disk_size: int, allocator := co
 	return data_disk_encode_stores(stores[:], disk_size, allocator)
 }
 
-// data_disk_write_stores writes a multi-store STORAGE7 data disk image to path.
+// data_disk_write_stores writes a multi-store data disk image to path.
 data_disk_write_stores :: proc(path: string, stores: []Data_Disk_Store, disk_size: int = DATA_DISK_SIZE) -> bool {
 	image := data_disk_encode_stores(stores, disk_size) or_return
 	defer delete(image)

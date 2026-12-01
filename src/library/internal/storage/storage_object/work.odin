@@ -220,7 +220,7 @@ slot_new :: proc "contextless" (work: ^Work, level: int) -> int {
 	slot := slot_at(work, index)
 	slot.node = {}
 	slot.node.header.level = u32(level)
-	slot.node.header.magic = format.OBJECT_NODE_MAGIC
+	slot.node.header.kind = u32(format.Block_Kind.Object_Node)
 	return index
 }
 
@@ -577,7 +577,7 @@ values_of :: proc "contextless" (work: ^Work, reference: i32, level: int) -> (ch
 	}
 	slot.node.header.count = count
 	slot.node.header.level = u32(level)
-	slot.node.header.magic = format.OBJECT_NODE_MAGIC
+	slot.node.header.kind = u32(format.Block_Kind.Object_Node)
 	work.measure.hashed_nodes += 1
 	return {blocks = blocks, value = node_value(&slot.node)}, true
 }

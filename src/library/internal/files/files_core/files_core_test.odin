@@ -464,23 +464,23 @@ modast1_binary_object_renders_ast_preview_and_refuses_corrupt :: proc(t: ^testin
 		return dst[:n], .None
 	}
 
-	// Refusal first: corrupt MODAST1 payload falls back cleanly to binary Hex mode.
+	// Refusal first: corrupt codebase syntax tree payload falls back cleanly to binary Hex mode.
 	corrupt := make([]u8, enc_len)
 	defer delete(corrupt)
 	copy(corrupt, wire[:enc_len])
 	corrupt[enc_len - 1] ~= 0xFF
 	bad_ctx := Slice_Ctx{data = corrupt}
 	testing.expect_value(t, inspect_object_stream(snap, "broken.ast", i64(len(corrupt)), 1, read_slice, &bad_ctx, chunk, scratch, text_buf), Problem_Kind.None)
-	testing.expect(t, !snap.preview_is_utf8, "corrupt MODAST1 blob must stay binary for Hex inspection")
+	testing.expect(t, !snap.preview_is_utf8, "corrupt codebase syntax tree blob must stay binary for Hex inspection")
 
-	// Valid MODAST1 payload decodes to C syntax-highlighted preview with BLAKE3 hashes.
+	// Valid codebase syntax tree payload decodes to C syntax-highlighted preview with BLAKE3 hashes.
 	good_ctx := Slice_Ctx{data = wire[:enc_len]}
 	testing.expect_value(t, inspect_object_stream(snap, "codebase.ast", i64(enc_len), 2, read_slice, &good_ctx, chunk, scratch, text_buf), Problem_Kind.None)
-	testing.expect(t, snap.preview_is_utf8, "valid MODAST1 blob must render decoded UTF-8 preview")
+	testing.expect(t, snap.preview_is_utf8, "valid codebase syntax tree blob must render decoded UTF-8 preview")
 	testing.expect_value(t, snap.preview_language, text_model.Syntax_Language.C)
-	testing.expect(t, snap.preview_line_count > 0, "decoded MODAST1 preview must index lines")
+	testing.expect(t, snap.preview_line_count > 0, "decoded codebase syntax tree preview must index lines")
 	rendered := string(snap.preview_bytes[:snap.preview_len])
-	testing.expect(t, strings.contains(rendered, "MODAST1 AST codebase:"), "preview must include MODAST1 header")
+	testing.expect(t, strings.contains(rendered, "codebase syntax tree:"), "preview must include codebase syntax tree header")
 	testing.expect(t, strings.contains(rendered, "blake3:"), "preview must include definition BLAKE3 digests")
 	testing.expect(t, strings.contains(rendered, "long square(long x)"), "preview must include emitted C code")
 }

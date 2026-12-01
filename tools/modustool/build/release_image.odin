@@ -7,6 +7,7 @@ import "core:os"
 import "core:strings"
 import "modus:contract/blake3"
 import info "modus:contract/boot_info"
+import "modus:contract/format_header"
 import "modus:contract/plan_values"
 import "modus:contract/pointer_pictures"
 import "modus:contract/release"
@@ -547,14 +548,9 @@ release_pointer_theme_problem :: proc(image_path: string, image: []u8, resources
 		if !inside {
 			return fmt.tprintf("the entry %s of %s points outside it", name, image_path)
 		}
-		if len(bytes) < size_of(u64) {
-			continue
-		}
-		magic: u64
-		for index in 0 ..< size_of(u64) {
-			magic |= u64(bytes[index]) << uint(8 * index)
-		}
-		if magic != pointer_pictures.MAGIC {
+		// A resource with the magic of a pointer theme is one, whatever its
+		// version: validate then refuses another version.
+		if format_header.header_read(bytes, .Pointer_Pictures).refusal == .Other_Magic || len(bytes) < format_header.HEADER_SIZE {
 			continue
 		}
 		// A copy: validate reads the file in place, and wants the alignment

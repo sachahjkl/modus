@@ -181,8 +181,8 @@ palette_provider_start :: proc "contextless" () {
 	palette_ring = opened
 	palette_memory = ([^]u8)(address)[:table_pages * system.PAGE_SIZE]
 	header := (^palette_table.Header)(address)
-	header.magic = palette_table.MAGIC
-	header.version = palette_table.VERSION
+	header.state = u32(palette_table.Table_State.Written)
+	header.reserved = 0
 	header.entry_count = 0
 	header.byte_length = palette_table.MIN_TABLE_BYTES
 	intrinsics.atomic_store(&palette_provided, 1)

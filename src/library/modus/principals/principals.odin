@@ -40,6 +40,7 @@
 package principals
 
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 import "modus:contract/errors"
 import "modus:contract/settings"
@@ -332,14 +333,10 @@ principal_recovery_object_name :: proc "contextless" (out: ^[32]u8, slot: u64) -
 	n += copy(out^[n:len(out^) - 1], digits[place:])
 	return string(out^[:n]), true
 }
-FILE_MAGIC :: "PRINCIPL" // The first 8 bytes of the file.
-// The format number of the file. Format 3 added authenticated Unlock_Hints
-// right after the salt; formats 1 and 2 are refused with Older_Format, and
-// any other number with Wrong_Format.
-FILE_FORMAT :: u32(3)
-OLDER_FILE_FORMAT :: u32(2)
-OFFSET_MAGIC :: 0 // 8 bytes.
-OFFSET_FORMAT :: 8 // u32.
+// The file starts with the row Principal_File of format_header ("PRINCIPL"
+// and the version). Version 3 added authenticated Unlock_Hints right after
+// the salt; an earlier version is refused with Older_Format, and any other
+// with Wrong_Format.
 OFFSET_MEMORY :: 12 // u32: the KiB of Argon2id.
 OFFSET_PASSES :: 16 // u32.
 OFFSET_NAME_LENGTH :: 20 // u8.
@@ -479,7 +476,7 @@ Principal_File :: struct {
 File_Problem :: enum u8 {
 	None, // The file is valid.
 	Wrong_Size, // Not the size of its form.
-	Wrong_Magic, // It does not start with FILE_MAGIC.
+	Wrong_Magic, // It does not start with the magic of its row of format_header.
 	Wrong_Format, // A format number that no release wrote.
 	Older_Format, // The format of an older release, which this release does not read.
 	Other_Parameters, // Other parameters of Argon2id than DERIVATION_MEMORY_KIBIBYTES and DERIVATION_PASSES.
@@ -704,8 +701,7 @@ store_name_principal :: proc "contextless" (name: string) -> u64 {
 // file_encode writes the bytes of a file. The caller checked the name.
 file_encode :: proc "contextless" (file: ^Principal_File, out: ^[FILE_SIZE]u8) {
 	out^ = {}
-	copy(out^[OFFSET_MAGIC:][:8], FILE_MAGIC)
-	byte_order.write_u32_little_endian(out^[OFFSET_FORMAT:], 0, FILE_FORMAT)
+	format_header.header_write(out^[:], .Principal_File)
 	byte_order.write_u32_little_endian(out^[OFFSET_MEMORY:], 0, DERIVATION_MEMORY_KIBIBYTES)
 	byte_order.write_u32_little_endian(out^[OFFSET_PASSES:], 0, DERIVATION_PASSES)
 	length := clamp(file.name_length, 0, NAME_LIMIT)
@@ -729,11 +725,8 @@ file_decode :: proc "contextless" (bytes: []u8) -> (file: Principal_File, kept: 
 		return {}, {}, .Wrong_Size
 	}
 	copy(kept[:], bytes)
-	if string(kept[OFFSET_MAGIC:][:8]) != FILE_MAGIC {
-		return {}, {}, .Wrong_Magic
-	}
-	if format := byte_order.read_u32_little_endian(kept[OFFSET_FORMAT:], 0); format != FILE_FORMAT {
-		return {}, {}, (format >= 1 && format <= OLDER_FILE_FORMAT) ? .Older_Format : .Wrong_Format
+	if header_refusal := header_problem(kept[:], .Principal_File); header_refusal != .None {
+		return {}, {}, header_refusal
 	}
 	if byte_order.read_u32_little_endian(kept[OFFSET_MEMORY:], 0) != DERIVATION_MEMORY_KIBIBYTES || byte_order.read_u32_little_endian(kept[OFFSET_PASSES:], 0) != DERIVATION_PASSES {
 		return {}, {}, .Other_Parameters
@@ -791,11 +784,9 @@ file_additional_data :: proc "contextless" (bytes: ^[FILE_SIZE]u8) -> []u8 {
 // (modus:disk_process, table_key_of_machine_key). With no record,
 // the machine has no passphrase.
 MACHINE_OBJECT :: "machine"
-MACHINE_MAGIC :: "MACHINEK" // The first 8 bytes of the record.
-MACHINE_FORMAT :: u32(1) // A record of another format number is refused.
+// The record starts with the row Machine_Key_Record of format_header
+// ("MACHINEK" and the version). A record of another version is refused.
 MACHINE_KEY_SIZE :: 32 // The bytes of the machine key.
-MACHINE_OFFSET_MAGIC :: 0 // 8 bytes.
-MACHINE_OFFSET_FORMAT :: 8 // u32.
 MACHINE_OFFSET_MEMORY :: 12 // u32: the KiB of Argon2id.
 MACHINE_OFFSET_PASSES :: 16 // u32.
 MACHINE_OFFSET_SALT :: 20 // SALT_SIZE bytes.
@@ -818,8 +809,7 @@ Machine_File :: struct {
 // machine_file_encode writes the bytes of the record of the machine.
 machine_file_encode :: proc "contextless" (file: ^Machine_File, out: ^[MACHINE_FILE_SIZE]u8) {
 	out^ = {}
-	copy(out^[MACHINE_OFFSET_MAGIC:][:8], MACHINE_MAGIC)
-	byte_order.write_u32_little_endian(out^[MACHINE_OFFSET_FORMAT:], 0, MACHINE_FORMAT)
+	format_header.header_write(out^[:], .Machine_Key_Record)
 	byte_order.write_u32_little_endian(out^[MACHINE_OFFSET_MEMORY:], 0, DERIVATION_MEMORY_KIBIBYTES)
 	byte_order.write_u32_little_endian(out^[MACHINE_OFFSET_PASSES:], 0, DERIVATION_PASSES)
 	copy(out^[MACHINE_OFFSET_SALT:][:SALT_SIZE], file.salt[:])
@@ -837,11 +827,8 @@ machine_file_decode :: proc "contextless" (bytes: []u8) -> (file: Machine_File, 
 		return {}, {}, .Wrong_Size
 	}
 	copy(kept[:], bytes)
-	if string(kept[MACHINE_OFFSET_MAGIC:][:8]) != MACHINE_MAGIC {
-		return {}, {}, .Wrong_Magic
-	}
-	if byte_order.read_u32_little_endian(kept[MACHINE_OFFSET_FORMAT:], 0) != MACHINE_FORMAT {
-		return {}, {}, .Wrong_Format
+	if header_refusal := header_problem(kept[:], .Machine_Key_Record); header_refusal != .None {
+		return {}, {}, header_refusal
 	}
 	if byte_order.read_u32_little_endian(kept[MACHINE_OFFSET_MEMORY:], 0) != DERIVATION_MEMORY_KIBIBYTES || byte_order.read_u32_little_endian(kept[MACHINE_OFFSET_PASSES:], 0) != DERIVATION_PASSES {
 		return {}, {}, .Other_Parameters
@@ -896,8 +883,9 @@ machine_file_problem_sentences := [File_Problem]string {
 //   recovery key gives must have it.
 //
 // The offsets, in bytes; each number is little-endian.
-MACHINE_TPM_MAGIC :: "MACHINET" // The first 8 bytes of the record.
-MACHINE_TPM_FORMAT :: u32(2) // A record of another format number is refused: format 1 had no proof of its creation.
+// The record starts with the row Machine_Tpm_Record of format_header
+// ("MACHINET" and the version). A record of another version is refused:
+// version 1 had no proof of its creation.
 MACHINE_TPM_PCRS :: tpm2.PCR_SET // The PCRs of the policy: PCR 7 and PCR 11, bit n for PCR n.
 MACHINE_TPM_OFFSET_PCRS :: 12 // u32: the PCRs of the policy, bit n for PCR n.
 MACHINE_TPM_OFFSET_SEALED_OBJECT :: 16 // The four parts of the sealed object: SEALED_OBJECT_SIZE bytes.
@@ -1028,8 +1016,7 @@ zero_after :: proc "contextless" (place: []u8, used: int) -> bool {
 // the four parts from the TPM service, within their limits.
 machine_tpm_file_encode :: proc "contextless" (file: ^Machine_Tpm_File, out: ^[MACHINE_TPM_FILE_SIZE]u8) {
 	out^ = {}
-	copy(out^[MACHINE_OFFSET_MAGIC:][:8], MACHINE_TPM_MAGIC)
-	byte_order.write_u32_little_endian(out^[MACHINE_OFFSET_FORMAT:], 0, MACHINE_TPM_FORMAT)
+	format_header.header_write(out^[:], .Machine_Tpm_Record)
 	byte_order.write_u32_little_endian(out^[MACHINE_TPM_OFFSET_PCRS:], 0, file.pcrs)
 	sealed_object_encode(&file.object, out^[MACHINE_TPM_OFFSET_SEALED_OBJECT:][:SEALED_OBJECT_SIZE])
 	copy(out^[MACHINE_TPM_OFFSET_RECOVERY_NONCE:][:NONCE_SIZE], file.recovery_nonce[:])
@@ -1049,11 +1036,8 @@ machine_tpm_file_decode :: proc "contextless" (bytes: []u8) -> (file: Machine_Tp
 		return {}, {}, .Wrong_Size
 	}
 	copy(kept[:], bytes)
-	if string(kept[MACHINE_OFFSET_MAGIC:][:8]) != MACHINE_TPM_MAGIC {
-		return {}, {}, .Wrong_Magic
-	}
-	if byte_order.read_u32_little_endian(kept[MACHINE_OFFSET_FORMAT:], 0) != MACHINE_TPM_FORMAT {
-		return {}, {}, .Wrong_Format
+	if header_refusal := header_problem(kept[:], .Machine_Tpm_Record); header_refusal != .None {
+		return {}, {}, header_refusal
 	}
 	if byte_order.read_u32_little_endian(kept[MACHINE_TPM_OFFSET_PCRS:], 0) != tpm2.PCR_SET {
 		return {}, {}, .Other_Parameters
@@ -1117,8 +1101,9 @@ machine_tpm_file_problem_sentences := [File_Problem]string {
 //
 // It has no key check: each copy opens only under its authenticated seal.
 // The offsets, in bytes; each number is little-endian.
-MACHINE_TPM_PASSPHRASE_MAGIC :: "MACHINEP" // The first 8 bytes of the record.
-MACHINE_TPM_PASSPHRASE_FORMAT :: u32(1) // A record of another format number is refused.
+// The record starts with the row Machine_Tpm_Passphrase_Record of
+// format_header ("MACHINEP" and the version). A record of another version
+// is refused.
 MACHINE_TPM_PASSPHRASE_PCRS :: tpm2.PCR_SET // The PCRs of the policy: PCR 7 and PCR 11, bit n for PCR n.
 MACHINE_TPM_PASSPHRASE_OFFSET_PCRS :: MACHINE_OFFSET_NONCE // 36: u32, the PCRs of the policy, bit n for PCR n.
 MACHINE_TPM_PASSPHRASE_OFFSET_SEALED_OBJECT :: MACHINE_TPM_PASSPHRASE_OFFSET_PCRS + 4 // 40: SEALED_OBJECT_SIZE bytes.
@@ -1151,8 +1136,7 @@ Machine_Tpm_Passphrase_File :: struct {
 // caller took the four parts from the TPM service, within their limits.
 machine_tpm_passphrase_file_encode :: proc "contextless" (file: ^Machine_Tpm_Passphrase_File, out: ^[MACHINE_TPM_PASSPHRASE_FILE_SIZE]u8) {
 	out^ = {}
-	copy(out^[MACHINE_OFFSET_MAGIC:][:8], MACHINE_TPM_PASSPHRASE_MAGIC)
-	byte_order.write_u32_little_endian(out^[MACHINE_OFFSET_FORMAT:], 0, MACHINE_TPM_PASSPHRASE_FORMAT)
+	format_header.header_write(out^[:], .Machine_Tpm_Passphrase_Record)
 	byte_order.write_u32_little_endian(out^[MACHINE_OFFSET_MEMORY:], 0, DERIVATION_MEMORY_KIBIBYTES)
 	byte_order.write_u32_little_endian(out^[MACHINE_OFFSET_PASSES:], 0, DERIVATION_PASSES)
 	copy(out^[MACHINE_OFFSET_SALT:][:SALT_SIZE], file.salt[:])
@@ -1175,11 +1159,8 @@ machine_tpm_passphrase_file_decode :: proc "contextless" (bytes: []u8) -> (file:
 		return {}, {}, .Wrong_Size
 	}
 	copy(kept[:], bytes)
-	if string(kept[MACHINE_OFFSET_MAGIC:][:8]) != MACHINE_TPM_PASSPHRASE_MAGIC {
-		return {}, {}, .Wrong_Magic
-	}
-	if byte_order.read_u32_little_endian(kept[MACHINE_OFFSET_FORMAT:], 0) != MACHINE_TPM_PASSPHRASE_FORMAT {
-		return {}, {}, .Wrong_Format
+	if header_refusal := header_problem(kept[:], .Machine_Tpm_Passphrase_Record); header_refusal != .None {
+		return {}, {}, header_refusal
 	}
 	if byte_order.read_u32_little_endian(kept[MACHINE_OFFSET_MEMORY:], 0) != DERIVATION_MEMORY_KIBIBYTES || byte_order.read_u32_little_endian(kept[MACHINE_OFFSET_PASSES:], 0) != DERIVATION_PASSES || byte_order.read_u32_little_endian(kept[MACHINE_TPM_PASSPHRASE_OFFSET_PCRS:], 0) != tpm2.PCR_SET {
 		return {}, {}, .Other_Parameters
@@ -1237,7 +1218,7 @@ MACHINE_AUTHORIZATION_TEXT :: "modus authorization value of the machine key"
 MACHINE_TPM_PASSPHRASE_SEAL_TEXT :: "modus seal by the TPM of the machine key under the machine passphrase"
 
 // machine_authorization_value gives the authorization value of the sealed
-// object of the record MACHINE_TPM_PASSPHRASE_MAGIC: keyed BLAKE2b of the
+// object of the record of the row Machine_Tpm_Passphrase_Record: keyed BLAKE2b of the
 // key that Argon2id derives from the machine passphrase. It crosses the
 // interface of the TPM in clear; a reader of it must still run Argon2id for
 // each guess of the passphrase.
@@ -1246,7 +1227,7 @@ machine_authorization_value :: proc "contextless" (passphrase_key: ^[KEY_SIZE]u8
 }
 
 // machine_tpm_passphrase_seal_key gives the seal key of the machine key in
-// the record MACHINE_TPM_PASSPHRASE_MAGIC: keyed BLAKE2b of the TPM secret
+// the record of the row Machine_Tpm_Passphrase_Record: keyed BLAKE2b of the TPM secret
 // over the key of the passphrase and a text. So the key needs the TPM and
 // the passphrase together.
 machine_tpm_passphrase_seal_key :: proc "contextless" (tpm_secret: ^[TPM_SECRET_SIZE]u8, passphrase_key: ^[KEY_SIZE]u8) -> [KEY_SIZE]u8 {
@@ -1256,23 +1237,20 @@ machine_tpm_passphrase_seal_key :: proc "contextless" (tpm_secret: ^[TPM_SECRET_
 // The three forms of the object MACHINE_OBJECT, by its first 8 bytes.
 Machine_Record_Form :: enum u8 {
 	Unknown, // No known magic: the record cannot be read.
-	Passphrase, // MACHINE_MAGIC: the machine key under the machine passphrase alone.
-	Sealed_By_The_Tpm, // MACHINE_TPM_MAGIC: the machine key sealed by the TPM, with its recovery key.
-	Sealed_By_The_Tpm_With_Passphrase, // MACHINE_TPM_PASSPHRASE_MAGIC: the machine key sealed by the TPM with the machine passphrase, and its recovery key.
+	Passphrase, // The row Machine_Key_Record: the machine key under the machine passphrase alone.
+	Sealed_By_The_Tpm, // The row Machine_Tpm_Record: the machine key sealed by the TPM, with its recovery key.
+	Sealed_By_The_Tpm_With_Passphrase, // The row Machine_Tpm_Passphrase_Record: the machine key sealed by the TPM with the machine passphrase, and its recovery key.
 }
 
 // machine_record_form gives the form of a record of the machine from its
 // first 8 bytes.
 machine_record_form :: proc "contextless" (bytes: []u8) -> Machine_Record_Form {
-	if len(bytes) < 8 {
-		return .Unknown
-	}
-	switch string(bytes[:8]) {
-	case MACHINE_MAGIC:
+	switch {
+	case has_magic(bytes, .Machine_Key_Record):
 		return .Passphrase
-	case MACHINE_TPM_MAGIC:
+	case has_magic(bytes, .Machine_Tpm_Record):
 		return .Sealed_By_The_Tpm
-	case MACHINE_TPM_PASSPHRASE_MAGIC:
+	case has_magic(bytes, .Machine_Tpm_Passphrase_Record):
 		return .Sealed_By_The_Tpm_With_Passphrase
 	}
 	return .Unknown
@@ -1414,34 +1392,7 @@ machine_key_check :: proc "contextless" (machine_key: ^[MACHINE_KEY_SIZE]u8) -> 
 	return keyed_hash(machine_key^[:], MACHINE_KEY_CHECK_TEXT)
 }
 
-// The file of a named principal whose keys the TPM seals
-// (docs/PRINCIPALS.md, "The keys sealed by the TPM";
-// src/md/features/tpm_sealed_principal_keys.md): the object FILE_OBJECT
-// of the store of `unlock`, as the file under the passphrase alone, with its
-// own first 8 bytes. A machine has one named principal, so the object has
-// one of the two forms. Its first 124 bytes have the form of the file under
-// the passphrase alone, to the salt. Then it holds:
-//
-// - the four parts of a sealed object that the TPM service made with an
-//   authorization value: the TPM secret, 32 random bytes, which the TPM
-//   releases only while PCR 7 and PCR 11 hold the values of the seal, and
-//   only to the authorization value that the passphrase gives; the TPM
-//   counts each wrong value;
-// - the two secret keys sealed with ChaCha20-Poly1305 under the seal key,
-//   which the TPM secret and the key of the passphrase give together
-//   (principal_tpm_seal_key); the additional data is each byte before the
-//   PCRs: the name, the public keys, the parameters and the salt;
-// - the two secret keys sealed under the key of the recovery key
-//   (principal_recovery_seal_key); the additional data is each byte before
-//   the salt, so a new passphrase after a recovery keeps this copy valid.
-//
-// The offsets, in bytes; each number is little-endian.
-PRINCIPAL_TPM_MAGIC :: "PRINCIPT" // The first 8 bytes of the file.
-// Format 3 added authenticated Unlock_Hints right after the salt; formats 1
-// and 2 are refused with Older_Format.
-PRINCIPAL_TPM_FORMAT :: u32(3)
-OLDER_PRINCIPAL_TPM_FORMAT :: u32(2)
-TPM_SECRET_SIZE :: 32 // The bytes of the TPM secret: the secret that the TPM service seals with an authorization value, here and in the form MACHINE_TPM_PASSPHRASE_MAGIC.
+TPM_SECRET_SIZE :: 32 // The bytes of the TPM secret: the secret that the TPM service seals with an authorization value, here and in the record of the row Machine_Tpm_Passphrase_Record.
 PRINCIPAL_TPM_PCRS :: tpm2.PCR_SET // The PCRs of the policy: PCR 7 and PCR 11, bit n for PCR n.
 PRINCIPAL_TPM_OFFSET_PCRS :: OFFSET_NONCE // 180: u32, the PCRs of the policy, bit n for PCR n.
 PRINCIPAL_TPM_OFFSET_SEALED_OBJECT :: PRINCIPAL_TPM_OFFSET_PCRS + 4 // 184: SEALED_OBJECT_SIZE bytes.
@@ -1479,8 +1430,7 @@ Principal_Tpm_File :: struct {
 // checked the name, and took the four parts from the TPM service.
 principal_tpm_file_encode :: proc "contextless" (file: ^Principal_Tpm_File, out: ^[PRINCIPAL_TPM_FILE_SIZE]u8) {
 	out^ = {}
-	copy(out^[OFFSET_MAGIC:][:8], PRINCIPAL_TPM_MAGIC)
-	byte_order.write_u32_little_endian(out^[OFFSET_FORMAT:], 0, PRINCIPAL_TPM_FORMAT)
+	format_header.header_write(out^[:], .Principal_Tpm_File)
 	byte_order.write_u32_little_endian(out^[OFFSET_MEMORY:], 0, DERIVATION_MEMORY_KIBIBYTES)
 	byte_order.write_u32_little_endian(out^[OFFSET_PASSES:], 0, DERIVATION_PASSES)
 	length := clamp(file.name_length, 0, NAME_LIMIT)
@@ -1509,11 +1459,8 @@ principal_tpm_file_decode :: proc "contextless" (bytes: []u8) -> (file: Principa
 		return {}, {}, .Wrong_Size
 	}
 	copy(kept[:], bytes)
-	if string(kept[OFFSET_MAGIC:][:8]) != PRINCIPAL_TPM_MAGIC {
-		return {}, {}, .Wrong_Magic
-	}
-	if format := byte_order.read_u32_little_endian(kept[OFFSET_FORMAT:], 0); format != PRINCIPAL_TPM_FORMAT {
-		return {}, {}, (format >= 1 && format <= OLDER_PRINCIPAL_TPM_FORMAT) ? .Older_Format : .Wrong_Format
+	if header_refusal := header_problem(kept[:], .Principal_Tpm_File); header_refusal != .None {
+		return {}, {}, header_refusal
 	}
 	if byte_order.read_u32_little_endian(kept[OFFSET_MEMORY:], 0) != DERIVATION_MEMORY_KIBIBYTES || byte_order.read_u32_little_endian(kept[OFFSET_PASSES:], 0) != DERIVATION_PASSES || byte_order.read_u32_little_endian(kept[PRINCIPAL_TPM_OFFSET_PCRS:], 0) != tpm2.PCR_SET {
 		return {}, {}, .Other_Parameters
@@ -1585,20 +1532,17 @@ principal_tpm_file_problem_sentences := [File_Problem]string {
 // The two forms of the object FILE_OBJECT, by its first 8 bytes.
 Principal_Record_Form :: enum u8 {
 	Unknown, // Neither magic: the file cannot be read.
-	Passphrase, // FILE_MAGIC: the keys under the passphrase alone.
-	Sealed_By_The_Tpm, // PRINCIPAL_TPM_MAGIC: the keys sealed by the TPM with the passphrase, and the recovery key.
+	Passphrase, // The row Principal_File: the keys under the passphrase alone.
+	Sealed_By_The_Tpm, // The row Principal_Tpm_File: the keys sealed by the TPM with the passphrase, and the recovery key.
 }
 
 // principal_record_form gives the form of a file of a named principal from
 // its first 8 bytes.
 principal_record_form :: proc "contextless" (bytes: []u8) -> Principal_Record_Form {
-	if len(bytes) < 8 {
-		return .Unknown
-	}
-	switch string(bytes[:8]) {
-	case FILE_MAGIC:
+	switch {
+	case has_magic(bytes, .Principal_File):
 		return .Passphrase
-	case PRINCIPAL_TPM_MAGIC:
+	case has_magic(bytes, .Principal_Tpm_File):
 		return .Sealed_By_The_Tpm
 	}
 	return .Unknown
@@ -1783,10 +1727,8 @@ record_open_verify :: proc "contextless" (
 // authenticating the magic, format, principal number, name, public keys, and
 // nonce as additional data.
 NON_TPM_RECOVERY_OBJECT :: "principal_recovery"
-NON_TPM_RECOVERY_MAGIC :: "PRINCREC"
-NON_TPM_RECOVERY_FORMAT :: u32(1)
-NON_TPM_RECOVERY_OFFSET_MAGIC :: 0 // 8 bytes.
-NON_TPM_RECOVERY_OFFSET_FORMAT :: 8 // u32 little-endian.
+// The record starts with the row Non_Tpm_Recovery_Record of format_header
+// ("PRINCREC" and the version).
 NON_TPM_RECOVERY_OFFSET_PRINCIPAL :: 12 // u64 little-endian: named principal number (> 0).
 NON_TPM_RECOVERY_OFFSET_NAME_LENGTH :: 20 // u8.
 NON_TPM_RECOVERY_OFFSET_NAME :: 21 // NAME_LIMIT bytes, zero-padded.
@@ -1891,8 +1833,7 @@ non_tpm_recovery_seal :: proc "contextless" (
 	if !derived_ok {
 		return .Bad_Keys
 	}
-	copy(out^[NON_TPM_RECOVERY_OFFSET_MAGIC:][:8], NON_TPM_RECOVERY_MAGIC)
-	byte_order.write_u32_little_endian(out^[NON_TPM_RECOVERY_OFFSET_FORMAT:], 0, NON_TPM_RECOVERY_FORMAT)
+	format_header.header_write(out^[:], .Non_Tpm_Recovery_Record)
 	byte_order.write_u64_little_endian(out^[NON_TPM_RECOVERY_OFFSET_PRINCIPAL:], 0, principal_number)
 	out^[NON_TPM_RECOVERY_OFFSET_NAME_LENGTH] = u8(len(principal_name))
 	copy(out^[NON_TPM_RECOVERY_OFFSET_NAME:][:len(principal_name)], principal_name)
@@ -1926,10 +1867,11 @@ non_tpm_recovery_decode :: proc "contextless" (bytes: []u8) -> (record: Non_Tpm_
 		return {}, {}, .Wrong_Size
 	}
 	copy(kept[:], bytes)
-	if string(kept[NON_TPM_RECOVERY_OFFSET_MAGIC:][:8]) != NON_TPM_RECOVERY_MAGIC {
+	switch format_header.header_read(kept[:], .Non_Tpm_Recovery_Record).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, {}, .Wrong_Magic
-	}
-	if byte_order.read_u32_little_endian(kept[NON_TPM_RECOVERY_OFFSET_FORMAT:], 0) != NON_TPM_RECOVERY_FORMAT {
+	case .Other_Version:
 		return {}, {}, .Wrong_Format
 	}
 	principal_number := byte_order.read_u64_little_endian(kept[NON_TPM_RECOVERY_OFFSET_PRINCIPAL:], 0)
@@ -2006,4 +1948,32 @@ non_tpm_recovery_open :: proc "contextless" (
 	}
 	out_secrets^ = recovered
 	return decoded, .None
+}
+
+// header_problem reads the format header of a record of the principals:
+// the problem of another magic, of an earlier version and of another
+// version, or None.
+@(private)
+header_problem :: proc "contextless" (bytes: []u8, format: format_header.Format) -> File_Problem {
+	reading := format_header.header_read(bytes, format)
+	switch reading.refusal {
+	case .Accepted:
+		return .None
+	case .Truncated, .Other_Magic:
+		return .Wrong_Magic
+	case .Other_Version:
+		if reading.found_version >= 1 && reading.found_version < format_header.identity(format).version {
+			return .Older_Format
+		}
+		return .Wrong_Format
+	}
+	return .Wrong_Magic
+}
+
+// has_magic says if bytes start with the magic of a format, whatever their
+// version: the decoder of the form then refuses another version.
+@(private)
+has_magic :: proc "contextless" (bytes: []u8, format: format_header.Format) -> bool {
+	refusal := format_header.header_read(bytes, format).refusal
+	return refusal == .Accepted || refusal == .Other_Version
 }

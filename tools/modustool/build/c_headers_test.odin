@@ -94,8 +94,10 @@ int modus_c11_contract_verify(void) {
 	err.operation = (int64_t)MODUS_OPERATION_LOG;
 
 	Modus_Module_Header hdr = {0};
-	hdr.magic = MODUS_MODULE_MAGIC;
-	hdr.version = MODUS_MODULE_VERSION;
+	for (int place = 0; place < 8; place++) {
+		hdr.format.magic[place] = (uint8_t)(MODUS_MODULE_MAGIC >> (8 * place));
+	}
+	hdr.format.version = MODUS_MODULE_VERSION;
 	hdr.machine = MODUS_MODULE_MACHINE_X86_64;
 	hdr.table_count = MODUS_MODULE_TABLE_COUNT;
 
@@ -107,7 +109,7 @@ int modus_c11_contract_verify(void) {
 
 	return (cmd.kind == MODUS_OPERATION_MEMORY_CREATE &&
 	        err.kind == MODUS_ERROR_KIND_BAD_VALUE &&
-	        hdr.version == MODUS_MODULE_VERSION &&
+	        hdr.format.version == MODUS_MODULE_VERSION &&
 	        modus_effect_group_of(answer.outcome) == MODUS_EFFECT_GROUP_NOTHING_CHANGED &&
 	        modus_effect_group_of((Modus_Call_Outcome)17U) == MODUS_EFFECT_GROUP_CHANGE_IN_DOUBT &&
 	        rights != 0U &&

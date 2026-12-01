@@ -33,6 +33,7 @@ package plans_recipes
 import "base:intrinsics"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/isolated"
 import "modus:contract/object_cache"
 
@@ -587,12 +588,11 @@ plan_display_decision_of_word :: proc "contextless" (word: i64) -> (decision: Pl
 	return .Unknown, false
 }
 
-// The magic of a generation object and of a current object. The 2 of a
+// A generation object and a current object start with their rows of
+// format_header, Plan_Generation and Plan_Current. The version of a
 // generation object names its entry row with the kind of a value and its
 // text (PLAN_ENTRY_ROW_WIRE_SIZE): a reader refuses an object of the row
 // before with Bad_Header, never reads it at the wrong size.
-PLAN_GENERATION_MAGIC :: [8]u8{'M', 'O', 'D', 'P', 'G', 'E', 'N', '2'}
-PLAN_CURRENT_MAGIC :: [8]u8{'M', 'O', 'D', 'P', 'C', 'U', 'R', '1'}
 
 // The bytes of one entry row in a generation object: the words, three
 // hashes, the name and the text of a value.
@@ -602,12 +602,12 @@ PLAN_ENTRY_ROW_WIRE_SIZE :: 7 * 8 + 3 * blake3.HASH_SIZE + MAX_ENTRY_NAME_BYTES 
 
 // The head of a generation object: its magic, the applied plan record and
 // the count of its rows (4 bytes, then 4 zero bytes).
-PLAN_GENERATION_HEAD_SIZE :: 8 + APPLIED_PLAN_WIRE_SIZE + 8
+PLAN_GENERATION_HEAD_SIZE :: format_header.HEADER_SIZE + APPLIED_PLAN_WIRE_SIZE + 8
 
 
 // The bytes of a current object: its magic, the principal, the current and
 // the highest generation, and the hash of the current plan.
-PLAN_CURRENT_WIRE_SIZE :: 8 + 3 * 8 + blake3.HASH_SIZE
+PLAN_CURRENT_WIRE_SIZE :: format_header.HEADER_SIZE + 4 + 3 * 8 + blake3.HASH_SIZE
 
 
 // The pointer of the generations of a principal that its current object holds.
@@ -736,12 +736,11 @@ encode_plan_generation :: proc "contextless" (record: ^Applied_Plan_Record, plan
 	if len(output) < size {
 		return 0, .Buffer_Too_Small
 	}
-	magic := PLAN_GENERATION_MAGIC
-	copy(output[0:8], magic[:])
-	if _, record_refusal := encode_applied_plan_record(record, output[8:8 + APPLIED_PLAN_WIRE_SIZE]); record_refusal != .None {
+	format_header.header_write(output, .Plan_Generation)
+	if _, record_refusal := encode_applied_plan_record(record, output[format_header.HEADER_SIZE:format_header.HEADER_SIZE + APPLIED_PLAN_WIRE_SIZE]); record_refusal != .None {
 		return 0, record_refusal
 	}
-	head_rest := 8 + APPLIED_PLAN_WIRE_SIZE
+	head_rest := format_header.HEADER_SIZE + APPLIED_PLAN_WIRE_SIZE
 	byte_order.write_u32_little_endian(output, head_rest, plan.entry_count)
 	byte_order.write_u32_little_endian(output, head_rest + 4, 0)
 	for index in 0 ..< int(plan.entry_count) {
@@ -799,17 +798,14 @@ decode_plan_generation :: proc "contextless" (input: []u8, principal: u64, gener
 	if len(input) < PLAN_GENERATION_HEAD_SIZE {
 		return {}, .Truncated
 	}
-	magic := PLAN_GENERATION_MAGIC
-	for index in 0 ..< len(magic) {
-		if input[index] != magic[index] {
-			return {}, .Bad_Header
-		}
+	if !format_header.accepted(format_header.header_read(input, .Plan_Generation)) {
+		return {}, .Bad_Header
 	}
-	record, refusal = decode_applied_plan_record(input[8:8 + APPLIED_PLAN_WIRE_SIZE])
+	record, refusal = decode_applied_plan_record(input[format_header.HEADER_SIZE:format_header.HEADER_SIZE + APPLIED_PLAN_WIRE_SIZE])
 	if refusal != .None {
 		return {}, refusal
 	}
-	head_rest := 8 + APPLIED_PLAN_WIRE_SIZE
+	head_rest := format_header.HEADER_SIZE + APPLIED_PLAN_WIRE_SIZE
 	count := byte_order.read_u32_little_endian(input, head_rest)
 	if byte_order.read_u32_little_endian(input, head_rest + 4) != 0 {
 		return {}, .Bad_Header
@@ -876,12 +872,12 @@ encode_plan_current :: proc "contextless" (current: ^Plan_Current_Record, output
 	if current.current_generation == 0 || current.current_generation > current.highest_generation || hash_is_zero(current.current_plan_hash) {
 		return 0, .Unknown_Generation
 	}
-	magic := PLAN_CURRENT_MAGIC
-	copy(output[0:8], magic[:])
-	byte_order.write_u64_little_endian(output, 8, current.principal)
-	byte_order.write_u64_little_endian(output, 16, current.current_generation)
-	byte_order.write_u64_little_endian(output, 24, current.highest_generation)
-	copy(output[32:64], current.current_plan_hash[:])
+	format_header.header_write(output, .Plan_Current)
+	byte_order.write_u32_little_endian(output, 12, 0)
+	byte_order.write_u64_little_endian(output, 16, current.principal)
+	byte_order.write_u64_little_endian(output, 24, current.current_generation)
+	byte_order.write_u64_little_endian(output, 32, current.highest_generation)
+	copy(output[40:72], current.current_plan_hash[:])
 	return PLAN_CURRENT_WIRE_SIZE, .None
 }
 
@@ -895,16 +891,13 @@ decode_plan_current :: proc "contextless" (input: []u8, principal: u64) -> (curr
 	if len(input) > PLAN_CURRENT_WIRE_SIZE {
 		return {}, .Trailing_Bytes
 	}
-	magic := PLAN_CURRENT_MAGIC
-	for index in 0 ..< len(magic) {
-		if input[index] != magic[index] {
-			return {}, .Bad_Header
-		}
+	if !format_header.accepted(format_header.header_read(input, .Plan_Current)) || byte_order.read_u32_little_endian(input, 12) != 0 {
+		return {}, .Bad_Header
 	}
-	current.principal = byte_order.read_u64_little_endian(input, 8)
-	current.current_generation = byte_order.read_u64_little_endian(input, 16)
-	current.highest_generation = byte_order.read_u64_little_endian(input, 24)
-	copy(current.current_plan_hash[:], input[32:64])
+	current.principal = byte_order.read_u64_little_endian(input, 16)
+	current.current_generation = byte_order.read_u64_little_endian(input, 24)
+	current.highest_generation = byte_order.read_u64_little_endian(input, 32)
+	copy(current.current_plan_hash[:], input[40:72])
 	if current.principal != principal || current.current_generation == 0 || current.current_generation > current.highest_generation || hash_is_zero(current.current_plan_hash) {
 		return {}, .Store_Damaged
 	}
@@ -912,15 +905,14 @@ decode_plan_current :: proc "contextless" (input: []u8, principal: u64) -> (curr
 }
 
 
-// The magic of a realisation object and of a lexicon object. A stored
-// recipe object is the recipe object of the cache (recipe_object_encode).
-REALISATION_OBJECT_MAGIC :: [8]u8{'M', 'O', 'D', 'R', 'E', 'A', 'L', '1'}
-LEXICON_OBJECT_MAGIC :: [8]u8{'M', 'O', 'D', 'L', 'E', 'X', 'N', '1'}
+// A realisation object and a lexicon object start with their rows of
+// format_header, Realisation_Object and Lexicon_Object. A stored recipe
+// object is the recipe object of the cache (recipe_object_encode).
 
 // The head of a realisation object: its magic, the recipe hash, the output
 // hash, the output kind, the origin, the signer key, the signature and the
 // count of the bytes of the output.
-REALISATION_OBJECT_HEAD_SIZE :: 8 + 2 * blake3.HASH_SIZE + 8 + 8 + object_cache.PUBLIC_KEY_SIZE + object_cache.SIGNATURE_SIZE + 8
+REALISATION_OBJECT_HEAD_SIZE :: format_header.HEADER_SIZE + 2 * blake3.HASH_SIZE + 8 + 8 + object_cache.PUBLIC_KEY_SIZE + object_cache.SIGNATURE_SIZE + 8
 
 // The hexadecimal digits of the recipe hash in the name of a realisation
 // object: the name of an entry of a store has at most 64 bytes, and the
@@ -972,9 +964,8 @@ encode_realisation_object :: proc "contextless" (record: ^object_cache.Realisati
 	if len(output) < REALISATION_OBJECT_HEAD_SIZE {
 		return 0, .Buffer_Too_Small
 	}
-	magic := REALISATION_OBJECT_MAGIC
-	copy(output[0:8], magic[:])
-	place := 8
+	format_header.header_write(output, .Realisation_Object)
+	place := format_header.HEADER_SIZE
 	copy(output[place:place + blake3.HASH_SIZE], record.recipe_hash[:])
 	place += blake3.HASH_SIZE
 	copy(output[place:place + blake3.HASH_SIZE], record.output_hash[:])
@@ -998,13 +989,10 @@ decode_realisation_object :: proc "contextless" (input: []u8, recipe_hash: blake
 	if len(input) != REALISATION_OBJECT_HEAD_SIZE {
 		return {}, 0, 0, .Store_Damaged
 	}
-	magic := REALISATION_OBJECT_MAGIC
-	for index in 0 ..< len(magic) {
-		if input[index] != magic[index] {
-			return {}, 0, 0, .Store_Damaged
-		}
+	if !format_header.accepted(format_header.header_read(input, .Realisation_Object)) {
+		return {}, 0, 0, .Store_Damaged
 	}
-	place := 8
+	place := format_header.HEADER_SIZE
 	copy(record.recipe_hash[:], input[place:place + blake3.HASH_SIZE])
 	place += blake3.HASH_SIZE
 	copy(record.output_hash[:], input[place:place + blake3.HASH_SIZE])
@@ -1031,19 +1019,18 @@ encode_lexicon_object :: proc "contextless" (lexicon_name: []u8, evaluation: []u
 	if len(lexicon_name) == 0 || len(lexicon_name) > MAX_ENTRY_NAME_BYTES {
 		return 0, false
 	}
-	size := 8 + 12 + MAX_ENTRY_NAME_BYTES + len(evaluation) + len(pins_lex)
+	size := format_header.HEADER_SIZE + 12 + MAX_ENTRY_NAME_BYTES + len(evaluation) + len(pins_lex)
 	if len(output) < size {
 		return 0, false
 	}
-	magic := LEXICON_OBJECT_MAGIC
-	copy(output[0:8], magic[:])
-	byte_order.write_u32_little_endian(output, 8, u32(len(lexicon_name)))
-	byte_order.write_u32_little_endian(output, 12, u32(len(evaluation)))
-	byte_order.write_u32_little_endian(output, 16, u32(len(pins_lex)))
+	format_header.header_write(output, .Lexicon_Object)
+	byte_order.write_u32_little_endian(output, 12, u32(len(lexicon_name)))
+	byte_order.write_u32_little_endian(output, 16, u32(len(evaluation)))
+	byte_order.write_u32_little_endian(output, 20, u32(len(pins_lex)))
 	for index in 0 ..< MAX_ENTRY_NAME_BYTES {
-		output[20 + index] = index < len(lexicon_name) ? lexicon_name[index] : 0
+		output[24 + index] = index < len(lexicon_name) ? lexicon_name[index] : 0
 	}
-	place := 20 + MAX_ENTRY_NAME_BYTES
+	place := 24 + MAX_ENTRY_NAME_BYTES
 	copy(output[place:], evaluation)
 	copy(output[place + len(evaluation):], pins_lex)
 	return size, true
@@ -1053,19 +1040,16 @@ encode_lexicon_object :: proc "contextless" (lexicon_name: []u8, evaluation: []u
 // and that it names lexicon_name. It gives the evaluation and the pins.lex
 // text as parts of input.
 decode_lexicon_object :: proc "contextless" (input: []u8, lexicon_name: []u8) -> (evaluation: []u8, pins_lex: []u8, ok: bool) {
-	head := 20 + MAX_ENTRY_NAME_BYTES
+	head := 24 + MAX_ENTRY_NAME_BYTES
 	if len(input) < head {
 		return nil, nil, false
 	}
-	magic := LEXICON_OBJECT_MAGIC
-	for index in 0 ..< len(magic) {
-		if input[index] != magic[index] {
-			return nil, nil, false
-		}
+	if !format_header.accepted(format_header.header_read(input, .Lexicon_Object)) {
+		return nil, nil, false
 	}
-	name_length := int(byte_order.read_u32_little_endian(input, 8))
-	evaluation_length := int(byte_order.read_u32_little_endian(input, 12))
-	pins_length := int(byte_order.read_u32_little_endian(input, 16))
+	name_length := int(byte_order.read_u32_little_endian(input, 12))
+	evaluation_length := int(byte_order.read_u32_little_endian(input, 16))
+	pins_length := int(byte_order.read_u32_little_endian(input, 20))
 	if name_length != len(lexicon_name) || name_length == 0 || name_length > MAX_ENTRY_NAME_BYTES {
 		return nil, nil, false
 	}
@@ -1074,7 +1058,7 @@ decode_lexicon_object :: proc "contextless" (input: []u8, lexicon_name: []u8) ->
 	}
 	for index in 0 ..< MAX_ENTRY_NAME_BYTES {
 		expected := index < name_length ? lexicon_name[index] : 0
-		if input[20 + index] != expected {
+		if input[24 + index] != expected {
 			return nil, nil, false
 		}
 	}

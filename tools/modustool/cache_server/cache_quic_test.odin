@@ -522,8 +522,7 @@ quic_cache_module_imports_damaged_tree_quarantine_and_key_persistence :: proc(t:
 	mod_bytes := make([]u8, mod_size)
 	defer delete(mod_bytes)
 	head := (^module.Header)(&mod_bytes[0])
-	head.magic = module.MAGIC
-	head.version = module.VERSION
+	head.format = module.file_format_header()
 	head.machine = .X86_64
 	head.header_size = u32(size_of(module.Header))
 	head.table_count = table_count
@@ -553,7 +552,7 @@ quic_cache_module_imports_damaged_tree_quarantine_and_key_persistence :: proc(t:
 	testing.expect_value(t, refs[0], imp1)
 	testing.expect_value(t, refs[1], imp2)
 
-	// 2. Upload a canonical MODTREE2 tree, corrupt a byte on disk, and verify
+	// 2. Upload a canonical content tree, corrupt a byte on disk, and verify
 	//    Get_References quarantines it to damaged/ and answers Not_Found.
 	leaf_hash := blake3.hash(transmute([]u8)string("tree-leaf"))
 	entry, _ := tree_hash.tree_entry_make(.Object, "leaf.txt", leaf_hash)

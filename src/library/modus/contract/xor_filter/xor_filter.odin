@@ -7,23 +7,26 @@
 // O(1) lookup with three array reads, and ~9 to 10 bits per key.
 //
 // Binary wire format (32-byte little-endian header + fingerprints):
-//   [0..8]   magic          "MODBF8V1"
-//   [8..16]  seed           u64
-//   [16..20] key_count      u32 (0 ..= MAXIMUM_KEYS)
-//   [20..24] segment_length u32 (power of two in [4, 262144])
-//   [24..28] segment_count  u32 (>= 1)
-//   [28..32] reserved       u32 (must be 0)
+//   [0..12]  the row Binary_Fuse_Filter of format_header: the magic
+//            "MODBFUS8" and the version
+//   [12..16] key_count      u32 (0 ..= MAXIMUM_KEYS)
+//   [16..24] seed           u64
+//   [24..28] segment_length u32 (power of two in [4, 262144])
+//   [28..32] segment_count  u32 (>= 1)
 //   [32..]   fingerprints   (segment_count + 2) * segment_length bytes
 package xor_filter
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 
-// Magic bytes identifying version 1 of the modus Binary Fuse8 wire format.
-HEADER_MAGIC :: [8]u8{'M', 'O', 'D', 'B', 'F', '8', 'V', '1'}
-
-// Fixed byte length of the serialized filter header.
+// Format property: the byte length of the serialized filter header, and the
+// place of each field after the format header.
 HEADER_SIZE :: 32
+KEY_COUNT_OFFSET :: format_header.HEADER_SIZE
+SEED_OFFSET :: 16
+SEGMENT_LENGTH_OFFSET :: 24
+SEGMENT_COUNT_OFFSET :: 28
 
 // Power-of-two bounds for segment_length.
 MINIMUM_SEGMENT_LENGTH :: u32(4)
@@ -48,8 +51,8 @@ Refusal :: enum u8 {
 	Build_Failed       = 4,
 	Truncated          = 5,
 	Trailing_Bytes     = 6,
-	Bad_Header         = 7,
-	Reserved_Nonzero   = 8,
+	Bad_Header         = 7, // Another magic: not a filter of this system.
+	Other_Version      = 8, // The magic of a filter, and another version.
 	Bad_Segment_Length = 9,
 	Bad_Segment_Count  = 10,
 	Oversized_Filter   = 11,
@@ -553,40 +556,35 @@ filter_encode :: proc "contextless" (filter: ^Filter, output: []u8) -> (written:
 	if len(output) < total_size {
 		return 0, .Buffer_Too_Small
 	}
-	magic := HEADER_MAGIC
-	copy(output[0:8], magic[:])
-	byte_order.write_u64_little_endian(output, 8, filter.seed)
-	byte_order.write_u32_little_endian(output, 16, filter.key_count)
-	byte_order.write_u32_little_endian(output, 20, filter.segment_length)
-	byte_order.write_u32_little_endian(output, 24, filter.segment_count)
-	byte_order.write_u32_little_endian(output, 28, 0)
+	format_header.header_write(output, .Binary_Fuse_Filter)
+	byte_order.write_u32_little_endian(output, KEY_COUNT_OFFSET, filter.key_count)
+	byte_order.write_u64_little_endian(output, SEED_OFFSET, filter.seed)
+	byte_order.write_u32_little_endian(output, SEGMENT_LENGTH_OFFSET, filter.segment_length)
+	byte_order.write_u32_little_endian(output, SEGMENT_COUNT_OFFSET, filter.segment_count)
 	copy(output[HEADER_SIZE:total_size], filter.fingerprints[:filter.array_length])
 	return total_size, .None
 }
 
 // filter_decode strictly validates a serialized Binary Fuse8 filter border and
 // returns a Filter borrowing its fingerprint bytes directly from encoded.
-// Refuses corrupt magic, non-zero reserved words, zero or non-power-of-two
+// Refuses another magic, another version, zero or non-power-of-two
 // segment lengths, zero segment counts, oversized filters, truncation, and
 // trailing garbage.
 filter_decode :: proc "contextless" (encoded: []u8) -> (filter: Filter, refusal: Refusal) {
 	if len(encoded) < HEADER_SIZE {
 		return {}, .Truncated
 	}
-	magic := HEADER_MAGIC
-	for index in 0 ..< len(magic) {
-		if encoded[index] != magic[index] {
-			return {}, .Bad_Header
-		}
+	switch format_header.header_read(encoded, .Binary_Fuse_Filter).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
+		return {}, .Bad_Header
+	case .Other_Version:
+		return {}, .Other_Version
 	}
-	reserved := byte_order.read_u32_little_endian(encoded, 28)
-	if reserved != 0 {
-		return {}, .Reserved_Nonzero
-	}
-	seed := byte_order.read_u64_little_endian(encoded, 8)
-	key_count := byte_order.read_u32_little_endian(encoded, 16)
-	segment_length := byte_order.read_u32_little_endian(encoded, 20)
-	segment_count := byte_order.read_u32_little_endian(encoded, 24)
+	key_count := byte_order.read_u32_little_endian(encoded, KEY_COUNT_OFFSET)
+	seed := byte_order.read_u64_little_endian(encoded, SEED_OFFSET)
+	segment_length := byte_order.read_u32_little_endian(encoded, SEGMENT_LENGTH_OFFSET)
+	segment_count := byte_order.read_u32_little_endian(encoded, SEGMENT_COUNT_OFFSET)
 
 	if key_count > MAXIMUM_KEYS {
 		return {}, .Oversized_Filter

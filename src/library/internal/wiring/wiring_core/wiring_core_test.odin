@@ -148,8 +148,7 @@ build_test_module :: proc(records_spec: []Test_Record_Spec, outputs_spec: []Test
 
 	buf := make([]u8, total, context.temp_allocator)
 	hdr := module.Header{
-		magic       = module.MAGIC,
-		version     = module.VERSION,
+		format       = module.file_format_header(),
 		header_size = size_of(module.Header),
 		machine     = .X86_64,
 		table_count = module.TABLE_COUNT,

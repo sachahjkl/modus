@@ -4,6 +4,7 @@ package wide_grants
 
 import "base:runtime"
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/blake3"
 import ed25519 "core:crypto/ed25519"
 
@@ -48,7 +49,7 @@ test_sign_headless_proof :: proc(
 	ed25519.private_key_public_bytes(&priv, host_pub[:])
 
 	proof = Headless_Wide_Grant_Proof {
-		version          = HEADLESS_PROOF_VERSION,
+		version          = format_header.identity(.Headless_Proof).version,
 		machine_id       = machine_id,
 		principal_id     = principal_id,
 		client_key       = client_key,
@@ -109,6 +110,20 @@ test_headless_proof_wire_roundtrip_and_refusals :: proc(t: ^testing.T) {
 
 	wire_buf: [HEADLESS_PROOF_WIRE_BYTES]u8
 	written, ok_enc := headless_proof_encode(&proof, wire_buf[:])
+	// The format header: a changed byte of the magic, version 0, the next
+	// version and the largest u32 are refused at the border.
+	for place in ([]int{0, format_header.MAGIC_SIZE - 1}) {
+		changed := wire_buf
+		changed[place] ~= 0x20
+		_, magic_refusal := headless_proof_decode(changed[:])
+		testing.expect_value(t, magic_refusal, Headless_Proof_Refusal.Bad_Version)
+	}
+	for version in ([]u32{0, format_header.identity(.Headless_Proof).version + 1, max(u32)}) {
+		changed := wire_buf
+		changed[8], changed[9], changed[10], changed[11] = u8(version), u8(version >> 8), u8(version >> 16), u8(version >> 24)
+		_, version_refusal := headless_proof_decode(changed[:])
+		testing.expect_value(t, version_refusal, Headless_Proof_Refusal.Bad_Version)
+	}
 	testing.expect_value(t, ok_enc, Headless_Proof_Refusal.None)
 	testing.expect_value(t, written, HEADLESS_PROOF_WIRE_BYTES)
 

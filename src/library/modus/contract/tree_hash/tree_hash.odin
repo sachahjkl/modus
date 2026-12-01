@@ -6,9 +6,9 @@
 // canonical byte representation:
 //
 //   Header (16 bytes):
-//     [0..8]   magic       "MODTREE2"
-//     [8..12]  entry_count little-endian u32 (0 ..= MAX_TREE_ENTRIES)
-//     [12..16] reserved    little-endian u32 (must be 0)
+//     [0..12]  the row Content_Tree of format_header: the magic "MODTREEC"
+//              and the version
+//     [12..16] entry_count little-endian u32 (0 ..= MAX_TREE_ENTRIES)
 //
 //   Entry (34 + name_length bytes each, repeated entry_count times, strictly
 //   sorted by the UTF-8 byte order of the names):
@@ -42,14 +42,14 @@ package tree_hash
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 import "modus:contract/store"
 import "modus:contract/text_encoding"
 
-// Header magic identifying version 2 of the canonical modus tree format.
-HEADER_MAGIC :: [8]u8{'M', 'O', 'D', 'T', 'R', 'E', 'E', '2'}
-
-// Size in bytes of the canonical tree header.
+// Size in bytes of the canonical tree header: the format header, then the
+// count of the entries.
 HEADER_SIZE :: 16
+ENTRY_COUNT_OFFSET :: format_header.HEADER_SIZE
 
 // Maximum length in bytes of one entry name (matches store.ENTRY_NAME_CAPACITY).
 ENTRY_NAME_CAPACITY :: store.ENTRY_NAME_CAPACITY
@@ -253,10 +253,8 @@ tree_encode :: proc "contextless" (entries: []Tree_Entry, output: []u8) -> (writ
 		return 0, .Truncated
 	}
 	// Pass 2: write the canonical header and the entries.
-	magic := HEADER_MAGIC
-	copy(output[0:8], magic[:])
-	byte_order.write_u32_little_endian(output, 8, u32(len(entries)))
-	byte_order.write_u32_little_endian(output, 12, 0)
+	format_header.header_write(output, .Content_Tree)
+	byte_order.write_u32_little_endian(output, ENTRY_COUNT_OFFSET, u32(len(entries)))
 	offset := HEADER_SIZE
 	for &entry in entries {
 		name_length := int(entry.name_length)
@@ -301,7 +299,7 @@ tree_entry_read :: proc "contextless" (canonical_bytes: []u8, offset: int) -> (e
 }
 
 // tree_validate strictly verifies canonical_bytes against every rule of the
-// immutable tree format: header magic, zero reserved word, entry count bound,
+// immutable tree format: the format header, the entry count bound,
 // exact byte length (no truncation or trailing garbage), valid entry kinds,
 // valid UTF-8 non-control names, and strict UTF-8 byte order with no
 // duplicate names.
@@ -309,16 +307,10 @@ tree_validate :: proc "contextless" (canonical_bytes: []u8) -> (entry_count: int
 	if len(canonical_bytes) < HEADER_SIZE {
 		return 0, .Truncated
 	}
-	magic := HEADER_MAGIC
-	for index in 0 ..< len(magic) {
-		if canonical_bytes[index] != magic[index] {
-			return 0, .Bad_Header
-		}
-	}
-	if byte_order.read_u32_little_endian(canonical_bytes, 12) != 0 {
+	if !format_header.accepted(format_header.header_read(canonical_bytes, .Content_Tree)) {
 		return 0, .Bad_Header
 	}
-	raw_count := byte_order.read_u32_little_endian(canonical_bytes, 8)
+	raw_count := byte_order.read_u32_little_endian(canonical_bytes, ENTRY_COUNT_OFFSET)
 	if raw_count > MAX_TREE_ENTRIES {
 		return 0, .Too_Many_Entries
 	}
@@ -369,7 +361,7 @@ tree_entry_count :: proc "contextless" (canonical_bytes: []u8) -> int {
 	if len(canonical_bytes) < HEADER_SIZE {
 		return 0
 	}
-	return int(byte_order.read_u32_little_endian(canonical_bytes, 8))
+	return int(byte_order.read_u32_little_endian(canonical_bytes, ENTRY_COUNT_OFFSET))
 }
 
 // tree_part_find gives the part of a node of parts under which `name` is:
@@ -419,7 +411,7 @@ tree_entry_next :: proc "contextless" (canonical_bytes: []u8, offset: int) -> (e
 // of bounds or an entry before it breaks a rule. A reader of each entry
 // uses tree_entry_next.
 tree_entry_at :: proc "contextless" (canonical_bytes: []u8, index: int) -> (entry: Tree_Entry, ok: bool) {
-	if index < 0 || len(canonical_bytes) < HEADER_SIZE || index >= int(byte_order.read_u32_little_endian(canonical_bytes, 8)) {
+	if index < 0 || len(canonical_bytes) < HEADER_SIZE || index >= int(byte_order.read_u32_little_endian(canonical_bytes, ENTRY_COUNT_OFFSET)) {
 		return {}, false
 	}
 	offset := HEADER_SIZE

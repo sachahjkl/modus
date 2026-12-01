@@ -926,7 +926,7 @@ cache_quic_fetch_closure_to_store :: proc "contextless" (
 			root_size = obj_size
 		}
 		if item.kind == .Tree {
-			// Read the verified MODTREE2 bytes from state.store rather than assuming
+			// Read the verified content tree bytes from state.store rather than assuming
 			// client.response_buf holds a Get_Object frame: when item.hash was
 			// already present locally (for example during Verify mode after a local
 			// build), cache_quic_fetch_object_to_store returns early without issuing
@@ -1208,7 +1208,7 @@ store_read_range_exact :: proc "contextless" (state: ^Recipes_State, name: strin
 	return .Whole
 }
 
-// store_read_and_validate_tree reads a MODTREE2 object from state.store into
+// store_read_and_validate_tree reads a content tree object from state.store into
 // dst, verifies its canonical format and tree_hash against expected_hash, and
 // returns the verified slice.
 @(private = "file")
@@ -1441,7 +1441,7 @@ cache_quic_put_closure_from_store :: proc "contextless" (
 		return cache_quic_put_store_object(client, state, root_hash, .Blob, uploader_public_key, sign_proc, sign_user, stats)
 	}
 
-	// Iterative post-order DFS over the MODTREE2 DAG using pipeline_response_bufs[1]
+	// Iterative post-order DFS over the content tree DAG using pipeline_response_bufs[1]
 	// for the active tree node bytes and closure_queue[:uploaded_count] as the
 	// uploaded deduplication set.
 	tree_scratch := client.pipeline_response_bufs[1][:object_cache.MAX_TREE_PAYLOAD_BYTES]

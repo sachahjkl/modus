@@ -82,19 +82,16 @@ body_region_header_border_refuses_corrupt_headers :: proc(t: ^testing.T) {
 	_, fault = body_region_header_read(region[:BODY_REGION_HEADER_SIZE - 1])
 	testing.expect_value(t, fault, Body_Region_Fault.Region_Too_Small)
 
-	// Bad magic & version.
+	// Nonzero words at the head.
 	h := valid
-	h.magic = 0
-	write_raw_header(region[:], h)
-	_, fault = body_region_header_read(region[:])
-	testing.expect_value(t, fault, Body_Region_Fault.Bad_Header)
-
-	for bad_ver in ([?]u32{0, 2, max(u32)}) {
-		h = valid
-		h.version = bad_ver
-		write_raw_header(region[:], h)
-		_, fault = body_region_header_read(region[:])
-		testing.expect_value(t, fault, Body_Region_Fault.Bad_Header)
+	for index in 0 ..< len(h.reserved_head) {
+		for bad_word in ([?]u32{1, max(u32)}) {
+			h = valid
+			h.reserved_head[index] = bad_word
+			write_raw_header(region[:], h)
+			_, fault = body_region_header_read(region[:])
+			testing.expect_value(t, fault, Body_Region_Fault.Bad_Header)
+		}
 	}
 
 	// Nonzero reserved words.

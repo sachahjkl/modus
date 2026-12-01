@@ -8,7 +8,7 @@ import "modus:contract/value_kinds"
 // description extraction validates each layout deterministically.
 
 // A guest build finished cleanly with exit code 0 and produced a verified
-// canonical MODTREE1 output tree.
+// canonical content tree output tree.
 @(log_fact = "guest_builder: build succeeded in {guest_exits} exits, wrote {tree_bytes} canonical tree bytes, hash {output_hash}")
 Build_Completed :: struct {
 	guest_exits: u64,

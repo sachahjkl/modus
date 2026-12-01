@@ -2,6 +2,7 @@
 package storage_mount
 
 import format "modus:contract/store"
+import "modus:contract/format_header"
 import "internal:storage/block_counts"
 import block_tree "internal:storage/storage_object"
 import "core:testing"
@@ -66,14 +67,14 @@ test_state_free :: proc(state: ^State) {
 // that `stores` gives, and gives its Pointer.
 disk_page :: proc(disk: ^Test_Disk, stores: []format.Store_Entry) -> format.Pointer {
 	page: format.Store_Table_Page
-	page.magic = format.STORE_TABLE_MAGIC
+	page.kind = u32(format.Block_Kind.Store_Table_Page)
 	copy(page.cells[:], stores)
 	return disk_put(disk, &page)
 }
 
 // root_of_page gives a root of the disk with one page of the store table.
 root_of_page :: proc(disk_blocks: u64, generation: u64, page: format.Pointer) -> (root: format.Root) {
-	root = {magic = format.ROOT_MAGIC, generation = generation, disk_blocks = disk_blocks, store_page_count = 1}
+	root = {format = format_header.header_of(.Store_Root), generation = generation, disk_blocks = disk_blocks, store_page_count = 1}
 	root.store_pages[0] = page
 	root.check = format.root_check(&root)
 	return root
@@ -126,7 +127,7 @@ disk_object :: proc(disk: ^Test_Disk) -> (blocks: Object_Blocks) {
 // level 1 and its two blocks of data.
 disk_large_object :: proc(disk: ^Test_Disk) -> (blocks: Object_Blocks) {
 	node: format.Object_Node
-	node.header = {level = 1, count = 2, magic = format.OBJECT_NODE_MAGIC}
+	node.header = {level = 1, count = 2, kind = u32(format.Block_Kind.Object_Node)}
 	for index in 0 ..< 2 {
 		data: block_tree.Block
 		for &byte, place in data {
@@ -152,7 +153,7 @@ Named_Entry :: struct {
 disk_leaf :: proc(disk: ^Test_Disk, entries: []Named_Entry) -> format.Pointer {
 	node: [BLOCK_SIZE]u8
 	header := (^format.Tree_Header)(&node)
-	header.magic = format.NODE_MAGIC
+	header.kind = u32(format.Block_Kind.Tree_Node)
 	header.count = u32(len(entries))
 	size := size_of(format.Entry_Name) + size_of(format.Entry)
 	for item, index in entries {
@@ -253,9 +254,10 @@ a_version_too_large :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.references[other.data.block], 0)
 }
 
-// A disk of the format of the release before: its root is whole, with the
-// magic STORAGE6. The open refuses it whole and says why, never formats it,
-// and a disk with a root of this release beside it opens that root.
+// A disk of the version before: its root is whole, with the magic of the
+// root and the version before. The open refuses it whole and says why,
+// never formats it, and a disk with a root of this version beside it opens
+// that root.
 @(test)
 a_disk_of_an_older_format_is_refused_whole :: proc(t: ^testing.T) {
 	disk := disk_make(16)
@@ -263,18 +265,19 @@ a_disk_of_an_older_format_is_refused_whole :: proc(t: ^testing.T) {
 	object := disk_object(&disk)
 	disk_root(&disk, disk_store(&disk, object, {}), 3)
 	older := (^format.Root)(raw_data(disk.bytes))
-	older.magic = format.OLDER_ROOT_MAGIC
+	older.format.version -= 1
 	older.check = format.root_check(older)
 	state := test_state_make()
 	defer test_state_free(state)
 	result := mount(state, &disk, 16)
 	testing.expect(t, result.failed, "a disk of the older format opened")
-	testing.expect(t, result.older_format, "the open did not say the older format")
+	testing.expect(t, result.other_format_version, "the open did not say the other version")
+	testing.expect_value(t, result.found_format_version, format_header.identity(.Store_Root).version - 1)
 	testing.expect(t, !result.needs_format, "a disk of the older format would be formatted")
 	// A root of this release in the other place: it opens, and the older
 	// root is no state.
 	current := older^
-	current.magic = format.ROOT_MAGIC
+	current.format = format_header.header_of(.Store_Root)
 	current.generation = 1
 	current.check = format.root_check(&current)
 	copy(disk.bytes[BLOCK_SIZE:][:BLOCK_SIZE], ([^]u8)(&current)[:BLOCK_SIZE])
@@ -282,7 +285,7 @@ a_disk_of_an_older_format_is_refused_whole :: proc(t: ^testing.T) {
 	defer test_state_free(again)
 	result = mount(again, &disk, 16)
 	testing.expect(t, !result.failed)
-	testing.expect(t, !result.older_format)
+	testing.expect(t, !result.other_format_version)
 	testing.expect_value(t, result.generation, 1)
 }
 
@@ -614,7 +617,7 @@ more_than_sixty_stores_in_two_pages :: proc(t: ^testing.T) {
 	}
 	first := disk_page(&disk, cells[:format.STORES_OF_A_PAGE])
 	second := disk_page(&disk, cells[format.STORES_OF_A_PAGE:])
-	root := format.Root{magic = format.ROOT_MAGIC, generation = 2, disk_blocks = u64(len(disk.bytes) / BLOCK_SIZE), store_page_count = 2}
+	root := format.Root{format = format_header.header_of(.Store_Root), generation = 2, disk_blocks = u64(len(disk.bytes) / BLOCK_SIZE), store_page_count = 2}
 	root.store_pages[0], root.store_pages[1] = first, second
 	root.check = format.root_check(&root)
 	copy(disk.bytes[:BLOCK_SIZE], ([^]u8)(&root)[:BLOCK_SIZE])
@@ -641,7 +644,7 @@ more_than_sixty_stores_in_two_pages :: proc(t: ^testing.T) {
 	testing.expect(t, wrong_block(state, second.block))
 }
 
-// A page whose magic is not the magic of a page, or whose name has a byte
+// A page whose kind is not the kind of a page, or whose name has a byte
 // after its end, is damage, as a wrong check.
 @(test)
 a_page_that_breaks_a_rule :: proc(t: ^testing.T) {
@@ -649,10 +652,10 @@ a_page_that_breaks_a_rule :: proc(t: ^testing.T) {
 		disk := disk_make(16)
 		defer delete(disk.bytes)
 		page: format.Store_Table_Page
-		page.magic = format.STORE_TABLE_MAGIC
+		page.kind = u32(format.Block_Kind.Store_Table_Page)
 		page.cells[0] = store_s({}, 1)
 		if which == 0 {
-			page.magic = format.NODE_MAGIC
+			page.kind = u32(format.Block_Kind.Tree_Node)
 		} else {
 			page.cells[0].name[5] = 'x'
 		}

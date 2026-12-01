@@ -1,10 +1,10 @@
-// Compiled binary language pack format (MODLANG1): encoder, strict border
+// Compiled binary language pack format (interface language pack): encoder, strict border
 // validator, and O(log N) binary-search lookup
 // (src/md/features/interface_language.md).
 //
 // A language pack is an immutable read-only data object mapped into a process
 // at start. Its binary layout is:
-//   - Header (64 bytes): magic "MODLANG1", version 1, entry_count,
+//   - Header (64 bytes): magic "interface language pack", version 1, entry_count,
 //     payload_offset, payload_length, canonical BCP 47 language tag, reserved 0.
 //   - Index table (entry_count * 16 bytes): sorted strictly ascending by
 //     message_id_hash (u64), with relative payload_offset (u32) and
@@ -18,16 +18,14 @@ package interface_messages
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/language_tag"
 import "modus:contract/text_encoding"
 
-// Eight-byte format signature at byte 0 of every MODLANG1 pack.
-PACK_MAGIC :: [8]u8{'M', 'O', 'D', 'L', 'A', 'N', 'G', '1'}
+// The magic and the version of a pack are the row Interface_Language_Pack
+// of format_header.
 
-// Format version number of MODLANG1.
-PACK_FORMAT_VERSION :: u32(1)
-
-// Fixed byte size of the MODLANG1 header.
+// Fixed byte size of the interface language pack header.
 PACK_HEADER_SIZE :: 64
 
 // Fixed byte size of one sorted index table entry: hash (8) + offset (4) + length (4).
@@ -36,13 +34,13 @@ PACK_ENTRY_SIZE :: 16
 // Byte size of the trailing BLAKE3 integrity digest.
 PACK_DIGEST_SIZE :: blake3.HASH_SIZE
 
-// Minimum byte size of a valid MODLANG1 pack (zero entries, zero payload).
+// Minimum byte size of a valid interface language pack pack (zero entries, zero payload).
 PACK_MIN_SIZE :: PACK_HEADER_SIZE + PACK_DIGEST_SIZE
 
-// Maximum number of message entries in one MODLANG1 pack.
+// Maximum number of message entries in one interface language pack pack.
 PACK_MAX_ENTRIES :: 4096
 
-// Maximum total payload bytes in one MODLANG1 pack.
+// Maximum total payload bytes in one interface language pack pack.
 PACK_MAX_PAYLOAD_BYTES :: 1024 * 1024
 
 // Maximum byte length of a message identifier string.
@@ -51,7 +49,7 @@ PACK_MESSAGE_ID_MAX_BYTES :: 128
 // Domain separator used to derive 64-bit message identifier hashes with BLAKE3.
 PACK_MESSAGE_ID_HASH_CONTEXT :: "MODUS_INTERFACE_MESSAGE_ID_V1"
 
-// Closed set of outcomes from encoding, validating, or querying a MODLANG1 pack.
+// Closed set of outcomes from encoding, validating, or querying a interface language pack pack.
 Pack_Status :: enum u32 {
 	Ok                   = 0,
 	Too_Short            = 1,
@@ -78,7 +76,7 @@ Pack_Entry_Input :: struct {
 	message_pattern: string,
 }
 
-// Decoded header fields of a validated MODLANG1 pack.
+// Decoded header fields of a validated interface language pack pack.
 Pack_Header :: struct {
 	version:             u32,
 	entry_count:         u32,
@@ -100,7 +98,7 @@ message_id_valid :: proc "contextless" (message_id: string) -> bool {
 }
 
 // message_id_hash computes the deterministic 64-bit domain-separated BLAKE3
-// hash used as the sorted key in MODLANG1 index tables.
+// hash used as the sorted key in interface language pack index tables.
 message_id_hash :: proc "contextless" (message_id: string) -> u64 {
 	digest := blake3.derive_key(PACK_MESSAGE_ID_HASH_CONTEXT, transmute([]u8)message_id)
 	return byte_order.read_u64_little_endian(digest[:], 0)
@@ -118,7 +116,7 @@ pack_language_tag :: proc "contextless" (header: ^Pack_Header) -> string {
 	return string(header.language_tag_bytes[:length])
 }
 
-// pack_encoded_size computes the exact byte size of an encoded MODLANG1 pack
+// pack_encoded_size computes the exact byte size of an encoded interface language pack pack
 // for entries without writing any output bytes.
 pack_encoded_size :: proc "contextless" (entries: []Pack_Entry_Input) -> (size: int, status: Pack_Status) {
 	if len(entries) > PACK_MAX_ENTRIES {
@@ -198,7 +196,7 @@ index_table_heapsort :: proc "contextless" (destination: []u8, entry_count: int)
 }
 
 // pack_encode serializes a canonical language tag and a slice of MF2 messages
-// into the MODLANG1 binary format in destination. All inputs are validated
+// into the interface language pack binary format in destination. All inputs are validated
 // before writing so every refusal leaves destination untouched.
 pack_encode :: proc "contextless" (language: string, entries: []Pack_Entry_Input, destination: []u8) -> (written: int, status: Pack_Status) {
 	if language_tag.canonical_check(language) != .None {
@@ -240,11 +238,7 @@ pack_encode :: proc "contextless" (language: string, entries: []Pack_Entry_Input
 	for byte_index in 0 ..< PACK_HEADER_SIZE {
 		destination[byte_index] = 0
 	}
-	magic := PACK_MAGIC
-	for byte_index in 0 ..< len(magic) {
-		destination[byte_index] = magic[byte_index]
-	}
-	byte_order.write_u32_little_endian(destination, 8, PACK_FORMAT_VERSION)
+	format_header.header_write(destination, .Interface_Language_Pack)
 	byte_order.write_u32_little_endian(destination, 12, u32(entry_count))
 	byte_order.write_u32_little_endian(destination, 16, u32(payload_offset))
 	byte_order.write_u32_little_endian(destination, 20, u32(payload_total))
@@ -298,22 +292,21 @@ pack_encode :: proc "contextless" (language: string, entries: []Pack_Entry_Input
 	return total_size, .Ok
 }
 
-// pack_read_header decodes and validates the 64-byte MODLANG1 header and exact
+// pack_read_header decodes and validates the 64-byte interface language pack header and exact
 // pack length without scanning entries or recomputing the BLAKE3 digest.
 pack_read_header :: proc "contextless" (pack_bytes: []u8) -> (header: Pack_Header, status: Pack_Status) {
 	if len(pack_bytes) < PACK_MIN_SIZE {
 		return {}, .Too_Short
 	}
-	magic := PACK_MAGIC
-	for byte_index in 0 ..< len(magic) {
-		if pack_bytes[byte_index] != magic[byte_index] {
-			return {}, .Bad_Magic
-		}
-	}
-	version := byte_order.read_u32_little_endian(pack_bytes, 8)
-	if version != PACK_FORMAT_VERSION {
+	reading := format_header.header_read(pack_bytes, .Interface_Language_Pack)
+	switch reading.refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
+		return {}, .Bad_Magic
+	case .Other_Version:
 		return {}, .Unsupported_Version
 	}
+	version := reading.found_version
 	entry_count := byte_order.read_u32_little_endian(pack_bytes, 12)
 	payload_offset := byte_order.read_u32_little_endian(pack_bytes, 16)
 	payload_length := byte_order.read_u32_little_endian(pack_bytes, 20)
@@ -364,7 +357,7 @@ pack_read_header :: proc "contextless" (pack_bytes: []u8) -> (header: Pack_Heade
 	return header, .Ok
 }
 
-// pack_validate checks every invariant of an untrusted MODLANG1 pack at the
+// pack_validate checks every invariant of an untrusted interface language pack pack at the
 // border: header, exact length, BLAKE3 integrity digest, strictly ascending
 // unique message_id_hash entries, contiguous non-overlapping payload spans,
 // and valid UTF-8 MF2 syntax for every message payload.
@@ -432,7 +425,7 @@ pack_validate :: proc "contextless" (pack_bytes: []u8) -> (header: Pack_Header, 
 }
 
 // pack_lookup finds the UTF-8 MF2 message pattern for message_id inside a
-// validated MODLANG1 pack using O(log N) binary search over message_id_hash.
+// validated interface language pack pack using O(log N) binary search over message_id_hash.
 pack_lookup :: proc "contextless" (pack_bytes: []u8, message_id: string) -> (pattern: string, status: Pack_Status) {
 	if !message_id_valid(message_id) {
 		return "", .Invalid_Message_Id

@@ -74,7 +74,7 @@ Do not use: section, blob.
 
 A format header is the first 12 bytes of a binary format that crosses time or machines: a magic of 8 bytes that names the format, then its version as a u32.
 
-A file, an object of a store, a block of the boot volume and a message to another machine start with it. The magic is unique in the whole system, and one table, `modus:contract/format_header`, holds the magic and the version of each format. Each format reads its header at one border, which refuses another magic, another version and a header that its bytes do not hold, and names the found value and the expected value. A structure that lives only in memory between the modules of one boot image has no format header. Example: a module file starts with the bytes `MODULE`, two zero bytes, then the version 8.
+A file, an object of a store and a message to another machine start with it. One table, `modus:contract/format_header`, holds the unique magic and the version of each format. Each format reads its header at one border, which refuses another magic, another version and a header cut short, and names the found value and the expected value. A structure that lives only in memory between the modules of one boot image has none. Example: a module file starts with the bytes `MODULE`, two zero bytes, then the version 9.
 
 The design: `src/md/data/format_headers.md`.
 
@@ -1036,7 +1036,7 @@ Do not use: build result, cache entry, substitute.
 
 ### Recipe object
 
-A recipe object is a blob that holds a recipe: the magic `MODRCP01`, then the canonical bytes over which its recipe hash is computed.
+A recipe object is a blob that holds a recipe: the format header `MODRECIP` with its version, then the canonical bytes over which its recipe hash is computed.
 
 A realisation names its recipe by hash only. A publisher puts the recipe object beside it, and a reader computes the recipe hash again from the blob alone, so the object needs no trust. An object cache keeps a copy under the recipe hash, so the page of a realisation shows the inputs of its recipe. One recipe has one object: inputs in another order are refused. It is not a realisation and not an output.
 

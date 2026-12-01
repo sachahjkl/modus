@@ -1136,7 +1136,7 @@ table_make :: proc(given: []Given) -> []u8 {
 	assert(ok)
 	memory := make([]u8, int(bytes))
 	header := (^palette_table.Header)(raw_data(memory))
-	header^ = {magic = palette_table.MAGIC, version = palette_table.VERSION, change_count = 6, entry_count = u32(len(given)), byte_length = bytes}
+	header^ = {state = u32(palette_table.Table_State.Written), change_count = 6, entry_count = u32(len(given)), byte_length = bytes}
 	for item, index in given {
 		entry := (^palette_table.Entry)(&memory[palette_table.ENTRIES_OFFSET + index * size_of(palette_table.Entry)])
 		entry.kind = u8(palette_table.Entry_Kind.Command)
@@ -1241,8 +1241,10 @@ a_hostile_table_gives_no_entry :: proc(t: ^testing.T) {
 		change:  proc(memory: []u8, entry: ^palette_table.Entry, header: ^palette_table.Header),
 	}
 	damages := [?]Damage {
-		{.Bad_Magic, proc(memory: []u8, entry: ^palette_table.Entry, header: ^palette_table.Header) {header.magic = 1}},
-		{.Bad_Version, proc(memory: []u8, entry: ^palette_table.Entry, header: ^palette_table.Header) {header.version = 99}},
+		{.Not_Written, proc(memory: []u8, entry: ^palette_table.Entry, header: ^palette_table.Header) {header.state = 0}},
+		{.Not_Written, proc(memory: []u8, entry: ^palette_table.Entry, header: ^palette_table.Header) {header.state = u32(max(palette_table.Table_State)) + 1}},
+		{.Not_Written, proc(memory: []u8, entry: ^palette_table.Entry, header: ^palette_table.Header) {header.state = max(u32)}},
+		{.Bad_Reserved, proc(memory: []u8, entry: ^palette_table.Entry, header: ^palette_table.Header) {header.reserved = 1}},
 		{.Bad_Byte_Length, proc(memory: []u8, entry: ^palette_table.Entry, header: ^palette_table.Header) {header.entry_count = 4096}},
 		{.Too_Small, proc(memory: []u8, entry: ^palette_table.Entry, header: ^palette_table.Header) {
 			header.entry_count = 4096
@@ -1309,7 +1311,7 @@ twelve_parameter_form_and_range_choice_candidates :: proc(t: ^testing.T) {
 	memory := make([]u8, int(bytes))
 	defer delete(memory)
 	header := (^palette_table.Header)(raw_data(memory))
-	header^ = {magic = palette_table.MAGIC, version = palette_table.VERSION, change_count = 2, entry_count = 1, byte_length = bytes}
+	header^ = {state = u32(palette_table.Table_State.Written), change_count = 2, entry_count = 1, byte_length = bytes}
 	entry := (^palette_table.Entry)(&memory[palette_table.ENTRIES_OFFSET])
 	entry.kind = u8(palette_table.Entry_Kind.Export)
 	entry.parameter_count = palette_table.PARAMETER_CAPACITY
@@ -2583,7 +2585,7 @@ table_make_numbered :: proc(count: int) -> []u8 {
 	assert(ok)
 	memory := make([]u8, int(bytes))
 	header := (^palette_table.Header)(raw_data(memory))
-	header^ = {magic = palette_table.MAGIC, version = palette_table.VERSION, change_count = 2, entry_count = u32(count), byte_length = bytes}
+	header^ = {state = u32(palette_table.Table_State.Written), change_count = 2, entry_count = u32(count), byte_length = bytes}
 	for index in 0 ..< count {
 		entry := (^palette_table.Entry)(&memory[palette_table.ENTRIES_OFFSET + index * size_of(palette_table.Entry)])
 		entry.kind = u8(palette_table.Entry_Kind.Command)
@@ -2768,16 +2770,17 @@ malformed_header_and_truncated_region_refused :: proc(t: ^testing.T) {
 	}
 	header.byte_length = orig_len
 
-	// Corrupt magic / version -> refused, entries_buf untouched.
-	header.magic = 0
+	// A state that is not Written, or a reserved word that is not 0 -> refused, entries_buf untouched.
+	header.state = u32(palette_table.Table_State.Not_Written)
 	problem, _ = palette_table.snapshot_take(valid, palette_table.entries_of_table(valid), &snap)
-	testing.expect_value(t, problem, palette_table.Problem.Bad_Magic)
+	testing.expect_value(t, problem, palette_table.Problem.Not_Written)
 	testing.expect_value(t, entries_buf[0], saved_first)
-	header.magic = palette_table.MAGIC
-	header.version = palette_table.VERSION + 1
+	header.state = u32(palette_table.Table_State.Written)
+	header.reserved = 1
 	problem, _ = palette_table.snapshot_take(valid, palette_table.entries_of_table(valid), &snap)
-	testing.expect_value(t, problem, palette_table.Problem.Bad_Version)
+	testing.expect_value(t, problem, palette_table.Problem.Bad_Reserved)
 	testing.expect_value(t, entries_buf[0], saved_first)
+	header.reserved = 0
 }
 
 // Palette selection, copy, cut, and paste in Search and Arguments states,

@@ -14,6 +14,7 @@
 package machine_mesh
 
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 import "modus:contract/remote"
 
@@ -21,8 +22,6 @@ import "modus:contract/remote"
 MAX_MACHINE_LIST_ENTRIES :: 16
 
 // Wire magic and version for canonical binary encoding of a signed machine list.
-MACHINE_LIST_WIRE_MAGIC :: [4]u8{'M', 'M', 'L', 'S'}
-MACHINE_LIST_WIRE_VERSION :: u8(1)
 
 // Domain separation prefix for the offline root key signature over a machine list.
 MACHINE_LIST_SIGNING_DOMAIN :: "modus machine list v1"
@@ -51,20 +50,19 @@ MACHINE_ENTRY_CANONICAL_SIZE :: PUBLIC_KEY_SIZE * 3 + 8 + 1 + 1 + 6 + 8 + 8
 MAX_MACHINE_LIST_SIGNING_BYTES :: MACHINE_LIST_SIGNING_HEADER_SIZE + MAX_MACHINE_LIST_ENTRIES * MACHINE_ENTRY_CANONICAL_SIZE
 
 // Wire format layout:
-//   [0..4]    magic "MMLS"
-//   [4]       version (1)
-//   [5]       entry_count
-//   [6..8]    reserved zero bytes
-//   [8..40]   principal_root_public_key
-//   [40..48]  sequence_number (u64 LE)
-//   [48..112] signature (64 bytes)
-//   [112..]   entry_count * MACHINE_ENTRY_CANONICAL_SIZE bytes
-MACHINE_LIST_WIRE_HEADER_SIZE :: 4 + 1 + 1 + 2 + PUBLIC_KEY_SIZE + 8 + SIGNATURE_SIZE
+//   [0..12]   the row Machine_List of format_header: the magic and the version
+//   [12]      entry_count
+//   [13..16]  reserved zero bytes
+//   [16..48]  principal_root_public_key
+//   [48..56]  sequence_number (u64 LE)
+//   [56..120] signature (64 bytes)
+//   [120..]   entry_count * MACHINE_ENTRY_CANONICAL_SIZE bytes
+MACHINE_LIST_WIRE_HEADER_SIZE :: format_header.HEADER_SIZE + 1 + 3 + PUBLIC_KEY_SIZE + 8 + SIGNATURE_SIZE
 MAX_MACHINE_LIST_WIRE_BYTES :: MACHINE_LIST_WIRE_HEADER_SIZE + MAX_MACHINE_LIST_ENTRIES * MACHINE_ENTRY_CANONICAL_SIZE
 
 #assert(MACHINE_LIST_SIGNING_HEADER_SIZE == 64)
 #assert(MACHINE_ENTRY_CANONICAL_SIZE == 128)
-#assert(MACHINE_LIST_WIRE_HEADER_SIZE == 112)
+#assert(MACHINE_LIST_WIRE_HEADER_SIZE == 120)
 
 // Closed lifecycle state of one machine entry in a principal's machine list.
 Machine_Entry_State :: enum u8 {
@@ -244,7 +242,7 @@ machine_list_signing_bytes :: proc "contextless" (list: ^Signed_Machine_List, ou
 	domain := MACHINE_LIST_SIGNING_DOMAIN
 	copy(output[0:len(domain)], domain)
 	output[21] = 0
-	output[22] = MACHINE_LIST_WIRE_VERSION
+	output[22] = u8(format_header.identity(.Machine_List).version)
 	output[23] = list.entry_count
 	copy(output[24:56], list.principal_root_public_key[:])
 	byte_order.write_u64_little_endian(output, 56, list.sequence_number)
@@ -370,15 +368,12 @@ machine_list_encode :: proc "contextless" (list: ^Signed_Machine_List, output: [
 	if len(output) < required {
 		return 0, .Refused_Buffer_Too_Small
 	}
-	magic := MACHINE_LIST_WIRE_MAGIC
-	copy(output[0:4], magic[:])
-	output[4] = MACHINE_LIST_WIRE_VERSION
-	output[5] = list.entry_count
-	output[6] = 0
-	output[7] = 0
-	copy(output[8:40], list.principal_root_public_key[:])
-	byte_order.write_u64_little_endian(output, 40, list.sequence_number)
-	copy(output[48:112], list.signature[:])
+	format_header.header_write(output, .Machine_List)
+	output[12] = list.entry_count
+	output[13], output[14], output[15] = 0, 0, 0
+	copy(output[16:48], list.principal_root_public_key[:])
+	byte_order.write_u64_little_endian(output, 48, list.sequence_number)
+	copy(output[56:120], list.signature[:])
 	for index in 0 ..< int(list.entry_count) {
 		offset := MACHINE_LIST_WIRE_HEADER_SIZE + index * MACHINE_ENTRY_CANONICAL_SIZE
 		write_canonical_machine_entry(&list.entries[index], output[offset:offset + MACHINE_ENTRY_CANONICAL_SIZE])
@@ -395,16 +390,10 @@ machine_list_decode :: proc "contextless" (input: []u8) -> (list: Signed_Machine
 	if len(input) < MACHINE_LIST_WIRE_HEADER_SIZE {
 		return {}, .Refused_Malformed_Wire
 	}
-	magic := MACHINE_LIST_WIRE_MAGIC
-	for index in 0 ..< len(magic) {
-		if input[index] != magic[index] {
-			return {}, .Refused_Malformed_Wire
-		}
-	}
-	if input[4] != MACHINE_LIST_WIRE_VERSION || input[6] != 0 || input[7] != 0 {
+	if !format_header.accepted(format_header.header_read(input, .Machine_List)) || input[13] != 0 || input[14] != 0 || input[15] != 0 {
 		return {}, .Refused_Malformed_Wire
 	}
-	count := input[5]
+	count := input[12]
 	if count == 0 {
 		return {}, .Refused_Empty_List
 	}
@@ -416,9 +405,9 @@ machine_list_decode :: proc "contextless" (input: []u8) -> (list: Signed_Machine
 		return {}, .Refused_Malformed_Wire
 	}
 	list.entry_count = count
-	copy(list.principal_root_public_key[:], input[8:40])
-	list.sequence_number = byte_order.read_u64_little_endian(input, 40)
-	copy(list.signature[:], input[48:112])
+	copy(list.principal_root_public_key[:], input[16:48])
+	list.sequence_number = byte_order.read_u64_little_endian(input, 48)
+	copy(list.signature[:], input[56:120])
 	for index in 0 ..< int(count) {
 		offset := MACHINE_LIST_WIRE_HEADER_SIZE + index * MACHINE_ENTRY_CANONICAL_SIZE
 		entry_bytes := input[offset:offset + MACHINE_ENTRY_CANONICAL_SIZE]

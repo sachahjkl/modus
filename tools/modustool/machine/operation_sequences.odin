@@ -658,17 +658,16 @@ Operation_Mailbox :: struct {
 	written:    u64, // The sequences that the tool wrote.
 }
 
-// operation_mailbox_header_known says if a header has the magic and the
-// format of this tool. A mailbox of another format holds its fields at
-// other places or with other meanings (the format 1 held a stop code where
-// the format 2 holds the stop cause), so the tool reads none of it.
+// operation_mailbox_header_known says if the service made the mailbox: its
+// state word is Ready and its reserved word is 0. A word that names no
+// state is refused.
 operation_mailbox_header_known :: proc(header: ^operation_sequence.Mailbox_Header) -> bool {
-	return header.magic == operation_sequence.MAILBOX_MAGIC && header.format == operation_sequence.MAILBOX_FORMAT
+	state, state_known := enum_word.member_of_word(operation_sequence.Mailbox_State, header.state)
+	return state_known && state == .Ready && header.reserved == 0
 }
 
 // operation_mailbox_open opens the memory file and checks the mailbox that
-// the line of the log names: inside the memory, with its magic and its
-// format.
+// the line of the log names: inside the memory, and ready.
 operation_mailbox_open :: proc(path: string, address: i64) -> (mailbox: Operation_Mailbox, problem: string) {
 	memory_bytes := i64(MACHINE_MEMORY_MIB) * 1024 * 1024
 	if address <= 0 || address % i64(operation.PAGE_SIZE) != 0 || address > memory_bytes - i64(operation_sequence.MAILBOX_PAGES * operation.PAGE_SIZE) {
@@ -686,7 +685,7 @@ operation_mailbox_open :: proc(path: string, address: i64) -> (mailbox: Operatio
 	}
 	if !operation_mailbox_header_known(&header) {
 		os.close(file)
-		return {}, fmt.tprintf("the mailbox at %d has the magic %x and the format %d", address, header.magic, header.format)
+		return {}, fmt.tprintf("the mailbox at %d is not ready: its state word is %d and its reserved word is %d", address, header.state, header.reserved)
 	}
 	mailbox.executions = header.executions
 	mailbox.written = header.sequences_written

@@ -1119,8 +1119,7 @@ tables_write :: proc "contextless" (parts: Module_Parts, layout: Layout, file: [
 	}
 
 	header := module.Header {
-		magic        = module.MAGIC,
-		version      = module.VERSION,
+		format        = module.file_format_header(),
 		header_size  = size_of(module.Header),
 		machine      = .X86_64,
 		table_count  = module.TABLE_COUNT,

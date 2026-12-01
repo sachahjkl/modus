@@ -63,7 +63,7 @@ reply_frame_encode_decode_refuses_corrupt_truncated_and_oversized :: proc(t: ^te
 	bad := wire
 	bad[0] ~= 0xFF
 	_, dec_r = reply_frame_decode(bad[:], out_payload[:])
-	testing.expect_value(t, dec_r, Reply_Ring_Refusal.Bad_Magic)
+	testing.expect_value(t, dec_r, Reply_Ring_Refusal.Non_Zero_Reserved)
 
 	bad = wire
 	byte_order.write_u32_little_endian(bad[:], 20, 1)

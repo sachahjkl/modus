@@ -29,7 +29,7 @@ the_cost_of_the_encryption_of_a_block :: proc(t: ^testing.T) {
 	leaf := new(Block)
 	defer free(leaf)
 	hdr := (^store.Tree_Header)(leaf)
-	hdr^ = {level = 0, count = store.LEAF_CAPACITY, magic = store.NODE_MAGIC}
+	hdr^ = {level = 0, count = store.LEAF_CAPACITY, kind = u32(store.Block_Kind.Tree_Node)}
 	stride :: size_of(store.Entry_Name) + size_of(store.Entry)
 	for i in 0 ..< store.LEAF_CAPACITY {
 		base := store.TREE_HEADER_SIZE + i * stride

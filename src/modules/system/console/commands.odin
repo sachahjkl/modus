@@ -2799,7 +2799,7 @@ sandbox_files :: proc "contextless" (sandbox: ^Sandbox, file: []u8) -> bool {
 	}
 	defer system.memory_unmap(address)
 	page := ([^]u8)(address)[:system.PAGE_SIZE]
-	(^info.Image_Header)(address)^ = {magic = info.IMAGE_MAGIC, count = u32(sandbox.file_count)}
+	(^info.Image_Header)(address)^ = info.image_header_of(u32(sandbox.file_count), 0)
 	entries := ([^]info.Image_Entry)(raw_data(page[size_of(info.Image_Header):]))[:sandbox.file_count]
 	offset := u64(system.PAGE_SIZE)
 	for item, index in sandbox.files[:sandbox.file_count] {

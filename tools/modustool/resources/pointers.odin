@@ -1,5 +1,6 @@
 package resources
 
+import "modus:contract/format_header"
 import "modus:contract/pointer_pictures"
 import "modus:graphics"
 import "modus:vector_font"
@@ -1383,7 +1384,7 @@ pointer_theme_make :: proc(manifest: Manifest, folder: string) -> (file: []u8, r
 	// Aligned: the validation reads the tables in place, as the compositor does.
 	file, _ = mem.alloc_bytes(int(offset + pixel_size), pointer_pictures.PIXEL_ALIGNMENT, context.temp_allocator)
 	head := (^pointer_pictures.Header)(raw_data(file))
-	head^ = {magic = pointer_pictures.MAGIC, version = pointer_pictures.VERSION, shape_count = u32(len(ordered)), picture_count = u32(len(pictures)), form_count = u32(form_count), pixel_offset = offset, pixel_size = pixel_size, file_size = u64(len(file))}
+	head^ = {format = format_header.header_of(.Pointer_Pictures), shape_count = u32(len(ordered)), picture_count = u32(len(pictures)), form_count = u32(form_count), pixel_offset = offset, pixel_size = pixel_size, file_size = u64(len(file))}
 	copy(head.theme_name[:], manifest.theme_name)
 	copy(head.license[:], manifest.license)
 	copy(head.attribution[:], manifest.attribution)

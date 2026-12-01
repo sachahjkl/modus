@@ -3,6 +3,7 @@
 package system_description
 
 import "modus:contract/blake3"
+import "modus:contract/format_header"
 import info "modus:contract/boot_info"
 import "core:testing"
 
@@ -24,7 +25,7 @@ entry_of :: proc(name: string, kind: Entry_Kind, file: []u8) -> (entry: Entry) {
 @(private = "file")
 description_of :: proc(list: []Entry) -> []u8 {
 	bytes := make([]u8, size_of(Header) + len(list) * size_of(Entry), context.temp_allocator)
-	header := Header{magic = MAGIC, version = VERSION, entry_count = u32(len(list)), security_version = SECURITY_VERSION}
+	header := Header{format = format_header.header_of(.System_Description), entry_count = u32(len(list)), security_version = SECURITY_VERSION}
 	copy(bytes, (cast([^]u8)&header)[:size_of(Header)])
 	if len(list) > 0 {
 		copy(bytes[size_of(Header):], (cast([^]u8)raw_data(list))[:len(list) * size_of(Entry)])
@@ -45,7 +46,7 @@ image_of :: proc(files: []Named_File, module_count: int) -> []u8 {
 		table[index].size = u64(len(item.file))
 		append(&image, ..item.file)
 	}
-	header := info.Image_Header{magic = info.IMAGE_MAGIC, count = u32(module_count), resource_count = u32(len(files) - module_count)}
+	header := info.image_header_of(u32(module_count), u32(len(files) - module_count))
 	copy(image[:], (cast([^]u8)&header)[:size_of(header)])
 	copy(image[size_of(info.Image_Header):], (cast([^]u8)raw_data(table))[:len(table) * size_of(info.Image_Entry)])
 	return image[:]
@@ -263,10 +264,22 @@ one_description_has_one_form :: proc(t: ^testing.T) {
 		(^Header)(raw_data(description)).reserved = 1
 		refused(t, description, "a reserved field of the header that is not zero")
 	}
+	for version in ([]u32{0, format_header.identity(.System_Description).version - 1, format_header.identity(.System_Description).version + 1, max(u32)}) {
+		description := copy_of(system.description)
+		(^Header)(raw_data(description)).format.version = version
+		_, valid := entries(description)
+		testing.expectf(t, !valid, "a description of version %d is valid", version)
+		result := image_check(description, {})
+		testing.expect_value(t, result.fault, Check_Fault.Format_Version_Differs)
+		testing.expect_value(t, result.found_size, u64(version))
+		testing.expect_value(t, result.expected_size, u64(format_header.identity(.System_Description).version))
+		testing.expect_value(t, kernel_check(description, {}).fault, Check_Fault.Format_Version_Differs)
+	}
+	refused(t, system.description[:format_header.HEADER_SIZE - 1], "a header one byte short")
 	{
 		description := copy_of(system.description)
-		(^Header)(raw_data(description)).version = VERSION - 1
-		refused(t, description, "the format before the security version")
+		description[7] ~= 1
+		refused(t, description, "the last byte of the magic changed")
 	}
 }
 

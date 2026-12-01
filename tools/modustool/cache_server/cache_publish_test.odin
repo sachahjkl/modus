@@ -12,6 +12,7 @@ import "core:time"
 import info "modus:contract/boot_info"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/object_cache"
 import "modus:contract/tree_hash"
 import "modustool:foundation"
@@ -188,8 +189,10 @@ fake_put :: proc(t: ^testing.T, answer: []u8) -> Cache_Client_Outcome {
 
 @(private = "file")
 answer_head :: proc(kind, status: u8, body_length: u32) -> (head: [object_cache.FRAME_HEADER_SIZE]u8) {
-	head = {'M', 'O', 'C', 'R', object_cache.WIRE_VERSION, kind, status, 0, 0, 0, 0, 0}
-	byte_order.write_u32_little_endian(head[:], 8, body_length)
+	format_header.header_write(head[:], .Object_Cache_Response)
+	head[12] = kind
+	head[13] = status
+	byte_order.write_u32_little_endian(head[:], 16, body_length)
 	return head
 }
 
@@ -217,10 +220,12 @@ a_cut_or_damaged_answer_is_refused_by_the_client :: proc(t: ^testing.T) {
 	bad_magic[0] = 'X'
 	testing.expect_value(t, fake_get_object(t, bad_magic[:], asked), Cache_Client_Outcome.Damaged_Answer)
 
-	// A version that is not WIRE_VERSION (including stale v1).
-	for bad_ver in ([3]u8{0, 1, 3}) {
+	// Another version of the format: 0, the version before, the next one,
+	// the largest u32.
+	expected_version := format_header.identity(.Object_Cache_Response).version
+	for bad_ver in ([4]u32{0, expected_version - 1, expected_version + 1, max(u32)}) {
 		bad_version := answer_head(u8(object_cache.Cache_Request_Kind.Get_Object), u8(object_cache.Cache_Response_Status.Not_Found), 0)
-		bad_version[4] = bad_ver
+		byte_order.write_u32_little_endian(bad_version[:], format_header.VERSION_OFFSET, bad_ver)
 		testing.expect_value(t, fake_get_object(t, bad_version[:], asked), Cache_Client_Outcome.Damaged_Answer)
 	}
 
@@ -318,7 +323,7 @@ a_cut_or_damaged_realisation_is_refused_by_the_client :: proc(t: ^testing.T) {
 	// The answer of another kind of request, with the same body.
 	other_kind := make([]u8, len(whole_frame), context.temp_allocator)
 	copy(other_kind, whole_frame)
-	other_kind[5] = u8(object_cache.Cache_Request_Kind.Get_Object)
+	other_kind[format_header.HEADER_SIZE] = u8(object_cache.Cache_Request_Kind.Get_Object)
 	testing.expect_value(t, fake_get_realisation(t, other_kind, recipe, signer), Cache_Client_Outcome.Damaged_Answer)
 
 	// A record cut after 100 of its 164 bytes, then the end of the connection.
@@ -327,7 +332,7 @@ a_cut_or_damaged_realisation_is_refused_by_the_client :: proc(t: ^testing.T) {
 	// A head that says 100 bytes, and a record of 100 bytes: too short.
 	short := make([]u8, object_cache.FRAME_HEADER_SIZE + 100, context.temp_allocator)
 	copy(short, whole_frame[:len(short)])
-	byte_order.write_u32_little_endian(short, 8, 100)
+	byte_order.write_u32_little_endian(short, object_cache.FRAME_HEADER_SIZE - 4, 100)
 	testing.expect_value(t, fake_get_realisation(t, short, recipe, signer), Cache_Client_Outcome.Damaged_Answer)
 
 	// An output kind that names no member.
@@ -512,7 +517,7 @@ test_boot_image :: proc(names: []string, files: [][]u8, module_count: int) -> []
 		entries[index].offset = u64(len(image))
 		append(&image, ..file)
 	}
-	header := info.Image_Header{magic = info.IMAGE_MAGIC, count = u32(module_count), resource_count = u32(len(files) - module_count)}
+	header := info.image_header_of(u32(module_count), u32(len(files) - module_count))
 	mem.copy(&image[0], &header, size_of(header))
 	mem.copy(&image[size_of(header)], &entries[0], len(entries) * size_of(info.Image_Entry))
 	return image[:]
@@ -547,7 +552,7 @@ the_cache_test_recipe_is_a_constant_that_each_reader_computes :: proc(t: ^testin
 	recipe_digits := hash_to_hex(first.recipe_hash)
 	output_digits := hash_to_hex(first.output_hash)
 	testing.expect_value(t, string(recipe_digits[:]), "e43cdb437d27f9bc310ccc794cfa9eeac17d6b219ee2cd33505f5aeb24815980")
-	testing.expect_value(t, string(output_digits[:]), "3f634a7294dbd98884bf883feb9e286691ea0bed71234a8e5d849db7d7e7041f")
+	testing.expect_value(t, string(output_digits[:]), "60dc6008654d135d76b4d1e8112ff9fa9f1e9948d76166c7ac9db09fe13d16ef")
 }
 
 @(test)

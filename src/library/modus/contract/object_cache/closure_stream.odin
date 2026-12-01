@@ -3,10 +3,10 @@
 //
 // Binary layout (little-endian, fixed headers, zero padding):
 //   Stream Header (CLOSURE_STREAM_HEADER_SIZE = 64 bytes):
-//     [0..8]   magic        "MODCLOS1"
-//     [8..12]  version      u32 LE (must be CLOSURE_STREAM_VERSION = 1)
+//     [0..12]  the row Closure_Stream of format_header: the magic
+//              "MODCLOSR" and the version
 //     [12..16] flags        u32 LE (bit 0 = has_realisation; all other bits 0)
-//     [16..48] root_hash    32-byte non-zero BLAKE3 or MODTREE2 root hash
+//     [16..48] root_hash    32-byte non-zero BLAKE3 or content tree root hash
 //     [48..56] object_count u64 LE (1 ..= CLOSURE_STREAM_MAX_OBJECTS)
 //     [56]     root_kind    Cache_Object_Kind (1 = Blob, 2 = Tree)
 //     [57..64] reserved     7 zero bytes
@@ -16,9 +16,9 @@
 //       [0]      kind       Cache_Object_Kind (1 = Blob, 2 = Tree)
 //       [1..4]   reserved   3 zero bytes
 //       [4..12]  size       u64 LE (<= payload_bound_for_kind(kind))
-//       [12..44] hash       32-byte non-zero BLAKE3 or MODTREE2 hash
+//       [12..44] hash       32-byte non-zero BLAKE3 or content tree hash
 //     Payload:
-//       [0..size] raw Blob bytes or canonical MODTREE2 bytes
+//       [0..size] raw Blob bytes or canonical content tree bytes
 //
 //   Optional trailing Realisation (when has_realisation flag is set):
 //     [0..164] canonical REALISATION_WIRE_SIZE Realisation_Record whose
@@ -30,13 +30,11 @@ package object_cache
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 
-// Format property: magic identifying version 1 of the offline closure stream.
-CLOSURE_STREAM_MAGIC :: [8]u8{'M', 'O', 'D', 'C', 'L', 'O', 'S', '1'}
-
-// Format property: current offline closure stream format version.
-CLOSURE_STREAM_VERSION :: u32(1)
+// The magic and the version of a closure stream are the row Closure_Stream
+// of format_header.
 
 // Format property: flags bit indicating a trailing 164-byte Realisation_Record.
 CLOSURE_STREAM_FLAG_HAS_REALISATION :: u32(1)
@@ -52,10 +50,10 @@ CLOSURE_RECORD_HEADER_SIZE :: 1 + 3 + 8 + blake3.HASH_SIZE
 // corrupt header cannot force unbounded allocation or iteration.
 CLOSURE_STREAM_MAX_OBJECTS :: u64(1 << 20)
 
-// Format/contract bound: matches builder maximum nested MODTREE2 tree depth.
+// Format/contract bound: matches builder maximum nested content tree depth.
 CLOSURE_STREAM_MAX_DEPTH :: 32
 
-// Closed set of validation, decoding, and verification refusals for MODCLOS1.
+// Closed set of validation, decoding, and verification refusals for closure stream.
 Closure_Stream_Refusal :: enum u8 {
 	None                = 0,
 	Buffer_Too_Small    = 1,
@@ -75,16 +73,15 @@ Closure_Stream_Refusal :: enum u8 {
 	Trailing_Bytes      = 15,
 }
 
-// Decoded stream header of a MODCLOS1 offline closure file.
+// Decoded stream header of a closure stream offline closure file.
 Closure_Stream_Header :: struct {
-	version:         u32,
 	has_realisation: bool,
 	root_kind:       Cache_Object_Kind,
 	root_hash:       blake3.Hash,
 	object_count:    u64,
 }
 
-// Decoded per-object record header inside a MODCLOS1 stream.
+// Decoded per-object record header inside a closure stream stream.
 Closure_Record_Header :: struct {
 	kind: Cache_Object_Kind,
 	size: u64,
@@ -103,9 +100,6 @@ closure_header_write :: proc "contextless" (header: ^Closure_Stream_Header, out:
 	if header == nil {
 		return 0, .Buffer_Too_Small
 	}
-	if header.version != CLOSURE_STREAM_VERSION {
-		return 0, .Unsupported_Version
-	}
 	checked_kind, kind_ok := cache_object_kind_of_word(u64(header.root_kind))
 	if !kind_ok {
 		return 0, .Bad_Object_Kind
@@ -120,9 +114,7 @@ closure_header_write :: proc "contextless" (header: ^Closure_Stream_Header, out:
 		return 0, .Buffer_Too_Small
 	}
 
-	magic := CLOSURE_STREAM_MAGIC
-	copy(out[0:8], magic[:])
-	byte_order.write_u32_little_endian(out, 8, CLOSURE_STREAM_VERSION)
+	format_header.header_write(out, .Closure_Stream)
 	flags: u32 = header.has_realisation ? CLOSURE_STREAM_FLAG_HAS_REALISATION : 0
 	byte_order.write_u32_little_endian(out, 12, flags)
 	copy(out[16:48], header.root_hash[:])
@@ -139,14 +131,11 @@ closure_header_read :: proc "contextless" (input: []u8) -> (header: Closure_Stre
 	if len(input) < CLOSURE_STREAM_HEADER_SIZE {
 		return {}, .Truncated
 	}
-	magic := CLOSURE_STREAM_MAGIC
-	for index in 0 ..< len(magic) {
-		if input[index] != magic[index] {
-			return {}, .Bad_Magic
-		}
-	}
-	version := byte_order.read_u32_little_endian(input, 8)
-	if version != CLOSURE_STREAM_VERSION {
+	switch format_header.header_read(input, .Closure_Stream).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
+		return {}, .Bad_Magic
+	case .Other_Version:
 		return {}, .Unsupported_Version
 	}
 	flags := byte_order.read_u32_little_endian(input, 12)
@@ -172,7 +161,6 @@ closure_header_read :: proc "contextless" (input: []u8) -> (header: Closure_Stre
 		return {}, .Bad_Count
 	}
 	return {
-		version         = version,
 		has_realisation = (flags & CLOSURE_STREAM_FLAG_HAS_REALISATION) != 0,
 		root_kind       = root_kind,
 		root_hash       = root_hash,
@@ -238,7 +226,7 @@ closure_record_header_read :: proc "contextless" (input: []u8) -> (record: Closu
 }
 
 // closure_record_verify verifies payload against record's kind, size, and hash
-// (plain blake3.hash for Blob, canonical MODTREE2 validation + tree_hash for Tree).
+// (plain blake3.hash for Blob, canonical content tree validation + tree_hash for Tree).
 closure_record_verify :: proc "contextless" (record: ^Closure_Record_Header, payload: []u8) -> Closure_Stream_Refusal {
 	if record == nil {
 		return .Buffer_Too_Small
@@ -274,7 +262,7 @@ closure_record_verify :: proc "contextless" (record: ^Closure_Record_Header, pay
 }
 
 // closure_realisation_verify decodes and validates the trailing 164-byte
-// Realisation_Record of a MODCLOS1 stream against header.root_hash and
+// Realisation_Record of a closure stream stream against header.root_hash and
 // header.root_kind. When trusted_signers is non-empty, verifies through
 // substitution_check against those signers. When trusted_signers is empty and
 // verify_signature is non-nil, verifies the Ed25519 signature under the
@@ -344,7 +332,7 @@ closure_realisation_verify :: proc "contextless" (
 	return decoded, .None
 }
 
-// closure_stream_verify_buffer validates an entire in-memory MODCLOS1 stream:
+// closure_stream_verify_buffer validates an entire in-memory closure stream stream:
 // header, every object record hash, root-last discipline, optional signed
 // realisation, and exact EOF with no trailing bytes.
 closure_stream_verify_buffer :: proc "contextless" (

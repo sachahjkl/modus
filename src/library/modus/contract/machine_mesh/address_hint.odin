@@ -13,10 +13,10 @@ package machine_mesh
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 
-// Wire magic, version, and field sizes of one local address hint datagram.
-ADDRESS_HINT_MAGIC :: [4]u8{'M', 'D', 'A', 'H'}
-ADDRESS_HINT_WIRE_VERSION :: u8(1)
+// The field sizes of one local address hint datagram. Its magic and its
+// version are the row Address_Hint of format_header.
 ADDRESS_HINT_NONCE_SIZE :: 16
 ADDRESS_HINT_TAG_SIZE :: blake3.HASH_SIZE
 ADDRESS_HINT_ADDRESS_SIZE :: 16
@@ -25,25 +25,25 @@ ADDRESS_HINT_ADDRESS_SIZE :: 16
 ADDRESS_HINT_TAG_DOMAIN :: "modus local address hint v1"
 
 // Exact binary wire size of one address hint datagram:
-//   [0..4]   magic "MDAH"
-//   [4]      version (1)
-//   [5]      address_family (1 = IPv4, 2 = IPv6)
-//   [6..8]   port (u16 LE)
-//   [8..24]  address (16 bytes; for IPv4 bytes [4..16] must be 0)
-//   [24..40] nonce (16 bytes, non-zero)
-//   [40..72] tag (32-byte keyed BLAKE3 digest)
-ADDRESS_HINT_WIRE_SIZE :: 4 + 1 + 1 + 2 + ADDRESS_HINT_ADDRESS_SIZE + ADDRESS_HINT_NONCE_SIZE + ADDRESS_HINT_TAG_SIZE
+//   [0..12]  the format header: the magic "MODMADHT" and the version
+//   [12]     address_family (1 = IPv4, 2 = IPv6)
+//   [13]     zero
+//   [14..16] port (u16 LE)
+//   [16..32] address (16 bytes; for IPv4 bytes [4..16] must be 0)
+//   [32..48] nonce (16 bytes, non-zero)
+//   [48..80] tag (32-byte keyed BLAKE3 digest)
+ADDRESS_HINT_WIRE_SIZE :: format_header.HEADER_SIZE + 1 + 1 + 2 + ADDRESS_HINT_ADDRESS_SIZE + ADDRESS_HINT_NONCE_SIZE + ADDRESS_HINT_TAG_SIZE
 
 // Input length fed into blake3.derive_key when computing the hint tag:
 //   [0..32]  hint_key (32 bytes)
-//   [32]     version (1)
+//   [32]     the version of the format, as one byte
 //   [33]     address_family
 //   [34..36] port (u16 LE)
 //   [36..52] address (16 bytes)
 //   [52..68] nonce (16 bytes)
 ADDRESS_HINT_TAG_INPUT_SIZE :: PUBLIC_KEY_SIZE + 1 + 1 + 2 + ADDRESS_HINT_ADDRESS_SIZE + ADDRESS_HINT_NONCE_SIZE
 
-#assert(ADDRESS_HINT_WIRE_SIZE == 72)
+#assert(ADDRESS_HINT_WIRE_SIZE == 80)
 #assert(ADDRESS_HINT_TAG_INPUT_SIZE == 68)
 
 // Closed set of network address families carried in an address hint.
@@ -144,7 +144,7 @@ compute_address_hint_tag :: proc "contextless" (
 	addr_copy := address
 	nonce_copy := nonce
 	copy(tag_input[0:32], key_copy[:])
-	tag_input[32] = ADDRESS_HINT_WIRE_VERSION
+	tag_input[32] = u8(format_header.identity(.Address_Hint).version)
 	tag_input[33] = u8(family)
 	byte_order.write_u16_little_endian(tag_input[:], 34, port)
 	copy(tag_input[36:52], addr_copy[:])
@@ -242,14 +242,13 @@ address_hint_encode :: proc "contextless" (
 	if len(output) < ADDRESS_HINT_WIRE_SIZE {
 		return 0, .Refused_Buffer_Too_Small
 	}
-	magic := ADDRESS_HINT_MAGIC
-	copy(output[0:4], magic[:])
-	output[4] = ADDRESS_HINT_WIRE_VERSION
-	output[5] = u8(checked_family)
-	byte_order.write_u16_little_endian(output, 6, datagram.port)
-	copy(output[8:24], datagram.address[:])
-	copy(output[24:40], datagram.nonce[:])
-	copy(output[40:72], datagram.tag[:])
+	format_header.header_write(output, .Address_Hint)
+	output[12] = u8(checked_family)
+	output[13] = 0
+	byte_order.write_u16_little_endian(output, 14, datagram.port)
+	copy(output[16:32], datagram.address[:])
+	copy(output[32:48], datagram.nonce[:])
+	copy(output[48:80], datagram.tag[:])
 	return ADDRESS_HINT_WIRE_SIZE, .Ok
 }
 
@@ -259,24 +258,18 @@ address_hint_decode :: proc "contextless" (input: []u8) -> (datagram: Address_Hi
 	if len(input) != ADDRESS_HINT_WIRE_SIZE {
 		return {}, .Refused_Malformed_Wire
 	}
-	magic := ADDRESS_HINT_MAGIC
-	for index in 0 ..< len(magic) {
-		if input[index] != magic[index] {
-			return {}, .Refused_Malformed_Wire
-		}
-	}
-	if input[4] != ADDRESS_HINT_WIRE_VERSION {
+	if !format_header.accepted(format_header.header_read(input, .Address_Hint)) || input[13] != 0 {
 		return {}, .Refused_Malformed_Wire
 	}
-	checked_family, family_ok := address_family_of_word(u64(input[5]))
+	checked_family, family_ok := address_family_of_word(u64(input[12]))
 	if !family_ok {
 		return {}, .Refused_Bad_Family
 	}
-	port := byte_order.read_u16_little_endian(input, 6)
+	port := byte_order.read_u16_little_endian(input, 14)
 	address: [ADDRESS_HINT_ADDRESS_SIZE]u8
 	nonce: [ADDRESS_HINT_NONCE_SIZE]u8
-	copy(address[:], input[8:24])
-	copy(nonce[:], input[24:40])
+	copy(address[:], input[16:32])
+	copy(nonce[:], input[32:48])
 	_, field_status := validate_address_hint_fields(checked_family, port, address, nonce)
 	if field_status != .Ok {
 		return {}, field_status
@@ -285,6 +278,6 @@ address_hint_decode :: proc "contextless" (input: []u8) -> (datagram: Address_Hi
 	datagram.port = port
 	datagram.address = address
 	datagram.nonce = nonce
-	copy(datagram.tag[:], input[40:72])
+	copy(datagram.tag[:], input[48:80])
 	return datagram, .Ok
 }

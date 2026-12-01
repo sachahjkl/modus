@@ -8,6 +8,7 @@ package boot
 // record. Both give the same Rescue in the boot record.
 
 import info "modus:contract/boot_info"
+import "modus:contract/format_header"
 import "internal:boot_program/rescue_entry"
 import "modus:bootscreen"
 import "base:intrinsics"
@@ -69,17 +70,21 @@ load_options_request :: proc "contextless" () -> info.Start_Request {
 		return request
 	case .Wrong_Size:
 		bootscreen.put(&text, "the load options hold the tag ")
-		bootscreen.put(&text, info.LOAD_OPTIONS_TAG)
+		bootscreen.put(&text, format_header.identity(.Boot_Load_Options).magic)
 		bootscreen.put(&text, " in ")
 		bootscreen.put_number(&text, u64(size))
 		bootscreen.put(&text, " bytes, not in one record of 16")
 	case .Wrong_Version:
 		bootscreen.put(&text, "the load options hold the tag ")
-		bootscreen.put(&text, info.LOAD_OPTIONS_TAG)
-		bootscreen.put(&text, " with a version that is not 1")
+		bootscreen.put(&text, format_header.identity(.Boot_Load_Options).magic)
+		bootscreen.put(&text, " with the version ")
+		bootscreen.put_number(&text, u64(word))
+		bootscreen.put(&text, "; this boot program reads version ")
+		bootscreen.put_number(&text, u64(format_header.identity(.Boot_Load_Options).version))
+		bootscreen.put(&text, " only")
 	case .Unknown_Word:
 		bootscreen.put(&text, "the load options hold the tag ")
-		bootscreen.put(&text, info.LOAD_OPTIONS_TAG)
+		bootscreen.put(&text, format_header.identity(.Boot_Load_Options).magic)
 		bootscreen.put(&text, " with the word ")
 		bootscreen.put_number(&text, u64(word))
 		bootscreen.put(&text, ", which names no start request")

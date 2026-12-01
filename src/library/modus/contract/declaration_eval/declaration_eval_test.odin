@@ -73,19 +73,14 @@ bundle_refusals_at_the_border :: proc(t: ^testing.T) {
 	testing.expect_value(t, bundle_validate(buf[:written]), Bundle_Refusal.None)
 	testing.expect_value(t, bundle_hash_seed(buf[:written]), seed)
 
-	// Bad magic.
+	// A byte of the 8 zero bytes, the first and the last.
 	bad := make([]u8, written, context.temp_allocator)
 	copy(bad, buf[:written])
 	bad[0] ~= 0xff
-	testing.expect_value(t, bundle_validate(bad), Bundle_Refusal.Bad_Magic)
-
-	// Bad version (v1 and v3 both refused).
+	testing.expect_value(t, bundle_validate(bad), Bundle_Refusal.Bad_Reserved)
 	copy(bad, buf[:written])
-	byte_order.write_u32_little_endian(bad, 4, BUNDLE_VERSION - 1)
-	testing.expect_value(t, bundle_validate(bad), Bundle_Refusal.Bad_Version)
-	copy(bad, buf[:written])
-	byte_order.write_u32_little_endian(bad, 4, BUNDLE_VERSION + 1)
-	testing.expect_value(t, bundle_validate(bad), Bundle_Refusal.Bad_Version)
+	bad[7] = 1
+	testing.expect_value(t, bundle_validate(bad), Bundle_Refusal.Bad_Reserved)
 
 	// Unknown flag bit.
 	copy(bad, buf[:written])

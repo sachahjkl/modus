@@ -306,12 +306,12 @@ test_typed_object_encode_validate_and_adversarial_corruptions :: proc(t: ^testin
 	_, r_magic := typed_object_validate(corrupt[:written])
 	testing.expect_value(t, r_magic.err, Object_Error.Bad_Magic)
 
-	// Refusal: unsupported version (0 and 2).
+	// Refusal: unsupported version (0 and the next one).
 	copy(corrupt[:written], obj_buf[:written])
 	write_unsigned_little_endian(corrupt[:], 8, 4, 0)
 	_, r_v0 := typed_object_validate(corrupt[:written])
 	testing.expect_value(t, r_v0.err, Object_Error.Unsupported_Version)
-	write_unsigned_little_endian(corrupt[:], 8, 4, 2)
+	write_unsigned_little_endian(corrupt[:], 8, 4, 3)
 	_, r_v2 := typed_object_validate(corrupt[:written])
 	testing.expect_value(t, r_v2.err, Object_Error.Unsupported_Version)
 
@@ -958,7 +958,7 @@ test_object_migration_fail_closed_and_hash_enforcement :: proc(t: ^testing.T) {
 	testing.expect_value(t, small_fail.err, Migration_Apply_Error.Buffer_Too_Small)
 	testing.expect(t, buffer_all_equal(tiny_dst[:], 0xA5))
 
-	// Full backward apply succeeds and produces a valid MODTYPE1 object matching old_t0 and old_t1 hashes!
+	// Full backward apply succeeds and produces a valid typed object object matching old_t0 and old_t1 hashes!
 	bwd_ok := migration_apply_object(obj_buf[:obj_len], specs, .Backward, dst[:])
 	testing.expect_value(t, bwd_ok.err, Migration_Apply_Error.None)
 	testing.expect(t, bwd_ok.bytes_written > 0)

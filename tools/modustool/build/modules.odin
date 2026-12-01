@@ -938,7 +938,7 @@ boot_image_encode :: proc(files: []Image_File, module_count: int) -> []u8 {
 		entries[index].offset = u64(len(image))
 		append(&image, ..item.file)
 	}
-	header := info.Image_Header{magic = info.IMAGE_MAGIC, count = u32(module_count), resource_count = u32(len(files) - module_count)}
+	header := info.image_header_of(u32(module_count), u32(len(files) - module_count))
 	mem.copy(&image[0], &header, size_of(header))
 	if len(entries) > 0 {
 		mem.copy(&image[size_of(header)], &entries[0], len(entries) * size_of(info.Image_Entry))

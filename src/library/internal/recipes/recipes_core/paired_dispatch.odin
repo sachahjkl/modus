@@ -3,7 +3,7 @@
 //
 // Maintains a bounded table of paired builders and peer caches (`Paired_Builder_Table`)
 // and dispatches one ready uncached DAG leaf (`recipe_graph_dispatch_step`) across
-// paired peers with strict MODTREE2 / BLAKE3 output hash verification, trusted
+// paired peers with strict content tree / BLAKE3 output hash verification, trusted
 // signer Ed25519 realisation checks, and deterministic failover to local sandbox
 // execution when a remote link drops (`Callee_Unavailable` or any `Change_In_Doubt`
 // call outcome).
@@ -79,7 +79,7 @@ Paired_Builder_Table :: struct {
 }
 
 // Callback querying a paired peer cache over an outbound remote link for a
-// signed realisation and its output bytes (MODTREE2 for Tree, raw for Blob).
+// signed realisation and its output bytes (content tree for Tree, raw for Blob).
 Paired_Cache_Fetch_Proc :: #type proc "contextless" (
 	peer: ^Paired_Builder_Entry,
 	recipe_hash: blake3.Hash,
@@ -260,7 +260,7 @@ Verified_Remote_Check :: enum u8 {
 // verify_remote_realisation_and_output checks every cryptographic invariant on
 // a remote peer response: recipe hash match, output kind match, trusted signer
 // membership, Ed25519 signature over canonical signing bytes, and exact content
-// digest (MODTREE2 canonical tree hash for Tree, BLAKE3 hash for Blob).
+// digest (content tree canonical tree hash for Tree, BLAKE3 hash for Blob).
 @(private = "file")
 verify_remote_realisation_and_output :: proc "contextless" (
 	hooks: ^Paired_Dispatch_Hooks,
@@ -293,7 +293,7 @@ verify_remote_realisation_and_output :: proc "contextless" (
 }
 
 // invoke_local_sandbox validates the builder sandbox specification and runs the
-// local sandboxed builder callback, verifying the produced MODTREE2 / BLAKE3
+// local sandboxed builder callback, verifying the produced content tree / BLAKE3
 // output digest before returning.
 @(private = "file")
 invoke_local_sandbox :: proc "contextless" (
@@ -329,7 +329,7 @@ invoke_local_sandbox :: proc "contextless" (
 // across paired peer caches and paired remote builders according to hooks.mode.
 //
 // - Prefer_Cache: queries Ready peer caches first, then round-robins Ready
-//   paired builders, verifying signed realisations and MODTREE2/BLAKE3 outputs.
+//   paired builders, verifying signed realisations and content tree/BLAKE3 outputs.
 //   Any link drop (Callee_Unavailable or Change_In_Doubt) marks the peer
 //   Unreachable and fails over deterministically to the next peer or to the
 //   local sandbox builder.

@@ -28,7 +28,7 @@ An isolated hardware-key device service owns the USB HID or CCID device ([device
 
 A caller constructs a `Hardware_Key_Challenge` carrying the expected protocol, purpose, fresh 32-byte random challenge, printable ASCII scope string (1 to 128 bytes, such as `"modus.unlock"` or a Relying Party hostname), and explicit requirements for `require_user_presence` (physical touch) and `require_user_verification` (PIN or biometric check on the token).
 
-The device service returns a `Hardware_Key_Assertion` encoded in canonical little-endian wire form prefixed by `"MODHWK01"`:
+The device service returns a `Hardware_Key_Assertion` encoded in canonical little-endian wire form prefixed by the format header `"MODHWKEY"` with its version:
 
 - `version` (`u32`, fixed to `1`), `protocol` (`u8`), `purpose` (`u8`), `flags` (`u8`: `User_Present`, `User_Verified`), and a reserved zero byte.
 - `sign_count` (`u32`, monotonic counter reported by the token to detect cloned authenticators).

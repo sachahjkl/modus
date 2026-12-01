@@ -264,9 +264,9 @@ tree_node_leaf_and_branch_seal_and_open :: proc(t: ^testing.T) {
 	clear := new(Block)
 	defer free(clear)
 
-	// Wrong header refusals on seal: count 0, count > LEAF_CAPACITY, bad magic, level > TREE_DEPTH_LIMIT.
+	// Wrong header refusals on seal: count 0, count > LEAF_CAPACITY, a bad kind, level > TREE_DEPTH_LIMIT.
 	hdr := (^store.Tree_Header)(clear)
-	hdr^ = {level = 0, count = 0, magic = store.NODE_MAGIC}
+	hdr^ = {level = 0, count = 0, kind = u32(store.Block_Kind.Tree_Node)}
 	_, ok := tree_node_seal(&keys, 10, clear)
 	testing.expect(t, !ok, "leaf count 0 must be refused")
 
@@ -274,17 +274,17 @@ tree_node_leaf_and_branch_seal_and_open :: proc(t: ^testing.T) {
 	_, ok = tree_node_seal(&keys, 10, clear)
 	testing.expect(t, !ok, "leaf count past capacity must be refused")
 
-	hdr^ = {level = 1, count = store.BRANCH_CAPACITY + 1, magic = store.NODE_MAGIC}
+	hdr^ = {level = 1, count = store.BRANCH_CAPACITY + 1, kind = u32(store.Block_Kind.Tree_Node)}
 	_, ok = tree_node_seal(&keys, 10, clear)
 	testing.expect(t, !ok, "branch count past capacity must be refused")
 
-	hdr^ = {level = store.TREE_DEPTH_LIMIT + 1, count = 1, magic = store.NODE_MAGIC}
+	hdr^ = {level = store.TREE_DEPTH_LIMIT + 1, count = 1, kind = u32(store.Block_Kind.Tree_Node)}
 	_, ok = tree_node_seal(&keys, 10, clear)
 	testing.expect(t, !ok, "level past depth limit must be refused")
 
 	// Build a valid leaf at full capacity (11 entries).
 	clear^ = {}
-	hdr^ = {level = 0, count = store.LEAF_CAPACITY, magic = store.NODE_MAGIC}
+	hdr^ = {level = 0, count = store.LEAF_CAPACITY, kind = u32(store.Block_Kind.Tree_Node)}
 	stride :: size_of(store.Entry_Name) + size_of(store.Entry)
 	for i in 0 ..< store.LEAF_CAPACITY {
 		base := store.TREE_HEADER_SIZE + i * stride
@@ -358,7 +358,7 @@ tree_node_leaf_and_branch_seal_and_open :: proc(t: ^testing.T) {
 
 	// Branch at full capacity (14 children).
 	clear^ = {}
-	hdr^ = {level = 1, count = store.BRANCH_CAPACITY, magic = store.NODE_MAGIC}
+	hdr^ = {level = 1, count = store.BRANCH_CAPACITY, kind = u32(store.Block_Kind.Tree_Node)}
 	branch_stride :: size_of(store.Entry_Name) + size_of(store.Pointer)
 	for i in 0 ..< store.BRANCH_CAPACITY {
 		base := store.TREE_HEADER_SIZE + i * branch_stride
@@ -390,7 +390,7 @@ object_node_seal_and_open_refusals_and_round_trip :: proc(t: ^testing.T) {
 	clear := new(store.Object_Node)
 	defer free(clear)
 
-	clear.header = {level = 1, count = 2, magic = store.OBJECT_NODE_MAGIC}
+	clear.header = {level = 1, count = 2, kind = u32(store.Block_Kind.Object_Node)}
 	clear.children[0] = {block = 100, check = 0xAA, blocks = 1, value = {1, 2, 3, 4, 5, 6, 7, 8}}
 	clear.children[63] = {block = 101, check = 0xBB, blocks = 1, value = {9, 10, 11, 12, 13, 14, 15, 16}}
 
@@ -525,7 +525,7 @@ version_and_release_blocks_seal_and_open :: proc(t: ^testing.T) {
 	// Release_List
 	rl := new(store.Release_List)
 	defer free(rl)
-	rl.magic = store.RELEASE_LIST_MAGIC
+	rl.kind = u32(store.Block_Kind.Release_List)
 	rl.count = 0
 	_, ok = release_list_seal(&keys, 50, rl)
 	testing.expect(t, !ok, "release list count 0 must be refused")

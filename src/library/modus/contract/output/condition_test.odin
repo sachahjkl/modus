@@ -65,7 +65,7 @@ condition_file :: proc(serial_kind: value_kinds.Field_Kind = .Plain, delta_kind:
 	table_add(&bytes, &directory, .Records, ([^]u8)(&records[0])[:size_of(records)], 2, size_of(module.Record))
 	table_add(&bytes, &directory, .Fields, ([^]u8)(raw_data(fields))[:len(fields) * size_of(module.Field)], u32(len(fields)), size_of(module.Field))
 	table_add(&bytes, &directory, .Strings, strings_table[:], u32(len(strings_table)), 1)
-	(^module.Header)(&bytes[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	(^module.Header)(&bytes[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^[module.TABLE_COUNT]module.Table_Entry)(&bytes[size_of(module.Header)])^ = directory
 	described, ok := module.record_type(bytes[:], 1)
 	assert(ok, "the record of the tests is read")

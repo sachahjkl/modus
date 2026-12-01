@@ -366,7 +366,7 @@ typed_file :: proc(name: string, fields: []Test_Field) -> []u8 {
 	add(&bytes, &directory, .Records, ([^]u8)(&records)[:size_of(records)], len(records), size_of(module.Record))
 	add(&bytes, &directory, .Fields, ([^]u8)(raw_data(described))[:len(described) * size_of(module.Field)], u32(len(described)), size_of(module.Field))
 	add(&bytes, &directory, .Strings, strings_bytes[:], u32(len(strings_bytes)), 1)
-	(^module.Header)(&bytes[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	(^module.Header)(&bytes[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^[module.TABLE_COUNT]module.Table_Entry)(&bytes[size_of(module.Header)])^ = directory
 	return bytes[:]
 }

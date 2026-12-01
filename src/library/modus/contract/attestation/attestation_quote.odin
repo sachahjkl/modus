@@ -9,16 +9,14 @@ package attestation
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 
 // Format property: domain separation prefix prepended to the signed payload bytes.
 ATTESTATION_DOMAIN :: "modus tpm attestation v1"
 
-// Format property: 8-byte wire magic identifying an attestation payload record.
-ATTESTATION_MAGIC :: [8]u8{'M', 'O', 'D', 'A', 'T', 'T', '0', '1'}
-
-// Format property: canonical wire format version.
-ATTESTATION_VERSION :: u32(1)
+// A payload starts with the row Attestation_Quote of format_header. Its
+// version field is the version of that row.
 
 // Format property: byte length of the fresh verifier challenge nonce.
 ATTESTATION_NONCE_SIZE :: 32
@@ -94,7 +92,7 @@ attestation_unsigned_check :: proc "contextless" (payload: ^Attestation_Payload)
 	if payload == nil {
 		return .Bad_Wire_Length
 	}
-	if payload.version != ATTESTATION_VERSION {
+	if payload.version != format_header.identity(.Attestation_Quote).version {
 		return .Unsupported_Version
 	}
 	boot := payload.boot_description_hash
@@ -123,12 +121,8 @@ attestation_unsigned_check :: proc "contextless" (payload: ^Attestation_Payload)
 // attestation_write_unsigned writes the canonical 208-byte unsigned wire prefix.
 @(private = "file")
 attestation_write_unsigned :: proc "contextless" (payload: ^Attestation_Payload, dst: []u8) {
-	magic := ATTESTATION_MAGIC
-	offset := 0
-	copy(dst[offset:][:len(magic)], magic[:])
-	offset += len(magic)
-	byte_order.write_u32_little_endian(dst, offset, payload.version)
-	offset += 4
+	format_header.header_write(dst, .Attestation_Quote)
+	offset := format_header.HEADER_SIZE
 	byte_order.write_u32_little_endian(dst, offset, 0)
 	offset += 4
 	copy(dst[offset:][:blake3.HASH_SIZE], payload.boot_description_hash[:])
@@ -190,16 +184,15 @@ attestation_decode :: proc "contextless" (wire: []u8) -> (payload: Attestation_P
 	if len(wire) != ATTESTATION_PAYLOAD_WIRE_SIZE {
 		return {}, .Bad_Wire_Length
 	}
-	magic := ATTESTATION_MAGIC
-	if !constant_time_equal(wire[:len(magic)], magic[:]) {
+	switch format_header.header_read(wire, .Attestation_Quote).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, .Bad_Magic
-	}
-	offset := len(magic)
-	version := byte_order.read_u32_little_endian(wire, offset)
-	offset += 4
-	if version != ATTESTATION_VERSION {
+	case .Other_Version:
 		return {}, .Unsupported_Version
 	}
+	version := format_header.identity(.Attestation_Quote).version
+	offset := format_header.HEADER_SIZE
 	reserved := byte_order.read_u32_little_endian(wire, offset)
 	offset += 4
 	if reserved != 0 {

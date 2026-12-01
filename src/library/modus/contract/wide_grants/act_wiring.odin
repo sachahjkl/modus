@@ -16,6 +16,7 @@ package wide_grants
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 import "modus:contract/errors"
 import "modus:contract/output"
@@ -225,8 +226,7 @@ Retained_Grants :: struct {
 // The object of the ring of the grants, its first bytes, its version and
 // the context string of its hash.
 RETAINED_GRANTS_OBJECT_NAME :: "collector_act_grants"
-RETAINED_GRANTS_MAGIC :: "mcolactg"
-RETAINED_GRANTS_VERSION :: 1
+// The object starts with the row Retained_Grants of format_header.
 RETAINED_GRANTS_HASH_DOMAIN :: "modus collector act grants v1"
 RETAINED_GRANTS_HEAD_BYTES :: 16
 RETAINED_GRANTS_ROW_BYTES :: 8 + 8 * ACT_PRODUCER_COUNT
@@ -433,7 +433,7 @@ retained_grants_load :: proc "contextless" (store: ^Space_Store, retained: ^Reta
 	case .Too_Large, .Failed:
 		return .Store_Refused
 	}
-	if len(bytes) < RETAINED_GRANTS_HEAD_BYTES + blake3.HASH_SIZE || string(bytes[:8]) != RETAINED_GRANTS_MAGIC || byte_order.read_u32_little_endian(bytes, 8) != RETAINED_GRANTS_VERSION {
+	if len(bytes) < RETAINED_GRANTS_HEAD_BYTES + blake3.HASH_SIZE || !format_header.accepted(format_header.header_read(bytes, .Retained_Grants)) {
 		return .Store_Refused
 	}
 	count := int(byte_order.read_u32_little_endian(bytes, 12))
@@ -466,8 +466,7 @@ retained_grants_load :: proc "contextless" (store: ^Space_Store, retained: ^Reta
 @(private = "file")
 retained_grants_persist :: proc "contextless" (store: ^Space_Store, retained: ^Retained_Grants) -> Act_Wiring_Refusal {
 	bytes: [RETAINED_GRANTS_BYTES_MOST]u8
-	copy(bytes[:8], RETAINED_GRANTS_MAGIC)
-	byte_order.write_u32_little_endian(bytes[:], 8, RETAINED_GRANTS_VERSION)
+	format_header.header_write(bytes[:], .Retained_Grants)
 	byte_order.write_u32_little_endian(bytes[:], 12, u32(retained.count))
 	at := RETAINED_GRANTS_HEAD_BYTES
 	for index in 0 ..< retained.count {

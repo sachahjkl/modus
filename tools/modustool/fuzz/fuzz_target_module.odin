@@ -650,7 +650,7 @@ fuzz_module_build :: proc(input: []u8, allow_break: bool, allocator := context.t
 	}
 
 	writer := Fuzz_Module_Writer{bytes = make([dynamic]u8, context.temp_allocator)}
-	head := module.Header{magic = module.MAGIC, version = module.VERSION, machine = .X86_64, table_count = module.TABLE_COUNT, memory_size = memory_size, entry_export = export_count > 0 ? 1 : 0}
+	head := module.Header{format = module.file_format_header(), machine = .X86_64, table_count = module.TABLE_COUNT, memory_size = memory_size, entry_export = export_count > 0 ? 1 : 0}
 	head.header_size = size_of(module.Header)
 	fuzz_module_append(&writer, &head)
 	directory: [module.TABLE_COUNT]module.Table_Entry

@@ -180,17 +180,17 @@ collatz_lexicon_tree_hash_and_recipe_are_deterministic :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
 	objects, trees, here_hash, read_ok := tutorial_read_lexicon_tree(COLLATZ_LEXICON_DIR)
-	if !testing.expect(t, read_ok, "src/outside/lexicons/collatz reads cleanly as a MODTREE2 tree") {
+	if !testing.expect(t, read_ok, "src/outside/lexicons/collatz reads cleanly as a content tree") {
 		return
 	}
 	defer tutorial_free_lexicon_tree(objects, trees)
 
 	testing.expect_value(t, len(objects), 3)
 	testing.expect_value(t, len(trees), 0)
-	testing.expect(t, here_hash != {}, "collatz MODTREE2 hash is non-zero")
+	testing.expect(t, here_hash != {}, "collatz content tree hash is non-zero")
 
 	again_hash, again_ok := tutorial_tree_hash_of(objects, trees)
-	testing.expect(t, again_ok && again_hash == here_hash, "collatz MODTREE2 hash is deterministic")
+	testing.expect(t, again_ok && again_hash == here_hash, "collatz content tree hash is deterministic")
 
 	here_hex := tutorial_hex_of(here_hash, context.temp_allocator)
 	testing.expect_value(t, len(here_hex), 64)

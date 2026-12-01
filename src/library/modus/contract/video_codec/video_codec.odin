@@ -8,14 +8,17 @@ package video_codec
 
 import "modus:contract/byte_order"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 import "modus:contract/lz4"
 
-CODEC_MAGIC :: u32(0x3156_444D) // "MDV1"
 TILE_DIM :: 16
 TILE_BYTES :: TILE_DIM * TILE_DIM * 4 // 1024 bytes per 16x16 RGBA tile
 MAX_FRAME_WIDTH :: u16(4096)
 MAX_FRAME_HEIGHT :: u16(4096)
-FRAME_HEADER_BYTES :: 16
+// Format property: the frame header: the row Video_Frame of format_header,
+// the kind, a zero byte, the width, the height, two zero bytes and the
+// count of the changed tiles.
+FRAME_HEADER_BYTES :: format_header.HEADER_SIZE + 12
 
 Frame_Kind :: enum u8 {
 	Keyframe   = 1,
@@ -34,6 +37,7 @@ Codec_Refusal :: enum u8 {
 	Truncated          = 4,
 	Buffer_Too_Small   = 5,
 	Corrupt_Payload    = 6,
+	Other_Version      = 7, // The magic of a video frame, and another version.
 }
 
 // encode_frame encodes current_rgba (width * height * 4 bytes) as either a
@@ -125,17 +129,17 @@ encode_frame :: proc "contextless" (
 		}
 	}
 
-	byte_order.write_u32_little_endian(out, 0, CODEC_MAGIC)
-	out[4] = u8(is_delta ? Frame_Kind.Deltaframe : Frame_Kind.Keyframe)
-	out[5] = 0
-	byte_order.write_u16_little_endian(out, 6, width)
-	byte_order.write_u16_little_endian(out, 8, height)
-	byte_order.write_u32_little_endian(out, 10, u32(changed_tiles))
-	byte_order.write_u16_little_endian(out, 14, 0)
+	format_header.header_write(out, .Video_Frame)
+	out[12] = u8(is_delta ? Frame_Kind.Deltaframe : Frame_Kind.Keyframe)
+	out[13] = 0
+	byte_order.write_u16_little_endian(out, 14, width)
+	byte_order.write_u16_little_endian(out, 16, height)
+	byte_order.write_u16_little_endian(out, 18, 0)
+	byte_order.write_u32_little_endian(out, 20, u32(changed_tiles))
 	return pos, changed_tiles, .None
 }
 
-// decode_frame applies an encoded MDV1 Keyframe or Deltaframe directly into
+// decode_frame applies an encoded Keyframe or Deltaframe directly into
 // framebuffer_rgba, validating every header, tile coordinate, and LZ4 payload.
 decode_frame :: proc "contextless" (
 	wire: []u8,
@@ -145,15 +149,19 @@ decode_frame :: proc "contextless" (
 	if len(wire) < FRAME_HEADER_BYTES {
 		return 0, .Truncated
 	}
-	if byte_order.read_u32_little_endian(wire, 0) != CODEC_MAGIC {
+	switch format_header.header_read(wire, .Video_Frame).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return 0, .Bad_Magic
+	case .Other_Version:
+		return 0, .Other_Version
 	}
-	kind, kind_ok := frame_kind_of_word(u64(wire[4]))
-	if !kind_ok || wire[5] != 0 || byte_order.read_u16_little_endian(wire, 14) != 0 {
+	kind, kind_ok := frame_kind_of_word(u64(wire[12]))
+	if !kind_ok || wire[13] != 0 || byte_order.read_u16_little_endian(wire, 18) != 0 {
 		return 0, .Bad_Frame_Kind
 	}
-	w := byte_order.read_u16_little_endian(wire, 6)
-	h := byte_order.read_u16_little_endian(wire, 8)
+	w := byte_order.read_u16_little_endian(wire, 14)
+	h := byte_order.read_u16_little_endian(wire, 16)
 	if w != width || h != height || w == 0 || h == 0 || w > MAX_FRAME_WIDTH || h > MAX_FRAME_HEIGHT {
 		return 0, .Dimensions_Invalid
 	}
@@ -161,7 +169,7 @@ decode_frame :: proc "contextless" (
 	if len(framebuffer_rgba) != expected {
 		return 0, .Dimensions_Invalid
 	}
-	tile_count := int(byte_order.read_u32_little_endian(wire, 10))
+	tile_count := int(byte_order.read_u32_little_endian(wire, 20))
 	tiles_x := (int(w) + TILE_DIM - 1) / TILE_DIM
 	tiles_y := (int(h) + TILE_DIM - 1) / TILE_DIM
 	if tile_count > tiles_x * tiles_y {

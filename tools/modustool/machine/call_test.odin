@@ -60,7 +60,7 @@ nine_parameter_module :: proc() -> []u8 {
 	append(&file, ..([^]u8)(&functions)[:size_of(functions)])
 	directory[module.Table_Kind.Strings] = {offset = u64(len(file)), count = u32(len(string_bytes)), record_size = 1}
 	append(&file, ..string_bytes[:])
-	(^module.Header)(&file[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	(^module.Header)(&file[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^Directory)(&file[size_of(module.Header)])^ = directory
 	return file[:]
 }

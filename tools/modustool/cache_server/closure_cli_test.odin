@@ -37,7 +37,7 @@ closure_cli_roundtrip_program_tree_determinism_and_idempotency :: proc(t: ^testi
 	testing.expect(t, opened)
 	defer cache_server_destroy(&src_server)
 
-	// Build a canonical MODTREE2 program tree:
+	// Build a canonical content tree program tree:
 	//   module -> entry_blob
 	//   modules/codec -> helper_blob
 	//   assets/icon.bin -> asset_blob

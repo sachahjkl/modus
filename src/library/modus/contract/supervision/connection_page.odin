@@ -10,9 +10,12 @@ import "modus:contract/role_contract"
 // Fixed-layout shared memory record placed at offset 0 of a connection page.
 // The root service is the sole writer; clients and holders map it read-only
 // and take a consistent snapshot through connection_page_read.
+//
+// The page is shared memory between modules of one image, not a stored
+// format: it has no format header (src/md/data/format_headers.md). A page
+// that the root service did not initialize has the state None.
 Connection_Page :: struct {
-	magic:                         u64, // CONNECTION_PAGE_MAGIC.
-	version:                       u32, // CONNECTION_PAGE_VERSION.
+	reserved_head:                 [3]u32, // Must be zero.
 	change_count:                  u32, // Even when stable, odd while a write is in progress.
 	connection_serial:             u64, // Unique non-zero serial assigned to this connection.
 	holder_generation:             u64, // Monotonically increasing process serial or generation of the active holder.
@@ -45,8 +48,7 @@ Connection_Snapshot :: struct {
 Connection_Page_Refusal :: enum u8 {
 	None                          = 0,
 	Null_Page                     = 1,
-	Bad_Magic                     = 2,
-	Bad_Version                   = 3,
+	Not_Initialized               = 2, // The state word is None: the root service did not write the page.
 	Reserved_Not_Zero             = 4,
 	Zero_Connection_Serial        = 5,
 	Zero_Holder_Generation        = 6,
@@ -98,13 +100,10 @@ connection_state_transition_allowed :: proc "contextless" (from: Connection_Stat
 // the border, turning every transport word into its closed enum and refusing
 // any inconsistent pair of state and stop words.
 connection_page_validate_copy :: proc "contextless" (copied: Connection_Page) -> (snapshot: Connection_Snapshot, refusal: Connection_Page_Refusal) {
-	if copied.magic != CONNECTION_PAGE_MAGIC {
-		return {}, .Bad_Magic
+	if copied.state_word == u32(Connection_State.None) {
+		return {}, .Not_Initialized
 	}
-	if copied.version != CONNECTION_PAGE_VERSION {
-		return {}, .Bad_Version
-	}
-	if copied.reserved != ([8]u64{}) {
+	if copied.reserved_head != ([3]u32{}) || copied.reserved != ([8]u64{}) {
 		return {}, .Reserved_Not_Zero
 	}
 	if copied.connection_serial == 0 {
@@ -173,8 +172,9 @@ connection_page_read :: proc "contextless" (page: ^Connection_Page) -> (snapshot
 			continue
 		}
 		copied: Connection_Page
-		copied.magic = intrinsics.atomic_load_explicit(&page.magic, .Relaxed)
-		copied.version = intrinsics.atomic_load_explicit(&page.version, .Relaxed)
+		for index in 0 ..< len(page.reserved_head) {
+			copied.reserved_head[index] = intrinsics.atomic_load_explicit(&page.reserved_head[index], .Relaxed)
+		}
 		copied.change_count = before
 		copied.connection_serial = intrinsics.atomic_load_explicit(&page.connection_serial, .Relaxed)
 		copied.holder_generation = intrinsics.atomic_load_explicit(&page.holder_generation, .Relaxed)
@@ -240,8 +240,9 @@ connection_page_initialize :: proc "contextless" (
 	}
 
 	intrinsics.atomic_store_explicit(&page.change_count, 1, .Release)
-	intrinsics.atomic_store_explicit(&page.magic, CONNECTION_PAGE_MAGIC, .Relaxed)
-	intrinsics.atomic_store_explicit(&page.version, CONNECTION_PAGE_VERSION, .Relaxed)
+	for index in 0 ..< len(page.reserved_head) {
+		intrinsics.atomic_store_explicit(&page.reserved_head[index], 0, .Relaxed)
+	}
 	intrinsics.atomic_store_explicit(&page.connection_serial, connection_serial, .Relaxed)
 	intrinsics.atomic_store_explicit(&page.holder_generation, initial_holder_generation, .Relaxed)
 	intrinsics.atomic_store_explicit(&page.role_word, u64(valid_role), .Relaxed)

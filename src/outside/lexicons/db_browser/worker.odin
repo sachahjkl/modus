@@ -277,7 +277,7 @@ sqlite_host_start_from_memory :: proc "contextless" (host_module_bytes: []u8, sq
 		return false
 	}
 	page := ([^]u8)(page_addr)[:system.PAGE_SIZE]
-	(^info.Image_Header)(page_addr)^ = {magic = info.IMAGE_MAGIC, count = 1}
+	(^info.Image_Header)(page_addr)^ = info.image_header_of(1, 0)
 	entry := (^info.Image_Entry)(raw_data(page[size_of(info.Image_Header):]))
 	entry^ = {
 		offset = system.PAGE_SIZE,

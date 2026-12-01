@@ -5,6 +5,7 @@ package ast_codebase
 import "core:strings"
 import "core:testing"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 
 @(test)
 alpha_equivalence_and_structural_sensitivity :: proc(t: ^testing.T) {
@@ -187,13 +188,15 @@ modast1_codec_refusals_and_roundtrip :: proc(t: ^testing.T) {
 	testing.expect_value(t, codebase_decode(bad_buf[:n_bytes], cb2), Codec_Error.Bad_Magic)
 
 	// Bad version.
-	copy(bad_buf[:n_bytes], wire[:n_bytes])
-	byte_order.write_u16_little_endian(bad_buf, 8, 99)
-	testing.expect_value(t, codebase_decode(bad_buf[:n_bytes], cb2), Codec_Error.Bad_Version)
+	for version in ([]u32{0, format_header.identity(.Codebase_Syntax_Tree).version - 1, format_header.identity(.Codebase_Syntax_Tree).version + 1, max(u32)}) {
+		copy(bad_buf[:n_bytes], wire[:n_bytes])
+		byte_order.write_u32_little_endian(bad_buf, format_header.VERSION_OFFSET, version)
+		testing.expect_value(t, codebase_decode(bad_buf[:n_bytes], cb2), Codec_Error.Bad_Version)
+	}
 
 	// Non-zero flags.
 	copy(bad_buf[:n_bytes], wire[:n_bytes])
-	byte_order.write_u16_little_endian(bad_buf, 10, 1)
+	byte_order.write_u16_little_endian(bad_buf, 12, 1)
 	testing.expect_value(t, codebase_decode(bad_buf[:n_bytes], cb2), Codec_Error.Bad_Flags)
 
 	// Unknown Node_Kind enum byte (first node starts at offset MODAST_HEADER_BYTES).
@@ -240,24 +243,21 @@ modast1_codec_refusals_and_roundtrip :: proc(t: ^testing.T) {
 	testing.expect_value(t, t_err, Codec_Error.Ok)
 	testing.expect_value(t, codebase_decode(bad_buf[:t_len], cb2), Codec_Error.Duplicate_Name)
 
-	// AST cycle refusal: construct a 1-node self-cycling Unary node directly in MODAST1 wire bytes.
+	// AST cycle refusal: construct a 1-node self-cycling Unary node directly in codebase syntax tree wire bytes.
 	cyc: [128]u8
-	magic := MODAST_MAGIC
-	copy(cyc[0:8], magic[:])
-	byte_order.write_u16_little_endian(cyc[:], 8, MODAST_VERSION)
-	byte_order.write_u16_little_endian(cyc[:], 10, 0)
-	byte_order.write_u32_little_endian(cyc[:], 12, 1) // 1 node
-	byte_order.write_u32_little_endian(cyc[:], 16, 0) // 0 list items
-	byte_order.write_u16_little_endian(cyc[:], 20, 0) // 0 defs
-	byte_order.write_u16_little_endian(cyc[:], 22, 0) // 0 names
-	cyc[24 + 0] = u8(Node_Kind.Unary)
-	cyc[24 + 1] = 0
-	cyc[24 + 2] = u8(Unary_Op.Neg)
-	cyc[24 + 3] = 0
-	cyc[24 + 4] = u8(Type_Kind.Int)
-	cyc[24 + 5] = 0
-	byte_order.write_u32_little_endian(cyc[:], 24 + 16, 1) // child_a = 1 (self-cycle!)
-	testing.expect_value(t, codebase_decode(cyc[:24 + MODAST_NODE_FIXED_BYTES], cb2), Codec_Error.Cycle_Detected)
+	format_header.header_write(cyc[:], .Codebase_Syntax_Tree)
+	byte_order.write_u32_little_endian(cyc[:], 16, 1) // 1 node
+	byte_order.write_u32_little_endian(cyc[:], 20, 0) // 0 list items
+	byte_order.write_u16_little_endian(cyc[:], 24, 0) // 0 defs
+	byte_order.write_u16_little_endian(cyc[:], 26, 0) // 0 names
+	cyc[MODAST_HEADER_BYTES + 0] = u8(Node_Kind.Unary)
+	cyc[MODAST_HEADER_BYTES + 1] = 0
+	cyc[MODAST_HEADER_BYTES + 2] = u8(Unary_Op.Neg)
+	cyc[MODAST_HEADER_BYTES + 3] = 0
+	cyc[MODAST_HEADER_BYTES + 4] = u8(Type_Kind.Int)
+	cyc[MODAST_HEADER_BYTES + 5] = 0
+	byte_order.write_u32_little_endian(cyc[:], MODAST_HEADER_BYTES + 16, 1) // child_a = 1 (self-cycle!)
+	testing.expect_value(t, codebase_decode(cyc[:MODAST_HEADER_BYTES + MODAST_NODE_FIXED_BYTES], cb2), Codec_Error.Cycle_Detected)
 
 	// Valid round-trip.
 	testing.expect_value(t, codebase_decode(wire[:n_bytes], cb2), Codec_Error.Ok)
@@ -317,7 +317,7 @@ dion_fluid_editing_and_backspace_collapse :: proc(t: ^testing.T) {
 	collapsed := node_get(cb, ed.selected_node)
 	testing.expect(t, collapsed != nil && collapsed.kind == .Hole, "focused node must now be a valid Hole")
 
-	// Round-trip the edited AST through MODAST1 to prove tree integrity.
+	// Round-trip the edited AST through codebase syntax tree to prove tree integrity.
 	enc_len, enc_err := codebase_encode(cb, wire)
 	testing.expect_value(t, enc_err, Codec_Error.Ok)
 	testing.expect_value(t, codebase_decode(wire[:enc_len], cb2), Codec_Error.Ok)

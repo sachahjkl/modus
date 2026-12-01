@@ -111,7 +111,7 @@ facts_module_file :: proc(description: Source_Description) -> []u8 {
 	add(&file, &directory, .Fields, ([^]u8)(raw_data(fields[:]))[:len(fields) * size_of(module.Field)], u32(len(fields)), size_of(module.Field))
 	add(&file, &directory, .Facts, ([^]u8)(raw_data(facts[:]))[:len(facts) * size_of(module.Fact)], u32(len(facts)), size_of(module.Fact))
 	add(&file, &directory, .Strings, strings_table[:], u32(len(strings_table)), 1)
-	(^module.Header)(&file[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = TABLES}
+	(^module.Header)(&file[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = TABLES}
 	(^[TABLES]module.Table_Entry)(&file[size_of(module.Header)])^ = directory
 	return file[:]
 }

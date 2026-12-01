@@ -7,6 +7,7 @@ import "core:strings"
 import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 
 @(private = "file")
 make_sample_hash :: proc(seed: u8) -> blake3.Hash {
@@ -169,13 +170,12 @@ max_entries_and_one_past_max :: proc(t: ^testing.T) {
 
 	// Crafted wire header with MAX_TREE_ENTRIES + 1 and max(u32) refused with Too_Many_Entries.
 	bad_header: [HEADER_SIZE]u8
-	magic := HEADER_MAGIC
-	copy(bad_header[0:8], magic[:])
-	byte_order.write_u32_little_endian(bad_header[:], 8, u32(MAX_TREE_ENTRIES + 1))
+	format_header.header_write(bad_header[:], .Content_Tree)
+	byte_order.write_u32_little_endian(bad_header[:], ENTRY_COUNT_OFFSET, u32(MAX_TREE_ENTRIES + 1))
 	_, ref_wire_over := tree_validate(bad_header[:])
 	testing.expect_value(t, ref_wire_over, Tree_Refusal.Too_Many_Entries)
 
-	byte_order.write_u32_little_endian(bad_header[:], 8, max(u32))
+	byte_order.write_u32_little_endian(bad_header[:], ENTRY_COUNT_OFFSET, max(u32))
 	_, ref_wire_max := tree_validate(bad_header[:])
 	testing.expect_value(t, ref_wire_max, Tree_Refusal.Too_Many_Entries)
 }
@@ -321,17 +321,25 @@ unknown_entry_kind_and_bad_headers_refused :: proc(t: ^testing.T) {
 		testing.expect_value(t, val_ref, Tree_Refusal.Bad_Entry_Kind)
 	}
 
-	// Bad header magic.
-	bad_magic := buf
-	bad_magic[7] = '1' // "MODTREE1": the format of fixed entries before.
-	_, magic_ref := tree_validate(bad_magic[:written])
-	testing.expect_value(t, magic_ref, Tree_Refusal.Bad_Header)
+	// Bad header magic: the first and the last byte.
+	for place in ([]int{0, format_header.MAGIC_SIZE - 1}) {
+		bad_magic := buf
+		bad_magic[place] ~= 0x20
+		_, magic_ref := tree_validate(bad_magic[:written])
+		testing.expect_value(t, magic_ref, Tree_Refusal.Bad_Header)
+	}
 
-	// Non-zero reserved word in header.
-	bad_reserved := buf
-	bad_reserved[12] = 1
-	_, reserved_ref := tree_validate(bad_reserved[:written])
-	testing.expect_value(t, reserved_ref, Tree_Refusal.Bad_Header)
+	// Another version: 0, the version before, the next one, the largest u32.
+	for version in ([]u32{0, format_header.identity(.Content_Tree).version - 1, format_header.identity(.Content_Tree).version + 1, max(u32)}) {
+		bad_version := buf
+		byte_order.write_u32_little_endian(bad_version[:], format_header.VERSION_OFFSET, version)
+		_, version_ref := tree_validate(bad_version[:written])
+		testing.expect_value(t, version_ref, Tree_Refusal.Bad_Header)
+	}
+
+	// A header one byte short.
+	_, short_ref := tree_validate(buf[:HEADER_SIZE - 1])
+	testing.expect_value(t, short_ref, Tree_Refusal.Truncated)
 }
 
 @(test)
@@ -466,7 +474,7 @@ nodes_of_parts_hold_parts_only_up_to_the_fanout :: proc(t: ^testing.T) {
 	written, _ := tree_encode(parts[:PART_FANOUT], buffer)
 	forged := buffer[:written + ENTRY_FIXED_SIZE + 3]
 	copy(forged[written:], []u8{u8(Tree_Entry_Kind.Part), 3, 'z', 'z', 'z'})
-	forged[8] = PART_FANOUT + 1
+	forged[ENTRY_COUNT_OFFSET] = PART_FANOUT + 1
 	_, forged_refusal := tree_validate(forged)
 	testing.expect_value(t, forged_refusal, Tree_Refusal.Mixed_Parts)
 	// A part and an entry, both orders.

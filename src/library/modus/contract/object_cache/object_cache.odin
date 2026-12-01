@@ -25,6 +25,7 @@ package object_cache
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 import "modus:contract/tree_hash"
 
@@ -35,18 +36,14 @@ APPLICATION_PROTOCOL :: "modus-object-cache"
 // recipes service network grant and the cache-serve QUIC default).
 DEFAULT_QUIC_PORT :: u16(5010)
 
-// Distinct 4-byte magics prevent a request frame from being decoded as a
-// response frame or vice versa.
-REQUEST_MAGIC :: [4]u8{'M', 'O', 'C', 'Q'}
-RESPONSE_MAGIC :: [4]u8{'M', 'O', 'C', 'R'}
-
-// Current version of the binary wire framing (ranged verified frames).
-WIRE_VERSION :: u8(2)
-
+// A request and a response start with two different rows of format_header,
+// Object_Cache_Request and Object_Cache_Response, so a request frame is
+// never decoded as a response frame, or the reverse.
+//
 // Fixed size of the leading frame header for both requests and responses:
-//   Request:  [0..4] magic, [4] version, [5] request_kind, [6..8] reserved (0), [8..12] body_length
-//   Response: [0..4] magic, [4] version, [5] request_kind, [6] status, [7] reserved (0), [8..12] body_length
-FRAME_HEADER_SIZE :: 12
+//   Request:  [0..12] format header, [12] request_kind, [13..16] reserved (0), [16..20] body_length
+//   Response: [0..12] format header, [12] request_kind, [13] status, [14..16] reserved (0), [16..20] body_length
+FRAME_HEADER_SIZE :: format_header.HEADER_SIZE + 4 + 4
 
 // Sizes of Ed25519 public keys and signatures on the wire.
 PUBLIC_KEY_SIZE :: 32
@@ -142,7 +139,7 @@ REALISATION_SIGNING_BYTES_SIZE :: len(REALISATION_SIGNING_DOMAIN) + 1 + 1 + 2 + 
 //     [64..96] uploader_public_key
 PUT_OBJECT_SIGNING_BYTES_SIZE :: len(PUT_OBJECT_SIGNING_DOMAIN) + 1 + 1 + 3 + blake3.HASH_SIZE + 8 + PUBLIC_KEY_SIZE
 
-#assert(FRAME_HEADER_SIZE == 12)
+#assert(FRAME_HEADER_SIZE == 20)
 #assert(GET_OBJECT_BODY_SIZE == 44)
 #assert(GET_REALISATION_BODY_SIZE == 32)
 #assert(PUT_OBJECT_BODY_SIZE == 140)
@@ -791,13 +788,10 @@ encode_request :: proc "contextless" (request: ^Cache_Request, output: []u8) -> 
 	if len(output) < total_size {
 		return 0, .Buffer_Too_Small
 	}
-	magic := REQUEST_MAGIC
-	copy(output[0:4], magic[:])
-	output[4] = WIRE_VERSION
-	output[5] = u8(kind)
-	output[6] = 0
-	output[7] = 0
-	byte_order.write_u32_little_endian(output, 8, u32(body_length))
+	format_header.header_write(output, .Object_Cache_Request)
+	output[12] = u8(kind)
+	output[13], output[14], output[15] = 0, 0, 0
+	byte_order.write_u32_little_endian(output, 16, u32(body_length))
 	body := output[FRAME_HEADER_SIZE:total_size]
 	switch kind {
 	case .Has:
@@ -853,29 +847,27 @@ encode_request :: proc "contextless" (request: ^Cache_Request, output: []u8) -> 
 	return total_size, .None
 }
 
-// inspect_request_header validates only the 12-byte request header so a stream
+// inspect_request_header validates only the 20-byte request header so a stream
 // reader knows how many body bytes to read before calling decode_request.
 inspect_request_header :: proc "contextless" (header: []u8) -> (kind: Cache_Request_Kind, body_length: int, refusal: Wire_Refusal) {
 	if len(header) < FRAME_HEADER_SIZE {
 		return {}, 0, .Truncated
 	}
-	magic := REQUEST_MAGIC
-	for index in 0 ..< len(magic) {
-		if header[index] != magic[index] {
-			return {}, 0, .Bad_Magic
-		}
-	}
-	if header[4] != WIRE_VERSION {
+	switch format_header.header_read(header, .Object_Cache_Request).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
+		return {}, 0, .Bad_Magic
+	case .Other_Version:
 		return {}, 0, .Unsupported_Version
 	}
-	checked_kind, kind_ok := cache_request_kind_of_word(u64(header[5]))
+	checked_kind, kind_ok := cache_request_kind_of_word(u64(header[12]))
 	if !kind_ok {
 		return {}, 0, .Bad_Request_Kind
 	}
-	if header[6] != 0 || header[7] != 0 {
+	if header[13] != 0 || header[14] != 0 || header[15] != 0 {
 		return {}, 0, .Reserved_Nonzero
 	}
-	raw_body_length := byte_order.read_u32_little_endian(header, 8)
+	raw_body_length := byte_order.read_u32_little_endian(header, 16)
 	if u64(raw_body_length) > u64(MAX_REQUEST_BODY_BYTES) {
 		return {}, 0, .Too_Large
 	}
@@ -1215,13 +1207,11 @@ encode_response :: proc "contextless" (response: ^Cache_Response, output: []u8) 
 	if len(output) < total_size {
 		return 0, .Buffer_Too_Small
 	}
-	magic := RESPONSE_MAGIC
-	copy(output[0:4], magic[:])
-	output[4] = WIRE_VERSION
-	output[5] = u8(kind)
-	output[6] = u8(status)
-	output[7] = 0
-	byte_order.write_u32_little_endian(output, 8, u32(body_length))
+	format_header.header_write(output, .Object_Cache_Response)
+	output[12] = u8(kind)
+	output[13] = u8(status)
+	output[14], output[15] = 0, 0
+	byte_order.write_u32_little_endian(output, 16, u32(body_length))
 	if status == .Busy {
 		byte_order.write_u64_little_endian(output, FRAME_HEADER_SIZE, response.frames_built)
 		byte_order.write_u64_little_endian(output, FRAME_HEADER_SIZE + 8, response.frame_count)
@@ -1294,33 +1284,31 @@ encode_response :: proc "contextless" (response: ^Cache_Response, output: []u8) 
 	return total_size, .None
 }
 
-// inspect_response_header validates only the 12-byte response header so a
+// inspect_response_header validates only the 20-byte response header so a
 // stream reader knows how many body bytes to read before calling decode_response.
 inspect_response_header :: proc "contextless" (header: []u8) -> (kind: Cache_Request_Kind, status: Cache_Response_Status, body_length: int, refusal: Wire_Refusal) {
 	if len(header) < FRAME_HEADER_SIZE {
 		return {}, {}, 0, .Truncated
 	}
-	magic := RESPONSE_MAGIC
-	for index in 0 ..< len(magic) {
-		if header[index] != magic[index] {
-			return {}, {}, 0, .Bad_Magic
-		}
-	}
-	if header[4] != WIRE_VERSION {
+	switch format_header.header_read(header, .Object_Cache_Response).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
+		return {}, {}, 0, .Bad_Magic
+	case .Other_Version:
 		return {}, {}, 0, .Unsupported_Version
 	}
-	checked_kind, kind_ok := cache_request_kind_of_word(u64(header[5]))
+	checked_kind, kind_ok := cache_request_kind_of_word(u64(header[12]))
 	if !kind_ok {
 		return {}, {}, 0, .Bad_Request_Kind
 	}
-	checked_status, status_ok := cache_response_status_of_word(u64(header[6]))
+	checked_status, status_ok := cache_response_status_of_word(u64(header[13]))
 	if !status_ok {
 		return {}, {}, 0, .Bad_Response_Status
 	}
-	if header[7] != 0 {
+	if header[14] != 0 || header[15] != 0 {
 		return {}, {}, 0, .Reserved_Nonzero
 	}
-	raw_body_length := byte_order.read_u32_little_endian(header, 8)
+	raw_body_length := byte_order.read_u32_little_endian(header, 16)
 	if u64(raw_body_length) > u64(MAX_RESPONSE_BODY_BYTES) {
 		return {}, {}, 0, .Too_Large
 	}

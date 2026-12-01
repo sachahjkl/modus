@@ -87,11 +87,11 @@ watch_back_refuses_a_damaged_or_empty_history :: proc(t: ^testing.T) {
 	// byte of the reserved field each refuse the whole history.
 	header := (^History_Header)(raw_data(buffer[:]))
 	saved := header^
-	header.magic ~= 1
+	header.format.magic[0] ~= 1
 	_, refusal = history_find_last_write(buffer[:], TEST_VARIABLE, 8, 0)
 	testing.expect_value(t, refusal, Watch_Back_Refusal.Damaged_History)
 	header^ = saved
-	header.version += 1
+	header.format.version += 1
 	_, refusal = history_find_last_write(buffer[:], TEST_VARIABLE, 8, 0)
 	testing.expect_value(t, refusal, Watch_Back_Refusal.Damaged_History)
 	header^ = saved

@@ -169,7 +169,7 @@ document_pages_reach_each_document :: proc(t: ^testing.T) {
 	testing.expect_value(t, document_remove(&svc, 0), Picker_Refusal.Invalid_Id)
 }
 
-// Document names follow the 255-byte STORAGE7 format property: 65-byte and
+// Document names follow the 255-byte store format property: 65-byte and
 // 255-byte names register, match search queries, and mint grants, while 256
 // bytes is refused.
 @(test)

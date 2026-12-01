@@ -36,6 +36,7 @@ import "core:sync"
 import "core:time"
 import "modus:contract/blake3"
 import "modus:contract/module"
+import "modus:contract/format_header"
 import "modus:contract/object_cache"
 import "modus:contract/plans_recipes"
 import "modus:contract/tree_hash"
@@ -1279,10 +1280,9 @@ handle_get_references :: proc(
 			return status_response(conn.response_buffer, .Get_References, .Refused)
 		}
 
-		// Case 1: canonical MODTREE2 tree node.
-		tree_magic := tree_hash.HEADER_MAGIC
+		// Case 1: canonical content tree node.
 		if object_size >= u64(tree_hash.HEADER_SIZE) && object_size <= u64(object_cache.MAX_TREE_PAYLOAD_BYTES) &&
-		   string(prefix[:len(tree_magic)]) == string(tree_magic[:]) {
+		   format_header.accepted(format_header.header_read(prefix[:prefix_len], .Content_Tree)) {
 			tree_bytes := conn.request_buffer[:int(object_size)]
 			if !file_read_exact_at(obj_file, tree_bytes, 0) {
 				return status_response(conn.response_buffer, .Get_References, .Refused)
@@ -1314,7 +1314,7 @@ handle_get_references :: proc(
 				}
 				return encode_response_into(conn.response_buffer, &response)
 			}
-			// If bytes starting with MODTREE2 hash neither as a tree nor as a
+			// If bytes starting with content tree hash neither as a tree nor as a
 			// plain blob to request.object_hash, quarantine the damaged file.
 			blob_hash := blake3.hash(tree_bytes)
 			if !object_cache.hashes_equal_constant_time(blob_hash, request.object_hash) {
@@ -1760,8 +1760,7 @@ cache_server_serve :: proc(options: Cache_Serve_Options) -> bool {
 // recipe_object_index keeps a copy of a blob that is a recipe object under
 // its recipe hash. A blob that does not start with the magic is not tried.
 recipe_object_index :: proc(server: ^Cache_Server, payload: []u8) {
-	magic := plans_recipes.RECIPE_OBJECT_MAGIC
-	if len(payload) < len(magic) || len(payload) > plans_recipes.MAX_RECIPE_OBJECT_BYTES || string(payload[:len(magic)]) != string(magic[:]) {
+	if len(payload) > plans_recipes.MAX_RECIPE_OBJECT_BYTES || format_header.header_read(payload, .Recipe_Object).refusal == .Other_Magic || len(payload) < format_header.HEADER_SIZE {
 		return
 	}
 	spec := new(plans_recipes.Recipe_Spec, context.temp_allocator)

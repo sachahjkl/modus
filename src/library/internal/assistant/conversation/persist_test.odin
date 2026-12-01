@@ -2,6 +2,7 @@
 package conversation
 
 import "core:testing"
+import "modus:contract/format_header"
 import assistant_contract "modus:contract/assistant"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
@@ -172,11 +173,13 @@ persist_decode_refuses_corrupt_data_without_mutating_destination :: proc(t: ^tes
 	corrupt[0] = 'X'
 	testing.expect_value(t, persist_decode(dst, corrupt), Persist_Refusal.Bad_Magic)
 
-	// 5. Unsupported version.
-	copy(corrupt, good[:written])
-	byte_order.write_u32_little_endian(corrupt, 40, PERSIST_VERSION + 1)
-	resign_persisted(corrupt)
-	testing.expect_value(t, persist_decode(dst, corrupt), Persist_Refusal.Unsupported_Version)
+	// 5. Unsupported version: 0, the version before, the next one, the largest u32.
+	for version in ([]u32{0, format_header.identity(.Assistant_Conversation).version - 1, format_header.identity(.Assistant_Conversation).version + 1, max(u32)}) {
+		copy(corrupt, good[:written])
+		byte_order.write_u32_little_endian(corrupt, format_header.VERSION_OFFSET, version)
+		resign_persisted(corrupt)
+		testing.expect_value(t, persist_decode(dst, corrupt), Persist_Refusal.Unsupported_Version)
+	}
 
 	// 6. Flipped digest bit -> Hash_Mismatch.
 	copy(corrupt, good[:written])

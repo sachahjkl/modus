@@ -10,6 +10,7 @@ package compositor
 
 import "base:intrinsics"
 import info "modus:contract/boot_info"
+import "modus:contract/format_header"
 import "modus:contract/ring"
 import "modus:contract/settings"
 import "modus:display"
@@ -36,7 +37,13 @@ browser_resize_open :: proc "contextless" (framebuffer_pages: u64) {
 		return
 	}
 	candidate := (^info.Browser_Resize_Page)(uintptr(screen.pixels) + info.BROWSER_RESIZE_MAX_BYTES)
-	if intrinsics.atomic_load_explicit(&candidate.magic, .Acquire) != info.BROWSER_RESIZE_MAGIC {
+	// The host writes the format header last, with a release. The header is
+	// aligned to 4 bytes, so its first 4-byte word is the one that can be
+	// loaded atomically: its load with an acquire orders the reads of the
+	// rest of the header and of the fields after it.
+	expected_magic := format_header.header_of(.Browser_Resize).magic
+	first_word := intrinsics.atomic_load_explicit((^u32)(&candidate.format), .Acquire)
+	if first_word != (transmute([2]u32)expected_magic)[0] || !format_header.accepted(format_header.header_check(candidate.format, .Browser_Resize)) {
 		return
 	}
 	browser_resize_page = candidate

@@ -20,7 +20,7 @@ module_importing :: proc(storage: []u8, next_hash: [32]u8, has_import: bool, mar
 	offset := u64(size_of(module.Header) + size_of(Directory))
 	count := u32(has_import ? 2 : 1)
 	directory[module.Table_Kind.Imports] = {offset = offset, count = count, record_size = size_of(module.Import)}
-	(^module.Header)(&storage[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	(^module.Header)(&storage[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^Directory)(&storage[size_of(module.Header)])^ = directory
 	if has_import {
 		(^module.Import)(&storage[offset + size_of(module.Import)])^ = {hash = next_hash}

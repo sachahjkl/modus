@@ -1,6 +1,6 @@
 #+build !freestanding
 #+build !modus
-// Adversarial host tests for modus:contract/language_analysis (MODLAEF1).
+// Adversarial host tests for modus:contract/language_analysis .
 package language_analysis
 
 import "core:strings"
@@ -72,17 +72,17 @@ snapshot_validator_refuses_hostile_corruption :: proc(t: ^testing.T) {
 	testing.expect_value(t, ok_enc, Analysis_Refusal.None)
 	testing.expect(t, written > SNAPSHOT_HEADER_SIZE)
 
-	// 1. Bad magic.
+	// 1. A byte of the 12 zero bytes, the first and the last.
 	corrupt := buf
 	corrupt[0] = 'X'
 	_, ref = snapshot_validate(corrupt[:written])
-	testing.expect_value(t, ref, Analysis_Refusal.Bad_Magic)
+	testing.expect_value(t, ref, Analysis_Refusal.Reserved_Not_Zero)
 
-	// 2. Unsupported version.
+	// 2. The last of them.
 	corrupt = buf
-	byte_order.write_u32_little_endian(corrupt[:], 8, 99)
+	corrupt[11] = 0xFF
 	_, ref = snapshot_validate(corrupt[:written])
-	testing.expect_value(t, ref, Analysis_Refusal.Unsupported_Version)
+	testing.expect_value(t, ref, Analysis_Refusal.Reserved_Not_Zero)
 
 	// 3. Total bytes larger than slice.
 	corrupt = buf

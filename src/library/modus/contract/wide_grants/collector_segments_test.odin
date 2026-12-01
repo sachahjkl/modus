@@ -4,6 +4,7 @@ package wide_grants
 
 import "core:fmt"
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import pr "modus:contract/plans_recipes"
@@ -706,10 +707,20 @@ one_flipped_bit_in_any_stored_byte_refuses_the_restart :: proc(t: ^testing.T) {
 			continue
 		}
 		objects += 1
+		name := string(object.name[:object.name_length])
 		for byte_index in 0 ..< object.length {
 			for bit in u8(0) ..< 8 {
 				object.bytes[byte_index] ~= 1 << bit
-				if !expect_damaged(t, fixture, string(object.name[:object.name_length])) {
+				// A changed bit of the version of the index can name an
+				// older version: the restart is refused by its format.
+				older := name == SPACE_INDEX_OBJECT_NAME && byte_index >= format_header.VERSION_OFFSET && byte_index < format_header.HEADER_SIZE && format_header.header_read(object.bytes[:object.length], .Collector_Space_Index).found_version < format_header.identity(.Collector_Space_Index).version
+				if older {
+					restart(fixture)
+					testing.expect_value(t, space_store_ready(&fixture.store), Space_Refusal.Older_Format)
+					object.bytes[byte_index] ~= 1 << bit
+					continue
+				}
+				if !expect_damaged(t, fixture, name) {
 					testing.expectf(t, false, "%s, byte %d, bit %d", string(object.name[:object.name_length]), byte_index, bit)
 					return
 				}
@@ -774,12 +785,12 @@ a_moved_missing_or_older_object_refuses_the_restart :: proc(t: ^testing.T) {
 	// The index of an older release names its principal by its slot: it is
 	// refused as such, not as damage.
 	older_index := pr.memory_private_store_find(&fixture.failing.memory, SPACE_INDEX_OBJECT_NAME)
-	saved_version := older_index.bytes[SPACE_INDEX_VERSION_AT]
-	older_index.bytes[SPACE_INDEX_VERSION_AT] = u8(OLDER_SPACE_INDEX_VERSION)
+	saved_version := older_index.bytes[format_header.VERSION_OFFSET]
+	older_index.bytes[format_header.VERSION_OFFSET] = u8(format_header.identity(.Collector_Space_Index).version - 1)
 	restart(fixture)
 	testing.expect_value(t, space_store_ready(&fixture.store), Space_Refusal.Older_Format)
 	testing.expect_value(t, space_count(&fixture.store), 0)
-	older_index.bytes[SPACE_INDEX_VERSION_AT] = saved_version
+	older_index.bytes[format_header.VERSION_OFFSET] = saved_version
 
 	// The segment of one space under the name of another space: its head
 	// names its own space and terms.

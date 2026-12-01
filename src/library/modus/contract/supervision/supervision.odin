@@ -21,12 +21,6 @@ REQUEST_SERIALS_IN_FLIGHT :: 8
 // serial deduplication table.
 REQUEST_LOG_CLIENT_CAPACITY :: 16
 
-// Magic bytes "MSCONNPG" identifying a valid supervision connection page.
-CONNECTION_PAGE_MAGIC :: u64(0x47504E4E4F43534D)
-
-// Wire version of the connection page header.
-CONNECTION_PAGE_VERSION :: u32(1)
-
 // Page size bound for a connection page mapping.
 CONNECTION_PAGE_SIZE :: 4096
 

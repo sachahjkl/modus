@@ -6,6 +6,7 @@ import "core:testing"
 import "modus:contract/blake3"
 import info "modus:contract/boot_info"
 import "modus:contract/font_outlines"
+import "modus:contract/format_header"
 import "modus:contract/image_tree"
 import "modus:contract/manual_pages"
 import "modus:contract/plan_values"
@@ -82,7 +83,7 @@ image_tree_pack_maps_all_system_resources_and_excludes_boot_records :: proc(t: ^
 	manifest, resources := extract_image_tree_manifest(t, image)
 	header, val_problem := image_tree.validate_against_resources(manifest, resources)
 	testing.expect_value(t, val_problem, image_tree.Problem.None)
-	testing.expect_value(t, header.magic, image_tree.MAGIC)
+	testing.expect_value(t, header.format, format_header.header_of(.Image_Tree))
 
 	root_grant := [1]image_tree.Subtree_Grant{{tree_name = "image", root_node = image_tree.ROOT_NODE}}
 

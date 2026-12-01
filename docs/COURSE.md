@@ -326,7 +326,7 @@ When you want to inspect or script each stage explicitly, the four underlying `r
 
 | Command | Plain-English meaning | What it returns |
 |---|---|---|
-| `tree = "db_browser" \|> recipes.ingest_tree` | Freeze the lexicon folder into immutable content-addressed BLAKE3 objects | The `MODTREE2` root hash (`Text`) |
+| `tree = "db_browser" \|> recipes.ingest_tree` | Freeze the lexicon folder into immutable content-addressed BLAKE3 objects | The `MODTREEC` root hash (`Text`) |
 | `pkg = "db_browser" \|> recipes.build_lexicon("prefer_cache")` | Check the signed QUIC object cache for an exact input-tree match; download on hit or sandbox-build on miss | Typed `Lexicon_Build` record (`outcome`, `recipe`, `output`) |
 | `pkg.recipe \|> recipes.provenance` | Inspect who built and signed that output | Typed `Provenance` record (`origin`, `output`, `signer` Ed25519 key) |
 | `mod = pkg.output \|> recipes.deliver_module("module", "db_browser")` | Validate the module binary format and store it into `module_files` for execution | Verified module BLAKE3 hash (`Text`) |

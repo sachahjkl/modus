@@ -9,6 +9,7 @@ import "core:strings"
 import "core:testing"
 import "modus:contract/blake3"
 import info "modus:contract/boot_info"
+import "modus:contract/format_header"
 import "modus:contract/image_tree"
 import "modus:contract/object_cache"
 import "modus:contract/pointer_pictures"
@@ -227,7 +228,14 @@ browser_machine_host_writes_the_boot_record_of_the_kernel :: proc(t: ^testing.T)
 	testing.expect(t, strings.contains(text, fmt.tprintf("export const BROWSER_RESIZE_MAX_HEIGHT = %d;", info.BROWSER_RESIZE_MAX_HEIGHT)))
 	testing.expect(t, strings.contains(text, fmt.tprintf("export const BROWSER_RESIZE_MIN_WIDTH = %d;", info.BROWSER_RESIZE_MIN_WIDTH)))
 	testing.expect(t, strings.contains(text, fmt.tprintf("export const BROWSER_RESIZE_MIN_HEIGHT = %d;", info.BROWSER_RESIZE_MIN_HEIGHT)))
-	testing.expect(t, strings.contains(text, fmt.tprintf("export const BROWSER_RESIZE_MAGIC = 0x%xn;", info.BROWSER_RESIZE_MAGIC)))
+	for row in ([]struct {
+		name:   string,
+		format: format_header.Format,
+	}{{"BOOT_INFO", .Boot_Information}, {"BROWSER_RESIZE", .Browser_Resize}}) {
+		identity := format_header.identity(row.format)
+		testing.expectf(t, strings.contains(text, fmt.tprintf("export const %s_FORMAT_MAGIC = \"%s\";", row.name, identity.magic)), "the host writes another magic for %v", row.format)
+		testing.expectf(t, strings.contains(text, fmt.tprintf("export const %s_FORMAT_VERSION = %d;", row.name, identity.version)), "the host writes another version for %v", row.format)
+	}
 	for kind in info.Memory_Kind {
 		testing.expectf(t, strings.contains(text, strings.concatenate({reflect.enum_string(kind), ": ", strconv.write_int(make([]u8, 24, context.temp_allocator), i64(kind), 10)}, context.temp_allocator)), "the host names no Memory_Kind %v", kind)
 	}

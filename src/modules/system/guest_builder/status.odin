@@ -67,7 +67,7 @@ status :: proc "c" (result: ^[]Guest_Builder_Status, error: ^errors.Error_Record
 // still fail in its guest, never at its disks.
 //
 // - **spec_bytes**: the canonical Guest_Build_Spec.
-// - **input_disk**: the MODGBD1 image of the inputs; empty for no input.
+// - **input_disk**: the guest builder disk image of the inputs; empty for no input.
 //
 // The result is the bytes of the blank output disk that the build gives the
 // guest, or the outcome Argument_Refused with an error record whose value found is the

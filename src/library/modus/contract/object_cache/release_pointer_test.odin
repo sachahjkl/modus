@@ -183,11 +183,11 @@ release_pointer_requests_round_trip :: proc(t: ^testing.T) {
 	// A body of one byte more or less than its kind holds.
 	long_get: [FRAME_HEADER_SIZE + GET_RELEASE_POINTER_BODY_SIZE + 1]u8
 	copy(long_get[:], get_frame[:])
-	byte_order.write_u32_little_endian(long_get[:], 8, GET_RELEASE_POINTER_BODY_SIZE + 1)
+	byte_order.write_u32_little_endian(long_get[:], 16, GET_RELEASE_POINTER_BODY_SIZE + 1)
 	_, long_refusal := decode_request(long_get[:])
 	testing.expect_value(t, long_refusal, Wire_Refusal.Trailing_Bytes)
 	short_get := get_frame
-	byte_order.write_u32_little_endian(short_get[:], 8, GET_RELEASE_POINTER_BODY_SIZE - 1)
+	byte_order.write_u32_little_endian(short_get[:], 16, GET_RELEASE_POINTER_BODY_SIZE - 1)
 	_, short_refusal := decode_request(short_get[:len(short_get) - 1])
 	testing.expect_value(t, short_refusal, Wire_Refusal.Truncated)
 	// A name that is not a tree entry name, in a Get.
@@ -214,7 +214,7 @@ release_pointer_requests_round_trip :: proc(t: ^testing.T) {
 	put_answer := Cache_Response{request_kind = .Put_Release_Pointer, status = .Ok}
 	put_answer_frame: [FRAME_HEADER_SIZE + 1]u8
 	_, _ = encode_response(&put_answer, put_answer_frame[:])
-	byte_order.write_u32_little_endian(put_answer_frame[:], 8, 1)
+	byte_order.write_u32_little_endian(put_answer_frame[:], 16, 1)
 	_, put_answer_refusal := decode_response(put_answer_frame[:])
 	testing.expect_value(t, put_answer_refusal, Wire_Refusal.Trailing_Bytes)
 }

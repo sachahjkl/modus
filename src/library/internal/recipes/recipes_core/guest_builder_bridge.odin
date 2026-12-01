@@ -12,12 +12,12 @@
 //     is read;
 //   - resolves and hash-verifies every read-only recipe input, a Blob as one
 //     file under its name and a Tree as each of its files under its path,
-//     and packs them, sorted, into a sector-aligned read-only MODGBD1 disk;
+//     and packs them, sorted, into a sector-aligned read-only guest builder disk disk;
 //   - zeroes a blank writable output disk and prepares Guest_Sandbox_Runner;
 //   - invokes the caller's guest execution backend (real Guest_Run on modus,
 //     software_machine or scripted exits in host tests);
 //   - verifies input disk immutability, exit code 0, hang bound, and zero
-//     sandbox violations, then unpacks the output disk into canonical MODTREE1
+//     sandbox violations, then unpacks the output disk into canonical content tree
 //     bytes and verifies its exact recursive tree_hash.
 package recipes_core
 
@@ -40,7 +40,7 @@ Guest_Input_Resolve_Proc :: #type proc "contextless" (
 ) -> (written: int, ok: bool)
 
 // Callback that boots and runs the guest on a prepared Guest_Sandbox_Runner
-// with the verified read-only MODGBD1 input disk and blank writable output
+// with the verified read-only guest builder disk input disk and blank writable output
 // disk, driving exits until the runner ends.
 Guest_Execute_Proc :: #type proc "contextless" (
 	runner: ^gb.Guest_Sandbox_Runner,
@@ -82,7 +82,7 @@ Guest_Builder_Workspace :: struct {
 	unpack_workspace:      gb.Disk_Unpack_Workspace,
 	input_files:           [gb.MAX_DISK_ENTRIES]gb.Disk_File_Input,
 	input_paths:           [INPUT_PATH_ARENA_BYTES]u8,
-	input_disk:            []u8, // Backing buffer for the packed read-only MODGBD1 input disk.
+	input_disk:            []u8, // Backing buffer for the packed read-only guest builder disk input disk.
 	output_disk:           []u8, // Backing buffer for the blank writable output disk.
 	input_staging:         []u8, // Scratch buffer for resolved input payloads not in state.objects.
 	resolve_input:         Guest_Input_Resolve_Proc,
@@ -246,7 +246,7 @@ input_tree_collect :: proc "contextless" (collector: ^Input_Collector, prefix: [
 }
 
 // input_files_sort sorts the files by the bytes of their whole paths, the
-// order of a MODGBD1 disk, which is not the order of the names of a tree:
+// order of a guest builder disk disk, which is not the order of the names of a tree:
 // "a-b" sorts before "a/c". A heap sort keeps the work at n log n with no
 // memory.
 @(private = "file")
@@ -367,7 +367,7 @@ recipe_refusal_of_guest_refusal :: proc "contextless" (
 }
 
 // guest_builder_build executes one guest builder recipe end to end inside the
-// validated sandbox, and gives the canonical MODTREE1 bytes of the output in
+// validated sandbox, and gives the canonical content tree bytes of the output in
 // out_payload on a clean exit code 0 with zero sandbox violations and each
 // object of the output kept. A refusal gives written 0: out_payload may hold
 // the bytes of an unpack that a later step refused, which the caller never
@@ -472,7 +472,7 @@ guest_builder_build :: proc "contextless" (
 	files := workspace.input_files[:collector.file_count]
 	input_files_sort(files)
 
-	// Pack read-only inputs into a sector-aligned MODGBD1 input disk.
+	// Pack read-only inputs into a sector-aligned guest builder disk input disk.
 	required, size_ok := gb.disk_image_required_size(files)
 	if !size_ok {
 		return fail(workspace, .Buffer_Too_Small)

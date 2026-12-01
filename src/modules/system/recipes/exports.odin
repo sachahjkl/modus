@@ -351,7 +351,7 @@ copied_object: [OBJECT_PUT_BYTES_MOST]u8
 // what a recipe or a realisation names stays.
 //
 // - **kind**: the Cache_Object_Kind word: 1 a blob, 2 a tree, whose bytes
-//   are a canonical MODTREE1 node.
+//   are a canonical content tree node.
 // - **bytes**: the object, at most OBJECT_PUT_BYTES_MOST bytes.
 // - **result**: one row: the hash of the object.
 //

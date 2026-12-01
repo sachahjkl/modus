@@ -15,11 +15,14 @@ import "modus:contract/enum_word"
 import "modus:contract/text_encoding"
 import "modus:contract/value_kinds"
 
-// ---- Read-only input bundle format (v2).
+// ---- Read-only input bundle format.
+//
+// The bundle and the output cross the call region between a caller and the
+// evaluator of one boot image: they carry no format header, as the contract
+// and the hash of each module check them (src/md/data/format_headers.md).
+// Their first 8 bytes are zero.
 
-BUNDLE_MAGIC :: u32(0x4244454C) // "LEDB"
-BUNDLE_VERSION :: u32(2)
-// Format property: magic(4) + version(4) + entry_count(4) + flags(4) + here_hash(32) + hash_seed(8).
+// Format property: zero(8) + entry_count(4) + flags(4) + here_hash(32) + hash_seed(8).
 BUNDLE_HEADER_BYTES :: 56
 // Format property: kind(1) + pad(3) + path_off(4) + path_len(4) + content_off(4) + content_len(4) + hash(32) + pad(4).
 BUNDLE_ENTRY_BYTES :: 56
@@ -37,8 +40,6 @@ Bundle_Entry_Kind :: enum u8 {
 Bundle_Refusal :: enum u8 {
 	None                = 0,
 	Too_Small           = 1,
-	Bad_Magic           = 2,
-	Bad_Version         = 3,
 	Bad_Flags           = 4,
 	Unknown_Entry_Kind  = 5,
 	Bad_Reserved        = 6,
@@ -234,8 +235,7 @@ bundle_write :: proc "contextless" (
 	for &b in destination[:table_end] {
 		b = 0
 	}
-	byte_order.write_u32_little_endian(destination, 0, BUNDLE_MAGIC)
-	byte_order.write_u32_little_endian(destination, 4, BUNDLE_VERSION)
+	byte_order.write_u64_little_endian(destination, 0, 0)
 	byte_order.write_u32_little_endian(destination, 8, u32(len(entries)))
 	byte_order.write_u32_little_endian(destination, 12, has_here ? BUNDLE_FLAG_HAS_HERE : 0)
 	if has_here {
@@ -293,11 +293,8 @@ bundle_validate :: proc "contextless" (bytes: []u8) -> Bundle_Refusal {
 	if len(bytes) < BUNDLE_HEADER_BYTES {
 		return .Too_Small
 	}
-	if byte_order.read_u32_little_endian(bytes, 0) != BUNDLE_MAGIC {
-		return .Bad_Magic
-	}
-	if byte_order.read_u32_little_endian(bytes, 4) != BUNDLE_VERSION {
-		return .Bad_Version
+	if byte_order.read_u64_little_endian(bytes, 0) != 0 {
+		return .Bad_Reserved
 	}
 	entry_count := byte_order.read_u32_little_endian(bytes, 8)
 	flags := byte_order.read_u32_little_endian(bytes, 12)
@@ -459,8 +456,6 @@ bundle_lookup_hash :: proc "contextless" (bytes: []u8, hash: blake3.Hash) -> (co
 
 // ---- Canonical output value format.
 
-OUTPUT_MAGIC :: u32(0x4F44454C) // "LEDO"
-OUTPUT_VERSION :: u32(1)
 OUTPUT_HEADER_BYTES :: 24
 // Format property: nesting depth limit for canonical serialized values.
 OUTPUT_DEPTH_LIMIT :: 64
@@ -518,8 +513,6 @@ Value_Tag :: enum u8 {
 Output_Refusal :: enum u8 {
 	None                 = 0,
 	Too_Small            = 1,
-	Bad_Magic            = 2,
-	Bad_Version          = 3,
 	Unknown_Status       = 4,
 	Unknown_Failure_Kind = 5,
 	Bad_Reserved         = 6,
@@ -555,8 +548,7 @@ output_writer_start :: proc "contextless" (buffer: []u8, header: Output_Header) 
 		writer.overflow = true
 		return writer
 	}
-	byte_order.write_u32_little_endian(buffer, 0, OUTPUT_MAGIC)
-	byte_order.write_u32_little_endian(buffer, 4, OUTPUT_VERSION)
+	byte_order.write_u64_little_endian(buffer, 0, 0)
 	buffer[8] = u8(header.status)
 	buffer[9] = u8(header.failure_kind)
 	byte_order.write_u16_little_endian(buffer, 10, 0)
@@ -684,11 +676,8 @@ output_read_header :: proc "contextless" (bytes: []u8) -> (header: Output_Header
 	if len(bytes) < OUTPUT_HEADER_BYTES {
 		return {}, {}, .Too_Small
 	}
-	if byte_order.read_u32_little_endian(bytes, 0) != OUTPUT_MAGIC {
-		return {}, {}, .Bad_Magic
-	}
-	if byte_order.read_u32_little_endian(bytes, 4) != OUTPUT_VERSION {
-		return {}, {}, .Bad_Version
+	if byte_order.read_u64_little_endian(bytes, 0) != 0 {
+		return {}, {}, .Bad_Reserved
 	}
 	status, status_ok := enum_word.member_of_word(Output_Status, u64(bytes[8]))
 	if !status_ok {

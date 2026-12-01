@@ -2,6 +2,7 @@
 package hardware_key_runtime
 
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/hardware_keys"
 
 @(private = "file")
@@ -51,7 +52,7 @@ unlock_hardware_key_enrollment_challenge_replay_and_rollback :: proc(t: ^testing
 	testing.expect(t, ch.require_user_presence && ch.require_user_verification)
 
 	assertion := hardware_keys.Hardware_Key_Assertion{
-		version    = hardware_keys.HARDWARE_KEY_VERSION,
+		version    = format_header.identity(.Hardware_Key_Record).version,
 		protocol   = .Ctap2_Fido2,
 		purpose    = .Unlock,
 		flags      = {.User_Present, .User_Verified},

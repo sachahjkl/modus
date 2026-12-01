@@ -35,6 +35,7 @@ import "modus:contract/enum_word"
 import "modus:contract/errors"
 import "modus:contract/call_outcome"
 import "modus:contract/fixed_addresses"
+import "modus:contract/format_header"
 import module "modus:contract/module"
 import "modus:contract/memory_screen"
 import op "modus:contract/operation"
@@ -56,9 +57,8 @@ PAGE_SIZE :: 4096
 // list.
 VALUE_LIST_SIZE :: 0
 
-// The bytes "STARTLST" and the version of the format of a list.
-LIST_MAGIC :: u64(0x54534C5452415453)
-LIST_VERSION :: 6
+// The magic and the version of a list are the row Start_List of
+// format_header: the bytes "STARTLST", then the version.
 // The rows of one list at most: a list is read into a table of this size,
 // in the memory of the start policy. A session that starts its services
 // and its programs at once has more than a few dozen; each process slot but
@@ -342,8 +342,7 @@ Usable_Mark :: enum u32 {
 // The header of a list, then row_count records of Row_Record, then
 // wiring_count records of Wiring_Row_Record.
 List_Header :: struct {
-	magic:        u64,
-	version:      u32,
+	format:       format_header.Header, // The row Start_List of format_header.
 	row_count:    u32,
 	wiring_count: u32,
 	// The pages that the wiring rows cost the budget of the start policy,
@@ -421,7 +420,7 @@ list_starter_facts :: proc "contextless" (bytes: []u8) -> (audits: int, wiring_p
 	}
 	header: List_Header
 	intrinsics.mem_copy_non_overlapping(&header, raw_data(bytes), size_of(List_Header))
-	if header.magic != LIST_MAGIC || header.version != LIST_VERSION || header.row_count > ROW_CAPACITY || len(bytes) != list_size(int(header.row_count), int(header.wiring_count)) {
+	if !format_header.accepted(format_header.header_check(header.format, .Start_List)) || header.row_count > ROW_CAPACITY || len(bytes) != list_size(int(header.row_count), int(header.wiring_count)) {
 		return 0, 0, false
 	}
 	wirings_start := size_of(List_Header) + int(header.row_count) * size_of(Row_Record)
@@ -671,10 +670,11 @@ list_read_rows :: proc "contextless" (bytes: []u8, list: ^List, with_wirings: bo
 	}
 	header: List_Header
 	intrinsics.mem_copy_non_overlapping(&header, raw_data(bytes), size_of(List_Header))
+	header_refusal := format_header.header_check(header.format, .Start_List).refusal
 	switch {
-	case header.magic != LIST_MAGIC:
+	case header_refusal == .Other_Magic || header_refusal == .Truncated:
 		return .Wrong_Magic, 0, {}
-	case header.version != LIST_VERSION:
+	case header_refusal == .Other_Version:
 		return .Wrong_Version, 0, {}
 	case header.row_count == 0:
 		return .No_Row, 0, {}
@@ -831,7 +831,7 @@ list_write :: proc "contextless" (rows: []Start_Row, wirings: []Wiring_Row_Recor
 	if len(rows) > ROW_CAPACITY || u64(len(wirings)) > u64(max(u32)) || len(bytes) < list_size(len(rows), len(wirings)) {
 		return 0, false
 	}
-	header := List_Header{magic = LIST_MAGIC, version = LIST_VERSION, row_count = u32(len(rows)), wiring_count = u32(len(wirings)), wiring_pages = wiring_pages}
+	header := List_Header{format = format_header.header_of(.Start_List), row_count = u32(len(rows)), wiring_count = u32(len(wirings)), wiring_pages = wiring_pages}
 	intrinsics.mem_copy_non_overlapping(raw_data(bytes), &header, size_of(List_Header))
 	for &row, index in rows {
 		record := Row_Record {
@@ -971,15 +971,18 @@ list_has_usable_row :: proc "contextless" (rows: []Start_Row) -> bool {
 	return false
 }
 
-// The bytes "MACHPART" and the version of the machine parts page.
-PARTS_PAGE_MAGIC :: u64(0x545241504843414D)
-PARTS_PAGE_VERSION :: 1
+// Whether the root service wrote the machine parts page. A page of zero
+// bytes is a page that nobody wrote, not a machine with no part.
+Parts_Page_State :: enum u32 {
+	Not_Written = 0,
+	Written     = 1,
+}
 
 // The machine parts page. The root service writes it once, before the
-// start policy starts.
+// start policy starts. It lives in memory between two modules of one boot
+// image, so it has no format header (src/md/data/format_headers.md).
 Machine_Parts_Page :: struct {
-	magic:         u64,
-	version:       u32,
+	state:         u32, // The word of a Parts_Page_State.
 	reserved:      u32, // 0.
 	present:       u64, // A word of Machine_Parts: the parts that the root service found.
 	screen_width:  u32, // Pixels. 0 with no screen.
@@ -988,14 +991,20 @@ Machine_Parts_Page :: struct {
 #assert(size_of(Machine_Parts_Page) <= PAGE_SIZE)
 
 // parts_page_read is the border of the machine parts page: it copies the
-// page, then reads the copy. A page with another magic or version, a
-// reserved word that is not 0, a bit that names no part, or a size that
-// disagrees with the screen bit is refused whole.
+// page, then reads the copy. A page that is not Written, a state word that
+// names no state, a reserved word that is not 0, a bit that names no part,
+// or a size that disagrees with the screen bit is refused whole.
 parts_page_read :: proc "contextless" (page: rawptr) -> (parts: Machine_Parts, screen_width, screen_height: u32, ok: bool) {
 	copied: Machine_Parts_Page
 	intrinsics.mem_copy_non_overlapping(&copied, page, size_of(Machine_Parts_Page))
-	if copied.magic != PARTS_PAGE_MAGIC || copied.version != PARTS_PAGE_VERSION || copied.reserved != 0 {
+	state, state_known := enum_word.member_of_word(Parts_Page_State, u64(copied.state))
+	if !state_known || copied.reserved != 0 {
 		return {}, 0, 0, false
+	}
+	switch state {
+	case .Not_Written:
+		return {}, 0, 0, false
+	case .Written:
 	}
 	known_parts, parts_known := parts_of_word(copied.present)
 	if !parts_known {
@@ -1012,5 +1021,5 @@ parts_page_read :: proc "contextless" (page: rawptr) -> (parts: Machine_Parts, s
 
 // parts_page_write is for the root service: the page of these parts.
 parts_page_write :: proc "contextless" (page: ^Machine_Parts_Page, parts: Machine_Parts, screen_width, screen_height: u32) {
-	page^ = {magic = PARTS_PAGE_MAGIC, version = PARTS_PAGE_VERSION, present = transmute(u64)parts, screen_width = screen_width, screen_height = screen_height}
+	page^ = {state = u32(Parts_Page_State.Written), present = transmute(u64)parts, screen_width = screen_width, screen_height = screen_height}
 }

@@ -9,6 +9,7 @@ package plans_recipes
 import "base:intrinsics"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 import "modus:contract/object_cache"
 import "modus:contract/plans_recipes_status"
@@ -349,12 +350,12 @@ hash_u64 :: proc "contextless" (hasher: ^blake3.Hasher, value: u64) {
 // arguments.
 MAX_RECIPE_CANONICAL_BYTES :: blake3.HASH_SIZE + 1 + 8 + 8 + 4 + MAX_RECIPE_INPUTS * (4 + MAX_ENTRY_NAME_BYTES + 1 + blake3.HASH_SIZE) + 4 + MAX_RECIPE_ARG_BYTES
 
-// The magic of a recipe object: a blob that holds a recipe
+// A recipe object, a blob that holds a recipe, starts with the row
+// Recipe_Object of format_header
 // (src/md/infrastructure/cache_browser.md, "A realisation and its recipe").
-RECIPE_OBJECT_MAGIC :: [8]u8{'M', 'O', 'D', 'R', 'C', 'P', '0', '1'}
 
-// The largest recipe object: the magic and the largest canonical bytes.
-MAX_RECIPE_OBJECT_BYTES :: len(RECIPE_OBJECT_MAGIC) + MAX_RECIPE_CANONICAL_BYTES
+// The largest recipe object: the format header and the largest canonical bytes.
+MAX_RECIPE_OBJECT_BYTES :: format_header.HEADER_SIZE + MAX_RECIPE_CANONICAL_BYTES
 
 // recipe_canonical_size gives the bytes of the canonical form of a valid
 // spec.
@@ -367,7 +368,7 @@ recipe_canonical_size :: proc "contextless" (spec: ^Recipe_Spec) -> int {
 	return size + 4 + int(spec.arguments_length)
 }
 
-// recipe_object_encode writes the recipe object of spec: the magic, then
+// recipe_object_encode writes the recipe object of spec: the format header, then
 // the canonical bytes over which recipe_hash is computed. So the recipe
 // hash of an object is computed from the object alone.
 recipe_object_encode :: proc "contextless" (spec: ^Recipe_Spec, output: []u8) -> (written: int, refusal: Recipe_Refusal) {
@@ -375,17 +376,16 @@ recipe_object_encode :: proc "contextless" (spec: ^Recipe_Spec, output: []u8) ->
 	if validation_refusal != .None {
 		return 0, validation_refusal
 	}
-	magic := RECIPE_OBJECT_MAGIC
 	// The size is known before the first byte, so a refused call writes no
 	// byte of output, and no copy of the canonical bytes takes the stack.
-	size := len(magic) + recipe_canonical_size(spec)
+	size := format_header.HEADER_SIZE + recipe_canonical_size(spec)
 	if len(output) < size {
 		return 0, .Buffer_Too_Small
 	}
 	order: [MAX_RECIPE_INPUTS]u32
 	sort_recipe_input_indices(spec, &order)
-	copy(output[:len(magic)], magic[:])
-	encoder := Canonical_Encoder{buffer = output[len(magic):size]}
+	format_header.header_write(output, .Recipe_Object)
+	encoder := Canonical_Encoder{buffer = output[format_header.HEADER_SIZE:size]}
 	encoder_raw_bytes(&encoder, spec.builder_hash[:])
 	encoder_byte(&encoder, u8(spec.output_kind))
 	encoder_u64(&encoder, spec.source_date_unix)
@@ -398,28 +398,25 @@ recipe_object_encode :: proc "contextless" (spec: ^Recipe_Spec, output: []u8) ->
 		encoder_raw_bytes(&encoder, input.hash[:])
 	}
 	encoder_bytes(&encoder, spec.arguments[:spec.arguments_length])
-	if encoder.overflow || encoder.position != size - len(magic) {
+	if encoder.overflow || encoder.position != size - format_header.HEADER_SIZE {
 		return 0, .Buffer_Too_Small
 	}
 	return size, .None
 }
 
 // recipe_object_decode reads a recipe object into spec and gives its recipe
-// hash. It refuses bytes with no magic, a field past its bound, an input
+// hash. It refuses bytes with no format header of this version, a field past its bound, an input
 // kind or an output kind that names no kind, bytes after the arguments, and
 // bytes that are not the canonical form: the inputs out of the order of
 // their names. So one recipe has one object.
 recipe_object_decode :: proc "contextless" (input: []u8, spec: ^Recipe_Spec) -> (digest: blake3.Hash, refusal: Recipe_Refusal) {
-	magic := RECIPE_OBJECT_MAGIC
-	if spec == nil || len(input) < len(magic) || len(input) > MAX_RECIPE_OBJECT_BYTES {
+	if spec == nil || len(input) > MAX_RECIPE_OBJECT_BYTES {
 		return {}, .Damaged_Recipe
 	}
-	for index in 0 ..< len(magic) {
-		if input[index] != magic[index] {
-			return {}, .Damaged_Recipe
-		}
+	if !format_header.accepted(format_header.header_read(input, .Recipe_Object)) {
+		return {}, .Damaged_Recipe
 	}
-	canonical := input[len(magic):]
+	canonical := input[format_header.HEADER_SIZE:]
 	spec^ = {}
 	position := 0
 	take :: proc "contextless" (canonical: []u8, position: ^int, count: int) -> (bytes: []u8, ok: bool) {

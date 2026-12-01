@@ -22,12 +22,16 @@ package chosen_values
 
 import "base:intrinsics"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 import "modus:contract/text_encoding"
 
-// The bytes "CHOSEN02" and the size of the header: the magic, the count of
-// the entries, and the bytes of the texts after the entries.
-RECORD_MAGIC :: u64(0x3230_4E45_534F_4843)
-HEADER_SIZE :: 16
+// Format property: the size of the header: the row Chosen_Values of
+// format_header, the count of the entries, the bytes of the texts after the
+// entries, and four zero bytes, so that the entries start on 8 bytes.
+HEADER_SIZE :: 24
+COUNT_OFFSET :: format_header.HEADER_SIZE
+TEXT_BYTES_OFFSET :: COUNT_OFFSET + 4
+RESERVED_OFFSET :: TEXT_BYTES_OFFSET + 4
 // The bytes of the name of a setting, zero bytes after it: the longest name
 // of a parameter of an export (module.NAME_SIZE).
 NAME_SIZE :: 32
@@ -61,6 +65,7 @@ Record_Problem :: enum u8 {
 	Bad_Kind         = 8, // A kind byte that names no Entry_Kind, or a change of no Change_Kind.
 	Bad_Text_Place   = 9, // A text that is not right after the text before it, past the texts, or longer than TEXT_BYTES_MOST; or texts that the entries do not cover whole.
 	Text_Not_Utf8    = 10, // A text that is not UTF-8.
+	Other_Version    = 11, // The magic of a record of chosen values, and another version of the format.
 }
 
 // The name of each problem, for a line of the log.
@@ -69,6 +74,7 @@ RECORD_PROBLEM_NAMES := [Record_Problem]string {
 	.None              = "none",
 	.Too_Short         = "too short",
 	.Bad_Magic         = "another format",
+	.Other_Version     = "another version",
 	.Reserved_Not_Zero = "reserved bytes",
 	.Count_Past_Bytes  = "a count past its bytes",
 	.Bad_Name          = "a name not valid",
@@ -138,6 +144,16 @@ read_u64 :: proc "contextless" (bytes: []u8) -> u64 {
 }
 
 @(private)
+read_u32 :: proc "contextless" (bytes: []u8) -> u32 {
+	return u32(bytes[0]) | u32(bytes[1]) << 8 | u32(bytes[2]) << 16 | u32(bytes[3]) << 24
+}
+
+@(private)
+write_u32 :: proc "contextless" (bytes: []u8, value: u32) {
+	bytes[0], bytes[1], bytes[2], bytes[3] = u8(value), u8(value >> 8), u8(value >> 16), u8(value >> 24)
+}
+
+@(private)
 write_u64 :: proc "contextless" (bytes: []u8, value: u64) {
 	for index in 0 ..< 8 {
 		bytes[index] = u8(value >> u64(index * 8))
@@ -188,11 +204,18 @@ read_record :: proc "contextless" (bytes: []u8) -> (record: Record, problem: Rec
 	if len(bytes) < HEADER_SIZE {
 		return {}, .Too_Short
 	}
-	if read_u64(bytes[0:8]) != RECORD_MAGIC {
+	switch format_header.header_read(bytes, .Chosen_Values).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, .Bad_Magic
+	case .Other_Version:
+		return {}, .Other_Version
 	}
-	count := u64(bytes[8]) | u64(bytes[9]) << 8 | u64(bytes[10]) << 16 | u64(bytes[11]) << 24
-	text_bytes := u64(bytes[12]) | u64(bytes[13]) << 8 | u64(bytes[14]) << 16 | u64(bytes[15]) << 24
+	count := u64(read_u32(bytes[COUNT_OFFSET:]))
+	text_bytes := u64(read_u32(bytes[TEXT_BYTES_OFFSET:]))
+	if read_u32(bytes[RESERVED_OFFSET:]) != 0 {
+		return {}, .Reserved_Not_Zero
+	}
 	if count > u64(len(bytes) - HEADER_SIZE) / ENTRY_SIZE || text_bytes > u64(len(bytes) - HEADER_SIZE) - count * ENTRY_SIZE {
 		return {}, .Count_Past_Bytes
 	}
@@ -401,9 +424,10 @@ write_record :: proc "contextless" (record: Record, changes: []Change, out: []u8
 			write_u64(bytes[NAME_SIZE + 8:], entry.word)
 		}
 	}
-	write_u64(out[0:8], RECORD_MAGIC)
-	out[8], out[9], out[10], out[11] = u8(count), u8(count >> 8), u8(count >> 16), u8(count >> 24)
-	out[12], out[13], out[14], out[15] = u8(text_bytes), u8(text_bytes >> 8), u8(text_bytes >> 16), u8(text_bytes >> 24)
+	format_header.header_write(out, .Chosen_Values)
+	write_u32(out[COUNT_OFFSET:], u32(count))
+	write_u32(out[TEXT_BYTES_OFFSET:], u32(text_bytes))
+	write_u32(out[RESERVED_OFFSET:], 0)
 	return need, .None
 }
 

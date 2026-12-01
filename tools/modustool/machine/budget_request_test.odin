@@ -407,7 +407,7 @@ file_with_budget :: proc(storage: ^[512]u8, count: u32, record_size: u32, reques
 		directory[module.Table_Kind.Floor] = {offset = offset, count = count, record_size = record_size}
 	}
 	end := offset + u64(count) * u64(record_size)
-	(^module.Header)(&storage[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	(^module.Header)(&storage[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^Directory)(&storage[size_of(module.Header)])^ = directory
 	return storage[:end]
 }

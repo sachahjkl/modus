@@ -1,6 +1,7 @@
 package build
 
 import "modus:contract/blake3"
+import "modus:contract/format_header"
 import info "modus:contract/boot_info"
 import "modus:contract/module"
 import "modus:contract/replacement_list"
@@ -315,8 +316,7 @@ boot_image_signed_write :: proc(base_path, kernel_name, output_path: string, cha
 
 	description := make([dynamic]u8, context.temp_allocator)
 	header := system_description.Header {
-		magic            = system_description.MAGIC,
-		version          = system_description.VERSION,
+		format            = format_header.header_of(.System_Description),
 		entry_count      = u32(1 + len(files)),
 		security_version = u32(system_description.SECURITY_VERSION + change.security_version_raised),
 	}

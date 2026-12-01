@@ -152,7 +152,7 @@ description_write :: proc "contextless" (buffer: []u8, name: string, columns: []
 	directory[module.Table_Kind.Records] = {offset = u64(records), count = 2, record_size = size_of(module.Record)}
 	directory[module.Table_Kind.Fields] = {offset = u64(fields), count = u32(len(columns) + 1), record_size = size_of(module.Field)}
 	directory[module.Table_Kind.Strings] = {offset = u64(strings), count = text_count, record_size = 1}
-	(^module.Header)(&buffer[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	(^module.Header)(&buffer[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^Directory)(&buffer[size_of(module.Header)])^ = directory
 	return buffer[:strings + text_count], size, true
 }

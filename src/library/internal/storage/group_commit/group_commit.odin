@@ -400,7 +400,7 @@ batch_stage_store :: proc "contextless" (
 
 // batch_merge_store_pages builds one Store_Table_Page per distinct page_index
 // touched by b.stores[:b.store_count], starting from existing_pages (or a new
-// page with STORE_TABLE_MAGIC when page_index >= existing_page_count) and
+// page of the kind Store_Table_Page when page_index >= existing_page_count) and
 // applying every staged store's final Store_Entry cell.
 batch_merge_store_pages :: proc "contextless" (b: ^Batch, existing_page_count: u64, existing_pages: []format.Store_Table_Page) {
 	b.page_count = 0
@@ -419,7 +419,7 @@ batch_merge_store_pages :: proc "contextless" (b: ^Batch, existing_page_count: u
 			if u64(s.page_index) < existing_page_count && s.page_index < len(existing_pages) {
 				b.pages[slot] = existing_pages[s.page_index]
 			} else {
-				b.pages[slot] = format.Store_Table_Page{magic = format.STORE_TABLE_MAGIC}
+				b.pages[slot] = format.Store_Table_Page{kind = u32(format.Block_Kind.Store_Table_Page)}
 			}
 			b.page_count += 1
 		}

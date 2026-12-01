@@ -9,6 +9,7 @@ import "core:crypto/sha2"
 import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/tree_hash"
 
 // ============================================================================
@@ -851,6 +852,21 @@ address_hint_default_off_keyed_tag_and_refusals :: proc(t: ^testing.T) {
 
 	_, st_trunc := address_hint_decode(wire[:ADDRESS_HINT_WIRE_SIZE - 1])
 	testing.expect_value(t, st_trunc, Address_Hint_Status.Refused_Malformed_Wire)
+
+	// The format header: a changed byte of the magic, version 0, the next
+	// version, the largest u32.
+	for place in ([]int{0, format_header.MAGIC_SIZE - 1}) {
+		changed := wire
+		changed[place] ~= 0x20
+		_, st_magic := address_hint_decode(changed[:])
+		testing.expect_value(t, st_magic, Address_Hint_Status.Refused_Malformed_Wire)
+	}
+	for version in ([]u32{0, format_header.identity(.Address_Hint).version + 1, max(u32)}) {
+		changed := wire
+		byte_order.write_u32_little_endian(changed[:], format_header.VERSION_OFFSET, version)
+		_, st_version := address_hint_decode(changed[:])
+		testing.expect_value(t, st_version, Address_Hint_Status.Refused_Malformed_Wire)
+	}
 }
 
 // ============================================================================
@@ -1080,7 +1096,7 @@ signed_grant_refuses_all_adversarial_inputs :: proc(t: ^testing.T) {
 	bad.rights = {.Write}
 	testing.expect_value(t, signed_grant_check(&bad, &grantor_list, machine_entry.machine_id, grantee_root_pub, 5_500, nil, ed25519_verify_callback), Grant_Check_Status.Refused_Bad_Rights)
 	bad_wire_write_only := wire
-	byte_order.write_u64_little_endian(bad_wire_write_only[:], 176, share_rights_word({.Write}))
+	byte_order.write_u64_little_endian(bad_wire_write_only[:], 184, share_rights_word({.Write}))
 	_, st_write_only_wire := signed_grant_decode(bad_wire_write_only[:])
 	testing.expect_value(t, st_write_only_wire, Grant_Check_Status.Refused_Bad_Rights)
 
@@ -1127,11 +1143,11 @@ signed_grant_refuses_all_adversarial_inputs :: proc(t: ^testing.T) {
 
 	// Malformed wire grant refusals.
 	bad_wire := wire
-	bad_wire[5] = 99
+	bad_wire[12] = 99
 	_, st_bad_kind := signed_grant_decode(bad_wire[:])
 	testing.expect_value(t, st_bad_kind, Grant_Check_Status.Refused_Bad_Target_Kind)
 	bad_wire = wire
-	byte_order.write_u64_little_endian(bad_wire[:], 176, 0)
+	byte_order.write_u64_little_endian(bad_wire[:], 184, 0)
 	_, st_bad_rights := signed_grant_decode(bad_wire[:])
 	testing.expect_value(t, st_bad_rights, Grant_Check_Status.Refused_Bad_Rights)
 	_, st_trunc := signed_grant_decode(wire[:SIGNED_GRANT_WIRE_SIZE - 1])
@@ -1236,18 +1252,20 @@ sync_wire_roundtrip_and_strict_refusals :: proc(t: ^testing.T) {
 	_, err = sync_frame_decode(bad_frame[:written])
 	testing.expect_value(t, err, Sync_Wire_Refusal.Bad_Magic)
 
-	bad_frame = frame_buf
-	bad_frame[4] = 99
-	_, err = sync_frame_decode(bad_frame[:written])
-	testing.expect_value(t, err, Sync_Wire_Refusal.Unsupported_Version)
+	for version in ([]u32{0, format_header.identity(.Store_Sync_Message).version + 1, max(u32)}) {
+		bad_frame = frame_buf
+		byte_order.write_u32_little_endian(bad_frame[:], format_header.VERSION_OFFSET, version)
+		_, err = sync_frame_decode(bad_frame[:written])
+		testing.expect_value(t, err, Sync_Wire_Refusal.Unsupported_Version)
+	}
 
 	bad_frame = frame_buf
-	bad_frame[5] = 0
+	bad_frame[12] = 0
 	_, err = sync_frame_decode(bad_frame[:written])
 	testing.expect_value(t, err, Sync_Wire_Refusal.Bad_Frame_Kind)
 
 	bad_frame = frame_buf
-	bad_frame[6] = 1
+	bad_frame[13] = 1
 	_, err = sync_frame_decode(bad_frame[:written])
 	testing.expect_value(t, err, Sync_Wire_Refusal.Reserved_Nonzero)
 

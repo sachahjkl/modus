@@ -300,7 +300,7 @@ the_writer_refuses_a_wrong_store :: proc(t: ^testing.T) {
 	testing.expect(t, !encoded)
 }
 
-// Multi-store STORAGE7 images with nested Entry_Kind.Tree subdirectories mount
+// Multi-store store images with nested Entry_Kind.Tree subdirectories mount
 // with zero wrong blocks, zero count mismatches, and exact nested bytes;
 // invalid store lists and duplicate names are refused.
 @(test)

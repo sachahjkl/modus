@@ -9,14 +9,15 @@
 package accessibility
 
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 import "modus:contract/text_encoding"
 
-// Format property: deterministic little-endian wire header ("MST1", version 1)
-// and fixed per-node record byte size for remote semantic tree delivery.
-REMOTE_TREE_WIRE_MAGIC :: u32(0x4D53_5431)
-REMOTE_TREE_WIRE_VERSION :: u16(1)
-REMOTE_TREE_WIRE_HEADER_SIZE :: 16
+// Format property: the little-endian wire header (the row
+// Remote_Semantic_Tree of format_header, the node count as a u16, two zero
+// bytes, the text count and the generation) and the fixed per-node record
+// byte size for remote semantic tree delivery.
+REMOTE_TREE_WIRE_HEADER_SIZE :: 24
 REMOTE_TREE_WIRE_NODE_SIZE :: 60
 
 // Plan value: up to 4 concurrent assistive holders (screen reader, magnifier,
@@ -215,11 +216,11 @@ remote_tree_encode :: proc "contextless" (
 	if len(out) < needed {
 		return 0, .Buffer_Too_Small
 	}
-	byte_order.write_u32_little_endian(out, 0, REMOTE_TREE_WIRE_MAGIC)
-	byte_order.write_u16_little_endian(out, 4, REMOTE_TREE_WIRE_VERSION)
-	byte_order.write_u16_little_endian(out, 6, u16(tree.node_count))
-	byte_order.write_u32_little_endian(out, 8, u32(wire_text_bytes))
-	byte_order.write_u32_little_endian(out, 12, generation)
+	format_header.header_write(out, .Remote_Semantic_Tree)
+	byte_order.write_u16_little_endian(out, 12, u16(tree.node_count))
+	byte_order.write_u16_little_endian(out, 14, 0)
+	byte_order.write_u32_little_endian(out, 16, u32(wire_text_bytes))
+	byte_order.write_u32_little_endian(out, 20, generation)
 
 	text_base := REMOTE_TREE_WIRE_HEADER_SIZE + tree.node_count * REMOTE_TREE_WIRE_NODE_SIZE
 	text_cursor := 0
@@ -292,17 +293,19 @@ remote_tree_decode :: proc "contextless" (
 	if len(wire) < REMOTE_TREE_WIRE_HEADER_SIZE {
 		return 0, .Wire_Malformed
 	}
-	magic := byte_order.read_u32_little_endian(wire, 0)
-	if magic != REMOTE_TREE_WIRE_MAGIC {
+	switch format_header.header_read(wire, .Remote_Semantic_Tree).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return 0, .Wire_Bad_Magic
-	}
-	version := byte_order.read_u16_little_endian(wire, 4)
-	if version != REMOTE_TREE_WIRE_VERSION {
+	case .Other_Version:
 		return 0, .Wire_Unsupported_Version
 	}
-	node_count := int(byte_order.read_u16_little_endian(wire, 6))
-	text_count := int(byte_order.read_u32_little_endian(wire, 8))
-	gen := byte_order.read_u32_little_endian(wire, 12)
+	if byte_order.read_u16_little_endian(wire, 14) != 0 {
+		return 0, .Wire_Malformed
+	}
+	node_count := int(byte_order.read_u16_little_endian(wire, 12))
+	text_count := int(byte_order.read_u32_little_endian(wire, 16))
+	gen := byte_order.read_u32_little_endian(wire, 20)
 	if node_count > SEMANTIC_TREE_NODE_CAPACITY {
 		return 0, .Node_Capacity_Exceeded
 	}

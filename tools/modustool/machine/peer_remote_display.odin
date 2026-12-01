@@ -495,7 +495,7 @@ peer_display_tick_one :: proc(peer: ^Peer, state: ^Peer_Remote_Display) {
 				state.session_started = peer_display_queue_bytes(state, state.start_bytes[:state.start_bytes_length])
 				state.start_bytes_length = 0
 			} else {
-				state.session_started = peer_display_queue(state, .Session_Start, protocol.Session_Start_Body{version = protocol.PROTOCOL_VERSION})
+				state.session_started = peer_display_queue(state, .Session_Start, protocol.session_start_body())
 			}
 		}
 		for state.outgoing_written < state.outgoing_length {
@@ -777,7 +777,7 @@ remote_display_case_run :: proc(machine: ^Machine, name: string) -> (passed: boo
 		}
 		return true, "a key before Session_Start: the service ended the connection with the code Bad_Record"
 	case "second session start":
-		return peer_display_refusal_case(state, viewer_key, "a second Session_Start", peer_display_record_bytes(.Session_Start, protocol.Session_Start_Body{version = protocol.PROTOCOL_VERSION}), .Bad_Record)
+		return peer_display_refusal_case(state, viewer_key, "a second Session_Start", peer_display_record_bytes(.Session_Start, protocol.session_start_body()), .Bad_Record)
 	case "taken out of order":
 		return peer_display_refusal_case(state, viewer_key, "a Viewer_Frame_Taken of no viewer frame in flight", peer_display_record_bytes(.Viewer_Frame_Taken, protocol.Viewer_Frame_Taken_Body{serial = 1 << 40}), .Out_Of_Order)
 	case "unknown kind":

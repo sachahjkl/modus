@@ -229,7 +229,7 @@ recipes_ingest_object :: proc "contextless" (client: ^storage.Client, sandbox: ^
 }
 
 // recipes_ingest_place recursively walks a storage tree in ascending byte
-// order, uploads each leaf object and canonical MODTREE2 node into recipes
+// order, uploads each leaf object and canonical content tree node into recipes
 // through recipes.put_memory, and returns the canonical tree hash.
 @(private = "file")
 recipes_ingest_place :: proc "contextless" (client: ^storage.Client, sandbox: ^Sandbox, place: storage.Place, depth: int) -> (root_hash: blake3.Hash, ok: bool) {

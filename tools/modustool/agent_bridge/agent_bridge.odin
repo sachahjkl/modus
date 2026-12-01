@@ -1,7 +1,7 @@
 // Host-side typed Agent Bridge adapter and stdio JSON-RPC server
 // (src/md/features/agent_bridge.md).
 //
-// Parses line-delimited JSON-RPC 2.0 requests (and raw "MODAB1" wire frames),
+// Parses line-delimited JSON-RPC 2.0 requests (and raw agent bridge wire frames),
 // enforces client-key permissions, remote key uses, active wide-grant window
 // scopes, append-only BLAKE3 collector act recording, and the principal
 // approval invariant before delegating to a pluggable Machine_Transport.
@@ -564,9 +564,9 @@ json_get_u32 :: proc(obj: json.Object, key: string) -> (value: u32, present: boo
 	return u32(unsigned), true, true
 }
 
-// bridge_handle_wire_frame decodes one binary "MODAB1" command frame,
+// bridge_handle_wire_frame decodes one binary agent bridge command frame,
 // enforces all authorization and audit gates, invokes the transport, and
-// encodes a canonical "MODAB1" response frame into response_buffer.
+// encodes a canonical agent bridge response frame into response_buffer.
 bridge_handle_wire_frame :: proc(
 	bridge: ^Agent_Bridge,
 	raw_frame: []u8,

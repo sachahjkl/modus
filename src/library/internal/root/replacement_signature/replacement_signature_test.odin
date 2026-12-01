@@ -1,6 +1,7 @@
 #+build !freestanding
 package replacement_signature
 
+import "modus:contract/format_header"
 import "core:testing"
 import "modus:contract/replacement_list"
 import "modus:contract/system_description"
@@ -12,8 +13,7 @@ import "modus:cryptography/ed25519"
 list_encode :: proc(rows: []replacement_list.Row, allocator := context.allocator) -> []u8 {
 	bytes := make([]u8, size_of(replacement_list.Header) + len(rows) * size_of(replacement_list.Row), allocator)
 	header := replacement_list.Header {
-		magic     = replacement_list.MAGIC,
-		version   = replacement_list.VERSION,
+		format     = format_header.header_of(.Replacement_List),
 		row_count = u32(len(rows)),
 	}
 	copy(bytes, (cast([^]u8)&header)[:size_of(header)])

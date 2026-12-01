@@ -88,8 +88,7 @@ The byte layout of the header, of an entry of the table directory and of one rec
 ```byte-layout module.Header module.Table_Entry
 module.Header, 48 bytes: the start of the file
 offset  size  field            type
-     0     8  magic            u64
-     8     4  version          u32
+     0    12  format           format_header.Header
     12     4  header_size      u32
     16     8  must_understand  u64
     24     4  machine          Machine

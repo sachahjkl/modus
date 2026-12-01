@@ -4,7 +4,7 @@
 // A guest build runs a foreign Linux toolchain inside a deterministic,
 // zero-network modus virtual machine guest. The guest receives:
 //   - a content-addressed Linux kernel and root image (read-only);
-//   - a read-only input disk packed in the canonical MODGBD1 format from
+//   - a read-only input disk packed in the canonical guest builder disk format from
 //     validated relative mounts of immutable tree_hash inputs;
 //   - a blank writable output disk capped at output_size_bound;
 //   - a frozen epoch timestamp (default 0, never the wall clock);
@@ -20,6 +20,7 @@ package guest_builder
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 import "modus:contract/text_encoding"
 import "modus:contract/tree_hash"
 
@@ -65,13 +66,11 @@ DEFAULT_MAX_GUEST_EXITS :: u64(1_000_000)
 DEFAULT_BUILD_TIME_BOUND_SECONDS :: u32(3_600)
 MAX_BUILD_TIME_BOUND_SECONDS :: u32(86_400)
 
-// Wire magic and version for canonical serialized Guest_Build_Spec records.
-// Version 4 holds the time bound of the build in the word after the
-// version, and the compact canonical mount encoding: only input_count
-// mounts appear on the wire, followed immediately by command and initial
-// archive.
-SPEC_WIRE_MAGIC :: [8]u8{'M', 'O', 'D', 'G', 'B', 'S', 'P', '1'}
-SPEC_WIRE_VERSION :: u32(4)
+// The magic and the version of a canonical serialized Guest_Build_Spec are
+// the row Guest_Builder_Specification of format_header. The spec holds the
+// time bound of the build in the word after the version, and the compact
+// canonical mount encoding: only input_count mounts appear on the wire,
+// followed immediately by command and initial archive.
 
 // Domain separation string for hashing a canonical Guest_Build_Spec.
 BUILD_SPEC_HASH_DOMAIN :: "modus guest build spec v1"
@@ -83,9 +82,8 @@ BUILD_SPEC_HASH_DOMAIN :: "modus guest build spec v1"
 //   [36..160] path        ([124]u8, zero-padded)
 INPUT_MOUNT_WIRE_SIZE :: blake3.HASH_SIZE + 2 + 2 + MAX_MOUNT_PATH_BYTES
 
-// Compact canonical wire layout of a serialized Guest_Build_Spec (version 4):
-//   [0..8]               magic                 "MODGBSP1"
-//   [8..12]              version               u32 LE (4)
+// Compact canonical wire layout of a serialized Guest_Build_Spec:
+//   [0..12]              the row Guest_Builder_Specification of format_header
 //   [12..16]             time_bound_seconds    u32 LE (0: the default)
 //   [16..48]             kernel_hash           [32]u8
 //   [48..80]             root_image_hash       [32]u8
@@ -603,9 +601,7 @@ encode_build_spec :: proc "contextless" (spec: ^Guest_Build_Spec, output_buffer:
 	if len(output_buffer) < required {
 		return 0, .Output_Too_Large
 	}
-	magic := SPEC_WIRE_MAGIC
-	copy(output_buffer[0:8], magic[:])
-	byte_order.write_u32_little_endian(output_buffer, 8, SPEC_WIRE_VERSION)
+	format_header.header_write(output_buffer, .Guest_Builder_Specification)
 	byte_order.write_u32_little_endian(output_buffer, 12, spec.time_bound_seconds)
 	copy(output_buffer[16:48], spec.kernel_hash[:])
 	copy(output_buffer[48:80], spec.root_image_hash[:])
@@ -643,13 +639,7 @@ decode_build_spec :: proc "contextless" (wire_bytes: []u8) -> (spec: Guest_Build
 	if len(wire_bytes) < SPEC_WIRE_MIN_SIZE || len(wire_bytes) > SPEC_WIRE_SIZE {
 		return {}, .Malformed_Disk_Image
 	}
-	magic := SPEC_WIRE_MAGIC
-	for index in 0 ..< len(magic) {
-		if wire_bytes[index] != magic[index] {
-			return {}, .Malformed_Disk_Image
-		}
-	}
-	if byte_order.read_u32_little_endian(wire_bytes, 8) != SPEC_WIRE_VERSION {
+	if !format_header.accepted(format_header.header_read(wire_bytes, .Guest_Builder_Specification)) {
 		return {}, .Malformed_Disk_Image
 	}
 	if wire_bytes[112] > 1 {

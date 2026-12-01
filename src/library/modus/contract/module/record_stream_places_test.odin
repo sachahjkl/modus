@@ -87,7 +87,7 @@ places_file :: proc(output_places: [2]u64, input_place: u64, writes: Loader_Writ
 		hash_places := [2]Own_Hash_Place{{}, {memory_offset = writes.hash_place}}
 		add(&file, &directory, .Own_Hash, bytes_of(hash_places[:]), len(hash_places), size_of(Own_Hash_Place))
 	}
-	(^Header)(&file[0])^ = {magic = MAGIC, version = VERSION, header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT, memory_size = 2 * PAGE_SIZE}
+	(^Header)(&file[0])^ = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT, memory_size = 2 * PAGE_SIZE}
 	(^[TABLE_COUNT]Table_Entry)(&file[size_of(Header)])^ = directory
 	return file[:]
 }

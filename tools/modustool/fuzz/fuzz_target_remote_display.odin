@@ -93,7 +93,7 @@ fuzz_remote_display_viewer_check :: proc(header: protocol.Record_Header, body: [
 		ask := record.screen_size_ask
 		same = fuzz_remote_display_rewrite(record.kind, ask, body) && memory_screen.size_in_bounds(u64(ask.width), u64(ask.height))
 	case .Session_Start:
-		same = fuzz_remote_display_rewrite(record.kind, record.session_start, body) && record.session_start.version == protocol.PROTOCOL_VERSION
+		same = fuzz_remote_display_rewrite(record.kind, record.session_start, body) && record.session_start == protocol.session_start_body()
 	case .Viewer_Frame_Taken:
 		same = fuzz_remote_display_rewrite(record.kind, record.viewer_frame_taken, body) && record.viewer_frame_taken.serial != 0
 	case .Screen_Piece_Request:
@@ -201,7 +201,7 @@ fuzz_remote_display_seeds :: proc(seeds: ^[dynamic][]u8) {
 			seed^[start + 7] |= 0x80
 		}
 	}
-	bytes, _ := protocol.record_write(out[:], .Session_Start, protocol.Session_Start_Body{version = protocol.PROTOCOL_VERSION})
+	bytes, _ := protocol.record_write(out[:], .Session_Start, protocol.session_start_body())
 	add(&seed, bytes, true)
 	bytes, _ = protocol.record_write(out[:], .Key, protocol.Key_Body{code = 0x1E, character = 'a', pressed = 1})
 	add(&seed, bytes, true)

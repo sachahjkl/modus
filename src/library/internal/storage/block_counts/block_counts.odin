@@ -330,11 +330,11 @@ frame_evict :: proc "contextless" (counts: ^Counts) -> int {
 page_valid :: proc "contextless" (counts: ^Counts, bytes: ^Block, level: int, first: u64) -> bool {
 	if level == 0 {
 		page := (^format.Count_Page)(bytes)
-		return page.magic == format.COUNT_PAGE_MAGIC && page.level == 0 && page.first == first
+		return page.kind == u32(format.Block_Kind.Count_Page) && page.level == 0 && page.first == first
 	}
 	directory := (^format.Count_Directory)(bytes)
 	recount_limit := level == counts.levels ? format.count_tree_leaves(counts.disk_blocks) : 0
-	return directory.magic == format.COUNT_DIRECTORY_MAGIC && int(directory.level) == level && directory.first == first && directory.leaves_to_recount <= recount_limit
+	return directory.kind == u32(format.Block_Kind.Count_Directory) && int(directory.level) == level && directory.first == first && directory.leaves_to_recount <= recount_limit
 }
 
 // page_get gives the frame of the page of a level that starts at first, as

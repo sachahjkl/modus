@@ -20,7 +20,7 @@ package document_picker
 import "modus:contract/enum_word"
 import "modus:contract/store"
 
-// Format property: matches the 255-byte object name limit of STORAGE7
+// Format property: matches the 255-byte object name limit of the store format
 // (src/md/data/storage_capacity.md).
 MAX_DOC_NAME_BYTES :: store.ENTRY_NAME_CAPACITY
 

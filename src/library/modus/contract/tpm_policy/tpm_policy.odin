@@ -9,6 +9,7 @@ package tpm_policy
 import "base:intrinsics"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 
 // Format property: byte length of the random storage hierarchy authorization value.
@@ -23,14 +24,9 @@ TPM_POLICY_DIGEST_SIZE :: 32
 // Format property: byte length of a signature over an authorized policy (ECDSA P-256 raw R||S or Ed25519).
 TPM_POLICY_SIGNATURE_SIZE :: 64
 
-// Format property: canonical wire format version for both seal and policy envelopes.
-TPM_POLICY_FORMAT_VERSION :: u32(1)
-
-// Format property: 8-byte wire magic identifying a Storage_Hierarchy_Auth_Seal record.
-STORAGE_AUTH_SEAL_MAGIC :: [8]u8{'M', 'O', 'D', 'H', 'A', 'U', 'T', '1'}
-
-// Format property: 8-byte wire magic identifying an Authorized_Policy_Envelope record.
-AUTHORIZED_POLICY_MAGIC :: [8]u8{'M', 'O', 'D', 'T', 'P', 'O', 'L', '1'}
+// A seal starts with the row Storage_Authorization_Seal of format_header,
+// and an envelope with the row Authorized_Tpm_Policy. The version field of
+// each record is the version of its row.
 
 // Format property: domain separator for Storage_Hierarchy_Auth_Seal integrity tags.
 STORAGE_AUTH_SEAL_DOMAIN :: "modus tpm storage auth seal v1"
@@ -167,12 +163,8 @@ constant_time_equal :: proc "contextless" (left, right: []u8) -> bool {
 // storage_auth_seal_write_body writes the 84-byte authenticated prefix of seal.
 @(private = "file")
 storage_auth_seal_write_body :: proc "contextless" (seal: ^Storage_Hierarchy_Auth_Seal, dst: []u8) {
-	magic := STORAGE_AUTH_SEAL_MAGIC
-	offset := 0
-	copy(dst[offset:][:len(magic)], magic[:])
-	offset += len(magic)
-	byte_order.write_u32_little_endian(dst, offset, seal.version)
-	offset += 4
+	format_header.header_write(dst, .Storage_Authorization_Seal)
+	offset := format_header.HEADER_SIZE
 	byte_order.write_u32_little_endian(dst, offset, 0)
 	offset += 4
 	byte_order.write_u32_little_endian(dst, offset, seal.persistent_storage_handle)
@@ -188,7 +180,7 @@ storage_auth_seal_fields_check :: proc "contextless" (seal: ^Storage_Hierarchy_A
 	if seal == nil {
 		return .Bad_Wire_Length
 	}
-	if seal.version != TPM_POLICY_FORMAT_VERSION {
+	if seal.version != format_header.identity(.Storage_Authorization_Seal).version {
 		return .Unsupported_Version
 	}
 	if seal.persistent_storage_handle == 0 {
@@ -258,16 +250,15 @@ storage_auth_seal_decode :: proc "contextless" (
 	if len(wire) != STORAGE_AUTH_SEAL_WIRE_SIZE {
 		return {}, .Bad_Wire_Length
 	}
-	magic := STORAGE_AUTH_SEAL_MAGIC
-	if !constant_time_equal(wire[:len(magic)], magic[:]) {
+	switch format_header.header_read(wire, .Storage_Authorization_Seal).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, .Bad_Magic
-	}
-	offset := len(magic)
-	version := byte_order.read_u32_little_endian(wire, offset)
-	offset += 4
-	if version != TPM_POLICY_FORMAT_VERSION {
+	case .Other_Version:
 		return {}, .Unsupported_Version
 	}
+	version := format_header.identity(.Storage_Authorization_Seal).version
+	offset := format_header.HEADER_SIZE
 	reserved := byte_order.read_u32_little_endian(wire, offset)
 	offset += 4
 	if reserved != 0 {
@@ -296,7 +287,7 @@ authorized_policy_unsigned_check :: proc "contextless" (envelope: ^Authorized_Po
 	if envelope == nil {
 		return .Bad_Wire_Length
 	}
-	if envelope.version != TPM_POLICY_FORMAT_VERSION {
+	if envelope.version != format_header.identity(.Authorized_Tpm_Policy).version {
 		return .Unsupported_Version
 	}
 	if _, ok := tpm_policy_kind_from_word(u64(envelope.kind)); !ok {
@@ -326,12 +317,8 @@ authorized_policy_unsigned_check :: proc "contextless" (envelope: ^Authorized_Po
 // authorized_policy_write_unsigned writes the 120-byte unsigned canonical prefix.
 @(private = "file")
 authorized_policy_write_unsigned :: proc "contextless" (envelope: ^Authorized_Policy_Envelope, dst: []u8) {
-	magic := AUTHORIZED_POLICY_MAGIC
-	offset := 0
-	copy(dst[offset:][:len(magic)], magic[:])
-	offset += len(magic)
-	byte_order.write_u32_little_endian(dst, offset, envelope.version)
-	offset += 4
+	format_header.header_write(dst, .Authorized_Tpm_Policy)
+	offset := format_header.HEADER_SIZE
 	dst[offset] = u8(envelope.kind)
 	dst[offset + 1] = 0
 	dst[offset + 2] = 0
@@ -396,16 +383,15 @@ authorized_policy_decode :: proc "contextless" (
 	if len(wire) != AUTHORIZED_POLICY_WIRE_SIZE {
 		return {}, .Bad_Wire_Length
 	}
-	magic := AUTHORIZED_POLICY_MAGIC
-	if !constant_time_equal(wire[:len(magic)], magic[:]) {
+	switch format_header.header_read(wire, .Authorized_Tpm_Policy).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, .Bad_Magic
-	}
-	offset := len(magic)
-	version := byte_order.read_u32_little_endian(wire, offset)
-	offset += 4
-	if version != TPM_POLICY_FORMAT_VERSION {
+	case .Other_Version:
 		return {}, .Unsupported_Version
 	}
+	version := format_header.identity(.Authorized_Tpm_Policy).version
+	offset := format_header.HEADER_SIZE
 	kind, kind_ok := tpm_policy_kind_from_word(u64(wire[offset]))
 	if !kind_ok {
 		return {}, .Unknown_Policy_Kind

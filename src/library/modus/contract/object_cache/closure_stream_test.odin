@@ -7,6 +7,7 @@ import "core:crypto/ed25519"
 import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/tree_hash"
 
 @(private = "file")
@@ -61,7 +62,6 @@ closure_stream_refusal_border_refuses_unknown_words :: proc(t: ^testing.T) {
 closure_header_and_record_headers_refuse_every_edge_and_corruption :: proc(t: ^testing.T) {
 	hdr_buf: [CLOSURE_STREAM_HEADER_SIZE]u8
 	valid_hdr := Closure_Stream_Header {
-		version         = CLOSURE_STREAM_VERSION,
 		has_realisation = true,
 		root_kind       = .Tree,
 		root_hash       = closure_test_hash(1),
@@ -73,11 +73,6 @@ closure_header_and_record_headers_refuse_every_edge_and_corruption :: proc(t: ^t
 	testing.expect_value(t, ref, Closure_Stream_Refusal.Buffer_Too_Small)
 	_, ref = closure_header_write(&valid_hdr, hdr_buf[:CLOSURE_STREAM_HEADER_SIZE - 1])
 	testing.expect_value(t, ref, Closure_Stream_Refusal.Buffer_Too_Small)
-
-	bad_ver := valid_hdr
-	bad_ver.version = 2
-	_, ref = closure_header_write(&bad_ver, hdr_buf[:])
-	testing.expect_value(t, ref, Closure_Stream_Refusal.Unsupported_Version)
 
 	bad_kind := valid_hdr
 	bad_kind.root_kind = Cache_Object_Kind(9)
@@ -113,14 +108,16 @@ closure_header_and_record_headers_refuse_every_edge_and_corruption :: proc(t: ^t
 	testing.expect_value(t, rref, Closure_Stream_Refusal.Truncated)
 
 	bad_magic := hdr_buf
-	bad_magic[7] = '2'
+	bad_magic[7] ~= 1
 	_, rref = closure_header_read(bad_magic[:])
 	testing.expect_value(t, rref, Closure_Stream_Refusal.Bad_Magic)
 
-	bad_ver_bytes := hdr_buf
-	byte_order.write_u32_little_endian(bad_ver_bytes[:], 8, 99)
-	_, rref = closure_header_read(bad_ver_bytes[:])
-	testing.expect_value(t, rref, Closure_Stream_Refusal.Unsupported_Version)
+	for version in ([]u32{0, format_header.identity(.Closure_Stream).version - 1, format_header.identity(.Closure_Stream).version + 1, max(u32)}) {
+		bad_ver_bytes := hdr_buf
+		byte_order.write_u32_little_endian(bad_ver_bytes[:], format_header.VERSION_OFFSET, version)
+		_, rref = closure_header_read(bad_ver_bytes[:])
+		testing.expect_value(t, rref, Closure_Stream_Refusal.Unsupported_Version)
+	}
 
 	bad_flags := hdr_buf
 	byte_order.write_u32_little_endian(bad_flags[:], 12, 2)
@@ -204,7 +201,7 @@ closure_stream_roundtrip_blob_nested_tree_signed_realisation_and_tamper_refusals
 	testing.expect(t, sign_ok)
 	ed25519.sign(&priv, sign_bytes[:], real.signature[:])
 
-	// Assemble complete bottom-up MODCLOS1 stream in memory: [leaf, sub_tree, root_tree] + realisation.
+	// Assemble complete bottom-up closure stream stream in memory: [leaf, sub_tree, root_tree] + realisation.
 	stream := make([dynamic]u8, context.temp_allocator)
 	append_bytes :: proc(dst: ^[dynamic]u8, src: []u8) {
 		for b in src {
@@ -213,7 +210,6 @@ closure_stream_roundtrip_blob_nested_tree_signed_realisation_and_tamper_refusals
 	}
 
 	hdr := Closure_Stream_Header {
-		version         = CLOSURE_STREAM_VERSION,
 		has_realisation = true,
 		root_kind       = .Tree,
 		root_hash       = root_hash,

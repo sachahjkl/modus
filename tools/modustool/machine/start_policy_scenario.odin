@@ -6,6 +6,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import info "modus:contract/boot_info"
+import "modus:contract/format_header"
 import "modustool:build"
 import "modustool:foundation"
 
@@ -173,7 +174,7 @@ start_policy_boot_entry_tests_run :: proc(part: ^Test_Part_Run) -> bool {
 	word := RESCUE_ENTRY_WRONG_WORD
 	changed := fmt.tprintf("%s%02x%02x%02x%02x", entry[:len(entry) - 8], word & 0xFF, word >> 8 & 0xFF, word >> 16 & 0xFF, word >> 24)
 	firmware_variables_set([][2]string{{entry_name, changed}, {"BootNext", boot_next}}) or_return
-	refusal_line := fmt.aprintf("boot program: the load options hold the tag %s with the word %d, which names no start request", info.LOAD_OPTIONS_TAG, word)
+	refusal_line := fmt.aprintf("boot program: the load options hold the tag %s with the word %d, which names no start request", format_header.identity(.Boot_Load_Options).magic, word)
 	defer delete(refusal_line)
 	wrong_word := [?]Step {
 		{kind = .Wait, text = refusal_line},

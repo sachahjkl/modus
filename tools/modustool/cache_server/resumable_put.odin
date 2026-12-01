@@ -13,19 +13,18 @@ import "core:os"
 import "core:strings"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/object_cache"
 
-// Format property: magic and exact size of the durable resumable state file.
-//   [0..8]   magic "MODRPUT1"
-//   [8]      kind (Cache_Object_Kind)
-//   [9..16]  reserved (0)
+// Format property: exact size of the durable resumable state file.
+//   [0..12]  the row Resumable_Put_State of format_header
+//   [12]     kind (Cache_Object_Kind)
+//   [13..16] reserved (0)
 //   [16..48] object_hash
 //   [48..56] object_size (u64 LE)
 //   [56..64] contiguous_frames (u64 LE)
 //   [64..72] received_count (u64 LE)
 //   [72..584] received_bitmap ([64]u64 LE)
-@(private = "file")
-RESUMABLE_STATE_MAGIC :: [8]u8{'M', 'O', 'D', 'R', 'P', 'U', 'T', '1'}
 @(private)
 RESUMABLE_STATE_SIZE :: 72 + object_cache.RESUMABLE_PUT_BITMAP_WORDS * 8
 
@@ -42,10 +41,9 @@ Resumable_Upload_Handle :: struct {
 
 @(private)
 encode_resumable_state :: proc(session: ^object_cache.Resumable_Put_Session, out: ^[RESUMABLE_STATE_SIZE]u8) {
-	magic := RESUMABLE_STATE_MAGIC
-	copy(out[0:8], magic[:])
-	out[8] = u8(session.object_kind)
-	for i in 9 ..< 16 {
+	format_header.header_write(out[:], .Resumable_Put_State)
+	out[12] = u8(session.object_kind)
+	for i in 13 ..< 16 {
 		out[i] = 0
 	}
 	copy(out[16:48], session.object_hash[:])
@@ -68,17 +66,14 @@ decode_resumable_state :: proc(
 	if len(raw) != RESUMABLE_STATE_SIZE {
 		return false
 	}
-	magic := RESUMABLE_STATE_MAGIC
-	for i in 0 ..< 8 {
-		if raw[i] != magic[i] {
-			return false
-		}
+	if !format_header.accepted(format_header.header_read(raw, .Resumable_Put_State)) {
+		return false
 	}
-	kind, kind_ok := object_cache.cache_object_kind_of_word(u64(raw[8]))
+	kind, kind_ok := object_cache.cache_object_kind_of_word(u64(raw[12]))
 	if !kind_ok || kind != expected_kind {
 		return false
 	}
-	for i in 9 ..< 16 {
+	for i in 13 ..< 16 {
 		if raw[i] != 0 {
 			return false
 		}

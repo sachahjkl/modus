@@ -507,7 +507,7 @@ inputs_tree_builder_hash :: proc "contextless" () -> blake3.Hash {
 
 // guest_builder_hash gives the builder hash of the sandboxed Linux guest
 // builder: a recipe with this builder packs its read-only inputs into a
-// MODGBD1 input disk, boots a zero-network guest with frozen epoch time,
+// guest builder disk input disk, boots a zero-network guest with frozen epoch time,
 // checks exit status 0, unpacks the output disk, and returns its tree_hash.
 guest_builder_hash :: proc "contextless" () -> blake3.Hash {
 	return blake3.derive_key(GUEST_BUILDER_DOMAIN, nil)

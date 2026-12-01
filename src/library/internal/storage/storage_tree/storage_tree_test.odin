@@ -422,9 +422,9 @@ a_damaged_node_is_found :: proc(t: ^testing.T) {
 	}
 	root := finish(&work, &disk.writer)
 	testing.expect_value(t, header(&disk.blocks[root.block]).level, 0)
-	// The same bytes with another magic: a block of another kind.
+	// The same bytes with another kind word: a block of another kind.
 	wrong := disk.blocks[root.block]
-	header(&wrong).magic = 0
+	header(&wrong).kind = 0
 	pointer := test_write(&disk.writer, &wrong)
 	_, _, failure, _ := walk_all(disk, pointer)
 	testing.expect_value(t, failure, Failure.Damaged)

@@ -18,14 +18,11 @@ import "modus:contract/value_kinds"
 
 // image_entries gives the entries of the boot image.
 image_entries :: proc "contextless" (image: []u8) -> []info.Image_Entry {
-	if len(image) < size_of(info.Image_Header) {
+	modules, _, valid := info.image_tables(image)
+	if !valid {
 		return nil
 	}
-	header := (^info.Image_Header)(raw_data(image))
-	if header.magic != info.IMAGE_MAGIC || size_of(info.Image_Header) + int(header.count) * size_of(info.Image_Entry) > len(image) {
-		return nil
-	}
-	return ([^]info.Image_Entry)(raw_data(image[size_of(info.Image_Header):]))[:header.count]
+	return modules
 }
 
 // image_resources gives the entries of the resources of the boot image:
@@ -310,7 +307,7 @@ module_space_load :: proc "contextless" (space: ^Module_Space, file: []u8, error
 		return -1, false
 	}
 	if file_error := module.validate(file); len(file) == 0 || file_error != .None {
-		error^ = {stage = u32(module.Load_Stage.Read), file_error = u32(file_error), module = named_of(space.source, hash)}
+		error^ = {stage = u32(module.Load_Stage.Read), file_error = u32(file_error), file_version = module.header_reading(file).found_version, module = named_of(space.source, hash)}
 		if details != nil {
 			table_append(details, error^)
 		}
@@ -422,14 +419,16 @@ import_problems :: proc "contextless" (source: Load_Source, importer: [32]u8, fi
 		imported_file, stage, file_error := source_file(source, hash)
 		if stage != .None {
 			problem.stage, problem.file_error = u32(stage), u32(file_error)
+			problem.file_version = module.header_reading(imported_file).found_version
 			table_append(details, problem)
 			continue
 		}
 		// The names of the exports that the import slots use are in the module that
 		// the import names: the load reads it too.
 		if replaces != {} {
-			if _, original_stage, original_error := source_file(source, replaces); original_stage != .None {
+			if original_file, original_stage, original_error := source_file(source, replaces); original_stage != .None {
 				problem.stage, problem.file_error = u32(original_stage), u32(original_error)
+				problem.file_version = module.header_reading(original_file).found_version
 				table_append(details, problem)
 				continue
 			}
@@ -480,8 +479,10 @@ source_file :: proc "contextless" (source: Load_Source, hash: [32]u8) -> (file: 
 	if !agrees {
 		return nil, .Read, .None
 	}
+	// The file comes back with its error, so the caller can name the
+	// version that a file of another version states.
 	if file_error = module.validate(file); file_error != .None {
-		return nil, .Read, file_error
+		return file, .Read, file_error
 	}
 	return file, .None, .None
 }
@@ -627,6 +628,7 @@ place_enter :: proc "contextless" (space: ^Module_Space, named: [32]u8, first: [
 	if importer != nil {
 		if file, stage, file_error = source_file(space.source, hash); stage != .None {
 			error.file_error = u32(file_error)
+			error.file_version = module.header_reading(file).found_version
 			return fail(space, error, stage, importer, named, hash, replaces)
 		}
 	}
@@ -634,6 +636,7 @@ place_enter :: proc "contextless" (space: ^Module_Space, named: [32]u8, first: [
 		// The names of the exports that the import slots use are in the module of the import.
 		if original, stage, file_error = source_file(space.source, replaces); stage != .None {
 			error.file_error = u32(file_error)
+			error.file_version = module.header_reading(original).found_version
 			return fail(space, error, stage, importer, named, hash, replaces)
 		}
 	}
@@ -643,6 +646,7 @@ place_enter :: proc "contextless" (space: ^Module_Space, named: [32]u8, first: [
 	head, header_error := module.header(file)
 	if header_error != .None {
 		error.file_error = u32(header_error)
+		error.file_version = module.header_reading(file).found_version
 		return fail(space, error, .Read, importer, named, hash, replaces)
 	}
 	import_count := int(max(module.count(file, .Imports), 1)) - 1
@@ -685,6 +689,7 @@ place_finish :: proc "contextless" (space: ^Module_Space, item: ^Placed, head: m
 				file_error: module.Error
 				if imports[number].named, stage, file_error = source_file(space.source, record.hash); stage != .None {
 					error.file_error = u32(file_error)
+					error.file_version = module.header_reading(imports[number].named).found_version
 					error.stage = u32(stage)
 					error.module = named_of(space.source, item.hash)
 					error.imported = named_of(space.source, record.hash)
@@ -1323,7 +1328,7 @@ file_error_names := [module.Error]string {
 	.None            = "no error",
 	.Too_Small       = "the file is smaller than a header",
 	.Bad_Magic       = "it does not start with the bytes of a module",
-	.Unknown_Version = "its format version is not known",
+	.Unknown_Version = "its format version is not the version of this loader",
 	.Unknown_Feature = "it needs a feature that this loader does not know",
 	.Unknown_Machine = "it is for another machine",
 	.Bad_Table       = "a table is outside the file",
@@ -1425,7 +1430,15 @@ load_error_text :: proc "contextless" (writer: ^Writer, error: ^module.Load_Erro
 			write_part(writer, " does not have the hash that names it\n")
 		} else {
 			write_part(writer, " is not a valid module: ")
-			write_part(writer, file_error_ok ? file_error_names[file_error] : "an error that this process does not know")
+			if file_error_ok && file_error == .Unknown_Version {
+				write_part(writer, "its format version is ")
+				write_part(writer, u64(error.file_version))
+				write_part(writer, ", and this loader reads version ")
+				write_part(writer, u64(module.file_format_header().version))
+				write_part(writer, " only")
+			} else {
+				write_part(writer, file_error_ok ? file_error_names[file_error] : "an error that this process does not know")
+			}
 			write_part(writer, "\n")
 		}
 	case .Cycle:

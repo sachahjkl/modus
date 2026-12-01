@@ -28,31 +28,32 @@ export const KERNEL_EXPORT_NAMES = ["memory", "entry", "modus_processor_loop_run
 // src/library/modus/contract/boot_info/boot_info.odin). A host test of the
 // tool compares each one with offset_of of the record.
 export const BOOT_INFO_OFFSETS = {
-  magic: 0,
-  memory_ranges: 8,
-  memory_range_count: 16,
-  direct_map_size: 24,
-  page_table: 32,
-  kernel_address: 40,
-  kernel_size: 48,
-  kernel_file: 56,
-  kernel_file_size: 64,
-  boot_image: 72,
-  boot_image_size: 80,
-  framebuffer: 88,
-  acpi_root: 112,
-  cycles_start: 120,
-  cycles_loaded: 128,
-  firmware_vendor: 136,
-  firmware_revision: 168,
-  self_test: 176,
-  trust: 184,
-  debug_image: 408,
-  debug_image_size: 416,
-  start_request: 424,
-  start_request_source: 432,
+  format: 0,
+  reserved: 12,
+  memory_ranges: 16,
+  memory_range_count: 24,
+  direct_map_size: 32,
+  page_table: 40,
+  kernel_address: 48,
+  kernel_size: 56,
+  kernel_file: 64,
+  kernel_file_size: 72,
+  boot_image: 80,
+  boot_image_size: 88,
+  framebuffer: 96,
+  acpi_root: 120,
+  cycles_start: 128,
+  cycles_loaded: 136,
+  firmware_vendor: 144,
+  firmware_revision: 176,
+  self_test: 184,
+  trust: 192,
+  debug_image: 416,
+  debug_image_size: 424,
+  start_request: 432,
+  start_request_source: 440,
 };
-export const BOOT_INFO_SIZE = 440;
+export const BOOT_INFO_SIZE = 448;
 // The offsets of the trust record (Boot_Trust) that the page writes, and the
 // word of File_Check that it writes there. A host test of the tool compares
 // each one with the contract.
@@ -62,7 +63,11 @@ Object.freeze(FileCheck);
 export const FRAMEBUFFER_OFFSETS = { address: 0, width: 8, height: 12, pixels_per_line: 16, format: 20 };
 export const MEMORY_RANGE_OFFSETS = { start: 0, page_count: 8, kind: 16, reserved: 20 };
 export const MEMORY_RANGE_SIZE = 24;
-export const BOOT_INFO_MAGIC = 0x4F464E49544F4F42n; // The bytes "BOOTINFO".
+// The format header of the boot record and of the resize page: the rows
+// Boot_Information and Browser_Resize of format_header. A host test of the
+// tool compares each magic and version with the table.
+export const BOOT_INFO_FORMAT_MAGIC = "BOOTINFO";
+export const BOOT_INFO_FORMAT_VERSION = 2;
 
 // Live viewport resize control page (src/library/modus/contract/boot_info/browser_resize.odin).
 // A host test of the tool compares each constant and offset with the contract.
@@ -72,31 +77,42 @@ export const BROWSER_RESIZE_MIN_WIDTH = 640;
 export const BROWSER_RESIZE_MIN_HEIGHT = 400;
 export const BROWSER_RESIZE_MAX_BYTES = BROWSER_RESIZE_MAX_WIDTH * BROWSER_RESIZE_MAX_HEIGHT * 4;
 export const BROWSER_RESIZE_TOTAL_PAGES = BROWSER_RESIZE_MAX_BYTES / 4096 + 1;
-export const BROWSER_RESIZE_MAGIC = 0x3153455256444f4dn; // The bytes "MODVRES1".
+export const BROWSER_RESIZE_FORMAT_MAGIC = "MODVRESZ";
+export const BROWSER_RESIZE_FORMAT_VERSION = 2;
 export const BrowserKeyboardLayoutHint = { None: 0, United_States: 1, French: 2 };
 Object.freeze(BrowserKeyboardLayoutHint);
 export const BROWSER_RESIZE_OFFSETS = {
-  magic: 0,
-  max_width: 8,
-  max_height: 12,
-  req_width: 16,
-  req_height: 20,
-  req_seq: 24,
-  ack_width: 28,
-  ack_height: 32,
-  ack_seq: 36,
-  frame_seq: 40,
-  dirty_x: 44,
-  dirty_y: 48,
-  dirty_w: 52,
-  dirty_h: 56,
-  desktop_width: 60,
-  desktop_height: 64,
-  keyboard_layout_hint: 68,
-  keyboard_layout_seq: 72,
+  format: 0,
+  max_width: 12,
+  max_height: 16,
+  req_width: 20,
+  req_height: 24,
+  req_seq: 28,
+  ack_width: 32,
+  ack_height: 36,
+  ack_seq: 40,
+  frame_seq: 44,
+  dirty_x: 48,
+  dirty_y: 52,
+  dirty_w: 56,
+  dirty_h: 60,
+  desktop_width: 64,
+  desktop_height: 68,
+  keyboard_layout_hint: 72,
+  keyboard_layout_seq: 76,
 };
 export const BROWSER_RESIZE_PAGE_SIZE = 80;
 const BROWSER_RESIZE_MIN_MEMORY_BYTES = 64 * 1024 * 1024;
+
+// formatHeaderWrite writes a format header: the 8 bytes of the magic, then
+// the version as a little-endian u32 (src/md/data/format_headers.md).
+export function formatHeaderWrite(memory, address, magic, version) {
+  const bytes = new Uint8Array(memory.buffer, address, 12);
+  for (let index = 0; index < 8; index += 1) {
+    bytes[index] = magic.charCodeAt(index);
+  }
+  new DataView(memory.buffer).setUint32(address + 8, version, true);
+}
 
 // Detect browser keyboard layout from KeyboardLayoutMap (Chromium), BCP-47
 // browser languages (French AZERTY locales only: fr, fr-FR, fr-BE), or a
@@ -590,7 +606,7 @@ export function writeBootRecord(memory, layout, { bootImageSize, framebufferWidt
     u32(at + MEMORY_RANGE_OFFSETS.kind, range.kind);
   });
   const field = (name) => layout.record + BOOT_INFO_OFFSETS[name];
-  u64(field("magic"), BOOT_INFO_MAGIC);
+  formatHeaderWrite(memory, field("format"), BOOT_INFO_FORMAT_MAGIC, BOOT_INFO_FORMAT_VERSION);
   u64(field("memory_ranges"), layout.memoryMap);
   u64(field("memory_range_count"), ranges.length);
   u64(field("direct_map_size"), layout.total);
@@ -606,7 +622,7 @@ export function writeBootRecord(memory, layout, { bootImageSize, framebufferWidt
     if (layout.framebufferResizeControl) {
       const control = layout.framebufferResizeControl;
       new Uint8Array(memory.buffer, control, PAGE_SIZE).fill(0);
-      u64(control + BROWSER_RESIZE_OFFSETS.magic, BROWSER_RESIZE_MAGIC);
+      formatHeaderWrite(memory, control + BROWSER_RESIZE_OFFSETS.format, BROWSER_RESIZE_FORMAT_MAGIC, BROWSER_RESIZE_FORMAT_VERSION);
       u32(control + BROWSER_RESIZE_OFFSETS.max_width, BROWSER_RESIZE_MAX_WIDTH);
       u32(control + BROWSER_RESIZE_OFFSETS.max_height, BROWSER_RESIZE_MAX_HEIGHT);
       u32(control + BROWSER_RESIZE_OFFSETS.req_width, framebufferWidth);
@@ -1642,7 +1658,7 @@ export class BrowserMachine {
     return result;
   }
 
-  // requestResize publishes new viewport dimensions into the trailing MODVRES1
+  // requestResize publishes new viewport dimensions into the trailing resize
   // control page and nudges PS/2 input so the compositor wakes immediately.
   requestResize(width, height) {
     if (!this.memory || !this.layout || !this.layout.framebufferResizeControl) return false;
@@ -1664,7 +1680,7 @@ export class BrowserMachine {
   }
 
   // setKeyboardLayoutHint publishes a BrowserKeyboardLayoutHint into the
-  // trailing MODVRES1 control page and wakes the compositor so settings applies
+  // trailing resize control page and wakes the compositor so settings applies
   // the new layout without waiting for the next bar clock tick.
   setKeyboardLayoutHint(hint) {
     const normalized = normalizeKeyboardLayoutHint(hint);

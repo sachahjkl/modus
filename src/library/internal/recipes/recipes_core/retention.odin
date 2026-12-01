@@ -9,6 +9,7 @@ package recipes_core
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import gb "modus:contract/guest_builder"
 import "modus:contract/object_cache"
 import pr "modus:contract/plans_recipes"
@@ -376,8 +377,8 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 				continue
 			}
 			recipe_hash: blake3.Hash
-			copy(recipe_hash[:], bytes[8:][:blake3.HASH_SIZE])
-			kind, kind_ok := object_cache.cache_object_kind_of_word(byte_order.read_u64_little_endian(bytes, 8 + 2 * blake3.HASH_SIZE))
+			copy(recipe_hash[:], bytes[format_header.HEADER_SIZE:][:blake3.HASH_SIZE])
+			kind, kind_ok := object_cache.cache_object_kind_of_word(byte_order.read_u64_little_endian(bytes, format_header.HEADER_SIZE + 2 * blake3.HASH_SIZE))
 			if !kind_ok {
 				continue
 			}

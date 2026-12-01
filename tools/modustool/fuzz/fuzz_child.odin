@@ -6,6 +6,7 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 import "core:time"
+import "modus:contract/enum_word"
 import "modustool:foundation"
 
 // The child of the fuzzing (src/md/infrastructure/fuzzing.md, "The harness
@@ -16,7 +17,13 @@ import "modustool:foundation"
 // there and adds one to its count of executions.
 
 FUZZ_PAGE_SIZE :: 4096
-FUZZ_MAILBOX_MAGIC :: u64(0x584F_424C_4941_4D5A) // The bytes "ZMAILBOX".
+// Whether the parent made the mailbox. The mailbox is shared memory between
+// a parent and a child of one binary, not a stored format: it carries no
+// format header, only this word (src/md/data/format_headers.md).
+Fuzz_Mailbox_Setup :: enum u64 {
+	Not_Made = 0, // The file is new: the parent did not write the record yet.
+	Made     = 1, // The parent made the mailbox for this child.
+}
 FUZZ_MAILBOX_HEADER_SIZE :: 8192 // The record of the mailbox; the input follows it.
 // The most bytes of one input of any target: the room of the input in the
 // mailbox and in the arena.
@@ -56,11 +63,11 @@ fuzz_child_mode_names := [Fuzz_Child_Mode]string {
 	.Corpus = "corpus",
 }
 
-// The record at the start of the mailbox. The parent writes the magic; the
-// child writes the rest. The count of executions and the state are atomic:
+// The record at the start of the mailbox. The parent writes the setup word;
+// the child writes the rest. The count of executions and the state are atomic:
 // the parent reads them while the child runs.
 Fuzz_Mailbox :: struct {
-	magic:              u64,
+	setup:              u64, // The word of a Fuzz_Mailbox_Setup.
 	executions:         u64, // The executions so far.
 	input_length:       u64, // The bytes of the input of the last execution.
 	state:              u32, // A Fuzz_Child_State.
@@ -207,7 +214,8 @@ run_fuzz_child :: proc(args: []string) -> int {
 	}
 	child := &fuzz_child_state
 	mailbox, mapped := fuzz_mailbox_map(args[2], create = false)
-	if !mapped || mailbox.magic != FUZZ_MAILBOX_MAGIC {
+	setup, setup_known := enum_word.member_of_word(Fuzz_Mailbox_Setup, mapped ? mailbox.setup : 0)
+	if !mapped || !setup_known || setup != .Made {
 		fmt.eprintfln("modustool: fuzz-child: cannot map the mailbox %s", args[2])
 		return foundation.EXIT_FAILURE
 	}

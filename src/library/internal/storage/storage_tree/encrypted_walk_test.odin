@@ -19,7 +19,7 @@ enc_test_keys :: proc() -> store_encryption.Store_Keys {
 }
 
 // Keyless walk of an encrypted B+ tree: accepts encrypted (unsorted) keys
-// in leaves and branches, visits every record, and still refuses bad magic,
+// in leaves and branches, visits every record, and still refuses a bad kind,
 // bad count, bad level, and a zero branch child.
 @(test)
 keyless_walk_of_encrypted_tree_accepts_sealed_nodes_and_refuses_bad_structure :: proc(t: ^testing.T) {
@@ -75,9 +75,9 @@ keyless_walk_of_encrypted_tree_accepts_sealed_nodes_and_refuses_bad_structure ::
 	testing.expect_value(t, walk_tree(enc_walk, enc_root), Failure.None)
 	testing.expect_value(t, enc_walk.records, u64(20))
 
-	// Refusals even when encrypted = true: bad magic, count 0, count > capacity, zero branch child.
+	// Refusals even when encrypted = true: a bad kind, count 0, count > capacity, zero branch child.
 	bad_leaf := enc_disk.blocks[enc_root.block]
-	header(&bad_leaf).magic = 0
+	header(&bad_leaf).kind = 0
 	testing.expect(t, !node_valid(&bad_leaf, TREE_SHAPE, true))
 
 	bad_count := enc_disk.blocks[enc_root.block]

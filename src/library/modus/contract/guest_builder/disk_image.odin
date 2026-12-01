@@ -1,16 +1,15 @@
-// Deterministic block disk image format (MODGBD1) for packing read-only input
-// trees and extracting guest-written output trees into canonical MODTREE1
+// Deterministic block disk image format (guest builder disk) for packing read-only input
+// trees and extracting guest-written output trees into canonical content tree
 // bytes plus their exact domain-separated tree_hash.
 //
 // Binary layout (all integers little-endian):
 //
 //   Header (64 bytes, offset 0):
-//     [0..7]   magic                 "MODGBD1"
-//     [7]      format_version        2
-//     [8..12]  role_word             Guest_Disk_Role (1..3)
-//     [12..16] flags                 bit 0 = DISK_FLAG_READ_ONLY; other bits 0
-//     [16..20] entry_count           0 ..= MAX_DISK_ENTRIES
-//     [20..24] reserved              0
+//     [0..12]  the row Guest_Builder_Disk of format_header: the magic
+//              "MODGBDSK" and the version
+//     [12..16] role_word             Guest_Disk_Role (1..3)
+//     [16..20] flags                 bit 0 = DISK_FLAG_READ_ONLY; other bits 0
+//     [20..24] entry_count           0 ..= MAX_DISK_ENTRIES
 //     [24..32] frozen_epoch_seconds  u64
 //     [32..40] total_image_bytes     u64 (header + directory + payloads)
 //     [40..64] reserved_padding      all zero bytes
@@ -33,21 +32,19 @@ package guest_builder
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/tree_hash"
 
-// Magic bytes identifying the deterministic guest builder disk image format.
-DISK_MAGIC :: [7]u8{'M', 'O', 'D', 'G', 'B', 'D', '1'}
+// The magic and the version of a guest builder disk are the row
+// Guest_Builder_Disk of format_header.
 
-// Current version byte immediately following DISK_MAGIC.
-DISK_FORMAT_VERSION :: u8(2)
-
-// Fixed byte size of the MODGBD1 header.
+// Fixed byte size of the guest builder disk header.
 DISK_HEADER_SIZE :: 64
 
 // Logical sector size of virtual block disks.
 DISK_SECTOR_SIZE :: 512
 
-// Maximum number of file entries stored in one MODGBD1 disk image.
+// Maximum number of file entries stored in one guest builder disk disk image.
 // A disk can hold thousands of files across subdirectories while each single
 // directory node respects tree_hash.MAX_TREE_ENTRIES.
 MAX_DISK_ENTRIES :: 4096
@@ -55,7 +52,7 @@ MAX_DISK_ENTRIES :: 4096
 // Maximum entries in one unpacked directory node.
 MAX_NODE_ENTRIES :: tree_hash.MAX_TREE_ENTRIES
 
-// Fixed byte size of one MODGBD1 directory entry.
+// Fixed byte size of one guest builder disk directory entry.
 DISK_ENTRY_SIZE :: DISK_ENTRY_HASH_AT + blake3.HASH_SIZE
 
 // The path of a file of the disk image holds one name of a store whole:
@@ -77,13 +74,13 @@ UNPACK_NODE_BUFFER_BYTES :: tree_hash.MAX_ENCODED_TREE_BYTES
 #assert(DISK_ENTRY_SIZE == 308)
 #assert(DISK_HEADER_SIZE == 64)
 
-// One file supplied when packing a MODGBD1 disk image.
+// One file supplied when packing a guest builder disk disk image.
 Disk_File_Input :: struct {
 	path:    string,
 	content: []u8,
 }
 
-// Decoded MODGBD1 header returned by validate_disk_image.
+// Decoded guest builder disk header returned by validate_disk_image.
 Disk_Header :: struct {
 	role:                 Guest_Disk_Role,
 	read_only:            bool,
@@ -92,7 +89,7 @@ Disk_Header :: struct {
 	total_image_bytes:    u64,
 }
 
-// Decoded view of one MODGBD1 directory entry.
+// Decoded view of one guest builder disk directory entry.
 Disk_Entry_View :: struct {
 	path:         string,
 	data_offset:  u64,
@@ -108,7 +105,7 @@ Disk_Unpack_Workspace :: struct {
 }
 
 // disk_image_required_size computes the exact byte count needed to pack files
-// into a MODGBD1 image. Returns (0, false) on overflow or entry count past bound.
+// into a guest builder disk image. Returns (0, false) on overflow or entry count past bound.
 disk_image_required_size :: proc "contextless" (files: []Disk_File_Input) -> (size: u64, ok: bool) {
 	if len(files) > MAX_DISK_ENTRIES {
 		return 0, false
@@ -124,7 +121,7 @@ disk_image_required_size :: proc "contextless" (files: []Disk_File_Input) -> (si
 	return total, true
 }
 
-// pack_disk_image validates files and writes a canonical MODGBD1 image with
+// pack_disk_image validates files and writes a canonical guest builder disk image with
 // the requested role into disk_buffer. All checks run before any byte of
 // disk_buffer is modified so a refused call leaves disk_buffer untouched.
 pack_disk_image :: proc "contextless" (
@@ -192,10 +189,8 @@ pack_disk_image :: proc "contextless" (
 	for &value in disk_buffer[:required] {
 		value = 0
 	}
-	magic := DISK_MAGIC
-	copy(disk_buffer[0:7], magic[:])
-	disk_buffer[7] = DISK_FORMAT_VERSION
-	byte_order.write_u32_little_endian(disk_buffer, 8, u32(checked_role))
+	format_header.header_write(disk_buffer, .Guest_Builder_Disk)
+	byte_order.write_u32_little_endian(disk_buffer, 12, u32(checked_role))
 	flags := u32(0)
 	switch checked_role {
 	case .Root_Image, .Inputs_Read_Only:
@@ -203,9 +198,8 @@ pack_disk_image :: proc "contextless" (
 	case .Output_Writable:
 		flags = 0
 	}
-	byte_order.write_u32_little_endian(disk_buffer, 12, flags)
-	byte_order.write_u32_little_endian(disk_buffer, 16, u32(len(files)))
-	byte_order.write_u32_little_endian(disk_buffer, 20, 0)
+	byte_order.write_u32_little_endian(disk_buffer, 16, flags)
+	byte_order.write_u32_little_endian(disk_buffer, 20, u32(len(files)))
 	byte_order.write_u64_little_endian(disk_buffer, 24, frozen_epoch_seconds)
 	byte_order.write_u64_little_endian(disk_buffer, 32, required)
 
@@ -230,7 +224,7 @@ pack_disk_image :: proc "contextless" (
 }
 
 // pack_input_disk packs a sorted hierarchy of immutable input files into a
-// read-only MODGBD1 input disk image.
+// read-only guest builder disk input disk image.
 pack_input_disk :: proc "contextless" (
 	files: []Disk_File_Input,
 	frozen_epoch_seconds: u64,
@@ -239,7 +233,7 @@ pack_input_disk :: proc "contextless" (
 	return pack_disk_image(.Inputs_Read_Only, files, frozen_epoch_seconds, disk_buffer)
 }
 
-// validate_disk_image strictly checks every byte of a MODGBD1 disk image:
+// validate_disk_image strictly checks every byte of a guest builder disk disk image:
 // header magic/version, role border, flags consistency, reserved zeros, entry
 // count, size bound, trailing zeros, strict path validation/sorting/uniqueness,
 // non-overlapping in-bounds extents, and per-entry BLAKE3 payload hashes.
@@ -255,21 +249,15 @@ validate_disk_image :: proc "contextless" (
 	if len(image) < DISK_HEADER_SIZE {
 		return {}, .Malformed_Disk_Image
 	}
-	magic := DISK_MAGIC
-	for index in 0 ..< len(magic) {
-		if image[index] != magic[index] {
-			return {}, .Malformed_Disk_Image
-		}
-	}
-	if image[7] != DISK_FORMAT_VERSION {
+	if !format_header.accepted(format_header.header_read(image, .Guest_Builder_Disk)) {
 		return {}, .Malformed_Disk_Image
 	}
-	role_word := byte_order.read_u32_little_endian(image, 8)
+	role_word := byte_order.read_u32_little_endian(image, 12)
 	role, role_ok := guest_disk_role_of_word(u64(role_word))
 	if !role_ok || role != checked_expected {
 		return {}, .Malformed_Disk_Image
 	}
-	flags := byte_order.read_u32_little_endian(image, 12)
+	flags := byte_order.read_u32_little_endian(image, 16)
 	if flags & ~DISK_FLAG_READ_ONLY != 0 {
 		return {}, .Malformed_Disk_Image
 	}
@@ -284,11 +272,8 @@ validate_disk_image :: proc "contextless" (
 			return {}, .Malformed_Disk_Image
 		}
 	}
-	entry_count := byte_order.read_u32_little_endian(image, 16)
+	entry_count := byte_order.read_u32_little_endian(image, 20)
 	if entry_count > MAX_DISK_ENTRIES {
-		return {}, .Malformed_Disk_Image
-	}
-	if byte_order.read_u32_little_endian(image, 20) != 0 {
 		return {}, .Malformed_Disk_Image
 	}
 	frozen_epoch_seconds := byte_order.read_u64_little_endian(image, 24)
@@ -394,12 +379,12 @@ validate_disk_image :: proc "contextless" (
 }
 
 // disk_image_entry_at returns entry number index from an already-validated
-// MODGBD1 image.
+// guest builder disk image.
 disk_image_entry_at :: proc "contextless" (image: []u8, index: int) -> (entry: Disk_Entry_View, ok: bool) {
 	if index < 0 || len(image) < DISK_HEADER_SIZE {
 		return {}, false
 	}
-	entry_count := int(byte_order.read_u32_little_endian(image, 16))
+	entry_count := int(byte_order.read_u32_little_endian(image, 20))
 	if index >= entry_count || entry_count > MAX_DISK_ENTRIES {
 		return {}, false
 	}
@@ -457,7 +442,7 @@ Disk_Object_Visitor :: struct {
 }
 
 // build_tree_level recursively encodes entries[start ..< end) after stripping
-// prefix_length bytes into canonical MODTREE1 bytes and returns its domain-
+// prefix_length bytes into canonical content tree bytes and returns its domain-
 // separated tree_hash. At depth 0, the canonical bytes are copied into
 // root_output if root_output has sufficient capacity.
 @(private = "file")
@@ -575,8 +560,8 @@ build_tree_level :: proc "contextless" (
 	return 0, computed_hash, .None
 }
 
-// unpack_output_disk validates a guest-written MODGBD1 output disk image,
-// encodes its root directory as canonical MODTREE1 bytes into
+// unpack_output_disk validates a guest-written guest builder disk output disk image,
+// encodes its root directory as canonical content tree bytes into
 // canonical_tree_output, and returns the exact domain-separated tree_hash.
 // Any refusal leaves canonical_tree_output unchanged and returns a zero hash.
 unpack_output_disk :: proc "contextless" (
@@ -621,7 +606,7 @@ unpack_output_disk_visit :: proc "contextless" (
 	)
 }
 
-// Streamed MODGBD1 writer for large multi-hundred-MiB disks: callers write
+// Streamed guest builder disk writer for large multi-hundred-MiB disks: callers write
 // sorted entries one at a time directly into a backing slice (or memory-mapped
 // storage buffer) without keeping every input slice live simultaneously.
 Disk_Stream_Writer :: struct {
@@ -744,16 +729,14 @@ disk_stream_write_entry :: proc "contextless" (
 	return .None
 }
 
-// disk_stream_finish writes the canonical MODGBD1 header after all expected
+// disk_stream_finish writes the canonical guest builder disk header after all expected
 // entries have been streamed and zeroes any trailing bytes in the buffer.
 disk_stream_finish :: proc "contextless" (writer: ^Disk_Stream_Writer) -> (total_bytes: u64, refusal: Guest_Builder_Refusal) {
 	if writer == nil || !writer.active || writer.written_entries != writer.expected_entries {
 		return 0, .Malformed_Disk_Image
 	}
-	magic := DISK_MAGIC
-	copy(writer.disk[0:7], magic[:])
-	writer.disk[7] = DISK_FORMAT_VERSION
-	byte_order.write_u32_little_endian(writer.disk, 8, u32(writer.role))
+	format_header.header_write(writer.disk, .Guest_Builder_Disk)
+	byte_order.write_u32_little_endian(writer.disk, 12, u32(writer.role))
 	flags := u32(0)
 	switch writer.role {
 	case .Root_Image, .Inputs_Read_Only:
@@ -761,9 +744,8 @@ disk_stream_finish :: proc "contextless" (writer: ^Disk_Stream_Writer) -> (total
 	case .Output_Writable:
 		flags = 0
 	}
-	byte_order.write_u32_little_endian(writer.disk, 12, flags)
-	byte_order.write_u32_little_endian(writer.disk, 16, writer.expected_entries)
-	byte_order.write_u32_little_endian(writer.disk, 20, 0)
+	byte_order.write_u32_little_endian(writer.disk, 16, flags)
+	byte_order.write_u32_little_endian(writer.disk, 20, writer.expected_entries)
 	byte_order.write_u64_little_endian(writer.disk, 24, writer.frozen_epoch_seconds)
 	byte_order.write_u64_little_endian(writer.disk, 32, writer.data_cursor)
 	for &value in writer.disk[writer.data_cursor:] {

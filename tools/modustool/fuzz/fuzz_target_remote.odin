@@ -341,7 +341,7 @@ fuzz_isolated_call_start :: proc() -> bool {
 	directory[module.Table_Kind.Fields] = {offset = offset, count = len(fields), record_size = size_of(module.Field)}
 	copy(file[offset:], mem.ptr_to_bytes(&fields))
 	offset += size_of(fields)
-	header := module.Header{magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	header := module.Header{format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	copy(file, mem.ptr_to_bytes(&header))
 	copy(file[size_of(module.Header):], mem.ptr_to_bytes(&directory))
 	fuzz_call_module_size = int(offset)

@@ -1,5 +1,5 @@
 // Offline closure export and import CLI (`cache-export`, `cache-import`) for
-// air-gapped USB transfer of MODTREE2 program trees and recipe closures
+// air-gapped USB transfer of content tree program trees and recipe closures
 // (src/md/features/program_trees.md).
 package cache_server
 
@@ -65,7 +65,7 @@ closure_hash_of_arg :: proc(text: string) -> (hash: blake3.Hash, ok: bool) {
 }
 
 // closure_collect_bottom_up walks hash from server's objects/ directory in
-// deterministic post-order DFS (MODTREE2 entries are strictly sorted in UTF-8
+// deterministic post-order DFS (content tree entries are strictly sorted in UTF-8
 // byte order), verifies every object's hash, detects cycles and depth overflow,
 // and appends each unique (hash, kind) into plan with children before parents.
 @(private = "file")
@@ -192,9 +192,9 @@ closure_collect_bottom_up :: proc(
 	return "unknown object kind"
 }
 
-// cache_closure_export writes root_hash (and its full MODTREE2 closure when
+// cache_closure_export writes root_hash (and its full content tree closure when
 // root is a Tree) plus an optional signed Realisation_Record into out_path in
-// deterministic bottom-up MODCLOS1 format using atomic temp-file rename.
+// deterministic bottom-up closure stream format using atomic temp-file rename.
 cache_closure_export :: proc(
 	cache_dir: string,
 	root_hash: blake3.Hash,
@@ -237,13 +237,13 @@ cache_closure_export :: proc(
 		root_kind = decoded.output_kind
 		copy(realisation_bytes[:], raw_real[:object_cache.REALISATION_WIRE_SIZE])
 	} else {
-		// Detect whether root_hash is a canonical MODTREE2 Tree or a plain Blob.
+		// Detect whether root_hash is a canonical content tree Tree or a plain Blob.
 		root_hex := hash_to_hex(root_hash)
 		root_path, path_ok := store_path_for_hex(server.root_directory, .Objects, string(root_hex[:]), context.temp_allocator)
 		if !path_ok || !os.exists(root_path) {
 			return {}, fmt.tprintf("root object %s is missing from %s", string(root_hex[:]), cache_dir)
 		}
-		// Check if it fits in MAX_TREE_PAYLOAD_BYTES and hashes as MODTREE2 first.
+		// Check if it fits in MAX_TREE_PAYLOAD_BYTES and hashes as content tree first.
 		file, open_err := os.open(root_path)
 		if open_err != nil {
 			return {}, fmt.tprintf("cannot open root object %s: %v", string(root_hex[:]), open_err)
@@ -295,7 +295,6 @@ cache_closure_export :: proc(
 	}
 
 	header := object_cache.Closure_Stream_Header {
-		version         = object_cache.CLOSURE_STREAM_VERSION,
 		has_realisation = has_recipe,
 		root_kind       = root_kind,
 		root_hash       = root_hash,
@@ -387,8 +386,8 @@ cache_closure_export :: proc(
 	}, ""
 }
 
-// cache_closure_import streams a MODCLOS1 offline closure file, verifies every
-// object's BLAKE3 / MODTREE2 hash, verifies bottom-up closure completeness and
+// cache_closure_import streams a closure stream offline closure file, verifies every
+// object's BLAKE3 / content tree hash, verifies bottom-up closure completeness and
 // optional Ed25519 realisation signature (plus trusted_signers when provided),
 // refuses any trailing bytes, and commits verified objects atomically into
 // cache_dir.

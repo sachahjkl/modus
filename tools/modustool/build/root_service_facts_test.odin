@@ -774,15 +774,20 @@ the_start_policy_and_trust_facts_of_the_root_service_write_the_lines_of_before :
 		.Hash_Differs        = "Image_Check_Failed_Hash_Differs",
 		.Stated_Hash_Differs = "Image_Check_Failed_Stated_Hash_Differs",
 		.Outside_Image       = "Image_Check_Failed_Outside_Image",
+		// Its fields are the two versions: it has its own case below.
+		.Format_Version_Differs = "",
 	}
 	entries := [2]string{"", strings.repeat("e", value_kinds.MODULE_NAME_FIELD_BYTES - 1, context.temp_allocator)}
 	for fault in system_description.Check_Fault {
-		if fault == .None {
+		if fault == .None || fault == .Format_Version_Differs {
 			continue
 		}
 		for entry in entries {
 			expect(t, render(t, file, fault_types[fault], {{"expected_hash", hash}, {"found_hash", other_hash}, {"checked_entry", entry}}), line_of_before("root: ", entry, ": ", system_description.fault_sentences[fault], ": expected ", sentence.Hash{hash[:]}, ", found ", sentence.Hash{other_hash[:]}))
 		}
+	}
+	for version in ([]u64{0, 1, u64(max(u32))}) {
+		expect(t, render(t, file, "Image_Check_Failed_Format_Version_Differs", {{"expected_version", u64(2)}, {"found_version", version}}), line_of_before("root: ", system_description.fault_sentences[.Format_Version_Differs], ": expected version ", u64(2), ", found version ", version))
 	}
 	// The failure of the root service holds the longest sentence of the
 	// check of the boot image whole.

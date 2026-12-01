@@ -87,6 +87,7 @@ Load_Error :: struct {
 	stage:       u32, // The word of a Load_Stage (load_stage_of_word). 0 (None): no error.
 	status:      u32, // Map, Unmap: the call_outcome.Call_Outcome word of the kernel operation.
 	file_error:  u32, // Read: the word of an Error (file_error_of_word); 0 (None) when the hash differs.
+	file_version: u32, // Read, Unknown_Version: the version that the file states, for a text that names it beside the version of this loader.
 	difference:  u32, // Check: the word of a Difference (difference_of_word).
 	module:      Named, // The module that was being loaded: the importer, when the stage concerns one of its imports.
 	imported:    Named, // The import of `module` that the stage concerns, as the file of `module` names it. Zero: the stage concerns `module` itself.

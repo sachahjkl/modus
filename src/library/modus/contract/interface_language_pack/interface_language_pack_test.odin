@@ -9,6 +9,7 @@ import "core:strings"
 import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 
 @(test)
 cldr_tags_refuse_malformed_and_canonicalize_aliases :: proc(t: ^testing.T) {
@@ -129,10 +130,12 @@ compiled_english_mf2_messages_format_plurals_and_refuse_faults :: proc(t: ^testi
 	_, v_err := message_table_validate(corrupt)
 	testing.expect_value(t, v_err, Message_Resource_Refusal.Bad_Magic)
 
-	copy(corrupt, table)
-	byte_order.write_u32_little_endian(corrupt, 8, 99)
-	_, v_err = message_table_validate(corrupt)
-	testing.expect_value(t, v_err, Message_Resource_Refusal.Unsupported_Version)
+	for version in ([]u32{0, 99, max(u32)}) {
+		copy(corrupt, table)
+		byte_order.write_u32_little_endian(corrupt, 8, version)
+		_, v_err = message_table_validate(corrupt)
+		testing.expect_value(t, v_err, Message_Resource_Refusal.Unsupported_Version)
+	}
 
 	_, v_err = message_table_validate(table[:MESSAGE_TABLE_HEADER_SIZE - 1])
 	testing.expect_value(t, v_err, Message_Resource_Refusal.Buffer_Too_Small)
@@ -209,4 +212,44 @@ content_addressed_language_and_script_font_manifests_round_trip_and_refuse_fault
 	testing.expect_value(t, n_fetch, 2)
 	testing.expect_value(t, fetch_hashes[0], hash_fr)
 	testing.expect_value(t, fetch_hashes[1], hash_cjk)
+}
+
+// The border of each manifest: a changed byte of the magic, the magic of
+// the other manifest, version 0, the next version, the largest u32, a
+// header one byte short, then the manifest that the encoder wrote.
+@(test)
+each_manifest_refuses_a_broken_format_header :: proc(t: ^testing.T) {
+	language: Language_Pack_Manifest
+	language.cldr_version = 49
+	language_bytes: [PACK_MANIFEST_HEADER_SIZE]u8
+	written, refusal := language_pack_manifest_encode(&language, language_bytes[:])
+	testing.expect_value(t, refusal, Pack_Manifest_Refusal.None)
+	testing.expect_value(t, written, PACK_MANIFEST_HEADER_SIZE)
+	script: Script_Font_Pack_Manifest
+	script.unicode_version = 17
+	script_bytes: [PACK_MANIFEST_HEADER_SIZE]u8
+	_, refusal = script_font_manifest_encode(&script, script_bytes[:])
+	testing.expect_value(t, refusal, Pack_Manifest_Refusal.None)
+
+	decoded_language: Language_Pack_Manifest
+	decoded_script: Script_Font_Pack_Manifest
+	testing.expect_value(t, language_pack_manifest_decode(script_bytes[:], &decoded_language), Pack_Manifest_Refusal.Bad_Magic)
+	testing.expect_value(t, script_font_manifest_decode(language_bytes[:], &decoded_script), Pack_Manifest_Refusal.Bad_Magic)
+	testing.expect_value(t, language_pack_manifest_decode(language_bytes[:PACK_MANIFEST_HEADER_SIZE - 1], &decoded_language), Pack_Manifest_Refusal.Buffer_Too_Small)
+	for place in 0 ..< 8 {
+		changed := language_bytes
+		changed[place] ~= 0x20
+		testing.expect_value(t, language_pack_manifest_decode(changed[:], &decoded_language), Pack_Manifest_Refusal.Bad_Magic)
+	}
+	for version in ([]u32{0, format_header.identity(.Language_Pack_Manifest).version + 1, max(u32)}) {
+		changed := language_bytes
+		byte_order.write_u32_little_endian(changed[:], 8, version)
+		testing.expect_value(t, language_pack_manifest_decode(changed[:], &decoded_language), Pack_Manifest_Refusal.Unsupported_Version)
+		changed = script_bytes
+		byte_order.write_u32_little_endian(changed[:], 8, version)
+		testing.expect_value(t, script_font_manifest_decode(changed[:], &decoded_script), Pack_Manifest_Refusal.Unsupported_Version)
+	}
+	testing.expect_value(t, language_pack_manifest_decode(language_bytes[:], &decoded_language), Pack_Manifest_Refusal.None)
+	testing.expect_value(t, decoded_language.cldr_version, u32(49))
+	testing.expect_value(t, script_font_manifest_decode(script_bytes[:], &decoded_script), Pack_Manifest_Refusal.None)
 }

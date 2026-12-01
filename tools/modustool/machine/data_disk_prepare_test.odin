@@ -1,56 +1,50 @@
 package machine
 
-import "core:encoding/endian"
 import "core:os"
 import "core:path/filepath"
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/store"
 
+@(private = "file")
+header_bytes :: proc(magic: string, version: u32) -> [format_header.HEADER_SIZE]u8 {
+	bytes: [format_header.HEADER_SIZE]u8
+	copy(bytes[:8], magic)
+	bytes[8], bytes[9], bytes[10], bytes[11] = u8(version), u8(version >> 8), u8(version >> 16), u8(version >> 24)
+	return bytes
+}
+
+// Empty, short, blank, unknown bytes and the old marks of the format are
+// kept; a root of this version on either block is kept; the magic of the
+// root with another version on block 0, block 1 or both is replaced.
 @(test)
-root_blocks_older_format_detection_edges :: proc(t: ^testing.T) {
-	u64_bytes :: proc(v: u64) -> [8]u8 {
-		b: [8]u8
-		endian.put_u64(b[:], .Little, v)
-		return b
+root_blocks_other_format_version_detection_edges :: proc(t: ^testing.T) {
+	this_version := format_header.identity(.Store_Root).version
+	magic := format_header.identity(.Store_Root).magic
+	current := header_bytes(magic, this_version)
+	zero: [format_header.HEADER_SIZE]u8
+	short := current
+	random := header_bytes("NOTSTORE", this_version)
+	before_header := header_bytes("STORAGE7", 0)
+	testing.expect(t, !root_blocks_have_other_format_version(nil, nil))
+	testing.expect(t, !root_blocks_have_other_format_version(short[:format_header.HEADER_SIZE - 1], nil))
+	testing.expect(t, !root_blocks_have_other_format_version(zero[:], zero[:]))
+	testing.expect(t, !root_blocks_have_other_format_version(random[:], random[:]))
+	testing.expect(t, !root_blocks_have_other_format_version(before_header[:], zero[:]))
+	testing.expect(t, !root_blocks_have_other_format_version(current[:], zero[:]))
+	testing.expect(t, !root_blocks_have_other_format_version(zero[:], current[:]))
+	for version in ([]u32{0, this_version - 1, this_version + 1, max(u32)}) {
+		other := header_bytes(magic, version)
+		testing.expect(t, !root_blocks_have_other_format_version(current[:], other[:]))
+		testing.expect(t, !root_blocks_have_other_format_version(other[:], current[:]))
+		testing.expectf(t, root_blocks_have_other_format_version(other[:], zero[:]), "version %d on block 0 is kept", version)
+		testing.expectf(t, root_blocks_have_other_format_version(zero[:], other[:]), "version %d on block 1 is kept", version)
+		testing.expect(t, root_blocks_have_other_format_version(other[:], nil))
 	}
-
-	// Empty, short, blank, unrecognized, and out-of-range magics must not reset.
-	short := [7]u8{'S', 'T', 'O', 'R', 'A', 'G', 'E'}
-	testing.expect(t, !root_blocks_have_older_format(nil, nil))
-	testing.expect(t, !root_blocks_have_older_format(short[:], nil))
-	testing.expect(t, !root_blocks_have_older_format(short[:], short[:]))
-
-	zero := u64_bytes(0)
-	testing.expect(t, !root_blocks_have_older_format(zero[:], zero[:]))
-
-	random := [8]u8{0xDE, 0xAD, 0xBE, 0xEF, 0x01, 0x02, 0x03, 0x04}
-	testing.expect(t, !root_blocks_have_older_format(random[:], random[:]))
-
-	storage0 := u64_bytes(0x30454741524F5453) // "STORAGE0"
-	storage8 := u64_bytes(0x38454741524F5453) // "STORAGE8"
-	testing.expect(t, !root_blocks_have_older_format(storage0[:], zero[:]))
-	testing.expect(t, !root_blocks_have_older_format(storage8[:], zero[:]))
-
-	// Current format on either root block must never reset, even beside an older block.
-	current := u64_bytes(store.ROOT_MAGIC)
-	older6 := u64_bytes(store.OLDER_ROOT_MAGIC)
-	testing.expect(t, !root_blocks_have_older_format(current[:], zero[:]))
-	testing.expect(t, !root_blocks_have_older_format(zero[:], current[:]))
-	testing.expect(t, !root_blocks_have_older_format(current[:], current[:]))
-	testing.expect(t, !root_blocks_have_older_format(current[:], older6[:]))
-	testing.expect(t, !root_blocks_have_older_format(older6[:], current[:]))
-
-	// Older formats ("STORAGE1" to "STORAGE6") on block 0, block 1, or both trigger reset.
-	older1 := u64_bytes(0x31454741524F5453) // "STORAGE1"
-	older4 := u64_bytes(0x34454741524F5453) // "STORAGE4"
-	testing.expect(t, root_blocks_have_older_format(older1[:], zero[:]))
-	testing.expect(t, root_blocks_have_older_format(zero[:], older4[:]))
-	testing.expect(t, root_blocks_have_older_format(older6[:], older6[:]))
-	testing.expect(t, root_blocks_have_older_format(older6[:], nil))
 }
 
 @(test)
-run_data_disk_prepare_resets_only_older_storage_disks :: proc(t: ^testing.T) {
+run_data_disk_prepare_resets_only_disks_of_another_format_version :: proc(t: ^testing.T) {
 	dir, err := os.make_directory_temp("", "modus-data-disk-test-*", context.allocator)
 	testing.expect(t, err == nil)
 	if err != nil {
@@ -70,10 +64,10 @@ run_data_disk_prepare_resets_only_older_storage_disks :: proc(t: ^testing.T) {
 		testing.expect_value(t, b, u8(0))
 	}
 
-	// Current STORAGE7 disk is preserved untouched.
+	// A disk of this version is preserved untouched.
 	current_path, _ := filepath.join({dir, "current.img"}, context.temp_allocator)
 	current_buf := make([]u8, disk_size, context.temp_allocator)
-	endian.put_u64(current_buf[:8], .Little, store.ROOT_MAGIC)
+	format_header.header_write(current_buf, .Store_Root)
 	current_buf[2 * store.BLOCK_SIZE] = 0x5A
 	testing.expect(t, os.write_entire_file(current_path, current_buf) == nil)
 	testing.expect(t, run_data_disk_prepare(current_path, disk_size))
@@ -90,10 +84,11 @@ run_data_disk_prepare_resets_only_older_storage_disks :: proc(t: ^testing.T) {
 	after_unknown, err3 := os.read_entire_file(unknown_path, context.temp_allocator)
 	testing.expect(t, err3 == nil && string(after_unknown[:8]) == "NOTSTORE")
 
-	// Older STORAGE6 disk (on block 1 only) is replaced with a fresh zeroed disk.
+	// A disk of the version before (on block 1 only) is replaced with a fresh zeroed disk.
 	older_path, _ := filepath.join({dir, "older.img"}, context.temp_allocator)
 	older_buf := make([]u8, disk_size, context.temp_allocator)
-	endian.put_u64(older_buf[store.BLOCK_SIZE:store.BLOCK_SIZE + 8], .Little, store.OLDER_ROOT_MAGIC)
+	older_header := header_bytes(format_header.identity(.Store_Root).magic, format_header.identity(.Store_Root).version - 1)
+	copy(older_buf[store.BLOCK_SIZE:], older_header[:])
 	older_buf[2 * store.BLOCK_SIZE] = 0xA5
 	testing.expect(t, os.write_entire_file(older_path, older_buf) == nil)
 	testing.expect(t, run_data_disk_prepare(older_path, disk_size))

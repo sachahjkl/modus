@@ -184,7 +184,7 @@ put_memory_commit :: proc "contextless" (
 
 // put_object checks one inline put and keeps its object: the kind word at its
 // border, the size, the bytes against their kind (a tree must be a
-// canonical MODTREE1 node), the object-count and byte quotas of the principal
+// canonical content tree node), the object-count and byte quotas of the principal
 // in the window of now_seconds, and the 75 % retention guard of the store. A
 // refused put keeps nothing and counts nothing. An object put before in this
 // window is kept again and counts once.

@@ -150,11 +150,13 @@ trust_check :: proc "contextless" () {
 			system.log_fact(.Error, Image_Check_Failed_Stated_Hash_Differs{expected_hash = expected, found_hash = found_hash, checked_entry = entry})
 		case .Outside_Image:
 			system.log_fact(.Error, Image_Check_Failed_Outside_Image{expected_hash = expected, found_hash = found_hash, checked_entry = entry})
+		case .Format_Version_Differs:
+			system.log_fact(.Error, Image_Check_Failed_Format_Version_Differs{expected_version = result.expected_size, found_version = result.found_size})
 		}
 		switch result.fault {
 		case .Name_Differs, .Kind_Differs, .Outside_Image, .Size_Differs, .Hash_Differs, .Stated_Hash_Differs:
 			screen_data.failed_name = system_description.name_of(&result.name)
-		case .None, .Not_Valid, .Image_Not_Valid, .Count_Differs:
+		case .None, .Not_Valid, .Image_Not_Valid, .Count_Differs, .Format_Version_Differs:
 			// No one file of the boot image is at fault.
 		}
 		fail(text, .Wrong_State)

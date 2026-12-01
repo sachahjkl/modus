@@ -49,8 +49,12 @@ import "modus:contract/enum_word"
 import "modus:contract/text_encoding"
 import "modus:contract/value_kinds"
 
-MAGIC :: 0x544C4150 // "PALT", little-endian.
-VERSION :: 11 // A new field or a new meaning of a field is a new version. 11: 12 parameters matching module.PARAMETER_CAPACITY, 32-byte setting names, chunked text arguments up to 1024 bytes, Range_Stop and Choice candidates.
+// The version of the palette protocol, which the role contract of the
+// display names. The table itself is shared memory between modules of one
+// image, not a stored format: it has no format header
+// (src/md/data/format_headers.md), only the state word of its header.
+// A new field or a new meaning of a field is a new version. 11: 12 parameters matching module.PARAMETER_CAPACITY, 32-byte setting names, chunked text arguments up to 1024 bytes, Range_Stop and Choice candidates.
+VERSION :: 11
 
 INITIAL_ENTRY_CAPACITY :: 256 // Initial allocation hint for a new table; not a protocol limit.
 NAME_CAPACITY :: 64 // The bytes of the name of an entry.
@@ -185,10 +189,17 @@ Entry :: struct {
 }
 #assert(size_of(Entry) == 664)
 
+// Whether the provider wrote the table. A table of state Not_Written holds
+// no entry that a reader takes.
+Table_State :: enum u32 {
+	Not_Written = 0,
+	Written     = 1,
+}
+
 // The start of the memory object.
 Header :: struct {
-	magic:        u32, // MAGIC.
-	version:      u32, // VERSION.
+	state:        u32, // The word of a Table_State, written by the provider before its first change.
+	reserved:     u32, // 0.
 	change_count: u32, // The provider adds 1 before a change and 1 after it: odd while it writes. It is the generation of the table.
 	entry_count:  u32, // The entries in use.
 	byte_length:  u64, // Total valid byte length: ENTRIES_OFFSET + u64(entry_count) * size_of(Entry).
@@ -405,8 +416,8 @@ Problem :: enum u8 {
 	None             = 0, // The table is good.
 	Too_Small        = 1, // The memory is smaller than the header or truncated before byte_length.
 	Never_Stable     = 2, // The change count stayed odd, or changed during each copy.
-	Bad_Magic        = 3,
-	Bad_Version      = 4,
+	Not_Written      = 3, // The state word is not Written: the provider did not write the table, or the word names no state.
+	Bad_Reserved     = 4, // The reserved word of the header is not 0.
 	Too_Many_Entries = 5, // More entries than the caller's Snapshot.entries slice holds.
 	Bad_Kind         = 6, // An entry: a kind, a flag, a kind of a parameter or of the result out of its range, an integer unit out of the contract or on a parameter that is no Integer, or a reserved byte that is not 0.
 	Bad_Length       = 7, // An entry: a length or a count past its field, or an empty name.
@@ -426,8 +437,8 @@ problem_names := [Problem]string {
 	.None             = "no problem",
 	.Too_Small        = "the memory is smaller than the table",
 	.Never_Stable     = "the change count never stayed even",
-	.Bad_Magic        = "a wrong magic number",
-	.Bad_Version      = "a version that the reader does not know",
+	.Not_Written      = "the provider did not write the table",
+	.Bad_Reserved     = "a reserved word that is not 0",
 	.Too_Many_Entries = "more entries than the snapshot buffer holds",
 	.Bad_Kind         = "a kind or a flag out of its range",
 	.Bad_Length       = "a length past its field, or an empty name",
@@ -525,18 +536,18 @@ header_read :: proc "contextless" (memory: []u8, entries: Entries_Source) -> (ou
 		if before & 1 != 0 {
 			continue
 		}
-		magic := intrinsics.volatile_load(&header.magic)
-		version := intrinsics.volatile_load(&header.version)
+		state := intrinsics.volatile_load(&header.state)
+		reserved := intrinsics.volatile_load(&header.reserved)
 		count := intrinsics.volatile_load(&header.entry_count)
 		byte_length := intrinsics.volatile_load(&header.byte_length)
 		entries_object := intrinsics.volatile_load(&header.entries_object)
 		if intrinsics.atomic_load_explicit(&header.change_count, .Acquire) != before {
 			continue
 		}
-		if problem = header_problem(magic, version, count, byte_length, entries_object, entries); problem != .None {
+		if problem = header_problem(state, reserved, count, byte_length, entries_object, entries); problem != .None {
 			return {}, problem
 		}
-		return {magic = magic, version = version, change_count = before, entry_count = count, byte_length = byte_length, entries_object = entries_object}, .None
+		return {state = state, reserved = reserved, change_count = before, entry_count = count, byte_length = byte_length, entries_object = entries_object}, .None
 	}
 	return {}, .Never_Stable
 }
@@ -544,12 +555,13 @@ header_read :: proc "contextless" (memory: []u8, entries: Entries_Source) -> (ou
 // header_problem checks the fields of a header that a reader read once,
 // against the place of the entries that it holds.
 @(private = "file")
-header_problem :: proc "contextless" (magic, version, count: u32, byte_length: u64, entries_object: u32, entries: Entries_Source) -> Problem {
-	if magic != MAGIC {
-		return .Bad_Magic
+header_problem :: proc "contextless" (state_word, reserved, count: u32, byte_length: u64, entries_object: u32, entries: Entries_Source) -> Problem {
+	state, state_known := enum_word.member_of_word(Table_State, u64(state_word))
+	if !state_known || state != .Written {
+		return .Not_Written
 	}
-	if version != VERSION {
-		return .Bad_Version
+	if reserved != 0 {
+		return .Bad_Reserved
 	}
 	expected_bytes, fits := table_bytes_for(u64(count))
 	if !fits || byte_length != expected_bytes {
@@ -584,14 +596,14 @@ snapshot_take :: proc "contextless" (memory: []u8, entries: Entries_Source, snap
 			continue
 		}
 		// Header fields are read once: the copy uses these values and no later ones.
-		magic := intrinsics.volatile_load(&header.magic)
-		version := intrinsics.volatile_load(&header.version)
+		state := intrinsics.volatile_load(&header.state)
+		reserved := intrinsics.volatile_load(&header.reserved)
 		count = intrinsics.volatile_load(&header.entry_count)
 		byte_length := intrinsics.volatile_load(&header.byte_length)
 		entries_object := intrinsics.volatile_load(&header.entries_object)
 		// Only report a header validation error if change_count stayed equal
 		// to before; a torn read during a concurrent write must retry.
-		found := header_problem(magic, version, count, byte_length, entries_object, entries)
+		found := header_problem(state, reserved, count, byte_length, entries_object, entries)
 		if found == .None && u64(len(snapshot.entries)) < u64(count) {
 			found = .Too_Many_Entries
 		}

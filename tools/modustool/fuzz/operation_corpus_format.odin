@@ -12,6 +12,7 @@ import "modus:contract/call_outcome"
 import "modus:contract/enum_word"
 import "modus:contract/errors"
 import "modus:contract/operation"
+import "modus:contract/format_header"
 import "modus:contract/operation_sequence"
 
 // The folder of the corpus of the kernel operations, beside the folders of
@@ -25,16 +26,16 @@ OPERATION_REGRESSION_SEQUENCES_MOST :: 16
 // The bytes of the signature that a regression input keeps for its reader.
 OPERATION_REGRESSION_SIGNATURE_BYTES_MOST :: 512
 
-OPERATION_REGRESSION_MAGIC :: u64(0x5247_4552_5245_504F) // The bytes "OPERREGR".
-OPERATION_REGRESSION_FORMAT :: 1 // The format of the bytes. The reader refuses another.
+// A regression input starts with the row Operation_Regression of
+// format_header. The reader refuses another magic and another version.
 
 // The first bytes of a regression input. Then: the signature, the
 // sequences, each with its count of bytes, each part padded to 8 bytes, and
 // one Operation_Expectation_Record for each step of the last sequence that
 // ran, in the order of the steps.
 Operation_Regression_Header :: struct {
-	magic:             u64,
-	format:            u64,
+	format:            format_header.Header, // The row Operation_Regression.
+	reserved:          u32, // 0.
 	sequence_count:    u64, // 1 to OPERATION_REGRESSION_SEQUENCES_MOST.
 	signature_bytes:   u64, // At most OPERATION_REGRESSION_SIGNATURE_BYTES_MOST.
 	expectation_count: u64, // The steps of the last sequence that ran: at most its steps.
@@ -86,8 +87,8 @@ Operation_Regression :: struct {
 Operation_Regression_Problem :: enum u8 {
 	None,
 	Too_Small,         // Fewer bytes than the header.
-	Magic,             // It does not start with OPERATION_REGRESSION_MAGIC.
-	Format,            // Another format.
+	Magic,             // It does not start with the magic of the row Operation_Regression, or its reserved word is not 0.
+	Format,            // Another version of that row.
 	Sequence_Count,    // No sequence, or more than OPERATION_REGRESSION_SEQUENCES_MOST.
 	Signature_Bytes,   // A signature longer than OPERATION_REGRESSION_SIGNATURE_BYTES_MOST.
 	Expectation_Count, // More expectations than the steps of the last sequence.
@@ -133,9 +134,9 @@ operation_regression_read :: proc(bytes: []u8, allocator := context.allocator) -
 	}
 	copy(([^]u8)(&header)[:size_of(header)], bytes)
 	switch {
-	case header.magic != OPERATION_REGRESSION_MAGIC:
+	case format_header.header_check(header.format, .Operation_Regression).refusal == .Other_Magic || header.reserved != 0:
 		refusal.problem = .Magic
-	case header.format != OPERATION_REGRESSION_FORMAT:
+	case format_header.header_check(header.format, .Operation_Regression).refusal == .Other_Version:
 		refusal.problem = .Format
 	case header.sequence_count < 1 || header.sequence_count > OPERATION_REGRESSION_SEQUENCES_MOST:
 		refusal.problem = .Sequence_Count

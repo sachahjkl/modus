@@ -19,9 +19,10 @@ package font_outlines
 
 import "base:intrinsics"
 import "modus:contract/blake3"
+import "modus:contract/format_header"
 
-MAGIC :: u64(0x53454E494C54554F) // The bytes "OUTLINES".
-VERSION :: 1 // The version of the format. A reader refuses another.
+// The magic and the version are the row Font_Outlines of format_header:
+// the bytes "OUTLINES", then the version. A reader refuses another.
 HEADER_SIZE :: 64 // The bytes of `Header`.
 RECORD_SIZE :: 80 // The bytes of `Font_Record`.
 RECORDS_OFFSET :: HEADER_SIZE // The records follow the header.
@@ -147,8 +148,7 @@ SCRIPT_FALLBACK_PAST_CACHE_COUNT :: 2654 // The characters of script_fallback_pa
 
 // The first HEADER_SIZE bytes of the resource.
 Header :: struct {
-	magic:      u64, // MAGIC.
-	version:    u32, // VERSION.
+	format:     format_header.Header, // The row Font_Outlines of format_header.
 	font_count: u32, // The records: 1 to FONT_LIMIT, a property of the format.
 	file_size:  u64, // The bytes of the resource.
 	reserved:   [40]u8,
@@ -256,11 +256,13 @@ validate :: proc "contextless" (bytes: []u8, room: []Font_Record) -> (outlines: 
 	}
 	outlines.header = intrinsics.volatile_load((^Header)(raw_data(bytes)))
 	header := &outlines.header
-	if header.magic != MAGIC {
-		return {}, {kind = .Bad_Magic, value = header.magic, limit = MAGIC}
-	}
-	if header.version != VERSION {
-		return {}, {kind = .Bad_Version, value = u64(header.version), limit = VERSION}
+	reading := format_header.header_check(header.format, .Font_Outlines)
+	switch reading.refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
+		return {}, {kind = .Bad_Magic, value = transmute(u64)reading.found_magic, limit = transmute(u64)format_header.header_of(.Font_Outlines).magic}
+	case .Other_Version:
+		return {}, {kind = .Bad_Version, value = u64(reading.found_version), limit = u64(format_header.identity(.Font_Outlines).version)}
 	}
 	if header.file_size != u64(len(bytes)) {
 		return {}, {kind = .Bad_Size, value = header.file_size, limit = u64(len(bytes))}
@@ -402,7 +404,7 @@ resource_write :: proc "contextless" (fonts: []Font_Input, out: []u8) -> (size: 
 		cleared = 0
 	}
 	header := (^Header)(raw_data(out))
-	header^ = {magic = MAGIC, version = VERSION, font_count = u32(len(fonts)), file_size = u64(size)}
+	header^ = {format = format_header.header_of(.Font_Outlines), font_count = u32(len(fonts)), file_size = u64(size)}
 	records := ([^]Font_Record)(&out[RECORDS_OFFSET])[:len(fonts)]
 	place := RECORDS_OFFSET + len(fonts) * RECORD_SIZE
 	for font, index in fonts {

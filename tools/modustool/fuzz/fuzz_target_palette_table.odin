@@ -117,7 +117,7 @@ fuzz_palette_entries_check :: proc() -> Fuzz_Verdict {
 		}
 		return FUZZ_PASSED
 	}
-	if header.magic != palette_table.MAGIC || header.version != palette_table.VERSION || snapshot.entry_count != int(header.entry_count) || snapshot.generation != header.change_count {
+	if header.state != u32(palette_table.Table_State.Written) || header.reserved != 0 || snapshot.entry_count != int(header.entry_count) || snapshot.generation != header.change_count {
 		return fuzz_broken(.Contract, "snapshot_take accepts a header %v and gives %d entries of the generation %d", header, snapshot.entry_count, snapshot.generation)
 	}
 	copied := slice.to_bytes(snapshot.entries[:snapshot.entry_count])
@@ -294,7 +294,7 @@ fuzz_palette_entry_of :: proc(kind: palette_table.Entry_Kind, name: string, abou
 fuzz_palette_table_seeds :: proc(seeds: ^[dynamic][]u8) {
 	// A table of one entry of each kind.
 	seed_bytes, _ := palette_table.table_bytes_for(u64(len(palette_table.Entry_Kind)))
-	header := palette_table.Header{magic = palette_table.MAGIC, version = palette_table.VERSION, change_count = 4, entry_count = len(palette_table.Entry_Kind), byte_length = seed_bytes}
+	header := palette_table.Header{state = u32(palette_table.Table_State.Written), change_count = 4, entry_count = len(palette_table.Entry_Kind), byte_length = seed_bytes}
 	table := make([dynamic]u8)
 	append(&table, u8(Fuzz_Palette_Part.Entries))
 	append(&table, ..mem.ptr_to_bytes(&header))

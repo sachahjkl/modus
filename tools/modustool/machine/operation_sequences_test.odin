@@ -306,23 +306,22 @@ the_words_of_a_stop_tell_one_story :: proc(t: ^testing.T) {
 	results.end = 0
 }
 
-// A mailbox of another format, or with another magic, is refused: its
-// fields are at other places or mean other things. The format of this tool
-// is the last case.
+// A mailbox that is not ready, or whose state word names no state, or whose
+// reserved word is not 0, is refused. A ready mailbox is the last case.
 @(test)
-a_mailbox_of_another_format_is_refused :: proc(t: ^testing.T) {
-	header := operation_sequence.Mailbox_Header{magic = operation_sequence.MAILBOX_MAGIC}
-	for format in ([]u64{0, 1, operation_sequence.MAILBOX_FORMAT - 1, operation_sequence.MAILBOX_FORMAT + 1, max(u64)}) {
-		header.format = format
-		testing.expectf(t, !operation_mailbox_header_known(&header), "the format %d is refused", format)
+a_mailbox_that_is_not_ready_is_refused :: proc(t: ^testing.T) {
+	header: operation_sequence.Mailbox_Header
+	for state in ([]u64{u64(operation_sequence.Mailbox_State.Not_Ready), u64(max(operation_sequence.Mailbox_State)) + 1, max(u64)}) {
+		header.state = state
+		testing.expectf(t, !operation_mailbox_header_known(&header), "the state word %d is refused", state)
 	}
-	header.format = operation_sequence.MAILBOX_FORMAT
-	header.magic = operation_sequence.MAILBOX_MAGIC + 1
-	testing.expect(t, !operation_mailbox_header_known(&header), "another magic is refused")
-	header.magic = 0
-	testing.expect(t, !operation_mailbox_header_known(&header), "the magic 0 is refused")
-	header.magic = operation_sequence.MAILBOX_MAGIC
-	testing.expect(t, operation_mailbox_header_known(&header), "the magic and the format of this tool are known")
+	header.state = u64(operation_sequence.Mailbox_State.Ready)
+	for reserved in ([]u64{1, max(u64)}) {
+		header.reserved = reserved
+		testing.expectf(t, !operation_mailbox_header_known(&header), "the reserved word %d is refused", reserved)
+	}
+	header.reserved = 0
+	testing.expect(t, operation_mailbox_header_known(&header), "a ready mailbox is known")
 }
 
 // The oracles of a status: a word that names no status, an unknown

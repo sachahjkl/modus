@@ -4,6 +4,7 @@ package accessibility
 
 import "core:testing"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 
 @(private = "file")
 append_tree_text :: proc(tree: ^Semantic_Tree, s: string) -> (first: u32, count: u16) {
@@ -134,11 +135,18 @@ remote_tree_wire_round_trip_strips_protected_and_refuses_corruption :: proc(t: ^
 	_, dec_r = remote_tree_decode(bad_magic, &decoded)
 	testing.expect_value(t, dec_r, Remote_Tree_Wire_Refusal.Wire_Bad_Magic)
 
-	bad_ver := make([]u8, needed, context.temp_allocator)
-	copy(bad_ver, wire)
-	byte_order.write_u16_little_endian(bad_ver, 4, 99)
-	_, dec_r = remote_tree_decode(bad_ver, &decoded)
-	testing.expect_value(t, dec_r, Remote_Tree_Wire_Refusal.Wire_Unsupported_Version)
+	bad_magic[0] ~= 0xFF
+	bad_magic[7] ~= 0x01
+	_, dec_r = remote_tree_decode(bad_magic, &decoded)
+	testing.expect_value(t, dec_r, Remote_Tree_Wire_Refusal.Wire_Bad_Magic)
+
+	for version in ([]u32{0, format_header.identity(.Remote_Semantic_Tree).version - 1, format_header.identity(.Remote_Semantic_Tree).version + 1, max(u32)}) {
+		bad_ver := make([]u8, needed, context.temp_allocator)
+		copy(bad_ver, wire)
+		byte_order.write_u32_little_endian(bad_ver, format_header.VERSION_OFFSET, version)
+		_, dec_r = remote_tree_decode(bad_ver, &decoded)
+		testing.expect_value(t, dec_r, Remote_Tree_Wire_Refusal.Wire_Unsupported_Version)
+	}
 
 	// Protected leak crafted in wire node 3 (non-zero value_text_count) -> refused.
 	leak := make([]u8, needed, context.temp_allocator)

@@ -3,6 +3,7 @@ package recipes_core
 
 import "core:testing"
 import "modus:contract/blake3"
+import "modus:contract/format_header"
 import "modus:contract/object_cache"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/value_kinds"
@@ -120,9 +121,10 @@ a_damaged_realisation_in_the_store_is_refused_and_builds_nothing :: proc(t: ^tes
 		length: int,
 	} {
 		{0, -1}, // The magic.
-		{8, -1}, // A byte of the recipe hash.
-		{72, -1}, // The output kind.
-		{80, -1}, // The origin.
+		{format_header.VERSION_OFFSET, -1}, // The version.
+		{format_header.HEADER_SIZE, -1}, // A byte of the recipe hash.
+		{format_header.HEADER_SIZE + 2 * blake3.HASH_SIZE, -1}, // The output kind.
+		{format_header.HEADER_SIZE + 2 * blake3.HASH_SIZE + 8, -1}, // The origin.
 		{pr.REALISATION_OBJECT_HEAD_SIZE - 1, -1}, // The count of the output bytes, past one object of a cache.
 		{-1, pr.REALISATION_OBJECT_HEAD_SIZE - 1}, // Shorter than its head.
 		{-1, pr.REALISATION_OBJECT_HEAD_SIZE + 1}, // One byte more.
@@ -189,7 +191,7 @@ an_absent_or_damaged_output_builds_again :: proc(t: ^testing.T) {
 		case .Output_Longer:
 			output.length += 1
 		case .Head_Output_Hash:
-			head.bytes[40] ~= 0x41
+			head.bytes[format_header.HEADER_SIZE + blake3.HASH_SIZE] ~= 0x41
 		case .Head_Count:
 			head.bytes[pr.REALISATION_OBJECT_HEAD_SIZE - 8] ~= 0x01
 		}

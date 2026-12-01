@@ -28,7 +28,7 @@ import "modus:system"
 // The buffers of one guest build, made at its start from its plan and given
 // back at its end.
 Guest_Buffer :: enum u8 {
-	Input_Disk      = 0, // The read-only MODGBD1 disk of the inputs.
+	Input_Disk      = 0, // The read-only guest builder disk disk of the inputs.
 	Input_Staging   = 1, // The inputs read from the store before they are packed.
 	Output_Disk     = 2, // The blank writable disk of the output.
 	Kernel          = 3, // The kernel that the spec names, read from the store.

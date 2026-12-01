@@ -8,10 +8,11 @@ package wide_grants
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 
-// Format property: wire version of a headless wide-grant proof payload.
-HEADLESS_PROOF_VERSION :: u32(1)
+// The wire form of a proof starts with the row Headless_Proof of
+// format_header; the version field of a proof is the version of that row.
 
 // Format property: domain separation tag prepended to the canonical signing
 // bytes so a headless proof signature cannot collide with another record kind.
@@ -33,10 +34,10 @@ HEADLESS_PROOF_NONCE_BYTES :: 32
 HEADLESS_PROOF_SIGNING_BYTES :: len(HEADLESS_PROOF_DOMAIN_TAG) + 4 + 32 + 8 + HEADLESS_PROOF_KEY_BYTES + 8 + HEADLESS_PROOF_NONCE_BYTES + 8 + 8
 
 // Format property: exact serialized wire length of Headless_Wide_Grant_Proof:
-// version (4) + machine_id (32) + principal_id (8) + client_key (32) +
+// format header (12) + machine_id (32) + principal_id (8) + client_key (32) +
 // authorities_word (8) + nonce (32) + duration_ms (8) + issued_at_ms (8) +
-// host_public_key (32) + signature (64) = 228 bytes.
-HEADLESS_PROOF_WIRE_BYTES :: 4 + 32 + 8 + HEADLESS_PROOF_KEY_BYTES + 8 + HEADLESS_PROOF_NONCE_BYTES + 8 + 8 + HEADLESS_PROOF_KEY_BYTES + HEADLESS_PROOF_SIGNATURE_BYTES
+// host_public_key (32) + signature (64) = 236 bytes.
+HEADLESS_PROOF_WIRE_BYTES :: format_header.HEADER_SIZE + 32 + 8 + HEADLESS_PROOF_KEY_BYTES + 8 + HEADLESS_PROOF_NONCE_BYTES + 8 + 8 + HEADLESS_PROOF_KEY_BYTES + HEADLESS_PROOF_SIGNATURE_BYTES
 
 // Inline capacity: fixed ring of accepted nonces checked to refuse replays
 // without heap allocation.
@@ -264,9 +265,11 @@ headless_proof_encode :: proc "contextless" (
 	if len(out_bytes) < HEADLESS_PROOF_WIRE_BYTES {
 		return 0, .Buffer_Too_Small
 	}
-	offset := 0
-	byte_order.write_u32_little_endian(out_bytes, offset, proof.version)
-	offset += 4
+	if proof.version != format_header.identity(.Headless_Proof).version {
+		return 0, .Bad_Version
+	}
+	format_header.header_write(out_bytes, .Headless_Proof)
+	offset := format_header.HEADER_SIZE
 	copy(out_bytes[offset:][:32], proof.machine_id[:])
 	offset += 32
 	byte_order.write_u64_little_endian(out_bytes, offset, proof.principal_id)
@@ -294,9 +297,12 @@ headless_proof_decode :: proc "contextless" (bytes: []u8) -> (proof: Headless_Wi
 	if len(bytes) != HEADLESS_PROOF_WIRE_BYTES {
 		return {}, .Bad_Wire_Length
 	}
-	offset := 0
-	proof.version = byte_order.read_u32_little_endian(bytes, offset)
-	offset += 4
+	reading := format_header.header_read(bytes, .Headless_Proof)
+	if !format_header.accepted(reading) {
+		return {}, .Bad_Version
+	}
+	proof.version = reading.found_version
+	offset := format_header.HEADER_SIZE
 	copy(proof.machine_id[:], bytes[offset:][:32])
 	offset += 32
 	proof.principal_id = byte_order.read_u64_little_endian(bytes, offset)
@@ -338,7 +344,7 @@ headless_wide_grant_proof_verify :: proc "contextless" (
 	if verify_fn == nil {
 		return {}, .Missing_Verifier
 	}
-	if proof.version != HEADLESS_PROOF_VERSION {
+	if proof.version != format_header.identity(.Headless_Proof).version {
 		return {}, .Bad_Version
 	}
 	exp_machine := expected_machine_id

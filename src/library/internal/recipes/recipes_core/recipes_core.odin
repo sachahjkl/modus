@@ -26,6 +26,7 @@
 package recipes_core
 
 import "modus:contract/blake3"
+import "modus:contract/format_header"
 import "modus:contract/object_cache"
 import "modus:contract/byte_order"
 import pr "modus:contract/plans_recipes"
@@ -574,8 +575,9 @@ retention_scan :: proc "contextless" (state: ^Recipes_State, oldest: []Retention
 			if head_status == .Ok && len(head) == pr.REALISATION_OBJECT_HEAD_SIZE {
 				// The hashes are read as they are: a head that does not
 				// decode goes too.
-				copy(candidate.recipe_hash[:], head[8:8 + blake3.HASH_SIZE])
-				copy(candidate.output_hash[:], head[8 + blake3.HASH_SIZE:8 + 2 * blake3.HASH_SIZE])
+				hashes_at := format_header.HEADER_SIZE
+				copy(candidate.recipe_hash[:], head[hashes_at:][:blake3.HASH_SIZE])
+				copy(candidate.output_hash[:], head[hashes_at + blake3.HASH_SIZE:][:blake3.HASH_SIZE])
 				if retention_protected(state, candidate.output_hash) {
 					continue
 				}

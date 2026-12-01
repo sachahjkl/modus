@@ -1,6 +1,7 @@
 package fuzz
 
 import "core:fmt"
+import "modus:contract/format_header"
 import "core:mem"
 import "core:slice"
 import info "modus:contract/boot_info"
@@ -24,8 +25,7 @@ import "modustool:build"
 fuzz_description_write :: proc(security_version: u32, entries: []system_description.Entry) -> []u8 {
 	bytes := make([dynamic]u8, context.temp_allocator)
 	header := system_description.Header {
-		magic            = system_description.MAGIC,
-		version          = system_description.VERSION,
+		format            = format_header.header_of(.System_Description),
 		entry_count      = u32(len(entries)),
 		security_version = security_version,
 	}
@@ -81,7 +81,7 @@ fuzz_system_description_execute :: proc(input: []u8) -> Fuzz_Verdict {
 			return fuzz_broken(.Contract, "kernel_check accepts an empty kernel for an entry of %d bytes", list[0].size)
 		}
 	case .Size_Differs, .Hash_Differs:
-	case .Not_Valid, .Image_Not_Valid, .Count_Differs, .Name_Differs, .Kind_Differs, .Stated_Hash_Differs, .Outside_Image:
+	case .Not_Valid, .Image_Not_Valid, .Count_Differs, .Name_Differs, .Kind_Differs, .Stated_Hash_Differs, .Outside_Image, .Format_Version_Differs:
 		return fuzz_broken(.Contract, "kernel_check gives %v", check.fault)
 	}
 	if image_result := system_description.image_check(input, nil); image_result.fault != .Image_Not_Valid {

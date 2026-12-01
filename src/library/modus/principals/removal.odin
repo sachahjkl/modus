@@ -1,6 +1,7 @@
 package principals
 
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 
 // Durable state machine for self-removal of a named principal
@@ -23,11 +24,8 @@ import "modus:contract/enum_word"
 // reboot, creation advances the TPM pin from Free(g) to Active(B, g + 1).
 
 REMOVAL_OBJECT :: "principal_removing"
-REMOVAL_MAGIC :: "MODUSRMV"
-REMOVAL_FORMAT :: u32(1)
-
-REMOVAL_OFFSET_MAGIC :: 0 // 8 bytes
-REMOVAL_OFFSET_FORMAT :: 8 // u32
+// The record starts with the row Principal_Removal of format_header
+// ("MODUSRMV" and the version).
 REMOVAL_OFFSET_SLOT :: 12 // u32 (named principal slot >= 1)
 REMOVAL_OFFSET_STEP :: 16 // u8 (Removal_Step)
 REMOVAL_OFFSET_RESERVED :: 17 // 7 zero bytes
@@ -88,8 +86,7 @@ removal_record_encode :: proc "contextless" (record: Removal_Record, out: ^[REMO
 		return .Zero_Identifier
 	}
 	out^ = {}
-	copy(out^[REMOVAL_OFFSET_MAGIC:][:8], REMOVAL_MAGIC)
-	byte_order.write_u32_little_endian(out^[REMOVAL_OFFSET_FORMAT:], 0, REMOVAL_FORMAT)
+	format_header.header_write(out^[:], .Principal_Removal)
 	byte_order.write_u32_little_endian(out^[REMOVAL_OFFSET_SLOT:], 0, record.slot)
 	out^[REMOVAL_OFFSET_STEP] = u8(record.step)
 	byte_order.write_u64_little_endian(out^[REMOVAL_OFFSET_GENERATION:], 0, record.pin_generation)
@@ -102,10 +99,11 @@ removal_record_decode :: proc "contextless" (bytes: []u8) -> (record: Removal_Re
 	if len(bytes) != REMOVAL_RECORD_SIZE {
 		return {}, .Wrong_Size
 	}
-	if string(bytes[REMOVAL_OFFSET_MAGIC:][:8]) != REMOVAL_MAGIC {
+	switch format_header.header_read(bytes, .Principal_Removal).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, .Wrong_Magic
-	}
-	if byte_order.read_u32_little_endian(bytes[REMOVAL_OFFSET_FORMAT:], 0) != REMOVAL_FORMAT {
+	case .Other_Version:
 		return {}, .Wrong_Format
 	}
 	slot := byte_order.read_u32_little_endian(bytes[REMOVAL_OFFSET_SLOT:], 0)

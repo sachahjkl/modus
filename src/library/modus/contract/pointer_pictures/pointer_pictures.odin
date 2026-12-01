@@ -18,9 +18,10 @@
 package pointer_pictures
 
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 
-MAGIC :: u64(0x535245544E494F50) // The bytes "POINTERS".
-VERSION :: 2 // The version of the format. A reader refuses another.
+// The magic and the version are the row Pointer_Pictures of format_header:
+// the bytes "POINTERS", then the version. A reader refuses another.
 HEADER_SIZE :: 512 // The bytes of `Header`.
 SHAPE_ENTRY_SIZE :: 16 // The bytes of `Shape_Entry`.
 PICTURE_ENTRY_SIZE :: 32 // The bytes of `Picture_Entry`.
@@ -112,8 +113,7 @@ shape_name :: proc "contextless" (number: u32) -> string {
 
 // The first 512 bytes of a pointer theme file.
 Header :: struct {
-	magic:         u64, // MAGIC.
-	version:       u32, // VERSION.
+	format:        format_header.Header, // The row Pointer_Pictures of format_header.
 	shape_count:   u32, // The shape entries of one form.
 	picture_count: u32, // The picture entries.
 	form_count:    u32, // 1 or 2: the shape table holds shape_count entries for each form, the dark form first.
@@ -270,11 +270,13 @@ validate :: proc "contextless" (file: []u8) -> Problem {
 		return problem_of(.Not_Aligned, .File, .Address, 0, u64(uintptr(raw_data(file)) % 8), 0)
 	}
 	head := (^Header)(raw_data(file))^ // A copy: the checks and the reads after them see one value.
-	if head.magic != MAGIC {
-		return problem_of(.Wrong_Magic, .Header, .Magic, 0, head.magic, MAGIC)
-	}
-	if head.version != VERSION {
-		return problem_of(.Wrong_Version, .Header, .Version, 0, u64(head.version), VERSION)
+	reading := format_header.header_check(head.format, .Pointer_Pictures)
+	switch reading.refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
+		return problem_of(.Wrong_Magic, .Header, .Magic, 0, transmute(u64)reading.found_magic, transmute(u64)format_header.header_of(.Pointer_Pictures).magic)
+	case .Other_Version:
+		return problem_of(.Wrong_Version, .Header, .Version, 0, u64(reading.found_version), u64(format_header.identity(.Pointer_Pictures).version))
 	}
 	if head.file_size != u64(len(file)) {
 		return problem_of(.Wrong_Size, .Header, .File_Size, 0, head.file_size, u64(len(file)))

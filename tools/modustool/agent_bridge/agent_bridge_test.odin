@@ -973,7 +973,7 @@ test_wire_command_modab1_roundtrips_and_adversarial_frames :: proc(t: ^testing.T
 	resp_json = bridge_handle_json_line(&bridge, wire_json_req(10, encode_cmd_hex(t, &wrong_grant_frame)))
 	expect_json_error(t, resp_json, .Refused, contract.bridge_refusal_outcome(contract.Bridge_Refusal.Wide_Grant_Not_Active), .Wide_Grant_Not_Active)
 
-	// Malformed hex and corrupted MODAB1 wire frames
+	// Malformed hex and corrupted agent bridge wire frames
 	resp_json = bridge_handle_json_line(&bridge, `{"jsonrpc":"2.0","id":11,"method":"wire_command","params":{"frame_hex":"not-hex!!"}}`)
 	expect_json_error(t, resp_json, .Invalid_Params, contract.bridge_refusal_outcome(contract.Bridge_Refusal.Bad_Header), .Bad_Header)
 
@@ -995,7 +995,7 @@ test_wire_command_modab1_roundtrips_and_adversarial_frames :: proc(t: ^testing.T
 
 	// Non-zero reserved word
 	bad_reserved := raw_buf
-	byte_order.write_u32_little_endian(bad_reserved[:], 80, 1)
+	byte_order.write_u32_little_endian(bad_reserved[:], 84, 1)
 	_, request_state, outcome, ref = bridge_handle_wire_frame(&bridge, bad_reserved[:written], resp_out[:])
 	testing.expect(t, request_state == .Ended && outcome == .Argument_Refused)
 	testing.expect_value(t, ref, contract.Bridge_Refusal.Bad_Header)
@@ -1009,7 +1009,7 @@ test_wire_command_modab1_roundtrips_and_adversarial_frames :: proc(t: ^testing.T
 
 	// Unknown command word
 	bad_cmd := raw_buf
-	byte_order.write_u32_little_endian(bad_cmd[:], 8, 99)
+	byte_order.write_u32_little_endian(bad_cmd[:], 12, 99)
 	_, request_state, outcome, ref = bridge_handle_wire_frame(&bridge, bad_cmd[:written], resp_out[:])
 	testing.expect(t, request_state == .Ended && outcome == .Argument_Refused)
 	testing.expect_value(t, ref, contract.Bridge_Refusal.Unknown_Command)

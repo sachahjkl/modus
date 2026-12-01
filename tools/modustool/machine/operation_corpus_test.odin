@@ -5,6 +5,7 @@ import "core:os"
 import "core:slice"
 import "core:strings"
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import "modus:contract/operation"
@@ -87,8 +88,14 @@ a_damaged_regression_input_is_refused :: proc(t: ^testing.T) {
 	record :: fuzz.Operation_Expectation_Record
 	_ = expect_refused(t, nil, .Too_Small, -1)
 	_ = expect_refused(t, bytes[:size_of(header) - 1], .Too_Small, -1)
-	_ = expect_refused(t, with_word(bytes, int(offset_of(header, magic)), fuzz.OPERATION_REGRESSION_MAGIC + 1), .Magic, -1)
-	_ = expect_refused(t, with_word(bytes, int(offset_of(header, format)), fuzz.OPERATION_REGRESSION_FORMAT + 1), .Format, -1)
+	_ = expect_refused(t, with_word(bytes, 0, 0), .Magic, -1)
+	_ = expect_refused(t, with_word(bytes, 0, max(u64)), .Magic, -1)
+	current_version := u64(format_header.identity(.Operation_Regression).version)
+	for version in ([]u64{0, current_version - 1, current_version + 1, u64(max(u32))}) {
+		// The version and the reserved word after it share one word: the reserved word stays 0.
+		_ = expect_refused(t, with_word(bytes, format_header.VERSION_OFFSET, version), .Format, -1)
+	}
+	_ = expect_refused(t, with_word(bytes, format_header.VERSION_OFFSET, current_version | 1 << 32), .Magic, -1)
 	_ = expect_refused(t, with_word(bytes, int(offset_of(header, sequence_count)), 0), .Sequence_Count, -1)
 	_ = expect_refused(t, with_word(bytes, int(offset_of(header, sequence_count)), fuzz.OPERATION_REGRESSION_SEQUENCES_MOST + 1), .Sequence_Count, -1)
 	_ = expect_refused(t, with_word(bytes, int(offset_of(header, sequence_count)), max(u64)), .Sequence_Count, -1)
@@ -110,7 +117,7 @@ a_damaged_regression_input_is_refused :: proc(t: ^testing.T) {
 	count_offset := size_of(header) + padded(len(TEST_SIGNATURE))
 	_ = expect_refused(t, with_word(bytes, count_offset, operation_sequence.SEQUENCE_BYTES_MOST + 1), .Size, 0)
 	_ = expect_refused(t, with_word(bytes, count_offset, max(u64)), .Size, 0)
-	damaged_sequence := expect_refused(t, with_word(bytes, count_offset + 8, operation_sequence.MAGIC + 1), .Sequence, 0)
+	damaged_sequence := expect_refused(t, with_word(bytes, count_offset + 8, 0), .Sequence, 0)
 	testing.expect_value(t, damaged_sequence.sequence_refusal.problem, operation_sequence.Problem.Magic)
 	second := len(bytes) - size_of(record)
 	first := second - size_of(record)
@@ -332,7 +339,7 @@ the_corpus_of_the_operations_has_its_form :: proc(t: ^testing.T) {
 	_, written := fuzz.fuzz_input_write(regression_folder, bytes)
 	testing.expect(t, written)
 	testing.expect_value(t, len(fuzz.fuzz_corpus_problems(root, fuzz.fuzz_targets())), 0)
-	_, damaged := fuzz.fuzz_input_write(regression_folder, with_word(bytes, int(offset_of(fuzz.Operation_Regression_Header, magic)), 0))
+	_, damaged := fuzz.fuzz_input_write(regression_folder, with_word(bytes, 0, 0))
 	testing.expect(t, damaged)
 	testing.expect_value(t, len(fuzz.fuzz_corpus_problems(root, fuzz.fuzz_targets())), 1)
 	testing.expect(t, foundation.make_folder(strings.concatenate({root, "/", fuzz.OPERATION_CORPUS_NAME, "/other"}, context.temp_allocator)))

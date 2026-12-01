@@ -86,7 +86,7 @@ Failure :: enum {
 	None, // No failure.
 	Device, // A read failed on the device.
 	Wrong, // A node has a wrong check: `failed_block` names it.
-	Damaged, // A node breaks a rule of the format (its magic, its level, its count, the block of each child, the order of its keys): `failed_block` names it, or is 0 when the damage is a root or a reference with no node.
+	Damaged, // A node breaks a rule of the format (its kind, its level, its count, the block of each child, the order of its keys): `failed_block` names it, or is 0 when the damage is a root or a reference with no node.
 	Full, // The pool has no free slot, or a tree would pass DEPTH_LIMIT levels.
 	Write, // The writer gave no block.
 }
@@ -232,13 +232,13 @@ copy_bytes :: #force_inline proc "contextless" (to, from: []u8) {
 	copy(to, from)
 }
 
-// node_valid checks the rules of the format for a node: its magic, its
+// node_valid checks the rules of the format for a node: its kind, its
 // level, its count, the block of each child, and the order of its keys.
 // When `encrypted` is true (keyless walk of an encrypted store), key bytes
 // are ciphertext so key-order checking is skipped.
 node_valid :: proc "contextless" (bytes: ^Block, shape: Shape, encrypted := false) -> bool {
 	head := header(bytes)
-	if head.magic != format.NODE_MAGIC || head.level >= DEPTH_LIMIT || head.count == 0 || int(head.count) > capacity_of(shape, head.level) {
+	if head.kind != u32(format.Block_Kind.Tree_Node) || head.level >= DEPTH_LIMIT || head.count == 0 || int(head.count) > capacity_of(shape, head.level) {
 		return false
 	}
 	// A node of the disk names its children by their blocks. A child with
@@ -385,7 +385,7 @@ slot_new :: proc "contextless" (work: ^Work, level: u32) -> int {
 	slot.state = .Dirty
 	head := header(&slot.bytes)
 	head.level = level
-	head.magic = format.NODE_MAGIC
+	head.kind = u32(format.Block_Kind.Tree_Node)
 	return index
 }
 

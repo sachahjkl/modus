@@ -464,9 +464,13 @@ Store_Pages_Damaged :: struct {
 	pages: u64,
 }
 
-// The disk holds a root of an earlier format, and none of this one.
-@(log_fact = "storage: the disk holds an earlier format of the storage service, which this service does not read: the service keeps the disk as it is, and serves nothing")
-Disk_Of_An_Older_Format :: struct {}
+// The disk holds a root of another version of the format, and none of
+// this one.
+@(log_fact = "storage: the disk holds version {found_version} of the format of the data disk, and this service reads version {expected_version} only: the service keeps the disk as it is, and serves nothing")
+Disk_Of_Another_Format_Version :: struct {
+	found_version:    u64,
+	expected_version: u64,
+}
 
 // The open found no valid root.
 @(log_fact = "storage: no valid root on the disk: the service keeps the disk as it is, and serves nothing")

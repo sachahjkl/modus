@@ -4,6 +4,7 @@ package operation_sequence
 
 import "core:slice"
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/byte_order"
 import "modus:contract/operation"
 
@@ -101,14 +102,14 @@ check_refuses_a_damaged_header :: proc(t: ^testing.T) {
 	expect_refusal(t, bytes[:0], .Too_Small, -1, -1)
 	expect_refusal(t, bytes[:1], .Too_Small, -1, -1)
 	expect_refusal(t, bytes[:HEADER_SIZE - 1], .Too_Small, -1, -1)
-	magic := int(offset_of(Header_Record, magic))
-	expect_refusal(t, set_u64(bytes, magic, MAGIC + 1), .Magic, -1, -1)
-	expect_refusal(t, set_u64(bytes, magic, 0), .Magic, -1, -1)
-	expect_refusal(t, set_u64(bytes, magic, max(u64)), .Magic, -1, -1)
-	format := int(offset_of(Header_Record, format))
-	expect_refusal(t, set_u32(bytes, format, 0), .Format, -1, -1)
-	expect_refusal(t, set_u32(bytes, format, FORMAT + 1), .Format, -1, -1)
-	expect_refusal(t, set_u32(bytes, format, max(u32)), .Format, -1, -1)
+	expect_refusal(t, set_u64(bytes, 0, 0), .Magic, -1, -1)
+	expect_refusal(t, set_u64(bytes, 0, max(u64)), .Magic, -1, -1)
+	version := int(format_header.VERSION_OFFSET)
+	current := format_header.identity(.Operation_Sequence).version
+	expect_refusal(t, set_u32(bytes, version, 0), .Format, -1, -1)
+	expect_refusal(t, set_u32(bytes, version, current - 1), .Format, -1, -1)
+	expect_refusal(t, set_u32(bytes, version, current + 1), .Format, -1, -1)
+	expect_refusal(t, set_u32(bytes, version, max(u32)), .Format, -1, -1)
 	steps := int(offset_of(Header_Record, step_count))
 	expect_refusal(t, set_u16(bytes, steps, STEPS_MOST + 1), .Step_Count, -1, -1)
 	expect_refusal(t, set_u16(bytes, steps, max(u16)), .Step_Count, -1, -1)

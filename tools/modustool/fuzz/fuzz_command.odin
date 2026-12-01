@@ -87,7 +87,7 @@ fuzz_child_start :: proc(binary: string, mode: Fuzz_Child_Mode, target: ^Fuzz_Ta
 		fmt.eprintfln("modustool: cannot make the mailbox %s", mailbox_path)
 		return {}, false
 	}
-	mailbox.magic = FUZZ_MAILBOX_MAGIC
+	mailbox.setup = u64(Fuzz_Mailbox_Setup.Made)
 	child.mailbox = mailbox
 	error_file, open_error := os.open(child.error_path, {.Write, .Create, .Trunc}, os.Permissions_Default_File)
 	if open_error != nil {

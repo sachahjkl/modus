@@ -117,7 +117,7 @@ cb_lesson3_blocks := [3]Tutorial_Slide_Block {
 	},
 	{
 		heading = "Content-Addressed Inputs via here()",
-		body    = "`here()` evaluates to the canonical `MODTREE2` BLAKE3 hash of\nthe lexicon store (`\"calc\"`). Pinning `catalog.modules.*` fixes\nthe exact compiler, assembler, host, and builder binaries.",
+		body    = "`here()` evaluates to the canonical `content tree` BLAKE3 hash of\nthe lexicon store (`\"calc\"`). Pinning `catalog.modules.*` fixes\nthe exact compiler, assembler, host, and builder binaries.",
 	},
 	{
 		heading = "Recipes and Scoped Lexicon Consoles",
@@ -146,7 +146,7 @@ cb_lesson3_code := [13]string {
 cb_lesson4_blocks := [3]Tutorial_Slide_Block {
 	{
 		heading = "Freeze and Ingest the Source Tree",
-		body    = "`\"calc\" |> recipes.ingest_tree` hashes every file and directory\nin sorted byte order into canonical `MODTREE2` nodes and stores\nthem in `recipes`, returning the exact `here()` tree hash.",
+		body    = "`\"calc\" |> recipes.ingest_tree` hashes every file and directory\nin sorted byte order into canonical `content tree` nodes and stores\nthem in `recipes`, returning the exact `here()` tree hash.",
 	},
 	{
 		heading = "Sandboxed Local Build (No_Clock)",
@@ -162,7 +162,7 @@ cb_lesson4_blocks := [3]Tutorial_Slide_Block {
 cb_lesson4_code := [13]string {
 	"tree = \"calc\" |> recipes.ingest_tree",
 	"tree",
-	"// canonical MODTREE2 hash of calc/",
+	"// canonical content tree hash of calc/",
 	"",
 	"pkg = \"calc\"",
 	"  |> recipes.build_lexicon(\"build_only\")",
@@ -249,7 +249,7 @@ cb_recap_blocks := [3]Tutorial_Slide_Block {
 	},
 	{
 		heading = "Cryptographic Cache & Reproducibility",
-		body    = "Content-addressed `MODTREE2` trees, `No_Clock` sandboxes, and\nin-OS `recipes.publish` over QUIC let any machine fetch signed\nrealisations or verify byte-for-byte agreement independently.",
+		body    = "Content-addressed `content tree` trees, `No_Clock` sandboxes, and\nin-OS `recipes.publish` over QUIC let any machine fetch signed\nrealisations or verify byte-for-byte agreement independently.",
 	},
 	{
 		heading = "Verified Delivery and Versioned Source",
@@ -350,7 +350,7 @@ course_building_chapter_cards := [8]Tutorial_Chapter_Card {
 		accent        = .System,
 		kicker        = "LESSON 4  |  CONTENT-ADDRESSED BUILDS",
 		title         = "Ingesting Source Trees and Sandboxed Local Builds",
-		subtitle      = "Freeze a lexicon tree into `MODTREE2` nodes, build in a `No_Clock` sandbox, and query typed provenance.",
+		subtitle      = "Freeze a lexicon tree into `content tree` nodes, build in a `No_Clock` sandbox, and query typed provenance.",
 		two_panel     = true,
 		left_heading  = "HOW IT WORKS & WHY",
 		left_blocks   = cb_lesson4_blocks[:],
@@ -510,13 +510,13 @@ course_building_captions := [28]Tutorial_Caption {
 		accent   = .System,
 		kicker   = "LESSON 4  |  CONTENT-ADDRESSED INGESTION",
 		heading  = "`tree = \"calc\" |> recipes.ingest_tree` freezes the source store into `recipes`",
-		body     = "Every file in `\"calc\"` (`main.c`, `lexicon.lex`) is hashed in sorted byte order into canonical `MODTREE2` nodes.\nEvaluating `tree` on the next line displays the exact 64-hex `here()` root digest stored in `recipes`.",
+		body     = "Every file in `\"calc\"` (`main.c`, `lexicon.lex`) is hashed in sorted byte order into canonical `content tree` nodes.\nEvaluating `tree` on the next line displays the exact 64-hex `here()` root digest stored in `recipes`.",
 	},
 	{
 		cue_name = "cb.l4_ingest",
 		accent   = .System,
-		kicker   = "LESSON 4  |  CANONICAL MODTREE2 DIGEST",
-		heading  = "`tree` holds the canonical `MODTREE2` root hash of `\"calc\"`",
+		kicker   = "LESSON 4  |  CANONICAL content tree DIGEST",
+		heading  = "`tree` holds the canonical `content tree` root hash of `\"calc\"`",
 		body     = "Changing even one byte of `main.c` or `lexicon.lex` produces a different `here()` hash and a fresh recipe identity.\nNext, `pkg = \"calc\" |> recipes.build_lexicon(\"build_only\")` evaluates `lexicon.lex` and compiles in a sandbox.",
 	},
 	{
@@ -552,7 +552,7 @@ course_building_captions := [28]Tutorial_Caption {
 		accent   = .Process,
 		kicker   = "LESSON 5  |  SIGNED QUIC UPLOAD COMPLETE",
 		heading  = "`pub` confirms uploaded objects, bytes transferred, and the Ed25519 signer",
-		body     = "`recipes.publish` uploaded the compiled `.module` blob before its parent `MODTREE2` tree, then the signed realisation.\nThe `Publish_Result` record reports `objects_uploaded`, `objects_skipped`, `bytes_uploaded`, and `signer`.",
+		body     = "`recipes.publish` uploaded the compiled `.module` blob before its parent `content tree` tree, then the signed realisation.\nThe `Publish_Result` record reports `objects_uploaded`, `objects_skipped`, `bytes_uploaded`, and `signer`.",
 	},
 	{
 		cue_name = "cb.l5_verify",

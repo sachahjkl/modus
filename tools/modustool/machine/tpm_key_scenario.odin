@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sync"
+import "modus:contract/format_header"
 import format "modus:contract/store"
 import "modus:principals"
 import "internal:storage/storage_mount"
@@ -698,7 +699,7 @@ tpm_key_changed_ticket_disk_write :: proc() -> bool {
 			record = item.bytes
 		}
 	}
-	if len(record) != principals.MACHINE_TPM_FILE_SIZE || string(record[:8]) != principals.MACHINE_TPM_MAGIC {
+	if len(record) != principals.MACHINE_TPM_FILE_SIZE || string(record[:8]) != format_header.identity(.Machine_Tpm_Record).magic {
 		fmt.eprintfln("modustool: test failed: %s holds no record of a machine key sealed by the TPM in the store %s (%d bytes)", TEST_TPM_KEY_DISK, UNLOCK_STORE, len(record))
 		return false
 	}
@@ -754,7 +755,7 @@ principal_file_parts_read :: proc() -> (parts: Principal_File_Parts, ok: bool) {
 			file = item.bytes
 		}
 	}
-	if len(file) != principals.PRINCIPAL_TPM_FILE_SIZE || string(file[:len(principals.PRINCIPAL_TPM_MAGIC)]) != principals.PRINCIPAL_TPM_MAGIC {
+	if len(file) != principals.PRINCIPAL_TPM_FILE_SIZE || string(file[:format_header.MAGIC_SIZE]) != format_header.identity(.Principal_Tpm_File).magic {
 		fmt.eprintfln("modustool: test failed: %s holds no file of a named principal sealed by the TPM in the store %s (%d bytes)", TEST_TPM_PRINCIPAL_DISK, UNLOCK_STORE, len(file))
 		return {}, false
 	}

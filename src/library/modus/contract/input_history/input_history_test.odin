@@ -84,11 +84,13 @@ reader_refuses_corrupt_headers :: proc(t: ^testing.T) {
 	}
 
 	bad_cases := [?]proc(h: ^History_Header) {
-		proc(h: ^History_Header) { h.magic = 0 },
-		proc(h: ^History_Header) { h.magic ~= 1 },
-		proc(h: ^History_Header) { h.version = 0 },
-		proc(h: ^History_Header) { h.version = HISTORY_VERSION + 1 },
-		proc(h: ^History_Header) { h.version = max(u32) },
+		proc(h: ^History_Header) { h.format.magic = {} },
+		proc(h: ^History_Header) { h.format.magic[0] ~= 1 },
+		proc(h: ^History_Header) { h.format.magic[7] ~= 1 },
+		proc(h: ^History_Header) { h.format.version = 0 },
+		proc(h: ^History_Header) { h.format.version -= 1 },
+		proc(h: ^History_Header) { h.format.version += 1 },
+		proc(h: ^History_Header) { h.format.version = max(u32) },
 		proc(h: ^History_Header) { h.flags = 1 },
 		proc(h: ^History_Header) { h.capacity_bytes = 4096 - size_of(History_Header) + 1 },
 		proc(h: ^History_Header) { h.capacity_bytes = max(u64) },

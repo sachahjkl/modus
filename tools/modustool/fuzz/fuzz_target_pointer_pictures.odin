@@ -1,5 +1,6 @@
 package fuzz
 
+import "modus:contract/format_header"
 import "core:mem"
 import "modus:contract/pointer_pictures"
 
@@ -83,8 +84,7 @@ fuzz_pointer_theme_write :: proc(form_count: int, frames: int) -> []u8 {
 	pixel_offset := pointer_pictures.pixel_offset_for(u64(len(shapes) * form_count), u64(len(pictures)))
 	file := make([]u8, pixel_offset + pixel_size)
 	header := pointer_pictures.Header {
-		magic         = pointer_pictures.MAGIC,
-		version       = pointer_pictures.VERSION,
+		format         = format_header.header_of(.Pointer_Pictures),
 		shape_count   = len(shapes),
 		picture_count = u32(len(pictures)),
 		form_count    = u32(form_count),

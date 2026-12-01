@@ -3,11 +3,11 @@
 // src/md/features/record_and_replay.md).
 package machine
 
-import "core:encoding/endian"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "modus:contract/blake3"
+import "modus:contract/format_header"
 import "modus:contract/input_history"
 import "modus:contract/replay_engine"
 import "modustool:build"
@@ -73,18 +73,14 @@ replay_history_path_for :: proc(folder, part_name, process_name: string, allocat
 	return fmt.aprintf("%s/replay_%s_%s.history", clean_folder, part_name, process_name, allocator = allocator), true
 }
 
-// replay_is_kernel_history reports whether raw starts with the kernel
-// input_history magic ("MODUSHIS").
+// replay_is_kernel_history reports whether raw starts with the magic of the
+// row Input_History of format_header. The version is checked by the reader.
 replay_is_kernel_history :: proc(raw: []u8) -> bool {
-	if len(raw) < size_of(u64) {
-		return false
-	}
-	magic, ok := endian.get_u64(raw[:8], .Little)
-	return ok && magic == input_history.HISTORY_MAGIC
+	return len(raw) >= format_header.MAGIC_SIZE && string(raw[:format_header.MAGIC_SIZE]) == format_header.identity(.Input_History).magic
 }
 
 // replay_diagnose_kernel_history validates every header and record of a raw
-// kernel input_history buffer ("MODUSHIS") through the contract borders and
+// kernel input_history buffer through the contract borders and
 // reports clean completion or exact divergence details.
 replay_diagnose_kernel_history :: proc(raw: []u8) -> (report: Replay_Diagnosis, refusal: replay_engine.Replay_Refusal) {
 	reader, opened := input_history.history_reader_open(raw)
@@ -183,8 +179,8 @@ replay_diagnose_kernel_history :: proc(raw: []u8) -> (report: Replay_Diagnosis, 
 	return report, .None
 }
 
-// replay_diagnose_history decodes raw (either a kernel "MODUSHIS" input
-// history or a "MODREPL1" Replay_History_Index) and checks for clean
+// replay_diagnose_history decodes raw (either a kernel input history or a
+// Replay_History_Index) and checks for clean
 // completion or divergence, recording the nearest checkpoint before the first
 // divergence when checkpoints are present.
 replay_diagnose_history :: proc(raw: []u8, observed: []replay_engine.Replay_Observed_Step = nil) -> (report: Replay_Diagnosis, refusal: replay_engine.Replay_Refusal) {
@@ -298,13 +294,12 @@ replay_extract_kernel_history_from_memory_file :: proc(memory_file_path: string,
 			break
 		}
 		for offset := 0; offset + size_of(input_history.History_Header) <= read_count; offset += int(page_size) {
-			magic, magic_ok := endian.get_u64(chunk[offset:offset + 8], .Little)
-			if !magic_ok || magic != input_history.HISTORY_MAGIC {
+			if !replay_is_kernel_history(chunk[offset:read_count]) {
 				continue
 			}
 			header: input_history.History_Header
 			copy(([^]u8)(&header)[:size_of(header)], chunk[offset:offset + size_of(header)])
-			if header.version != input_history.HISTORY_VERSION || header.flags != 0 || header.module_hash != module_hash {
+			if !format_header.accepted(format_header.header_check(header.format, .Input_History)) || header.flags != 0 || header.module_hash != module_hash {
 				continue
 			}
 			if header.capacity_bytes < input_history.MIN_HISTORY_BUFFER_BYTES - size_of(input_history.History_Header) || header.capacity_bytes > REPLAY_KERNEL_HISTORY_MAX_BYTES {

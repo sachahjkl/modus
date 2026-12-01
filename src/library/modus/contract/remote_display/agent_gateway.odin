@@ -8,6 +8,7 @@
 package remote_display
 
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 
 // ============================================================================
@@ -596,12 +597,12 @@ display_token_verify_and_renew :: proc "contextless" (
 // 3. Shared WebTransport / WebSocket binary gateway framing
 // ============================================================================
 
-// Wire header constants shared identically by WebTransport streams and
-// WebSocket binary messages.
-GATEWAY_FRAME_MAGIC_0 :: u8('M')
-GATEWAY_FRAME_MAGIC_1 :: u8('G')
-GATEWAY_FRAME_VERSION :: u8(1)
-GATEWAY_FRAME_HEADER_SIZE :: 16
+// Wire header shared identically by WebTransport streams and WebSocket
+// binary messages: the row Remote_Display_Gateway_Frame of format_header,
+// the transport, the kind, the flags, a zero byte, the sequence and the
+// length of the payload. A display token crosses inside the payload of
+// a headed frame, so the token has no format header of its own.
+GATEWAY_FRAME_HEADER_SIZE :: format_header.HEADER_SIZE + 4 + 4 + 4
 
 // Largest payload carried in one gateway frame: accommodates any valid
 // remote_display wire record (Record_Header + SERVICE_BODY_LIMIT).
@@ -703,15 +704,13 @@ gateway_frame_encode :: proc "contextless" (
 		return 0, .Buffer_Too_Small
 	}
 
-	out_bytes[0] = GATEWAY_FRAME_MAGIC_0
-	out_bytes[1] = GATEWAY_FRAME_MAGIC_1
-	out_bytes[2] = GATEWAY_FRAME_VERSION
-	out_bytes[3] = u8(transport)
-	out_bytes[4] = u8(kind)
-	out_bytes[5] = flags_word
-	byte_order.write_u16_little_endian(out_bytes, 6, 0)
-	byte_order.write_u32_little_endian(out_bytes, 8, header.sequence)
-	byte_order.write_u32_little_endian(out_bytes, 12, u32(len(payload)))
+	format_header.header_write(out_bytes, .Remote_Display_Gateway_Frame)
+	out_bytes[12] = u8(transport)
+	out_bytes[13] = u8(kind)
+	out_bytes[14] = flags_word
+	out_bytes[15] = 0
+	byte_order.write_u32_little_endian(out_bytes, 16, header.sequence)
+	byte_order.write_u32_little_endian(out_bytes, 20, u32(len(payload)))
 	if len(payload) > 0 {
 		copy(out_bytes[GATEWAY_FRAME_HEADER_SIZE:], payload)
 	}
@@ -728,30 +727,30 @@ gateway_frame_decode :: proc "contextless" (
 	if len(frame_bytes) < GATEWAY_FRAME_HEADER_SIZE {
 		return {}, nil, .Truncated
 	}
-	if frame_bytes[0] != GATEWAY_FRAME_MAGIC_0 || frame_bytes[1] != GATEWAY_FRAME_MAGIC_1 {
+	switch format_header.header_read(frame_bytes, .Remote_Display_Gateway_Frame).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, nil, .Bad_Magic
-	}
-	if frame_bytes[2] != GATEWAY_FRAME_VERSION {
+	case .Other_Version:
 		return {}, nil, .Unsupported_Version
 	}
-	transport, transport_ok := gateway_transport_of_word(u64(frame_bytes[3]))
+	transport, transport_ok := gateway_transport_of_word(u64(frame_bytes[12]))
 	if !transport_ok {
 		return {}, nil, .Unknown_Transport
 	}
-	kind, kind_ok := gateway_frame_kind_of_word(u64(frame_bytes[4]))
+	kind, kind_ok := gateway_frame_kind_of_word(u64(frame_bytes[13]))
 	if !kind_ok {
 		return {}, nil, .Unknown_Kind
 	}
-	flags, flags_ok := gateway_frame_flags_of_word(frame_bytes[5])
+	flags, flags_ok := gateway_frame_flags_of_word(frame_bytes[14])
 	if !flags_ok {
 		return {}, nil, .Invalid_Flags
 	}
-	reserved := byte_order.read_u16_little_endian(frame_bytes, 6)
-	if reserved != 0 {
+	if frame_bytes[15] != 0 {
 		return {}, nil, .Non_Zero_Reserved
 	}
-	sequence := byte_order.read_u32_little_endian(frame_bytes, 8)
-	payload_length := byte_order.read_u32_little_endian(frame_bytes, 12)
+	sequence := byte_order.read_u32_little_endian(frame_bytes, 16)
+	payload_length := byte_order.read_u32_little_endian(frame_bytes, 20)
 	if payload_length > GATEWAY_FRAME_PAYLOAD_LIMIT {
 		return {}, nil, .Payload_Too_Large
 	}

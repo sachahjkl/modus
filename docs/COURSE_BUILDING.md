@@ -104,7 +104,7 @@ in
 Every piece has one explicit role:
 
 - **`let ... in`** binds reusable local records (`default_build`, `release_build`) inside the pure declaration.
-- **`here()`** resolves to the canonical `MODTREE2` BLAKE3 hash of the lexicon's source tree (`"calc"`). Changing even one byte of `main.c` changes `here()` and therefore changes the recipe hash.
+- **`here()`** resolves to the canonical `MODTREEC` BLAKE3 hash of the lexicon's source tree (`"calc"`). Changing even one byte of `main.c` changes `here()` and therefore changes the recipe hash.
 - **`2 MiB` and `default_build with { heap = 4 MiB }`** attach checked size units directly to numbers and override record fields strictly (misspelled field names refuse during evaluation).
 - **`catalog.modules.*`** pins the exact BLAKE3 hashes of `c_builder`, `c_compiler`, `assemble`, and `host` from the system catalog (`catalog.lex`).
 - **`recipe(catalog.modules.c_builder, release_build)`** constructs a content-addressed build recipe naming its exact builder module, inputs, and arguments.
@@ -124,7 +124,7 @@ pkg.recipe |> recipes.provenance
 
 What happens internally:
 
-1. **`recipes.ingest_tree`** walks the `"calc"` store recursively in sorted byte order, hashes every file and canonical `MODTREE2` directory node, uploads them into `recipes` via `recipes.put_memory`, and returns the 64-hex root tree hash.
+1. **`recipes.ingest_tree`** walks the `"calc"` store recursively in sorted byte order, hashes every file and canonical `MODTREEC` directory node, uploads them into `recipes` via `recipes.put_memory`, and returns the 64-hex root tree hash.
 2. **`recipes.build_lexicon("build_only")`** evaluates `lexicon.lex` (`outputs.default`) inside a zero-grant `declaration_eval` call host, registers the resulting recipe with `recipes`, and runs `c_builder` in a sandbox with `Process_Flag.No_Clock`, a deterministic random seed derived from the recipe hash, a read-only staged input store, and an empty writable output store. It returns a typed `Lexicon_Build` record (`outcome: built`, `recipe`, `output`).
 3. **`pkg.recipe |> recipes.provenance`** queries `recipes.realisations()` for `pkg.recipe` and returns a `Provenance` record showing `origin: local_build`, the `output` hash, and the `signer` public key.
 
@@ -151,7 +151,7 @@ pub
 
 `recipes.publish` performs a verified bottom-up upload over QUIC to the principal's configured object cache:
 
-1. Reads the local realisation for `pkg.recipe` and walks its output tree bottom-up, uploading every child blob before its parent `MODTREE2` tree node so the cache never exposes a dangling root.
+1. Reads the local realisation for `pkg.recipe` and walks its output tree bottom-up, uploading every child blob before its parent `MODTREEC` tree node so the cache never exposes a dangling root.
 2. Verifies each object's BLAKE3 hash before signing its upload envelope with the principal's Ed25519 publisher key.
 3. Uploads the signed `Realisation_Record` binding `recipe_hash -> output_hash`.
 4. Returns a typed `Publish_Result` record (`recipe`, `output`, `signer`, `objects_uploaded`, `objects_skipped`, `bytes_uploaded`).

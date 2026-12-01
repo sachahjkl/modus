@@ -119,12 +119,12 @@ The model of section 1 is the direction; the service of today builds a part of i
 
 Built. The disk is blocks of 4096 bytes. A root block names each store; a store names one tree; a tree is a B+ tree of entries; an entry names an object, whose bytes are a tree of blocks. Nothing on the disk is written in place: a commit writes new blocks, then switches the root block, so a loss of power leaves the state before or after the commit, never a mix.
 
-The format is the contract `src/library/modus/contract/store`, `STORAGE7`. A disk of an earlier format is not read, and never formatted: the open refuses it whole with the fact `Disk_Of_An_Older_Format`. `STORAGE6` had no record of the leaves to recount and no owner in a store block, `STORAGE5` had no count tree, and `STORAGE4` had the stores in 60 cells of the root block and names of 64 bytes.
+The format is the contract `src/library/modus/contract/store`: the root block starts with the format header `MODSTORE`, version 8 ([`src/md/data/format_headers.md`](../src/md/data/format_headers.md)). A disk of another version is not read, and never formatted: the open refuses it whole with the fact `Disk_Of_Another_Format_Version`, which names the version of the disk and the version of the service. Before 1.0 a format changes with no migration.
 
 ### 3.1 The blocks
 
-- **Root block** (`Root` of `src/library/modus/contract/store`): the mark `STORAGE7`, the generation, the count of blocks of the disk, the time since the format, the date, the pointer of the top directory of the count tree and whether that tree holds each count (`counts_complete`), and the pointers of the pages of the store table. Blocks 0 and 1 are its two places. The root block has its own check, over the bytes before it.
-- **Store table page** (`Store_Table_Page`): 63 cells, each one store: its name, its limit of blocks, the blocks that it uses, and the pointer of its store block. The root names up to 251 pages, so a disk holds up to 15 813 stores (`STORE_CAPACITY`). A store keeps its cell, and so its number, for the life of the disk; a commit of a store writes its page again, with copy on write. A page with a wrong check damages its stores only: the service serves none of them and makes no new store in that page.
+- **Root block** (`Root` of `src/library/modus/contract/store`): the format header (the magic `MODSTORE` and the version), the generation, the count of blocks of the disk, the time since the format, the date, the pointer of the top directory of the count tree and whether that tree holds each count (`counts_complete`), and the pointers of the pages of the store table. Blocks 0 and 1 are its two places. The root block has its own check, over the bytes before it.
+- **Store table page** (`Store_Table_Page`): 63 cells, each one store: its name, its limit of blocks, the blocks that it uses, and the pointer of its store block. The root names up to 250 pages, so a disk holds up to 15 750 stores (`STORE_CAPACITY`). A store keeps its cell, and so its number, for the life of the disk; a commit of a store writes its page again, with copy on write. A page with a wrong check damages its stores only: the service serves none of them and makes no new store in that page.
 - **Store block**: one for each store: the root node of its tree, the root node of its removal queue, and its counts (objects, trees, the blocks of the current objects, the nodes of its trees, the trees that the removal queue holds).
 - **The owner of a store of a named principal**: its store block keeps the principal identifier of its owner, its salt, the key check of its key, its name sealed under its key, the root generation of its last commit (`store_generation`), and a 128-bit `mac`; its cell keeps the byte 1 then 31 bytes of its name tag in place of its name. A store of principal 0 has zero bytes there and its name in its cell. The storage service finds, makes, lists, reads, and writes such a store only with the keys of its principal, which the root service gives it at the unlock and which the lock erases along with its cached blocks, hash-index entries, pending pools, and transient buffers. Every data block of an owned store is encrypted with vector XChaCha20; every metadata block keeps its structural pointers in clear for keyless open and count repair while encrypting its secret fields (entry names, hashes, timestamps, generations, object child values, and 1-block `data_check`) under a 128-bit SIV MAC. The design is `src/md/features/store_encryption.md`.
 - **Node**: a node of the B+ tree of one tree. A leaf holds up to 11 records of a name (256 bytes) and its entry (112 bytes); a branch up to 14 records of a name and the pointer of a child. Each node starts with a header with its level, its count, the mark "TREE", and its 128-bit `mac` (zero for clear stores), so a block of another kind is damage. Each tree of a store is its own B+ tree: a tree inside a tree is an entry whose pointer names the root node of the inner tree.
@@ -140,20 +140,22 @@ The bytes of each block, and of the records inside a block, in the order of a wa
 ```byte-layout store.Root store.Store_Table_Page store.Store_Entry store.Pointer store.Store_Block store.Tree_Header store.Object_Node store.Object_Child store.Version_Index store.Version_Leaf store.Version_Entry
 store.Root, 4096 bytes: the root block, at block 0 or block 1
 offset  size  field             type
-     0     8  magic             u64
-     8     8  generation        u64
-    16     8  disk_blocks       u64
-    24     8  time              u64
-    32     8  date              u64
-    40     8  store_page_count  u64
-    48    16  counts            Pointer
-    64  4016  store_pages       [STORE_PAGE_CAPACITY]Pointer
-  4080     8  counts_complete   u64
+     0    12  format            format_header.Header
+    12     4  reserved          u32
+    16     8  generation        u64
+    24     8  disk_blocks       u64
+    32     8  time              u64
+    40     8  date              u64
+    48     8  store_page_count  u64
+    56    16  counts            Pointer
+    72  4000  store_pages       [STORE_PAGE_CAPACITY]Pointer
+  4072     8  counts_complete   u64
+  4080     8  reserved_tail     u64
   4088     8  check             u64
 
 store.Store_Table_Page, 4096 bytes: one page of the store table
 offset  size  field     type
-     0     4  magic     u32
+     0     4  kind      u32
      4     4  reserved  u32
      8     8  unused    u64
     16  4032  cells     [STORES_OF_A_PAGE]Store_Entry
@@ -194,7 +196,7 @@ store.Tree_Header, 32 bytes: the start of a node and of an object node
 offset  size  field     type
      0     4  level     u32
      4     4  count     u32
-     8     4  magic     u32
+     8     4  kind      u32
     12     4  reserved  u32
     16    16  mac       [MAC_SIZE]u8
 
@@ -319,7 +321,7 @@ The limit: a device that answers the read from the cache that lost the write pas
 | The pending changes of a connection | The limit of blocks of its store, in a pool of its own | A pending change past the limit could never commit: it is refused (`Over_Limit`, unit `Pending`). The memory of the pool is memory of the service; a pool that the budget refuses gives `Full` with the record of the budget. One connection takes no room of another |
 | The changes of one commit | The counts of one commit in one memory object: about 64 GiB of changed blocks | A commit of pending changes takes tables of the room of its changes from its pool; the fixed tables of a commit hold one call region |
 | The blocks that one commit releases | Up to the room of its counts; a larger state is freed in steps of 65 536 blocks | Section 4.4 |
-| The stores of a disk | 15 813: 251 pages of 63 cells | A page is one block, and the root names each page |
+| The stores of a disk | 15 750: 250 pages of 63 cells | A page is one block, and the root names each page |
 | The disk | Each block of the device | When the budget of the service pays a table of each block (6 bytes and 3 bits: a disk of 64 GiB costs 114 MiB), the open walks and checks each block; past it, the service opens the disk from its count tree (section 3.5), and the log says so |
 | The entries of a tree | No limit but the disk | |
 | A frozen folder | 4096 entries in a node; a larger folder is nodes of 4096 entries under nodes of 64 parts, up to 2^36 entries | A node stays near 1 MB; one folder has one form and one tree hash |
@@ -340,7 +342,7 @@ A root whose tree is not complete is refused whole, as before (`Root_Larger_Than
 ```byte-layout store.Count_Page store.Count_Directory store.Count_Child store.Release_List store.Release_State
 store.Count_Page, 4096 bytes: a leaf of the count tree: the counts of names and the owners of 512 blocks
 offset  size  field    type
-     0     4  magic    u32
+     0     4  kind     u32
      4     4  level    u32
      8     8  first    u64
     16  2048  counts   [COUNTS_OF_A_PAGE]u32
@@ -349,7 +351,7 @@ offset  size  field    type
 
 store.Count_Directory, 4096 bytes: a directory of the count tree: 128 children
 offset  size  field              type
-     0     4  magic              u32
+     0     4  kind               u32
      4     4  level              u32
      8     8  first              u64
     16  3072  children           [COUNT_DIRECTORY_FANOUT]Count_Child
@@ -364,7 +366,7 @@ offset  size  field  type
 
 store.Release_List, 4096 bytes: a list of the states of a release in the removal queue, which names the next list
 offset  size  field    type
-     0     4  magic    u32
+     0     4  kind     u32
      4     4  count    u32
      8    16  next     Pointer
     24    16  mac      [MAC_SIZE]u8

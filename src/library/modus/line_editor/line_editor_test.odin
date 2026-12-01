@@ -785,23 +785,26 @@ history_file_hostile :: proc(t: ^testing.T) {
 		testing.expectf(t, history_count(read_back) == 0, "%s: the history is empty", name)
 	}
 	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Magic, proc(bytes: []u8) {bytes[0] = 'X'}, false, "magic")
-	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Version, proc(bytes: []u8) {bytes[4] = HISTORY_FILE_VERSION + 1}, false, "version")
-	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Hash, proc(bytes: []u8) {bytes[17] ~= 1}, false, "a changed byte")
-	expect_problem(t, good, copy_of_good[:], read_back, .Too_Many_Lines, proc(bytes: []u8) {bytes[9] = 0xFF}, true, "the count of lines")
-	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Size, proc(bytes: []u8) {bytes[12] += 1}, true, "the count of bytes")
-	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Line, proc(bytes: []u8) {bytes[16] = 0}, true, "a line of 0 bytes")
-	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Line, proc(bytes: []u8) {bytes[16] = 250}, true, "a line longer than the lines")
-	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Line, proc(bytes: []u8) {bytes[16], bytes[17] = u8((LINE_CAPACITY + 1) & 0xFF), u8((LINE_CAPACITY + 1) >> 8)}, true, "a line one byte past a line of the editor")
-	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Line, proc(bytes: []u8) {bytes[16], bytes[17] = 0xFF, 0xFF}, true, "the largest length")
-	expect_problem(t, good, copy_of_good[:], read_back, .Not_Text, proc(bytes: []u8) {bytes[18] = 7}, true, "a control byte")
-	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Count, proc(bytes: []u8) {bytes[8] = 1}, true, "fewer lines than the bytes")
-	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Count, proc(bytes: []u8) {bytes[8] = 3}, true, "more lines than the bytes")
+	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Version, proc(bytes: []u8) {bytes[8] += 1}, false, "version")
+	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Version, proc(bytes: []u8) {bytes[8], bytes[9], bytes[10], bytes[11] = 0, 0, 0, 0}, false, "version 0")
+	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Version, proc(bytes: []u8) {bytes[8], bytes[9], bytes[10], bytes[11] = 0xFF, 0xFF, 0xFF, 0xFF}, false, "the largest version")
+	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Magic, proc(bytes: []u8) {bytes[7] ~= 1}, false, "the last byte of the magic")
+	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Hash, proc(bytes: []u8) {bytes[21] ~= 1}, false, "a changed byte")
+	expect_problem(t, good, copy_of_good[:], read_back, .Too_Many_Lines, proc(bytes: []u8) {bytes[13] = 0xFF}, true, "the count of lines")
+	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Size, proc(bytes: []u8) {bytes[16] += 1}, true, "the count of bytes")
+	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Line, proc(bytes: []u8) {bytes[20] = 0}, true, "a line of 0 bytes")
+	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Line, proc(bytes: []u8) {bytes[20] = 250}, true, "a line longer than the lines")
+	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Line, proc(bytes: []u8) {bytes[20], bytes[21] = u8((LINE_CAPACITY + 1) & 0xFF), u8((LINE_CAPACITY + 1) >> 8)}, true, "a line one byte past a line of the editor")
+	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Line, proc(bytes: []u8) {bytes[20], bytes[21] = 0xFF, 0xFF}, true, "the largest length")
+	expect_problem(t, good, copy_of_good[:], read_back, .Not_Text, proc(bytes: []u8) {bytes[22] = 7}, true, "a control byte")
+	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Count, proc(bytes: []u8) {bytes[12] = 1}, true, "fewer lines than the bytes")
+	expect_problem(t, good, copy_of_good[:], read_back, .Wrong_Count, proc(bytes: []u8) {bytes[12] = 3}, true, "more lines than the bytes")
 	short := [10]u8{}
 	testing.expect_value(t, history_file_read(short[:], read_back), History_File_Problem.Too_Short)
 	testing.expect_value(t, history_file_read(nil, read_back), History_File_Problem.Too_Short)
 	// A byte that starts a sequence of two, then a byte of ASCII: a
 	// sequence cut short.
-	expect_problem(t, good, copy_of_good[:], read_back, .Not_Text, proc(bytes: []u8) {bytes[18] = 0xC3}, true, "a sequence cut short")
+	expect_problem(t, good, copy_of_good[:], read_back, .Not_Text, proc(bytes: []u8) {bytes[22] = 0xC3}, true, "a sequence cut short")
 }
 
 // A line of UTF-8 goes into the file and comes back the same, and a line

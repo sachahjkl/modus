@@ -7,6 +7,7 @@
 package paint_model
 
 import "base:intrinsics"
+import "modus:contract/format_header"
 import "modus:contract/lz4"
 import "modus:contract/store"
 import "modus:graphics"
@@ -1142,14 +1143,11 @@ history_redo :: proc "contextless" (history: ^History, picture: ^Picture, scratc
 // whole picture").
 //
 //   offset  size  field
-//        0     4  the magic "MPIC"
-//        4     4  the version, 4
-//        8     4  the width: 1 to PICTURE_SIDE_LIMIT
-//       12     4  the height: 1 to PICTURE_SIDE_LIMIT
-//       16     8  the place of the rows in the file: FILE_HEADER_BYTES to FILE_ROWS_OFFSET_LIMIT, a multiple of 4
-FILE_MAGIC :: "MPIC"
-FILE_VERSION :: u32(4)
-FILE_HEADER_BYTES :: 24
+//        0    12  the row Paint_Picture of format_header: the magic "MODPAINT" and the version
+//       12     4  the width: 1 to PICTURE_SIDE_LIMIT
+//       16     4  the height: 1 to PICTURE_SIDE_LIMIT
+//       20     8  the place of the rows in the file: FILE_HEADER_BYTES to FILE_ROWS_OFFSET_LIMIT, a multiple of 4
+FILE_HEADER_BYTES :: 28
 // The farthest place of the rows: a keep writes the rows after the rows of
 // the header only when they do not fit before them, so the rows start at
 // most two pictures of the largest size past the header.
@@ -1158,8 +1156,8 @@ FILE_ROWS_OFFSET_LIMIT :: FILE_HEADER_BYTES + 2 * PICTURE_PIXELS_LIMIT * size_of
 File_Problem :: enum u8 {
 	None        = 0, // The file is read.
 	Too_Short   = 1, // The file is shorter than its header.
-	Bad_Magic   = 2, // The first 4 bytes are not "MPIC".
-	Bad_Version = 3, // The version is not FILE_VERSION.
+	Bad_Magic   = 2, // The file does not start with the magic of the row Paint_Picture.
+	Bad_Version = 3, // The version is not the version of the row Paint_Picture.
 	Bad_Size    = 4, // The width or the height is 0, or past the bounds of a picture (picture_pixels_for).
 	Bad_Offset  = 5, // The place of the rows is in the header, past FILE_ROWS_OFFSET_LIMIT, or not a multiple of 4.
 	Bad_Length  = 6, // The file is too short for its rows, or the rows given are not those rows.
@@ -1199,12 +1197,11 @@ file_header_write :: proc "contextless" (width, height, rows_offset: int, bytes:
 	if _, size_ok := picture_pixels_for(width, height); !size_ok || !file_rows_offset_valid(rows_offset) || len(bytes) < FILE_HEADER_BYTES {
 		return nil, false
 	}
-	copy(bytes[:4], FILE_MAGIC)
-	word_write(bytes, 4, FILE_VERSION)
-	word_write(bytes, 8, u32(width))
-	word_write(bytes, 12, u32(height))
-	word_write(bytes, 16, u32(rows_offset))
-	word_write(bytes, 20, u32(u64(rows_offset) >> 32))
+	format_header.header_write(bytes, .Paint_Picture)
+	word_write(bytes, 12, u32(width))
+	word_write(bytes, 16, u32(height))
+	word_write(bytes, 20, u32(rows_offset))
+	word_write(bytes, 24, u32(u64(rows_offset) >> 32))
 	return bytes[:FILE_HEADER_BYTES], true
 }
 
@@ -1248,23 +1245,24 @@ file_rows_of_header :: proc "contextless" (header: []u8) -> (rows: File_Rows, pr
 	if len(header) < FILE_HEADER_BYTES {
 		return {}, .Too_Short
 	}
-	if string(header[:4]) != FILE_MAGIC {
+	switch format_header.header_read(header, .Paint_Picture).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, .Bad_Magic
-	}
-	if word_read(header, 4) != FILE_VERSION {
+	case .Other_Version:
 		return {}, .Bad_Version
 	}
-	width, height := int(word_read(header, 8)), int(word_read(header, 12))
+	width, height := int(word_read(header, 12)), int(word_read(header, 16))
 	pixels, size_ok := picture_pixels_for(width, height)
 	if !size_ok {
 		return {}, .Bad_Size
 	}
 	// The high word first: a place past 32 bits is past the limit, and
 	// never reads as a small one.
-	if word_read(header, 20) != 0 {
+	if word_read(header, 24) != 0 {
 		return {}, .Bad_Offset
 	}
-	offset := int(word_read(header, 16))
+	offset := int(word_read(header, 20))
 	if !file_rows_offset_valid(offset) {
 		return {}, .Bad_Offset
 	}

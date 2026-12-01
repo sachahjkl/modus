@@ -752,12 +752,12 @@ COMMANDS :: [?]foundation.Command {
 	// nix develop -c modustool cache-get cache.modus.systems:5010 test-recipe
 	// ```
 	{name = "cache-get", about = "cache-get <host:port> blob <hash> [<output file>] | realisation <recipe hash> --signer <public key file> | release <boot image> [--signer <file>] | test-recipe [--signer <file>]: take from an object cache and refuse what does not verify", run = cache_server.run_cache_get},
-	// Exports a verified MODTREE2 closure and optional signed realisation into
-	// a deterministic MODCLOS1 offline stream file for air-gapped USB transfer.
-	{name = "cache-export", about = "cache-export --dir <cache dir> <root tree hash> --out <stream file> [--realisation <recipe hash> --signer <public key file>]: export a verified closure and optional signed realisation as an offline MODCLOS1 stream", run = cache_server.run_cache_export},
-	// Imports a MODCLOS1 offline stream file into a local object cache,
+	// Exports a verified content tree closure and optional signed realisation into
+	// a deterministic closure stream offline stream file for air-gapped USB transfer.
+	{name = "cache-export", about = "cache-export --dir <cache dir> <root tree hash> --out <stream file> [--realisation <recipe hash> --signer <public key file>]: export a verified closure and optional signed realisation as an offline closure stream stream", run = cache_server.run_cache_export},
+	// Imports a closure stream offline stream file into a local object cache,
 	// verifying every BLAKE3 hash and optional Ed25519 realisation signature.
-	{name = "cache-import", about = "cache-import --dir <cache dir> <stream file> [--signer <public key file>]: verify and import an offline MODCLOS1 closure stream into a local object cache", run = cache_server.run_cache_import},
+	{name = "cache-import", about = "cache-import --dir <cache dir> <stream file> [--signer <public key file>]: verify and import an offline closure stream closure stream into a local object cache", run = cache_server.run_cache_import},
 	// The software bill of materials (src/md/infrastructure/software_bill_of_materials.md).
 	{name = "sbom", about = "sbom [--format cyclonedx] [--output <file>] [--timestamp <time>]: write the dependencies of modus as a CycloneDX 1.6 document", run = sbom.run_sbom},
 	// Formats, statically lints and evaluates Lex declaration files with

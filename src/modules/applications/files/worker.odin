@@ -16,7 +16,7 @@ import "modus:contract/storage_status"
 import "modus:storage"
 import "modus:system"
 
-// Plan value: 128 KiB worker stack for storage RPCs, root-ring waits, MODAST1 cycle validation, and BLAKE3 streaming.
+// Plan value: 128 KiB worker stack for storage RPCs, root-ring waits, codebase syntax tree cycle validation, and BLAKE3 streaming.
 WORKER_THREAD_STACK_PAGES :: u64(32)
 
 // Inline capacity: storage.list page rows and names buffer per RPC.

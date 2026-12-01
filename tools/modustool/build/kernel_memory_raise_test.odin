@@ -11,7 +11,7 @@ module_of_a_test :: proc(memory_size: u64) -> []u8 {
 	file := make([dynamic]u8, size_of(module.Header) + size_of(directory), context.temp_allocator)
 	directory[module.Table_Kind.Segments] = {offset = u64(len(file)), count = len(segments), record_size = size_of(module.Segment)}
 	append(&file, ..([^]u8)(&segments)[:size_of(segments)])
-	(^module.Header)(&file[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT, memory_size = memory_size}
+	(^module.Header)(&file[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT, memory_size = memory_size}
 	(^[module.TABLE_COUNT]module.Table_Entry)(&file[size_of(module.Header)])^ = directory
 	return file[:]
 }

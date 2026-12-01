@@ -14,8 +14,7 @@ file_with_one_field :: proc(item: Field, size: u32) -> [dynamic]u8 {
 	fields_offset := records_offset + 2 * size_of(Record)
 	file := make([dynamic]u8, fields_offset + 2 * size_of(Field))
 	(^Header)(&file[0])^ = {
-		magic       = MAGIC,
-		version     = VERSION,
+		format       = file_format_header(),
 		header_size = size_of(Header),
 		machine     = .X86_64,
 		table_count = u32(TABLES),

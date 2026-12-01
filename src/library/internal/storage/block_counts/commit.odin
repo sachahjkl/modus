@@ -184,7 +184,7 @@ commit_finish :: proc "contextless" (commit: ^Commit) -> (root: Pointer, ok: boo
 leaf_fill :: proc "contextless" (commit: ^Commit, frame: ^Frame) {
 	intrinsics.mem_zero(&frame.bytes, size_of(Block))
 	page := (^format.Count_Page)(&frame.bytes)
-	page.magic = format.COUNT_PAGE_MAGIC
+	page.kind = u32(format.Block_Kind.Count_Page)
 	page.first = frame.first
 	frame.free = 0
 	for place in 0 ..< format.COUNTS_OF_A_PAGE {
@@ -232,7 +232,7 @@ directory_fill :: proc "contextless" (commit: ^Commit, frame: ^Frame) -> bool {
 		intrinsics.mem_zero(&frame.bytes, size_of(Block))
 	}
 	directory := (^format.Count_Directory)(&frame.bytes)
-	directory.magic = format.COUNT_DIRECTORY_MAGIC
+	directory.kind = u32(format.Block_Kind.Count_Directory)
 	directory.level = u32(frame.level)
 	directory.first = frame.first
 	if frame.level == counts.levels && commit.recount_set {

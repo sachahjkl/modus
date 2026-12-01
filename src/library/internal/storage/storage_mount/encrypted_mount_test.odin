@@ -156,7 +156,7 @@ keyless_mount_walks_encrypted_store_and_detects_tampered_ciphertext :: proc(t: ^
 	disk_set_block(&disk, d2_block, d2_cipher[:])
 
 	obj_node: format.Object_Node
-	obj_node.header = {level = 1, count = 2, magic = format.OBJECT_NODE_MAGIC}
+	obj_node.header = {level = 1, count = 2, kind = u32(format.Block_Kind.Object_Node)}
 	obj_node.children[0] = {block = d1_block, check = d1_check, blocks = 1, value = v1}
 	obj_node.children[1] = {block = d2_block, check = d2_check, blocks = 1, value = v2}
 	obj_block := disk_take_block(&disk)
@@ -185,7 +185,7 @@ keyless_mount_walks_encrypted_store_and_detects_tampered_ciphertext :: proc(t: ^
 	// 4. Sealed B+ tree leaf with both objects (names encrypted).
 	leaf: [BLOCK_SIZE]u8
 	hdr := (^format.Tree_Header)(&leaf)
-	hdr^ = {level = 0, count = 2, magic = format.NODE_MAGIC}
+	hdr^ = {level = 0, count = 2, kind = u32(format.Block_Kind.Tree_Node)}
 	stride :: size_of(format.Entry_Name) + size_of(format.Entry)
 	hash_a: [32]u8
 	hash_a[0] = 1
@@ -216,7 +216,7 @@ keyless_mount_walks_encrypted_store_and_detects_tampered_ciphertext :: proc(t: ^
 
 	// 5. Sealed Release_List + removal queue leaf.
 	rl: format.Release_List
-	rl.magic = format.RELEASE_LIST_MAGIC
+	rl.kind = u32(format.Block_Kind.Release_List)
 	rl.count = 1
 	rl.states[0] = {root = {block = d0_block, check = d0_check}, size = 500, cursor = 0}
 	rl_block := disk_take_block(&disk)
@@ -225,7 +225,7 @@ keyless_mount_walks_encrypted_store_and_detects_tampered_ciphertext :: proc(t: ^
 	disk_set_block(&disk, rl_block, ([^]u8)(&rl)[:BLOCK_SIZE])
 
 	rem_leaf: [BLOCK_SIZE]u8
-	(^format.Tree_Header)(&rem_leaf)^ = {level = 0, count = 1, magic = format.NODE_MAGIC}
+	(^format.Tree_Header)(&rem_leaf)^ = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 	(^format.Entry_Name)(&rem_leaf[format.TREE_HEADER_SIZE])^ = format.removal_name(0)
 	(^format.Entry)(&rem_leaf[format.TREE_HEADER_SIZE + size_of(format.Entry_Name)])^ = {
 		kind    = u64(format.Entry_Kind.Release),

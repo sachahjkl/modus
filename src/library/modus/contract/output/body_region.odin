@@ -22,12 +22,6 @@ import "modus:contract/errors"
 //
 // Contract package: no allocator, no kernel call, no global state.
 
-// Magic word ("BODY" in little-endian) identifying a Body_Region_Header.
-BODY_REGION_MAGIC :: u32(0x59444F42)
-
-// Wire format version of Body_Region_Header.
-BODY_REGION_VERSION :: u32(1)
-
 // Fixed byte size of Body_Region_Header.
 BODY_REGION_HEADER_SIZE :: 64
 
@@ -40,9 +34,12 @@ BODY_REGION_ALIGNMENT_MOST :: u32(64)
 BODY_REGION_CAPACITY_LIMIT :: u32(64 * 1024 * 1024)
 
 // Fixed-layout header at offset 0 of a body region (64 bytes, zero padding).
+// The region is shared memory between modules of one image, not a stored
+// format: it has no format header (src/md/data/format_headers.md). A region
+// that its writer did not initialize has the generation 0, which the reader
+// refuses.
 Body_Region_Header :: struct {
-	magic:                u32, // BODY_REGION_MAGIC.
-	version:              u32, // BODY_REGION_VERSION.
+	reserved_head:        [2]u32, // Must be 0.
 	alignment:            u32, // Power of two in BODY_REGION_ALIGNMENT_LEAST ..= BODY_REGION_ALIGNMENT_MOST.
 	data_capacity:        u32, // Bytes in the data area; must equal len(region) - BODY_REGION_HEADER_SIZE.
 	generation:           u32, // Wrap generation counter, starting at 1; 0 is refused.
@@ -123,8 +120,6 @@ body_region_init :: proc "contextless" (region: []u8, alignment: u32 = BODY_REGI
 	}
 	intrinsics.mem_zero(raw_data(region), len(region))
 	header := Body_Region_Header {
-		magic                = BODY_REGION_MAGIC,
-		version              = BODY_REGION_VERSION,
 		alignment            = alignment,
 		data_capacity        = u32(data_size),
 		generation           = 1,
@@ -149,7 +144,7 @@ body_region_header_read :: proc "contextless" (region: []u8) -> (header: Body_Re
 	}
 	copied: Body_Region_Header
 	intrinsics.mem_copy_non_overlapping(&copied, raw_data(region), BODY_REGION_HEADER_SIZE)
-	if copied.magic != BODY_REGION_MAGIC || copied.version != BODY_REGION_VERSION || copied.reserved != ([6]u32{}) {
+	if copied.reserved_head != ([2]u32{}) || copied.reserved != ([6]u32{}) {
 		return {}, .Bad_Header
 	}
 	if !body_region_alignment_valid(copied.alignment) {

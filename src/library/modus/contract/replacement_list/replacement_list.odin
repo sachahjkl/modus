@@ -30,8 +30,10 @@
 // See [replacement row](term:replacement-row).
 package replacement_list
 
-MAGIC :: u64(0x5453494c4c504552) // The bytes "REPLLIST".
-VERSION :: 1 // The version of the format. A reader refuses another.
+import "modus:contract/format_header"
+
+// The magic and the version are the row Replacement_List of format_header:
+// the bytes "REPLLIST", then the version. A reader refuses another.
 // A bound for the reader: the replacement table of a machine holds 32
 // replacements, and a list offers a few more pairs than it holds.
 ROW_CAPACITY :: 64
@@ -71,8 +73,7 @@ scope_of_word :: proc "contextless" (word: u32) -> (scope: Scope, ok: bool) {
 
 // The first 16 bytes of the list.
 Header :: struct {
-	magic:     u64, // `MAGIC`.
-	version:   u32, // `VERSION`.
+	format:    format_header.Header, // The row Replacement_List of format_header.
 	row_count: u32, // The rows after the header: at most `ROW_CAPACITY`. 0 is a valid list.
 }
 #assert(size_of(Header) == 16)
@@ -101,7 +102,7 @@ Row :: struct {
 List_Problem :: enum u8 {
 	None       = 0, // The list follows its format.
 	Too_Small  = 1, // It has fewer bytes than a header.
-	Magic      = 2, // It does not start with `MAGIC`.
+	Magic      = 2, // It does not start with the magic of the row Replacement_List.
 	Version    = 3, // It has another version.
 	Count      = 4, // It counts more rows than `ROW_CAPACITY`.
 	Size       = 5, // Its size is not the header and its rows exactly.
@@ -133,10 +134,11 @@ rows :: proc "contextless" (list: []u8) -> (result: []Row, problem: List_Problem
 		return nil, .Too_Small
 	}
 	header := (^Header)(raw_data(list))^
-	if header.magic != MAGIC {
+	switch format_header.header_check(header.format, .Replacement_List).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return nil, .Magic
-	}
-	if header.version != VERSION {
+	case .Other_Version:
 		return nil, .Version
 	}
 	if header.row_count > ROW_CAPACITY {

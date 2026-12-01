@@ -87,17 +87,18 @@ map_object_request_roundtrip_and_refusals :: proc(t: ^testing.T) {
 	_, tprob := map_object_request_decode(buf[:n + 1])
 	testing.expect_value(t, tprob, Wire_Problem.Trailing_Bytes)
 
-	// Bad magic, bad version, bad kind, non-zero envelope reserved, non-zero header reserved.
+	// A byte of the first 8 zero bytes, the last one too, a bad kind,
+	// non-zero envelope reserved, non-zero header reserved.
 	mut: [256]u8
 	copy(mut[:n], buf[:n])
 	mut[0] = 'X'
 	_, p := map_object_request_decode(mut[:n])
-	testing.expect_value(t, p, Wire_Problem.Bad_Magic)
+	testing.expect_value(t, p, Wire_Problem.Non_Zero_Reserved)
 
 	copy(mut[:n], buf[:n])
-	byte_order.write_u16_little_endian(mut[:], 6, 2)
+	mut[7] = 0xFF
 	_, p = map_object_request_decode(mut[:n])
-	testing.expect_value(t, p, Wire_Problem.Bad_Version)
+	testing.expect_value(t, p, Wire_Problem.Non_Zero_Reserved)
 
 	copy(mut[:n], buf[:n])
 	mut[8] = u8(Wire_Kind.Pin_Request)

@@ -9,12 +9,10 @@ package replay_engine
 
 import "base:intrinsics"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 
-// Format property: magic number identifying a serialized replay history index ("MODREPL1").
-REPLAY_HISTORY_MAGIC :: u64(0x4D4F_4452_4550_4C31)
-
-// Format property: binary layout version for Replay_History_Header.
-REPLAY_HISTORY_VERSION :: u32(1)
+// A serialized replay history starts with the row Replay_History of
+// format_header.
 
 // Inline capacity: fixed checkpoint index table in caller memory.
 REPLAY_CHECKPOINTS_MAX :: 64
@@ -74,8 +72,7 @@ replay_step_back_kind_of_word :: proc "contextless" (word: u64) -> (kind: Replay
 
 // Fixed-layout binary header for serialized replay history indexes (56 bytes, zero padding).
 Replay_History_Header :: struct {
-	magic:            u64,
-	version:          u32,
+	format:           format_header.Header,
 	checkpoint_count: u32,
 	point_count:      u32,
 	reserved:         u32,
@@ -391,8 +388,7 @@ replay_history_encode :: proc "contextless" (index: ^Replay_History_Index, dst: 
 		return 0, .Buffer_Too_Small
 	}
 	header := Replay_History_Header {
-		magic            = REPLAY_HISTORY_MAGIC,
-		version          = REPLAY_HISTORY_VERSION,
+		format           = format_header.header_of(.Replay_History),
 		checkpoint_count = u32(index.checkpoint_count),
 		point_count      = u32(index.point_count),
 		reserved         = 0,
@@ -426,7 +422,7 @@ replay_history_decode :: proc "contextless" (src: []u8, index: ^Replay_History_I
 	}
 	header: Replay_History_Header
 	intrinsics.mem_copy_non_overlapping(&header, raw_data(src), size_of(Replay_History_Header))
-	if header.magic != REPLAY_HISTORY_MAGIC || header.version != REPLAY_HISTORY_VERSION || header.reserved != 0 {
+	if !format_header.accepted(format_header.header_check(header.format, .Replay_History)) || header.reserved != 0 {
 		return .Bad_Header
 	}
 	if header.checkpoint_count > REPLAY_CHECKPOINTS_MAX || header.point_count > REPLAY_INPUT_POINTS_MAX {

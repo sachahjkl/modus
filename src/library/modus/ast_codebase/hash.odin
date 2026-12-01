@@ -11,7 +11,7 @@ import "modus:contract/byte_order"
 
 // Domain separation tag fed before every definition hash so AST digests never
 // collide with plain file or module hashes.
-HASH_DOMAIN_TAG :: "MODAST1\x00"
+HASH_DOMAIN_TAG :: "codebase syntax tree\x00"
 
 // Plan value: maximum simultaneously active lexical bindings during a single
 // definition hash walk (parameters + nested let bindings).

@@ -7,6 +7,7 @@
 package storage_mount
 
 import "base:intrinsics"
+import "modus:contract/format_header"
 import format "modus:contract/store"
 import "internal:storage/block_counts"
 import block_tree "internal:storage/storage_object"
@@ -312,7 +313,8 @@ Mount :: struct {
 	older:           bool, // The newest root named a wrong block and the root before it names none: the root before it is used.
 	cut:             u64, // Not 0: the generation that a root with a wrong check gives; the open does not use it.
 	failed:          bool, // No root is usable, or the device reported an error.
-	older_format:    bool, // A root place holds the mark of an earlier format and no root of this one: the disk is refused whole.
+	other_format_version: bool, // A root place holds the magic of the root with another version, and no root of this version: the disk is refused whole.
+	found_format_version: u32, // With other_format_version: the version that the root place states.
 	versions:        u64, // The versions of all the objects.
 	damaged_versions: u64, // Versions with a wrong object node or a wrong block of data, or in a wrong leaf.
 	shared:          u64, // Blocks with a reference count of 2 or more.
@@ -1419,7 +1421,7 @@ count_pages_reference :: proc "contextless" (state: ^State, level: int, first: u
 }
 
 // store_page_read counts the one name of a page of the store table, reads
-// it and checks it: its check, its magic, and a name of each cell that is
+// it and checks it: its check, its kind, and a name of each cell that is
 // zero bytes after its first zero byte. A wrong page damages its stores,
 // and the walk goes on. It gives false when the device reported an error.
 store_page_read :: proc "contextless" (state: ^State, reader: ^Block_Reader, pointer: format.Pointer, page: int, result: ^Mount) -> bool {
@@ -1448,7 +1450,7 @@ store_page_read :: proc "contextless" (state: ^State, reader: ^Block_Reader, poi
 	case .Good:
 	}
 	read := (^format.Store_Table_Page)(raw_data(scratch_block(state, 0)))
-	valid := read.magic == format.STORE_TABLE_MAGIC && read.reserved == 0 && read.unused == 0
+	valid := read.kind == u32(format.Block_Kind.Store_Table_Page) && read.reserved == 0 && read.unused == 0
 	for &cell in read.cells {
 		if cell.name[0] == format.OWNED_CELL_MARK {
 			// Owned store cell: mark byte followed by 31 binary name-tag bytes.
@@ -1873,12 +1875,18 @@ mount :: proc "contextless" (state: ^State, reader: ^Block_Reader, disk_blocks: 
 	// block 0 of zero bytes says that no commit followed the first root:
 	// the disk holds no object. A first root with a wrong check is then a
 	// format that a stop cut.
-	// A disk of an earlier format is not read, and is never taken for a new
-	// disk: a format would end its objects.
-	if !format.root_valid(&candidates[0], disk_blocks) && !format.root_valid(&candidates[1], disk_blocks) && (format.root_magic_older(candidates[0].magic) || format.root_magic_older(candidates[1].magic)) {
-		result.older_format = true
-		result.failed = true
-		return result
+	// A disk of another version of the format is not read, and is never
+	// taken for a new disk: a format would end its objects.
+	readings := [2]format_header.Header_Reading{format.root_format_reading(&candidates[0]), format.root_format_reading(&candidates[1])}
+	if !format.root_valid(&candidates[0], disk_blocks) && !format.root_valid(&candidates[1], disk_blocks) {
+		for reading in readings {
+			if reading.refusal == .Other_Version {
+				result.other_format_version = true
+				result.found_format_version = reading.found_version
+				result.failed = true
+				return result
+			}
+		}
 	}
 	if zero[0] && (zero[1] || !format.root_valid(&candidates[1], state.disk_size)) {
 		result.needs_format = true
@@ -1914,10 +1922,11 @@ mount :: proc "contextless" (state: ^State, reader: ^Block_Reader, disk_blocks: 
 					result.failed = true
 					return result
 				}
-			} else if candidates[index].magic == format.ROOT_MAGIC {
+			} else if format_header.accepted(readings[index]) {
 				result.cut = candidates[index].generation
-			} else if candidates[index].magic == format.OLDER_ROOT_MAGIC {
-				result.older_format = true
+			} else if readings[index].refusal == .Other_Version {
+				result.other_format_version = true
+				result.found_format_version = readings[index].found_version
 			}
 			continue
 		}
@@ -1937,9 +1946,10 @@ mount :: proc "contextless" (state: ^State, reader: ^Block_Reader, disk_blocks: 
 		result.failed = true
 		return result
 	}
-	// A disk with a root of an older release and a root of this one: the
-	// newest root of this release opens, and the older root is no state.
-	result.older_format = false
+	// A disk with a root of another version and a root of this one: the
+	// newest root of this version opens, and the other root is no state.
+	result.other_format_version = false
+	result.found_format_version = 0
 	if result.wrong != 0 && walked != first {
 		if !walk(state, reader, &candidates[first], &result) {
 			result.failed = true

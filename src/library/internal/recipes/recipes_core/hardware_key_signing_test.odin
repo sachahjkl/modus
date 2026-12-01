@@ -2,6 +2,7 @@
 package recipes_core
 
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/blake3"
 import "modus:contract/hardware_keys"
 
@@ -47,7 +48,7 @@ realisation_hardware_key_signing_enforces_purpose_scope_and_monotonic_count :: p
 	testing.expect_value(t, realisation_hardware_key_verify(&gate, output_hash, nil, realisation_test_verify), hardware_keys.Hardware_Key_Refusal.Zero_Challenge)
 
 	assertion := hardware_keys.Hardware_Key_Assertion{
-		version    = hardware_keys.HARDWARE_KEY_VERSION,
+		version    = format_header.identity(.Hardware_Key_Record).version,
 		protocol   = .Smartcard_OpenPGP,
 		purpose    = .Sign_Realisation,
 		flags      = {.User_Present},

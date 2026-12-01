@@ -45,12 +45,17 @@ a_set_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		problem: Set_Problem,
 	}
 	cases := [?]Case {
-		{proc(bytes: []u8, written: int) {word_put(bytes, 0, SET_MAGIC + 1)}, .Bad_Magic},
-		{proc(bytes: []u8, written: int) {word_put(bytes, 8, 1)}, .Not_Machine},
-		{proc(bytes: []u8, written: int) {word_put(bytes, 8, max(u64))}, .Not_Machine},
-		{proc(bytes: []u8, written: int) {word_put(bytes, 16, 0)}, .Zero_Generation},
-		{proc(bytes: []u8, written: int) {word_put(bytes, 24, OWNER_CAPACITY + 1)}, .Too_Many_Owners},
-		{proc(bytes: []u8, written: int) {word_put(bytes, 24, 2 | 1 << 32)}, .Reserved_Not_Zero},
+		{proc(bytes: []u8, written: int) {bytes[0] ~= 1}, .Bad_Magic},
+		{proc(bytes: []u8, written: int) {bytes[7] ~= 1}, .Bad_Magic},
+		{proc(bytes: []u8, written: int) {bytes[8] = 0; bytes[9] = 0; bytes[10] = 0; bytes[11] = 0}, .Bad_Version},
+		{proc(bytes: []u8, written: int) {bytes[8] += 1}, .Bad_Version},
+		{proc(bytes: []u8, written: int) {bytes[8] = 0xFF; bytes[9] = 0xFF; bytes[10] = 0xFF; bytes[11] = 0xFF}, .Bad_Version},
+		{proc(bytes: []u8, written: int) {bytes[12] = 1}, .Reserved_Not_Zero},
+		{proc(bytes: []u8, written: int) {word_put(bytes, SET_PRINCIPAL_OFFSET, 1)}, .Not_Machine},
+		{proc(bytes: []u8, written: int) {word_put(bytes, SET_PRINCIPAL_OFFSET, max(u64))}, .Not_Machine},
+		{proc(bytes: []u8, written: int) {word_put(bytes, SET_GENERATION_OFFSET, 0)}, .Zero_Generation},
+		{proc(bytes: []u8, written: int) {word_put(bytes, SET_COUNT_OFFSET, OWNER_CAPACITY + 1)}, .Too_Many_Owners},
+		{proc(bytes: []u8, written: int) {word_put(bytes, SET_COUNT_OFFSET, 2 | 1 << 32)}, .Reserved_Not_Zero},
 		{proc(bytes: []u8, written: int) {bytes[SET_HEADER_SIZE] = 'S'}, .Bad_Owner},
 		{proc(bytes: []u8, written: int) {bytes[SET_HEADER_SIZE] = 0}, .Bad_Owner},
 		{proc(bytes: []u8, written: int) {bytes[SET_HEADER_SIZE + chosen_values.NAME_SIZE - 1] = 'x'}, .Bad_Owner},
@@ -94,7 +99,8 @@ a_set_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, !absent)
 }
 
-// The page of an owner: a page of another magic, lengths past the page, and
+// The page of an owner: a page that the core did not write, a state word
+// that names no state, lengths past the page, and
 // a damaged record are refused with no value; a written page reads back.
 @(test)
 the_page_of_an_owner_reads_back :: proc(t: ^testing.T) {
@@ -110,6 +116,10 @@ the_page_of_an_owner_reads_back :: proc(t: ^testing.T) {
 	zeros: [OWNER_PAGE_SIZE]u8
 	_, zeros_ok := owner_page_read(zeros[:])
 	testing.expect(t, !zeros_ok)
+	unknown_state := page
+	word_put(unknown_state[:], 0, u64(Owner_Page_State.Written) + 1)
+	_, unknown_state_ok := owner_page_read(unknown_state[:])
+	testing.expect(t, !unknown_state_ok)
 	long := page
 	word_put(long[:], 8, max(u64))
 	_, long_ok := owner_page_read(long[:])

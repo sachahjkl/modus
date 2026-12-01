@@ -88,7 +88,7 @@ tutorial_film_expands_placeholders_and_refuses_missing_bindings :: proc(t: ^test
 	}
 }
 
-// The real db_browser lexicon folder hashes deterministically under MODTREE2
+// The real db_browser lexicon folder hashes deterministically under content tree
 // and its Lex v3 lexicon.lex (with let, here(), typed units, with, recipe, and
 // store) evaluates cleanly against a generated catalog.lex.
 @(test)

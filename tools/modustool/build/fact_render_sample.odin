@@ -56,7 +56,7 @@ fact_render_file :: proc(template: string, last_is_text := false) -> []u8 {
 	add(&file, &directory, .Fields, ([^]u8)(&fields)[:size_of(fields)], len(fields), size_of(module.Field))
 	add(&file, &directory, .Facts, ([^]u8)(&facts)[:size_of(facts)], len(facts), size_of(module.Fact))
 	add(&file, &directory, .Strings, strings_table[:], u32(len(strings_table)), 1)
-	(^module.Header)(&file[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = TABLES}
+	(^module.Header)(&file[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = TABLES}
 	(^[TABLES]module.Table_Entry)(&file[size_of(module.Header)])^ = directory
 	return file[:]
 }

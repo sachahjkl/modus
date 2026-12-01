@@ -13,14 +13,14 @@ Window_Ready :: struct {
 	definitions: u64,
 }
 
-// The binary MODAST1 codebase was restored from the private store.
+// The binary codebase syntax tree codebase was restored from the private store.
 @(log_fact = "code: restored {definitions} definitions, {bytes} bytes")
 Codebase_Restored :: struct {
 	definitions: u64,
 	bytes:       u64,
 }
 
-// A MODAST1 snapshot was committed to the private store.
+// A codebase syntax tree snapshot was committed to the private store.
 @(log_fact = "code: committed {bytes} bytes, generation {generation}")
 Codebase_Committed :: struct {
 	generation: i64,

@@ -77,8 +77,7 @@ module_file :: proc(about: string, imported: [32]u8, has_import: bool) -> []u8 {
 	}
 	add(&builder, &directory, .Strings, builder.strings[:])
 	head := module.Header {
-		magic        = module.MAGIC,
-		version      = module.VERSION,
+		format        = module.file_format_header(),
 		header_size  = size_of(module.Header),
 		machine      = .X86_64,
 		table_count  = module.TABLE_COUNT,
@@ -95,7 +94,7 @@ module_file :: proc(about: string, imported: [32]u8, has_import: bool) -> []u8 {
 image_of :: proc(names: []string, files: [][]u8) -> []u8 {
 	image := make([dynamic]u8, context.temp_allocator)
 	resize(&image, size_of(info.Image_Header) + len(files) * size_of(info.Image_Entry))
-	header := info.Image_Header{magic = info.IMAGE_MAGIC, count = u32(len(files))}
+	header := info.image_header_of(u32(len(files)), 0)
 	copy(image[:], ([^]u8)(&header)[:size_of(header)])
 	for file, index in files {
 		resize(&image, (len(image) + 4095) &~ 4095)

@@ -290,7 +290,7 @@ expect_refused :: proc(t: ^testing.T, test: ^Guest_Test, refusal: pr.Recipe_Refu
 }
 
 // Each way the guest can end a build without a clean exit status 0 refuses
-// it: a status that is not 0, an output disk that is no MODGBD1 disk, a
+// it: a status that is not 0, an output disk that is no guest builder disk disk, a
 // write past the bound of the output disk, the hang bound of the exits,
 // and a write to the read-only input disk.
 @(test)

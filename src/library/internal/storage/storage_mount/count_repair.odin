@@ -120,9 +120,8 @@ Repair_Object :: struct {
 // A page of the scratch: a page of bits, one for each block (level 0), or
 // a directory of the blocks of the pages under it. The header names the
 // run, so a block that the device did not write is not taken for a page.
-SCRATCH_PAGE_MAGIC :: u32(0x50524353) // The bytes "SCRP".
 Scratch_Header :: struct {
-	magic: u32,
+	kind:  u32, // Block_Kind.Repair_Scratch_Page or Block_Kind.Repair_Tally_Page.
 	level: u32,
 	index: u64,
 	nonce: u64,
@@ -138,7 +137,6 @@ Scratch_Page :: struct {
 
 // A page of the tally of a recount: the counts and the owners of the 512
 // blocks of one leaf, the form of a leaf.
-TALLY_PAGE_MAGIC :: u32(0x594C4154) // The bytes "TALY".
 Tally_Page :: struct {
 	header:  Scratch_Header,
 	counts:  [format.COUNTS_OF_A_PAGE]u32,
@@ -174,7 +172,7 @@ Scratch_Shape :: struct {
 // A scratch of a repair: the bits of the nodes that it walked, or the
 // tally of a recount.
 Scratch :: struct {
-	magic:      u32, // SCRATCH_PAGE_MAGIC, or TALLY_PAGE_MAGIC.
+	kind:       u32, // Block_Kind.Repair_Scratch_Page, or Block_Kind.Repair_Tally_Page.
 	shape:      Scratch_Shape, // The shape of this run: each field at most the size of the format.
 	levels:     int,
 	top:        [SCRATCH_WORDS]u64, // The blocks of the pages of the highest level.
@@ -436,10 +434,10 @@ repair_fail :: proc "contextless" (state: ^State, why: Repair_Outcome) {
 // before are not read again. The bits take the shape of the repair; the
 // tally has one leaf in each page.
 @(private)
-scratch_reset :: proc "contextless" (state: ^State, scratch: ^Scratch, magic: u32) {
-	tally := magic == TALLY_PAGE_MAGIC
+scratch_reset :: proc "contextless" (state: ^State, scratch: ^Scratch, kind: u32) {
+	tally := kind == u32(format.Block_Kind.Repair_Tally_Page)
 	shape := tally ? state.repair.tally_shape : state.repair.shape
-	scratch.magic = magic
+	scratch.kind = kind
 	scratch.shape = {
 		page_bits   = tally ? format.COUNTS_OF_A_PAGE : shape.page_bits == 0 ? SCRATCH_BITS_OF_A_PAGE : clamp(shape.page_bits, 1, SCRATCH_BITS_OF_A_PAGE),
 		children    = shape.children == 0 ? SCRATCH_WORDS : clamp(shape.children, 2, SCRATCH_WORDS),
@@ -578,7 +576,7 @@ scratch_frame :: proc "contextless" (state: ^State, reader: ^Block_Reader, disk:
 		return nil
 	}
 	frame := &scratch.frames[at]
-	header := Scratch_Header{magic = scratch.magic, level = u32(level), index = index, nonce = disk.nonce, run = scratch.run}
+	header := Scratch_Header{kind = scratch.kind, level = u32(level), index = index, nonce = disk.nonce, run = scratch.run}
 	if fresh {
 		frame.page = {header = header}
 	} else {
@@ -893,7 +891,7 @@ repair_tree_read :: proc "contextless" (state: ^State, reader: ^Block_Reader, le
 		return false
 	}
 	header := (^format.Tree_Header)(node)
-	if header.magic != format.NODE_MAGIC || header.level > format.TREE_DEPTH_LIMIT {
+	if header.kind != u32(format.Block_Kind.Tree_Node) || header.level > format.TREE_DEPTH_LIMIT {
 		repair_wrong_note(state, pointer.block)
 		repair.store_failed = true
 		return false
@@ -1326,7 +1324,7 @@ recount_begin :: proc "contextless" (state: ^State, disk: ^Repair_Disk) -> Repai
 	repair.recount_freed = 0
 	repair.recount_names, repair.recount_sorts_full, repair.recount_sort_most = 0, 0, 0
 	repair.tally_name_count = 0
-	scratch_reset(state, &repair.tallies, TALLY_PAGE_MAGIC)
+	scratch_reset(state, &repair.tallies, u32(format.Block_Kind.Repair_Tally_Page))
 	walk_begin(state, disk)
 	// The room first: a walk that would end with no room for its tally
 	// refuses the changes for nothing.
@@ -1363,7 +1361,7 @@ walk_begin :: proc "contextless" (state: ^State, disk: ^Repair_Disk) {
 	repair.object = {}
 	repair.reads = 0
 	repair.scratch_next = 2
-	scratch_reset(state, &repair.scratch, SCRATCH_PAGE_MAGIC)
+	scratch_reset(state, &repair.scratch, u32(format.Block_Kind.Repair_Scratch_Page))
 	repair.running = true
 }
 

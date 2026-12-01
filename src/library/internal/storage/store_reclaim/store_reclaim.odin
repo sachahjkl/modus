@@ -2,10 +2,10 @@
 // stores of removed named principals (src/md/features/store_encryption.md,
 // "Reclaiming orphaned stores of a removed principal").
 //
-// Because every structural pointer in STORAGE7 stays in clear (Store_Block,
+// Because every structural pointer in the store format stays in clear (Store_Block,
 // Tree_Node, Object_Node, Version_Index, Version_Leaf, Release_List), this
 // package walks and peels a reclaiming store without any encryption key.
-// Every step produces a valid copy-on-write STORAGE7 tree with exact counts
+// Every step produces a valid copy-on-write store tree with exact counts
 // so a crash or power loss at any commit resumes cleanly at the next mount.
 package store_reclaim
 
@@ -298,7 +298,7 @@ read_object_node_keyless :: proc "contextless" (ops: ^Ops, ptr: format.Pointer, 
 		return .Wrong
 	case .Good:
 	}
-	if into.header.magic != format.OBJECT_NODE_MAGIC || int(into.header.level) != level {
+	if into.header.kind != u32(format.Block_Kind.Object_Node) || int(into.header.level) != level {
 		ops.mark_wrong(ops, ptr.block)
 		return .Wrong
 	}
@@ -912,7 +912,7 @@ prepend_release_entry :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format
 	if sb.removals.block == 0 {
 		work.node_buf = {}
 		head := (^format.Tree_Header)(&work.node_buf)
-		head^ = {level = 0, count = 1, magic = format.NODE_MAGIC}
+		head^ = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 		copy(work.node_buf[format.TREE_HEADER_SIZE:][:format.ENTRY_NAME_STORAGE], key[:])
 		leaf_entry_at(&work.node_buf, 0)^ = entry
 		ptr, ok := ops.write_block(ops, &work.node_buf)
@@ -979,7 +979,7 @@ prepend_release_entry :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format
 
 	// Build a 1-entry leaf, then 1-child branches up to old_level.
 	work.node_buf = {}
-	(^format.Tree_Header)(&work.node_buf)^ = {level = 0, count = 1, magic = format.NODE_MAGIC}
+	(^format.Tree_Header)(&work.node_buf)^ = {level = 0, count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 	copy(work.node_buf[format.TREE_HEADER_SIZE:][:format.ENTRY_NAME_STORAGE], key[:])
 	leaf_entry_at(&work.node_buf, 0)^ = entry
 	left_ptr, ok := ops.write_block(ops, &work.node_buf)
@@ -989,7 +989,7 @@ prepend_release_entry :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format
 	sb.node_blocks += 1
 	for lvl := 1; lvl <= old_level; lvl += 1 {
 		work.node_buf = {}
-		(^format.Tree_Header)(&work.node_buf)^ = {level = u32(lvl), count = 1, magic = format.NODE_MAGIC}
+		(^format.Tree_Header)(&work.node_buf)^ = {level = u32(lvl), count = 1, kind = u32(format.Block_Kind.Tree_Node)}
 		branch_child_at(&work.node_buf, 0)^ = left_ptr
 		left_ptr, ok = ops.write_block(ops, &work.node_buf)
 		if !ok {
@@ -999,7 +999,7 @@ prepend_release_entry :: proc "contextless" (ops: ^Ops, work: ^Work, sb: ^format
 	}
 
 	work.node_buf = {}
-	(^format.Tree_Header)(&work.node_buf)^ = {level = u32(old_level + 1), count = 2, magic = format.NODE_MAGIC}
+	(^format.Tree_Header)(&work.node_buf)^ = {level = u32(old_level + 1), count = 2, kind = u32(format.Block_Kind.Tree_Node)}
 	branch_child_at(&work.node_buf, 0)^ = left_ptr
 	branch_child_at(&work.node_buf, 1)^ = sb.removals
 	new_root, ok2 := ops.write_block(ops, &work.node_buf)

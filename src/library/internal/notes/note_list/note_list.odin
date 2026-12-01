@@ -17,11 +17,11 @@ import "modus:contract/text_encoding"
 // notes). Past this count, a list configured with list_init_overflow moves to
 // its caller-supplied backing slice or arena without refusing new notes.
 NOTE_CAPACITY :: 256
-// Format property: matches the 255-byte STORAGE7 object name limit so a note
+// Format property: matches the 255-byte store object name limit so a note
 // title is never cut artificially at 60 bytes; a cut title still ends after a
 // whole UTF-8 character.
 TITLE_BYTES :: store.ENTRY_NAME_CAPACITY
-NAME_BYTES :: store.ENTRY_NAME_CAPACITY // Format property: bytes of a STORAGE7 object name.
+NAME_BYTES :: store.ENTRY_NAME_CAPACITY // Format property: bytes of a store object name.
 OBJECT_NAME_PREFIX :: "note_"
 SERIAL_DIGITS :: 6
 SERIAL_LIMIT :: 999_999 // The largest serial of SERIAL_DIGITS digits.

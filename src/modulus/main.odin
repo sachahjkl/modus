@@ -60,6 +60,7 @@ package kernel
 
 import info "modus:contract/boot_info"
 import "modus:contract/fixed_addresses"
+import "modus:contract/format_header"
 import "modulus:budget_peak"
 import module "modus:contract/module"
 import op "modus:contract/operation"
@@ -109,8 +110,11 @@ ROOT_NAME :: "root"
 entry :: proc "c" (boot: ^info.Boot_Info) -> ! {
 	stage_end(.Boot_Program_Tables)
 	serial_start()
-	if boot.magic != info.MAGIC {
-		log("kernel: the boot record is not valid")
+	if reading := format_header.header_check(boot.format, .Boot_Information); !format_header.accepted(reading) || boot.reserved != 0 {
+		// The boot program and the kernel are two files: the line names the
+		// magic or the version that the boot program wrote.
+		sentence: [format_header.REFUSAL_TEXT_CAPACITY]u8
+		log("kernel: the boot record is not valid: ", format_header.refusal_text(reading, sentence[:]))
 		machine_stop(.Start_Failed)
 	}
 	boot_record = boot^
@@ -188,12 +192,14 @@ root_start :: proc "contextless" (boot: ^info.Boot_Info) {
 		machine_stop(.Start_Failed)
 	}
 	image := info.physical_slice(boot.boot_image, boot.boot_image_size, u8)
-	if len(image) < size_of(info.Image_Header) || (^info.Image_Header)(raw_data(image)).magic != info.IMAGE_MAGIC {
-		fail("the boot image is not valid")
+	entries, _, image_valid := info.image_tables(image)
+	if !image_valid {
+		_, reading, _ := info.image_header_read(image)
+		sentence: [format_header.REFUSAL_TEXT_CAPACITY]u8
+		fail(format_header.accepted(reading) ? "the tables of the boot image do not fit in it" : format_header.refusal_text(reading, sentence[:]))
 	}
 	file: []u8
 	hash: [32]u8 // As the boot image names it.
-	entries := ([^]info.Image_Entry)(raw_data(image[size_of(info.Image_Header):]))[:(^info.Image_Header)(raw_data(image)).count]
 	for &item in entries {
 		name := ROOT_NAME
 		if string(item.name[:len(name)]) == name && item.name[len(name)] == 0 {

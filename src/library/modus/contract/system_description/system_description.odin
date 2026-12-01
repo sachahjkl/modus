@@ -34,9 +34,11 @@ package system_description
 
 import "modus:contract/blake3"
 import info "modus:contract/boot_info"
+import "modus:contract/format_header"
 
-MAGIC :: u64(0x5243534544535953) // The bytes "SYSDESCR".
-VERSION :: 2 // The version of the format. A reader refuses another.
+// The magic and the version are the row System_Description of
+// format_header: the bytes "SYSDESCR", then the version. A reader refuses
+// another. The header is inside the signed bytes.
 NAME_SIZE :: info.IMAGE_NAME_SIZE // The bytes of a name: the names of the boot image.
 // A bound for the reader: a boot image of today has about 90 entries.
 ENTRY_CAPACITY :: 4096
@@ -85,8 +87,7 @@ Entry_Kind :: enum u32 {
 
 // The first 24 bytes of the description.
 Header :: struct {
-	magic:            u64, // `MAGIC`.
-	version:          u32, // `VERSION`.
+	format:           format_header.Header, // The row System_Description of format_header.
 	entry_count:      u32, // The entries after the header: at least 1, at most `ENTRY_CAPACITY`.
 	security_version: u32, // 1 to `SECURITY_VERSION_LIMIT`: the number that the version floor of the TPM compares.
 	reserved:         u32, // Zero.
@@ -120,6 +121,10 @@ Check_Fault :: enum u32 {
 	Hash_Differs        = 7, // The bytes of the file have another hash.
 	Stated_Hash_Differs = 8, // The entry of the boot image states another hash: the loader gives that hash to the process as its identity.
 	Outside_Image       = 9, // The entry of the boot image points outside the image.
+	// The description has the magic of its format and another version:
+	// expected_size holds the version of this system, found_size the
+	// version of the description.
+	Format_Version_Differs = 10,
 }
 
 // The result of a check: zero when each entry agrees.
@@ -151,6 +156,7 @@ fault_sentences := [Check_Fault]string {
 	.Hash_Differs        = "does not have the hash of the system description",
 	.Stated_Hash_Differs = "states in the boot image another hash than the system description",
 	.Outside_Image       = "points outside the boot image",
+	.Format_Version_Differs = "the system description has another version of its format",
 }
 
 // name_of gives the bytes of a name before its first zero byte.
@@ -186,7 +192,7 @@ entries :: proc "contextless" (description: []u8) -> (list: []Entry, valid: bool
 		return nil, false
 	}
 	header := (^Header)(raw_data(description))^
-	if header.magic != MAGIC || header.version != VERSION || header.entry_count == 0 || header.entry_count > ENTRY_CAPACITY {
+	if !format_header.accepted(format_header.header_check(header.format, .System_Description)) || header.entry_count == 0 || header.entry_count > ENTRY_CAPACITY {
 		return nil, false
 	}
 	if header.security_version == 0 || header.security_version > SECURITY_VERSION_LIMIT || header.reserved != 0 {
@@ -270,8 +276,7 @@ trust_resources :: proc "contextless" (image: []u8) -> (description, signature: 
 kernel_check :: proc "contextless" (description: []u8, kernel_file: []u8) -> (result: Check) {
 	list, valid := entries(description)
 	if !valid {
-		result.fault = .Not_Valid
-		return
+		return format_refused(description)
 	}
 	entry := &list[0]
 	result = {name = entry.name, expected_size = entry.size, expected_hash = entry.hash, found_size = u64(len(kernel_file))}
@@ -285,6 +290,18 @@ kernel_check :: proc "contextless" (description: []u8, kernel_file: []u8) -> (re
 		return
 	}
 	return {}
+}
+
+// format_refused gives the result of a description that entries refused:
+// the two versions when the magic is the magic of the format, Not_Valid
+// for each other fault.
+@(private)
+format_refused :: proc "contextless" (description: []u8) -> (result: Check) {
+	reading := format_header.header_read(description, .System_Description)
+	if reading.refusal == .Other_Version {
+		return {fault = .Format_Version_Differs, expected_size = u64(format_header.identity(.System_Description).version), found_size = u64(reading.found_version)}
+	}
+	return {fault = .Not_Valid}
 }
 
 // image_check compares each module and each resource of a boot image,
@@ -311,8 +328,7 @@ image_check_without_bytes :: proc "contextless" (description: []u8, image: []u8)
 image_check_in_form :: proc "contextless" (description: []u8, image: []u8, hash_bytes: bool) -> (result: Check) {
 	list, valid := entries(description)
 	if !valid {
-		result.fault = .Not_Valid
-		return
+		return format_refused(description)
 	}
 	modules, resources, image_valid := info.image_tables(image)
 	if !image_valid || len(resources) < 2 {

@@ -1,6 +1,7 @@
 package role_policy
 
 import "modus:contract/blake3"
+import "modus:contract/format_header"
 import "modus:contract/font_outlines"
 import ilp "modus:contract/interface_language_pack"
 
@@ -65,7 +66,7 @@ Script_Fonts_Source_Kind :: enum u8 {
 Script_Fonts_Manifest_Refusal :: enum u8 {
 	None,
 	Manifest_Chain_Forbidden, // A manifest referenced another manifest (max depth 1).
-	Decode_Failed, // MODSFP01 wire validation failed (see decode_refusal).
+	Decode_Failed, // script font manifest wire validation failed (see decode_refusal).
 	Empty_Manifest, // Manifest carries zero script entries.
 	Size_Over_Limit, // Declared byte_size exceeds font_outlines.SCRIPT_FONTS_BYTES_LIMIT.
 	Multiple_Distinct_Objects, // Entries name more than one distinct object hash.
@@ -95,7 +96,7 @@ script_fonts_plan_choice :: proc "contextless" (stage: Script_Fonts_Stage, named
 }
 
 // script_fonts_effective_target selects the target hash and whether it must
-// decode as a MODSFP01 Script_Font_Pack_Manifest: explicit Script_Fonts plan
+// decode as a script font manifest Script_Font_Pack_Manifest: explicit Script_Fonts plan
 // entry > root.script_fonts_manifest_hash > boot image resource.
 script_fonts_effective_target :: proc "contextless" (plan_entry, plan_manifest, image_named: blake3.Hash) -> (target: blake3.Hash, expect_manifest: bool, source: Script_Fonts_Source_Kind) {
 	if plan_entry != {} {
@@ -182,22 +183,15 @@ script_fonts_after_cache_failure :: proc "contextless" (stage: Script_Fonts_Stag
 	return stage
 }
 
-// script_fonts_is_manifest_bytes reports whether bytes start with the 8-byte
-// MODSFP01 Script_Font_Pack_Manifest magic.
+// script_fonts_is_manifest_bytes reports whether bytes start with the magic
+// of a script font manifest, whatever their version: the decoder then
+// refuses another version.
 script_fonts_is_manifest_bytes :: proc "contextless" (bytes: []u8) -> bool {
-	magic := ilp.SCRIPT_FONT_MANIFEST_MAGIC
-	if len(bytes) < len(magic) {
-		return false
-	}
-	for index in 0 ..< len(magic) {
-		if bytes[index] != magic[index] {
-			return false
-		}
-	}
-	return true
+	refusal := format_header.header_read(bytes, .Script_Font_Manifest).refusal
+	return refusal == .Accepted || refusal == .Other_Version
 }
 
-// script_fonts_manifest_resolve decodes and validates a MODSFP01
+// script_fonts_manifest_resolve decodes and validates a script font manifest
 // Script_Font_Pack_Manifest blob and resolves the single content-addressed
 // script font set hash and byte size. Enforces max depth 1, non-empty entries,
 // SCRIPT_FONTS_BYTES_LIMIT, and a single deduplicated target object hash.

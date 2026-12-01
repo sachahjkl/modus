@@ -40,7 +40,7 @@ error_and_reading_file :: proc(file: ^[2048]u8) -> []u8 {
 	directory[module.Table_Kind.Fields] = {offset = offset, count = 11, record_size = size_of(module.Field)}
 	(^[11]module.Field)(&file[offset])^ = fields
 	offset += size_of(fields)
-	(^module.Header)(&file[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	(^module.Header)(&file[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^Directory)(&file[size_of(module.Header)])^ = directory
 	return file[:offset]
 }

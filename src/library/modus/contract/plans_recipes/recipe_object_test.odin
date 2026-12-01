@@ -3,6 +3,7 @@
 package plans_recipes
 
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
 
@@ -44,6 +45,12 @@ recipe_object_refuses_each_damaged_form :: proc(t: ^testing.T) {
 	no_magic[0] = 'X'
 	_, magic_refusal := recipe_object_decode(no_magic, decoded)
 	testing.expect_value(t, magic_refusal, Recipe_Refusal.Damaged_Recipe)
+	for version in ([]u32{0, format_header.identity(.Recipe_Object).version - 1, format_header.identity(.Recipe_Object).version + 1, max(u32)}) {
+		copy(no_magic, object)
+		byte_order.write_u32_little_endian(no_magic, format_header.VERSION_OFFSET, version)
+		_, version_refusal := recipe_object_decode(no_magic, decoded)
+		testing.expect_value(t, version_refusal, Recipe_Refusal.Damaged_Recipe)
+	}
 	_, short := recipe_object_decode(object[:written - 1], decoded)
 	testing.expect_value(t, short, Recipe_Refusal.Damaged_Recipe)
 	_, long := recipe_object_decode(buffer[:written + 1], decoded)
@@ -52,7 +59,7 @@ recipe_object_refuses_each_damaged_form :: proc(t: ^testing.T) {
 	testing.expect_value(t, past_bound, Recipe_Refusal.Damaged_Recipe)
 
 	damaged := make([]u8, written, context.temp_allocator)
-	head := len(RECIPE_OBJECT_MAGIC) + blake3.HASH_SIZE
+	head := format_header.HEADER_SIZE + blake3.HASH_SIZE
 	copy(damaged, object)
 	damaged[head] = 3
 	_, output_kind := recipe_object_decode(damaged, decoded)

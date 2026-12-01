@@ -112,7 +112,7 @@ large_disk_leaf_break :: proc(path: string, size: i64) -> bool {
 	page := roots[newest].counts.block
 	directory: format.Count_Directory
 	for {
-		if !block_read(file, page, &directory) || directory.magic != format.COUNT_DIRECTORY_MAGIC {
+		if !block_read(file, page, &directory) || directory.kind != u32(format.Block_Kind.Count_Directory) {
 			fmt.eprintfln("modustool: %s: block %d is no directory of the count tree", path, page)
 			return false
 		}

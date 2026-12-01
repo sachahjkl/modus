@@ -18,10 +18,10 @@ import "modus:contract/enum_word"
 import "modus:contract/errors"
 import "modus:contract/store"
 
-// Format property: 6-byte magic and version identifying version 1 of the
-// storage read-only object wire contract.
-WIRE_MAGIC :: [6]u8{'S', 'T', 'O', 'B', 'J', '1'}
-WIRE_VERSION :: u16(1)
+// The records cross a call region between a client and the storage
+// service of one boot image: they carry no format header, as the contract
+// and the hash of each module check them (src/md/data/format_headers.md).
+// The envelope is 8 zero bytes, the kind, a zero byte and two zero bytes.
 
 // Format property: fixed byte sizes of wire headers and records.
 ENVELOPE_SIZE :: 12
@@ -96,8 +96,6 @@ Wire_Problem :: enum u8 {
 	Truncated           = 1,
 	Trailing_Bytes      = 2,
 	Buffer_Too_Small    = 3,
-	Bad_Magic           = 4,
-	Bad_Version         = 5,
 	Bad_Kind            = 6,
 	Bad_Enum            = 7,
 	Bad_Flags           = 8,
@@ -179,9 +177,7 @@ map_object_result_outcome :: proc "contextless" (result: Map_Object_Result) -> (
 
 @(private = "file")
 write_envelope :: proc "contextless" (output: []u8, kind: Wire_Kind) {
-	magic := WIRE_MAGIC
-	copy(output[0:6], magic[:])
-	byte_order.write_u16_little_endian(output, 6, WIRE_VERSION)
+	byte_order.write_u64_little_endian(output, 0, 0)
 	output[8] = u8(kind)
 	output[9] = 0
 	byte_order.write_u16_little_endian(output, 10, 0)
@@ -192,14 +188,8 @@ read_envelope :: proc "contextless" (bytes: []u8, expected_kind: Wire_Kind) -> W
 	if len(bytes) < ENVELOPE_SIZE {
 		return .Truncated
 	}
-	magic := WIRE_MAGIC
-	for i in 0 ..< 6 {
-		if bytes[i] != magic[i] {
-			return .Bad_Magic
-		}
-	}
-	if byte_order.read_u16_little_endian(bytes, 6) != WIRE_VERSION {
-		return .Bad_Version
+	if byte_order.read_u64_little_endian(bytes, 0) != 0 {
+		return .Non_Zero_Reserved
 	}
 	kind, kind_ok := wire_kind_of_word(u64(bytes[8]))
 	if !kind_ok || kind != expected_kind {

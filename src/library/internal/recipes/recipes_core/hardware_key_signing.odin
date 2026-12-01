@@ -1,7 +1,7 @@
 // Hardware security key verification for realisation signing in recipes_core
 // (src/md/features/hardware_keys.md; src/md/features/recipes.md).
 //
-// Verifies canonical "MODHWK01" hardware-key assertions bound strictly to
+// Verifies canonical hardware-key assertions bound strictly to
 // Hardware_Key_Purpose.Sign_Realisation, the recipe output hash scope, user
 // presence, and a monotonic signature counter without heap allocation.
 package recipes_core

@@ -133,10 +133,12 @@ a_list_with_a_wrong_header_is_refused :: proc(t: ^testing.T) {
 	_, bytes := three_rows()
 	expect_refused(t, {}, .Too_Short, 0)
 	expect_refused(t, bytes[:size_of(List_Header) - 1], .Too_Short, 0)
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.magic = LIST_MAGIC + 1}), .Wrong_Magic, 0)
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.version = 0}), .Wrong_Version, 0)
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.version = LIST_VERSION - 1}), .Wrong_Version, 0)
-	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.version = LIST_VERSION + 1}), .Wrong_Version, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.format.magic[0] += 1}), .Wrong_Magic, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.format.magic[7] += 1}), .Wrong_Magic, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.format.version = 0}), .Wrong_Version, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.format.version -= 1}), .Wrong_Version, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.format.version += 1}), .Wrong_Version, 0)
+	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.format.version = max(u32)}), .Wrong_Version, 0)
 	// Pages of wirings with no wiring row.
 	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.wiring_pages = 1}), .Bad_Wiring_Pages, 0)
 	expect_refused(t, header_change(bytes, proc(header: ^List_Header) {header.row_count = 0})[:size_of(List_Header)], .No_Row, 0)
@@ -421,20 +423,22 @@ a_part_of_the_system_is_started_by_the_root_service :: proc(t: ^testing.T) {
 	testing.expect_value(t, ROOT_PROCEDURE_NAMES[.Operation_Fuzzing], OPERATION_FUZZING_NAME)
 }
 
-// The machine parts page: another magic, another version, a reserved word,
-// a bit past the last part, a screen bit with no size, a size with no
-// screen bit, a width with no height. The pages that agree come last.
+// The machine parts page: a page that nobody wrote, a state word that names
+// no state, a reserved word, a bit past the last part, a screen bit with no
+// size, a size with no screen bit, a width with no height. The pages that
+// agree come last.
 @(test)
 a_machine_parts_page_that_disagrees_is_refused :: proc(t: ^testing.T) {
 	page: Machine_Parts_Page
 	refused := [?]Machine_Parts_Page {
-		{magic = PARTS_PAGE_MAGIC + 1, version = PARTS_PAGE_VERSION},
-		{magic = PARTS_PAGE_MAGIC, version = PARTS_PAGE_VERSION + 1},
-		{magic = PARTS_PAGE_MAGIC, version = PARTS_PAGE_VERSION, reserved = 1},
-		{magic = PARTS_PAGE_MAGIC, version = PARTS_PAGE_VERSION, present = u64(1) << (u64(max(Machine_Part)) + 1)},
-		{magic = PARTS_PAGE_MAGIC, version = PARTS_PAGE_VERSION, present = transmute(u64)Machine_Parts{.Screen}},
-		{magic = PARTS_PAGE_MAGIC, version = PARTS_PAGE_VERSION, screen_width = 1920, screen_height = 1080},
-		{magic = PARTS_PAGE_MAGIC, version = PARTS_PAGE_VERSION, present = transmute(u64)Machine_Parts{.Screen}, screen_width = 1920},
+		{},
+		{state = u32(Parts_Page_State.Written) + 1},
+		{state = max(u32)},
+		{state = u32(Parts_Page_State.Written), reserved = 1},
+		{state = u32(Parts_Page_State.Written), present = u64(1) << (u64(max(Machine_Part)) + 1)},
+		{state = u32(Parts_Page_State.Written), present = transmute(u64)Machine_Parts{.Screen}},
+		{state = u32(Parts_Page_State.Written), screen_width = 1920, screen_height = 1080},
+		{state = u32(Parts_Page_State.Written), present = transmute(u64)Machine_Parts{.Screen}, screen_width = 1920},
 	}
 	for candidate in refused {
 		page = candidate

@@ -3,6 +3,7 @@
 package video_codec
 
 import "core:testing"
+import "modus:contract/format_header"
 
 @(test)
 video_codec_keyframe_and_sparse_delta_lossless_round_trip :: proc(t: ^testing.T) {
@@ -42,7 +43,18 @@ video_codec_keyframe_and_sparse_delta_lossless_round_trip :: proc(t: ^testing.T)
 
 	// Corrupt magic & trailing byte refused.
 	bad_wire := wire[:delta_n]
-	bad_wire[0] = 0
+	bad_wire[0] ~= 0x20
 	_, rb := decode_frame(bad_wire, W, H, recon[:])
 	testing.expect_value(t, rb, Codec_Refusal.Bad_Magic)
+	bad_wire[0] ~= 0x20
+
+	// Another version of the format: 0, the version before, the next one, the largest u32.
+	expected := format_header.identity(.Video_Frame).version
+	for version in ([]u32{0, expected - 1, expected + 1, max(u32)}) {
+		bad_wire[8], bad_wire[9], bad_wire[10], bad_wire[11] = u8(version), u8(version >> 8), u8(version >> 16), u8(version >> 24)
+		_, rv := decode_frame(bad_wire, W, H, recon[:])
+		testing.expect_value(t, rv, Codec_Refusal.Other_Version)
+	}
+	_, rt := decode_frame(bad_wire[:format_header.HEADER_SIZE - 1], W, H, recon[:])
+	testing.expect_value(t, rt, Codec_Refusal.Truncated)
 }

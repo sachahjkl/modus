@@ -19,7 +19,7 @@ module_alone :: proc(storage: []u8, mark: u8) -> []u8 {
 	directory: Directory
 	offset := u64(size_of(module.Header) + size_of(Directory))
 	directory[module.Table_Kind.Imports] = {offset = offset, count = 1, record_size = size_of(module.Import)}
-	(^module.Header)(&storage[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	(^module.Header)(&storage[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^Directory)(&storage[size_of(module.Header)])^ = directory
 	end := offset + size_of(module.Import)
 	storage[end] = mark // One byte after the tables: two modules of two marks have two hashes.
@@ -29,7 +29,7 @@ module_alone :: proc(storage: []u8, mark: u8) -> []u8 {
 // An image of one module entry, with the hash of the file that it holds.
 @(private = "file")
 image_of_one :: proc(storage: []u8, name: string, file: []u8) -> []u8 {
-	(^info.Image_Header)(&storage[0])^ = {magic = info.IMAGE_MAGIC, count = 1}
+	(^info.Image_Header)(&storage[0])^ = info.image_header_of(1, 0)
 	entry := (^info.Image_Entry)(&storage[size_of(info.Image_Header)])
 	offset := u64(size_of(info.Image_Header) + size_of(info.Image_Entry))
 	entry^ = {hash = blake3.hash(file), offset = offset, size = u64(len(file))}

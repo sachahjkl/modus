@@ -413,7 +413,7 @@ call_host_start :: proc "contextless" (image: []u8, image_memory: Handle, file: 
 	connection.files_memory = memory_create(1) or_return
 	page_address := memory_map(connection.files_memory) or_return
 	page := ([^]u8)(page_address)[:PAGE_SIZE]
-	(^info.Image_Header)(page_address)^ = {magic = info.IMAGE_MAGIC, count = u32(count)}
+	(^info.Image_Header)(page_address)^ = info.image_header_of(u32(count), 0)
 	entries := ([^]info.Image_Entry)(raw_data(page[size_of(info.Image_Header):]))[:count]
 	mappings: [MODULE_SPACE_CAPACITY + IMPORT_CAPACITY + 1 + CALL_HOST_ADDED_MAPPING_CAPACITY]Mapping
 	mappings[0] = {memory = connection.files_memory, address = isolated.FILE_ADDRESS}
@@ -503,7 +503,7 @@ call_host_start_from_memory :: proc "contextless" (host_file: []u8, module_memor
 	connection.files_memory = memory_create(1) or_return
 	page_address := memory_map(connection.files_memory) or_return
 	page := ([^]u8)(page_address)[:PAGE_SIZE]
-	(^info.Image_Header)(page_address)^ = {magic = info.IMAGE_MAGIC, count = 1}
+	(^info.Image_Header)(page_address)^ = info.image_header_of(1, 0)
 	entry := (^info.Image_Entry)(raw_data(page[size_of(info.Image_Header):]))
 	entry^ = {
 		offset = PAGE_SIZE,

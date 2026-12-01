@@ -19,7 +19,7 @@ UNRESOLVED_VAR_SLOT :: u16(0xFFFF)
 DEF_INDEX_NONE :: u16(0xFFFF)
 
 // Format property: maximum byte length of an identifier or short text literal
-// in MODAST1 binary records.
+// in codebase syntax tree binary records.
 IDENT_LIMIT :: 48
 
 // Plan value: maximum parameters per definition for the in-OS editor budget.
@@ -37,7 +37,7 @@ MAX_DEFS :: 128
 // Plan value: fixed name table capacity mapping display names to hashes.
 MAX_NAMES :: 128
 
-// Closed set of AST node kinds with explicit MODAST1 contract values.
+// Closed set of AST node kinds with explicit codebase syntax tree contract values.
 Node_Kind :: enum u8 {
 	Hole        = 0,
 	Int_Lit     = 1,
@@ -54,7 +54,7 @@ Node_Kind :: enum u8 {
 	Block       = 12,
 }
 
-// Closed set of AST value types with explicit MODAST1 contract values.
+// Closed set of AST value types with explicit codebase syntax tree contract values.
 Type_Kind :: enum u8 {
 	Unknown = 0,
 	Int     = 1,
@@ -63,7 +63,7 @@ Type_Kind :: enum u8 {
 	Void    = 4,
 }
 
-// Closed set of binary operators with explicit MODAST1 contract values.
+// Closed set of binary operators with explicit codebase syntax tree contract values.
 Bin_Op :: enum u8 {
 	Add    = 0,
 	Sub    = 1,
@@ -80,7 +80,7 @@ Bin_Op :: enum u8 {
 	Or     = 12,
 }
 
-// Closed set of unary operators with explicit MODAST1 contract values.
+// Closed set of unary operators with explicit codebase syntax tree contract values.
 Unary_Op :: enum u8 {
 	Neg = 0,
 	Not = 1,

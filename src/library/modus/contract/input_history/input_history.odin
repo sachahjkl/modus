@@ -9,12 +9,10 @@ package input_history
 
 import "modus:contract/call_outcome"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 import op "modus:contract/operation"
 
-// The magic number at the start of every valid input history ("MODUSHIS").
-HISTORY_MAGIC :: u64(0x4D4F_4455_5348_4953)
-// The format version of the input history.
-HISTORY_VERSION :: u32(1)
+// Every input history starts with the row Input_History of format_header.
 // The page size in bytes for page deltas.
 HISTORY_PAGE_SIZE :: u64(op.PAGE_SIZE)
 // Alignment stride in bytes for records in the history stream.
@@ -100,8 +98,7 @@ divergence_kind_of_word :: proc "contextless" (word: u64) -> (kind: Divergence_K
 // The header at byte 0 of an input history memory object. Fixed 256 bytes
 // (four cache lines) with no implicit padding.
 History_Header :: struct {
-	magic:               u64, // HISTORY_MAGIC.
-	version:             u32, // HISTORY_VERSION.
+	format:              format_header.Header, // The row Input_History.
 	flags:               u32, // 0; non-zero refused at the border.
 	capacity_bytes:      u64, // Bytes available for records immediately after this header.
 	written_bytes:       u64, // Bytes of records written into the stream.
@@ -491,8 +488,7 @@ history_writer_init :: proc "contextless" (buffer: []u8, module_hash: [32]u8, cy
 	}
 	capacity := u64(len(buffer) - size_of(History_Header))
 	header := History_Header {
-		magic           = HISTORY_MAGIC,
-		version         = HISTORY_VERSION,
+		format          = format_header.header_of(.Input_History),
 		capacity_bytes  = capacity,
 		cycle_frequency = cycle_frequency,
 		cycle_start     = cycle_start,
@@ -644,7 +640,7 @@ history_header_record_end :: proc "contextless" (buffer: []u8, reason: History_E
 		return false
 	}
 	header := copy_from_bytes(buffer, History_Header)
-	if header.magic != HISTORY_MAGIC || header.version != HISTORY_VERSION {
+	if !format_header.accepted(format_header.header_check(header.format, .Input_History)) {
 		return false
 	}
 	header.end_reason = u32(reason)
@@ -691,7 +687,7 @@ history_reader_open :: proc "contextless" (buffer: []u8) -> (reader: History_Rea
 		return {}, false
 	}
 	header := copy_from_bytes(buffer, History_Header)
-	if header.magic != HISTORY_MAGIC || header.version != HISTORY_VERSION || header.flags != 0 {
+	if !format_header.accepted(format_header.header_check(header.format, .Input_History)) || header.flags != 0 {
 		return {}, false
 	}
 	available := u64(len(buffer) - size_of(History_Header))

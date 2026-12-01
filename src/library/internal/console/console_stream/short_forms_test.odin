@@ -90,7 +90,7 @@ sf_build_file :: proc(parts: SF_Test_File) -> []u8 {
 	add(&file, &directory, .Fields, sf_bytes_of(parts.fields[:]), u32(len(parts.fields)), size_of(module.Field))
 	add(&file, &directory, .Strings, parts.strings[:], u32(len(parts.strings)), 1)
 	add(&file, &directory, .Record_Outputs, sf_bytes_of(parts.outputs[:]), u32(len(parts.outputs)), size_of(module.Record_Output))
-	(^module.Header)(&file[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	(^module.Header)(&file[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^[module.TABLE_COUNT]module.Table_Entry)(&file[size_of(module.Header)])^ = directory
 	return file[:]
 }

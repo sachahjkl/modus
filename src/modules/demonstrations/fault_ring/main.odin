@@ -260,7 +260,7 @@ FOREIGN_THREAD_ALL :: 0x1
 // The child of case 36: its one bit says that each record is a debug trap
 // in its code, unless the kernel stops it first.
 DEBUG_FRAME_LOST_ALL :: 0x1
-WRITTEN_VALUE :: MAGIC | 0x7 // Case 21: the value written in r12.
+WRITTEN_VALUE :: SEED_PATTERN | 0x7 // Case 21: the value written in r12.
 DIVIDE_RESULT :: 42 // Case 27: the rax that the handler writes.
 SINGLE_STEP_RECORDS :: 6 // Case 32: nop, nop, nop, pushfq, and, popfq.
 INT_FOURTEEN_ERROR_CODE :: 14 << 3 | 2 // The gate 14, from the interrupt table.
@@ -281,7 +281,7 @@ CHILD_THREADS :: 20
 STACK_PAGES :: 64
 LAZY_PAGES :: 16
 LAZY_PAGE :: 3 // The page of the lazy object that case 1 reads.
-MAGIC :: u64(0x5EED_0000_0000_0000)
+SEED_PATTERN :: u64(0x5EED_0000_0000_0000) // The high bits of each value that the cases write: a value of no other source has them.
 
 // The page that the parent shares with each child, at SHARED_ADDRESS in the
 // child.
@@ -457,7 +457,7 @@ repairs_handler :: proc "c" (_: rawptr) -> ! {
 		case page >= lazy_base && page < lazy_base + LAZY_PAGES * PAGE:
 			ranges := [1]op.Page_Range{{first = (page - lazy_base) / PAGE, page_count = 1}}
 			system.memory_commit(lazy_memory, ranges[:])
-			intrinsics.volatile_store((^u64)(uintptr(page)), MAGIC + (page - lazy_base) / PAGE)
+			intrinsics.volatile_store((^u64)(uintptr(page)), SEED_PATTERN + (page - lazy_base) / PAGE)
 			if first {
 				first = false
 				wrong := record
@@ -502,10 +502,10 @@ child_repairs :: proc "contextless" () -> ! {
 
 	// 1. A read of a page that is not committed.
 	value := intrinsics.volatile_load((^u64)(uintptr(lazy_base + LAZY_PAGE * PAGE)))
-	if value == MAGIC + LAZY_PAGE {
+	if value == SEED_PATTERN + LAZY_PAGE {
 		bits |= 1
 	}
-	system.log_fact(.Info, Lazy_Page_Repaired{written_value = value_kinds.Hexadecimal_Sixteen_Digits(MAGIC + LAZY_PAGE), read_value = value_kinds.Hexadecimal_Sixteen_Digits(value), verdict = verdict(value == MAGIC + LAZY_PAGE)})
+	system.log_fact(.Info, Lazy_Page_Repaired{written_value = value_kinds.Hexadecimal_Sixteen_Digits(SEED_PATTERN + LAZY_PAGE), read_value = value_kinds.Hexadecimal_Sixteen_Digits(value), verdict = verdict(value == SEED_PATTERN + LAZY_PAGE)})
 
 	// 2. A write to a read-only page.
 	intrinsics.volatile_store((^u64)(uintptr(read_only_base)), 42)
@@ -630,7 +630,7 @@ leftover_handler :: proc "c" (_: rawptr) -> ! {
 	written := intrinsics.atomic_load(&handler_record.fault_written)
 	system.sleep(system.time() + 100)
 	leftover_quiet = intrinsics.atomic_load(&handler_record.fault_written) == written && intrinsics.atomic_load(&resumed_threads) == 0
-	lazy_page_repair(MAGIC)
+	lazy_page_repair(SEED_PATTERN)
 	leftover_answer = system.fault_answer(record, .Resume)
 	intrinsics.atomic_store(&handler_done, 1)
 	for {
@@ -678,7 +678,7 @@ child_word_leftover :: proc "contextless" () -> ! {
 	if leftover_quiet {
 		bits |= 2
 	}
-	if leftover_answer == .Succeeded && value == MAGIC {
+	if leftover_answer == .Succeeded && value == SEED_PATTERN {
 		bits |= 4
 	}
 	system.log_fact(.Info, Leftover_Word_Answered{woken = u64(waker_woke), read_value = value_kinds.Hexadecimal_Sixteen_Digits(value), answer_status = call_outcome.Call_Outcome_Word(leftover_answer), before_answer = value_kinds.text_field(leftover_quiet ? "no second record and no run before the answer" : "the thread ran or faulted again with no answer: WRONG", 56), verdict = verdict(bits == LEFTOVER_ALL)})
@@ -703,7 +703,7 @@ foreign_handler :: proc "c" (_: rawptr) -> ! {
 	if intrinsics.atomic_load(&resumed_threads) == 0 && intrinsics.atomic_load(&handler_record.fault_written) == 1 {
 		bits |= 2
 	}
-	lazy_page_repair(MAGIC)
+	lazy_page_repair(SEED_PATTERN)
 	if system.fault_answer(record, .Resume) == .Succeeded && wait_for(&resumed_threads) {
 		bits |= 4
 	}
@@ -736,7 +736,7 @@ spinning_handler :: proc "c" (_: rawptr) -> ! {
 		}
 		record := own.fault_records[read % op.FAULT_RECORD_CAPACITY]
 		intrinsics.atomic_store(&own.fault_read, read + 1)
-		lazy_page_repair(MAGIC + served)
+		lazy_page_repair(SEED_PATTERN + served)
 		served += 1
 		if system.fault_answer(record, .Resume) == .Succeeded {
 			answered := intrinsics.atomic_add(&early_answers, 1) + 1
@@ -752,7 +752,7 @@ child_early_answer :: proc "contextless" () -> ! {
 	ranges := [1]op.Page_Range{{first = 0, page_count = 1}}
 	started := system.time()
 	for n in 0 ..< u64(EARLY_FAULTS) {
-		if intrinsics.volatile_load((^u64)(uintptr(lazy_base))) == MAGIC + n {
+		if intrinsics.volatile_load((^u64)(uintptr(lazy_base))) == SEED_PATTERN + n {
 			right += 1
 		}
 		if _, status := system.memory_decommit(lazy_memory, ranges[:]); status != .Succeeded {

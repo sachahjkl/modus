@@ -20,10 +20,11 @@
 package manual_pages
 
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/text_encoding"
 
-MAGIC :: u64(0x5345474150_4E414D) // The bytes "MANPAGES".
-VERSION :: 1 // The version of the format. A reader refuses another.
+// The magic and the version are the row Manual_Pages of format_header: the
+// bytes "MANPAGES", then the version. A reader refuses another.
 HEADER_SIZE :: 32 // The bytes of `Header`.
 PAGE_ENTRY_SIZE :: 24 // The bytes of `Page_Entry`.
 PAGE_COUNT_LIMIT :: 1 << 14 // The pages of one file.
@@ -40,8 +41,7 @@ TERM_PREFIX :: "term:"
 GUIDE_PREFIX :: "docs/"
 
 Header :: struct #packed {
-	magic:       u64, // MAGIC.
-	version:     u32, // VERSION.
+	format:      format_header.Header, // The row Manual_Pages of format_header.
 	page_count:  u32, // The entries after the header.
 	text_offset: u32, // The first byte of the text area: HEADER_SIZE + page_count * PAGE_ENTRY_SIZE.
 	text_size:   u32, // The bytes of the text area, to the end of the file.
@@ -64,8 +64,8 @@ Page_Entry :: struct #packed {
 Problem :: enum u8 {
 	None,
 	Too_Short, // The file has no whole header.
-	Magic, // The magic is not MAGIC.
-	Version, // The version is not VERSION.
+	Magic, // The magic is not the magic of the row Manual_Pages.
+	Version, // The version is not the version of the row Manual_Pages.
 	Count, // The count of pages is over PAGE_COUNT_LIMIT, or the reserved field is not 0.
 	Layout, // The text area does not start after the entries, or does not end at the end of the file.
 	Range, // A target, a title or a text is outside the text area.
@@ -163,11 +163,11 @@ validate :: proc "contextless" (file: []u8) -> (pages: Pages, problem: Problem) 
 	if len(file) < HEADER_SIZE {
 		return {}, .Too_Short
 	}
-	magic := byte_order.read_u64_little_endian(file, 0)
-	if magic != MAGIC {
+	switch format_header.header_read(file, .Manual_Pages).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, .Magic
-	}
-	if byte_order.read_u32_little_endian(file, 8) != VERSION {
+	case .Other_Version:
 		return {}, .Version
 	}
 	count := byte_order.read_u32_little_endian(file, 12)
@@ -276,8 +276,7 @@ encode :: proc "contextless" (sources: []Page_Source, buffer: []u8) -> bool {
 		return false
 	}
 	file := buffer[:size]
-	byte_order.write_u64_little_endian(file, 0, MAGIC)
-	byte_order.write_u32_little_endian(file, 8, VERSION)
+	format_header.header_write(file, .Manual_Pages)
 	byte_order.write_u32_little_endian(file, 12, u32(len(sources)))
 	byte_order.write_u32_little_endian(file, 16, u32(text_offset))
 	byte_order.write_u32_little_endian(file, 20, u32(size - text_offset))

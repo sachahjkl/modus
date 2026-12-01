@@ -17,7 +17,7 @@ Part 1 (`modustool film course`, [course_film.md](course_film.md)) teaches the d
 
 ### Lightweight seeded fixture (`course_building_film_setup.odin`)
 
-`course_building_film_prepare` creates a STORAGE7 data disk containing a `"calc"` lexicon store (`main.c` returning `84`, plus a 22-line `lexicon.lex` using `let ... in`, `with`, `2 MiB` / `4 MiB` typed units, `here()`, `recipe(catalog.modules.c_builder, release_build)`, and `development = { modules = [...], stores = [...] }`), and starts an ephemeral host QUIC `cache_server` authorizing the principal's deterministic test publisher public key. Because `recipes` resolves `c_builder`, `c_compiler`, `assemble`, and `host` directly from the verified boot image, the fixture needs no pre-built outside modules and prepares in under one second.
+`course_building_film_prepare` creates a data disk containing a `"calc"` lexicon store (`main.c` returning `84`, plus a 22-line `lexicon.lex` using `let ... in`, `with`, `2 MiB` / `4 MiB` typed units, `here()`, `recipe(catalog.modules.c_builder, release_build)`, and `development = { modules = [...], stores = [...] }`), and starts an ephemeral host QUIC `cache_server` authorizing the principal's deterministic test publisher public key. Because `recipes` resolves `c_builder`, `c_compiler`, `assemble`, and `host` directly from the verified boot image, the fixture needs no pre-built outside modules and prepares in under one second.
 
 ### Six live lessons plus intro and recap two-panel slides
 

@@ -3,6 +3,7 @@
 package module
 
 import "core:testing"
+import "modus:contract/format_header"
 
 // The fuzz finding of the target module_file (tools/modustool/fuzz/fuzzing_corpus):
 // 80 bytes whose table of segments states 0x04000000 records of no byte.
@@ -24,7 +25,7 @@ fuzz_finding_of_records_of_no_byte := [80]u8 {
 @(private = "file")
 finding_of_this_version :: proc() -> [80]u8 {
 	file := fuzz_finding_of_records_of_no_byte
-	(^u32)(&file[offset_of(Header, version)])^ = VERSION
+	(^u32)(&file[offset_of(Header, format) + format_header.VERSION_OFFSET])^ = file_format_header().version
 	return file
 }
 

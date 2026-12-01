@@ -7,6 +7,7 @@ import "core:strings"
 import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import op "modus:contract/operation"
 import "modus:contract/tree_hash"
 
@@ -369,7 +370,7 @@ every_refusal_member_is_triggered :: proc(t: ^testing.T) {
 	}
 }
 
-// MODGBD1 pack/unpack adversarial tests: corrupt magic, bad version, bad role,
+// guest builder disk pack/unpack adversarial tests: corrupt magic, bad version, bad role,
 // read-only role passed as output, unknown flags, non-zero reserved bytes,
 // extent past bound, integer overflow extent, overlapping extents, flipped
 // payload hash, unsorted/duplicate/traversal paths, and file/dir prefix
@@ -433,14 +434,16 @@ disk_image_refuses_corruption_traversal_and_prefix_conflicts :: proc(t: ^testing
 	mut[0] = 'X'
 	expect_corrupt(t, mut[:], 4096, .Malformed_Disk_Image, workspace, tree_out[:], "corrupt magic")
 
-	// 2. Bad version.
-	mut = good_disk
-	mut[7] = DISK_FORMAT_VERSION + 1
-	expect_corrupt(t, mut[:], 4096, .Malformed_Disk_Image, workspace, tree_out[:], "bad version")
+	// 2. Bad version: 0, the version before, the next one, the largest u32.
+	for version in ([]u32{0, format_header.identity(.Guest_Builder_Disk).version - 1, format_header.identity(.Guest_Builder_Disk).version + 1, max(u32)}) {
+		mut = good_disk
+		byte_order.write_u32_little_endian(mut[:], format_header.VERSION_OFFSET, version)
+		expect_corrupt(t, mut[:], 4096, .Malformed_Disk_Image, workspace, tree_out[:], "bad version")
+	}
 
 	// 3. Invalid role word (99) and wrong role (Inputs_Read_Only).
 	mut = good_disk
-	byte_order.write_u32_little_endian(mut[:], 8, 99)
+	byte_order.write_u32_little_endian(mut[:], 12, 99)
 	expect_corrupt(t, mut[:], 4096, .Malformed_Disk_Image, workspace, tree_out[:], "unknown role")
 
 	ro_disk: [4096]u8
@@ -450,10 +453,10 @@ disk_image_refuses_corruption_traversal_and_prefix_conflicts :: proc(t: ^testing
 
 	// 4. Unknown flag bit and read-only flag set on Output_Writable.
 	mut = good_disk
-	byte_order.write_u32_little_endian(mut[:], 12, 2)
+	byte_order.write_u32_little_endian(mut[:], 16, 2)
 	expect_corrupt(t, mut[:], 4096, .Malformed_Disk_Image, workspace, tree_out[:], "unknown flag bit")
 	mut = good_disk
-	byte_order.write_u32_little_endian(mut[:], 12, DISK_FLAG_READ_ONLY)
+	byte_order.write_u32_little_endian(mut[:], 16, DISK_FLAG_READ_ONLY)
 	expect_corrupt(t, mut[:], 4096, .Malformed_Disk_Image, workspace, tree_out[:], "ro flag on output")
 
 	// 5. Non-zero reserved header byte.
@@ -555,7 +558,7 @@ nested_output_disk_matches_canonical_tree_hash :: proc(t: ^testing.T) {
 	workspace := new(Disk_Unpack_Workspace, context.temp_allocator)
 	out_disk: [8192]u8
 	// Note full-path sort order: "a-b" ('-') < "a.txt" ('.') < "a/x" ('/') < "a/y" ('/') < "a0" ('0').
-	// In canonical MODTREE1 root order: "a" (Tree) < "a-b" < "a.txt" < "a0".
+	// In canonical content tree root order: "a" (Tree) < "a-b" < "a.txt" < "a0".
 	p_ab := transmute([]u8)string("hyphenated")
 	p_atxt := transmute([]u8)string("dotted")
 	p_ax := transmute([]u8)string("child-x")
@@ -626,9 +629,9 @@ read_only_disk_writes_are_refused_and_recorded :: proc(t: ^testing.T) {
 	testing.expect_value(t, runner_start(runner), Guest_Builder_Refusal.None)
 
 	// Reading Inputs_Read_Only succeeds.
-	read_buf: [7]u8
+	read_buf: [format_header.MAGIC_SIZE]u8
 	testing.expect_value(t, runner_handle_block_request(runner, .Inputs_Read_Only, .Read, 0, read_buf[:]), Guest_Block_Status.Ok)
-	testing.expect_value(t, string(read_buf[:]), "MODGBD1")
+	testing.expect_value(t, string(read_buf[:]), format_header.identity(.Guest_Builder_Disk).magic)
 
 	// Writing Inputs_Read_Only is refused with Io_Error and leaves input_disk unchanged.
 	hostile := [4]u8{0xDE, 0xAD, 0xBE, 0xEF}
@@ -821,7 +824,7 @@ guest_exit_bound_transitions_to_timed_out :: proc(t: ^testing.T) {
 }
 
 // Two completely independent runs with identical spec, inputs, and guest
-// execution produce bit-for-bit identical canonical MODTREE1 bytes and
+// execution produce bit-for-bit identical canonical content tree bytes and
 // identical domain-separated output tree_hash.
 @(test)
 two_independent_runs_produce_identical_output_tree_hash :: proc(t: ^testing.T) {
@@ -849,7 +852,7 @@ two_independent_runs_produce_identical_output_tree_hash :: proc(t: ^testing.T) {
 		testing.expect_value(t, runner_start(runner), Guest_Builder_Refusal.None)
 
 		// Simulate deterministic guest execution: read CPUID, read frozen clock,
-		// read input disk header, write deterministic output MODGBD1 image, exit 0.
+		// read input disk header, write deterministic output guest builder disk image, exit 0.
 		regs := op.Guest_Registers{rax = 0, rip = 0x1000}
 		testing.expect(t, runner_handle_exit(runner, &regs, .Cpuid, 0, 0, 0, 0x1002))
 		testing.expect(t, runner_handle_exit(runner, &regs, .Port_Read, u64(Guest_Io_Port.Frozen_Clock_Low), 4, 0, 0x1004))
@@ -938,11 +941,17 @@ build_spec_wire_round_trip_and_refusals :: proc(t: ^testing.T) {
 	_, trail_ref := decode_build_spec(wire[:written + 1])
 	testing.expect_value(t, trail_ref, Guest_Builder_Refusal.Malformed_Disk_Image)
 
-	// Earlier wire versions are refused.
+	// Other versions and a changed magic are refused.
+	for version in ([]u32{0, format_header.identity(.Guest_Builder_Specification).version - 1, format_header.identity(.Guest_Builder_Specification).version + 1, max(u32)}) {
+		bad_wire = wire
+		byte_order.write_u32_little_endian(bad_wire[:], format_header.VERSION_OFFSET, version)
+		_, version_ref := decode_build_spec(bad_wire[:written])
+		testing.expect_value(t, version_ref, Guest_Builder_Refusal.Malformed_Disk_Image)
+	}
 	bad_wire = wire
-	byte_order.write_u32_little_endian(bad_wire[:], 8, 2)
-	_, version_ref := decode_build_spec(bad_wire[:written])
-	testing.expect_value(t, version_ref, Guest_Builder_Refusal.Malformed_Disk_Image)
+	bad_wire[7] ~= 1
+	_, magic_ref := decode_build_spec(bad_wire[:written])
+	testing.expect_value(t, magic_ref, Guest_Builder_Refusal.Malformed_Disk_Image)
 
 	// A spec with no initial archive has zero bytes at its place.
 	for value in wire[archive_offset:written] {
@@ -979,7 +988,7 @@ build_spec_wire_round_trip_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, large_ref, Guest_Builder_Refusal.Initial_Archive_Too_Large)
 }
 
-// Streamed MODGBD1 writer supports thousands of entries across subdirectories
+// Streamed guest builder disk writer supports thousands of entries across subdirectories
 // and matches pack_disk_image byte for byte.
 @(test)
 disk_stream_writer_scales_to_thousands_of_entries :: proc(t: ^testing.T) {
@@ -997,7 +1006,7 @@ disk_stream_writer_scales_to_thousands_of_entries :: proc(t: ^testing.T) {
 	testing.expect_value(t, early_ref, Guest_Builder_Refusal.Malformed_Disk_Image)
 
 	// 1024 entries across 16 subdirectories (64 files each): well past the old
-	// 64-entry cap and unpacked into a valid recursive MODTREE1 tree.
+	// 64-entry cap and unpacked into a valid recursive content tree.
 	DIRS :: 16
 	PER_DIR :: 64
 	TOTAL :: DIRS * PER_DIR
@@ -1098,10 +1107,10 @@ unpack_output_disk_edges :: proc(t: ^testing.T) {
 	files[MAX_DISK_ENTRIES] = {path = paths[MAX_DISK_ENTRIES], content = content}
 	_, too_many := pack_disk_image(.Output_Writable, files[:], 0, image)
 	testing.expect_value(t, too_many, Guest_Builder_Refusal.Too_Many_Inputs)
-	byte_order.write_u32_little_endian(image, 16, MAX_DISK_ENTRIES + 1)
+	byte_order.write_u32_little_endian(image, 20, MAX_DISK_ENTRIES + 1)
 	_, _, header_refusal := unpack_output_disk(image, u64(len(image)), workspace, tree_out)
 	testing.expect(t, header_refusal != .None, "a header of 4097 entries is refused")
-	byte_order.write_u32_little_endian(image, 16, MAX_DISK_ENTRIES)
+	byte_order.write_u32_little_endian(image, 20, MAX_DISK_ENTRIES)
 
 	// The total size of the image against the bound of the output.
 	_, _, at_bound := unpack_output_disk(image, u64(written), workspace, tree_out)

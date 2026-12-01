@@ -10,6 +10,7 @@ import "core:testing"
 import "core:thread"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/object_cache"
 import "modus:contract/tree_hash"
 import "modus:cryptography/ed25519"
@@ -526,11 +527,9 @@ path_traversal_and_corrupt_wire_frames_rejected :: proc(t: ^testing.T) {
 
 	// Oversized request frame header yields Too_Large response.
 	oversized: [object_cache.FRAME_HEADER_SIZE]u8
-	magic := object_cache.REQUEST_MAGIC
-	copy(oversized[0:4], magic[:])
-	oversized[4] = object_cache.WIRE_VERSION
-	oversized[5] = u8(object_cache.Cache_Request_Kind.Put_Object)
-	byte_order.write_u32_little_endian(oversized[:], 8, u32(object_cache.MAX_REQUEST_BODY_BYTES) + 1)
+	format_header.header_write(oversized[:], .Object_Cache_Request)
+	oversized[12] = u8(object_cache.Cache_Request_Kind.Put_Object)
+	byte_order.write_u32_little_endian(oversized[:], 16, u32(object_cache.MAX_REQUEST_BODY_BYTES) + 1)
 	big_resp, big_status := cache_server_handle_frame(&server, oversized[:])
 	defer delete(big_resp)
 	testing.expect_value(t, big_status, object_cache.Cache_Response_Status.Too_Large)

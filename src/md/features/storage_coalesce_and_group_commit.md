@@ -1,6 +1,6 @@
 # Storage extent coalescing and group commit
 
-The storage service reduces block-device round trips per commit in two ways without changing the `STORAGE7` on-disk format: contiguous multi-block extent coalescing in `transfer()` and group commit across concurrent client commits queued in the same service pass.
+The storage service reduces block-device round trips per commit in two ways without changing the on-disk format (`MODSTORE` version 8): contiguous multi-block extent coalescing in `transfer()` and group commit across concurrent client commits queued in the same service pass.
 
 ## Purpose
 
@@ -8,7 +8,7 @@ Each commit in `storage` writes its changed blocks, sends `Flush`, reads those b
 
 ## Constraints
 
-- **Identical on-disk format (`STORAGE7`).** No change to `Root`, `Store_Table_Page`, `Store_Block`, B+ trees, object trees, count tree, or recovery rules.
+- **Identical on-disk format (`MODSTORE` version 8).** No change to `Root`, `Store_Table_Page`, `Store_Block`, B+ trees, object trees, count tree, or recovery rules.
 - **Power-loss atomicity.** Every group commit flips the root once at `root.generation + 1`. A power loss leaves either the previous root or the whole group commit, never a mix.
 - **Dropped-write read-back before the root.** Every block of the group is flushed and read back before the root is written, and the root is flushed and read back before any client in the group receives `Succeeded`.
 - **Single-client fast path.** When at most one command is queued across all connections and shares, the service never delays or waits for more clients; it runs the direct solo commit path.

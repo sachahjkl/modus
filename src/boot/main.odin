@@ -18,6 +18,7 @@
 package boot
 
 import info "modus:contract/boot_info"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 import "modus:contract/fixed_addresses"
 import "modus:contract/reference_screen"
@@ -105,7 +106,7 @@ efi_main :: proc "win64" (image: rawptr, system_table: ^Efi_System_Table) -> Efi
 
 	boot := (^info.Boot_Info)(allocate(1))
 	stop_record = boot
-	boot.magic = info.MAGIC
+	boot.format = format_header.header_of(.Boot_Information)
 	boot.cycles_start = cycles_start
 	boot.self_test = BOOT_SELF_TEST_WORD
 	boot.framebuffer = framebuffer()

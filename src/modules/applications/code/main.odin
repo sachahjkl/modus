@@ -1,6 +1,6 @@
 // Content-addressed AST code editor (src/md/features/codebase_ast.md).
 //
-// Displays and edits binary MODAST1 AST definitions with Unison-style
+// Displays and edits binary codebase syntax tree AST definitions with Unison-style
 // alpha-normalized BLAKE3 content hashes and a Dion-style projected cursor.
 // All storage I/O runs off the window thread via interface.Background_Work,
 // and all AST projection and C preview lowering run only on edits or toggles,
@@ -40,18 +40,18 @@ CARET_WIDTH :: 2
 // PS/2 Set 1 scan code for F2 (immediately precedes display.KEY_F3 = 0x3D).
 KEY_F2 :: 0x3C
 
-// Plan value: private store object name for the binary MODAST1 codebase.
+// Plan value: private store object name for the binary codebase syntax tree codebase.
 CODEBASE_OBJECT_NAME :: "codebase.ast"
 
 // The tool counts the module, its load, its stacks and 2 threads, its window at the largest scale.
 MODULE_BUDGET :: system.Stated_Budget{threads = 2, window_width = LARGEST_WIDTH, window_height = LARGEST_HEIGHT, window_least_width = LEAST_WIDTH, window_least_height = LEAST_HEIGHT}
 
-// Plan value: capacity of the in-memory MODAST1 snapshot ring for instant
+// Plan value: capacity of the in-memory codebase syntax tree snapshot ring for instant
 // Ctrl+Z undo and Ctrl+Y redo.
 HISTORY_CAPACITY :: 32
 HISTORY_SLOT_BYTES :: 8192
 
-// Plan value: maximum transfer size of one encoded MODAST1 store object.
+// Plan value: maximum transfer size of one encoded codebase syntax tree store object.
 STORE_BUFFER_BYTES :: 65536
 
 // Plan value: emitted C preview buffer and precomputed line span index.
@@ -130,7 +130,7 @@ c_preview_lines: [C_PREVIEW_MAX_LINES]Line_Span
 c_preview_carries: [C_PREVIEW_MAX_LINES]text_model.Syntax_Carry
 c_preview_line_count: int = 0
 
-// Instant Undo/Redo MODAST1 snapshot history.
+// Instant Undo/Redo codebase syntax tree snapshot history.
 history_blobs: [HISTORY_CAPACITY][HISTORY_SLOT_BYTES]u8
 history_lens: [HISTORY_CAPACITY]int
 history_count: int = 0

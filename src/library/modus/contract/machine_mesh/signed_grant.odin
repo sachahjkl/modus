@@ -11,6 +11,7 @@ package machine_mesh
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 
 // Maximum lifetime in milliseconds of a short-lived grant that does not
@@ -31,16 +32,15 @@ MAX_REVOKED_GRANTS :: 65535
 SIGNED_GRANT_SIGNING_DOMAIN :: "modus signed grant v1"
 REVOCATION_LIST_SIGNING_DOMAIN :: "modus revocation list v1"
 
-// Wire magics and versions.
-SIGNED_GRANT_WIRE_MAGIC :: [4]u8{'M', 'S', 'G', 'T'}
-REVOCATION_LIST_WIRE_MAGIC :: [4]u8{'M', 'R', 'V', 'L'}
-SIGNED_GRANT_WIRE_VERSION :: u8(1)
-REVOCATION_LIST_WIRE_VERSION :: u8(1)
+// The magic and the version of a signed grant on the wire are the row
+// Signed_Grant of format_header. A revocation list has no wire form of its
+// own: its signed bytes name the version of their canonical form.
+REVOCATION_LIST_SIGNING_VERSION :: u8(1)
 
 // Canonical signing payload size of a Signed_Grant:
 //   [0..21]    "modus signed grant v1"
 //   [21]       0x00 separator
-//   [22]       wire version (1)
+//   [22]       the version of the format, as one byte
 //   [23]       target_kind (1 = Store_Object, 2 = Role_Contract)
 //   [24..32]   grant_serial (u64 LE)
 //   [32..64]   grantor_root_public_key (32 bytes)
@@ -55,22 +55,21 @@ REVOCATION_LIST_WIRE_VERSION :: u8(1)
 SIGNED_GRANT_SIGNING_BYTES_SIZE :: len(SIGNED_GRANT_SIGNING_DOMAIN) + 1 + 1 + 1 + 8 + PUBLIC_KEY_SIZE * 4 + blake3.HASH_SIZE + 8 * 4
 
 // Wire size of a Signed_Grant:
-//   [0..4]     magic "MSGT"
-//   [4]        version (1)
-//   [5]        target_kind
-//   [6..8]     reserved (0)
-//   [8..16]    grant_serial (u64 LE)
-//   [16..48]   grantor_root_public_key
-//   [48..80]   grantor_signing_public_key
-//   [80..112]  serving_machine_id
-//   [112..144] grantee_root_public_key
-//   [144..176] target_hash
-//   [176..184] rights word (u64 LE)
-//   [184..192] issued_at_ms (u64 LE)
-//   [192..200] expires_at_ms (u64 LE)
-//   [200..208] revocation_list_epoch (u64 LE)
-//   [208..272] signature (64 bytes)
-SIGNED_GRANT_WIRE_SIZE :: 4 + 1 + 1 + 2 + 8 + PUBLIC_KEY_SIZE * 4 + blake3.HASH_SIZE + 8 * 4 + SIGNATURE_SIZE
+//   [0..12]    the row Signed_Grant of format_header: the magic and the version
+//   [12]       target_kind
+//   [13..16]   reserved (0)
+//   [16..24]   grant_serial (u64 LE)
+//   [24..56]   grantor_root_public_key
+//   [56..88]   grantor_signing_public_key
+//   [88..120]  serving_machine_id
+//   [120..152] grantee_root_public_key
+//   [152..184] target_hash
+//   [184..192] rights word (u64 LE)
+//   [192..200] issued_at_ms (u64 LE)
+//   [200..208] expires_at_ms (u64 LE)
+//   [208..216] revocation_list_epoch (u64 LE)
+//   [216..280] signature (64 bytes)
+SIGNED_GRANT_WIRE_SIZE :: format_header.HEADER_SIZE + 1 + 3 + 8 + PUBLIC_KEY_SIZE * 4 + blake3.HASH_SIZE + 8 * 4 + SIGNATURE_SIZE
 
 // Canonical signing payload header of a Revocation_List:
 //   [0..24]   "modus revocation list v1"
@@ -87,7 +86,7 @@ INLINE_REVOCATION_LIST_SIGNING_BYTES :: REVOCATION_LIST_SIGNING_HEADER_SIZE + IN
 MAX_REVOCATION_LIST_SIGNING_BYTES :: REVOCATION_LIST_SIGNING_HEADER_SIZE + MAX_REVOKED_GRANTS * 8
 
 #assert(SIGNED_GRANT_SIGNING_BYTES_SIZE == 224)
-#assert(SIGNED_GRANT_WIRE_SIZE == 272)
+#assert(SIGNED_GRANT_WIRE_SIZE == 280)
 #assert(REVOCATION_LIST_SIGNING_HEADER_SIZE == 104)
 
 // Closed set of access rights carried in a signed cross-principal grant.
@@ -248,7 +247,7 @@ signed_grant_signing_bytes :: proc "contextless" (
 	domain := SIGNED_GRANT_SIGNING_DOMAIN
 	copy(signing_bytes[0:len(domain)], domain)
 	signing_bytes[21] = 0
-	signing_bytes[22] = SIGNED_GRANT_WIRE_VERSION
+	signing_bytes[22] = u8(format_header.identity(.Signed_Grant).version)
 	signing_bytes[23] = u8(checked_kind)
 	byte_order.write_u64_little_endian(signing_bytes[:], 24, grant.grant_serial)
 	copy(signing_bytes[32:64], grant.grantor_root_public_key[:])
@@ -340,7 +339,7 @@ revocation_list_signing_bytes :: proc "contextless" (
 	domain := REVOCATION_LIST_SIGNING_DOMAIN
 	copy(output[0:len(domain)], domain)
 	output[24] = 0
-	output[25] = REVOCATION_LIST_WIRE_VERSION
+	output[25] = REVOCATION_LIST_SIGNING_VERSION
 	byte_order.write_u16_little_endian(output, 26, list.revoked_count)
 	for index in 28 ..< 32 {
 		output[index] = 0
@@ -569,23 +568,20 @@ signed_grant_encode :: proc "contextless" (grant: ^Signed_Grant, output: []u8) -
 	if len(output) < SIGNED_GRANT_WIRE_SIZE {
 		return 0, .Refused_Buffer_Too_Small
 	}
-	magic := SIGNED_GRANT_WIRE_MAGIC
-	copy(output[0:4], magic[:])
-	output[4] = SIGNED_GRANT_WIRE_VERSION
-	output[5] = u8(checked_kind)
-	output[6] = 0
-	output[7] = 0
-	byte_order.write_u64_little_endian(output, 8, grant.grant_serial)
-	copy(output[16:48], grant.grantor_root_public_key[:])
-	copy(output[48:80], grant.grantor_signing_public_key[:])
-	copy(output[80:112], grant.serving_machine_id[:])
-	copy(output[112:144], grant.grantee_root_public_key[:])
-	copy(output[144:176], grant.target_hash[:])
-	byte_order.write_u64_little_endian(output, 176, share_rights_word(grant.rights))
-	byte_order.write_u64_little_endian(output, 184, grant.issued_at_ms)
-	byte_order.write_u64_little_endian(output, 192, grant.expires_at_ms)
-	byte_order.write_u64_little_endian(output, 200, grant.revocation_list_epoch)
-	copy(output[208:272], grant.signature[:])
+	format_header.header_write(output, .Signed_Grant)
+	output[12] = u8(checked_kind)
+	output[13], output[14], output[15] = 0, 0, 0
+	byte_order.write_u64_little_endian(output, 16, grant.grant_serial)
+	copy(output[24:56], grant.grantor_root_public_key[:])
+	copy(output[56:88], grant.grantor_signing_public_key[:])
+	copy(output[88:120], grant.serving_machine_id[:])
+	copy(output[120:152], grant.grantee_root_public_key[:])
+	copy(output[152:184], grant.target_hash[:])
+	byte_order.write_u64_little_endian(output, 184, share_rights_word(grant.rights))
+	byte_order.write_u64_little_endian(output, 192, grant.issued_at_ms)
+	byte_order.write_u64_little_endian(output, 200, grant.expires_at_ms)
+	byte_order.write_u64_little_endian(output, 208, grant.revocation_list_epoch)
+	copy(output[216:280], grant.signature[:])
 	return SIGNED_GRANT_WIRE_SIZE, .Accepted
 }
 
@@ -594,35 +590,29 @@ signed_grant_decode :: proc "contextless" (input: []u8) -> (grant: Signed_Grant,
 	if len(input) != SIGNED_GRANT_WIRE_SIZE {
 		return {}, .Refused_Malformed_Wire
 	}
-	magic := SIGNED_GRANT_WIRE_MAGIC
-	for index in 0 ..< len(magic) {
-		if input[index] != magic[index] {
-			return {}, .Refused_Malformed_Wire
-		}
-	}
-	if input[4] != SIGNED_GRANT_WIRE_VERSION || input[6] != 0 || input[7] != 0 {
+	if !format_header.accepted(format_header.header_read(input, .Signed_Grant)) || input[13] != 0 || input[14] != 0 || input[15] != 0 {
 		return {}, .Refused_Malformed_Wire
 	}
-	checked_kind, kind_ok := grant_target_kind_of_word(u64(input[5]))
+	checked_kind, kind_ok := grant_target_kind_of_word(u64(input[12]))
 	if !kind_ok {
 		return {}, .Refused_Bad_Target_Kind
 	}
-	rights, rights_ok := share_rights_of_word(byte_order.read_u64_little_endian(input, 176))
+	rights, rights_ok := share_rights_of_word(byte_order.read_u64_little_endian(input, 184))
 	if !rights_ok {
 		return {}, .Refused_Bad_Rights
 	}
 	grant.target_kind = checked_kind
-	grant.grant_serial = byte_order.read_u64_little_endian(input, 8)
-	copy(grant.grantor_root_public_key[:], input[16:48])
-	copy(grant.grantor_signing_public_key[:], input[48:80])
-	copy(grant.serving_machine_id[:], input[80:112])
-	copy(grant.grantee_root_public_key[:], input[112:144])
-	copy(grant.target_hash[:], input[144:176])
+	grant.grant_serial = byte_order.read_u64_little_endian(input, 16)
+	copy(grant.grantor_root_public_key[:], input[24:56])
+	copy(grant.grantor_signing_public_key[:], input[56:88])
+	copy(grant.serving_machine_id[:], input[88:120])
+	copy(grant.grantee_root_public_key[:], input[120:152])
+	copy(grant.target_hash[:], input[152:184])
 	grant.rights = rights
-	grant.issued_at_ms = byte_order.read_u64_little_endian(input, 184)
-	grant.expires_at_ms = byte_order.read_u64_little_endian(input, 192)
-	grant.revocation_list_epoch = byte_order.read_u64_little_endian(input, 200)
-	copy(grant.signature[:], input[208:272])
+	grant.issued_at_ms = byte_order.read_u64_little_endian(input, 192)
+	grant.expires_at_ms = byte_order.read_u64_little_endian(input, 200)
+	grant.revocation_list_epoch = byte_order.read_u64_little_endian(input, 208)
+	copy(grant.signature[:], input[216:280])
 	_, structure_status := validate_signed_grant_structure(&grant)
 	if structure_status != .Accepted {
 		return {}, structure_status

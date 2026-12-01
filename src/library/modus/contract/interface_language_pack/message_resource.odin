@@ -2,16 +2,16 @@
 // and English cardinal plural rules (src/md/features/interface_language.md).
 //
 // Zero runtime template parsing: build tools compile `.mf2` files into sorted
-// flat binary tables (`MODMF201`), and processes validate and format messages
+// flat binary tables (the row Message_Table of format_header), and processes validate and format messages
 // directly from immutable bytes.
 package interface_language_pack
 
 import "modus:contract/byte_order"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 
-// Format property: 8-byte signature for compiled MessageFormat 2 table v1.
-MESSAGE_TABLE_MAGIC :: [8]u8{'M', 'O', 'D', 'M', 'F', '2', '0', '1'}
-MESSAGE_TABLE_VERSION :: u32(1)
+// The magic and the version of a compiled MessageFormat 2 table are the
+// row Message_Table of format_header.
 MESSAGE_TABLE_HEADER_SIZE :: 48
 MESSAGE_ENTRY_SIZE :: 16
 MESSAGE_VARIANT_SIZE :: 24
@@ -125,8 +125,7 @@ Compiled_Message_Part :: struct {
 #assert(size_of(Compiled_Message_Part) == MESSAGE_PART_SIZE)
 
 Message_Table_Header :: struct {
-	magic:           [8]u8,
-	version:         u32,
+	format:          format_header.Header, // The row Message_Table of format_header.
 	total_bytes:     u32,
 	entries_offset:  u32,
 	entries_count:   u32,
@@ -251,11 +250,7 @@ message_table_encode :: proc "contextless" (input: Message_Table_Input, out: []u
 		cursor += u32(len(input.strings))
 	}
 
-	magic := MESSAGE_TABLE_MAGIC
-	for i in 0 ..< 8 {
-		out[i] = magic[i]
-	}
-	byte_order.write_u32_little_endian(out, 8, MESSAGE_TABLE_VERSION)
+	format_header.header_write(out, .Message_Table)
 	byte_order.write_u32_little_endian(out, 12, cursor)
 	byte_order.write_u32_little_endian(out, 16, entries_off)
 	byte_order.write_u32_little_endian(out, 20, u32(len(input.entries)))
@@ -307,16 +302,14 @@ message_table_validate :: proc "contextless" (bytes: []u8) -> (header: Message_T
 	if len(bytes) < MESSAGE_TABLE_HEADER_SIZE {
 		return {}, .Buffer_Too_Small
 	}
-	for i in 0 ..< 8 {
-		header.magic[i] = bytes[i]
-	}
-	if header.magic != MESSAGE_TABLE_MAGIC {
+	switch format_header.header_read(bytes, .Message_Table).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return {}, .Bad_Magic
-	}
-	header.version = byte_order.read_u32_little_endian(bytes, 8)
-	if header.version != MESSAGE_TABLE_VERSION {
+	case .Other_Version:
 		return {}, .Unsupported_Version
 	}
+	header.format = format_header.header_of(.Message_Table)
 	header.total_bytes = byte_order.read_u32_little_endian(bytes, 12)
 	header.entries_offset = byte_order.read_u32_little_endian(bytes, 16)
 	header.entries_count = byte_order.read_u32_little_endian(bytes, 20)

@@ -4,6 +4,7 @@ package store
 
 import "core:strings"
 import "core:testing"
+import "modus:contract/format_header"
 
 // A word of the kind of an entry that names no kind is refused: one past
 // the last kind, a word past 255 and the largest word. The record keeps its
@@ -103,22 +104,36 @@ disk_geometry_multi_gib_and_overflow :: proc(t: ^testing.T) {
 	testing.expect(t, words_max > 0)
 }
 
-// A root is refused for a wrong magic, a wrong check, a count of blocks out
-// of its bounds or past the disk, and a count of store pages past the root.
+// A root is refused for a wrong magic, a wrong version, a reserved word
+// that is not zero, a wrong check, a count of blocks out of its bounds or
+// past the disk, and a count of store pages past the root.
 @(test)
 root_validation_edges :: proc(t: ^testing.T) {
 	blocks_64gib := u64(1) << 24
-	root := Root{magic = ROOT_MAGIC, generation = 1, disk_blocks = blocks_64gib}
+	root := Root{format = format_header.header_of(.Store_Root), generation = 1, disk_blocks = blocks_64gib}
 	root.check = root_check(&root)
 	testing.expect(t, root_valid(&root, blocks_64gib))
 	testing.expect(t, !root_valid(&root, blocks_64gib - 1))
 
-	// The formats before: "STORAGE5" (no count tree) and "STORAGE4".
-	for before in ([?]u64{0x35454741524F5453, 0x34454741524F5453}) {
+	for place in 0 ..< format_header.MAGIC_SIZE {
 		wrong_magic := root
-		wrong_magic.magic = before
+		wrong_magic.format.magic[place] ~= 0x20
 		wrong_magic.check = root_check(&wrong_magic)
 		testing.expect(t, !root_valid(&wrong_magic, blocks_64gib))
+		testing.expect_value(t, root_format_reading(&wrong_magic).refusal, format_header.Header_Refusal.Other_Magic)
+	}
+	for version in ([]u32{0, format_header.identity(.Store_Root).version - 1, format_header.identity(.Store_Root).version + 1, max(u32)}) {
+		wrong_version := root
+		wrong_version.format.version = version
+		wrong_version.check = root_check(&wrong_version)
+		testing.expectf(t, !root_valid(&wrong_version, blocks_64gib), "a root of version %d is taken", version)
+		testing.expect_value(t, root_format_reading(&wrong_version).found_version, version)
+	}
+	for reserved_change in ([]proc(root: ^Root){proc(root: ^Root) {root.reserved = 1}, proc(root: ^Root) {root.reserved_tail = max(u64)}}) {
+		changed := root
+		reserved_change(&changed)
+		changed.check = root_check(&changed)
+		testing.expect(t, !root_valid(&changed, blocks_64gib))
 	}
 
 	wrong_check := root
@@ -145,9 +160,9 @@ root_validation_edges :: proc(t: ^testing.T) {
 @(test)
 the_store_table_holds_thousands_of_stores :: proc(t: ^testing.T) {
 	testing.expect_value(t, STORES_OF_A_PAGE, 63)
-	testing.expect_value(t, STORE_PAGE_CAPACITY, 251)
+	testing.expect_value(t, STORE_PAGE_CAPACITY, 250)
 	testing.expect(t, STORE_CAPACITY > 10000)
-	testing.expect_value(t, offset_of(Root, store_pages), 64)
+	testing.expect_value(t, offset_of(Root, store_pages), 72)
 	testing.expect_value(t, offset_of(Root, check), BLOCK_SIZE - 8)
 	for number, index in ([?]int{0, 62, 63, 64, STORE_CAPACITY - 1}) {
 		page, cell := store_place(number)

@@ -7,10 +7,10 @@ import "modus:contract/blake3"
 import "modus:contract/store"
 import "modus:contract/text_encoding"
 
-// Format property: STORAGE7 entry name maximum length is 255 bytes.
+// Format property: store entry name maximum length is 255 bytes.
 ENTRY_NAME_MAX_BYTES :: 255
 
-// Format property: STORAGE7 store name maximum length is 32 bytes.
+// Format property: store store name maximum length is 32 bytes.
 STORE_NAME_MAX_BYTES :: store.NAME_CAPACITY
 
 // Plan values: fixed snapshot table bounds sized for store_explorer's 8 MiB
@@ -386,7 +386,7 @@ format_hex_row :: proc "contextless" (data: []u8, row_index: int, out: []u8) -> 
 	return string(out[:pos])
 }
 
-// validate_entry_name checks a new object or subtree name against STORAGE7 rules.
+// validate_entry_name checks a new object or subtree name against store rules.
 validate_entry_name :: proc "contextless" (name: string) -> bool {
 	if len(name) == 0 || len(name) > ENTRY_NAME_MAX_BYTES {
 		return false

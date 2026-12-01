@@ -175,9 +175,9 @@ GUEST_PROGRAM := [?]u8{
 	0xBF, 0x0C, 0x00, 0x00, 0x00, // mov edi, 12
 	0x81, 0x3E, 0x4D, 0x4F, 0x44, 0x47, // cmp dword [rsi], 0x47444F4D
 	0x0F, 0x85, 0x18, 0x01, 0x00, 0x00, // jne fail
-	0x81, 0x7E, 0x04, 0x42, 0x44, 0x31, 0x02, // cmp dword [rsi+4], 0x02314442
+	0x81, 0x7E, 0x04, 0x42, 0x44, 0x53, 0x4B, // cmp dword [rsi+4], 0x4B534442: "BDSK", the end of the magic MODGBDSK
 	0x0F, 0x85, 0x0B, 0x01, 0x00, 0x00, // jne fail
-	0x83, 0x7E, 0x10, 0x01, // cmp dword [rsi+16], 1
+	0x83, 0x7E, 0x14, 0x01, // cmp dword [rsi+20], 1: the count of entries, after the format header, the role and the flags
 	0x0F, 0x82, 0x01, 0x01, 0x00, 0x00, // jb fail
 	0x4C, 0x8B, 0xAE, 0x44, 0x01, 0x00, 0x00, // mov r13, [rsi+64+260]
 	0x4C, 0x8B, 0xB6, 0x4C, 0x01, 0x00, 0x00, // mov r14, [rsi+64+268]
@@ -763,7 +763,7 @@ fnv_1a_32 :: proc(bytes: []u8) -> u32 {
 	return hash
 }
 
-// The output disk that the program copies: a canonical MODGBD1 disk of
+// The output disk that the program copies: a canonical guest builder disk disk of
 // two files, which the builder extracts into its tree.
 guest_program_output_image :: proc() -> []u8 {
 	files := [2]contract.Disk_File_Input{{path = "bin/hello", content = transmute([]u8)string("#!/bin/sh\necho built in a guest\n")}, {path = "share/doc/hello.txt", content = transmute([]u8)string("The output of a build in a guest of 64 bits.\n")}}

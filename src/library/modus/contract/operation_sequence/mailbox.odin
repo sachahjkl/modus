@@ -18,8 +18,14 @@ import "modus:contract/errors"
 import "modus:contract/fixed_addresses"
 import "modus:contract/operation"
 
-MAILBOX_MAGIC :: u64(0x4C49_414D_5245_504F) // The bytes "OPERMAIL".
-MAILBOX_FORMAT :: 3
+// The state of the mailbox. The mailbox is shared memory between the
+// service and the tool of the same build, not a stored format: it carries
+// no format header (src/md/data/format_headers.md), only this word, which
+// the service writes last.
+Mailbox_State :: enum u64 {
+	Not_Ready = 0, // The service did not finish to make the mailbox.
+	Ready     = 1, // The service made the mailbox and waits for sequences.
+}
 
 // The process that runs each sequence, and the module of the boot image
 // that holds it.
@@ -67,8 +73,8 @@ Mailbox_Amounts :: struct {
 
 // The first page of the mailbox.
 Mailbox_Header :: struct {
-	magic:             u64, // `MAILBOX_MAGIC`, written by the service when the mailbox is ready.
-	format:            u64, // `MAILBOX_FORMAT`.
+	state:             u64, // The word of a `Mailbox_State`, written last by the service.
+	reserved:          u64, // 0.
 	sequences_written: u64, // The tool: one more for each sequence that it wrote at `MAILBOX_SEQUENCE_OFFSET`.
 	sequence_bytes:    u64, // The tool: the bytes of that sequence.
 	executions:        u64, // The service: one more for each sequence that it took, after it wrote each field below.

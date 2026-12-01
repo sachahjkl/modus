@@ -18,6 +18,7 @@
 package module_gc
 
 import "modus:contract/blake3"
+import "modus:contract/format_header"
 import "modus:contract/byte_order"
 import "modus:contract/enum_word"
 import format "modus:contract/store"
@@ -273,16 +274,10 @@ completed_insert :: proc "contextless" (set: ^Completed_Tree_Set, hash: blake3.H
 
 @(private)
 has_tree_magic :: proc "contextless" (bytes: []u8) -> bool {
-	if len(bytes) < len(tree_hash.HEADER_MAGIC) {
-		return false
-	}
-	magic := tree_hash.HEADER_MAGIC
-	for index in 0 ..< len(magic) {
-		if bytes[index] != magic[index] {
-			return false
-		}
-	}
-	return true
+	// A content tree of another version is still a tree for the collector:
+	// its walk refuses it, and the collector keeps what it names.
+	refusal := format_header.header_read(bytes, .Content_Tree).refusal
+	return refusal == .Accepted || refusal == .Other_Version
 }
 
 @(private)

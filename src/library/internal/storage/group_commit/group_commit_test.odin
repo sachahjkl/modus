@@ -168,9 +168,9 @@ group_commit_merges_shared_and_distinct_store_table_pages :: proc(t: ^testing.T)
 
 	// Store 0 and Store 5 live on page 0; Store 63 lives on page 1.
 	existing: [2]format.Store_Table_Page
-	existing[0].magic = format.STORE_TABLE_MAGIC
+	existing[0].kind = u32(format.Block_Kind.Store_Table_Page)
 	existing[0].cells[2].limit = 999 // Untouched neighbor cell on page 0.
-	existing[1].magic = format.STORE_TABLE_MAGIC
+	existing[1].kind = u32(format.Block_Kind.Store_Table_Page)
 	existing[1].cells[1].limit = 777 // Untouched neighbor cell on page 1.
 
 	blk: Block

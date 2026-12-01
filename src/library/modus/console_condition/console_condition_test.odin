@@ -59,7 +59,7 @@ sample_make :: proc(t: ^testing.T) -> (sample: Sample) {
 	add(&file, &directory, .Records, ([^]u8)(&records)[:size_of(records)], len(records), size_of(module.Record))
 	add(&file, &directory, .Fields, ([^]u8)(&fields)[:size_of(fields)], len(fields), size_of(module.Field))
 	add(&file, &directory, .Strings, strings_table[:], u32(len(strings_table)), 1)
-	(^module.Header)(&file[0])^ = {magic = module.MAGIC, version = module.VERSION, header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
+	(^module.Header)(&file[0])^ = {format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, table_count = module.TABLE_COUNT}
 	(^[module.TABLE_COUNT]module.Table_Entry)(&file[size_of(module.Header)])^ = directory
 	sample.file = file[:]
 	ok: bool

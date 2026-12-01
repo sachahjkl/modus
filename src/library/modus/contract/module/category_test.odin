@@ -11,8 +11,7 @@ import "core:testing"
 category_test_file :: proc(category_word: u8, subject_word: u16, processes_word: u8) -> [size_of(Header) + TABLE_COUNT * size_of(Table_Entry)]u8 {
 	file: [size_of(Header) + TABLE_COUNT * size_of(Table_Entry)]u8
 	head := Header {
-		magic       = MAGIC,
-		version     = VERSION,
+		format       = file_format_header(),
 		header_size = size_of(Header),
 		machine     = .X86_64,
 		table_count = TABLE_COUNT,

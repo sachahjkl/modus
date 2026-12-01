@@ -5,6 +5,8 @@
 package replay_engine
 
 import "core:testing"
+import "modus:contract/format_header"
+import "modus:contract/byte_order"
 
 @(test)
 replay_engine_refuses_bad_words_ordering_and_corrupt_buffers :: proc(t: ^testing.T) {
@@ -117,6 +119,16 @@ replay_engine_step_back_watch_back_and_rdrand_divergence :: proc(t: ^testing.T) 
 	testing.expect_value(t, written, needed)
 
 	decoded := new(Replay_History_Index, context.temp_allocator)
+	damaged := make([]u8, written, context.temp_allocator)
+	copy(damaged, buf[:written])
+	damaged[0] = 'X'
+	testing.expect_value(t, replay_history_decode(damaged, decoded), Replay_Refusal.Bad_Header)
+	for version in ([]u32{0, format_header.identity(.Replay_History).version - 1, format_header.identity(.Replay_History).version + 1, max(u32)}) {
+		copy(damaged, buf[:written])
+		byte_order.write_u32_little_endian(damaged, format_header.VERSION_OFFSET, version)
+		testing.expect_value(t, replay_history_decode(damaged, decoded), Replay_Refusal.Bad_Header)
+	}
+	testing.expect_value(t, replay_history_decode(buf[:format_header.HEADER_SIZE - 1], decoded), Replay_Refusal.Truncated_Record)
 	testing.expect_value(t, replay_history_decode(buf[:written], decoded), Replay_Refusal.None)
 	testing.expect_value(t, decoded.checkpoint_count, 2)
 	testing.expect_value(t, decoded.point_count, 5)

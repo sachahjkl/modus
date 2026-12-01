@@ -5,16 +5,17 @@
 package files_core
 
 import "modus:ast_codebase"
+import "modus:contract/format_header"
 import "modus:contract/blake3"
 import "modus:contract/root_ring"
 import "modus:contract/store"
 import "modus:contract/text_encoding"
 import "modus:text_model"
 
-// Format property: STORAGE7 entry name maximum length is 255 bytes.
+// Format property: store entry name maximum length is 255 bytes.
 ENTRY_NAME_MAX_BYTES :: 255
 
-// Format property: STORAGE7 store name maximum length is 32 bytes.
+// Format property: store store name maximum length is 32 bytes.
 STORE_NAME_MAX_BYTES :: store.NAME_CAPACITY
 
 // Plan values: fixed snapshot table bounds sized for the 8 MiB working-memory
@@ -352,7 +353,7 @@ index_preview_lines_with_language :: proc "contextless" (snap: ^Explorer_Snapsho
 	}
 }
 
-// try_format_ast_preview decodes a canonical MODAST1 binary codebase on the
+// try_format_ast_preview decodes a canonical codebase syntax tree binary codebase on the
 // worker thread and replaces the preview buffer with its definition hash table
 // and C emission for syntax-highlighted inspection. Corrupt or truncated blobs
 // return false so the inspector falls back cleanly to 16-byte Hex mode.
@@ -363,11 +364,8 @@ try_format_ast_preview :: proc "contextless" (snap: ^Explorer_Snapshot, scratch:
 	if snap.preview_len < ast_codebase.MODAST_HEADER_BYTES {
 		return false
 	}
-	magic := ast_codebase.MODAST_MAGIC
-	for i in 0 ..< len(magic) {
-		if snap.preview_bytes[i] != magic[i] {
-			return false
-		}
+	if format_header.header_read(snap.preview_bytes[:snap.preview_len], .Codebase_Syntax_Tree).refusal == .Other_Magic {
+		return false
 	}
 	if ast_codebase.codebase_decode(snap.preview_bytes[:snap.preview_len], scratch) != .Ok {
 		return false
@@ -375,7 +373,7 @@ try_format_ast_preview :: proc "contextless" (snap: ^Explorer_Snapshot, scratch:
 
 	pos := 0
 	num: [24]u8
-	append_text(out_buf, &pos, "/* MODAST1 AST codebase: ")
+	append_text(out_buf, &pos, "/* codebase syntax tree: ")
 	append_text(out_buf, &pos, format_u64(u64(scratch.def_count), num[:]))
 	append_text(out_buf, &pos, scratch.def_count == 1 ? " definition, " : " definitions, ")
 	append_text(out_buf, &pos, format_u64(u64(scratch.node_count), num[:]))
@@ -469,7 +467,7 @@ format_hex_row :: proc "contextless" (data: []u8, row_index: int, out: []u8) -> 
 	return string(out[:pos])
 }
 
-// validate_entry_name checks a new object or subtree name against STORAGE7 rules.
+// validate_entry_name checks a new object or subtree name against store rules.
 validate_entry_name :: proc "contextless" (name: string) -> bool {
 	if len(name) == 0 || len(name) > ENTRY_NAME_MAX_BYTES {
 		return false

@@ -1,10 +1,10 @@
 // Host unit tests for `modustool replay <part> <process>` (replay_cli.odin).
 package machine
 
-import "core:encoding/endian"
 import "core:os"
 import "core:testing"
 import "modus:contract/call_outcome"
+import "modus:contract/format_header"
 import "modus:contract/input_history"
 import op "modus:contract/operation"
 import "modus:contract/replay_engine"
@@ -95,7 +95,7 @@ replay_diagnose_history_detects_clean_and_diverged_runs :: proc(t: ^testing.T) {
 	testing.expect(t, rdrand_report.has_nearest_checkpoint && rdrand_report.nearest_checkpoint_point == 1, "planted rdrand points back to checkpoint 1")
 }
 
-// Kernel "MODUSHIS" history diagnosis refuses damaged, unended, or truncated
+// Kernel input history diagnosis refuses damaged, unended, or truncated
 // buffers, verifies clean Normal_Stop and Recorder_Stopped histories, reports
 // exact divergence details, and extracts matching histories from a memory file.
 @(test)
@@ -106,9 +106,9 @@ replay_diagnose_kernel_history_and_memory_extraction :: proc(t: ^testing.T) {
 	other_hash := [32]u8{0 = 0x99}
 	page := int(input_history.HISTORY_PAGE_SIZE)
 
-	// Refusal 1: truncated buffer with MODUSHIS magic.
+	// Refusal 1: truncated buffer with the format header of an input history.
 	truncated: [16]u8
-	endian.put_u64(truncated[:8], .Little, input_history.HISTORY_MAGIC)
+	format_header.header_write(truncated[:], .Input_History)
 	_, trunc_ref := replay_diagnose_history(truncated[:])
 	testing.expect_value(t, trunc_ref, replay_engine.Replay_Refusal.Truncated_Record)
 

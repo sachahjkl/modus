@@ -585,7 +585,7 @@ Film :: struct {
 	name:             string, // The argument of the command, the folder of the pictures and the name of the file.
 	steps:            []Step,
 	output:           string, // The log of its machine.
-	needs_data_disk:  bool, // Prepares the tutorial STORAGE7 multi-store data disk.
+	needs_data_disk:  bool, // Prepares the tutorial store multi-store data disk.
 	needs_cache_peer: bool, // Starts a local signed QUIC cache-serve forwarded at 10.0.2.100:5010.
 }
 

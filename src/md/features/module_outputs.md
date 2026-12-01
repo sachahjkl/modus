@@ -572,8 +572,8 @@ The format, all numbers little-endian (`src/library/modus/contract/wide_grants/c
 
 | Bytes | Audit segment | Index |
 |---|---|---|
-| 0 | `mcolsegm` | `mcolspcs` |
-| 8 | version 2 (u32) | version 4 (u32) |
+| 0 | the format header `MCOLSEGM` | the format header `MCOLSPCS` |
+| 8 | its version (u32) | its version (u32) |
 | 12 | kind, forwarding, space, bound, record size (u32 each) | count of rows (u32), then the principal identifier (32 bytes) |
 | 32 | principal identifier (32 bytes) | |
 | 64 | index of the segment, first serial, last serial, count of records (u64 each) | |

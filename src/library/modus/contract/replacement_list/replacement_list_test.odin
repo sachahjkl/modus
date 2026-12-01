@@ -3,12 +3,13 @@
 package replacement_list
 
 import "core:testing"
+import "modus:contract/format_header"
 
 // list_of writes a list as the tool does: the header, then the rows.
 @(private = "file")
 list_of :: proc(list: []Row) -> []u8 {
 	bytes := make([]u8, size_of(Header) + len(list) * size_of(Row), context.temp_allocator)
-	header := Header{magic = MAGIC, version = VERSION, row_count = u32(len(list))}
+	header := Header{format = format_header.header_of(.Replacement_List), row_count = u32(len(list))}
 	copy(bytes, (cast([^]u8)&header)[:size_of(Header)])
 	if len(list) > 0 {
 		copy(bytes[size_of(Header):], (cast([^]u8)raw_data(list))[:len(list) * size_of(Row)])
@@ -56,9 +57,16 @@ test_the_reader_refuses_each_fault_of_the_form :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, List_Problem.Magic)
 
 	copy(changed, bytes)
-	(^Header)(raw_data(changed)).version = VERSION + 1
+	changed[7] ~= 0x01
 	_, problem = rows(changed)
-	testing.expect_value(t, problem, List_Problem.Version)
+	testing.expect_value(t, problem, List_Problem.Magic)
+
+	for version in ([]u32{0, format_header.identity(.Replacement_List).version + 1, max(u32)}) {
+		copy(changed, bytes)
+		(^Header)(raw_data(changed)).format.version = version
+		_, problem = rows(changed)
+		testing.expect_value(t, problem, List_Problem.Version)
+	}
 
 	copy(changed, bytes)
 	(^Header)(raw_data(changed)).row_count = ROW_CAPACITY + 1

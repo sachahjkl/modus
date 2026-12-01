@@ -14,8 +14,7 @@ file_with_parameter_count :: proc(count: u8) -> [dynamic]u8 {
 	functions_offset := exports_offset + 2 * size_of(Export)
 	file := make([dynamic]u8, functions_offset + 2 * size_of(Function))
 	(^Header)(&file[0])^ = {
-		magic       = MAGIC,
-		version     = VERSION,
+		format       = file_format_header(),
 		header_size = size_of(Header),
 		machine     = .X86_64,
 		table_count = u32(TABLES),

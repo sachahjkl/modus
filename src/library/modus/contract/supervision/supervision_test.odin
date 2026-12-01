@@ -69,10 +69,10 @@ connection_page_border_refuses_corrupt_and_inconsistent_pages :: proc(t: ^testin
 	testing.expect_value(t, refusal, Connection_Page_Refusal.Null_Page)
 	testing.expect_value(t, connection_page_initialize(nil, 1, .Storage, 1), Connection_Page_Refusal.Null_Page)
 
-	// Zero-initialized page has bad magic.
+	// A page that the root service did not initialize has the state None.
 	empty_page: Connection_Page
 	_, refusal = connection_page_read(&empty_page)
-	testing.expect_value(t, refusal, Connection_Page_Refusal.Bad_Magic)
+	testing.expect_value(t, refusal, Connection_Page_Refusal.Not_Initialized)
 
 	// Initialize rejects bad inputs and leaves page untouched.
 	testing.expect_value(t, connection_page_initialize(&empty_page, 0, .Storage, 1), Connection_Page_Refusal.Zero_Connection_Serial)
@@ -85,12 +85,12 @@ connection_page_border_refuses_corrupt_and_inconsistent_pages :: proc(t: ^testin
 	base: Connection_Page
 	testing.expect_value(t, connection_page_initialize(&base, 7, .Storage, 10), Connection_Page_Refusal.None)
 
-	// Bad version (0, 2, max(u32)).
-	for bad_ver in ([?]u32{0, CONNECTION_PAGE_VERSION + 1, max(u32)}) {
+	// Non-zero word at the head of the page.
+	for idx in 0 ..< len(base.reserved_head) {
 		p := base
-		p.version = bad_ver
+		p.reserved_head[idx] = max(u32)
 		_, r := connection_page_read(&p)
-		testing.expect_value(t, r, Connection_Page_Refusal.Bad_Version)
+		testing.expect_value(t, r, Connection_Page_Refusal.Reserved_Not_Zero)
 	}
 
 	// Non-zero reserved word at every slot.
@@ -123,8 +123,15 @@ connection_page_border_refuses_corrupt_and_inconsistent_pages :: proc(t: ^testin
 		testing.expect_value(t, r, Connection_Page_Refusal.Invalid_Role)
 	}
 
+	// The state None: a page that the root service did not write.
+	{
+		p := base
+		p.state_word = 0
+		_, r := connection_page_read(&p)
+		testing.expect_value(t, r, Connection_Page_Refusal.Not_Initialized)
+	}
 	// Invalid state words.
-	for bad_state in ([?]u32{0, u32(Connection_State.Closed) + 1, max(u32)}) {
+	for bad_state in ([?]u32{u32(Connection_State.Closed) + 1, max(u32)}) {
 		p := base
 		p.state_word = bad_state
 		_, r := connection_page_read(&p)

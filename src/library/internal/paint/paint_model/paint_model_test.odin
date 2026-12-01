@@ -697,21 +697,22 @@ the_picture_file_refuses_each_damaged_field :: proc(t: ^testing.T) {
 		{-1, 0, 0, .Too_Short},
 		{-1, 0, FILE_HEADER_BYTES - 1, .Too_Short},
 		{0, 'X', -1, .Bad_Magic},
-		{4, 0, -1, .Bad_Version},
-		{4, 3, -1, .Bad_Version}, // The two slots of rows of one width of before.
-		{4, 5, -1, .Bad_Version},
-		{7, 0xFF, -1, .Bad_Version},
-		{8, 0, -1, .Bad_Size}, // The width 0: the low byte of 40 is 40, and the others are 0.
-		{10, 0x01, -1, .Bad_Size}, // A width of 40 + 65536, past the largest side.
-		{11, 0xFF, -1, .Bad_Size},
-		{12, 0, -1, .Bad_Size}, // The height 0.
-		{16, 0, -1, .Bad_Offset}, // The rows in the header.
-		{16, 25, -1, .Bad_Offset}, // A place that is not a multiple of 4.
-		{19, 0xFF, -1, .Bad_Offset}, // A place past FILE_ROWS_OFFSET_LIMIT.
-		{20, 1, -1, .Bad_Offset}, // A place past 32 bits.
-		{23, 0x80, -1, .Bad_Offset},
-		{16, 28, -1, .Bad_Length}, // Rows 4 bytes later end past the file.
-		{12, 31, -1, .Bad_Length}, // The height 31 with the rows of 30.
+		{7, 'X', -1, .Bad_Magic},
+		{8, 0, -1, .Bad_Version},
+		{8, 4, -1, .Bad_Version}, // The version before.
+		{8, 6, -1, .Bad_Version},
+		{11, 0xFF, -1, .Bad_Version},
+		{12, 0, -1, .Bad_Size}, // The width 0: the low byte of 40 is 40, and the others are 0.
+		{14, 0x01, -1, .Bad_Size}, // A width of 40 + 65536, past the largest side.
+		{15, 0xFF, -1, .Bad_Size},
+		{16, 0, -1, .Bad_Size}, // The height 0.
+		{20, 0, -1, .Bad_Offset}, // The rows in the header.
+		{20, 29, -1, .Bad_Offset}, // A place that is not a multiple of 4.
+		{23, 0xFF, -1, .Bad_Offset}, // A place past FILE_ROWS_OFFSET_LIMIT.
+		{24, 1, -1, .Bad_Offset}, // A place past 32 bits.
+		{27, 0x80, -1, .Bad_Offset},
+		{20, 32, -1, .Bad_Length}, // Rows 4 bytes later end past the file.
+		{16, 31, -1, .Bad_Length}, // The height 31 with the rows of 30.
 		{-1, 0, len(bytes) - 1, .Bad_Length},
 		{FILE_HEADER_BYTES + 3, 0x01, -1, .Bad_Pixel}, // The top byte of the first pixel.
 		{len(bytes) - 1, 0xFF, -1, .Bad_Pixel}, // The top byte of the last pixel.
@@ -751,7 +752,7 @@ the_picture_file_refuses_each_damaged_field :: proc(t: ^testing.T) {
 	testing.expect_value(t, pixel_at(&other, 39, 29), pixel_at(&picture, 39, 29))
 	// A file longer than its rows: a height 29 reads 29 rows.
 	copy(file, bytes)
-	file[12] = 29
+	file[16] = 29
 	testing.expect_value(t, picture_decode(file[:len(bytes) + 1], &other), File_Problem.None)
 	testing.expect(t, other.width == 40 && other.height == 29)
 	// A picture wider than 4096, past each side of a screen, reads back.

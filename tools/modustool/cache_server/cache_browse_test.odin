@@ -58,8 +58,7 @@ make_minimal_valid_module :: proc(allocator := context.temp_allocator, function_
 	out := make([]u8, total, allocator)
 
 	hdr := module.Header {
-		magic        = module.MAGIC,
-		version      = module.VERSION,
+		format        = module.file_format_header(),
 		header_size  = u32(header_size),
 		machine      = .X86_64,
 		table_count  = table_count,

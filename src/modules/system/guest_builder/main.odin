@@ -18,7 +18,7 @@
 //   - gives the guest a serial console, a virtio console, a read-only
 //     virtio disk of inputs and a writable virtio disk of outputs, and no
 //     network device;
-//   - extracts the output disk into canonical MODTREE1 bytes only on clean
+//   - extracts the output disk into canonical content tree bytes only on clean
 //     exit code 0 with zero sandbox violations, and reports the BLAKE3 hash
 //     of the whole output disk.
 package guest_builder_module
@@ -190,7 +190,7 @@ argument_of_part :: proc "contextless" (part: guest_regions.Guest_Build_Part) ->
 }
 
 // build boots the Linux kernel of the spec in a sandboxed guest and writes
-// the canonical MODTREE1 output tree into output_tree on clean exit code 0,
+// the canonical content tree output tree into output_tree on clean exit code 0,
 // returning the canonical tree byte count written, or an outcome with an
 // error record. The report holds the BLAKE3 hash of the whole output disk,
 // and the state of a build that ran its guest.

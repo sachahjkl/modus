@@ -1,10 +1,10 @@
-// Self-describing typed object container (`MODTYPE1`) and strict border
+// Self-describing typed object container (the row Typed_Object of
+// format_header) and strict border
 // validation (src/md/features/data_evolution.md, "What a stored record carries").
 //
 // Wire layout (all integers little-endian):
 //   Header (16 bytes):
-//     [8]u8  magic       = "MODTYPE1"
-//     u32    version     = 1
+//     the format header (12 bytes): the magic "MODTYPED" and the version
 //     u32    table_count = 1..=MAX_TABLES_PER_OBJECT
 //   Descriptions section (for each table in 0 ..< table_count):
 //     u32    description_byte_length
@@ -21,11 +21,10 @@ package data_evolution
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/text_encoding"
 
-// Container header constants.
-TYPED_OBJECT_MAGIC :: [8]u8{'M', 'O', 'D', 'T', 'Y', 'P', 'E', '1'}
-TYPED_OBJECT_VERSION :: u32(1)
+// Format property: the format header, then the count of the tables.
 TYPED_OBJECT_HEADER_SIZE :: 16
 MAX_TABLES_PER_OBJECT :: 16
 
@@ -46,7 +45,7 @@ Object_Error :: enum u8 {
 	Buffer_Too_Small      = 12,
 }
 
-// Detailed outcome of validating or encoding a MODTYPE1 typed object.
+// Detailed outcome of validating or encoding a typed object typed object.
 Object_Validation_Result :: struct {
 	err:               Object_Error,
 	description_err:   Description_Error, // Non-.None when err == .Invalid_Description.
@@ -56,7 +55,7 @@ Object_Validation_Result :: struct {
 }
 
 // Validated slice offsets and computed description hash for one table inside a
-// MODTYPE1 byte buffer.
+// typed object byte buffer.
 Typed_Table_View :: struct {
 	description_offset: u32,
 	description_length: u32,
@@ -67,7 +66,7 @@ Typed_Table_View :: struct {
 	records_length:     u32,
 }
 
-// Validated zero-allocation view of a MODTYPE1 typed object.
+// Validated zero-allocation view of a typed object typed object.
 Typed_Object_View :: struct {
 	table_count: u32,
 	tables:      [MAX_TABLES_PER_OBJECT]Typed_Table_View,
@@ -263,7 +262,7 @@ record_validate :: proc "contextless" (description: ^Stored_Type_Description, re
 }
 
 // typed_object_encoded_size validates tables and returns the exact byte length
-// required to encode them as a MODTYPE1 typed object.
+// required to encode them as a typed object typed object.
 typed_object_encoded_size :: proc "contextless" (tables: []Typed_Table_Input) -> (size: int, result: Object_Validation_Result) {
 	if len(tables) == 0 || len(tables) > MAX_TABLES_PER_OBJECT {
 		return 0, {err = .Invalid_Table_Count}
@@ -304,7 +303,7 @@ typed_object_encoded_size :: proc "contextless" (tables: []Typed_Table_Input) ->
 }
 
 // typed_object_encode validates every table description and every record row,
-// then encodes a MODTYPE1 typed object into out_buffer. On any validation or
+// then encodes a typed object typed object into out_buffer. On any validation or
 // capacity failure, out_buffer is untouched.
 typed_object_encode :: proc "contextless" (tables: []Typed_Table_Input, out_buffer: []u8) -> (written: int, result: Object_Validation_Result) {
 	needed, size_result := typed_object_encoded_size(tables)
@@ -335,10 +334,8 @@ typed_object_encode :: proc "contextless" (tables: []Typed_Table_Input, out_buff
 	}
 
 	// Header.
-	magic := TYPED_OBJECT_MAGIC
-	copy(out_buffer[0:8], magic[:])
-	byte_order.write_u32_little_endian(out_buffer, 8, TYPED_OBJECT_VERSION)
-	byte_order.write_u32_little_endian(out_buffer, 12, u32(len(tables)))
+	format_header.header_write(out_buffer, .Typed_Object)
+	byte_order.write_u32_little_endian(out_buffer, format_header.HEADER_SIZE, u32(len(tables)))
 	cursor := TYPED_OBJECT_HEADER_SIZE
 
 	// Descriptions section.
@@ -365,7 +362,7 @@ typed_object_encode :: proc "contextless" (tables: []Typed_Table_Input, out_buff
 	return cursor, {}
 }
 
-// typed_object_validate strictly checks a raw MODTYPE1 byte buffer, computes
+// typed_object_validate strictly checks a raw typed object byte buffer, computes
 // each table's description hash from its canonical description bytes, validates
 // every record row, and refuses trailing bytes. On failure, view is cleared.
 typed_object_validate :: proc "contextless" (object_bytes: []u8) -> (view: Typed_Object_View, result: Object_Validation_Result) {
@@ -376,19 +373,15 @@ typed_object_validate :: proc "contextless" (object_bytes: []u8) -> (view: Typed
 		return {}, {err = .Truncated}
 	}
 
-	magic := TYPED_OBJECT_MAGIC
-	for index in 0 ..< 8 {
-		if object_bytes[index] != magic[index] {
-			return {}, {err = .Bad_Magic}
-		}
-	}
-
-	version := byte_order.read_u32_little_endian(object_bytes, 8)
-	if version != TYPED_OBJECT_VERSION {
+	switch format_header.header_read(object_bytes, .Typed_Object).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
+		return {}, {err = .Bad_Magic}
+	case .Other_Version:
 		return {}, {err = .Unsupported_Version}
 	}
 
-	table_count := byte_order.read_u32_little_endian(object_bytes, 12)
+	table_count := byte_order.read_u32_little_endian(object_bytes, format_header.HEADER_SIZE)
 	if table_count == 0 || table_count > MAX_TABLES_PER_OBJECT {
 		return {}, {err = .Invalid_Table_Count}
 	}
@@ -490,7 +483,7 @@ typed_object_validate :: proc "contextless" (object_bytes: []u8) -> (view: Typed
 }
 
 // typed_object_table_description decodes the Stored_Type_Description of table
-// table_index from a validated MODTYPE1 object.
+// table_index from a validated typed object object.
 typed_object_table_description :: proc "contextless" (
 	object_bytes: []u8,
 	view: ^Typed_Object_View,
@@ -512,7 +505,7 @@ typed_object_table_description :: proc "contextless" (
 }
 
 // typed_object_table_records returns the raw record-rows slice of table
-// table_index from a validated MODTYPE1 object.
+// table_index from a validated typed object object.
 typed_object_table_records :: proc "contextless" (object_bytes: []u8, view: ^Typed_Object_View, table_index: u32) -> (records: []u8, ok: bool) {
 	if table_index >= view.table_count || table_index >= MAX_TABLES_PER_OBJECT {
 		return nil, false
@@ -526,7 +519,7 @@ typed_object_table_records :: proc "contextless" (object_bytes: []u8, view: ^Typ
 }
 
 // typed_object_record_at returns the slice of one record row from a validated
-// MODTYPE1 object.
+// typed object object.
 typed_object_record_at :: proc "contextless" (object_bytes: []u8, view: ^Typed_Object_View, table_index: u32, record_index: u32) -> (row: []u8, ok: bool) {
 	if table_index >= view.table_count || table_index >= MAX_TABLES_PER_OBJECT {
 		return nil, false

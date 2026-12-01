@@ -9,6 +9,7 @@ package plans_recipes
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/chosen_values"
 import "modus:contract/enum_word"
 import "modus:contract/plan_values"
@@ -20,16 +21,12 @@ import "modus:contract/text_encoding"
 // Domain separation context string for canonical plan digests.
 PLAN_HASH_DOMAIN :: "modus plan v1"
 
-// Header magic identifying version 1 of an Applied_Plan_Record in applied_plans.
-APPLIED_PLAN_MAGIC :: [8]u8{'M', 'O', 'D', 'P', 'L', 'A', 'N', '1'}
-
-// Current binary wire format version for Applied_Plan_Record.
-APPLIED_PLAN_WIRE_VERSION :: u32(1)
-
+// An Applied_Plan_Record starts with the row Applied_Plan of format_header.
+//
 // Exact binary wire size of one Applied_Plan_Record:
-//   magic(8) + version(4) + reserved(4) + plan_hash(32) + previous_plan_hash(32) +
+//   format header(12) + reserved(4) + plan_hash(32) + previous_plan_hash(32) +
 //   generation(8) + timestamp_ms(8) + principal(8) = 104 bytes.
-APPLIED_PLAN_WIRE_SIZE :: 8 + 4 + 4 + blake3.HASH_SIZE + blake3.HASH_SIZE + 8 + 8 + 8
+APPLIED_PLAN_WIRE_SIZE :: format_header.HEADER_SIZE + 4 + blake3.HASH_SIZE + blake3.HASH_SIZE + 8 + 8 + 8
 
 // The bytes of the name of an entry.
 MAX_ENTRY_NAME_BYTES :: 64
@@ -1487,9 +1484,7 @@ encode_applied_plan_record :: proc "contextless" (record: ^Applied_Plan_Record, 
 	if len(output) < APPLIED_PLAN_WIRE_SIZE {
 		return 0, .Buffer_Too_Small
 	}
-	magic := APPLIED_PLAN_MAGIC
-	copy(output[0:8], magic[:])
-	byte_order.write_u32_little_endian(output, 8, APPLIED_PLAN_WIRE_VERSION)
+	format_header.header_write(output, .Applied_Plan)
 	byte_order.write_u32_little_endian(output, 12, 0)
 	copy(output[16:48], record.plan_hash[:])
 	copy(output[48:80], record.previous_plan_hash[:])
@@ -1508,13 +1503,7 @@ decode_applied_plan_record :: proc "contextless" (input: []u8) -> (record: Appli
 	if len(input) > APPLIED_PLAN_WIRE_SIZE {
 		return {}, .Trailing_Bytes
 	}
-	magic := APPLIED_PLAN_MAGIC
-	for index in 0 ..< len(magic) {
-		if input[index] != magic[index] {
-			return {}, .Bad_Header
-		}
-	}
-	if byte_order.read_u32_little_endian(input, 8) != APPLIED_PLAN_WIRE_VERSION {
+	if !format_header.accepted(format_header.header_read(input, .Applied_Plan)) {
 		return {}, .Bad_Header
 	}
 	if byte_order.read_u32_little_endian(input, 12) != 0 {

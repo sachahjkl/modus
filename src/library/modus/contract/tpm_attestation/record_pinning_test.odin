@@ -9,6 +9,7 @@ package tpm_attestation
 import "core:crypto/hash"
 import "core:testing"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 
 // The principal identifier of the pins of these tests.
 TEST_IDENTIFIER :: Identifier{0 = 0xA1, 31 = 0x5C}
@@ -82,13 +83,13 @@ machine_key_pin_payload_refuses_damage :: proc(t: ^testing.T) {
 	payload: [MACHINE_KEY_PIN_RECORD_SIZE]u8
 	count, refusal = machine_key_pin_encode(pinned, payload[:])
 	testing.expect_value(t, refusal, Pin_Refusal.None)
-	testing.expect_value(t, count, 116)
-	expected_head := [20]u8{'M', 'O', 'D', 'U', 'S', 'M', 'K', 'P', 0x00, 0x02, 0x01, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
-	testing.expect(t, string(payload[:20]) == string(expected_head[:]))
-	testing.expect(t, string(payload[20:52]) == string(record_digest[:]))
-	testing.expect(t, string(payload[52:84]) == string(next_digest[:]))
-	checksum := reference_pin_checksum(MACHINE_KEY_PIN_DOMAIN, payload[:84])
-	testing.expect(t, string(payload[84:]) == string(checksum[:]))
+	testing.expect_value(t, count, 118)
+	expected_head := [22]u8{'M', 'O', 'D', 'U', 'S', 'M', 'K', 'P', 0x03, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08}
+	testing.expect(t, string(payload[:22]) == string(expected_head[:]))
+	testing.expect(t, string(payload[22:54]) == string(record_digest[:]))
+	testing.expect(t, string(payload[54:86]) == string(next_digest[:]))
+	checksum := reference_pin_checksum(MACHINE_KEY_PIN_DOMAIN, payload[:86])
+	testing.expect(t, string(payload[86:]) == string(checksum[:]))
 	pin, decode_refusal := machine_key_pin_decode(payload[:])
 	testing.expect_value(t, decode_refusal, Pin_Refusal.None)
 	testing.expect_value(t, pin, pinned)
@@ -111,15 +112,15 @@ machine_key_pin_payload_refuses_damage :: proc(t: ^testing.T) {
 		testing.expectf(t, flipped != .None, "a flipped bit at byte %d was taken", index)
 	}
 
-	// The magic and the format come before the checksum. Format 1, the
-	// payload with no record digest, is refused.
+	// The magic and the version come before the checksum: version 0, the
+	// versions before, the next one and the largest u32 are refused.
 	damaged := payload
 	damaged[0] = 'X'
 	_, decode_refusal = machine_key_pin_decode(damaged[:])
 	testing.expect_value(t, decode_refusal, Pin_Refusal.Bad_Magic)
-	for format in ([?]u8{0, 1, 3}) {
+	for format in ([?]u32{0, 1, 2, 4, max(u32)}) {
 		damaged = payload
-		damaged[MACHINE_KEY_PIN_OFFSET_FORMAT + 1] = format
+		byte_order.write_u32_little_endian(damaged[:], format_header.VERSION_OFFSET, format)
 		reseal_machine_key_pin(damaged[:])
 		_, decode_refusal = machine_key_pin_decode(damaged[:])
 		testing.expect_value(t, decode_refusal, Pin_Refusal.Unknown_Format)
@@ -305,19 +306,20 @@ principal_file_pin_payload_refuses_damage :: proc(t: ^testing.T) {
 	count: int
 	count, refusal = principal_file_pin_encode(pin, payload[:])
 	testing.expect_value(t, refusal, Pin_Refusal.None)
-	testing.expect_value(t, count, 152)
-	expected_head := [24]u8{'M', 'O', 'D', 'U', 'S', 'P', 'F', 'P', 0x00, 0x04, 0x00, 0x00, 0x0A, 0x0B, 0x0C, 0x0D, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88}
-	testing.expect(t, string(payload[:24]) == string(expected_head[:]))
+	testing.expect_value(t, count, 154)
+	expected_head := [26]u8{'M', 'O', 'D', 'U', 'S', 'P', 'F', 'P', 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0A, 0x0B, 0x0C, 0x0D, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88}
+	testing.expect(t, string(payload[:26]) == string(expected_head[:]))
 	identifier := TEST_IDENTIFIER
-	testing.expect(t, string(payload[24:56]) == string(identifier[:]))
-	testing.expect(t, string(payload[56:88]) == string(digest[:]))
-	testing.expect(t, string(payload[88:120]) == string(next_digest[:]))
-	checksum := reference_pin_checksum(PRINCIPAL_FILE_PIN_DOMAIN, payload[:120])
-	testing.expect(t, string(payload[120:]) == string(checksum[:]))
-	// Payloads of older formats 2 and 3 are of no known format.
-	for older in ([?]u8{0x02, 0x03}) {
+	testing.expect(t, string(payload[26:58]) == string(identifier[:]))
+	testing.expect(t, string(payload[58:90]) == string(digest[:]))
+	testing.expect(t, string(payload[90:122]) == string(next_digest[:]))
+	checksum := reference_pin_checksum(PRINCIPAL_FILE_PIN_DOMAIN, payload[:122])
+	testing.expect(t, string(payload[122:]) == string(checksum[:]))
+	// Payloads of older versions 2, 3 and 4, version 0 and the largest u32
+	// are of no known version.
+	for older in ([?]u32{0, 2, 3, 4, max(u32)}) {
 		older_format := payload
-		older_format[9] = older
+		byte_order.write_u32_little_endian(older_format[:], format_header.VERSION_OFFSET, older)
 		_, older_refusal := principal_file_pin_decode(older_format[:])
 		testing.expect_value(t, older_refusal, Pin_Refusal.Unknown_Format)
 	}
@@ -340,12 +342,12 @@ principal_file_pin_payload_refuses_damage :: proc(t: ^testing.T) {
 	_, decode_refusal = principal_file_pin_decode(machine_payload[:])
 	testing.expect_value(t, decode_refusal, Pin_Refusal.Truncated)
 	damaged := payload
-	copy(damaged[:8], MACHINE_KEY_PIN_MAGIC)
+	copy(damaged[:8], format_header.identity(.Machine_Key_Pin).magic)
 	reseal_principal_file_pin(damaged[:])
 	_, decode_refusal = principal_file_pin_decode(damaged[:])
 	testing.expect_value(t, decode_refusal, Pin_Refusal.Bad_Magic)
 	damaged = payload
-	damaged[PRINCIPAL_FILE_PIN_OFFSET_FORMAT + 1] = 1
+	byte_order.write_u32_little_endian(damaged[:], format_header.VERSION_OFFSET, 1)
 	reseal_principal_file_pin(damaged[:])
 	_, decode_refusal = principal_file_pin_decode(damaged[:])
 	testing.expect_value(t, decode_refusal, Pin_Refusal.Unknown_Format)

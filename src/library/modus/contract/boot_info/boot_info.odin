@@ -26,8 +26,13 @@ package boot_info
 
 import "base:intrinsics"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 
-MAGIC :: u64(0x4F464E49544F4F42) // The bytes "BOOTINFO".
+// The boot record, the boot image and the load options start with their
+// rows of format_header: Boot_Information ("BOOTINFO"), Boot_Image
+// ("BOTIMAGE") and Boot_Load_Options ("MODUSOPT"). The boot program and the
+// kernel are two files of one release, and a firmware variable outlives a
+// release: each reader refuses another magic or another version.
 
 // The address where the boot program maps all physical memory, for the
 // kernel: the physical address p is at `DIRECT_MAP_BASE + p` (`physical`).
@@ -103,7 +108,8 @@ Framebuffer :: struct {
 // what it needs in its `op.Boot_Report`, and gives the boot image, the
 // framebuffer and the debug image to the root service as memory objects.
 Boot_Info :: struct {
-	magic:              u64, // `MAGIC`: the kernel stops when it is not.
+	format:             format_header.Header, // The row Boot_Information: the kernel stops when it is not.
+	reserved:           u32, // 0: the fields of 8 bytes after it start at offset 16.
 	memory_ranges:      u64, // Address of an array of Memory_Range.
 	memory_range_count: u64, // The records at `memory_ranges`.
 	direct_map_size:    u64, // Bytes of physical memory that are mapped at DIRECT_MAP_BASE.
@@ -175,13 +181,10 @@ start_request_of_words :: proc "contextless" (request_word, source_word: u64) ->
 // bytes, the tag, the version and the word of a Start_Request. The boot
 // program writes it as the optional data of the entry, and reads it from
 // the load options of its loaded image.
-LOAD_OPTIONS_TAG :: "MODUSOPT"
-LOAD_OPTIONS_VERSION :: 1
 LOAD_OPTIONS_SIZE :: 16
 
 Load_Options_Record :: struct #packed {
-	tag:     [8]u8,
-	version: u32,
+	format:  format_header.Header, // The row Boot_Load_Options of format_header.
 	request: u32, // The word of a Start_Request.
 }
 #assert(size_of(Load_Options_Record) == LOAD_OPTIONS_SIZE)
@@ -191,7 +194,7 @@ Load_Options_Reading :: enum u8 {
 	Not_Tagged     = 0, // They do not start with the tag: not a flag of this system. Chosen, with no line.
 	Read           = 1, // A whole record: its request.
 	Wrong_Size     = 2, // The tag, and not 16 bytes.
-	Wrong_Version  = 3,
+	Wrong_Version  = 3, // The tag and another version: the word is the version of the record.
 	Unknown_Word   = 4, // A word that names no Start_Request.
 }
 
@@ -200,19 +203,30 @@ Load_Options_Reading :: enum u8 {
 // description of the entry, or a device path, to a normal start. A tagged
 // record is the one form that this system writes, so a damaged one is a
 // fault to read: each other reading stops the boot program. word is the
-// word of the record, for the line of an Unknown_Word.
+// word of the record, for the line of an Unknown_Word, and the version of
+// the record for the line of a Wrong_Version.
 load_options_read :: proc "contextless" (bytes: []u8) -> (request: Start_Request, reading: Load_Options_Reading, word: u32) {
-	if len(bytes) < len(LOAD_OPTIONS_TAG) || string(bytes[:len(LOAD_OPTIONS_TAG)]) != LOAD_OPTIONS_TAG {
+	header := format_header.header_read(bytes, .Boot_Load_Options)
+	switch header.refusal {
+	case .Other_Magic:
 		return .Chosen, .Not_Tagged, 0
+	case .Truncated:
+		// The whole tag with a cut version is a damaged record of this
+		// system, not the bytes of another one.
+		if len(bytes) >= format_header.MAGIC_SIZE && header.found_magic == format_header.header_of(.Boot_Load_Options).magic {
+			return .Chosen, .Wrong_Size, 0
+		}
+		return .Chosen, .Not_Tagged, 0
+	case .Accepted, .Other_Version:
 	}
 	if len(bytes) != LOAD_OPTIONS_SIZE {
 		return .Chosen, .Wrong_Size, 0
 	}
+	if header.refusal == .Other_Version {
+		return .Chosen, .Wrong_Version, header.found_version
+	}
 	record: Load_Options_Record
 	intrinsics.mem_copy_non_overlapping(&record, raw_data(bytes), LOAD_OPTIONS_SIZE)
-	if record.version != LOAD_OPTIONS_VERSION {
-		return .Chosen, .Wrong_Version, 0
-	}
 	read, known := enum_word.member_of_word(Start_Request, u64(record.request))
 	if !known {
 		return .Chosen, .Unknown_Word, record.request
@@ -222,9 +236,7 @@ load_options_read :: proc "contextless" (bytes: []u8) -> (request: Start_Request
 
 // load_options_write gives the record of a request.
 load_options_write :: proc "contextless" (request: Start_Request) -> (record: Load_Options_Record) {
-	tag := LOAD_OPTIONS_TAG
-	intrinsics.mem_copy_non_overlapping(&record.tag[0], raw_data(tag), len(tag))
-	record.version = LOAD_OPTIONS_VERSION
+	record.format = format_header.header_of(.Boot_Load_Options)
 	record.request = u32(request)
 	return record
 }
@@ -483,14 +495,37 @@ physical_slice :: #force_inline proc "contextless" (address: u64, count: u64, $T
 //
 // A reader of modules reads the first table only: a resource is never
 // taken for a module.
-IMAGE_MAGIC :: u64(0x4547414D49544F42) // The bytes "BOTIMAGE".
 IMAGE_NAME_SIZE :: 32 // The bytes of the name of an entry, with zero bytes after the name.
 
-// The first 16 bytes of the boot image. The build tool writes it.
+// The first 24 bytes of the boot image. The build tool writes it.
 Image_Header :: struct {
-	magic:          u64, // `IMAGE_MAGIC`.
+	format:         format_header.Header, // The row Boot_Image of format_header.
 	count:          u32, // The modules.
 	resource_count: u32, // The resources, after the modules. 0: none.
+	reserved:       u32, // 0: the entries after the header start on 8 bytes.
+}
+#assert(size_of(Image_Header) == 24)
+
+// image_header_of gives the header of a boot image of count modules and
+// resource_count resources: the one writer of the header.
+image_header_of :: proc "contextless" (count, resource_count: u32) -> Image_Header {
+	return {format = format_header.header_of(.Boot_Image), count = count, resource_count = resource_count}
+}
+
+// image_header_read is the border of the boot image: it copies the header
+// once, then checks its format header and its reserved word. A refused
+// image gives the reading of its format header, for a text that names the
+// found magic or version beside the one of this system.
+image_header_read :: proc "contextless" (image: []u8) -> (header: Image_Header, reading: format_header.Header_Reading, valid: bool) {
+	reading = format_header.header_read(image, .Boot_Image)
+	if !format_header.accepted(reading) || len(image) < size_of(Image_Header) {
+		return {}, reading, false
+	}
+	intrinsics.mem_copy_non_overlapping(&header, raw_data(image), size_of(Image_Header))
+	if header.reserved != 0 {
+		return {}, reading, false
+	}
+	return header, reading, true
 }
 
 // One file of the boot image: a module or a resource. A reader checks the
@@ -510,11 +545,8 @@ Image_Entry :: struct {
 // resources of a boot image. valid is false when the header is wrong or
 // the tables do not fit in the image.
 image_tables :: proc "contextless" (image: []u8) -> (modules, resources: []Image_Entry, valid: bool) {
-	if len(image) < size_of(Image_Header) {
-		return
-	}
-	header := (^Image_Header)(raw_data(image))^
-	if header.magic != IMAGE_MAGIC {
+	header, _, header_valid := image_header_read(image)
+	if !header_valid {
 		return
 	}
 	total := int(header.count) + int(header.resource_count)

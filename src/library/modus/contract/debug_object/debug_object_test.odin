@@ -3,6 +3,7 @@
 package debug_object
 
 import "core:testing"
+import "modus:contract/format_header"
 
 // The object of a small module: two procedures, one export with no
 // package, two files, and rows with a gap between the procedures.
@@ -93,8 +94,13 @@ a_hostile_object_is_refused :: proc(t: ^testing.T) {
 	} {
 		{object[:size_of(Header) - 1], .Too_Small},
 		{object[:len(object) - 1], .Size_Differs},
+		{object[:0], .Too_Small},
+		{object[:format_header.HEADER_SIZE - 1], .Too_Small},
 		{changed(object, 0, 0x12345678), .Not_A_Debug_Object},
-		{changed(object, 8, VERSION + 1), .Version},
+		{changed(object, 4, 0), .Not_A_Debug_Object},
+		{changed(object, 8, format_header.identity(.Debug_Object).version + 1), .Version},
+		{changed(object, 8, 0), .Version},
+		{changed(object, 8, max(u32)), .Version},
 		{changed(object, 12, PROCEDURE_CAPACITY + 1), .Too_Many},
 		{changed(object, 12, 3), .Size_Differs}, // One more procedure than the bytes hold.
 		{changed(object, 60, TYPE_CAPACITY + 1), .Too_Many},

@@ -4,6 +4,7 @@ package image_tree
 
 import "core:testing"
 import "modus:contract/blake3"
+import "modus:contract/format_header"
 import info "modus:contract/boot_info"
 import "modus:contract/store"
 
@@ -78,14 +79,14 @@ corrupt_headers_truncation_and_trailing_bytes_refused :: proc(t: ^testing.T) {
 
 	// Corrupt magic.
 	bad_magic := buf
-	bad_magic[7] = '2'
+	bad_magic[7] ~= 1
 	_, magic_prob := validate(bad_magic[:written])
 	testing.expect_value(t, magic_prob, Problem.Bad_Magic)
 
 	// Corrupt version: 0, 2, max(u32).
-	for bad_ver in ([?]u32{0, VERSION + 1, max(u32)}) {
+	for bad_ver in ([?]u32{0, format_header.identity(.Image_Tree).version + 1, max(u32)}) {
 		bad_buf := buf
-		(^Header)(raw_data(bad_buf[:])).version = bad_ver
+		(^Header)(raw_data(bad_buf[:])).format.version = bad_ver
 		_, ver_prob := validate(bad_buf[:written])
 		testing.expect_value(t, ver_prob, Problem.Bad_Version)
 	}

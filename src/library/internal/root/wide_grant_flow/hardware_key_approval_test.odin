@@ -2,6 +2,7 @@
 package wide_grant_flow
 
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/hardware_keys"
 
 @(private = "file")
@@ -44,7 +45,7 @@ wide_grant_hardware_key_approval_enforces_uv_up_and_replay_protection :: proc(t:
 	testing.expect_value(t, ch.purpose, hardware_keys.Hardware_Key_Purpose.Approve_Wide_Grant)
 
 	assertion := hardware_keys.Hardware_Key_Assertion{
-		version    = hardware_keys.HARDWARE_KEY_VERSION,
+		version    = format_header.identity(.Hardware_Key_Record).version,
 		protocol   = .Ctap2_Fido2,
 		purpose    = .Approve_Wide_Grant,
 		flags      = {.User_Present, .User_Verified},

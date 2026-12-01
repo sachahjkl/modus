@@ -2,6 +2,7 @@ package line_editor
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/text_encoding"
 
 // The line history as bytes, to keep it in a store across a stop of the
@@ -11,20 +12,19 @@ import "modus:contract/text_encoding"
 // history and the name of the check: the process says it once, and runs
 // nothing of it.
 //
-// The form, version 2, numbers in little-endian order:
-//   0   4 bytes   "LHST"
-//   4   u32       the version: 2
-//   8   u32       the count of lines
-//   12  u32       the count of bytes of the lines
+// The form, numbers in little-endian order:
+//   0   12 bytes  the row Line_History of format_header: "MODLNHIS" and the version
+//   12  u32       the count of lines
+//   16  u32       the count of bytes of the lines
 //   16  the lines, the oldest first: for each one a u16 with its length
 //       (1 to LINE_CAPACITY), then its bytes, valid UTF-8
 //       (text_encoding.text_valid). A file of lines of ASCII is a file of
 //       this form.
 //   the end: the BLAKE3 hash of each byte before it (32 bytes)
 
-HISTORY_FILE_MAGIC :: "LHST" // The first 4 bytes of the file.
-HISTORY_FILE_VERSION :: 2 // The version of the file. A file of another version is refused.
-HISTORY_FILE_HEADER_SIZE :: 16 // The bytes before the lines.
+// The file starts with the row Line_History of format_header. A file of
+// another version is refused.
+HISTORY_FILE_HEADER_SIZE :: format_header.HEADER_SIZE + 8 // The bytes before the lines: the format header, the count of lines and their bytes.
 HISTORY_FILE_HASH_SIZE :: blake3.HASH_SIZE // The bytes of the hash at the end.
 HISTORY_LINE_LENGTH_SIZE :: 2 // The bytes of the length of a line.
 // Half the call region of the storage service: the file goes in one write
@@ -37,7 +37,7 @@ HISTORY_FILE_SIZE_LIMIT :: 32 * 1024
 History_File_Problem :: enum u8 {
 	None           = 0, // The file is valid.
 	Too_Short      = 1, // Fewer bytes than a header and a hash.
-	Wrong_Magic    = 2, // It does not start with HISTORY_FILE_MAGIC.
+	Wrong_Magic    = 2, // It does not start with the magic of the row Line_History.
 	Wrong_Version  = 3, // Another version.
 	Wrong_Hash     = 4, // A byte changed after the write.
 	Too_Many_Lines = 5, // More lines than the history holds.
@@ -52,8 +52,8 @@ History_File_Problem :: enum u8 {
 history_file_problem_texts := [History_File_Problem]string {
 	.None           = "no problem",
 	.Too_Short      = "it has fewer bytes than a header and a hash",
-	.Wrong_Magic    = "it does not start with LHST",
-	.Wrong_Version  = "its version is not 2",
+	.Wrong_Magic    = "it does not start with the magic of a history file",
+	.Wrong_Version  = "its version is not the version of this system",
 	.Wrong_Hash     = "its hash is wrong",
 	.Too_Many_Lines = "it has more lines than the history holds",
 	.Wrong_Size     = "its count of bytes is wrong",
@@ -81,10 +81,9 @@ history_file_write :: proc "contextless" (history: ^History, buffer: []u8) -> (b
 		line_bytes += HISTORY_LINE_LENGTH_SIZE + len(text)
 		line_count += 1
 	}
-	copy(buffer[0:4], HISTORY_FILE_MAGIC)
-	byte_order.write_u32_little_endian(buffer[4:8], 0, HISTORY_FILE_VERSION)
-	byte_order.write_u32_little_endian(buffer[8:12], 0, u32(line_count))
-	byte_order.write_u32_little_endian(buffer[12:16], 0, u32(line_bytes))
+	format_header.header_write(buffer, .Line_History)
+	byte_order.write_u32_little_endian(buffer[12:16], 0, u32(line_count))
+	byte_order.write_u32_little_endian(buffer[16:20], 0, u32(line_bytes))
 	place := HISTORY_FILE_HEADER_SIZE
 	for age := line_count - 1; age >= 0; age -= 1 {
 		text, _ := history_line(history, age)
@@ -104,10 +103,11 @@ history_file_read :: proc "contextless" (bytes: []u8, history: ^History) -> (pro
 	if len(bytes) < HISTORY_FILE_HEADER_SIZE + HISTORY_FILE_HASH_SIZE {
 		return .Too_Short
 	}
-	if string(bytes[0:4]) != HISTORY_FILE_MAGIC {
+	switch format_header.header_read(bytes, .Line_History).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
 		return .Wrong_Magic
-	}
-	if byte_order.read_u32_little_endian(bytes[4:8], 0) != HISTORY_FILE_VERSION {
+	case .Other_Version:
 		return .Wrong_Version
 	}
 	end := len(bytes) - HISTORY_FILE_HASH_SIZE
@@ -115,11 +115,11 @@ history_file_read :: proc "contextless" (bytes: []u8, history: ^History) -> (pro
 	if string(hash[:]) != string(bytes[end:]) {
 		return .Wrong_Hash
 	}
-	line_count := u64(byte_order.read_u32_little_endian(bytes[8:12], 0))
+	line_count := u64(byte_order.read_u32_little_endian(bytes[12:16], 0))
 	if line_count > HISTORY_LINE_CAPACITY {
 		return .Too_Many_Lines
 	}
-	if u64(byte_order.read_u32_little_endian(bytes[12:16], 0)) != u64(end - HISTORY_FILE_HEADER_SIZE) {
+	if u64(byte_order.read_u32_little_endian(bytes[16:20], 0)) != u64(end - HISTORY_FILE_HEADER_SIZE) {
 		return .Wrong_Size
 	}
 	// Each line is checked before any line goes into the history.

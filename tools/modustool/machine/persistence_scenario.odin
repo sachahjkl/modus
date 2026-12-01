@@ -1,6 +1,7 @@
 package machine
 
 import "modus:contract/store"
+import "modus:contract/format_header"
 import tree "internal:storage/storage_tree"
 import "core:fmt"
 import "core:os"
@@ -352,7 +353,7 @@ first_root_cut :: proc(path: string) -> bool {
 	disk_prepare(path, build.DATA_DISK_SIZE, true) or_return
 	file := disk_open(path) or_return
 	defer os.close(file)
-	root := store.Root{magic = store.ROOT_MAGIC, generation = 1, disk_blocks = build.DATA_DISK_SIZE / store.BLOCK_SIZE}
+	root := store.Root{format = format_header.header_of(.Store_Root), generation = 1, disk_blocks = build.DATA_DISK_SIZE / store.BLOCK_SIZE}
 	if _, err := os.write_at(file, ([^]u8)(&root)[:store.BLOCK_SIZE / 2], store.BLOCK_SIZE); err != nil {
 		fmt.eprintfln("modustool: cannot write %s: %v", path, err)
 		return false

@@ -1,9 +1,9 @@
-// Canonical MODAST1 binary serialization and strict validation border
+// Canonical codebase syntax tree binary serialization and strict validation border
 // (src/md/features/codebase_ast.md).
 //
 // Format layout (all integers little-endian):
 //   Header (24 bytes):
-//     [0..8)   magic = "MODAST1\x00"
+//     [0..8)   magic = "codebase syntax tree\x00"
 //     [8..10)  version = 1 (u16)
 //     [10..12) flags = 0 (u16)
 //     [12..16) node_count (u32, <= MAX_NODES)
@@ -17,14 +17,13 @@
 package ast_codebase
 
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 import "modus:contract/enum_word"
 
-// Format property: 8-byte MODAST1 binary magic header.
-MODAST_MAGIC :: [8]u8{'M', 'O', 'D', 'A', 'S', 'T', '1', 0}
-
-// Format property: current MODAST1 wire version and header byte size.
-MODAST_VERSION :: u16(1)
-MODAST_HEADER_BYTES :: 24
+// Format property: the header of a stream: the row Codebase_Syntax_Tree of
+// format_header, the flags (u16), the count of nodes, of list items, of
+// definitions (u16) and of names (u16).
+MODAST_HEADER_BYTES :: format_header.HEADER_SIZE + 16
 MODAST_NODE_FIXED_BYTES :: 36
 
 // Closed set of codec outcomes with explicit contract values.
@@ -46,20 +45,19 @@ Codec_Error :: enum u8 {
 	Hash_Mismatch      = 14,
 }
 
-// codebase_encode writes the canonical MODAST1 binary representation of cb
+// codebase_encode writes the canonical codebase syntax tree binary representation of cb
 // into out. Returns (0, .Buffer_Too_Small) if out cannot hold the whole stream.
 codebase_encode :: proc "contextless" (cb: ^Codebase, out: []u8) -> (written: int, err: Codec_Error) {
 	if len(out) < MODAST_HEADER_BYTES {
 		return 0, .Buffer_Too_Small
 	}
-	magic := MODAST_MAGIC
-	copy(out[0:8], magic[:])
-	byte_order.write_u16_little_endian(out, 8, MODAST_VERSION)
-	byte_order.write_u16_little_endian(out, 10, 0)
-	byte_order.write_u32_little_endian(out, 12, cb.node_count)
-	byte_order.write_u32_little_endian(out, 16, cb.list_count)
-	byte_order.write_u16_little_endian(out, 20, cb.def_count)
-	byte_order.write_u16_little_endian(out, 22, cb.name_count)
+	format_header.header_write(out, .Codebase_Syntax_Tree)
+	byte_order.write_u16_little_endian(out, 12, 0)
+	byte_order.write_u16_little_endian(out, 14, 0)
+	byte_order.write_u32_little_endian(out, 16, cb.node_count)
+	byte_order.write_u32_little_endian(out, 20, cb.list_count)
+	byte_order.write_u16_little_endian(out, 24, cb.def_count)
+	byte_order.write_u16_little_endian(out, 26, cb.name_count)
 	pos := MODAST_HEADER_BYTES
 
 	// Encode nodes.
@@ -251,31 +249,27 @@ detect_ast_cycle :: proc "contextless" (cb: ^Codebase) -> bool {
 	return false
 }
 
-// codebase_decode strictly validates and decodes a MODAST1 binary buffer into
+// codebase_decode strictly validates and decodes a codebase syntax tree binary buffer into
 // cb. On any refusal, cb is cleared to zero so partial state never leaks.
 codebase_decode :: proc "contextless" (data: []u8, cb: ^Codebase) -> Codec_Error {
 	cb^ = {}
 	if len(data) < MODAST_HEADER_BYTES {
 		return .Truncated
 	}
-	magic := MODAST_MAGIC
-	for i in 0 ..< 8 {
-		if data[i] != magic[i] {
-			return .Bad_Magic
-		}
-	}
-	version := byte_order.read_u16_little_endian(data, 8)
-	if version != MODAST_VERSION {
+	switch format_header.header_read(data, .Codebase_Syntax_Tree).refusal {
+	case .Accepted:
+	case .Truncated, .Other_Magic:
+		return .Bad_Magic
+	case .Other_Version:
 		return .Bad_Version
 	}
-	flags := byte_order.read_u16_little_endian(data, 10)
-	if flags != 0 {
+	if byte_order.read_u16_little_endian(data, 12) != 0 || byte_order.read_u16_little_endian(data, 14) != 0 {
 		return .Bad_Flags
 	}
-	node_count := byte_order.read_u32_little_endian(data, 12)
-	list_count := byte_order.read_u32_little_endian(data, 16)
-	def_count := byte_order.read_u16_little_endian(data, 20)
-	name_count := byte_order.read_u16_little_endian(data, 22)
+	node_count := byte_order.read_u32_little_endian(data, 16)
+	list_count := byte_order.read_u32_little_endian(data, 20)
+	def_count := byte_order.read_u16_little_endian(data, 24)
+	name_count := byte_order.read_u16_little_endian(data, 26)
 	if node_count > MAX_NODES || list_count > MAX_LIST_ITEMS || def_count > MAX_DEFS || name_count > MAX_NAMES {
 		return .Count_Out_Of_Range
 	}

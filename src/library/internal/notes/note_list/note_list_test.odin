@@ -253,7 +253,7 @@ write_refused_is_tracked_per_note :: proc(t: ^testing.T) {
 	testing.expect(t, !note_is_write_refused(list, 0))
 }
 
-// Titles reach the full 255-byte STORAGE7 format limit, and the list crosses
+// Titles reach the full 255-byte store format limit, and the list crosses
 // its 256-note inline capacity into its caller-supplied overflow tier cleanly.
 @(test)
 note_list_255_byte_titles_and_overflow_tier :: proc(t: ^testing.T) {

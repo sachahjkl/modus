@@ -27,6 +27,7 @@ package data_evolution
 
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
+import "modus:contract/format_header"
 
 // Fixed capacities for plans and stated-loss reports.
 MAX_RENAMES_PER_PLAN :: MAX_FIELDS_PER_TYPE
@@ -177,7 +178,7 @@ Stated_Loss_Report :: struct {
 	overflowed_fields:     u32, // Distinct dropped fields beyond MAX_STATED_LOSS_FIELDS (never silently dropped).
 }
 
-// Migration specification for one table of a MODTYPE1 typed object.
+// Migration specification for one table of a typed object typed object.
 Table_Migration_Spec :: struct {
 	old_description: ^Stored_Type_Description,
 	new_description: ^Stored_Type_Description,
@@ -800,7 +801,7 @@ dry_run_record_check :: proc "contextless" (
 // preflight_object_migration validates source_object_bytes, verifies every table's
 // computed description hash against its derived plan, dry-runs every record to
 // check fit and collect exact Stated_Loss totals, and returns the required
-// target MODTYPE1 byte size. Writes nothing to any output buffer.
+// target typed object byte size. Writes nothing to any output buffer.
 @(private)
 preflight_object_migration :: proc "contextless" (
 	source_object_bytes: []u8,
@@ -904,7 +905,7 @@ preflight_object_migration :: proc "contextless" (
 	return view, int(total_bytes), result
 }
 
-// migration_check_rollback inspects a MODTYPE1 object before a rollback is
+// migration_check_rollback inspects a typed object object before a rollback is
 // confirmed: it validates the object, verifies that every table has a derived
 // backward migration matching its computed description hash, checks that every
 // record fits, and reports every Stated_Loss across all tables and records.
@@ -916,7 +917,7 @@ migration_check_rollback :: proc "contextless" (
 	return result
 }
 
-// migration_apply_object migrates an entire MODTYPE1 typed object in direction
+// migration_apply_object migrates an entire typed object typed object in direction
 // (Forward or Backward) into out_buffer.
 //
 // Fail-closed: if source_object_bytes fails validation, any table hash mismatches,
@@ -938,11 +939,9 @@ migration_apply_object :: proc "contextless" (
 	}
 
 	// All validation, hash checks, record checks, and capacity checks passed.
-	// Emit the target MODTYPE1 container.
-	magic := TYPED_OBJECT_MAGIC
-	copy(out_buffer[0:8], magic[:])
-	byte_order.write_u32_little_endian(out_buffer, 8, TYPED_OBJECT_VERSION)
-	byte_order.write_u32_little_endian(out_buffer, 12, view.table_count)
+	// Emit the target typed object container.
+	format_header.header_write(out_buffer, .Typed_Object)
+	byte_order.write_u32_little_endian(out_buffer, format_header.HEADER_SIZE, view.table_count)
 	cursor := TYPED_OBJECT_HEADER_SIZE
 
 	// Descriptions section.

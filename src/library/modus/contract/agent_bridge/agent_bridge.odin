@@ -1,4 +1,4 @@
-// Host Agent Bridge contract: closed enums, canonical "MODAB1" binary wire
+// Host Agent Bridge contract: closed enums, canonical agent bridge binary wire
 // framing, typed command payload validation, Lex sensitive-action detection,
 // and pure authorization rules (src/md/features/agent_bridge.md).
 //
@@ -24,26 +24,25 @@ import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import "modus:contract/call_outcome"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 import "modus:contract/remote"
 import "modus:contract/remote_display"
 import "modus:contract/text_encoding"
 import "modus:contract/value_kinds"
 import "modus:contract/wide_grants"
 
-// Wire magic and version of the Agent Bridge binary frame format. Version 2
-// gives the state of a request and the outcome of an ended request.
-BRIDGE_WIRE_MAGIC :: [6]u8{'M', 'O', 'D', 'A', 'B', '1'}
-BRIDGE_WIRE_VERSION :: u16(2)
-
+// The magic and the version of an Agent Bridge frame are the row
+// Agent_Bridge_Message of format_header. Version 3: the format header.
+//
 // Exact binary header sizes for command and response frames.
-// Command:  magic(6) + version(2) + command(4) + request_id(8) +
+// Command:  format header(12) + command(4) + request_id(8) +
 //           principal_id(8) + grant_serial(8) + target_window_id(8) +
-//           client_key_hash(32) + payload_length(4) + reserved(4) = 84 bytes.
-// Response: magic(6) + version(2) + state(4) + refusal(4) + request_id(8) +
+//           client_key_hash(32) + payload_length(4) + reserved(4) = 88 bytes.
+// Response: format header(12) + state(4) + refusal(4) + request_id(8) +
 //           act_sequence(8) + act_hash(32) + payload_length(4) + outcome(4)
-//           = 72 bytes.
-COMMAND_HEADER_SIZE :: 84
-RESPONSE_HEADER_SIZE :: 72
+//           = 76 bytes.
+COMMAND_HEADER_SIZE :: 88
+RESPONSE_HEADER_SIZE :: 76
 
 // Structural bounds for bridge payloads and typed command fields.
 MAX_BRIDGE_PAYLOAD_BYTES :: 65536
@@ -569,7 +568,7 @@ bytes_all_zero :: proc "contextless" (data: []u8) -> bool {
 }
 
 // encode_command_frame serializes a validated Bridge_Command_Frame in canonical
-// little-endian "MODAB1" format. Refused calls leave output untouched.
+// little-endian agent bridge format. Refused calls leave output untouched.
 encode_command_frame :: proc "contextless" (frame: ^Bridge_Command_Frame, output: []u8) -> (written: int, refusal: Bridge_Refusal) {
 	if frame == nil || frame.command == .None {
 		return 0, .Unknown_Command
@@ -588,28 +587,24 @@ encode_command_frame :: proc "contextless" (frame: ^Bridge_Command_Frame, output
 	if len(output) < total {
 		return 0, .Buffer_Too_Small
 	}
-	magic := BRIDGE_WIRE_MAGIC
-	for index in 0 ..< len(magic) {
-		output[index] = magic[index]
-	}
-	byte_order.write_u16_little_endian(output, 6, BRIDGE_WIRE_VERSION)
-	byte_order.write_u32_little_endian(output, 8, u32(frame.command))
-	byte_order.write_u64_little_endian(output, 12, frame.request_id)
-	byte_order.write_u64_little_endian(output, 20, frame.principal_id)
-	byte_order.write_u64_little_endian(output, 28, frame.grant_serial)
-	byte_order.write_u64_little_endian(output, 36, frame.target_window_id)
+	format_header.header_write(output, .Agent_Bridge_Message)
+	byte_order.write_u32_little_endian(output, 12, u32(frame.command))
+	byte_order.write_u64_little_endian(output, 16, frame.request_id)
+	byte_order.write_u64_little_endian(output, 24, frame.principal_id)
+	byte_order.write_u64_little_endian(output, 32, frame.grant_serial)
+	byte_order.write_u64_little_endian(output, 40, frame.target_window_id)
 	for index in 0 ..< blake3.HASH_SIZE {
-		output[44 + index] = frame.client_key_hash[index]
+		output[48 + index] = frame.client_key_hash[index]
 	}
-	byte_order.write_u32_little_endian(output, 76, u32(len(frame.payload)))
-	byte_order.write_u32_little_endian(output, 80, 0)
+	byte_order.write_u32_little_endian(output, 80, u32(len(frame.payload)))
+	byte_order.write_u32_little_endian(output, 84, 0)
 	for index in 0 ..< len(frame.payload) {
 		output[COMMAND_HEADER_SIZE + index] = frame.payload[index]
 	}
 	return total, .None
 }
 
-// decode_command_frame strictly validates and decodes one "MODAB1" command
+// decode_command_frame strictly validates and decodes one agent bridge command
 // frame from input. Refuses bad magic/version, non-zero reserved bytes,
 // unknown command words, zero request_id or client_key_hash, oversized
 // payloads, truncation, and trailing bytes.
@@ -617,36 +612,30 @@ decode_command_frame :: proc "contextless" (input: []u8) -> (frame: Bridge_Comma
 	if len(input) < COMMAND_HEADER_SIZE {
 		return {}, .Truncated
 	}
-	magic := BRIDGE_WIRE_MAGIC
-	for index in 0 ..< len(magic) {
-		if input[index] != magic[index] {
-			return {}, .Bad_Header
-		}
-	}
-	if byte_order.read_u16_little_endian(input, 6) != BRIDGE_WIRE_VERSION {
+	if !format_header.accepted(format_header.header_read(input, .Agent_Bridge_Message)) {
 		return {}, .Bad_Header
 	}
-	command_word := byte_order.read_u32_little_endian(input, 8)
+	command_word := byte_order.read_u32_little_endian(input, 12)
 	command, command_ok := bridge_command_kind_from_word(command_word)
 	if !command_ok {
 		return {}, .Unknown_Command
 	}
-	request_id := byte_order.read_u64_little_endian(input, 12)
+	request_id := byte_order.read_u64_little_endian(input, 16)
 	if request_id == 0 {
 		return {}, .Invalid_Field
 	}
-	principal_id := byte_order.read_u64_little_endian(input, 20)
-	grant_serial := byte_order.read_u64_little_endian(input, 28)
-	target_window_id := byte_order.read_u64_little_endian(input, 36)
+	principal_id := byte_order.read_u64_little_endian(input, 24)
+	grant_serial := byte_order.read_u64_little_endian(input, 32)
+	target_window_id := byte_order.read_u64_little_endian(input, 40)
 	client_key_hash: blake3.Hash
 	for index in 0 ..< blake3.HASH_SIZE {
-		client_key_hash[index] = input[44 + index]
+		client_key_hash[index] = input[48 + index]
 	}
 	if bytes_all_zero(client_key_hash[:]) {
 		return {}, .Client_Key_Missing
 	}
-	payload_length := byte_order.read_u32_little_endian(input, 76)
-	reserved := byte_order.read_u32_little_endian(input, 80)
+	payload_length := byte_order.read_u32_little_endian(input, 80)
+	reserved := byte_order.read_u32_little_endian(input, 84)
 	if reserved != 0 {
 		return {}, .Bad_Header
 	}
@@ -672,7 +661,7 @@ decode_command_frame :: proc "contextless" (input: []u8) -> (frame: Bridge_Comma
 }
 
 // encode_response_frame serializes a validated Bridge_Response_Frame in
-// canonical little-endian "MODAB1" format. Refused calls leave output
+// canonical little-endian agent bridge format. Refused calls leave output
 // untouched.
 encode_response_frame :: proc "contextless" (frame: ^Bridge_Response_Frame, output: []u8) -> (written: int, refusal: Bridge_Refusal) {
 	if frame == nil || frame.state == .None {
@@ -696,64 +685,54 @@ encode_response_frame :: proc "contextless" (frame: ^Bridge_Response_Frame, outp
 	if len(output) < total {
 		return 0, .Buffer_Too_Small
 	}
-	magic := BRIDGE_WIRE_MAGIC
-	for index in 0 ..< len(magic) {
-		output[index] = magic[index]
-	}
-	byte_order.write_u16_little_endian(output, 6, BRIDGE_WIRE_VERSION)
-	byte_order.write_u32_little_endian(output, 8, u32(frame.state))
-	byte_order.write_u32_little_endian(output, 12, u32(frame.refusal))
-	byte_order.write_u64_little_endian(output, 16, frame.request_id)
-	byte_order.write_u64_little_endian(output, 24, frame.act_sequence_number)
+	format_header.header_write(output, .Agent_Bridge_Message)
+	byte_order.write_u32_little_endian(output, 12, u32(frame.state))
+	byte_order.write_u32_little_endian(output, 16, u32(frame.refusal))
+	byte_order.write_u64_little_endian(output, 20, frame.request_id)
+	byte_order.write_u64_little_endian(output, 28, frame.act_sequence_number)
 	for index in 0 ..< blake3.HASH_SIZE {
-		output[32 + index] = frame.act_record_hash[index]
+		output[36 + index] = frame.act_record_hash[index]
 	}
-	byte_order.write_u32_little_endian(output, 64, u32(len(frame.payload)))
-	byte_order.write_u32_little_endian(output, 68, u32(frame.outcome))
+	byte_order.write_u32_little_endian(output, 68, u32(len(frame.payload)))
+	byte_order.write_u32_little_endian(output, 72, u32(frame.outcome))
 	for index in 0 ..< len(frame.payload) {
 		output[RESPONSE_HEADER_SIZE + index] = frame.payload[index]
 	}
 	return total, .None
 }
 
-// decode_response_frame strictly validates and decodes one "MODAB1" response
+// decode_response_frame strictly validates and decodes one agent bridge response
 // frame from input.
 decode_response_frame :: proc "contextless" (input: []u8) -> (frame: Bridge_Response_Frame, refusal: Bridge_Refusal) {
 	if len(input) < RESPONSE_HEADER_SIZE {
 		return {}, .Truncated
 	}
-	magic := BRIDGE_WIRE_MAGIC
-	for index in 0 ..< len(magic) {
-		if input[index] != magic[index] {
-			return {}, .Bad_Header
-		}
-	}
-	if byte_order.read_u16_little_endian(input, 6) != BRIDGE_WIRE_VERSION {
+	if !format_header.accepted(format_header.header_read(input, .Agent_Bridge_Message)) {
 		return {}, .Bad_Header
 	}
-	state_word := byte_order.read_u32_little_endian(input, 8)
+	state_word := byte_order.read_u32_little_endian(input, 12)
 	state, state_ok := bridge_request_state_from_word(state_word)
 	if !state_ok {
 		return {}, .Unknown_State
 	}
-	refusal_word := byte_order.read_u32_little_endian(input, 12)
+	refusal_word := byte_order.read_u32_little_endian(input, 16)
 	decoded_refusal, refusal_ok := bridge_refusal_from_word(refusal_word)
 	if !refusal_ok {
 		return {}, .Bad_Header
 	}
-	request_id := byte_order.read_u64_little_endian(input, 16)
+	request_id := byte_order.read_u64_little_endian(input, 20)
 	if request_id == 0 {
 		return {}, .Invalid_Field
 	}
-	act_sequence := byte_order.read_u64_little_endian(input, 24)
+	act_sequence := byte_order.read_u64_little_endian(input, 28)
 	act_hash: blake3.Hash
 	for index in 0 ..< blake3.HASH_SIZE {
-		act_hash[index] = input[32 + index]
+		act_hash[index] = input[36 + index]
 	}
-	payload_length := byte_order.read_u32_little_endian(input, 64)
+	payload_length := byte_order.read_u32_little_endian(input, 68)
 	// The outcome word crosses its border: a word that names no outcome, and
 	// an outcome of a request that waits, are refused.
-	outcome, unreadable := call_outcome.outcome_of_word(u64(byte_order.read_u32_little_endian(input, 68)))
+	outcome, unreadable := call_outcome.outcome_of_word(u64(byte_order.read_u32_little_endian(input, 72)))
 	if unreadable.kind != 0 || state == .Awaiting_Principal_Approval && outcome != .Succeeded {
 		return {}, .Bad_Header
 	}

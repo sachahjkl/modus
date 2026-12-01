@@ -102,7 +102,7 @@ kinds_file :: proc() -> []u8 {
 	add(&file, &directory, .Fields, ([^]u8)(&fields)[:size_of(fields)], len(fields), size_of(Field))
 	add(&file, &directory, .Strings, strings_table[:], u32(len(strings_table)), 1)
 	add(&file, &directory, .Facts, ([^]u8)(&facts)[:size_of(facts)], len(facts), size_of(Fact))
-	(^Header)(&file[0])^ = {magic = MAGIC, version = VERSION, header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
+	(^Header)(&file[0])^ = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
 	(^[TABLE_COUNT]Table_Entry)(&file[size_of(Header)])^ = directory
 	return file[:]
 }

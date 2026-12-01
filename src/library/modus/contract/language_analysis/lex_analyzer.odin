@@ -1,4 +1,4 @@
-// Freestanding zero-allocation Lex analyzer producing MODLAEF1 snapshots
+// Freestanding zero-allocation Lex analyzer producing language analysis snapshots
 // directly into a caller-supplied flat buffer (src/md/features/language_analysis.md).
 //
 // Self-contained inside modus:contract/language_analysis so contract packages
@@ -185,7 +185,7 @@ is_lex_unit :: proc "contextless" (word: string) -> bool {
 builtin_hover_info :: proc "contextless" (word: string) -> (sig, summary: string, ok: bool) {
 	switch word {
 	case "here":
-		return "here() -> Tree_Ref", "Canonical MODTREE2 BLAKE3 hash of the project source tree", true
+		return "here() -> Tree_Ref", "Canonical content tree BLAKE3 hash of the project source tree", true
 	case "recipe":
 		return "recipe(builder, arguments) -> Recipe_Ref", "Content-addressed build recipe declaration", true
 	case "store":
@@ -223,12 +223,12 @@ next_non_space_byte :: proc "contextless" (source: string, from: int) -> (ch: u8
 }
 
 // lex_analyze_into_snapshot analyzes a Lex document and writes a complete
-// MODLAEF1 snapshot into out using caller-owned workspace memory.
+// language analysis snapshot into out using caller-owned workspace memory.
 lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, source: string, generation: u64, out: []u8) -> (written: int, refusal: Analysis_Refusal) {
 	if ws == nil {
 		return 0, .Bad_Request
 	}
-	// MODLAEF1 stores byte offsets as u32; refuse inputs whose offsets would truncate.
+	// language analysis stores byte offsets as u32; refuse inputs whose offsets would truncate.
 	if len(source) > int(max(u32)) {
 		return 0, .Bad_Size
 	}
@@ -246,7 +246,7 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 	_ = push_completion(ws, .Keyword, "lexicon", "Declare a lexicon specification")
 	_ = push_completion(ws, .Keyword, "plan", "Declare a system plan")
 	_ = push_completion(ws, .Command, "recipe", "Build recipe(builder, args)")
-	_ = push_completion(ws, .Command, "here", "Current source MODTREE2 hash")
+	_ = push_completion(ws, .Command, "here", "Current source content tree hash")
 	_ = push_completion(ws, .Unit, "MiB", "Mebibyte size unit")
 
 	in_let_header := false

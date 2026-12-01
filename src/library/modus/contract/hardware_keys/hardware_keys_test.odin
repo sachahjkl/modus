@@ -4,6 +4,7 @@ package hardware_keys
 
 import "base:runtime"
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import ed25519 "core:crypto/ed25519"
@@ -55,7 +56,7 @@ make_signed_assertion :: proc(
 	scope: string,
 ) -> Hardware_Key_Assertion {
 	assertion := Hardware_Key_Assertion {
-		version    = HARDWARE_KEY_VERSION,
+		version    = format_header.identity(.Hardware_Key_Record).version,
 		protocol   = protocol,
 		purpose    = purpose,
 		flags      = flags,
@@ -116,10 +117,16 @@ hardware_key_refuses_all_bad_edges :: proc(t: ^testing.T) {
 	_, ref_magic := hardware_key_assertion_decode(bad_magic[:written])
 	testing.expect_value(t, ref_magic, Hardware_Key_Refusal.Bad_Magic)
 
-	bad_ver := wire
-	byte_order.write_u32_little_endian(bad_ver[:], 8, 2)
-	_, ref_ver := hardware_key_assertion_decode(bad_ver[:written])
-	testing.expect_value(t, ref_ver, Hardware_Key_Refusal.Unsupported_Version)
+	this_version := format_header.identity(.Hardware_Key_Record).version
+	for version in ([]u32{0, this_version - 1, this_version + 1, max(u32)}) {
+		if version == this_version {
+			continue
+		}
+		bad_ver := wire
+		byte_order.write_u32_little_endian(bad_ver[:], format_header.VERSION_OFFSET, version)
+		_, ref_ver := hardware_key_assertion_decode(bad_ver[:written])
+		testing.expect_value(t, ref_ver, Hardware_Key_Refusal.Unsupported_Version)
+	}
 
 	bad_proto := wire
 	bad_proto[12] = 99

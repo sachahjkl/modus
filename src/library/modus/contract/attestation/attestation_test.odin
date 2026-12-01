@@ -4,6 +4,7 @@ package attestation
 
 import "base:runtime"
 import "core:testing"
+import "modus:contract/format_header"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import "modus:contract/role_contract"
@@ -55,7 +56,7 @@ make_signed_attestation :: proc(
 ) -> Attestation_Payload {
 	priv, pub := test_keypair(seed_byte)
 	payload := Attestation_Payload {
-		version               = ATTESTATION_VERSION,
+		version               = format_header.identity(.Attestation_Quote).version,
 		boot_description_hash = boot_hash,
 		pcr_digest            = pcr_digest,
 		active_plan_hash      = plan_hash,
@@ -254,10 +255,12 @@ attestation_wire_and_verify_refusals :: proc(t: ^testing.T) {
 	_, ref_magic := attestation_decode(bad_magic[:])
 	testing.expect_value(t, ref_magic, Attestation_Refusal.Bad_Magic)
 
-	bad_ver := wire
-	byte_order.write_u32_little_endian(bad_ver[:], 8, 2)
-	_, ref_ver := attestation_decode(bad_ver[:])
-	testing.expect_value(t, ref_ver, Attestation_Refusal.Unsupported_Version)
+	for version in ([]u32{0, format_header.identity(.Attestation_Quote).version - 1, format_header.identity(.Attestation_Quote).version + 1, max(u32)}) {
+		bad_ver := wire
+		byte_order.write_u32_little_endian(bad_ver[:], format_header.VERSION_OFFSET, version)
+		_, ref_ver := attestation_decode(bad_ver[:])
+		testing.expect_value(t, ref_ver, Attestation_Refusal.Unsupported_Version)
+	}
 
 	bad_res := wire
 	byte_order.write_u32_little_endian(bad_res[:], 12, 1)

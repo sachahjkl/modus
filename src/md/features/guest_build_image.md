@@ -10,7 +10,7 @@ A recipe of the guest builder names a Linux kernel and an initial archive by the
 ## Constraints
 
 - The kernel of Nixpkgs builds virtio, its ring, the transport of the windows and the block device as modules: the archive carries them and `init` loads them before it reads a disk (`tools/modustool/build/linux_guest_modules.odin`).
-- A file of the output disk carries the BLAKE3 hash of its bytes (MODGBD1): the writer of the disk computes BLAKE3. A shell script of busybox cannot.
+- A file of the output disk carries the BLAKE3 hash of its bytes (MODGBDSK): the writer of the disk computes BLAKE3. A shell script of busybox cannot.
 - [`docs/PROPERTIES.md`](../../../docs/PROPERTIES.md), "19. A command is a function: no text between processes": the command of the spec is text that goes into the guest, a foreign world, and nowhere else.
 - A source of `src/` that is not a test imports `base:` and `modus:` only: the guest program reaches Linux through its system calls, made by a few lines of assembly, not through the core library of Odin.
 
@@ -18,7 +18,7 @@ A recipe of the guest builder names a Linux kernel and an initial archive by the
 
 ### The program init
 
-`src/guest/linux_build_init` is one Odin package, built for the target `freestanding_amd64_sysv` and linked as a static ELF of Linux with `ld.lld`. `linux_calls.asm` holds `_start`, the system call and the two port instructions. The package imports the contracts `guest_builder` (the MODGBD1 reader and the stream writer) and `blake3`, so the guest writes a disk with the same code that the host reads it with. It runs as process 1, with no allocator: its buffers are anonymous mappings of the sizes that the disks give.
+`src/guest/linux_build_init` is one Odin package, built for the target `freestanding_amd64_sysv` and linked as a static ELF of Linux with `ld.lld`. `linux_calls.asm` holds `_start`, the system call and the two port instructions. The package imports the contracts `guest_builder` (the MODGBDSK reader and the stream writer) and `blake3`, so the guest writes a disk with the same code that the host reads it with. It runs as process 1, with no allocator: its buffers are anonymous mappings of the sizes that the disks give.
 
 Its steps:
 
@@ -49,7 +49,7 @@ The tool builds `init` and assembles the archive from the flake inputs: `init`, 
 ## Refused forms
 
 - **A shell script as `init`.** It cannot compute the BLAKE3 hash of a file, and a reader of a disk in shell reads offsets with `dd`: a second implementation of the format, untested.
-- **A C program with a libc of its own.** A second language and a second writer of MODGBD1, beside the contract that the host uses.
+- **A C program with a libc of its own.** A second language and a second writer of MODGBDSK, beside the contract that the host uses.
 - **The target linux_amd64 of Odin.** `odin build` compiles the test files of each package, which import the core library, and the core library needs a C runtime. The freestanding target leaves them out by their build line.
 - **A Nix derivation that builds `init` and the archive.** The automation of the project is the tool; the flake gives the inputs (busybox, the kernel, the modules).
 - **The disks by their order on the command line.** Linux names the devices in the order that it probes them; the identifier of each disk names it whatever the order.
@@ -58,7 +58,7 @@ The tool builds `init` and assembles the archive from the flake inputs: `init`, 
 
 - **The command of init.** `init` reads the raw text after `" -- "` in `/proc/cmdline`, rather than `argv` on the initial stack, because Linux forwards early-boot flags without `=` (like `nokaslr`) into `argv` of `init` and caps `argv` count. Reading `/proc/cmdline` preserves exact spacing, quotes, and arbitrary command length up to the command line bound.
 - **The output disk is blank.** The runner zeroes it before the boot, and the writer zeroes each byte past the image, so the unpack of the host sees the bytes that `init` wrote and nothing else.
-- **An empty folder of `/outputs` is not kept**: a MODGBD1 disk holds files.
+- **An empty folder of `/outputs` is not kept**: a MODGBDSK disk holds files.
 
 ## State
 

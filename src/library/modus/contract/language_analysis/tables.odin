@@ -1,4 +1,4 @@
-// Flat MODLAEF1 table rows, zero-copy encoder, hostile-input validator, and
+// Flat language analysis table rows, zero-copy encoder, hostile-input validator, and
 // typed readers (src/md/features/language_analysis.md).
 package language_analysis
 
@@ -126,7 +126,7 @@ snapshot_required_bytes :: proc "contextless" (tables: Snapshot_Tables) -> (size
 	return cursor, cursor <= u64(max(u32))
 }
 
-// snapshot_encode validates tables and serializes a canonical MODLAEF1 snapshot into out.
+// snapshot_encode validates tables and serializes a canonical language analysis snapshot into out.
 snapshot_encode :: proc "contextless" (tables: Snapshot_Tables, out: []u8) -> (written: int, refusal: Analysis_Refusal) {
 	required, fits_u32 := snapshot_required_bytes(tables)
 	if !fits_u32 {
@@ -196,8 +196,6 @@ snapshot_encode :: proc "contextless" (tables: Snapshot_Tables, out: []u8) -> (w
 	}
 
 	header := Analysis_Snapshot_Header{
-		magic               = SNAPSHOT_MAGIC,
-		version             = SNAPSHOT_VERSION,
 		total_bytes         = u32(required),
 		document_generation = tables.document_generation,
 	}
@@ -312,17 +310,14 @@ section_span_check :: proc "contextless" (offset, count: u32, row_size: u64, ali
 	return Section_Span{present = true, start = u64(offset), end = u64(offset) + byte_len}, .None
 }
 
-// snapshot_validate checks an untrusted MODLAEF1 byte slice completely before reading.
+// snapshot_validate checks an untrusted language analysis byte slice completely before reading.
 snapshot_validate :: proc "contextless" (bytes: []u8) -> (header: Analysis_Snapshot_Header, refusal: Analysis_Refusal) {
 	header, refusal = snapshot_header_read(bytes)
 	if refusal != .None {
 		return {}, refusal
 	}
-	if header.magic != SNAPSHOT_MAGIC {
-		return {}, .Bad_Magic
-	}
-	if header.version != SNAPSHOT_VERSION {
-		return {}, .Unsupported_Version
+	if header.reserved != {} {
+		return {}, .Reserved_Not_Zero
 	}
 	if header.total_bytes < SNAPSHOT_HEADER_SIZE || u64(header.total_bytes) > u64(len(bytes)) {
 		return {}, .Bad_Size

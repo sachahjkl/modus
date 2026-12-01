@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import "modus:contract/format_header"
 import "modus:contract/call_outcome"
 import "modus:contract/enum_word"
 import "modus:contract/errors"
@@ -52,8 +53,7 @@ operation_regression_write :: proc(regression: fuzz.Operation_Regression, alloca
 	size += len(regression.expectations) * size_of(fuzz.Operation_Expectation_Record)
 	bytes = make([]u8, size, allocator)
 	header := fuzz.Operation_Regression_Header {
-		magic             = fuzz.OPERATION_REGRESSION_MAGIC,
-		format            = fuzz.OPERATION_REGRESSION_FORMAT,
+		format            = format_header.header_of(.Operation_Regression),
 		sequence_count    = u64(len(regression.life)),
 		signature_bytes   = u64(len(regression.signature)),
 		expectation_count = u64(len(regression.expectations)),

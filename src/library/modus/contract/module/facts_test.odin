@@ -88,7 +88,7 @@ facts_file :: proc(parts: Facts_File) -> []u8 {
 	if len(parts.places) > 0 {
 		add(&file, &directory, .Own_Hash, bytes_of(parts.places[:]), u32(len(parts.places)), size_of(Own_Hash_Place))
 	}
-	(^Header)(&file[0])^ = {magic = MAGIC, version = VERSION, header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT, memory_size = 2 * PAGE_SIZE}
+	(^Header)(&file[0])^ = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT, memory_size = 2 * PAGE_SIZE}
 	(^[TABLE_COUNT]Table_Entry)(&file[size_of(Header)])^ = directory
 	return file[:]
 }

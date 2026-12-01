@@ -146,6 +146,15 @@ check_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, 
 	case .None, .Not_Valid, .Image_Not_Valid:
 		print(sentence)
 		bootscreen.put(&shown, sentence)
+	case .Format_Version_Differs:
+		print(sentence)
+		bootscreen.put(&numbers, ": expected version ")
+		bootscreen.put_number(&numbers, result.expected_size)
+		bootscreen.put(&numbers, ", found version ")
+		bootscreen.put_number(&numbers, result.found_size)
+		print(string(numbers.bytes[:numbers.count]))
+		bootscreen.put(&shown, "the system description has another format version")
+		bootscreen.put(&shown, string(numbers.bytes[:numbers.count]))
 	case .Count_Differs:
 		print(sentence)
 		bootscreen.put(&numbers, ": expected ")
@@ -197,7 +206,7 @@ check_fail :: proc "contextless" (boot: ^info.Boot_Info, step: bootscreen.Step, 
 	switch result.fault {
 	case .Name_Differs, .Kind_Differs, .Outside_Image, .Size_Differs, .Hash_Differs, .Stated_Hash_Differs:
 		display_data.failed_name = name
-	case .None, .Not_Valid, .Image_Not_Valid, .Count_Differs:
+	case .None, .Not_Valid, .Image_Not_Valid, .Count_Differs, .Format_Version_Differs:
 		// No one file of the boot image is at fault.
 	}
 	boot_stop(boot, step, string(shown.bytes[:shown.count]))

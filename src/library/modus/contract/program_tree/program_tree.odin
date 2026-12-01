@@ -1,7 +1,7 @@
-// Canonical MODTREE2 program tree contract
+// Canonical content tree program tree contract
 // (src/md/features/program_trees.md).
 //
-// A program with helper modules or read-only static assets is a plain MODTREE2
+// A program with helper modules or read-only static assets is a plain content tree
 // tree (modus:contract/tree_hash) with a closed top-level schema:
 //   - "module"  (required, Object, non-zero BLAKE3 hash): entry module binary.
 //   - "modules" (optional, Tree,   non-zero tree hash):   helper modules.
@@ -15,7 +15,7 @@ import "modus:contract/blake3"
 import "modus:contract/enum_word"
 import "modus:contract/tree_hash"
 
-// Canonical top-level entry names of a MODTREE2 program tree.
+// Canonical top-level entry names of a content tree program tree.
 ENTRY_MODULE_NAME :: "module"
 MODULES_SUBTREE_NAME :: "modules"
 ASSETS_SUBTREE_NAME :: "assets"
@@ -24,7 +24,7 @@ ASSETS_SUBTREE_NAME :: "assets"
 ASSET_PATH_MAX_DEPTH :: 32
 
 // Format/contract bound: bounded relative UTF-8 asset path across nested
-// MODTREE2 subtrees.
+// content tree subtrees.
 ASSET_PATH_MAX_BYTES :: 1024
 
 // Closed set of refusals returned by program tree validation and lookup.
@@ -42,7 +42,7 @@ Program_Tree_Refusal :: enum u8 {
 	Not_Found             = 10,
 }
 
-// Validated top-level summary of a MODTREE2 program tree.
+// Validated top-level summary of a content tree program tree.
 Program_Tree_Summary :: struct {
 	entry_module_hash: blake3.Hash,
 	modules_tree_hash: blake3.Hash,
@@ -51,7 +51,7 @@ Program_Tree_Summary :: struct {
 	has_assets:        bool,
 }
 
-// Callback used by program_tree_lookup_asset to fetch intermediate MODTREE2
+// Callback used by program_tree_lookup_asset to fetch intermediate content tree
 // subtrees by hash into caller-owned scratch memory. The contract recomputes
 // tree_hash.tree_hash on every returned slice before descending.
 Subtree_Read_Proc :: #type proc "contextless" (
@@ -75,7 +75,7 @@ hash_is_zero :: proc "contextless" (hash: blake3.Hash) -> bool {
 	return accumulated == 0
 }
 
-// program_tree_validate checks that encoded_tree is a valid non-part MODTREE2
+// program_tree_validate checks that encoded_tree is a valid non-part content tree
 // root conforming to the closed program tree schema ("module" Object required;
 // optional "modules" Tree and "assets" Tree; no other top-level entries; no
 // zero hashes). On any refusal, summary is zero.
@@ -125,7 +125,7 @@ program_tree_validate :: proc "contextless" (encoded_tree: []u8) -> (summary: Pr
 }
 
 // program_tree_lookup_helper looks up a helper module by name inside a
-// canonical MODTREE2 "modules" subtree. Returns found = false when the tree is
+// canonical content tree "modules" subtree. Returns found = false when the tree is
 // malformed or holds parts, when name is invalid or absent, or when the entry
 // is not an Object with a non-zero hash.
 program_tree_lookup_helper :: proc "contextless" (
@@ -143,9 +143,9 @@ program_tree_lookup_helper :: proc "contextless" (
 }
 
 // program_tree_lookup_asset resolves a relative '/'-separated path inside a
-// canonical MODTREE2 "assets" subtree. Validates every segment with
+// canonical content tree "assets" subtree. Validates every segment with
 // tree_hash.tree_name_validate, enforces ASSET_PATH_MAX_BYTES and
-// ASSET_PATH_MAX_DEPTH, and verifies the MODTREE2 tree_hash of every
+// ASSET_PATH_MAX_DEPTH, and verifies the content tree_hash of every
 // intermediate subtree returned by read_subtree before descending.
 program_tree_lookup_asset :: proc "contextless" (
 	encoded_assets_tree: []u8,

@@ -11,8 +11,9 @@ package venus_vulkan
 import "modus:contract/byte_order"
 
 // Format property: deterministic 24-byte little-endian reply frame header
-// ("VNRP") framing host Vulkan replies by sequence number.
-REPLY_FRAME_MAGIC :: u32(0x564E_5250)
+// framing host Vulkan replies by sequence number. The frames live in
+// memory between the modules of one boot image, so they carry no format
+// header (src/md/data/format_headers.md): the first word is zero.
 REPLY_FRAME_HEADER_SIZE :: 24
 
 // Plan value: matches VirtIO-GPU MAX_SUBMIT_3D_BYTES (64 KiB) so one host
@@ -28,7 +29,6 @@ Reply_Ring_Refusal :: enum u8 {
 	None                  = 0,
 	Null_State            = 1,
 	Buffer_Too_Short      = 2,
-	Bad_Magic             = 3,
 	Non_Zero_Reserved     = 4,
 	Unknown_Command_Type  = 5,
 	Unknown_Vk_Result     = 6,
@@ -103,7 +103,7 @@ reply_frame_encode :: proc "contextless" (
 	if len(dst) < total {
 		return 0, .Buffer_Too_Short
 	}
-	byte_order.write_u32_little_endian(dst, 0, REPLY_FRAME_MAGIC)
+	byte_order.write_u32_little_endian(dst, 0, 0) // reserved
 	byte_order.write_u32_little_endian(dst, 4, header.seqno)
 	byte_order.write_u32_little_endian(dst, 8, u32(header.command_type))
 	byte_order.write_u32_little_endian(dst, 12, u32(i32(header.vk_result)))
@@ -127,8 +127,8 @@ reply_frame_decode :: proc "contextless" (
 	if len(src) < REPLY_FRAME_HEADER_SIZE {
 		return {}, .Truncated_Frame
 	}
-	if byte_order.read_u32_little_endian(src, 0) != REPLY_FRAME_MAGIC {
-		return {}, .Bad_Magic
+	if byte_order.read_u32_little_endian(src, 0) != 0 {
+		return {}, .Non_Zero_Reserved
 	}
 	seqno := byte_order.read_u32_little_endian(src, 4)
 	if seqno == 0 {
@@ -263,9 +263,9 @@ reply_ring_consume_frame :: proc "contextless" (
 		tracker.refused_count += 1
 		return {}, .Truncated_Frame
 	}
-	if byte_order.read_u32_little_endian(wire, 0) != REPLY_FRAME_MAGIC {
+	if byte_order.read_u32_little_endian(wire, 0) != 0 {
 		tracker.refused_count += 1
-		return {}, .Bad_Magic
+		return {}, .Non_Zero_Reserved
 	}
 	wire_seq := byte_order.read_u32_little_endian(wire, 4)
 	if wire_seq != expected_seqno {
