@@ -31,10 +31,7 @@ RECIPES_LIST_PAGE_NAMES :: 4096
 // Inline capacity for console lexicon declaration_eval bundles.
 RECIPES_BUNDLE_ENTRIES_MOST :: 64
 RECIPES_BUNDLE_BYTES_MOST :: 256 * 1024
-RECIPES_CATALOG_BYTES_MOST :: 64 * 1024
 RECIPES_LEX_ARENA_BYTES :: 192 * 1024
-// Format property: boot image holds at most 256 module entries.
-RECIPES_CATALOG_MODULES_MOST :: 256
 // Inline capacity for console declaration_eval output staging.
 RECIPES_EVAL_OUTPUT_FIRST_PAGES :: 16
 RECIPES_EVAL_OUTPUT_BYTES_MOST :: u64(256 * 1024)
@@ -48,8 +45,6 @@ recipes_entry_pool_used: int
 recipes_tree_encode_buf: [tree_hash.MAX_ENCODED_TREE_BYTES]u8
 @(private = "file")
 recipes_bundle_buf: [RECIPES_BUNDLE_BYTES_MOST]u8
-@(private = "file")
-recipes_catalog_buf: [RECIPES_CATALOG_BYTES_MOST]u8
 @(private = "file")
 recipes_lex_arena: [RECIPES_LEX_ARENA_BYTES]u8
 @(private = "file")
@@ -384,104 +379,6 @@ recipes_ingest_tree_command :: proc "contextless" (arguments: []Value) -> Value 
 	return {kind = .Text, text = hex_text(here_hash[:])}
 }
 
-// recipes_catalog_generate renders the canonical catalog.lex declaration from
-// the live boot image (matching tools/modustool/build/system_catalog.odin).
-@(private = "file")
-recipes_catalog_generate :: proc "contextless" (dst: []u8) -> (text: string, ok: bool) {
-	entries := system.image_entries(image)
-	if len(entries) == 0 || len(entries) > RECIPES_CATALOG_MODULES_MOST {
-		_ = fail("recipes.build_lexicon: the boot image has no module catalog")
-		return "", false
-	}
-	order: [RECIPES_CATALOG_MODULES_MOST]int
-	count := len(entries)
-	for i in 0 ..< count {
-		order[i] = i
-	}
-	// Deterministic ascending byte-order sort by module name.
-	for i in 1 ..< count {
-		key := order[i]
-		key_name := system_description.name_of(&entries[key].name)
-		j := i - 1
-		for j >= 0 && system_description.name_of(&entries[order[j]].name) > key_name {
-			order[j + 1] = order[j]
-			j -= 1
-		}
-		order[j + 1] = key
-	}
-
-	c_builder_hash, c_compiler_hash, assemble_hash, host_hash: blake3.Hash
-	has_c_builder, has_c_compiler, has_assemble, has_host: bool
-	for i in 0 ..< count {
-		entry := &entries[order[i]]
-		name := system_description.name_of(&entry.name)
-		switch name {
-		case "c_builder":
-			c_builder_hash = entry.hash
-			has_c_builder = true
-		case "c_compiler":
-			c_compiler_hash = entry.hash
-			has_c_compiler = true
-		case "assemble":
-			assemble_hash = entry.hash
-			has_assemble = true
-		case "host":
-			host_hash = entry.hash
-			has_host = true
-		}
-	}
-	if !has_c_builder || !has_c_compiler || !has_assemble || !has_host {
-		_ = fail("recipes.build_lexicon: the boot image lacks c_builder, c_compiler, assemble, or host")
-		return "", false
-	}
-
-	writer := system.Writer{buffer = dst}
-	system.write_part(&writer, "// Catalog declaration of modus ")
-	system.write_part(&writer, release.RELEASE_NUMBER)
-	system.write_part(&writer, ".\n{\n  release = \"")
-	system.write_part(&writer, release.RELEASE_NUMBER)
-	system.write_part(&writer, "\",\n  modules = {\n")
-	hex_buf: [64]u8
-	for i in 0 ..< count {
-		entry := &entries[order[i]]
-		name := system_description.name_of(&entry.name)
-		disk_process.hash_write(&hex_buf, entry.hash)
-		system.write_part(&writer, "    ")
-		system.write_part(&writer, name)
-		system.write_part(&writer, " = module(blake3:")
-		system.write_part(&writer, string(hex_buf[:]))
-		system.write_part(&writer, "),\n")
-	}
-	system.write_part(&writer, "  },\n  c = {\n    builder = module(blake3:")
-	disk_process.hash_write(&hex_buf, c_builder_hash)
-	cb_hex := hex_buf
-	system.write_part(&writer, string(cb_hex[:]))
-	system.write_part(&writer, "),\n    compiler = module(blake3:")
-	disk_process.hash_write(&hex_buf, c_compiler_hash)
-	cc_hex := hex_buf
-	system.write_part(&writer, string(cc_hex[:]))
-	system.write_part(&writer, "),\n    assembler = module(blake3:")
-	disk_process.hash_write(&hex_buf, assemble_hash)
-	as_hex := hex_buf
-	system.write_part(&writer, string(as_hex[:]))
-	system.write_part(&writer, "),\n    module = (path) => recipe(module(blake3:")
-	system.write_part(&writer, string(cb_hex[:]))
-	system.write_part(&writer, "), {\n      assembler = module(blake3:")
-	system.write_part(&writer, string(as_hex[:]))
-	system.write_part(&writer, "),\n      compiler = module(blake3:")
-	system.write_part(&writer, string(cc_hex[:]))
-	system.write_part(&writer, "),\n      host = module(blake3:")
-	disk_process.hash_write(&hex_buf, host_hash)
-	system.write_part(&writer, string(hex_buf[:]))
-	system.write_part(&writer, "),\n      path = path,\n      source = here(),\n    }),\n  },\n}\n")
-	written := system.written(&writer)
-	if len(written) == len(dst) {
-		_ = fail("recipes.build_lexicon: generated catalog.lex exceeds buffer")
-		return "", false
-	}
-	return written, true
-}
-
 // recipes_read_small_store_file reads one .lex file from a store place into
 // the provided arena slice.
 @(private = "file")
@@ -512,7 +409,7 @@ recipes_read_small_store_file :: proc "contextless" (client: ^storage.Client, sa
 
 // recipes_collect_lex_entries recursively gathers all .lex files under place
 // (root and nested subdirectories) into recipes_bundle_entries, failing if the
-// lexicon exceeds RECIPES_BUNDLE_ENTRIES_MOST - 1 files or arena space.
+// lexicon exceeds RECIPES_BUNDLE_ENTRIES_MOST files or arena space.
 @(private = "file")
 recipes_collect_lex_entries :: proc "contextless" (
 	client: ^storage.Client,
@@ -522,7 +419,6 @@ recipes_collect_lex_entries :: proc "contextless" (
 	depth: int,
 	bundle_count: ^int,
 	lex_used: ^int,
-	has_catalog: ^bool,
 ) -> bool {
 	if depth > RECIPES_TREE_DEPTH_MOST {
 		_ = fail("recipes.build_lexicon: directory nesting exceeds ", i64(RECIPES_TREE_DEPTH_MOST), " levels")
@@ -577,7 +473,7 @@ recipes_collect_lex_entries :: proc "contextless" (
 					_ = fail("recipes.build_lexicon: cannot open subtree ", string(sub_path_buf[:at]))
 					return false
 				}
-				sub_ok := recipes_collect_lex_entries(client, sandbox, sub_place, string(sub_path_buf[:at]), depth + 1, bundle_count, lex_used, has_catalog)
+				sub_ok := recipes_collect_lex_entries(client, sandbox, sub_place, string(sub_path_buf[:at]), depth + 1, bundle_count, lex_used)
 				_ = storage.close_tree(client, sub_place)
 				recipes_storage_sync(client, sandbox)
 				if !sub_ok {
@@ -607,8 +503,8 @@ recipes_collect_lex_entries :: proc "contextless" (
 				if !declaration_eval.declaration_path_valid(path_kept) {
 					continue
 				}
-				if bundle_count^ >= RECIPES_BUNDLE_ENTRIES_MOST - 1 {
-					_ = fail("recipes.build_lexicon: lexicon has more than ", i64(RECIPES_BUNDLE_ENTRIES_MOST - 1), " .lex files")
+				if bundle_count^ >= RECIPES_BUNDLE_ENTRIES_MOST {
+					_ = fail("recipes.build_lexicon: lexicon has more than ", i64(RECIPES_BUNDLE_ENTRIES_MOST), " .lex files")
 					return false
 				}
 				lex_used^ += rel_len
@@ -622,9 +518,6 @@ recipes_collect_lex_entries :: proc "contextless" (
 					content = content,
 				}
 				bundle_count^ += 1
-				if path_kept == "catalog.lex" {
-					has_catalog^ = true
-				}
 			case .Release, .None:
 			}
 		}
@@ -682,23 +575,11 @@ recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Bui
 		return
 	}
 
+	// A declaration reads no catalog of the machine: a lexicon reads the
+	// catalog of its input modus (src/md/features/lexicon_inputs.md).
 	bundle_count := 0
-	has_catalog := false
-	if !recipes_collect_lex_entries(&client, sandbox, root_place, "", 0, &bundle_count, &lex_used, &has_catalog) {
+	if !recipes_collect_lex_entries(&client, sandbox, root_place, "", 0, &bundle_count, &lex_used) {
 		return
-	}
-
-	if !has_catalog {
-		catalog_text, cat_ok := recipes_catalog_generate(recipes_catalog_buf[:])
-		if !cat_ok {
-			return
-		}
-		recipes_bundle_entries[bundle_count] = {
-			kind    = .File_Path,
-			path    = "catalog.lex",
-			content = catalog_text,
-		}
-		bundle_count += 1
 	}
 
 	bundle_len, bundle_ref := declaration_eval.bundle_write(recipes_bundle_buf[:], recipes_bundle_entries[:bundle_count], has_here = true, here_hash = here_hash)

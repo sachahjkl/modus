@@ -892,16 +892,6 @@ The design: `src/md/infrastructure/host_pins.md`.
 
 Do not use: lock format, normal form (for this).
 
-### Host catalog
-
-The host catalog is the source of Lex that the tool binds to the name `catalog` when it evaluates `lexicon.lex` on the host: its source functions give a source record and do nothing else.
-
-It gives `catalog.github.source` with the arguments of the source module of the catalog declaration, so a `lexicon.lex` keeps its text when modus resolves its inputs. It is not the catalog declaration of the system, and it has no recipe and no module.
-
-The design: `src/md/infrastructure/host_pins.md`.
-
-Do not use: stub catalog, fake catalog.
-
 ### Transient catalog
 
 The transient catalog is the catalog declaration of the release that a machine runs, which the console names `catalog`: the output `catalog` of the source of modus that its boot image names.

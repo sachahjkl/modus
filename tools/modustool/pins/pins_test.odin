@@ -23,7 +23,7 @@ NIX_HASH :: "sha256-S1mPcqLfIfIt9BteUTsDSpAUl/Vhar+OeA3GV2lEFb4="
 @(private = "file")
 LEXICON :: `lexicon {
   inputs = {
-    lexpkgs = catalog.github.source(repository = "sachahjkl/lexpkgs", branch = "main"),
+    lexpkgs = github("sachahjkl/lexpkgs", branch = "main"),
   },
 }
 `
@@ -179,25 +179,32 @@ with_call :: proc(call: string) -> string {
 }
 
 // A declared input names exactly one reference, of a valid form, through
-// a source function of the host catalog.
+// a source function of the evaluation.
 @(test)
 declared_inputs_refuse_a_wrong_source :: proc(t: ^testing.T) {
-	expect_declared(t, with_call("catalog.github.source(repository = \"sachahjkl/lexpkgs\")"), .Reference_Missing)
-	expect_declared(t, with_call("catalog.github.source(repository = \"sachahjkl/lexpkgs\", branch = \"main\", tag = \"v1\")"), .Reference_Twice)
-	expect_declared(t, with_call("catalog.github.source(repository = \"sachahjkl\", branch = \"main\")"), .Repository_Not_Valid)
-	expect_declared(t, with_call("catalog.github.source(repository = \"sachahjkl/..\", branch = \"main\")"), .Repository_Not_Valid)
-	expect_declared(t, with_call("catalog.github.source(repository = \"a/b\", commit = \"abc\")"), .Commit_Not_Valid)
-	expect_declared(t, with_call("catalog.github.source(repository = \"a/b\", newest_tag = \"v1\")"), .Version_Pattern_Not_Valid)
-	expect_declared(t, with_call("catalog.github.source(repository = \"a/b\", newest_tag = \"v{version}{version}\")"), .Version_Pattern_Not_Valid)
+	expect_declared(t, with_call("github(\"sachahjkl/lexpkgs\")"), .Reference_Missing)
+	// Two references: the source function refuses the call; a record that
+	// the text writes with two is refused by the host.
+	expect_declared(t, with_call("github(\"sachahjkl/lexpkgs\", branch = \"main\", tag = \"v1\")"), .Evaluation_Refused)
+	expect_declared(t, with_call("{ kind = \"github\", repository = \"a/b\", branch = \"main\", tag = \"v1\" }"), .Reference_Twice)
+	// An input named as a name of the evaluation, and the catalog of the
+	// machine, which a declaration does not read.
+	expect_declared(t, "lexicon { inputs = { here = github(\"a/b\", branch = \"main\") } }\n", .Evaluation_Refused)
+	expect_declared(t, "lexicon { inputs = { lexpkgs = catalog.github.source(repository = \"a/b\", branch = \"main\") } }\n", .Evaluation_Refused)
+	expect_declared(t, with_call("github(\"sachahjkl\", branch = \"main\")"), .Repository_Not_Valid)
+	expect_declared(t, with_call("github(\"sachahjkl/..\", branch = \"main\")"), .Repository_Not_Valid)
+	expect_declared(t, with_call("github(\"a/b\", commit = \"abc\")"), .Commit_Not_Valid)
+	expect_declared(t, with_call("github(\"a/b\", newest_tag = \"v1\")"), .Version_Pattern_Not_Valid)
+	expect_declared(t, with_call("github(\"a/b\", newest_tag = \"v{version}{version}\")"), .Version_Pattern_Not_Valid)
 	// An argument that the function does not have: the evaluator refuses the call.
-	expect_declared(t, with_call("catalog.github.source(repository = \"a/b\", ref = \"main\")"), .Evaluation_Refused)
+	expect_declared(t, with_call("github(\"a/b\", ref = \"main\")"), .Evaluation_Refused)
 	// A source of a kind that the host does not resolve.
 	expect_declared(t, with_call("{ kind = \"gitlab\", repository = \"a/b\", branch = \"main\" }"), .Source_Kind_Unknown)
 	expect_declared(t, with_call("\"https://github.com/a/b\""), .Source_Not_A_Record)
-	expect_declared(t, "lexicon { inputs = { Lexpkgs = catalog.github.source(repository = \"a/b\", branch = \"main\") } }\n", .Name_Not_Valid)
+	expect_declared(t, "lexicon { inputs = { Lexpkgs = github(\"a/b\", branch = \"main\") } }\n", .Name_Not_Valid)
 
 	// The last case: a let function as a short name of a host.
-	aliased := "let\n  mine = (name, branch) => catalog.github.source(repository = \"sachahjkl/\" + name, branch = branch),\nin\nlexicon { inputs = { lexpkgs = mine(\"lexpkgs\", \"main\") } }\n"
+	aliased := "let\n  mine = (name, branch) => github(\"sachahjkl/\" + name, branch = branch),\nin\nlexicon { inputs = { lexpkgs = mine(\"lexpkgs\", \"main\") } }\n"
 	inputs, problem := declared_inputs_read(aliased)
 	testing.expectf(t, problem.refusal == .None, "%s", problem_sentence(problem))
 	testing.expect_value(t, len(inputs), 1)

@@ -19,7 +19,9 @@ import "core:slice"
 import "core:strings"
 import "modus:contract/blake3"
 import "modus:contract/call_outcome"
+import "modus:contract/declaration_eval"
 import "modus:contract/errors"
+import "modus:contract/lexicon_pins"
 import module "modus:contract/module"
 import "modus:contract/object_cache"
 import "modus:contract/tree_hash"
@@ -274,7 +276,11 @@ tutorial_free_lexicon_tree :: proc(objects: []build.Module_File, trees: []build.
 // tutorial_evaluate_lexicon_recipe evaluates outputs.default of lexicon_lex
 // with here_hash and catalog_lex, returning the exact recipe hash that
 // declaration_eval produces inside modus.
-tutorial_evaluate_lexicon_recipe :: proc(lexicon_lex: string, here_hash: blake3.Hash, catalog_lex: string) -> (recipe_hash: blake3.Hash, ok: bool) {
+// A lexicon reads its catalog through its input modus, which pins_lex pins:
+// the tree source of the evaluation holds that tree, with a lexicon whose
+// output catalog is catalog_lex, the catalog declaration of the build
+// (src/md/features/lexicon_inputs.md, "State").
+tutorial_evaluate_lexicon_recipe :: proc(lexicon_lex: string, pins_lex: string, here_hash: blake3.Hash, catalog_lex: string) -> (recipe_hash: blake3.Hash, ok: bool) {
 	workspace := new(lex_evaluator.Declaration_Workspace)
 	defer free(workspace)
 	pools := lex_evaluator.declaration_pools_of_scale(0)
@@ -284,11 +290,31 @@ tutorial_evaluate_lexicon_recipe :: proc(lexicon_lex: string, here_hash: blake3.
 	}
 	defer delete(memory)
 	lex_evaluator.declaration_workspace_carve(workspace, memory, pools)
-	bindings := [1]lex_evaluator.Declaration_Binding{
-		{name = "catalog", kind = .Lex_Source, source = catalog_lex},
+	pins_output := make([]u8, lexicon_pins.PINS_OUTPUT_BYTES_MOST, context.temp_allocator)
+	pins_length, _ := lex_evaluator.declaration_evaluate_to_buffer(workspace, pins_lex, "", {stack_bytes = 2 * 1024 * 1024}, pins_output)
+	pins := make([]lexicon_pins.Pin, lexicon_pins.PINS_MOST, context.temp_allocator)
+	pin_count, pins_problem := lexicon_pins.pins_read(pins_output[:pins_length], pins)
+	if pins_problem.refusal != .None {
+		fmt.eprintfln("modustool: tutorial: pins.lex was not read (%v)", pins_problem.refusal)
+		return {}, false
 	}
+	entries := make([dynamic]declaration_eval.Bundle_Input_Entry, context.temp_allocator)
+	append(&entries, declaration_eval.Bundle_Input_Entry{kind = .File_Path, path = "pins.lex", content = pins_lex})
+	for &pin in pins[:pin_count] {
+		if lexicon_pins.pin_name(&pin) == "modus" {
+			append(&entries, declaration_eval.Bundle_Input_Entry{kind = .Tree_File, hash = pin.tree, path = "lexicon.lex", content = "lexicon {\n  outputs = {\n    catalog = import(\"catalog.lex\"),\n  },\n}\n"})
+			append(&entries, declaration_eval.Bundle_Input_Entry{kind = .Tree_File, hash = pin.tree, path = "catalog.lex", content = catalog_lex})
+		}
+	}
+	bundle := make([]u8, 1 << 20, context.temp_allocator)
+	bundle_length, bundle_refusal := declaration_eval.bundle_write(bundle, entries[:], true, here_hash)
+	if bundle_refusal != .None {
+		fmt.eprintfln("modustool: tutorial: the tree source of the lexicon was not written (%v)", bundle_refusal)
+		return {}, false
+	}
+	bundle = bundle[:bundle_length]
 	config := lex_evaluator.Declaration_Config{
-		bindings    = bindings[:],
+		loader      = lex_evaluator.bundle_loader(&bundle),
 		has_here    = true,
 		here_hash   = here_hash,
 		stack_bytes = 2 * 1024 * 1024,
@@ -534,7 +560,11 @@ tutorial_film_prepare :: proc() -> (fixture: ^Tutorial_Film_Fixture, ok: bool) {
 	if db_lex_err != nil {
 		return nil, false
 	}
-	db_recipe := tutorial_evaluate_lexicon_recipe(string(db_lexicon_lex), db_here, catalog_lex) or_return
+	db_pins_lex, db_pins_err := os.read_entire_file(TUTORIAL_DB_BROWSER_DIR + "/pins.lex", context.temp_allocator)
+	if db_pins_err != nil {
+		return nil, false
+	}
+	db_recipe := tutorial_evaluate_lexicon_recipe(string(db_lexicon_lex), string(db_pins_lex), db_here, catalog_lex) or_return
 
 	// 3. Write the store tutorial data disk (db_browser source + private store).
 	fixture.data_disk_path = fmt.aprintf("%s/tutorial_data_disk.img", work_dir)

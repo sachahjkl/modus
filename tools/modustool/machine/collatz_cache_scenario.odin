@@ -231,7 +231,12 @@ collatz_cache_prepare :: proc() -> (fixture: ^Collatz_Cache_Fixture, ok: bool) {
 		fmt.eprintfln("modustool: collatz_cache: cannot read %s/lexicon.lex: %v", COLLATZ_LEXICON_DIR, lex_err)
 		return nil, false
 	}
-	collatz_recipe := tutorial_evaluate_lexicon_recipe(string(lexicon_lex_bytes), collatz_here, catalog_lex) or_return
+	pins_lex_bytes, pins_err := os.read_entire_file(COLLATZ_LEXICON_DIR + "/pins.lex", context.temp_allocator)
+	if pins_err != nil {
+		fmt.eprintfln("modustool: collatz_cache: cannot read %s/pins.lex: %v", COLLATZ_LEXICON_DIR, pins_err)
+		return nil, false
+	}
+	collatz_recipe := tutorial_evaluate_lexicon_recipe(string(lexicon_lex_bytes), string(pins_lex_bytes), collatz_here, catalog_lex) or_return
 
 	stores := [?]build.Data_Disk_Store{
 		{name = "collatz", limit = COLLATZ_LEXICON_STORE_BLOCKS, objects = collatz_objs, trees = collatz_trees},

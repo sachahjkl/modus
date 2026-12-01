@@ -102,7 +102,7 @@ spec_of_arguments :: proc "contextless" (builder: blake3.Hash, arguments: []u8, 
 			spec.input_count += 1
 		case .Hash:
 			return .Untyped_Hash
-		case .Integer, .Integer_Unit, .Boolean, .Text, .Member, .Record, .List, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Lexicon:
+		case .Integer, .Integer_Unit, .Boolean, .Text, .Member, .Record, .List, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Lexicon, .Declaration_Ref:
 			reader.offset = value_start
 			if refusal := argument_value_check(&reader, 0); refusal != .None {
 				return refusal
@@ -178,7 +178,7 @@ argument_value_check :: proc "contextless" (reader: ^declaration_eval.Output_Rea
 		return .Untyped_Hash
 	case .Tree_Ref, .Module_Ref:
 		return .Nested_Input
-	case .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Lexicon:
+	case .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Lexicon, .Declaration_Ref:
 		return .Unsupported_Argument
 	case .List:
 		count, count_refusal := declaration_eval.output_read_u32(reader)

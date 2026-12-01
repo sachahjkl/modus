@@ -63,7 +63,7 @@ bundle_refusals_at_the_border :: proc(t: ^testing.T) {
 	decl_hash := blake3.hash(transmute([]u8)string("decl"))
 	seed := u64(0xdeadbeefcafebabe)
 	entries := [3]Bundle_Input_Entry {
-		{kind = .Declaration_Hash, hash = decl_hash, content = "{ b = 2 }"},
+		{kind = .Tree_File, hash = decl_hash, path = "lexicon.lex", content = "{ b = 2 }"},
 		{kind = .File_Path, path = "z.lex", content = "{ z = 9 }"},
 		{kind = .File_Path, path = "pins.lex", content = "{ a = 1 }"},
 	}
@@ -152,10 +152,37 @@ bundle_refusals_at_the_border :: proc(t: ^testing.T) {
 	testing.expect(t, pins_ok && pins_src == "{ a = 1 }")
 	z_src, z_ok := bundle_lookup_path(buf[:written], "z.lex")
 	testing.expect(t, z_ok && z_src == "{ z = 9 }")
-	decl_src, decl_ok := bundle_lookup_hash(buf[:written], decl_hash)
-	testing.expect(t, decl_ok && decl_src == "{ b = 2 }")
+	decl_src, decl_lookup := bundle_lookup_tree_file(buf[:written], decl_hash, "lexicon.lex")
+	testing.expect(t, decl_lookup == .Found && decl_src == "{ b = 2 }")
 	_, missing_ok := bundle_lookup_path(buf[:written], "nope.lex")
 	testing.expect(t, !missing_ok)
+	// A file that the tree does not hold, and a tree that the bundle does
+	// not hold; a file of the folder is no file of a tree.
+	_, file_lookup := bundle_lookup_tree_file(buf[:written], decl_hash, "pins.lex")
+	testing.expect_value(t, file_lookup, Tree_File_Lookup.File_Absent)
+	_, tree_lookup := bundle_lookup_tree_file(buf[:written], here, "lexicon.lex")
+	testing.expect_value(t, tree_lookup, Tree_File_Lookup.Tree_Absent)
+	_, folder_lookup := bundle_lookup_tree_file(buf[:written], {}, "pins.lex")
+	testing.expect_value(t, folder_lookup, Tree_File_Lookup.Tree_Absent)
+	// A file of a tree is no file of the folder.
+	_, tree_file_as_path := bundle_lookup_path(buf[:written], "lexicon.lex")
+	testing.expect(t, !tree_file_as_path)
+
+	// A file of the folder whose hash bytes are not zero, and a file of a
+	// tree with no valid path.
+	file_slot := -1
+	for index in 0 ..< 3 {
+		if buf[BUNDLE_HEADER_BYTES + index * BUNDLE_ENTRY_BYTES] == u8(Bundle_Entry_Kind.File_Path) {
+			file_slot = index
+			break
+		}
+	}
+	copy(bad, buf[:written])
+	bad[BUNDLE_HEADER_BYTES + file_slot * BUNDLE_ENTRY_BYTES + 20] = 1
+	testing.expect_value(t, bundle_validate(bad), Bundle_Refusal.Bad_Reserved)
+	tree_without_path := [1]Bundle_Input_Entry{{kind = .Tree_File, hash = decl_hash, path = "", content = "1"}}
+	_, tree_path_err := bundle_write(dup_buf[:], tree_without_path[:])
+	testing.expect_value(t, tree_path_err, Bundle_Refusal.Bad_Path)
 }
 
 // Bundles beyond the former 64-entry cap (e.g. 512 entries: 256 paths + 256
@@ -174,8 +201,9 @@ bundle_scales_past_former_64_entry_cap :: proc(t: ^testing.T) {
 		}
 		tag := fmt.aprintf("hash_%04d", idx, allocator = context.temp_allocator)
 		entries[N + i] = {
-			kind    = .Declaration_Hash,
+			kind    = .Tree_File,
 			hash    = blake3.hash(transmute([]u8)tag),
+			path    = "lexicon.lex",
 			content = fmt.aprintf("{{ h = %d }}", idx, allocator = context.temp_allocator),
 		}
 	}
@@ -192,7 +220,8 @@ bundle_scales_past_former_64_entry_cap :: proc(t: ^testing.T) {
 		tag := fmt.aprintf("hash_%04d", i, allocator = context.temp_allocator)
 		h := blake3.hash(transmute([]u8)tag)
 		want_h := fmt.aprintf("{{ h = %d }}", i, allocator = context.temp_allocator)
-		got_h, ok_h := bundle_lookup_hash(buf[:written], h)
+		got_h, lookup_h := bundle_lookup_tree_file(buf[:written], h, "lexicon.lex")
+		ok_h := lookup_h == .Found
 		testing.expectf(t, ok_h && got_h == want_h, "hash %d: got %q (%v), want %q", i, got_h, ok_h, want_h)
 	}
 }
@@ -290,4 +319,39 @@ output_validation_and_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, ref_header.failure_kind, Failure_Kind.Cycle_Detected)
 	testing.expect_value(t, ref_header.line, u32(3))
 	testing.expect_value(t, ref_header.column, u32(9))
+}
+
+// An input value crosses as its declaration reference: the tree and the
+// overrides. The reader refuses a reference cut short and a count of
+// overrides past the bytes, and reads one with an override.
+@(test)
+declaration_reference_output_reads :: proc(t: ^testing.T) {
+	tree := blake3.hash(transmute([]u8)string("a tree of a lexicon"))
+	buffer: [256]u8
+	writer := output_writer_start(buffer[:], {status = .Ok})
+	output_write_declaration_ref(&writer, tree)
+	testing.expect(t, !writer.overflow)
+	whole := buffer[:writer.written]
+	testing.expect_value(t, len(whole), OUTPUT_HEADER_BYTES + 1 + blake3.HASH_SIZE + 4)
+	_, refusal := output_validate(whole)
+	testing.expect_value(t, refusal, Output_Refusal.None)
+	for cut in ([?]int{1, 4, 5, 4 + blake3.HASH_SIZE}) {
+		_, refusal = output_validate(whole[:len(whole) - cut])
+		testing.expectf(t, refusal == .Truncated, "cut %d: %v", cut, refusal)
+	}
+	// A count of overrides that no byte holds.
+	counted := make([]u8, len(whole), context.temp_allocator)
+	copy(counted, whole)
+	byte_order.write_u32_little_endian(counted, len(counted) - 4, max(u32))
+	_, refusal = output_validate(counted)
+	testing.expect_value(t, refusal, Output_Refusal.Truncated)
+	// One override, a path and a value: the form that the overrides take.
+	writer = output_writer_start(buffer[:], {status = .Ok})
+	output_write_u8(&writer, u8(Value_Tag.Declaration_Ref))
+	output_write_bytes(&writer, tree[:])
+	output_write_u32(&writer, 1)
+	output_write_string(&writer, "inputs.modus")
+	output_write_declaration_ref(&writer, tree)
+	_, refusal = output_validate(buffer[:writer.written])
+	testing.expect_value(t, refusal, Output_Refusal.None)
 }

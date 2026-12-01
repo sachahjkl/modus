@@ -34,27 +34,40 @@ long main(void) {
 // during Lesson 3 and evaluated in Lessons 4-6.
 COURSE_BUILDING_CALC_LEXICON_LEX :: `let
   default_build = {
-    source    = here(),
-    path      = "main.c",
-    compiler  = catalog.modules.c_compiler,
-    assembler = catalog.modules.assemble,
-    host      = catalog.modules.host,
-    heap      = 2 MiB,
+    source = here(),
+    path = "main.c",
+    compiler = modus.catalog.modules.c_compiler,
+    assembler = modus.catalog.modules.assemble,
+    host = modus.catalog.modules.host,
+    heap = 2 MiB,
   },
   release_build = default_build with { heap = 4 MiB },
 in
-  lexicon {
-    source = here(),
-    inputs = { modus = catalog },
-    outputs = {
-      default = recipe(catalog.modules.c_builder, release_build),
-      source  = here(),
-    },
-    development = {
-      modules = [catalog.modules.c_builder],
-      stores  = [store("calc", .Read | .Write)],
-    },
-  }
+lexicon {
+  source = here(),
+  inputs = {
+    modus = github("sachahjkl/modus", newest_tag = "v{version}"),
+  },
+  outputs = {
+    default = recipe(modus.catalog.modules.c_builder, release_build),
+  },
+  development = {
+    modules = [modus.catalog.modules.c_builder],
+    stores = [store("calc", .Read | .Write)],
+  },
+}
+`
+
+// The pins of the calc lexicon: the release of modus that the lexicons of
+// src/outside/lexicons pin.
+COURSE_BUILDING_CALC_PINS_LEX :: `{
+  modus = {
+    address = "https://github.com/sachahjkl/modus",
+    commit = "574e1e8a27859a3df6adeb6920856e7ea1616a5f",
+    tree = blake3:be00fa78a13a438a85f1cd480958974168d8c18b46b0e7f90bf1266c29a97739,
+    version = "0.117.0",
+  },
+}
 `
 
 // Deterministic test-only Ed25519 seeds for the ephemeral local cache server
@@ -166,9 +179,10 @@ course_building_film_prepare :: proc() -> (fixture: ^Course_Building_Fixture, ok
 	calc_objects := [?]build.Module_File{
 		{name = "main.c", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_MAIN_C)},
 		{name = "lexicon.lex", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_LEXICON_LEX)},
+		{name = "pins.lex", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_PINS_LEX)},
 	}
 	calc_here := tutorial_tree_hash_of(calc_objects[:], nil) or_return
-	calc_recipe := tutorial_evaluate_lexicon_recipe(COURSE_BUILDING_CALC_LEXICON_LEX, calc_here, catalog_lex) or_return
+	calc_recipe := tutorial_evaluate_lexicon_recipe(COURSE_BUILDING_CALC_LEXICON_LEX, COURSE_BUILDING_CALC_PINS_LEX, calc_here, catalog_lex) or_return
 
 	// Write the lightweight data disk holding only the `"calc"` source store.
 	fixture.data_disk_path = fmt.aprintf("%s/course_building_data_disk.img", work_dir)

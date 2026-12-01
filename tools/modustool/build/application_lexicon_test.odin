@@ -154,10 +154,52 @@ pins_evaluation :: proc(text: string) -> []u8 {
 	return output[:written]
 }
 
+// The tree source of an evaluation of a lexicon of the repository: its
+// pins.lex, and the tree that its input modus pins, which holds here a
+// lexicon whose output catalog is the catalog declaration of a build. A
+// lexicon reaches its catalog through its pinned input only.
 @(private = "file")
-evaluation_config :: proc(here: blake3.Hash, catalog_lex: string, bindings: ^[1]lex_evaluator.Declaration_Binding) -> lex_evaluator.Declaration_Config {
-	bindings[0] = {name = "catalog", kind = .Lex_Source, source = catalog_lex}
-	return {bindings = bindings[:], has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}
+Modus_Fixture :: struct {
+	bundle: []u8,
+}
+
+@(private = "file")
+COLLATZ_PINS :: COLLATZ_FOLDER + "/pins.lex"
+
+// modus_pinned_tree gives the tree that the pins.lex of collatz pins for
+// modus, read through the one reader of the pins.
+@(private = "file")
+modus_pinned_tree :: proc(pins_lex: string) -> blake3.Hash {
+	pins := make([]lexicon_pins.Pin, lexicon_pins.PINS_MOST, context.temp_allocator)
+	count, problem := lexicon_pins.pins_read(pins_evaluation(pins_lex), pins)
+	assert(problem.refusal == .None)
+	for &pin in pins[:count] {
+		if lexicon_pins.pin_name(&pin) == "modus" {
+			return pin.tree
+		}
+	}
+	return {}
+}
+
+// evaluation_config gives the tree source of fixture: the pins.lex of
+// collatz and, unless catalog_lex is empty, the tree of modus with that
+// catalog.
+@(private = "file")
+evaluation_config :: proc(here: blake3.Hash, catalog_lex: string, fixture: ^Modus_Fixture) -> lex_evaluator.Declaration_Config {
+	pins_bytes, _ := os.read_entire_file(COLLATZ_PINS, context.temp_allocator)
+	pins_lex := string(pins_bytes)
+	modus_tree := modus_pinned_tree(pins_lex)
+	entries := make([dynamic]declaration_eval.Bundle_Input_Entry, context.temp_allocator)
+	append(&entries, declaration_eval.Bundle_Input_Entry{kind = .File_Path, path = "pins.lex", content = pins_lex})
+	if catalog_lex != "" {
+		append(&entries, declaration_eval.Bundle_Input_Entry{kind = .Tree_File, hash = modus_tree, path = "lexicon.lex", content = "lexicon {\n  outputs = {\n    catalog = import(\"catalog.lex\"),\n  },\n}\n"})
+		append(&entries, declaration_eval.Bundle_Input_Entry{kind = .Tree_File, hash = modus_tree, path = "catalog.lex", content = catalog_lex})
+	}
+	buffer := make([]u8, 1 << 20, context.temp_allocator)
+	written, refusal := declaration_eval.bundle_write(buffer, entries[:], true, here)
+	assert(refusal == .None)
+	fixture.bundle = buffer[:written]
+	return {loader = lex_evaluator.bundle_loader(&fixture.bundle), has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}
 }
 
 // The recipe hash that the evaluator gives for outputs.default.
@@ -216,7 +258,7 @@ the_collatz_lexicon_refuses_what_layer_one_must_refuse :: proc(t: ^testing.T) {
 	if !catalog_ok {
 		return
 	}
-	bindings: [1]lex_evaluator.Declaration_Binding
+	bindings: Modus_Fixture
 	config := evaluation_config(here, catalog_lex, &bindings)
 	lexicon_lex := string(file_bytes(files, "lexicon.lex"))
 
@@ -264,14 +306,16 @@ the_collatz_lexicon_refuses_what_layer_one_must_refuse :: proc(t: ^testing.T) {
 	testing.expect_value(t, bare_builder_result.failure_kind, declaration_eval.Failure_Kind.Type_Error)
 	testing.expect_value(t, bare_builder_result.detail, "recipe")
 
-	// Loaded right, the lexicon has no pin, so no recipe of its inputs.
+	// Loaded right, the lexicon has one pin, modus, and the recipe of its
+	// inputs names the tree of that pin.
 	evaluation_length, _ = lex_evaluator.declaration_evaluate_to_buffer(workspace, lexicon_lex, "", config, evaluation[:])
 	count, loaded := lexicons_core.load_lexicon(table, state, 1, name, evaluation[:evaluation_length], pins_evaluation(string(file_bytes(files, "pins.lex"))))
 	testing.expect_value(t, loaded, pr.Lexicon_Refusal.None)
-	testing.expect_value(t, count, 0)
+	testing.expect_value(t, count, 1)
 	inputs_spec := new(pr.Recipe_Spec, context.temp_allocator)
 	inputs_refusal := lexicons_core.inputs_recipe(table, state, 1, name, inputs_spec)
-	testing.expect_value(t, inputs_refusal, pr.Lexicon_Refusal.Pin_Not_Found)
+	testing.expect_value(t, inputs_refusal, pr.Lexicon_Refusal.None)
+	testing.expect(t, inputs_spec.input_count == 1 && inputs_spec.inputs[0].hash == modus_pinned_tree(string(file_bytes(files, "pins.lex"))), "the inputs of collatz are the tree of modus")
 
 	// The recipe of the output, on the path of the export
 	// register_evaluation: the evaluator writes outputs.default, the service
@@ -327,7 +371,7 @@ the_collatz_lexicon_evaluates_loads_and_names_its_output :: proc(t: ^testing.T) 
 	if !catalog_ok {
 		return
 	}
-	bindings: [1]lex_evaluator.Declaration_Binding
+	bindings: Modus_Fixture
 	config := evaluation_config(here, catalog_lex, &bindings)
 	lexicon_lex := string(file_bytes(files, "lexicon.lex"))
 
@@ -350,7 +394,7 @@ the_collatz_lexicon_evaluates_loads_and_names_its_output :: proc(t: ^testing.T) 
 	lexicons_core.loaded_lexicons_init(table, pr.memory_private_store_port(store))
 	count, refusal := lexicons_core.load_lexicon(table, state, 1, transmute([]u8)string("collatz"), evaluation[:evaluation_length], pins_evaluation(string(file_bytes(files, "pins.lex"))))
 	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
-	testing.expect_value(t, count, 0)
+	testing.expect_value(t, count, 1)
 
 	first, first_ok := output_recipe_hash(t, lexicon_lex, config)
 	again, again_ok := output_recipe_hash(t, lexicon_lex, config)
@@ -358,7 +402,7 @@ the_collatz_lexicon_evaluates_loads_and_names_its_output :: proc(t: ^testing.T) 
 
 	// Development catalog and release catalog give the exact same recipe hash
 	// because c_compiler and assemble have the same bytes in both images.
-	release_bindings: [1]lex_evaluator.Declaration_Binding
+	release_bindings: Modus_Fixture
 	from_release, from_release_ok := output_recipe_hash(t, lexicon_lex, evaluation_config(here, release_catalog_lex, &release_bindings))
 	testing.expect(t, from_release_ok && from_release == first, "catalog.lex and catalog_release.lex give the same collatz recipe hash")
 
@@ -398,7 +442,7 @@ the_collatz_lexicon_evaluates_loads_and_names_its_output :: proc(t: ^testing.T) 
 	}
 	other_here, _ := folder_tree_hash(changed)
 	testing.expect(t, other_here != here, "a changed byte of the source gives another tree")
-	other_bindings: [1]lex_evaluator.Declaration_Binding
+	other_bindings: Modus_Fixture
 	other, other_ok := output_recipe_hash(t, lexicon_lex, evaluation_config(other_here, catalog_lex, &other_bindings))
 	testing.expect(t, other_ok && other != first, "another source gives another recipe")
 
@@ -406,25 +450,25 @@ the_collatz_lexicon_evaluates_loads_and_names_its_output :: proc(t: ^testing.T) 
 	// generated catalog and gives another recipe.
 	other_cb_catalog, _, _, _, _, _, other_cb_ok := generated_test_catalogs(t, "c_builder-module-v2", "c_compiler-module", "assemble-module", "host-module")
 	testing.expect(t, other_cb_ok && other_cb_catalog != catalog_lex)
-	other_cb_bindings: [1]lex_evaluator.Declaration_Binding
+	other_cb_bindings: Modus_Fixture
 	other_cb, other_cb_eval_ok := output_recipe_hash(t, lexicon_lex, evaluation_config(here, other_cb_catalog, &other_cb_bindings))
 	testing.expect(t, other_cb_eval_ok && other_cb != first, "another c_builder gives another recipe")
 
 	other_cc_catalog, _, _, _, _, _, other_cc_ok := generated_test_catalogs(t, "c_builder-module", "c_compiler-module-v2", "assemble-module", "host-module")
 	testing.expect(t, other_cc_ok && other_cc_catalog != catalog_lex)
-	other_cc_bindings: [1]lex_evaluator.Declaration_Binding
+	other_cc_bindings: Modus_Fixture
 	other_cc, other_cc_eval_ok := output_recipe_hash(t, lexicon_lex, evaluation_config(here, other_cc_catalog, &other_cc_bindings))
 	testing.expect(t, other_cc_eval_ok && other_cc != first, "another c_compiler gives another recipe")
 
 	other_asm_catalog, _, _, _, _, _, other_asm_ok := generated_test_catalogs(t, "c_builder-module", "c_compiler-module", "assemble-module-v2", "host-module")
 	testing.expect(t, other_asm_ok && other_asm_catalog != catalog_lex)
-	other_asm_bindings: [1]lex_evaluator.Declaration_Binding
+	other_asm_bindings: Modus_Fixture
 	other_asm, other_asm_eval_ok := output_recipe_hash(t, lexicon_lex, evaluation_config(here, other_asm_catalog, &other_asm_bindings))
 	testing.expect(t, other_asm_eval_ok && other_asm != first, "another assemble gives another recipe")
 
 	other_host_catalog, _, _, _, _, _, other_host_ok := generated_test_catalogs(t, "c_builder-module", "c_compiler-module", "assemble-module", "host-module-v2")
 	testing.expect(t, other_host_ok && other_host_catalog != catalog_lex)
-	other_host_bindings: [1]lex_evaluator.Declaration_Binding
+	other_host_bindings: Modus_Fixture
 	other_host, other_host_eval_ok := output_recipe_hash(t, lexicon_lex, evaluation_config(here, other_host_catalog, &other_host_bindings))
 	testing.expect(t, other_host_eval_ok && other_host != first, "another host gives another recipe")
 }
@@ -440,8 +484,10 @@ application_test_workspace :: proc() -> ^lex_evaluator.Declaration_Workspace {
 	return workspace
 }
 
-// Each lexicon of src/outside/lexicons evaluates whole with the catalog
-// declaration of a build, its default output evaluates, its pins.lex is the
+// Each lexicon of src/outside/lexicons reads its catalog through its pinned
+// input modus: with no tree of modus it stops with Tree_Absent, and with a
+// tree of modus whose output catalog is the catalog declaration of a build
+// it evaluates whole, its default output evaluates, its pins.lex is the
 // canonical form, and the lexicons service loads the two evaluations.
 @(test)
 each_lexicon_of_the_repository_evaluates_and_loads :: proc(t: ^testing.T) {
@@ -469,7 +515,13 @@ each_lexicon_of_the_repository_evaluates_and_loads :: proc(t: ^testing.T) {
 		// here() is the tree of the folder; its value does not change what
 		// evaluates, so the test names it by the name of the folder.
 		here := blake3.hash(transmute([]u8)folder.name)
-		bindings: [1]lex_evaluator.Declaration_Binding
+		bindings: Modus_Fixture
+		// With no tree of modus in its tree source, the lexicon stops at its
+		// input modus, which pins a release whose lexicon gives no catalog
+		// yet (src/md/features/lexicon_inputs.md, "State").
+		no_modus: Modus_Fixture
+		absent := lex_evaluator.declaration_evaluate(application_test_workspace(), string(lexicon_bytes), "outputs.default", evaluation_config(here, "", &no_modus))
+		testing.expectf(t, !absent.ok && absent.failure_kind == .Tree_Absent, "%s/lexicon.lex with no tree of modus: %v %q", folder.name, absent.failure_kind, absent.detail)
 		config := evaluation_config(here, catalog_lex, &bindings)
 		workspace := application_test_workspace()
 		for field in ([?]string{"", "outputs.default"}) {

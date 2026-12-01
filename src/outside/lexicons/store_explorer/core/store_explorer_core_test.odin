@@ -7,6 +7,7 @@ import "core:strings"
 import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
+import "modus:contract/lexicon_pins"
 import box_layout "modus:layout"
 import "modus:lex_evaluator"
 
@@ -321,26 +322,51 @@ session_state_and_writing_rules_hold :: proc(t: ^testing.T) {
 @(test)
 lexicon_lex_and_pins_evaluate_cleanly :: proc(t: ^testing.T) {
 	lexicon_bytes, p_err := os.read_entire_file("src/outside/lexicons/store_explorer/lexicon.lex", context.temp_allocator)
-	testing.expect(t, p_err == nil && len(lexicon_bytes) > 0, "lexicon.lex readable")
+	testing.expect(t, p_err == nil && len(lexicon_bytes) > 0, "lexicon.lex must exist and be readable")
 	pins_bytes, pins_err := os.read_entire_file("src/outside/lexicons/store_explorer/pins.lex", context.temp_allocator)
-	testing.expect(t, pins_err == nil && len(pins_bytes) > 0, "pins.lex readable")
+	testing.expect(t, pins_err == nil && len(pins_bytes) > 0, "pins.lex must exist and be readable")
 
 	workspace := new(lex_evaluator.Declaration_Workspace, context.temp_allocator)
 	pools := lex_evaluator.declaration_pools_of_scale(0)
 	memory, _ := mem.alloc_bytes(lex_evaluator.declaration_workspace_bytes(pools), 64, context.temp_allocator)
 	lex_evaluator.declaration_workspace_carve(workspace, memory, pools)
 
+	// The lexicon reads its catalog through its input modus: the tree that
+	// pins.lex pins. With no tree of modus, it stops there; the tree source
+	// of the test holds a lexicon of modus whose output catalog names the
+	// host module (src/md/features/lexicon_inputs.md, "State").
+	pins_output := make([]u8, 4096, context.temp_allocator)
+	pins_length, _ := lex_evaluator.declaration_evaluate_to_buffer(workspace, string(pins_bytes), "", {stack_bytes = 2 * 1024 * 1024}, pins_output)
+	pins: [lexicon_pins.PINS_MOST]lexicon_pins.Pin
+	pin_count, pins_problem := lexicon_pins.pins_read(pins_output[:pins_length], pins[:])
+	testing.expect(t, pins_problem.refusal == .None && pin_count == 1 && lexicon_pins.pin_name(&pins[0]) == "modus", "pins.lex pins modus")
+	modus_tree := pins[0].tree
+	catalog := "lexicon { outputs = { catalog = { modules = { host = module(blake3:1111111111111111111111111111111111111111111111111111111111111111) } } } }"
 	here := blake3.hash(lexicon_bytes)
-	catalog_src := "{ modules = { host = module(blake3:1111111111111111111111111111111111111111111111111111111111111111) } }"
-	bindings := [1]lex_evaluator.Declaration_Binding{{name = "catalog", kind = .Lex_Source, source = catalog_src}}
-	cfg := lex_evaluator.Declaration_Config{bindings = bindings[:], has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}
-	out_buf: [4096]u8
-	out_len, ok := lex_evaluator.declaration_evaluate_to_buffer(workspace, string(lexicon_bytes), "", cfg, out_buf[:])
-	testing.expect(t, ok, "lexicon.lex must evaluate cleanly")
-	header, refusal := declaration_eval.output_validate(out_buf[:out_len])
-	testing.expect_value(t, refusal, declaration_eval.Output_Refusal.None)
-	testing.expect_value(t, header.status, declaration_eval.Output_Status.Ok)
+	bundle_bytes := make([]u8, 1 << 16, context.temp_allocator)
+	for with_modus in ([2]bool{false, true}) {
+		entries := make([dynamic]declaration_eval.Bundle_Input_Entry, context.temp_allocator)
+		append(&entries, declaration_eval.Bundle_Input_Entry{kind = .File_Path, path = "pins.lex", content = string(pins_bytes)})
+		if with_modus {
+			append(&entries, declaration_eval.Bundle_Input_Entry{kind = .Tree_File, hash = modus_tree, path = "lexicon.lex", content = catalog})
+		}
+		written, bundle_refusal := declaration_eval.bundle_write(bundle_bytes, entries[:], true, here)
+		testing.expect_value(t, bundle_refusal, declaration_eval.Bundle_Refusal.None)
+		bundle := bundle_bytes[:written]
+		cfg := lex_evaluator.Declaration_Config{loader = lex_evaluator.bundle_loader(&bundle), has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}
+		if !with_modus {
+			absent := lex_evaluator.declaration_evaluate(workspace, string(lexicon_bytes), "outputs.default", cfg)
+			testing.expectf(t, !absent.ok && absent.failure_kind == .Tree_Absent, "with no tree of modus: %v %q", absent.failure_kind, absent.detail)
+			continue
+		}
+		out_buf: [4096]u8
+		out_len, ok := lex_evaluator.declaration_evaluate_to_buffer(workspace, string(lexicon_bytes), "", cfg, out_buf[:])
+		testing.expect(t, ok, "lexicon.lex must evaluate cleanly")
+		header, refusal := declaration_eval.output_validate(out_buf[:out_len])
+		testing.expect_value(t, refusal, declaration_eval.Output_Refusal.None)
+		testing.expect_value(t, header.status, declaration_eval.Output_Status.Ok)
 
-	def_res := lex_evaluator.declaration_evaluate(workspace, string(lexicon_bytes), "outputs.default", cfg)
-	testing.expect(t, def_res.ok && def_res.value.kind == .Recipe_Ref, "outputs.default must evaluate to a recipe")
+		def_res := lex_evaluator.declaration_evaluate(workspace, string(lexicon_bytes), "outputs.default", cfg)
+		testing.expect(t, def_res.ok && def_res.value.kind == .Recipe_Ref, "outputs.default must evaluate to a recipe")
+	}
 }

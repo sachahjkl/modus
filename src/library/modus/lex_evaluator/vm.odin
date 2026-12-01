@@ -296,6 +296,15 @@ Evaluation :: struct {
 	on_shape_dep:          proc "contextless" (data: rawptr, import_owner: int, shape_hash: u64),
 	on_record_field:       proc "contextless" (data: rawptr, import_owner: int, sym: lex_parser.Sym_Id),
 	on_record_whole:       proc "contextless" (data: rawptr, import_owner: int),
+	// The chunk whose code asks the host for a name, a command or a call: a
+	// host that holds several declarations answers for the declaration of
+	// the text of that chunk.
+	host_chunk:            u16,
+	// The answer of the host for a field that a lazy record does not have: a
+	// declaration host gives the fields of a lexicon reference that are no
+	// outputs (inputs and source). handled is false for a field that the
+	// host does not know, which the evaluation then refuses as unknown.
+	missing_field:         proc "contextless" (data: rawptr, base: Value, field: string) -> (value: Value, handled: bool, ok: bool),
 	root_chunk_id:         u16,
 	root_forced:           bool,
 	root_value:            Value,
@@ -1242,6 +1251,19 @@ field_force :: proc "contextless" (eval: ^Evaluation, base: Value, field_name: s
 				return vm_force_thunk(eval, tref, chunk_id, node_idx)
 			}
 		}
+		if eval.missing_field != nil {
+			eval.host_chunk = chunk_id
+			host_value, handled, host_ok := eval.missing_field(eval.host.data, base, field_name)
+			if refused(eval) {
+				return {}, false
+			}
+			if handled && !host_ok {
+				return refuse(eval, {refusal = .Host_Refused, chunk_id = chunk_id, node = node_idx})
+			}
+			if handled {
+				return host_value, true
+			}
+		}
 	}
 	return refuse(eval, {refusal = .Field_Unknown, chunk_id = chunk_id, node = node_idx, field = field_name, left_kind = base.kind})
 }
@@ -2114,6 +2136,21 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				return false
 			}
 			fname := lex_parser.sym_text(&eval.interner, sym)
+			if is_lazy_record(base.kind) && eval.missing_field != nil {
+				eval.host_chunk = frame.chunk_id
+				host_value, handled, host_ok := eval.missing_field(eval.host.data, base, fname)
+				if refused(eval) {
+					return false
+				}
+				if handled && !host_ok {
+					refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
+					return false
+				}
+				if handled {
+					eval.reg_stack[reg_base + a] = host_value
+					continue
+				}
+			}
 			if is_lazy_record(base.kind) {
 				if sid, sok := lazy_record_base_shape(eval, base); sok {
 					refuse_field_unknown_with_suggestions(eval, sid, frame.chunk_id, node_idx, fname, base.kind)
@@ -2341,6 +2378,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				refuse(eval, {refusal = .Host_Refused, chunk_id = frame.chunk_id, node = node_idx})
 				return false
 			}
+			eval.host_chunk = frame.chunk_id
 			hv, hok := eval.host.name_value(eval.host.data, name)
 			if refused(eval) {
 				return false
@@ -3847,6 +3885,7 @@ call_site_resolve_callee :: #force_no_inline proc "contextless" (
 			return {}, {}, {}, false
 		}
 		found: bool
+		eval.host_chunk = chunk_id
 		sig, found = eval.host.command_find(eval.host.data, name)
 		if refused(eval) {
 			return {}, {}, {}, false
@@ -4329,6 +4368,7 @@ vm_step_call_site :: #force_no_inline proc "contextless" (eval: ^Evaluation, fra
 		for p in 0 ..< passed {
 			host_args[p] = value_to_host(eval, vm_args[p])
 		}
+		eval.host_chunk = chunk_id
 		res_hv, rok := eval.host.call_run(eval.host.data, name, host_args[:passed])
 		if refused(eval) {
 			return false

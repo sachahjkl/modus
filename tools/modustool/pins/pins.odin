@@ -20,31 +20,15 @@ LEXICON_FILE :: "lexicon.lex"
 // The lock of the inputs, beside the declaration.
 PINS_FILE :: "pins.lex"
 
-// The host catalog: the source functions of the catalog declaration that
-// the host resolves. Each one gives a source record and does nothing else,
-// so lexicon.lex keeps its text when the native catalog replaces this one.
-HOST_CATALOG_SOURCE :: `{
-  github = {
-    source = (repository: Text, branch: Text = "", tag: Text = "", commit: Text = "", newest_tag: Text = "") => {
-      kind = "github",
-      repository = repository,
-      branch = branch,
-      tag = tag,
-      commit = commit,
-      newest_tag = newest_tag,
-    },
-  },
-}
-`
-
 // The address of a repository of GitHub, before its owner and its name.
 GITHUB_ADDRESS_PREFIX :: "https://github.com/"
 
 // The one place of the version in a pattern of tags.
 VERSION_PLACEHOLDER :: "{version}"
 
-// The kinds of source that the host catalog gives. The field kind of the
-// source record crosses into the tool at source_kind_of_text only.
+// The kinds of source that the host resolves. The field kind of the input
+// source that a source function makes crosses into the tool at
+// source_kind_of_text only.
 Source_Kind :: enum u8 {
 	GitHub = 1,
 }
@@ -150,7 +134,7 @@ problem_sentence :: proc(problem: Pins_Problem) -> string {
 	case .Commit_Not_Declared:
 		return fmt.tprintf("The pin %s was not accepted: lexicon.lex declares the commit %s. Run modustool pins update %s.", s, d, s)
 	case .Source_Not_A_Record:
-		return fmt.tprintf("The input %s was not read: its value is not a source of the catalog.", s)
+		return fmt.tprintf("The input %s was not read: its value is not an input source, as github(\"owner/repository\", branch = \"main\") gives one.", s)
 	case .Source_Kind_Unknown:
 		return fmt.tprintf("The input %s was not read: the host has no source of the kind %q.", s, d)
 	case .Repository_Not_Valid:
@@ -354,7 +338,7 @@ value_read :: proc(reader: ^declaration_eval.Output_Reader, depth: int) -> (valu
 			field.value = value_read(reader, depth + 1) or_return
 		}
 		return {kind = .Record, fields = fields}, .None
-	case .Integer, .Boolean, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .List, .Plan, .Lexicon, .Tree_Ref, .Integer_Unit:
+	case .Integer, .Boolean, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .List, .Plan, .Lexicon, .Tree_Ref, .Integer_Unit, .Declaration_Ref:
 		reader.offset = start
 		declaration_eval.output_skip_value(reader, depth) or_return
 		return {kind = .Other}, .None
@@ -427,12 +411,12 @@ source_kind_of_text :: proc(text: string) -> (kind: Source_Kind, ok: bool) {
 	return {}, false
 }
 
-// declared_inputs_read evaluates lexicon.lex with the host catalog and
-// gives its inputs, sorted by name.
+// declared_inputs_read evaluates lexicon.lex and gives its inputs, sorted
+// by name: each an input source that a source function of the evaluation
+// made, with no network.
 declared_inputs_read :: proc(lexicon_text: string) -> (inputs: []Declared_Input, problem: Pins_Problem) {
-	bindings := [1]lex_evaluator.Declaration_Binding{{name = "catalog", kind = .Lex_Source, source = HOST_CATALOG_SOURCE}}
 	value: Lex_Value
-	value, problem = evaluate(LEXICON_FILE, lexicon_text, "inputs", bindings[:])
+	value, problem = evaluate(LEXICON_FILE, lexicon_text, "inputs", nil)
 	if problem.refusal != .None {
 		return nil, problem
 	}

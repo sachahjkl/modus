@@ -3,11 +3,13 @@
 // and distributed through the signed object cache.
 lexicon {
   source = here(),
+  inputs = {
+    modus = github("sachahjkl/modus", newest_tag = "v{version}"),
+  },
   outputs = {
-    default = recipe(catalog.modules.host, {
+    default = recipe(modus.catalog.modules.host, {
       source = here(),
       target = "store_explorer",
     }),
-    source = here(),
   },
 }

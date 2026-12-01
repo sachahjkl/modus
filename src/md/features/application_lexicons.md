@@ -32,17 +32,19 @@ A lexicon is a folder of its own, outside the sources of the system: `src/outsid
 ```
 lexicon {
   source = here(),
+  inputs = {
+    modus = github("sachahjkl/modus", newest_tag = "v{version}"),
+  },
   outputs = {
-    default = catalog.c.module("collatz.c"),
+    default = modus.catalog.c.module(here(), "collatz.c"),
   },
 }
 ```
 
 - `source = here()` is the tree hash of the folder of the lexicon.
-- `catalog.c.module(path)` is the recipe of the C module of a file of the source: its builder is the C builder of the catalog, its argument record names the file. The lexicon names no hash of the system: the catalog gives them.
-- `pins.lex` is `{}`: the program has no declaration input.
+- `modus` is the release of modus that `pins.lex` pins, and `modus.catalog.c.module(source, path)` is the recipe of the C module of a file of a source: its builder is the C builder of the catalog, its argument record names the file. The source is an argument: `here()` in the catalog is the tree of modus ([lexicon_inputs.md](lexicon_inputs.md), "`here()` is the tree of its own declaration"). The lexicon names no hash of the system: the catalog gives them.
 
-What changes: this form reads the transient catalog, which no lexicon reads. The file becomes `lexicon.lex` with `inputs = { modus = github("sachahjkl/modus", newest_tag = "v{version}", signed_by = ed25519:…) }` and `default = modus.catalog.c.module(here(), "collatz.c")`, and `pins.lex` pins the release ([lexicon_inputs.md](lexicon_inputs.md), "`here()` is the tree of its own declaration").
+What changes: the release of modus that the pin names has no output `catalog` until the catalog is recipes ([lexicon_inputs.md](lexicon_inputs.md), "The layers"), so the evaluation of collatz stops with `Tree_Absent` at `modus`; its host test gives the tree source a lexicon of modus whose catalog is the catalog declaration of a build. `signed_by` comes with the source functions on modus.
 
 ### One identity for a recipe
 
@@ -114,7 +116,7 @@ Each file has one canonical Lex record shape:
 
 - **`catalog.release`** is the release number string of the build (`release.RELEASE_NUMBER`).
 - **`catalog.modules.<name>`** gives each module of the boot image as a typed module file, `module(blake3:<hash>)`, in ascending byte order of module name. The generator checks every module entry's bytes against its stated BLAKE3 hash and checks that each name is a valid Lex field name with no duplicates.
-- **`catalog.c.module(path)`** gives the recipe that compiles `path` in `here()` using the real C builder module `c_builder` (which exports `build(inputs, arguments)` of the builder contract): `c_builder` is the builder module, `compiler` (`c_compiler`), `assembler` (`assemble`), and `host` (`host`) are typed `Blob` inputs, `source` is `here()` (a typed `Tree` input), and `path` stays in the recipe arguments. Inside its sandbox, `c_builder` verifies every input hash, runs `c_compiler` and `assemble` sequentially in zero-grant child call hosts, validates the resulting module with `module.validate`, and writes it to its store `"out"` as `module`. Because `c_builder`, `c_compiler`, `assemble`, and `host` ship with identical bytes in the development boot image and in the release boot image, a C lexicon evaluates to one recipe hash against either catalog declaration.
+- **`catalog.c.module(source, path)`** gives the recipe that compiles `path` in the tree `source` using the real C builder module `c_builder` (which exports `build(inputs, arguments)` of the builder contract): `c_builder` is the builder module, `compiler` (`c_compiler`), `assembler` (`assemble`), and `host` (`host`) are typed `Blob` inputs, `source` is the tree that the caller gives, `here()` of its lexicon (a typed `Tree` input), and `path` stays in the recipe arguments. Inside its sandbox, `c_builder` verifies every input hash, runs `c_compiler` and `assemble` sequentially in zero-grant child call hosts, validates the resulting module with `module.validate`, and writes it to its store `"out"` as `module`. Because `c_builder`, `c_compiler`, `assemble`, and `host` ship with identical bytes in the development boot image and in the release boot image, a C lexicon evaluates to one recipe hash against either catalog declaration.
 - **Determinism.** The generator reads only the boot image and the release number, sorts the module entries by name, and writes no host path or timestamp. Two builds of the same boot image write identical bytes.
 - **Border refusals.** The generator refuses a damaged boot image, an entry outside the image, an entry whose bytes do not hash to its stated BLAKE3 hash, an empty or malformed release number, a module name that is not a Lex field name or appears twice, a boot image without `c_builder`, `c_compiler`, `assemble`, or `host`, and, in release scope, any test module or module that no module description names.
 
@@ -159,6 +161,6 @@ The refusals come first: a `pins.lex` with a damaged hash, a lexicon whose `sour
 
 ## State
 
-Built: the lexicon `src/outside/lexicons/collatz` (`lexicon.lex`, `pins.lex`, `collatz.c`) and the host test of layer 1 with its refusals; one identity for a recipe: `here()` a tree and `module(...)` a module file as typed values (`Tree_Ref`, `Module_Ref`), the conversion `plans_recipes.recipe_spec_of_arguments` and `recipe_spec_of_output` with host tests of each refusal, and the evaluator that hashes each recipe through it; the catalog declaration of the system written by the build (`build/catalog.lex` and `build/catalog_release.lex`) pointing `catalog.c.module(path)` to `c_builder`; the real `c_builder` module (`src/modules/system/c_builder`) exporting `build(inputs, arguments)` and chaining `c_compiler` and `assemble` in zero-grant child call hosts; source-tree ingestion (`recipes.put_memory`, `recipes.ingest_tree`), `recipes.build_lexicon`, `recipes.provenance`, and verified module delivery (`recipes.read_output`, `recipes.deliver_module`) in `console`; and the QUIC UDP:5010 object cache client and server.
+Built: the lexicon `src/outside/lexicons/collatz` (`lexicon.lex`, `pins.lex`, `collatz.c`) and the host test of layer 1 with its refusals; one identity for a recipe: `here()` a tree and `module(...)` a module file as typed values (`Tree_Ref`, `Module_Ref`), the conversion `plans_recipes.recipe_spec_of_arguments` and `recipe_spec_of_output` with host tests of each refusal, and the evaluator that hashes each recipe through it; the catalog declaration of the system written by the build (`build/catalog.lex` and `build/catalog_release.lex`) pointing `catalog.c.module(source, path)` to `c_builder`; the real `c_builder` module (`src/modules/system/c_builder`) exporting `build(inputs, arguments)` and chaining `c_compiler` and `assemble` in zero-grant child call hosts; source-tree ingestion (`recipes.put_memory`, `recipes.ingest_tree`), `recipes.build_lexicon`, `recipes.provenance`, and verified module delivery (`recipes.read_output`, `recipes.deliver_module`) in `console`; and the QUIC UDP:5010 object cache client and server.
 
 Left: a local realisation signed with the key of the principal, and the two-machine QEMU test building `collatz`, caching it, and pulling it with `Cache_Only`: each an entry of `ROADMAP.md`.

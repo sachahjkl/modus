@@ -2,7 +2,7 @@
 
 The external sources of this repository are declared in `lexicon.lex` and pinned in `pins.lex`, the two files that `lexicons.update` reads and writes on modus. Until modus resolves and fetches over HTTPS ([../features/sources_over_https.md](../features/sources_over_https.md)), the host does those two steps: `modustool pins update` resolves a declared input on the host, and Nix fetches the pinned tree for the build.
 
-The terms Pin, Declaration input, Source module and Catalog declaration are in [`docs/glossary/code.md`](../../../docs/glossary/code.md); Host catalog and Canonical pins form are in the same file.
+The terms Pin, Declaration input, Source module and Catalog declaration are in [`docs/glossary/code.md`](../../../docs/glossary/code.md); Canonical pins form is in the same file.
 
 ## Purpose
 
@@ -25,14 +25,14 @@ A source of another lexicon (`lexpkgs`, and later the Odin fork and the C works 
 ```
 lexicon {
   inputs = {
-    lexpkgs = catalog.github.source(repository = "sachahjkl/lexpkgs", branch = "main"),
+    lexpkgs = github("sachahjkl/lexpkgs", branch = "main"),
   },
 }
 ```
 
-What changes: in a lexicon, `catalog.github.source(repository = …)` becomes the source function `github("owner/repository", …)`, a name of the evaluation, and a call with no reference follows the default branch ([../features/lexicon_inputs.md](../features/lexicon_inputs.md), "An input names where it comes from").
+`github` is a source function, a name of the evaluation ([../features/lexicon_inputs.md](../features/lexicon_inputs.md), "An input names where it comes from"). What changes: a call with no reference follows the default branch, which the host tier does not resolve yet.
 
-`catalog.github.source` takes `repository` and exactly one of four references:
+`github` takes the repository and exactly one of four references:
 
 | Argument | The input follows | Moves at `pins update` |
 |---|---|---|
@@ -42,15 +42,15 @@ What changes: in a lexicon, `catalog.github.source(repository = …)` becomes th
 | `commit = "<40 hexadecimal digits>"` | one commit | never |
 
 - **A version pattern** holds `{version}` once, with literal text around it. `{version}` matches one or more groups of decimal digits joined by `.`, and versions compare group by group as numbers. A tag that does not match (a release candidate such as `v1.2-rc1`) is not a candidate. A pattern that no tag matches is refused with a sentence that names the pattern and the address.
-- **One named argument for each kind of reference**, not one `reference` text. The reader of the declaration sees whether an input moves, and the resolver never has to guess whether a name is a branch or a tag. A call with no reference or with two is refused at `pins check`, with the name of the input. This replaces the argument `reference` that [../features/sources_over_https.md](../features/sources_over_https.md) had first.
+- **One named argument for each kind of reference**, not one `reference` text. The reader of the declaration sees whether an input moves, and the resolver never has to guess whether a name is a branch or a tag. A call with two is refused by the evaluator, which names the two; a call with no reference is refused at `pins check`, with the name of the input. This replaces the argument `reference` that [../features/sources_over_https.md](../features/sources_over_https.md) had first.
 
 ### A short name for a host: a function of Lex
 
-tack, a pinning tool for Nix, has shorturls: `github:owner/repo`, and aliases that the user defines (`mine = "gh:me/{path}"`). Here the catalog function is the short form of the host, and a `let` function is the alias that the user defines:
+tack, a pinning tool for Nix, has shorturls: `github:owner/repo`, and aliases that the user defines (`mine = "gh:me/{path}"`). Here the source function is the short form of the host, and a `let` function is the alias that the user defines:
 
 ```
 let
-  mine = (name, branch) => catalog.github.source(repository = "sachahjkl/" + name, branch = branch),
+  mine = (name, branch) => github("sachahjkl/" + name, branch = branch),
 in
 lexicon { inputs = { lexpkgs = mine("lexpkgs", "main") } }
 ```
@@ -59,12 +59,11 @@ The evaluator checks the call: a wrong argument name is an `Argument_Unknown` er
 
 ### How the host reads `lexicon.lex`
 
-The tool evaluates `lexicon.lex` with the one evaluator (`lex_evaluator.declaration_evaluate`), in mode `declaration`, and forces only the field `inputs`. The name `catalog` is bound to the host catalog: a source of Lex that the tool holds, whose source functions each give a source record (`{ kind = "github", repository, branch, tag, commit, newest_tag }`) and do nothing else. The record crosses into the tool as the canonical output of the evaluation, and the tool converts each field at one border: the text `kind` to the enum of the source kinds, the four references to the enum of the reference kinds.
+The tool evaluates `lexicon.lex` with the one evaluator (`lex_evaluator.declaration_evaluate`), in mode `declaration`, with no binding, and forces only the field `inputs`. Each source function gives an input source, the record of its kind and of the arguments that the call gives (`{ kind = "github", repository, branch }`), and does nothing else. The record crosses into the tool as the canonical output of the evaluation, and the tool converts each field at one border: the text `kind` to the enum of the source kinds, the four references to the enum of the reference kinds.
 
 - **Why the evaluator, not a reader of the syntax tree.** A `let` alias, a `with` and a function call are the forms that make a short name possible. Only the evaluator gives their value.
-- **Why a host catalog.** The catalog declaration of modus has no source module yet. The host catalog gives the same functions with the same arguments, so `lexicon.lex` does not change when the native catalog comes.
 - **The kind is a text, not a member.** A member of an enum is not a value that the canonical output of an evaluation holds.
-- The host tier knows `catalog.github.source` only. An input that is no source record (`catalog`, `follow(…)`) is refused. `catalog.git.source`, `catalog.archive.source` and `catalog.github.release` come when a declared input needs them.
+- The host tier resolves `github` only. An input of another kind (`git`, `archive`, `github_release`) is refused with the kind; an input that is no input source is refused, and `catalog` is no name of a declaration.
 
 ### The canonical pins form
 
@@ -148,6 +147,6 @@ With no network: `lexicon.lex` evaluates and each input names one reference of a
 
 ## State
 
-Built: `lexicon.lex` and `pins.lex` at the root with the input `lexpkgs`; the contract package `lexicon_pins` (the typed pins, the one reader of the evaluation of `pins.lex`, the writers of the canonical text and of the canonical output), which the tool and the service `lexicons` share; the package `tools/modustool/pins` (the host catalog, the read of both files through the evaluator, the rules of the host tier, the tree hash of a folder, `pins update` and `pins check`); `pins check` in `modustool check static`; the Nix reader and its check `pins-reader`, and `lexpkgsSource` in `flake.nix`; the cut of a large folder in `tree_hash`, which the freeze of the storage service and the tool share.
+Built: `lexicon.lex` and `pins.lex` at the root with the input `lexpkgs`; the contract package `lexicon_pins` (the typed pins, the one reader of the evaluation of `pins.lex`, the writers of the canonical text and of the canonical output), which the tool and the service `lexicons` share; the package `tools/modustool/pins` (the read of both files through the evaluator, the rules of the host tier, the tree hash of a folder, `pins update` and `pins check`); `pins check` in `modustool check static`; the Nix reader and its check `pins-reader`, and `lexpkgsSource` in `flake.nix`; the cut of a large folder in `tree_hash`, which the freeze of the storage service and the tool share.
 
 Left: `lexicons.update` on modus moves the tree of a pin and keeps its commit, until the resolve of the source functions writes both; the sources of `flake.nix` that move to `lexicon.lex` (the Odin fork, the C works of `src/outside`, the fonts), the other source kinds when an input needs them, and the native tier of [../features/sources_over_https.md](../features/sources_over_https.md), which reads the same two files.

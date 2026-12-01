@@ -101,14 +101,14 @@ L2_Field_Dep :: struct {
 
 @(private = "file")
 L2_Dep :: struct {
-	by_hash:         bool,
+	in_tree:         bool, // The file is of the tree target_hash; else of the folder of the loader.
 	whole_accessed:  bool,
 	shape_inspected: bool,
 	has_closure:     bool,
 	pending_advance: bool,
 	path_off:        u32,
 	path_len:        u32,
-	target_hash:     blake3.Hash, // Used when by_hash == true.
+	target_hash:     blake3.Hash, // The tree of the file, when in_tree.
 	file_hash:       blake3.Hash, // BLAKE3 of imported source bytes.
 	pending_hash:    blake3.Hash, // Staged during validation; committed only if all deps validate.
 	root_shape_hash: u64,
@@ -520,6 +520,14 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 		}
 		return true, false
 	case .Record_Literal, .Record_With:
+		// An input value hashes as its reference, as the output writes it.
+		if referenced := decl_reference_of_value(ws, value); referenced >= 0 {
+			tree := ws.declarations[referenced].tree
+			hasher_put_u8(h, u8(declaration_eval.Value_Tag.Declaration_Ref))
+			blake3.hasher_update(h, tree[:])
+			hasher_put_u32(h, 0)
+			return true, false
+		}
 		shape_id, sok := lazy_record_base_shape(&ws.evaluation, value)
 		if !sok {
 			return false, false
@@ -720,20 +728,11 @@ field_dep_name :: #force_inline proc "contextless" (cache: ^Query_Cache, fdep: L
 }
 
 @(private = "file")
-entry_contains_import :: proc "contextless" (cache: ^Query_Cache, entry: ^L2_Entry, by_hash: bool, path: string, target_hash: blake3.Hash) -> bool {
+entry_contains_import :: proc "contextless" (cache: ^Query_Cache, entry: ^L2_Entry, in_tree: bool, path: string, tree: blake3.Hash) -> bool {
 	deps := cache.l2_deps[int(entry.deps_off):int(entry.deps_off) + int(entry.dep_count)]
 	for d in deps {
-		if d.by_hash != by_hash {
-			continue
-		}
-		if by_hash {
-			if d.target_hash == target_hash {
-				return true
-			}
-		} else {
-			if dep_path_text(cache, d) == path {
-				return true
-			}
+		if d.in_tree == in_tree && (!in_tree || d.target_hash == tree) && dep_path_text(cache, d) == path {
+			return true
 		}
 	}
 	return false
@@ -753,11 +752,13 @@ l2_entry_validate :: proc "contextless" (
 	for &dep in deps {
 		src: string
 		found: bool
-		if dep.by_hash {
-			if config.loader.load_hash == nil {
+		if dep.in_tree {
+			if config.loader.load_tree_file == nil {
 				return false
 			}
-			src, found = config.loader.load_hash(config.loader.data, dep.target_hash)
+			lookup: declaration_eval.Tree_File_Lookup
+			src, lookup = config.loader.load_tree_file(config.loader.data, dep.target_hash, dep_path_text(cache, dep))
+			found = lookup == .Found
 		} else {
 			if config.loader.load_path == nil {
 				return false
@@ -818,7 +819,7 @@ l2_entry_validate :: proc "contextless" (
 		}
 		for i in 0 ..< ws.import_count {
 			imp := ws.imports[i]
-			if !entry_contains_import(cache, entry, imp.by_hash, imp.path, imp.hash) {
+			if !entry_contains_import(cache, entry, imp.in_tree, imp.path, imp.tree) {
 				return false
 			}
 		}
@@ -863,9 +864,7 @@ l2_store_entry :: proc "contextless" (
 	need_fields := 0
 	for i in 0 ..< ws.import_count {
 		imp := ws.imports[i]
-		if !imp.by_hash {
-			need_bytes += len(imp.path)
-		}
+		need_bytes += len(imp.path)
 		if i < cache.tracker_count {
 			ti := &cache.tracker_imports[i]
 			if !ti.whole_accessed {
@@ -898,18 +897,16 @@ l2_store_entry :: proc "contextless" (
 	for i in 0 ..< ws.import_count {
 		imp := ws.imports[i]
 		dep := L2_Dep {
-			by_hash     = imp.by_hash,
-			target_hash = imp.hash,
+			in_tree     = imp.in_tree,
+			target_hash = imp.tree,
 			file_hash   = blake3.hash(transmute([]u8)imp.source),
 		}
-		if !imp.by_hash {
-			poff, pok := l2_alloc_bytes(cache, transmute([]u8)imp.path)
-			if !pok {
-				return false
-			}
-			dep.path_off = poff
-			dep.path_len = u32(len(imp.path))
+		poff, pok := l2_alloc_bytes(cache, transmute([]u8)imp.path)
+		if !pok {
+			return false
 		}
+		dep.path_off = poff
+		dep.path_len = u32(len(imp.path))
 		// Check whether this import's root value is a directly owned Lazy_Record.
 		owns_record := false
 		if imp.root_value.kind == .Record_Literal {

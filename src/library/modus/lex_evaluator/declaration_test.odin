@@ -180,12 +180,12 @@ declaration_cycle_detection :: proc(t: ^testing.T) {
 	testing.expect(t, !res.ok)
 	testing.expect_value(t, res.failure_kind, declaration_eval.Failure_Kind.Cycle_Detected)
 
-	// Cross-declaration hash cycle.
+	// Cross-declaration cycle: the lexicon of each tree is the other.
 	ha, ha_lit := hash_literal_of("decl_a")
 	hb, hb_lit := hash_literal_of("decl_b")
 	hash_entries := [2]declaration_eval.Bundle_Input_Entry {
-		{kind = .Declaration_Hash, hash = ha, content = strings.concatenate({"declaration(", hb_lit, ")"}, context.temp_allocator)},
-		{kind = .Declaration_Hash, hash = hb, content = strings.concatenate({"declaration(", ha_lit, ")"}, context.temp_allocator)},
+		{kind = .Tree_File, hash = ha, path = "lexicon.lex", content = strings.concatenate({"declaration(", hb_lit, ")"}, context.temp_allocator)},
+		{kind = .Tree_File, hash = hb, path = "lexicon.lex", content = strings.concatenate({"declaration(", ha_lit, ")"}, context.temp_allocator)},
 	}
 	written, berr = declaration_eval.bundle_write(bundle_buf[:], hash_entries[:])
 	testing.expect_value(t, berr, declaration_eval.Bundle_Refusal.None)
@@ -362,9 +362,9 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 		"}\n",
 	}, context.temp_allocator)
 
-	wren_source := strings.concatenate({"{\n  lib = module(", nasm_lit, "),\n  broken = 1 / 0,\n}\n"}, context.temp_allocator)
+	wren_source := strings.concatenate({"lexicon {\n  outputs = {\n    lib = module(", nasm_lit, "),\n    broken = 1 / 0,\n  },\n}\n"}, context.temp_allocator)
 
-	catalog_source := strings.concatenate({
+	toolset_source := strings.concatenate({
 		"{\n",
 		"  odin = {\n",
 		"    builder = module(", odin_lit, "),\n",
@@ -388,20 +388,20 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 		"lexicon {\n",
 		"  source = here(),\n",
 		"  inputs = {\n",
-		"    modus = catalog,\n",
+		"    modus = toolset,\n",
 		"    gt = follow(publisher = keys.gui_toolkit, name = \"gui_toolkit\"),\n",
-		"    tool_src = catalog.git.source(address = \"https://example.invalid/tool\", branch = \"main\"),\n",
+		"    tool_src = toolset.git.source(address = \"https://example.invalid/tool\", branch = \"main\"),\n",
 		"    pinned_gt_tree = pins.gt.tree,\n",
 		"    pinned_tool_tree = pins.tool.tree,\n",
 		"  },\n",
 		"  outputs = {\n",
-		"    default = catalog.odin.module(\"src/modules/server\"),\n",
-		"    tools = catalog.odin.module(\"tools/modustool\"),\n",
+		"    default = toolset.odin.module(\"src/modules/server\"),\n",
+		"    tools = toolset.odin.module(\"tools/modustool\"),\n",
 		"    wren_lib = wren.lib,\n",
 		"    unused_broken = 1 / 0,\n",
 		"  },\n",
 		"  development = {\n",
-		"    modules = [catalog.odin.builder, catalog.nasm],\n",
+		"    modules = [toolset.odin.builder, toolset.nasm],\n",
 		"    stores = [store(\"kernel\", .Read | .Write)],\n",
 		"  },\n",
 		"}\n",
@@ -410,11 +410,11 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 	plan_source := strings.concatenate({
 		"// Real system plan.lex declaration.\n",
 		"let\n",
-		"  custom_catalog = catalog with { nasm = module(", odin_lit, ") },\n",
+		"  custom_toolset = toolset with { nasm = module(", odin_lit, ") },\n",
 		"in\n",
 		"plan {\n",
 		"  substitution = { mode = .Verify },\n",
-		"  modules = [custom_catalog.nasm, module(", nasm_lit, ")],\n",
+		"  modules = [custom_toolset.nasm, module(", nasm_lit, ")],\n",
 		"  settings = { font = .spleen, keyboard_layout = .french },\n",
 		"}\n",
 	}, context.temp_allocator)
@@ -423,7 +423,7 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 	bundle_buf: [8192]u8
 	entries := [2]declaration_eval.Bundle_Input_Entry {
 		{kind = .File_Path, path = "pins.lex", content = pins_source},
-		{kind = .Declaration_Hash, hash = wren_decl_hash, content = wren_source},
+		{kind = .Tree_File, hash = wren_decl_hash, path = "lexicon.lex", content = wren_source},
 	}
 	b_written, b_err := declaration_eval.bundle_write(bundle_buf[:], entries[:], true, here_hash)
 	testing.expect_value(t, b_err, declaration_eval.Bundle_Refusal.None)
@@ -431,7 +431,7 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 	bundle_slice := bundle_buf[:b_written]
 
 	bindings := [2]Declaration_Binding {
-		{name = "catalog", kind = .Lex_Source, source = catalog_source},
+		{name = "toolset", kind = .Lex_Source, source = toolset_source},
 		{name = "keys", kind = .Lex_Source, source = keys_source},
 	}
 	cfg := Declaration_Config {
@@ -502,7 +502,7 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 
 	// Check that `with` overrode `nasm` to `odin_hash` in plan.modules[0].
 	plan_mods := declaration_evaluate(ws, plan_source, "modules", cfg)
-	testing.expect(t, plan_mods.ok && plan_mods.value.kind == .List)
+	testing.expectf(t, plan_mods.ok && plan_mods.value.kind == .List, "the modules of the plan: %v %q at %d:%d", plan_mods.failure_kind, plan_mods.detail, plan_mods.line, plan_mods.column)
 	mod_items := list_items_of(&ws.evaluation, plan_mods.value)
 	testing.expect_value(t, len(mod_items), 2)
 	if len(mod_items) == 2 {
@@ -520,19 +520,18 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 	testing.expect_value(t, blake3.hash(out_a[declaration_eval.OUTPUT_HEADER_BYTES:len_a]), blake3.hash(out_b[declaration_eval.OUTPUT_HEADER_BYTES:len_b]))
 }
 
-// declaration takes a tree: declaration(here()) reads the declaration of
-// the source tree, as the guides show it, and the hash of one exact
-// declaration still names one. A module file and a text name no
-// declaration, and are refused.
+// declaration takes a tree: declaration(here()) reads the lexicon of the
+// source tree, and its value is the outputs of that lexicon. A module file
+// and a text name no tree, and are refused.
 @(test)
 a_declaration_is_read_from_a_tree :: proc(t: ^testing.T) {
 	ws := new_workspace()
 	here_hash, _ := hash_literal_of("the source tree of a lexicon")
 	_, module_lit := hash_literal_of("a module file")
-	declaration_source := "{\n  name = \"kernel\",\n}\n"
+	declaration_source := "lexicon {\n  outputs = {\n    name = \"kernel\",\n  },\n}\n"
 	bundle_buf: [4096]u8
 	entries := [1]declaration_eval.Bundle_Input_Entry {
-		{kind = .Declaration_Hash, hash = here_hash, content = declaration_source},
+		{kind = .Tree_File, hash = here_hash, path = "lexicon.lex", content = declaration_source},
 	}
 	written, bundle_refusal := declaration_eval.bundle_write(bundle_buf[:], entries[:], true, here_hash)
 	testing.expect_value(t, bundle_refusal, declaration_eval.Bundle_Refusal.None)
@@ -795,28 +794,28 @@ declaration_shape_hash_index_and_overlay_compaction :: proc(t: ^testing.T) {
 a_dotted_call_into_a_binding_takes_its_defaults :: proc(t: ^testing.T) {
 	ws := new_workspace()
 	bindings := [2]Declaration_Binding {
-		{name = "catalog", kind = .Lex_Source, source = "{ source = (repository: Text, branch: Text = \"main\", tag: Text = \"\") => { repository = repository, branch = branch, tag = tag } }"},
+		{name = "hosts", kind = .Lex_Source, source = "{ source = (repository: Text, branch: Text = \"main\", tag: Text = \"\") => { repository = repository, branch = branch, tag = tag } }"},
 		{name = "captured", kind = .Lex_Source, source = "let d = \"main\" in { source = (r: Text, b: Text = d) => b }"},
 	}
 	cfg := Declaration_Config{bindings = bindings[:], stack_bytes = DECL_TEST_STACK}
 
 	// The required parameter omitted: the refusal names it.
-	res := declaration_evaluate(ws, "catalog.source(branch = \"dev\")", "branch", cfg)
+	res := declaration_evaluate(ws, "hosts.source(branch = \"dev\")", "branch", cfg)
 	testing.expectf(t, !res.ok && res.failure_kind == .Type_Error && ws.evaluation.refusal.refusal == .Argument_Missing && ws.evaluation.refusal.field == "repository", "omitted: %v %v %q", res.failure_kind, ws.evaluation.refusal.refusal, ws.evaluation.refusal.field)
 	// An annotation that the given value breaks.
-	res = declaration_evaluate(ws, "catalog.source(repository = \"a/b\", tag = 1)", "tag", cfg)
+	res = declaration_evaluate(ws, "hosts.source(repository = \"a/b\", tag = 1)", "tag", cfg)
 	testing.expectf(t, !res.ok && res.failure_kind == .Type_Error && ws.evaluation.refusal.refusal == .Parameter_Kind && ws.evaluation.refusal.field == "tag", "annotation: %v %v %q", res.failure_kind, ws.evaluation.refusal.refusal, ws.evaluation.refusal.field)
 	// Too many positional arguments: the host refuses the call.
-	res = declaration_evaluate(ws, "catalog.source(\"a/b\", \"x\", \"y\", \"z\")", "tag", cfg)
-	testing.expectf(t, !res.ok && res.failure_kind == .Type_Error && ws.host_failure_kind == .Type_Error && res.detail == "catalog.source", "too many: %v %v %q", res.failure_kind, ws.host_failure_kind, res.detail)
+	res = declaration_evaluate(ws, "hosts.source(\"a/b\", \"x\", \"y\", \"z\")", "tag", cfg)
+	testing.expectf(t, !res.ok && res.failure_kind == .Type_Error && ws.host_failure_kind == .Type_Error && res.detail == "hosts.source", "too many: %v %v %q", res.failure_kind, ws.host_failure_kind, res.detail)
 	// A given argument wins over its default.
-	res = declaration_evaluate(ws, "catalog.source(repository = \"a/b\", branch = \"dev\")", "branch", cfg)
+	res = declaration_evaluate(ws, "hosts.source(repository = \"a/b\", branch = \"dev\")", "branch", cfg)
 	testing.expect(t, res.ok && res.value.kind == .Text && value_text(&ws.evaluation, res.value) == "dev")
 
 	// Omitted by name and by position: the defaults, not absent values.
-	res = declaration_evaluate(ws, "catalog.source(repository = \"a/b\")", "branch", cfg)
+	res = declaration_evaluate(ws, "hosts.source(repository = \"a/b\")", "branch", cfg)
 	testing.expectf(t, res.ok && res.value.kind == .Text && value_text(&ws.evaluation, res.value) == "main", "named: ok=%v kind=%v", res.ok, res.value.kind)
-	res = declaration_evaluate(ws, "catalog.source(\"a/b\")", "tag", cfg)
+	res = declaration_evaluate(ws, "hosts.source(\"a/b\")", "tag", cfg)
 	testing.expectf(t, res.ok && res.value.kind == .Text && value_text(&ws.evaluation, res.value) == "", "positional: ok=%v kind=%v", res.ok, res.value.kind)
 	// A default that names a let of its declaration.
 	res = declaration_evaluate(ws, "{ b = captured.source(\"a/b\") }", "b", cfg)

@@ -83,6 +83,7 @@ course_building_film_scenario_cues_and_slides :: proc(t: ^testing.T) {
 	calc_objects := [?]build.Module_File{
 		{name = "main.c", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_MAIN_C)},
 		{name = "lexicon.lex", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_LEXICON_LEX)},
+		{name = "pins.lex", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_PINS_LEX)},
 	}
 	here_hash, here_ok := tutorial_tree_hash_of(calc_objects[:], nil)
 	testing.expect(t, here_ok, "calc lexicon tree hashes cleanly into content tree")
@@ -94,7 +95,7 @@ course_building_film_scenario_cues_and_slides :: proc(t: ^testing.T) {
 		"    host       = module(blake3:", strings.repeat("4", 64, context.temp_allocator), "),\n",
 		"  },\n}\n",
 	}, context.temp_allocator)
-	recipe_hash, recipe_ok := tutorial_evaluate_lexicon_recipe(COURSE_BUILDING_CALC_LEXICON_LEX, here_hash, fake_catalog)
+	recipe_hash, recipe_ok := tutorial_evaluate_lexicon_recipe(COURSE_BUILDING_CALC_LEXICON_LEX, COURSE_BUILDING_CALC_PINS_LEX, here_hash, fake_catalog)
 	testing.expect(t, recipe_ok, "calc lexicon.lex evaluates outputs.default to a Recipe_Ref")
 	testing.expect(t, recipe_hash != {}, "calc lexicon.lex recipe hash is non-zero")
 

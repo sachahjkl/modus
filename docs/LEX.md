@@ -275,13 +275,14 @@ Declarations describe a whole system, session, or lexicon as one lazy value in a
 | Form | Meaning in mode `declaration` |
 |---|---|
 | `module(blake3:...)` | Exact content-addressed module reference |
-| `declaration(here())`, `declaration(blake3:...)` | Loads a declaration tree from the read-only bundle: a tree reference, or the hash of one exact declaration. A module file or a text is refused |
-| `import("path.lex")` | Loads a relative `.lex` file inside the current tree; refuses `..`, leading `/`, `\\`, and non-`.lex` paths |
+| `declaration(here())`, `declaration(blake3:...)` | The lexicon of a tree, its `lexicon.lex`, from the tree source of the evaluation: its value is the outputs of the lexicon. A module file or a text is refused, and a tree that the tree source does not hold stops with `Tree_Absent` |
+| `import("path.lex")` | Loads a relative `.lex` file inside the tree of the declaration whose text holds the call; refuses `..`, leading `/`, `\\`, and non-`.lex` paths |
 | `recipe(module(blake3:...), args)` | Lazy build value. The builder is a module file; a bare hash is refused. Each field of `args` that is a tree reference or a module file is an input under its name; the other fields are the arguments; an integer `source_date` of 0 or more is the date of the recipe. Its `recipe_hash` binds the builder, the output kind (a tree), the date, the inputs sorted by name, and the argument record. A bare hash, a tree or module file below the first level, and a `source_date` that is not such an integer are refused with `Recipe_Refused` and the words of the refusal |
 | `plan { ... }` | Tagged plan record consumed by the `plans` service |
 | `lexicon { ... }` | Tagged lexicon record with `source`, `inputs`, `outputs`, and `development` |
+| `github("owner/repository", branch = …)`, `git("https://…", …)`, `archive("https://…")`, `github_release("owner/repository", tag = …, file = …)` | An input source: the record of its kind and its arguments. A call with more than one of `branch`, `tag`, `commit` and `newest_tag` is refused. The evaluation reaches no network: the pin of the input gives its tree |
 | `follow(publisher, name)` | Release pointer input signed by a trusted publisher key from `keys` |
-| `here()` | A tree reference (`Tree_Ref`): the tree hash of the current lexicon source tree |
+| `here()` | A tree reference (`Tree_Ref`): the tree of the declaration whose text holds the call |
 | `store(name, .Read \| .Write)` | Store access grant declared in the development field of a lexicon or a plan |
 
 ### Writing a lexicon (`lexicon.lex`) and its pins (`pins.lex`)
@@ -293,20 +294,28 @@ A lexicon tree contains `lexicon.lex`, `pins.lex`, and its source files. Its con
 lexicon {
   source = here(),
   inputs = {
-    modus = catalog,
-    gt    = follow(publisher = keys.gui_toolkit, name = "gui_toolkit"),
-    tool  = catalog.git.source(address = "https://example.org/tool", branch = "main"),
+    modus = github("sachahjkl/modus", newest_tag = "v{version}"),
+    gt    = github("sachahjkl/gui_toolkit", branch = "main"),
+    tool  = git("https://example.org/tool", branch = "main"),
   },
   outputs = {
     default = gt.window_app(here()),
-    tools   = recipe(catalog.odin_builder, { target = "tools", src = here() }),
+    tools   = modus.catalog.c.module(here(), "tools/main.c"),
   },
   development = {
-    modules = [catalog.odin, catalog.nasm, catalog.qemu],
+    modules = [modus.catalog.modules.host],
     stores  = [store("kernel", .Read | .Write)],
   },
 }
 ```
+
+The names of a lexicon (`src/md/features/lexicon_inputs.md`, "The names of a lexicon"):
+
+- **The name of an input** gives the value of the input: the lexicon that its pin names, whose value is its outputs. `gt.window_app` reads the output `window_app` of the lexicon of the pin of `gt`; `gt.outputs` is refused with `Outputs_Read`.
+- **`inputs`** gives the record of the input values; `inputs.gt` and `gt` are one value. `gt.inputs` gives the input values of `gt`, and `gt.source` its tree.
+- **The reserved names.** An input named as a name of the evaluation (`github`, `here`, `declaration`, `import`, `lexicon`, …) or `inputs` is refused with `Input_Name_Reserved`; an output named `inputs`, `source` or `outputs` with `Output_Name_Reserved`.
+- **`catalog` is no name of a declaration.** It is the catalog of the machine, which only the console reads. A lexicon reads the catalog of its input `modus`: `modus.catalog`.
+- **Only what is read is reached.** `gt.window_app` reads the pin and the tree of `gt`, never those of `tool`. An input with no pin is refused with `Input_Not_Pinned`, and a pin with no input with `Pin_Not_Declared`.
 
 `pins.lex` lives beside `lexicon.lex` and holds the pins in one canonical form: one pin for each input, in the byte order of the names, one field for each line, in the byte order of the field names. `lexicons.update` and `modustool pins update` write it; a hand-edited hash still fails against the tree that a fetch reads.
 
@@ -498,6 +507,12 @@ error: Rectangle has no field widht; its fields are x, y, width, height
 | `Import_Path_Refused` / `Import_Not_Found` | `import("../other.lex")` or `import("missing.lex")` | Path escapes tree, lacks `.lex` suffix, or is absent from the input bundle | Use a relative path inside the tree ending in `.lex` and include it in the lexicon tree |
 | `Pool_Exhausted` (`Calls_Full`, `Lists_Full`, `With_Pairs_Full`, `Imports_Full`) | Too many calls, list items, `with` pairs, or imported files in one evaluation | Fixed zero-allocation workspace pool filled | Reduce collection size or split the declaration |
 | `Recipe_Refused` | `recipe(module(blake3:...), { source = blake3:... })` | The arguments of a recipe do not convert to the record of the service `recipes`; the detail gives the words of the refusal | Give each input as `here()` or `module(...)` at the first level of the arguments, and `source_date` as an integer of 0 or more |
+| `Tree_Absent` | `modus.catalog` with a pin of `modus` whose tree the tree source does not hold | The evaluation reached a tree that its tree source does not hold; the detail is its hash, the place the input | Give the tree to the tree source, or fetch it and evaluate again |
+| `Input_Not_Pinned` | `inputs = { gt = github("o/gt", branch = "main") }` with no pin of `gt` | An input source has no pin in `pins.lex` | Run `lexicons.update`, or `modustool pins update` on the host |
+| `Pin_Not_Declared` | a pin `old` in `pins.lex` and no input `old` | A pin names no input of its lexicon | Remove the pin with `lexicons.update` |
+| `Input_Name_Reserved` | `inputs = { here = … }` | An input has the name of a name of the evaluation, or `inputs` | Give the input another name |
+| `Output_Name_Reserved` | `outputs = { source = here() }` | An output is named `inputs`, `source` or `outputs`, which a reference reads apart from its outputs | Give the output another name; `x.source` gives the tree |
+| `Outputs_Read` | `gt.outputs.window` | The value of a lexicon is its outputs | Read `gt.window` |
 | `Unserializable_Value` | Declaration evaluating to a bare `Function` | Requested output cannot cross the canonical declaration border | Select a concrete field (integer, boolean, text, hash, list, record, plan, or lexicon) |
 
 ## 8. Frequent tasks reference
@@ -521,7 +536,7 @@ error: Rectangle has no field widht; its fields are x, y, width, height
 | Inspect a plan grant difference without applying | `plans.difference(system)` |
 | Apply a plan after trusted-display approval | `plans.apply(system)` |
 | Roll back to the previous or numbered applied plan | `plans.rollback()`, `plans.rollback(4)` |
-| Read a lexicon from the current source tree | `kernel = declaration(here())` |
+| Read the outputs of the lexicon of the current source tree | `kernel = declaration(here())` |
 | Build default or named lexicon output with verification | `recipes.build(kernel)`, `recipes.build(kernel.tools, substitution = { mode = .Verify })` |
 | Install a lexicon module into `module_files` in one step | `lexicons.install("db_browser")`, `lexicons.install("db_browser", "verify")` |
 | Start a boot-image module or installed disk process | `start("notes")`, `start("db_browser", "<hash>")`, `start("db_browser")` |
@@ -544,9 +559,9 @@ nix develop -c modustool lex eval pins.lex --json | jq .
 - **`modustool lex lint <file>...`:** Checks each file without evaluating effects and prints `path:line:column: severity: kind: message` diagnostics, exiting with status 1 when any diagnostic is found. Checked conditions:
   - **Errors:** malformed tokens (unterminated strings, unrecognized bytes, malformed `blake3:...` hashes), parse errors, duplicate record fields, and empty or non-callable `|>` targets.
   - **Warnings:** empty or comment-only files, unused `let` bindings, shadowed `let` bindings, redundant parentheses (`((expr))` or single-atom `(atom)`), empty records (`{}`), and empty lists (`[]`).
-- **`modustool lex eval <file> [--json]`:** Evaluates the file in mode `declaration` with the evaluator of modus, forces each field, and prints the value on one line: in Lex notation, or, with `--json`, as its JSON projection. `import("path.lex")` reads a file of the folder of the file; `here()`, `catalog` and `declaration(blake3:...)` have no value on the host, and the command prints the refusal of the evaluator, with its place, and exits with status 1. The JSON projection:
+- **`modustool lex eval <file> [--json]`:** Evaluates the file in mode `declaration` with the evaluator of modus, forces each field, and prints the value on one line: in Lex notation, or, with `--json`, as its JSON projection. `import("path.lex")` reads a file of the folder of the file, and an input reads the `pins.lex` beside it; `here()` has no value on the host, `catalog` none in a declaration, and the host holds no tree, so `declaration(blake3:...)` and an input stop with `Tree_Absent`; and the command prints the refusal of the evaluator, with its place, and exits with status 1. The JSON projection:
   - A record is an object with its fields in the byte order of their names, a list an array, a text a string, a boolean `true` or `false`.
   - An integer within ±9007199254740991 (2^53 − 1, the largest integer that every JSON reader keeps exactly) is a number; past it, `{"$integer": "<decimal>"}`. An integer with a unit is always `{"$integer": "64", "$unit": "MiB"}`.
-  - Each other kind is an object with one `$` key, which no field name of Lex can be: `{"$member": "Read"}`, `{"$hash": "blake3:..."}`, `{"$module": "blake3:..."}`, `{"$tree": "blake3:..."}`, `{"$follow": {"name": ..., "publisher": ...}}`, `{"$store": {"name": ..., "rights": [...]}}`, `{"$recipe": {"arguments": ..., "builder": ..., "recipe": ...}}`, `{"$plan": {...}}`, `{"$lexicon": {...}}`.
+  - Each other kind is an object with one `$` key, which no field name of Lex can be: `{"$member": "Read"}`, `{"$hash": "blake3:..."}`, `{"$module": "blake3:..."}`, `{"$tree": "blake3:..."}`, `{"$follow": {"name": ..., "publisher": ...}}`, `{"$store": {"name": ..., "rights": [...]}}`, `{"$recipe": {"arguments": ..., "builder": ..., "recipe": ...}}`, `{"$plan": {...}}`, `{"$lexicon": {...}}`, `{"$declaration": "blake3:..."}` for an input value.
   - A value that holds a function has no form: the command refuses it.
   - The JSON is computed when a program asks. No JSON file stands beside a `.lex` file.

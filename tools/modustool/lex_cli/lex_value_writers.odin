@@ -283,6 +283,30 @@ lex_write_value :: proc(builder: ^strings.Builder, reader: ^declaration_eval.Out
 			}
 		}
 		strings.write_string(builder, form == .Json ? "}" : " }")
+	case .Declaration_Ref:
+		tree, tree_refusal := declaration_eval.output_read_hash(reader)
+		if tree_refusal != .None {
+			return lex_read_problem(tree_refusal)
+		}
+		override_count, count_refusal := declaration_eval.output_read_u32(reader)
+		if count_refusal != .None {
+			return lex_read_problem(count_refusal)
+		}
+		// An input value with overrides has no written form until the
+		// overrides of a reference exist.
+		if override_count != 0 {
+			return "an input value with overrides has no written form"
+		}
+		switch form {
+		case .Json:
+			strings.write_string(builder, "{\"$declaration\":\"")
+			write_hash(builder, tree)
+			strings.write_string(builder, "\"}")
+		case .Lex:
+			strings.write_string(builder, "declaration(")
+			write_hash(builder, tree)
+			strings.write_byte(builder, ')')
+		}
 	case .Plan, .Lexicon:
 		tag_name := tag == .Plan ? "plan" : "lexicon"
 		switch form {

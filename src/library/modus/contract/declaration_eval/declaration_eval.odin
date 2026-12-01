@@ -7,6 +7,11 @@
 // back either a canonical serialized value or a typed refusal with its source
 // place. Every byte that crosses the border is validated once before use, and
 // every closed set of choices enters through enum_word.member_of_word.
+//
+// The bundle holds the files of the folder of the declaration by path, and
+// the files of each tree that the declaration reaches by the tree hash and
+// the path in the tree (src/md/features/lexicon_inputs.md, "The evaluation
+// of a declaration reference").
 package declaration_eval
 
 import "modus:contract/blake3"
@@ -32,8 +37,15 @@ DECLARATION_PATH_LIMIT :: 256
 
 // What an entry of an input bundle keys on.
 Bundle_Entry_Kind :: enum u8 {
-	File_Path        = 1, // A relative .lex file path inside a tree.
-	Declaration_Hash = 2, // A 32-byte BLAKE3 hash of a declaration tree.
+	File_Path = 1, // A relative .lex path in the folder of the declaration.
+	Tree_File = 2, // The tree hash of a tree and a relative .lex path in it.
+}
+
+// What a lookup of a file of a tree found.
+Tree_File_Lookup :: enum u8 {
+	Found       = 1,
+	File_Absent = 2, // The bundle holds files of the tree, and not this one.
+	Tree_Absent = 3, // The bundle holds no file of the tree.
 }
 
 // Why an input bundle is refused at the border.
@@ -136,17 +148,19 @@ bundle_slot_compare :: proc "contextless" (bytes: []u8, a_idx, b_idx: int) -> in
 	if ak != bk {
 		return ak < bk ? -1 : 1
 	}
-	if ak == u8(Bundle_Entry_Kind.File_Path) {
-		ap_off := int(byte_order.read_u32_little_endian(bytes, a_off + 4))
-		ap_len := int(byte_order.read_u32_little_endian(bytes, a_off + 8))
-		bp_off := int(byte_order.read_u32_little_endian(bytes, b_off + 4))
-		bp_len := int(byte_order.read_u32_little_endian(bytes, b_off + 8))
-		return string_compare(string(bytes[ap_off:ap_off + ap_len]), string(bytes[bp_off:bp_off + bp_len]))
+	if ak == u8(Bundle_Entry_Kind.Tree_File) {
+		ah, bh: blake3.Hash
+		copy(ah[:], bytes[a_off + 20:a_off + 52])
+		copy(bh[:], bytes[b_off + 20:b_off + 52])
+		if order := hash_compare(ah, bh); order != 0 {
+			return order
+		}
 	}
-	ah, bh: blake3.Hash
-	copy(ah[:], bytes[a_off + 20:a_off + 52])
-	copy(bh[:], bytes[b_off + 20:b_off + 52])
-	return hash_compare(ah, bh)
+	ap_off := int(byte_order.read_u32_little_endian(bytes, a_off + 4))
+	ap_len := int(byte_order.read_u32_little_endian(bytes, a_off + 8))
+	bp_off := int(byte_order.read_u32_little_endian(bytes, b_off + 4))
+	bp_len := int(byte_order.read_u32_little_endian(bytes, b_off + 8))
+	return string_compare(string(bytes[ap_off:ap_off + ap_len]), string(bytes[bp_off:bp_off + bp_len]))
 }
 
 @(private)
@@ -213,7 +227,7 @@ bundle_write :: proc "contextless" (
 	}
 	for entry in entries {
 		switch entry.kind {
-		case .File_Path:
+		case .File_Path, .Tree_File:
 			if !declaration_path_valid(entry.path) {
 				return 0, .Bad_Path
 			}
@@ -221,7 +235,6 @@ bundle_write :: proc "contextless" (
 				return 0, .Buffer_Too_Small
 			}
 			total += u64(len(entry.path))
-		case .Declaration_Hash:
 		}
 		if u64(len(entry.content)) > u64(len(destination)) - total {
 			return 0, .Buffer_Too_Small
@@ -247,14 +260,14 @@ bundle_write :: proc "contextless" (
 	for entry, index in entries {
 		offset := BUNDLE_HEADER_BYTES + index * BUNDLE_ENTRY_BYTES
 		destination[offset] = u8(entry.kind)
+		path_offset := u32(cursor)
+		copy(destination[cursor:], entry.path)
+		cursor += len(entry.path)
+		byte_order.write_u32_little_endian(destination, offset + 4, path_offset)
+		byte_order.write_u32_little_endian(destination, offset + 8, u32(len(entry.path)))
 		switch entry.kind {
 		case .File_Path:
-			path_offset := u32(cursor)
-			copy(destination[cursor:], entry.path)
-			cursor += len(entry.path)
-			byte_order.write_u32_little_endian(destination, offset + 4, path_offset)
-			byte_order.write_u32_little_endian(destination, offset + 8, u32(len(entry.path)))
-		case .Declaration_Hash:
+		case .Tree_File:
 			entry_hash := entry.hash
 			copy(destination[offset + 20:offset + 52], entry_hash[:])
 		}
@@ -322,19 +335,22 @@ bundle_validate :: proc "contextless" (bytes: []u8) -> Bundle_Refusal {
 		if !range_fits(content_off, content_len, table_end, len(bytes)) {
 			return .Entry_Out_Of_Bounds
 		}
+		if !range_fits(path_off, path_len, table_end, len(bytes)) {
+			return .Entry_Out_Of_Bounds
+		}
+		path := string(bytes[int(path_off):int(path_off) + int(path_len)])
+		if !declaration_path_valid(path) {
+			return .Bad_Path
+		}
 		switch kind {
 		case .File_Path:
-			if !range_fits(path_off, path_len, table_end, len(bytes)) {
-				return .Entry_Out_Of_Bounds
+			// A file of the folder names no tree: its hash bytes are zero.
+			for value in bytes[offset + 20:offset + 52] {
+				if value != 0 {
+					return .Bad_Reserved
+				}
 			}
-			path := string(bytes[int(path_off):int(path_off) + int(path_len)])
-			if !declaration_path_valid(path) {
-				return .Bad_Path
-			}
-		case .Declaration_Hash:
-			if path_off != 0 || path_len != 0 {
-				return .Bad_Reserved
-			}
+		case .Tree_File:
 		}
 		if index > 0 {
 			cmp := bundle_slot_compare(bytes, index - 1, index)
@@ -388,7 +404,7 @@ bundle_lookup_path :: proc "contextless" (bytes: []u8, path: string) -> (content
 		offset := BUNDLE_HEADER_BYTES + mid * BUNDLE_ENTRY_BYTES
 		kind := bytes[offset]
 		if kind != u8(Bundle_Entry_Kind.File_Path) {
-			// File_Path (1) precedes Declaration_Hash (2).
+			// File_Path (1) precedes Tree_File (2).
 			hi = mid
 			continue
 		}
@@ -414,44 +430,81 @@ bundle_lookup_path :: proc "contextless" (bytes: []u8, path: string) -> (content
 	return "", false
 }
 
-// bundle_lookup_hash finds a declaration entry by BLAKE3 hash in a validated
-// sorted bundle in O(log N) time with zero auxiliary memory.
-bundle_lookup_hash :: proc "contextless" (bytes: []u8, hash: blake3.Hash) -> (content: string, found: bool) {
+// bundle_lookup_tree_file finds the file path of the tree tree in a
+// validated sorted bundle in O(log N) time with zero auxiliary memory, and
+// tells a tree that the bundle does not hold from a file that the tree
+// does not hold.
+bundle_lookup_tree_file :: proc "contextless" (bytes: []u8, tree: blake3.Hash, path: string) -> (content: string, lookup: Tree_File_Lookup) {
 	if len(bytes) < BUNDLE_HEADER_BYTES {
-		return "", false
+		return "", .Tree_Absent
 	}
 	entry_count := byte_order.read_u32_little_endian(bytes, 8)
 	max_entries := (u64(len(bytes)) - u64(BUNDLE_HEADER_BYTES)) / u64(BUNDLE_ENTRY_BYTES)
 	if u64(entry_count) > max_entries {
-		return "", false
+		return "", .Tree_Absent
 	}
+	// The first entry not before (Tree_File, tree, path).
 	lo, hi := 0, int(entry_count)
 	for lo < hi {
 		mid := lo + (hi - lo) / 2
-		offset := BUNDLE_HEADER_BYTES + mid * BUNDLE_ENTRY_BYTES
-		kind := bytes[offset]
-		if kind != u8(Bundle_Entry_Kind.Declaration_Hash) {
-			// File_Path (1) precedes Declaration_Hash (2).
+		if tree_file_slot_compare(bytes, mid, tree, path) < 0 {
 			lo = mid + 1
-			continue
-		}
-		entry_hash: blake3.Hash
-		copy(entry_hash[:], bytes[offset + 20:offset + 52])
-		cmp := hash_compare(entry_hash, hash)
-		if cmp < 0 {
-			lo = mid + 1
-		} else if cmp > 0 {
-			hi = mid
 		} else {
-			content_off := int(byte_order.read_u32_little_endian(bytes, offset + 12))
-			content_len := int(byte_order.read_u32_little_endian(bytes, offset + 16))
-			if u64(content_off) > u64(len(bytes)) || u64(content_len) > u64(len(bytes)) - u64(content_off) {
-				return "", false
-			}
-			return string(bytes[content_off:content_off + content_len]), true
+			hi = mid
 		}
 	}
-	return "", false
+	if lo < int(entry_count) && tree_file_slot_compare(bytes, lo, tree, path) == 0 {
+		offset := BUNDLE_HEADER_BYTES + lo * BUNDLE_ENTRY_BYTES
+		content_off := int(byte_order.read_u32_little_endian(bytes, offset + 12))
+		content_len := int(byte_order.read_u32_little_endian(bytes, offset + 16))
+		if u64(content_off) > u64(len(bytes)) || u64(content_len) > u64(len(bytes)) - u64(content_off) {
+			return "", .Tree_Absent
+		}
+		return string(bytes[content_off:content_off + content_len]), .Found
+	}
+	// The entries of one tree are next to each other: the tree is held when
+	// the entry before or after the place of the path is of the same tree.
+	for neighbour in ([2]int{lo - 1, lo}) {
+		if neighbour >= 0 && neighbour < int(entry_count) {
+			neighbour_tree, of_a_tree := tree_file_slot_tree(bytes, neighbour)
+			if of_a_tree && neighbour_tree == tree {
+				return "", .File_Absent
+			}
+		}
+	}
+	return "", .Tree_Absent
+}
+
+@(private)
+tree_file_slot_tree :: proc "contextless" (bytes: []u8, index: int) -> (tree: blake3.Hash, of_a_tree: bool) {
+	offset := BUNDLE_HEADER_BYTES + index * BUNDLE_ENTRY_BYTES
+	if bytes[offset] != u8(Bundle_Entry_Kind.Tree_File) {
+		return {}, false
+	}
+	copy(tree[:], bytes[offset + 20:offset + 52])
+	return tree, true
+}
+
+// tree_file_slot_compare orders the entry at index against the key
+// (Tree_File, tree, path), as bundle_slot_compare orders two entries.
+@(private)
+tree_file_slot_compare :: proc "contextless" (bytes: []u8, index: int, tree: blake3.Hash, path: string) -> int {
+	offset := BUNDLE_HEADER_BYTES + index * BUNDLE_ENTRY_BYTES
+	kind := bytes[offset]
+	if kind != u8(Bundle_Entry_Kind.Tree_File) {
+		return kind < u8(Bundle_Entry_Kind.Tree_File) ? -1 : 1
+	}
+	entry_tree: blake3.Hash
+	copy(entry_tree[:], bytes[offset + 20:offset + 52])
+	if order := hash_compare(entry_tree, tree); order != 0 {
+		return order
+	}
+	path_off := int(byte_order.read_u32_little_endian(bytes, offset + 4))
+	path_len := int(byte_order.read_u32_little_endian(bytes, offset + 8))
+	if u64(path_off) > u64(len(bytes)) || u64(path_len) > u64(len(bytes)) - u64(path_off) {
+		return 1
+	}
+	return string_compare(string(bytes[path_off:path_off + path_len]), path)
 }
 
 // ---- Canonical output value format.
@@ -488,6 +541,12 @@ Failure_Kind :: enum u8 {
 	Recipe_Refused       = 17, // The conversion of a recipe refused it: the detail is the words of its refusal (plans_recipes.recipe_refusal_words).
 	Assertion_Failed     = 18, // An assert(cond, msg, value) call evaluated cond to false.
 	No_Matching_Arm      = 19, // A match expression reached the end of its arms with no match.
+	Tree_Absent          = 20, // The evaluation reached a tree that its tree source does not hold: the detail is its hash.
+	Input_Not_Pinned     = 21, // An input source has no pin in the pins.lex of its lexicon: the detail is the input.
+	Pin_Not_Declared     = 22, // A pin of pins.lex names no input of its lexicon: the detail is the pin.
+	Input_Name_Reserved  = 23, // An input has the name of a name of the evaluation, or inputs: the detail is the name.
+	Output_Name_Reserved = 24, // An output is named inputs, source or outputs: the detail is the name.
+	Outputs_Read         = 25, // x.outputs of a lexicon: the value of a lexicon is its outputs, so x.<output> reads one.
 }
 
 // Canonical value tags in the output buffer.
@@ -507,6 +566,7 @@ Value_Tag :: enum u8 {
 	Lexicon      = 13,
 	Tree_Ref     = 14, // A tree by its hash, as here() gives it: an input of a recipe that names its kind.
 	Integer_Unit = 15, // A typed unit integer: kind:u8, unit:u8, value:i64 LE (kind != .None).
+	Declaration_Ref = 16, // An input value: the tree hash, then the count of the overrides as u32, then each override as its path and its value.
 }
 
 // Why an output buffer is refused by a reader.
@@ -648,6 +708,15 @@ output_write_tree :: proc "contextless" (writer: ^Output_Writer, hash: blake3.Ha
 	output_write_u8(writer, u8(Value_Tag.Tree_Ref))
 	h := hash
 	output_write_bytes(writer, h[:])
+}
+
+// output_write_declaration_ref writes an input value as its declaration
+// reference with no override: never the forced outputs of the lexicon.
+output_write_declaration_ref :: proc "contextless" (writer: ^Output_Writer, tree: blake3.Hash) {
+	output_write_u8(writer, u8(Value_Tag.Declaration_Ref))
+	t := tree
+	output_write_bytes(writer, t[:])
+	output_write_u32(writer, 0)
 }
 
 output_write_follow_ref :: proc "contextless" (writer: ^Output_Writer, publisher: blake3.Hash, name: string) {
@@ -923,6 +992,28 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 		return .None
 	case .Plan, .Lexicon:
 		return output_validate_value(reader, depth + 1)
+	case .Declaration_Ref:
+		_, refusal = output_read_hash(reader)
+		if refusal != .None {
+			return refusal
+		}
+		count, r := output_read_u32(reader)
+		if r != .None {
+			return r
+		}
+		// Each override occupies at least 5 bytes (u32 path length + Value_Tag).
+		if u64(count) > u64(len(reader.bytes) - reader.offset) / 5 {
+			return .Truncated
+		}
+		for _ in 0 ..< count {
+			if _, path_refusal := output_read_string(reader); path_refusal != .None {
+				return path_refusal
+			}
+			if err := output_validate_value(reader, depth + 1); err != .None {
+				return err
+			}
+		}
+		return .None
 	}
 	return .Unknown_Value_Tag
 }

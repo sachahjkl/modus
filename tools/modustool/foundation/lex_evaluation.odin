@@ -50,9 +50,10 @@ lex_import_loader :: proc(import_folder: ^Import_Folder) -> lex_evaluator.Declar
 			}
 			return string(bytes), true
 		},
-		load_hash = proc "contextless" (data: rawptr, hash: blake3.Hash) -> (string, bool) {
-			// The host holds no store of declarations by hash.
-			return "", false
+		load_tree_file = proc "contextless" (data: rawptr, tree: blake3.Hash, path: string) -> (string, declaration_eval.Tree_File_Lookup) {
+			// The host holds no store of trees: a lexicon that reaches the
+			// tree of an input stops with Tree_Absent.
+			return "", .Tree_Absent
 		},
 	}
 }
@@ -192,7 +193,7 @@ lex_failure_kind_words :: proc(kind: declaration_eval.Failure_Kind) -> string {
 	case .Effect_Refused:
 		return "the declaration calls a command with an effect, and a declaration runs none"
 	case .Unknown_Name:
-		return "a name has no value here; here(), catalog and declaration() have none on the host"
+		return "a name has no value here; here() has none on the host, and catalog none in a declaration"
 	case .Unknown_Command:
 		return "a command has no definition here"
 	case .Type_Error:
@@ -217,6 +218,18 @@ lex_failure_kind_words :: proc(kind: declaration_eval.Failure_Kind) -> string {
 		return "an assert() found its condition false"
 	case .No_Matching_Arm:
 		return "a match has no arm for the value"
+	case .Tree_Absent:
+		return "the evaluation reached a tree that its tree source does not hold"
+	case .Input_Not_Pinned:
+		return "an input has no pin in pins.lex; run lexicons.update"
+	case .Pin_Not_Declared:
+		return "a pin of pins.lex names no input of the lexicon"
+	case .Input_Name_Reserved:
+		return "an input has the name of a name of the evaluation"
+	case .Output_Name_Reserved:
+		return "an output is named inputs, source or outputs, which a reference reads apart from the outputs"
+	case .Outputs_Read:
+		return "the value of a lexicon is its outputs: read x.<output>, not x.outputs"
 	}
 	return "the evaluator gave no cause"
 }

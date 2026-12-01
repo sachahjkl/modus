@@ -164,12 +164,14 @@ system_catalog_of_modules :: proc(modules: []Module_Hash, release_number: string
 	fmt.sbprintf(&out, "    builder = module(blake3:%s),\n", c_builder_hex)
 	fmt.sbprintf(&out, "    compiler = module(blake3:%s),\n", c_compiler_hex)
 	fmt.sbprintf(&out, "    assembler = module(blake3:%s),\n", assemble_hex)
-	fmt.sbprintf(&out, "    module = (path) => recipe(module(blake3:%s), {{\n", c_builder_hex)
+	// The source is an argument: here() in the text of the catalog is the
+	// tree of the catalog, not the tree of the lexicon that builds.
+	fmt.sbprintf(&out, "    module = (source, path) => recipe(module(blake3:%s), {{\n", c_builder_hex)
 	fmt.sbprintf(&out, "      assembler = module(blake3:%s),\n", assemble_hex)
 	fmt.sbprintf(&out, "      compiler = module(blake3:%s),\n", c_compiler_hex)
 	fmt.sbprintf(&out, "      host = module(blake3:%s),\n", host_hex)
 	strings.write_string(&out, "      path = path,\n")
-	strings.write_string(&out, "      source = here(),\n")
+	strings.write_string(&out, "      source = source,\n")
 	strings.write_string(&out, "    }),\n")
 	strings.write_string(&out, "  },\n")
 	strings.write_string(&out, "}\n")

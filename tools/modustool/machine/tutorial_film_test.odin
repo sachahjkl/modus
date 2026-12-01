@@ -119,13 +119,15 @@ tutorial_lexicon_trees_hash_and_evaluate_recipes_deterministically :: proc(t: ^t
 		testing.expectf(t, strings.contains(db_lex_text, token), "db_browser/lexicon.lex demonstrates `%s`", token)
 	}
 
-	db_recipe_1, r1_ok := tutorial_evaluate_lexicon_recipe(db_lex_text, db_here, catalog_lex)
-	db_recipe_2, r2_ok := tutorial_evaluate_lexicon_recipe(db_lex_text, db_here, catalog_lex)
+	db_pins, db_pins_err := os.read_entire_file(TUTORIAL_DB_BROWSER_DIR + "/pins.lex", context.temp_allocator)
+	testing.expect(t, db_pins_err == nil)
+	db_recipe_1, r1_ok := tutorial_evaluate_lexicon_recipe(db_lex_text, string(db_pins), db_here, catalog_lex)
+	db_recipe_2, r2_ok := tutorial_evaluate_lexicon_recipe(db_lex_text, string(db_pins), db_here, catalog_lex)
 	testing.expect(t, r1_ok && r2_ok, "db_browser outputs.default evaluates to a recipe")
 	testing.expect_value(t, db_recipe_1, db_recipe_2)
 
 	// Malformed lexicon.lex is refused cleanly.
-	_, bad_ok := tutorial_evaluate_lexicon_recipe("lexicon { outputs = { default = 42 } }", db_here, catalog_lex)
+	_, bad_ok := tutorial_evaluate_lexicon_recipe("lexicon { outputs = { default = 42 } }", string(db_pins), db_here, catalog_lex)
 	testing.expect(t, !bad_ok, "non-recipe outputs.default is refused")
 }
 
