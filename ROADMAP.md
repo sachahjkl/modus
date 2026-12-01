@@ -22,7 +22,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 - **No code that claims a feature it does not have.** The machine-check hook of the kernel, the unwired contract packages, the claim of the storage history and the claim of a live NVMe driver go, or get their wiring and a machine test.
 - **Doom that starts.** The image ships a free WAD, or doom imports one through the powerbox.
 - **A text area that edits text.** `interface.text_area` wraps, pastes, copies the selection, types Latin-1, moves by character and places the caret by the font.
-- **A browser test that runs a browser.** The part `browser_machine` gets Chromium in its derivation and fails when no browser is found.
 
 ## Next
 

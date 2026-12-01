@@ -905,7 +905,9 @@
       pkgs.stdenvNoCC.mkDerivation ({
           name = "machine-test-${part}";
           src = partSources;
-          nativeBuildInputs = buildTools ++ [partToolBinaries.${part}];
+          # The part browser_machine boots the Web Console in headless
+          # Chromium, and fails without it.
+          nativeBuildInputs = buildTools ++ [partToolBinaries.${part}] ++ lib.optional (part == "browser_machine") pkgs.chromium;
           # /dev/kvm in the sandbox. Without it QEMU falls back to TCG, which
           # takes every register write: the self test of a refused register
           # then fails, and the thread counters have nothing to try
@@ -1377,7 +1379,8 @@
       default = pkgs.mkShell ({
           # ffmpeg: the command "film" of modustool. sops: the keys of the
           # publisher in secrets/production.yaml (secrets/README.md).
-          packages = buildTools ++ [modustool browserMachineHost pkgs.ffmpeg pkgs.sops] ++ preCommitCheck.enabledPackages;
+          # chromium: the test part browser_machine boots the Web Console in it.
+          packages = buildTools ++ [modustool browserMachineHost pkgs.chromium pkgs.ffmpeg pkgs.sops] ++ preCommitCheck.enabledPackages;
           inherit (preCommitCheck) shellHook;
         }
         // guestImages

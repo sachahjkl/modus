@@ -4,8 +4,8 @@
 // Builds the WebAssembly kernel and console image, verifies every executable
 // instruction of the boot image against software_machine, serves the artifacts
 // over a pure-Odin loopback HTTP server with MIME and COOP/COEP headers, and
-// drives a headless browser (Chromium via Chrome DevTools Protocol over RFC
-// 6455 WebSocket, or Firefox headless fallback) when available in PATH. All
+// drives headless Chromium from PATH through the Chrome DevTools Protocol over
+// RFC 6455 WebSocket, and fails when PATH holds no Chromium. All
 // waits are bounded by foundation.HANG_BOUND with zero fixed delays.
 package machine
 
@@ -115,6 +115,10 @@ CDP_FRAME_MAX_BYTES :: 4 * 1024 * 1024
 
 // Plan value: temporary profile directory for headless browser runs.
 HEADLESS_BROWSER_PROFILE_DIR :: foundation.BUILD_FOLDER + "/browser_machine_headless_profile"
+
+// The output of headless Chromium. Its name ends in .txt so that the
+// derivation of the part keeps it among its logs.
+HEADLESS_BROWSER_LOG_PATH :: foundation.BUILD_FOLDER + "/browser_machine_chromium.txt"
 
 // -----------------------------------------------------------------------------
 // Pure-Odin Loopback HTTP Artifact Server
@@ -1064,9 +1068,44 @@ browser_machine_headless_chromium_run :: proc(browser_path: string, base_url: st
 		"--no-default-browser-check",
 		"--remote-debugging-port=0",
 		fmt.tprintf("--user-data-dir=%s", HEADLESS_BROWSER_PROFILE_DIR),
+		"--disable-breakpad",
+		"--disable-crash-reporter",
+		"--no-crashpad",
 		"about:blank",
 	}
-	proc_handle, start_err := os.process_start({command = cmd[:]})
+	// The Nix sandbox gives a home folder that does not exist, and Chromium
+	// writes its configuration and its caches there before it reads a flag:
+	// the profile folder of the run stands for the home folder.
+	profile_absolute, absolute_err := os.get_absolute_path(HEADLESS_BROWSER_PROFILE_DIR, context.temp_allocator)
+	if absolute_err != nil {
+		fmt.eprintfln("modustool: headless chromium did not start: the path of %s is unknown (%v)", HEADLESS_BROWSER_PROFILE_DIR, absolute_err)
+		return false
+	}
+	inherited_environment, environment_err := os.environ(context.temp_allocator)
+	if environment_err != nil {
+		fmt.eprintfln("modustool: headless chromium did not start: the environment of the tool is unknown (%v)", environment_err)
+		return false
+	}
+	environment := make([dynamic]string, 0, len(inherited_environment) + 3, context.temp_allocator)
+	for entry in inherited_environment {
+		if strings.has_prefix(entry, "HOME=") || strings.has_prefix(entry, "XDG_CONFIG_HOME=") || strings.has_prefix(entry, "XDG_CACHE_HOME=") {
+			continue
+		}
+		append(&environment, entry)
+	}
+	append(&environment, fmt.tprintf("HOME=%s", profile_absolute))
+	append(&environment, fmt.tprintf("XDG_CONFIG_HOME=%s/.config", profile_absolute))
+	append(&environment, fmt.tprintf("XDG_CACHE_HOME=%s/.cache", profile_absolute))
+
+	// The output of Chromium goes to a log of the part, so that a browser
+	// that stops early leaves its reason.
+	browser_log, log_err := os.create(HEADLESS_BROWSER_LOG_PATH)
+	if log_err != nil {
+		fmt.eprintfln("modustool: headless chromium did not start: %s was not created (%v)", HEADLESS_BROWSER_LOG_PATH, log_err)
+		return false
+	}
+	defer os.close(browser_log)
+	proc_handle, start_err := os.process_start({command = cmd[:], env = environment[:], stdout = browser_log, stderr = browser_log})
 	if start_err != nil {
 		fmt.eprintfln("modustool: cannot start headless chromium (%s): %v", browser_path, start_err)
 		return false
@@ -1311,8 +1350,8 @@ browser_machine_artifact_server_self_check :: proc(port: int) -> bool {
 // browser_machine_tests_run is the test part `browser_machine`: builds the
 // WebAssembly kernel and console image, verifies every executable instruction
 // in the boot image against software_machine, verifies the loopback HTTP
-// artifact server, and boots the Web Console in a headless browser when one is
-// available in PATH.
+// artifact server, and boots the Web Console in headless Chromium from PATH. A
+// run with no Chromium fails: a part that boots nothing proves nothing.
 browser_machine_tests_run :: proc(_: ^Test_Part_Run) -> bool {
 	if !build.browser_machine_build() {
 		return false
@@ -1346,11 +1385,13 @@ browser_machine_tests_run :: proc(_: ^Test_Part_Run) -> bool {
 	case .Chromium:
 		return browser_machine_headless_chromium_run(browser_path, base_url)
 	case .Firefox:
-		fmt.printfln("modustool: browser_machine: found firefox (%s) but no chromium-family browser for CDP automation; artifact server and instruction checks passed", browser_path)
-		return true
+		// The part drives the page through the Chrome DevTools Protocol, which
+		// Firefox no longer serves: a run on Firefox alone would boot nothing.
+		fmt.eprintfln("modustool: browser_machine: the Web Console did not boot: the browser in PATH is Firefox (%s), and the part drives Chromium. Put chromium, chromium-browser or google-chrome in PATH.", browser_path)
+		return false
 	case .None:
-		fmt.println("modustool: browser_machine: no headless browser (chromium, chromium-browser, google-chrome, firefox) in PATH; artifact server and instruction checks passed")
-		return true
+		fmt.eprintln("modustool: browser_machine: the Web Console did not boot: PATH holds no chromium, chromium-browser or google-chrome. Put one in PATH.")
+		return false
 	}
 	return false
 }
