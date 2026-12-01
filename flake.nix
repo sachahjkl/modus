@@ -687,6 +687,11 @@
     # its name ends with _test, before the suffixes of a platform that the
     # compiler reads (blend_vectors_test_amd64.odin).
     sourcesOfOdin = inputs.nixpkgs.lib.fileset.fileFilter (file: file.hasExt "odin" && builtins.match ".*_test(_[a-z0-9]+)*\\.odin" file.name == null);
+    # The module descriptions: the file module.lex of each module folder.
+    # Each command that builds, checks or tests modules reads them all
+    # (src/md/features/module_descriptions.md), so a narrow source of such a
+    # derivation holds them beside its Odin files.
+    moduleDescriptions = inputs.nixpkgs.lib.fileset.fileFilter (file: file.name == "module.lex") ./src;
     kernelParts = map (name: ./src/modulus + "/${name}") (builtins.attrNames (inputs.nixpkgs.lib.filterAttrs (_: type: type == "directory") (builtins.readDir ./src/modulus)));
     # The cryptography of the library links the memory procedures of the
     # host in assembly, which nasm assembles at the compile of the tool; that
@@ -963,7 +968,7 @@
         cp build/checks_passed.txt $out/logs/
       '';
       passthru = {
-        inherit systemUnitTests toolUnitTests reproducibleCheck;
+        inherit systemUnitTests toolUnitTests reproducibleCheck scenarioWaitsCheck;
         fuzz1 = builtins.elemAt fuzzChecks 0;
         fuzz2 = builtins.elemAt fuzzChecks 1;
         fuzz3 = builtins.elemAt fuzzChecks 2;
@@ -1091,7 +1096,7 @@
       name = "modus-scenario-waits";
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [(sourcesOfOdin ./tools/modustool) (sourcesOfOdin ./src/modules) (sourcesOfOdin ./src/library)];
+        fileset = lib.fileset.unions [(sourcesOfOdin ./tools/modustool) (sourcesOfOdin ./src/modules) (sourcesOfOdin ./src/library) moduleDescriptions];
       };
       nativeBuildInputs = [modustoolBinary];
       buildPhase = ''
