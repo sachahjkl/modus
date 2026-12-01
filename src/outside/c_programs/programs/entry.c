@@ -153,9 +153,9 @@ static uint64_t border_rows(Border_Place place) {
 
 static int border_written(Border_Place place) { return place.use != PLACE_READ; }
 
-// The refusal of the places of an export, or 0 when each names memory that
-// does not wrap the address space, each place that it reads or changes
-// holds at most its capacity, and no place that it writes overlaps another.
+// The refusal of the places of an export, or 0 when each is a valid place of
+// the glue (it names memory, and holds at most its capacity), does not wrap
+// the address space, and no place that it writes overlaps another.
 // The places are in the order of their arguments.
 static int places_refused(const Border_Place *places, int count, int64_t operation, Modus_Error_Record *error,
                           Modus_Answer *answer) {
@@ -163,11 +163,6 @@ static int places_refused(const Border_Place *places, int count, int64_t operati
     Border_Place place = places[index];
     if (!glue_place_valid(place.place)) {
       *answer = refuse_place(error, operation, place.argument, place.place);
-      return 1;
-    }
-    if (place.use != PLACE_APPEND && place.place.count > place.place.capacity) {
-      *answer = refuse_argument(error, operation, MODUS_ERROR_KIND_BAD_VALUE, MODUS_ERROR_UNIT_RECORDS, place.argument,
-                                (int64_t)place.place.count, (int64_t)place.place.capacity, 0);
       return 1;
     }
     uint64_t rows = border_rows(place);

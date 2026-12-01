@@ -725,7 +725,7 @@ store_run_refuses_bad_slots_and_bad_steps_at_its_border :: proc(t: ^testing.T) {
 		over := rows_place(fixture.slots, 2)
 		over.count = 3
 		answer = call(loaded, "call_store_run", 1, word_of(over), word_of(bytes_place(fixture.data, len(fixture.data))), word_of(rows_place(empty.steps[:])), word_of(bytes_place(nil)), word_of(bytes_place(nil)), word_of(bytes_place(nil)), word_of(rows_place(outcomes[:])))
-		expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 2)
+		expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 2)
 		testing.expect_value(t, fixture.slots[0].exists, 0)
 	}
 	// No bound on the count of slots: nine slots of one byte past two.

@@ -598,7 +598,13 @@ thin_libc_heap_run_refuses_bad_steps_at_its_border :: proc(t: ^testing.T) {
 	too_many := rows_place(steps[:], 2)
 	too_many.count = 3
 	answer = call(loaded, "call_heap_run", word_of(bytes_place(arena, len(arena))), word_of(too_many), word_of(rows_place(blocks, 2)), word_of(rows_place(outcome_rows)))
-	expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 2)
+	expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 2)
+	// An append place past its capacity is refused too.
+	past := rows_place(outcome_rows, 2)
+	past.count = 3
+	answer = call(loaded, "call_heap_run", word_of(bytes_place(arena, len(arena))), word_of(rows_place(steps[:], 2)), word_of(rows_place(blocks, 2)), word_of(past))
+	expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 4)
+	testing.expect_value(t, past.count, 3)
 	testing.expect(t, slice.all_of(arena, 0), "a refused run writes no byte of the arena")
 	// No step: nothing to do.
 	outcomes, answer = heap_run(loaded, arena, nil, blocks)
@@ -906,8 +912,7 @@ thin_libc_sorts_as_the_reference :: proc(t: ^testing.T) {
 	over := rows_place(three[:], 3)
 	over.count = 4
 	answer := call(loaded, "call_sort_integers", word_of(over))
-	expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 1)
-	testing.expect_value(t, answer.error.value, 4)
+	expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 1)
 	testing.expect_value(t, answer.error.limit, 3)
 	testing.expect_value(t, three, [3]i64{3, 2, 1})
 	// A place whose rows wrap the address space is refused.
