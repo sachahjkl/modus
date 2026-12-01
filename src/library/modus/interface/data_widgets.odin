@@ -1,14 +1,16 @@
 // Structural, data, text-area, and overlay widgets for modus:interface
 // (src/md/features/rich_widgets.md): draggable split-pane divider, sortable
 // column-resizable multi-select data table, expandable tree view, multi-line
-// text area, hover tooltip, and modal dialog.
+// text input, hover tooltip, and modal dialog.
 // Every widget resolves colors from theme_current(frame) with zero heap allocation.
 package interface
 
 import "modus:contract/accessibility"
 import "modus:contract/draw_record"
+import "modus:contract/text_encoding"
 import "modus:display"
 import "modus:graphics"
+import "modus:text_model"
 
 // Plan value: ratio bounds matching modus:layout.split_pane (10% .. 90% of 10 000).
 SPLIT_RATIO_MIN :: 1_000
@@ -129,10 +131,17 @@ Tree_View_Result :: struct {
 	activated_index:   int, // >= 0 on Enter or click on a leaf row.
 }
 
-// Caller-owned state for multi-line text_area.
+// The state of a multi-line text input (text_area): its text, the display
+// rows of the text, and the view. The zero value is an empty text with no
+// growth past the inline tier of text_model (text_area_init).
 Text_Area_State :: struct {
-	caret:      int,
-	scroll_row: int,
+	text:            text_model.Text, // The text and its caret: text_area_text reads it, text_area_set replaces it.
+	layout:          text_model.Layout, // The display rows of the text: computed after a change, never in a frame.
+	top_row:         int, // The first display row in the view.
+	text_changed:    bool, // The text changed since its rows were computed: the next use computes them.
+	dragging:        bool, // A press in the text holds the button: a move of the pointer extends the selection.
+	cut_removed:     bool, // A cut removed the selection after the last frame: the next frame says changed.
+	caret_character: int, // The caret as a count of characters, for the semantic tree: counted when the caret moves.
 }
 
 // Modal dialog outcome returned by modal_dialog_end.
@@ -764,207 +773,450 @@ tree_view :: proc "contextless" (
 	return result
 }
 
-// text_area draws a reusable multi-line text input backed by caller-owned buf
-// and count^ with optional line-number gutter, caret movement, Enter newline,
-// Backspace/Delete, and vertical scroll bar.
+// text_area_init empties a multi-line text input and gives its slower
+// tier: a growth of its bytes and one of its rows, each over its own
+// memory (an arena and system.arena_grow). Past the inline tier of
+// text_model, the text goes on in that memory; each move counts in
+// tier_moves of the text and of the layout. Give both growths, or neither:
+// rows with no growth stop at the rows of a text of the inline tier. The
+// zero value of the state has no growth.
+text_area_init :: proc "contextless" (state: ^Text_Area_State, text_grow: text_model.Buffer_Grow, text_grow_data: rawptr, row_grow: text_model.Row_Grow, row_grow_data: rawptr) {
+	text_model.text_init_buffer(&state.text, nil, text_grow, text_grow_data)
+	text_model.layout_init_buffer(&state.layout, nil, row_grow, row_grow_data)
+	state.top_row = 0
+	state.text_changed = true
+	state.dragging = false
+	state.cut_removed = false
+	state.caret_character = 0
+}
+
+// text_area_set makes the text of a multi-line text input the bytes
+// given, with the caret at its end. Bytes that are not a text of text_model (UTF-8 with no
+// control character but the line end and the tab) are refused, and so is a
+// text past the capacity: the text then stays as it was.
+text_area_set :: proc "contextless" (state: ^Text_Area_State, bytes: []u8) -> text_model.Edit_Problem {
+	if problem := text_model.text_replace_whole(&state.text, bytes); problem != .None {
+		return problem
+	}
+	end := text_model.text_length(&state.text)
+	text_model.selection_set(&state.text, end, end)
+	state.text_changed = true
+	state.caret_character = text_area_characters_before(&state.text, end)
+	return .None
+}
+
+// text_area_text gives the whole text of a multi-line text input as one
+// slice. It moves the gap of the text to its end, a copy of the bytes
+// after the caret: read it after a frame whose result says changed, not in each
+// frame. The slice is valid until the next change of the text.
+text_area_text :: proc "contextless" (state: ^Text_Area_State) -> string {
+	return string(text_model.text_bytes(&state.text))
+}
+
+// text_area_cut_sent removes the selection of a cut once its copy went to
+// the clipboard (window_frame_end): the copy read the selection, so the
+// removal waits for its answer.
+text_area_cut_sent :: proc "contextless" (state: ^Text_Area_State) {
+	if text_model.selection_delete(&state.text) {
+		state.text_changed = true
+		state.cut_removed = true
+		state.caret_character = text_area_characters_before(&state.text, state.text.caret)
+	}
+}
+
+// The places of the parts of a multi-line text input for one count of
+// lines: the gutter grows with the digits of the last line.
+@(private = "file")
+Text_Area_Geometry :: struct {
+	gutter_width:  int, // 0 with no line numbers.
+	text_x:        int, // The left of the first cell of a row.
+	text_y:        int, // The top of the first row of the view.
+	columns:       int, // The cells of a display row.
+	visible_rows:  int, // The rows of the view, at least 1.
+	body:          Area, // Where a press places the caret: the area but its outline and its scroll bar.
+}
+
+TEXT_AREA_ROW_HEIGHT :: LINE + 4 // A display row: a line of text and room for the caret above and below it.
+TEXT_AREA_TEXT_MARGIN :: 6 // From the gutter, or the outline, to the first cell.
+
+@(private = "file")
+text_area_geometry :: proc "contextless" (area: Area, line_numbers: bool, line_count: int, advance: int) -> (geometry: Text_Area_Geometry) {
+	if line_numbers {
+		digits := 1
+		for rest := max(line_count, 1); rest >= 10; rest /= 10 {
+			digits += 1
+		}
+		geometry.gutter_width = (digits + 1) * advance
+	}
+	geometry.body = {area.x + 1, area.y + 1, max(area.width - 2 - SCROLL_BAR_THICKNESS, 0), max(area.height - 2, 0)}
+	geometry.text_x = area.x + 1 + geometry.gutter_width + TEXT_AREA_TEXT_MARGIN
+	geometry.text_y = area.y + 4
+	// The scroll bar keeps its room when the text has no need of it, so a
+	// text that grows past the view keeps its rows.
+	text_width := area.x + 1 + geometry.body.width - TEXT_AREA_TEXT_MARGIN - geometry.text_x
+	geometry.columns = clamp(text_width / advance, text_model.COLUMNS_LEAST, text_model.COLUMNS_LIMIT)
+	geometry.visible_rows = max((area.height - 8) / TEXT_AREA_ROW_HEIGHT, 1)
+	return
+}
+
+// text_area_rows_ready computes the rows of the text when the text or the
+// cells of a row changed since the last layout, and gives the geometry of
+// the rows. A layout can change the digits of the last line, and so the
+// cells of a row: then one more layout follows, and the count of lines
+// stays.
+@(private = "file")
+text_area_rows_ready :: proc "contextless" (state: ^Text_Area_State, area: Area, line_numbers: bool, advance: int) -> Text_Area_Geometry {
+	for _ in 0 ..< 2 {
+		geometry := text_area_geometry(area, line_numbers, state.layout.line_count, advance)
+		if !state.text_changed && state.layout.row_count > 0 && state.layout.columns == geometry.columns {
+			return geometry
+		}
+		// A layout past the rows of the budget keeps the rows that fit:
+		// the view shows them, and a key still edits the text.
+		_ = text_model.layout_compute(&state.layout, &state.text, geometry.columns, .Word)
+		state.text_changed = false
+	}
+	return text_area_geometry(area, line_numbers, state.layout.line_count, advance)
+}
+
+// text_area_characters_before counts the characters before a place, for
+// the caret of the semantic tree: the lead bytes, as the text is valid.
+@(private = "file")
+text_area_characters_before :: proc "contextless" (text: ^text_model.Text, place: int) -> int {
+	count := 0
+	for at in 0 ..< clamp(place, 0, text_model.text_length(text)) {
+		if text_model.byte_at(text, at) & 0xC0 != 0x80 {
+			count += 1
+		}
+	}
+	return count
+}
+
+// The paste of a frame that text_model.text_paste reads into the gap of
+// the text.
+@(private = "file")
+Text_Area_Paste :: struct {
+	window: ^display.Window,
+	event:  display.Event,
+	read:   bool, // display.paste_read ran: it answered the compositor.
+}
+
+@(private = "file")
+text_area_paste_read :: proc "contextless" (user_data: rawptr, room: []u8) -> int {
+	paste := (^Text_Area_Paste)(user_data)
+	paste.read = true
+	count, problem := display.paste_read(paste.window, paste.event, room, .Multi_Line)
+	if problem != .None {
+		return 0
+	}
+	return count
+}
+
+// text_area_place_of_pointer gives the place of the text nearest to a
+// point: its row by its height, its place by the cells of the font.
+@(private = "file")
+text_area_place_of_pointer :: proc "contextless" (state: ^Text_Area_State, geometry: Text_Area_Geometry, advance: int, x, y: int) -> int {
+	row_in_view := y < geometry.text_y ? -1 : (y - geometry.text_y) / TEXT_AREA_ROW_HEIGHT
+	row := clamp(state.top_row + row_in_view, 0, max(state.layout.row_count - 1, 0))
+	column := x < geometry.text_x ? 0 : (x - geometry.text_x + advance / 2) / advance
+	return text_model.place_at_column(&state.layout, &state.text, row, column)
+}
+
+// text_area_row_draw draws the text of one display row and the selection
+// under it. A tab is drawn as the spaces to its stop.
+@(private = "file")
+text_area_row_draw :: proc "contextless" (table: ^Draw_Table, state: ^Text_Area_State, theme: Widget_Theme, row: int, x, y: int, advance: int, first, last: int, element: u32) {
+	text := &state.text
+	layout := &state.layout
+	start := int(layout.rows[row].start)
+	end := text_model.row_bytes_end(layout, text, row)
+	from, to := max(first, start), min(last, end)
+	if from < to || (from == to && first <= end && last > end) {
+		left := x + text_model.column_of(layout, text, row, from) * advance
+		right := x + text_model.column_of(layout, text, row, to) * advance
+		// A selected line end shows as half a cell after the row.
+		if last > end && first <= end && row + 1 < layout.row_count && layout.rows[row + 1].line != layout.rows[row].line {
+			right += max(advance / 2, 1)
+		}
+		draw_rectangle(table, left, y, right - left, LINE, theme.chosen, element)
+	}
+	// A row holds at most COLUMNS_LIMIT cells, and a cell at most the four
+	// bytes of one character or one space of a tab.
+	buffer: [4 * text_model.COLUMNS_LIMIT]u8
+	count, column, run_column := 0, 0, 0
+	run_selected := false
+	place := start
+	for place < end && count + text_model.TAB_WIDTH <= len(buffer) {
+		selected := place >= first && place < last
+		if selected != run_selected && count > 0 {
+			draw_text(table, x + run_column * advance, y, string(buffer[:count]), run_selected ? theme.text_on_chosen : theme.text_strong, {}, element)
+			count = 0
+		}
+		if count == 0 {
+			run_column, run_selected = column, selected
+		}
+		value := text_model.byte_at(text, place)
+		if value == text_model.TAB {
+			width := text_model.TAB_WIDTH - column % text_model.TAB_WIDTH
+			for _ in 0 ..< width {
+				buffer[count] = ' '
+				count += 1
+			}
+			column += width
+			place += 1
+		} else {
+			length := text_model.character_length(text, place)
+			for offset in 0 ..< length {
+				buffer[count] = text_model.byte_at(text, place + offset)
+				count += 1
+			}
+			column += 1
+			place += length
+		}
+	}
+	if count > 0 {
+		draw_text(table, x + run_column * advance, y, string(buffer[:count]), run_selected ? theme.text_on_chosen : theme.text_strong, {}, element)
+	}
+}
+
+// text_area draws a multi-line text input whose state holds the text
+// (src/md/features/rich_widgets.md, "The multi-line text input"): rows
+// that wrap by word, the caret and the selection by the cells of the
+// font, moves by character and by word, copy and cut of the selection, a
+// paste of several lines, optional line numbers and a scroll bar. result.changed
+// says that the text changed in this frame, or by a cut after the frame
+// before. A caller that changes the state between this call and
+// window_frame_end loses the copy of a cut.
 text_area :: proc "contextless" (
 	frame: ^Frame,
 	area: Area,
 	element: Element_Identity,
-	buf: []u8,
-	count: ^int,
 	state: ^Text_Area_State,
 	placeholder := "",
 	line_numbers := true,
+	name := "",
 ) -> (result: Element_Result) {
-	if frame == nil || count == nil || state == nil || area.width <= 0 || area.height <= 0 {
+	if frame == nil || state == nil || area.width <= 0 || area.height <= 0 {
 		return
 	}
-	count^ = clamp(count^, 0, len(buf))
-	state.caret = clamp(state.caret, 0, count^)
 	result = element_interact(frame, element, area, .Text_Input)
+	if name != "" {
+		element_name(frame, area, name)
+	} else if placeholder != "" {
+		element_name(frame, area, placeholder)
+	}
 	table := frame.table
 	theme := theme_current(frame)
 	el := u32(element)
-
-	// Split buffer into lines (bounded inline array; typical text_area holds < 256 lines).
-	TEXT_AREA_MAX_LINES :: 256
-	Line_Span :: struct {
-		start, end: int,
+	text := &state.text
+	layout := &state.layout
+	advance := max(graphics.cell_advance(font_text_size({})), 1)
+	if state.cut_removed {
+		result.changed = true
+		state.cut_removed = false
 	}
-	lines: [TEXT_AREA_MAX_LINES]Line_Span
-	line_count := 0
-	rebuild_lines :: proc "contextless" (buf: []u8, n: int, out: []Line_Span) -> int {
-		cnt := 0
-		s := 0
-		for i := 0; i < n && cnt < len(out); i += 1 {
-			if buf[i] == '\n' {
-				out[cnt] = {s, i}
-				cnt += 1
-				s = i + 1
-			}
-		}
-		if cnt < len(out) {
-			out[cnt] = {s, n}
-			cnt += 1
-		}
-		return max(cnt, 1)
-	}
+	geometry := text_area_rows_ready(state, area, line_numbers, advance)
+	moved := false
 
 	if result.focused {
-		for &key in frame.input.keys[:frame.input.key_count] {
+		input := frame.input
+		if input.pointer_known {
+			if result.under_pointer && input.pressed && area_contains(geometry.body, input.pointer_x, input.pointer_y) {
+				place := text_area_place_of_pointer(state, geometry, advance, input.pointer_x, input.pointer_y)
+				switch {
+				case result.triple_clicked:
+					first, last := text_model.line_range_at(text, place)
+					text_model.selection_set(text, first, last)
+					state.dragging = false
+				case result.double_clicked:
+					first, last := text_model.word_range_at(text, place)
+					text_model.selection_set(text, first, last)
+					state.dragging = false
+				case:
+					text_model.selection_set(text, place, place)
+					state.dragging = input.button_held
+				}
+				moved = true
+			} else if state.dragging && input.button_held {
+				place := text_area_place_of_pointer(state, geometry, advance, input.pointer_x, input.pointer_y)
+				text_model.selection_set(text, text.anchor, place)
+				moved = true
+			}
+		}
+		if !input.button_held {
+			state.dragging = false
+		}
+
+		for &key in input.keys[:input.key_count] {
 			if key.taken {
 				continue
 			}
-			switch key.code {
-			case display.KEY_LEFT:
-				if state.caret > 0 {
-					state.caret -= 1
+			control := key.modifiers & display.MODIFIER_CONTROL != 0
+			shift := key.modifiers & display.MODIFIER_SHIFT != 0
+			alt := key.modifiers & display.MODIFIER_ALT != 0
+			motion: Maybe(text_model.Motion)
+			edited := false
+			switch {
+			case key.code == display.KEY_LEFT:
+				motion = control ? .Word_Left : .Left
+			case key.code == display.KEY_RIGHT:
+				motion = control ? .Word_Right : .Right
+			case key.code == display.KEY_UP:
+				motion = .Up
+			case key.code == display.KEY_DOWN:
+				motion = .Down
+			case key.code == display.KEY_PAGE_UP:
+				motion = .Page_Up
+			case key.code == display.KEY_PAGE_DOWN:
+				motion = .Page_Down
+			case key.code == display.KEY_HOME:
+				motion = control ? .Text_Start : .Line_Start
+			case key.code == display.KEY_END:
+				motion = control ? .Text_End : .Line_End
+			case key.code == display.KEY_BACKSPACE:
+				edited = control ? text_model.text_delete_word_before(text) : text_model.text_delete_before(text)
+			case key.code == display.KEY_DELETE:
+				edited = control ? text_model.text_delete_word_after(text) : text_model.text_delete_after(text)
+			case key.code == display.KEY_ENTER:
+				edited = text_model.text_insert_character(text, text_model.LINE_END) == .None
+			case key.code == display.KEY_ESCAPE:
+				// Escape with no selection is the key of the window.
+				if text_model.selection_count(text) == 0 {
+					continue
 				}
-				key.taken = true
-			case display.KEY_RIGHT:
-				if state.caret < count^ {
-					state.caret += 1
-				}
-				key.taken = true
-			case display.KEY_UP, display.KEY_DOWN:
-				line_count = rebuild_lines(buf, count^, lines[:])
-				cur_ln := 0
-				cur_col := 0
-				for li in 0 ..< line_count {
-					if state.caret >= lines[li].start && state.caret <= lines[li].end {
-						cur_ln = li
-						cur_col = state.caret - lines[li].start
-						break
-					}
-				}
-				target_ln := key.code == display.KEY_UP ? max(cur_ln - 1, 0) : min(cur_ln + 1, line_count - 1)
-				state.caret = min(lines[target_ln].start + cur_col, lines[target_ln].end)
-				key.taken = true
-			case display.KEY_HOME:
-				for state.caret > 0 && buf[state.caret - 1] != '\n' {
-					state.caret -= 1
-				}
-				key.taken = true
-			case display.KEY_END:
-				for state.caret < count^ && buf[state.caret] != '\n' {
-					state.caret += 1
-				}
-				key.taken = true
-			case display.KEY_BACKSPACE:
-				if state.caret > 0 && count^ > 0 {
-					for j := state.caret - 1; j < count^ - 1; j += 1 {
-						buf[j] = buf[j + 1]
-					}
-					count^ -= 1
-					state.caret -= 1
-					result.changed = true
-				}
-				key.taken = true
-			case display.KEY_DELETE:
-				if state.caret < count^ {
-					for j := state.caret; j < count^ - 1; j += 1 {
-						buf[j] = buf[j + 1]
-					}
-					count^ -= 1
-					result.changed = true
-				}
-				key.taken = true
-			case display.KEY_ENTER:
-				if count^ < len(buf) {
-					for j := count^; j > state.caret; j -= 1 {
-						buf[j] = buf[j - 1]
-					}
-					buf[state.caret] = '\n'
-					count^ += 1
-					state.caret += 1
-					result.changed = true
-				}
-				key.taken = true
+				text.anchor = text.caret
+				moved = true
+			case control && !alt && (key.character == 'a' || key.character == 'A' || key.character == 0x01):
+				text_model.text_select_all(text)
+				moved = true
+			case !control && !alt && text_encoding.character_in_text(key.character):
+				edited = text_model.text_insert_character(text, key.character) == .None
 			case:
-				if key.character >= 0x20 && key.character < 0x7F && count^ < len(buf) {
-					for j := count^; j > state.caret; j -= 1 {
-						buf[j] = buf[j - 1]
-					}
-					buf[state.caret] = u8(key.character)
-					count^ += 1
-					state.caret += 1
-					result.changed = true
-					key.taken = true
-				}
+				continue
+			}
+			key.taken = true
+			if edited {
+				state.text_changed = true
+				result.changed = true
+				moved = true
+			}
+			if chosen, is_motion := motion.?; is_motion {
+				// A move by rows reads the rows of the text as it is now.
+				geometry = text_area_rows_ready(state, area, line_numbers, advance)
+				text_model.caret_move(text, layout, chosen, shift, geometry.visible_rows)
+				moved = true
 			}
 		}
-		// Clipboard copy of whole buffer.
-		if frame.input.copy_asked && !frame.copy_given && count^ > 0 {
-			frame.copied = buf[:count^]
-			frame.copy_given = true
+
+		// A paste first: a copy in the same frame then reads the text
+		// after it, and its slice stays valid to the end of the frame.
+		if input.paste.kind == .Pasted && !frame.paste_taken && input.paste_window != nil {
+			frame.paste_taken = true
+			paste := Text_Area_Paste{window = input.paste_window, event = input.paste}
+			wanted := clamp(input.paste.byte_count, 0, display.CLIPBOARD_TEXT_LIMIT)
+			if text_model.text_paste(text, wanted, text_area_paste_read, &paste) == .None {
+				state.text_changed = true
+				result.changed = true
+				moved = true
+			}
+			// A paste refused before its read was not answered yet.
+			if !paste.read {
+				display.paste_refuse(input.paste_window, input.paste)
+			}
+		}
+		// A copy and a cut give the selection, or nothing: the window then
+		// declines the copy. A cut removes the selection only after the
+		// copy went (text_area_cut_sent).
+		if input.copy_asked && !frame.copy_given && text_model.selection_count(text) > 0 {
+			frame.copied, frame.copy_given = text_model.selection_bytes(text), true
+			if input.copy_action == .Cut {
+				frame.cut_area = state
+			}
 		}
 	}
 
-	line_count = rebuild_lines(buf, count^, lines[:])
-	gutter_w := line_numbers ? 32 : 0
-	line_h := LINE + 4
-	inner_h := max(area.height - 8, line_h)
-	visible_lines := max(inner_h / line_h, 1)
-	needs_scroll := line_count > visible_lines
-	sb_w := needs_scroll ? SCROLL_BAR_THICKNESS : 0
-	max_scroll := max(line_count - visible_lines, 0)
-	if result.under_pointer && frame.input.wheel != 0 && max_scroll > 0 {
-		state.scroll_row = clamp(state.scroll_row + (frame.input.wheel > 0 ? 1 : -1), 0, max_scroll)
+	geometry = text_area_rows_ready(state, area, line_numbers, advance)
+	max_top := max(layout.row_count - geometry.visible_rows, 0)
+	if moved {
+		caret_row := text_model.row_of(layout, text.caret)
+		if caret_row < state.top_row {
+			state.top_row = caret_row
+		} else if caret_row >= state.top_row + geometry.visible_rows {
+			state.top_row = caret_row - geometry.visible_rows + 1
+		}
+		state.caret_character = text_area_characters_before(text, text.caret)
+	}
+	if result.under_pointer && frame.input.wheel != 0 && max_top > 0 {
+		state.top_row += frame.input.wheel
 		frame.input.wheel = 0
 	}
-	state.scroll_row = clamp(state.scroll_row, 0, max_scroll)
+	state.top_row = clamp(state.top_row, 0, max_top)
 
-	// Draw container.
+	// The semantic tree takes the start of the text, to its limit: a copy of
+	// a bounded size in each frame, whatever the length of the text.
+	value: [accessibility.ELEMENT_DETAIL_TEXT_LIMIT]u8
+	value_count := min(text_model.text_length(text), len(value))
+	for at in 0 ..< value_count {
+		value[at] = text_model.byte_at(text, at)
+	}
+	value_count = text_encoding.complete_characters(value[:value_count])
+	states := accessibility.Element_States{.Focusable, .Multiline}
+	if result.focused {
+		states += {.Focused}
+	}
+	draw_element_push(table, area, el, .Text_Box, {
+		states      = states,
+		actions     = {.Focus, .Press, .Insert_Text},
+		name        = name,
+		placeholder = placeholder,
+		value_text  = string(value[:value_count]),
+		has_caret   = true,
+		caret       = u64(state.caret_character),
+	})
+	defer draw_element_pop(table)
+
 	draw_rectangle(table, area.x, area.y, area.width, area.height, theme.recess, el)
 	draw_outline(table, area.x, area.y, area.width, area.height, 1, result.focused ? theme.accent : (result.under_pointer ? theme.border_strong : theme.border), el)
 	if line_numbers {
-		draw_rectangle(table, area.x + 1, area.y + 1, gutter_w, max(area.height - 2, 0), theme.card_bottom, el)
-		draw_rectangle(table, area.x + 1 + gutter_w, area.y + 1, 1, max(area.height - 2, 0), theme.divider, el)
+		draw_rectangle(table, area.x + 1, area.y + 1, geometry.gutter_width, max(area.height - 2, 0), theme.card_bottom, el)
+		draw_rectangle(table, area.x + 1 + geometry.gutter_width, area.y + 1, 1, max(area.height - 2, 0), theme.divider, el)
 	}
 
-	text_x := area.x + gutter_w + 8
-	text_w := max(area.width - gutter_w - sb_w - 14, 0)
-	draw_clip_push(table, area.x + 1, area.y + 1, max(area.width - 2 - sb_w, 0), max(area.height - 2, 0))
-	if count^ == 0 && placeholder != "" && !result.focused {
-		draw_text(table, text_x, area.y + 6, text_fit(table, FONT_INTERFACE, placeholder, text_w), theme.text_dim, FONT_INTERFACE, el)
+	draw_clip_push(table, geometry.body.x, geometry.body.y, geometry.body.width, geometry.body.height)
+	if text_model.text_length(text) == 0 && placeholder != "" && !result.focused {
+		room := max(geometry.body.x + geometry.body.width - TEXT_AREA_TEXT_MARGIN - geometry.text_x, 0)
+		draw_text(table, geometry.text_x, geometry.text_y + 2, text_fit(table, FONT_INTERFACE, placeholder, room), theme.text_dim, FONT_INTERFACE, el)
 	} else {
-		for r in 0 ..< visible_lines + 1 {
-			li := state.scroll_row + r
-			if li >= line_count {
+		first, last := text_model.selection(text)
+		if !result.focused {
+			first, last = 0, 0
+		}
+		caret_row := text_model.row_of(layout, text.caret)
+		for in_view in 0 ..< geometry.visible_rows + 1 {
+			row := state.top_row + in_view
+			if row >= layout.row_count {
 				break
 			}
-			ry := area.y + 4 + r * line_h
-			if line_numbers {
-				nb: Text_Builder
-				text_put_number(&nb, u64(li + 1))
-				draw_text_right(table, area.x + gutter_w - 4, ry + 2, text_of(&nb), theme.text_dim, {}, el)
+			y := geometry.text_y + in_view * TEXT_AREA_ROW_HEIGHT
+			if line_numbers && text_model.row_first_of_line(layout, row) {
+				number: Text_Builder
+				text_put_number(&number, u64(layout.rows[row].line) + 1)
+				draw_text_right(table, area.x + 1 + geometry.gutter_width - advance / 2, y + 2, text_of(&number), theme.text_dim, {}, el)
 			}
-			span := lines[li]
-			line_str := string(buf[span.start:span.end])
-			draw_text(table, text_x, ry + 2, text_fit(table, {}, line_str, text_w), theme.text_strong, {}, el)
-			// Caret beam when focused.
-			if result.focused && state.caret >= span.start && state.caret <= span.end {
-				prefix := string(buf[span.start:state.caret])
-				cx := text_x + text_measured_width(table, {}, prefix)
-				draw_rectangle(table, cx, ry + 1, 2, LINE + 2, theme.accent, el)
-			}
-			// Click places caret on this line.
-			if frame.input.pressed && frame.input.pointer_known && area_contains({text_x - 4, ry, text_w + 8, line_h}, frame.input.pointer_x, frame.input.pointer_y) {
-				rel_x := max(frame.input.pointer_x - text_x, 0)
-				char_w := max(text_measured_width(table, {}, "M"), 8)
-				col := clamp((rel_x + char_w / 2) / char_w, 0, span.end - span.start)
-				state.caret = span.start + col
+			text_area_row_draw(table, state, theme, row, geometry.text_x, y + 2, advance, first, last, el)
+			if result.focused && row == caret_row {
+				caret_x := geometry.text_x + text_model.column_of(layout, text, row, text.caret) * advance
+				draw_rectangle(table, caret_x, y + 1, 2, LINE + 2, theme.accent, el)
 			}
 		}
 	}
 	draw_clip_pop(table)
 
-	if needs_scroll {
-		sb_area := Area{area.x + area.width - 1 - sb_w, area.y + 1, sb_w, max(area.height - 2, 0)}
-		sb := scroll_bar(frame, sb_area, identity_in(element, "scroll"), .Vertical, {total = line_count, visible = visible_lines, first = state.scroll_row})
-		if sb.changed {
-			state.scroll_row = clamp(sb.first, 0, max_scroll)
+	if layout.row_count > geometry.visible_rows {
+		bar_area := Area{area.x + area.width - 1 - SCROLL_BAR_THICKNESS, area.y + 1, SCROLL_BAR_THICKNESS, max(area.height - 2, 0)}
+		bar := scroll_bar(frame, bar_area, identity_in(element, "scroll"), .Vertical, {total = layout.row_count, visible = geometry.visible_rows, first = state.top_row})
+		if bar.changed {
+			state.top_row = clamp(bar.first, 0, max_top)
 		}
 	}
 	if result.focus_ring_shown {

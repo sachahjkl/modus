@@ -355,6 +355,59 @@ selection_cut :: proc "contextless" (text: ^Text, target: []u8) -> (count: int, 
 	return count, .None
 }
 
+// selection_bytes gives the selected bytes as one slice of the text: it
+// moves the gap to the end. The slice is valid until the next edit, so a
+// copy to the clipboard reads it before any other change. Empty when
+// nothing is selected.
+selection_bytes :: proc "contextless" (text: ^Text) -> []u8 {
+	first, last := selection(text)
+	return text_bytes(text)[first:last]
+}
+
+// Paste_Read writes the bytes of a paste into room, which holds the
+// whole paste, and gives their count: 0 when the reader refused the
+// paste. A reader of the clipboard reads the memory of the paste straight
+// into the gap of the text.
+Paste_Read :: #type proc "contextless" (user_data: rawptr, room: []u8) -> (count: int)
+
+// text_paste puts a paste of at most `wanted` bytes in place of the
+// selection. The gap moves to right after the selection, and read writes
+// the paste there, so its bytes are copied once; then they are checked
+// with text_valid. The caret goes after them, and nothing is selected. A
+// refused paste changes nothing, the selection too: Empty for a paste of
+// no byte and when read gives no byte; Too_Long when the text and the
+// paste do not fit in the buffer and the budget of the caller, and when
+// read gives more than `wanted`; Not_Text for bytes that are not a text.
+text_paste :: proc "contextless" (text: ^Text, wanted: int, read: Paste_Read, user_data: rawptr) -> Edit_Problem {
+	if wanted <= 0 || read == nil {
+		return .Empty
+	}
+	length := text_length(text)
+	if wanted > max(int) - length || !text_ensure_capacity(text, length + wanted) {
+		return .Too_Long
+	}
+	first, last := selection(text)
+	gap_move(text, last)
+	storage := text_storage(text)
+	count := read(user_data, storage[last:last + wanted])
+	switch {
+	case count <= 0:
+		return .Empty
+	case count > wanted:
+		return .Too_Long
+	}
+	pasted := storage[last:last + count]
+	if !text_valid(pasted) {
+		return .Not_Text
+	}
+	// The pasted bytes can overlap the selection that they replace: copy
+	// moves the bytes as memmove does.
+	copy(storage[first:first + count], pasted)
+	text.before_count = first + count
+	text.caret, text.anchor, text.has_goal = text.before_count, text.before_count, false
+	return .None
+}
+
 // range_remove removes the bytes from first to last, and puts the caret
 // at first with nothing selected.
 @(private)

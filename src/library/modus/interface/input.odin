@@ -93,6 +93,7 @@ Input :: struct {
 	// which window_events keeps for the next frame: the element with the
 	// focus takes them, and window_frame_end answers after the frame.
 	copy_asked:           bool, // A copy waits for the text of the element with the focus.
+	copy_action:          display.Copy_Action, // With copy_asked: a copy (Control+C) or a cut (Control+X).
 	paste:                display.Event, // A paste (kind Pasted) for the element with the focus, or kind None.
 	paste_window:         ^display.Window, // The window of the paste: the element reads it with display.paste_read.
 	// The origin of the last pointer press or key press of the frame, in
@@ -341,6 +342,7 @@ Frame :: struct {
 	focus_area_known:    bool,
 	copied:              []u8, // The text that the element with the focus gives to a copy: memory of the caller, until the end of the frame.
 	copy_given:          bool, // An element took the copy of this frame.
+	cut_area:            ^Text_Area_State, // The multi-line text input whose selection a cut removes once the copy went (text_area_cut_sent). nil: no cut.
 	paste_taken:         bool, // An element took the paste of this frame, inserted or refused.
 	// Scoped widget theme stack for the current frame (theme.odin).
 	theme_stack:         [THEME_STACK_CAPACITY]Widget_Theme,

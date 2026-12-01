@@ -570,6 +570,7 @@ window_events :: proc "contextless" (drawing: ^Window_Drawing, window: ^display.
 		// with the focus takes them (clipboard_answer).
 		if event.kind == .Copy_Asked {
 			drawing.input.copy_asked = true
+			drawing.input.copy_action = event.copy_action
 		}
 		if event.kind == .Pasted {
 			// A newer paste: the compositor ended the lend of the one
@@ -591,7 +592,11 @@ clipboard_answer :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Frame,
 	input := &drawing.input
 	if input.copy_asked {
 		if frame.copy_given {
-			display.copy_send(window, frame.copied)
+			// A cut removes its selection only when its copy went: a
+			// refused copy loses no text.
+			if problem, _ := display.copy_send(window, frame.copied); problem == .None && input.copy_action == .Cut && frame.cut_area != nil {
+				text_area_cut_sent(frame.cut_area)
+			}
 		} else {
 			display.copy_decline(window)
 		}
@@ -603,7 +608,7 @@ clipboard_answer :: proc "contextless" (drawing: ^Window_Drawing, frame: ^Frame,
 		}
 		input.paste, input.paste_window = {}, nil
 	}
-	frame.copied, frame.copy_given, frame.paste_taken = nil, false, false
+	frame.copied, frame.copy_given, frame.paste_taken, frame.cut_area = nil, false, false, nil
 }
 
 // draw_whole_window_next makes the next frame of each picture of the

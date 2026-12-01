@@ -3,7 +3,7 @@
 // tabs, styled buttons, 2-state & indeterminate checkboxes, radio groups,
 // toggle switches, segmented controls, number stepper, draggable slider with
 // editable value, dropdown & searchable combobox, multi-select with removable
-// chips, collapsible disclosures, progress bars, multi-line text area,
+// chips, collapsible disclosures, progress bars, multi-line text input,
 // draggable split pane, sortable/resizable multi-select data table, expandable
 // tree view, drag-and-drop reorder list, tooltips, modal dialog, right-click
 // context menu, Ctrl+K command palette, action bar, and damage-by-difference
@@ -114,9 +114,7 @@ tag_labels := [?]string{"Freestanding", "Zero-Alloc", "Flexbox", "Stylable", "Ke
 tag_selected := [6]bool{true, true, true, false, true, false}
 multi_state: interface.Multi_Select_State
 
-// Multi-line text_area state.
-notes_buf: [512]u8
-notes_count: int
+// The multi-line text input: its state holds its text and its rows.
 notes_area_state: interface.Text_Area_State
 notes_initialized := false
 
@@ -159,9 +157,8 @@ notes_init_once :: proc "contextless" () {
 	if notes_initialized {
 		return
 	}
-	initial := "modus:layout flexbox\nmodus:interface widgets\nzero heap allocation"
-	notes_count = copy(notes_buf[:], initial)
-	notes_area_state.caret = notes_count
+	initial := "modus:layout flexbox\nmodus:interface widgets: a multi-line text input that wraps a long line by word, with a selection, copy, cut and paste\nzero heap allocation"
+	_ = interface.text_area_set(&notes_area_state, transmute([]u8)string(initial))
 	notes_initialized = true
 }
 
@@ -603,11 +600,11 @@ build :: proc "contextless" (frame: ^interface.Frame, number: u64, w, h: int) ->
 		interface.label_value_line(frame, interface.column_take(&lcol, 18), "combobox", combo_choice >= 0 ? role_labels[combo_choice] : "-")
 		interface.label_value_line(frame, interface.column_take(&lcol, 18), "multi-select count", interface.number_text(&builder, sel_cnt))
 
-		rcontent := interface.card(frame, right_area, "MULTI-LINE TEXT AREA", "Line numbers, Scroll, Caret", graphics.colors.process)
+		rcontent := interface.card(frame, right_area, "MULTI-LINE TEXT INPUT", "Wrap, line numbers, scroll", graphics.colors.process)
 		rcol := interface.column_of(rcontent, 8)
-		interface.cell_text(frame, interface.column_take(&rcol, 16), "Editable buffer (Enter newline, arrows, Ctrl+C)", theme.text_dim, .Left, interface.FONT_INTERFACE)
+		interface.cell_text(frame, interface.column_take(&rcol, 16), "Shift selects; Control+C, X and V copy, cut and paste", theme.text_dim, .Left, interface.FONT_INTERFACE)
 		ta_h := max(rcol.area.height - 28, 80)
-		_ = interface.text_area(frame, interface.column_take(&rcol, ta_h), interface.identity("demo_textarea"), notes_buf[:], &notes_count, &notes_area_state, "Write notes...", line_numbers = true)
+		_ = interface.text_area(frame, interface.column_take(&rcol, ta_h), interface.identity("demo_textarea"), &notes_area_state, "Write notes", line_numbers = true, name = "Notes")
 
 	case 2:
 		// Tab 2: Interactive Draggable Split Pane with Tree View (left) + Sortable Multi-Select Data Table (right).

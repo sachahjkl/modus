@@ -260,20 +260,19 @@ split_pane_data_table_tree_text_area_and_modal :: proc(t: ^testing.T) {
 	frame_end(&f)
 	testing.expect_value(t, tvr.toggle_index, 0)
 
-	// Text area inserts characters and newline, then respects buffer capacity.
-	buf: [6]u8
-	cnt := 0
-	ta: Text_Area_State
+	// The multi-line text input inserts characters and a line end.
+	ta := new(Text_Area_State)
+	defer free(ta)
 	h.state.focus = identity("ta")
 	h.input = {}
 	_ = input_key_add(&h.input, {character = 'a'})
 	_ = input_key_add(&h.input, {code = display.KEY_ENTER})
 	_ = input_key_add(&h.input, {character = 'b'})
 	f = frame_begin(&h.table, &h.state, &h.input)
-	tar := text_area(&f, {0, 0, 240, 100}, identity("ta"), buf[:], &cnt, &ta)
+	tar := text_area(&f, {0, 0, 240, 100}, identity("ta"), ta)
 	frame_end(&f)
 	testing.expect(t, tar.changed)
-	testing.expect_value(t, string(buf[:cnt]), "a\nb")
+	testing.expect_value(t, text_area_text(ta), "a\nb")
 
 	// Modal dialog closes on Escape.
 	modal_open := true
