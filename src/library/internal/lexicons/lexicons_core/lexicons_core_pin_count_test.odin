@@ -1,5 +1,5 @@
 #+build !freestanding
-package projects_core
+package lexicons_core
 
 import "core:testing"
 import "modus:contract/blake3"
@@ -47,11 +47,11 @@ pin_test_request :: proc(name: string) -> pr.Source_Resolver_Request {
 }
 
 @(test)
-test_projects_pin_count_keeps_the_last_good_pins :: proc(t: ^testing.T) {
-	state := new(Projects_State)
+test_lexicons_pin_count_keeps_the_last_good_pins :: proc(t: ^testing.T) {
+	state := new(Lexicons_State)
 	defer free(state)
 	state_init(state)
-	listed: [pr.MAX_PROJECT_PINS]pr.Pin_Entry
+	listed: [pr.MAX_LEXICON_PINS]pr.Pin_Entry
 
 	testing.expect_value(t, state.counters.last_pin_count, u64(0))
 
@@ -64,9 +64,9 @@ test_projects_pin_count_keeps_the_last_good_pins :: proc(t: ^testing.T) {
 	too_long[len(too_long) - 1] = '}'
 	damaged := [?]string{"{", "}", "{ x = ", "{ \x00 }", "[ ]", "{ gt = 1 }"}
 	_, empty_refusal := list_inputs(state, nil, listed[:])
-	testing.expect_value(t, empty_refusal, pr.Project_Refusal.Malformed_Syntax)
+	testing.expect_value(t, empty_refusal, pr.Lexicon_Refusal.Malformed_Syntax)
 	_, long_refusal := list_inputs(state, too_long[:], listed[:])
-	testing.expect_value(t, long_refusal, pr.Project_Refusal.Malformed_Syntax)
+	testing.expect_value(t, long_refusal, pr.Lexicon_Refusal.Malformed_Syntax)
 	for text in damaged {
 		count, refusal := list_inputs(state, transmute([]u8)text, listed[:])
 		testing.expect(t, refusal != .None, "a damaged pins.lex is refused")
@@ -80,10 +80,10 @@ test_projects_pin_count_keeps_the_last_good_pins :: proc(t: ^testing.T) {
 	requests := [2]pr.Source_Resolver_Request{pin_test_request("gt"), pin_test_request("tool")}
 	resolver := Pin_Test_Resolver{tree = pin_test_hash(7)}
 	update := update_pins(state, nil, requests[:], pin_test_resolver, &resolver)
-	testing.expect_value(t, update.refusal, pr.Project_Refusal.None)
+	testing.expect_value(t, update.refusal, pr.Lexicon_Refusal.None)
 	good := update.pins_lex_bytes[:update.pins_lex_length]
 	count, refusal := list_inputs(state, good, listed[:])
-	testing.expect_value(t, refusal, pr.Project_Refusal.None)
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
 	testing.expect_value(t, count, 2)
 	testing.expect_value(t, state.counters.last_pin_count, u64(2))
 

@@ -128,8 +128,8 @@ register :: proc "c" (head: ^pr.Recipe_Head, inputs: ^system.Table_To_Read(pr.Re
 }
 
 // register_evaluation keeps the recipe that a declaration names, from the
-// output of its evaluation: outputs.default of a project, as the evaluator
-// wrote it (src/md/features/application_projects.md, "The export of the
+// output of its evaluation: outputs.default of a lexicon, as the evaluator
+// wrote it (src/md/features/application_lexicons.md, "The export of the
 // service"). The service copies the bytes into its own memory before it
 // reads them, converts them with the one conversion of the contract, and
 // registers the record under the hash that the evaluator wrote.

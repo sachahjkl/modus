@@ -44,8 +44,8 @@ scenario_tutorial_film := [?]Step {
 	{kind = .Film_Start, text = "tutorial"},
 	{kind = .Film_Hold, milliseconds = 6000, text = "tutorial.intro"},
 
-	// Chapter 2: Open db_browser/main.odin source code, then db_browser/project.lex.
-	{kind = .Film_Hold, milliseconds = TUTORIAL_HOLD_BEFORE_ENTER, text = "tutorial.project_start"},
+	// Chapter 2: Open db_browser/main.odin source code, then db_browser/lexicon.lex.
+	{kind = .Film_Hold, milliseconds = TUTORIAL_HOLD_BEFORE_ENTER, text = "tutorial.lexicon_start"},
 	{kind = .Film_Type, text = "edit(\"db_browser\", \"main.odin\")"},
 	{kind = .Film_Hold, milliseconds = TUTORIAL_HOLD_BEFORE_ENTER},
 	{kind = .Key, text = "ret"},
@@ -58,14 +58,14 @@ scenario_tutorial_film := [?]Step {
 	{kind = .Key, text = "ret"},
 	{kind = .Wait, text = "root: edit stopped: "},
 
-	{kind = .Film_Type, text = "edit(\"db_browser\", \"project.lex\")"},
+	{kind = .Film_Type, text = "edit(\"db_browser\", \"lexicon.lex\")"},
 	{kind = .Film_Hold, milliseconds = TUTORIAL_HOLD_BEFORE_ENTER},
 	{kind = .Key, text = "ret"},
-	{kind = .Wait, text = "compositor: surface edit: project.lex", any_order = true},
+	{kind = .Wait, text = "compositor: surface edit: lexicon.lex", any_order = true},
 	{kind = .Wait, text = "edit: ok, the first picture is presented"},
-	{kind = .Move, text = "edit: project.lex", to_x = 760, to_y = 44},
-	{kind = .Film_Hold, milliseconds = TUTORIAL_HOLD_DETAIL, text = "tutorial.project_lex"},
-	{kind = .Film_Hold, milliseconds = TUTORIAL_HOLD_EXPLAIN, text = "tutorial.project_grants"},
+	{kind = .Move, text = "edit: lexicon.lex", to_x = 760, to_y = 44},
+	{kind = .Film_Hold, milliseconds = TUTORIAL_HOLD_DETAIL, text = "tutorial.lexicon_file"},
+	{kind = .Film_Hold, milliseconds = TUTORIAL_HOLD_EXPLAIN, text = "tutorial.lexicon_grants"},
 	{kind = .Front, text = "console"},
 	{kind = .Film_Type, text = "stop(\"edit\")"},
 	{kind = .Key, text = "ret"},
@@ -84,7 +84,7 @@ scenario_tutorial_film := [?]Step {
 	{kind = .Wait, text = "[console] {db_browser_here}"},
 	{kind = .Film_Hold, milliseconds = 3500},
 
-	{kind = .Film_Type, text = "pkg = \"db_browser\" |> recipes.build_project(\"prefer_cache\")"},
+	{kind = .Film_Type, text = "pkg = \"db_browser\" |> recipes.build_lexicon(\"prefer_cache\")"},
 	{kind = .Film_Hold, milliseconds = FILM_HOLD_BEAT},
 	{kind = .Key, text = "ret"},
 	{kind = .Wait, text = "recipes: build completed with outcome "},

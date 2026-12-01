@@ -1,5 +1,5 @@
 // The pins of the repository on the host: the declared inputs of
-// project.lex and the lock pins.lex, both read through the one evaluator of
+// lexicon.lex and the lock pins.lex, both read through the one evaluator of
 // Lex, and the one canonical form of pins.lex that the tool writes
 // (src/md/infrastructure/host_pins.md).
 package pins
@@ -14,14 +14,14 @@ import "modus:lex_evaluator"
 import "modus:lex_parser"
 
 // The declaration of the inputs, at the root of the repository.
-PROJECT_FILE :: "project.lex"
+LEXICON_FILE :: "lexicon.lex"
 
 // The lock of the inputs, beside the declaration.
 PINS_FILE :: "pins.lex"
 
 // The host catalog: the source functions of the catalog declaration that
 // the host resolves. Each one gives a source record and does nothing else,
-// so project.lex keeps its text when the native catalog replaces this one.
+// so lexicon.lex keeps its text when the native catalog replaces this one.
 HOST_CATALOG_SOURCE :: `{
   github = {
     source = (repository: Text, branch: Text = "", tag: Text = "", commit: Text = "", newest_tag: Text = "") => {
@@ -67,7 +67,7 @@ Reference_Kind :: enum u8 {
 	Newest_Tag = 4,
 }
 
-// One input of project.lex, after the border.
+// One input of lexicon.lex, after the border.
 Declared_Input :: struct {
 	name:           string,
 	source_kind:    Source_Kind,
@@ -166,13 +166,13 @@ problem_sentence :: proc(problem: Pins_Problem) -> string {
 	case .Not_Canonical:
 		return fmt.tprintf("%s was not accepted: it is not in its canonical form. Run modustool pins update to write it again.", s)
 	case .Pin_Not_Declared:
-		return fmt.tprintf("The pin %s was not accepted: project.lex declares no input %s. Run modustool pins update to remove it.", s, s)
+		return fmt.tprintf("The pin %s was not accepted: lexicon.lex declares no input %s. Run modustool pins update to remove it.", s, s)
 	case .Input_Not_Pinned:
 		return fmt.tprintf("The input %s has no pin in pins.lex. Run modustool pins update %s.", s, s)
 	case .Address_Not_Declared:
-		return fmt.tprintf("The pin %s was not accepted: its address %q is not the address that project.lex declares. Run modustool pins update %s.", s, d, s)
+		return fmt.tprintf("The pin %s was not accepted: its address %q is not the address that lexicon.lex declares. Run modustool pins update %s.", s, d, s)
 	case .Commit_Not_Declared:
-		return fmt.tprintf("The pin %s was not accepted: project.lex declares the commit %s. Run modustool pins update %s.", s, d, s)
+		return fmt.tprintf("The pin %s was not accepted: lexicon.lex declares the commit %s. Run modustool pins update %s.", s, d, s)
 	case .Source_Not_A_Record:
 		return fmt.tprintf("The input %s was not read: its value is not a source of the catalog.", s)
 	case .Source_Kind_Unknown:
@@ -188,7 +188,7 @@ problem_sentence :: proc(problem: Pins_Problem) -> string {
 	case .Reference_Not_Found:
 		return fmt.tprintf("The input %s was not resolved: %s.", s, d)
 	case .Input_Unknown:
-		return fmt.tprintf("The input %s was not resolved: project.lex declares no input of this name.", s)
+		return fmt.tprintf("The input %s was not resolved: lexicon.lex declares no input of this name.", s)
 	case .Process_Failed:
 		return fmt.tprintf("The input %s was not resolved: %s.", s, d)
 	case .Prefetch_Not_Read:
@@ -317,7 +317,7 @@ value_read :: proc(reader: ^declaration_eval.Output_Reader, depth: int) -> (valu
 			field.value = value_read(reader, depth + 1) or_return
 		}
 		return {kind = .Record, fields = fields}, .None
-	case .Integer, .Boolean, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .List, .Plan, .Project, .Tree_Ref, .Integer_Unit:
+	case .Integer, .Boolean, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .List, .Plan, .Lexicon, .Tree_Ref, .Integer_Unit:
 		reader.offset = start
 		declaration_eval.output_skip_value(reader, depth) or_return
 		return {kind = .Other}, .None
@@ -422,17 +422,17 @@ source_kind_of_text :: proc(text: string) -> (kind: Source_Kind, ok: bool) {
 	return {}, false
 }
 
-// declared_inputs_read evaluates project.lex with the host catalog and
+// declared_inputs_read evaluates lexicon.lex with the host catalog and
 // gives its inputs, sorted by name.
-declared_inputs_read :: proc(project_text: string) -> (inputs: []Declared_Input, problem: Pins_Problem) {
+declared_inputs_read :: proc(lexicon_text: string) -> (inputs: []Declared_Input, problem: Pins_Problem) {
 	bindings := [1]lex_evaluator.Declaration_Binding{{name = "catalog", kind = .Lex_Source, source = HOST_CATALOG_SOURCE}}
 	value: Lex_Value
-	value, problem = evaluate(PROJECT_FILE, project_text, "inputs", bindings[:])
+	value, problem = evaluate(LEXICON_FILE, lexicon_text, "inputs", bindings[:])
 	if problem.refusal != .None {
 		return nil, problem
 	}
 	if value.kind != .Record {
-		return nil, {refusal = .Not_A_Record, subject = PROJECT_FILE}
+		return nil, {refusal = .Not_A_Record, subject = LEXICON_FILE}
 	}
 	result := make([]Declared_Input, len(value.fields), context.temp_allocator)
 	for field, index in value.fields {
@@ -639,8 +639,8 @@ pins_canonical_text :: proc(pins: []Pin, allocator := context.allocator) -> stri
 // that does not evaluate, a lock that does not evaluate or is not
 // canonical, a pin with no input, an input with no pin, a pin whose
 // address or fixed commit is not the declared one.
-pins_check :: proc(project_text, pins_text: string) -> (inputs: []Declared_Input, pins: []Pin, problem: Pins_Problem) {
-	inputs, problem = declared_inputs_read(project_text)
+pins_check :: proc(lexicon_text, pins_text: string) -> (inputs: []Declared_Input, pins: []Pin, problem: Pins_Problem) {
+	inputs, problem = declared_inputs_read(lexicon_text)
 	if problem.refusal != .None {
 		return nil, nil, problem
 	}

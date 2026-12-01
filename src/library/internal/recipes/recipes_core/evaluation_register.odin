@@ -8,7 +8,7 @@ import "modus:contract/errors"
 import pr "modus:contract/plans_recipes"
 
 // The recipe that a declaration names, registered from the output of its
-// evaluation (src/md/features/application_projects.md, "The export of the
+// evaluation (src/md/features/application_lexicons.md, "The export of the
 // service"), and the error record of each refusal of a recipe, one place
 // for each export of the service.
 

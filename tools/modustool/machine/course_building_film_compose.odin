@@ -13,12 +13,12 @@ package machine
 @(private = "file", rodata)
 cb_intro_blocks := [3]Tutorial_Slide_Block {
 	{
-		heading = "From One-Line C to Project Stores",
-		body    = "Prototype freestanding C inline with `compile_c`, then move into\nversioned project stores using `projects.new`, `edit`, `build`,\nand `run` with automatic local caching and declared grants.",
+		heading = "From One-Line C to Lexicon Stores",
+		body    = "Prototype freestanding C inline with `compile_c`, then move into\nversioned lexicon stores using `lexicons.new`, `edit`, `build`,\nand `run` with automatic local caching and declared grants.",
 	},
 	{
 		heading = "Reproducible Declarations in Pure Lex",
-		body    = "Declare multi-file builds in `project.lex` with `let ... in`,\n`with` overrides, checked units (`2 MiB`, `4 MiB`), `here()`,\nand exact `catalog.modules.*` builder hashes.",
+		body    = "Declare multi-file builds in `lexicon.lex` with `let ... in`,\n`with` overrides, checked units (`2 MiB`, `4 MiB`), `here()`,\nand exact `catalog.modules.*` builder hashes.",
 	},
 	{
 		heading = "Signed QUIC Cache Publishing and Verify",
@@ -32,15 +32,15 @@ cb_intro_code := [13]string {
 	"",
 	"// 1. Inline sandboxed C prototyping",
 	"a = compile_c(\"adder\", \"long add(...)\")",
-	"// 2. Iterative projects: edit/build/run",
-	"projects.new(\"hello\")",
-	"// 3. Declarative project.lex recipes",
-	"edit(\"calc\", \"project.lex\")",
+	"// 2. Iterative lexicons: edit/build/run",
+	"lexicons.new(\"hello\")",
+	"// 3. Declarative lexicon.lex recipes",
+	"edit(\"calc\", \"lexicon.lex\")",
 	"// 4. Content-addressed sandboxed build",
-	"pkg = \"calc\" |> recipes.build_project()",
+	"pkg = \"calc\" |> recipes.build_lexicon()",
 	"// 5. In-OS QUIC publish + verify mode",
 	"pub = pkg.recipe |> recipes.publish",
-	"// 6. Deliver, projects.install, Ctrl+H",
+	"// 6. Deliver, lexicons.install, Ctrl+H",
 }
 
 @(private = "file", rodata)
@@ -79,8 +79,8 @@ cb_lesson1_code := [13]string {
 @(private = "file", rodata)
 cb_lesson2_blocks := [3]Tutorial_Slide_Block {
 	{
-		heading = "Project Stores and Copy-on-Write Editing",
-		body    = "`projects.new(\"hello\")` creates a dedicated project store.\n`edit(\"hello\", \"hello.c\")` opens the source file and commits\nevery editing pause atomically as a new store generation.",
+		heading = "Lexicon Stores and Copy-on-Write Editing",
+		body    = "`lexicons.new(\"hello\")` creates a dedicated lexicon store.\n`edit(\"hello\", \"hello.c\")` opens the source file and commits\nevery editing pause atomically as a new store generation.",
 	},
 	{
 		heading = "Deterministic Builds and Cache Hits",
@@ -94,7 +94,7 @@ cb_lesson2_blocks := [3]Tutorial_Slide_Block {
 
 @(private = "file", rodata)
 cb_lesson2_code := [13]string {
-	"projects.new(\"hello\")",
+	"lexicons.new(\"hello\")",
 	"edit(\"hello\", \"hello.c\")",
 	"// type: long main(void) { return 42; }",
 	"",
@@ -117,11 +117,11 @@ cb_lesson3_blocks := [3]Tutorial_Slide_Block {
 	},
 	{
 		heading = "Content-Addressed Inputs via here()",
-		body    = "`here()` evaluates to the canonical `MODTREE2` BLAKE3 hash of\nthe project store (`\"calc\"`). Pinning `catalog.modules.*` fixes\nthe exact compiler, assembler, host, and builder binaries.",
+		body    = "`here()` evaluates to the canonical `MODTREE2` BLAKE3 hash of\nthe lexicon store (`\"calc\"`). Pinning `catalog.modules.*` fixes\nthe exact compiler, assembler, host, and builder binaries.",
 	},
 	{
-		heading = "Recipes and Scoped Project Consoles",
-		body    = "`recipe(catalog.modules.c_builder, release_build)` turns inputs\nand arguments into one recipe hash. The `console` block names\nonly the modules and store rights that project consoles need.",
+		heading = "Recipes and Scoped Lexicon Consoles",
+		body    = "`recipe(catalog.modules.c_builder, release_build)` turns inputs\nand arguments into one recipe hash. The `console` block names\nonly the modules and store rights that lexicon consoles need.",
 	},
 }
 
@@ -136,7 +136,7 @@ cb_lesson3_code := [13]string {
 	"  },",
 	"  release_build = default_build",
 	"    with { heap = 4 MiB },",
-	"in project {",
+	"in lexicon {",
 	"  outputs = { default = recipe(",
 	"    catalog.modules.c_builder, release_build) },",
 	"}",
@@ -150,11 +150,11 @@ cb_lesson4_blocks := [3]Tutorial_Slide_Block {
 	},
 	{
 		heading = "Sandboxed Local Build (No_Clock)",
-		body    = "`recipes.build_project(\"build_only\")` evaluates `project.lex`\nin an isolated evaluator, then runs `c_builder` with `No_Clock`,\nno network, and a fixed random seed derived from the recipe.",
+		body    = "`recipes.build_lexicon(\"build_only\")` evaluates `lexicon.lex`\nin an isolated evaluator, then runs `c_builder` with `No_Clock`,\nno network, and a fixed random seed derived from the recipe.",
 	},
 	{
 		heading = "Typed Records and Provenance Lookup",
-		body    = "`pkg` is a typed `Project_Build` record (`outcome`, `recipe`,\n`output`). Pipe `pkg.recipe |> recipes.provenance` directly to\nread `origin: local_build` without copying raw hashes by hand.",
+		body    = "`pkg` is a typed `Lexicon_Build` record (`outcome`, `recipe`,\n`output`). Pipe `pkg.recipe |> recipes.provenance` directly to\nread `origin: local_build` without copying raw hashes by hand.",
 	},
 }
 
@@ -165,9 +165,9 @@ cb_lesson4_code := [13]string {
 	"// canonical MODTREE2 hash of calc/",
 	"",
 	"pkg = \"calc\"",
-	"  |> recipes.build_project(\"build_only\")",
+	"  |> recipes.build_lexicon(\"build_only\")",
 	"pkg",
-	"// Project_Build: outcome, recipe, output",
+	"// Lexicon_Build: outcome, recipe, output",
 	"",
 	"pkg.recipe |> recipes.provenance",
 	"=> origin  local_build",
@@ -187,7 +187,7 @@ cb_lesson5_blocks := [3]Tutorial_Slide_Block {
 	},
 	{
 		heading = "Verify Reproducibility and Reclaim Space",
-		body    = "`recipes.build_project(\"verify\")` pulls the signed realisation\nover QUIC, rebuilds locally, and proves byte-for-byte equality.\n`recipes.status()` and `recipes.collect_garbage()` report stats.",
+		body    = "`recipes.build_lexicon(\"verify\")` pulls the signed realisation\nover QUIC, rebuilds locally, and proves byte-for-byte equality.\n`recipes.status()` and `recipes.collect_garbage()` report stats.",
 	},
 }
 
@@ -200,7 +200,7 @@ cb_lesson5_code := [13]string {
 	"pub // objects_uploaded, bytes_uploaded",
 	"",
 	"verified = \"calc\"",
-	"  |> recipes.build_project(\"verify\")",
+	"  |> recipes.build_lexicon(\"verify\")",
 	"verified // cache pull == local rebuild",
 	"",
 	"recipes.status()",
@@ -215,8 +215,8 @@ cb_lesson6_blocks := [3]Tutorial_Slide_Block {
 		body    = "`pkg.output |> recipes.deliver_module(\"module\", \"calc\")` reads\nthe verified `.module` entry, validates its format, and stores\nit into `module_files` so `run(\"calc\")` executes it (`84`).",
 	},
 	{
-		heading = "One-Step projects.install Workflow",
-		body    = "`projects.install(\"calc\", \"prefer_cache\")` combines ingestion,\n`project.lex` evaluation, cache pull or local build, provenance\ncheck, validation, and delivery in one typed `Project_Install`.",
+		heading = "One-Step lexicons.install Workflow",
+		body    = "`lexicons.install(\"calc\", \"prefer_cache\")` combines ingestion,\n`lexicon.lex` evaluation, cache pull or local build, provenance\ncheck, validation, and delivery in one typed `Lexicon_Install`.",
 	},
 	{
 		heading = "Copy-on-Write Source History in edit",
@@ -231,7 +231,7 @@ cb_lesson6_code := [13]string {
 	"run(\"calc\")",
 	"=> 84 // built by c_builder, zero grants",
 	"",
-	"projects.install(\"calc\", \"prefer_cache\")",
+	"lexicons.install(\"calc\", \"prefer_cache\")",
 	"// one-step ingest + cache/build + deliver",
 	"",
 	"edit(\"hello\", \"hello.c\")",
@@ -244,8 +244,8 @@ cb_lesson6_code := [13]string {
 @(private = "file", rodata)
 cb_recap_blocks := [3]Tutorial_Slide_Block {
 	{
-		heading = "One Path from Prototype to Project",
-		body    = "Start with `compile_c` in a zero-grant child, grow into project\nstores with `edit`/`build`/`run`, and pin reproducible builds\nin pure Lex `project.lex` declarations.",
+		heading = "One Path from Prototype to Lexicon",
+		body    = "Start with `compile_c` in a zero-grant child, grow into lexicon\nstores with `edit`/`build`/`run`, and pin reproducible builds\nin pure Lex `lexicon.lex` declarations.",
 	},
 	{
 		heading = "Cryptographic Cache & Reproducibility",
@@ -253,7 +253,7 @@ cb_recap_blocks := [3]Tutorial_Slide_Block {
 	},
 	{
 		heading = "Verified Delivery and Versioned Source",
-		body    = "Use `projects.install` for one-step verified delivery, and rely\non copy-on-write generations (`Ctrl+H` / `Ctrl+Z`) across every\nproject store. Full text: `docs/COURSE_BUILDING.md`.",
+		body    = "Use `lexicons.install` for one-step verified delivery, and rely\non copy-on-write generations (`Ctrl+H` / `Ctrl+Z`) across every\nlexicon store. Full text: `docs/COURSE_BUILDING.md`.",
 	},
 }
 
@@ -265,9 +265,9 @@ cb_recap_code := [13]string {
 	"",
 	"a = compile_c(\"adder\", \"...\") // inline",
 	"build(\"hello\", \"hello.c\")     // cached",
-	"pkg = \"calc\" |> recipes.build_project()",
+	"pkg = \"calc\" |> recipes.build_lexicon()",
 	"pub = pkg.recipe |> recipes.publish",
-	"projects.install(\"calc\", \"prefer_cache\")",
+	"lexicons.install(\"calc\", \"prefer_cache\")",
 	"",
 	"// Explore Part 1 and reference guides:",
 	"//   docs/COURSE.md  (Part 1)",
@@ -282,7 +282,7 @@ course_building_chapter_cards := [8]Tutorial_Chapter_Card {
 		accent        = .System,
 		kicker        = "MODUS PRACTICAL COURSE  |  PART 2",
 		title         = "Building Programs, Lex Recipes, and QUIC Publishing",
-		subtitle      = "A live walkthrough from **compile_c** prototypes to **reproducible project.lex builds** and **signed QUIC cache uploads**.",
+		subtitle      = "A live walkthrough from **compile_c** prototypes to **reproducible lexicon.lex builds** and **signed QUIC cache uploads**.",
 		two_panel     = true,
 		left_heading  = "WHAT YOU WILL BUILD",
 		left_blocks   = cb_intro_blocks[:],
@@ -314,9 +314,9 @@ course_building_chapter_cards := [8]Tutorial_Chapter_Card {
 		cue_name      = "cb.l2_start",
 		duration_ms   = 13000,
 		accent        = .Process,
-		kicker        = "LESSON 2  |  ITERATIVE PROJECTS",
+		kicker        = "LESSON 2  |  ITERATIVE LEXICONS",
 		title         = "Write, Build, Run, Edit, and Rebuild Live",
-		subtitle      = "Create a project store with `projects.new`, write multi-line C in `edit`, iterate live with caching, and enforce grants.",
+		subtitle      = "Create a lexicon store with `lexicons.new`, write multi-line C in `edit`, iterate live with caching, and enforce grants.",
 		two_panel     = true,
 		left_heading  = "HOW IT WORKS & WHY",
 		left_blocks   = cb_lesson2_blocks[:],
@@ -331,16 +331,16 @@ course_building_chapter_cards := [8]Tutorial_Chapter_Card {
 		cue_name      = "cb.l3_start",
 		duration_ms   = 13000,
 		accent        = .System,
-		kicker        = "LESSON 3  |  DECLARATIVE PROJECT.LEX",
-		title         = "Project Source Code and Pure Lex Build Specs",
-		subtitle      = "Inspect real C source (`main.c`) alongside its reproducible `project.lex` inputs, checked units, and console scopes.",
+		kicker        = "LESSON 3  |  DECLARATIVE LEXICON.LEX",
+		title         = "Lexicon Source Code and Pure Lex Build Specs",
+		subtitle      = "Inspect real C source (`main.c`) alongside its reproducible `lexicon.lex` inputs, checked units, and console scopes.",
 		two_panel     = true,
 		left_heading  = "HOW IT WORKS & WHY",
 		left_blocks   = cb_lesson3_blocks[:],
 		right_heading = "HOW TO USE IT",
 		right_lines   = cb_lesson3_code[:],
-		callout       = "**Key rule:** `here()` and `catalog.modules.*` fix every input byte, so one `project.lex` produces one recipe hash.",
-		footer        = "Lesson 3 of 6  |  Live: edit(\"calc\", \"main.c\") and edit(\"calc\", \"project.lex\")",
+		callout       = "**Key rule:** `here()` and `catalog.modules.*` fix every input byte, so one `lexicon.lex` produces one recipe hash.",
+		footer        = "Lesson 3 of 6  |  Live: edit(\"calc\", \"main.c\") and edit(\"calc\", \"lexicon.lex\")",
 	},
 	{
 		id            = "card_cb_4",
@@ -350,14 +350,14 @@ course_building_chapter_cards := [8]Tutorial_Chapter_Card {
 		accent        = .System,
 		kicker        = "LESSON 4  |  CONTENT-ADDRESSED BUILDS",
 		title         = "Ingesting Source Trees and Sandboxed Local Builds",
-		subtitle      = "Freeze a project tree into `MODTREE2` nodes, build in a `No_Clock` sandbox, and query typed provenance.",
+		subtitle      = "Freeze a lexicon tree into `MODTREE2` nodes, build in a `No_Clock` sandbox, and query typed provenance.",
 		two_panel     = true,
 		left_heading  = "HOW IT WORKS & WHY",
 		left_blocks   = cb_lesson4_blocks[:],
 		right_heading = "HOW TO USE IT",
 		right_lines   = cb_lesson4_code[:],
 		callout       = "**Key rule:** Builders run with `No_Clock`, zero network, and a recipe-derived seed; pass `pkg.recipe` by field access.",
-		footer        = "Lesson 4 of 6  |  Live: recipes.ingest_tree, recipes.build_project(\"build_only\"), recipes.provenance",
+		footer        = "Lesson 4 of 6  |  Live: recipes.ingest_tree, recipes.build_lexicon(\"build_only\"), recipes.provenance",
 	},
 	{
 		id            = "card_cb_5",
@@ -374,7 +374,7 @@ course_building_chapter_cards := [8]Tutorial_Chapter_Card {
 		right_heading = "HOW TO USE IT",
 		right_lines   = cb_lesson5_code[:],
 		callout       = "**Key rule:** Private publisher seeds never leave `recipes`; `verify` mode checks remote cache outputs against local rebuilds.",
-		footer        = "Lesson 5 of 6  |  Live: publisher_key(), publish, build_project(\"verify\"), status(), collect_garbage()",
+		footer        = "Lesson 5 of 6  |  Live: publisher_key(), publish, build_lexicon(\"verify\"), status(), collect_garbage()",
 	},
 	{
 		id            = "card_cb_6",
@@ -383,7 +383,7 @@ course_building_chapter_cards := [8]Tutorial_Chapter_Card {
 		duration_ms   = 13000,
 		accent        = .Version,
 		kicker        = "LESSON 6  |  DELIVERY, INSTALL & VERSIONS",
-		title         = "Delivering Modules, projects.install, and Source History",
+		title         = "Delivering Modules, lexicons.install, and Source History",
 		subtitle      = "Deliver verified outputs to `module_files`, install in one step, and inspect copy-on-write history in `edit`.",
 		two_panel     = true,
 		left_heading  = "HOW IT WORKS & WHY",
@@ -391,7 +391,7 @@ course_building_chapter_cards := [8]Tutorial_Chapter_Card {
 		right_heading = "HOW TO USE IT",
 		right_lines   = cb_lesson6_code[:],
 		callout       = "**Key rule:** Every delivered module is format-validated before storage; `Ctrl+H` and `Ctrl+Z` keep full source history.",
-		footer        = "Lesson 6 of 6  |  Live: deliver_module, run(\"calc\"), projects.install, edit Ctrl+H / Ctrl+Z",
+		footer        = "Lesson 6 of 6  |  Live: deliver_module, run(\"calc\"), lexicons.install, edit Ctrl+H / Ctrl+Z",
 	},
 	{
 		id            = "card_cb_7",
@@ -438,9 +438,9 @@ course_building_captions := [28]Tutorial_Caption {
 	{
 		cue_name = "cb.l2_start",
 		accent   = .Process,
-		kicker   = "LESSON 2  |  NEW PROJECT STORE",
-		heading  = "`projects.new(\"hello\")` creates a dedicated project store for your source",
-		body     = "Each project gets its own named store (`\"hello\"`) registered with the `projects` service for principal 0.\nNext, `edit(\"hello\", \"hello.c\")` opens `hello.c` directly inside that project's store.",
+		kicker   = "LESSON 2  |  NEW LEXICON STORE",
+		heading  = "`lexicons.new(\"hello\")` creates a dedicated lexicon store for your source",
+		body     = "Each lexicon gets its own named store (`\"hello\"`) registered with the `lexicons` service for principal 0.\nNext, `edit(\"hello\", \"hello.c\")` opens `hello.c` directly inside that lexicon's store.",
 	},
 	{
 		cue_name = "cb.l2_edit",
@@ -475,21 +475,21 @@ course_building_captions := [28]Tutorial_Caption {
 		accent   = .Grant,
 		kicker   = "LESSON 2  |  DECLARED GRANT ENFORCEMENT",
 		heading  = "`run(\"hello\", \"store\")` refuses because `hello` declares no `store` grant",
-		body     = "Every project runs with zero ambient authority; asking for an undeclared grant fails before any call host starts.\nThe refusal names the exact missing grant (`error: run: the project hello declares no grant store`).",
+		body     = "Every lexicon runs with zero ambient authority; asking for an undeclared grant fails before any call host starts.\nThe refusal names the exact missing grant (`error: run: the lexicon hello declares no grant store`).",
 	},
 	{
 		cue_name = "cb.l3_start",
 		accent   = .System,
-		kicker   = "LESSON 3  |  OPENING PROJECT SOURCE",
-		heading  = "`edit(\"calc\", \"main.c\")` opens the project's C source code directly",
-		body     = "Before inspecting `project.lex`, let's read the actual C program stored inside the `\"calc\"` project store.\n`edit` reads `main.c` directly from the content-addressed project store on disk.",
+		kicker   = "LESSON 3  |  OPENING LEXICON SOURCE",
+		heading  = "`edit(\"calc\", \"main.c\")` opens the lexicon's C source code directly",
+		body     = "Before inspecting `lexicon.lex`, let's read the actual C program stored inside the `\"calc\"` lexicon store.\n`edit` reads `main.c` directly from the content-addressed lexicon store on disk.",
 	},
 	{
 		cue_name = "cb.l3_source",
 		accent   = .System,
 		kicker   = "LESSON 3  |  C SOURCE OF CALC",
 		heading  = "`calc/main.c` defines `double_sum(a, b)` and calls `double_sum(19, 23)` -> `84`",
-		body     = "Freestanding C modules compile cleanly with the boot image's `c_compiler` and `assemble` modules.\nNext, `edit(\"calc\", \"project.lex\")` opens the pure Lex declaration that builds this source tree.",
+		body     = "Freestanding C modules compile cleanly with the boot image's `c_compiler` and `assemble` modules.\nNext, `edit(\"calc\", \"lexicon.lex\")` opens the pure Lex declaration that builds this source tree.",
 	},
 	{
 		cue_name = "cb.l3_lex",
@@ -501,7 +501,7 @@ course_building_captions := [28]Tutorial_Caption {
 	{
 		cue_name = "cb.l3_recipe",
 		accent   = .System,
-		kicker   = "LESSON 3  |  RECIPE & PROJECT CONSOLE",
+		kicker   = "LESSON 3  |  RECIPE & LEXICON CONSOLE",
 		heading  = "`recipe(catalog.modules.c_builder, release_build)` defines `outputs.default`",
 		body     = "Evaluating `outputs.default` produces one deterministic BLAKE3 recipe hash from the builder and all inputs.\nThe `console` block declares least-privilege modules (`c_builder`) and store rights (`store(\"calc\", .read, .write)`).",
 	},
@@ -510,20 +510,20 @@ course_building_captions := [28]Tutorial_Caption {
 		accent   = .System,
 		kicker   = "LESSON 4  |  CONTENT-ADDRESSED INGESTION",
 		heading  = "`tree = \"calc\" |> recipes.ingest_tree` freezes the source store into `recipes`",
-		body     = "Every file in `\"calc\"` (`main.c`, `project.lex`) is hashed in sorted byte order into canonical `MODTREE2` nodes.\nEvaluating `tree` on the next line displays the exact 64-hex `here()` root digest stored in `recipes`.",
+		body     = "Every file in `\"calc\"` (`main.c`, `lexicon.lex`) is hashed in sorted byte order into canonical `MODTREE2` nodes.\nEvaluating `tree` on the next line displays the exact 64-hex `here()` root digest stored in `recipes`.",
 	},
 	{
 		cue_name = "cb.l4_ingest",
 		accent   = .System,
 		kicker   = "LESSON 4  |  CANONICAL MODTREE2 DIGEST",
 		heading  = "`tree` holds the canonical `MODTREE2` root hash of `\"calc\"`",
-		body     = "Changing even one byte of `main.c` or `project.lex` produces a different `here()` hash and a fresh recipe identity.\nNext, `pkg = \"calc\" |> recipes.build_project(\"build_only\")` evaluates `project.lex` and compiles in a sandbox.",
+		body     = "Changing even one byte of `main.c` or `lexicon.lex` produces a different `here()` hash and a fresh recipe identity.\nNext, `pkg = \"calc\" |> recipes.build_lexicon(\"build_only\")` evaluates `lexicon.lex` and compiles in a sandbox.",
 	},
 	{
 		cue_name = "cb.l4_build",
 		accent   = .Process,
 		kicker   = "LESSON 4  |  NO_CLOCK SANDBOXED BUILD",
-		heading  = "`pkg` returns a typed `Project_Build` record (`outcome`, `recipe`, `output`)",
+		heading  = "`pkg` returns a typed `Lexicon_Build` record (`outcome`, `recipe`, `output`)",
 		body     = "`c_builder` compiled `main.c` inside a zero-network sandbox with `No_Clock` and a seed derived from `pkg.recipe`.\nBecause `pkg` is a typed record, you pass `pkg.recipe` and `pkg.output` forward by field name instead of copying hashes.",
 	},
 	{
@@ -558,7 +558,7 @@ course_building_captions := [28]Tutorial_Caption {
 		cue_name = "cb.l5_verify",
 		accent   = .Process,
 		kicker   = "LESSON 5  |  BYTE-FOR-BYTE VERIFICATION",
-		heading  = "`recipes.build_project(\"verify\")` proves remote cache equals local rebuild",
+		heading  = "`recipes.build_lexicon(\"verify\")` proves remote cache equals local rebuild",
 		body     = "`\"verify\"` fetches our freshly published signed realisation over QUIC, verifies its Ed25519 signature and hashes,\nthen rebuilds `calc` locally in the `No_Clock` sandbox and confirms the two outputs match byte for byte.",
 	},
 	{
@@ -586,15 +586,15 @@ course_building_captions := [28]Tutorial_Caption {
 		cue_name = "cb.l6_deliver",
 		accent   = .Process,
 		kicker   = "LESSON 6  |  RUNNING THE DELIVERED MODULE",
-		heading  = "`run(\"calc\")` prints `84` from our `project.lex`-built module",
-		body     = "The module built by `c_builder`, uploaded over QUIC, and verified byte-for-byte now runs directly in a zero-grant host.\nNext, `projects.install(\"calc\", \"prefer_cache\")` performs the entire workflow in one typed command.",
+		heading  = "`run(\"calc\")` prints `84` from our `lexicon.lex`-built module",
+		body     = "The module built by `c_builder`, uploaded over QUIC, and verified byte-for-byte now runs directly in a zero-grant host.\nNext, `lexicons.install(\"calc\", \"prefer_cache\")` performs the entire workflow in one typed command.",
 	},
 	{
 		cue_name = "cb.l6_install",
 		accent   = .Process,
-		kicker   = "LESSON 6  |  ONE-STEP PROJECTS.INSTALL",
-		heading  = "`projects.install(\"calc\", \"prefer_cache\")` returns a full `Project_Install` record",
-		body     = "One command ingests the project, evaluates `project.lex`, checks the cache, validates the module, and delivers it.\nEvery hash (`recipe`, `output`, `module`), `origin`, and `signer` appears cleanly in one typed record.",
+		kicker   = "LESSON 6  |  ONE-STEP LEXICONS.INSTALL",
+		heading  = "`lexicons.install(\"calc\", \"prefer_cache\")` returns a full `Lexicon_Install` record",
+		body     = "One command ingests the lexicon, evaluates `lexicon.lex`, checks the cache, validates the module, and delivers it.\nEvery hash (`recipe`, `output`, `module`), `origin`, and `signer` appears cleanly in one typed record.",
 	},
 	{
 		cue_name = "cb.l6_versions",

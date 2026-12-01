@@ -476,7 +476,7 @@ HOST_TEST_FOLDERS :: [?]string {
 	foundation.SOURCE_FOLDER_CONTRACT + "/plans_recipes",
 	foundation.SOURCE_FOLDER_INTERNAL + "/plans/plans_core",
 	foundation.SOURCE_FOLDER_INTERNAL + "/recipes/recipes_core",
-	foundation.SOURCE_FOLDER_INTERNAL + "/projects/projects_core",
+	foundation.SOURCE_FOLDER_INTERNAL + "/lexicons/lexicons_core",
 	foundation.SOURCE_FOLDER_CONTRACT + "/work_budget",
 	foundation.TEST_MODULE_SOURCES + "work_accounting_probe",
 	foundation.SOURCE_FOLDER_CONTRACT + "/wide_grants",

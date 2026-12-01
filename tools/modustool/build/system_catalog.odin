@@ -1,9 +1,9 @@
 // The catalog declaration of the system written by its build
-// (src/md/features/application_projects.md, "The catalog of the system").
+// (src/md/features/application_lexicons.md, "The catalog of the system").
 //
 // Each build writes build/catalog.lex from the built boot image and
 // build/catalog_release.lex for the release boot image without test modules.
-// Projects read their system modules and C builder recipe from catalog
+// Lexicons read their system modules and C builder recipe from catalog
 // instead of writing hashes by hand.
 package build
 

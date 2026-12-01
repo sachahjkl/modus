@@ -464,7 +464,7 @@ site_lex_is_control_keyword :: proc(name: string) -> bool {
 @(private = "file")
 site_lex_is_form_keyword :: proc(name: string) -> bool {
 	switch name {
-	case "plan", "project", "recipe", "store":
+	case "plan", "lexicon", "recipe", "store":
 		return true
 	}
 	return false
@@ -638,7 +638,7 @@ site_code_lex_classes :: proc(source: string, tokens: []Site_Lex_Token) -> []Sit
 				classes[index] = .Keyword
 				continue
 			}
-			// 6. Declaration form keywords (`plan`, `project`, `recipe`, `store`),
+			// 6. Declaration form keywords (`plan`, `lexicon`, `recipe`, `store`),
 			// except when used as a record field key (`store = ...`) or after '.'.
 			if !after_dot && !before_eq && site_lex_is_form_keyword(name) {
 				classes[index] = .Keyword

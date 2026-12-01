@@ -24,10 +24,10 @@
 // under its exact 64 lowercase hexadecimal BLAKE3 hash at storage.ROOT. A build
 // of the same recipe after a start takes them from the store and builds nothing.
 //
-// The projects service keeps one project object for each project of a
-// principal, "project_<principal>_<hash of the name>": the name, the
-// evaluation of its project.lex and the text of its pins.lex, in one write,
-// so a pin and the project that it belongs to never disagree.
+// The lexicons service keeps one lexicon object for each lexicon of a
+// principal, "lexicon_<principal>_<hash of the name>": the name, the
+// evaluation of its lexicon.lex and the text of its pins.lex, in one write,
+// so a pin and the lexicon that it belongs to never disagree.
 package plans_recipes
 
 import "base:intrinsics"
@@ -912,10 +912,10 @@ decode_plan_current :: proc "contextless" (input: []u8, principal: u64) -> (curr
 }
 
 
-// The magic of a realisation object and of a project object. A stored
+// The magic of a realisation object and of a lexicon object. A stored
 // recipe object is the recipe object of the cache (recipe_object_encode).
 REALISATION_OBJECT_MAGIC :: [8]u8{'M', 'O', 'D', 'R', 'E', 'A', 'L', '1'}
-PROJECT_OBJECT_MAGIC :: [8]u8{'M', 'O', 'D', 'P', 'R', 'J', 'T', '1'}
+LEXICON_OBJECT_MAGIC :: [8]u8{'M', 'O', 'D', 'L', 'E', 'X', 'N', '1'}
 
 // The head of a realisation object: its magic, the recipe hash, the output
 // hash, the output kind, the origin, the signer key, the signature and the
@@ -927,9 +927,9 @@ REALISATION_OBJECT_HEAD_SIZE :: 8 + 2 * blake3.HASH_SIZE + 8 + 8 + object_cache.
 // object holds the whole hash, which the reader checks.
 REALISATION_NAME_HASH_DIGITS :: 52
 
-// The hexadecimal digits of the hash of a project name in the name of a
-// project object.
-PROJECT_NAME_HASH_DIGITS :: 24
+// The hexadecimal digits of the hash of a lexicon name in the name of a
+// lexicon object.
+LEXICON_NAME_HASH_DIGITS :: 24
 
 // realisation_object_name gives "realisation_" and the first digits of the
 // recipe hash.
@@ -952,13 +952,13 @@ recipe_object_name :: proc "contextless" (recipe_hash: blake3.Hash) -> (name: Pr
 // recipes service lists the store for it.
 REALISATION_OBJECT_PREFIX :: "realisation_"
 
-// project_object_name gives "project_<principal>_" and the first digits of
-// the hash of the project name.
-project_object_name :: proc "contextless" (principal: u64, project_name: []u8) -> (name: Private_Object_Name) {
-	private_object_name_append(&name, "project_")
+// lexicon_object_name gives "lexicon_<principal>_" and the first digits of
+// the hash of the lexicon name.
+lexicon_object_name :: proc "contextless" (principal: u64, lexicon_name: []u8) -> (name: Private_Object_Name) {
+	private_object_name_append(&name, "lexicon_")
 	private_object_name_append_decimal(&name, principal)
 	private_object_name_append(&name, "_")
-	private_object_name_append_hash(&name, blake3.hash(project_name), PROJECT_NAME_HASH_DIGITS)
+	private_object_name_append_hash(&name, blake3.hash(lexicon_name), LEXICON_NAME_HASH_DIGITS)
 	return name
 }
 
@@ -1025,23 +1025,23 @@ decode_realisation_object :: proc "contextless" (input: []u8, recipe_hash: blake
 	return record, origin_word, output_length, .None
 }
 
-// encode_project_object writes the project object of a project: its name,
-// the evaluation of its project.lex and the text of its pins.lex.
-encode_project_object :: proc "contextless" (project_name: []u8, evaluation: []u8, pins_lex: []u8, output: []u8) -> (written: int, ok: bool) {
-	if len(project_name) == 0 || len(project_name) > MAX_ENTRY_NAME_BYTES {
+// encode_lexicon_object writes the lexicon object of a lexicon: its name,
+// the evaluation of its lexicon.lex and the text of its pins.lex.
+encode_lexicon_object :: proc "contextless" (lexicon_name: []u8, evaluation: []u8, pins_lex: []u8, output: []u8) -> (written: int, ok: bool) {
+	if len(lexicon_name) == 0 || len(lexicon_name) > MAX_ENTRY_NAME_BYTES {
 		return 0, false
 	}
 	size := 8 + 12 + MAX_ENTRY_NAME_BYTES + len(evaluation) + len(pins_lex)
 	if len(output) < size {
 		return 0, false
 	}
-	magic := PROJECT_OBJECT_MAGIC
+	magic := LEXICON_OBJECT_MAGIC
 	copy(output[0:8], magic[:])
-	byte_order.write_u32_little_endian(output, 8, u32(len(project_name)))
+	byte_order.write_u32_little_endian(output, 8, u32(len(lexicon_name)))
 	byte_order.write_u32_little_endian(output, 12, u32(len(evaluation)))
 	byte_order.write_u32_little_endian(output, 16, u32(len(pins_lex)))
 	for index in 0 ..< MAX_ENTRY_NAME_BYTES {
-		output[20 + index] = index < len(project_name) ? project_name[index] : 0
+		output[20 + index] = index < len(lexicon_name) ? lexicon_name[index] : 0
 	}
 	place := 20 + MAX_ENTRY_NAME_BYTES
 	copy(output[place:], evaluation)
@@ -1049,15 +1049,15 @@ encode_project_object :: proc "contextless" (project_name: []u8, evaluation: []u
 	return size, true
 }
 
-// decode_project_object reads a project object and checks that it is whole
-// and that it names project_name. It gives the evaluation and the pins.lex
+// decode_lexicon_object reads a lexicon object and checks that it is whole
+// and that it names lexicon_name. It gives the evaluation and the pins.lex
 // text as parts of input.
-decode_project_object :: proc "contextless" (input: []u8, project_name: []u8) -> (evaluation: []u8, pins_lex: []u8, ok: bool) {
+decode_lexicon_object :: proc "contextless" (input: []u8, lexicon_name: []u8) -> (evaluation: []u8, pins_lex: []u8, ok: bool) {
 	head := 20 + MAX_ENTRY_NAME_BYTES
 	if len(input) < head {
 		return nil, nil, false
 	}
-	magic := PROJECT_OBJECT_MAGIC
+	magic := LEXICON_OBJECT_MAGIC
 	for index in 0 ..< len(magic) {
 		if input[index] != magic[index] {
 			return nil, nil, false
@@ -1066,14 +1066,14 @@ decode_project_object :: proc "contextless" (input: []u8, project_name: []u8) ->
 	name_length := int(byte_order.read_u32_little_endian(input, 8))
 	evaluation_length := int(byte_order.read_u32_little_endian(input, 12))
 	pins_length := int(byte_order.read_u32_little_endian(input, 16))
-	if name_length != len(project_name) || name_length == 0 || name_length > MAX_ENTRY_NAME_BYTES {
+	if name_length != len(lexicon_name) || name_length == 0 || name_length > MAX_ENTRY_NAME_BYTES {
 		return nil, nil, false
 	}
 	if evaluation_length > len(input) - head || pins_length != len(input) - head - evaluation_length {
 		return nil, nil, false
 	}
 	for index in 0 ..< MAX_ENTRY_NAME_BYTES {
-		expected := index < name_length ? project_name[index] : 0
+		expected := index < name_length ? lexicon_name[index] : 0
 		if input[20 + index] != expected {
 			return nil, nil, false
 		}

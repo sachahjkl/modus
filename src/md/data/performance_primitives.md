@@ -8,7 +8,7 @@ Three freestanding, zero-allocation contract packages provide fast compression, 
 
 ## Purpose
 
-System services share three recurring performance needs across storage, remote display, log transport, object caching, module garbage collection, and project search:
+System services share three recurring performance needs across storage, remote display, log transport, object caching, module garbage collection, and lexicon search:
 
 1. **Fast block compression (`lz4`).** Remote display pixel updates, stored pages, and log streams benefit from compression that decompresses near memory-copy speed without dynamic allocation or a foreign C library.
 2. **Compact membership filters (`xor_filter`).** The object cache protocol (`src/library/modus/contract/object_cache`) and module garbage collection (`src/library/internal/storage/module_gc`) test membership of 32-byte BLAKE3 hashes across large sets. A Binary Fuse 8-bit filter represents each key in roughly 9 to 10 bits with 0% false negatives and ~0.39% false positives, reducing cache round trips and mark-phase walks.

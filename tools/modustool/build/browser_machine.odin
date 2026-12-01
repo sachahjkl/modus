@@ -80,7 +80,7 @@ BROWSER_MACHINE_PAGE_MODULES := [?]string {
 	"remote_display",
 	"plans",
 	"recipes",
-	"projects",
+	"lexicons",
 	"powerbox",
 	"collector",
 	"disk_processes",

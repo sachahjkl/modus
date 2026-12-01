@@ -106,7 +106,7 @@ collatz_cache_scenarios_verify_build_publish_and_cache_only_steps :: proc(t: ^te
 		if step.kind == .Type {
 			_, unknown := key_names_of_a_text(step.text)
 			testing.expectf(t, unknown < 0, "builder step %d contains untypeable character at %d: %q", index + 1, unknown, step.text)
-			if strings.contains(step.text, "recipes.build_project(\"build_only\")") {
+			if strings.contains(step.text, "recipes.build_lexicon(\"build_only\")") {
 				builder_has_build_only = true
 			}
 			if strings.contains(step.text, "recipes.publish") {
@@ -148,7 +148,7 @@ collatz_cache_scenarios_verify_build_publish_and_cache_only_steps :: proc(t: ^te
 		if step.kind == .Type {
 			_, unknown := key_names_of_a_text(step.text)
 			testing.expectf(t, unknown < 0, "consumer step %d contains untypeable character at %d: %q", index + 1, unknown, step.text)
-			if strings.contains(step.text, "recipes.build_project(\"cache_only\")") {
+			if strings.contains(step.text, "recipes.build_lexicon(\"cache_only\")") {
 				consumer_has_cache_only = true
 			}
 			if step.text == "collatz.steps(27)" {
@@ -176,14 +176,14 @@ collatz_cache_scenarios_verify_build_publish_and_cache_only_steps :: proc(t: ^te
 }
 
 @(test)
-collatz_project_tree_hash_and_recipe_are_deterministic :: proc(t: ^testing.T) {
+collatz_lexicon_tree_hash_and_recipe_are_deterministic :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
-	objects, trees, here_hash, read_ok := tutorial_read_project_tree(COLLATZ_PROJECT_DIR)
-	if !testing.expect(t, read_ok, "src/outside/projects/collatz reads cleanly as a MODTREE2 tree") {
+	objects, trees, here_hash, read_ok := tutorial_read_lexicon_tree(COLLATZ_LEXICON_DIR)
+	if !testing.expect(t, read_ok, "src/outside/lexicons/collatz reads cleanly as a MODTREE2 tree") {
 		return
 	}
-	defer tutorial_free_project_tree(objects, trees)
+	defer tutorial_free_lexicon_tree(objects, trees)
 
 	testing.expect_value(t, len(objects), 3)
 	testing.expect_value(t, len(trees), 0)
@@ -195,8 +195,8 @@ collatz_project_tree_hash_and_recipe_are_deterministic :: proc(t: ^testing.T) {
 	here_hex := tutorial_hex_of(here_hash, context.temp_allocator)
 	testing.expect_value(t, len(here_hex), 64)
 
-	project_lex_bytes, lex_err := os.read_entire_file(COLLATZ_PROJECT_DIR + "/project.lex", context.temp_allocator)
-	if !testing.expect(t, lex_err == nil, "collatz/project.lex is readable") {
+	lexicon_lex_bytes, lex_err := os.read_entire_file(COLLATZ_LEXICON_DIR + "/lexicon.lex", context.temp_allocator)
+	if !testing.expect(t, lex_err == nil, "collatz/lexicon.lex is readable") {
 		return
 	}
 	cb_hex := strings.repeat("1", 64, context.temp_allocator)
@@ -215,12 +215,12 @@ collatz_project_tree_hash_and_recipe_are_deterministic :: proc(t: ^testing.T) {
 		"  },\n}\n",
 	}, context.temp_allocator)
 
-	recipe_hash, recipe_ok := tutorial_evaluate_project_recipe(string(project_lex_bytes), here_hash, fake_catalog)
-	testing.expect(t, recipe_ok, "collatz/project.lex evaluates outputs.default to a Recipe_Ref")
+	recipe_hash, recipe_ok := tutorial_evaluate_lexicon_recipe(string(lexicon_lex_bytes), here_hash, fake_catalog)
+	testing.expect(t, recipe_ok, "collatz/lexicon.lex evaluates outputs.default to a Recipe_Ref")
 	testing.expect(t, recipe_hash != {}, "collatz recipe hash is non-zero")
 
 	changed_here := here_hash
 	changed_here[0] ~= 0x01
-	other_recipe, other_ok := tutorial_evaluate_project_recipe(string(project_lex_bytes), changed_here, fake_catalog)
+	other_recipe, other_ok := tutorial_evaluate_lexicon_recipe(string(lexicon_lex_bytes), changed_here, fake_catalog)
 	testing.expect(t, other_ok && other_recipe != recipe_hash, "changing collatz here() changes its recipe hash")
 }

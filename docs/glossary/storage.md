@@ -549,7 +549,7 @@ Do not use: temporary file, scratch object, partial file.
 
 The tree hash is the BLAKE3 hash of the list of the entries of a tree, each its name, its kind and its hash, sorted by name.
 
-A tree that does not change after its commit has one tree hash, so it is named by its hash, as an object is. The output of a recipe, the source of a project and a declaration are trees with a tree hash; `here()` gives the tree hash of the current version of a store. It is not the check of a node. It is designed, not built: today a tree that changes has no hash.
+A tree that does not change after its commit has one tree hash, so it is named by its hash, as an object is. The output of a recipe, the source of a lexicon and a declaration are trees with a tree hash; `here()` gives the tree hash of the current version of a store. It is not the check of a node. It is designed, not built: today a tree that changes has no hash.
 
 The design: `src/md/features/recipes.md`, "Trees".
 

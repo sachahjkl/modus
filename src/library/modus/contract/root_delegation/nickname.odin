@@ -34,7 +34,7 @@ reserved_disk_nicknames := [?]string {
 	"collector",
 	"plans",
 	"recipes",
-	"projects",
+	"lexicons",
 	"settings",
 	"start_policy",
 }

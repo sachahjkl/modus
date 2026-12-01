@@ -1,12 +1,12 @@
 # Sources over HTTPS
 
-A project takes its declaration inputs from the hosts that exist today: GitHub, any git host, any HTTPS server, the release files of a project. It needs no host of modus, no mirror and no account. The principal writes a source value in Lex, `projects.update` resolves it over HTTPS, and the fetcher downloads the pinned state and checks it by its hash. The certificates of the hosts are checked against a trust store that the plan of the principal names.
+A lexicon takes its declaration inputs from the hosts that exist today: GitHub, any git host, any HTTPS server, the release files of a repository. It needs no host of modus, no mirror and no account. The principal writes a source value in Lex, `lexicons.update` resolves it over HTTPS, and the fetcher downloads the pinned state and checks it by its hash. The certificates of the hosts are checked against a trust store that the plan of the principal names.
 
 The terms Trust store, Trust root, Certificate path and Host name grant are in [`docs/glossary/network.md`](../../../docs/glossary/network.md); Source module, Pin, Fetcher, Declaration input and Catalog declaration are in [`docs/glossary/code.md`](../../../docs/glossary/code.md).
 
 ## Purpose
 
-A principal wants to take the source of a project from `https://github.com/odin-lang/Odin` at a git tag, or a release file of a project, with one line of Lex and one command. The bytes must be the same on each machine and on each day, and the evaluation of the declaration must stay pure. The protocols (DNS, TCP, TLS, HTTP, the smart HTTP of git) must not appear in the text of the principal.
+A principal wants to take the source of a lexicon from `https://github.com/odin-lang/Odin` at a git tag, or a release file of a lexicon, with one line of Lex and one command. The bytes must be the same on each machine and on each day, and the evaluation of the declaration must stay pure. The protocols (DNS, TCP, TLS, HTTP, the smart HTTP of git) must not appear in the text of the principal.
 
 ## Constraints
 
@@ -23,7 +23,7 @@ A principal wants to take the source of a project from `https://github.com/odin-
 
 The request asked for primitives of Lex that talk to GitHub and do the downloads. Three parts of it contradict the design, and this file keeps the nearest form of each.
 
-1. **A download during the evaluation.** It contradicts [declarations.md](declarations.md), "The resolution of a name during an evaluation" in the refused forms, and property 20, row 3. The output of an evaluation would then depend on the network and on the day, and the sandboxed evaluation process would hold a network that no principal granted for one host. The nearest form: a source is a value with no effect, `projects.update` resolves it with a grant for its hosts only, and the fetcher downloads by the pin.
+1. **A download during the evaluation.** It contradicts [declarations.md](declarations.md), "The resolution of a name during an evaluation" in the refused forms, and property 20, row 3. The output of an evaluation would then depend on the network and on the day, and the sandboxed evaluation process would hold a network that no principal granted for one host. The nearest form: a source is a value with no effect, `lexicons.update` resolves it with a grant for its hosts only, and the fetcher downloads by the pin.
 2. **`github(...)` as a word of the grammar.** Each new host or format would change the grammar, and the language would name one company. The first form of this design made each source a function of a module of the catalog declaration; a catalog is now an input, so the source functions `github`, `git` and `archive` are names of the evaluation, with no form of grammar ([lexicon_inputs.md](lexicon_inputs.md), "The decisions against the designs").
 3. **A module that provides the trust store.** A module is code. The trust roots are data that a principal changes with no change of code, so the trust store is an object by its hash ([objects_by_hash.md](objects_by_hash.md)), which the catalog declaration names and the plan selects.
 
@@ -40,7 +40,7 @@ inputs = {
 }
 ```
 
-Then `projects.update(kernel)` writes `pins.lex`, and `recipes.build(kernel)` fetches the pinned trees.
+Then `lexicons.update(kernel)` writes `pins.lex`, and `recipes.build(kernel)` fetches the pinned trees.
 
 What changes: the source functions are names of the evaluation, not functions of the catalog, because a lexicon declares its catalog as an input: `catalog.github.source(repository = …)` becomes `github("owner/repository", …)`, `catalog.git.source` becomes `git(…)`, `catalog.archive.source` becomes `archive(…)` and `catalog.github.release` becomes `github_release(…)`, each with `signed_by` for a signed input ([lexicon_inputs.md](lexicon_inputs.md), "An input names where it comes from").
 
@@ -56,7 +56,7 @@ A source value is a record with no effect: forcing it in mode `declaration` read
 | Step | Runs in | Network | Gives |
 |---|---|---|---|
 | Evaluation | the evaluation process | none | the source records and the pins of `pins.lex` |
-| Resolve | the resolver of the source module, started by `projects` at `projects.update` | a host name grant for the hosts of the source | the identity in the format (a commit, the hash of the bytes of an archive) and the tree hash, written in `pins.lex` |
+| Resolve | the resolver of the source module, started by `lexicons` at `lexicons.update` | a host name grant for the hosts of the source | the identity in the format (a commit, the hash of the bytes of an archive) and the tree hash, written in `pins.lex` |
 | Fetch | the fetcher, started by `recipes` | a host name grant for the hosts of the source, only when no source of the substitution policy has the tree | the modus tree, refused when its hash is not the hash of the pin |
 
 The resolver and the fetcher of one source share their code in the source module. The resolve also writes the tree that it read into the store of `recipes`, so the first build after an update reads no network again.
@@ -88,7 +88,7 @@ The resolver and the fetcher each get a host name grant: the host names of the s
 
 - **The network service resolves the name.** A DNS client, one pure package in the network service as the DHCP client is ([dhcp_client.md](dhcp_client.md)), asks the name server that DHCP gave (option 6), or that the plan gives with a static address. The network service admits the IPv4 addresses of the answer for that grant, for the time to live of the answer. The process sends no DNS datagram, and has no grant for port 53.
 - **Why in the network service.** The party that checks a grant must know what the name means. A DNS client in the process could claim that any address is `github.com`, and the grant would name nothing.
-- **Who gives it.** `projects` and `recipes` ask the root service to start the source module with the grant of the hosts that its source record names. The source module declares the hosts of each kind of source (a GitHub release names its two redirect hosts). `projects.update` gives, in its result, each host that it reached.
+- **Who gives it.** `lexicons` and `recipes` ask the root service to start the source module with the grant of the hosts that its source record names. The source module declares the hosts of each kind of source (a GitHub release names its two redirect hosts). `lexicons.update` gives, in its result, each host that it reached.
 - **What a foreign declaration can do with it.** A declaration names the hosts that its sources reach. The resolver holds no data of the principal: it holds the source record, the trust store and an empty output store. So a host that a foreign declaration names learns that this machine resolved it, and nothing more.
 - **Plain DNS.** A query over UDP shows the host names to the network. TLS still checks the answer: a false address gives a certificate path that does not verify.
 
@@ -116,7 +116,7 @@ The validation is one package of the library, taken from Odin, never written aga
 - **An object by hash.** The trust store is one object: the trust roots, each the DER of its certificate with its date of distrust when it has one, sorted by the DER of the subject. A recipe makes it from the package `cacert` of nixpkgs (the `certdata.txt` of Mozilla NSS), and takes only the roots with the trust bit of server authentication.
 - **The catalog names it.** `catalog.trust_store` is that object by its hash, and a release of the system carries it in its signed image ([../infrastructure/release_image.md](../infrastructure/release_image.md)).
 - **The plan selects it.** The plan of a principal names its trust store; with none, the one of the catalog. A change is a line of the difference on the trusted display, with the trust roots that it adds and removes by the name of their subject ([declarations.md](declarations.md), "Apply, the difference and the rollback"). So a principal adds the trust root of its own network, or removes one, through `plans.apply` and nothing else.
-- **How a process reads it.** `projects` and `recipes` grant the tree of the trust store with Read to each resolver and fetcher that they start, through the storage service ([objects_by_hash.md](objects_by_hash.md)). No module compiles a trust root in, and no process has a trust store that its starter did not grant.
+- **How a process reads it.** `lexicons` and `recipes` grant the tree of the trust store with Read to each resolver and fetcher that they start, through the storage service ([objects_by_hash.md](objects_by_hash.md)). No module compiles a trust root in, and no process has a trust store that its starter did not grant.
 - **The pinned key stays.** Two machines of modus pin the key of the other ([`docs/glossary/quic.md`](../../../docs/glossary/quic.md), "Pinned key"): the trust store is for the hosts of the internet only.
 
 ### A download from the console
@@ -130,7 +130,7 @@ The console has no `https.get`. `recipes.fetch(address)` runs the fetcher with a
 
 ### A token for a private repository
 
-A private repository needs a token. A token is a secret of the principal: an object of a store of the principal that the principal grants to `projects.update` through the powerbox. The source module sends it only to the host that the token record names, in the header `Authorization`. It never appears in Lex, in `pins.lex`, in a plan or on the log. The public sources need no token, because they use no API with a small count. This is a later layer.
+A private repository needs a token. A token is a secret of the principal: an object of a store of the principal that the principal grants to `lexicons.update` through the powerbox. The source module sends it only to the host that the token record names, in the header `Authorization`. It never appears in Lex, in `pins.lex`, in a plan or on the log. The public sources need no token, because they use no API with a small count. This is a later layer.
 
 ## The layers
 
@@ -138,7 +138,7 @@ Each layer adds one capability to a system that works, and each is a tested comm
 
 1. **The certificate path and the trust store.** The packages taken from Odin, the format of the trust store and its recipe from `cacert`. Host tests read chains of `github.com`, `release-assets.githubusercontent.com`, `codeberg.org` and `gitlab.com`, captured as test vectors with the date of their capture, and try to break the check: an expired chain, a chain before its date, a wrong name, a wildcard in a second label, a missing intermediate, a trust root that the store does not hold, a root after its date of distrust, SHA-1, a broken name constraint, a cut DER at each length, a path longer than the bound.
 2. **HTTPS with a host name grant.** The mode `Certificate_Path` of `tls_tcp`, `modus:http_client`, the DNS client of the network service and the host name grant. The peer of the machine tests serves HTTPS with a certificate of a test trust root, and answers DNS for its names; the machine test refuses a name outside the grant, a redirect to another host, and a certificate of another name.
-3. **The archive source end to end.** The resolver and the fetcher of `catalog.archive.source`, gzip and tar into a modus tree, `pins.lex` written by `projects.update`, and the fetch by the pin. It needs the resolver path of `projects` and the fetcher of `recipes`, which [declarations.md](declarations.md) and [recipes.md](recipes.md) list as left.
+3. **The archive source end to end.** The resolver and the fetcher of `catalog.archive.source`, gzip and tar into a modus tree, `pins.lex` written by `lexicons.update`, and the fetch by the pin. It needs the resolver path of `lexicons` and the fetcher of `recipes`, which [declarations.md](declarations.md) and [recipes.md](recipes.md) list as left.
 4. **The git source.** Smart HTTP version 2, `ls-refs` and `fetch` of one commit, the pack with its deltas, the SHA-1 of each object, the tree of the commit as a modus tree. `catalog.jj.source` takes its fetch from here.
 5. **The GitHub sources.** `catalog.github.source` and `catalog.github.release` over layers 3 and 4, with the hosts of GitHub.
 6. **The download from the console.** `recipes.fetch(address)`.
@@ -151,7 +151,7 @@ Tests never reach the internet. An opt-in command of the tool resolves real sour
 - **`github(...)`, `git(...)` or `https(...)` as a word of Lex.** Each host or format would change the grammar. A source module of the catalog adds a kind of source with no change of Lex.
 - **The REST API of GitHub as the resolver.** 60 requests in each hour with no token, and a format that only GitHub has.
 - **The archive of a commit that `codeload.github.com` makes.** Its content is not the tree of the commit, and can change with no change of the commit.
-- **An ambient network for `projects` or `recipes`.** A fault in a service would reach any host. Each resolver and fetcher gets the hosts of its source only.
+- **An ambient network for `lexicons` or `recipes`.** A fault in a service would reach any host. Each resolver and fetcher gets the hosts of its source only.
 - **A DNS client in the process.** The grant would then name nothing that the network service can check.
 - **A trust store compiled into each module.** Each change of the trust roots would change the hash of each module that reads HTTPS, and a principal could not change its trust with no new build.
 - **A trust store that the system reads with no plan.** A trust root is a grant of trust; a change that no principal sees is ambient.
@@ -160,21 +160,21 @@ Tests never reach the internet. An opt-in command of the tool resolves real sour
 - **Online revocation (OCSP).** It shows each host to a third party, needs one more host in the grant, and gives nothing when the client accepts a missing answer.
 - **A fetch of a missing intermediate (AIA).** A host outside the grant.
 - **HTTP/2 or HTTP/3 first.** No measure asks for them; HTTP/1.1 is the smallest client that works end to end.
-- **A token in Lex or in `pins.lex`.** A project is shared, on GitHub too; a token in its text is published.
+- **A token in Lex or in `pins.lex`.** A lexicon is shared, on GitHub too; a token in its text is published.
 
 ## Subtle points and hazards
 
 - **The tree hash is the identity; the commit is provenance.** Two sources that give one tree are one input ([declarations.md](declarations.md), "The commit of git as the identity of an input").
 - **SHA-1 of git.** The resolver checks the SHA-1 name of each object to walk the tree. A collision of SHA-1 lets a host give two contents for one commit; the host is already the authority of the resolve, and after the resolve the BLAKE3 tree hash of the pin fixes the content.
 - **A pack is hostile input.** The count of objects, the size of each object after inflation, the base of a delta and the depth of a chain of deltas are copied, then checked, before any use. A delta whose base is not in the pack is refused.
-- **Git submodules and LFS.** A submodule is a commit of another repository in the tree; the resolver writes it as an entry that names the commit, not its content. A project that needs it names it as one more input. LFS files are their pointer files. Both are stated in the result of `projects.update`.
-- **A tag of git can move.** A host can move a tag. The pin fixes the commit, and a later `projects.update` shows the move as a changed line of `pins.lex`.
-- **The release file can change.** GitHub lets a maintainer replace a file of a release. The pin of the bytes refuses the new file at the fetch until `projects.update` runs again.
+- **Git submodules and LFS.** A submodule is a commit of another repository in the tree; the resolver writes it as an entry that names the commit, not its content. A lexicon that needs it names it as one more input. LFS files are their pointer files. Both are stated in the result of `lexicons.update`.
+- **A tag of git can move.** A host can move a tag. The pin fixes the commit, and a later `lexicons.update` shows the move as a changed line of `pins.lex`.
+- **The release file can change.** GitHub lets a maintainer replace a file of a release. The pin of the bytes refuses the new file at the fetch until `lexicons.update` runs again.
 - **The time to live of a DNS answer** bounds the admission of its addresses; a connection that opened stays until it closes.
 - **Each host of a GitHub release** is in the grant of the source module, so a change of the redirect hosts of GitHub is a change of the source module, with a new hash of that module.
 
 ## State
 
-Built: nothing of this design on modus. The host tier is built: the same `project.lex` and `pins.lex`, resolved by `modustool pins update` on the host and fetched by Nix for the build of this repository ([../infrastructure/host_pins.md](../infrastructure/host_pins.md)). What exists on modus: `tls_tcp` (TLS 1.3, client and server, with a pinned Ed25519 key only), `tcp`, the small HTTP/1.1 of the tests in `web`, the contract `Source_Resolver_Request` and `Source_Resolver_Response` with one allowed host (it gets a list of hosts), and the format of `pins.lex`.
+Built: nothing of this design on modus. The host tier is built: the same `lexicon.lex` and `pins.lex`, resolved by `modustool pins update` on the host and fetched by Nix for the build of this repository ([../infrastructure/host_pins.md](../infrastructure/host_pins.md)). What exists on modus: `tls_tcp` (TLS 1.3, client and server, with a pinned Ed25519 key only), `tcp`, the small HTTP/1.1 of the tests in `web`, the contract `Source_Resolver_Request` and `Source_Resolver_Response` with one allowed host (it gets a list of hosts), and the format of `pins.lex`.
 
 Left: the six layers above, the token of a private repository, and the "Maybe" entries of `ROADMAP.md` (TLS 1.2, a filter of revoked certificates, DNS over HTTPS, HTTP/2 and HTTP/3).

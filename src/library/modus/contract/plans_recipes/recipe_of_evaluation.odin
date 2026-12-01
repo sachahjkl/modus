@@ -4,7 +4,7 @@ import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
 import "modus:contract/object_cache"
 
-// The one identity of a recipe (src/md/features/application_projects.md,
+// The one identity of a recipe (src/md/features/application_lexicons.md,
 // "One identity for a recipe"): a recipe that a declaration names, as the
 // evaluator writes it, becomes the record that the service builds here, and
 // its hash is recipe_hash of that record. The evaluator calls the same
@@ -102,7 +102,7 @@ spec_of_arguments :: proc "contextless" (builder: blake3.Hash, arguments: []u8, 
 			spec.input_count += 1
 		case .Hash:
 			return .Untyped_Hash
-		case .Integer, .Integer_Unit, .Boolean, .Text, .Member, .Record, .List, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Project:
+		case .Integer, .Integer_Unit, .Boolean, .Text, .Member, .Record, .List, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Lexicon:
 			reader.offset = value_start
 			if refusal := argument_value_check(&reader, 0); refusal != .None {
 				return refusal
@@ -178,7 +178,7 @@ argument_value_check :: proc "contextless" (reader: ^declaration_eval.Output_Rea
 		return .Untyped_Hash
 	case .Tree_Ref, .Module_Ref:
 		return .Nested_Input
-	case .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Project:
+	case .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Lexicon:
 		return .Unsupported_Argument
 	case .List:
 		count, count_refusal := declaration_eval.output_read_u32(reader)

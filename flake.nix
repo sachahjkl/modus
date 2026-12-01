@@ -345,7 +345,7 @@
       done
     '';
 
-    # The external sources of the system: declared in project.lex, locked
+    # The external sources of the system: declared in lexicon.lex, locked
     # in pins.lex, read here by the reader of the canonical form of the lock
     # (src/md/infrastructure/host_pins.md). Each pin is a fetch of one
     # commit, checked by its Nix archive hash.
@@ -783,7 +783,7 @@
     # (docs/films: absent in a tree where no entry names a film); the check of
     # the font of the name of the mark reads LICENSE, whose text the font
     # carries; the build reads the guides for the pages of the manual.
-    checkFiles = lib.fileset.unions [./flake.nix ./flake.lock ./project.lex ./pins.lex ./CHANGELOG.md ./ROADMAP.md ./CONTRIBUTING.md ./changelog.d ./news ./README.md ./AGENTS.md ./LICENSE (lib.fileset.fileFilter (file: file.hasExt "md") ./docs) (lib.fileset.maybeMissing ./docs/films) ./resources ./src ./tools ./.project];
+    checkFiles = lib.fileset.unions [./flake.nix ./flake.lock ./lexicon.lex ./pins.lex ./CHANGELOG.md ./ROADMAP.md ./CONTRIBUTING.md ./changelog.d ./news ./README.md ./AGENTS.md ./LICENSE (lib.fileset.fileFilter (file: file.hasExt "md") ./docs) (lib.fileset.maybeMissing ./docs/films) ./resources ./src ./tools ./.project];
 
     # Narrow source set for systemBuild and reproducibleCheck: only src/
     # (excluding src/md and host tests), resources/, and docs/**/*.md needed

@@ -55,7 +55,7 @@ ergonomics_reset_state :: proc() {
 	command("unload", {.Record}, .Record, "remove a bound module handle that load, isolate, isolate_memory, or connect returned", unload_module)
 	command("allow", {.Text, .Text}, .None, "give a disk process a grant, by nickname", allow)
 	command("revoke", {.Text, .Text}, .Integer, "end a grant of a process that runs", revoke)
-	command("projects.install", {.Text, .Text}, .Record, "ingest, build, verify, and deliver a project module into module_files", projects_install_command, optional_last = true)
+	command("lexicons.install", {.Text, .Text}, .Record, "ingest, build, verify, and deliver a lexicon module into module_files", lexicons_install_command, optional_last = true)
 	command("recipes.publisher_key", {}, .Text, "return the principal's Ed25519 cache publisher public key", recipes_publisher_key_command)
 	command("recipes.configure_publisher", {.Text}, .Text, "configure the principal's Ed25519 cache publisher key from a 64-hex seed", recipes_configure_publisher_command)
 	command("recipes.publish", {.Text}, .Record, "publish a locally realised recipe and its closure to the QUIC cache", recipes_publish_command)
@@ -96,7 +96,7 @@ help_accepts_zero_or_one_text_argument_and_refuses_bad_calls :: proc(t: ^testing
 	// Every key command listed in the ergonomics checklist has crisp help text.
 	topics := [?]string{
 		"start", "start_from_disk", "connect", "isolate", "load",
-		"projects.install", "allow", "revoke",
+		"lexicons.install", "allow", "revoke",
 		"plans.difference", "plans.apply", "plans.rollback",
 	}
 	for topic in topics {
@@ -178,7 +178,7 @@ unified_start_refuses_bad_second_argument_and_bad_disk_inputs :: proc(t: ^testin
 }
 
 @(test)
-projects_install_validates_nickname_and_build_mode :: proc(t: ^testing.T) {
+lexicons_install_validates_nickname_and_build_mode :: proc(t: ^testing.T) {
 	sync.mutex_lock(&ergonomics_test_lock)
 	defer sync.mutex_unlock(&ergonomics_test_lock)
 	ergonomics_reset_state()
@@ -197,31 +197,31 @@ projects_install_validates_nickname_and_build_mode :: proc(t: ^testing.T) {
 	_, ok = recipes_build_mode_of_text("bogus")
 	testing.expect(t, !ok)
 
-	// Empty project name is refused before touching any service.
+	// Empty lexicon name is refused before touching any service.
 	empty_args := [1]Value{{kind = .Text, text = ""}}
-	_ = call_run("projects.install", empty_args[:])
+	_ = call_run("lexicons.install", empty_args[:])
 	testing.expect(t, failed)
 
 	// Unknown build mode is refused cleanly.
 	ergonomics_clear_line()
 	bad_mode := [2]Value{{kind = .Text, text = "db_browser"}, {kind = .Text, text = "fast_magic"}}
-	_ = call_run("projects.install", bad_mode[:])
+	_ = call_run("lexicons.install", bad_mode[:])
 	testing.expect(t, failed)
 	testing.expect(t, strings.contains(ergonomics_failure_text(), "unknown build mode"))
 
 	// Non-Text mode argument is refused by type check.
 	ergonomics_clear_line()
 	bad_type := [2]Value{{kind = .Text, text = "db_browser"}, {kind = .Integer, integer = 1}}
-	_ = call_run("projects.install", bad_type[:])
+	_ = call_run("lexicons.install", bad_type[:])
 	testing.expect(t, failed)
 
 	// 0 arguments and 3 arguments are refused cleanly.
 	ergonomics_clear_line()
-	_ = call_run("projects.install", nil)
+	_ = call_run("lexicons.install", nil)
 	testing.expect(t, failed)
 	ergonomics_clear_line()
 	three := [3]Value{{kind = .Text, text = "a"}, {kind = .Text, text = "verify"}, {kind = .Text, text = "extra"}}
-	_ = call_run("projects.install", three[:])
+	_ = call_run("lexicons.install", three[:])
 	testing.expect(t, failed)
 }
 
@@ -302,7 +302,7 @@ help_and_describe_completion_has_no_duplicate_candidates :: proc(t: ^testing.T) 
 		testing.expectf(t, table.count > 0, "%s completion must collect candidates", owner)
 
 		seen_start := false
-		seen_projects_install := false
+		seen_lexicons_install := false
 		seen_let := false
 		seen_plans_apply := false
 		for i in 0 ..< table.count {
@@ -310,8 +310,8 @@ help_and_describe_completion_has_no_duplicate_candidates :: proc(t: ^testing.T) 
 			if name == "start" {
 				seen_start = true
 			}
-			if name == "projects.install" {
-				seen_projects_install = true
+			if name == "lexicons.install" {
+				seen_lexicons_install = true
 			}
 			if name == "let" {
 				seen_let = true
@@ -323,7 +323,7 @@ help_and_describe_completion_has_no_duplicate_candidates :: proc(t: ^testing.T) 
 				testing.expectf(t, name != table.items[j].name, "%s completion must not duplicate candidate %q", owner, name)
 			}
 		}
-		testing.expectf(t, seen_start && seen_projects_install && seen_let && seen_plans_apply, "%s completion must include both commands and Lex/service topics", owner)
+		testing.expectf(t, seen_start && seen_lexicons_install && seen_let && seen_plans_apply, "%s completion must include both commands and Lex/service topics", owner)
 	}
 }
 
@@ -738,7 +738,7 @@ recipes_publish_console_commands_validate_inputs_and_help_topics :: proc(t: ^tes
 }
 
 @(test)
-project_install_record_fits_record_size_limit :: proc(t: ^testing.T) {
+lexicon_install_record_fits_record_size_limit :: proc(t: ^testing.T) {
 	sync.mutex_lock(&ergonomics_test_lock)
 	defer sync.mutex_unlock(&ergonomics_test_lock)
 	ergonomics_reset_state()
@@ -751,8 +751,8 @@ project_install_record_fits_record_size_limit :: proc(t: ^testing.T) {
 		{name = "output", type = .Bytes, detail = 32, kind = .Hash},
 		text_column("module", 65),
 	}
-	res_table, made := made_table("Project_Install", columns[:])
-	testing.expect(t, made, "Project_Install record must fit inside module.RECORD_SIZE_LIMIT")
+	res_table, made := made_table("Lexicon_Install", columns[:])
+	testing.expect(t, made, "Lexicon_Install record must fit inside module.RECORD_SIZE_LIMIT")
 	testing.expect_value(t, res_table.size, 226)
 	row := made_row(&res_table)
 	testing.expect(t, row != nil)
@@ -760,6 +760,6 @@ project_install_record_fits_record_size_limit :: proc(t: ^testing.T) {
 	made_text(&res_table, row, 1, "local_build")
 	made_text(&res_table, row, 3, strings.repeat("a", 64, context.temp_allocator))
 	made_text(&res_table, row, 5, strings.repeat("b", 64, context.temp_allocator))
-	rec := made_record(&res_table, "projects.install")
+	rec := made_record(&res_table, "lexicons.install")
 	testing.expect(t, !failed && rec.kind == .Record)
 }

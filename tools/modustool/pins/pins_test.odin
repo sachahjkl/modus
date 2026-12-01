@@ -19,7 +19,7 @@ COMMIT :: "a2fced8cfaca4c44b980fabed8702575b2a9558e"
 NIX_HASH :: "sha256-S1mPcqLfIfIt9BteUTsDSpAUl/Vhar+OeA3GV2lEFb4="
 
 @(private = "file")
-PROJECT :: `project {
+LEXICON :: `lexicon {
   inputs = {
     lexpkgs = catalog.github.source(repository = "sachahjkl/lexpkgs", branch = "main"),
   },
@@ -44,8 +44,8 @@ good_pins :: proc() -> string {
 }
 
 @(private = "file")
-expect_refusal :: proc(t: ^testing.T, project_text, pins_text: string, wanted: Pins_Refusal, loc := #caller_location) {
-	_, _, problem := pins_check(project_text, pins_text)
+expect_refusal :: proc(t: ^testing.T, lexicon_text, pins_text: string, wanted: Pins_Refusal, loc := #caller_location) {
+	_, _, problem := pins_check(lexicon_text, pins_text)
 	testing.expectf(t, problem.refusal == wanted, "refusal %v, wanted %v (%s)", problem.refusal, wanted, problem_sentence(problem), loc = loc)
 	testing.expect(t, problem_sentence(problem) != "", loc = loc)
 }
@@ -61,46 +61,46 @@ pins_refuse_each_field_of_a_wrong_form :: proc(t: ^testing.T) {
 
 	// A pin with no commit.
 	no_commit := strings.concatenate({"{\n  lexpkgs = {\n    address = ", address, ",\n    nix_archive_hash = ", nix_hash, ",\n    tree = ", tree, ",\n  },\n}\n"}, context.temp_allocator)
-	expect_refusal(t, PROJECT, no_commit, .Field_Missing)
+	expect_refusal(t, LEXICON, no_commit, .Field_Missing)
 	// A field that no pin has.
 	extra := strings.concatenate({"{\n  lexpkgs = {\n    address = ", address, ",\n    branch = \"main\",\n    commit = ", commit, ",\n    nix_archive_hash = ", nix_hash, ",\n    tree = ", tree, ",\n  },\n}\n"}, context.temp_allocator)
-	expect_refusal(t, PROJECT, extra, .Field_Unknown)
+	expect_refusal(t, LEXICON, extra, .Field_Unknown)
 
 	// A commit of 39 digits, of 41, with an upper case digit, with a letter past f, empty.
 	for bad in ([?]string{COMMIT[:39], COMMIT + "0", "A" + COMMIT[1:], "g" + COMMIT[1:], ""}) {
-		expect_refusal(t, PROJECT, pin_text("lexpkgs", address, strings.concatenate({"\"", bad, "\""}, context.temp_allocator), nix_hash, tree), .Commit_Not_Valid)
+		expect_refusal(t, LEXICON, pin_text("lexpkgs", address, strings.concatenate({"\"", bad, "\""}, context.temp_allocator), nix_hash, tree), .Commit_Not_Valid)
 	}
 	// A commit given as a hash, not a text.
-	expect_refusal(t, PROJECT, pin_text("lexpkgs", address, tree, nix_hash, tree), .Field_Wrong_Kind)
+	expect_refusal(t, LEXICON, pin_text("lexpkgs", address, tree, nix_hash, tree), .Field_Wrong_Kind)
 
 	// A tree hash of 63 digits, of 65, in upper case, of another algorithm:
 	// the one parser refuses the literal.
 	for bad in ([?]string{"blake3:" + TREE_HEX[:63], "blake3:" + TREE_HEX + "0", strings.concatenate({"blake3:", strings.to_upper(TREE_HEX, context.temp_allocator)}, context.temp_allocator), "sha256:" + TREE_HEX}) {
-		expect_refusal(t, PROJECT, pin_text("lexpkgs", address, commit, nix_hash, bad), .Evaluation_Refused)
+		expect_refusal(t, LEXICON, pin_text("lexpkgs", address, commit, nix_hash, bad), .Evaluation_Refused)
 	}
 	// A tree hash given as a text.
-	expect_refusal(t, PROJECT, pin_text("lexpkgs", address, commit, nix_hash, "\"blake3:" + TREE_HEX + "\""), .Field_Wrong_Kind)
+	expect_refusal(t, LEXICON, pin_text("lexpkgs", address, commit, nix_hash, "\"blake3:" + TREE_HEX + "\""), .Field_Wrong_Kind)
 
 	// A Nix archive hash with no padding, one character short, of another
 	// algorithm, with a character outside base64, in hexadecimal.
 	for bad in ([?]string{NIX_HASH[:len(NIX_HASH) - 1] + "A", NIX_HASH[1:], "sha512-" + NIX_HASH[7:], NIX_HASH[:20] + "-" + NIX_HASH[21:], "sha256:" + TREE_HEX}) {
-		expect_refusal(t, PROJECT, pin_text("lexpkgs", address, commit, strings.concatenate({"\"", bad, "\""}, context.temp_allocator), tree), .Nix_Archive_Hash_Not_Valid)
+		expect_refusal(t, LEXICON, pin_text("lexpkgs", address, commit, strings.concatenate({"\"", bad, "\""}, context.temp_allocator), tree), .Nix_Archive_Hash_Not_Valid)
 	}
 
 	// An address of another host, with no repository name, with a quote or
 	// a dollar sign escaped into it; an interpolation evaluates to a valid
 	// address, and its text is not the canonical form.
-	expect_refusal(t, PROJECT, pin_text("lexpkgs", "\"https://gitlab.com/sachahjkl/lexpkgs\"", commit, nix_hash, tree), .Address_Not_Valid)
-	expect_refusal(t, PROJECT, pin_text("lexpkgs", "\"https://github.com/sachahjkl\"", commit, nix_hash, tree), .Address_Not_Valid)
-	expect_refusal(t, PROJECT, pin_text("lexpkgs", "\"https://github.com/sachahjkl/lex\\\"pkgs\"", commit, nix_hash, tree), .Text_Not_Literal)
-	expect_refusal(t, PROJECT, pin_text("lexpkgs", "\"https://github.com/sachahjkl/lex\\$pkgs\"", commit, nix_hash, tree), .Text_Not_Literal)
-	expect_refusal(t, PROJECT, pin_text("lexpkgs", "\"https://github.com/$" + "{\"sachahjkl\"}/lexpkgs\"", commit, nix_hash, tree), .Not_Canonical)
+	expect_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://gitlab.com/sachahjkl/lexpkgs\"", commit, nix_hash, tree), .Address_Not_Valid)
+	expect_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://github.com/sachahjkl\"", commit, nix_hash, tree), .Address_Not_Valid)
+	expect_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://github.com/sachahjkl/lex\\\"pkgs\"", commit, nix_hash, tree), .Text_Not_Literal)
+	expect_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://github.com/sachahjkl/lex\\$pkgs\"", commit, nix_hash, tree), .Text_Not_Literal)
+	expect_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://github.com/$" + "{\"sachahjkl\"}/lexpkgs\"", commit, nix_hash, tree), .Not_Canonical)
 
 	// A name with an upper case letter, which the Nix reader does not match.
-	expect_refusal(t, PROJECT, pin_text("Lexpkgs", address, commit, nix_hash, tree), .Name_Not_Valid)
+	expect_refusal(t, LEXICON, pin_text("Lexpkgs", address, commit, nix_hash, tree), .Name_Not_Valid)
 	// A pin that is not a record, and a lock that is not a record.
-	expect_refusal(t, PROJECT, "{\n  lexpkgs = \"main\",\n}\n", .Pin_Not_A_Record)
-	expect_refusal(t, PROJECT, "\"lexpkgs\"\n", .Not_A_Record)
+	expect_refusal(t, LEXICON, "{\n  lexpkgs = \"main\",\n}\n", .Pin_Not_A_Record)
+	expect_refusal(t, LEXICON, "\"lexpkgs\"\n", .Not_A_Record)
 }
 
 // The lock and the declaration must agree, name for name, and the lock
@@ -109,47 +109,47 @@ pins_refuse_each_field_of_a_wrong_form :: proc(t: ^testing.T) {
 pins_refuse_a_lock_that_does_not_agree :: proc(t: ^testing.T) {
 	good := good_pins()
 
-	// A pin that project.lex does not declare.
+	// A pin that lexicon.lex does not declare.
 	other_name := strings.concatenate({good[:len(good) - 2], "  other = {\n    address = \"https://github.com/sachahjkl/other\",\n    commit = \"", COMMIT, "\",\n    nix_archive_hash = \"", NIX_HASH, "\",\n    tree = blake3:", TREE_HEX, ",\n  },\n}\n"}, context.temp_allocator)
-	expect_refusal(t, PROJECT, other_name, .Pin_Not_Declared)
+	expect_refusal(t, LEXICON, other_name, .Pin_Not_Declared)
 	// An input that has no pin: an empty lock.
-	expect_refusal(t, PROJECT, "{\n}\n", .Input_Not_Pinned)
+	expect_refusal(t, LEXICON, "{\n}\n", .Input_Not_Pinned)
 	// A duplicate name: the one parser refuses it.
 	duplicate := strings.concatenate({good[:len(good) - 2], good[2:]}, context.temp_allocator)
-	expect_refusal(t, PROJECT, duplicate, .Evaluation_Refused)
+	expect_refusal(t, LEXICON, duplicate, .Evaluation_Refused)
 	// A pin whose address is not the declared one.
-	expect_refusal(t, PROJECT, pin_text("lexpkgs", "\"https://github.com/sachahjkl/other\"", "\"" + COMMIT + "\"", "\"" + NIX_HASH + "\"", "blake3:" + TREE_HEX), .Address_Not_Declared)
+	expect_refusal(t, LEXICON, pin_text("lexpkgs", "\"https://github.com/sachahjkl/other\"", "\"" + COMMIT + "\"", "\"" + NIX_HASH + "\"", "blake3:" + TREE_HEX), .Address_Not_Declared)
 	// A fixed commit in the declaration that the pin does not hold.
-	fixed, _ := strings.replace_all(PROJECT, "branch = \"main\"", "commit = \"0000000000000000000000000000000000000000\"", context.temp_allocator)
+	fixed, _ := strings.replace_all(LEXICON, "branch = \"main\"", "commit = \"0000000000000000000000000000000000000000\"", context.temp_allocator)
 	expect_refusal(t, fixed, good, .Commit_Not_Declared)
 
 	// Not canonical: a comment, one space more, the fields in another order,
 	// no final newline, a field on the line of another.
-	expect_refusal(t, PROJECT, strings.concatenate({"// pins\n", good}, context.temp_allocator), .Not_Canonical)
+	expect_refusal(t, LEXICON, strings.concatenate({"// pins\n", good}, context.temp_allocator), .Not_Canonical)
 	spaced, _ := strings.replace(good, "  lexpkgs", "   lexpkgs", 1, context.temp_allocator)
-	expect_refusal(t, PROJECT, spaced, .Not_Canonical)
+	expect_refusal(t, LEXICON, spaced, .Not_Canonical)
 	reordered := strings.concatenate({"{\n  lexpkgs = {\n    commit = \"", COMMIT, "\",\n    address = \"https://github.com/sachahjkl/lexpkgs\",\n    nix_archive_hash = \"", NIX_HASH, "\",\n    tree = blake3:", TREE_HEX, ",\n  },\n}\n"}, context.temp_allocator)
-	expect_refusal(t, PROJECT, reordered, .Not_Canonical)
-	expect_refusal(t, PROJECT, good[:len(good) - 1], .Not_Canonical)
+	expect_refusal(t, LEXICON, reordered, .Not_Canonical)
+	expect_refusal(t, LEXICON, good[:len(good) - 1], .Not_Canonical)
 	joined, _ := strings.replace(good, ",\n    commit", ", commit", 1, context.temp_allocator)
-	expect_refusal(t, PROJECT, joined, .Not_Canonical)
+	expect_refusal(t, LEXICON, joined, .Not_Canonical)
 
 	// The last case: the two files agree.
-	inputs, pins, problem := pins_check(PROJECT, good)
+	inputs, pins, problem := pins_check(LEXICON, good)
 	testing.expect_value(t, problem.refusal, Pins_Refusal.None)
 	testing.expect_value(t, len(inputs), 1)
 	testing.expect_value(t, len(pins), 1)
 }
 
 @(private = "file")
-expect_declared :: proc(t: ^testing.T, project_text: string, wanted: Pins_Refusal, loc := #caller_location) {
-	_, problem := declared_inputs_read(project_text)
+expect_declared :: proc(t: ^testing.T, lexicon_text: string, wanted: Pins_Refusal, loc := #caller_location) {
+	_, problem := declared_inputs_read(lexicon_text)
 	testing.expectf(t, problem.refusal == wanted, "refusal %v, wanted %v (%s)", problem.refusal, wanted, problem_sentence(problem), loc = loc)
 }
 
 @(private = "file")
 with_call :: proc(call: string) -> string {
-	return strings.concatenate({"project { inputs = { lexpkgs = ", call, " } }\n"}, context.temp_allocator)
+	return strings.concatenate({"lexicon { inputs = { lexpkgs = ", call, " } }\n"}, context.temp_allocator)
 }
 
 // A declared input names exactly one reference, of a valid form, through
@@ -168,10 +168,10 @@ declared_inputs_refuse_a_wrong_source :: proc(t: ^testing.T) {
 	// A source of a kind that the host does not resolve.
 	expect_declared(t, with_call("{ kind = \"gitlab\", repository = \"a/b\", branch = \"main\" }"), .Source_Kind_Unknown)
 	expect_declared(t, with_call("\"https://github.com/a/b\""), .Source_Not_A_Record)
-	expect_declared(t, "project { inputs = { Lexpkgs = catalog.github.source(repository = \"a/b\", branch = \"main\") } }\n", .Name_Not_Valid)
+	expect_declared(t, "lexicon { inputs = { Lexpkgs = catalog.github.source(repository = \"a/b\", branch = \"main\") } }\n", .Name_Not_Valid)
 
 	// The last case: a let function as a short name of a host.
-	aliased := "let\n  mine = (name, branch) => catalog.github.source(repository = \"sachahjkl/\" + name, branch = branch),\nin\nproject { inputs = { lexpkgs = mine(\"lexpkgs\", \"main\") } }\n"
+	aliased := "let\n  mine = (name, branch) => catalog.github.source(repository = \"sachahjkl/\" + name, branch = branch),\nin\nlexicon { inputs = { lexpkgs = mine(\"lexpkgs\", \"main\") } }\n"
 	inputs, problem := declared_inputs_read(aliased)
 	testing.expectf(t, problem.refusal == .None, "%s", problem_sentence(problem))
 	testing.expect_value(t, len(inputs), 1)

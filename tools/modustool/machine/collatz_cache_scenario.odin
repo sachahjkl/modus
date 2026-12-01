@@ -1,16 +1,16 @@
 // Two-machine build, publish, and cache-only pull scenario for
-// `src/outside/projects/collatz` (src/md/features/application_projects.md).
+// `src/outside/lexicons/collatz` (src/md/features/application_lexicons.md).
 //
 // Starts one ephemeral host QUIC object cache on 127.0.0.1:0 authorizing a
 // deterministic test-only Ed25519 publisher key, then runs two machines on
 // separate fresh STORAGE7 data disks seeded only with `collatz` sources:
 //
-//   1. Builder machine: builds `collatz` with `recipes.build_project("build_only")`,
+//   1. Builder machine: builds `collatz` with `recipes.build_lexicon("build_only")`,
 //      delivers and executes `collatz.steps(27)` (111) and `collatz.steps(0)` (-1),
 //      and publishes the signed realisation and closure over QUIC via `recipes.publish`.
 //   2. Consumer machine: starts on a separate empty data disk with no local
 //      build store and no publisher key, trusts the signer key, pulls the output
-//      via `recipes.build_project("cache_only")`, verifies `origin: remote_cache`
+//      via `recipes.build_lexicon("cache_only")`, verifies `origin: remote_cache`
 //      and `signer` provenance, delivers the module, and runs `collatz.steps(27)` (111).
 package machine
 
@@ -24,10 +24,10 @@ import "modustool:build"
 import "modustool:cache_server"
 import "modustool:foundation"
 
-COLLATZ_PROJECT_DIR :: "src/outside/projects/collatz"
+COLLATZ_LEXICON_DIR :: "src/outside/lexicons/collatz"
 // Plan value: data disk store block limit for the collatz source tree, matching
-// the project store limit used by tutorial and course setups.
-COLLATZ_PROJECT_STORE_BLOCKS :: 2048
+// the lexicon store limit used by tutorial and course setups.
+COLLATZ_LEXICON_STORE_BLOCKS :: 2048
 
 TEST_OUTPUT_COLLATZ_BUILDER :: foundation.BUILD_FOLDER + "/test_output_collatz_builder.txt"
 TEST_OUTPUT_COLLATZ_CONSUMER :: foundation.BUILD_FOLDER + "/test_output_collatz_consumer.txt"
@@ -76,7 +76,7 @@ scenario_collatz_builder := [?]Step {
 	{kind = .Type, text = "tree = \"collatz\" |> recipes.ingest_tree"},
 	{kind = .Type, text = "tree"},
 	{kind = .Wait, text = "[console] {collatz_here}"},
-	{kind = .Type, text = "pkg = \"collatz\" |> recipes.build_project(\"build_only\")"},
+	{kind = .Type, text = "pkg = \"collatz\" |> recipes.build_lexicon(\"build_only\")"},
 	{kind = .Wait, text = "recipes: build completed with outcome "},
 	{kind = .Type, text = "pkg"},
 	{kind = .Wait, text = "[console]   outcome  built"},
@@ -115,7 +115,7 @@ scenario_collatz_consumer := [?]Step {
 	{kind = .Wait, text = "[console]   module     recipes"},
 	{kind = .Type, text = "recipes.configure_cache(\"{cache_server_key}\", \"{cache_signer_key}\")"},
 	{kind = .Wait, text = "[console] 1"},
-	{kind = .Type, text = "pkg = \"collatz\" |> recipes.build_project(\"cache_only\")"},
+	{kind = .Type, text = "pkg = \"collatz\" |> recipes.build_lexicon(\"cache_only\")"},
 	{kind = .Wait, text = "recipes: build completed with outcome "},
 	{kind = .Type, text = "pkg"},
 	{kind = .Wait, text = "[console]   outcome  cached"},
@@ -199,7 +199,7 @@ collatz_cache_steps_free :: proc(steps: []Step, allocator := context.allocator) 
 	delete(steps, allocator)
 }
 
-// collatz_cache_prepare reads src/outside/projects/collatz, writes two fresh
+// collatz_cache_prepare reads src/outside/lexicons/collatz, writes two fresh
 // STORAGE7 data disks (builder and consumer) seeded only with the collatz
 // source store, and starts one empty ephemeral QUIC object cache on 127.0.0.1:0
 // authorizing a deterministic test-only Ed25519 publisher key.
@@ -223,18 +223,18 @@ collatz_cache_prepare :: proc() -> (fixture: ^Collatz_Cache_Fixture, ok: bool) {
 	}
 	catalog_lex := string(catalog_bytes)
 
-	collatz_objs, collatz_trees, collatz_here := tutorial_read_project_tree(COLLATZ_PROJECT_DIR) or_return
-	defer tutorial_free_project_tree(collatz_objs, collatz_trees)
+	collatz_objs, collatz_trees, collatz_here := tutorial_read_lexicon_tree(COLLATZ_LEXICON_DIR) or_return
+	defer tutorial_free_lexicon_tree(collatz_objs, collatz_trees)
 
-	project_lex_bytes, lex_err := os.read_entire_file(COLLATZ_PROJECT_DIR + "/project.lex", context.temp_allocator)
+	lexicon_lex_bytes, lex_err := os.read_entire_file(COLLATZ_LEXICON_DIR + "/lexicon.lex", context.temp_allocator)
 	if lex_err != nil {
-		fmt.eprintfln("modustool: collatz_cache: cannot read %s/project.lex: %v", COLLATZ_PROJECT_DIR, lex_err)
+		fmt.eprintfln("modustool: collatz_cache: cannot read %s/lexicon.lex: %v", COLLATZ_LEXICON_DIR, lex_err)
 		return nil, false
 	}
-	collatz_recipe := tutorial_evaluate_project_recipe(string(project_lex_bytes), collatz_here, catalog_lex) or_return
+	collatz_recipe := tutorial_evaluate_lexicon_recipe(string(lexicon_lex_bytes), collatz_here, catalog_lex) or_return
 
 	stores := [?]build.Data_Disk_Store{
-		{name = "collatz", limit = COLLATZ_PROJECT_STORE_BLOCKS, objects = collatz_objs, trees = collatz_trees},
+		{name = "collatz", limit = COLLATZ_LEXICON_STORE_BLOCKS, objects = collatz_objs, trees = collatz_trees},
 	}
 	fixture.builder_disk_path = fmt.aprintf("%s/collatz_builder_disk.img", work_dir)
 	if !build.data_disk_write_stores(fixture.builder_disk_path, stores[:], build.DATA_DISK_SIZE) {

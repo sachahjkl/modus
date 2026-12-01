@@ -1,10 +1,10 @@
-// Console wiring for recipes tree ingestion, project evaluation/building,
+// Console wiring for recipes tree ingestion, lexicon evaluation/building,
 // provenance queries, and module delivery into module_files
-// (src/md/features/recipes.md and src/md/features/application_projects.md).
+// (src/md/features/recipes.md and src/md/features/application_lexicons.md).
 //
-// Exposes dotted service commands (recipes.ingest_tree, recipes.build_project,
+// Exposes dotted service commands (recipes.ingest_tree, recipes.build_lexicon,
 // recipes.provenance, recipes.deliver_module, recipes.collect_garbage, and the
-// one-step projects.install).
+// one-step lexicons.install).
 package console
 
 import "base:intrinsics"
@@ -20,7 +20,7 @@ import "modus:disk_process"
 import "modus:storage"
 import "modus:system"
 
-// Inline capacity / format bounds for console project ingestion and bundling.
+// Inline capacity / format bounds for console lexicon ingestion and bundling.
 // Format property: tree_hash allows at most 4096 entries per directory node.
 RECIPES_INGEST_POOL_CAPACITY :: tree_hash.MAX_TREE_ENTRIES
 // Format property: matches storage.freeze_tree maximum directory nesting depth.
@@ -28,7 +28,7 @@ RECIPES_TREE_DEPTH_MOST :: 32
 // Inline capacity: one storage.list page per directory scan step.
 RECIPES_LIST_PAGE_ROWS :: 64
 RECIPES_LIST_PAGE_NAMES :: 4096
-// Inline capacity for console project declaration_eval bundles.
+// Inline capacity for console lexicon declaration_eval bundles.
 RECIPES_BUNDLE_ENTRIES_MOST :: 64
 RECIPES_BUNDLE_BYTES_MOST :: 256 * 1024
 RECIPES_CATALOG_BYTES_MOST :: 64 * 1024
@@ -56,7 +56,7 @@ recipes_lex_arena: [RECIPES_LEX_ARENA_BYTES]u8
 recipes_bundle_entries: [RECIPES_BUNDLE_ENTRIES_MOST]declaration_eval.Bundle_Input_Entry
 
 // recipes_build_mode_of_text parses the optional build mode text argument of
-// recipes.build_project. Empty text selects Prefer_Cache.
+// recipes.build_lexicon. Empty text selects Prefer_Cache.
 recipes_build_mode_of_text :: proc "contextless" (text: string) -> (mode: pr.Build_Mode, ok: bool) {
 	switch text {
 	case "", "prefer_cache":
@@ -390,7 +390,7 @@ recipes_ingest_tree_command :: proc "contextless" (arguments: []Value) -> Value 
 recipes_catalog_generate :: proc "contextless" (dst: []u8) -> (text: string, ok: bool) {
 	entries := system.image_entries(image)
 	if len(entries) == 0 || len(entries) > RECIPES_CATALOG_MODULES_MOST {
-		_ = fail("recipes.build_project: the boot image has no module catalog")
+		_ = fail("recipes.build_lexicon: the boot image has no module catalog")
 		return "", false
 	}
 	order: [RECIPES_CATALOG_MODULES_MOST]int
@@ -431,7 +431,7 @@ recipes_catalog_generate :: proc "contextless" (dst: []u8) -> (text: string, ok:
 		}
 	}
 	if !has_c_builder || !has_c_compiler || !has_assemble || !has_host {
-		_ = fail("recipes.build_project: the boot image lacks c_builder, c_compiler, assemble, or host")
+		_ = fail("recipes.build_lexicon: the boot image lacks c_builder, c_compiler, assemble, or host")
 		return "", false
 	}
 
@@ -476,7 +476,7 @@ recipes_catalog_generate :: proc "contextless" (dst: []u8) -> (text: string, ok:
 	system.write_part(&writer, "),\n      path = path,\n      source = here(),\n    }),\n  },\n}\n")
 	written := system.written(&writer)
 	if len(written) == len(dst) {
-		_ = fail("recipes.build_project: generated catalog.lex exceeds buffer")
+		_ = fail("recipes.build_lexicon: generated catalog.lex exceeds buffer")
 		return "", false
 	}
 	return written, true
@@ -492,7 +492,7 @@ recipes_read_small_store_file :: proc "contextless" (client: ^storage.Client, sa
 		return "", false
 	}
 	if used^ + int(size) > len(arena) {
-		_ = fail("recipes.build_project: declaration files exceed bundle arena")
+		_ = fail("recipes.build_lexicon: declaration files exceed bundle arena")
 		return "", false
 	}
 	dst := arena[used^ : used^ + int(size)]
@@ -501,7 +501,7 @@ recipes_read_small_store_file :: proc "contextless" (client: ^storage.Client, sa
 		piece, rd_status := storage.read_range(client, place, name, u64(offset), dst[offset:])
 		recipes_storage_sync(client, sandbox)
 		if rd_status != .Ok || len(piece) == 0 {
-			_ = fail("recipes.build_project: cannot read ", name)
+			_ = fail("recipes.build_lexicon: cannot read ", name)
 			return "", false
 		}
 		offset += i64(len(piece))
@@ -512,7 +512,7 @@ recipes_read_small_store_file :: proc "contextless" (client: ^storage.Client, sa
 
 // recipes_collect_lex_entries recursively gathers all .lex files under place
 // (root and nested subdirectories) into recipes_bundle_entries, failing if the
-// project exceeds RECIPES_BUNDLE_ENTRIES_MOST - 1 files or arena space.
+// lexicon exceeds RECIPES_BUNDLE_ENTRIES_MOST - 1 files or arena space.
 @(private = "file")
 recipes_collect_lex_entries :: proc "contextless" (
 	client: ^storage.Client,
@@ -525,7 +525,7 @@ recipes_collect_lex_entries :: proc "contextless" (
 	has_catalog: ^bool,
 ) -> bool {
 	if depth > RECIPES_TREE_DEPTH_MOST {
-		_ = fail("recipes.build_project: directory nesting exceeds ", i64(RECIPES_TREE_DEPTH_MOST), " levels")
+		_ = fail("recipes.build_lexicon: directory nesting exceeds ", i64(RECIPES_TREE_DEPTH_MOST), " levels")
 		return false
 	}
 	rows: [RECIPES_LIST_PAGE_ROWS]storage.Listed
@@ -536,7 +536,7 @@ recipes_collect_lex_entries :: proc "contextless" (
 		page, list_status := storage.list(client, place, string(after_buf[:after_len]), rows[:], names[:])
 		recipes_storage_sync(client, sandbox)
 		if list_status != .Ok {
-			_ = fail("recipes.build_project: cannot list entries of the project store")
+			_ = fail("recipes.build_lexicon: cannot list entries of the lexicon store")
 			return false
 		}
 		if len(page) == 0 {
@@ -574,7 +574,7 @@ recipes_collect_lex_entries :: proc "contextless" (
 				sub_place, open_status := storage.open_tree(client, place, entry_name)
 				recipes_storage_sync(client, sandbox)
 				if open_status != .Ok {
-					_ = fail("recipes.build_project: cannot open subtree ", string(sub_path_buf[:at]))
+					_ = fail("recipes.build_lexicon: cannot open subtree ", string(sub_path_buf[:at]))
 					return false
 				}
 				sub_ok := recipes_collect_lex_entries(client, sandbox, sub_place, string(sub_path_buf[:at]), depth + 1, bundle_count, lex_used, has_catalog)
@@ -584,14 +584,14 @@ recipes_collect_lex_entries :: proc "contextless" (
 					return false
 				}
 			case .Object:
-				if len(prefix) == 0 && entry_name == "project.lex" {
+				if len(prefix) == 0 && entry_name == "lexicon.lex" {
 					continue
 				}
 				if rel_len > declaration_eval.DECLARATION_PATH_LIMIT {
 					continue
 				}
 				if lex_used^ + rel_len > len(recipes_lex_arena) {
-					_ = fail("recipes.build_project: declaration files exceed bundle arena")
+					_ = fail("recipes.build_lexicon: declaration files exceed bundle arena")
 					return false
 				}
 				path_slice := recipes_lex_arena[lex_used^ : lex_used^ + rel_len]
@@ -608,7 +608,7 @@ recipes_collect_lex_entries :: proc "contextless" (
 					continue
 				}
 				if bundle_count^ >= RECIPES_BUNDLE_ENTRIES_MOST - 1 {
-					_ = fail("recipes.build_project: project has more than ", i64(RECIPES_BUNDLE_ENTRIES_MOST - 1), " .lex files")
+					_ = fail("recipes.build_lexicon: lexicon has more than ", i64(RECIPES_BUNDLE_ENTRIES_MOST - 1), " .lex files")
 					return false
 				}
 				lex_used^ += rel_len
@@ -633,7 +633,7 @@ recipes_collect_lex_entries :: proc "contextless" (
 }
 
 // recipes_ensure_connected connects the console to the recipes service when it
-// is not connected yet, so one-step commands such as projects.install work
+// is not connected yet, so one-step commands such as lexicons.install work
 // directly from a fresh console.
 @(private = "file")
 recipes_ensure_connected :: proc "contextless" () -> bool {
@@ -646,26 +646,26 @@ recipes_ensure_connected :: proc "contextless" () -> bool {
 		return false
 	}
 	if !service_connected("recipes") {
-		_ = fail("projects.install: the recipes service is not connected")
+		_ = fail("lexicons.install: the recipes service is not connected")
 		return false
 	}
 	return true
 }
 
-// recipes_build_project_inner evaluates project.lex (with pre-ingested
+// recipes_build_lexicon_inner evaluates lexicon.lex (with pre-ingested
 // here_hash) through the zero-grant declaration_eval call host, registers the
 // evaluation with recipes, and runs recipes.build_stored in the requested mode.
 @(private = "file")
-recipes_build_project_inner :: proc "contextless" (project: string, mode: pr.Build_Mode, here_hash: blake3.Hash) -> (outcome_label: string, recipe_hash: blake3.Hash, recipe_hex: [64]u8, output_hex: [64]u8, ok: bool) {
-	// 2. Read project.lex and all .lex imports from the project store (root and nested).
+recipes_build_lexicon_inner :: proc "contextless" (lexicon: string, mode: pr.Build_Mode, here_hash: blake3.Hash) -> (outcome_label: string, recipe_hash: blake3.Hash, recipe_hex: [64]u8, output_hex: [64]u8, ok: bool) {
+	// 2. Read lexicon.lex and all .lex imports from the lexicon store (root and nested).
 	client, sandbox, borrowed := recipes_storage_borrow()
 	if !borrowed {
 		return
 	}
-	root_place, open_status := storage.open_store(&client, project)
+	root_place, open_status := storage.open_store(&client, lexicon)
 	recipes_storage_sync(&client, sandbox)
 	if open_status != .Ok {
-		_ = fail("recipes.build_project: cannot open store ", project)
+		_ = fail("recipes.build_lexicon: cannot open store ", lexicon)
 		return
 	}
 	defer {
@@ -674,10 +674,10 @@ recipes_build_project_inner :: proc "contextless" (project: string, mode: pr.Bui
 	}
 
 	lex_used := 0
-	project_lex, has_project := recipes_read_small_store_file(&client, sandbox, root_place, "project.lex", recipes_lex_arena[:], &lex_used)
-	if !has_project {
+	lexicon_lex, has_lexicon := recipes_read_small_store_file(&client, sandbox, root_place, "lexicon.lex", recipes_lex_arena[:], &lex_used)
+	if !has_lexicon {
 		if !failed {
-			_ = fail("recipes.build_project: store ", project, " has no project.lex")
+			_ = fail("recipes.build_lexicon: store ", lexicon, " has no lexicon.lex")
 		}
 		return
 	}
@@ -703,7 +703,7 @@ recipes_build_project_inner :: proc "contextless" (project: string, mode: pr.Bui
 
 	bundle_len, bundle_ref := declaration_eval.bundle_write(recipes_bundle_buf[:], recipes_bundle_entries[:bundle_count], has_here = true, here_hash = here_hash)
 	if bundle_ref != .None {
-		_ = fail("recipes.build_project: cannot encode declaration_eval bundle")
+		_ = fail("recipes.build_lexicon: cannot encode declaration_eval bundle")
 		return
 	}
 
@@ -715,7 +715,7 @@ recipes_build_project_inner :: proc "contextless" (project: string, mode: pr.Bui
 	defer unload_handle_id(eval_handle)
 
 	eval_args := [4]Value{
-		{kind = .Text, text = project_lex},
+		{kind = .Text, text = lexicon_lex},
 		{kind = .Text, text = "outputs.default"},
 		{kind = .Bytes, record = recipes_bundle_buf[:bundle_len]},
 		{},
@@ -726,24 +726,24 @@ recipes_build_project_inner :: proc "contextless" (project: string, mode: pr.Bui
 	}
 	defer system.close(eval_mem)
 	if eval_len_val.integer <= 0 || u64(eval_len_val.integer) > RECIPES_EVAL_OUTPUT_BYTES_MOST {
-		_ = fail("recipes.build_project: declaration_eval returned an out-of-range byte count")
+		_ = fail("recipes.build_lexicon: declaration_eval returned an out-of-range byte count")
 		return
 	}
 
 	eval_addr, map_status := system.memory_map(eval_mem, {})
 	if map_status != .Succeeded {
-		_ = fail("recipes.build_project: cannot map declaration_eval output")
+		_ = fail("recipes.build_lexicon: cannot map declaration_eval output")
 		return
 	}
 	defer system.memory_unmap(eval_addr)
 	eval_bytes := ([^]u8)(eval_addr)[:eval_len_val.integer]
 	header, _, hdr_ref := declaration_eval.output_read_header(eval_bytes)
 	if hdr_ref != .None {
-		_ = fail("recipes.build_project: declaration_eval output header is damaged")
+		_ = fail("recipes.build_lexicon: declaration_eval output header is damaged")
 		return
 	}
 	if header.status != .Ok {
-		_ = fail("recipes.build_project: project.lex evaluation refused at line ", i64(header.line), ", column ", i64(header.column))
+		_ = fail("recipes.build_lexicon: lexicon.lex evaluation refused at line ", i64(header.line), ", column ", i64(header.column))
 		return
 	}
 
@@ -778,7 +778,7 @@ recipes_build_project_inner :: proc "contextless" (project: string, mode: pr.Bui
 	row := (^pr.Recipe_Build_Row)(raw_data(table_row(build_table, build_table_val, 0)))^
 	build_outcome, outcome_ok := pr.recipe_build_outcome_of_word(u64(row.outcome))
 	if !outcome_ok {
-		_ = fail("recipes.build_project: recipes.build_stored returned an unknown build outcome")
+		_ = fail("recipes.build_lexicon: recipes.build_stored returned an unknown build outcome")
 		return
 	}
 	switch build_outcome {
@@ -789,45 +789,45 @@ recipes_build_project_inner :: proc "contextless" (project: string, mode: pr.Bui
 	case .Building:
 		outcome_label = "building"
 	case .Refused, .None:
-		_ = fail("recipes.build_project: build was refused")
+		_ = fail("recipes.build_lexicon: build was refused")
 		return
 	}
 	disk_process.hash_write(&output_hex, blake3.Hash(row.output_hash))
 	return outcome_label, recipe_hash, recipe_hex, output_hex, true
 }
 
-// recipes_build_project_command evaluates a project's project.lex (with here()
+// recipes_build_lexicon_command evaluates a lexicon's lexicon.lex (with here()
 // ingested into recipes's object store) through the isolated zero-grant
 // declaration_eval call host, registers the evaluation with recipes, and runs
 // recipes.build_stored in the requested build mode.
-recipes_build_project_command :: proc "contextless" (arguments: []Value) -> Value {
-	project := arguments[0].text
+recipes_build_lexicon_command :: proc "contextless" (arguments: []Value) -> Value {
+	lexicon := arguments[0].text
 	mode_text := len(arguments) > 1 ? arguments[1].text : ""
 	mode, mode_ok := recipes_build_mode_of_text(mode_text)
 	if !mode_ok {
-		return fail("recipes.build_project: unknown build mode \"", mode_text, "\"; use prefer_cache, build_only, cache_only, or verify")
+		return fail("recipes.build_lexicon: unknown build mode \"", mode_text, "\"; use prefer_cache, build_only, cache_only, or verify")
 	}
 
-	// 1. Freeze and ingest the project's source tree into recipes so here()
+	// 1. Freeze and ingest the lexicon's source tree into recipes so here()
 	//    resolves to verified content-addressed objects.
-	here_hash, ingested := recipes_ingest_store(project)
+	here_hash, ingested := recipes_ingest_store(lexicon)
 	if !ingested {
 		return {}
 	}
-	outcome_label, _, recipe_hex, out_hex, built := recipes_build_project_inner(project, mode, here_hash)
+	outcome_label, _, recipe_hex, out_hex, built := recipes_build_lexicon_inner(lexicon, mode, here_hash)
 	if !built {
 		return {}
 	}
 	columns := [3]Column{text_column("outcome", 16), text_column("recipe", 65), text_column("output", 65)}
-	res_table, made := made_table("Project_Build", columns[:])
+	res_table, made := made_table("Lexicon_Build", columns[:])
 	if !made {
-		return fail("recipes.build_project: the line has no room for the description of its result")
+		return fail("recipes.build_lexicon: the line has no room for the description of its result")
 	}
 	res_row := made_row(&res_table)
 	made_text(&res_table, res_row, 0, outcome_label)
 	made_text(&res_table, res_row, 1, string(recipe_hex[:]))
 	made_text(&res_table, res_row, 2, string(out_hex[:]))
-	return made_record(&res_table, "recipes.build_project")
+	return made_record(&res_table, "recipes.build_lexicon")
 }
 
 // recipes_provenance_lookup queries recipes.realisations() for target_hash and
@@ -901,57 +901,57 @@ recipes_provenance_command :: proc "contextless" (arguments: []Value) -> Value {
 	return made_record(&res_table, "recipes.provenance")
 }
 
-// projects_install_command connects recipes when needed, ingests project_name,
-// evaluates and builds project.lex in mode (default prefer_cache), validates
-// and delivers the resulting module into module_files under project_name, and
-// returns a typed Project_Install record with outcome, origin, signer, recipe,
+// lexicons_install_command connects recipes when needed, ingests lexicon_name,
+// evaluates and builds lexicon.lex in mode (default prefer_cache), validates
+// and delivers the resulting module into module_files under lexicon_name, and
+// returns a typed Lexicon_Install record with outcome, origin, signer, recipe,
 // output, and module fields.
-projects_install_command :: proc "contextless" (arguments: []Value) -> Value {
-	project_name := arguments[0].text
-	if refusal := disk_process.nickname_refusal(project_name, len(project_name), 1, .Make); refusal.kind != 0 {
-		return fail("projects.install: \"", project_name, "\" cannot be used as a project module nickname")
+lexicons_install_command :: proc "contextless" (arguments: []Value) -> Value {
+	lexicon_name := arguments[0].text
+	if refusal := disk_process.nickname_refusal(lexicon_name, len(lexicon_name), 1, .Make); refusal.kind != 0 {
+		return fail("lexicons.install: \"", lexicon_name, "\" cannot be used as a lexicon module nickname")
 	}
 	mode_text := len(arguments) > 1 ? arguments[1].text : ""
 	mode, mode_ok := recipes_build_mode_of_text(mode_text)
 	if !mode_ok {
-		return fail("projects.install: unknown build mode \"", mode_text, "\"; use prefer_cache, build_only, cache_only, or verify")
+		return fail("lexicons.install: unknown build mode \"", mode_text, "\"; use prefer_cache, build_only, cache_only, or verify")
 	}
 	if !recipes_ensure_connected() {
 		return {}
 	}
-	here_hash, ingested := recipes_ingest_store(project_name)
+	here_hash, ingested := recipes_ingest_store(lexicon_name)
 	if !ingested {
 		return {}
 	}
-	outcome_label, recipe_hash, recipe_hex, output_hex, built := recipes_build_project_inner(project_name, mode, here_hash)
+	outcome_label, recipe_hash, recipe_hex, output_hex, built := recipes_build_lexicon_inner(lexicon_name, mode, here_hash)
 	if !built {
 		return {}
 	}
 	if outcome_label == "building" {
-		return fail("projects.install: build of \"", project_name, "\" is still running and has no completed output yet")
+		return fail("lexicons.install: build of \"", lexicon_name, "\" is still running and has no completed output yet")
 	}
 	deliver_args := [3]Value{
 		{kind = .Text, text = string(output_hex[:])},
 		{kind = .Text, text = "module"},
-		{kind = .Text, text = project_name},
+		{kind = .Text, text = lexicon_name},
 	}
 	delivered := recipes_deliver_module_command(deliver_args[:])
 	if failed || delivered.kind != .Text || len(delivered.text) != disk_process.HASH_DIGITS {
 		if !failed {
-			return fail("projects.install: module delivery did not return a 64-digit module hash")
+			return fail("lexicons.install: module delivery did not return a 64-digit module hash")
 		}
 		return {}
 	}
 	module_hex: [64]u8
 	copy(module_hex[:], delivered.text)
 
-	origin_label, _, signer_hex, prov_ok := recipes_provenance_lookup("projects.install", recipe_hash)
+	origin_label, _, signer_hex, prov_ok := recipes_provenance_lookup("lexicons.install", recipe_hash)
 	if !prov_ok {
 		return {}
 	}
 	signer_bytes, _ := pr.hash_of_hexadecimal(signer_hex[:])
 	output_bytes, _ := pr.hash_of_hexadecimal(output_hex[:])
-	// Keep the Project_Install record within module.RECORD_SIZE_LIMIT (256 bytes):
+	// Keep the Lexicon_Install record within module.RECORD_SIZE_LIMIT (256 bytes):
 	// outcome (16) + origin (16) + signer (32 Hash) + recipe (65 Text) +
 	// output (32 Hash) + module (65 Text) = 226 bytes. recipe and module stay
 	// Text so callers can pipe inst.recipe or pass inst.module to start_from_disk.
@@ -963,9 +963,9 @@ projects_install_command :: proc "contextless" (arguments: []Value) -> Value {
 		{name = "output", type = .Bytes, detail = blake3.HASH_SIZE, kind = .Hash},
 		text_column("module", 65),
 	}
-	res_table, made := made_table("Project_Install", columns[:])
+	res_table, made := made_table("Lexicon_Install", columns[:])
 	if !made {
-		return fail("projects.install: the line has no room for the description of its result")
+		return fail("lexicons.install: the line has no room for the description of its result")
 	}
 	res_row := made_row(&res_table)
 	made_text(&res_table, res_row, 0, outcome_label)
@@ -976,7 +976,7 @@ projects_install_command :: proc "contextless" (arguments: []Value) -> Value {
 	}
 	made_text(&res_table, res_row, 3, string(recipe_hex[:]))
 	made_text(&res_table, res_row, 5, string(module_hex[:]))
-	return made_record(&res_table, "projects.install")
+	return made_record(&res_table, "lexicons.install")
 }
 
 // recipes_deliver_module_command reads a verified output module from recipes

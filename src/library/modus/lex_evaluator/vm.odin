@@ -702,7 +702,7 @@ value_to_host :: proc "contextless" (eval: ^Evaluation, v: Value) -> Host_Value 
 			}
 		}
 		return {kind = v.kind, detail = v.meta, vm_value = v}
-	case .Record_Literal, .Record_With, .Member, .Function, .Recipe_Ref, .Plan_Value, .Project_Value:
+	case .Record_Literal, .Record_With, .Member, .Function, .Recipe_Ref, .Plan_Value, .Lexicon_Value:
 		return {kind = v.kind, integer = i64(v.data), detail = v.meta, vm_value = v}
 	}
 	return {}
@@ -764,7 +764,7 @@ host_to_value :: proc "contextless" (eval: ^Evaluation, hv: Host_Value) -> (v: V
 			return hv.vm_value, true
 		}
 		return {kind = hv.kind, meta = hv.detail}, true
-	case .Record_Literal, .Record_With, .Member, .Function, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Project_Value:
+	case .Record_Literal, .Record_With, .Member, .Function, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 		if hv.vm_value.kind == hv.kind {
 			return hv.vm_value, true
 		}
@@ -895,7 +895,7 @@ shape_lookup_sym :: proc "contextless" (eval: ^Evaluation, shape_id: u32, sym: l
 }
 
 // lazy_record_base_shape returns the canonical Record_Shape index of any lazy
-// record (unwrapping Plan_Value/Project_Value and Record_With in O(1)).
+// record (unwrapping Plan_Value/Lexicon_Value and Record_With in O(1)).
 lazy_record_base_shape :: proc "contextless" (eval: ^Evaluation, v: Value) -> (shape_id: u32, ok: bool) {
 	cur := v
 	for _ in 0 ..< 8 {
@@ -912,7 +912,7 @@ lazy_record_base_shape :: proc "contextless" (eval: ^Evaluation, v: Value) -> (s
 				return 0, false
 			}
 			return eval.overlays[idx].base_shape_id, true
-		case .Plan_Value, .Project_Value:
+		case .Plan_Value, .Lexicon_Value:
 			idx := int(cur.data)
 			if idx < 0 || idx >= eval.tagged_record_count {
 				return 0, false
@@ -946,7 +946,7 @@ lazy_record_import_owner :: proc "contextless" (eval: ^Evaluation, v: Value) -> 
 				return -1
 			}
 			cur = eval.overlays[idx].base
-		case .Plan_Value, .Project_Value:
+		case .Plan_Value, .Lexicon_Value:
 			idx := int(cur.data)
 			if idx < 0 || idx >= eval.tagged_record_count {
 				return -1
@@ -994,7 +994,7 @@ lazy_record_lookup_thunk :: proc "contextless" (eval: ^Evaluation, v: Value, sym
 				}
 			}
 			cur = ov.base
-		case .Plan_Value, .Project_Value:
+		case .Plan_Value, .Lexicon_Value:
 			idx := int(cur.data)
 			if idx < 0 || idx >= eval.tagged_record_count {
 				return NO_THUNK, false
@@ -1014,7 +1014,7 @@ lazy_record_lookup_thunk :: proc "contextless" (eval: ^Evaluation, v: Value, sym
 // EVALUATION_BUDGET_STEPS per field.
 lazy_record_compact :: proc "contextless" (eval: ^Evaluation, v: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (rec_idx: u32, ok: bool) {
 	cur := v
-	for cur.kind == .Plan_Value || cur.kind == .Project_Value {
+	for cur.kind == .Plan_Value || cur.kind == .Lexicon_Value {
 		idx := int(cur.data)
 		if idx < 0 || idx >= eval.tagged_record_count {
 			return 0, false
@@ -3022,7 +3022,7 @@ vm_compare :: proc "contextless" (eval: ^Evaluation, op: Opcode, left, right: Va
 		}
 		same := left.meta == right.meta
 		return op == .Eq ? same : !same, true
-	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Record_With, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Project_Value:
+	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Record_With, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 	}
 	refuse(eval, {refusal = .Operator_Kinds, chunk_id = chunk_id, node = node_idx, operator = parser_op, left_kind = left.kind, right_kind = right.kind})
 	return false, false
@@ -3038,7 +3038,7 @@ vm_with :: proc "contextless" (eval: ^Evaluation, left, right: Value, chunk_id: 
 	if right.kind == .Record_Literal && (right.flags & REC_VAL_FLAG_HAS_PATH) != 0 {
 		return vm_with_nested(eval, left, right, chunk_id, node_idx)
 	}
-	// Lazy record composition in both modes (including Plan_Value and Project_Value).
+	// Lazy record composition in both modes (including Plan_Value and Lexicon_Value).
 	if is_lazy_record(left.kind) && is_lazy_record(right.kind) {
 		left_shape_id, ls_ok := lazy_record_base_shape(eval, left)
 		right_shape_id, rs_ok := lazy_record_base_shape(eval, right)
@@ -3059,7 +3059,7 @@ vm_with :: proc "contextless" (eval: ^Evaluation, left, right: Value, chunk_id: 
 		}
 		patch_rec := lazy_record_compact(eval, right, chunk_id, node_idx) or_return
 		inner_left := left
-		preserve_tag := left.kind == .Plan_Value || left.kind == .Project_Value
+		preserve_tag := left.kind == .Plan_Value || left.kind == .Lexicon_Value
 		if preserve_tag {
 			inner_left = eval.tagged_records[int(left.data)]
 		}
@@ -3213,8 +3213,8 @@ vm_check_param_annot :: proc "contextless" (
 		if val.kind == .Plan_Value {
 			return val, true
 		}
-	case .Project:
-		if val.kind == .Project_Value {
+	case .Lexicon:
+		if val.kind == .Lexicon_Value {
 			return val, true
 		}
 	case .Handle:
@@ -3500,7 +3500,7 @@ vm_match_eq :: proc "contextless" (eval: ^Evaluation, left, right: Value, chunk_
 		return left.meta == right.meta, true
 	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal,
 	     .Enum, .Function, .List, .Record_With, .Recipe_Ref, .Follow_Ref, .Store_Ref,
-	     .Plan_Value, .Project_Value:
+	     .Plan_Value, .Lexicon_Value:
 		return false, true
 	}
 	return false, true

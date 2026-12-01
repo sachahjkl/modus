@@ -768,7 +768,7 @@ Do not use: C runtime, standard library (for this).
 
 A declaration is a tree of a store whose root holds one text entry in Lex, with the extension `.lex`, whose value is one record.
 
-A declaration describes a system, a session or a project, in the manner of Nix, and has a hash, as a module has. A sandboxed evaluation process reads its text in the evaluation mode `declaration` and gives typed values only: a plan, a table of recipes, the console of a project. Its evaluation has no effect. Example: `kernel = declaration(here())`. No service reads it.
+A declaration describes a system, a session or a lexicon, in the manner of Nix, and has a hash, as a module has. A sandboxed evaluation process reads its text in the evaluation mode `declaration` and gives typed values only: a plan, a table of recipes, the console of a project. Its evaluation has no effect. Example: `kernel = declaration(here())`. No service reads it.
 
 The design: `src/md/features/declarations.md`.
 
@@ -884,9 +884,9 @@ Do not use: lock format, normal form (for this).
 
 ### Host catalog
 
-The host catalog is the source of Lex that the tool binds to the name `catalog` when it evaluates `project.lex` on the host: its source functions give a source record and do nothing else.
+The host catalog is the source of Lex that the tool binds to the name `catalog` when it evaluates `lexicon.lex` on the host: its source functions give a source record and do nothing else.
 
-It gives `catalog.github.source` with the arguments of the source module of the catalog declaration, so a `project.lex` keeps its text when modus resolves its inputs. It is not the catalog declaration of the system, and it has no recipe and no module.
+It gives `catalog.github.source` with the arguments of the source module of the catalog declaration, so a `lexicon.lex` keeps its text when modus resolves its inputs. It is not the catalog declaration of the system, and it has no recipe and no module.
 
 The design: `src/md/infrastructure/host_pins.md`.
 
@@ -909,7 +909,7 @@ A sub-lexicon is a lexicon that another lexicon, its parent, reads as one of its
 
 The design: `src/md/features/lexicon_inputs.md`.
 
-Do not use: dependency, child project, subflake.
+Do not use: dependency, child lexicon, subflake.
 ### Input source
 
 An input source is the value that a lexicon writes for one input in its record `inputs`, which `lexicons.update` resolves into a pin.
@@ -960,7 +960,7 @@ Do not use: channel, tag, latest version.
 
 A lexicon is a tree that a principal shares: `lexicon.lex`, its declaration, `pins.lex`, its pins, and its sources.
 
-`lexicon.lex` holds `lexicon { source = here(), inputs = {…}, outputs = {…}, development = {…} }`. The tree hash covers both files, so a lexicon given by its hash is wholly fixed. Its value is its outputs: `recipes.build(p.tools)`, and an input reads `lexpkgs.zstd`. `lexicons.enter(p)` starts its child console. The code names it `project` until its rename. It is not the work of the repository of modus, which the group Project of this glossary names.
+`lexicon.lex` holds `lexicon { source = here(), inputs = {…}, outputs = {…}, development = {…} }`. The tree hash covers both files, so a lexicon given by its hash is wholly fixed. Its value is its outputs: `recipes.build(p.tools)`, and an input reads `lexpkgs.zstd`. `lexicons.enter(p)` starts its child console. It is not the work of the repository of modus, which the group Project of this glossary names.
 
 The design: `src/md/features/lexicon_inputs.md`; `src/md/features/declarations.md`, "Lexicons".
 
@@ -979,11 +979,11 @@ Do not use: declarations service, system manager.
 
 The lexicons service is the service `lexicons`: it gives the commands `lexicons.new`, `lexicons.update`, `lexicons.enter` and `lexicons.inputs`.
 
-`lexicons.update` runs the resolvers of the source functions and writes `pins.lex` in the store of the lexicon, which the caller gives with Write. `lexicons.new` writes a lexicon on the release that the machine runs. `lexicons.enter` asks the root service for a child console. It acts for the principal of the caller, and cannot apply a system. The code names it `projects` until its rename.
+`lexicons.update` runs the resolvers of the source functions and writes `pins.lex` in the store of the lexicon, which the caller gives with Write. `lexicons.new` writes a lexicon on the release that the machine runs. `lexicons.enter` asks the root service for a child console. It acts for the principal of the caller, and cannot apply a system.
 
 The design: `src/md/features/declarations.md`, "The services of the declarations".
 
-Do not use: projects service, package manager, project manager.
+Do not use: projects service, package manager, lexicon manager.
 ### Recipes service
 
 The recipes service is the service `recipes`: it gives the commands `recipes.build` and `recipes.provenance`.
@@ -998,9 +998,9 @@ Do not use: build daemon, builder (for this).
 
 A tree reference is a value of Lex that holds the tree hash of a tree and says that it is a tree.
 
-`here()` gives one: the tree of the source of the current project. It is the kind `Tree_Ref` of the output of an evaluation, beside the module file of `module(...)`. A recipe takes a tree reference as an input of the kind Tree, and `declaration(here())` reads the declaration in it. A bare hash literal holds the same bytes and names no kind, so it is no input. Example: `project { source = here() }`.
+`here()` gives one: the tree of the source of the current lexicon. It is the kind `Tree_Ref` of the output of an evaluation, beside the module file of `module(...)`. A recipe takes a tree reference as an input of the kind Tree, and `declaration(here())` reads the declaration in it. A bare hash literal holds the same bytes and names no kind, so it is no input. Example: `project { source = here() }`.
 
-The design: `src/md/features/application_projects.md`, "One identity for a recipe".
+The design: `src/md/features/application_lexicons.md`, "One identity for a recipe".
 
 Do not use: source hash, directory reference.
 

@@ -509,7 +509,7 @@ Value_Tag :: enum u8 {
 	List         = 10,
 	Record       = 11,
 	Plan         = 12,
-	Project      = 13,
+	Lexicon      = 13,
 	Tree_Ref     = 14, // A tree by its hash, as here() gives it: an input of a recipe that names its kind.
 	Integer_Unit = 15, // A typed unit integer: kind:u8, unit:u8, value:i64 LE (kind != .None).
 }
@@ -932,7 +932,7 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 			}
 		}
 		return .None
-	case .Plan, .Project:
+	case .Plan, .Lexicon:
 		return output_validate_value(reader, depth + 1)
 	}
 	return .Unknown_Value_Tag

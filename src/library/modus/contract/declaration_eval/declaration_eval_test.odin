@@ -37,7 +37,7 @@ declaration_paths_at_the_border :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(exact_limit), DECLARATION_PATH_LIMIT)
 	accepted := [?]string {
 		"pins.lex",
-		"project.lex",
+		"lexicon.lex",
 		"src/plan.lex",
 		"a/b/c/mod.lex",
 		"a..b.lex",

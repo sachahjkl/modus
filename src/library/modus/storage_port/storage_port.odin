@@ -1,5 +1,5 @@
 // The port of a private store over the storage client: the services of the
-// declarations (plans, recipes, projects) keep their records through
+// declarations (plans, recipes, lexicons) keep their records through
 // plans_recipes.Private_Store_Port, and this package binds that port to the
 // private store that the root service gave the process
 // (src/md/features/declarations.md, "Storage").

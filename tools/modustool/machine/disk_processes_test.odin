@@ -350,12 +350,12 @@ data_disk_encode_stores_supports_multiple_stores_and_nested_trees :: proc(t: ^te
 		{
 			name    = "collatz",
 			limit   = 1024,
-			objects = {{name = "project.lex", bytes = root_file}},
+			objects = {{name = "lexicon.lex", bytes = root_file}},
 		},
 		{
 			name    = "db_browser",
 			limit   = 2048,
-			objects = {{name = "main.odin", bytes = root_file}, {name = "project.lex", bytes = good}},
+			objects = {{name = "main.odin", bytes = root_file}, {name = "lexicon.lex", bytes = good}},
 			trees   = {{
 				name    = "core",
 				objects = {{name = "state.odin", bytes = core_file}},

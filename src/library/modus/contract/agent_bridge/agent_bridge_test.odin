@@ -573,7 +573,7 @@ test_lex_line_classification_is_a_strict_read_only_allowlist :: proc(t: ^testing
 		"debugger.registers(1)",
 		"collector.act_records_read(0, 0, 10)",
 		"recipes.build(1)",
-		"projects.load(\"a\")",
+		"lexicons.load(\"a\")",
 		"manual.show(\"monitor\")",
 		"manual.overview()",
 		"manual.running()",

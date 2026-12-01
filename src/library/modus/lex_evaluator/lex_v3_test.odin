@@ -72,7 +72,7 @@ base with {
 	crun := run_of(`let cfg = { a = { b = 1, c = 2 }, d = 3 } in (cfg with { a.b = 99 }).a.b`)
 	testing.expectf(t, crun.ok && crun.value.integer == 99, "console nested with: %v (%v)", crun.ok, crun.evaluation.refusal.refusal)
 
-	// Plan_Value and Project_Value tag preservation through nested with.
+	// Plan_Value and Lexicon_Value tag preservation through nested with.
 	plan_src := `
 let p = plan { values = { display = { font = .vector } } } in
 p with { values.display.font = .spleen }
@@ -83,11 +83,11 @@ p with { values.display.font = .spleen }
 	testing.expect(t, pfok && pfont.kind == .Member && member_name_of(&pws.evaluation, pfont) == "spleen")
 
 	proj_src := `
-let p = project { outputs = { default = 1, extra = 2 } } in
+let p = lexicon { outputs = { default = 1, extra = 2 } } in
 p with { outputs.default = 9 }
 `
 	prws, prres := v3_decl_eval(proj_src)
-	testing.expectf(t, prres.ok && prres.value.kind == .Project_Value, "project tag lost: %v", prres.value.kind)
+	testing.expectf(t, prres.ok && prres.value.kind == .Lexicon_Value, "lexicon tag lost: %v", prres.value.kind)
 	pdef, pdok := declaration_force_path(prws, prres.value, "outputs.default")
 	testing.expect(t, pdok && value_integer(pdef) == 9)
 
@@ -484,8 +484,8 @@ v3_core_list_and_text_stdlib :: proc(t: ^testing.T) {
 		{`all([2, 4, 6], (x) => x % 2 = 0)`, true},
 		{`starts_with("modus/lex", "modus")`, true},
 		{`starts_with("modus/lex", "lex")`, false},
-		{`ends_with("project.lex", ".lex")`, true},
-		{`ends_with("project.lex", ".odin")`, false},
+		{`ends_with("lexicon.lex", ".lex")`, true},
+		{`ends_with("lexicon.lex", ".odin")`, false},
 		{`contains("hello world", "lo wo")`, true},
 		{`contains("hello world", "xyz")`, false},
 		{`contains("abc", "")`, true},

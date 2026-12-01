@@ -9,7 +9,7 @@ import "modus:graphics"
 syntax_language_detection_handles_extensions_and_plain :: proc(t: ^testing.T) {
 	testing.expect_value(t, syntax_language_of_path("hello.c"), Syntax_Language.C)
 	testing.expect_value(t, syntax_language_of_path("src/math.h"), Syntax_Language.C)
-	testing.expect_value(t, syntax_language_of_path("project.lex"), Syntax_Language.Lex)
+	testing.expect_value(t, syntax_language_of_path("lexicon.lex"), Syntax_Language.Lex)
 	testing.expect_value(t, syntax_language_of_path("recipes/sqlite.recipe"), Syntax_Language.Lex)
 	testing.expect_value(t, syntax_language_of_path("src/main.odin"), Syntax_Language.Odin)
 	testing.expect_value(t, syntax_language_of_path("notes.txt"), Syntax_Language.Plain)

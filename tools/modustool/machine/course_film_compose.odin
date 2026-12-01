@@ -218,7 +218,7 @@ course_recap_blocks := [3]Tutorial_Slide_Block {
 	},
 	{
 		heading = "Versioned Storage and Full Guide",
-		body    = "Every store commit preserves copy-on-write generations (`Ctrl+H`).\nContinue with `docs/COURSE.md` for live record streams, audit\nchains, and one-step `projects.install(\"db_browser\")`.",
+		body    = "Every store commit preserves copy-on-write generations (`Ctrl+H`).\nContinue with `docs/COURSE.md` for live record streams, audit\nchains, and one-step `lexicons.install(\"db_browser\")`.",
 	},
 }
 
@@ -229,7 +229,7 @@ course_recap_code := [13]string {
 	"//   modus.systems   (guides & reference)",
 	"",
 	"help(\"start\")            // apps & disk",
-	"help(\"projects.install\") // 1-step build",
+	"help(\"lexicons.install\") // 1-step build",
 	"help(\"plans.apply\")      // plan consent",
 	"",
 	"// Try these commands in the console:",
@@ -354,7 +354,7 @@ course_chapter_cards := [7]Tutorial_Chapter_Card {
 		left_blocks   = course_recap_blocks[:],
 		right_heading = "KEEP EXPLORING",
 		right_lines   = course_recap_code[:],
-		callout       = "**Next step:** Read `docs/COURSE.md` on **modus.systems** for record streams, audit chains, and `projects.install`.",
+		callout       = "**Next step:** Read `docs/COURSE.md` on **modus.systems** for record streams, audit chains, and `lexicons.install`.",
 		footer        = "docs/COURSE.md  |  modus.systems",
 	},
 }
@@ -479,7 +479,7 @@ course_captions := [17]Tutorial_Caption {
 		accent   = .Process,
 		kicker   = "LESSON 5  |  ATOMIC NON-DESTRUCTIVE RESTORE",
 		heading  = "Pressing `Enter` restores `\"modus course\"` as a brand-new commit",
-		body     = "Restoring appends a new generation pointing back to the chosen snapshot; `\"second draft line\"` remains in history.\nRead `docs/COURSE.md` on **modus.systems** for Lesson 6: streams, audit chains, and `projects.install`.",
+		body     = "Restoring appends a new generation pointing back to the chosen snapshot; `\"second draft line\"` remains in history.\nRead `docs/COURSE.md` on **modus.systems** for Lesson 6: streams, audit chains, and `lexicons.install`.",
 	},
 }
 

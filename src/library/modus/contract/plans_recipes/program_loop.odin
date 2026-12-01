@@ -1,9 +1,9 @@
 package plans_recipes
 
-// The recipe of a C program and the project that holds its source
+// The recipe of a C program and the lexicon that holds its source
 // (src/md/features/program_loop.md): the hash of the native C builder,
-// the recipe of one C source, and the evaluation of a project that
-// projects.new makes with no project.lex.
+// the recipe of one C source, and the evaluation of a lexicon that
+// lexicons.new makes with no lexicon.lex.
 
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
@@ -138,19 +138,19 @@ c_build_recipe :: proc "contextless" (compiler_hash, assembler_hash: blake3.Hash
 	return .None
 }
 
-// The bytes of the evaluation of a new project, at most.
-PROJECT_NEW_EVALUATION_BYTES :: 256
+// The bytes of the evaluation of a new lexicon, at most.
+LEXICON_NEW_EVALUATION_BYTES :: 256
 
-// project_new_evaluation writes the evaluation of the project that
-// projects.new makes for name: its source the empty tree, and its
+// lexicon_new_evaluation writes the evaluation of the lexicon that
+// lexicons.new makes for name: its source the empty tree, and its
 // development field the store of the same name, with Read and Write, the
 // store of its source. ok is false when the buffer is too small or the
 // empty tree has no hash.
 //
-// Example: project_new_evaluation("hello", buffer[:]) gives the
-// evaluation of project { development = { stores =
+// Example: lexicon_new_evaluation("hello", buffer[:]) gives the
+// evaluation of lexicon { development = { stores =
 // [store("hello", .Read, .Write)] }, source = <empty tree> }.
-project_new_evaluation :: proc "contextless" (name: string, buffer: []u8) -> (written: int, ok: bool) {
+lexicon_new_evaluation :: proc "contextless" (name: string, buffer: []u8) -> (written: int, ok: bool) {
 	empty: [tree_hash.HEADER_SIZE]u8
 	encoded, encode_refusal := tree_hash.tree_encode(nil, empty[:])
 	if encode_refusal != .None {
@@ -161,7 +161,7 @@ project_new_evaluation :: proc "contextless" (name: string, buffer: []u8) -> (wr
 		return 0, false
 	}
 	writer := declaration_eval.output_writer_start(buffer, {status = .Ok})
-	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Project))
+	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Lexicon))
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 	// The fields of a record come in the order of their names.
 	declaration_eval.output_write_u32(&writer, 2)

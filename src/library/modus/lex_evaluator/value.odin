@@ -120,7 +120,7 @@ Kind :: enum u8 {
 	Follow_Ref     = 19,
 	Store_Ref      = 20,
 	Plan_Value     = 21,
-	Project_Value  = 22,
+	Lexicon_Value  = 22,
 	Tree_Ref       = 23,
 }
 
@@ -673,7 +673,7 @@ function_param_meta :: proc "contextless" (eval: ^Evaluation, fn_val: Value, out
 	return int(proto.param_count), true
 }
 
-// is_lazy_record reports whether kind is a lazy record (literal, overlay, plan, or project).
+// is_lazy_record reports whether kind is a lazy record (literal, overlay, plan, or lexicon).
 is_lazy_record :: #force_inline proc "contextless" (kind: Kind) -> bool {
-	return kind == .Record_Literal || kind == .Record_With || kind == .Plan_Value || kind == .Project_Value
+	return kind == .Record_Literal || kind == .Record_With || kind == .Plan_Value || kind == .Lexicon_Value
 }

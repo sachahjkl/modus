@@ -6,25 +6,25 @@ package machine
 //
 // Shows the complete programming cycle on modus with readable pacing:
 //  1. Instant Sandboxed C Prototyping (`compile_c`, `help(a)`, `unload(a)`).
-//  2. Real Iterative Programming Cycle (`projects.new`, writing multi-line C
+//  2. Real Iterative Programming Cycle (`lexicons.new`, writing multi-line C
 //     in `edit`, `build`, `run` -> 36, cache hit, editing source in `edit`,
 //     rebuilding -> 42, intentional compile error preserving last working
 //     binary, and declared grant refusal).
-//  3. Reading Real Project Source & Lex (`edit("calc", "main.c")` then
-//     `edit("calc", "project.lex")`).
+//  3. Reading Real Lexicon Source & Lex (`edit("calc", "main.c")` then
+//     `edit("calc", "lexicon.lex")`).
 //  4. Content-Addressed Ingestion & Sandboxed Local Build (`recipes.ingest_tree`,
-//     `recipes.build_project("build_only")`, `recipes.provenance`).
+//     `recipes.build_lexicon("build_only")`, `recipes.provenance`).
 //  5. Live In-OS QUIC Cache Upload & Cryptographic Verification
 //     (`recipes.publisher_key()`, `recipes.publish`,
-//     `recipes.build_project("verify")`, `recipes.status()`,
+//     `recipes.build_lexicon("verify")`, `recipes.status()`,
 //     `recipes.collect_garbage()`).
 //  6. Delivering, Running, Installing & Copy-on-Write Source History
-//     (`recipes.deliver_module`, `run("calc")` -> 84, `projects.install`,
+//     (`recipes.deliver_module`, `run("calc")` -> 84, `lexicons.install`,
 //     and `Ctrl+H` / `Ctrl+Z` restoring earlier `hello.c` revisions in `edit`).
 //
 // Off-camera before Film_Start, the scenario configures the local signed QUIC
 // cache, imports the deterministic test-only publisher key seed into `recipes`,
-// registers `"calc"` with `projects.new("calc")`, and clears the console so
+// registers `"calc"` with `lexicons.new("calc")`, and clears the console so
 // zero private seeds or 64-hex setup keys ever appear on camera.
 
 // Local constant so per-part Nix builds that exclude program_loop_scenario.odin
@@ -39,7 +39,7 @@ COURSE_HOLD_CODE :: 9000
 @(rodata)
 scenario_course_building_film := [?]Step {
 	// Off-camera boot, console positioning, QUIC cache + publisher key setup,
-	// project registration for `"calc"`, and clear.
+	// lexicon registration for `"calc"`, and clear.
 	{kind = .Wait, text = "storage: ok, generation ", any_order = true},
 	{kind = .Wait, text = "compositor: surface console", any_order = true},
 	{kind = .Wait, text = "root: settings stopped: itself, done"},
@@ -51,8 +51,8 @@ scenario_course_building_film := [?]Step {
 	{kind = .Wait, text = "[console] 1"},
 	{kind = .Type, text = "recipes.configure_publisher(\"{cache_publisher_seed}\")"},
 	{kind = .Wait, text = "[console] {cache_signer_key}"},
-	{kind = .Type, text = "projects.new(\"calc\")"},
-	{kind = .Wait, text = "projects: made the project calc of principal 0"},
+	{kind = .Type, text = "lexicons.new(\"calc\")"},
+	{kind = .Wait, text = "lexicons: made the lexicon calc of principal 0"},
 	{kind = .Type, text = "clear()"},
 	{kind = .Wait, text = "[console] > clear()"},
 	{kind = .Click, x = SCREEN_CORNER_X, y = SCREEN_CORNER_Y},
@@ -90,10 +90,10 @@ scenario_course_building_film := [?]Step {
 	{kind = .Type, text = "clear()"},
 	{kind = .Wait, text = "[console] > clear()"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_BEFORE_ENTER, text = "cb.l2_start"},
-	{kind = .Film_Type, text = "projects.new(\"hello\")"},
+	{kind = .Film_Type, text = "lexicons.new(\"hello\")"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_BEFORE_ENTER},
 	{kind = .Key, text = "ret"},
-	{kind = .Wait, text = "projects: made the project hello of principal 0"},
+	{kind = .Wait, text = "lexicons: made the lexicon hello of principal 0"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_RESULT},
 
 	{kind = .Film_Type, text = "edit(\"hello\", \"hello.c\")"},
@@ -179,13 +179,13 @@ scenario_course_building_film := [?]Step {
 	{kind = .Film_Type, text = "run(\"hello\", \"store\")"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_BEFORE_ENTER},
 	{kind = .Key, text = "ret"},
-	{kind = .Wait, text = "[console] error: run: the project hello declares no grant store"},
+	{kind = .Wait, text = "[console] error: run: the lexicon hello declares no grant store"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_TEACH, text = "cb.l2_refusal"},
 
 	{kind = .Type, text = "stop(\"edit\")"},
 	{kind = .Wait, text = "root: edit stopped: "},
 
-	// Lesson 3: Inspect Real Project Source (`calc/main.c`) and Declarative Lex (`calc/project.lex`).
+	// Lesson 3: Inspect Real Lexicon Source (`calc/main.c`) and Declarative Lex (`calc/lexicon.lex`).
 	{kind = .Type, text = "clear()"},
 	{kind = .Wait, text = "[console] > clear()"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_BEFORE_ENTER, text = "cb.l3_start"},
@@ -200,12 +200,12 @@ scenario_course_building_film := [?]Step {
 	{kind = .Type, text = "stop(\"edit\")"},
 	{kind = .Wait, text = "root: edit stopped: "},
 
-	{kind = .Film_Type, text = "edit(\"calc\", \"project.lex\")"},
+	{kind = .Film_Type, text = "edit(\"calc\", \"lexicon.lex\")"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_BEFORE_ENTER},
 	{kind = .Key, text = "ret"},
-	{kind = .Wait, text = "compositor: surface edit: project.lex", any_order = true},
+	{kind = .Wait, text = "compositor: surface edit: lexicon.lex", any_order = true},
 	{kind = .Wait, text = "edit: ok, the first picture is presented"},
-	{kind = .Move, text = "edit: project.lex", to_x = 740, to_y = 44},
+	{kind = .Move, text = "edit: lexicon.lex", to_x = 740, to_y = 44},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_CODE, text = "cb.l3_lex"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_CODE, text = "cb.l3_recipe"},
 	{kind = .Front, text = "console"},
@@ -225,7 +225,7 @@ scenario_course_building_film := [?]Step {
 	{kind = .Wait, text = "[console] {calc_here}"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_TEACH, text = "cb.l4_ingest"},
 
-	{kind = .Film_Type, text = "pkg = \"calc\" |> recipes.build_project(\"build_only\")"},
+	{kind = .Film_Type, text = "pkg = \"calc\" |> recipes.build_lexicon(\"build_only\")"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_BEFORE_ENTER},
 	{kind = .Key, text = "ret"},
 	{kind = .Wait, text = "recipes: build completed with outcome "},
@@ -263,7 +263,7 @@ scenario_course_building_film := [?]Step {
 	{kind = .Wait, text = "[console]   bytes_uploaded"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_TEACH, text = "cb.l5_publish"},
 
-	{kind = .Film_Type, text = "verified = \"calc\" |> recipes.build_project(\"verify\")"},
+	{kind = .Film_Type, text = "verified = \"calc\" |> recipes.build_lexicon(\"verify\")"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_BEFORE_ENTER},
 	{kind = .Key, text = "ret"},
 	{kind = .Wait, text = "recipes: build completed with outcome "},
@@ -301,7 +301,7 @@ scenario_course_building_film := [?]Step {
 	{kind = .Wait, text = "[console] 84"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_TEACH, text = "cb.l6_deliver"},
 
-	{kind = .Film_Type, text = "projects.install(\"calc\", \"prefer_cache\")"},
+	{kind = .Film_Type, text = "lexicons.install(\"calc\", \"prefer_cache\")"},
 	{kind = .Film_Hold, milliseconds = COURSE_HOLD_BEFORE_ENTER},
 	{kind = .Key, text = "ret"},
 	{kind = .Wait, text = "module_files: put calc: "},

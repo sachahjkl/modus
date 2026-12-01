@@ -3,7 +3,7 @@
 //
 // Strictly caller-owned and freestanding (zero host I/O, zero ambient state).
 // `declaration_eval` never accepts cache entries from untrusted wire input;
-// callers (`projects`, `recipes`, `modustool`, `console`) supply backing memory
+// callers (`lexicons`, `recipes`, `modustool`, `console`) supply backing memory
 // via `query_cache_bytes` and `query_cache_carve`.
 //
 // Soundness invariants:
@@ -36,7 +36,7 @@ Query_Cache_Pools :: struct {
 	tracker_fields:  int,
 }
 
-// Default sizing for a multi-hundred-file project graph (caller may pass
+// Default sizing for a multi-hundred-file lexicon graph (caller may pass
 // smaller or larger counts to fit its memory budget).
 QUERY_CACHE_DEFAULT_POOLS :: Query_Cache_Pools {
 	l1_entries      = 1024,
@@ -552,12 +552,12 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 		}
 		hasher_put_u8(h, u8(declaration_eval.Value_Tag.Plan))
 		return hash_value_stream(ws, h, ws.evaluation.tagged_records[idx], depth + 1)
-	case .Project_Value:
+	case .Lexicon_Value:
 		idx := int(value.data)
 		if idx < 0 || idx >= ws.evaluation.tagged_record_count {
 			return false, false
 		}
-		hasher_put_u8(h, u8(declaration_eval.Value_Tag.Project))
+		hasher_put_u8(h, u8(declaration_eval.Value_Tag.Lexicon))
 		return hash_value_stream(ws, h, ws.evaluation.tagged_records[idx], depth + 1)
 	case .Function:
 		return false, true

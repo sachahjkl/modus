@@ -418,10 +418,10 @@ worker_sync_handles_vacuum_shrink_and_post_error_dirty_pages :: proc(t: ^testing
 }
 
 @(test)
-project_lex_and_pins_evaluate_cleanly :: proc(t: ^testing.T) {
-	project_bytes, p_err := os.read_entire_file("src/outside/projects/db_browser/project.lex", context.temp_allocator)
-	testing.expect(t, p_err == nil && len(project_bytes) > 0, "project.lex must exist and be readable")
-	pins_bytes, pins_err := os.read_entire_file("src/outside/projects/db_browser/pins.lex", context.temp_allocator)
+lexicon_lex_and_pins_evaluate_cleanly :: proc(t: ^testing.T) {
+	lexicon_bytes, p_err := os.read_entire_file("src/outside/lexicons/db_browser/lexicon.lex", context.temp_allocator)
+	testing.expect(t, p_err == nil && len(lexicon_bytes) > 0, "lexicon.lex must exist and be readable")
+	pins_bytes, pins_err := os.read_entire_file("src/outside/lexicons/db_browser/pins.lex", context.temp_allocator)
 	testing.expect(t, pins_err == nil && len(pins_bytes) > 0, "pins.lex must exist and be readable")
 
 	workspace := new(lex_evaluator.Declaration_Workspace, context.temp_allocator)
@@ -429,17 +429,17 @@ project_lex_and_pins_evaluate_cleanly :: proc(t: ^testing.T) {
 	memory, _ := mem.alloc_bytes(lex_evaluator.declaration_workspace_bytes(pools), 64, context.temp_allocator)
 	lex_evaluator.declaration_workspace_carve(workspace, memory, pools)
 
-	here := blake3.hash(project_bytes)
+	here := blake3.hash(lexicon_bytes)
 	catalog_src := "{ modules = { host = module(blake3:1111111111111111111111111111111111111111111111111111111111111111) } }"
 	bindings := [1]lex_evaluator.Declaration_Binding{{name = "catalog", kind = .Lex_Source, source = catalog_src}}
 	cfg := lex_evaluator.Declaration_Config{bindings = bindings[:], has_here = true, here_hash = here, stack_bytes = 2 * 1024 * 1024}
 	out_buf: [4096]u8
-	out_len, ok := lex_evaluator.declaration_evaluate_to_buffer(workspace, string(project_bytes), "", cfg, out_buf[:])
-	testing.expect(t, ok, "project.lex must evaluate cleanly")
+	out_len, ok := lex_evaluator.declaration_evaluate_to_buffer(workspace, string(lexicon_bytes), "", cfg, out_buf[:])
+	testing.expect(t, ok, "lexicon.lex must evaluate cleanly")
 	header, refusal := declaration_eval.output_validate(out_buf[:out_len])
 	testing.expect_value(t, refusal, declaration_eval.Output_Refusal.None)
 	testing.expect_value(t, header.status, declaration_eval.Output_Status.Ok)
 
-	def_res := lex_evaluator.declaration_evaluate(workspace, string(project_bytes), "outputs.default", cfg)
+	def_res := lex_evaluator.declaration_evaluate(workspace, string(lexicon_bytes), "outputs.default", cfg)
 	testing.expect(t, def_res.ok && def_res.value.kind == .Recipe_Ref, "outputs.default must evaluate to a recipe")
 }

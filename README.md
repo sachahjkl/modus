@@ -239,7 +239,7 @@ The guides below give the details. `docs/DEMONSTRATIONS.md` says what the test s
 |---|---|
 | `docs/PROPERTIES.md` | The 25 properties that the system is built on: each rule, what it forbids, what it costs, and its state |
 | `docs/COURSE.md` | Practical course on modus: why it exists, daily Lex console commands, the five ways to run code, declarative plans with trusted consent, record streams, and the full application lifecycle |
-| `docs/COURSE_BUILDING.md` | Practical course part 2 on modus: sandboxed `compile_c`, iterative projects, reproducible `project.lex` recipes, in-OS QUIC cache publishing, verification, and versioned builds |
+| `docs/COURSE_BUILDING.md` | Practical course part 2 on modus: sandboxed `compile_c`, iterative lexicons, reproducible `lexicon.lex` recipes, in-OS QUIC cache publishing, verification, and versioned builds |
 | `docs/ARCHITECTURE.md` | The systems of the kernel and of user space, what each owns and how they connect; then the inside of the kernel: its locks, the virtual memory of a process, the extended state, the return to a process, kernel events |
 | `docs/MODULE_CONTRACT.md` | The module format, the loader, the call form (direct, isolated, from the host), the types, the context of a process, and the errors that diagnose |
 | `docs/TOOLS.md` | The developer tools, and what each one reads |
@@ -254,7 +254,7 @@ The guides below give the details. `docs/DEMONSTRATIONS.md` says what the test s
 | `docs/PRINCIPALS.md` | The principals: the machine, a named principal, its unlock and its lock, the session of each process, the store of a principal, and what is not built |
 | `docs/ASSISTANT.md` | The assistant: a window where a principal asks an agent on the host for help, the acts that it proposes, and the acts that wait for the principal on the trusted display |
 | `docs/CONSOLE.md` | The line of the console: the caret, the completion list, the history and its search, the colors of the code |
-| `docs/LEX.md` | Lex, the language and runtime of modus: the grammar, values, pipes, declarations, plans, projects, record stream short forms, evaluation diagrams, and errors |
+| `docs/LEX.md` | Lex, the language and runtime of modus: the grammar, values, pipes, declarations, plans, lexicons, record stream short forms, evaluation diagrams, and errors |
 | `docs/CRYPTOGRAPHY.md` | The cryptography of QUIC and TLS 1.3: which proven code the system takes, and how it checks it |
 | `docs/STORAGE.md` | The stored data: objects, trees and stores; what a process reaches, the format on the disk, and the steps that are not built |
 | `docs/FONTS.md` | The text of the system: the vector font, the grid fit, the subpixel bands and the cache of the glyphs |

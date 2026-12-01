@@ -30,7 +30,7 @@ import "modustool:build"
 import "modustool:cache_server"
 import "modustool:foundation"
 
-TUTORIAL_DB_BROWSER_DIR :: "src/outside/projects/db_browser"
+TUTORIAL_DB_BROWSER_DIR :: "src/outside/lexicons/db_browser"
 TUTORIAL_C_PROGRAMS_DIR :: "src/outside/c_programs"
 TUTORIAL_SQLITE_RECIPE :: "src/outside/c_programs/recipes/sqlite.recipe"
 
@@ -188,20 +188,20 @@ tutorial_tree_hash_of :: proc(objects: []build.Module_File, trees: []build.Data_
 	return digest, true
 }
 
-// tutorial_read_project_tree recursively loads a project directory into
+// tutorial_read_lexicon_tree recursively loads a lexicon directory into
 // Data_Disk_Store objects/trees (skipping hidden entries and any local build/
 // directory) and returns its canonical MODTREE2 here() hash.
-tutorial_read_project_tree :: proc(dir: string, allocator := context.allocator) -> (objects: []build.Module_File, trees: []build.Data_Disk_Tree, here_hash: blake3.Hash, ok: bool) {
+tutorial_read_lexicon_tree :: proc(dir: string, allocator := context.allocator) -> (objects: []build.Module_File, trees: []build.Data_Disk_Tree, here_hash: blake3.Hash, ok: bool) {
 	handle, open_err := os.open(dir)
 	if open_err != nil {
-		fmt.eprintfln("modustool: tutorial: cannot open project folder %s: %v", dir, open_err)
+		fmt.eprintfln("modustool: tutorial: cannot open lexicon folder %s: %v", dir, open_err)
 		return nil, nil, {}, false
 	}
 	defer os.close(handle)
 
 	infos, read_err := os.read_dir(handle, -1, context.temp_allocator)
 	if read_err != nil {
-		fmt.eprintfln("modustool: tutorial: cannot list project folder %s: %v", dir, read_err)
+		fmt.eprintfln("modustool: tutorial: cannot list lexicon folder %s: %v", dir, read_err)
 		return nil, nil, {}, false
 	}
 	slice.sort_by(infos, proc(a, b: os.File_Info) -> bool {
@@ -211,7 +211,7 @@ tutorial_read_project_tree :: proc(dir: string, allocator := context.allocator) 
 	obj_list := make([dynamic]build.Module_File, allocator)
 	tree_list := make([dynamic]build.Data_Disk_Tree, allocator)
 	defer if !ok {
-		tutorial_free_project_tree(obj_list[:], tree_list[:], allocator)
+		tutorial_free_lexicon_tree(obj_list[:], tree_list[:], allocator)
 		delete(obj_list)
 		delete(tree_list)
 	}
@@ -222,7 +222,7 @@ tutorial_read_project_tree :: proc(dir: string, allocator := context.allocator) 
 		}
 		full_path := strings.concatenate({dir, "/", info.name}, context.temp_allocator)
 		if info.type == .Directory {
-			sub_objs, sub_trees, _, sub_ok := tutorial_read_project_tree(full_path, allocator)
+			sub_objs, sub_trees, _, sub_ok := tutorial_read_lexicon_tree(full_path, allocator)
 			if !sub_ok {
 				return nil, nil, {}, false
 			}
@@ -260,7 +260,7 @@ tutorial_read_project_tree :: proc(dir: string, allocator := context.allocator) 
 	return obj_list[:], tree_list[:], here_hash, true
 }
 
-tutorial_free_project_tree :: proc(objects: []build.Module_File, trees: []build.Data_Disk_Tree, allocator := context.allocator) {
+tutorial_free_lexicon_tree :: proc(objects: []build.Module_File, trees: []build.Data_Disk_Tree, allocator := context.allocator) {
 	for obj in objects {
 		delete(obj.name, allocator)
 		delete(obj.bytes, allocator)
@@ -268,15 +268,15 @@ tutorial_free_project_tree :: proc(objects: []build.Module_File, trees: []build.
 	delete(objects, allocator)
 	for sub in trees {
 		delete(sub.name, allocator)
-		tutorial_free_project_tree(sub.objects, sub.trees, allocator)
+		tutorial_free_lexicon_tree(sub.objects, sub.trees, allocator)
 	}
 	delete(trees, allocator)
 }
 
-// tutorial_evaluate_project_recipe evaluates outputs.default of project_lex
+// tutorial_evaluate_lexicon_recipe evaluates outputs.default of lexicon_lex
 // with here_hash and catalog_lex, returning the exact recipe hash that
 // declaration_eval produces inside modus.
-tutorial_evaluate_project_recipe :: proc(project_lex: string, here_hash: blake3.Hash, catalog_lex: string) -> (recipe_hash: blake3.Hash, ok: bool) {
+tutorial_evaluate_lexicon_recipe :: proc(lexicon_lex: string, here_hash: blake3.Hash, catalog_lex: string) -> (recipe_hash: blake3.Hash, ok: bool) {
 	workspace := new(lex_evaluator.Declaration_Workspace)
 	defer free(workspace)
 	pools := lex_evaluator.declaration_pools_of_scale(0)
@@ -295,9 +295,9 @@ tutorial_evaluate_project_recipe :: proc(project_lex: string, here_hash: blake3.
 		here_hash   = here_hash,
 		stack_bytes = 2 * 1024 * 1024,
 	}
-	result := lex_evaluator.declaration_evaluate(workspace, project_lex, "outputs.default", config)
+	result := lex_evaluator.declaration_evaluate(workspace, lexicon_lex, "outputs.default", config)
 	if !result.ok || result.value.kind != .Recipe_Ref {
-		fmt.eprintfln("modustool: tutorial: project.lex outputs.default did not evaluate to a recipe (%v)", result)
+		fmt.eprintfln("modustool: tutorial: lexicon.lex outputs.default did not evaluate to a recipe (%v)", result)
 		return {}, false
 	}
 	return workspace.evaluation.recipes[int(result.value.data)].recipe_hash, true
@@ -552,10 +552,10 @@ tutorial_build_initial_main_db :: proc(sqlite_module: []u8, allocator := context
 	}
 }
 
-// tutorial_build_outside_module invokes `modustool module-build` on project_dir
+// tutorial_build_outside_module invokes `modustool module-build` on lexicon_dir
 // and reads the validated <module_name>.module bytes.
 @(private = "file")
-tutorial_build_outside_module :: proc(project_dir, module_name, work_dir: string, allocator := context.allocator) -> (bytes: []u8, ok: bool) {
+tutorial_build_outside_module :: proc(lexicon_dir, module_name, work_dir: string, allocator := context.allocator) -> (bytes: []u8, ok: bool) {
 	tool_path := foundation.tool_executable_path() or_return
 	system_dir, dir_err := os.get_working_directory(context.temp_allocator)
 	if dir_err != nil {
@@ -564,7 +564,7 @@ tutorial_build_outside_module :: proc(project_dir, module_name, work_dir: string
 	}
 	out_dir := foundation.join(work_dir, "/out_", module_name)
 	foundation.reset_folder(out_dir) or_return
-	foundation.run({tool_path, "module-build", project_dir, "--system", system_dir, "--out", out_dir}) or_return
+	foundation.run({tool_path, "module-build", lexicon_dir, "--system", system_dir, "--out", out_dir}) or_return
 	mod_path := foundation.join(out_dir, "/", module_name, ".module")
 	mod_bytes, read_err := os.read_entire_file(mod_path, allocator)
 	if read_err != nil {
@@ -614,15 +614,15 @@ tutorial_film_prepare :: proc() -> (fixture: ^Tutorial_Film_Fixture, ok: bool) {
 	}
 	catalog_lex := string(catalog_bytes)
 
-	// 2. Read the db_browser project tree and compute canonical here() + recipe hashes.
-	db_objs, db_trees, db_here := tutorial_read_project_tree(TUTORIAL_DB_BROWSER_DIR) or_return
-	defer tutorial_free_project_tree(db_objs, db_trees)
+	// 2. Read the db_browser lexicon tree and compute canonical here() + recipe hashes.
+	db_objs, db_trees, db_here := tutorial_read_lexicon_tree(TUTORIAL_DB_BROWSER_DIR) or_return
+	defer tutorial_free_lexicon_tree(db_objs, db_trees)
 
-	db_project_lex, db_lex_err := os.read_entire_file(TUTORIAL_DB_BROWSER_DIR + "/project.lex", context.temp_allocator)
+	db_lexicon_lex, db_lex_err := os.read_entire_file(TUTORIAL_DB_BROWSER_DIR + "/lexicon.lex", context.temp_allocator)
 	if db_lex_err != nil {
 		return nil, false
 	}
-	db_recipe := tutorial_evaluate_project_recipe(string(db_project_lex), db_here, catalog_lex) or_return
+	db_recipe := tutorial_evaluate_lexicon_recipe(string(db_lexicon_lex), db_here, catalog_lex) or_return
 
 	// 3. Write the STORAGE7 tutorial data disk (db_browser source + private store).
 	fixture.data_disk_path = fmt.aprintf("%s/tutorial_data_disk.img", work_dir)

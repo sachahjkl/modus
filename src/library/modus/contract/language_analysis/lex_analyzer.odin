@@ -166,7 +166,7 @@ is_hex_lower :: proc "contextless" (ch: u8) -> bool {
 @(private = "file")
 is_lex_keyword :: proc "contextless" (word: string) -> bool {
 	switch word {
-	case "let", "in", "with", "project", "plan", "recipe", "store", "here", "true", "false", "match", "if", "then", "else":
+	case "let", "in", "with", "lexicon", "plan", "recipe", "store", "here", "true", "false", "match", "if", "then", "else":
 		return true
 	}
 	return false
@@ -190,8 +190,8 @@ builtin_hover_info :: proc "contextless" (word: string) -> (sig, summary: string
 		return "recipe(builder, arguments) -> Recipe_Ref", "Content-addressed build recipe declaration", true
 	case "store":
 		return "store(name, rights...) -> Store_Ref", "Least-privilege store grant declaration", true
-	case "project":
-		return "project { source, inputs, outputs, console }", "Declarative Lex project specification", true
+	case "lexicon":
+		return "lexicon { source, inputs, outputs, console }", "Declarative Lex lexicon specification", true
 	case "plan":
 		return "plan { values, locks }", "Declarative system plan specification", true
 	}
@@ -243,7 +243,7 @@ lex_analyze_into_snapshot :: proc "contextless" (ws: ^Lex_Analyzer_Workspace, so
 
 	// Seed static Lex keyword completions so empty or partial buffers still offer completions.
 	_ = push_completion(ws, .Keyword, "let", "Bind local pure values")
-	_ = push_completion(ws, .Keyword, "project", "Declare a project specification")
+	_ = push_completion(ws, .Keyword, "lexicon", "Declare a lexicon specification")
 	_ = push_completion(ws, .Keyword, "plan", "Declare a system plan")
 	_ = push_completion(ws, .Command, "recipe", "Build recipe(builder, args)")
 	_ = push_completion(ws, .Command, "here", "Current source MODTREE2 hash")

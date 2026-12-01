@@ -1,5 +1,5 @@
 // Sandboxed C builder module implementing the modus:contract/builder contract
-// (src/md/features/application_projects.md, "The catalog of the system";
+// (src/md/features/application_lexicons.md, "The catalog of the system";
 // src/md/features/recipes.md, "The builder").
 //
 // Runs inside a zero-grant call host started by recipes with read-only input

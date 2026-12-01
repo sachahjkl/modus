@@ -179,7 +179,7 @@ Tutorial_Timeline :: struct {
 @(private = "file", rodata)
 tutorial_ch1_lines := [1]string{"Lex declarations, signed cache recipes, capability grants, and copy-on-write versions"}
 @(private = "file", rodata)
-tutorial_ch2_lines := [1]string{"Opening db_browser/project.lex inside the modus editor"}
+tutorial_ch2_lines := [1]string{"Opening db_browser/lexicon.lex inside the modus editor"}
 @(private = "file", rodata)
 tutorial_ch3_lines := [1]string{"Content-addressed ingestion, QUIC object cache pull, and Ed25519 provenance"}
 @(private = "file", rodata)
@@ -190,7 +190,7 @@ tutorial_ch5_lines := [1]string{"Isolated SQLite child call host, atomic 4 KiB c
 tutorial_ch6_lines := [1]string{"Zero Save button: preview and restore any past database generation"}
 @(private = "file", rodata)
 tutorial_ch7_lines := [4]string{
-	"Lex declarations: one typed language for the console and project files",
+	"Lex declarations: one typed language for the console and lexicon files",
 	"Signed object cache: BLAKE3 content addressing and Ed25519 provenance",
 	"Sandbox by default: explicit, revocable capability grants",
 	"Automatic CoW versions: atomic persistence with no Save button",
@@ -210,11 +210,11 @@ tutorial_chapter_cards := [7]Tutorial_Chapter_Card {
 	{
 		id          = "card_ch2",
 		anchor      = .Before_Cue,
-		cue_name    = "tutorial.project_start",
+		cue_name    = "tutorial.lexicon_start",
 		duration_ms = 6500,
 		accent      = .System,
 		kicker      = "CHAPTER 1",
-		title       = "Source Code & Project Declaration",
+		title       = "Source Code & Lexicon Declaration",
 		lines       = tutorial_ch2_lines[:],
 	},
 	{
@@ -276,27 +276,27 @@ tutorial_captions := [15]Tutorial_Caption {
 		cue_name = "tutorial.intro",
 		accent   = .System,
 		kicker   = "INTRO / LEX CONSOLE",
-		heading  = "One typed language for the desktop console and project files",
+		heading  = "One typed language for the desktop console and lexicon files",
 		body     = "Every command in modus is a typed function that returns values, records, or tables - never text pipes.",
 	},
 	{
-		cue_name = "tutorial.project_start",
+		cue_name = "tutorial.lexicon_start",
 		accent   = .System,
-		kicker   = "01 / SOURCE & PROJECT DECLARATION",
-		heading  = "Opening db_browser/main.odin and db_browser/project.lex in edit",
-		body     = "First inspect the Odin source of db_browser, then its pure Lex project.lex declaration stored beside it.",
+		kicker   = "01 / SOURCE & LEXICON DECLARATION",
+		heading  = "Opening db_browser/main.odin and db_browser/lexicon.lex in edit",
+		body     = "First inspect the Odin source of db_browser, then its pure Lex lexicon.lex declaration stored beside it.",
 	},
 	{
-		cue_name = "tutorial.project_lex",
+		cue_name = "tutorial.lexicon_file",
 		accent   = .System,
-		kicker   = "01 / PROJECT DECLARATION",
+		kicker   = "01 / LEXICON DECLARATION",
 		heading  = "Pure Lex v3: here(), typed units, and strict with overrides",
 		body     = "here() binds the source tree by BLAKE3 hash; default_build with { heap = 4 MiB } overrides a typed size unit.",
 	},
 	{
-		cue_name = "tutorial.project_grants",
+		cue_name = "tutorial.lexicon_grants",
 		accent   = .Grant,
-		kicker   = "01 / PROJECT DECLARATION",
+		kicker   = "01 / LEXICON DECLARATION",
 		heading  = "Declared outputs and least-privilege store access",
 		body     = "recipe(...) pins the builder and inputs; store(\"db_browser\", .read, .write) states exact storage scope.",
 	},
@@ -304,7 +304,7 @@ tutorial_captions := [15]Tutorial_Caption {
 		cue_name = "tutorial.cache_start",
 		accent   = .System,
 		kicker   = "02 / SIGNED CACHE & RECIPES",
-		heading  = "Freezing the project tree into content-addressed objects",
+		heading  = "Freezing the lexicon tree into content-addressed objects",
 		body     = "tree = \"db_browser\" |> recipes.ingest_tree hashes every file into canonical BLAKE3 tree objects.",
 	},
 	{
@@ -312,7 +312,7 @@ tutorial_captions := [15]Tutorial_Caption {
 		accent   = .Process,
 		kicker   = "02 / SIGNED CACHE & RECIPES",
 		heading  = "Pulling a signed realisation over QUIC as a typed Record",
-		body     = "recipes.build_project returns a Project_Build record (outcome, recipe, output) - no raw hashes to copy.",
+		body     = "recipes.build_lexicon returns a Lexicon_Build record (outcome, recipe, output) - no raw hashes to copy.",
 	},
 	{
 		cue_name = "tutorial.provenance",

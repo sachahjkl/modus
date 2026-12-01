@@ -415,7 +415,7 @@ Do not use: pointer sync, warp.
 
 A host name grant is a client grant whose remotes are host names and their TCP ports, which the network service resolves as a part of the grant.
 
-The network service asks the name server that DHCP or the plan gave, and admits the addresses of the answer for its time to live. The process sends no DNS query itself, so the grant names what it says. A resolver of `projects.update` gets one for the hosts of its source: `github.com` port 443. It is not a rule of a firewall over all names.
+The network service asks the name server that DHCP or the plan gave, and admits the addresses of the answer for its time to live. The process sends no DNS query itself, so the grant names what it says. A resolver of `lexicons.update` gets one for the hosts of its source: `github.com` port 443. It is not a rule of a firewall over all names.
 
 The design: `src/md/features/sources_over_https.md`.
 

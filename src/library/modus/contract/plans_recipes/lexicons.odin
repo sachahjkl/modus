@@ -1,6 +1,6 @@
-// Projects contract: pins.lex canonical formatting and strict parsing,
-// unified source resolver-plus-fetch records, and project development
-// specifications for projects.enter and exit (src/md/features/declarations.md).
+// Lexicons contract: pins.lex canonical formatting and strict parsing,
+// unified source resolver-plus-fetch records, and lexicon development
+// specifications for lexicons.enter and exit (src/md/features/declarations.md).
 //
 // This is a contract package: it imports base and contract packages only,
 // calls no kernel operation, and allocates no memory.
@@ -12,29 +12,29 @@ import "modus:contract/object_cache"
 import "modus:contract/powerbox"
 import "modus:contract/text_encoding"
 
-// Structural bounds on project pins, source resolver requests, and the
-// development field of a project.
-MAX_PROJECT_PINS :: 32
+// Structural bounds on lexicon pins, source resolver requests, and the
+// development field of a lexicon.
+MAX_LEXICON_PINS :: 32
 MAX_UPSTREAM_REF_BYTES :: 128
 MAX_SOURCE_ADDRESS_BYTES :: 256
 MAX_DEVELOPMENT_MODULES :: 16
 MAX_DEVELOPMENT_STORES :: 8
-MAX_PROJECT_CONSOLE_DEPTH :: 4
+MAX_LEXICON_CONSOLE_DEPTH :: 4
 MAX_PINS_LEX_BYTES :: 16384
 MAX_DEVELOPMENT_CANONICAL_BYTES :: 4096
 
-// Domain separation string for canonical project development grant digests.
-PROJECT_DEVELOPMENT_HASH_DOMAIN :: "modus project development v1"
+// Domain separation string for canonical lexicon development grant digests.
+LEXICON_DEVELOPMENT_HASH_DOMAIN :: "modus lexicon development v1"
 
 // Exact byte length of a Lex BLAKE3 hash literal: "blake3:" + 64 lowercase hex digits.
 BLAKE3_LITERAL_PREFIX :: "blake3:"
 BLAKE3_HEX_LENGTH :: blake3.HASH_SIZE * 2
 BLAKE3_LITERAL_LENGTH :: len(BLAKE3_LITERAL_PREFIX) + BLAKE3_HEX_LENGTH
 
-// Context slots for the delegated projects service.
-PROJECTS_SERVICE_RING_SLOT :: 10
-PROJECTS_SERVICE_REGION_SLOT :: 11
-PROJECTS_CONTEXT_VALUE_DISPLAY_SLOT :: 0
+// Context slots for the delegated lexicons service.
+LEXICONS_SERVICE_RING_SLOT :: 10
+LEXICONS_SERVICE_REGION_SLOT :: 11
+LEXICONS_CONTEXT_VALUE_DISPLAY_SLOT :: 0
 
 #assert(BLAKE3_LITERAL_LENGTH == 71)
 
@@ -58,8 +58,8 @@ Source_Resolver_Status :: enum u8 {
 }
 
 // Closed set of refusal reasons for pins.lex, source resolution, and the
-// development field of a project.
-Project_Refusal :: enum u8 {
+// development field of a lexicon.
+Lexicon_Refusal :: enum u8 {
 	None                  = 0,
 	Invalid_Pin_Name      = 1,
 	Zero_Hash             = 2,
@@ -91,30 +91,30 @@ Project_Refusal :: enum u8 {
 	Console_Limit_Reached  = 28,
 	Unknown_Console        = 29,
 	Empty_Development      = 30,
-	Unknown_Project        = 31,
+	Unknown_Lexicon        = 31,
 	Nesting_Depth_Exceeded = 32,
 	No_Active_Console      = 33,
 	Consent_Required       = 34,
 	Untrusted_Consent      = 35,
 	Child_Console_Active   = 36,
-	Project_Limit_Reached  = 37,
+	Lexicon_Limit_Reached  = 37,
 	Bad_Evaluation         = 38,
 	Evaluation_Refused     = 39,
-	Not_A_Project          = 40,
-	Store_Failed           = 41, // The private store did not take the write: the project and its pins did not change.
-	Store_Damaged          = 42, // The project object of the private store does not decode, or names another project.
+	Not_A_Lexicon          = 40,
+	Store_Failed           = 41, // The private store did not take the write: the lexicon and its pins did not change.
+	Store_Damaged          = 42, // The lexicon object of the private store does not decode, or names another lexicon.
 }
 
-// Closed set of commands accepted on the projects service ring.
-Projects_Ring_Command :: enum u32 {
+// Closed set of commands accepted on the lexicons service ring.
+Lexicons_Ring_Command :: enum u32 {
 	None          = 0,
 	List_Inputs   = 1,
 	Update_Pins   = 2,
-	Enter_Project = 3,
-	Exit_Project  = 4,
+	Enter_Lexicon = 3,
+	Exit_Lexicon  = 4,
 }
 
-// One pinned declaration input recorded in pins.lex beside project.lex.
+// One pinned declaration input recorded in pins.lex beside lexicon.lex.
 Pin_Entry :: struct {
 	name_bytes:          [MAX_ENTRY_NAME_BYTES]u8,
 	name_length:         u8,
@@ -153,57 +153,57 @@ Source_Resolver_Response :: struct {
 	publisher_signature: [object_cache.SIGNATURE_SIZE]u8,
 }
 
-// One module connected when entering a project's child console.
-Project_Development_Module :: struct {
+// One module connected when entering a lexicon's child console.
+Lexicon_Development_Module :: struct {
 	name_bytes:  [MAX_ENTRY_NAME_BYTES]u8,
 	name_length: u8,
 	module_hash: blake3.Hash,
 }
 
-// One store granted to a project's child console with attenuated rights.
-Project_Development_Store :: struct {
+// One store granted to a lexicon's child console with attenuated rights.
+Lexicon_Development_Store :: struct {
 	name_bytes:  [MAX_ENTRY_NAME_BYTES]u8,
 	name_length: u8,
 	rights_word: u64,
 }
 
-// Declarative specification for projects.enter(project): connects modules by
-// hash and grants only stores the project explicitly names, leaving nothing
+// Declarative specification for lexicons.enter(lexicon): connects modules by
+// hash and grants only stores the lexicon explicitly names, leaving nothing
 // installed globally and never modifying the principal's applied plan.
-Project_Development_Spec :: struct {
-	project_tree_hash: blake3.Hash,
+Lexicon_Development_Spec :: struct {
+	lexicon_tree_hash: blake3.Hash,
 	principal:         u64,
 	parent_console_id: u64,
 	module_count:      u32,
-	modules:           [MAX_DEVELOPMENT_MODULES]Project_Development_Module,
+	modules:           [MAX_DEVELOPMENT_MODULES]Lexicon_Development_Module,
 	store_count:       u32,
-	stores:            [MAX_DEVELOPMENT_STORES]Project_Development_Store,
+	stores:            [MAX_DEVELOPMENT_STORES]Lexicon_Development_Store,
 }
 
 // Itemized grants added beyond the caller's current console session when
-// entering a project console. Any non-empty diff requires verified consent.
-Project_Development_Grant_Diff :: struct {
+// entering a lexicon console. Any non-empty diff requires verified consent.
+Lexicon_Development_Grant_Diff :: struct {
 	spec_hash:          blake3.Hash,
 	added_module_count: u32,
-	added_modules:      [MAX_DEVELOPMENT_MODULES]Project_Development_Module,
+	added_modules:      [MAX_DEVELOPMENT_MODULES]Lexicon_Development_Module,
 	added_store_count:  u32,
-	added_stores:       [MAX_DEVELOPMENT_STORES]Project_Development_Store,
+	added_stores:       [MAX_DEVELOPMENT_STORES]Lexicon_Development_Store,
 	needs_consent:      bool,
 }
 
-// Evaluated project declaration carrying its development field (or output
-// builders and source store when the project omits the development field).
-Project_Declaration :: struct {
+// Evaluated lexicon declaration carrying its development field (or output
+// builders and source store when the lexicon omits the development field).
+Lexicon_Declaration :: struct {
 	name_bytes:               [MAX_ENTRY_NAME_BYTES]u8,
 	name_length:              u8,
-	project_tree_hash:        blake3.Hash,
+	lexicon_tree_hash:        blake3.Hash,
 	has_development_field:    bool,
 	development_module_count: u32,
-	development_modules:      [MAX_DEVELOPMENT_MODULES]Project_Development_Module,
+	development_modules:      [MAX_DEVELOPMENT_MODULES]Lexicon_Development_Module,
 	development_store_count:  u32,
-	development_stores:       [MAX_DEVELOPMENT_STORES]Project_Development_Store,
+	development_stores:       [MAX_DEVELOPMENT_STORES]Lexicon_Development_Store,
 	builder_module_count:     u32,
-	builder_modules:          [MAX_DEVELOPMENT_MODULES]Project_Development_Module,
+	builder_modules:          [MAX_DEVELOPMENT_MODULES]Lexicon_Development_Module,
 	has_source_store:         bool,
 	source_store_bytes:       [MAX_ENTRY_NAME_BYTES]u8,
 	source_store_length:      u8,
@@ -227,8 +227,8 @@ source_resolver_status_of_word :: proc "contextless" (word: u64) -> (status: Sou
 	return member, true
 }
 
-projects_ring_command_of_word :: proc "contextless" (word: u32) -> (command: Projects_Ring_Command, ok: bool) {
-	member := enum_word.member_of_word(Projects_Ring_Command, u64(word)) or_return
+lexicons_ring_command_of_word :: proc "contextless" (word: u32) -> (command: Lexicons_Ring_Command, ok: bool) {
+	member := enum_word.member_of_word(Lexicons_Ring_Command, u64(word)) or_return
 	if member == .None {
 		return .None, false
 	}
@@ -293,7 +293,7 @@ pin_entry_make :: proc "contextless" (
 	source_module_hash: blake3.Hash,
 	tree_hash: blake3.Hash,
 	upstream_ref: string = "",
-) -> (entry: Pin_Entry, refusal: Project_Refusal) {
+) -> (entry: Pin_Entry, refusal: Lexicon_Refusal) {
 	name_raw := transmute([]u8)name
 	if !lex_field_name_valid(name_raw) {
 		return {}, .Invalid_Pin_Name
@@ -318,7 +318,7 @@ pin_entry_make :: proc "contextless" (
 
 // pin_entry_validate checks all invariants of one Pin_Entry, including
 // zero-padded tails past name_length and upstream_ref_length.
-pin_entry_validate :: proc "contextless" (entry: ^Pin_Entry) -> Project_Refusal {
+pin_entry_validate :: proc "contextless" (entry: ^Pin_Entry) -> Lexicon_Refusal {
 	if entry == nil {
 		return .Invalid_Pin_Name
 	}
@@ -378,7 +378,7 @@ hex_nibble_lowercase :: proc "contextless" (character: u8) -> (nibble: u8, ok: b
 
 // blake3_literal_parse parses an exact 71-byte "blake3:<64 lowercase hex>"
 // literal and refuses uppercase hex, wrong length, or all-zero digests.
-blake3_literal_parse :: proc "contextless" (bytes: []u8) -> (hash: blake3.Hash, refusal: Project_Refusal) {
+blake3_literal_parse :: proc "contextless" (bytes: []u8) -> (hash: blake3.Hash, refusal: Lexicon_Refusal) {
 	prefix := BLAKE3_LITERAL_PREFIX
 	if len(bytes) != BLAKE3_LITERAL_LENGTH {
 		return {}, .Invalid_Hash_Literal
@@ -413,8 +413,8 @@ blake3_literal_parse :: proc "contextless" (bytes: []u8) -> (hash: blake3.Hash, 
 //
 // All pins are validated and required length is checked before writing any
 // byte to output, so a refused call leaves output untouched.
-pins_lex_format :: proc "contextless" (pins: []Pin_Entry, output: []u8) -> (written: int, refusal: Project_Refusal) {
-	if len(pins) > MAX_PROJECT_PINS {
+pins_lex_format :: proc "contextless" (pins: []Pin_Entry, output: []u8) -> (written: int, refusal: Lexicon_Refusal) {
+	if len(pins) > MAX_LEXICON_PINS {
 		return 0, .Too_Many_Pins
 	}
 
@@ -432,7 +432,7 @@ pins_lex_format :: proc "contextless" (pins: []Pin_Entry, output: []u8) -> (writ
 	}
 
 	// Sort indices strictly by UTF-8 byte order of pin name.
-	order: [MAX_PROJECT_PINS]int
+	order: [MAX_LEXICON_PINS]int
 	for index in 0 ..< len(pins) {
 		order[index] = index
 	}
@@ -578,7 +578,7 @@ scanner_read_quoted_string :: proc "contextless" (scanner: ^Lex_Scanner) -> (con
 // by name). Refuses malformed syntax, duplicate pin names, duplicate or unknown
 // fields, missing tree or source hashes, uppercase or malformed blake3 literals,
 // zero hashes, path traversal or reserved keywords as names, and trailing tokens.
-pins_lex_parse :: proc "contextless" (text: []u8, out_pins: []Pin_Entry) -> (count: int, refusal: Project_Refusal) {
+pins_lex_parse :: proc "contextless" (text: []u8, out_pins: []Pin_Entry) -> (count: int, refusal: Lexicon_Refusal) {
 	if len(text) == 0 || len(text) > MAX_PINS_LEX_BYTES {
 		return 0, .Malformed_Syntax
 	}
@@ -594,7 +594,7 @@ pins_lex_parse :: proc "contextless" (text: []u8, out_pins: []Pin_Entry) -> (cou
 		return 0, .Malformed_Syntax
 	}
 
-	parsed: [MAX_PROJECT_PINS]Pin_Entry
+	parsed: [MAX_LEXICON_PINS]Pin_Entry
 	parsed_count := 0
 
 	for {
@@ -721,7 +721,7 @@ pins_lex_parse :: proc "contextless" (text: []u8, out_pins: []Pin_Entry) -> (cou
 				return 0, .Duplicate_Pin
 			}
 		}
-		if parsed_count >= MAX_PROJECT_PINS {
+		if parsed_count >= MAX_LEXICON_PINS {
 			return 0, .Too_Many_Pins
 		}
 
@@ -830,7 +830,7 @@ hosts_equal_case_insensitive :: proc "contextless" (first, second: []u8) -> bool
 // source_resolver_request_validate validates a unified resolver-plus-fetch
 // request at the border. Ensures network grants cover ONLY the address host,
 // and Fetch requests always carry an expected_tree_hash in advance.
-source_resolver_request_validate :: proc "contextless" (request: ^Source_Resolver_Request) -> Project_Refusal {
+source_resolver_request_validate :: proc "contextless" (request: ^Source_Resolver_Request) -> Lexicon_Refusal {
 	if request == nil {
 		return .Bad_Resolver_Action
 	}
@@ -887,7 +887,7 @@ source_resolver_request_validate :: proc "contextless" (request: ^Source_Resolve
 source_resolver_response_validate :: proc "contextless" (
 	request: ^Source_Resolver_Request,
 	response: ^Source_Resolver_Response,
-) -> Project_Refusal {
+) -> Lexicon_Refusal {
 	if req_refusal := source_resolver_request_validate(request); req_refusal != .None {
 		return req_refusal
 	}
@@ -930,8 +930,8 @@ store_rights_cover :: proc "contextless" (held, requested: Plan_Store_Rights) ->
 	return false
 }
 
-// project_development_module_make constructs a validated Project_Development_Module.
-project_development_module_make :: proc "contextless" (name: string, module_hash: blake3.Hash) -> (mod: Project_Development_Module, refusal: Project_Refusal) {
+// lexicon_development_module_make constructs a validated Lexicon_Development_Module.
+lexicon_development_module_make :: proc "contextless" (name: string, module_hash: blake3.Hash) -> (mod: Lexicon_Development_Module, refusal: Lexicon_Refusal) {
 	raw := transmute([]u8)name
 	if !lex_field_name_valid(raw) {
 		return {}, .Invalid_Module_Name
@@ -945,8 +945,8 @@ project_development_module_make :: proc "contextless" (name: string, module_hash
 	return mod, .None
 }
 
-// project_development_store_make constructs a validated Project_Development_Store.
-project_development_store_make :: proc "contextless" (name: string, rights: Plan_Store_Rights) -> (store: Project_Development_Store, refusal: Project_Refusal) {
+// lexicon_development_store_make constructs a validated Lexicon_Development_Store.
+lexicon_development_store_make :: proc "contextless" (name: string, rights: Plan_Store_Rights) -> (store: Lexicon_Development_Store, refusal: Lexicon_Refusal) {
 	raw := transmute([]u8)name
 	if len(raw) == 0 || len(raw) > MAX_ENTRY_NAME_BYTES {
 		return {}, .Invalid_Store_Name
@@ -963,14 +963,14 @@ project_development_store_make :: proc "contextless" (name: string, rights: Plan
 	return store, .None
 }
 
-// project_development_spec_validate_structure validates the standalone structural
-// invariants of a Project_Development_Spec: non-zero project tree hash, non-empty
+// lexicon_development_spec_validate_structure validates the standalone structural
+// invariants of a Lexicon_Development_Spec: non-zero lexicon tree hash, non-empty
 // development specification, bounded counts, valid non-duplicate module names and
 // hashes, and valid non-duplicate store names and rights words.
-project_development_spec_validate_structure :: proc "contextless" (
-	spec: ^Project_Development_Spec,
-) -> (refusal: Project_Refusal, bad_index: u32) {
-	if spec == nil || hash_is_zero(spec.project_tree_hash) {
+lexicon_development_spec_validate_structure :: proc "contextless" (
+	spec: ^Lexicon_Development_Spec,
+) -> (refusal: Lexicon_Refusal, bad_index: u32) {
+	if spec == nil || hash_is_zero(spec.lexicon_tree_hash) {
 		return .Zero_Hash, 0
 	}
 	if spec.module_count > MAX_DEVELOPMENT_MODULES {
@@ -1022,16 +1022,16 @@ project_development_spec_validate_structure :: proc "contextless" (
 	return .None, 0
 }
 
-// project_development_spec_validate validates a Project_Development_Spec for
-// projects.enter(project) against the caller's held stores. Refuses zero
-// project tree hash, empty development specs, duplicate or invalid modules/stores,
+// lexicon_development_spec_validate validates a Lexicon_Development_Spec for
+// lexicons.enter(lexicon) against the caller's held stores. Refuses zero
+// lexicon tree hash, empty development specs, duplicate or invalid modules/stores,
 // any store not declared in caller_stores, and any store whose requested
 // rights exceed what the caller holds.
-project_development_spec_validate :: proc "contextless" (
-	spec: ^Project_Development_Spec,
-	caller_stores: []Project_Development_Store,
-) -> (refusal: Project_Refusal, bad_index: u32) {
-	if struct_ref, struct_bad := project_development_spec_validate_structure(spec); struct_ref != .None {
+lexicon_development_spec_validate :: proc "contextless" (
+	spec: ^Lexicon_Development_Spec,
+	caller_stores: []Lexicon_Development_Store,
+) -> (refusal: Lexicon_Refusal, bad_index: u32) {
+	if struct_ref, struct_bad := lexicon_development_spec_validate_structure(spec); struct_ref != .None {
 		return struct_ref, struct_bad
 	}
 
@@ -1066,11 +1066,11 @@ project_development_spec_validate :: proc "contextless" (
 	return .None, 0
 }
 
-// project_development_spec_hash computes the order-independent canonical BLAKE3
-// digest of a validated Project_Development_Spec so trusted Display consent binds
+// lexicon_development_spec_hash computes the order-independent canonical BLAKE3
+// digest of a validated Lexicon_Development_Spec so trusted Display consent binds
 // to the exact modules and store grants of the child console.
-project_development_spec_hash :: proc "contextless" (spec: ^Project_Development_Spec) -> (digest: blake3.Hash, refusal: Project_Refusal) {
-	if struct_ref, _ := project_development_spec_validate_structure(spec); struct_ref != .None {
+lexicon_development_spec_hash :: proc "contextless" (spec: ^Lexicon_Development_Spec) -> (digest: blake3.Hash, refusal: Lexicon_Refusal) {
+	if struct_ref, _ := lexicon_development_spec_validate_structure(spec); struct_ref != .None {
 		return {}, struct_ref
 	}
 
@@ -1114,7 +1114,7 @@ project_development_spec_hash :: proc "contextless" (spec: ^Project_Development_
 
 	buf: [MAX_DEVELOPMENT_CANONICAL_BYTES]u8
 	enc := Canonical_Encoder{buffer = buf[:]}
-	encoder_raw_bytes(&enc, spec.project_tree_hash[:])
+	encoder_raw_bytes(&enc, spec.lexicon_tree_hash[:])
 	encoder_u64(&enc, spec.principal)
 	encoder_u32(&enc, spec.module_count)
 	for pos in u32(0) ..< spec.module_count {
@@ -1131,18 +1131,18 @@ project_development_spec_hash :: proc "contextless" (spec: ^Project_Development_
 	if enc.overflow {
 		return {}, .Buffer_Too_Small
 	}
-	return blake3.derive_key(PROJECT_DEVELOPMENT_HASH_DOMAIN, buf[:enc.position]), .None
+	return blake3.derive_key(LEXICON_DEVELOPMENT_HASH_DOMAIN, buf[:enc.position]), .None
 }
 
-// project_development_grant_diff computes which module connections and store
+// lexicon_development_grant_diff computes which module connections and store
 // grants requested by spec lie outside the caller's current console session.
 // Any added module or uncovered/widened store sets needs_consent = true.
-project_development_grant_diff :: proc "contextless" (
-	spec: ^Project_Development_Spec,
-	session_stores: []Project_Development_Store,
-	session_modules: []Project_Development_Module,
-) -> (diff: Project_Development_Grant_Diff, refusal: Project_Refusal) {
-	spec_hash, hash_ref := project_development_spec_hash(spec)
+lexicon_development_grant_diff :: proc "contextless" (
+	spec: ^Lexicon_Development_Spec,
+	session_stores: []Lexicon_Development_Store,
+	session_modules: []Lexicon_Development_Module,
+) -> (diff: Lexicon_Development_Grant_Diff, refusal: Lexicon_Refusal) {
+	spec_hash, hash_ref := lexicon_development_spec_hash(spec)
 	if hash_ref != .None {
 		return {}, hash_ref
 	}
@@ -1194,20 +1194,20 @@ project_development_grant_diff :: proc "contextless" (
 	return diff, .None
 }
 
-// project_development_spec_from_declaration constructs an isolated
-// Project_Development_Spec from a Project_Declaration's development field (or
+// lexicon_development_spec_from_declaration constructs an isolated
+// Lexicon_Development_Spec from a Lexicon_Declaration's development field (or
 // from its output builders and source store with Read_Write when no development
-// field is declared). Refuses unknown projects and empty development fields
+// field is declared). Refuses unknown lexicons and empty development fields
 // cleanly.
-project_development_spec_from_declaration :: proc "contextless" (
-	decl: ^Project_Declaration,
+lexicon_development_spec_from_declaration :: proc "contextless" (
+	decl: ^Lexicon_Declaration,
 	principal: u64,
 	parent_console_id: u64 = 0,
-) -> (spec: Project_Development_Spec, refusal: Project_Refusal) {
-	if decl == nil || hash_is_zero(decl.project_tree_hash) {
-		return {}, .Unknown_Project
+) -> (spec: Lexicon_Development_Spec, refusal: Lexicon_Refusal) {
+	if decl == nil || hash_is_zero(decl.lexicon_tree_hash) {
+		return {}, .Unknown_Lexicon
 	}
-	spec.project_tree_hash = decl.project_tree_hash
+	spec.lexicon_tree_hash = decl.lexicon_tree_hash
 	spec.principal = principal
 	spec.parent_console_id = parent_console_id
 
@@ -1247,7 +1247,7 @@ project_development_spec_from_declaration :: proc "contextless" (
 		}
 	}
 
-	if struct_ref, _ := project_development_spec_validate_structure(&spec); struct_ref != .None {
+	if struct_ref, _ := lexicon_development_spec_validate_structure(&spec); struct_ref != .None {
 		return {}, struct_ref
 	}
 	return spec, .None

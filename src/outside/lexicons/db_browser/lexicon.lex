@@ -8,7 +8,7 @@ let
   },
   release_build = default_build with { heap = 4 MiB },
 in
-  project {
+  lexicon {
     source = here(),
     inputs = {
       modus = catalog,

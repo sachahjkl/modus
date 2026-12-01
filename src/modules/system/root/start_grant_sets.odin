@@ -309,9 +309,9 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// (port 5010), used only by recipes itself and never passed to a builder
 	// or a guest.
 	{name = "recipes", scope = .Session, grants = {.Serve, .Store, .Image, .Network}, terms = {store_blocks = 16384, on_demand = true, log_gives = true, store_gives = true}},
-	// The holder of the role Projects: the pins of each project in its
+	// The holder of the role Lexicons: the pins of each lexicon in its
 	// private store (src/md/features/declarations.md).
-	{name = "projects", scope = .Session, grants = {.Serve, .Store}, terms = {on_demand = true}},
+	{name = "lexicons", scope = .Session, grants = {.Serve, .Store}, terms = {on_demand = true}},
 	// The collector of principal 0: the audit spaces of the record outputs
 	// that a wiring gives it, as segments chained by their hash in its
 	// private store, and the act records of the wide grants

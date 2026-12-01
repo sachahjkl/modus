@@ -4,23 +4,23 @@
 
 ## Purpose
 
-A raw screencast of console commands and 64-character hexadecimal hashes teaches a viewer nothing without external editing. The tutorial film must stand on its own as a silent video (`docs/SITE.md`, "The film of a news entry"): crisp chapter title cards, generous on-screen explanations driven by exact machine cues, authentic `project.lex` code shown on screen, zero hand-typed 64-hex hashes, and WebM AV1 output strictly within the 4 MiB site budget.
+A raw screencast of console commands and 64-character hexadecimal hashes teaches a viewer nothing without external editing. The tutorial film must stand on its own as a silent video (`docs/SITE.md`, "The film of a news entry"): crisp chapter title cards, generous on-screen explanations driven by exact machine cues, authentic `lexicon.lex` code shown on screen, zero hand-typed 64-hex hashes, and WebM AV1 output strictly within the 4 MiB site budget.
 
 ## Constraints
 
-- **One coherent story.** The scenario focuses solely on `db_browser` (an outside Lex project running `sqlite.module` inside a zero-grant child call host). No unrelated fixture (`collatz`) appears.
+- **One coherent story.** The scenario focuses solely on `db_browser` (an outside Lex lexicon running `sqlite.module` inside a zero-grant child call host). No unrelated fixture (`collatz`) appears.
 - **Zero timing drift.** Every chapter title card and lower-third caption is anchored to the cue timestamps written in `build/films/tutorial.cues` ([film_cues.md](film_cues.md)), never hand-guessed wall-clock delays.
-- **Zero UI overlap.** The reference screen is 1920 by 1080 at 1.25x UI scale (`1536x864` logical). Windows (`console`, `edit: project.lex`, `grants`, and `db_browser` resized to `1080x580` logical) stay within physical `x = 30..1892` and `y = 45..805`, so the lower-third caption band (`y = 856..1036`, `x = 180..1740`) never covers console output, editor text, grant rows, or `db_browser`'s status and action bars.
+- **Zero UI overlap.** The reference screen is 1920 by 1080 at 1.25x UI scale (`1536x864` logical). Windows (`console`, `edit: lexicon.lex`, `grants`, and `db_browser` resized to `1080x580` logical) stay within physical `x = 30..1892` and `y = 45..805`, so the lower-third caption band (`y = 856..1036`, `x = 180..1740`) never covers console output, editor text, grant rows, or `db_browser`'s status and action bars.
 - **Native 1080p and 4 MiB WebM bound.** The tutorial renders at 1920 by 1080 (`30 fps`) into `build/films/tutorial.mp4` (H.264) and `build/films/tutorial.webm` (AV1, silent, `<= checks.FILM_DOCUMENT_SIZE_LIMIT`, 4 MiB).
-- **Zero raw 64-hex hash typing.** `recipes.build_project` and `recipes.provenance` return typed `Record` values (`Project_Build` and `Provenance`), so the console chains `tree`, `pkg.recipe`, `pkg.output`, and `mod` through Lex variables and pipes. Cache trust setup runs off-camera before `Film_Start` and clears the screen with `clear()`.
+- **Zero raw 64-hex hash typing.** `recipes.build_lexicon` and `recipes.provenance` return typed `Record` values (`Lexicon_Build` and `Provenance`), so the console chains `tree`, `pkg.recipe`, `pkg.output`, and `mod` through Lex variables and pipes. Cache trust setup runs off-camera before `Film_Start` and clears the screen with `clear()`.
 
 ## The chosen form
 
 ### Seven chapters
 
 1. **Intro card and desktop (`tutorial.intro`)**: dark chapter card introducing the story, followed by the clean `modus` desktop and Lex console.
-2. **Project declaration (`tutorial.project_start`, `tutorial.project_lex`, `tutorial.project_grants`)**: opens `src/outside/projects/db_browser/project.lex` live in `edit` (`edit("db_browser", "project.lex")`), highlighting `let`, `here()`, typed units (`4 MiB`), `with`, `recipe(...)`, and least-privilege `store(...)`.
-3. **Signed cache and recipes (`tutorial.cache_start`, `tutorial.cache_pull`, `tutorial.provenance`, `tutorial.deliver`)**: ingests the tree, pulls the signed realisation from the local QUIC object cache, prints the `Project_Build` record (`pkg`), inspects Ed25519 signer provenance via `pkg.recipe |> recipes.provenance`, and delivers the verified module into `module_files`.
+2. **Lexicon declaration (`tutorial.lexicon_start`, `tutorial.lexicon_file`, `tutorial.lexicon_grants`)**: opens `src/outside/lexicons/db_browser/lexicon.lex` live in `edit` (`edit("db_browser", "lexicon.lex")`), highlighting `let`, `here()`, typed units (`4 MiB`), `with`, `recipe(...)`, and least-privilege `store(...)`.
+3. **Signed cache and recipes (`tutorial.cache_start`, `tutorial.cache_pull`, `tutorial.provenance`, `tutorial.deliver`)**: ingests the tree, pulls the signed realisation from the local QUIC object cache, prints the `Lexicon_Build` record (`pkg`), inspects Ed25519 signer provenance via `pkg.recipe |> recipes.provenance`, and delivers the verified module into `module_files`.
 4. **Sandbox by default and grants (`tutorial.sandbox_start`, `tutorial.sandboxed`, `tutorial.grants_window`)**: starts `db_browser` with zero grants (runs in memory only), grants its private store (`allow("db_browser", "store")`), opens the desktop `grants` window (`start("grants")`), and restarts `db_browser` with its granted private store.
 5. **Live SQLite GUI (`tutorial.sqlite_open`, `tutorial.sqlite_query`)**: runs `INSERT` and `SELECT` against `main.db` through the isolated `sqlite.module` child call host, commits dirty 4 KiB pages atomically, and sorts results off-thread by clicking a column header.
 6. **Automatic CoW versions (`tutorial.versions_start`, `tutorial.versions_preview`)**: opens `VERSIONS` with `Ctrl+H`, previews the earlier database generation read-only, restores it atomically with `Enter`, and re-queries `tasks` to show the restored rows.
@@ -43,4 +43,4 @@ A raw screencast of console commands and 64-character hexadecimal hashes teaches
 
 ## State
 
-Built: `tools/modustool/machine/tutorial_film_compose.odin`, seven-chapter `tutorial_film_scenario.odin`, `db_browser`-focused `tutorial_film_setup.odin`, typed `Project_Build` and `Provenance` record results in `src/modules/system/console/recipes_wiring.odin`, upgraded Lex v3 `src/outside/projects/db_browser/project.lex`, and host tests in `tools/modustool/machine/tutorial_film_test.odin`.
+Built: `tools/modustool/machine/tutorial_film_compose.odin`, seven-chapter `tutorial_film_scenario.odin`, `db_browser`-focused `tutorial_film_setup.odin`, typed `Lexicon_Build` and `Provenance` record results in `src/modules/system/console/recipes_wiring.odin`, upgraded Lex v3 `src/outside/lexicons/db_browser/lexicon.lex`, and host tests in `tools/modustool/machine/tutorial_film_test.odin`.

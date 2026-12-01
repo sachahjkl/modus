@@ -8,7 +8,7 @@ This guide is a hands-on course for `modus`: what its core properties are, how t
 
 **For whom.** A reader learning `modus` for the first time, and a developer building or operating applications on it.
 
-**Read before.** Nothing is required first. Continue with **Part 2** in `docs/COURSE_BUILDING.md` (prototyping with `compile_c`, iterative `projects.new`/`edit`/`build`/`run`, reproducible `project.lex` recipes, and in-OS QUIC cache publishing with `recipes.publish`). Follow-up references: `docs/PROPERTIES.md`, `docs/CONSOLE.md`, `docs/LEX.md`, `docs/STORAGE.md`, and `docs/TOOLS.md`.
+**Read before.** Nothing is required first. Continue with **Part 2** in `docs/COURSE_BUILDING.md` (prototyping with `compile_c`, iterative `lexicons.new`/`edit`/`build`/`run`, reproducible `lexicon.lex` recipes, and in-OS QUIC cache publishing with `recipes.publish`). Follow-up references: `docs/PROPERTIES.md`, `docs/CONSOLE.md`, `docs/LEX.md`, `docs/STORAGE.md`, and `docs/TOOLS.md`.
 
 **The map of this course.**
 
@@ -19,7 +19,7 @@ This guide is a hands-on course for `modus`: what its core properties are, how t
 | "Lesson 3: How modus runs apps, services, and libraries" | Plain mental model for `start`, `start_from_disk`, `connect`, `isolate`, and `load` |
 | "Lesson 4: Declarative plans and trusted consent" | Writing `plan { ... }`, catching typos early, reviewing diffs on the trusted display, applying, and rolling back |
 | "Lesson 5: Live record streams, wiring, and audit" | Filtering live service streams at the writer and verifying tamper-evident audit chains |
-| "Lesson 6: Building, installing, and versioning apps" | `project.lex`, one-step `projects.install`, the four `recipes.*` cache steps, explicit `grants`, and `Ctrl+H` versions |
+| "Lesson 6: Building, installing, and versioning apps" | `lexicon.lex`, one-step `lexicons.install`, the four `recipes.*` cache steps, explicit `grants`, and `Ctrl+H` versions |
 
 ## Lesson 1: Core properties of modus
 
@@ -278,11 +278,11 @@ collector.verify(server.log)
 
 ## Lesson 6: Building, installing, and versioning apps
 
-Building and running an outside application such as `db_browser` (a sandboxed SQLite GUI app in `src/outside/projects/db_browser/`) combines Lex project declarations, a signed QUIC object cache, explicit store grants, and automatic copy-on-write versions.
+Building and running an outside application such as `db_browser` (a sandboxed SQLite GUI app in `src/outside/lexicons/db_browser/`) combines Lex lexicon declarations, a signed QUIC object cache, explicit store grants, and automatic copy-on-write versions.
 
-### Step 1: Declare the project in `project.lex`
+### Step 1: Declare the lexicon in `lexicon.lex`
 
-`edit("db_browser", "project.lex")` opens the project declaration directly from its store:
+`edit("db_browser", "lexicon.lex")` opens the lexicon declaration directly from its store:
 
 ```lex
 let
@@ -293,7 +293,7 @@ let
   },
   release_build = default_build with { heap = 4 MiB },
 in
-  project {
+  lexicon {
     source = here(),
     inputs = { modus = catalog },
     outputs = {
@@ -307,27 +307,27 @@ in
   }
 ```
 
-- `here()` binds the project folder by its canonical BLAKE3 tree hash.
+- `here()` binds the lexicon folder by its canonical BLAKE3 tree hash.
 - `default_build with { heap = 4 MiB }` overrides a typed size unit with strict field checking.
 - `recipe(...)` pins the exact builder module and inputs.
-- `store("db_browser", .read, .write)` states the exact storage scope for a project console.
+- `store("db_browser", .read, .write)` states the exact storage scope for a lexicon console.
 
-### Step 2: One-step `projects.install` and the four `recipes.*` steps
+### Step 2: One-step `lexicons.install` and the four `recipes.*` steps
 
 For daily use, one command runs the full verified build, cache pull, provenance check, and delivery pipeline:
 
 ```lex
-projects.install("db_browser")
+lexicons.install("db_browser")
 ```
 
-`projects.install` connects `recipes` automatically, ingests the project store, evaluates `project.lex` (pulling a signed cache realisation when available or building in a sandbox otherwise), validates and delivers the resulting `.module` into `module_files`, and returns a typed `Project_Install` record (`outcome`, `origin`, `signer`, `recipe`, `output`, `module`). Pass an optional second argument (`"prefer_cache"`, `"build_only"`, `"cache_only"`, or `"verify"`) to control cache behaviour, or call `help("projects.install")` to inspect it.
+`lexicons.install` connects `recipes` automatically, ingests the lexicon store, evaluates `lexicon.lex` (pulling a signed cache realisation when available or building in a sandbox otherwise), validates and delivers the resulting `.module` into `module_files`, and returns a typed `Lexicon_Install` record (`outcome`, `origin`, `signer`, `recipe`, `output`, `module`). Pass an optional second argument (`"prefer_cache"`, `"build_only"`, `"cache_only"`, or `"verify"`) to control cache behaviour, or call `help("lexicons.install")` to inspect it.
 
 When you want to inspect or script each stage explicitly, the four underlying `recipes.*` commands return typed values and records:
 
 | Command | Plain-English meaning | What it returns |
 |---|---|---|
-| `tree = "db_browser" \|> recipes.ingest_tree` | Freeze the project folder into immutable content-addressed BLAKE3 objects | The `MODTREE2` root hash (`Text`) |
-| `pkg = "db_browser" \|> recipes.build_project("prefer_cache")` | Check the signed QUIC object cache for an exact input-tree match; download on hit or sandbox-build on miss | Typed `Project_Build` record (`outcome`, `recipe`, `output`) |
+| `tree = "db_browser" \|> recipes.ingest_tree` | Freeze the lexicon folder into immutable content-addressed BLAKE3 objects | The `MODTREE2` root hash (`Text`) |
+| `pkg = "db_browser" \|> recipes.build_lexicon("prefer_cache")` | Check the signed QUIC object cache for an exact input-tree match; download on hit or sandbox-build on miss | Typed `Lexicon_Build` record (`outcome`, `recipe`, `output`) |
 | `pkg.recipe \|> recipes.provenance` | Inspect who built and signed that output | Typed `Provenance` record (`origin`, `output`, `signer` Ed25519 key) |
 | `mod = pkg.output \|> recipes.deliver_module("module", "db_browser")` | Validate the module binary format and store it into `module_files` for execution | Verified module BLAKE3 hash (`Text`) |
 

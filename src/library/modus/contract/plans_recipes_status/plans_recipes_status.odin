@@ -209,7 +209,7 @@ Recipe_Refusal :: enum u8 {
 	Nested_Input          = 28, // A tree or a module file below the first level of the arguments: its input would have no name.
 	Not_A_Recipe          = 29, // The value is not a recipe, or its arguments are not a record.
 	Damaged_Recipe        = 30, // The recipe does not decode, or its written hash is not the hash of its record.
-	Unsupported_Argument  = 31, // An argument of a kind that a recipe does not take: a recipe, a follow, a store, a plan, a project, or a negative source_date.
+	Unsupported_Argument  = 31, // An argument of a kind that a recipe does not take: a recipe, a follow, a store, a plan, a lexicon, or a negative source_date.
 	Builder_Absent        = 32, // No module of the boot image has the hash of the builder.
 	Input_Absent          = 33, // An object of an input is not in the place of the objects of the service: no build gave it.
 	Builder_Timed_Out     = 34, // The builder gave no answer within builder.BUILD_TIME_BOUND_MILLISECONDS: the service ended it.

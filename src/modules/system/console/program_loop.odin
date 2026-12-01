@@ -1,7 +1,7 @@
 package console
 
 // The loop of a program written in the system
-// (src/md/features/program_loop.md): build reads the C source of a project
+// (src/md/features/program_loop.md): build reads the C source of a lexicon
 // from its store, as the principal of this console, gives it to
 // recipes.build_c and puts the module in the store module_files; run reads
 // the module back, checks its hash against the hash that the last build of
@@ -25,25 +25,25 @@ import "modus:system"
 PROGRAM_MODULE_FIRST_PAGES :: 16
 PROGRAM_MODULE_BYTES_MOST :: pr.C_MODULE_BYTES_LIMIT
 
-// The projects whose last build this console keeps the hash of.
+// The lexicons whose last build this console keeps the hash of.
 PROGRAM_BUILD_CAPACITY :: 16
 
-// The hash of the module that the last build of a project in this console
+// The hash of the module that the last build of a lexicon in this console
 // put in the store module_files: run compares the bytes that it reads with
 // it.
 Program_Build :: struct {
-	project:        [disk_process.NAME_LIMIT]u8,
-	project_length: int,
+	lexicon:        [disk_process.NAME_LIMIT]u8,
+	lexicon_length: int,
 	digits:         [disk_process.HASH_DIGITS]u8,
 }
 
 program_builds: [PROGRAM_BUILD_CAPACITY]Program_Build
 
-// program_build_find gives the place of the last build of a project, or nil.
+// program_build_find gives the place of the last build of a lexicon, or nil.
 @(private = "file")
-program_build_find :: proc "contextless" (project: string) -> ^Program_Build {
+program_build_find :: proc "contextless" (lexicon: string) -> ^Program_Build {
 	for &build in program_builds {
-		if build.project_length != 0 && string(build.project[:build.project_length]) == project {
+		if build.lexicon_length != 0 && string(build.lexicon[:build.lexicon_length]) == lexicon {
 			return &build
 		}
 	}
@@ -51,14 +51,14 @@ program_build_find :: proc "contextless" (project: string) -> ^Program_Build {
 }
 
 // program_build_keep keeps the hash of the module of a build. With no free
-// place, the place of the first project goes: its next run then reads a
+// place, the place of the first lexicon goes: its next run then reads a
 // module whose build this console no longer knows.
 @(private = "file")
-program_build_keep :: proc "contextless" (project: string, digits: string) {
-	place := program_build_find(project)
+program_build_keep :: proc "contextless" (lexicon: string, digits: string) {
+	place := program_build_find(lexicon)
 	if place == nil {
 		for &build in program_builds {
-			if build.project_length == 0 {
+			if build.lexicon_length == 0 {
 				place = &build
 				break
 			}
@@ -68,7 +68,7 @@ program_build_keep :: proc "contextless" (project: string, digits: string) {
 		place = &program_builds[0]
 	}
 	place^ = {}
-	place.project_length = copy(place.project[:], project)
+	place.lexicon_length = copy(place.lexicon[:], lexicon)
 	copy(place.digits[:], digits)
 }
 
@@ -180,31 +180,31 @@ program_source_read :: proc "contextless" (place: Value, file: string) -> (memor
 	return created, size, true
 }
 
-// program_project_check fails the line when the name is no name of a
-// project, or when the principal has no project of that name:
-// projects.pins refuses an unknown project.
+// program_lexicon_check fails the line when the name is no name of a
+// lexicon, or when the principal has no lexicon of that name:
+// lexicons.pins refuses an unknown lexicon.
 @(private = "file")
-program_project_check :: proc "contextless" (command: string, project: string) -> bool {
-	if refusal := disk_process.nickname_refusal(project, len(project), 1, .Make); refusal.kind != 0 {
-		_ = fail(command, ": \"", project, "\" is no name of a project: 1 to ", i64(disk_process.NAME_LIMIT), " visible characters, with no / and not module_files or grant_table")
+program_lexicon_check :: proc "contextless" (command: string, lexicon: string) -> bool {
+	if refusal := disk_process.nickname_refusal(lexicon, len(lexicon), 1, .Make); refusal.kind != 0 {
+		_ = fail(command, ": \"", lexicon, "\" is no name of a lexicon: 1 to ", i64(disk_process.NAME_LIMIT), " visible characters, with no / and not module_files or grant_table")
 		return false
 	}
-	project_arguments := [1]Value{{kind = .Text, text = project}}
-	_ = call_run("projects.pins", project_arguments[:])
+	lexicon_arguments := [1]Value{{kind = .Text, text = lexicon}}
+	_ = call_run("lexicons.pins", lexicon_arguments[:])
 	return !failed
 }
 
-// build_program runs build(project, file).
+// build_program runs build(lexicon, file).
 build_program :: proc "contextless" (arguments: []Value) -> Value {
-	project := arguments[0].text
+	lexicon := arguments[0].text
 	file := arguments[1].text
-	if !program_project_check("build", project) {
+	if !program_lexicon_check("build", lexicon) {
 		return {}
 	}
-	// The source, from the store of the project: this console acts for
+	// The source, from the store of the lexicon: this console acts for
 	// the principal that owns it. It comes by ranges into a memory object
 	// of its size, so it passes the call region of the connection.
-	store_arguments := [1]Value{{kind = .Text, text = project}}
+	store_arguments := [1]Value{{kind = .Text, text = lexicon}}
 	place := call_run("storage.open_store", store_arguments[:])
 	if failed {
 		return {}
@@ -220,63 +220,63 @@ build_program :: proc "contextless" (arguments: []Value) -> Value {
 		return {}
 	}
 	defer system.close(module_memory)
-	put_arguments := [3]Value{{kind = .Text, text = project}, {kind = .Handle, integer = i64(module_memory)}, size}
+	put_arguments := [3]Value{{kind = .Text, text = lexicon}, {kind = .Handle, integer = i64(module_memory)}, size}
 	digits := call_run("module_files.put", put_arguments[:])
 	if failed {
 		return {}
 	}
-	program_build_keep(project, digits.text)
-	return {kind = .Text, text = scratch_text(project, ": module ", digits.text)}
+	program_build_keep(lexicon, digits.text)
+	return {kind = .Text, text = scratch_text(lexicon, ": module ", digits.text)}
 }
 
-// run_program runs run(project) and run(project, grant).
+// run_program runs run(lexicon) and run(lexicon, grant).
 run_program :: proc "contextless" (arguments: []Value) -> Value {
-	project := arguments[0].text
+	lexicon := arguments[0].text
 	// A grant is checked before anything else: a run that asks for one
 	// is refused before any call host starts.
 	if len(arguments) > 1 {
 		grant := arguments[1].text
 		if len(grant) == 0 {
-			return fail("run: the name of the grant is empty: name a grant that the project ", project, " declares, or leave it out")
+			return fail("run: the name of the grant is empty: name a grant that the lexicon ", lexicon, " declares, or leave it out")
 		}
-		// A project declares no grant yet.
-		system.log_fact(.Warning, Program_Grant_Refused{project = value_kinds.module_name_field(project)}, grant)
-		return fail("run: the project ", project, " declares no grant ", grant, ": its program runs with the grants of its project, and it declares none")
+		// A lexicon declares no grant yet.
+		system.log_fact(.Warning, Program_Grant_Refused{lexicon = value_kinds.module_name_field(lexicon)}, grant)
+		return fail("run: the lexicon ", lexicon, " declares no grant ", grant, ": its program runs with the grants of its lexicon, and it declares none")
 	}
-	if !program_project_check("run", project) {
+	if !program_lexicon_check("run", lexicon) {
 		return {}
 	}
-	read_arguments := [2]Value{{kind = .Text, text = project}, {}}
+	read_arguments := [2]Value{{kind = .Text, text = lexicon}, {}}
 	size, module_memory, read_ok := program_call_with_room("module_files.read", read_arguments[:], 1, PROGRAM_MODULE_FIRST_PAGES, PROGRAM_MODULE_BYTES_MOST)
 	if !read_ok {
 		return {}
 	}
 	defer system.close(module_memory)
 	if size.integer <= 0 || size.integer > i64(PROGRAM_MODULE_BYTES_MOST) {
-		return fail("run: the module of ", project, " has ", size.integer, " bytes; a run takes 1 to ", i64(PROGRAM_MODULE_BYTES_MOST))
+		return fail("run: the module of ", lexicon, " has ", size.integer, " bytes; a run takes 1 to ", i64(PROGRAM_MODULE_BYTES_MOST))
 	}
 	address, map_status := system.memory_map(module_memory, {})
 	if map_status != .Succeeded {
-		return fail("run: the memory of the module of ", project, " does not map")
+		return fail("run: the memory of the module of ", lexicon, " does not map")
 	}
 	hash := blake3.hash(([^]u8)(address)[:size.integer])
 	system.memory_unmap(address)
 	digits: [disk_process.HASH_DIGITS]u8
 	disk_process.hash_write(&digits, hash)
 	// The bytes that run reads must be the bytes that the last build of
-	// this console put. A project built in another console has no hash
+	// this console put. A lexicon built in another console has no hash
 	// here: its run names the hash of what it runs in the log.
-	if build := program_build_find(project); build != nil && build.digits != digits {
-		return fail("run: the module of ", project, " in the store module_files has the hash ", string(digits[:]), ", not the hash ", string(build.digits[:]), " that its build gave: build it again")
+	if build := program_build_find(lexicon); build != nil && build.digits != digits {
+		return fail("run: the module of ", lexicon, " in the store module_files has the hash ", string(digits[:]), ", not the hash ", string(build.digits[:]), " that its build gave: build it again")
 	}
 	// Isolate the built module under an internal handle for this run and
 	// unload it when run completes.
-	_, run_handle := isolate_from_memory_internal(project, module_memory, size.integer, "__run")
+	_, run_handle := isolate_from_memory_internal(lexicon, module_memory, size.integer, "__run")
 	if run_handle == 0 || failed {
 		return {}
 	}
 	defer unload_handle_id(run_handle)
-	// The export main of the module of this project: another module that
+	// The export main of the module of this lexicon: another module that
 	// the console loaded can have an export main too.
 	main_command: ^Command
 	for &command in commands[:command_count] {
@@ -286,12 +286,12 @@ run_program :: proc "contextless" (arguments: []Value) -> Value {
 		}
 	}
 	if main_command == nil || main_command.parameter_count != 0 {
-		return fail("run: the module of ", project, " has no export main with no parameter")
+		return fail("run: the module of ", lexicon, " has no export main with no parameter")
 	}
 	value := call_isolated(main_command, nil)
 	if failed {
 		return {}
 	}
-	system.log_fact(.Info, Program_Ran{result = value.integer, module_hash = value_kinds.Hash_Field(hash), project = value_kinds.module_name_field(project)})
+	system.log_fact(.Info, Program_Ran{result = value.integer, module_hash = value_kinds.Hash_Field(hash), lexicon = value_kinds.module_name_field(lexicon)})
 	return value
 }

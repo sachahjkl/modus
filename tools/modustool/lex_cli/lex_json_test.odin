@@ -161,7 +161,7 @@ lex_json_tagged_kinds :: proc(t: ^testing.T) {
 		declaration_eval.output_write_bytes(writer, hash[:])
 		declaration_eval.output_write_boolean(writer, false)
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Plan))
-		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Project))
+		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Lexicon))
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Record))
 		declaration_eval.output_write_u32(writer, 0)
 	})
@@ -172,7 +172,7 @@ lex_json_tagged_kinds :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, "")
 	testing.expect_value(t, json_text, strings.concatenate({
 		`[{"$tree":"blake3:`, hex, `"},{"$module":"blake3:`, hex, `"},{"$follow":{"name":"gui","publisher":"blake3:`, hex,
-		`"}},{"$recipe":{"arguments":false,"builder":"blake3:`, hex, `","recipe":"blake3:`, hex, `"}},{"$plan":{"$project":{}}}]`,
+		`"}},{"$recipe":{"arguments":false,"builder":"blake3:`, hex, `","recipe":"blake3:`, hex, `"}},{"$plan":{"$lexicon":{}}}]`,
 	}, context.temp_allocator))
 	_, parse_error := json.parse_string(json_text, allocator = context.temp_allocator)
 	testing.expect_value(t, parse_error, nil)
@@ -180,7 +180,7 @@ lex_json_tagged_kinds :: proc(t: ^testing.T) {
 	testing.expect_value(t, lex_problem, "")
 	testing.expect_value(t, lex_text, strings.concatenate({
 		"[tree(blake3:", hex, "), module(blake3:", hex, "), follow(publisher = blake3:", hex, ", name = \"gui\"), recipe(blake3:", hex,
-		", builder = blake3:", hex, ", arguments = false), plan project {}]",
+		", builder = blake3:", hex, ", arguments = false), plan lexicon {}]",
 	}, context.temp_allocator))
 }
 

@@ -1,28 +1,28 @@
-// Deterministic single-line pins.lex updates and scoped projects.enter
+// Deterministic single-line pins.lex updates and scoped lexicons.enter
 // validation (src/md/features/declarations.md).
 //
 // `pins_lex_update_entry` rewrites exactly one named input pin in canonical
 // sorted Lex form so a review sees one changed line per moved input while all
 // untouched pin lines stay byte-for-byte identical.
 //
-// `Project_Enter_Scope` validates the modules and stores of `projects.enter`
-// before constructing a `Project_Development_Spec`, explicitly refusing ambient
+// `Lexicon_Enter_Scope` validates the modules and stores of `lexicons.enter`
+// before constructing a `Lexicon_Development_Spec`, explicitly refusing ambient
 // host paths, duplicate modules or stores, unknown store rights, and any store
 // grant escalation past what the caller already holds.
 //
 // This file imports base and contract packages only and allocates no memory.
-package projects_core
+package lexicons_core
 
 import "modus:contract/blake3"
 import "modus:contract/enum_word"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/text_encoding"
 
-// Closed set of refusals returned by Project_Enter_Scope validation.
+// Closed set of refusals returned by Lexicon_Enter_Scope validation.
 Enter_Scope_Refusal :: enum u8 {
 	None                  = 0,
 	Bad_Scope             = 1,
-	Zero_Project_Hash     = 2,
+	Zero_Lexicon_Hash     = 2,
 	Empty_Scope           = 3,
 	Too_Many_Modules      = 4,
 	Too_Many_Stores       = 5,
@@ -39,7 +39,7 @@ Enter_Scope_Refusal :: enum u8 {
 
 // Result of rewriting one named input pin in canonical pins.lex format.
 Pin_Line_Update :: struct {
-	refusal:             pr.Project_Refusal,
+	refusal:             pr.Lexicon_Refusal,
 	changed:             bool,
 	inserted:            bool,
 	changed_line_number: u32, // 1-based line number of the rewritten pin line inside pins.lex.
@@ -48,15 +48,15 @@ Pin_Line_Update :: struct {
 	written:             int,
 }
 
-// Scoped development plan validated prior to projects.enter(project).
-Project_Enter_Scope :: struct {
-	project_tree_hash: blake3.Hash,
+// Scoped development plan validated prior to lexicons.enter(lexicon).
+Lexicon_Enter_Scope :: struct {
+	lexicon_tree_hash: blake3.Hash,
 	principal:         u64,
 	parent_console_id: u64,
 	module_count:      u32,
-	modules:           [pr.MAX_DEVELOPMENT_MODULES]pr.Project_Development_Module,
+	modules:           [pr.MAX_DEVELOPMENT_MODULES]pr.Lexicon_Development_Module,
 	store_count:       u32,
-	stores:            [pr.MAX_DEVELOPMENT_STORES]pr.Project_Development_Store,
+	stores:            [pr.MAX_DEVELOPMENT_STORES]pr.Lexicon_Development_Store,
 }
 
 // enter_scope_refusal_of_word is the single border converting a raw word into
@@ -171,7 +171,7 @@ pins_lex_update_entry :: proc "contextless" (
 		return result
 	}
 
-	pins: [pr.MAX_PROJECT_PINS]pr.Pin_Entry
+	pins: [pr.MAX_LEXICON_PINS]pr.Pin_Entry
 	pin_count := 0
 	if len(current_pins_lex) > 0 {
 		parsed_count, parse_ref := pr.pins_lex_parse(current_pins_lex, pins[:])
@@ -197,7 +197,7 @@ pins_lex_update_entry :: proc "contextless" (
 			result.refusal = .Pin_Not_Found
 			return result
 		}
-		if pin_count >= pr.MAX_PROJECT_PINS {
+		if pin_count >= pr.MAX_LEXICON_PINS {
 			result.refusal = .Too_Many_Pins
 			return result
 		}
@@ -240,19 +240,19 @@ pins_lex_update_entry :: proc "contextless" (
 	return result
 }
 
-// project_enter_scope_validate checks every module and store of scope before
-// projects.enter creates a child console. Strictly refuses ambient host paths,
+// lexicon_enter_scope_validate checks every module and store of scope before
+// lexicons.enter creates a child console. Strictly refuses ambient host paths,
 // duplicate modules or stores, unknown store rights words, and any store or
 // right not already held by caller_stores.
-project_enter_scope_validate :: proc "contextless" (
-	scope: ^Project_Enter_Scope,
-	caller_stores: []pr.Project_Development_Store,
+lexicon_enter_scope_validate :: proc "contextless" (
+	scope: ^Lexicon_Enter_Scope,
+	caller_stores: []pr.Lexicon_Development_Store,
 ) -> (refusal: Enter_Scope_Refusal, bad_index: u32) {
 	if scope == nil {
 		return .Bad_Scope, 0
 	}
-	if hash_is_all_zero(scope.project_tree_hash) {
-		return .Zero_Project_Hash, 0
+	if hash_is_all_zero(scope.lexicon_tree_hash) {
+		return .Zero_Lexicon_Hash, 0
 	}
 	if scope.module_count > pr.MAX_DEVELOPMENT_MODULES {
 		return .Too_Many_Modules, 0
@@ -340,19 +340,19 @@ project_enter_scope_validate :: proc "contextless" (
 	return .None, 0
 }
 
-// project_enter_scope_to_development_spec validates scope against caller_stores
-// and returns the canonical Project_Development_Spec ready for enter_project.
+// lexicon_enter_scope_to_development_spec validates scope against caller_stores
+// and returns the canonical Lexicon_Development_Spec ready for enter_lexicon.
 // Any refusal returns a zero spec.
-project_enter_scope_to_development_spec :: proc "contextless" (
-	scope: ^Project_Enter_Scope,
-	caller_stores: []pr.Project_Development_Store,
-) -> (spec: pr.Project_Development_Spec, refusal: Enter_Scope_Refusal) {
-	refusal, _ = project_enter_scope_validate(scope, caller_stores)
+lexicon_enter_scope_to_development_spec :: proc "contextless" (
+	scope: ^Lexicon_Enter_Scope,
+	caller_stores: []pr.Lexicon_Development_Store,
+) -> (spec: pr.Lexicon_Development_Spec, refusal: Enter_Scope_Refusal) {
+	refusal, _ = lexicon_enter_scope_validate(scope, caller_stores)
 	if refusal != .None {
 		return {}, refusal
 	}
 	spec = {
-		project_tree_hash = scope.project_tree_hash,
+		lexicon_tree_hash = scope.lexicon_tree_hash,
 		principal         = scope.principal,
 		parent_console_id = scope.parent_console_id,
 		module_count      = scope.module_count,
@@ -360,7 +360,7 @@ project_enter_scope_to_development_spec :: proc "contextless" (
 		store_count       = scope.store_count,
 		stores            = scope.stores,
 	}
-	if border_ref, _ := pr.project_development_spec_validate(&spec, caller_stores); border_ref != .None {
+	if border_ref, _ := pr.lexicon_development_spec_validate(&spec, caller_stores); border_ref != .None {
 		return {}, .Bad_Scope
 	}
 	return spec, .None

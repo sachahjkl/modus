@@ -148,7 +148,7 @@ plan_role_replaceable :: proc "contextless" (role: role_contract.Role) -> bool {
 	switch role {
 	case .None, .Start_Policy, .Block_Device, .Network_Device, .Sound_Device, .Entropy_Device, .Tpm, .Principals, .Devices:
 		return false
-	case .Display, .Input, .Console, .Assistive, .Speech, .Terminal, .Storage, .Network, .Remote_Display, .Plans, .Projects, .Recipes, .Powerbox, .Disk_Processes, .Settings:
+	case .Display, .Input, .Console, .Assistive, .Speech, .Terminal, .Storage, .Network, .Remote_Display, .Plans, .Lexicons, .Recipes, .Powerbox, .Disk_Processes, .Settings:
 		return true
 	}
 	return false

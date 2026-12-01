@@ -492,7 +492,7 @@ pins_lex_update_changes_one_line_of_the_canonical_form :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
-Project_Evaluation_Shape :: enum {
+Lexicon_Evaluation_Shape :: enum {
 	Whole,
 	No_Source,
 	Zero_Source,
@@ -504,27 +504,27 @@ Project_Evaluation_Shape :: enum {
 	Store_Twice,
 	Module_Twice,
 	Unknown_Development_Field,
-	Unknown_Project_Field, // A field of the project that names no part of it, as the former name console.
+	Unknown_Lexicon_Field, // A field of the lexicon that names no part of it, as the former name console.
 	Text_Module,
-	Not_A_Project,
+	Not_A_Lexicon,
 	Trailing_Byte,
 }
 
 @(private = "file")
-project_evaluation :: proc(buffer: []u8, shape: Project_Evaluation_Shape) -> int {
+lexicon_evaluation :: proc(buffer: []u8, shape: Lexicon_Evaluation_Shape) -> int {
 	writer := declaration_eval.output_writer_start(buffer, {status = .Ok})
-	if shape == .Not_A_Project {
+	if shape == .Not_A_Lexicon {
 		declaration_eval.output_write_integer(&writer, 4)
 		return writer.written
 	}
-	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Project))
+	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Lexicon))
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 	field_count: u32 = shape == .No_Source ? 2 : 3
-	if shape == .Unknown_Project_Field {
+	if shape == .Unknown_Lexicon_Field {
 		field_count += 1
 	}
 	declaration_eval.output_write_u32(&writer, field_count)
-	if shape == .Unknown_Project_Field {
+	if shape == .Unknown_Lexicon_Field {
 		declaration_eval.output_write_string(&writer, "console")
 		declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 		declaration_eval.output_write_u32(&writer, 0)
@@ -566,7 +566,7 @@ project_evaluation :: proc(buffer: []u8, shape: Project_Evaluation_Shape) -> int
 		declaration_eval.output_write_u32(&writer, 2)
 		declaration_eval.output_write_string(&writer, "Read")
 		declaration_eval.output_write_string(&writer, "Read")
-	case .Whole, .No_Source, .Zero_Source, .Bare_Source, .Bare_Module, .Store_Twice, .Module_Twice, .Unknown_Development_Field, .Unknown_Project_Field, .Text_Module, .Not_A_Project, .Trailing_Byte:
+	case .Whole, .No_Source, .Zero_Source, .Bare_Source, .Bare_Module, .Store_Twice, .Module_Twice, .Unknown_Development_Field, .Unknown_Lexicon_Field, .Text_Module, .Not_A_Lexicon, .Trailing_Byte:
 		declaration_eval.output_write_u32(&writer, 2)
 		declaration_eval.output_write_string(&writer, "Read")
 		declaration_eval.output_write_string(&writer, "Write")
@@ -595,13 +595,13 @@ project_evaluation :: proc(buffer: []u8, shape: Project_Evaluation_Shape) -> int
 }
 
 @(test)
-project_of_evaluation_reads_source_and_development :: proc(t: ^testing.T) {
+lexicon_of_evaluation_reads_source_and_development :: proc(t: ^testing.T) {
 	buffer: [2048]u8
-	length := project_evaluation(buffer[:], .Whole)
-	declaration: Project_Declaration
-	refusal := project_declaration_of_evaluation(transmute([]u8)string("kernel"), buffer[:length], &declaration)
-	testing.expect_value(t, refusal, Project_Refusal.None)
-	testing.expect(t, declaration.project_tree_hash == blake3.Hash(row_hash(7)), "the tree of the project is its field source")
+	length := lexicon_evaluation(buffer[:], .Whole)
+	declaration: Lexicon_Declaration
+	refusal := lexicon_declaration_of_evaluation(transmute([]u8)string("kernel"), buffer[:length], &declaration)
+	testing.expect_value(t, refusal, Lexicon_Refusal.None)
+	testing.expect(t, declaration.lexicon_tree_hash == blake3.Hash(row_hash(7)), "the tree of the lexicon is its field source")
 	testing.expect_value(t, string(declaration.name_bytes[:declaration.name_length]), "kernel")
 	testing.expect(t, declaration.has_development_field)
 	testing.expect_value(t, declaration.development_module_count, u32(2))
@@ -614,22 +614,22 @@ project_of_evaluation_reads_source_and_development :: proc(t: ^testing.T) {
 }
 
 @(test)
-project_of_evaluation_refuses_each_damaged_evaluation :: proc(t: ^testing.T) {
+lexicon_of_evaluation_refuses_each_damaged_evaluation :: proc(t: ^testing.T) {
 	buffer: [2048]u8
-	declaration: Project_Declaration
+	declaration: Lexicon_Declaration
 	kernel := transmute([]u8)string("kernel")
 
-	testing.expect_value(t, project_declaration_of_evaluation(kernel, nil, &declaration), Project_Refusal.Bad_Evaluation)
-	testing.expect_value(t, project_declaration_of_evaluation(kernel, buffer[:10], &declaration), Project_Refusal.Bad_Evaluation)
+	testing.expect_value(t, lexicon_declaration_of_evaluation(kernel, nil, &declaration), Lexicon_Refusal.Bad_Evaluation)
+	testing.expect_value(t, lexicon_declaration_of_evaluation(kernel, buffer[:10], &declaration), Lexicon_Refusal.Bad_Evaluation)
 
 	refused, _ := declaration_eval.output_write_refusal(buffer[:], .Parse_Error, 1, 2, 3, "no")
-	testing.expect_value(t, project_declaration_of_evaluation(kernel, buffer[:refused], &declaration), Project_Refusal.Evaluation_Refused)
+	testing.expect_value(t, lexicon_declaration_of_evaluation(kernel, buffer[:refused], &declaration), Lexicon_Refusal.Evaluation_Refused)
 
 	cases := [?]struct {
-		shape:   Project_Evaluation_Shape,
-		refusal: Project_Refusal,
+		shape:   Lexicon_Evaluation_Shape,
+		refusal: Lexicon_Refusal,
 	}{
-		{.Not_A_Project, .Not_A_Project},
+		{.Not_A_Lexicon, .Not_A_Lexicon},
 		{.No_Source, .Missing_Field},
 		{.Zero_Source, .Zero_Hash},
 		{.Bare_Source, .Missing_Field},
@@ -640,30 +640,30 @@ project_of_evaluation_refuses_each_damaged_evaluation :: proc(t: ^testing.T) {
 		{.Store_Twice, .Duplicate_Store},
 		{.Module_Twice, .Duplicate_Module},
 		{.Unknown_Development_Field, .Unknown_Field},
-		{.Unknown_Project_Field, .Unknown_Field},
+		{.Unknown_Lexicon_Field, .Unknown_Field},
 		{.Text_Module, .Invalid_Module_Name},
 		{.Trailing_Byte, .Bad_Evaluation},
 	}
 	for item in cases {
-		length := project_evaluation(buffer[:], item.shape)
-		refusal := project_declaration_of_evaluation(kernel, buffer[:length], &declaration)
+		length := lexicon_evaluation(buffer[:], item.shape)
+		refusal := lexicon_declaration_of_evaluation(kernel, buffer[:length], &declaration)
 		testing.expectf(t, refusal == item.refusal, "%v: %v, expected %v", item.shape, refusal, item.refusal)
-		testing.expect(t, declaration.name_length == 0 && declaration.project_tree_hash == {}, "a refused evaluation leaves no declaration")
+		testing.expect(t, declaration.name_length == 0 && declaration.lexicon_tree_hash == {}, "a refused evaluation leaves no declaration")
 	}
 
-	length := project_evaluation(buffer[:], .Whole)
+	length := lexicon_evaluation(buffer[:], .Whole)
 	for name in ([?]string{"", "1kernel", "a-b", "if"}) {
-		refusal := project_declaration_of_evaluation(transmute([]u8)name, buffer[:length], &declaration)
-		testing.expectf(t, refusal == .Unknown_Project, "the name %q is no Lex name", name)
+		refusal := lexicon_declaration_of_evaluation(transmute([]u8)name, buffer[:length], &declaration)
+		testing.expectf(t, refusal == .Unknown_Lexicon, "the name %q is no Lex name", name)
 	}
-	testing.expect_value(t, project_declaration_of_evaluation(kernel, buffer[:length], nil), Project_Refusal.Buffer_Too_Small)
+	testing.expect_value(t, lexicon_declaration_of_evaluation(kernel, buffer[:length], nil), Lexicon_Refusal.Buffer_Too_Small)
 
 	damaged := buffer
 	damaged[length - 1] ~= 0xFF
-	testing.expect(t, project_declaration_of_evaluation(kernel, damaged[:length], &declaration) == .None, "a changed hash byte is still a hash")
+	testing.expect(t, lexicon_declaration_of_evaluation(kernel, damaged[:length], &declaration) == .None, "a changed hash byte is still a hash")
 	damaged = buffer
 	damaged[declaration_eval.OUTPUT_HEADER_BYTES] = 200
-	testing.expect_value(t, project_declaration_of_evaluation(kernel, damaged[:length], &declaration), Project_Refusal.Bad_Evaluation)
+	testing.expect_value(t, lexicon_declaration_of_evaluation(kernel, damaged[:length], &declaration), Lexicon_Refusal.Bad_Evaluation)
 }
 
 @(test)

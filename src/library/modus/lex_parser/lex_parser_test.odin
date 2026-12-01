@@ -1097,7 +1097,7 @@ parse_layer5_forms_and_refusals :: proc(t: ^testing.T) {
 		{"module(" + VALID_HASH + ")", "module(" + VALID_HASH + ")"},
 		{"declaration(" + VALID_HASH + ")", "declaration(" + VALID_HASH + ")"},
 		{"plan { a = 1 }", "plan(#{a = 1})"},
-		{"project { inputs = { m = catalog } }", "project(#{inputs = #{m = catalog}})"},
+		{"lexicon { inputs = { m = catalog } }", "lexicon(#{inputs = #{m = catalog}})"},
 		{"let f = (r) => r.a in f { a = 42 }", "let(f = fn(r => @r.a); @f(#{a = 42}))"},
 		{"let gt = { app = (x) => x } in gt.app(1)", "let(gt = #{app = fn(x => @x)}; @gt.app(1))"},
 		{"if true then 1 else 2", "if(true; 1; 2)"},
@@ -1120,13 +1120,13 @@ parse_multiline_declarations_and_bounds :: proc(t: ^testing.T) {
 	storage := make_decl_storage(1024, context.temp_allocator)
 	tree := new(Syntax_Tree, context.temp_allocator)
 
-	source := `// A multi-line project declaration.
+	source := `// A multi-line lexicon declaration.
 let
 	h = blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef,
 	double = (x) =>
 		x * 2,
 in
-project {
+lexicon {
 	// Inputs with trailing comma.
 	inputs = {
 		modus = catalog,

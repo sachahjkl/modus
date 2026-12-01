@@ -4,7 +4,7 @@
 
 ## Purpose
 
-A principal who works in modus writes text: the source of a project, a declaration, a note. Today the system has the console line and no editor of a whole text. The editor comes before the C compiler of [first_compiler.md](first_compiler.md), so that the sources of the first native stages can be written in modus.
+A principal who works in modus writes text: the source of a lexicon, a declaration, a note. Today the system has the console line and no editor of a whole text. The editor comes before the C compiler of [first_compiler.md](first_compiler.md), so that the sources of the first native stages can be written in modus.
 
 ## Constraints
 
@@ -92,7 +92,7 @@ The walk keeps the generation that the editor shows after a restore, and a list 
 |---|---|
 | Edit the text of the editor | `start("edit")` |
 | Edit a text of a store | `edit(notes, "today.txt")` |
-| Edit a source of a project, in its console | `projects.enter(kernel)`, then `edit(kernel, "src/modulus/enter.odin")`; in the child console, `kernel` is the store that the field `development` of the project grants |
+| Edit a source of a lexicon, in its console | `lexicons.enter(kernel)`, then `edit(kernel, "src/modulus/enter.odin")`; in the child console, `kernel` is the store that the field `development` of the lexicon grants |
 | See the versions of the text | `versions(notes, "today.txt")` |
 
 ## The refused forms

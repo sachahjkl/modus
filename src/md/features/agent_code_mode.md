@@ -6,7 +6,7 @@ The terms Agent step and Agent loop are in [`docs/glossary/access.md`](../../../
 
 ## Purpose
 
-- An agent does a task of several acts: it reads the log, stops a process, changes a store, builds a project and runs its tests, and checks each result before the next act.
+- An agent does a task of several acts: it reads the log, stops a process, changes a store, builds a lexicon and runs its tests, and checks each result before the next act.
 - An agent composes calls in one step: it binds a result to a name, filters a table, and passes a value to the next call, with no round trip to the model for each call.
 - An agent finds the services and the exports of the system from their descriptions, so a new module is a new capability of the agent with no change of its instructions.
 - The principal reads, during the work and after it, each line that ran, its result, and each act that waited for an answer.
@@ -145,7 +145,7 @@ Each capability is a typed command that a line calls, reached through a handle t
 | Processes | `Processes` | `processes()`, `start`, `stop` for the processes picked |
 | Stores | `Stores` | The exports of the storage service over the shares picked, each read-only unless `Change` was kept |
 | Plans | none more | `plans.difference(p)` reads; `plans.apply(p)` waits for the proof when it adds a grant |
-| Edit, build, run | `Stores` with `Change` on the store of the project, and `Processes` | The commands of the projects and of the recipes: read a source, replace one exact text in a source, `recipes.build(kernel.tools)`, start the built output, read its log and its stop report |
+| Edit, build, run | `Stores` with `Change` on the store of the lexicon, and `Processes` | The commands of the lexicons and of the recipes: read a source, replace one exact text in a source, `recipes.build(kernel.tools)`, start the built output, read its log and its stop report |
 
 **The frequent tasks of the agent** (property 22), each one line:
 
@@ -158,9 +158,9 @@ Each capability is a typed command that a line calls, reached through a handle t
 | See the screen | `screen.view()` |
 | Type into a window, then wait for it | `input.type_text(notes, "done")`, then `compositor.presented(notes, after = frame)` |
 | What a plan changes | `plans.difference(system)` |
-| Build the tools of a project | `recipes.build(kernel.tools)` |
+| Build the tools of a lexicon | `recipes.build(kernel.tools)` |
 
-The names of `screen`, `input` and the source commands of a project are proposals: the intent file of the layer of the screen and the input, and the layer of edit, build, run, fix them.
+The names of `screen`, `input` and the source commands of a lexicon are proposals: the intent file of the layer of the screen and the input, and the layer of edit, build, run, fix them.
 
 ### The records
 
@@ -206,7 +206,7 @@ A full ring refuses the step or the call with `Busy`, as each writer of act reco
 2. **Lines with names, read only, in an agent console.** The read-only agent console, the line ring and the result ring through `remote`, the read-only list checked at its call border, the act records of a step, the bounds of a step. The classifier of the bridge goes, and so does the path of `Eval_Lex` for single calls: a key with `Calls` and no wide grant sends its lines to its read-only agent console, as every agent does. One mechanism runs the lines of an agent (property 22), and nothing stays for compatibility before 1.0.
 3. **The wide reach.** The agent console of a wide grant runs the steps with real effects, with the waits of "asks each time" and of the proof. This is the work of [wide_grants.md](wide_grants.md), "The order of the work", items 2 to 4, with the lines of a step as its input.
 4. **The screen, the keys and the pointer, and the log**, as commands of the lines. This layer gets its own intent file, which fixes the names of the commands of the screen and of the input, and decides whether an agent reads the semantic tree of a window ([accessibility.md](accessibility.md)) and under which scope.
-5. **Edit, build, run**: the source commands of a project, and the build and the run of its outputs, driven by the agent.
+5. **Edit, build, run**: the source commands of a lexicon, and the build and the run of its outputs, driven by the agent.
 
 Why this order: each layer gives a working loop; the reach grows only after the bounds and the records that hold it.
 
@@ -220,11 +220,11 @@ The first layer and the read-only multi-line step layer are built:
 - The live `assistant` desktop application (`src/modules/applications/assistant/`) wires the agent-loop code-mode flow directly into the desktop UI using `modus:interface` widgets (`tab_bar` switching between Conversation and Code steps, live status `badge`, `Review` jump button for acts awaiting principal approval on the trusted display, filterable `list_of_rows` step trace, per-act execution trace and typed table inspector, right-click `context_menu`, and `Ctrl+K` / `Ctrl+Shift+P` `command_palette`), with O(1) memoized snapshot sync per `layout_serial` so unchanged frames never scan the conversation or block the interface thread.
 - The documentation site generator (`tools/modustool/site/site_guide_console.odin`) embeds progressive-enhancement interactive inline consoles (`guide_console.js`) into guide pages containing runnable Lex console snippets, reusing the site's existing `browser_machine_worker.js`, `modulus_kernel.wasm`, and `console.image` bridge lazily on demand with zero external dependencies and full keyboard access.
 
-Left: the wide-grant agent console running effects on the machine directly (layer 3), screen/input commands inside Lex steps (layer 4), and edit/build/run commands for projects (layer 5).
+Left: the wide-grant agent console running effects on the machine directly (layer 3), screen/input commands inside Lex steps (layer 4), and edit/build/run commands for lexicons (layer 5).
 
 In the first layer a step is the acts of one model reply, not lines of an agent console. The repeat check compares the acts of two steps and their outcomes, as the model reads them: the acts of a repeat run once more before the loop ends, which costs nothing, because each act of the first layer reads only.
 
 Open:
 
 - the values of the bounds of a step and of the loop: starting values, to measure on real tasks;
-- the names of the commands of the screen, of the input and of the sources of a project, and whether an agent reads the semantic tree of a window: decided in the intent file of the fourth layer, and of the fifth for the sources.
+- the names of the commands of the screen, of the input and of the sources of a lexicon, and whether an agent reads the semantic tree of a window: decided in the intent file of the fourth layer, and of the fifth for the sources.

@@ -30,26 +30,26 @@ the_names_of_the_objects_fit_an_entry_of_a_store :: proc(t: ^testing.T) {
 	for &value in long_name {
 		value = 'a'
 	}
-	project := project_object_name(max(u64), long_name[:])
-	testing.expect(t, project.length <= 64, "a project name fits")
-	other := project_object_name(max(u64), long_name[:MAX_ENTRY_NAME_BYTES - 1])
-	testing.expect(t, private_object_name_text(&project) != private_object_name_text(&other), "two names give two objects")
+	lexicon := lexicon_object_name(max(u64), long_name[:])
+	testing.expect(t, lexicon.length <= 64, "a lexicon name fits")
+	other := lexicon_object_name(max(u64), long_name[:MAX_ENTRY_NAME_BYTES - 1])
+	testing.expect(t, private_object_name_text(&lexicon) != private_object_name_text(&other), "two names give two objects")
 }
 
 @(test)
-a_project_object_refuses_another_name_and_each_bad_length :: proc(t: ^testing.T) {
+a_lexicon_object_refuses_another_name_and_each_bad_length :: proc(t: ^testing.T) {
 	buffer: [256]u8
 	name := transmute([]u8)string("kernel")
-	written, ok := encode_project_object(name, transmute([]u8)string("eval"), transmute([]u8)string("pins"), buffer[:])
+	written, ok := encode_lexicon_object(name, transmute([]u8)string("eval"), transmute([]u8)string("pins"), buffer[:])
 	testing.expect(t, ok)
-	evaluation, pins, decoded := decode_project_object(buffer[:written], name)
+	evaluation, pins, decoded := decode_lexicon_object(buffer[:written], name)
 	testing.expect(t, decoded && string(evaluation) == "eval" && string(pins) == "pins")
-	_, _, other := decode_project_object(buffer[:written], transmute([]u8)string("kernel2"))
+	_, _, other := decode_lexicon_object(buffer[:written], transmute([]u8)string("kernel2"))
 	testing.expect(t, !other, "another name is refused")
-	_, _, short := decode_project_object(buffer[:written - 1], name)
+	_, _, short := decode_lexicon_object(buffer[:written - 1], name)
 	testing.expect(t, !short, "a missing byte is refused")
-	_, too_small := encode_project_object(name, nil, nil, buffer[:20])
+	_, too_small := encode_lexicon_object(name, nil, nil, buffer[:20])
 	testing.expect(t, !too_small, "a buffer under the head is refused")
-	_, empty_name := encode_project_object(nil, nil, nil, buffer[:])
+	_, empty_name := encode_lexicon_object(nil, nil, nil, buffer[:])
 	testing.expect(t, !empty_name, "an empty name is refused")
 }

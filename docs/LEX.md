@@ -4,11 +4,11 @@ Lex is the one language of `modus` for both interactive console lines and pure d
 
 ## About this guide
 
-**The idea in plain words.** A principal types expressions in the console and writes system or project declarations in `.lex` files using one language. Commands are typed functions, never text pipelines. Every value has a checked kind, every refusal carries a source place and a reason, and no process parses text sent by another process.
+**The idea in plain words.** A principal types expressions in the console and writes system or lexicon declarations in `.lex` files using one language. Commands are typed functions, never text pipelines. Every value has a checked kind, every refusal carries a source place and a reason, and no process parses text sent by another process.
 
-**For whom.** A principal who runs commands or writes plans and projects, and a developer who works on `src/library/modus/lex_parser`, `src/library/modus/lex_evaluator`, `src/library/modus/contract/declaration_eval`, or `src/modules/system/declaration_eval`.
+**For whom.** A principal who runs commands or writes plans and lexicons, and a developer who works on `src/library/modus/lex_parser`, `src/library/modus/lex_evaluator`, `src/library/modus/contract/declaration_eval`, or `src/modules/system/declaration_eval`.
 
-**Read before.** `docs/PROPERTIES.md`, "19. A command is a function: no text between processes", and `docs/CONSOLE.md`, "Lex". The terms Lex, syntax tree, evaluation mode, thunk, record literal, named argument, anonymous function, evaluation budget, and evaluation stack bound are in `docs/glossary/desktop.md`; plan, applied plan, declaration, pin, recipe, and project are in `docs/glossary/code.md`; pipe operator, placeholder, condition, record stream, wiring, and body region are in `docs/glossary/communication.md`.
+**Read before.** `docs/PROPERTIES.md`, "19. A command is a function: no text between processes", and `docs/CONSOLE.md`, "Lex". The terms Lex, syntax tree, evaluation mode, thunk, record literal, named argument, anonymous function, evaluation budget, and evaluation stack bound are in `docs/glossary/desktop.md`; plan, applied plan, declaration, pin, recipe, and lexicon are in `docs/glossary/code.md`; pipe operator, placeholder, condition, record stream, wiring, and body region are in `docs/glossary/communication.md`.
 
 ## 1. What Lex is: one language, two evaluation modes
 
@@ -114,11 +114,11 @@ Every value of Lex carries one explicit kind (`lex_evaluator.Kind`).
 | `Bytes` | `bytes(memory, offset, count)` | Raw untyped bytes. Accepted by `Bytes` parameters; never stored in a console variable. |
 | `Stream` / `Record_Input` | Typed name: `server.requests`, `server.orders` | Console mode only. A `Stream` wires on its first read and closes when the line ends. |
 | `Module_Ref` | `module(blake3:...)` | Exact content-addressed module file in declarations: an object. |
-| `Tree_Ref` | `here()` | A tree reference: the tree hash of the source tree of the current project, typed as a tree. A bare `Hash` names no kind, so only a `Tree_Ref` or a `Module_Ref` is an input of a recipe. |
+| `Tree_Ref` | `here()` | A tree reference: the tree hash of the source tree of the current lexicon, typed as a tree. A bare `Hash` names no kind, so only a `Tree_Ref` or a `Module_Ref` is an input of a recipe. |
 | `Recipe_Ref` | `recipe(module(blake3:...), args)` | Lazy build specification identified by its recipe hash. Forcing it does not run a build. |
 | `Follow_Ref` | `follow(publisher, name)` | Publisher-signed release pointer input in a declaration. |
-| `Store_Ref` | `store("kernel", .Read, .Write)` | Store grant specification inside the development field of a project or a plan. |
-| `Plan_Value` / `Project_Value` | `plan { ... }`, `project { ... }` | Tagged lazy record values passed to `plans` and `projects` services. In the console, a plan given to `plans.apply` or `plans.difference` becomes the rows of the plan, each value typed by the description of its owner ("A plan in the console"). |
+| `Store_Ref` | `store("kernel", .Read, .Write)` | Store grant specification inside the development field of a lexicon or a plan. |
+| `Plan_Value` / `Lexicon_Value` | `plan { ... }`, `lexicon { ... }` | Tagged lazy record values passed to `plans` and `lexicons` services. In the console, a plan given to `plans.apply` or `plans.difference` becomes the rows of the plan, each value typed by the description of its owner ("A plan in the console"). |
 
 ### Integers with units
 
@@ -155,7 +155,7 @@ Unit arithmetic enforces exact overflow-checked integer conversions with zero si
   ```
   Bindings can reference earlier or later bindings in the same `let`. Record destructuring is strict by default (extra fields are refused unless `...` appears), forces only referenced fields on lazy records, and evaluates default expressions only when the field is absent.
 - **Record composition (`with`, `extend`, `merge_deep`), punning, and comprehensions:**
-  - `base with override` is strictly override-only in both modes: every field of `override` must already exist in `base`'s shape (checked eagerly without forcing field values), catching typos immediately. The right-hand record literal of `with` accepts nested dotted paths (`plan with { values.display.font = .spleen, values.net.port = 8080 }`), checking every intermediate path segment strictly, keeping sibling fields and leaf overrides lazy, and preserving `Plan_Value` and `Project_Value` tags. Dotted field paths outside `with` and overlapping paths in one literal are refused.
+  - `base with override` is strictly override-only in both modes: every field of `override` must already exist in `base`'s shape (checked eagerly without forcing field values), catching typos immediately. The right-hand record literal of `with` accepts nested dotted paths (`plan with { values.display.font = .spleen, values.net.port = 8080 }`), checking every intermediate path segment strictly, keeping sibling fields and leaf overrides lazy, and preserving `Plan_Value` and `Lexicon_Value` tags. Dotted field paths outside `with` and overlapping paths in one literal are refused.
   - Record literals and `with` overrides support field shorthand punning: `{ host, port, src = here() }` is shorthand for `{ host = host, port = port, src = here() }`.
   - `{ for pat in list [if cond]: key = val }` builds a canonical sorted record in one pass with lazy values in mode `declaration`, supporting variable and record destructuring patterns and refusing non-list iterables, non-text or invalid field names, and duplicate keys.
   - `extend(a, b)` performs shallow lazy field addition and override without forcing field values.
@@ -171,7 +171,7 @@ Unit arithmetic enforces exact overflow-checked integer conversions with zero si
   `match` matches literals (including negative integers and unit literals), enum members, nested record patterns (with optional `r @` and `...`), variable bindings, `_` wildcards, and optional `Boolean` guards. Uninspected record fields stay lazy, arms in tail position keep O(1) tail-call optimization, and an unmatched value refuses with `No_Matching_Arm`.
 - **Safe field fallback (`??`):** `cfg.net.port ?? fallback.port ?? 8080` is right-associative and introduces no `null` value. The right-hand side evaluates lazily only when a field along the left selection chain is absent. Non-record bases, non-record intermediates, non-field-access left operands, and runtime errors inside present fields are refused rather than masked.
 - **Optional parameter kind annotations and defaults:** Function parameters (`(src: Tree_Ref, size: Integer[MiB], opt: Enum = .Speed) => ...`) and record destructuring fields (`({ src: Tree_Ref, opt: Enum = .Speed }) => ...`) accept optional `: Kind` (with `[Unit]` on `Integer`) and `= default_expr`. Annotated parameters are checked eagerly at call and destructuring borders (`Integer[Unit]` requires a compatible exact unit and refuses bare dimensionless integers), and omitted positional or named parameters with defaults evaluate their default expression cleanly.
-- **Call on a record literal:** `name { ... }` is exact syntax sugar for `name({ ... })`. Both `plan { ... }` and `project { ... }` use this form.
+- **Call on a record literal:** `name { ... }` is exact syntax sugar for `name({ ... })`. Both `plan { ... }` and `lexicon { ... }` use this form.
 - **Named arguments:** `grow(r, by = 2)` passes arguments by parameter name. Once a named argument appears, every remaining argument in that call must be named. Optional enum parameters can be left out (`settings.set(font = .spleen)`).
 
 ## 3. The pipe operator and transforms
@@ -263,9 +263,9 @@ Tables are the data unit that crosses module and service borders. Eight built-in
 
 **Why `where` takes a condition instead of a function.** A condition (`status >= 500`, `level = Warning`) is a typed `output.Condition_Terms` record (96 bytes), never executable code. The root service checks it against the writer's record description and hands the resolved `output.Writer_Condition` page directly to the writer of a record output so non-matching records never enter the ring.
 
-## 4. Plans, recipes, and projects
+## 4. Plans, recipes, and lexicons
 
-Declarations describe a whole system, session, or project as one lazy value in a `.lex` file. Evaluating a declaration never performs I/O, never accesses the network, and never changes a running process.
+Declarations describe a whole system, session, or lexicon as one lazy value in a `.lex` file. Evaluating a declaration never performs I/O, never accesses the network, and never changes a running process.
 
 ### Declaration primitives
 
@@ -276,18 +276,18 @@ Declarations describe a whole system, session, or project as one lazy value in a
 | `import("path.lex")` | Loads a relative `.lex` file inside the current tree; refuses `..`, leading `/`, `\\`, and non-`.lex` paths |
 | `recipe(module(blake3:...), args)` | Lazy build value. The builder is a module file; a bare hash is refused. Each field of `args` that is a tree reference or a module file is an input under its name; the other fields are the arguments; an integer `source_date` of 0 or more is the date of the recipe. Its `recipe_hash` binds the builder, the output kind (a tree), the date, the inputs sorted by name, and the argument record. A bare hash, a tree or module file below the first level, and a `source_date` that is not such an integer are refused with `Recipe_Refused` and the words of the refusal |
 | `plan { ... }` | Tagged plan record consumed by the `plans` service |
-| `project { ... }` | Tagged project record with `source`, `inputs`, `outputs`, and `development` |
+| `lexicon { ... }` | Tagged lexicon record with `source`, `inputs`, `outputs`, and `development` |
 | `follow(publisher, name)` | Release pointer input signed by a trusted publisher key from `keys` |
-| `here()` | A tree reference (`Tree_Ref`): the tree hash of the current project source tree |
-| `store(name, .Read, .Write)` | Store access grant declared in the development field of a project or a plan |
+| `here()` | A tree reference (`Tree_Ref`): the tree hash of the current lexicon source tree |
+| `store(name, .Read, .Write)` | Store access grant declared in the development field of a lexicon or a plan |
 
-### Writing a project (`project.lex`) and its pins (`pins.lex`)
+### Writing a lexicon (`lexicon.lex`) and its pins (`pins.lex`)
 
-A project tree contains `project.lex`, `pins.lex`, and its source files. Its content-addressed tree hash covers both `.lex` files, so any machine with the same tree hash evaluates identical hashes.
+A lexicon tree contains `lexicon.lex`, `pins.lex`, and its source files. Its content-addressed tree hash covers both `.lex` files, so any machine with the same tree hash evaluates identical hashes.
 
 ```lex
-// project.lex
-project {
+// lexicon.lex
+lexicon {
   source = here(),
   inputs = {
     modus = catalog,
@@ -305,17 +305,17 @@ project {
 }
 ```
 
-`pins.lex` lives beside `project.lex` and holds one canonical sorted record literal of resolved hashes. Only `projects.update` writes it; hand-edited hashes still verify against every fetched tree hash.
+`pins.lex` lives beside `lexicon.lex` and holds one canonical sorted record literal of resolved hashes. Only `lexicons.update` writes it; hand-edited hashes still verify against every fetched tree hash.
 
 ```lex
-// pins.lex (written by projects.update)
+// pins.lex (written by lexicons.update)
 {
   gt = { tree = blake3:1111111111111111111111111111111111111111111111111111111111111111, source = blake3:2222222222222222222222222222222222222222222222222222222222222222, ref = "41" },
   tool = { tree = blake3:3333333333333333333333333333333333333333333333333333333333333333, source = blake3:4444444444444444444444444444444444444444444444444444444444444444, ref = "a1b2c3" },
 }
 ```
 
-### Applying plans, building recipes, and entering projects
+### Applying plans, building recipes, and entering lexicons
 
 Three separated services hold least authority (`src/library/modus/contract/plans_recipes`):
 
@@ -331,10 +331,10 @@ Three separated services hold least authority (`src/library/modus/contract/plans
   - `recipes.publisher_key()` returns the caller principal's 64-hex Ed25519 cache publisher public key (generating and persisting a private seed inside `recipes` when absent, without ever exposing the seed).
   - `recipes.configure_publisher(seed_hex)` sets the caller principal's Ed25519 cache publisher key from a 64-hex non-zero seed inside `recipes` and returns only the 64-hex public key.
   - `recipes.publish(recipe_hash)` verifies and uploads a locally realised recipe's output closure bottom-up over QUIC and then uploads its signed `Realisation_Record` to the caller principal's configured object cache, returning a `Publish_Result` record (`recipe`, `output`, `signer`, `objects_uploaded`, `objects_skipped`, `bytes_uploaded`).
-- **Projects (`projects` service):**
-  - `projects.inputs(p)` lists each pinned input with its tree hash and source provenance.
-  - `projects.update(p)` (or `projects.update(p, inputs.gt)`) runs each input's source resolver with a network grant restricted to that source's host and writes a new version of `pins.lex`.
-  - `projects.enter(p)` starts a child console connected to the hashes in `console.modules` and granted only attenuated rights to stores already held by the caller. Nothing is installed globally.
+- **Lexicons (`lexicons` service):**
+  - `lexicons.inputs(p)` lists each pinned input with its tree hash and source provenance.
+  - `lexicons.update(p)` (or `lexicons.update(p, inputs.gt)`) runs each input's source resolver with a network grant restricted to that source's host and writes a new version of `pins.lex`.
+  - `lexicons.enter(p)` starts a child console connected to the hashes in `console.modules` and granted only attenuated rights to stores already held by the caller. Nothing is installed globally.
   - `exit()` stops the child console and returns control to the parent console.
 
 ## 5. Record stream short forms and the body region
@@ -408,7 +408,7 @@ In mode `declaration`, record fields and `let` bindings create unforced thunks. 
   [1] lex_parser.parse_declaration (caller-owned node pool)
          |
          v
-      project {
+      lexicon {
         inputs  = { ... },          <-- Thunk #1: Unforced (never evaluated!)
         outputs = {
           image = slow_build(...),  <-- Thunk #2: Unforced (never evaluated!)
@@ -465,7 +465,7 @@ error: Rectangle has no field widht; its fields are x, y, width, height
 | Refusal kind | Concrete example | What failed | How to fix |
 |---|---|---|---|
 | `Parse_Error` (`Text_Without_End_Quote`, `Unexpected`, `Hash_Not_Valid`, `Word_As_Name`, `If_Then_Missing`, `Let_In_Missing`) | `let with = 1 in with` or `blake3:ABCD` | Invalid syntax, reserved word used as a name, or malformed 64-hex lowercase BLAKE3 hash | Rename bindings away from reserved words; write `blake3:` with exactly 64 lowercase hex digits; close all quotes, braces, and branches |
-| `Effect_Refused` | `plans.apply(p)` or `collector.verify("server.log")` inside `project.lex` | A command with an effect ran in mode `declaration` | Move the effect command to the console; keep `.lex` declarations pure values |
+| `Effect_Refused` | `plans.apply(p)` or `collector.verify("server.log")` inside `lexicon.lex` | A command with an effect ran in mode `declaration` | Move the effect command to the console; keep `.lex` declarations pure values |
 | `Cycle_Detected` (`Cycle`) | `let a = b, b = a in a` or `a.lex` imports `b.lex` imports `a.lex` | A thunk or imported file forced itself while still computing | Break the circular dependency so each binding or import forms a directed acyclic graph |
 | `Step_Bound_Reached` (`Budget_Exceeded`) | `let f = (n) => f(n + 1) in f(0)` | Evaluation exceeded `EVALUATION_BUDGET_STEPS` (33 554 432 steps; charged across VM ops, thunk forces, bulk ops, `=`, and canonical serialization) | Add a base case with `if ... then ... else ...` so recursion terminates |
 | `Depth_Bound_Reached` (`Depth_Exceeded`) | 5000 nested non-tail calls or >64 nested `merge_deep` layers | Arena-backed VM frame depth exceeded `EVALUATION_DEPTH_LIMIT` (4096) or `MERGE_DEEP_DEPTH_LIMIT` (64) | Convert recursion to tail calls (O(1) stack) or flatten nested merges |
@@ -479,10 +479,10 @@ error: Rectangle has no field widht; its fields are x, y, width, height
 | `Type_Error` (`Operator_Kinds`, `With_Kinds`, `Condition_Not_Boolean`, `Not_A_Function`, `Not_A_List`, `Value_At_Border`, `Unit_Mismatch`, `Parameter_Kind`, `Index_Out_Of_Bounds`, `Duplicate_Field`, `Field_Name_Invalid`, `Empty_Separator`) | `if 1 then 2 else 3`, `64 MiB + 1`, or `split("a", "")` | Wrong value kind, incompatible or non-exact unit, out-of-bounds index, duplicate dynamic key, or empty separator | Match operand kinds, compatible exact units, valid bounds, and non-empty separators |
 | `No_Matching_Arm` | `match 5 { 1 => 10, 2 => 20 }` | No arm pattern and guard of `match` matched the scrutinee | Add a matching arm or a trailing wildcard arm `_ => ...` |
 | `Division_By_Zero` / `Overflow` | `10 / 0` or `9223372036854775807 + 1` | Zero divisor or signed 64-bit arithmetic overflow | Guard divisors with `if d = 0` and keep arithmetic within signed 64-bit bounds |
-| `Import_Path_Refused` / `Import_Not_Found` | `import("../other.lex")` or `import("missing.lex")` | Path escapes tree, lacks `.lex` suffix, or is absent from the input bundle | Use a relative path inside the tree ending in `.lex` and include it in the project tree |
+| `Import_Path_Refused` / `Import_Not_Found` | `import("../other.lex")` or `import("missing.lex")` | Path escapes tree, lacks `.lex` suffix, or is absent from the input bundle | Use a relative path inside the tree ending in `.lex` and include it in the lexicon tree |
 | `Pool_Exhausted` (`Calls_Full`, `Lists_Full`, `With_Pairs_Full`, `Imports_Full`) | Too many calls, list items, `with` pairs, or imported files in one evaluation | Fixed zero-allocation workspace pool filled | Reduce collection size or split the declaration |
 | `Recipe_Refused` | `recipe(module(blake3:...), { source = blake3:... })` | The arguments of a recipe do not convert to the record of the service `recipes`; the detail gives the words of the refusal | Give each input as `here()` or `module(...)` at the first level of the arguments, and `source_date` as an integer of 0 or more |
-| `Unserializable_Value` | Declaration evaluating to a bare `Function` | Requested output cannot cross the canonical declaration border | Select a concrete field (integer, boolean, text, hash, list, record, plan, or project) |
+| `Unserializable_Value` | Declaration evaluating to a bare `Function` | Requested output cannot cross the canonical declaration border | Select a concrete field (integer, boolean, text, hash, list, record, plan, or lexicon) |
 
 ## 8. Frequent tasks reference
 
@@ -505,22 +505,22 @@ error: Rectangle has no field widht; its fields are x, y, width, height
 | Inspect a plan grant difference without applying | `plans.difference(system)` |
 | Apply a plan after trusted-display approval | `plans.apply(system)` |
 | Roll back to the previous or numbered applied plan | `plans.rollback()`, `plans.rollback(4)` |
-| Read a project from the current source tree | `kernel = declaration(here())` |
-| Build default or named project output with verification | `recipes.build(kernel)`, `recipes.build(kernel.tools, substitution = { mode = .Verify })` |
-| Install a project module into `module_files` in one step | `projects.install("db_browser")`, `projects.install("db_browser", "verify")` |
+| Read a lexicon from the current source tree | `kernel = declaration(here())` |
+| Build default or named lexicon output with verification | `recipes.build(kernel)`, `recipes.build(kernel.tools, substitution = { mode = .Verify })` |
+| Install a lexicon module into `module_files` in one step | `lexicons.install("db_browser")`, `lexicons.install("db_browser", "verify")` |
 | Start a boot-image module or installed disk process | `start("notes")`, `start("db_browser", "<hash>")`, `start("db_browser")` |
 | Show all commands or help on one name | `help()`, `help("start")`, `help("let")` |
-| Update pinned declaration inputs in `pins.lex` | `projects.update(kernel)`, `projects.update(kernel, inputs.gt)` |
-| Enter and leave the console of a project | `projects.enter(kernel)`, then `exit()` |
+| Update pinned declaration inputs in `pins.lex` | `lexicons.update(kernel)`, `lexicons.update(kernel, inputs.gt)` |
+| Enter and leave the console of a lexicon | `lexicons.enter(kernel)`, then `exit()` |
 
 ## 9. Formatting, linting and evaluation (`modustool lex`)
 
 `modustool` includes a canonical formatter and a static linter backed by the freestanding `modus:lex_tools` package (`src/md/features/lex_tools.md`), and an evaluation through the one evaluator (`src/md/features/lex_json_projection.md`).
 
 ```
-nix develop -c modustool lex fmt project.lex pins.lex
-nix develop -c modustool lex fmt --check project.lex
-nix develop -c modustool lex lint project.lex
+nix develop -c modustool lex fmt lexicon.lex pins.lex
+nix develop -c modustool lex fmt --check lexicon.lex
+nix develop -c modustool lex lint lexicon.lex
 nix develop -c modustool lex eval pins.lex --json | jq .
 ```
 
@@ -531,6 +531,6 @@ nix develop -c modustool lex eval pins.lex --json | jq .
 - **`modustool lex eval <file> [--json]`:** Evaluates the file in mode `declaration` with the evaluator of modus, forces each field, and prints the value on one line: in Lex notation, or, with `--json`, as its JSON projection. `import("path.lex")` reads a file of the folder of the file; `here()`, `catalog` and `declaration(blake3:...)` have no value on the host, and the command prints the refusal of the evaluator, with its place, and exits with status 1. The JSON projection:
   - A record is an object with its fields in the byte order of their names, a list an array, a text a string, a boolean `true` or `false`.
   - An integer within ±9007199254740991 (2^53 − 1, the largest integer that every JSON reader keeps exactly) is a number; past it, `{"$integer": "<decimal>"}`. An integer with a unit is always `{"$integer": "64", "$unit": "MiB"}`.
-  - Each other kind is an object with one `$` key, which no field name of Lex can be: `{"$member": "Read"}`, `{"$hash": "blake3:..."}`, `{"$module": "blake3:..."}`, `{"$tree": "blake3:..."}`, `{"$follow": {"name": ..., "publisher": ...}}`, `{"$store": {"name": ..., "rights": [...]}}`, `{"$recipe": {"arguments": ..., "builder": ..., "recipe": ...}}`, `{"$plan": {...}}`, `{"$project": {...}}`.
+  - Each other kind is an object with one `$` key, which no field name of Lex can be: `{"$member": "Read"}`, `{"$hash": "blake3:..."}`, `{"$module": "blake3:..."}`, `{"$tree": "blake3:..."}`, `{"$follow": {"name": ..., "publisher": ...}}`, `{"$store": {"name": ..., "rights": [...]}}`, `{"$recipe": {"arguments": ..., "builder": ..., "recipe": ...}}`, `{"$plan": {...}}`, `{"$lexicon": {...}}`.
   - A value that holds a function has no form: the command refuses it.
   - The JSON is computed when a program asks. No JSON file stands beside a `.lex` file.

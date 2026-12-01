@@ -766,7 +766,7 @@ COMMANDS :: [?]foundation.Command {
 	// src/md/features/lex_json_projection.md).
 	{name = "lex", about = "lex fmt [--check] <file>... | lex lint <file>... | lex eval <file> [--json]: format, statically lint, or evaluate Lex declaration files", run = lex_cli.run_lex_cli},
 	// Resolves and checks the external inputs of the repository: the
-	// declaration project.lex and the lock pins.lex, in Lex
+	// declaration lexicon.lex and the lock pins.lex, in Lex
 	// (src/md/infrastructure/host_pins.md).
 	//
 	// - `update [<input>]`: resolves each declared input, or the one named,
@@ -775,7 +775,7 @@ COMMANDS :: [?]foundation.Command {
 	// - `check`: with no network, refuses a declaration or a lock that does
 	//   not read, a lock that is not canonical, and an input and its pin that
 	//   do not agree. `check static` runs it.
-	{name = "pins", about = "pins update [<input>] | pins check: resolve the inputs of project.lex on the host and write pins.lex, or check the two files with no network", run = pins.run_pins},
+	{name = "pins", about = "pins update [<input>] | pins check: resolve the inputs of lexicon.lex on the host and write pins.lex, or check the two files with no network", run = pins.run_pins},
 	// Diagnoses a recorded process input history on the host
 	// (src/md/features/record_and_replay.md).
 	{name = "replay", about = "replay <part> <process>: diagnose a recorded process input history on the host", run = machine.run_replay_cli},

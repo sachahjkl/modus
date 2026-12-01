@@ -111,10 +111,10 @@ format_canonical_spacing_and_operators :: proc(t: ^testing.T) {
 
 @(test)
 format_multiline_declarations_and_comments :: proc(t: ^testing.T) {
-	// Nested project declaration with leading and inline comments.
+	// Nested lexicon declaration with leading and inline comments.
 	input := strings.join({
 		"// Header comment   ",
-		"project{",
+		"lexicon{",
 		"source=here(),// current tree   ",
 		"",
 		"",
@@ -130,7 +130,7 @@ format_multiline_declarations_and_comments :: proc(t: ^testing.T) {
 
 	expected := strings.join({
 		"// Header comment",
-		"project {",
+		"lexicon {",
 		"  source = here(), // current tree",
 		"",
 		"  inputs = {",
@@ -207,9 +207,9 @@ format_idempotent_across_guide_snippets :: proc(t: ^testing.T) {
 		"1 MiB + 512 KiB",
 		"let x = 1, y = x + 2 in y * 3",
 		`let name = "world" in "hello ${name}"`,
-		"project { source = here(), outputs = { default = catalog.c.module(\"main.c\") } }",
+		"lexicon { source = here(), outputs = { default = catalog.c.module(\"main.c\") } }",
 		"plans.apply(\"home\", plan { modules = { console = hash(\"0000000000000000000000000000000000000000000000000000000000000000\") } })",
-		"\"calc\" |> recipes.build_project(\"build_only\")",
+		"\"calc\" |> recipes.build_lexicon(\"build_only\")",
 		"let f = (a, b) => a + b in f(19, 23)",
 	}
 	blocks_checked := 0
@@ -289,7 +289,7 @@ lint_clean_inputs_report_zero_diagnostics :: proc(t: ^testing.T) {
 		"let cfg = { port = 8080 } in cfg.port",
 		"let { a, b } = rec in a + b",
 		"let a = b + 1, b = 2 in a",
-		"project { source = here(), outputs = { default = catalog.c.module(\"main.c\") } }",
+		"lexicon { source = here(), outputs = { default = catalog.c.module(\"main.c\") } }",
 		"match cfg { { mode = .Verify, net = { port = p }, ... } if p > 1024 => p, _ => 8080 }",
 		"map([1, 2, 3], (x) => x * 2)",
 		"{ for x in xs if x > 0: x = x * 2 }",

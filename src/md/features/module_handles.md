@@ -60,7 +60,7 @@ Each bound module load, isolated call host, or bound service alias receives a mo
 
 - **Record field access vs command call.** `s` is a `Record` variable (`s.module`, `s.binding`, `s.hash_head` read record fields via `name_evaluate`), while `s.readings(4)` parses as a `.Call` with name `"s.readings"` and resolves in `commands[]`.
 - **Copying a handle record (`x = s`).** Copying the `Loaded` record into another variable `x` sets `x.module_handle = 0`: only the owning variable `s` owns the live handle, and passing a non-owning or stale copy `x` to `unload(x)` or `help(x)` is refused cleanly.
-- **Internal console helpers.** `recipes.build_project` (`declaration_eval`), `run` (project module), and `compile_c` (`c_compiler`, `assemble`) call internal handle helpers with internal prefixes and unload by `handle_id` in `defer`, never adding flat global commands.
+- **Internal console helpers.** `recipes.build_lexicon` (`declaration_eval`), `run` (lexicon module), and `compile_c` (`c_compiler`, `assemble`) call internal handle helpers with internal prefixes and unload by `handle_id` in `defer`, never adding flat global commands.
 - **Module-handle completion and colors.** Typing `s.` completes `s.*` exports and record constructors through the existing `.Member` scan over `commands[]`; `line_colors` treats bound handle names as module/variable prefixes cleanly.
 
 ## State

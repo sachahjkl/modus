@@ -831,12 +831,12 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		}
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Plan))
 		return serialize_value_into(ws, writer, ws.evaluation.tagged_records[idx], depth + 1)
-	case .Project_Value:
+	case .Lexicon_Value:
 		idx := int(value.data)
 		if idx < 0 || idx >= ws.evaluation.tagged_record_count {
 			return .Unserializable_Value
 		}
-		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Project))
+		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Lexicon))
 		return serialize_value_into(ws, writer, ws.evaluation.tagged_records[idx], depth + 1)
 	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Enum, .Function:
 		return .Unserializable_Value
@@ -900,7 +900,7 @@ decl_result_from_refusal :: proc "contextless" (ws: ^Declaration_Workspace) -> D
 				MAP_NAME, FILTER_NAME, FOLD_NAME, ZIP_NAME, FIELDS_NAME, VALUES_NAME, HAS_NAME, EXTEND_NAME, MERGE_DEEP_NAME, ASSERT_NAME, TRACE_NAME,
 				FROM_ENTRIES_NAME, LEN_NAME, AT_NAME, SLICE_NAME, ANY_NAME, ALL_NAME, FLAT_MAP_NAME, UNIQUE_NAME, SORT_BY_NAME,
 				SPLIT_NAME, JOIN_TEXT_NAME, STARTS_WITH_NAME, ENDS_WITH_NAME, CONTAINS_NAME, REPLACE_TEXT_NAME,
-				"module", "recipe", "plan", "project", "import", "declaration", "here", "follow", "store",
+				"module", "recipe", "plan", "lexicon", "import", "declaration", "here", "follow", "store",
 			}) {
 				console_language.nearest_name_offer(&nearest, std_name)
 			}
@@ -992,7 +992,7 @@ is_known_effect_command :: proc "contextless" (name: string) -> bool {
 	}
 	if dot := index_byte(name, '.'); dot > 0 {
 		switch name[:dot] {
-		case "plans", "recipes", "projects", "collector", "storage", "log", "network", "manual", "settings", "compositor":
+		case "plans", "recipes", "lexicons", "collector", "storage", "log", "network", "manual", "settings", "compositor":
 			return true
 		}
 	}
@@ -1097,7 +1097,7 @@ decl_host_command_find :: proc "contextless" (data: rawptr, name: string) -> (si
 		signature = {parameter_count = 1, untyped = true}
 		signature.names[0] = "record"
 		return signature, true
-	case "project":
+	case "lexicon":
 		signature = {parameter_count = 1, untyped = true}
 		signature.names[0] = "record"
 		return signature, true
@@ -1276,19 +1276,19 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 		}
 		return {}, false
 
-	case "project":
+	case "lexicon":
 		if len(arguments) != 1 || !is_lazy_record(arguments[0].vm_value.kind) {
-			decl_host_fail(ws, .Type_Error, "project", {})
+			decl_host_fail(ws, .Type_Error, "lexicon", {})
 			return {}, false
 		}
 		if ws.evaluation.tagged_record_count >= len(ws.evaluation.tagged_records) {
-			decl_host_fail(ws, .Pool_Exhausted, "project", {})
+			decl_host_fail(ws, .Pool_Exhausted, "lexicon", {})
 			return {}, false
 		}
 		idx := ws.evaluation.tagged_record_count
 		ws.evaluation.tagged_records[idx] = arguments[0].vm_value
 		ws.evaluation.tagged_record_count += 1
-		return value_to_host(&ws.evaluation, {kind = .Project_Value, data = u64(idx)}), true
+		return value_to_host(&ws.evaluation, {kind = .Lexicon_Value, data = u64(idx)}), true
 
 	case "recipe":
 		if len(arguments) != 2 {

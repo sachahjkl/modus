@@ -1,6 +1,6 @@
 // The count of steps of the Collatz sequence from n to 1: the first
 // program of the system described as a Lex project
-// (src/md/features/application_projects.md). A start of 0 or below has no
+// (src/md/features/application_lexicons.md). A start of 0 or below has no
 // sequence, and gives -1.
 long steps(long n) {
 	if (n <= 0) {

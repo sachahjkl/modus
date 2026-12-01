@@ -1,14 +1,14 @@
-// Delegated projects service implementing Role.Projects
+// Delegated lexicons service implementing Role.Lexicons
 // (src/md/features/declarations.md, "The services of the declarations").
 //
-// Reads pins.lex for projects.inputs, coordinates canonical pins.lex-only
-// updates through the unified Source_Resolver contract for projects.update,
-// and manages ephemeral child console contexts for projects.enter and exit
+// Reads pins.lex for lexicons.inputs, coordinates canonical pins.lex-only
+// updates through the unified Source_Resolver contract for lexicons.update,
+// and manages ephemeral child console contexts for lexicons.enter and exit
 // with zero installed state.
-package projects_service
+package lexicons_service
 
 import "base:intrinsics"
-import "internal:projects/projects_core"
+import "internal:lexicons/lexicons_core"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import pr "modus:contract/plans_recipes"
@@ -18,7 +18,7 @@ import "modus:storage_port"
 import "modus:system"
 
 // Status record returned by the status() export.
-Projects_Status :: struct {
+Lexicons_Status :: struct {
 	total_inputs_queries: i64,
 	total_updates:        i64,
 	total_enters:         i64,
@@ -28,17 +28,17 @@ Projects_Status :: struct {
 }
 
 // Package-level BSS state so buffers never live on the stack.
-service_state: projects_core.Projects_State
+service_state: lexicons_core.Lexicons_State
 service_ring: ring.Ring
 service_region_base: [^]u8
 service_region_bytes: u64
 
 // Private BSS buffers for copy-then-check reading of shared memory.
 copied_pins_lex: [pr.MAX_PINS_LEX_BYTES]u8
-staged_pins: [pr.MAX_PROJECT_PINS]pr.Pin_Entry
-copied_development_spec: pr.Project_Development_Spec
-copied_caller_stores: [pr.MAX_DEVELOPMENT_STORES]pr.Project_Development_Store
-staged_console_ctx: projects_core.Child_Console_Context
+staged_pins: [pr.MAX_LEXICON_PINS]pr.Pin_Entry
+copied_development_spec: pr.Lexicon_Development_Spec
+copied_caller_stores: [pr.MAX_DEVELOPMENT_STORES]pr.Lexicon_Development_Store
+staged_console_ctx: lexicons_core.Child_Console_Context
 
 @(private = "file")
 fail :: proc "contextless" (text: string) -> ! {
@@ -54,9 +54,9 @@ region_range_valid :: proc "contextless" (offset: u64, length: u64) -> bool {
 	return offset <= service_region_bytes - length
 }
 
-// status writes aggregate projects service counters into result.
+// status writes aggregate lexicons service counters into result.
 @(export)
-status :: proc "c" (result: ^Projects_Status, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
+status :: proc "c" (result: ^Lexicons_Status, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
 	if result == nil {
 		outcome, _ := call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 1)
 		return outcome
@@ -98,7 +98,7 @@ pin_count :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_outcome.Ca
 
 @(private = "file")
 handle_command :: proc "contextless" (command: ring.Record) {
-	parsed, ok := pr.projects_ring_command_of_word(command.kind)
+	parsed, ok := pr.lexicons_ring_command_of_word(command.kind)
 	if !ok {
 		ring.push(
 			&service_ring.completions,
@@ -137,9 +137,9 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			return
 		}
 		intrinsics.mem_copy_non_overlapping(&copied_pins_lex[0], rawptr(&service_region_base[pins_offset]), int(pins_length))
-		count, refusal := projects_core.list_inputs(&service_state, copied_pins_lex[:pins_length], staged_pins[:])
+		count, refusal := lexicons_core.list_inputs(&service_state, copied_pins_lex[:pins_length], staged_pins[:])
 		if refusal != .None {
-			system.log_fact(.Warning, Project_Command_Refused{refusal_code = u64(refusal)})
+			system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
 			ring.push(
 				&service_ring.completions,
 				ring.Record{
@@ -166,21 +166,21 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		)
 	case .Update_Pins:
 		// Without an attached source resolver module on the ring, refuse cleanly.
-		system.log_fact(.Warning, Project_Command_Refused{refusal_code = u64(pr.Project_Refusal.Bad_Resolver_Status)})
+		system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(pr.Lexicon_Refusal.Bad_Resolver_Status)})
 		ring.push(
 			&service_ring.completions,
 			ring.Record{
 				kind   = u32(pr.Service_Ring_Status.Refused),
 				tag    = command.tag,
-				values = {u64(pr.Project_Refusal.Bad_Resolver_Status), 0, 0, 0, 0, 0, 0},
+				values = {u64(pr.Lexicon_Refusal.Bad_Resolver_Status), 0, 0, 0, 0, 0, 0},
 			},
 		)
-	case .Enter_Project:
+	case .Enter_Lexicon:
 		spec_offset := command.values[0]
 		caller_stores_offset := command.values[1]
 		caller_stores_count := command.values[2]
 		ctx_out_offset := command.values[3]
-		if caller_stores_count > pr.MAX_DEVELOPMENT_STORES || !region_range_valid(spec_offset, size_of(pr.Project_Development_Spec)) {
+		if caller_stores_count > pr.MAX_DEVELOPMENT_STORES || !region_range_valid(spec_offset, size_of(pr.Lexicon_Development_Spec)) {
 			ring.push(
 				&service_ring.completions,
 				ring.Record{
@@ -191,10 +191,10 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			)
 			return
 		}
-		intrinsics.mem_copy_non_overlapping(&copied_development_spec, rawptr(&service_region_base[spec_offset]), size_of(pr.Project_Development_Spec))
-		caller_slice: []pr.Project_Development_Store = nil
+		intrinsics.mem_copy_non_overlapping(&copied_development_spec, rawptr(&service_region_base[spec_offset]), size_of(pr.Lexicon_Development_Spec))
+		caller_slice: []pr.Lexicon_Development_Store = nil
 		if caller_stores_count > 0 {
-			stores_bytes := caller_stores_count * size_of(pr.Project_Development_Store)
+			stores_bytes := caller_stores_count * size_of(pr.Lexicon_Development_Store)
 			if !region_range_valid(caller_stores_offset, stores_bytes) {
 				ring.push(
 					&service_ring.completions,
@@ -209,9 +209,9 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			intrinsics.mem_copy_non_overlapping(&copied_caller_stores[0], rawptr(&service_region_base[caller_stores_offset]), int(stores_bytes))
 			caller_slice = copied_caller_stores[:caller_stores_count]
 		}
-		ctx, refusal := projects_core.enter_project(&service_state, &copied_development_spec, caller_slice)
+		ctx, refusal := lexicons_core.enter_lexicon(&service_state, &copied_development_spec, caller_slice)
 		if refusal != .None {
-			system.log_fact(.Warning, Project_Command_Refused{refusal_code = u64(refusal)})
+			system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
 			ring.push(
 				&service_ring.completions,
 				ring.Record{
@@ -223,10 +223,10 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			return
 		}
 		staged_console_ctx = ctx
-		if region_range_valid(ctx_out_offset, size_of(projects_core.Child_Console_Context)) {
-			intrinsics.mem_copy_non_overlapping(rawptr(&service_region_base[ctx_out_offset]), &staged_console_ctx, size_of(projects_core.Child_Console_Context))
+		if region_range_valid(ctx_out_offset, size_of(lexicons_core.Child_Console_Context)) {
+			intrinsics.mem_copy_non_overlapping(rawptr(&service_region_base[ctx_out_offset]), &staged_console_ctx, size_of(lexicons_core.Child_Console_Context))
 		}
-		system.log_fact(.Info, Project_Entered{console_id = ctx.console_id, principal = ctx.principal})
+		system.log_fact(.Info, Lexicon_Entered{console_id = ctx.console_id, principal = ctx.principal})
 		ring.push(
 			&service_ring.completions,
 			ring.Record{
@@ -235,18 +235,18 @@ handle_command :: proc "contextless" (command: ring.Record) {
 				values = {ctx.console_id, u64(ctx.module_count), u64(ctx.store_count), u64(ctx.depth), 0, 0, 0},
 			},
 		)
-	case .Exit_Project:
+	case .Exit_Lexicon:
 		console_id := command.values[0]
 		principal := command.values[1]
-		report: projects_core.Exit_Teardown_Report
-		refusal: pr.Project_Refusal
+		report: lexicons_core.Exit_Teardown_Report
+		refusal: pr.Lexicon_Refusal
 		if console_id == 0 {
-			report, refusal = projects_core.exit_current_project(&service_state, principal)
+			report, refusal = lexicons_core.exit_current_lexicon(&service_state, principal)
 		} else {
-			report, refusal = projects_core.exit_project_with_report(&service_state, console_id, principal)
+			report, refusal = lexicons_core.exit_lexicon_with_report(&service_state, console_id, principal)
 		}
 		if refusal != .None {
-			system.log_fact(.Warning, Project_Command_Refused{refusal_code = u64(refusal)})
+			system.log_fact(.Warning, Lexicon_Command_Refused{refusal_code = u64(refusal)})
 			ring.push(
 				&service_ring.completions,
 				ring.Record{
@@ -257,7 +257,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			)
 			return
 		}
-		system.log_fact(.Info, Project_Exited{console_id = report.exited_console_id, principal = principal})
+		system.log_fact(.Info, Lexicon_Exited{console_id = report.exited_console_id, principal = principal})
 		ring.push(
 			&service_ring.completions,
 			ring.Record{
@@ -269,38 +269,38 @@ handle_command :: proc "contextless" (command: ring.Record) {
 	}
 }
 
-// entry initializes the delegated projects service ring and serves project
+// entry initializes the delegated lexicons service ring and serves lexicon
 // input, update, enter, and exit commands until stopped.
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {
 	export_service, export_ok := system.service_open(ctx)
 	has_delegated := false
-	if ctx.handles[pr.PROJECTS_SERVICE_RING_SLOT] != 0 {
+	if ctx.handles[pr.LEXICONS_SERVICE_RING_SLOT] != 0 {
 		open_status: call_outcome.Call_Outcome
-		if service_ring, open_status = system.ring_open(ctx.handles[pr.PROJECTS_SERVICE_RING_SLOT]); open_status == .Succeeded {
+		if service_ring, open_status = system.ring_open(ctx.handles[pr.LEXICONS_SERVICE_RING_SLOT]); open_status == .Succeeded {
 			has_delegated = true
 		}
 	}
 	if !export_ok && !has_delegated {
-		fail("no projects service ring")
+		fail("no lexicons service ring")
 	}
-	region_handle := ctx.handles[pr.PROJECTS_SERVICE_REGION_SLOT]
+	region_handle := ctx.handles[pr.LEXICONS_SERVICE_REGION_SLOT]
 	if region_handle != 0 {
 		pages, size_status := system.memory_size(region_handle)
 		if size_status != .Succeeded || pages == 0 {
-			fail("the projects data region has no pages")
+			fail("the lexicons data region has no pages")
 		}
 		address, map_status := system.memory_map(region_handle, {.Write})
 		if map_status != .Succeeded {
-			fail("cannot map the projects data region")
+			fail("cannot map the lexicons data region")
 		}
 		service_region_base = ([^]u8)(address)
 		service_region_bytes = pages * system.PAGE_SIZE
 	}
 
-	projects_core.state_init(&service_state, u32(ctx.values[pr.PROJECTS_CONTEXT_VALUE_DISPLAY_SLOT]))
+	lexicons_core.state_init(&service_state, u32(ctx.values[pr.LEXICONS_CONTEXT_VALUE_DISPLAY_SLOT]))
 	store_port, store_open := storage_port.bind(ctx)
-	projects_core.loaded_projects_init(&loaded_projects, store_port)
+	lexicons_core.loaded_lexicons_init(&loaded_lexicons, store_port)
 	system.log_fact(.Info, Service_Ready{store = store_open ? 1 : 0})
 
 	for {

@@ -13,7 +13,7 @@ import "modus:lex_evaluator"
 import "modustool:foundation"
 
 // Host tests of the system catalog declaration generator
-// (src/md/features/application_projects.md, "The catalog of the system").
+// (src/md/features/application_lexicons.md, "The catalog of the system").
 // Refusals and edge inputs come first, followed by full-scale boot image
 // determinism, lex_evaluator parsing and evaluation, and release filtering.
 

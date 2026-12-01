@@ -132,7 +132,7 @@ Plan_Refusal :: enum u8 {
 	Value_Not_Described    = 38, // A Value entry that the description of its owner refuses (plan_value_description.entries_check): an owner or a field that it does not describe, a word out of its range or of no member, a text past its bound. bad_index names the entry.
 }
 
-// Closed set of completion statuses returned on the recipes and projects
+// Closed set of completion statuses returned on the recipes and lexicons
 // service rings.
 Service_Ring_Status :: enum u32 {
 	Ok          = 0,

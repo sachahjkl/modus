@@ -18,7 +18,7 @@ import "modus:lex_parser"
 // repository and stops a value that only a runaway expansion can reach.
 LEX_EVAL_OUTPUT_BYTES_MOST :: 1 << 30
 
-// Plan value: the first output buffer. A pin file or a project fits in it;
+// Plan value: the first output buffer. A pin file or a lexicon fits in it;
 // a larger value doubles the buffer and evaluates again.
 LEX_EVAL_OUTPUT_BYTES_FIRST :: 64 * 1024
 

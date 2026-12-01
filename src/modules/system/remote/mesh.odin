@@ -317,7 +317,7 @@ mesh_role_service_name :: proc "contextless" (role: role_contract.Role) -> (name
 		return "recipes", true
 	case .None, .Display, .Input, .Console, .Assistive, .Speech, .Terminal,
 	     .Start_Policy, .Network, .Block_Device, .Network_Device, .Sound_Device,
-	     .Entropy_Device, .Tpm, .Remote_Display, .Plans, .Projects, .Powerbox,
+	     .Entropy_Device, .Tpm, .Remote_Display, .Plans, .Lexicons, .Powerbox,
 	     .Disk_Processes, .Principals, .Devices:
 		return "", false
 	}

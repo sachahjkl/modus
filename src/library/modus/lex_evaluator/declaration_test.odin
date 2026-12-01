@@ -61,8 +61,8 @@ declaration_laziness_is_strict :: proc(t: ^testing.T) {
 	res = declaration_evaluate(ws, "{ good = 7, bad = shutdown() }", "good", cfg)
 	testing.expect(t, res.ok && value_integer(res.value) == 7)
 
-	// Nested project outputs: selecting outputs.tools does not force outputs.image.
-	res = declaration_evaluate(ws, "project {\n  outputs = {\n    tools = 100 + 23,\n    image = 1 / 0,\n  },\n}", "outputs.tools", cfg)
+	// Nested lexicon outputs: selecting outputs.tools does not force outputs.image.
+	res = declaration_evaluate(ws, "lexicon {\n  outputs = {\n    tools = 100 + 23,\n    image = 1 / 0,\n  },\n}", "outputs.tools", cfg)
 	testing.expect(t, res.ok && value_integer(res.value) == 123)
 
 	// Lazy `with`: overriding a broken field never forces the overridden value.
@@ -218,7 +218,7 @@ declaration_refuses_effects_and_hostile_imports :: proc(t: ^testing.T) {
 		"start(\"life\")",
 		"plans.apply({ a = 1 })",
 		"recipes.build(1)",
-		"projects.update(1)",
+		"lexicons.update(1)",
 		"collector.verify(\"server.log\")",
 		"exit()",
 	}
@@ -291,10 +291,10 @@ in {
 	testing.expect(t, res.ok && res.value.kind == .Boolean && value_boolean(res.value))
 }
 
-// End-to-end real pins.lex, project.lex, and plan.lex evaluation +
+// End-to-end real pins.lex, lexicon.lex, and plan.lex evaluation +
 // deterministic canonical serialization & contract validation.
 @(test)
-declaration_end_to_end_pins_project_and_plan :: proc(t: ^testing.T) {
+declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 	ws := new_workspace()
 
 	here_hash, _ := hash_literal_of("kernel-source-tree-v1")
@@ -330,13 +330,13 @@ declaration_end_to_end_pins_project_and_plan :: proc(t: ^testing.T) {
 
 	keys_source := strings.concatenate({"{\n  gui_toolkit = ", gt_key_lit, ",\n}\n"}, context.temp_allocator)
 
-	project_source := strings.concatenate({
-		"// Real project.lex declaration.\n",
+	lexicon_source := strings.concatenate({
+		"// Real lexicon.lex declaration.\n",
 		"let\n",
 		"  pins = import(\"pins.lex\"),\n",
 		"  wren = declaration(", wren_decl_lit, "),\n",
 		"in\n",
-		"project {\n",
+		"lexicon {\n",
 		"  source = here(),\n",
 		"  inputs = {\n",
 		"    modus = catalog,\n",
@@ -412,32 +412,32 @@ declaration_end_to_end_pins_project_and_plan :: proc(t: ^testing.T) {
 	got_tool, _ := hash_of(&ws.evaluation, r_tool.value)
 	testing.expect_value(t, got_tool, tool_tree_hash)
 
-	// 2. Evaluate project.lex lazily: select outputs.tools, outputs.wren_lib,
+	// 2. Evaluate lexicon.lex lazily: select outputs.tools, outputs.wren_lib,
 	// inputs.gt, development — NEVER triggering outputs.unused_broken or wren.broken!
-	tools_len, tools_ok := declaration_evaluate_to_buffer(ws, project_source, "outputs.tools", cfg, out_buf[:])
+	tools_len, tools_ok := declaration_evaluate_to_buffer(ws, lexicon_source, "outputs.tools", cfg, out_buf[:])
 	testing.expect(t, tools_ok)
 	tools_hdr, tools_err := declaration_eval.output_validate(out_buf[:tools_len])
 	testing.expect_value(t, tools_err, declaration_eval.Output_Refusal.None)
 	testing.expect_value(t, tools_hdr.status, declaration_eval.Output_Status.Ok)
 	testing.expect_value(t, out_buf[declaration_eval.OUTPUT_HEADER_BYTES], u8(declaration_eval.Value_Tag.Recipe_Ref))
 
-	wren_res := declaration_evaluate(ws, project_source, "outputs.wren_lib", cfg)
+	wren_res := declaration_evaluate(ws, lexicon_source, "outputs.wren_lib", cfg)
 	testing.expect(t, wren_res.ok && wren_res.value.kind == .Module_Ref)
 	wren_mod_hash, _ := hash_of(&ws.evaluation, wren_res.value)
 	testing.expect_value(t, wren_mod_hash, nasm_hash)
 
-	gt_follow := declaration_evaluate(ws, project_source, "inputs.gt", cfg)
+	gt_follow := declaration_evaluate(ws, lexicon_source, "inputs.gt", cfg)
 	testing.expect(t, gt_follow.ok && gt_follow.value.kind == .Follow_Ref && value_follow_name(&ws.evaluation, gt_follow.value) == "gui_toolkit")
 	follow_pub, _ := hash_of(&ws.evaluation, gt_follow.value)
 	testing.expect_value(t, follow_pub, gt_key_hash)
 
-	development_len, development_ok := declaration_evaluate_to_buffer(ws, project_source, "development", cfg, out_buf[:])
+	development_len, development_ok := declaration_evaluate_to_buffer(ws, lexicon_source, "development", cfg, out_buf[:])
 	testing.expect(t, development_ok)
 	development_hdr, development_err := declaration_eval.output_validate(out_buf[:development_len])
 	testing.expect_value(t, development_err, declaration_eval.Output_Refusal.None)
 	testing.expect_value(t, development_hdr.status, declaration_eval.Output_Status.Ok)
 
-	src_res := declaration_evaluate(ws, project_source, "source", cfg)
+	src_res := declaration_evaluate(ws, lexicon_source, "source", cfg)
 	// here() is a tree, an input that names its kind.
 	testing.expect(t, src_res.ok && src_res.value.kind == .Tree_Ref)
 	got_src, _ := hash_of(&ws.evaluation, src_res.value)
@@ -478,7 +478,7 @@ declaration_end_to_end_pins_project_and_plan :: proc(t: ^testing.T) {
 @(test)
 a_declaration_is_read_from_a_tree :: proc(t: ^testing.T) {
 	ws := new_workspace()
-	here_hash, _ := hash_literal_of("the source tree of a project")
+	here_hash, _ := hash_literal_of("the source tree of a lexicon")
 	_, module_lit := hash_literal_of("a module file")
 	declaration_source := "{\n  name = \"kernel\",\n}\n"
 	bundle_buf: [4096]u8

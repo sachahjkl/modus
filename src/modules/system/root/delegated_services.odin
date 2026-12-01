@@ -2,7 +2,7 @@
 // (src/md/api/root_service_split.md).
 //
 // Tracks the delegated system services (disk_processes, principals, devices,
-// settings, powerbox, plans, recipes, projects) by their closed Role so the
+// settings, powerbox, plans, recipes, lexicons) by their closed Role so the
 // root core advances supervision generations and enforces bounded restart
 // windows cleanly whenever a delegated service stops.
 package root
@@ -18,7 +18,7 @@ Delegated_Kind :: enum u8 {
 	Powerbox       = 4,
 	Plans          = 5,
 	Recipes        = 6,
-	Projects       = 7,
+	Lexicons       = 7,
 }
 
 @(rodata)
@@ -30,7 +30,7 @@ DELEGATED_ROLES := [Delegated_Kind]role_contract.Role{
 	.Powerbox       = .Powerbox,
 	.Plans          = .Plans,
 	.Recipes        = .Recipes,
-	.Projects       = .Projects,
+	.Lexicons       = .Lexicons,
 }
 
 Delegated_Service_Slot :: struct {

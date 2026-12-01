@@ -56,17 +56,17 @@ c_build_recipe_names_the_compiler_the_assembler_and_the_source :: proc(t: ^testi
 }
 
 @(test)
-project_new_evaluation_is_a_project_with_its_store :: proc(t: ^testing.T) {
+lexicon_new_evaluation_is_a_lexicon_with_its_store :: proc(t: ^testing.T) {
 	small: [20]u8
-	_, small_ok := project_new_evaluation("hello", small[:])
+	_, small_ok := lexicon_new_evaluation("hello", small[:])
 	testing.expect(t, !small_ok, "a buffer too small is refused")
-	buffer: [PROJECT_NEW_EVALUATION_BYTES]u8
-	written, ok := project_new_evaluation("hello", buffer[:])
+	buffer: [LEXICON_NEW_EVALUATION_BYTES]u8
+	written, ok := lexicon_new_evaluation("hello", buffer[:])
 	testing.expect(t, ok)
 	name := "hello"
-	declaration: Project_Declaration
-	testing.expect_value(t, project_declaration_of_evaluation(transmute([]u8)name, buffer[:written], &declaration), Project_Refusal.None)
+	declaration: Lexicon_Declaration
+	testing.expect_value(t, lexicon_declaration_of_evaluation(transmute([]u8)name, buffer[:written], &declaration), Lexicon_Refusal.None)
 	testing.expect_value(t, declaration.development_store_count, u32(1))
 	testing.expect(t, declaration.has_development_field)
-	testing.expect(t, declaration.project_tree_hash != {}, "the empty tree has a hash")
+	testing.expect(t, declaration.lexicon_tree_hash != {}, "the empty tree has a hash")
 }

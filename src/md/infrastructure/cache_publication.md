@@ -40,7 +40,7 @@ A key of its own, an Ed25519 key pair, separate from the signing key and from th
 The cache test recipe is a recipe of the inputs tree builder with one input: the blob `cache_test`, a fixed text of the tool ("modus object cache test v1"). Its output is a tree of one entry. The realisation says "this recipe gave this tree", signed with the cache signing key.
 
 - **Why this recipe.** The inputs tree builder is the one builder that a machine of `modus` realises today (`recipes.build`), and its output is a function of the input table: any reader computes the tree again and checks the claim with no trust in the signer. Its input is a constant, so its recipe hash is a constant: a check of the public cache needs no file of a release.
-- **Refused: the recipe of the `collatz` project.** Its builder is a module that only a sandbox starts, and no machine starts it yet (`Builder_Needs_Sandbox`): its realisation would be a signed claim that no reader can check.
+- **Refused: the recipe of the `collatz` lexicon.** Its builder is a module that only a sandbox starts, and no machine starts it yet (`Builder_Needs_Sandbox`): its realisation would be a signed claim that no reader can check.
 - **Refused: a recipe over the modules of the release.** An input table holds 32 inputs at most, and the release image holds about 150 files; and its recipe hash changes at each release, so the check of the public cache would need the image.
 
 Each put is preceded by `Has`, 64 hashes at a time: a second run of the publication uploads nothing that the cache holds, and a cache that holds a release costs three requests of `Has` for it.

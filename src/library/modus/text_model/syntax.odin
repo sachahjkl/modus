@@ -192,7 +192,7 @@ c_literals := [?]string{"NULL", "true", "false"}
 @(private = "file")
 lex_keywords := [?]string {
 	"let", "in", "with", "if", "then", "else", "and", "or", "not",
-	"project", "plan", "recipe", "module", "store", "here", "catalog",
+	"lexicon", "plan", "recipe", "module", "store", "here", "catalog",
 	"where", "columns", "sort", "filter", "map", "first", "count",
 }
 

@@ -10,7 +10,7 @@ package lex_tools
 import "modus:console_language"
 import "modus:lex_parser"
 
-// Plan value: 2-space indentation matches the project's .lex files and docs/LEX.md.
+// Plan value: 2-space indentation matches the lexicon's .lex files and docs/LEX.md.
 DEFAULT_INDENT_SPACES :: 2
 
 // Plan value: maximum spaces per indent level so a caller option cannot

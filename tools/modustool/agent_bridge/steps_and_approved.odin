@@ -421,7 +421,7 @@ format_eval_step_json :: proc(
 			case .Text, .List:
 				strings.write_string(&builder, `,"value_kind":"text","value":`)
 				json_write_escaped_string(&builder, string(last.summary[:last.summary_len]))
-			case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Project_Value, .Tree_Ref:
+			case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .Hash, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref:
 				strings.write_string(&builder, `,"value_kind":"none"`)
 			}
 		}

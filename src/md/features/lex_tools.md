@@ -2,7 +2,7 @@
 
 ## Purpose
 
-Lex declarations (`project.lex`, `pins.lex`, and system plans) are content-addressed inputs whose hashes decide builds and deployments. A canonical formatter removes layout drift across edits, and a static linter catches dead bindings, shadowing, duplicate fields, redundant parentheses, and malformed constructs before evaluation runs.
+Lex declarations (`lexicon.lex`, `pins.lex`, and system plans) are content-addressed inputs whose hashes decide builds and deployments. A canonical formatter removes layout drift across edits, and a static linter catches dead bindings, shadowing, duplicate fields, redundant parentheses, and malformed constructs before evaluation runs.
 
 ## Constraints
 

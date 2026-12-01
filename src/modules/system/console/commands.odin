@@ -1004,13 +1004,13 @@ commands_start :: proc "contextless" () {
 	// It needs the grant **machine**. Without it: "error: the console has
 	// no grant to stop the machine".
 	command("shutdown", {}, .None, "stop the machine", shutdown)
-	// Leaves the child console of a project opened by `projects.enter`,
+	// Leaves the child console of a lexicon opened by `lexicons.enter`,
 	// revoking its temporary module connections and store shares and
 	// returning control to the parent console. It gives nothing.
 	//
-	// Error: "exit: no project console is active" when called outside a
-	// child project console.
-	command("exit", {}, .None, "leave the console of a project", exit_project_console)
+	// Error: "exit: no lexicon console is active" when called outside a
+	// child lexicon console.
+	command("exit", {}, .None, "leave the console of a lexicon", exit_lexicon_console)
 	// Forgets the line history, in the memory of the console and in its
 	// store, and gives the count of the lines that it forgot.
 	//
@@ -1086,7 +1086,7 @@ commands_start :: proc "contextless" () {
 	command("work", {.Text}, .Table, "the work that services did for each connection of a process", work_command)
 	// Lists the closed system roles defined by the role contract.
 	command("roles", {}, .Table, "the closed system roles", roles_command)
-	// Lists the delegated system services (plans, recipes, projects, powerbox, disk_processes, principals, devices, settings).
+	// Lists the delegated system services (plans, recipes, lexicons, powerbox, disk_processes, principals, devices, settings).
 	command("delegated_services", {}, .Table, "the delegated system services", delegated_services_command)
 	// Computes the canonical BLAKE3 tree hash of a one-entry immutable tree.
 	//
@@ -1100,9 +1100,9 @@ commands_start :: proc "contextless" () {
 	// - `name`: name of the new isolated module in the console.
 	// - `source`: C source code whose exported functions become `<binding>.<fn>` commands.
 	command("compile_c", {.Text, .Text}, .Record, "compile C source into an isolated module and return a bound handle", compile_c_command)
-	// Builds the C source `file` of the store of a project with the native C
+	// Builds the C source `file` of the store of a lexicon with the native C
 	// builder (recipes.build_c), and puts the module in the store
-	// module_files under the name of the project. An unchanged source is
+	// module_files under the name of the lexicon. An unchanged source is
 	// substituted: no compile runs. A C error builds nothing, and the log
 	// names the byte of the source (src/md/features/program_loop.md).
 	//
@@ -1110,25 +1110,25 @@ commands_start :: proc "contextless" () {
 	// > build("hello", "hello.c")
 	// hello: module 3f1c…
 	// ```
-	command("build", {.Text, .Text}, .Text, "build a C source of a project into its module", build_program)
-	// Runs the module of a project: it reads the module from the store
+	command("build", {.Text, .Text}, .Text, "build a C source of a lexicon into its module", build_program)
+	// Runs the module of a lexicon: it reads the module from the store
 	// module_files, isolates it in a call host with no grant, and calls its
-	// export main. A grant that the project does not declare is refused.
+	// export main. A grant that the lexicon does not declare is refused.
 	//
 	// ```lex
 	// > run("hello")
 	// 42
 	// ```
-	command("run", {.Text, .Text}, .Integer, "run the module of a project: its export main", run_program, optional_last = true)
+	command("run", {.Text, .Text}, .Integer, "run the module of a lexicon: its export main", run_program, optional_last = true)
 	// Freezes a principal store into canonical content-addressed objects inside
 	// recipes via recipes.put_memory (enforcing principal quotas and the 75%
 	// retention guard) and returns the 64-hex BLAKE3 tree hash for here().
 	command("recipes.ingest_tree", {.Text}, .Text, "ingest a store tree into recipes objects and return its here() hash", recipes_ingest_tree_command)
-	// Ingests a project store, evaluates project.lex outputs.default in a
+	// Ingests a lexicon store, evaluates lexicon.lex outputs.default in a
 	// zero-grant declaration_eval call host, registers the recipe, and builds
-	// or substitutes it through recipes.build_stored, returning a Project_Build
+	// or substitutes it through recipes.build_stored, returning a Lexicon_Build
 	// record with outcome, recipe, and output fields.
-	command("recipes.build_project", {.Text, .Text}, .Record, "evaluate project.lex and build or substitute its default output", recipes_build_project_command, optional_last = true)
+	command("recipes.build_lexicon", {.Text, .Text}, .Record, "evaluate lexicon.lex and build or substitute its default output", recipes_build_lexicon_command, optional_last = true)
 	// Queries recipes.realisations() for a 64-hex recipe hash and returns a
 	// Provenance record with origin, output, and signer fields.
 	command("recipes.provenance", {.Text}, .Record, "show the realisation provenance of a 64-hex recipe hash", recipes_provenance_command)
@@ -1149,15 +1149,15 @@ commands_start :: proc "contextless" () {
 	// Uploads a locally realised recipe's output closure bottom-up and its
 	// signed Realisation_Record to the principal's configured QUIC object cache.
 	command("recipes.publish", {.Text}, .Record, "publish a locally realised recipe and its closure to the QUIC cache", recipes_publish_command)
-	// Connects to recipes when needed, ingests the project store, evaluates and
-	// builds its project.lex default output, validates and delivers the module
-	// into module_files under project_name, and returns a Project_Install record
+	// Connects to recipes when needed, ingests the lexicon store, evaluates and
+	// builds its lexicon.lex default output, validates and delivers the module
+	// into module_files under lexicon_name, and returns a Lexicon_Install record
 	// with outcome, origin, signer, recipe, output, and module fields.
 	//
-	// - `project_name`: store name of the project and nickname in module_files.
+	// - `lexicon_name`: store name of the lexicon and nickname in module_files.
 	// - `mode`: optional build mode (`prefer_cache`, `build_only`, `cache_only`,
 	//   or `verify`; defaults to `prefer_cache`).
-	command("projects.install", {.Text, .Text}, .Record, "ingest, build, verify, and deliver a project module into module_files", projects_install_command, optional_last = true)
+	command("lexicons.install", {.Text, .Text}, .Record, "ingest, build, verify, and deliver a lexicon module into module_files", lexicons_install_command, optional_last = true)
 	// Validates a plan, connects to the plans service when needed, shows the
 	// plan difference on the trusted display, waits for the principal's
 	// decision, and returns the committed generation row.
@@ -1203,7 +1203,7 @@ help :: proc "contextless" (arguments: []Value) -> Value {
 				return fail("help: that module handle is already unloaded")
 			}
 			filter_handle = item.handle_id
-		case .None, .Integer, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Project_Value:
+		case .None, .Integer, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 			return fail("help: argument 1 must be a command name Text or a module handle Record, not ", type_text(arguments[0].file, arguments[0].kind, arguments[0].detail))
 		}
 	}
@@ -2612,7 +2612,7 @@ call_export :: proc "contextless" (item: ^Command, arguments: []Value) -> Value 
 			integers[word] = u64(uintptr(&argument.text))
 		case .Record:
 			integers[word] = u64(uintptr(raw_data(argument.record)))
-		case .None, .Integer, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Project_Value:
+		case .None, .Integer, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 			// The check of the line gave each other kind its integer: a
 			// handle is its number, a member its value, and a Table or
 			// Bytes parameter took its place above. An export takes no
@@ -2693,7 +2693,7 @@ call_export :: proc "contextless" (item: ^Command, arguments: []Value) -> Value 
 		return {kind = .Record, record = record, file = item.file, detail = item.function.result_detail}
 	case .Table:
 		return table_take(item, &table, results[0])
-	case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Project_Value:
+	case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 		// None gives no value; callable_by_console refuses an export with
 		// a Handle or a Bytes result, and no export gives a Stream.
 	}
@@ -3205,7 +3205,7 @@ call_isolated :: proc "contextless" (item: ^Command, arguments: []Value) -> Valu
 				return {kind = .Table, record = bytes, file = item.file, detail = item.function.result_detail}
 			case .Enum:
 				return enum_result(item, value)
-			case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Project_Value:
+			case .None, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 				// None gives no value; callable_by_console refuses an
 				// export with a Handle or a Bytes result, and no export
 				// gives a Stream.
@@ -3562,7 +3562,7 @@ start_process :: proc "contextless" (arguments: []Value) -> Value {
 			} else {
 				return start_from_disk_run("start", name, arguments[1].text, unified_no_hash = false)
 			}
-		case .None, .Integer, .Record, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Project_Value:
+		case .None, .Integer, .Record, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 			return fail("start: argument 2 must be a wiring Table or a hash Text, or \"unbounded\", not ", type_text(arguments[1].file, arguments[1].kind, arguments[1].detail))
 		}
 	}
@@ -4420,7 +4420,7 @@ list_variables :: proc "contextless" (arguments: []Value) -> Value {
 		case .List:
 			system.write_part(&value_writer, i64(value.detail))
 			system.write_part(&value_writer, value.detail == 1 ? " item" : " items")
-		case .None, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Function, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Project_Value:
+		case .None, .Bytes, .Stream, .Record_Input, .Record_Literal, .Member, .Function, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
 			// No value, and bytes with no description: the cell stays empty.
 			// No variable keeps a Stream or a member not typed.
 		case .Integer:
@@ -4459,8 +4459,8 @@ clear :: proc "contextless" (arguments: []Value) -> Value {
 	return {}
 }
 
-// Nesting depth of the active child project console (0 in the root console).
-project_console_depth: u32
+// Nesting depth of the active child lexicon console (0 in the root console).
+lexicon_console_depth: u32
 
 shutdown :: proc "contextless" (arguments: []Value) -> Value {
 	// The line history first: the machine stops in the call.
@@ -4472,9 +4472,9 @@ shutdown :: proc "contextless" (arguments: []Value) -> Value {
 	return {}
 }
 
-exit_project_console :: proc "contextless" (arguments: []Value) -> Value {
-	if project_console_depth == 0 {
-		return fail("exit: no project console is active")
+exit_lexicon_console :: proc "contextless" (arguments: []Value) -> Value {
+	if lexicon_console_depth == 0 {
+		return fail("exit: no lexicon console is active")
 	}
 	history_save()
 	system.stop(.Done)

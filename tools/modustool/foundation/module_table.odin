@@ -39,7 +39,7 @@ module_target_of_word :: proc(word: string) -> (target: Module_Target, ok: bool)
 	return .Freestanding, false
 }
 
-// The modules of the project, each one after its imports.
+// The modules of the lexicon, each one after its imports.
 //   source:  the folder of the Odin package, and of its .asm files.
 // The exports of a module and their descriptions come from the source
 // (describe.odin).
@@ -455,12 +455,12 @@ module_builds := [?]Module_Build {
 	// The delegated powerbox service implementing Role.Powerbox
 	// (src/md/features/powerbox.md).
 	{name = "powerbox", source = SYSTEM_MODULE_SOURCES + "powerbox", category = .Service, entry = true, image = true},
-	// The delegated plans, recipes, and projects services implementing
-	// Role.Plans, Role.Recipes, and Role.Projects
+	// The delegated plans, recipes, and lexicons services implementing
+	// Role.Plans, Role.Recipes, and Role.Lexicons
 	// (src/md/features/declarations.md; src/md/features/recipes.md).
 	{name = "plans", source = SYSTEM_MODULE_SOURCES + "plans", category = .Service, entry = true, image = true},
 	{name = "recipes", source = SYSTEM_MODULE_SOURCES + "recipes", category = .Service, entry = true, imports = {"cryptography"}, image = true},
-	{name = "projects", source = SYSTEM_MODULE_SOURCES + "projects", category = .Service, entry = true, image = true},
+	{name = "lexicons", source = SYSTEM_MODULE_SOURCES + "lexicons", category = .Service, entry = true, image = true},
 	// The probe module for client-funded work budgets and per-connection work
 	// threads (src/md/features/work_accounting.md).
 	{name = "work_accounting_probe", source = TEST_MODULE_SOURCES + "work_accounting_probe", image = true},

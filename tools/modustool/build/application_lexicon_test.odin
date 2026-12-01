@@ -7,7 +7,7 @@ import "core:mem"
 import "core:os"
 import "core:slice"
 import "core:testing"
-import "internal:projects/projects_core"
+import "internal:lexicons/lexicons_core"
 import "internal:recipes/recipes_core"
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
@@ -17,15 +17,15 @@ import "modus:contract/release"
 import "modus:contract/tree_hash"
 import "modus:lex_evaluator"
 
-// The first application of the system described as a Lex project, through
-// the layer that holds today (src/md/features/application_projects.md, "The
-// layers"): the real files of src/outside/projects/collatz, the tree hash of
+// The first application of the system described as a Lex lexicon, through
+// the layer that holds today (src/md/features/application_lexicons.md, "The
+// layers"): the real files of src/outside/lexicons/collatz, the tree hash of
 // the folder as here(), the generated catalog declaration from a boot image,
-// the evaluation of project.lex, the load by projects_core, and the stop of
+// the evaluation of lexicon.lex, the load by lexicons_core, and the stop of
 // layer 2 as the service gives it.
 
 @(private = "file")
-COLLATZ_FOLDER :: "src/outside/projects/collatz"
+COLLATZ_FOLDER :: "src/outside/lexicons/collatz"
 
 @(private = "file")
 concat :: proc(parts: []string) -> string {
@@ -55,17 +55,17 @@ hash_literal :: proc(hash: blake3.Hash) -> string {
 	return string(text)
 }
 
-// The files of the project, by name, as the folder holds them.
+// The files of the lexicon, by name, as the folder holds them.
 @(private = "file")
-Project_File :: struct {
+Lexicon_File :: struct {
 	name:  string,
 	bytes: []u8,
 }
 
 @(private = "file")
-project_files_read :: proc(t: ^testing.T) -> (files: []Project_File, ok: bool) {
-	names := [?]string{"collatz.c", "pins.lex", "project.lex"}
-	list := make([]Project_File, len(names), context.temp_allocator)
+lexicon_files_read :: proc(t: ^testing.T) -> (files: []Lexicon_File, ok: bool) {
+	names := [?]string{"collatz.c", "pins.lex", "lexicon.lex"}
+	list := make([]Lexicon_File, len(names), context.temp_allocator)
 	for name, index in names {
 		bytes, error := os.read_entire_file(concat({COLLATZ_FOLDER, "/", name}), context.temp_allocator)
 		testing.expectf(t, error == nil, "%s/%s cannot be read: %v", COLLATZ_FOLDER, name, error)
@@ -80,9 +80,9 @@ project_files_read :: proc(t: ^testing.T) -> (files: []Project_File, ok: bool) {
 // The tree hash of a folder of files: each file an object by the BLAKE3
 // hash of its bytes, the entries sorted by name, as the storage freezes it.
 @(private = "file")
-folder_tree_hash :: proc(files: []Project_File) -> (hash: blake3.Hash, refusal: tree_hash.Tree_Refusal) {
+folder_tree_hash :: proc(files: []Lexicon_File) -> (hash: blake3.Hash, refusal: tree_hash.Tree_Refusal) {
 	sorted := slice.clone(files, context.temp_allocator)
-	slice.sort_by(sorted, proc(a, b: Project_File) -> bool {return a.name < b.name})
+	slice.sort_by(sorted, proc(a, b: Lexicon_File) -> bool {return a.name < b.name})
 	entries := make([]tree_hash.Tree_Entry, len(sorted), context.temp_allocator)
 	for file, index in sorted {
 		entries[index], refusal = tree_hash.tree_entry_make(.Object, file.name, blake3.hash(file.bytes))
@@ -100,7 +100,7 @@ folder_tree_hash :: proc(files: []Project_File) -> (hash: blake3.Hash, refusal: 
 }
 
 @(private = "file")
-file_bytes :: proc(files: []Project_File, name: string) -> []u8 {
+file_bytes :: proc(files: []Lexicon_File, name: string) -> []u8 {
 	for file in files {
 		if file.name == name {
 			return file.bytes
@@ -148,9 +148,9 @@ evaluation_config :: proc(here: blake3.Hash, catalog_lex: string, bindings: ^[1]
 
 // The recipe hash that the evaluator gives for outputs.default.
 @(private = "file")
-output_recipe_hash :: proc(t: ^testing.T, project_lex: string, config: lex_evaluator.Declaration_Config) -> (hash: blake3.Hash, ok: bool) {
+output_recipe_hash :: proc(t: ^testing.T, lexicon_lex: string, config: lex_evaluator.Declaration_Config) -> (hash: blake3.Hash, ok: bool) {
 	workspace := application_test_workspace()
-	result := lex_evaluator.declaration_evaluate(workspace, project_lex, "outputs.default", config)
+	result := lex_evaluator.declaration_evaluate(workspace, lexicon_lex, "outputs.default", config)
 	testing.expectf(t, result.ok && result.value.kind == .Recipe_Ref, "outputs.default is not a recipe: %v", result)
 	if !result.ok || result.value.kind != .Recipe_Ref {
 		return {}, false
@@ -185,14 +185,14 @@ ed25519_check :: proc "contextless" (public_key: [object_cache.PUBLIC_KEY_SIZE]u
 }
 
 // The refusals of layer 1, on the real files with the generated catalog
-// declaration: a pins.lex with a damaged hash, a project whose source is not
-// a tree, a project with no pin asked for the recipe of its inputs, a recipe
-// whose builder needs the sandbox, and a realisation of the project signed
+// declaration: a pins.lex with a damaged hash, a lexicon whose source is not
+// a tree, a lexicon with no pin asked for the recipe of its inputs, a recipe
+// whose builder needs the sandbox, and a realisation of the lexicon signed
 // by a key that the policy does not trust or with a wrong signature. Nothing
 // is kept after a refusal.
 @(test)
-the_collatz_project_refuses_what_layer_one_must_refuse :: proc(t: ^testing.T) {
-	files, read := project_files_read(t)
+the_collatz_lexicon_refuses_what_layer_one_must_refuse :: proc(t: ^testing.T) {
+	files, read := lexicon_files_read(t)
 	if !read {
 		return
 	}
@@ -204,64 +204,64 @@ the_collatz_project_refuses_what_layer_one_must_refuse :: proc(t: ^testing.T) {
 	}
 	bindings: [1]lex_evaluator.Declaration_Binding
 	config := evaluation_config(here, catalog_lex, &bindings)
-	project_lex := string(file_bytes(files, "project.lex"))
+	lexicon_lex := string(file_bytes(files, "lexicon.lex"))
 
 	workspace := application_test_workspace()
 	evaluation: [4096]u8
-	evaluation_length, evaluated := lex_evaluator.declaration_evaluate_to_buffer(workspace, project_lex, "", config, evaluation[:])
-	testing.expect(t, evaluated, "project.lex evaluates")
+	evaluation_length, evaluated := lex_evaluator.declaration_evaluate_to_buffer(workspace, lexicon_lex, "", config, evaluation[:])
+	testing.expect(t, evaluated, "lexicon.lex evaluates")
 
-	state := new(projects_core.Projects_State, context.temp_allocator)
-	table := new(projects_core.Loaded_Projects, context.temp_allocator)
+	state := new(lexicons_core.Lexicons_State, context.temp_allocator)
+	table := new(lexicons_core.Loaded_Lexicons, context.temp_allocator)
 	store := new(pr.Memory_Private_Store, context.temp_allocator)
-	projects_core.state_init(state)
-	projects_core.loaded_projects_init(table, pr.memory_private_store_port(store))
+	lexicons_core.state_init(state)
+	lexicons_core.loaded_lexicons_init(table, pr.memory_private_store_port(store))
 	name := transmute([]u8)string("collatz")
 
 	// A pins.lex whose hash is not 64 hexadecimal digits.
 	damaged := "{\n  tool = { tree = blake3:12 },\n}\n"
-	_, refusal := projects_core.load_project(table, state, 1, name, evaluation[:evaluation_length], transmute([]u8)damaged)
-	testing.expect_value(t, refusal, pr.Project_Refusal.Invalid_Hash_Literal)
-	testing.expect(t, projects_core.find_loaded(table, 1, name) == nil, "a refused load keeps no project")
+	_, refusal := lexicons_core.load_lexicon(table, state, 1, name, evaluation[:evaluation_length], transmute([]u8)damaged)
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Invalid_Hash_Literal)
+	testing.expect(t, lexicons_core.find_loaded(table, 1, name) == nil, "a refused load keeps no lexicon")
 
-	// A project whose source is a text, and one whose source is a bare
+	// A lexicon whose source is a text, and one whose source is a bare
 	// hash: neither is a tree.
-	texted := "project {\n  source = \"collatz\",\n}\n"
+	texted := "lexicon {\n  source = \"collatz\",\n}\n"
 	text_length, _ := lex_evaluator.declaration_evaluate_to_buffer(workspace, texted, "", config, evaluation[:])
-	_, refusal = projects_core.load_project(table, state, 1, name, evaluation[:text_length], file_bytes(files, "pins.lex"))
-	testing.expect_value(t, refusal, pr.Project_Refusal.Missing_Field)
-	bare := concat({"project {\n  source = ", hash_literal(here), ",\n}\n"})
+	_, refusal = lexicons_core.load_lexicon(table, state, 1, name, evaluation[:text_length], file_bytes(files, "pins.lex"))
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Missing_Field)
+	bare := concat({"lexicon {\n  source = ", hash_literal(here), ",\n}\n"})
 	bare_length, _ := lex_evaluator.declaration_evaluate_to_buffer(workspace, bare, "", config, evaluation[:])
-	_, refusal = projects_core.load_project(table, state, 1, name, evaluation[:bare_length], file_bytes(files, "pins.lex"))
-	testing.expect_value(t, refusal, pr.Project_Refusal.Missing_Field)
+	_, refusal = lexicons_core.load_lexicon(table, state, 1, name, evaluation[:bare_length], file_bytes(files, "pins.lex"))
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Missing_Field)
 
 	// A recipe whose arguments name the source by a bare hash: the
 	// evaluation refuses it, as the conversion does.
-	untyped := concat({"project {\n  source = here(),\n  outputs = { default = recipe(module(", hash_literal(c_builder_hash), "), { source = ", hash_literal(here), " }) },\n}\n"})
+	untyped := concat({"lexicon {\n  source = here(),\n  outputs = { default = recipe(module(", hash_literal(c_builder_hash), "), { source = ", hash_literal(here), " }) },\n}\n"})
 	untyped_result := lex_evaluator.declaration_evaluate(workspace, untyped, "outputs.default", config)
 	testing.expect_value(t, untyped_result.failure_kind, declaration_eval.Failure_Kind.Recipe_Refused)
 	testing.expect_value(t, untyped_result.detail, pr.recipe_refusal_words[.Untyped_Hash])
 	// A builder given by a bare hash names no kind either.
-	bare_builder := concat({"project {\n  source = here(),\n  outputs = { default = recipe(", hash_literal(c_builder_hash), ", { source = here() }) },\n}\n"})
+	bare_builder := concat({"lexicon {\n  source = here(),\n  outputs = { default = recipe(", hash_literal(c_builder_hash), ", { source = here() }) },\n}\n"})
 	bare_builder_result := lex_evaluator.declaration_evaluate(workspace, bare_builder, "outputs.default", config)
 	testing.expect_value(t, bare_builder_result.failure_kind, declaration_eval.Failure_Kind.Type_Error)
 	testing.expect_value(t, bare_builder_result.detail, "recipe")
 
-	// Loaded right, the project has no pin, so no recipe of its inputs.
-	evaluation_length, _ = lex_evaluator.declaration_evaluate_to_buffer(workspace, project_lex, "", config, evaluation[:])
-	count, loaded := projects_core.load_project(table, state, 1, name, evaluation[:evaluation_length], file_bytes(files, "pins.lex"))
-	testing.expect_value(t, loaded, pr.Project_Refusal.None)
+	// Loaded right, the lexicon has no pin, so no recipe of its inputs.
+	evaluation_length, _ = lex_evaluator.declaration_evaluate_to_buffer(workspace, lexicon_lex, "", config, evaluation[:])
+	count, loaded := lexicons_core.load_lexicon(table, state, 1, name, evaluation[:evaluation_length], file_bytes(files, "pins.lex"))
+	testing.expect_value(t, loaded, pr.Lexicon_Refusal.None)
 	testing.expect_value(t, count, 0)
 	inputs_spec := new(pr.Recipe_Spec, context.temp_allocator)
-	inputs_refusal := projects_core.inputs_recipe(table, state, 1, name, inputs_spec)
-	testing.expect_value(t, inputs_refusal, pr.Project_Refusal.Pin_Not_Found)
+	inputs_refusal := lexicons_core.inputs_recipe(table, state, 1, name, inputs_spec)
+	testing.expect_value(t, inputs_refusal, pr.Lexicon_Refusal.Pin_Not_Found)
 
 	// The recipe of the output, on the path of the export
 	// register_evaluation: the evaluator writes outputs.default, the service
 	// converts it with the one conversion and registers it, and refuses at
 	// its build a builder that needs the sandbox, and keeps nothing.
 	spec := new(pr.Recipe_Spec, context.temp_allocator)
-	output_length, output_ok := lex_evaluator.declaration_evaluate_to_buffer(workspace, project_lex, "outputs.default", config, evaluation[:])
+	output_length, output_ok := lex_evaluator.declaration_evaluate_to_buffer(workspace, lexicon_lex, "outputs.default", config, evaluation[:])
 	testing.expect(t, output_ok, "outputs.default evaluates")
 	recipes := new(recipes_core.Recipes_State, context.temp_allocator)
 	registry := new(recipes_core.Recipe_Registry, context.temp_allocator)
@@ -294,13 +294,13 @@ the_collatz_project_refuses_what_layer_one_must_refuse :: proc(t: ^testing.T) {
 	testing.expect_value(t, decision, object_cache.Substitution_Decision.Trust_By_Signer)
 }
 
-// Layer 1, the success case: the real project evaluates against the generated
+// Layer 1, the success case: the real lexicon evaluates against the generated
 // catalog.lex (and catalog_release.lex), loads, registers its recipe with
 // recipes_core under one identity, and changes its recipe hash when any byte
 // of collatz.c, c_compiler, or assemble changes.
 @(test)
-the_collatz_project_evaluates_loads_and_names_its_output :: proc(t: ^testing.T) {
-	files, read := project_files_read(t)
+the_collatz_lexicon_evaluates_loads_and_names_its_output :: proc(t: ^testing.T) {
+	files, read := lexicon_files_read(t)
 	if !read {
 		return
 	}
@@ -312,44 +312,44 @@ the_collatz_project_evaluates_loads_and_names_its_output :: proc(t: ^testing.T) 
 	}
 	bindings: [1]lex_evaluator.Declaration_Binding
 	config := evaluation_config(here, catalog_lex, &bindings)
-	project_lex := string(file_bytes(files, "project.lex"))
+	lexicon_lex := string(file_bytes(files, "lexicon.lex"))
 
 	workspace := application_test_workspace()
 	evaluation: [4096]u8
-	evaluation_length, evaluated := lex_evaluator.declaration_evaluate_to_buffer(workspace, project_lex, "", config, evaluation[:])
-	testing.expect(t, evaluated, "project.lex evaluates")
+	evaluation_length, evaluated := lex_evaluator.declaration_evaluate_to_buffer(workspace, lexicon_lex, "", config, evaluation[:])
+	testing.expect(t, evaluated, "lexicon.lex evaluates")
 	header, output_refusal := declaration_eval.output_validate(evaluation[:evaluation_length])
 	testing.expect_value(t, output_refusal, declaration_eval.Output_Refusal.None)
 	testing.expect_value(t, header.status, declaration_eval.Output_Status.Ok)
 
-	declaration: pr.Project_Declaration
-	testing.expect_value(t, pr.project_declaration_of_evaluation(transmute([]u8)string("collatz"), evaluation[:evaluation_length], &declaration), pr.Project_Refusal.None)
-	testing.expect(t, declaration.project_tree_hash == here, "the source of the project is the tree of its folder")
+	declaration: pr.Lexicon_Declaration
+	testing.expect_value(t, pr.lexicon_declaration_of_evaluation(transmute([]u8)string("collatz"), evaluation[:evaluation_length], &declaration), pr.Lexicon_Refusal.None)
+	testing.expect(t, declaration.lexicon_tree_hash == here, "the source of the lexicon is the tree of its folder")
 
-	state := new(projects_core.Projects_State, context.temp_allocator)
-	table := new(projects_core.Loaded_Projects, context.temp_allocator)
+	state := new(lexicons_core.Lexicons_State, context.temp_allocator)
+	table := new(lexicons_core.Loaded_Lexicons, context.temp_allocator)
 	store := new(pr.Memory_Private_Store, context.temp_allocator)
-	projects_core.state_init(state)
-	projects_core.loaded_projects_init(table, pr.memory_private_store_port(store))
-	count, refusal := projects_core.load_project(table, state, 1, transmute([]u8)string("collatz"), evaluation[:evaluation_length], file_bytes(files, "pins.lex"))
-	testing.expect_value(t, refusal, pr.Project_Refusal.None)
+	lexicons_core.state_init(state)
+	lexicons_core.loaded_lexicons_init(table, pr.memory_private_store_port(store))
+	count, refusal := lexicons_core.load_lexicon(table, state, 1, transmute([]u8)string("collatz"), evaluation[:evaluation_length], file_bytes(files, "pins.lex"))
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
 	testing.expect_value(t, count, 0)
 
-	first, first_ok := output_recipe_hash(t, project_lex, config)
-	again, again_ok := output_recipe_hash(t, project_lex, config)
+	first, first_ok := output_recipe_hash(t, lexicon_lex, config)
+	again, again_ok := output_recipe_hash(t, lexicon_lex, config)
 	testing.expect(t, first_ok && again_ok && first == again, "the same files give the same recipe")
 
 	// Development catalog and release catalog give the exact same recipe hash
 	// because c_compiler and assemble have the same bytes in both images.
 	release_bindings: [1]lex_evaluator.Declaration_Binding
-	from_release, from_release_ok := output_recipe_hash(t, project_lex, evaluation_config(here, release_catalog_lex, &release_bindings))
+	from_release, from_release_ok := output_recipe_hash(t, lexicon_lex, evaluation_config(here, release_catalog_lex, &release_bindings))
 	testing.expect(t, from_release_ok && from_release == first, "catalog.lex and catalog_release.lex give the same collatz recipe hash")
 
 	// One identity: the hash that the evaluator gives is the hash under
 	// which the service registers the recipe of the output, through the
 	// real conversion, and the record names c_builder as builder and
 	// assembler, compiler, host, and source as typed inputs.
-	output_length, output_ok := lex_evaluator.declaration_evaluate_to_buffer(workspace, project_lex, "outputs.default", config, evaluation[:])
+	output_length, output_ok := lex_evaluator.declaration_evaluate_to_buffer(workspace, lexicon_lex, "outputs.default", config, evaluation[:])
 	testing.expect(t, output_ok, "outputs.default evaluates")
 	spec := new(pr.Recipe_Spec, context.temp_allocator)
 	registry := new(recipes_core.Recipe_Registry, context.temp_allocator)
@@ -382,7 +382,7 @@ the_collatz_project_evaluates_loads_and_names_its_output :: proc(t: ^testing.T) 
 	other_here, _ := folder_tree_hash(changed)
 	testing.expect(t, other_here != here, "a changed byte of the source gives another tree")
 	other_bindings: [1]lex_evaluator.Declaration_Binding
-	other, other_ok := output_recipe_hash(t, project_lex, evaluation_config(other_here, catalog_lex, &other_bindings))
+	other, other_ok := output_recipe_hash(t, lexicon_lex, evaluation_config(other_here, catalog_lex, &other_bindings))
 	testing.expect(t, other_ok && other != first, "another source gives another recipe")
 
 	// One changed byte of c_builder, c_compiler, assemble, or host changes the
@@ -390,30 +390,30 @@ the_collatz_project_evaluates_loads_and_names_its_output :: proc(t: ^testing.T) 
 	other_cb_catalog, _, _, _, _, _, other_cb_ok := generated_test_catalogs(t, "c_builder-module-v2", "c_compiler-module", "assemble-module", "host-module")
 	testing.expect(t, other_cb_ok && other_cb_catalog != catalog_lex)
 	other_cb_bindings: [1]lex_evaluator.Declaration_Binding
-	other_cb, other_cb_eval_ok := output_recipe_hash(t, project_lex, evaluation_config(here, other_cb_catalog, &other_cb_bindings))
+	other_cb, other_cb_eval_ok := output_recipe_hash(t, lexicon_lex, evaluation_config(here, other_cb_catalog, &other_cb_bindings))
 	testing.expect(t, other_cb_eval_ok && other_cb != first, "another c_builder gives another recipe")
 
 	other_cc_catalog, _, _, _, _, _, other_cc_ok := generated_test_catalogs(t, "c_builder-module", "c_compiler-module-v2", "assemble-module", "host-module")
 	testing.expect(t, other_cc_ok && other_cc_catalog != catalog_lex)
 	other_cc_bindings: [1]lex_evaluator.Declaration_Binding
-	other_cc, other_cc_eval_ok := output_recipe_hash(t, project_lex, evaluation_config(here, other_cc_catalog, &other_cc_bindings))
+	other_cc, other_cc_eval_ok := output_recipe_hash(t, lexicon_lex, evaluation_config(here, other_cc_catalog, &other_cc_bindings))
 	testing.expect(t, other_cc_eval_ok && other_cc != first, "another c_compiler gives another recipe")
 
 	other_asm_catalog, _, _, _, _, _, other_asm_ok := generated_test_catalogs(t, "c_builder-module", "c_compiler-module", "assemble-module-v2", "host-module")
 	testing.expect(t, other_asm_ok && other_asm_catalog != catalog_lex)
 	other_asm_bindings: [1]lex_evaluator.Declaration_Binding
-	other_asm, other_asm_eval_ok := output_recipe_hash(t, project_lex, evaluation_config(here, other_asm_catalog, &other_asm_bindings))
+	other_asm, other_asm_eval_ok := output_recipe_hash(t, lexicon_lex, evaluation_config(here, other_asm_catalog, &other_asm_bindings))
 	testing.expect(t, other_asm_eval_ok && other_asm != first, "another assemble gives another recipe")
 
 	other_host_catalog, _, _, _, _, _, other_host_ok := generated_test_catalogs(t, "c_builder-module", "c_compiler-module", "assemble-module", "host-module-v2")
 	testing.expect(t, other_host_ok && other_host_catalog != catalog_lex)
 	other_host_bindings: [1]lex_evaluator.Declaration_Binding
-	other_host, other_host_eval_ok := output_recipe_hash(t, project_lex, evaluation_config(here, other_host_catalog, &other_host_bindings))
+	other_host, other_host_eval_ok := output_recipe_hash(t, lexicon_lex, evaluation_config(here, other_host_catalog, &other_host_bindings))
 	testing.expect(t, other_host_eval_ok && other_host != first, "another host gives another recipe")
 }
 
 // application_test_workspace gives an evaluation workspace with the pools
-// of the scale 0, which hold each project of these tests.
+// of the scale 0, which hold each lexicon of these tests.
 @(private)
 application_test_workspace :: proc() -> ^lex_evaluator.Declaration_Workspace {
 	workspace := new(lex_evaluator.Declaration_Workspace, context.temp_allocator)

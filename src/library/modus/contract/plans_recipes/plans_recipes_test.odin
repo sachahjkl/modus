@@ -452,35 +452,35 @@ test_pins_lex_roundtrip_and_adversarial_refusals :: proc(t: ^testing.T) {
 	// Empty pin set round-trips byte-for-byte.
 	buf1: [MAX_PINS_LEX_BYTES]u8
 	buf2: [MAX_PINS_LEX_BYTES]u8
-	parsed: [MAX_PROJECT_PINS]Pin_Entry
+	parsed: [MAX_LEXICON_PINS]Pin_Entry
 
 	empty_written, empty_ref := pins_lex_format(nil, buf1[:])
-	testing.expect_value(t, empty_ref, Project_Refusal.None)
+	testing.expect_value(t, empty_ref, Lexicon_Refusal.None)
 	testing.expect_value(t, string(buf1[:empty_written]), "{\n}\n")
 
 	empty_count, parse_empty_ref := pins_lex_parse(buf1[:empty_written], parsed[:])
-	testing.expect_value(t, parse_empty_ref, Project_Refusal.None)
+	testing.expect_value(t, parse_empty_ref, Lexicon_Refusal.None)
 	testing.expect_value(t, empty_count, 0)
 
 	// Unsorted input pins format canonically sorted by name and round-trip byte-for-byte.
 	pin_z, r_z := pin_entry_make("zeta", make_hash(20), make_hash(21), "main")
 	pin_a, r_a := pin_entry_make("alpha", make_hash(22), make_hash(23))
-	testing.expect_value(t, r_z, Project_Refusal.None)
-	testing.expect_value(t, r_a, Project_Refusal.None)
+	testing.expect_value(t, r_z, Lexicon_Refusal.None)
+	testing.expect_value(t, r_a, Lexicon_Refusal.None)
 
 	unsorted := [2]Pin_Entry{pin_z, pin_a}
 	n1, f_ref1 := pins_lex_format(unsorted[:], buf1[:])
-	testing.expect_value(t, f_ref1, Project_Refusal.None)
+	testing.expect_value(t, f_ref1, Lexicon_Refusal.None)
 
 	p_count, p_ref := pins_lex_parse(buf1[:n1], parsed[:])
-	testing.expect_value(t, p_ref, Project_Refusal.None)
+	testing.expect_value(t, p_ref, Lexicon_Refusal.None)
 	testing.expect_value(t, p_count, 2)
 	testing.expect_value(t, string(parsed[0].name_bytes[:parsed[0].name_length]), "alpha")
 	testing.expect_value(t, string(parsed[1].name_bytes[:parsed[1].name_length]), "zeta")
 	testing.expect_value(t, string(parsed[1].upstream_ref_bytes[:parsed[1].upstream_ref_length]), "main")
 
 	n2, f_ref2 := pins_lex_format(parsed[:p_count], buf2[:])
-	testing.expect_value(t, f_ref2, Project_Refusal.None)
+	testing.expect_value(t, f_ref2, Lexicon_Refusal.None)
 	testing.expect_value(t, string(buf1[:n1]), string(buf2[:n2]))
 
 	// Adversarial pins.lex parser refusals.
@@ -492,46 +492,46 @@ test_pins_lex_roundtrip_and_adversarial_refusals :: proc(t: ^testing.T) {
 	// Duplicate pin name.
 	dup_text := "{\n  a = { tree = " + GOOD_H1 + ", source = " + GOOD_H2 + " },\n  a = { tree = " + GOOD_H2 + ", source = " + GOOD_H1 + " },\n}\n"
 	_, ref := pins_lex_parse(transmute([]u8)dup_text, parsed[:])
-	testing.expect_value(t, ref, Project_Refusal.Duplicate_Pin)
+	testing.expect_value(t, ref, Lexicon_Refusal.Duplicate_Pin)
 
 	// Path traversal pin name.
 	trav_text := "{\n  ../evil = { tree = " + GOOD_H1 + ", source = " + GOOD_H2 + " },\n}\n"
 	_, ref = pins_lex_parse(transmute([]u8)trav_text, parsed[:])
-	testing.expect_value(t, ref, Project_Refusal.Invalid_Pin_Name)
+	testing.expect_value(t, ref, Lexicon_Refusal.Invalid_Pin_Name)
 
 	// Reserved Lex keyword pin name.
 	kw_text := "{\n  let = { tree = " + GOOD_H1 + ", source = " + GOOD_H2 + " },\n}\n"
 	_, ref = pins_lex_parse(transmute([]u8)kw_text, parsed[:])
-	testing.expect_value(t, ref, Project_Refusal.Invalid_Pin_Name)
+	testing.expect_value(t, ref, Lexicon_Refusal.Invalid_Pin_Name)
 
 	// Uppercase hex hash literal refused.
 	upper_text := "{\n  a = { tree = " + UPPER_H + ", source = " + GOOD_H2 + " },\n}\n"
 	_, ref = pins_lex_parse(transmute([]u8)upper_text, parsed[:])
-	testing.expect_value(t, ref, Project_Refusal.Invalid_Hash_Literal)
+	testing.expect_value(t, ref, Lexicon_Refusal.Invalid_Hash_Literal)
 
 	// Zero hash literal refused.
 	zero_text := "{\n  a = { tree = " + ZERO_H + ", source = " + GOOD_H2 + " },\n}\n"
 	_, ref = pins_lex_parse(transmute([]u8)zero_text, parsed[:])
-	testing.expect_value(t, ref, Project_Refusal.Zero_Hash)
+	testing.expect_value(t, ref, Lexicon_Refusal.Zero_Hash)
 
 	// Missing source field refused.
 	missing_text := "{\n  a = { tree = " + GOOD_H1 + " },\n}\n"
 	_, ref = pins_lex_parse(transmute([]u8)missing_text, parsed[:])
-	testing.expect_value(t, ref, Project_Refusal.Missing_Field)
+	testing.expect_value(t, ref, Lexicon_Refusal.Missing_Field)
 
 	// Unknown field refused.
 	unk_text := "{\n  a = { tree = " + GOOD_H1 + ", source = " + GOOD_H2 + ", extra = \"x\" },\n}\n"
 	_, ref = pins_lex_parse(transmute([]u8)unk_text, parsed[:])
-	testing.expect_value(t, ref, Project_Refusal.Unknown_Field)
+	testing.expect_value(t, ref, Lexicon_Refusal.Unknown_Field)
 
 	// Trailing garbage refused.
 	trail_text := "{\n}\nextra"
 	_, ref = pins_lex_parse(transmute([]u8)trail_text, parsed[:])
-	testing.expect_value(t, ref, Project_Refusal.Trailing_Tokens)
+	testing.expect_value(t, ref, Lexicon_Refusal.Trailing_Tokens)
 }
 
 @(test)
-test_source_resolver_and_project_development_contracts :: proc(t: ^testing.T) {
+test_source_resolver_and_lexicon_development_contracts :: proc(t: ^testing.T) {
 	// Source resolver request/response validation.
 	req := Source_Resolver_Request {
 		action_word        = u64(Source_Resolver_Action.Fetch),
@@ -545,18 +545,18 @@ test_source_resolver_and_project_development_contracts :: proc(t: ^testing.T) {
 	copy(req.allowed_host_bytes[:], "code.example.org")
 	req.allowed_host_length = u16(len("code.example.org"))
 
-	testing.expect_value(t, source_resolver_request_validate(&req), Project_Refusal.None)
+	testing.expect_value(t, source_resolver_request_validate(&req), Lexicon_Refusal.None)
 
 	// Host mismatch (SSRF attempt) refused.
 	bad_host_req := req
 	copy(bad_host_req.allowed_host_bytes[:], "other.example.org")
 	bad_host_req.allowed_host_length = u16(len("other.example.org"))
-	testing.expect_value(t, source_resolver_request_validate(&bad_host_req), Project_Refusal.Host_Mismatch)
+	testing.expect_value(t, source_resolver_request_validate(&bad_host_req), Lexicon_Refusal.Host_Mismatch)
 
 	// Fetch without expected_tree_hash refused.
 	no_hash_fetch := req
 	no_hash_fetch.expected_tree_hash = {}
-	testing.expect_value(t, source_resolver_request_validate(&no_hash_fetch), Project_Refusal.Zero_Hash)
+	testing.expect_value(t, source_resolver_request_validate(&no_hash_fetch), Lexicon_Refusal.Zero_Hash)
 
 	// Fetch response with wrong tree hash refused.
 	resp := Source_Resolver_Response {
@@ -564,144 +564,144 @@ test_source_resolver_and_project_development_contracts :: proc(t: ^testing.T) {
 		source_module_hash = req.source_module_hash,
 		resolved_tree_hash = make_hash(32), // mismatches 31
 	}
-	testing.expect_value(t, source_resolver_response_validate(&req, &resp), Project_Refusal.Hash_Mismatch)
+	testing.expect_value(t, source_resolver_response_validate(&req, &resp), Lexicon_Refusal.Hash_Mismatch)
 
 	resp.resolved_tree_hash = req.expected_tree_hash
-	testing.expect_value(t, source_resolver_response_validate(&req, &resp), Project_Refusal.None)
+	testing.expect_value(t, source_resolver_response_validate(&req, &resp), Lexicon_Refusal.None)
 
-	// Project development spec validation: undeclared store and rights escalation refused.
-	caller_store_ro, _ := project_development_store_make("kernel_src", .Read_Only)
-	caller_store_rw, _ := project_development_store_make("scratch", .Read_Write)
-	caller_stores := [2]Project_Development_Store{caller_store_ro, caller_store_rw}
+	// Lexicon development spec validation: undeclared store and rights escalation refused.
+	caller_store_ro, _ := lexicon_development_store_make("kernel_src", .Read_Only)
+	caller_store_rw, _ := lexicon_development_store_make("scratch", .Read_Write)
+	caller_stores := [2]Lexicon_Development_Store{caller_store_ro, caller_store_rw}
 
-	spec := Project_Development_Spec {
-		project_tree_hash = make_hash(40),
+	spec := Lexicon_Development_Spec {
+		lexicon_tree_hash = make_hash(40),
 		principal         = 0,
 		module_count      = 1,
 		store_count       = 1,
 	}
-	spec.modules[0], _ = project_development_module_make("odin", make_hash(41))
-	spec.stores[0], _ = project_development_store_make("kernel_src", .Read_Only)
+	spec.modules[0], _ = lexicon_development_module_make("odin", make_hash(41))
+	spec.stores[0], _ = lexicon_development_store_make("kernel_src", .Read_Only)
 
-	ref, _ := project_development_spec_validate(&spec, caller_stores[:])
-	testing.expect_value(t, ref, Project_Refusal.None)
+	ref, _ := lexicon_development_spec_validate(&spec, caller_stores[:])
+	testing.expect_value(t, ref, Lexicon_Refusal.None)
 
 	// Narrowing Read_Write -> Read_Only is allowed.
-	spec.stores[0], _ = project_development_store_make("scratch", .Read_Only)
-	ref, _ = project_development_spec_validate(&spec, caller_stores[:])
-	testing.expect_value(t, ref, Project_Refusal.None)
+	spec.stores[0], _ = lexicon_development_store_make("scratch", .Read_Only)
+	ref, _ = lexicon_development_spec_validate(&spec, caller_stores[:])
+	testing.expect_value(t, ref, Lexicon_Refusal.None)
 
 	// Escalating Read_Only -> Read_Write is refused.
-	spec.stores[0], _ = project_development_store_make("kernel_src", .Read_Write)
-	ref, _ = project_development_spec_validate(&spec, caller_stores[:])
-	testing.expect_value(t, ref, Project_Refusal.Store_Rights_Exceeded)
+	spec.stores[0], _ = lexicon_development_store_make("kernel_src", .Read_Write)
+	ref, _ = lexicon_development_spec_validate(&spec, caller_stores[:])
+	testing.expect_value(t, ref, Lexicon_Refusal.Store_Rights_Exceeded)
 
 	// Undeclared store is refused.
-	spec.stores[0], _ = project_development_store_make("secret_keys", .Read_Only)
-	ref, _ = project_development_spec_validate(&spec, caller_stores[:])
-	testing.expect_value(t, ref, Project_Refusal.Undeclared_Store)
+	spec.stores[0], _ = lexicon_development_store_make("secret_keys", .Read_Only)
+	ref, _ = lexicon_development_spec_validate(&spec, caller_stores[:])
+	testing.expect_value(t, ref, Lexicon_Refusal.Undeclared_Store)
 }
 
 @(test)
-test_project_development_spec_edges_hash_and_grant_diff :: proc(t: ^testing.T) {
-	// Nil and zero project tree hash refused.
-	ref, _ := project_development_spec_validate_structure(nil)
-	testing.expect_value(t, ref, Project_Refusal.Zero_Hash)
+test_lexicon_development_spec_edges_hash_and_grant_diff :: proc(t: ^testing.T) {
+	// Nil and zero lexicon tree hash refused.
+	ref, _ := lexicon_development_spec_validate_structure(nil)
+	testing.expect_value(t, ref, Lexicon_Refusal.Zero_Hash)
 
-	empty_development := Project_Development_Spec{project_tree_hash = make_hash(60), principal = 1}
-	ref, _ = project_development_spec_validate_structure(&empty_development)
-	testing.expect_value(t, ref, Project_Refusal.Empty_Development)
+	empty_development := Lexicon_Development_Spec{lexicon_tree_hash = make_hash(60), principal = 1}
+	ref, _ = lexicon_development_spec_validate_structure(&empty_development)
+	testing.expect_value(t, ref, Lexicon_Refusal.Empty_Development)
 
 	// Bounds: module_count and store_count past max refused.
 	too_many_mods := empty_development
 	too_many_mods.module_count = MAX_DEVELOPMENT_MODULES + 1
-	ref, _ = project_development_spec_validate_structure(&too_many_mods)
-	testing.expect_value(t, ref, Project_Refusal.Too_Many_Modules)
+	ref, _ = lexicon_development_spec_validate_structure(&too_many_mods)
+	testing.expect_value(t, ref, Lexicon_Refusal.Too_Many_Modules)
 
 	too_many_stores := empty_development
 	too_many_stores.store_count = MAX_DEVELOPMENT_STORES + 1
-	ref, _ = project_development_spec_validate_structure(&too_many_stores)
-	testing.expect_value(t, ref, Project_Refusal.Too_Many_Stores)
+	ref, _ = lexicon_development_spec_validate_structure(&too_many_stores)
+	testing.expect_value(t, ref, Lexicon_Refusal.Too_Many_Stores)
 
 	// Duplicate module names refused.
-	dup_mods := Project_Development_Spec{project_tree_hash = make_hash(61), principal = 1, module_count = 2}
-	dup_mods.modules[0], _ = project_development_module_make("odin", make_hash(62))
-	dup_mods.modules[1], _ = project_development_module_make("odin", make_hash(63))
+	dup_mods := Lexicon_Development_Spec{lexicon_tree_hash = make_hash(61), principal = 1, module_count = 2}
+	dup_mods.modules[0], _ = lexicon_development_module_make("odin", make_hash(62))
+	dup_mods.modules[1], _ = lexicon_development_module_make("odin", make_hash(63))
 	bad_idx: u32
-	ref, bad_idx = project_development_spec_validate_structure(&dup_mods)
-	testing.expect_value(t, ref, Project_Refusal.Duplicate_Module)
+	ref, bad_idx = lexicon_development_spec_validate_structure(&dup_mods)
+	testing.expect_value(t, ref, Lexicon_Refusal.Duplicate_Module)
 	testing.expect_value(t, bad_idx, u32(1))
 
 	// Duplicate store names refused.
-	dup_stores := Project_Development_Spec{project_tree_hash = make_hash(61), principal = 1, store_count = 2}
-	dup_stores.stores[0], _ = project_development_store_make("kernel", .Read_Only)
-	dup_stores.stores[1], _ = project_development_store_make("kernel", .Read_Write)
-	ref, bad_idx = project_development_spec_validate_structure(&dup_stores)
-	testing.expect_value(t, ref, Project_Refusal.Duplicate_Store)
+	dup_stores := Lexicon_Development_Spec{lexicon_tree_hash = make_hash(61), principal = 1, store_count = 2}
+	dup_stores.stores[0], _ = lexicon_development_store_make("kernel", .Read_Only)
+	dup_stores.stores[1], _ = lexicon_development_store_make("kernel", .Read_Write)
+	ref, bad_idx = lexicon_development_spec_validate_structure(&dup_stores)
+	testing.expect_value(t, ref, Lexicon_Refusal.Duplicate_Store)
 	testing.expect_value(t, bad_idx, u32(1))
 
 	// Unknown store rights words (0, 3, max(u64)) refused.
 	for bad_word in ([?]u64{0, 3, max(u64)}) {
-		bad_rights := Project_Development_Spec{project_tree_hash = make_hash(61), principal = 1, store_count = 1}
-		bad_rights.stores[0], _ = project_development_store_make("kernel", .Read_Only)
+		bad_rights := Lexicon_Development_Spec{lexicon_tree_hash = make_hash(61), principal = 1, store_count = 1}
+		bad_rights.stores[0], _ = lexicon_development_store_make("kernel", .Read_Only)
 		bad_rights.stores[0].rights_word = bad_word
-		ref, _ = project_development_spec_validate_structure(&bad_rights)
-		testing.expect_value(t, ref, Project_Refusal.Bad_Store_Rights)
+		ref, _ = lexicon_development_spec_validate_structure(&bad_rights)
+		testing.expect_value(t, ref, Lexicon_Refusal.Bad_Store_Rights)
 	}
 
 	// Canonical hash is order-independent over modules and stores.
-	spec_a := Project_Development_Spec{project_tree_hash = make_hash(64), principal = 2, module_count = 2, store_count = 2}
-	spec_a.modules[0], _ = project_development_module_make("odin", make_hash(65))
-	spec_a.modules[1], _ = project_development_module_make("nasm", make_hash(66))
-	spec_a.stores[0], _ = project_development_store_make("kernel", .Read_Write)
-	spec_a.stores[1], _ = project_development_store_make("docs", .Read_Only)
+	spec_a := Lexicon_Development_Spec{lexicon_tree_hash = make_hash(64), principal = 2, module_count = 2, store_count = 2}
+	spec_a.modules[0], _ = lexicon_development_module_make("odin", make_hash(65))
+	spec_a.modules[1], _ = lexicon_development_module_make("nasm", make_hash(66))
+	spec_a.stores[0], _ = lexicon_development_store_make("kernel", .Read_Write)
+	spec_a.stores[1], _ = lexicon_development_store_make("docs", .Read_Only)
 
-	spec_b := Project_Development_Spec{project_tree_hash = make_hash(64), principal = 2, module_count = 2, store_count = 2}
+	spec_b := Lexicon_Development_Spec{lexicon_tree_hash = make_hash(64), principal = 2, module_count = 2, store_count = 2}
 	spec_b.modules[0] = spec_a.modules[1]
 	spec_b.modules[1] = spec_a.modules[0]
 	spec_b.stores[0] = spec_a.stores[1]
 	spec_b.stores[1] = spec_a.stores[0]
 
-	hash_a, href_a := project_development_spec_hash(&spec_a)
-	hash_b, href_b := project_development_spec_hash(&spec_b)
-	testing.expect_value(t, href_a, Project_Refusal.None)
-	testing.expect_value(t, href_b, Project_Refusal.None)
+	hash_a, href_a := lexicon_development_spec_hash(&spec_a)
+	hash_b, href_b := lexicon_development_spec_hash(&spec_b)
+	testing.expect_value(t, href_a, Lexicon_Refusal.None)
+	testing.expect_value(t, href_b, Lexicon_Refusal.None)
 	testing.expect_value(t, hash_a, hash_b)
 
 	// Grant diff: covered session needs no consent; missing module or widened store requires consent.
-	session_mods := [2]Project_Development_Module{spec_a.modules[0], spec_a.modules[1]}
-	session_stores := [2]Project_Development_Store{spec_a.stores[0], spec_a.stores[1]}
-	diff_cov, dref := project_development_grant_diff(&spec_a, session_stores[:], session_mods[:])
-	testing.expect_value(t, dref, Project_Refusal.None)
+	session_mods := [2]Lexicon_Development_Module{spec_a.modules[0], spec_a.modules[1]}
+	session_stores := [2]Lexicon_Development_Store{spec_a.stores[0], spec_a.stores[1]}
+	diff_cov, dref := lexicon_development_grant_diff(&spec_a, session_stores[:], session_mods[:])
+	testing.expect_value(t, dref, Lexicon_Refusal.None)
 	testing.expect(t, !diff_cov.needs_consent, "already covered grants need no consent")
 	testing.expect_value(t, diff_cov.added_module_count, u32(0))
 	testing.expect_value(t, diff_cov.added_store_count, u32(0))
 
 	// Missing second module and read-only store instead of read-write triggers consent.
-	partial_mods := [1]Project_Development_Module{spec_a.modules[0]}
-	partial_store, _ := project_development_store_make("kernel", .Read_Only)
-	partial_stores := [1]Project_Development_Store{partial_store}
-	diff_add, dref_add := project_development_grant_diff(&spec_a, partial_stores[:], partial_mods[:])
-	testing.expect_value(t, dref_add, Project_Refusal.None)
+	partial_mods := [1]Lexicon_Development_Module{spec_a.modules[0]}
+	partial_store, _ := lexicon_development_store_make("kernel", .Read_Only)
+	partial_stores := [1]Lexicon_Development_Store{partial_store}
+	diff_add, dref_add := lexicon_development_grant_diff(&spec_a, partial_stores[:], partial_mods[:])
+	testing.expect_value(t, dref_add, Lexicon_Refusal.None)
 	testing.expect(t, diff_add.needs_consent, "extra module and widened/missing stores must require consent")
 	testing.expect_value(t, diff_add.added_module_count, u32(1))
 	testing.expect_value(t, diff_add.added_store_count, u32(2))
 
-	// Declaration derivation: nil/zero refused as Unknown_Project; explicit empty development refused as Empty_Development.
-	_, decl_ref := project_development_spec_from_declaration(nil, 0)
-	testing.expect_value(t, decl_ref, Project_Refusal.Unknown_Project)
+	// Declaration derivation: nil/zero refused as Unknown_Lexicon; explicit empty development refused as Empty_Development.
+	_, decl_ref := lexicon_development_spec_from_declaration(nil, 0)
+	testing.expect_value(t, decl_ref, Lexicon_Refusal.Unknown_Lexicon)
 
-	empty_decl := Project_Declaration{project_tree_hash = make_hash(67), has_development_field = true}
-	_, decl_ref = project_development_spec_from_declaration(&empty_decl, 0)
-	testing.expect_value(t, decl_ref, Project_Refusal.Empty_Development)
+	empty_decl := Lexicon_Declaration{lexicon_tree_hash = make_hash(67), has_development_field = true}
+	_, decl_ref = lexicon_development_spec_from_declaration(&empty_decl, 0)
+	testing.expect_value(t, decl_ref, Lexicon_Refusal.Empty_Development)
 
 	// Omitting the development field falls back to output builders + source store (Read_Write).
-	fallback_decl := Project_Declaration{project_tree_hash = make_hash(68), has_development_field = false, builder_module_count = 1, has_source_store = true}
-	fallback_decl.builder_modules[0], _ = project_development_module_make("odin", make_hash(69))
+	fallback_decl := Lexicon_Declaration{lexicon_tree_hash = make_hash(68), has_development_field = false, builder_module_count = 1, has_source_store = true}
+	fallback_decl.builder_modules[0], _ = lexicon_development_module_make("odin", make_hash(69))
 	copy(fallback_decl.source_store_bytes[:], "kernel")
 	fallback_decl.source_store_length = u8(len("kernel"))
-	fb_spec, fb_ref := project_development_spec_from_declaration(&fallback_decl, 3)
-	testing.expect_value(t, fb_ref, Project_Refusal.None)
+	fb_spec, fb_ref := lexicon_development_spec_from_declaration(&fallback_decl, 3)
+	testing.expect_value(t, fb_ref, Lexicon_Refusal.None)
 	testing.expect_value(t, fb_spec.module_count, u32(1))
 	testing.expect_value(t, fb_spec.store_count, u32(1))
 	testing.expect_value(t, fb_spec.stores[0].rights_word, u64(Plan_Store_Rights.Read_Write))

@@ -148,7 +148,7 @@ lexicon {
 
 ### The reader
 
-- **The fields are known fields of the record of a lexicon.** `project_declaration_of_evaluation` (`src/library/modus/contract/plans_recipes/service_records.odin`) keeps `source` and `development`, skips `inputs` and `outputs`, and reads each field of the metadata with its refusals. A field that it does not know stays refused with `Unknown_Field`.
+- **The fields are known fields of the record of a lexicon.** `lexicon_declaration_of_evaluation` (`src/library/modus/contract/plans_recipes/service_records.odin`) keeps `source` and `development`, skips `inputs` and `outputs`, and reads each field of the metadata with its refusals. A field that it does not know stays refused with `Unknown_Field`.
 - **A required field that is absent** is refused with `Missing_Field` and its name: `about` and `license`.
 - **The paths are checked by the service `lexicons`**, which holds the tree: at `lexicons.update`, at `lexicons.new` and at each read of a lexicon by the service. A path with no file is `Path_Absent` with the path.
 
@@ -212,4 +212,4 @@ lexicon {
 
 ## State
 
-Left: each layer above. Today the reader of a project refuses each field other than `source`, `development`, `inputs` and `outputs` with `Unknown_Field`, and no command writes the bill of materials of a lexicon: `modustool sbom` writes the one of modus ([../infrastructure/software_bill_of_materials.md](../infrastructure/software_bill_of_materials.md)).
+Left: each layer above. Today the reader of a lexicon refuses each field other than `source`, `development`, `inputs` and `outputs` with `Unknown_Field`, and no command writes the bill of materials of a lexicon: `modustool sbom` writes the one of modus ([../infrastructure/software_bill_of_materials.md](../infrastructure/software_bill_of_materials.md)).

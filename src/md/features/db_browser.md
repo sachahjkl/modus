@@ -1,6 +1,6 @@
 # The SQLite module and the database browser
 
-The system holds no SQLite in its boot image or its base libraries ([`docs/PROPERTIES.md`](../../../docs/PROPERTIES.md), "12. Module metadata in flat tables, read through functions"). A process that needs SQL brings SQLite as an outside module of its own. This file records the typed, store-backed contract of `sqlite` (`src/outside/c_programs/sqlite/`) and the design of `db_browser` (`src/outside/projects/db_browser/`), an outside GUI application that browses and edits SQLite databases over the copy-on-write storage service.
+The system holds no SQLite in its boot image or its base libraries ([`docs/PROPERTIES.md`](../../../docs/PROPERTIES.md), "12. Module metadata in flat tables, read through functions"). A process that needs SQL brings SQLite as an outside module of its own. This file records the typed, store-backed contract of `sqlite` (`src/outside/c_programs/sqlite/`) and the design of `db_browser` (`src/outside/lexicons/db_browser/`), an outside GUI application that browses and edits SQLite databases over the copy-on-write storage service.
 
 ## Purpose
 
@@ -11,7 +11,7 @@ The system holds no SQLite in its boot image or its base libraries ([`docs/PROPE
 
 ## Constraints
 
-- **No ambient SQLite in the system.** `sqlite` stays in `src/outside/c_programs/sqlite/` and `db_browser` stays in `src/outside/projects/db_browser/`, outside `src/modules/` and outside the boot image.
+- **No ambient SQLite in the system.** `sqlite` stays in `src/outside/c_programs/sqlite/` and `db_browser` stays in `src/outside/lexicons/db_browser/`, outside `src/modules/` and outside the boot image.
 - **Strict `.Read_Only_After_Load`.** `sqlite` stays `library: no` so its VFS function-pointer tables stay read-only after load.
 - **Zero dangling `Bytes` pointers across calls.** A `Bytes` or `Table` parameter ends when its export returns ([`docs/MODULE_CONTRACT.md`](../../../docs/MODULE_CONTRACT.md), "Tables and bytes as parameters"). No pointer into a caller-lent `Bytes` buffer can survive past return.
 - **No RAM-to-storage divergence.** A multi-statement failure never leaves uncommitted dirty pages unsynced against the store, and `VACUUM` or shrink clamps dirty ranges to the new file size before `storage.set_size` and `storage.commit`.
@@ -51,16 +51,16 @@ The system holds no SQLite in its boot image or its base libraries ([`docs/PROPE
 7. `session_close(database)`: closes SQLite, shuts down `memsys5`, and clears session state.
 8. `version_number()`: returns `sqlite3_libversion_number()`.
 
-### 2. The `db_browser` GUI application (`src/outside/projects/db_browser/`)
+### 2. The `db_browser` GUI application (`src/outside/lexicons/db_browser/`)
 
-`db_browser` is a Lex project (`project.lex`, `pins.lex`, `module.txt`) built as an outside Odin module importing `drawing` and `text_rendering`. Its pure state machine, grid formatter, off-thread sorter, SQL helpers, and layout checks live in the freestanding subpackage `core/` with full host tests.
+`db_browser` is a Lex lexicon (`lexicon.lex`, `pins.lex`, `module.txt`) built as an outside Odin module importing `drawing` and `text_rendering`. Its pure state machine, grid formatter, off-thread sorter, SQL helpers, and layout checks live in the freestanding subpackage `core/` with full host tests.
 
 **Two-thread architecture and budget.**
 
 - `MODULE_BUDGET`: `working_memory_pages = 4096` (16 MiB: 10 MiB for the isolated `sqlite` child call host plus 6 MiB for UI snapshots, editor arenas, and database buffer), `processes = 2` (within `disk_process.LARGEST_BUDGET.processes = 2`), `threads = 3` (UI thread, worker thread, and 1 thread for the `sqlite_host` child, within `disk_process.LARGEST_BUDGET.threads = 4`), `window_width = 1280`, `window_height = 960`.
 - **UI thread (`main.odin`)**: owns `display.Window`, `interface.Window_Memory`, `modus:layout` (`Box_Tree`, `Element_Tokens`, `Split_Pane`), `text_model` SQL editor with clipboard (`Ctrl+C/X/V`), and `interface.Action_Bar_State` (`Run` `Ctrl+Enter`, `Open store` `Ctrl+O`, `Versions` `Ctrl+H`, `Refresh` `Ctrl+R`). Registers `interface.element_name` for `"sql editor"` and each visible column header (`"column <name>"`). Renders only visible viewport rows from an immutable double-buffered `Result_Snapshot`.
 - **Worker thread (`worker.odin`)**: owns `storage.Client`, runs `sqlite.module` inside a zero-grant child call host (`host`) loaded either from the boot image when `GRANT_IMAGE` is present or from `"host.module"` and `"sqlite.module"` in its private store `disk-db_browser` when running as a disk process with only `allow("db_browser", "store")`. Executes queries, sorts rows off-thread (emitting the `Query_Sorted` log fact), formats cells into the inactive `Result_Snapshot`, streams dirty 4 KiB page runs via `storage.write_range` + `storage.set_size` + `storage.commit`, lists/previews/restores CoW versions, asks the trusted display to open the store picker (`powerbox_pick_store`) on `Ctrl+O`, and wakes the UI thread through `system.Event` (`Word_Wake`).
-- **Lex project (`project.lex`)**: declares a Lex v3 `project { ... }` with `let`, `here()`, typed size units (`2 MiB`, `4 MiB`), strict `with` override, `outputs.default = recipe(catalog.modules.host, release_build)`, and least-privilege `store("db_browser", .read, .write)` so `recipes.build_project("db_browser", "prefer_cache")` resolves deterministically against signed remote object cache realisations.
+- **Lex lexicon (`lexicon.lex`)**: declares a Lex v3 `lexicon { ... }` with `let`, `here()`, typed size units (`2 MiB`, `4 MiB`), strict `with` override, `outputs.default = recipe(catalog.modules.host, release_build)`, and least-privilege `store("db_browser", .read, .write)` so `recipes.build_lexicon("db_browser", "prefer_cache")` resolves deterministically against signed remote object cache realisations.
 
 **Layout and interaction.**
 
@@ -87,4 +87,4 @@ The system holds no SQLite in its boot image or its base libraries ([`docs/PROPE
 
 ## State
 
-Built: the typed `sqlite` module (`src/outside/c_programs/sqlite/`), real SQLite 3.54.1 host tests covering edge and refusal cases, the `db_browser` outside Lex project (`src/outside/projects/db_browser/`) loading `"host.module"` and `"sqlite.module"` from `disk-db_browser` without `GRANT_IMAGE`, and the `modustool film tutorial` scenario with QUIC cache substitution. Left: receiving a granted `Store_Share` handle from the root service to switch and reload `main.db` after `Ctrl+O` opens the store picker.
+Built: the typed `sqlite` module (`src/outside/c_programs/sqlite/`), real SQLite 3.54.1 host tests covering edge and refusal cases, the `db_browser` outside Lex lexicon (`src/outside/lexicons/db_browser/`) loading `"host.module"` and `"sqlite.module"` from `disk-db_browser` without `GRANT_IMAGE`, and the `modustool film tutorial` scenario with QUIC cache substitution. Left: receiving a granted `Store_Share` handle from the root service to switch and reload `main.db` after `Ctrl+O` opens the store picker.

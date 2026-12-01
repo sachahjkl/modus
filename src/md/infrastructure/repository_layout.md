@@ -54,7 +54,7 @@ resources/                     the sources of the resources of the boot image, w
 secrets/                       the keys of the publisher, encrypted with sops
 .github/                       the workflows of the releases and of the site
 .project/                      the card of the project
-flake.nix  flake.lock  project.lex  pins.lex  .sops.yaml  AGENTS.md  README.md  LICENSE
+flake.nix  flake.lock  lexicon.lex  pins.lex  .sops.yaml  AGENTS.md  README.md  LICENSE
 build/                         the output, which git ignores
 ```
 
@@ -66,7 +66,7 @@ build/                         the output, which git ignores
 - **`resources/`.** A resource is not written here: the tool converts it from a source of another party (a font, a pointer theme) or from the mark, and each has its license.
 - **`secrets/`, `.sops.yaml`, `.github/`, `.project/`.** The keys of a release, the workflows that the host of the repository runs, and the card that the host shows. A tool of the host reads each at its fixed place.
 - **`flake.nix`, `AGENTS.md`, `README.md`, `LICENSE`.** The entry points of a repository are at its root.
-- **`project.lex`, `pins.lex`.** The declaration of the external inputs and their pins are at the root of a project, where `projects.update` reads them ([host_pins.md](host_pins.md)).
+- **`lexicon.lex`, `pins.lex`.** The declaration of the external inputs and their pins are at the root of a lexicon, where `lexicons.update` reads them ([host_pins.md](host_pins.md)).
 
 `src/md` is under `src` because the intent is kept near the code that it explains.
 

@@ -21,8 +21,8 @@ TEST_ODIN_CORE_DISK :: foundation.BUILD_FOLDER + "/test_odin_core_disk.img"
 TEST_OUTPUT_ODIN_CORE :: foundation.BUILD_FOLDER + "/test_output_odin_core.txt"
 TEST_ODIN_CORE_OUT :: foundation.BUILD_FOLDER + "/odin_core_modules"
 
-CORE_PROBE_SOURCE :: "src/outside/projects/core_probe"
-CORE_PROBE_PANIC_SOURCE :: "src/outside/projects/core_probe_panic"
+CORE_PROBE_SOURCE :: "src/outside/lexicons/core_probe"
+CORE_PROBE_PANIC_SOURCE :: "src/outside/lexicons/core_probe_panic"
 
 @(private = "file")
 odin_core_build_probe :: proc(tool_path, system_folder, source_folder, name: string) -> (mod_file: []u8, dbg_file: []u8, ok: bool) {

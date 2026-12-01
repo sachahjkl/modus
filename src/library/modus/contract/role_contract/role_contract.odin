@@ -50,7 +50,7 @@ Role :: enum u64 {
 	Tpm            = 14,
 	Remote_Display = 15,
 	Plans          = 16,
-	Projects       = 17,
+	Lexicons       = 17,
 	Recipes        = 18,
 	Powerbox       = 19,
 	Disk_Processes = 20,
@@ -249,7 +249,7 @@ DEFAULT_HOLDER_NAMES := [Role]string {
 	.Tpm            = "tpm",
 	.Remote_Display = "remote_display",
 	.Plans          = "plans",
-	.Projects       = "projects",
+	.Lexicons       = "lexicons",
 	.Recipes        = "recipes",
 	.Powerbox       = "powerbox",
 	.Disk_Processes = "disk_processes",
@@ -308,8 +308,8 @@ role_properties :: proc "contextless" (role: Role) -> Role_Properties {
 		return {scope = .Machine, trust_path = .Ordinary, allows_multiple_holders = false, name = "remote_display"}
 	case .Plans:
 		return {scope = .Machine, trust_path = .Ordinary, allows_multiple_holders = false, name = "plans"}
-	case .Projects:
-		return {scope = .Machine, trust_path = .Ordinary, allows_multiple_holders = false, name = "projects"}
+	case .Lexicons:
+		return {scope = .Machine, trust_path = .Ordinary, allows_multiple_holders = false, name = "lexicons"}
 	case .Recipes:
 		return {scope = .Machine, trust_path = .Ordinary, allows_multiple_holders = false, name = "recipes"}
 	case .Powerbox:

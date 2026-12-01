@@ -45,27 +45,27 @@ pins_print_usage :: proc() {
 // pins_check_command is the check that modustool check static runs: no
 // network, the two files of the root only.
 pins_check_command :: proc() -> bool {
-	project_text, project_read := foundation.read_text_file(PROJECT_FILE)
+	lexicon_text, lexicon_read := foundation.read_text_file(LEXICON_FILE)
 	pins_text, pins_text_read := foundation.read_text_file(PINS_FILE)
-	if !project_read || !pins_text_read {
+	if !lexicon_read || !pins_text_read {
 		return false
 	}
-	inputs, _, problem := pins_check(project_text, pins_text)
+	inputs, _, problem := pins_check(lexicon_text, pins_text)
 	if problem.refusal != .None {
 		fmt.eprintfln("modustool: %s", problem_sentence(problem))
 		return false
 	}
-	foundation.test_passed_print("pins: project.lex and pins.lex agree, %d declared and pinned", len(inputs))
+	foundation.test_passed_print("pins: lexicon.lex and pins.lex agree, %d declared and pinned", len(inputs))
 	return true
 }
 
 @(private = "file")
 pins_update_command :: proc(only: string) -> bool {
-	project_text, project_read := foundation.read_text_file(PROJECT_FILE)
-	if !project_read {
+	lexicon_text, lexicon_read := foundation.read_text_file(LEXICON_FILE)
+	if !lexicon_read {
 		return false
 	}
-	inputs, problem := declared_inputs_read(project_text)
+	inputs, problem := declared_inputs_read(lexicon_text)
 	if problem.refusal != .None {
 		fmt.eprintfln("modustool: %s", problem_sentence(problem))
 		return false
@@ -105,7 +105,7 @@ pins_update_command :: proc(only: string) -> bool {
 	}
 	for old in before {
 		if _, declared := input_named(inputs, old.name); !declared {
-			fmt.printfln("%s: removed, project.lex declares it no more", old.name)
+			fmt.printfln("%s: removed, lexicon.lex declares it no more", old.name)
 		}
 	}
 	for input in inputs {

@@ -1,4 +1,4 @@
-// Host tests for the tutorial film scenario, placeholder expansion, project
+// Host tests for the tutorial film scenario, placeholder expansion, lexicon
 // tree hashing + recipe evaluation, peer cache UDP forwarder, and signed QUIC
 // cache seeding.
 package machine
@@ -88,18 +88,18 @@ tutorial_film_expands_placeholders_and_refuses_missing_bindings :: proc(t: ^test
 	}
 }
 
-// The real db_browser project folder hashes deterministically under MODTREE2
-// and its Lex v3 project.lex (with let, here(), typed units, with, recipe, and
+// The real db_browser lexicon folder hashes deterministically under MODTREE2
+// and its Lex v3 lexicon.lex (with let, here(), typed units, with, recipe, and
 // store) evaluates cleanly against a generated catalog.lex.
 @(test)
-tutorial_project_trees_hash_and_evaluate_recipes_deterministically :: proc(t: ^testing.T) {
+tutorial_lexicon_trees_hash_and_evaluate_recipes_deterministically :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
-	db_objs, db_trees, db_here, db_ok := tutorial_read_project_tree(TUTORIAL_DB_BROWSER_DIR)
-	if !testing.expect(t, db_ok, "db_browser project tree reads and hashes") {
+	db_objs, db_trees, db_here, db_ok := tutorial_read_lexicon_tree(TUTORIAL_DB_BROWSER_DIR)
+	if !testing.expect(t, db_ok, "db_browser lexicon tree reads and hashes") {
 		return
 	}
-	defer tutorial_free_project_tree(db_objs, db_trees)
+	defer tutorial_free_lexicon_tree(db_objs, db_trees)
 	testing.expect(t, len(db_trees) >= 1, "db_browser includes nested core/ subtree")
 
 	// Build a deterministic catalog.lex with the four required builder modules.
@@ -112,20 +112,20 @@ tutorial_project_trees_hash_and_evaluate_recipes_deterministically :: proc(t: ^t
 	catalog_lex, cat_problem := build.system_catalog_of_modules(catalog_modules[:], release.RELEASE_NUMBER, .Boot_Image)
 	testing.expect_value(t, cat_problem, "")
 
-	db_lex, db_lex_err := os.read_entire_file(TUTORIAL_DB_BROWSER_DIR + "/project.lex", context.temp_allocator)
+	db_lex, db_lex_err := os.read_entire_file(TUTORIAL_DB_BROWSER_DIR + "/lexicon.lex", context.temp_allocator)
 	testing.expect(t, db_lex_err == nil)
 	db_lex_text := string(db_lex)
-	for token in ([]string{"project {", "here()", "with {", "MiB", "recipe(", "store(\"db_browser\""}) {
-		testing.expectf(t, strings.contains(db_lex_text, token), "db_browser/project.lex demonstrates `%s`", token)
+	for token in ([]string{"lexicon {", "here()", "with {", "MiB", "recipe(", "store(\"db_browser\""}) {
+		testing.expectf(t, strings.contains(db_lex_text, token), "db_browser/lexicon.lex demonstrates `%s`", token)
 	}
 
-	db_recipe_1, r1_ok := tutorial_evaluate_project_recipe(db_lex_text, db_here, catalog_lex)
-	db_recipe_2, r2_ok := tutorial_evaluate_project_recipe(db_lex_text, db_here, catalog_lex)
+	db_recipe_1, r1_ok := tutorial_evaluate_lexicon_recipe(db_lex_text, db_here, catalog_lex)
+	db_recipe_2, r2_ok := tutorial_evaluate_lexicon_recipe(db_lex_text, db_here, catalog_lex)
 	testing.expect(t, r1_ok && r2_ok, "db_browser outputs.default evaluates to a recipe")
 	testing.expect_value(t, db_recipe_1, db_recipe_2)
 
-	// Malformed project.lex is refused cleanly.
-	_, bad_ok := tutorial_evaluate_project_recipe("project { outputs = { default = 42 } }", db_here, catalog_lex)
+	// Malformed lexicon.lex is refused cleanly.
+	_, bad_ok := tutorial_evaluate_lexicon_recipe("lexicon { outputs = { default = 42 } }", db_here, catalog_lex)
 	testing.expect(t, !bad_ok, "non-recipe outputs.default is refused")
 }
 

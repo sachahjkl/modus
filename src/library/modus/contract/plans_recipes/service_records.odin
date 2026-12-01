@@ -1,4 +1,4 @@
-// The records that the exports of the services plans, recipes and projects
+// The records that the exports of the services plans, recipes and lexicons
 // take and give, and the borders that turn them into the records of this
 // contract (src/md/features/declarations.md, "The services of the
 // declarations"; src/md/features/recipes.md, "The builder").
@@ -25,7 +25,7 @@ INPUTS_TREE_BUILDER_DOMAIN :: "modus builder inputs tree v1"
 // builder runs its deterministic build in a sandboxed Linux guest.
 GUEST_BUILDER_DOMAIN :: "modus builder guest linux v1"
 
-// The prefix of the name of a module of the development field of a project:
+// The prefix of the name of a module of the development field of a lexicon:
 // Lex gives a module of the list `modules` as its hash only.
 DEVELOPMENT_MODULE_NAME_PREFIX :: "module_"
 
@@ -200,7 +200,7 @@ Publish_Row :: struct {
 #assert(offset_of(Publish_Row, objects_skipped) == 104)
 #assert(offset_of(Publish_Row, bytes_uploaded) == 112)
 
-// One pin of a project, as projects.pins gives it.
+// One pin of a lexicon, as lexicons.pins gives it.
 Pin_Row :: struct {
 	tree_hash:          value_kinds.Hash_Field,
 	source_module_hash: value_kinds.Hash_Field,
@@ -211,7 +211,7 @@ Pin_Row :: struct {
 #assert(size_of(Pin_Row) == 256)
 #assert(len(Pin_Row{}.upstream_ref) == MAX_UPSTREAM_REF_BYTES)
 
-// The pin that projects.update moved, and the one line of pins.lex that
+// The pin that lexicons.update moved, and the one line of pins.lex that
 // changed: changed_lines is 0 when the pin already had the new hash.
 Pin_Update_Row :: struct {
 	changed_lines: i64,
@@ -222,7 +222,7 @@ Pin_Update_Row :: struct {
 
 #assert(size_of(Pin_Update_Row) == 80)
 
-// The new tree hash of an input that projects.update takes.
+// The new tree hash of an input that lexicons.update takes.
 Pin_Target :: struct {
 	tree_hash: value_kinds.Hash_Field,
 }
@@ -618,22 +618,22 @@ line_split :: proc "contextless" (text: []u8) -> (line, rest: []u8) {
 	return text, nil
 }
 
-// project_declaration_of_evaluation is the border of the evaluation of a
-// project.lex: the canonical output of the evaluation process
-// (modus:contract/declaration_eval), whose value is a project. It keeps the
-// field `source` as the tree of the project and the field `development` with
+// lexicon_declaration_of_evaluation is the border of the evaluation of a
+// lexicon.lex: the canonical output of the evaluation process
+// (modus:contract/declaration_eval), whose value is a lexicon. It keeps the
+// field `source` as the tree of the lexicon and the field `development` with
 // its lists `modules` and `stores`, and skips `inputs` and `outputs`,
 // which a later command reads. Any other field is refused: a field with a
-// misspelt or former name would otherwise load a project that silently
-// lacks what its author wrote. The name of the project comes from its tree, as Lex
-// gives a project no name. On a refusal, out is zero.
-project_declaration_of_evaluation :: proc "contextless" (name: []u8, evaluation: []u8, out: ^Project_Declaration) -> Project_Refusal {
+// misspelt or former name would otherwise load a lexicon that silently
+// lacks what its author wrote. The name of the lexicon comes from its tree, as Lex
+// gives a lexicon no name. On a refusal, out is zero.
+lexicon_declaration_of_evaluation :: proc "contextless" (name: []u8, evaluation: []u8, out: ^Lexicon_Declaration) -> Lexicon_Refusal {
 	if out == nil {
 		return .Buffer_Too_Small
 	}
 	out^ = {}
 	if !lex_field_name_valid(name) {
-		return .Unknown_Project
+		return .Unknown_Lexicon
 	}
 	header, validate_refusal := declaration_eval.output_validate(evaluation)
 	if validate_refusal != .None {
@@ -642,7 +642,7 @@ project_declaration_of_evaluation :: proc "contextless" (name: []u8, evaluation:
 	if header.status != .Ok {
 		return .Evaluation_Refused
 	}
-	refusal := project_declaration_read(evaluation, out)
+	refusal := lexicon_declaration_read(evaluation, out)
 	if refusal != .None {
 		out^ = {}
 		return refusal
@@ -653,16 +653,16 @@ project_declaration_of_evaluation :: proc "contextless" (name: []u8, evaluation:
 }
 
 @(private = "file")
-project_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Project_Declaration) -> Project_Refusal {
+lexicon_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Lexicon_Declaration) -> Lexicon_Refusal {
 	_, reader, header_refusal := declaration_eval.output_read_header(evaluation)
 	if header_refusal != .None {
 		return .Bad_Evaluation
 	}
-	if tag, tag_refusal := declaration_eval.output_read_tag(&reader); tag_refusal != .None || tag != .Project {
-		return .Not_A_Project
+	if tag, tag_refusal := declaration_eval.output_read_tag(&reader); tag_refusal != .None || tag != .Lexicon {
+		return .Not_A_Lexicon
 	}
 	if tag, tag_refusal := declaration_eval.output_read_tag(&reader); tag_refusal != .None || tag != .Record {
-		return .Not_A_Project
+		return .Not_A_Lexicon
 	}
 	field_count, count_refusal := declaration_eval.output_read_u32(&reader)
 	if count_refusal != .None {
@@ -677,7 +677,7 @@ project_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Project_
 		switch field_name {
 		case "source":
 			// The source is a tree, as here() gives it: a bare hash names
-			// no kind (src/md/features/application_projects.md).
+			// no kind (src/md/features/application_lexicons.md).
 			tag, tag_refusal := declaration_eval.output_read_tag(&reader)
 			if tag_refusal != .None || tag != .Tree_Ref {
 				return .Missing_Field
@@ -689,10 +689,10 @@ project_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Project_
 			if hash_is_zero(source_hash) {
 				return .Zero_Hash
 			}
-			out.project_tree_hash = source_hash
+			out.lexicon_tree_hash = source_hash
 			has_source = true
 		case "development":
-			if refusal := project_development_read(&reader, out); refusal != .None {
+			if refusal := lexicon_development_read(&reader, out); refusal != .None {
 				return refusal
 			}
 		case "inputs", "outputs":
@@ -713,7 +713,7 @@ project_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Project_
 }
 
 @(private = "file")
-project_development_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out: ^Project_Declaration) -> Project_Refusal {
+lexicon_development_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out: ^Lexicon_Declaration) -> Lexicon_Refusal {
 	if tag, tag_refusal := declaration_eval.output_read_tag(reader); tag_refusal != .None || tag != .Record {
 		return .Empty_Development
 	}
@@ -747,7 +747,7 @@ project_development_read :: proc "contextless" (reader: ^declaration_eval.Output
 }
 
 @(private = "file")
-development_modules_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out: ^Project_Declaration) -> Project_Refusal {
+development_modules_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out: ^Lexicon_Declaration) -> Lexicon_Refusal {
 	if tag, tag_refusal := declaration_eval.output_read_tag(reader); tag_refusal != .None || tag != .List {
 		return .Invalid_Module_Name
 	}
@@ -761,7 +761,7 @@ development_modules_read :: proc "contextless" (reader: ^declaration_eval.Output
 	for index in 0 ..< int(count) {
 		tag, tag_refusal := declaration_eval.output_read_tag(reader)
 		// A module of the development field is a module file: a bare hash
-		// names no kind (src/md/features/application_projects.md).
+		// names no kind (src/md/features/application_lexicons.md).
 		if tag_refusal != .None || tag != .Module_Ref {
 			return .Invalid_Module_Name
 		}
@@ -770,7 +770,7 @@ development_modules_read :: proc "contextless" (reader: ^declaration_eval.Output
 			return .Bad_Evaluation
 		}
 		name := development_module_name(module_hash)
-		module, module_refusal := project_development_module_make(string(name[:]), module_hash)
+		module, module_refusal := lexicon_development_module_make(string(name[:]), module_hash)
 		if module_refusal != .None {
 			return module_refusal
 		}
@@ -801,7 +801,7 @@ development_module_name :: proc "contextless" (module_hash: blake3.Hash) -> (nam
 }
 
 @(private = "file")
-development_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out: ^Project_Declaration) -> Project_Refusal {
+development_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, out: ^Lexicon_Declaration) -> Lexicon_Refusal {
 	if tag, tag_refusal := declaration_eval.output_read_tag(reader); tag_refusal != .None || tag != .List {
 		return .Invalid_Store_Name
 	}
@@ -855,7 +855,7 @@ development_stores_read :: proc "contextless" (reader: ^declaration_eval.Output_
 		} else {
 			return .Bad_Store_Rights
 		}
-		store, store_refusal := project_development_store_make(store_name, rights)
+		store, store_refusal := lexicon_development_store_make(store_name, rights)
 		if store_refusal != .None {
 			return store_refusal
 		}

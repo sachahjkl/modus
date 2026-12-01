@@ -66,7 +66,7 @@ site_guide_console_line_is_single_command :: proc(line: string) -> bool {
 	// Multi-line declarative blocks and bare `let` headers are file forms, not
 	// single console lines.
 	if trimmed == "let" || trimmed == "{" || trimmed == "}" ||
-	   strings.has_prefix(trimmed, "plan {") || strings.has_prefix(trimmed, "project {") || strings.has_prefix(trimmed, "recipe {") {
+	   strings.has_prefix(trimmed, "plan {") || strings.has_prefix(trimmed, "lexicon {") || strings.has_prefix(trimmed, "recipe {") {
 		return false
 	}
 	in_string := false
@@ -164,7 +164,7 @@ site_guide_console_lines :: proc(source: string) -> []string {
 		if cmd == "" {
 			continue
 		}
-		// Any non-command line (such as a multi-line `project { ... }` block or
+		// Any non-command line (such as a multi-line `lexicon { ... }` block or
 		// grammar illustration) disqualifies the entire block so partial broken
 		// fragments are never sent to the console.
 		if !site_guide_console_line_is_single_command(cmd) {

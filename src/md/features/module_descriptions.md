@@ -23,7 +23,7 @@ The terms Module description, Module recipe, Subject, Output description, Toolch
 | Place | What it holds | Count |
 |---|---|---|
 | `tools/modustool/foundation/module_table.odin`, `module_builds` | name, source folder, imports, children, kernel, entry, image, defines, library, target, disk, `only_in_image`, outside C source, category, tags, menu | 188 rows: 48 system, 6 applications, 12 libraries, 59 demonstrations, 60 tests, 3 kernels. Fields set: `imports` 73, `entry` 157, `image` 182, `defines` 50, `category` 48, `only_in_image` 20, `menu` 10, `disk` 4, `kernel` 3, `library` 3, `c_source` 2, `children` 1, `target` 0 |
-| `src/outside/projects/*/module.txt` | name, imports, defines, library, target | 4 files: `core_probe`, `core_probe_panic`, `db_browser`, `store_explorer` |
+| `src/outside/lexicons/*/module.txt` | name, imports, defines, library, target | 4 files: `core_probe`, `core_probe_panic`, `db_browser`, `store_explorer` |
 | The package comment of each module | the first sentence, which the manual and the identity card of the site show | one for each module |
 | The constant `MODULE_BUDGET` of the source | the stated budget | stays in the source |
 | `tools/modustool/build/boot_volumes.odin` | the boot volumes: their kernel, their images, their keys | not a module description; it moves to the lexicon of modus with the boot images ("The boot images are recipes") |
@@ -105,7 +105,7 @@ Each optional field has one default, and the table gives its reason. A field tha
 - **The order of the build is computed.** The table listed each module after its imports, by hand. The tool sorts the descriptions by their imports and refuses a cycle.
 - **The about sentence moves from the package comment.** The build writes it as the first sentence of the documentation of the module file, and the package comment holds the rest. So the summary has one place, and the evaluation of the catalog reads it with no build.
 - **No license field.** The license of a module of modus is the license of the lexicon of modus, joined with the license of the row of its outside source in the reuse list. Both have their place already; the identity card of the site reads them as today.
-- **Names, not references, in `imports`.** A reference to another `module.lex` makes the file a function of the catalog. A name is resolved by the lexicon that holds the module, so one `module.lex` serves the system and an outside project, whose names resolve against the catalog of its `modus` input.
+- **Names, not references, in `imports`.** A reference to another `module.lex` makes the file a function of the catalog. A name is resolved by the lexicon that holds the module, so one `module.lex` serves the system and an outside lexicon, whose names resolve against the catalog of its `modus` input.
 
 ### The tool reads `module.lex` through the one evaluator
 

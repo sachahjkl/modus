@@ -283,8 +283,8 @@ lex_write_value :: proc(builder: ^strings.Builder, reader: ^declaration_eval.Out
 			}
 		}
 		strings.write_string(builder, form == .Json ? "}" : " }")
-	case .Plan, .Project:
-		tag_name := tag == .Plan ? "plan" : "project"
+	case .Plan, .Lexicon:
+		tag_name := tag == .Plan ? "plan" : "lexicon"
 		switch form {
 		case .Json:
 			fmt.sbprintf(builder, "{{\"$%s\":", tag_name)

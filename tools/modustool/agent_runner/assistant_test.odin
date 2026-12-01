@@ -503,7 +503,7 @@ system_prompt_names_no_service_and_explains_discovery :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(SYSTEM_PROMPT, "manual.modules()"))
 	testing.expect(t, strings.contains(SYSTEM_PROMPT, "manual.exports(name)"))
 	testing.expect(t, strings.contains(SYSTEM_PROMPT, "manual.signature(name, n)"))
-	for forbidden in ([]string{"monitor", "log.records", "compositor", "plans", "recipes", "projects", "storage", "settings"}) {
+	for forbidden in ([]string{"monitor", "log.records", "compositor", "plans", "recipes", "lexicons", "storage", "settings"}) {
 		testing.expectf(t, !strings.contains(SYSTEM_PROMPT, forbidden), "SYSTEM_PROMPT named service %q", forbidden)
 	}
 }

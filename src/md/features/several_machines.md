@@ -97,7 +97,7 @@ A **store exchange** keeps one store of a principal on two machines or more. Eac
 
 **The merge runs where the store is.** Each machine merges with the module of the store, in a process of the session of the principal, started by the storage service for the merge, with a connection to that store only. The merge is in no service with a wider grant.
 
-**The answer to the open question of [declarations.md](declarations.md).** "Two machines that change one source give two trees": the source of a project is a store, so its two trees are two versions with a common version, and the same merge applies. A text object of a source merges by lines; `pins.lex` merges as a record by its fields, and a conflict of one pin is a conflict value that `projects.update` resolves. Git is not involved: it stays an import and an export format.
+**The answer to the open question of [declarations.md](declarations.md).** "Two machines that change one source give two trees": the source of a lexicon is a store, so its two trees are two versions with a common version, and the same merge applies. A text object of a source merges by lines; `pins.lex` merges as a record by its fields, and a conflict of one pin is a conflict value that `lexicons.update` resolves. Git is not involved: it stays an import and an export format.
 
 **Which stores are exchanged.** Only a store that the plan of the principal names, with the machines that hold it: `plan { exchange = [ store("notes", machines = [machine(laptop)]) ] }`. A store is never exchanged by default.
 
@@ -133,7 +133,7 @@ A machine finds another only when the principal pairs them by an explicit act. T
 
 **The address.** The pairing code holds an address, and each connection after it tells the paired machine the addresses of the machine. When an address changes, the next contact from the other machine carries the new one; when both changed, the principal gives an address with `machine_address(key, "…")`. An address is never a grant: the handshake decides, by the identity key.
 
-**A machine behind a NAT.** The principal gives a reachable address: a port that the router of the network forwards to the machine, given with `machine_address`. When no address is reachable, a machine of the same principal that both machines reach can relay their datagrams, as "The relay envelope" says. The relay is a paired machine that the principal chose, never a server of the project.
+**A machine behind a NAT.** The principal gives a reachable address: a port that the router of the network forwards to the machine, given with `machine_address`. When no address is reachable, a machine of the same principal that both machines reach can relay their datagrams, as "The relay envelope" says. The relay is a paired machine that the principal chose, never a server of the lexicon.
 
 **The address hint on the local network.** It is off by default, and the setting `machine_address_hint` turns it on for one machine. When it is on, the machine sends on the local link only, at its start and at each change of its address, a datagram that holds its address and a tag that only its paired machines can check: a keyed BLAKE2b of the identity key over a fresh nonce, with the nonce. It holds no name and no identity key in clear. A paired machine that checks the tag takes the address as a hint and tries it; the handshake decides, as for each address. It is off by default because it tells each host of the local network that a machine of modus is there.
 

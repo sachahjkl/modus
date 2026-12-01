@@ -413,8 +413,8 @@ core_probe_modules_build_through_checkout_and_sdk :: proc(t: ^testing.T) {
 		threads: u64,
 	}
 	probes := [?]Probe {
-		{name = "core_probe", source = "src/outside/projects/core_probe", threads = 3},
-		{name = "core_probe_panic", source = "src/outside/projects/core_probe_panic", threads = 1},
+		{name = "core_probe", source = "src/outside/lexicons/core_probe", threads = 3},
+		{name = "core_probe_panic", source = "src/outside/lexicons/core_probe_panic", threads = 1},
 	}
 
 	// 1. Build through the repository outside_module_build path.

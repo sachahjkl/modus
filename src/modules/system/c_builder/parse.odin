@@ -1,5 +1,5 @@
 // Pure argument and input parsing helpers for the C builder module
-// (src/md/features/application_projects.md, "The catalog of the system").
+// (src/md/features/application_lexicons.md, "The catalog of the system").
 package c_builder
 
 import "modus:contract/blake3"

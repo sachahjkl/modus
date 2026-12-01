@@ -2,8 +2,8 @@
 // signed QUIC object cache for `modustool film course_building`
 // (src/md/infrastructure/course_building_film.md; docs/COURSE_BUILDING.md).
 //
-// Writes a lightweight STORAGE7 data disk containing the `"calc"` project
-// (`main.c` and `project.lex`), starts an empty ephemeral host QUIC cache
+// Writes a lightweight STORAGE7 data disk containing the `"calc"` lexicon
+// (`main.c` and `lexicon.lex`), starts an empty ephemeral host QUIC cache
 // server on 127.0.0.1:0 authorizing a deterministic test-only Ed25519
 // publisher key (so Lesson 5 publishes live objects and a signed realisation
 // directly from inside modus over QUIC), and expands scenario placeholders.
@@ -19,7 +19,7 @@ import "modustool:build"
 import "modustool:cache_server"
 import "modustool:foundation"
 
-// Multi-line C source of the `"calc"` project opened live in `edit` during
+// Multi-line C source of the `"calc"` lexicon opened live in `edit` during
 // Lesson 3 and compiled natively inside modus in Lessons 4-6 (returns 84).
 COURSE_BUILDING_CALC_MAIN_C :: `long double_sum(long a, long b) {
   return (a + b) * 2;
@@ -30,9 +30,9 @@ long main(void) {
 }
 `
 
-// Declarative Lex project file shown live in `edit("calc", "project.lex")`
+// Declarative Lex lexicon file shown live in `edit("calc", "lexicon.lex")`
 // during Lesson 3 and evaluated in Lessons 4-6.
-COURSE_BUILDING_CALC_PROJECT_LEX :: `let
+COURSE_BUILDING_CALC_LEXICON_LEX :: `let
   default_build = {
     source    = here(),
     path      = "main.c",
@@ -43,7 +43,7 @@ COURSE_BUILDING_CALC_PROJECT_LEX :: `let
   },
   release_build = default_build with { heap = 4 MiB },
 in
-  project {
+  lexicon {
     source = here(),
     inputs = { modus = catalog },
     outputs = {
@@ -141,7 +141,7 @@ course_building_film_steps_free :: proc(steps: []Step, allocator := context.allo
 }
 
 // course_building_film_prepare writes the STORAGE7 data disk with the `"calc"`
-// project and starts an empty ephemeral QUIC object cache on 127.0.0.1:0
+// lexicon and starts an empty ephemeral QUIC object cache on 127.0.0.1:0
 // authorizing the deterministic test-only publisher key.
 course_building_film_prepare :: proc() -> (fixture: ^Course_Building_Fixture, ok: bool) {
 	work_dir := fmt.aprintf("%s/course_building_film_%d", foundation.BUILD_FOLDER, os.get_pid())
@@ -165,10 +165,10 @@ course_building_film_prepare :: proc() -> (fixture: ^Course_Building_Fixture, ok
 
 	calc_objects := [?]build.Module_File{
 		{name = "main.c", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_MAIN_C)},
-		{name = "project.lex", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_PROJECT_LEX)},
+		{name = "lexicon.lex", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_LEXICON_LEX)},
 	}
 	calc_here := tutorial_tree_hash_of(calc_objects[:], nil) or_return
-	calc_recipe := tutorial_evaluate_project_recipe(COURSE_BUILDING_CALC_PROJECT_LEX, calc_here, catalog_lex) or_return
+	calc_recipe := tutorial_evaluate_lexicon_recipe(COURSE_BUILDING_CALC_LEXICON_LEX, calc_here, catalog_lex) or_return
 
 	// Write the lightweight STORAGE7 data disk holding only the `"calc"` source store.
 	fixture.data_disk_path = fmt.aprintf("%s/course_building_data_disk.img", work_dir)

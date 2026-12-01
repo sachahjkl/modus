@@ -44,7 +44,7 @@ CORE_CATALOG_ROLES := [21]role_contract.Role {
 	.Settings,
 	.Plans,
 	.Recipes,
-	.Projects,
+	.Lexicons,
 }
 
 @(private = "file")
@@ -431,15 +431,15 @@ recipes_faces := [2]role_contract.Required_Face {
 	},
 }
 
-// --- Projects ---
+// --- Lexicons ---
 @(private = "file", rodata)
-projects_faces := [2]role_contract.Required_Face {
-	{kind = .Exports, name = "projects_exports", exports = {
+lexicons_faces := [2]role_contract.Required_Face {
+	{kind = .Exports, name = "lexicons_exports", exports = {
 		{
 			name               = "status",
 			parameters         = nil,
 			result             = .Record,
-			result_record_name = "Projects_Status",
+			result_record_name = "Lexicons_Status",
 			has_error_record   = true,
 			error_record_name  = "Error_Record",
 		},
@@ -453,9 +453,9 @@ projects_faces := [2]role_contract.Required_Face {
 	}},
 	{
 		kind = .Ring,
-		name = "projects_service_ring",
+		name = "lexicons_service_ring",
 		ring_face = {
-			name             = "projects_service_ring",
+			name             = "lexicons_service_ring",
 			command_count    = 4,
 			event_count      = 4,
 			carries_handles  = false,
@@ -659,8 +659,8 @@ role_contract_by_role :: proc "contextless" (role: role_contract.Role) -> (contr
 		return {role = .Plans, version = CORE_ROLE_CONTRACT_VERSION, faces = plans_faces[:]}, true
 	case .Recipes:
 		return {role = .Recipes, version = CORE_ROLE_CONTRACT_VERSION, faces = recipes_faces[:]}, true
-	case .Projects:
-		return {role = .Projects, version = CORE_ROLE_CONTRACT_VERSION, faces = projects_faces[:]}, true
+	case .Lexicons:
+		return {role = .Lexicons, version = CORE_ROLE_CONTRACT_VERSION, faces = lexicons_faces[:]}, true
 	}
 	return {}, false
 }
