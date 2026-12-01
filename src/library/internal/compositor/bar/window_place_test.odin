@@ -281,3 +281,58 @@ window_place_at_each_edge_of_the_bar :: proc(t: ^testing.T) {
 	x, _ = dragged_window_place(SCREEN_WIDTH - 1, 300, 0, 10, frame, right_work)
 	testing.expect_value(t, x, SCREEN_WIDTH - SIDE_WIDTH - TITLE_KEPT)
 }
+
+// The bar moves to another edge: a window moves with the corner of the
+// work area, then into it when it fits. A window at the left edge with the
+// bar going to the left lands beside the column; a window that touches the
+// right edge with the bar going to the right moves left by the width of
+// the column; a window larger than the work area keeps its close button
+// on the screen; a window in the middle keeps its place beside the shift.
+@(test)
+windows_follow_the_work_area_when_the_bar_moves :: proc(t: ^testing.T) {
+	SCREEN_WIDTH :: 1280
+	SCREEN_HEIGHT :: 768
+	frame := frame_of(480)
+	SURFACE_HEIGHT :: 320
+	outer_height := SURFACE_HEIGHT + frame.title_height + frame.border
+	top_work := work_box(placed({}, .Top, SCREEN_WIDTH, SCREEN_HEIGHT))
+	left_work := work_box(placed({}, .Left, SCREEN_WIDTH, SCREEN_HEIGHT))
+	right_work := work_box(placed({}, .Right, SCREEN_WIDTH, SCREEN_HEIGHT))
+	bottom_work := work_box(placed({}, .Bottom, SCREEN_WIDTH, SCREEN_HEIGHT))
+
+	x, y := window_place_after_bar_move(0, HEIGHT, frame, SURFACE_HEIGHT, top_work, left_work)
+	testing.expect_value(t, x, SIDE_WIDTH)
+	testing.expect_value(t, y, 0)
+	x, y = window_place_after_bar_move(0, 300, frame, SURFACE_HEIGHT, top_work, left_work)
+	testing.expect_value(t, x, SIDE_WIDTH)
+	testing.expect_value(t, y, 300 - HEIGHT)
+
+	touching := SCREEN_WIDTH - frame.outer_width
+	x, _ = window_place_after_bar_move(touching, 300, frame, SURFACE_HEIGHT, top_work, right_work)
+	testing.expect_value(t, x, touching - SIDE_WIDTH)
+	// From the left to the right: the layout moves back by the column.
+	x, _ = window_place_after_bar_move(SIDE_WIDTH + 100, 300, frame, SURFACE_HEIGHT, left_work, right_work)
+	testing.expect_value(t, x, 100)
+	// The top to the bottom: a window at the top of the work area stays
+	// at its top, and one at its foot stays at its foot.
+	_, y = window_place_after_bar_move(400, HEIGHT, frame, SURFACE_HEIGHT, top_work, bottom_work)
+	testing.expect_value(t, y, 0)
+	_, y = window_place_after_bar_move(400, SCREEN_HEIGHT - outer_height, frame, SURFACE_HEIGHT, top_work, bottom_work)
+	testing.expect_value(t, y + outer_height, SCREEN_HEIGHT - HEIGHT)
+	// The same edge moves nothing.
+	x, y = window_place_after_bar_move(500, 200, frame, SURFACE_HEIGHT, left_work, left_work)
+	testing.expect(t, x == 500 && y == 200)
+
+	// A window wider than the work area: the end of its title at the right
+	// of the work area, its close button on the screen.
+	wide := frame_of(SCREEN_WIDTH)
+	for after in ([2]Box{left_work, right_work}) {
+		x, _ = window_place_after_bar_move(0, HEIGHT, wide, SURFACE_HEIGHT, top_work, after)
+		testing.expect_value(t, x + wide.outer_width, after.x + after.width)
+		close_right := x + wide.outer_width - wide.border
+		testing.expect(t, close_right - wide.close_size >= 0 && close_right <= SCREEN_WIDTH)
+	}
+	// A window higher than the work area starts at its top.
+	_, y = window_place_after_bar_move(300, 200, frame, SCREEN_HEIGHT, top_work, bottom_work)
+	testing.expect_value(t, y, 0)
+}

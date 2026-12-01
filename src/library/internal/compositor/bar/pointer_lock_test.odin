@@ -159,7 +159,7 @@ pointer_lock_mark_place_fits_available_room :: proc(t: ^testing.T) {
 	testing.expect_value(t, column_full.y + TRAY_HEIGHT, end)
 	column_short := pointer_lock_mark_place(SIDE_INNER_WIDTH - 2 * PADDING + 1, 40, column, end)
 	testing.expect_value(t, column_short.form, Pointer_Lock_Mark_Form.Short)
-	column_square := pointer_lock_mark_place(140, 96, column, end)
+	column_square := pointer_lock_mark_place(SIDE_INNER_WIDTH, SIDE_INNER_WIDTH, column, end)
 	testing.expect_value(t, column_square.form, Pointer_Lock_Mark_Form.Square)
 	no_row := pointer_lock_mark_place(10, 10, column, PLATES_Y)
 	testing.expect_value(t, no_row.form, Pointer_Lock_Mark_Form.Square)

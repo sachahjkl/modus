@@ -119,14 +119,30 @@ PLATES_X :: DIVIDER_X + 1 + DIVIDER_GAP
 PLATE_WIDTH :: 160
 PLATE_GAP :: 2
 
+// The room of the count of the windows of a group at the right of a plate.
+PLATE_COUNT_ROOM :: 16
+
 // The bar at the left or the right edge: a column (src/md/features/bar_edge.md).
-// Its width is computed: the date of the clock in the font of the cells, ten
-// cells, with PADDING on each side. The heron button and the button of the
-// windows fit side by side in it, at their places of a row.
-SIDE_WIDTH :: 10 * CHARACTER_WIDTH + 2 * PADDING
+// Its width comes from its plates: a plate holds its icon, the gap, a name
+// of SIDE_NAME_CHARACTERS characters, the count of the windows, and PADDING
+// on each side; the column adds SIDE_INSET on each side of a plate. Each
+// term is a spacing token or a multiple of one.
+//
+// Plan value: 9 characters. Measured on the names of the start menu in
+// B612, the interface font: 49 of the 61 names fit 9 cells (72 pixels),
+// among them each name of 9 characters or fewer (the widest, "time page",
+// is 64 pixels); a cell is the widest character of the font of the cells,
+// so a name of 9 characters fits in both fonts. The next names that would
+// fit are of 12 characters and more, and widen the work area for few of
+// them. A longer name is cut to the plate.
+SIDE_NAME_CHARACTERS :: 9
+SIDE_NAME_ROOM :: SIDE_NAME_CHARACTERS * CHARACTER_WIDTH
 SIDE_INSET :: START_BUTTON_X // Between the column and a plate, on each side.
-SIDE_INNER_WIDTH :: SIDE_WIDTH - 2 * SIDE_INSET // The width of a plate and of a row of the tray in the column.
+SIDE_PLATE_WIDTH :: PADDING + ICON_SIZE + ICON_GAP + SIDE_NAME_ROOM + PLATE_COUNT_ROOM + PADDING
+SIDE_WIDTH :: SIDE_PLATE_WIDTH + 2 * SIDE_INSET
+SIDE_INNER_WIDTH :: SIDE_PLATE_WIDTH // The width of a plate and of a row of the tray in the column.
 #assert(WINDOWS_BUTTON_X + WINDOWS_BUTTON_WIDTH + SIDE_INSET <= SIDE_WIDTH)
+#assert(10 * CHARACTER_WIDTH + 2 * PADDING <= SIDE_WIDTH) // The date of the clock, in the font of the cells.
 // The divider of the column, under the buttons, and the first plate under it.
 DIVIDER_Y :: PLATE_Y + PLATE_HEIGHT + DIVIDER_GAP
 PLATES_Y :: DIVIDER_Y + 1 + DIVIDER_GAP

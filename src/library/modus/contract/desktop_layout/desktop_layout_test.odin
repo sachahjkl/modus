@@ -135,6 +135,19 @@ work_area_at_each_edge_holds_the_zones_and_the_notifications :: proc(t: ^testing
 		testing.expect_value(t, card.x + card.width, area.x + area.width - NOTIFICATION_CARD_MARGIN)
 		testing.expect_value(t, card.y, area.y + NOTIFICATION_CARD_MARGIN)
 	}
+	// A rectangle of a zone gives the zone back; one pixel off, or a work
+	// area that is refused, gives none.
+	for zone in ([5]Snap_Zone{.Left_Half, .Right_Half, .Top_Half, .Bottom_Half, .Maximized}) {
+		rect, _ := snap_zone_rect(left_bar, zone)
+		found, found_ok := snap_zone_of_rect(left_bar, rect)
+		testing.expect(t, found_ok && found == zone)
+		moved := rect
+		moved.x += 1
+		_, moved_ok := snap_zone_of_rect(left_bar, moved)
+		testing.expect(t, !moved_ok)
+		_, refused_ok := snap_zone_of_rect(Work_Area{0, 0, 0, 768}, rect)
+		testing.expect(t, !refused_ok)
+	}
 	// The last card that fits the height of the work area, then the one past it.
 	short := Work_Area{x = 0, y = 32, width = 400, height = NOTIFICATION_CARD_MARGIN + NOTIFICATION_CARD_HEIGHT}
 	_, first_ok := notification_corner_rect(short, 0)

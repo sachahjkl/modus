@@ -51,6 +51,17 @@ dragged_window_place :: proc "contextless" (pointer_x, pointer_y, held_x, held_y
 	return window_place_kept(pointer_x - held_x, pointer_y - held_y, frame, work)
 }
 
+// window_place_after_bar_move gives the place of a window that is not
+// maximized when the bar moves to another edge and the work area goes from
+// before to after: the window moves by the shift of the corner of the work
+// area, so the whole layout of the windows follows it (a window at the old
+// corner lands at the new one), then is moved into the work area when it
+// fits there, by the rule of a new window (new_window_place): a window
+// larger than the work area keeps its close button on the screen.
+window_place_after_bar_move :: proc "contextless" (x, y: int, frame: Window_Frame, surface_height: int, before, after: Box) -> (moved_x, moved_y: int) {
+	return new_window_place(x + after.x - before.x, y + after.y - before.y, frame, surface_height, after)
+}
+
 // new_window_place gives the place of a new window from the place that the
 // compositor chose for it: the whole window in the work area when it fits.
 // A window wider than the work area puts the right end of its title at the

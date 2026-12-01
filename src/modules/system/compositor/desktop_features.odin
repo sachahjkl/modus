@@ -153,11 +153,13 @@ bar_edge_of :: proc "contextless" (position: desktop_shell.Bar_Position) -> bar.
 }
 
 // desktop_bar_position_set takes a new setting of the bar and moves the bar
-// and its menus. A maximized window takes the new work area; each other
-// window keeps its place, moved only so that a part of its title stays in
-// the work area. Each window is told its new work area.
+// and its menus. A maximized window takes the new work area, and a window
+// snapped to a half of the old work area takes that half of the new one;
+// each other window moves with the work area, into it when it fits
+// (bar.window_place_after_bar_move). Each window is told its new work area.
 desktop_bar_position_set :: proc "contextless" (position: desktop_shell.Bar_Position) {
 	before := bar.work_box(bar_layout)
+	before_area := desktop_work_area_of()
 	desktop_bar_position = position
 	bar_layout_update()
 	work := bar.work_box(bar_layout)
@@ -166,10 +168,15 @@ desktop_bar_position_set :: proc "contextless" (position: desktop_shell.Bar_Posi
 			if !client.created {
 				continue
 			}
-			if client.maximized && !window_waits_for_answer(&client) {
+			frame := window_frame_of(&client)
+			outer := desktop_layout.Rect{i32(client.x), i32(client.y), i32(frame.outer_width), i32(client.height + frame.title_height + frame.border)}
+			zone, snapped := desktop_layout.snap_zone_of_rect(before_area, outer)
+			switch {
+			case client.maximized && !window_waits_for_answer(&client):
 				window_fit_now(&client) // scale.odin
-			} else {
-				client.x, client.y = bar.window_place_kept(client.x, client.y, window_frame_of(&client), work)
+			case snapped && !client.maximized && zone != .Maximized && desktop_snap_window(&client, zone):
+			case:
+				client.x, client.y = bar.window_place_after_bar_move(client.x, client.y, frame, client.height, before, work)
 			}
 			if client.ring.head != nil {
 				work_area_send(&client) // main.odin
@@ -988,7 +995,7 @@ desktop_taskbar_and_tray_records :: proc "contextless" (table: ^interface.Draw_T
 		}
 		bar.icon_records(table, x + bar.PADDING, y + (height - bar.ICON_SIZE) / 2, client.icon, foreground, any_focus ? focus_accent : graphics.colors.title)
 		text_x := x + bar.PADDING + bar.ICON_SIZE + 6
-		count_room := same_count > 1 ? 16 : 0
+		count_room := same_count > 1 ? bar.PLATE_COUNT_ROOM : 0
 		fit := interface.text_fit(table, interface.FONT_INTERFACE, name, x + width - bar.PADDING - count_room - text_x)
 		interface.draw_text(table, text_x, y + (height - graphics.CELL_HEIGHT) / 2, fit, foreground, interface.FONT_INTERFACE)
 		if same_count > 1 {

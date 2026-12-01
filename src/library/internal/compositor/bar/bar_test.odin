@@ -453,6 +453,17 @@ places_follow_the_measured_widths :: proc(t: ^testing.T) {
 		testing.expectf(t, text_width_in(.Interface, label) + ICON_SIZE + ICON_GAP + 2 * PADDING <= COLUMN_LEAST, "%s fits an action line", label)
 		testing.expectf(t, text_width_in(.None, label) + ICON_SIZE + ICON_GAP + 2 * PADDING <= COLUMN_LEAST, "%s fits an action line in the cells", label)
 	}
+	// A name of SIDE_NAME_CHARACTERS characters or fewer fits the room of
+	// a name in a plate of the column, with the count, in both fonts: the
+	// plan value of the width of the column.
+	for process in names {
+		buffer: [LABEL_BYTES]u8
+		label := label_of(process, &buffer)
+		if len(label) <= SIDE_NAME_CHARACTERS {
+			testing.expectf(t, text_width_in(.Interface, label) <= SIDE_NAME_ROOM && text_width_in(.None, label) <= SIDE_NAME_ROOM, "%s fits a plate of the column", label)
+		}
+	}
+	testing.expect(t, text_width_in(.Interface, "monitor") <= SIDE_NAME_ROOM)
 	// The start menu of B612 fits the reference screen of 1280 pixels, with
 	// its demonstrations open.
 	_, _, menu_width, menu_height := menu(with_demonstrations(layout, true))

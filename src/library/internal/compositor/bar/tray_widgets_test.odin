@@ -159,8 +159,8 @@ the_tray_of_a_column_stacks_from_its_foot :: proc(t: ^testing.T) {
 			testing.expect_value(t, tray_end(layout, size[0]), control.y)
 		}
 	}
-	// The text of the date with a padding on each side fills the column.
-	testing.expect_value(t, SIDE_WIDTH, CLOCK_DATE_WIDTH + 2 * PADDING)
+	// The date with a padding on each side fits the column.
+	testing.expect(t, CLOCK_DATE_WIDTH + 2 * PADDING <= SIDE_WIDTH)
 }
 
 // The items of the tray of a column stack from its end up, one row each,

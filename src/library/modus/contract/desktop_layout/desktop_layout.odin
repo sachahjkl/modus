@@ -304,6 +304,19 @@ snap_zone_rect :: proc "contextless" (area: Work_Area, zone: Snap_Zone) -> (rect
 	return {}, false
 }
 
+// snap_zone_of_rect gives the zone of a work area whose rectangle is rect:
+// a window that holds the frame of a half or of the whole work area is
+// snapped there. ok is false for each other rectangle, and for a work area
+// that work_area_valid refuses.
+snap_zone_of_rect :: proc "contextless" (area: Work_Area, rect: Rect) -> (zone: Snap_Zone, ok: bool) {
+	for candidate in ([5]Snap_Zone{.Left_Half, .Right_Half, .Top_Half, .Bottom_Half, .Maximized}) {
+		if zone_rect, zone_ok := snap_zone_rect(area, candidate); zone_ok && zone_rect == rect {
+			return candidate, true
+		}
+	}
+	return .Floating, false
+}
+
 // window_snap_init initializes a floating window with its initial rectangle.
 window_snap_init :: proc "contextless" (state: ^Window_Snap_State, initial: Rect) -> bool {
 	if state == nil || !rect_valid(initial) {
