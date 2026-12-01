@@ -133,7 +133,6 @@ import "modus:contract/start_list"
 import "modus:contract/value_kinds"
 import "internal:root/principal_closes"
 import "internal:root/role_policy"
-import "internal:root/start_policy_rules"
 
 // What a process receives, by name: a start grant. The list and the name of
 // each one are a contract, because the reader of an error record names the
