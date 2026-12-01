@@ -111,6 +111,15 @@ Machine_Tablet :: enum {
 	Other_Device_At_Its_Place,
 }
 
+// The device of the data disk at its place pci.DATA_DISK_DEVICE: the virtio
+// block device of each test machine, or the NVMe controller of QEMU, which
+// the block service drives with the same block ring
+// (src/md/features/device_services.md; nvme_disk_scenario.odin).
+Data_Disk_Interface :: enum {
+	Virtio_Block,
+	Nvme,
+}
+
 // A free place of bus 0 for a tablet that the root service must not take.
 TABLET_OTHER_PLACE :: 0x17
 #assert(TABLET_OTHER_PLACE != pci.TABLET_DEVICE && TABLET_OTHER_PLACE != pci.GPU_DEVICE && TABLET_OTHER_PLACE != pci.SCRATCH_BRIDGE_DEVICE)
@@ -201,7 +210,9 @@ MACHINE_VIDEO_MEMORY_MIB :: 16
 // internal QMP snapshots (`savevm` / `loadvm`) succeed.
 // serial_append: when true with test_output, appends COM1 output after the
 // seeded boot log of a restored QMP snapshot.
-machine_command :: proc(volume: string, test_output: string, data_disk: string, peer: ^Peer, forward: Forward = {}, processor: Processor_Model = .Maximum, firmware: Machine_Firmware = .Usual, vnc := false, paused := false, iommu: Machine_Iommu = .None, entropy_device := false, tpm_device := false, clock_argument := "base=utc", memory_file := "", sound_output := "", without_screen := false, without_ps2_controller := false, entropy_device_silent := false, no_network_device := false, data_disk_without_ioevent := false, without_pit := false, shared_variables := "", serial_input := "", tablet: Machine_Tablet = .None, gpu_scanout := false, console_log := "", qcow2_drives := false, qcow2_variables := "", qcow2_scratch := "", serial_append := false, memory_mib := 0) -> (command: []string, ok: bool) {
+// data_disk_interface: the device of the data disk at its place
+// (Data_Disk_Interface).
+machine_command :: proc(volume: string, test_output: string, data_disk: string, peer: ^Peer, forward: Forward = {}, processor: Processor_Model = .Maximum, firmware: Machine_Firmware = .Usual, vnc := false, paused := false, iommu: Machine_Iommu = .None, entropy_device := false, tpm_device := false, clock_argument := "base=utc", memory_file := "", sound_output := "", without_screen := false, without_ps2_controller := false, entropy_device_silent := false, no_network_device := false, data_disk_without_ioevent := false, without_pit := false, shared_variables := "", serial_input := "", tablet: Machine_Tablet = .None, gpu_scanout := false, console_log := "", qcow2_drives := false, qcow2_variables := "", qcow2_scratch := "", serial_append := false, memory_mib := 0, data_disk_interface: Data_Disk_Interface = .Virtio_Block) -> (command: []string, ok: bool) {
 	if console_log != "" && test_output != "" {
 		fmt.eprintln("modustool: console_log and test_output cannot both be set")
 		return nil, false
@@ -349,6 +360,24 @@ machine_command :: proc(volume: string, test_output: string, data_disk: string, 
 	if !no_network_device {
 		append(&list, "-device", fmt.tprintf("virtio-net-pci,netdev=network,disable-legacy=on,mac=%s,addr=0x%x%s", MACHINE_HARDWARE, pci.NETWORK_DEVICE, virtio_iommu))
 	}
+	data_disk_device: string
+	switch data_disk_interface {
+	case .Virtio_Block:
+		data_disk_device = fmt.tprintf("virtio-blk-pci,drive=data,disable-legacy=on,addr=0x%x%s%s", pci.DATA_DISK_DEVICE, data_disk_without_ioevent ? ",ioeventfd=off" : "", virtio_iommu)
+	case .Nvme:
+		// QEMU refuses an NVMe controller with no serial number. The
+		// controller has no ioevent option and no iommu_platform: behind a
+		// remapping unit it always goes through it. By default QEMU puts the
+		// table of the message interrupts in BAR0 beside the registers, and
+		// the root service gives a device service no BAR that holds that
+		// table, so the controller would have no registers: the table goes
+		// to a BAR of its own.
+		if data_disk_without_ioevent {
+			fmt.eprintln("modustool: an NVMe data disk has no ioevent option to turn off")
+			return nil, false
+		}
+		data_disk_device = fmt.tprintf("nvme,drive=data,serial=modus-data,msix-exclusive-bar=on,addr=0x%x", pci.DATA_DISK_DEVICE)
+	}
 	drive_format := qcow2_drives ? "qcow2" : "raw"
 	boot_drive_spec := qcow2_drives ? "if=none,id=boot,format=raw,readonly=on,file=" : "if=none,id=boot,format=raw,snapshot=on,file="
 	append(
@@ -376,7 +405,7 @@ machine_command :: proc(volume: string, test_output: string, data_disk: string, 
 		"-drive",
 		strings.concatenate({"if=none,id=data,format=", drive_format, ",file=", data_disk}, context.temp_allocator),
 		"-device",
-		fmt.tprintf("virtio-blk-pci,drive=data,disable-legacy=on,addr=0x%x%s%s", pci.DATA_DISK_DEVICE, data_disk_without_ioevent ? ",ioeventfd=off" : "", virtio_iommu),
+		data_disk_device,
 		"-drive",
 		strings.concatenate({"if=none,id=scratch,format=", drive_format, ",file=", scratch_disk}, context.temp_allocator),
 	)

@@ -1,0 +1,3 @@
+type: Removed
+
+**No code that claims a feature it does not have.** The machine-check helper of the kernel, which nothing called, is gone, with the network receive wrappers that nothing called and eight contract packages that no module imported: `driver_domain`, `zero_copy_buffer`, `bootstrap_chain`, `network_library`, `usb_hid`, `serial_ring`, `kernel_fault_isolation` and `store_history`. The design of the storage no longer counts the snapshot history as built. The NVMe block service now has a machine test, `nvme_disk`: one machine commits an object to an NVMe disk, and a second machine reads it back.

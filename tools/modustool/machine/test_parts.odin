@@ -179,6 +179,7 @@ test_parts := [?]Test_Part {
 		procedures = {"guest_build_tests_run"},
 		volumes = {build.BOOT_VOLUME},
 	},
+	{name = "nvme_disk", does = "The two machines of the NVMe disk: the data disk is the NVMe controller of QEMU at its place; the first machine formats it and commits one object, and the second one starts from that image and reads the object back", procedures = {"nvme_disk_tests_run"}, volumes = {build.BOOT_VOLUME}},
 	{name = "no_pit", does = "The machine with no time base: no 8254 (`-machine q35,pit=off`) and a processor whose CPUID states no frequency of its cycle counter; the kernel writes its line and stops with the code 1", procedures = {"no_pit_tests_run"}, volumes = {build.BOOT_VOLUME}},
 	{name = "fails", does = "The machine of a start that fails: a boot image with no start policy, so the rescue start policy is absent too, and the boot display shows the cause; then the tool compares the hash of each role contract that the root service writes at its start with the hash that the host computes", procedures = {"fails_tests_run"}, volumes = {build.BOOT_VOLUME_FAILS}},
 	{

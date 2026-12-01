@@ -14,7 +14,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 - **The lexicons of the repository pass their checks.** `modustool lex lint` accepts `{}`, the pins of a lexicon with no input, and the lexicon of db_browser names the store rights `.Read` and `.Write`, so each lexicon of `src/outside/lexicons` evaluates.
 - **A Lex guide that describes what exists.** `docs/LEX.md` describes the commands of `lexicons` and `recipes` that exist, and `follow` checks its publisher, so each example of the guide evaluates.
 - **Windows of the system built from the interface library.** Settings, inspect, monitor, manual, unlock and remote use the widgets of the interface library: text fields, tables that scroll and sort, copy, and no demonstration data in a tool of the system.
-- **No code that claims a feature it does not have.** The machine-check hook of the kernel, the unwired contract packages, the claim of the storage history and the claim of a live NVMe driver go, or get their wiring and a machine test.
 
 ## Next
 
@@ -46,6 +45,7 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 - **About sentences written by hand.** Each `module.lex` holds a whole about sentence of at most 160 bytes in place of the first line of the comment of its package, and that comment loses its first sentence, so the manual, the site and a search show one sentence for each module. [Design](src/md/features/module_descriptions.md)
 - **A bar on the left or the right edge of the screen.** The principal puts the bar on a side of the screen: the plates in a column, the menus that open beside the bar, and a work area beside it. [Design](src/md/features/bar_edge.md)
+- **An NVMe controller whose interrupt table shares its registers.** The root service grants the registers of a BAR that also holds the table of the message interrupts, with the page of the table left out, so the block service drives a real NVMe controller and not only the test controller of QEMU. [Design](src/md/features/device_services.md)
 - **Module derivations in the flake.** The flake makes one derivation for each module from the same `module.lex` files, so the continuous integration rebuilds only the modules that a change reaches. [Design](src/md/features/module_descriptions.md)
 - **Module recipes that keep their realisation when their inputs give the same bytes.** A change of the source library that changes no byte of a module keeps the realisation of that module, so a machine builds only the modules whose bytes change. [Design](src/md/features/module_descriptions.md)
 - **The sources of flake.nix as inputs of lexicon.lex.** The Odin fork, the C works of `src/outside` and the fonts move from fetches written in `flake.nix` to inputs of `lexicon.lex`, so `modustool pins update` moves each one and a review sees each move in `pins.lex`. [Design](src/md/infrastructure/host_pins.md)
