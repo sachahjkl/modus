@@ -360,10 +360,10 @@
       ZSTD_SOURCE = "${cProgramRecipe "zstd"}";
     };
 
-    # Unpatched upstream stage0-posix 1.9.1 archive for Tier 2 bootstrap
-    # Stage 3 (hex0 through M1 and M2-Planet). Scoped to the default shell,
-    # tool unit tests, and the bootstrap and guest_build machine test parts
-    # so unrelated derivations keep their store hashes.
+    # Unpatched upstream stage0-posix 1.9.1 archive for the reference run of
+    # Stage 3 of the bootstrap (hex0-seed through M1 and M2-Planet on the
+    # host, src/md/features/bootstrap.md). Scoped to the default shell and the
+    # tool unit tests so unrelated derivations keep their store hashes.
     stage0PosixSource = pkgs.stdenvNoCC.mkDerivation {
       name = "stage0-posix-1.9.1-source";
       src = pkgs.fetchurl {
@@ -382,10 +382,10 @@
       STAGE0_POSIX_SOURCE = "${stage0PosixSource}";
     };
 
-    # Unpatched upstream GNU Mes 0.28 and NYACC 1.00.2-lb1 archives for Tier 2
-    # bootstrap Stage 4 (mes-m2 and mescc). Scoped to the default shell, tool
-    # unit tests, and the bootstrap and guest_build machine test parts so
-    # unrelated derivations keep their store hashes.
+    # Unpatched upstream GNU Mes 0.28 and NYACC 1.00.2-lb1 archives for the
+    # reference run of Stage 4 of the bootstrap (mes-m2 and mescc). Scoped to
+    # the default shell and the tool unit tests so unrelated derivations keep
+    # their store hashes.
     mesSource = pkgs.stdenvNoCC.mkDerivation {
       name = "mes-0.28-source";
       src = pkgs.fetchurl {
@@ -419,10 +419,10 @@
       NYACC_SOURCE = "${nyaccSource}";
     };
 
-    # Unpatched upstream TinyCC 0.9.26-1147-gee75a10c archive for Tier 2
-    # bootstrap Stage 5 (tcc-mes and tcc-boot0). Scoped to the default shell,
-    # tool unit tests, and the bootstrap and guest_build machine test parts so
-    # unrelated derivations keep their store hashes.
+    # Unpatched upstream TinyCC 0.9.26-1147-gee75a10c archive for the
+    # reference run of Stage 5 of the bootstrap (tcc-mes and tcc-boot0).
+    # Scoped to the default shell and the tool unit tests so unrelated
+    # derivations keep their store hashes.
     tccSource = pkgs.stdenvNoCC.mkDerivation {
       name = "tcc-0.9.26-1147-gee75a10c-source";
       src = pkgs.fetchurl {
@@ -895,10 +895,7 @@
         // guestImages
         // firmware
         // outsideSources
-        // lib.optionalAttrs (part == "bootstrap") cProgramSources
-        // lib.optionalAttrs (part == "bootstrap" || part == "guest_build") stage0PosixSources
-        // lib.optionalAttrs (part == "bootstrap" || part == "guest_build") mesSources
-        // lib.optionalAttrs (part == "bootstrap" || part == "guest_build") tccSources);
+        // lib.optionalAttrs (part == "bootstrap") cProgramSources);
     testParts = lib.genAttrs testPartNames machineTestPart;
 
     # The names of the pictures of docs/screenshots, not their bytes: the

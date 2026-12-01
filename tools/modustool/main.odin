@@ -439,9 +439,7 @@ COMMANDS :: [?]foundation.Command {
 	//   defaults to `build/self_host`.
 	// - `--emit-binary <path>` (optional): compile `tools/modustool` once with
 	//   deterministic self-host flags into `<path>` (invoked by stage1).
-	// - `--verify-chains` (optional): also verify the C compiler self-host,
-	//   live-bootstrap seed, and SQLite/Lua/zstd C-world recipe chains.
-	{name = "self-host", about = "self-host [--staging-dir <folder>] [--emit-binary <path>] [--verify-chains]: build stage1/modustool, invoke stage1 to build stage2/modustool with deterministic flags, and prove blake3(stage1) == blake3(stage2)", run = build.run_self_host},
+	{name = "self-host", about = "self-host [--staging-dir <folder>] [--emit-binary <path>]: build stage1/modustool, invoke stage1 to build stage2/modustool with deterministic flags, and prove blake3(stage1) == blake3(stage2)", run = build.run_self_host},
 	// Proves that the C compiler builds itself: chibicc built by clang
 	// compiles the sources of chibicc, the assembler of modus makes stage 1
 	// of the texts, stage 1 compiles the same sources on the host, and the
