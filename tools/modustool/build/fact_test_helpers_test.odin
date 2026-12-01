@@ -56,7 +56,7 @@ facts_file_of_folder :: proc(t: ^testing.T, folder: string) -> (file: []u8, ok: 
 	if !testing.expectf(t, extracted && len(facts) > 0, "the extraction gives no fact type of %s", folder) {
 		return nil, false
 	}
-	description: Module_Description
+	description: Source_Description
 	if !testing.expectf(t, facts_merge(&description, facts), "the fact types of %s do not merge", folder) {
 		return nil, false
 	}
@@ -67,7 +67,7 @@ facts_file_of_folder :: proc(t: ^testing.T, folder: string) -> (file: []u8, ok: 
 // a description, as the conversion writes them: the row 0 of each table is
 // empty, and the facts are sorted by key (facts_merge).
 @(private)
-facts_module_file :: proc(description: Module_Description) -> []u8 {
+facts_module_file :: proc(description: Source_Description) -> []u8 {
 	TABLES :: module.TABLE_COUNT
 	file := make([dynamic]u8, size_of(module.Header) + TABLES * size_of(module.Table_Entry), context.temp_allocator)
 	directory: [TABLES]module.Table_Entry

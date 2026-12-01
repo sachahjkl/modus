@@ -2,7 +2,7 @@
 // groups by their module category, each group in the order of the
 // alphabet, the tests in a last group that is closed until the principal
 // opens it, and a filter on the words of the name, the group and the
-// tags (src/md/features/manual_module_list.md). The list is made when the
+// subjects (src/md/features/manual_module_list.md). The list is made when the
 // filter or the open groups change, never in a frame.
 package module_list
 
@@ -33,7 +33,7 @@ GROUP_TITLES := [List_Group]string {
 
 // The word of each tag, which the filter matches.
 @(rodata)
-TAG_WORDS := [module.Module_Tag]string {
+SUBJECT_WORDS := [module.Subject]string {
 	.Graphics  = "graphics",
 	.Text      = "text",
 	.Network   = "network",
@@ -73,9 +73,9 @@ group_of :: proc "contextless" (category: module.Module_Category) -> List_Group 
 
 // One module of the boot image, as the list reads it.
 List_Module :: struct {
-	name:  string,
-	group: List_Group,
-	tags:  module.Module_Tags,
+	name:     string,
+	group:    List_Group,
+	subjects: module.Subjects,
 }
 
 // One row of the list: the heading of a group, or a module.
@@ -148,14 +148,14 @@ contains_folded :: proc "contextless" (text, part: string) -> bool {
 }
 
 // matches says if a module passes a filter: an empty filter, or a filter
-// that the name, the heading of its group or the word of one of its tags
+// that the name, the heading of its group or the word of one of its subjects
 // holds.
 matches :: proc "contextless" (item: List_Module, filter: string) -> bool {
 	if len(filter) == 0 || contains_folded(item.name, filter) || contains_folded(GROUP_TITLES[item.group], filter) {
 		return true
 	}
-	for tag in item.tags {
-		if contains_folded(TAG_WORDS[tag], filter) {
+	for subject in item.subjects {
+		if contains_folded(SUBJECT_WORDS[subject], filter) {
 			return true
 		}
 	}

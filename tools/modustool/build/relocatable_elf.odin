@@ -12,6 +12,7 @@ import "core:mem"
 import "core:strings"
 import module "modus:contract/module"
 import "modus:contract/module_file_writer"
+import "modustool:foundation"
 
 @(private = "file")
 Relocatable_Segment_Kind :: enum {
@@ -57,7 +58,7 @@ convert_elf_with_manifest :: proc(
 	import_slot_symbols: ^[dynamic]string = nil,
 ) -> (result: []u8, ok: bool) {
 	name := manifest.name
-	if !module_name_is_valid(name) {
+	if !foundation.module_name_is_valid(name) {
 		return convert_fail(name, "the manifest has an invalid module name `%s`", name)
 	}
 	if len(manifest.imports) != len(imports) {

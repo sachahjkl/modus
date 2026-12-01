@@ -24,7 +24,7 @@ The terms Outside source and Thin libc are in [`docs/glossary/communication.md`]
 | The flake | The source at its commit (`fetchFromGitHub` with its hash), patched, with the files of `src/outside/<work>/` copied in, as one folder of the store; an environment variable names it in each shell and in the check |
 | `src/modules/<group>/<module>/` | The Odin package of the module: its exports, its budget, the memory that it lends to the C part |
 
-The row of the module table names the outside source: `c_source = foundation.CHIBICC`, a record of the folder of the repository and of the environment variable.
+The module description names the outside source by its work: `outside_source = "chibicc"`. The reader of the descriptions turns the name into `foundation.CHIBICC`, a record of the folder of the repository and of the environment variable, and refuses a name of no outside source.
 
 ### The compile of a C file
 
@@ -60,7 +60,7 @@ The Odin package calls one C procedure in a `foreign` block, the entry of the wo
 ## The refused forms
 
 - **The C source in the repository.** A copy of about 9 000 lines of others would be read as code of the system by each check, and would drift from its origin with no record. The commit and the patches say exactly what the system changed.
-- **An outside module with `module-build`.** An outside module is in no boot image, and the console isolates a module of the boot image ([third_party_module.md](third_party_module.md), "Built and left"). The module of a work that the system ships has a row in the module table, as each module of the system.
+- **An outside module with `module-build`.** An outside module is in no boot image, and the console isolates a module of the boot image ([third_party_module.md](third_party_module.md), "Built and left"). The module of a work that the system ships has a module description in the system, as each module of the system.
 - **The patches applied by the tool.** The tool would need a reader of the format of a patch. Nix applies them, and the hash of the folder of the store then covers the source and the patches.
 - **The include files read from the host.** A C library of the host has the paths and the standard streams that the system removed.
 - **The exports described from the C source.** A C type does not say what an argument is: an `int *` can be a table, a count or an address. The Odin package states the border; the C part runs behind it.
@@ -74,4 +74,4 @@ The Odin package calls one C procedure in a `foreign` block, the entry of the wo
 
 ## State
 
-Built: the field `c_source` of the module table, the compile of the C files, the C commands in the build key, the folder of the store of `chibicc` in the flake, its row in the reuse list from the license of `src/outside/chibicc`. Left: an outside source in an outside module (a key of `module.txt`), debug information for the C part (the debug object has no line of a C file), and a host test of a C file.
+Built: the field `outside_source` of the module description, the compile of the C files, the C commands in the build key, the folder of the store of `chibicc` in the flake, its row in the reuse list from the license of `src/outside/chibicc`. Left: an outside source in an outside module (the field `outside_source` of the `module.lex` of a developer, which names only the outside sources of the system today), debug information for the C part (the debug object has no line of a C file), and a host test of a C file.

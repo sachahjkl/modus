@@ -2,12 +2,12 @@
 
 A developer writes a module for the system in a folder of another project. The tool of the system builds the module file and the debug object from that folder. The developer keeps no copy of the sources of the system and changes no line of them. This file is the design of that build.
 
-The terms outside module and module build file are in [`docs/glossary/communication.md`](../../../docs/glossary/communication.md), "Outside module". The layout that this design builds on is [repository_layout.md](repository_layout.md).
+The term outside module is in [`docs/glossary/communication.md`](../../../docs/glossary/communication.md), "Outside module", and the term module description in [`docs/glossary/code.md`](../../../docs/glossary/code.md), "Module description". The layout that this design builds on is [repository_layout.md](repository_layout.md).
 
 ## The constraints
 
 - **One build path.** An outside module passes the two steps of a module of the system, in the same procedures, with the same commands. A second path would give a module that the checks of the system never proved.
-- **No change of the system.** The module table of the tool gets no row for an outside module. A folder of the system gets no file.
+- **No change of the system.** The system gets no description of an outside module. A folder of the system gets no file.
 - **No fact of the host in an output.** The module file and the debug object hold no path of the computer of the developer, as for a module of the system.
 - **The tool reads the file of the developer exactly.** A line that the tool does not know stops the build. The tool guesses no field.
 - **An import names a hash.** The import table of a module holds the hash of the file of each import. So the build needs the built file of each import, not only the sources of the system.
@@ -15,47 +15,45 @@ The terms outside module and module build file are in [`docs/glossary/communicat
 ## What the developer has
 
 1. A folder with one Odin package: the sources of the module, and its assembly files if it has some. The sources import the packages of the system from the source library `modus`, with the lines of a module of the system.
-2. In that folder, the module build file `module.txt`.
+2. In that folder, the module description `module.lex`.
 3. A checkout of the system. For a module with an import, the checkout is built: the build of the system wrote the file of each module. The SDK of a release will take the place of the checkout: the parts of a built checkout that this build reads, at the same paths, with no Nix ([sdk.md](sdk.md)).
 
-### The module build file
+### The module description
 
-The file has the fields of a row of the module table that a developer chooses, one on each line, as `key: value`:
+The file is the module description of a module of the system, in the same form, read by the same reader ([../features/module_descriptions.md](../features/module_descriptions.md), "The fields"):
 
 ```
-name: my_process
-imports: drawing text_rendering
-defines: DRAWING_THROUGH_MODULE=true
-library: no
+{
+  name = "my_process",
+  about = "Shows the rows of a table",
+  form = .Process,
+  imports = ["drawing", "text_rendering"],
+  defines = { DRAWING_THROUGH_MODULE = true },
+}
 ```
 
 A module that draws text imports `text_rendering`: it compiles the fast part of the text in, and calls that library module for each line that is not simple ([../features/text_rendering.md](../features/text_rendering.md), "Where the written shaping lives").
 
-| Key | Value | Absent |
-|---|---|---|
-| `name` | The name of the module: lower case letters, digits and `_`, at most 31 bytes | Refused |
-| `imports` | The names of modules of the system, in the order of the import table, with a space between two | No import |
-| `defines` | Settings of the compiler for this module, `NAME=value`, with a space between two | None |
-| `library` | `yes`: the module is a library module. `no`: it is not | `no` |
+The rules of an outside folder, beside the rules of each description:
 
-The rules of the reader: each line that is not empty is `key: value`; a key is written at most one time; a key that is not in the table is refused; a value of `library` that is not `yes` or `no` is refused. The file has no comment and no other syntax.
-
-Two fields of a row are not in the file:
-
-- **`kernel`.** An outside module never runs in kernel mode.
-- **`image`.** In the table this field says two things: the module is in the boot image, and its link gets the assembly files of the system library. The tool sets it for each outside module. The link drops the procedures that the module does not call, so a module that does not use the system library pays nothing.
+- **One module.** A list of two descriptions is refused: the folder gives one module file.
+- **Its imports are modules of the system** that are not kernels. An outside module does not import another outside module.
+- **No kernel, and a placement that links the system library.** `form = .Kernel` is refused, and the placement is `.Boot_Images` (the default) or `.Data_Disk`. The link gets the assembly files of the system library, as for each module of a boot image; it drops the procedures that the module does not call, so a module that does not use the system library pays nothing.
+- **No category.** The folder is in no module group, so the description states none.
+- **`module.txt` is refused** with a sentence that names `module.lex`.
 
 Why this form:
 
-- The project already writes the head of a changelog fragment and of a news entry as `key: value` lines. A developer reads and writes this form with no tool.
-- The reader is about forty lines, and each fault has one sentence.
+- One form and one reader for each module, of the system or of a developer. A copy of a module of the system takes its `module.lex` with it, with no change, as the proof of the check does.
+- The fields are typed members: a field that the tool does not know, a member that names no member and a value of another kind each stop the build, with the file and the field.
 
 The forms that were refused:
 
+- **A file of `key: value` lines, `module.txt`.** It was the first form: a second form beside the description of a module of the system, with a reader of its own, and a copy of a module of the system needed a file written by hand.
 - **Arguments of the command** (`--name`, `--import`). The fields belong to the module, not to one run. A build that a developer types two times must give the same file.
-- **A file in the syntax of Odin**, read with the parser of the compiler. The file would sit in the folder of the package. With the suffix of a source, the compiler compiles it. With another suffix, it is still a second language for four fields.
-- **A table in Markdown, JSON or TOML.** Each needs a reader that accepts more than the four fields, and the project has none for a build input.
-- **A row in the module table of the system.** It is a change of the system for each module of each developer.
+- **A file in the syntax of Odin**, read with the parser of the compiler. The file would sit in the folder of the package. With the suffix of a source, the compiler compiles it. With another suffix, it is still a second language for a few fields.
+- **A table in Markdown, JSON or TOML.** Each needs a reader that accepts more than the fields, and the project has none for a build input.
+- **A description in the folder of the system.** It is a change of the system for each module of each developer.
 
 ## Where the tool finds the system
 
@@ -63,7 +61,7 @@ The tool runs in the folder of the system. Each path of a source of the system i
 
 1. The command reads the folder of the module and the output folder as the developer typed them, and makes each an absolute path with its links resolved.
 2. It changes its working folder to the folder of the system.
-3. It builds, with the folder of the module as the source of the row.
+3. It builds, with the folder of the module as the source of the description.
 
 The folder of the system is, in this order: the argument `--system`, the environment variable `MODUS_SYSTEM`, the folder where the command runs. The SDK adds one place before the last: the SDK that holds the binary that runs ([sdk.md](sdk.md), "Where the tool finds the system").
 
@@ -129,7 +127,7 @@ The rules of the repository of the system that the tool does not apply to an out
 - `tally`, a module with no import;
 - `agenda`, a module that imports `calendar`.
 
-For each, the check copies the sources with no change to a folder outside `src`, writes the module build file, and starts the tool as a second process in the folder of the copy, with the argument `--system`. So the check passes the path that a developer types: the read of the file, the change of the working folder, the two steps. Then it reads the module file and proves:
+For each, the check copies the sources and the `module.lex` with no change to a folder outside `src`, and starts the tool as a second process in the folder of the copy, with the argument `--system`. So the check passes the path that a developer types: the read of the file, the change of the working folder, the two steps. Then it reads the module file and proves:
 
 1. the loader of the system accepts the file (`module.validate`);
 2. the file has the name, the parameters and the result of each export of the module of the system, and the same line of documentation;
@@ -144,7 +142,7 @@ The limit: the examples are copies inside the folder of the build. A folder on a
 
 ## Built and left
 
-Built: a machine that runs the module (the command `module-disk` writes a data disk whose store of the module files holds module files, and the root service starts a disk process by its hash, with no grant: the boot image, its system description and its build record do not change); the debug object of the module in that machine (`module-disk` writes it beside the module file, and the debugger reads it at an attach, and for the stop report of the module that the root service keeps after a fault: [`../features/debug_object_of_a_disk_process.md`](../features/debug_object_of_a_disk_process.md)); the command `module-build`, the module build file, the three settings of the process (the folder of the outputs, the folder of the imports, the folder of the outside source), the rule of the three places, the path of an outside source in a debug object, the variable `MODUS_SYSTEM` in the command of the flake and a development shell with the build tools and no hook of the repository, the proof with two examples.
+Built: a machine that runs the module (the command `module-disk` writes a data disk whose store of the module files holds module files, and the root service starts a disk process by its hash, with no grant: the boot image, its system description and its build record do not change); the debug object of the module in that machine (`module-disk` writes it beside the module file, and the debugger reads it at an attach, and for the stop report of the module that the root service keeps after a fault: [`../features/debug_object_of_a_disk_process.md`](../features/debug_object_of_a_disk_process.md)); the command `module-build`, the module description of an outside folder, the three settings of the process (the folder of the outputs, the folder of the imports, the folder of the outside source), the rule of the three places, the path of an outside source in a debug object, the variable `MODUS_SYSTEM` in the command of the flake and a development shell with the build tools and no hook of the repository, the proof with two examples.
 
 Left:
 

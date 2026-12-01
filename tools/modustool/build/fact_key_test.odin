@@ -88,9 +88,9 @@ each_compile_accepts_the_attribute_of_a_fact_type :: proc(t: ^testing.T) {
 		}
 		return count
 	}
-	module_build := foundation.Module_Build{name = "sample", source = "src/modules/demonstrations/sample"}
+	module_build := foundation.Module_Description{name = "sample", source = "src/modules/demonstrations/sample"}
 	testing.expect_value(t, count_of_flag(module_compile_command(module_build)), 1)
-	kernel_build := foundation.Module_Build{name = "kernel", source = foundation.SOURCE_FOLDER_KERNEL, kernel = true}
+	kernel_build := foundation.Module_Description{name = "kernel", source = foundation.SOURCE_FOLDER_KERNEL, form = .Kernel, placement = .Boot_Volume}
 	testing.expect_value(t, count_of_flag(module_compile_command(kernel_build)), 1)
 	testing.expect_value(t, count_of_flag(boot_program_compile_command(release_boot_volume())), 1)
 	tool := TOOL_COMPILE_COMMAND

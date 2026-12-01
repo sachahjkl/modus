@@ -717,12 +717,12 @@ browser_machine_console_boot_script_and_output_check :: proc(t: ^testing.T) {
 	testing.expect_value(t, browser_machine_console_boot_output_check(valid, "1 MiB + 512 KiB", "1536 KiB"), "")
 }
 
-// A base image of the test with every module of the module table and the
+// A base image of the test with every module of the module descriptions and the
 // resources of a desktop image.
 @(private = "file")
 console_image_base :: proc(without: string = "") -> []u8 {
 	names := make([dynamic]string, context.temp_allocator)
-	for build in foundation.module_builds {
+	for build in foundation.module_descriptions() {
 		if build.name != without {
 			append(&names, build.name)
 		}
@@ -768,7 +768,7 @@ browser_machine_console_image_holds_the_console_and_no_desktop :: proc(t: ^testi
 	// Each module is a module of the list or an import of a kept module.
 	for name in kept {
 		imported := false
-		for build in foundation.module_builds {
+		for build in foundation.module_descriptions() {
 			if kept[build.name] {
 				for import_name in build.imports {
 					imported ||= import_name == name

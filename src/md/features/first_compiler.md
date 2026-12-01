@@ -51,7 +51,7 @@ An assembler module reads a subset of x86-64 assembly and writes a module file t
 
 It is chosen over TCC: its code is easier to read, and it emits assembly that the assembler of step 2 reads, so it needs no writer of its own for the module format. TCC writes machine code, so its port needs a second writer of the module format inside it.
 
-The source of `chibicc` is an outside source ([infrastructure/outside_source.md](../infrastructure/outside_source.md)): the flake fetches it at one commit and applies the patches of the system, so it is not a source of `src/`. The module is not an outside module of [infrastructure/third_party_module.md](../infrastructure/third_party_module.md): the console isolates a module of the boot image, so the module has a row of the module table, and an Odin package in `src/modules/system/c_compiler` states its export.
+The source of `chibicc` is an outside source ([infrastructure/outside_source.md](../infrastructure/outside_source.md)): the flake fetches it at one commit and applies the patches of the system, so it is not a source of `src/`. The module is not an outside module of [infrastructure/third_party_module.md](../infrastructure/third_party_module.md): the console isolates a module of the boot image, so the module has a module description in the system, and an Odin package in `src/modules/system/c_compiler` states its export.
 
 ### 4. A thin libc over the handles
 

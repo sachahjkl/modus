@@ -65,9 +65,15 @@ debug_information := true
 outside_source_folder := ""
 
 build_modules :: proc(needed_volumes: []string = nil, filter_for_volumes := false, extra_modules: []string = nil) -> bool {
-	// Each module file states its category: a row whose category disagrees
-	// with its group stops the build before any module is written.
-	for row in foundation.module_builds {
+	// The read of every module.lex, at the first use of the descriptions in
+	// this process: a measure of the build, as each step below.
+	descriptions_started := time.tick_now()
+	descriptions := foundation.module_descriptions()
+	fmt.printfln("modustool: measure: the module descriptions: %d modules, read in %.1f ms", len(descriptions), time.duration_milliseconds(foundation.module_descriptions_read_duration))
+	build_measure_step("the module descriptions", descriptions_started)
+	// Each module file states its category: a module whose category
+	// disagrees with its group stops the build before any module is written.
+	for row in descriptions {
 		if _, problem := foundation.module_category_of_row(row); problem != "" {
 			fmt.eprintfln("modustool: %s", problem)
 			return false
@@ -83,7 +89,7 @@ build_modules :: proc(needed_volumes: []string = nil, filter_for_volumes := fals
 		}
 	}
 	build_last_module_filter_set(module_filter)
-	// The lists of the start menu come from the table of the modules: the
+	// The lists of the start menu come from the module descriptions: the
 	// compositor that this build compiles lists them.
 	start_menu_names_write() or_return
 	// One process for each module, several at once (parallel_build.odin).
@@ -215,8 +221,8 @@ build_modules :: proc(needed_volumes: []string = nil, filter_for_volumes := fals
 // before a module became an importer. It checks nothing, and a file that
 // cannot be read only ends the line of its library.
 library_modules_measure_print :: proc(module_filter: []bool = nil) {
-	for library, library_index in foundation.module_builds {
-		if !library.library || !module_filter_allows(module_filter, library_index) {
+	for library, library_index in foundation.module_descriptions() {
+		if library.form != .Library || !module_filter_allows(module_filter, library_index) {
 			continue
 		}
 		file, readable := foundation.read_file(foundation.module_path(library.name))
@@ -225,7 +231,7 @@ library_modules_measure_print :: proc(module_filter: []bool = nil) {
 		}
 		line := strings.builder_make(context.temp_allocator)
 		sum, count := 0, 0
-		for build, index in foundation.module_builds {
+		for build, index in foundation.module_descriptions() {
 			if !module_filter_allows(module_filter, index) || !slice.contains(build.imports, library.name) {
 				continue
 			}
@@ -295,8 +301,8 @@ optimization_mode_of_argument :: proc(text: string) -> (mode: Optimization_Mode,
 // Speed: under -o:none, Odin emits un-folded read-only address tables (relro
 // rebases) in text_rendering and drawing that library modules cannot carry
 // (src/md/infrastructure/fast_build.md).
-module_effective_optimization :: proc(build: foundation.Module_Build, requested: Optimization_Mode) -> Optimization_Mode {
-	if build.kernel || build.library {
+module_effective_optimization :: proc(build: foundation.Module_Description, requested: Optimization_Mode) -> Optimization_Mode {
+	if build.form == .Kernel || build.form == .Library {
 		return .Speed
 	}
 	return requested
@@ -410,22 +416,22 @@ odin_module_compile_command :: proc(options: Odin_Compile_Options) -> [dynamic]s
 // kernel, the debug information, the settings of the module. The build key
 // of the module holds this command (incremental_build.odin), so a flag is
 // written here and nowhere else.
-module_compile_command :: proc(build: foundation.Module_Build, optimization: Optimization_Mode = build_optimization_mode) -> []string {
+module_compile_command :: proc(build: foundation.Module_Description, optimization: Optimization_Mode = build_optimization_mode) -> []string {
 	llvm_ir_folder := foundation.join(foundation.module_build_folder, "/", build.name, "/llvm_ir")
 	effective := module_effective_optimization(build, optimization)
 	compile := odin_module_compile_command({
 		source                   = build.source,
-		target                   = build.kernel ? .Freestanding : build.target,
-		library                  = build.library,
+		target                   = build.form == .Kernel ? .Freestanding : build.target,
+		library                  = build.form == .Library,
 		optimization             = effective,
 		dependency_file          = module_dependency_file(build.name),
 		public_library_folder    = foundation.SOURCE_FOLDER_PUBLIC,
 		llvm_ir_folder           = llvm_ir_folder,
-		include_internal_library = !build.kernel && outside_source_folder == "",
+		include_internal_library = build.form != .Kernel && outside_source_folder == "",
 		with_debug_info          = debug_information,
 		defines                  = build.defines,
 	})
-	if build.kernel {
+	if build.form == .Kernel {
 		// The kernel parts: no other module gets this source library, so
 		// the compiler refuses a kernel part in a module.
 		append(&compile, foundation.KERNEL_LIBRARY_FLAG)
@@ -446,7 +452,7 @@ module_compile_command :: proc(build: foundation.Module_Build, optimization: Opt
 // LLVM IR under Optimization_Mode.None to eliminate dead foreign imports
 // (such as text_rendering calls in bootscreen) and unreached support-package
 // log facts before facts_reached and llc -O1 (src/md/infrastructure/fast_build.md).
-module_fast_ir_command :: proc(build: foundation.Module_Build, optimization: Optimization_Mode = build_optimization_mode) -> []string {
+module_fast_ir_command :: proc(build: foundation.Module_Description, optimization: Optimization_Mode = build_optimization_mode) -> []string {
 	if module_effective_optimization(build, optimization) != .None {
 		return nil
 	}
@@ -467,7 +473,7 @@ module_fast_ir_command :: proc(build: foundation.Module_Build, optimization: Opt
 // of the Odin compiler (18) makes the object. Each function keeps its
 // frame pointer: the kernel walks them for the stack trace of a fault.
 // The build key of the module holds this command.
-module_object_command :: proc(build: foundation.Module_Build, optimization: Optimization_Mode = build_optimization_mode) -> []string {
+module_object_command :: proc(build: foundation.Module_Description, optimization: Optimization_Mode = build_optimization_mode) -> []string {
 	folder := foundation.join(foundation.module_build_folder, "/", build.name)
 	effective := module_effective_optimization(build, optimization)
 	// llc -O1 enables stack slot coloring over the allocas inlined by opt -O1:
@@ -480,7 +486,7 @@ module_object_command :: proc(build: foundation.Module_Build, optimization: Opti
 	// debug information. The top-down direction gives the same code for
 	// both (docs/REPRODUCIBLE_BUILD.md, section 8).
 	append(&llc, "llc", llc_level, "-misched-topdown", "--frame-pointer=all", "-relocation-model=pic", "--function-sections", "--data-sections", "-filetype=obj")
-	if build.kernel {
+	if build.form == .Kernel {
 		// The kernel has no x87, SSE or AVX instruction: the registers of a
 		// process stay live through each kernel entry, and only the switch
 		// of threads saves them (docs/ARCHITECTURE.md, "The extended state
@@ -498,7 +504,7 @@ module_object_command :: proc(build: foundation.Module_Build, optimization: Opti
 // module_assembly_files gives the assembly files that a module links: the
 // copies and the fills, the files of its folder, and for a module with an
 // entry the files of the system library, which has instructions of its own.
-module_assembly_files :: proc(build: foundation.Module_Build) -> (files: []string, ok: bool) {
+module_assembly_files :: proc(build: foundation.Module_Description) -> (files: []string, ok: bool) {
 	assembly := make([dynamic]string, context.temp_allocator)
 	append(&assembly, RUNTIME_MEMORY)
 	own_files := foundation.files_with_suffix(build.source, ".asm") or_return
@@ -509,7 +515,7 @@ module_assembly_files :: proc(build: foundation.Module_Build) -> (files: []strin
 		}
 		append(&assembly, source)
 	}
-	if build.image {
+	if foundation.module_links_the_system_library(build) {
 		append(&assembly, ..(foundation.files_with_suffix(foundation.SYSTEM_LIBRARY_FOLDER, ".asm") or_return))
 	}
 	return assembly[:], true
@@ -552,12 +558,12 @@ c_compile_flags := [?]string {
 // holds the commands, so a change of a patch or of a file of the system
 // builds the module again. The objects go into the folder of the objects of
 // the module, which the link reads whole.
-module_c_commands :: proc(build: foundation.Module_Build) -> (commands: [][]string, ok: bool) {
-	if build.c_source.folder == "" {
+module_c_commands :: proc(build: foundation.Module_Description) -> (commands: [][]string, ok: bool) {
+	if build.outside_source.folder == "" {
 		return nil, true
 	}
 	objects := foundation.join(foundation.module_build_folder, "/", build.name, "/objects")
-	return outside_source_c_commands(build.c_source, foundation.join("the module ", build.name), objects)
+	return outside_source_c_commands(build.outside_source, foundation.join("the module ", build.name), objects)
 }
 
 // c_source_folder gives the folder of the store of an outside source,
@@ -607,7 +613,7 @@ module_linked_file :: proc(name: string) -> string {
 
 // build_module runs the two steps of the build of a module, one after the
 // other: the compile step, then the conversion.
-build_module :: proc(build: foundation.Module_Build) -> bool {
+build_module :: proc(build: foundation.Module_Description) -> bool {
 	return module_compile(build) && module_convert(build)
 }
 
@@ -621,8 +627,8 @@ build_module :: proc(build: foundation.Module_Build) -> bool {
 // a call to a symbol that is not defined, and the link leaves it not
 // defined. So the linked file is the same for every file of an import,
 // and the build key of this step holds none (incremental_build.odin).
-module_compile :: proc(build: foundation.Module_Build) -> bool {
-	if build.kernel && build.target != .Freestanding {
+module_compile :: proc(build: foundation.Module_Description) -> bool {
+	if build.form == .Kernel && build.target != .Freestanding {
 		fmt.eprintfln("modustool: %s: a kernel module compiles only with target freestanding", build.name)
 		return false
 	}
@@ -681,7 +687,7 @@ module_compile :: proc(build: foundation.Module_Build) -> bool {
 		}
 		module_reached_facts_write(build.name, reached) or_return
 	}
-	if build.kernel {
+	if build.form == .Kernel {
 		// The features of llc for the kernel hold for all of the IR only
 		// while no function of it has target features of its own: a
 		// function attribute would take the place of -mattr for that
@@ -713,7 +719,7 @@ module_compile :: proc(build: foundation.Module_Build) -> bool {
 	assembly := module_assembly_files(build) or_return
 	for source in assembly {
 		name := source[strings.last_index(source, "/") + 1:]
-		if build.kernel && source == RUNTIME_MEMORY {
+		if build.form == .Kernel && source == RUNTIME_MEMORY {
 			// The kernel form of the copies: no vector register.
 			foundation.run({"nasm", "-f", "elf64", "-DWITHOUT_VECTOR_REGISTERS", "-o", foundation.join(objects, "/", name, ".o"), source}) or_return
 		} else if source == KERNEL_EDGE_COUNTERS_ASSEMBLY {
@@ -729,14 +735,14 @@ module_compile :: proc(build: foundation.Module_Build) -> bool {
 		foundation.run(command) or_return
 	}
 
-	description := describe_package_for_target(build.source, build.target, build.library) or_return
+	description := describe_package_for_target(build.source, build.target, build.form == .Library) or_return
 	export_names := make([dynamic]string, context.temp_allocator)
 	for export in description.exports {
 		append(&export_names, export.name)
 	}
 	linked := module_linked_file(build.name)
 	module_objects_link(folder, objects, export_names[:], linked) or_return
-	if build.kernel {
+	if build.form == .Kernel {
 		listing := kernel_listing(linked) or_return
 		kernel_has_no_vector_instruction(listing) or_return
 		kernel_stack_check(build, linked, listing) or_return
@@ -787,8 +793,9 @@ module_objects_link :: proc(folder: string, objects: string, export_names: []str
 //
 // It is the one step that reads the file of an import: for its hash, and
 // for the number of each export that an import slot names. It runs no compiler.
-module_convert :: proc(build: foundation.Module_Build) -> bool {
-	description := describe_package_for_target(build.source, build.target, build.library) or_return
+module_convert :: proc(build: foundation.Module_Description) -> bool {
+	description := describe_package_for_target(build.source, build.target, build.form == .Library) or_return
+	description.about = build.about
 	// The category of the row, from the row itself and never from its name:
 	// a module from outside the repository can have the name of a module of
 	// the system, and its folder is in no module group, so it states none.
@@ -798,7 +805,7 @@ module_convert :: proc(build: foundation.Module_Build) -> bool {
 		fmt.eprintfln("modustool: %s", category_problem)
 		return false
 	}
-	description.tags = build.tags
+	description.subjects = build.subjects
 	// The log facts of the sources that the compiler read and that the
 	// code of the module reaches: the table Facts and the records of their
 	// types.
@@ -812,7 +819,7 @@ module_convert :: proc(build: foundation.Module_Build) -> bool {
 	// The floor of the table Floor counts the load of each import, at each
 	// level, the start objects of the packages that the compiler read, and
 	// the floors of the children.
-	description.budget.has_entry = build.entry || description_has_entry(description)
+	description.budget.has_entry = build.form == .Process || description_has_entry(description)
 	if description.budget.has_entry || description.budget.stated {
 		description.budget.import_costs = floor_import_costs(build) or_return
 		description.budget.start_objects = start_objects_of_sources(build.source, sources) or_return
@@ -834,7 +841,7 @@ module_convert :: proc(build: foundation.Module_Build) -> bool {
 	// have one compared declaration (import_declarations.odin). The module
 	// file is written only after the check.
 	import_declarations_check(build, imports[:], import_slot_symbols[:]) or_return
-	if build.library {
+	if build.form == .Library {
 		module_is_a_library_check(build.name, file) or_return
 	}
 	if err := os.write_entire_file(foundation.module_path(build.name), file); err != nil {
@@ -864,8 +871,8 @@ build_boot_image :: proc(path: string, without: string, resource_files: []resour
 	context.temp_allocator = virtual.arena_allocator(&arena)
 
 	files := make([dynamic]Image_File, context.temp_allocator)
-	for build in foundation.module_builds {
-		in_this_image := foundation.module_in_boot_image(build) && build.name != without || foundation.module_in_a_boot_image(build) && build.only_in_image == path
+	for build in foundation.module_descriptions() {
+		in_this_image := foundation.module_in_boot_image(build) && build.name != without || foundation.module_in_a_boot_image(build) && build.boot_image == path
 		if !in_this_image {
 			continue
 		}
@@ -1005,7 +1012,7 @@ test_descriptions :: proc() -> bool {
 		.Enum    = "Enum",
 	}
 	defer free_all(context.temp_allocator)
-	for build in foundation.module_builds {
+	for build in foundation.module_descriptions() {
 		// Each module reads its binary, its imports, and the parsed syntax trees
 		// of its sources into context.temp_allocator; clearing between modules
 		// keeps peak memory bounded across the full module set.
@@ -1019,8 +1026,8 @@ test_descriptions :: proc() -> bool {
 		record_streams_merge(&described, outputs, inputs) or_return
 		exports := described.exports
 		about, text := module.documentation(file)
-		if about != described.about || text != described.text || about == "" {
-			fmt.eprintfln("modustool: test failed: the documentation of %s does not agree with its source", build.name)
+		if about != build.about || text != described.text || about == "" {
+			fmt.eprintfln("modustool: test failed: the documentation of %s does not agree with its module.lex and its source", build.name)
 			return false
 		}
 		if int(module.count(file, .Exports)) != len(exports) + 1 {
@@ -1080,7 +1087,7 @@ test_descriptions :: proc() -> bool {
 		// parts, computed here again from the sources and the files; a
 		// library has no table.
 		floor, has_floor := module.floor_read(file)
-		has_entry := build.entry || description_has_entry(described)
+		has_entry := build.form == .Process || description_has_entry(described)
 		if has_floor != (has_entry || described.budget.stated) {
 			fmt.eprintfln("modustool: test failed: %s has %s table Floor, and it %s", build.name, has_floor ? "a" : "no", has_entry ? "has an entry" : "has no entry")
 			return false

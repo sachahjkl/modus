@@ -118,7 +118,7 @@ the_constructor_of_the_pass_leaves_the_ir :: proc(t: ^testing.T) {
 @(test)
 only_the_counted_kernel_gets_the_edge_counters :: proc(t: ^testing.T) {
 	counted := 0
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		pass := module_edge_counter_command(row)
 		compile := module_compile_command(row)
 		false_setting := "-define:" + foundation.KERNEL_EDGE_COUNTERS_SETTING + "=false"
@@ -130,8 +130,8 @@ only_the_counted_kernel_gets_the_edge_counters :: proc(t: ^testing.T) {
 			continue
 		}
 		testing.expectf(t, pass == nil, "the module %s has the pass of the counters", row.name)
-		testing.expectf(t, slice.contains(compile, false_setting) == row.kernel, "the module %s: the setting false of the counters goes with a kernel", row.name)
-		if row.kernel {
+		testing.expectf(t, slice.contains(compile, false_setting) == (row.form == .Kernel), "the module %s: the setting false of the counters goes with a kernel", row.name)
+		if row.form == .Kernel {
 			files, listed := module_assembly_files(row)
 			testing.expect(t, listed)
 			testing.expectf(t, !slice.contains(files, KERNEL_EDGE_COUNTERS_ASSEMBLY), "the kernel %s links the file of the counters", row.name)

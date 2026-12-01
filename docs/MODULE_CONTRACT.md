@@ -79,7 +79,7 @@ The code is `src/library/modus/contract/module/format.odin`; all numbers are lit
 - **Feature bits**: A loader that does not know a set bit refuses the module with a clear error. ELF has no such field, and old loaders crash on new files. [Load §1]
 - **Table directory**: Each entry gives the record size of its table. A table can gain fields at the end of its record. A reader that knows a shorter record ignores the rest. A reader that knows a longer record reads the missing fields as zero. [Types §4, §5]
 - **Index 0** of each table is the empty entry (ZII).
-- **Category and tags**: The header states the module category of the module (`docs/glossary/communication.md`, "Module category"): an application, a system tool, a developer tool, a service, a library, a demonstration, a test, or none. Up to twelve tags say what it is about: graphics, text, network, storage, security, processes, memory, time, sound, input, faults, kernel. The tool writes both from the table of the modules, and refuses a category that the module group of the source does not allow. `validate` refuses a category word that names no member, a tag bit that names no member, and a reserved byte that is not 0 (`Unknown_Category`). The manual reads them from each file of the boot image: it groups its list by the category and filters on the tags. The start menu reads no module file: the build of the tool writes its lists from the same table (`src/library/internal/compositor/bar/start_menu_names.odin`). No loader and no root service decides anything by them.
+- **Category and subjects**: The header states the module category of the module (`docs/glossary/communication.md`, "Module category"): an application, a system tool, a developer tool, a service, a library, a demonstration, a test, or none. Up to twelve subjects (`glossary/code.md`, "Subject") say what it is about: graphics, text, network, storage, security, processes, memory, time, sound, input, faults, kernel. The tool writes both from the module description of the module (`module.lex`, `glossary/code.md`, "Module description"), and refuses a category that the module group of the folder does not allow. `validate` refuses a category word that names no member, a tag bit that names no member, and a reserved byte that is not 0 (`Unknown_Category`). The manual reads them from each file of the boot image: it groups its list by the category and filters on the tags. The start menu reads no module file: the build of the tool writes its lists from the same descriptions (`src/library/internal/compositor/bar/start_menu_names.odin`). No loader and no root service decides anything by them.
 - **Hash**: The identity of a module is the hash of the whole file. The file contains no reference to its own hash: a loader writes the hash at its own-hash place (section "The log facts and the own-hash place"). Imports are hashes, so an import cycle cannot exist in the files. [Load §4] A replacement can make one (section "Replacement of an import"): the loader refuses it.
 
 The byte layout of the header, of an entry of the table directory and of one record of each table follows: its offset, its size, its name and its type for each field. On the site each one is a diagram in rows of 8 bytes, with the type and the comment of a field under the pointer. The offsets and the sizes come from the compiler, and the types from `src/library/modus/contract/module/format.odin`: the tool writes these lists, and checks them (`SITE.md`, "The byte layouts"). The table Strings has no record: it is bytes.
@@ -97,7 +97,7 @@ offset  size  field            type
     40     4  entry_export     u32
     44     1  category         Module_Category
     45     1  reserved         u8
-    46     2  tags             Module_Tags
+    46     2  subjects         Subjects
 
 module.Table_Entry, 16 bytes: one entry of the table directory
 offset  size  field        type
@@ -323,7 +323,7 @@ MODULE_START_OBJECTS :: [?]system.Start_Object{RING_PAGES, RING_PAGES, LENT_PAGE
 
 | Part of the stated budget | What it states | Left out |
 |---|---|---|
-| `working_memory_pages` | The pages that the counted parts do not hold yet: a table, a cache, a budget of a child that the module table does not name, a stack of another size. It leaves module by module | 0 |
+| `working_memory_pages` | The pages that the counted parts do not hold yet: a table, a cache, a budget of a child that the module description does not name, a stack of another size. It leaves module by module | 0 |
 | `processes` | The `processes` of the floor | 1 |
 | `threads` | The `threads` of the floor | 1 |
 | `window_width`, `window_height` | The size of its window in pixels, as it passes it to `display.open`: an integer literal, or the name of a constant of the package whose value is one integer literal | No window |
@@ -333,7 +333,7 @@ MODULE_START_OBJECTS :: [?]system.Start_Object{RING_PAGES, RING_PAGES, LENT_PAGE
 
 **The start objects** are the memory objects of a fixed size that the process makes before its first state of work. The package of the module lists them in `MODULE_START_OBJECTS`, and a package that the module compiles in lists its own in `PACKAGE_START_OBJECTS`, which each module that compiles the package pays. Each element names a constant of the package whose value is one integer literal, the constant that the code passes to `memory_create`. The tool refuses another form: a list inside a `when`, a variable, a list of another type, an element that is not a name, a name that is no constant of one integer literal, an object of 0 pages, a list with no comment, two lists in a package, and `MODULE_START_OBJECTS` in another package or `PACKAGE_START_OBJECTS` in the package of the module. A table that every start uses is a variable of the package: the module pages count it.
 
-**The children** are the modules that the process starts before its first state of work. The module table of the tool names them (`children`), and lists each one before the module, as an import: the floor of each child is a part of the floor of the module, and the module has at least one process more than the processes of its children, and one thread more than their threads. A child that the module starts with a fixed amount, not with its floor, is listed in the source instead: `MODULE_START_BUDGETS :: [?]system.Start_Budget{NODE_PAGES}`, each element the constant that the code passes to `budget_create`, in the package of the module alone; the tool counts each at its pages.
+**The children** are the modules that the process starts before its first state of work. The module description names them (`children`), and the order of the build puts each one before the module, as an import: the floor of each child is a part of the floor of the module, and the module has at least one process more than the processes of its children, and one thread more than their threads. A child that the module starts with a fixed amount, not with its floor, is listed in the source instead: `MODULE_START_BUDGETS :: [?]system.Start_Budget{NODE_PAGES}`, each element the constant that the code passes to `budget_create`, in the package of the module alone; the tool counts each at its pages.
 
 **The wiring budget** that the root service carves from an asker at its first wiring is a part of the floor: the `wiring_pages` that the source states, or, for a module whose start grants send `Wire` from its root ring (the start grant `Root_Ring`, not `Start_Policy`), whose own package syntax tree sends `Wire` (`root_ring.Root_Command.Wire`, a step of `root_ring.Wire_Step`, or `.Wire` passed to a package procedure taking `root_ring.Root_Command`), and that states none, as many pages as the rest of its floor, which the table holds as its `wiring_pages`. The start policy gets the wirings of its list in the floor of its start.
 
@@ -1308,7 +1308,7 @@ A library module (`glossary/desktop.md`) is a module that holds code that many m
 - The caller supplies each table and each buffer. The module allocates nothing, and keeps no address of the caller after a call.
 - The module can keep a cache of a fixed size in its own writable data. The loader gives each process its own copy of each writable segment (rule 3 of "Closed rules"), so the cache is data of one process with no new mechanism. The drawing module keeps the text settings of the process and the blend tables there: 29 KiB.
 - A module has no code that runs at its load. It fills its cache at its first call, from the context of the process at `CONTEXT_ADDRESS`.
-- **No segment that the loader writes and that is read-only after the load.** A library module has no table of addresses (a table of texts, a table of procedures) and no import: no rebase and no import slot outside its writable data. Reason: the segments with no Write are shared code at each address; a segment that is read-only after the load holds addresses that the loader wrote for one base, so a starter keeps one prepared module of it for each address (`glossary/code.md`, "Prepared module"). A library module is at another address in each importer, after the module of the process. With such a segment, 40 importers take 40 places of the table of prepared modules of the root service, which has 64, and the next process does not start. The modus tool refuses the conversion of a library module with such a segment (the field `library` of the module table). The range that the linker makes read-only after the load is not such a segment when the loader writes nowhere in it: the tool gives it the flags of a constant segment (section 2, "Shared code"), and it is a part of the shared code.
+- **No segment that the loader writes and that is read-only after the load.** A library module has no table of addresses (a table of texts, a table of procedures) and no import: no rebase and no import slot outside its writable data. Reason: the segments with no Write are shared code at each address; a segment that is read-only after the load holds addresses that the loader wrote for one base, so a starter keeps one prepared module of it for each address (`glossary/code.md`, "Prepared module"). A library module is at another address in each importer, after the module of the process. With such a segment, 40 importers take 40 places of the table of prepared modules of the root service, which has 64, and the next process does not start. The modus tool refuses the conversion of a library module with such a segment (`form = .Library` in its module description). The range that the linker makes read-only after the load is not such a segment when the loader writes nowhere in it: the tool gives it the flags of a constant segment (section 2, "Shared code"), and it is a part of the shared code.
 - **A cache with no lock has a rule for its callers.** A module that writes its cache with no guard states how many threads of a process can call it at a time. The drawing module: one thread of a process at a time calls `execute_draw_table_in_rectangles_20`; a process that breaks the rule can draw a wrong text or fault, inside its own address space only (`INTERFACE.md`, section 7).
 
 **What changes for a module that imports it.**
@@ -1722,25 +1722,28 @@ The source of a module imports the packages of the system from the public source
 
 ### A module of another project
 
-A module whose source is in a folder of another project is an outside module (`glossary/communication.md`, "Outside module"). Its developer keeps no copy of the sources of the system, and the module table of the tool gets no row for it.
+A module whose source is in a folder of another project is an outside module (`glossary/communication.md`, "Outside module"). Its developer keeps no copy of the sources of the system, and the system has no description of it.
 
 **What to write.**
 
 1. A folder with one Odin package. The sources import the packages of the system from the source library: `import "modus:system"`. A package of the same project is in a folder under that folder, with a relative import.
 2. The exports, with their comments: the tool reads the description of each export from the source, as for a module of the system (section 1, "Description tables").
 3. An import of a module of the system: a `foreign` block with the call form of each export that the module calls (section "The declaration of an import is checked").
-4. In the folder, the module build file `module.txt` (`glossary/communication.md`, "Module build file"): the fields of a row of the module table, one `key: value` on each line.
+4. In the folder, the module description `module.lex` (`glossary/code.md`, "Module description"): one Lex record, in the form of the description of a module of the system (`src/md/features/module_descriptions.md`, "The fields").
 
 ```
-name: my_process
-imports: drawing text_rendering
-defines: DRAWING_THROUGH_MODULE=true
-library: no
+{
+  name = "my_process",
+  about = "Shows the rows of a table",
+  form = .Process,
+  imports = ["drawing", "text_rendering"],
+  defines = { DRAWING_THROUGH_MODULE = true },
+}
 ```
 
 A module that draws text imports `text_rendering`: it compiles the fast part of the text in, and calls that library module for each line that is not simple (`FONTS.md`, "12.3 The text shaping module").
 
-Only `name` is required. `imports` names modules of the system, in the order of the import table. `library: yes` makes a library module (section "A library as a module").
+`name`, `about` and `form` are required. `imports` names modules of the system that are not kernels, in the order of the import table. `form = .Library` makes a library module (section "A library as a module"), and `target = .Modus` compiles against the core library of Odin on modus. The folder is in no module group, so the description states no category. The tool refuses a folder that holds the old file `module.txt`, with a sentence that names `module.lex`.
 
 **What to type**, in the folder of the module, with a checkout of the system in `~/modus`:
 
@@ -1757,7 +1760,7 @@ The tool writes `build/<name>.module` and `build/<name>.debug` in the folder of 
 
 ### The steps of one module, as implemented
 
-`build_module` (`tools/modustool/build/modules.odin`) builds one module in its own folder, `build/modules/<name>/`. `modustool build` runs it for each module of the module table, several at once (`REPRODUCIBLE_BUILD.md`, "5. The parallelism of the tool"). The steps 1 to 5 are the compile step (`module_compile`) and the steps 6 and 7 are the conversion (`module_convert`). The build runs the compile step only for a module whose sources changed since its last build, and the conversion alone for a module whose import has a new file (`TOOLS.md`, "The incremental build").
+`build_module` (`tools/modustool/build/modules.odin`) builds one module in its own folder, `build/modules/<name>/`. `modustool build` runs it for each module of the module descriptions, several at once (`REPRODUCIBLE_BUILD.md`, "5. The parallelism of the tool"). The steps 1 to 5 are the compile step (`module_compile`) and the steps 6 and 7 are the conversion (`module_convert`). The build runs the compile step only for a module whose sources changed since its last build, and the conversion alone for a module whose import has a new file (`TOOLS.md`, "The incremental build").
 
 | Step | Process | What it gives |
 |---|---|---|
@@ -1773,7 +1776,7 @@ The tool writes `build/<name>.module` and `build/<name>.debug` in the folder of 
 Why each choice:
 
 - **LLVM IR, then `llc`.** Odin has no option that keeps the frame pointers; `llc` has one. Every module keeps frame pointers, because the kernel walks them for the stack trace of a fault (rule 8 of "Closed rules").
-- **A module needs its imports only at its conversion.** The converter reads the file of each import for its hash. So the table of modules lists each module after its imports.
+- **A module needs its imports only at its conversion.** The converter reads the file of each import for its hash. So the order of the build, which the tool computes from the module descriptions, puts each module after its imports.
 - **The kernel is a module with three more rules.** It is compiled with `-disable-red-zone`, because an interrupt uses its stack. `llc` gets every x87, SSE and AVX feature off, and the tool refuses a linked kernel that has a vector instruction outside the save and the restore of the extended state (`ARCHITECTURE.md`, "The extended state of the processor"). Its `src/runtime/memory.asm` is assembled in the form with no vector register.
 - **No fact of the host in a module.** `-source-code-locations:filename` and `--build-id=none` keep the folder of the build and a build identifier out of the bytes: one source gives one module (`REPRODUCIBLE_BUILD.md`, "What the build does to give the same bytes").
 
@@ -1972,7 +1975,7 @@ Rule 8 below requires frame pointers. The kernel walks them when a thread faults
 - Each frame of the stop report (`op.Stop_Frame`) has the address, and the base and the hash of the module record that holds it. A reader gives "module + offset".
 - **Names of functions**: the module names its exports only. The names of the other procedures and the source lines are in the debug object of the module (section "Debug information"). A process with the debug image writes a frame as "fault::three + 0x8 in fault (src/modules/demonstrations/fault/main.odin:15)"; the kernel writes offsets.
 - **Frame pointers**: Odin with `-o:speed` keeps no frame pointer in about half of the functions. The modus tool compiles each module in two steps: Odin writes LLVM IR, and `llc` of the same LLVM (18) compiles it with `--frame-pointer=all`. The cost, measured: `console` keeps `rbp` in 147 of 153 functions (the 6 others are leaf functions in assembly), and its code is 0.45 % larger (172 773 bytes). A call through an import slot is about 0.4 ns slower: the frame pointer of the called export (a push and a pop).
-- **One source, one module** (property 11): the flake pins one commit of a fork of Odin, the release `dev-2026-11a` and the option `-debug-info`, which is the release when no command names the option (`docs/REPRODUCIBLE_BUILD.md`, section 8). The compiler runs on all its threads: 20 builds of each module with the release gave one module (`docs/REPRODUCIBLE_BUILD.md`, section 7). The release `dev-2026-05` with `-thread-count:1` starts a second thread, and two threads change the order in which it checks the declarations, so a rare build with it gives other code. `modustool check` builds everything a second time and compares each module, its LLVM IR, its object and its debug object, and the boot program; then it builds each module a third time with no debug information and compares each module (section "Debug information"). `modustool build` runs one compiler process for each module, several at once, and assembles the boot image in the order of the module table.
+- **One source, one module** (property 11): the flake pins one commit of a fork of Odin, the release `dev-2026-11a` and the option `-debug-info`, which is the release when no command names the option (`docs/REPRODUCIBLE_BUILD.md`, section 8). The compiler runs on all its threads: 20 builds of each module with the release gave one module (`docs/REPRODUCIBLE_BUILD.md`, section 7). The release `dev-2026-05` with `-thread-count:1` starts a second thread, and two threads change the order in which it checks the declarations, so a rare build with it gives other code. `modustool check` builds everything a second time and compares each module, its LLVM IR, its object and its debug object, and the boot program; then it builds each module a third time with no debug information and compares each module (section "Debug information"). `modustool build` runs one compiler process for each module, several at once, and assembles the boot image in the order of the build, which the tool computes from the module descriptions: each module after its imports, then the order of the names.
 
 ### What the records do not explain
 

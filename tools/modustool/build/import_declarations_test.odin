@@ -527,20 +527,20 @@ each_import_slot_has_one_compared_declaration :: proc(t: ^testing.T) {
 	testing.expect(t, strings.has_prefix(none, "the import seal is called"), none)
 }
 
-// The sources of the repository: each module of the module table that has
+// The sources of the repository: each module of the module descriptions that has
 // an import declares each export that it names with the call form of the
 // description of that export, read from the source of the import. The
 // conversion makes the same check against the module files that it binds
 // (import_declarations_check); this test needs no build.
 @(test)
 each_declaration_of_the_repository_agrees_with_its_export :: proc(t: ^testing.T) {
-	for build in foundation.module_builds {
+	for build in foundation.module_descriptions() {
 		if len(build.imports) == 0 {
 			continue
 		}
 		exports := make([dynamic]Importable_Export, context.temp_allocator)
 		for name in build.imports {
-			for other in foundation.module_builds {
+			for other in foundation.module_descriptions() {
 				if other.name != name {
 					continue
 				}
@@ -601,15 +601,15 @@ each_declaration_of_the_repository_agrees_with_its_export :: proc(t: ^testing.T)
 modules_that_draw_through_the_drawing_module_follow_its_rules :: proc(t: ^testing.T) {
 	library_found := false
 	library_place := -1
-	for build, index in foundation.module_builds {
+	for build, index in foundation.module_descriptions() {
 		if build.name == foundation.DRAWING_MODULE {
-			library_found = build.library
+			library_found = build.form == .Library
 			library_place = index
 		}
 	}
 	testing.expect(t, library_found, "the drawing module is a library module of the table")
 	processes := 0
-	for build, index in foundation.module_builds {
+	for build, index in foundation.module_descriptions() {
 		if !slice.contains(build.defines, foundation.DRAWING_THROUGH_MODULE) {
 			continue
 		}

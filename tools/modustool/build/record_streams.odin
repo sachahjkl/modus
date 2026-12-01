@@ -84,12 +84,12 @@ Record_Stream_Description :: struct {
 	text:         string, // The documentation text: its comment, in its Markdown.
 	generic:      bool, // Its record type is system.Any_Record: a wiring fixes it.
 	record:       Record_Description, // Its record, when it is not generic.
-	record_index: u32, // The index of the record in Module_Description.records, from 1; 0 for a generic one. record_streams_merge sets it.
+	record_index: u32, // The index of the record in Source_Description.records, from 1; 0 for a generic one. record_streams_merge sets it.
 	pairing:      module.Record_Output_Pairing, // A record output: Paired or not.
 	wirings:      module.Wiring_Count, // A record input: its count of wirings.
 	has_terms:    bool, // A record input with wiring terms.
 	terms:        Record_Description, // The record of its wiring terms.
-	terms_index:  u32, // The index of the terms in Module_Description.records, from 1; 0 for none.
+	terms_index:  u32, // The index of the terms in Source_Description.records, from 1; 0 for none.
 	package_name: string, // The package of the module: with the name, the symbol of the variable in the linked file (record_stream_place_of_elf).
 	file:         string, // Where the source declares it.
 	line:         int,
@@ -410,7 +410,7 @@ record_stream_record_problem :: proc(record: Record_Description) -> string {
 // an equal description takes the same index, and the rows sorted by name.
 // It refuses each rule of the whole tables, printed with the place of the
 // declaration.
-record_streams_merge :: proc(description: ^Module_Description, outputs, inputs: []Record_Stream_Description) -> bool {
+record_streams_merge :: proc(description: ^Source_Description, outputs, inputs: []Record_Stream_Description) -> bool {
 	if problem, at := record_streams_problem(outputs, inputs); problem != "" {
 		return record_stream_fail(at.file, at.line, "%s", problem)
 	}

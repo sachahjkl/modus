@@ -342,7 +342,7 @@ site_search_entries :: proc(site: ^Site) -> []Site_Search_Entry {
 	}
 	for item in site.reference.modules {
 		kind: Site_Search_Kind = item.kind == "entry" ? .Entry_Module : .Module
-		site_search_add(&entries, item.build.name, item.page, "", kind, site_source_comment_plain(site, item.description.about))
+		site_search_add(&entries, item.build.name, item.page, "", kind, site_source_comment_plain(site, item.build.about))
 		for export in item.description.exports {
 			site_search_add(&entries, strings.concatenate({item.build.name, ".", export.name}, context.temp_allocator), item.page, strings.concatenate({"export-", foundation.text_slug(export.name)}, context.temp_allocator), .Export, strings.concatenate({site_export_signature(item.description, export), ": ", site_source_comment_plain(site, export.about)}, context.temp_allocator))
 		}

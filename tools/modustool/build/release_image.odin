@@ -355,7 +355,7 @@ release_only_in_image_problem :: proc(image: []u8, image_name: string) -> string
 	}
 	for &entry in modules {
 		name := system_description.name_of(&entry.name)
-		if row, found := module_row_of_name(name); found && row.only_in_image != "" {
+		if row, found := module_row_of_name(name); found && row.boot_image != "" {
 			return fmt.tprintf("%s holds the module %s, which only the boot image of a test holds", image_name, name)
 		}
 	}
@@ -398,8 +398,8 @@ kernel_test_text_problem :: proc(name: string, kernel_module: []u8) -> string {
 // kernel_test_texts_check reads the module of each kernel of the table
 // after the build, and checks the text of the test kernels.
 kernel_test_texts_check :: proc(module_filter: []bool = nil) -> bool {
-	for row, index in foundation.module_builds {
-		if !row.kernel || !module_filter_allows(module_filter, index) {
+	for row, index in foundation.module_descriptions() {
+		if row.form != .Kernel || !module_filter_allows(module_filter, index) {
 			continue
 		}
 		module_bytes := foundation.read_file(foundation.module_path(row.name)) or_return

@@ -7,100 +7,62 @@ import "core:strings"
 import "core:testing"
 import "modustool:foundation"
 
-// A module build file with each key gives each field of a row.
-@(test)
-module_build_file_with_each_key :: proc(t: ^testing.T) {
-	file, problem := module_build_file_parse("name: my_process\nimports: drawing  cryptography\n\ndefines: DRAWING_THROUGH_MODULE=true SIZE=4\nlibrary: yes\ntarget: modus\n")
-	testing.expect_value(t, problem, "")
-	testing.expect_value(t, file.name, "my_process")
-	testing.expect(t, slice.equal(file.imports, []string{"drawing", "cryptography"}), "the imports keep their order")
-	testing.expect(t, slice.equal(file.defines, []string{"DRAWING_THROUGH_MODULE=true", "SIZE=4"}), "the defines keep their order")
-	testing.expect(t, file.library)
-	testing.expect_value(t, file.target, Module_Target.Modus)
+// The folder of a test of the outside module path, under the build folder:
+// written new at each call.
+@(private = "file")
+outside_test_folder :: proc(name: string, description: string, module_text := "") -> string {
+	folder := foundation.join(foundation.BUILD_FOLDER, "/outside_module_test/", name)
+	_ = os.remove_all(folder)
+	_ = os.make_directory_all(folder)
+	if description != "" {
+		_ = os.write_entire_file(foundation.join(folder, "/", foundation.MODULE_DESCRIPTION_FILE_NAME), description)
+	}
+	if module_text != "" {
+		_ = os.write_entire_file(foundation.join(folder, "/", foundation.MODULE_TEXT_FILE_NAME), module_text)
+	}
+	return folder
 }
 
-// The name alone is a whole file: no import, no setting, not a library
-// module, and target defaults to Freestanding. An empty value of a list
-// is an empty list.
+// An outside folder refuses what the one reader refuses, a folder with no
+// description, a folder that still holds module.txt, and a list of two
+// modules; the description alone is read last.
 @(test)
-module_build_file_with_the_name_alone :: proc(t: ^testing.T) {
-	file, problem := module_build_file_parse("name: tally\n")
-	testing.expect_value(t, problem, "")
-	testing.expect_value(t, file.name, "tally")
-	testing.expect_value(t, len(file.imports), 0)
-	testing.expect_value(t, len(file.defines), 0)
-	testing.expect(t, !file.library)
-	testing.expect_value(t, file.target, Module_Target.Freestanding)
-	file, problem = module_build_file_parse("imports:\r\nname: tally\r\ntarget: freestanding\r\n")
-	testing.expect_value(t, problem, "")
-	testing.expect_value(t, len(file.imports), 0)
-	testing.expect_value(t, file.target, Module_Target.Freestanding)
-	file, problem = module_build_file_parse("name: core_probe\ntarget: modus\n")
-	testing.expect_value(t, problem, "")
-	testing.expect_value(t, file.target, Module_Target.Modus)
-}
-
-// Each line that the reader does not know is a fault with its line: the
-// tool guesses no field.
-@(test)
-module_build_file_faults :: proc(t: ^testing.T) {
+outside_module_description_refusals_then_the_description :: proc(t: ^testing.T) {
 	Case :: struct {
-		text:    string,
-		problem: string, // A part of the sentence.
+		name:        string,
+		description: string,
+		module_text: string,
+		problem:     string, // A part of the sentence.
 	}
 	cases := [?]Case {
-		{"imports: drawing\n", "the key name is absent"},
-		{"", "the key name is absent"},
-		{"name: tally\nkernel: yes\n", "line 2: the key kernel is not known"},
-		{"name: tally\nname: other\n", "line 2: the key name is written two times"},
-		{"name: tally\n# a note\n", "line 2 is not `key: value`"},
-		{"name tally\n", "line 1 is not `key: value`"},
-		{"name: Tally\n", "line 1: Tally is not a name of a module"},
-		{"name:\n", "is not a name of a module"},
-		{"name: a_name_of_more_than_thirty_one_bytes\n", "is not a name of a module"},
-		{"name: tally\nimports: ../calendar\n", "line 2: ../calendar is not a name of a module"},
-		{"name: tally\nimports: calendar calendar\n", "line 2: the import calendar is written two times"},
-		{"name: tally\ndefines: CHECKS\n", "line 2: CHECKS is not a setting of the compiler"},
-		{"name: tally\ndefines: =true\n", "is not a setting of the compiler"},
-		{"name: tally\nlibrary: true\n", "line 2: the value of library is yes or no, not true"},
-		{"name: tally\ntarget:\n", "line 2: the value of target is freestanding or modus"},
-		{"name: tally\ntarget:   \n", "line 2: the value of target is freestanding or modus"},
-		{"name: tally\ntarget: linux\n", "line 2: the value of target is freestanding or modus, not linux"},
-		{"name: tally\ntarget: Modus\n", "line 2: the value of target is freestanding or modus, not Modus"},
-		{"name: tally\ntarget: freestanding_amd64_sysv\n", "line 2: the value of target is freestanding or modus"},
-		{"name: tally\ntarget: freestanding\ntarget: modus\n", "line 3: the key target is written two times"},
-		{"name: tally\ntarget: modus\ntarget: modus\n", "line 3: the key target is written two times"},
+		{"absent", "", "", "holds no module.lex"},
+		{"old_file", "", "name: tally\n", "the file module.txt is not read: write the description of the module in module.lex"},
+		{"both_files", "{ name = \"tally\", about = \"Counts\", form = .Process }", "name: tally\n", "module.txt is not read"},
+		{"two", "[{ name = \"a\", about = \"A\", form = .Process }, { name = \"b\", about = \"B\", form = .Process }]", "", "gives one module, and its value is a list of 2"},
+		{"unknown_field", "{ name = \"tally\", about = \"Counts\", form = .Process, imports_of = [] }", "", "has no field imports_of"},
+		{"kind", "{ name = \"tally\", about = \"Counts\", form = \"Process\" }", "", "the field form holds a Text"},
+		{"category", "{ name = \"tally\", about = \"Counts\", form = .Process, category = .Application }", "", "is in no module group and states the category"},
 	}
 	for item in cases {
-		_, problem := module_build_file_parse(item.text)
-		testing.expectf(t, strings.contains(problem, item.problem), "%q gives %q, not a sentence with %q", item.text, problem, item.problem)
+		folder := outside_test_folder(item.name, item.description, item.module_text)
+		_, problem := outside_module_description(folder)
+		testing.expectf(t, strings.contains(problem, item.problem), "%s gives %q, not a sentence with %q", item.name, problem, item.problem)
 	}
+	folder := outside_test_folder("whole", "{ name = \"core_probe\", about = \"Probes the core library\", form = .Process, target = .Modus, imports = [\"drawing\"], defines = { SIZE = 4 } }")
+	description, problem := outside_module_description(folder)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, description.name, "core_probe")
+	testing.expect_value(t, description.source, folder)
+	testing.expect_value(t, description.target, foundation.Module_Target.Modus)
+	testing.expect(t, slice.equal(description.imports, []string{"drawing"}), "the imports keep their order")
+	testing.expect(t, slice.equal(description.defines, []string{"SIZE=4"}), "an Integer define is NAME=value")
 }
 
-// Every Module_Target member maps to its exact word and parses back; any other
-// word is refused at the border.
+// Each example of the check copies the module.lex of the module of the
+// system with its sources, so its description is the description of that
+// module: the check compares the module of the copy with it.
 @(test)
-module_target_words_and_refusals :: proc(t: ^testing.T) {
-	for target in Module_Target {
-		word := foundation.module_target_word(target)
-		testing.expect(t, word != "", "each Module_Target has a word")
-		parsed, ok := foundation.module_target_of_word(word)
-		testing.expect(t, ok, "the word of a target parses back")
-		testing.expect_value(t, parsed, target)
-	}
-	testing.expect_value(t, foundation.module_target_word(.Freestanding), "freestanding")
-	testing.expect_value(t, foundation.module_target_word(.Modus), "modus")
-	for bad in ([]string{"", "Freestanding", "Modus", "MODUS", "linux", "modus_amd64", "freestanding_amd64_sysv", "modus ", " modus", "core"}) {
-		_, ok := foundation.module_target_of_word(bad)
-		testing.expectf(t, !ok, "unknown target word `%s` is refused", bad)
-	}
-}
-
-// The module build file of each example of the check says what the row
-// of its module says in the module table: the check compares the module
-// of the copy with the module of that row.
-@(test)
-outside_module_examples_follow_the_module_table :: proc(t: ^testing.T) {
+outside_module_examples_follow_the_module_descriptions :: proc(t: ^testing.T) {
 	examples := OUTSIDE_MODULE_EXAMPLES
 	folders := foundation.SOURCE_FOLDERS
 	for folder in folders {
@@ -109,27 +71,20 @@ outside_module_examples_follow_the_module_table :: proc(t: ^testing.T) {
 	with_an_import := 0
 	for example in examples {
 		testing.expect(t, os.is_dir(example.source), example.source)
-		file, problem := module_build_file_parse(example.build_file)
+		testing.expect_value(t, example.description, "")
+		description, problem := outside_module_description(example.source)
 		testing.expect_value(t, problem, "")
-		testing.expect_value(t, file.name, example.name)
-		found := false
-		for row in foundation.module_builds {
-			if row.name != example.name {
-				continue
-			}
-			found = true
-			testing.expect_value(t, row.source, example.source)
-			testing.expect(t, slice.equal(row.imports, file.imports), example.name)
-			testing.expect(t, slice.equal(row.defines, file.defines), example.name)
-			testing.expect_value(t, row.library, file.library)
-			// An outside module links the system library and never runs in
-			// kernel mode: the example is such a row.
-			testing.expect(t, row.image && !row.kernel, example.name)
-		}
-		testing.expect(t, found, example.name)
-		with_an_import += len(file.imports) > 0 ? 1 : 0
+		testing.expect_value(t, description.name, example.name)
+		// An outside module links the system library and never runs in
+		// kernel mode: the example is such a module.
+		testing.expect(t, foundation.module_links_the_system_library(description) && description.form != .Kernel, example.name)
+		with_an_import += len(description.imports) > 0 ? 1 : 0
 	}
 	testing.expect(t, with_an_import > 0, "no example has an import: the folder of the imports is not proved")
+	for text in ([]string{OUTSIDE_DISK_MODULE_DESCRIPTION, OUTSIDE_FAULT_MODULE_DESCRIPTION}) {
+		read, problem := foundation.module_descriptions_of_text(text, "/outside")
+		testing.expectf(t, problem.refusal == .None && len(read) == 1, "%s: %v", text, problem)
+	}
 }
 
 // A source of an outside module is in the folder of the module or under
@@ -185,14 +140,14 @@ outside_module_source_path_in_a_debug_object :: proc(t: ^testing.T) {
 // A name of a module: what an entry of a boot image holds.
 @(test)
 module_names :: proc(t: ^testing.T) {
-	testing.expect(t, module_name_is_valid("tally"))
-	testing.expect(t, module_name_is_valid("quic_echo2"))
-	testing.expect(t, module_name_is_valid(strings.repeat("a", MODULE_NAME_BYTES_MOST, context.temp_allocator)))
-	testing.expect(t, !module_name_is_valid(strings.repeat("a", MODULE_NAME_BYTES_MOST + 1, context.temp_allocator)))
-	testing.expect(t, !module_name_is_valid(""))
-	testing.expect(t, !module_name_is_valid("my-process"))
-	testing.expect(t, !module_name_is_valid("my process"))
-	testing.expect(t, !module_name_is_valid("../tally"))
+	testing.expect(t, foundation.module_name_is_valid("tally"))
+	testing.expect(t, foundation.module_name_is_valid("quic_echo2"))
+	testing.expect(t, foundation.module_name_is_valid(strings.repeat("a", foundation.MODULE_NAME_BYTES_MOST, context.temp_allocator)))
+	testing.expect(t, !foundation.module_name_is_valid(strings.repeat("a", foundation.MODULE_NAME_BYTES_MOST + 1, context.temp_allocator)))
+	testing.expect(t, !foundation.module_name_is_valid(""))
+	testing.expect(t, !foundation.module_name_is_valid("my-process"))
+	testing.expect(t, !foundation.module_name_is_valid("my process"))
+	testing.expect(t, !foundation.module_name_is_valid("../tally"))
 }
 
 // Compiler flag construction produces distinct flags for Freestanding vs Modus,
@@ -200,28 +155,28 @@ module_names :: proc(t: ^testing.T) {
 // Freestanding.
 @(test)
 module_compile_flags_for_freestanding_and_modus :: proc(t: ^testing.T) {
-	freestanding_row := foundation.Module_Build {
+	freestanding_row := foundation.Module_Description {
 		name    = "hello_freestanding",
 		source  = "/tmp/hello_freestanding",
 		defines = {"SAMPLE=1"},
 		target  = .Freestanding,
 	}
-	modus_row := foundation.Module_Build {
+	modus_row := foundation.Module_Description {
 		name    = "core_probe",
 		source  = "/tmp/core_probe",
 		defines = {"SAMPLE=1"},
 		target  = .Modus,
 	}
-	modus_lib_row := foundation.Module_Build {
+	modus_lib_row := foundation.Module_Description {
 		name    = "core_lib",
 		source  = "/tmp/core_lib",
-		library = true,
+		form = .Library,
 		target  = .Modus,
 	}
-	kernel_row := foundation.Module_Build {
+	kernel_row := foundation.Module_Description {
 		name   = "kernel",
 		source = foundation.SOURCE_FOLDER_KERNEL,
-		kernel = true,
+		form = .Kernel, placement = .Boot_Volume,
 		target = .Modus,
 	}
 

@@ -404,7 +404,7 @@ Do not use: budget manifest, declared budget.
 
 ### Working memory
 
-The working memory is the pages of a floor that the counted parts do not hold yet: a table, a cache, a budget of a child that the module table does not name, a stack of another size.
+The working memory is the pages of a floor that the counted parts do not hold yet: a table, a cache, a budget of a child that the module description does not name, a stack of another size.
 
 It is the part `working_memory_pages` of a stated budget, a number that the hand writes. It leaves module by module: each part becomes a counted part, a start object or a child, and the peak of the budget checks the floor that is left. A table in the data of the module is not working memory: the tool counts it with the module.
 

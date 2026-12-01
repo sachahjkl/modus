@@ -1,0 +1,3 @@
+type: Changed
+
+**Module descriptions beside the code.** Each module folder holds `module.lex`, its one description (name, about sentence, form, imports, defines, placement), which the tool reads through the Lex evaluator in place of its table of 188 modules; the folder of an outside module holds `module.lex` in place of `module.txt`, which `module-build` now refuses with a sentence that names `module.lex`. The order of the build is computed from the imports, the read of the 185 files takes about 20 ms on the host, `check static` refuses a module folder whose description does not read, and the words that the manual filters on are subjects (`module.Subjects`) in the code and the module file format.

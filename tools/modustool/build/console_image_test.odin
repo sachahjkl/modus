@@ -14,7 +14,7 @@ import "modustool:foundation"
 @(private = "file")
 qemu_console_test_base :: proc(omit := "", duplicate := "") -> []u8 {
 	files := make([dynamic]Image_File, context.temp_allocator)
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		if !foundation.module_in_boot_image(row) || row.name == omit {
 			continue
 		}
@@ -63,7 +63,7 @@ qemu_console_image_holds_serial_terminal_and_no_desktop :: proc(t: ^testing.T) {
 			listed ||= listed_name == name
 		}
 		imported := false
-		for row in foundation.module_builds {
+		for row in foundation.module_descriptions() {
 			if kept[row.name] {
 				for import_name in row.imports {
 					imported ||= import_name == name

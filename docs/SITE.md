@@ -1335,10 +1335,10 @@ What the tables cannot show:
 
 ## The module pages
 
-`docs/reference/modules/` lists each module of `module_builds` (`tools/modustool/foundation/module_table.odin`) in its group, one table and one heading for each: Kernel (a module that runs in kernel mode), Modules with an entry (a row marked `entry`: a module with an entry function that the root service starts), Modules with no entry (the others). The documentation tree has the same groups. A row gives its name, whether it is in the boot image, its count of exports, its imports and its purpose. `docs/reference/modules/<name>/` gives:
+`docs/reference/modules/` lists each module of the module descriptions (the `module.lex` of each module folder) in its group, one table and one heading for each: Kernel (a module that runs in kernel mode), Modules with an entry (a description with `form = .Process`: a module with an entry function that the root service starts), Modules with no entry (the others). The documentation tree has the same groups. A row gives its name, whether it is in the boot image, its count of exports, its imports and its purpose. `docs/reference/modules/<name>/` gives:
 
 - its documentation: the comment before `package` in its source, the text that the build writes into the module (`describe_package` of `tools/modustool/build/describe.odin`), then its document references; its purpose is the first sentence, with no pointer;
-- for a module that is a build of the source of another module with settings of its own (`defines` of its row of `module_builds`), a first paragraph before the documentation: "The module `kernel` built with the setting `TEST_BUILD_SKIPS_THE_INSTRUCTION_ADDRESS_CHECK=true`", then the comment above its row in `module_builds`, which says why it exists. The documentation after it is the comment of the shared source, which describes the other module. Its description for other sites names its source and its settings;
+- for a module that is a build of the source of another module with settings of its own (`defines` of its module description), a first paragraph before the documentation: "The module `kernel` built with the setting `TEST_BUILD_SKIPS_THE_INSTRUCTION_ADDRESS_CHECK=true`", then the comment above its record in its `module.lex`, which says why it exists. The documentation after it is the comment of the shared source, which describes the other module. Its description for other sites names its source and its settings;
 - its source folder, its size in the boot image of the last build (or that the image is not built), its build settings (the `defines` of its row, or "none"), its imports and the modules that import it;
 - its kind (its group);
 - its exports, a table then each one as a documented symbol (see "The reference tables"), each with its signature as the console prints it (`write(name: Text, data: Text) -> Integer`, `Handle(Read, Write)`, `Table(Rectangle, Change)`) and its line of help. They come from the same reader as the build: no module needs to be built;
@@ -1356,10 +1356,10 @@ The module graph shows the imports of each module, to debug a module and to see 
 
 ### What a node and an edge are
 
-- A node is a module of `module_builds`: each module, with an entry or with no entry, the kernel and its test build too. A resource of the boot image is not a module: it imports nothing and no module imports it, so it is not a node.
-- An edge is an import of `module_builds`: the build writes the hash of the imported module into the import table of the importer, and a loader puts the imported module in the process of the importer. The direction is "A imports B".
+- A node is a module of the module descriptions: each module, with an entry or with no entry, the kernel and its test build too. A resource of the boot image is not a module: it imports nothing and no module imports it, so it is not a node.
+- An edge is an import of a module description: the build writes the hash of the imported module into the import table of the importer, and a loader puts the imported module in the process of the importer. The direction is "A imports B".
 - An edge is not a package of the source library (`src/library`): the build compiles it into each module, and no import names it. It is not a module that a process loads by its name (the console with `load`, the process `imports` with its own loader), not a connection to a service, and not a replacement: the machine decides a replacement when a process starts, and the build does not know it.
-- Imports are hashes, so the files of a build cannot hold a cycle, and `module_builds` lists each module after its imports. The layout still refuses a cycle, an import that names no module of the build, a module that imports itself and an import named twice: the command stops before any page with the reason (`site_reference_read`).
+- Imports are hashes, so the files of a build cannot hold a cycle, and the order of the build puts each module after its imports. The layout still refuses a cycle, an import that names no module of the build, a module that imports itself and an import named twice: the command stops before any page with the reason (`site_reference_read`).
 
 ### The layout
 
@@ -1857,7 +1857,7 @@ The host test `site_style_sheet_scroll_bars` checks: the rules of both engines; 
 
 ## The tiles of the boot image
 
-The home shows one tile for each module of `build/boot.image`: the width from the size of the module (5 rows of 1088 pixels for all, at least 48 pixels), the color from the first byte of its hash (`graphics.hue_color`). Each tile links to its module page. The colors and the widths are rules of the style sheet, because the pages hold no inline style. When the image is not built, the tiles are the modules of `module_builds` that it holds, with no size and no color, and the home says so.
+The home shows one tile for each module of `build/boot.image`: the width from the size of the module (5 rows of 1088 pixels for all, at least 48 pixels), the color from the first byte of its hash (`graphics.hue_color`). Each tile links to its module page. The colors and the widths are rules of the style sheet, because the pages hold no inline style. When the image is not built, the tiles are the modules of the module descriptions that it holds, with no size and no color, and the home says so.
 
 ## How the site is published
 

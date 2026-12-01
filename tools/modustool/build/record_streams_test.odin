@@ -52,7 +52,7 @@ stream_test_source :: proc(declarations, body: string) -> Fact_Source {
 // stream_test_streams reads the sources and merges the record streams in
 // a description with no record. ok is false at the first refusal.
 @(private = "file")
-stream_test_streams :: proc(sources: ..Fact_Source) -> (description: Module_Description, ok: bool) {
+stream_test_streams :: proc(sources: ..Fact_Source) -> (description: Source_Description, ok: bool) {
 	outputs, inputs := record_streams_of_sources(STREAM_TEST_FOLDER, sources) or_return
 	record_streams_merge(&description, outputs, inputs) or_return
 	return description, true
@@ -162,7 +162,7 @@ the_record_streams_of_a_module_keep_their_bound :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(inputs_problem, "record inputs"))
 
 	// A refused merge changes nothing of the description.
-	description := Module_Description{records = {{name = "Kept", size = 8, fields = {{name = "value", offset = 0, type = .Integer}}}}}
+	description := Source_Description{records = {{name = "Kept", size = 8, fields = {{name = "value", offset = 0, type = .Integer}}}}}
 	twice := [2]Record_Stream_Description{stream, stream}
 	twice[0].name, twice[1].name = "requests", "requests"
 	testing.expect(t, !record_streams_merge(&description, twice[:], nil))

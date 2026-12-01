@@ -1052,28 +1052,28 @@ record_streams_are_written_and_read_back :: proc(t: ^testing.T) {
 	testing.expect_value(t, (^u32)(&memory[OUTPUT_PLACE])^, 1)
 	testing.expect_value(t, (^u32)(&memory[INPUT_PLACE])^, 1)
 }
-// The category and the tags of the parts reach the header: the written file
+// The category and the subjects of the parts reach the header: the written file
 // passes validate, and the reader gives them back, for no category, the
 // last one with every tag, and one in the middle with one tag.
 @(test)
-the_category_and_the_tags_reach_the_header :: proc(t: ^testing.T) {
+the_category_and_the_subjects_reach_the_header :: proc(t: ^testing.T) {
 	Case :: struct {
 		category: module.Module_Category,
-		tags:     module.Module_Tags,
+		subjects: module.Subjects,
 	}
-	every_tag: module.Module_Tags
-	for tag in module.Module_Tag {
-		every_tag += {tag}
+	every_subject: module.Subjects
+	for tag in module.Subject {
+		every_subject += {tag}
 	}
-	cases := [3]Case{{.None, {}}, {.Test, every_tag}, {.System_Tool, {.Text}}}
+	cases := [3]Case{{.None, {}}, {.Test, every_subject}, {.System_Tool, {.Text}}}
 	for item in cases {
 		storage: Test_Storage
 		parts := test_parts(&storage)
-		parts.category, parts.tags = item.category, item.tags
+		parts.category, parts.subjects = item.category, item.subjects
 		file := write_to_memory(t, parts)
 		defer delete(file)
 		testing.expect_value(t, module.validate(file), module.Error.None)
-		category, tags, ok := module.module_category_of(file)
-		testing.expectf(t, ok && category == item.category && tags == item.tags, "%v: the file gives %v %v %v", item, category, tags, ok)
+		category, subjects, ok := module.module_category_of(file)
+		testing.expectf(t, ok && category == item.category && subjects == item.subjects, "%v: the file gives %v %v %v", item, category, subjects, ok)
 	}
 }

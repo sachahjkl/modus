@@ -30,7 +30,7 @@ Property 2 ([`docs/PROPERTIES.md`](../../../docs/PROPERTIES.md), "2. Sandbox by 
 
 **Pure model and off-thread worker.** All snapshot parsing, validation, row indexing, confirmation state, and formatting live in the pure internal package `internal:grants/grants_model`, tested on the host across empty, populated, boundary, overflow, and refusal inputs. The window module `src/modules/applications/grants` runs root-ring snapshot refreshes and revocations inside `interface.Background_Work` using `system.ANSWER_BOUND_MILLISECONDS` as its hang bound, wakes the window thread when done, and draws from the immutable snapshot using `modus:layout`.
 
-**Start menu and palette integration.** `grants` is declared as an application in `tools/modustool/foundation/module_table.odin` with icon `bar.Icon.Grant`, so `start_menu_names.odin` and the compositor palette expose it automatically.
+**Start menu and palette integration.** `grants` is an application by its folder, `src/modules/applications/grants`, with its `module.lex`, and has the icon `bar.Icon.Grant`, so `start_menu_names.odin` and the compositor palette expose it automatically.
 
 ## The refused forms
 

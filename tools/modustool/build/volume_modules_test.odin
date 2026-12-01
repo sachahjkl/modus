@@ -6,7 +6,7 @@ import "modustool:foundation"
 // Helper to test whether module `name` is enabled in a filter slice.
 @(private = "file")
 filter_has_module :: proc(filter: []bool, name: string) -> bool {
-	for row, index in foundation.module_builds {
+	for row, index in foundation.module_descriptions() {
 		if row.name == name {
 			return index < len(filter) && filter[index]
 		}
@@ -29,7 +29,7 @@ modules_needed_for_volumes_filters_accurately_and_refuses_unknowns :: proc(t: ^t
 	_, ok = modules_needed_for_volumes([]string{BOOT_VOLUME_CONSOLE}, []string{"no_such_module"})
 	testing.expect(t, !ok, "unknown extra module is refused")
 
-	total := len(foundation.module_builds)
+	total := len(foundation.module_descriptions())
 
 	// Console volume: only QEMU_CONSOLE_MODULES + transitive imports + kernel.
 	console_filter, console_ok := modules_needed_for_volumes([]string{BOOT_VOLUME_CONSOLE})
@@ -105,7 +105,7 @@ modules_needed_for_volumes_is_closed_under_imports_and_children :: proc(t: ^test
 		filter, ok := modules_needed_for_volumes([]string{volume.path})
 		testing.expectf(t, ok, "volume %s resolves its module set", volume.path)
 		testing.expectf(t, filter_has_module(filter, volume.kernel), "volume %s includes its kernel %s", volume.path, volume.kernel)
-		for row, index in foundation.module_builds {
+		for row, index in foundation.module_descriptions() {
 			if !filter[index] {
 				continue
 			}

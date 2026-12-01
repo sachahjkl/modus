@@ -1,4 +1,4 @@
-// The lists of the start menu, written from the table of the modules
+// The lists of the start menu, written from the module descriptions
 // (src/md/features/desktop_shell_look.md, "The start menu").
 package build
 
@@ -14,14 +14,14 @@ import "modustool:foundation"
 START_MENU_NAMES_FILE :: foundation.SOURCE_FOLDER_INTERNAL + "/compositor/bar/start_menu_names.odin"
 
 // start_menu_section_of_row gives the section of the start menu of a row of
-// the table of the modules: a module of the boot image with an entry, whose
+// the module descriptions: a module of the boot image with an entry, whose
 // category is an application, a system tool, a developer tool or a
 // demonstration, and whose row lists it (foundation.Menu_Presence). listed
 // is false for each other row: a service, a library, a test module, a
 // module that no principal starts, the partner of another process, and a
 // module whose result is only on the log.
-start_menu_section_of_row :: proc(row: foundation.Module_Build) -> (section: bar.Menu_Section, listed: bool) {
-	if !row.entry || !foundation.module_in_boot_image(row) {
+start_menu_section_of_row :: proc(row: foundation.Module_Description) -> (section: bar.Menu_Section, listed: bool) {
+	if row.form != .Process || !foundation.module_in_boot_image(row) {
 		return .Applications, false
 	}
 	switch row.menu {
@@ -47,7 +47,7 @@ start_menu_section_of_row :: proc(row: foundation.Module_Build) -> (section: bar
 
 // start_menu_names_of_table gives the names of the start menu, by section,
 // each section in the order of the bytes of the names.
-start_menu_names_of_table :: proc(rows: []foundation.Module_Build) -> (sections: [bar.Menu_Section][]string) {
+start_menu_names_of_table :: proc(rows: []foundation.Module_Description) -> (sections: [bar.Menu_Section][]string) {
 	lists: [bar.Menu_Section][dynamic]string
 	for section in bar.Menu_Section {
 		lists[section] = make([dynamic]string, context.temp_allocator)
@@ -65,8 +65,8 @@ start_menu_names_of_table :: proc(rows: []foundation.Module_Build) -> (sections:
 }
 
 // start_menu_names_text gives the text of START_MENU_NAMES_FILE for the
-// table of the modules.
-start_menu_names_text :: proc(rows: []foundation.Module_Build) -> string {
+// module descriptions.
+start_menu_names_text :: proc(rows: []foundation.Module_Description) -> string {
 	sections := start_menu_names_of_table(rows)
 	out := strings.builder_make(context.temp_allocator)
 	strings.write_string(&out, "// This file is the output of the build of the tool\n// (tools/modustool/build/start_menu_names.odin), from the table of the\n// modules. Do not change it by hand.\npackage bar\n\n")
@@ -89,12 +89,12 @@ start_menu_names_text :: proc(rows: []foundation.Module_Build) -> string {
 }
 
 // start_menu_names_write writes START_MENU_NAMES_FILE when its text is not
-// the text of the table of the modules, before any module is compiled, so
+// the text of the module descriptions, before any module is compiled, so
 // that the compositor that the build compiles lists the modules of the
 // table. A file with the same text is not written: its time stays, and no
 // build of the compositor starts again for it.
 start_menu_names_write :: proc() -> bool {
-	text := start_menu_names_text(foundation.module_builds[:])
+	text := start_menu_names_text(foundation.module_descriptions()[:])
 	if kept, read := os.read_entire_file(START_MENU_NAMES_FILE, context.temp_allocator); read == nil && string(kept) == text {
 		return true
 	}
@@ -102,6 +102,6 @@ start_menu_names_write :: proc() -> bool {
 		fmt.eprintfln("modustool: cannot write %s: %v", START_MENU_NAMES_FILE, error)
 		return false
 	}
-	fmt.printfln("modustool: %s is written again from the table of the modules", START_MENU_NAMES_FILE)
+	fmt.printfln("modustool: %s is written again from the module descriptions", START_MENU_NAMES_FILE)
 	return true
 }

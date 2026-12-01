@@ -41,7 +41,7 @@ SYSTEM_PARTS_THAT_SERVE := [?]string{
 // System_Part alone (with Serve for the compositor) with no term. The debug
 // access to a process refuses a part of the system by that grant, and its
 // starter gives no handle of another grant.
-start_grant_sets_problems :: proc(rows: []foundation.Start_Grant_Set_Row, system_parts: []string, builds: []foundation.Module_Build, file: string) -> []string {
+start_grant_sets_problems :: proc(rows: []foundation.Start_Grant_Set_Row, system_parts: []string, builds: []foundation.Module_Description, file: string) -> []string {
 	problems := make([dynamic]string, context.temp_allocator)
 	named := make(map[string]bool, context.temp_allocator)
 	for row in rows {
@@ -81,7 +81,7 @@ start_grant_sets_problems :: proc(rows: []foundation.Start_Grant_Set_Row, system
 		}
 	}
 	for build in builds {
-		if !build.entry || !foundation.module_in_a_boot_image(build) || build.name == ROOT_SERVICE_MODULE {
+		if build.form != .Process || !foundation.module_in_a_boot_image(build) || build.name == ROOT_SERVICE_MODULE {
 			continue
 		}
 		if !named[build.name] {
@@ -127,7 +127,7 @@ start_grant_sets_read :: proc(text: string) -> (rows: []foundation.Start_Grant_S
 	return rows, system_parts, problem
 }
 
-// start_grant_sets_hold reads the table and checks it against module_builds.
+// start_grant_sets_hold reads the table and checks it against the module descriptions.
 // It prints each fault, and gives false when there is one: the build then
 // stops before the first compiler starts.
 start_grant_sets_hold :: proc() -> bool {
@@ -141,7 +141,7 @@ start_grant_sets_hold :: proc() -> bool {
 		fmt.eprintfln("modustool: %s", problem)
 		return false
 	}
-	problems := start_grant_sets_problems(rows, system_parts, foundation.module_builds[:], foundation.ROOT_START_GRANT_SETS_FILE)
+	problems := start_grant_sets_problems(rows, system_parts, foundation.module_descriptions()[:], foundation.ROOT_START_GRANT_SETS_FILE)
 	for item in problems {
 		fmt.eprintfln("modustool: %s", item)
 	}

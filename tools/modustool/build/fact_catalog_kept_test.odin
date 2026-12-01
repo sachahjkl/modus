@@ -145,18 +145,18 @@ the_kept_catalog_reads_nothing_for_a_log_with_no_fact :: proc(t: ^testing.T) {
 	}
 }
 
-// A nil module filter includes every module of foundation.module_builds; a
+// A nil module filter includes every module of foundation.module_descriptions(); a
 // non-nil filter omits excluded modules (such as test_caller during a
 // filtered --fast build) so fact rendering does not fail on unbuilt files.
 @(test)
 fact_build_module_paths_respects_module_filter :: proc(t: ^testing.T) {
 	all_paths := fact_build_module_paths(nil, context.temp_allocator)
-	testing.expect_value(t, len(all_paths), len(foundation.module_builds))
+	testing.expect_value(t, len(all_paths), len(foundation.module_descriptions()))
 
-	filter := make([]bool, len(foundation.module_builds), context.temp_allocator)
+	filter := make([]bool, len(foundation.module_descriptions()), context.temp_allocator)
 	kept_index := -1
 	excluded_index := -1
-	for row, index in foundation.module_builds {
+	for row, index in foundation.module_descriptions() {
 		if row.name == "kernel" {
 			filter[index] = true
 			kept_index = index

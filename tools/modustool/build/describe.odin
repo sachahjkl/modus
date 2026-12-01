@@ -109,7 +109,7 @@ file_has_main_procedure :: proc(file: ^ast.File) -> bool {
 // package's `main :: proc()`: this verifies `main`, refuses a colliding manual
 // `@(export) entry`, and appends the synthesized `entry` export description so
 // the linker version script, convert, and the Floor table preserve it.
-module_description_apply_target :: proc(description: ^Module_Description, target: Module_Target, library: bool, has_main: bool) -> (problem: string) {
+module_description_apply_target :: proc(description: ^Source_Description, target: Module_Target, library: bool, has_main: bool) -> (problem: string) {
 	switch target {
 	case .Freestanding:
 		return ""
@@ -140,14 +140,14 @@ module_description_apply_target :: proc(description: ^Module_Description, target
 // of the source. Export n + 1 of the module is exports[n].
 // The documentation of the module is the comment before the word `package`,
 // in the first file that has one.
-describe_package :: proc(folder: string) -> (description: Module_Description, ok: bool) {
+describe_package :: proc(folder: string) -> (description: Source_Description, ok: bool) {
 	return describe_package_for_target(folder, .Freestanding, false)
 }
 
 // describe_package_for_target describes an Odin package for a specific
 // Module_Target and library mode. For non-library Modus modules it synthesizes
 // the runtime-provided `entry` export description.
-describe_package_for_target :: proc(folder: string, target: Module_Target, library := false) -> (description: Module_Description, ok: bool) {
+describe_package_for_target :: proc(folder: string, target: Module_Target, library := false) -> (description: Source_Description, ok: bool) {
 	list := make([dynamic]Export_Description, context.temp_allocator)
 	state: Describe_State
 	state.records = make([dynamic]Record_Description, context.temp_allocator)
@@ -202,8 +202,9 @@ describe_package_for_target :: proc(folder: string, target: Module_Target, libra
 	}
 	description.member_texts = member_texts_order(folder, texts[:]) or_return
 	palette_rows_fit(folder[strings.last_index_byte(folder, '/') + 1:], list[:], description.enums, description.member_texts) or_return
-	description.about = about_of(documentation_text_of_markdown(description.text), "")
-	if description.about == "" {
+	// The about sentence of the module is in its module.lex: the comment
+	// before `package` is the documentation text of the module file.
+	if about_of(documentation_text_of_markdown(description.text), "") == "" {
 		fmt.eprintfln("modustool: describe %s: no file has a comment before `package`: this comment is the documentation of the module", folder)
 		return {}, false
 	}

@@ -30,7 +30,7 @@ form_of :: proc(output: []u8, form: Value_Form) -> (text: string, problem: strin
 
 @(private = "file")
 json_of_source :: proc(t: ^testing.T, source: string, location := #caller_location) -> (text: string, refusal: string) {
-	output, evaluation_refusal := lex_evaluate_source("test.lex", source, ".", context.temp_allocator)
+	output, evaluation_refusal := foundation.lex_evaluate_source("test.lex", source, ".", context.temp_allocator)
 	if evaluation_refusal != "" {
 		return "", evaluation_refusal
 	}

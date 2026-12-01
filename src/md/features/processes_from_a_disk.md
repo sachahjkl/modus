@@ -160,7 +160,7 @@ Refused: **the steps of 1 MiB committed on the nickname itself.** A body that en
 
 Refused: **a rename of the staging object over the nickname.** The export `rename` refuses an existing target, so the replace would be a remove and a rename: two commits, with a moment where the nickname names nothing. `clone` replaces it in one commit and keeps the state before as a version.
 
-**The tool.** The tool writes a data disk of the format of the storage service that holds the store `module_files` with its module files (`modustool` builds such a disk for the test part `disk_processes`). It prints the hash of each file. The module is a row of the module table of the tool that is not in the boot image.
+**The tool.** The tool writes a data disk of the format of the storage service that holds the store `module_files` with its module files (`modustool` builds such a disk for the test part `disk_processes`). It prints the hash of each file. The module description of the module places it on a data disk (`placement = .Data_Disk`), so no boot image holds it.
 
 The writer of the tool is checked by the open of the storage service: a host test opens the image with the code that the service uses, and compares each object byte for byte and each hash.
 

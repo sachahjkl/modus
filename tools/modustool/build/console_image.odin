@@ -59,7 +59,7 @@ qemu_console_image_files :: proc(base: []u8, allocator := context.temp_allocator
 	}
 	for added := true; added; {
 		added = false
-		for row in foundation.module_builds {
+		for row in foundation.module_descriptions() {
 			if row.name not_in wanted {
 				continue
 			}
@@ -131,7 +131,7 @@ qemu_console_wanted_modules :: proc(allocator := context.temp_allocator) -> (wan
 	}
 	for added := true; added; {
 		added = false
-		for row in foundation.module_builds {
+		for row in foundation.module_descriptions() {
 			if row.name not_in wanted {
 				continue
 			}
@@ -164,7 +164,7 @@ qemu_console_boot_image_write_direct :: proc() -> bool {
 		return false
 	}
 	list := make([dynamic]Image_File, context.temp_allocator)
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		if !foundation.module_in_boot_image(row) || row.name not_in wanted {
 			continue
 		}

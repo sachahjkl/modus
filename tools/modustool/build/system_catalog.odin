@@ -78,7 +78,7 @@ boot_image_module_hashes :: proc(image: []u8) -> (modules: []Module_Hash, proble
 // deterministically from a list of module names and BLAKE3 hashes. Entries
 // are sorted by name in ascending byte order so output does not depend on
 // input order. In Release_Image scope, any test module or module absent from
-// the module table is refused.
+// the module descriptions is refused.
 system_catalog_of_modules :: proc(modules: []Module_Hash, release_number: string, scope: Catalog_Scope) -> (text: string, problem: string) {
 	if !catalog_release_number_valid(release_number) {
 		return "", fmt.tprintf("the release number %q is not valid text for a catalog declaration", release_number)
@@ -112,7 +112,7 @@ system_catalog_of_modules :: proc(modules: []Module_Hash, release_number: string
 		case .Release_Image:
 			row, found := module_row_of_name(item.name)
 			if !found {
-				return "", fmt.tprintf("the release boot image holds the module %s, which the table of the modules does not name", item.name)
+				return "", fmt.tprintf("the release boot image holds the module %s, which no module description names", item.name)
 			}
 			if !module_included_in_release_image(row) {
 				return "", fmt.tprintf("the release boot image holds the test module %s: a release catalog declaration names no test module", item.name)
@@ -199,7 +199,7 @@ system_catalog_release_of_boot_image :: proc(boot_image: []u8, release_number: s
 	for item in modules {
 		row, found := module_row_of_name(item.name)
 		if !found {
-			return "", fmt.tprintf("the boot image of the build holds the module %s, which the table of the modules does not name", item.name)
+			return "", fmt.tprintf("the boot image of the build holds the module %s, which no module description names", item.name)
 		}
 		if !module_included_in_release_image(row) {
 			continue

@@ -81,7 +81,7 @@ run_lex_eval :: proc(args: []string) -> int {
 // lex_eval_text evaluates the file at path and gives its value in form,
 // with a newline at its end.
 lex_eval_text :: proc(path: string, form: Value_Form, allocator := context.allocator) -> (text: string, problem: string) {
-	output, refusal := lex_evaluate_file(path, context.temp_allocator)
+	output, refusal := foundation.lex_evaluate_file(path, context.temp_allocator)
 	if refusal != "" {
 		return "", refusal
 	}

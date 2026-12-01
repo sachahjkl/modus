@@ -527,21 +527,21 @@ library_private_part_of_the_boot_program :: proc(t: ^testing.T) {
 	testing.expect(t, !part_refused, "the part that the boot program reaches is refused")
 }
 
-// A row of the table of the modules named as the private parts of the boot
+// A row of the module descriptions named as the private parts of the boot
 // program is refused, alone or after other rows, and a kernel row of that
 // name too. The table of the repository has none.
 @(test)
 library_module_named_as_the_boot_program_is_refused :: proc(t: ^testing.T) {
-	named := foundation.Module_Build{name = PRIVATE_PART_OF_THE_BOOT_PROGRAM, source = foundation.SYSTEM_MODULE_SOURCES + PRIVATE_PART_OF_THE_BOOT_PROGRAM}
-	other := foundation.Module_Build{name = "console", source = foundation.SYSTEM_MODULE_SOURCES + "console"}
-	testing.expect(t, library_module_table_problem([]foundation.Module_Build{named}) != "", "a row named boot_program is taken")
-	testing.expect(t, library_module_table_problem([]foundation.Module_Build{other, named}) != "", "a row named boot_program after another row is taken")
+	named := foundation.Module_Description{name = PRIVATE_PART_OF_THE_BOOT_PROGRAM, source = foundation.SYSTEM_MODULE_SOURCES + PRIVATE_PART_OF_THE_BOOT_PROGRAM}
+	other := foundation.Module_Description{name = "console", source = foundation.SYSTEM_MODULE_SOURCES + "console"}
+	testing.expect(t, library_module_table_problem([]foundation.Module_Description{named}) != "", "a row named boot_program is taken")
+	testing.expect(t, library_module_table_problem([]foundation.Module_Description{other, named}) != "", "a row named boot_program after another row is taken")
 	kernel_row := named
-	kernel_row.kernel = true
-	testing.expect(t, library_module_table_problem([]foundation.Module_Build{kernel_row}) != "", "a kernel row named boot_program is taken")
-	testing.expect_value(t, library_module_table_problem([]foundation.Module_Build{other}), "")
+	kernel_row.form, kernel_row.placement = .Kernel, .Boot_Volume
+	testing.expect(t, library_module_table_problem([]foundation.Module_Description{kernel_row}) != "", "a kernel row named boot_program is taken")
+	testing.expect_value(t, library_module_table_problem([]foundation.Module_Description{other}), "")
 	testing.expect_value(t, library_module_table_problem(nil), "")
-	testing.expect_value(t, library_module_table_problem(foundation.module_builds[:]), "")
+	testing.expect_value(t, library_module_table_problem(foundation.module_descriptions()[:]), "")
 }
 
 // A source of a kernel part keeps no state and reaches no machine. Each

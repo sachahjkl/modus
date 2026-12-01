@@ -669,7 +669,7 @@ convert_shared_elf_hardening :: proc(t: ^testing.T) {
 	helper_file := minimal_library_module(t)
 	defer delete(helper_file)
 
-	desc := Module_Description{about = "Hardening test.", text = "Hardening test."}
+	desc := Source_Description{about = "Hardening test.", text = "Hardening test."}
 	code := [?]u8{0xC3, 0x90, 0x90, 0x90}
 	rw := [16]u8{}
 

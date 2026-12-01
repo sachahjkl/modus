@@ -13,7 +13,7 @@ import "modustool:foundation"
 // The compiler uses its own threads too: its output does not depend on
 // their count (docs/REPRODUCIBLE_BUILD.md, section 7). The tool runs at
 // most `module_build_host_processes` processes at once, keeps the output of
-// each one, prints it whole in the order of the module table, and
+// each one, prints it whole in the order of the module descriptions, and
 // assembles the boot image in that order.
 //
 // A module whose inputs are the same as at its last build starts no
@@ -30,7 +30,7 @@ import "modustool:foundation"
 // The files of two processes never meet: each module writes only in its
 // own folder, `<name>.module`, and `<name>.ll` in the folder of the
 // repository before the move (the compiler writes the IR where it runs);
-// the names of the module table are distinct (checked below).
+// the names of the module descriptions are distinct (checked below).
 
 // The count of module processes at once. 0: the count of processors.
 // `modustool build <host_processes>` and `repeat all <count> <host_processes>` set it.
@@ -40,9 +40,9 @@ module_build_host_processes := 0
 // import, else one more than the highest level of its imports. The table
 // lists each module after its imports.
 module_levels :: proc() -> (levels: []int, ok: bool) {
-	levels = make([]int, len(foundation.module_builds), context.temp_allocator)
-	for build, index in foundation.module_builds {
-		for earlier in foundation.module_builds[:index] {
+	levels = make([]int, len(foundation.module_descriptions()), context.temp_allocator)
+	for build, index in foundation.module_descriptions() {
+		for earlier in foundation.module_descriptions()[:index] {
 			if earlier.name == build.name {
 				fmt.eprintfln("modustool: two modules of the table have the name %s", build.name)
 				return nil, false
@@ -50,7 +50,7 @@ module_levels :: proc() -> (levels: []int, ok: bool) {
 		}
 		for name in build.imports {
 			found := false
-			for earlier, earlier_index in foundation.module_builds[:index] {
+			for earlier, earlier_index in foundation.module_descriptions()[:index] {
 				if earlier.name == name {
 					levels[index] = max(levels[index], levels[earlier_index] + 1)
 					found = true
@@ -65,10 +65,10 @@ module_levels :: proc() -> (levels: []int, ok: bool) {
 		// import gives its hash.
 		for name in build.children {
 			found := false
-			for earlier, earlier_index in foundation.module_builds[:index] {
+			for earlier, earlier_index in foundation.module_descriptions()[:index] {
 				if earlier.name == name {
 					levels[index] = max(levels[index], levels[earlier_index] + 1)
-					found = earlier.entry
+					found = earlier.form == .Process
 				}
 			}
 			if !found {
@@ -102,7 +102,7 @@ module_step_host_processes_run :: proc(tool_path: string, indexes: []int, step: 
 		command := make([]string, 7, context.temp_allocator)
 		command[0] = tool_path
 		command[1] = "module"
-		command[2] = foundation.module_builds[index].name
+		command[2] = foundation.module_descriptions()[index].name
 		command[3] = test_build_checks ? "with_checks" : "without_checks"
 		command[4] = debug_information ? "with_debug_information" : "without_debug_information"
 		command[5] = optimization_mode_argument(build_optimization_mode)
@@ -120,7 +120,7 @@ module_step_host_processes_run :: proc(tool_path: string, indexes: []int, step: 
 		delete(outcome.output)
 		finished[place] = outcome.started && outcome.success
 		if outcome.started && !outcome.success {
-			fmt.eprintfln("modustool: the %s step of %s failed", step, foundation.module_builds[index].name)
+			fmt.eprintfln("modustool: the %s step of %s failed", step, foundation.module_descriptions()[index].name)
 			ok = false
 		}
 	}
@@ -195,21 +195,21 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 			if level != level_number || !module_filter_allows(module_filter, index) {
 				continue
 			}
-			step, reason := module_step_of_build(foundation.module_builds[index])
+			step, reason := module_step_of_build(foundation.module_descriptions()[index])
 			switch step {
 			case .Kept:
 				kept_count += 1
 				done_count += 1
 				continue
 			case .Converted:
-				if module_cache_restore(foundation.module_builds[index]) {
+				if module_cache_restore(foundation.module_descriptions()[index]) {
 					cached_count += 1
 					done_count += 1
 					continue
 				}
 				converted_count += 1
 			case .Built:
-				if module_cache_restore(foundation.module_builds[index]) {
+				if module_cache_restore(foundation.module_descriptions()[index]) {
 					cached_count += 1
 					done_count += 1
 					continue
@@ -220,7 +220,7 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 			append(&convert_indexes, index)
 			append(&convert_steps, step)
 			if built_count + converted_count <= BUILT_MODULE_NAMES_MOST {
-				fmt.sbprintf(&step_names, "%s%s (%s: %s)", built_count + converted_count > 1 ? ", " : "", foundation.module_builds[index].name, step == .Built ? "built" : "converted", reason)
+				fmt.sbprintf(&step_names, "%s%s (%s: %s)", built_count + converted_count > 1 ? ", " : "", foundation.module_descriptions()[index].name, step == .Built ? "built" : "converted", reason)
 			}
 		}
 		build_measure.record_checks += time.tick_since(checks_started)
@@ -243,10 +243,10 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 				continue
 			}
 			done_count += 1
-			if module_records_write(foundation.module_builds[index], convert_steps[place]) {
-				_ = module_cache_store(foundation.module_builds[index], convert_steps[place])
+			if module_records_write(foundation.module_descriptions()[index], convert_steps[place]) {
+				_ = module_cache_store(foundation.module_descriptions()[index], convert_steps[place])
 			} else if build_inputs.usable {
-				fmt.printfln("modustool: no build record for %s: the compiler gave no list of its files, or an input changed during the build; the next build builds it again", foundation.module_builds[index].name)
+				fmt.printfln("modustool: no build record for %s: the compiler gave no list of its files, or an input changed during the build; the next build builds it again", foundation.module_descriptions()[index].name)
 			}
 		}
 		build_measure.record_writes += time.tick_since(writes_started)
@@ -262,14 +262,14 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 	build_measure.modules += time.tick_since(modules_started)
 	build_measure_floors()
 	cached_part := cached_count > 0 ? fmt.tprintf(", %d cached", cached_count) : ""
-	skipped_part := target_count < len(foundation.module_builds) ? fmt.tprintf(" (%d not needed by this volume)", len(foundation.module_builds) - target_count) : ""
+	skipped_part := target_count < len(foundation.module_descriptions()) ? fmt.tprintf(" (%d not needed by this volume)", len(foundation.module_descriptions()) - target_count) : ""
 	if built_count + converted_count == 0 {
 		if cached_count > 0 {
 			fmt.printfln("modustool: %d of %d modules kept%s%s: no compiler ran", kept_count, target_count, cached_part, skipped_part)
 		} else {
 			fmt.printfln("modustool: %d of %d modules kept%s: the inputs of each one are the same, and its outputs have their recorded hashes", kept_count, target_count, skipped_part)
 		}
-	} else if kept_count + cached_count + converted_count > 0 || !build_whole || target_count < len(foundation.module_builds) {
+	} else if kept_count + cached_count + converted_count > 0 || !build_whole || target_count < len(foundation.module_descriptions()) {
 		more := built_count + converted_count > BUILT_MODULE_NAMES_MOST ? fmt.tprintf(", and %d more", built_count + converted_count - BUILT_MODULE_NAMES_MOST) : ""
 		fmt.printfln("modustool: %d of %d modules kept%s, %d converted, %d built%s: %s%s", kept_count, target_count, cached_part, converted_count, built_count, skipped_part, strings.to_string(step_names), more)
 	}
@@ -336,7 +336,7 @@ run_module :: proc(args: []string) -> int {
 			return foundation.EXIT_FAILURE
 		}
 	}
-	for build in foundation.module_builds {
+	for build in foundation.module_descriptions() {
 		if build.name != options.name {
 			continue
 		}

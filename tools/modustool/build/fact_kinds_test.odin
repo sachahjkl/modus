@@ -166,7 +166,7 @@ the_fact_types_of_the_new_kinds_are_described_and_rendered :: proc(t: ^testing.T
 		testing.expect_value(t, refused.record.fields[index], item)
 	}
 
-	description: Module_Description
+	description: Source_Description
 	if !testing.expect(t, facts_merge(&description, facts)) {
 		return
 	}

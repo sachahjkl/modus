@@ -123,10 +123,10 @@ COMMANDS :: [?]foundation.Command {
 	// nix develop -c modustool build 8
 	// ```
 	{name = "build", about = "the modules, the boot image and the boot program, as " + build.BOOT_PROGRAM + "; one host process for each module, as many at once as the processors, or `build <host_processes>`; a module or a boot volume whose inputs are the same is kept; `build whole`: ignore the build records and build all; `build --fast [--cache <dir>] [volume]`: build user modules without full optimization, and when a volume is named, build only the modules and boot image needed by that volume (optional shared host module cache via `--cache <dir>` or `MODUS_BUILD_CACHE`)", run = build.run_build},
-	// Builds one module of the table of modules in this process, with the
+	// Builds one module of the module descriptions in this process, with the
 	// options of one build.
 	//
-	// - `name`: a module of the table (`module_builds`).
+	// - `name`: a module of the table (module.lex).
 	// - `with_checks` or `without_checks`: the checks of the kernel (the order
 	//   of the locks, the frames).
 	// - `with_debug_information` or `without_debug_information`: the debug
@@ -197,7 +197,7 @@ COMMANDS :: [?]foundation.Command {
 	// - `output-dir`: target directory where the C11 header files are written.
 	{name = "c-headers", about = "c-headers <output-dir>: generate self-contained C11 contract headers (modus_types.h, modus_operation.h, modus_errors.h, modus_call_outcome.h, modus_ring.h, modus_module.h) with _Static_assert sizeof and offsetof checks", run = build.run_c_headers},
 	{name = "module-disk", about = "module-disk <disk file to write> <module file> [<module file> ...]: write a data disk whose store `module_files` holds each module file under the name of its file, with the debug object `<name>.debug` beside it under the hash of the module, and print the line of the console that starts each one", run = build.run_module_disk},
-	{name = "module-build", about = "module-build <folder of the module> [--system <folder of the system>] [--out <folder of the outputs>]: build one module from a folder outside the repository, with its module build file `" + build.MODULE_BUILD_FILE_NAME + "`: write <name>.module and <name>.debug, and print the hash of the module and the names of its exports", run = build.run_module_build},
+	{name = "module-build", about = "module-build <folder of the module> [--system <folder of the system>] [--out <folder of the outputs>]: build one module from a folder outside the repository, with its module description `" + foundation.MODULE_DESCRIPTION_FILE_NAME + "`: write <name>.module and <name>.debug, and print the hash of the module and the names of its exports", run = build.run_module_build},
 	// Builds one boot volume in this process: its boot image with the system
 	// description, its boot program, and the volume file.
 	//
@@ -1357,6 +1357,9 @@ run_check_static :: proc() -> bool {
 		return false
 	}
 	if !build.glossary_check() {
+		return false
+	}
+	if !foundation.module_descriptions_check() {
 		return false
 	}
 	if !checks.intent_index_check() {

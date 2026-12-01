@@ -2,11 +2,12 @@
 // (docs/TOOLS.md, "A module from a source outside the repository"). The
 // design is src/md/infrastructure/third_party_module.md.
 //
-// A developer has a folder with one Odin package and a module build file,
-// module.txt, which holds the fields of a row of the module table. The
-// command `module-build` fills one row from that file and runs the two
-// steps of a module of the system on it (modules.odin, module_compile and
-// module_convert): there is one build path. Three settings of the process
+// A developer has a folder with one Odin package and its module
+// description, module.lex, in the form of the description of a module of
+// the system. The command `module-build` reads it with the one reader of
+// the module descriptions and runs the two steps of a module of the system
+// on it (modules.odin, module_compile and module_convert): there is one
+// build path. Three settings of the process
 // say where the things of this build are: the folder of the outputs, the
 // folder of the module files of the imports, and the folder of the source.
 package build
@@ -15,14 +16,10 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "modus:contract/blake3"
-import info "modus:contract/boot_info"
 import debug_object "modus:contract/debug_object"
 import module "modus:contract/module"
 import "modus:disk_process"
 import "modustool:foundation"
-
-// The name of the module build file, in the folder of the module.
-MODULE_BUILD_FILE_NAME :: "module.txt"
 
 // The environment variable that names the folder of the system. The
 // command `modustool` of flake.nix reads it too, to find the sources of
@@ -33,10 +30,6 @@ SYSTEM_FOLDER_VARIABLE :: "MODUS_SYSTEM"
 // command names none. The compiler reads the sources of one folder and
 // not of the folders under it: the outputs are no sources.
 OUTSIDE_MODULE_OUTPUT_FOLDER :: "build"
-
-// The bytes of the name of a module, at most: an entry of a boot image
-// holds the name with one zero byte after it.
-MODULE_NAME_BYTES_MOST :: info.IMAGE_NAME_SIZE - 1
 
 MODULE_BUILD_USAGE :: "modustool: module-build <folder of the module> [--system <folder of the system>] [--out <folder of the outputs>]"
 
@@ -52,128 +45,19 @@ Compiler_Source_Library :: enum u8 {
 	Core = 2,
 }
 
-// What a module build file says: the fields of a row of the module table
-// that a developer chooses.
-Module_Build_File :: struct {
-	name:    string,
-	imports: []string, // Names of modules of the system, in the order of the import table.
-	defines: []string, // Settings of the compiler: NAME=value.
-	library: bool, // The module is a library module.
-	target:  Module_Target, // Compiler target: Freestanding (default) or Modus.
-}
-
-// module_name_is_valid tells whether a text is a name of a module: lower
-// case letters, digits and "_", with a bound of bytes.
-module_name_is_valid :: proc(name: string) -> bool {
-	if len(name) == 0 || len(name) > MODULE_NAME_BYTES_MOST {
-		return false
+// outside_module_description reads the module.lex of an outside folder
+// through the reader of the module descriptions: one description, whose
+// imports are modules of the system. A folder that still holds module.txt
+// is refused with a sentence that names module.lex.
+outside_module_description :: proc(folder: string) -> (description: foundation.Module_Description, problem: string) {
+	read, refusal := foundation.module_descriptions_of_folder(folder)
+	if refusal.refusal != .None {
+		return {}, foundation.module_description_problem_sentence(refusal)
 	}
-	for index in 0 ..< len(name) {
-		switch name[index] {
-		case 'a' ..= 'z', '0' ..= '9', '_':
-		case:
-			return false
-		}
+	if len(read) != 1 {
+		return {}, fmt.tprintf("%s/%s: the module description was not read: the folder of an outside module gives one module, and its value is a list of %d", folder, foundation.MODULE_DESCRIPTION_FILE_NAME, len(read))
 	}
-	return true
-}
-
-// module_build_file_parse reads the text of a module build file. Each
-// line that is not empty is `key: value`, each key at most one time. A
-// line that the reader does not know is a fault: the tool guesses no
-// field. problem is "" for a file that is read whole. The texts of the
-// result are parts of `text` and memory of the temporary allocator.
-module_build_file_parse :: proc(text: string) -> (file: Module_Build_File, problem: string) {
-	Key :: enum {
-		Name,
-		Imports,
-		Defines,
-		Library,
-		Target,
-	}
-	key_names := [Key]string {
-		.Name    = "name",
-		.Imports = "imports",
-		.Defines = "defines",
-		.Library = "library",
-		.Target  = "target",
-	}
-	seen: [Key]bool
-	rest := text
-	line_number := 0
-	for whole_line in strings.split_lines_iterator(&rest) {
-		line_number += 1
-		line := strings.trim_space(whole_line)
-		if line == "" {
-			continue
-		}
-		colon := strings.index_byte(line, ':')
-		if colon <= 0 {
-			return {}, fmt.tprintf("line %d is not `key: value`", line_number)
-		}
-		written_key := line[:colon]
-		value := strings.trim_space(line[colon + 1:])
-		key: Key
-		known := false
-		for name, candidate in key_names {
-			if name == written_key {
-				key, known = candidate, true
-			}
-		}
-		if !known {
-			return {}, fmt.tprintf("line %d: the key %s is not known: the keys are name, imports, defines, library and target", line_number, written_key)
-		}
-		if seen[key] {
-			return {}, fmt.tprintf("line %d: the key %s is written two times", line_number, written_key)
-		}
-		seen[key] = true
-		switch key {
-		case .Name:
-			if !module_name_is_valid(value) {
-				return {}, fmt.tprintf("line %d: %s is not a name of a module: a name has lower case letters, digits and _, and at most %d bytes", line_number, value, MODULE_NAME_BYTES_MOST)
-			}
-			file.name = value
-		case .Imports:
-			file.imports = strings.fields(value, context.temp_allocator)
-			for name, place in file.imports {
-				if !module_name_is_valid(name) {
-					return {}, fmt.tprintf("line %d: %s is not a name of a module", line_number, name)
-				}
-				for earlier in file.imports[:place] {
-					if earlier == name {
-						return {}, fmt.tprintf("line %d: the import %s is written two times", line_number, name)
-					}
-				}
-			}
-		case .Defines:
-			file.defines = strings.fields(value, context.temp_allocator)
-			for define in file.defines {
-				equal := strings.index_byte(define, '=')
-				if equal <= 0 || equal == len(define) - 1 {
-					return {}, fmt.tprintf("line %d: %s is not a setting of the compiler: write NAME=value", line_number, define)
-				}
-			}
-		case .Library:
-			switch value {
-			case "yes":
-				file.library = true
-			case "no":
-				file.library = false
-			case:
-				return {}, fmt.tprintf("line %d: the value of library is yes or no, not %s", line_number, value)
-			}
-		case .Target:
-			parsed_target, target_ok := foundation.module_target_of_word(value)
-			if !target_ok {
-				return {}, fmt.tprintf("line %d: the value of target is freestanding or modus, not %s", line_number, value)
-			}
-			file.target = parsed_target
-		}
-	}
-	if !seen[.Name] {
-		return {}, "the key name is absent"
-	}
-	return file, ""
+	return read[0], ""
 }
 
 // outside_source_path gives the path that a debug object keeps for a
@@ -244,7 +128,7 @@ outside_module_source_has_a_place :: proc(path, module_folder, library_folder, c
 // import of a folder of the system that is not its library, and a source
 // library of another name each put such a file in the list. It runs
 // between the two steps: no module file is written from such a source.
-outside_module_sources_hold :: proc(build: foundation.Module_Build) -> bool {
+outside_module_sources_hold :: proc(build: foundation.Module_Description) -> bool {
 	source_files, _, listed := dependency_list_read(module_dependency_file(build.name))
 	if !listed {
 		fmt.eprintfln("modustool: module-build: the list of the sources of the compiler cannot be read: the places of the sources of %s are not checked", build.name)
@@ -283,44 +167,34 @@ outside_module_sources_hold :: proc(build: foundation.Module_Build) -> bool {
 // system. folder and out are absolute paths with their links resolved.
 // It sets the settings of the build for the rest of the process.
 outside_module_build :: proc(folder, out: string) -> bool {
-	build_file_path := foundation.join(folder, "/", MODULE_BUILD_FILE_NAME)
-	text, read_error := os.read_entire_file(build_file_path, context.temp_allocator)
-	if read_error != nil {
-		fmt.eprintfln("modustool: module-build: cannot read %s: %v. The folder of a module holds a file %s with the line `name: <name of the module>`, and the lines imports, defines, library and target when the module needs them", build_file_path, read_error, MODULE_BUILD_FILE_NAME)
-		return false
-	}
-	described, problem := module_build_file_parse(string(text))
+	description_path := foundation.join(folder, "/", foundation.MODULE_DESCRIPTION_FILE_NAME)
+	build, problem := outside_module_description(folder)
 	if problem != "" {
-		fmt.eprintfln("modustool: module-build: %s: %s", build_file_path, problem)
+		fmt.eprintfln("modustool: module-build: %s", problem)
 		return false
 	}
-	for name in described.imports {
+	// An outside module is loaded by the system as a module of the boot
+	// image is: it links the assembly files of the system library, and the
+	// link drops the procedures that the module does not call.
+	if build.form == .Kernel || !foundation.module_links_the_system_library(build) {
+		fmt.eprintfln("modustool: module-build: %s: the module was not built: an outside module is no kernel, and its placement is .Boot_Images or .Data_Disk, not .%v", description_path, build.placement)
+		return false
+	}
+	for name in build.imports {
 		of_the_system := false
-		for row in foundation.module_builds {
-			if row.name == name && !row.kernel {
+		for row in foundation.module_descriptions() {
+			if row.name == name && row.form != .Kernel {
 				of_the_system = true
 			}
 		}
 		if !of_the_system {
-			fmt.eprintfln("modustool: module-build: %s: the import %s is not a module of the system", build_file_path, name)
+			fmt.eprintfln("modustool: module-build: %s: the import %s is not a module of the system", description_path, name)
 			return false
 		}
 		if imported := foundation.join(foundation.MODULE_BUILD_FOLDER, "/", name, ".module"); !os.exists(imported) {
-			fmt.eprintfln("modustool: module-build: %s: the import %s has no file %s in the folder of the system: build the system first, with `modustool build` in its folder", build_file_path, name, imported)
+			fmt.eprintfln("modustool: module-build: %s: the import %s has no file %s in the folder of the system: build the system first, with `modustool build` in its folder", description_path, name, imported)
 			return false
 		}
-	}
-	// One row, as a row of the module table. It is a module that links the
-	// assembly files of the system library, as each module of the boot
-	// image: the link drops the procedures that the module does not call.
-	build := foundation.Module_Build {
-		name    = described.name,
-		source  = folder,
-		imports = described.imports,
-		defines = described.defines,
-		image   = true,
-		library = described.library,
-		target  = described.target,
 	}
 	foundation.module_build_folder = out
 	foundation.module_import_folder = foundation.MODULE_BUILD_FOLDER
@@ -335,7 +209,7 @@ outside_module_build :: proc(folder, out: string) -> bool {
 // outside_module_report prints what the build wrote: the module file with
 // its hash, which is its identity, the debug object, the hash of each
 // import, and the names of the exports.
-outside_module_report :: proc(build: foundation.Module_Build) -> bool {
+outside_module_report :: proc(build: foundation.Module_Description) -> bool {
 	file := foundation.read_file(foundation.module_path(build.name)) or_return
 	object := foundation.read_file(debug_object_path(build.name)) or_return
 	fmt.printfln("modustool: the module %s: %s, %d bytes, hash %s", build.name, foundation.module_path(build.name), len(file), hash_as_hexadecimal(blake3.hash(file)))
@@ -415,10 +289,8 @@ run_module_build :: proc(args: []string) -> int {
 				if parsed_manifest, man_problem := manifest_parse(string(manifest_bytes)); man_problem == "" {
 					module_name = parsed_manifest.name
 				}
-			} else if build_bytes, build_err := os.read_entire_file(foundation.join(folder, "/", MODULE_BUILD_FILE_NAME), context.temp_allocator); build_err == nil {
-				if parsed_build, build_problem := module_build_file_parse(string(build_bytes)); build_problem == "" {
-					module_name = parsed_build.name
-				}
+			} else if described, description_problem := outside_module_description(folder); description_problem == "" {
+				module_name = described.name
 			}
 			if module_name == "" {
 				module_name = "module"
@@ -450,14 +322,14 @@ run_module_build :: proc(args: []string) -> int {
 
 // The proof of the build of an outside module in `modustool check`
 // (docs/TOOLS.md, "A module from a source outside the repository"). Each
-// example is a module of the system: the tool copies its sources with no
-// change to a folder outside the sources, writes the module build file,
-// and starts itself as a second process in the folder of the copy. So
-// the check passes the path that a developer types.
+// example is a module of the system: the tool copies its sources and its
+// module.lex with no change to a folder outside the sources, and starts
+// itself as a second process in the folder of the copy. So the check
+// passes the path that a developer types.
 Outside_Module_Example :: struct {
-	name:       string, // The module of the system whose sources are copied; the folder of the copy has this name.
-	source:     string,
-	build_file: string, // The text of the module build file of the copy.
+	name:        string, // The module of the system whose sources are copied; the folder of the copy has this name.
+	source:      string,
+	description: string, // The text of the module.lex of the copy. "": the module.lex of the source, copied as it is.
 }
 
 THIRD_PARTY_EXAMPLE_FOLDER :: foundation.BUILD_FOLDER + "/third_party_example"
@@ -466,8 +338,8 @@ THIRD_PARTY_EXAMPLE_FOLDER :: foundation.BUILD_FOLDER + "/third_party_example"
 // needs the file of its import from the folder of the system while its
 // own file goes to the folder of the copy.
 OUTSIDE_MODULE_EXAMPLES :: [?]Outside_Module_Example {
-	{name = "tally", source = foundation.DEMONSTRATION_MODULE_SOURCES + "tally", build_file = "name: tally\nimports: text_rendering\n"},
-	{name = "agenda", source = foundation.DEMONSTRATION_MODULE_SOURCES + "agenda", build_file = "name: agenda\nimports: calendar\nlibrary: no\n"},
+	{name = "tally", source = foundation.DEMONSTRATION_MODULE_SOURCES + "tally"},
+	{name = "agenda", source = foundation.DEMONSTRATION_MODULE_SOURCES + "agenda"},
 }
 
 outside_module_examples_check :: proc() -> bool {
@@ -487,7 +359,7 @@ outside_module_examples_check :: proc() -> bool {
 }
 
 // outside_module_example_build copies the sources of an example to its
-// folder outside the sources, writes its module build file, and builds it
+// folder outside the sources, writes its module.lex, and builds it
 // as a developer does: the tool, started in that folder, with the folder
 // of the system as an argument. It gives the folder.
 outside_module_example_build :: proc(tool_path, system_folder: string, example: Outside_Module_Example) -> (folder: string, ok: bool) {
@@ -508,9 +380,14 @@ outside_module_example_build :: proc(tool_path, system_folder: string, example: 
 			}
 		}
 	}
-	build_file_path := foundation.join(folder, "/", MODULE_BUILD_FILE_NAME)
-	if write_error := os.write_entire_file(build_file_path, example.build_file); write_error != nil {
-		fmt.eprintfln("modustool: test failed: cannot write %s: %v", build_file_path, write_error)
+	description_path := foundation.join(folder, "/", foundation.MODULE_DESCRIPTION_FILE_NAME)
+	description := example.description
+	if description == "" {
+		source_description := foundation.read_file(foundation.join(example.source, "/", foundation.MODULE_DESCRIPTION_FILE_NAME)) or_return
+		description = string(source_description)
+	}
+	if write_error := os.write_entire_file(description_path, description); write_error != nil {
+		fmt.eprintfln("modustool: test failed: cannot write %s: %v", description_path, write_error)
 		return "", false
 	}
 	// As a developer types it: in the folder of the module, with the
@@ -559,15 +436,15 @@ outside_module_example_check :: proc(tool_path, system_folder: string, example: 
 		return false
 	}
 	// The import table names the file of each import of the build of the
-	// system, in the order of the row of the module table.
+	// system, in the order of its module description.
 	imports: []string
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		if row.name == example.name {
 			imports = row.imports
 		}
 	}
 	if int(module.count(built, .Imports)) != len(imports) + 1 {
-		fmt.eprintfln("modustool: test failed: the module %s that was built from %s has %d imports, its row of the module table has %d", example.name, folder, int(module.count(built, .Imports)) - 1, len(imports))
+		fmt.eprintfln("modustool: test failed: the module %s that was built from %s has %d imports, its module description has %d", example.name, folder, int(module.count(built, .Imports)) - 1, len(imports))
 		return false
 	}
 	for name, index in imports {
@@ -635,6 +512,11 @@ OUTSIDE_DISK_MODULE :: "outsider"
 // object names its sources from the folder `outsider` too.
 OUTSIDE_FAULT_MODULE :: "outsider_fault"
 
+// The module.lex of each of the two builds of the copy.
+OUTSIDE_DISK_MODULE_DESCRIPTION :: `{ name = "` + OUTSIDE_DISK_MODULE + `", about = "The module visitor, built outside the sources", form = .Process, defines = { BUILT_OUTSIDE = true } }
+`
+OUTSIDE_FAULT_MODULE_DESCRIPTION :: `{ name = "` + OUTSIDE_FAULT_MODULE + `", about = "The module visitor, built outside the sources, which writes to the address 0 after its start", form = .Process, defines = { BUILT_OUTSIDE = true, FAULTS_AFTER_THE_START = true } }
+`
 // outside_module_for_a_disk builds that module as a developer does, and
 // gives its file and its debug object. With `faults`, it builds the module
 // OUTSIDE_FAULT_MODULE from the same folder. The folder is written again
@@ -647,8 +529,8 @@ outside_module_for_a_disk :: proc(faults := false) -> (file: []u8, debug_file: [
 		return nil, nil, false
 	}
 	module_name := faults ? OUTSIDE_FAULT_MODULE : OUTSIDE_DISK_MODULE
-	build_file := faults ? "name: " + OUTSIDE_FAULT_MODULE + "\ndefines: BUILT_OUTSIDE=true FAULTS_AFTER_THE_START=true\n" : "name: " + OUTSIDE_DISK_MODULE + "\ndefines: BUILT_OUTSIDE=true\n"
-	example := Outside_Module_Example{name = OUTSIDE_DISK_MODULE, source = foundation.TEST_MODULE_SOURCES + foundation.DISK_MODULE_NAME, build_file = build_file}
+	description := faults ? OUTSIDE_FAULT_MODULE_DESCRIPTION : OUTSIDE_DISK_MODULE_DESCRIPTION
+	example := Outside_Module_Example{name = OUTSIDE_DISK_MODULE, source = foundation.TEST_MODULE_SOURCES + foundation.DISK_MODULE_NAME, description = description}
 	folder := outside_module_example_build(tool_path, system_folder, example) or_return
 	out := foundation.join(folder, "/", OUTSIDE_MODULE_OUTPUT_FOLDER, "/", module_name)
 	file = foundation.read_file(foundation.join(out, ".module")) or_return

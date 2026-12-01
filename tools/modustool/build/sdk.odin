@@ -119,7 +119,8 @@ SDK_MANIFEST_HEADER_NAMES := [Sdk_Manifest_Header_Key]string {
 
 // Minimal freestanding Odin example bundled in every SDK.
 @(private = "file")
-SDK_EXAMPLE_HELLO_ODIN_BUILD_FILE :: "name: hello_odin\n"
+SDK_EXAMPLE_HELLO_ODIN_DESCRIPTION :: `{ name = "hello_odin", about = "Minimal freestanding outside module built against the modus SDK", form = .Callable }
+`
 
 @(private = "file")
 SDK_EXAMPLE_HELLO_ODIN_SOURCE :: `// Minimal freestanding outside module built against the modus SDK.
@@ -593,8 +594,8 @@ sdk_export_public_modules :: proc(output_dir: string, modules_source_dir: string
 	rows := make([dynamic]Catalog_Row, context.temp_allocator)
 	seen_names := make(map[string]bool, context.temp_allocator)
 
-	for build in foundation.module_builds {
-		if build.kernel || build.disk || build.only_in_image != "" {
+	for build in foundation.module_descriptions() {
+		if build.form == .Kernel || build.placement == .Data_Disk || build.boot_image != "" {
 			continue
 		}
 		group, has_group := foundation.module_group_of_source(build.source)
@@ -605,7 +606,7 @@ sdk_export_public_modules :: proc(output_dir: string, modules_source_dir: string
 		row := Catalog_Row {
 			name    = build.name,
 			group   = group_name,
-			library = build.library,
+			library = build.form == .Library,
 			imports = build.imports,
 			hash    = "unbuilt",
 		}
@@ -645,7 +646,7 @@ sdk_export_public_modules :: proc(output_dir: string, modules_source_dir: string
 		}
 		mod_name := strings.trim_suffix(base, ".module")
 		mod_name = strings.trim_suffix(mod_name, ".modus")
-		if !module_name_is_valid(mod_name) {
+		if !foundation.module_name_is_valid(mod_name) {
 			return fmt.tprintf("extra module `%s` has invalid module name `%s`", extra_path, mod_name)
 		}
 		dst_path := foundation.join(modules_dst, "/", mod_name, ".module")
@@ -699,7 +700,7 @@ sdk_write_examples :: proc(output_dir: string) -> string {
 		body: string,
 	}
 	files := [?]Example_File {
-		{foundation.join(hello_odin_dir, "/", MODULE_BUILD_FILE_NAME), SDK_EXAMPLE_HELLO_ODIN_BUILD_FILE},
+		{foundation.join(hello_odin_dir, "/", foundation.MODULE_DESCRIPTION_FILE_NAME), SDK_EXAMPLE_HELLO_ODIN_DESCRIPTION},
 		{foundation.join(hello_odin_dir, "/main.odin"), SDK_EXAMPLE_HELLO_ODIN_SOURCE},
 		{foundation.join(hello_c_dir, "/hello_c.c"), SDK_EXAMPLE_HELLO_C_SOURCE},
 		{foundation.join(hello_c_dir, "/", SDK_LANGUAGE_NEUTRAL_MANIFEST_NAME), SDK_EXAMPLE_HELLO_C_MANIFEST},
@@ -1041,13 +1042,12 @@ sdk_build_outside_module :: proc(sdk_dir, source_dir, output_path: string, optio
 		return sdk_build_outside_language_neutral(abs_source, lang_manifest_path, output_path, import_dirs[:], include_dir)
 	}
 
-	// Path B: Freestanding Odin outside module (module.txt + .odin sources).
-	odin_build_file := foundation.join(abs_source, "/", MODULE_BUILD_FILE_NAME)
-	if os.is_file(odin_build_file) {
-		return sdk_build_outside_odin(abs_sdk, abs_source, odin_build_file, output_path, import_dirs[:], options.debug_information)
+	// Path B: Freestanding Odin outside module (module.lex + .odin sources).
+	if os.is_file(foundation.join(abs_source, "/", foundation.MODULE_DESCRIPTION_FILE_NAME)) || os.is_file(foundation.join(abs_source, "/", foundation.MODULE_TEXT_FILE_NAME)) {
+		return sdk_build_outside_odin(abs_sdk, abs_source, output_path, import_dirs[:], options.debug_information)
 	}
 
-	return fmt.tprintf("outside module folder `%s` contains neither `%s` nor `%s`", source_dir, MODULE_BUILD_FILE_NAME, SDK_LANGUAGE_NEUTRAL_MANIFEST_NAME)
+	return fmt.tprintf("outside module folder `%s` contains neither `%s` nor `%s`", source_dir, foundation.MODULE_DESCRIPTION_FILE_NAME, SDK_LANGUAGE_NEUTRAL_MANIFEST_NAME)
 }
 
 @(private = "file")
@@ -1111,14 +1111,10 @@ sdk_build_outside_language_neutral :: proc(abs_source, manifest_path, output_pat
 }
 
 @(private = "file")
-sdk_build_outside_odin :: proc(abs_sdk, abs_source, build_file_path, output_path: string, import_dirs: []string, with_debug_info: bool) -> string {
-	build_file_bytes, read_err := os.read_entire_file(build_file_path, context.temp_allocator)
-	if read_err != nil {
-		return fmt.tprintf("cannot read `%s`: %v", build_file_path, read_err)
-	}
-	described, parse_problem := module_build_file_parse(string(build_file_bytes))
-	if parse_problem != "" {
-		return fmt.tprintf("invalid `%s`: %s", build_file_path, parse_problem)
+sdk_build_outside_odin :: proc(abs_sdk, abs_source, output_path: string, import_dirs: []string, with_debug_info: bool) -> string {
+	described, description_problem := outside_module_description(abs_source)
+	if description_problem != "" {
+		return description_problem
 	}
 	imports, import_problem := sdk_resolve_import_files(described.imports, import_dirs)
 	if import_problem != "" {
@@ -1152,7 +1148,7 @@ sdk_build_outside_odin :: proc(abs_sdk, abs_source, build_file_path, output_path
 	compile_cmd := odin_module_compile_command({
 		source                   = abs_source,
 		target                   = described.target,
-		library                  = described.library,
+		library                  = (described.form == .Library),
 		optimization             = .Speed,
 		dependency_file          = dependency_file,
 		public_library_folder    = sdk_public_dir,
@@ -1269,10 +1265,11 @@ sdk_build_outside_odin :: proc(abs_sdk, abs_source, build_file_path, output_path
 	foundation.source_library_public_folder = sdk_public_dir
 	defer foundation.source_library_public_folder = previous_public_folder
 
-	description, described_ok := describe_package_for_target(abs_source, described.target, described.library)
+	description, described_ok := describe_package_for_target(abs_source, described.target, (described.form == .Library))
 	if !described_ok {
 		return fmt.tprintf("failed to describe exports of outside module `%s`", described.name)
 	}
+	description.about = described.about
 	if all_facts, facts_ok := facts_of_sources(fact_sources[:], compiler_folder); facts_ok {
 		reached, reach_problem := facts_reached(ir_text, all_facts, abs_source)
 		if reach_problem != "" {
@@ -1350,7 +1347,7 @@ sdk_build_outside_odin :: proc(abs_sdk, abs_source, build_file_path, output_path
 	}
 	defer delete(module_bytes)
 
-	if described.library && !module_is_a_library_check(described.name, module_bytes) {
+	if (described.form == .Library) && !module_is_a_library_check(described.name, module_bytes) {
 		return fmt.tprintf("outside library module `%s` failed library module check", described.name)
 	}
 	if load_err := module.validate(module_bytes); load_err != .None {

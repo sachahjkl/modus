@@ -1048,11 +1048,11 @@ Do not use: output path, derivation output, build product.
 
 A module description is the file `module.lex` in the folder of a module: the one record of its name, its about sentence, its form, its imports, its settings and its placement.
 
-The tool reads it through the Lex evaluator to build the module, and the lexicon of modus reads it to make the module recipe; no other place describes the module. Its value is `module_description { … }`, or a list of them when one source gives several modules. It replaces the table of the modules of the tool and the module build file. It is not the module metadata, which the build writes into the module file from it.
+The tool reads it through the Lex evaluator to build the module, and the lexicon of modus reads it to make the module recipe; no other place describes the module. Its value is one record of its fields, or a list of records when one source gives several modules, as the folder of the kernel gives three kernels. The folder of an outside module holds one too, which `modustool module-build` reads. It is not the module metadata, which the build writes into the module file from it, nor the comment before `package`.
 
 The design: `src/md/features/module_descriptions.md`.
 
-Do not use: module manifest, module row, build file (for this).
+Do not use: module manifest, module row, module table, build file (for this), module build file, `module.txt`.
 
 ### Module recipe
 
@@ -1098,7 +1098,7 @@ Do not use: output metadata, meta, annotation.
 
 A subject is a member of the closed set `Subject` that says what a module, an output or a lexicon is about: graphics, text, network, storage, security, processes, memory, time, sound, input, faults or kernel.
 
-A module file holds its subjects as 16 bits, and the manual filters on them; the search gives a subject a higher rank than a keyword. A new subject is a member that a release adds. The code names it `Module_Tag` until the layer of the module descriptions renames it. It is not a keyword, which is a free word, and not a module tag, which is part of a hash.
+A module file holds its subjects as 16 bits, and the manual filters on them; the search gives a subject a higher rank than a keyword. A new subject is a member that a release adds. The code names the set `module.Subjects` and the field of the header `subjects`. It is not a keyword, which is a free word, and not a module tag, which is part of a hash.
 
 The design: `src/md/features/lexicon_metadata.md`, "Subjects and keywords".
 

@@ -13,23 +13,23 @@ import "modustool:foundation"
 // says Partner_Only or Log_Only, whatever its section.
 @(test)
 the_start_menu_lists_come_from_the_table :: proc(t: ^testing.T) {
-	rows := []foundation.Module_Build {
-		{name = "zeta", source = foundation.APPLICATION_MODULE_SOURCES + "zeta", entry = true, image = true},
-		{name = "alpha", source = foundation.APPLICATION_MODULE_SOURCES + "alpha", entry = true, image = true},
-		{name = "tool", source = foundation.SYSTEM_MODULE_SOURCES + "tool", category = .Developer_Tool, entry = true, image = true},
-		{name = "shown", source = foundation.DEMONSTRATION_MODULE_SOURCES + "shown", entry = true, image = true},
-		{name = "service", source = foundation.SYSTEM_MODULE_SOURCES + "service", category = .Service, entry = true, image = true},
-		{name = "library", source = foundation.LIBRARY_MODULE_SOURCES + "library", entry = true, image = true},
-		{name = "test", source = foundation.TEST_MODULE_SOURCES + "test", entry = true, image = true},
-		{name = "no_entry", source = foundation.DEMONSTRATION_MODULE_SOURCES + "no_entry", image = true},
-		{name = "no_image", source = foundation.DEMONSTRATION_MODULE_SOURCES + "no_image", entry = true},
-		{name = "disk", source = foundation.DEMONSTRATION_MODULE_SOURCES + "disk", entry = true, image = true, disk = true},
-		{name = "only_test", source = foundation.DEMONSTRATION_MODULE_SOURCES + "only_test", entry = true, image = true, only_in_image = "an image"},
-		{name = "wrong", source = foundation.SYSTEM_MODULE_SOURCES + "wrong", entry = true, image = true},
-		{name = "partner", source = foundation.DEMONSTRATION_MODULE_SOURCES + "partner", entry = true, image = true, menu = .Partner_Only},
-		{name = "log_only", source = foundation.DEMONSTRATION_MODULE_SOURCES + "log_only", entry = true, image = true, menu = .Log_Only},
-		{name = "quiet_tool", source = foundation.SYSTEM_MODULE_SOURCES + "quiet_tool", category = .System_Tool, entry = true, image = true, menu = .Log_Only},
-		{name = "partner_application", source = foundation.APPLICATION_MODULE_SOURCES + "partner_application", entry = true, image = true, menu = .Partner_Only},
+	rows := []foundation.Module_Description {
+		{name = "zeta", source = foundation.APPLICATION_MODULE_SOURCES + "zeta", form = .Process},
+		{name = "alpha", source = foundation.APPLICATION_MODULE_SOURCES + "alpha", form = .Process},
+		{name = "tool", source = foundation.SYSTEM_MODULE_SOURCES + "tool", category = .Developer_Tool, form = .Process},
+		{name = "shown", source = foundation.DEMONSTRATION_MODULE_SOURCES + "shown", form = .Process},
+		{name = "service", source = foundation.SYSTEM_MODULE_SOURCES + "service", category = .Service, form = .Process},
+		{name = "library", source = foundation.LIBRARY_MODULE_SOURCES + "library", form = .Process},
+		{name = "test", source = foundation.TEST_MODULE_SOURCES + "test", form = .Process},
+		{name = "no_entry", source = foundation.DEMONSTRATION_MODULE_SOURCES + "no_entry"},
+		{name = "no_image", source = foundation.DEMONSTRATION_MODULE_SOURCES + "no_image", form = .Process, placement = .Host_Test},
+		{name = "disk", source = foundation.DEMONSTRATION_MODULE_SOURCES + "disk", form = .Process, placement = .Data_Disk},
+		{name = "only_test", source = foundation.DEMONSTRATION_MODULE_SOURCES + "only_test", form = .Process, boot_image = "an image"},
+		{name = "wrong", source = foundation.SYSTEM_MODULE_SOURCES + "wrong", form = .Process},
+		{name = "partner", source = foundation.DEMONSTRATION_MODULE_SOURCES + "partner", form = .Process, menu = .Partner_Only},
+		{name = "log_only", source = foundation.DEMONSTRATION_MODULE_SOURCES + "log_only", form = .Process, menu = .Log_Only},
+		{name = "quiet_tool", source = foundation.SYSTEM_MODULE_SOURCES + "quiet_tool", category = .System_Tool, form = .Process, menu = .Log_Only},
+		{name = "partner_application", source = foundation.APPLICATION_MODULE_SOURCES + "partner_application", form = .Process, menu = .Partner_Only},
 	}
 	sections := start_menu_names_of_table(rows)
 	testing.expect(t, len(sections[.Applications]) == 2 && sections[.Applications][0] == "alpha" && sections[.Applications][1] == "zeta")
@@ -46,5 +46,5 @@ the_start_menu_lists_come_from_the_table :: proc(t: ^testing.T) {
 	// The file of the repository is the text of the table: a build writes
 	// it before it compiles the compositor.
 	kept, read := foundation.read_file(START_MENU_NAMES_FILE)
-	testing.expectf(t, read && string(kept) == start_menu_names_text(foundation.module_builds[:]), "%s is not the text of the table of the modules: run modustool build", START_MENU_NAMES_FILE)
+	testing.expectf(t, read && string(kept) == start_menu_names_text(foundation.module_descriptions()[:]), "%s is not the text of the module descriptions: run modustool build", START_MENU_NAMES_FILE)
 }

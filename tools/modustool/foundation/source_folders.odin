@@ -59,7 +59,7 @@ Module_Group :: enum {
 	Tests, // The test modules, which only a machine test starts or imports.
 }
 
-// The start of the source of a row of the table of the modules, one for
+// The start of the source of a row of the module descriptions, one for
 // each group: a row names its folder as SYSTEM_MODULE_SOURCES + "root".
 SYSTEM_MODULE_SOURCES :: SOURCE_FOLDER_MODULES + "/system/"
 APPLICATION_MODULE_SOURCES :: SOURCE_FOLDER_MODULES + "/applications/"

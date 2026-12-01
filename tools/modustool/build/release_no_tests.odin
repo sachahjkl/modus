@@ -22,7 +22,7 @@ BOOT_IMAGE_RELEASE :: foundation.BUILD_FOLDER + "/boot_release.image"
 // table: a module of the boot image of the build that is not in the group
 // tests. A test module starts only in a machine test, and a principal has
 // no use of it; the module of the one image of a test is in no release.
-module_included_in_release_image :: proc(row: foundation.Module_Build) -> bool {
+module_included_in_release_image :: proc(row: foundation.Module_Description) -> bool {
 	if !foundation.module_in_boot_image(row) {
 		return false
 	}
@@ -30,10 +30,10 @@ module_included_in_release_image :: proc(row: foundation.Module_Build) -> bool {
 	return !found || group != .Tests
 }
 
-// module_row_of_name gives the row of the table of the modules with a
+// module_row_of_name gives the row of the module descriptions with a
 // name. found is false for a name that the table does not have.
-module_row_of_name :: proc(name: string) -> (row: foundation.Module_Build, found: bool) {
-	for candidate in foundation.module_builds {
+module_row_of_name :: proc(name: string) -> (row: foundation.Module_Description, found: bool) {
+	for candidate in foundation.module_descriptions() {
 		if candidate.name == name {
 			return candidate, true
 		}
@@ -48,7 +48,7 @@ module_row_of_name :: proc(name: string) -> (row: foundation.Module_Build, found
 // `lonely` is on purpose.
 release_test_module_names :: proc() -> []string {
 	names := make([dynamic]string, context.temp_allocator)
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		group, found := foundation.module_group_of_source(row.source)
 		if found && group == .Tests && foundation.module_in_a_boot_image(row) {
 			append(&names, row.name)
@@ -100,7 +100,7 @@ release_names_problems :: proc() -> []string {
 		}
 		return false
 	}
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		if !module_included_in_release_image(row) {
 			continue
 		}
@@ -160,7 +160,7 @@ release_boot_image_of :: proc(build_image: []u8) -> (image: []u8, problem: strin
 		name := system_description.name_of(&entry.name)
 		row, found := module_row_of_name(name)
 		if !found {
-			return nil, fmt.tprintf("the boot image of the build holds the module %s, which the table of the modules does not name", name)
+			return nil, fmt.tprintf("the boot image of the build holds the module %s, which no module description names", name)
 		}
 		if !module_included_in_release_image(row) {
 			continue
@@ -203,7 +203,7 @@ release_boot_image_of :: proc(build_image: []u8) -> (image: []u8, problem: strin
 // covers all boot-image modules.
 release_boot_image_write_direct :: proc(resource_files: []resources.Resource_File) -> bool {
 	files := make([dynamic]Image_File, context.temp_allocator)
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		if !module_included_in_release_image(row) {
 			continue
 		}

@@ -6,6 +6,7 @@ import "core:testing"
 import module "modus:contract/module"
 import op "modus:contract/operation"
 import "modus:contract/value_kinds"
+import "modustool:foundation"
 
 // A complete language-neutral manifest with module metadata, budget, enum,
 // record, and exports (including optional enum with getter, table, bytes,
@@ -138,7 +139,7 @@ manifest_parse_refusals :: proc(t: ^testing.T) {
 		source:  string,
 		snippet: string,
 	}
-	too_long_name := strings.repeat("a", MODULE_NAME_BYTES_MOST + 1, context.temp_allocator)
+	too_long_name := strings.repeat("a", foundation.MODULE_NAME_BYTES_MOST + 1, context.temp_allocator)
 	too_many_members := strings.builder_make(context.temp_allocator)
 	strings.write_string(&too_many_members, "module: m\nabout: Ok.\nenum Big u32\n")
 	for i in 0 ..= module.ENUM_MEMBER_CAPACITY {

@@ -130,7 +130,7 @@ System Odin modules still pass through `ld.lld -shared` and `convert` (`ET_DYN`)
 - **ELF dynamic linking (`ET_DYN` and `PT_INTERP`) for language-neutral modules.** Dynamic linking requires symbol hash tables, search paths, PLT lazy binding, and a runtime loader. Freestanding `ET_REL` objects carry exact section and relocation tables that lower directly to flat modus segments, RELR rebases, and indexed import slots.
 - **Language-specific runtime pointers across module borders.** Slices, fat pointers, allocator contexts, and tagged unions vary across compilers and versions. Only fixed-layout records and the contract descriptor structs cross exports.
 - **Extracting export metadata by parsing C, Rust, or Zig syntax.** A C prototype cannot distinguish a pointer to one record from a table, a handle's rights, or a read-only bytes buffer, and parsing every host language duplicates compiler front ends. One strict manifest format works for every language.
-- **JSON, TOML, or YAML for manifests.** Each brings a general parser that accepts constructs outside the module contract. The line-oriented manifest matches `module.txt` and `sdk.manifest` and keeps the parser small and exact.
+- **JSON, TOML, or YAML for manifests.** Each brings a general parser that accepts constructs outside the module contract. The line-oriented manifest matches `sdk.manifest` and keeps the parser small and exact.
 
 ## Subtle points and hazards
 

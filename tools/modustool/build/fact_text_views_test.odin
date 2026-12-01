@@ -178,7 +178,7 @@ the_texts_of_a_fact_are_rendered_whole :: proc(t: ^testing.T) {
 	served := facts[0]
 	testing.expect_value(t, served.record.size, u32(8 + 2 * value_kinds.TEXT_VIEW_BYTES))
 	testing.expect(t, len(served.record.fields) == 3 && served.record.fields[1].kind == .Text_View && served.record.fields[1].offset == 8 && served.record.fields[2].offset == 24)
-	description: Module_Description
+	description: Source_Description
 	if !testing.expect(t, facts_merge(&description, facts)) {
 		return
 	}

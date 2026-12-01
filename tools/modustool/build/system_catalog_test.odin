@@ -27,13 +27,13 @@ synthetic_module_bytes :: proc(name: string) -> []u8 {
 }
 
 // synthetic_boot_image_files builds one synthetic Image_File for every
-// module of foundation.module_builds that belongs in build/boot.image, plus
+// module of foundation.module_descriptions() that belongs in build/boot.image, plus
 // one trailing resource entry so tests prove resources are not emitted as
 // modules.
 @(private = "file")
 synthetic_boot_image_files :: proc() -> (files: []Image_File, module_count: int) {
 	list := make([dynamic]Image_File, context.temp_allocator)
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		if !foundation.module_in_boot_image(row) {
 			continue
 		}
@@ -157,9 +157,9 @@ system_catalog_refuses_damaged_or_invalid_inputs :: proc(t: ^testing.T) {
 	}
 	unknown_image := boot_image_encode(with_unknown, len(with_unknown))
 	_, problem = system_catalog_of_image(unknown_image, release.RELEASE_NUMBER, .Release_Image)
-	testing.expect(t, problem != "", "a release catalog must refuse a module absent from the module table")
+	testing.expect(t, problem != "", "a release catalog must refuse a module absent from the module descriptions")
 	_, problem = system_catalog_release_of_boot_image(unknown_image, release.RELEASE_NUMBER)
-	testing.expect(t, problem != "", "release derivation must refuse a module absent from the module table")
+	testing.expect(t, problem != "", "release derivation must refuse a module absent from the module descriptions")
 }
 
 // Full boot image: deterministic output across repeated calls and reversed
@@ -280,7 +280,7 @@ release_catalog_holds_shipped_modules_and_no_test_module :: proc(t: ^testing.T) 
 
 	shipped_checked := 0
 	tests_excluded := 0
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		if module_included_in_release_image(row) {
 			path := fmt.tprintf("modules.%s", row.name)
 			val, ok := lex_evaluator.declaration_force_path(workspace, root.value, path)
@@ -292,7 +292,7 @@ release_catalog_holds_shipped_modules_and_no_test_module :: proc(t: ^testing.T) 
 			shipped_checked += 1
 		} else {
 			group, found := foundation.module_group_of_source(row.source)
-			if (found && group == .Tests) || row.only_in_image != "" {
+			if (found && group == .Tests) || row.boot_image != "" {
 				field_decl := fmt.tprintf("    %s = ", row.name)
 				testing.expectf(t, !strings.contains(from_release_image, field_decl), "test module %s must not appear in release catalog", row.name)
 				tests_excluded += 1

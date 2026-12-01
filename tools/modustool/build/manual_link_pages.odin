@@ -65,7 +65,7 @@ build_manual_pages :: proc(module_filter: []bool = nil) -> (resource: resources.
 	context.temp_allocator = virtual.arena_allocator(&arena)
 
 	modules := make([dynamic]Manual_Module_File, context.temp_allocator)
-	for build, index in foundation.module_builds {
+	for build, index in foundation.module_descriptions() {
 		if foundation.module_in_boot_image(build) && module_filter_allows(module_filter, index) {
 			file := foundation.read_file(foundation.module_path(build.name)) or_return
 			append(&modules, Manual_Module_File{name = build.name, file = file})

@@ -24,7 +24,8 @@ SITE_FIXED_ADDRESSES_FILE :: checks.FIXED_ADDRESSES_FOLDER + "/fixed_addresses.o
 // The rule of the root service for the budget that a module asks for.
 SITE_ROOT_BUDGETS_FILE :: foundation.SYSTEM_MODULE_SOURCES + "root/budgets.odin"
 SITE_START_GRANT_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/start_grant/start_grant.odin"
-SITE_MODULES_FILE :: foundation.TOOL_SOURCE_FOLDER + "/foundation/module_table.odin"
+// The reader of the module.lex of each module folder.
+SITE_MODULES_FILE :: foundation.TOOL_SOURCE_FOLDER + "/foundation/module_description_reader.odin"
 SITE_CONSOLE_COMMAND_FILES :: [?]string{foundation.SYSTEM_MODULE_SOURCES + "console/commands.odin", foundation.SYSTEM_MODULE_SOURCES + "console/debugger_commands.odin", foundation.SYSTEM_MODULE_SOURCES + "console/tables.odin", foundation.SYSTEM_MODULE_SOURCES + "console/facts.odin"}
 
 // The folder of each page of a generated table: site_page_file gives its file.
@@ -42,14 +43,14 @@ SITE_CONTEXT_SIZES :: [?]string{"CONTEXT_HANDLES", "CONTEXT_VALUES"}
 
 // The description of a module, named before Site_Module: inside that
 // struct, its field build hides the package build.
-Site_Module_Description :: build.Module_Description
+Site_Source_Description :: build.Source_Description
 
-// One module of module_builds, with what its source says of it.
+// One module of the module descriptions, with what its source says of it.
 Site_Module :: struct {
-	build:       foundation.Module_Build,
+	build:       foundation.Module_Description,
 	kind:        string, // "entry" for a row marked entry, else "module".
 	page:        string,
-	description: Site_Module_Description,
+	description: Site_Source_Description,
 }
 
 // What the reference tables show, read once before any page is written:
@@ -178,7 +179,7 @@ site_reference_read :: proc(site: ^Site) -> bool {
 	// each process its start grant set: a grant of no member, or a process with no
 	// row, stops the command, as it stops the build.
 	if problem == "" {
-		for item in build.start_grant_sets_problems(reference.start_grant_sets, system_parts, foundation.module_builds[:], foundation.ROOT_START_GRANT_SETS_FILE) {
+		for item in build.start_grant_sets_problems(reference.start_grant_sets, system_parts, foundation.module_descriptions()[:], foundation.ROOT_START_GRANT_SETS_FILE) {
 			note(&problems, item)
 		}
 	}
@@ -211,12 +212,12 @@ site_reference_read :: proc(site: ^Site) -> bool {
 	reference.fixed_ranges_package_about = foundation.comment_above_declaration(fixed_text, "package fixed_addresses")
 	reference.context_values_about = foundation.comment_above_declaration(operation_text, "CONTEXT_VALUES ::")
 
-	// The modules: each one of module_builds, with the description that the
+	// The modules: each module description, with the description that the
 	// build writes into the module, read from the same source.
 	modules := make([dynamic]Site_Module, context.temp_allocator)
-	for module_build in foundation.module_builds {
+	for module_build in foundation.module_descriptions() {
 		description := build.describe_package(module_build.source) or_return
-		kind := module_build.entry ? "entry" : "module"
+		kind := module_build.form == .Process ? "entry" : "module"
 		append(&modules, Site_Module{build = module_build, kind = kind, page = site_module_page(module_build.name), description = description})
 	}
 	reference.modules = modules[:]
@@ -327,7 +328,7 @@ site_code_link :: proc(site: ^Site, code: string) -> (target: string, found: boo
 
 // site_type_text gives a type as the console prints it
 // (src/library/modus/sentence, write_type and write_parameter_type).
-site_type_text :: proc(description: build.Module_Description, type: module.Type, detail: u32, direction: module.Direction, parameter: bool) -> string {
+site_type_text :: proc(description: build.Source_Description, type: module.Type, detail: u32, direction: module.Direction, parameter: bool) -> string {
 	record_name := "Record"
 	if detail >= 1 && int(detail) <= len(description.records) {
 		record_name = description.records[detail - 1].name
@@ -366,7 +367,7 @@ site_type_text :: proc(description: build.Module_Description, type: module.Type,
 
 // site_enum_name gives the name of the enum of an Enum parameter or result,
 // as the console prints it: the detail names it (module.enum_detail_of).
-site_enum_name :: proc(description: build.Module_Description, detail: u32) -> string {
+site_enum_name :: proc(description: build.Source_Description, detail: u32) -> string {
 	enum_index, _ := module.enum_detail_of(detail)
 	if enum_index >= 1 && int(enum_index) <= len(description.enums) {
 		return description.enums[enum_index - 1].name
@@ -376,7 +377,7 @@ site_enum_name :: proc(description: build.Module_Description, detail: u32) -> st
 
 // site_export_signature gives an export as the console prints it:
 // "write(name: Text, data: Text) -> Integer".
-site_export_signature :: proc(description: build.Module_Description, export: build.Export_Description) -> string {
+site_export_signature :: proc(description: build.Source_Description, export: build.Export_Description) -> string {
 	builder := strings.builder_make(context.temp_allocator)
 	strings.write_string(&builder, export.name)
 	strings.write_byte(&builder, '(')
@@ -403,7 +404,7 @@ site_export_signature :: proc(description: build.Module_Description, export: bui
 // site_type_html gives a type as site_type_text writes it, with the wire
 // form and the record as references to their cards: the same text, from
 // the same data.
-site_type_html :: proc(site: ^Site, module_name: string, description: build.Module_Description, type: module.Type, detail: u32, direction: module.Direction, parameter: bool) -> string {
+site_type_html :: proc(site: ^Site, module_name: string, description: build.Source_Description, type: module.Type, detail: u32, direction: module.Direction, parameter: bool) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	form_key := site_wire_form_key(type)
 	form_name := fmt.tprintf("%v", type)
@@ -451,7 +452,7 @@ site_type_html :: proc(site: ^Site, module_name: string, description: build.Modu
 
 // site_export_signature_html gives the signature of an export as
 // site_export_signature writes it, with each type as a reference.
-site_export_signature_html :: proc(site: ^Site, module_name: string, description: build.Module_Description, export: build.Export_Description) -> string {
+site_export_signature_html :: proc(site: ^Site, module_name: string, description: build.Source_Description, export: build.Export_Description) -> string {
 	// Each part in the color of its role in the code: the name, the
 	// punctuation, and each type as a reference.
 	builder := strings.builder_make(context.temp_allocator)

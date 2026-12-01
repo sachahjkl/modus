@@ -102,7 +102,7 @@ Do not use: role (a role is a contract, and the grants of a program are its star
 
 A module category is the one word, in the header of a module file, that says what the module is to a reader: an application, a system tool, a developer tool, a service, a library, a demonstration or a test.
 
-The manual groups the modules by it, and the build writes the lists of the start menu from it; the start menu never lists a test. The tool writes it from the table of the modules, and refuses a category that the module group of the source does not allow. The module tags beside it are words of what the module is about, which the filter of the manual matches. No loader and no root service decides anything by the category: a right comes from a start grant set.
+The manual groups the modules by it, and the build writes the lists of the start menu from it; the start menu never lists a test. The tool writes it from the module description, and refuses a category that the module group of the folder does not allow. The subjects beside it are words of what the module is about, which the filter of the manual matches. No loader and no root service decides anything by the category: a right comes from a start grant set.
 
 The design: `src/md/infrastructure/repository_layout.md`, `src/md/features/desktop_shell_look.md`.
 
@@ -122,7 +122,7 @@ Do not use: fixture (a fixture is the small tree of a host test), mock, stub.
 
 An outside module is a module whose source is in a folder outside the repository of the system.
 
-Its developer writes one Odin package that imports the packages of the system from the source library, and a module build file. The command `modustool module-build` builds it with the two steps of a module of the system, and writes the module file and the debug object in a folder of the developer. An outside module is a module as each other: one file, named by its hash, with described exports. The tool does not yet put one in a boot image.
+Its developer writes one Odin package that imports the packages of the system from the source library, and its module description, `module.lex`. The command `modustool module-build` builds it with the two steps of a module of the system, and writes the module file and the debug object in a folder of the developer. An outside module is a module as each other: one file, named by its hash, with described exports. The tool does not yet put one in a boot image.
 
 The design: `docs/TOOLS.md`, "A module from a source outside the repository".
 
@@ -142,7 +142,7 @@ Do not use: devkit, toolchain, distribution.
 
 An outside source is the source of a work of others in C that a module of the system compiles in, which the flake fetches at one commit and patches.
 
-The repository holds no source file of the work: the folder `src/outside/<work>` holds its license, the patches of the system, the files of the system that it needs and the thin libc. The flake makes one folder of the store from them, and the tool compiles its C files into the module. The row of the module table names it with `c_source`. `chibicc` is the first one. It is not an outside module, whose Odin source is in a folder of a developer.
+The repository holds no source file of the work: the folder `src/outside/<work>` holds its license, the patches of the system, the files of the system that it needs and the thin libc. The flake makes one folder of the store from them, and the tool compiles its C files into the module. The module description names it with `outside_source`. `chibicc` is the first one. It is not an outside module, whose Odin source is in a folder of a developer.
 
 The design: `src/md/infrastructure/outside_source.md`; the guide: `docs/TOOLS.md`, "The outside sources of a module".
 
@@ -157,16 +157,6 @@ It imports `gt:` packages and the core library of Odin on the target modus, whic
 The design: `src/md/features/desktop_to_browser.md`.
 
 Do not use: rich client, GUI application.
-
-### Module build file
-
-A module build file is the file `module.txt` in the folder of an outside module, which holds the fields of a row of the module table.
-
-Each line is `key: value`. The key `name` is the name of the module. The keys `imports`, `defines` and `library` are the imports by name, the settings of the compiler and whether the module is a library module; each can be absent. The tool refuses a line that it does not know. A module of the system has no module build file: its row is in the module table of the tool.
-
-The design: `docs/TOOLS.md`, "A module from a source outside the repository".
-
-Do not use: manifest, build script, project file.
 
 ### Documentation
 

@@ -215,7 +215,7 @@ module_cache_module_key :: proc(steps: Module_Steps, compile_key: blake3.Hash, t
 // module_cache_outputs lists the host-path-free outputs stored in a shared cache
 // entry for one module. linked.elf is intentionally omitted because its DWARF
 // DW_AT_comp_dir holds the originating worktree path.
-module_cache_outputs :: proc(build: foundation.Module_Build) -> []Cache_Output_Spec {
+module_cache_outputs :: proc(build: foundation.Module_Description) -> []Cache_Output_Spec {
 	list := make([dynamic]Cache_Output_Spec, context.temp_allocator)
 	append(&list, Cache_Output_Spec{cache_name = "module.bin", local_path = foundation.module_path(build.name)})
 	append(&list, Cache_Output_Spec{cache_name = "sources.list", local_path = module_source_list_file(build.name)})
@@ -223,7 +223,7 @@ module_cache_outputs :: proc(build: foundation.Module_Build) -> []Cache_Output_S
 	if debug_information {
 		append(&list, Cache_Output_Spec{cache_name = "module.debug", local_path = debug_object_path(build.name)})
 	}
-	if build.kernel {
+	if build.form == .Kernel {
 		append(&list, Cache_Output_Spec{cache_name = "kernel_stack.measure", local_path = kernel_stack_measure_file(build.name)})
 	}
 	return list[:]
@@ -427,7 +427,7 @@ module_cache_restore_entries :: proc(cache_dir: string, steps: Module_Steps, tab
 
 // module_cache_restore attempts to restore build's finished outputs from
 // build_cache_folder into the local build folder.
-module_cache_restore :: proc(build: foundation.Module_Build) -> bool {
+module_cache_restore :: proc(build: foundation.Module_Description) -> bool {
 	if !build_cache_active() {
 		return false
 	}
@@ -447,7 +447,7 @@ module_cache_restore :: proc(build: foundation.Module_Build) -> bool {
 
 // module_cache_store publishes build's finished outputs to build_cache_folder
 // after module_records_write proved its inputs were unchanged.
-module_cache_store :: proc(build: foundation.Module_Build, step: Module_Step) -> bool {
+module_cache_store :: proc(build: foundation.Module_Description, step: Module_Step) -> bool {
 	if !build_cache_active() {
 		return false
 	}

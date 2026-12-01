@@ -34,7 +34,7 @@ kernel_edge_counter_pass_options := [?]string {
 // module_edge_counter_command gives the command of opt for a counted
 // kernel, which writes the instrumented IR in place of the IR; nil for each
 // other module. The build key of the module holds it.
-module_edge_counter_command :: proc(build: foundation.Module_Build) -> []string {
+module_edge_counter_command :: proc(build: foundation.Module_Description) -> []string {
 	if !foundation.module_counts_kernel_edges(build) {
 		return nil
 	}
@@ -163,7 +163,7 @@ kernel_linked_guard_count :: proc(module_name: string) -> (count: int, ok: bool)
 // kernel_edge_counters_instrument runs the pass on the IR of a counted
 // kernel, removes the list of the constructors and the constructor of the
 // pass, and gives the count of the guards for nasm.
-kernel_edge_counters_instrument :: proc(build: foundation.Module_Build) -> (guard_count: int, ok: bool) {
+kernel_edge_counters_instrument :: proc(build: foundation.Module_Description) -> (guard_count: int, ok: bool) {
 	foundation.run(module_edge_counter_command(build)) or_return
 	path := foundation.join(foundation.module_build_folder, "/", build.name, "/", build.name, ".ll")
 	ir := foundation.read_file(path) or_return

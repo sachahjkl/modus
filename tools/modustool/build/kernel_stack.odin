@@ -324,7 +324,7 @@ kernel_stack_measure_file :: proc(name: string) -> string {
 
 // kernel_stack_check measures the kernel stack of a linked kernel, prints
 // each problem, and writes the measure lines when there is none.
-kernel_stack_check :: proc(build: foundation.Module_Build, linked, listing: string) -> bool {
+kernel_stack_check :: proc(build: foundation.Module_Description, linked, listing: string) -> bool {
 	path := kernel_stack_measure_file(build.name)
 	// A failed check must not leave the lines of an earlier build.
 	_ = os.remove(path)
@@ -353,8 +353,8 @@ kernel_stack_check :: proc(build: foundation.Module_Build, linked, listing: stri
 // module, a kept one too. A module that this command did not build has no
 // file: it prints nothing.
 kernel_stack_measure_print :: proc() {
-	for build in foundation.module_builds {
-		if !build.kernel {
+	for build in foundation.module_descriptions() {
+		if build.form != .Kernel {
 			continue
 		}
 		text, error := os.read_entire_file(kernel_stack_measure_file(build.name), context.temp_allocator)

@@ -549,8 +549,8 @@ the_modules_of_the_operation_sequences_are_in_their_image_only :: proc(t: ^testi
 		{"bootstrap_probe", foundation.BOOT_IMAGE_PLAN_AND_AUDIT},
 	}
 	found := 0
-	for build in foundation.module_builds {
-		if build.only_in_image == "" {
+	for build in foundation.module_descriptions() {
+		if build.boot_image == "" {
 			continue
 		}
 		found += 1
@@ -561,7 +561,7 @@ the_modules_of_the_operation_sequences_are_in_their_image_only :: proc(t: ^testi
 			}
 		}
 		testing.expectf(t, named, "%s is in one image only", build.name)
-		testing.expect_value(t, build.only_in_image, image)
+		testing.expect_value(t, build.boot_image, image)
 		testing.expect(t, !foundation.module_in_boot_image(build), "a module of one image is in the boot image")
 		testing.expect(t, foundation.module_in_a_boot_image(build), "a module of one image is in no image")
 	}

@@ -649,9 +649,9 @@ start_list_problems :: proc(rows: []Start_List_Row, image_modules: []string, res
 // image, as build_boot_image chooses them.
 image_modules_with_an_entry :: proc(path: string, without: string) -> []string {
 	names := make([dynamic]string, context.temp_allocator)
-	for build in foundation.module_builds {
-		in_this_image := foundation.module_in_boot_image(build) && build.name != without || foundation.module_in_a_boot_image(build) && build.only_in_image == path
-		if in_this_image && build.entry {
+	for build in foundation.module_descriptions() {
+		in_this_image := foundation.module_in_boot_image(build) && build.name != without || foundation.module_in_a_boot_image(build) && build.boot_image == path
+		if in_this_image && build.form == .Process {
 			append(&names, build.name)
 		}
 	}

@@ -51,7 +51,7 @@ BROWSER_MACHINE_TRUST_SUFFIX :: ".trust"
 // applications, the holder of each role of the root service
 // (src/modules/system/root/role_holders.odin), and the module of each row
 // of the start list and of the rescue list (start_lists.odin). The imports
-// of each one join it from the module table. No module that only a test
+// of each one join it from the module descriptions. No module that only a test
 // runs is in it: the root service hashes each file of the image at its
 // start, and the software processor makes each byte of that work slow.
 @(rodata)
@@ -584,7 +584,7 @@ browser_machine_page_image_files :: proc(base: []u8, image := Browser_Machine_Im
 	// The imports of the table, until no row adds a name.
 	for added := true; added; {
 		added = false
-		for build in foundation.module_builds {
+		for build in foundation.module_descriptions() {
 			if build.name not_in wanted {
 				continue
 			}

@@ -151,11 +151,11 @@ facts_merge_refuses_a_collision :: proc(t: ^testing.T) {
 		{"two facts whose records have one name and two layouts", nil, {first, other_layout}},
 	}
 	for item in cases {
-		description := Module_Description{records = item.records}
+		description := Source_Description{records = item.records}
 		testing.expectf(t, !facts_merge(&description, item.facts), "facts_merge takes %s", item.name)
 		testing.expectf(t, len(description.facts) == 0 && len(description.records) == len(item.records), "facts_merge with %s changed the description", item.name)
 	}
-	description := Module_Description{records = {record}}
+	description := Source_Description{records = {record}}
 	testing.expect(t, facts_merge(&description, {first, second}))
 	testing.expect(t, len(description.records) == 1 && len(description.facts) == 2)
 	testing.expect(t, description.facts[0].key == 2 * TAG_STEP - 1 && description.facts[1].key == 2 * TAG_STEP)

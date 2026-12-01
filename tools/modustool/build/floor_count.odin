@@ -48,7 +48,7 @@ Module_Cost :: struct {
 // modules of the load (the module itself first, then each module that it
 // imports, at each level, each one time), the pages of each start object
 // of the module and of each package compiled into its load, and the floors
-// of the children that the module table names.
+// of the children that its module description names.
 Floor_Inputs :: struct {
 	stated:        Stated_Budget,
 	modules:       []Module_Cost,
@@ -76,7 +76,7 @@ Floor_Count :: struct {
 	thread_pages:         u64,
 	window_pages:         u64,
 	start_object_pages:   u64, // Each start object with its frame list and the tables of its mapping.
-	children_pages:       u64, // The floor of each child that the module table names, and each fixed budget of a child that the source lists.
+	children_pages:       u64, // The floor of each child that its module description names, and each fixed budget of a child that the source lists.
 	wiring_pages:         u64, // The wiring budget that the root service carves: stated, or derived.
 }
 
@@ -238,12 +238,12 @@ module_cost_of_file :: proc(file: []u8) -> (cost: Module_Cost, ok: bool) {
 // table imports, at each level, each module one time, from the files of
 // the build. The conversion of a module runs after the conversion of each
 // import, so each file is there.
-floor_import_costs :: proc(build: foundation.Module_Build) -> (costs: []Module_Cost, ok: bool) {
+floor_import_costs :: proc(build: foundation.Module_Description) -> (costs: []Module_Cost, ok: bool) {
 	names := make([dynamic]string, context.temp_allocator)
 	append(&names, ..build.imports)
 	// The list is the queue of the walk: each name is read one time.
 	for walked := 0; walked < len(names); walked += 1 {
-		for item in foundation.module_builds {
+		for item in foundation.module_descriptions() {
 			if item.name != names[walked] {
 				continue
 			}
@@ -271,11 +271,12 @@ floor_import_costs :: proc(build: foundation.Module_Build) -> (costs: []Module_C
 	return list, true
 }
 
-// floor_children_of gives the floor of each child that the module table
-// names for a module: the modules that its process starts before its first
-// state of work. The table lists each child before the module, so each
+// floor_children_of gives the floor of each child that the module
+// description names for a module: the modules that its process starts
+// before its first state of work. The order of the build puts each child
+// before the module, so each
 // file is there. ok is false for a child with no file or no table Floor.
-floor_children_of :: proc(build: foundation.Module_Build) -> (floors: []module.Floor, ok: bool) {
+floor_children_of :: proc(build: foundation.Module_Description) -> (floors: []module.Floor, ok: bool) {
 	list := make([]module.Floor, len(build.children), context.temp_allocator)
 	for name, index in build.children {
 		file := foundation.read_file(foundation.module_import_path(name)) or_return

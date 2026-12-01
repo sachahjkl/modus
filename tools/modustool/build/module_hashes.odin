@@ -149,7 +149,7 @@ module_hashes_comparison_is_equal :: proc(comparison: Module_Hashes_Comparison) 
 // it reads the build that is there.
 module_hashes_of_the_build :: proc() -> (hashes: []Module_Hash, ok: bool) {
 	names := make([dynamic]string, context.temp_allocator)
-	for build in foundation.module_builds {
+	for build in foundation.module_descriptions() {
 		if !os.exists(foundation.module_path(build.name)) {
 			fmt.eprintfln("modustool: %s is not there: run `modustool build` first", foundation.module_path(build.name))
 			return nil, false

@@ -15,10 +15,10 @@ import "modustool:foundation"
 @(test)
 a_release_ships_no_test_module :: proc(t: ^testing.T) {
 	shipped, tests := 0, 0
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		group, found := foundation.module_group_of_source(row.source)
 		is_test := found && group == .Tests
-		if is_test || row.only_in_image != "" {
+		if is_test || row.boot_image != "" {
 			testing.expectf(t, !module_included_in_release_image(row), "the test module %s ships in a release", row.name)
 			tests += 1
 			continue
@@ -148,7 +148,7 @@ no_shipped_module_names_a_test_module :: proc(t: ^testing.T) {
 @(test)
 release_image_has_no_test_module_and_no_test_start_grant_matches :: proc(t: ^testing.T) {
 	files := make([dynamic]Image_File, context.temp_allocator)
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		if !foundation.module_in_boot_image(row) {
 			continue
 		}
@@ -167,9 +167,9 @@ release_image_has_no_test_module_and_no_test_start_grant_matches :: proc(t: ^tes
 	}
 
 	test_module_names := make(map[string]bool, context.temp_allocator)
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		group, found := foundation.module_group_of_source(row.source)
-		is_test := (found && group == .Tests) || row.only_in_image != ""
+		is_test := (found && group == .Tests) || row.boot_image != ""
 		if is_test {
 			test_module_names[row.name] = true
 			testing.expectf(t, !present[row.name], "test module %s must not be in boot_release.image", row.name)

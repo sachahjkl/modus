@@ -311,7 +311,7 @@ modustool run
 |---|---|
 | `build` | Build the modules, the boot image and the boot program. One host process for each module, as many at once as the processors; `build <host_processes>` sets the count. A module or a boot volume whose inputs are the same as at its last build is kept; `build whole` builds all |
 | `module` | `module <name> with_checks\|without_checks with_debug_information\|without_debug_information [compile\|convert]`: build one module of the table, or run one of its two steps alone (the parallel build runs it for each step) |
-| `module-build` | `module-build <folder> [--system <folder>] [--out <folder>]`: build one module from a folder of another project, with its file `module.txt` ("Build a module of your own", below) |
+| `module-build` | `module-build <folder> [--system <folder>] [--out <folder>]`: build one module from a folder of another project, with its file `module.lex` ("Build a module of your own", below) |
 | `cache-serve` | `cache-serve --dir <folder> [--listen <host:port>] [--signer-key <path>] [--authorized-key <path>] [--status-listen <host:port>] [--endpoint <host:port>] [--site <address>]`: serve an object cache of objects and signed realisations, and with `--status-listen` its page and `status.json` |
 | `module-disk` | `module-disk <disk file> <module file> ...`: write a data disk whose store of the module files holds the module files; a machine with that disk starts each one with `start_from_disk` |
 | `volume` | `volume <name>`: build one boot volume (the build runs it for each boot volume that it must build, several at once) |
@@ -340,10 +340,10 @@ A module can be written in a folder of another project, with no copy of the sour
 
 - Clone this repository, and build it: `nix develop -c modustool build`.
 - In a folder of your project, write one Odin package. Import the packages of the system from the source library: `import "modus:system"`.
-- In the same folder, write the file `module.txt`, with the name of the module.
+- In the same folder, write the file `module.lex`, the description of the module: its name, its line of help and its form.
 
 ```
-name: my_process
+{ name = "my_process", about = "Shows the rows of a table", form = .Process }
 ```
 
 Then build the module, in that folder. `~/modus` is the clone of this repository:
@@ -353,7 +353,7 @@ export MODUS_SYSTEM=~/modus
 nix develop ~/modus#module -c modustool module-build .
 ```
 
-The tool writes `build/my_process.module` and `build/my_process.debug` in the folder, and prints the hash of the module. The lines `imports`, `defines` and `library` of `module.txt` are in `docs/TOOLS.md`, "A module from a source outside the repository". The tool does not yet put such a module in the boot image of a machine.
+The tool writes `build/my_process.module` and `build/my_process.debug` in the folder, and prints the hash of the module. The other fields of `module.lex`, as `imports` and `defines`, are in `docs/TOOLS.md`, "A module from a source outside the repository". The tool does not yet put such a module in the boot image of a machine.
 
 ## Licences
 

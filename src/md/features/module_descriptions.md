@@ -18,12 +18,12 @@ The terms Module description, Module recipe, Subject, Output description, Toolch
 - [recipes.md](recipes.md), "An output entry as an input": an import is named by the recipe hash of the module that it imports, never by its output hash.
 - [declarations.md](declarations.md), "The evaluation budget": the evaluation of the catalog stays inside the one budget.
 
-## Where the description of a module lives today
+## Where the description of a module lived before layer 1
 
 | Place | What it holds | Count |
 |---|---|---|
-| `tools/modustool/foundation/module_table.odin`, `module_builds` | name, source folder, imports, children, kernel, entry, image, defines, library, target, disk, `only_in_image`, outside C source, category, tags, menu | 188 rows: 48 system, 6 applications, 12 libraries, 59 demonstrations, 60 tests, 3 kernels. Fields set: `imports` 73, `entry` 157, `image` 182, `defines` 50, `category` 48, `only_in_image` 20, `menu` 10, `disk` 4, `kernel` 3, `library` 3, `c_source` 2, `children` 1, `target` 0 |
-| `src/outside/lexicons/*/module.txt` | name, imports, defines, library, target | 4 files: `core_probe`, `core_probe_panic`, `db_browser`, `store_explorer` |
+| The table `module_builds` of the tool, which layer 1 deleted | name, source folder, imports, children, kernel, entry, image, defines, library, target, disk, `only_in_image`, outside C source, category, tags, menu | 188 rows: 48 system, 6 applications, 12 libraries, 59 demonstrations, 60 tests, 3 kernels. Fields set: `imports` 73, `entry` 157, `image` 182, `defines` 50, `category` 48, `only_in_image` 20, `menu` 10, `disk` 4, `kernel` 3, `library` 3, `c_source` 2, `children` 1, `target` 0 |
+| `module.txt` of each outside module | name, imports, defines, library, target | 4 files: `core_probe`, `core_probe_panic`, `db_browser`, `store_explorer` |
 | The package comment of each module | the first sentence, which the manual and the identity card of the site show | one for each module |
 | The constant `MODULE_BUDGET` of the source | the stated budget | stays in the source |
 | `tools/modustool/build/boot_volumes.odin` | the boot volumes: their kernel, their images, their keys | not a module description; it moves to the lexicon of modus with the boot images ("The boot images are recipes") |
@@ -36,48 +36,52 @@ The budget stays in the source: the module states it in its own file ([module_bu
 
 ### `module.lex`
 
-The file `module.lex` is in the folder of the module, beside its Odin package. Its value is one `module_description { … }`, or a list of them when one source gives several modules. `here()` in it is the folder of the module ([lexicon_inputs.md](lexicon_inputs.md), "`here()` is the tree of its own declaration").
+The file `module.lex` is in the folder of the module, beside its Odin package. Its value is one record of the fields below, or a list of them when one source gives several modules. `here()` in it is the folder of the module ([lexicon_inputs.md](lexicon_inputs.md), "`here()` is the tree of its own declaration").
 
-The compositor today, `{name = "compositor", source = SYSTEM_MODULE_SOURCES + "compositor", category = .Service, entry = true, imports = {DRAWING_MODULE, TEXT_RENDERING_MODULE}, defines = {DRAWING_THROUGH_MODULE}, image = true}`, becomes:
+The record has no tag word such as `module_description { … }`. The name of the file says what the value is, and the reader of the tool and the index of the lexicon find the file by that name. A tag needs a new kind of value in the evaluator and in its canonical output: each module that holds the evaluator (the console, `declaration_eval`, the services of the plans, the recipes and the lexicons) changes its bytes, for a word that says a second time what the path says. A value that is not a record or a list of records is refused with `Not_A_Description`.
+
+The compositor, `src/modules/system/compositor/module.lex`:
 
 ```
-// src/modules/system/compositor/module.lex
-module_description {
-  name     = "compositor",
-  about    = "Draws the window of each process on the screen.",
-  form     = .Process,
+// It draws its screen in parts, one call of the drawing module for each
+// part (src/md/api/picture.md).
+{
+  name = "compositor",
+  about = "…",
+  form = .Process,
   category = .Service,
-  subjects = .Graphics,
-  imports  = ["drawing", "text_rendering"],
-  defines  = { DRAWING_THROUGH_MODULE = true },
+  imports = ["drawing", "text_rendering"],
+  defines = { DRAWING_THROUGH_MODULE = true },
 }
 ```
 
-One source with three kernels is one list, with `with`:
+One source with three kernels is one list, with `with`. A `with` replaces a field and adds none, so the base holds `defines = {}`, which the others replace:
 
 ```
 // src/modulus/module.lex
-let kernel = module_description {
-  name      = "kernel",
-  about     = "Gives each process its memory, its processors and its handles.",
-  form      = .Kernel,
-  subjects  = .Kernel,
-  placement = .Boot_Volume,
-} in
+let kernel = {
+    name = "kernel",
+    about = "…",
+    form = .Kernel,
+    placement = .Boot_Volume,
+    defines = {},
+  } in
 [
   kernel,
+  // The same kernel with the check of the instruction address before a
+  // return to a process skipped, for one machine of `test return_fault`.
   kernel with {
-    name    = "kernel_without_return_check",
-    about   = "The kernel with no check of the return address, for one machine test.",
+    name = "kernel_without_return_check",
     defines = { TEST_BUILD_SKIPS_THE_INSTRUCTION_ADDRESS_CHECK = true },
   },
   kernel with {
-    name    = "kernel_edge_counters",
-    about   = "The kernel with a counter at each edge, for the fuzzer of the operations.",
+    name = "kernel_edge_counters",
     defines = { KERNEL_EDGE_COUNTERS = true },
   },
 ]
 ```
+
+The comment above a record says why the module exists, as the comment above its row of the table said; the site shows it on the page of a module that is a build of another source with its own settings.
 
 ### The fields
 
@@ -86,34 +90,45 @@ Each optional field has one default, and the table gives its reason. A field tha
 | Field | Lex type | Required or default | From today | Refusals |
 |---|---|---|---|---|
 | `name` | Text | required | `name` | not a Lex field name (`Name_Not_Valid`); two descriptions with one name in one lexicon (`Module_Name_Twice`, with both folders) |
-| `about` | Text | required | the first sentence of the package comment | the form of an about sentence ([lexicon_metadata.md](lexicon_metadata.md), "The fields") |
-| `form` | member of `Module_Form`: `.Kernel`, `.Process`, `.Library`, `.Callable` | required | `kernel`, `entry`, `library`: three booleans with four valid mixes become one closed set | a member that `Module_Form` does not have |
+| `about` | Text | required | the first sentence of the package comment | empty (`About_Empty`), a line break (`About_Line_Break`), a full stop at the end (`About_Full_Stop`), a second sentence (`About_Second_Sentence`): the form of an about sentence ([lexicon_metadata.md](lexicon_metadata.md), "The fields"); the bound of 160 bytes waits for the about sentences written by hand ("The about sentence" below) |
+| `form` | member of `Module_Form`: `.Kernel`, `.Process`, `.Library`, `.Callable` | required | `kernel`, `entry`, `library`: three booleans with four valid mixes become one closed set | a member that `Module_Form` does not have (`Unknown_Member`); a value of another kind, such as the Text `"Process"` (`Field_Kind`) |
 | `category` | member of `Module_Category` | the one category of the group of the folder; required in the group `system`, which allows three | `category` | a category that the group does not allow (the rule of today) |
-| `subjects` | member set of `Subject` | the empty set | `tags` | a member that `Subject` does not have |
-| `keywords` | list of Text | the empty list | none | [lexicon_metadata.md](lexicon_metadata.md), "Subjects and keywords" |
-| `imports` | list of Text, in the order of the import table | the empty list: 115 of 188 rows import nothing | `imports` | a name that no description of the lexicon or of the catalog of its `modus` input has (`Unknown_Import`); a name twice; a cycle (`Import_Cycle`, with the chain) |
-| `children` | list of Text | the empty list | `children` | a name that is not also in `imports`, or that no description has |
-| `defines` | record of Boolean, Integer or Text | the empty record | `defines` | a value of another kind (`Define_Kind`) |
+| `subjects` | list of members of `Subject`: `[.Graphics, .Time]` | the empty list | `tags` | a member that `Subject` does not have; a member twice (`Written_Twice`) |
+| `keywords` | list of Text | the empty list | none | an empty Text; a keyword twice; the rest of [lexicon_metadata.md](lexicon_metadata.md), "Subjects and keywords", comes with the search |
+| `imports` | list of Text, in the order of the import table | the empty list: 115 of 188 rows import nothing; `[]` is the same as no field | `imports` | a text that is not a name of a module (`Name_Not_Valid`); a name that no description of the lexicon or of the catalog of its `modus` input has (`Unknown_Import`); a name twice (`Written_Twice`); a cycle (`Import_Cycle`, with the chain) |
+| `children` | list of Text | the empty list | `children` | a name that no description has (`Unknown_Child`); a name twice. A child is started, not imported: `replay_probe` starts `console` and does not import it, so a child need not be an import |
+| `defines` | record of Boolean, Integer or Text | the empty record | `defines` | a value of another kind (`Define_Kind`). The build passes `NAME=value` in the order of the names, the order of the canonical output |
 | `target` | member of `Module_Target`: `.Freestanding`, `.Modus` | `.Freestanding`: each module of the system | `target` | a member that `Module_Target` does not have |
 | `placement` | member of `Module_Placement`: `.Boot_Images`, `.Data_Disk`, `.Boot_Volume`, `.Host_Test` | `.Boot_Images`: 158 of 188 rows | `image`, `disk`, `kernel` | a member that `Module_Placement` does not have |
-| `boot_image` | Text | none: each boot image of the placement | `only_in_image` | a name that no boot image of the lexicon of modus has; a `placement` other than `.Boot_Images` |
-| `outside_source` | Text | none | `c_source` | a name that no row of the reuse list has |
-| `menu` | member of `Menu_Presence` | `.Listed`, as today | `menu` | a member that `Menu_Presence` does not have; a `menu` on a category that the start menu does not list |
-| `deprecated`, `vulnerabilities` | records | none | none | [lexicon_metadata.md](lexicon_metadata.md) |
+| `boot_image` | Text | none: each boot image of the placement | `only_in_image` | a name that is not one of the boot images of a test, `operation_sequences`, `shortage`, `missing_console` and `plan_and_audit` (`Boot_Image_Unknown`); a `placement` other than `.Boot_Images` (`Boot_Image_Placement`) |
+| `outside_source` | Text | none | `c_source` | a name that is not the work of an outside source of the tool, `chibicc` or `doomgeneric`, which the reuse list names (`Outside_Source_Unknown`) |
+| `menu` | member of `Menu_Presence` | `.Listed`, as today | `menu` | a member that `Menu_Presence` does not have; a `menu` on a category that the start menu does not list (`Menu_Category`) |
+| `deprecated`, `vulnerabilities` | records | none | none | [lexicon_metadata.md](lexicon_metadata.md). Layer 1 has no reader of them and refuses them as unknown fields; the layer of the recipes reads them |
+
+Between the fields, a kernel, and only a kernel, has the placement `.Boot_Volume` (`Form_Placement`). Over the descriptions of one build: two descriptions with one name (`Module_Name_Twice`, with both folders), an import or a child of no module, and a cycle through the imports and the children.
 
 - **The source folder is the folder of the file.** No field names it, so the folder and the description cannot disagree. The module group comes from the folder, as today.
-- **The order of the build is computed.** The table listed each module after its imports, by hand. The tool sorts the descriptions by their imports and refuses a cycle.
-- **The about sentence moves from the package comment.** The build writes it as the first sentence of the documentation of the module file, and the package comment holds the rest. So the summary has one place, and the evaluation of the catalog reads it with no build.
+- **The order of the build is computed.** The table listed each module after its imports, by hand. The tool sorts the descriptions by their imports and their children, and refuses a cycle. Among the modules that are ready, the next is the one with the smallest name in the order of the bytes, so the order is a function of the descriptions and not of the order of the folders on the disk. The boot images, the debug image and the list of each step hold the modules in this order: a boot image of layer 1 holds the same entries as before, in another order.
+- **The about sentence moves from the package comment.** The build writes the `about` of `module.lex` as the line of help of the module file, and the package comment is the documentation text. So the summary has one place, and the evaluation of the catalog reads it with no build.
 - **No license field.** The license of a module of modus is the license of the lexicon of modus, joined with the license of the row of its outside source in the reuse list. Both have their place already; the identity card of the site reads them as today.
 - **Names, not references, in `imports`.** A reference to another `module.lex` makes the file a function of the catalog. A name is resolved by the lexicon that holds the module, so one `module.lex` serves the system and an outside lexicon, whose names resolve against the catalog of its `modus` input.
 
 ### The tool reads `module.lex` through the one evaluator
 
 - **The table of the tool disappears.** At its start, a command that needs the modules evaluates each `module.lex` under `src/modules` and `src/modulus`, with `modus:lex_evaluator` in mode `declaration`, as `declaration_eval` does on modus. The tool gets the same records that the lexicon of modus gets.
-- **Why not a table generated from the files.** A generated Odin table is a third copy in the repository, with a step to run and a check that it is fresh. The evaluation of 188 files of 10 lines is an estimate of under 20 ms on the host; the tool prints it as the measure "the module descriptions" at each build.
+- **Why not a table generated from the files.** A generated Odin table is a third copy in the repository, with a step to run and a check that it is fresh. The read of the 185 files of the 188 modules takes 19 ms on the host; the tool prints it as the measure "the module descriptions" at each build. The tool reads the descriptions once in each process that needs them, the process of each module of a build too.
+- **One pool memory for each thread.** The evaluator carves its pools again over the same memory at each evaluation, as the service `declaration_eval` does in its arena. With a new allocation of the 8 MiB of the pools for each file, the read took 240 ms: a page fault and a fill of zero for each file.
+- **The reader is the one border.** It reads the canonical output, field by field, and turns each member into its enum there (`foundation.Module_Description`). Past it, the tool holds `Module_Form`, `Module_Placement` and the other enums, never a word.
 - **The names that the tool uses stay names.** `DRAWING_MODULE` stays a constant of the tool, a name to look up, and the tool refuses a build where no description has it.
-- **`module.txt` becomes `module.lex`.** `modustool module-build <folder>` reads `module.lex`, and refuses a folder that holds `module.txt` with a sentence that names `module.lex`. Nothing reads `module.txt` after this layer.
-- **`Module_Tag` becomes `Subject`.** The glossary has the term Module tag for the first 4 bytes of the hash of a module file, and the code has `Module_Tag` for the words that the manual filters on: one word for two concepts. The words become subjects, in the code, the module file format and the manual.
+- **`module.txt` becomes `module.lex`.** `modustool module-build <folder>` reads `module.lex` with the same reader, and refuses a folder that holds `module.txt` with a sentence that names `module.lex`. The folder of an outside module gives one module; its imports are modules of the system that are not kernels; it is no kernel, and its placement is `.Boot_Images` or `.Data_Disk`, so it links the system library. Its folder is in no module group, so it states no category. Nothing reads `module.txt` after this layer.
+- **`modustool check static` reads each description.** Each folder of a module group and the folder of the kernel has a `module.lex` that reads, and the descriptions of the build resolve.
+- **`Module_Tag` becomes `Subject`.** The glossary has the term Module tag for the first 4 bytes of the hash of a module file, and the code has `Module_Tag` for the words that the manual filters on: one word for two concepts. The words become subjects, in the code, the module file format and the manual: `module.Subject`, `module.Subjects`, the field `subjects` of the header, and `Modus_Subject` in the C headers. The bytes of the field do not change.
+
+### The about sentence
+
+Layer 1 moves the about sentence as the build wrote it before: the first line of the comment before `package` of the first file that has one, cut at the first ". ", with no full stop. So each module file keeps its bytes, and the equality of the build before and after the move proves the move. The comment before `package` stays whole: it is the documentation text of the module file, and its first line says again what the about says.
+
+A cut line is not always a sentence: the about of the compositor is the first line of the comment of `assistive.odin`, and 32 abouts are longer than the 160 bytes of [lexicon_metadata.md](lexicon_metadata.md). The reader checks the form that each of them has today, and the bound of the length waits for the about sentences written by hand, a work of the roadmap: that work rewrites each about, cuts the first sentence from the comment, and adds the bound. Each module file then changes its line of help, and no other byte.
 
 ### One recipe for each module
 
@@ -166,6 +181,7 @@ let module_recipe = (description, folder) => linux_build({
 
 - **One system recipe.** One recipe whose command is the build of the tool. A one-line change rebuilds and re-signs the whole system, and a consumer of one module fetches or builds the whole system. The reason that chose it, "a recipe for each module needs the imports in Lex, a second description", disappears when the description is in Lex and the tool reads it.
 - **The table in the tool beside a description in Lex.** Two descriptions of one module, which drift.
+- **A tag word `module_description { … }` on the value.** A new kind of value of the evaluator and of its canonical output, which changes the bytes of each module that holds the evaluator, for what the name of the file says.
 - **A table generated from the `module.lex` files.** A third copy, with a step to run and a check that it is fresh, for a cost of milliseconds that the evaluation pays.
 - **The descriptions of the modules written by hand in `lexicon.lex`.** A second place, away from the code, and one file of 188 entries that each change of a module edits.
 - **The imports read from the Odin source by the evaluation.** With it, the evaluator parses Odin: a second parser of a foreign language in the sandbox, and an evaluation that depends on it.
@@ -182,11 +198,12 @@ let module_recipe = (description, folder) => linux_build({
 
 ## The tests that must break the design
 
-- **A field that `module_description` does not have** (`imports_of`): `Unknown_Field` with the name and the folder; nothing is built.
+- **A field that a module description does not have** (`imports_of`): `Unknown_Field` with the name and the folder; nothing is built.
 - **Two folders with one `name`**: `Module_Name_Twice` with both folders, before any build.
 - **An import that no description has**: `Unknown_Import` with the name.
 - **`a` imports `b`, and `b` imports `a`**: `Import_Cycle` with the chain, before any build.
-- **A child that is not an import**, a `boot_image` that names no image, a `boot_image` with `placement = .Data_Disk`, a define whose value is a list, a `menu` on a test: each refused with its field.
+- **A child that no description has**, a `boot_image` that names no image, a `boot_image` with `placement = .Data_Disk`, a define whose value is a list, a `menu` on a test: each refused with its field.
+- **A value that is not a description**: an Integer, a Text, a list with a Text, a `lexicon { … }`, an empty list: `Not_A_Description` or `Empty_List`.
 - **A folder that holds `module.txt`**: refused with the sentence that names `module.lex`.
 - **The move of layer 1**: each of the 188 module files of `modustool build` has the same hash before and after.
 - **A change of one byte in the folder of `notes`**: the recipe hash of `notes` changes, and the 187 others keep theirs.
@@ -199,11 +216,11 @@ let module_recipe = (description, folder) => linux_build({
 
 Each layer adds one capability to a system that works:
 
-1. **`module.lex` replaces the table and `module.txt`.** The 188 descriptions and the 4 outside descriptions move into `module.lex` files; the tool reads them through the evaluator; the about sentence moves from the package comment; `Module_Tag` becomes `Subject`; the order of the build is computed. The module files keep their hashes, except the documentation part that the about sentence changes.
+1. **`module.lex` replaces the table and `module.txt`.** The 188 descriptions and the 4 outside descriptions move into `module.lex` files; the tool reads them through the evaluator; the about sentence moves from the package comment; `Module_Tag` becomes `Subject`; the order of the build is computed. The move keeps the hash of each module file, and each boot image holds the same entries in the computed order. The rename of the type changes no name in a module file, but the compiler places the code of a package by the hashes of its type names: 99 module files that compile the package `module` in keep their sizes and get new hashes.
 2. **Module recipes and the catalog of recipes.** `subtree`, `entries` and `field`; the lexicon of modus with `module_recipe`, `modules` and the C tools; the boot images as recipes over module recipes, and `images.lex` in place of `boot_volumes.odin`. It needs the layers 2 and 3 of [lexicon_inputs.md](lexicon_inputs.md).
 3. **Realisations for each module at a release.** The job `cache` signs and puts one realisation for each module recipe of the release, and the resource `modus_source` holds the realisation of each module of the boot image.
 4. **Module derivations in the flake**, for the continuous integration.
 
 ## State
 
-Left: each layer above. Today the table `module_builds` of `tools/modustool/foundation/module_table.odin` describes the 188 modules, `module.txt` the 4 outside modules, and the flake builds the system as one derivation.
+Done: layer 1. The 185 files `module.lex` describe the 188 modules, and the 4 outside modules have one each; `tools/modustool/foundation/module_description_reader.odin` reads them. Left: the layers 2 to 4, and the about sentences written by hand. The flake builds the system as one derivation.

@@ -57,10 +57,10 @@ site_module_group_ids := [Site_Module_Group]string {
 }
 
 // site_module_group gives the group of a module: a kernel runs in kernel
-// mode, a module with an entry is a row of the table of the modules marked entry, each
+// mode, a module with an entry is a module description of the form Process, each
 // other one is a module.
 site_module_group :: proc(item: Site_Module) -> Site_Module_Group {
-	if item.build.kernel {
+	if item.build.form == .Kernel {
 		return .Kernel
 	}
 	if item.kind == "entry" {

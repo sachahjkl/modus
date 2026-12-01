@@ -123,7 +123,7 @@ image_tree_pack_maps_all_system_resources_and_excludes_boot_records :: proc(t: ^
 @(test)
 browser_machine_trimmed_images_pack_matching_image_tree :: proc(t: ^testing.T) {
 	files := make([dynamic]Image_File, context.temp_allocator)
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		append(&files, Image_File{name = row.name, file = transmute([]u8)row.name})
 	}
 	module_count := len(files)

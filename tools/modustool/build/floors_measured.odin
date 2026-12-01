@@ -124,8 +124,8 @@ run_floors :: proc(args: []string) -> int {
 		}
 		floors_measured_of_text(text, &measures)
 	}
-	for build in foundation.module_builds {
-		if !build.entry {
+	for build in foundation.module_descriptions() {
+		if build.form != .Process {
 			continue
 		}
 		described, described_ok := describe_package(build.source)

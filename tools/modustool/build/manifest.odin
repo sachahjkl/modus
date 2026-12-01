@@ -15,6 +15,7 @@ import "modus:contract/module_file_writer"
 import op "modus:contract/operation"
 import "modus:contract/text_encoding"
 import "modus:contract/value_kinds"
+import "modustool:foundation"
 
 // Module_Manifest is the language-neutral description of a module before ELF
 // conversion: its identity, its library flag, its ordered import names, and
@@ -23,7 +24,7 @@ Module_Manifest :: struct {
 	name:        string,
 	library:     bool,
 	imports:     []string,
-	description: Module_Description,
+	description: Source_Description,
 }
 
 // manifest_from_odin_package builds a Module_Manifest from an Odin package
@@ -390,8 +391,8 @@ manifest_parse_top_line :: proc(line_number: int, line: string, manifest: ^Modul
 
 	switch key {
 	case .Module:
-		if !module_name_is_valid(value) {
-			return fmt.tprintf("line %d: `%s` is not a valid module name (lowercase ASCII letters, digits, `_`, 1 to %d bytes)", line_number, value, MODULE_NAME_BYTES_MOST)
+		if !foundation.module_name_is_valid(value) {
+			return fmt.tprintf("line %d: `%s` is not a valid module name (lowercase ASCII letters, digits, `_`, 1 to %d bytes)", line_number, value, foundation.MODULE_NAME_BYTES_MOST)
 		}
 		manifest.name = value
 	case .About:
@@ -411,7 +412,7 @@ manifest_parse_top_line :: proc(line_number: int, line: string, manifest: ^Modul
 	case .Imports:
 		items := strings.fields(value, context.temp_allocator)
 		for item, index in items {
-			if !module_name_is_valid(item) {
+			if !foundation.module_name_is_valid(item) {
 				return fmt.tprintf("line %d: import `%s` is not a valid module name", line_number, item)
 			}
 			for earlier in items[:index] {

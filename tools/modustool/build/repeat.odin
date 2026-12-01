@@ -33,7 +33,7 @@ Build_Output :: struct {
 
 // The outputs of one module: the module, the LLVM IR that Odin wrote, the
 // object that llc made from it, and its debug object.
-module_build_outputs :: proc(build: foundation.Module_Build) -> [4]Build_Output {
+module_build_outputs :: proc(build: foundation.Module_Description) -> [4]Build_Output {
 	folder := fmt.aprintf("%s/%s", foundation.MODULE_BUILD_FOLDER, build.name)
 	return {
 		{kind = "module", path = fmt.aprintf("%s/%s.module", foundation.MODULE_BUILD_FOLDER, build.name)},
@@ -189,8 +189,8 @@ run_repeat :: proc(args: []string) -> int {
 	if args[0] == "all" {
 		return repeat_all(count)
 	}
-	build: foundation.Module_Build
-	for item in foundation.module_builds {
+	build: foundation.Module_Description
+	for item in foundation.module_descriptions() {
 		if item.name == args[0] {
 			build = item
 		}
@@ -238,7 +238,7 @@ repeat_all :: proc(count: int) -> int {
 	}
 	all := make([dynamic]Distinct_Results)
 	defer delete(all)
-	for build in foundation.module_builds {
+	for build in foundation.module_descriptions() {
 		for output in module_build_outputs(build) {
 			append(&all, Distinct_Results{owner = build.name, output = output})
 		}
@@ -258,7 +258,7 @@ repeat_all :: proc(count: int) -> int {
 		fmt.printfln("modustool: repeat: build %d of %d done", number, count)
 		free_all(context.temp_allocator)
 	}
-	fmt.printfln("modustool: repeat: %d builds of each of %d modules and of the boot program", count, len(foundation.module_builds))
+	fmt.printfln("modustool: repeat: %d builds of each of %d modules and of the boot program", count, len(foundation.module_descriptions()))
 	fmt.printfln("%-20s %8s %16s %12s %17s %23s", "module", "builds", "distinct files", "distinct IR", "distinct objects", "distinct debug objects")
 	same := true
 	for index := 0; index < len(all); {
@@ -309,7 +309,7 @@ outputs_same_after_second_build :: proc() -> bool {
 		}
 		delete(all)
 	}
-	for build in foundation.module_builds {
+	for build in foundation.module_descriptions() {
 		for output in module_build_outputs(build) {
 			append(&all, Distinct_Results{owner = build.name, output = output})
 		}
@@ -338,7 +338,7 @@ outputs_same_after_second_build :: proc() -> bool {
 	if different != 0 {
 		return false
 	}
-	same_bytes_line := fmt.tprintf("%d modules, their LLVM IR, their objects and their debug objects, %d pointer theme files, and the boot program and its object are the same bytes after a second build", len(foundation.module_builds), len(theme_paths))
+	same_bytes_line := fmt.tprintf("%d modules, their LLVM IR, their objects and their debug objects, %d pointer theme files, and the boot program and its object are the same bytes after a second build", len(foundation.module_descriptions()), len(theme_paths))
 	foundation.test_passed_print("%s", same_bytes_line)
 	// The command `site` quotes this line.
 	if err := os.write_entire_file(REPRODUCIBLE_BUILD_RECORD, strings.concatenate({same_bytes_line, "\n"}, context.temp_allocator)); err != nil {
@@ -353,7 +353,7 @@ outputs_same_after_second_build :: proc() -> bool {
 // and the main boot program outputs in build/.
 repro_hashes_text :: proc(allocator := context.temp_allocator) -> (text: string, theme_count: int, ok: bool) {
 	all := make([dynamic]Distinct_Results, context.temp_allocator)
-	for mod in foundation.module_builds {
+	for mod in foundation.module_descriptions() {
 		for output in module_build_outputs(mod) {
 			append(&all, Distinct_Results{owner = mod.name, output = output})
 		}
@@ -503,7 +503,7 @@ outputs_match_repro_hashes :: proc(expected_path: string) -> bool {
 		}
 		return false
 	}
-	same_bytes_line := fmt.tprintf("%d modules, their LLVM IR, their objects and their debug objects, %d pointer theme files, and the boot program and its object are the same bytes after a second build", len(foundation.module_builds), theme_count)
+	same_bytes_line := fmt.tprintf("%d modules, their LLVM IR, their objects and their debug objects, %d pointer theme files, and the boot program and its object are the same bytes after a second build", len(foundation.module_descriptions()), theme_count)
 	foundation.test_passed_print("%s", same_bytes_line)
 	if err := os.write_entire_file(REPRODUCIBLE_BUILD_RECORD, strings.concatenate({same_bytes_line, "\n"}, context.temp_allocator)); err != nil {
 		fmt.eprintfln("modustool: cannot write %s: %v", REPRODUCIBLE_BUILD_RECORD, err)
@@ -531,7 +531,7 @@ modules_same_without_debug_information :: proc() -> bool {
 		return false
 	}
 	different := 0
-	for build in foundation.module_builds {
+	for build in foundation.module_descriptions() {
 		with := foundation.read_file(foundation.join(foundation.MODULE_BUILD_FOLDER, "/", build.name, ".module")) or_return
 		without := foundation.read_file(foundation.join(MODULE_BUILD_FOLDER_WITHOUT_DEBUG_INFORMATION, "/", build.name, ".module")) or_return
 		if !slice.equal(with, without) {
@@ -542,7 +542,7 @@ modules_same_without_debug_information :: proc() -> bool {
 	if different != 0 {
 		return false
 	}
-	foundation.test_passed_print("%d modules are the same bytes with and without debug information: the debug objects change no module", len(foundation.module_builds))
+	foundation.test_passed_print("%d modules are the same bytes with and without debug information: the debug objects change no module", len(foundation.module_descriptions()))
 	return true
 }
 

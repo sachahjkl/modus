@@ -184,10 +184,10 @@ kept_fact_lines_render :: proc(kept: ^Kept_Fact_Catalog, paths: []string, access
 }
 
 // fact_build_module_paths returns the built module paths selected by filter
-// (all module_builds when filter is nil).
+// (all the module descriptions when filter is nil).
 fact_build_module_paths :: proc(filter: []bool, allocator := context.temp_allocator) -> []string {
-	paths := make([dynamic]string, 0, len(foundation.module_builds), allocator)
-	for build, index in foundation.module_builds {
+	paths := make([dynamic]string, 0, len(foundation.module_descriptions()), allocator)
+	for build, index in foundation.module_descriptions() {
 		if !module_filter_allows(filter, index) {
 			continue
 		}

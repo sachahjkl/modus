@@ -811,8 +811,8 @@ list_build :: proc "contextless" () {
 		head, _ := module.header(file)
 		// A file that the header refuses, or a category that names nothing,
 		// is in the group Other: the list never guesses a group.
-		category, tags, _ := module.module_category_of(file)
-		list_modules[index] = {name = system.name_of(entry.name[:]), group = module_list.group_of(category), tags = tags}
+		category, subjects, _ := module.module_category_of(file)
+		list_modules[index] = {name = system.name_of(entry.name[:]), group = module_list.group_of(category), subjects = subjects}
 		list_exports[index], list_has_entry[index] = described_exports(file), head.entry_export != 0
 	}
 	_ = module_list.order_build(list_modules[:list_count], list_order[:list_count])

@@ -153,7 +153,7 @@ site_documentation_tree_has_tree_lines :: proc(t: ^testing.T) {
 	entries[1] = Site_Reference_Entry{path = modules_page, title = "Modules"}
 	site.reference_entries = entries
 	modules := make([]Site_Module, 2, context.temp_allocator)
-	modules[0] = {build = {name = "kernel", source = "kernel", kernel = true}, kind = "module", page = site_module_page("kernel")}
+	modules[0] = {build = {name = "kernel", source = "kernel", form = .Kernel, placement = .Boot_Volume}, kind = "module", page = site_module_page("kernel")}
 	modules[1] = {build = {name = "math", source = "support/math"}, kind = "module", page = site_module_page("math")}
 	site.reference.modules = modules
 	paths := [?]string{site_section_page(.Docs), site_section_page(.Guides), guide_page, site_section_page(.Reference), glossary_page, group_page, modules_page, modules[0].page, modules[1].page, site_section_page(.Status)}

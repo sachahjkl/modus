@@ -14,7 +14,7 @@ import "modustool:foundation"
 // kernels, and their transitive `imports` and `children` are built.
 
 // The module filter of the last build_modules call in this process. nil means
-// all modules in foundation.module_builds were built.
+// all modules in foundation.module_descriptions() were built.
 build_last_module_filter: []bool
 
 // build_last_module_filter_set records the filter of the current build in heap
@@ -36,10 +36,10 @@ module_filter_allows :: proc(filter: []bool, index: int) -> bool {
 }
 
 // module_filter_count returns the number of modules enabled by filter, or the
-// full module table length when filter is nil.
+// the count of the module descriptions when filter is nil.
 module_filter_count :: proc(filter: []bool) -> int {
 	if filter == nil {
-		return len(foundation.module_builds)
+		return len(foundation.module_descriptions())
 	}
 	count := 0
 	for included in filter {
@@ -52,16 +52,16 @@ module_filter_count :: proc(filter: []bool) -> int {
 
 // module_in_named_boot_image says whether row belongs directly to the given
 // boot image path (before transitive import/child closure).
-module_in_named_boot_image :: proc(row: foundation.Module_Build, image_path: string) -> bool {
+module_in_named_boot_image :: proc(row: foundation.Module_Description, image_path: string) -> bool {
 	switch image_path {
 	case BOOT_IMAGE, BOOT_IMAGE_MEASURE:
 		return foundation.module_in_boot_image(row)
 	case BOOT_IMAGE_FAILS:
 		return foundation.module_in_boot_image(row) && row.name != foundation.START_POLICY_MODULE
 	case BOOT_IMAGE_SHORTAGE:
-		return (foundation.module_in_boot_image(row) && row.name != "input") || (foundation.module_in_a_boot_image(row) && row.only_in_image == BOOT_IMAGE_SHORTAGE)
+		return (foundation.module_in_boot_image(row) && row.name != "input") || (foundation.module_in_a_boot_image(row) && row.boot_image == BOOT_IMAGE_SHORTAGE)
 	case BOOT_IMAGE_MISSING_CONSOLE, BOOT_IMAGE_PLAN_AND_AUDIT, foundation.BOOT_IMAGE_OPERATION_SEQUENCES:
-		return foundation.module_in_boot_image(row) || (foundation.module_in_a_boot_image(row) && row.only_in_image == image_path)
+		return foundation.module_in_boot_image(row) || (foundation.module_in_a_boot_image(row) && row.boot_image == image_path)
 	case BOOT_IMAGE_RELEASE:
 		return module_included_in_release_image(row)
 	case BOOT_IMAGE_CONSOLE:
@@ -76,7 +76,7 @@ module_in_named_boot_image :: proc(row: foundation.Module_Build, image_path: str
 	return foundation.module_in_boot_image(row)
 }
 
-// modules_needed_for_volumes computes the closed set of module_builds indexes
+// modules_needed_for_volumes computes the closed set of module description indexes
 // needed to build volume_paths (each volume's boot image modules, its kernel,
 // extra_modules, and transitive imports and children). ok is false when a path
 // names no known boot volume or an unknown extra module.
@@ -85,10 +85,10 @@ modules_needed_for_volumes :: proc(volume_paths: []string, extra_modules: []stri
 		return nil, false
 	}
 	all_volumes := boot_volumes()
-	needed = make([]bool, len(foundation.module_builds), allocator)
+	needed = make([]bool, len(foundation.module_descriptions()), allocator)
 
 	mark_name :: proc(needed: []bool, name: string) -> bool {
-		for row, index in foundation.module_builds {
+		for row, index in foundation.module_descriptions() {
 			if row.name == name {
 				needed[index] = true
 				return true
@@ -107,7 +107,7 @@ modules_needed_for_volumes :: proc(volume_paths: []string, extra_modules: []stri
 			if !mark_name(needed, volume.kernel) {
 				return nil, false
 			}
-			for row, index in foundation.module_builds {
+			for row, index in foundation.module_descriptions() {
 				if module_in_named_boot_image(row, volume.image) {
 					needed[index] = true
 				}
@@ -129,12 +129,12 @@ modules_needed_for_volumes :: proc(volume_paths: []string, extra_modules: []stri
 	// import's module file and every child's floor.
 	for changed := true; changed; {
 		changed = false
-		for row, index in foundation.module_builds {
+		for row, index in foundation.module_descriptions() {
 			if !needed[index] {
 				continue
 			}
 			for dep in row.imports {
-				for candidate, dep_index in foundation.module_builds {
+				for candidate, dep_index in foundation.module_descriptions() {
 					if candidate.name == dep && !needed[dep_index] {
 						needed[dep_index] = true
 						changed = true
@@ -142,7 +142,7 @@ modules_needed_for_volumes :: proc(volume_paths: []string, extra_modules: []stri
 				}
 			}
 			for child in row.children {
-				for candidate, child_index in foundation.module_builds {
+				for candidate, child_index in foundation.module_descriptions() {
 					if candidate.name == child && !needed[child_index] {
 						needed[child_index] = true
 						changed = true

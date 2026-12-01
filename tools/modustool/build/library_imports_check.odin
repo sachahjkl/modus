@@ -510,12 +510,12 @@ kernel_part_impure_constructs :: proc(file: string, tree: ^ast.File, form: Libra
 	}
 }
 
-// library_module_source_of_name gives the source folder of the module of the
-// table of the modules that has a name, the module of a private part. A
+// library_module_source_of_name gives the source folder of the module
+// description that has a name, the module of a private part. A
 // kernel is not such a module: a private part of it is refused.
 library_module_source_of_name :: proc(name: string) -> (source: string, found: bool) {
-	for build in foundation.module_builds {
-		if !build.kernel && build.name == name {
+	for build in foundation.module_descriptions() {
+		if build.form != .Kernel && build.name == name {
 			return build.source, true
 		}
 	}
@@ -539,7 +539,7 @@ library_private_part_parts :: proc(path_in_internal: string) -> (module_name: st
 // root of the tree, may import the path of an import: a path that names no
 // internal part is not this rule. An internal part is imported from the
 // folder of its module, or from an internal part of the same module; a path
-// whose module names no row of the table of the modules is refused. A host
+// whose module names no module description is refused. A host
 // test may also import an internal part of a module of the group libraries:
 // a host program cannot load a module, so the test of a package that calls
 // the exports of that module stands in for it with the code of the part.
@@ -566,14 +566,14 @@ library_private_import_is_allowed :: proc(file, path: string, form: Library_Sour
 // and the code that it alone compiles in has a host test there.
 PRIVATE_PART_OF_THE_BOOT_PROGRAM :: "boot_program"
 
-// library_module_table_problem says why a table of the modules cannot be
+// library_module_table_problem says why a list of module descriptions cannot be
 // read by the owner rule, or gives "": a row named
 // PRIVATE_PART_OF_THE_BOOT_PROGRAM would make internal/boot_program name two
 // owners, that module and the boot program.
-library_module_table_problem :: proc(builds: []foundation.Module_Build) -> string {
+library_module_table_problem :: proc(builds: []foundation.Module_Description) -> string {
 	for build in builds {
 		if build.name == PRIVATE_PART_OF_THE_BOOT_PROGRAM {
-			return fmt.tprintf("the table of the modules has a row named %s (source %s): that name is the one of the internal parts of the boot program, %s%s/; give the module another name", build.name, build.source, foundation.INTERNAL_IMPORT_START, PRIVATE_PART_OF_THE_BOOT_PROGRAM)
+			return fmt.tprintf("the module descriptions have a module named %s (source %s): that name is the one of the internal parts of the boot program, %s%s/; give the module another name", build.name, build.source, foundation.INTERNAL_IMPORT_START, PRIVATE_PART_OF_THE_BOOT_PROGRAM)
 		}
 	}
 	return ""
@@ -651,8 +651,8 @@ library_owner_unit_of :: proc(file: string) -> (unit: string, is_package: bool) 
 		}
 		return rest, true
 	}
-	for build in foundation.module_builds {
-		if !build.kernel && strings.has_prefix(file, foundation.join(build.source, "/")) {
+	for build in foundation.module_descriptions() {
+		if build.form != .Kernel && strings.has_prefix(file, foundation.join(build.source, "/")) {
 			return build.name, false
 		}
 	}
@@ -964,7 +964,7 @@ library_import_breach_sentence :: proc(breach: Library_Import_Breach) -> string 
 // the file and the line, as it stopped when the compiler refused the
 // import.
 library_imports_hold :: proc() -> (reading: Library_Import_Reading, hold: bool) {
-	if problem := library_module_table_problem(foundation.module_builds[:]); problem != "" {
+	if problem := library_module_table_problem(foundation.module_descriptions()[:]); problem != "" {
 		fmt.eprintfln("modustool: %s", problem)
 		return {}, false
 	}

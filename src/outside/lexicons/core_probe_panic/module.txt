@@ -1,2 +1,0 @@
-name: core_probe_panic
-target: modus

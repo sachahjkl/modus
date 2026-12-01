@@ -1,5 +1,5 @@
 // The pages of the modules (docs/SITE.md, "The reference tables"): an index,
-// and one page for each module of module_builds. A page gives the
+// and one page for each module of the module descriptions. A page gives the
 // documentation of the module, its exports as the console prints them, its
 // imports, and for a module with an entry what the root service gives it. Each fact is
 // read from the source that the build reads: the list of the builds, the
@@ -14,7 +14,7 @@ import "modus:graphics"
 import "modustool:foundation"
 import "modustool:build"
 
-// site_module_by_name gives the module of module_builds with this name.
+// site_module_by_name gives the module of the module descriptions with this name.
 site_module_by_name :: proc(site: ^Site, name: string) -> (item: Site_Module, found: bool) {
 	for candidate in site.reference.modules {
 		if candidate.build.name == name {
@@ -129,22 +129,20 @@ site_module_pages_add :: proc(site: ^Site, entries: ^[dynamic]Site_Reference_Ent
 				}
 				strings.write_string(&b, "</td>")
 				// A summary: the page of the module shows the whole text with its references.
-				site_text_cell(&b, site_source_comment_plain(site, item.description.about))
+				site_text_cell(&b, site_source_comment_plain(site, item.build.about))
 				strings.write_string(&b, "</tr>\n")
 			}
 			site_table_end(&b, modules_table)
 		}
-		strings.write_string(&b, "<p class=\"source\">Read from <code>module_builds</code> in <a href=\"")
+		strings.write_string(&b, "<p class=\"source\">Read from the <code>module.lex</code> of each module folder, by the reader of the module descriptions in <a href=\"")
 		foundation.html_escape(&b, site_repository_file(site, SITE_MODULES_FILE))
-		strings.write_string(&b, "\"><code>" + SITE_MODULES_FILE + "</code></a> and from the source folder of each module.</p>\n")
+		strings.write_string(&b, "\"><code>" + SITE_MODULES_FILE + "</code></a>, and from the source folder of each module.</p>\n")
 		site_page_add(site, Site_Page{path = modules_page, is_index = true, title = "Modules", description = site_description_cut(fmt.tprintf("The %d modules of %s, %d of them in the boot image, with their purpose, their exports and their imports.", len(reference.modules), SITE_SYSTEM_NAME, in_image)), section = .Reference, crumbs = site_crumbs(.Reference), body = strings.to_string(b), sources = site_sources(SITE_MODULES_FILE), layout = .Documentation})
 		append(entries, Site_Reference_Entry{path = modules_page, title = "Modules", what = "Each module, with a page for each: its documentation, its exports, its imports, and for a module with an entry its grants and its budget.", source = SITE_MODULES_FILE, count = len(reference.modules), kind = .Module})
 	}
 	site_module_graph_page_add(site, entries, graph_inputs, graph_layout)
 
-	// One page for each module. The list of the builds holds the comment
-	// above the row of a module with settings of its own.
-	modules_text, _ := foundation.read_text_file_quiet(SITE_MODULES_FILE)
+	// One page for each module.
 	crumbs := make([dynamic]Site_Crumb, context.temp_allocator)
 	append(&crumbs, ..site_crumbs(.Reference))
 	append(&crumbs, Site_Crumb{title = "Modules", path = modules_page})
@@ -160,7 +158,7 @@ site_module_pages_add :: proc(site: ^Site, entries: ^[dynamic]Site_Reference_Ent
 		// says so first: the documentation below is the comment of that
 		// source, which describes the other module.
 		if len(module_build.defines) > 0 {
-			site_module_build_note(site, &b, item, modules_text)
+			site_module_build_note(site, &b, item)
 		}
 		// The documentation text: one paragraph for each line (text_of),
 		// then the references to the documents that it names.
@@ -192,7 +190,7 @@ site_module_pages_add :: proc(site: ^Site, entries: ^[dynamic]Site_Reference_Ent
 			strings.write_string(&b, ": in the list of the boot image, not in the image of the last build")
 		}
 		strings.write_string(&b, "</td></tr>\n")
-		if module_build.kernel {
+		if module_build.form == .Kernel {
 			strings.write_string(&b, "<tr><td>Mode</td><td>runs in kernel mode</td></tr>\n")
 		}
 		// The settings of the compiler for this module only: two modules of
@@ -249,7 +247,7 @@ site_module_pages_add :: proc(site: ^Site, entries: ^[dynamic]Site_Reference_Ent
 
 		// What the root service gives a process.
 		sources := make([dynamic]string, context.temp_allocator)
-		append(&sources, SITE_MODULES_FILE, module_build.source)
+		append(&sources, foundation.join(module_build.source, "/", foundation.MODULE_DESCRIPTION_FILE_NAME), module_build.source)
 		if item.kind == "entry" {
 			start_grant_set, has_start_grant_set := site_start_grant_set_row_of(reference.start_grant_sets, module_build.name)
 			budget := description.budget
@@ -309,7 +307,7 @@ site_module_pages_add :: proc(site: ^Site, entries: ^[dynamic]Site_Reference_Ent
 			fmt.sbprintf(&b, "; the build adds the counted parts and writes the sum in the module (<a href=\"%s\"><code>tools/modustool/build/floor_count.odin</code></a>); the root service reserves that floor, gives a size of twice it at most a share of the machine, and adds the limits of processor time and of log records (<a href=\"%s\"><code>%s</code></a>).</p>\n", site_repository_file(site, "tools/modustool/build/floor_count.odin"), site_repository_file(site, SITE_ROOT_BUDGETS_FILE), SITE_ROOT_BUDGETS_FILE)
 			append(&sources, foundation.ROOT_START_GRANT_SETS_FILE, SITE_ROOT_BUDGETS_FILE)
 		}
-		about := description.about != "" ? site_source_comment_plain(site, description.about) : "no documentation"
+		about := site_source_comment_plain(site, module_build.about)
 		if len(module_build.defines) > 0 {
 			about = strings.concatenate({"its source ", module_build.source, " built with ", strings.join(module_build.defines, ", ", context.temp_allocator)}, context.temp_allocator)
 		}
@@ -319,9 +317,9 @@ site_module_pages_add :: proc(site: ^Site, entries: ^[dynamic]Site_Reference_Ent
 
 // site_module_build_note writes the first paragraph of a module that is a
 // build of the source of another module with settings of its own: "The
-// module kernel built with the setting ...", then the comment above its row
-// in module_builds, which says why it exists.
-site_module_build_note :: proc(site: ^Site, b: ^strings.Builder, item: Site_Module, modules_text: string) {
+// module kernel built with the setting ...", then the comment above its
+// description in its module.lex, which says why it exists.
+site_module_build_note :: proc(site: ^Site, b: ^strings.Builder, item: Site_Module) {
 	same_source := ""
 	for other in site.reference.modules {
 		if other.build.name != item.build.name && other.build.source == item.build.source && len(other.build.defines) == 0 {
@@ -350,9 +348,38 @@ site_module_build_note :: proc(site: ^Site, b: ^strings.Builder, item: Site_Modu
 		strings.write_string(b, "</code>")
 	}
 	strings.write_string(b, ". The text after this paragraph is the comment of that source.</p>\n")
-	if comment := foundation.comment_above_declaration(modules_text, strings.concatenate({"\t{name = \"", item.build.name, "\","}, context.temp_allocator)); comment != "" {
+	description_text, _ := foundation.read_text_file_quiet(foundation.join(item.build.source, "/", foundation.MODULE_DESCRIPTION_FILE_NAME))
+	if comment := site_comment_above_module_description(description_text, item.build.name); comment != "" {
 		site_source_comment(site, b, item.page, comment, .Paragraphs)
 	}
+}
+
+// site_comment_above_module_description gives the comment above the record
+// of one module in the text of a module.lex: the comment lines above the
+// line that opens the record whose field name is that module.
+site_comment_above_module_description :: proc(text, name: string) -> string {
+	lines := foundation.lines_of_text(text)
+	name_line := fmt.tprintf("name = %q,", name)
+	for line, index in lines {
+		if strings.trim_space(line) != name_line {
+			continue
+		}
+		opening := index
+		for opening > 0 && !strings.has_suffix(strings.trim_space(lines[opening]), "{") {
+			opening -= 1
+		}
+		above := opening
+		for above > 0 && strings.has_prefix(strings.trim_space(lines[above - 1]), "//") {
+			above -= 1
+		}
+		comment := ""
+		for comment_line in lines[above:opening] {
+			_, comment_text, _ := foundation.markdown_comment_line(comment_line)
+			comment = foundation.markdown_comment_add(comment, comment_text)
+		}
+		return foundation.markdown_comment_end(comment)
+	}
+	return ""
 }
 
 // site_export_symbol_write writes one export of a module as a documented
@@ -360,7 +387,7 @@ site_module_build_note :: proc(site: ^Site, b: ^strings.Builder, item: Site_Modu
 // its parameters, its result, how it fails, and its line in the source. The
 // rules that give these facts are those of the build (describe.odin): no
 // fact is typed here.
-site_export_symbol_write :: proc(site: ^Site, b: ^strings.Builder, page, module_name: string, description: build.Module_Description, export: build.Export_Description) {
+site_export_symbol_write :: proc(site: ^Site, b: ^strings.Builder, page, module_name: string, description: build.Source_Description, export: build.Export_Description) {
 	facts := make([dynamic]Site_Symbol_Fact, context.temp_allocator)
 	if export.name == build.ENTRY_NAME {
 		append(&facts, Site_Symbol_Fact{label = "Form", html = site_text_html("The entry of the module: one parameter, an address, fixed by the contract.")})
@@ -414,7 +441,7 @@ site_tiles_write :: proc(site: ^Site, b: ^strings.Builder, page: string) {
 	}
 	built := len(entries) > 0
 	if !built {
-		for module_build in foundation.module_builds {
+		for module_build in foundation.module_descriptions() {
 			if foundation.module_in_boot_image(module_build) {
 				append(&entries, Site_Image_Entry{name = module_build.name})
 			}
@@ -447,7 +474,7 @@ site_tiles_write :: proc(site: ^Site, b: ^strings.Builder, page: string) {
 	if built {
 		fmt.sbprintf(b, "<p class=\"source\">%d modules, %d KiB, in <code>%s</code> of the last build. A tile is a module: its width follows its size, and is at least the width of its name; its color comes from its hash.</p>\n", len(entries), (total - 1) / 1024, build.BOOT_IMAGE)
 	} else {
-		fmt.sbprintf(b, "<p class=\"missing\">The boot image is not built: the tiles are the modules of <code>module_builds</code> that it holds, with no size and no color.</p>\n")
+		fmt.sbprintf(b, "<p class=\"missing\">The boot image is not built: the tiles are the modules of the module descriptions that it holds, with no size and no color.</p>\n")
 	}
 	strings.write_string(b, "</section>\n")
 	site.tile_rules = strings.to_string(rules)

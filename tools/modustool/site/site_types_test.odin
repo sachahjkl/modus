@@ -310,7 +310,7 @@ site_type_references_and_cards :: proc(t: ^testing.T) {
 @(test)
 site_signatures_with_type_references :: proc(t: ^testing.T) {
 	site := site_with_types()
-	description := build.Module_Description{records = []build.Record_Description{{name = "Rectangle", size = 16}}}
+	description := build.Source_Description{records = []build.Record_Description{{name = "Rectangle", size = 16}}}
 	export := build.Export_Description{name = "fill", parameters = []module.Type{.Table, .Text}, names = []string{"rows", "name"}, details = []u32{1, 0}, directions = []module.Direction{.Change, .Read}, result = .Integer}
 	html := site_export_signature_html(&site, "draw", description, export)
 	testing.expect(t, strings.contains(html, "popovertarget=\"card-type-wire-table\""), html)

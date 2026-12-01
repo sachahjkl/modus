@@ -48,7 +48,7 @@ The SDK is a self-contained directory assembled from the public parts of a relea
   library/modus/             the public library, whole: contracts, support packages, and cryptography with its manifests and licenses
   runtime/                   the memory procedures in assembly, for a module and for a host program
   modules/                   exported public module catalog (`catalog.txt`) and verified `.module` files of the release
-  examples/hello_odin/       minimal freestanding Odin outside module (`module.txt` and `main.odin`)
+  examples/hello_odin/       minimal freestanding Odin outside module (`module.lex` and `main.odin`)
   examples/hello_c/          minimal freestanding C outside module (`hello_c.c` and `module.manifest`)
 ```
 
@@ -82,7 +82,7 @@ The verifier (`modustool sdk-verify`) parses the manifest strictly, recomputes `
 - `modustool sdk-pack <output-dir> [--sign-key <path>] [--modules-dir <path>]`: assembles a deterministic SDK directory from the public library, runtime, public module catalog and built `.module` files, and minimal Odin and C examples, writes `SDK_MANIFEST.txt` (optionally Ed25519-signed), and runs `sdk-verify` on the result before returning.
 - `modustool sdk-verify <sdk-dir> [--public-key <path>]`: verifies an unpacked SDK directory with no repository checkout required.
 - `modustool sdk-convert <object.o> <module.manifest> <output.modus> [--sdk <sdk-dir>] [--import-dir <dir>]`: converts any freestanding x86-64 relocatable ELF object (`ET_REL`, from C, Rust, Zig, Odin, or assembly) paired with a language-neutral `module.manifest` ([language_neutral_abi.md](language_neutral_abi.md)) into a verified modus module file with no repository checkout required, resolving declared imports from `<sdk-dir>/modules/` or `--import-dir`.
-- `modustool module-build <folder> --system <sdk-dir>`: detects `SDK_MANIFEST.txt` in `<sdk-dir>` and builds either an Odin outside module (`module.txt`, passing only `-collection:modus=<sdk-dir>/library/modus`) or a language-neutral module (`module.manifest` + `.o` or `.c`) purely against the verified SDK.
+- `modustool module-build <folder> --system <sdk-dir>`: detects `SDK_MANIFEST.txt` in `<sdk-dir>` and builds either an Odin outside module (`module.lex`, passing only `-collection:modus=<sdk-dir>/library/modus`) or a language-neutral module (`module.manifest` + `.o` or `.c`) purely against the verified SDK.
 
 ### Where the tool finds the system
 

@@ -53,7 +53,7 @@ The system holds no SQLite in its boot image or its base libraries ([`docs/PROPE
 
 ### 2. The `db_browser` GUI application (`src/outside/lexicons/db_browser/`)
 
-`db_browser` is a Lex lexicon (`lexicon.lex`, `pins.lex`, `module.txt`) built as an outside Odin module importing `drawing` and `text_rendering`. Its pure state machine, grid formatter, off-thread sorter, SQL helpers, and layout checks live in the freestanding subpackage `core/` with full host tests.
+`db_browser` is a Lex lexicon (`lexicon.lex`, `pins.lex`, `module.lex`) built as an outside Odin module importing `drawing` and `text_rendering`. Its pure state machine, grid formatter, off-thread sorter, SQL helpers, and layout checks live in the freestanding subpackage `core/` with full host tests.
 
 **Two-thread architecture and budget.**
 

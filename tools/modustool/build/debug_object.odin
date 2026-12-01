@@ -1282,7 +1282,7 @@ debug_image_write :: proc(module_filter: []bool = nil) -> bool {
 
 	files := make([dynamic]Image_File, context.temp_allocator)
 	procedures, rows, types, globals, variables, ranges := 0, 0, 0, 0, 0, 0
-	for build, index in foundation.module_builds {
+	for build, index in foundation.module_descriptions() {
 		if !module_filter_allows(module_filter, index) {
 			continue
 		}

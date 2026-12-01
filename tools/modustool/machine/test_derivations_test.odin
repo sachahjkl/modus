@@ -316,11 +316,11 @@ test_part_build_files_problem_refuses_a_missing_file :: proc(t: ^testing.T) {
 	testing.expect(t, test_part_build_files_problem(part^, empty) != "", "no file is refused")
 	held := make(map[string]bool, allocator = context.temp_allocator)
 	for kind in Build_File_Kind {
-		for module_build in foundation.module_builds {
+		for module_build in foundation.module_descriptions() {
 			held[build_file_of_module(kind, module_build.name)] = true
 		}
 	}
-	missing := build_file_of_module(.Reached_Fact_List, foundation.module_builds[len(foundation.module_builds) - 1].name)
+	missing := build_file_of_module(.Reached_Fact_List, foundation.module_descriptions()[len(foundation.module_descriptions()) - 1].name)
 	held[missing] = false
 	problem := test_part_build_files_problem(part^, held)
 	testing.expectf(t, strings.contains(problem, missing), "the missing %s is named: %q", missing, problem)

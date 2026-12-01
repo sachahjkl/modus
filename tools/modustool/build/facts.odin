@@ -59,7 +59,7 @@ Fact_Description :: struct {
 	type_name:    string, // The name of the record type.
 	template:     string, // The fact template: the literal of the attribute.
 	record:       Record_Description, // The description of the record type.
-	record_index: u32, // The index of the record in Module_Description.records, from 1: facts_merge sets it.
+	record_index: u32, // The index of the record in Source_Description.records, from 1: facts_merge sets it.
 	file:         string, // Where the source declares the record type.
 	line:         int,
 }
@@ -544,7 +544,7 @@ field_description_size :: proc(item: Field_Description) -> u32 {
 // the key, which the serial line of a fact writes: op.log_fact_key_tag),
 // and a record of a fact type whose name an export uses with another
 // description.
-facts_merge :: proc(description: ^Module_Description, facts: []Fact_Description) -> bool {
+facts_merge :: proc(description: ^Source_Description, facts: []Fact_Description) -> bool {
 	records := make([dynamic]Record_Description, context.temp_allocator)
 	append(&records, ..description.records)
 	merged := make([dynamic]Fact_Description, context.temp_allocator)
@@ -769,7 +769,7 @@ module_reached_facts_write :: proc(name: string, reached: []Fact_Description) ->
 // sources whose key the list of its compile step names. The caller gives
 // the sources (module_sources), which it also reads for the record streams
 // of the module.
-module_facts :: proc(build: foundation.Module_Build, sources: []Fact_Source) -> (facts: []Fact_Description, ok: bool) {
+module_facts :: proc(build: foundation.Module_Description, sources: []Fact_Source) -> (facts: []Fact_Description, ok: bool) {
 	of_sources := facts_of_sources(sources) or_return
 	path := module_reached_facts_file(build.name)
 	listed, read_error := os.read_entire_file(path, context.temp_allocator)
@@ -801,7 +801,7 @@ module_facts :: proc(build: foundation.Module_Build, sources: []Fact_Source) -> 
 // module_facts_of_sources gives the fact types of the calls of
 // system.log_fact in each source of the repository that the compiler read
 // for a module (its list of dependencies), reached by its code or not.
-module_facts_of_sources :: proc(build: foundation.Module_Build) -> (facts: []Fact_Description, ok: bool) {
+module_facts_of_sources :: proc(build: foundation.Module_Description) -> (facts: []Fact_Description, ok: bool) {
 	sources := module_sources(build) or_return
 	return facts_of_sources(sources)
 }
@@ -810,7 +810,7 @@ module_facts_of_sources :: proc(build: foundation.Module_Build) -> (facts: []Fac
 // read for a module, with no test file: its source list, which the compile
 // step writes with no path of the store. The log facts and the record
 // streams of a module come from these sources.
-module_sources :: proc(build: foundation.Module_Build) -> (sources: []Fact_Source, ok: bool) {
+module_sources :: proc(build: foundation.Module_Description) -> (sources: []Fact_Source, ok: bool) {
 	source_files, listed := module_source_list_read(build.name)
 	if !listed {
 		fmt.eprintfln("modustool: the sources of %s: the list of its sources cannot be read", build.name)

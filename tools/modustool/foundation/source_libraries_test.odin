@@ -50,8 +50,8 @@ the_folders_that_take_the_kernel_parts :: proc(t: ^testing.T) {
 	}
 	// Each module of the table that is a kernel, and no other, gets the flag
 	// in its compile.
-	for build in module_builds {
-		testing.expectf(t, build.kernel == (build.source == SOURCE_FOLDER_KERNEL), "the module %s: a kernel compiles the folder of the kernel", build.name)
+	for build in module_descriptions() {
+		testing.expectf(t, (build.form == .Kernel) == (build.source == SOURCE_FOLDER_KERNEL), "the module %s: a kernel compiles the folder of the kernel", build.name)
 	}
 }
 

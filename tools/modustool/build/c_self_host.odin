@@ -215,7 +215,7 @@ c_self_host_stage_zero :: proc(work_folder: string) -> (file: []u8, ok: bool) {
 			text       = "Compiles the source of a record of compile.c, and gives 0 or 1.",
 		},
 	}
-	description := Module_Description {
+	description := Source_Description {
 		about   = "chibicc built by clang: stage 0 of the self-hosting of the C compiler.",
 		text    = "chibicc built by clang: stage 0 of the self-hosting of the C compiler.",
 		exports = exports,

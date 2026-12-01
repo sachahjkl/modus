@@ -41,7 +41,7 @@ Export_Description :: struct {
 	text:       string, // The documentation text that the module carries: the full comment, in its Markdown.
 	markdown:   string, // The full comment, as its author wrote it: the site renders it.
 	// What the type of each parameter needs (module.Function.parameter_details):
-	// a Record: the number of the record, from 1, in Module_Description.records;
+	// a Record: the number of the record, from 1, in Source_Description.records;
 	// a Handle: the rights that the callee needs.
 	details:             []u32,
 	directions:          []module.Direction, // The direction of each Table or Bytes parameter (module.Function.parameter_directions).
@@ -65,8 +65,10 @@ Enum_Description :: module_file_writer.Enum_Description
 Member_Description :: module_file_writer.Member_Description
 Member_Text_Description :: module_file_writer.Member_Text_Description
 
-// The description of a module: what its source says to a reader, and its exports.
-Module_Description :: struct {
+// The source description of a module: what its Odin source says to a
+// reader, and its exports. The module description (module.lex) is another
+// thing: what the module is, its imports and its placement.
+Source_Description :: struct {
 	about:          string, // One line: the first sentence of the comment of the package.
 	text:           string, // The documentation text that the module carries: the comment of the package, in its Markdown.
 	markdown:       string, // The comment of the package, as its author wrote it: the site renders it.
@@ -75,8 +77,8 @@ Module_Description :: struct {
 	enums:          []Enum_Description, // The enums that the exports take and give. Enum n + 1 of the module is enums[n].
 	member_texts:   []Member_Text_Description, // The display texts of the members, in the order of the enum, the member and the language: the table Member_Texts.
 	budget:         Budget_Description, // The floor of the module: the table Floor.
-	category:       module.Module_Category, // The category of the row of the module; None for a module from outside the repository.
-	tags:           module.Module_Tags, // The tags of the row of the module.
+	category:       module.Module_Category, // The category of the module description; None for a module from outside the repository.
+	subjects:       module.Subjects, // The subjects of the module description.
 	facts:          []Fact_Description, // The log facts that the module writes, sorted by key (facts_merge): the table Facts.
 	record_outputs: []Record_Stream_Description, // The record outputs that the module declares, sorted by name (record_streams_merge): the table Record_Outputs.
 	record_inputs:  []Record_Stream_Description, // The record inputs, sorted by name: the table Record_Inputs.
@@ -119,7 +121,7 @@ Budget_Description :: struct {
 	// The pages of each start object of the module and of each package
 	// compiled into its load (start_objects_of_sources).
 	start_objects: []u64,
-	// The floor of each child that the module table names.
+	// The floor of each child that its module description names.
 	children:      []module.Floor,
 	// The pages of each budget of a fixed amount of a child (start_budgets_of_sources).
 	start_budgets: []u64,
@@ -130,7 +132,7 @@ Budget_Description :: struct {
 
 // description_has_entry says if a described module has the export entry: a
 // module that runs as a process, which has a table Floor.
-description_has_entry :: proc(description: Module_Description) -> bool {
+description_has_entry :: proc(description: Source_Description) -> bool {
 	for item in description.exports {
 		if item.name == ENTRY_NAME {
 			return true
@@ -249,7 +251,7 @@ find_imported_export :: proc(imports: []Import_File, symbol_name: string) -> (im
 //   import_slot_symbols: not nil: it receives the name of the symbol of each import slot,
 //            one for each import slot, for the check of the declarations of the
 //            importer (import_declarations.odin).
-convert :: proc(name: string, elf: []u8, description: Module_Description, imports: []Import_File, import_slot_symbols: ^[dynamic]string = nil) -> (result: []u8, ok: bool) {
+convert :: proc(name: string, elf: []u8, description: Source_Description, imports: []Import_File, import_slot_symbols: ^[dynamic]string = nil) -> (result: []u8, ok: bool) {
 	exports := description.exports
 	head, head_ok := elf_read_at(elf, 0, Elf_Header)
 	if !head_ok || head.magic != ELF_MAGIC || head.class != ELF_CLASS_64 || head.data != ELF_DATA_LITTLE_ENDIAN {
@@ -596,7 +598,7 @@ convert :: proc(name: string, elf: []u8, description: Module_Description, import
 }
 
 // export_part_from_description builds a module_file_writer.Export_Part from a
-// Module_Description export entry and its resolved code offset.
+// Source_Description export entry and its resolved code offset.
 export_part_from_description :: proc(description: Export_Description, code_offset: u64) -> module_file_writer.Export_Part {
 	return module_file_writer.Export_Part {
 		name                 = description.name,
@@ -621,7 +623,7 @@ module_parts_finalize :: proc(
 	name: string,
 	images: []Segment_Image,
 	memory_size: u64,
-	description: Module_Description,
+	description: Source_Description,
 	export_parts: []module_file_writer.Export_Part,
 	imports: []Import_File,
 	import_slot_records: []module.Import_Slot,
@@ -704,10 +706,10 @@ module_parts_finalize :: proc(
 		record_inputs      = input_parts,
 	}
 
-	// The category and the tags of the row of the module (module_convert):
+	// The category and the subjects of the module description (module_convert):
 	// the manual reads them from the header. The start menu does not: the
 	// build writes its lists from the table (start_menu_names.odin).
-	parts.category, parts.tags = description.category, description.tags
+	parts.category, parts.subjects = description.category, description.subjects
 
 	// Each module with an entry has its table Floor; a library has none.
 	if description.budget.has_entry || description.budget.stated {

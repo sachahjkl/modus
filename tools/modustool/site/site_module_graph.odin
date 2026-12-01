@@ -1,5 +1,5 @@
 // The module graph of the site (docs/SITE.md, "The module graph"): each
-// module of module_builds as a node, and each import as an edge, in layers
+// module of the module descriptions as a node, and each import as an edge, in layers
 // by the depth of the imports. The layout is computed here, in whole
 // pixels, with no randomness: the same build gives the same picture. The
 // same layout draws the neighbours of one module on its page, and one
@@ -129,7 +129,7 @@ Site_Graph_Layout :: struct {
 // site_graph_layout places the nodes and the edges.
 //
 // The rule:
-//   - an edge is an import of module_builds: A imports B. An import that
+//   - an edge is an import of the module descriptions: A imports B. An import that
 //     names no module of the build, a module that imports itself, an
 //     import named twice and a cycle stop the command;
 //   - the layer of a node is the depth of its imports: 0 for a module that
@@ -521,8 +521,8 @@ site_module_card_of :: proc(site: ^Site, item: Site_Module, inputs: []Site_Graph
 			card.importer_count = site_graph_importer_count(layout, index)
 		}
 	}
-	if item.description.about != "" {
-		card.about = site_source_comment_plain(site, item.description.about)
+	if item.build.about != "" {
+		card.about = site_source_comment_plain(site, item.build.about)
 	}
 	licenses := make([dynamic]Site_Module_License, context.temp_allocator)
 	system_ids, _ := site_license_row_ids(site.licenses)
@@ -624,7 +624,7 @@ site_module_graph_inputs :: proc(site: ^Site) -> []Site_Graph_Input {
 	inputs := make([]Site_Graph_Input, len(site.reference.modules), context.temp_allocator)
 	for item, index in site.reference.modules {
 		input := Site_Graph_Input{name = item.build.name, kind = .No_Entry, imports = item.build.imports}
-		if item.build.kernel {
+		if item.build.form == .Kernel {
 			input.kind = .Kernel
 		} else {
 			for export in item.description.exports {
@@ -721,7 +721,7 @@ site_module_graph_page_add :: proc(site: ^Site, entries: ^[dynamic]Site_Referenc
 	strings.write_string(&b, "<h1>The module graph</h1>\n")
 	fmt.sbprintf(&b, "<p>Each module of the build is a node: %d nodes. Each import is an edge: %d edges, a depth of %d. An edge is an import of the module file: the module names the hash of another module, and a loader puts that module in the same process. ", len(inputs), len(layout.edges), depth)
 	strings.write_string(&b, "An edge is not a library of <code>contract</code> or <code>support</code>, which the build compiles into each module; not a module that a process loads by its name, as the console does; not a connection to a service; and not a replacement of an import, which the machine decides when a process starts.</p>\n")
-	fmt.sbprintf(&b, "<p>The nodes are read from <code>module_builds</code>; see the <a href=\"%s\">modules</a> for the page of each. A pointer on a node, or the focus, marks its edges and its neighbours and shows its identity card; a click opens its page. The table under the picture gives every edge.</p>\n", site_page_link(site, path, modules_page))
+	fmt.sbprintf(&b, "<p>The nodes are read from the module descriptions; see the <a href=\"%s\">modules</a> for the page of each. A pointer on a node, or the focus, marks its edges and its neighbours and shows its identity card; a click opens its page. The table under the picture gives every edge.</p>\n", site_page_link(site, path, modules_page))
 	strings.write_string(&b, "<figure class=\"graph-figure\" id=\"module-graph\">\n")
 	site_graph_svg(site, &b, path, inputs, layout, "The module graph", -1, true)
 	strings.write_string(&b, "<figcaption>\n")
@@ -747,7 +747,7 @@ site_module_graph_page_add :: proc(site: ^Site, entries: ^[dynamic]Site_Referenc
 		}
 		strings.write_string(&b, ".</p>\n")
 	}
-	fmt.sbprintf(&b, "<p class=\"source\">Read from <code>module_builds</code> in <a href=\"%s\"><code>%s</code></a>, the boot image of the last build and the module files of <code>%s</code>.</p>\n", site_repository_file(site, SITE_MODULES_FILE), SITE_MODULES_FILE, foundation.MODULE_BUILD_FOLDER)
+	fmt.sbprintf(&b, "<p class=\"source\">Read from the <code>module.lex</code> of each module folder, by the reader in <a href=\"%s\"><code>%s</code></a>, the boot image of the last build and the module files of <code>%s</code>.</p>\n", site_repository_file(site, SITE_MODULES_FILE), SITE_MODULES_FILE, foundation.MODULE_BUILD_FOLDER)
 	site_page_add(site, Site_Page{path = path, title = "The module graph", description = site_description_cut(fmt.tprintf("The %d modules of %s as a graph: %d imports, in layers by depth, with the identity card of each module.", len(inputs), SITE_SYSTEM_NAME, len(layout.edges))), section = .Reference, crumbs = site_crumbs(.Reference), body = strings.to_string(b), sources = site_sources(SITE_MODULES_FILE), layout = .Documentation, script = SITE_MODULE_GRAPH_SCRIPT})
 	append(entries, Site_Reference_Entry{path = path, title = "The module graph", what = "Each module as a node, each import as an edge, in layers by depth; the identity card of each module.", source = SITE_MODULES_FILE, count = len(layout.edges), kind = .Module})
 	fmt.printfln("modustool: site: the module graph: %d nodes, %d edges, depth %d, %d nodes with no edge; modules with no entry that no module imports: %s", len(inputs), len(layout.edges), depth, layout.band_count, len(unimported) == 0 ? "none" : strings.join(unimported[:], ", ", context.temp_allocator))

@@ -1047,7 +1047,7 @@ boot_volume_counts_kernel_edges :: proc(path: string) -> bool {
 		if volume.path != path {
 			continue
 		}
-		for row in foundation.module_builds {
+		for row in foundation.module_descriptions() {
 			if row.name == volume.kernel {
 				return foundation.module_counts_kernel_edges(row)
 			}

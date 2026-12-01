@@ -66,7 +66,7 @@ fact_catalog_add :: proc(catalog: ^Fact_Catalog, hash: [module.HASH_SIZE]u8, pat
 fact_catalog_of_build :: proc(allocator: runtime.Allocator, module_filter: []bool = nil) -> (catalog: Fact_Catalog, problem: string) {
 	catalog.allocator = allocator
 	effective_filter := module_filter != nil ? module_filter : build_last_module_filter
-	for build, index in foundation.module_builds {
+	for build, index in foundation.module_descriptions() {
 		if !module_filter_allows(effective_filter, index) {
 			continue
 		}

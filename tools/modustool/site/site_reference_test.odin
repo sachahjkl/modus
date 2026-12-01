@@ -131,7 +131,7 @@ site_grants_of_the_repository :: proc(t: ^testing.T) {
 	testing.expect(t, plasma_named && len(plasma.grants) == 0)
 	_, system_parts, parts_problem := build.start_grant_sets_read(start_grant_sets_text)
 	testing.expect_value(t, parts_problem, "")
-	testing.expect_value(t, len(build.start_grant_sets_problems(rows, system_parts, foundation.module_builds[:], foundation.ROOT_START_GRANT_SETS_FILE)), 0)
+	testing.expect_value(t, len(build.start_grant_sets_problems(rows, system_parts, foundation.module_descriptions()[:], foundation.ROOT_START_GRANT_SETS_FILE)), 0)
 }
 
 // A set of grants is a list of values: each grant one link to its row in
@@ -193,7 +193,7 @@ site_property_names_in_a_text :: proc(t: ^testing.T) {
 
 @(test)
 site_type_text_as_the_console :: proc(t: ^testing.T) {
-	description := build.Module_Description{records = []build.Record_Description{{name = "Rectangle"}}}
+	description := build.Source_Description{records = []build.Record_Description{{name = "Rectangle"}}}
 	testing.expect_value(t, site_type_text(description, .Handle, transmute(u32)op.Rights{.Read, .Write}, .Read, true), "Handle(Read, Write)")
 	testing.expect_value(t, site_type_text(description, .Table, 1, .Change, true), "Table(Rectangle, Change)")
 	testing.expect_value(t, site_type_text(description, .Table, 1, .Read, false), "Table(Rectangle)")
@@ -202,18 +202,18 @@ site_type_text_as_the_console :: proc(t: ^testing.T) {
 	testing.expect_value(t, site_export_signature(description, export), "write(name: Text, data: Text) -> Integer")
 }
 
-// Each module of module_builds has a page, the code spans of the guides find
+// Each module of the module descriptions has a page, the code spans of the guides find
 // their rows, and a name of two tables links nowhere.
 @(test)
 site_reference_of_the_repository :: proc(t: ^testing.T) {
 	site: Site
 	testing.expect(t, site_reference_read(&site))
-	testing.expect_value(t, len(site.reference.modules), len(foundation.module_builds))
+	testing.expect_value(t, len(site.reference.modules), len(foundation.module_descriptions()))
 	pages := make(map[string]bool, context.temp_allocator)
 	for item in site.reference.modules {
 		testing.expectf(t, item.page == site_module_page(item.build.name) && item.page not_in pages, "the module %s has no page of its own", item.build.name)
 		pages[item.page] = true
-		testing.expectf(t, item.description.about != "", "the module %s has no purpose", item.build.name)
+		testing.expectf(t, item.build.about != "", "the module %s has no purpose", item.build.name)
 	}
 	target, found := site_code_link(&site, "Memory_Map")
 	testing.expect(t, found && target == "docs/reference/operations/index.html#operation-memory-map", target)

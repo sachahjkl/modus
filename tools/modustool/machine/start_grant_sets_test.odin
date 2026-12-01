@@ -144,14 +144,14 @@ the_layout_of_a_device_service_takes_each_slot_once :: proc(t: ^testing.T) {
 // last.
 @(test)
 the_table_of_the_start_grant_sets_is_whole :: proc(t: ^testing.T) {
-	builds := []foundation.Module_Build {
-		{name = "root", source = foundation.SYSTEM_MODULE_SOURCES + "root", entry = true, image = true},
-		{name = "alpha", source = foundation.DEMONSTRATION_MODULE_SOURCES + "alpha", entry = true, image = true},
-		{name = "beta", source = foundation.DEMONSTRATION_MODULE_SOURCES + "beta", entry = true, image = true},
-		{name = "compositor", source = foundation.SYSTEM_MODULE_SOURCES + "compositor", entry = true, image = true},
-		{name = "block", source = foundation.SYSTEM_MODULE_SOURCES + "block", entry = true, image = true},
-		{name = "visitor", source = foundation.TEST_MODULE_SOURCES + "visitor", entry = true, image = true, disk = true},
-		{name = "library", source = foundation.LIBRARY_MODULE_SOURCES + "library", image = true},
+	builds := []foundation.Module_Description {
+		{name = "root", source = foundation.SYSTEM_MODULE_SOURCES + "root", form = .Process},
+		{name = "alpha", source = foundation.DEMONSTRATION_MODULE_SOURCES + "alpha", form = .Process},
+		{name = "beta", source = foundation.DEMONSTRATION_MODULE_SOURCES + "beta", form = .Process},
+		{name = "compositor", source = foundation.SYSTEM_MODULE_SOURCES + "compositor", form = .Process},
+		{name = "block", source = foundation.SYSTEM_MODULE_SOURCES + "block", form = .Process},
+		{name = "visitor", source = foundation.TEST_MODULE_SOURCES + "visitor", form = .Process, placement = .Data_Disk},
+		{name = "library", source = foundation.LIBRARY_MODULE_SOURCES + "library"},
 	}
 	system_parts := []string{"root", "compositor", "block"}
 	// The whole table, with one row replaced or added.
@@ -171,7 +171,7 @@ the_table_of_the_start_grant_sets_is_whole :: proc(t: ^testing.T) {
 		}
 		return rows[:]
 	}
-	expect_one :: proc(t: ^testing.T, rows: []foundation.Start_Grant_Set_Row, system_parts: []string, builds: []foundation.Module_Build, part: string) {
+	expect_one :: proc(t: ^testing.T, rows: []foundation.Start_Grant_Set_Row, system_parts: []string, builds: []foundation.Module_Description, part: string) {
 		problems := build.start_grant_sets_problems(rows, system_parts, builds, "start_grant_sets.odin")
 		testing.expectf(t, len(problems) == 1 && strings.contains(problems[0], part), "the problems are %v, not one with %q", problems, part)
 	}
@@ -214,9 +214,9 @@ the_table_of_the_start_grant_sets_is_whole :: proc(t: ^testing.T) {
 	// The grant Start_Policy on another row, the row of the start policy
 	// without it, and with another grant beside it.
 	expect_one(t, with(whole, {name = "alpha", grants = {"Start_Policy"}, line = 1}), system_parts, builds, "line 1: the row alpha has the grants")
-	with_policy := make([]foundation.Module_Build, len(builds) + 1, context.temp_allocator)
+	with_policy := make([]foundation.Module_Description, len(builds) + 1, context.temp_allocator)
 	copy(with_policy, builds)
-	with_policy[len(builds)] = {name = foundation.START_POLICY_MODULE, source = foundation.SYSTEM_MODULE_SOURCES + foundation.START_POLICY_MODULE, entry = true, image = true}
+	with_policy[len(builds)] = {name = foundation.START_POLICY_MODULE, source = foundation.SYSTEM_MODULE_SOURCES + foundation.START_POLICY_MODULE, form = .Process}
 	expect_one(t, with(whole, {name = foundation.START_POLICY_MODULE, line = 5}), system_parts, with_policy, "line 5: the row start_policy has the grants")
 	expect_one(t, with(whole, {name = foundation.START_POLICY_MODULE, grants = {"Start_Policy", "Inspect"}, line = 5}), system_parts, with_policy, "line 5: the row start_policy has the grants")
 	testing.expect_value(t, len(build.start_grant_sets_problems(with(whole, {name = foundation.START_POLICY_MODULE, grants = {"Start_Policy"}, line = 5}), system_parts, with_policy, "start_grant_sets.odin")), 0)
@@ -229,5 +229,5 @@ the_table_of_the_start_grant_sets_is_whole :: proc(t: ^testing.T) {
 	rows, repository_parts, problem := build.start_grant_sets_read(start_grant_sets_text)
 	testing.expect_value(t, problem, "")
 	testing.expect(t, len(repository_parts) > 1 && slice.contains(repository_parts, "block"))
-	testing.expect_value(t, len(build.start_grant_sets_problems(rows, repository_parts, foundation.module_builds[:], foundation.ROOT_START_GRANT_SETS_FILE)), 0)
+	testing.expect_value(t, len(build.start_grant_sets_problems(rows, repository_parts, foundation.module_descriptions()[:], foundation.ROOT_START_GRANT_SETS_FILE)), 0)
 }

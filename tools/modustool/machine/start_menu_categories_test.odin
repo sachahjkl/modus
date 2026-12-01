@@ -16,10 +16,9 @@ import "modustool:foundation"
 @(test)
 the_start_menu_takes_each_category_in_its_section :: proc(t: ^testing.T) {
 	for category in module.Module_Category {
-		row := foundation.Module_Build {
-			name   = "probe",
-			entry  = true,
-			image  = true,
+		row := foundation.Module_Description {
+			name = "probe",
+			form = .Process,
 		}
 		expected: bar.Menu_Section
 		expected_listed := true
@@ -38,7 +37,7 @@ the_start_menu_takes_each_category_in_its_section :: proc(t: ^testing.T) {
 			row.source, expected_listed = foundation.TEST_MODULE_SOURCES + "probe", false
 		case .None:
 			// A kernel is in no group, and states no category.
-			row.kernel, expected_listed = true, false
+			row.form, row.placement, expected_listed = .Kernel, .Boot_Volume, false
 		}
 		section, listed := build.start_menu_section_of_row(row)
 		testing.expectf(t, listed == expected_listed, "the category %v: listed is %v", category, listed)

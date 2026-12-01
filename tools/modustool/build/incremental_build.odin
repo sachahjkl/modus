@@ -1009,7 +1009,7 @@ Module_Steps :: struct {
 	// Every input of the compile step but the list of the compiler.
 	compile_inputs:      Build_Key_Inputs,
 	// The inputs of the conversion that are its own: the imports in the
-	// order of the module table (settings), and the file of each one
+	// order of the module descriptions (settings), and the file of each one
 	// (built_files). The compile key and the linked file are added to them
 	// (module_convert_key).
 	convert_inputs:      Build_Key_Inputs,
@@ -1135,7 +1135,7 @@ module_convert_record_path :: proc(name: string) -> string {
 // module_compile_key_inputs gives the inputs of the build key of the
 // compile step of a module, without the list of the compiler. It names no
 // import: the compile step reads none (modules.odin, module_compile).
-module_compile_key_inputs :: proc(build: foundation.Module_Build, optimization: Optimization_Mode = build_optimization_mode) -> (inputs: Build_Key_Inputs, ok: bool) {
+module_compile_key_inputs :: proc(build: foundation.Module_Description, optimization: Optimization_Mode = build_optimization_mode) -> (inputs: Build_Key_Inputs, ok: bool) {
 	settings := make([dynamic]string, context.temp_allocator)
 	append(&settings, ..build_inputs.module_programs[:])
 	append(&settings, "optimization", optimization_mode_argument(module_effective_optimization(build, optimization)))
@@ -1151,7 +1151,7 @@ module_compile_key_inputs :: proc(build: foundation.Module_Build, optimization: 
 	}
 	append(&settings, "the object")
 	append(&settings, ..module_object_command(build, optimization))
-	append(&settings, build.source, build.kernel ? "runs in kernel mode" : "runs in user mode", build.image ? "with the system library" : "with no system library")
+	append(&settings, build.source, build.form == .Kernel ? "runs in kernel mode" : "runs in user mode", foundation.module_links_the_system_library(build) ? "with the system library" : "with no system library")
 	// Each command names the folder of the store of the outside source,
 	// whose name holds the hash of its content: the source, the patches
 	// and the files of the system.
@@ -1174,9 +1174,9 @@ module_compile_key_inputs :: proc(build: foundation.Module_Build, optimization: 
 
 // module_convert_key_inputs gives the inputs of the build key of the
 // conversion of a module that are its own: the imports in the order of
-// the module table, which is the order of the import table of the module
+// the module descriptions, which is the order of the import table of the module
 // file, and the module file of each one, hashed at the time of the key.
-module_convert_key_inputs :: proc(build: foundation.Module_Build) -> Build_Key_Inputs {
+module_convert_key_inputs :: proc(build: foundation.Module_Description) -> Build_Key_Inputs {
 	settings := make([dynamic]string, context.temp_allocator)
 	append(&settings, debug_information ? "with a debug object" : "with no debug object")
 	built_files := make([dynamic]string, context.temp_allocator)
@@ -1198,7 +1198,7 @@ module_convert_key_inputs :: proc(build: foundation.Module_Build) -> Build_Key_I
 
 // module_steps_of gives the two steps of a module of the table, in the
 // folder of this build.
-module_steps_of :: proc(build: foundation.Module_Build) -> (steps: Module_Steps, ok: bool) {
+module_steps_of :: proc(build: foundation.Module_Description) -> (steps: Module_Steps, ok: bool) {
 	compile_outputs := make([dynamic]string, context.temp_allocator)
 	// The test of the stack trace reads the symbols of the linked file.
 	append(&compile_outputs, module_linked_file(build.name))
@@ -1210,7 +1210,7 @@ module_steps_of :: proc(build: foundation.Module_Build) -> (steps: Module_Steps,
 	append(&compile_outputs, module_source_list_file(build.name))
 	// Each build prints the measure of the kernel stack, also for a kept
 	// kernel (kernel_stack.odin).
-	if build.kernel {
+	if build.form == .Kernel {
 		append(&compile_outputs, kernel_stack_measure_file(build.name))
 	}
 	convert_outputs := make([dynamic]string, context.temp_allocator)
@@ -1236,7 +1236,7 @@ module_steps_of :: proc(build: foundation.Module_Build) -> (steps: Module_Steps,
 // and the object of a module that is not built stay from the build that
 // made its linked file: only the checks that compare two whole builds
 // read them.
-module_step_of_build :: proc(build: foundation.Module_Build) -> (step: Module_Step, reason: string) {
+module_step_of_build :: proc(build: foundation.Module_Description) -> (step: Module_Step, reason: string) {
 	if build_whole {
 		return .Built, "a whole build"
 	}
@@ -1254,7 +1254,7 @@ module_step_of_build :: proc(build: foundation.Module_Build) -> (step: Module_St
 // after its steps ran: step is what the build did with it. With no list
 // of the compiler, or with an input that changed during the build, no
 // record of the conversion stays: the next build runs a step again.
-module_records_write :: proc(build: foundation.Module_Build, step: Module_Step) -> bool {
+module_records_write :: proc(build: foundation.Module_Description, step: Module_Step) -> bool {
 	// Release hashed output files (.ll, .o, .elf, .module, .debug) back to the
 	// OS after each module's record is written so cold builds stay bounded.
 	arena: virtual.Arena
@@ -1338,14 +1338,14 @@ Build_Measure :: struct {
 	volume_host_processes:     int, // The volume processes at once.
 	volume_times:         [dynamic]Build_Step_Time, // The whole time of the process of each built volume.
 	// The floor of each module that has a table Floor, from its file, in
-	// the order of the table of the modules: a reader sees an amount change
+	// the order of the module descriptions: a reader sees an amount change
 	// when a module grows.
 	floors:               [dynamic]Build_Floor,
 }
 
 // The floor of one module of a build.
 Build_Floor :: struct {
-	name:  string, // The name in the table of the modules, which lives as long as the tool.
+	name:  string, // The name in the module descriptions, which lives as long as the tool.
 	floor: module.Floor,
 }
 
@@ -1353,7 +1353,7 @@ Build_Floor :: struct {
 // file, after the step of the modules: a kept module too.
 build_measure_floors :: proc() {
 	clear(&build_measure.floors)
-	for build in foundation.module_builds {
+	for build in foundation.module_descriptions() {
 		// A module that this command did not build has no file: it has no
 		// floor in this build.
 		file, read_error := os.read_entire_file(foundation.module_path(build.name), context.temp_allocator)

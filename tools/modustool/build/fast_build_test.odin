@@ -33,9 +33,9 @@ optimization_mode_arguments_and_refusals :: proc(t: ^testing.T) {
 // None. Kernel modules and the boot program always stay at Speed.
 @(test)
 module_commands_follow_optimization_mode_and_keep_kernel_at_speed :: proc(t: ^testing.T) {
-	user_module := foundation.Module_Build{name = "console", source = foundation.SOURCE_FOLDER_MODULES + "/console"}
-	kernel_module := foundation.Module_Build{name = "kernel", source = foundation.SOURCE_FOLDER_KERNEL, kernel = true}
-	library_module := foundation.Module_Build{name = "text_rendering", source = foundation.LIBRARY_MODULE_SOURCES + "text_rendering", library = true}
+	user_module := foundation.Module_Description{name = "console", source = foundation.SOURCE_FOLDER_MODULES + "/console"}
+	kernel_module := foundation.Module_Description{name = "kernel", source = foundation.SOURCE_FOLDER_KERNEL, form = .Kernel, placement = .Boot_Volume}
+	library_module := foundation.Module_Description{name = "text_rendering", source = foundation.LIBRARY_MODULE_SOURCES + "text_rendering", form = .Library}
 	main_volume := Boot_Volume{path = BOOT_VOLUME, image = BOOT_IMAGE, kernel = "kernel"}
 
 	testing.expect_value(t, module_effective_optimization(user_module, .Speed), Optimization_Mode.Speed)
@@ -220,8 +220,8 @@ module_and_volume_subcommand_arguments_parse_and_refusals :: proc(t: ^testing.T)
 incremental_build_switches_between_speed_and_none_cleanly :: proc(t: ^testing.T) {
 	// Real module compile key inputs: user module differs across Speed/None;
 	// kernel module stays identical across Speed/None.
-	user_row := foundation.Module_Build{name = "agenda", source = foundation.DEMONSTRATION_MODULE_SOURCES + "agenda"}
-	kernel_row := foundation.Module_Build{name = "kernel", source = foundation.SOURCE_FOLDER_KERNEL, kernel = true}
+	user_row := foundation.Module_Description{name = "agenda", source = foundation.DEMONSTRATION_MODULE_SOURCES + "agenda"}
+	kernel_row := foundation.Module_Description{name = "kernel", source = foundation.SOURCE_FOLDER_KERNEL, form = .Kernel, placement = .Boot_Volume}
 
 	user_speed_inputs, ok1 := module_compile_key_inputs(user_row, .Speed)
 	kernel_speed_inputs, ok2 := module_compile_key_inputs(kernel_row, .Speed)

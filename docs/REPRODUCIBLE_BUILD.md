@@ -58,7 +58,7 @@ A deterministic compiler is necessary and not sufficient: the build itself must 
 - **No path of the build folder.** The compiler gets `-source-code-locations:filename`: a message of a check holds the file name and the line, not the full path. So the hash of a module does not depend on the folder of the build.
 - **No build identifier.** The linker gets `--build-id=none`.
 - **An empty folder for each build.** The tool resets the folder of the objects and the folder of the LLVM IR before it compiles, so no file of an earlier build enters the link.
-- **A fixed order.** The boot image holds the modules in the order of the module table (`module_builds`), not in the order in which the host processes end.
+- **A fixed order.** The boot image holds the modules in the order of the build, which the tool computes from the module descriptions (each module after its imports and its children, then the order of the names), not in the order in which the host processes end.
 - **A pinned compiler.** The flake pins the compiler by one commit of a fork of Odin and the hash of its sources: the release `dev-2026-11a`, then 9 commits that add the option `-debug-info`. The flake applies no patch file: the changes are commits of the fork. The compiler links LLVM 18 with one commit of LLVM 21, which the flake fetches by its hash (section 9). `llc` comes from that LLVM. `flake.lock` pins the other tools.
 - **A kind of debug information that adds no instruction.** The compile of a module passes `-debug-info:same-code`, not `-debug` (`module_compile_command`). Reason: `-debug` makes the compiler add instructions that only help a debugger, and it sets the constant `ODIN_DEBUG`, which a source can read. Both make another module. With `same-code` the compiler gives LLVM the code of a build with no debug information (section 8).
 - **One direction of the instruction scheduler.** `llc` gets `-misched-topdown` (`module_object_command`). Reason: in its bottom-up direction, the scheduler of machine instructions of LLVM 18 orders some register copies in another way when debug instructions stand in the block. The two builds of the kernel then differ with and without debug information. In the top-down direction they are the same bytes (section 8).
@@ -133,12 +133,12 @@ This patch is not written. The estimate: several hundred lines in about 8 files,
 
 ## 5. The parallelism of the tool
 
-The parallelism is one level up: `modustool build` runs one host process of the compiler for each module, several at once, and assembles the boot image in the fixed order of the module table (`tools/modustool/build/parallel_build.odin`).
+The parallelism is one level up: `modustool build` runs one host process of the compiler for each module, several at once, and assembles the boot image in the fixed order of the build (`tools/modustool/build/parallel_build.odin`, `tools/modustool/foundation/module_description_reader.odin`).
 
 - **One host process for each step of a module.** The compile step of a module runs in its own host process of the tool (the command `module`), which runs one compiler; its conversion runs in another host process, after the compile steps of its level. The tool runs as many host processes at once as the host has processors; `modustool build <host_processes>` and `repeat all <count> <host_processes>` set another count.
 - **Levels.** A module needs the files of its imports at its conversion: their hashes go into its import table. So a module with no import is in level 0, and a module is in the level after the highest level of its imports. Each level starts after the level before it ended.
 - **No shared file.** Each module writes only in its own folder and its own `<name>.module`, so two host processes never write one file.
-- **One order of the output.** The tool keeps the output of each host process and prints it whole, in the order of the module table.
+- **One order of the output.** The tool keeps the output of each host process and prints it whole, in the order of the build.
 
 Measured with one compiler thread for each host process, the whole `modustool build` in alternation, host load 20 to 46: one module host process at a time (`build 1`) 171 s and 99 s; 16 at once 82 s and 58 s. The load was above 8, so these numbers are not a valid measure of speed: they show the order of the gain only.
 
@@ -146,7 +146,7 @@ Measured with one compiler thread for each host process, the whole `modustool bu
 
 Proved:
 - `modustool repeat all 100` with the patched compiler, under a host load of 9.5 to 62: one module, one LLVM IR file and one object for each of 61 modules, and one boot program and one object.
-- Each full check builds everything two times and compares the module, the LLVM IR, the object and the debug object of each module, the pointer theme files, and the boot program and its object (`outputs_same_after_second_build` in `tools/modustool/build/repeat.odin`). The module table has 89 modules today; the counts 61, 64 and 88 in this document are those of the day of each measure.
+- Each full check builds everything two times and compares the module, the LLVM IR, the object and the debug object of each module, the pointer theme files, and the boot program and its object (`outputs_same_after_second_build` in `tools/modustool/build/repeat.odin`). The module descriptions had 89 modules on the day of these measures; the counts 61, 64 and 88 in this document are those of the day of each measure.
 - Each full check then builds every module a third time with no debug information and compares each module with the module of the build (`modules_same_without_debug_information`). With the compiler and the flags of today: "89 modules are the same bytes with and without debug information" (section 8).
 - With no option `-debug-info`, the fork gives the output of the release: the LLVM IR of 88 modules is the same bytes without `-debug`, and the same except the time of the compile with `-debug` (section 8).
 

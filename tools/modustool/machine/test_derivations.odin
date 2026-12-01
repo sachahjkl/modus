@@ -131,7 +131,7 @@ test_part_build_files_problem :: proc(part: Test_Part, held: map[string]bool) ->
 		return problem
 	}
 	for kind in test_part_reads(part) {
-		for module_build in foundation.module_builds {
+		for module_build in foundation.module_descriptions() {
 			path := build_file_of_module(kind, module_build.name)
 			if !held[path] {
 				return fmt.tprintf("the test part %s reads %s, which the test inputs lack", part.name, path)

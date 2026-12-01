@@ -27,7 +27,7 @@ source_folders_are_folders_of_the_repository :: proc(t: ^testing.T) {
 		testing.expectf(t, os.is_file(file), "%s is not a file of the repository", file)
 	}
 	// The folder of each module of the table, and of each host test.
-	for module_build in foundation.module_builds {
+	for module_build in foundation.module_descriptions() {
 		testing.expectf(t, os.is_dir(module_build.source), "the source %s of the module %s is not a folder of the repository", module_build.source, module_build.name)
 	}
 	host_test_folders := checks.HOST_TEST_FOLDERS
@@ -57,16 +57,16 @@ the_group_of_a_module_is_its_folder :: proc(t: ^testing.T) {
 
 	names := make(map[string]bool, context.temp_allocator)
 	sources := make(map[string]bool, context.temp_allocator)
-	for build in foundation.module_builds {
-		testing.expectf(t, !names[build.name], "two rows of the table of the modules have the name %s", build.name)
+	for build in foundation.module_descriptions() {
+		testing.expectf(t, !names[build.name], "two rows of the module descriptions have the name %s", build.name)
 		names[build.name] = true
 		sources[build.source] = true
-		if build.kernel {
+		if build.form == .Kernel {
 			continue
 		}
 		_, found := foundation.module_group_of_source(build.source)
 		testing.expectf(t, found, "the source %s of the module %s is in no module group", build.source, build.name)
-		if build.entry {
+		if build.form == .Process {
 			testing.expectf(t, module_source_declares_entry(build.source), "the module %s has no entry function in %s", build.name, build.source)
 		}
 	}
@@ -84,7 +84,7 @@ the_group_of_a_module_is_its_folder :: proc(t: ^testing.T) {
 		// A group with no row has no folder yet: git keeps no empty folder.
 		// The group applications waits for its first application.
 		row_of_group := false
-		for build in foundation.module_builds {
+		for build in foundation.module_descriptions() {
 			row_of_group ||= strings.has_prefix(build.source, start)
 		}
 		if !row_of_group {
@@ -94,7 +94,7 @@ the_group_of_a_module_is_its_folder :: proc(t: ^testing.T) {
 		modules, list_error := os.read_all_directory_by_path(start[:len(start) - 1], context.temp_allocator)
 		testing.expectf(t, list_error == nil && len(modules) > 0, "the group %s holds no module", start)
 		for entry in modules {
-			testing.expectf(t, entry.type == .Directory && sources[strings.concatenate({start, entry.name}, context.temp_allocator)], "%s%s is no row of the table of the modules", start, entry.name)
+			testing.expectf(t, entry.type == .Directory && sources[strings.concatenate({start, entry.name}, context.temp_allocator)], "%s%s is no row of the module descriptions", start, entry.name)
 		}
 	}
 }
@@ -131,7 +131,7 @@ module_source_declares_entry :: proc(folder: string) -> bool {
 @(test)
 the_category_of_a_module_agrees_with_its_group :: proc(t: ^testing.T) {
 	Case :: struct {
-		row:      foundation.Module_Build,
+		row:      foundation.Module_Description,
 		category: module.Module_Category,
 		refused:  bool,
 	}
@@ -142,12 +142,12 @@ the_category_of_a_module_agrees_with_its_group :: proc(t: ^testing.T) {
 		{row = {name = "a", source = foundation.TEST_MODULE_SOURCES + "a", category = .System_Tool}, refused = true},
 		{row = {name = "a", source = foundation.APPLICATION_MODULE_SOURCES + "a", category = .Test}, refused = true},
 		{row = {name = "a", source = foundation.LIBRARY_MODULE_SOURCES + "a", category = .Service}, refused = true},
-		{row = {name = "kernel", source = foundation.SOURCE_FOLDER_KERNEL, kernel = true, category = .Service}, refused = true},
-		{row = {name = "kernel", source = foundation.SOURCE_FOLDER_KERNEL, kernel = true}, category = .None},
+		{row = {name = "kernel", source = foundation.SOURCE_FOLDER_KERNEL, form = .Kernel, placement = .Boot_Volume, category = .Service}, refused = true},
+		{row = {name = "kernel", source = foundation.SOURCE_FOLDER_KERNEL, form = .Kernel, placement = .Boot_Volume}, category = .None},
 		// A module from outside the repository with the name of a module of
 		// the system: its folder is in no group, and it states none.
-		{row = {name = "console", source = "/home/a_developer/console", image = true}, category = .None},
-		{row = {name = "console", source = "", image = true}, category = .None},
+		{row = {name = "console", source = "/home/a_developer/console"}, category = .None},
+		{row = {name = "console", source = ""}, category = .None},
 		{row = {name = "a", source = foundation.SYSTEM_MODULE_SOURCES + "a", category = .Developer_Tool}, category = .Developer_Tool},
 		{row = {name = "a", source = foundation.APPLICATION_MODULE_SOURCES + "a"}, category = .Application},
 		{row = {name = "a", source = foundation.DEMONSTRATION_MODULE_SOURCES + "a"}, category = .Demonstration},
@@ -163,9 +163,9 @@ the_category_of_a_module_agrees_with_its_group :: proc(t: ^testing.T) {
 			testing.expectf(t, problem == "" && category == item.category, "the row %v gives %v (%s), not %v", item.row.source, category, problem, item.category)
 		}
 	}
-	for row in foundation.module_builds {
+	for row in foundation.module_descriptions() {
 		category, problem := foundation.module_category_of_row(row)
 		testing.expectf(t, problem == "", "%s", problem)
-		testing.expectf(t, row.kernel || category != .None, "the module %s has no category", row.name)
+		testing.expectf(t, row.form == .Kernel || category != .None, "the module %s has no category", row.name)
 	}
 }

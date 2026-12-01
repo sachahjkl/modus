@@ -20,7 +20,7 @@ PACKAGE_START_OBJECTS_NAME :: "PACKAGE_START_OBJECTS"
 // makes for its children before its first state of work, in the package of
 // the module alone (system.Start_Budget): the count of the floor takes
 // each one at its pages, as the parent carves them. A child that the
-// module table names is counted at its floor; a child whose parent gives
+// module description names is counted at its floor; a child whose parent gives
 // it a fixed amount is listed here, and not named there.
 MODULE_START_BUDGETS_NAME :: "MODULE_START_BUDGETS"
 

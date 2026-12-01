@@ -7,14 +7,14 @@ import module "modus:contract/module"
 @(private = "file")
 sample_modules :: proc() -> [8]List_Module {
 	return {
-		{name = "tally", group = .Demonstrations, tags = {.Processes}},
-		{name = "manual", group = .Tools, tags = {.Text}},
+		{name = "tally", group = .Demonstrations, subjects = {.Processes}},
+		{name = "manual", group = .Tools, subjects = {.Text}},
 		{name = "flood", group = .Tests},
 		{name = "kernel", group = .Other},
 		{name = "console", group = .Tools},
-		{name = "hall_of_fame", group = .Demonstrations, tags = {.Graphics}},
+		{name = "hall_of_fame", group = .Demonstrations, subjects = {.Graphics}},
 		{name = "lonely", group = .Tests},
-		{name = "drawing", group = .Libraries, tags = {.Graphics}},
+		{name = "drawing", group = .Libraries, subjects = {.Graphics}},
 	}
 }
 

@@ -1,6 +1,6 @@
 # Native Doom (`doomgeneric`) on modus
 
-Run native Doom (`doomgeneric`) directly on `modus` as a confined window module, with no POSIX layer and no guest machine. The module combines an Odin shell with freestanding C engine sources (`c_source`) in one position-independent module binary.
+Run native Doom (`doomgeneric`) directly on `modus` as a confined window module, with no POSIX layer and no guest machine. The module combines an Odin shell with freestanding C engine sources (`outside_source`) in one position-independent module binary.
 
 The vector form follows [`docs/SIMD.md`](../../../docs/SIMD.md), "1. The rule of the same bytes". Optional sound and missing hardware follow [timed_stream.md](timed_stream.md) and [missing_hardware.md](missing_hardware.md). Browser execution follows [browser_machine.md](browser_machine.md).
 

@@ -72,9 +72,9 @@ Header :: struct {
 	table_count:     u32, // The number of entries of the table directory.
 	memory_size:     u64, // The size of the address range of the loaded module.
 	entry_export:    u32, // An index in the export table. 0: the module has no entry.
-	category:        Module_Category, // What the module is to a reader: the manual groups its list by it; the start menu has it from the table of the modules of the tool.
+	category:        Module_Category, // What the module is to a reader: the manual groups its list by it; the start menu has it from the module descriptions of the tool.
 	reserved:        u8, // 0.
-	tags:            Module_Tags, // What the module is about: the manual filters on these words.
+	subjects:        Subjects, // What the module is about: the manual filters on these words.
 }
 #assert(size_of(Header) == 48)
 
@@ -97,10 +97,11 @@ Module_Category :: enum u8 {
 	Test           = 7, // A module that only a machine test starts or imports: the group tests.
 }
 
-// A module tag: one word of what a module is about. The manual filters the
-// list of the modules on the words of the tags as on the names. A closed
-// set, so that two modules about one thing carry one word.
-Module_Tag :: enum u8 {
+// A subject: one word of what a module is about. The manual filters the
+// list of the modules on the words of the subjects as on the names. A closed
+// set, so that two modules about one thing carry one word. It is not the
+// module tag, the first bytes of the hash of a module file.
+Subject :: enum u8 {
 	Graphics  = 0, // Draws pictures, shapes or text.
 	Text      = 1, // Reads, writes or shows text.
 	Network   = 2, // Talks to another machine.
@@ -114,13 +115,13 @@ Module_Tag :: enum u8 {
 	Faults    = 10, // Shows or contains a fault.
 	Kernel    = 11, // Shows a mechanism of the kernel.
 }
-Module_Tags :: bit_set[Module_Tag; u16]
-#assert(size_of(Module_Tags) == 2)
+Subjects :: bit_set[Subject; u16]
+#assert(size_of(Subjects) == 2)
 
-// The bits of Module_Tags that name a member, one for each member from bit
+// The bits of Subjects that name a member, one for each member from bit
 // 0: a reader refuses each other.
-MODULE_TAG_BITS :: u16(1 << len(Module_Tag) - 1)
-#assert(int(max(Module_Tag)) == len(Module_Tag) - 1)
+SUBJECT_BITS :: u16(1 << len(Subject) - 1)
+#assert(int(max(Subject)) == len(Subject) - 1)
 
 // The number of a table is its index in the table directory.
 Table_Kind :: enum u32 {

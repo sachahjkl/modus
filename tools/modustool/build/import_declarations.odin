@@ -663,7 +663,7 @@ declared_symbols_problem :: proc(import_slot_symbols: []string, compared_names: 
 // module (import_slot_symbols, from convert) has such a declaration. A
 // source is parsed only when it has the word `foreign` and the name of an
 // export of an import.
-import_declarations_check :: proc(build: foundation.Module_Build, imports: []Import_File, import_slot_symbols: []string) -> bool {
+import_declarations_check :: proc(build: foundation.Module_Description, imports: []Import_File, import_slot_symbols: []string) -> bool {
 	if len(imports) == 0 {
 		return true
 	}
