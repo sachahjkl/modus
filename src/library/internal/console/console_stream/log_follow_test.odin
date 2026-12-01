@@ -233,7 +233,9 @@ log_follow_pipe_lowering_and_refusals :: proc(t: ^testing.T) {
 		{"server.requests |> where(level = Warning)", .Not_Log_Follow},
 		{"log.records(0) |> where(level = Warning)", .Unsupported_Stage},
 		{"log.follow |> sort(number)", .Unsupported_Stage},
-		{"log.follow | where(level = Warning)", .Malformed_Pipe},
+		// A lone bar joins the members of a flag set, so this line is no
+		// pipe at all: it is a set of two values that are not a follow.
+		{"log.follow | where(level = Warning)", .Not_Log_Follow},
 		{"log.follow |>", .Malformed_Pipe},
 		{"log.follow |> where(bogus_field = 1)", .Unknown_Field},
 		{"log.follow |> where(severity = Warning)", .Unknown_Field},

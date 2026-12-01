@@ -602,6 +602,7 @@ the_texts_of_the_compositor_facts_come_last_and_whole :: proc(t: ^testing.T) {
 	most["input"] = u32(len("a press"))
 	most["unit"] = u32(len("blocks"))
 	most["form_refusal"] = 96
+	most["edge"] = u32(len("bottom"))
 	most["kind_words"] = u32(len("close a window"))
 	most["scroll_part"] = u32(len("the track above the thumb"))
 	most["close_cause"] = u32(len("a press of the pointer outside it"))
