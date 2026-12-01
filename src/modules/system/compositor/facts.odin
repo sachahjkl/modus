@@ -122,8 +122,8 @@ Workspace_Refused_During_Drag :: struct {
 // as the place of a window.
 @(log_fact = "compositor: window {window} went to workspace {workspace}")
 Window_Moved_To_Workspace :: struct {
-	window:    value_kinds.Module_Name_Field,
 	workspace: u64,
+	window:    value_kinds.Module_Name_Field,
 }
 
 // Alt+Space opened the menu of the title bar of the window in front.
