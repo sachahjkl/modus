@@ -1,0 +1,396 @@
+# hex2: the multi-character label linker of the bootstrap chain
+# (src/md/features/bootstrap.md, "The native chain").
+#
+# Built by hex1 from this file, and also builds itself to the exact same bytes
+# (fixed point: hex1(hex2.hex1) == hex2(hex2.hex1)). Every label is a single
+# character followed by whitespace so hex1 and hex2 parse it identically.
+#
+# One RX segment, zero writable segments, zero rebases, zero imports. Each
+# label node (32 bytes: next, target, name_ptr, name_len pointing directly
+# into source) is bump-allocated in the caller-lent work buffer.
+#
+# The one export:
+#
+#   hex2(source: Bytes Read, output: Bytes Append, work: Bytes Change,
+#        error: ^Error_Record) -> (Call_Outcome, Integer)
+#
+# Syntax (matching stage0-posix AMD64/hex2_AMD64.hex1):
+#   - Comments from '#' or ';' to '\n' or '\r'.
+#   - ':name' defines label name at ip (starts at base 0x00600000).
+#   - '!name[>base]' emits 1-byte relative (target - base; default base = ip + 1).
+#   - '@name[>base]' emits 2-byte relative (target - base; default base = ip + 2).
+#   - '%name[>base]' emits 4-byte relative (target - base; default base = ip + 4).
+#   - '$name[>base]' emits 2-byte absolute (target).
+#   - '&name[>base]' emits 4-byte absolute (target).
+#   - Pairs of hex digits (0-9, A-F, a-f) emit one byte.
+#   - Undefined label fails with Argument_Refused (Absent, arg 1, offset, len).
+#   - Exhausted work buffer fails with Budget_Or_Capacity_Exhausted (Too_Small,
+#     unit Bytes, arg 3).
+
+## The header: 48 bytes
+4D 4F 44 55 4C 45 00 00                         # 0000  magic: "MODULE\0\0"
+09 00 00 00                                     # 0008  version: 9
+30 00 00 00                                     # 000C  header_size: 48
+00 00 00 00 00 00 00 00                         # 0010  must_understand: 0
+01 00 00 00                                     # 0018  machine: 1, X86_64
+08 00 00 00                                     # 001C  table_count: 8 (None to Strings)
+00 10 00 00 00 00 00 00                         # 0020  memory_size: 4096, one page
+00 00 00 00                                     # 0028  entry_export: 0
+04                                              # 002C  category: 4, Service
+00                                              # 002D  processes: 0, Any
+00 00                                           # 002E  subjects: none
+
+## The table directory: 8 entries of 16 bytes
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0030  0 None
+B0 00 00 00 00 00 00 00 02 00 00 00 24 00 00 00 # 0040  1 Segments: at 176, 2 records of 36 bytes
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0050  2 Imports: none
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0060  3 Import_Slots: none
+F8 00 00 00 00 00 00 00 02 00 00 00 0C 00 00 00 # 0070  4 Exports: at 248, 2 records of 12 bytes
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0080  5 Rebases: none
+10 01 00 00 00 00 00 00 02 00 00 00 B4 00 00 00 # 0090  6 Functions: at 272, 2 records of 180 bytes
+78 02 00 00 00 00 00 00 14 00 00 00 01 00 00 00 # 00A0  7 Strings: at 632, 20 bytes
+
+## The table Segments: 2 records of 36 bytes
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 00B0  record 0: empty
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 00C0
+00 00 00 00                                     # 00D0
+8C 02 00 00 00 00 00 00                         # 00D4  record 1: file_offset: 652
+C5 03 00 00 00 00 00 00                         # 00DC  file_size: 965 bytes of code
+00 00 00 00 00 00 00 00                         # 00E4  memory_offset: 0
+00 10 00 00 00 00 00 00                         # 00EC  memory_size: 4096, one page
+05 00 00 00                                     # 00F4  flags: Read | Execute
+
+## The table Exports: 2 records of 12 bytes
+00 00 00 00 00 00 00 00 00 00 00 00             # 00F8  record 0: empty
+00 00 00 00 00 00 00 00                         # 0104  record 1: code_offset: 0
+01 00 00 00                                     # 010C  function: 1
+
+## The table Functions: 2 records of 180 bytes (includes error_record at +176)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0110  record 0: empty (180 bytes)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0120
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0130
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0140
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0150
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0160
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0170
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0180
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0190
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 01A0
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 01B0
+00 00 00 00                                     # 01C0
+00 00 00 00 04 00 00 00                         # 01C4  record 1: name "hex2" (0, 4)
+00 00 00 00 00 00 00 00                         # 01CC  about: none
+04 00 00 00 0A 00 00 00 10 00 00 00             # 01D4  parameter_names: source (4), output (10), work (16)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 01E0  parameter_names[3..11]: none
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 01F0
+00 00 00 00                                     # 0200
+03                                              # 0204  parameter_count: 3
+01                                              # 0205  result: 1, Integer
+06 06 06 00 00 00 00 00 00 00 00 00             # 0206  parameters: Bytes, Bytes, Bytes
+06 06 04 00 00 00 00 00 00 00 00 00             # 0212  parameter_name_counts: 6, 6, 4
+00 02 01 00 00 00 00 00 00 00 00 00             # 021E  parameter_directions: Read, Append, Change
+00 00 00 00 00 00 00 00 00 00 00 00             # 022A  parameter_needs: Required
+00 00                                           # 0236  reserved
+00 00 00 00 00 00 00 00                         # 0238  text_offset, text_count
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0240  parameter_details[0..11]: 0
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0250
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0260
+00 00 00 00                                     # 0270  result_detail: 0
+01 00 00 00                                     # 0274  error_record: 1
+
+## The string table: 20 bytes
+68 65 78 32                                     # 0278  "hex2"
+73 6F 75 72 63 65                               # 027C  "source"
+6F 75 74 70 75 74                               # 0282  "output"
+77 6F 72 6B                                     # 0288  "work"
+
+## The code: 965 bytes (0x03C5), starting at file offset 0x028C.
+##
+## Frame slots (relative to rbp, below 5 callee-saved pushes at rbp-8..-40):
+##   [rbp-48]  src_start        [rbp-56]  src_end
+##   [rbp-64]  &output          [rbp-72]  output_start
+##   [rbp-80]  output_room      [rbp-88]  work_end
+##   [rbp-96]  work_count       [rbp-104] &error
+##   [rbp-112] pass (0 or 1)
+##
+## Persistent registers:
+##   rbx  source cursor         r12  work bump pointer
+##   r13  ip (starts 0x600000)  r14  label list head
+##   r15  nibble accumulator (1 = empty, >= 0x100 = byte ready)
+
+# hex2(source, output, work, error) (0x000)
+55                         ; 0000  push rbp
+48 89 E5                   ; 0001  mov rbp, rsp
+53                         ; 0004  push rbx
+41 54                      ; 0005  push r12
+41 55                      ; 0007  push r13
+41 56                      ; 0009  push r14
+41 57                      ; 000B  push r15
+48 83 EC 58                ; 000D  sub rsp, 88
+48 8B 07                   ; 0011  mov rax, [rdi]
+48 89 45 D0                ; 0014  mov [rbp - 48], rax
+48 03 47 08                ; 0018  add rax, [rdi + 8]
+48 89 45 C8                ; 001C  mov [rbp - 56], rax
+48 89 75 C0                ; 0020  mov [rbp - 64], rsi
+48 8B 06                   ; 0024  mov rax, [rsi]
+4C 8B 46 08                ; 0027  mov r8, [rsi + 8]
+4C 8B 4E 10                ; 002B  mov r9, [rsi + 16]
+45 31 D2                   ; 002F  xor r10d, r10d
+4D 29 C1                   ; 0032  sub r9, r8
+4D 0F 42 CA                ; 0035  cmovb r9, r10
+4C 01 C0                   ; 0039  add rax, r8
+48 89 45 B8                ; 003C  mov [rbp - 72], rax
+4C 89 4D B0                ; 0040  mov [rbp - 80], r9
+4C 8B 22                   ; 0044  mov r12, [rdx]
+48 8B 42 08                ; 0047  mov rax, [rdx + 8]
+48 89 45 A0                ; 004B  mov [rbp - 96], rax
+4C 01 E0                   ; 004F  add rax, r12
+48 89 45 A8                ; 0052  mov [rbp - 88], rax
+48 89 4D 98                ; 0056  mov [rbp - 104], rcx
+45 31 F6                   ; 005A  xor r14d, r14d
+48 C7 45 90 00 00 00 00    ; 005D  mov qword ptr [rbp - 112], 0
+:A # pass_start (0x065)
+48 8B 5D D0                ; 0065  mov rbx, [rbp - 48]
+41 BD 00 00 60 00          ; 0069  mov r13d, 0x00600000
+41 BF 01 00 00 00          ; 006F  mov r15d, 1
+:B # next (0x075)
+48 3B 5D C8                ; 0075  cmp rbx, [rbp - 56]
+0F 83 %U                   ; 0079  jae %U
+0F B6 03                   ; 007F  movzx eax, byte ptr [rbx]
+48 FF C3                   ; 0082  inc rbx
+3C 23                      ; 0085  cmp al, 0x23
+0F 84 %E                   ; 0087  je %E
+3C 3B                      ; 008D  cmp al, 0x3B
+0F 84 %E                   ; 008F  je %E
+3C 3A                      ; 0095  cmp al, 0x3A
+0F 84 %F                   ; 0097  je %F
+3C 21                      ; 009D  cmp al, 0x21
+0F 84 %G                   ; 009F  je %G
+3C 40                      ; 00A5  cmp al, 0x40
+0F 84 %H                   ; 00A7  je %H
+3C 25                      ; 00AD  cmp al, 0x25
+0F 84 %I                   ; 00AF  je %I
+3C 24                      ; 00B5  cmp al, 0x24
+0F 84 %J                   ; 00B7  je %J
+3C 26                      ; 00BD  cmp al, 0x26
+0F 84 %K                   ; 00BF  je %K
+2C 30                      ; 00C5  sub al, 0x30
+3C 0A                      ; 00C7  cmp al, 10
+0F 82 %C                   ; 00C9  jb %C
+0C 20                      ; 00CF  or al, 0x20
+2C 31                      ; 00D1  sub al, 0x31
+3C 06                      ; 00D3  cmp al, 6
+0F 83 %B                   ; 00D5  jae %B
+04 0A                      ; 00DB  add al, 10
+:C # digit (0x0DD)
+41 C1 E7 04                ; 00DD  shl r15d, 4
+41 09 C7                   ; 00E1  or r15d, eax
+41 81 FF 00 01 00 00       ; 00E4  cmp r15d, 0x100
+0F 82 %B                   ; 00EB  jb %B
+48 83 7D 90 00             ; 00F1  cmp qword ptr [rbp - 112], 0
+0F 84 %D                   ; 00F6  je %D
+49 8D 95 00 00 A0 FF       ; 00FC  lea rdx, [r13 - 0x00600000]
+44 89 F8                   ; 0103  mov eax, r15d
+B9 01 00 00 00             ; 0106  mov ecx, 1
+E8 %S                      ; 010B  call %S
+:D # digit_inc (0x110)
+49 FF C5                   ; 0110  inc r13
+41 BF 01 00 00 00          ; 0113  mov r15d, 1
+E9 %B                      ; 0119  jmp %B
+:E # comment (0x11E)
+48 3B 5D C8                ; 011E  cmp rbx, [rbp - 56]
+0F 83 %U                   ; 0122  jae %U
+8A 03                      ; 0128  mov al, [rbx]
+48 FF C3                   ; 012A  inc rbx
+3C 0A                      ; 012D  cmp al, 0x0A
+0F 84 %B                   ; 012F  je %B
+3C 0D                      ; 0135  cmp al, 0x0D
+0F 84 %B                   ; 0137  je %B
+E9 %E                      ; 013D  jmp %E
+:F # define_label (0x142)
+E8 %O                      ; 0142  call %O
+48 83 7D 90 00             ; 0147  cmp qword ptr [rbp - 112], 0
+0F 85 %B                   ; 014C  jne %B
+49 8D 4C 24 20             ; 0152  lea rcx, [r12 + 32]
+48 3B 4D A8                ; 0157  cmp rcx, [rbp - 88]
+0F 87 %W                   ; 015B  ja %W
+4D 89 34 24                ; 0161  mov [r12], r14
+4D 89 6C 24 08             ; 0165  mov [r12 + 8], r13
+49 89 74 24 10             ; 016A  mov [r12 + 16], rsi
+49 89 54 24 18             ; 016F  mov [r12 + 24], rdx
+4D 89 E6                   ; 0174  mov r14, r12
+49 89 CC                   ; 0177  mov r12, rcx
+E9 %B                      ; 017A  jmp %B
+:G # ptr_rel1 (0x17F)
+41 BA 01 00 00 00          ; 017F  mov r10d, 1
+41 BB 01 00 00 00          ; 0185  mov r11d, 1
+E9 %L                      ; 018B  jmp %L
+:H # ptr_rel2 (0x190)
+41 BA 02 00 00 00          ; 0190  mov r10d, 2
+41 BB 01 00 00 00          ; 0196  mov r11d, 1
+E9 %L                      ; 019C  jmp %L
+:I # ptr_rel4 (0x1A1)
+41 BA 04 00 00 00          ; 01A1  mov r10d, 4
+41 BB 01 00 00 00          ; 01A7  mov r11d, 1
+E9 %L                      ; 01AD  jmp %L
+:J # ptr_abs2 (0x1B2)
+41 BA 02 00 00 00          ; 01B2  mov r10d, 2
+45 31 DB                   ; 01B8  xor r11d, r11d
+E9 %L                      ; 01BB  jmp %L
+:K # ptr_abs4 (0x1C0)
+41 BA 04 00 00 00          ; 01C0  mov r10d, 4
+45 31 DB                   ; 01C6  xor r11d, r11d
+:L # handle_pointer (0x1C9)
+4D 01 D5                   ; 01C9  add r13, r10
+E8 %O                      ; 01CC  call %O
+48 83 7D 90 00             ; 01D1  cmp qword ptr [rbp - 112], 0
+0F 85 %M                   ; 01D6  jne %M
+83 F8 3E                   ; 01DC  cmp eax, 0x3E
+0F 85 %B                   ; 01DF  jne %B
+E8 %O                      ; 01E5  call %O
+E9 %B                      ; 01EA  jmp %B
+:M # ptr_pass2 (0x1EF)
+41 89 C0                   ; 01EF  mov r8d, eax
+E8 %Q                      ; 01F2  call %Q
+0F 82 %X                   ; 01F7  jb %X
+4D 89 E9                   ; 01FD  mov r9, r13
+41 83 F8 3E                ; 0200  cmp r8d, 0x3E
+0F 85 %N                   ; 0204  jne %N
+50                         ; 020A  push rax
+41 52                      ; 020B  push r10
+E8 %O                      ; 020D  call %O
+E8 %Q                      ; 0212  call %Q
+41 5A                      ; 0217  pop r10
+59                         ; 0219  pop rcx
+0F 82 %X                   ; 021A  jb %X
+49 89 C1                   ; 0220  mov r9, rax
+48 89 C8                   ; 0223  mov rax, rcx
+:N # ptr_emit (0x226)
+45 85 DB                   ; 0226  test r11d, r11d
+0F 84 %a                   ; 0229  je %a
+4C 29 C8                   ; 022F  sub rax, r9
+:a # ptr_write (0x232)
+4C 89 EA                   ; 0232  mov rdx, r13
+4C 29 D2                   ; 0235  sub rdx, r10
+48 81 EA 00 00 60 00       ; 0238  sub rdx, 0x00600000
+44 89 D1                   ; 023F  mov ecx, r10d
+E8 %S                      ; 0242  call %S
+E9 %B                      ; 0247  jmp %B
+:O # scan_token (0x24C)
+48 89 DE                   ; 024C  mov rsi, rbx
+4C 8B 45 C8                ; 024F  mov r8, [rbp - 56]
+:P # scan_loop (0x253)
+4C 39 C3                   ; 0253  cmp rbx, r8
+0F 83 %b                   ; 0256  jae %b
+0F B6 03                   ; 025C  movzx eax, byte ptr [rbx]
+3C 09                      ; 025F  cmp al, 0x09
+0F 84 %c                   ; 0261  je %c
+3C 0A                      ; 0267  cmp al, 0x0A
+0F 84 %c                   ; 0269  je %c
+3C 0D                      ; 026F  cmp al, 0x0D
+0F 84 %c                   ; 0271  je %c
+3C 20                      ; 0277  cmp al, 0x20
+0F 84 %c                   ; 0279  je %c
+3C 3E                      ; 027F  cmp al, 0x3E
+0F 84 %c                   ; 0281  je %c
+48 FF C3                   ; 0287  inc rbx
+E9 %P                      ; 028A  jmp %P
+:b # scan_eof (0x28F)
+48 89 DA                   ; 028F  mov rdx, rbx
+48 29 F2                   ; 0292  sub rdx, rsi
+31 C0                      ; 0295  xor eax, eax
+C3                         ; 0297  ret
+:c # scan_delim (0x298)
+48 89 DA                   ; 0298  mov rdx, rbx
+48 29 F2                   ; 029B  sub rdx, rsi
+48 FF C3                   ; 029E  inc rbx
+C3                         ; 02A1  ret
+:Q # find_label (0x2A2)
+4C 89 F1                   ; 02A2  mov rcx, r14
+:R # find_loop (0x2A5)
+48 85 C9                   ; 02A5  test rcx, rcx
+0F 84 %f                   ; 02A8  je %f
+48 39 51 18                ; 02AE  cmp [rcx + 24], rdx
+0F 85 %e                   ; 02B2  jne %e
+48 8B 79 10                ; 02B8  mov rdi, [rcx + 16]
+45 31 C9                   ; 02BC  xor r9d, r9d
+:d # cmp_loop (0x2BF)
+49 39 D1                   ; 02BF  cmp r9, rdx
+0F 83 %g                   ; 02C2  jae %g
+42 8A 04 0F                ; 02C8  mov al, [rdi + r9]
+42 3A 04 0E                ; 02CC  cmp al, [rsi + r9]
+0F 85 %e                   ; 02D0  jne %e
+49 FF C1                   ; 02D6  inc r9
+E9 %d                      ; 02D9  jmp %d
+:e # next_node (0x2DE)
+48 8B 09                   ; 02DE  mov rcx, [rcx]
+E9 %R                      ; 02E1  jmp %R
+:f # not_found (0x2E6)
+F9                         ; 02E6  stc
+C3                         ; 02E7  ret
+:g # matched (0x2E8)
+48 8B 41 08                ; 02E8  mov rax, [rcx + 8]
+F8                         ; 02EC  clc
+C3                         ; 02ED  ret
+:S # emit_bytes (0x2EE)
+4C 8B 45 B8                ; 02EE  mov r8, [rbp - 72]
+4C 8B 4D B0                ; 02F2  mov r9, [rbp - 80]
+:T # emit_loop (0x2F6)
+4C 39 CA                   ; 02F6  cmp rdx, r9
+0F 83 %h                   ; 02F9  jae %h
+41 88 04 10                ; 02FF  mov [r8 + rdx], al
+:h # emit_skip (0x303)
+48 C1 E8 08                ; 0303  shr rax, 8
+48 FF C2                   ; 0307  inc rdx
+FF C9                      ; 030A  dec ecx
+0F 85 %T                   ; 030C  jne %T
+C3                         ; 0312  ret
+:U # pass_done (0x313)
+48 83 7D 90 00             ; 0313  cmp qword ptr [rbp - 112], 0
+0F 85 %V                   ; 0318  jne %V
+48 C7 45 90 01 00 00 00    ; 031E  mov qword ptr [rbp - 112], 1
+E9 %A                      ; 0326  jmp %A
+:V # done (0x32B)
+49 81 ED 00 00 60 00       ; 032B  sub r13, 0x00600000
+48 8B 75 C0                ; 0332  mov rsi, [rbp - 64]
+48 8B 46 08                ; 0336  mov rax, [rsi + 8]
+4C 01 E8                   ; 033A  add rax, r13
+48 19 C9                   ; 033D  sbb rcx, rcx
+48 09 C8                   ; 0340  or rax, rcx
+48 89 46 08                ; 0343  mov [rsi + 8], rax
+4C 89 EA                   ; 0347  mov rdx, r13
+31 C0                      ; 034A  xor eax, eax
+E9 %Y                      ; 034C  jmp %Y
+:W # fail_work_full (0x351)
+48 8B 4D 98                ; 0351  mov rcx, [rbp - 104]
+48 C7 01 03 00 00 00       ; 0355  mov qword ptr [rcx], 3
+48 C7 41 08 01 00 00 00    ; 035C  mov qword ptr [rcx + 8], 1
+48 C7 41 18 03 00 00 00    ; 0364  mov qword ptr [rcx + 24], 3
+48 8B 45 A0                ; 036C  mov rax, [rbp - 96]
+48 89 41 20                ; 0370  mov [rcx + 32], rax
+48 83 C0 20                ; 0374  add rax, 32
+48 89 41 28                ; 0378  mov [rcx + 40], rax
+B8 06 00 00 00             ; 037C  mov eax, 6
+31 D2                      ; 0381  xor edx, edx
+E9 %Y                      ; 0383  jmp %Y
+:X # fail_absent (0x388)
+48 8B 4D 98                ; 0388  mov rcx, [rbp - 104]
+48 C7 01 11 00 00 00       ; 038C  mov qword ptr [rcx], 17
+48 C7 41 08 00 00 00 00    ; 0393  mov qword ptr [rcx + 8], 0
+48 C7 41 18 01 00 00 00    ; 039B  mov qword ptr [rcx + 24], 1
+48 2B 75 D0                ; 03A3  sub rsi, [rbp - 48]
+48 89 71 20                ; 03A7  mov [rcx + 32], rsi
+48 89 51 30                ; 03AB  mov [rcx + 48], rdx
+B8 01 00 00 00             ; 03AF  mov eax, 1
+31 D2                      ; 03B4  xor edx, edx
+:Y # epilogue (0x3B6)
+48 83 C4 58                ; 03B6  add rsp, 88
+41 5F                      ; 03BA  pop r15
+41 5E                      ; 03BC  pop r14
+41 5D                      ; 03BE  pop r13
+41 5C                      ; 03C0  pop r12
+5B                         ; 03C2  pop rbx
+5D                         ; 03C3  pop rbp
+C3                         ; 03C4  ret
+
+# The end of the file: 1617 bytes.

@@ -132,6 +132,9 @@ test_part_build_files_problem :: proc(part: Test_Part, held: map[string]bool) ->
 	}
 	for kind in test_part_reads(part) {
 		for module_build in foundation.module_descriptions() {
+			if module_build.target == .Hex0 && kind != .Module_File {
+				continue
+			}
 			path := build_file_of_module(kind, module_build.name)
 			if !held[path] {
 				return fmt.tprintf("the test part %s reads %s, which the test inputs lack", part.name, path)

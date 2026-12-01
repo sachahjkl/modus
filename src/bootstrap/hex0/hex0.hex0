@@ -1,0 +1,166 @@
+# hex0: the bootstrap seed of modus (src/md/features/bootstrap.md).
+#
+# This file is the whole seed. It is the text of a module file in
+# hexadecimal: each pair of hexadecimal digits is one byte of the file,
+# in order. A comment starts at '#' or ';' and ends at the end of its
+# line. Each other byte is not part of the file. The module that this
+# file gives reads this form: given this file, it gives its own bytes.
+#
+# Read it in the order of the file: the header, the table directory, the
+# tables, the string table, then the code. All numbers are little-endian.
+# docs/MODULE_CONTRACT.md, "1. The module file" gives each record, and
+# src/library/modus/contract/module/format.odin gives each field. The
+# second column of each comment is the offset of the first byte of the
+# line in the file; in the code, it is the offset in the code segment.
+#
+# The one export:
+#
+#   hex0(source: Bytes Read, output: Bytes Append, work: Bytes Change) -> Integer
+#
+# It reads the bytes of source, and appends one byte to output for each
+# two hexadecimal digits that are outside a comment. A digit is 0-9, A-F
+# or a-f. It gives the count of the bytes that it appends, also those
+# that do not fit; the count of output grows by that count, and stops at
+# the largest number. A digit without its pair at the end of source is
+# no byte. It writes no byte at or past the capacity of output. It does
+# not touch work.
+
+## The header: 48 bytes
+4D 4F 44 55 4C 45 00 00                         # 0000  magic: the bytes "MODULE", then two zero bytes
+09 00 00 00                                     # 0008  version: 9
+30 00 00 00                                     # 000C  header_size: 48, so the table directory starts at 48
+00 00 00 00 00 00 00 00                         # 0010  must_understand: no feature bit
+01 00 00 00                                     # 0018  machine: 1, X86_64
+08 00 00 00                                     # 001C  table_count: 8 entries in the table directory (None to Strings)
+00 10 00 00 00 00 00 00                         # 0020  memory_size: 4096, one page for the code
+00 00 00 00                                     # 0028  entry_export: 0, the module has no entry
+04                                              # 002C  category: 4, Service: it runs in a call host of its caller
+00                                              # 002D  processes: 0, Any: the module has no entry
+00 00                                           # 002E  subjects: none
+
+## The table directory: 8 entries of 16 bytes (offset: 8, count: 4, record size: 4)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0030  0 None: no table
+B0 00 00 00 00 00 00 00 02 00 00 00 24 00 00 00 # 0040  1 Segments: at 176, 2 records of 36 bytes
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0050  2 Imports: none
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0060  3 Import_Slots: none
+F8 00 00 00 00 00 00 00 02 00 00 00 0C 00 00 00 # 0070  4 Exports: at 248, 2 records of 12 bytes
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0080  5 Rebases: none
+10 01 00 00 00 00 00 00 02 00 00 00 5D 00 00 00 # 0090  6 Functions: at 272, 2 records of 93 bytes
+CA 01 00 00 00 00 00 00 14 00 00 00 01 00 00 00 # 00A0  7 Strings: at 458, 20 bytes
+
+## The table Segments. A record of 36 bytes: the field reserved of a
+## Segment is left out, and a reader reads it as 0.
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 00B0  record 0: the empty record
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 00C0    (continued)
+00 00 00 00                                     # 00D0    (continued)
+DE 01 00 00 00 00 00 00                         # 00D4  record 1: file_offset: 478, the code right after the strings
+8D 00 00 00 00 00 00 00                         # 00DC  file_size: 141 bytes of code
+00 00 00 00 00 00 00 00                         # 00E4  memory_offset: 0
+00 10 00 00 00 00 00 00                         # 00EC  memory_size: 4096, one page
+05 00 00 00                                     # 00F4  flags: Read and Execute (bits 0 and 2); the loader never writes it
+
+## The table Exports. A record of 12 bytes: reserved is left out.
+00 00 00 00 00 00 00 00 00 00 00 00             # 00F8  record 0: the empty record
+00 00 00 00 00 00 00 00                         # 0104  record 1: code_offset: 0, the first byte of the code
+01 00 00 00                                     # 010C  function: 1, the record 1 of the table Functions
+
+## The table Functions. A record of 93 bytes: the fields up to
+## parameter_directions[2]. Each field after them is 0: each parameter is
+## required, the export has no documentation text and no error record.
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0110  record 0: the empty record
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0120    (continued)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0130    (continued)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0140    (continued)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0150    (continued)
+00 00 00 00 00 00 00 00 00 00 00 00 00          # 0160    (continued)
+00 00 00 00 04 00 00 00                         # 016D  record 1: name: "hex0", 4 bytes at 0 of the strings
+00 00 00 00 00 00 00 00                         # 0175  about: no line of help
+04 00 00 00 0A 00 00 00 10 00 00 00             # 017D  parameter_names: "source" at 4, "output" at 10, "work" at 16
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0189  parameter_names of the parameters 4 to 12: none
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0199    (continued)
+00 00 00 00                                     # 01A9    (continued)
+03                                              # 01AD  parameter_count: 3
+01                                              # 01AE  result: 1, Integer: the count of the bytes of the answer
+06 06 06                                        # 01AF  parameters: 6, 6 and 6, Bytes, Bytes and Bytes
+00 00 00 00 00 00 00 00 00                      # 01B2  parameters 4 to 12: none
+06 06 04                                        # 01BB  parameter_name_counts: 6, 6 and 4
+00 00 00 00 00 00 00 00 00                      # 01BE  parameter_name_counts 4 to 12: none
+00 02 01                                        # 01C7  parameter_directions: 0, Read for source; 2, Append for output; 1, Change for work
+
+## The string table: 20 bytes
+68 65 78 30                                     # 01CA  "hex0"
+73 6F 75 72 63 65                               # 01CE  "source"
+6F 75 74 70 75 74                               # 01D4  "output"
+77 6F 72 6B                                     # 01DA  "work"
+
+## The code: 141 bytes, the export hex0, in the call form of
+## docs/MODULE_CONTRACT.md, "4. The call form". rdi holds the address
+## of the table place of source, rsi the one of output, and rdx the one
+## of work: three words each, the address of the bytes, their count and
+## their capacity. The code reads each word of a place once and each byte
+## of source once: the caller can change them during the call. It uses
+## only the registers that a caller does not keep, and no stack.
+##
+##   r8  the next byte of source      r9  the end of source
+##   r10 where the answer starts      r11 the room of output
+##   rdx the count of output          rax the bytes of the answer
+##   rdi the digits of a byte, after a 1 that marks the start
+##   cl  the byte that it reads
+
+#:hex0
+4C 8B 07                ; 0000  mov r8, [rdi]               # the address of source
+4C 8B 4F 08             ; 0003  mov r9, [rdi+8]             # the count of source
+4D 01 C1                ; 0007  add r9, r8                  # the end of source
+4C 8B 16                ; 000A  mov r10, [rsi]              # the address of output
+48 8B 56 08             ; 000D  mov rdx, [rsi+8]            # the count of output
+4C 8B 5E 10             ; 0011  mov r11, [rsi+16]           # the capacity of output
+31 C0                   ; 0015  xor eax, eax                # no byte of the answer yet
+49 29 D3                ; 0017  sub r11, rdx                # the room: the capacity less the count
+4C 0F 42 D8             ; 001A  cmovb r11, rax              # no room when the count passes the capacity
+49 01 D2                ; 001E  add r10, rdx                # the answer starts after the count
+#:pair (0x21)
+BF 01 00 00 00          ; 0021  mov edi, 1                  # a new byte: no digit after the mark
+#:next (0x26)
+4D 39 C8                ; 0026  cmp r8, r9
+73 54                   ; 0029  jae done                    # the end of source
+41 0F B6 08             ; 002B  movzx ecx, byte [r8]
+49 FF C0                ; 002F  inc r8
+80 F9 23                ; 0032  cmp cl, '#'
+74 36                   ; 0035  je comment
+80 F9 3B                ; 0037  cmp cl, ';'
+74 31                   ; 003A  je comment
+80 E9 30                ; 003C  sub cl, '0'
+80 F9 0A                ; 003F  cmp cl, 10
+72 0E                   ; 0042  jb digit                    # 0-9: the value is in cl
+80 C9 20                ; 0044  or cl, 0x20                 # A-F as a-f; 0x11-0x16 and 0x31-0x36 both
+80 E9 31                ; 0047  sub cl, 'a'-'0'             # become 0x31-0x36, then 0-5
+80 F9 06                ; 004A  cmp cl, 6
+73 D7                   ; 004D  jae next                    # not a digit: no part of the file
+80 C1 0A                ; 004F  add cl, 10                  # the value of A-F
+#:digit (0x52)
+C1 E7 04                ; 0052  shl edi, 4
+09 CF                   ; 0055  or edi, ecx                 # the digit after those before it
+81 FF 00 01 00 00       ; 0057  cmp edi, 0x100              # the mark passed bit 8 after two digits
+72 C7                   ; 005D  jb next                     # one digit: read the second
+4C 39 D8                ; 005F  cmp rax, r11
+73 04                   ; 0062  jae counted                 # no room: count the byte, write none
+41 88 3C 02             ; 0064  mov [r10+rax], dil          # the byte of the two digits
+#:counted (0x68)
+48 FF C0                ; 0068  inc rax
+EB B4                   ; 006B  jmp pair
+#:comment (0x6D)
+4D 39 C8                ; 006D  cmp r8, r9
+73 0D                   ; 0070  jae done
+41 8A 08                ; 0072  mov cl, [r8]
+49 FF C0                ; 0075  inc r8
+80 F9 0A                ; 0078  cmp cl, 10                  # the end of the line ends the comment
+75 F0                   ; 007B  jne comment
+EB A7                   ; 007D  jmp next
+#:done (0x7F)
+48 01 C2                ; 007F  add rdx, rax                # the new count of output
+48 19 C9                ; 0082  sbb rcx, rcx                # all ones when the sum passed 64 bits
+48 09 CA                ; 0085  or rdx, rcx                 # so the count stops at the largest number
+48 89 56 08             ; 0088  mov [rsi+8], rdx
+C3                      ; 008C  ret                         # rax: the bytes of the answer
+
+# The end of the file: 619 bytes.

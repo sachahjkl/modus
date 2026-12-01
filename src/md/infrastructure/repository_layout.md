@@ -33,6 +33,7 @@ src/
     <part>/                    a kernel part: a pure package with host tests
   boot/                        the boot program
   runtime/                     the memory procedures in assembly
+  bootstrap/                   the bootstrap seed in commented hexadecimal, and the ported stages of the chain (../features/bootstrap.md)
   library/
     modus/                     the source library `modus`, the public library: the one part that ships
       contract/                what two bodies of code agree on, and nothing else

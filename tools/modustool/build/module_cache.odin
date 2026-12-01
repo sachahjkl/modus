@@ -428,7 +428,7 @@ module_cache_restore_entries :: proc(cache_dir: string, steps: Module_Steps, tab
 // module_cache_restore attempts to restore build's finished outputs from
 // build_cache_folder into the local build folder.
 module_cache_restore :: proc(build: foundation.Module_Description) -> bool {
-	if !build_cache_active() {
+	if build.target == .Hex0 || !build_cache_active() {
 		return false
 	}
 	arena: virtual.Arena
@@ -448,7 +448,7 @@ module_cache_restore :: proc(build: foundation.Module_Description) -> bool {
 // module_cache_store publishes build's finished outputs to build_cache_folder
 // after module_records_write proved its inputs were unchanged.
 module_cache_store :: proc(build: foundation.Module_Description, step: Module_Step) -> bool {
-	if !build_cache_active() {
+	if build.target == .Hex0 || !build_cache_active() {
 		return false
 	}
 	arena: virtual.Arena

@@ -1,0 +1,90 @@
+# module-amd64.hex2: single-RX-segment modus stage module header template for
+# hex2 (src/md/features/bootstrap.md, "The native chain").
+#
+# Analogous to ELF-amd64.hex2 of stage0-posix: concatenate this file before
+# any hex2 or M1 stage body, define :MODULE_end at the end of the code, and
+# hex2 emits a valid version-9 modus stage module with one 64 KiB RX segment,
+# zero writable segments, zero rebases, zero imports, and one export:
+#
+#   stage(source: Bytes Read, output: Bytes Append, work: Bytes Change,
+#         error: ^Error_Record) -> (Call_Outcome, Integer)
+
+:MODULE_base
+## The header: 48 bytes
+4D 4F 44 55 4C 45 00 00                         # magic: "MODULE\0\0"
+09 00 00 00                                     # version: 9
+30 00 00 00                                     # header_size: 48
+00 00 00 00 00 00 00 00                         # must_understand: 0
+01 00 00 00                                     # machine: 1, X86_64
+08 00 00 00                                     # table_count: 8 (None to Strings)
+00 00 01 00 00 00 00 00                         # memory_size: 65536 (16 pages)
+00 00 00 00                                     # entry_export: 0
+04                                              # category: 4, Service
+00                                              # processes: 0, Any
+00 00                                           # subjects: none
+
+## The table directory: 8 entries of 16 bytes
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0 None
+%MODULE_segments>MODULE_base 00 00 00 00 02 00 00 00 24 00 00 00 # 1 Segments
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 2 Imports
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 3 Import_Slots
+%MODULE_exports>MODULE_base 00 00 00 00 02 00 00 00 0C 00 00 00  # 4 Exports
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 5 Rebases
+%MODULE_functions>MODULE_base 00 00 00 00 02 00 00 00 B4 00 00 00 # 6 Functions
+%MODULE_strings>MODULE_base 00 00 00 00 %MODULE_code>MODULE_strings 01 00 00 00 # 7 Strings
+
+:MODULE_segments
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # record 0: empty (36 bytes)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00
+%MODULE_code>MODULE_base 00 00 00 00            # record 1: file_offset
+%MODULE_end>MODULE_code  00 00 00 00            # file_size
+00 00 00 00 00 00 00 00                         # memory_offset: 0
+00 00 01 00 00 00 00 00                         # memory_size: 65536
+05 00 00 00                                     # flags: Read | Execute
+
+:MODULE_exports
+00 00 00 00 00 00 00 00 00 00 00 00             # record 0: empty (12 bytes)
+00 00 00 00 00 00 00 00                         # record 1: code_offset: 0
+01 00 00 00                                     # function: 1
+
+:MODULE_functions
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # record 0: empty (180 bytes)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00
+00 00 00 00 05 00 00 00                         # record 1: name "stage" (0, 5)
+00 00 00 00 00 00 00 00                         # about: none
+05 00 00 00 0B 00 00 00 11 00 00 00             # parameter_names: source (5), output (11), work (17)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # parameter_names[3..11]: none
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00
+03                                              # parameter_count: 3
+01                                              # result: 1, Integer
+06 06 06 00 00 00 00 00 00 00 00 00             # parameters: Bytes, Bytes, Bytes
+06 06 04 00 00 00 00 00 00 00 00 00             # parameter_name_counts: 6, 6, 4
+00 02 01 00 00 00 00 00 00 00 00 00             # parameter_directions: Read, Append, Change
+00 00 00 00 00 00 00 00 00 00 00 00             # parameter_needs: Required
+00 00                                           # reserved
+00 00 00 00 00 00 00 00                         # text_offset, text_count
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # parameter_details[0..11]: 0
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+00 00 00 00                                     # result_detail: 0
+01 00 00 00                                     # error_record: 1
+
+:MODULE_strings
+73 74 61 67 65                                  # "stage"
+73 6F 75 72 63 65                               # "source"
+6F 75 74 70 75 74                               # "output"
+77 6F 72 6B                                     # "work"
+
+:MODULE_code

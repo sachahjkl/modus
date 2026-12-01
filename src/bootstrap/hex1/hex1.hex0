@@ -1,0 +1,257 @@
+# hex1: the single-character label linker of the bootstrap chain
+# (src/md/features/bootstrap.md, "The native chain").
+#
+# Built by hex0 from this commented hexadecimal text. It has one RX segment,
+# zero writable segments, zero rebases, and zero imports: its 256-entry label
+# table lives in the caller-lent work buffer (2048 bytes).
+#
+# The one export:
+#
+#   hex1(source: Bytes Read, output: Bytes Append, work: Bytes Change,
+#        error: ^Error_Record) -> (Call_Outcome, Integer)
+#
+# Syntax (matching stage0-posix AMD64/hex1_AMD64.hex0):
+#   - Comments from '#' or ';' to '\n' or '\r'.
+#   - ':c' defines the single-byte label c at the current output offset.
+#   - '%c' emits the 32-bit little-endian relative offset (label[c] - (ip + 4)).
+#   - Pairs of hex digits (0-9, A-F, a-f) emit one byte. Other bytes are ignored.
+#   - Refuses work.count < 2048 with Argument_Refused and Too_Small (unit Bytes,
+#     argument 3, limit 2048).
+
+## The header: 48 bytes
+4D 4F 44 55 4C 45 00 00                         # 0000  magic: "MODULE\0\0"
+09 00 00 00                                     # 0008  version: 9
+30 00 00 00                                     # 000C  header_size: 48
+00 00 00 00 00 00 00 00                         # 0010  must_understand: 0
+01 00 00 00                                     # 0018  machine: 1, X86_64
+08 00 00 00                                     # 001C  table_count: 8 (None to Strings)
+00 10 00 00 00 00 00 00                         # 0020  memory_size: 4096, one page
+00 00 00 00                                     # 0028  entry_export: 0
+04                                              # 002C  category: 4, Service
+00                                              # 002D  processes: 0, Any
+00 00                                           # 002E  subjects: none
+
+## The table directory: 8 entries of 16 bytes
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0030  0 None
+B0 00 00 00 00 00 00 00 02 00 00 00 24 00 00 00 # 0040  1 Segments: at 176, 2 records of 36 bytes
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0050  2 Imports: none
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0060  3 Import_Slots: none
+F8 00 00 00 00 00 00 00 02 00 00 00 0C 00 00 00 # 0070  4 Exports: at 248, 2 records of 12 bytes
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0080  5 Rebases: none
+10 01 00 00 00 00 00 00 02 00 00 00 B4 00 00 00 # 0090  6 Functions: at 272, 2 records of 180 bytes
+78 02 00 00 00 00 00 00 14 00 00 00 01 00 00 00 # 00A0  7 Strings: at 632, 20 bytes
+
+## The table Segments: 2 records of 36 bytes
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 00B0  record 0: empty
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 00C0    (continued)
+00 00 00 00                                     # 00D0    (continued)
+8C 02 00 00 00 00 00 00                         # 00D4  record 1: file_offset: 652
+86 01 00 00 00 00 00 00                         # 00DC  file_size: 390 bytes of code
+00 00 00 00 00 00 00 00                         # 00E4  memory_offset: 0
+00 10 00 00 00 00 00 00                         # 00EC  memory_size: 4096, one page
+05 00 00 00                                     # 00F4  flags: Read | Execute
+
+## The table Exports: 2 records of 12 bytes
+00 00 00 00 00 00 00 00 00 00 00 00             # 00F8  record 0: empty
+00 00 00 00 00 00 00 00                         # 0104  record 1: code_offset: 0
+01 00 00 00                                     # 010C  function: 1
+
+## The table Functions: 2 records of 180 bytes (includes error_record at +176)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0110  record 0: empty (180 bytes)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0120
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0130
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0140
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0150
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0160
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0170
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0180
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0190
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 01A0
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 01B0
+00 00 00 00                                     # 01C0
+00 00 00 00 04 00 00 00                         # 01C4  record 1: name "hex1" (0, 4)
+00 00 00 00 00 00 00 00                         # 01CC  about: none
+04 00 00 00 0A 00 00 00 10 00 00 00             # 01D4  parameter_names: source (4), output (10), work (16)
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 01E0  parameter_names[3..11]: none
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 01F0
+00 00 00 00                                     # 0200
+03                                              # 0204  parameter_count: 3
+01                                              # 0205  result: 1, Integer
+06 06 06 00 00 00 00 00 00 00 00 00             # 0206  parameters: Bytes, Bytes, Bytes
+06 06 04 00 00 00 00 00 00 00 00 00             # 0212  parameter_name_counts: 6, 6, 4
+00 02 01 00 00 00 00 00 00 00 00 00             # 021E  parameter_directions: Read, Append, Change
+00 00 00 00 00 00 00 00 00 00 00 00             # 022A  parameter_needs: Required
+00 00                                           # 0236  reserved
+00 00 00 00 00 00 00 00                         # 0238  text_offset, text_count
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0240  parameter_details[0..11]: 0
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0250
+00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 0260
+00 00 00 00                                     # 0270  result_detail: 0
+01 00 00 00                                     # 0274  error_record: 1
+
+## The string table: 20 bytes
+68 65 78 31                                     # 0278  "hex1"
+73 6F 75 72 63 65                               # 027C  "source"
+6F 75 74 70 75 74                               # 0282  "output"
+77 6F 72 6B                                     # 0288  "work"
+
+## The code: 390 bytes (0x0186), starting at file offset 0x028C.
+##
+##   rdi = &source, rsi = &output, rdx = &work, rcx = &error_record
+##   r12 = work.address (256 * 8 = 2048 byte label table)
+##   r13 = source.address          r14 = source.end
+##   r15 = &output                 rbx = output.address + output.count
+##   rbp = output room             r10 = pass (0 = first, 1 = second)
+##   r8  = source cursor           r9  = ip (output bytes counted)
+##   edi = nibble accumulator (1 = empty, >= 0x100 = full byte in dil)
+
+#:hex1 (0x000)
+48 8B 42 08             ; 0000  mov rax, [rdx+8]            # work.count
+48 3D 00 08 00 00       ; 0004  cmp rax, 0x800              # need 256 * 8 = 2048 bytes
+73 2B                   ; 000A  jae work_ok
+48 C7 01 03 00 00 00    ; 000C  mov qword [rcx], 3          # kind = Too_Small
+48 C7 41 08 01 00 00 00 ; 0013  mov qword [rcx+8], 1        # unit = Bytes
+48 C7 41 18 03 00 00 00 ; 001B  mov qword [rcx+24], 3       # argument = 3 (work)
+48 89 41 20             ; 0023  mov [rcx+32], rax           # value = work.count
+48 C7 41 28 00 08 00 00 ; 0027  mov qword [rcx+40], 0x800   # limit = 2048
+B8 01 00 00 00          ; 002F  mov eax, 1                  # Argument_Refused
+31 D2                   ; 0034  xor edx, edx                # value = 0
+C3                      ; 0036  ret
+
+#:work_ok (0x037)
+53                      ; 0037  push rbx
+55                      ; 0038  push rbp
+41 54                   ; 0039  push r12
+41 55                   ; 003B  push r13
+41 56                   ; 003D  push r14
+41 57                   ; 003F  push r15
+4C 8B 22                ; 0041  mov r12, [rdx]              # work.address
+4C 8B 2F                ; 0044  mov r13, [rdi]              # source.address
+4C 8B 77 08             ; 0047  mov r14, [rdi+8]            # source.count
+4D 01 EE                ; 004B  add r14, r13                # source.end
+49 89 F7                ; 004E  mov r15, rsi                # &output
+48 8B 1E                ; 0051  mov rbx, [rsi]              # output.address
+48 8B 46 08             ; 0054  mov rax, [rsi+8]            # output.count
+48 8B 6E 10             ; 0058  mov rbp, [rsi+16]           # output.capacity
+31 C9                   ; 005C  xor ecx, ecx
+48 29 C5                ; 005E  sub rbp, rax                # capacity - count
+48 0F 42 E9             ; 0061  cmovb rbp, rcx              # 0 when count > capacity
+48 01 C3                ; 0065  add rbx, rax                # output start after count
+31 C0                   ; 0068  xor eax, eax
+4C 89 E7                ; 006A  mov rdi, r12
+B9 00 01 00 00          ; 006D  mov ecx, 256                # zero 256 * 8 = 2048 bytes
+F3 48 AB                ; 0072  rep stosq
+45 31 D2                ; 0075  xor r10d, r10d              # pass = 0 (first pass)
+
+#:pass_start (0x078)
+4D 89 E8                ; 0078  mov r8, r13                 # cursor = source.address
+45 31 C9                ; 007B  xor r9d, r9d                # ip = 0
+BF 01 00 00 00          ; 007E  mov edi, 1                  # nibble mark = 1
+
+#:next (0x083)
+4D 39 F0                ; 0083  cmp r8, r14
+0F 83 CC 00 00 00       ; 0086  jae pass_done
+41 0F B6 08             ; 008C  movzx ecx, byte [r8]
+49 FF C0                ; 0090  inc r8
+80 F9 23                ; 0093  cmp cl, '#'
+74 4A                   ; 0096  je comment
+80 F9 3B                ; 0098  cmp cl, ';'
+74 45                   ; 009B  je comment
+80 F9 3A                ; 009D  cmp cl, ':'
+74 57                   ; 00A0  je label
+80 F9 25                ; 00A2  cmp cl, '%'
+74 70                   ; 00A5  je pointer
+80 E9 30                ; 00A7  sub cl, '0'
+80 F9 0A                ; 00AA  cmp cl, 10
+72 0E                   ; 00AD  jb digit
+80 C9 20                ; 00AF  or cl, 0x20
+80 E9 31                ; 00B2  sub cl, 'a'-'0'
+80 F9 06                ; 00B5  cmp cl, 6
+73 C9                   ; 00B8  jae next
+80 C1 0A                ; 00BA  add cl, 10
+
+#:digit (0x0BD)
+C1 E7 04                ; 00BD  shl edi, 4
+09 CF                   ; 00C0  or edi, ecx
+81 FF 00 01 00 00       ; 00C2  cmp edi, 0x100
+72 B9                   ; 00C8  jb next
+45 85 D2                ; 00CA  test r10d, r10d
+74 09                   ; 00CD  jz digit_inc
+49 39 E9                ; 00CF  cmp r9, rbp
+73 04                   ; 00D2  jae digit_inc
+42 88 3C 0B             ; 00D4  mov [rbx+r9], dil
+
+#:digit_inc (0x0D8)
+49 FF C1                ; 00D8  inc r9
+BF 01 00 00 00          ; 00DB  mov edi, 1
+EB A1                   ; 00E0  jmp next
+
+#:comment (0x0E2)
+4D 39 F0                ; 00E2  cmp r8, r14
+73 71                   ; 00E5  jae pass_done
+41 8A 08                ; 00E7  mov cl, [r8]
+49 FF C0                ; 00EA  inc r8
+80 F9 0A                ; 00ED  cmp cl, 10                  # '\n'
+74 91                   ; 00F0  je next
+80 F9 0D                ; 00F2  cmp cl, 13                  # '\r'
+74 8C                   ; 00F5  je next
+EB E9                   ; 00F7  jmp comment
+
+#:label (0x0F9)
+4D 39 F0                ; 00F9  cmp r8, r14
+73 5A                   ; 00FC  jae pass_done
+41 0F B6 08             ; 00FE  movzx ecx, byte [r8]
+49 FF C0                ; 0102  inc r8
+45 85 D2                ; 0105  test r10d, r10d
+0F 85 75 FF FF FF       ; 0108  jnz next                    # pass 2 skips definition
+4D 89 0C CC             ; 010E  mov [r12+rcx*8], r9         # table[c] = ip
+E9 6C FF FF FF          ; 0112  jmp next
+
+#:pointer (0x117)
+4D 39 F0                ; 0117  cmp r8, r14
+73 3C                   ; 011A  jae pass_done
+41 0F B6 08             ; 011C  movzx ecx, byte [r8]
+49 FF C0                ; 0120  inc r8
+49 83 C1 04             ; 0123  add r9, 4                   # ip += 4
+45 85 D2                ; 0127  test r10d, r10d
+0F 84 53 FF FF FF       ; 012A  jz next                     # pass 1 only counts
+49 8B 04 CC             ; 0130  mov rax, [r12+rcx*8]        # target
+4C 29 C8                ; 0134  sub rax, r9                 # target - ip
+49 8D 51 FC             ; 0137  lea rdx, [r9-4]             # write offset
+B9 04 00 00 00          ; 013B  mov ecx, 4
+
+#:emit4 (0x140)
+48 39 EA                ; 0140  cmp rdx, rbp
+73 03                   ; 0143  jae emit4_skip
+88 04 13                ; 0145  mov [rbx+rdx], al
+
+#:emit4_skip (0x148)
+48 C1 E8 08             ; 0148  shr rax, 8
+48 FF C2                ; 014C  inc rdx
+FF C9                   ; 014F  dec ecx
+75 ED                   ; 0151  jnz emit4
+E9 2B FF FF FF          ; 0153  jmp next
+
+#:pass_done (0x158)
+45 85 D2                ; 0158  test r10d, r10d
+75 08                   ; 015B  jnz done
+41 FF C2                ; 015D  inc r10d                    # pass = 1 (second pass)
+E9 13 FF FF FF          ; 0160  jmp pass_start
+
+#:done (0x165)
+49 8B 47 08             ; 0165  mov rax, [r15+8]            # old output.count
+4C 01 C8                ; 0169  add rax, r9                 # new count
+48 19 C9                ; 016C  sbb rcx, rcx
+48 09 C8                ; 016F  or rax, rcx                 # saturate at max(u64)
+49 89 47 08             ; 0172  mov [r15+8], rax
+4C 89 CA                ; 0176  mov rdx, r9                 # answer = bytes appended
+31 C0                   ; 0179  xor eax, eax                # outcome = Succeeded
+41 5F                   ; 017B  pop r15
+41 5E                   ; 017D  pop r14
+41 5D                   ; 017F  pop r13
+41 5C                   ; 0181  pop r12
+5D                      ; 0183  pop rbp
+5B                      ; 0184  pop rbx
+C3                      ; 0185  ret
+
+# The end of the file: 1042 bytes.

@@ -555,6 +555,14 @@ read_description_record :: proc(reader: ^Description_Reader) -> (description: Mo
 	if written[.Processes] && description.form != .Process {
 		return {}, reader_fail(reader, .Processes_Form, "processes", fmt.tprintf("%v", description.form))
 	}
+	if description.target == .Hex0 {
+		if description.form != .Callable {
+			return {}, reader_fail(reader, .Form_Placement, "target", fmt.tprintf("target .Hex0 takes the form .Callable only, not .%v", description.form))
+		}
+		if len(description.imports) != 0 || len(description.children) != 0 || len(description.defines) != 0 || description.outside_source.folder != "" {
+			return {}, reader_fail(reader, .Form_Placement, "target", "target .Hex0 takes no imports, children, defines or outside_source")
+		}
+	}
 	category, category_problem := module_category_of_row(description)
 	if category_problem != "" {
 		return {}, reader_fail(reader, .Category_Not_Allowed, "category", category_problem)
@@ -747,10 +755,10 @@ module_descriptions_resolve :: proc(descriptions: []Module_Description) -> (orde
 }
 
 // module_description_folders gives the folder of each module of the
-// system: the kernel, and each folder of each module group.
+// system: the kernel, the bootstrap seed, and each folder of each module group.
 module_description_folders :: proc() -> (folders: []string, ok: bool) {
 	list := make([dynamic]string, context.temp_allocator)
-	append(&list, SOURCE_FOLDER_KERNEL)
+	append(&list, SOURCE_FOLDER_KERNEL, BOOTSTRAP_SEED_FOLDER)
 	starts := MODULE_GROUP_SOURCES
 	for start in starts {
 		group_folder := strings.trim_suffix(start, "/")

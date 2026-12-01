@@ -360,6 +360,8 @@ build_of_hash :: proc "contextless" (recipe_hash: blake3.Hash, checked_mode: pr.
 	policy := remote_cache_prepare_for_principal(caller_principal(), &signer_slot)
 	defer remote_cache_clear_active()
 	export_result = recipes_core.build_registered(&service_state, &service_registry, recipe_hash, checked_mode, &builder_start, policy)
+	// The output of a stage is a view of its memory until the service kept it.
+	stage_build_end()
 	// Collect any unreferenced outputs left by a build, replacement, or Verify disagreement.
 	if export_result.outcome == .Built_Locally || export_result.refusal == .Verify_Disagreement || export_result.refusal == .Builder_Failed || export_result.refusal == .Store_Failed {
 		_ = retention_pass()

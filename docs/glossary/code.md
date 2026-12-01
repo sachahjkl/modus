@@ -1238,11 +1238,21 @@ Do not use: build farm, remote builder (alone), distributed cache.
 
 The bootstrap seed is the one object of the chain of the bootstrap that no recipe made: a program small enough that a reader checks it byte by byte.
 
-In modus, it is the module `hex0`: a pure function that reads commented hexadecimal text in lent memory and writes bytes, with the header and the tables of a module file around about 200 bytes of code. It is the trust root of the system. Each stage after it is the output of a recipe whose builder is the stage before. It is not the random seed of a process.
+In modus, it is the module `hex0`, 619 bytes: a pure function that reads commented hexadecimal text in lent memory and writes bytes, with the header and the tables of a module file around 141 bytes of code. Its source is `src/bootstrap/hex0/hex0.hex0`, and given that source it gives its own bytes. It is the trust root of the system. Each stage after it is the output of a recipe of the stage builder whose stage is the stage before. It is not the random seed of a process.
 
 The design: `src/md/features/bootstrap.md`.
 
 Do not use: seed (for this), bootstrap binary, trusted compiler.
+
+### Stage builder
+
+The stage builder is the builder of the recipes that run one stage of the bootstrap chain: a module whose one export reads a text, uses a lent work buffer, and appends an output.
+
+A recipe of the stage builder names the stage module as its input `stage`, and its other inputs, joined in name order, are the text. The service `recipes` runs the module in a call host with no grant and no clock, lends a zeroed work buffer, and keeps the output as one blob. Its builder hash is a context key. Example: `hex0` on `hex0.hex0` gives `hex0`.
+
+The design: `src/md/features/bootstrap.md`, "The stage form".
+
+Do not use: stage runner, stage0 builder.
 
 ### Toolchain seed
 

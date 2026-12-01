@@ -99,6 +99,8 @@ recipe_refusal_record :: proc "contextless" (refusal: pr.Recipe_Refusal, argumen
 		return errors.error_make(.Over_Limit, .Pages, argument, 0, 0, found)
 	case .Build_Cancelled:
 		return errors.error_make(.Refused, .None, argument, 0, 0, found)
+	case .Not_A_Stage:
+		return errors.error_make(.Bad_Value, .None, argument, 0, 0, found)
 	case .Put_Quota_Reached:
 		return errors.error_make(.Over_Limit, .Objects, argument, 0, 0, found)
 	}
@@ -109,7 +111,7 @@ recipe_refusal_record :: proc "contextless" (refusal: pr.Recipe_Refusal, argumen
 // the one mapping of the exports of the service, beside its record.
 recipe_refusal_outcome :: proc "contextless" (refusal: pr.Recipe_Refusal) -> call_outcome.Call_Outcome {
 	switch refusal {
-	case .None, .Zero_Builder_Hash, .Bad_Output_Kind, .Bad_Build_Mode, .Invalid_Input_Name, .Zero_Input_Hash, .Duplicate_Input, .Bad_Input_Kind, .Nonzero_Padding, .Bad_Head_Value, .Untyped_Hash, .Nested_Input, .Not_A_Recipe, .Unsupported_Argument, .Too_Many_Inputs, .Arguments_Too_Large, .Buffer_Too_Small, .Damaged_Recipe:
+	case .None, .Zero_Builder_Hash, .Bad_Output_Kind, .Bad_Build_Mode, .Invalid_Input_Name, .Zero_Input_Hash, .Duplicate_Input, .Bad_Input_Kind, .Nonzero_Padding, .Bad_Head_Value, .Untyped_Hash, .Nested_Input, .Not_A_Recipe, .Unsupported_Argument, .Too_Many_Inputs, .Arguments_Too_Large, .Buffer_Too_Small, .Damaged_Recipe, .Not_A_Stage:
 		return .Argument_Refused
 	case .Cache_Miss, .Unknown_Recipe, .Builder_Absent, .Input_Absent, .Entry_Absent, .Nothing_To_Compare:
 		return .Nothing_Has_That_Name

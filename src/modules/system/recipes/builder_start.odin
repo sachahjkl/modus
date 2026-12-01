@@ -86,6 +86,14 @@ builder_start_init :: proc "contextless" (ctx: ^system.Context) {
 @(private = "file")
 builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, staging: []u8, user_data: rawptr) -> (payload: []u8, ok: bool) {
 	start := (^recipes_core.Builder_Start)(user_data)
+	if sandbox.builder_hash == pr.stage_builder_hash() {
+		output, stage_refusal := stage_builder_invoke(sandbox)
+		if stage_refusal != .None {
+			start.refusal = stage_refusal
+			return nil, false
+		}
+		return output, true
+	}
 	length, refusal := build_run(sandbox, staging)
 	if refusal != .None {
 		start.refusal = refusal
@@ -206,7 +214,6 @@ HEX_DIGITS := "0123456789abcdef"
 
 // hash_hex gives the name of an object of the place of the objects: the
 // 64 lowercase hexadecimal digits of its hash.
-@(private = "file")
 hash_hex :: proc "contextless" (hash: blake3.Hash) -> (text: [2 * blake3.HASH_SIZE]u8) {
 	for byte_value, index in hash {
 		text[2 * index] = HEX_DIGITS[byte_value >> 4]
@@ -234,7 +241,6 @@ objects_tree_read :: proc "contextless" (hash: blake3.Hash, into: []u8, data: ra
 
 // boot_image_module_of_hash returns the verified bytes of a boot-image module
 // whose BLAKE3 hash equals hash, or (nil, false) when absent or damaged.
-@(private = "file")
 boot_image_module_of_hash :: proc "contextless" (hash: blake3.Hash) -> (bytes: []u8, found: bool) {
 	if builder_image == nil {
 		return nil, false

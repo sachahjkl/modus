@@ -24,6 +24,13 @@ SOURCE_FOLDER_INTERNAL :: SOURCE_FOLDER_LIBRARY + "/" + INTERNAL_LIBRARY_NAME //
 // SOURCE_FOLDERS: each reader of that list reads Odin sources, and this
 // folder has none; the C files reach the build through the flake.
 SOURCE_FOLDER_OUTSIDE :: "src/outside"
+// The bootstrap seed in commented hexadecimal, and the ported stages of
+// the native chain (src/md/features/bootstrap.md). It is not in
+// SOURCE_FOLDERS: each reader of that list reads Odin sources, and this
+// folder has none.
+SOURCE_FOLDER_BOOTSTRAP :: "src/bootstrap"
+BOOTSTRAP_SEED_FOLDER :: SOURCE_FOLDER_BOOTSTRAP + "/hex0"
+
 // The programs of the system that run inside a guest of Linux, not on
 // modus: the init of a guest build (src/md/features/guest_build_image.md).
 // The check of the imports reads them with the rule of a source of the

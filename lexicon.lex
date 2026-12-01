@@ -15,7 +15,7 @@ let
   ],
   holds_a_description = (folder) => any(entries(subtree(here(), folder)), (file) => file = "module.lex"),
   folders = flat_map([
-    ["src/modulus"],
+    ["src/modulus", "src/bootstrap/hex0"],
     flat_map(groups, (group) => map(entries(subtree(here(), group)), (name) => group + "/" + name))
   ], (list) => list)
     |> filter(holds_a_description),

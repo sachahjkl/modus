@@ -216,7 +216,12 @@ site_reference_read :: proc(site: ^Site) -> bool {
 	// build writes into the module, read from the same source.
 	modules := make([dynamic]Site_Module, context.temp_allocator)
 	for module_build in foundation.module_descriptions() {
-		description := build.describe_package(module_build.source) or_return
+		description: build.Source_Description
+		if module_build.target == .Hex0 {
+			description = build.bootstrap_seed_source_description(module_build.about) or_return
+		} else {
+			description = build.describe_package(module_build.source) or_return
+		}
 		kind := module_build.form == .Process ? "entry" : "module"
 		append(&modules, Site_Module{build = module_build, kind = kind, page = site_module_page(module_build.name), description = description})
 	}

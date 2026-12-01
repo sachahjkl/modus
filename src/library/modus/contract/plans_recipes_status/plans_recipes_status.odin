@@ -216,11 +216,12 @@ Recipe_Refusal :: enum u8 {
 	Input_Too_Large       = 35, // The inputs of one build hold more objects than builder.MAX_INPUT_OBJECTS, or a tree nested deeper than the bound.
 	Output_Too_Large      = 36, // The output passes the size bound of the recipe.
 	Builder_Busy          = 37, // The guest builds that the service holds are as many as it runs and queues: a build waits for room.
-	Memory_Past_Bound     = 38, // The guest build needs more memory than the budget of the service has left.
+	Memory_Past_Bound     = 38, // The build needs more memory than the budget of the service has left: a guest, or the memory of a stage.
 	Put_Quota_Reached     = 39, // The principal put as many objects in the hour as a principal may keep while no recipe names them.
 	Build_Cancelled       = 40, // The principal that queued the guest build cancelled it.
 	Nothing_To_Compare    = 41, // The mode Verify found no signed realisation of a cache, so a local build has nothing to be compared with.
 	Entry_Absent          = 42, // The output of a recipe that an input or the builder names has no file of the entry name.
+	Not_A_Stage           = 43, // A recipe of the stage builder has no input "stage", or that input is not a module of the stage form.
 }
 
 Recipe_Refusal_Word :: distinct u64
@@ -271,6 +272,7 @@ RECIPE_REFUSAL_NAMES := [Recipe_Refusal]string {
 	.Build_Cancelled       = "Build_Cancelled",
 	.Nothing_To_Compare    = "Nothing_To_Compare",
 	.Entry_Absent          = "Entry_Absent",
+	.Not_A_Stage           = "Not_A_Stage",
 }
 
 // recipe_refusal_of_word is the one border of a refusal word that crosses

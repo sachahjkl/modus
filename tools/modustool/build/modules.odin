@@ -363,6 +363,8 @@ odin_module_compile_command :: proc(options: Odin_Compile_Options) -> [dynamic]s
 		if options.library {
 			append(&compile, "-no-entry-point")
 		}
+	case .Hex0:
+		// A hex0 seed is built from commented hexadecimal, never compiled by Odin.
 	}
 	switch options.optimization {
 	case .Speed:
@@ -634,6 +636,9 @@ build_module :: proc(build: foundation.Module_Description) -> bool {
 // defined. So the linked file is the same for every file of an import,
 // and the build key of this step holds none (incremental_build.odin).
 module_compile :: proc(build: foundation.Module_Description) -> bool {
+	if build.target == .Hex0 {
+		return true
+	}
 	if build.form == .Kernel && build.target != .Freestanding {
 		fmt.eprintfln("modustool: %s: a kernel module compiles only with target freestanding", build.name)
 		return false
@@ -800,6 +805,9 @@ module_objects_link :: proc(folder: string, objects: string, export_names: []str
 // It is the one step that reads the file of an import: for its hash, and
 // for the number of each export that an import slot names. It runs no compiler.
 module_convert :: proc(build: foundation.Module_Description) -> bool {
+	if build.target == .Hex0 {
+		return bootstrap_seed_write()
+	}
 	description := describe_package_for_target(build.source, build.target, build.form == .Library) or_return
 	description.about = build.about
 	// The category of the row, from the row itself and never from its name:
@@ -1026,6 +1034,14 @@ test_descriptions :: proc() -> bool {
 		// keeps peak memory bounded across the full module set.
 		free_all(context.temp_allocator)
 		file := foundation.read_file(foundation.module_path(build.name)) or_return
+		if build.target == .Hex0 {
+			source := foundation.read_file(BOOTSTRAP_SEED_SOURCE) or_return
+			if problem := bootstrap_seed_check(source, file); problem != "" {
+				fmt.eprintfln("modustool: test failed: %s: %s", build.name, problem)
+				return false
+			}
+			continue
+		}
 		described := describe_package(build.source) or_return
 		sources := module_sources(build) or_return
 		facts := module_facts(build, sources) or_return

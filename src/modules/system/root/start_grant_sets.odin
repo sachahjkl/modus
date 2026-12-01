@@ -632,6 +632,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// through c_compiler and assemble from the boot image and validates
 	// freestanding sqlite, lua, and zstd modules from its private store.
 	{name = "bootstrap_probe", scope = .Session, grants = {.Store, .Image}, terms = {store_blocks = 4096}},
+	{name = "bootstrap_chain", scope = .Session, grants = {.Store, .Connect, .Image, .Acts_For_Principal}, terms = {callable = {0 = "recipes"}, store_blocks = 256}},
 	// The writer of the test of the record output log: its end comes in
 	// its context before its first instruction, and it needs no grant. Its
 	// log budget holds 0 records (budgets.odin).

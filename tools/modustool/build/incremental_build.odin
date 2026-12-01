@@ -54,7 +54,7 @@ OPTIMIZATION_CHANGED_REASON :: "the optimization mode changed"
 // hashes each of their files once, before the first compiler starts. A
 // file outside them (the libraries of the compiler) is hashed at its first
 // use.
-INPUT_FOLDERS :: [?]string{foundation.SOURCE_FOLDER_BOOT, foundation.SOURCE_FOLDER_KERNEL, foundation.SOURCE_FOLDER_MODULES, foundation.RESOURCE_FOLDER, foundation.SOURCE_FOLDER_RUNTIME, foundation.SOURCE_FOLDER_PUBLIC, foundation.SOURCE_FOLDER_INTERNAL, foundation.TOOL_SOURCE_FOLDER}
+INPUT_FOLDERS :: [?]string{foundation.SOURCE_FOLDER_BOOT, foundation.SOURCE_FOLDER_KERNEL, foundation.SOURCE_FOLDER_MODULES, foundation.SOURCE_FOLDER_BOOTSTRAP, foundation.RESOURCE_FOLDER, foundation.SOURCE_FOLDER_RUNTIME, foundation.SOURCE_FOLDER_PUBLIC, foundation.SOURCE_FOLDER_INTERNAL, foundation.TOOL_SOURCE_FOLDER}
 
 // The threads that read and hash files at once. A thread holds one whole
 // file in memory, and a boot volume is 64 MiB.
@@ -1237,6 +1237,19 @@ module_steps_of :: proc(build: foundation.Module_Description) -> (steps: Module_
 // made its linked file: only the checks that compare two whole builds
 // read them.
 module_step_of_build :: proc(build: foundation.Module_Description) -> (step: Module_Step, reason: string) {
+	if build.target == .Hex0 {
+		if build_whole {
+			return .Converted, "a whole build"
+		}
+		if existing, read_error := os.read_entire_file(foundation.module_path(build.name), context.temp_allocator); read_error == nil {
+			if source, source_error := os.read_entire_file(BOOTSTRAP_SEED_SOURCE, context.temp_allocator); source_error == nil {
+				if slice.equal(existing, hex0_text_bytes(source, context.temp_allocator)) {
+					return .Kept, ""
+				}
+			}
+		}
+		return .Converted, "the bootstrap seed changed"
+	}
 	if build_whole {
 		return .Built, "a whole build"
 	}
@@ -1255,6 +1268,9 @@ module_step_of_build :: proc(build: foundation.Module_Description) -> (step: Mod
 // of the compiler, or with an input that changed during the build, no
 // record of the conversion stays: the next build runs a step again.
 module_records_write :: proc(build: foundation.Module_Description, step: Module_Step) -> bool {
+	if build.target == .Hex0 {
+		return true
+	}
 	// Release hashed output files (.ll, .o, .elf, .module, .debug) back to the
 	// OS after each module's record is written so cold builds stay bounded.
 	arena: virtual.Arena

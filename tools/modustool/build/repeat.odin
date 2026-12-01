@@ -31,16 +31,21 @@ Build_Output :: struct {
 	path: string,
 }
 
-// The outputs of one module: the module, the LLVM IR that Odin wrote, the
-// object that llc made from it, and its debug object.
-module_build_outputs :: proc(build: foundation.Module_Description) -> [4]Build_Output {
-	folder := fmt.aprintf("%s/%s", foundation.MODULE_BUILD_FOLDER, build.name)
-	return {
-		{kind = "module", path = fmt.aprintf("%s/%s.module", foundation.MODULE_BUILD_FOLDER, build.name)},
-		{kind = "LLVM IR", path = fmt.aprintf("%s/%s.ll", folder, build.name)},
-		{kind = "object", path = fmt.aprintf("%s/objects/%s.o", folder, build.name)},
-		{kind = "debug object", path = fmt.aprintf("%s/%s.debug", foundation.MODULE_BUILD_FOLDER, build.name)},
+// The outputs of one module: the module, and for an Odin module its LLVM IR,
+// object and debug object.
+module_build_outputs :: proc(build: foundation.Module_Description) -> []Build_Output {
+	if build.target == .Hex0 {
+		out := make([]Build_Output, 1, context.temp_allocator)
+		out[0] = {kind = "module", path = fmt.aprintf("%s/%s.module", foundation.MODULE_BUILD_FOLDER, build.name)}
+		return out
 	}
+	folder := fmt.aprintf("%s/%s", foundation.MODULE_BUILD_FOLDER, build.name)
+	out := make([]Build_Output, 4, context.temp_allocator)
+	out[0] = {kind = "module", path = fmt.aprintf("%s/%s.module", foundation.MODULE_BUILD_FOLDER, build.name)}
+	out[1] = {kind = "LLVM IR", path = fmt.aprintf("%s/%s.ll", folder, build.name)}
+	out[2] = {kind = "object", path = fmt.aprintf("%s/objects/%s.o", folder, build.name)}
+	out[3] = {kind = "debug object", path = fmt.aprintf("%s/%s.debug", foundation.MODULE_BUILD_FOLDER, build.name)}
+	return out
 }
 
 // The outputs of the boot program: the program, and the object that Odin made.
@@ -202,8 +207,10 @@ run_repeat :: proc(args: []string) -> int {
 	if !foundation.reset_folder(DIFFERENT_BUILDS_FOLDER) {
 		return foundation.EXIT_FAILURE
 	}
-	results: [4]Distinct_Results
-	for output, index in module_build_outputs(build) {
+	outputs := module_build_outputs(build)
+	results := make([]Distinct_Results, len(outputs))
+	defer delete(results)
+	for output, index in outputs {
 		results[index] = {owner = build.name, output = output}
 	}
 	for number in 1 ..= count {

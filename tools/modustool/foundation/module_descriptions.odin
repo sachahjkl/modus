@@ -15,6 +15,7 @@ import module "modus:contract/module"
 Module_Target :: enum u8 {
 	Freestanding = 0, // -target:freestanding_amd64_sysv, -no-entry-point, -default-to-nil-allocator.
 	Modus        = 1, // -target:modus_amd64, -no-crt, base:runtime and core: on modus.
+	Hex0         = 2, // Commented hexadecimal source (<name>.hex0), built by the seed reader and checked on itself.
 }
 
 // Menu_Presence says whether the start menu lists a module of a category
@@ -44,6 +45,12 @@ MODULE_GROUP_CATEGORIES :: [Module_Group][]module.Module_Category {
 module_category_of_row :: proc(row: Module_Description) -> (category: module.Module_Category, problem: string) {
 	group, found := module_group_of_source(row.source)
 	if !found {
+		if row.target == .Hex0 {
+			if row.category != .Service {
+				return .None, fmt.tprintf("the bootstrap seed %s states the category %v: a bootstrap seed has the category Service", row.name, row.category)
+			}
+			return .Service, ""
+		}
 		if row.category != .None {
 			return .None, fmt.tprintf("the module %s is in no module group and states the category %v: only a module of a group has one", row.name, row.category)
 		}
@@ -147,6 +154,9 @@ module_in_a_boot_image :: proc(build: Module_Description) -> bool {
 // disk holds, as a process of the system loads it. A kernel and a module
 // of a host test do not.
 module_links_the_system_library :: proc(build: Module_Description) -> bool {
+	if build.target == .Hex0 {
+		return false
+	}
 	switch build.placement {
 	case .Boot_Images, .Data_Disk:
 		return true

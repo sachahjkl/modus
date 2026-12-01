@@ -113,6 +113,8 @@ module_description_apply_target :: proc(description: ^Source_Description, target
 	switch target {
 	case .Freestanding:
 		return ""
+	case .Hex0:
+		return "target hex0 is not an Odin package"
 	case .Modus:
 		if library {
 			return ""

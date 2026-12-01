@@ -117,6 +117,8 @@ outside_module_source_has_a_place :: proc(path, module_folder, library_folder, c
 			return true
 		case .Modus:
 			return true
+		case .Hex0:
+			return false
 		}
 	}
 	return false

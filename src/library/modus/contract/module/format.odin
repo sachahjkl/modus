@@ -5,7 +5,9 @@
 //   Header
 //   table directory   one Table_Entry per Table_Kind
 //   tables            flat records
-//   segment data      each segment starts on a page boundary of the file
+//   segment data      the bytes of each segment; the writer of the tool puts
+//                     each on a page of the file, and a loader copies a
+//                     segment, so no reader needs that alignment
 //
 // All numbers are little-endian. An all-zero record is valid (ZII).
 // Record 0 of an indexed table is the empty record, so index 0 means "none".
@@ -213,7 +215,7 @@ Segment_Flags :: bit_set[Segment_Flag;u32]
 // .Execute}`, `memory_offset = 0`; its data a segment with `{.Read, .Write}`
 // after it.
 Segment :: struct {
-	file_offset:   u64, // Where the bytes start in the file: a multiple of PAGE_SIZE.
+	file_offset:   u64, // Where the bytes start in the file. The writer of the tool gives a multiple of PAGE_SIZE; a loader copies the bytes and needs none.
 	file_size:     u64, // The bytes in the file: at most memory_size.
 	memory_offset: u64, // From the base of the module in memory.
 	memory_size:   u64, // The bytes of addresses of the segment.

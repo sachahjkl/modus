@@ -362,8 +362,9 @@
 
     # Unpatched upstream stage0-posix 1.9.1 archive for the reference run of
     # Stage 3 of the bootstrap (hex0-seed through M1 and M2-Planet on the
-    # host, src/md/features/bootstrap.md). Scoped to the default shell and the
-    # tool unit tests so unrelated derivations keep their store hashes.
+    # host, src/md/features/bootstrap.md) and the bootstrap_chain machine test
+    # part. Scoped to the default shell, tool unit tests, and bootstrap_chain
+    # so unrelated derivations keep their store hashes.
     stage0PosixSource = pkgs.stdenvNoCC.mkDerivation {
       name = "stage0-posix-1.9.1-source";
       src = pkgs.fetchurl {
@@ -895,7 +896,8 @@
         // guestImages
         // firmware
         // outsideSources
-        // lib.optionalAttrs (part == "bootstrap") cProgramSources);
+        // lib.optionalAttrs (part == "bootstrap") cProgramSources
+        // lib.optionalAttrs (part == "bootstrap_chain") stage0PosixSources);
     testParts = lib.genAttrs testPartNames machineTestPart;
 
     # The names of the pictures of docs/screenshots, not their bytes: the

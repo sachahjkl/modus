@@ -167,6 +167,7 @@ catalog_tree_of :: proc(t: ^testing.T, name: string, descriptions: []string) -> 
 		write(folder, fmt.tprintf("src/modules/%s/notes/README", group), "no module\n")
 	}
 	write(folder, "src/modulus/module.lex", "{ name = \"kernel\", about = \"The kernel\", form = .Kernel, placement = .Boot_Volume }\n")
+	write(folder, "src/bootstrap/hex0/module.lex", "{ name = \"hex0\", about = \"The bootstrap seed\", form = .Callable, category = .Service, target = .Hex0 }\n")
 	for description, index in descriptions {
 		write(folder, fmt.tprintf("src/modules/system/m%d/module.lex", index), description)
 		write(folder, fmt.tprintf("src/modules/system/m%d/main.odin", index), fmt.tprintf("package m%d\n", index))

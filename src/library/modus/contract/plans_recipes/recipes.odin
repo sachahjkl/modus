@@ -96,6 +96,7 @@ recipe_refusal_words := [Recipe_Refusal]string {
 	.Build_Cancelled       = "the principal cancelled the build",
 	.Nothing_To_Compare    = "no cache has a signed realisation to compare with a local build",
 	.Entry_Absent          = "the output of a recipe that an input names has no file of that name",
+	.Not_A_Stage           = "the input stage is absent or is not a module of the stage form",
 }
 
 // Closed set of commands accepted on the recipes service ring.
