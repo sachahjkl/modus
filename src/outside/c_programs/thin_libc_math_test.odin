@@ -142,7 +142,7 @@ thin_libc_elementary_functions_match_the_host_within_their_bound :: proc(t: ^tes
 		inputs := elementary_inputs(function.operation, &generator)
 		for pair in inputs {
 			expected := function.reference(pair[0], pair[1])
-			found := u64(call(loaded, "call_math", i64(function.operation), i64(transmute(u64)pair[0]), i64(transmute(u64)pair[1])))
+			found := math_bits(loaded, function.operation, transmute(u64)pair[0], transmute(u64)pair[1])
 			special := expected == 0 || expected != expected || math.is_inf(expected)
 			distance := units_in_last_place(expected, found)
 			passed := special_result_matches(expected, found) if special else distance <= function.bound
@@ -171,16 +171,16 @@ thin_libc_log10_rounds_correctly_where_the_host_does_not :: proc(t: ^testing.T) 
 	// The correct roundings, from log10 at 300 bits of mpmath.
 	cases := [?][2]u64{{0x3fe20988644cb9c8, 0xbfcfde93410ab973}, {0x3fefffff79b41f0f, 0xbe7d297f29e114e2}}
 	for pair in cases {
-		testing.expect_value(t, u64(call(loaded, "call_math", i64(Math_Operation.Log10), i64(pair[0]), 0)), pair[1])
+		testing.expect_value(t, math_bits(loaded, .Log10, pair[0], 0), pair[1])
 	}
 	// Exact powers of ten and of two give exact logarithms.
 	ten := f64(1)
 	for exponent in 0 ..= 22 {
-		testing.expect_value(t, transmute(f64)u64(call(loaded, "call_math", i64(Math_Operation.Log10), i64(transmute(u64)ten), 0)), f64(exponent))
+		testing.expect_value(t, transmute(f64)math_bits(loaded, .Log10, transmute(u64)ten, 0), f64(exponent))
 		ten *= 10
 	}
 	for exponent in -1074 ..= 1023 {
-		testing.expect_value(t, transmute(f64)u64(call(loaded, "call_math", i64(Math_Operation.Log2), i64(transmute(u64)math.ldexp(f64(1), exponent)), 0)), f64(exponent))
+		testing.expect_value(t, transmute(f64)math_bits(loaded, .Log2, transmute(u64)math.ldexp(f64(1), exponent), 0), f64(exponent))
 	}
 }
 
@@ -192,7 +192,7 @@ thin_libc_pow_follows_annex_f_and_gives_exact_powers :: proc(t: ^testing.T) {
 	}
 	defer unload_module(loaded)
 	pow_of :: proc(loaded: Loaded_Module, x, y: f64) -> u64 {
-		return u64(call(loaded, "call_math", i64(Math_Operation.Pow), i64(transmute(u64)x), i64(transmute(u64)y)))
+		return math_bits(loaded, .Pow, transmute(u64)x, transmute(u64)y)
 	}
 	nan := math.nan_f64()
 	infinity := math.inf_f64(1)

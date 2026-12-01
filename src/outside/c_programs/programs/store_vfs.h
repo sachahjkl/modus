@@ -3,11 +3,14 @@
 #ifndef STORE_VFS_H
 #define STORE_VFS_H
 
+#include <stddef.h>
+#include <stdint.h>
+
 #include "sqlite3_vfs_interface.h"
 
-// Format properties: 8 internal file slots, 64-byte internal file names, and
-// 4096-byte sectors matching the storage block size.
-#define STORE_VFS_SLOT_LIMIT 8
+// Format properties: 64-byte file names (the field name of a Store_Slot row
+// of c_programs.manifest), and 4096-byte sectors matching the storage block
+// size.
 #define STORE_VFS_NAME_LIMIT 64 // With the terminating zero.
 #define STORE_VFS_SECTOR_SIZE 4096
 
@@ -29,22 +32,36 @@ typedef enum Store_Vfs_Access {
 
 typedef struct Store_Vfs_File Store_Vfs_File;
 
-// One file of the store: a fixed region of the lent bytes.
+// One file of the store: a fixed region of the lent data bytes. The row has
+// no address, only an offset, so the slots and the data are the disk of the
+// store from one call to the next, wherever the caller maps them (the record
+// Store_Slot of c_programs.manifest). The last four fields belong to one run:
+// store_vfs_store_attach sets them to zero.
 typedef struct Store_Vfs_Slot {
   char name[STORE_VFS_NAME_LIMIT];
-  unsigned char *bytes;
+  uint64_t offset; // Of the first byte of the file in the data bytes.
   sqlite3_int64 capacity;
   sqlite3_int64 size;
-  int exists;
-  int open_count;
-  int shared_count;       // Open files of the slot at SHARED or above.
-  Store_Vfs_File *writer; // The one file at RESERVED or above, or 0.
+  uint8_t exists;
+  uint8_t writer_lock_level; // The Store_Vfs_Lock_Level of the writer.
+  uint8_t reserved[2];
+  uint32_t open_count;
+  uint32_t shared_count; // Open files of the slot at SHARED or above.
+  uint32_t reserved_after_counts;
+  uint64_t writer; // The number of the one file at RESERVED or above, or 0.
 } Store_Vfs_Slot;
+_Static_assert(sizeof(Store_Vfs_Slot) == 112U, "Store_Vfs_Slot size");
+_Static_assert(offsetof(Store_Vfs_Slot, offset) == 64U, "Store_Vfs_Slot offset");
+_Static_assert(offsetof(Store_Vfs_Slot, exists) == 88U, "Store_Vfs_Slot exists");
+_Static_assert(offsetof(Store_Vfs_Slot, open_count) == 92U, "Store_Vfs_Slot open_count");
+_Static_assert(offsetof(Store_Vfs_Slot, writer) == 104U, "Store_Vfs_Slot writer");
 
 typedef struct Store_Vfs_Store {
-  Store_Vfs_Slot slots[STORE_VFS_SLOT_LIMIT];
-  int slot_count;
+  Store_Vfs_Slot *slots;
+  uint64_t slot_count;
+  unsigned char *data;
   unsigned int temporary_count;
+  uint64_t file_count; // The number of the last file that an open made.
   unsigned long long random_state;
 } Store_Vfs_Store;
 
@@ -52,17 +69,19 @@ struct Store_Vfs_File {
   sqlite3_file base; // First: SQLite sees a Store_Vfs_File as a sqlite3_file.
   Store_Vfs_Store *store;
   Store_Vfs_Slot *slot;
+  uint64_t number; // From 1, in the order of the opens of the run.
   Store_Vfs_Lock_Level lock_level;
   int read_only;
   int delete_on_close;
 };
 
-// Splits the lent bytes into slots of the given capacities, in order. A file
-// that SQLite creates takes the first free slot, so the first capacity is the
-// one of the main database. Returns SQLITE_OK, or SQLITE_MISUSE when the
-// capacities do not fit the bytes or the count is past the limit.
-int store_vfs_store_init(Store_Vfs_Store *store, unsigned char *bytes, sqlite3_int64 byte_count,
-                         const sqlite3_int64 *capacities, int slot_count, unsigned long long random_seed);
+// Makes a store over slot rows and the data bytes that the caller checked:
+// each row names bytes inside the data, and no two rows overlap. No file is
+// open at the start of a run: the open counts, the shared counts and the
+// writer of each row become 0. A file that SQLite creates takes the first
+// free slot, so the first row is the one of the main database.
+void store_vfs_store_attach(Store_Vfs_Store *store, Store_Vfs_Slot *slots, uint64_t slot_count, unsigned char *data,
+                            unsigned long long random_seed);
 
 // Fills a VFS whose files are the slots of the store.
 sqlite3_vfs *store_vfs_make(sqlite3_vfs *vfs, Store_Vfs_Store *store, const char *name);

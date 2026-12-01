@@ -45,38 +45,35 @@ static int access_of_word(int word, Store_Vfs_Access *access) {
   return 0;
 }
 
-int store_vfs_store_init(Store_Vfs_Store *store, unsigned char *bytes, sqlite3_int64 byte_count,
-                         const sqlite3_int64 *capacities, int slot_count, unsigned long long random_seed) {
-  if (!store)
-    return SQLITE_MISUSE;
+void store_vfs_store_attach(Store_Vfs_Store *store, Store_Vfs_Slot *slots, uint64_t slot_count, unsigned char *data,
+                            unsigned long long random_seed) {
   memset(store, 0, sizeof *store);
-  if (!bytes || !capacities || slot_count <= 0 || slot_count > STORE_VFS_SLOT_LIMIT || byte_count < 0)
-    return SQLITE_MISUSE;
-  sqlite3_int64 used = 0;
-  for (int index = 0; index < slot_count; index++) {
-    if (capacities[index] <= 0 || capacities[index] > byte_count - used)
-      return SQLITE_MISUSE;
-    store->slots[index].bytes = bytes + used;
-    store->slots[index].capacity = capacities[index];
-    used += capacities[index];
-  }
+  store->slots = slots;
   store->slot_count = slot_count;
+  store->data = data;
+  for (uint64_t index = 0; index < slot_count; index++) {
+    slots[index].writer_lock_level = STORE_VFS_LOCK_NONE;
+    slots[index].open_count = 0;
+    slots[index].shared_count = 0;
+    slots[index].writer = 0;
+  }
   // xorshift has one fixed point, 0: a zero seed takes another constant.
   store->random_state = random_seed ? random_seed : 0x9e3779b97f4a7c15ULL;
-  return SQLITE_OK;
 }
 
 static Store_Vfs_Store *store_of(sqlite3_vfs *vfs) { return (Store_Vfs_Store *)vfs->pAppData; }
 
+static unsigned char *bytes_of(Store_Vfs_Store *store, Store_Vfs_Slot *slot) { return store->data + slot->offset; }
+
 static Store_Vfs_Slot *slot_named(Store_Vfs_Store *store, const char *name) {
-  for (int index = 0; index < store->slot_count; index++)
+  for (uint64_t index = 0; index < store->slot_count; index++)
     if (store->slots[index].exists && strcmp(store->slots[index].name, name) == 0)
       return &store->slots[index];
   return 0;
 }
 
 static Store_Vfs_Slot *free_slot(Store_Vfs_Store *store) {
-  for (int index = 0; index < store->slot_count; index++)
+  for (uint64_t index = 0; index < store->slot_count; index++)
     if (!store->slots[index].exists)
       return &store->slots[index];
   return 0;
@@ -84,14 +81,15 @@ static Store_Vfs_Slot *free_slot(Store_Vfs_Store *store) {
 
 // A deleted file leaves zeros: the bytes of the store are a function of the
 // files that exist, so two runs give one image of the store.
-static void slot_clear(Store_Vfs_Slot *slot) {
-  if (slot->bytes && slot->size > 0)
-    memset(slot->bytes, 0, (size_t)slot->size);
+static void slot_clear(Store_Vfs_Store *store, Store_Vfs_Slot *slot) {
+  if (slot->size > 0)
+    memset(bytes_of(store, slot), 0, (size_t)slot->size);
   memset(slot->name, 0, sizeof slot->name);
   slot->size = 0;
   slot->exists = 0;
   slot->shared_count = 0;
   slot->writer = 0;
+  slot->writer_lock_level = STORE_VFS_LOCK_NONE;
 }
 
 static Store_Vfs_File *file_of(sqlite3_file *file) { return (Store_Vfs_File *)file; }
@@ -106,22 +104,21 @@ static int file_close(sqlite3_file *base) {
   Store_Vfs_Slot *slot = file->slot;
   slot->open_count--;
   if (file->delete_on_close && slot->open_count == 0)
-    slot_clear(slot);
+    slot_clear(file->store, slot);
   file->base.pMethods = 0;
   return SQLITE_OK;
 }
 
 // SQLite asks for zeros past the end of a file, and SQLITE_IOERR_SHORT_READ.
 static int file_read(sqlite3_file *base, void *destination, int amount, sqlite3_int64 offset) {
-  Store_Vfs_Slot *slot = file_of(base)->slot;
+  Store_Vfs_File *file = file_of(base);
+  Store_Vfs_Slot *slot = file->slot;
   if (amount < 0 || offset < 0 || !destination)
-    return SQLITE_IOERR_READ;
-  if (slot->size > 0 && !slot->bytes)
     return SQLITE_IOERR_READ;
   sqlite3_int64 available = offset < slot->size ? slot->size - offset : 0;
   sqlite3_int64 taken = available < amount ? available : amount;
   if (taken > 0)
-    memcpy(destination, slot->bytes + offset, (size_t)taken);
+    memcpy(destination, bytes_of(file->store, slot) + offset, (size_t)taken);
   if (taken < amount) {
     memset((unsigned char *)destination + taken, 0, (size_t)(amount - taken));
     return SQLITE_IOERR_SHORT_READ;
@@ -132,16 +129,17 @@ static int file_read(sqlite3_file *base, void *destination, int amount, sqlite3_
 static int file_write(sqlite3_file *base, const void *source, int amount, sqlite3_int64 offset) {
   Store_Vfs_File *file = file_of(base);
   Store_Vfs_Slot *slot = file->slot;
-  if (amount < 0 || offset < 0 || !source || file->read_only || !slot->bytes)
+  if (amount < 0 || offset < 0 || !source || file->read_only)
     return SQLITE_IOERR_WRITE;
   if (offset > slot->capacity || amount > slot->capacity - offset)
     return SQLITE_FULL;
+  unsigned char *bytes = bytes_of(file->store, slot);
   // The bytes between the end and the offset read as zeros, as in a file
   // that grows with a hole.
   if (offset > slot->size) {
-    memset(slot->bytes + slot->size, 0, (size_t)(offset - slot->size));
+    memset(bytes + slot->size, 0, (size_t)(offset - slot->size));
   }
-  memcpy(slot->bytes + offset, source, (size_t)amount);
+  memcpy(bytes + offset, source, (size_t)amount);
   if (offset + amount > slot->size)
     slot->size = offset + amount;
   return SQLITE_OK;
@@ -154,15 +152,14 @@ static int file_truncate(sqlite3_file *base, sqlite3_int64 size) {
     return SQLITE_IOERR_TRUNCATE;
   if (size > slot->capacity)
     return SQLITE_FULL;
-  if (!slot->bytes && (size > 0 || slot->size > 0))
-    return SQLITE_IOERR_TRUNCATE;
+  unsigned char *bytes = bytes_of(file->store, slot);
   sqlite3_int64 old_size = slot->size;
   // The bytes past the new end read as zeros when the file grows again, and
   // the store keeps no copy of what the file dropped.
   if (size > old_size) {
-    memset(slot->bytes + old_size, 0, (size_t)(size - old_size));
+    memset(bytes + old_size, 0, (size_t)(size - old_size));
   } else if (size < old_size) {
-    memset(slot->bytes + size, 0, (size_t)(old_size - size));
+    memset(bytes + size, 0, (size_t)(old_size - size));
   }
   slot->size = size;
   return SQLITE_OK;
@@ -198,7 +195,7 @@ static int file_lock(sqlite3_file *base, int word) {
   case STORE_VFS_LOCK_NONE:
     return SQLITE_OK;
   case STORE_VFS_LOCK_SHARED:
-    if (slot->writer && slot->writer->lock_level >= STORE_VFS_LOCK_PENDING)
+    if (slot->writer && slot->writer_lock_level >= STORE_VFS_LOCK_PENDING)
       return SQLITE_BUSY;
     slot->shared_count++;
     file->lock_level = STORE_VFS_LOCK_SHARED;
@@ -206,10 +203,11 @@ static int file_lock(sqlite3_file *base, int word) {
   case STORE_VFS_LOCK_RESERVED:
     if (file->lock_level != STORE_VFS_LOCK_SHARED)
       return SQLITE_IOERR_LOCK;
-    if (slot->writer && slot->writer != file)
+    if (slot->writer && slot->writer != file->number)
       return SQLITE_BUSY;
-    slot->writer = file;
+    slot->writer = file->number;
     file->lock_level = STORE_VFS_LOCK_RESERVED;
+    slot->writer_lock_level = STORE_VFS_LOCK_RESERVED;
     return SQLITE_OK;
   case STORE_VFS_LOCK_PENDING:
     // SQLite never asks for PENDING: it is a step inside EXCLUSIVE.
@@ -217,14 +215,16 @@ static int file_lock(sqlite3_file *base, int word) {
   case STORE_VFS_LOCK_EXCLUSIVE:
     if (file->lock_level < STORE_VFS_LOCK_SHARED)
       return SQLITE_IOERR_LOCK;
-    if (slot->writer && slot->writer != file)
+    if (slot->writer && slot->writer != file->number)
       return SQLITE_BUSY;
-    slot->writer = file;
+    slot->writer = file->number;
     if (slot->shared_count > 1) {
       file->lock_level = STORE_VFS_LOCK_PENDING;
+      slot->writer_lock_level = STORE_VFS_LOCK_PENDING;
       return SQLITE_BUSY;
     }
     file->lock_level = STORE_VFS_LOCK_EXCLUSIVE;
+    slot->writer_lock_level = STORE_VFS_LOCK_EXCLUSIVE;
     return SQLITE_OK;
   }
   return SQLITE_IOERR_LOCK;
@@ -247,8 +247,10 @@ static int file_unlock(sqlite3_file *base, int word) {
   }
   if (file->lock_level <= wanted)
     return SQLITE_OK;
-  if (slot->writer == file)
+  if (slot->writer == file->number) {
     slot->writer = 0;
+    slot->writer_lock_level = STORE_VFS_LOCK_NONE;
+  }
   if (wanted == STORE_VFS_LOCK_NONE)
     slot->shared_count--;
   file->lock_level = wanted;
@@ -338,13 +340,14 @@ static int vfs_open(sqlite3_vfs *vfs, sqlite3_filename name, sqlite3_file *base,
     slot = free_slot(store);
     if (!slot)
       return SQLITE_CANTOPEN;
-    slot_clear(slot);
+    slot_clear(store, slot);
     strcpy(slot->name, name);
     slot->exists = 1;
   }
   memset(file, 0, sizeof *file);
   file->store = store;
   file->slot = slot;
+  file->number = ++store->file_count;
   file->lock_level = STORE_VFS_LOCK_NONE;
   file->read_only = read_only;
   file->delete_on_close = (flags & SQLITE_OPEN_DELETEONCLOSE) != 0;
@@ -365,7 +368,7 @@ static int vfs_delete(sqlite3_vfs *vfs, const char *name, int sync_directory) {
     return SQLITE_IOERR_DELETE_NOENT;
   if (slot->open_count > 0)
     return SQLITE_IOERR_DELETE;
-  slot_clear(slot);
+  slot_clear(store, slot);
   return SQLITE_OK;
 }
 

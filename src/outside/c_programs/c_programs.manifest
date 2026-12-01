@@ -2,321 +2,314 @@ module: c_programs
 about: The thin libc of the C programs of modus, its adapters for SQLite, Lua and zstd, and their test programs.
 library: no
 
+enum Math_Operation u8
+  member floor = 1
+  member ceil = 2
+  member trunc = 3
+  member fabs = 4
+  member fmod = 5
+  member sqrt = 6
+  member ldexp = 7
+  member frexp_fraction = 8
+  member frexp_exponent = 9
+  member exp = 10
+  member log = 11
+  member log2 = 12
+  member log10 = 13
+  member pow = 14
+  member sin = 15
+  member cos = 16
+  member tan = 17
+  member asin = 18
+  member acos = 19
+  member atan = 20
+  member atan2 = 21
+
+enum Heap_Operation u8
+  member init = 1
+  member allocate = 2
+  member release = 3
+  member release_at = 4
+  member resize = 5
+  member verify = 6
+  member check = 7
+  member write_word = 8
+  member copy_word = 9
+
+enum Heap_Step_Status u8
+  member done = 0
+  member refused = 1
+  member content_lost = 2
+  member outside_arena = 3
+
+enum Heap_Fault u8
+  member none = 0
+  member not_initialized = 1
+  member damaged_header = 2
+  member block_past_top = 3
+  member free_list_disorder = 4
+  member adjacent_free_blocks = 5
+  member live_count_mismatch = 6
+  member free_block_at_top = 7
+
+enum Codec_Refusal u8
+  member truncated = 2
+  member bad_magic = 3
+  member bad_offset = 4
+  member size_mismatch = 5
+  member bad_checksum = 6
+
+enum Script_Status u8
+  member done = 0
+  member syntax_error = 1
+  member runtime_error = 2
+  member out_of_memory = 3
+  member step_limit = 4
+  member output_overflow = 5
+
+enum Store_Operation u8
+  member vfs_open = 1
+  member vfs_delete = 2
+  member vfs_access = 3
+  member vfs_full_pathname = 4
+  member vfs_randomness = 5
+  member vfs_current_time = 6
+  member file_read = 7
+  member file_write = 8
+  member file_truncate = 9
+  member file_size = 10
+  member file_lock = 11
+  member file_unlock = 12
+  member file_reserved = 13
+  member file_close = 14
+  member kv_open = 15
+  member kv_begin = 16
+  member kv_put = 17
+  member kv_get = 18
+  member kv_sum = 19
+  member kv_commit = 20
+  member kv_rollback = 21
+  member kv_check = 22
+  member kv_close = 23
+  member kv_abandon = 24
+  member heap_report = 25
+
+enum Handle_Problem u8
+  member none = 0
+  member not_open = 1
+  member already_open = 2
+
+record Parse_Result size=24
+  field value offset=0 type=hex64
+  field end offset=8 type=size_bytes
+  field error_number offset=16 type=i64
+
+record Sort_Value size=8
+  field value offset=0 type=i64
+
+record Stream_Write_Summary size=16
+  field written offset=0 type=size_bytes
+  field error offset=8 type=u8
+
+record Stream_Read_Summary size=16
+  field byte_sum offset=0 type=u64
+  field line_count offset=8 type=u64
+
+record Heap_Step size=40
+  field operation offset=0 type=u8
+  field pattern offset=1 type=u8
+  field from_block offset=2 type=u8
+  field block offset=4 type=u32
+  field offset offset=8 type=i64
+  field size offset=16 type=i64
+  field word offset=24 type=hex64
+  field source offset=32 type=i64
+
+record Heap_Block size=24
+  field offset offset=0 type=u64
+  field size offset=8 type=size_bytes
+  field pattern offset=16 type=u8
+  field in_use offset=17 type=u8
+
+record Heap_Outcome size=72
+  field status offset=0 type=u8
+  field fault offset=1 type=u8
+  field has_free_blocks offset=2 type=u8
+  field block_offset offset=8 type=u64
+  field start offset=16 type=u64
+  field capacity offset=24 type=size_bytes
+  field top offset=32 type=size_bytes
+  field live_bytes offset=40 type=size_bytes
+  field peak_bytes offset=48 type=size_bytes
+  field refused_requests offset=56 type=u64
+  field refused_releases offset=64 type=u64
+
+record Script_Summary size=32
+  field status offset=0 type=u8
+  field heap_fault offset=1 type=u8
+  field output_bytes offset=8 type=size_bytes
+  field diagnostic_bytes offset=16 type=size_bytes
+  field heap_bytes_after_close offset=24 type=size_bytes
+
+record Store_Slot size=112
+  field name offset=0 type=text(64)
+  field offset offset=64 type=u64
+  field capacity offset=72 type=size_bytes
+  field size offset=80 type=size_bytes
+  field exists offset=88 type=u8
+  field writer_lock_level offset=89 type=u8
+  field open_count offset=92 type=u32
+  field shared_count offset=96 type=u32
+  field writer offset=104 type=u64
+
+record Store_Step size=96
+  field operation offset=0 type=u8
+  field name_absent offset=1 type=u8
+  field file offset=2 type=u8
+  field store offset=3 type=u8
+  field word offset=4 type=i32
+  field first offset=8 type=i64
+  field second offset=16 type=i64
+  field input_offset offset=24 type=u64
+  field name offset=32 type=text(64)
+
+record Store_Outcome size=32
+  field code offset=0 type=i64
+  field value offset=8 type=i64
+  field second offset=16 type=i64
+  field handle_problem offset=24 type=u8
+
 export call_format_double
-  about: Format the double of the bits with snprintf of the thin libc; give its count.
-  param output: integer
-  param capacity: integer
-  param format: integer
+  about: Format the double of the bits with snprintf of the thin libc after the bytes of output; give the count of the whole text.
+  param format: text
   param bits: integer
+  param output: bytes(append)
   result: integer
+  error_record: errors
 
 export call_format_integer
-  about: Format a long long with snprintf of the thin libc; give its count.
-  param output: integer
-  param capacity: integer
-  param format: integer
+  about: Format a long long with snprintf of the thin libc after the bytes of output; give the count of the whole text.
+  param format: text
   param value: integer
+  param output: bytes(append)
   result: integer
+  error_record: errors
 
 export call_parse_double
-  about: Read a double with strtod; give its bits, and write the end offset and errno.
-  param text: integer
-  param end_place: integer
-  param error_place: integer
+  about: Read a double with strtod, and append one Parse_Result row with its bits, the end offset and errno.
+  param text: text
+  param result: table(Parse_Result, append)
   result: integer
+  error_record: errors
 
 export call_parse_integer
-  about: Read a long long with strtoll; write the end offset and errno.
-  param text: integer
+  about: Read a long long with strtoll, and append one Parse_Result row with its value, the end offset and errno.
+  param text: text
   param base: integer
-  param end_place: integer
-  param error_place: integer
+  param result: table(Parse_Result, append)
   result: integer
+  error_record: errors
 
 export call_parse_unsigned
-  about: Read an unsigned long long with strtoull; write the end offset and errno.
-  param text: integer
+  about: Read an unsigned long long with strtoull, and append one Parse_Result row with its value, the end offset and errno.
+  param text: text
   param base: integer
-  param end_place: integer
-  param error_place: integer
+  param result: table(Parse_Result, append)
   result: integer
+  error_record: errors
 
-export call_heap_record_size
-  about: Give the size of a Modus_Heap record.
+export call_math
+  about: Run one function of the floating point part; give the bits of its result, or the exponent of frexp.
+  param operation: enum(Math_Operation)
+  param left_bits: integer
+  param right_bits: integer
   result: integer
-
-export call_heap_init
-  about: Make a heap over a lent arena; give 0 or -1.
-  param heap: integer
-  param arena: integer
-  param size: integer
-  result: integer
-
-export call_heap_allocate
-  about: Allocate from a heap; give the address or 0.
-  param heap: integer
-  param size: integer
-  result: integer
-
-export call_heap_release
-  about: Release a block of a heap; give 0 or -1.
-  param heap: integer
-  param payload: integer
-  result: integer
-
-export call_heap_resize
-  about: Resize a block of a heap; give the address or 0.
-  param heap: integer
-  param payload: integer
-  param size: integer
-  result: integer
-
-export call_heap_check
-  about: Check the blocks of a heap; give the fault, 0 when none.
-  param heap: integer
-  result: integer
+  error_record: errors
 
 export call_sort_integers
-  about: Sort long long values with qsort; give 0.
-  param values: integer
-  param count: integer
+  about: Sort the rows of values with qsort; give their count.
+  param values: table(Sort_Value, change)
   result: integer
+  error_record: errors
 
 export call_jump
   about: Call down depth frames, longjmp back with the value; give the result of setjmp times 1000 plus the depth reached.
   param depth: integer
   param value: integer
   result: integer
+  error_record: errors
 
 export call_stream_write
-  about: Write a text repeat times to a memory stream; give the length times 2 plus the error flag.
-  param buffer: integer
-  param capacity: integer
-  param text: integer
+  about: Write the text repeat times to a memory stream over the free bytes of stream, and append one Stream_Write_Summary row; give the bytes written.
+  param text: text
   param repeat: integer
+  param stream: bytes(append)
+  param summary: table(Stream_Write_Summary, append)
   result: integer
+  error_record: errors
 
 export call_stream_read_lines
-  about: Read the lines of a memory stream with fgets, fgetc and ungetc; give the sum of the bytes read.
-  param buffer: integer
-  param length: integer
-  param line_count_place: integer
+  about: Read the lines of content with fgets, fgetc and ungetc, and append one Stream_Read_Summary row; give the sum of the bytes read.
+  param content: bytes(read)
+  param summary: table(Stream_Read_Summary, append)
   result: integer
+  error_record: errors
 
 export call_open_by_name
   about: Give 1 when fopen refuses the name with ENOENT.
-  param name: integer
+  param name: text
   result: integer
+  error_record: errors
 
-export call_math
-  about: Run one function of the floating point part; give the bits of its result.
-  param operation: integer
-  param left_bits: integer
-  param right_bits: integer
+export call_heap_run
+  about: Run the steps over a heap in the arena, with the blocks that the steps number, and append one Heap_Outcome row for each step; give the count of the steps.
+  param arena: bytes(change)
+  param steps: table(Heap_Step, read)
+  param blocks: table(Heap_Block, change)
+  param outcomes: table(Heap_Outcome, append)
   result: integer
+  error_record: errors
 
 export call_codec_compress
-  about: Compress bytes; give the frame length or a refusal.
-  param heap: integer
-  param input: integer
-  param count: integer
-  param output: integer
-  param capacity: integer
+  about: Compress content into one frame after the bytes of frame, over a heap of the arena; give the length of the frame.
+  param content: bytes(read)
+  param frame: bytes(append)
+  param arena: bytes(change)
   result: integer
+  error_record: errors
 
 export call_codec_decompress
-  about: Decompress a frame; give the content length or a refusal.
-  param input: integer
-  param count: integer
-  param output: integer
-  param capacity: integer
+  about: Decompress a frame after the bytes of content; give the length of the content.
+  param frame: bytes(read)
+  param content: bytes(append)
   result: integer
+  error_record: errors
 
 export call_codec_crc32
   about: Give the CRC32 of bytes.
-  param bytes: integer
-  param count: integer
+  param bytes: bytes(read)
   result: integer
+  error_record: errors
 
 export call_script_run
-  about: Run a script described by a request record; give its status.
-  param request: integer
+  about: Run a script over a heap of the arena; append the output of print to output, the message of an error to diagnostic, and one Script_Summary row with the status; give the bytes of the output.
+  param script: text
+  param output: bytes(append)
+  param diagnostic: bytes(append)
+  param arena: bytes(change)
+  param summary: table(Script_Summary, append)
   result: integer
+  error_record: errors
 
-export call_vfs_record_sizes
-  about: Write the sizes of the store, the VFS and the file records; give 0.
-  param place: integer
+export call_store_run
+  about: Run the steps over the files of the slots and the data, and over key-value stores on a heap of the arena; append the bytes that the steps read to output and one Store_Outcome row for each step; give the count of the steps.
+  param random_seed: integer
+  param slots: table(Store_Slot, change)
+  param data: bytes(change)
+  param steps: table(Store_Step, read)
+  param input: bytes(read)
+  param output: bytes(append)
+  param arena: bytes(change)
+  param outcomes: table(Store_Outcome, append)
   result: integer
-
-export call_vfs_store_init
-  about: Split lent bytes into the slots of a store; give the SQLite code.
-  param store: integer
-  param bytes: integer
-  param byte_count: integer
-  param capacities: integer
-  param slot_count: integer
-  param seed: integer
-  result: integer
-
-export call_vfs_make
-  about: Fill a sqlite3_vfs over a store; give its address.
-  param vfs: integer
-  param store: integer
-  result: integer
-
-export call_vfs_open
-  about: Call xOpen; give the SQLite code.
-  param vfs: integer
-  param name: integer
-  param file: integer
-  param flags: integer
-  result: integer
-
-export call_vfs_delete
-  about: Call xDelete; give the SQLite code.
-  param vfs: integer
-  param name: integer
-  result: integer
-
-export call_vfs_access
-  about: Call xAccess; give the SQLite code.
-  param vfs: integer
-  param name: integer
-  param flags: integer
-  param place: integer
-  result: integer
-
-export call_vfs_full_pathname
-  about: Call xFullPathname; give the SQLite code.
-  param vfs: integer
-  param name: integer
-  param count: integer
-  param output: integer
-  result: integer
-
-export call_vfs_randomness
-  about: Call xRandomness; give its count.
-  param vfs: integer
-  param count: integer
-  param output: integer
-  result: integer
-
-export call_vfs_current_time
-  about: Call xCurrentTimeInt64; give the SQLite code.
-  param vfs: integer
-  param place: integer
-  result: integer
-
-export call_file_read
-  about: Call xRead; give the SQLite code.
-  param file: integer
-  param buffer: integer
-  param amount: integer
-  param offset: integer
-  result: integer
-
-export call_file_write
-  about: Call xWrite; give the SQLite code.
-  param file: integer
-  param buffer: integer
-  param amount: integer
-  param offset: integer
-  result: integer
-
-export call_file_truncate
-  about: Call xTruncate; give the SQLite code.
-  param file: integer
-  param size: integer
-  result: integer
-
-export call_file_size
-  about: Call xFileSize; give the SQLite code.
-  param file: integer
-  param place: integer
-  result: integer
-
-export call_file_lock
-  about: Call xLock; give the SQLite code.
-  param file: integer
-  param level: integer
-  result: integer
-
-export call_file_unlock
-  about: Call xUnlock; give the SQLite code.
-  param file: integer
-  param level: integer
-  result: integer
-
-export call_file_reserved
-  about: Call xCheckReservedLock; give the SQLite code.
-  param file: integer
-  param place: integer
-  result: integer
-
-export call_file_close
-  about: Call xClose; give the SQLite code.
-  param file: integer
-  result: integer
-
-export call_kv_open
-  about: Open a key-value store; give its status.
-  param place: integer
-  param heap: integer
-  param vfs: integer
-  param name: integer
-  result: integer
-
-export call_kv_begin
-  about: Begin a transaction; give its status.
-  param store: integer
-  result: integer
-
-export call_kv_put
-  about: Put a record; give its status.
-  param store: integer
-  param key: integer
-  param value: integer
-  result: integer
-
-export call_kv_get
-  about: Get a record; give its status.
-  param store: integer
-  param key: integer
-  param place: integer
-  result: integer
-
-export call_kv_sum
-  about: Sum the values of a range of keys; give its status.
-  param store: integer
-  param low: integer
-  param high: integer
-  param sum_place: integer
-  param count_place: integer
-  result: integer
-
-export call_kv_commit
-  about: Commit; stop after a count of pages when the limit is 0 or more; give its status.
-  param store: integer
-  param page_write_limit: integer
-  result: integer
-
-export call_kv_rollback
-  about: Roll back; give its status.
-  param store: integer
-  result: integer
-
-export call_kv_check
-  about: Check the tree; give its status.
-  param store: integer
-  param place: integer
-  result: integer
-
-export call_kv_close
-  about: Close a store; give its status.
-  param store: integer
-  result: integer
-
-export call_kv_abandon
-  about: Drop a store as a stop of the machine does; give 0.
-  param store: integer
-  result: integer
+  error_record: errors
