@@ -219,6 +219,7 @@ Recipe_Refusal :: enum u8 {
 	Memory_Past_Bound     = 38, // The guest build needs more memory than the budget of the service has left.
 	Put_Quota_Reached     = 39, // The principal put as many objects in the hour as a principal may keep while no recipe names them.
 	Build_Cancelled       = 40, // The principal that queued the guest build cancelled it.
+	Nothing_To_Compare    = 41, // The mode Verify found no signed realisation of a cache, so a local build has nothing to be compared with.
 }
 
 Recipe_Refusal_Word :: distinct u64
@@ -267,6 +268,7 @@ RECIPE_REFUSAL_NAMES := [Recipe_Refusal]string {
 	.Memory_Past_Bound     = "Memory_Past_Bound",
 	.Put_Quota_Reached     = "Put_Quota_Reached",
 	.Build_Cancelled       = "Build_Cancelled",
+	.Nothing_To_Compare    = "Nothing_To_Compare",
 }
 
 // recipe_refusal_of_word is the one border of a refusal word that crosses

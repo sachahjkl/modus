@@ -212,7 +212,7 @@ The modes:
 - `Prefer_Cache`, the default: the order above.
 - `Build_Only`: no realisation of another machine is used. It is the mode of a bootstrap and of a verifier.
 - `Cache_Only`: never build. A small device refuses a recipe that no source has, with an error record that names the recipe.
-- `Verify`: use the cache, build too, and compare. A disagreement is the log fact `Realisation_Disagreement`, with the recipe, the two output hashes and the signer.
+- `Verify`: use the cache, build too, and compare. A disagreement is the log fact `Realisation_Disagreement`, with the recipe, the two output hashes and the signer. When no cache gives a signed realisation of a trusted signer, the build is refused with `Nothing_To_Compare` and the builder does not run. Refused: a local build that reports success, because it compares nothing and claims a check that did not happen.
 
 The policy has one place, never a global file:
 

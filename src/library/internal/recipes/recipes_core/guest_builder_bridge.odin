@@ -130,7 +130,7 @@ input_resolve :: proc "contextless" (collector: ^Input_Collector, request: ^pr.R
 				found = true
 			case .Buffer_Too_Small:
 				return nil, .Input_Too_Large
-			case .Zero_Builder_Hash, .Bad_Output_Kind, .Bad_Build_Mode, .Invalid_Input_Name, .Zero_Input_Hash, .Duplicate_Input, .Bad_Input_Kind, .Nonzero_Padding, .Bad_Head_Value, .Untyped_Hash, .Nested_Input, .Not_A_Recipe, .Unsupported_Argument, .Too_Many_Inputs, .Arguments_Too_Large, .Damaged_Recipe, .Cache_Miss, .Unknown_Recipe, .Builder_Absent, .Input_Absent, .Store_Full, .Recipe_Limit_Reached, .Input_Too_Large, .Output_Too_Large, .Memory_Past_Bound, .Put_Quota_Reached, .Builder_Busy, .Build_Cancelled, .Untrusted_Realisation, .Hash_Mismatch, .Bad_Signature, .Malformed_Output, .Verify_Disagreement, .Store_Damaged, .Builder_Failed, .Sandbox_Violation, .Store_Failed, .Builder_Timed_Out, .Builder_Needs_Sandbox:
+			case .Zero_Builder_Hash, .Bad_Output_Kind, .Bad_Build_Mode, .Invalid_Input_Name, .Zero_Input_Hash, .Duplicate_Input, .Bad_Input_Kind, .Nonzero_Padding, .Bad_Head_Value, .Untyped_Hash, .Nested_Input, .Not_A_Recipe, .Unsupported_Argument, .Too_Many_Inputs, .Arguments_Too_Large, .Damaged_Recipe, .Cache_Miss, .Unknown_Recipe, .Builder_Absent, .Input_Absent, .Store_Full, .Recipe_Limit_Reached, .Input_Too_Large, .Output_Too_Large, .Memory_Past_Bound, .Put_Quota_Reached, .Builder_Busy, .Build_Cancelled, .Nothing_To_Compare, .Untrusted_Realisation, .Hash_Mismatch, .Bad_Signature, .Malformed_Output, .Verify_Disagreement, .Store_Damaged, .Builder_Failed, .Sandbox_Violation, .Store_Failed, .Builder_Timed_Out, .Builder_Needs_Sandbox:
 			}
 		}
 	}

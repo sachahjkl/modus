@@ -172,6 +172,24 @@ test_recipes_build_cache_sandbox_verify_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, prov.origin, Provenance_Origin.Local_Build)
 	testing.expect_value(t, prov.record.output_hash, h_built)
 
+	// Verify with no realisation in the cache refuses before the builder
+	// runs: a local build alone compares nothing.
+	refusals_before := state.counters.total_refusals
+	builds_before := state.counters.local_builds
+	res_nothing := build_recipe(state, &spec, .Verify, policy, harness_cache_lookup, harness_builder_invoke, mock_verify, harness_sign_local, &harness)
+	testing.expect_value(t, res_nothing.outcome, pr.Recipe_Build_Outcome.Refused)
+	testing.expect_value(t, res_nothing.refusal, pr.Recipe_Refusal.Nothing_To_Compare)
+	testing.expect_value(t, res_nothing.verified_reproducible, false)
+	testing.expect_value(t, harness.builder_calls, 1)
+	testing.expect_value(t, state.counters.total_refusals, refusals_before + 1)
+	testing.expect_value(t, state.counters.local_builds, builds_before)
+	testing.expect_value(t, state.counters.verify_agreements, u64(0))
+	// With no cache at all (no lookup and no remote fetch) the refusal is
+	// the same.
+	res_no_cache := build_recipe(state, &spec, .Verify, policy, nil, harness_builder_invoke, mock_verify, harness_sign_local, &harness)
+	testing.expect_value(t, res_no_cache.refusal, pr.Recipe_Refusal.Nothing_To_Compare)
+	testing.expect_value(t, harness.builder_calls, 1)
+
 	// Verify mode: remote cache matches local build -> Built_Locally with verified_reproducible = true.
 	harness.has_cache = true
 	copy(harness.cache_payload[:n_built], harness.builder_payload[:n_built])

@@ -93,6 +93,7 @@ recipe_refusal_words := [Recipe_Refusal]string {
 	.Memory_Past_Bound     = "the guest build needs more memory than the service has",
 	.Put_Quota_Reached     = "the principal kept as many objects in the hour as it may",
 	.Build_Cancelled       = "the principal cancelled the build",
+	.Nothing_To_Compare    = "no cache has a signed realisation to compare with a local build",
 }
 
 // Closed set of commands accepted on the recipes service ring.

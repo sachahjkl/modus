@@ -813,9 +813,19 @@ build_recipe :: proc "contextless" (
 			result.refusal = .Cache_Miss
 			return result
 		}
+		// A local build with no realisation to compare proves nothing about
+		// the cache: reporting it as a success would claim a check that did
+		// not happen. The builder does not run.
+		if checked_mode == .Verify && !have_verified_cache {
+			state.counters.total_refusals += 1
+			result.outcome = .Refused
+			result.refusal = .Nothing_To_Compare
+			return result
+		}
 	}
 
-	// Step 3: invoke sandboxed builder (Build_Only, Prefer_Cache fallback, or Verify).
+	// Step 3: invoke sandboxed builder (Build_Only, Prefer_Cache fallback, or
+	// Verify with a realisation to compare).
 	sandbox := &state.sandbox
 	sb_refusal := pr.builder_sandbox_prepare(spec, sandbox)
 	if sb_refusal != .None {
@@ -856,7 +866,7 @@ build_recipe :: proc "contextless" (
 
 	// Verify mode comparison against remote cache realisation.
 	verified_match := false
-	if checked_mode == .Verify && have_verified_cache {
+	if checked_mode == .Verify {
 		if local_hash != cached_realisation.output_hash {
 			state.counters.verify_disagreements += 1
 			state.counters.total_refusals += 1

@@ -61,7 +61,7 @@ recipe_refusal_record :: proc "contextless" (refusal: pr.Recipe_Refusal, argumen
 		return errors.error_make(.Too_Long, .Records, argument, 0, pr.MAX_RECIPE_INPUTS, found)
 	case .Arguments_Too_Large:
 		return errors.error_make(.Too_Long, .Bytes, argument, 0, pr.MAX_RECIPE_ARG_BYTES, found)
-	case .Cache_Miss, .Unknown_Recipe, .Builder_Absent, .Input_Absent:
+	case .Cache_Miss, .Unknown_Recipe, .Builder_Absent, .Input_Absent, .Nothing_To_Compare:
 		return errors.error_make(.Absent, .Objects, argument, 0, 0, found)
 	case .Builder_Timed_Out:
 		// Not No_Answer: its value found names what did not answer, and the
@@ -107,7 +107,7 @@ recipe_refusal_outcome :: proc "contextless" (refusal: pr.Recipe_Refusal) -> cal
 	switch refusal {
 	case .None, .Zero_Builder_Hash, .Bad_Output_Kind, .Bad_Build_Mode, .Invalid_Input_Name, .Zero_Input_Hash, .Duplicate_Input, .Bad_Input_Kind, .Nonzero_Padding, .Bad_Head_Value, .Untyped_Hash, .Nested_Input, .Not_A_Recipe, .Unsupported_Argument, .Too_Many_Inputs, .Arguments_Too_Large, .Buffer_Too_Small, .Damaged_Recipe:
 		return .Argument_Refused
-	case .Cache_Miss, .Unknown_Recipe, .Builder_Absent, .Input_Absent:
+	case .Cache_Miss, .Unknown_Recipe, .Builder_Absent, .Input_Absent, .Nothing_To_Compare:
 		return .Nothing_Has_That_Name
 	case .Store_Full, .Recipe_Limit_Reached, .Input_Too_Large, .Output_Too_Large, .Memory_Past_Bound, .Put_Quota_Reached:
 		return .Budget_Or_Capacity_Exhausted

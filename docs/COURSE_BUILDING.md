@@ -167,7 +167,7 @@ recipes.status()
 recipes.collect_garbage()
 ```
 
-- **`recipes.build_lexicon("verify")`** pulls the freshly published signed realisation over QUIC, verifies its Ed25519 signature and BLAKE3 output closure, **rebuilds the recipe locally in the sandbox**, and compares the two output hashes byte-for-byte. Matching outputs succeed and increment `verify_agreements`.
+- **`recipes.build_lexicon("verify")`** pulls the freshly published signed realisation over QUIC, verifies its Ed25519 signature and BLAKE3 output closure, **rebuilds the recipe locally in the sandbox**, and compares the two output hashes byte-for-byte. Matching outputs succeed and increment `verify_agreements`. If no cache has a signed realisation of the recipe, the build is refused with `Nothing_To_Compare`, and nothing is built.
 - **`recipes.build_lexicon("cache_only")`** pulls a trusted signed realisation over QUIC without running a local compiler — refusing if no trusted cached realisation exists.
 - **`recipes.status()`** returns a `Recipes_Status` record with aggregate counters (`total_builds`, `cache_hits_local`, `cache_hits_remote`, `local_builds`, `verify_agreements`, `verify_disagreements`, `total_refusals`).
 - **`recipes.collect_garbage()`** runs mark-and-sweep collection over `recipes`'s private store and reports how many objects were marked, kept, and removed.
