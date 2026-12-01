@@ -940,7 +940,8 @@ disk_load_event :: proc "contextless" (record: ring.Record) {
 			load.step = .Module_Lent
 			return
 		}
-		budget, status := disk_processes_budget_get(string(load.name[:load.name_length]))
+		load_name := string(load.name[:load.name_length])
+		budget, status := disk_processes_budget_get(load_name, disk_floor_pages(disk_load_module(), load_name))
 		given: system.Handle
 		if status == .Succeeded {
 			given, status = lent_file_make(&load.candidate, report.byte_count, budget)

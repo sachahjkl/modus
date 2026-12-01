@@ -570,22 +570,31 @@ disk_processes_budget: system.Handle
 
 // disk_processes_budget_get gives the budget of the disk processes, and makes
 // it from the budget of this service the first time. name names the disk
-// process whose start asks for it, so a refusal before Machine_Usable
-// names the process and the start-list reserves as the cause.
-disk_processes_budget_get :: proc "contextless" (name: string) -> (budget: system.Handle, status: call_outcome.Call_Outcome) {
+// process whose start asks for it, and floor_pages its floor (0 when its
+// file gives none: disk_budget_of then refuses the start), so a refusal
+// names the process, its floor, and the start-list reserves before
+// Machine_Usable.
+disk_processes_budget_get :: proc "contextless" (name: string, floor_pages: u64) -> (budget: system.Handle, status: call_outcome.Call_Outcome) {
 	if disk_processes_budget != 0 {
 		return disk_processes_budget, .Succeeded
 	}
 	own, _ := system.budget_read()
 	shared, shared_processor := disk_processes_class_budget()
 	// The rows of the start list that did not start keep their sizes: the
-	// budget of the disk processes takes no page of them.
+	// budget of the disk processes takes no page of them. The pages of the
+	// class are a ceiling: the budget takes half of what is left, and is
+	// made only when the floor of the process that asks fits in it.
 	reserved := start_list_reserved_all()
-	payable := own.pages - min(own.pages, reserved)
-	if reserved != 0 && shared.pages > payable {
-		system.log_fact(.Warning, Disk_Processes_Budget_Refused_Reserved{needed = value_kinds.Size_In_Pages(min(shared.pages, u64(max(i64)))), held = value_kinds.Size_In_Pages(min(payable, u64(max(i64)))), reserved = value_kinds.Size_In_Pages(min(reserved, u64(max(i64)))), refused_process = module_name_field(name)})
+	pages, fits := disk_process.processes_budget_pages(shared.pages, own.pages, reserved, floor_pages)
+	if !fits {
+		if reserved != 0 {
+			system.log_fact(.Warning, Disk_Processes_Budget_Refused_Reserved{needed = value_kinds.Size_In_Pages(min(floor_pages, u64(max(i64)))), held = value_kinds.Size_In_Pages(min(pages, u64(max(i64)))), reserved = value_kinds.Size_In_Pages(min(reserved, u64(max(i64)))), refused_process = module_name_field(name)})
+		} else {
+			system.log_fact(.Warning, Start_Refused_Floor{floor = value_kinds.Size_In_Pages(min(floor_pages, u64(max(i64)))), held = value_kinds.Size_In_Pages(min(pages, u64(max(i64)))), refused_process = module_name_field(name), paying_budget = text_field("the disk processes", 24)})
+		}
 		return 0, .Budget_Or_Capacity_Exhausted
 	}
+	shared.pages = pages
 	refusal: errors.Error_Record
 	budget, status = system.budget_create({pages = shared.pages, processes = shared.processes, threads = shared.threads, processor = min(shared_processor, own.processor), log_records = shared.processes * LOG_RECORDS_OF_A_PROCESS}, error = &refusal)
 	if status != .Succeeded {
@@ -600,6 +609,13 @@ disk_processes_budget_get :: proc "contextless" (name: string) -> (budget: syste
 	disk_processes_budget = budget
 	system.log_fact(.Info, Disk_Processes_Budget_Made{pages = value_kinds.Size_In_Pages(shared.pages), processes = shared.processes, threads = shared.threads})
 	return budget, .Succeeded
+}
+
+// disk_floor_pages gives the pages of the floor of the start of a disk
+// process, or 0 when its file gives no floor.
+disk_floor_pages :: proc "contextless" (file: []u8, name: string) -> u64 {
+	floor, ok := start_floor_of(file, name, principals.MACHINE, false)
+	return ok ? floor.pages : 0
 }
 
 // disk_budget_of gives the budget of a disk process: its floor, its size at

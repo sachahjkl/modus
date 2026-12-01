@@ -375,8 +375,14 @@ The second line fails each machine test: the floor of the module is wrong. `modu
 
 | Amount | Pages | Processes | Threads | Processor | Log records |
 |---|---|---|---|---|---|
-| The budget of all disk processes | 32768 | 8 | 16 | two processors | 8000 in each second |
+| The budget of all disk processes | 32768 at most | 8 | 16 | two processors | 8000 in each second |
 | The largest budget of one disk process | 16384 | 2 | 4 | one processor for each thread | 1000 in each second |
+
+The pages of the budget of all disk processes are a ceiling: the root service gives it half of its free pages past the start-list reserves, up to 32768. If that half is below the floor of the first disk process, the start is refused, and the line names the floor and the pages that the budget can give:
+
+```
+root: cannot start visitor: its floor is 119 pages, and the disk processes can give 80 pages
+```
 
 A file chooses its own floor, so the sum of all disk processes has one bound: the processes of the boot image keep the rest of the budget of the root service, also when several hostile files run. A disk process that omits `processes` gets 1 process slot and creates no child; a disk process that states `processes = 2` can start 1 zero-grant child call host paid from its own memory and thread budget. The log has one line when the budget of the disk processes is made:
 

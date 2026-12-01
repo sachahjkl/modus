@@ -82,6 +82,10 @@ The rule of the division (`system.start_list_sizes`) runs once, before the first
 
 **The class of the disk processes.** Its row gives its pages, its slots and its processor time. The defaults: the pages of two disk processes at the least ceiling of the machine; 8 processes (up to 4 disk processes with 1 isolated child each) and 16 threads (up to 4 threads each), so the processes of the image keep the other slots; the default share of the processors, a quarter. Its pages return to the root service never; a row that lowers the class takes effect when the class holds no process.
 
+**The pages of the class are a ceiling.** The root service makes the budget of the class at the first disk process, with half of its free pages past the start-list reserves, never more than the pages of the row (`disk_process.processes_budget_pages`). The other half stays for the processes of the image that a principal starts later, a console or a session: a file that a principal chose never takes the last pages of the system. A start finds the budget made when the floor of its file fits in it; else the start is refused with the floor and the pages that the class can give, and the root service keeps its pages. An amount that had to be free whole refused every disk process on a machine where the sessions held the pages, though each file needed a few hundred.
+
+The budget does not grow when the root service gets pages back. The kernel moves pages into a budget only at its creation, and the pages of a budget return only when its last handle closes, so a growth would end the budget of the running disk processes or add a second budget that a process cannot draw on. A class made small on a full machine stays small until the machine starts again.
+
 ## The refused forms
 
 - **The working memory in the source, or a sum `start_objects_pages`.** One number that the hand writes and that nothing ties to the code.
@@ -90,6 +94,8 @@ The rule of the division (`system.start_list_sizes`) runs once, before the first
 - **A floor measured on a run.** The peak checks the floor; it never writes it.
 - **A count of the memory objects that the code creates, by the tool.** A second evaluator of Odin.
 - **A clamp of one process with no sum.** The start order then decides who runs.
+- **The pages of the class of the disk processes free whole at its creation.** On a machine whose sessions held the pages, it refused each disk process, though a file needed a few hundred pages.
+- **All the free pages of the root service for the class of the disk processes.** A file that a principal chose would then take the pages of the next console or session.
 - **A row keyed by the name of a disk process.** A file chooses its name.
 - **A table of exceptions in the code of the root service, or rows of tests in the default plan.**
 - **A kernel operation that adds pages to a budget that lives.** One more operation, and a growth with no return.

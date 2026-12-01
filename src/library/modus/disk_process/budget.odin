@@ -22,6 +22,27 @@ import op "modus:contract/operation"
 //   reference screen (4050 pages) and its working memory.
 PROCESSES_BUDGET :: op.Budget_Amounts{pages = 32768, processes = 8, threads = 16}
 
+// Plan value: the part of the free pages of the root service, past the
+// start-list reserves, that the budget of the disk processes takes at most:
+// a half. The processes of the boot image that a principal starts later (a
+// console, a session) keep the other half, so a file that a principal chose
+// never takes the last pages of the system.
+PROCESSES_BUDGET_PART_OF_ROOT_DIVISOR :: 2
+
+// processes_budget_pages gives the pages of the budget of the disk
+// processes at its creation: the pages of the class are a ceiling, not an
+// amount that must be free whole. held is what the budget of the root
+// service holds, reserved what the start-list reserves keep of it, floor
+// the floor of the disk process that asks. fits is false when the pages
+// are below that floor, or 0: the budget is then not made, and the root
+// service keeps its pages (src/md/features/module_budget_request.md, "The
+// pages of the class are a ceiling").
+processes_budget_pages :: proc "contextless" (ceiling, held, reserved, floor: u64) -> (pages: u64, fits: bool) {
+	free := held - min(held, reserved)
+	pages = min(ceiling, free / PROCESSES_BUDGET_PART_OF_ROOT_DIVISOR)
+	return pages, pages != 0 && pages >= floor
+}
+
 // The processor time of all disk processes together, in microseconds in
 // each second: two processors. A disk process that computes with no end
 // then leaves the other processors to the processes of the system.
