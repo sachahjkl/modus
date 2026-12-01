@@ -254,6 +254,7 @@ Viewer :: struct {
 	outgoing_length:  int,
 	outgoing_written: int,
 	session_started:  bool, // Session_Start came: the first record of the viewer.
+	service_started:  bool, // Service_Start went: the first record of this process.
 	size_sent:        bool,
 	damage:           interface.Damage, // The rectangles that the viewer does not have.
 	merges:           u64, // Rectangles that joined another because the damage set was full.
@@ -536,6 +537,12 @@ viewer_refuse :: proc "contextless" (connection: ^quic.Connection, viewer: ^View
 	viewers_tell()
 }
 
+// start_version_of_this_build gives the version of the protocol that this
+// build reads: the row Remote_Display_Session of format_header.
+start_version_of_this_build :: proc "contextless" () -> u32 {
+	return protocol.session_start_body().format.version
+}
+
 // viewer_read reads the records of a viewer, one whole record at a time:
 // the header first, which its border checks before any byte of the body is
 // read, then the body. It stops while the records to the compositor wait.
@@ -565,7 +572,7 @@ viewer_read :: proc "contextless" (connection: ^quic.Connection, viewer: ^Viewer
 			case .Past_Bound:
 				viewer_refuse(connection, viewer, .Too_Large, protocol.RECORD_PROBLEM_SENTENCES[problem])
 				return
-			case .Unknown_Kind, .Wrong_Direction, .Wrong_Length, .Outside_Screen, .Empty_Rectangle, .Bad_Field:
+			case .Unknown_Kind, .Wrong_Direction, .Wrong_Length, .Outside_Screen, .Empty_Rectangle, .Bad_Field, .Other_Format:
 				viewer_refuse(connection, viewer, .Bad_Record, protocol.RECORD_PROBLEM_SENTENCES[problem])
 				return
 			}
@@ -574,6 +581,22 @@ viewer_read :: proc "contextless" (connection: ^quic.Connection, viewer: ^Viewer
 		if viewer.incoming_count > protocol.RECORD_HEADER_SIZE && viewer.incoming_count == protocol.RECORD_HEADER_SIZE + int(header.length) {
 			record, problem := protocol.viewer_record_check(header, viewer.incoming[protocol.RECORD_HEADER_SIZE:viewer.incoming_count], viewer_border_screen(viewer))
 			viewer.incoming_count = 0
+			if problem == .Other_Format {
+				// A viewer of another build: the line names both versions.
+				start: protocol.Session_Start_Body
+				intrinsics.mem_copy_non_overlapping(&start, &viewer.incoming[protocol.RECORD_HEADER_SIZE], size_of(start))
+				reading := protocol.session_start_reading(start)
+				if reading.refusal != .Other_Version {
+					viewer_refuse(connection, viewer, .Other_Version, protocol.RECORD_PROBLEM_SENTENCES[problem])
+					return
+				}
+				viewer_close(connection, viewer, .Other_Version)
+				if log_allowed() {
+					system.log_fact(.Info, Viewer_Version_Refused{viewer_key_head = key_head_field(viewer.key), found_version = u64(reading.found_version), version = u64(start_version_of_this_build())})
+				}
+				viewers_tell()
+				return
+			}
 			if problem != .None {
 				viewer_refuse(connection, viewer, .Bad_Record, protocol.RECORD_PROBLEM_SENTENCES[problem])
 				return
@@ -601,7 +624,7 @@ viewer_record_take :: proc "contextless" (connection: ^quic.Connection, viewer: 
 		return
 	}
 	switch record.kind {
-	case .None, .Screen_Size, .Viewer_Frame_Start, .Screen_Piece, .Viewer_Frame_End, .Pointer_Place, .Pointer_Shape, .Pointer_Picture, .Pointer_Warp, .Screen_Size_Refused:
+	case .None, .Screen_Size, .Viewer_Frame_Start, .Screen_Piece, .Viewer_Frame_End, .Pointer_Place, .Pointer_Shape, .Pointer_Picture, .Pointer_Warp, .Screen_Size_Refused, .Service_Start:
 		// The border took a record of the viewer only.
 		viewer_refuse(connection, viewer, .Bad_Record, protocol.RECORD_PROBLEM_SENTENCES[.Wrong_Direction])
 	case .Session_Start:
@@ -699,8 +722,19 @@ median_sort :: proc "contextless" (values: []u64) {
 viewer_next_record :: proc "contextless" (viewer: ^Viewer) -> bool {
 	viewer.outgoing_written = 0
 	viewer.outgoing_length = 0
+	if !viewer.service_started {
+		if !viewer.session_started {
+			return false
+		}
+		// The first record of the service gives its format header, so the
+		// viewer reads the version of this build before any other record.
+		bytes, _ := protocol.record_write(viewer.outgoing[:], .Service_Start, protocol.session_start_body())
+		viewer.outgoing_length = len(bytes)
+		viewer.service_started = true
+		return true
+	}
 	if !viewer.size_sent {
-		if !viewer.session_started || capture_state != .Open || screen.width == 0 {
+		if capture_state != .Open || screen.width == 0 {
 			return false
 		}
 		bytes, _ := protocol.record_write(viewer.outgoing[:], .Screen_Size, protocol.Screen_Size_Body{screen.width, screen.height})

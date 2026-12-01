@@ -109,7 +109,7 @@ What exists in version 1:
 - **The capture without the pointer.** The compositor copies the screen before its pointer phase, and draws the rectangle of the pointer again without it when a picture owes it ("The pointer stays out of the pixels", above). Nothing to add.
 - **`Pointer_Place`:** the place and the rectangle of the pointer, at each move, whoever made it. A viewer that holds the input cannot tell its own moves, one round trip late, from a move of the machine.
 
-What version 2 adds. Version 1 is removed before 1.0; version 3 adds the size of a screen of memory below, and `Session_Start` names version 3.
+What version 2 adds. Version 1 is removed before 1.0; version 3 adds the size of a screen of memory below; version 4 puts the format header in `Session_Start` and adds `Service_Start` ("The format header of a session", below).
 
 | Direction | Kind | Body | Border |
 |---|---|---|---|
@@ -127,7 +127,7 @@ The tests, before any machine: the host tests of the contract give each new reco
 
 ### The size of a screen of memory (protocol version 3)
 
-A viewer with the input asks the screen of memory for a size; the design of the machine side is [screen_of_memory.md](screen_of_memory.md). `Session_Start` names version 3 (`PROTOCOL_VERSION :: 3`), and the peer of the tool speaks version 3.
+A viewer with the input asks the screen of memory for a size; the design of the machine side is [screen_of_memory.md](screen_of_memory.md).
 
 | Direction | Kind | Body | Border |
 |---|---|---|---|
@@ -138,6 +138,20 @@ A viewer with the input asks the screen of memory for a size; the design of the 
 - **Only a viewer with the input asks.** A viewer with the view alone that asks ends with `Input_Not_Allowed`, as for a key: a size changes the desktop of the principal.
 - **A refusal is a record, not an end.** `Device_Screen` (the machine has a screen of a device), `Outside_Bounds`, `Compositor_Budget`, `Service_Budget` and `Too_Soon` (less than one second after the last change, or after the last ask of the viewer) are states of the machine: the viewer keeps its session and can ask another size.
 - **The records that cross a change.** Until the viewer takes a viewer frame at the size in force, its records are read against the largest side of each screen since it last saw that size, and each place and each rectangle is cut to the screen in force.
+
+### The format header of a session (protocol version 4)
+
+The first record of each direction carries the format header of the protocol, the row `Remote_Display_Session` of `modus:contract/format_header` (`MODRDISP`, version 4; [format_headers.md](../data/format_headers.md)). A side of another build is refused by its version, never read as damage.
+
+| Direction | Kind | Body | Border |
+|---|---|---|---|
+| Viewer to service | `Session_Start` (20) | the format header, a reserved word (16 bytes) | the magic and the version of this build, else `Other_Format`; the reserved word is 0 |
+| Service to viewer | `Service_Start` (10) | the format header of the service, a reserved word (16 bytes) | as `Session_Start`; it is the first record of the service, once |
+
+- **The service answers the start with its own header.** It sends `Service_Start` after the `Session_Start` that it took, before `Screen_Size`: a viewer reads the version of the service before any record of the screen. The peer of the tool refuses a record before `Service_Start` and a second one.
+- **A refused start ends with `Other_Version` and names both versions.** The service closes the connection with the code `Other_Version` (8) and writes one line: "the viewer key … speaks version 5 of the protocol, and this service speaks version 4 only". A magic of another format gives the line of a refused record with the same code.
+- **Refused: a `Service_Start` before the close of a refused start.** The close of QUIC drops the bytes that wait on a stream, so the viewer would not read it; the code `Other_Version` says the cause, and the line names the versions.
+- **Refused: the format header in `Screen_Size`.** `Screen_Size` comes again after each change of the size: the version would cross the stream at each change, and a record of the screen would carry a fact of the session.
 
 ### The authority
 
@@ -226,7 +240,7 @@ The token is the one exception to "a client is a public key" ([remote_client_key
 
 ## State
 
-The first layer and protocol version 2 are built on the side of the system: the shared QUIC server support package (`src/library/modus/quic_server`, used by `remote`, `remote_display`, and `quic_echo`), the service `remote_display`, the capture face and the input face of the compositor (including pointer shape metadata, machine-initiated pointer warp masks, and per-viewer input echo counters keyed by generation), the protocol v2 contract (`Pointer_Shape`, `Pointer_Picture`, `Pointer_Warp`, `Viewer_Frame_Start.input_echo_count`, `Input_Echo_Tracker`) and the screen piece coder in `modus:contract/remote_display` with their host tests and the fuzz target `remote_display_records`, the headless virtual framebuffer contract and backing state model (`src/library/modus/contract/memory_screen`) with its host tests, the uses of a client key persisted in disk grant table format 4 (`Calls`, `View`, `Input`) across restarts, eight viewers at one time, screens up to 7680 × 4320 with the memory of the service, its budget (three screen pictures) and the bounds of a viewer frame from the screen in force, `remote_display_allow`, the mark in the bar, and the interactive viewer list popover opened from the bar mark with per-viewer disconnect (`Capture_Disconnect`). The peer of the tool speaks protocol version 3 and verifies monotonic input echo counts on frames and warps. The screen of memory is built: its size from the start row and from a viewer (protocol version 3), the compositor with no framebuffer, and the capture face across a change of size ([screen_of_memory.md](screen_of_memory.md)).
+The first layer and protocol version 2 are built on the side of the system: the shared QUIC server support package (`src/library/modus/quic_server`, used by `remote`, `remote_display`, and `quic_echo`), the service `remote_display`, the capture face and the input face of the compositor (including pointer shape metadata, machine-initiated pointer warp masks, and per-viewer input echo counters keyed by generation), the protocol v2 contract (`Pointer_Shape`, `Pointer_Picture`, `Pointer_Warp`, `Viewer_Frame_Start.input_echo_count`, `Input_Echo_Tracker`) and the screen piece coder in `modus:contract/remote_display` with their host tests and the fuzz target `remote_display_records`, the headless virtual framebuffer contract and backing state model (`src/library/modus/contract/memory_screen`) with its host tests, the uses of a client key persisted in disk grant table format 4 (`Calls`, `View`, `Input`) across restarts, eight viewers at one time, screens up to 7680 × 4320 with the memory of the service, its budget (three screen pictures) and the bounds of a viewer frame from the screen in force, `remote_display_allow`, the mark in the bar, and the interactive viewer list popover opened from the bar mark with per-viewer disconnect (`Capture_Disconnect`). The peer of the tool speaks protocol version 4, refuses a record before `Service_Start`, and verifies monotonic input echo counts on frames and warps. The screen of memory is built: its size from the start row and from a viewer (protocol version 3), the compositor with no framebuffer, and the capture face across a change of size ([screen_of_memory.md](screen_of_memory.md)).
 
 Left of the first layer: the native viewer, a program of its own that uses `gui_toolkit`; the session in front of layer 4; the row of machine policy that lowers the cost of the screen pictures, which waits for machine policy in the plan. The layers, in their order:
 

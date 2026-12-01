@@ -38,7 +38,7 @@ service_check :: proc(kind: Record_Kind, body: $T) -> (Service_Record, Record_Pr
 // of the kind.
 @(test)
 record_length_problem_refuses_each_header_that_breaks_a_rule :: proc(t: ^testing.T) {
-	unknown := [?]u32{u32(Record_Kind.None), u32(Record_Kind.Screen_Size_Refused) + 1, u32(Record_Kind.Viewer_Frame_Taken) - 1, u32(max(Record_Kind)) + 1, 1 << 31, max(u32)}
+	unknown := [?]u32{u32(Record_Kind.None), u32(Record_Kind.Service_Start) + 1, u32(Record_Kind.Viewer_Frame_Taken) - 1, u32(max(Record_Kind)) + 1, 1 << 31, max(u32)}
 	for word in unknown {
 		for direction in Direction {
 			problem := record_length_problem({kind = Record_Kind(word), length = 8}, direction)
@@ -97,13 +97,35 @@ viewer_record_check_refuses_each_field_out_of_its_range :: proc(t: ^testing.T) {
 		start.format.magic[place] ~= 0x20
 		append(&starts, start)
 	}
-	append(&starts, Session_Start_Body{}, Session_Start_Body{format = good.format, reserved = 1})
+	append(&starts, Session_Start_Body{})
+	// The format header of each direction: another version or another
+	// magic is Other_Format, and session_start_reading names both versions.
 	for start in starts {
 		_, refused := viewer_check(.Session_Start, start)
-		testing.expectf(t, refused == .Bad_Field, "the start %v gave %v", start, refused)
+		testing.expectf(t, refused == .Other_Format, "the start %v gave %v", start, refused)
+		_, service_refused := service_check(.Service_Start, start)
+		testing.expectf(t, service_refused == .Other_Format, "the service start %v gave %v", start, service_refused)
+		reading := session_start_reading(start)
+		testing.expect(t, reading.refusal != .Accepted)
+		if reading.refusal == .Other_Version {
+			testing.expect_value(t, reading.found_version, start.format.version)
+		}
 	}
+	reserved := Session_Start_Body{format = good.format, reserved = 1}
+	_, reserved_refused := viewer_check(.Session_Start, reserved)
+	testing.expect_value(t, reserved_refused, Record_Problem.Bad_Field)
+	_, reserved_service_refused := service_check(.Service_Start, reserved)
+	testing.expect_value(t, reserved_service_refused, Record_Problem.Bad_Field)
+	// Each start goes one way only.
+	_, wrong_way := viewer_check(.Service_Start, good)
+	testing.expect_value(t, wrong_way, Record_Problem.Wrong_Direction)
+	_, other_way := service_check(.Session_Start, good)
+	testing.expect_value(t, other_way, Record_Problem.Wrong_Direction)
 	_, start_held := viewer_check(.Session_Start, good)
 	testing.expect_value(t, start_held, Record_Problem.None)
+	service_start, service_start_held := service_check(.Service_Start, good)
+	testing.expect_value(t, service_start_held, Record_Problem.None)
+	testing.expect_value(t, service_start.service_start, good)
 	requests := [?]struct {
 		body:    Screen_Piece_Request_Body,
 		problem: Record_Problem,

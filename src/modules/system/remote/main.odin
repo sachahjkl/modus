@@ -80,6 +80,7 @@ package remote_service
 import "base:intrinsics"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
+import "modus:contract/format_header"
 import "modus:contract/isolated"
 import "modus:contract/machine_wire"
 import "modus:contract/remote"
@@ -142,8 +143,11 @@ CALL_BUFFER_SIZE :: remote.ANSWER_LIMIT
 CONNECTION_BYTES :: CAPACITY * size_of(quic.Connection)
 STREAM_BYTES :: CALL_COUNT * size_of(quic.Stream)
 BUFFER_BYTES :: CALL_COUNT * CALL_BUFFER_SIZE
-TABLE_PAGES :: 6912
-#assert((CONNECTION_BYTES + STREAM_BYTES + BUFFER_BYTES + system.PAGE_SIZE - 1) / system.PAGE_SIZE <= TABLE_PAGES)
+// Computed: the pages of the three tables above, written as a literal
+// because the tool reads a start object as one; the #assert keeps it equal
+// to the expression.
+TABLE_PAGES :: 6913
+#assert((CONNECTION_BYTES + STREAM_BYTES + BUFFER_BYTES + system.PAGE_SIZE - 1) / system.PAGE_SIZE == TABLE_PAGES)
 IDLE_TIMEOUT_MILLISECONDS :: 30_000
 
 // The bounds of a call stream, in milliseconds of the machine. Each one
@@ -1388,8 +1392,13 @@ wide_grant_ask_serve :: proc "contextless" (buffer: []u8, received: int, client:
 // when the connection to the service of the request is not ready yet: the
 // request stays in its buffer, and the loop serves it again later.
 serve :: proc "contextless" (buffer: []u8, received: int, client: ^Record_Client) -> int {
-	// The first word of the stream chooses the protocol: a mesh frame of a
-	// machine, or a call request of a client of the client table.
+	// The stream header comes first: a peer of another build is refused by
+	// its version, with the error record that names both versions. Then the
+	// kind word chooses the protocol: a mesh frame of a machine, or a call
+	// request of a client of the client table.
+	if reading := remote.stream_header_read(buffer[:received]); !format_header.accepted(reading) {
+		return refuse(buffer, .Argument_Refused, remote.stream_header_error(reading))
+	}
 	if machine_wire.stream_is_mesh(buffer[:received]) {
 		if mesh_role_connection_prepare(buffer[:received], client) {
 			return SERVE_PENDING

@@ -137,7 +137,7 @@ the_facts_of_remote_write_the_lines_of_before :: proc(t: ^testing.T) {
 			facts_expect_line(t, render(t, file, "Answer_Timeout", {{"stream_identifier", u64(0)}, {"bound", u64(10_000)}, {"bytes_written", max(u64)}, {"answer_length", time}, {"elapsed", other}, {"peer", peer}}), line_of_before("remote: ", peer, ", the stream ", u64(0), ": the host did not take the answer in ", u64(10_000), " ms (", max(u64), " of ", time, " bytes in the stream): reset with the code Timeout after ", other, " ms of the machine; the bound of an answer held"))
 			facts_expect_line(t, render(t, file, "Stream_Not_Ended_After_Reset", {{"stream_identifier", u64(1)}, {"bound", time}, {"elapsed", other}, {"peer", peer}}), line_of_before("remote: ", peer, ", the stream ", u64(1), ": the host did not end it ", time, " ms after its reset: the connection ends with the code Timeout after ", other, " ms of the machine"))
 		}
-		facts_expect_line(t, render(t, file, "Request_Too_Large", {{"stream_identifier", max(u64)}, {"request_limit", u64(65640)}, {"peer", peer}}), line_of_before("remote: ", peer, ", the stream ", max(u64), ": a request of more than ", u64(65640), " bytes: reset with the code Too_Large, and no call"))
+		facts_expect_line(t, render(t, file, "Request_Too_Large", {{"stream_identifier", max(u64)}, {"request_limit", u64(65652)}, {"peer", peer}}), line_of_before("remote: ", peer, ", the stream ", max(u64), ": a request of more than ", u64(65652), " bytes: reset with the code Too_Large, and no call"))
 	}
 
 	counts := [3]u64{0, 1, max(u64)}

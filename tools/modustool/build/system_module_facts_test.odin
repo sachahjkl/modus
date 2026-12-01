@@ -639,9 +639,9 @@ the_facts_of_an_error_record_write_its_fields :: proc(t: ^testing.T) {
 	}
 	storage, remote, module_files := files[0], files[1], files[2]
 	records := [?]errors.Error_Record {
-		{kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Bytes), value = 20, limit = 104},
-		{kind = i64(errors.Kind.Bad_Value), argument = 1, value = 9, limit = 1},
-		{kind = i64(errors.Kind.No_Grant), unit = i64(errors.Unit.Connection), argument = 3},
+		{kind = i64(errors.Kind.Too_Small), unit = i64(errors.Unit.Bytes), value = 20, limit = 116},
+		{kind = i64(errors.Kind.Bad_Value), argument = 2, value = 9, limit = 1},
+		{kind = i64(errors.Kind.No_Grant), unit = i64(errors.Unit.Connection), argument = 4},
 		{kind = i64(max(errors.Kind)), unit = i64(max(errors.Unit)), operation = max(i64), argument = min(i64), value = -1, limit = max(i64), found = min(i64)},
 		{kind = i64(max(errors.Kind)) + 1, unit = i64(max(errors.Unit)) + 1},
 		{kind = -1, unit = -1},
@@ -663,8 +663,8 @@ the_facts_of_an_error_record_write_its_fields :: proc(t: ^testing.T) {
 	}
 	// The words of the waits of the remote test, written out.
 	too_small, no_grant := error_record_fields(records[0]), error_record_fields(records[2])
-	facts_expect_line(t, fact_test_render(t, remote, "remote_service", "Request_Refused", too_small[:]), "remote: refused a request: kind Too_Small, unit Bytes, operation 0, argument 0, value 20, limit 104, found 0")
-	facts_expect_line(t, fact_test_render(t, remote, "remote_service", "Request_Refused", no_grant[:]), "remote: refused a request: kind No_Grant, unit Connection, operation 0, argument 3, value 0, limit 0, found 0")
+	facts_expect_line(t, fact_test_render(t, remote, "remote_service", "Request_Refused", too_small[:]), "remote: refused a request: kind Too_Small, unit Bytes, operation 0, argument 0, value 20, limit 116, found 0")
+	facts_expect_line(t, fact_test_render(t, remote, "remote_service", "Request_Refused", no_grant[:]), "remote: refused a request: kind No_Grant, unit Connection, operation 0, argument 4, value 0, limit 0, found 0")
 	for nickname in nicknames {
 		facts_expect_line(t, fact_test_render(t, module_files, "module_files", "File_Store_Answer_Refused", {{"nickname", nickname}}), line_of_before("module_files: the store module_files refused ", "the file ", sentence.Module_Name{nickname}, ": ", "the storage service gave no answer that its export allows"))
 	}

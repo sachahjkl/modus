@@ -9,6 +9,7 @@ import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import "modus:contract/call_outcome"
+import "modus:contract/format_header"
 import "modus:contract/machine_mesh"
 import "modus:contract/machine_sync"
 import "modus:contract/object_cache"
@@ -179,30 +180,55 @@ frame_border_refuses_each_malformed_frame :: proc(t: ^testing.T) {
 	// Fewer bytes than a header, and a call request: not a mesh frame.
 	expect_refusal(t, exchange(home, stranger, []u8{2, 0, 0}), .Malformed, u32(Frame_Status.Too_Short))
 	call: [FRAME_HEADER_SIZE]u8
-	byte_order.write_u32_little_endian(call[:], 0, u32(remote.Request_Kind.Call))
+	format_header.header_write(call[:], .Remote_Stream)
+	byte_order.write_u32_little_endian(call[:], KIND_OFFSET, u32(remote.Request_Kind.Call))
 	expect_refusal(t, exchange(home, stranger, call[:]), .Malformed, u32(Frame_Status.Not_Mesh))
 	testing.expect(t, !stream_is_mesh(call[:]))
 	testing.expect(t, !stream_is_mesh([]u8{2, 0}))
 
-	// The message word: None, one past the last member, the largest word.
-	for word in ([?]u32{0, u32(max(Message)) + 1, max(u32)}) {
-		frame: [FRAME_HEADER_SIZE]u8
-		byte_order.write_u32_little_endian(frame[:], 0, u32(remote.Request_Kind.Mesh))
-		byte_order.write_u32_little_endian(frame[:], 4, word)
-		expect_refusal(t, exchange(home, stranger, frame[:]), .Malformed, u32(Frame_Status.Bad_Message))
-	}
-	// The zero word, the count of the body: one less, one more, over the limit.
+	// The stream header: each byte of the magic changed, the version 0, one
+	// before, one after and the largest u32, and a header cut short. A frame
+	// whose header is refused is never read as a mesh frame.
 	frame: [FRAME_HEADER_SIZE + 4]u8
 	body, _ := frame_begin(frame[:], .Object_Request, 4)
 	_ = body
 	whole := frame_bytes(frame[:], frame[FRAME_HEADER_SIZE:])
-	byte_order.write_u32_little_endian(whole, 12, 1)
-	expect_refusal(t, exchange(home, stranger, whole), .Malformed, u32(Frame_Status.Reserved_Set))
-	byte_order.write_u32_little_endian(whole, 12, 0)
+	testing.expect(t, stream_is_mesh(whole))
+	for index in 0 ..< format_header.MAGIC_SIZE {
+		whole[index] ~= 0x20
+		expect_refusal(t, exchange(home, stranger, whole), .Malformed, u32(Frame_Status.Other_Magic))
+		testing.expect(t, !stream_is_mesh(whole))
+		whole[index] ~= 0x20
+	}
+	this_version := format_header.identity(.Remote_Stream).version
+	for version in ([?]u32{0, this_version - 1, this_version + 1, max(u32)}) {
+		if version == this_version {
+			continue
+		}
+		byte_order.write_u32_little_endian(whole, format_header.VERSION_OFFSET, version)
+		expect_refusal(t, exchange(home, stranger, whole), .Malformed, u32(Frame_Status.Other_Version))
+		testing.expect(t, !stream_is_mesh(whole))
+		reading := remote.stream_header_read(whole)
+		testing.expect(t, reading.refusal == .Other_Version && reading.found_version == version)
+	}
+	byte_order.write_u32_little_endian(whole, format_header.VERSION_OFFSET, this_version)
+	for count in ([?]int{0, 1, format_header.MAGIC_SIZE, format_header.HEADER_SIZE - 1}) {
+		expect_refusal(t, exchange(home, stranger, whole[:count]), .Malformed, u32(Frame_Status.Too_Short))
+	}
+
+	// The message word: None, one past the last member, the largest word.
+	for word in ([?]u32{0, u32(max(Message)) + 1, max(u32)}) {
+		message_frame: [FRAME_HEADER_SIZE]u8
+		format_header.header_write(message_frame[:], .Remote_Stream)
+		byte_order.write_u32_little_endian(message_frame[:], KIND_OFFSET, u32(remote.Request_Kind.Mesh))
+		byte_order.write_u32_little_endian(message_frame[:], MESSAGE_OFFSET, word)
+		expect_refusal(t, exchange(home, stranger, message_frame[:]), .Malformed, u32(Frame_Status.Bad_Message))
+	}
+	// The count of the body: one less, one more, over the limit.
 	expect_refusal(t, exchange(home, stranger, whole[:len(whole) - 1]), .Malformed, u32(Frame_Status.Length_Differs))
-	byte_order.write_u32_little_endian(whole, 8, 5)
+	byte_order.write_u32_little_endian(whole, BODY_BYTES_OFFSET, 5)
 	expect_refusal(t, exchange(home, stranger, whole), .Malformed, u32(Frame_Status.Length_Differs))
-	byte_order.write_u32_little_endian(whole, 8, FRAME_BODY_LIMIT + 1)
+	byte_order.write_u32_little_endian(whole, BODY_BYTES_OFFSET, FRAME_BODY_LIMIT + 1)
 	expect_refusal(t, exchange(home, stranger, whole), .Malformed, u32(Frame_Status.Too_Large))
 
 	// An answer message sent as a request.
@@ -224,7 +250,8 @@ frame_border_refuses_each_malformed_frame :: proc(t: ^testing.T) {
 
 	// The call path refuses a mesh frame, so the word chooses one protocol.
 	mesh_frame: [remote.REQUEST_SIZE]u8
-	byte_order.write_u32_little_endian(mesh_frame[:], 0, u32(remote.Request_Kind.Mesh))
+	format_header.header_write(mesh_frame[:], .Remote_Stream)
+	byte_order.write_u32_little_endian(mesh_frame[:], KIND_OFFSET, u32(remote.Request_Kind.Mesh))
 	_, _, error, call_ok := remote.request_check(mesh_frame[:], remote.REGION_SIZE)
 	testing.expect(t, !call_ok && error.argument == remote.FIELD_KIND)
 
@@ -1009,7 +1036,7 @@ signed_grant_holds_for_a_day_and_refuses_expired_revoked_and_forged :: proc(t: ^
 	// A body of another size.
 	present, _ = grant_present_write(request[:], &grant)
 	shorter := present[:len(present) - 1]
-	byte_order.write_u32_little_endian(shorter, 8, u32(len(shorter) - FRAME_HEADER_SIZE))
+	byte_order.write_u32_little_endian(shorter, BODY_BYTES_OFFSET, u32(len(shorter) - FRAME_HEADER_SIZE))
 	answer = exchange(home, identity_of(presenter), shorter, now, receiver_root)
 	_, reason, _, _ = answer_expect(answer, .Grant_Accepted)
 	testing.expect_value(t, reason, Refusal_Reason.Grant_Refused)
@@ -1154,13 +1181,13 @@ relay_carries_sealed_bytes_unchanged_and_refuses_malformed_envelopes :: proc(t: 
 		{proc(frame: []u8) -> int {byte_order.write_u32_little_endian(frame, FRAME_HEADER_SIZE + 20, 1);return len(frame)}, .Refused_Reserved_Set},
 		{proc(frame: []u8) -> int {
 				count := FRAME_HEADER_SIZE + RELAY_ENVELOPE_HEADER_SIZE + RELAY_SEALED_MINIMUM - 1
-				byte_order.write_u32_little_endian(frame, 8, u32(count - FRAME_HEADER_SIZE))
+				byte_order.write_u32_little_endian(frame, BODY_BYTES_OFFSET, u32(count - FRAME_HEADER_SIZE))
 				byte_order.write_u32_little_endian(frame, FRAME_HEADER_SIZE + 16, RELAY_SEALED_MINIMUM - 1)
 				return count
 			}, .Refused_Too_Short},
 		{proc(frame: []u8) -> int {
 				count := FRAME_HEADER_SIZE + RELAY_ENVELOPE_HEADER_SIZE - 1
-				byte_order.write_u32_little_endian(frame, 8, u32(count - FRAME_HEADER_SIZE))
+				byte_order.write_u32_little_endian(frame, BODY_BYTES_OFFSET, u32(count - FRAME_HEADER_SIZE))
 				return count
 			}, .Refused_Too_Short},
 	}
@@ -1196,7 +1223,7 @@ relay_carries_sealed_bytes_unchanged_and_refuses_malformed_envelopes :: proc(t: 
 	expect_refusal(t, exchange(relay, stranger, relay_collect_write(collect[:], token)), .Not_Paired, 0)
 	// A collect body of another size.
 	bad_collect := relay_collect_write(collect[:], token)
-	byte_order.write_u32_little_endian(bad_collect, 8, RELAY_COLLECT_BODY_SIZE - 1)
+	byte_order.write_u32_little_endian(bad_collect, BODY_BYTES_OFFSET, RELAY_COLLECT_BODY_SIZE - 1)
 	expect_refusal(t, exchange(relay, identity_of(desktop), bad_collect[:len(bad_collect) - 1]), .Malformed, 0)
 	// The route ends: what waited on it is erased.
 	testing.expect_value(t, relay_route_remove(&relay.peer.relay, token), Relay_Status.Ok)

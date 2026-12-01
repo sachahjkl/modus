@@ -27,6 +27,7 @@ ends_with_a_bare_number :: proc(text: string) -> bool {
 import "modus:contract/blake3"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
+import "modus:contract/format_header"
 import "modus:contract/isolated"
 import module "modus:contract/module"
 import "modus:contract/remote"
@@ -730,10 +731,18 @@ socket_call :: proc(client: ^Call_Client, request: []u8) -> (received: []u8, ok:
 	return client.received[:count], true
 }
 
-// answer_refusal_cause names why answer_check refused an answer: an answer
-// that is not its header and the bytes that it names. The outcome words
-// cross their own border, remote.answer_outcome.
+// answer_refusal_cause names why answer_check refused an answer: a stream
+// header of another format or of another build, with the sentence that
+// names both values, or an answer that is not its header and the bytes that
+// it names. The outcome words cross their own border, remote.answer_outcome.
 answer_refusal_cause :: proc(bytes: []u8) -> (outcome: Remote_Call_Outcome, reason: string) {
+	reading := remote.stream_header_read(bytes)
+	switch reading.refusal {
+	case .Accepted, .Truncated:
+	case .Other_Magic, .Other_Version:
+		text: [format_header.REFUSAL_TEXT_CAPACITY]u8
+		return .Answer_Other_Format, strings.clone(format_header.refusal_text(reading, text[:]), context.temp_allocator)
+	}
 	return .Answer_Too_Large, "the answer is not a header and the bytes that it names"
 }
 

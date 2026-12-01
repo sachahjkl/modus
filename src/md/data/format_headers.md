@@ -9,7 +9,7 @@ A reader of bytes from a disk, a file, an object of a store or another machine m
 ## The constraints
 
 - The kernel, the boot program and the tool read headers: the border is a contract package, freestanding, with no allocator.
-- A refusal names both values, the found one and the one of this build, as [`docs/WRITING.md`](../../docs/WRITING.md), "1. An error sentence" asks: "The module file is not read: its version is 3, and this system reads version 9 only".
+- A refusal names both values, the found one and the one of this build, as [`docs/WRITING.md`](../../../docs/WRITING.md), "1. An error sentence" asks: "The module file is not read: its version is 3, and this system reads version 9 only".
 - Before 1.0 nothing is kept for compatibility: a new version refuses the old one, and no reader migrates.
 
 ## The chosen form
@@ -28,20 +28,19 @@ A reader of bytes from a disk, a file, an object of a store or another machine m
 
 | Structure | Owner | Before | Now |
 |---|---|---|---|
-| the connection page | `contract/supervision` | u64 `MSCONNPG`, u32 version 1 | zero words; the state `None` refuses a page that the root service did not write |
-| the palette table | `contract/palette_table` | u32 `PALT`, version 11 | the state word `Table_State` and a zero word; 11 stays the version of the palette protocol that the role contract names |
-| the body region of a record output | `contract/output` | u32 `BODY`, u32 version 1 | zero words; the generation 0 refuses a region that its writer did not make |
-| the mailbox of the operation sequence | `contract/operation_sequence` | u64 `OPERMAIL` as the ready mark, u64 format 3 | the state word `Mailbox_State` and a zero word |
+| the connection page | `modus:contract/supervision` | u64 `MSCONNPG`, u32 version 1 | zero words; the state `None` refuses a page that the root service did not write |
+| the palette table | `modus:contract/palette_table` | u32 `PALT`, version 11 | the state word `Table_State` and a zero word; 11 stays the version of the palette protocol that the role contract names |
+| the body region of a record output | `modus:contract/output` | u32 `BODY`, u32 version 1 | zero words; the generation 0 refuses a region that its writer did not make |
+| the mailbox of the operation sequence | `modus:contract/operation_sequence` | u64 `OPERMAIL` as the ready mark, u64 format 3 | the state word `Mailbox_State` and a zero word |
 | the mailbox of a fuzz child | `tools/modustool/fuzz` | u64 `ZMAILBOX` | the setup word `Fuzz_Mailbox_Setup` |
-| the machine parts page | `contract/start_list` | u64 `MACHPART`, version 1 | the state word `Parts_Page_State` |
-| the page of the plan values of an owner | `contract/plan_values` | u64 `OWNVAL02` | the state word `Owner_Page_State` |
-| the wire of the objects by hash | `contract/storage_object` | 6 bytes `STOBJ1`, u16 version 1 | 8 zero bytes |
-| the bundle and the output of the declaration evaluator | `contract/declaration_eval` | u32 `LEDB` and `LEDO`, u32 versions | 8 zero bytes |
-| the descriptor of a network library | `contract/network_library` | `MODNLIB1` | 8 zero bytes |
-| the snapshot of a language analysis | `contract/language_analysis` | `MODLAEF1`, u32 version 1 | zero words |
-| the Venus reply frame | `contract/venus_vulkan` | u32 `VNRP` | a zero word |
-| the snapshot of work accounting | `contract/work_budget` | u64 version 1 | unchanged: the version of a call record, which a kernel record keeps |
-| the draw table | `contract/draw_record` | version 20 | unchanged: the version of the drawing protocol, which names the exports of the drawing service |
+| the machine parts page | `modus:contract/start_list` | u64 `MACHPART`, version 1 | the state word `Parts_Page_State` |
+| the page of the plan values of an owner | `modus:contract/plan_values` | u64 `OWNVAL02` | the state word `Owner_Page_State` |
+| the wire of the objects by hash | `modus:contract/storage_object` | 6 bytes `STOBJ1`, u16 version 1 | 8 zero bytes |
+| the bundle and the output of the declaration evaluator | `modus:contract/declaration_eval` | u32 `LEDB` and `LEDO`, u32 versions | 8 zero bytes |
+| the snapshot of a language analysis | `modus:contract/language_analysis` | `MODLAEF1`, u32 version 1 | zero words |
+| the Venus reply frame | `modus:contract/venus_vulkan` | u32 `VNRP` | a zero word |
+| the snapshot of work accounting | `modus:contract/work_budget` | u64 version 1 | unchanged: the version of a call record, which a kernel record keeps |
+| the draw table | `modus:contract/draw_record` | version 20 | unchanged: the version of the drawing protocol, which names the exports of the drawing service |
 
 - **A part of a format that a headed container reaches.** The blocks of the data disk (a store table page, a count page, a release list, a count directory, a tree node, an object node, the scratch and tally pages of a repair) are reached from the root block, whose header gives the version of the whole disk. Each block keeps a word of its kind, the enum `store.Block_Kind`, which tells damage from a block of another kind; it is not a magic.
 - **A format that another body defines.** ELF, the WebAssembly module, SPIR-V, the Linux boot header, the PE header, virtio MMIO, NBD, DHCP, Xcursor, the TPM attestation structure, the Venus commands, QUIC and TLS keep the header of their standard. The check names each of their constants.
@@ -50,33 +49,33 @@ A reader of bytes from a disk, a file, an object of a store or another machine m
 
 ## The inventory
 
-71 formats cross time or machines and carry the header:
+72 formats cross time or machines and carry the header:
 
 | Format | Owner | Today | Crosses time or machines | New form |
 |---|---|---|---|---|
-| `Boot_Information` | `contract/boot_info` | u64 `BOOTINFO`, no version | yes: boot program to kernel, two files | `BOOTINFO` v2 |
-| `Boot_Image` | `contract/boot_info` | u64 `BOTIMAGE`, no version | yes: a file of the boot volume | `BOTIMAGE` v2 |
-| `Boot_Load_Options` | `contract/boot_info` | tag `MODUSOPT`, u32 version 1 | yes: a firmware variable | `MODUSOPT` v1, same bytes |
-| `Browser_Resize` | `contract/boot_info` | u64 `MODVRES1`, no version | yes: the page host to the kernel | `MODVRESZ` v2 |
-| `System_Description` | `contract/system_description` | u64 `SYSDESCR`, u32 version 2 | yes: a signed file | `SYSDESCR` v2 |
-| `Module_File` | `contract/module` | u64 `MODULE\0\0`, u32 version 9 | yes: a file and an object | `MODULE\0\0` v9, same bytes |
-| `Debug_Object` | `contract/debug_object` | u64 `DEBUGOBJ`, u32 version 2 | yes | `DEBUGOBJ` v2, same bytes |
-| `Font_Outlines` | `contract/font_outlines` | u64 `OUTLINES`, u32 version 1 | yes: a resource | `OUTLINES` v1, same bytes |
-| `Manual_Pages` | `contract/manual_pages` | u64 `MANPAGES`, u32 version 1 | yes: a resource | `MANPAGES` v1, same bytes |
-| `Pointer_Pictures` | `contract/pointer_pictures` | u64 `POINTERS`, u32 version 2 | yes: a resource and a store object | `POINTERS` v2, same bytes |
-| `Replacement_List` | `contract/replacement_list` | u64 `REPLLIST`, u32 version 1 | yes: a store object | `REPLLIST` v1, same bytes |
-| `Start_List` | `contract/start_list` | u64 `STARTLST`, u32 version 6 | yes: a resource | `STARTLST` v6, same bytes |
-| `Image_Tree` | `contract/image_tree` | `IMGTREE1`, u32 version 1 | yes | `IMGTREEF` v2 |
-| `Plan_Value_Set` | `contract/plan_values` | u64 `PLANVAL1`, no version | yes: a resource | `PLANVALS` v2 |
-| `Language_Pack_Manifest` | `contract/interface_language_pack` | `MODLPK01`, u32 version 1 | yes: an object | `MODLPKMF` v2 |
-| `Script_Font_Manifest` | `contract/interface_language_pack` | `MODSFP01`, no separate version | yes: an object | `MODSFPMF` v2 |
-| `Message_Table` | `contract/interface_language_pack` | `MODMF201`, u32 version 1 | yes: an object | `MODMSGTB` v2 |
-| `Interface_Language_Pack` | `contract/interface_messages` | `MODLANG1`, u32 version 1 | yes: an object | `MODLANGP` v2 |
-| `Store_Root` | `contract/store` | u64 `STORAGE7`: the digit is the version | yes: the data disk | `MODSTORE` v8 |
-| `Content_Tree` | `contract/tree_hash` | `MODTREE2`: the digit is the version | yes: an object | `MODTREEC` v3 |
-| `Typed_Object` | `contract/data_evolution` | `MODTYPE1`, u32 version 1 | yes: an object | `MODTYPED` v2 |
-| `Binary_Fuse_Filter` | `contract/xor_filter` | `MODBF8V1`, no separate version | yes: an object of the cache | `MODBFUS8` v2 |
-| `Chosen_Values` | `contract/chosen_values` | u64 `CHOSEN02`: the digits are the version | yes: a store object | `CHOSENVL` v3 |
+| `Boot_Information` | `modus:contract/boot_info` | u64 `BOOTINFO`, no version | yes: boot program to kernel, two files | `BOOTINFO` v2 |
+| `Boot_Image` | `modus:contract/boot_info` | u64 `BOTIMAGE`, no version | yes: a file of the boot volume | `BOTIMAGE` v2 |
+| `Boot_Load_Options` | `modus:contract/boot_info` | tag `MODUSOPT`, u32 version 1 | yes: a firmware variable | `MODUSOPT` v1, same bytes |
+| `Browser_Resize` | `modus:contract/boot_info` | u64 `MODVRES1`, no version | yes: the page host to the kernel | `MODVRESZ` v2 |
+| `System_Description` | `modus:contract/system_description` | u64 `SYSDESCR`, u32 version 2 | yes: a signed file | `SYSDESCR` v2 |
+| `Module_File` | `modus:contract/module` | u64 `MODULE\0\0`, u32 version 9 | yes: a file and an object | `MODULE\0\0` v9, same bytes |
+| `Debug_Object` | `modus:contract/debug_object` | u64 `DEBUGOBJ`, u32 version 2 | yes | `DEBUGOBJ` v2, same bytes |
+| `Font_Outlines` | `modus:contract/font_outlines` | u64 `OUTLINES`, u32 version 1 | yes: a resource | `OUTLINES` v1, same bytes |
+| `Manual_Pages` | `modus:contract/manual_pages` | u64 `MANPAGES`, u32 version 1 | yes: a resource | `MANPAGES` v1, same bytes |
+| `Pointer_Pictures` | `modus:contract/pointer_pictures` | u64 `POINTERS`, u32 version 2 | yes: a resource and a store object | `POINTERS` v2, same bytes |
+| `Replacement_List` | `modus:contract/replacement_list` | u64 `REPLLIST`, u32 version 1 | yes: a store object | `REPLLIST` v1, same bytes |
+| `Start_List` | `modus:contract/start_list` | u64 `STARTLST`, u32 version 6 | yes: a resource | `STARTLST` v6, same bytes |
+| `Image_Tree` | `modus:contract/image_tree` | `IMGTREE1`, u32 version 1 | yes | `IMGTREEF` v2 |
+| `Plan_Value_Set` | `modus:contract/plan_values` | u64 `PLANVAL1`, no version | yes: a resource | `PLANVALS` v2 |
+| `Language_Pack_Manifest` | `modus:contract/interface_language_pack` | `MODLPK01`, u32 version 1 | yes: an object | `MODLPKMF` v2 |
+| `Script_Font_Manifest` | `modus:contract/interface_language_pack` | `MODSFP01`, no separate version | yes: an object | `MODSFPMF` v2 |
+| `Message_Table` | `modus:contract/interface_language_pack` | `MODMF201`, u32 version 1 | yes: an object | `MODMSGTB` v2 |
+| `Interface_Language_Pack` | `modus:contract/interface_messages` | `MODLANG1`, u32 version 1 | yes: an object | `MODLANGP` v2 |
+| `Store_Root` | `modus:contract/store` | u64 `STORAGE7`: the digit is the version | yes: the data disk | `MODSTORE` v8 |
+| `Content_Tree` | `modus:contract/tree_hash` | `MODTREE2`: the digit is the version | yes: an object | `MODTREEC` v3 |
+| `Typed_Object` | `modus:contract/data_evolution` | `MODTYPE1`, u32 version 1 | yes: an object | `MODTYPED` v2 |
+| `Binary_Fuse_Filter` | `modus:contract/xor_filter` | `MODBF8V1`, no separate version | yes: an object of the cache | `MODBFUS8` v2 |
+| `Chosen_Values` | `modus:contract/chosen_values` | u64 `CHOSEN02`: the digits are the version | yes: a store object | `CHOSENVL` v3 |
 | `Principal_File` | `principals` | `PRINCIPL`, a format word | yes: a store object | `PRINCIPL` v3 |
 | `Machine_Key_Record` | `principals` | `MACHINEK`, a format word | yes | `MACHINEK` v1 |
 | `Machine_Tpm_Record` | `principals` | `MACHINET`, a format word | yes | `MACHINET` v2 |
@@ -85,45 +84,46 @@ A reader of bytes from a disk, a file, an object of a store or another machine m
 | `Non_Tpm_Recovery_Record` | `principals` | `PRINCREC`, a format word | yes | `PRINCREC` v1 |
 | `Principal_Removal` | `principals` | `MODUSRMV` | yes | `MODUSRMV` v1 |
 | `Disk_Grant_Table` | `disk_process` | `DISKGRNT` | yes: a store object | `DISKGRNT` v5 |
-| `Storage_Authorization_Seal` | `contract/tpm_policy` | `MODHAUT1`, u32 version 1 | yes: a sealed record | `MODHAUTH` v2 |
-| `Authorized_Tpm_Policy` | `contract/tpm_policy` | `MODTPOL1`, u32 version 1 | yes | `MODTPOLI` v2 |
-| `Machine_Key_Pin` | `contract/tpm_attestation` | `MODUSMKP` | yes | `MODUSMKP` v3 |
-| `Principal_File_Pin` | `contract/tpm_attestation` | `MODUSPFP` | yes | `MODUSPFP` v5 |
-| `Hardware_Key_Record` | `contract/hardware_keys` | `MODHWK01`, u32 version 1 | yes | `MODHWKEY` v2 |
-| `Attestation_Quote` | `contract/attestation` | `MODATT01`, u32 version 1 | yes: to another machine | `MODATTQT` v2 |
-| `Headless_Proof` | `contract/wide_grants` | no magic, u32 version 1 | yes: from the host | `MODHLPRF` v2 |
-| `Retained_Grants` | `contract/wide_grants` | `mcolactg`, a version | yes: a store object | `MCOLACTG` v2 |
-| `Collector_Segment` | `contract/wide_grants` | `mcolsegm`, version 2, reads version 1 too | yes | `MCOLSEGM` v3, one version |
-| `Collector_Space_Index` | `contract/wide_grants` | `mcolspcs`, version 4, reads version 3 too | yes | `MCOLSPCS` v5, one version |
-| `Collector_Slot_Map` | `contract/wide_grants` | `mcolslot`, version 1 | yes | `MCOLSLOT` v2 |
-| `Address_Hint` | `contract/machine_mesh` | 4 bytes `MDAH`, u8 version 1 | yes: between machines | `MODMADHT` v2 |
-| `Machine_List` | `contract/machine_mesh` | 4 bytes `MMLS`, u8 version 1 | yes | `MODMLIST` v2 |
-| `Signed_Grant` | `contract/machine_mesh` | 4 bytes `MSGT`, u8 version 1 | yes | `MODMSGNT` v2 |
-| `Store_Sync_Message` | `contract/machine_mesh` | 4 bytes `MSYN`, u8 version 1 | yes | `MODMSYNC` v2 |
-| `Object_Cache_Request` | `contract/object_cache` | 4 bytes `MOCQ`, u8 version 2 | yes: to the cache server | `MODOCREQ` v3 |
-| `Object_Cache_Response` | `contract/object_cache` | 4 bytes `MOCR`, u8 version 2 | yes | `MODOCRSP` v3 |
-| `Closure_Stream` | `contract/object_cache` | `MODCLOS1`, u32 version 1 | yes | `MODCLOSR` v2 |
-| `Agent_Bridge_Message` | `contract/agent_bridge` | 6 bytes `MODAB1`, u16 version 2 | yes: host and machine | `MODAGBRG` v3 |
-| `Remote_Semantic_Tree` | `contract/accessibility` | u32 `1TSM`, u16 version 1 | yes: to a viewer | `MODRSTRE` v2 |
-| `Remote_Display_Session` | `contract/remote_display` | no magic, u32 version 3 in the start body | yes: to a viewer | `MODRDISP` v4 |
-| `Remote_Display_Gateway_Frame` | `contract/remote_display` | 2 bytes `MG`, u8 version 1 | yes: to a browser | `MODRDGWF` v2 |
-| `Video_Frame` | `contract/video_codec` | u32 `MDV1`: the digit is the version | yes: to a viewer | `MODVIDFR` v2 |
-| `Guest_Builder_Specification` | `contract/guest_builder` | `MODGBSP1`, u32 version 4 | yes: a store object | `MODGBSPC` v5 |
-| `Guest_Builder_Disk` | `contract/guest_builder` | 7 bytes `MODGBD1`, u8 version 2 | yes: a disk | `MODGBDSK` v3 |
-| `Assistant_Conversation` | `internal/assistant` | `MODASCV1`, u32 version 1 at offset 40 | yes: a store object | `MODASCNV` v2 |
-| `Paint_Picture` | `internal/paint` | 4 bytes `MPIC`, u32 version 4 | yes: a store object | `MODPAINT` v5 |
+| `Storage_Authorization_Seal` | `modus:contract/tpm_policy` | `MODHAUT1`, u32 version 1 | yes: a sealed record | `MODHAUTH` v2 |
+| `Authorized_Tpm_Policy` | `modus:contract/tpm_policy` | `MODTPOL1`, u32 version 1 | yes | `MODTPOLI` v2 |
+| `Machine_Key_Pin` | `modus:contract/tpm_attestation` | `MODUSMKP` | yes | `MODUSMKP` v3 |
+| `Principal_File_Pin` | `modus:contract/tpm_attestation` | `MODUSPFP` | yes | `MODUSPFP` v5 |
+| `Hardware_Key_Record` | `modus:contract/hardware_keys` | `MODHWK01`, u32 version 1 | yes | `MODHWKEY` v2 |
+| `Attestation_Quote` | `modus:contract/attestation` | `MODATT01`, u32 version 1 | yes: to another machine | `MODATTQT` v2 |
+| `Headless_Proof` | `modus:contract/wide_grants` | no magic, u32 version 1 | yes: from the host | `MODHLPRF` v2 |
+| `Retained_Grants` | `modus:contract/wide_grants` | `mcolactg`, a version | yes: a store object | `MCOLACTG` v2 |
+| `Collector_Segment` | `modus:contract/wide_grants` | `mcolsegm`, version 2, reads version 1 too | yes | `MCOLSEGM` v3, one version |
+| `Collector_Space_Index` | `modus:contract/wide_grants` | `mcolspcs`, version 4, reads version 3 too | yes | `MCOLSPCS` v5, one version |
+| `Collector_Slot_Map` | `modus:contract/wide_grants` | `mcolslot`, version 1 | yes | `MCOLSLOT` v2 |
+| `Address_Hint` | `modus:contract/machine_mesh` | 4 bytes `MDAH`, u8 version 1 | yes: between machines | `MODMADHT` v2 |
+| `Machine_List` | `modus:contract/machine_mesh` | 4 bytes `MMLS`, u8 version 1 | yes | `MODMLIST` v2 |
+| `Signed_Grant` | `modus:contract/machine_mesh` | 4 bytes `MSGT`, u8 version 1 | yes | `MODMSGNT` v2 |
+| `Store_Sync_Message` | `modus:contract/machine_mesh` | 4 bytes `MSYN`, u8 version 1 | yes | `MODMSYNC` v2 |
+| `Object_Cache_Request` | `modus:contract/object_cache` | 4 bytes `MOCQ`, u8 version 2 | yes: to the cache server | `MODOCREQ` v3 |
+| `Object_Cache_Response` | `modus:contract/object_cache` | 4 bytes `MOCR`, u8 version 2 | yes | `MODOCRSP` v3 |
+| `Closure_Stream` | `modus:contract/object_cache` | `MODCLOS1`, u32 version 1 | yes | `MODCLOSR` v2 |
+| `Agent_Bridge_Message` | `modus:contract/agent_bridge` | 6 bytes `MODAB1`, u16 version 2 | yes: host and machine | `MODAGBRG` v3 |
+| `Remote_Semantic_Tree` | `modus:contract/accessibility` | u32 `1TSM`, u16 version 1 | yes: to a viewer | `MODRSTRE` v2 |
+| `Remote_Stream` | `modus:contract/remote` | no magic, no version: a kind word first | yes: between two machines, and from the host | `MODREMST` v1 |
+| `Remote_Display_Session` | `modus:contract/remote_display` | no magic, u32 version 3 in the start body | yes: to a viewer, and from it | `MODRDISP` v4, in `Session_Start` and `Service_Start` |
+| `Remote_Display_Gateway_Frame` | `modus:contract/remote_display` | 2 bytes `MG`, u8 version 1 | yes: to a browser | `MODRDGWF` v2 |
+| `Video_Frame` | `modus:contract/video_codec` | u32 `MDV1`: the digit is the version | yes: to a viewer | `MODVIDFR` v2 |
+| `Guest_Builder_Specification` | `modus:contract/guest_builder` | `MODGBSP1`, u32 version 4 | yes: a store object | `MODGBSPC` v5 |
+| `Guest_Builder_Disk` | `modus:contract/guest_builder` | 7 bytes `MODGBD1`, u8 version 2 | yes: a disk | `MODGBDSK` v3 |
+| `Assistant_Conversation` | `src/library/internal/assistant/conversation` | `MODASCV1`, u32 version 1 at offset 40 | yes: a store object | `MODASCNV` v2 |
+| `Paint_Picture` | `src/library/internal/paint/paint_model` | 4 bytes `MPIC`, u32 version 4 | yes: a store object | `MODPAINT` v5 |
 | `Line_History` | `line_editor` | 4 bytes `LHST`, version 2 | yes: a store object | `MODLNHIS` v3 |
 | `Codebase_Syntax_Tree` | `ast_codebase` | `MODAST1\0`, u16 version 1 | yes: a store object | `MODASTCB` v2 |
-| `Applied_Plan` | `contract/plans_recipes` | `MODPLAN1`, u32 version 1 | yes | `MODPLANA` v2 |
-| `Plan_Generation` | `contract/plans_recipes` | `MODPGEN2`: the digit is the version | yes | `MODPGENR` v3 |
-| `Plan_Current` | `contract/plans_recipes` | `MODPCUR1` | yes | `MODPCURR` v2 |
-| `Realisation_Object` | `contract/plans_recipes` | `MODREAL1` | yes | `MODREALS` v2 |
-| `Lexicon_Object` | `contract/plans_recipes` | `MODLEXN1` | yes | `MODLEXNO` v2 |
-| `Recipe_Object` | `contract/plans_recipes` | `MODRCP01` | yes | `MODRECIP` v2 |
+| `Applied_Plan` | `modus:contract/plans_recipes` | `MODPLAN1`, u32 version 1 | yes | `MODPLANA` v2 |
+| `Plan_Generation` | `modus:contract/plans_recipes` | `MODPGEN2`: the digit is the version | yes | `MODPGENR` v3 |
+| `Plan_Current` | `modus:contract/plans_recipes` | `MODPCUR1` | yes | `MODPCURR` v2 |
+| `Realisation_Object` | `modus:contract/plans_recipes` | `MODREAL1` | yes | `MODREALS` v2 |
+| `Lexicon_Object` | `modus:contract/plans_recipes` | `MODLEXN1` | yes | `MODLEXNO` v2 |
+| `Recipe_Object` | `modus:contract/plans_recipes` | `MODRCP01` | yes | `MODRECIP` v2 |
 | `Resumable_Put_State` | `tools/modustool/cache_server` | `MODRPUT1` | yes: a file of the server | `MODRPUTS` v2 |
-| `Replay_History` | `contract/replay_engine` | u64 `1LPERDOM`, u32 version 1 | yes: a file of the tool | `MODREPLH` v2 |
-| `Input_History` | `contract/input_history` | u64 `SIHSUDOM`, u32 version 1 | yes: a recorded file | `MODINHIS` v2 |
-| `Operation_Sequence` | `contract/operation_sequence` | u64 `OPERSEQS`, no version | yes: tool to machine | `OPERSEQS` v2 |
+| `Replay_History` | `modus:contract/replay_engine` | u64 `1LPERDOM`, u32 version 1 | yes: a file of the tool | `MODREPLH` v2 |
+| `Input_History` | `modus:contract/input_history` | u64 `SIHSUDOM`, u32 version 1 | yes: a recorded file | `MODINHIS` v2 |
+| `Operation_Sequence` | `modus:contract/operation_sequence` | u64 `OPERSEQS`, no version | yes: tool to machine | `OPERSEQS` v2 |
 | `Operation_Regression` | `tools/modustool/fuzz` | u64 `OPERREGR`, no version | yes: a file of the corpus | `OPERREGR` v2 |
 
 Three formats of the first list carry no row:
@@ -132,7 +132,15 @@ Three formats of the first list carry no row:
 - **The display token** travels only inside a gateway frame, whose header gives its version.
 - **The signed plan** has no byte form: a signature covers the canonical form of an applied plan, which `Applied_Plan` heads.
 
-**The streams of `remote` do not carry the header yet.** The requests, the answers, the frames of the machine mesh and the asks of a wide grant that `remote` carries between two machines, with the pages of a store exchange inside them, have no magic and no version. A machine of another build reads them as damaged, not as another version. This is planned work (`ROADMAP.md`, "A format header on the streams of `remote`").
+## The streams of `remote`
+
+A stream of `remote` carries one request and its answer: a call request of the host, a mesh frame of a paired machine with the pages of a store exchange inside it, or the ask of a wide grant. Each direction of each stream starts with the header of the row `Remote_Stream`, the stream header ([`docs/glossary/network.md`](../../../docs/glossary/network.md), "Stream header"), then the kind word.
+
+- **One header for the stream, not one for each kind.** The kind word chooses the protocol after the header, so the three kinds share one border, `remote.stream_header_read`, and the remote service refuses a peer of another build before it knows the kind. A header of each kind would give three borders and three versions of one transport.
+- **Both directions carry it.** The answer of a refusal comes from the service in its own version: a client of another build reads the header of the answer first, and writes the sentence that names both versions (`format_header.refusal_text`), never "damaged".
+- **The error record of a refusal.** The field `format` (`remote.FIELD_FORMAT`, 1): a header cut short is `Too_Small` in `Bytes`, with the bytes and 12; another magic is `Bad_Value` with the magic as a little-endian word; another version is `Bad_Value` in `Versions`, with the found version and the version of this build. A mesh frame names it with its `Frame_Status`: `Other_Magic`, `Other_Version`.
+- **The fields of the records after it.** The header takes 12 bytes at the start of `remote.Request` (116 bytes), `remote.Answer` (128 bytes), the header of a mesh frame (24 bytes: its zero word went, the version replaces it, and the body stays on 8 bytes) and `wide_grants.Wide_Grant_Ask_Request` (32 bytes: its reserved word went).
+- **The remote display has its own stream.** Its records have a header of their own (a kind and a length), so the format header is in the first record of each direction: `Session_Start` of the viewer and `Service_Start` of the service ([remote_display.md](../features/remote_display.md), "The format header of a session").
 
 ## The refused forms
 
@@ -152,4 +160,4 @@ Three formats of the first list carry no row:
 
 ## State
 
-The package, its table of 71 formats and its host tests are built. Each format of the inventory reads its header through the package, and the check of `modustool check static` keeps the table whole and refuses a magic outside it. The streams of `remote` are the one exception left (see the inventory).
+The package, its table of 72 formats and its host tests are built. Each format of the inventory reads its header through the package, the streams of `remote` and of `remote_display` included, and the check of `modustool check static` keeps the table whole and refuses a magic outside it. The machine parts `network` and `remote_display` send each refused header (cut short, no magic, the version 0, the next version, the largest u32) and wait for its refusal.

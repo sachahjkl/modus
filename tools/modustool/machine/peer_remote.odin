@@ -2,6 +2,7 @@ package machine
 
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
+import "modus:contract/format_header"
 import "modus:contract/remote"
 import "core:encoding/hex"
 import "core:fmt"
@@ -90,6 +91,7 @@ Remote_Call_Outcome :: enum u32 {
 	Lost, // The connection ended before the answer: the call may have run.
 	No_Key, // No key of `remote` is pinned since its last start.
 	Answer_Too_Large, // More than remote.ANSWER_LIMIT bytes: the peer reset the stream.
+	Answer_Other_Format, // The answer starts with a stream header of another format or of another build: the reason names both values.
 	Key_Refused, // `remote` presented another key than the pinned one, or the call named another one: the reason gives both.
 	Bad_Socket_Call, // The bytes on the socket of the calls are not a header and the request that it counts.
 	Client_Refused, // `remote` refused the key of this client in the handshake (access_denied): no principal allowed it, or the session of its principal is locked. No call ran.
@@ -866,6 +868,16 @@ remote_case_answer :: proc(result: Remote_Call_Result, refused: bool) -> (header
 	return checked, outcome, ""
 }
 
+// What a case of "malformed" changes in the stream header of a request.
+Stream_Header_Change :: enum u8 {
+	None,
+	Truncated, // 5 bytes: the stream header cut short.
+	No_Magic, // A magic of 8 zero bytes.
+	Version_Zero,
+	Version_Next, // One past the version of this build.
+	Version_Largest, // The largest u32.
+}
+
 // The malformed call requests of the case "malformed", and the refusal that
 // each one must have: the field of the request (the argument of the error
 // record) and the error kind.
@@ -873,16 +885,24 @@ Malformed :: struct {
 	argument: i64,
 	kind:     errors.Kind,
 	outcome:  call_outcome.Call_Outcome,
+	header:   Stream_Header_Change,
 }
 
 @(rodata)
 remote_malformed := [?]Malformed {
-	{0, .Too_Small, .Argument_Refused}, // 20 bytes: shorter than the header.
-	{remote.FIELD_KIND, .Bad_Value, .Argument_Refused}, // An unknown kind.
-	{remote.FIELD_ARGUMENTS, .Too_Long, .Argument_Refused}, // More bytes of arguments than the stream has.
-	{remote.FIELD_RESULT_COUNT, .Too_Long, .Argument_Refused}, // A result past the end of the call region.
-	{remote.FIELD_DETAILS_END, .Bad_Value, .Argument_Refused}, // A table of error details that is not aligned on 8.
-	{remote.FIELD_SERVICE, .No_Grant, .Grant_Or_Right_Missing}, // A service that the root service does not let it call.
+	// The stream header comes first: a client of another build is refused
+	// by the version, with the error record that names both versions.
+	{remote.FIELD_FORMAT, .Too_Small, .Argument_Refused, .Truncated},
+	{remote.FIELD_FORMAT, .Bad_Value, .Argument_Refused, .No_Magic},
+	{remote.FIELD_FORMAT, .Bad_Value, .Argument_Refused, .Version_Zero},
+	{remote.FIELD_FORMAT, .Bad_Value, .Argument_Refused, .Version_Next},
+	{remote.FIELD_FORMAT, .Bad_Value, .Argument_Refused, .Version_Largest},
+	{0, .Too_Small, .Argument_Refused, .None}, // 20 bytes: the stream header, then fewer bytes than the request header.
+	{remote.FIELD_KIND, .Bad_Value, .Argument_Refused, .None}, // An unknown kind.
+	{remote.FIELD_ARGUMENTS, .Too_Long, .Argument_Refused, .None}, // More bytes of arguments than the stream has.
+	{remote.FIELD_RESULT_COUNT, .Too_Long, .Argument_Refused, .None}, // A result past the end of the call region.
+	{remote.FIELD_DETAILS_END, .Bad_Value, .Argument_Refused, .None}, // A table of error details that is not aligned on 8.
+	{remote.FIELD_SERVICE, .No_Grant, .Grant_Or_Right_Missing, .None}, // A service that the root service does not let it call.
 }
 
 // remote_case_run runs one case of the transport of `remote` (docs/QUIC.md,
@@ -897,6 +917,7 @@ remote_case_run :: proc(machine: ^Machine, name: string) -> (passed: bool, resul
 			bytes: []u8
 			if item.argument == 0 {
 				bytes = make([]u8, 20, context.temp_allocator)
+				format_header.header_write(bytes, .Remote_Stream)
 			} else {
 				request := remote.Request {
 					kind         = u32(remote.Request_Kind.Call),
@@ -922,6 +943,20 @@ remote_case_run :: proc(machine: ^Machine, name: string) -> (passed: bool, resul
 				bytes, _ = remote.request_write(out, request, arguments[:])
 				if item.argument == remote.FIELD_ARGUMENTS {
 					(^remote.Request)(raw_data(out)).arguments = 400
+				}
+				this_version := format_header.identity(.Remote_Stream).version
+				switch item.header {
+				case .None:
+				case .Truncated:
+					bytes = bytes[:5]
+				case .No_Magic:
+					mem.zero_slice(bytes[:format_header.MAGIC_SIZE])
+				case .Version_Zero:
+					(^remote.Request)(raw_data(out)).format.version = 0
+				case .Version_Next:
+					(^remote.Request)(raw_data(out)).format.version = this_version + 1
+				case .Version_Largest:
+					(^remote.Request)(raw_data(out)).format.version = max(u32)
 				}
 			}
 			header, outcome, problem := remote_case_answer(remote_case_call(state, bytes), true)

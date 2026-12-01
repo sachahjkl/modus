@@ -42,6 +42,14 @@ scenario_remote_display := [?]Step {
 	{kind = .Wait, text = ": a record before Session_Start: the connection ends with the code Bad_Record", any_order = true},
 	{kind = .Remote_Display_Case, text = "second session start"},
 	{kind = .Wait, text = ": a second Session_Start: the connection ends with the code Bad_Record", any_order = true},
+	// A viewer of another build: the format header of its Session_Start is
+	// refused before any record of the service, and the line names both
+	// versions.
+	{kind = .Remote_Display_Case, text = "other session header"},
+	{kind = .Wait, text = ": its header names another format or another version: the connection ends with the code Other_Version", any_order = true},
+	{kind = .Wait, text = " speaks version 0 of the protocol, and this service speaks version 4 only: the connection ends with the code Other_Version", any_order = true},
+	{kind = .Wait, text = " speaks version 5 of the protocol, and this service speaks version 4 only: the connection ends with the code Other_Version", any_order = true},
+	{kind = .Wait, text = " speaks version 4294967295 of the protocol, and this service speaks version 4 only: the connection ends with the code Other_Version", any_order = true},
 	{kind = .Remote_Display_Case, text = "taken out of order"},
 	{kind = .Wait, text = ": a Viewer_Frame_Taken of no viewer frame in flight: the connection ends with the code Out_Of_Order", any_order = true},
 	{kind = .Remote_Display_Case, text = "unknown kind"},

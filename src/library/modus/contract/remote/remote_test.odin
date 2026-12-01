@@ -2,7 +2,9 @@
 #+build !modus
 package remote
 
+import "modus:contract/byte_order"
 import "modus:contract/errors"
+import "modus:contract/format_header"
 import "modus:contract/isolated"
 import "core:math/rand"
 import "core:testing"
@@ -10,6 +12,7 @@ import "modus:contract/call_outcome"
 
 @(private = "file")
 request_make :: proc() -> (request: Request) {
+	request.format = format_header.header_of(.Remote_Stream)
 	request.kind = u32(Request_Kind.Call)
 	request.export = 3
 	name_set(&request.service, "monitor")
@@ -197,6 +200,84 @@ answer_round_trip :: proc(t: ^testing.T) {
 	testing.expect(t, !too_small, "an out that does not hold the answer")
 }
 
+// The stream header is the first border of each direction of a stream:
+// each byte of the magic changed, the version 0, one before and one after
+// the version of this build, the largest u32, and a header cut at each
+// length are refused before any other field is read, with the error record
+// of the field FIELD_FORMAT; then the same bytes with the header of this
+// build are taken.
+@(test)
+stream_header_refusals :: proc(t: ^testing.T) {
+	this_version := format_header.identity(.Remote_Stream).version
+	request_out: [REQUEST_SIZE + 24]u8
+	arguments: [24]u8
+	request_bytes, request_written := request_write(request_out[:], request_make(), arguments[:])
+	testing.expect(t, request_written)
+	answer_out: [ANSWER_SIZE + 8]u8
+	answer_bytes, answer_written := answer_write(answer_out[:], {relay_outcome = u32(call_outcome.Call_Outcome.Succeeded)}, arguments[:8])
+	testing.expect(t, answer_written)
+	ask: [32]u8
+	format_header.header_write(ask[:], .Remote_Stream)
+	byte_order.write_u32_little_endian(ask[:], KIND_OFFSET, u32(Request_Kind.Wide_Grant_Ask))
+
+	for index in 0 ..< format_header.MAGIC_SIZE {
+		for bytes in ([?][]u8{request_bytes, answer_bytes, ask[:]}) {
+			bytes[index] ~= 0x01
+			reading := stream_header_read(bytes)
+			testing.expect_value(t, reading.refusal, format_header.Header_Refusal.Other_Magic)
+			record := stream_header_error(reading)
+			testing.expect(t, record.argument == FIELD_FORMAT && record.kind == i64(errors.Kind.Bad_Value) && record.unit == i64(errors.Unit.None))
+			_, kind_ok := request_kind_of_stream(bytes)
+			testing.expect(t, !kind_ok, "a stream of another magic has no kind")
+			bytes[index] ~= 0x01
+		}
+		request_out[index] ~= 0x01
+		_, _, error, ok := request_check(request_bytes, REGION_SIZE)
+		testing.expect(t, !ok && error.argument == FIELD_FORMAT && error.kind == i64(errors.Kind.Bad_Value))
+		request_out[index] ~= 0x01
+		answer_out[index] ~= 0x01
+		_, _, answer_ok := answer_check(answer_bytes)
+		testing.expect(t, !answer_ok, "an answer of another magic")
+		answer_out[index] ~= 0x01
+	}
+	for version in ([?]u32{0, this_version - 1, this_version + 1, max(u32)}) {
+		if version == this_version {
+			continue
+		}
+		byte_order.write_u32_little_endian(request_bytes, format_header.VERSION_OFFSET, version)
+		byte_order.write_u32_little_endian(answer_bytes, format_header.VERSION_OFFSET, version)
+		_, _, error, ok := request_check(request_bytes, REGION_SIZE)
+		testing.expect(t, !ok && error.argument == FIELD_FORMAT && error.kind == i64(errors.Kind.Bad_Value) && error.unit == i64(errors.Unit.Versions))
+		testing.expect(t, error.value == i64(version) && error.limit == i64(this_version), "the record names the found version and the version of this build")
+		_, kind_ok := request_kind_of_stream(request_bytes)
+		testing.expect(t, !kind_ok, "a stream of another version has no kind")
+		_, _, answer_ok := answer_check(answer_bytes)
+		testing.expect(t, !answer_ok, "an answer of another version")
+		reading := stream_header_read(answer_bytes)
+		testing.expect(t, reading.refusal == .Other_Version && reading.found_version == version)
+	}
+	byte_order.write_u32_little_endian(request_bytes, format_header.VERSION_OFFSET, this_version)
+	byte_order.write_u32_little_endian(answer_bytes, format_header.VERSION_OFFSET, this_version)
+	for count in ([?]int{0, 1, format_header.MAGIC_SIZE, STREAM_HEADER_SIZE - 1}) {
+		_, _, error, ok := request_check(request_bytes[:count], REGION_SIZE)
+		testing.expect(t, !ok && error.argument == FIELD_FORMAT && error.kind == i64(errors.Kind.Too_Small) && error.value == i64(count) && error.limit == STREAM_HEADER_SIZE)
+		_, _, answer_ok := answer_check(answer_bytes[:count])
+		testing.expect(t, !answer_ok)
+	}
+	// A whole header with no kind word after it.
+	_, kind_ok := request_kind_of_stream(request_bytes[:KIND_OFFSET + 3])
+	testing.expect(t, !kind_ok)
+	testing.expect_value(t, stream_header_error(stream_header_read(request_bytes)), errors.Error_Record{})
+
+	// The header of this build is taken.
+	_, _, _, ok := request_check(request_bytes, REGION_SIZE)
+	testing.expect(t, ok)
+	_, _, answer_ok := answer_check(answer_bytes)
+	testing.expect(t, answer_ok)
+	kind, read_ok := request_kind_of_stream(ask[:])
+	testing.expect(t, read_ok && kind == .Wide_Grant_Ask)
+}
+
 // answer_check refuses an answer whose bytes are not exactly its header and
 // the total that it names, and a total larger than a call region.
 @(test)
@@ -272,11 +353,11 @@ stream_progress_of_a_call :: proc(t: ^testing.T) {
 	// error record, as each request that is shorter than its header.
 	testing.expect_value(t, stream_progress(0, true, REQUEST_LIMIT), Stream_Progress.Complete)
 	_, _, error, ok := request_check(nil, REGION_SIZE)
-	testing.expect(t, !ok && error.kind == i64(errors.Kind.Too_Small) && error.limit == REQUEST_SIZE)
+	testing.expect(t, !ok && error.argument == FIELD_FORMAT && error.kind == i64(errors.Kind.Too_Small) && error.limit == STREAM_HEADER_SIZE)
 	testing.expect_value(t, stream_progress(ANSWER_LIMIT + 1, false, ANSWER_LIMIT), Stream_Progress.Too_Large)
 	// The limits are the header and one call region.
-	testing.expect_value(t, REQUEST_LIMIT, 104 + 65536)
-	testing.expect_value(t, ANSWER_LIMIT, 112 + 65536)
+	testing.expect_value(t, REQUEST_LIMIT, 116 + 65536)
+	testing.expect_value(t, ANSWER_LIMIT, 128 + 65536)
 	// A whole request fits the limit, and request_check takes it.
 	out := make([]u8, REQUEST_LIMIT, context.temp_allocator)
 	request := request_make()

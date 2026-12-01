@@ -2,6 +2,12 @@
 // service in the machine agree on (docs/MODULE_CONTRACT.md, section 4, "A
 // call from the host"; docs/QUIC.md, section 7).
 //
+// Each direction of each stream of the remote service starts with the
+// format header of the row Remote_Stream of format_header (the stream
+// header), then the word of its Request_Kind. One border reads it,
+// stream_header_read: a peer of another build meets a refusal that names
+// both versions, not a damaged stream (src/md/data/format_headers.md).
+//
 // The host encodes an isolated call of an export of a service with the
 // description of the export (isolated.encode). It carries each call on one
 // bidirectional QUIC stream of one connection to the remote service: the
@@ -39,6 +45,7 @@ import "base:intrinsics"
 import "modus:contract/call_outcome"
 import "modus:contract/enum_word"
 import "modus:contract/errors"
+import "modus:contract/format_header"
 import "modus:contract/isolated"
 
 // The UDP port of the listen grant of the remote service, on the address of
@@ -56,8 +63,11 @@ HOST_ADDRESS :: 0x0A000202
 APPLICATION_PROTOCOL :: "modus-remote-call"
 
 REGION_SIZE :: isolated.REGION_PAGES * 4096 // The call region of a connection.
-REQUEST_SIZE :: size_of(Request) // The header of a request: 104 bytes.
-ANSWER_SIZE :: size_of(Answer) // The header of an answer: 112 bytes.
+REQUEST_SIZE :: size_of(Request) // The header of a request: 116 bytes.
+ANSWER_SIZE :: size_of(Answer) // The header of an answer: 128 bytes.
+// Format property: the stream header, then the kind word after it.
+STREAM_HEADER_SIZE :: format_header.HEADER_SIZE
+KIND_OFFSET :: STREAM_HEADER_SIZE
 // The bytes of a request on a stream at most: its header and a whole call
 // region. One byte more and the remote service resets the stream with
 // Too_Large, before any call.
@@ -115,7 +125,34 @@ stream_error_name :: proc "contextless" (code: u64) -> string {
 	return known ? STREAM_ERROR_NAMES[stream_error] : ""
 }
 
-// What a stream asks: the first word of each stream of the remote service.
+// stream_header_read is the one border of the stream header: the first
+// bytes of each direction of each stream of the remote service.
+stream_header_read :: proc "contextless" (bytes: []u8) -> format_header.Header_Reading {
+	return format_header.header_read(bytes, .Remote_Stream)
+}
+
+// stream_header_error gives the error record of a refused stream header,
+// with the field FIELD_FORMAT. A header cut short is Too_Small in bytes; a
+// magic of another format is Bad_Value with the found magic as its
+// little-endian word; another version is Bad_Value in Versions, with the
+// found version and the version of this build.
+stream_header_error :: proc "contextless" (reading: format_header.Header_Reading) -> errors.Error_Record {
+	switch reading.refusal {
+	case .Accepted:
+		return {}
+	case .Truncated:
+		return refuse(.Too_Small, .Bytes, FIELD_FORMAT, i64(reading.byte_count), STREAM_HEADER_SIZE)
+	case .Other_Magic:
+		found_magic := reading.found_magic
+		return refuse(.Bad_Value, .None, FIELD_FORMAT, transmute(i64)found_magic)
+	case .Other_Version:
+		return refuse(.Bad_Value, .Versions, FIELD_FORMAT, i64(reading.found_version), i64(format_header.identity(.Remote_Stream).version))
+	}
+	return {}
+}
+
+// What a stream asks: the word after the stream header of each stream of
+// the remote service.
 Request_Kind :: enum u32 {
 	None = 0, // Not a request: refused.
 	Call = 1, // An isolated call of one export of one service: a Request header follows.
@@ -128,14 +165,14 @@ Request_Kind :: enum u32 {
 	Wide_Grant_Ask = 3,
 }
 
-// request_kind_of_stream reads the kind word at the start of a stream: the
-// member, or false for a stream shorter than the word or a word that names
-// no kind.
+// request_kind_of_stream reads the kind word after the stream header: the
+// member, or false for a header that stream_header_read refuses, a stream
+// shorter than the word, or a word that names no kind.
 request_kind_of_stream :: proc "contextless" (bytes: []u8) -> (kind: Request_Kind, ok: bool) {
-	if len(bytes) < size_of(u32) {
+	if !format_header.accepted(stream_header_read(bytes)) || len(bytes) < KIND_OFFSET + size_of(u32) {
 		return .None, false
 	}
-	return request_kind_of_word(read(bytes, u32))
+	return request_kind_of_word(read(bytes[KIND_OFFSET:], u32))
 }
 
 // The record that follows the kind Wide_Grant_Ask is in
@@ -154,6 +191,7 @@ request_kind_of_word :: proc "contextless" (word: u32) -> (kind: Request_Kind, o
 // refuses a field that it cannot use (the relay outcome `Argument_Refused`,
 // with the field in the error record).
 Request :: struct {
+	format:       format_header.Header, // The stream header: request_write writes it.
 	kind:         u32, // The word of a Request_Kind (request_kind_of_word): Call.
 	export:       u32, // The index of the export in the module of the service: the kind of the command record.
 	service:      [32]u8, // The name of the service, as the root service names it: zero bytes after the name.
@@ -170,12 +208,13 @@ Request :: struct {
 	details_end:  u32,
 	_:            [2]u32, // The error record of a call comes back in the answer, never from the call region.
 }
-#assert(size_of(Request) == 104)
+#assert(size_of(Request) == 116)
+#assert(offset_of(Request, kind) == KIND_OFFSET)
 
 // The names of the fields of a Request, for the sentence of a refusal: the
 // argument of the error record is the index, from 1.
 @(rodata)
-REQUEST_FIELD_NAMES := [?]string{"kind", "export", "service", "hash", "arguments", "record_size", "result_start", "result_count", "result_unit", "details_end"}
+REQUEST_FIELD_NAMES := [?]string{"format", "kind", "export", "service", "hash", "arguments", "record_size", "result_start", "result_count", "result_unit", "details_end"}
 
 // The header of a call answer. The bytes of the result follow it: total
 // bytes, then the end of the stream (src/md/api/call_outcome.md, "The
@@ -192,15 +231,17 @@ REQUEST_FIELD_NAMES := [?]string{"kind", "export", "service", "hash", "arguments
 // the export (details_bytes). A reader takes both words through
 // answer_outcome.
 Answer :: struct {
+	format:        format_header.Header, // The stream header: answer_write writes it.
 	relay_outcome: u32, // The word of the call_outcome.Call_Outcome of the request.
-	outcome:     u32, // The word of the call_outcome.Call_Outcome of the export.
-	value:       i64, // The value of the export; 0 when the outcome is not Succeeded.
-	total:       u32, // The bytes of the result after this header.
-	details:     u32, // A call that failed: the count of its error details, of the full answer, at most the largest u32. The bytes of the answer are the details that fit.
-	hash:        [32]u8, // The hash of the module of the service that runs, when the remote service knows it.
-	error:       errors.Error_Record, // The record of a refusal, or of an export that failed.
+	outcome:       u32, // The word of the call_outcome.Call_Outcome of the export.
+	total:         u32, // The bytes of the result after this header.
+	value:         i64, // The value of the export; 0 when the outcome is not Succeeded.
+	details:       u32, // A call that failed: the count of its error details, of the full answer, at most the largest u32. The bytes of the answer are the details that fit.
+	hash:          [32]u8, // The hash of the module of the service that runs, when the remote service knows it.
+	error:         errors.Error_Record, // The record of a refusal, or of an export that failed.
 }
-#assert(size_of(Answer) == 112)
+#assert(size_of(Answer) == 128)
+#assert(offset_of(Answer, relay_outcome) == KIND_OFFSET)
 
 // read copies a value out of bytes, with no alignment.
 @(private)
@@ -223,16 +264,17 @@ refuse :: proc "contextless" (kind: errors.Kind, unit: errors.Unit, field: int, 
 }
 
 // The numbers of the fields, from 1: the argument of a refusal.
-FIELD_KIND :: 1
-FIELD_EXPORT :: 2
-FIELD_SERVICE :: 3
-FIELD_HASH :: 4
-FIELD_ARGUMENTS :: 5
-FIELD_RECORD_SIZE :: 6
-FIELD_RESULT_START :: 7
-FIELD_RESULT_COUNT :: 8
-FIELD_RESULT_UNIT :: 9
-FIELD_DETAILS_END :: 10
+FIELD_FORMAT :: 1
+FIELD_KIND :: 2
+FIELD_EXPORT :: 3
+FIELD_SERVICE :: 4
+FIELD_HASH :: 5
+FIELD_ARGUMENTS :: 6
+FIELD_RECORD_SIZE :: 7
+FIELD_RESULT_START :: 8
+FIELD_RESULT_COUNT :: 9
+FIELD_RESULT_UNIT :: 10
+FIELD_DETAILS_END :: 11
 
 // What the bytes of one direction of a call stream are, so far.
 Stream_Progress :: enum u8 {
@@ -264,6 +306,9 @@ stream_progress :: proc "contextless" (received: u64, finished: bool, limit: u64
 // header is a copy: the stream buffer can change after the check.
 // arguments: the bytes of the call region, after the header.
 request_check :: proc "contextless" (bytes: []u8, region_size: u64) -> (request: Request, arguments: []u8, error: errors.Error_Record, ok: bool) {
+	if reading := stream_header_read(bytes); !format_header.accepted(reading) {
+		return {}, nil, stream_header_error(reading), false
+	}
 	if len(bytes) < REQUEST_SIZE {
 		return {}, nil, refuse(.Too_Small, .Bytes, 0, i64(len(bytes)), REQUEST_SIZE), false
 	}
@@ -398,6 +443,7 @@ answer_write :: proc "contextless" (out: []u8, header: Answer, result: []u8) -> 
 		return nil, false
 	}
 	header := header
+	header.format = format_header.header_of(.Remote_Stream)
 	header.total = u32(total)
 	write(out, header)
 	if total > 0 {
@@ -407,13 +453,14 @@ answer_write :: proc "contextless" (out: []u8, header: Answer, result: []u8) -> 
 }
 
 // answer_check reads a whole call answer: the bytes of its stream up to the
-// end. result is the bytes after the header. ok is false when the bytes
-// are not exactly a header and the total that it names, or when the total
-// is larger than a call region. Each refusal gives the zero header and no
+// end. result is the bytes after the header. ok is false when
+// stream_header_read refuses the stream header (a caller gives its
+// refusal_text), when the bytes are not exactly a header and the total that
+// it names, or when the total is larger than a call region. Each refusal gives the zero header and no
 // result: a caller never reads a field of a refused answer. The two outcome
 // words cross their own border, answer_outcome.
 answer_check :: proc "contextless" (bytes: []u8) -> (header: Answer, result: []u8, ok: bool) {
-	if len(bytes) < ANSWER_SIZE {
+	if !format_header.accepted(stream_header_read(bytes)) || len(bytes) < ANSWER_SIZE {
 		return {}, nil, false
 	}
 	header = read(bytes, Answer)
@@ -432,6 +479,7 @@ request_write :: proc "contextless" (out: []u8, header: Request, arguments: []u8
 		return nil, false
 	}
 	header := header
+	header.format = format_header.header_of(.Remote_Stream)
 	header.arguments = u32(len(arguments))
 	write(out, header)
 	if len(arguments) > 0 {

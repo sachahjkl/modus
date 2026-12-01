@@ -309,9 +309,19 @@ The design: `docs/QUIC.md`, "Errors and ends of a call".
 
 Do not use: status (for this), error number.
 
+### Stream header
+
+A stream header is the format header at the start of each direction of each stream of the remote service: the magic `MODREMST` and the version of the protocol of `remote`, 12 bytes.
+
+A call request, a call answer, a mesh frame and the ask of a wide grant start with it, then a kind word. `remote.stream_header_read` is its one border, on both sides: a peer of another build is refused with an error record of the field `format` that names both versions, never read as damage. It is not the header of one record: the stream of `remote_display` carries its format header in its first record.
+
+The design: `src/md/data/format_headers.md`, "The streams of `remote`".
+
+Do not use: magic word, protocol version (for this).
+
 ### Call request
 
-A call request is the bytes of a call stream from the host to the remote service: a fixed header, `remote.Request`, then the bytes of the call region from offset 0.
+A call request is the bytes of a call stream from the host to the remote service: a fixed header, `remote.Request`, which starts with the stream header, then the bytes of the call region from offset 0.
 
 The header names the service, the BLAKE3 hash of its module and the index of the export. The host encodes the arguments with the description of the export. The remote service trusts nothing in a request: `remote.request_check` checks each count and each place against the bytes of the stream and the size of the call region. A refusal is a call answer whose relay outcome is not `Succeeded`. A call request is not a message with names in text: it names the export by its index and the module by its hash.
 
@@ -323,7 +333,7 @@ Do not use: RPC request, message, packet.
 
 A call answer is the bytes of a call stream from the remote service to the host: a fixed header, `remote.Answer`, then the bytes of the result.
 
-The header has 112 bytes: the relay outcome, the outcome of the export, the integer result, the error record, and the count of the bytes of the result that follow (`total`). The host trusts nothing in it: `remote.answer_check` checks that the bytes are exactly a header and its total, and `remote.answer_outcome` is the border of the two outcome words. The answers come back in any order; the host matches each one to its call by its stream. A call answer is not a response of HTTP: it has no headers of text.
+The header has 128 bytes: the stream header, the relay outcome, the outcome of the export, the integer result, the error record, and the count of the bytes of the result that follow (`total`). The host trusts nothing in it: `remote.answer_check` checks that the bytes are exactly a header and its total, and `remote.answer_outcome` is the border of the two outcome words. The answers come back in any order; the host matches each one to its call by its stream. A call answer is not a response of HTTP: it has no headers of text.
 
 The design: `src/library/modus/contract/remote`.
 

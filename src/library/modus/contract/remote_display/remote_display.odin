@@ -5,9 +5,11 @@
 // The viewer opens one QUIC connection to the service, with its own Ed25519
 // key in mutual TLS 1.3 as a client of `remote` does, then one
 // bidirectional stream, whose first record is its Session_Start. The
-// service writes the screen in its direction of
-// the stream; the viewer writes its input and the end of each viewer frame in the
-// other. QUIC controls the flow of each direction alone, so a key never
+// first record of the service is its Service_Start. Both carry the format
+// header of the row Remote_Display_Session of format_header, so each side
+// reads the version of the other before any other record. The service
+// writes the screen in its direction of the stream; the viewer writes its
+// input and the end of each viewer frame in the other. QUIC controls the flow of each direction alone, so a key never
 // waits behind the pixels.
 //
 // Each record is a Record_Header and a body of the form of its kind. A
@@ -74,6 +76,10 @@ Display_Error :: enum u64 {
 	Out_Of_Order      = 5, // A Viewer_Frame_Taken that names no viewer frame in flight.
 	Timeout           = 6, // The viewer did not take a viewer frame in its bound.
 	Screen_Not_Held   = 7, // The service cannot hold the screen in force: its budget does not pay the screen, or the screen is past the largest screen of the protocol.
+	// The Session_Start of the viewer has the magic of another format or
+	// another version of the protocol: a viewer of another build. The
+	// service writes both versions on its log.
+	Other_Version     = 8,
 }
 
 // The name of each code, for the log of the two sides.
@@ -86,6 +92,7 @@ DISPLAY_ERROR_NAMES := [Display_Error]string {
 	.Revoked           = "Revoked",
 	.Out_Of_Order      = "Out_Of_Order",
 	.Timeout           = "Timeout",
+	.Other_Version     = "Other_Version",
 	.Screen_Not_Held   = "Screen_Not_Held",
 }
 
@@ -109,6 +116,10 @@ Record_Kind :: enum u32 {
 	Pointer_Picture      = 7, // Pointer_Picture_Header, then size * size * 4 RGBA pixels.
 	Pointer_Warp         = 8, // Pointer_Warp_Body: machine-initiated pointer move and input echo count.
 	Screen_Size_Refused  = 9, // Screen_Size_Refused_Body: the size that a Screen_Size_Ask named, and the cause of its refusal.
+	// Session_Start_Body: the first record of the service, before
+	// Screen_Size, with the format header of the service. The service
+	// sends it once, after the Session_Start that it took.
+	Service_Start        = 10,
 	Viewer_Frame_Taken   = 16, // Viewer_Frame_Taken_Body.
 	Screen_Piece_Request = 17, // Screen_Piece_Request_Body.
 	Key                  = 18, // Key_Body.
@@ -125,8 +136,8 @@ Record_Kind :: enum u32 {
 }
 
 // The magic and the version of the protocol are the format header of
-// Session_Start, the row Remote_Display_Session of format_header. A viewer
-// of another version is refused.
+// Session_Start and of Service_Start, the row Remote_Display_Session of
+// format_header. A side of another version is refused with Other_Format.
 
 // The allowed pixel side of a pointer picture in protocol version 2.
 POINTER_SIZE_MINIMUM :: 24
@@ -137,7 +148,15 @@ Session_Start_Body :: struct {
 	reserved: u32, // 0.
 }
 
-// session_start_body gives the first record of a viewer.
+// session_start_reading is the one border of the format header of a
+// Session_Start or a Service_Start: the reading names both versions for a
+// text (format_header.refusal_text).
+session_start_reading :: proc "contextless" (start: Session_Start_Body) -> format_header.Header_Reading {
+	return format_header.header_check(start.format, .Remote_Display_Session)
+}
+
+// session_start_body gives the first record of a viewer, and the first
+// record of the service.
 session_start_body :: proc "contextless" () -> Session_Start_Body {
 	return {format = format_header.header_of(.Remote_Display_Session)}
 }
@@ -299,6 +318,7 @@ BODY_SIZES := #sparse[Record_Kind]u32 {
 	.Pointer_Picture      = size_of(Pointer_Picture_Header),
 	.Pointer_Warp         = size_of(Pointer_Warp_Body),
 	.Screen_Size_Refused  = size_of(Screen_Size_Refused_Body),
+	.Service_Start        = size_of(Session_Start_Body),
 	.Viewer_Frame_Taken   = size_of(Viewer_Frame_Taken_Body),
 	.Screen_Piece_Request = size_of(Screen_Piece_Request_Body),
 	.Key                  = size_of(Key_Body),
@@ -351,6 +371,7 @@ Record_Problem :: enum u8 {
 	Outside_Screen, // A rectangle or a place outside the screen, or a screen past its limit.
 	Empty_Rectangle, // A rectangle of width or height 0, or a screen piece larger than SCREEN_PIECE_WIDTH x SCREEN_PIECE_HEIGHT.
 	Bad_Field, // A field out of its range: a key code, a character, pressed, a modifier, a button, the wheel, a serial of 0, a reserved field that is not 0.
+	Other_Format, // A Session_Start or a Service_Start whose format header has another magic or another version (session_start_reading).
 }
 
 // The sentence of each problem, for a line of the log.
@@ -364,6 +385,7 @@ RECORD_PROBLEM_SENTENCES := [Record_Problem]string {
 	.Outside_Screen  = "it names a place outside the screen",
 	.Empty_Rectangle = "it names an empty rectangle, or a screen piece larger than 128 x 64",
 	.Bad_Field       = "a field is out of its range",
+	.Other_Format    = "its header names another format or another version",
 }
 
 // The screen that the two sides agree on, from Screen_Size.
@@ -443,7 +465,7 @@ record_length_problem :: proc "contextless" (header: Record_Header, direction: D
 // kind_direction gives the direction of a kind.
 kind_direction :: proc "contextless" (kind: Record_Kind) -> Direction {
 	switch kind {
-	case .None, .Screen_Size, .Viewer_Frame_Start, .Screen_Piece, .Viewer_Frame_End, .Pointer_Place, .Pointer_Shape, .Pointer_Picture, .Pointer_Warp, .Screen_Size_Refused:
+	case .None, .Screen_Size, .Viewer_Frame_Start, .Screen_Piece, .Viewer_Frame_End, .Pointer_Place, .Pointer_Shape, .Pointer_Picture, .Pointer_Warp, .Screen_Size_Refused, .Service_Start:
 		return .To_Viewer
 	case .Viewer_Frame_Taken, .Screen_Piece_Request, .Key, .Pointer, .Session_Start, .Screen_Size_Ask:
 		return .To_Service
@@ -475,7 +497,7 @@ viewer_record_check :: proc "contextless" (header: Record_Header, body: []u8, sc
 	}
 	record.kind = header.kind
 	switch header.kind {
-	case .None, .Screen_Size, .Viewer_Frame_Start, .Screen_Piece, .Viewer_Frame_End, .Pointer_Place, .Pointer_Shape, .Pointer_Picture, .Pointer_Warp, .Screen_Size_Refused:
+	case .None, .Screen_Size, .Viewer_Frame_Start, .Screen_Piece, .Viewer_Frame_End, .Pointer_Place, .Pointer_Shape, .Pointer_Picture, .Pointer_Warp, .Screen_Size_Refused, .Service_Start:
 		// record_length_problem took only a kind of this direction.
 		return {}, .Wrong_Direction
 	case .Screen_Size_Ask:
@@ -488,7 +510,10 @@ viewer_record_check :: proc "contextless" (header: Record_Header, body: []u8, sc
 		record.screen_size_ask = ask
 	case .Session_Start:
 		start := body_read(body, Session_Start_Body)
-		if !format_header.accepted(format_header.header_check(start.format, .Remote_Display_Session)) || start.reserved != 0 {
+		if !format_header.accepted(session_start_reading(start)) {
+			return {}, .Other_Format
+		}
+		if start.reserved != 0 {
 			return {}, .Bad_Field
 		}
 		record.session_start = start
@@ -539,6 +564,7 @@ Service_Record :: struct {
 	pointer_warp:         Pointer_Warp_Body,
 	screen_size_refused:  Screen_Size_Refused_Body,
 	refusal:              memory_screen.Resize_Refusal, // A Screen_Size_Refused: its cause, a member.
+	service_start:        Session_Start_Body,
 }
 
 // pointer_shape_fields_check validates the closed shape and form members,
@@ -574,6 +600,15 @@ service_record_check :: proc "contextless" (header: Record_Header, body: []u8, s
 	case .None, .Viewer_Frame_Taken, .Screen_Piece_Request, .Key, .Pointer, .Session_Start, .Screen_Size_Ask:
 		// record_length_problem took only a kind of this direction.
 		return {}, .Wrong_Direction
+	case .Service_Start:
+		start := body_read(body, Session_Start_Body)
+		if !format_header.accepted(session_start_reading(start)) {
+			return {}, .Other_Format
+		}
+		if start.reserved != 0 {
+			return {}, .Bad_Field
+		}
+		record.service_start = start
 	case .Screen_Size_Refused:
 		refused := body_read(body, Screen_Size_Refused_Body)
 		if problem = screen_problem({refused.width, refused.height}); problem != .None {

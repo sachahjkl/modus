@@ -4,10 +4,12 @@
 //
 // A stream of remote carries either a call request of the host
 // (modus:contract/remote, Request) or one mesh frame, then the end of the
-// stream. The first word of the stream tells them apart: a call request
-// starts with the word of Request_Kind.Call, a mesh frame with the word of
+// stream. Both start with the stream header of remote
+// (remote.stream_header_read), then the kind word tells them apart: a call
+// request has the word of Request_Kind.Call, a mesh frame the word of
 // Request_Kind.Mesh. So the two protocols share the stream records, the
-// bounds of time and the limit of bytes of remote, and a word that
+// bounds of time and the limit of bytes of remote, a machine of another
+// build is refused by the version of the header, and a word that
 // request_kind_of_word refuses reaches neither.
 //
 // The answer on the same stream is one mesh frame: the answer message of
@@ -21,10 +23,17 @@ package machine_wire
 
 import "modus:contract/byte_order"
 import "modus:contract/enum_word"
+import "modus:contract/format_header"
 import "modus:contract/remote"
 
-// The header of each mesh frame. The body follows it: exactly body_bytes.
-FRAME_HEADER_SIZE :: 16
+// Format property: the header of each mesh frame, as offsets: the stream
+// header of remote, the kind word, the message word, then body_bytes. The
+// body follows it: exactly body_bytes, at an offset of 8 bytes.
+KIND_OFFSET :: remote.KIND_OFFSET
+MESSAGE_OFFSET :: KIND_OFFSET + 4
+BODY_BYTES_OFFSET :: MESSAGE_OFFSET + 4
+FRAME_HEADER_SIZE :: BODY_BYTES_OFFSET + 4
+#assert(FRAME_HEADER_SIZE == 24)
 
 // The largest body of a frame: an object response with the largest piece
 // of an object. A larger object, and a version of a store with more entries
@@ -98,21 +107,23 @@ Frame :: struct {
 Frame_Status :: enum u8 {
 	Ok             = 1,
 	Too_Short      = 2, // Fewer bytes than a header.
-	Not_Mesh       = 3, // The first word is not the word of Request_Kind.Mesh.
+	Not_Mesh       = 3, // The kind word is not the word of Request_Kind.Mesh.
 	Bad_Message    = 4, // The message word names no Message, or names None.
-	Reserved_Set   = 5, // The last word of the header is not zero.
 	Length_Differs = 6, // body_bytes is not the count of the bytes after the header.
 	Too_Large      = 7, // The body is over FRAME_BODY_LIMIT.
+	// The stream header has the magic of another format:
+	// remote.stream_header_read gives the magic for a text.
+	Other_Magic    = 8,
+	// The stream header has another version: a machine of another build.
+	// remote.stream_header_read gives both versions for a text.
+	Other_Version  = 9,
 }
 
-// stream_is_mesh says whether the bytes of a stream start with the word of
-// Request_Kind.Mesh: the dispatch of remote reads this one word before it
-// chooses request_check or frame_decode.
+// stream_is_mesh says whether the bytes of a stream start with a stream
+// header that remote reads and the word of Request_Kind.Mesh: the dispatch
+// of remote reads them before it chooses request_check or frame_decode.
 stream_is_mesh :: proc "contextless" (bytes: []u8) -> bool {
-	if len(bytes) < 4 {
-		return false
-	}
-	kind, known := remote.request_kind_of_word(byte_order.read_u32_little_endian(bytes, 0))
+	kind, known := remote.request_kind_of_stream(bytes)
 	return known && kind == .Mesh
 }
 
@@ -123,17 +134,23 @@ frame_decode :: proc "contextless" (bytes: []u8) -> (frame: Frame, status: Frame
 	if len(bytes) < FRAME_HEADER_SIZE {
 		return {}, .Too_Short
 	}
+	switch remote.stream_header_read(bytes).refusal {
+	case .Accepted:
+	case .Truncated:
+		return {}, .Too_Short
+	case .Other_Magic:
+		return {}, .Other_Magic
+	case .Other_Version:
+		return {}, .Other_Version
+	}
 	if !stream_is_mesh(bytes) {
 		return {}, .Not_Mesh
 	}
-	message, known := message_of_word(byte_order.read_u32_little_endian(bytes, 4))
+	message, known := message_of_word(byte_order.read_u32_little_endian(bytes, MESSAGE_OFFSET))
 	if !known || message == .None {
 		return {}, .Bad_Message
 	}
-	body_bytes := u64(byte_order.read_u32_little_endian(bytes, 8))
-	if byte_order.read_u32_little_endian(bytes, 12) != 0 {
-		return {}, .Reserved_Set
-	}
+	body_bytes := u64(byte_order.read_u32_little_endian(bytes, BODY_BYTES_OFFSET))
 	if body_bytes > FRAME_BODY_LIMIT {
 		return {}, .Too_Large
 	}
@@ -150,10 +167,10 @@ frame_begin :: proc "contextless" (output: []u8, message: Message, body_bytes: i
 	if message == .None || body_bytes < 0 || body_bytes > FRAME_BODY_LIMIT || len(output) < FRAME_HEADER_SIZE + body_bytes {
 		return nil, false
 	}
-	byte_order.write_u32_little_endian(output, 0, u32(remote.Request_Kind.Mesh))
-	byte_order.write_u32_little_endian(output, 4, u32(message))
-	byte_order.write_u32_little_endian(output, 8, u32(body_bytes))
-	byte_order.write_u32_little_endian(output, 12, 0)
+	format_header.header_write(output, .Remote_Stream)
+	byte_order.write_u32_little_endian(output, KIND_OFFSET, u32(remote.Request_Kind.Mesh))
+	byte_order.write_u32_little_endian(output, MESSAGE_OFFSET, u32(message))
+	byte_order.write_u32_little_endian(output, BODY_BYTES_OFFSET, u32(body_bytes))
 	return output[FRAME_HEADER_SIZE:][:body_bytes], true
 }
 

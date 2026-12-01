@@ -87,6 +87,7 @@ Peer_Remote_Display :: struct {
 	outgoing_length:   int,
 	outgoing_written:  int,
 	session_started:   bool,
+	service_started:   bool, // The Service_Start of the service came: its first record.
 	start_bytes:       [64]u8,
 	start_bytes_length: int,
 	// The record of the service that is being read: copied once, then its
@@ -279,9 +280,17 @@ peer_display_refuse :: proc(state: ^Peer_Remote_Display, why: string) {
 // took. The lock is held.
 @(private = "file")
 peer_display_record :: proc(state: ^Peer_Remote_Display, record: protocol.Service_Record, length: int) {
+	if (record.kind == .Service_Start) == state.service_started {
+		peer_display_refuse(state, state.service_started ? "a second Service_Start" : "a record before Service_Start")
+		return
+	}
 	switch record.kind {
 	case .None, .Viewer_Frame_Taken, .Screen_Piece_Request, .Key, .Pointer, .Session_Start, .Screen_Size_Ask:
 		peer_display_refuse(state, "a record of the other direction")
+	case .Service_Start:
+		// The border took its format header: the service speaks the
+		// version of this build.
+		state.service_started = true
 	case .Screen_Size_Refused:
 		state.size_refusal, state.size_refused = record.screen_size_refused, true
 	case .Screen_Size:
@@ -460,7 +469,7 @@ peer_display_tick_one :: proc(peer: ^Peer, state: ^Peer_Remote_Display) {
 		state.wanted = false
 		state.ended, state.close_code, state.close_is_application, state.closed_by_peer, state.client_refused, state.handshake_timeout = false, 0, false, false, false, false
 		state.refusal = ""
-		state.has_stream, state.session_started = false, false
+		state.has_stream, state.session_started, state.service_started = false, false, false
 		state.outgoing_length, state.outgoing_written, state.incoming_count = 0, 0, 0
 		state.screen = {}
 		state.pointer_shape, state.has_pointer_shape = {}, false
@@ -778,11 +787,44 @@ remote_display_case_run :: proc(machine: ^Machine, name: string) -> (passed: boo
 		return true, "a key before Session_Start: the service ended the connection with the code Bad_Record"
 	case "second session start":
 		return peer_display_refusal_case(state, viewer_key, "a second Session_Start", peer_display_record_bytes(.Session_Start, protocol.session_start_body()), .Bad_Record)
+	case "other session header":
+		// A viewer of another build: a Session_Start with no magic, the
+		// version 0, one past the version of this build and the largest
+		// u32. The service ends each connection with Other_Version before
+		// any record of its own.
+		this_version := protocol.session_start_body().format.version
+		changes := [?]struct {
+			what:    string,
+			version: u32,
+			magic:   bool,
+		} {
+			{"no magic", this_version, false},
+			{"the version 0", 0, true},
+			{"the next version", this_version + 1, true},
+			{"the largest version", max(u32), true},
+		}
+		for change in changes {
+			start := protocol.session_start_body()
+			start.format.version = change.version
+			if !change.magic {
+				start.format.magic = {}
+			}
+			if !peer_display_begin(state, viewer_key, false, peer_display_record_bytes(.Session_Start, start)) || !peer_display_wait(state, .End) || !peer_display_ended_with(state, .Other_Version) {
+				return false, fmt.tprintf("a Session_Start with %s: %s", change.what, peer_display_end_text(state))
+			}
+			sync.mutex_lock(&state.lock)
+			service_started := state.service_started
+			sync.mutex_unlock(&state.lock)
+			if service_started {
+				return false, fmt.tprintf("a Session_Start with %s: the service sent its Service_Start", change.what)
+			}
+		}
+		return true, "a Session_Start with no magic, the version 0, the next version and the largest version: the service ended each connection with the code Other_Version"
 	case "taken out of order":
 		return peer_display_refusal_case(state, viewer_key, "a Viewer_Frame_Taken of no viewer frame in flight", peer_display_record_bytes(.Viewer_Frame_Taken, protocol.Viewer_Frame_Taken_Body{serial = 1 << 40}), .Out_Of_Order)
 	case "unknown kind":
 		// The word between the two directions names no kind.
-		return peer_display_refusal_case(state, viewer_key, "a record whose kind names no record", peer_display_header_bytes(u32(protocol.Record_Kind.Screen_Size_Refused) + 1, 8), .Bad_Record)
+		return peer_display_refusal_case(state, viewer_key, "a record whose kind names no record", peer_display_header_bytes(u32(protocol.Record_Kind.Service_Start) + 1, 8), .Bad_Record)
 	case "other direction":
 		return peer_display_refusal_case(state, viewer_key, "a Screen_Size from the viewer", peer_display_record_bytes(.Screen_Size, protocol.Screen_Size_Body{1, 1}), .Bad_Record)
 	case "damaged request":

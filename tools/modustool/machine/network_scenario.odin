@@ -127,17 +127,23 @@ scenario_network := [?]Step {
 	{kind = .Type, text = "remote_allow(\"{client key}\")"},
 	{kind = .Wait, text = "root: principal 0 allowed the client key "},
 	{kind = .Front, text = "remote"},
-	// Six malformed call requests, each on its own stream: each one has its
-	// error record, and no call runs. The first connection binds the key of
-	// the client to its principal.
+	// Eleven malformed call requests, each on its own stream: each one has
+	// its error record, and no call runs. The first five break the stream
+	// header: cut short, no magic, the versions 0, 2 and the largest u32. The
+	// first connection binds the key of the client to its principal.
 	{kind = .Remote_Case, text = "malformed"},
 	{kind = .Wait, text = ": its calls act for principal 0", any_order = true},
-	{kind = .Wait, text = "remote: refused a request: kind Too_Small, unit Bytes, operation 0, argument 0, value 20, limit 104, found 0"},
-	{kind = .Wait, text = "remote: refused a request: kind Bad_Value, unit None, operation 0, argument 1, value 9, limit 1, found 0"},
-	{kind = .Wait, text = "remote: refused a request: kind Too_Long, unit Bytes, operation 0, argument 5, value 400, limit 16, found 0"},
-	{kind = .Wait, text = "remote: refused a request: kind Too_Long, unit Bytes, operation 0, argument 8, value 65536, limit 65472, found 0"},
-	{kind = .Wait, text = "remote: refused a request: kind Bad_Value, unit Bytes, operation 0, argument 10, value 28, limit 8, found 0"},
-	{kind = .Wait, text = "remote: refused a request: kind No_Grant, unit Connection, operation 3, argument 3, value 0, limit 0, found 0"},
+	{kind = .Wait, text = "remote: refused a request: kind Too_Small, unit Bytes, operation 0, argument 1, value 5, limit 12, found 0"},
+	{kind = .Wait, text = "remote: refused a request: kind Bad_Value, unit None, operation 0, argument 1, value 0, limit 0, found 0"},
+	{kind = .Wait, text = "remote: refused a request: kind Bad_Value, unit Versions, operation 0, argument 1, value 0, limit 1, found 0"},
+	{kind = .Wait, text = "remote: refused a request: kind Bad_Value, unit Versions, operation 0, argument 1, value 2, limit 1, found 0"},
+	{kind = .Wait, text = "remote: refused a request: kind Bad_Value, unit Versions, operation 0, argument 1, value 4294967295, limit 1, found 0"},
+	{kind = .Wait, text = "remote: refused a request: kind Too_Small, unit Bytes, operation 0, argument 0, value 20, limit 116, found 0"},
+	{kind = .Wait, text = "remote: refused a request: kind Bad_Value, unit None, operation 0, argument 2, value 9, limit 1, found 0"},
+	{kind = .Wait, text = "remote: refused a request: kind Too_Long, unit Bytes, operation 0, argument 6, value 400, limit 16, found 0"},
+	{kind = .Wait, text = "remote: refused a request: kind Too_Long, unit Bytes, operation 0, argument 9, value 65536, limit 65472, found 0"},
+	{kind = .Wait, text = "remote: refused a request: kind Bad_Value, unit Bytes, operation 0, argument 11, value 28, limit 8, found 0"},
+	{kind = .Wait, text = "remote: refused a request: kind No_Grant, unit Connection, operation 3, argument 4, value 0, limit 0, found 0"},
 	// The place of the pointer and the windows: each press from now on is
 	// confirmed.
 	{kind = .Call, text = "compositor.pointer()", expected = "1 rows of Pointer", pointer = true},
@@ -157,7 +163,7 @@ scenario_network := [?]Step {
 	// Another module than the one that runs: the remote service refuses it,
 	// and the tool names the two hashes.
 	{kind = .Call, text = "monitor.count(\"processors\")", outcome = .Refused, wrong_hash = true, expected = "the request named "},
-	{kind = .Wait, text = "remote: refused a request: kind Bad_Value, unit None, operation 0, argument 4, value 0, limit 0, found 0"},
+	{kind = .Wait, text = "remote: refused a request: kind Bad_Value, unit None, operation 0, argument 5, value 0, limit 0, found 0"},
 	{kind = .Call, text = "monitor.counts()", expected = "15 rows of Count"},
 	// A Record: the counts of the monitor itself, which each caller sees.
 	{kind = .Call, text = "monitor.served()", expected = "Served{calls = "},
@@ -178,7 +184,7 @@ scenario_network := [?]Step {
 	// A request of more than a header and a call region: reset with
 	// Too_Large, and no call.
 	{kind = .Remote_Case, text = "too large"},
-	{kind = .Wait, text = ": a request of more than 65640 bytes: reset with the code Too_Large, and no call"},
+	{kind = .Wait, text = ": a request of more than 65652 bytes: reset with the code Too_Large, and no call"},
 	// A stream with a part of a request and no end: reset with Timeout at
 	// the bound of a request, in time of the machine.
 	{kind = .Remote_Case, text = "a part and no end"},

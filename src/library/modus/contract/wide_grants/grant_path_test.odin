@@ -3,6 +3,7 @@
 package wide_grants
 
 import "core:testing"
+import "modus:contract/format_header"
 
 // The border of an answer refuses each wrong word first: no flow, a
 // decision that names nothing, a refusal with words, scopes that name no
@@ -75,19 +76,24 @@ a_screen_answer_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	testing.expect(t, !window_in_bound(&read, 1))
 }
 
-// The ask of an agent on a stream of `remote`: a stream of each wrong
-// length, another kind, a reserved word, scopes that name nothing, a scope
-// that the screen does not draw, Send_Input alone, a duration of 0 or one
-// past the bound. A good ask round-trips last.
+// The ask of an agent on a stream of `remote`: a stream header of another
+// magic, of the version 0, one past, the largest u32, or cut short; a
+// stream of each wrong length, another kind, scopes that name nothing, a
+// scope that the screen does not draw, Send_Input alone, a duration of 0 or
+// one past the bound. A good ask round-trips last.
 @(test)
 an_ask_of_an_agent_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 	bytes: [32]u8
 	good, written := wide_grant_ask_write(bytes[:], {.View_Screen, .Send_Input}, SCREEN_DURATION_ONE_HOUR)
 	testing.expect(t, written)
-	_, no_room := wide_grant_ask_write(bytes[:23], {.View_Screen}, 1)
+	_, no_room := wide_grant_ask_write(bytes[:31], {.View_Screen}, 1)
 	testing.expect(t, !no_room)
-	changed :: proc(from: []u8, offset: int, word: u64, size: int) -> [24]u8 {
-		copy_of: [24]u8
+	KIND :: int(offset_of(Wide_Grant_Ask_Request, kind))
+	AUTHORITIES :: int(offset_of(Wide_Grant_Ask_Request, authorities))
+	DURATION :: int(offset_of(Wide_Grant_Ask_Request, duration_ms))
+	this_version := u64(format_header.identity(.Remote_Stream).version)
+	changed :: proc(from: []u8, offset: int, word: u64, size: int) -> [32]u8 {
+		copy_of: [32]u8
 		copy(copy_of[:], from)
 		for index in 0 ..< size {
 			copy_of[offset + index] = u8(word >> (8 * u64(index)))
@@ -95,29 +101,37 @@ an_ask_of_an_agent_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
 		return copy_of
 	}
 	cases := [?]struct {
-		bytes: [24]u8,
+		bytes: [32]u8,
 		field: i64,
 	} {
-		{changed(good, 0, 1, 4), WIDE_GRANT_ASK_FIELD_KIND},
-		{changed(good, 0, 0, 4), WIDE_GRANT_ASK_FIELD_KIND},
-		{changed(good, 0, max(u64), 4), WIDE_GRANT_ASK_FIELD_KIND},
-		{changed(good, 4, 1, 4), WIDE_GRANT_ASK_FIELD_RESERVED},
-		{changed(good, 8, 0, 8), WIDE_GRANT_ASK_FIELD_AUTHORITIES},
-		{changed(good, 8, 1, 8), WIDE_GRANT_ASK_FIELD_AUTHORITIES},
-		{changed(good, 8, wide_authorities_to_word({.Send_Input}), 8), WIDE_GRANT_ASK_FIELD_AUTHORITIES},
-		{changed(good, 8, wide_authorities_to_word({.View_Screen, .Read_Semantic_Tree}), 8), WIDE_GRANT_ASK_FIELD_AUTHORITIES},
-		{changed(good, 8, max(u64), 8), WIDE_GRANT_ASK_FIELD_AUTHORITIES},
-		{changed(good, 16, 0, 8), WIDE_GRANT_ASK_FIELD_DURATION},
-		{changed(good, 16, MAX_WIDE_GRANT_DURATION_MS + 1, 8), WIDE_GRANT_ASK_FIELD_DURATION},
-		{changed(good, 16, max(u64), 8), WIDE_GRANT_ASK_FIELD_DURATION},
+		{changed(good, 0, u64('X'), 1), WIDE_GRANT_ASK_FIELD_FORMAT},
+		{changed(good, 7, 0, 1), WIDE_GRANT_ASK_FIELD_FORMAT},
+		{changed(good, format_header.VERSION_OFFSET, 0, 4), WIDE_GRANT_ASK_FIELD_FORMAT},
+		{changed(good, format_header.VERSION_OFFSET, this_version + 1, 4), WIDE_GRANT_ASK_FIELD_FORMAT},
+		{changed(good, format_header.VERSION_OFFSET, u64(max(u32)), 4), WIDE_GRANT_ASK_FIELD_FORMAT},
+		{changed(good, KIND, 1, 4), WIDE_GRANT_ASK_FIELD_KIND},
+		{changed(good, KIND, 0, 4), WIDE_GRANT_ASK_FIELD_KIND},
+		{changed(good, KIND, max(u64), 4), WIDE_GRANT_ASK_FIELD_KIND},
+		{changed(good, AUTHORITIES, 0, 8), WIDE_GRANT_ASK_FIELD_AUTHORITIES},
+		{changed(good, AUTHORITIES, 1, 8), WIDE_GRANT_ASK_FIELD_AUTHORITIES},
+		{changed(good, AUTHORITIES, wide_authorities_to_word({.Send_Input}), 8), WIDE_GRANT_ASK_FIELD_AUTHORITIES},
+		{changed(good, AUTHORITIES, wide_authorities_to_word({.View_Screen, .Read_Semantic_Tree}), 8), WIDE_GRANT_ASK_FIELD_AUTHORITIES},
+		{changed(good, AUTHORITIES, max(u64), 8), WIDE_GRANT_ASK_FIELD_AUTHORITIES},
+		{changed(good, DURATION, 0, 8), WIDE_GRANT_ASK_FIELD_DURATION},
+		{changed(good, DURATION, MAX_WIDE_GRANT_DURATION_MS + 1, 8), WIDE_GRANT_ASK_FIELD_DURATION},
+		{changed(good, DURATION, max(u64), 8), WIDE_GRANT_ASK_FIELD_DURATION},
 	}
 	for case_of, index in cases {
 		ask := case_of.bytes
 		_, _, error, ok := wide_grant_ask_check(ask[:])
 		testing.expectf(t, !ok && error.argument == case_of.field, "case %d: ok %v, field %d", index, ok, error.argument)
 	}
-	for length in ([?]int{0, 1, 23, 25, 32}) {
-		longer: [32]u8
+	for length in ([?]int{0, 1, format_header.MAGIC_SIZE, format_header.HEADER_SIZE - 1}) {
+		_, _, error, ok := wide_grant_ask_check(good[:length])
+		testing.expectf(t, !ok && error.argument == WIDE_GRANT_ASK_FIELD_FORMAT, "a stream of %d bytes is taken", length)
+	}
+	for length in ([?]int{format_header.HEADER_SIZE, 31, 33, 40}) {
+		longer: [40]u8
 		copy(longer[:], good)
 		_, _, error, ok := wide_grant_ask_check(longer[:length])
 		testing.expectf(t, !ok && error.argument == 0, "a stream of %d bytes is taken", length)

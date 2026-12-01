@@ -87,7 +87,7 @@ fuzz_remote_display_viewer_check :: proc(header: protocol.Record_Header, body: [
 	}
 	same := false
 	switch record.kind {
-	case .None, .Screen_Size, .Viewer_Frame_Start, .Screen_Piece, .Viewer_Frame_End, .Pointer_Place, .Pointer_Shape, .Pointer_Picture, .Pointer_Warp, .Screen_Size_Refused:
+	case .None, .Screen_Size, .Viewer_Frame_Start, .Screen_Piece, .Viewer_Frame_End, .Pointer_Place, .Pointer_Shape, .Pointer_Picture, .Pointer_Warp, .Screen_Size_Refused, .Service_Start:
 		return fuzz_broken(.Contract, "viewer_record_check takes the kind %v", record.kind)
 	case .Screen_Size_Ask:
 		ask := record.screen_size_ask
@@ -125,6 +125,10 @@ fuzz_remote_display_service_check :: proc(header: protocol.Record_Header, body: 
 	switch record.kind {
 	case .None, .Viewer_Frame_Taken, .Screen_Piece_Request, .Key, .Pointer, .Session_Start, .Screen_Size_Ask:
 		return fuzz_broken(.Contract, "service_record_check takes the kind %v", record.kind)
+	case .Service_Start:
+		if record.service_start != protocol.session_start_body() || !fuzz_remote_display_rewrite(record.kind, record.service_start, body) {
+			return fuzz_broken(.Round_Trip, "service_record_check takes a Service_Start of another header: %v", record.service_start)
+		}
 	case .Screen_Size_Refused:
 		refused := record.screen_size_refused
 		if protocol.screen_problem({refused.width, refused.height}) != .None || record.refusal == .None || u32(record.refusal) != refused.refusal || refused.reserved != 0 || !fuzz_remote_display_rewrite(record.kind, refused, body) {

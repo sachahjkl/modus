@@ -131,7 +131,7 @@ remote_transport_failure_outcome :: proc(call_transport: machine.Call_Transport)
 	case .Peer_Full:
 		// The peer serves other callers too: its room frees by itself.
 		return .Callee_Busy
-	case .Answer, .Answer_Too_Large:
+	case .Answer, .Answer_Too_Large, .Answer_Other_Format:
 		return .Answer_Unreadable
 	case .Client_Refused:
 		return .Grant_Or_Right_Missing
@@ -152,7 +152,7 @@ format_remote_transport_failure :: proc(call_transport: machine.Call_Transport, 
 			return fmt.aprintf("remote reset the stream with code %d", call_transport.code, allocator = allocator)
 		}
 		return fmt.aprintf("remote reset the stream with code %s", name, allocator = allocator)
-	case .Lost, .No_Key, .Answer_Too_Large, .Key_Refused, .Bad_Socket_Call, .Client_Refused, .Request_Too_Large, .Peer_Absent, .Peer_Full:
+	case .Lost, .No_Key, .Answer_Too_Large, .Answer_Other_Format, .Key_Refused, .Bad_Socket_Call, .Client_Refused, .Request_Too_Large, .Peer_Absent, .Peer_Full:
 		if call_transport.reason != "" {
 			return strings.clone(call_transport.reason, allocator)
 		}
