@@ -1,6 +1,7 @@
 package root
 
 import "modus:contract/call_outcome"
+import "modus:contract/errors"
 import "modus:contract/value_kinds"
 
 // The log facts of the root service whose line says the status of a kernel
@@ -19,15 +20,24 @@ Disk_Processes_Budget_Refused :: struct {
 // The slots that the budget of the disk processes asks and that the budget
 // of this service holds, beside the refusal: the status alone does not say
 // which amount is short.
-@(log_fact = "root: the budget of the disk processes asks {needed_processes} process slots, {needed_threads} thread slots and {needed_log_records} log records a second; this service holds {held_processes}, {held_threads} and {held_log_records}")
+@(log_fact = "root: the budget of the disk processes asks {needed_pages}, {needed_processes} process slots, {needed_threads} thread slots and {needed_log_records} log records a second; this service holds {held_pages}, {held_processes}, {held_threads} and {held_log_records}, and {held_handles} handles")
 Disk_Processes_Budget_Slots :: struct {
+	needed_pages:       value_kinds.Size_In_Pages,
+	held_pages:         value_kinds.Size_In_Pages,
 	needed_processes:   u64,
 	needed_threads:     u64,
 	needed_log_records: u64,
 	held_processes:     u64,
 	held_threads:       u64,
 	held_log_records:   u64,
+	held_handles:       u64,
 }
+
+// The error record of the kernel for the refusal of the budget of the disk
+// processes: Budget_Or_Capacity_Exhausted is either an amount of the budget
+// of this service or its full handle table, and the record names which.
+@(log_fact = "root: the kernel refused the budget of the disk processes: kind {kind}, unit {unit}, operation {operation}, argument {argument}, value {value}, limit {limit}, found {found}")
+Disk_Processes_Budget_Refusal_Record :: distinct errors.Error_Record_Fact_Fields
 
 @(log_fact = "root: cannot read the configuration of the bus for the entropy device: status {status}: the random seed of the system has the sources of the processor only")
 Entropy_Configuration_Unread :: struct {

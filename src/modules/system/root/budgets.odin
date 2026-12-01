@@ -4,6 +4,7 @@ import "internal:root/role_policy"
 import "internal:root/session_budgets"
 import "internal:root/start_policy_rules"
 import "modus:contract/call_outcome"
+import "modus:contract/errors"
 import "modus:contract/isolated"
 import module "modus:contract/module"
 import op "modus:contract/operation"
@@ -585,10 +586,15 @@ disk_processes_budget_get :: proc "contextless" (name: string) -> (budget: syste
 		system.log_fact(.Warning, Disk_Processes_Budget_Refused_Reserved{needed = value_kinds.Size_In_Pages(min(shared.pages, u64(max(i64)))), held = value_kinds.Size_In_Pages(min(payable, u64(max(i64)))), reserved = value_kinds.Size_In_Pages(min(reserved, u64(max(i64)))), refused_process = module_name_field(name)})
 		return 0, .Budget_Or_Capacity_Exhausted
 	}
-	budget, status = system.budget_create({pages = shared.pages, processes = shared.processes, threads = shared.threads, processor = min(shared_processor, own.processor), log_records = shared.processes * LOG_RECORDS_OF_A_PROCESS})
+	refusal: errors.Error_Record
+	budget, status = system.budget_create({pages = shared.pages, processes = shared.processes, threads = shared.threads, processor = min(shared_processor, own.processor), log_records = shared.processes * LOG_RECORDS_OF_A_PROCESS}, error = &refusal)
 	if status != .Succeeded {
 		system.log_fact(.Warning, Disk_Processes_Budget_Refused{status = status})
-		system.log_fact(.Warning, Disk_Processes_Budget_Slots{needed_processes = shared.processes, needed_threads = shared.threads, needed_log_records = shared.processes * LOG_RECORDS_OF_A_PROCESS, held_processes = own.processes, held_threads = own.threads, held_log_records = own.log_records})
+		// The status has two causes, an amount of the budget or the handle
+		// table of this service: the record of the kernel names which.
+		system.log_fact(.Warning, Disk_Processes_Budget_Refusal_Record(errors.error_record_fact_fields(refusal)))
+		handles, _ := own_handle_count()
+		system.log_fact(.Warning, Disk_Processes_Budget_Slots{needed_pages = value_kinds.Size_In_Pages(min(shared.pages, u64(max(i64)))), held_pages = value_kinds.Size_In_Pages(min(own.pages, u64(max(i64)))), needed_processes = shared.processes, needed_threads = shared.threads, needed_log_records = shared.processes * LOG_RECORDS_OF_A_PROCESS, held_processes = own.processes, held_threads = own.threads, held_log_records = own.log_records, held_handles = handles})
 		return 0, status
 	}
 	disk_processes_budget = budget
