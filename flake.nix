@@ -1322,6 +1322,7 @@
       default = modustoolBinary;
       modustool = modustoolBinary;
       chibicc-source = chibiccSource;
+      chibicc-host = pkgs.callPackage ./src/outside/chibicc/chibicc_host.nix {};
       toolchain = toolchainClosure;
       try = tryModus;
     };
