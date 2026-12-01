@@ -3,11 +3,11 @@
 // and the list through their borders, starts each row in its order, sends
 // Machine_Usable when each needed row runs, then starts a row again at its
 // stop within its restart bound, or stops with Failed when a needed row is
-// past it. A writer row starts with the wiring list of wiring_rows. Its one
-// grant is Start_Policy: a root ring for Start, Stop, Machine_Usable and
-// Wire, and the machine parts page. The tool refuses its source past 400
-// lines and an import past its set. No window; one line for each row that
-// does not start.
+// past it and the principal did not close it. A writer row starts with the
+// wiring list of wiring_rows. Its one grant is Start_Policy: a root ring
+// for Start, Stop, Machine_Usable, Row_Stop_Asker and Wire, and the machine
+// parts page. The tool refuses its source past 400 lines and an import past
+// its set. No window; one line for each row that does not start.
 package start_policy
 
 import "modus:contract/call_outcome"
@@ -160,9 +160,10 @@ reader_lend :: proc "contextless" (reader_row: int) -> (u32, call_outcome.Call_O
 	return u32(given), status
 }
 
-// row_watch takes the step of start_list.row_stop_step at a stop: a needed
-// row past its bound stops the policy with Failed, and the rescue starts.
-// Only a stop by the row itself has an outcome. started: it restarted.
+// row_watch takes the step of start_list.row_stop_step at a stop, with the
+// asker of the stop, which it reads before the close of the handle, as the
+// answer ends the mark of the root service. Only a stop by the row itself
+// has an outcome.
 row_watch :: proc "contextless" (index: int) -> (started: bool) {
 	state := &states[index]
 	if state.process == 0 {
@@ -172,10 +173,12 @@ row_watch :: proc "contextless" (index: int) -> (started: bool) {
 	if process_state != .Stopped {
 		return false
 	}
+	asker_outcome, asker_values := command_call(.Row_Stop_Asker, {4 = u64(state.process)})
+	asker := start_list.stop_asker_of_answer(asker_outcome == .Succeeded, asker_values[0])
 	system.close(state.process)
 	state.process = 0
 	row_process := value_kinds.module_name_field(start_list.row_name(&state.row))
-	step, left := start_list.row_stop_step(&state.row, &state.restarts, outcome, system.time)
+	step, left := start_list.row_stop_step(&state.row, &state.restarts, asker, outcome, system.time)
 	switch step {
 	case .Silent:
 	case .Not_Restarted:
@@ -190,6 +193,8 @@ row_watch :: proc "contextless" (index: int) -> (started: bool) {
 		} else {
 			system.log_fact(.Warning, Row_Stopped_Past_Restarts_Without_Outcome{restarts = state.row.restart_count, cause = cause, row_process = row_process})
 		}
+	case .Closed_By_Principal:
+		system.log_fact(.Info, Needed_Row_Closed_By_Principal{restarts = state.row.restart_count, row_process = row_process})
 	case .Escalate:
 		system.log_fact(.Error, Needed_Row_Past_Restarts{restarts = state.row.restart_count, restart_window_seconds = state.row.restart_window_seconds, row_process = row_process})
 		system.stop(.Failed)

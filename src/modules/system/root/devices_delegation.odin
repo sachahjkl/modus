@@ -365,7 +365,8 @@ classified_device_of_role :: proc "contextless" (role: rd.Device_Class_Role) -> 
 	return {}, false
 }
 
-@(private = "file")
+// started_index_of gives the index of an entry in started: the place of
+// the tables of this service that run beside it.
 started_index_of :: proc "contextless" (item: ^Started) -> (index: int, ok: bool) {
 	if len(started) == 0 {
 		return 0, false

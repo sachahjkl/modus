@@ -269,6 +269,8 @@ root_command_run :: proc "contextless" (item: ^Started, command: root_ring.Root_
 		answer.outcome = remote_client_command(item, record, &answer.values)
 	case .Machine_Usable:
 		answer.outcome = start_policy_usable(item, &answer.values)
+	case .Row_Stop_Asker:
+		answer.outcome = row_stop_asker(item, record.values, &answer.values)
 	case .Start_Policy_Choice:
 		answer.outcome = start_policy_choice_command(item, record, &answer.values)
 	case .Wire:

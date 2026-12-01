@@ -7,9 +7,8 @@
 // whole: a lead is always followed by its trail, and a trail always
 // follows its lead. A write over one half of a wide character clears the
 // other half, so no half of a glyph stays alone. A wide character that
-// finds one column left at the end of a row goes to the next row in a flow
-// (the edit line), or does not fit in a row that does not wrap (a line of
-// the text, which the terminal ends with its continuation mark).
+// finds one column left at the end of a row goes to the next row in a flow:
+// the edit line and each line of the text wrap.
 //
 // The cells carry a payload of the caller (the style of the cell): this
 // package decides where a character goes, never how it is drawn.

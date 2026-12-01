@@ -146,36 +146,41 @@ the_flow_wraps_a_wide_character_at_the_right_edge :: proc(t: ^testing.T) {
 
 // The scrollback: lines that the terminal keeps are laid out in rows of
 // the view again at each view, from any first line. A line of the text
-// does not wrap: a wide character that does not fit ends the row with the
-// continuation mark, which clears the half that it covers. Each row is
-// whole, and a line gives the same cells wherever the view starts.
+// wraps: a wide character that does not fit starts the next row, and the
+// last column stays empty. Each row is whole, and a line gives the same
+// cells wherever the view starts.
 @(test)
 kept_lines_give_whole_rows_from_any_first_line :: proc(t: ^testing.T) {
 	COLUMNS :: 7
+	ROWS :: 3
 	lines := [?]string{"abc日本語", "日本語です", "a日b本c語", "abcdef日", "한국어 텍스트", "ｆｕｌｌ"}
-	lay :: proc(text: string) -> (row: [COLUMNS]Test_Cell) {
-		column := 0
+	lay :: proc(text: string) -> (rows: [ROWS][COLUMNS]Test_Cell) {
+		flow := Flow{columns = COLUMNS}
 		for character in text {
-			next, result := row_put(row[:], column, character, 0)
-			if result == .No_Room {
-				row_put(row[:], COLUMNS - 1, '>', 1)
-				break
+			row, column, width := flow_place(&flow, character)
+			if width != 0 {
+				row_put(rows[row][:], column, character, 0)
 			}
-			column = next
 		}
 		return
 	}
-	first_view: [len(lines)][COLUMNS]Test_Cell
+	first_view: [len(lines)][ROWS][COLUMNS]Test_Cell
 	for text, index in lines {
 		first_view[index] = lay(text)
-		testing.expectf(t, row_is_whole(first_view[index][:]), "line %d: a half of a wide character alone", index)
+		for &row, row_index in first_view[index] {
+			testing.expectf(t, row_is_whole(row[:]), "line %d, row %d: a half of a wide character alone", index, row_index)
+		}
 	}
-	// "abcdef日": the ideograph finds one column: the mark ends the row.
-	testing.expect_value(t, first_view[3][6].character, '>')
-	// "abc日本語": the third ideograph starts at column 7, past the row;
-	// the mark at the last column clears the trail of 本 and its lead.
-	testing.expect_value(t, first_view[0][6].character, '>')
-	testing.expect_value(t, first_view[0][5].part, Cell_Part.Empty)
+	// "abcdef日": the ideograph finds one column: it starts the next row,
+	// and the last column of the first row stays empty.
+	testing.expect_value(t, first_view[3][0][6].part, Cell_Part.Empty)
+	testing.expect_value(t, first_view[3][1][0].character, '日')
+	testing.expect_value(t, first_view[3][1][0].part, Cell_Part.Wide_Lead)
+	// "abc日本語": 本 takes the last two columns whole, and the third
+	// ideograph, at column 7, past the row, is the lead of the next row.
+	testing.expect_value(t, first_view[0][0][5].part, Cell_Part.Wide_Lead)
+	testing.expect_value(t, first_view[0][0][6].part, Cell_Part.Wide_Trail)
+	testing.expect_value(t, first_view[0][1][0].character, '語')
 	for top in 0 ..< len(lines) {
 		for index in top ..< len(lines) {
 			testing.expect_value(t, lay(lines[index]), first_view[index])

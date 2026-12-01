@@ -11,6 +11,10 @@ import "modustool:checks"
 // step outlasts that bound (a host test of the tool checks it).
 BUILDER_HANG_STEP_SECONDS :: 300
 
+// The line of the start policy when a needed row past its bound ends it:
+// the close of the boot console must never write it.
+START_POLICY_ESCALATION :: "the machine is not usable without it, and the start policy stops"
+
 // main_shard_tests_run resolves shard_name against scenario, materializes its
 // self-contained step slice (skipping the boot prelude when restoring a QMP
 // usable-boot snapshot), and runs its machine test.
@@ -2728,6 +2732,60 @@ scenario := [?]Step {
 	// The grant palette was revoked before: the column has its width.
 	{kind = .Wait, text = "[console] console  store    lost"},
 	{kind = .Shot, text = "storage"},
+	// A stop of the boot console that the principal did not ask by a close:
+	// the console asks the root service to stop the process of its name,
+	// itself, as a holder. The start policy reads Not_A_Principal from the
+	// root service, the needed row past its bound ends the start policy, and
+	// the rescue starts with a console, as for a fault.
+	{kind = .Type, text = "stop(\"console\")"},
+	{kind = .Wait, text = "start_policy: console is past its 0 restarts in a window of 0 seconds, 0 for the whole run: the machine is not usable without it, and the start policy stops", fails_on = "start_policy: console was closed by the principal"},
+	{kind = .Wait, text = "; the rescue start policy starts"},
+	// The window of the rescue console and the line of its start policy
+	// come in either order.
+	{kind = .Wait, text = "display: console" + WINDOW_TAKEN, any_order = true},
+	{kind = .Wait, text = "start_policy: each needed row runs: the machine is usable"},
+	// The rescue started a new compositor, and remote still holds its
+	// connection to the one before: a new remote, whose key the tool reads.
+	// The tool reads the places of the windows in the log until a call with
+	// the pointer again.
+	{kind = .Type, text = "stop(\"remote\")"},
+	{kind = .Wait, text = "root: remote stopped: a holder"},
+	{kind = .Launch, text = "remote"},
+	{kind = .Wait, text = "root: started remote", any_order = true},
+	{kind = .Remote_Key, text = "remote: the public key of this service: "},
+	{kind = .Wait, text = "remote: listening on the UDP port 7100, for the host 10.0.2.2 only, and for the client keys that a principal allowed", any_order = true},
+	// The console of the rescue, closed by the close button of its window,
+	// as a person closes it: the root service stops the terminal and the
+	// console. The principal chose that stop, so the start policy keeps
+	// the desktop: no rescue, and the menu starts a console that answers.
+	// The palette closes that console by the keys, and the menu starts the
+	// console of the steps after it.
+	{kind = .Close, text = "console"},
+	// The start policy reads the stop before the root service reaps it:
+	// the two lines come in either order.
+	{kind = .Wait, text = "root: console stopped: a holder", any_order = true, fails_on = START_POLICY_ESCALATION},
+	{kind = .Wait, text = "start_policy: console was closed by the principal past its 0 restarts: it stays stopped, and the machine stays usable", fails_on = START_POLICY_ESCALATION},
+	{kind = .Launch, text = "console"},
+	{kind = .Wait, text = "root: started console, with a terminal", fails_on = START_POLICY_ESCALATION},
+	{kind = .Wait, text = "display: console" + WINDOW_TAKEN, any_order = true},
+	{kind = .Front, text = "console"},
+	{kind = .Type, text = "40 + 2"},
+	{kind = .Wait, text = "[console] 42"},
+	{kind = .Key, text = "meta_l"},
+	{kind = .Wait, text = "compositor: the palette is open"},
+	{kind = .Keys, text = "closecons"},
+	{kind = .Wait, text = " for \"closecons\": close console (close a window)"},
+	{kind = .Key, text = "ret"},
+	{kind = .Wait, text = "compositor: the palette asks to confirm: close console"},
+	{kind = .Key, text = "ret"},
+	{kind = .Wait, text = "compositor: the palette closes the window console", any_order = true},
+	{kind = .Wait, text = "root: console stopped: a holder", fails_on = START_POLICY_ESCALATION},
+	{kind = .Launch, text = "console"},
+	{kind = .Wait, text = "root: started console, with a terminal", fails_on = START_POLICY_ESCALATION},
+	{kind = .Wait, text = "display: console" + WINDOW_TAKEN, any_order = true},
+	{kind = .Front, text = "console"},
+	{kind = .Type, text = "40 + 3"},
+	{kind = .Wait, text = "[console] 43"},
 	// The notes: each note is one object of the store of notes, and a
 	// change is one commit when the keys pause or another note is shown: one
 	// version for a line typed, not one for each key. The scenario waits for

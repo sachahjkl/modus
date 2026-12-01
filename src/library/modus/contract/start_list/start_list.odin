@@ -196,6 +196,39 @@ Row_Stop_Step :: enum u8 {
 	Past_Bound    = 2, // Past its restart bound, and the machine is usable without it: the row stays stopped.
 	Escalate      = 3, // A needed row past its restart bound: the machine is no longer usable.
 	Restarted     = 4,
+	// A needed row past its restart bound whose last stop the principal
+	// asked: the principal closed its window, so the row stays stopped and
+	// the machine stays usable.
+	Closed_By_Principal = 5,
+}
+
+// Who asked the stop of the process of a row, as the root service knows
+// it (root_ring.Root_Command.Row_Stop_Asker). The word crosses the root
+// ring: stop_asker_of_word is its border.
+Stop_Asker :: enum u64 {
+	// The process itself, a fault, the kernel, the root service, the stop
+	// of a terminal that ends its writer, or a process with the right Stop.
+	Not_A_Principal = 0,
+	// The principal closed the window of the process, or the window of the
+	// terminal that it writes in.
+	Principal       = 1,
+}
+
+// stop_asker_of_word reads the word of a completion of Row_Stop_Asker: a
+// word that names no member gives false.
+stop_asker_of_word :: proc "contextless" (word: u64) -> (Stop_Asker, bool) {
+	return enum_word.member_of_word(Stop_Asker, word)
+}
+
+// stop_asker_of_answer gives the asker that a completion of Row_Stop_Asker
+// names. A refused command or a word that names no member is no close:
+// the stop then escalates as each stop that the principal did not ask.
+stop_asker_of_answer :: proc "contextless" (succeeded: bool, word: u64) -> Stop_Asker {
+	asker, known := stop_asker_of_word(word)
+	if !succeeded || !known {
+		return .Not_A_Principal
+	}
+	return asker
 }
 
 // row_stop_step decides the stop of the process of a row with the stop
@@ -203,10 +236,12 @@ Row_Stop_Step :: enum u8 {
 // bound of restart_window_take, then the mark of the row past the bound
 // (src/md/features/supervision.md, "A holder that stops in a loop, and the
 // escalation"). A row with no restart that stays stopped is Silent, unless
-// it is needed. It calls clock only for a row with a restart window, so a
-// row with none never reads the time. restarts_left: what the window
-// allows after a restart.
-row_stop_step :: proc "contextless" (row: ^Start_Row, window: ^Restart_Window, outcome: op.Stop_Outcome, clock: proc "contextless" () -> u64) -> (step: Row_Stop_Step, restarts_left: u32) {
+// it is needed; a needed row escalates past its bound, unless the root
+// service says that the principal closed it: whatever ended the process
+// after the close, the principal asked its end. It calls clock only for a
+// row with a restart window, so a row with none never reads the time.
+// restarts_left: what the window allows after a restart.
+row_stop_step :: proc "contextless" (row: ^Start_Row, window: ^Restart_Window, asker: Stop_Asker, outcome: op.Stop_Outcome, clock: proc "contextless" () -> u64) -> (step: Row_Stop_Step, restarts_left: u32) {
 	if !stop_restarts(outcome) {
 		return row.restart_count == 0 ? .Silent : .Not_Restarted, 0
 	}
@@ -218,6 +253,8 @@ row_stop_step :: proc "contextless" (row: ^Start_Row, window: ^Restart_Window, o
 	switch {
 	case allowed:
 		return .Restarted, left
+	case row.usable_mark == .Needed && asker == .Principal:
+		return .Closed_By_Principal, 0
 	case row.usable_mark == .Needed:
 		return .Escalate, 0
 	case row.restart_count == 0:

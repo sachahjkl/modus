@@ -16,6 +16,7 @@ import rd "modus:contract/root_delegation"
 import "modus:contract/root_ring"
 import "modus:contract/start_list"
 import "modus:contract/value_kinds"
+import "internal:root/principal_closes"
 import "internal:root/start_policy_rules"
 import "modus:disk_process"
 import "modus:pci"
@@ -284,6 +285,10 @@ start_policy_image_hash :: proc "contextless" () -> (hash: [32]u8, found: bool) 
 start_policy_launch :: proc "contextless" (list: Start_Policy_List) {
 	start_policy_list = list
 	start_policy_process = nil
+	// The handles of a start policy before it name nothing of the new one:
+	// a process that outlived it past the hang bound keeps no handle number
+	// that the new start policy can hold for another process.
+	principal_closes.launch(&principal_close_table, start_policy_handles[:])
 	policy_name := role_holder_name(.Start_Policy)
 	if len(system.image_find(image, policy_name)) == 0 {
 		if list == .Default {
@@ -434,6 +439,62 @@ start_policy_rescue_begin :: proc "contextless" () {
 		root_stop_ask(start_policy_process)
 		start_policy_process = nil
 	}
+}
+
+// The handles of the processes of the rows of the start policy that runs
+// that the principal closed, from the mark to the answer of Row_Stop_Asker
+// (internal:root/principal_closes, which holds the reason of its size).
+principal_close_table: principal_closes.Table
+// The handle that the start policy that runs holds of the process of each
+// entry of started, by its index; 0: none. The release of an entry clears
+// its place, as it clears the entry.
+start_policy_handles: [STARTED_CAPACITY]u64
+
+// principal_close_mark marks the stop of a process that the principal
+// asks by a close, before the stop: only when no stop was asked of it
+// before and it still runs, so a close that comes after a fault or after
+// another stop is not the cause of the stop. A process of the start policy
+// keeps its handle in principal_close_table: the start policy can see the
+// stop before the reap of this service, which ends the row of the process.
+principal_close_mark :: proc "contextless" (item: ^Started) {
+	state, _, _ := system.process_state(item.process)
+	if !principal_closes.close_marks(item.first_stop_ask, state == .Stopped) {
+		return
+	}
+	item.first_stop_ask = .Principal
+	if !item.asked_by_start_policy {
+		return
+	}
+	switch principal_closes.mark(&principal_close_table, start_policy_handle_of(item)) {
+	case .Marked, .Already_Marked, .No_Handle:
+	case .Table_Full:
+		system.log_fact(.Warning, Principal_Close_Not_Kept{stopped_process = module_name_field(system.name_of(item.name[:])), rows = u64(start_list.ROW_CAPACITY)})
+	}
+}
+
+// start_policy_handle_take keeps the handle that the start policy holds of
+// a process of a row (principal_closes.handle_take, which gives each
+// number to one entry and forgets the marks that it no longer names).
+start_policy_handle_take :: proc "contextless" (slot: ^Started, given: u64) {
+	if index, ok := started_index_of(slot); ok {
+		principal_closes.handle_take(&principal_close_table, start_policy_handles[:], index, given)
+	}
+}
+
+// start_policy_handle_of gives the handle that the start policy holds of
+// the process of an entry; 0: none.
+start_policy_handle_of :: proc "contextless" (item: ^Started) -> u64 {
+	if index, ok := started_index_of(item); ok && index < len(start_policy_handles) {
+		return start_policy_handles[index]
+	}
+	return 0
+}
+
+// row_stop_asker runs Row_Stop_Asker (principal_closes.answer).
+row_stop_asker :: proc "contextless" (sender: ^Started, request: [7]u64, values: ^[7]u64) -> call_outcome.Call_Outcome {
+	outcome: call_outcome.Call_Outcome
+	outcome, values^ = principal_closes.answer(&principal_close_table, sender == start_policy_process, request)
+	return outcome
 }
 
 // root_stop_ask stops a process that this service chooses to stop, and
@@ -593,6 +654,10 @@ start_policy_start :: proc "contextless" (sender: ^Started, tag: u32, name: stri
 	if step.counted != nil {
 		step.counted.starts += 1
 	}
+	// The start step refused a name that runs, so the process that a name
+	// finds is the one that this Start made, and a second give of a handle
+	// to one process cannot come; if it came, start_policy_handle_take keeps
+	// the last handle and forgets the mark of the one before.
 	slot := started_place
 	if slot == nil {
 		slot = find_running(module_name)
@@ -608,6 +673,7 @@ start_policy_start :: proc "contextless" (sender: ^Started, tag: u32, name: stri
 	given, give_status := start_process_handle_give(sender, slot)
 	if give_status == .Succeeded {
 		values[0] = given
+		start_policy_handle_take(slot, given)
 	}
 	return .Succeeded
 }

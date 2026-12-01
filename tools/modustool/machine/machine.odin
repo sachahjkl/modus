@@ -1720,14 +1720,14 @@ machine_test :: proc(part: ^Test_Part_Run, steps: []Step, options: Machine_Optio
 	return passed
 }
 
-// remote_starts_or_ends says if a step starts `remote` or closes it: the
-// next start makes a new key, so the key of the log is read again.
+// remote_starts_or_ends says if a step starts `remote`, closes it or stops
+// it: the next start makes a new key, so the key of the log is read again.
 remote_starts_or_ends :: proc(step: Step) -> bool {
 	#partial switch step.kind {
 	case .Launch, .Close:
 		return step.text == "remote"
 	case .Type:
-		return strings.contains(step.text, "start(\"remote\")")
+		return strings.contains(step.text, "start(\"remote\")") || strings.contains(step.text, "stop(\"remote\")")
 	case .Power_Loss:
 		return true
 	}

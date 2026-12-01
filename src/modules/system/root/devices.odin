@@ -2,6 +2,7 @@ package root
 
 import "modus:contract/call_outcome"
 import "internal:root/device_stop"
+import "internal:root/principal_closes"
 import "modus:contract/block"
 import "modus:bochs_display"
 import "modus:contract/bridge_requester"
@@ -720,12 +721,22 @@ started_process_stop :: proc "contextless" (item: ^Started) {
 	if item == nil {
 		return
 	}
+	first_stop_ask_record(item)
 	actions := device_stop.stop_decide(item.process != 0, item.is_driver, &item.bus_master_active)
 	if actions.disable_bus_master_before_stop {
 		driver_bus_master_disable(item)
 	}
 	if actions.stop_process {
 		system.process_stop(item.process)
+	}
+}
+
+// first_stop_ask_record records that a stop was asked of a process by
+// another asker than the principal, when no stop was asked before: a close
+// of its window that comes later is not the cause of its stop.
+first_stop_ask_record :: proc "contextless" (item: ^Started) {
+	if item.first_stop_ask == .None {
+		item.first_stop_ask = principal_closes.First_Stop_Ask.Other
 	}
 }
 

@@ -4,8 +4,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Now
 
-- **A console that closes without stopping the machine.** Closing a console window leaves the rest of the desktop running.
-- **Console lines that wrap.** A long line of the console continues on the next rows and wraps again at a resize, in place of a mark of overflow.
 - **A resize of the window during the boot.** A change of the size of the display while the system starts does not stop the start.
 - **A pass over every window of the desktop.** Each window is used as a principal uses it, and each defect becomes an entry of this file, so a release shows no defect that a first user finds in ten minutes.
 - **Typed exports for the test programs of the thin libc.** The exports of the test module `c_programs` take typed bytes, records and texts and give an error record, as the C packages of lexpkgs do, in place of integers that hold addresses, so the console can describe each call and a call host can isolate it. [Design](src/md/features/c_compiler.md)
@@ -17,6 +15,7 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Next
 
+- **A rescue that starts while a console of the desktop runs.** The rescue start policy starts its console when a console that the menu started still runs: today its Start of `console` is refused with `Exists`, the rescue stops before `Machine_Usable`, and the machine shows the failure on the boot display. A fault of the boot console with a second console open then leaves no desktop. [Design](src/md/features/start_policy.md)
 - **Lexicons that read their inputs through their pins.** The evaluator binds `inputs`, the name of each input and `declaration(…)` to the pinned declarations, gives the outputs of a lexicon as its value, and binds `here()` to the tree of each declaration, so a lexicon gives the same hashes on every machine from its two files. [Design](src/md/features/lexicon_inputs.md)
 - **One recipe for each module in the catalog of modus.** `modus.catalog.modules.console` is the recipe of the console, made from its `module.lex`, its source and the recipes of its imports, and the boot images are recipes over them, so a lexicon that needs one module builds only that module and its imports. [Design](src/md/features/module_descriptions.md)
 - **Signed realisations of each module of a release.** Each release puts one signed realisation for each module of its release boot image on `cache.modus.systems`, and the running system holds the realisations of its own modules, so a machine takes one module by substitution with no network to its own release, and a change of one module re-signs only that module and its importers. [Design](src/md/features/module_descriptions.md)

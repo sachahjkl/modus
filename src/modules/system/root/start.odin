@@ -654,7 +654,7 @@ start_view_give :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_O
 	// that the process does not choose; value 4 is 0 for a process of the
 	// boot image.
 	name := disk_process.name_pack(work.name)
-	system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Add), values = {0 = u64(work.slot.client), 1 = name[0], 2 = name[1], 3 = name[2], display.CLIENT_ADD_CAPTURE = capture, display.CLIENT_ADD_LOCAL_INPUT_ONLY = client_flags}})
+	system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Add), tag = client_generation_next(work.slot), values = {0 = u64(work.slot.client), 1 = name[0], 2 = name[1], 3 = name[2], display.CLIENT_ADD_CAPTURE = capture, display.CLIENT_ADD_LOCAL_INPUT_ONLY = client_flags}})
 	start_grant_put(work, .Display, {work.shared[0], {.Read, .Write}})
 	return .Succeeded
 }

@@ -442,7 +442,7 @@ disk_process_run :: proc "contextless" (name: string, file: []u8, hash: [disk_pr
 		// prefix of the file that this service checked: the process does not
 		// choose the name that the menu of the windows shows.
 		nickname := disk_process.name_pack(name)
-		system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Add), values = {0 = u64(client), 1 = nickname[0], 2 = nickname[1], 3 = nickname[2], 4 = process_page.hash_head(hash)}})
+		system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Add), tag = client_generation_next(slot), values = {0 = u64(client), 1 = nickname[0], 2 = nickname[1], 3 = nickname[2], 4 = process_page.hash_head(hash)}})
 		system.grant_put(&context_grants, system.GRANT_DISPLAY, {display_memory, {.Read, .Write}})
 	}
 	// The date page, the fresh bytes page, the settings page, five glyph

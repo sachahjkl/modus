@@ -12,6 +12,7 @@ Each process of the desktop keeps its changes with no save action ([`docs/PROPER
 - [`docs/PROPERTIES.md`](../../../docs/PROPERTIES.md), "2. Sandbox by default": a process gets no new grant, and it cannot keep its window open against the principal.
 - A close stays a close: a process that does not answer is stopped. The principal never waits on a process past a bound.
 - The stop stays the stop that the compositor asks of the root service with `display.Control.Stop`, so the root service and the supervision of a start list read one cause for each close: a stop that a principal asked.
+- `Control.Stop` names the client by its handle in the compositor and by the generation that the root service gave in the tag of its `Client_Add`. The compositor gives the handle number of a removed client to the next one, and a stop of the bound can leave before the compositor reads `Client_Remove`: the generation keeps that stop from the next client.
 - A process with no unkept change stops at once, as before.
 - A process that says nothing keeps the close of before: the display library answers for it.
 

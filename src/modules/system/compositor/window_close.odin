@@ -51,7 +51,7 @@ window_close_turn :: proc "contextless" (now: u64) {
 			continue
 		}
 		window_close_stop_cause_tell(&client, bar.close_turn(&client.close, now))
-		if bar.close_stop_waits(&client.close) && system.send(&control.completions, ring.Record{kind = u32(display.Control.Stop), values = {0 = u64(client.ring_memory)}}) {
+		if bar.close_stop_waits(&client.close) && system.send(&control.completions, ring.Record{kind = u32(display.Control.Stop), tag = client.generation, values = {0 = u64(client.ring_memory)}}) {
 			bar.close_stop_taken(&client.close)
 		}
 	}

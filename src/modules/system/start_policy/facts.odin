@@ -75,6 +75,14 @@ Needed_Row_Past_Restarts :: struct {
 	row_process:            value_kinds.Module_Name_Field,
 }
 
+// A needed row past its restart bound that the principal closed: the start
+// policy runs on.
+@(log_fact = "start_policy: {row_process} was closed by the principal past its {restarts} restarts: it stays stopped, and the machine stays usable")
+Needed_Row_Closed_By_Principal :: struct {
+	restarts:    u32,
+	row_process: value_kinds.Module_Name_Field,
+}
+
 // A row stopped itself, and starts again.
 @(log_fact = "start_policy: {row_process} stopped: {cause}, {outcome}; it starts again, {restarts_left} restarts left")
 Row_Restarted :: struct {
@@ -105,17 +113,14 @@ Completion_Status_Refused :: struct {
 	outcome_word: u64,
 }
 
-// The ring of the root service does not open.
 @(log_fact = "start_policy: the root ring does not open: status {status}")
 Root_Ring_Refused :: struct {
 	status: call_outcome.Call_Outcome,
 }
 
-// The context names no start list.
 @(log_fact = "start_policy: the context names no start list: no row starts")
 No_Start_List :: struct {}
 
-// The page of the parts of the machine is refused.
 @(log_fact = "start_policy: the machine parts page is refused: no row starts")
 Machine_Parts_Page_Refused :: struct {}
 
@@ -125,7 +130,6 @@ Machine_Usable_Refused :: struct {
 	outcome: call_outcome.Call_Outcome,
 }
 
-// Each needed row runs: the machine is usable.
 @(log_fact = "start_policy: each needed row runs: the machine is usable")
 Machine_Usable :: struct {}
 

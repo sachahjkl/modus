@@ -8,8 +8,12 @@
 // The name of the process, the size of the text and what the window shows
 // are values of its context.
 //
-// Keys: Page Up and Page Down move the view. Each other key goes to the
-// process, and the view returns to the last lines.
+// A line wider than the window wraps over the rows under it, and a resize
+// wraps the kept lines again at the new width
+// (src/md/features/terminal_line_wrap.md).
+//
+// Keys: Page Up and Page Down move the view by the rows of the window. Each
+// other key goes to the process, and the view returns to the last lines.
 //
 // The pointer: the scroll bar at the right of the lines moves the view. A
 // press on an arrow button moves it by one line, and again while the
@@ -486,10 +490,16 @@ View :: struct {
 	list_icon_cells: int,
 	list_icons:      [terminal.LIST_ROWS]^kind_icons.Cells,
 	list_icon_colors: [terminal.LIST_ROWS]graphics.Color,
-	// The rows of the view that show lines of the text: the edit line and
-	// the row under it are not lines of the text. After a clear, the view
-	// can show none.
-	text_rows: u64,
+	// The lines of the text that the view shows, whole or in part: the
+	// edit line and the row under it are not lines of the text. After a
+	// clear, the view can show none.
+	text_lines: u64,
+	// The first line of the lines that fit in the rows of the view up to
+	// the last one: a view held at it or after it follows the last lines.
+	follow_line: u64,
+	// The line that Page Up moves the view to: the rows above the view
+	// that fill it, less one.
+	page_up_line: u64,
 	// The first and the last cells of the lines of the text past the glyph
 	// cache; 0: none. The drawer says once for each font of the fallback
 	// chain that it draws one, and once that one has no font.
@@ -955,6 +965,177 @@ note :: proc "contextless" (parts: ..system.Part) {
 	keep(transmute([]u8)system.format(buffer[:], ..parts), nil, {tone = u8(terminal.Tone.Warning), flags = {.End_Line}})
 }
 
+// ---- The rows of a line. A line of the text wraps: its characters flow
+// over as many rows as the columns in force need, as the edit line does
+// (src/md/features/terminal_line_wrap.md). A resize lays the lines out
+// again at the next view: the terminal keeps lines, never rows.
+
+// run_bytes_copy copies the bytes of a run in one piece, since the kept
+// bytes start again at their first byte after their last. A run has at
+// most RUN_LIMIT bytes, and the library cuts a text after a whole
+// character, so a run holds whole characters.
+run_bytes_copy :: proc "contextless" (run: Run, into: ^[terminal.RUN_LIMIT]u8) -> []u8 {
+	count := int(min(run.length, terminal.RUN_LIMIT))
+	for offset in 0 ..< count {
+		into[offset] = bytes[(run.start + u64(offset)) & (BYTE_CAPACITY - 1)]
+	}
+	return into[:count]
+}
+
+// The flow of a line at the end of the runs that it counted. A line of
+// the text gains runs only while the process writes it, and a run never
+// changes after it is kept, so the flow goes on from where it stopped.
+Line_Flow :: struct {
+	line:    u64,
+	columns: int,
+	runs:    u32, // The runs of the line that the flow counted.
+	flow:    wide_cells.Flow,
+	known:   bool,
+}
+
+// Computed: the walks of one view that count rows go back from its end and
+// back from its top, each at most ROWS_LIMIT lines, each line one row at
+// least, and the lines of one walk follow each other: a power of two above
+// ROWS_LIMIT gives each line of one walk its own place. Two lines whose
+// numbers differ by LINE_FLOW_COUNT take one place in turn: the flow is
+// counted again, never read for the other line. The fill of the rows keeps
+// no flow.
+LINE_FLOW_COUNT :: 1 << 8
+#assert(LINE_FLOW_COUNT > ROWS_LIMIT && LINE_FLOW_COUNT & (LINE_FLOW_COUNT - 1) == 0)
+line_flows: [LINE_FLOW_COUNT]Line_Flow
+
+// line_rows gives the rows that a line takes at the columns in force: 1
+// for an empty line and for a line whose runs the areas lost. The flow of
+// each line is kept, so a view counts the characters of a line again only
+// after a resize, and those of the line that the process writes only past
+// the runs that it counted.
+line_rows :: proc "contextless" (number: u64) -> int {
+	if !line_valid(number) {
+		return 1
+	}
+	line := lines[number & (LINE_CAPACITY - 1)]
+	kept := &line_flows[number & (LINE_FLOW_COUNT - 1)]
+	if !kept.known || kept.line != number || kept.columns != columns || kept.runs > line.run_count {
+		kept^ = {line = number, columns = columns, flow = {columns = columns}, known = true}
+	}
+	run_bytes: [terminal.RUN_LIMIT]u8
+	for run_index in line.first_run + u64(kept.runs) ..< line.first_run + u64(line.run_count) {
+		text := run_bytes_copy(runs[run_index & (RUN_CAPACITY - 1)], &run_bytes)
+		for place := 0; place < len(text); {
+			character, length := character_at(text, place)
+			wide_cells.flow_place(&kept.flow, character)
+			place += length
+		}
+	}
+	kept.runs = line.run_count
+	return kept.flow.row + 1
+}
+
+// lines_start_before gives the place of the first row of a run of rows
+// that ends at the last row of the line before end_line and holds room
+// rows: the line of that row, and the rows of that line above it. When
+// the lines from the oldest one up to end_line hold fewer rows, the place
+// is the first row of the oldest line.
+lines_start_before :: proc "contextless" (end_line: u64, room: int) -> (line: u64, skip: int) {
+	line = end_line
+	remaining := room
+	for line > oldest && remaining > 0 {
+		line -= 1
+		line_rows_count := line_rows(line)
+		if line_rows_count >= remaining {
+			return line, line_rows_count - remaining
+		}
+		remaining -= line_rows_count
+	}
+	return line, 0
+}
+
+// lines_fitting_before gives the first line of the longest run of whole
+// lines that ends before end_line and holds no more than room rows.
+lines_fitting_before :: proc "contextless" (end_line: u64, room: int) -> u64 {
+	line, skip := lines_start_before(end_line, room)
+	if skip > 0 {
+		return line + 1
+	}
+	return line
+}
+
+// line_fill writes the rows of a line into the view from the row first
+// of the view, past its skip rows, and gives the rows written: no more
+// than the rows of the view left.
+line_fill :: proc "contextless" (number: u64, skip: int, first: int) -> (written: int) {
+	room := rows - first
+	if room <= 0 {
+		return 0
+	}
+	if !line_valid(number) {
+		view.cells[first] = {}
+		return 1
+	}
+	line := lines[number & (LINE_CAPACITY - 1)]
+	flow := wide_cells.Flow{columns = columns}
+	wide_row: Wide_Row
+	shown_row := -1 // The row of the line that wide_row holds.
+	run_bytes: [terminal.RUN_LIMIT]u8
+	runs_loop: for run_index in line.first_run ..< line.first_run + u64(line.run_count) {
+		run := runs[run_index & (RUN_CAPACITY - 1)]
+		cell := Cell{reverse = .Reverse in run.style.flags, color = style_color(run.style)}
+		text := run_bytes_copy(run, &run_bytes)
+		for place := 0; place < len(text); {
+			character, length := character_at(text, place)
+			place += length
+			row, column, character_width := wide_cells.flow_place(&flow, character)
+			if character_width == 0 || row < skip {
+				continue
+			}
+			if row - skip >= room {
+				break runs_loop
+			}
+			if row != shown_row {
+				if shown_row >= 0 {
+					cells_from_wide(&view.cells[first + shown_row - skip], wide_row[:columns])
+				}
+				wide_row = {}
+				shown_row = row
+			}
+			wide_cells.row_put(wide_row[:columns], column, character, cell)
+			// The fill of the view looks at each cell already: the drawer
+			// then looks at one character, not at the cells.
+			if !graphics.cell_font_draws(character) {
+				if view.fallback_first == 0 {
+					view.fallback_first = character
+				}
+				view.fallback_last = character
+			}
+		}
+	}
+	if shown_row >= 0 {
+		cells_from_wide(&view.cells[first + shown_row - skip], wide_row[:columns])
+	}
+	// The rows of the line in the view, the empty ones too: a row that
+	// holds only marks of no width, or an empty line.
+	return min(max(flow.row + 1 - skip, 1), room)
+}
+
+// edit_row_fill writes one row of the edit line, as the flow of its
+// characters placed them, and the cursor.
+edit_row_fill :: proc "contextless" (row: ^[COLUMNS_LIMIT]Cell, edit_row: int, edit_count: int, edit_cursor_row: int, edit_cursor_column: int) {
+	edit_color := style_color(edit_line.style)
+	wide_row: Wide_Row
+	code_cursor := 0 // The run of code of the bytes of this row, in order.
+	for character_index in 0 ..< edit_count {
+		if int(edit_places[character_index][0]) != edit_row {
+			continue
+		}
+		kind := terminal.code_runs_kind_at(&edit_line.code, int(edit_starts[character_index]), &code_cursor)
+		wide_cells.row_put(wide_row[:columns], int(edit_places[character_index][1]), edit_characters[character_index], Cell{color = terminal.code_kind_color(kind, edit_color)})
+	}
+	cells_from_wide(row, wide_row[:columns])
+	if edit_line.has_cursor && edit_cursor_row == edit_row && edit_cursor_column < columns {
+		row[edit_cursor_column] = {character = max(row[edit_cursor_column].character, ' '), reverse = true, color = own_colors().cursor}
+	}
+}
+
 // view_make fills the view for the request.
 view_make :: proc "contextless" () {
 	if request.stopped {
@@ -1017,106 +1198,63 @@ view_make :: proc "contextless" () {
 	// a hint line: the hint is drawn over it, as the list is drawn over the
 	// text, so the text does not move when a hint comes or goes.
 	free_rows: u64 = edit_rows > 0 ? 1 : 0
-	total := count + edit_rows + free_rows
-	top := request.top
-	if request.follow || top + u64(rows) > total {
-		top = total > u64(rows) ? total - u64(rows) : 0
-	}
+	tail_rows := int(edit_rows + free_rows) // The rows under the lines of the text.
 	view.count, view.oldest, view.records, view.bytes, view.status = count, oldest, records_read, bytes_written, status_line
+	// The view that follows ends with the edit line and the free row: its
+	// first row can be a row inside a line that wraps.
+	follow_top, follow_skip := lines_start_before(count, rows - tail_rows)
+	// The drawer follows again from this line on: the lines from it to the
+	// last one fit in the rows of the view. It counts every row of the view,
+	// not only the rows above the edit line and the free row, as the rule
+	// before the wrap did (top + rows >= count): a move a few lines short of
+	// the end follows, and the view that follows then starts at most
+	// tail_rows rows lower than a held view at that line.
+	view.follow_line = lines_fitting_before(count, rows)
+	top := request.top
+	skip := 0
+	// A held view that would end before the rows of the view are full is
+	// the view that follows.
+	if request.follow || top > follow_top || (top == follow_top && follow_skip == 0) {
+		top, skip = follow_top, follow_skip
+	}
 	// The held view shows lines that the terminal does not have now: the
 	// view keeps its cells.
 	view.gone = !request.follow && top == view.top && top < oldest
 	if view.gone {
 		view.list_columns = 0
-		view.text_rows = 0
+		view.text_lines = 0
 		return
 	}
-	view.text_rows = 0
+	view.text_lines = 0
 	view.fallback_first, view.fallback_last = 0, 0
-	top = max(top, oldest)
-	view.top = top
-	edit_color := style_color(edit_line.style)
-	// One row of lead and trail cells for each row of the view, in turn:
-	// one array on the stack of the reader, not one for each kind of row.
-	wide_row: Wide_Row
-	for &row, index in view.cells[:rows] {
-		wide_row = {}
-		row = {}
-		number := top + u64(index)
-		if number >= count && number - count < edit_rows {
-			edit_row := int(number - count) + edit_first_row
-			code_cursor := 0 // The run of code of the bytes of this row, in order.
-			for character_index in 0 ..< edit_count {
-				if int(edit_places[character_index][0]) != edit_row {
-					continue
-				}
-				kind := terminal.code_runs_kind_at(&edit_line.code, int(edit_starts[character_index]), &code_cursor)
-				wide_cells.row_put(wide_row[:columns], int(edit_places[character_index][1]), edit_characters[character_index], Cell{color = terminal.code_kind_color(kind, edit_color)})
-			}
-			cells_from_wide(&row, wide_row[:columns])
-			if edit_line.has_cursor && edit_cursor_row == edit_row && edit_cursor_column < columns {
-				row[edit_cursor_column] = {character = max(row[edit_cursor_column].character, ' '), reverse = true, color = own_colors().cursor}
-			}
-			continue
-		}
-		if free_rows == 1 && number == count + edit_rows {
-			hint_fill(&row)
-			continue
-		}
-		if number >= count || !line_valid(number) {
-			continue
-		}
-		view.text_rows += 1
-		line := lines[number & (LINE_CAPACITY - 1)]
-		column := 0
-		continues := false // The line has a character after the last column.
-		for run_index in line.first_run ..< line.first_run + u64(line.run_count) {
-			run := runs[run_index & (RUN_CAPACITY - 1)]
-			color := style_color(run.style)
-			reverse := .Reverse in run.style.flags
-			// The bytes of the run in one piece, since the kept bytes start
-			// again at their first byte after their last. A run has at most
-			// RUN_LIMIT bytes, and the library cuts a text after a whole
-			// character, so a run holds whole characters.
-			run_bytes: [terminal.RUN_LIMIT]u8
-			run_byte_count := int(min(run.length, terminal.RUN_LIMIT))
-			for offset in 0 ..< run_byte_count {
-				run_bytes[offset] = bytes[(run.start + u64(offset)) & (BYTE_CAPACITY - 1)]
-			}
-			run_place := 0
-			for run_place < run_byte_count {
-				character, length := character_at(run_bytes[:run_byte_count], run_place)
-				// A character that does not fit before the end of the row,
-				// a wide one at the last column too: the line continues.
-				next, result := wide_cells.row_put(wide_row[:columns], column, character, Cell{reverse = reverse, color = color})
-				if result == .No_Room {
-					continues = true
-					break
-				}
-				// The fill of the view looks at each cell already: the
-				// drawer then looks at one character, not at the cells.
-				if result == .Placed && !graphics.cell_font_draws(character) {
-					if view.fallback_first == 0 {
-						view.fallback_first = character
-					}
-					view.fallback_last = character
-				}
-				column = next
-				run_place += length
-			}
-			if continues {
-				break
-			}
-		}
-		if continues {
-			// The line continues after the window. The mark clears the
-			// half of a wide character that it covers.
-			wide_cells.row_put(wide_row[:columns], columns - 1, '>', Cell{reverse = true, color = graphics.colors.dim})
-		}
-		cells_from_wide(&row, wide_row[:columns])
+	if top < oldest {
+		top, skip = oldest, 0
 	}
-	edit_top := int(i64(count) - i64(top))
-	list_fill(edit_top, edit_top + int(edit_rows + free_rows))
+	view.top = top
+	// Page Up shows the rows above the first row of the view, the last one
+	// of them at the bottom.
+	view.page_up_line = lines_fitting_before(top, rows - 1)
+	for &row in view.cells[:rows] {
+		row = {}
+	}
+	row_index := 0
+	for number := top; number < count && row_index < rows; number += 1 {
+		row_index += line_fill(number, skip, row_index)
+		skip = 0
+		view.text_lines += 1
+	}
+	edit_top := row_index // The row of the view of the first row of the edit line.
+	for edit_index in 0 ..< int(edit_rows) {
+		if row_index >= rows {
+			break
+		}
+		edit_row_fill(&view.cells[row_index], edit_first_row + edit_index, edit_count, edit_cursor_row, edit_cursor_column)
+		row_index += 1
+	}
+	if free_rows == 1 && row_index < rows {
+		hint_fill(&view.cells[row_index])
+	}
+	list_fill(edit_top, edit_top + tail_rows)
 }
 
 // hint_fill writes the hint line in the free row under the edit line: its
@@ -1391,12 +1529,12 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 		// The lines of the text that the rows show: the edit line and the
 		// row under it are not lines of the text.
 		x := interface.draw_text(table, TEXT_X, hint_y, follow ? "lines " : "held at lines ", follow ? graphics.colors.dim : own_colors().held)
-		if view.text_rows == 0 {
+		if view.text_lines == 0 {
 			x = interface.draw_text(table, x, hint_y, "none in view", follow ? graphics.colors.text : own_colors().held)
 		} else {
 			x = interface.draw_text(table, x, hint_y, number(&buffer, view.top + 1), follow ? graphics.colors.text : own_colors().held)
 			x = interface.draw_text(table, x, hint_y, " to ", graphics.colors.dim)
-			x = interface.draw_text(table, x, hint_y, number(&buffer, view.top + view.text_rows), follow ? graphics.colors.text : own_colors().held)
+			x = interface.draw_text(table, x, hint_y, number(&buffer, view.top + view.text_lines), follow ? graphics.colors.text : own_colors().held)
 		}
 		x = interface.draw_text(table, x, hint_y, " of ", graphics.colors.dim)
 		x = interface.draw_text(table, x, hint_y, number(&buffer, view.count), graphics.colors.text)
@@ -1496,13 +1634,21 @@ draw :: proc "contextless" (window: ^display.Window, follow: bool) {
 	// The scroll bar of the lines: where the view is in the lines that the
 	// terminal has. It is the last element: the pointer changes the count
 	// of its records, and the records before it keep their places.
+	// The bar counts lines: its end is the line from which the view
+	// follows, so a wrapped line at the end does not hide the end.
 	kept := view.count - view.oldest
-	shown_lines := min(u64(rows), kept)
+	last_first := clamp(view.follow_line, view.oldest, view.count) - view.oldest
+	shown_lines := kept - last_first
 	first_line: u64
-	if !view.gone && view.top >= view.oldest {
-		first_line = min(view.top - view.oldest, kept - shown_lines)
+	// The view that follows can start inside a wrapped line, above
+	// follow_line: the thumb is then at its end all the same.
+	switch {
+	case follow:
+		first_line = last_first
+	case !view.gone && view.top >= view.oldest:
+		first_line = min(view.top - view.oldest, last_first)
 	}
-	scroll_result = interface.scroll_bar(&frame, scroll_area, scroll_identity, .Vertical, {total = int(max(kept, 1)), visible = int(max(shown_lines, 1)), first = int(first_line)}, {page = rows - 1}, "scroll bar", text_view_area)
+	scroll_result = interface.scroll_bar(&frame, scroll_area, scroll_identity, .Vertical, {total = int(max(kept, 1)), visible = int(max(shown_lines, 1)), first = int(first_line)}, {page = max(int(shown_lines) - 1, 1)}, "scroll bar", text_view_area)
 	// Draw floating context menu and command palette last so they sit above
 	// the terminal grid, completion list, and scroll bars.
 	if term_ctx_menu.open {
@@ -1551,10 +1697,9 @@ terminal_clear_scroll_drag :: proc "contextless" () {
 terminal_context_menu_open :: proc "contextless" (x, y: int) {
 	interface.command_palette_close(&term_palette)
 	terminal_clear_scroll_drag()
-	kept := view.count - view.oldest
 	items := [5]interface.Context_Menu_Item{
 		{id = u32(Terminal_Action.Jump_To_Bottom), label = "Jump to bottom", disabled = request.follow},
-		{id = u32(Terminal_Action.Scroll_To_Top), label = "Scroll to top", disabled = kept <= u64(rows)},
+		{id = u32(Terminal_Action.Scroll_To_Top), label = "Scroll to top", disabled = view.oldest >= view.follow_line},
 		{id = u32(Terminal_Action.Page_Up), label = "Page up", shortcut = "PgUp"},
 		{id = u32(Terminal_Action.Page_Down), label = "Page down", shortcut = "PgDn"},
 		{id = u32(Terminal_Action.Open_Palette), label = "Command palette", shortcut = "Ctrl+Shift+P", separator_before = true},
@@ -1565,10 +1710,9 @@ terminal_context_menu_open :: proc "contextless" (x, y: int) {
 terminal_palette_open :: proc "contextless" () {
 	interface.context_menu_close(&term_ctx_menu)
 	terminal_clear_scroll_drag()
-	kept := view.count - view.oldest
 	items := [6]interface.Command_Palette_Item{
 		{id = u32(Terminal_Action.Jump_To_Bottom), label = "Jump to bottom", category = "View", disabled = request.follow},
-		{id = u32(Terminal_Action.Scroll_To_Top), label = "Scroll to top", category = "View", disabled = kept <= u64(rows)},
+		{id = u32(Terminal_Action.Scroll_To_Top), label = "Scroll to top", category = "View", disabled = view.oldest >= view.follow_line},
 		{id = u32(Terminal_Action.Page_Up), label = "Page up", category = "View", shortcut = "PgUp"},
 		{id = u32(Terminal_Action.Page_Down), label = "Page down", category = "View", shortcut = "PgDn"},
 		{id = u32(Terminal_Action.Line_Up), label = "Scroll up one line", category = "View"},
@@ -1589,16 +1733,16 @@ terminal_action_run :: proc "contextless" (action_word: u32) -> bool {
 		request.follow = true
 		return true
 	case .Scroll_To_Top:
-		if view.count - view.oldest > u64(rows) {
+		if view.oldest < view.follow_line {
 			request.follow = false
 			request.top = view.oldest
 		}
 		return true
 	case .Page_Up:
-		view_move(-i64(rows - 1))
+		view_move(page_move(display.KEY_PAGE_UP))
 		return true
 	case .Page_Down:
-		view_move(i64(rows - 1))
+		view_move(page_move(display.KEY_PAGE_DOWN))
 		return true
 	case .Line_Up:
 		view_move(-1)
@@ -1613,14 +1757,17 @@ terminal_action_run :: proc "contextless" (action_word: u32) -> bool {
 	return false
 }
 
-// page_move gives the lines that a key moves the view: a page less one
-// line for Page Up and Page Down, 0 for another key.
+// page_move gives the lines that a key moves the view, 0 for a key that is
+// no page key. Page Down puts the last line of the view at its top, and
+// Page Up the line whose rows fill the view above its first line, less one
+// row: a line that wraps takes several rows, so a page is not a count of
+// lines. The move is one line at least.
 page_move :: proc "contextless" (code: u32) -> i64 {
 	switch code {
 	case display.KEY_PAGE_UP:
-		return -i64(rows - 1)
+		return min(i64(view.page_up_line) - i64(view.top), -1)
 	case display.KEY_PAGE_DOWN:
-		return i64(rows - 1)
+		return max(i64(view.text_lines) - 1, 1)
 	}
 	return 0
 }
@@ -1635,7 +1782,7 @@ view_move :: proc "contextless" (move: i64) {
 	was_following := request.follow
 	request.follow = false
 	request.top = u64(max(i64(view.top) + move, i64(view.oldest)))
-	if request.top + u64(rows) >= view.count {
+	if request.top >= view.follow_line {
 		request.follow = true
 	}
 	if was_following && !request.follow {
@@ -2145,7 +2292,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		// the view and one for a drag, not one for each step.
 		if scroll_result.changed {
 			request.top = view.oldest + u64(scroll_result.first)
-			request.follow = request.top + u64(rows) >= view.count
+			request.follow = request.top >= view.follow_line
 			dirty = true
 			scroll_drag_moved ||= scroll_result.held == .Thumb
 			if scroll_result.pressed_now != .None && scroll_result.pressed_now != .Thumb {

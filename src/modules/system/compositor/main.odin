@@ -201,6 +201,10 @@ CLOCK_WIDTH :: bar.CLOCK_WIDTH // "2026-11-11 16:30:05", or the time since boot 
 
 Client :: struct {
 	ring_memory: system.Handle, // 0: the slot is free.
+	// The tag of the Client_Add of the client: each Stop names the client
+	// by its handle and this generation, so a stop of a closed client never
+	// reaches the next client that takes the same handle number.
+	generation: u32,
 	ring:        ring.Ring,
 	// The close of the window (window_close.odin, bar.Window_Close), and the
 	// event Close_Asked that the full ring of the window did not take yet:
@@ -1420,7 +1424,7 @@ client_add :: proc "contextless" (record: ring.Record) {
 		if status != .Succeeded {
 			break
 		}
-		client = {ring_memory = memory, ring = opened}
+		client = {ring_memory = memory, ring = opened, generation = record.tag}
 		client.capture_allowed = record.values[display.CLIENT_ADD_CAPTURE] == display.CLIENT_CAPTURE
 		client_flags := record.values[display.CLIENT_ADD_LOCAL_INPUT_ONLY]
 		client.local_input_only = client_flags & display.CLIENT_LOCAL_INPUT_ONLY != 0

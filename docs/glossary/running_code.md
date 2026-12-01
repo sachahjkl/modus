@@ -306,7 +306,7 @@ Do not use: one for all, linked set, dependency group.
 
 The restart bound of a start row is the most restarts in its restart window; past it the row starts no more, and its starter escalates.
 
-The count is the field of restarts of the row, at most 16. The restart window is in seconds of the clock of the system, and its zero value is the whole run of the machine, so no clock decides the restarts of a row that names no window. A stop with the stop outcome `Done` or `Refused` starts no restart and does not count. A needed row past its bound stops the start policy, and the rescue starts.
+The count is the field of restarts of the row, at most 16. The restart window is in seconds of the clock of the system, and its zero value is the whole run of the machine, so no clock decides the restarts of a row that names no window. A stop with the stop outcome `Done` or `Refused` starts no restart and does not count. A needed row past its bound stops the start policy, and the rescue starts, unless the principal closed its window.
 
 The design: `src/md/features/supervision.md`, "The restart bound".
 

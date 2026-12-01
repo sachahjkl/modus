@@ -107,7 +107,7 @@ fuzz_root_ring_start_grant_set_of :: proc(word: u64) -> (start_grant_set: bit_se
 //   on the root ring (src/md/features/module_budget_request.md, "The first
 //   state of work");
 // - the start policy, with Start_Policy, sends Start and Stop as the
-//   console does, and alone sends Machine_Usable
+//   console does, and alone sends Machine_Usable and Row_Stop_Asker
 //   (src/md/features/start_policy.md);
 // - unlock, with Principals, alone sends Wide_Grant_Proof too
 //   (src/md/features/wide_grants.md, "The path of a grant, end to end");
@@ -138,7 +138,7 @@ fuzz_root_ring_sender_model :: proc(command: root_ring.Root_Command, start_grant
 		return .Root_Ring in start_grant_set || .Connect in start_grant_set && listed
 	case .Disconnect, .Budget_Grow:
 		return true
-	case .Machine_Usable:
+	case .Machine_Usable, .Row_Stop_Asker:
 		return .Start_Policy in start_grant_set
 	case .Plan_Roles, .Plan_Values:
 		return .Plans in start_grant_set

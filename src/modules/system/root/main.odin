@@ -131,6 +131,7 @@ import "modus:contract/palette_table"
 import "modus:contract/start_grant"
 import "modus:contract/start_list"
 import "modus:contract/value_kinds"
+import "internal:root/principal_closes"
 import "internal:root/role_policy"
 
 // What a process receives, by name: a start grant. The list and the name of
@@ -298,6 +299,10 @@ log_grant :: proc "contextless" (start_grant_set: Start_Grant_Set) -> system.Gra
 Started :: struct {
 	process:         system.Handle, // 0: the slot is free.
 	client:          system.Handle, // The ring of the process, as the compositor names it.
+	// The generation of the Client_Add of the client, in its tag: a Stop of
+	// the compositor names the client by both, as the compositor gives the
+	// handle number of a removed client to the next one.
+	client_generation: u32,
 	requests:        ring.Ring, // The ring from the process to this service, if it has one.
 	requests_memory: system.Handle,
 	service:            ring.Ring, // The service ring of the process, if it is a service.
@@ -360,6 +365,12 @@ Started :: struct {
 	// is no fault of the process, and the stop of the compositor so is no
 	// absence of the screen, whatever the order of the reap.
 	stop_asked_by_root_service: bool,
+	// Who asked the first stop of the process, set once: the principal by
+	// the close of its window or of the window of its terminal, or another
+	// asker. A close after another ask, or after a fault, is not the cause
+	// of the stop (src/md/features/supervision.md, "A needed row that a
+	// principal closed does not escalate").
+	first_stop_ask: principal_closes.First_Stop_Ask,
 	// The process that asked for the start of this one with Start: the
 	// rule of an end Started of a wiring (wirings.odin). nil: this service
 	// started it by itself, or the asker stopped.
@@ -492,6 +503,24 @@ image_memory: system.Handle
 // (start_floor_of).
 image_pages: u64
 started: []Started // root_tables_start.
+
+// The generation of the last Client_Add. Format property: it travels in the
+// 32-bit tag of a ring record. A stale Stop matches a new client only when
+// the generation of that client is the same number, after 2^32 more
+// Client_Add records before this service reads the Stop; the generation 0
+// is never given, so an entry with no client matches no Stop.
+client_generation_last: u32
+
+// client_generation_next gives the generation of a new Client_Add, and
+// keeps it in the entry of the process of the window.
+client_generation_next :: proc "contextless" (item: ^Started) -> u32 {
+	client_generation_last += 1
+	if client_generation_last == 0 {
+		client_generation_last = 1
+	}
+	item.client_generation = client_generation_last
+	return client_generation_last
+}
 // The shared code of the modules of the processes that this service starts.
 prepared: system.Prepared_Modules
 display_holder: system.Handle
@@ -701,6 +730,7 @@ failure_show :: proc "contextless" (text: string, status: call_outcome.Call_Outc
 		for &item in started {
 			if item.process == display_holder {
 				item.stop_asked_by_root_service = true
+				first_stop_ask_record(&item)
 			}
 		}
 		system.process_stop(display_holder) // The screen returns to this service.
@@ -716,6 +746,7 @@ failure_show :: proc "contextless" (text: string, status: call_outcome.Call_Outc
 		for &item in started {
 			if item.process != 0 && item.is_terminal {
 				item.stop_asked_by_root_service = true
+				first_stop_ask_record(&item)
 				system.process_stop(item.process)
 			}
 		}
@@ -1511,12 +1542,25 @@ control_ring_serve :: proc "contextless" () {
 			}
 		case .Stop:
 			for &item in started {
-				if item.process != 0 && item.client == system.Handle(record.values[0]) {
+				if item.process != 0 && item.client == system.Handle(record.values[0]) && item.client_generation == record.tag {
 					// A close of the window of unlock is a stop that this
 					// service asked: it does not count toward the bound of
 					// its restarts.
 					if !item.is_terminal && system.name_of(item.name[:]) == "unlock" {
 						unlock_stop_ask()
+					}
+					// The compositor sends this record only for a close of
+					// the window by the principal: the mark comes before the
+					// stop, so the start policy finds it when it sees the stop.
+					principal_close_mark(&item)
+					// The close of the window of a terminal closes its writer
+					// too: the mark comes now, before any stop, so a writer
+					// that stops itself when its terminal ends was closed.
+					if item.is_terminal && item.writer != nil && item.writer.process != 0 {
+						writer_state, _, _ := system.process_state(item.writer.process)
+						if principal_closes.writer_close_marks(item.first_stop_ask, item.writer.first_stop_ask, writer_state == .Stopped) {
+							principal_close_mark(item.writer)
+						}
 					}
 					started_process_stop(&item)
 				}
@@ -2358,7 +2402,7 @@ window_terminal_start :: proc "contextless" (view: ^Started, writer: ^Started, r
 	display_memory := system.memory_create(ring.PAGE_COUNT) or_return
 	defer system.close(display_memory)
 	client := system.give(display_holder, display_memory, {.Read, .Write}) or_return
-	system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Add), values = {0 = u64(client)}})
+	system.send(&control.commands, ring.Record{kind = u32(display.Control.Client_Add), tag = client_generation_next(view), values = {0 = u64(client)}})
 
 	// The slots of a terminal are its own: the terminal has no other role.
 	terminal_name := role_holder_name(.Terminal)
@@ -2928,6 +2972,8 @@ release :: proc "contextless" (item: ^Started, stop: Process_Stop = {}) {
 	// terminal stays, and shows what the process wrote; but a renderer of
 	// the terminal with a device stops with its process.
 	if item.writer != nil && item.writer.process != 0 {
+		// The close of the window of a terminal marked its writer at the
+		// close (control_ring_serve); this stop asks no mark.
 		started_process_stop(item.writer)
 	}
 	console_renderer_release(item)
@@ -3021,6 +3067,9 @@ release :: proc "contextless" (item: ^Started, stop: Process_Stop = {}) {
 	system.ready_ring_close(&item.ready)
 	if item.process != 0 {
 		system.close(item.process)
+	}
+	if index, ok := started_index_of(item); ok && index < len(start_policy_handles) {
+		start_policy_handles[index] = 0
 	}
 	item^ = {}
 }

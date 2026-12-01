@@ -1077,6 +1077,7 @@ wiring_request_step :: proc "contextless" (wait: ^system.Wait) {
 				}
 				started_place.asked_by_start_policy = true
 				reply_handle, _ = start_process_handle_give(wiring_request.asker, started_place)
+				start_policy_handle_take(started_place, reply_handle)
 			} else if wiring_request.start_answer == .Process_Handle {
 				reply_handle, _ = start_process_handle_give(wiring_request.asker, started_place)
 			}

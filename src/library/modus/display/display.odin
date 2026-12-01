@@ -666,11 +666,14 @@ Control :: enum u32 {
 	// of its file (modus:contract/disk_process_page, hash_head); for a
 	// process of the boot image, values 1 to 3 hold the name of its module
 	// in the same form, and value 4 is 0. Value CLIENT_ADD_CAPTURE is
-	// CLIENT_CAPTURE for a process with the start grant Screen_Capture.
+	// CLIENT_CAPTURE for a process with the start grant Screen_Capture. The
+	// tag is the generation of the client: the compositor names the client
+	// with it in each Stop, as the compositor gives its handle number to the
+	// next client after Client_Remove.
 	Client_Add    = 1,
 	Client_Remove = 2, // root to compositor. values: the same handle
 	Start         = 3, // compositor to root. values[0..3]: name (4 values), values[4]: root_ring.Start_Budget_Option (0 Default, 1 Unbounded), values[5..6]: 0
-	Stop          = 4, // compositor to root. values: the handle of the client
+	Stop          = 4, // compositor to root. values: the handle of the client; the tag: the generation of its Client_Add
 	// root to compositor: a process is the palette provider. values: the
 	// handle of its ring, then the handle of its entry table, read-only
 	// (modus:contract/palette_table), both in the compositor.

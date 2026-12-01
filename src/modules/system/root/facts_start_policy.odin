@@ -154,6 +154,14 @@ No_Start_Policy :: struct {
 	failure_cause: [72]u8,
 }
 
+// The close of a process of a row by the principal found the table of the
+// closes full: the start policy reads the stop as no close.
+@(log_fact = "root: the close of {stopped_process} by the principal is not kept for the start policy: the table of its {rows} rows is full, so the start policy reads the stop as no close")
+Principal_Close_Not_Kept :: struct {
+	rows:            u64,
+	stopped_process: value_kinds.Module_Name_Field,
+}
+
 // Processes of the failed start policy did not stop within the bound: the
 // rescue starts beside them.
 @(log_fact = "root: {left_processes} processes of the failed start policy did not stop within the hang bound of {bound}: the rescue start policy starts beside them")

@@ -640,6 +640,18 @@ Root_Command :: enum u32 {
 	// process with the grant Debugger sends this command
 	// (src/md/features/debugger_window.md, "The list of the processes").
 	Debuggable = 47,
+	// Row_Stop_Asker comes from the start policy at each stop of a process
+	// that it asked for: values[4] is its handle of that process, as the
+	// completion of its Start gave it; values[0..3], values[5] and
+	// values[6] are 0, and the name is not read. values[0] of the
+	// completion is a start_list.Stop_Asker word: Principal when the
+	// principal closed the window of the process, or the window of the
+	// terminal that it writes in (display.Control.Stop); Not_A_Principal
+	// for each other stop. The root service marks the process before it
+	// stops it, so the mark is there when the start policy sees the stop,
+	// and the answer forgets the mark (src/md/features/supervision.md, "A
+	// needed row that a principal closed does not escalate").
+	Row_Stop_Asker = 48,
 }
 
 // The kind of a Grants_Read query, in values[0].
@@ -1122,6 +1134,7 @@ ROOT_COMMAND_SENDERS := [Root_Command]Root_Command_Sender {
 	.Principal_Stores_Reclaim = .Principals,
 	.Principal_Remove_By_Grant = .Root_Ring,
 	.Debuggable             = .Debugger,
+	.Row_Stop_Asker         = .Start_Policy,
 }
 
 // The start grants that give a process a root ring. A process with none of
@@ -1611,6 +1624,7 @@ root_command_names := [Root_Command]string {
 	.Principal_Stores_Reclaim = "Principal_Stores_Reclaim",
 	.Principal_Remove_By_Grant = "Principal_Remove_By_Grant",
 	.Debuggable             = "Debuggable",
+	.Row_Stop_Asker         = "Row_Stop_Asker",
 }
 
 // The name of the argument 1 of an error record of each command: the name
@@ -1665,6 +1679,7 @@ root_first_argument_names := [Root_Command]string {
 	.Principal_Stores_Reclaim = "identifier",
 	.Principal_Remove_By_Grant = "principal",
 	.Debuggable             = "name",
+	.Row_Stop_Asker         = "reserved",
 }
 
 // The name of the argument 2 of an error record of each command: values[4],
@@ -1720,6 +1735,7 @@ root_second_argument_names := [Root_Command]string {
 	.Principal_Stores_Reclaim = "slot",
 	.Principal_Remove_By_Grant = "target",
 	.Debuggable             = "",
+	.Row_Stop_Asker         = "process",
 }
 
 // command_of_record reads the command that an error record names: the

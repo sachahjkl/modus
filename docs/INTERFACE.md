@@ -321,7 +321,7 @@ if moved.changed {
 
 | Where | Range | Pointer |
 |---|---|---|
-| The lines of a terminal | The lines kept, the rows of the window | Yes: the view stays where the bar puts it, as after Page Up |
+| The lines of a terminal | The lines kept, the last lines that fit the rows of the window (a line that wraps takes several rows) | Yes: the view stays where the bar puts it, as after Page Up |
 | The completion list of a terminal | The names of the process, the rows shown | Yes: the terminal asks the process that owns the list for the first row, and the choice of the process follows its view |
 | The text of `manual` | The rows of the page, the rows of the window | Yes |
 | `list_with_choice` | The lines, the lines in view | Yes: the bar moves the choice, which the view follows |

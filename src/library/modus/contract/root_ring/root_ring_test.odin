@@ -453,6 +453,10 @@ each_ring_grant_sends_its_own_commands_only :: proc(t: ^testing.T) {
 	testing.expect(t, sender_allowed(.Start, {.Start_Policy}))
 	testing.expect(t, sender_allowed(.Stop, {.Start_Policy}))
 	testing.expect(t, sender_allowed(.Machine_Usable, {.Start_Policy}))
+	// The asker of the stop of a row: the start policy alone, as no other
+	// process learns who stopped a process that it did not ask for.
+	testing.expect(t, sender_allowed(.Row_Stop_Asker, {.Start_Policy}))
+	testing.expect(t, !sender_allowed(.Row_Stop_Asker, {.Root_Ring, .Connect, .Principals, .Debugger, .Plans, .Screen_Capture, .Grants_Manage, .Open_Editor}))
 	// A wiring comes from the console or the start policy, which start the
 	// processes that it names, and from no other ring.
 	testing.expect(t, !sender_allowed(.Wire, {.Connect, .Principals, .Debugger}))

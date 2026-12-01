@@ -701,39 +701,127 @@ a_stop_takes_its_step :: proc(t: ^testing.T) {
 	windowed, _ := row_make("storage", {}, .Not_Started, .Not_Needed, 1, 60)
 	window: Restart_Window
 	for outcome in ([?]op.Stop_Outcome{.Done, .Refused}) {
-		step, _ := row_stop_step(&plain, &window, outcome, clock_of_test)
+		step, _ := row_stop_step(&plain, &window, .Not_A_Principal, outcome, clock_of_test)
 		testing.expect_value(t, step, Row_Stop_Step.Silent)
-		step, _ = row_stop_step(&windowed, &window, outcome, clock_of_test)
+		step, _ = row_stop_step(&windowed, &window, .Not_A_Principal, outcome, clock_of_test)
 		testing.expect_value(t, step, Row_Stop_Step.Not_Restarted)
 	}
 	testing.expect_value(t, clock_reads, 0)
 	testing.expect(t, window == Restart_Window{}, "a stop with no restart counted one")
 	for outcome in ([?]op.Stop_Outcome{.None, .Failed, .Stopped_On_Request}) {
-		step, _ := row_stop_step(&plain, &window, outcome, clock_of_test)
+		step, _ := row_stop_step(&plain, &window, .Not_A_Principal, outcome, clock_of_test)
 		testing.expect_value(t, step, Row_Stop_Step.Silent)
-		step, _ = row_stop_step(&needed, &window, outcome, clock_of_test)
+		step, _ = row_stop_step(&needed, &window, .Not_A_Principal, outcome, clock_of_test)
 		testing.expect_value(t, step, Row_Stop_Step.Escalate)
 	}
 	counted_window: Restart_Window
 	expected := [?]Row_Stop_Step{.Restarted, .Restarted, .Escalate, .Escalate}
 	lefts := [?]u32{1, 0, 0, 0}
 	for step_of, index in expected {
-		step, left := row_stop_step(&counted, &counted_window, .Failed, clock_of_test)
+		step, left := row_stop_step(&counted, &counted_window, .Not_A_Principal, .Failed, clock_of_test)
 		testing.expect_value(t, step, step_of)
 		testing.expect_value(t, left, lefts[index])
 	}
 	testing.expect_value(t, clock_reads, 0)
 	timed: Restart_Window
 	clock_now = 5000
-	step, _ := row_stop_step(&windowed, &timed, .Failed, clock_of_test)
+	step, _ := row_stop_step(&windowed, &timed, .Not_A_Principal, .Failed, clock_of_test)
 	testing.expect_value(t, step, Row_Stop_Step.Restarted)
 	clock_now = 5000 + 59_999
-	step, _ = row_stop_step(&windowed, &timed, .None, clock_of_test)
+	step, _ = row_stop_step(&windowed, &timed, .Not_A_Principal, .None, clock_of_test)
 	testing.expect_value(t, step, Row_Stop_Step.Past_Bound)
 	clock_now = 5000 + 60_000
-	step, _ = row_stop_step(&windowed, &timed, .None, clock_of_test)
+	step, _ = row_stop_step(&windowed, &timed, .Not_A_Principal, .None, clock_of_test)
 	testing.expect_value(t, step, Row_Stop_Step.Restarted)
 	testing.expect_value(t, clock_reads, 3)
+}
+
+// A needed row that the principal closed past its bound, as the close
+// button of the window of the boot console does: it stays stopped and the
+// start policy runs on. A stop by a holder that the principal did not ask
+// (the end of its terminal, a renderer, a stop from another console), and
+// each other cause, still escalate. A stop within the bound still restarts,
+// and a row that is not needed keeps its steps.
+@(test)
+a_close_by_the_principal_never_escalates :: proc(t: ^testing.T) {
+	clock_reads, clock_now = 0, 0
+	needed, _ := row_make("console", {}, .Not_Started, .Needed)
+	window: Restart_Window
+	step, left := row_stop_step(&needed, &window, .Principal, .None, clock_of_test)
+	testing.expect_value(t, step, Row_Stop_Step.Closed_By_Principal)
+	testing.expect_value(t, left, 0)
+	// Only the asker Principal is a close, for each outcome that restarts:
+	// a writer that stops itself after the close of its terminal was closed.
+	for asker in Stop_Asker {
+		for outcome in ([?]op.Stop_Outcome{.None, .Failed, .Stopped_On_Request}) {
+			step, _ = row_stop_step(&needed, &window, asker, outcome, clock_of_test)
+			closed := asker == .Principal
+			testing.expectf(t, step == (closed ? Row_Stop_Step.Closed_By_Principal : Row_Stop_Step.Escalate), "%v, %v: %v", asker, outcome, step)
+		}
+	}
+	// Within the bound a close restarts: the count is the choice of the row.
+	counted, _ := row_make("console", {}, .Not_Started, .Needed, 2)
+	counted_window: Restart_Window
+	expected := [?]Row_Stop_Step{.Restarted, .Restarted, .Closed_By_Principal, .Closed_By_Principal}
+	for step_of in expected {
+		step, _ = row_stop_step(&counted, &counted_window, .Principal, .None, clock_of_test)
+		testing.expect_value(t, step, step_of)
+	}
+	// A fault after the closes spent the bound escalates.
+	step, _ = row_stop_step(&counted, &counted_window, .Not_A_Principal, .None, clock_of_test)
+	testing.expect_value(t, step, Row_Stop_Step.Escalate)
+	testing.expect_value(t, clock_reads, 0)
+	// A needed row with a restart window: a close past the bound inside the
+	// window stays stopped, and a close after the window restarts.
+	windowed, _ := row_make("console", {}, .Not_Started, .Needed, 1, 60)
+	timed: Restart_Window
+	clock_now = 1000
+	step, _ = row_stop_step(&windowed, &timed, .Principal, .None, clock_of_test)
+	testing.expect_value(t, step, Row_Stop_Step.Restarted)
+	clock_now = 1000 + 59_999
+	step, _ = row_stop_step(&windowed, &timed, .Principal, .None, clock_of_test)
+	testing.expect_value(t, step, Row_Stop_Step.Closed_By_Principal)
+	step, _ = row_stop_step(&windowed, &timed, .Not_A_Principal, .None, clock_of_test)
+	testing.expect_value(t, step, Row_Stop_Step.Escalate)
+	clock_now = 1000 + 60_000
+	step, _ = row_stop_step(&windowed, &timed, .Principal, .None, clock_of_test)
+	testing.expect_value(t, step, Row_Stop_Step.Restarted)
+	testing.expect_value(t, clock_reads, 4)
+	// A clean stop never restarts, whoever asked it.
+	step, _ = row_stop_step(&needed, &window, .Principal, .Done, clock_of_test)
+	testing.expect_value(t, step, Row_Stop_Step.Silent)
+	// A row that is not needed: Silent with no restart, Past_Bound with some.
+	plain, _ := row_make("date", {}, .Not_Started, .Not_Needed)
+	for asker in Stop_Asker {
+		step, _ = row_stop_step(&plain, &window, asker, .None, clock_of_test)
+		testing.expect_value(t, step, Row_Stop_Step.Silent)
+	}
+	once, _ := row_make("storage", {}, .Not_Started, .Not_Needed, 1)
+	once_window: Restart_Window
+	step, _ = row_stop_step(&once, &once_window, .Principal, .None, clock_of_test)
+	testing.expect_value(t, step, Row_Stop_Step.Restarted)
+	step, _ = row_stop_step(&once, &once_window, .Principal, .None, clock_of_test)
+	testing.expect_value(t, step, Row_Stop_Step.Past_Bound)
+}
+
+// The word of the asker of a stop crosses the root ring: the border takes
+// the two members and refuses each other word, the largest too.
+@(test)
+the_word_of_the_asker_of_a_stop_is_read_at_its_border :: proc(t: ^testing.T) {
+	asker, ok := stop_asker_of_word(0)
+	testing.expect(t, ok && asker == .Not_A_Principal)
+	asker, ok = stop_asker_of_word(1)
+	testing.expect(t, ok && asker == .Principal)
+	for word in ([?]u64{2, 3, 1 << 32, max(u64)}) {
+		_, ok = stop_asker_of_word(word)
+		testing.expectf(t, !ok, "the word %d names no asker", word)
+		// A word that names no asker, from a completion that succeeded, is no close.
+		testing.expect_value(t, stop_asker_of_answer(true, word), Stop_Asker.Not_A_Principal)
+	}
+	// A refused command is no close, whatever its word.
+	testing.expect_value(t, stop_asker_of_answer(false, 1), Stop_Asker.Not_A_Principal)
+	testing.expect_value(t, stop_asker_of_answer(true, 1), Stop_Asker.Principal)
+	testing.expect_value(t, stop_asker_of_answer(true, 0), Stop_Asker.Not_A_Principal)
 }
 
 // A list of a row display and a row console, with the size of a screen of
