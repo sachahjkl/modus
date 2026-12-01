@@ -304,7 +304,7 @@ Do not use: bar geometry, bar metrics.
 
 The bar edge is the edge of the screen that holds the bar: the top, the bottom, the left or the right.
 
-The principal chooses it with the setter `compositor.set(bar_edge = .left)`, the context menu of the desktop, the quick action of the start menu or the tile of the control center. The whole bar moves, and each menu and popover of the bar opens away from the bar: down from a row at the top, up from a row at the bottom, beside a column at the left or the right. A column is a second layout of the bar, not the row turned: its plates are one under the other, and the work area is beside it. The bar edge is a field of the bar layout (`bar.Edge`), not an offset that each drawer adds.
+The principal chooses it with the setter `compositor.set(bar_edge = .left)` or the menus of the desktop. Each menu of the bar opens away from the bar. At the left or the right, the bar is a column: a second layout of the bar, not the row turned, with the work area beside it. The bar edge is a field of the bar layout (`bar.Edge`), not an offset that each drawer adds.
 
 The design: `src/md/features/bar_edge.md`.
 
