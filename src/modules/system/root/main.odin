@@ -1547,8 +1547,14 @@ control_ring_serve :: proc "contextless" () {
 				// The desktop reads no completion: a start that the rule of
 				// a module that runs once refuses writes its line here.
 				desktop_refusal: [7]u64
-				if start(system.name_of(name[:]), desktop_principal(), refusal = &desktop_refusal, budget_unbounded = unbounded) == .Name_Already_Taken && errors.completion_record(desktop_refusal).value == start_policy_rules.ONCE_REFUSAL_VALUE {
-					system.log_fact(.Info, Desktop_Start_Refused_Runs_Once{refused_process = module_name_field(system.name_of(name[:]))})
+				desktop_outcome := start(system.name_of(name[:]), desktop_principal(), refusal = &desktop_refusal, budget_unbounded = unbounded)
+				desktop_record := errors.completion_record(desktop_refusal)
+				refused_process := module_name_field(system.name_of(name[:]))
+				switch {
+				case desktop_outcome == .Name_Already_Taken && desktop_record.unit == i64(errors.Unit.Processes) && desktop_record.value == module.PROCESSES_RUNS_RECORD_VALUE:
+					system.log_fact(.Info, Desktop_Start_Refused_Runs_Once{refused_process = refused_process})
+				case desktop_outcome == .Callee_Busy && desktop_record.unit == i64(errors.Unit.Processes) && desktop_record.value == module.PROCESSES_STOPS_RECORD_VALUE:
+					system.log_fact(.Info, Desktop_Start_Refused_Once_Stops{refused_process = refused_process})
 				}
 			}
 		case .Stop:

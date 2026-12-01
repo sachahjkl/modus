@@ -202,7 +202,8 @@ principals_start :: proc "contextless" () {
 unlock_start :: proc "contextless" (mode: principals.Unlock_Mode, name: string, principal: u64 = principals.MACHINE, target_principal: u64 = principals.MACHINE, refusal: ^[7]u64 = nil) -> call_outcome.Call_Outcome {
 	own_refusal: [7]u64
 	record := refusal != nil ? refusal : &own_refusal
-	// An `unlock` that runs keeps its stage: it is reaped first.
+	// An `unlock` that runs keeps its stage: it is reaped first. Busy of
+	// the processes with the value 1: one `unlock` at a time.
 	outcome := root_ring.refuse(record, .Callee_Busy, u32(root_ring.Root_Command.Start), .Busy, .Processes, 1, 1, 1)
 	if unlock_run.stage == .Stopped {
 		record^ = {}

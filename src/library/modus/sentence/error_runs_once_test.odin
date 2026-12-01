@@ -13,13 +13,12 @@ import "core:testing"
 // start of unlock, keep their own sentences.
 @(test)
 the_records_of_a_module_that_runs_once :: proc(t: ^testing.T) {
-	once := i64(module.Module_Processes.One_On_The_Machine)
 	cases := [?]struct {
 		record: errors.Error_Record,
 		text:   string,
 	}{
-		{errors.error_make(.Exists, .Processes, 1, once), "Start: the argument name: one process of this module runs on the machine already, and the module runs once on the machine; stop that process to start another"},
-		{errors.error_make(.Busy, .Processes, 1, once), "Start: a process of this module stops, and the module runs once on the machine; the call can be made again after its stop"},
+		{errors.error_make(.Exists, .Processes, 1, module.PROCESSES_RUNS_RECORD_VALUE), "Start: the argument name: one process of this module runs on the machine already, and the module runs once on the machine; stop that process to start another"},
+		{errors.error_make(.Busy, .Processes, 1, module.PROCESSES_STOPS_RECORD_VALUE), "Start: a process of this module stops, and the module runs once on the machine; the call can be made again after its stop"},
 	}
 	for item in cases {
 		buffer: [256]u8

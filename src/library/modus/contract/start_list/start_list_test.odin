@@ -4,6 +4,7 @@ package start_list
 
 import "base:intrinsics"
 import "core:testing"
+import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import "modus:contract/memory_screen"
 import "modus:contract/module"
@@ -926,4 +927,22 @@ the_rows_of_a_list_are_read_without_its_wirings :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, List_Problem.Name_Twice)
 	testing.expect_value(t, place, 2)
 	testing.expect_value(t, list.row_count, 0)
+}
+
+// The refusal of a Start that the start policy asks again: only Callee_Busy
+// with the record of a module whose process stops. Refused first: the same
+// outcome with the Busy of one start at a time (value 1), with another
+// unit, the record of a module that runs (Exists), and every other outcome
+// with the record of the stop.
+@(test)
+a_row_whose_module_stops_is_asked_again :: proc(t: ^testing.T) {
+	start := u32(1)
+	stops := errors.ring_fail(start, .Busy, .Processes, 1, module.PROCESSES_STOPS_RECORD_VALUE)
+	testing.expect(t, !row_start_waits(.Callee_Busy, errors.ring_fail(start, .Busy, .Processes, 1, 1, 1)))
+	testing.expect(t, !row_start_waits(.Callee_Busy, errors.ring_fail(start, .Busy, .Modules, 1, module.PROCESSES_STOPS_RECORD_VALUE)))
+	testing.expect(t, !row_start_waits(.Name_Already_Taken, errors.ring_fail(start, .Exists, .Processes, 1, module.PROCESSES_RUNS_RECORD_VALUE)))
+	testing.expect(t, !row_start_waits(.Callee_Busy, {}))
+	for outcome in call_outcome.Call_Outcome {
+		testing.expectf(t, row_start_waits(outcome, stops) == (outcome == .Callee_Busy), "the outcome %v", outcome)
+	}
 }

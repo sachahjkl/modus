@@ -173,7 +173,7 @@ a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
 	once.name_runs = .Asked_By_Another
 	outcome, refusal := start_refusal(once)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Name_Already_Taken)
-	testing.expect_value(t, refusal, errors.ring_fail(u32(root_ring.Root_Command.Start), .Exists, .Processes, 1, ONCE_REFUSAL_VALUE))
+	testing.expect_value(t, refusal, errors.ring_fail(u32(root_ring.Root_Command.Start), .Exists, .Processes, 1, module.PROCESSES_RUNS_RECORD_VALUE))
 	once.once = .Stops
 	outcome, _ = start_refusal(once)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Callee_Busy)
@@ -244,11 +244,12 @@ a_second_start_of_a_module_that_runs_once_is_refused :: proc(t: ^testing.T) {
 	}
 	outcome, refusal := processes_start_refusal(true, .One_On_The_Machine, false, .Runs)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Name_Already_Taken)
-	testing.expect_value(t, refusal, errors.ring_fail(start, .Exists, .Processes, 1, ONCE_REFUSAL_VALUE))
-	testing.expect(t, ONCE_REFUSAL_VALUE != 0, "the record of the rule is told from each other Exists of the processes")
+	testing.expect_value(t, refusal, errors.ring_fail(start, .Exists, .Processes, 1, module.PROCESSES_RUNS_RECORD_VALUE))
+	testing.expect(t, module.PROCESSES_RUNS_RECORD_VALUE != 0, "the record of the rule is told from each other Exists of the processes")
+	testing.expect(t, module.PROCESSES_STOPS_RECORD_VALUE != 1, "the Busy of the rule is told from the Busy of one start at a time")
 	outcome, refusal = processes_start_refusal(true, .One_On_The_Machine, false, .Stops)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Callee_Busy)
-	testing.expect_value(t, refusal, errors.ring_fail(start, .Busy, .Processes, 1, ONCE_REFUSAL_VALUE))
+	testing.expect_value(t, refusal, errors.ring_fail(start, .Busy, .Processes, 1, module.PROCESSES_STOPS_RECORD_VALUE))
 	for once in Once_State {
 		outcome, refusal = processes_start_refusal(true, .One_On_The_Machine, true, once)
 		testing.expectf(t, outcome == .Succeeded && refusal == {}, "a replay beside %v: %v", once, outcome)
@@ -531,4 +532,68 @@ kept_pages_of_start_list_counts_the_start_policy_once :: proc(t: ^testing.T) {
 	// Saturates at max(u64) without wrapping.
 	overflow := []Kept_Floor{{"wiring", max(u64)}}
 	testing.expect_value(t, kept_pages_of_start_list("start_policy", max(u64), overflow, nil, nil, 10, 0), max(u64))
+}
+
+// While the root service waits for the stops before the rescue, a start
+// of a module that runs once from any asker gives Busy, also when no
+// process of its file runs, so nothing takes the module before the rescue;
+// a module of any count, and a replay, start.
+@(test)
+a_module_that_runs_once_waits_for_the_rescue :: proc(t: ^testing.T) {
+	start := u32(root_ring.Root_Command.Start)
+	for once in Once_State {
+		outcome, refusal := processes_start_refusal(true, .One_On_The_Machine, false, once, true)
+		expected: call_outcome.Call_Outcome = once == .Runs ? .Name_Already_Taken : .Callee_Busy
+		testing.expectf(t, outcome == expected, "beside %v: %v", once, outcome)
+		if once != .Runs {
+			testing.expect_value(t, refusal, errors.ring_fail(start, .Busy, .Processes, 1, module.PROCESSES_STOPS_RECORD_VALUE))
+		}
+		outcome, refusal = processes_start_refusal(true, .Any, false, once, true)
+		testing.expect(t, outcome == .Succeeded && refusal == {})
+		outcome, refusal = processes_start_refusal(true, .One_On_The_Machine, true, once, true)
+		testing.expect(t, outcome == .Succeeded && refusal == {})
+	}
+}
+
+// A start from the disk under another nickname, of a file whose hash is
+// the hash of the remote that runs: the entry names the file and not the
+// name, so the start is refused, and the record names Start_From_Disk. A
+// header that its border refused gives Data_Damaged there too.
+@(test)
+a_disk_copy_of_a_module_that_runs_once_is_refused :: proc(t: ^testing.T) {
+	disk := u32(root_ring.Root_Command.Start_From_Disk)
+	remote_of_the_menu := Once_Entry{same_file = true, running = true}
+	once := once_state_of({Once_Entry{same_file = false, running = true}, remote_of_the_menu})
+	outcome, refusal := processes_start_refusal(true, .One_On_The_Machine, false, once, false, .Start_From_Disk)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Name_Already_Taken)
+	testing.expect_value(t, refusal, errors.ring_fail(disk, .Exists, .Processes, 1, module.PROCESSES_RUNS_RECORD_VALUE))
+	outcome, refusal = processes_start_refusal(false, .One_On_The_Machine, false, once, false, .Start_From_Disk)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Data_Damaged)
+	testing.expect_value(t, refusal, errors.ring_fail(disk, .Damaged, .Modules, 1))
+}
+
+// A Start_Replay of remote while remote runs starts: a replay takes no
+// resource. A replay with a header that its border refused does not: no
+// start on a guess.
+@(test)
+a_replay_of_a_module_that_runs_once_starts :: proc(t: ^testing.T) {
+	outcome, refusal := processes_start_refusal(true, .One_On_The_Machine, true, .Runs)
+	testing.expect(t, outcome == .Succeeded && refusal == {})
+	outcome, refusal = processes_start_refusal(false, .One_On_The_Machine, true, .Runs)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Data_Damaged)
+	testing.expect_value(t, refusal, errors.ring_fail(u32(root_ring.Root_Command.Start), .Damaged, .Modules, 1))
+}
+
+// A Stop of a start policy. Refused first: the rescue names a leftover of
+// the policy before it (asked for by a start policy, no handle of the
+// rescue); a start policy that no longer runs; a process that no start
+// policy asked for, a remote of the menu; a row whose handle the give
+// refused. Last: the row of the start policy that runs, with its handle.
+@(test)
+a_stop_of_a_start_policy_reaches_only_its_own_rows :: proc(t: ^testing.T) {
+	testing.expect(t, !stop_reaches(true, true, false), "the rescue stops a leftover of the policy before it")
+	testing.expect(t, !stop_reaches(false, true, true), "a start policy that no longer runs stops a row")
+	testing.expect(t, !stop_reaches(true, false, false), "the rescue stops the remote of the menu")
+	testing.expect(t, !stop_reaches(true, false, true), "a process that no start policy asked for is stopped")
+	testing.expect(t, stop_reaches(true, true, true))
 }

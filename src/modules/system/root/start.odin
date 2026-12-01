@@ -225,11 +225,12 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 	// a second process of its file, from any asker and under any name,
 	// would fail to take it.
 	processes, processes_read := module.module_processes_of(work.file)
-	if outcome, refusal := start_policy_rules.processes_start_refusal(processes_read, processes, work.hold == .For_Replay, once_state_of_file(work.entry.hash)); outcome != .Succeeded {
+	if outcome, refusal := start_policy_rules.processes_start_refusal(processes_read, processes, work.hold == .For_Replay, once_state_of_file(work.entry.hash), start_policy_stage == .Stopping); outcome != .Succeeded {
 		start_refusal_keep(work, refusal)
 		return outcome
 	}
-	work.runs_once = processes == .One_On_The_Machine
+	// A replay takes no resource: the rescue has no reason to stop it.
+	work.runs_once = processes == .One_On_The_Machine && work.hold != .For_Replay
 	// One `unlock` at a time, and only from unlock_start: two runs would
 	// share the ring of the principals and the ring and the region of the
 	// TPM service, and one would read the answers of the other.
@@ -237,6 +238,7 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 		return start_refuse(work, .Grant_Or_Right_Missing, .Reserved, .None, 1)
 	}
 	if name == "unlock" && find("unlock") != nil {
+		// Busy of the processes with the value 1: one start at a time.
 		return start_refuse(work, .Callee_Busy, .Busy, .Processes, 1, 1, 1)
 	}
 	// The grants of a role follow its holder: a holder that the plan names
@@ -307,6 +309,8 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 		switch device_stop.sound_device_start_decide(sound_busy, .Sound_Device in machine_parts) {
 		case .Refuse_Busy:
 			system.log_fact(.Warning, Start_Refused_Sound_Device_Busy{refused_process = module_name_field(name)})
+			// Busy of the processes with the value 1: one client of the
+			// device at a time.
 			return start_refuse(work, .Callee_Busy, .Busy, .Processes, 1, 1, 1)
 		case .Start_Without_Sound:
 			system.log_fact(.Info, Start_Without_Sound_Device{started_process = module_name_field(name)})

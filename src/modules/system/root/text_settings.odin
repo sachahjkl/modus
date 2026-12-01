@@ -110,6 +110,8 @@ settings_boot_pass_start :: proc "contextless" (values: ^[7]u64) -> call_outcome
 		// Another process settings runs and writes the page: its fact said
 		// so, and the start policy gets a refusal of the moment.
 	}
+	// Busy of the processes with the value 1: one writer of the page at a
+	// time.
 	return root_ring.refuse(values, .Callee_Busy, u32(root_ring.Root_Command.Start), .Busy, .Processes, 1, 1, 1)
 }
 

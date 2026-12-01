@@ -110,6 +110,14 @@ Module_Processes :: enum u8 {
 	One_On_The_Machine = 1, // One process at most runs on the machine: a second start is refused with Exists.
 }
 
+// The values of the error records of the rule of a module that runs once,
+// a format property of those records: the value of an Exists of the
+// processes names the member that the module states, where each other
+// Exists of the processes has 0; the value of a Busy of the processes is
+// 2, where each other Busy of the processes, one start at a time, has 1.
+PROCESSES_RUNS_RECORD_VALUE :: i64(Module_Processes.One_On_The_Machine) // Exists: a process of the file runs.
+PROCESSES_STOPS_RECORD_VALUE :: i64(2) // Busy: a process of the file stops, or the rescue waits for such stops: start again after them.
+
 // A subject: one word of what a module is about. The manual filters the
 // list of the modules on the words of the subjects as on the names. A closed
 // set, so that two modules about one thing carry one word. It is not the

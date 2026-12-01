@@ -33,7 +33,9 @@ package start_list
 import "base:intrinsics"
 import "modus:contract/enum_word"
 import "modus:contract/errors"
+import "modus:contract/call_outcome"
 import "modus:contract/fixed_addresses"
+import module "modus:contract/module"
 import "modus:contract/memory_screen"
 import op "modus:contract/operation"
 import "modus:contract/output"
@@ -229,6 +231,25 @@ stop_asker_of_answer :: proc "contextless" (succeeded: bool, word: u64) -> Stop_
 		return .Not_A_Principal
 	}
 	return asker
+}
+
+// Plan value: a start policy asks again for a row that the root service
+// refused because a process of its module, which runs once on the machine,
+// stops, each 1000 ms of the clock of the system until it starts. The stop
+// that it waits for is one that outlived the hang bound of the rescue, so
+// the row is no row of a quick start; one Start each second costs the root
+// service one command.
+BUSY_ROW_RETRY_MILLISECONDS :: 1000
+
+// row_start_waits says whether the refusal of the Start of a row is the
+// refusal of a module that runs once while a process of its file stops
+// (the outcome Callee_Busy with module.PROCESSES_STOPS_RECORD_VALUE): the
+// row starts once that process ends, and the start policy asks again
+// (src/md/features/start_policy.md, "A module that runs once on the
+// machine"). Each other refusal is a row that did not start.
+row_start_waits :: proc "contextless" (outcome: call_outcome.Call_Outcome, values: [7]u64) -> bool {
+	record := errors.completion_record(values)
+	return outcome == .Callee_Busy && record.unit == i64(errors.Unit.Processes) && record.value == module.PROCESSES_STOPS_RECORD_VALUE
 }
 
 // row_stop_step decides the stop of the process of a row with the stop

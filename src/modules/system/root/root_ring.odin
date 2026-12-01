@@ -487,7 +487,7 @@ stop_command :: proc "contextless" (item: ^Started, name: string, values: ^[7]u6
 		// launch of a start policy takes each handle number from the rows, so
 		// a process that a start policy before it left past the hang bound
 		// is never one of them.
-		if .Start_Policy in item.start_grant_set.grants && (!other.asked_by_start_policy || item != start_policy_process || start_policy_handle_of(&other) == 0) {
+		if .Start_Policy in item.start_grant_set.grants && !start_policy_rules.stop_reaches(item == start_policy_process, other.asked_by_start_policy, start_policy_handle_of(&other) != 0) {
 			continue
 		}
 		if other.process != 0 && other.process != display_holder && !other.is_terminal && system.name_of(other.name[:]) == name {

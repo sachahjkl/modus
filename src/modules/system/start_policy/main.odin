@@ -1,13 +1,9 @@
 // The default start policy, and the rescue start policy with the rescue
-// list (src/md/features/start_policy.md). It reads the machine parts page
-// and the list through their borders, starts each row in its order, sends
-// Machine_Usable when each needed row runs, then starts a row again at its
-// stop within its restart bound, or stops with Failed when a needed row is
-// past it and the principal did not close it. A writer row starts with the
-// wiring list of wiring_rows. Its one grant is Start_Policy: a root ring
-// for Start, Stop, Machine_Usable, Row_Stop_Asker and Wire, and the machine
-// parts page. The tool refuses its source past 400 lines and an import past
-// its set. No window; one line for each row that does not start.
+// list (src/md/features/start_policy.md): it starts each row in its order,
+// sends Machine_Usable when each needed row runs, then starts a row again
+// at its stop within its restart bound. Its one grant is Start_Policy. The
+// tool refuses its source past 400 lines and an import past its set.
+// No window; one line for each row that does not start.
 package start_policy
 
 import "modus:contract/call_outcome"
@@ -26,6 +22,7 @@ stops: system.Record_Input(ws.Process_Stop_Notice)
 Row_State :: struct {
 	row:      start_list.Start_Row,
 	process:  system.Handle, // The process of the row, with the rights Read and Give. 0: it does not run.
+	waits:    bool, // Its Start waits for the stop of a process of its module, which runs once: the watch asks again.
 	restarts: start_list.Restart_Window,
 }
 
@@ -92,14 +89,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	system.ready() // First state of work (src/md/features/module_budget_request.md).
 	for {
 		wait := system.wait_begin()
-		started := false
+		started, waits := false, false
 		for index in 0 ..< count {
 			started |= row_watch(index)
+			waits |= states[index].waits
 		}
 		if started { // A start wait can consume a child stop event; re-scan first.
 			continue
 		}
-		system.wait_end(&wait) // The stop of a process that it holds ends the wait.
+		system.wait_end(&wait, waits ? system.time() + start_list.BUSY_ROW_RETRY_MILLISECONDS : system.WAIT_FOREVER) // The stop of a process that it holds ends the wait.
 	}
 }
 
@@ -146,6 +144,7 @@ row_start :: proc "contextless" (index: int) -> bool {
 	wiring := prepared.outcome == .Listed ? root_ring.Start_Wiring_List.In_The_List_Page : .None
 	packed := system.name_pack(start_list.row_name(&state.row))
 	outcome, values := command_call(.Start, {packed[0], packed[1], packed[2], packed[3], u64(wiring), 0, root_ring.screen_of_memory_word(start_list.row_screen_of_memory(&list, &state.row))})
+	state.waits = start_list.row_start_waits(outcome, values)
 	if outcome != .Succeeded {
 		system.log_fact(.Warning, Row_Start_Refused{outcome = outcome, row_process = row_process})
 		return false
@@ -167,7 +166,7 @@ reader_lend :: proc "contextless" (reader_row: int) -> (u32, call_outcome.Call_O
 row_watch :: proc "contextless" (index: int) -> (started: bool) {
 	state := &states[index]
 	if state.process == 0 {
-		return false
+		return state.waits && row_start(index)
 	}
 	process_state, cause, outcome := system.process_state(state.process)
 	if process_state != .Stopped {

@@ -89,6 +89,8 @@ start_refusal :: proc "contextless" (facts: Start_Facts) -> (outcome: call_outco
 		// start() refuses the name with Absent of the modules: no header to read.
 		return .Succeeded, {}
 	}
+	// The rescue starts while no other start policy runs: the root service
+	// waits for no stop then, so a Start of a start policy is never in it.
 	return processes_start_refusal(facts.processes_read, facts.processes, false, facts.once)
 }
 
@@ -130,24 +132,23 @@ once_state_of :: proc "contextless" (entries: []Once_Entry) -> Once_State {
 	return state
 }
 
-// The value of the error record of a start that the rule of a module that
-// runs once refuses: the member that the module states, so that a reader
-// tells it from each other Exists of the processes, whose value is 0.
-ONCE_REFUSAL_VALUE :: i64(module.Module_Processes.One_On_The_Machine)
-
 // processes_start_refusal decides each start of a module, from the boot
 // image or the disk, from any asker (a start policy, a console, the desktop,
 // a service on demand), by the processes byte of its header and the
 // processes of its file: a module that runs once on the machine does not
 // start while a process of its file runs (Name_Already_Taken, Exists of
-// the processes with ONCE_REFUSAL_VALUE), as it holds one resource of the
-// machine, a device or a port, that a second process would fail to take;
-// while that process stops at the ask of the root service the start gives
-// Callee_Busy, Busy of the processes, and can come again. A replay start is
-// never refused: it takes no resource. A header that its border refused
-// gives Data_Damaged of the modules: no start on a guess.
-processes_start_refusal :: proc "contextless" (header_read: bool, processes: module.Module_Processes, replay: bool, once: Once_State) -> (outcome: call_outcome.Call_Outcome, refusal: [7]u64) {
-	kind := u32(root_ring.Root_Command.Start)
+// the processes with module.PROCESSES_RUNS_RECORD_VALUE), as it holds one
+// resource of the machine, a device or a port, that a second process would
+// fail to take. It gives Callee_Busy, Busy of the processes with
+// module.PROCESSES_STOPS_RECORD_VALUE, while that process stops at the ask
+// of the root service, and while the root service waits for the stops
+// before the rescue (rescue_waits): nothing takes the module before the
+// rescue, and the asker starts again after. A replay start is never
+// refused: it takes no resource. A header that its border refused gives
+// Data_Damaged of the modules: no start on a guess. operation is the
+// command of the start: Start, or Start_From_Disk.
+processes_start_refusal :: proc "contextless" (header_read: bool, processes: module.Module_Processes, replay: bool, once: Once_State, rescue_waits := false, operation := root_ring.Root_Command.Start) -> (outcome: call_outcome.Call_Outcome, refusal: [7]u64) {
+	kind := u32(operation)
 	if !header_read {
 		return .Data_Damaged, errors.ring_fail(kind, .Damaged, .Modules, 1)
 	}
@@ -157,15 +158,27 @@ processes_start_refusal :: proc "contextless" (header_read: bool, processes: mod
 	switch processes {
 	case .Any:
 	case .One_On_The_Machine:
-		switch once {
-		case .None_Runs:
-		case .Stops:
-			return .Callee_Busy, errors.ring_fail(kind, .Busy, .Processes, 1, ONCE_REFUSAL_VALUE)
-		case .Runs:
-			return .Name_Already_Taken, errors.ring_fail(kind, .Exists, .Processes, 1, ONCE_REFUSAL_VALUE)
+		switch {
+		case once == .Runs:
+			return .Name_Already_Taken, errors.ring_fail(kind, .Exists, .Processes, 1, module.PROCESSES_RUNS_RECORD_VALUE)
+		case once == .Stops || rescue_waits:
+			// The value tells this Busy from the one start at a time of
+			// the parts, whose value is 1.
+			return .Callee_Busy, errors.ring_fail(kind, .Busy, .Processes, 1, module.PROCESSES_STOPS_RECORD_VALUE)
 		}
 	}
 	return .Succeeded, {}
+}
+
+// stop_reaches decides whether a Stop of a holder of the grant
+// Start_Policy reaches a process of the table: only the start policy that
+// runs, and only a process that it asked for and of which it holds the
+// handle. The launch of a start policy takes each handle number from the
+// rows, so a process that a start policy before it left past the hang
+// bound is never one of them: the Stop gives Absent (stop_record). A row
+// whose handle the give refused is out of reach of a Stop by its name too.
+stop_reaches :: proc "contextless" (sender_runs: bool, asked_by_start_policy: bool, handle_held: bool) -> bool {
+	return sender_runs && asked_by_start_policy && handle_held
 }
 
 // stop_record is the error record of each Stop of a start policy that is

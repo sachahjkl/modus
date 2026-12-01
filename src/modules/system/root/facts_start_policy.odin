@@ -276,6 +276,13 @@ Desktop_Start_Refused_Runs_Once :: struct {
 	refused_process: value_kinds.Module_Name_Field,
 }
 
+// The same start while a process of the file stops, or while the root
+// service waits for such stops before the rescue.
+@(log_fact = "root: {refused_process} did not start from the desktop: a process of its file stops, and the module runs once on the machine; start it again after the stop")
+Desktop_Start_Refused_Once_Stops :: struct {
+	refused_process: value_kinds.Module_Name_Field,
+}
+
 @(log_fact = "root: the start policy {start_policy_hash} stopped: {cause}, after the machine was usable; the rescue start policy starts")
 Start_Policy_Stopped_After_Usable_Without_Outcome :: struct {
 	start_policy_hash: value_kinds.Hash_Head_Field,
