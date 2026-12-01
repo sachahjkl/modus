@@ -1336,6 +1336,7 @@ file_error_names := [module.Error]string {
 	.Bad_Record_Stream_Place = "the place of a record output or a record input is not in writable data",
 	.Too_Many_Record_Streams = "it declares more record outputs or more record inputs than a module can",
 	.Unknown_Category = "its header states a category or a tag that names nothing",
+	.Unknown_Processes = "its header states a count of processes that names nothing",
 }
 
 // load_error_text writes a load error for a reader: one line or more, each

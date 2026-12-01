@@ -277,6 +277,7 @@ site_contract_type_rows :: proc() -> []Site_Type_Row {
 		{"module", "Machine", type_info_of(module.Machine)},
 		{"module", "Header", type_info_of(module.Header)},
 		{"module", "Module_Category", type_info_of(module.Module_Category)},
+		{"module", "Module_Processes", type_info_of(module.Module_Processes)},
 		{"module", "Subject", type_info_of(module.Subject)},
 		{"module", "Subjects", type_info_of(module.Subjects)},
 		{"module", "Table_Kind", type_info_of(module.Table_Kind)},

@@ -5,6 +5,7 @@ package start_policy_rules
 
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
+import "modus:contract/module"
 import "modus:contract/root_ring"
 import "modus:contract/start_list"
 
@@ -30,7 +31,7 @@ Name_Runs :: enum u8 {
 Start_Facts :: struct {
 	sender_runs:               bool, // The sender is the start policy that the root service waits for.
 	name_runs:                 Name_Runs,
-	name_is_a_part:            bool, // The root service starts the name by a procedure of its own, which keeps one process of it.
+	name_runs_once:            bool, // One process of the name runs on the machine at most: a part that the root service starts by a procedure of its own, or a module that declares One_On_The_Machine.
 	name_is_a_start_policy:    bool, // The start grant set of the name holds Start_Policy: only the root service starts it.
 	name_is_of_a_test_machine: bool, // shortage or operation_fuzzing, which take the machine.
 	name_in_image:             bool, // The boot image holds a module of the name.
@@ -42,8 +43,8 @@ Start_Facts :: struct {
 // (Grant_Or_Right_Missing, Reserved), a start policy that no longer runs
 // starts nothing (Nothing_Has_That_Name, Absent of the processes), a start
 // policy does not start twice a name that it asked for and that runs, and a
-// part of the system that runs does not start twice whoever asked for it
-// (Name_Already_Taken, Exists of the processes), and a process of a test
+// name that runs once on the machine does not start twice whoever asked
+// for it (Name_Already_Taken, Exists of the processes), and a process of a test
 // machine starts only from the image that holds it (Nothing_Has_That_Name,
 // Absent of the modules), as its procedure takes the budget of the machine
 // and can stop it. A process of the name that another asker asked for
@@ -56,10 +57,32 @@ start_refusal :: proc "contextless" (facts: Start_Facts) -> (outcome: call_outco
 		return .Grant_Or_Right_Missing, errors.ring_fail(kind, .Reserved, .None, 1)
 	case !facts.sender_runs:
 		return .Nothing_Has_That_Name, errors.ring_fail(kind, .Absent, .Processes)
-	case facts.name_runs == .Asked_By_The_Sender || facts.name_runs == .Asked_By_Another && facts.name_is_a_part:
+	case facts.name_runs == .Asked_By_The_Sender || facts.name_runs == .Asked_By_Another && facts.name_runs_once:
 		return .Name_Already_Taken, errors.ring_fail(kind, .Exists, .Processes, 1)
 	case facts.name_is_of_a_test_machine && !facts.name_in_image:
 		return .Nothing_Has_That_Name, errors.ring_fail(kind, .Absent, .Modules, 1)
+	}
+	return .Succeeded, {}
+}
+
+// processes_start_refusal decides each start of a module of the boot image,
+// from any asker (a start policy, a console, a service on demand), by the
+// processes byte of its header: a module that runs once on the machine does
+// not start while one process of it runs (Name_Already_Taken, Exists of the
+// processes), as it holds one resource of the machine, a device or a port,
+// that a second process would fail to take. A header that its border
+// refused gives Data_Damaged of the modules: no start on a guess.
+processes_start_refusal :: proc "contextless" (header_read: bool, processes: module.Module_Processes, one_runs: bool) -> (outcome: call_outcome.Call_Outcome, refusal: [7]u64) {
+	kind := u32(root_ring.Root_Command.Start)
+	if !header_read {
+		return .Data_Damaged, errors.ring_fail(kind, .Damaged, .Modules, 1)
+	}
+	switch processes {
+	case .Any:
+	case .One_On_The_Machine:
+		if one_runs {
+			return .Name_Already_Taken, errors.ring_fail(kind, .Exists, .Processes, 1)
+		}
 	}
 	return .Succeeded, {}
 }

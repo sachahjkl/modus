@@ -4,6 +4,7 @@ package start_policy_rules
 import "core:testing"
 import "modus:contract/errors"
 import "modus:contract/call_outcome"
+import "modus:contract/module"
 import "modus:contract/root_ring"
 import "modus:contract/start_list"
 
@@ -89,10 +90,10 @@ a_start_of_a_start_policy_is_refused_by_its_facts :: proc(t: ^testing.T) {
 	twice := RUNS
 	twice.name_runs = .Asked_By_The_Sender
 	expect(t, twice, .Name_Already_Taken, .Exists, .Processes)
-	twice.name_is_a_part = true
+	twice.name_runs_once = true
 	expect(t, twice, .Name_Already_Taken, .Exists, .Processes)
 	part_of_another := RUNS
-	part_of_another.name_is_a_part = true
+	part_of_another.name_runs_once = true
 	part_of_another.name_runs = .Asked_By_Another
 	expect(t, part_of_another, .Name_Already_Taken, .Exists, .Processes)
 	// A sender that no longer runs learns nothing of the process of the
@@ -117,18 +118,19 @@ a_start_of_a_start_policy_is_refused_by_its_facts :: proc(t: ^testing.T) {
 }
 
 // The process of the name that a Start finds, by who asked for it and by
-// whether the name is a part of the system that the root service starts
-// by its own procedure. Refused first: the sender asked for it (a start
-// policy that asks twice), and a part that another asker asked for (one
-// process of a part). Then the starts: a console that the menu started,
-// or that a stopped start policy asked for, does not keep the rescue from
-// its own console; and no process of the name.
+// whether the name runs once on the machine (a part of the system, or a
+// module that declares One_On_The_Machine, as remote). Refused first: the
+// sender asked for it (a start policy that asks twice), and a name that
+// runs once that another asker asked for (the remote of the menu). Then
+// the starts: a console that the menu started, or that a stopped start
+// policy asked for, does not keep the rescue from its own console; and no
+// process of the name.
 @(test)
 a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
 	Case :: struct {
-		runs:    Name_Runs,
-		is_part: bool,
-		outcome: call_outcome.Call_Outcome,
+		runs:      Name_Runs,
+		runs_once: bool,
+		outcome:   call_outcome.Call_Outcome,
 	}
 	cases := [?]Case {
 		{.Asked_By_The_Sender, false, .Name_Already_Taken},
@@ -141,9 +143,9 @@ a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
 	for item in cases {
 		facts := RUNS
 		facts.name_runs = item.runs
-		facts.name_is_a_part = item.is_part
+		facts.name_runs_once = item.runs_once
 		outcome, refusal := start_refusal(facts)
-		testing.expectf(t, outcome == item.outcome, "%v, part %v: %v", item.runs, item.is_part, outcome)
+		testing.expectf(t, outcome == item.outcome, "%v, runs once %v: %v", item.runs, item.runs_once, outcome)
 		if item.outcome == .Succeeded {
 			testing.expect_value(t, refusal, [7]u64{})
 		} else {
@@ -162,6 +164,32 @@ a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
 	beside.name_runs = .Asked_By_Another
 	step = start_step(true, beside, &counts, true, "console")
 	testing.expect(t, step.outcome == .Succeeded && !step.lent_close && step.counted == &counts[0], "the start beside a console of the menu is refused")
+}
+
+// The processes byte at each start, from any asker. Refused first: a
+// header that its border refused, whatever runs; a module that runs once
+// while one process of it runs. Then the starts: a module that runs once
+// and does not run, and a module of any count, one process running or not.
+@(test)
+a_second_start_of_a_module_that_runs_once_is_refused :: proc(t: ^testing.T) {
+	start := u32(root_ring.Root_Command.Start)
+	for one_runs in ([2]bool{false, true}) {
+		for processes in module.Module_Processes {
+			outcome, refusal := processes_start_refusal(false, processes, one_runs)
+			testing.expect_value(t, outcome, call_outcome.Call_Outcome.Data_Damaged)
+			testing.expect_value(t, refusal, errors.ring_fail(start, .Damaged, .Modules, 1))
+		}
+	}
+	outcome, refusal := processes_start_refusal(true, .One_On_The_Machine, true)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Name_Already_Taken)
+	testing.expect_value(t, refusal, errors.ring_fail(start, .Exists, .Processes, 1))
+	for item in ([3]struct {
+			processes: module.Module_Processes,
+			one_runs:  bool,
+		}{{.One_On_The_Machine, false}, {.Any, false}, {.Any, true}}) {
+		outcome, refusal = processes_start_refusal(true, item.processes, item.one_runs)
+		testing.expectf(t, outcome == .Succeeded && refusal == {}, "%v: %v", item, outcome)
+	}
 }
 
 // Machine_Usable: from a sender that no longer runs, in each stage, and a

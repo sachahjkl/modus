@@ -817,6 +817,7 @@ module_convert :: proc(build: foundation.Module_Description) -> bool {
 		return false
 	}
 	description.subjects = build.subjects
+	description.processes = build.processes
 	// The log facts of the sources that the compiler read and that the
 	// code of the module reaches: the table Facts and the records of their
 	// types.

@@ -2761,12 +2761,10 @@ scenario := [?]Step {
 	// The window of the rescue console and the line of its start policy
 	// come in either order.
 	{kind = .Wait, text = "display: console" + WINDOW_TAKEN, any_order = true},
-	{kind = .Wait, text = "start_policy: each needed row runs: the machine is usable"},
-	// The remote of the rescue finds the UDP port taken by the remote that
-	// the menu started, and stops with its line; its window can come to
-	// the front before it stops.
-	{kind = .Wait, text = "root: remote stopped: itself, failed", any_order = true},
-	{kind = .Front, text = "console"},
+	// remote runs once on the machine: the remote that the menu started
+	// serves the row of the rescue, and no second remote starts.
+	{kind = .Wait, text = "start_policy: remote runs already, and its module runs once on the machine: the row is present", any_order = true},
+	{kind = .Wait, text = "start_policy: each needed row runs: the machine is usable", fails_on = "root: started remote"},
 	// The rescue started a new compositor, and remote still holds its
 	// connection to the one before: a new remote, whose key the tool reads.
 	// The tool reads the places of the windows in the log until a call with

@@ -91,7 +91,7 @@ expected_fields :: proc() -> []Expected_Field {
 		{"module.Header", "memory_size", offset_of(module.Header, memory_size), size_of(header.memory_size)},
 		{"module.Header", "entry_export", offset_of(module.Header, entry_export), size_of(header.entry_export)},
 		{"module.Header", "category", offset_of(module.Header, category), size_of(header.category)},
-		{"module.Header", "reserved", offset_of(module.Header, reserved), size_of(header.reserved)},
+		{"module.Header", "processes", offset_of(module.Header, processes), size_of(header.processes)},
 		{"module.Header", "subjects", offset_of(module.Header, subjects), size_of(header.subjects)},
 		{"module.Table_Entry", "offset", offset_of(module.Table_Entry, offset), size_of(entry.offset)},
 		{"module.Table_Entry", "count", offset_of(module.Table_Entry, count), size_of(entry.count)},
@@ -699,7 +699,7 @@ byte_layout_text_of_the_header :: proc(t: ^testing.T) {
 		"    32     8  memory_size      u64\n" +
 		"    40     4  entry_export     u32\n" +
 		"    44     1  category         Module_Category\n" +
-		"    45     1  reserved         u8\n" +
+		"    45     1  processes        Module_Processes\n" +
 		"    46     2  subjects         Subjects\n",
 		size_of(module.Header),
 	)

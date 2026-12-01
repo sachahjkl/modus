@@ -77,6 +77,7 @@ Module_Description :: struct {
 	// (src/md/infrastructure/outside_source.md).
 	outside_source: Outside_Source,
 	menu:           Menu_Presence,
+	processes:      module.Module_Processes, // .Any when absent; the header carries it to the root service.
 }
 
 // Why a module description is refused. Each refusal names the folder, and
@@ -109,6 +110,7 @@ Module_Description_Refusal :: enum u8 {
 	Unknown_Import           = 24,
 	Unknown_Child            = 25,
 	Import_Cycle             = 26, // The detail is the chain.
+	Processes_Form           = 27, // processes on a module that is not a process.
 }
 
 Module_Description_Problem :: struct {
@@ -189,6 +191,8 @@ module_description_problem_sentence :: proc(problem: Module_Description_Problem)
 		cause = fmt.tprintf("the child %s is the name of no module", detail)
 	case .Import_Cycle:
 		cause = fmt.tprintf("the imports make a cycle: %s", detail)
+	case .Processes_Form:
+		cause = fmt.tprintf("processes is set on a module of the form .%s: only a process runs", detail)
 	}
 	return fmt.tprintf("%s: the module description was not read: %s", file, cause)
 }
@@ -256,6 +260,7 @@ Description_Field :: enum {
 	Boot_Image,
 	Outside_Source,
 	Menu,
+	Processes,
 }
 
 @(private = "file")
@@ -274,6 +279,7 @@ DESCRIPTION_FIELD_NAMES := [Description_Field]string {
 	.Boot_Image     = "boot_image",
 	.Outside_Source = "outside_source",
 	.Menu           = "menu",
+	.Processes      = "processes",
 }
 
 // The words of a kind of value in a sentence.
@@ -525,6 +531,8 @@ read_description_record :: proc(reader: ^Description_Reader) -> (description: Mo
 			}
 		case .Menu:
 			description.menu = read_member(reader, name, Menu_Presence) or_return
+		case .Processes:
+			description.processes = read_member(reader, name, module.Module_Processes) or_return
 		}
 	}
 	for field in ([]Description_Field{.Name, .About, .Form}) {
@@ -539,6 +547,11 @@ read_description_record :: proc(reader: ^Description_Reader) -> (description: Mo
 	}
 	if description.boot_image != "" && description.placement != .Boot_Images {
 		return {}, reader_fail(reader, .Boot_Image_Placement, "boot_image", fmt.tprintf("%v", description.placement))
+	}
+	// Only a process runs: a library or a kernel that states a count of
+	// processes states a rule that nothing reads.
+	if written[.Processes] && description.form != .Process {
+		return {}, reader_fail(reader, .Processes_Form, "processes", fmt.tprintf("%v", description.form))
 	}
 	category, category_problem := module_category_of_row(description)
 	if category_problem != "" {

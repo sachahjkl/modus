@@ -432,6 +432,8 @@ module_error_words :: proc(err: module.Error) -> string {
 		return "record stream count passes the bound"
 	case .Unknown_Category:
 		return "category or tag bits name no known member"
+	case .Unknown_Processes:
+		return "processes byte names no known member"
 	}
 	return "unknown validation refusal"
 }

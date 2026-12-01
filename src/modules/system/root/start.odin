@@ -7,6 +7,7 @@ package root
 import "base:intrinsics"
 import "internal:root/device_stop"
 import "internal:root/role_policy"
+import "internal:root/start_policy_rules"
 import info "modus:contract/boot_info"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
@@ -217,6 +218,13 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 	// demand or at the boot.
 	if name_is_a_system_part(name) && !(work.asker == nil && on_demand(name)) {
 		return start_refuse(work, .Grant_Or_Right_Missing, .Reserved, .None, 1)
+	}
+	// A module that runs once on the machine holds one of its resources:
+	// a second process, from any asker, would fail to take it.
+	processes, processes_read := module.module_processes_of(work.file)
+	if outcome, refusal := start_policy_rules.processes_start_refusal(processes_read, processes, find_running(name) != nil); outcome != .Succeeded {
+		start_refusal_keep(work, refusal)
+		return outcome
 	}
 	// One `unlock` at a time, and only from unlock_start: two runs would
 	// share the ring of the principals and the ring and the region of the

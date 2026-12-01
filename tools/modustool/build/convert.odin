@@ -79,6 +79,7 @@ Source_Description :: struct {
 	budget:         Budget_Description, // The floor of the module: the table Floor.
 	category:       module.Module_Category, // The category of the module description; None for a module from outside the repository.
 	subjects:       module.Subjects, // The subjects of the module description.
+	processes:      module.Module_Processes, // How many processes of the module run on the machine at once.
 	facts:          []Fact_Description, // The log facts that the module writes, sorted by key (facts_merge): the table Facts.
 	record_outputs: []Record_Stream_Description, // The record outputs that the module declares, sorted by name (record_streams_merge): the table Record_Outputs.
 	record_inputs:  []Record_Stream_Description, // The record inputs, sorted by name: the table Record_Inputs.
@@ -710,6 +711,9 @@ module_parts_finalize :: proc(
 	// the manual reads them from the header. The start menu does not: the
 	// build writes its lists from the table (start_menu_names.odin).
 	parts.category, parts.subjects = description.category, description.subjects
+	// The count of processes on the machine: the root service reads it at
+	// each start, from the header.
+	parts.processes = description.processes
 
 	// Each module with an entry has its table Floor; a library has none.
 	if description.budget.has_entry || description.budget.stated {

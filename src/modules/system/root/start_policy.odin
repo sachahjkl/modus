@@ -11,6 +11,7 @@ package root
 
 import info "modus:contract/boot_info"
 import "modus:contract/call_outcome"
+import module "modus:contract/module"
 import op "modus:contract/operation"
 import rd "modus:contract/root_delegation"
 import "modus:contract/root_ring"
@@ -687,11 +688,19 @@ start_policy_facts :: proc "contextless" (sender: ^Started, row_name: string, na
 	return {
 		sender_runs               = sender == start_policy_process,
 		name_runs                 = name_runs_for(sender, name),
-		name_is_a_part            = start_list.root_procedure_of(row_name) != .None,
+		name_runs_once            = start_list.root_procedure_of(row_name) != .None || module_runs_once(name),
 		name_is_a_start_policy    = .Start_Policy in start_grant_set_of(name).grants,
 		name_is_of_a_test_machine = start_list.root_procedure_of(name) == .Shortage || start_list.root_procedure_of(name) == .Operation_Fuzzing,
 		name_in_image             = len(system.image_find(image, name)) != 0,
 	}
+}
+
+// module_runs_once says whether the module of the name in the boot image
+// declares One_On_The_Machine. A header that its border refuses is no such
+// module here: start() refuses its start with Data_Damaged.
+module_runs_once :: proc "contextless" (name: string) -> bool {
+	processes, read := module.module_processes_of(system.image_find(image, name))
+	return read && processes == .One_On_The_Machine
 }
 
 // name_runs_for says who asked for a process of the name that runs: the

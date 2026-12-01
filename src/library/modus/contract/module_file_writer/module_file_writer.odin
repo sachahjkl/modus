@@ -176,6 +176,7 @@ Module_Parts :: struct {
 	about:              string, // One line: what the module is.
 	category:           module.Module_Category, // What the module is to a reader, in the header.
 	subjects:           module.Subjects, // What the module is about, in the header.
+	processes:          module.Module_Processes, // How many processes of the module run on the machine at once, in the header.
 	text:               string, // The documentation text of the module, in its Markdown.
 	has_floor:          bool, // A module with an entry: the file has the table Floor.
 	floor:              module.Floor,
@@ -1126,6 +1127,7 @@ tables_write :: proc "contextless" (parts: Module_Parts, layout: Layout, file: [
 		memory_size  = layout.memory_size,
 		entry_export = layout.entry_export,
 		category     = parts.category,
+		processes    = parts.processes,
 		subjects     = parts.subjects,
 	}
 	store(file, 0, header)

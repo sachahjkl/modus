@@ -72,6 +72,12 @@ module_description_refusals :: proc(t: ^testing.T) {
 		{text = "{ name = \"a\", about = \"A\", form = .Process, target = .Linux }", refusal = .Unknown_Member, field = "target"},
 		{text = "{ name = \"a\", about = \"A\", form = .Process, placement = .Disk }", refusal = .Unknown_Member, field = "placement"},
 		{text = "{ name = \"a\", about = \"A\", form = .Process, menu = .Hidden }", refusal = .Unknown_Member, field = "menu"},
+		{text = "{ name = \"a\", about = \"A\", form = .Process, processes = .Two }", refusal = .Unknown_Member, field = "processes"},
+		{text = "{ name = \"a\", about = \"A\", form = .Process, processes = .one_on_the_machine }", refusal = .Unknown_Member, field = "processes"},
+		{text = "{ name = \"a\", about = \"A\", form = .Process, processes = 1 }", refusal = .Field_Kind, field = "processes"},
+		// Only a process runs: a count of processes on another form.
+		{text = "{ name = \"a\", about = \"A\", form = .Library, processes = .One_On_The_Machine }", folder = LIBRARY_MODULE_SOURCES + "probe", refusal = .Processes_Form, field = "processes"},
+		{text = "{ name = \"a\", about = \"A\", form = .Callable, processes = .Any }", refusal = .Processes_Form, field = "processes"},
 		// The names of modules, at their bound and past it.
 		{text = "{ name = \"Tally\", about = \"A\", form = .Process }", refusal = .Name_Not_Valid, field = "name"},
 		{text = "{ name = \"\", about = \"A\", form = .Process }", refusal = .Name_Not_Valid, field = "name"},
@@ -197,6 +203,7 @@ module_description_round_trip :: proc(t: ^testing.T) {
   boot_image     = "plan_and_audit",
   outside_source = "chibicc",
   menu           = .Listed,
+  processes      = .One_On_The_Machine,
 }`
 	read, problem := module_descriptions_of_text(whole, SYSTEM_FOLDER)
 	testing.expectf(t, problem.refusal == .None, "%s", module_description_problem_sentence(problem))
@@ -222,6 +229,7 @@ module_description_round_trip :: proc(t: ^testing.T) {
 	testing.expect_value(t, probe.boot_image, BOOT_IMAGE_PLAN_AND_AUDIT)
 	testing.expect_value(t, probe.outside_source.folder, CHIBICC.folder)
 	testing.expect_value(t, probe.menu, Menu_Presence.Listed)
+	testing.expect_value(t, probe.processes, module.Module_Processes.One_On_The_Machine)
 
 	// The defaults, and an empty list as an absent one.
 	absent, absent_problem := module_descriptions_of_text("{ name = \"probe\", about = \"A\", form = .Callable }", DEMONSTRATION_FOLDER)
@@ -230,7 +238,7 @@ module_description_round_trip :: proc(t: ^testing.T) {
 	if len(absent) == 1 && len(empty) == 1 {
 		for item in ([]Module_Description{absent[0], empty[0]}) {
 			testing.expect(t, len(item.imports) == 0 && len(item.children) == 0 && len(item.keywords) == 0 && len(item.defines) == 0 && item.subjects == {})
-			testing.expect(t, item.target == .Freestanding && item.placement == .Boot_Images && item.boot_image == "" && item.outside_source.folder == "" && item.menu == .Listed && item.category == .None)
+			testing.expect(t, item.target == .Freestanding && item.placement == .Boot_Images && item.boot_image == "" && item.outside_source.folder == "" && item.menu == .Listed && item.category == .None && item.processes == .Any)
 		}
 	}
 

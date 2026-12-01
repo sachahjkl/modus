@@ -73,7 +73,7 @@ Header :: struct {
 	memory_size:     u64, // The size of the address range of the loaded module.
 	entry_export:    u32, // An index in the export table. 0: the module has no entry.
 	category:        Module_Category, // What the module is to a reader: the manual groups its list by it; the start menu has it from the module descriptions of the tool.
-	reserved:        u8, // 0.
+	processes:       Module_Processes, // How many processes of the module run on the machine at once: the root service refuses a second start of a module that runs once.
 	subjects:        Subjects, // What the module is about: the manual filters on these words.
 }
 #assert(size_of(Header) == 48)
@@ -95,6 +95,19 @@ Module_Category :: enum u8 {
 	Library        = 5, // A module that other modules import or wire: the group libraries.
 	Demonstration  = 6, // A module that shows one property of the system to a principal: the group demonstrations.
 	Test           = 7, // A module that only a machine test starts or imports: the group tests.
+}
+
+// How many processes of a module run on the machine at once
+// (docs/glossary/running_code.md, "Module that runs once on the machine").
+// A module that holds one resource of the machine, as a device or a port,
+// runs once: the root service refuses a second start of it, from any asker,
+// while one runs (src/md/features/start_policy.md, "A module that runs once
+// on the machine"). The tool writes it from the field processes of the
+// module description. The values cross the border of the file: they are
+// fixed, and Any is 0, so a file that states nothing allows any count.
+Module_Processes :: enum u8 {
+	Any                = 0, // Each asker can start a process of the module, as a principal opens several consoles.
+	One_On_The_Machine = 1, // One process at most runs on the machine: a second start is refused with Exists.
 }
 
 // A subject: one word of what a module is about. The manual filters the

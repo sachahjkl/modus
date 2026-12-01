@@ -5,10 +5,10 @@ package module
 import "core:testing"
 
 // category_test_file gives the least valid module file, a header and an
-// empty table directory, with a category word, a tag word and a reserved
-// byte written as numbers: a value that names no member too.
+// empty table directory, with a category word, a tag word and a processes
+// word written as numbers: a value that names no member too.
 @(private = "file")
-category_test_file :: proc(category_word: u8, subject_word: u16, reserved: u8) -> [size_of(Header) + TABLE_COUNT * size_of(Table_Entry)]u8 {
+category_test_file :: proc(category_word: u8, subject_word: u16, processes_word: u8) -> [size_of(Header) + TABLE_COUNT * size_of(Table_Entry)]u8 {
 	file: [size_of(Header) + TABLE_COUNT * size_of(Table_Entry)]u8
 	head := Header {
 		magic       = MAGIC,
@@ -19,23 +19,21 @@ category_test_file :: proc(category_word: u8, subject_word: u16, reserved: u8) -
 	}
 	(^Header)(&file[0])^ = head
 	file[offset_of(Header, category)] = category_word
-	file[offset_of(Header, reserved)] = reserved
+	file[offset_of(Header, processes)] = processes_word
 	(^u16)(&file[offset_of(Header, subjects)])^ = subject_word
 	return file
 }
 
 // The border of the category and of the subjects is the header: a word one past
 // the last category, the largest byte, a tag bit one past the last tag, the
-// highest bit, every bit, a reserved byte of 1 and the largest are each
-// refused by header alone, and so by validate and by the reader, which then
-// gives no category. The last cases are taken:
-// None, each category, each tag at once.
+// highest bit and every bit are each refused by header alone, and so by
+// validate and by the reader, which then gives no category. The last cases
+// are taken: None, each category, each tag at once.
 @(test)
 a_category_or_a_subject_that_names_nothing_is_refused :: proc(t: ^testing.T) {
 	Case :: struct {
 		category: u8,
 		subjects: u16,
-		reserved: u8,
 	}
 	refused := []Case {
 		{category = u8(max(Module_Category)) + 1},
@@ -43,11 +41,9 @@ a_category_or_a_subject_that_names_nothing_is_refused :: proc(t: ^testing.T) {
 		{subjects = 1 << len(Subject)},
 		{subjects = 1 << 15},
 		{subjects = max(u16)},
-		{reserved = 1},
-		{reserved = max(u8)},
 	}
 	for item in refused {
-		file := category_test_file(item.category, item.subjects, item.reserved)
+		file := category_test_file(item.category, item.subjects, 0)
 		_, header_error := header(file[:])
 		testing.expectf(t, header_error == .Unknown_Category, "%v is not refused by the header: %v", item, header_error)
 		testing.expectf(t, validate(file[:]) == .Unknown_Category, "%v is not refused: %v", item, validate(file[:]))
@@ -63,4 +59,29 @@ a_category_or_a_subject_that_names_nothing_is_refused :: proc(t: ^testing.T) {
 	// A file that the header refuses gives no category.
 	_, _, ok := module_category_of(nil)
 	testing.expect(t, !ok)
+}
+
+// The border of the processes byte is the header: the word one past the
+// last member, the next one and the largest byte are refused by header
+// alone, and so by validate and by the reader of the root service, which
+// then gives Any and false, never a guess. Each member is taken last.
+@(test)
+a_processes_word_that_names_nothing_is_refused :: proc(t: ^testing.T) {
+	refused := []u8{u8(max(Module_Processes)) + 1, u8(max(Module_Processes)) + 2, max(u8)}
+	for word in refused {
+		file := category_test_file(u8(Module_Category.Service), 0, word)
+		_, header_error := header(file[:])
+		testing.expectf(t, header_error == .Unknown_Processes, "the word %d is not refused by the header: %v", word, header_error)
+		testing.expectf(t, validate(file[:]) == .Unknown_Processes, "the word %d is not refused: %v", word, validate(file[:]))
+		processes, ok := module_processes_of(file[:])
+		testing.expectf(t, !ok && processes == .Any, "the word %d gives %v", word, processes)
+	}
+	_, ok := module_processes_of(nil)
+	testing.expect(t, !ok)
+	for processes in Module_Processes {
+		file := category_test_file(u8(Module_Category.Service), 0, u8(processes))
+		testing.expect_value(t, validate(file[:]), Error.None)
+		read, read_ok := module_processes_of(file[:])
+		testing.expect(t, read_ok && read == processes)
+	}
 }

@@ -670,7 +670,7 @@ c_render_modus_module_h :: proc(allocator := context.temp_allocator) -> string {
 	fmt.sbprintln(&out, "\tuint64_t memory_size;")
 	fmt.sbprintln(&out, "\tuint32_t entry_export;")
 	fmt.sbprintln(&out, "\tModus_Module_Category category;")
-	fmt.sbprintln(&out, "\tuint8_t reserved;")
+	fmt.sbprintln(&out, "\tuint8_t processes;")
 	fmt.sbprintln(&out, "\tModus_Subjects subjects;")
 	fmt.sbprintln(&out, "} Modus_Module_Header;")
 	c_emit_size_assert(&out, "Modus_Module_Header", size_of(module.Header))
@@ -683,7 +683,7 @@ c_render_modus_module_h :: proc(allocator := context.temp_allocator) -> string {
 	c_emit_offset_assert(&out, "Modus_Module_Header", "memory_size", offset_of(module.Header, memory_size))
 	c_emit_offset_assert(&out, "Modus_Module_Header", "entry_export", offset_of(module.Header, entry_export))
 	c_emit_offset_assert(&out, "Modus_Module_Header", "category", offset_of(module.Header, category))
-	c_emit_offset_assert(&out, "Modus_Module_Header", "reserved", offset_of(module.Header, reserved))
+	c_emit_offset_assert(&out, "Modus_Module_Header", "processes", offset_of(module.Header, processes))
 	c_emit_offset_assert(&out, "Modus_Module_Header", "subjects", offset_of(module.Header, subjects))
 	fmt.sbprintln(&out)
 
