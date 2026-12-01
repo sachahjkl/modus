@@ -77,7 +77,7 @@ A new file comes with `modustool cryptography-take <origin> <file>`, which write
 
 A taken file can also have listed adjustments: `cryptography_adjustments` in `tools/modustool/checks/cryptography_origin.odin` names, for one file of the origin, lines of the origin and the lines in their place. The lines of the origin must be in the origin exactly one time: when the origin changes them, the check fails and the adjustment must be read again. The first line of an adjusted file says so.
 
-There are four groups of adjustments.
+There are five groups of adjustments.
 
 **Argon2id takes no allocator.** Three adjustments of `argon2id/argon2id.odin`: its import of `core:mem` goes to `compatibility_memory`; the parameter `allocator` of `derive` becomes `work_memory`, the blocks that the caller supplies; the allocation of the blocks becomes a check that `work_memory` has the bytes that the parameters ask and is aligned on 8 bytes, else the result `Out_Of_Memory` before any work. The code of a module, with an entry or with no entry, has no allocator. The origin erases the blocks at its end.
 
@@ -86,6 +86,8 @@ There are four groups of adjustments.
 **The table of the base point of edwards25519 is read where it is used.** One adjustment of `_edwards25519/edwards25519_table.odin` removes the package variable `GE_BASEPOINT_TABLE := &Gen_Multiply_Table_edwards25519_lo[0]`, and two adjustments of `_edwards25519/edwards25519_scalar_mul.odin` pass `&Gen_Multiply_Table_edwards25519_lo[0]` in its place. The compiler writes the address of such a variable at the start of a program, which a module with an entry never runs (`MODULE_CONTRACT.md`, "Package variables are constant data at the load"), and `modustool rule-checks` refuses such a variable. The library module `cryptography` passes the Ed25519 vectors on the machine with the variable: how its load filled it is not proven, so the adjustment makes the code depend on no start.
 
 **Baseline SSE2 target features for vector ChaCha20.** Three adjustments of `_chacha20/simd128/chacha20_simd128.odin`: its import of `core:simd` goes to `compatibility_simd`, its `amd64` feature attribute uses baseline `"sse2"` instead of `"sse2,ssse3"`, and its runtime `is_performant` check becomes a compile-time architecture predicate (`amd64` or `arm64`) with no `core:sys/info` call. Every x86-64 processor guarantees SSE2, so the vector implementation runs safely on baseline machines and QEMU without runtime feature probing.
+
+**AES chooses its implementation with no runtime type information.** Three adjustments of `aes/aes_impl.odin`: its import of `core:reflect` goes, and each `reflect.set_union_variant_typeid(ctx^, typeid_of(T))` becomes `ctx^ = T{}`. The assignment chooses the variant of the union as the call did, and the init that follows writes the whole variant. The copy then needs no package of the runtime type information of Odin, which the compiler formula does not have.
 
 ## 5. The primitives, and their tests
 

@@ -184,7 +184,7 @@ Cryptography_Adjustment :: struct {
 }
 
 // The listed adjustments (docs/CRYPTOGRAPHY.md, section 4, "Listed
-// adjustments"). There are four groups.
+// adjustments"). There are five groups.
 //
 // The adjustments of _chacha20/chacha20.odin are one correction of the
 // origin, offered to Odin as its pull request 8329: the counter check of
@@ -213,7 +213,29 @@ Cryptography_Adjustment :: struct {
 // `"sse2,ssse3"` to baseline `"sse2"` so it runs on every x86-64 processor and
 // QEMU without SSSE3, and replace the runtime `core:sys/info` feature check
 // with a compile-time architecture predicate (`amd64` or `arm64`).
+//
+// The adjustments of aes/aes_impl.odin choose the variant of the union of
+// the implementation by an assignment of its zero value, not by
+// `core:reflect`: the copy then needs no package of the runtime type
+// information of Odin, which formula, the compiler that replaces Odin, has
+// no (src/md/infrastructure/translator.md of formula). The init that
+// follows writes the whole variant.
 cryptography_adjustments := [?]Cryptography_Adjustment {
+	{
+		"core/crypto/aes/aes_impl.odin",
+		"import \"core:reflect\"\n",
+		"",
+	},
+	{
+		"core/crypto/aes/aes_impl.odin",
+		"\t\treflect.set_union_variant_typeid(ctx^, typeid_of(ct64.Context))\n",
+		"\t\tctx^ = ct64.Context{}\n",
+	},
+	{
+		"core/crypto/aes/aes_impl.odin",
+		"\t\treflect.set_union_variant_typeid(ctx^, typeid_of(Context_Impl_Hardware))\n",
+		"\t\tctx^ = Context_Impl_Hardware{}\n",
+	},
 	{
 		"core/crypto/_edwards25519/edwards25519_table.odin",
 		"\n\tGE_BASEPOINT_TABLE := &Gen_Multiply_Table_edwards25519_lo[0]\n",

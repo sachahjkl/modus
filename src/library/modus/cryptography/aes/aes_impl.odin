@@ -1,9 +1,8 @@
-// Altered source: Odin dev-2026-11a, core/crypto/aes/aes_impl.odin; only its package name and its imports changed (src/library/modus/cryptography/origin.manifest, docs/CRYPTOGRAPHY.md).
+// Altered source: Odin dev-2026-11a, core/crypto/aes/aes_impl.odin; its package name and its imports changed, and the adjustments that tools/modustool/checks/cryptography_origin.odin lists (src/library/modus/cryptography/origin.manifest, docs/CRYPTOGRAPHY.md).
 package modus_aes
 
 import crypto "modus:cryptography/compatibility_crypto"
 import "modus:cryptography/_aes/ct64"
-import "core:reflect"
 
 zero_explicit :: crypto.zero_explicit
 
@@ -34,10 +33,10 @@ init_impl :: proc(ctx: ^Context_Impl, key: []byte, impl: Implementation) {
 
 	switch impl {
 	case .Portable:
-		reflect.set_union_variant_typeid(ctx^, typeid_of(ct64.Context))
+		ctx^ = ct64.Context{}
 		ct64.init(&ctx.(ct64.Context), key)
 	case .Hardware:
-		reflect.set_union_variant_typeid(ctx^, typeid_of(Context_Impl_Hardware))
+		ctx^ = Context_Impl_Hardware{}
 		init_impl_hw(&ctx.(Context_Impl_Hardware), key)
 	}
 }
