@@ -50,6 +50,7 @@ Start_Work :: struct {
 	start_grant_set:           Start_Grant_Set,
 	file:           []u8,
 	entry:          ^info.Image_Entry,
+	runs_once:      bool, // The module states One_On_The_Machine: the place keeps it for the rescue.
 	slot:           ^Started, // The place of the process in the table. nil until start_place_take.
 	driver:         ^Started, // The device service that this start started for the process. nil: none.
 	view:           ^Started, // The place of the terminal of a process with the grant Terminal. nil: none.
@@ -149,6 +150,7 @@ start :: proc "contextless" (name: string, principal: u64 = principals.MACHINE, 
 		return outcome
 	}
 	work.slot.asker = asker
+	work.slot.runs_once = work.runs_once
 	outcome := start_context_build(&work)
 	if outcome == .Succeeded && premade_wiring != nil {
 		work.wiring.ends = premade_wiring.ends
@@ -220,12 +222,14 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 		return start_refuse(work, .Grant_Or_Right_Missing, .Reserved, .None, 1)
 	}
 	// A module that runs once on the machine holds one of its resources:
-	// a second process, from any asker, would fail to take it.
+	// a second process of its file, from any asker and under any name,
+	// would fail to take it.
 	processes, processes_read := module.module_processes_of(work.file)
-	if outcome, refusal := start_policy_rules.processes_start_refusal(processes_read, processes, find_running(name) != nil); outcome != .Succeeded {
+	if outcome, refusal := start_policy_rules.processes_start_refusal(processes_read, processes, work.hold == .For_Replay, once_state_of_file(work.entry.hash)); outcome != .Succeeded {
 		start_refusal_keep(work, refusal)
 		return outcome
 	}
+	work.runs_once = processes == .One_On_The_Machine
 	// One `unlock` at a time, and only from unlock_start: two runs would
 	// share the ring of the principals and the ring and the region of the
 	// TPM service, and one would read the answers of the other.

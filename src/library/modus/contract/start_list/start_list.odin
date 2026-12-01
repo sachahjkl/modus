@@ -31,7 +31,6 @@
 package start_list
 
 import "base:intrinsics"
-import "modus:contract/call_outcome"
 import "modus:contract/enum_word"
 import "modus:contract/errors"
 import "modus:contract/fixed_addresses"
@@ -230,17 +229,6 @@ stop_asker_of_answer :: proc "contextless" (succeeded: bool, word: u64) -> Stop_
 		return .Not_A_Principal
 	}
 	return asker
-}
-
-// start_runs_already says whether the outcome of the Start of a row means
-// that a process of the row runs already: the root service gives
-// Name_Already_Taken for a module that runs once on the machine and runs,
-// and for a row that this start policy started and that runs. The row is
-// then present, and the start policy goes on with that process
-// (src/md/features/start_policy.md, "A module that runs once on the
-// machine"). Each other refusal is a row that did not start.
-start_runs_already :: proc "contextless" (outcome: call_outcome.Call_Outcome) -> bool {
-	return outcome == .Name_Already_Taken
 }
 
 // row_stop_step decides the stop of the process of a row with the stop

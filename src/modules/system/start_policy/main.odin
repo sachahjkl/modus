@@ -146,10 +146,7 @@ row_start :: proc "contextless" (index: int) -> bool {
 	wiring := prepared.outcome == .Listed ? root_ring.Start_Wiring_List.In_The_List_Page : .None
 	packed := system.name_pack(start_list.row_name(&state.row))
 	outcome, values := command_call(.Start, {packed[0], packed[1], packed[2], packed[3], u64(wiring), 0, root_ring.screen_of_memory_word(start_list.row_screen_of_memory(&list, &state.row))})
-	if start_list.start_runs_already(outcome) { // The running process serves the row: no second one, and no handle to watch.
-		system.log_fact(.Info, Row_Runs_Already{row_process = row_process})
-		return true
-	} else if outcome != .Succeeded {
+	if outcome != .Succeeded {
 		system.log_fact(.Warning, Row_Start_Refused{outcome = outcome, row_process = row_process})
 		return false
 	}

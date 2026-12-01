@@ -15,22 +15,26 @@ Start_List_Refused :: struct {
 	list_problem: [56]u8,
 }
 
+// The start list, read whole.
 @(log_fact = "start_policy: the start list has {rows} rows: each starts in its order")
 Start_List_Read :: struct {
 	rows: u64,
 }
 
+// A row is not started: the machine lacks a part that it needs.
 @(log_fact = "start_policy: {row_process} is not started: the machine has no {missing_part}")
 Row_Not_Started :: struct {
 	row_process:  value_kinds.Module_Name_Field,
 	missing_part: [24]u8,
 }
 
+// A row that the machine needs did not start.
 @(log_fact = "start_policy: the machine is not usable without {row_process}: the start policy stops before Machine_Usable")
 Machine_Not_Usable_Without :: struct {
 	row_process: value_kinds.Module_Name_Field,
 }
 
+// A row stopped itself with an outcome that no restart follows.
 @(log_fact = "start_policy: {row_process} stopped: {cause}, {outcome}; it does not start again")
 Row_Stopped_Not_Restarted :: struct {
 	cause:       op.Stop_Cause,
@@ -46,6 +50,7 @@ Row_Stopped_Not_Restarted_Without_Outcome :: struct {
 	row_process: value_kinds.Module_Name_Field,
 }
 
+// A row stopped itself past its restarts.
 @(log_fact = "start_policy: {row_process} stopped: {cause}, {outcome}; past its {restarts} restarts, it stays stopped")
 Row_Stopped_Past_Restarts :: struct {
 	restarts:    u32,
@@ -54,6 +59,7 @@ Row_Stopped_Past_Restarts :: struct {
 	row_process: value_kinds.Module_Name_Field,
 }
 
+// A row stopped for another cause than itself, past its restarts.
 @(log_fact = "start_policy: {row_process} stopped: {cause}; past its {restarts} restarts, it stays stopped")
 Row_Stopped_Past_Restarts_Without_Outcome :: struct {
 	restarts:    u32,
@@ -77,6 +83,7 @@ Needed_Row_Closed_By_Principal :: struct {
 	row_process: value_kinds.Module_Name_Field,
 }
 
+// A row stopped itself, and starts again.
 @(log_fact = "start_policy: {row_process} stopped: {cause}, {outcome}; it starts again, {restarts_left} restarts left")
 Row_Restarted :: struct {
 	restarts_left: u32,
@@ -85,6 +92,7 @@ Row_Restarted :: struct {
 	row_process:   value_kinds.Module_Name_Field,
 }
 
+// A row stopped for another cause than itself, and starts again.
 @(log_fact = "start_policy: {row_process} stopped: {cause}; it starts again, {restarts_left} restarts left")
 Row_Restarted_Without_Outcome :: struct {
 	restarts_left: u32,
@@ -92,6 +100,7 @@ Row_Restarted_Without_Outcome :: struct {
 	row_process:   value_kinds.Module_Name_Field,
 }
 
+// A completion of the root service whose tag names no command in flight.
 @(log_fact = "start_policy: refused a completion of the tag {tag}, which names no command in flight")
 Completion_Tag_Refused :: struct {
 	tag: u64,
@@ -115,6 +124,7 @@ No_Start_List :: struct {}
 @(log_fact = "start_policy: the machine parts page is refused: no row starts")
 Machine_Parts_Page_Refused :: struct {}
 
+// The root service refused Machine_Usable.
 @(log_fact = "start_policy: the root service refused Machine_Usable: outcome {outcome}")
 Machine_Usable_Refused :: struct {
 	outcome: call_outcome.Call_Outcome,
@@ -127,11 +137,6 @@ Machine_Usable :: struct {}
 @(log_fact = "start_policy: cannot start {row_process}: outcome {outcome}")
 Row_Start_Refused :: struct {
 	outcome:     call_outcome.Call_Outcome,
-	row_process: value_kinds.Module_Name_Field,
-}
-
-@(log_fact = "start_policy: {row_process} runs already, and its module runs once on the machine: the row is present")
-Row_Runs_Already :: struct {
 	row_process: value_kinds.Module_Name_Field,
 }
 

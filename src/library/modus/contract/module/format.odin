@@ -42,7 +42,7 @@ import op "modus:contract/operation"
 import "modus:contract/value_kinds"
 
 MAGIC :: u64(0x0000_454C_5544_4F4D) // The bytes "MODULE", then two zero bytes.
-VERSION :: 8 // The version of the format that this code reads and writes. A file of another version is refused. 8: an optional parameter of any word type, as a Presence word then its value, and the table Parameter_Settings.
+VERSION :: 9 // The version of the format that this code reads and writes. A file of another version is refused. 8: an optional parameter of any word type, as a Presence word then its value, and the table Parameter_Settings. 9: the processes byte.
 PAGE_SIZE :: 4096 // The alignment of each segment in the file and in memory: one page of the processor.
 HASH_SIZE :: 32 // The bytes of a BLAKE3 hash: the name of a module.
 

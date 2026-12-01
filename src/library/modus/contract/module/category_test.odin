@@ -63,24 +63,43 @@ a_category_or_a_subject_that_names_nothing_is_refused :: proc(t: ^testing.T) {
 
 // The border of the processes byte is the header: the word one past the
 // last member, the next one and the largest byte are refused by header
-// alone, and so by validate and by the reader of the root service, which
-// then gives Any and false, never a guess. Each member is taken last.
+// alone, with an entry or with none, and so by validate and by the reader of
+// the root service, which then gives Any and false, never a guess. A file
+// with no entry, a library, that states One_On_The_Machine is refused too:
+// it never runs as a process. Taken last: Any with no entry, and each
+// member with an entry.
 @(test)
 a_processes_word_that_names_nothing_is_refused :: proc(t: ^testing.T) {
+	with_entry :: proc(file: ^[size_of(Header) + TABLE_COUNT * size_of(Table_Entry)]u8) {
+		(^u32)(&file[offset_of(Header, entry_export)])^ = 1
+	}
 	refused := []u8{u8(max(Module_Processes)) + 1, u8(max(Module_Processes)) + 2, max(u8)}
 	for word in refused {
-		file := category_test_file(u8(Module_Category.Service), 0, word)
-		_, header_error := header(file[:])
-		testing.expectf(t, header_error == .Unknown_Processes, "the word %d is not refused by the header: %v", word, header_error)
-		testing.expectf(t, validate(file[:]) == .Unknown_Processes, "the word %d is not refused: %v", word, validate(file[:]))
-		processes, ok := module_processes_of(file[:])
-		testing.expectf(t, !ok && processes == .Any, "the word %d gives %v", word, processes)
+		for entry in ([2]bool{false, true}) {
+			file := category_test_file(u8(Module_Category.Service), 0, word)
+			if entry {
+				with_entry(&file)
+			}
+			_, header_error := header(file[:])
+			testing.expectf(t, header_error == .Unknown_Processes, "the word %d is not refused by the header: %v", word, header_error)
+			testing.expectf(t, validate(file[:]) == .Unknown_Processes, "the word %d is not refused: %v", word, validate(file[:]))
+			processes, ok := module_processes_of(file[:])
+			testing.expectf(t, !ok && processes == .Any, "the word %d gives %v", word, processes)
+		}
 	}
+	library := category_test_file(u8(Module_Category.Library), 0, u8(Module_Processes.One_On_The_Machine))
+	testing.expect_value(t, validate(library[:]), Error.Unknown_Processes)
+	_, library_ok := module_processes_of(library[:])
+	testing.expect(t, !library_ok)
 	_, ok := module_processes_of(nil)
 	testing.expect(t, !ok)
+	no_entry := category_test_file(u8(Module_Category.Library), 0, u8(Module_Processes.Any))
+	testing.expect_value(t, validate(no_entry[:]), Error.None)
 	for processes in Module_Processes {
 		file := category_test_file(u8(Module_Category.Service), 0, u8(processes))
-		testing.expect_value(t, validate(file[:]), Error.None)
+		with_entry(&file)
+		_, header_error := header(file[:])
+		testing.expect_value(t, header_error, Error.None)
 		read, read_ok := module_processes_of(file[:])
 		testing.expect(t, read_ok && read == processes)
 	}

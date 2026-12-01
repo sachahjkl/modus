@@ -133,6 +133,7 @@ import "modus:contract/start_list"
 import "modus:contract/value_kinds"
 import "internal:root/principal_closes"
 import "internal:root/role_policy"
+import "internal:root/start_policy_rules"
 
 // What a process receives, by name: a start grant. The list and the name of
 // each one are a contract, because the reader of an error record names the
@@ -365,6 +366,11 @@ Started :: struct {
 	// is no fault of the process, and the stop of the compositor so is no
 	// absence of the screen, whatever the order of the reap.
 	stop_asked_by_root_service: bool,
+	// Its module runs once on the machine: the rescue stops it before it
+	// starts, as it holds a resource of the machine and serves the desktop
+	// that the rescue replaces (src/md/features/start_policy.md, "A module
+	// that runs once on the machine").
+	runs_once: bool,
 	// Who asked the first stop of the process, set once: the principal by
 	// the close of its window or of the window of its terminal, or another
 	// asker. A close after another ask, or after a fault, is not the cause
@@ -1538,7 +1544,12 @@ control_ring_serve :: proc "contextless" () {
 			if resolved, has_holder := role_target_resolve_strict(system.name_of(name[:])); has_holder && is_role_holder(resolved, .Settings) {
 				settings_window_start(desktop_principal(), unbounded) // text_settings.odin: waits for a pass that runs
 			} else {
-				start(system.name_of(name[:]), desktop_principal(), budget_unbounded = unbounded)
+				// The desktop reads no completion: a start that the rule of
+				// a module that runs once refuses writes its line here.
+				desktop_refusal: [7]u64
+				if start(system.name_of(name[:]), desktop_principal(), refusal = &desktop_refusal, budget_unbounded = unbounded) == .Name_Already_Taken && errors.completion_record(desktop_refusal).value == start_policy_rules.ONCE_REFUSAL_VALUE {
+					system.log_fact(.Info, Desktop_Start_Refused_Runs_Once{refused_process = module_name_field(system.name_of(name[:]))})
+				}
 			}
 		case .Stop:
 			for &item in started {

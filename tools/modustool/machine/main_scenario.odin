@@ -2750,6 +2750,11 @@ scenario := [?]Step {
 	// The grant palette was revoked before: the column has its width.
 	{kind = .Wait, text = "[console] console  store    lost"},
 	{kind = .Shot, text = "storage"},
+	// remote runs once on the machine: a second start from the menu, while
+	// the remote of the steps before runs, is refused with its line, and no
+	// second remote starts.
+	{kind = .Launch, text = "remote"},
+	{kind = .Wait, text = "root: remote did not start from the desktop: a process of its file runs, and the module runs once on the machine", fails_on = "root: started remote"},
 	// A stop of the boot console that the principal did not ask by a close:
 	// the console asks the root service to stop the process of its name,
 	// itself, as a holder. The start policy reads Not_A_Principal from the
@@ -2761,18 +2766,14 @@ scenario := [?]Step {
 	// The window of the rescue console and the line of its start policy
 	// come in either order.
 	{kind = .Wait, text = "display: console" + WINDOW_TAKEN, any_order = true},
-	// remote runs once on the machine: the remote that the menu started
-	// serves the row of the rescue, and no second remote starts.
-	{kind = .Wait, text = "start_policy: remote runs already, and its module runs once on the machine: the row is present", any_order = true},
-	{kind = .Wait, text = "start_policy: each needed row runs: the machine is usable", fails_on = "root: started remote"},
-	// The rescue started a new compositor, and remote still holds its
-	// connection to the one before: a new remote, whose key the tool reads.
-	// The tool reads the places of the windows in the log until a call with
-	// the pointer again.
-	{kind = .Type, text = "stop(\"remote\")"},
-	{kind = .Wait, text = "root: remote stopped: a holder"},
-	{kind = .Launch, text = "remote"},
-	{kind = .Wait, text = "root: started remote", any_order = true},
+	// remote runs once on the machine: the root service stopped the remote
+	// of the menu with the processes of the start policy, as it served the
+	// compositor that the rescue replaces, and the rescue starts its own
+	// row of remote, whose key the tool reads. The tool reads the places of
+	// the windows in the log until a call with the pointer again.
+	{kind = .Wait, text = "root: remote stopped: a holder", any_order = true},
+	{kind = .Wait, text = "root: started remote", any_order = true, fails_on = "start_policy: cannot start remote"},
+	{kind = .Wait, text = "start_policy: each needed row runs: the machine is usable", fails_on = "start_policy: cannot start remote"},
 	{kind = .Remote_Key, text = "remote: the public key of this service: "},
 	{kind = .Wait, text = "remote: listening on the UDP port 7100, for the host 10.0.2.2 only, and for the client keys that a principal allowed", any_order = true},
 	// The console of the rescue, closed by the close button of its window,

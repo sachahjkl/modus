@@ -431,8 +431,11 @@ start_policy_rescue_begin :: proc "contextless" () {
 	// A process that does not end its stop must not hold the machine with
 	// no start policy: past the bound the rescue starts anyway, with a line.
 	start_policy_deadline = system.time() + START_POLICY_HANG_BOUND_MILLISECONDS
+	// A process of a module that runs once holds a resource of the machine
+	// and serves the desktop that the rescue replaces: it stops too, and the
+	// rescue starts its own row.
 	for &item in started {
-		if item.process != 0 && (item.asked_by_start_policy || item.is_terminal && item.writer != nil && item.writer.asked_by_start_policy) {
+		if item.process != 0 && (item.asked_by_start_policy || item.runs_once || item.is_terminal && item.writer != nil && (item.writer.asked_by_start_policy || item.writer.runs_once)) {
 			root_stop_ask(&item)
 		}
 	}
@@ -523,7 +526,7 @@ start_policy_step :: proc "contextless" () {
 	case .Stopping:
 		left := 0
 		for &item in started {
-			if item.process != 0 && (item.asked_by_start_policy || .Start_Policy in item.start_grant_set.grants) {
+			if item.process != 0 && (item.asked_by_start_policy || item.runs_once || .Start_Policy in item.start_grant_set.grants) {
 				left += 1
 			}
 		}
@@ -685,38 +688,56 @@ start_policy_start :: proc "contextless" (sender: ^Started, tag: u32, name: stri
 // the Start gives, which picks the procedure of a part, and name the module
 // that holds it.
 start_policy_facts :: proc "contextless" (sender: ^Started, row_name: string, name: string) -> start_policy_rules.Start_Facts {
+	procedure := start_list.root_procedure_of(row_name)
+	file := system.image_find(image, name)
+	processes, processes_read := module.module_processes_of(file)
+	once := start_policy_rules.Once_State.None_Runs
+	for &entry in system.image_entries(image) {
+		if system.name_of(entry.name[:]) == name {
+			once = once_state_of_file(entry.hash)
+			break
+		}
+	}
 	return {
 		sender_runs               = sender == start_policy_process,
 		name_runs                 = name_runs_for(sender, name),
-		name_runs_once            = start_list.root_procedure_of(row_name) != .None || module_runs_once(name),
+		name_is_a_part            = procedure != .None,
 		name_is_a_start_policy    = .Start_Policy in start_grant_set_of(name).grants,
-		name_is_of_a_test_machine = start_list.root_procedure_of(name) == .Shortage || start_list.root_procedure_of(name) == .Operation_Fuzzing,
-		name_in_image             = len(system.image_find(image, name)) != 0,
+		name_is_of_a_test_machine = procedure == .Shortage || procedure == .Operation_Fuzzing,
+		name_in_image             = len(file) != 0,
+		processes_read            = processes_read,
+		processes                 = processes,
+		once                      = once,
 	}
 }
 
-// module_runs_once says whether the module of the name in the boot image
-// declares One_On_The_Machine. A header that its border refuses is no such
-// module here: start() refuses its start with Data_Damaged.
-module_runs_once :: proc "contextless" (name: string) -> bool {
-	processes, read := module.module_processes_of(system.image_find(image, name))
-	return read && processes == .One_On_The_Machine
+// once_state_of_file folds the table of the processes into the state of
+// the processes of one file, for the rule of a module that runs once on the
+// machine (start_policy_rules.once_state_take).
+once_state_of_file :: proc "contextless" (hash: [32]u8) -> start_policy_rules.Once_State {
+	state := start_policy_rules.Once_State.None_Runs
+	for &item in started {
+		if item.process == 0 || item.is_terminal || item.hash != hash {
+			continue
+		}
+		process_state, _, _ := system.process_state(item.process)
+		state = start_policy_rules.once_state_take(state, {same_file = true, running = process_state != .Stopped, held_for_replay = item.held_for_replay, stop_asked_by_root_service = item.stop_asked_by_root_service})
+	}
+	return state
 }
 
 // name_runs_for says who asked for a process of the name that runs: the
 // asker of a start, which the stop of the asker clears, tells the row of a
-// start policy from a console that the menu started with the same name.
+// start policy from a console that the menu started with the same name
+// (start_policy_rules.name_runs_take).
 name_runs_for :: proc "contextless" (sender: ^Started, name: string) -> start_policy_rules.Name_Runs {
 	runs := start_policy_rules.Name_Runs.Not_Running
 	for &item in started {
-		if item.process != 0 && !item.is_terminal && system.name_of(item.name[:]) == name {
-			if state, _, _ := system.process_state(item.process); state != .Stopped {
-				if item.asker == sender {
-					return .Asked_By_The_Sender
-				}
-				runs = .Asked_By_Another
-			}
+		if item.process == 0 || item.is_terminal || system.name_of(item.name[:]) != name {
+			continue
 		}
+		state, _, _ := system.process_state(item.process)
+		runs = start_policy_rules.name_runs_take(runs, {same_name = true, running = state != .Stopped, asked_by_sender = item.asker == sender})
 	}
 	return runs
 }

@@ -26,15 +26,37 @@ Name_Runs :: enum u8 {
 	Asked_By_The_Sender, // The start policy that sends the Start asked for a process of the name, and it runs.
 }
 
+// One process of the table of the root service, as the rule of a name that
+// runs reads it for a Start of a start policy.
+Name_Entry :: struct {
+	same_name:       bool, // The process has the name of the Start, and is no terminal.
+	running:         bool, // Its state is not Stopped.
+	asked_by_sender: bool, // Its asker is the start policy that sends the Start; the stop of an asker clears it.
+}
+
+// name_runs_take adds one entry of the table of the processes to what a
+// Start of a start policy reads of its name: a process that the sender
+// asked for counts over one that another asker asked for.
+name_runs_take :: proc "contextless" (runs: Name_Runs, entry: Name_Entry) -> Name_Runs {
+	if !entry.same_name || !entry.running {
+		return runs
+	}
+	taken: Name_Runs = entry.asked_by_sender ? .Asked_By_The_Sender : .Asked_By_Another
+	return max(runs, taken)
+}
+
 // The facts of a Start from a holder of the grant Start_Policy, as the
 // root service reads them before it starts anything.
 Start_Facts :: struct {
 	sender_runs:               bool, // The sender is the start policy that the root service waits for.
 	name_runs:                 Name_Runs,
-	name_runs_once:            bool, // One process of the name runs on the machine at most: a part that the root service starts by a procedure of its own, or a module that declares One_On_The_Machine.
+	name_is_a_part:            bool, // The root service starts the name by a procedure of its own, which keeps one process of it.
 	name_is_a_start_policy:    bool, // The start grant set of the name holds Start_Policy: only the root service starts it.
 	name_is_of_a_test_machine: bool, // shortage or operation_fuzzing, which take the machine.
 	name_in_image:             bool, // The boot image holds a module of the name.
+	processes_read:            bool, // The header of the module of the name passed its border.
+	processes:                 module.Module_Processes, // The processes byte of that header.
+	once:                      Once_State, // The processes of the file of that module (once_state_take).
 }
 
 // start_refusal decides a Start of a start policy by its facts, in the
@@ -43,13 +65,15 @@ Start_Facts :: struct {
 // (Grant_Or_Right_Missing, Reserved), a start policy that no longer runs
 // starts nothing (Nothing_Has_That_Name, Absent of the processes), a start
 // policy does not start twice a name that it asked for and that runs, and a
-// name that runs once on the machine does not start twice whoever asked
-// for it (Name_Already_Taken, Exists of the processes), and a process of a test
+// part of the system that runs does not start twice whoever asked for it
+// (Name_Already_Taken, Exists of the processes), a process of a test
 // machine starts only from the image that holds it (Nothing_Has_That_Name,
 // Absent of the modules), as its procedure takes the budget of the machine
-// and can stop it. A process of the name that another asker asked for
-// refuses nothing: a principal runs several consoles, and the rescue must
-// start its own console beside them.
+// and can stop it, and last the rule of a module that runs once on the
+// machine (processes_start_refusal), which start() applies to each asker.
+// A process of the name that another asker asked for refuses nothing else:
+// a principal runs several consoles, and the rescue must start its own
+// console beside them.
 start_refusal :: proc "contextless" (facts: Start_Facts) -> (outcome: call_outcome.Call_Outcome, refusal: [7]u64) {
 	kind := u32(root_ring.Root_Command.Start)
 	switch {
@@ -57,31 +81,88 @@ start_refusal :: proc "contextless" (facts: Start_Facts) -> (outcome: call_outco
 		return .Grant_Or_Right_Missing, errors.ring_fail(kind, .Reserved, .None, 1)
 	case !facts.sender_runs:
 		return .Nothing_Has_That_Name, errors.ring_fail(kind, .Absent, .Processes)
-	case facts.name_runs == .Asked_By_The_Sender || facts.name_runs == .Asked_By_Another && facts.name_runs_once:
+	case facts.name_runs == .Asked_By_The_Sender || facts.name_runs == .Asked_By_Another && facts.name_is_a_part:
 		return .Name_Already_Taken, errors.ring_fail(kind, .Exists, .Processes, 1)
 	case facts.name_is_of_a_test_machine && !facts.name_in_image:
 		return .Nothing_Has_That_Name, errors.ring_fail(kind, .Absent, .Modules, 1)
+	case !facts.name_in_image:
+		// start() refuses the name with Absent of the modules: no header to read.
+		return .Succeeded, {}
 	}
-	return .Succeeded, {}
+	return processes_start_refusal(facts.processes_read, facts.processes, false, facts.once)
 }
 
-// processes_start_refusal decides each start of a module of the boot image,
-// from any asker (a start policy, a console, a service on demand), by the
-// processes byte of its header: a module that runs once on the machine does
-// not start while one process of it runs (Name_Already_Taken, Exists of the
-// processes), as it holds one resource of the machine, a device or a port,
-// that a second process would fail to take. A header that its border
-// refused gives Data_Damaged of the modules: no start on a guess.
-processes_start_refusal :: proc "contextless" (header_read: bool, processes: module.Module_Processes, one_runs: bool) -> (outcome: call_outcome.Call_Outcome, refusal: [7]u64) {
+// One process of the table of the root service, as the rule of a module
+// that runs once on the machine reads it.
+Once_Entry :: struct {
+	same_file:                  bool, // The hash of its file is the hash of the file of the start.
+	running:                    bool, // It has a place and its state is not Stopped: held by the debugger at its first instruction too.
+	held_for_replay:            bool, // A replay: it holds no grant and no resource, and sends nothing.
+	stop_asked_by_root_service: bool, // The root service asked its stop: it ends soon.
+}
+
+// The processes of one file of a module that runs once, as a start reads them.
+Once_State :: enum u8 {
+	None_Runs, // No process of the file runs, or only replays.
+	Stops,     // A process of the file runs and the root service asked its stop: a start can come after it.
+	Runs,      // A process of the file runs: it holds the resource of the module.
+}
+
+// once_state_take adds one entry of the table of the processes to the
+// state of a file: a process that runs and holds the resource counts over a
+// process that stops, which counts over none. A replay and a process of
+// another file, under any name, count for nothing.
+once_state_take :: proc "contextless" (state: Once_State, entry: Once_Entry) -> Once_State {
+	if !entry.same_file || !entry.running || entry.held_for_replay {
+		return state
+	}
+	taken: Once_State = entry.stop_asked_by_root_service ? .Stops : .Runs
+	return max(state, taken)
+}
+
+// once_state_of folds once_state_take over entries, as the root service
+// folds it over its table.
+once_state_of :: proc "contextless" (entries: []Once_Entry) -> Once_State {
+	state := Once_State.None_Runs
+	for entry in entries {
+		state = once_state_take(state, entry)
+	}
+	return state
+}
+
+// The value of the error record of a start that the rule of a module that
+// runs once refuses: the member that the module states, so that a reader
+// tells it from each other Exists of the processes, whose value is 0.
+ONCE_REFUSAL_VALUE :: i64(module.Module_Processes.One_On_The_Machine)
+
+// processes_start_refusal decides each start of a module, from the boot
+// image or the disk, from any asker (a start policy, a console, the desktop,
+// a service on demand), by the processes byte of its header and the
+// processes of its file: a module that runs once on the machine does not
+// start while a process of its file runs (Name_Already_Taken, Exists of
+// the processes with ONCE_REFUSAL_VALUE), as it holds one resource of the
+// machine, a device or a port, that a second process would fail to take;
+// while that process stops at the ask of the root service the start gives
+// Callee_Busy, Busy of the processes, and can come again. A replay start is
+// never refused: it takes no resource. A header that its border refused
+// gives Data_Damaged of the modules: no start on a guess.
+processes_start_refusal :: proc "contextless" (header_read: bool, processes: module.Module_Processes, replay: bool, once: Once_State) -> (outcome: call_outcome.Call_Outcome, refusal: [7]u64) {
 	kind := u32(root_ring.Root_Command.Start)
 	if !header_read {
 		return .Data_Damaged, errors.ring_fail(kind, .Damaged, .Modules, 1)
 	}
+	if replay {
+		return .Succeeded, {}
+	}
 	switch processes {
 	case .Any:
 	case .One_On_The_Machine:
-		if one_runs {
-			return .Name_Already_Taken, errors.ring_fail(kind, .Exists, .Processes, 1)
+		switch once {
+		case .None_Runs:
+		case .Stops:
+			return .Callee_Busy, errors.ring_fail(kind, .Busy, .Processes, 1, ONCE_REFUSAL_VALUE)
+		case .Runs:
+			return .Name_Already_Taken, errors.ring_fail(kind, .Exists, .Processes, 1, ONCE_REFUSAL_VALUE)
 		}
 	}
 	return .Succeeded, {}

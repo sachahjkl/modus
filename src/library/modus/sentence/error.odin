@@ -424,6 +424,13 @@ error_text :: proc "contextless" (writer: ^Writer, record: ^errors.Error_Record,
 		write_part(writer, seed_strength_name(record.limit))
 		write_part(writer, " at least: it made nothing")
 	case .Exists:
+		if record.unit == i64(errors.Unit.Processes) && record.value == i64(module.Module_Processes.One_On_The_Machine) {
+			// The rule of a module that runs once: the principal learns
+			// that another asker runs it.
+			subject(writer, record, argument)
+			write_part(writer, ": one process of this module runs on the machine already, and the module runs once on the machine; stop that process to start another")
+			break
+		}
 		if record.found > 0 {
 			write_part(writer, "row ")
 			write_part(writer, record.found)
@@ -458,6 +465,12 @@ error_text :: proc "contextless" (writer: ^Writer, record: ^errors.Error_Record,
 			write_part(writer, " of ")
 			write_part(writer, record.limit)
 			write_part(writer, " stores; the call can be made again after the recount")
+			break
+		}
+		if record.unit == i64(errors.Unit.Processes) && record.value == i64(module.Module_Processes.One_On_The_Machine) && record.limit == 0 {
+			// A module that runs once, whose process stops at the ask of the
+			// root service; the one start of unlock names its limit 1.
+			write_part(writer, "a process of this module stops, and the module runs once on the machine; the call can be made again after its stop")
 			break
 		}
 		if record.value != 0 {

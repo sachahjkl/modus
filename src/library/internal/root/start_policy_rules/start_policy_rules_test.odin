@@ -11,7 +11,7 @@ import "modus:contract/start_list"
 // The facts of a Start that runs: the sender runs, the name does not run,
 // it is in the image, and it is no start policy.
 @(private = "file")
-RUNS :: Start_Facts{sender_runs = true, name_in_image = true}
+RUNS :: Start_Facts{sender_runs = true, name_in_image = true, processes_read = true}
 
 // The step before a Start of a start policy with a list. Refused first,
 // each with its outcome and its record, the lent numbers closed, and no
@@ -90,10 +90,10 @@ a_start_of_a_start_policy_is_refused_by_its_facts :: proc(t: ^testing.T) {
 	twice := RUNS
 	twice.name_runs = .Asked_By_The_Sender
 	expect(t, twice, .Name_Already_Taken, .Exists, .Processes)
-	twice.name_runs_once = true
+	twice.name_is_a_part = true
 	expect(t, twice, .Name_Already_Taken, .Exists, .Processes)
 	part_of_another := RUNS
-	part_of_another.name_runs_once = true
+	part_of_another.name_is_a_part = true
 	part_of_another.name_runs = .Asked_By_Another
 	expect(t, part_of_another, .Name_Already_Taken, .Exists, .Processes)
 	// A sender that no longer runs learns nothing of the process of the
@@ -118,19 +118,17 @@ a_start_of_a_start_policy_is_refused_by_its_facts :: proc(t: ^testing.T) {
 }
 
 // The process of the name that a Start finds, by who asked for it and by
-// whether the name runs once on the machine (a part of the system, or a
-// module that declares One_On_The_Machine, as remote). Refused first: the
-// sender asked for it (a start policy that asks twice), and a name that
-// runs once that another asker asked for (the remote of the menu). Then
-// the starts: a console that the menu started, or that a stopped start
-// policy asked for, does not keep the rescue from its own console; and no
-// process of the name.
+// whether the name is a part of the system. Refused first: the sender
+// asked for it (a start policy that asks twice), and a part that another
+// asker asked for (one process of a part). Then the starts: a console that
+// the menu started, or that a stopped start policy asked for, does not
+// keep the rescue from its own console; and no process of the name.
 @(test)
 a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
 	Case :: struct {
-		runs:      Name_Runs,
-		runs_once: bool,
-		outcome:   call_outcome.Call_Outcome,
+		runs:    Name_Runs,
+		is_part: bool,
+		outcome: call_outcome.Call_Outcome,
 	}
 	cases := [?]Case {
 		{.Asked_By_The_Sender, false, .Name_Already_Taken},
@@ -143,9 +141,9 @@ a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
 	for item in cases {
 		facts := RUNS
 		facts.name_runs = item.runs
-		facts.name_runs_once = item.runs_once
+		facts.name_is_a_part = item.is_part
 		outcome, refusal := start_refusal(facts)
-		testing.expectf(t, outcome == item.outcome, "%v, runs once %v: %v", item.runs, item.runs_once, outcome)
+		testing.expectf(t, outcome == item.outcome, "%v, part %v: %v", item.runs, item.is_part, outcome)
 		if item.outcome == .Succeeded {
 			testing.expect_value(t, refusal, [7]u64{})
 		} else {
@@ -164,32 +162,101 @@ a_start_of_a_name_that_runs_is_refused_by_its_asker :: proc(t: ^testing.T) {
 	beside.name_runs = .Asked_By_Another
 	step = start_step(true, beside, &counts, true, "console")
 	testing.expect(t, step.outcome == .Succeeded && !step.lent_close && step.counted == &counts[0], "the start beside a console of the menu is refused")
+
+	// A start policy and the rule of a module that runs once: the remote of
+	// the menu refuses the row remote with the record of the rule, a remote
+	// that stops gives Busy, and a header that its border refused gives
+	// Data_Damaged; a name that is not in the image is left to start().
+	once := RUNS
+	once.processes = .One_On_The_Machine
+	once.once = .Runs
+	once.name_runs = .Asked_By_Another
+	outcome, refusal := start_refusal(once)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Name_Already_Taken)
+	testing.expect_value(t, refusal, errors.ring_fail(u32(root_ring.Root_Command.Start), .Exists, .Processes, 1, ONCE_REFUSAL_VALUE))
+	once.once = .Stops
+	outcome, _ = start_refusal(once)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Callee_Busy)
+	damaged := RUNS
+	damaged.processes_read = false
+	outcome, _ = start_refusal(damaged)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Data_Damaged)
+	damaged.name_in_image = false
+	outcome, _ = start_refusal(damaged)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
+}
+
+// Who asked for the processes of a name: a process of another name, a
+// stopped one and a terminal count for nothing; the sender counts over
+// another asker, in either order.
+@(test)
+the_asker_of_a_name_that_runs_is_read_from_the_table :: proc(t: ^testing.T) {
+	other_name := Name_Entry{same_name = false, running = true, asked_by_sender = true}
+	stopped := Name_Entry{same_name = true, running = false, asked_by_sender = true}
+	menu := Name_Entry{same_name = true, running = true}
+	own := Name_Entry{same_name = true, running = true, asked_by_sender = true}
+	testing.expect_value(t, name_runs_take(.Not_Running, other_name), Name_Runs.Not_Running)
+	testing.expect_value(t, name_runs_take(.Not_Running, stopped), Name_Runs.Not_Running)
+	testing.expect_value(t, name_runs_take(.Not_Running, menu), Name_Runs.Asked_By_Another)
+	testing.expect_value(t, name_runs_take(name_runs_take(.Not_Running, menu), own), Name_Runs.Asked_By_The_Sender)
+	testing.expect_value(t, name_runs_take(name_runs_take(.Not_Running, own), menu), Name_Runs.Asked_By_The_Sender)
+}
+
+// The processes of one file, as the rule of a module that runs once reads
+// the table. Counted for nothing: only a replay, a stopped process, a
+// process of another file. A process whose stop the root service asked
+// counts as Stops. A real process counts as Runs, also beside a replay and
+// beside one that stops, and under another name: the entry names the file.
+@(test)
+the_processes_of_a_file_are_read_from_the_table :: proc(t: ^testing.T) {
+	replay := Once_Entry{same_file = true, running = true, held_for_replay = true}
+	stopped := Once_Entry{same_file = true, running = false}
+	other_file := Once_Entry{same_file = false, running = true}
+	leftover := Once_Entry{same_file = true, running = true, stop_asked_by_root_service = true}
+	real := Once_Entry{same_file = true, running = true}
+	testing.expect_value(t, once_state_of(nil), Once_State.None_Runs)
+	testing.expect_value(t, once_state_of({replay}), Once_State.None_Runs)
+	testing.expect_value(t, once_state_of({stopped, other_file}), Once_State.None_Runs)
+	testing.expect_value(t, once_state_of({leftover}), Once_State.Stops)
+	testing.expect_value(t, once_state_of({real, replay}), Once_State.Runs)
+	testing.expect_value(t, once_state_of({replay, real}), Once_State.Runs)
+	testing.expect_value(t, once_state_of({leftover, real}), Once_State.Runs)
+	testing.expect_value(t, once_state_of({real, leftover}), Once_State.Runs)
 }
 
 // The processes byte at each start, from any asker. Refused first: a
-// header that its border refused, whatever runs; a module that runs once
-// while one process of it runs. Then the starts: a module that runs once
-// and does not run, and a module of any count, one process running or not.
+// header that its border refused, whatever runs and a replay too; a module
+// that runs once while a process of its file runs, with the record of the
+// rule, and while it stops, with Busy. Then the starts: a replay of a
+// module that runs once while it runs; a module that runs once and does
+// not run; a module of any count, whatever runs.
 @(test)
 a_second_start_of_a_module_that_runs_once_is_refused :: proc(t: ^testing.T) {
 	start := u32(root_ring.Root_Command.Start)
-	for one_runs in ([2]bool{false, true}) {
+	for once in Once_State {
 		for processes in module.Module_Processes {
-			outcome, refusal := processes_start_refusal(false, processes, one_runs)
-			testing.expect_value(t, outcome, call_outcome.Call_Outcome.Data_Damaged)
-			testing.expect_value(t, refusal, errors.ring_fail(start, .Damaged, .Modules, 1))
+			for replay in ([2]bool{false, true}) {
+				outcome, refusal := processes_start_refusal(false, processes, replay, once)
+				testing.expect_value(t, outcome, call_outcome.Call_Outcome.Data_Damaged)
+				testing.expect_value(t, refusal, errors.ring_fail(start, .Damaged, .Modules, 1))
+			}
 		}
 	}
-	outcome, refusal := processes_start_refusal(true, .One_On_The_Machine, true)
+	outcome, refusal := processes_start_refusal(true, .One_On_The_Machine, false, .Runs)
 	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Name_Already_Taken)
-	testing.expect_value(t, refusal, errors.ring_fail(start, .Exists, .Processes, 1))
-	for item in ([3]struct {
-			processes: module.Module_Processes,
-			one_runs:  bool,
-		}{{.One_On_The_Machine, false}, {.Any, false}, {.Any, true}}) {
-		outcome, refusal = processes_start_refusal(true, item.processes, item.one_runs)
-		testing.expectf(t, outcome == .Succeeded && refusal == {}, "%v: %v", item, outcome)
+	testing.expect_value(t, refusal, errors.ring_fail(start, .Exists, .Processes, 1, ONCE_REFUSAL_VALUE))
+	testing.expect(t, ONCE_REFUSAL_VALUE != 0, "the record of the rule is told from each other Exists of the processes")
+	outcome, refusal = processes_start_refusal(true, .One_On_The_Machine, false, .Stops)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Callee_Busy)
+	testing.expect_value(t, refusal, errors.ring_fail(start, .Busy, .Processes, 1, ONCE_REFUSAL_VALUE))
+	for once in Once_State {
+		outcome, refusal = processes_start_refusal(true, .One_On_The_Machine, true, once)
+		testing.expectf(t, outcome == .Succeeded && refusal == {}, "a replay beside %v: %v", once, outcome)
+		outcome, refusal = processes_start_refusal(true, .Any, false, once)
+		testing.expectf(t, outcome == .Succeeded && refusal == {}, "any count beside %v: %v", once, outcome)
 	}
+	outcome, refusal = processes_start_refusal(true, .One_On_The_Machine, false, .None_Runs)
+	testing.expect(t, outcome == .Succeeded && refusal == {})
 }
 
 // Machine_Usable: from a sender that no longer runs, in each stage, and a

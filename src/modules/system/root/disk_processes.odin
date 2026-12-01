@@ -37,6 +37,7 @@ import "modus:storage"
 import "modus:contract/root_ring"
 import "modus:system"
 import "modus:contract/value_kinds"
+import "internal:root/start_policy_rules"
 
 // The disk grant table of each principal. With no machine passphrase, no
 // key signs the table of principal 0: it lasts until the machine stops.
@@ -394,6 +395,16 @@ disk_process_run :: proc "contextless" (name: string, file: []u8, hash: [disk_pr
 	if .Store in disk_grants && storage_service == nil {
 		return root_ring.refuse(refusal, .Callee_Unavailable, kind, .Refused, .Services)
 	}
+	// A module that runs once on the machine, under any nickname: the rule
+	// of a start from the boot image, by the hash of the file.
+	processes, processes_read := module.module_processes_of(file)
+	if outcome, once_refusal := start_policy_rules.processes_start_refusal(processes_read, processes, false, once_state_of_file(hash)); outcome != .Succeeded {
+		// The record names the command of this start: Start_From_Disk.
+		record := errors.completion_record(once_refusal)
+		record.operation = i64(kind)
+		refusal^ = transmute([7]u64)record
+		return outcome
+	}
 	slot: ^Started
 	for &item in started {
 		if place_is_free(&item) {
@@ -411,6 +422,7 @@ disk_process_run :: proc "contextless" (name: string, file: []u8, hash: [disk_pr
 	copy(slot.name[:len(slot.name) - 1], name)
 	slot.principal = principal
 	slot.from_disk = true
+	slot.runs_once = processes == .One_On_The_Machine
 	// Its start grant set is the grants of its row, and never a row of the tables of
 	// this service: it has no root ring, so it sends no root command
 	// (root_ring.ROOT_RING_GRANTS).

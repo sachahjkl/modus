@@ -25,7 +25,7 @@ Error :: enum u32 {
 	Bad_Record_Stream_Place = 13, // The place of a record output or a record input is not 0, nor `RECORD_STREAM_PLACE_SIZE` aligned bytes inside one segment that the loader can write and that is not `Read_Only_After_Load`; or it meets the own-hash place, a rebase location, an import slot or the place of another row.
 	Too_Many_Record_Streams = 14, // The table `Record_Outputs` or `Record_Inputs` has more than `RECORD_STREAM_INDEX_MOST` rows after the entry 0.
 	Unknown_Category = 15, // The category of the header names no member of `Module_Category`, or a subject bit names no member of `Subject`.
-	Unknown_Processes = 16, // The processes byte of the header names no member of `Module_Processes`.
+	Unknown_Processes = 16, // The processes byte of the header names no member of `Module_Processes`, or a file with no entry states `One_On_The_Machine`.
 }
 
 // read copies a T from file at offset. It gives zero when the range is not in file.
@@ -57,9 +57,7 @@ header :: proc "contextless" (file: []u8) -> (value: Header, error: Error) {
 		return {}, .Unknown_Machine
 	case !header_category_words_valid(file):
 		return {}, .Unknown_Category
-	case file[offset_of(Header, processes)] > u8(max(Module_Processes)):
-		// Read as a number, so a word that names no member is never held
-		// as the enum.
+	case !header_processes_word_valid(file, value.entry_export):
 		return {}, .Unknown_Processes
 	}
 	return value, .None
@@ -75,6 +73,16 @@ header_category_words_valid :: proc "contextless" (file: []u8) -> bool {
 	category_word := file[offset_of(Header, category)]
 	subject_word := u16(file[offset_of(Header, subjects)]) | u16(file[offset_of(Header, subjects) + 1]) << 8
 	return category_word <= u8(max(Module_Category)) && subject_word & ~SUBJECT_BITS == 0
+}
+
+// header_processes_word_valid is the border of the processes byte of a
+// header: it names a member, read as a number so a word that names no member
+// is never held as the enum, and a file with no entry, which never runs as a
+// process, states Any.
+@(private)
+header_processes_word_valid :: proc "contextless" (file: []u8, entry_export: u32) -> bool {
+	word := file[offset_of(Header, processes)]
+	return word <= u8(max(Module_Processes)) && (entry_export != 0 || word == u8(Module_Processes.Any))
 }
 
 // module_processes_of gives how many processes of a module file run on the

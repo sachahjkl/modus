@@ -14,7 +14,7 @@ Do not use: program, task, application, app.
 
 A module that runs once on the machine is a module whose description states `processes = .One_On_The_Machine`: at most one process of it runs at a time.
 
-Such a module holds one resource of the machine, as `remote` holds its UDP port. The root service reads the field from the header of the module file, and refuses a second start of the module, from any asker, while one process of it runs; a start policy reads such a row as present. Every other module states nothing, which is `.Any`: a principal opens as many consoles as it wants.
+Such a module holds one resource of the machine, as `remote` holds its UDP port. The root service reads the field from the header of the module file, refuses a second start of the same file, from any asker, while one process of it runs, and stops such a process before the rescue start policy starts. Every other module states nothing, which is `.Any`: a principal opens as many consoles as it wants.
 
 The design: `src/md/features/start_policy.md`, "A module that runs once on the machine"; `docs/MODULE_CONTRACT.md`, "Processes".
 

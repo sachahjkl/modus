@@ -4,7 +4,6 @@ package start_list
 
 import "base:intrinsics"
 import "core:testing"
-import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import "modus:contract/memory_screen"
 import "modus:contract/module"
@@ -927,15 +926,4 @@ the_rows_of_a_list_are_read_without_its_wirings :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, List_Problem.Name_Twice)
 	testing.expect_value(t, place, 2)
 	testing.expect_value(t, list.row_count, 0)
-}
-
-// The outcome of the Start of a row that runs already: only
-// Name_Already_Taken makes the row present. Each other refusal, the
-// refusals that name no process first, is a row that did not start, and a
-// row that started is no row that ran before.
-@(test)
-a_row_that_runs_already_is_present :: proc(t: ^testing.T) {
-	for outcome in call_outcome.Call_Outcome {
-		testing.expectf(t, start_runs_already(outcome) == (outcome == .Name_Already_Taken), "the outcome %v", outcome)
-	}
 }

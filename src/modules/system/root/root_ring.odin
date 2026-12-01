@@ -482,7 +482,12 @@ start_command :: proc "contextless" (item: ^Started, record: ring.Record, name: 
 stop_command :: proc "contextless" (item: ^Started, name: string, values: ^[7]u64) -> call_outcome.Call_Outcome {
 	kind := u32(root_ring.Root_Command.Stop)
 	for &other in started {
-		if .Start_Policy in item.start_grant_set.grants && !other.asked_by_start_policy {
+		// A start policy stops only a process that it asked for: one whose
+		// handle it holds, a part too, whose procedure names no asker. The
+		// launch of a start policy takes each handle number from the rows, so
+		// a process that a start policy before it left past the hang bound
+		// is never one of them.
+		if .Start_Policy in item.start_grant_set.grants && (!other.asked_by_start_policy || item != start_policy_process || start_policy_handle_of(&other) == 0) {
 			continue
 		}
 		if other.process != 0 && other.process != display_holder && !other.is_terminal && system.name_of(other.name[:]) == name {
