@@ -300,6 +300,27 @@ read_entry :: proc "contextless" (bytes: []u8, node_count: u32, entry_index: u32
 	return entry
 }
 
+// object_pages_total gives the pages of page_size bytes that a copy of each
+// object of the tree takes, each object in its own run of pages and an empty
+// object in one page: the ceiling of a pool that holds a copy of each object at
+// once. A tree that validate refuses, or a page size of 0, gives 0.
+object_pages_total :: proc "contextless" (bytes: []u8, page_size: u64) -> u64 {
+	header, problem := validate(bytes)
+	if problem != .None || page_size == 0 {
+		return 0
+	}
+	total := u64(0)
+	for entry_index in 0 ..< header.entry_count {
+		entry := read_entry(bytes, header.node_count, entry_index)
+		kind, kind_known := entry_kind_of_word(u64(entry.kind))
+		if !kind_known || kind != .Object {
+			continue
+		}
+		total += max(1, entry.size / page_size + (entry.size % page_size != 0 ? 1 : 0))
+	}
+	return total
+}
+
 // name_pool_offset gives the start of the name pool inside a validated buffer.
 @(private = "file")
 name_pool_offset :: proc "contextless" (header: Header) -> int {

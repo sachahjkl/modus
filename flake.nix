@@ -327,7 +327,6 @@
       MODUS_LINUX_KERNEL_IMAGE = "${pkgs.linux}/bzImage";
       MODUS_LINUX_GUEST_BUSYBOX = "${pkgs.pkgsStatic.busybox}/bin/busybox";
       MODUS_LINUX_GUEST_MODULES = "${linuxGuestModules}";
-      MODUS_FREEDOOM_WAD = "${pkgs.freedoom}/share/games/doom/freedoom1.wad";
     };
 
     # The kernel of Nixpkgs builds the virtio transport, its ring, the
@@ -352,10 +351,13 @@
     sourcePins = import ./tools/modustool/pins/pins_reader.nix {} ./pins.lex;
 
     # The folders of the store of the outside sources, for the tool: each
-    # shell and the check set them.
+    # shell and the check set them. The game data of doom is one of them: the
+    # main and release boot images hold freedoom1.wad of Freedoom Phase 1 in
+    # the image tree (src/md/features/doom.md).
     outsideSources = {
       CHIBICC_SOURCE = "${chibiccSource}";
       DOOMGENERIC_SOURCE = "${doomgenericSource}";
+      MODUS_FREEDOOM_WAD = "${pkgs.freedoom}/share/games/doom/freedoom1.wad";
     };
 
     # The C programs of others that the host test of src/outside/c_programs

@@ -185,6 +185,10 @@ storage_image_tree_init :: proc "contextless" (ctx: ^system.Context) {
 	}
 	storage_image_tree = manifest_bytes
 	storage_image_tree_header = header
+	// Computed: the public pool can hold a copy of each object of the image
+	// tree at once, so its ceiling is the pages of those objects. A fixed
+	// ceiling refused the largest object of the tree, the WAD of doom.
+	storage_object_cache.config.machine_budget_pages = image_tree.object_pages_total(manifest_bytes, object_cache.PAGE_SIZE)
 	readiness.image_tree_ready = true
 	system.log_fact(.Info, Image_Tree_Ready{nodes = u64(header.node_count), entries = u64(header.entry_count)})
 }

@@ -8,6 +8,10 @@ import "modus:contract/value_kinds"
 REASON_FIELD_BYTES :: 40
 STATE_FIELD_BYTES :: 16
 LOG_LINE_FIELD_BYTES :: 96
+RESULT_FIELD_BYTES :: 16
+// Plan value: the longest WAD name that doom chooses is the path
+// freedoom/freedoom1.wad, 22 bytes, with room for its trailing zero.
+WAD_NAME_FIELD_BYTES :: 32
 
 // The module loaded its WAD and presented its first game frame.
 @(log_fact = "doom: ok, {width}x{height} window, {wad_size} WAD")
@@ -17,9 +21,28 @@ Running :: struct {
 	wad_size: value_kinds.Size_In_Bytes,
 }
 
-// No WAD object was found in the process private store.
-@(log_fact = "doom: no WAD file in the private store")
+// No WAD object was found in the private store or in the tree freedoom.
+@(log_fact = "doom: no WAD file in the private store or in the image")
 Wad_Missing :: struct {}
+
+// The WAD that the engine reads: an object of the private store, or the
+// shipped WAD of the image.
+@(log_fact = "doom: WAD {name}, {size}")
+Wad_Chosen :: struct {
+	size: value_kinds.Size_In_Bytes,
+	name: [32]u8,
+}
+
+// The storage service did not map the shipped WAD of the tree freedoom.
+@(log_fact = "doom: the shipped WAD is not mapped: status {status}, {result}")
+Shipped_Wad_Not_Mapped :: struct {
+	status: u64,
+	result: [16]u8,
+}
+
+// The shipped object of the tree freedoom does not start with an IWAD header.
+@(log_fact = "doom: the shipped WAD is not an IWAD")
+Wad_Not_An_Iwad :: struct {}
 
 // Reading the WAD from the private store failed.
 @(log_fact = "doom: WAD read failed with status {status}")

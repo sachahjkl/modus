@@ -485,3 +485,37 @@ empty_tree_zero_byte_objects_subtrees_ambiguity_and_hash_pins :: proc(t: ^testin
 	_, past_ok := node_entry_at(manifest, pt_node, 2)
 	testing.expect(t, !past_ok)
 }
+
+// The pages of the copies of the objects of a tree: an empty object takes one
+// page, an object one byte past a page takes two, a subtree takes none, and a
+// damaged tree or a page size of 0 gives nothing.
+@(test)
+object_pages_total_counts_each_object_in_its_own_pages :: proc(t: ^testing.T) {
+	nodes_scratch: [16]Draft_Node
+	entries_scratch: [16]Draft_Entry
+	out: [4096]u8
+
+	empty_len, empty_problem := encode_from_objects(nil, nodes_scratch[:], entries_scratch[:], out[:])
+	testing.expect_value(t, empty_problem, Problem.None)
+	testing.expect_value(t, object_pages_total(out[:empty_len], 4096), u64(0))
+
+	specs := [5]Object_Spec {
+		{path = "freedoom/freedoom1.wad", image_entry_index = 0, size = 4097, hash = sample_hash(1)},
+		{path = "freedoom/LICENSE", image_entry_index = 1, size = 1, hash = sample_hash(2)},
+		{path = "fonts/empty", image_entry_index = 2, size = 0, hash = sample_hash(3)},
+		{path = "fonts/page", image_entry_index = 3, size = 4096, hash = sample_hash(4)},
+		{path = "manual/pages", image_entry_index = 4, size = 8193, hash = sample_hash(5)},
+	}
+	written, problem := encode_from_objects(specs[:], nodes_scratch[:], entries_scratch[:], out[:])
+	testing.expect_value(t, problem, Problem.None)
+	tree := out[:written]
+	testing.expect_value(t, object_pages_total(tree, 4096), u64(2 + 1 + 1 + 1 + 3))
+	testing.expect_value(t, object_pages_total(tree, 0), u64(0))
+	testing.expect_value(t, object_pages_total(tree, 1), u64(4097 + 1 + 1 + 4096 + 8193))
+	testing.expect_value(t, object_pages_total(tree[:written - 1], 4096), u64(0))
+	testing.expect_value(t, object_pages_total(nil, 4096), u64(0))
+	damaged: [4096]u8
+	copy(damaged[:], tree)
+	damaged[0] ~= 0xFF
+	testing.expect_value(t, object_pages_total(damaged[:written], 4096), u64(0))
+}

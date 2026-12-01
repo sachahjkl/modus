@@ -163,13 +163,24 @@ build_modules :: proc(needed_volumes: []string = nil, filter_for_volumes := fals
 		append(&all_resources, default_plan_resource)
 		append(&all_resources, test_plan_resource)
 	}
+	// The game data of doom: about 29 MB, so only the images in which a
+	// principal starts doom hold it, the main image and the release image
+	// (freedoom.odin).
+	main_resources := all_resources[:]
+	if need_main || need_release {
+		freedoom_wad, freedoom_license := resources.freedoom_resources() or_return
+		with_freedoom := make([dynamic]resources.Resource_File, 0, len(all_resources) + 2, context.temp_allocator)
+		append(&with_freedoom, ..all_resources[:])
+		append(&with_freedoom, freedoom_wad, freedoom_license)
+		main_resources = with_freedoom[:]
+	}
 	step_started = time.tick_now()
 	// The start policy reads a list and asks for the starts, and nothing
 	// more: its source is checked before any image holds it.
 	start_policy_source_check() or_return
 	images_built := true
 	if images_built && need_main {
-		images_built = build_boot_image(BOOT_IMAGE, "", all_resources[:])
+		images_built = build_boot_image(BOOT_IMAGE, "", main_resources)
 	}
 	if images_built && need_fails {
 		images_built = build_boot_image(BOOT_IMAGE_FAILS, foundation.START_POLICY_MODULE, all_resources[:])
@@ -198,7 +209,7 @@ build_modules :: proc(needed_volumes: []string = nil, filter_for_volumes := fals
 		images_built = build_boot_image(BOOT_IMAGE_MEASURE, "", measure_resources[:])
 	}
 	if images_built && need_release {
-		images_built = need_main ? release_boot_image_write() : release_boot_image_write_direct(all_resources[:])
+		images_built = need_main ? release_boot_image_write() : release_boot_image_write_direct(main_resources)
 	}
 	if images_built && need_console {
 		images_built = need_main ? qemu_console_boot_image_write() : qemu_console_boot_image_write_direct()

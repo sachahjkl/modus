@@ -99,7 +99,7 @@ Instead, keeping the 36 kernel operations unchanged:
 
 `storage` splits cached read-only memory objects into two isolated pools:
 
-- **Public system objects** (image tree and machine-wide public system trees): paid from the dedicated machine-object budget. Unprivileged callers cannot evict public system objects.
+- **Public system objects** (image tree and machine-wide public system trees): paid from the dedicated machine-object budget. Unprivileged callers cannot evict public system objects. The ceiling of this pool is computed when `storage` reads the image tree: the pages of every object of the tree, so the pool holds a copy of each at once. A fixed ceiling of 16 MiB refused the 29 MB WAD of `doom` ([doom.md](doom.md)).
 - **Per-principal private disk objects:** keyed by `(store_index, hash)` and never deduplicated across principals or unrelated stores ([store_encryption.md](store_encryption.md)). Each principal and connection is bounded by a per-principal quota and a machine ceiling from the plan of principal 0.
 
 **Non-crashing eviction:** under cache pressure, `storage` evicts only entries whose `Handle_State.holdings == 1` (only `storage` holds a handle, and no client holds or maps the object). `storage` never calls `Handle_Revoke` to reclaim memory from an active mapping, because revoking an active mapping faults the reader.

@@ -7,13 +7,15 @@
 // stereo DMX sound mixing.
 //
 // **Start**: `start("doom")` in the console, or from the desktop start menu.
-// Place an IWAD (`freedoom1.wad`, `doom1.wad`, `doom.wad`, `freedoom2.wad`, or
-// `doom2.wad`) in the private store `doom`.
+// The image ships Freedoom Phase 1 in the tree `freedoom`. An IWAD that the
+// principal places in the private store `doom` (`freedoom1.wad`, `doom1.wad`,
+// `doom.wad`, `freedoom2.wad`, or `doom2.wad`) wins over it.
 package doom
 
 import "modus:contract/call_outcome"
 import "modus:contract/enum_word"
 import "modus:contract/errors"
+import "modus:contract/storage_object"
 import "modus:contract/storage_status"
 import "modus:contract/value_kinds"
 import "modus:display"
@@ -84,6 +86,7 @@ Doom_State :: struct {
 	window:              display.Window,
 	store:               storage.Client,
 	store_open:          bool,
+	shipped_wad:         storage.Mapped_Object,
 	arena:               system.Arena,
 	sound:               Sound_Output,
 	keys:                Key_Queue,
@@ -108,6 +111,15 @@ WAD_CANDIDATES := [?]cstring{
 	"freedoom2.wad",
 	"doom2.wad",
 }
+
+// The WAD that the image ships, in the read-only tree that the start grant set
+// of doom grants (src/md/features/doom.md, "The game data that ships:
+// Freedoom Phase 1").
+SHIPPED_WAD_PATH :: "freedoom/freedoom1.wad"
+
+// The name of the shipped WAD for the engine, which compares it with the last
+// part of the path of its IWAD.
+SHIPPED_WAD_ENGINE_NAME: cstring : "freedoom1.wad"
 
 @(private = "file")
 doom_step_result_of_word :: proc "contextless" (word: i32) -> (result: Doom_Step_Result, ok: bool) {
@@ -402,6 +414,8 @@ wad_load_from_store :: proc "contextless" (s: ^Doom_State) -> (name: cstring, by
 		if size_status == .Absent {
 			continue
 		}
+		// A store that does not answer (no data disk) or a damaged object
+		// leaves the shipped WAD as the choice.
 		if size_status != .Ok || obj_size <= 0 {
 			system.log_fact(.Warning, Wad_Read_Failed{status = u64(size_status)})
 			return nil, nil, 0, false
@@ -427,6 +441,42 @@ wad_load_from_store :: proc "contextless" (s: ^Doom_State) -> (name: cstring, by
 		return candidate, dst, total, true
 	}
 	return nil, nil, 0, false
+}
+
+@(private = "file")
+map_object_result_text :: proc "contextless" (result: storage_object.Map_Object_Result) -> string {
+	switch result {
+	case .Mapped:        return "mapped"
+	case .Not_Found:     return "not found"
+	case .Ambiguous:     return "ambiguous"
+	case .Hash_Mismatch: return "hash mismatch"
+	case .Path_Refused:  return "path refused"
+	case .Quota_Full:    return "quota full"
+	case .Damaged:       return "damaged"
+	case .Unavailable:   return "unavailable"
+	}
+	return "unknown"
+}
+
+// wad_map_shipped maps the WAD of the image read-only. The engine reads it in
+// place and never writes into it, so no copy is made.
+@(private = "file")
+wad_map_shipped :: proc "contextless" (s: ^Doom_State) -> (bytes: [^]u8, size: u64, found: bool) {
+	if !s.store_open {
+		return nil, 0, false
+	}
+	mapped, answer, map_status, _ := storage.map_object(&s.store, SHIPPED_WAD_PATH)
+	if map_status != .Ok {
+		system.log_fact(.Warning, Shipped_Wad_Not_Mapped{status = u64(map_status), result = value_kinds.text_field(map_object_result_text(answer.result), RESULT_FIELD_BYTES)})
+		return nil, 0, false
+	}
+	if !wad_header_is_iwad(mapped.bytes) {
+		storage.mapped_object_close(&mapped)
+		system.log_fact(.Warning, Wad_Not_An_Iwad{})
+		return nil, 0, false
+	}
+	s.shipped_wad = mapped
+	return raw_data(mapped.bytes), u64(len(mapped.bytes)), true
 }
 
 @(private = "file")
@@ -475,10 +525,17 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 
 	wad_name, wad_bytes, wad_size, wad_found := wad_load_from_store(&state)
+	wad_path := cstring_to_string(wad_name)
+	if !wad_found {
+		wad_bytes, wad_size, wad_found = wad_map_shipped(&state)
+		wad_name = SHIPPED_WAD_ENGINE_NAME
+		wad_path = SHIPPED_WAD_PATH
+	}
 	if !wad_found {
 		show_missing_wad_screen(&state)
 	}
 	state.wad_size = wad_size
+	system.log_fact(.Info, Wad_Chosen{size = value_kinds.Size_In_Bytes(wad_size), name = value_kinds.text_field(wad_path, WAD_NAME_FIELD_BYTES)})
 
 	host := Doom_Host {
 		alloc               = host_alloc,

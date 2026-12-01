@@ -45,7 +45,8 @@ PRIVATE_CACHE_CAPACITY :: 256
 PIN_CAPACITY :: 512
 
 // Plan value: default dedicated page budget for Public_System objects (16 MiB),
-// covering font outlines, pointer themes, and manual link pages.
+// until the storage service reads its image tree. The storage service then
+// computes the budget: the pages of every object of the tree.
 DEFAULT_MACHINE_BUDGET_PAGES :: u64(4096)
 
 // Plan value: default machine-wide ceiling for Private_Principal cached pages

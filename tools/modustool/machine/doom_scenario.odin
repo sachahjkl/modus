@@ -7,55 +7,33 @@ import "core:strings"
 import "modustool:build"
 import "modustool:checks"
 import "modustool:foundation"
+import "modustool:resources"
 
 // Native Doom (`doomgeneric`) machine test (src/md/features/doom.md):
-// pre-populates the private store `doom` on the data disk with `freedoom1.wad`
-// from `MODUS_FREEDOOM_WAD`, boots QEMU with virtio-sound-pci, starts `doom`,
-// verifies rendering on the title screen, enters E1M1, holds forward movement
-// and fire across 35 Hz tics via qmp_key_state_command (`Key_Down`/`Key_Up`),
-// verifies live frame changes across title -> E1M1 -> moved screenshots, tests
-// opt-in pointer lock acquisition and Super release, and prints measured FPS.
+// boots QEMU with virtio-sound-pci and a new, empty data disk, so the private
+// store `doom` holds no WAD; starts `doom` from the start menu; checks that
+// `doom` chooses the shipped WAD of the image tree and renders the title
+// screen; enters E1M1, holds forward movement and fire across 35 Hz tics via
+// qmp_key_state_command (`Key_Down`/`Key_Up`), verifies live frame changes
+// across title -> E1M1 -> moved screenshots, tests opt-in pointer lock
+// acquisition and Super release, and prints measured FPS.
 
 TEST_OUTPUT_DOOM :: foundation.BUILD_FOLDER + "/test_output_doom.txt"
-TEST_DISK_DOOM :: foundation.BUILD_FOLDER + "/test_disk_doom.img"
-
-// Environment variable set by flake.nix pointing to Freedoom Phase 1 IWAD.
-FREEDOOM_WAD_VARIABLE :: "MODUS_FREEDOOM_WAD"
-
-// Plan value: matches the store_blocks term of `doom` in start_grant_sets.odin.
-DOOM_STORE_BLOCKS :: 12000
 
 // PNG header magic for verifying saved screenshots.
 @(private = "file", rodata)
 PNG_SIGNATURE := [8]u8{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
 
 doom_tests_run :: proc(part: ^Test_Part_Run) -> bool {
-	wad_path := os.get_env(FREEDOOM_WAD_VARIABLE, context.temp_allocator)
-	if wad_path == "" {
-		fmt.eprintfln("modustool: the test part doom needs the variable %s: run the tool in a shell of the flake (src/md/features/doom.md)", FREEDOOM_WAD_VARIABLE)
-		return false
-	}
-	wad_bytes, wad_err := os.read_entire_file(wad_path, context.temp_allocator)
-	if wad_err != nil || len(wad_bytes) < 12 || string(wad_bytes[:4]) != "IWAD" {
-		fmt.eprintfln("modustool: cannot read IWAD %s: %v", wad_path, wad_err)
-		return false
-	}
-	objects := [?]build.Module_File{{"freedoom1.wad", wad_bytes}}
-	image := build.data_disk_encode({name = "doom", limit = DOOM_STORE_BLOCKS, objects = objects[:]}, build.DATA_DISK_SIZE) or_return
-	defer delete(image)
-	if write_err := os.write_entire_file(TEST_DISK_DOOM, image); write_err != nil {
-		fmt.eprintfln("modustool: cannot write %s: %v", TEST_DISK_DOOM, write_err)
-		return false
-	}
-	fmt.printfln("modustool: %s: the store doom holds freedoom1.wad, %d bytes", TEST_DISK_DOOM, len(wad_bytes))
-
 	sound_file := machine_file(TEST_OUTPUT_DOOM, SOUND_OUTPUT_SUFFIX)
 	_ = os.remove(sound_file)
 
 	steps := [?]Step {
-		{kind = .Wait, text = "storage: ok, generation 2: 1 stores, 1 objects", any_order = true},
+		// The data disk of the part is new: no store holds a WAD.
+		{kind = .Wait, text = "storage: ok, a new disk: ", any_order = true},
 		{kind = .Wait, text = "display: console" + WINDOW_TAKEN, any_order = true},
 		{kind = .Launch, text = "doom"},
+		{kind = .Wait, text = "doom: WAD " + resources.FREEDOOM_WAD_OBJECT + ", ", any_order = true},
 		{kind = .Wait, text = "doom: sound stream started; latency ", any_order = true},
 		{kind = .Wait, text = "doom: ok, 640x400 window, ", any_order = true},
 		{kind = .Wait, text = "display: doom" + WINDOW_TAKEN, any_order = true},
@@ -85,7 +63,7 @@ doom_tests_run :: proc(part: ^Test_Part_Run) -> bool {
 		{kind = .Wait, text = "kernel: the machine stops with code 0"},
 	}
 
-	if !machine_test(part, steps[:], {volume = build.BOOT_VOLUME, output = TEST_OUTPUT_DOOM, exit_status = build.MACHINE_STOP_OK, data_disk = TEST_DISK_DOOM, sound_device = true}) {
+	if !machine_test(part, steps[:], {volume = build.BOOT_VOLUME, output = TEST_OUTPUT_DOOM, exit_status = build.MACHINE_STOP_OK, sound_device = true}) {
 		return false
 	}
 

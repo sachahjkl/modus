@@ -556,6 +556,19 @@ reuse_works_read :: proc(problems: ^[dynamic]string) -> []Reused_Work {
 		missing(problems, resources.SPLEEN_LICENSE_FILE, "Spleen 8x16")
 	}
 
+	// Freedoom Phase 1, the game data of doom in the main and release boot
+	// images. The WAD comes from Nixpkgs; its notice is the record.
+	if text, ok := foundation.read_text_file_quiet(resources.FREEDOOM_LICENSE_FILE); ok {
+		append(&works, Reused_Work {
+			what         = "Freedoom Phase 1",
+			place        = resources.FREEDOOM_LICENSE_FILE,
+			license      = line_after(text, SPDX_IDENTIFIER_LINE_START),
+			license_file = resources.FREEDOOM_LICENSE_FILE,
+		})
+	} else {
+		missing(problems, resources.FREEDOOM_LICENSE_FILE, "Freedoom Phase 1")
+	}
+
 	// Each pointer theme that the build makes and that is not under the
 	// license of the repository. Its manifest is its notice.
 	for theme in resources.pointer_theme_builds {
