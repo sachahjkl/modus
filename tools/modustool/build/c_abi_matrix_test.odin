@@ -112,7 +112,7 @@ c_abi_clang_build :: proc(work: string) -> (file: []u8, ok: bool) {
 			text       = "A procedure of the matrix of the classes of arguments.",
 		}
 	}
-	description := Module_Description {
+	description := Source_Description {
 		about   = "The matrix of the classes of arguments, built by clang.",
 		text    = "The matrix of the classes of arguments, built by clang.",
 		exports = exports,
