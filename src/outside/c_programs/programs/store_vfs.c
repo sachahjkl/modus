@@ -46,11 +46,12 @@ static int access_of_word(int word, Store_Vfs_Access *access) {
 }
 
 void store_vfs_store_attach(Store_Vfs_Store *store, Store_Vfs_Slot *slots, uint64_t slot_count, unsigned char *data,
-                            unsigned long long random_seed) {
+                            uint64_t data_count, unsigned long long random_seed) {
   memset(store, 0, sizeof *store);
   store->slots = slots;
   store->slot_count = slot_count;
   store->data = data;
+  store->data_count = data_count;
   for (uint64_t index = 0; index < slot_count; index++) {
     slots[index].writer_lock_level = STORE_VFS_LOCK_NONE;
     slots[index].open_count = 0;
@@ -63,18 +64,37 @@ void store_vfs_store_attach(Store_Vfs_Store *store, Store_Vfs_Slot *slots, uint6
 
 static Store_Vfs_Store *store_of(sqlite3_vfs *vfs) { return (Store_Vfs_Store *)vfs->pAppData; }
 
-static unsigned char *bytes_of(Store_Vfs_Store *store, Store_Vfs_Slot *slot) { return store->data + slot->offset; }
+// The bytes of a file, read once from its row and checked: they lie inside
+// the data, and the size lies inside the capacity.
+typedef struct Slot_Extent {
+  unsigned char *bytes;
+  sqlite3_int64 capacity;
+  sqlite3_int64 size;
+} Slot_Extent;
+
+static int slot_extent(Store_Vfs_Store *store, const Store_Vfs_Slot *slot, Slot_Extent *extent) {
+  Store_Vfs_Slot copy = store_vfs_slot_read(slot);
+  if (copy.offset > store->data_count || copy.capacity < 0 ||
+      (uint64_t)copy.capacity > store->data_count - copy.offset || copy.size < 0 || copy.size > copy.capacity)
+    return 0;
+  extent->bytes = store->data + copy.offset;
+  extent->capacity = copy.capacity;
+  extent->size = copy.size;
+  return 1;
+}
 
 static Store_Vfs_Slot *slot_named(Store_Vfs_Store *store, const char *name) {
-  for (uint64_t index = 0; index < store->slot_count; index++)
-    if (store->slots[index].exists && strcmp(store->slots[index].name, name) == 0)
+  for (uint64_t index = 0; index < store->slot_count; index++) {
+    Store_Vfs_Slot copy = store_vfs_slot_read(&store->slots[index]);
+    if (copy.exists && strncmp(copy.name, name, STORE_VFS_NAME_LIMIT) == 0)
       return &store->slots[index];
+  }
   return 0;
 }
 
 static Store_Vfs_Slot *free_slot(Store_Vfs_Store *store) {
   for (uint64_t index = 0; index < store->slot_count; index++)
-    if (!store->slots[index].exists)
+    if (!store_vfs_slot_read(&store->slots[index]).exists)
       return &store->slots[index];
   return 0;
 }
@@ -82,8 +102,9 @@ static Store_Vfs_Slot *free_slot(Store_Vfs_Store *store) {
 // A deleted file leaves zeros: the bytes of the store are a function of the
 // files that exist, so two runs give one image of the store.
 static void slot_clear(Store_Vfs_Store *store, Store_Vfs_Slot *slot) {
-  if (slot->size > 0)
-    memset(bytes_of(store, slot), 0, (size_t)slot->size);
+  Slot_Extent extent;
+  if (slot_extent(store, slot, &extent) && extent.size > 0)
+    memset(extent.bytes, 0, (size_t)extent.size);
   memset(slot->name, 0, sizeof slot->name);
   slot->size = 0;
   slot->exists = 0;
@@ -112,13 +133,13 @@ static int file_close(sqlite3_file *base) {
 // SQLite asks for zeros past the end of a file, and SQLITE_IOERR_SHORT_READ.
 static int file_read(sqlite3_file *base, void *destination, int amount, sqlite3_int64 offset) {
   Store_Vfs_File *file = file_of(base);
-  Store_Vfs_Slot *slot = file->slot;
-  if (amount < 0 || offset < 0 || !destination)
+  Slot_Extent extent;
+  if (amount < 0 || offset < 0 || !destination || !slot_extent(file->store, file->slot, &extent))
     return SQLITE_IOERR_READ;
-  sqlite3_int64 available = offset < slot->size ? slot->size - offset : 0;
+  sqlite3_int64 available = offset < extent.size ? extent.size - offset : 0;
   sqlite3_int64 taken = available < amount ? available : amount;
   if (taken > 0)
-    memcpy(destination, bytes_of(file->store, slot) + offset, (size_t)taken);
+    memcpy(destination, extent.bytes + offset, (size_t)taken);
   if (taken < amount) {
     memset((unsigned char *)destination + taken, 0, (size_t)(amount - taken));
     return SQLITE_IOERR_SHORT_READ;
@@ -128,32 +149,31 @@ static int file_read(sqlite3_file *base, void *destination, int amount, sqlite3_
 
 static int file_write(sqlite3_file *base, const void *source, int amount, sqlite3_int64 offset) {
   Store_Vfs_File *file = file_of(base);
-  Store_Vfs_Slot *slot = file->slot;
-  if (amount < 0 || offset < 0 || !source || file->read_only)
+  Slot_Extent extent;
+  if (amount < 0 || offset < 0 || !source || file->read_only || !slot_extent(file->store, file->slot, &extent))
     return SQLITE_IOERR_WRITE;
-  if (offset > slot->capacity || amount > slot->capacity - offset)
+  if (offset > extent.capacity || amount > extent.capacity - offset)
     return SQLITE_FULL;
-  unsigned char *bytes = bytes_of(file->store, slot);
   // The bytes between the end and the offset read as zeros, as in a file
   // that grows with a hole.
-  if (offset > slot->size) {
-    memset(bytes + slot->size, 0, (size_t)(offset - slot->size));
+  if (offset > extent.size) {
+    memset(extent.bytes + extent.size, 0, (size_t)(offset - extent.size));
   }
-  memcpy(bytes + offset, source, (size_t)amount);
-  if (offset + amount > slot->size)
-    slot->size = offset + amount;
+  memcpy(extent.bytes + offset, source, (size_t)amount);
+  if (offset + amount > extent.size)
+    file->slot->size = offset + amount;
   return SQLITE_OK;
 }
 
 static int file_truncate(sqlite3_file *base, sqlite3_int64 size) {
   Store_Vfs_File *file = file_of(base);
-  Store_Vfs_Slot *slot = file->slot;
-  if (size < 0 || file->read_only)
+  Slot_Extent extent;
+  if (size < 0 || file->read_only || !slot_extent(file->store, file->slot, &extent))
     return SQLITE_IOERR_TRUNCATE;
-  if (size > slot->capacity)
+  if (size > extent.capacity)
     return SQLITE_FULL;
-  unsigned char *bytes = bytes_of(file->store, slot);
-  sqlite3_int64 old_size = slot->size;
+  unsigned char *bytes = extent.bytes;
+  sqlite3_int64 old_size = extent.size;
   // The bytes past the new end read as zeros when the file grows again, and
   // the store keeps no copy of what the file dropped.
   if (size > old_size) {
@@ -161,7 +181,7 @@ static int file_truncate(sqlite3_file *base, sqlite3_int64 size) {
   } else if (size < old_size) {
     memset(bytes + size, 0, (size_t)(old_size - size));
   }
-  slot->size = size;
+  file->slot->size = size;
   return SQLITE_OK;
 }
 
@@ -174,9 +194,11 @@ static int file_sync(sqlite3_file *base, int flags) {
 }
 
 static int file_size(sqlite3_file *base, sqlite3_int64 *size) {
-  if (!size)
+  Store_Vfs_File *file = file_of(base);
+  Slot_Extent extent;
+  if (!size || !slot_extent(file->store, file->slot, &extent))
     return SQLITE_IOERR_READ;
-  *size = file_of(base)->slot->size;
+  *size = extent.size;
   return SQLITE_OK;
 }
 
@@ -378,10 +400,14 @@ static int vfs_access(sqlite3_vfs *vfs, const char *name, int word, int *result)
   Store_Vfs_Access access;
   if (!name || !result || !access_of_word(word, &access))
     return SQLITE_IOERR_ACCESS;
-  Store_Vfs_Slot *slot = slot_named(store_of(vfs), name);
+  Store_Vfs_Store *store = store_of(vfs);
+  Store_Vfs_Slot *slot = slot_named(store, name);
+  Slot_Extent extent;
+  if (slot && !slot_extent(store, slot, &extent))
+    return SQLITE_IOERR_ACCESS;
   switch (access) {
   case STORE_VFS_ACCESS_EXISTS:
-    *result = slot && slot->size > 0;
+    *result = slot && extent.size > 0;
     break;
   case STORE_VFS_ACCESS_READ_WRITE:
   case STORE_VFS_ACCESS_READ:

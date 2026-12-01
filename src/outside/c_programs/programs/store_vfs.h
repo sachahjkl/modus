@@ -56,10 +56,32 @@ _Static_assert(offsetof(Store_Vfs_Slot, exists) == 88U, "Store_Vfs_Slot exists")
 _Static_assert(offsetof(Store_Vfs_Slot, open_count) == 92U, "Store_Vfs_Slot open_count");
 _Static_assert(offsetof(Store_Vfs_Slot, writer) == 104U, "Store_Vfs_Slot writer");
 
+// Reads a row once, field by field: the caller can change its rows while a
+// run reads them, so a check and a use read one copy.
+static inline Store_Vfs_Slot store_vfs_slot_read(const Store_Vfs_Slot *slot) {
+  const volatile Store_Vfs_Slot *shared = slot;
+  Store_Vfs_Slot copy;
+  for (int index = 0; index < STORE_VFS_NAME_LIMIT; index++)
+    copy.name[index] = shared->name[index];
+  copy.offset = shared->offset;
+  copy.capacity = shared->capacity;
+  copy.size = shared->size;
+  copy.exists = shared->exists;
+  copy.writer_lock_level = shared->writer_lock_level;
+  copy.reserved[0] = 0;
+  copy.reserved[1] = 0;
+  copy.open_count = shared->open_count;
+  copy.shared_count = shared->shared_count;
+  copy.reserved_after_counts = 0;
+  copy.writer = shared->writer;
+  return copy;
+}
+
 typedef struct Store_Vfs_Store {
   Store_Vfs_Slot *slots;
   uint64_t slot_count;
   unsigned char *data;
+  uint64_t data_count;
   unsigned int temporary_count;
   uint64_t file_count; // The number of the last file that an open made.
   unsigned long long random_state;
@@ -80,8 +102,10 @@ struct Store_Vfs_File {
 // open at the start of a run: the open counts, the shared counts and the
 // writer of each row become 0. A file that SQLite creates takes the first
 // free slot, so the first row is the one of the main database.
+// Each operation of a file reads the offset, the capacity and the size of
+// its row once and checks them against data_count before it touches a byte.
 void store_vfs_store_attach(Store_Vfs_Store *store, Store_Vfs_Slot *slots, uint64_t slot_count, unsigned char *data,
-                            unsigned long long random_seed);
+                            uint64_t data_count, unsigned long long random_seed);
 
 // Fills a VFS whose files are the slots of the store.
 sqlite3_vfs *store_vfs_make(sqlite3_vfs *vfs, Store_Vfs_Store *store, const char *name);

@@ -34,6 +34,7 @@ typedef struct Modus_Heap {
   size_t peak_bytes;             // The largest top seen.
   size_t refused_requests;       // Requests that the arena could not pay.
   size_t refused_releases;       // Releases of a pointer that is no block in use.
+  size_t damaged_links;          // Links of the free list that named no free block.
 } Modus_Heap;
 
 // The result of a check of the blocks of a heap.

@@ -9,7 +9,9 @@ import "core:fmt"
 import "core:hash"
 import "core:slice"
 import "core:strings"
+import "core:sync"
 import "core:testing"
+import "core:thread"
 import "modus:contract/errors"
 
 // ---- The codec over the configuration of zstd ------------------------------------------------
@@ -343,9 +345,14 @@ script_refuses_bad_programs_with_their_line :: proc(t: ^testing.T) {
 	answer := call(loaded, "call_script_run", word_of(bad_script), word_of(bytes_place(output)), word_of(bytes_place(output)), word_of(bytes_place(arena, len(arena))), word_of(rows_place(summary[:])))
 	expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 1)
 	testing.expect_value(t, answer.error.operation, 16)
-	answer = call(loaded, "call_script_run", text_word("print(1)"), word_of(bytes_place(output)), word_of(bytes_place(output)), word_of(bytes_place(arena, len(arena))), word_of(rows_place(summary[:0])))
+	diagnostic := make([]u8, 16, context.temp_allocator)
+	answer = call(loaded, "call_script_run", text_word("print(1)"), word_of(bytes_place(output)), word_of(bytes_place(diagnostic)), word_of(bytes_place(arena, len(arena))), word_of(rows_place(summary[:0])))
 	expect_refusal(t, answer, .Budget_Or_Capacity_Exhausted, .Too_Small, 5)
 	testing.expect_value(t, answer.error.unit, i64(errors.Unit.Records))
+	// An output and a diagnostic in the same bytes overlap.
+	answer = call(loaded, "call_script_run", text_word("print(1)"), word_of(bytes_place(output)), word_of(bytes_place(output)), word_of(bytes_place(arena, len(arena))), word_of(rows_place(summary[:])))
+	expect_refusal(t, answer, .Argument_Refused, .Overlap, 3)
+	testing.expect_value(t, answer.error.found, 2)
 }
 
 // ---- The store: the VFS of SQLite and the key-value store ------------------------------------
@@ -688,6 +695,39 @@ store_run_refuses_bad_slots_and_bad_steps_at_its_border :: proc(t: ^testing.T) {
 	result = store_run(fixture, program, outcome_room = 1)
 	expect_refusal(t, result.answer, .Budget_Or_Capacity_Exhausted, .Too_Small, 8)
 	testing.expect_value(t, fixture.slots[0].exists, 0)
+	// Places that overlap where the run writes one: the slots inside the
+	// data, where a write of a file would change the offset of a slot; the
+	// arena over the slots; the outcomes over the arena.
+	{
+		fixture = store_fixture(loaded, capacities[:])
+		inside := ([^]Store_Slot)(raw_data(fixture.data))[:2]
+		inside[0] = {capacity = 2048}
+		inside[1] = {offset = 2048, capacity = 2048}
+		program = program_make()
+		open(&program, 0, "main.db", SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+		write(&program, 0, 64, transmute([]u8)string("\xff\xff\xff\xff\xff\xff\xff\x7f"))
+		data_over_slots := fixture
+		data_over_slots.slots = inside
+		result = store_run(data_over_slots, program)
+		expect_refusal(t, result.answer, .Argument_Refused, .Overlap, 3)
+		testing.expect_value(t, result.answer.error.found, 2)
+		testing.expect_value(t, inside[1].offset, 2048)
+		arena_over_slots := fixture
+		arena_over_slots.arena = slice.reinterpret([]u8, fixture.slots)
+		result = store_run(arena_over_slots, program)
+		expect_refusal(t, result.answer, .Argument_Refused, .Overlap, 7)
+		testing.expect_value(t, result.answer.error.found, 2)
+		outcomes_over_arena := make([]Store_Outcome, 4, context.temp_allocator)
+		answer = call(loaded, "call_store_run", 1, word_of(rows_place(fixture.slots, 2)), word_of(bytes_place(fixture.data, len(fixture.data))), word_of(rows_place(program.steps[:], 2)), word_of(bytes_place(program.input[:], len(program.input))), word_of(bytes_place(nil)), word_of(bytes_place(slice.reinterpret([]u8, outcomes_over_arena), 0)), word_of(rows_place(outcomes_over_arena[1:])))
+		expect_refusal(t, answer, .Argument_Refused, .Overlap, 8)
+		testing.expect_value(t, answer.error.found, 7)
+		// Slots that hold more rows than their capacity.
+		over := rows_place(fixture.slots, 2)
+		over.count = 3
+		answer = call(loaded, "call_store_run", 1, word_of(over), word_of(bytes_place(fixture.data, len(fixture.data))), word_of(rows_place(empty.steps[:])), word_of(bytes_place(nil)), word_of(bytes_place(nil)), word_of(bytes_place(nil)), word_of(rows_place(outcomes[:])))
+		expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 2)
+		testing.expect_value(t, fixture.slots[0].exists, 0)
+	}
 	// No bound on the count of slots: nine slots of one byte past two.
 	many := [?]i64{2048, 2048, 1, 1, 1, 1, 1, 1, 1}
 	result = store_run(store_fixture(loaded, many[:]), empty)
@@ -1305,4 +1345,107 @@ kv_store_refuses_a_second_writer_a_full_store_and_a_damaged_file :: proc(t: ^tes
 	no_arena.arena = nil
 	status, _ = open_and_report(no_arena)
 	testing.expect_value(t, status, Kv_Status.No_Memory)
+}
+
+@(test)
+store_run_takes_the_last_handles_and_appends_after_the_rows_in_use :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	slots := [?]i64{64 * 1024, 64 * 1024, 64 * 1024}
+	fixture := store_fixture(loaded, slots[:])
+	program := program_make()
+	// The handles are one byte: 255 is the last of each kind.
+	opened := open(&program, 255, "plain", SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+	written := write(&program, 255, 0, transmute([]u8)string("last"))
+	size := file_step(&program, .File_Size, 255)
+	closed := file_step(&program, .File_Close, 255)
+	store_opened := kv_open_step(&program, 255)
+	kv_step(&program, .Kv_Begin, 255)
+	kv_step(&program, .Kv_Put, 255, 1, 2)
+	committed := kv_step(&program, .Kv_Commit, 255, -1)
+	got := kv_step(&program, .Kv_Get, 255, 1)
+	store_closed := kv_step(&program, .Kv_Close, 255)
+	// The outcomes go after the two rows that the place holds already.
+	outcomes := make([]Store_Outcome, 2 + len(program.steps), context.temp_allocator)
+	outcomes[0] = {code = 77}
+	outcomes[1] = {code = 78}
+	place := rows_place(outcomes, 2)
+	answer := call(loaded, "call_store_run", 1, word_of(rows_place(fixture.slots, 3)), word_of(bytes_place(fixture.data, len(fixture.data))), word_of(rows_place(program.steps[:], len(program.steps))), word_of(bytes_place(program.input[:], len(program.input))), word_of(bytes_place(nil)), word_of(bytes_place(fixture.arena, len(fixture.arena))), word_of(place))
+	if !expect_success(t, answer) {
+		return
+	}
+	testing.expect_value(t, place.count, u64(len(outcomes)))
+	testing.expect_value(t, outcomes[0].code, 77)
+	testing.expect_value(t, outcomes[1].code, 78)
+	o := outcomes[2:]
+	testing.expect_value(t, o[opened], Store_Outcome{code = SQLITE_OK, value = 1})
+	testing.expect_value(t, o[written].code, SQLITE_OK)
+	testing.expect_value(t, o[size].value, 4)
+	testing.expect_value(t, o[closed].code, SQLITE_OK)
+	testing.expect_value(t, Kv_Status(o[store_opened].code), Kv_Status.Ok)
+	testing.expect_value(t, Kv_Status(o[committed].code), Kv_Status.Ok)
+	testing.expect_value(t, o[got].value, 2)
+	testing.expect_value(t, Kv_Status(o[store_closed].code), Kv_Status.Ok)
+	// A table of outcomes with no room for the steps after its rows is refused.
+	full := rows_place(outcomes, len(outcomes) - 1)
+	answer = call(loaded, "call_store_run", 1, word_of(rows_place(fixture.slots, 3)), word_of(bytes_place(fixture.data, len(fixture.data))), word_of(rows_place(program.steps[:], len(program.steps))), word_of(bytes_place(program.input[:], len(program.input))), word_of(bytes_place(nil)), word_of(bytes_place(fixture.arena, len(fixture.arena))), word_of(full))
+	expect_refusal(t, answer, .Budget_Or_Capacity_Exhausted, .Too_Small, 8)
+	testing.expect_value(t, full.count, u64(len(outcomes) - 1))
+}
+
+// The test where a second thread changes the slots while a run reads and
+// writes the files: opt-in, since it measures nothing but runs for a while
+// (odin test -define:C_PROGRAMS_MUTATION_TEST=true).
+C_PROGRAMS_MUTATION_TEST :: #config(C_PROGRAMS_MUTATION_TEST, false)
+
+@(test)
+store_run_survives_slots_that_change_during_the_run :: proc(t: ^testing.T) {
+	when !C_PROGRAMS_MUTATION_TEST {
+		return
+	}
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	slots := [?]i64{4096, 4096}
+	fixture := store_fixture(loaded, slots[:])
+	program := program_make()
+	open(&program, 0, "main.db", SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE)
+	block := make([]u8, 512, context.temp_allocator)
+	for round in 0 ..< 2000 {
+		write(&program, 0, i64(round % 8) * 512, block)
+		file_step(&program, .File_Read, 0, i64(round % 8) * 512, 512)
+		file_step(&program, .File_Truncate, 0, i64(round % 4096))
+		file_step(&program, .File_Size, 0)
+	}
+	Mutation :: struct {
+		slot: ^Store_Slot,
+		stop: bool,
+	}
+	mutation := Mutation{slot = &fixture.slots[0]}
+	worker := thread.create_and_start_with_data(&mutation, proc(data: rawptr) {
+		mutation := (^Mutation)(data)
+		values := [?]u64{0, 1 << 40, max(u64), 4000, 4096}
+		sizes := [?]i64{0, -1, max(i64), 4096, 5000}
+		for index := 0; !sync.atomic_load(&mutation.stop); index += 1 {
+			sync.atomic_store(&mutation.slot.offset, values[index % len(values)])
+			sync.atomic_store(&mutation.slot.size, sizes[index % len(sizes)])
+			sync.atomic_store(&mutation.slot.capacity, i64(4096 + index % 3 - 1))
+		}
+	})
+	for _ in 0 ..< 20 {
+		result := store_run(fixture, program)
+		// The run ends: each call either refuses at its border or runs each
+		// step, whose file codes are those of the VFS.
+		if result.answer.outcome == .Succeeded {
+			testing.expect_value(t, len(result.outcomes), len(program.steps))
+		}
+	}
+	sync.atomic_store(&mutation.stop, true)
+	thread.join(worker)
+	thread.destroy(worker)
 }

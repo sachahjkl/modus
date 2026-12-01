@@ -119,6 +119,84 @@ static int text_copy(const Glue_Text *text_place, char *copy, Modus_Error_Record
 
 static int fits_int(int64_t value) { return value >= INT_MIN && value <= INT_MAX; }
 
+// How an export uses a place: it reads count rows, changes count rows, or
+// appends rows after count up to capacity.
+typedef enum Place_Use {
+  PLACE_READ,
+  PLACE_CHANGE,
+  PLACE_APPEND,
+} Place_Use;
+
+// One place of an export at its border: a text, bytes or a table, the size
+// of one of its rows, and the number of its argument.
+typedef struct Border_Place {
+  Glue_Place place;
+  Place_Use use;
+  uint64_t row_bytes;
+  int64_t argument;
+} Border_Place;
+
+static Border_Place border_place(Glue_Place place, Place_Use use, uint64_t row_bytes, int64_t argument) {
+  return (Border_Place){place, use, row_bytes, argument};
+}
+
+static Border_Place border_text(Glue_Text text, int64_t argument) {
+  return (Border_Place){(Glue_Place){(uint64_t)(uintptr_t)text.address, text.count, text.count}, PLACE_READ, 1,
+                        argument};
+}
+
+// The bytes that the export can touch in a place: the rows that it reads,
+// or each row up to the capacity of a place that it writes.
+static uint64_t border_rows(Border_Place place) {
+  return place.use == PLACE_READ ? place.place.count : place.place.capacity;
+}
+
+static int border_written(Border_Place place) { return place.use != PLACE_READ; }
+
+// The refusal of the places of an export, or 0 when each names memory that
+// does not wrap the address space, each place that it reads or changes
+// holds at most its capacity, and no place that it writes overlaps another.
+// The places are in the order of their arguments.
+static int places_refused(const Border_Place *places, int count, int64_t operation, Modus_Error_Record *error,
+                          Modus_Answer *answer) {
+  for (int index = 0; index < count; index++) {
+    Border_Place place = places[index];
+    if (!glue_place_valid(place.place)) {
+      *answer = refuse_place(error, operation, place.argument, place.place);
+      return 1;
+    }
+    if (place.use != PLACE_APPEND && place.place.count > place.place.capacity) {
+      *answer = refuse_argument(error, operation, MODUS_ERROR_KIND_BAD_VALUE, MODUS_ERROR_UNIT_RECORDS, place.argument,
+                                (int64_t)place.place.count, (int64_t)place.place.capacity, 0);
+      return 1;
+    }
+    uint64_t rows = border_rows(place);
+    if (rows > UINT64_MAX / place.row_bytes || place.place.address > UINT64_MAX - rows * place.row_bytes) {
+      *answer = refuse_place(error, operation, place.argument, place.place);
+      return 1;
+    }
+  }
+  for (int later = 1; later < count; later++) {
+    Border_Place second = places[later];
+    uint64_t second_start = second.place.address;
+    uint64_t second_end = second_start + border_rows(second) * second.row_bytes;
+    for (int earlier = 0; earlier < later; earlier++) {
+      Border_Place first = places[earlier];
+      uint64_t first_start = first.place.address;
+      uint64_t first_end = first_start + border_rows(first) * first.row_bytes;
+      if (!border_written(first) && !border_written(second))
+        continue;
+      if (first_start < first_end && second_start < second_end && first_start < second_end &&
+          second_start < first_end) {
+        *answer = refuse_argument(error, operation, MODUS_ERROR_KIND_OVERLAP, MODUS_ERROR_UNIT_BYTES, second.argument,
+                                  (int64_t)second_start, (int64_t)(second_end - second_start), first.argument);
+        return 1;
+      }
+    }
+  }
+  return 0;
+}
+
 // ---- Text and numbers ------------------------------------------------------------
 
 typedef enum Format_Value_Kind {
@@ -126,15 +204,76 @@ typedef enum Format_Value_Kind {
   FORMAT_VALUE_LONG_LONG,
 } Format_Value_Kind;
 
+static int byte_in(char byte, const char *set) { return byte != 0 && strchr(set, byte) != 0; }
+
+// The byte of a format that the export refuses, or -1 when the format holds
+// exactly one conversion, of the kind of the value: snprintf reads one value
+// of that kind, and a format of the caller must not make it read another
+// (%s and %p read an address, %n writes through one). A conversion is
+// flags, a width and a precision of digits, a length for an integer, and
+// its letter; %% is a byte of text.
+static int64_t format_refused_byte(const char *format, Format_Value_Kind kind) {
+  int64_t conversions = 0;
+  int64_t index = 0;
+  while (format[index] != 0) {
+    if (format[index] != '%') {
+      index++;
+      continue;
+    }
+    int64_t start = index++;
+    if (format[index] == '%') {
+      index++;
+      continue;
+    }
+    if (conversions == 1)
+      return start;
+    while (byte_in(format[index], "-+ #0"))
+      index++;
+    while (format[index] >= '0' && format[index] <= '9')
+      index++;
+    if (format[index] == '.') {
+      index++;
+      while (format[index] >= '0' && format[index] <= '9')
+        index++;
+    }
+    const char *letters = "";
+    switch (kind) {
+    case FORMAT_VALUE_DOUBLE:
+      letters = "fFeEgG";
+      break;
+    case FORMAT_VALUE_LONG_LONG:
+      if (format[index] == 'h' || format[index] == 'l') {
+        char length = format[index++];
+        if (format[index] == length)
+          index++;
+      } else if (byte_in(format[index], "zjt")) {
+        index++;
+      }
+      letters = "diuxXo";
+      break;
+    }
+    if (!byte_in(format[index], letters))
+      return index;
+    index++;
+    conversions++;
+  }
+  return conversions == 1 ? -1 : index;
+}
+
 static Modus_Answer format_value(int64_t operation, const Glue_Text *format_place, Format_Value_Kind kind,
                                  int64_t value, Glue_Place *output_place, Modus_Error_Record *error) {
   char format[TEXT_BYTE_LIMIT + 1];
   Modus_Answer answer;
+  Glue_Place output = glue_place_read(output_place);
+  Border_Place places[] = {border_text(glue_text_read(format_place), 1), border_place(output, PLACE_APPEND, 1, 3)};
+  if (places_refused(places, 2, operation, error, &answer))
+    return answer;
   if (!text_copy(format_place, format, error, operation, 1, &answer))
     return answer;
-  Glue_Place output = glue_place_read(output_place);
-  if (!glue_place_valid(output))
-    return refuse_place(error, operation, 3, output);
+  int64_t refused_byte = format_refused_byte(format, kind);
+  if (refused_byte >= 0)
+    return refuse_argument(error, operation, MODUS_ERROR_KIND_BAD_VALUE, MODUS_ERROR_UNIT_BYTES, 1, 0, 0,
+                           refused_byte);
   uint64_t room = glue_append_room(output);
   char *at = room > 0 ? (char *)glue_append_at(output) : 0;
   int count = -1;
@@ -184,14 +323,16 @@ static Modus_Answer parse_text(int64_t operation, const Glue_Text *text_place, P
                                int64_t result_argument, Glue_Place *result_place, Modus_Error_Record *error) {
   char text[TEXT_BYTE_LIMIT + 1];
   Modus_Answer answer;
+  Glue_Place result = glue_place_read(result_place);
+  Border_Place places[] = {border_text(glue_text_read(text_place), 1),
+                           border_place(result, PLACE_APPEND, sizeof(Parse_Result), result_argument)};
+  if (places_refused(places, 2, operation, error, &answer))
+    return answer;
   if (!text_copy(text_place, text, error, operation, 1, &answer))
     return answer;
   // The base is an int of C: a word past it would reach strtoll cut.
   if (!fits_int(base))
     return refuse_argument(error, operation, MODUS_ERROR_KIND_BAD_VALUE, MODUS_ERROR_UNIT_NONE, 2, base, INT_MAX, 0);
-  Glue_Place result = glue_place_read(result_place);
-  if (!glue_place_valid(result))
-    return refuse_place(error, operation, result_argument, result);
   if (glue_append_room(result) < 1)
     return refuse_room(error, operation, MODUS_ERROR_UNIT_RECORDS, result_argument, glue_append_room(result), 1);
   char *end = text;
@@ -317,8 +458,10 @@ static int compare_words(const void *left, const void *right) {
 
 Modus_Answer call_sort_integers(Glue_Place *values_place, Modus_Error_Record *error) {
   Glue_Place values = glue_place_read(values_place);
-  if (!glue_place_valid(values))
-    return refuse_place(error, EXPORT_SORT_INTEGERS, 1, values);
+  Border_Place places[] = {border_place(values, PLACE_CHANGE, sizeof(Word), 1)};
+  Modus_Answer answer;
+  if (places_refused(places, 1, EXPORT_SORT_INTEGERS, error, &answer))
+    return answer;
   if (values.count > 0)
     qsort((void *)(uintptr_t)values.address, (size_t)values.count, sizeof(Word), compare_words);
   return glue_success((int64_t)values.count);
@@ -377,17 +520,17 @@ Modus_Answer call_stream_write(const Glue_Text *text_place, int64_t repeat, Glue
   const int64_t operation = EXPORT_STREAM_WRITE;
   char text[TEXT_BYTE_LIMIT + 1];
   Modus_Answer answer;
+  Glue_Place bytes = glue_place_read(stream_place);
+  Glue_Place summary = glue_place_read(summary_place);
+  Border_Place places[] = {border_text(glue_text_read(text_place), 1), border_place(bytes, PLACE_APPEND, 1, 3),
+                           border_place(summary, PLACE_APPEND, sizeof(Stream_Write_Summary), 4)};
+  if (places_refused(places, 3, operation, error, &answer))
+    return answer;
   if (!text_copy(text_place, text, error, operation, 1, &answer))
     return answer;
   if (repeat < 0 || repeat > STREAM_REPEAT_LIMIT)
     return refuse_argument(error, operation, MODUS_ERROR_KIND_BAD_VALUE, MODUS_ERROR_UNIT_NONE, 2, repeat,
                            STREAM_REPEAT_LIMIT, 0);
-  Glue_Place bytes = glue_place_read(stream_place);
-  Glue_Place summary = glue_place_read(summary_place);
-  if (!glue_place_valid(bytes))
-    return refuse_place(error, operation, 3, bytes);
-  if (!glue_place_valid(summary))
-    return refuse_place(error, operation, 4, summary);
   if (glue_append_room(summary) < 1)
     return refuse_room(error, operation, MODUS_ERROR_UNIT_RECORDS, 4, glue_append_room(summary), 1);
   // A stream over no byte still writes nothing and records its error.
@@ -426,10 +569,11 @@ Modus_Answer call_stream_read_lines(const Glue_Place *content_place, Glue_Place 
   const int64_t operation = EXPORT_STREAM_READ_LINES;
   Glue_Place content = glue_place_read(content_place);
   Glue_Place summary = glue_place_read(summary_place);
-  if (!glue_place_valid(content))
-    return refuse_place(error, operation, 1, content);
-  if (!glue_place_valid(summary))
-    return refuse_place(error, operation, 2, summary);
+  Border_Place places[] = {border_place(content, PLACE_READ, 1, 1),
+                           border_place(summary, PLACE_APPEND, sizeof(Stream_Read_Summary), 2)};
+  Modus_Answer answer;
+  if (places_refused(places, 2, operation, error, &answer))
+    return answer;
   if (glue_append_room(summary) < 1)
     return refuse_room(error, operation, MODUS_ERROR_UNIT_RECORDS, 2, glue_append_room(summary), 1);
   static unsigned char no_byte[1];
@@ -465,6 +609,9 @@ Modus_Answer call_stream_read_lines(const Glue_Place *content_place, Glue_Place 
 Modus_Answer call_open_by_name(const Glue_Text *name_place, Modus_Error_Record *error) {
   char name[TEXT_BYTE_LIMIT + 1];
   Modus_Answer answer;
+  Border_Place places[] = {border_text(glue_text_read(name_place), 1)};
+  if (places_refused(places, 1, EXPORT_OPEN_BY_NAME, error, &answer))
+    return answer;
   if (!text_copy(name_place, name, error, EXPORT_OPEN_BY_NAME, 1, &answer))
     return answer;
   errno = 0;
@@ -622,9 +769,20 @@ static int inside_arena(const unsigned char *address, uint64_t count, const unsi
 static Heap_Step_Status heap_step_run(Modus_Heap *heap, Heap_Step step, unsigned char *arena_bytes, Glue_Place arena,
                                       Heap_Block *blocks, Heap_Outcome *outcome) {
   Heap_Block *block = heap_operation_uses_block(step) ? &blocks[step.block] : 0;
+  // The caller can change its blocks while the run reads them: the row is
+  // read once, and only the copy is used.
+  Heap_Block row = {0, 0, 0, 0, {0}};
+  if (block) {
+    const volatile Heap_Block *shared = block;
+    row.offset = shared->offset;
+    row.size = shared->size;
+    row.pattern = shared->pattern;
+    row.in_use = shared->in_use;
+  }
   // A block keeps the payload that it held last, released or not, so a step
   // can release it twice; a block that never held one names the pointer 0.
-  unsigned char *payload = block && block->offset != 0 ? arena_bytes + block->offset : 0;
+  // The sum wraps as an address of C: the heap refuses one outside.
+  unsigned char *payload = row.offset != 0 ? (unsigned char *)((uintptr_t)arena_bytes + (uintptr_t)row.offset) : 0;
   switch ((Heap_Operation)step.operation) {
   case HEAP_OPERATION_INIT:
     return modus_heap_init(heap, arena_bytes + step.offset, (size_t)step.size) == 0 ? HEAP_STEP_DONE
@@ -644,30 +802,34 @@ static Heap_Step_Status heap_step_run(Modus_Heap *heap, Heap_Step step, unsigned
     // The release of the pointer 0 is no release.
     if (modus_heap_release(heap, payload) != 0)
       return HEAP_STEP_REFUSED;
-    block->in_use = 0;
+    row.in_use = 0;
+    *block = row;
     return HEAP_STEP_DONE;
   case HEAP_OPERATION_RELEASE_AT:
     return modus_heap_release(heap, heap_step_address(step, step.offset, arena_bytes, blocks)) == 0
                ? HEAP_STEP_DONE
                : HEAP_STEP_REFUSED;
   case HEAP_OPERATION_RESIZE: {
-    uint64_t kept = block->in_use ? block->size : 0;
-    uint8_t old_pattern = block->pattern;
+    uint64_t kept = row.in_use ? row.size : 0;
     unsigned char *moved = modus_heap_resize(heap, payload, (size_t)step.size);
     if (!moved)
       return HEAP_STEP_REFUSED;
     if (kept > (uint64_t)step.size)
       kept = (uint64_t)step.size;
-    Heap_Step_Status status = bytes_hold(moved, kept, old_pattern) ? HEAP_STEP_DONE : HEAP_STEP_CONTENT_LOST;
+    if (!inside_arena(moved, (uint64_t)step.size, arena_bytes, arena))
+      return HEAP_STEP_OUTSIDE_ARENA;
+    Heap_Step_Status status = bytes_hold(moved, kept, row.pattern) ? HEAP_STEP_DONE : HEAP_STEP_CONTENT_LOST;
     memset(moved, step.pattern, (size_t)step.size);
     *block = (Heap_Block){(uint64_t)(moved - arena_bytes), (uint64_t)step.size, step.pattern, 1, {0}};
     outcome->block_offset = block->offset;
     return status;
   }
   case HEAP_OPERATION_VERIFY:
-    if (block->in_use && !bytes_hold(payload, block->size, block->pattern))
-      return HEAP_STEP_CONTENT_LOST;
-    return HEAP_STEP_DONE;
+    if (!row.in_use)
+      return HEAP_STEP_DONE;
+    if (!inside_arena(payload, row.size, arena_bytes, arena))
+      return HEAP_STEP_OUTSIDE_ARENA;
+    return bytes_hold(payload, row.size, row.pattern) ? HEAP_STEP_DONE : HEAP_STEP_CONTENT_LOST;
   case HEAP_OPERATION_CHECK:
     outcome->fault = (uint8_t)modus_heap_check(heap);
     return HEAP_STEP_DONE;
@@ -697,21 +859,19 @@ Modus_Answer call_heap_run(Glue_Place *arena_place, const Glue_Place *steps_plac
   Glue_Place steps = glue_place_read(steps_place);
   Glue_Place blocks = glue_place_read(blocks_place);
   Glue_Place outcomes = glue_place_read(outcomes_place);
-  if (!glue_place_valid(arena))
-    return refuse_place(error, operation, 1, arena);
-  if (!glue_place_valid(steps))
-    return refuse_place(error, operation, 2, steps);
-  if (!glue_place_valid(blocks))
-    return refuse_place(error, operation, 3, blocks);
-  if (!glue_place_valid(outcomes))
-    return refuse_place(error, operation, 4, outcomes);
+  Modus_Answer answer;
+  Border_Place places[] = {border_place(arena, PLACE_CHANGE, 1, 1),
+                           border_place(steps, PLACE_READ, sizeof(Heap_Step), 2),
+                           border_place(blocks, PLACE_CHANGE, sizeof(Heap_Block), 3),
+                           border_place(outcomes, PLACE_APPEND, sizeof(Heap_Outcome), 4)};
+  if (places_refused(places, 4, operation, error, &answer))
+    return answer;
   if (glue_append_room(outcomes) < steps.count)
     return refuse_room(error, operation, MODUS_ERROR_UNIT_RECORDS, 4, glue_append_room(outcomes), steps.count);
   const Heap_Step *step_rows = (const Heap_Step *)(uintptr_t)steps.address;
   Heap_Block *block_rows = (Heap_Block *)(uintptr_t)blocks.address;
   Heap_Outcome *outcome_rows = (Heap_Outcome *)(uintptr_t)outcomes.address + outcomes.count;
   unsigned char *arena_bytes = (unsigned char *)(uintptr_t)arena.address;
-  Modus_Answer answer;
   for (uint64_t index = 0; index < steps.count; index++)
     if (heap_step_refused(step_rows[index], index + 1, arena, blocks, error, &answer))
       return answer;
@@ -776,12 +936,11 @@ Modus_Answer call_codec_compress(const Glue_Place *content_place, Glue_Place *fr
   Glue_Place content = glue_place_read(content_place);
   Glue_Place frame = glue_place_read(frame_place);
   Glue_Place arena = glue_place_read(arena_place);
-  if (!glue_place_valid(content))
-    return refuse_place(error, operation, 1, content);
-  if (!glue_place_valid(frame))
-    return refuse_place(error, operation, 2, frame);
-  if (!glue_place_valid(arena))
-    return refuse_place(error, operation, 3, arena);
+  Border_Place places[] = {border_place(content, PLACE_READ, 1, 1), border_place(frame, PLACE_APPEND, 1, 2),
+                           border_place(arena, PLACE_CHANGE, 1, 3)};
+  Modus_Answer answer;
+  if (places_refused(places, 3, operation, error, &answer))
+    return answer;
   Modus_Heap heap;
   if (!glue_heap_open(&heap, arena))
     return refuse_arena(error, operation, 3, arena);
@@ -802,10 +961,10 @@ Modus_Answer call_codec_decompress(const Glue_Place *frame_place, Glue_Place *co
   const int64_t operation = EXPORT_CODEC_DECOMPRESS;
   Glue_Place frame = glue_place_read(frame_place);
   Glue_Place content = glue_place_read(content_place);
-  if (!glue_place_valid(frame))
-    return refuse_place(error, operation, 1, frame);
-  if (!glue_place_valid(content))
-    return refuse_place(error, operation, 2, content);
+  Border_Place places[] = {border_place(frame, PLACE_READ, 1, 1), border_place(content, PLACE_APPEND, 1, 2)};
+  Modus_Answer answer;
+  if (places_refused(places, 2, operation, error, &answer))
+    return answer;
   uint64_t room = glue_append_room(content);
   static unsigned char no_byte[1];
   unsigned char *output = room > 0 ? glue_append_at(content) : no_byte;
@@ -819,8 +978,10 @@ Modus_Answer call_codec_decompress(const Glue_Place *frame_place, Glue_Place *co
 
 Modus_Answer call_codec_crc32(const Glue_Place *bytes_place, Modus_Error_Record *error) {
   Glue_Place bytes = glue_place_read(bytes_place);
-  if (!glue_place_valid(bytes))
-    return refuse_place(error, EXPORT_CODEC_CRC32, 1, bytes);
+  Border_Place places[] = {border_place(bytes, PLACE_READ, 1, 1)};
+  Modus_Answer answer;
+  if (places_refused(places, 1, EXPORT_CODEC_CRC32, error, &answer))
+    return answer;
   return glue_success(codec_crc32((const unsigned char *)(uintptr_t)bytes.address, (size_t)bytes.count));
 }
 
@@ -855,17 +1016,12 @@ Modus_Answer call_script_run(const Glue_Text *script_place, Glue_Place *output_p
   Glue_Place diagnostic = glue_place_read(diagnostic_place);
   Glue_Place arena = glue_place_read(arena_place);
   Glue_Place summary = glue_place_read(summary_place);
-  if (script.address == 0 && script.count > 0)
-    return refuse_argument(error, operation, MODUS_ERROR_KIND_BAD_ADDRESS, MODUS_ERROR_UNIT_BYTES, 1, 0,
-                           (int64_t)script.count, 0);
-  if (!glue_place_valid(output))
-    return refuse_place(error, operation, 2, output);
-  if (!glue_place_valid(diagnostic))
-    return refuse_place(error, operation, 3, diagnostic);
-  if (!glue_place_valid(arena))
-    return refuse_place(error, operation, 4, arena);
-  if (!glue_place_valid(summary))
-    return refuse_place(error, operation, 5, summary);
+  Border_Place places[] = {border_text(script, 1), border_place(output, PLACE_APPEND, 1, 2),
+                           border_place(diagnostic, PLACE_APPEND, 1, 3), border_place(arena, PLACE_CHANGE, 1, 4),
+                           border_place(summary, PLACE_APPEND, sizeof(Script_Summary), 5)};
+  Modus_Answer answer;
+  if (places_refused(places, 5, operation, error, &answer))
+    return answer;
   if (glue_append_room(summary) < 1)
     return refuse_room(error, operation, MODUS_ERROR_UNIT_RECORDS, 5, glue_append_room(summary), 1);
   Modus_Heap heap;
@@ -1057,7 +1213,7 @@ static int store_step_refused(Store_Step step, uint64_t row, Glue_Place input, M
   if (step.operation == STORE_OPERATION_FILE_WRITE && step.second > 0 &&
       (step.input_offset > input.count || (uint64_t)step.second > input.count - step.input_offset)) {
     *answer = refuse_argument(error, operation, MODUS_ERROR_KIND_OUT_OF_RANGE, MODUS_ERROR_UNIT_BYTES, 5,
-                              (int64_t)(step.input_offset + (uint64_t)step.second), (int64_t)input.count,
+                              (int64_t)step.input_offset, (int64_t)input.count,
                               (int64_t)row);
     return 1;
   }
@@ -1074,7 +1230,7 @@ static int store_slots_refused(const Store_Vfs_Slot *slots, Glue_Place slots_pla
     return 1;
   }
   for (uint64_t index = 0; index < slots_place.count; index++) {
-    Store_Vfs_Slot slot = slots[index];
+    Store_Vfs_Slot slot = store_vfs_slot_read(&slots[index]);
     int64_t row = (int64_t)index + 1;
     if (slot.capacity <= 0) {
       *answer = refuse_argument(error, operation, MODUS_ERROR_KIND_BAD_VALUE, MODUS_ERROR_UNIT_BYTES, 2, slot.capacity,
@@ -1083,7 +1239,7 @@ static int store_slots_refused(const Store_Vfs_Slot *slots, Glue_Place slots_pla
     }
     if (slot.offset > data.count || (uint64_t)slot.capacity > data.count - slot.offset) {
       *answer = refuse_argument(error, operation, MODUS_ERROR_KIND_OUT_OF_RANGE, MODUS_ERROR_UNIT_BYTES, 3,
-                                (int64_t)(slot.offset + (uint64_t)slot.capacity), (int64_t)data.count, row);
+                                (int64_t)slot.offset, (int64_t)data.count, row);
       return 1;
     }
     if (slot.size < 0 || slot.size > slot.capacity) {
@@ -1101,9 +1257,17 @@ static int store_slots_refused(const Store_Vfs_Slot *slots, Glue_Place slots_pla
                                 STORE_VFS_NAME_LIMIT, STORE_VFS_NAME_LIMIT - 1, row);
       return 1;
     }
+    // An earlier row is read again into a copy and checked again: the
+    // sums below then stay inside the data and do not wrap.
     for (uint64_t earlier = 0; earlier < index; earlier++) {
-      uint64_t start = slots[earlier].offset;
-      uint64_t end = start + (uint64_t)slots[earlier].capacity;
+      Store_Vfs_Slot other = store_vfs_slot_read(&slots[earlier]);
+      if (other.capacity <= 0 || other.offset > data.count || (uint64_t)other.capacity > data.count - other.offset) {
+        *answer = refuse_argument(error, operation, MODUS_ERROR_KIND_OUT_OF_RANGE, MODUS_ERROR_UNIT_BYTES, 3,
+                                  (int64_t)other.offset, (int64_t)data.count, (int64_t)earlier + 1);
+        return 1;
+      }
+      uint64_t start = other.offset;
+      uint64_t end = start + (uint64_t)other.capacity;
       if (slot.offset < end && start < slot.offset + (uint64_t)slot.capacity) {
         *answer = refuse_argument(error, operation, MODUS_ERROR_KIND_OVERLAP, MODUS_ERROR_UNIT_BYTES, 2,
                                   (int64_t)slot.offset, slot.capacity, row);
@@ -1204,8 +1368,10 @@ static void store_step_run(Store_Run *run, Store_Step step, Store_Outcome *outco
   case STORE_OPERATION_VFS_FULL_PATHNAME: {
     char *out = (char *)store_step_output(run, step);
     outcome->code = vfs->xFullPathname(vfs, name, (int)step.second, out);
+    // The name of the step, not the output: the caller can change the
+    // output while the run writes it.
     if (outcome->code == SQLITE_OK)
-      outcome->value = (int64_t)strlen(out);
+      outcome->value = (int64_t)strlen(name_copy);
     return;
   }
   case STORE_OPERATION_VFS_RANDOMNESS:
@@ -1317,41 +1483,38 @@ Modus_Answer call_store_run(int64_t random_seed, Glue_Place *slots_place, Glue_P
   Glue_Place output = glue_place_read(output_place);
   Glue_Place arena = glue_place_read(arena_place);
   Glue_Place outcomes = glue_place_read(outcomes_place);
-  if (!glue_place_valid(slots))
-    return refuse_place(error, operation, 2, slots);
-  if (!glue_place_valid(data))
-    return refuse_place(error, operation, 3, data);
-  if (!glue_place_valid(steps))
-    return refuse_place(error, operation, 4, steps);
-  if (!glue_place_valid(input))
-    return refuse_place(error, operation, 5, input);
-  if (!glue_place_valid(output))
-    return refuse_place(error, operation, 6, output);
-  if (!glue_place_valid(arena))
-    return refuse_place(error, operation, 7, arena);
-  if (!glue_place_valid(outcomes))
-    return refuse_place(error, operation, 8, outcomes);
+  Modus_Answer answer;
+  Border_Place places[] = {border_place(slots, PLACE_CHANGE, sizeof(Store_Vfs_Slot), 2),
+                           border_place(data, PLACE_CHANGE, 1, 3),
+                           border_place(steps, PLACE_READ, sizeof(Store_Step), 4),
+                           border_place(input, PLACE_READ, 1, 5),
+                           border_place(output, PLACE_APPEND, 1, 6),
+                           border_place(arena, PLACE_CHANGE, 1, 7),
+                           border_place(outcomes, PLACE_APPEND, sizeof(Store_Outcome), 8)};
+  if (places_refused(places, 7, operation, error, &answer))
+    return answer;
   Store_Vfs_Slot *slot_rows = (Store_Vfs_Slot *)(uintptr_t)slots.address;
   const Store_Step *step_rows = (const Store_Step *)(uintptr_t)steps.address;
-  Modus_Answer answer;
   if (store_slots_refused(slot_rows, slots, data, error, &answer))
     return answer;
   if (glue_append_room(outcomes) < steps.count)
     return refuse_room(error, operation, MODUS_ERROR_UNIT_RECORDS, 8, glue_append_room(outcomes), steps.count);
+  // Each step takes at most INT_MAX bytes, and the sum stops as soon as it
+  // passes the room: it stays below the room plus INT_MAX and never wraps.
   uint64_t output_needed = 0;
   for (uint64_t index = 0; index < steps.count; index++) {
     Store_Step step = step_rows[index];
     if (store_step_refused(step, index + 1, input, error, &answer))
       return answer;
     output_needed += store_step_output_bytes(step);
+    if (output_needed > glue_append_room(output))
+      return refuse_room(error, operation, MODUS_ERROR_UNIT_BYTES, 6, glue_append_room(output), output_needed);
   }
-  if (output_needed > glue_append_room(output))
-    return refuse_room(error, operation, MODUS_ERROR_UNIT_BYTES, 6, glue_append_room(output), output_needed);
 
   Store_Run run_memory;
   Store_Run *run = &run_memory;
   memset(run, 0, sizeof *run);
-  store_vfs_store_attach(&run->store, slot_rows, slots.count, (unsigned char *)(uintptr_t)data.address,
+  store_vfs_store_attach(&run->store, slot_rows, slots.count, (unsigned char *)(uintptr_t)data.address, data.count,
                          (unsigned long long)random_seed);
   store_vfs_make(&run->vfs, &run->store, "modus");
   // An arena that holds no heap leaves the heap unmade: each key-value store

@@ -176,17 +176,53 @@ thin_libc_format_refuses_bad_texts_and_unknown_conversions :: proc(t: ^testing.T
 	expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 3)
 	testing.expect_value(t, answer.error.operation, 1)
 	testing.expect_value(t, no_memory.count, 0)
-	// A conversion that the thin libc does not know is refused whole.
-	for unknown in ([?]string{"%k", "%a", "%n", "%5", "%.99999999999d", "%l"}) {
-		answer, count = format(loaded, "call_format_integer", unknown, 1, buffer[:])
-		testing.expectf(t, expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 1), "the format %q must be refused", unknown)
+	// A format holds exactly one conversion of the kind of the value: found
+	// names the byte that the border refuses.
+	Refused_Format :: struct {
+		export: string,
+		text:   string,
+		found:  i64,
+	}
+	refused_formats := [?]Refused_Format {
+		{"call_format_integer", "%s", 1},
+		{"call_format_integer", "%n", 1},
+		{"call_format_integer", "%p", 1},
+		{"call_format_integer", "%d %d", 3},
+		{"call_format_integer", "%k", 1},
+		{"call_format_integer", "%a", 1},
+		{"call_format_integer", "%5", 2},
+		{"call_format_integer", "%l", 2},
+		{"call_format_integer", "%*d", 1},
+		{"call_format_integer", "%f", 1},
+		{"call_format_integer", "", 0},
+		{"call_format_integer", "text", 4},
+		{"call_format_integer", "%%", 2},
+		{"call_format_double", "%d", 1},
+		{"call_format_double", "%lld", 1},
+		{"call_format_double", "%g%g", 2},
+		{"call_format_double", "%s", 1},
+	}
+	for refused in refused_formats {
+		answer, count = format(loaded, refused.export, refused.text, 1, buffer[:])
+		testing.expectf(t, expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 1), "the format %q must be refused", refused.text)
+		testing.expectf(t, answer.error.found == refused.found, "the format %q is refused at byte %d, not %d", refused.text, answer.error.found, refused.found)
 		testing.expect_value(t, count, 0)
 	}
-	// The bound itself is taken.
-	answer, count = format(loaded, "call_format_integer", strings.repeat("a", TEXT_BYTE_LIMIT, context.temp_allocator), 1, make([]u8, TEXT_BYTE_LIMIT + 1, context.temp_allocator))
+	testing.expect(t, slice.all_of(buffer[:], 0xaa), "a refused format writes no byte")
+	// A precision past what the thin libc formats passes the border and is
+	// refused by snprintf.
+	answer, count = format(loaded, "call_format_integer", "%.99999999999d", 1, buffer[:])
+	expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 1)
+	// The text and its percent sign around the one conversion are kept.
+	answer, count = format(loaded, "call_format_integer", "%% %d%%", 5, buffer[:])
 	expect_success(t, answer)
-	testing.expect_value(t, answer.value, TEXT_BYTE_LIMIT)
-	testing.expect_value(t, count, TEXT_BYTE_LIMIT)
+	testing.expect_value(t, string(buffer[:count]), "% 5%")
+	// The bound itself is taken.
+	longest := strings.concatenate({"%d", strings.repeat("a", TEXT_BYTE_LIMIT - 2, context.temp_allocator)}, context.temp_allocator)
+	answer, count = format(loaded, "call_format_integer", longest, 1, make([]u8, TEXT_BYTE_LIMIT + 1, context.temp_allocator))
+	expect_success(t, answer)
+	testing.expect_value(t, answer.value, TEXT_BYTE_LIMIT - 1)
+	testing.expect_value(t, count, TEXT_BYTE_LIMIT - 1)
 	// The count is the count of the whole text; the place holds what fits and
 	// its terminating zero, and no byte past the capacity changes.
 	answer, count = format(loaded, "call_format_integer", "%d", 1234567, buffer[:5])
@@ -206,14 +242,20 @@ thin_libc_format_refuses_bad_texts_and_unknown_conversions :: proc(t: ^testing.T
 	testing.expect_value(t, count, 0)
 	testing.expect_value(t, buffer[0], 0)
 	testing.expect_value(t, buffer[1], u8('2'))
-	// The text goes after the bytes in use; an empty format gives no byte.
+	// The text goes after the bytes in use.
 	copy(buffer[:], "ab")
 	answer, count = format(loaded, "call_format_integer", "%d", 7, buffer[:], 2)
 	testing.expect_value(t, count, 3)
 	testing.expect_value(t, string(buffer[:3]), "ab7")
-	answer, count = format(loaded, "call_format_integer", "", 7, buffer[:])
-	expect_success(t, answer)
-	testing.expect_value(t, answer.value, 0)
+	// An output that overlaps the format is refused: the second place names it.
+	shared := make([]u8, 16, context.temp_allocator)
+	copy(shared, "%d")
+	text := new(Text_Place, context.temp_allocator)
+	text^ = {word_of(raw_data(shared)), 2}
+	answer = call(loaded, "call_format_integer", word_of(text), 1, word_of(bytes_place(shared[1:])))
+	expect_refusal(t, answer, .Argument_Refused, .Overlap, 3)
+	testing.expect_value(t, answer.error.found, 1)
+	testing.expect_value(t, string(shared[:2]), "%d")
 }
 
 double_texts :: proc(generator: ^Generator) -> []string {
@@ -544,6 +586,20 @@ thin_libc_heap_run_refuses_bad_steps_at_its_border :: proc(t: ^testing.T) {
 	no_memory^ = {address = 0, count = 4096, capacity = 4096}
 	answer = call(loaded, "call_heap_run", word_of(no_memory), word_of(rows_place(steps[:], 2)), word_of(rows_place(blocks, 2)), word_of(rows_place(make([]Heap_Outcome, 2, context.temp_allocator))))
 	expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 1)
+	// Places that overlap where the run writes one, and steps past their capacity.
+	outcome_rows := make([]Heap_Outcome, 2, context.temp_allocator)
+	in_arena := ([^]Heap_Outcome)(raw_data(arena))[:2]
+	answer = call(loaded, "call_heap_run", word_of(bytes_place(arena, len(arena))), word_of(rows_place(steps[:], 2)), word_of(rows_place(blocks, 2)), word_of(rows_place(in_arena)))
+	expect_refusal(t, answer, .Argument_Refused, .Overlap, 4)
+	testing.expect_value(t, answer.error.found, 1)
+	answer = call(loaded, "call_heap_run", word_of(bytes_place(arena, len(arena))), word_of(rows_place(steps[:], 2)), word_of(rows_place(blocks, 2)), word_of(rows_place(blocks[1:], 0)))
+	expect_refusal(t, answer, .Argument_Refused, .Overlap, 4)
+	testing.expect_value(t, answer.error.found, 3)
+	too_many := rows_place(steps[:], 2)
+	too_many.count = 3
+	answer = call(loaded, "call_heap_run", word_of(bytes_place(arena, len(arena))), word_of(too_many), word_of(rows_place(blocks, 2)), word_of(rows_place(outcome_rows)))
+	expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 2)
+	testing.expect(t, slice.all_of(arena, 0), "a refused run writes no byte of the arena")
 	// No step: nothing to do.
 	outcomes, answer = heap_run(loaded, arena, nil, blocks)
 	expect_success(t, answer)
@@ -682,6 +738,54 @@ thin_libc_heap_refuses_bad_arenas_and_bad_releases :: proc(t: ^testing.T) {
 }
 
 @(test)
+thin_libc_heap_refuses_blocks_outside_the_arena_and_damaged_free_links :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	arena := aligned_arena(4096)
+	// Rows of blocks that the caller wrote: past the arena, across its end,
+	// one byte past it, and the last bytes inside it.
+	blocks := [?]Heap_Block{{offset = 1 << 40, size = 8, in_use = 1}, {offset = 4000, size = 200, in_use = 1}, {offset = 4089, size = 8, in_use = 1}, {offset = 4088, size = 8, in_use = 1}}
+	steps := [?]Heap_Step{{operation = .Verify, block = 0}, {operation = .Verify, block = 1}, {operation = .Verify, block = 2}, {operation = .Verify, block = 3}}
+	outcomes, answer := heap_run(loaded, arena, steps[:], blocks[:])
+	if !expect_success(t, answer) {
+		return
+	}
+	testing.expect_value(t, outcomes[0].status, Heap_Step_Status.Outside_Arena)
+	testing.expect_value(t, outcomes[1].status, Heap_Step_Status.Outside_Arena)
+	testing.expect_value(t, outcomes[2].status, Heap_Step_Status.Outside_Arena)
+	testing.expect_value(t, outcomes[3].status, Heap_Step_Status.Done)
+
+	// A free block keeps its link in its payload: a write there after the
+	// release must not lead the heap out of its blocks.
+	links := make([]Heap_Block, 4, context.temp_allocator)
+	damaged := [?]Heap_Step {
+		{operation = .Init, size = 4096},
+		{operation = .Allocate, block = 0, size = 32},
+		{operation = .Allocate, block = 1, size = 32},
+		{operation = .Allocate, block = 2, size = 32},
+		{operation = .Release, block = 0},
+		{operation = .Check},
+		{operation = .Write_Word, from_block = 1, block = 0, offset = 0, word = 0x1234},
+		{operation = .Allocate, block = 3, size = 64},
+		{operation = .Release, block = 1},
+		{operation = .Check},
+	}
+	outcomes, answer = heap_run(loaded, arena, damaged[:], links)
+	if !expect_success(t, answer) {
+		return
+	}
+	testing.expect_value(t, outcomes[5].fault, Heap_Fault.None)
+	testing.expect_value(t, outcomes[6].status, Heap_Step_Status.Done)
+	testing.expect_value(t, outcomes[7].status, Heap_Step_Status.Refused)
+	testing.expect_value(t, outcomes[8].status, Heap_Step_Status.Refused)
+	testing.expect_value(t, outcomes[8].live_bytes, outcomes[6].live_bytes)
+	testing.expect_value(t, outcomes[9].fault, Heap_Fault.Free_List_Disorder)
+}
+
+@(test)
 thin_libc_heap_keeps_contents_under_random_work :: proc(t: ^testing.T) {
 	loaded, ok := load_module(t)
 	if !ok {
@@ -797,6 +901,19 @@ thin_libc_sorts_as_the_reference :: proc(t: ^testing.T) {
 	no_memory := new(type_of(rows_place([]i64{})^), context.temp_allocator)
 	no_memory^ = {address = 0, count = 3, capacity = 3}
 	expect_refusal(t, call(loaded, "call_sort_integers", word_of(no_memory)), .Argument_Refused, .Bad_Address, 1)
+	// A place that holds more rows than its capacity is refused.
+	three := [?]i64{3, 2, 1}
+	over := rows_place(three[:], 3)
+	over.count = 4
+	answer := call(loaded, "call_sort_integers", word_of(over))
+	expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 1)
+	testing.expect_value(t, answer.error.value, 4)
+	testing.expect_value(t, answer.error.limit, 3)
+	testing.expect_value(t, three, [3]i64{3, 2, 1})
+	// A place whose rows wrap the address space is refused.
+	wrap := new(type_of(no_memory^), context.temp_allocator)
+	wrap^ = {address = max(u64) - 7, count = 2, capacity = 2}
+	expect_refusal(t, call(loaded, "call_sort_integers", word_of(wrap)), .Argument_Refused, .Bad_Address, 1)
 }
 
 // The deepest jump that the export takes (JUMP_DEPTH_LIMIT of programs/entry.c).

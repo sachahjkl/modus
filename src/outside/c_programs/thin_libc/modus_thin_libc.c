@@ -55,6 +55,25 @@ static int start_marked(const Modus_Heap *heap, const Modus_Heap_Block *block) {
   return (start_map(heap)[bit / 8] >> (bit % 8)) & 1;
 }
 
+// A link of the free list names a free block below top, or nothing. A free
+// block keeps its link in its payload, where a program can write after a
+// release: a link that names anything else stops each walk of the list, and
+// the check reports the list as damaged.
+static int free_link_valid(const Modus_Heap *heap, const Modus_Heap_Block *link) {
+  if (!link)
+    return 1;
+  uintptr_t at = (uintptr_t)link;
+  if (at < (uintptr_t)heap->start)
+    return 0;
+  size_t offset = (size_t)(at - (uintptr_t)heap->start);
+  if (offset >= heap->top || (offset & (MODUS_HEAP_ALIGNMENT - 1)) != 0 ||
+      heap->top - offset < MODUS_HEAP_HEADER_SIZE + MODUS_HEAP_SMALLEST_PAYLOAD)
+    return 0;
+  if (!start_marked(heap, link) || link->state != HEAP_BLOCK_FREE)
+    return 0;
+  return link->payload_size <= heap->top - offset - MODUS_HEAP_HEADER_SIZE;
+}
+
 int modus_heap_init(Modus_Heap *heap, void *arena, size_t arena_size) {
   if (!heap)
     return -1;
@@ -82,6 +101,10 @@ int modus_heap_init(Modus_Heap *heap, void *arena, size_t arena_size) {
 static void heap_lower_top(Modus_Heap *heap) {
   Modus_Heap_Block **place = &heap->free_blocks;
   while (*place) {
+    if (!free_link_valid(heap, *place)) {
+      heap->damaged_links++;
+      return;
+    }
     Modus_Heap_Block *block = *place;
     if (block_end(block) == heap->start + heap->top) {
       *place = *next_free_place(block);
@@ -105,6 +128,11 @@ void *modus_heap_allocate(Modus_Heap *heap, size_t size) {
   // First fit in the free blocks, by address: the oldest holes fill first.
   Modus_Heap_Block **place = &heap->free_blocks;
   while (*place) {
+    if (!free_link_valid(heap, *place)) {
+      heap->damaged_links++;
+      heap->refused_requests++;
+      return 0;
+    }
     Modus_Heap_Block *block = *place;
     if (block->payload_size >= payload) {
       size_t rest = block->payload_size - payload;
@@ -170,16 +198,25 @@ int modus_heap_release(Modus_Heap *heap, void *payload) {
       heap->refused_releases++;
     return -1;
   }
+  // Find the place by address first: a damaged link refuses the release
+  // before anything changes.
+  Modus_Heap_Block *previous = 0;
+  Modus_Heap_Block *next = heap->free_blocks;
+  for (;;) {
+    if (!free_link_valid(heap, next)) {
+      heap->damaged_links++;
+      heap->refused_releases++;
+      return -1;
+    }
+    if (!next || next >= block)
+      break;
+    previous = next;
+    next = *next_free_place(next);
+  }
   heap->live_bytes -= block->payload_size;
   block->state = HEAP_BLOCK_FREE;
 
   // Insert by address, then join the neighbours that touch it.
-  Modus_Heap_Block *previous = 0;
-  Modus_Heap_Block *next = heap->free_blocks;
-  while (next && next < block) {
-    previous = next;
-    next = *next_free_place(next);
-  }
   *next_free_place(block) = next;
   if (previous)
     *next_free_place(previous) = block;
@@ -234,6 +271,8 @@ void *modus_heap_resize(Modus_Heap *heap, void *payload, size_t size) {
 Modus_Heap_Fault modus_heap_check(const Modus_Heap *heap) {
   if (!heap || !heap->start)
     return MODUS_HEAP_FAULT_NOT_INITIALIZED;
+  if (heap->damaged_links)
+    return MODUS_HEAP_FAULT_FREE_LIST_DISORDER;
   size_t live = 0;
   size_t offset = 0;
   Modus_Heap_Block *expected_free = heap->free_blocks;
