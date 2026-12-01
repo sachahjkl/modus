@@ -229,7 +229,7 @@ COMMAND_FIELD_BYTES :: 16
 // A command on the lines of the selection changed the text.
 @(log_fact = "edit: {command}: the text has {length}, the caret at byte {caret}")
 Lines_Changed :: struct {
-	command: [16]u8,
 	length:  value_kinds.Size_In_Bytes,
 	caret:   u64,
+	command: [16]u8,
 }
