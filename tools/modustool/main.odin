@@ -1328,7 +1328,7 @@ run_check_static :: proc() -> bool {
 	// export that can fail gives the call outcome and forces its read, and
 	// no family of integer constants is a closed set of choices; only the
 	// loader and the root service name the field image_checks of a load source.
-	if !checks.operation_count_check() || !checks.allocator_check() || !checks.outcome_binding_check() || !checks.choice_constant_check() || !checks.processor_random_check() || !checks.image_checks_field_check() || !checks.global_initializer_check() || !checks.display_text_check() || !checks.service_deadline_check() || !checks.joint_processes_check() {
+	if !checks.operation_count_check() || !checks.allocator_check() || !checks.outcome_binding_check() || !checks.choice_constant_check() || !checks.processor_random_check() || !checks.image_checks_field_check() || !checks.global_initializer_check() || !checks.display_text_check() || !checks.service_deadline_check() || !checks.joint_processes_check() || !checks.format_header_check() {
 		return false
 	}
 	if !checks.cryptography_origin_check() {

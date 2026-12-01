@@ -252,8 +252,8 @@ allocator_check :: proc() -> bool {
 // the fifth in processor_random_check.odin, the sixth in
 // image_checks_field_check.odin, the seventh in
 // global_initializer_check.odin, the eighth in display_text_check.odin,
-// the ninth in service_deadline_check.odin, and the tenth in
-// joint_processes_check.odin.
+// the ninth in service_deadline_check.odin, the tenth in
+// joint_processes_check.odin, and the eleventh in format_header_check.odin.
 run_rule_checks :: proc(args: []string) -> int {
-	return operation_count_check() && allocator_check() && outcome_binding_check() && choice_constant_check() && processor_random_check() && image_checks_field_check() && global_initializer_check() && display_text_check() && service_deadline_check() && joint_processes_check() ? 0 : foundation.EXIT_FAILURE
+	return operation_count_check() && allocator_check() && outcome_binding_check() && choice_constant_check() && processor_random_check() && image_checks_field_check() && global_initializer_check() && display_text_check() && service_deadline_check() && joint_processes_check() && format_header_check() ? 0 : foundation.EXIT_FAILURE
 }
