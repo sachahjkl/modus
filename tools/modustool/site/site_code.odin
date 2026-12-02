@@ -10,9 +10,9 @@ package site
 import "core:fmt"
 import "core:odin/tokenizer"
 import "core:strings"
-import "modus:console_language"
+import "lex:console_language"
 import "modus:graphics"
-import "modus:lex_parser"
+import "lex:lex_parser"
 import "modustool:foundation"
 import "modustool:build"
 

@@ -392,7 +392,11 @@ library_import_of_a_private_part_from_another_module_is_refused :: proc(t: ^test
 	testing.expect_value(t, other.reason, Library_Import_Breach_Reason.Private_Part_Of_Another_Module)
 	sentence := library_import_breach_sentence(other)
 	testing.expect(t, strings.contains(sentence, foundation.SYSTEM_MODULE_SOURCES + "compositor/main.odin:3: the import \"" + part + "\" is refused"), sentence)
-	for file in ([]string{foundation.SOURCE_FOLDER_PUBLIC + "/sentence/seal.odin", foundation.SOURCE_FOLDER_PUBLIC + "/sentence/cut.odin", foundation.SOURCE_FOLDER_PUBLIC + "/sentence/cut_test.odin", foundation.SOURCE_FOLDER_INTERNAL + "/compositor/panel/panel.odin", foundation.SYSTEM_MODULE_SOURCES + "console/unknown.odin", foundation.SYSTEM_MODULE_SOURCES + "console/short.odin"}) {
+	for file in ([]string{foundation.SOURCE_FOLDER_PUBLIC + "/sentence/seal.odin", foundation.SOURCE_FOLDER_PUBLIC + "/sentence/cut.odin"}) {
+		breach, found := breach_of_file(reading.breaches[:], file)
+		testing.expectf(t, found && breach.reason == .Refused_Import && breach_count_of_file(reading.breaches[:], file) == 1, "%s: a public SDK source must refuse internal: at the layer border", file)
+	}
+	for file in ([]string{foundation.SOURCE_FOLDER_PUBLIC + "/sentence/cut_test.odin", foundation.SOURCE_FOLDER_INTERNAL + "/compositor/panel/panel.odin", foundation.SYSTEM_MODULE_SOURCES + "console/unknown.odin", foundation.SYSTEM_MODULE_SOURCES + "console/short.odin"}) {
 		breach, found := breach_of_file(reading.breaches[:], file)
 		testing.expectf(t, found && breach.reason == .Private_Part_Of_Another_Module && breach_count_of_file(reading.breaches[:], file) == 1, "%s: the import is not refused one time as a private part of another module", file)
 	}
@@ -765,6 +769,70 @@ library_import_file_that_the_parser_refuses :: proc(t: ^testing.T) {
 	}
 	inside_procedure, _ := library_import_breaches_of_source("src/modulus/inside.odin", "package kernel\n\nwork :: proc() {\n\timport \"" + foundation.SOURCE_LIBRARY_IMPORT_START + "sentence\"\n}\n", form)
 	testing.expect_value(t, len(inside_procedure), 1)
+}
+
+// Layer direction rules enforce an acyclic dependency graph across modus:,
+// lex:, driver:, internal:, and module groups (src/md/infrastructure/library_layering.md).
+@(test)
+library_layering_enforces_acyclic_import_boundaries :: proc(t: ^testing.T) {
+	sdk_form := Library_Source_Form{kind = .Public_Sdk}
+	lex_form := Library_Source_Form{kind = .Lex}
+	driver_form := Library_Source_Form{kind = .Driver}
+	app_form := Library_Source_Form{kind = .Application}
+	pub_mod_form := Library_Source_Form{kind = .Public_Module}
+	sys_form := Library_Source_Form{kind = .System}
+
+	// Public SDK allows contracts and modus:*, refuses driver:, lex:, internal:, modulus:.
+	testing.expect(t, library_import_is_allowed("modus:contract/ring", sdk_form))
+	testing.expect(t, library_import_is_allowed("modus:system", sdk_form))
+	for refused in ([]string{"driver:pci", "driver:tpm2", "lex:lex_parser", "internal:console/plan_reader", "modulus:iommu"}) {
+		testing.expectf(t, !library_import_is_allowed(refused, sdk_form), "public SDK must refuse %q", refused)
+	}
+
+	// Lex allows contracts, lex:*, and pure utilities (hash_table, fast_hash, sentence),
+	// refuses OS/UI modus packages, driver:, internal:, modulus:.
+	for allowed in ([]string{"base:intrinsics", "modus:contract/blake3", "modus:contract/code_runs", "modus:hash_table", "modus:fast_hash", "modus:sentence", "lex:lex_parser"}) {
+		testing.expectf(t, library_import_is_allowed(allowed, lex_form), "lex must allow %q", allowed)
+	}
+	for refused in ([]string{"modus:system", "modus:terminal", "modus:display", "modus:graphics", "modus:line_editor", "driver:pci", "internal:console/plan_reader", "modulus:iommu"}) {
+		testing.expectf(t, !library_import_is_allowed(refused, lex_form), "lex must refuse %q", refused)
+	}
+
+	// Driver allows modus:* and driver:*, refuses lex:, internal:, modulus:.
+	testing.expect(t, library_import_is_allowed("modus:system", driver_form))
+	testing.expect(t, library_import_is_allowed("driver:pci", driver_form))
+	for refused in ([]string{"lex:lex_parser", "internal:root/role_policy", "modulus:iommu"}) {
+		testing.expectf(t, !library_import_is_allowed(refused, driver_form), "driver must refuse %q", refused)
+	}
+
+	// Applications allow modus:* and lex:*, refuse driver: and modulus:.
+	testing.expect(t, library_import_is_allowed("modus:interface", app_form))
+	testing.expect(t, library_import_is_allowed("lex:lex_evaluator", app_form))
+	testing.expect(t, !library_import_is_allowed("driver:pci", app_form))
+	testing.expect(t, !library_import_is_allowed("modulus:iommu", app_form))
+
+	// Demonstrations and library modules refuse driver:, lex:, and modulus:.
+	testing.expect(t, library_import_is_allowed("modus:graphics", pub_mod_form))
+	testing.expect(t, !library_import_is_allowed("driver:pci", pub_mod_form))
+	testing.expect(t, !library_import_is_allowed("lex:lex_parser", pub_mod_form))
+	testing.expect(t, !library_import_is_allowed("modulus:iommu", pub_mod_form))
+
+	// System modules allow modus:*, driver:*, lex:*, internal:*, refuse modulus:.
+	for allowed in ([]string{"modus:system", "driver:pci", "lex:lex_evaluator", "internal:root/role_policy"}) {
+		testing.expectf(t, library_import_is_allowed(allowed, sys_form), "system must allow %q", allowed)
+	}
+	testing.expect(t, !library_import_is_allowed("modulus:iommu", sys_form))
+
+	// Source path classification matches the layer hierarchy.
+	testing.expect_value(t, library_source_kind_of(foundation.SOURCE_FOLDER_CONTRACT + "/code_runs/code_runs.odin"), Library_Source_Kind.Contract)
+	testing.expect_value(t, library_source_kind_of(foundation.SOURCE_FOLDER_PUBLIC + "/system/system.odin"), Library_Source_Kind.Public_Sdk)
+	testing.expect_value(t, library_source_kind_of(foundation.SOURCE_FOLDER_LEX + "/lex_parser/lex_parser.odin"), Library_Source_Kind.Lex)
+	testing.expect_value(t, library_source_kind_of(foundation.SOURCE_FOLDER_DRIVER + "/pci/pci.odin"), Library_Source_Kind.Driver)
+	testing.expect_value(t, library_source_kind_of(foundation.APPLICATION_MODULE_SOURCES + "assistant/main.odin"), Library_Source_Kind.Application)
+	testing.expect_value(t, library_source_kind_of(foundation.SOURCE_FOLDER_INTERNAL + "/assistant/agent_step/agent_step.odin"), Library_Source_Kind.Application)
+	testing.expect_value(t, library_source_kind_of(foundation.DEMONSTRATION_MODULE_SOURCES + "heron/main.odin"), Library_Source_Kind.Public_Module)
+	testing.expect_value(t, library_source_kind_of(foundation.LIBRARY_MODULE_SOURCES + "drawing/main.odin"), Library_Source_Kind.Public_Module)
+	testing.expect_value(t, library_source_kind_of(foundation.SYSTEM_MODULE_SOURCES + "root/main.odin"), Library_Source_Kind.System)
 }
 
 // The repository holds the rules: each import of each source of src/ follows

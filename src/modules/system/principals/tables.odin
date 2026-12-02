@@ -20,7 +20,7 @@ import "modus:contract/ring"
 import rd "modus:contract/root_delegation"
 import "modus:contract/storage_status"
 import "modus:disk_process"
-import "modus:principals"
+import "driver:principals"
 import "modus:storage"
 import "modus:system"
 

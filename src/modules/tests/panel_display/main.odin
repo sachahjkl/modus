@@ -20,7 +20,7 @@ import "modus:contract/scale_factor"
 import "modus:contract/settings"
 import "modus:display"
 import "modus:graphics"
-import "modus:screen_presence"
+import "driver:screen_presence"
 import "modus:system"
 
 // The tool counts the module, its load and its thread; no software backbuffer

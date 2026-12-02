@@ -8,7 +8,7 @@ package root
 // (root_tables_start).
 
 import "modus:contract/root_ring"
-import "modus:principals"
+import "driver:principals"
 import "modus:system"
 
 #assert(root_ring.ROOT_WAIT_PERSISTED_TABLES == principals.PRINCIPAL_CAPACITY)

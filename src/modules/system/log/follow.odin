@@ -4,7 +4,7 @@ import "base:intrinsics"
 import "internal:log/scope_rules"
 import "modus:contract/isolated"
 import op "modus:contract/operation"
-import "modus:principals"
+import "driver:principals"
 import "modus:system"
 
 // log.follow: the records of the principal of the reader from the next

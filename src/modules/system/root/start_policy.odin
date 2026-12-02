@@ -20,8 +20,8 @@ import "modus:contract/value_kinds"
 import "internal:root/principal_closes"
 import "internal:root/start_policy_rules"
 import "modus:disk_process"
-import "modus:pci"
-import "modus:principals"
+import "driver:pci"
+import "driver:principals"
 import "modus:system"
 
 // What this service waits for of the start policy. The decisions on the

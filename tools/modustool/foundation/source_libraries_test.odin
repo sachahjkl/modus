@@ -12,11 +12,17 @@ source_library_package_folder_of_an_import :: proc(t: ^testing.T) {
 	folder, found = source_library_package_folder(SOURCE_LIBRARY_IMPORT_START + "cryptography/ed25519")
 	testing.expect(t, found)
 	testing.expect_value(t, folder, SOURCE_FOLDER_PUBLIC + "/cryptography/ed25519")
+	folder, found = source_library_package_folder(DRIVER_IMPORT_START + "pci")
+	testing.expect(t, found)
+	testing.expect_value(t, folder, SOURCE_FOLDER_DRIVER + "/pci")
+	folder, found = source_library_package_folder(LEX_IMPORT_START + "lex_parser")
+	testing.expect(t, found)
+	testing.expect_value(t, folder, SOURCE_FOLDER_LEX + "/lex_parser")
 	folder, found = source_library_package_folder(INTERNAL_IMPORT_START + "storage/storage_tree")
 	testing.expect(t, found)
 	testing.expect_value(t, folder, SOURCE_FOLDER_INTERNAL + "/storage/storage_tree")
 	// The old library names and incomplete paths are not names of a library.
-	for path in ([]string{"core:fmt", "base:runtime", "../shared", SOURCE_LIBRARY_NAME, SOURCE_LIBRARY_IMPORT_START, SOURCE_LIBRARY_NAME + "s:contract/ring", INTERNAL_LIBRARY_NAME, INTERNAL_IMPORT_START, INTERNAL_LIBRARY_NAME + "s:storage/storage_tree", "system:c", "contract:ring", "support:system", "kernel:iommu", KERNEL_LIBRARY_NAME, KERNEL_IMPORT_START, KERNEL_LIBRARY_NAME + "s:iommu"}) {
+	for path in ([]string{"core:fmt", "base:runtime", "../shared", SOURCE_LIBRARY_NAME, SOURCE_LIBRARY_IMPORT_START, SOURCE_LIBRARY_NAME + "s:contract/ring", DRIVER_LIBRARY_NAME, DRIVER_IMPORT_START, LEX_LIBRARY_NAME, LEX_IMPORT_START, INTERNAL_LIBRARY_NAME, INTERNAL_IMPORT_START, INTERNAL_LIBRARY_NAME + "s:storage/storage_tree", "system:c", "contract:ring", "support:system", "kernel:iommu", KERNEL_LIBRARY_NAME, KERNEL_IMPORT_START, KERNEL_LIBRARY_NAME + "s:iommu"}) {
 		_, other_found := source_library_package_folder(path)
 		testing.expectf(t, !other_found, "%q is not an import of a source library", path)
 	}
@@ -52,6 +58,19 @@ the_folders_that_take_the_kernel_parts :: proc(t: ^testing.T) {
 	// in its compile.
 	for build in module_descriptions() {
 		testing.expectf(t, (build.form == .Kernel) == (build.source == SOURCE_FOLDER_KERNEL), "the module %s: a kernel compiles the folder of the kernel", build.name)
+	}
+	// Driver and lex collection gating.
+	for folder in ([]string{SOURCE_FOLDER_DRIVER + "/pci", SOURCE_FOLDER_BOOT, SYSTEM_MODULE_SOURCES + "root", TEST_MODULE_SOURCES + "iommu_device", SOURCE_FOLDER_INTERNAL + "/storage/storage_tree", SOURCE_FOLDER_INTERNAL + "/boot_program/rescue_entry", TOOL_SOURCE_FOLDER}) {
+		testing.expectf(t, source_folder_takes_driver_library(folder), "%q takes the driver library", folder)
+	}
+	for folder in ([]string{SOURCE_FOLDER_PUBLIC + "/system", SOURCE_FOLDER_CONTRACT + "/ring", SOURCE_FOLDER_LEX + "/lex_parser", SOURCE_FOLDER_KERNEL, APPLICATION_MODULE_SOURCES + "assistant", DEMONSTRATION_MODULE_SOURCES + "heron", LIBRARY_MODULE_SOURCES + "drawing", SOURCE_FOLDER_INTERNAL + "/assistant/agent_step"}) {
+		testing.expectf(t, !source_folder_takes_driver_library(folder), "%q does not take the driver library", folder)
+	}
+	for folder in ([]string{SOURCE_FOLDER_LEX + "/lex_evaluator", SYSTEM_MODULE_SOURCES + "console", APPLICATION_MODULE_SOURCES + "assistant", SOURCE_FOLDER_INTERNAL + "/assistant/agent_step", TOOL_SOURCE_FOLDER}) {
+		testing.expectf(t, source_folder_takes_lex_library(folder), "%q takes the lex library", folder)
+	}
+	for folder in ([]string{SOURCE_FOLDER_PUBLIC + "/system", SOURCE_FOLDER_CONTRACT + "/ring", SOURCE_FOLDER_DRIVER + "/pci", SOURCE_FOLDER_KERNEL, SOURCE_FOLDER_BOOT, DEMONSTRATION_MODULE_SOURCES + "heron", LIBRARY_MODULE_SOURCES + "drawing"}) {
+		testing.expectf(t, !source_folder_takes_lex_library(folder), "%q does not take the lex library", folder)
 	}
 }
 

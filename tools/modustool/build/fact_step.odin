@@ -3,7 +3,7 @@ package build
 import module "modus:contract/module"
 import op "modus:contract/operation"
 import "modus:contract/value_kinds"
-import "modus:console_condition"
+import "lex:console_condition"
 import "modus:sentence"
 import "core:fmt"
 import "core:strconv"

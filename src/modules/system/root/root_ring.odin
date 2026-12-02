@@ -30,7 +30,7 @@ import "modus:contract/root_ring"
 import "modus:contract/wide_grants"
 import "modus:disk_process"
 import "internal:root/start_policy_rules"
-import "modus:principals"
+import "driver:principals"
 import "modus:system"
 
 // grants_manage_only reports whether a caller holds the narrow Grants_Manage

@@ -147,7 +147,7 @@ A build takes these steps, each in `recipes_core` (`guest_builder_bridge.odin`),
 2. The guest is prepared before any input is read: its memory and its nested page table against the pages that the budget of the service has left (`Memory_Past_Bound`), then its kernel and its initial archive from the store by their hashes (`Cache_Miss` when the store lacks one).
 3. Each input is read from the private store by its hash, and its bytes must give that hash. A blob becomes one file under its name; a tree becomes each file under it, under its full path, to the depth of `MAX_PATH_DEPTH`.
 4. The files are sorted by path and packed into one read-only MODGBDSK disk. The output disk is blank.
-5. The guest runs on `Guest_Run` through `modus:guest_regions`, the same loop as the module `guest_builder`, on the build thread of the service.
+5. The guest runs on `Guest_Run` through `driver:guest_regions`, the same loop as the module `guest_builder`, on the build thread of the service.
 6. The build ends with exit status 0, the output disk unpacks to a tree, and each file and each directory node of that tree is kept in the private store by its hash. The realisation then names the tree hash.
 
 Each other end refuses the build, and no realisation is kept: an exit status that is not 0 (`Builder_Failed`), an output disk that is no MODGBDSK disk (`Malformed_Output`), a write past the bound of the output disk (`Output_Too_Large`), the bound of the exits or the time bound (`Builder_Timed_Out`), a write to the input disk or an input disk whose hash changed during the run (`Sandbox_Violation`), an input that the store lacks (`Cache_Miss`) or whose bytes do not give its hash (`Hash_Mismatch`).

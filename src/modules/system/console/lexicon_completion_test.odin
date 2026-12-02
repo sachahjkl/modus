@@ -5,7 +5,7 @@ package console
 import "core:mem"
 import "core:testing"
 import "modus:contract/blake3"
-import "modus:lex_evaluator"
+import "lex:lex_evaluator"
 import "modus:line_editor"
 import "modus:system"
 

@@ -18,14 +18,14 @@
 package console_stream
 
 import "base:intrinsics"
-import "modus:console_condition"
-import "modus:console_language"
+import "lex:console_condition"
+import "lex:console_language"
 import module "modus:contract/module"
 import op "modus:contract/operation"
 import "modus:contract/output"
 import "modus:contract/text_encoding"
 import "modus:contract/value_kinds"
-import "modus:lex_parser"
+import "lex:lex_parser"
 
 // Typed names of the log service's live follow stream.
 LOG_SERVICE_NAME :: "log"

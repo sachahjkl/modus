@@ -4,7 +4,7 @@ import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import "modus:contract/tpm_service"
 import "modus:contract/value_kinds"
-import "modus:principals"
+import "driver:principals"
 import "modus:system"
 
 // The log facts of unlock (src/md/features/log_facts.md, "The migration"):

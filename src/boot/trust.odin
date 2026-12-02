@@ -24,9 +24,9 @@ import "modus:contract/blake3"
 import info "modus:contract/boot_info"
 import "modus:contract/byte_order"
 import "modus:contract/system_description"
-import "modus:bootscreen"
+import "driver:bootscreen"
 import "modus:cryptography/ed25519"
-import "modus:tpm2"
+import "driver:tpm2"
 
 // The key of the system, 40 bytes: the public key of the signing key, then
 // its key number as a little-endian u64. The tool writes it before it

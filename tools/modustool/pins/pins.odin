@@ -11,8 +11,8 @@ import "core:strings"
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
 import "modus:contract/lexicon_pins"
-import "modus:lex_evaluator"
-import "modus:lex_parser"
+import "lex:lex_evaluator"
+import "lex:lex_parser"
 
 // The declaration of the inputs, at the root of the repository.
 LEXICON_FILE :: "lexicon.lex"

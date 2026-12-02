@@ -134,6 +134,8 @@ main :: proc() {{
 			SOURCE_DIR,
 			"-vet",
 			"-collection:modus=src/library/modus",
+			"-collection:driver=src/library/driver",
+			"-collection:lex=src/library/lex",
 			"-collection:internal=src/library/internal",
 			"-collection:modulus=src/modulus",
 			"-collection:modustool=tools/modustool",

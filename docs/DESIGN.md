@@ -1,6 +1,6 @@
 # The design rules
 
-These rules say how a process of this system looks. They are taken from the boot display (`src/library/modus/bootscreen/`). The boot display is the model.
+These rules say how a process of this system looks. They are taken from the boot display (`src/library/driver/bootscreen/`). The boot display is the model.
 
 A new graphical module follows these rules. The modules of the desktop that came before do not follow all of them yet: see "State" at the end.
 
@@ -650,7 +650,7 @@ The mark is the picture that stands for the system: a heron in pixel cells, and 
 | Where | Who draws | What | When the gradients are computed |
 |---|---|---|---|
 | The bar of the desktop | the compositor | the heron, the cells variant on a dark background, cells of 1 pixel, at (14, 4) in the heron button | once, at the start, into one picture of 24 x 24 pixels for each look of the heron button, over the pixels of its plate; each frame copies the picture of its look (a Picture record whose generation is the look) |
-| The head of the boot display | `src/library/modus/bootscreen`: the boot program, the root service, the process `boot` | the heron, the smooth variant, in a box of 48 x 48 logical pixels at (20, 12), and the name of the mark at its right: cells of 2 and 3 pixels at scale 1, and at a larger scale the largest whole cells inside the scaled boxes (3 and 4 pixels at 1.5) | at each draw of the display: one call for each pixel of the box of the heron and of the box of the name (2 304 and 2 079 at scale 1), a few integer divisions each |
+| The head of the boot display | `src/library/driver/bootscreen`: the boot program, the root service, the process `boot` | the heron, the smooth variant, in a box of 48 x 48 logical pixels at (20, 12), and the name of the mark at its right: cells of 2 and 3 pixels at scale 1, and at a larger scale the largest whole cells inside the scaled boxes (3 and 4 pixels at 1.5) | at each draw of the display: one call for each pixel of the box of the heron and of the box of the name (2 304 and 2 079 at scale 1), a few integer divisions each |
 
 - No file of the mark is in the boot image: each place draws from the data.
 
@@ -825,7 +825,7 @@ The rule: a cell of the heron never changes its form. It is a square of one size
 
 ## 12. The card of the boot image
 
-The card "BOOT IMAGE" of the boot display says which files the boot image holds, by kind, and what the check of their hashes found. It has 536 x 130 pixels of content, whatever the count of files. Package `src/library/modus/bootscreen/image_card` computes its places; the boot program, the root service and the process `boot` draw them. It uses integers only and allocates nothing.
+The card "BOOT IMAGE" of the boot display says which files the boot image holds, by kind, and what the check of their hashes found. It has 536 x 130 pixels of content, whatever the count of files. Package `src/library/driver/bootscreen/image_card` computes its places; the boot program, the root service and the process `boot` draw them. It uses integers only and allocates nothing.
 
 - **The kinds**: "entry" are the modules with an entry export; "no entry" are the modules with no entry export, which other modules import; "resources" are the files of the resource table. The kernel is not in the boot image: the card of the machine gives its size, and the line of the check counts it.
 - **The size strip**, 12 pixels high, at the top: one size strip for all the files, by kind, then from the largest file to the smallest. A part is at least 2 pixels wide, 4 for the failed file. The parts fill the width exactly. If the files need more than the width at their least, the smallest files have no part; the failed file always has one. Two parts that touch take two shades of the color of their kind. The strip has no names.

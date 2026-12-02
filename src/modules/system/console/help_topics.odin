@@ -1,6 +1,6 @@
 package console
 
-import "modus:console_language"
+import "lex:console_language"
 import "modus:system"
 
 // describe(name) and help(name) give the help on one name: a command gives

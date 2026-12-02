@@ -23,7 +23,7 @@ import "modustool:foundation"
 //
 // No check reads the sign of a value, or the literal form of a `return`.
 
-OUTCOME_BINDING_FOLDERS :: [?]string{foundation.SOURCE_FOLDER_MODULES, foundation.SOURCE_FOLDER_PUBLIC, foundation.SOURCE_FOLDER_INTERNAL, foundation.SOURCE_FOLDER_OUTSIDE}
+OUTCOME_BINDING_FOLDERS :: [?]string{foundation.SOURCE_FOLDER_MODULES, foundation.SOURCE_FOLDER_PUBLIC, foundation.SOURCE_FOLDER_DRIVER, foundation.SOURCE_FOLDER_LEX, foundation.SOURCE_FOLDER_INTERNAL, foundation.SOURCE_FOLDER_OUTSIDE}
 
 // The import path of the call outcome contract package.
 OUTCOME_BINDING_CONTRACT_PATH :: "modus:contract/call_outcome"

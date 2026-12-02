@@ -3,7 +3,7 @@ package scope_rules
 
 import "core:testing"
 import "modus:contract/log_scope"
-import "modus:principals"
+import "driver:principals"
 
 @(test)
 root_fact_resets_when_first_part_is_lost_or_mismatched :: proc(t: ^testing.T) {

@@ -6,7 +6,7 @@ import "core:strings"
 import info "modus:contract/boot_info"
 import "modus:contract/release"
 import "modus:contract/system_description"
-import "modus:tpm2"
+import "driver:tpm2"
 import "modustool:foundation"
 import "modustool:build"
 

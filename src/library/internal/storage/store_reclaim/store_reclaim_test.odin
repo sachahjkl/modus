@@ -8,7 +8,7 @@ import block_tree "internal:storage/storage_object"
 import "internal:storage/storage_release"
 import "internal:storage/store_encryption"
 import format "modus:contract/store"
-import "modus:principals"
+import "driver:principals"
 
 // ---------------------------------------------------------------------
 // In-memory store test disk with real Copy-on-Write commits and full

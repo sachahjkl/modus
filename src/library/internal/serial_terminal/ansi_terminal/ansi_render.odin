@@ -8,6 +8,7 @@
 // and zero framebuffer.
 package ansi_terminal
 
+import "modus:contract/code_runs"
 import "modus:contract/text_encoding"
 import "modus:graphics"
 import terminal_records "modus:terminal"
@@ -96,7 +97,7 @@ style_colors :: proc "contextless" (style: terminal_records.Style, appearance: g
 	background = palette.background
 	if .Color in style.flags {
 		foreground = graphics.Color(style.color & 0x00FF_FFFF)
-	} else if kind, kind_ok := terminal_records.code_kind_of(style.code); kind_ok && kind != .None {
+	} else if kind, kind_ok := code_runs.code_kind_of(style.code); kind_ok && kind != .None {
 		class := terminal_records.code_kind_classes[kind]
 		foreground = class == .None ? palette.text : graphics.code_class_color(class, appearance)
 	} else {
@@ -230,7 +231,7 @@ emit_edit_line :: proc "contextless" (
 	sink: ^Byte_Sink,
 	row_1based: int,
 	text: []u8,
-	runs: []terminal_records.Code_Run,
+	runs: []code_runs.Code_Run,
 	cursor_byte: u64,
 	appearance: graphics.Appearance,
 ) {
@@ -249,7 +250,7 @@ emit_edit_line :: proc "contextless" (
 				pos = start
 			}
 			if start >= pos && end > start {
-				kind, ok := terminal_records.code_kind_of(run.kind)
+				kind, ok := code_runs.code_kind_of(run.kind)
 				color := palette.text
 				if ok && kind != .None {
 					class := terminal_records.code_kind_classes[kind]

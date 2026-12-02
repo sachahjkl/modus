@@ -223,6 +223,8 @@ module_compile_flags_for_freestanding_and_modus :: proc(t: ^testing.T) {
 	testing.expect(t, slice.contains(sdk_cmd[:], "-target:modus_amd64"), "SDK Modus uses modus_amd64")
 	testing.expect(t, slice.contains(sdk_cmd[:], "-no-crt"), "SDK Modus passes -no-crt")
 	testing.expect(t, !slice.contains(sdk_cmd[:], "-no-entry-point"), "SDK Modus executable omits -no-entry-point")
+	testing.expect(t, !slice.contains(sdk_cmd[:], foundation.DRIVER_LIBRARY_FLAG), "SDK never passes driver collection")
+	testing.expect(t, !slice.contains(sdk_cmd[:], foundation.LEX_LIBRARY_FLAG), "SDK never passes lex collection")
 	testing.expect(t, !slice.contains(sdk_cmd[:], foundation.INTERNAL_LIBRARY_FLAG), "SDK never passes internal collection")
 	testing.expect(t, slice.contains(sdk_cmd[:], "-collection:modus=/tmp/sdk/library/modus"), "SDK passes public modus collection")
 

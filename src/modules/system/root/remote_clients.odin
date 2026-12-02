@@ -34,7 +34,7 @@ import "modus:contract/isolated"
 import "modus:contract/remote"
 import "modus:contract/ring"
 import "modus:disk_process"
-import "modus:principals"
+import "driver:principals"
 import "modus:contract/root_ring"
 import "modus:system"
 

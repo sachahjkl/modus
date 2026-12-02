@@ -5,7 +5,7 @@ import "core:strings"
 import "modus:contract/blake3"
 import "modus:contract/system_description"
 import "modus:disk_process"
-import "modus:tpm2"
+import "driver:tpm2"
 import "modustool:build"
 import "modustool:foundation"
 

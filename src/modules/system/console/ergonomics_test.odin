@@ -8,7 +8,7 @@ import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/ring"
-import "modus:lex_parser"
+import "lex:lex_parser"
 import "modus:line_editor"
 import "modus:system"
 

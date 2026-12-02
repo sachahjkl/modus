@@ -3,6 +3,7 @@
 package terminal_records
 
 import "core:testing"
+import "modus:contract/code_runs"
 
 // A text region of the test: small, so a record crosses its end.
 @(private = "file")
@@ -129,7 +130,7 @@ renderer_intake_checks_the_runs_of_the_edit_line :: proc(t: ^testing.T) {
 		copy(intake.text_region[place:], bytes)
 	}
 	// Three bytes: not a whole run.
-	put(&intake, {0, 2, u8(Code_Kind.Function)})
+	put(&intake, {0, 2, u8(code_runs.Code_Kind.Function)})
 	renderer_intake_take(&intake, {kind = u32(Kind.Code_Runs), tag = 3, values = {0 = u64(Kind.Edit)}})
 	testing.expect_value(t, intake.runs_refused, u64(1))
 	// A target that names no record, and a target that takes no runs.
@@ -138,7 +139,7 @@ renderer_intake_checks_the_runs_of_the_edit_line :: proc(t: ^testing.T) {
 	testing.expect_value(t, intake.runs_refused, u64(3))
 	// A run past the end of a line of 4 bytes: the start in two bytes,
 	// little end first, then the length and the kind.
-	put(&intake, {0, 0, 9, u8(Code_Kind.Function)})
+	put(&intake, {0, 0, 9, u8(code_runs.Code_Kind.Function)})
 	renderer_intake_take(&intake, {kind = u32(Kind.Code_Runs), tag = 4, values = {0 = u64(Kind.Edit)}})
 	put(&intake, transmute([]u8)string("help"))
 	event := renderer_intake_take(&intake, {kind = u32(Kind.Edit), tag = 4, values = {1 = 1 << 63}})
@@ -148,7 +149,7 @@ renderer_intake_checks_the_runs_of_the_edit_line :: proc(t: ^testing.T) {
 	testing.expect(t, intake.edit.has_cursor)
 	testing.expect_value(t, intake.edit.cursor, 4)
 	// Runs that fit.
-	put(&intake, {0, 0, 4, u8(Code_Kind.Function)})
+	put(&intake, {0, 0, 4, u8(code_runs.Code_Kind.Function)})
 	renderer_intake_take(&intake, {kind = u32(Kind.Code_Runs), tag = 4, values = {0 = u64(Kind.Edit)}})
 	put(&intake, transmute([]u8)string("help"))
 	renderer_intake_take(&intake, {kind = u32(Kind.Edit), tag = 4, values = {1 = NO_CURSOR}})

@@ -12,6 +12,7 @@ package console
 // batch that an interrupt or another process cut is longer, and the least
 // one is the time of the work.
 
+import "modus:contract/code_runs"
 import "modus:contract/value_kinds"
 import "modus:line_editor"
 import "modus:system"
@@ -148,7 +149,7 @@ rows_write :: proc "contextless" (kept: int) {
 // measure, and the rows that list_send gives the terminal. The runs go to
 // a buffer of the measure, not to the terminal.
 colors_write :: proc "contextless" (kept: int) {
-	runs: [terminal.EDIT_CODE_RUN_LIMIT]terminal.Code_Run
+	runs: [code_runs.EDIT_CODE_RUN_LIMIT]code_runs.Code_Run
 	_ = edit_runs(measure_line, len(measure_line), runs[:])
 	for item in measure_ranked[:min(kept, terminal.LIST_ROWS)] {
 		buffer: [terminal.RUN_LIMIT]u8

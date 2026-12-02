@@ -48,7 +48,7 @@
 // root service names these slots INPUT_GRANT_ too.
 //
 // **What it does not prove.** It works with the PS/2 controller that QEMU
-// emulates, with two keyboard layouts (src/library/modus/keyboard_layout);
+// emulates, with two keyboard layouts (src/library/driver/keyboard_layout);
 // AltGr, the right Alt key, gives the third level of the layout of France.
 // It has no USB.
 package input
@@ -57,9 +57,9 @@ import "modus:contract/call_outcome"
 import "base:intrinsics"
 import "modus:display"
 import "modus:key_path"
-import "modus:pci"
-import "modus:virtio"
-import "modus:keyboard_layout"
+import "driver:pci"
+import "driver:virtio"
+import "driver:keyboard_layout"
 import "internal:input/ps2_controller"
 import "internal:input/tablet"
 import "modus:contract/fixed_addresses"

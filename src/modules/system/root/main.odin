@@ -100,9 +100,9 @@
 // The design: (docs/ARCHITECTURE.md, "U2. Root service").
 package root
 
-import "modus:bochs_display"
-import "modus:bootscreen"
-import "modus:bootscreen/collect"
+import "driver:bochs_display"
+import "driver:bootscreen"
+import "driver:bootscreen/collect"
 import "modus:display"
 import "modus:graphics"
 import info "modus:contract/boot_info"
@@ -113,7 +113,7 @@ import module "modus:contract/module"
 import op "modus:contract/operation"
 import "modus:contract/ring"
 import "modus:random"
-import "modus:screen_presence"
+import "driver:screen_presence"
 import "modus:storage"
 import "modus:system"
 import terminal "modus:terminal"
@@ -123,8 +123,8 @@ import "modus:contract/font_outlines"
 import "modus:contract/input_context"
 import "modus:contract/log_scope"
 import "modus:contract/root_ring"
-import "modus:pci"
-import "modus:principals"
+import "driver:pci"
+import "driver:principals"
 import "modus:disk_process"
 import "modus:contract/settings"
 import "modus:contract/palette_table"
@@ -2715,7 +2715,7 @@ connection_open :: proc "contextless" (caller: ^Started, name: string, refusal: 
 	// The storage service names the store of a connection by the name that
 	// it receives: the store of the history has the name of the caller and
 	// ".history", which no module of the boot image has, and the store of a
-	// named principal has its number after it (src/library/modus/principals). Each
+	// named principal has its number after it (src/library/driver/principals). Each
 	// other service receives the name of the process. A name that does not
 	// fit is refused before anything is made: a cut name can be the name of
 	// another store.

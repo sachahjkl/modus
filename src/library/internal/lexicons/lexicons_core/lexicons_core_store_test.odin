@@ -8,7 +8,7 @@ import "modus:contract/declaration_eval"
 import "modus:contract/lexicon_pins"
 import "modus:contract/object_cache"
 import pr "modus:contract/plans_recipes"
-import "modus:lex_evaluator"
+import "lex:lex_evaluator"
 
 // lexicons_test_tables_init empties table with a memory store that the test
 // frees.

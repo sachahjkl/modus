@@ -29,7 +29,7 @@ import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import contract "modus:contract/guest_builder"
 import "modus:contract/guest_os"
-import "modus:guest_regions"
+import "driver:guest_regions"
 import "modus:contract/value_kinds"
 import "modus:system"
 

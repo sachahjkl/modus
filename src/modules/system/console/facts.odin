@@ -5,7 +5,7 @@ import module "modus:contract/module"
 import op "modus:contract/operation"
 import "modus:contract/value_kinds"
 import "modus:console_results"
-import "modus:lex_parser"
+import "lex:lex_parser"
 import "modus:system"
 import terminal "modus:terminal"
 

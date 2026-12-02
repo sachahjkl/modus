@@ -7,7 +7,7 @@
 // message interrupt, memory for the queues, the machine with the right
 // Physical only, a copy of the configuration of the device, and the stream
 // ring. The root service found the device, enabled it and set its
-// interrupt (src/library/modus/pci), when the process with the grant
+// interrupt (src/library/driver/pci), when the process with the grant
 // **Sound_Device** started; it stops this service when that process stops.
 //
 // **What it is for.** A process plays sound at a time of the system clock,
@@ -39,9 +39,9 @@ import "modus:contract/ring"
 import "modus:contract/timed_stream"
 import "modus:contract/value_kinds"
 import "internal:sound/sound_device"
-import "modus:pci"
+import "driver:pci"
 import "modus:system"
-import "modus:virtio"
+import "driver:virtio"
 
 // The contiguous audio period buffer allocated before ready; the tool counts
 // the module, its load and its thread.

@@ -94,7 +94,7 @@ Do not use: dirty region, invalid area.
 
 The boot display is the picture of how the machine started, drawn from the boot record and the other records of the kernel.
 
-The boot display shows each stage of the start and its time, the memory, the firmware, the processors, the processes and the modules of the boot image. Three parts of the system draw it with one package, `src/library/modus/bootscreen`: the boot program, the root service while it starts the first processes, so that a failure stays on the screen with its cause, and the process `boot`. The boot display is not a splash screen and not a log of text: it is made of cards with measures.
+The boot display shows each stage of the start and its time, the memory, the firmware, the processors, the processes and the modules of the boot image. Three parts of the system draw it with one package, `src/library/driver/bootscreen`: the boot program, the root service while it starts the first processes, so that a failure stays on the screen with its cause, and the process `boot`. The boot display is not a splash screen and not a log of text: it is made of cards with measures.
 
 The design: `docs/DESIGN.md`, "12. The card of the boot image".
 

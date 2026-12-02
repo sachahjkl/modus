@@ -25,7 +25,7 @@ import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import "modus:contract/store"
 import "modus:cryptography_primitives"
-import "modus:principals"
+import "driver:principals"
 
 KEY_SIZE :: 32 // Format property: a key of BLAKE3 and of XChaCha20.
 SALT_SIZE :: 32 // Format property: 256 random bits, so two stores never draw one salt.

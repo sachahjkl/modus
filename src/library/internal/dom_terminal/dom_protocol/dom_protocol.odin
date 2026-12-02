@@ -15,6 +15,7 @@ package dom_protocol
 // sequence becomes one '?'. A line that does not fit its buffer is not
 // written at all, so the page never reads half an object.
 
+import "modus:contract/code_runs"
 import "modus:contract/text_encoding"
 import terminal_records "modus:terminal"
 
@@ -26,7 +27,7 @@ LINE_LIMIT :: 65536
 // The longest edit line: its frame and cursor in 64 bytes, its text, and
 // each run as [start,end,"kind"], with two numbers of at most 5 digits and
 // the longest name of a kind.
-EDIT_LINE_BYTES_MOST :: 64 + 2 * terminal_records.EDIT_TEXT_LIMIT + terminal_records.EDIT_CODE_RUN_LIMIT * (2 * 5 + len("[,,\"\"],") + len("Text_Unfinished"))
+EDIT_LINE_BYTES_MOST :: 64 + 2 * terminal_records.EDIT_TEXT_LIMIT + code_runs.EDIT_CODE_RUN_LIMIT * (2 * 5 + len("[,,\"\"],") + len("Text_Unfinished"))
 #assert(EDIT_LINE_BYTES_MOST <= LINE_LIMIT)
 
 // The mark of a character that the page must not receive.
@@ -179,7 +180,7 @@ tone_name :: proc "contextless" (tone: terminal_records.Tone) -> string {
 	return "default"
 }
 
-code_kind_name :: proc "contextless" (kind: terminal_records.Code_Kind) -> string {
+code_kind_name :: proc "contextless" (kind: code_runs.Code_Kind) -> string {
 	switch kind {
 	case .None:
 		return "none"
@@ -239,11 +240,11 @@ list_icon_name :: proc "contextless" (icon: terminal_records.List_Icon) -> strin
 // intake checked the runs against the text; a byte that names no kind is
 // left out, as each border reads it again.
 @(private = "file")
-put_runs :: proc "contextless" (line: ^Line, runs: []terminal_records.Code_Run, text: []u8) {
+put_runs :: proc "contextless" (line: ^Line, runs: []code_runs.Code_Run, text: []u8) {
 	put_byte(line, '[')
 	written := 0
 	for run in runs {
-		kind, kind_ok := terminal_records.code_kind_of(run.kind)
+		kind, kind_ok := code_runs.code_kind_of(run.kind)
 		if !kind_ok || kind == .None {
 			continue
 		}
@@ -283,7 +284,7 @@ write_output :: proc "contextless" (line: ^Line, text: []u8, style: terminal_rec
 		put_key(line, "tone")
 		put_name(line, tone_name(tone))
 	}
-	if kind, ok := terminal_records.code_kind_of(style.code); ok && kind != .None {
+	if kind, ok := code_runs.code_kind_of(style.code); ok && kind != .None {
 		put_key(line, "code")
 		put_name(line, code_kind_name(kind))
 	}
@@ -316,7 +317,7 @@ write_edit :: proc "contextless" (line: ^Line, edit: ^terminal_records.Renderer_
 	}
 	if edit.code.count > 0 {
 		put_key(line, "runs")
-		put_runs(line, edit.code.runs[:clamp(edit.code.count, 0, terminal_records.EDIT_CODE_RUN_LIMIT)], text)
+		put_runs(line, edit.code.runs[:clamp(edit.code.count, 0, code_runs.EDIT_CODE_RUN_LIMIT)], text)
 	}
 	put_raw(line, "}\n")
 }
@@ -412,7 +413,7 @@ put_list_item :: proc "contextless" (line: ^Line, row: ^terminal_records.List_Ro
 	}
 	if row.code.count > 0 {
 		put_key(line, "runs")
-		put_runs(line, row.code.runs[:clamp(row.code.count, 0, terminal_records.CODE_RUN_LIMIT)], text)
+		put_runs(line, row.code.runs[:clamp(row.code.count, 0, code_runs.CODE_RUN_LIMIT)], text)
 	}
 	put_byte(line, '}')
 }

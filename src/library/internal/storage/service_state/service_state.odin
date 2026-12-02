@@ -10,7 +10,7 @@ import "modus:contract/enum_word"
 import "modus:contract/errors"
 import "modus:contract/isolated"
 import op "modus:contract/operation"
-import "modus:principals"
+import "driver:principals"
 
 // Closed set of data-disk lifecycle states inside the storage service.
 Disk_State :: enum u8 {

@@ -15,7 +15,7 @@ import "modus:contract/errors"
 import "modus:contract/nvme"
 import "modus:contract/ring"
 import "modus:contract/value_kinds"
-import "modus:pci"
+import "driver:pci"
 import "modus:system"
 
 // Format property: PCI class/subclass/prog-if identifying an NVMe Express

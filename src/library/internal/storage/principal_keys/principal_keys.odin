@@ -10,7 +10,7 @@ package principal_keys
 import "base:intrinsics"
 import "modus:contract/isolated"
 import format "modus:contract/store"
-import "modus:principals"
+import "driver:principals"
 import "internal:storage/store_encryption"
 
 Principal_Storage :: struct {

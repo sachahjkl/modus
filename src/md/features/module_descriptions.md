@@ -116,7 +116,7 @@ Between the fields, a kernel, and only a kernel, has the placement `.Boot_Volume
 
 ### The tool reads `module.lex` through the one evaluator
 
-- **The table of the tool disappears.** At its start, a command that needs the modules evaluates each `module.lex` under `src/modules` and `src/modulus`, with `modus:lex_evaluator` in mode `declaration`, as `declaration_eval` does on modus. The tool gets the same records that the lexicon of modus gets.
+- **The table of the tool disappears.** At its start, a command that needs the modules evaluates each `module.lex` under `src/modules` and `src/modulus`, with `lex:lex_evaluator` in mode `declaration`, as `declaration_eval` does on modus. The tool gets the same records that the lexicon of modus gets.
 - **Why not a table generated from the files.** A generated Odin table is a third copy in the repository, with a step to run and a check that it is fresh. The read of the 185 files of the 188 modules takes 19 ms on the host; the tool prints it as the measure "the module descriptions" at each build. The tool reads the descriptions once in each process that needs them, the process of each module of a build too.
 - **One pool memory for each thread.** The evaluator carves its pools again over the same memory at each evaluation, as the service `declaration_eval` does in its arena. With a new allocation of the 8 MiB of the pools for each file, the read took 240 ms: a page fault and a fill of zero for each file.
 - **The reader is the one border.** It reads the canonical output, field by field, and turns each member into its enum there (`foundation.Module_Description`). Past it, the tool holds `Module_Form`, `Module_Placement` and the other enums, never a word.

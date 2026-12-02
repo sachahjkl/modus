@@ -14,7 +14,7 @@ import "modus:contract/powerbox"
 import "modus:contract/root_ring"
 import "modus:contract/ring"
 import "modus:disk_process"
-import "modus:principals"
+import "driver:principals"
 import "modus:system"
 
 // The ring and the region between the holder of Display and the

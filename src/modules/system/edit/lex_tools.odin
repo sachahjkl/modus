@@ -2,7 +2,7 @@
 // (src/md/features/lex_tools.md).
 package edit
 
-import "modus:lex_tools"
+import "lex:lex_tools"
 
 // edit_format_lex_buffer formats a Lex text buffer into `out` using canonical
 // spacing and 2-space indentation.

@@ -1,5 +1,6 @@
 package terminal_records
 
+import "modus:contract/code_runs"
 import "modus:contract/enum_word"
 import "modus:contract/ring"
 
@@ -37,7 +38,7 @@ Renderer_Edit :: struct {
 	length:     int,
 	has_cursor: bool,
 	cursor:     int, // Bytes from the start of the text, at most length.
-	code:       Edit_Code_Runs, // Checked against the text: no runs when they did not fit.
+	code:       code_runs.Edit_Code_Runs, // Checked against the text: no runs when they did not fit.
 }
 
 // The status line as a renderer shows it. A total of 0: no status line.
@@ -75,7 +76,7 @@ Renderer_Intake :: struct {
 	edit_staging:      Edit_Staging, // The parts of the next edit line.
 	status:            Renderer_Status,
 	hint:              Renderer_Hint,
-	edit_runs_pending: Edit_Code_Runs, // The runs that the next Edit record takes.
+	edit_runs_pending: code_runs.Edit_Code_Runs, // The runs that the next Edit record takes.
 	list:              List_Keeping,
 	records_refused:   u64, // Records whose word names no record.
 	runs_refused:      u64, // Runs for the edit line that did not fit it, or that named no target that takes runs.
@@ -168,7 +169,7 @@ renderer_intake_take :: proc "contextless" (intake: ^Renderer_Intake, record: ri
 		}
 		edit.code = intake.edit_runs_pending
 		intake.edit_runs_pending = {}
-		if edit.code.count != 0 && !code_runs_check(&edit.code, edit.length) {
+		if edit.code.count != 0 && !code_runs.code_runs_check(&edit.code, edit.length) {
 			intake.runs_refused += 1
 		}
 		return {step = .Edit, style = transmute(Style)record.values[0]}
@@ -192,7 +193,7 @@ renderer_intake_take :: proc "contextless" (intake: ^Renderer_Intake, record: ri
 		}
 		switch target {
 		case .Edit:
-			if !edit_code_runs_add(&intake.edit_runs_pending, first, second) {
+			if !code_runs.edit_code_runs_add(&intake.edit_runs_pending, first, second) {
 				intake.runs_refused += 1
 			}
 		case .List_Row:

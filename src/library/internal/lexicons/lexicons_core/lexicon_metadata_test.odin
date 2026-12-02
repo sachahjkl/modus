@@ -8,7 +8,7 @@ import "modus:contract/blake3"
 import "modus:contract/lexicon_metadata"
 import module "modus:contract/module"
 import pr "modus:contract/plans_recipes"
-import "modus:lex_evaluator"
+import "lex:lex_evaluator"
 
 @(private = "file")
 eval_lexicon_source :: proc(t: ^testing.T, source: string) -> []u8 {

@@ -51,9 +51,9 @@ import "modus:contract/block"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import "modus:contract/ring"
-import "modus:pci"
+import "driver:pci"
 import "modus:system"
-import "modus:virtio"
+import "driver:virtio"
 
 // The kind of a request of this test to its disk: the request types of a
 // virtio block device (virtio 1.2, section 5.2.6), written in the header

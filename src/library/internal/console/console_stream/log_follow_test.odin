@@ -2,7 +2,7 @@
 package console_stream
 
 import "core:testing"
-import "modus:console_condition"
+import "lex:console_condition"
 import module "modus:contract/module"
 import op "modus:contract/operation"
 import "modus:contract/output"

@@ -31,8 +31,8 @@ import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import "modus:contract/text_encoding"
 import "modus:contract/wide_grants"
-import "modus:lex_evaluator"
-import "modus:lex_parser"
+import "lex:lex_evaluator"
+import "lex:lex_parser"
 
 // Plan value: maximum Lex lines in one agent step (agent_code_mode.md).
 STEP_LINE_CAPACITY :: agent_bridge.AGENT_STEP_LINE_CAPACITY

@@ -186,7 +186,7 @@ sdk_path_is_forbidden :: proc(relative_path: string) -> bool {
 		if segment == "" || segment == "." || segment == ".." {
 			return true
 		}
-		if segment == foundation.INTERNAL_LIBRARY_NAME || segment == foundation.KERNEL_LIBRARY_NAME {
+		if segment == foundation.INTERNAL_LIBRARY_NAME || segment == foundation.KERNEL_LIBRARY_NAME || segment == foundation.DRIVER_LIBRARY_NAME || segment == foundation.LEX_LIBRARY_NAME {
 			return true
 		}
 	}
@@ -1153,6 +1153,8 @@ sdk_build_outside_odin :: proc(abs_sdk, abs_source, output_path: string, import_
 		dependency_file          = dependency_file,
 		public_library_folder    = sdk_public_dir,
 		llvm_ir_folder           = llvm_ir_dir,
+		include_driver_library   = false,
+		include_lex_library      = false,
 		include_internal_library = false,
 		with_debug_info          = with_debug_info,
 		defines                  = described.defines,
@@ -1181,7 +1183,7 @@ sdk_build_outside_odin :: proc(abs_sdk, abs_source, output_path: string, import_
 		if compiler_source_library_of_path(dep_path, compiler_folder) != .None {
 			continue
 		}
-		if strings.contains(dep_path, "/" + foundation.INTERNAL_LIBRARY_NAME + "/") || strings.contains(dep_path, "/" + foundation.KERNEL_LIBRARY_NAME + "/") {
+		if strings.contains(dep_path, "/" + foundation.INTERNAL_LIBRARY_NAME + "/") || strings.contains(dep_path, "/" + foundation.KERNEL_LIBRARY_NAME + "/") || strings.contains(dep_path, "/" + foundation.DRIVER_LIBRARY_NAME + "/") || strings.contains(dep_path, "/" + foundation.LEX_LIBRARY_NAME + "/") {
 			return fmt.tprintf("outside module `%s` referenced forbidden namespace in `%s`", described.name, dep_path)
 		}
 		if !strings.has_suffix(dep_path, "_test.odin") && (strings.has_prefix(dep_path, source_prefix) || strings.has_prefix(dep_path, sdk_public_prefix)) {

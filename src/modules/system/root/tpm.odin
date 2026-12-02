@@ -8,7 +8,7 @@ import "modus:contract/tpm_service"
 import "modus:contract/value_kinds"
 import "modus:random"
 import "modus:system"
-import "modus:tpm2"
+import "driver:tpm2"
 
 // The TPM service (src/md/features/tpm_sealed_machine_key.md): the device
 // service of the TPM. This service starts it at boot when the boot program

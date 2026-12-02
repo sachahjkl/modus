@@ -9,7 +9,7 @@ import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
 import "modus:contract/lexicon_pins"
 import box_layout "modus:layout"
-import "modus:lex_evaluator"
+import "lex:lex_evaluator"
 
 @(test)
 entry_name_validation_refuses_disallowed_inputs :: proc(t: ^testing.T) {

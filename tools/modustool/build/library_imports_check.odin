@@ -96,14 +96,22 @@ LIBRARY_IMPORTS_TOOL_FOLDER :: "tools"
 // the architecture here with the first test of it.
 LIBRARY_TEST_ARCHITECTURES :: [?]string{"amd64", "arm64"}
 
-// The folder of src/ that a file is in: the kernel and the contract packages
-// import the contract packages only, the kernel its kernel parts too, and a
-// source of another folder imports each part of the library.
+// The layer of src/ that a file belongs to, enforcing the acyclic import
+// direction of src/md/infrastructure/library_layering.md.
 Library_Source_Kind :: enum {
 	Kernel, // src/modulus and each kernel part under it.
-	Contract,
-	System,
+	Contract, // src/library/modus/contract/*
+	Public_Sdk, // src/library/modus/* (outside contract/)
+	Lex, // src/library/lex/*
+	Driver, // src/library/driver/*
+	Application, // src/modules/applications/* and internal/<app>/*
+	Public_Module, // src/modules/demonstrations/*, src/modules/libraries/*, and internal/<demo|lib>/*
+	System, // src/modules/system/*, src/modules/tests/*, src/boot/*, src/guest/*, and their internal/* parts
 }
+
+// Pure foundation packages in modus: that the extractable lex: library is
+// allowed to import alongside modus:contract/* and lex:*.
+LEX_ALLOWED_MODUS_PACKAGES :: [?]string{"hash_table", "fast_hash", "sentence"}
 
 // What a checked file is, which the rule of its imports follows.
 Library_Source_Form :: struct {
@@ -182,7 +190,7 @@ library_source_is_a_test :: proc(file: string) -> bool {
 	return false
 }
 
-// library_source_kind_of gives the folder of src/ that a path names, as a
+// library_source_kind_of gives the layer of src/ that a path belongs to, as a
 // path from the root of the tree.
 library_source_kind_of :: proc(file: string) -> Library_Source_Kind {
 	switch {
@@ -190,6 +198,32 @@ library_source_kind_of :: proc(file: string) -> Library_Source_Kind {
 		return .Kernel
 	case strings.has_prefix(file, foundation.SOURCE_FOLDER_CONTRACT + "/"):
 		return .Contract
+	case strings.has_prefix(file, foundation.SOURCE_FOLDER_PUBLIC + "/"):
+		return .Public_Sdk
+	case strings.has_prefix(file, foundation.SOURCE_FOLDER_LEX + "/"):
+		return .Lex
+	case strings.has_prefix(file, foundation.SOURCE_FOLDER_DRIVER + "/"):
+		return .Driver
+	case strings.has_prefix(file, foundation.APPLICATION_MODULE_SOURCES):
+		return .Application
+	case strings.has_prefix(file, foundation.DEMONSTRATION_MODULE_SOURCES),
+	     strings.has_prefix(file, foundation.LIBRARY_MODULE_SOURCES):
+		return .Public_Module
+	case strings.has_prefix(file, foundation.SOURCE_FOLDER_INTERNAL + "/"):
+		module_name, _, named := library_private_part_parts(file[len(foundation.SOURCE_FOLDER_INTERNAL) + 1:])
+		if named {
+			if source, found := library_private_owner_source(module_name); found {
+				if group, has_group := foundation.module_group_of_source(source); has_group {
+					#partial switch group {
+					case .Applications:
+						return .Application
+					case .Demonstrations, .Libraries:
+						return .Public_Module
+					}
+				}
+			}
+		}
+		return .System
 	}
 	return .System
 }
@@ -231,6 +265,31 @@ library_import_names_a_package_under :: proc(path, start: string) -> bool {
 	return len(path) > len(start) && strings.has_prefix(path, start)
 }
 
+// library_lex_allows_modus_import reports whether an import under modus: is
+// allowed from src/library/lex/: contract packages plus the tiny set of pure
+// OS-independent foundation utilities in LEX_ALLOWED_MODUS_PACKAGES.
+@(private = "file")
+library_lex_allows_modus_import :: proc(path: string) -> bool {
+	if library_import_names_a_package_under(path, foundation.CONTRACT_IMPORT_START) {
+		return true
+	}
+	if !library_import_names_a_package_under(path, foundation.SOURCE_LIBRARY_IMPORT_START) {
+		return false
+	}
+	rest := path[len(foundation.SOURCE_LIBRARY_IMPORT_START):]
+	top := rest
+	if slash := strings.index_byte(rest, '/'); slash >= 0 {
+		top = rest[:slash]
+	}
+	allowed := LEX_ALLOWED_MODUS_PACKAGES
+	for name in allowed {
+		if top == name {
+			return true
+		}
+	}
+	return false
+}
+
 // library_import_is_allowed says whether the path of an import, with no
 // quotes, names a package that a file of the form may import. A path with
 // ".." after the name of a library is refused:
@@ -244,13 +303,13 @@ library_import_is_allowed :: proc(path: string, form: Library_Source_Form) -> bo
 	// file of the copy may reach a package that has no name in the library;
 	// where the path lands is the rule of library_relative_import_landing.
 	if strings.has_prefix(path, "./") || strings.has_prefix(path, "../") {
-		return form.copy || (form.test && form.kind == .System)
+		return form.copy || (form.test && form.kind != .Kernel && form.kind != .Contract)
 	}
 	if strings.contains(path, "..") {
 		return false
 	}
 	// A part "." after the name of a library names the folder that holds
-	// it: "kernel:." is the package of the kernel itself, and
+	// it: "modulus:." is the package of the kernel itself, and
 	// "modus:contract/./ring" a second spelling of a package.
 	if colon := strings.index_byte(path, ':'); colon >= 0 {
 		for part in strings.split(path[colon + 1:], "/", context.temp_allocator) {
@@ -268,19 +327,44 @@ library_import_is_allowed :: proc(path: string, form: Library_Source_Form) -> bo
 		}
 		return library_import_names_a_package_under(path, LIBRARY_IMPORT_CORE_START)
 	}
-	if form.kind == .System {
-		if library_import_names_a_package_under(path, foundation.SOURCE_LIBRARY_IMPORT_START) || library_import_names_a_package_under(path, foundation.INTERNAL_IMPORT_START) {
+	switch form.kind {
+	case .Kernel:
+		if library_import_names_a_package_under(path, foundation.CONTRACT_IMPORT_START) || library_import_names_a_package_under(path, foundation.KERNEL_IMPORT_START) {
 			return true
 		}
-	} else {
+	case .Contract:
 		if library_import_names_a_package_under(path, foundation.CONTRACT_IMPORT_START) {
 			return true
 		}
-	}
-	// "modulus:" alone names the package of the kernel itself, which no
-	// file imports: a kernel part names its folder.
-	if form.kind == .Kernel && library_import_names_a_package_under(path, foundation.KERNEL_IMPORT_START) {
-		return true
+	case .Public_Sdk:
+		if library_import_names_a_package_under(path, foundation.SOURCE_LIBRARY_IMPORT_START) {
+			return true
+		}
+		// A host test of a public SDK package may stand in for a library module
+		// via its internal part (checked by library_private_import_is_allowed).
+		if form.test && library_import_names_a_package_under(path, foundation.INTERNAL_IMPORT_START) {
+			return true
+		}
+	case .Lex:
+		if library_lex_allows_modus_import(path) || library_import_names_a_package_under(path, foundation.LEX_IMPORT_START) {
+			return true
+		}
+	case .Driver:
+		if library_import_names_a_package_under(path, foundation.SOURCE_LIBRARY_IMPORT_START) || library_import_names_a_package_under(path, foundation.DRIVER_IMPORT_START) {
+			return true
+		}
+	case .Application:
+		if library_import_names_a_package_under(path, foundation.SOURCE_LIBRARY_IMPORT_START) || library_import_names_a_package_under(path, foundation.LEX_IMPORT_START) || library_import_names_a_package_under(path, foundation.INTERNAL_IMPORT_START) {
+			return true
+		}
+	case .Public_Module:
+		if library_import_names_a_package_under(path, foundation.SOURCE_LIBRARY_IMPORT_START) || library_import_names_a_package_under(path, foundation.INTERNAL_IMPORT_START) {
+			return true
+		}
+	case .System:
+		if library_import_names_a_package_under(path, foundation.SOURCE_LIBRARY_IMPORT_START) || library_import_names_a_package_under(path, foundation.DRIVER_IMPORT_START) || library_import_names_a_package_under(path, foundation.LEX_IMPORT_START) || library_import_names_a_package_under(path, foundation.INTERNAL_IMPORT_START) {
+			return true
+		}
 	}
 	return form.test && library_import_names_a_package_under(path, LIBRARY_IMPORT_CORE_START)
 }
@@ -292,22 +376,34 @@ library_import_rule_words :: proc(form: Library_Source_Form) -> string {
 	if form.copy {
 		return "a file of the copy of the cryptography of Odin keeps the imports of its origin: a package of base:, of " + foundation.SOURCE_LIBRARY_IMPORT_START + ", of core:, or a relative path of the copy"
 	}
-	if form.kind == .Kernel {
+	switch form.kind {
+	case .Kernel:
 		if form.test {
-			return "a test of " + foundation.SOURCE_FOLDER_KERNEL + " imports a package of base:, of core:, under " + foundation.CONTRACT_IMPORT_START + " or under " + foundation.KERNEL_IMPORT_START + ", by a path with no \"..\"; the kernel imports no support package and no internal part"
+			return "a test of " + foundation.SOURCE_FOLDER_KERNEL + " imports a package of base:, of core:, under " + foundation.CONTRACT_IMPORT_START + " or under " + foundation.KERNEL_IMPORT_START + ", by a path with no \"..\"; the kernel imports no support package, driver, lex, or internal part"
 		}
-		return "a source of " + foundation.SOURCE_FOLDER_KERNEL + " imports a package of base:, under " + foundation.CONTRACT_IMPORT_START + " or under " + foundation.KERNEL_IMPORT_START + ", by a path with no \"..\"; the kernel imports no support package and no internal part"
-	}
-	if form.kind == .Contract {
+		return "a source of " + foundation.SOURCE_FOLDER_KERNEL + " imports a package of base:, under " + foundation.CONTRACT_IMPORT_START + " or under " + foundation.KERNEL_IMPORT_START + ", by a path with no \"..\"; the kernel imports no support package, driver, lex, or internal part"
+	case .Contract:
 		if form.test {
-			return "a test of " + foundation.SOURCE_FOLDER_CONTRACT + " imports a package of base:, of core: or under " + foundation.CONTRACT_IMPORT_START + ", by a path with no \"..\"; a contract package imports no support package and no internal part"
+			return "a test of " + foundation.SOURCE_FOLDER_CONTRACT + " imports a package of base:, of core: or under " + foundation.CONTRACT_IMPORT_START + ", by a path with no \"..\"; a contract package imports no support package, driver, lex, or internal part"
 		}
-		return "a source of " + foundation.SOURCE_FOLDER_CONTRACT + " imports a package of base: or under " + foundation.CONTRACT_IMPORT_START + ", by a path with no \"..\"; a contract package imports no support package and no internal part"
+		return "a source of " + foundation.SOURCE_FOLDER_CONTRACT + " imports a package of base: or under " + foundation.CONTRACT_IMPORT_START + ", by a path with no \"..\"; a contract package imports no support package, driver, lex, or internal part"
+	case .Public_Sdk:
+		return "a package of the public SDK (" + foundation.SOURCE_FOLDER_PUBLIC + ") imports base: and " + foundation.SOURCE_LIBRARY_IMPORT_START + " only, never " + foundation.DRIVER_IMPORT_START + ", " + foundation.LEX_IMPORT_START + ", " + foundation.INTERNAL_IMPORT_START + " (outside library host tests), or " + foundation.KERNEL_IMPORT_START
+	case .Lex:
+		return "a package of " + foundation.SOURCE_FOLDER_LEX + " imports base:, " + foundation.CONTRACT_IMPORT_START + ", " + foundation.LEX_IMPORT_START + ", and pure non-OS utilities (hash_table, fast_hash, sentence) only, never OS/UI packages, " + foundation.DRIVER_IMPORT_START + ", " + foundation.INTERNAL_IMPORT_START + ", or " + foundation.KERNEL_IMPORT_START
+	case .Driver:
+		return "a package of " + foundation.SOURCE_FOLDER_DRIVER + " imports base:, " + foundation.SOURCE_LIBRARY_IMPORT_START + ", and " + foundation.DRIVER_IMPORT_START + " only, never " + foundation.LEX_IMPORT_START + ", " + foundation.INTERNAL_IMPORT_START + ", or " + foundation.KERNEL_IMPORT_START
+	case .Application:
+		return "an application module imports base:, " + foundation.SOURCE_LIBRARY_IMPORT_START + ", " + foundation.LEX_IMPORT_START + ", and its own " + foundation.INTERNAL_IMPORT_START + " parts only, never " + foundation.DRIVER_IMPORT_START + " or " + foundation.KERNEL_IMPORT_START
+	case .Public_Module:
+		return "a demonstration or library module imports base:, " + foundation.SOURCE_LIBRARY_IMPORT_START + ", and its own " + foundation.INTERNAL_IMPORT_START + " parts only, never " + foundation.DRIVER_IMPORT_START + ", " + foundation.LEX_IMPORT_START + ", or " + foundation.KERNEL_IMPORT_START
+	case .System:
+		if form.test {
+			return "a test of src/ imports a package of base:, of core:, of " + foundation.SOURCE_LIBRARY_IMPORT_START + ", of " + foundation.DRIVER_IMPORT_START + ", of " + foundation.LEX_IMPORT_START + ", or of " + foundation.INTERNAL_IMPORT_START + ", or a relative path of the repository, by a path with no \"..\" after the name of a library; a kernel part (" + foundation.KERNEL_IMPORT_START + ") is imported from " + foundation.SOURCE_FOLDER_KERNEL + " only"
+		}
+		return "a source of src/ that is not a test imports a package of base:, of " + foundation.SOURCE_LIBRARY_IMPORT_START + ", of " + foundation.DRIVER_IMPORT_START + ", of " + foundation.LEX_IMPORT_START + ", or of " + foundation.INTERNAL_IMPORT_START + ", by a path with no \"..\"; a kernel part (" + foundation.KERNEL_IMPORT_START + ") is imported from " + foundation.SOURCE_FOLDER_KERNEL + " only"
 	}
-	if form.test {
-		return "a test of src/ imports a package of base:, of core:, of " + foundation.SOURCE_LIBRARY_IMPORT_START + " or of " + foundation.INTERNAL_IMPORT_START + ", or a relative path of the repository, by a path with no \"..\" after the name of a library; a kernel part (" + foundation.KERNEL_IMPORT_START + ") is imported from " + foundation.SOURCE_FOLDER_KERNEL + " only"
-	}
-	return "a source of src/ that is not a test imports a package of base:, of " + foundation.SOURCE_LIBRARY_IMPORT_START + " or of " + foundation.INTERNAL_IMPORT_START + ", by a path with no \"..\"; a kernel part (" + foundation.KERNEL_IMPORT_START + ") is imported from " + foundation.SOURCE_FOLDER_KERNEL + " only"
+	return ""
 }
 
 // library_source_has_host_build_line says if the first build line of a
@@ -604,10 +700,11 @@ library_owner_is_library_module :: proc(owner: string) -> bool {
 	return has_group && group == .Libraries
 }
 
-// library_package_node gives the package of the two libraries that a path
+// library_package_node gives the package of the four libraries that a path
 // inside src/library names, as the owner rule counts it: "modus/<name>" for
-// a support package with each folder under it, "modus/contract/<name>" for
-// a contract package, "internal/<module>/<part>" for an internal part.
+// a public SDK package, "modus/contract/<name>" for a contract package,
+// "driver/<name>" for a driver package, "lex/<name>" for a lex package,
+// "internal/<module>/<part>" for an internal part.
 // found: the path names a package.
 library_package_node :: proc(path_in_library: string) -> (node: string, found: bool) {
 	parts := strings.split(path_in_library, "/", context.temp_allocator)
@@ -620,15 +717,24 @@ library_package_node :: proc(path_in_library: string) -> (node: string, found: b
 	if len(parts) >= 2 && parts[0] == foundation.SOURCE_LIBRARY_NAME && parts[1] != "" && parts[1] != foundation.LIBRARY_PART_CONTRACT {
 		return strings.join(parts[:2], "/", context.temp_allocator), true
 	}
+	if len(parts) >= 2 && (parts[0] == foundation.DRIVER_LIBRARY_NAME || parts[0] == foundation.LEX_LIBRARY_NAME) && parts[1] != "" {
+		return strings.join(parts[:2], "/", context.temp_allocator), true
+	}
 	return "", false
 }
 
 // library_package_node_of_import gives the node of an import path of the
-// public library ("modus:...") or of the internal library ("internal:...").
+// four source libraries under src/library ("modus:", "driver:", "lex:", "internal:").
 @(private = "file")
 library_package_node_of_import :: proc(import_path: string) -> (node: string, found: bool) {
 	if library_import_names_a_package_under(import_path, foundation.SOURCE_LIBRARY_IMPORT_START) {
 		return library_package_node(strings.concatenate({foundation.SOURCE_LIBRARY_NAME, "/", import_path[len(foundation.SOURCE_LIBRARY_IMPORT_START):]}, context.temp_allocator))
+	}
+	if library_import_names_a_package_under(import_path, foundation.DRIVER_IMPORT_START) {
+		return library_package_node(strings.concatenate({foundation.DRIVER_LIBRARY_NAME, "/", import_path[len(foundation.DRIVER_IMPORT_START):]}, context.temp_allocator))
+	}
+	if library_import_names_a_package_under(import_path, foundation.LEX_IMPORT_START) {
+		return library_package_node(strings.concatenate({foundation.LEX_LIBRARY_NAME, "/", import_path[len(foundation.LEX_IMPORT_START):]}, context.temp_allocator))
 	}
 	if library_import_names_a_package_under(import_path, foundation.INTERNAL_IMPORT_START) {
 		return library_package_node(strings.concatenate({foundation.INTERNAL_LIBRARY_NAME, "/", import_path[len(foundation.INTERNAL_IMPORT_START):]}, context.temp_allocator))
@@ -733,6 +839,10 @@ library_owner_breaches :: proc(reading: Library_Import_Reading) -> []Library_Imp
 			if len(node_owners) < 2 && !(len(node_owners) == 1 && library_owner_is_library_module(node_owners[0])) {
 				append(&list, Library_Import_Breach{file = folder, text = text, reason = .Support_Package_With_One_Owner})
 			}
+		case strings.has_prefix(node, foundation.DRIVER_LIBRARY_NAME + "/"), strings.has_prefix(node, foundation.LEX_LIBRARY_NAME + "/"):
+			if len(node_owners) < 2 {
+				append(&list, Library_Import_Breach{file = folder, text = text, reason = .Support_Package_With_One_Owner})
+			}
 		case strings.has_prefix(node, foundation.INTERNAL_LIBRARY_NAME + "/"):
 			module_name, _, _ := library_private_part_parts(node[len(foundation.INTERNAL_LIBRARY_NAME) + 1:])
 			// The boot program is counted as its folder, a module as its name.
@@ -776,7 +886,7 @@ library_import_breaches_of_source :: proc(file, source: string, form: Library_So
 		for declaration in tree.imports {
 			text := declaration.relpath.text
 			path := strings.trim(text, "\"`")
-			if library_imports != nil && (library_import_names_a_package_under(path, foundation.SOURCE_LIBRARY_IMPORT_START) || library_import_names_a_package_under(path, foundation.INTERNAL_IMPORT_START)) {
+			if library_imports != nil && (library_import_names_a_package_under(path, foundation.SOURCE_LIBRARY_IMPORT_START) || library_import_names_a_package_under(path, foundation.DRIVER_IMPORT_START) || library_import_names_a_package_under(path, foundation.LEX_IMPORT_START) || library_import_names_a_package_under(path, foundation.INTERNAL_IMPORT_START)) {
 				append(library_imports, strings.clone(path, context.temp_allocator))
 			}
 			if !library_import_is_allowed(path, form) || library_relative_import_reaches_a_kernel_part(file, path, form) {

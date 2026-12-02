@@ -7,8 +7,8 @@
 // message interrupt, memory for the queue, the machine with the right
 // Physical only, a copy of the configuration of the device, and the
 // entropy ring. The root service found the device, enabled it and set its
-// interrupt (src/library/modus/pci). The code that each virtio device
-// service shares is in src/library/modus/virtio.
+// interrupt (src/library/driver/pci). The code that each virtio device
+// service shares is in src/library/driver/virtio.
 //
 // **What it is for.** It gives the seed of the system a source that is not
 // the processor. The root service mixes the bytes in: they add to the seed
@@ -40,9 +40,9 @@ import "modus:contract/entropy_service"
 import "modus:contract/errors"
 import "modus:contract/ring"
 import "modus:contract/value_kinds"
-import "modus:pci"
+import "driver:pci"
 import "modus:system"
-import "modus:virtio"
+import "driver:virtio"
 
 // The memory of the queue (pci.QUEUE_PAGES): pages 0 to 2 the virtqueue,
 // page 3 the buffer that the device writes. The device reaches no other

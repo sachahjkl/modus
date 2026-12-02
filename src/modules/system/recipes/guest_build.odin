@@ -22,7 +22,7 @@ import "modus:contract/object_cache"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/ring"
 import "modus:contract/value_kinds"
-import "modus:guest_regions"
+import "driver:guest_regions"
 import "modus:system"
 
 // The buffers of one guest build, made at its start from its plan and given

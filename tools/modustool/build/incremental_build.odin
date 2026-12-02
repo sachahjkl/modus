@@ -54,7 +54,7 @@ OPTIMIZATION_CHANGED_REASON :: "the optimization mode changed"
 // hashes each of their files once, before the first compiler starts. A
 // file outside them (the libraries of the compiler) is hashed at its first
 // use.
-INPUT_FOLDERS :: [?]string{foundation.SOURCE_FOLDER_BOOT, foundation.SOURCE_FOLDER_KERNEL, foundation.SOURCE_FOLDER_MODULES, foundation.SOURCE_FOLDER_BOOTSTRAP, foundation.RESOURCE_FOLDER, foundation.SOURCE_FOLDER_RUNTIME, foundation.SOURCE_FOLDER_PUBLIC, foundation.SOURCE_FOLDER_INTERNAL, foundation.TOOL_SOURCE_FOLDER}
+INPUT_FOLDERS :: [?]string{foundation.SOURCE_FOLDER_BOOT, foundation.SOURCE_FOLDER_KERNEL, foundation.SOURCE_FOLDER_MODULES, foundation.SOURCE_FOLDER_BOOTSTRAP, foundation.RESOURCE_FOLDER, foundation.SOURCE_FOLDER_RUNTIME, foundation.SOURCE_FOLDER_PUBLIC, foundation.SOURCE_FOLDER_DRIVER, foundation.SOURCE_FOLDER_LEX, foundation.SOURCE_FOLDER_INTERNAL, foundation.TOOL_SOURCE_FOLDER}
 
 // The threads that read and hash files at once. A thread holds one whole
 // file in memory, and a boot volume is 64 MiB.

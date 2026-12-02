@@ -14,7 +14,7 @@ import "modus:contract/errors"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/ring"
 import "modus:contract/value_kinds"
-import "modus:storage_port"
+import "driver:storage_port"
 import "modus:system"
 
 // The tool counts the module, its imports, its load, four processes and four

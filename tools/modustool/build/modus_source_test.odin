@@ -9,7 +9,7 @@ import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/modus_source"
 import "modus:contract/tree_hash"
-import "modus:lex_evaluator"
+import "lex:lex_evaluator"
 
 @(test)
 modus_source_resource_evaluates_all_application_lexicons_offline_and_filters_release :: proc(t: ^testing.T) {

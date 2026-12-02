@@ -3,11 +3,12 @@ package console
 // The colors of the code of the console (docs/CONSOLE.md, section 7): the
 // edit line at each key, the line that the console writes back when the
 // input enters it, and the rows of the completion list. The scanner of
-// src/library/modus/console_language gives what each part is; the console gives the
+// src/library/lex/console_language gives what each part is; the console gives the
 // roles of its names; the terminal maps each kind to a color.
 
-import "modus:console_language"
-import "modus:lex_evaluator"
+import "modus:contract/code_runs"
+import "lex:console_language"
+import "lex:lex_evaluator"
 import "modus:line_editor"
 import "modus:system"
 import terminal "modus:terminal"
@@ -80,7 +81,7 @@ console_names := console_language.Name_Lookup {
 
 // edit_runs gives the runs of the edit line: the prompt, then the line, with
 // the caret at caret (a place in text).
-edit_runs :: proc "contextless" (text: string, caret: int, runs: []terminal.Code_Run) -> int {
+edit_runs :: proc "contextless" (text: string, caret: int, runs: []code_runs.Code_Run) -> int {
 	return console_language.line_runs(text, len(PROMPT), caret, console_names, runs)
 }
 
@@ -89,9 +90,9 @@ edit_runs :: proc "contextless" (text: string, caret: int, runs: []terminal.Code
 // colors. A part with no kind is in the tone Strong, as the whole line was.
 // The caller holds output_lock.
 echo_write :: proc "contextless" (text: string) {
-	runs: [terminal.CODE_RUN_LIMIT]terminal.Code_Run
+	runs: [code_runs.CODE_RUN_LIMIT]code_runs.Code_Run
 	count := console_language.line_runs(text, 0, console_language.NO_CARET, console_names, runs[:])
-	parts: [2 * terminal.CODE_RUN_LIMIT + 2]terminal.Run
+	parts: [2 * code_runs.CODE_RUN_LIMIT + 2]terminal.Run
 	part_count := 0
 	parts[part_count] = {PROMPT, {tone = u8(terminal.Tone.Accent)}}
 	part_count += 1
@@ -127,9 +128,9 @@ row_text_make :: proc "contextless" (buffer: ^[terminal.RUN_LIMIT]u8, name, abou
 // what the name is, then what the console says about it. A name with a dot
 // is a module, the dot and its export. A line of the history is a line of
 // code; the name of a module or of a process in quotes is a text.
-row_runs :: proc "contextless" (row: string, name_length: int, kind: line_editor.Candidate_Kind, runs: []terminal.Code_Run) -> int {
+row_runs :: proc "contextless" (row: string, name_length: int, kind: line_editor.Candidate_Kind, runs: []code_runs.Code_Run) -> int {
 	count := 0
-	name_kind := terminal.Code_Kind.None
+	name_kind := code_runs.Code_Kind.None
 	switch kind {
 	case .Command, .Export:
 		name_kind = .Function
@@ -172,7 +173,7 @@ row_runs :: proc "contextless" (row: string, name_length: int, kind: line_editor
 }
 
 // candidate_row_runs writes the text of the row of a candidate, and its runs.
-candidate_row_runs :: proc "contextless" (buffer: ^[terminal.RUN_LIMIT]u8, candidate: line_editor.Candidate, runs: []terminal.Code_Run) -> (row: string, name_length: int, count: int) {
+candidate_row_runs :: proc "contextless" (buffer: ^[terminal.RUN_LIMIT]u8, candidate: line_editor.Candidate, runs: []code_runs.Code_Run) -> (row: string, name_length: int, count: int) {
 	about: [160]u8
 	writer := system.Writer {
 		buffer = about[:],

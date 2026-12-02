@@ -137,6 +137,8 @@ bootstrap_self_host_compile_command :: proc(output_path: string, source_folder :
 			source_folder,
 			"-vet",
 			foundation.SOURCE_LIBRARY_FLAG,
+			foundation.DRIVER_LIBRARY_FLAG,
+			foundation.LEX_LIBRARY_FLAG,
 			foundation.INTERNAL_LIBRARY_FLAG,
 			foundation.KERNEL_LIBRARY_FLAG,
 			foundation.TOOL_LIBRARY_FLAG,

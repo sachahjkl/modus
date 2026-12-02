@@ -2,7 +2,7 @@ package root
 
 import "modus:contract/call_outcome"
 import "modus:contract/log_scope"
-import "modus:principals"
+import "driver:principals"
 import "modus:system"
 
 // The session table: the principal of each process that this service

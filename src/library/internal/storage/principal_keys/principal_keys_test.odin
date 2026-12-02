@@ -4,7 +4,7 @@ package principal_keys
 import "core:testing"
 import "modus:contract/isolated"
 import format "modus:contract/store"
-import "modus:principals"
+import "driver:principals"
 
 @(private = "file")
 words_of :: proc(first: u64) -> [7]u64 {

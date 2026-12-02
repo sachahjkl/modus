@@ -21,7 +21,7 @@ package unlock
 
 import "modus:contract/tpm_attestation"
 import "modus:contract/tpm_service"
-import "modus:principals"
+import "driver:principals"
 import "modus:system"
 
 // The root service gave the ring and the region of the TPM service. It

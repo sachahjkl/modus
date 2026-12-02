@@ -11,8 +11,8 @@ import "core:path/filepath"
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
 import "modus:contract/tree_hash"
-import "modus:lex_evaluator"
-import "modus:lex_parser"
+import "lex:lex_evaluator"
+import "lex:lex_parser"
 
 // Plan value: the largest canonical output that the host keeps for one
 // declaration. The largest declaration text is 16 MiB; its value written

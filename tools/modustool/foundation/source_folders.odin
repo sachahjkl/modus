@@ -13,9 +13,11 @@ SOURCE_FOLDER_KERNEL :: "src/modulus" // The kernel.
 SOURCE_FOLDER_BOOT :: "src/boot" // The boot program.
 SOURCE_FOLDER_RUNTIME :: "src/runtime" // The memory procedures in assembly.
 SOURCE_FOLDER_MODULES :: "src/modules" // Each module of the system: one folder for each, in the folder of its module group.
-SOURCE_FOLDER_LIBRARY :: "src/library" // The two source libraries of the modules: modus and internal.
-SOURCE_FOLDER_PUBLIC :: SOURCE_FOLDER_LIBRARY + "/" + SOURCE_LIBRARY_NAME // The public library: contracts and support packages.
+SOURCE_FOLDER_LIBRARY :: "src/library" // The four source libraries of the modules: modus, driver, lex, and internal.
+SOURCE_FOLDER_PUBLIC :: SOURCE_FOLDER_LIBRARY + "/" + SOURCE_LIBRARY_NAME // The public library: contracts and public app SDK packages.
 SOURCE_FOLDER_CONTRACT :: SOURCE_FOLDER_PUBLIC + "/" + LIBRARY_PART_CONTRACT // The contract packages.
+SOURCE_FOLDER_DRIVER :: SOURCE_FOLDER_LIBRARY + "/" + DRIVER_LIBRARY_NAME // Hardware, boot, and privileged system support (excluded from SDK).
+SOURCE_FOLDER_LEX :: SOURCE_FOLDER_LIBRARY + "/" + LEX_LIBRARY_NAME // Self-contained extractable Lex language subsystem (excluded from SDK).
 SOURCE_FOLDER_INTERNAL :: SOURCE_FOLDER_LIBRARY + "/" + INTERNAL_LIBRARY_NAME // The internal parts: one folder for each module that has one, named by the module.
 
 // The works of others in C that a module compiles in: one folder for each
@@ -40,7 +42,7 @@ SOURCE_FOLDER_GUEST :: "src/guest"
 // Each folder of the sources of the system. A list of the tool that reads
 // a part of them names its folders by their constants, in its own order:
 // the order of a list can be the order of an output.
-SOURCE_FOLDERS :: [?]string{SOURCE_FOLDER_KERNEL, SOURCE_FOLDER_BOOT, SOURCE_FOLDER_RUNTIME, SOURCE_FOLDER_MODULES, SOURCE_FOLDER_PUBLIC, SOURCE_FOLDER_INTERNAL, SOURCE_FOLDER_GUEST}
+SOURCE_FOLDERS :: [?]string{SOURCE_FOLDER_KERNEL, SOURCE_FOLDER_BOOT, SOURCE_FOLDER_RUNTIME, SOURCE_FOLDER_MODULES, SOURCE_FOLDER_PUBLIC, SOURCE_FOLDER_DRIVER, SOURCE_FOLDER_LEX, SOURCE_FOLDER_INTERNAL, SOURCE_FOLDER_GUEST}
 
 // The folder of the programs of the host that build, test and tell the
 // system: this tool. It is not a folder of the sources of the system, but
@@ -113,6 +115,21 @@ CONTRACT_IMPORT_START :: SOURCE_LIBRARY_IMPORT_START + LIBRARY_PART_CONTRACT + "
 // give it.
 SOURCE_LIBRARY_FLAG :: "-collection:" + SOURCE_LIBRARY_NAME + "=" + SOURCE_FOLDER_PUBLIC
 
+// The driver and platform source library: hardware drivers, boot display,
+// hypervisor plumbing, and privileged system support ("driver:pci",
+// "driver:tpm2"). Excluded from the SDK, the kernel, applications,
+// demonstrations, and library modules.
+DRIVER_LIBRARY_NAME :: "driver"
+DRIVER_IMPORT_START :: DRIVER_LIBRARY_NAME + ":"
+DRIVER_LIBRARY_FLAG :: "-collection:" + DRIVER_LIBRARY_NAME + "=" + SOURCE_FOLDER_DRIVER
+
+// The extractable Lex source library: pure freestanding Lex scanner,
+// condition checker, parser, evaluator, and formatting tools ("lex:lex_parser").
+// Excluded from the SDK, the kernel, and driver packages.
+LEX_LIBRARY_NAME :: "lex"
+LEX_IMPORT_START :: LEX_LIBRARY_NAME + ":"
+LEX_LIBRARY_FLAG :: "-collection:" + LEX_LIBRARY_NAME + "=" + SOURCE_FOLDER_LEX
+
 // The internal source library: the packages that one module of the system
 // alone compiles in ("internal:storage/storage_tree"). Only the modules of
 // the system, the boot program, the non-kernel host tests and the tool get
@@ -174,6 +191,79 @@ source_folder_takes_kernel_library :: proc(folder: string) -> bool {
 	return folder == SOURCE_FOLDER_KERNEL || strings.has_prefix(folder, SOURCE_FOLDER_KERNEL + "/") || source_folder_is_of_the_tool(folder)
 }
 
+// internal_owner_of_folder gives the owner name from "src/library/internal/<owner>/...".
+@(private = "file")
+internal_owner_of_folder :: proc(folder: string) -> (owner: string, ok: bool) {
+	prefix := SOURCE_FOLDER_INTERNAL + "/"
+	if !strings.has_prefix(folder, prefix) {
+		return "", false
+	}
+	rest := folder[len(prefix):]
+	if slash := strings.index_byte(rest, '/'); slash > 0 {
+		return rest[:slash], true
+	}
+	return rest, len(rest) > 0
+}
+
+// module_group_of_name finds the module group of a non-kernel module by name.
+@(private = "file")
+module_group_of_name :: proc(name: string) -> (group: Module_Group, found: bool) {
+	for build in module_descriptions() {
+		if build.form != .Kernel && build.name == name {
+			return module_group_of_source(build.source)
+		}
+	}
+	return .System, false
+}
+
+// source_folder_takes_driver_library says if the compile or host test of a
+// folder gets the driver: collection flag: driver packages, src/boot, system
+// and test modules, their internal parts, and this tool.
+source_folder_takes_driver_library :: proc(folder: string) -> bool {
+	if folder == SOURCE_FOLDER_DRIVER || strings.has_prefix(folder, SOURCE_FOLDER_DRIVER + "/") {
+		return true
+	}
+	if folder == SOURCE_FOLDER_BOOT || strings.has_prefix(folder, SOURCE_FOLDER_BOOT + "/") {
+		return true
+	}
+	if strings.has_prefix(folder, SYSTEM_MODULE_SOURCES) || strings.has_prefix(folder, TEST_MODULE_SOURCES) {
+		return true
+	}
+	if source_folder_is_of_the_tool(folder) {
+		return true
+	}
+	if owner, ok := internal_owner_of_folder(folder); ok {
+		if owner == "boot_program" {
+			return true
+		}
+		if group, found := module_group_of_name(owner); found {
+			return group == .System || group == .Tests
+		}
+	}
+	return false
+}
+
+// source_folder_takes_lex_library says if the compile or host test of a
+// folder gets the lex: collection flag: lex packages, system/application/test
+// modules, their internal parts, and this tool.
+source_folder_takes_lex_library :: proc(folder: string) -> bool {
+	if folder == SOURCE_FOLDER_LEX || strings.has_prefix(folder, SOURCE_FOLDER_LEX + "/") {
+		return true
+	}
+	if strings.has_prefix(folder, SYSTEM_MODULE_SOURCES) || strings.has_prefix(folder, APPLICATION_MODULE_SOURCES) || strings.has_prefix(folder, TEST_MODULE_SOURCES) {
+		return true
+	}
+	if source_folder_is_of_the_tool(folder) {
+		return true
+	}
+	if owner, ok := internal_owner_of_folder(folder); ok {
+		if group, found := module_group_of_name(owner); found {
+			return group == .System || group == .Applications || group == .Tests
+		}
+	}
+	return false
+}
+
 // source_folder_takes_internal_library says if the host test of a folder
 // gets the flag of the internal parts: every folder except the kernel and
 // its kernel parts.
@@ -213,6 +303,12 @@ active_source_library_public_folder :: proc() -> string {
 source_library_package_folder :: proc(import_path: string, allocator := context.temp_allocator) -> (folder: string, found: bool) {
 	if len(import_path) > len(SOURCE_LIBRARY_IMPORT_START) && strings.has_prefix(import_path, SOURCE_LIBRARY_IMPORT_START) {
 		return strings.concatenate({active_source_library_public_folder(), "/", import_path[len(SOURCE_LIBRARY_IMPORT_START):]}, allocator), true
+	}
+	if len(import_path) > len(DRIVER_IMPORT_START) && strings.has_prefix(import_path, DRIVER_IMPORT_START) {
+		return strings.concatenate({SOURCE_FOLDER_DRIVER, "/", import_path[len(DRIVER_IMPORT_START):]}, allocator), true
+	}
+	if len(import_path) > len(LEX_IMPORT_START) && strings.has_prefix(import_path, LEX_IMPORT_START) {
+		return strings.concatenate({SOURCE_FOLDER_LEX, "/", import_path[len(LEX_IMPORT_START):]}, allocator), true
 	}
 	if len(import_path) > len(INTERNAL_IMPORT_START) && strings.has_prefix(import_path, INTERNAL_IMPORT_START) {
 		return strings.concatenate({SOURCE_FOLDER_INTERNAL, "/", import_path[len(INTERNAL_IMPORT_START):]}, allocator), true
@@ -307,7 +403,7 @@ TOOL_SOURCE_FOLDER :: "tools/modustool"
 
 FONT_OUTPUT :: SOURCE_FOLDER_PUBLIC + "/graphics/font.odin"
 // The sizes 12x24, 16x32 and 32x64 of Spleen, which only the boot display draws.
-BOOT_DISPLAY_FONT_OUTPUT :: SOURCE_FOLDER_PUBLIC + "/bootscreen/spleen_sizes.odin"
+BOOT_DISPLAY_FONT_OUTPUT :: SOURCE_FOLDER_DRIVER + "/bootscreen/spleen_sizes.odin"
 
 // The table of the start grant sets of the root service (start_grant_sets_check.odin).
 ROOT_START_GRANT_SETS_FILE :: SYSTEM_MODULE_SOURCES + "root/start_grant_sets.odin"

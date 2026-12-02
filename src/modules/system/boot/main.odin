@@ -21,7 +21,7 @@
 //
 // **Its grants**: **Inspect**, the machine handle that reads the
 // [boot record](term:boot-record) and the other reports of the kernel
-// (`src/library/modus/bootscreen/collect`), and **Image**, the boot image, read-only,
+// (`src/library/driver/bootscreen/collect`), and **Image**, the boot image, read-only,
 // for the names and the kinds of its files. It changes nothing.
 //
 // **What it shows of the design.** One picture, three parts of the system
@@ -30,8 +30,8 @@
 // rules of the picture are in docs/DESIGN.md.
 package boot
 
-import "modus:bootscreen"
-import "modus:bootscreen/collect"
+import "driver:bootscreen"
+import "driver:bootscreen/collect"
 import "modus:display"
 import "modus:interface"
 import "modus:system"

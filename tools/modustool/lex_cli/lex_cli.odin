@@ -6,8 +6,8 @@ package lex_cli
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "modus:lex_parser"
-import "modus:lex_tools"
+import "lex:lex_parser"
+import "lex:lex_tools"
 import "modustool:foundation"
 
 // Plan value: diagnostic buffer capacity per linted file in the host CLI.

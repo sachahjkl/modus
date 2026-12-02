@@ -15,7 +15,7 @@ import "modus:contract/tpm_service"
 import "modus:contract/value_kinds"
 import "modus:random"
 import "modus:system"
-import "modus:tpm2"
+import "driver:tpm2"
 
 // update_policy_bundle_copy copies Update_Policy_Bundle once out of the shared
 // TPM region and validates it at the border before any TPM command runs.

@@ -12,7 +12,7 @@ import "internal:plans/plans_core"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import "modus:contract/value_kinds"
-import "modus:storage_port"
+import "driver:storage_port"
 import "modus:system"
 
 // Status record returned by the status() export.

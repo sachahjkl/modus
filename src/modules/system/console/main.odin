@@ -118,12 +118,13 @@
 // that is the work of the grants of the root service.
 package console
 
+import "modus:contract/code_runs"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import module "modus:contract/module"
 import "modus:contract/text_encoding"
 import "modus:contract/value_kinds"
-import "modus:lex_evaluator"
+import "lex:lex_evaluator"
 import "modus:display"
 import "modus:key_path"
 import "modus:line_editor"
@@ -660,7 +661,7 @@ edit_show :: proc "contextless" () {
 		// The edit line is code: its runs go first, and the Edit
 		// that follows takes them. The time of a line that runs has none.
 		if !running {
-			runs: [terminal.EDIT_CODE_RUN_LIMIT]terminal.Code_Run
+			runs: [code_runs.EDIT_CODE_RUN_LIMIT]code_runs.Code_Run
 			run_count := edit_runs(text, int(cursor), runs[:])
 			terminal.code_runs_send(&output, .Edit, 0, runs[:run_count])
 		}

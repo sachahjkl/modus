@@ -3,7 +3,7 @@ package store_encryption
 
 import "core:testing"
 import "modus:contract/store"
-import "modus:principals"
+import "driver:principals"
 
 @(private = "file")
 filled :: proc($T: typeid, first: u8) -> (value: T) {

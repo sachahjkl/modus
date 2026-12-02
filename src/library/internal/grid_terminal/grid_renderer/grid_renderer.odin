@@ -8,6 +8,7 @@
 // zero TrueType outline rasterization.
 package grid_renderer
 
+import "modus:contract/code_runs"
 import "modus:contract/enum_word"
 import "modus:contract/ring"
 import "modus:contract/text_encoding"
@@ -197,7 +198,7 @@ grid_write_edit_line :: proc "contextless" (
 	screen: ^Grid_Screen,
 	row: int,
 	text: []u8,
-	runs: []terminal_records.Code_Run,
+	runs: []code_runs.Code_Run,
 	cursor_byte: u64,
 	appearance: graphics.Appearance,
 ) {
@@ -221,7 +222,7 @@ grid_write_edit_line :: proc "contextless" (
 		fg := palette.text
 		for run in runs {
 			if i >= int(run.start) && i < int(run.start) + int(run.length) {
-				if kind, ok := terminal_records.code_kind_of(run.kind); ok && kind != .None {
+				if kind, ok := code_runs.code_kind_of(run.kind); ok && kind != .None {
 					class := terminal_records.code_kind_classes[kind]
 					if class != .None {
 						fg = graphics.code_class_color(class, appearance)

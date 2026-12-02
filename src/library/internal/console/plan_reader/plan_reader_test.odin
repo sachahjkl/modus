@@ -11,8 +11,8 @@ import description "modus:contract/plan_value_description"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/role_contract"
 import "modus:contract/value_kinds"
-import "modus:lex_evaluator"
-import "modus:lex_parser"
+import "lex:lex_evaluator"
+import "lex:lex_parser"
 import "modus:sentence"
 
 // The boot image of the tests: a holder of Display, the browser, and the

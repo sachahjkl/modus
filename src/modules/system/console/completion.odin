@@ -16,16 +16,17 @@ package console
 // second thread changes the tables of names during a line, never between
 // two lines.
 
+import "modus:contract/code_runs"
 import "modus:contract/lexicon_metadata"
 import module "modus:contract/module"
 import op "modus:contract/operation"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/text_encoding"
 import "modus:contract/value_kinds"
-import "modus:console_language"
+import "lex:console_language"
 import "internal:console/console_stream"
-import "modus:lex_evaluator"
-import "modus:lex_parser"
+import "lex:lex_evaluator"
+import "lex:lex_parser"
 import "modus:display"
 import "modus:line_editor"
 import "modus:system"
@@ -274,7 +275,7 @@ completion_tab :: proc "contextless" () {
 	// The count of the runs of code of the first row: a check reads the
 	// colors of the list from the log, not from a pixel.
 	buffer: [terminal.RUN_LIMIT]u8
-	runs: [terminal.CODE_RUN_LIMIT]terminal.Code_Run
+	runs: [code_runs.CODE_RUN_LIMIT]code_runs.Code_Run
 	_, _, run_count := candidate_row_runs(&buffer, candidate^, runs[:])
 	system.log_fact(.Info, Completion_List_Opened{matched_names = u64(completion.matched_count), names = u64(completion.names.count), longest_ranking = value_kinds.Time_In_Microseconds(completion.longest_ranking / 1000), rankings = completion.rankings, code_runs = u64(run_count)}, completion.place.query, candidate.name)
 }
@@ -1292,7 +1293,7 @@ list_send :: proc "contextless" () {
 		item := completion.ranked[completion.first_shown + row]
 		candidate := completion.names.items[item.candidate]
 		buffer: [terminal.RUN_LIMIT]u8
-		runs: [terminal.CODE_RUN_LIMIT]terminal.Code_Run
+		runs: [code_runs.CODE_RUN_LIMIT]code_runs.Code_Run
 		text, name_length, run_count := candidate_row_runs(&buffer, candidate, runs[:])
 		// The runs go first: the List_Row that follows takes them.
 		terminal.code_runs_send(&output, .List_Row, row, runs[:run_count])

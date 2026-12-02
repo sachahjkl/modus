@@ -1,6 +1,7 @@
 #+build !freestanding
 package ansi_terminal
 
+import "modus:contract/code_runs"
 import "core:strings"
 import "core:testing"
 import terminal_records "modus:terminal"
@@ -23,11 +24,11 @@ ansi_render_edit_line_highlights_code_runs_and_places_cursor :: proc(t: ^testing
 	buf: [2048]u8
 	sink := sink_make(buf[:])
 	line := transmute([]u8)string("start(\"browser\")")
-	runs := terminal_records.Code_Runs {
+	runs := code_runs.Code_Runs {
 		count = 2,
 		runs = {
-			0 = {start = 0, length = 5, kind = u8(terminal_records.Code_Kind.Function)},
-			1 = {start = 6, length = 9, kind = u8(terminal_records.Code_Kind.Text)},
+			0 = {start = 0, length = 5, kind = u8(code_runs.Code_Kind.Function)},
+			1 = {start = 6, length = 9, kind = u8(code_runs.Code_Kind.Text)},
 		},
 	}
 	emit_edit_line(&sink, 12, line, runs.runs[:runs.count], 5, .Dark)

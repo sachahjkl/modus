@@ -2,11 +2,11 @@ package console
 
 import module "modus:contract/module"
 import "modus:contract/value_kinds"
-import "modus:console_condition"
+import "lex:console_condition"
 import "modus:console_results"
 import "internal:console/console_stream"
-import "modus:lex_evaluator"
-import "modus:lex_parser"
+import "lex:lex_evaluator"
+import "lex:lex_parser"
 import "modus:sentence"
 
 // Tables: a value that holds records of one record description, one after

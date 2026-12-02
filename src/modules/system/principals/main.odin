@@ -14,7 +14,7 @@ import "modus:contract/errors"
 import "modus:contract/ring"
 import rd "modus:contract/root_delegation"
 import "modus:contract/value_kinds"
-import "modus:principals"
+import "driver:principals"
 import "modus:system"
 
 // Status record returned by the status() export.

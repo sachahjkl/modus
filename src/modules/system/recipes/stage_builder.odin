@@ -19,7 +19,7 @@ import "modus:contract/isolated"
 import module "modus:contract/module"
 import op "modus:contract/operation"
 import pr "modus:contract/plans_recipes"
-import "modus:storage_port"
+import "driver:storage_port"
 import "modus:system"
 
 // Plan value: the text of one stage, the sum of its inputs. The largest text

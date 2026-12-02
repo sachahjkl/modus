@@ -282,6 +282,7 @@ boot_program_compile_command :: proc(volume: Boot_Volume) -> []string {
 		"-export-dependencies:json",
 		foundation.join("-export-dependencies-file:", boot_volume_dependency_file(volume)),
 		foundation.SOURCE_LIBRARY_FLAG,
+		foundation.DRIVER_LIBRARY_FLAG,
 		foundation.INTERNAL_LIBRARY_FLAG,
 		foundation.CUSTOM_ATTRIBUTES_FLAG,
 		foundation.join("-define:BOOT_IMAGE=", to_root, signed_image_path(volume.path)),

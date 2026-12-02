@@ -64,7 +64,7 @@ import "modus:contract/tpm_service"
 import "modus:contract/value_kinds"
 import "modus:random"
 import "modus:system"
-import "modus:tpm2"
+import "driver:tpm2"
 
 // The registers of locality 0 of the CRB interface, from the start of its
 // page (TCG PC Client Platform TPM Profile, the CRB interface).

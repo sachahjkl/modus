@@ -10,7 +10,7 @@ import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
 import "modus:contract/modus_source"
 import "modus:contract/tree_hash"
-import "modus:lex_evaluator"
+import "lex:lex_evaluator"
 import "modustool:foundation"
 
 // Host-side builder for the boot-image resource `modus_source`

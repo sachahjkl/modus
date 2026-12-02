@@ -49,7 +49,7 @@ import "modus:contract/ring"
 import rd "modus:contract/root_delegation"
 import "modus:contract/root_ring"
 import "modus:disk_process"
-import "modus:principals"
+import "driver:principals"
 import "modus:system"
 
 #assert(rd.TABLE_BYTES == disk_process.TABLE_SIZE)

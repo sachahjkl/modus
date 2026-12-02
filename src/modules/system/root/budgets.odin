@@ -19,7 +19,7 @@ import "modus:contract/value_kinds"
 import "modus:contract/wide_grants"
 import "modus:disk_process"
 import "modus:display"
-import "modus:principals"
+import "driver:principals"
 import "modus:system"
 
 // The budget of each process that this service starts

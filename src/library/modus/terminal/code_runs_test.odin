@@ -4,6 +4,7 @@ package terminal_records
 
 import "core:math"
 import "core:testing"
+import "modus:contract/code_runs"
 import "modus:graphics"
 
 // The least contrast of a color of code on the surfaces where the terminal
@@ -35,7 +36,7 @@ contrast_ratio :: proc(first, second: graphics.Color) -> f64 {
 @(test)
 code_colors_keep_their_contrast :: proc(t: ^testing.T) {
 	surfaces := [?]graphics.Color{graphics.colors.background, graphics.colors.card_top, graphics.colors.card_bottom}
-	for kind in Code_Kind {
+	for kind in code_runs.Code_Kind {
 		color := code_kind_color(kind, graphics.colors.text)
 		for surface in surfaces {
 			ratio := contrast_ratio(color, surface)
@@ -57,6 +58,7 @@ code_colors_keep_their_contrast :: proc(t: ^testing.T) {
 	testing.expect_value(t, code_kind_color(.Type, 0), graphics.code_class_color(.Type, graphics.appearance))
 	testing.expect_value(t, code_kind_color(.Number, 0), graphics.code_class_color(.Literal, graphics.appearance))
 	// A text still typed has the color of a text: no change at each key.
+	testing.expect_value(t, code_kind_classes[.Text_Unfinished], code_kind_classes[.Text])
 	testing.expect_value(t, code_kind_color(.Text_Unfinished, 0), code_kind_color(.Text, 0))
 }
 
@@ -76,101 +78,9 @@ tone_of_byte_refuses_a_byte_that_names_no_tone :: proc(t: ^testing.T) {
 	}
 }
 
-// A byte that names no kind is refused: one past the last kind, and the
-// largest byte. Each kind comes back from its own byte.
-@(test)
-code_kind_of_refuses_a_byte_that_names_no_kind :: proc(t: ^testing.T) {
-	refused_bytes := [?]u8{u8(max(Code_Kind)) + 1, 200, max(u8)}
-	for value in refused_bytes {
-		_, ok := code_kind_of(value)
-		testing.expectf(t, !ok, "the byte %d names no kind, and it is taken", value)
-	}
-	for member in Code_Kind {
-		kind, ok := code_kind_of(u8(member))
-		testing.expect(t, ok)
-		testing.expect_value(t, kind, member)
-	}
-}
-
 // test_run writes one run with the byte of its kind, as a process does.
-test_run :: proc(start: u16, length: u8, kind: Code_Kind) -> Code_Run {
+test_run :: proc(start: u16, length: u8, kind: code_runs.Code_Kind) -> code_runs.Code_Run {
 	return {start = start, length = length, kind = u8(kind)}
-}
-
-// The runs of a row: inside it, in order, with no overlap, at least one
-// byte, a kind that exists. One run that is not: no runs, and the text
-// stays as it is.
-@(test)
-code_runs_checked_against_their_row :: proc(t: ^testing.T) {
-	Case :: struct {
-		runs:   [3]Code_Run,
-		count:  int,
-		length: int,
-		kept:   bool,
-	}
-	past_the_last_kind := Code_Run{start = 0, length = 1, kind = u8(max(Code_Kind)) + 1}
-	largest_byte := Code_Run{start = 0, length = 1, kind = max(u8)}
-	none := test_run(0, 0, .None)
-	cases := [?]Case {
-		{{past_the_last_kind, none, none}, 1, 8, false}, // A kind that does not exist.
-		{{largest_byte, none, none}, 1, 8, false},
-		{{test_run(0, 3, .Function), test_run(3, 1, .Operator), {start = 4, length = 1, kind = u8(max(Code_Kind)) + 1}}, 3, 8, false}, // A refused kind after good runs.
-		{{test_run(0, 1, .None), none, none}, 1, 8, false},
-		{{test_run(0, 3, .Function), test_run(3, 1, .Operator), test_run(5, 4, .Number)}, 3, 8, false}, // Past the row.
-		{{test_run(0, 3, .Function), test_run(2, 1, .Operator), none}, 2, 8, false}, // Overlap.
-		{{test_run(4, 1, .Operator), test_run(0, 3, .Function), none}, 2, 8, false}, // Not in order.
-		{{test_run(0, 0, .Function), none, none}, 1, 8, false}, // No byte.
-		{{test_run(255, 1, .Words), none, none}, 1, RUN_LIMIT, true}, // The last byte of a row of RUN_LIMIT bytes.
-		{{none, none, none}, 0, 0, true},
-		{{test_run(0, 3, .Function), test_run(3, 1, .Operator), test_run(5, 2, .Number)}, 3, 8, true},
-	}
-	for &item, index in cases {
-		runs: Code_Runs
-		copy(runs.runs[:], item.runs[:])
-		runs.count = item.count
-		kept := code_runs_check(&runs, item.length)
-		testing.expectf(t, kept == item.kept, "case %d: kept %v", index, kept)
-		testing.expectf(t, kept ? runs.count == item.count : runs.count == 0, "case %d: %d runs", index, runs.count)
-	}
-	// A count past the limit is the limit.
-	many: Code_Runs
-	for &run, index in many.runs {
-		run = test_run(u16(index), 1, .Operator)
-	}
-	many.count = 1000
-	testing.expect(t, code_runs_check(&many, RUN_LIMIT) && many.count == CODE_RUN_LIMIT)
-}
-
-// The bytes of a Code_Runs record, in two parts of the text region; a count
-// of bytes that is not a whole count of runs gives no runs.
-@(test)
-code_runs_read_from_the_text_region :: proc(t: ^testing.T) {
-	runs := [2]Code_Run{test_run(0, 7, .Module), test_run(7, 1, .Operator)}
-	bytes := transmute([8]u8)runs
-	read, ok := code_runs_read(bytes[:3], bytes[3:])
-	testing.expect(t, ok && read.count == 2 && read.runs[0] == runs[0] && read.runs[1] == runs[1])
-	read, ok = code_runs_read(bytes[:3], nil)
-	testing.expect(t, !ok && read.count == 0)
-	too_many: [RUN_LIMIT + 4]u8
-	read, ok = code_runs_read(too_many[:], nil)
-	testing.expect(t, !ok && read.count == 0)
-}
-
-// The kind of each byte of a row, read in order with a cursor.
-@(test)
-code_runs_kind_of_each_byte :: proc(t: ^testing.T) {
-	runs: Code_Runs
-	runs.runs[0] = test_run(2, 7, .Module)
-	runs.runs[1] = test_run(9, 1, .Operator)
-	runs.runs[2] = test_run(12, 2, .Number)
-	// A byte of no kind gives no color, even with no check of the runs.
-	runs.runs[3] = {start = 14, length = 1, kind = u8(max(Code_Kind)) + 1}
-	runs.count = 4
-	expected := [?]Code_Kind{.None, .None, .Module, .Module, .Module, .Module, .Module, .Module, .Module, .Operator, .None, .None, .Number, .Number, .None}
-	cursor := 0
-	for kind, place in expected {
-		testing.expectf(t, code_runs_kind_at(&runs, place, &cursor) == kind, "the byte %d", place)
-	}
 }
 
 // The runs of a row whose icon names no icon go with the refused row: the
@@ -179,7 +89,7 @@ code_runs_kind_of_each_byte :: proc(t: ^testing.T) {
 the_runs_of_a_refused_row_do_not_wait :: proc(t: ^testing.T) {
 	keeping: List_Keeping
 	name := "monitor.count"
-	runs := [3]Code_Run{test_run(0, 7, .Module), test_run(7, 1, .Operator), test_run(8, 5, .Function)}
+	runs := [3]code_runs.Code_Run{test_run(0, 7, .Module), test_run(7, 1, .Operator), test_run(8, 5, .Function)}
 	bytes := transmute([12]u8)runs
 	list_keep_code_runs(&keeping, {0 = u64(Kind.List_Row), 1 = 1}, bytes[:], nil)
 	list_keep_row(&keeping, {0 = 1, 1 = 13, 4 = u64(max(List_Icon)) + 1}, transmute([]u8)name, nil)
@@ -199,7 +109,7 @@ the_runs_of_a_refused_row_do_not_wait :: proc(t: ^testing.T) {
 list_rows_take_their_runs :: proc(t: ^testing.T) {
 	keeping: List_Keeping
 	name := "monitor.count"
-	runs := [3]Code_Run{test_run(0, 7, .Module), test_run(7, 1, .Operator), test_run(8, 5, .Function)}
+	runs := [3]code_runs.Code_Run{test_run(0, 7, .Module), test_run(7, 1, .Operator), test_run(8, 5, .Function)}
 	bytes := transmute([12]u8)runs
 	list_keep_code_runs(&keeping, {0 = u64(Kind.List_Row), 1 = 0}, bytes[:], nil)
 	list_keep_row(&keeping, {0 = 0, 1 = 13}, transmute([]u8)name, nil)
@@ -234,7 +144,7 @@ list_rows_take_their_runs :: proc(t: ^testing.T) {
 style_holds_a_code_kind :: proc(t: ^testing.T) {
 	testing.expect_value(t, size_of(Style), 8)
 	style: Style
-	testing.expect_value(t, style.code, u8(Code_Kind.None))
-	style = {tone = u8(Tone.Strong), code = u8(Code_Kind.Type)}
-	testing.expect_value(t, (transmute([8]u8)style)[2], u8(Code_Kind.Type))
+	testing.expect_value(t, style.code, u8(code_runs.Code_Kind.None))
+	style = {tone = u8(Tone.Strong), code = u8(code_runs.Code_Kind.Type)}
+	testing.expect_value(t, (transmute([8]u8)style)[2], u8(code_runs.Code_Kind.Type))
 }

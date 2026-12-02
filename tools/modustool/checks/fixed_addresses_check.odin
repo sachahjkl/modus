@@ -14,7 +14,7 @@ FIXED_ADDRESSES_FOLDER :: foundation.SOURCE_FOLDER_CONTRACT + "/fixed_addresses"
 // The end of the line that imports the package, with its quotes.
 FIXED_ADDRESSES_IMPORT :: "\"" + foundation.CONTRACT_IMPORT_START + "fixed_addresses\""
 // The kernel too, with its kernel parts: a part can import the package.
-FIXED_ADDRESSES_CHECKED_FOLDERS :: [?]string{foundation.SOURCE_FOLDER_KERNEL, foundation.SOURCE_FOLDER_PUBLIC, foundation.SOURCE_FOLDER_INTERNAL, foundation.SOURCE_FOLDER_MODULES}
+FIXED_ADDRESSES_CHECKED_FOLDERS :: [?]string{foundation.SOURCE_FOLDER_KERNEL, foundation.SOURCE_FOLDER_PUBLIC, foundation.SOURCE_FOLDER_DRIVER, foundation.SOURCE_FOLDER_LEX, foundation.SOURCE_FOLDER_INTERNAL, foundation.SOURCE_FOLDER_MODULES}
 FIXED_ADDRESSES_PRIVATE_NAMES :: [?]string{"BAND_START", "SLOT"}
 
 fixed_addresses_check :: proc() -> bool {

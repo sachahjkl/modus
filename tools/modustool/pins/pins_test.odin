@@ -8,8 +8,8 @@ import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/lexicon_pins"
 import "modus:contract/tree_hash"
-import "modus:lex_parser"
-import "modus:lex_tools"
+import "lex:lex_parser"
+import "lex:lex_tools"
 
 @(private = "file")
 TREE_HEX :: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

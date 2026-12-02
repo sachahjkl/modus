@@ -13,7 +13,7 @@ import "modus:contract/errors"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/ring"
 import "modus:contract/value_kinds"
-import "modus:storage_port"
+import "driver:storage_port"
 import "modus:system"
 
 // Status record returned by the status() export.

@@ -58,6 +58,7 @@
 // See [terminal](term:terminal) and [terminal ring](term:terminal-ring).
 package terminal_records
 
+import "modus:contract/code_runs"
 import "modus:contract/enum_word"
 import "modus:contract/cut_mark"
 import "modus:contract/errors"
@@ -565,7 +566,7 @@ List_Row :: struct {
 	name_length: int, // The bytes of the name, at the start of `text`.
 	matched:     [2]u64, // Bit n: byte n of the name matched what the input typed.
 	icon:        List_Icon, // What the name is: the kind icon before it. None: no icon.
-	code:        Code_Runs, // The runs of code of the row, checked against its text. None: the row is plain.
+	code:        code_runs.Code_Runs, // The runs of code of the row, checked against its text. None: the row is plain.
 }
 
 // The completion list that the terminal shows now.
@@ -582,7 +583,7 @@ List_Shown :: struct {
 // list, and the list that it shows.
 List_Keeping :: struct {
 	next:         [LIST_ROWS]List_Row, // The rows given since the last List.
-	pending:      [LIST_ROWS]Code_Runs, // The runs that the next List_Row of each row takes.
+	pending:      [LIST_ROWS]code_runs.Code_Runs, // The runs that the next List_Row of each row takes.
 	shown:        List_Shown, // The list on the screen.
 	runs_refused: u64, // The lists of runs that were refused: each one left its row plain.
 	rows_refused: u64, // The List_Row records whose icon named no List_Icon: none of them was kept.
@@ -615,7 +616,7 @@ list_keep_row :: proc "contextless" (keeping: ^List_Keeping, values: [7]u64, fir
 	row.icon = icon
 	row.code = keeping.pending[values[0]]
 	keeping.pending[values[0]] = {}
-	if row.code.count != 0 && !code_runs_check(&row.code, row.length) {
+	if row.code.count != 0 && !code_runs.code_runs_check(&row.code, row.length) {
 		keeping.runs_refused += 1
 	}
 }
@@ -628,7 +629,7 @@ list_keep_code_runs :: proc "contextless" (keeping: ^List_Keeping, values: [7]u6
 		keeping.runs_refused += 1
 		return
 	}
-	runs, ok := code_runs_read(first, second)
+	runs, ok := code_runs.code_runs_read(first, second)
 	if !ok {
 		keeping.runs_refused += 1
 	}

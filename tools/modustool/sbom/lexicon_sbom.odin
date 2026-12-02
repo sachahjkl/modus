@@ -13,7 +13,7 @@ import "modus:contract/lexicon_metadata"
 import "modus:contract/lexicon_pins"
 import module "modus:contract/module"
 import pr "modus:contract/plans_recipes"
-import "modus:lex_evaluator"
+import "lex:lex_evaluator"
 import "modustool:foundation"
 
 // root_lexicon_about_and_license reads `about` and `license` from the

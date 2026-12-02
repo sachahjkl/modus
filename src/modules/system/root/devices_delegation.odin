@@ -26,7 +26,7 @@ import "modus:contract/pci_topology"
 import "modus:contract/ring"
 import rd "modus:contract/root_delegation"
 import op "modus:contract/operation"
-import "modus:pci"
+import "driver:pci"
 import "modus:random"
 import "modus:system"
 

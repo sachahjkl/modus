@@ -60,12 +60,22 @@ host_test_commands_take_the_kernel_parts_where_they_compile :: proc(t: ^testing.
 		command := host_test_command(folder, "/temporary")
 		testing.expect_value(t, command[0], "env")
 		testing.expect_value(t, command[1], "TMPDIR=/temporary")
+		driver_flag_count := 0
+		lex_flag_count := 0
 		internal_flag_count := 0
 		for word in command {
+			if word == foundation.DRIVER_LIBRARY_FLAG {
+				driver_flag_count += 1
+			}
+			if word == foundation.LEX_LIBRARY_FLAG {
+				lex_flag_count += 1
+			}
 			if word == foundation.INTERNAL_LIBRARY_FLAG {
 				internal_flag_count += 1
 			}
 		}
+		testing.expectf(t, driver_flag_count == (foundation.source_folder_takes_driver_library(folder) ? 1 : 0), "%s: the flag of the driver library %d times", folder, driver_flag_count)
+		testing.expectf(t, lex_flag_count == (foundation.source_folder_takes_lex_library(folder) ? 1 : 0), "%s: the flag of the lex library %d times", folder, lex_flag_count)
 		testing.expectf(t, internal_flag_count == (foundation.source_folder_takes_internal_library(folder) ? 1 : 0), "%s: the flag of the internal parts %d times", folder, internal_flag_count)
 		kernel_flag_count := 0
 		for word in command {

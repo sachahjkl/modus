@@ -8,7 +8,7 @@ import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import contract "modus:contract/guest_builder"
 import "modus:contract/value_kinds"
-import "modus:guest_regions"
+import "driver:guest_regions"
 import "modus:system"
 
 // The counts of the builds of this process and the end of the last one.

@@ -3,7 +3,7 @@ package console_stream
 
 import module "modus:contract/module"
 import "modus:contract/output"
-import "modus:console_condition"
+import "lex:console_condition"
 import "modus:sentence"
 import "core:testing"
 

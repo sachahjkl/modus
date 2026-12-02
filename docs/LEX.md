@@ -6,13 +6,13 @@ Lex is the one language of `modus` for both interactive console lines and pure d
 
 **The idea in plain words.** A principal types expressions in the console and writes system or lexicon declarations in `.lex` files using one language. Commands are typed functions, never text pipelines. Every value has a checked kind, every refusal carries a source place and a reason, and no process parses text sent by another process.
 
-**For whom.** A principal who runs commands or writes plans and lexicons, and a developer who works on `src/library/modus/lex_parser`, `src/library/modus/lex_evaluator`, `src/library/modus/contract/declaration_eval`, or `src/modules/system/declaration_eval`.
+**For whom.** A principal who runs commands or writes plans and lexicons, and a developer who works on `src/library/lex/lex_parser`, `src/library/lex/lex_evaluator`, `src/library/modus/contract/declaration_eval`, or `src/modules/system/declaration_eval`.
 
 **Read before.** `docs/PROPERTIES.md`, "19. A command is a function: no text between processes", and `docs/CONSOLE.md`, "Lex". The terms Lex, syntax tree, evaluation mode, thunk, record literal, named argument, anonymous function, evaluation budget, and evaluation stack bound are in `docs/glossary/desktop.md`; plan, applied plan, declaration, pin, recipe, and lexicon are in `docs/glossary/code.md`; pipe operator, placeholder, condition, record stream, wiring, and body region are in `docs/glossary/communication.md`.
 
 ## 1. What Lex is: one language, two evaluation modes
 
-One grammar, one parser (`src/library/modus/lex_parser`), and one lazy evaluator (`src/library/modus/lex_evaluator`) serve all of Lex. The evaluator runs in one of two closed evaluation modes (`lex_evaluator.Evaluation_Mode`):
+One grammar, one parser (`src/library/lex/lex_parser`), and one lazy evaluator (`src/library/lex/lex_evaluator`) serve all of Lex. The evaluator runs in one of two closed evaluation modes (`lex_evaluator.Evaluation_Mode`):
 
 | Property | Mode `console` | Mode `declaration` |
 |---|---|---|
@@ -570,7 +570,7 @@ error: Rectangle has no field widht; its fields are x, y, width, height
 
 ## 9. Formatting, linting and evaluation (`modustool lex`)
 
-`modustool` includes a canonical formatter and a static linter backed by the freestanding `modus:lex_tools` package (`src/md/features/lex_tools.md`), and an evaluation through the one evaluator (`src/md/features/lex_json_projection.md`).
+`modustool` includes a canonical formatter and a static linter backed by the freestanding `lex:lex_tools` package (`src/md/features/lex_tools.md`), and an evaluation through the one evaluator (`src/md/features/lex_json_projection.md`).
 
 ```
 nix develop -c modustool lex fmt lexicon.lex pins.lex

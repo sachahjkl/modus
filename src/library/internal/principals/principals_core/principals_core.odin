@@ -14,7 +14,7 @@ import "modus:contract/blake3"
 import "modus:contract/remote"
 import "modus:contract/role_contract"
 import rd "modus:contract/root_delegation"
-import "modus:principals"
+import "driver:principals"
 
 // Fixed capacities of the principals service state.
 // The capacity of the machine: one number for the root service and this

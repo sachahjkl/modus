@@ -3,6 +3,7 @@
 package terminal_records
 
 import "core:testing"
+import "modus:contract/code_runs"
 import "modus:contract/ring"
 import "modus:system"
 
@@ -66,10 +67,10 @@ an_edit_line_keeps_its_code_runs_past_one_record :: proc(t: ^testing.T) {
 	defer test_pair_free(pair)
 	line := test_line(600)
 	defer delete(line)
-	runs := [?]Code_Run{
-		{start = 250, length = 12, kind = u8(Code_Kind.Function)}, // Across the border at 256.
-		{start = 300, length = 10, kind = u8(Code_Kind.Number)},
-		{start = 590, length = 10, kind = u8(Code_Kind.Text)}, // To the last byte.
+	runs := [?]code_runs.Code_Run{
+		{start = 250, length = 12, kind = u8(code_runs.Code_Kind.Function)}, // Across the border at 256.
+		{start = 300, length = 10, kind = u8(code_runs.Code_Kind.Number)},
+		{start = 590, length = 10, kind = u8(code_runs.Code_Kind.Text)}, // To the last byte.
 	}
 	code_runs_send(&pair.sender, .Edit, 0, runs[:])
 	edit(&pair.sender, line, 3)
@@ -80,12 +81,12 @@ an_edit_line_keeps_its_code_runs_past_one_record :: proc(t: ^testing.T) {
 	testing.expect_value(t, pair.intake.runs_refused, u64(0))
 	Expected :: struct {
 		place: int,
-		kind:  Code_Kind,
+		kind:  code_runs.Code_Kind,
 	}
 	expected := [?]Expected{{249, .None}, {250, .Function}, {255, .Function}, {256, .Function}, {261, .Function}, {262, .None}, {299, .None}, {300, .Number}, {309, .Number}, {310, .None}, {589, .None}, {590, .Text}, {599, .Text}}
 	cursor := 0
 	for item in expected {
-		kind := code_runs_kind_at(&edit_line.code, item.place, &cursor)
+		kind := code_runs.code_runs_kind_at(&edit_line.code, item.place, &cursor)
 		testing.expectf(t, kind == item.kind, "the byte %d: %v", item.place, kind)
 	}
 }
@@ -99,9 +100,9 @@ an_edit_line_takes_the_runs_of_several_records :: proc(t: ^testing.T) {
 	defer test_pair_free(pair)
 	line := test_line(1000)
 	defer delete(line)
-	runs: [3 * CODE_RUN_LIMIT]Code_Run
+	runs: [3 * code_runs.CODE_RUN_LIMIT]code_runs.Code_Run
 	for &run, index in runs {
-		run = {start = u16(index * 5), length = 3, kind = u8(Code_Kind.Operator)}
+		run = {start = u16(index * 5), length = 3, kind = u8(code_runs.Code_Kind.Operator)}
 	}
 	code_runs_send(&pair.sender, .Edit, 0, runs[:])
 	edit(&pair.sender, line, NO_CURSOR)
@@ -123,7 +124,7 @@ edit_code_runs_refused_past_the_line_and_past_the_limit :: proc(t: ^testing.T) {
 	defer test_pair_free(pair)
 	line := test_line(300)
 	defer delete(line)
-	runs := [?]Code_Run{{start = 10, length = 2, kind = u8(Code_Kind.Number)}, {start = 299, length = 2, kind = u8(Code_Kind.Text)}}
+	runs := [?]code_runs.Code_Run{{start = 10, length = 2, kind = u8(code_runs.Code_Kind.Number)}, {start = 299, length = 2, kind = u8(code_runs.Code_Kind.Text)}}
 	code_runs_send(&pair.sender, .Edit, 0, runs[:])
 	edit(&pair.sender, line, NO_CURSOR)
 	testing.expect_value(t, test_pair_read(pair), Renderer_Step.Edit)
@@ -131,20 +132,20 @@ edit_code_runs_refused_past_the_line_and_past_the_limit :: proc(t: ^testing.T) {
 	testing.expect_value(t, pair.intake.edit.code.count, 0)
 	testing.expect_value(t, pair.intake.runs_refused, u64(1))
 
-	pending := new(Edit_Code_Runs)
+	pending := new(code_runs.Edit_Code_Runs)
 	defer free(pending)
-	one := [1]Code_Run{{start = 1, length = 1, kind = u8(Code_Kind.Number)}}
-	bytes := ([^]u8)(&one)[:size_of(Code_Run)]
-	pending.count = EDIT_CODE_RUN_LIMIT - 1
-	testing.expect(t, edit_code_runs_add(pending, bytes, nil))
-	testing.expect_value(t, pending.count, EDIT_CODE_RUN_LIMIT)
-	testing.expect(t, !edit_code_runs_add(pending, bytes, nil))
-	testing.expect_value(t, pending.count, EDIT_CODE_RUN_LIMIT)
+	one := [1]code_runs.Code_Run{{start = 1, length = 1, kind = u8(code_runs.Code_Kind.Number)}}
+	bytes := ([^]u8)(&one)[:size_of(code_runs.Code_Run)]
+	pending.count = code_runs.EDIT_CODE_RUN_LIMIT - 1
+	testing.expect(t, code_runs.edit_code_runs_add(pending, bytes, nil))
+	testing.expect_value(t, pending.count, code_runs.EDIT_CODE_RUN_LIMIT)
+	testing.expect(t, !code_runs.edit_code_runs_add(pending, bytes, nil))
+	testing.expect_value(t, pending.count, code_runs.EDIT_CODE_RUN_LIMIT)
 	// A count damaged in the memory of the reader is brought back.
 	pending.count = -3
-	testing.expect(t, edit_code_runs_add(pending, bytes, nil))
+	testing.expect(t, code_runs.edit_code_runs_add(pending, bytes, nil))
 	testing.expect_value(t, pending.count, 1)
 	// Bytes that are not a whole count of runs.
-	testing.expect(t, !edit_code_runs_add(pending, bytes[:3], nil))
+	testing.expect(t, !code_runs.edit_code_runs_add(pending, bytes[:3], nil))
 	testing.expect_value(t, pending.count, 1)
 }

@@ -11,7 +11,7 @@ import "modus:contract/declaration_eval"
 import "modus:contract/errors"
 import "modus:contract/lexicon_pins"
 import box_layout "modus:layout"
-import "modus:lex_evaluator"
+import "lex:lex_evaluator"
 
 @(test)
 value_kind_border_refuses_unknown_words :: proc(t: ^testing.T) {

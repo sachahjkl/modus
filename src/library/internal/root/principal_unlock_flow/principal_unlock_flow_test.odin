@@ -3,7 +3,7 @@ package principal_unlock_flow
 
 import "core:testing"
 import "modus:contract/call_outcome"
-import "modus:principals"
+import "driver:principals"
 
 @(test)
 storage_key_border_and_ring_room_refusals :: proc(t: ^testing.T) {

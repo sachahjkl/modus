@@ -7,7 +7,7 @@ import "modus:contract/blake3"
 import "modus:contract/byte_order"
 import contract "modus:contract/guest_builder"
 import "modus:contract/guest_os"
-import "modus:guest_regions"
+import "driver:guest_regions"
 import op "modus:contract/operation"
 import sm "modus:contract/software_machine"
 

@@ -18,8 +18,8 @@ import pr "modus:contract/plans_recipes"
 import "modus:contract/role_contract"
 import "modus:contract/root_plan_values"
 import "modus:contract/value_kinds"
-import "modus:lex_evaluator"
-import "modus:lex_parser"
+import "lex:lex_evaluator"
+import "lex:lex_parser"
 import "modus:sentence"
 
 // The boot image as the reader reads it: the module file of a name, or of

@@ -5,7 +5,7 @@ import "internal:log/scope_rules"
 import module "modus:contract/module"
 import "modus:contract/log_scope"
 import op "modus:contract/operation"
-import "modus:principals"
+import "driver:principals"
 import "modus:system"
 
 // The principal of each record of the whole log, and its number in the

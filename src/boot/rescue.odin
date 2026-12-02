@@ -10,7 +10,7 @@ package boot
 import info "modus:contract/boot_info"
 import "modus:contract/format_header"
 import "internal:boot_program/rescue_entry"
-import "modus:bootscreen"
+import "driver:bootscreen"
 import "base:intrinsics"
 
 // The keys that one read takes from the buffer of the firmware at most: a

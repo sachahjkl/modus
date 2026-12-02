@@ -90,7 +90,7 @@
 package compositor
 
 import "modus:contract/call_outcome"
-import "modus:bochs_display"
+import "driver:bochs_display"
 import "modus:display"
 import "modus:contract/errors"
 import "modus:contract/notifications"
@@ -105,7 +105,7 @@ import "modus:interface"
 import "modus:text_rendering"
 import "internal:compositor/bar"
 import "modus:mark"
-import "modus:screen_presence"
+import "driver:screen_presence"
 import "internal:compositor/palette"
 import "internal:compositor/quality"
 import clipboard_rules "internal:compositor/clipboard"

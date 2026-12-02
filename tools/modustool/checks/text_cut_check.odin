@@ -14,7 +14,7 @@ import "modustool:foundation"
 // named `writer`: the name that each source of the system gives to its
 // writer today. It cannot see a writer of another name: it reads text, not
 // types.
-TEXT_CUT_CHECKED_FOLDERS :: [?]string{foundation.SOURCE_FOLDER_KERNEL, foundation.SOURCE_FOLDER_PUBLIC, foundation.SOURCE_FOLDER_INTERNAL, foundation.SOURCE_FOLDER_MODULES}
+TEXT_CUT_CHECKED_FOLDERS :: [?]string{foundation.SOURCE_FOLDER_KERNEL, foundation.SOURCE_FOLDER_PUBLIC, foundation.SOURCE_FOLDER_DRIVER, foundation.SOURCE_FOLDER_LEX, foundation.SOURCE_FOLDER_INTERNAL, foundation.SOURCE_FOLDER_MODULES}
 TEXT_CUT_WRITER_FOLDER :: foundation.SOURCE_FOLDER_PUBLIC + "/sentence"
 
 text_cut_check :: proc() -> bool {

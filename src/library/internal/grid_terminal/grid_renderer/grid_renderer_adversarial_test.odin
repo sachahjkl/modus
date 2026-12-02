@@ -1,6 +1,7 @@
 #+build !freestanding
 package grid_renderer
 
+import "modus:contract/code_runs"
 import "core:testing"
 import "modus:contract/ring"
 import "modus:display"
@@ -234,7 +235,7 @@ grid_edit_line_takes_one_cell_for_each_utf8_character :: proc(t: ^testing.T) {
 	defer free(screen)
 	grid_init(screen, 10, 3, .Dark)
 	text := transmute([]u8)string("é中😀a\x1b\xffb")
-	runs := terminal_records.Code_Runs{count = 1, runs = {0 = {start = 2, length = 3, kind = u8(terminal_records.Code_Kind.Function)}}}
+	runs := code_runs.Code_Runs{count = 1, runs = {0 = {start = 2, length = 3, kind = u8(code_runs.Code_Kind.Function)}}}
 	// The byte 9 starts 'a': three characters are before it.
 	grid_write_edit_line(screen, 1, text, runs.runs[:runs.count], 9, .Dark)
 	expected := [?]rune{'é', '中', '😀', 'a', 0xFFFD, 0xFFFD, 'b', ' '}

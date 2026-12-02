@@ -164,7 +164,7 @@ Do not use: IR, IRTE, interrupt translation.
 
 The bus is the PCI bus of the machine: each device has a place on it (bus, device, function) and a configuration of 256 bytes or more.
 
-A process that can write the configuration of any device can make any device read or write any memory. So only the root service holds the ports of the configuration. It checks the device at each fixed place, enables it, and starts its device service with a read-only copy of the configuration, the device memory of its registers and one message interrupt. The kernel finds no device; with an IOMMU, it only reads the bus. The code of the bus is `src/library/modus/pci`.
+A process that can write the configuration of any device can make any device read or write any memory. So only the root service holds the ports of the configuration. It checks the device at each fixed place, enables it, and starts its device service with a read-only copy of the configuration, the device memory of its registers and one message interrupt. The kernel finds no device; with an IOMMU, it only reads the bus. The code of the bus is `src/library/driver/pci`.
 
 The design: `docs/ARCHITECTURE.md`, "U4. Device services".
 
@@ -346,7 +346,7 @@ Do not use: send buffer, transmit buffer, scatter list.
 
 Virtio is the standard of devices that work through queues in shared memory, which the first machine uses for its disks and its network device.
 
-A virtio device is already a set of queues in memory, so a device service translates between these queues and a ring with little code. The system uses virtio 1 over PCI, the modern interface only. `src/library/modus/virtio` holds what each virtio device service does the same way: the capabilities, the features and the split queues. The block service and the frame service use it. Virtio is not a part of the kernel: the kernel has no code for any device.
+A virtio device is already a set of queues in memory, so a device service translates between these queues and a ring with little code. The system uses virtio 1 over PCI, the modern interface only. `src/library/driver/virtio` holds what each virtio device service does the same way: the capabilities, the features and the split queues. The block service and the frame service use it. Virtio is not a part of the kernel: the kernel has no code for any device.
 
 The design: `docs/ARCHITECTURE.md`, "U4. Device services".
 

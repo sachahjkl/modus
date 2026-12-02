@@ -1,6 +1,7 @@
 #+build !freestanding
 package grid_renderer
 
+import "modus:contract/code_runs"
 import "core:testing"
 import "modus:graphics"
 import terminal_records "modus:terminal"
@@ -25,9 +26,9 @@ grid_renderer_dirty_rows_and_tiny_canvas_bounds :: proc(t: ^testing.T) {
 
 	// Edit line marks only its row dirty and paints syntax-highlighted text + blue cursor.
 	line := transmute([]u8)string("help()")
-	runs := terminal_records.Code_Runs{
+	runs := code_runs.Code_Runs{
 		count = 1,
-		runs = {0 = {start = 0, length = 4, kind = u8(terminal_records.Code_Kind.Function)}},
+		runs = {0 = {start = 0, length = 4, kind = u8(code_runs.Code_Kind.Function)}},
 	}
 	grid_write_edit_line(screen, 3, line, runs.runs[:runs.count], 4, .Dark)
 	testing.expect_value(t, grid_present_dirty(screen, canvas, nil, 3, .Dark), 1)

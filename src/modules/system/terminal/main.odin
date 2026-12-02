@@ -85,6 +85,7 @@
 // between two writers: one terminal serves one process.
 package terminal_process
 
+import "modus:contract/code_runs"
 import "modus:contract/call_outcome"
 import "internal:terminal/grid_resize"
 import "internal:terminal/wide_cells"
@@ -409,7 +410,7 @@ Edit_Line :: struct {
 	cursor:     int,
 	has_cursor: bool,
 	style:      terminal.Style,
-	code:       terminal.Edit_Code_Runs, // Checked against the text. None: the line is plain.
+	code:       code_runs.Edit_Code_Runs, // Checked against the text. None: the line is plain.
 }
 edit_line: Edit_Line
 // The parts of the next edit line, which wait for its Edit record.
@@ -430,7 +431,7 @@ key_serial_forwarded: u64
 // The Edit records whose serial was refused (the reader only).
 edit_serials_refused: u64
 // The runs of code that the next Edit record takes (terminal.Kind.Code_Runs).
-edit_runs_pending: terminal.Edit_Code_Runs
+edit_runs_pending: code_runs.Edit_Code_Runs
 // The lists of runs of code that were refused for the edit line: each one
 // left its line plain. The list counts its own.
 edit_runs_refused: u64
@@ -661,7 +662,7 @@ apply :: proc "contextless" (record: ring.Record) {
 		}
 		edit_line.code = edit_runs_pending
 		edit_runs_pending = {}
-		if edit_line.code.count != 0 && !terminal.code_runs_check(&edit_line.code, edit_line.length) {
+		if edit_line.code.count != 0 && !code_runs.code_runs_check(&edit_line.code, edit_line.length) {
 			edit_runs_refused += 1
 		}
 	case .Hint:
@@ -692,7 +693,7 @@ apply :: proc "contextless" (record: ring.Record) {
 		}
 		switch target {
 		case .Edit:
-			if !terminal.edit_code_runs_add(&edit_runs_pending, first, second) {
+			if !code_runs.edit_code_runs_add(&edit_runs_pending, first, second) {
 				edit_runs_refused += 1
 			}
 		case .List_Row:
@@ -732,7 +733,7 @@ style_color :: proc "contextless" (style: terminal.Style) -> graphics.Color {
 	if value_kind, value_kind_ok := value_kinds.value_kind_of(style.value_kind); value_kind_ok && value_kind != .None {
 		return graphics.value_kind_color(value_kind, graphics.appearance, plain)
 	}
-	code_kind, code_kind_ok := terminal.code_kind_of(style.code)
+	code_kind, code_kind_ok := code_runs.code_kind_of(style.code)
 	if !code_kind_ok {
 		return plain
 	}
@@ -892,7 +893,7 @@ list_fill :: proc "contextless" (edit_top, below: int) {
 		for name_place < len(name_text) && name_shown < inner {
 			character, length := character_at(name_text, name_place)
 			matched := name_place < 128 && row.matched[name_place / 64] & (1 << u64(name_place % 64)) != 0
-			kind := terminal.code_runs_kind_at(&row.code, name_place, &code_cursor)
+			kind := code_runs.code_runs_kind_at(&row.code, name_place, &code_cursor)
 			name_cell := Cell{character = character, filled = true, color = chosen ? name_color : terminal.code_kind_color(kind, name_color), background = background}
 			switch {
 			case matched && chosen:
@@ -912,7 +913,7 @@ list_fill :: proc "contextless" (edit_top, below: int) {
 		about_place := 0
 		for cell_index in 0 ..< about_shown {
 			character, length := character_at(about_text, about_place)
-			kind := terminal.code_runs_kind_at(&row.code, row.name_length + about_place, &code_cursor)
+			kind := code_runs.code_runs_kind_at(&row.code, row.name_length + about_place, &code_cursor)
 			color := chosen ? about_color : terminal.code_kind_color(kind, about_color)
 			cells[about_left + cell_index] = {character = character, filled = true, color = color, background = background}
 			about_place += length
@@ -1127,7 +1128,7 @@ edit_row_fill :: proc "contextless" (row: ^[COLUMNS_LIMIT]Cell, edit_row: int, e
 		if int(edit_places[character_index][0]) != edit_row {
 			continue
 		}
-		kind := terminal.code_runs_kind_at(&edit_line.code, int(edit_starts[character_index]), &code_cursor)
+		kind := code_runs.code_runs_kind_at(&edit_line.code, int(edit_starts[character_index]), &code_cursor)
 		wide_cells.row_put(wide_row[:columns], int(edit_places[character_index][1]), edit_characters[character_index], Cell{color = terminal.code_kind_color(kind, edit_color)})
 	}
 	cells_from_wide(row, wide_row[:columns])

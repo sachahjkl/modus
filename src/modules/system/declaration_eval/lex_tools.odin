@@ -2,8 +2,8 @@
 // declaration evaluator module (src/md/features/lex_tools.md).
 package declaration_eval_module
 
-import "modus:lex_parser"
-import "modus:lex_tools"
+import "lex:lex_parser"
+import "lex:lex_tools"
 
 // declaration_format_source formats a Lex declaration into caller-owned `out`.
 declaration_format_source :: proc "contextless" (source: string, out: []u8) -> (written: int, err: lex_tools.Format_Error) {

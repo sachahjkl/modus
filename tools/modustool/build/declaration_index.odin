@@ -44,7 +44,7 @@ comment_links :: proc(text: string) -> (targets: []string, starts: []int) {
 
 // The folders whose declarations the index holds: the sources of the system.
 // The tool is not read: its names are not names of the system.
-DECLARATION_INDEX_FOLDERS :: [?]string{foundation.SOURCE_FOLDER_KERNEL, foundation.SOURCE_FOLDER_BOOT, foundation.SOURCE_FOLDER_PUBLIC, foundation.SOURCE_FOLDER_INTERNAL, foundation.SOURCE_FOLDER_MODULES}
+DECLARATION_INDEX_FOLDERS :: [?]string{foundation.SOURCE_FOLDER_KERNEL, foundation.SOURCE_FOLDER_BOOT, foundation.SOURCE_FOLDER_PUBLIC, foundation.SOURCE_FOLDER_DRIVER, foundation.SOURCE_FOLDER_LEX, foundation.SOURCE_FOLDER_INTERNAL, foundation.SOURCE_FOLDER_MODULES}
 
 Declaration_Kind :: enum {
 	Procedure,

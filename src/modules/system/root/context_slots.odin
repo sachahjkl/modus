@@ -9,7 +9,7 @@ import "modus:contract/settings"
 import "modus:contract/tpm_service"
 import "modus:contract/wide_grants"
 import "modus:disk_process"
-import "modus:principals"
+import "driver:principals"
 import "modus:system"
 
 // The slots that a contract package or a support package names for its

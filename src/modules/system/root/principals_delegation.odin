@@ -31,7 +31,7 @@ import "modus:contract/ring"
 import rd "modus:contract/root_delegation"
 import op "modus:contract/operation"
 import "modus:disk_process"
-import "modus:principals"
+import "driver:principals"
 import "modus:random"
 import "modus:system"
 

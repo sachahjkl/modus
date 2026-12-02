@@ -6,7 +6,7 @@ import "modus:contract/enum_word"
 import "modus:contract/ring"
 import "modus:contract/settings"
 import "modus:display"
-import "modus:principals"
+import "driver:principals"
 import "modus:system"
 
 // The text settings of the system (docs/FONTS.md): this service creates the

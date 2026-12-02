@@ -26,7 +26,7 @@ import "modus:contract/ring"
 import "modus:contract/root_ring"
 import "modus:contract/wide_grants"
 import "modus:display"
-import "modus:principals"
+import "driver:principals"
 import "modus:random"
 import "modus:system"
 

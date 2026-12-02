@@ -6,7 +6,7 @@
 // key, to unlock documents. Its record is the file "principal" of the store
 // of this process: its name, its two public keys, and its two secret keys
 // sealed with ChaCha20-Poly1305 under a key that Argon2id derives from the
-// passphrase and a salt (src/library/modus/principals). A wrong passphrase gives
+// passphrase and a salt (src/library/driver/principals). A wrong passphrase gives
 // another key, and the seal does not open: no passphrase and no hash of it
 // is kept or compared.
 //
@@ -128,13 +128,13 @@ import "modus:disk_process"
 import "modus:display"
 import "modus:graphics"
 import "modus:interface"
-import "modus:keyboard_layout"
-import "modus:principals"
+import "driver:keyboard_layout"
+import "driver:principals"
 import "modus:random"
 import "modus:storage"
 import "modus:contract/root_ring"
 import "modus:system"
-import "modus:tpm2"
+import "driver:tpm2"
 
 // The Argon2id work buffer allocated before ready.
 DERIVATION_MEMORY_PAGES :: 4864

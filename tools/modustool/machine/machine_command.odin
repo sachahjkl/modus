@@ -12,8 +12,8 @@ import "modus:contract/remote"
 import "modus:contract/format_header"
 import "modus:contract/store"
 import "modus:contract/timed_stream"
-import "modus:bochs_display"
-import "modus:pci"
+import "driver:bochs_display"
+import "driver:pci"
 import "modustool:build"
 import "modustool:foundation"
 
@@ -684,7 +684,7 @@ run_data_disk_prepare :: proc(path: string, size: int) -> bool {
 	return disk_prepare(path, size, false)
 }
 
-// The disks beside the boot volume (src/library/modus/pci has their places on the
+// The disks beside the boot volume (src/library/driver/pci has their places on the
 // bus). The data disk keeps the stores of the storage service: `run` uses
 // one that stays from run to run; each part of the test makes a new one of
 // its own (Test_Part_Run). The disk of the measures holds no data that a

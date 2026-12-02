@@ -1,6 +1,7 @@
 #+build !freestanding
 package dom_protocol
 
+import "modus:contract/code_runs"
 import "core:encoding/json"
 import "core:strings"
 import "core:testing"
@@ -83,7 +84,7 @@ write_output_writes_only_the_keys_that_say_more :: proc(t: ^testing.T) {
 	testing.expect_value(t, output_of(t, "x"), "{\"t\":\"out\",\"s\":\"x\"}")
 	style := terminal_records.Style {
 		tone  = u8(terminal_records.Tone.Good),
-		code  = u8(terminal_records.Code_Kind.Function),
+		code  = u8(code_runs.Code_Kind.Function),
 		flags = {.Color, .Reverse, .End_Line},
 		color = 0xFF12_AB0C,
 	}
@@ -114,9 +115,9 @@ write_edit_counts_characters :: proc(t: ^testing.T) {
 	edit.length = copy(edit.text[:], "é(\"€\")")
 	edit.has_cursor = true
 	edit.cursor = 2
-	edit.code.runs[0] = {start = 0, length = 2, kind = u8(terminal_records.Code_Kind.Function)}
-	edit.code.runs[1] = {start = 2, length = 1, kind = u8(terminal_records.Code_Kind.Operator)}
-	edit.code.runs[2] = {start = 3, length = 5, kind = u8(terminal_records.Code_Kind.Text)}
+	edit.code.runs[0] = {start = 0, length = 2, kind = u8(code_runs.Code_Kind.Function)}
+	edit.code.runs[1] = {start = 2, length = 1, kind = u8(code_runs.Code_Kind.Operator)}
+	edit.code.runs[2] = {start = 3, length = 5, kind = u8(code_runs.Code_Kind.Text)}
 	edit.code.runs[3] = {start = 8, length = 1, kind = 200}
 	edit.code.count = 4
 	buffer: [LINE_LIMIT]u8
@@ -196,8 +197,8 @@ write_list_gives_each_row :: proc(t: ^testing.T) {
 	row.name_length = len("héllo")
 	row.matched = {1 | 1 << 1 | 1 << 2 | 1 << 3, 0} // h, é and its second byte, l.
 	row.icon = .Command
-	row.code.runs[0] = {start = 0, length = 6, kind = u8(terminal_records.Code_Kind.Function)}
-	row.code.runs[1] = {start = 7, length = 7, kind = u8(terminal_records.Code_Kind.Words)}
+	row.code.runs[0] = {start = 0, length = 6, kind = u8(code_runs.Code_Kind.Function)}
+	row.code.runs[1] = {start = 7, length = 7, kind = u8(code_runs.Code_Kind.Words)}
 	row.code.count = 2
 	shown.rows[1].length = copy(shown.rows[1].text[:], "x")
 	shown.rows[1].name_length = 1
@@ -246,10 +247,10 @@ the_largest_list_fits_one_line :: proc(t: ^testing.T) {
 		row.name_length = MATCHED_BYTES_LIMIT
 		row.matched = {max(u64), max(u64)}
 		row.icon = .History_Line
-		for index in 0 ..< terminal_records.CODE_RUN_LIMIT {
-			row.code.runs[index] = {start = u16(index * 4), length = 4, kind = u8(terminal_records.Code_Kind.Text_Unfinished)}
+		for index in 0 ..< code_runs.CODE_RUN_LIMIT {
+			row.code.runs[index] = {start = u16(index * 4), length = 4, kind = u8(code_runs.Code_Kind.Text_Unfinished)}
 		}
-		row.code.count = terminal_records.CODE_RUN_LIMIT
+		row.code.count = code_runs.CODE_RUN_LIMIT
 	}
 	buffer: [LINE_LIMIT]u8
 	line := line_make(buffer[:])
@@ -329,7 +330,7 @@ each_member_has_its_own_name :: proc(t: ^testing.T) {
 		names[tone_name(tone)] = true
 	}
 	clear(&names)
-	for kind in terminal_records.Code_Kind {
+	for kind in code_runs.Code_Kind {
 		testing.expect(t, !names[code_kind_name(kind)])
 		names[code_kind_name(kind)] = true
 	}

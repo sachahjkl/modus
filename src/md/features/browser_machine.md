@@ -280,7 +280,7 @@ The device models play the devices of the test machine, at the same fixed places
 
 A model of the page that writes the class ring itself, in place of a device service, was refused ("The refused forms"). The virtio queue is the lower border: below it, even the device services see no change.
 
-The models run in a worker of their own, never in a processor and never on the thread of the document. They are Odin code built for `freestanding_wasm64p32`, which reads the virtio records of `modus:virtio`. The JavaScript of the page holds only the calls of the browser: the canvas, the events, the audio, the storage and the network.
+The models run in a worker of their own, never in a processor and never on the thread of the document. They are Odin code built for `freestanding_wasm64p32`, which reads the virtio records of `driver:virtio`. The JavaScript of the page holds only the calls of the browser: the canvas, the events, the audio, the storage and the network.
 
 | Device | Model | What the system sees |
 |---|---|---|

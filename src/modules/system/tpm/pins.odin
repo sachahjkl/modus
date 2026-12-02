@@ -15,7 +15,7 @@ import "modus:contract/tpm_attestation"
 import "modus:contract/tpm_service"
 import "modus:contract/value_kinds"
 import "modus:system"
-import "modus:tpm2"
+import "driver:tpm2"
 
 // pin_policy_now computes the policy of PCR 7 and PCR 11 now, in a trial
 // session: the policy of each pin that this system writes.

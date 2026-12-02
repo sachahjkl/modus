@@ -9,7 +9,7 @@ import "modus:contract/call_outcome"
 import "modus:contract/declaration_eval"
 import "modus:contract/errors"
 import pr "modus:contract/plans_recipes"
-import "modus:lex_evaluator"
+import "lex:lex_evaluator"
 
 @(private = "file")
 registered_count :: proc(registry: ^Recipe_Registry) -> (count: int) {

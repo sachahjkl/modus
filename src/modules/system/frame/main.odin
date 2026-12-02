@@ -9,7 +9,7 @@
 // service found the device, enabled it and set its interrupt. The kernel has
 // no code for this device: the code that knows a device is a module: a service
 // or a library. The code of virtio that the block service also uses is in
-// src/library/modus/virtio.
+// src/library/driver/virtio.
 //
 // The device reads and writes the frame region of the client, and reads its
 // read regions: the kernel is not on the path of the data, so data moves
@@ -60,9 +60,9 @@ import "modus:contract/frame"
 import op "modus:contract/operation"
 import "modus:contract/ring"
 import "modus:contract/value_kinds"
-import "modus:pci"
+import "driver:pci"
 import "modus:system"
-import "modus:virtio"
+import "driver:virtio"
 
 // The features of a virtio network device that this service takes.
 FEATURE_MAC :: 5 // The configuration has the hardware address.

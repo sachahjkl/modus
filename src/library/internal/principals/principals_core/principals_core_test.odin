@@ -6,7 +6,7 @@ import "modus:contract/blake3"
 import "modus:contract/remote"
 import "modus:contract/role_contract"
 import rd "modus:contract/root_delegation"
-import "modus:principals"
+import "driver:principals"
 
 @(private = "file")
 make_hash :: proc(seed: u8) -> (h: blake3.Hash) {

@@ -238,7 +238,7 @@ fuzz_instrumented_build :: proc(packages: []string) -> bool {
 	}
 	// The child compiles the minimal fuzz_runner entrypoint so unrelated tool
 	// packages (site, cache_server, machine, checks) are not compiled or linked.
-	compile := []string{"odin", "build", FUZZ_RUNNER_FOLDER, "-vet", foundation.SOURCE_LIBRARY_FLAG, foundation.INTERNAL_LIBRARY_FLAG, foundation.KERNEL_LIBRARY_FLAG, foundation.TOOL_LIBRARY_FLAG, foundation.CUSTOM_ATTRIBUTES_FLAG, "-print-linker-flags", "-keep-temp-files", "-out:" + FUZZ_INSTRUMENTED_BINARY}
+	compile := []string{"odin", "build", FUZZ_RUNNER_FOLDER, "-vet", foundation.SOURCE_LIBRARY_FLAG, foundation.DRIVER_LIBRARY_FLAG, foundation.LEX_LIBRARY_FLAG, foundation.INTERNAL_LIBRARY_FLAG, foundation.KERNEL_LIBRARY_FLAG, foundation.TOOL_LIBRARY_FLAG, foundation.CUSTOM_ATTRIBUTES_FLAG, "-print-linker-flags", "-keep-temp-files", "-out:" + FUZZ_INSTRUMENTED_BINARY}
 	state, standard_output, standard_error, error := os.process_exec({command = compile}, context.temp_allocator)
 	if error != nil || !state.success {
 		fmt.eprintfln("modustool: the compile of the instrumented child failed: %v\n%s", error, string(standard_error))

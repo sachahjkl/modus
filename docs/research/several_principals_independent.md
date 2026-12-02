@@ -2,7 +2,7 @@
 
 Status: a design study. It is not an intent file. It changes no code and no file of the repository.
 
-Read from local `master` (513764c51): `AGENTS.md`, `docs/PROPERTIES.md`, `docs/PRINCIPALS.md`, `src/md/features/tpm_sealed_principal_keys.md`, `wide_grants.md`, `several_machines.md`, `remote_display.md`, `powerbox.md`, `module_outputs.md`, `module_budget_request.md`, `log_reader_scope.md`, `clipboard.md`, `declarations.md`, and the code of `unlock`, `root/principals.odin`, `principals`, `collector`, `storage` (`may_name_store`), `modus:principals`.
+Read from local `master` (513764c51): `AGENTS.md`, `docs/PROPERTIES.md`, `docs/PRINCIPALS.md`, `src/md/features/tpm_sealed_principal_keys.md`, `wide_grants.md`, `several_machines.md`, `remote_display.md`, `powerbox.md`, `module_outputs.md`, `module_budget_request.md`, `log_reader_scope.md`, `clipboard.md`, `declarations.md`, and the code of `unlock`, `root/principals.odin`, `principals`, `collector`, `storage` (`may_name_store`), `driver:principals`.
 
 Two limits of this study:
 

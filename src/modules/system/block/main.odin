@@ -7,9 +7,9 @@
 // message interrupt, memory for the queue, the machine with the right
 // Physical only, and a copy of the configuration of the device. The root
 // service found the device, enabled it and set its interrupt
-// (src/library/modus/pci). The kernel has no code for this device: the code that
+// (src/library/driver/pci). The kernel has no code for this device: the code that
 // knows a device is a module: a service or a library. The code that each virtio
-// device service shares is in src/library/modus/virtio.
+// device service shares is in src/library/driver/virtio.
 //
 // The device reads and writes the data region of the client: the kernel is
 // not on the path of the data, so data moves with no kernel entry. The
@@ -71,9 +71,9 @@ import "modus:contract/errors"
 import op "modus:contract/operation"
 import "modus:contract/ring"
 import "modus:contract/value_kinds"
-import "modus:pci"
+import "driver:pci"
 import "modus:system"
-import "modus:virtio"
+import "driver:virtio"
 
 FEATURE_FLUSH :: 9 // The device has a cache for writes, and the request Flush.
 

@@ -6,7 +6,7 @@ import "modus:contract/block"
 import "modus:contract/byte_order"
 import "modus:contract/call_outcome"
 import "modus:contract/nvme"
-import "modus:pci"
+import "driver:pci"
 import "modus:system"
 
 // Simulated NVMe 1.4+ controller responding to BAR0 register writes, Admin

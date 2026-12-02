@@ -68,6 +68,12 @@ host_test_command :: proc(folder, temporary_folder: string) -> []string {
 		threads_flag = "-define:ODIN_TEST_THREADS=8"
 	}
 	append(&command, "odin", "test", folder, "-vet", threads_flag, foundation.SOURCE_LIBRARY_FLAG, foundation.CUSTOM_ATTRIBUTES_FLAG)
+	if foundation.source_folder_takes_driver_library(folder) {
+		append(&command, foundation.DRIVER_LIBRARY_FLAG)
+	}
+	if foundation.source_folder_takes_lex_library(folder) {
+		append(&command, foundation.LEX_LIBRARY_FLAG)
+	}
 	if foundation.source_folder_takes_internal_library(folder) {
 		append(&command, foundation.INTERNAL_LIBRARY_FLAG)
 	}
@@ -338,14 +344,14 @@ HOST_TEST_FOLDERS :: [?]string {
 	foundation.SOURCE_FOLDER_INTERNAL + "/storage/principal_keys",
 	foundation.SOURCE_FOLDER_INTERNAL + "/storage/block_runs",
 	foundation.SOURCE_FOLDER_INTERNAL + "/storage/group_commit",
-	foundation.SOURCE_FOLDER_PUBLIC + "/principals",
-	foundation.SOURCE_FOLDER_PUBLIC + "/tpm2",
+	foundation.SOURCE_FOLDER_DRIVER + "/principals",
+	foundation.SOURCE_FOLDER_DRIVER + "/tpm2",
 	foundation.SOURCE_FOLDER_INTERNAL + "/boot_program/firmware_memory_map",
 	foundation.SOURCE_FOLDER_INTERNAL + "/boot_program/rescue_entry",
 	foundation.SOURCE_FOLDER_PUBLIC + "/disk_process",
 	foundation.SOURCE_FOLDER_PUBLIC + "/calendar",
 	foundation.SOURCE_FOLDER_PUBLIC + "/line_editor",
-	foundation.SOURCE_FOLDER_PUBLIC + "/console_language",
+	foundation.SOURCE_FOLDER_LEX + "/console_language",
 	foundation.SOURCE_FOLDER_INTERNAL + "/c_compiler/program_files",
 	foundation.SOURCE_FOLDER_INTERNAL + "/serial_terminal/ansi_terminal",
 	foundation.SOURCE_FOLDER_INTERNAL + "/grid_terminal/grid_renderer",
@@ -367,7 +373,7 @@ HOST_TEST_FOLDERS :: [?]string {
 	foundation.SYSTEM_MODULE_SOURCES + "collector",
 	foundation.SYSTEM_MODULE_SOURCES + "guest_builder",
 	foundation.SYSTEM_MODULE_SOURCES + "linux",
-	foundation.SOURCE_FOLDER_PUBLIC + "/guest_regions",
+	foundation.SOURCE_FOLDER_DRIVER + "/guest_regions",
 	foundation.SOURCE_FOLDER_PUBLIC + "/system",
 	foundation.SOURCE_FOLDER_PUBLIC + "/twins",
 	foundation.SOURCE_FOLDER_INTERNAL + "/kernel_events/kernel_events_rounds",
@@ -379,8 +385,8 @@ HOST_TEST_FOLDERS :: [?]string {
 	foundation.SOURCE_FOLDER_INTERNAL + "/compositor/clipboard",
 	foundation.SOURCE_FOLDER_INTERNAL + "/compositor/quality",
 	foundation.SOURCE_FOLDER_CONTRACT + "/palette_table",
-	foundation.SOURCE_FOLDER_PUBLIC + "/bootscreen",
-	foundation.SOURCE_FOLDER_PUBLIC + "/bootscreen/image_card",
+	foundation.SOURCE_FOLDER_DRIVER + "/bootscreen",
+	foundation.SOURCE_FOLDER_DRIVER + "/bootscreen/image_card",
 	foundation.SOURCE_FOLDER_PUBLIC + "/graphics",
 	foundation.SOURCE_FOLDER_PUBLIC + "/interface",
 	foundation.SOURCE_FOLDER_PUBLIC + "/layout",
@@ -389,8 +395,8 @@ HOST_TEST_FOLDERS :: [?]string {
 	foundation.SOURCE_FOLDER_PUBLIC + "/vector_font",
 	foundation.SOURCE_FOLDER_PUBLIC + "/network",
 	foundation.SOURCE_FOLDER_PUBLIC + "/tcp",
-	foundation.SOURCE_FOLDER_PUBLIC + "/virtio",
-	foundation.SOURCE_FOLDER_PUBLIC + "/bochs_display",
+	foundation.SOURCE_FOLDER_DRIVER + "/virtio",
+	foundation.SOURCE_FOLDER_DRIVER + "/bochs_display",
 	foundation.SOURCE_FOLDER_PUBLIC + "/web",
 	foundation.SOURCE_FOLDER_PUBLIC + "/cryptography/chacha20",
 	foundation.SOURCE_FOLDER_PUBLIC + "/random",
@@ -401,6 +407,7 @@ HOST_TEST_FOLDERS :: [?]string {
 	foundation.LIBRARY_MODULE_SOURCES + "text_rendering",
 	foundation.SOURCE_FOLDER_PUBLIC + "/text_rendering",
 	foundation.SOURCE_FOLDER_PUBLIC + "/mark",
+	foundation.SOURCE_FOLDER_CONTRACT + "/code_runs",
 	foundation.SOURCE_FOLDER_PUBLIC + "/terminal",
 	foundation.SOURCE_FOLDER_CONTRACT + "/cut_mark",
 	foundation.SOURCE_FOLDER_CONTRACT + "/reference_screen",
@@ -422,9 +429,9 @@ HOST_TEST_FOLDERS :: [?]string {
 	foundation.SOURCE_FOLDER_CONTRACT + "/value_kinds",
 	foundation.SOURCE_FOLDER_INTERNAL + "/manual/source_comment_markdown",
 	foundation.SOURCE_FOLDER_PUBLIC + "/console_results",
-	foundation.SOURCE_FOLDER_PUBLIC + "/console_condition",
-	foundation.SOURCE_FOLDER_PUBLIC + "/lex_parser",
-	foundation.SOURCE_FOLDER_PUBLIC + "/lex_evaluator",
+	foundation.SOURCE_FOLDER_LEX + "/console_condition",
+	foundation.SOURCE_FOLDER_LEX + "/lex_parser",
+	foundation.SOURCE_FOLDER_LEX + "/lex_evaluator",
 	foundation.SOURCE_FOLDER_INTERNAL + "/console/console_stream",
 	foundation.SOURCE_FOLDER_PUBLIC + "/kept_choices",
 	foundation.SOURCE_FOLDER_INTERNAL + "/console/plan_reader",
@@ -541,7 +548,7 @@ HOST_TEST_FOLDERS :: [?]string {
 	foundation.SOURCE_FOLDER_CONTRACT + "/rich_toolkit",
 	foundation.SOURCE_FOLDER_CONTRACT + "/console_prompt",
 	foundation.SOURCE_FOLDER_CONTRACT + "/desktop_shell",
-	foundation.SOURCE_FOLDER_PUBLIC + "/lex_tools",
+	foundation.SOURCE_FOLDER_LEX + "/lex_tools",
 	foundation.SOURCE_FOLDER_CONTRACT + "/program_tree",
 	foundation.SOURCE_FOLDER_CONTRACT + "/grant_policy",
 	foundation.SOURCE_FOLDER_INTERNAL + "/root/grant_expiry",

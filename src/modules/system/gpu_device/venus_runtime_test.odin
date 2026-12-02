@@ -4,9 +4,9 @@ package gpu_device_service
 import "core:testing"
 import "modus:contract/byte_order"
 import op "modus:contract/operation"
-import "modus:pci"
+import "driver:pci"
 import "modus:contract/venus_vulkan"
-import "modus:virtio"
+import "driver:virtio"
 
 @(test)
 venus_cache_map_flags_select_write_combining_and_refuse_none :: proc(t: ^testing.T) {

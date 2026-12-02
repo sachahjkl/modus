@@ -326,6 +326,8 @@ Odin_Compile_Options :: struct {
 	dependency_file:          string,
 	public_library_folder:    string,
 	llvm_ir_folder:           string,
+	include_driver_library:   bool,
+	include_lex_library:      bool,
 	include_internal_library: bool,
 	with_debug_info:          bool,
 	defines:                  []string,
@@ -397,6 +399,15 @@ odin_module_compile_command :: proc(options: Odin_Compile_Options) -> [dynamic]s
 		foundation.CUSTOM_ATTRIBUTES_FLAG,
 		foundation.join("-out:", options.llvm_ir_folder),
 	)
+	// Driver and platform packages belong to system/test modules only:
+	// the compiler refuses driver: in the kernel, apps, demos, libraries, and outside modules.
+	if options.include_driver_library {
+		append(&compile, foundation.DRIVER_LIBRARY_FLAG)
+	}
+	// Extractable Lex packages belong to system, application, and test modules only.
+	if options.include_lex_library {
+		append(&compile, foundation.LEX_LIBRARY_FLAG)
+	}
 	// Internal parts belong to modules of the system only: the compiler
 	// refuses internal: in the kernel and in an outside module.
 	if options.include_internal_library {
@@ -435,6 +446,8 @@ module_compile_command :: proc(build: foundation.Module_Description, optimizatio
 		dependency_file          = module_dependency_file(build.name),
 		public_library_folder    = foundation.SOURCE_FOLDER_PUBLIC,
 		llvm_ir_folder           = llvm_ir_folder,
+		include_driver_library   = build.form != .Kernel && outside_source_folder == "" && foundation.source_folder_takes_driver_library(build.source),
+		include_lex_library      = build.form != .Kernel && outside_source_folder == "" && foundation.source_folder_takes_lex_library(build.source),
 		include_internal_library = build.form != .Kernel && outside_source_folder == "",
 		with_debug_info          = debug_information,
 		defines                  = build.defines,

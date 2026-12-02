@@ -2,7 +2,7 @@ package scope_rules
 
 import "modus:contract/log_scope"
 import "modus:contract/output"
-import "modus:principals"
+import "driver:principals"
 
 // The fact of the root service whose parts the settle pass reads now: the
 // principal of its first part, its key, and the part that comes next. A

@@ -2,7 +2,7 @@ package principal_unlock_flow
 
 import "modus:contract/call_outcome"
 import "modus:contract/root_ring"
-import "modus:principals"
+import "driver:principals"
 
 // The root service's tracking of storage keys that were sent to the storage
 // service for a named principal before its session started, and of erases

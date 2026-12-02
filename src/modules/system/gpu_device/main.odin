@@ -22,9 +22,9 @@ import "modus:contract/ring"
 import "modus:contract/value_kinds"
 import "modus:contract/venus_vulkan"
 import "modus:contract/virtio_gpu"
-import "modus:pci"
+import "driver:pci"
 import "modus:system"
-import "modus:virtio"
+import "driver:virtio"
 
 // Memory layout inside pci.GRANT_QUEUES (pci.QUEUE_PAGES == 8):
 // pages 0..2 hold the control virtqueue, pages 3..6 hold the outbound

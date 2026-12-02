@@ -6,7 +6,7 @@ Lex declarations (`lexicon.lex`, `pins.lex`, and system plans) are content-addre
 
 ## Constraints
 
-- The formatting and linting core lives in `src/library/modus/lex_tools/` as a freestanding, zero-allocation package (`"contextless"`). Every output buffer and diagnostic array is supplied by the caller so the same code runs inside `modus` modules (`edit`, `declaration_eval`) and inside `modustool` on the host.
+- The formatting and linting core lives in `src/library/lex/lex_tools/` as a freestanding, zero-allocation package (`"contextless"`). Every output buffer and diagnostic array is supplied by the caller so the same code runs inside `modus` modules (`edit`, `declaration_eval`) and inside `modustool` on the host.
 - The formatter preserves every comment (`// ...`), string literal (including escapes and `${...}` interpolations), hash literal (`blake3:...`), and numeric unit suffix (`64 MiB`, `500 ms`).
 - Formatting is strictly idempotent: formatting an already formatted document produces the exact same bytes (`format(format(x)) == format(x)`).
 - Neither tool performs I/O, network calls, or evaluation side effects.
@@ -44,7 +44,7 @@ The linter runs two complementary passes over caller-owned buffers and reports s
 
 - **Regex or line-by-line formatting:** Fails on string interpolations (`"${a + b}"`), comments containing quotes or braces, and nested expressions.
 - **Sorting record fields during formatting:** Moving fields across inline or leading comments breaks comment ownership and surprises authors who group fields logically (`source`, `inputs`, `outputs`, `development`). Canonical sorted order belongs in the evaluator's `Record_Shape` and `pins.lex` writer, not in a general source formatter.
-- **Heap allocation inside `modus:lex_tools`:** Modules of `modus` have no ambient heap allocator; keeping the core caller-buffered allows one implementation across host tools and in-OS modules.
+- **Heap allocation inside `lex:lex_tools`:** Modules of `modus` have no ambient heap allocator; keeping the core caller-buffered allows one implementation across host tools and in-OS modules.
 - **Duplicate scanner tables:** Re-implementing tokenization risks drift from `console_language` and `lex_parser`.
 
 ## Subtle points and hazards

@@ -16,7 +16,7 @@ import "modus:contract/ring"
 import "modus:contract/start_list"
 import "modus:contract/value_kinds"
 import "modus:contract/wide_grants"
-import "modus:storage_port"
+import "driver:storage_port"
 import "modus:system"
 
 // Its wiring pages are the rings of the act records of a wide grant, which

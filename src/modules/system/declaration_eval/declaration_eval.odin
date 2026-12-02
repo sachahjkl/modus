@@ -13,8 +13,8 @@ import "base:intrinsics"
 import "modus:contract/call_outcome"
 import contract "modus:contract/declaration_eval"
 import "modus:contract/errors"
-import "modus:lex_evaluator"
-import "modus:lex_parser"
+import "lex:lex_evaluator"
+import "lex:lex_parser"
 import "modus:system"
 
 SOURCE_BYTES_MOST :: lex_parser.DECLARATION_TEXT_BYTES_MOST

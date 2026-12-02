@@ -13,7 +13,7 @@ import "modus:contract/blake3"
 import "modus:contract/object_cache"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/tree_hash"
-import "modus:lex_evaluator"
+import "lex:lex_evaluator"
 import "modustool:foundation"
 
 // The lexicon of modus over the tree of this repository

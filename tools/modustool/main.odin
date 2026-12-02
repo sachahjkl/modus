@@ -342,7 +342,7 @@ COMMANDS :: [?]foundation.Command {
 	{name = "film", about = "build, start the machine, film a scenario (" + machine.FILM_NAMES + "; no argument: terminal), and write " + machine.FILM_FOLDER + "/<name>.mp4, " + machine.FILM_FOLDER + "/<name>.webm, the film cues " + machine.FILM_FOLDER + "/<name>" + machine.FILM_CUES_SUFFIX + ", a copy of the MP4 file in a new folder of the development log " + foundation.DEVELOPMENT_LOG_NAME + " beside the main working tree, and " + checks.FILM_DOCUMENT_FOLDER + "/<name>.webm when a news entry names the film (needs ffmpeg)", run = machine.run_film},
 	// Converts the BDF files of Spleen (8x16, 12x24, 16x32 and 32x64, from the
 	// folder `FONT_SOURCE`) to Odin data in `src/library/modus/graphics/font.odin`
-	// and `src/library/modus/bootscreen/spleen_sizes.odin`. The results are
+	// and `src/library/driver/bootscreen/spleen_sizes.odin`. The results are
 	// in the repository, so a build does not need the BDF files: run it only
 	// to change the font.
 	{name = "font", about = "convert the BDF files of the font to " + foundation.FONT_OUTPUT + " and " + foundation.BOOT_DISPLAY_FONT_OUTPUT, run = resources.run_font},
@@ -761,7 +761,7 @@ COMMANDS :: [?]foundation.Command {
 	// The software bill of materials (src/md/infrastructure/software_bill_of_materials.md).
 	{name = "sbom", about = "sbom [--format cyclonedx] [--output <file>] [--timestamp <time>]: write the dependencies of modus as a CycloneDX 1.6 document", run = sbom.run_sbom},
 	// Formats, statically lints and evaluates Lex declaration files with
-	// `modus:lex_tools` and the one evaluator (src/md/features/lex_tools.md,
+	// `lex:lex_tools` and the one evaluator (src/md/features/lex_tools.md,
 	// src/md/features/lex_json_projection.md).
 	{name = "lex", about = "lex fmt [--check] <file>... | lex lint <file>... | lex eval <file> [--json]: format, statically lint, or evaluate Lex declaration files", run = lex_cli.run_lex_cli},
 	// Resolves and checks the external inputs of the repository: the
@@ -1309,7 +1309,7 @@ run_measure :: proc(args: []string) -> int {
 // run_check_static runs every fast static check so syntax, import, rule, and
 // document faults fail in seconds before host tests, fuzzing, or a second build.
 run_check_static :: proc() -> bool {
-	if !foundation.run({"odin", "check", foundation.TOOL_SOURCE_FOLDER, "-vet", foundation.SOURCE_LIBRARY_FLAG, foundation.INTERNAL_LIBRARY_FLAG, foundation.KERNEL_LIBRARY_FLAG, foundation.TOOL_LIBRARY_FLAG, foundation.CUSTOM_ATTRIBUTES_FLAG}) {
+	if !foundation.run({"odin", "check", foundation.TOOL_SOURCE_FOLDER, "-vet", foundation.SOURCE_LIBRARY_FLAG, foundation.DRIVER_LIBRARY_FLAG, foundation.LEX_LIBRARY_FLAG, foundation.INTERNAL_LIBRARY_FLAG, foundation.KERNEL_LIBRARY_FLAG, foundation.TOOL_LIBRARY_FLAG, foundation.CUSTOM_ATTRIBUTES_FLAG}) {
 		return false
 	}
 	// The kernel and the contract packages import no support package. The
