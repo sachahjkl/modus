@@ -400,10 +400,8 @@ Started :: struct {
 	budget_pages:    u64,
 	// The floor of its start (start_floor_of); 0: a start that noted none.
 	floor_pages:     u64,
-	// True when the process was started with Start_Budget_Option.Unbounded:
-	// reserves floor and default size at start, and allows Budget_Grow up to
-	// the machine's safety ceiling (or a lower plan ceiling).
-	budget_unbounded: bool,
+	// True for Tier 1 system modules whose ready peak is enforced against floor_pages.
+	check_floor:     bool,
 	// The ready ring of the process: open from its start to its first
 	// state of work or its stop (budgets.odin, ready_ring_serve).
 	ready:           system.Ready_Ring,
@@ -1438,7 +1436,6 @@ root_loop_pass :: proc "contextless" () {
 	wait := system.wait_begin(&root_wait_set)
 	control_ring_serve()
 	screen_budgets_drain() // screen_budgets.odin
-	budget_growth_drain() // budget_growth.odin
 	for &item in started {
 		if item.process != 0 && item.requests.head != nil {
 			root_ring_serve(&item)
@@ -1499,7 +1496,7 @@ root_loop_pass :: proc "contextless" () {
 	// read of the entropy device in flight (entropy.odin), the hang
 	// bound of a start policy that runs, and any in-flight request to
 	// the delegated wiring service.
-	system.wait_end(&wait, min(disk_load_deadline(), persisted_tables_deadline(), fresh_bytes_deadline, entropy_read_deadline_time(), start_policy_wake(), wiring_request_deadline(), screen_budgets_drain_wake(), budget_growth_drain_wake(), picker_listing_deadline(), wide_grant_deadline))
+	system.wait_end(&wait, min(disk_load_deadline(), persisted_tables_deadline(), fresh_bytes_deadline, entropy_read_deadline_time(), start_policy_wake(), wiring_request_deadline(), screen_budgets_drain_wake(), picker_listing_deadline(), wide_grant_deadline))
 }
 
 // control_ring_serve answers the control ring of the compositor: a start
@@ -1529,24 +1526,21 @@ control_ring_serve :: proc "contextless" () {
 			// from it.
 			system.log_fact(.Warning, Compositor_Record_Not_Taken{record_kind = u64(record.kind)})
 		case .Start:
-			// The desktop starts a process in the session that runs.
-			// values[4] carries Start_Budget_Option; values[5..6] must be 0.
-			budget_option, budget_ok := root_ring.desktop_start_budget_option_of_values(record.values)
-			if !budget_ok {
+			// The desktop starts a process in the session that runs; values[4..6] must be 0.
+			if record.values[4] != 0 || record.values[5] != 0 || record.values[6] != 0 {
 				system.log_fact(.Warning, Compositor_Record_Not_Taken{record_kind = u64(record.kind)})
 				continue
 			}
-			unbounded := budget_option == .Unbounded
 			name := system.name_unpack({record.values[0], record.values[1], record.values[2], record.values[3]})
 			// The name of the role, or of the module that holds it, reaches
 			// the holder of Settings in force.
 			if resolved, has_holder := role_target_resolve_strict(system.name_of(name[:])); has_holder && is_role_holder(resolved, .Settings) {
-				settings_window_start(desktop_principal(), unbounded) // text_settings.odin: waits for a pass that runs
+				settings_window_start(desktop_principal()) // text_settings.odin: waits for a pass that runs
 			} else {
 				// The desktop reads no completion: a start that the rule of
 				// a module that runs once refuses writes its line here.
 				desktop_refusal: [7]u64
-				desktop_outcome := start(system.name_of(name[:]), desktop_principal(), refusal = &desktop_refusal, budget_unbounded = unbounded)
+				desktop_outcome := start(system.name_of(name[:]), desktop_principal(), refusal = &desktop_refusal)
 				desktop_record := errors.completion_record(desktop_refusal)
 				refused_process := module_name_field(system.name_of(name[:]))
 				switch {
@@ -3153,7 +3147,6 @@ reap :: proc "contextless" () {
 			if .Screen_Capture in item.start_grant_set.grants {
 				screen_budget_stopped(.Service, system.name_of(item.name[:]))
 			}
-			budget_growth_stopped(&item)
 			// A compositor that this service stopped for the rescue is
 			// started again by the rescue: it is no absence of the screen.
 			stopped_for_the_rescue := item.stop_asked_by_root_service

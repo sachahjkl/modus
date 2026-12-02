@@ -451,6 +451,7 @@ c_render_modus_operation_h :: proc(allocator := context.temp_allocator) -> strin
 	fmt.sbprintln(&out, "\tuint64_t threads;")
 	fmt.sbprintln(&out, "\tuint64_t processor;")
 	fmt.sbprintln(&out, "\tuint64_t log_records;")
+	fmt.sbprintln(&out, "\tuint64_t limit_pages;")
 	fmt.sbprintln(&out, "} Modus_Budget_Amounts;")
 	c_emit_size_assert(&out, "Modus_Budget_Amounts", size_of(op.Budget_Amounts))
 	c_emit_offset_assert(&out, "Modus_Budget_Amounts", "pages", offset_of(op.Budget_Amounts, pages))
@@ -458,6 +459,7 @@ c_render_modus_operation_h :: proc(allocator := context.temp_allocator) -> strin
 	c_emit_offset_assert(&out, "Modus_Budget_Amounts", "threads", offset_of(op.Budget_Amounts, threads))
 	c_emit_offset_assert(&out, "Modus_Budget_Amounts", "processor", offset_of(op.Budget_Amounts, processor))
 	c_emit_offset_assert(&out, "Modus_Budget_Amounts", "log_records", offset_of(op.Budget_Amounts, log_records))
+	c_emit_offset_assert(&out, "Modus_Budget_Amounts", "limit_pages", offset_of(op.Budget_Amounts, limit_pages))
 	fmt.sbprintln(&out)
 
 	fmt.sbprintln(&out, "typedef struct Modus_Word {")

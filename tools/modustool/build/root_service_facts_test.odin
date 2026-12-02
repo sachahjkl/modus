@@ -11,7 +11,6 @@ import "modus:contract/replacement_list"
 import "modus:contract/start_grant"
 import "modus:contract/system_description"
 import "modus:contract/value_kinds"
-import "internal:root/budget_growth"
 import "internal:root/replacement_signature"
 import "modus:sentence"
 import "core:strings"
@@ -82,9 +81,6 @@ root_text_bytes_most :: proc() -> map[string]u32 {
 	// the name of an entry of the boot image.
 	most["principal_name"] = 23
 	for refusal in memory_screen.GROW_REFUSAL_SENTENCES {
-		most["grow_refusal"] = max(most["grow_refusal"], u32(len(refusal)))
-	}
-	for refusal in budget_growth.GROW_REFUSAL_SENTENCES {
 		most["grow_refusal"] = max(most["grow_refusal"], u32(len(refusal)))
 	}
 	most["store"] = 31
@@ -270,7 +266,6 @@ the_start_facts_of_the_root_service_write_the_lines_of_before :: proc(t: ^testin
 		expect(t, render(t, file, "Root_Ring_Counters_Refused", {{"caller", process}}), line_of_before("root: the root ring of ", sentence.Module_Name{process}, " counts more records than it holds: it ends, and no command of it is read"))
 		expect(t, render(t, file, "Ready_Record_Refused", {{"kind", count}, {"ready_process", process}}), line_of_before("root: ", sentence.Module_Name{process}, " sent the record ", count, " on its ready ring, which carries Ready alone: its floor is not checked"))
 		expect(t, render(t, file, "Disk_Processes_Budget_Made", {{"pages", largest_size}, {"processes", count}, {"threads", count}}), line_of_before("root: the disk processes share one budget of ", sentence.Size{largest_size, .Pages}, ", ", count, " processes and ", count, " threads"))
-		expect(t, render(t, file, "Disk_Processes_Budget_Refused_Reserved", {{"needed", min(count, largest_size)}, {"held", largest_size - min(count, largest_size)}, {"reserved", min(count, largest_size)}, {"refused_process", process}}), line_of_before("root: cannot start ", sentence.Module_Name{process}, ": the budget of the disk processes needs ", sentence.Size{min(count, largest_size), .Pages}, ", and this service can give ", sentence.Size{largest_size - min(count, largest_size), .Pages}, " because the start-list reserves hold ", sentence.Size{min(count, largest_size), .Pages}))
 		expect(t, render(t, file, "Start_Refused_Budget_Too_Small", {{"pages", min(count, largest_size)}, {"processes", count}, {"threads", count}, {"refused_process", process}}), line_of_before("root: cannot start ", sentence.Module_Name{process}, ": its budget of ", sentence.Size{min(count, largest_size), .Pages}, ", ", count, " processes and ", count, " threads is too small for its load: the module asks for too little"))
 		// A slot is the word of the starter: a negative slot writes its
 		// bits, as u64(slot) did.

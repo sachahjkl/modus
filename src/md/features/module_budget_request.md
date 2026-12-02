@@ -112,7 +112,7 @@ free_frames + stacked == (machine_total_pages - root.sub_used) + reserved_pages 
 
 **`Screen_Budget`.** `Root_Command.Screen_Budget` remains for cross-process compositor and `remote_display` display surfaces because those surfaces belong to the display owner and are replaced atomically on screen resize.
 
-**Removed mechanisms.** `Root_Command.Budget_Grow`, `src/library/internal/root/budget_growth/`, `src/modules/system/root/budget_growth.odin`, `Start_Budget_Option.Unbounded`, `Budget_Size_Kind.unbounded`, `budget_growth_reserve_pages`, `start(name, "unbounded")`, and desktop Shift+Enter unbounded start are removed completely. Every elastic budget grows directly through `Memory_Commit` and shrinks directly through `Memory_Decommit`.
+**Removed mechanisms.** The root-ring `Budget_Grow` command, its budget-growth policy package and root handler, unbounded start options (`Start_Budget_Option.Unbounded`, `Budget_Size_Kind.unbounded`, `start(name, "unbounded")`), growth reserve/period plan fields, and desktop Shift+Enter unbounded start are removed completely. Every elastic budget grows directly through `Memory_Commit` and shrinks directly through `Memory_Decommit`.
 
 ## Two-tier module floor
 
@@ -151,7 +151,7 @@ Each elastic container exposes a 32-bit pressure level word (`Normal = 0` below 
 
 Layer 1 (built): `src/modulus/budget_tree` with exhaustive host tests and AST guard, `Budget_Create` (`limit_pages` in `values[6]`), `Budget_Read` (`Budget_Read_Kind` in `values[1]`), `Budget_Update` (operation 37, gated by `Right.Control`, stripped from `CONTEXT_BUDGET`), `Process_Report.budget_peak_pages`, and kernel integration (`x86-64` and `wasm64p32`).
 
-Layer 2 (next): three-profile hierarchy (`apps` container, strict vs elastic system services, zero-reserved disk/session containers) in `root`, deletion of `Budget_Grow`, `unbounded`, and Shift+Enter unbounded start, two-tier `Floor`, and live QEMU Day-1 breaking + `Budget_Update` tests.
+Layer 2 (built): `src/library/internal/root/budget_policy` three-profile hierarchy (`apps` container, strict vs elastic system services, zero-reserved disk/session containers) in `root`, deletion of `Budget_Grow`, `unbounded`, and Shift+Enter unbounded start, two-tier `Floor` (`Budget_Floor_Passed` checked for Tier 1 system services only), and live QEMU Day-1 breaking + `Budget_Update` tests in `src/modules/demonstrations/budget/main.odin`.
 
 Layer 3 (planned): synchronous purgeable/reclaimable memory (`Commit_Flags.Reclaimable`, `.Pin`) with bounded synchronous reclaim in `Memory_Commit`.
 

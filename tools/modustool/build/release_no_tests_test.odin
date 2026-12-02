@@ -210,28 +210,28 @@ test_plan_values_encoded_and_stripped_from_release :: proc(t: ^testing.T) {
 
 	limits_vals, limits_found := plan_values.owner_values_of(encoded, "limits")
 	testing.expect(t, limits_found, "limits owner missing from test plan")
-	limits_policy, limits_conflict, limits_over := root_plan_values.module_budget_policy_of(limits_vals)
-	testing.expect(t, !limits_conflict && !limits_over, "limits policy reported conflict")
+	limits_policy, limits_conflict := root_plan_values.module_budget_policy_of(limits_vals)
+	testing.expect(t, !limits_conflict, "limits policy reported conflict")
 	testing.expect(t, limits_policy.has_processor && limits_policy.processor == TEST_LIMITS_PROCESSOR)
 	testing.expect(t, limits_policy.has_log_records && limits_policy.log_records == TEST_LIMITS_LOG_RECORDS)
 
 	flood_vals, flood_found := plan_values.owner_values_of(encoded, "log_flood")
 	testing.expect(t, flood_found, "log_flood owner missing from test plan")
-	flood_policy, flood_conflict, flood_over := root_plan_values.module_budget_policy_of(flood_vals)
-	testing.expect(t, !flood_conflict && !flood_over, "log_flood policy reported conflict")
+	flood_policy, flood_conflict := root_plan_values.module_budget_policy_of(flood_vals)
+	testing.expect(t, !flood_conflict, "log_flood policy reported conflict")
 	testing.expect(t, !flood_policy.has_processor)
 	testing.expect(t, flood_policy.has_log_records && flood_policy.log_records == TEST_LOG_FLOOD_LOG_RECORDS)
 
 	pdpe_vals, pdpe_found := plan_values.owner_values_of(encoded, "pdpe1gb_probe")
 	testing.expect(t, pdpe_found, "pdpe1gb_probe owner missing from test plan")
-	pdpe_policy, pdpe_conflict, pdpe_over := root_plan_values.module_budget_policy_of(pdpe_vals)
-	testing.expect(t, !pdpe_conflict && !pdpe_over, "pdpe1gb_probe policy reported conflict")
+	pdpe_policy, pdpe_conflict := root_plan_values.module_budget_policy_of(pdpe_vals)
+	testing.expect(t, !pdpe_conflict, "pdpe1gb_probe policy reported conflict")
 	testing.expect(t, pdpe_policy.size_kind == .Pages && pdpe_policy.pages == TEST_PDPE1GB_PROBE_PAGES)
 
 	boot_vals, boot_found := plan_values.owner_values_of(encoded, "bootstrap_probe")
 	testing.expect(t, boot_found, "bootstrap_probe owner missing from test plan")
-	boot_policy, boot_conflict, boot_over := root_plan_values.module_budget_policy_of(boot_vals)
-	testing.expect(t, !boot_conflict && !boot_over, "bootstrap_probe policy reported conflict")
+	boot_policy, boot_conflict := root_plan_values.module_budget_policy_of(boot_vals)
+	testing.expect(t, !boot_conflict, "bootstrap_probe policy reported conflict")
 	testing.expect(t, boot_policy.size_kind == .Pages && boot_policy.pages == TEST_BOOTSTRAP_PROBE_PAGES)
 
 	_, absent := plan_values.owner_values_of(encoded, "console")
@@ -263,8 +263,8 @@ test_plan_values_encoded_and_stripped_from_release :: proc(t: ^testing.T) {
 	for item in expected_defaults {
 		vals, found := plan_values.owner_values_of(default_encoded, item.owner)
 		testing.expectf(t, found, "shipped owner %s missing from default plan", item.owner)
-		pol, conflict, over := root_plan_values.module_budget_policy_of(vals)
-		testing.expectf(t, !conflict && !over, "default policy for %s reported conflict", item.owner)
+		pol, conflict := root_plan_values.module_budget_policy_of(vals)
+		testing.expectf(t, !conflict, "default policy for %s reported conflict", item.owner)
 		testing.expectf(t, pol.size_kind == item.size_kind && pol.pages == item.pages && pol.share_parts == item.share_parts, "default policy mismatch for %s", item.owner)
 	}
 

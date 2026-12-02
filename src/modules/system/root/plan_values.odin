@@ -297,6 +297,7 @@ root_plan_read :: proc "contextless" () {
 	root_plan_in_force = plan
 	_ = budget_share_take(root_plan_in_force.budget_share)
 	_ = growth_factor_take(root_plan_in_force.default_growth_factor)
+	apps_budget_update_headroom(root_plan_in_force.system_headroom_parts)
 	script_fonts_plan_values_changed()
 	system.log_fact(.Info, Root_Plan_Values_Read{budget_share = plan.budget_share, start_width = u64(plan.memory_screen_start_width), start_height = u64(plan.memory_screen_start_height), most_width = u64(plan.memory_screen_most_width), most_height = u64(plan.memory_screen_most_height), sizes_refused = sizes_refused ? 1 : 0})
 }
@@ -304,17 +305,17 @@ root_plan_read :: proc "contextless" () {
 // module_budget_policy_in_set reads the budget policy row of a module in one
 // plan-values set, keyed by its role name (if it holds a role) or its module name.
 @(private = "file")
-module_budget_policy_in_set :: proc "contextless" (set: []u8, owner, name: string) -> (policy: root_plan_values.Module_Budget_Policy, size_conflict: bool, reserve_over_ceiling: bool, found: bool) {
+module_budget_policy_in_set :: proc "contextless" (set: []u8, owner, name: string) -> (policy: root_plan_values.Module_Budget_Policy, size_conflict: bool, found: bool) {
 	values: plan_values.Owner_Values
 	values, found = plan_values.owner_values_of(set, owner)
 	if !found && owner != name {
 		values, found = plan_values.owner_values_of(set, name)
 	}
 	if !found {
-		return {}, false, false, false
+		return {}, false, false
 	}
-	policy, size_conflict, reserve_over_ceiling = root_plan_values.module_budget_policy_of(values)
-	return policy, size_conflict, reserve_over_ceiling, true
+	policy, size_conflict = root_plan_values.module_budget_policy_of(values)
+	return policy, size_conflict, true
 }
 
 // module_budget_policy_for gives the effective plan budget policy row of a
@@ -322,33 +323,30 @@ module_budget_policy_in_set :: proc "contextless" (set: []u8, owner, name: strin
 // optional test-image plan over the shipped default boot-image plan. Setting
 // a non-budget field (such as browser.home) in a live plan preserves unset
 // budget policy fields from lower layers.
-module_budget_policy_for :: proc "contextless" (name: string) -> (policy: root_plan_values.Module_Budget_Policy, size_conflict: bool, reserve_over_ceiling: bool) {
+module_budget_policy_for :: proc "contextless" (name: string) -> (policy: root_plan_values.Module_Budget_Policy, size_conflict: bool) {
 	owner := role_policy.store_name_of_module(&role_holder_names, name)
 	if plan_values_default_image_loaded {
-		base, c, o, found := module_budget_policy_in_set(plan_values_default_image[:], owner, name)
+		base, c, found := module_budget_policy_in_set(plan_values_default_image[:], owner, name)
 		if found {
 			policy = base
 			size_conflict ||= c
-			reserve_over_ceiling ||= o
 		}
 	}
 	if plan_values_image_loaded {
-		layer, c, o, found := module_budget_policy_in_set(plan_values_image[:], owner, name)
+		layer, c, found := module_budget_policy_in_set(plan_values_image[:], owner, name)
 		if found {
 			policy = root_plan_values.module_budget_policy_merge(layer, policy)
 			size_conflict ||= c
-			reserve_over_ceiling ||= o
 		}
 	}
 	if plan_values_given {
-		layer, c, o, found := module_budget_policy_in_set(plan_values_in_force[:], owner, name)
+		layer, c, found := module_budget_policy_in_set(plan_values_in_force[:], owner, name)
 		if found {
 			policy = root_plan_values.module_budget_policy_merge(layer, policy)
 			size_conflict ||= c
-			reserve_over_ceiling ||= o
 		}
 	}
-	return policy, size_conflict, reserve_over_ceiling
+	return policy, size_conflict
 }
 
 // plan_values_owner_pages_create creates the pages of the owners. A

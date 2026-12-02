@@ -3,13 +3,13 @@
 // src/md/features/module_budget_request.md, "The size, part by part"):
 //
 // - Owner `root`: the share of the machine that one process may get, the
-//   default growth factor, the rate-limit period of Budget_Grow, the class
-//   budget of the disk processes, and the sizes of the screen of memory.
+//   default growth factor, the system headroom parts outside the apps
+//   container, the class budget of the disk processes, and the sizes of the
+//   screen of memory.
 // - Any other owner (a module of the image or a role): the quota of its
 //   store (`store_blocks`) and its budget policy row (`budget_pages` or
-//   `budget_share_parts`, `budget_ceiling_pages`,
-//   `budget_growth_reserve_pages`, `budget_processor`, `budget_log_records`,
-//   `budget_screen_pages`).
+//   `budget_share_parts`, `budget_ceiling_pages`, `budget_strict`,
+//   `budget_processor`, `budget_log_records`, `budget_screen_pages`).
 //
 // Each spends a resource of the machine, so only the plan of principal 0
 // gives it; no setter takes it. This package allocates no memory and calls
@@ -27,7 +27,7 @@ OWNER :: "root"
 // The fields of the owner `root`.
 BUDGET_SHARE_FIELD :: "budget_share"
 DEFAULT_GROWTH_FACTOR_FIELD :: "default_growth_factor"
-BUDGET_GROWTH_PERIOD_MS_FIELD :: "budget_growth_period_ms"
+SYSTEM_HEADROOM_PARTS_FIELD :: "system_headroom_parts"
 DISK_PROCESSES_PAGES_FIELD :: "disk_processes_pages"
 DISK_PROCESSES_PROCESSES_FIELD :: "disk_processes_processes"
 DISK_PROCESSES_THREADS_FIELD :: "disk_processes_threads"
@@ -55,15 +55,10 @@ STORE_BLOCKS_FIELD :: "store_blocks"
 BUDGET_PAGES_FIELD :: "budget_pages"
 BUDGET_SHARE_PARTS_FIELD :: "budget_share_parts"
 BUDGET_CEILING_PAGES_FIELD :: "budget_ceiling_pages"
-BUDGET_GROWTH_RESERVE_PAGES_FIELD :: "budget_growth_reserve_pages"
+BUDGET_STRICT_FIELD :: "budget_strict"
 BUDGET_PROCESSOR_FIELD :: "budget_processor"
 BUDGET_LOG_RECORDS_FIELD :: "budget_log_records"
 BUDGET_SCREEN_PAGES_FIELD :: "budget_screen_pages"
-
-// The text value of `budget_pages` that marks an unbounded growth row:
-// reserves floor and default size at start, and allows Budget_Grow up to
-// the machine's safety ceiling (or a lower row ceiling).
-BUDGET_PAGES_UNBOUNDED_TEXT :: "unbounded"
 
 // The share: the largest budget of one process is the budget of the machine
 // over this count. Stated once in module/format.odin; 1 gives one process
@@ -72,19 +67,18 @@ BUDGET_SHARE_LEAST :: module.LARGEST_BUDGET_SHARE_LEAST
 BUDGET_SHARE_MOST :: module.LARGEST_BUDGET_SHARE_MOST
 BUDGET_SHARE_DEFAULT :: module.LARGEST_BUDGET_SHARE_DEFAULT
 
-// The default growth factor of a process size: 2 times floor by default.
+// The default growth factor of an elastic system service ceiling: 2 times floor by default.
 // Bounded in the plan to [1, 16]: 1 gives floor alone, 16 already caps
 // every process at the machine share.
 DEFAULT_GROWTH_FACTOR_LEAST :: u64(1)
 DEFAULT_GROWTH_FACTOR_MOST :: u64(16)
 DEFAULT_GROWTH_FACTOR_DEFAULT :: u64(module.DEFAULT_GROWTH_FACTOR)
 
-// The rate-limit period of Budget_Grow, in milliseconds: at most one
-// decision per process in each period (default 1 second, bounding the
-// covert channel to about one bit per second).
-BUDGET_GROWTH_PERIOD_MS_LEAST :: u64(1)
-BUDGET_GROWTH_PERIOD_MS_MOST :: u64(60_000)
-BUDGET_GROWTH_PERIOD_MS_DEFAULT :: u64(1_000)
+// System headroom held outside the `apps` container ceiling, in parts of 1024
+// of machine pages at start: default 205 (~20%), bounded to [64, 512].
+SYSTEM_HEADROOM_PARTS_LEAST :: u64(64)
+SYSTEM_HEADROOM_PARTS_MOST :: u64(512)
+SYSTEM_HEADROOM_PARTS_DEFAULT :: u64(205)
 
 // The bounds of per-owner and disk-class budget policy fields.
 // Pages: at least 1, at most 4 TiB in 4 KiB pages (format property of u32/u64 sizing).
@@ -129,7 +123,7 @@ Field_Range :: struct {
 ROOT_FIELDS := [?]Field_Range {
 	{BUDGET_SHARE_FIELD, BUDGET_SHARE_LEAST, BUDGET_SHARE_MOST},
 	{DEFAULT_GROWTH_FACTOR_FIELD, DEFAULT_GROWTH_FACTOR_LEAST, DEFAULT_GROWTH_FACTOR_MOST},
-	{BUDGET_GROWTH_PERIOD_MS_FIELD, BUDGET_GROWTH_PERIOD_MS_LEAST, BUDGET_GROWTH_PERIOD_MS_MOST},
+	{SYSTEM_HEADROOM_PARTS_FIELD, SYSTEM_HEADROOM_PARTS_LEAST, SYSTEM_HEADROOM_PARTS_MOST},
 	{DISK_PROCESSES_PAGES_FIELD, BUDGET_PAGES_LEAST, BUDGET_PAGES_MOST},
 	{DISK_PROCESSES_PROCESSES_FIELD, DISK_PROCESSES_PROCESSES_LEAST, DISK_PROCESSES_PROCESSES_MOST},
 	{DISK_PROCESSES_THREADS_FIELD, DISK_PROCESSES_THREADS_LEAST, DISK_PROCESSES_THREADS_MOST},
@@ -148,7 +142,7 @@ OWNER_FIELDS := [?]Field_Range {
 	{BUDGET_PAGES_FIELD, BUDGET_PAGES_LEAST, BUDGET_PAGES_MOST},
 	{BUDGET_SHARE_PARTS_FIELD, BUDGET_SHARE_PARTS_LEAST, BUDGET_SHARE_PARTS_MOST},
 	{BUDGET_CEILING_PAGES_FIELD, BUDGET_PAGES_LEAST, BUDGET_PAGES_MOST},
-	{BUDGET_GROWTH_RESERVE_PAGES_FIELD, BUDGET_PAGES_LEAST, BUDGET_PAGES_MOST},
+	{BUDGET_STRICT_FIELD, 0, 1},
 	{BUDGET_PROCESSOR_FIELD, BUDGET_PROCESSOR_LEAST, BUDGET_PROCESSOR_MOST},
 	{BUDGET_LOG_RECORDS_FIELD, BUDGET_LOG_RECORDS_LEAST, BUDGET_LOG_RECORDS_MOST},
 	{BUDGET_SCREEN_PAGES_FIELD, BUDGET_SCREEN_PAGES_LEAST, BUDGET_SCREEN_PAGES_MOST},
@@ -230,7 +224,7 @@ hex_nibble :: proc "contextless" (ch: u8) -> (nibble: u8, ok: bool) {
 Root_Plan :: struct {
 	budget_share:                     u64,
 	default_growth_factor:            u64,
-	budget_growth_period_ms:          u64,
+	system_headroom_parts:            u64,
 	disk_processes_pages:             u64,
 	disk_processes_processes:         u64,
 	disk_processes_threads:           u64,
@@ -243,7 +237,7 @@ Root_Plan :: struct {
 	script_fonts_manifest_hash:       [32]u8,
 	budget_share_layer:               chosen_values.Layer,
 	growth_factor_layer:              chosen_values.Layer,
-	growth_period_layer:              chosen_values.Layer,
+	system_headroom_layer:            chosen_values.Layer,
 	memory_screen_layer:              chosen_values.Layer, // The layer of the four sizes: they hold together.
 	script_fonts_cache_key_layer:     chosen_values.Layer,
 	script_fonts_manifest_hash_layer: chosen_values.Layer,
@@ -253,40 +247,37 @@ Root_Plan :: struct {
 ROOT_PLAN_DEFAULTS :: Root_Plan {
 	budget_share               = BUDGET_SHARE_DEFAULT,
 	default_growth_factor      = DEFAULT_GROWTH_FACTOR_DEFAULT,
-	budget_growth_period_ms    = BUDGET_GROWTH_PERIOD_MS_DEFAULT,
+	system_headroom_parts      = SYSTEM_HEADROOM_PARTS_DEFAULT,
 	memory_screen_start_width  = memory_screen.DEFAULT_WIDTH,
 	memory_screen_start_height = memory_screen.DEFAULT_HEIGHT,
 	memory_screen_most_width   = memory_screen.MAX_WIDTH,
 	memory_screen_most_height  = memory_screen.MAX_HEIGHT,
 }
 
-// How a plan row states the starting pages of a process.
-// A closed set so fixed pages, share parts, and unbounded are mutually
-// exclusive in one field instead of independent booleans.
+// How a plan row states the elastic page ceiling of a process.
 Budget_Size_Kind :: enum u8 {
-	Default     = 0, // No size row: reserves default_growth_factor * floor (rounded up to 512 pages).
-	Pages       = 1, // Fixed page count in `pages`.
+	Default     = 0, // No size row: profile default applies.
+	Pages       = 1, // Fixed page ceiling in `pages`.
 	Share_Parts = 2, // Fraction `share_parts / BUDGET_SHARE_PARTS_WHOLE` of machine pages at start.
-	Unbounded   = 3, // Reserves floor and default size; growth row up to safety ceiling (or lower row ceiling).
 }
 
 // The budget policy row of one module or role owner, read from its plan
 // values. Each optional field has an explicit presence flag so 0 (for example
 // budget_log_records = 0) stays distinct from absent.
 Module_Budget_Policy :: struct {
-	size_kind:            Budget_Size_Kind,
-	pages:                u64,
-	share_parts:          u64,
-	ceiling_pages:        u64,
-	has_ceiling:          bool,
-	growth_reserve_pages: u64,
-	has_growth_reserve:   bool,
-	processor:            u64,
-	has_processor:        bool,
-	log_records:          u64,
-	has_log_records:      bool,
-	screen_pages:         u64,
-	has_screen_pages:     bool,
+	size_kind:        Budget_Size_Kind,
+	pages:            u64,
+	share_parts:      u64,
+	ceiling_pages:    u64,
+	has_ceiling:      bool,
+	strict:           bool,
+	has_strict:       bool,
+	processor:        u64,
+	has_processor:    bool,
+	log_records:      u64,
+	has_log_records:  bool,
+	screen_pages:     u64,
+	has_screen_pages: bool,
 }
 
 @(private = "file")
@@ -302,8 +293,13 @@ growth_factor_valid :: proc "contextless" (word: u64) -> bool {
 }
 
 @(private = "file")
-growth_period_valid :: proc "contextless" (word: u64) -> bool {
-	return word >= BUDGET_GROWTH_PERIOD_MS_LEAST && word <= BUDGET_GROWTH_PERIOD_MS_MOST
+system_headroom_valid :: proc "contextless" (word: u64) -> bool {
+	return word >= SYSTEM_HEADROOM_PARTS_LEAST && word <= SYSTEM_HEADROOM_PARTS_MOST
+}
+
+@(private = "file")
+strict_valid :: proc "contextless" (word: u64) -> bool {
+	return word <= 1
 }
 
 @(private = "file")
@@ -366,8 +362,8 @@ root_plan_of :: proc "contextless" (values: plan_values.Owner_Values) -> (plan: 
 	if word, layer, found := plan_values.value_in_force(DEFAULT_GROWTH_FACTOR_FIELD, empty, values, growth_factor_valid); found {
 		plan.default_growth_factor, plan.growth_factor_layer = word, layer
 	}
-	if word, layer, found := plan_values.value_in_force(BUDGET_GROWTH_PERIOD_MS_FIELD, empty, values, growth_period_valid); found {
-		plan.budget_growth_period_ms, plan.growth_period_layer = word, layer
+	if word, layer, found := plan_values.value_in_force(SYSTEM_HEADROOM_PARTS_FIELD, empty, values, system_headroom_valid); found {
+		plan.system_headroom_parts, plan.system_headroom_layer = word, layer
 	}
 	if word, _, found := plan_values.value_in_force(DISK_PROCESSES_PAGES_FIELD, empty, values, pages_valid); found {
 		plan.disk_processes_pages = word
@@ -418,42 +414,17 @@ root_plan_of :: proc "contextless" (values: plan_values.Owner_Values) -> (plan: 
 	return plan, false
 }
 
-@(private = "file")
-unbounded_text_valid :: proc "contextless" (text: string) -> bool {
-	return text == BUDGET_PAGES_UNBOUNDED_TEXT
-}
-
-// budget_pages_in_force reads BUDGET_PAGES_FIELD with lock-over-default
-// precedence across both integer counts (Word) and the unbounded marker
-// (Text == BUDGET_PAGES_UNBOUNDED_TEXT). Any out-of-range word or other text
-// holds as no value of its layer.
-@(private = "file")
-budget_pages_in_force :: proc "contextless" (values: plan_values.Owner_Values) -> (kind: Budget_Size_Kind, pages: u64) {
-	for record in ([2]chosen_values.Record{values.locks, values.defaults}) {
-		if word, found := chosen_values.find(record, BUDGET_PAGES_FIELD); found && pages_valid(word) {
-			return .Pages, word
-		}
-		if text, found := chosen_values.find_text(record, BUDGET_PAGES_FIELD); found && unbounded_text_valid(text) {
-			return .Unbounded, 0
-		}
-	}
-	return .Default, 0
-}
-
 // module_budget_policy_of reads the budget policy row of one module or role
-// owner from its plan values. A row may give budget_pages (a count or
-// "unbounded") or budget_share_parts, never both: when both pass their
-// borders, size_conflict is true and neither holds. A growth reserve requires
-// a ceiling at least as large: otherwise reserve_over_ceiling is true and the
-// reserve is cleared.
-module_budget_policy_of :: proc "contextless" (values: plan_values.Owner_Values) -> (policy: Module_Budget_Policy, size_conflict: bool, reserve_over_ceiling: bool) {
+// owner from its plan values. A row may give budget_pages or budget_share_parts,
+// never both: when both pass their borders, size_conflict is true and neither holds.
+module_budget_policy_of :: proc "contextless" (values: plan_values.Owner_Values) -> (policy: Module_Budget_Policy, size_conflict: bool) {
 	empty: chosen_values.Record
-	pages_kind, pages_word := budget_pages_in_force(values)
+	pages_word, _, has_pages := plan_values.value_in_force(BUDGET_PAGES_FIELD, empty, values, pages_valid)
 	share_word, _, has_share := plan_values.value_in_force(BUDGET_SHARE_PARTS_FIELD, empty, values, share_parts_valid)
-	if pages_kind != .Default && has_share {
+	if has_pages && has_share {
 		size_conflict = true
-	} else if pages_kind != .Default {
-		policy.size_kind = pages_kind
+	} else if has_pages {
+		policy.size_kind = .Pages
 		policy.pages = pages_word
 	} else if has_share {
 		policy.size_kind = .Share_Parts
@@ -462,12 +433,8 @@ module_budget_policy_of :: proc "contextless" (values: plan_values.Owner_Values)
 	if word, _, found := plan_values.value_in_force(BUDGET_CEILING_PAGES_FIELD, empty, values, pages_valid); found {
 		policy.ceiling_pages, policy.has_ceiling = word, true
 	}
-	if word, _, found := plan_values.value_in_force(BUDGET_GROWTH_RESERVE_PAGES_FIELD, empty, values, pages_valid); found {
-		policy.growth_reserve_pages, policy.has_growth_reserve = word, true
-	}
-	if policy.has_growth_reserve && (!policy.has_ceiling || policy.growth_reserve_pages > policy.ceiling_pages) {
-		policy.growth_reserve_pages, policy.has_growth_reserve = 0, false
-		reserve_over_ceiling = true
+	if word, _, found := plan_values.value_in_force(BUDGET_STRICT_FIELD, empty, values, strict_valid); found {
+		policy.strict, policy.has_strict = word != 0, true
 	}
 	if word, _, found := plan_values.value_in_force(BUDGET_PROCESSOR_FIELD, empty, values, processor_valid); found {
 		policy.processor, policy.has_processor = word, true
@@ -478,14 +445,13 @@ module_budget_policy_of :: proc "contextless" (values: plan_values.Owner_Values)
 	if word, _, found := plan_values.value_in_force(BUDGET_SCREEN_PAGES_FIELD, empty, values, screen_pages_valid); found {
 		policy.screen_pages, policy.has_screen_pages = word, true
 	}
-	return policy, size_conflict, reserve_over_ceiling
+	return policy, size_conflict
 }
 
 // module_budget_policy_merge layers a higher-precedence budget policy over a
 // lower-precedence base policy (for example principal 0's live plan over the
 // boot image's default plan). Any field set in override wins; unset fields
-// inherit from base. An inherited growth reserve is dropped if the merged
-// policy has no ceiling or a lower ceiling than the reserve.
+// inherit from base.
 module_budget_policy_merge :: proc "contextless" (override, base: Module_Budget_Policy) -> (merged: Module_Budget_Policy) {
 	merged = base
 	if override.size_kind != .Default {
@@ -497,13 +463,9 @@ module_budget_policy_merge :: proc "contextless" (override, base: Module_Budget_
 		merged.ceiling_pages = override.ceiling_pages
 		merged.has_ceiling = true
 	}
-	if override.has_growth_reserve {
-		merged.growth_reserve_pages = override.growth_reserve_pages
-		merged.has_growth_reserve = true
-	}
-	if merged.has_growth_reserve && (!merged.has_ceiling || merged.growth_reserve_pages > merged.ceiling_pages) {
-		merged.growth_reserve_pages = 0
-		merged.has_growth_reserve = false
+	if override.has_strict {
+		merged.strict = override.strict
+		merged.has_strict = true
 	}
 	if override.has_processor {
 		merged.processor = override.processor
@@ -520,54 +482,30 @@ module_budget_policy_merge :: proc "contextless" (override, base: Module_Budget_
 	return merged
 }
 
-// planned_pages_of computes the planned starting page count of a budget
-// policy row against the pages of the machine at start. has_size is false for
-// Default and Unbounded rows: an unbounded row reserves floor and default
-// size at start, identical to no row, leaving start_list_sizes unchanged.
+// planned_pages_of computes the planned elastic page ceiling of a budget
+// policy row against the pages of the machine at start.
 planned_pages_of :: proc "contextless" (policy: Module_Budget_Policy, machine_pages: u64) -> (pages: u64, has_size: bool) {
 	switch policy.size_kind {
-	case .Default, .Unbounded:
+	case .Default:
+		if policy.has_ceiling {
+			return policy.ceiling_pages, true
+		}
 		return 0, false
 	case .Pages:
-		return policy.pages, true
+		pages = policy.pages
+		if policy.has_ceiling && policy.ceiling_pages < pages {
+			pages = policy.ceiling_pages
+		}
+		return pages, true
 	case .Share_Parts:
 		scaled := (u128(machine_pages) * u128(policy.share_parts)) / u128(BUDGET_SHARE_PARTS_WHOLE)
-		return u64(min(scaled, u128(max(u64)))), true
+		pages = u64(min(scaled, u128(max(u64))))
+		if policy.has_ceiling && policy.ceiling_pages < pages {
+			pages = policy.ceiling_pages
+		}
+		return pages, true
 	}
 	return 0, false
-}
-
-// effective_growth_of resolves the effective growth ceiling and growth
-// reserve of a process from its plan row, the machine's safety ceiling (one
-// share of the machine from principal 0's plan, a quarter by default), and
-// whether the process was started with the unbounded start option.
-//
-// An unbounded row or unbounded start allows growth up to safety_ceiling_pages.
-// A plan row can lower its ceiling below safety_ceiling_pages; nothing raises
-// it past safety_ceiling_pages (ceiling_capped is true when policy.ceiling_pages
-// exceeds safety_ceiling_pages). When safety_ceiling_pages is 0, no growth is
-// allowed. Growth reserve never exceeds the effective ceiling.
-effective_growth_of :: proc "contextless" (policy: Module_Budget_Policy, safety_ceiling_pages: u64, start_unbounded := false) -> (ceiling_pages: u64, growth_reserve_pages: u64, ceiling_capped: bool) {
-	if safety_ceiling_pages == 0 {
-		return 0, 0, false
-	}
-	unbounded := policy.size_kind == .Unbounded || start_unbounded
-	if policy.has_ceiling {
-		if policy.ceiling_pages > safety_ceiling_pages {
-			ceiling_pages = safety_ceiling_pages
-			ceiling_capped = true
-		} else {
-			ceiling_pages = policy.ceiling_pages
-		}
-	} else if unbounded {
-		ceiling_pages = safety_ceiling_pages
-	} else {
-		return 0, 0, false
-	}
-	if policy.has_growth_reserve {
-		growth_reserve_pages = min(policy.growth_reserve_pages, ceiling_pages)
-	}
-	return ceiling_pages, growth_reserve_pages, ceiling_capped
 }
 
 // store_blocks_of gives the quota of a store from the values of its owner,

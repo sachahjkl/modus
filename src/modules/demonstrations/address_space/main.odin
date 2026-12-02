@@ -480,11 +480,13 @@ refuse :: proc "contextless" () {
 	outside := [1]op.Page_Range{{first = 60, page_count = 10}}
 	_, status := system.memory_commit(memory, outside[:], error = &record)
 	refusal(&refusals[0], "a range outside the object", .Argument_Refused, status, record)
-	big, _ := system.memory_create(GIGABYTE_PAGES, flags = {.Uncommitted})
+	tight, _ := system.budget_create({pages = 256, limit_pages = 256})
+	defer system.close(tight)
+	big, _ := system.memory_create(1024, tight, flags = {.Uncommitted})
 	defer system.close(big)
 	record = {}
-	over := [1]op.Page_Range{{first = 0, page_count = 60_000}} // Under the page limit of one call, over the budget.
-	_, status = system.memory_commit(big, over[:], error = &record)
+	over := [1]op.Page_Range{{first = 0, page_count = 512}} // Under the page limit of one call, over the budget.
+	_, status = system.memory_commit(big, over[:], tight, error = &record)
 	refusal(&refusals[1], "a commit over the budget", .Budget_Or_Capacity_Exhausted, status, record)
 	plain, _ := system.memory_create(4)
 	defer system.close(plain)

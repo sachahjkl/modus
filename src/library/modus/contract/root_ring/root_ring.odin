@@ -62,8 +62,7 @@ Root_Command :: enum u32 {
 	// values[5]: a Start_Answer. With Process_Handle, values[0] of
 	// the completion is a handle of the process with the right Read, which
 	// a Wire names; values[1..6] are the rings of the rows whose reader is
-	// the sender, in the order of the rows. values[6] is a Start_Budget_Option
-	// (Default or Unbounded) for callers without Start_Policy, or, from a
+	// the sender, in the order of the rows. values[6] is, from a
 	// start policy for the holder of Display on a machine with no screen, the
 	// size of a screen of memory (screen_of_memory_word), else 0.
 	Start      = 1,
@@ -588,45 +587,27 @@ Root_Command :: enum u32 {
 	// number with no record or no identifier, a key of zero bytes, and no
 	// storage service to take it.
 	Principal_Storage_Key = 42,
-	// Budget_Grow asks for a second budget handle for one purpose of the
-	// caller, or releases one that it holds
-	// (src/md/features/module_budget_request.md, "The growth is a second
-	// budget"): values[0] is a Budget_Grow_Step (Grow or Release).
-	//
-	// Grow: values[1] is the requested pages (non-zero), values[2..6] 0.
-	// Refused at the border before reading starter free pages when the plan
-	// gives the process no growth ceiling. Rate-limited per process to one
-	// decision per period. On success, completion values[0] is the new budget
-	// handle (Read, Spend), values[1] the pages, values[2] the growth serial.
-	// On refusal, completion carries Budget_Or_Capacity_Exhausted (or
-	// Grant_Or_Right_Missing for No_Row) and the error record names no free
-	// page count.
-	//
-	// Release: values[1] is the non-zero growth serial, values[2..6] 0. The
-	// root service revokes the caller's handle and closes its own once all
-	// pages return.
-	Budget_Grow = 43,
 	// Grants_Read reads the grants of the caller's own principal session
 	// (src/md/features/grants_window.md): values[0] is a Grants_Read_Kind
 	// (Process, Wide_Grant, or Disk_Grant), values[1] is the 0-based row
 	// index for Process and Disk_Grant (0 for Wide_Grant), values[2..6] 0.
 	// Only a caller with Root_Ring or Grants_Manage sends it, and every
 	// answer is strictly scoped to caller.principal.
-	Grants_Read = 44,
+	Grants_Read = 43,
 	// Principal_Stores_Reclaim asks the root service to lock slot `values[4]`
 	// and instruct the storage service to durably mark all encrypted stores
 	// owned by the 256-bit Principal_Identifier in `values[0..3]` for keyless
 	// block reclamation (`values[5..6]` must be 0). Only the holder of
 	// Principals (`unlock`) sends it; completion arrives once storage flushes
 	// the marking commits on disk.
-	Principal_Stores_Reclaim = 45,
+	Principal_Stores_Reclaim = 44,
 	// Principal_Remove_By_Grant asks the root service to remove the named
 	// principal in slot `values[4]` on behalf of a caller acting for a named
 	// principal that holds the Principals machine grant (`values[0..3]` and
 	// `values[5..6]` must be 0). Starts `unlock` in Remove_Principal_By_Grant
 	// to prove the actor's passphrase without reading any secret of the target;
 	// completion arrives when `unlock` finishes or stops.
-	Principal_Remove_By_Grant = 46,
+	Principal_Remove_By_Grant = 45,
 	// Debuggable gives the name of one process whose debug access the root
 	// service gives to one caller of the debugger service, under the rule
 	// of Debug: values[4] is the call ring of the connection of that
@@ -639,7 +620,7 @@ Root_Command :: enum u32 {
 	// as for Debug, so a caller with no grant learns no name. Only the
 	// process with the grant Debugger sends this command
 	// (src/md/features/debugger_window.md, "The list of the processes").
-	Debuggable = 47,
+	Debuggable = 46,
 	// Row_Stop_Asker comes from the start policy at each stop of a process
 	// that it asked for: values[4] is its handle of that process, as the
 	// completion of its Start gave it; values[0..3], values[5] and
@@ -651,7 +632,7 @@ Root_Command :: enum u32 {
 	// stops it, so the mark is there when the start policy sees the stop,
 	// and the answer forgets the mark (src/md/features/supervision.md, "A
 	// needed row that a principal closed does not escalate").
-	Row_Stop_Asker = 48,
+	Row_Stop_Asker = 47,
 }
 
 // The kind of a Grants_Read query, in values[0].
@@ -718,49 +699,6 @@ disk_grant_meta_unpack :: proc "contextless" (word: u64) -> (persistence: Disk_G
 		return .Global, false, .Until_Stop, false
 	}
 	return p, ((word >> 8) & 1) != 0, l, true
-}
-
-// The step of a Budget_Grow, in values[0].
-Budget_Grow_Step :: enum u64 {
-	Grow    = 1,
-	Release = 2,
-}
-
-// budget_grow_step_of_word is the border of values[0] of a Budget_Grow.
-budget_grow_step_of_word :: proc "contextless" (word: u64) -> (step: Budget_Grow_Step, ok: bool) {
-	return enum_word.member_of_word(Budget_Grow_Step, word)
-}
-
-// The words of a Budget_Grow that passed its border.
-Budget_Grow_Words :: struct {
-	step:   Budget_Grow_Step,
-	pages:  u64, // Grow: requested pages, never 0.
-	growth: u64, // Release: growth serial, never 0.
-}
-
-// budget_grow_words_of_values is the border of the values of a Budget_Grow:
-// a step that names no member, a 0 pages/growth word, or a trailing non-zero
-// word is refused with its 1-based place (1 to 7) for its error record.
-budget_grow_words_of_values :: proc "contextless" (values: [7]u64) -> (words: Budget_Grow_Words, refused_place: int, ok: bool) {
-	step, step_ok := budget_grow_step_of_word(values[0])
-	if !step_ok {
-		return {}, 1, false
-	}
-	if values[1] == 0 {
-		return {}, 2, false
-	}
-	switch step {
-	case .Grow:
-		words = {step = step, pages = values[1]}
-	case .Release:
-		words = {step = step, growth = values[1]}
-	}
-	for place in 2 ..< len(values) {
-		if values[place] != 0 {
-			return {}, place + 1, false
-		}
-	}
-	return words, 0, true
 }
 
 // The step of a Screen_Budget, in values[0].
@@ -916,30 +854,6 @@ Start_Answer :: enum u64 {
 // start_answer_of_word is the border of values[5] of a Start.
 start_answer_of_word :: proc "contextless" (word: u64) -> (answer: Start_Answer, ok: bool) {
 	return enum_word.member_of_word(Start_Answer, word)
-}
-
-// values[6] of a Start (for callers without Start_Policy) and values[4] of
-// display.Control.Start: whether the process starts as an unbounded growth
-// row (reserving floor and default size at start, with Budget_Grow allowed
-// up to the machine's safety ceiling or a lower plan ceiling).
-Start_Budget_Option :: enum u64 {
-	Default   = 0, // Use the plan row, or default size with no growth.
-	Unbounded = 1, // Reserve floor and default size; allow growth up to the safety ceiling.
-}
-
-// start_budget_option_of_word is the border of Start_Budget_Option.
-start_budget_option_of_word :: proc "contextless" (word: u64) -> (option: Start_Budget_Option, ok: bool) {
-	return enum_word.member_of_word(Start_Budget_Option, word)
-}
-
-// desktop_start_budget_option_of_values is the border of values[4..6] of
-// display.Control.Start: values[4] must name a Start_Budget_Option and
-// values[5..6] must be 0.
-desktop_start_budget_option_of_values :: proc "contextless" (values: [7]u64) -> (option: Start_Budget_Option, ok: bool) {
-	if values[5] != 0 || values[6] != 0 {
-		return .Default, false
-	}
-	return start_budget_option_of_word(values[4])
 }
 
 // screen_of_memory_word gives values[6] of the Start of the holder of
@@ -1129,7 +1043,6 @@ ROOT_COMMAND_SENDERS := [Root_Command]Root_Command_Sender {
 	.Wide_Grant_Second_Connection = .Remote_Clients,
 	.Plan_Values            = .Plans,
 	.Ready                  = .Nobody,
-	.Budget_Grow            = .Each_Ring,
 	.Grants_Read            = .Root_Ring_Or_Grants_Manage,
 	.Principal_Stores_Reclaim = .Principals,
 	.Principal_Remove_By_Grant = .Root_Ring,
@@ -1619,7 +1532,6 @@ root_command_names := [Root_Command]string {
 	.Wide_Grant_Second_Connection = "Wide_Grant_Second_Connection",
 	.Plan_Values            = "Plan_Values",
 	.Ready                  = "Ready",
-	.Budget_Grow            = "Budget_Grow",
 	.Grants_Read            = "Grants_Read",
 	.Principal_Stores_Reclaim = "Principal_Stores_Reclaim",
 	.Principal_Remove_By_Grant = "Principal_Remove_By_Grant",
@@ -1674,7 +1586,6 @@ root_first_argument_names := [Root_Command]string {
 	.Wide_Grant_Second_Connection = "key",
 	.Plan_Values            = "step",
 	.Ready                  = "values",
-	.Budget_Grow            = "step",
 	.Grants_Read            = "kind",
 	.Principal_Stores_Reclaim = "identifier",
 	.Principal_Remove_By_Grant = "principal",
@@ -1730,7 +1641,6 @@ root_second_argument_names := [Root_Command]string {
 	.Wide_Grant_Second_Connection = "",
 	.Plan_Values            = "",
 	.Ready                  = "",
-	.Budget_Grow            = "pages",
 	.Grants_Read            = "index",
 	.Principal_Stores_Reclaim = "slot",
 	.Principal_Remove_By_Grant = "target",

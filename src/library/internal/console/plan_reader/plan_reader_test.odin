@@ -209,7 +209,7 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 		{"plan { stores = [store(\"notes\", .read)] }", .Store_Right_Unknown, "the store notes takes .Read, or .Read and .Write, not .read"},
 		{"plan { values = { nowhere = { x = 1 } } }", .Owner_Unknown, "the plan names the owner nowhere, which is no module of the image and no role with a holder"},
 		{"plan { values = { assistive = { x = 1 } } }", .Owner_Unknown, ""},
-		{"plan { values = { display = { bar_edg = .top } } }", .Field_Unknown, "the owner display has no value bar_edg: its values are bar_edge, do_not_disturb, notification_show_milliseconds, magnifier_eighths, consent_arm_milliseconds, store_blocks, budget_pages, budget_share_parts, budget_ceiling_pages, budget_growth_reserve_pages, budget_processor, budget_log_records, budget_screen_pages"},
+		{"plan { values = { display = { bar_edg = .top } } }", .Field_Unknown, "the owner display has no value bar_edg: its values are bar_edge, do_not_disturb, notification_show_milliseconds, magnifier_eighths, consent_arm_milliseconds, store_blocks, budget_pages, budget_share_parts, budget_ceiling_pages, budget_strict, budget_processor, budget_log_records, budget_screen_pages"},
 		{"plan { values = { display = { bar_edge = 2 } } }", .Value_Kind, "display.bar_edge takes a member, as .name"},
 		{"plan { values = { display = { bar_edge = .botom } } }", .Member_Unknown, "display.bar_edge has no member .botom: its members are .top, .bottom, .left, .right"},
 		{"plan { values = { display = { notification_show_milliseconds = .on } } }", .Value_Kind, "display.notification_show_milliseconds takes a number"},
@@ -221,7 +221,7 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 		{"plan { values = { display = { bar_edge = .top } }, locks = { display = { bar_edge = .bottom } } }", .Default_And_Lock, "display.bar_edge is in the plan twice: a value is a default in values, or a lock in locks, once"},
 		{"plan { values = { root = { budget_share = 0 } } }", .Out_Of_Range, "root.budget_share is 0, outside its range 1 to 64"},
 		{"plan { values = { root = { budget_share = 65 } } }", .Out_Of_Range, ""},
-		{"plan { values = { root = { quota = 2 } } }", .Field_Unknown, "the owner root has no value quota: its values are budget_share, default_growth_factor, budget_growth_period_ms, disk_processes_pages, disk_processes_processes, disk_processes_threads, disk_processes_processor, memory_screen_start_width, memory_screen_start_height, memory_screen_most_width, memory_screen_most_height, script_fonts_cache_key, script_fonts_manifest_hash"},
+		{"plan { values = { root = { quota = 2 } } }", .Field_Unknown, "the owner root has no value quota: its values are budget_share, default_growth_factor, system_headroom_parts, disk_processes_pages, disk_processes_processes, disk_processes_threads, disk_processes_processor, memory_screen_start_width, memory_screen_start_height, memory_screen_most_width, memory_screen_most_height, script_fonts_cache_key, script_fonts_manifest_hash"},
 		{"plan { values = { root = { script_fonts_cache_key = \"abcd\" } } }", .Text_Past_Bound, "root.script_fonts_cache_key has 4 bytes, outside its bound of 64 to 64 bytes"},
 		{"plan { values = { root = { script_fonts_manifest_hash = 4 } } }", .Value_Kind, "root.script_fonts_manifest_hash takes a text, in quotes"},
 		// The core has no store, and an owner that does not exist has none.
@@ -234,7 +234,7 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 		{"plan { values = { browser = { store_blocks = 0 } } }", .Out_Of_Range, ""},
 		{"plan { values = { display = { Bar = .top } } }", .Name_Not_Valid, ""},
 		// The other holder of Display that the plan names has no magnifier.
-		{"plan { roles = { display = module(blake3:OTHER) }, values = { display = { magnifier_eighths = 16 } } }", .Field_Unknown, "the owner display has no value magnifier_eighths: its values are bar_edge, store_blocks, budget_pages, budget_share_parts, budget_ceiling_pages, budget_growth_reserve_pages, budget_processor, budget_log_records, budget_screen_pages"},
+		{"plan { roles = { display = module(blake3:OTHER) }, values = { display = { magnifier_eighths = 16 } } }", .Field_Unknown, "the owner display has no value magnifier_eighths: its values are bar_edge, store_blocks, budget_pages, budget_share_parts, budget_ceiling_pages, budget_strict, budget_processor, budget_log_records, budget_screen_pages"},
 	}
 	other_hex := strings.concatenate({"ab", strings.repeat("00", 31, context.temp_allocator)}, context.temp_allocator)
 	for item in cases {
@@ -283,11 +283,11 @@ a_plan_is_refused_at_its_border :: proc(t: ^testing.T) {
 @(test)
 a_plan_converts_and_checks_units :: proc(t: ^testing.T) {
 	image := fake_image_make(t)
-	ok_run := read_text(image, `plan { values = { display = { budget_pages = 4 MiB, budget_processor = 2 ms, store_blocks = 8 blocks, magnifier_eighths = 16 }, root = { budget_growth_period_ms = 2 s } } } with { values.display.magnifier_eighths = 24 }`)
+	ok_run := read_text(image, `plan { values = { display = { budget_pages = 4 MiB, budget_processor = 2 ms, store_blocks = 8 blocks, magnifier_eighths = 16 }, root = { system_headroom_parts = 256 } } } with { values.display.magnifier_eighths = 24 }`)
 	testing.expectf(t, ok_run.evaluated && ok_run.refusal.problem == .None, "plan unit read failed: eval=%v prob=%v (%v)", ok_run.evaluated, ok_run.refusal.problem, ok_run.evaluation.refusal.refusal)
 	testing.expect_value(t, ok_run.count, 5)
 
-	found_pages, found_us, found_blocks, found_ms, found_mag := false, false, false, false, false
+	found_pages, found_us, found_blocks, found_headroom, found_mag := false, false, false, false, false
 	for &row in ok_run.rows[:ok_run.count] {
 		name_len := 0
 		for name_len < len(row.name) && row.name[name_len] != 0 {
@@ -304,15 +304,15 @@ a_plan_converts_and_checks_units :: proc(t: ^testing.T) {
 		case "display.store_blocks":
 			testing.expect_value(t, row.value_word, i64(8))
 			found_blocks = true
-		case "root.budget_growth_period_ms":
-			testing.expect_value(t, row.value_word, i64(2000))
-			found_ms = true
+		case "root.system_headroom_parts":
+			testing.expect_value(t, row.value_word, i64(256))
+			found_headroom = true
 		case "display.magnifier_eighths":
 			testing.expect_value(t, row.value_word, i64(24))
 			found_mag = true
 		}
 	}
-	testing.expect(t, found_pages && found_us && found_blocks && found_ms && found_mag)
+	testing.expect(t, found_pages && found_us && found_blocks && found_headroom && found_mag)
 
 	// Refusals: non-exact bytes->pages, time->pages, unit on dimensionless field, blocks->pages.
 	bad_cases := [?]string {
@@ -500,13 +500,11 @@ the_rows_of_a_plan_are_typed_at_the_border_of_plans :: proc(t: ^testing.T) {
 	}
 }
 
-// Unbounded budget rows at both plan borders (plan_reader and plans
-// entries_check): refusals first (bad member, string instead of member,
-// unbounded on ceiling/reserve/disk class, unbounded + share_parts conflict,
-// reserve without ceiling, bad raw text in entries_check), then valid
-// unbounded rows with and without a lower ceiling.
+// Budget policy rows at both plan borders (plan_reader and plans entries_check):
+// refusals for removed unbounded marker, out-of-range counts, and pages+share_parts
+// conflicts, then valid integer bounds, strict overrides, and headroom parts.
 @(test)
-unbounded_budget_rows_are_checked_at_both_plan_borders :: proc(t: ^testing.T) {
+budget_policy_rows_are_checked_at_both_plan_borders :: proc(t: ^testing.T) {
 	image := fake_image_make(t)
 	described_image := description.Image{user = image, module_of_name = fake_of_name, module_of_hash = fake_of_hash}
 
@@ -516,19 +514,15 @@ unbounded_budget_rows_are_checked_at_both_plan_borders :: proc(t: ^testing.T) {
 		sentence: string,
 	}
 	refusals := [?]Refusal_Case {
-		{`plan { values = { display = { budget_pages = .infinite } } }`, .Member_Unknown, "display.budget_pages has no member .infinite: write a number or .unbounded"},
-		{`plan { values = { display = { budget_pages = "unbounded" } } }`, .Value_Kind, "display.budget_pages takes a number or .unbounded"},
+		{`plan { values = { display = { budget_pages = .unbounded } } }`, .Value_Kind, "display.budget_pages takes a number"},
+		{`plan { values = { display = { budget_pages = "unbounded" } } }`, .Value_Kind, "display.budget_pages takes a number"},
 		{`plan { values = { display = { budget_pages = 0 } } }`, .Out_Of_Range, ""},
 		{`plan { values = { display = { budget_pages = 1073741825 } } }`, .Out_Of_Range, ""},
-		{`plan { values = { display = { budget_ceiling_pages = .unbounded } } }`, .Value_Kind, "display.budget_ceiling_pages takes a number"},
-		{`plan { values = { display = { budget_growth_reserve_pages = .unbounded } } }`, .Value_Kind, "display.budget_growth_reserve_pages takes a number"},
-		{`plan { values = { display = { budget_share_parts = .unbounded } } }`, .Value_Kind, "display.budget_share_parts takes a number"},
-		{`plan { values = { display = { budget_screen_pages = .unbounded } } }`, .Value_Kind, "display.budget_screen_pages takes a number"},
-		{`plan { values = { root = { disk_processes_pages = .unbounded } } }`, .Value_Kind, "root.disk_processes_pages takes a number"},
-		{`plan { values = { display = { budget_pages = .unbounded, budget_share_parts = 128 } } }`, .Budget_Size_Conflict, "display cannot set both budget_pages and budget_share_parts"},
-		{`plan { values = { display = { budget_pages = .unbounded } }, locks = { display = { budget_share_parts = 128 } } }`, .Budget_Size_Conflict, "display cannot set both budget_pages and budget_share_parts"},
-		{`plan { values = { display = { budget_pages = .unbounded, budget_growth_reserve_pages = 1024 } } }`, .Budget_Reserve_Over_Ceiling, "display.budget_growth_reserve_pages requires budget_ceiling_pages on the same owner"},
-		{`plan { values = { display = { budget_pages = .unbounded, budget_ceiling_pages = 1024, budget_growth_reserve_pages = 1025 } } }`, .Budget_Reserve_Over_Ceiling, "display.budget_growth_reserve_pages is 1025, above budget_ceiling_pages 1024"},
+		{`plan { values = { display = { budget_strict = 2 } } }`, .Out_Of_Range, ""},
+		{`plan { values = { root = { system_headroom_parts = 63 } } }`, .Out_Of_Range, ""},
+		{`plan { values = { root = { system_headroom_parts = 513 } } }`, .Out_Of_Range, ""},
+		{`plan { values = { display = { budget_pages = 4096, budget_share_parts = 128 } } }`, .Budget_Size_Conflict, "display cannot set both budget_pages and budget_share_parts"},
+		{`plan { values = { display = { budget_pages = 4096 } }, locks = { display = { budget_share_parts = 128 } } }`, .Budget_Size_Conflict, "display cannot set both budget_pages and budget_share_parts"},
 	}
 	for item in refusals {
 		run := read_text(image, item.text)
@@ -537,43 +531,28 @@ unbounded_budget_rows_are_checked_at_both_plan_borders :: proc(t: ^testing.T) {
 		}
 		testing.expectf(t, run.refusal.problem == item.problem, "%q gave %v, not %v", item.text, run.refusal.problem, item.problem)
 		testing.expectf(t, run.count == 0, "%q gave %d rows", item.text, run.count)
-		// Clear the scratch output rows before formatting the refusal to prove
-		// Refusal.name and Refusal.field never alias reader.rows.
 		run.rows = {}
 		if item.sentence != "" {
 			testing.expect_value(t, sentence_of(run.refusal), item.sentence)
 		}
 	}
 
-	// Exact integer bounds of budget_pages: 1 and BUDGET_PAGES_MOST (1 << 30) pass.
-	ok_bounds := read_text(image, `plan { values = { display = { budget_pages = 1 }, browser = { budget_pages = 1073741824 } } }`)
-	testing.expectf(t, ok_bounds.evaluated && ok_bounds.refusal.problem == .None && ok_bounds.count == 2, "budget_pages bounds failed: eval=%v prob=%v count=%d", ok_bounds.evaluated, ok_bounds.refusal.problem, ok_bounds.count)
-
-	// Valid unbounded row with no ceiling, and unbounded row with a lower ceiling.
-	ok_unb := read_text(image, `plan { values = { display = { budget_pages = .unbounded }, browser = { budget_pages = .unbounded, budget_ceiling_pages = 8192 } } }`)
-	testing.expectf(t, ok_unb.evaluated && ok_unb.refusal.problem == .None && ok_unb.count == 3, "unbounded plan failed: eval=%v prob=%v count=%d", ok_unb.evaluated, ok_unb.refusal.problem, ok_unb.count)
+	// Exact bounds and valid strict/ceiling/headroom rows pass both borders.
+	ok_bounds := read_text(image, `plan { values = { display = { budget_pages = 1, budget_strict = 1 }, browser = { budget_pages = 1073741824, budget_ceiling_pages = 8192 }, root = { system_headroom_parts = 205 } } }`)
+	testing.expectf(t, ok_bounds.evaluated && ok_bounds.refusal.problem == .None && ok_bounds.count == 5, "budget_pages bounds failed: eval=%v prob=%v count=%d", ok_bounds.evaluated, ok_bounds.refusal.problem, ok_bounds.count)
 	plan := new(pr.Plan_Spec, context.temp_allocator)
 	plan^ = plan_with_room(TEST_ROWS)
-	plan_refusal, bad_row := pr.plan_of_rows(0, ok_unb.rows[:ok_unb.count], plan)
+	plan_refusal, bad_row := pr.plan_of_rows(0, ok_bounds.rows[:ok_bounds.count], plan)
 	testing.expectf(t, plan_refusal == .None, "plan_of_rows refused: %v at %d", plan_refusal, bad_row)
 	desc_refusal, desc_idx := description.entries_check(described_image, plan)
 	testing.expectf(t, desc_refusal.problem == .None, "entries_check refused: %v at %d", desc_refusal.problem, desc_idx)
 
-	// entries_check directly refuses non-"unbounded" text on budget_pages,
-	// text "unbounded" on budget_ceiling_pages, and cross-field conflicts,
-	// and accepts budget_growth_reserve_pages == budget_ceiling_pages while
-	// refusing budget_ceiling_pages + 1.
+	// entries_check directly refuses text on budget_pages and cross-field conflicts.
 	bad_text := plan_with_room(TEST_ROWS)
 	pr.plan_copy(&bad_text, plan)
-	bad_text.entries[0], _ = pr.plan_entry_make_text_value("display", "budget_pages", "UNBOUNDED", .Plan_Default)
+	bad_text.entries[0], _ = pr.plan_entry_make_text_value("display", "budget_pages", "unbounded", .Plan_Default)
 	r_txt, i_txt := description.entries_check(described_image, &bad_text)
 	testing.expect(t, r_txt.problem == .Value_Kind && i_txt == 0)
-
-	bad_ceil := plan_with_room(TEST_ROWS)
-	pr.plan_copy(&bad_ceil, plan)
-	bad_ceil.entries[0], _ = pr.plan_entry_make_text_value("display", "budget_ceiling_pages", "unbounded", .Plan_Default)
-	r_ceil, i_ceil := description.entries_check(described_image, &bad_ceil)
-	testing.expect(t, r_ceil.problem == .Value_Kind && i_ceil == 0)
 
 	bad_conflict := plan_with_room(TEST_ROWS)
 	pr.plan_copy(&bad_conflict, plan)
@@ -581,25 +560,4 @@ unbounded_budget_rows_are_checked_at_both_plan_borders :: proc(t: ^testing.T) {
 	bad_conflict.entry_count += 1
 	r_conf, _ := description.entries_check(described_image, &bad_conflict)
 	testing.expect(t, r_conf.problem == .Budget_Size_Conflict)
-
-	bad_res := plan_with_room(TEST_ROWS)
-	pr.plan_copy(&bad_res, plan)
-	bad_res.entries[bad_res.entry_count], _ = pr.plan_entry_make_value("display", "budget_growth_reserve_pages", 512, .Plan_Default)
-	bad_res.entry_count += 1
-	r_res, _ := description.entries_check(described_image, &bad_res)
-	testing.expect(t, r_res.problem == .Budget_Reserve_Over_Ceiling)
-
-	eq_res := plan_with_room(TEST_ROWS)
-	pr.plan_copy(&eq_res, plan)
-	eq_res.entries[eq_res.entry_count], _ = pr.plan_entry_make_value("browser", "budget_growth_reserve_pages", 8192, .Plan_Default)
-	eq_res.entry_count += 1
-	r_eq, _ := description.entries_check(described_image, &eq_res)
-	testing.expect(t, r_eq.problem == .None)
-
-	over_res := plan_with_room(TEST_ROWS)
-	pr.plan_copy(&over_res, plan)
-	over_res.entries[over_res.entry_count], _ = pr.plan_entry_make_value("browser", "budget_growth_reserve_pages", 8193, .Plan_Default)
-	over_res.entry_count += 1
-	r_over, _ := description.entries_check(described_image, &over_res)
-	testing.expect(t, r_over.problem == .Budget_Reserve_Over_Ceiling)
 }

@@ -49,10 +49,11 @@ BAR_WIDTH :: 150
 // pictures from them; each assertion keeps a literal equal to its layout.
 WIDTH :: 774
 #assert(WIDTH == BAR_X + BAR_WIDTH + 64)
-ROW_CAPACITY :: 11
-HEIGHT :: 332
+ROW_CAPACITY :: 13
+HEIGHT :: 376
 #assert(HEIGHT == 12 + 3 * LINE + ROW_CAPACITY * LINE + 12)
 
+BOX_PAGES :: 512
 OBJECT_PAGES :: 64
 // Format property: the kernel handle table holds HANDLE_TABLE_CAPACITY entries,
 // so any budget exhaustion fits in this table.
@@ -81,6 +82,21 @@ release: u32 // The threads of the test wait while this word is 0.
 
 pages_left :: proc "contextless" () -> u64 {
 	amounts, _ := system.budget_read()
+	return amounts.pages
+}
+
+pages_sub_used :: proc "contextless" () -> u64 {
+	bounds, _ := system.budget_read_pages()
+	return bounds.sub_used
+}
+
+pages_charge :: proc "contextless" () -> u64 {
+	bounds, _ := system.budget_read_pages()
+	return bounds.charge
+}
+
+budget_free_pages :: proc "contextless" (budget: system.Handle) -> u64 {
+	amounts, _ := system.budget_read(budget)
 	return amounts.pages
 }
 
@@ -117,22 +133,27 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// budget on purpose, and wait until the starter has closed its side of the
 	// ready ring so those pages do not return during the object loop.
 	had_ready := ctx.handles[op.CONTEXT_READY_RING] != 0
-	before_ready := pages_left()
+	before_ready := pages_sub_used()
 	system.ready_at_end()
 	if had_ready {
 		deadline := system.time() + system.ANSWER_BOUND_MILLISECONDS
-		for pages_left() <= before_ready && system.time() < deadline {
+		for pages_sub_used() >= before_ready && system.time() < deadline {
 			system.sleep(system.time() + 1)
 		}
 	}
 	start, _ := system.budget_read()
-	note("the budget from the root service", false, start.pages != 0, start.pages, " pages")
+	start_bounds, _ := system.budget_read_pages()
+	start_used := start_bounds.sub_used
+	start_charge := start_bounds.charge
+	self_update_status := system.budget_update(system.own_budget(), 0, 1)
+	note("the budget from the root service", false, start.pages != 0 && start_bounds.limit >= start_bounds.reserved && self_update_status == .Grant_Or_Right_Missing, start.pages, " pages")
 
-	// Memory objects, until the budget cannot pay.
+	// Memory objects inside a bounded 512-page child budget until it cannot pay.
+	box, box_status := system.budget_create({pages = BOX_PAGES, limit_pages = BOX_PAGES})
 	object_count: u64
 	status := call_outcome.Call_Outcome.Succeeded
-	for object_count < OBJECT_CAPACITY {
-		objects[object_count], status = system.memory_create(OBJECT_PAGES)
+	for box_status == .Succeeded && object_count < OBJECT_CAPACITY {
+		objects[object_count], status = system.memory_create(OBJECT_PAGES, box)
 		if status != .Succeeded {
 			break
 		}
@@ -140,11 +161,14 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	// An object also pays for its frame list (operation.memory_cost).
 	cost := op.memory_cost(OBJECT_PAGES)
-	note("create memory objects of 64 pages", true, status == .Budget_Or_Capacity_Exhausted && object_count == start.pages / cost && pages_left() == start.pages % cost, object_count, " done, then no budget")
+	note("create memory objects of 64 pages", true, box_status == .Succeeded && status == .Budget_Or_Capacity_Exhausted && object_count == BOX_PAGES / cost && budget_free_pages(box) == BOX_PAGES % cost, object_count, " done, then no budget")
 	for object in objects[:object_count] {
 		system.close(object)
 	}
-	note("close these memory objects", false, pages_left() == start.pages, "each page returns")
+	if box != 0 {
+		system.close(box)
+	}
+	note("close these memory objects", false, pages_sub_used() == start_used && pages_charge() == start_charge, "each page returns")
 
 	// Threads, until the budget cannot pay.
 	threads: [THREAD_CAPACITY]system.Thread
@@ -163,23 +187,103 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.thread_wait(thread)
 	}
 	after_threads, _ := system.budget_read()
-	note("end these threads", false, after_threads == start, "each page returns")
+	note("end these threads", false, after_threads.threads == start.threads && pages_sub_used() == start_used && pages_charge() == start_charge, "each page returns")
 
-	// A part of the budget becomes a new budget.
-	part, part_status := system.budget_create({pages = PART_PAGES})
-	note("take 256 pages for a new budget", false, part_status == .Succeeded && pages_left() == start.pages - PART_PAGES, "done")
+	// A part of the budget becomes a new strict child budget.
+	part, part_status := system.budget_create({pages = PART_PAGES, limit_pages = PART_PAGES})
+	note("take 256 pages for a new budget", false, part_status == .Succeeded && budget_free_pages(part) == PART_PAGES, "done")
 	first, first_status := system.memory_create(FIRST_PAGES, part)
-	note("create 200 pages with the new budget", false, first_status == .Succeeded && pages_left() == start.pages - PART_PAGES, "done")
+	note("create 200 pages with the new budget", false, first_status == .Succeeded && budget_free_pages(part) == PART_PAGES - op.memory_cost(FIRST_PAGES), "done")
 	_, second_status := system.memory_create(SECOND_PAGES, part)
 	note("create 100 pages more with it", true, second_status == .Budget_Or_Capacity_Exhausted, "no budget")
 	system.close(part)
-	note("close the new budget, keep the memory", false, pages_left() == start.pages - op.memory_cost(FIRST_PAGES), "this budget pays for it")
+	note("close the new budget, keep the memory", false, pages_sub_used() == start_used + op.memory_cost(FIRST_PAGES), "this budget pays for it")
 	system.close(first)
-	note("close the memory", false, pages_left() == start.pages, "each page returns")
+	note("close the memory", false, pages_sub_used() == start_used && pages_charge() == start_charge, "each page returns")
 
 	// The budget paid for one process: this one.
 	_, status = system.call(.Process_Create, u64(system.own_budget()), 0, 0)
 	note("create a process", true, status == .Budget_Or_Capacity_Exhausted, "no budget")
+
+	// Two-bound elastic hierarchy: isolated sandbox -> elastic container (0..640)
+	// with elastic A (64..640), tight S (128..128), and elastic B (64..640).
+	CONTAINER_LIMIT :: u64(640)
+	sandbox, sb_status := system.budget_create({pages = CONTAINER_LIMIT, limit_pages = CONTAINER_LIMIT})
+	container, ct_status := system.budget_create({pages = 0, limit_pages = CONTAINER_LIMIT}, from = sandbox)
+	child_a, a_status := system.budget_create({pages = 64, limit_pages = CONTAINER_LIMIT}, from = container)
+	child_s, s_status := system.budget_create({pages = 128, limit_pages = 128}, from = container)
+	child_b, b_status := system.budget_create({pages = 64, limit_pages = CONTAINER_LIMIT}, from = container)
+	arena_a, aa_status := system.memory_create(512, child_a, {.Uncommitted})
+	a_meta := op.memory_cost(512) - 512
+	a_target := (64 - a_meta) + (CONTAINER_LIMIT - 64 - 128 - 64)
+	t0 := system.time()
+	a_committed: u64 = 0
+	a_grow_ok := sb_status == .Succeeded && ct_status == .Succeeded && a_status == .Succeeded && s_status == .Succeeded && b_status == .Succeeded && aa_status == .Succeeded && a_target > 64
+	for a_grow_ok && a_committed < a_target {
+		chunk := min(u64(64), a_target - a_committed)
+		r := [1]op.Page_Range{{first = a_committed, page_count = chunk}}
+		changed, c_status := system.memory_commit(arena_a, r[:], child_a)
+		if c_status != .Succeeded || changed != chunk {
+			a_grow_ok = false
+			break
+		}
+		a_committed += chunk
+	}
+	grow_ms := system.time() - t0
+	over_range := [1]op.Page_Range{{first = a_committed, page_count = 1}}
+	_, over_status := system.memory_commit(arena_a, over_range[:], child_a)
+
+	// Tight sibling S commits reserved pages unconditionally while container is full.
+	arena_s, as_status := system.memory_create(100, child_s, {.Uncommitted})
+	s_range := [1]op.Page_Range{{first = 0, page_count = 100}}
+	s_changed, s_commit_status := system.memory_commit(arena_s, s_range[:], child_s)
+
+	// Elastic sibling B commits inside its own reserve, then fails elastic commit.
+	arena_b, ab_status := system.memory_create(160, child_b, {.Uncommitted})
+	b_res_range := [1]op.Page_Range{{first = 0, page_count = 32}}
+	b_res_changed, b_res_status := system.memory_commit(arena_b, b_res_range[:], child_b)
+	b_ela_range := [1]op.Page_Range{{first = 32, page_count = 64}}
+	_, b_ela_fail_status := system.memory_commit(arena_b, b_ela_range[:], child_b)
+
+	day1_part1_ok := a_grow_ok && grow_ms < 500 && over_status == .Budget_Or_Capacity_Exhausted && as_status == .Succeeded && s_commit_status == .Succeeded && s_changed == 100 && ab_status == .Succeeded && b_res_status == .Succeeded && b_res_changed == 32 && b_ela_fail_status == .Budget_Or_Capacity_Exhausted
+	note("elastic arena, tight sibling, ceiling", true, day1_part1_ok, "reserved kept, elastic capped")
+
+	// Decommit in A returns pages immediately; B commits after cooldown with no handle close.
+	decommit_range := [1]op.Page_Range{{first = 128, page_count = 192}}
+	decommitted, dec_status := system.memory_decommit(arena_a, decommit_range[:])
+	b_recovered := false
+	recovery_deadline := system.time() + 3000
+	for system.time() < recovery_deadline {
+		changed, st := system.memory_commit(arena_b, b_ela_range[:], child_b)
+		if st == .Succeeded && changed == 64 {
+			b_recovered = true
+			break
+		}
+		system.sleep(system.time() + 50)
+	}
+
+	// Grandchild G grows elastically under A without any root ring, then live Budget_Update.
+	grandchild, g_status := system.budget_create({pages = 0, limit_pages = 128}, from = child_a)
+	arena_g, ag_status := system.memory_create(128, grandchild, {.Uncommitted})
+	g_range := [1]op.Page_Range{{first = 0, page_count = 64}}
+	g_changed, g_commit_status := system.memory_commit(arena_g, g_range[:], grandchild)
+	upd_raise_status := system.budget_update(grandchild, 16, 256)
+	g_bounds, g_bounds_status := system.budget_read_pages(grandchild)
+	upd_low_status := system.budget_update(grandchild, 16, 32)
+
+	if arena_g != 0 { system.close(arena_g) }
+	if grandchild != 0 { system.close(grandchild) }
+	if arena_b != 0 { system.close(arena_b) }
+	if child_b != 0 { system.close(child_b) }
+	if arena_s != 0 { system.close(arena_s) }
+	if child_s != 0 { system.close(child_s) }
+	if arena_a != 0 { system.close(arena_a) }
+	if child_a != 0 { system.close(child_a) }
+	if container != 0 { system.close(container) }
+	if sandbox != 0 { system.close(sandbox) }
+
+	day1_part2_ok := dec_status == .Succeeded && decommitted == 192 && b_recovered && g_status == .Succeeded && ag_status == .Succeeded && g_commit_status == .Succeeded && g_changed == 64 && upd_raise_status == .Succeeded && g_bounds_status == .Succeeded && g_bounds.reserved == 16 && g_bounds.limit == 256 && upd_low_status == .Wrong_State && pages_sub_used() == start_used && pages_charge() == start_charge
+	note("decommit, grandchild, budget_update", false, day1_part2_ok, "elastic returned, bounds updated")
 
 	wrong: u64
 	for &row in rows[:row_count] {

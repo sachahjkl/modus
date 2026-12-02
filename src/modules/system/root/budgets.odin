@@ -1,11 +1,11 @@
 package root
 
+import "internal:root/budget_policy"
 import "internal:root/role_policy"
 import "internal:root/session_budgets"
 import "internal:root/start_policy_rules"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
-import "modus:contract/isolated"
 import module "modus:contract/module"
 import op "modus:contract/operation"
 import "modus:contract/reference_screen"
@@ -49,15 +49,20 @@ growth_factor: u64 = module.DEFAULT_GROWTH_FACTOR
 // What this service held at its start: the share is of the machine, not of
 // what the processes left.
 machine_at_start: system.Budget_Amounts
-// Reserved child kernel budgets and storage block ledgers for unlocked named
+// Elastic container budget under root for interactive applications,
+// demonstrations, tests, named principal sessions, and disk processes:
+// reserved = 0, limit = total_ram - system_headroom.
+apps_budget: system.Handle
+apps_budget_limit: u64
+// Elastic child kernel budgets and storage block ledgers for unlocked named
 // principal sessions (src/md/features/several_principals.md, "The rest").
 // Index 0 (machine) is never a child budget.
 session_budget_handles: [principals.PRINCIPAL_CAPACITY]system.Handle
 session_block_ledgers: [principals.PRINCIPAL_CAPACITY]session_budgets.Session_Block_Ledger
 
-// session_budget_open reserves a child kernel budget and storage block ledger
-// for a named principal when its session unlocks, always holding back a
-// machine reserve so the session reaches its own limit before machine limits.
+// session_budget_open opens an elastic child kernel budget (reserved = 0,
+// bounded limit) under apps_budget and a storage block ledger for a named
+// principal when its session unlocks, locking zero pages while idle.
 session_budget_open :: proc "contextless" (principal: u64) {
 	if principal == principals.MACHINE || principal >= principals.PRINCIPAL_CAPACITY {
 		return
@@ -65,23 +70,25 @@ session_budget_open :: proc "contextless" (principal: u64) {
 	if session_budget_handles[principal] != 0 {
 		return
 	}
-	own, status := system.budget_read()
+	parent := apps_budget
+	parent_holds, status := system.budget_read(parent)
 	if status != .Succeeded {
 		system.log_fact(.Warning, Session_Budget_Open_Failed{principal = principal, status = status})
 		return
 	}
-	// Plan value: one open named session at a time holds live kernel resources
-	// (pages, processes, threads, processor, log records), while persistent
-	// storage blocks are divided across all PRINCIPAL_CAPACITY - 1 named
-	// principals on disk so no principal exhausts another's storage quota.
+	parent_bounds, bounds_status := system.budget_read_pages(parent)
+	if bounds_status != .Succeeded {
+		system.log_fact(.Warning, Session_Budget_Open_Failed{principal = principal, status = bounds_status})
+		return
+	}
 	OPEN_SESSION_CAPACITY :: u64(1)
 	named_slots := u64(max(principals.PRINCIPAL_CAPACITY - 1, 1))
 	avail := session_budgets.Session_Budget_Amounts {
-		pages          = own.pages,
-		processes      = own.processes,
-		threads        = own.threads,
-		processor      = own.processor,
-		log_records    = own.log_records,
+		pages          = parent_bounds.limit,
+		processes      = parent_holds.processes,
+		threads        = parent_holds.threads,
+		processor      = parent_holds.processor,
+		log_records    = parent_holds.log_records,
 		storage_blocks = session_budgets.DEFAULT_MACHINE_STORAGE_BLOCKS,
 	}
 	reserve := session_budgets.machine_reserve_for(avail)
@@ -95,12 +102,13 @@ session_budget_open :: proc "contextless" (principal: u64) {
 		storage_quota = 1
 	}
 	child, create_status := system.budget_create({
-		pages       = per_session.pages,
+		pages       = 0,
+		limit_pages = min(per_session.pages, parent_bounds.limit),
 		processes   = per_session.processes,
 		threads     = per_session.threads,
 		processor   = per_session.processor,
 		log_records = per_session.log_records,
-	})
+	}, from = parent)
 	if create_status != .Succeeded {
 		system.log_fact(.Warning, Session_Budget_Open_Failed{principal = principal, status = create_status})
 		return
@@ -167,13 +175,41 @@ session_budget_of :: proc "contextless" (principal: u64) -> system.Handle {
 	return session_budget_handles[principal]
 }
 // budgets_start reads the budget of this service once, before the first
-// start, and decides the largest budget of this machine. The pages of a
-// later read are lower by what the processes hold, so the share is of the
-// machine, not of what is left.
+// start, decides the largest budget of this machine, and creates the elastic
+// `apps` container budget (reserved = 0, limit = total_ram - system_headroom).
 budgets_start :: proc "contextless" () {
 	own, _ := system.budget_read()
 	machine_at_start = {pages = own.pages, processes = own.processes, threads = own.threads}
 	largest_budget = module.largest_budget_of_machine(machine_at_start, budget_share)
+	apps_budget_limit = budget_policy.apps_limit_of(machine_at_start.pages, root_plan_in_force.system_headroom_parts)
+	if apps_budget_limit != 0 && own.processes >= 2 && own.threads >= 2 {
+		created, status := system.budget_create({
+			pages       = 0,
+			limit_pages = apps_budget_limit,
+			processes   = own.processes / 2,
+			threads     = own.threads / 2,
+			processor   = own.processor,
+			log_records = own.log_records / 2,
+		})
+		if status == .Succeeded {
+			apps_budget = created
+		}
+	}
+}
+
+// apps_budget_update_headroom adjusts the live `apps` container ceiling in
+// place via Budget_Update when principal 0's plan changes system_headroom_parts.
+apps_budget_update_headroom :: proc "contextless" (headroom_parts: u64) {
+	if apps_budget == 0 || machine_at_start.pages == 0 {
+		return
+	}
+	new_limit := budget_policy.apps_limit_of(machine_at_start.pages, headroom_parts)
+	if new_limit == 0 || new_limit == apps_budget_limit {
+		return
+	}
+	if system.budget_update(apps_budget, 0, new_limit) == .Succeeded {
+		apps_budget_limit = new_limit
+	}
 }
 
 // budget_share_take is the one place where the share that the plan of
@@ -231,7 +267,7 @@ plan_screen_row_count: int
 // plan_screen_pages_of gives the pages that a row of the plan gives the
 // screen pictures of a module, or 0: no row.
 plan_screen_pages_of :: proc "contextless" (name: string) -> u64 {
-	if policy, _, _ := module_budget_policy_for(name); policy.has_screen_pages {
+	if policy, _ := module_budget_policy_for(name); policy.has_screen_pages {
 		return policy.screen_pages
 	}
 	for &row in plan_screen_rows[:plan_screen_row_count] {
@@ -263,7 +299,7 @@ PROCESS_SLOTS :: op.PROCESS_SLOTS_MOST - 1
 // image from its plan row when present, else false (one processor for each
 // thread). A disk process never asks: its name gives nothing.
 processor_of :: proc "contextless" (name: string) -> (processor: u64, found: bool) {
-	if policy, _, _ := module_budget_policy_for(name); policy.has_processor {
+	if policy, _ := module_budget_policy_for(name); policy.has_processor {
 		return policy.processor, true
 	}
 	return 0, false
@@ -272,27 +308,26 @@ processor_of :: proc "contextless" (name: string) -> (processor: u64, found: boo
 // log_records_of gives the log records of each second of a process of the
 // boot image from its plan row when present, else LOG_RECORDS_OF_A_PROCESS.
 log_records_of :: proc "contextless" (name: string) -> u64 {
-	if policy, _, _ := module_budget_policy_for(name); policy.has_log_records {
+	if policy, _ := module_budget_policy_for(name); policy.has_log_records {
 		return policy.log_records
 	}
 	return LOG_RECORDS_OF_A_PROCESS
 }
 
-// planned_size_of gives the target page size for a module of the boot image:
-// its plan row (pages or share parts of machine_at_start.pages) when set,
-// else system.budget_size(floor_pages, largest_budget.pages, growth_factor).
-// A plan row below floor_pages raises to floor_pages and sets row_below_floor.
-planned_size_of :: proc "contextless" (name: string, floor_pages: u64) -> (size: u64, row_below_floor: bool, row_pages: u64) {
-	policy, _, _ := module_budget_policy_for(name)
+// planned_limit_of gives the explicit plan page ceiling for a module of the
+// boot image when present, else 0. A plan row below floor_pages raises to
+// floor_pages and sets row_below_floor.
+planned_limit_of :: proc "contextless" (name: string, floor_pages: u64) -> (limit: u64, has_limit: bool, row_below_floor: bool, row_pages: u64) {
+	policy, _ := module_budget_policy_for(name)
 	if planned, has_size := root_plan_values.planned_pages_of(policy, machine_at_start.pages); has_size {
 		if planned < floor_pages {
-			return floor_pages, true, planned
+			return floor_pages, true, true, planned
 		}
 		step := u64(op.MEMORY_LIST_ENTRIES)
 		rounded := planned > max(u64) - (step - 1) ? planned : ((planned + step - 1) / step) * step
-		return rounded, false, planned
+		return rounded, true, false, planned
 	}
-	return system.budget_size(floor_pages, largest_budget.pages, growth_factor), false, 0
+	return 0, false, false, 0
 }
 
 // disk_processes_class_budget gives the shared budget amounts and processor
@@ -372,12 +407,13 @@ start_floor_of :: proc "contextless" (file: []u8, name: string, principal: u64, 
 	return floor, true
 }
 
-// The budget of one start: its amounts and the floor of the start, which
-// the check of its first state of work reads (ready_ring_serve), and the
-// row of the start list whose reserve it ends when the start succeeds.
+// The budget of one start: its amounts (reserved + limit), paying container
+// handle, start floor, Tier-1 floor check flag, and optional start-list row.
 Start_Budget :: struct {
 	amounts:     system.Budget_Amounts,
+	from_budget: system.Handle,
 	floor_pages: u64,
+	check_floor: bool,
 	list_row:    bool,
 	row_name:    system.Name,
 }
@@ -423,8 +459,9 @@ start_list_reserve :: proc "contextless" (bytes: []u8) {
 			continue
 		}
 		names[count] = module_name
-		target_size, _, _ := planned_size_of(module_name, floor.pages)
-		sizes[count] = {floor = floor.pages, size = target_size}
+		// Two-bound budgets reserve only start_floor upfront; elastic headroom
+		// draws from the parent pool on demand.
+		sizes[count] = {floor = floor.pages, size = floor.pages}
 		count += 1
 	}
 	own, _ := system.budget_read()
@@ -444,13 +481,10 @@ CONSOLE_RENDERERS :: [3]string{"serial_terminal", "grid_terminal", "dom_terminal
 
 // start_list_kept_pages gives the pages that the division of a start list
 // keeps for the starts that are no row and that can come before the list
-// is done: the floor of the start policy once, of each part of the system
+// is done: the floor of the start policy once, and of each part of the system
 // that this service starts in its own way and that the image holds (the
-// largest renderer of the console alone), and the budget of the disk
-// processes when it is not made yet. It is never below one share of the
-// machine, which this service keeps for its own work and for a start that
-// a process asks. The tool proves that these floors and the floors of the
-// rows fit in the least machine (start_lists.odin).
+// largest renderer of the console alone). disk_processes_budget uses reserved = 0
+// under apps_budget so it locks zero pages while idle.
 start_list_kept_pages :: proc "contextless" (rows: []string) -> u64 {
 	floor_pages :: proc "contextless" (name: string) -> u64 {
 		if find_running(name) != nil {
@@ -464,10 +498,8 @@ start_list_kept_pages :: proc "contextless" (rows: []string) -> u64 {
 	for part, index in system_part_names {
 		parts[index] = {name = part, pages = part == "root" || part == policy_name ? 0 : floor_pages(part)}
 	}
-	disk_class, _ := disk_processes_class_budget()
-	disk_pages := disk_processes_budget == 0 ? disk_class.pages : 0
 	renderers := CONSOLE_RENDERERS
-	return start_policy_rules.kept_pages_of_start_list(policy_name, floor_pages(policy_name), parts[:], renderers[:], rows, disk_pages, largest_budget.pages)
+	return start_policy_rules.kept_pages_of_start_list(policy_name, floor_pages(policy_name), parts[:], renderers[:], rows, 0, largest_budget.pages)
 }
 
 // start_list_reserved_all gives the pages that the rows of the start list
@@ -485,158 +517,114 @@ start_list_reserves_end :: proc "contextless" () {
 	start_list_reserves = {}
 }
 
-// start_own_reserve_pages computes the pages that this service itself needs in
-// its own budget during process_start: the prepared Code and Fixed segments of
-// `file` plus temporary page-table mappings for loading, ready ring, context
-// page, and service ring. Keeping this computed reserve prevents budget_of from
-// draining this service to zero free pages before process_start loads `file`.
-start_own_reserve_pages :: proc "contextless" (file: []u8) -> u64 {
-	shared_pages: u64 = 0
-	for index in 1 ..< module.count(file, .Segments) {
-		segment, _ := module.record(file, .Segments, index, module.Segment)
-		if .Write not_in segment.flags || .Read_Only_After_Load in segment.flags {
-			shared_pages += segment.memory_size / system.PAGE_SIZE
+// paying_budget_of selects the parent budget handle and budget profile for a
+// boot-image module started under `principal`. Named principals always pay
+// from their elastic session container under `apps_budget`; principal 0 apps
+// pay from `apps_budget`; system services pay directly from root (0).
+paying_budget_of :: proc "contextless" (name: string, principal: u64) -> (handle: system.Handle, profile: budget_policy.Profile) {
+	profile = budget_policy.profile_of(name)
+	if principal != principals.MACHINE {
+		if session := session_budget_of(principal); session != 0 {
+			return session, profile
 		}
 	}
-	reserve: u64 = 0
-	if shared_pages != 0 {
-		reserve += op.memory_cost(shared_pages) + op.mapping_table_pages_most(shared_pages)
+	if profile == .App && apps_budget != 0 {
+		return apps_budget, profile
 	}
-	// Ready ring, context page, writable segment copy, and service ring
-	// temporary mappings in this service's address space, plus headroom for
-	// four service connections (call ring and call region each) so capping
-	// growth above a child's floor never leaves this service unable to open a
-	// connection for a started process.
-	reserve += 4 * op.mapping_table_pages_most(1)
-	reserve += 4 * (op.memory_cost(ring.PAGE_COUNT) + op.memory_cost(isolated.REGION_PAGES))
-	return reserve
+	return 0, profile
 }
 
-// budget_of gives the budget of a process of the boot image: the floor of
-// its start, its size (system.budget_size, or the size of the division of
-// the start list), at most what this service holds past the sizes that it
-// keeps for the rows of the start list that did not start. The reserve of
-// a row ends at start_budget_note, after its start succeeded. ok is false
-// when the start must not happen: the file gives no floor, or its floor is
-// more than this service can give; one line says why, and no page moves.
+// budget_of computes the two-bound `(reserved, limit)` budget of a boot-image
+// process according to its profile (`Strict_System`, `Elastic_System`, or `App`).
 budget_of :: proc "contextless" (file: []u8, name: string, principal: u64 = principals.MACHINE) -> (budget: Start_Budget, ok: bool) {
 	floor, floor_ok := start_floor_of(file, name, principal, true)
 	if !floor_ok {
 		system.log_fact(.Warning, Start_Refused_No_Floor{refused_process = module_name_field(name)})
 		return {}, false
 	}
-	paying := session_budget_of(principal)
+	paying, profile := paying_budget_of(name, principal)
 	holds, _ := system.budget_read(paying)
+	bounds, _ := system.budget_read_pages(paying)
 	reserved := paying == 0 ? system.start_list_reserved_pages(&start_list_reserves, name) : 0
 	payable := holds.pages - min(holds.pages, reserved)
 	if floor.pages > payable {
-		holder := paying != 0 ? "the session" : "this service"
+		holder := paying == 0 ? "this service" : (paying == apps_budget ? "apps" : "the session")
 		system.log_fact(.Warning, Start_Refused_Floor{floor = value_kinds.Size_In_Pages(min(floor.pages, u64(max(i64)))), held = value_kinds.Size_In_Pages(min(payable, u64(max(i64)))), refused_process = module_name_field(name), paying_budget = text_field(holder, 24)})
 		return {}, false
 	}
-	size, row_below_floor, row_pages := planned_size_of(name, floor.pages)
+	policy, _ := module_budget_policy_for(name)
+	planned_limit, _, row_below_floor, row_pages := planned_limit_of(name, floor.pages)
 	if row_below_floor {
 		system.log_fact(.Info, Budget_Plan_Row_Below_Floor{row_pages = value_kinds.Size_In_Pages(min(row_pages, u64(max(i64)))), floor_pages = value_kinds.Size_In_Pages(min(floor.pages, u64(max(i64)))), started_process = module_name_field(name)})
 	}
 	if paying == 0 {
-		if divided, found := system.start_list_reserve_size(&start_list_reserves, name); found {
-			size = max(divided, floor.pages)
+		if _, found := system.start_list_reserve_size(&start_list_reserves, name); found {
 			budget.list_row = true
 			copy(budget.row_name[:len(budget.row_name) - 1], name)
 		}
 	}
+	default_elastic_limit := system.budget_size(floor.pages, largest_budget.pages, growth_factor)
+	reserved_pages, limit_pages := budget_policy.process_bounds_of(
+		profile,
+		floor.pages,
+		planned_limit,
+		default_elastic_limit,
+		bounds.limit,
+		policy.has_strict && policy.strict,
+	)
 	exception_processor, has_exception := processor_of(name)
 	processor := has_exception ? exception_processor : floor.threads * PROCESSOR_OF_A_THREAD
-	pages_limit := payable
-	if paying == 0 {
-		own_reserve := start_own_reserve_pages(file)
-		pages_limit = payable > own_reserve ? max(floor.pages, payable - own_reserve) : floor.pages
-	}
 	budget.amounts = {
-		pages       = min(size, pages_limit),
+		pages       = reserved_pages,
+		limit_pages = limit_pages,
 		processes   = floor.processes,
 		threads     = floor.threads,
 		processor   = min(processor, holds.processor),
 		log_records = min(log_records_of(name), holds.log_records),
 	}
+	budget.from_budget = paying
 	budget.floor_pages = floor.pages
+	budget.check_floor = budget_policy.is_system_module(name)
 	return budget, true
 }
 
-// The one budget that pays each disk process (disk_process.PROCESSES_BUDGET).
-// 0 until the first disk process: a machine that starts none keeps its
-// pages. It stays after its processes stop: what they held returns to it.
+// The one elastic container budget for disk processes (reserved = 0 under
+// apps_budget, bounded limit and slots). Locks zero pages while idle.
 disk_processes_budget: system.Handle
 
-// any_disk_process_running reports whether any disk process is currently live
-// or being started from the disk_processes_budget.
-@(private = "file")
-any_disk_process_running :: proc "contextless" () -> bool {
-	for &item in started {
-		if item.from_disk && (item.process != 0 || item.reserved) {
-			return true
-		}
-	}
-	return false
-}
-
-// disk_processes_budget_get gives the budget of the disk processes, and makes
-// it from the budget of this service the first time. When zero disk processes
-// are running and the existing budget cannot cover floor_pages or root now has
-// more free pages to offer up to the plan ceiling, the unused handle is closed
-// and recreated from current free pages so a budget made small under earlier
-// pressure does not stay permanently small. name names the disk process whose
-// start asks for it, and floor_pages its floor (0 when its file gives none:
-// disk_budget_of then refuses the start).
+// disk_processes_budget_get returns the shared elastic container budget for
+// disk processes, creating it once under apps_budget with reserved = 0.
 disk_processes_budget_get :: proc "contextless" (name: string, floor_pages: u64) -> (budget: system.Handle, status: call_outcome.Call_Outcome) {
 	if disk_processes_budget != 0 {
-		if !any_disk_process_running() {
-			held, held_status := system.budget_read(disk_processes_budget)
-			own, _ := system.budget_read()
-			shared, _ := disk_processes_class_budget()
-			reserved := start_list_reserved_all()
-			// Closing the unused budget returns its pages to root before sizing the new one.
-			potential_own := own.pages + (held_status == .Succeeded ? held.pages : 0)
-			wanted, _ := disk_process.processes_budget_pages(shared.pages, potential_own, reserved, floor_pages)
-			if held_status != .Succeeded || held.pages < floor_pages || wanted > held.pages {
-				system.close(disk_processes_budget)
-				disk_processes_budget = 0
-			}
-		}
-		if disk_processes_budget != 0 {
-			return disk_processes_budget, .Succeeded
-		}
+		return disk_processes_budget, .Succeeded
 	}
-	own, _ := system.budget_read()
+	parent := apps_budget
+	parent_holds, _ := system.budget_read(parent)
+	parent_bounds, _ := system.budget_read_pages(parent)
 	shared, shared_processor := disk_processes_class_budget()
-	// The rows of the start list that did not start keep their sizes: the
-	// budget of the disk processes takes no page of them. The pages of the
-	// class are a ceiling: the budget takes half of what is left, and is
-	// made only when the floor of the process that asks fits in it.
-	reserved := start_list_reserved_all()
-	pages, fits := disk_process.processes_budget_pages(shared.pages, own.pages, reserved, floor_pages)
-	if !fits {
-		if reserved != 0 {
-			system.log_fact(.Warning, Disk_Processes_Budget_Refused_Reserved{needed = value_kinds.Size_In_Pages(min(floor_pages, u64(max(i64)))), held = value_kinds.Size_In_Pages(min(pages, u64(max(i64)))), reserved = value_kinds.Size_In_Pages(min(reserved, u64(max(i64)))), refused_process = module_name_field(name)})
-		} else {
-			system.log_fact(.Warning, Start_Refused_Floor{floor = value_kinds.Size_In_Pages(min(floor_pages, u64(max(i64)))), held = value_kinds.Size_In_Pages(min(pages, u64(max(i64)))), refused_process = module_name_field(name), paying_budget = text_field("the disk processes", 24)})
-		}
+	limit := min(shared.pages, parent_bounds.limit)
+	if floor_pages > limit {
+		system.log_fact(.Warning, Start_Refused_Floor{floor = value_kinds.Size_In_Pages(min(floor_pages, u64(max(i64)))), held = value_kinds.Size_In_Pages(min(limit, u64(max(i64)))), refused_process = module_name_field(name), paying_budget = text_field("the disk processes", 24)})
 		return 0, .Budget_Or_Capacity_Exhausted
 	}
-	shared.pages = pages
 	refusal: errors.Error_Record
-	budget, status = system.budget_create({pages = shared.pages, processes = shared.processes, threads = shared.threads, processor = min(shared_processor, own.processor), log_records = shared.processes * LOG_RECORDS_OF_A_PROCESS}, error = &refusal)
+	budget, status = system.budget_create({
+		pages       = 0,
+		limit_pages = limit,
+		processes   = min(shared.processes, parent_holds.processes),
+		threads     = min(shared.threads, parent_holds.threads),
+		processor   = min(shared_processor, parent_holds.processor),
+		log_records = min(shared.processes * LOG_RECORDS_OF_A_PROCESS, parent_holds.log_records),
+	}, from = parent, error = &refusal)
 	if status != .Succeeded {
 		system.log_fact(.Warning, Disk_Processes_Budget_Refused{status = status})
-		// The status has two causes, an amount of the budget or the handle
-		// table of this service: the record of the kernel names which.
 		system.log_fact(.Warning, Disk_Processes_Budget_Refusal_Record(errors.error_record_fact_fields(refusal)))
 		handles, _ := own_handle_count()
-		system.log_fact(.Warning, Disk_Processes_Budget_Slots{needed_pages = value_kinds.Size_In_Pages(min(shared.pages, u64(max(i64)))), held_pages = value_kinds.Size_In_Pages(min(own.pages, u64(max(i64)))), needed_processes = shared.processes, needed_threads = shared.threads, needed_log_records = shared.processes * LOG_RECORDS_OF_A_PROCESS, held_processes = own.processes, held_threads = own.threads, held_log_records = own.log_records, held_handles = handles})
+		system.log_fact(.Warning, Disk_Processes_Budget_Slots{needed_pages = value_kinds.Size_In_Pages(min(limit, u64(max(i64)))), held_pages = value_kinds.Size_In_Pages(min(parent_holds.pages, u64(max(i64)))), needed_processes = shared.processes, needed_threads = shared.threads, needed_log_records = shared.processes * LOG_RECORDS_OF_A_PROCESS, held_processes = parent_holds.processes, held_threads = parent_holds.threads, held_log_records = parent_holds.log_records, held_handles = handles})
 		return 0, status
 	}
 	disk_processes_budget = budget
-	system.log_fact(.Info, Disk_Processes_Budget_Made{pages = value_kinds.Size_In_Pages(shared.pages), processes = shared.processes, threads = shared.threads})
+	system.log_fact(.Info, Disk_Processes_Budget_Made{pages = value_kinds.Size_In_Pages(limit), processes = shared.processes, threads = shared.threads})
 	return budget, .Succeeded
 }
 
@@ -647,14 +635,9 @@ disk_floor_pages :: proc "contextless" (file: []u8, name: string) -> u64 {
 	return ok ? floor.pages : 0
 }
 
-// disk_budget_of gives the budget of a disk process: its floor, its size at
-// most disk_process.LARGEST_BUDGET and what the budget of the disk
-// processes holds, with no exception, and limits in time that this budget
-// bounds. A disk process gets no row by its name: a file chooses its name.
-// ok is false when the start must not happen: the file gives no floor, a
-// floor of processes or threads above those of a disk process, or a floor
-// of pages above the most of a disk process or above what the budget of
-// the disk processes holds; one line says why.
+// disk_budget_of gives the two-bound budget of a disk process under the
+// shared disk_processes container: reserved = floor, limit = min(LARGEST_BUDGET,
+// container limit). Disk processes are Tier 2 (check_floor = false).
 disk_budget_of :: proc "contextless" (file: []u8, name: string, disk_processes: system.Handle) -> (budget: Start_Budget, ok: bool) {
 	floor, floor_ok := start_floor_of(file, name, principals.MACHINE, false)
 	if !floor_ok {
@@ -668,19 +651,24 @@ disk_budget_of :: proc "contextless" (file: []u8, name: string, disk_processes: 
 		return {}, false
 	}
 	holds, _ := system.budget_read(disk_processes)
-	payable := min(holds.pages, largest.pages)
+	bounds, _ := system.budget_read_pages(disk_processes)
+	cap_pages := min(largest.pages, bounds.limit)
+	payable := min(holds.pages, cap_pages)
 	if floor.pages > payable {
 		system.log_fact(.Warning, Start_Refused_Floor{floor = value_kinds.Size_In_Pages(min(floor.pages, u64(max(i64)))), held = value_kinds.Size_In_Pages(min(payable, u64(max(i64)))), refused_process = module_name_field(name), paying_budget = text_field("the disk processes", 24)})
 		return {}, false
 	}
 	budget.amounts = {
-		pages       = min(system.budget_size(floor.pages, largest.pages, growth_factor), payable),
+		pages       = floor.pages,
+		limit_pages = cap_pages,
 		processes   = floor.processes,
 		threads     = floor.threads,
 		processor   = min(floor.threads * PROCESSOR_OF_A_THREAD, holds.processor),
 		log_records = min(LOG_RECORDS_OF_A_PROCESS, holds.log_records),
 	}
+	budget.from_budget = disk_processes
 	budget.floor_pages = floor.pages
+	budget.check_floor = false
 	return budget, true
 }
 
@@ -716,6 +704,7 @@ budget_refusal_log :: proc "contextless" (name: string, amounts: system.Budget_A
 start_budget_note :: proc "contextless" (slot: ^Started, budget: Start_Budget) {
 	slot.budget_pages = budget.amounts.pages
 	slot.floor_pages = budget.floor_pages
+	slot.check_floor = budget.check_floor
 	if budget.list_row {
 		row_name := budget.row_name
 		system.start_list_reserve_end(&start_list_reserves, system.name_of(row_name[:]))
@@ -775,7 +764,7 @@ ready_peak_log :: proc "contextless" (item: ^Started) {
 	peak := report.budget_peak_pages
 	name := system.name_of(item.name[:])
 	system.log_fact(.Info, Budget_Peak_At_Ready{peak_pages = peak, floor_pages = item.floor_pages, ready_process = module_name_field(name)})
-	if peak > item.floor_pages {
+	if item.check_floor && peak > item.floor_pages {
 		system.log_fact(.Warning, Budget_Floor_Passed{peak_pages = peak, floor_pages = item.floor_pages, ready_process = module_name_field(name)})
 	}
 }

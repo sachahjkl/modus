@@ -26,38 +26,6 @@ start_answer_of_word_refuses_a_word_that_names_no_member :: proc(t: ^testing.T) 
 	}
 }
 
-// values[6] of a Start (non-Start_Policy) and values[4] of display.Control.Start:
-// one past the last member, screen-of-memory words, and the largest word name
-// nothing; each member comes back from its word, last.
-@(test)
-start_budget_option_of_word_refuses_unknown_words :: proc(t: ^testing.T) {
-	for word in ([?]u64{u64(max(Start_Budget_Option)) + 1, screen_of_memory_word(1920, 1080), max(u64)}) {
-		_, ok := start_budget_option_of_word(word)
-		testing.expectf(t, !ok, "the budget option word %d of a Start is taken", word)
-	}
-	for member in Start_Budget_Option {
-		read, ok := start_budget_option_of_word(u64(member))
-		testing.expect(t, ok && read == member)
-	}
-
-	// display.Control.Start border: refuses bad values[4] and any non-zero
-	// values[5] or values[6], even when values[4] is valid.
-	for bad_opt in ([?]u64{u64(max(Start_Budget_Option)) + 1, max(u64)}) {
-		_, ok := desktop_start_budget_option_of_values({4 = bad_opt})
-		testing.expectf(t, !ok, "desktop start accepted bad option %d", bad_opt)
-	}
-	for member in Start_Budget_Option {
-		for bad_extra in ([?]u64{1, max(u64)}) {
-			_, ok5 := desktop_start_budget_option_of_values({4 = u64(member), 5 = bad_extra})
-			testing.expectf(t, !ok5, "desktop start accepted non-zero values[5]=%d", bad_extra)
-			_, ok6 := desktop_start_budget_option_of_values({4 = u64(member), 6 = bad_extra})
-			testing.expectf(t, !ok6, "desktop start accepted non-zero values[6]=%d", bad_extra)
-		}
-		read, ok := desktop_start_budget_option_of_values({4 = u64(member)})
-		testing.expect(t, ok && read == member)
-	}
-}
-
 // values[0] of a Wire and values[4] of a Start: None of a Wire, one past
 // the last member and the largest word name nothing; each member comes
 // back from its word, last.
@@ -346,10 +314,9 @@ each_ring_grant_sends_its_own_commands_only :: proc(t: ^testing.T) {
 	testing.expect(t, !sender_allowed(.Wide_Grant_Ask, {.Grants_Manage}))
 	testing.expect(t, !sender_allowed(.Principal_Lock, {.Grants_Manage}))
 	testing.expect(t, !sender_allowed(.Grants_Read, {.Connect}))
-	// Open_Editor sends only Start_Edit (plus universal Disconnect/Budget_Grow) and refuses every other root command.
+	// Open_Editor sends only Start_Edit (plus universal Disconnect) and refuses every other root command.
 	testing.expect(t, sender_allowed(.Start_Edit, {.Open_Editor}))
 	testing.expect(t, sender_allowed(.Disconnect, {.Open_Editor}))
-	testing.expect(t, sender_allowed(.Budget_Grow, {.Open_Editor}))
 	testing.expect(t, !sender_allowed(.Start, {.Open_Editor}))
 	testing.expect(t, !sender_allowed(.Stop, {.Open_Editor}))
 	testing.expect(t, !sender_allowed(.Connect, {.Open_Editor}))
@@ -361,7 +328,7 @@ each_ring_grant_sends_its_own_commands_only :: proc(t: ^testing.T) {
 	testing.expect(t, !sender_allowed(.Start_Edit, {.Connect}))
 	testing.expect(t, !sender_allowed(.Start_Edit, {.Grants_Manage}))
 	for command in Root_Command {
-		want_open_editor := command == .Start_Edit || command == .Disconnect || command == .Budget_Grow
+		want_open_editor := command == .Start_Edit || command == .Disconnect
 		testing.expectf(t, sender_allowed(command, {.Open_Editor}) == want_open_editor, "Open_Editor on %v: got %v, want %v", command, sender_allowed(command, {.Open_Editor}), want_open_editor)
 	}
 	// Grants_Read border checks: invalid kind, non-zero index for Wide_Grant, non-zero trailing words.
@@ -596,41 +563,6 @@ refuse_writes_the_record_and_gives_its_outcome :: proc(t: ^testing.T) {
 	read, read_record := call_outcome.completion_outcome(u32(outcome), values)
 	testing.expect_value(t, read, call_outcome.Call_Outcome.Nothing_Has_That_Name)
 	testing.expect_value(t, read_record, record)
-}
-
-// Budget_Grow border: refuses unknown step, zero pages/growth, and any
-// trailing non-zero word; accepts Grow and Release with exact fields.
-@(test)
-budget_grow_border_checks_step_and_words :: proc(t: ^testing.T) {
-	// Unknown steps refused at place 1.
-	for bad_step in ([?]u64{0, 3, max(u64)}) {
-		_, place, ok := budget_grow_words_of_values({0 = bad_step, 1 = 64})
-		testing.expect(t, !ok && place == 1)
-	}
-	// Zero pages or growth refused at place 2.
-	_, place_g0, ok_g0 := budget_grow_words_of_values({0 = u64(Budget_Grow_Step.Grow), 1 = 0})
-	testing.expect(t, !ok_g0 && place_g0 == 2)
-	_, place_r0, ok_r0 := budget_grow_words_of_values({0 = u64(Budget_Grow_Step.Release), 1 = 0})
-	testing.expect(t, !ok_r0 && place_r0 == 2)
-	// Any non-zero trailing word refused at its 1-based place.
-	for idx in 2 ..< 7 {
-		vals: [7]u64
-		vals[0] = u64(Budget_Grow_Step.Grow)
-		vals[1] = 128
-		vals[idx] = 1
-		_, place, ok := budget_grow_words_of_values(vals)
-		testing.expectf(t, !ok && place == idx + 1, "trailing word %d gave ok=%v place=%d", idx, ok, place)
-	}
-	// Valid Grow and Release.
-	gw, gp, gok := budget_grow_words_of_values({0 = u64(Budget_Grow_Step.Grow), 1 = 512})
-	testing.expect(t, gok && gp == 0 && gw.step == .Grow && gw.pages == 512)
-	rw, rp, rok := budget_grow_words_of_values({0 = u64(Budget_Grow_Step.Release), 1 = 9})
-	testing.expect(t, rok && rp == 0 && rw.step == .Release && rw.growth == 9)
-	// Any process with a root ring can reach the Budget_Grow command border.
-	d := dispatch_decide(u32(Root_Command.Budget_Grow), {.Connect}, false)
-	testing.expect(t, d.step == .Command && d.command == .Budget_Grow)
-	d_no_ring := dispatch_decide(u32(Root_Command.Budget_Grow), {}, false)
-	testing.expect(t, d_no_ring.step == .Sender)
 }
 
 // The border of each root command that the root service reads, as it
