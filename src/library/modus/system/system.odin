@@ -459,6 +459,15 @@ budget_read_pages :: proc "contextless" (budget: Handle = 0, error: ^errors.Erro
 	}, status
 }
 
+// budget_read_pressure_page returns a read-only 1-page Memory handle carrying
+// `op.Budget_Pressure_Page` for `budget` (0: own). Watchers map it read-only
+// and subscribe to transitions with `word_wait(&page.level, seen)`.
+budget_read_pressure_page :: proc "contextless" (budget: Handle = 0, error: ^errors.Error_Record = nil) -> (memory: Handle, status: call_outcome.Call_Outcome) {
+	results: [7]u64
+	results, status = call_with_error(error, .Budget_Read, u64(budget == 0 ? own_budget() : budget), u64(op.Budget_Read_Kind.Pressure_Page))
+	return Handle(results[0]), status
+}
+
 // budget_update changes the `(reserved, limit)` page bounds of a live non-root
 // child budget in place. The handle needs **Control** (`limit == 0` defaults
 // to `reserved`).

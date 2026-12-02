@@ -960,6 +960,13 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			results[4] = node.charge
 			results[5] = node.peak_used
 			results[6] = node.elastic_refusals
+		case .Pressure_Page:
+			reg := budget_pressure_region_open(slot.object, process.budget) or_return
+			handle := handle_insert(process, {kind = .Memory, rights = {.Read, .Give}, object = reg})
+			if handle == 0 {
+				return .Budget_Or_Capacity_Exhausted
+			}
+			results[0] = u64(handle)
 		}
 		return .Succeeded
 

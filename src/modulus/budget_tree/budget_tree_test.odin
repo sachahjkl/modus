@@ -420,6 +420,42 @@ budget_tree_probe_spend_and_reclaim_eligibility :: proc(t: ^testing.T) {
 	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
 }
 
+@(test)
+budget_tree_reclaimable_accounting_and_reparent :: proc(t: ^testing.T) {
+	nodes: [8]Node
+	ROOT :: u32(1)
+	APPS :: u32(2)
+	CHILD :: u32(3)
+
+	init_root(nodes[:], ROOT, 1000)
+	testing.expect_value(t, create_child(nodes[:], ROOT, APPS, 0, 800, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], APPS, CHILD, 50, 800, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], CHILD, 400, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	add_reclaimable(nodes[:], CHILD, 250)
+	testing.expect_value(t, non_reclaimable(&nodes[APPS]), u64(150))
+	testing.expect_value(t, nodes[APPS].sub_reclaimable, u64(250))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+
+	sub_reclaimable(nodes[:], CHILD, 100)
+	testing.expect_value(t, non_reclaimable(&nodes[APPS]), u64(250))
+	testing.expect_value(t, nodes[APPS].sub_reclaimable, u64(150))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+
+	// Releasing CHILD reparents its own and own_reclaimable to APPS cleanly.
+	release_child(nodes[:], CHILD)
+	testing.expect_value(t, nodes[APPS].own, u64(400))
+	testing.expect_value(t, nodes[APPS].own_reclaimable, u64(150))
+	testing.expect_value(t, non_reclaimable(&nodes[APPS]), u64(250))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+
+	// give_back clamps own_reclaimable when own shrinks below it.
+	give_back(nodes[:], APPS, 350)
+	testing.expect_value(t, nodes[APPS].own, u64(50))
+	testing.expect_value(t, nodes[APPS].own_reclaimable, u64(50))
+	testing.expect_value(t, non_reclaimable(&nodes[APPS]), u64(0))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+}
+
 // AST guard: every mutation of budget_pages or amounts.pages across src/modulus/*.odin
 // must go through budget_tree.
 @(private = "file")

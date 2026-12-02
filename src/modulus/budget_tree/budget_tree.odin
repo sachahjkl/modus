@@ -34,6 +34,9 @@ Node :: struct {
 	own:                       u64,
 	child_sub_used:            u64,
 	sub_used:                  u64,
+	own_reclaimable:           u64,
+	child_reclaimable:         u64,
+	sub_reclaimable:           u64,
 	child_charge:              u64,
 	charge:                    u64,
 	peak_used:                 u64,
@@ -331,6 +334,18 @@ give_back :: proc "contextless" (nodes: []Node, index: u32, count: u64) {
 	}
 	b.own -= actual
 	b.sub_used -= actual
+	if b.own_reclaimable > b.own {
+		trim := b.own_reclaimable - b.own
+		b.own_reclaimable -= trim
+		b.sub_reclaimable -= trim
+		at_r := b.parent
+		for steps := 0; at_r != 0 && steps < len(nodes); steps += 1 {
+			a := &nodes[at_r]
+			a.child_reclaimable -= min(a.child_reclaimable, trim)
+			a.sub_reclaimable -= min(a.sub_reclaimable, trim)
+			at_r = a.parent
+		}
+	}
 	old_charge := b.charge
 	b.charge = max(b.reserved, b.own + b.child_charge)
 	drop := old_charge - b.charge
@@ -347,6 +362,60 @@ give_back :: proc "contextless" (nodes: []Node, index: u32, count: u64) {
 		}
 		at = a.parent
 	}
+}
+
+// add_reclaimable marks `count` directly owned pages of `index` as reclaimable
+// and propagates the count up the ancestor chain.
+add_reclaimable :: proc "contextless" (nodes: []Node, index: u32, count: u64) {
+	if count == 0 || index == 0 || int(index) >= len(nodes) || !nodes[index].live {
+		return
+	}
+	b := &nodes[index]
+	room := b.own - min(b.own, b.own_reclaimable)
+	actual := min(count, room)
+	if actual == 0 {
+		return
+	}
+	b.own_reclaimable += actual
+	b.sub_reclaimable += actual
+	at := b.parent
+	for steps := 0; at != 0 && steps < len(nodes); steps += 1 {
+		a := &nodes[at]
+		a.child_reclaimable += actual
+		a.sub_reclaimable += actual
+		at = a.parent
+	}
+}
+
+// sub_reclaimable removes `count` directly owned reclaimable pages from `index`
+// and propagates the decrease up the ancestor chain.
+sub_reclaimable :: proc "contextless" (nodes: []Node, index: u32, count: u64) {
+	if count == 0 || index == 0 || int(index) >= len(nodes) || !nodes[index].live {
+		return
+	}
+	b := &nodes[index]
+	actual := min(count, b.own_reclaimable)
+	if actual == 0 {
+		return
+	}
+	b.own_reclaimable -= actual
+	b.sub_reclaimable -= actual
+	at := b.parent
+	for steps := 0; at != 0 && steps < len(nodes); steps += 1 {
+		a := &nodes[at]
+		a.child_reclaimable -= min(a.child_reclaimable, actual)
+		a.sub_reclaimable -= min(a.sub_reclaimable, actual)
+		at = a.parent
+	}
+}
+
+// non_reclaimable returns the non-reclaimable pages currently committed in
+// `node`'s subtree (sub_used - sub_reclaimable).
+non_reclaimable :: proc "contextless" (node: ^Node) -> u64 {
+	if node == nil || !node.live {
+		return 0
+	}
+	return node.sub_used - min(node.sub_used, node.sub_reclaimable)
 }
 
 // check_create_child validates creating a child of `parent_index` with bounds
@@ -436,6 +505,8 @@ release_child :: proc "contextless" (nodes: []Node, index: u32) {
 	p := &nodes[c.parent]
 	p.own += c.own
 	p.child_sub_used -= c.own
+	p.own_reclaimable += c.own_reclaimable
+	p.child_reclaimable -= min(p.child_reclaimable, c.own_reclaimable)
 	p.child_charge = p.child_charge - c.charge + c.child_charge
 	p_old := p.charge
 	p.charge = max(p.reserved, p.own + p.child_charge)
@@ -571,17 +642,22 @@ check_invariants :: proc "contextless" (nodes: []Node, root_index: u32, total_pa
 			}
 		}
 		sum_sub: u64
+		sum_rec: u64
 		sum_charge: u64
 		for j := 1; j < len(nodes); j += 1 {
 			if nodes[j].live && nodes[j].parent == u32(i) {
 				sum_sub += nodes[j].sub_used
+				sum_rec += nodes[j].sub_reclaimable
 				sum_charge += nodes[j].charge
 			}
 		}
-		if sum_sub != n.child_sub_used || sum_charge != n.child_charge {
+		if sum_sub != n.child_sub_used || sum_rec != n.child_reclaimable || sum_charge != n.child_charge {
 			return false
 		}
-		if n.sub_used != n.own + n.child_sub_used {
+		if n.sub_used != n.own + n.child_sub_used || n.sub_reclaimable != n.own_reclaimable + n.child_reclaimable {
+			return false
+		}
+		if n.own_reclaimable > n.own || n.sub_reclaimable > n.sub_used {
 			return false
 		}
 		demand := n.own + n.child_charge

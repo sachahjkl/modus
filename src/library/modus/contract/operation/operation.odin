@@ -2000,8 +2000,28 @@ Budget_Amounts :: struct {
 
 // Which 7-word view `Budget_Read` returns.
 Budget_Read_Kind :: enum u64 {
-	Amounts     = 0, // Remaining own headroom, slots, limits, processor time used, and refused log count.
-	Page_Bounds = 1, // Two-bound page accounting (`Budget_Page_Bounds`).
+	Amounts       = 0, // Remaining own headroom, slots, limits, processor time used, and refused log count.
+	Page_Bounds   = 1, // Two-bound page accounting (`Budget_Page_Bounds`).
+	Pressure_Page = 2, // Read-only 1-page `Memory` handle ({.Read, .Give}) carrying `Budget_Pressure_Page` in results[0].
+}
+
+// Container memory pressure level published at offset 0 of `Budget_Pressure_Page`
+// (Word_Wait / Word_Wake target).
+Memory_Pressure_Level :: enum u32 {
+	Normal   = 0, // Non-reclaimable subtree pages below 70% of limit.
+	High     = 1, // Non-reclaimable subtree pages at or above 80% of limit (hysteresis 70%..95%).
+	Critical = 2, // Non-reclaimable subtree pages at or above 95% of limit, or reclaim exhausted.
+}
+
+// Read-only shared page returned by `Budget_Read(.Pressure_Page)`.
+// `level` sits at offset 0 so watchers wait with `Word_Wait(&page.level, seen)`.
+Budget_Pressure_Page :: struct {
+	level:                   u32, // Current Memory_Pressure_Level (atomic, Word_Wake target).
+	transitions:             u32, // Monotonic count of level transitions.
+	limit_pages:             u64, // Current page ceiling of the watched budget.
+	non_reclaimable_pages:   u64, // Current non-reclaimable pages in the budget subtree.
+	reclaimable_pages:       u64, // Current reclaimable pages in the budget subtree.
+	reclaim_exhausted_count: u64, // Monotonic count of reclaim-exhausted events on this budget.
 }
 
 // Two-bound page accounting of one budget, returned by `Budget_Read` with

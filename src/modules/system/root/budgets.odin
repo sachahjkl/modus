@@ -1,5 +1,6 @@
 package root
 
+import "base:intrinsics"
 import "internal:root/budget_policy"
 import "internal:root/role_policy"
 import "internal:root/session_budgets"
@@ -17,6 +18,7 @@ import "modus:contract/start_list"
 import "modus:contract/value_kinds"
 import "modus:contract/wide_grants"
 import "modus:disk_process"
+import "modus:display"
 import "modus:principals"
 import "modus:system"
 
@@ -54,6 +56,10 @@ machine_at_start: system.Budget_Amounts
 // reserved = 0, limit = total_ram - system_headroom.
 apps_budget: system.Handle
 apps_budget_limit: u64
+// Read-only shared memory pressure page for `apps_budget` (Word_Wait target).
+apps_pressure_memory: system.Handle
+apps_pressure_page: ^op.Budget_Pressure_Page
+apps_pressure_level: u32
 // Elastic child kernel budgets and storage block ledgers for unlocked named
 // principal sessions (src/md/features/several_principals.md, "The rest").
 // Index 0 (machine) is never a child budget.
@@ -193,8 +199,43 @@ budgets_start :: proc "contextless" () {
 		})
 		if status == .Succeeded {
 			apps_budget = created
+			if p_mem, p_status := system.budget_read_pressure_page(apps_budget); p_status == .Succeeded {
+				if p_addr, m_status := system.memory_map(p_mem, {}); m_status == .Succeeded {
+					apps_pressure_memory = p_mem
+					apps_pressure_page = (^op.Budget_Pressure_Page)(p_addr)
+					apps_pressure_level = intrinsics.atomic_load(&apps_pressure_page.level)
+				} else {
+					system.close(p_mem)
+				}
+			}
 		}
 	}
+}
+
+// apps_pressure_step observes any transition on `apps_budget`'s shared memory
+// pressure page, logs it, notifies the desktop compositor on Critical, and
+// registers the pressure word on root's Wait_Set for zero-poll wakeups.
+apps_pressure_step :: proc "contextless" (wait: ^system.Wait) {
+	if apps_pressure_page == nil {
+		return
+	}
+	cur := intrinsics.atomic_load(&apps_pressure_page.level)
+	if cur != apps_pressure_level {
+		non_rec := intrinsics.atomic_load(&apps_pressure_page.non_reclaimable_pages)
+		lim := intrinsics.atomic_load(&apps_pressure_page.limit_pages)
+		rec := intrinsics.atomic_load(&apps_pressure_page.reclaimable_pages)
+		apps_pressure_level = cur
+		system.log_fact(.Info, Apps_Memory_Pressure_Changed{
+			level                 = u64(cur),
+			non_reclaimable_pages = value_kinds.Size_In_Pages(min(non_rec, u64(max(i64)))),
+			limit_pages           = value_kinds.Size_In_Pages(min(lim, u64(max(i64)))),
+			reclaimable_pages     = value_kinds.Size_In_Pages(min(rec, u64(max(i64)))),
+		})
+		if display_holder != 0 && control.head != nil {
+			_ = system.send(&control.commands, ring.Record{kind = u32(display.Control.Memory_Pressure), values = {0 = u64(cur), 1 = non_rec, 2 = lim}})
+		}
+	}
+	system.wait_word(wait, &apps_pressure_page.level, apps_pressure_level)
 }
 
 // apps_budget_update_headroom adjusts the live `apps` container ceiling in

@@ -129,7 +129,12 @@ free_frames + stacked == (machine_total_pages - root.sub_used) + reserved_pages 
 
 ## Container memory pressure word (Layer 4)
 
-Each elastic container exposes a 32-bit pressure level word (`Normal = 0` below 70% non-reclaimable of `limit`, `High = 1` at or above 80%, `Critical = 2` at or above 95% or when reclaim is exhausted, with hysteresis) on a read-only shared memory page, waking waiters via `Word_Wake` on transitions so processes subscribe with existing `Word_Wait` and zero new kernel operations. `root` wires the `apps` pressure page and connects system consumers (`storage` cache trim, `monitor` / desktop `Critical` notification).
+`Budget_Read` with `Budget_Read_Kind.Pressure_Page = 2` (zero new kernel operations) returns a read-only `Memory` handle (`{.Read, .Give}`, one 4 KiB page carrying `op.Budget_Pressure_Page` at offset 0) for any live budget, paid by the caller's budget on first open and shared across watchers:
+
+- `level` (`op.Memory_Pressure_Level`: `Normal = 0`, `High = 1`, `Critical = 2`) sits at offset 0 so any watcher subscribes with existing `Word_Wait(&page.level, seen)` and zero polling.
+- Pressure tracks **non-reclaimable** pages (`sub_used - sub_reclaimable`) against `limit` via `src/modulus/memory_pressure`: rises to `High` at `>= 80%`, rises to `Critical` at `>= 95%` or on reclaim exhaustion, drops from `Critical` to `High` below `85%`, and drops to `Normal` below `70%`.
+- Whenever `spend`, `give_back`, `.Reclaimable`/`.Pin`, `Budget_Update`, or reclaim exhaustion changes a watched budget's level, the kernel atomically updates `Budget_Pressure_Page` and calls `word_wake` under `frame_lock` (`Frame < Wait < Run`).
+- `root` opens and maps `apps_budget`'s pressure page in `budgets_start()`, watches `apps_pressure_page.level` on its `Wait_Set`, logs `Apps_Memory_Pressure_Changed`, and sends `display.Control.Memory_Pressure` to `compositor`, which posts a desktop `Critical` notification when application memory reaches `Critical`.
 
 ## Refused forms
 
@@ -155,4 +160,4 @@ Layer 2 (built): `src/library/internal/root/budget_policy` three-profile hierarc
 
 Layer 3 (built): `Commit_Flag.Reclaimable` and `.Pin` on `Memory_Commit` (0 new kernel ops), pure `src/modulus/reclaim_queue` FIFO/LRU queue + `budget_tree.probe_spend` and `can_reclaim_victim` with host tests, bounded synchronous reclaim under `frame_lock` before refusal cooldown, and live QEMU single- and two-process reclaim tests.
 
-Layer 4 (planned): container memory pressure word (`Normal`, `High`, `Critical`) with hysteresis and `Word_Wait` wakeup wired to real consumers.
+Layer 4 (built): `Budget_Read_Kind.Pressure_Page` (0 new kernel ops), `src/modulus/memory_pressure` hysteresis state machine + `budget_tree` non-reclaimable tracking with host tests, kernel `Budget_Pressure_Page` read-only shared page with `Word_Wake` on transitions, `root` + `compositor` `apps` pressure consumer, and live QEMU hysteresis + `Word_Wait` test.

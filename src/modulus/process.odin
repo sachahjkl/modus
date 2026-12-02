@@ -6,6 +6,7 @@ import "modus:contract/ring"
 import "base:intrinsics"
 import op "modus:contract/operation"
 import "modulus:budget_tree"
+import "modulus:memory_pressure"
 import "modulus:reclaim_queue"
 import "modulus:extended_switch"
 import "modulus:frame_runs"
@@ -679,10 +680,16 @@ Budget :: struct {
 	// limit.odin:
 	spent:       u64, // Cycles of processor time in this period, and what was above the part of the periods before.
 	spent_total: u64, // Cycles of processor time since the budget was made.
-	logged:      u64, // The second (high 32 bits) and the log records in it (low 32 bits): limit.odin.
-	refused:     u64, // Log records that the kernel refused.
-	ended:       bool, // The slot held a budget that ended: a tick can still walk through it (budget_create).
+	logged:            u64, // The second (high 32 bits) and the log records in it (low 32 bits): limit.odin.
+	refused:           u64, // Log records that the kernel refused.
+	ended:             bool, // The slot held a budget that ended: a tick can still walk through it (budget_create).
+	pressure_region:   u32, // Optional 1-page read-only Budget_Pressure_Page region (0: none). Frame lock.
+	pressure_physical: u64, // Physical address of pressure_region (0: none). Frame lock.
+	pressure_level:    memory_pressure.Level, // Current pressure state published on pressure_region. Frame lock.
 }
+#assert(u32(memory_pressure.Level.Normal) == u32(op.Memory_Pressure_Level.Normal))
+#assert(u32(memory_pressure.Level.High) == u32(op.Memory_Pressure_Level.High))
+#assert(u32(memory_pressure.Level.Critical) == u32(op.Memory_Pressure_Level.Critical))
 
 budgets: [BUDGET_CAPACITY]Budget
 budget_page_nodes: [BUDGET_CAPACITY]budget_tree.Node // Guarded by frame_lock; mutated only by budget_tree.
@@ -758,6 +765,7 @@ reclaim_for_budget_held :: proc "contextless" (caller: u32, bottleneck: u32, def
 				intrinsics.atomic_store(slot, next_state)
 				region.committed -= 1
 				intrinsics.atomic_sub(&region.reclaimable_pages, 1)
+				budget_pages_sub_reclaimable(region.budget, 1)
 				budget_pages_give_back(region.budget, 1)
 				reclaimed_total += 1
 			}
@@ -793,6 +801,89 @@ budget_pages_try_reclaim_held :: proc "contextless" (index: u32, count: u64, now
 	}
 }
 
+// budget_pressure_refresh_ancestors_held recomputes the memory pressure level
+// of `index` and every ancestor that has an open pressure page, atomically
+// updates `Budget_Pressure_Page`, and wakes `Word_Wait` waiters via `word_wake`
+// on any level transition (lock order: Frame < Wait < Run). Caller holds frame_lock.
+budget_pressure_refresh_ancestors_held :: proc "contextless" (index: u32, reclaim_exhausted_at: u32 = 0) {
+	at := index
+	for steps := 0; at != 0 && int(at) < len(budgets) && steps < len(budgets); steps += 1 {
+		b := &budgets[at]
+		if b.pressure_physical != 0 && b.live {
+			node := &budget_page_nodes[at]
+			non_rec := budget_tree.non_reclaimable(node)
+			exhausted := at == reclaim_exhausted_at
+			page := direct(b.pressure_physical, op.Budget_Pressure_Page)
+			old_level := b.pressure_level
+			new_level := memory_pressure.next_level(old_level, non_rec, node.limit, exhausted)
+			intrinsics.atomic_store(&page.limit_pages, node.limit)
+			intrinsics.atomic_store(&page.non_reclaimable_pages, non_rec)
+			intrinsics.atomic_store(&page.reclaimable_pages, node.sub_reclaimable)
+			if exhausted {
+				intrinsics.atomic_store(&page.reclaim_exhausted_count, page.reclaim_exhausted_count + 1)
+			}
+			if new_level != old_level {
+				b.pressure_level = new_level
+				intrinsics.atomic_store(&page.transitions, page.transitions + 1)
+				intrinsics.atomic_store(&page.level, u32(new_level))
+				word_wake(b.pressure_physical, max(u64))
+			}
+		}
+		at = budget_page_nodes[at].parent
+	}
+}
+
+// budget_pressure_region_open returns the 1-page read-only pressure region of
+// `budget_index`, lazily creating it (paid by `payer_budget`) on first call.
+// The caller holds a live handle to `budget_index`, so `budget_release` cannot
+// drop the budget's reference before `handle_insert` completes.
+budget_pressure_region_open :: proc "contextless" (budget_index: u32, payer_budget: u32) -> (region_index: u32, status: Operation_Outcome) {
+	lock_take(&frame_lock, .Frame)
+	if !budgets[budget_index].live {
+		lock_free(&frame_lock, .Frame)
+		return 0, .Wrong_State
+	}
+	if existing := budgets[budget_index].pressure_region; existing != 0 {
+		lock_free(&frame_lock, .Frame)
+		return existing, .Succeeded
+	}
+	lock_free(&frame_lock, .Frame)
+
+	created, create_status := region_create(payer_budget, 1, contiguous = true)
+	if create_status != .Succeeded {
+		return 0, create_status
+	}
+	lock_take(&frame_lock, .Frame)
+	if !budgets[budget_index].live {
+		lock_free(&frame_lock, .Frame)
+		regions[created].references = 1
+		region_release(created)
+		return 0, .Wrong_State
+	}
+	if existing := budgets[budget_index].pressure_region; existing != 0 {
+		lock_free(&frame_lock, .Frame)
+		regions[created].references = 1
+		region_release(created)
+		return existing, .Succeeded
+	}
+	regions[created].references = 1
+	budgets[budget_index].pressure_region = created
+	budgets[budget_index].pressure_physical = regions[created].physical
+	node := &budget_page_nodes[budget_index]
+	non_rec := budget_tree.non_reclaimable(node)
+	level := memory_pressure.next_level(.Normal, non_rec, node.limit, false)
+	budgets[budget_index].pressure_level = level
+	page := direct(regions[created].physical, op.Budget_Pressure_Page)
+	page^ = {
+		level                 = u32(level),
+		limit_pages           = node.limit,
+		non_reclaimable_pages = non_rec,
+		reclaimable_pages     = node.sub_reclaimable,
+	}
+	lock_free(&frame_lock, .Frame)
+	return created, .Succeeded
+}
+
 // budget_pages_check_spend validates spending `count` pages on `index`,
 // synchronously reclaiming eligible purgeable pages before latching the
 // elastic refusal cooldown on shared-pool exhaustion.
@@ -800,13 +891,21 @@ budget_pages_try_reclaim_held :: proc "contextless" (index: u32, count: u64, now
 budget_pages_check_spend :: proc "contextless" (index: u32, count: u64) -> budget_tree.Spend_Outcome {
 	now_ms := intrinsics.atomic_load(&time_milliseconds)
 	budget_pages_try_reclaim_held(index, count, now_ms)
-	return budget_tree.check_spend(budget_page_nodes[:], index, count, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS)
+	outcome := budget_tree.check_spend(budget_page_nodes[:], index, count, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS)
+	if outcome == .Own_Limit || outcome == .Shared_Pool {
+		_, bottleneck, _ := budget_tree.probe_spend(budget_page_nodes[:], index, count, now_ms, 0)
+		if bottleneck != 0 {
+			budget_pressure_refresh_ancestors_held(bottleneck, bottleneck)
+		}
+	}
+	return outcome
 }
 
 // budget_pages_commit_spend applies a page spend validated by
 // budget_pages_check_spend under the same frame_lock section.
 budget_pages_commit_spend :: proc "contextless" (index: u32, count: u64) {
 	budget_tree.commit_spend(budget_page_nodes[:], index, count)
+	budget_pressure_refresh_ancestors_held(index)
 }
 
 // budget_pages_spend checks and commits spending `count` pages on `index`,
@@ -815,13 +914,37 @@ budget_pages_commit_spend :: proc "contextless" (index: u32, count: u64) {
 budget_pages_spend :: proc "contextless" (index: u32, count: u64) -> budget_tree.Spend_Outcome {
 	now_ms := intrinsics.atomic_load(&time_milliseconds)
 	budget_pages_try_reclaim_held(index, count, now_ms)
-	return budget_tree.spend(budget_page_nodes[:], index, count, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS)
+	outcome := budget_tree.spend(budget_page_nodes[:], index, count, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS)
+	if outcome == .Ok {
+		budget_pressure_refresh_ancestors_held(index)
+	} else if outcome == .Own_Limit || outcome == .Shared_Pool {
+		_, bottleneck, _ := budget_tree.probe_spend(budget_page_nodes[:], index, count, now_ms, 0)
+		if bottleneck != 0 {
+			budget_pressure_refresh_ancestors_held(bottleneck, bottleneck)
+		}
+	}
+	return outcome
 }
 
 // budget_pages_give_back returns `count` directly owned pages from `index`.
 // The caller holds frame_lock.
 budget_pages_give_back :: proc "contextless" (index: u32, count: u64) {
 	budget_tree.give_back(budget_page_nodes[:], index, count)
+	budget_pressure_refresh_ancestors_held(index)
+}
+
+// budget_pages_add_reclaimable accounts `count` pages of `index` as reclaimable
+// and updates pressure on ancestors. Caller holds frame_lock.
+budget_pages_add_reclaimable :: proc "contextless" (index: u32, count: u64) {
+	budget_tree.add_reclaimable(budget_page_nodes[:], index, count)
+	budget_pressure_refresh_ancestors_held(index)
+}
+
+// budget_pages_sub_reclaimable removes `count` pages of `index` from reclaimable
+// accounting and updates pressure on ancestors. Caller holds frame_lock.
+budget_pages_sub_reclaimable :: proc "contextless" (index: u32, count: u64) {
+	budget_tree.sub_reclaimable(budget_page_nodes[:], index, count)
+	budget_pressure_refresh_ancestors_held(index)
 }
 
 // budget_create creates a child budget from `parent` with reserved pages
@@ -897,6 +1020,7 @@ budget_update :: proc "contextless" (index: u32, new_reserved: u64, new_limit: u
 	}
 	switch budget_tree.update_bounds(budget_page_nodes[:], index, new_reserved, new_limit, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS) {
 	case .Ok:
+		budget_pressure_refresh_ancestors_held(index)
 		return .Succeeded
 	case .Invalid_Bounds, .Not_Live:
 		return .Argument_Refused
@@ -920,7 +1044,7 @@ budget_release :: proc "contextless" (index: u32) {
 	}
 	parent := budget.parent
 	lock_take(&frame_lock, .Frame)
-	defer lock_free(&frame_lock, .Frame)
+	p_reg := budget.pressure_region
 	budget_tree.release_child(budget_page_nodes[:], index)
 	frame_runs.on_budget_ended(&frame_runs_table, index)
 	budgets[parent].amounts.processes += budget.amounts.processes
@@ -952,6 +1076,11 @@ budget_release :: proc "contextless" (index: u32) {
 	budget_log_count_to_parent(index, parent)
 	intrinsics.atomic_add(&budgets[parent].amounts.log_records, budget.amounts.log_records)
 	budget^ = {ended = true, parent = parent}
+	budget_pressure_refresh_ancestors_held(parent)
+	lock_free(&frame_lock, .Frame)
+	if p_reg != 0 {
+		region_release(p_reg)
+	}
 }
 
 list_pages :: op.memory_list_pages
@@ -1321,6 +1450,9 @@ region_release :: proc "contextless" (index: u32) {
 		reserved_pages -= paid - region.present
 		base := region.uncommitted ? uncommitted_base_cost(region.page_count) : list_pages(region.page_count)
 		reserved_pages -= base - list_pages(region.page_count) // The page with no frame of a small Uncommitted object.
+		if region.reclaimable_pages != 0 {
+			budget_pages_sub_reclaimable(region.budget, region.reclaimable_pages)
+		}
 		budget_pages_give_back(region.budget, base + paid)
 	}
 	region^ = {serial = region.serial}

@@ -93,6 +93,7 @@ import "modus:contract/call_outcome"
 import "modus:bochs_display"
 import "modus:display"
 import "modus:contract/errors"
+import "modus:contract/notifications"
 import "modus:contract/settings"
 import "modus:contract/scale_factor"
 import "modus:contract/date"
@@ -1044,6 +1045,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				wide_grant_mark_take(record.values)
 			case .Session_Reset:
 				session_reset()
+			case .Memory_Pressure:
+				if record.values[0] == u64(op.Memory_Pressure_Level.Critical) {
+					title := "Memory low"
+					body := "Application memory is nearly full. Close unused windows."
+					label := "root"
+					_, _ = desktop_notification_post(notifications.source_of_caller_name(label), .Critical, system.time(), transmute([]u8)title, transmute([]u8)body, transmute([]u8)label, notifications.CARDS_PER_SOURCE_LIMIT)
+				}
 			case .None, .Start, .Stop, .Appearance_Next, .Screen_Budget_Release, .Wide_Grant_Screen_Answer, .Wide_Grant_Revoke_Pressed, .Keyboard_Layout_Set:
 				// The border refused None above. The others go from the
 				// compositor to the root service, never to the compositor.

@@ -499,6 +499,7 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 		}
 		intact: u64
 		discarded: u64
+		unmarked: u64
 		for range in ranges {
 			for page in range.first ..< range.first + range.page_count {
 				slot := region_slot(region, page)
@@ -507,6 +508,7 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 					if value & SLOT_RECLAIMABLE != 0 {
 						intrinsics.atomic_store(slot, value &~ SLOT_RECLAIMABLE)
 						intrinsics.atomic_sub(&region.reclaimable_pages, 1)
+						unmarked += 1
 					}
 					intact += 1
 				} else if value & SLOT_DISCARDED != 0 {
@@ -514,6 +516,9 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 					discarded += 1
 				}
 			}
+		}
+		if unmarked != 0 {
+			budget_pages_sub_reclaimable(region.budget, unmarked)
 		}
 		if region.reclaimable_pages == 0 {
 			reclaim_queue.remove(&reclaim_lru, reclaim_links, region_index)
@@ -608,6 +613,9 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 				changed += 1
 			}
 		}
+		if changed != 0 {
+			budget_pages_add_reclaimable(region.budget, changed)
+		}
 		// Strict budgets (limit == reserved) never expose reclaimable pages
 		// to other budgets.
 		b := &budget_page_nodes[region.budget]
@@ -621,6 +629,7 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 	cache := &self.frame_cache
 	lock_take(&cache.lock, .Cache)
 	defer lock_free(&cache.lock, .Cache)
+	reclaimable_removed: u64
 	for range in ranges {
 		for page in range.first ..< range.first + range.page_count {
 			slot := region_slot(region, page)
@@ -633,6 +642,7 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 			}
 			if value & SLOT_RECLAIMABLE != 0 {
 				intrinsics.atomic_sub(&region.reclaimable_pages, 1)
+				reclaimable_removed += 1
 			}
 			if frame := value & PAGE_ADDRESS; frame != 0 {
 				frame_release_held(cache, frame)
@@ -646,6 +656,9 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 	}
 	if region.reclaimable_pages == 0 {
 		reclaim_queue.remove(&reclaim_lru, reclaim_links, region_index)
+	}
+	if reclaimable_removed != 0 {
+		budget_pages_sub_reclaimable(region.budget, reclaimable_removed)
 	}
 	budget_pages_give_back(region.budget, changed)
 	region.committed -= changed

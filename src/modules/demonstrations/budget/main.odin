@@ -27,6 +27,7 @@
 // 1 process and 4 threads: the limits that the steps reach.
 package budget
 
+import "base:intrinsics"
 import "modus:contract/call_outcome"
 import "modus:display"
 import "modus:graphics"
@@ -49,8 +50,8 @@ BAR_WIDTH :: 150
 // pictures from them; each assertion keeps a literal equal to its layout.
 WIDTH :: 774
 #assert(WIDTH == BAR_X + BAR_WIDTH + 64)
-ROW_CAPACITY :: 14
-HEIGHT :: 398
+ROW_CAPACITY :: 15
+HEIGHT :: 420
 #assert(HEIGHT == 12 + 3 * LINE + ROW_CAPACITY * LINE + 12)
 
 BOX_PAGES :: 512
@@ -79,6 +80,35 @@ rows: [ROW_CAPACITY]Row
 row_count: int
 objects: [OBJECT_CAPACITY]system.Handle
 release: u32 // The threads of the test wait while this word is 0.
+pressure_watch_page: ^op.Budget_Pressure_Page
+pressure_seen: [4]u32
+pressure_seen_count: u32
+pressure_watch_ready: u32
+
+// pressure_watcher waits on the read-only Budget_Pressure_Page.level word via
+// Word_Wait and records the 3 expected transitions: High(1), Critical(2), Normal(0).
+pressure_watcher :: proc "c" (parameter: rawptr) -> ! {
+	page := pressure_watch_page
+	prev := intrinsics.atomic_load(&page.level)
+	intrinsics.atomic_store(&pressure_watch_ready, 1)
+	system.word_wake(&pressure_watch_ready, 1)
+	deadline := system.time() + 3000
+	for intrinsics.atomic_load(&pressure_seen_count) < 3 && system.time() < deadline {
+		cur := intrinsics.atomic_load(&page.level)
+		if cur != prev {
+			idx := intrinsics.atomic_load(&pressure_seen_count)
+			if idx < len(pressure_seen) {
+				pressure_seen[idx] = cur
+				intrinsics.atomic_store(&pressure_seen_count, idx + 1)
+				system.word_wake(&pressure_seen_count, 1)
+			}
+			prev = cur
+			continue
+		}
+		system.word_wait(&page.level, prev, deadline)
+	}
+	system.thread_stop()
+}
 
 pages_left :: proc "contextless" () -> u64 {
 	amounts, _ := system.budget_read()
@@ -366,6 +396,70 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if r_sandbox != 0 { system.close(r_sandbox) }
 	r_ok &&= pages_sub_used() == start_used && pages_charge() == start_charge
 	note("reclaimable cache, sync reclaim, pin", false, r_ok, "intact, sync reclaimed, pinned")
+
+	// Layer 4: container memory pressure word (Normal/High/Critical with
+	// hysteresis, non-reclaimable accounting, read-only page, and Word_Wait).
+	P_LIMIT :: u64(1000)
+	p_sandbox, psb_st := system.budget_create({pages = P_LIMIT, limit_pages = P_LIMIT})
+	p_container, pct_st := system.budget_create({pages = 0, limit_pages = P_LIMIT}, from = p_sandbox)
+	p_child, pch_st := system.budget_create({pages = 0, limit_pages = P_LIMIT}, from = p_container)
+	p_mem, pm_st := system.budget_read_pressure_page(p_container)
+	_, p_bad_map_st := system.memory_map(p_mem, {.Write})
+	p_ptr, p_map_st := system.memory_map(p_mem, {})
+	p_arena, pa_st := system.memory_create(1024, p_child, {.Uncommitted})
+	p_ok := psb_st == .Succeeded && pct_st == .Succeeded && pch_st == .Succeeded && pm_st == .Succeeded && p_bad_map_st == .Grant_Or_Right_Missing && p_map_st == .Succeeded && pa_st == .Succeeded
+	if p_ok {
+		p_page := (^op.Budget_Pressure_Page)(p_ptr)
+		p_ok &&= intrinsics.atomic_load(&p_page.level) == u32(op.Memory_Pressure_Level.Normal)
+		pressure_watch_page = p_page
+		pressure_seen = {}
+		intrinsics.atomic_store(&pressure_seen_count, 0)
+		intrinsics.atomic_store(&pressure_watch_ready, 0)
+		watcher, w_st := system.thread_start(pressure_watcher, nil)
+		p_ok &&= w_st == .Succeeded
+		if w_st == .Succeeded {
+			wait_until_count :: proc "contextless" (target: u32) -> bool {
+				dl := system.time() + 2000
+				for intrinsics.atomic_load(&pressure_seen_count) < target && system.time() < dl {
+					system.word_wait(&pressure_seen_count, intrinsics.atomic_load(&pressure_seen_count), dl)
+				}
+				return intrinsics.atomic_load(&pressure_seen_count) >= target
+			}
+			ready_dl := system.time() + 2000
+			for intrinsics.atomic_load(&pressure_watch_ready) == 0 && system.time() < ready_dl {
+				system.word_wait(&pressure_watch_ready, 0, ready_dl)
+			}
+			// 75% stays Normal.
+			_, st1 := system.memory_commit(p_arena, []op.Page_Range{{first = 0, page_count = 750}}, p_child)
+			p_ok &&= st1 == .Succeeded && intrinsics.atomic_load(&p_page.level) == u32(op.Memory_Pressure_Level.Normal)
+			// 81% enters High -> wakes watcher (1).
+			_, st2 := system.memory_commit(p_arena, []op.Page_Range{{first = 750, page_count = 60}}, p_child)
+			p_ok &&= st2 == .Succeeded && intrinsics.atomic_load(&p_page.level) == u32(op.Memory_Pressure_Level.High) && wait_until_count(1)
+			// 73% stays High (hysteresis 70%..80%).
+			_, st3 := system.memory_decommit(p_arena, []op.Page_Range{{first = 730, page_count = 80}})
+			p_ok &&= st3 == .Succeeded && intrinsics.atomic_load(&p_page.level) == u32(op.Memory_Pressure_Level.High)
+			// 96% enters Critical -> wakes watcher (2).
+			_, st4 := system.memory_commit(p_arena, []op.Page_Range{{first = 730, page_count = 230}}, p_child)
+			p_ok &&= st4 == .Succeeded && intrinsics.atomic_load(&p_page.level) == u32(op.Memory_Pressure_Level.Critical) && wait_until_count(2)
+			// 89% stays Critical (hysteresis 85%..95%).
+			_, st5 := system.memory_decommit(p_arena, []op.Page_Range{{first = 890, page_count = 70}})
+			p_ok &&= st5 == .Succeeded && intrinsics.atomic_load(&p_page.level) == u32(op.Memory_Pressure_Level.Critical)
+			// Marking 300 pages Reclaimable drops non-reclaimable to 59% -> Normal -> wakes watcher (3).
+			_, st6 := system.memory_reclaimable(p_arena, []op.Page_Range{{first = 0, page_count = 300}})
+			p_ok &&= st6 == .Succeeded && intrinsics.atomic_load(&p_page.level) == u32(op.Memory_Pressure_Level.Normal) && wait_until_count(3)
+
+			system.thread_wait(watcher)
+			p_ok &&= pressure_seen[0] == u32(op.Memory_Pressure_Level.High) && pressure_seen[1] == u32(op.Memory_Pressure_Level.Critical) && pressure_seen[2] == u32(op.Memory_Pressure_Level.Normal) && intrinsics.atomic_load(&p_page.transitions) >= 3
+		}
+	}
+	if p_ptr != nil { system.memory_unmap(p_ptr) }
+	if p_mem != 0 { system.close(p_mem) }
+	if p_arena != 0 { system.close(p_arena) }
+	if p_child != 0 { system.close(p_child) }
+	if p_container != 0 { system.close(p_container) }
+	if p_sandbox != 0 { system.close(p_sandbox) }
+	p_ok &&= pages_sub_used() == start_used && pages_charge() == start_charge
+	note("memory pressure word & word_wait", false, p_ok, "Normal->High->Critical->Normal")
 
 	wrong: u64
 	for &row in rows[:row_count] {

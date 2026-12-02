@@ -1479,6 +1479,7 @@ root_loop_pass :: proc "contextless" () {
 	// After wide_grant_pass: a settled lock-end flush can owe a storage key
 	// erase that must register wait_room in this same pass.
 	storage_erase_step(&wait) // principals.odin
+	apps_pressure_step(&wait) // budgets.odin
 	system.wait_records(&wait, &control.completions)
 	for &item in started {
 		if item.process != 0 && item.requests.head != nil {
@@ -1521,7 +1522,7 @@ control_ring_serve :: proc "contextless" () {
 			wide_grant_screen_answered(record.values) // wide_grant_authority.odin
 		case .Wide_Grant_Revoke_Pressed:
 			wide_grant_revoke_pressed(record.values)
-		case .None, .Client_Add, .Client_Remove, .Palette_Provider_Add, .Palette_Provider_Remove, .Client_Started, .Settings_Raise, .Screen_Budget_Give, .Wide_Grant_Screen_Show, .Wide_Grant_Mark, .Session_Reset:
+		case .None, .Client_Add, .Client_Remove, .Palette_Provider_Add, .Palette_Provider_Remove, .Client_Started, .Settings_Raise, .Screen_Budget_Give, .Wide_Grant_Screen_Show, .Wide_Grant_Mark, .Session_Reset, .Memory_Pressure:
 			// This service sends these to the compositor, and takes none
 			// from it.
 			system.log_fact(.Warning, Compositor_Record_Not_Taken{record_kind = u64(record.kind)})

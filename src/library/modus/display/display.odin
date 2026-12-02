@@ -729,6 +729,10 @@ Control :: enum u32 {
 	// word; values[1..6] must be 0. The root service runs a one-shot settings
 	// pass so settings stays the single writer of the settings page.
 	Keyboard_Layout_Set       = 17,
+	// root to compositor: memory pressure level transition on the `apps`
+	// container. values[0]: operation.Memory_Pressure_Level; values[1]:
+	// non-reclaimable pages; values[2]: container limit pages.
+	Memory_Pressure           = 18,
 }
 
 // Where the focus goes in the window that Settings_Raise raises. The values

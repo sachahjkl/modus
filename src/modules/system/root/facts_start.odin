@@ -17,6 +17,14 @@ import "modus:contract/value_kinds"
 
 // The budgets of a screen of memory grew for a size that a viewer asked
 // (src/md/features/screen_of_memory.md, "The growth of the budgets").
+@(log_fact = "root: apps memory pressure level {level}: {non_reclaimable_pages} of {limit_pages} non-reclaimable, {reclaimable_pages} reclaimable")
+Apps_Memory_Pressure_Changed :: struct {
+	level:                 u64,
+	non_reclaimable_pages: value_kinds.Size_In_Pages,
+	limit_pages:           value_kinds.Size_In_Pages,
+	reclaimable_pages:     value_kinds.Size_In_Pages,
+}
+
 @(log_fact = "root: the budgets of the screen of memory grow for {width} x {height}, growth {growth}: an extra budget of {compositor_pages} for the compositor and of {service_pages} for remote_display")
 Screen_Budget_Grown :: struct {
 	width:            u64,
