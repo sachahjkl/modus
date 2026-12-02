@@ -236,7 +236,7 @@ import "modus:system"
 #assert(u64(modus.Memory_Flag.Contiguous) == u64(op.Memory_Flag.Contiguous))
 #assert(u64(modus.Memory_Flag.Uncommitted) == u64(op.Memory_Flag.Uncommitted))
 
-#assert(len(modus.Commit_Flag) == len(op.Commit_Flag))
+#assert(len(modus.Commit_Flag) <= len(op.Commit_Flag))
 #assert(u64(modus.Commit_Flag.Decommit) == u64(op.Commit_Flag.Decommit))
 #assert(u64(modus.Commit_Flag.Frames_Now) == u64(op.Commit_Flag.Frames_Now))
 

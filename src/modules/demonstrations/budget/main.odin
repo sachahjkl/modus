@@ -49,8 +49,8 @@ BAR_WIDTH :: 150
 // pictures from them; each assertion keeps a literal equal to its layout.
 WIDTH :: 774
 #assert(WIDTH == BAR_X + BAR_WIDTH + 64)
-ROW_CAPACITY :: 13
-HEIGHT :: 376
+ROW_CAPACITY :: 14
+HEIGHT :: 398
 #assert(HEIGHT == 12 + 3 * LINE + ROW_CAPACITY * LINE + 12)
 
 BOX_PAGES :: 512
@@ -284,6 +284,88 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 
 	day1_part2_ok := dec_status == .Succeeded && decommitted == 192 && b_recovered && g_status == .Succeeded && ag_status == .Succeeded && g_commit_status == .Succeeded && g_changed == 64 && upd_raise_status == .Succeeded && g_bounds_status == .Succeeded && g_bounds.reserved == 16 && g_bounds.limit == 256 && upd_low_status == .Wrong_State && pages_sub_used() == start_used && pages_charge() == start_charge
 	note("decommit, grandchild, budget_update", false, day1_part2_ok, "elastic returned, bounds updated")
+
+	// Layer 3: purgeable/reclaimable memory (.Reclaimable / .Pin) + synchronous
+	// reclaim before refusal cooldown + strict budget protection.
+	r_sandbox, rsb_st := system.budget_create({pages = CONTAINER_LIMIT, limit_pages = CONTAINER_LIMIT})
+	r_container, rct_st := system.budget_create({pages = 0, limit_pages = CONTAINER_LIMIT}, from = r_sandbox)
+	r_a, ra_st := system.budget_create({pages = 64, limit_pages = CONTAINER_LIMIT}, from = r_container)
+	r_s, rs_st := system.budget_create({pages = 128, limit_pages = 128}, from = r_container)
+	r_b, rb_st := system.budget_create({pages = 64, limit_pages = CONTAINER_LIMIT}, from = r_container)
+	cache_a, rca_st := system.memory_create(512, r_a, {.Uncommitted})
+	cache_map, rcm_st := system.memory_map(cache_a, {.Write})
+	r_ok := rsb_st == .Succeeded && rct_st == .Succeeded && ra_st == .Succeeded && rs_st == .Succeeded && rb_st == .Succeeded && rca_st == .Succeeded && rcm_st == .Succeeded
+	if r_ok {
+		// 1. Intact round-trip under no pressure: sentinel values survive .Reclaimable -> .Pin.
+		p256 := [1]op.Page_Range{{first = 0, page_count = 256}}
+		c256, c256_st := system.memory_commit(cache_a, p256[:], r_a)
+		words := ([^]u64)(cache_map)
+		if c256_st == .Succeeded && c256 == 256 {
+			for p in u64(0) ..< 256 {
+				words[p * (system.PAGE_SIZE / size_of(u64))] = 0xCAFE_0000 + p
+			}
+			m256, m256_st := system.memory_reclaimable(cache_a, p256[:])
+			intact0, disc0, pin0_st := system.memory_pin(cache_a, p256[:])
+			data_intact := m256_st == .Succeeded && m256 == 256 && pin0_st == .Succeeded && intact0 == 256 && disc0 == 0
+			for p in u64(0) ..< 256 {
+				if !data_intact {
+					break
+				}
+				if words[p * (system.PAGE_SIZE / size_of(u64))] != 0xCAFE_0000 + p {
+					data_intact = false
+				}
+			}
+			r_ok &&= data_intact
+		} else {
+			r_ok = false
+		}
+
+		// 2. Fill container to 100% with reclaimable pages in r_a + strict cache in r_s.
+		rest := [1]op.Page_Range{{first = 256, page_count = a_target - 256}}
+		crest, crest_st := system.memory_commit(cache_a, rest[:], r_a)
+		r_ok &&= crest_st == .Succeeded && crest == a_target - 256
+		for p in u64(256) ..< a_target {
+			if !r_ok {
+				break
+			}
+			words[p * (system.PAGE_SIZE / size_of(u64))] = 0xCAFE_0000 + p
+		}
+		all_a := [1]op.Page_Range{{first = 0, page_count = a_target}}
+		mall, mall_st := system.memory_reclaimable(cache_a, all_a[:])
+		r_ok &&= mall_st == .Succeeded && mall == a_target
+
+		cache_s, rcs_st := system.memory_create(96, r_s, {.Uncommitted})
+		s64 := [1]op.Page_Range{{first = 0, page_count = 64}}
+		cs64, cs64_st := system.memory_commit(cache_s, s64[:], r_s)
+		ms64, ms64_st := system.memory_reclaimable(cache_s, s64[:])
+		r_ok &&= rcs_st == .Succeeded && cs64_st == .Succeeded && cs64 == 64 && ms64_st == .Succeeded && ms64 == 64
+
+		// 3. Elastic sibling r_b commits 300 pages in ONE call -> succeeds on first try via sync reclaim!
+		r_arena_b, rab_st := system.memory_create(320, r_b, {.Uncommitted})
+		b300 := [1]op.Page_Range{{first = 0, page_count = 300}}
+		rt0 := system.time()
+		cb300, cb300_st := system.memory_commit(r_arena_b, b300[:], r_b)
+		r_elapsed := system.time() - rt0
+		r_ok &&= rab_st == .Succeeded && cb300_st == .Succeeded && cb300 == 300 && r_elapsed < 500
+
+		// 4. r_a calls Pin and observes explicit discarded pages; strict r_s stays 100% intact!
+		intact1, disc1, pin1_st := system.memory_pin(cache_a, all_a[:])
+		r_ok &&= pin1_st == .Succeeded && disc1 >= 237 && intact1 + disc1 == a_target
+		s_intact, s_disc, spin_st := system.memory_pin(cache_s, s64[:])
+		r_ok &&= spin_st == .Succeeded && s_intact == 64 && s_disc == 0
+
+		if r_arena_b != 0 { system.close(r_arena_b) }
+		if cache_s != 0 { system.close(cache_s) }
+	}
+	if cache_map != nil { system.memory_unmap(cache_map) }
+	if cache_a != 0 { system.close(cache_a) }
+	if r_b != 0 { system.close(r_b) }
+	if r_s != 0 { system.close(r_s) }
+	if r_a != 0 { system.close(r_a) }
+	if r_container != 0 { system.close(r_container) }
+	if r_sandbox != 0 { system.close(r_sandbox) }
+	r_ok &&= pages_sub_used() == start_used && pages_charge() == start_charge
+	note("reclaimable cache, sync reclaim, pin", false, r_ok, "intact, sync reclaimed, pinned")
 
 	wrong: u64
 	for &row in rows[:row_count] {

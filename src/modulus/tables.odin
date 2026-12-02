@@ -2,6 +2,7 @@ package kernel
 
 import op "modus:contract/operation"
 import "modulus:frame_runs"
+import "modulus:reclaim_queue"
 import "modulus:table_sizes"
 import "modulus:word_table"
 
@@ -37,6 +38,7 @@ tables_start :: proc "contextless" () {
 	wait_words = {heads = table_take(^Wait_Entry, u32(word_table.buckets_of_frames(frame_count)), "the buckets of the word wait"), frames = frame_count}
 	regions = table_take(Region, region_capacity, "the memory objects")
 	region_locks = table_take(Lock, region_capacity, "the locks of the memory objects")
+	reclaim_links = table_take(reclaim_queue.Link, region_capacity, "the reclaim queue")
 	if frame_runs_arch_enabled() {
 		run_layout := frame_runs.layout_of(frame_count, BUDGET_CAPACITY)
 		run_backing := table_take(u8, u32(run_layout.total_bytes), "the frame runs")

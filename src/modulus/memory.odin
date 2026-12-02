@@ -5,6 +5,7 @@ import info "modus:contract/boot_info"
 import "base:intrinsics"
 import "modulus:frame_runs"
 import "modulus:page_attributes"
+import "modulus:reclaim_queue"
 import "modulus:word_table"
 
 // Memory: the page frames, and the page tables of address spaces
@@ -425,9 +426,10 @@ frames_check :: proc "contextless" () {
 	}
 	free_budget_pages := machine_total_pages - budget_page_nodes[ROOT_BUDGET].sub_used
 	tree_ok := budget_tree.check_invariants(budget_page_nodes[:], ROOT_BUDGET, machine_total_pages)
-	if free_bits != free_frames || !marked || !tree_ok || free_frames + stacked != free_budget_pages + reserved_pages - taken {
+	reclaim_ok := len(reclaim_links) == 0 || reclaim_queue.check_invariants(&reclaim_lru, reclaim_links)
+	if free_bits != free_frames || !marked || !tree_ok || !reclaim_ok || free_frames + stacked != free_budget_pages + reserved_pages - taken {
 		fault_report_begin()
-		log("kernel: the frames do not add up: free bits ", free_bits, ", free frames ", free_frames, ", in stacks ", stacked, ", marked ", u64(marked), ", tree ", u64(tree_ok), ", budgets ", free_budget_pages, ", reserved ", reserved_pages, ", taken ", taken)
+		log("kernel: the frames do not add up: free bits ", free_bits, ", free frames ", free_frames, ", in stacks ", stacked, ", marked ", u64(marked), ", tree ", u64(tree_ok), ", reclaim ", u64(reclaim_ok), ", budgets ", free_budget_pages, ", reserved ", reserved_pages, ", taken ", taken)
 		machine_stop(.Invariant_Broken)
 	}
 }

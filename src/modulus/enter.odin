@@ -767,6 +767,9 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 	case .Handle_Give:
 		// A copy in this process needs no Give right: no other process receives it.
 		given := handle_find(process, v[1], .None, v[0] == 0 ? op.Rights{} : op.Rights{.Give}) or_return
+		if v[0] != 0 && given.kind == .Memory && intrinsics.atomic_load(&regions[given.object].reclaimable_pages) != 0 {
+			return .Wrong_State
+		}
 		if v[0] != 0 || given.kind == .Ports || given.kind == .Interrupt {
 			require_control() or_return
 		}
@@ -1328,11 +1331,14 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 	case .Memory_Commit:
 		memory := handle_find(process, v[0], .Memory, {.Write}) or_return
 		flags := transmute(op.Commit_Flags)v[4]
-		decommit := .Decommit in flags
+		if v[3] == 0 || v[3] > op.RANGE_TABLE_CAPACITY || v[4] & ~op.COMMIT_FLAGS_KNOWN != 0 || !op.commit_flags_valid(flags) {
+			return .Argument_Refused
+		}
+		needs_budget := flags & {.Decommit, .Reclaimable, .Pin} == {}
 		// The payer: a handle to the budget of the object, with Commit or
-		// Spend (docs/ARCHITECTURE.md, "Who pays a commit"). A decommit gives pages back to it, and
-		// reads no budget handle.
-		if !decommit {
+		// Spend (docs/ARCHITECTURE.md, "Who pays a commit"). Decommit,
+		// Reclaimable, and Pin read no budget handle.
+		if needs_budget {
 			budget := handle_find(process, v[1], .Budget) or_return
 			if budget.rights & {.Commit, .Spend} == {} {
 				return .Grant_Or_Right_Missing
@@ -1340,9 +1346,6 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			if budget.object != intrinsics.atomic_load(&regions[memory.object].budget) {
 				return .Argument_Refused
 			}
-		}
-		if v[3] == 0 || v[3] > op.RANGE_TABLE_CAPACITY || v[4] & ~op.COMMIT_FLAGS_KNOWN != 0 || (.Decommit in flags && .Frames_Now in flags) {
-			return .Argument_Refused
 		}
 		if !user_range(process, v[2], v[3] * size_of(op.Page_Range), false) {
 			return .Argument_Refused
@@ -1356,8 +1359,9 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		if table_pages(counts[:v[3]]) > op.RANGE_TABLE_PAGE_LIMIT {
 			return .Argument_Refused
 		}
-		changed := memory_commit(process, memory.object, table[:v[3]], flags) or_return
+		changed, secondary := memory_commit(process, memory.object, table[:v[3]], flags) or_return
 		results[0] = changed
+		results[1] = secondary
 		return .Succeeded
 
 	case .Memory_Protect:

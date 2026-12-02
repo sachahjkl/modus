@@ -86,6 +86,143 @@ available_own :: proc "contextless" (node: ^Node) -> u64 {
 	return node.limit - demand
 }
 
+// probe_spend checks whether spending `count` pages on `index` would succeed
+// without mutating any node or latching refusal cooldown. On `.Own_Limit` or
+// `.Shared_Pool`, `bottleneck` names the budget whose limit is short and
+// `deficit` gives the exact page shortage at that bottleneck.
+probe_spend :: proc "contextless" (nodes: []Node, index: u32, count: u64, now_ms: u64, cooldown_ms: u64) -> (outcome: Spend_Outcome, bottleneck: u32, deficit: u64) {
+	if index == 0 || int(index) >= len(nodes) || !nodes[index].live {
+		return .Not_Live, 0, 0
+	}
+	if count == 0 {
+		return .Ok, 0, 0
+	}
+	b := &nodes[index]
+	avail := available_own(b)
+	if count > avail {
+		return .Own_Limit, index, count - avail
+	}
+	new_demand := b.own + b.child_charge + count
+	new_charge := max(b.reserved, new_demand)
+	delta := new_charge - b.charge
+	if delta == 0 {
+		return .Ok, 0, 0
+	}
+	if cooldown_ms > 0 && now_ms < b.elastic_cooldown_until_ms {
+		return .Cooldown, index, 0
+	}
+	at := b.parent
+	for steps := 0; at != 0 && steps < len(nodes); steps += 1 {
+		if int(at) >= len(nodes) || !nodes[at].live {
+			return .Not_Live, 0, 0
+		}
+		a := &nodes[at]
+		a_avail := available_own(a)
+		if delta > a_avail {
+			return .Shared_Pool, at, delta - a_avail
+		}
+		a_new_demand := a.own + a.child_charge + delta
+		a_new_charge := max(a.reserved, a_new_demand)
+		delta = a_new_charge - a.charge
+		if delta == 0 {
+			break
+		}
+		at = a.parent
+	}
+	return .Ok, 0, 0
+}
+
+// top_container_of returns the depth-1 ancestor (direct child of `root_index`)
+// and tree depth of `index` (0 for root, 1 for direct child of root, >= 2 for
+// budgets inside a top-level container such as `apps`).
+@(private = "file")
+top_container_of :: proc "contextless" (nodes: []Node, root_index: u32, index: u32) -> (container: u32, depth: int, ok: bool) {
+	if index == 0 || int(index) >= len(nodes) || !nodes[index].live {
+		return 0, 0, false
+	}
+	if index == root_index {
+		return 0, 0, true
+	}
+	at := index
+	last := index
+	d := 0
+	for steps := 0; steps < len(nodes); steps += 1 {
+		if at == root_index {
+			return last, d, true
+		}
+		if at == 0 || int(at) >= len(nodes) || !nodes[at].live {
+			return 0, 0, false
+		}
+		last = at
+		at = nodes[at].parent
+		d += 1
+	}
+	return 0, 0, false
+}
+
+// can_reclaim_victim reports whether `caller` hitting `bottleneck` may
+// synchronously reclaim pages from `victim`:
+//   1. `victim` must be live and elastic (`limit > reserved`); strict budgets
+//      never expose reclaimable pages to other budgets.
+//   2. Non-escalation: a caller inside a container (depth >= 2, such as under
+//      `apps`) can reclaim only within its own depth-1 container and never from
+//      a peer system service under root; root and depth-1 system services can
+//      reclaim from depth >= 2 containers or from themselves.
+//   3. Subtree and effective relief: `victim` must lie inside `bottleneck`'s
+//      subtree and every node strictly below `bottleneck` on the path from
+//      `victim` must have `own + child_charge > reserved` so returning one page
+//      from `victim` reduces `bottleneck`'s charge (or `caller`'s own demand).
+can_reclaim_victim :: proc "contextless" (nodes: []Node, root_index: u32, caller: u32, bottleneck: u32, victim: u32) -> bool {
+	if root_index == 0 || caller == 0 || bottleneck == 0 || victim == 0 {
+		return false
+	}
+	if int(caller) >= len(nodes) || int(bottleneck) >= len(nodes) || int(victim) >= len(nodes) {
+		return false
+	}
+	v := &nodes[victim]
+	if !v.live || !nodes[caller].live || !nodes[bottleneck].live {
+		return false
+	}
+	// Strict budgets never expose reclaimable pages to other budgets.
+	if v.limit <= v.reserved || v.own == 0 {
+		return false
+	}
+	caller_top, caller_depth, caller_ok := top_container_of(nodes, root_index, caller)
+	victim_top, victim_depth, victim_ok := top_container_of(nodes, root_index, victim)
+	if !caller_ok || !victim_ok {
+		return false
+	}
+	if caller_depth >= 2 {
+		if victim_depth < 2 || victim_top != caller_top {
+			return false
+		}
+	} else {
+		if victim != caller && victim_depth < 2 {
+			return false
+		}
+	}
+	if victim == bottleneck {
+		return true
+	}
+	at := victim
+	for steps := 0; at != 0 && steps < len(nodes); steps += 1 {
+		if at == bottleneck {
+			return true
+		}
+		n := &nodes[at]
+		if !n.live {
+			return false
+		}
+		// Returning a page from `victim` reduces `at`'s charge only when `at`
+		// is currently above its own reservation floor.
+		if n.own + n.child_charge <= n.reserved {
+			return false
+		}
+		at = n.parent
+	}
+	return false
+}
+
 // check_spend validates spending `count` pages on `index` at timestamp `now_ms`.
 // Does not mutate own/sub_used/charge/peak_used; latches the per-budget refusal
 // cooldown and increments elastic_refusals only on shared-pool exhaustion or an

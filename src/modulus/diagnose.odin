@@ -862,7 +862,7 @@ handle_argument_explain :: proc "contextless" (record: ^errors.Error_Record, pro
 	// The payer of a commit: a handle of the budget of the object, with
 	// Commit or Spend. The record says nothing of a budget that is not the
 	// payer: a process sees only what its handles let it see.
-	if operation == .Memory_Commit && n == 1 && transmute(op.Commit_Flags)v[4] & {.Decommit} == {} {
+	if operation == .Memory_Commit && n == 1 && transmute(op.Commit_Flags)v[4] & {.Decommit, .Reclaimable, .Pin} == {} {
 		if v[1] == 0 {
 			record_set(record, .Handle_Absent, .None, 2, 0, 0, 0)
 			return true
@@ -1638,7 +1638,7 @@ value_explain :: proc "contextless" (record: ^errors.Error_Record, process: ^Pro
 		case v[4] & ~op.COMMIT_FLAGS_KNOWN != 0:
 			record_set(record, .Bad_Flags, .None, 5, v[4], op.COMMIT_FLAGS_KNOWN, 0)
 			return true
-		case transmute(op.Commit_Flags)v[4] >= {.Decommit, .Frames_Now}:
+		case !op.commit_flags_valid(transmute(op.Commit_Flags)v[4]):
 			record_set(record, .Bad_Value, .None, 5, v[4], 0, 0)
 			return true
 		}

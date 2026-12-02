@@ -3245,13 +3245,22 @@ Address_Range :: struct {
 
 // A flag of `Memory_Commit`.
 Commit_Flag :: enum u64 {
-	Decommit   = 0, // The committed pages of the ranges are no longer paid: their frames return to the budget at once, and a page committed again is zero.
-	Frames_Now = 1, // Commit and allocate zeroed frames immediately, taking aligned 2 MiB or 1 GiB runs when available. Refused with Decommit.
+	Decommit    = 0, // The committed pages of the ranges are no longer paid: their frames return to the budget at once, and a page committed again is zero.
+	Frames_Now  = 1, // Commit and allocate zeroed frames immediately, taking aligned 2 MiB or 1 GiB runs when available. Refused with Decommit, Reclaimable, or Pin.
+	Reclaimable = 2, // Unmap PTEs while keeping committed frames intact so the kernel can synchronously reclaim them on memory pressure. Single-process Uncommitted objects only.
+	Pin         = 3, // Restore PTEs for intact reclaimable pages and report (intact, discarded) counts in completion words 0 and 1. Discarded pages stay uncommitted.
 }
-// The flags of one `Memory_Commit`: `{}` commits, `{.Frames_Now}` commits with zeroed frames now, `{.Decommit}` decommits.
+// The flags of one `Memory_Commit`: `{}`, `{.Frames_Now}`, `{.Decommit}`, `{.Reclaimable}`, or `{.Pin}`.
 Commit_Flags :: bit_set[Commit_Flag;u64]
 // The flags that `Memory_Commit` knows, as the word of its argument.
-COMMIT_FLAGS_KNOWN :: (u64(1) << u64(Commit_Flag.Decommit)) | (u64(1) << u64(Commit_Flag.Frames_Now))
+COMMIT_FLAGS_KNOWN :: (u64(1) << u64(Commit_Flag.Decommit)) | (u64(1) << u64(Commit_Flag.Frames_Now)) | (u64(1) << u64(Commit_Flag.Reclaimable)) | (u64(1) << u64(Commit_Flag.Pin))
+
+// commit_flags_valid reports whether `flags` is one of the five valid modes of
+// `Memory_Commit`: commit (`{}`), commit with frames now (`{.Frames_Now}`),
+// decommit (`{.Decommit}`), mark reclaimable (`{.Reclaimable}`), or pin (`{.Pin}`).
+commit_flags_valid :: proc "contextless" (flags: Commit_Flags) -> bool {
+	return flags == {} || flags == {.Frames_Now} || flags == {.Decommit} || flags == {.Reclaimable} || flags == {.Pin}
+}
 
 // A flag of `Memory_Map` and of `Memory_Protect`: the access that a mapping
 // gives. No flag is read only. A page is never writable and executable.

@@ -6,6 +6,7 @@ import "modus:contract/ring"
 import "base:intrinsics"
 import op "modus:contract/operation"
 import "modulus:budget_tree"
+import "modulus:reclaim_queue"
 import "modulus:extended_switch"
 import "modulus:frame_runs"
 import "modulus:memory_wx"
@@ -99,6 +100,10 @@ Region :: struct {
 	// replayed processes (record_replay.odin). Atomic: prevents another process
 	// from gaining a writable mapping to a recorded/replayed region.
 	recorded_mappings: u32,
+	// Uncommitted purgeable cache state (src/md/features/module_budget_request.md).
+	// Guarded by frame_lock; reclaimable_pages is also read atomically.
+	reclaimable_pages: u64,
+	reclaim_cursor:    u64,
 }
 
 // The state of a page in its slot of the frame list (docs/ARCHITECTURE.md,
@@ -110,6 +115,8 @@ SLOT_DENY_EXECUTE :: u64(1) << 2
 SLOT_NO_ACCESS :: u64(1) << 3
 SLOT_RUN_2M :: u64(1) << 4 // First slot of a 512-page aligned 2 MiB physical run.
 SLOT_RUN_1G :: u64(1) << 5 // First slot of a 262144-page aligned 1 GiB physical run.
+SLOT_RECLAIMABLE :: u64(1) << 6 // Committed page unmapped for synchronous kernel reclaim.
+SLOT_DISCARDED :: u64(1) << 7 // Reclaimed while SLOT_RECLAIMABLE; observed and cleared by .Pin.
 SLOT_STATE :: u64(PAGE_SIZE - 1)
 SLOT_MARKS :: SLOT_DENY_WRITE | SLOT_DENY_EXECUTE | SLOT_NO_ACCESS
 SLOT_RUN_MASK :: SLOT_RUN_2M | SLOT_RUN_1G
@@ -123,10 +130,11 @@ region_page_state :: proc "contextless" (region: ^Region, page: u64) -> u64 {
 	return intrinsics.atomic_load(region_slot(region, page)) & SLOT_STATE
 }
 
-// page_committed says if a page can have a frame: each page of an object
-// that is not Uncommitted, a committed page of one that is.
+// page_committed says if a page can have a frame and be mapped: each page of
+// an object that is not Uncommitted, or a committed non-reclaimable page of
+// one that is.
 page_committed :: #force_inline proc "contextless" (region: ^Region, state: u64) -> bool {
-	return !region.uncommitted || state & SLOT_COMMITTED != 0
+	return !region.uncommitted || (state & SLOT_COMMITTED != 0 && state & SLOT_RECLAIMABLE == 0)
 }
 
 region_serial: u64 // The serial of the last memory object.
@@ -696,11 +704,102 @@ boot_image_region: u32 // Immutable read-only boot image memory object (not MMIO
 debug_image_region: u32 // Immutable read-only debug image memory object (not MMIO).
 time_record: ^op.Time_Record
 
+// Synchronous purgeable cache reclaim queue (guarded by frame_lock).
+reclaim_lru: reclaim_queue.Queue
+reclaim_links: []reclaim_queue.Link // One entry per region slot: tables_start.
+
+// Bound on pages scanned or reclaimed in one kernel call (16 MiB) so
+// synchronous reclaim latency stays bounded.
+RECLAIM_WORK_BOUND :: u64(4096)
+
+// reclaim_for_budget_held synchronously reclaims oldest SLOT_RECLAIMABLE pages
+// eligible for `caller` hitting `bottleneck` until `deficit` pages are freed
+// or RECLAIM_WORK_BOUND slots are scanned. Caller holds frame_lock.
+reclaim_for_budget_held :: proc "contextless" (caller: u32, bottleneck: u32, deficit: u64) -> u64 {
+	if deficit == 0 || reclaim_lru.head == 0 {
+		return 0
+	}
+	reclaimed_total: u64 = 0
+	scanned_total: u64 = 0
+	at := reclaim_lru.head
+	for at != 0 && reclaimed_total < deficit && scanned_total < RECLAIM_WORK_BOUND {
+		next := reclaim_queue.next_of(reclaim_links, at)
+		region := &regions[at]
+		if !region.uncommitted || region.reclaimable_pages == 0 || region.page_count == 0 {
+			reclaim_queue.remove(&reclaim_lru, reclaim_links, at)
+			at = next
+			continue
+		}
+		if !budget_tree.can_reclaim_victim(budget_page_nodes[:], ROOT_BUDGET, caller, bottleneck, region.budget) {
+			at = next
+			continue
+		}
+		cursor := region.reclaim_cursor
+		if cursor >= region.page_count {
+			cursor = 0
+		}
+		visited: u64 = 0
+		for visited < region.page_count && region.reclaimable_pages > 0 && reclaimed_total < deficit && scanned_total < RECLAIM_WORK_BOUND {
+			if !budget_tree.can_reclaim_victim(budget_page_nodes[:], ROOT_BUDGET, caller, bottleneck, region.budget) {
+				break
+			}
+			slot := region_slot(region, cursor)
+			value := intrinsics.atomic_load(slot)
+			scanned_total += 1
+			visited += 1
+			if value & SLOT_COMMITTED != 0 && value & SLOT_RECLAIMABLE != 0 {
+				if frame := value & PAGE_ADDRESS; frame != 0 {
+					frames_free_held(frame, 1)
+					intrinsics.atomic_sub(&region.present, 1)
+				} else {
+					reserved_pages -= 1
+				}
+				next_state := (value & (SLOT_STATE &~ (SLOT_COMMITTED | SLOT_RECLAIMABLE | SLOT_RUN_MASK))) | SLOT_DISCARDED
+				intrinsics.atomic_store(slot, next_state)
+				region.committed -= 1
+				intrinsics.atomic_sub(&region.reclaimable_pages, 1)
+				budget_pages_give_back(region.budget, 1)
+				reclaimed_total += 1
+			}
+			cursor += 1
+			if cursor >= region.page_count {
+				cursor = 0
+			}
+		}
+		region.reclaim_cursor = cursor
+		if region.reclaimable_pages == 0 {
+			reclaim_queue.remove(&reclaim_lru, reclaim_links, at)
+		}
+		at = next
+	}
+	return reclaimed_total
+}
+
+// budget_pages_try_reclaim_held probes whether `index` needs synchronous
+// reclaim to spend `count` pages and reclaims up to tree depth before any
+// refusal cooldown is latched. Caller holds frame_lock.
+budget_pages_try_reclaim_held :: proc "contextless" (index: u32, count: u64, now_ms: u64) {
+	if count == 0 || reclaim_lru.head == 0 {
+		return
+	}
+	for _ in 0 ..< 4 {
+		outcome, bottleneck, deficit := budget_tree.probe_spend(budget_page_nodes[:], index, count, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS)
+		if outcome != .Own_Limit && outcome != .Shared_Pool {
+			break
+		}
+		if reclaim_for_budget_held(index, bottleneck, deficit) == 0 {
+			break
+		}
+	}
+}
+
 // budget_pages_check_spend validates spending `count` pages on `index`,
-// latching the elastic refusal cooldown on shared-pool exhaustion.
+// synchronously reclaiming eligible purgeable pages before latching the
+// elastic refusal cooldown on shared-pool exhaustion.
 // The caller holds frame_lock.
 budget_pages_check_spend :: proc "contextless" (index: u32, count: u64) -> budget_tree.Spend_Outcome {
 	now_ms := intrinsics.atomic_load(&time_milliseconds)
+	budget_pages_try_reclaim_held(index, count, now_ms)
 	return budget_tree.check_spend(budget_page_nodes[:], index, count, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS)
 }
 
@@ -710,10 +809,12 @@ budget_pages_commit_spend :: proc "contextless" (index: u32, count: u64) {
 	budget_tree.commit_spend(budget_page_nodes[:], index, count)
 }
 
-// budget_pages_spend checks and commits spending `count` pages on `index`.
+// budget_pages_spend checks and commits spending `count` pages on `index`,
+// reclaiming eligible purgeable pages first when needed.
 // The caller holds frame_lock.
 budget_pages_spend :: proc "contextless" (index: u32, count: u64) -> budget_tree.Spend_Outcome {
 	now_ms := intrinsics.atomic_load(&time_milliseconds)
+	budget_pages_try_reclaim_held(index, count, now_ms)
 	return budget_tree.spend(budget_page_nodes[:], index, count, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS)
 }
 
@@ -736,6 +837,9 @@ budget_create :: proc "contextless" (parent: u32, amounts: op.Budget_Amounts) ->
 		return 0, .Budget_Or_Capacity_Exhausted
 	}
 	now_ms := intrinsics.atomic_load(&time_milliseconds)
+	if amounts.pages != 0 {
+		budget_pages_try_reclaim_held(parent, amounts.pages, now_ms)
+	}
 	page_check := budget_tree.check_create_child(budget_page_nodes[:], parent, amounts.pages, amounts.limit_pages, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS)
 	if page_check == .Invalid_Bounds {
 		return 0, .Argument_Refused
@@ -786,6 +890,11 @@ budget_update :: proc "contextless" (index: u32, new_reserved: u64, new_limit: u
 		return .Argument_Refused
 	}
 	now_ms := intrinsics.atomic_load(&time_milliseconds)
+	node := &budget_page_nodes[index]
+	new_charge := max(new_reserved, node.own + node.child_charge)
+	if new_charge > node.charge && node.parent != 0 {
+		budget_pages_try_reclaim_held(node.parent, new_charge - node.charge, now_ms)
+	}
 	switch budget_tree.update_bounds(budget_page_nodes[:], index, new_reserved, new_limit, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS) {
 	case .Ok:
 		return .Succeeded
@@ -1113,9 +1222,12 @@ region_frame :: proc "contextless" (region: ^Region, page: u64, give: bool) -> u
 	}
 	slot := region_slot(region, page)
 	value := intrinsics.atomic_load(slot)
+	if !page_committed(region, value) {
+		return 0 // Uncommitted or reclaimable pages have no mapped frame.
+	}
 	frame := value & PAGE_ADDRESS
-	if frame != 0 || !give || !page_committed(region, value) {
-		return frame // A page that is not committed has no frame, and gets none.
+	if frame != 0 || !give {
+		return frame
 	}
 	// The region lock gives the page one frame, when two processors give it
 	// at one time. The frame is zero before the slot names it. The state
@@ -1142,6 +1254,13 @@ region_release :: proc "contextless" (index: u32) {
 	if intrinsics.atomic_sub(&region.references, 1) != 1 {
 		return
 	}
+	// Detach from the reclaim queue before inspecting or freeing slots so no
+	// concurrent reclaim pass mutates this region while it tears down.
+	if intrinsics.atomic_load(&region.reclaimable_pages) != 0 {
+		lock_take(&frame_lock, .Frame)
+		reclaim_queue.remove(&reclaim_lru, reclaim_links, index)
+		lock_free(&frame_lock, .Frame)
+	}
 	// No handle and no mapping names the object: no other processor uses it.
 	// The test build checks the committed pages before the frame lock: the
 	// walk of each slot of a large object does not hold the lock that each
@@ -1160,6 +1279,7 @@ region_release :: proc "contextless" (index: u32) {
 		}
 	}
 	lock_take(&frame_lock, .Frame)
+	reclaim_queue.remove(&reclaim_lru, reclaim_links, index)
 	switch {
 	case region.device:
 	case region.contiguous:
@@ -1182,7 +1302,7 @@ region_release :: proc "contextless" (index: u32) {
 		lock_take(&cache.lock, .Cache)
 		found: u64
 		for page := u64(0); page < region.page_count && found < region.present; page += 1 {
-			if frame := region_frame(region, page, false); frame != 0 {
+			if frame := intrinsics.atomic_load(region_slot(region, page)) & PAGE_ADDRESS; frame != 0 {
 				frame_release_held(cache, frame)
 				found += 1
 			}

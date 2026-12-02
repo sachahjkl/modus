@@ -7,6 +7,7 @@ import "modulus:memory_wx"
 import op "modus:contract/operation"
 import "modus:contract/ring"
 import "modulus:mapping_order"
+import "modulus:reclaim_queue"
 import "modulus:word_table"
 
 // The virtual memory of a process (docs/ARCHITECTURE.md, "The virtual
@@ -115,7 +116,7 @@ mapping_install_present_range :: proc "contextless" (process: ^Process, mapping:
 	if mapping.bits == 0 || mapping_is_switching(mapping) {
 		return
 	}
-	allow_runs := !region.contiguous && frame_runs_arch_enabled() && process_records[index_of_process(process)].mode == .None && intrinsics.atomic_load(&region.marked_pages) == 0
+	allow_runs := !region.contiguous && frame_runs_arch_enabled() && process_records[index_of_process(process)].mode == .None && intrinsics.atomic_load(&region.marked_pages) == 0 && intrinsics.atomic_load(&region.reclaimable_pages) == 0
 	flush_and_park_pts :: proc "contextless" (process: ^Process, replaced: []u64) {
 		if len(replaced) == 0 {
 			return
@@ -218,7 +219,11 @@ mapping_install_present_range :: proc "contextless" (process: ^Process, mapping:
 				if frame == 0 {
 					continue
 				}
-				page_bits_now := page_bits(mapping, region_page_state(region, region_page + at))
+				state := region_page_state(region, region_page + at)
+				if !page_committed(region, state) {
+					continue
+				}
+				page_bits_now := page_bits(mapping, state)
 				if page_bits_now != 0 {
 					run_entries[at] = frame | page_bits_now
 					mapping.present_page_count += 1
@@ -401,24 +406,27 @@ region_prefault_range :: proc "contextless" (region: ^Region, first: u64, count:
 	}
 }
 
-// memory_commit commits, or decommits, the pages of the ranges of an
-// uncommitted object. It gives the pages that changed.
-memory_commit :: proc "contextless" (process: ^Process, region_index: u32, ranges: []op.Page_Range, flags: op.Commit_Flags) -> (changed: u64, status: Operation_Outcome) {
+// memory_commit commits, decommits, marks reclaimable, or pins the pages of
+// the ranges of an uncommitted object. For `.Pin`, returns `(intact, discarded)`;
+// for all other modes, returns `(changed, 0)`.
+memory_commit :: proc "contextless" (process: ^Process, region_index: u32, ranges: []op.Page_Range, flags: op.Commit_Flags) -> (changed: u64, secondary: u64, status: Operation_Outcome) {
 	region := &regions[region_index]
 	if !region.uncommitted {
-		return 0, .Argument_Refused
+		return 0, 0, .Argument_Refused
 	}
 	if !ranges_valid(ranges, region.page_count) {
-		return 0, .Argument_Refused
+		return 0, 0, .Argument_Refused
 	}
 	decommit := .Decommit in flags
+	reclaimable := .Reclaimable in flags
+	pin := .Pin in flags
 	frames_now := .Frames_Now in flags
 	region_lock := &region_locks[region_index]
-	if !decommit {
+	if !decommit && !reclaimable && !pin {
 		lock_take(region_lock, .Region)
 		if region.zeroing_active {
 			lock_free(region_lock, .Region)
-			return 0, .Callee_Busy
+			return 0, 0, .Callee_Busy
 		}
 		needed: u64
 		for range in ranges {
@@ -430,14 +438,17 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 		if !budgets[region.budget].live || budget_pages_spend(region.budget, needed) != .Ok {
 			lock_free(&frame_lock, .Frame)
 			lock_free(region_lock, .Region)
-			return 0, .Budget_Or_Capacity_Exhausted
+			return 0, 0, .Budget_Or_Capacity_Exhausted
 		}
 		reserved_pages += needed
 		region.committed += needed
 		for range in ranges {
 			for page in range.first ..< range.first + range.page_count {
 				slot := region_slot(region, page)
-				intrinsics.atomic_store(slot, intrinsics.atomic_load(slot) | SLOT_COMMITTED)
+				val := intrinsics.atomic_load(slot)
+				if val & SLOT_COMMITTED == 0 {
+					intrinsics.atomic_store(slot, (val &~ SLOT_DISCARDED) | SLOT_COMMITTED)
+				}
 			}
 		}
 		lock_free(&frame_lock, .Frame)
@@ -463,16 +474,76 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 				}
 			}
 		}
-		return needed, .Succeeded
+		return needed, 0, .Succeeded
 	}
 	mapping, alone := object_only_here(process, region_index)
 	if !alone {
-		return 0, .Wrong_State
+		return 0, 0, .Wrong_State
+	}
+	if reclaimable || pin {
+		if region.contiguous || process_records[index_of_process(process)].mode != .None || intrinsics.atomic_load(&region.recorded_mappings) != 0 {
+			return 0, 0, .Wrong_State
+		}
+	}
+	if pin {
+		lock_take(region_lock, .Region)
+		if region.zeroing_active {
+			lock_free(region_lock, .Region)
+			return 0, 0, .Callee_Busy
+		}
+		lock_take(&frame_lock, .Frame)
+		if region.declared != 0 || region.window != 0 {
+			lock_free(&frame_lock, .Frame)
+			lock_free(region_lock, .Region)
+			return 0, 0, .Wrong_State
+		}
+		intact: u64
+		discarded: u64
+		for range in ranges {
+			for page in range.first ..< range.first + range.page_count {
+				slot := region_slot(region, page)
+				value := intrinsics.atomic_load(slot)
+				if value & SLOT_COMMITTED != 0 {
+					if value & SLOT_RECLAIMABLE != 0 {
+						intrinsics.atomic_store(slot, value &~ SLOT_RECLAIMABLE)
+						intrinsics.atomic_sub(&region.reclaimable_pages, 1)
+					}
+					intact += 1
+				} else if value & SLOT_DISCARDED != 0 {
+					intrinsics.atomic_store(slot, value &~ SLOT_DISCARDED)
+					discarded += 1
+				}
+			}
+		}
+		if region.reclaimable_pages == 0 {
+			reclaim_queue.remove(&reclaim_lru, reclaim_links, region_index)
+		}
+		lock_free(&frame_lock, .Frame)
+		lock_free(region_lock, .Region)
+		if mapping != nil && intact > 0 {
+			map_end := mapping.first + mapping.page_count
+			for range in ranges {
+				r_start := max(range.first, mapping.first)
+				r_end := min(range.first + range.page_count, map_end)
+				if r_start < r_end {
+					mapping_install_present_range(process, mapping, region, r_start - mapping.first, r_end - r_start)
+				}
+			}
+		}
+		return intact, discarded, .Succeeded
 	}
 	lock_take(region_lock, .Region)
 	defer lock_free(region_lock, .Region)
 	if region.zeroing_active {
-		return 0, .Callee_Busy
+		return 0, 0, .Callee_Busy
+	}
+	if reclaimable {
+		lock_take(&frame_lock, .Frame)
+		iommu_active := region.declared != 0 || region.window != 0
+		lock_free(&frame_lock, .Frame)
+		if iommu_active {
+			return 0, 0, .Wrong_State
+		}
 	}
 	self := processor_self()
 	for range in ranges {
@@ -501,10 +572,9 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 	intrinsics.atomic_thread_fence(.Seq_Cst)
 	processor_sync(processors_with_table(process.table))
 	waiters_on_frames_wake(process, region, ranges)
-	// Clear enclosing 1 GiB and 2 MiB run markers before freeing any frame,
-	// even when the region is unmapped or mapped without large entries, so a
-	// later aligned Memory_Map can never install a large entry over freed
-	// frames.
+	// Clear enclosing 1 GiB and 2 MiB run markers before freeing or marking
+	// any frame reclaimable so a later Memory_Map never installs a large entry
+	// over freed or reclaimable frames.
 	for range in ranges {
 		run_end := range.first + range.page_count
 		for base := range.first &~ (frame_runs.RUN_1G_PAGES - 1); base < run_end; base += frame_runs.RUN_1G_PAGES {
@@ -520,6 +590,32 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 			}
 		}
 	}
+	if reclaimable {
+		lock_take(&frame_lock, .Frame)
+		defer lock_free(&frame_lock, .Frame)
+		if region.declared != 0 || region.window != 0 {
+			return 0, 0, .Wrong_State
+		}
+		for range in ranges {
+			for page in range.first ..< range.first + range.page_count {
+				slot := region_slot(region, page)
+				value := intrinsics.atomic_load(slot)
+				if value & SLOT_COMMITTED == 0 || value & SLOT_RECLAIMABLE != 0 {
+					continue
+				}
+				intrinsics.atomic_store(slot, (value &~ SLOT_RUN_MASK) | SLOT_RECLAIMABLE)
+				intrinsics.atomic_add(&region.reclaimable_pages, 1)
+				changed += 1
+			}
+		}
+		// Strict budgets (limit == reserved) never expose reclaimable pages
+		// to other budgets.
+		b := &budget_page_nodes[region.budget]
+		if region.reclaimable_pages > 0 && b.live && b.limit > b.reserved {
+			reclaim_queue.push_tail(&reclaim_lru, reclaim_links, region_index)
+		}
+		return changed, 0, .Succeeded
+	}
 	lock_take(&frame_lock, .Frame)
 	defer lock_free(&frame_lock, .Frame)
 	cache := &self.frame_cache
@@ -530,21 +626,30 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 			slot := region_slot(region, page)
 			value := intrinsics.atomic_load(slot)
 			if value & SLOT_COMMITTED == 0 {
+				if value & SLOT_DISCARDED != 0 {
+					intrinsics.atomic_store(slot, value & (SLOT_STATE &~ (SLOT_DISCARDED | SLOT_RUN_MASK)))
+				}
 				continue
+			}
+			if value & SLOT_RECLAIMABLE != 0 {
+				intrinsics.atomic_sub(&region.reclaimable_pages, 1)
 			}
 			if frame := value & PAGE_ADDRESS; frame != 0 {
 				frame_release_held(cache, frame)
-				region.present -= 1
+				intrinsics.atomic_sub(&region.present, 1)
 			} else {
 				reserved_pages -= 1
 			}
-			intrinsics.atomic_store(slot, value & (SLOT_STATE &~ (SLOT_COMMITTED | SLOT_RUN_MASK)))
+			intrinsics.atomic_store(slot, value & (SLOT_STATE &~ (SLOT_COMMITTED | SLOT_RECLAIMABLE | SLOT_DISCARDED | SLOT_RUN_MASK)))
 			changed += 1
 		}
 	}
+	if region.reclaimable_pages == 0 {
+		reclaim_queue.remove(&reclaim_lru, reclaim_links, region_index)
+	}
 	budget_pages_give_back(region.budget, changed)
 	region.committed -= changed
-	return changed, .Succeeded
+	return changed, 0, .Succeeded
 }
 
 // commit_continuation_slices_total is the fixed number of 2 MiB slices in one

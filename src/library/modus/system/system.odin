@@ -586,6 +586,25 @@ memory_decommit :: proc "contextless" (memory: Handle, ranges: []op.Page_Range, 
 	return results[0], status
 }
 
+// memory_reclaimable unmaps the committed pages of `ranges` in a single-process
+// uncommitted memory object while keeping their frames intact in RAM so the
+// kernel can synchronously reclaim them under memory pressure.
+memory_reclaimable :: proc "contextless" (memory: Handle, ranges: []op.Page_Range, error: ^errors.Error_Record = nil) -> (marked: u64, status: call_outcome.Call_Outcome) {
+	results: [7]u64
+	results, status = call_with_error(error, .Memory_Commit, u64(memory), 0, u64(uintptr(raw_data(ranges))), u64(len(ranges)), transmute(u64)op.Commit_Flags{.Reclaimable})
+	return results[0], status
+}
+
+// memory_pin pins `ranges` of a single-process uncommitted memory object back
+// into active use, restoring PTEs for intact frames and clearing discard marks
+// on reclaimed pages. `intact` is the count of pages pinned with data intact
+// and `discarded` is the count of pages reclaimed while reclaimable.
+memory_pin :: proc "contextless" (memory: Handle, ranges: []op.Page_Range, error: ^errors.Error_Record = nil) -> (intact: u64, discarded: u64, status: call_outcome.Call_Outcome) {
+	results: [7]u64
+	results, status = call_with_error(error, .Memory_Commit, u64(memory), 0, u64(uintptr(raw_data(ranges))), u64(len(ranges)), transmute(u64)op.Commit_Flags{.Pin})
+	return results[0], results[1], status
+}
+
 // memory_protect sets the protection of the pages of a table of ranges of
 // addresses of this process: {} is read only, {.Write}, {.Execute}, or
 // {.No_Access}. It can only take away what each mapping has. With

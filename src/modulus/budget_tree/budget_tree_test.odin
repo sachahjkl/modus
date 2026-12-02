@@ -371,6 +371,55 @@ randomized_stress_preserves_every_invariant :: proc(t: ^testing.T) {
 	}
 }
 
+@(test)
+budget_tree_probe_spend_and_reclaim_eligibility :: proc(t: ^testing.T) {
+	nodes: [16]Node
+	ROOT :: u32(1)
+	APPS :: u32(2)
+	SVC :: u32(3)
+	STRICT_SVC :: u32(4)
+	APP_A :: u32(5)
+	APP_B :: u32(6)
+	APP_STRICT :: u32(7)
+
+	init_root(nodes[:], ROOT, 1000)
+	testing.expect_value(t, create_child(nodes[:], ROOT, APPS, 0, 700, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], ROOT, SVC, 100, 400, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], ROOT, STRICT_SVC, 100, 100, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], APPS, APP_A, 50, 700, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], APPS, APP_B, 50, 700, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], APPS, APP_STRICT, 100, 100, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+
+	// APP_A fills apps container up to 700 (500 elastic + 50 reserved + 50 APP_B + 100 APP_STRICT = 700).
+	testing.expect_value(t, spend(nodes[:], APP_A, 550, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], APP_STRICT, 80, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], SVC, 150, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+
+	// probe_spend detects APPS bottleneck with exact deficit and latches NO cooldown.
+	outcome, bottleneck, deficit := probe_spend(nodes[:], APP_B, 150, 100, ELASTIC_REFUSAL_COOLDOWN_MS)
+	testing.expect_value(t, outcome, Spend_Outcome.Shared_Pool)
+	testing.expect_value(t, bottleneck, APPS)
+	testing.expect_value(t, deficit, u64(100))
+	testing.expect_value(t, nodes[APP_B].elastic_cooldown_until_ms, u64(0))
+	testing.expect_value(t, nodes[APP_B].elastic_refusals, u64(0))
+
+	// APP_B can reclaim from elastic sibling APP_A, never from APP_STRICT or SVC.
+	testing.expect(t, can_reclaim_victim(nodes[:], ROOT, APP_B, APPS, APP_A))
+	testing.expect(t, !can_reclaim_victim(nodes[:], ROOT, APP_B, APPS, APP_STRICT))
+	testing.expect(t, !can_reclaim_victim(nodes[:], ROOT, APP_B, APPS, SVC))
+	testing.expect(t, !can_reclaim_victim(nodes[:], ROOT, APP_B, ROOT, SVC))
+
+	// System service SVC hitting ROOT can reclaim from APP_A (inside apps) and itself, never from STRICT_SVC.
+	testing.expect(t, can_reclaim_victim(nodes[:], ROOT, SVC, ROOT, APP_A))
+	testing.expect(t, can_reclaim_victim(nodes[:], ROOT, SVC, ROOT, SVC))
+	testing.expect(t, !can_reclaim_victim(nodes[:], ROOT, SVC, ROOT, STRICT_SVC))
+
+	// Once APP_A drops to its reserved floor (50), APP_A can no longer relieve APPS.
+	give_back(nodes[:], APP_A, 500)
+	testing.expect(t, !can_reclaim_victim(nodes[:], ROOT, APP_B, APPS, APP_A))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+}
+
 // AST guard: every mutation of budget_pages or amounts.pages across src/modulus/*.odin
 // must go through budget_tree.
 @(private = "file")

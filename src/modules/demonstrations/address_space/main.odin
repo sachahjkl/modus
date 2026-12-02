@@ -419,6 +419,156 @@ guard_page :: proc "contextless" (ctx: ^system.Context) {
 	}
 }
 
+// Child role 7: waits on a shared sync word, then commits a 1900-page arena
+// from its elastic CONTEXT_BUDGET inside a container already filled by the
+// parent's Reclaimable cache. Must succeed on the first try via synchronous
+// kernel reclaim.
+child_reclaim_peer :: proc "contextless" (ctx: ^system.Context) -> ! {
+	sync_mem := ctx.handles[5]
+	sync_ptr, map_st := system.memory_map(sync_mem, {.Write})
+	if map_st != .Succeeded {
+		system.stop(.Failed)
+	}
+	sync_word := (^u32)(sync_ptr)
+	for intrinsics.atomic_load(sync_word) == 0 {
+		system.word_wait(sync_word, 0)
+	}
+	arena_b, mem_st := system.memory_create(2048, flags = {.Uncommitted})
+	if mem_st != .Succeeded {
+		intrinsics.atomic_store(sync_word, 3)
+		system.word_wake(sync_word, 1)
+		system.stop(.Failed)
+	}
+	req := [1]op.Page_Range{{first = 0, page_count = 1900}}
+	changed, c_st := system.memory_commit(arena_b, req[:])
+	system.close(arena_b)
+	if c_st == .Succeeded && changed == 1900 {
+		intrinsics.atomic_store(sync_word, 2)
+		system.word_wake(sync_word, 1)
+		system.stop(.Done)
+	}
+	intrinsics.atomic_store(sync_word, 3)
+	system.word_wake(sync_word, 1)
+	system.stop(.Failed)
+}
+
+// Two-process synchronous reclaim test: Process A (this process) fills a
+// shared container with Reclaimable cache pages, verifies Handle_Give is
+// refused while reclaimable, then lets Process B commit 1900 pages in one
+// Memory_Commit call (succeeding on first try) and observes Discarded on Pin.
+reclaim_across_processes :: proc "contextless" (ctx: ^system.Context) {
+	image_size := ctx.values[system.GRANT_VALUE_IMAGE_SIZE]
+	img_addr, img_st := system.memory_map(ctx.handles[system.GRANT_IMAGE], {})
+	if img_st != .Succeeded {
+		fail("reclaim: no boot image")
+		return
+	}
+	defer system.memory_unmap(img_addr)
+	image := ([^]u8)(img_addr)[:image_size]
+
+	RECLAIM_CONTAINER :: u64(3072)
+	container, ct_st := system.budget_create({pages = RECLAIM_CONTAINER, limit_pages = RECLAIM_CONTAINER, processes = 1, threads = 1, processor = 100_000, log_records = 10})
+	if ct_st != .Succeeded {
+		fail("reclaim: container budget refused")
+		return
+	}
+	defer system.close(container)
+	cache_budget, cb_st := system.budget_create({pages = 64, limit_pages = RECLAIM_CONTAINER}, from = container)
+	if cb_st != .Succeeded {
+		fail("reclaim: cache budget refused")
+		return
+	}
+	defer system.close(cache_budget)
+	sync_mem, sm_st := system.memory_create(1)
+	if sm_st != .Succeeded {
+		fail("reclaim: sync memory refused")
+		return
+	}
+	defer system.close(sync_mem)
+	sync_ptr, sp_st := system.memory_map(sync_mem, {.Write})
+	if sp_st != .Succeeded {
+		fail("reclaim: sync map refused")
+		return
+	}
+	defer system.memory_unmap(sync_ptr)
+	sync_word := (^u32)(sync_ptr)
+	intrinsics.atomic_store(sync_word, 0)
+
+	grants: [op.CONTEXT_HANDLES]system.Grant
+	grants[5] = {handle = sync_mem, rights = {.Read, .Write}}
+	values: [op.CONTEXT_VALUES]u64
+	values[VALUE_ROLE] = 7
+	child_proc, start_st := system.process_start(
+		system.image_find(image, "address_space"),
+		"address_space reclaim",
+		grants,
+		random.values_with_seed(&process_generator, values),
+		{pages = 2048, limit_pages = RECLAIM_CONTAINER, processes = 1, threads = 1, processor = 100_000, log_records = 10},
+		source = {image = image},
+		from_budget = container,
+	)
+	if start_st != .Succeeded {
+		fail("reclaim: child process did not start")
+		return
+	}
+	defer system.close(child_proc)
+
+	cache_a, ca_st := system.memory_create(1024, cache_budget, flags = {.Uncommitted})
+	if ca_st != .Succeeded {
+		fail("reclaim: cache object refused")
+		return
+	}
+	defer system.close(cache_a)
+	cache_ptr, cm_st := system.memory_map(cache_a, {.Write})
+	if cm_st != .Succeeded {
+		fail("reclaim: cache map refused")
+		return
+	}
+	defer system.memory_unmap(cache_ptr)
+
+	meta := op.memory_cost(1024) - 1024
+	fill_pages := (64 - meta) + (RECLAIM_CONTAINER - 2048 - 64)
+	full_range := [1]op.Page_Range{{first = 0, page_count = fill_pages}}
+	committed, com_st := system.memory_commit(cache_a, full_range[:], cache_budget)
+	if com_st != .Succeeded || committed != fill_pages {
+		fail("reclaim: parent cache commit failed")
+		return
+	}
+	words := ([^]u64)(cache_ptr)
+	words[0] = 0x1234_5678_9ABC_DEF0
+	words[(fill_pages - 1) * (system.PAGE_SIZE / size_of(u64))] = 0xFEDC_BA98_7654_3210
+	marked, mark_st := system.memory_reclaimable(cache_a, full_range[:])
+	if mark_st != .Succeeded || marked != fill_pages {
+		fail("reclaim: parent mark reclaimable failed")
+		return
+	}
+	// Handle_Give of a memory object with reclaimable pages must be refused.
+	_, give_st := system.give(child_proc, cache_a, {.Read})
+	if give_st != .Wrong_State {
+		fail("reclaim: Handle_Give allowed a reclaimable object")
+		return
+	}
+
+	intrinsics.atomic_store(sync_word, 1)
+	system.word_wake(sync_word, 1)
+	for deadline := system.time() + system.TEST_HANG_BOUND_MILLISECONDS; system.time() < deadline; {
+		state, _, _ := system.process_state(child_proc)
+		if state == .Stopped {
+			break
+		}
+		system.sleep(system.time() + 10)
+	}
+	if intrinsics.atomic_load(sync_word) != 2 {
+		fail("reclaim: peer process did not commit on first try")
+		return
+	}
+	intact, discarded, pin_st := system.memory_pin(cache_a, full_range[:])
+	if pin_st != .Succeeded || discarded == 0 || intact + discarded != fill_pages {
+		fail("reclaim: parent Pin did not observe discarded pages")
+		return
+	}
+}
+
 // Random reads over one object of 64 MiB: through large pages, then
 // through pages of 4 KiB.
 reads :: proc "contextless" (base: [^]u64) -> u64 {
@@ -1601,6 +1751,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if ctx.values[VALUE_ROLE] == 6 {
 		child_stop_by_own_handle(ctx)
 	}
+	if ctx.values[VALUE_ROLE] == 7 {
+		child_reclaim_peer(ctx)
+	}
 	random.generator_from_context(&process_generator, ctx)
 	window, ok := display.open(ctx, WIDTH, HEIGHT, "address_space")
 	if !ok {
@@ -1625,6 +1778,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	refuse()
 	edge_cases(ctx)
 	delegation(ctx)
+	reclaim_across_processes(ctx)
 	addresses_reused()
 	system.log_fact(.Info, Addresses_Reused{pages_after_last = reuse_pages_last, pages_after_first = reuse_pages_first})
 	page_tables_return()
