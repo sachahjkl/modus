@@ -193,3 +193,10 @@ Remote_Cache_Published :: struct {
 	objects_skipped:  u64,
 	bytes_uploaded:   u64,
 }
+
+// The entry name table moved past its inline capacity onto its arena tier.
+@(log_fact = "recipes: entry name table arena grew to {capacity} slots ({names_in_arena} names in arena)")
+Entry_Names_Arena_Grew :: struct {
+	capacity:       u64,
+	names_in_arena: u64,
+}

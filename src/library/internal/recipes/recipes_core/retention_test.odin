@@ -420,3 +420,52 @@ builder_output_block_limit_reserves_parent_headroom :: proc(t: ^testing.T) {
 	testing.expect_value(t, builder_output_block_limit(10, 32, 10), u64(10))
 	testing.expect_value(t, builder_output_block_limit(100, 32, 10), u64(22))
 }
+
+// A stored recipe object using Output_Entry builder and inputs (including more
+// than ENTRY_NAMES_INLINE distinct entry names) must decode during retention
+// and keep its live Blob inputs from being swept.
+@(test)
+retention_keeps_inputs_of_stored_output_entry_recipe :: proc(t: ^testing.T) {
+	test := retention_test_make()
+	defer retention_test_end(test)
+
+	live_src := transmute([]u8)string("live source payload kept by output-entry recipe")
+	live_hash := blake3.hash(live_src)
+	live_name := pr.blob_object_name(live_hash)
+	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&live_name), live_src) == .Ok)
+
+	orphan_src := transmute([]u8)string("unreferenced orphan payload")
+	orphan_hash := blake3.hash(orphan_src)
+	orphan_name := pr.blob_object_name(orphan_hash)
+	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&orphan_name), orphan_src) == .Ok)
+
+	enc_names := new(pr.Entry_Name_Table, context.temp_allocator)
+	enc_names.arena = make([]pr.Entry_Name, pr.RING_ENTRY_NAMES_MOST - pr.ENTRY_NAMES_INLINE, context.temp_allocator)
+	spec := new(pr.Recipe_Spec, context.temp_allocator)
+	spec.entry_names = enc_names
+	testing.expect_value(t, pr.recipe_builder_set(spec, blake3.hash([]u8{'b'}), "builder_entry"), pr.Recipe_Refusal.None)
+	spec.output_kind = .Tree
+	spec.inputs[0], _ = pr.recipe_input_make("src", .Blob, live_hash)
+	// Add 5 distinct output-entry inputs so decoding crosses ENTRY_NAMES_INLINE (4).
+	entry_names := [5]string{"e0", "e1", "e2", "e3", "e4"}
+	in_names := [5]string{"dep0", "dep1", "dep2", "dep3", "dep4"}
+	for ename, idx in entry_names {
+		in_rec, r := pr.recipe_entry_input_make(enc_names, in_names[idx], blake3.hash([]u8{u8('d' + idx)}), ename)
+		testing.expect_value(t, r, pr.Recipe_Refusal.None)
+		spec.inputs[1 + idx] = in_rec
+	}
+	spec.input_count = 6
+	rhash, hr := pr.recipe_hash(spec)
+	testing.expect_value(t, hr, pr.Recipe_Refusal.None)
+
+	encoded := make([]u8, pr.MAX_RECIPE_OBJECT_BYTES, context.temp_allocator)
+	written, er := pr.recipe_object_encode(spec, encoded)
+	testing.expect_value(t, er, pr.Recipe_Refusal.None)
+	rec_name := pr.recipe_object_name(rhash)
+	assert(pr.private_store_write(&test.state.store, pr.private_object_name_text(&rec_name), encoded[:written]) == .Ok)
+
+	res := retention_collect(test.state, test.registry, nil, test.workspace)
+	testing.expect_value(t, res.refusal, Retention_Refusal.None)
+	testing.expect(t, has_blob(test, live_hash), "live input of output-entry recipe was kept")
+	testing.expect(t, !has_blob(test, orphan_hash), "orphan blob was removed")
+}

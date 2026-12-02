@@ -183,14 +183,12 @@ declaration_cycle_detection :: proc(t: ^testing.T) {
 	// Cross-declaration cycle: the lexicon of each tree is the other.
 	ha, ha_lit := hash_literal_of("decl_a")
 	hb, hb_lit := hash_literal_of("decl_b")
-	hash_entries := [2]declaration_eval.Bundle_Input_Entry {
-		{kind = .Tree_File, hash = ha, path = "lexicon.lex", content = strings.concatenate({"declaration(", hb_lit, ")"}, context.temp_allocator)},
-		{kind = .Tree_File, hash = hb, path = "lexicon.lex", content = strings.concatenate({"declaration(", ha_lit, ")"}, context.temp_allocator)},
-	}
-	written, berr = declaration_eval.bundle_write(bundle_buf[:], hash_entries[:])
-	testing.expect_value(t, berr, declaration_eval.Bundle_Refusal.None)
-	bundle_slice = bundle_buf[:written]
-	cfg.loader = bundle_loader(&bundle_slice)
+	// Two trees keyed by words: content-addressed trees cannot name each
+	// other, and the evaluator stops such a source anyway.
+	cross := test_tree_source_make()
+	test_tree_put(cross, ha, {{path = "lexicon.lex", content = strings.concatenate({"declaration(", hb_lit, ")"}, context.temp_allocator)}})
+	test_tree_put(cross, hb, {{path = "lexicon.lex", content = strings.concatenate({"declaration(", ha_lit, ")"}, context.temp_allocator)}})
+	cfg.loader = test_tree_loader(cross)
 
 	res = declaration_evaluate(ws, strings.concatenate({"declaration(", ha_lit, ")"}, context.temp_allocator), "", cfg)
 	testing.expect(t, !res.ok)
@@ -421,21 +419,22 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 
 	// Pack pins.lex and wren declaration into a read-only contract bundle.
 	bundle_buf: [8192]u8
-	entries := [2]declaration_eval.Bundle_Input_Entry {
+	entries := [1]declaration_eval.Bundle_Input_Entry {
 		{kind = .File_Path, path = "pins.lex", content = pins_source},
-		{kind = .Tree_File, hash = wren_decl_hash, path = "lexicon.lex", content = wren_source},
 	}
 	b_written, b_err := declaration_eval.bundle_write(bundle_buf[:], entries[:], true, here_hash)
 	testing.expect_value(t, b_err, declaration_eval.Bundle_Refusal.None)
 	testing.expect_value(t, declaration_eval.bundle_validate(bundle_buf[:b_written]), declaration_eval.Bundle_Refusal.None)
-	bundle_slice := bundle_buf[:b_written]
+	wren_tree := test_tree_source_make()
+	wren_tree.bundle = bundle_buf[:b_written]
+	test_tree_put(wren_tree, wren_decl_hash, {{path = "lexicon.lex", content = wren_source}})
 
 	bindings := [2]Declaration_Binding {
 		{name = "toolset", kind = .Lex_Source, source = toolset_source},
 		{name = "keys", kind = .Lex_Source, source = keys_source},
 	}
 	cfg := Declaration_Config {
-		loader      = bundle_loader(&bundle_slice),
+		loader      = test_tree_loader(wren_tree),
 		bindings    = bindings[:],
 		has_here    = true,
 		here_hash   = here_hash,
@@ -529,14 +528,9 @@ a_declaration_is_read_from_a_tree :: proc(t: ^testing.T) {
 	here_hash, _ := hash_literal_of("the source tree of a lexicon")
 	_, module_lit := hash_literal_of("a module file")
 	declaration_source := "lexicon {\n  outputs = {\n    name = \"kernel\",\n  },\n}\n"
-	bundle_buf: [4096]u8
-	entries := [1]declaration_eval.Bundle_Input_Entry {
-		{kind = .Tree_File, hash = here_hash, path = "lexicon.lex", content = declaration_source},
-	}
-	written, bundle_refusal := declaration_eval.bundle_write(bundle_buf[:], entries[:], true, here_hash)
-	testing.expect_value(t, bundle_refusal, declaration_eval.Bundle_Refusal.None)
-	bundle_slice := bundle_buf[:written]
-	cfg := Declaration_Config{loader = bundle_loader(&bundle_slice), has_here = true, here_hash = here_hash, stack_bytes = DECL_TEST_STACK}
+	source := test_tree_source_make()
+	test_tree_put(source, here_hash, {{path = "lexicon.lex", content = declaration_source}})
+	cfg := Declaration_Config{loader = test_tree_loader(source), has_here = true, here_hash = here_hash, stack_bytes = DECL_TEST_STACK}
 
 	res := declaration_evaluate(ws, strings.concatenate({"declaration(module(", module_lit, ")).name"}, context.temp_allocator), "", cfg)
 	testing.expect(t, !res.ok && res.failure_kind == .Type_Error && res.detail == "declaration", "a module file is no declaration")

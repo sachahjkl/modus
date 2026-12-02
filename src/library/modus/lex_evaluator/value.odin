@@ -238,11 +238,16 @@ Record_Overlay :: struct {
 	flags:         u16,
 }
 
-// Lazy `recipe(builder, arguments)` value.
+// Lazy `recipe(builder, arguments)` value, or the output entry r.name of
+// a recipe r: the recipe hash and the entry name, which names the
+// computation and never its result (src/md/features/recipes.md, "An output
+// entry as an input").
 Recipe_Value :: struct {
-	recipe_hash:  blake3.Hash,
-	builder_hash: blake3.Hash,
-	arguments:    Value,
+	recipe_hash:   blake3.Hash,
+	builder_hash:  blake3.Hash,
+	builder_entry: string, // The entry name of the output of the builder recipe; empty for a module file.
+	entry_name:    string, // An output entry: the name of the file in the output of the recipe.
+	arguments:     Value,
 }
 
 // `follow(publisher, name)` value.

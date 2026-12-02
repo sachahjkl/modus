@@ -1757,6 +1757,15 @@ cache_server_serve :: proc(options: Cache_Serve_Options) -> bool {
 	return true
 }
 
+// temp_entry_name_table allocates a temp-backed Entry_Name_Table sized to
+// hold every distinct entry name a single Recipe_Spec can carry.
+@(private)
+temp_entry_name_table :: proc() -> ^plans_recipes.Entry_Name_Table {
+	table := new(plans_recipes.Entry_Name_Table, context.temp_allocator)
+	table.arena = make([]plans_recipes.Entry_Name, plans_recipes.RING_ENTRY_NAMES_MOST - plans_recipes.ENTRY_NAMES_INLINE, context.temp_allocator)
+	return table
+}
+
 // recipe_object_index keeps a copy of a blob that is a recipe object under
 // its recipe hash. A blob that does not start with the magic is not tried.
 recipe_object_index :: proc(server: ^Cache_Server, payload: []u8) {
@@ -1764,6 +1773,7 @@ recipe_object_index :: proc(server: ^Cache_Server, payload: []u8) {
 		return
 	}
 	spec := new(plans_recipes.Recipe_Spec, context.temp_allocator)
+	spec.entry_names = temp_entry_name_table()
 	recipe_digest, refusal := plans_recipes.recipe_object_decode(payload, spec)
 	if refusal != .None {
 		return

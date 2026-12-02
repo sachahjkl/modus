@@ -74,7 +74,7 @@ Cache_Lookup_Proc :: #type proc "contextless" (
 // returns the verified realisation record and output byte length.
 Cache_Fetch_Proc :: #type proc "contextless" (
 	state: ^Recipes_State,
-	spec: ^pr.Recipe_Spec,
+	expected_kind: object_cache.Cache_Object_Kind,
 	recipe_hash: blake3.Hash,
 	policy: object_cache.Substitution_Policy,
 	out_realisation: ^object_cache.Realisation_Record,
@@ -184,7 +184,7 @@ state_init :: proc "contextless" (state: ^Recipes_State, store: pr.Private_Store
 
 // realisation_head_persist writes only the realisation_<recipe_hash> record
 // when its output object has already been written and verified in state.store.
-@(private = "file")
+@(private)
 realisation_head_persist :: proc "contextless" (state: ^Recipes_State, record: ^object_cache.Realisation_Record, origin: Provenance_Origin, output_length: u64) -> pr.Recipe_Refusal {
 	written, refusal := pr.encode_realisation_object(record, u64(origin), output_length, state.store_head[:])
 	if refusal != .None {
@@ -296,7 +296,7 @@ stored_output_read :: proc "contextless" (state: ^Recipes_State, name: string, l
 // realisation_recall reads the realisation of recipe_hash from the private
 // store into the index: found is false when the store holds none. A
 // realisation that does not decode is Store_Damaged.
-@(private = "file")
+@(private)
 realisation_recall :: proc "contextless" (state: ^Recipes_State, recipe_hash: blake3.Hash, expected_kind: object_cache.Cache_Object_Kind) -> (found: bool, refusal: pr.Recipe_Refusal) {
 	name := pr.realisation_object_name(recipe_hash)
 	bytes, status := pr.private_store_read(&state.store, pr.private_object_name_text(&name), state.store_head[:])
@@ -372,7 +372,7 @@ find_local_realisation :: proc "contextless" (state: ^Recipes_State, recipe_hash
 
 // store_local_object puts an output of the store in the index: a free
 // entry, or the entry used least recently, which the index forgets.
-@(private = "file")
+@(private)
 store_local_object :: proc "contextless" (state: ^Recipes_State, hash: blake3.Hash, kind: object_cache.Cache_Object_Kind, length: u64) {
 	if existing := find_local_object(state, hash); existing != nil {
 		existing.kind, existing.length = kind, length
@@ -393,7 +393,7 @@ store_local_object :: proc "contextless" (state: ^Recipes_State, hash: blake3.Ha
 
 // store_local_realisation puts a realisation in the index, as
 // store_local_object puts an output.
-@(private = "file")
+@(private)
 store_local_realisation :: proc "contextless" (
 	state: ^Recipes_State,
 	record: object_cache.Realisation_Record,
@@ -761,7 +761,7 @@ build_recipe :: proc "contextless" (
 		} else if state.remote_cache_fetch != nil {
 			remote_real: object_cache.Realisation_Record
 			remote_length: u64 = 0
-			found, fetch_refusal := state.remote_cache_fetch(state, spec, rhash, effective_policy, &remote_real, &remote_length, state.remote_cache_user)
+			found, fetch_refusal := state.remote_cache_fetch(state, expected_kind, rhash, effective_policy, &remote_real, &remote_length, state.remote_cache_user)
 			if fetch_refusal != .None {
 				if fetch_refusal != .Untrusted_Realisation || checked_mode == .Cache_Only || checked_mode == .Verify {
 					state.counters.total_refusals += 1
@@ -832,6 +832,12 @@ build_recipe :: proc "contextless" (
 		state.counters.total_refusals += 1
 		result.outcome = .Refused
 		result.refusal = sb_refusal
+		return result
+	}
+	if entry_refusal := sandbox_entries_realise(state, spec, sandbox, effective_policy); entry_refusal != .None {
+		state.counters.total_refusals += 1
+		result.outcome = .Refused
+		result.refusal = entry_refusal
 		return result
 	}
 	if check_sb := pr.builder_sandbox_validate(sandbox); check_sb != .None {

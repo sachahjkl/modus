@@ -216,27 +216,12 @@ collatz_cache_prepare :: proc() -> (fixture: ^Collatz_Cache_Fixture, ok: bool) {
 		fixture = nil
 	}
 
-	catalog_bytes, catalog_ok := foundation.read_file(build.CATALOG_FILE)
-	if !catalog_ok {
-		fmt.eprintln("modustool: collatz_cache: cannot read catalog.lex")
-		return nil, false
-	}
-	catalog_lex := string(catalog_bytes)
-
-	collatz_objs, collatz_trees, collatz_here := tutorial_read_lexicon_tree(COLLATZ_LEXICON_DIR) or_return
+	// The collatz store names the lexicon of this source as its input modus.
+	collatz_objs, collatz_trees, _ := tutorial_read_lexicon_tree(COLLATZ_LEXICON_DIR) or_return
 	defer tutorial_free_lexicon_tree(collatz_objs, collatz_trees)
-
-	lexicon_lex_bytes, lex_err := os.read_entire_file(COLLATZ_LEXICON_DIR + "/lexicon.lex", context.temp_allocator)
-	if lex_err != nil {
-		fmt.eprintfln("modustool: collatz_cache: cannot read %s/lexicon.lex: %v", COLLATZ_LEXICON_DIR, lex_err)
-		return nil, false
-	}
-	pins_lex_bytes, pins_err := os.read_entire_file(COLLATZ_LEXICON_DIR + "/pins.lex", context.temp_allocator)
-	if pins_err != nil {
-		fmt.eprintfln("modustool: collatz_cache: cannot read %s/pins.lex: %v", COLLATZ_LEXICON_DIR, pins_err)
-		return nil, false
-	}
-	collatz_recipe := tutorial_evaluate_lexicon_recipe(string(lexicon_lex_bytes), string(pins_lex_bytes), collatz_here, catalog_lex) or_return
+	lexicon_lex, pins_lex := tutorial_objects_on_this_source(collatz_objs) or_return
+	collatz_here := tutorial_tree_hash_of(collatz_objs, collatz_trees) or_return
+	collatz_recipe := tutorial_evaluate_lexicon_recipe(lexicon_lex, pins_lex, collatz_here) or_return
 
 	stores := [?]build.Data_Disk_Store{
 		{name = "collatz", limit = COLLATZ_LEXICON_STORE_BLOCKS, objects = collatz_objs, trees = collatz_trees},

@@ -12,6 +12,7 @@ import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
 import "modus:contract/plans_recipes"
 import "modus:contract/text_encoding"
+import "modus:contract/tree_hash"
 import "modus:hash_table"
 import "modus:lex_parser"
 
@@ -101,12 +102,14 @@ DECLARATION_BINDING_CAPACITY :: 32
 DECLARATION_RECORD_FIELDS_LIMIT :: 1024
 
 // Caller-supplied pure loader: a file of the folder of the declaration
-// (`import(path)` at the root, its pins.lex), and a file of a tree that the
-// evaluation reaches (its lexicon.lex, its pins.lex and its imports).
+// (`import(path)` at the root, its pins.lex), and an object of a tree that
+// the evaluation reaches by its hash: the node of a tree (kind Tree) or a
+// file (kind Object). The evaluator walks a path through the nodes
+// (tree_source.odin), so a file is in a tree only when its nodes name it.
 Declaration_Loader :: struct {
-	data:           rawptr,
-	load_path:      proc "contextless" (data: rawptr, path: string) -> (source: string, found: bool),
-	load_tree_file: proc "contextless" (data: rawptr, tree: blake3.Hash, path: string) -> (source: string, lookup: declaration_eval.Tree_File_Lookup),
+	data:        rawptr,
+	load_path:   proc "contextless" (data: rawptr, path: string) -> (source: string, found: bool),
+	load_object: proc "contextless" (data: rawptr, kind: tree_hash.Tree_Entry_Kind, hash: blake3.Hash) -> (bytes: []u8, found: bool),
 }
 
 // One pre-bound top-level name for a declaration evaluation.
@@ -213,6 +216,9 @@ Declaration_Workspace :: struct {
 	input_value_count:   int,
 	input_sources:       []u32, // The records that a source function made.
 	input_source_count:  int,
+	overrides:           []Override_Entry, // The input overrides of the declarations, each list in order.
+	override_count:      int,
+	tree_absent:         blake3.Hash, // The object that the last walk of a tree did not find in the source.
 	exhausted:           Declaration_Pool,
 	nodes_used:          int,
 	extra_used:          int,
@@ -234,6 +240,9 @@ Declaration_Workspace :: struct {
 	host_failure_place:  lex_parser.Place,
 	recipe_arguments:    [plans_recipes.MAX_RECIPE_ARGUMENT_VALUE_BYTES]u8,
 	recipe_spec:         plans_recipes.Recipe_Spec,
+	// The entry names of the recipes of one evaluation; the names past the
+	// inline capacity go to the text arena (decl_entry_names_grow).
+	entry_names:         plans_recipes.Entry_Name_Table,
 	compile_cache:       ^Query_Cache,
 	dep_data:            rawptr,
 	on_shape_dep:        proc "contextless" (data: rawptr, import_owner: int, shape_hash: u64),
@@ -382,6 +391,7 @@ declaration_workspace_bytes :: proc "contextless" (pools: Declaration_Pools) -> 
 	at = align_up(at, l.max_chunks * size_of(i16))
 	at = align_up(at, l.max_tagged * size_of(Input_Value_Entry))
 	at = align_up(at, l.max_tagged * size_of(u32))
+	at = align_up(at, l.max_tagged * size_of(Override_Entry))
 	// Interner
 	at = align_up(at, l.sym_slots * size_of(u8))
 	at = align_up(at, l.sym_slots * size_of(u32))
@@ -471,6 +481,7 @@ declaration_workspace_carve :: proc "contextless" (ws: ^Declaration_Workspace, m
 	ws.chunk_declarations = carve_slice(i16, base, &at, l.max_chunks)
 	ws.input_values = carve_slice(Input_Value_Entry, base, &at, l.max_tagged)
 	ws.input_sources = carve_slice(u32, base, &at, l.max_tagged)
+	ws.overrides = carve_slice(Override_Entry, base, &at, l.max_tagged)
 
 	ictrl := carve_slice(u8, base, &at, l.sym_slots)
 	irefs := carve_slice(u32, base, &at, l.sym_slots)
@@ -557,9 +568,15 @@ bundle_loader :: proc "contextless" (bundle: ^[]u8) -> Declaration_Loader {
 			b := (^[]u8)(data)^
 			return declaration_eval.bundle_lookup_path(b, path)
 		},
-		load_tree_file = proc "contextless" (data: rawptr, tree: blake3.Hash, path: string) -> (string, declaration_eval.Tree_File_Lookup) {
+		load_object = proc "contextless" (data: rawptr, kind: tree_hash.Tree_Entry_Kind, hash: blake3.Hash) -> ([]u8, bool) {
 			b := (^[]u8)(data)^
-			return declaration_eval.bundle_lookup_tree_file(b, tree, path)
+			switch kind {
+			case .Tree, .Part:
+				return declaration_eval.bundle_lookup_object(b, .Tree_Node, hash)
+			case .Object:
+				return declaration_eval.bundle_lookup_object(b, .Blob, hash)
+			}
+			return nil, false
 		},
 	}
 }
@@ -578,6 +595,9 @@ declaration_evaluate :: proc "contextless" (ws: ^Declaration_Workspace, source: 
 	ws.declaration_count = 0
 	ws.input_value_count = 0
 	ws.input_source_count = 0
+	ws.override_count = 0
+	ws.entry_names = {grow = decl_entry_names_grow, grow_data = ws}
+	ws.recipe_spec.entry_names = &ws.entry_names
 	for &item in ws.chunk_declarations {
 		item = NO_DECLARATION
 	}
@@ -627,6 +647,7 @@ declaration_evaluate :: proc "contextless" (ws: ^Declaration_Workspace, source: 
 	ws.evaluation.on_record_field = ws.on_record_field
 	ws.evaluation.on_record_whole = ws.on_record_whole
 	ws.evaluation.missing_field = decl_missing_field
+	ws.evaluation.reference_with = decl_reference_with
 	if len(ws.declarations) == 0 {
 		return {failure_kind = .Pool_Exhausted, detail = "declarations"}
 	}
@@ -834,11 +855,16 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 			return .Unserializable_Value
 		}
 		rec := ws.evaluation.recipes[idx]
+		if len(rec.entry_name) > 0 {
+			declaration_eval.output_write_entry_ref(writer, rec.recipe_hash, rec.entry_name)
+			return .None
+		}
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Recipe_Ref))
 		rh := rec.recipe_hash
 		bh := rec.builder_hash
 		declaration_eval.output_write_bytes(writer, rh[:])
 		declaration_eval.output_write_bytes(writer, bh[:])
+		declaration_eval.output_write_string(writer, rec.builder_entry)
 		return serialize_value_into(ws, writer, rec.arguments, depth + 1)
 	case .List:
 		items := list_items_of(&ws.evaluation, value)
@@ -854,8 +880,7 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		// An input value is written as its reference, never as the forced
 		// outputs of its lexicon, which can hold functions.
 		if referenced := decl_reference_of_value(ws, value); referenced >= 0 {
-			declaration_eval.output_write_declaration_ref(writer, ws.declarations[referenced].tree)
-			return .None
+			return decl_reference_serialize(ws, writer, referenced, depth)
 		}
 		// Record_Shape fields are ALREADY sorted in strict ascending UTF-8 byte
 		// order: zero runtime sorting, zero static field-count cap!
@@ -989,6 +1014,7 @@ decl_result_from_refusal :: proc "contextless" (ws: ^Declaration_Workspace) -> D
 				SPLIT_NAME, JOIN_TEXT_NAME, STARTS_WITH_NAME, ENDS_WITH_NAME, CONTAINS_NAME, REPLACE_TEXT_NAME,
 				"module", "recipe", "plan", "lexicon", "import", "declaration", "here", "follow", "store",
 				"github", "git", "archive", "github_release", "inputs",
+				"subtree", "entries", "field", "module_build",
 			}) {
 				console_language.nearest_name_offer(&nearest, std_name)
 			}
@@ -1255,6 +1281,22 @@ decl_host_command_find :: proc "contextless" (data: rawptr, name: string) -> (si
 		signature = {parameter_count = 1, untyped = true}
 		signature.names[0] = "hash"
 		return signature, true
+	case "subtree":
+		signature = {parameter_count = 2, untyped = true}
+		signature.names[0], signature.names[1] = "tree", "path"
+		return signature, true
+	case "entries":
+		signature = {parameter_count = 1, untyped = true}
+		signature.names[0] = "tree"
+		return signature, true
+	case "field":
+		signature = {parameter_count = 2, untyped = true}
+		signature.names[0], signature.names[1] = "record", "name"
+		return signature, true
+	case "module_build":
+		signature = {parameter_count = 1, untyped = true}
+		signature.names[0] = "arguments"
+		return signature, true
 	case INPUT_VALUE_COMMAND:
 		if _, allowed := decl_input_value_allowed(ws, ws.evaluation.host_chunk); allowed {
 			signature = {parameter_count = 1, untyped = true}
@@ -1466,50 +1508,89 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			decl_host_fail(ws, .Type_Error, "recipe", {})
 			return {}, false
 		}
+		// The builder is a module file, or the output entry of a recipe.
 		builder_vm := arguments[0].vm_value
-		builder_hash, builder_ok := hash_of(&ws.evaluation, builder_vm)
-		if !builder_ok || builder_vm.kind != .Module_Ref {
+		builder_hash: blake3.Hash
+		builder_entry: string
+		switch builder_vm.kind {
+		case .Module_Ref:
+			hash, hash_ok := hash_of(&ws.evaluation, builder_vm)
+			if !hash_ok {
+				decl_host_fail(ws, .Type_Error, "recipe", {})
+				return {}, false
+			}
+			builder_hash = hash
+		case .Recipe_Ref:
+			builder := ws.evaluation.recipes[int(builder_vm.data)]
+			if len(builder.entry_name) == 0 {
+				decl_host_fail(ws, .Type_Error, "recipe", {})
+				return {}, false
+			}
+			builder_hash, builder_entry = builder.recipe_hash, builder.entry_name
+		case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set:
 			decl_host_fail(ws, .Type_Error, "recipe", {})
 			return {}, false
 		}
-		if ws.evaluation.recipe_count >= len(ws.evaluation.recipes) {
-			decl_host_fail(ws, .Pool_Exhausted, "recipe", {})
+		return decl_recipe_make(ws, "recipe", builder_hash, builder_entry, arguments[1])
+
+	case "module_build":
+		if len(arguments) != 1 || !is_lazy_record(arguments[0].vm_value.kind) {
+			decl_host_fail(ws, .Type_Error, "module_build", {})
 			return {}, false
 		}
-		args_vm, aok := host_to_value(&ws.evaluation, arguments[1])
-		if !aok {
-			decl_host_fail(ws, .Pool_Exhausted, "recipe", {})
+		return decl_recipe_make(ws, "module_build", plans_recipes.module_builder_hash(), "", arguments[0])
+
+	case "subtree":
+		if len(arguments) != 2 || arguments[0].kind != .Tree_Ref || arguments[1].kind != .Text {
+			decl_host_fail(ws, .Type_Error, "subtree", {})
 			return {}, false
 		}
-		a_writer := declaration_eval.Output_Writer{buffer = ws.recipe_arguments[:]}
-		ser_err := serialize_value_into(ws, &a_writer, args_vm, 0)
-		if ser_err != .None {
-			if !refused(&ws.evaluation) && ws.host_failure_kind == .None {
-				decl_host_fail(ws, ser_err, "recipe", {})
-			}
+		tree, tree_ok := hash_of(&ws.evaluation, arguments[0].vm_value)
+		if !tree_ok {
+			decl_host_fail(ws, .Type_Error, "subtree", {})
 			return {}, false
 		}
-		if a_writer.overflow {
-			decl_host_fail(ws, .Recipe_Refused, plans_recipes.recipe_refusal_words[.Arguments_Too_Large], {})
+		found := tree_path_find(ws.loader, tree, arguments[1].text)
+		switch found.lookup {
+		case .Found:
+		case .Tree_Absent:
+			decl_host_fail(ws, .Tree_Absent, decl_hash_text(ws, found.absent), {})
+			return {}, false
+		case .File_Absent:
+			decl_host_fail(ws, .Import_Not_Found, arguments[1].text, {})
 			return {}, false
 		}
-		if refusal := plans_recipes.recipe_spec_of_arguments(builder_hash, ws.recipe_arguments[:a_writer.written], &ws.recipe_spec); refusal != .None {
-			decl_host_fail(ws, .Recipe_Refused, plans_recipes.recipe_refusal_words[refusal], {})
+		// A folder is a tree input; a file is no tree.
+		if found.kind != .Tree {
+			decl_host_fail(ws, .Type_Error, arguments[1].text, {})
 			return {}, false
 		}
-		recipe_hash, hash_refusal := plans_recipes.recipe_hash(&ws.recipe_spec)
-		if hash_refusal != .None {
-			decl_host_fail(ws, .Recipe_Refused, plans_recipes.recipe_refusal_words[hash_refusal], {})
+		idx, iok := hash_intern(&ws.evaluation, found.hash)
+		if !iok {
+			decl_host_fail(ws, .Pool_Exhausted, "subtree", {})
 			return {}, false
 		}
-		idx := ws.evaluation.recipe_count
-		ws.evaluation.recipes[idx] = {
-			recipe_hash  = recipe_hash,
-			builder_hash = builder_hash,
-			arguments    = args_vm,
+		return value_to_host(&ws.evaluation, {kind = .Tree_Ref, meta = idx}), true
+
+	case "entries":
+		if len(arguments) != 1 || arguments[0].kind != .Tree_Ref {
+			decl_host_fail(ws, .Type_Error, "entries", {})
+			return {}, false
 		}
-		ws.evaluation.recipe_count += 1
-		return value_to_host(&ws.evaluation, {kind = .Recipe_Ref, data = u64(idx)}), true
+		tree, tree_ok := hash_of(&ws.evaluation, arguments[0].vm_value)
+		if !tree_ok {
+			decl_host_fail(ws, .Type_Error, "entries", {})
+			return {}, false
+		}
+		return decl_entries_list(ws, tree)
+
+	case "field":
+		if len(arguments) != 2 || !is_lazy_record(arguments[0].vm_value.kind) || arguments[1].kind != .Text {
+			decl_host_fail(ws, .Type_Error, "field", {})
+			return {}, false
+		}
+		v := field_force(&ws.evaluation, arguments[0].vm_value, arguments[1].text, ws.evaluation.host_chunk) or_return
+		return value_to_host(&ws.evaluation, v), true
 
 	case "import":
 		if len(arguments) != 1 || arguments[0].kind != .Text {
@@ -1530,7 +1611,12 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			tree = ws.declarations[declaration].tree
 		}
 		v, lookup := decl_file_load(ws, in_tree, tree, path, declaration)
-		if lookup != .Found {
+		switch lookup {
+		case .Found:
+		case .Tree_Absent:
+			decl_host_fail(ws, .Tree_Absent, decl_hash_text(ws, ws.tree_absent), {})
+			return {}, false
+		case .File_Absent:
 			decl_host_fail(ws, .Import_Not_Found, path, {})
 			return {}, false
 		}
@@ -1606,6 +1692,207 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 
 	decl_host_fail(ws, .Unknown_Command, name, {})
 	return {}, false
+}
+
+// decl_recipe_make gives the recipe of builder, a module file or the entry
+// builder_entry of the output of a recipe, over the value arguments: the
+// one conversion of the contract, so the hash that the evaluator gives is
+// the hash under which the service builds it.
+@(private)
+decl_recipe_make :: proc "contextless" (ws: ^Declaration_Workspace, name: string, builder_hash: blake3.Hash, builder_entry: string, arguments: Host_Value) -> (value: Host_Value, ok: bool) {
+	if ws.evaluation.recipe_count >= len(ws.evaluation.recipes) {
+		ws.exhausted = .Nodes
+		decl_host_fail(ws, .Pool_Exhausted, name, {})
+		return {}, false
+	}
+	args_vm, aok := host_to_value(&ws.evaluation, arguments)
+	if !aok {
+		decl_host_fail(ws, .Pool_Exhausted, name, {})
+		return {}, false
+	}
+	// A field of the arguments can make another recipe, the recipe of an
+	// import: each is made before this one writes its arguments, so the one
+	// buffer of the arguments holds one recipe at a time.
+	if !decl_force_whole(ws, args_vm, 0) {
+		if !refused(&ws.evaluation) && ws.host_failure_kind == .None {
+			decl_host_fail(ws, .Depth_Bound_Reached, name, {})
+		}
+		return {}, false
+	}
+	a_writer := declaration_eval.Output_Writer{buffer = ws.recipe_arguments[:]}
+	ser_err := serialize_value_into(ws, &a_writer, args_vm, 0)
+	if ser_err != .None {
+		if !refused(&ws.evaluation) && ws.host_failure_kind == .None {
+			decl_host_fail(ws, ser_err, name, {})
+		}
+		return {}, false
+	}
+	if a_writer.overflow {
+		decl_host_fail(ws, .Recipe_Refused, plans_recipes.recipe_refusal_words[.Arguments_Too_Large], {})
+		return {}, false
+	}
+	if refusal := plans_recipes.recipe_spec_of_arguments(builder_hash, builder_entry, ws.recipe_arguments[:a_writer.written], &ws.recipe_spec); refusal != .None {
+		decl_host_fail(ws, .Recipe_Refused, plans_recipes.recipe_refusal_words[refusal], {})
+		return {}, false
+	}
+	recipe_hash, hash_refusal := plans_recipes.recipe_hash(&ws.recipe_spec)
+	if hash_refusal != .None {
+		decl_host_fail(ws, .Recipe_Refused, plans_recipes.recipe_refusal_words[hash_refusal], {})
+		return {}, false
+	}
+	// The recipe of a module is forced once by each of its importers: one
+	// value for one hash keeps the pool to the count of the recipes.
+	for index in 0 ..< ws.evaluation.recipe_count {
+		known := &ws.evaluation.recipes[index]
+		if known.recipe_hash == recipe_hash && len(known.entry_name) == 0 {
+			return value_to_host(&ws.evaluation, {kind = .Recipe_Ref, data = u64(index)}), true
+		}
+	}
+	// Re-check pool capacity after decl_force_whole, which may have evaluated
+	// nested import recipes and incremented recipe_count.
+	if ws.evaluation.recipe_count >= len(ws.evaluation.recipes) {
+		ws.exhausted = .Nodes
+		decl_host_fail(ws, .Pool_Exhausted, name, {})
+		return {}, false
+	}
+	idx := ws.evaluation.recipe_count
+	ws.evaluation.recipes[idx] = {
+		recipe_hash   = recipe_hash,
+		builder_hash  = builder_hash,
+		builder_entry = builder_entry,
+		arguments     = args_vm,
+	}
+	ws.evaluation.recipe_count += 1
+	return value_to_host(&ws.evaluation, {kind = .Recipe_Ref, data = u64(idx)}), true
+}
+
+// decl_entry_names_grow is the arena tier of the entry names of an
+// evaluation: a new array in the text arena with the names before, so the
+// evaluation pays for the names that its recipes have.
+@(private)
+decl_entry_names_grow :: proc "contextless" (data: rawptr, current: []plans_recipes.Entry_Name, minimum: int) -> (grown: []plans_recipes.Entry_Name, ok: bool) {
+	ws := (^Declaration_Workspace)(data)
+	eval := &ws.evaluation
+	start := (eval.text_used + 7) &~ 7
+	bytes := minimum * size_of(plans_recipes.Entry_Name)
+	if minimum <= 0 || bytes > len(eval.text_arena) - start {
+		ws.exhausted = .Text
+		return nil, false
+	}
+	eval.text_used = start + bytes
+	grown = ([^]plans_recipes.Entry_Name)(&eval.text_arena[start])[:minimum]
+	copy(grown, current)
+	return grown, true
+}
+
+// decl_force_whole forces each field and each item of value, to the depth
+// of an output.
+@(private)
+decl_force_whole :: proc "contextless" (ws: ^Declaration_Workspace, value: Value, depth: int) -> bool {
+	if depth >= declaration_eval.OUTPUT_DEPTH_LIMIT {
+		return false
+	}
+	eval := &ws.evaluation
+	if value.kind == .List {
+		for item in list_items_of(eval, value) {
+			decl_force_whole(ws, item, depth + 1) or_return
+		}
+		return true
+	}
+	if !is_lazy_record(value.kind) || decl_reference_of_value(ws, value) >= 0 {
+		return true
+	}
+	shape_id, shape_ok := lazy_record_base_shape(eval, value)
+	if !shape_ok {
+		return true
+	}
+	shape := &eval.shapes[shape_id]
+	for index in 0 ..< int(shape.field_count) {
+		sym := eval.shape_fields[int(shape.fields_off) + index]
+		tref, found := lazy_record_lookup_thunk(eval, value, sym)
+		if !found {
+			continue
+		}
+		field := vm_force_thunk(eval, tref, 0, lex_parser.NO_NODE) or_return
+		decl_force_whole(ws, field, depth + 1) or_return
+	}
+	return true
+}
+
+// decl_entry_make gives the output entry name of the recipe at index.
+@(private)
+decl_entry_make :: proc "contextless" (ws: ^Declaration_Workspace, recipe: int, name: string) -> (value: Value, ok: bool) {
+	parent := ws.evaluation.recipes[recipe]
+	if len(parent.entry_name) > 0 || tree_hash.tree_name_validate(transmute([]u8)name) != .None || len(name) > plans_recipes.MAX_ENTRY_NAME_BYTES {
+		decl_host_fail(ws, .Field_Unknown, name, {})
+		return {}, false
+	}
+	for index in 0 ..< ws.evaluation.recipe_count {
+		known := &ws.evaluation.recipes[index]
+		if known.recipe_hash == parent.recipe_hash && known.entry_name == name {
+			return {kind = .Recipe_Ref, data = u64(index)}, true
+		}
+	}
+	if ws.evaluation.recipe_count >= len(ws.evaluation.recipes) {
+		ws.exhausted = .Nodes
+		decl_host_fail(ws, .Pool_Exhausted, name, {})
+		return {}, false
+	}
+	kept, kept_ok := text_arena_alloc(&ws.evaluation, name)
+	if !kept_ok {
+		ws.exhausted = .Text
+		decl_host_fail(ws, .Pool_Exhausted, name, {})
+		return {}, false
+	}
+	idx := ws.evaluation.recipe_count
+	ws.evaluation.recipes[idx] = {recipe_hash = parent.recipe_hash, entry_name = value_text(&ws.evaluation, kept)}
+	ws.evaluation.recipe_count += 1
+	return {kind = .Recipe_Ref, data = u64(idx)}, true
+}
+
+// decl_entries_list gives the names of the entries of the folder tree, in
+// the order of the names, as a list of Text.
+@(private)
+decl_entries_list :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.Hash) -> (value: Host_Value, ok: bool) {
+	Visit :: struct {
+		ws:    ^Declaration_Workspace,
+		first: int,
+		count: int,
+		full:  bool,
+	}
+	visit := Visit{ws = ws, first = ws.evaluation.list_item_count}
+	lookup, absent := tree_names_visit(ws.loader, tree, &visit, proc "contextless" (data: rawptr, name: string) -> bool {
+		visit := (^Visit)(data)
+		eval := &visit.ws.evaluation
+		if eval.list_item_count >= len(eval.list_items) {
+			visit.full = true
+			return false
+		}
+		item, kept := text_arena_alloc(eval, name)
+		if !kept {
+			visit.full = true
+			return false
+		}
+		eval.list_items[eval.list_item_count] = item
+		eval.list_item_count += 1
+		visit.count += 1
+		return true
+	})
+	if visit.full {
+		ws.exhausted = .Nodes
+		decl_host_fail(ws, .Pool_Exhausted, "entries", {})
+		return {}, false
+	}
+	switch lookup {
+	case .Found:
+	case .Tree_Absent:
+		decl_host_fail(ws, .Tree_Absent, decl_hash_text(ws, absent), {})
+		return {}, false
+	case .File_Absent:
+		decl_host_fail(ws, .Type_Error, "entries", {})
+		return {}, false
+	}
+	return value_to_host(&ws.evaluation, {kind = .List, data = u64(visit.first), meta = u32(visit.count)}), true
 }
 
 // ---- Lazy cross-file import / declaration loading with cycle detection.

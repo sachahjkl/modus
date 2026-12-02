@@ -17,6 +17,7 @@
 package lexicons_core
 
 import "modus:contract/blake3"
+import "modus:contract/format_header"
 import "modus:contract/lexicon_pins"
 import pr "modus:contract/plans_recipes"
 
@@ -26,8 +27,9 @@ MAX_LOADED_LEXICONS :: 8
 // The bytes of the evaluation of a lexicon.lex that a load takes.
 MAX_LEXICON_EVALUATION_BYTES :: 16384
 
-// The most bytes of a lexicon object: its head, the evaluation and the pins.
-MAX_LEXICON_OBJECT_BYTES :: 20 + pr.MAX_ENTRY_NAME_BYTES + MAX_LEXICON_EVALUATION_BYTES + lexicon_pins.PINS_OUTPUT_BYTES_MOST
+// The most bytes of a lexicon object: its format header, 12-byte lengths,
+// padded name, evaluation, and canonical pins evaluation output.
+MAX_LEXICON_OBJECT_BYTES :: format_header.HEADER_SIZE + 12 + pr.MAX_ENTRY_NAME_BYTES + MAX_LEXICON_EVALUATION_BYTES + lexicon_pins.PINS_OUTPUT_BYTES_MOST
 
 // One loaded lexicon of one principal, with the evaluation that a later
 // update writes again beside the new pins.
@@ -49,6 +51,7 @@ Loaded_Lexicons :: struct {
 	store:        pr.Private_Store_Port,
 	object_bytes: [MAX_LEXICON_OBJECT_BYTES]u8,
 	pins_output:  [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8,
+	staging_pins: [lexicon_pins.PINS_MOST]lexicon_pins.Pin,
 }
 
 // loaded_lexicons_init empties table and binds the private store.
@@ -173,10 +176,10 @@ lexicon_take :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return 0, refusal
 	}
-	pins: [lexicon_pins.PINS_MOST]lexicon_pins.Pin
+	table.staging_pins = {}
 	if len(pins_evaluation) > 0 {
 		problem: lexicon_pins.Pins_Problem
-		pin_count, problem = lexicon_pins.pins_read(pins_evaluation, pins[:])
+		pin_count, problem = lexicon_pins.pins_read(pins_evaluation, table.staging_pins[:])
 		if problem.refusal != .None {
 			if pins_problem != nil {
 				pins_problem^ = problem
@@ -203,7 +206,7 @@ lexicon_take :: proc "contextless" (
 		return 0, refusal
 	}
 	if persist {
-		if refusal = lexicon_persist(table, principal, name, evaluation, pins[:pin_count]); refusal != .None {
+		if refusal = lexicon_persist(table, principal, name, evaluation, table.staging_pins[:pin_count]); refusal != .None {
 			state.counters.total_refusals += 1
 			return 0, refusal
 		}
@@ -211,7 +214,7 @@ lexicon_take :: proc "contextless" (
 	if refusal = register_lexicon(state, &declaration); refusal != .None {
 		return 0, refusal
 	}
-	slot^ = {active = true, principal = principal, declaration = declaration, pin_count = pin_count, pins = pins, evaluation_length = len(evaluation)}
+	slot^ = {active = true, principal = principal, declaration = declaration, pin_count = pin_count, pins = table.staging_pins, evaluation_length = len(evaluation)}
 	copy(slot.evaluation[:], evaluation)
 	table.loads += 1
 	return pin_count, .None
@@ -261,11 +264,11 @@ update_pin :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return {}, old_problem.refusal == .Buffer_Too_Small ? .Buffer_Too_Small : .Pins_Refused
 	}
-	moved := lexicon.pins
-	outcome.old_tree_hash = moved[found].tree
-	moved[found].tree = new_tree_hash
+	table.staging_pins = lexicon.pins
+	outcome.old_tree_hash = table.staging_pins[found].tree
+	table.staging_pins[found].tree = new_tree_hash
 	outcome.new_tree_hash = new_tree_hash
-	new_length, new_problem := lexicon_pins.pins_write_text(moved[:lexicon.pin_count], new_text)
+	new_length, new_problem := lexicon_pins.pins_write_text(table.staging_pins[:lexicon.pin_count], new_text)
 	if new_problem.refusal != .None {
 		state.counters.total_refusals += 1
 		return {}, new_problem.refusal == .Buffer_Too_Small ? .Buffer_Too_Small : .Pins_Refused
@@ -275,12 +278,12 @@ update_pin :: proc "contextless" (
 	// The new pins.lex goes to the store first, in the one object of the
 	// lexicon: a refusal of the store leaves the pins as they were.
 	if outcome.changed_lines > 0 {
-		if refusal = lexicon_persist(table, principal, name, lexicon.evaluation[:lexicon.evaluation_length], moved[:lexicon.pin_count]); refusal != .None {
+		if refusal = lexicon_persist(table, principal, name, lexicon.evaluation[:lexicon.evaluation_length], table.staging_pins[:lexicon.pin_count]); refusal != .None {
 			state.counters.total_refusals += 1
 			return {}, refusal
 		}
 	}
-	lexicon.pins = moved
+	lexicon.pins = table.staging_pins
 	table.updates += 1
 	state.counters.total_updates += 1
 	return outcome, .None

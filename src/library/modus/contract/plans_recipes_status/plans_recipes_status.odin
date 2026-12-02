@@ -220,6 +220,7 @@ Recipe_Refusal :: enum u8 {
 	Put_Quota_Reached     = 39, // The principal put as many objects in the hour as a principal may keep while no recipe names them.
 	Build_Cancelled       = 40, // The principal that queued the guest build cancelled it.
 	Nothing_To_Compare    = 41, // The mode Verify found no signed realisation of a cache, so a local build has nothing to be compared with.
+	Entry_Absent          = 42, // The output of a recipe that an input or the builder names has no file of the entry name.
 }
 
 Recipe_Refusal_Word :: distinct u64
@@ -269,6 +270,7 @@ RECIPE_REFUSAL_NAMES := [Recipe_Refusal]string {
 	.Put_Quota_Reached     = "Put_Quota_Reached",
 	.Build_Cancelled       = "Build_Cancelled",
 	.Nothing_To_Compare    = "Nothing_To_Compare",
+	.Entry_Absent          = "Entry_Absent",
 }
 
 // recipe_refusal_of_word is the one border of a refusal word that crosses

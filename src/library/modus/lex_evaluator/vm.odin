@@ -305,6 +305,9 @@ Evaluation :: struct {
 	// outputs (inputs and source). handled is false for a field that the
 	// host does not know, which the evaluation then refuses as unknown.
 	missing_field:         proc "contextless" (data: rawptr, base: Value, field: string) -> (value: Value, handled: bool, ok: bool),
+	// with on a value that the host gives, as a declaration reference with
+	// an override of its inputs; handled is false for each other value.
+	reference_with:        proc "contextless" (data: rawptr, left, right: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (value: Value, handled: bool, ok: bool),
 	root_chunk_id:         u16,
 	root_forced:           bool,
 	root_value:            Value,
@@ -1244,9 +1247,9 @@ field_force :: proc "contextless" (eval: ^Evaluation, base: Value, field_name: s
 		}
 		return refuse(eval, {refusal = .Field_Unknown, chunk_id = chunk_id, node = node_idx, field = field_name, left_kind = .Record, file = hv.file, detail = hv.detail})
 	}
-	if is_lazy_record(base.kind) {
+	if is_lazy_record(base.kind) || base.kind == .Recipe_Ref {
 		sym, found_sym := lex_parser.intern_lookup(&eval.interner, field_name)
-		if found_sym {
+		if found_sym && is_lazy_record(base.kind) {
 			if tref, found := lazy_record_lookup_thunk(eval, base, sym); found {
 				return vm_force_thunk(eval, tref, chunk_id, node_idx)
 			}
@@ -2136,7 +2139,9 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 				return false
 			}
 			fname := lex_parser.sym_text(&eval.interner, sym)
-			if is_lazy_record(base.kind) && eval.missing_field != nil {
+			// The output entry of a recipe is a field of no record: the
+			// host of a declaration gives it.
+			if (is_lazy_record(base.kind) || base.kind == .Recipe_Ref) && eval.missing_field != nil {
 				eval.host_chunk = frame.chunk_id
 				host_value, handled, host_ok := eval.missing_field(eval.host.data, base, fname)
 				if refused(eval) {
@@ -3111,6 +3116,19 @@ REC_VAL_FLAG_HAS_PATH :: u8(1)
 
 @(private)
 vm_with :: proc "contextless" (eval: ^Evaluation, left, right: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (result: Value, ok: bool) {
+	if eval.reference_with != nil {
+		eval.host_chunk = chunk_id
+		value, handled, host_ok := eval.reference_with(eval.host.data, left, right, chunk_id, node_idx)
+		if refused(eval) {
+			return {}, false
+		}
+		if handled && !host_ok {
+			return refuse(eval, {refusal = .Host_Refused, chunk_id = chunk_id, node = node_idx})
+		}
+		if handled {
+			return value, true
+		}
+	}
 	if right.kind == .Record_Literal && (right.flags & REC_VAL_FLAG_HAS_PATH) != 0 {
 		return vm_with_nested(eval, left, right, chunk_id, node_idx)
 	}

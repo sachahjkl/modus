@@ -71,14 +71,16 @@ Retention_Refusal :: enum u8 {
 // The memory of one pass, kept by the caller: the marks, a page of names,
 // and the bytes of one object.
 Retention_Workspace :: struct {
-	marks:      [RETENTION_MARKS_MOST]Retention_Mark, // Open addressing; a zero key: free.
-	mark_count: int,
-	rows:       [RETENTION_PAGE_NAMES]pr.Private_Store_Entry,
-	name_bytes: [RETENTION_PAGE_NAMES * tree_hash.ENTRY_NAME_CAPACITY]u8,
-	after:      [tree_hash.ENTRY_NAME_CAPACITY]u8, // The last name of the page before.
-	object:     [max(pr.REALISATION_OBJECT_HEAD_SIZE, pr.MAX_RECIPE_OBJECT_BYTES)]u8,
-	nodes:      [RETENTION_DEPTH_MOST][tree_hash.MAX_ENCODED_TREE_BYTES]u8,
-	recipe:     pr.Recipe_Spec,
+	marks:             [RETENTION_MARKS_MOST]Retention_Mark, // Open addressing; a zero key: free.
+	mark_count:        int,
+	rows:              [RETENTION_PAGE_NAMES]pr.Private_Store_Entry,
+	name_bytes:        [RETENTION_PAGE_NAMES * tree_hash.ENTRY_NAME_CAPACITY]u8,
+	after:             [tree_hash.ENTRY_NAME_CAPACITY]u8, // The last name of the page before.
+	object:            [max(pr.REALISATION_OBJECT_HEAD_SIZE, pr.MAX_RECIPE_OBJECT_BYTES)]u8,
+	nodes:             [RETENTION_DEPTH_MOST][tree_hash.MAX_ENCODED_TREE_BYTES]u8,
+	entry_names:       pr.Entry_Name_Table,
+	entry_names_arena: [pr.RING_ENTRY_NAMES_MOST - pr.ENTRY_NAMES_INLINE]pr.Entry_Name,
+	recipe:            pr.Recipe_Spec,
 }
 
 // One marked object: the bytes of its hash, and whether the pass walked it
@@ -359,6 +361,8 @@ retention_collect :: proc "contextless" (state: ^Recipes_State, registry: ^Recip
 				return result
 			}
 			if is_recipe {
+				workspace.entry_names = {arena = workspace.entry_names_arena[:]}
+				workspace.recipe.entry_names = &workspace.entry_names
 				if _, decode_refusal := pr.recipe_object_decode(bytes, &workspace.recipe); decode_refusal == .None {
 					if refusal := retention_mark_recipe(workspace, port, &workspace.recipe); refusal != .None {
 						result.refusal = refusal

@@ -170,10 +170,18 @@ pins_read_refuses_each_fault :: proc(t: ^testing.T) {
 		testing.expectf(t, problem.refusal == .Nix_Archive_Hash_Not_Valid, "%q: %v", text, problem.refusal)
 	}
 
-	// A branch one past its bound.
+	// A branch one past its bound, and empty branch/version.
 	long_branch := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "branch", text = strings.repeat("b", REFERENCE_BYTES_MOST + 1, context.temp_allocator)}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}}
 	problem = read_refusal(test_output({{name = "lexpkgs", fields = long_branch[:]}}))
 	testing.expect(t, problem.refusal == .Text_Too_Long && problem.field == "branch")
+	empty_branch := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "branch", text = ""}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}}
+	problem = read_refusal(test_output({{name = "lexpkgs", fields = empty_branch[:]}}))
+	testing.expect(t, problem.refusal == .Text_Empty && problem.field == "branch")
+	empty_version := [?]Test_Field{{name = "address", text = "https://github.com/a/b"}, {name = "commit", text = COMMIT_A}, {name = "tree", hash = TREE_A}, {name = "version", text = ""}}
+	problem = read_refusal(test_output({{name = "lexpkgs", fields = empty_version[:]}}))
+	testing.expect(t, problem.refusal == .Text_Empty && problem.field == "version")
+	empty_field, empty_ok := pin_field_of_name("")
+	testing.expect(t, !empty_ok && empty_field == .None)
 
 	// More pins than the room of the caller, and one past the bound.
 	two := test_output({{name = "a", fields = good_fields()}, {name = "b", fields = good_fields()}})

@@ -68,7 +68,8 @@ recipe_object_refuses_each_damaged_form :: proc(t: ^testing.T) {
 	testing.expect_value(t, past_bound, Recipe_Refusal.Damaged_Recipe)
 
 	damaged := make([]u8, written, context.temp_allocator)
-	head := format_header.HEADER_SIZE + blake3.HASH_SIZE
+	// The source of the builder, its hash and its empty entry name.
+	head := format_header.HEADER_SIZE + 1 + blake3.HASH_SIZE + 4
 	copy(damaged, object)
 	damaged[head] = 3
 	_, output_kind := recipe_object_decode(damaged, decoded)
@@ -91,6 +92,21 @@ recipe_object_refuses_each_damaged_form :: proc(t: ^testing.T) {
 	damaged[first_input + 4 + 8] = 0
 	_, input_kind := recipe_object_decode(damaged, decoded)
 	testing.expect_value(t, input_kind, Recipe_Refusal.Bad_Input_Kind)
+	// A source that names no source, of the builder and of an input.
+	copy(damaged, object)
+	damaged[format_header.HEADER_SIZE] = 2
+	_, builder_source := recipe_object_decode(damaged, decoded)
+	testing.expect_value(t, builder_source, Recipe_Refusal.Bad_Input_Kind)
+	copy(damaged, object)
+	damaged[first_input + 4 + 8 + 1] = 2
+	_, input_source := recipe_object_decode(damaged, decoded)
+	testing.expect_value(t, input_source, Recipe_Refusal.Bad_Input_Kind)
+	// An object input with an entry name, and an entry name past its bound.
+	entry_length_at := first_input + 4 + 8 + 1 + 1 + blake3.HASH_SIZE
+	copy(damaged, object)
+	byte_order.write_u32_little_endian(damaged, entry_length_at, MAX_ENTRY_NAME_BYTES + 1)
+	_, entry_past := recipe_object_decode(damaged, decoded)
+	testing.expect_value(t, entry_past, Recipe_Refusal.Invalid_Input_Name)
 	copy(damaged, object)
 	byte_order.write_u32_little_endian(damaged, written - 9 - 4, MAX_RECIPE_ARG_BYTES + 1)
 	_, arguments := recipe_object_decode(damaged, decoded)
@@ -99,8 +115,8 @@ recipe_object_refuses_each_damaged_form :: proc(t: ^testing.T) {
 	// The inputs swapped: the same recipe hash, so not its object.
 	swapped := make([]u8, written, context.temp_allocator)
 	copy(swapped, object)
-	first_size := 4 + 8 + 1 + blake3.HASH_SIZE
-	second_size := 4 + 6 + 1 + blake3.HASH_SIZE
+	first_size := 4 + 8 + 1 + 1 + blake3.HASH_SIZE + 4
+	second_size := 4 + 6 + 1 + 1 + blake3.HASH_SIZE + 4
 	copy(swapped[first_input:], object[first_input + first_size:first_input + first_size + second_size])
 	copy(swapped[first_input + second_size:], object[first_input:first_input + first_size])
 	_, out_of_order := recipe_object_decode(swapped, decoded)
@@ -192,4 +208,67 @@ recipe_object_name_is_one_name :: proc(t: ^testing.T) {
 	testing.expect_value(t, private_object_name_text(&first), private_object_name_text(&second))
 	blob := blob_object_name(digest)
 	testing.expect(t, private_object_name_text(&first) != private_object_name_text(&blob))
+}
+
+// Output-entry recipe objects refuse damaged inputs without mutating
+// Entry_Name_Table or leaving spec partially populated.
+@(test)
+recipe_object_decode_with_output_entries_rolls_back_on_refusal :: proc(t: ^testing.T) {
+	enc_names := new(Entry_Name_Table, context.temp_allocator)
+	spec := new(Recipe_Spec, context.temp_allocator)
+	spec.entry_names = enc_names
+	testing.expect_value(t, recipe_builder_set(spec, blake3.hash([]u8{'b'}), "builder_mod"), Recipe_Refusal.None)
+	spec.output_kind = .Tree
+	in0, r0 := recipe_entry_input_make(enc_names, "compiler", blake3.hash([]u8{'c'}), "compiler_mod")
+	testing.expect_value(t, r0, Recipe_Refusal.None)
+	spec.inputs[0] = in0
+	spec.input_count = 1
+	expected_hash, hash_refusal := recipe_hash(spec)
+	testing.expect_value(t, hash_refusal, Recipe_Refusal.None)
+
+	encoded := make([]u8, MAX_RECIPE_OBJECT_BYTES, context.temp_allocator)
+	written, enc_refusal := recipe_object_encode(spec, encoded)
+	testing.expect_value(t, enc_refusal, Recipe_Refusal.None)
+
+	dec_names := new(Entry_Name_Table, context.temp_allocator)
+	decoded := new(Recipe_Spec, context.temp_allocator)
+	decoded.entry_names = dec_names
+
+	// Trailing byte after arguments must refuse without inserting any name.
+	with_trailing := make([]u8, written + 1, context.temp_allocator)
+	copy(with_trailing, encoded[:written])
+	with_trailing[written] = 0x55
+	_, r := recipe_object_decode(with_trailing, decoded)
+	testing.expect_value(t, r, Recipe_Refusal.Damaged_Recipe)
+	testing.expect_value(t, dec_names.count, u32(0))
+	testing.expect_value(t, decoded.input_count, u32(0))
+	testing.expect(t, decoded.entry_names == dec_names)
+
+	// builder_source = .Object with non-empty builder_entry must refuse without mutating dec_names.
+	bad_source := make([]u8, written, context.temp_allocator)
+	copy(bad_source, encoded[:written])
+	bad_source[format_header.HEADER_SIZE] = u8(Recipe_Input_Source.Object)
+	_, r = recipe_object_decode(bad_source, decoded)
+	testing.expect_value(t, r, Recipe_Refusal.Invalid_Input_Name)
+	testing.expect_value(t, dec_names.count, u32(0))
+	testing.expect_value(t, decoded.input_count, u32(0))
+
+	// Zero builder hash must refuse without mutating dec_names.
+	zero_builder := make([]u8, written, context.temp_allocator)
+	copy(zero_builder, encoded[:written])
+	for i in 0 ..< blake3.HASH_SIZE {
+		zero_builder[format_header.HEADER_SIZE + 1 + i] = 0
+	}
+	_, r = recipe_object_decode(zero_builder, decoded)
+	testing.expect_value(t, r, Recipe_Refusal.Zero_Builder_Hash)
+	testing.expect_value(t, dec_names.count, u32(0))
+	testing.expect_value(t, decoded.input_count, u32(0))
+
+	// Valid decode succeeds and round-trips to the exact recipe hash.
+	got_hash, ok_r := recipe_object_decode(encoded[:written], decoded)
+	testing.expect_value(t, ok_r, Recipe_Refusal.None)
+	testing.expect_value(t, got_hash, expected_hash)
+	testing.expect_value(t, dec_names.count, u32(2))
+	testing.expect_value(t, recipe_builder_entry_name(decoded), "builder_mod")
+	testing.expect_value(t, recipe_input_entry_name(decoded.entry_names, &decoded.inputs[0]), "compiler_mod")
 }

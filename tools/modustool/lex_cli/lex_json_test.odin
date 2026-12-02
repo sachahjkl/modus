@@ -159,6 +159,7 @@ lex_json_tagged_kinds :: proc(t: ^testing.T) {
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Recipe_Ref))
 		declaration_eval.output_write_bytes(writer, hash[:])
 		declaration_eval.output_write_bytes(writer, hash[:])
+		declaration_eval.output_write_string(writer, "")
 		declaration_eval.output_write_boolean(writer, false)
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Plan))
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Lexicon))
@@ -302,5 +303,6 @@ lex_eval_usage_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, run_lex_cli({"eval"}), foundation.EXIT_USAGE)
 	testing.expect_value(t, run_lex_cli({"eval", "--json"}), foundation.EXIT_USAGE)
 	testing.expect_value(t, run_lex_cli({"eval", "--yaml", "a.lex"}), foundation.EXIT_USAGE)
-	testing.expect_value(t, run_lex_cli({"eval", "a.lex", "b.lex"}), foundation.EXIT_USAGE)
+	// One file and one field path: a third word is refused.
+	testing.expect_value(t, run_lex_cli({"eval", "a.lex", "outputs", "b.lex"}), foundation.EXIT_USAGE)
 }

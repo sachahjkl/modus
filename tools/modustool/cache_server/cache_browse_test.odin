@@ -570,6 +570,40 @@ browse_realisation_with_and_without_recipe_and_signature_states :: proc(t: ^test
 	testing.expect_value(t, os.write_entire_file(r2_path, long_record[:]), nil)
 	long_real_page := cache_browse_realisation(&server, settings, r2_hash)
 	testing.expect(t, strings.contains(string(long_real_page.body), "size of a realisation record"))
+
+	// Output-entry recipe object: recipe_object_index must index it (not drop
+	// it) and cache_browse_realisation must render its builder and input entry
+	// names instead of marking it damaged.
+	oe_names := new(plans_recipes.Entry_Name_Table, context.temp_allocator)
+	oe_spec := new(plans_recipes.Recipe_Spec, context.temp_allocator)
+	oe_spec.entry_names = oe_names
+	testing.expect_value(t, plans_recipes.recipe_builder_set(oe_spec, blake3.hash([]u8{'B'}), "builder_mod"), plans_recipes.Recipe_Refusal.None)
+	oe_spec.output_kind = .Tree
+	oe_in, oe_in_r := plans_recipes.recipe_entry_input_make(oe_names, "compiler", blake3.hash([]u8{'C'}), "compiler_mod")
+	testing.expect_value(t, oe_in_r, plans_recipes.Recipe_Refusal.None)
+	oe_spec.inputs[0] = oe_in
+	oe_spec.input_count = 1
+	oe_digest, oe_hr := plans_recipes.recipe_hash(oe_spec)
+	testing.expect_value(t, oe_hr, plans_recipes.Recipe_Refusal.None)
+
+	oe_buf := make([]u8, plans_recipes.MAX_RECIPE_OBJECT_BYTES, context.temp_allocator)
+	oe_len, oe_er := plans_recipes.recipe_object_encode(oe_spec, oe_buf)
+	testing.expect_value(t, oe_er, plans_recipes.Recipe_Refusal.None)
+	oe_blob_hash := blake3.hash(oe_buf[:oe_len])
+	put_oe_rcp := make_signed_put_object_request(.Blob, oe_blob_hash, u64(oe_len), &private_key, public_key)
+	testing.expect_value(t, test_put_object_on_server(&server, &put_oe_rcp, oe_buf[:oe_len]), object_cache.Cache_Response_Status.Ok)
+
+	oe_real := make_signed_realisation_record(oe_digest, output_hash, .Tree, &private_key, public_key)
+	put_oe_real := object_cache.Cache_Request{kind = .Put_Realisation, realisation = oe_real}
+	testing.expect_value(t, put_frame(t, &server, &put_oe_real), object_cache.Cache_Response_Status.Ok)
+
+	oe_page := cache_browse_realisation(&server, settings, oe_digest)
+	testing.expect_value(t, oe_page.status, Status_Answer.Ok)
+	oe_html := string(oe_page.body)
+	testing.expect(t, !strings.contains(oe_html, "damaged"))
+	testing.expect(t, strings.contains(oe_html, ".builder_mod"))
+	testing.expect(t, strings.contains(oe_html, ".compiler_mod"))
+	testing.expect(t, strings.contains(oe_html, "compiler"))
 }
 
 // Release pointers (protocol, monotonicity, restart rescan, /releases page) and

@@ -209,6 +209,10 @@ lex_write_value :: proc(builder: ^strings.Builder, reader: ^declaration_eval.Out
 		if builder_refusal != .None {
 			return lex_read_problem(builder_refusal)
 		}
+		builder_entry, entry_refusal := declaration_eval.output_read_string(reader)
+		if entry_refusal != .None {
+			return lex_read_problem(entry_refusal)
+		}
 		switch form {
 		case .Json:
 			// The keys in byte order, as the fields of a record.
@@ -216,22 +220,32 @@ lex_write_value :: proc(builder: ^strings.Builder, reader: ^declaration_eval.Out
 			if problem = lex_write_value(builder, reader, depth + 1, form); problem != "" {
 				return problem
 			}
-			strings.write_string(builder, ",\"builder\":\"")
-			write_hash(builder, builder_hash)
-			strings.write_string(builder, "\",\"recipe\":\"")
+			strings.write_string(builder, ",\"builder\":")
+			write_builder(builder, builder_hash, builder_entry, .Json)
+			strings.write_string(builder, ",\"recipe\":\"")
 			write_hash(builder, recipe)
 			strings.write_string(builder, "\"}}")
 		case .Lex:
 			strings.write_string(builder, "recipe(")
 			write_hash(builder, recipe)
 			strings.write_string(builder, ", builder = ")
-			write_hash(builder, builder_hash)
+			write_builder(builder, builder_hash, builder_entry, .Lex)
 			strings.write_string(builder, ", arguments = ")
 			if problem = lex_write_value(builder, reader, depth + 1, form); problem != "" {
 				return problem
 			}
 			strings.write_byte(builder, ')')
 		}
+	case .Entry_Ref:
+		recipe, recipe_refusal := declaration_eval.output_read_hash(reader)
+		if recipe_refusal != .None {
+			return lex_read_problem(recipe_refusal)
+		}
+		name, name_refusal := declaration_eval.output_read_string(reader)
+		if name_refusal != .None {
+			return lex_read_problem(name_refusal)
+		}
+		write_builder(builder, recipe, name, form)
 	case .List:
 		count, refusal := declaration_eval.output_read_u32(reader)
 		if refusal != .None {
@@ -292,20 +306,60 @@ lex_write_value :: proc(builder: ^strings.Builder, reader: ^declaration_eval.Out
 		if count_refusal != .None {
 			return lex_read_problem(count_refusal)
 		}
-		// An input value with overrides has no written form until the
-		// overrides of a reference exist.
-		if override_count != 0 {
-			return "an input value with overrides has no written form"
+		// A reference with no override is its tree; one with overrides
+		// writes each as its path and its value, in order.
+		if override_count == 0 {
+			switch form {
+			case .Json:
+				strings.write_string(builder, "{\"$declaration\":\"")
+				write_hash(builder, tree)
+				strings.write_string(builder, "\"}")
+			case .Lex:
+				strings.write_string(builder, "declaration(")
+				write_hash(builder, tree)
+				strings.write_byte(builder, ')')
+			}
+			return ""
 		}
 		switch form {
 		case .Json:
-			strings.write_string(builder, "{\"$declaration\":\"")
-			write_hash(builder, tree)
-			strings.write_string(builder, "\"}")
+			strings.write_string(builder, "{\"$declaration\":{\"overrides\":[")
 		case .Lex:
 			strings.write_string(builder, "declaration(")
 			write_hash(builder, tree)
-			strings.write_byte(builder, ')')
+			strings.write_string(builder, ") with { ")
+		}
+		for index in 0 ..< override_count {
+			path, path_refusal := declaration_eval.output_read_string(reader)
+			if path_refusal != .None {
+				return lex_read_problem(path_refusal)
+			}
+			if index > 0 {
+				strings.write_string(builder, form == .Json ? "," : ", ")
+			}
+			switch form {
+			case .Json:
+				strings.write_string(builder, "{\"path\":")
+				write_text(builder, path, .Json)
+				strings.write_string(builder, ",\"value\":")
+			case .Lex:
+				strings.write_string(builder, path)
+				strings.write_string(builder, " = ")
+			}
+			if problem = lex_write_value(builder, reader, depth + 1, form); problem != "" {
+				return problem
+			}
+			if form == .Json {
+				strings.write_byte(builder, '}')
+			}
+		}
+		switch form {
+		case .Json:
+			strings.write_string(builder, "],\"tree\":\"")
+			write_hash(builder, tree)
+			strings.write_string(builder, "\"}}")
+		case .Lex:
+			strings.write_string(builder, " }")
 		}
 	case .Plan, .Lexicon:
 		tag_name := tag == .Plan ? "plan" : "lexicon"
@@ -324,6 +378,37 @@ lex_write_value :: proc(builder: ^strings.Builder, reader: ^declaration_eval.Out
 		}
 	}
 	return ""
+}
+
+// write_builder writes a module file by its hash, or the output entry
+// entry of the recipe hash: {"$entry": {"name", "recipe"}} in JSON.
+@(private = "file")
+write_builder :: proc(builder: ^strings.Builder, hash: blake3.Hash, entry: string, form: Value_Form) {
+	if entry == "" {
+		switch form {
+		case .Json:
+			strings.write_byte(builder, '"')
+			write_hash(builder, hash)
+			strings.write_byte(builder, '"')
+		case .Lex:
+			write_hash(builder, hash)
+		}
+		return
+	}
+	switch form {
+	case .Json:
+		strings.write_string(builder, "{\"$entry\":{\"name\":")
+		write_text(builder, entry, .Json)
+		strings.write_string(builder, ",\"recipe\":\"")
+		write_hash(builder, hash)
+		strings.write_string(builder, "\"}}")
+	case .Lex:
+		strings.write_string(builder, "entry(recipe = ")
+		write_hash(builder, hash)
+		strings.write_string(builder, ", name = ")
+		write_text(builder, entry, .Lex)
+		strings.write_byte(builder, ')')
+	}
 }
 
 // is_lex_name says if text is a name of Lex: an ASCII letter or "_", then

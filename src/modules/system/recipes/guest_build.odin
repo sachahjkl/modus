@@ -231,11 +231,23 @@ guest_execute :: proc "contextless" (runner: ^gb.Guest_Sandbox_Runner, spec: ^gb
 // guest_build_queue adds a build to the queue, under service_lock, and
 // starts it when no build runs. Builder_Busy when the queue is full or its
 // principal holds its share.
-guest_build_queue :: proc "contextless" (job: recipes_core.Guest_Queue_Job) -> pr.Recipe_Refusal {
-	if refusal := recipes_core.guest_queue_push(&guest_queue, job); refusal != .None {
+// A job holds a whole recipe: the queue gives its place, which the caller
+// fills, so no stack of a call of the service holds a copy. ring_spec is
+// the recipe of a command of the delegated ring, nil for an export.
+guest_build_queue :: proc "contextless" (principal: u64, recipe_hash: blake3.Hash, mode: pr.Build_Mode, ring_spec: ^pr.Recipe_Spec = nil, ring_tag: u32 = 0, result_offset: u64 = 0) -> pr.Recipe_Refusal {
+	job, refusal := recipes_core.guest_queue_place(&guest_queue, principal)
+	if refusal != .None {
 		return refusal
 	}
-	system.log_fact(.Info, Guest_Build_Queued{recipe = value_kinds.Hash_Field(job.recipe_hash)})
+	job.recipe_hash = recipe_hash
+	job.mode = mode
+	if ring_spec != nil {
+		job.from_ring = true
+		job.ring_tag = ring_tag
+		job.result_offset = result_offset
+		intrinsics.mem_copy_non_overlapping(&job.spec, ring_spec, size_of(pr.Recipe_Spec))
+	}
+	system.log_fact(.Info, Guest_Build_Queued{recipe = value_kinds.Hash_Field(recipe_hash)})
 	guest_build_next()
 	return .None
 }
@@ -360,7 +372,7 @@ stored_recipe_register :: proc "contextless" (recipe_hash: blake3.Hash) -> bool 
 	if status != .Ok {
 		return false
 	}
-	if digest, decode_refusal := pr.recipe_object_decode(bytes, &export_spec); decode_refusal != .None || digest != recipe_hash {
+	if digest, decode_refusal := pr.recipe_object_decode(bytes, export_spec_ready()); decode_refusal != .None || digest != recipe_hash {
 		system.log_fact(.Warning, Stored_Recipe_Damaged{recipe = value_kinds.Hash_Field(recipe_hash)})
 		return false
 	}

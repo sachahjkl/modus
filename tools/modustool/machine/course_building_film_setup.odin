@@ -36,9 +36,9 @@ COURSE_BUILDING_CALC_LEXICON_LEX :: `let
   default_build = {
     source = here(),
     path = "main.c",
-    compiler = modus.catalog.modules.c_compiler,
-    assembler = modus.catalog.modules.assemble,
-    host = modus.catalog.modules.host,
+    compiler = modus.catalog.modules.c_compiler.module,
+    assembler = modus.catalog.modules.assemble.module,
+    host = modus.catalog.modules.host.module,
     heap = 2 MiB,
   },
   release_build = default_build with { heap = 4 MiB },
@@ -49,10 +49,9 @@ lexicon {
     modus = github("sachahjkl/modus", newest_tag = "v{version}"),
   },
   outputs = {
-    default = recipe(modus.catalog.modules.c_builder, release_build),
+    default = recipe(modus.catalog.modules.c_builder.module, release_build),
   },
   development = {
-    modules = [modus.catalog.modules.c_builder],
     stores = [store("calc", .Read | .Write)],
   },
 }
@@ -169,20 +168,15 @@ course_building_film_prepare :: proc() -> (fixture: ^Course_Building_Fixture, ok
 		fixture = nil
 	}
 
-	catalog_bytes, catalog_ok := foundation.read_file(build.CATALOG_FILE)
-	if !catalog_ok {
-		fmt.eprintln("modustool: course_building: cannot read catalog.lex")
-		return nil, false
-	}
-	catalog_lex := string(catalog_bytes)
-
+	// The calc store names the lexicon of this source as its input modus.
+	calc_lexicon_lex, calc_pins_lex := tutorial_lexicon_on_this_source(COURSE_BUILDING_CALC_LEXICON_LEX, context.temp_allocator) or_return
 	calc_objects := [?]build.Module_File{
 		{name = "main.c", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_MAIN_C)},
-		{name = "lexicon.lex", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_LEXICON_LEX)},
-		{name = "pins.lex", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_PINS_LEX)},
+		{name = "lexicon.lex", bytes = transmute([]u8)calc_lexicon_lex},
+		{name = "pins.lex", bytes = transmute([]u8)calc_pins_lex},
 	}
 	calc_here := tutorial_tree_hash_of(calc_objects[:], nil) or_return
-	calc_recipe := tutorial_evaluate_lexicon_recipe(COURSE_BUILDING_CALC_LEXICON_LEX, COURSE_BUILDING_CALC_PINS_LEX, calc_here, catalog_lex) or_return
+	calc_recipe := tutorial_evaluate_lexicon_recipe(calc_lexicon_lex, calc_pins_lex, calc_here) or_return
 
 	// Write the lightweight data disk holding only the `"calc"` source store.
 	fixture.data_disk_path = fmt.aprintf("%s/course_building_data_disk.img", work_dir)

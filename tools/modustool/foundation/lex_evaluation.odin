@@ -10,6 +10,7 @@ import "core:os"
 import "core:path/filepath"
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
+import "modus:contract/tree_hash"
 import "modus:lex_evaluator"
 import "modus:lex_parser"
 
@@ -23,10 +24,12 @@ LEX_EVAL_OUTPUT_BYTES_MOST :: 1 << 30
 // a larger value doubles the buffer and evaluates again.
 LEX_EVAL_OUTPUT_BYTES_FIRST :: 64 * 1024
 
-// The folder whose .lex files an import reads.
+// The folder whose .lex files an import reads, and the tree of the
+// repository, which gives the trees that an evaluation reaches.
 @(private = "file")
 Import_Folder :: struct {
 	folder: string,
+	tree:   ^Source_Tree,
 }
 
 // lex_import_loader reads import("path.lex") from the folder of the file.
@@ -50,10 +53,15 @@ lex_import_loader :: proc(import_folder: ^Import_Folder) -> lex_evaluator.Declar
 			}
 			return string(bytes), true
 		},
-		load_tree_file = proc "contextless" (data: rawptr, tree: blake3.Hash, path: string) -> (string, declaration_eval.Tree_File_Lookup) {
-			// The host holds no store of trees: a lexicon that reaches the
-			// tree of an input stops with Tree_Absent.
-			return "", .Tree_Absent
+		load_object = proc "contextless" (data: rawptr, kind: tree_hash.Tree_Entry_Kind, hash: blake3.Hash) -> ([]u8, bool) {
+			context = runtime.default_context()
+			// The host holds the tree of the repository only: a lexicon
+			// that reaches another tree stops with Tree_Absent.
+			import_folder := (^Import_Folder)(data)
+			if import_folder.tree == nil {
+				return nil, false
+			}
+			return source_tree_object(import_folder.tree, kind, hash)
 		},
 	}
 }
@@ -91,11 +99,16 @@ lex_evaluation_pools_memory_of :: proc(bytes: int) -> (memory: []u8, problem: me
 // lex_evaluate_source evaluates source, whose imports come from folder,
 // and gives its canonical output with the status Ok, checked whole by
 // declaration_eval.output_validate. On a refusal it gives the sentence of
-// the refusal, with the place in name.
-lex_evaluate_source :: proc(name, source, folder: string, allocator := context.allocator) -> (output: []u8, refusal: string) {
-	import_folder := Import_Folder{folder = folder}
+// the refusal, with the place in name. With a tree, here() is the tree of
+// folder in it, and the evaluation reads the trees that it reaches from it.
+// field_path forces that field only.
+lex_evaluate_source :: proc(name, source, folder: string, allocator := context.allocator, tree: ^Source_Tree = nil, field_path := "") -> (output: []u8, refusal: string) {
+	import_folder := Import_Folder{folder = folder, tree = tree}
 	config := lex_evaluator.Declaration_Config{
 		loader = lex_import_loader(&import_folder),
+	}
+	if tree != nil {
+		config.here_hash, config.has_here = source_tree_folder_hash(tree, folder)
 	}
 	output_bytes := max(LEX_EVAL_OUTPUT_BYTES_FIRST, len(source) * 4)
 	scale := lex_evaluator.declaration_scale_of_text(u64(len(source)))
@@ -114,7 +127,7 @@ lex_evaluate_source :: proc(name, source, folder: string, allocator := context.a
 		}
 		lex_evaluator.declaration_workspace_carve(workspace, memory, pools)
 		buffer := make([]u8, output_bytes, allocator)
-		written, fits := lex_evaluator.declaration_evaluate_to_buffer(workspace, source, "", config, buffer)
+		written, fits := lex_evaluator.declaration_evaluate_to_buffer(workspace, source, field_path, config, buffer)
 		if !fits {
 			delete(buffer, allocator)
 			if output_bytes >= LEX_EVAL_OUTPUT_BYTES_MOST {
@@ -148,8 +161,9 @@ lex_evaluate_source :: proc(name, source, folder: string, allocator := context.a
 }
 
 // lex_evaluate_file reads the file at path and evaluates it, with its
-// imports from its own folder.
-lex_evaluate_file :: proc(path: string, allocator := context.allocator) -> (output: []u8, refusal: string) {
+// imports from its own folder. A file of the repository has the tree of its
+// folder as here(), and reads the trees of the repository.
+lex_evaluate_file :: proc(path: string, allocator := context.allocator, field_path := "") -> (output: []u8, refusal: string) {
 	bytes, error := os.read_entire_file(path, context.temp_allocator)
 	if error != nil {
 		return nil, fmt.tprintf("%s: the declaration was not read: %v", path, error)
@@ -157,7 +171,11 @@ lex_evaluate_file :: proc(path: string, allocator := context.allocator) -> (outp
 	if len(bytes) > lex_parser.DECLARATION_TEXT_BYTES_MOST {
 		return nil, fmt.tprintf("%s: the declaration was not evaluated: its %d bytes are more than the %d bytes of a declaration text", path, len(bytes), lex_parser.DECLARATION_TEXT_BYTES_MOST)
 	}
-	return lex_evaluate_source(path, string(bytes), filepath.dir(path), allocator)
+	tree, tree_problem := source_tree_read()
+	if tree_problem != "" {
+		return nil, fmt.tprintf("%s: the declaration was not evaluated: the tree of the repository was not read: %s", path, tree_problem)
+	}
+	return lex_evaluate_source(path, string(bytes), filepath.dir(path), allocator, tree, field_path)
 }
 
 // lex_refusal_sentence writes the refusal of an evaluation as an error
@@ -193,7 +211,7 @@ lex_failure_kind_words :: proc(kind: declaration_eval.Failure_Kind) -> string {
 	case .Effect_Refused:
 		return "the declaration calls a command with an effect, and a declaration runs none"
 	case .Unknown_Name:
-		return "a name has no value here; here() has none on the host, and catalog none in a declaration"
+		return "a name has no value here; here() has none outside the repository, and catalog none in a declaration"
 	case .Unknown_Command:
 		return "a command has no definition here"
 	case .Type_Error:
@@ -207,7 +225,7 @@ lex_failure_kind_words :: proc(kind: declaration_eval.Failure_Kind) -> string {
 	case .Import_Path_Refused:
 		return "the path of an import is not a relative .lex path inside the folder"
 	case .Import_Not_Found:
-		return "the imported file is not in the folder, or the declaration is not on the host"
+		return "the imported file is not in the folder or in the tree"
 	case .Pool_Exhausted:
 		return "the declaration is larger than the largest pools of the evaluator"
 	case .Unserializable_Value:
@@ -219,7 +237,7 @@ lex_failure_kind_words :: proc(kind: declaration_eval.Failure_Kind) -> string {
 	case .No_Matching_Arm:
 		return "a match has no arm for the value"
 	case .Tree_Absent:
-		return "the evaluation reached a tree that its tree source does not hold"
+		return "the evaluation reached an object of a tree that its tree source does not hold: the host holds the tree of the repository only"
 	case .Input_Not_Pinned:
 		return "an input has no pin in pins.lex; run lexicons.update"
 	case .Pin_Not_Declared:
@@ -230,6 +248,8 @@ lex_failure_kind_words :: proc(kind: declaration_eval.Failure_Kind) -> string {
 		return "an output is named inputs, source or outputs, which a reference reads apart from the outputs"
 	case .Outputs_Read:
 		return "the value of a lexicon is its outputs: read x.<output>, not x.outputs"
+	case .Input_Override_Not_Reference:
+		return "an input override applies to a declaration reference, not a lexicon record made in the same evaluation"
 	}
 	return "the evaluator gave no cause"
 }

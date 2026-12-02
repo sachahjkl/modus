@@ -16,7 +16,7 @@ This guide is Part 2 of the hands-on `modus` course (following `docs/COURSE.md`)
 |---|---|
 | "Lesson 1: Instant sandboxed C prototyping (`compile_c`)" | Compiling C source inline into a zero-grant isolated module handle, inspecting with `help(a)`, calling exports, and unloading |
 | "Lesson 2: Iterative lexicons (`lexicons.new`, `edit`, `build`, `run`)" | Creating a lexicon store, editing C source with automatic copy-on-write commits, compiling in a sandbox, hitting local cache substitution, and enforcing declared grants |
-| "Lesson 3: Reproducible build declarations in Lex (`lexicon.lex`)" | Declaring inputs, `let ... in`, `with` overrides, typed size units (`2 MiB`, `4 MiB`), `here()`, `recipe(catalog.modules.c_builder, ...)`, and lexicon console scopes |
+| "Lesson 3: Reproducible build declarations in Lex (`lexicon.lex`)" | Declaring inputs, `let ... in`, `with` overrides, typed size units (`2 MiB`, `4 MiB`), `here()`, `recipe(modus.catalog.modules.c_builder.module, ...)`, and lexicon console scopes |
 | "Lesson 4: Content-addressed ingestion and sandboxed builds" | Freezing a source tree with `recipes.ingest_tree`, building locally with `recipes.build_lexicon("build_only")`, and checking `recipes.provenance` |
 | "Lesson 5: In-OS QUIC cache publishing and cryptographic verification" | Inspecting `recipes.publisher_key()`, uploading closures bottom-up with `recipes.publish`, verifying reproducibility with `recipes.build_lexicon("verify")`, reading `recipes.status()`, and running `recipes.collect_garbage()` |
 | "Lesson 6: Delivering, running, installing, and versioning modules" | Delivering verified modules into `module_files` with `recipes.deliver_module`, running them in a zero-grant call host, one-step `lexicons.install`, and browsing source history with `Ctrl+H` |
@@ -80,25 +80,25 @@ let
   default_build = {
     source    = here(),
     path      = "main.c",
-    compiler  = catalog.modules.c_compiler,
-    assembler = catalog.modules.assemble,
-    host      = catalog.modules.host,
+    compiler  = modus.catalog.modules.c_compiler.module,
+    assembler = modus.catalog.modules.assemble.module,
+    host      = modus.catalog.modules.host.module,
     heap      = 2 MiB,
   },
   release_build = default_build with { heap = 4 MiB },
 in
-  lexicon {
-    source = here(),
-    inputs = { modus = catalog },
-    outputs = {
-      default = recipe(catalog.modules.c_builder, release_build),
-      source  = here(),
-    },
-    development = {
-      modules = [catalog.modules.c_builder],
-      stores  = [store("calc", .Read | .Write)],
-    },
-  }
+lexicon {
+  source = here(),
+  inputs = {
+    modus = github("sachahjkl/modus", newest_tag = "v{version}"),
+  },
+  outputs = {
+    default = recipe(modus.catalog.modules.c_builder.module, release_build),
+  },
+  development = {
+    stores = [store("calc", .Read | .Write)],
+  },
+}
 ```
 
 Every piece has one explicit role:
@@ -106,9 +106,9 @@ Every piece has one explicit role:
 - **`let ... in`** binds reusable local records (`default_build`, `release_build`) inside the pure declaration.
 - **`here()`** resolves to the canonical `MODTREEC` BLAKE3 hash of the lexicon's source tree (`"calc"`). Changing even one byte of `main.c` changes `here()` and therefore changes the recipe hash.
 - **`2 MiB` and `default_build with { heap = 4 MiB }`** attach checked size units directly to numbers and override record fields strictly (misspelled field names refuse during evaluation).
-- **`catalog.modules.*`** pins the exact BLAKE3 hashes of `c_builder`, `c_compiler`, `assemble`, and `host` from the system catalog (`catalog.lex`).
-- **`recipe(catalog.modules.c_builder, release_build)`** constructs a content-addressed build recipe naming its exact builder module, inputs, and arguments.
-- **`development = { modules = [...], stores = [store("calc", .Read | .Write)] }`** declares the least-privilege modules and store scopes that `lexicons.enter` gives the console of the lexicon.
+- **`modus.catalog.modules.*.module`** names the module file of `c_builder`, `c_compiler`, `assemble`, and `host` as the entry `module` of its module recipe in the catalog of the input `modus`.
+- **`recipe(modus.catalog.modules.c_builder.module, release_build)`** constructs a content-addressed build recipe naming its exact builder, inputs, and arguments.
+- **`development = { stores = [store("calc", .Read | .Write)] }`** declares the least-privilege store scopes that `lexicons.enter` gives the console of the lexicon.
 
 ## Lesson 4: Content-addressed ingestion and sandboxed builds
 
@@ -169,7 +169,7 @@ recipes.collect_garbage()
 
 - **`recipes.build_lexicon("verify")`** pulls the freshly published signed realisation over QUIC, verifies its Ed25519 signature and BLAKE3 output closure, **rebuilds the recipe locally in the sandbox**, and compares the two output hashes byte-for-byte. Matching outputs succeed and increment `verify_agreements`. If no cache has a signed realisation of the recipe, the build is refused with `Nothing_To_Compare`, and nothing is built.
 - **`recipes.build_lexicon("cache_only")`** pulls a trusted signed realisation over QUIC without running a local compiler — refusing if no trusted cached realisation exists.
-- **`recipes.status()`** returns a `Recipes_Status` record with aggregate counters (`total_builds`, `cache_hits_local`, `cache_hits_remote`, `local_builds`, `verify_agreements`, `verify_disagreements`, `total_refusals`).
+- **`recipes.status()`** returns a `Recipes_Status` record with aggregate counters (`total_builds`, `cache_hits_local`, `cache_hits_remote`, `local_builds`, `verify_agreements`, `verify_disagreements`, `total_refusals`, `entry_names_in_arena`).
 - **`recipes.collect_garbage()`** runs mark-and-sweep collection over `recipes`'s private store and reports how many objects were marked, kept, and removed.
 
 ## Lesson 6: Delivering, running, installing, and versioning modules

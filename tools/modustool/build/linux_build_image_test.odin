@@ -88,6 +88,8 @@ guest_build_test_recipe_is_stable :: proc(t: ^testing.T) {
 	for object in first.objects {
 		if object.name == pr.private_object_name_text(&recipe_name) {
 			spec: pr.Recipe_Spec
+			entry_names: pr.Entry_Name_Table
+			spec.entry_names = &entry_names
 			_, decode_refusal := pr.recipe_object_decode(object.bytes, &spec)
 			testing.expect_value(t, decode_refusal, pr.Recipe_Refusal.None)
 			decoded, _ := pr.recipe_hash(&spec)

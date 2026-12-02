@@ -14,10 +14,9 @@ lexicon {
     modus = github("sachahjkl/modus", newest_tag = "v{version}"),
   },
   outputs = {
-    default = recipe(modus.catalog.modules.host, release_build),
+    default = recipe(modus.catalog.modules.host.module, release_build),
   },
   development = {
-    modules = [modus.catalog.modules.host],
     stores = [store("db_browser", .Read | .Write)],
   },
 }

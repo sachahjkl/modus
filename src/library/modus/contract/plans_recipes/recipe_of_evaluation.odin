@@ -3,6 +3,7 @@ package plans_recipes
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
 import "modus:contract/object_cache"
+import "modus:contract/tree_hash"
 
 // The one identity of a recipe (src/md/features/application_lexicons.md,
 // "One identity for a recipe"): a recipe that a declaration names, as the
@@ -25,8 +26,9 @@ MAX_RECIPE_ARGUMENT_VALUE_BYTES :: MAX_RECIPE_ARG_BYTES + MAX_RECIPE_INPUTS * IN
 
 // recipe_spec_of_arguments gives the record of a recipe from its builder and
 // the bytes of its argument value, as the evaluator writes a value: each
-// field that is a tree or a module file is an input, under its name and
-// with its kind; the other fields are the argument bytes, a record in the
+// field that is a tree, a module file or an output entry of a recipe is an
+// input, under its name and with its kind; the other fields are the
+// argument bytes, a record in the
 // canonical form of the output. A bare hash names no kind and is refused; so
 // is a tree or a module file below the first level, whose input would have
 // no name. On a refusal the record is zero.
@@ -34,20 +36,41 @@ MAX_RECIPE_ARGUMENT_VALUE_BYTES :: MAX_RECIPE_ARG_BYTES + MAX_RECIPE_INPUTS * IN
 // The caller gives bytes that do not change during the call: the
 // evaluator its own buffer, the service a copy in its own memory. The value
 // is checked whole first, in its canonical form, and then read again.
-recipe_spec_of_arguments :: proc "contextless" (builder: blake3.Hash, arguments: []u8, spec: ^Recipe_Spec) -> Recipe_Refusal {
+// The builder is a module file when builder_entry is empty, else the file
+// builder_entry of the output of the recipe builder.
+recipe_spec_of_arguments :: proc "contextless" (builder: blake3.Hash, builder_entry: string, arguments: []u8, spec: ^Recipe_Spec) -> Recipe_Refusal {
 	if spec == nil {
 		return .Buffer_Too_Small
 	}
-	refusal := spec_of_arguments(builder, arguments, spec)
+	names := spec.entry_names
+	mark := entry_names_mark(names)
+	refusal := spec_of_arguments(builder, builder_entry, arguments, spec)
 	if refusal != .None {
+		entry_names_restore(names, mark)
 		spec^ = {}
+		spec.entry_names = names
 	}
 	return refusal
 }
 
 @(private = "file")
-spec_of_arguments :: proc "contextless" (builder: blake3.Hash, arguments: []u8, spec: ^Recipe_Spec) -> Recipe_Refusal {
+spec_of_arguments :: proc "contextless" (builder: blake3.Hash, builder_entry: string, arguments: []u8, spec: ^Recipe_Spec) -> Recipe_Refusal {
+	// The entry names of the holder stay with the spec that it gives.
+	names := spec.entry_names
 	spec^ = {}
+	spec.entry_names = names
+	if hash_is_zero(builder) {
+		return .Zero_Builder_Hash
+	}
+	if len(builder_entry) > 0 {
+		raw_entry := transmute([]u8)builder_entry
+		if len(raw_entry) > MAX_ENTRY_NAME_BYTES || tree_hash.tree_name_validate(raw_entry) != .None {
+			return .Invalid_Input_Name
+		}
+		spec.builder_source = .Output_Entry
+	} else {
+		spec.builder_source = .Object
+	}
 	spec.builder_hash = builder
 	spec.output_kind = .Tree
 
@@ -70,6 +93,9 @@ spec_of_arguments :: proc "contextless" (builder: blake3.Hash, arguments: []u8, 
 	fields_start := reader.offset
 
 	// The first walk: the inputs, the checks of the other fields, and their count.
+	// Entry names are validated syntactically here and interned into names only
+	// after all fields, inputs, and arguments succeed so a refusal never grows names.
+	input_entry_names: [MAX_RECIPE_INPUTS]string
 	other_count: u32
 	for _ in 0 ..< field_count {
 		name, name_refusal := declaration_eval.output_read_string(&reader)
@@ -98,6 +124,27 @@ spec_of_arguments :: proc "contextless" (builder: blake3.Hash, arguments: []u8, 
 			if input_refusal != .None {
 				return input_refusal
 			}
+			spec.inputs[spec.input_count] = input
+			spec.input_count += 1
+		case .Entry_Ref:
+			recipe, hash_refusal := declaration_eval.output_read_hash(&reader)
+			entry, entry_refusal := declaration_eval.output_read_string(&reader)
+			if hash_refusal != .None || entry_refusal != .None {
+				return .Damaged_Recipe
+			}
+			if spec.input_count >= MAX_RECIPE_INPUTS {
+				return .Too_Many_Inputs
+			}
+			input, input_refusal := recipe_input_make(name, .Blob, recipe)
+			if input_refusal != .None {
+				return input_refusal
+			}
+			raw_entry := transmute([]u8)entry
+			if len(raw_entry) == 0 || len(raw_entry) > MAX_ENTRY_NAME_BYTES || tree_hash.tree_name_validate(raw_entry) != .None {
+				return .Invalid_Input_Name
+			}
+			input.source = .Output_Entry
+			input_entry_names[spec.input_count] = entry
 			spec.inputs[spec.input_count] = input
 			spec.input_count += 1
 		case .Hash:
@@ -141,7 +188,7 @@ spec_of_arguments :: proc "contextless" (builder: blake3.Hash, arguments: []u8, 
 		if declaration_eval.output_skip_value(&reader, 1) != .None {
 			return .Damaged_Recipe
 		}
-		if tag == .Tree_Ref || tag == .Module_Ref {
+		if tag == .Tree_Ref || tag == .Module_Ref || tag == .Entry_Ref {
 			continue
 		}
 		declaration_eval.output_write_bytes(&writer, arguments[name_start:reader.offset])
@@ -150,6 +197,17 @@ spec_of_arguments :: proc "contextless" (builder: blake3.Hash, arguments: []u8, 
 		return .Arguments_Too_Large
 	}
 	spec.arguments_length = u32(writer.written)
+	if non_entry_refusal, _ := recipe_validate_non_entries(spec); non_entry_refusal != .None {
+		return non_entry_refusal
+	}
+	if spec.builder_source == .Output_Entry {
+		spec.builder_entry = entry_name_number(names, builder_entry) or_return
+	}
+	for index in 0 ..< int(spec.input_count) {
+		if spec.inputs[index].source == .Output_Entry {
+			spec.inputs[index].entry = entry_name_number(names, input_entry_names[index]) or_return
+		}
+	}
 	refusal, _ := recipe_validate(spec)
 	return refusal
 }
@@ -176,7 +234,7 @@ argument_value_check :: proc "contextless" (reader: ^declaration_eval.Output_Rea
 		return .None
 	case .Hash:
 		return .Untyped_Hash
-	case .Tree_Ref, .Module_Ref:
+	case .Tree_Ref, .Module_Ref, .Entry_Ref:
 		return .Nested_Input
 	case .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Lexicon, .Declaration_Ref:
 		return .Unsupported_Argument
@@ -219,9 +277,11 @@ recipe_spec_of_output :: proc "contextless" (output: []u8, spec: ^Recipe_Spec) -
 	if spec == nil {
 		return {}, .Buffer_Too_Small
 	}
+	names := spec.entry_names
 	hash, refusal = spec_of_output(output, spec)
 	if refusal != .None {
 		spec^ = {}
+		spec.entry_names = names
 		return {}, refusal
 	}
 	return hash, .None
@@ -229,7 +289,9 @@ recipe_spec_of_output :: proc "contextless" (output: []u8, spec: ^Recipe_Spec) -
 
 @(private = "file")
 spec_of_output :: proc "contextless" (output: []u8, spec: ^Recipe_Spec) -> (hash: blake3.Hash, refusal: Recipe_Refusal) {
+	names := spec.entry_names
 	spec^ = {}
+	spec.entry_names = names
 	header, header_refusal := declaration_eval.output_validate(output)
 	if header_refusal != .None {
 		return {}, .Damaged_Recipe
@@ -246,14 +308,15 @@ spec_of_output :: proc "contextless" (output: []u8, spec: ^Recipe_Spec) -> (hash
 	}
 	written, written_refusal := declaration_eval.output_read_hash(&reader)
 	builder, builder_refusal := declaration_eval.output_read_hash(&reader)
-	if written_refusal != .None || builder_refusal != .None {
+	builder_entry, builder_entry_refusal := declaration_eval.output_read_string(&reader)
+	if written_refusal != .None || builder_refusal != .None || builder_entry_refusal != .None {
 		return {}, .Damaged_Recipe
 	}
 	arguments_start := reader.offset
 	if declaration_eval.output_skip_value(&reader, 1) != .None || reader.offset != len(output) {
 		return {}, .Damaged_Recipe
 	}
-	if refusal = recipe_spec_of_arguments(builder, output[arguments_start:reader.offset], spec); refusal != .None {
+	if refusal = recipe_spec_of_arguments(builder, builder_entry, output[arguments_start:reader.offset], spec); refusal != .None {
 		return {}, refusal
 	}
 	hash, refusal = recipe_hash(spec)

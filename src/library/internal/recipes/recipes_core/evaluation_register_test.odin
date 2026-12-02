@@ -111,6 +111,7 @@ a_refused_evaluation_registers_nothing_and_says_why :: proc(t: ^testing.T) {
 	builder := evaluation_hash("the C builder")
 	declaration_eval.output_write_bytes(&writer, written[:])
 	declaration_eval.output_write_bytes(&writer, builder[:])
+	declaration_eval.output_write_string(&writer, "")
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 	declaration_eval.output_write_u32(&writer, 1)
 	declaration_eval.output_write_string(&writer, "source")

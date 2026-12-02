@@ -10,6 +10,7 @@
 // machine; the service holds its lock around each call.
 package recipes_core
 
+import "base:intrinsics"
 import "modus:contract/blake3"
 import gb "modus:contract/guest_builder"
 import pr "modus:contract/plans_recipes"
@@ -104,29 +105,46 @@ Guest_Cancel :: enum u8 {
 // the queue is full, or when its principal holds its share already; the
 // queue does not change then.
 guest_queue_push :: proc "contextless" (queue: ^Guest_Queue, job: Guest_Queue_Job) -> pr.Recipe_Refusal {
+	place, refusal := guest_queue_place(queue, job.principal)
+	if refusal != .None {
+		return refusal
+	}
+	order := place.order
+	place^ = job
+	place.state = .Waiting
+	place.cancel_requested = false
+	place.order = order
+	return .None
+}
+
+// guest_queue_place takes the place of a new build of principal at the end
+// of the queue, with the checks of guest_queue_push, and gives it to the
+// caller to fill in place: a job holds a whole recipe, which no stack of a
+// call of the service holds twice.
+guest_queue_place :: proc "contextless" (queue: ^Guest_Queue, principal: u64) -> (place: ^Guest_Queue_Job, refusal: pr.Recipe_Refusal) {
 	held := 0
 	free: ^Guest_Queue_Job
-	for &place in queue.jobs {
-		switch place.state {
+	for &slot in queue.jobs {
+		switch slot.state {
 		case .Free:
 			if free == nil {
-				free = &place
+				free = &slot
 			}
 		case .Waiting, .Running:
-			if place.principal == job.principal {
+			if slot.principal == principal {
 				held += 1
 			}
 		}
 	}
-	if free == nil || (job.principal != GUEST_QUEUE_RING_PRINCIPAL && held >= GUEST_QUEUE_PER_PRINCIPAL_MOST) {
-		return .Builder_Busy
+	if free == nil || (principal != GUEST_QUEUE_RING_PRINCIPAL && held >= GUEST_QUEUE_PER_PRINCIPAL_MOST) {
+		return nil, .Builder_Busy
 	}
-	free^ = job
+	intrinsics.mem_zero(free, size_of(Guest_Queue_Job))
+	free.principal = principal
 	free.state = .Waiting
-	free.cancel_requested = false
 	free.order = queue.arrivals
 	queue.arrivals += 1
-	return .None
+	return free, .None
 }
 
 // guest_queue_running gives the running build, or nil.

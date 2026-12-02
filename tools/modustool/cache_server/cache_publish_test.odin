@@ -551,7 +551,7 @@ the_cache_test_recipe_is_a_constant_that_each_reader_computes :: proc(t: ^testin
 	// object cache would then hold a realisation that no client asks for.
 	recipe_digits := hash_to_hex(first.recipe_hash)
 	output_digits := hash_to_hex(first.output_hash)
-	testing.expect_value(t, string(recipe_digits[:]), "e43cdb437d27f9bc310ccc794cfa9eeac17d6b219ee2cd33505f5aeb24815980")
+	testing.expect_value(t, string(recipe_digits[:]), "575413b50bed88a7af98974f098373eeb84277391ac801dbf85b85d2a4b18641")
 	testing.expect_value(t, string(output_digits[:]), "60dc6008654d135d76b4d1e8112ff9fa9f1e9948d76166c7ac9db09fe13d16ef")
 }
 

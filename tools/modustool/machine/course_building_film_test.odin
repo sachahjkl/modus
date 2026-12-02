@@ -79,23 +79,17 @@ course_building_film_scenario_cues_and_slides :: proc(t: ^testing.T) {
 		}
 	}
 
-	// 4. Verify `calc/lexicon.lex` evaluates cleanly to a Recipe_Ref against a test catalog.
+	// 4. Verify `calc/lexicon.lex` evaluates cleanly to a Recipe_Ref over the catalog of this source.
+	calc_lexicon_lex, calc_pins_lex, on_source := tutorial_lexicon_on_this_source(COURSE_BUILDING_CALC_LEXICON_LEX, context.temp_allocator)
+	testing.expect(t, on_source, "calc lexicon.lex names the input modus of a release")
 	calc_objects := [?]build.Module_File{
 		{name = "main.c", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_MAIN_C)},
-		{name = "lexicon.lex", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_LEXICON_LEX)},
-		{name = "pins.lex", bytes = transmute([]u8)string(COURSE_BUILDING_CALC_PINS_LEX)},
+		{name = "lexicon.lex", bytes = transmute([]u8)calc_lexicon_lex},
+		{name = "pins.lex", bytes = transmute([]u8)calc_pins_lex},
 	}
 	here_hash, here_ok := tutorial_tree_hash_of(calc_objects[:], nil)
 	testing.expect(t, here_ok, "calc lexicon tree hashes cleanly into content tree")
-	fake_catalog := strings.concatenate({
-		"{\n  modules = {\n",
-		"    c_builder  = module(blake3:", strings.repeat("1", 64, context.temp_allocator), "),\n",
-		"    c_compiler = module(blake3:", strings.repeat("2", 64, context.temp_allocator), "),\n",
-		"    assemble   = module(blake3:", strings.repeat("3", 64, context.temp_allocator), "),\n",
-		"    host       = module(blake3:", strings.repeat("4", 64, context.temp_allocator), "),\n",
-		"  },\n}\n",
-	}, context.temp_allocator)
-	recipe_hash, recipe_ok := tutorial_evaluate_lexicon_recipe(COURSE_BUILDING_CALC_LEXICON_LEX, COURSE_BUILDING_CALC_PINS_LEX, here_hash, fake_catalog)
+	recipe_hash, recipe_ok := tutorial_evaluate_lexicon_recipe(calc_lexicon_lex, calc_pins_lex, here_hash)
 	testing.expect(t, recipe_ok, "calc lexicon.lex evaluates outputs.default to a Recipe_Ref")
 	testing.expect(t, recipe_hash != {}, "calc lexicon.lex recipe hash is non-zero")
 

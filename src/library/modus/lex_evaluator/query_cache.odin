@@ -416,7 +416,7 @@ hasher_put_str :: #force_inline proc "contextless" (h: ^blake3.Hasher, s: string
 	}
 }
 
-@(private = "file")
+@(private)
 hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.Hasher, value: Value, depth: int) -> (ok: bool, is_closure: bool) {
 	if depth >= declaration_eval.OUTPUT_DEPTH_LIMIT {
 		return false, false
@@ -502,11 +502,18 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 			return false, false
 		}
 		rec := ws.evaluation.recipes[idx]
-		hasher_put_u8(h, u8(declaration_eval.Value_Tag.Recipe_Ref))
 		rh := rec.recipe_hash
+		if len(rec.entry_name) > 0 {
+			hasher_put_u8(h, u8(declaration_eval.Value_Tag.Entry_Ref))
+			blake3.hasher_update(h, rh[:])
+			hasher_put_str(h, rec.entry_name)
+			return true, false
+		}
+		hasher_put_u8(h, u8(declaration_eval.Value_Tag.Recipe_Ref))
 		bh := rec.builder_hash
 		blake3.hasher_update(h, rh[:])
 		blake3.hasher_update(h, bh[:])
+		hasher_put_str(h, rec.builder_entry)
 		return hash_value_stream(ws, h, rec.arguments, depth + 1)
 	case .List:
 		items := list_items_of(&ws.evaluation, value)
@@ -520,12 +527,25 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 		}
 		return true, false
 	case .Record_Literal, .Record_With:
-		// An input value hashes as its reference, as the output writes it.
+		// An input value hashes as its reference, including its overrides, as the output writes it.
 		if referenced := decl_reference_of_value(ws, value); referenced >= 0 {
-			tree := ws.declarations[referenced].tree
+			entry := ws.declarations[referenced]
+			tree := entry.tree
 			hasher_put_u8(h, u8(declaration_eval.Value_Tag.Declaration_Ref))
 			blake3.hasher_update(h, tree[:])
-			hasher_put_u32(h, 0)
+			hasher_put_u32(h, u32(entry.override_count))
+			for oi in 0 ..< entry.override_count {
+				override := ws.overrides[entry.override_first + oi]
+				hasher_put_str(h, lex_parser.sym_text(&ws.evaluation.interner, override.name))
+				oval, ook := vm_force_thunk(&ws.evaluation, override.value, 0, lex_parser.NO_NODE)
+				if !ook {
+					return false, false
+				}
+				iok, icl := hash_value_stream(ws, h, oval, depth + 1)
+				if !iok {
+					return false, icl
+				}
+			}
 			return true, false
 		}
 		shape_id, sok := lazy_record_base_shape(&ws.evaluation, value)
@@ -753,12 +773,9 @@ l2_entry_validate :: proc "contextless" (
 		src: string
 		found: bool
 		if dep.in_tree {
-			if config.loader.load_tree_file == nil {
-				return false
-			}
-			lookup: declaration_eval.Tree_File_Lookup
-			src, lookup = config.loader.load_tree_file(config.loader.data, dep.target_hash, dep_path_text(cache, dep))
-			found = lookup == .Found
+			read: Tree_Path_Entry
+			src, read = tree_file_read(config.loader, dep.target_hash, dep_path_text(cache, dep))
+			found = read.lookup == .Found
 		} else {
 			if config.loader.load_path == nil {
 				return false

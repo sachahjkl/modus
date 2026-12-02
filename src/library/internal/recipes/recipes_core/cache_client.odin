@@ -981,7 +981,7 @@ Cache_Quic_Fetch_Context :: struct {
 
 cache_quic_fetch_realisation :: proc "contextless" (
 	state: ^Recipes_State,
-	spec: ^pr.Recipe_Spec,
+	expected_kind: object_cache.Cache_Object_Kind,
 	recipe_hash: blake3.Hash,
 	policy: object_cache.Substitution_Policy,
 	out_realisation: ^object_cache.Realisation_Record,
@@ -989,7 +989,7 @@ cache_quic_fetch_realisation :: proc "contextless" (
 	user_data: rawptr,
 ) -> (found: bool, refusal: pr.Recipe_Refusal) {
 	ctx := (^Cache_Quic_Fetch_Context)(user_data)
-	if ctx == nil || ctx.client == nil || !ctx.client.configured || spec == nil || out_realisation == nil || out_length == nil {
+	if ctx == nil || ctx.client == nil || !ctx.client.configured || out_realisation == nil || out_length == nil {
 		return false, .None
 	}
 
@@ -1016,7 +1016,7 @@ cache_quic_fetch_realisation :: proc "contextless" (
 	}
 
 	realisation := resp.realisation
-	if realisation.output_kind != spec.output_kind {
+	if realisation.output_kind != expected_kind {
 		return false, .Malformed_Output
 	}
 	decision := object_cache.substitution_check(

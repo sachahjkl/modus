@@ -34,6 +34,46 @@ copied_arguments: [pr.MAX_RECIPE_ARG_BYTES]u8
 copied_output: [recipes_core.MAX_RECIPE_OUTPUT_BYTES]u8 // The output of an evaluation of the call, copied once out of the call region.
 copied_reference: pr.Recipe_Reference
 export_spec: pr.Recipe_Spec
+
+// The entry names of the recipes of the service, each once (src/md/features/recipes.md,
+// "An output entry as an input"): the inline capacity of the table, then an
+// arena that the budget of the service pays, created at its first name.
+service_entry_names: pr.Entry_Name_Table
+@(private = "file")
+service_entry_name_arena: system.Arena
+@(private = "file")
+service_entry_name_arena_made: bool
+
+// Plan value: the addresses that the arena of the entry names reserves,
+// 64 MiB, about a million names; it commits only the pages of the names.
+SERVICE_ENTRY_NAME_ARENA_RESERVE_PAGES :: 16384
+
+@(private = "file")
+service_entry_names_grow :: proc "contextless" (data: rawptr, current: []pr.Entry_Name, minimum: int) -> (grown: []pr.Entry_Name, ok: bool) {
+	if !service_entry_name_arena_made {
+		made, status := system.arena_create(SERVICE_ENTRY_NAME_ARENA_RESERVE_PAGES)
+		if status != .Succeeded {
+			return nil, false
+		}
+		service_entry_name_arena = made
+		service_entry_name_arena_made = true
+	}
+	grown, ok = system.arena_grow(&service_entry_name_arena, current, minimum)
+	if ok {
+		system.log_fact(.Info, Entry_Names_Arena_Grew{capacity = u64(len(grown)), names_in_arena = service_entry_names.names_in_arena + 1})
+	}
+	return grown, ok
+}
+
+// export_spec_ready gives export_spec the entry names of the service: a
+// conversion keeps them, and a spec from rows names no entry.
+export_spec_ready :: proc "contextless" () -> ^pr.Recipe_Spec {
+	if service_entry_names.grow == nil {
+		service_entry_names.grow = service_entry_names_grow
+	}
+	export_spec.entry_names = &service_entry_names
+	return &export_spec
+}
 export_result: pr.Recipe_Build_Result
 
 // caller_check refuses a call with no connection and, when acts is true, a
@@ -109,7 +149,7 @@ register :: proc "c" (head: ^pr.Recipe_Head, inputs: ^system.Table_To_Read(pr.Re
 	if argument_count > 0 {
 		intrinsics.mem_copy_non_overlapping(&copied_arguments[0], arguments.bytes, int(argument_count))
 	}
-	refusal, bad_index := pr.recipe_spec_of_parts(&copied_head, copied_inputs[:input_count], copied_arguments[:argument_count], &export_spec)
+	refusal, bad_index := pr.recipe_spec_of_parts(&copied_head, copied_inputs[:input_count], copied_arguments[:argument_count], export_spec_ready())
 	if refusal != .None {
 		argument := i64(1)
 		if refusal == .Invalid_Input_Name || refusal == .Bad_Input_Kind || refusal == .Zero_Input_Hash || refusal == .Duplicate_Input {
@@ -158,7 +198,7 @@ register_evaluation :: proc "c" (output: ^system.Bytes_To_Read, result: ^[]pr.Re
 	if count > 0 {
 		intrinsics.mem_copy_non_overlapping(&copied_output[0], output.bytes, int(count))
 	}
-	recipe_hash, refusal := recipes_core.register_evaluation(&service_registry, copied_output[:count], &export_spec)
+	recipe_hash, refusal := recipes_core.register_evaluation(&service_registry, copied_output[:count], export_spec_ready())
 	if refusal != .None {
 		return recipe_refusal_fail(error, refusal, 1)
 	}
@@ -306,8 +346,8 @@ build_of_hash :: proc "contextless" (recipe_hash: blake3.Hash, checked_mode: pr.
 	// service answers each other call while its guest runs; the answer is
 	// Building, and the history and the log give its end. Cache_Only never
 	// builds, and answers here.
-	if spec := recipes_core.registered_recipe(&service_registry, recipe_hash); spec != nil && spec.builder_hash == pr.guest_builder_hash() && checked_mode != .Cache_Only {
-		if refusal := guest_build_queue({principal = caller_principal(), recipe_hash = recipe_hash, mode = checked_mode}); refusal != .None {
+	if spec := recipes_core.registered_recipe(&service_registry, recipe_hash); spec != nil && spec.builder_source == .Object && spec.builder_hash == pr.guest_builder_hash() && checked_mode != .Cache_Only {
+		if refusal := guest_build_queue(caller_principal(), recipe_hash, checked_mode); refusal != .None {
 			return recipe_refusal_fail(error, refusal, 1)
 		}
 		export_result = {outcome = .Building, recipe_hash = recipe_hash}

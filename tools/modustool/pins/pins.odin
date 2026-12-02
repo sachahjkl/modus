@@ -201,7 +201,9 @@ pin_problem_sentence :: proc(file: string, problem: lexicon_pins.Pins_Problem) -
 	case .Text_Not_Literal:
 		return fmt.tprintf("The pin %s of %s was not read: the field %s holds a quote, a backslash, a dollar sign or a control character.", p, file, f)
 	case .Text_Too_Long:
-		return fmt.tprintf("The pin %s of %s was not read: the field %s is empty or longer than %d bytes.", p, file, f, lexicon_pins.REFERENCE_BYTES_MOST)
+		return fmt.tprintf("The pin %s of %s was not read: the field %s is longer than %d bytes.", p, file, f, lexicon_pins.REFERENCE_BYTES_MOST)
+	case .Text_Empty:
+		return fmt.tprintf("The pin %s of %s was not read: the field %s is empty.", p, file, f)
 	case .Address_Not_Valid:
 		return fmt.tprintf("The pin %s of %s was not read: the address %q is not an HTTPS address.", p, file, d)
 	case .Commit_Not_Valid:
@@ -338,7 +340,7 @@ value_read :: proc(reader: ^declaration_eval.Output_Reader, depth: int) -> (valu
 			field.value = value_read(reader, depth + 1) or_return
 		}
 		return {kind = .Record, fields = fields}, .None
-	case .Integer, .Boolean, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .List, .Plan, .Lexicon, .Tree_Ref, .Integer_Unit, .Declaration_Ref:
+	case .Integer, .Boolean, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .List, .Plan, .Lexicon, .Tree_Ref, .Integer_Unit, .Declaration_Ref, .Entry_Ref:
 		reader.offset = start
 		declaration_eval.output_skip_value(reader, depth) or_return
 		return {kind = .Other}, .None
@@ -543,10 +545,7 @@ pins_read :: proc(pins_text: string) -> (pins: []Pin, problem: Pins_Problem) {
 // writer of the contract. The pins come from pins_read or pin_resolve,
 // which checked them, so a refusal here is a fault of the tool.
 pins_canonical_text :: proc(pins: []Pin, allocator := context.allocator) -> string {
-	length := 64
-	for &pin in pins {
-		length += 512 + int(pin.address_length)
-	}
+	length := len("{\n}\n") + len(pins) * lexicon_pins.PIN_TEXT_BYTES_MOST
 	buffer := make([]u8, length, allocator)
 	written, problem := lexicon_pins.pins_write_text(pins, buffer)
 	assert(problem.refusal == .None, "the tool gave the writer of pins.lex a pin that the contract refuses")

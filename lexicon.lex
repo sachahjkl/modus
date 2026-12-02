@@ -1,5 +1,89 @@
+// The lexicon of modus. Its output catalog is one module recipe for each
+// module that a module.lex describes, read from the tree of this source,
+// and its output lexicons gives the lexicons of this repository over that
+// catalog (src/md/features/module_descriptions.md, "One recipe for each
+// module"; src/md/features/lexicon_inputs.md, "The catalog of modus is an
+// output of the lexicon of modus").
+let
+  // The kernel, then the module groups (tools/modustool/foundation/source_folders.odin).
+  groups = [
+    "src/modules/system",
+    "src/modules/applications",
+    "src/modules/libraries",
+    "src/modules/demonstrations",
+    "src/modules/tests"
+  ],
+  holds_a_description = (folder) => any(entries(subtree(here(), folder)), (file) => file = "module.lex"),
+  folders = flat_map([
+    ["src/modulus"],
+    flat_map(groups, (group) => map(entries(subtree(here(), group)), (name) => group + "/" + name))
+  ], (list) => list)
+    |> filter(holds_a_description),
+  // A module.lex gives one description, or a list of them when one source
+  // gives several modules.
+  described = flat_map(folders, (folder) =>
+    let value = import(folder + "/module.lex") in
+    match value {
+      { name, ... } => [{ folder = folder, description = value }],
+      _ => map(value, (description) => { folder = folder, description = description }),
+    }
+  ),
+  // A field that a description may leave out: its value in a list of one
+  // when the description has it, and an empty list else.
+  given = (description, field_name) =>
+  filter([field_name], (name) => has(description, name)) |> map((name) => field(description, name)),
+  listed = (description, field_name) => given(description, field_name) |> flat_map((names) => names),
+  // Each import and each child is the entry module of the recipe of that
+  // module, a first-level input; the outside source is the tree of its folder.
+  module_recipe = (item) =>
+  let description = item.description in
+  module_build(from_entries(flat_map([
+    [
+      { name = "module", value = subtree(here(), item.folder) },
+      { name = "library", value = subtree(here(), "src/library") },
+      { name = "runtime", value = subtree(here(), "src/runtime") },
+      { name = "tool", value = subtree(here(), "tools/modustool") },
+      { name = "description", value = description },
+    ],
+    map(listed(description, "imports"), (name) => { name = "import_" + name, value = field(modules, name).module }),
+    map(listed(description, "children"), (name) => { name = "child_" + name, value = field(modules, name).module }),
+    map(given(description, "outside_source"), (name) => {
+      name = "outside_source",
+      value = subtree(here(), "src/outside/" + name)
+    }),
+  ], (list) => list))),
+  modules = from_entries(map(described, (item) => { name = item.description.name, value = module_recipe(item) })),
+  // A lexicon of this repository takes modus from this tree: it cannot pin
+  // the tree that holds its pin.
+  repository_lexicon = (folder) => declaration(subtree(here(), folder)) with { inputs.modus = declaration(here()) },
+in
 lexicon {
+  source = here(),
   inputs = {
     lexpkgs = github("sachahjkl/lexpkgs", branch = "main"),
+  },
+  outputs = {
+    catalog = {
+      modules = modules,
+      c = {
+        builder = modules.c_builder,
+        compiler = modules.c_compiler,
+        assembler = modules.assemble,
+        // The source is an argument: here() in this text is the tree of
+        // modus, not the tree of the lexicon that builds.
+        module = (source, path) => recipe(modules.c_builder.module, {
+          assembler = modules.assemble.module,
+          compiler = modules.c_compiler.module,
+          host = modules.host.module,
+          path = path,
+          source = source,
+        }),
+      },
+    },
+    lexicons = {
+      collatz = repository_lexicon("src/outside/lexicons/collatz"),
+      db_browser = repository_lexicon("src/outside/lexicons/db_browser"),
+      store_explorer = repository_lexicon("src/outside/lexicons/store_explorer"),
+    },
   },
 }

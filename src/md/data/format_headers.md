@@ -118,8 +118,8 @@ A reader of bytes from a disk, a file, an object of a store or another machine m
 | `Plan_Generation` | `modus:contract/plans_recipes` | `MODPGEN2`: the digit is the version | yes | `MODPGENR` v3 |
 | `Plan_Current` | `modus:contract/plans_recipes` | `MODPCUR1` | yes | `MODPCURR` v2 |
 | `Realisation_Object` | `modus:contract/plans_recipes` | `MODREAL1` | yes | `MODREALS` v2 |
-| `Lexicon_Object` | `modus:contract/plans_recipes` | `MODLEXN1` | yes | `MODLEXNO` v2 |
-| `Recipe_Object` | `modus:contract/plans_recipes` | `MODRCP01` | yes | `MODRECIP` v2 |
+| `Lexicon_Object` | `modus:contract/plans_recipes` | `MODLEXN1` | yes | `MODLEXNO` v3 |
+| `Recipe_Object` | `modus:contract/plans_recipes` | `MODRCP01` | yes | `MODRECIP` v3 |
 | `Resumable_Put_State` | `tools/modustool/cache_server` | `MODRPUT1` | yes: a file of the server | `MODRPUTS` v2 |
 | `Replay_History` | `modus:contract/replay_engine` | u64 `1LPERDOM`, u32 version 1 | yes: a file of the tool | `MODREPLH` v2 |
 | `Input_History` | `modus:contract/input_history` | u64 `SIHSUDOM`, u32 version 1 | yes: a recorded file | `MODINHIS` v2 |

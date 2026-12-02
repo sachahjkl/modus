@@ -2,7 +2,6 @@
 // cache-only pull scenario (collatz_cache_scenario.odin).
 package machine
 
-import "core:os"
 import "core:strings"
 import "core:testing"
 
@@ -195,36 +194,22 @@ collatz_lexicon_tree_hash_and_recipe_are_deterministic :: proc(t: ^testing.T) {
 	here_hex := tutorial_hex_of(here_hash, context.temp_allocator)
 	testing.expect_value(t, len(here_hex), 64)
 
-	lexicon_lex_bytes, lex_err := os.read_entire_file(COLLATZ_LEXICON_DIR + "/lexicon.lex", context.temp_allocator)
-	if !testing.expect(t, lex_err == nil, "collatz/lexicon.lex is readable") {
+	// On the tree of this source: the store names the lexicon of the tree
+	// of this source as its input modus, which needs no pin.
+	lexicon_lex, pins_lex, on_source := tutorial_objects_on_this_source(objects)
+	if !testing.expect(t, on_source, "collatz/lexicon.lex names the input modus of a release") {
 		return
 	}
-	cb_hex := strings.repeat("1", 64, context.temp_allocator)
-	cc_hex := strings.repeat("2", 64, context.temp_allocator)
-	as_hex := strings.repeat("3", 64, context.temp_allocator)
-	hs_hex := strings.repeat("4", 64, context.temp_allocator)
-	fake_catalog := strings.concatenate({
-		"{\n  c = {\n",
-		"    module = (source, path) => recipe(module(blake3:", cb_hex, "), {\n",
-		"      assembler = module(blake3:", as_hex, "),\n",
-		"      compiler = module(blake3:", cc_hex, "),\n",
-		"      host = module(blake3:", hs_hex, "),\n",
-		"      path = path,\n",
-		"      source = source,\n",
-		"    }),\n",
-		"  },\n}\n",
-	}, context.temp_allocator)
-
-	pins_lex_bytes, pins_err := os.read_entire_file(COLLATZ_LEXICON_DIR + "/pins.lex", context.temp_allocator)
-	if !testing.expect(t, pins_err == nil, "collatz/pins.lex is readable") {
-		return
-	}
-	recipe_hash, recipe_ok := tutorial_evaluate_lexicon_recipe(string(lexicon_lex_bytes), string(pins_lex_bytes), here_hash, fake_catalog)
+	testing.expect(t, strings.contains(lexicon_lex, "modus = declaration(blake3:"), "the input modus is the lexicon of the tree of this source")
+	testing.expect_value(t, pins_lex, "{}\n")
+	source_here, _ := tutorial_tree_hash_of(objects, trees)
+	testing.expect(t, source_here != here_hash, "the store on this source is another tree")
+	recipe_hash, recipe_ok := tutorial_evaluate_lexicon_recipe(lexicon_lex, pins_lex, source_here)
 	testing.expect(t, recipe_ok, "collatz/lexicon.lex evaluates outputs.default to a Recipe_Ref")
 	testing.expect(t, recipe_hash != {}, "collatz recipe hash is non-zero")
 
-	changed_here := here_hash
+	changed_here := source_here
 	changed_here[0] ~= 0x01
-	other_recipe, other_ok := tutorial_evaluate_lexicon_recipe(string(lexicon_lex_bytes), string(pins_lex_bytes), changed_here, fake_catalog)
+	other_recipe, other_ok := tutorial_evaluate_lexicon_recipe(lexicon_lex, pins_lex, changed_here)
 	testing.expect(t, other_ok && other_recipe != recipe_hash, "changing collatz here() changes its recipe hash")
 }

@@ -89,6 +89,7 @@ PINS_OUTPUT_BYTES_MOST :: declaration_eval.OUTPUT_HEADER_BYTES + 1 + 4 + PINS_MO
 // The fields of a pin, in the byte order of their names: the order of the
 // canonical form and of the canonical output of a record.
 Pin_Field :: enum u8 {
+	None             = 0,
 	Address          = 1,
 	Branch           = 2,
 	Commit           = 3,
@@ -100,6 +101,7 @@ Pin_Field :: enum u8 {
 
 @(rodata)
 PIN_FIELD_NAMES := [Pin_Field]string {
+	.None             = "",
 	.Address          = "address",
 	.Branch           = "branch",
 	.Commit           = "commit",
@@ -153,6 +155,7 @@ Pins_Refusal :: enum u8 {
 	Nix_Archive_Hash_Not_Valid = 15,
 	Hash_Zero                  = 16,
 	Buffer_Too_Small           = 17,
+	Text_Empty                 = 18,
 }
 
 // A refusal with the pin and the field that it names. An evaluation that
@@ -308,11 +311,11 @@ text_compare :: proc "contextless" (left, right: string) -> int {
 // to its member. A name that names no member is refused.
 pin_field_of_name :: proc "contextless" (name: string) -> (field: Pin_Field, ok: bool) {
 	for field_name, member in PIN_FIELD_NAMES {
-		if field_name == name {
+		if member != .None && field_name == name {
 			return member, true
 		}
 	}
-	return {}, false
+	return .None, false
 }
 
 // pin_check gives the first fault of one pin that a writer takes, with the
@@ -425,6 +428,8 @@ pin_read :: proc "contextless" (reader: ^declaration_eval.Output_Reader, pin: ^P
 			return {refusal = .Output_Not_Read, pin = name}
 		}
 		switch field {
+		case .None:
+			return {refusal = .Field_Unknown, pin = name, field = field_name}
 		case .Signature, .Tree:
 			if value_tag != .Hash {
 				return {refusal = .Field_Wrong_Kind, pin = name, field = field_name}
@@ -477,7 +482,10 @@ pin_text_take :: proc "contextless" (pin: ^Pin, field: Pin_Field, text: string) 
 		copy(pin.address[:], text)
 		pin.address_length = u16(len(text))
 	case .Branch:
-		if len(text) == 0 || len(text) > REFERENCE_BYTES_MOST {
+		if len(text) == 0 {
+			return {refusal = .Text_Empty, detail = text}
+		}
+		if len(text) > REFERENCE_BYTES_MOST {
 			return {refusal = .Text_Too_Long, detail = text}
 		}
 		copy(pin.branch[:], text)
@@ -494,12 +502,15 @@ pin_text_take :: proc "contextless" (pin: ^Pin, field: Pin_Field, text: string) 
 		copy(pin.nix_archive_hash[:], text)
 		pin.nix_archive_hash_length = u8(len(text))
 	case .Version:
-		if len(text) == 0 || len(text) > REFERENCE_BYTES_MOST {
+		if len(text) == 0 {
+			return {refusal = .Text_Empty, detail = text}
+		}
+		if len(text) > REFERENCE_BYTES_MOST {
 			return {refusal = .Text_Too_Long, detail = text}
 		}
 		copy(pin.version[:], text)
 		pin.version_length = u8(len(text))
-	case .Signature, .Tree:
+	case .None, .Signature, .Tree:
 	}
 	return {}
 }
@@ -671,6 +682,7 @@ pins_write_output :: proc "contextless" (pins: []Pin, output: []u8) -> (written:
 			}
 			declaration_eval.output_write_string(&writer, PIN_FIELD_NAMES[field])
 			switch field {
+			case .None:
 			case .Address:
 				declaration_eval.output_write_text(&writer, pin_address(pin))
 			case .Branch:

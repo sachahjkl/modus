@@ -984,16 +984,31 @@ cache_browse_realisation :: proc(server: ^Cache_Server, page_settings: Cache_Pag
 	} else {
 		recipe_bytes, recipe_read_err := os.read_entire_file(recipe_path, context.temp_allocator)
 		spec := new(plans_recipes.Recipe_Spec, context.temp_allocator)
+		spec.entry_names = temp_entry_name_table()
 		computed_digest, recipe_refusal := plans_recipes.recipe_object_decode(recipe_bytes, spec)
 		if recipe_read_err != nil || recipe_refusal != .None || !object_cache.hashes_equal_constant_time(computed_digest, recipe_digest) {
 			strings.write_string(&b, "<p>The recipe object stored for this hash is damaged: its canonical hash does not match. None of its bytes are shown.</p>\n")
 		} else {
-			_, builder_held := browse_object_stat(server, spec.builder_hash)
 			strings.write_string(&b, "<dl class=\"symbol-facts\">\n<dt>Builder</dt><dd>")
-			if builder_held {
-				hash_link_write(&b, "/blob/", spec.builder_hash)
-			} else {
-				hash_write(&b, spec.builder_hash)
+			switch spec.builder_source {
+			case .Object:
+				_, builder_held := browse_object_stat(server, spec.builder_hash)
+				if builder_held {
+					hash_link_write(&b, "/blob/", spec.builder_hash)
+				} else {
+					hash_write(&b, spec.builder_hash)
+				}
+			case .Output_Entry:
+				builder_hex := hash_to_hex(spec.builder_hash)
+				builder_real_path, builder_real_ok := store_path_for_hex(server.root_directory, .Realisations, string(builder_hex[:]), context.temp_allocator)
+				_, builder_real_err := os.stat(builder_real_path, context.temp_allocator)
+				if builder_real_ok && builder_real_err == nil {
+					hash_link_write(&b, "/realisation/", spec.builder_hash)
+				} else {
+					hash_write(&b, spec.builder_hash)
+				}
+				strings.write_string(&b, ".")
+				foundation.html_escape(&b, plans_recipes.recipe_builder_entry_name(spec))
 			}
 			fmt.sbprintf(&b, "</dd>\n<dt>Output kind</dt><dd>%s</dd>\n", object_kind_text(spec.output_kind))
 			fmt.sbprintf(&b, "<dt>Source date (Unix)</dt><dd>%d</dd>\n", spec.source_date_unix)
@@ -1009,14 +1024,28 @@ cache_browse_realisation :: proc(server: ^Cache_Server, page_settings: Cache_Pag
 				for index in u32(0) ..< spec.input_count {
 					item := &spec.inputs[index]
 					name := string(item.name_bytes[:item.name_length])
-					_, input_held := browse_object_stat(server, item.hash)
 					strings.write_string(&b, "<tr><td>")
 					foundation.html_escape(&b, name)
 					fmt.sbprintf(&b, "</td><td>%s</td><td>", object_kind_text(item.kind))
-					if input_held {
-						hash_link_write(&b, object_path_prefix(item.kind), item.hash)
-					} else {
-						hash_write(&b, item.hash)
+					switch item.source {
+					case .Object:
+						_, input_held := browse_object_stat(server, item.hash)
+						if input_held {
+							hash_link_write(&b, object_path_prefix(item.kind), item.hash)
+						} else {
+							hash_write(&b, item.hash)
+						}
+					case .Output_Entry:
+						in_hex := hash_to_hex(item.hash)
+						in_real_path, in_real_ok := store_path_for_hex(server.root_directory, .Realisations, string(in_hex[:]), context.temp_allocator)
+						_, in_real_err := os.stat(in_real_path, context.temp_allocator)
+						if in_real_ok && in_real_err == nil {
+							hash_link_write(&b, "/realisation/", item.hash)
+						} else {
+							hash_write(&b, item.hash)
+						}
+						strings.write_string(&b, ".")
+						foundation.html_escape(&b, plans_recipes.recipe_input_entry_name(spec.entry_names, item))
 					}
 					strings.write_string(&b, "</td></tr>\n")
 				}

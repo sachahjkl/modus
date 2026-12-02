@@ -218,11 +218,6 @@ build_modules :: proc(needed_volumes: []string = nil, filter_for_volumes := fals
 	if !images_built {
 		return false
 	}
-	if need_main {
-		step_started = time.tick_now()
-		system_catalogs_write() or_return
-		build_measure_step("the system catalog declarations", step_started)
-	}
 	return true
 }
 

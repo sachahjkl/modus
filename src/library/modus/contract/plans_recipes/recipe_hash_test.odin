@@ -49,7 +49,9 @@ the_recipe_hash_is_the_hash_of_its_canonical_bytes :: proc(t: ^testing.T) {
 			order[index] = u32(item[0] - 1 - index)
 		}
 		encoder := Canonical_Encoder{buffer = canonical}
+		encoder_byte(&encoder, u8(spec.builder_source))
 		encoder_raw_bytes(&encoder, spec.builder_hash[:])
+		encoder_bytes(&encoder, transmute([]u8)recipe_builder_entry_name(spec))
 		encoder_byte(&encoder, u8(spec.output_kind))
 		encoder_u64(&encoder, spec.source_date_unix)
 		encoder_u64(&encoder, spec.output_block_limit)
@@ -58,7 +60,9 @@ the_recipe_hash_is_the_hash_of_its_canonical_bytes :: proc(t: ^testing.T) {
 			input := &spec.inputs[order[position]]
 			encoder_bytes(&encoder, input.name_bytes[:input.name_length])
 			encoder_byte(&encoder, u8(input.kind))
+			encoder_byte(&encoder, u8(input.source))
 			encoder_raw_bytes(&encoder, input.hash[:])
+			encoder_bytes(&encoder, transmute([]u8)recipe_input_entry_name(spec.entry_names, input))
 		}
 		encoder_bytes(&encoder, spec.arguments[:spec.arguments_length])
 		testing.expect(t, !encoder.overflow)

@@ -41,15 +41,16 @@ run_lex_cli :: proc(args: []string) -> int {
 lex_cli_print_usage :: proc() {
 	fmt.eprintln("usage: modustool lex fmt [--check] <file>...")
 	fmt.eprintln("       modustool lex lint <file>...")
-	fmt.eprintln("       modustool lex eval <file> [--json]")
+	fmt.eprintln("       modustool lex eval <file> [<field path>] [--json]")
 }
 
 // run_lex_eval evaluates one .lex file with the one evaluator and prints
 // its value in Lex notation, or its JSON projection with `--json`
-// (src/md/features/lex_json_projection.md).
+// (src/md/features/lex_json_projection.md). A field path forces that field
+// only: `modustool lex eval lexicon.lex outputs.lexicons.collatz.default`.
 run_lex_eval :: proc(args: []string) -> int {
 	form := Value_Form.Lex
-	path := ""
+	path, field_path := "", ""
 	for arg in args {
 		if arg == "--json" {
 			form = .Json
@@ -57,19 +58,21 @@ run_lex_eval :: proc(args: []string) -> int {
 			fmt.eprintfln("modustool: lex eval: unknown option %q", arg)
 			lex_cli_print_usage()
 			return foundation.EXIT_USAGE
-		} else if path != "" {
-			fmt.eprintln("modustool: lex eval: one file only")
+		} else if path == "" {
+			path = arg
+		} else if field_path == "" {
+			field_path = arg
+		} else {
+			fmt.eprintln("modustool: lex eval: one file and one field path only")
 			lex_cli_print_usage()
 			return foundation.EXIT_USAGE
-		} else {
-			path = arg
 		}
 	}
 	if path == "" {
 		lex_cli_print_usage()
 		return foundation.EXIT_USAGE
 	}
-	text, problem := lex_eval_text(path, form)
+	text, problem := lex_eval_text(path, form, field_path = field_path)
 	if problem != "" {
 		fmt.eprintfln("modustool: lex eval: %s", problem)
 		return foundation.EXIT_FAILURE
@@ -80,8 +83,8 @@ run_lex_eval :: proc(args: []string) -> int {
 
 // lex_eval_text evaluates the file at path and gives its value in form,
 // with a newline at its end.
-lex_eval_text :: proc(path: string, form: Value_Form, allocator := context.allocator) -> (text: string, problem: string) {
-	output, refusal := foundation.lex_evaluate_file(path, context.temp_allocator)
+lex_eval_text :: proc(path: string, form: Value_Form, allocator := context.allocator, field_path := "") -> (text: string, problem: string) {
+	output, refusal := foundation.lex_evaluate_file(path, context.temp_allocator, field_path)
 	if refusal != "" {
 		return "", refusal
 	}

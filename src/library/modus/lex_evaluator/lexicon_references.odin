@@ -32,6 +32,7 @@ CATALOG_REFUSAL_DETAIL :: "catalog: a declaration reads the catalog of an input,
 RESERVED_INPUT_NAMES := [?]string {
 	"lexicon", "plan", "declaration", "github", "git", "archive", "github_release",
 	"here", "import", "module", "recipe", "linux_build", "store", "map", "inputs",
+	"subtree", "entries", "field", "module_build",
 }
 
 // x.inputs and x.source of a reference are no outputs, and x.outputs is
@@ -67,6 +68,19 @@ Declaration_Entry :: struct {
 	inputs_record:       Value,
 	inputs_record_state: Step_State,
 	inputs_record_chunk: u16,
+	// The overrides of the inputs of this reference, in ws.overrides, in
+	// order: a parent adds its own after those that it was given.
+	override_first:      int,
+	override_count:      int,
+}
+
+// One input override of a declaration reference: the value of the input
+// name, a thunk of the text of the with that gave it, forced when the
+// input is read (src/md/features/lexicon_inputs.md, "The override").
+Override_Entry :: struct {
+	name:  lex_parser.Sym_Id,
+	value: Thunk_Ref,
+	place: lex_parser.Place,
 }
 
 // The value of one input of one declaration, computed once.
@@ -285,10 +299,13 @@ decl_pins :: proc "contextless" (ws: ^Declaration_Workspace, declaration: int) -
 	value, lookup := decl_file_load(ws, entry.in_tree, entry.tree, PINS_FILE_NAME, NO_DECLARATION)
 	switch lookup {
 	case .Found:
-	case .File_Absent, .Tree_Absent:
+	case .File_Absent:
 		ws.declarations[declaration].pins_state = .Done
 		ws.declarations[declaration].pins = {}
 		return {}, true
+	case .Tree_Absent:
+		decl_host_fail(ws, .Tree_Absent, decl_hash_text(ws, ws.tree_absent), {})
+		return {}, false
 	}
 	if refused(&ws.evaluation) || ws.host_failure_kind != .None {
 		return {}, false
@@ -349,6 +366,24 @@ decl_input_value :: proc "contextless" (ws: ^Declaration_Workspace, declaration:
 		ws.input_values[slot] = {declaration = i16(declaration), name = sym}
 	}
 	ws.input_values[slot].state = .Running
+
+	// An override of the reference replaces the source of its text; the
+	// outermost, the last of the list, decides.
+	entry := ws.declarations[declaration]
+	for index := entry.override_count - 1; index >= 0; index -= 1 {
+		override := ws.overrides[entry.override_first + index]
+		if override.name != sym {
+			continue
+		}
+		value = vm_force_thunk(eval, override.value, 0, lex_parser.NO_NODE) or_return
+		if decl_reference_of_value(ws, value) < 0 {
+			decl_host_fail(ws, .Type_Error, name, override.place)
+			return {}, false
+		}
+		ws.input_values[slot].value = value
+		ws.input_values[slot].state = .Done
+		return value, true
+	}
 
 	inputs, has_inputs := decl_inputs_literal(ws, declaration) or_return
 	place := decl_record_field_place(ws, inputs, name)
@@ -448,7 +483,7 @@ decl_input_value_allowed :: proc "contextless" (ws: ^Declaration_Workspace, chun
 decl_reference :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.Hash, place: lex_parser.Place) -> (value: Value, ok: bool) {
 	for index in 0 ..< ws.declaration_count {
 		entry := &ws.declarations[index]
-		if !entry.in_tree || entry.tree != tree {
+		if !entry.in_tree || entry.tree != tree || entry.override_count != 0 {
 			continue
 		}
 		if entry.loaded == .Running {
@@ -462,7 +497,7 @@ decl_reference :: proc "contextless" (ws: ^Declaration_Workspace, tree: blake3.H
 	switch lookup {
 	case .Found:
 	case .Tree_Absent:
-		decl_host_fail(ws, .Tree_Absent, decl_hash_text(ws, tree), place)
+		decl_host_fail(ws, .Tree_Absent, decl_hash_text(ws, ws.tree_absent), place)
 		return {}, false
 	case .File_Absent:
 		decl_host_fail(ws, .Import_Not_Found, LEXICON_FILE_NAME, place)
@@ -542,6 +577,10 @@ decl_is_input_source :: proc "contextless" (ws: ^Declaration_Workspace, value: V
 @(private)
 decl_missing_field :: proc "contextless" (data: rawptr, base: Value, field: string) -> (value: Value, handled: bool, ok: bool) {
 	ws := (^Declaration_Workspace)(data)
+	if base.kind == .Recipe_Ref {
+		value, ok = decl_entry_make(ws, int(base.data), field)
+		return value, true, ok
+	}
 	declaration := decl_reference_of_value(ws, base)
 	if declaration < 0 {
 		return {}, false, true
@@ -659,7 +698,12 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 	}
 	if reference_count > 1 {
 		// The detail names the two references, so the reader sees which to drop.
-		detail := concat_into_arena(ws, given_references[0], " and ", given_references[1])
+		detail, detail_ok := concat_into_arena(ws, given_references[0], " and ", given_references[1])
+		if !detail_ok {
+			ws.exhausted = .Text
+			decl_host_fail(ws, .Pool_Exhausted, given_references[0], {})
+			return {}, false
+		}
 		decl_host_fail(ws, .Type_Error, detail, {})
 		return {}, false
 	}
@@ -675,18 +719,18 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 }
 
 @(private)
-concat_into_arena :: proc "contextless" (ws: ^Declaration_Workspace, parts: ..string) -> string {
+concat_into_arena :: proc "contextless" (ws: ^Declaration_Workspace, parts: ..string) -> (text: string, ok: bool) {
 	eval := &ws.evaluation
 	start := eval.text_used
 	for part in parts {
 		if len(part) > len(eval.text_arena) - eval.text_used {
 			eval.text_used = start
-			return parts[0]
+			return "", false
 		}
 		copy(eval.text_arena[eval.text_used:], part)
 		eval.text_used += len(part)
 	}
-	return string(eval.text_arena[start:eval.text_used])
+	return string(eval.text_arena[start:eval.text_used]), true
 }
 
 // decl_file_load reads the file path of a declaration once: of the tree
@@ -707,12 +751,11 @@ decl_file_load :: proc "contextless" (ws: ^Declaration_Workspace, in_tree: bool,
 	}
 	source: string
 	if in_tree {
-		if ws.loader.load_tree_file == nil {
-			return {}, .Tree_Absent
-		}
-		source, lookup = ws.loader.load_tree_file(ws.loader.data, tree, path)
-		if lookup != .Found {
-			return {}, lookup
+		found: Tree_Path_Entry
+		source, found = tree_file_read(ws.loader, tree, path)
+		if found.lookup != .Found {
+			ws.tree_absent = found.absent
+			return {}, found.lookup
 		}
 	} else {
 		if ws.loader.load_path == nil {
@@ -746,4 +789,160 @@ decl_file_load :: proc "contextless" (ws: ^Declaration_Workspace, in_tree: bool,
 		}
 	}
 	return loaded, .Found
+}
+
+// decl_reference_with gives x with { inputs.name = value, ... } on a
+// declaration reference x: a new reference to the same tree with the
+// overrides of x and these, in order. The input must exist in the lexicon
+// of x; its value is forced when the input is read, and must then be a
+// declaration value. Another with on x replaces fields of its outputs.
+@(private)
+decl_reference_with :: proc "contextless" (data: rawptr, left, right: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (value: Value, handled: bool, ok: bool) {
+	ws := (^Declaration_Workspace)(data)
+	eval := &ws.evaluation
+	if right.kind != .Record_Literal || int(right.data) >= eval.record_count {
+		return {}, false, true
+	}
+	record := eval.records[int(right.data)]
+	shape := &eval.shapes[record.shape_id]
+	count := int(shape.field_count)
+	syms := eval.shape_fields[int(shape.fields_off):int(shape.fields_off) + count]
+	thunks := eval.record_thunk_refs[int(record.refs_off):int(record.refs_off) + count]
+	INPUTS_PREFIX :: "inputs."
+	touches_inputs := false
+	first_input_path := ""
+	for sym in syms {
+		path := lex_parser.sym_text(&eval.interner, sym)
+		if path == "inputs" || (len(path) > len(INPUTS_PREFIX) && path[:len(INPUTS_PREFIX)] == INPUTS_PREFIX) {
+			if !touches_inputs {
+				first_input_path = path
+			}
+			touches_inputs = true
+		}
+	}
+	if !touches_inputs {
+		return {}, false, true
+	}
+	base := decl_reference_of_value(ws, left)
+	if base < 0 {
+		if left.kind == .Lexicon_Value {
+			place := decl_record_field_place(ws, right, first_input_path)
+			decl_host_fail(ws, .Input_Override_Not_Reference, first_input_path, place)
+			return {}, true, false
+		}
+		return {}, false, true
+	}
+	place := decl_record_field_place(ws, right, lex_parser.sym_text(&eval.interner, syms[0]))
+	base_entry := ws.declarations[base]
+	if ws.override_count + base_entry.override_count + count > len(ws.overrides) {
+		ws.exhausted = .Nodes
+		decl_host_fail(ws, .Pool_Exhausted, "inputs", place)
+		return {}, true, false
+	}
+	first := ws.override_count
+	for index in 0 ..< base_entry.override_count {
+		ws.overrides[first + index] = ws.overrides[base_entry.override_first + index]
+	}
+	added := base_entry.override_count
+	for sym, index in syms {
+		path := lex_parser.sym_text(&eval.interner, sym)
+		field_place := decl_record_field_place(ws, right, path)
+		if path == "inputs" || !(len(path) > len(INPUTS_PREFIX) && path[:len(INPUTS_PREFIX)] == INPUTS_PREFIX) {
+			// The shallow with { inputs = { … } } removes the other inputs,
+			// and a field of the outputs beside an override mixes two things.
+			decl_host_fail(ws, .Type_Error, path, field_place)
+			return {}, true, false
+		}
+		name := path[len(INPUTS_PREFIX):]
+		if index_byte(name, '.') >= 0 {
+			// An input of an input comes with the nested pins of an override.
+			decl_host_fail(ws, .Type_Error, path, field_place)
+			return {}, true, false
+		}
+		has, has_ok := decl_has_input(ws, base, name)
+		if !has_ok {
+			return {}, true, false
+		}
+		if !has {
+			decl_host_fail(ws, .Field_Unknown, name, field_place)
+			return {}, true, false
+		}
+		name_sym, interned := lex_parser.intern(&eval.interner, name)
+		if !interned {
+			decl_host_fail(ws, .Pool_Exhausted, name, field_place)
+			return {}, true, false
+		}
+		ws.overrides[first + added] = {name = name_sym, value = thunks[index], place = field_place}
+		added += 1
+	}
+	// One identity is one value: the same tree with the same overrides.
+	for index in 0 ..< ws.declaration_count {
+		entry := &ws.declarations[index]
+		if !entry.in_tree || entry.tree != base_entry.tree || entry.override_count != added {
+			continue
+		}
+		same := true
+		for item in 0 ..< added {
+			a, b := ws.overrides[entry.override_first + item], ws.overrides[first + item]
+			if a.name != b.name || a.value != b.value {
+				same = false
+				break
+			}
+		}
+		if same {
+			value, ok = decl_outputs(ws, index)
+			return value, true, ok
+		}
+	}
+	ws.override_count = first + added
+	declaration, decl_ok := decl_declaration_add(ws, {in_tree = true, has_tree = true, tree = base_entry.tree, loaded = .Running, text_chunk = u16(eval.chunk_count), override_first = first, override_count = added})
+	if !decl_ok {
+		return {}, true, false
+	}
+	// The reference reads its own chunk of the text of its lexicon: the names
+	// of a lexicon are of the declaration whose chunk asks for them.
+	source, found := tree_file_read(ws.loader, base_entry.tree, LEXICON_FILE_NAME)
+	switch found.lookup {
+	case .Found:
+	case .Tree_Absent:
+		decl_host_fail(ws, .Tree_Absent, decl_hash_text(ws, found.absent), place)
+		return {}, true, false
+	case .File_Absent:
+		decl_host_fail(ws, .Import_Not_Found, LEXICON_FILE_NAME, place)
+		return {}, true, false
+	}
+	root, root_ok := decl_load_source_into_chunk(ws, source, declaration)
+	if !root_ok {
+		return {}, true, false
+	}
+	ws.declarations[declaration].lexicon = root
+	ws.declarations[declaration].loaded = .Done
+	value, ok = decl_outputs(ws, declaration)
+	return value, true, ok
+}
+
+// decl_reference_serialize writes a reference as its tree and its
+// overrides in order, each as its path and the reference that it gives.
+@(private)
+decl_reference_serialize :: proc "contextless" (ws: ^Declaration_Workspace, writer: ^declaration_eval.Output_Writer, declaration: int, depth: int) -> declaration_eval.Failure_Kind {
+	entry := ws.declarations[declaration]
+	declaration_eval.output_write_declaration_ref_head(writer, entry.tree, u32(entry.override_count))
+	for index in 0 ..< entry.override_count {
+		override := ws.overrides[entry.override_first + index]
+		name := lex_parser.sym_text(&ws.evaluation.interner, override.name)
+		path, path_ok := concat_into_arena(ws, "inputs.", name)
+		if !path_ok {
+			ws.exhausted = .Text
+			return .Pool_Exhausted
+		}
+		declaration_eval.output_write_string(writer, path)
+		value, ok := vm_force_thunk(&ws.evaluation, override.value, 0, lex_parser.NO_NODE)
+		if !ok {
+			return decl_result_from_refusal(ws).failure_kind
+		}
+		if err := serialize_value_into(ws, writer, value, depth + 1); err != .None {
+			return err
+		}
+	}
+	return .None
 }

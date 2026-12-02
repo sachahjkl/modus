@@ -33,6 +33,7 @@ Recipes_Status :: struct {
 	verify_agreements:    i64,
 	verify_disagreements: i64,
 	total_refusals:       i64,
+	entry_names_in_arena: i64,
 }
 
 // Package-level BSS state so large staging buffers never live on the stack.
@@ -43,6 +44,7 @@ service_region_bytes: u64
 
 // Private BSS buffers for copy-then-check reading of shared memory.
 copied_spec: pr.Recipe_Spec
+service_ring_names: pr.Ring_Names
 staged_result: pr.Recipe_Build_Result
 staged_provenance: recipes_core.Local_Realisation_Slot
 
@@ -79,6 +81,7 @@ status :: proc "c" (result: ^Recipes_Status, error: ^errors.Error_Record) -> cal
 		verify_agreements    = i64(service_state.counters.verify_agreements),
 		verify_disagreements = i64(service_state.counters.verify_disagreements),
 		total_refusals       = i64(service_state.counters.total_refusals),
+		entry_names_in_arena = i64(service_entry_names.names_in_arena),
 	}
 	return .Succeeded
 }
@@ -133,7 +136,7 @@ handle_command :: proc "contextless" (command: ring.Record) {
 		spec_offset := command.values[0]
 		mode_word := command.values[1]
 		result_offset := command.values[2]
-		if !region_range_valid(spec_offset, size_of(pr.Recipe_Spec)) || !region_range_valid(result_offset, size_of(pr.Recipe_Build_Result)) {
+		if !region_range_valid(spec_offset, size_of(pr.Recipe_Spec) + 4) || !region_range_valid(result_offset, size_of(pr.Recipe_Build_Result)) {
 			ring.push(
 				&service_ring.completions,
 				ring.Record{
@@ -156,12 +159,19 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			)
 			return
 		}
-		intrinsics.mem_copy_non_overlapping(&copied_spec, rawptr(&service_region_base[spec_offset]), size_of(pr.Recipe_Spec))
+		// One border, which reads each byte of the record once: the caller
+		// can change the region while the service reads it.
+		export_spec_ready()
+		available_bytes := min(service_region_bytes - spec_offset, u64(pr.RING_RECIPE_BYTES_MOST))
+		if refusal := pr.ring_recipe_read(service_region_base[spec_offset:][:available_bytes], &copied_spec, &service_entry_names, &service_ring_names); refusal != .None {
+			ring.push(&service_ring.completions, ring.Record{kind = u32(pr.Service_Ring_Status.Refused), tag = command.tag, values = {u64(refusal), 0, 0, 0, 0, 0, 0}})
+			return
+		}
 		// A recipe of the guest builder builds on the build thread, which
 		// completes the command at its end (guest_build.odin).
-		if copied_spec.builder_hash == pr.guest_builder_hash() && mode != .Cache_Only {
+		if copied_spec.builder_source == .Object && copied_spec.builder_hash == pr.guest_builder_hash() && mode != .Cache_Only {
 			ring_recipe_hash, _ := pr.recipe_hash(&copied_spec)
-			if refusal := guest_build_queue({principal = recipes_core.GUEST_QUEUE_RING_PRINCIPAL, recipe_hash = ring_recipe_hash, mode = mode, from_ring = true, spec = copied_spec, ring_tag = command.tag, result_offset = result_offset}); refusal != .None {
+			if refusal := guest_build_queue(recipes_core.GUEST_QUEUE_RING_PRINCIPAL, ring_recipe_hash, mode, &copied_spec, command.tag, result_offset); refusal != .None {
 				ring.push(&service_ring.completions, ring.Record{kind = u32(pr.Service_Ring_Status.Refused), tag = command.tag, values = {u64(refusal), 0, 0, 0, 0, 0, 0}})
 			}
 			return

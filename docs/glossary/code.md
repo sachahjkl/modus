@@ -1058,11 +1058,31 @@ Do not use: module manifest, module row, module table, build file (for this), mo
 
 A module recipe is the recipe of one module in the lexicon of modus, whose output is the tree of its module file and its debug object.
 
-Its inputs are the toolchain seed, the folder of the module, the source library, the runtime, the tool and the module recipe of each import, and its arguments are its module description and the build parameters. `modus.catalog.modules.console` is one. A release signs one realisation for each module recipe of its release boot image, so a change of one module re-signs that module and its importers, and a consumer builds or fetches one module and its imports.
+Its inputs are the module folder, the source library, the runtime, the tool, and the entry `module` of each import recipe; its argument is its module description, and its builder is `module_build`, realised by substitution until the toolchain seed adds the guest build. `modus.catalog.modules.console` is one. A release signs one realisation per module recipe, so changing one module re-signs only it and its importers.
 
 The design: `src/md/features/module_descriptions.md`, "One recipe for each module".
 
 Do not use: system recipe, module derivation, module package.
+
+### Module build
+
+The module build is the builder of a module recipe, named by the hash of the context `"modus builder module v1"`, and written `module_build({ … })` in Lex.
+
+No machine runs it yet: the service `recipes` holds no builder of that hash, so a module recipe is realised by a realisation of the local store or of a cache, and a recipe with neither is refused with `Builder_Absent`. When the toolchain seed exists, it runs the module build of the tool in the guest builder, with the seed as an input. It is not the build of the tool on the host, `modustool build`, which writes the module files that a realisation names.
+
+The design: `src/md/features/module_descriptions.md`, "The module build before the toolchain seed".
+
+Do not use: module builder module, build module.
+
+### Tree source
+
+The tree source of an evaluation is the set of objects of the trees that it can reach, each by its hash: the node of a folder and the bytes of a file.
+
+The evaluator walks from the root node so a file exists only when the tree names it; a missing object stops with `Tree_Absent` and its hash. On modus the evaluation bundle holds the objects, verified against their hashes at the border; on the host, the tool serves the git-tracked repository tree. It is not a store: it holds only what one evaluation reads.
+
+The design: `src/md/features/lexicon_inputs.md`, "The evaluation of a declaration reference".
+
+Do not use: tree loader, file source, bundle (for this).
 
 ### Lexicon metadata
 

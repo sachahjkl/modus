@@ -17,10 +17,8 @@ import "modus:contract/blake3"
 import module "modus:contract/module"
 import "modus:contract/object_cache"
 import pr "modus:contract/plans_recipes"
-import "modus:contract/release"
 import "modus:cryptography/ed25519"
 import "modus:random"
-import "modustool:build"
 import "modustool:cache_server"
 
 @(private = "file")
@@ -90,27 +88,17 @@ tutorial_film_expands_placeholders_and_refuses_missing_bindings :: proc(t: ^test
 
 // The real db_browser lexicon folder hashes deterministically under content tree
 // and its Lex v3 lexicon.lex (with let, here(), typed units, with, recipe, and
-// store) evaluates cleanly against a generated catalog.lex.
+// store) evaluates cleanly over the catalog of this source.
 @(test)
 tutorial_lexicon_trees_hash_and_evaluate_recipes_deterministically :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 
-	db_objs, db_trees, db_here, db_ok := tutorial_read_lexicon_tree(TUTORIAL_DB_BROWSER_DIR)
+	db_objs, db_trees, _, db_ok := tutorial_read_lexicon_tree(TUTORIAL_DB_BROWSER_DIR)
 	if !testing.expect(t, db_ok, "db_browser lexicon tree reads and hashes") {
 		return
 	}
 	defer tutorial_free_lexicon_tree(db_objs, db_trees)
 	testing.expect(t, len(db_trees) >= 1, "db_browser includes nested core/ subtree")
-
-	// Build a deterministic catalog.lex with the four required builder modules.
-	catalog_modules := [?]build.Module_Hash{
-		{name = "assemble", hash = blake3.hash(transmute([]u8)string("asm"))},
-		{name = "c_builder", hash = blake3.hash(transmute([]u8)string("cb"))},
-		{name = "c_compiler", hash = blake3.hash(transmute([]u8)string("cc"))},
-		{name = "host", hash = blake3.hash(transmute([]u8)string("host"))},
-	}
-	catalog_lex, cat_problem := build.system_catalog_of_modules(catalog_modules[:], release.RELEASE_NUMBER, .Boot_Image)
-	testing.expect_value(t, cat_problem, "")
 
 	db_lex, db_lex_err := os.read_entire_file(TUTORIAL_DB_BROWSER_DIR + "/lexicon.lex", context.temp_allocator)
 	testing.expect(t, db_lex_err == nil)
@@ -119,15 +107,17 @@ tutorial_lexicon_trees_hash_and_evaluate_recipes_deterministically :: proc(t: ^t
 		testing.expectf(t, strings.contains(db_lex_text, token), "db_browser/lexicon.lex demonstrates `%s`", token)
 	}
 
-	db_pins, db_pins_err := os.read_entire_file(TUTORIAL_DB_BROWSER_DIR + "/pins.lex", context.temp_allocator)
-	testing.expect(t, db_pins_err == nil)
-	db_recipe_1, r1_ok := tutorial_evaluate_lexicon_recipe(db_lex_text, string(db_pins), db_here, catalog_lex)
-	db_recipe_2, r2_ok := tutorial_evaluate_lexicon_recipe(db_lex_text, string(db_pins), db_here, catalog_lex)
+	// On the tree of this source, twice: one recipe.
+	db_lexicon_lex, db_pins_lex, on_source := tutorial_objects_on_this_source(db_objs)
+	testing.expect(t, on_source, "db_browser/lexicon.lex names the input modus of a release")
+	db_here, _ := tutorial_tree_hash_of(db_objs, db_trees)
+	db_recipe_1, r1_ok := tutorial_evaluate_lexicon_recipe(db_lexicon_lex, db_pins_lex, db_here)
+	db_recipe_2, r2_ok := tutorial_evaluate_lexicon_recipe(db_lexicon_lex, db_pins_lex, db_here)
 	testing.expect(t, r1_ok && r2_ok, "db_browser outputs.default evaluates to a recipe")
 	testing.expect_value(t, db_recipe_1, db_recipe_2)
 
 	// Malformed lexicon.lex is refused cleanly.
-	_, bad_ok := tutorial_evaluate_lexicon_recipe("lexicon { outputs = { default = 42 } }", string(db_pins), db_here, catalog_lex)
+	_, bad_ok := tutorial_evaluate_lexicon_recipe("lexicon { outputs = { default = 42 } }", db_pins_lex, db_here)
 	testing.expect(t, !bad_ok, "non-recipe outputs.default is refused")
 }
 

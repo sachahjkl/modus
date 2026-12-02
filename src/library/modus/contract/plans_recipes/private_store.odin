@@ -1026,32 +1026,32 @@ realisation_object_head_read :: proc "contextless" (input: []u8) -> (record: obj
 }
 
 // encode_lexicon_object writes the lexicon object of a lexicon: its name,
-// the evaluation of its lexicon.lex and the text of its pins.lex.
-encode_lexicon_object :: proc "contextless" (lexicon_name: []u8, evaluation: []u8, pins_lex: []u8, output: []u8) -> (written: int, ok: bool) {
+// the evaluation of its lexicon.lex and the canonical evaluation output of its pins.lex.
+encode_lexicon_object :: proc "contextless" (lexicon_name: []u8, evaluation: []u8, pins_evaluation: []u8, output: []u8) -> (written: int, ok: bool) {
 	if len(lexicon_name) == 0 || len(lexicon_name) > MAX_ENTRY_NAME_BYTES {
 		return 0, false
 	}
-	size := format_header.HEADER_SIZE + 12 + MAX_ENTRY_NAME_BYTES + len(evaluation) + len(pins_lex)
+	size := format_header.HEADER_SIZE + 12 + MAX_ENTRY_NAME_BYTES + len(evaluation) + len(pins_evaluation)
 	if len(output) < size {
 		return 0, false
 	}
 	format_header.header_write(output, .Lexicon_Object)
 	byte_order.write_u32_little_endian(output, 12, u32(len(lexicon_name)))
 	byte_order.write_u32_little_endian(output, 16, u32(len(evaluation)))
-	byte_order.write_u32_little_endian(output, 20, u32(len(pins_lex)))
+	byte_order.write_u32_little_endian(output, 20, u32(len(pins_evaluation)))
 	for index in 0 ..< MAX_ENTRY_NAME_BYTES {
 		output[24 + index] = index < len(lexicon_name) ? lexicon_name[index] : 0
 	}
 	place := 24 + MAX_ENTRY_NAME_BYTES
 	copy(output[place:], evaluation)
-	copy(output[place + len(evaluation):], pins_lex)
+	copy(output[place + len(evaluation):], pins_evaluation)
 	return size, true
 }
 
 // decode_lexicon_object reads a lexicon object and checks that it is whole
-// and that it names lexicon_name. It gives the evaluation and the pins.lex
-// text as parts of input.
-decode_lexicon_object :: proc "contextless" (input: []u8, lexicon_name: []u8) -> (evaluation: []u8, pins_lex: []u8, ok: bool) {
+// and that it names lexicon_name. It gives the evaluation and the canonical
+// evaluation output of pins.lex as parts of input.
+decode_lexicon_object :: proc "contextless" (input: []u8, lexicon_name: []u8) -> (evaluation: []u8, pins_evaluation: []u8, ok: bool) {
 	head := 24 + MAX_ENTRY_NAME_BYTES
 	if len(input) < head {
 		return nil, nil, false

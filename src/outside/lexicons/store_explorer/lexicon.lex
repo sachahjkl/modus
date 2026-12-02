@@ -7,7 +7,7 @@ lexicon {
     modus = github("sachahjkl/modus", newest_tag = "v{version}"),
   },
   outputs = {
-    default = recipe(modus.catalog.modules.host, {
+    default = recipe(modus.catalog.modules.host.module, {
       source = here(),
       target = "store_explorer",
     }),

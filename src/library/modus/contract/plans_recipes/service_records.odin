@@ -26,6 +26,12 @@ INPUTS_TREE_BUILDER_DOMAIN :: "modus builder inputs tree v1"
 // builder runs its deterministic build in a sandboxed Linux guest.
 GUEST_BUILDER_DOMAIN :: "modus builder guest linux v1"
 
+// The context string of the hash of the module build: a module recipe of
+// the lexicon of modus, which a machine takes by substitution until the
+// toolchain seed gives it a builder (src/md/features/module_descriptions.md,
+// "The module build before the toolchain seed").
+MODULE_BUILDER_DOMAIN :: "modus builder module v1"
+
 // The prefix of the name of a module of the development field of a lexicon:
 // Lex gives a module of the list `modules` as its hash only.
 DEVELOPMENT_MODULE_NAME_PREFIX :: "module_"
@@ -515,6 +521,12 @@ inputs_tree_builder_hash :: proc "contextless" () -> blake3.Hash {
 // checks exit status 0, unpacks the output disk, and returns its tree_hash.
 guest_builder_hash :: proc "contextless" () -> blake3.Hash {
 	return blake3.derive_key(GUEST_BUILDER_DOMAIN, nil)
+}
+
+// module_builder_hash is the builder of a module recipe: the service holds
+// no builder of this hash, so a machine takes such a recipe by substitution.
+module_builder_hash :: proc "contextless" () -> blake3.Hash {
+	return blake3.derive_key(MODULE_BUILDER_DOMAIN, nil)
 }
 
 // inputs_tree_build builds the output of the inputs tree builder: one tree

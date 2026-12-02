@@ -10,6 +10,7 @@
 // placeholders with the computed 64-hex hashes.
 package machine
 
+import "base:runtime"
 import "core:fmt"
 import "core:mem"
 import "core:mem/virtual"
@@ -19,9 +20,7 @@ import "core:slice"
 import "core:strings"
 import "modus:contract/blake3"
 import "modus:contract/call_outcome"
-import "modus:contract/declaration_eval"
 import "modus:contract/errors"
-import "modus:contract/lexicon_pins"
 import module "modus:contract/module"
 import "modus:contract/object_cache"
 import "modus:contract/tree_hash"
@@ -273,58 +272,117 @@ tutorial_free_lexicon_tree :: proc(objects: []build.Module_File, trees: []build.
 	delete(trees, allocator)
 }
 
-// tutorial_evaluate_lexicon_recipe evaluates outputs.default of lexicon_lex
-// with here_hash and catalog_lex, returning the exact recipe hash that
-// declaration_eval produces inside modus.
-// A lexicon reads its catalog through its input modus, which pins_lex pins:
-// the tree source of the evaluation holds that tree, with a lexicon whose
-// output catalog is catalog_lex, the catalog declaration of the build
-// (src/md/features/lexicon_inputs.md, "State").
-tutorial_evaluate_lexicon_recipe :: proc(lexicon_lex: string, pins_lex: string, here_hash: blake3.Hash, catalog_lex: string) -> (recipe_hash: blake3.Hash, ok: bool) {
-	workspace := new(lex_evaluator.Declaration_Workspace)
-	defer free(workspace)
-	pools := lex_evaluator.declaration_pools_of_scale(0)
-	memory, alloc_err := mem.alloc_bytes(lex_evaluator.declaration_workspace_bytes(pools), 64)
-	if alloc_err != nil {
-		return {}, false
+// The input modus of a lexicon of this repository, as its file writes it.
+TUTORIAL_MODUS_INPUT_OF_A_RELEASE :: "modus = github(\"sachahjkl/modus\", newest_tag = \"v{version}\")"
+
+// tutorial_lexicon_on_this_source gives the files of a lexicon of this
+// repository for a machine that runs this source: its input modus is the
+// lexicon of the tree of this source by its hash, which needs no pin, as a
+// build with no release names it (src/md/features/lexicon_inputs.md,
+// "lexicons.new"). A lexicon of the repository pins a release, which the
+// machine of a test does not run.
+tutorial_lexicon_on_this_source :: proc(lexicon_lex: string, allocator := context.allocator) -> (lexicon: string, pins: string, ok: bool) {
+	tree, problem := foundation.source_tree_read()
+	if problem != "" {
+		fmt.eprintfln("modustool: tutorial: the tree of the repository was not read: %s", problem)
+		return "", "", false
 	}
-	defer delete(memory)
-	lex_evaluator.declaration_workspace_carve(workspace, memory, pools)
-	pins_output := make([]u8, lexicon_pins.PINS_OUTPUT_BYTES_MOST, context.temp_allocator)
-	pins_length, _ := lex_evaluator.declaration_evaluate_to_buffer(workspace, pins_lex, "", {stack_bytes = 2 * 1024 * 1024}, pins_output)
-	pins := make([]lexicon_pins.Pin, lexicon_pins.PINS_MOST, context.temp_allocator)
-	pin_count, pins_problem := lexicon_pins.pins_read(pins_output[:pins_length], pins)
-	if pins_problem.refusal != .None {
-		fmt.eprintfln("modustool: tutorial: pins.lex was not read (%v)", pins_problem.refusal)
-		return {}, false
+	if !strings.contains(lexicon_lex, TUTORIAL_MODUS_INPUT_OF_A_RELEASE) {
+		fmt.eprintfln("modustool: tutorial: the lexicon does not name the input %s", TUTORIAL_MODUS_INPUT_OF_A_RELEASE)
+		return "", "", false
 	}
-	entries := make([dynamic]declaration_eval.Bundle_Input_Entry, context.temp_allocator)
-	append(&entries, declaration_eval.Bundle_Input_Entry{kind = .File_Path, path = "pins.lex", content = pins_lex})
-	for &pin in pins[:pin_count] {
-		if lexicon_pins.pin_name(&pin) == "modus" {
-			append(&entries, declaration_eval.Bundle_Input_Entry{kind = .Tree_File, hash = pin.tree, path = "lexicon.lex", content = "lexicon {\n  outputs = {\n    catalog = import(\"catalog.lex\"),\n  },\n}\n"})
-			append(&entries, declaration_eval.Bundle_Input_Entry{kind = .Tree_File, hash = pin.tree, path = "catalog.lex", content = catalog_lex})
+	input := fmt.tprintf("modus = declaration(blake3:%s)", tutorial_hex_of(tree.root))
+	lexicon, _ = strings.replace_all(lexicon_lex, TUTORIAL_MODUS_INPUT_OF_A_RELEASE, input, allocator)
+	return lexicon, strings.clone("{}\n", allocator), true
+}
+
+// tutorial_objects_on_this_source gives the top files of a lexicon store,
+// lexicon.lex and pins.lex, the form of tutorial_lexicon_on_this_source,
+// and gives the two texts. The objects keep the allocator that read them.
+tutorial_objects_on_this_source :: proc(objects: []build.Module_File, allocator := context.allocator) -> (lexicon: string, pins: string, ok: bool) {
+	lexicon_index, pins_index := -1, -1
+	for object, index in objects {
+		switch object.name {
+		case "lexicon.lex":
+			lexicon_index = index
+		case "pins.lex":
+			pins_index = index
 		}
 	}
-	bundle := make([]u8, 1 << 20, context.temp_allocator)
-	bundle_length, bundle_refusal := declaration_eval.bundle_write(bundle, entries[:], true, here_hash)
-	if bundle_refusal != .None {
-		fmt.eprintfln("modustool: tutorial: the tree source of the lexicon was not written (%v)", bundle_refusal)
+	if lexicon_index < 0 || pins_index < 0 {
+		fmt.eprintln("modustool: tutorial: the lexicon store has no lexicon.lex or no pins.lex")
+		return "", "", false
+	}
+	lexicon, pins = tutorial_lexicon_on_this_source(string(objects[lexicon_index].bytes), allocator) or_return
+	delete(objects[lexicon_index].bytes, allocator)
+	delete(objects[pins_index].bytes, allocator)
+	objects[lexicon_index].bytes = transmute([]u8)lexicon
+	objects[pins_index].bytes = transmute([]u8)pins
+	return lexicon, pins, true
+}
+
+// tutorial_evaluate_lexicon_recipe evaluates outputs.default of lexicon_lex,
+// with pins_lex beside it and here_hash as here(), over the tree of this
+// source, and gives the exact recipe hash that declaration_eval gives
+// inside modus for the same files.
+tutorial_evaluate_lexicon_recipe :: proc(lexicon_lex: string, pins_lex: string, here_hash: blake3.Hash) -> (recipe_hash: blake3.Hash, ok: bool) {
+	tree, problem := foundation.source_tree_read()
+	if problem != "" {
+		fmt.eprintfln("modustool: tutorial: the tree of the repository was not read: %s", problem)
 		return {}, false
 	}
-	bundle = bundle[:bundle_length]
+	Tutorial_Tree_Source :: struct {
+		pins_lex: string,
+		tree:     ^foundation.Source_Tree,
+	}
+	source := Tutorial_Tree_Source{pins_lex = pins_lex, tree = tree}
+	loader := lex_evaluator.Declaration_Loader{
+		data = &source,
+		load_path = proc "contextless" (data: rawptr, path: string) -> (string, bool) {
+			source := (^Tutorial_Tree_Source)(data)
+			if path == "pins.lex" {
+				return source.pins_lex, true
+			}
+			return "", false
+		},
+		load_object = proc "contextless" (data: rawptr, kind: tree_hash.Tree_Entry_Kind, hash: blake3.Hash) -> ([]u8, bool) {
+			context = runtime.default_context()
+			return foundation.source_tree_object((^Tutorial_Tree_Source)(data).tree, kind, hash)
+		},
+	}
 	config := lex_evaluator.Declaration_Config{
-		loader      = lex_evaluator.bundle_loader(&bundle),
+		loader      = loader,
 		has_here    = true,
 		here_hash   = here_hash,
 		stack_bytes = 2 * 1024 * 1024,
 	}
-	result := lex_evaluator.declaration_evaluate(workspace, lexicon_lex, "outputs.default", config)
-	if !result.ok || result.value.kind != .Recipe_Ref {
-		fmt.eprintfln("modustool: tutorial: lexicon.lex outputs.default did not evaluate to a recipe (%v)", result)
-		return {}, false
+	// The catalog of modus reads each module description: the pools grow
+	// by one scale at each Pool_Exhausted, as the service grows them.
+	workspace := new(lex_evaluator.Declaration_Workspace)
+	defer free(workspace)
+	scale: uint = 0
+	for {
+		pools := lex_evaluator.declaration_pools_of_scale(scale)
+		memory, alloc_err := mem.alloc_bytes(lex_evaluator.declaration_workspace_bytes(pools), 64)
+		if alloc_err != nil {
+			return {}, false
+		}
+		defer delete(memory)
+		workspace^ = {}
+		lex_evaluator.declaration_workspace_carve(workspace, memory, pools)
+		result := lex_evaluator.declaration_evaluate(workspace, lexicon_lex, "outputs.default", config)
+		if !result.ok && result.failure_kind == .Pool_Exhausted {
+			if next, grows := lex_evaluator.declaration_scale_after(workspace, scale); grows {
+				scale = next
+				continue
+			}
+		}
+		if !result.ok || result.value.kind != .Recipe_Ref {
+			fmt.eprintfln("modustool: tutorial: lexicon.lex outputs.default did not evaluate to a recipe (%v %q)", result.failure_kind, result.detail)
+			return {}, false
+		}
+		return workspace.evaluation.recipes[int(result.value.data)].recipe_hash, true
 	}
-	return workspace.evaluation.recipes[int(result.value.data)].recipe_hash, true
 }
 
 // tutorial_build_sqlite_module builds the sqlite module of lexpkgs with the
@@ -546,25 +604,13 @@ tutorial_film_prepare :: proc() -> (fixture: ^Tutorial_Film_Fixture, ok: bool) {
 	if !host_ok {
 		return nil, false
 	}
-	catalog_bytes, catalog_ok := foundation.read_file(build.CATALOG_FILE)
-	if !catalog_ok {
-		return nil, false
-	}
-	catalog_lex := string(catalog_bytes)
-
-	// 2. Read the db_browser lexicon tree and compute canonical here() + recipe hashes.
-	db_objs, db_trees, db_here := tutorial_read_lexicon_tree(TUTORIAL_DB_BROWSER_DIR) or_return
+	// 2. Read the db_browser lexicon tree, on the tree of this source, and
+	// compute canonical here() + recipe hashes.
+	db_objs, db_trees, _ := tutorial_read_lexicon_tree(TUTORIAL_DB_BROWSER_DIR) or_return
 	defer tutorial_free_lexicon_tree(db_objs, db_trees)
-
-	db_lexicon_lex, db_lex_err := os.read_entire_file(TUTORIAL_DB_BROWSER_DIR + "/lexicon.lex", context.temp_allocator)
-	if db_lex_err != nil {
-		return nil, false
-	}
-	db_pins_lex, db_pins_err := os.read_entire_file(TUTORIAL_DB_BROWSER_DIR + "/pins.lex", context.temp_allocator)
-	if db_pins_err != nil {
-		return nil, false
-	}
-	db_recipe := tutorial_evaluate_lexicon_recipe(string(db_lexicon_lex), string(db_pins_lex), db_here, catalog_lex) or_return
+	db_lexicon_lex, db_pins_lex := tutorial_objects_on_this_source(db_objs) or_return
+	db_here := tutorial_tree_hash_of(db_objs, db_trees) or_return
+	db_recipe := tutorial_evaluate_lexicon_recipe(db_lexicon_lex, db_pins_lex, db_here) or_return
 
 	// 3. Write the store tutorial data disk (db_browser source + private store).
 	fixture.data_disk_path = fmt.aprintf("%s/tutorial_data_disk.img", work_dir)

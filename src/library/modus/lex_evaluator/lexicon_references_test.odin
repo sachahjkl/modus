@@ -7,6 +7,8 @@ import "core:strings"
 import "core:testing"
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
+import "modus:contract/plans_recipes"
+import "modus:contract/tree_hash"
 
 // The tests of the inputs of a lexicon through its pins
 // (src/md/features/lexicon_inputs.md, "The tests that must break the
@@ -30,15 +32,7 @@ tree_of :: proc(name: string) -> blake3.Hash {
 
 @(private = "file")
 literal_of :: proc(name: string) -> string {
-	hex := "0123456789abcdef"
-	hash := tree_of(name)
-	text := make([]u8, 7 + 64, context.temp_allocator)
-	copy(text[:7], "blake3:")
-	for value, index in hash {
-		text[7 + 2 * index] = hex[value >> 4]
-		text[7 + 2 * index + 1] = hex[value & 0x0f]
-	}
-	return string(text)
+	return hash_literal(tree_of(name))
 }
 
 // pins_text gives the pins.lex of inputs, each "name=tree" pinned to the
@@ -74,19 +68,28 @@ evaluation_make :: proc(files: []Test_File, root_tree := "root") -> ^Evaluation_
 	memory, _ := mem.alloc_bytes(declaration_workspace_bytes(pools), 64, context.temp_allocator)
 	carved := declaration_workspace_carve(under_test.workspace, memory, pools)
 	assert(carved)
-	entries := make([]declaration_eval.Bundle_Input_Entry, len(files), context.temp_allocator)
-	for file, index in files {
+	entries := make([dynamic]declaration_eval.Bundle_Input_Entry, context.temp_allocator)
+	trees := make(map[string][dynamic]Test_Tree_File, context.temp_allocator)
+	for file in files {
 		if file.tree == "" {
-			entries[index] = {kind = .File_Path, path = file.path, content = file.content}
-		} else {
-			entries[index] = {kind = .Tree_File, hash = tree_of(file.tree), path = file.path, content = file.content}
+			append(&entries, declaration_eval.Bundle_Input_Entry{kind = .File_Path, path = file.path, content = file.content})
+			continue
 		}
+		if file.tree not_in trees {
+			trees[file.tree] = make([dynamic]Test_Tree_File, context.temp_allocator)
+		}
+		append(&trees[file.tree], Test_Tree_File{path = file.path, content = file.content})
+	}
+	source := test_tree_source_make()
+	for name, tree_files in trees {
+		test_tree_put(source, tree_of(name), tree_files[:])
 	}
 	buffer := make([]u8, 1 << 16, context.temp_allocator)
-	written, refusal := declaration_eval.bundle_write(buffer, entries, true, tree_of(root_tree))
+	written, refusal := declaration_eval.bundle_write(buffer, entries[:], true, tree_of(root_tree))
 	assert(refusal == .None)
-	under_test.bundle = buffer[:written]
-	under_test.config = {loader = bundle_loader(&under_test.bundle), has_here = true, here_hash = tree_of(root_tree), stack_bytes = REFERENCE_TEST_STACK}
+	source.bundle = buffer[:written]
+	under_test.bundle = source.bundle
+	under_test.config = {loader = test_tree_loader(source), has_here = true, here_hash = tree_of(root_tree), stack_bytes = REFERENCE_TEST_STACK}
 	return under_test
 }
 
@@ -360,4 +363,230 @@ an_input_reads_the_outputs_of_its_pinned_lexicon :: proc(t: ^testing.T) {
 	written, fits = declaration_evaluate_to_buffer(under_test.workspace, ROOT_LEXICON, "inputs", under_test.config, output)
 	header, refusal = declaration_eval.output_validate(output[:written])
 	testing.expectf(t, fits && refusal == .None && header.status == .Ok, "the inputs of the root: %v %v", refusal, header.failure_kind)
+}
+
+// A loader over the objects of real trees: the tree source of an evaluation
+// of the lexicon of modus. The root folder has no file.
+@(private = "file")
+real_tree_evaluation :: proc(source: ^Test_Tree_Source, root: blake3.Hash) -> ^Evaluation_Under_Test {
+	under_test := evaluation_make(nil)
+	under_test.config.loader = test_tree_loader(source)
+	under_test.config.here_hash = root
+	return under_test
+}
+
+@(private = "file")
+hash_literal :: proc(hash: blake3.Hash) -> string {
+	hex := "0123456789abcdef"
+	text := make([]u8, 7 + 64, context.temp_allocator)
+	copy(text[:7], "blake3:")
+	for value, index in hash {
+		text[7 + 2 * index] = hex[value >> 4]
+		text[7 + 2 * index + 1] = hex[value & 0x0f]
+	}
+	return string(text)
+}
+
+// subtree, entries and field read the nodes of a tree: a path that the tree
+// does not have, a file where a folder is wanted, a tree or a file that the
+// source does not hold, and a name that the record does not have are each
+// refused; the successes come last.
+@(test)
+subtree_entries_and_field_read_the_nodes :: proc(t: ^testing.T) {
+	source := test_tree_source_make()
+	files := []Test_Tree_File {
+		{path = "lexicon.lex", content = "lexicon { outputs = { console = import(\"src/modules/system/\" + \"console\" + \"/module.lex\").name } }\n"},
+		{path = "src/modules/system/console/module.lex", content = "{ name = \"console\" }\n"},
+		{path = "src/modules/system/text_rendering/module.lex", content = "{ name = \"text_rendering\" }\n"},
+		{path = "src/library/a.odin", content = "package a\n"},
+	}
+	root := test_tree_put_real(source, files)
+	under_test := real_tree_evaluation(source, root)
+	expect_refusal(t, evaluate(under_test, "subtree(here(), \"src/missing\")", ""), .Import_Not_Found, "src/missing")
+	expect_refusal(t, evaluate(under_test, "subtree(here(), \"lexicon.lex\")", ""), .Type_Error, "lexicon.lex")
+	expect_refusal(t, evaluate(under_test, "subtree(here(), \"src/library/a.odin/b\")", ""), .Import_Not_Found, "a.odin/b")
+	expect_refusal(t, evaluate(under_test, "subtree(\"src\", \"x\")", ""), .Type_Error, "subtree")
+	expect_refusal(t, evaluate(under_test, "entries(3)", ""), .Type_Error, "entries")
+	expect_refusal(t, evaluate(under_test, "field({ a = 1 }, \"b\")", ""), .Field_Unknown, "b")
+	expect_refusal(t, evaluate(under_test, "field(3, \"a\")", ""), .Type_Error, "field")
+
+	// A tree whose node the source does not hold, and a file whose bytes it
+	// does not hold: each stops with Tree_Absent and the hash of the object.
+	console_folder := evaluate(under_test, "subtree(here(), \"src/modules/system/console\")", "")
+	testing.expectf(t, console_folder.ok && console_folder.value.kind == .Tree_Ref, "subtree: %v %q", console_folder.failure_kind, console_folder.detail)
+	console_hash, _ := hash_of(&under_test.workspace.evaluation, console_folder.value)
+	removed := source.objects[console_hash]
+	delete_key(&source.objects, console_hash)
+	expect_refusal(t, evaluate(under_test, "entries(subtree(here(), \"src/modules/system/console\"))", ""), .Tree_Absent, hash_literal(console_hash))
+	source.objects[console_hash] = removed
+	file_hash := blake3.hash(transmute([]u8)string("{ name = \"console\" }\n"))
+	delete_key(&source.objects, file_hash)
+	expect_refusal(t, evaluate(under_test, "declaration(here()).console", ""), .Tree_Absent, hash_literal(file_hash))
+	source.objects[file_hash] = transmute([]u8)string("{ name = \"console\" }\n")
+
+	// The successes: the names of a folder in their order, a folder by its
+	// hash, a file of a folder by import, and a field by a computed name.
+	names := evaluate(under_test, "join_text(entries(subtree(here(), \"src/modules/system\")), \",\")", "")
+	testing.expect_value(t, text_of(under_test, names), "console,text_rendering")
+	got := evaluate(under_test, "declaration(here()).console", "")
+	testing.expect_value(t, text_of(under_test, got), "console")
+	got = evaluate(under_test, "field({ console = \"found\" }, \"cons\" + \"ole\")", "")
+	testing.expect_value(t, text_of(under_test, got), "found")
+}
+
+// The output entry of a recipe names the recipe, never its result: an entry
+// of an entry, and an entry below the first level of the arguments, are
+// refused; a recipe whose builder and inputs are entries evaluates, and its
+// output writes each entry as its recipe hash and its name.
+@(test)
+an_output_entry_names_its_recipe :: proc(t: ^testing.T) {
+	source := test_tree_source_make()
+	root := test_tree_put_real(source, {{path = "lexicon.lex", content = "lexicon {}\n"}, {path = "m/main.odin", content = "package m\n"}})
+	under_test := real_tree_evaluation(source, root)
+	BUILDER :: "let builder = module_build({ module = subtree(here(), \"m\"), description = { name = \"c_builder\" } }) in "
+	expect_refusal(t, evaluate(under_test, BUILDER + "builder.module.inner", ""), .Field_Unknown, "inner")
+	expect_refusal(t, evaluate(under_test, BUILDER + "recipe(builder.module, { deep = { compiler = builder.module } })", ""), .Recipe_Refused, "below the first level")
+	expect_refusal(t, evaluate(under_test, BUILDER + "recipe(builder, { path = \"main.c\" })", ""), .Type_Error, "recipe")
+	expect_refusal(t, evaluate(under_test, "module_build(3)", ""), .Type_Error, "module_build")
+
+	built := evaluate(under_test, BUILDER + "builder", "")
+	testing.expectf(t, built.ok && built.value.kind == .Recipe_Ref, "module_build: %v %q", built.failure_kind, built.detail)
+	module_build_recipe := under_test.workspace.evaluation.recipes[int(built.value.data)]
+	testing.expect(t, module_build_recipe.builder_hash == plans_recipes.module_builder_hash(), "the builder of a module recipe is the module build")
+	result := evaluate(under_test, BUILDER + "recipe(builder.module, { compiler = builder.module, path = \"main.c\", source = here() })", "")
+	testing.expectf(t, result.ok && result.value.kind == .Recipe_Ref, "recipe of an entry: %v %q", result.failure_kind, result.detail)
+	recipe := under_test.workspace.evaluation.recipes[int(result.value.data)]
+	testing.expect_value(t, recipe.builder_entry, "module")
+	testing.expect(t, recipe.builder_hash == module_build_recipe.recipe_hash, "the builder is the entry of the recipe of c_builder")
+
+	output := make([]u8, 4096, context.temp_allocator)
+	written, fits := declaration_evaluate_to_buffer(under_test.workspace, BUILDER + "recipe(builder.module, { compiler = builder.module, path = \"main.c\", source = here() })", "", under_test.config, output)
+	testing.expect(t, fits)
+	spec := new(plans_recipes.Recipe_Spec, context.temp_allocator)
+	spec.entry_names = new(plans_recipes.Entry_Name_Table, context.temp_allocator)
+	hash, refusal := plans_recipes.recipe_spec_of_output(output[:written], spec)
+	testing.expect_value(t, refusal, plans_recipes.Recipe_Refusal.None)
+	testing.expect(t, hash == recipe.recipe_hash, "the service reads the hash of the evaluator")
+	testing.expect_value(t, spec.builder_source, plans_recipes.Recipe_Input_Source.Output_Entry)
+	testing.expect_value(t, spec.inputs[0].source, plans_recipes.Recipe_Input_Source.Output_Entry)
+	testing.expect_value(t, plans_recipes.recipe_input_entry_name(spec.entry_names, &spec.inputs[0]), "module")
+}
+
+// An input override through a declaration reference: an input that the
+// sub-lexicon does not have, the shallow form, a nested path, and a value
+// that is no declaration are refused; the override replaces the pin, the
+// outermost decides, and the output writes the reference with its
+// override. The successes come last.
+@(test)
+an_input_override_replaces_the_pin :: proc(t: ^testing.T) {
+	sub := "lexicon {\n  inputs = { modus = github(\"sachahjkl/modus\", newest_tag = \"v{version}\") },\n  outputs = { name = modus.name },\n}\n"
+	files := []Test_File {
+		{tree = "sub", path = "lexicon.lex", content = sub},
+		{tree = "sub", path = "pins.lex", content = pins_text("modus=old_modus")},
+		{tree = "new_modus", path = "lexicon.lex", content = "lexicon { outputs = { name = \"new\" } }\n"},
+		{tree = "other_modus", path = "lexicon.lex", content = "lexicon { outputs = { name = \"other\" } }\n"},
+	}
+	under_test := evaluation_make(files)
+	sub_ref := strings.concatenate({"declaration(", literal_of("sub"), ")"}, context.temp_allocator)
+	new_ref := strings.concatenate({"declaration(", literal_of("new_modus"), ")"}, context.temp_allocator)
+	other_ref := strings.concatenate({"declaration(", literal_of("other_modus"), ")"}, context.temp_allocator)
+
+	// With no override, the pin names a tree that the source does not hold.
+	expect_refusal(t, evaluate(under_test, strings.concatenate({sub_ref, ".name"}, context.temp_allocator), ""), .Tree_Absent, literal_of("old_modus"))
+	expect_refusal(t, evaluate(under_test, strings.concatenate({sub_ref, " with { inputs.modsu = ", new_ref, " }"}, context.temp_allocator), ""), .Field_Unknown, "modsu")
+	expect_refusal(t, evaluate(under_test, strings.concatenate({sub_ref, " with { inputs = { modus = ", new_ref, " } }"}, context.temp_allocator), ""), .Type_Error, "inputs")
+	expect_refusal(t, evaluate(under_test, strings.concatenate({sub_ref, " with { inputs.modus.inputs.x = ", new_ref, " }"}, context.temp_allocator), ""), .Type_Error, "inputs.modus.inputs.x")
+	expect_refusal(t, evaluate(under_test, strings.concatenate({"(", sub_ref, " with { inputs.modus = { name = \"forged\" } }).name"}, context.temp_allocator), ""), .Type_Error, "modus")
+
+	// The successes: the override gives the input, the outermost decides,
+	// and the output is the reference with its override, never its outputs.
+	result := evaluate(under_test, strings.concatenate({"(", sub_ref, " with { inputs.modus = ", new_ref, " }).name"}, context.temp_allocator), "")
+	testing.expectf(t, text_of(under_test, result) == "new", "the override: %v %q", result.failure_kind, result.detail)
+	result = evaluate(under_test, strings.concatenate({"((", sub_ref, " with { inputs.modus = ", new_ref, " }) with { inputs.modus = ", other_ref, " }).name"}, context.temp_allocator), "")
+	testing.expectf(t, text_of(under_test, result) == "other", "the outermost: %v %q", result.failure_kind, result.detail)
+	output := make([]u8, 4096, context.temp_allocator)
+	written, fits := declaration_evaluate_to_buffer(under_test.workspace, strings.concatenate({sub_ref, " with { inputs.modus = ", new_ref, " }"}, context.temp_allocator), "", under_test.config, output)
+	testing.expect(t, fits)
+	header, refusal := declaration_eval.output_validate(output[:written])
+	testing.expectf(t, refusal == .None && header.status == .Ok, "the output of an override: %v %v", refusal, header.failure_kind)
+	reader := declaration_eval.Output_Reader{bytes = output[:written], offset = declaration_eval.OUTPUT_HEADER_BYTES + 1}
+	tree, _ := declaration_eval.output_read_hash(&reader)
+	count, _ := declaration_eval.output_read_u32(&reader)
+	path, _ := declaration_eval.output_read_string(&reader)
+	testing.expect(t, tree == tree_of("sub") && count == 1 && path == "inputs.modus", "the reference of the sub-lexicon with its override")
+}
+
+// A lexicon whose output reads the same output of its own tree stops with
+// Cycle_Detected: a declaration(here()) is the lexicon of its tree.
+@(test)
+a_lexicon_that_reads_itself_stops :: proc(t: ^testing.T) {
+	source := test_tree_source_make()
+	lexicon := "lexicon {\n  outputs = { x = declaration(here()).x },\n}\n"
+	root := test_tree_put_real(source, {{path = "lexicon.lex", content = lexicon}})
+	under_test := real_tree_evaluation(source, root)
+	result := evaluate(under_test, lexicon, "outputs.x")
+	testing.expectf(t, !result.ok && result.failure_kind == .Cycle_Detected, "a lexicon that reads itself: %v %q", result.failure_kind, result.detail)
+}
+
+// When a tree names pins.lex whose blob is absent from the tree source,
+// decl_pins must fail with Tree_Absent (not Input_Not_Pinned) so the lazy
+// object-fetch loop can fetch the missing blob.
+@(test)
+missing_pins_blob_reports_tree_absent :: proc(t: ^testing.T) {
+	source := test_tree_source_make()
+	sub_lex := "lexicon {\n  inputs = { dep = github(\"o/dep\", branch = \"main\") },\n  outputs = { x = dep.x },\n}\n"
+	pins_blob := blake3.hash(transmute([]u8)string("absent pins.lex blob"))
+	lex_blob := blake3.hash(transmute([]u8)sub_lex)
+	source.objects[lex_blob] = transmute([]u8)sub_lex
+	// Put lexicon.lex and pins.lex in the tree node, but omit pins.lex's blob from source.objects.
+	e0, _ := tree_hash.tree_entry_make(.Object, "lexicon.lex", lex_blob)
+	e1, _ := tree_hash.tree_entry_make(.Object, "pins.lex", pins_blob)
+	node_buf := make([]u8, tree_hash.MAX_ENCODED_TREE_BYTES, context.temp_allocator)
+	written, _ := tree_hash.tree_encode([]tree_hash.Tree_Entry{e0, e1}, node_buf)
+	node_bytes := node_buf[:written]
+	sub_tree, _ := tree_hash.tree_hash(node_bytes)
+	source.objects[sub_tree] = node_bytes
+
+	under_test := real_tree_evaluation(source, sub_tree)
+	result := evaluate(under_test, strings.concatenate({"declaration(", hash_literal(sub_tree), ").x"}, context.temp_allocator), "")
+	expect_refusal(t, result, .Tree_Absent, hash_literal(pins_blob))
+}
+
+// with { inputs.x = ... } on a locally constructed lexicon (not a declaration
+// reference) is refused with Input_Override_Not_Reference; and L2 cache hashing
+// distinguishes two declaration references with different overrides.
+@(test)
+local_lexicon_override_refused_and_cache_hashes_overrides :: proc(t: ^testing.T) {
+	sub := "lexicon {\n  inputs = { modus = github(\"sachahjkl/modus\", newest_tag = \"v{version}\") },\n  outputs = { name = modus.name },\n}\n"
+	files := []Test_File {
+		{tree = "sub", path = "lexicon.lex", content = sub},
+		{tree = "sub", path = "pins.lex", content = pins_text("modus=a")},
+		{tree = "a", path = "lexicon.lex", content = "lexicon { outputs = { name = \"a\" } }\n"},
+		{tree = "b", path = "lexicon.lex", content = "lexicon { outputs = { name = \"b\" } }\n"},
+	}
+	under_test := evaluation_make(files)
+	a_ref := strings.concatenate({"declaration(", literal_of("a"), ")"}, context.temp_allocator)
+	b_ref := strings.concatenate({"declaration(", literal_of("b"), ")"}, context.temp_allocator)
+	sub_ref := strings.concatenate({"declaration(", literal_of("sub"), ")"}, context.temp_allocator)
+
+	// Local lexicon with { inputs.modus = ... } must fail with Input_Override_Not_Reference.
+	local_src := strings.concatenate({"let loc = lexicon { inputs = { modus = ", a_ref, " }, outputs = { x = 1 } } in loc with { inputs.modus = ", b_ref, " }"}, context.temp_allocator)
+	expect_refusal(t, evaluate(under_test, local_src, ""), .Input_Override_Not_Reference, "inputs.modus")
+
+	// Two references to the same tree with different overrides must produce
+	// different hash_value_stream digests in the query cache.
+	r1 := evaluate(under_test, strings.concatenate({sub_ref, " with { inputs.modus = ", a_ref, " }"}, context.temp_allocator), "")
+	testing.expect(t, r1.ok)
+	h1 := blake3.hasher_make()
+	ok1, _ := hash_value_stream(under_test.workspace, &h1, r1.value, 0)
+	testing.expect(t, ok1)
+	d1 := blake3.hasher_finish(&h1)
+
+	r2 := evaluate(under_test, strings.concatenate({sub_ref, " with { inputs.modus = ", b_ref, " }"}, context.temp_allocator), "")
+	testing.expect(t, r2.ok)
+	h2 := blake3.hasher_make()
+	ok2, _ := hash_value_stream(under_test.workspace, &h2, r2.value, 0)
+	testing.expect(t, ok2)
+	d2 := blake3.hasher_finish(&h2)
+	testing.expect(t, d1 != d2, "different overrides must hash differently in L2 cache")
 }
