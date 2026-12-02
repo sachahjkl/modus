@@ -568,15 +568,44 @@ budget_of :: proc "contextless" (file: []u8, name: string, principal: u64 = prin
 // pages. It stays after its processes stop: what they held returns to it.
 disk_processes_budget: system.Handle
 
+// any_disk_process_running reports whether any disk process is currently live
+// or being started from the disk_processes_budget.
+@(private = "file")
+any_disk_process_running :: proc "contextless" () -> bool {
+	for &item in started {
+		if item.from_disk && (item.process != 0 || item.reserved) {
+			return true
+		}
+	}
+	return false
+}
+
 // disk_processes_budget_get gives the budget of the disk processes, and makes
-// it from the budget of this service the first time. name names the disk
-// process whose start asks for it, and floor_pages its floor (0 when its
-// file gives none: disk_budget_of then refuses the start), so a refusal
-// names the process, its floor, and the start-list reserves before
-// Machine_Usable.
+// it from the budget of this service the first time. When zero disk processes
+// are running and the existing budget cannot cover floor_pages or root now has
+// more free pages to offer up to the plan ceiling, the unused handle is closed
+// and recreated from current free pages so a budget made small under earlier
+// pressure does not stay permanently small. name names the disk process whose
+// start asks for it, and floor_pages its floor (0 when its file gives none:
+// disk_budget_of then refuses the start).
 disk_processes_budget_get :: proc "contextless" (name: string, floor_pages: u64) -> (budget: system.Handle, status: call_outcome.Call_Outcome) {
 	if disk_processes_budget != 0 {
-		return disk_processes_budget, .Succeeded
+		if !any_disk_process_running() {
+			held, held_status := system.budget_read(disk_processes_budget)
+			own, _ := system.budget_read()
+			shared, _ := disk_processes_class_budget()
+			reserved := start_list_reserved_all()
+			// Closing the unused budget returns its pages to root before sizing the new one.
+			potential_own := own.pages + (held_status == .Succeeded ? held.pages : 0)
+			wanted, _ := disk_process.processes_budget_pages(shared.pages, potential_own, reserved, floor_pages)
+			if held_status != .Succeeded || held.pages < floor_pages || wanted > held.pages {
+				system.close(disk_processes_budget)
+				disk_processes_budget = 0
+			}
+		}
+		if disk_processes_budget != 0 {
+			return disk_processes_budget, .Succeeded
+		}
 	}
 	own, _ := system.budget_read()
 	shared, shared_processor := disk_processes_class_budget()

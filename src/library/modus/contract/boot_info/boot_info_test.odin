@@ -308,8 +308,8 @@ the_formats_of_the_start_refuse_each_header_case :: proc(t: ^testing.T) {
 	options_bytes := transmute([LOAD_OPTIONS_SIZE]u8)options
 	for header_case in format_header.Header_Case {
 		changed_image := image_bytes
-		_, _, image_valid := image_header_read(format_header.header_case_write(changed_image[:], .Boot_Image, header_case))
-		testing.expectf(t, !image_valid, "the boot image, %v: taken", header_case)
+		_, _, image_problem := image_header_read(format_header.header_case_write(changed_image[:], .Boot_Image, header_case))
+		testing.expectf(t, image_problem == .Format_Refused, "the boot image, %v: got %v", header_case, image_problem)
 		changed_options := options_bytes
 		request, reading, _ := load_options_read(format_header.header_case_write(changed_options[:], .Boot_Load_Options, header_case))
 		testing.expectf(t, reading != .Read && request == .Chosen, "the load options, %v: taken", header_case)
@@ -329,8 +329,22 @@ the_formats_of_the_start_refuse_each_header_case :: proc(t: ^testing.T) {
 	}
 	_, boot_valid := boot_info_check(&boot)
 	testing.expect(t, boot_valid)
-	_, _, image_valid := image_header_read(image_bytes[:])
-	testing.expect(t, image_valid)
+	// Truncated Image_Header (12..23 bytes with valid format header) and non-zero reserved word.
+	for short_len in ([?]int{format_header.HEADER_SIZE, size_of(Image_Header) - 1}) {
+		_, short_reading, short_problem := image_header_read(image_bytes[:short_len])
+		testing.expect(t, format_header.accepted(short_reading))
+		testing.expect_value(t, short_problem, Image_Header_Problem.Truncated)
+	}
+	bad_reserved := image_header
+	bad_reserved.reserved = 1
+	bad_reserved_bytes: [size_of(Image_Header)]u8
+	intrinsics.mem_copy_non_overlapping(&bad_reserved_bytes, &bad_reserved, size_of(Image_Header))
+	_, res_reading, res_problem := image_header_read(bad_reserved_bytes[:])
+	testing.expect(t, format_header.accepted(res_reading))
+	testing.expect_value(t, res_problem, Image_Header_Problem.Reserved_Not_Zero)
+
+	_, _, image_problem := image_header_read(image_bytes[:])
+	testing.expect_value(t, image_problem, Image_Header_Problem.None)
 	request, reading, _ := load_options_read(options_bytes[:])
 	testing.expect(t, reading == .Read && request == .Rescue)
 	_, page_accepted := browser_resize_header_check(format_header.header_of(.Browser_Resize))

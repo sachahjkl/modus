@@ -159,7 +159,6 @@ bar_edge_of :: proc "contextless" (position: desktop_shell.Bar_Position) -> bar.
 // (bar.window_place_after_bar_move). Each window is told its new work area.
 desktop_bar_position_set :: proc "contextless" (position: desktop_shell.Bar_Position) {
 	before := bar.work_box(bar_layout)
-	before_area := desktop_work_area_of()
 	desktop_bar_position = position
 	bar_layout_update()
 	work := bar.work_box(bar_layout)
@@ -169,13 +168,27 @@ desktop_bar_position_set :: proc "contextless" (position: desktop_shell.Bar_Posi
 				continue
 			}
 			frame := window_frame_of(&client)
-			outer := desktop_layout.Rect{i32(client.x), i32(client.y), i32(frame.outer_width), i32(client.height + frame.title_height + frame.border)}
-			zone, snapped := desktop_layout.snap_zone_of_rect(before_area, outer)
+			if client.maximized {
+				saved_frame := bar.Window_Frame{outer_width = client.saved_width + 2 * BORDER, border = BORDER, close_size = CLOSE_SIZE, title_height = TITLE_HEIGHT}
+				client.saved_x, client.saved_y = bar.window_place_after_bar_move(client.saved_x, client.saved_y, saved_frame, client.saved_height, before, work)
+			}
 			switch {
-			case client.maximized && !window_waits_for_answer(&client):
-				window_fit_now(&client) // scale.odin
-			case snapped && !client.maximized && zone != .Maximized && desktop_snap_window(&client, zone):
+			case client.maximized:
+				if window_waits_for_answer(&client) {
+					client.bar_refit_due = true
+				} else {
+					client.bar_refit_due = false
+					window_fit_now(&client) // scale.odin
+				}
+			case desktop_layout.snap_zone_is_half(client.snap_zone):
+				if window_waits_for_answer(&client) {
+					client.bar_refit_due = true
+				} else {
+					client.bar_refit_due = false
+					_ = desktop_snap_window(&client, client.snap_zone)
+				}
 			case:
+				client.bar_refit_due = false
 				client.x, client.y = bar.window_place_after_bar_move(client.x, client.y, frame, client.height, before, work)
 			}
 			if client.ring.head != nil {
@@ -1227,6 +1240,9 @@ desktop_snap_window :: proc "contextless" (client: ^Client, zone: desktop_layout
 		system.log_fact(.Info, Window_Restored{window = window_field(client.title[:])})
 		palette_entries_refresh()
 	}
+	client.snap_zone = zone
+	client.restore_size_due = false
+	client.bar_refit_due = false
 	window_frame_take(client, x, y, outer_width, outer_height)
 	return true
 }
@@ -1277,11 +1293,15 @@ desktop_toggle_maximize :: proc "contextless" (client: ^Client) -> bool {
 		client.saved_x, client.saved_y = client.x, client.y
 		client.saved_width, client.saved_height = client.width, client.height
 		client.maximized = true
+		client.snap_zone = .Maximized
 		client.restore_size_due = false
+		client.bar_refit_due = false
 		system.log_fact(.Info, Window_Maximized{window = window_field(client.title[:])})
 		window_frame_take(client, x, y, outer_width, outer_height)
 	} else {
 		client.maximized = false
+		client.snap_zone = .Floating
+		client.bar_refit_due = false
 		system.log_fact(.Info, Window_Restored{window = window_field(client.title[:])})
 		// A request that waits cannot be crossed: the window takes its
 		// place now, and asks for its size when the request ends.
@@ -1296,12 +1316,24 @@ desktop_toggle_maximize :: proc "contextless" (client: ^Client) -> bool {
 // desktop_restore_size_after_answer asks for the saved size of a window
 // whose restore came while a request waited, once that request ended: its
 // answer, a decline or a refusal. The place stays where the restore put it.
+// Also runs any deferred bar refit for a maximized or snapped window.
 desktop_restore_size_after_answer :: proc "contextless" (client: ^Client) {
-	if !client.restore_size_due || client.maximized || window_waits_for_answer(client) {
+	if window_waits_for_answer(client) {
 		return
 	}
-	client.restore_size_due = false
-	window_place_and_size_take(client, client.x, client.y, client.saved_width, client.saved_height)
+	if client.restore_size_due && !client.maximized {
+		client.restore_size_due = false
+		window_place_and_size_take(client, client.x, client.y, client.saved_width, client.saved_height)
+		return
+	}
+	if client.bar_refit_due {
+		client.bar_refit_due = false
+		if client.maximized {
+			window_fit_now(client) // scale.odin
+		} else if desktop_layout.snap_zone_is_half(client.snap_zone) {
+			_ = desktop_snap_window(client, client.snap_zone)
+		}
+	}
 }
 
 // desktop_restore_under_pointer gives a maximized window that a drag of its
@@ -1316,6 +1348,8 @@ desktop_restore_under_pointer :: proc "contextless" (client: ^Client) {
 	frame_width := client.decoration == .Client ? 0 : 2 * BORDER
 	drag_x = bar.restored_hold_x(drag_x, client.width + frame_width, client.saved_width + frame_width)
 	client.maximized = false
+	client.snap_zone = .Floating
+	client.bar_refit_due = false
 	system.log_fact(.Info, Window_Restored{window = window_field(client.title[:])})
 	window_place_and_size_take(client, pointer_x - drag_x, pointer_y - drag_y, client.saved_width, client.saved_height)
 	palette_entries_refresh()

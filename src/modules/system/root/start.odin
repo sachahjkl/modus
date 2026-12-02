@@ -225,7 +225,8 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 	// a second process of its file, from any asker and under any name,
 	// would fail to take it.
 	processes, processes_read := module.module_processes_of(work.file)
-	if outcome, refusal := start_policy_rules.processes_start_refusal(processes_read, processes, work.hold == .For_Replay, once_state_of_file(work.entry.hash), start_policy_stage == .Stopping); outcome != .Succeeded {
+	rescue_waits := start_policy_rules.rescue_waits_for_asker(start_policy_stage, start_policy_list == .Rescue, work.asker != nil && work.asker == start_policy_process)
+	if outcome, refusal := start_policy_rules.processes_start_refusal(processes_read, processes, work.hold == .For_Replay, once_state_of_file(work.entry.hash), rescue_waits); outcome != .Succeeded {
 		start_refusal_keep(work, refusal)
 		return outcome
 	}

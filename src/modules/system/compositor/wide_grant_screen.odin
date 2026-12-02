@@ -224,14 +224,35 @@ wide_grant_screen_key :: proc "contextless" (code: u32, pressed: bool) -> bool {
 	return true
 }
 
-// mark_place gives the place of the mark of a wide grant: in the middle of
-// a row, or across a column in the middle of the screen, in two lines.
-@(private = "file")
-mark_place :: proc "contextless" () -> (x, y, width, height: int) {
-	if bar.is_column(bar_layout) {
-		return bar.left(bar_layout) + bar.SIDE_INSET, max(0, desktop_height / 2 - WIDE_GRANT_MARK_COLUMN_HEIGHT / 2), bar.SIDE_INNER_WIDTH, WIDE_GRANT_MARK_COLUMN_HEIGHT
+// The box of the wide grant mark in the last bar draw pass: pointer hits test
+// against the exact tray slot or row center where it was drawn.
+wide_grant_mark_box: interface.Area
+wide_grant_mark_drawn: bool
+
+// wide_grant_mark_records draws the AGENT mark in the bar: in a column it
+// takes a tray slot through bar.tray_item so it never overlaps window plates;
+// in a row it draws centered on the bar and leaves tray_end unchanged.
+wide_grant_mark_records :: proc "contextless" (table: ^interface.Draw_Table, end: int) -> (start: int, took_tray: bool) {
+	if !wide_grant_display.active {
+		wide_grant_mark_drawn = false
+		return end, false
 	}
-	return max(0, desktop_width / 2 - WIDE_GRANT_MARK_WIDTH / 2), desktop_bar_y() + 3, WIDE_GRANT_MARK_WIDTH, BAR_HEIGHT - 6
+	text: [32]u8
+	if bar.is_column(bar_layout) {
+		x, y, item_start := bar.tray_item(bar_layout, end, bar.SIDE_INNER_WIDTH, WIDE_GRANT_MARK_COLUMN_HEIGHT)
+		wide_grant_mark_box = {x, y, bar.SIDE_INNER_WIDTH, WIDE_GRANT_MARK_COLUMN_HEIGHT}
+		wide_grant_mark_drawn = true
+		interface.draw_rectangle(table, x, y, bar.SIDE_INNER_WIDTH, WIDE_GRANT_MARK_COLUMN_HEIGHT, graphics.colors.stop_process)
+		interface.draw_text(table, x + 8, y + 4, "AGENT", graphics.COLOR_WHITE, interface.FONT_INTERFACE)
+		interface.draw_text(table, x + 8, y + 4 + WIDE_GRANT_MARK_LINE, minutes_text(text[:], "", wide_grant_display.mark.ends_at_ms), graphics.COLOR_WHITE, interface.FONT_INTERFACE)
+		return item_start, true
+	}
+	x, y, width, height := max(0, desktop_width / 2 - WIDE_GRANT_MARK_WIDTH / 2), desktop_bar_y() + 3, WIDE_GRANT_MARK_WIDTH, BAR_HEIGHT - 6
+	wide_grant_mark_box = {x, y, width, height}
+	wide_grant_mark_drawn = true
+	interface.draw_rectangle(table, x, y, width, height, graphics.colors.stop_process)
+	interface.draw_text(table, x + 8, y + 4, minutes_text(text[:], "AGENT ", wide_grant_display.mark.ends_at_ms), graphics.COLOR_WHITE, interface.FONT_INTERFACE)
+	return end, false
 }
 
 @(private = "file")
@@ -268,7 +289,7 @@ wide_grant_mark_pointer :: proc "contextless" (pressed: bool) -> bool {
 		}
 		return true
 	}
-	if x, y, width, height := mark_place(); pressed && inside(pointer_x, pointer_y, x, y, width, height) {
+	if wide_grant_mark_drawn && pressed && inside(pointer_x, pointer_y, wide_grant_mark_box.x, wide_grant_mark_box.y, wide_grant_mark_box.width, wide_grant_mark_box.height) {
 		wide_grant_display.card_open = true
 		damage_whole_screen()
 		return true
@@ -529,21 +550,10 @@ window_line_name :: proc "contextless" (window_id: u64) -> string {
 	return string(client.given_name[:client.given_name_length])
 }
 
-// wide_grant_records draws the mark in the bar, its card, and the screen.
+// wide_grant_records draws the wide grant card and approval screen over
+// windows. The mark in the bar is drawn by wide_grant_mark_records during the
+// bar pass so column marks take a non-overlapping tray slot.
 wide_grant_records :: proc "contextless" (table: ^interface.Draw_Table) {
-	if wide_grant_display.active {
-		x, y, width, height := mark_place()
-		text: [32]u8
-		interface.draw_rectangle(table, x, y, width, height, graphics.colors.stop_process)
-		if bar.is_column(bar_layout) {
-			// The column is narrower than the line of a row: the word, then
-			// the time left under it.
-			interface.draw_text(table, x + 8, y + 4, "AGENT", graphics.COLOR_WHITE, interface.FONT_INTERFACE)
-			interface.draw_text(table, x + 8, y + 4 + WIDE_GRANT_MARK_LINE, minutes_text(text[:], "", wide_grant_display.mark.ends_at_ms), graphics.COLOR_WHITE, interface.FONT_INTERFACE)
-		} else {
-			interface.draw_text(table, x + 8, y + 4, minutes_text(text[:], "AGENT ", wide_grant_display.mark.ends_at_ms), graphics.COLOR_WHITE, interface.FONT_INTERFACE)
-		}
-	}
 	if wide_grant_display.card_open {
 		x, y, width, height := card_place()
 		trusted_card_records(table, x, y, width, height, "WIDE GRANT")

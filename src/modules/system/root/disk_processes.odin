@@ -398,7 +398,8 @@ disk_process_run :: proc "contextless" (name: string, file: []u8, hash: [disk_pr
 	// A module that runs once on the machine, under any nickname: the rule
 	// of a start from the boot image, by the hash of the file.
 	processes, processes_read := module.module_processes_of(file)
-	if outcome, once_refusal := start_policy_rules.processes_start_refusal(processes_read, processes, false, once_state_of_file(hash), start_policy_stage == .Stopping, .Start_From_Disk); outcome != .Succeeded {
+	rescue_waits := start_policy_rules.rescue_waits_for_asker(start_policy_stage, start_policy_list == .Rescue, false)
+	if outcome, once_refusal := start_policy_rules.processes_start_refusal(processes_read, processes, false, once_state_of_file(hash), rescue_waits, .Start_From_Disk); outcome != .Succeeded {
 		refusal^ = once_refusal
 		return outcome
 	}

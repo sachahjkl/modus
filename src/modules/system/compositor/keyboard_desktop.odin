@@ -205,6 +205,8 @@ keyboard_window_end :: proc "contextless" (keep: bool) {
 	switch mode {
 	case .None:
 	case .Move:
+		client.snap_zone = .Floating
+		client.bar_refit_due = false
 		system.log_fact(.Info, Window_Moved{x = u64(max(client.x, 0)), y = u64(client.y), window = window_field(client.title[:])})
 	case .Resize:
 		// One request at a time, superseding any queued post-drag live target.

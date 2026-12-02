@@ -296,17 +296,18 @@ top :: proc "contextless" (layout: Layout) -> int {
 // menu_corner gives the corner of a menu or a card of the bar of a size at
 // its button, whose corner is at (anchor_x, anchor_y): under a row at the
 // top, over a row at the bottom, never above the screen; beside a column,
-// at the top of its button.
+// clamped vertically into the screen so tall popups never clip off the bottom.
 menu_corner :: proc "contextless" (layout: Layout, anchor_x, anchor_y, width, height: int) -> (x, y: int) {
+	clamped_height := max(height, 0)
 	switch layout.edge {
 	case .Top:
 		return anchor_x, top(layout) + HEIGHT
 	case .Bottom:
-		return anchor_x, max(0, top(layout) - height)
+		return anchor_x, max(0, top(layout) - clamped_height)
 	case .Left:
-		return left(layout) + SIDE_WIDTH, anchor_y
+		return left(layout) + SIDE_WIDTH, max(0, min(anchor_y, layout.screen_height - clamped_height))
 	case .Right:
-		return max(0, left(layout) - width), anchor_y
+		return max(0, left(layout) - width), max(0, min(anchor_y, layout.screen_height - clamped_height))
 	}
 	return anchor_x, top(layout) + HEIGHT
 }

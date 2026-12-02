@@ -563,6 +563,10 @@ thin_libc_heap_run_refuses_bad_steps_at_its_border :: proc(t: ^testing.T) {
 		{{operation = .Init, offset = 4097}, .Out_Of_Range, 1},
 		{{operation = .Init, offset = -1, size = 8}, .Out_Of_Range, 1},
 		{{operation = .Init, size = -1}, .Out_Of_Range, 1},
+		{{operation = .Allocate, block = 0, size = -1}, .Out_Of_Range, 2},
+		{{operation = .Allocate, block = 0, size = min(i64)}, .Out_Of_Range, 2},
+		{{operation = .Resize, block = 0, size = -1}, .Out_Of_Range, 2},
+		{{operation = .Resize, block = 0, size = min(i64)}, .Out_Of_Range, 2},
 	}
 	for case_of in bad {
 		// The bad step comes second: the first does not run either.
@@ -645,7 +649,7 @@ thin_libc_heap_refuses_bad_arenas_and_bad_releases :: proc(t: ^testing.T) {
 	// 4096 bytes: 32 bytes of map, 4064 bytes of blocks.
 	whole_arena := add(&steps, {operation = .Init, size = 4096})
 	refused_sizes := make([dynamic]int, context.temp_allocator)
-	for size in ([?]i64{4097, max(i64), -1, 4064 - 15}) {
+	for size in ([?]i64{4097, max(i64), 4064 - 15}) {
 		append(&refused_sizes, add(&steps, {operation = .Allocate, block = 0, size = size}))
 	}
 	whole := add(&steps, {operation = .Allocate, block = 0, size = 4064 - 16})
@@ -789,6 +793,63 @@ thin_libc_heap_refuses_blocks_outside_the_arena_and_damaged_free_links :: proc(t
 	testing.expect_value(t, outcomes[8].status, Heap_Step_Status.Refused)
 	testing.expect_value(t, outcomes[8].live_bytes, outcomes[6].live_bytes)
 	testing.expect_value(t, outcomes[9].fault, Heap_Fault.Free_List_Disorder)
+
+	// A self-cycle (C -> C) and a two-node cycle (B -> C -> B) in the free list
+	// must stop the walk and report Free_List_Disorder instead of looping forever.
+	// Block stride for 32-byte payloads is 48 bytes (16-byte header + 32-byte payload).
+	self_blocks := make([]Heap_Block, 6, context.temp_allocator)
+	self_cycle := [?]Heap_Step {
+		{operation = .Init, size = 4096},
+		{operation = .Allocate, block = 0, size = 32},
+		{operation = .Allocate, block = 1, size = 32},
+		{operation = .Allocate, block = 2, size = 32},
+		{operation = .Allocate, block = 3, size = 32},
+		{operation = .Release, block = 0},
+		{operation = .Release, block = 2},
+		// Block 0 payload[0] holds &block2; copy it into block 2 payload[0] (offset 96): 0 -> 2 -> 2.
+		{operation = .Copy_Word, from_block = 1, block = 0, offset = 96, source = 0},
+		// Releasing block 1 would coalesce with next = block 2: must refuse before mutating live_bytes.
+		{operation = .Release, block = 1},
+		{operation = .Allocate, block = 4, size = 64},
+		{operation = .Check},
+	}
+	outcomes, answer = heap_run(loaded, arena, self_cycle[:], self_blocks)
+	if !expect_success(t, answer) {
+		return
+	}
+	testing.expect_value(t, outcomes[7].status, Heap_Step_Status.Done)
+	testing.expect_value(t, outcomes[8].status, Heap_Step_Status.Refused)
+	testing.expect_value(t, outcomes[8].live_bytes, outcomes[7].live_bytes)
+	testing.expect_value(t, outcomes[9].status, Heap_Step_Status.Refused)
+	testing.expect_value(t, outcomes[10].fault, Heap_Fault.Free_List_Disorder)
+
+	two_blocks := make([]Heap_Block, 7, context.temp_allocator)
+	two_cycle := [?]Heap_Step {
+		{operation = .Init, size = 4096},
+		{operation = .Allocate, block = 0, size = 32},
+		{operation = .Allocate, block = 1, size = 32},
+		{operation = .Allocate, block = 2, size = 32},
+		{operation = .Allocate, block = 3, size = 32},
+		{operation = .Allocate, block = 4, size = 32},
+		{operation = .Allocate, block = 5, size = 32},
+		{operation = .Release, block = 0},
+		{operation = .Release, block = 2},
+		{operation = .Release, block = 4},
+		// Free list is 0 -> 2 -> 4 -> NULL; copy 0's link (&block2) into block 4 (offset 192): 0 -> 2 -> 4 -> 2.
+		{operation = .Copy_Word, from_block = 1, block = 0, offset = 192, source = 0},
+		{operation = .Allocate, block = 6, size = 64},
+		{operation = .Release, block = 5},
+		{operation = .Check},
+	}
+	outcomes, answer = heap_run(loaded, arena, two_cycle[:], two_blocks)
+	if !expect_success(t, answer) {
+		return
+	}
+	testing.expect_value(t, outcomes[10].status, Heap_Step_Status.Done)
+	testing.expect_value(t, outcomes[11].status, Heap_Step_Status.Refused)
+	testing.expect_value(t, outcomes[12].status, Heap_Step_Status.Refused)
+	testing.expect_value(t, outcomes[12].live_bytes, outcomes[10].live_bytes)
+	testing.expect_value(t, outcomes[13].fault, Heap_Fault.Free_List_Disorder)
 }
 
 @(test)

@@ -597,3 +597,26 @@ a_stop_of_a_start_policy_reaches_only_its_own_rows :: proc(t: ^testing.T) {
 	testing.expect(t, !stop_reaches(true, false, true), "a process that no start policy asked for is stopped")
 	testing.expect(t, stop_reaches(true, true, true))
 }
+
+// rescue_waits_for_asker holds non-start-policy askers off one-on-the-machine
+// modules during Stopping AND while the rescue runs before Machine_Usable,
+// while letting the rescue start policy itself start them once Running.
+@(test)
+rescue_waits_for_asker_blocks_takeover_until_usable :: proc(t: ^testing.T) {
+	for stage in Stage {
+		for rescue in ([2]bool{false, true}) {
+			for is_policy in ([2]bool{false, true}) {
+				expected := stage == .Stopping || (rescue && stage == .Running && !is_policy)
+				testing.expectf(t, rescue_waits_for_asker(stage, rescue, is_policy) == expected, "%v rescue=%v policy=%v", stage, rescue, is_policy)
+			}
+		}
+	}
+	// A surviving menu console asking during rescue startup gets Callee_Busy,
+	// while the rescue start policy itself succeeds.
+	menu_waits := rescue_waits_for_asker(.Running, true, false)
+	outcome, _ := processes_start_refusal(true, .One_On_The_Machine, false, .None_Runs, menu_waits)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Callee_Busy)
+	rescue_waits := rescue_waits_for_asker(.Running, true, true)
+	outcome, _ = processes_start_refusal(true, .One_On_The_Machine, false, .None_Runs, rescue_waits)
+	testing.expect_value(t, outcome, call_outcome.Call_Outcome.Succeeded)
+}

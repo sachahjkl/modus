@@ -40,8 +40,10 @@ Header :: struct {
 #assert(offset_of(Header, version) == VERSION_OFFSET)
 
 // Each binary format of the system that crosses time or machines. The
-// value of a member never crosses a border: the magic does.
+// value of a member never crosses a border: the magic does. None is 0 so
+// zero-initialized Format or Header_Reading values never alias a real format.
 Format :: enum u16 {
+	None = 0,
 	// The start of the machine.
 	Boot_Information = 1,
 	Boot_Image,
@@ -140,6 +142,7 @@ Format_Identity :: struct {
 // magic constant of the system outside this table.
 @(rodata)
 format_identities := [Format]Format_Identity {
+	.None                          = {},
 	// The start of the machine.
 	.Boot_Information              = {magic = "BOOTINFO", version = 2, name = "the boot information"},
 	.Boot_Image                    = {magic = "BOTIMAGE", version = 2, name = "the boot image"},
@@ -244,13 +247,27 @@ Header_Reading :: struct {
 	found_version: u32, // 0 when Truncated or Other_Magic.
 }
 
-// identity gives the row of a format.
+// format_known reports whether format names a real format (neither None nor
+// past the last member).
+@(private)
+format_known :: proc "contextless" (format: Format) -> bool {
+	return format != .None && format <= max(Format)
+}
+
+// identity gives the row of a format, or zero for None or an unknown member.
 identity :: proc "contextless" (format: Format) -> Format_Identity {
+	if !format_known(format) {
+		return {}
+	}
 	return format_identities[format]
 }
 
-// header_of gives the header that a writer of the format puts first.
+// header_of gives the header that a writer of the format puts first, or zero
+// for None or an unknown member.
 header_of :: proc "contextless" (format: Format) -> (header: Header) {
+	if !format_known(format) {
+		return {}
+	}
 	row := format_identities[format]
 	for index in 0 ..< MAGIC_SIZE {
 		header.magic[index] = row.magic[index]
@@ -260,9 +277,10 @@ header_of :: proc "contextless" (format: Format) -> (header: Header) {
 }
 
 // header_write writes the header of the format at the start of bytes. It
-// writes nothing and gives false when the bytes are fewer than HEADER_SIZE.
+// writes nothing and gives false when format is None/unknown or the bytes are
+// fewer than HEADER_SIZE.
 header_write :: proc "contextless" (bytes: []u8, format: Format) -> bool {
-	if len(bytes) < HEADER_SIZE {
+	if !format_known(format) || len(bytes) < HEADER_SIZE {
 		return false
 	}
 	header := header_of(format)
@@ -272,11 +290,16 @@ header_write :: proc "contextless" (bytes: []u8, format: Format) -> bool {
 }
 
 // header_check is the border of a format whose record has a Header as its
-// first field: it compares the magic, then the version.
+// first field: it compares the magic, then the version. None or an unknown
+// format is always refused with Other_Magic.
 header_check :: proc "contextless" (header: Header, format: Format) -> (reading: Header_Reading) {
-	reading.format = format
+	reading.format = format_known(format) ? format : .None
 	reading.byte_count = HEADER_SIZE
 	reading.found_magic = header.magic
+	if !format_known(format) {
+		reading.refusal = .Other_Magic
+		return
+	}
 	row := format_identities[format]
 	for index in 0 ..< MAGIC_SIZE {
 		if header.magic[index] != row.magic[index] {
@@ -297,6 +320,17 @@ header_check :: proc "contextless" (header: Header, format: Format) -> (reading:
 // header once, then checks it. The bytes after the header are the part of
 // the format.
 header_read :: proc "contextless" (bytes: []u8, format: Format) -> Header_Reading {
+	if !format_known(format) {
+		reading := Header_Reading {
+			refusal    = .Other_Magic,
+			format     = .None,
+			byte_count = len(bytes),
+		}
+		for index in 0 ..< min(len(bytes), MAGIC_SIZE) {
+			reading.found_magic[index] = bytes[index]
+		}
+		return reading
+	}
 	if len(bytes) < HEADER_SIZE {
 		reading := Header_Reading {
 			refusal    = .Truncated,
@@ -328,6 +362,9 @@ Header_Case :: enum u8 {
 // header_case_write changes the header of a copy of good bytes of the
 // format into one case, and gives the bytes that the border must refuse.
 header_case_write :: proc "contextless" (bytes: []u8, format: Format, header_case: Header_Case) -> []u8 {
+	if !format_known(format) || len(bytes) < HEADER_SIZE {
+		return bytes
+	}
 	version := format_identities[format].version
 	switch header_case {
 	case .Version_Zero:
@@ -346,9 +383,10 @@ header_case_write :: proc "contextless" (bytes: []u8, format: Format, header_cas
 	return bytes
 }
 
-// accepted says if a reading lets the reader go on.
+// accepted says if a reading lets the reader go on: Accepted for a real
+// format (a zero-initialized Header_Reading has format == .None and is false).
 accepted :: proc "contextless" (reading: Header_Reading) -> bool {
-	return reading.refusal == .Accepted
+	return reading.refusal == .Accepted && format_known(reading.format)
 }
 
 // Format property: the longest sentence of refusal_text: the longest name,
@@ -365,6 +403,10 @@ REFUSAL_TEXT_CAPACITY :: 256
 refusal_text :: proc "contextless" (reading: Header_Reading, buffer: []u8) -> string {
 	target := Refusal_Text {
 		buffer = buffer,
+	}
+	if !format_known(reading.format) {
+		text_add(&target, "The format header is not read: no format is named")
+		return string(target.buffer[:target.length])
 	}
 	row := format_identities[reading.format]
 	text_name_capitalised(&target, row.name)

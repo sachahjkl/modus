@@ -1,9 +1,6 @@
-// The default start policy, and the rescue start policy with the rescue
-// list (src/md/features/start_policy.md): it starts each row in its order,
-// sends Machine_Usable when each needed row runs, then starts a row again
-// at its stop within its restart bound. Its one grant is Start_Policy. The
-// tool refuses its source past 400 lines and an import past its set.
-// No window; one line for each row that does not start.
+// The default and rescue start policy (src/md/features/start_policy.md):
+// starts each row in order, sends Machine_Usable once needed rows run, then
+// restarts stopped rows within their restart bound. Bounded to 400 lines.
 package start_policy
 
 import "modus:contract/call_outcome"
@@ -22,7 +19,7 @@ stops: system.Record_Input(ws.Process_Stop_Notice)
 Row_State :: struct {
 	row:      start_list.Start_Row,
 	process:  system.Handle, // The process of the row, with the rights Read and Give. 0: it does not run.
-	waits:    bool, // Its Start waits for the stop of a process of its module, which runs once: the watch asks again.
+	wait:     start_list.Busy_Wait, // Waiting on a stopping one-on-the-machine process or a waiting reader row.
 	restarts: start_list.Restart_Window,
 }
 
@@ -77,8 +74,21 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			continue
 		}
 		if !row_start(index) && state.row.usable_mark == .Needed {
-			system.log_fact(.Error, Machine_Not_Usable_Without{row_process = value_kinds.module_name_field(name)})
-			system.stop(.Failed)
+			deadline := system.time() + system.ANSWER_BOUND_MILLISECONDS
+			for state.wait.waiting && system.time() < deadline {
+				wake := deadline
+				for earlier in 0 ..= index { wake = start_list.busy_wait_wake(wake, states[earlier].wait) }
+				wait := system.wait_begin()
+				system.wait_end(&wait, wake)
+				now := system.time()
+				for earlier in 0 ..= index {
+					if start_list.busy_wait_due(states[earlier].wait, now) { _ = row_start(earlier) }
+				}
+			}
+			if state.process == 0 {
+				system.log_fact(.Error, Machine_Not_Usable_Without{row_process = value_kinds.module_name_field(name)})
+				system.stop(.Failed)
+			}
 		}
 	}
 	if outcome, _ := command_call(.Machine_Usable, {}); outcome != .Succeeded {
@@ -86,18 +96,17 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.stop(.Failed)
 	}
 	system.log_fact(.Info, Machine_Usable{})
-	system.ready() // First state of work (src/md/features/module_budget_request.md).
+	system.ready()
 	for {
 		wait := system.wait_begin()
-		started, waits := false, false
+		now := system.time()
+		started, wake := false, system.WAIT_FOREVER
 		for index in 0 ..< count {
-			started |= row_watch(index)
-			waits |= states[index].waits
+			started |= row_watch(index, now)
+			wake = start_list.busy_wait_wake(wake, states[index].wait)
 		}
-		if started { // A start wait can consume a child stop event; re-scan first.
-			continue
-		}
-		system.wait_end(&wait, waits ? system.time() + start_list.BUSY_ROW_RETRY_MILLISECONDS : system.WAIT_FOREVER) // The stop of a process that it holds ends the wait.
+		if started { continue }
+		system.wait_end(&wait, wake)
 	}
 }
 
@@ -134,9 +143,13 @@ row_start :: proc "contextless" (index: int) -> bool {
 	}
 	switch prepared.outcome {
 	case .Reader_Not_Running:
-		system.log_fact(.Warning, Row_Reader_Not_Running{reader_row = prepared.reader_row, row_process = row_process})
+		reader := int(prepared.reader_row) - 1
+		if start_list.busy_wait_record(&state.wait, reader >= 0 && reader < list.row_count && states[reader].wait.waiting, system.time()) {
+			system.log_fact(.Warning, Row_Reader_Not_Running{reader_row = prepared.reader_row, row_process = row_process})
+		}
 		return false
 	case .Lend_Refused, .List_Not_Written:
+		start_list.busy_wait_clear(&state.wait)
 		system.log_fact(.Warning, Row_Wiring_Refused{reader_row = u64(prepared.reader_row), status = prepared.status, row_process = row_process})
 		return false
 	case .No_List, .Listed:
@@ -144,11 +157,13 @@ row_start :: proc "contextless" (index: int) -> bool {
 	wiring := prepared.outcome == .Listed ? root_ring.Start_Wiring_List.In_The_List_Page : .None
 	packed := system.name_pack(start_list.row_name(&state.row))
 	outcome, values := command_call(.Start, {packed[0], packed[1], packed[2], packed[3], u64(wiring), 0, root_ring.screen_of_memory_word(start_list.row_screen_of_memory(&list, &state.row))})
-	state.waits = start_list.row_start_waits(outcome, values)
 	if outcome != .Succeeded {
-		system.log_fact(.Warning, Row_Start_Refused{outcome = outcome, row_process = row_process})
+		if start_list.busy_wait_record(&state.wait, start_list.row_start_waits(outcome, values), system.time()) {
+			system.log_fact(.Warning, Row_Start_Refused{outcome = outcome, row_process = row_process})
+		}
 		return false
 	}
+	start_list.busy_wait_clear(&state.wait)
 	state.process = system.Handle(values[0])
 	return true
 }
@@ -160,13 +175,11 @@ reader_lend :: proc "contextless" (reader_row: int) -> (u32, call_outcome.Call_O
 }
 
 // row_watch takes the step of start_list.row_stop_step at a stop, with the
-// asker of the stop, which it reads before the close of the handle, as the
-// answer ends the mark of the root service. Only a stop by the row itself
-// has an outcome.
-row_watch :: proc "contextless" (index: int) -> (started: bool) {
+// asker of the stop read before closing the handle.
+row_watch :: proc "contextless" (index: int, now: u64) -> (started: bool) {
 	state := &states[index]
 	if state.process == 0 {
-		return state.waits && row_start(index)
+		return start_list.busy_wait_due(state.wait, now) && row_start(index)
 	}
 	process_state, cause, outcome := system.process_state(state.process)
 	if process_state != .Stopped {
@@ -177,48 +190,31 @@ row_watch :: proc "contextless" (index: int) -> (started: bool) {
 	system.close(state.process)
 	state.process = 0
 	row_process := value_kinds.module_name_field(start_list.row_name(&state.row))
-	step, left := start_list.row_stop_step(&state.row, &state.restarts, asker, outcome, system.time)
+	step, left := start_list.row_stop_step(&state.row, &state.restarts, asker, cause, outcome, system.time)
 	switch step {
 	case .Silent:
 	case .Not_Restarted:
-		if cause == .Itself {
-			system.log_fact(.Info, Row_Stopped_Not_Restarted{cause = cause, outcome = outcome, row_process = row_process})
-		} else {
-			system.log_fact(.Info, Row_Stopped_Not_Restarted_Without_Outcome{cause = cause, row_process = row_process})
-		}
+		if cause == .Itself { system.log_fact(.Info, Row_Stopped_Not_Restarted{cause = cause, outcome = outcome, row_process = row_process}) } else { system.log_fact(.Info, Row_Stopped_Not_Restarted_Without_Outcome{cause = cause, row_process = row_process}) }
 	case .Past_Bound:
-		if cause == .Itself {
-			system.log_fact(.Warning, Row_Stopped_Past_Restarts{restarts = state.row.restart_count, cause = cause, outcome = outcome, row_process = row_process})
-		} else {
-			system.log_fact(.Warning, Row_Stopped_Past_Restarts_Without_Outcome{restarts = state.row.restart_count, cause = cause, row_process = row_process})
-		}
+		if cause == .Itself { system.log_fact(.Warning, Row_Stopped_Past_Restarts{restarts = state.row.restart_count, cause = cause, outcome = outcome, row_process = row_process}) } else { system.log_fact(.Warning, Row_Stopped_Past_Restarts_Without_Outcome{restarts = state.row.restart_count, cause = cause, row_process = row_process}) }
 	case .Closed_By_Principal:
 		system.log_fact(.Info, Needed_Row_Closed_By_Principal{restarts = state.row.restart_count, row_process = row_process})
 	case .Escalate:
 		system.log_fact(.Error, Needed_Row_Past_Restarts{restarts = state.row.restart_count, restart_window_seconds = state.row.restart_window_seconds, row_process = row_process})
 		system.stop(.Failed)
 	case .Restarted:
-		if cause == .Itself {
-			system.log_fact(.Info, Row_Restarted{restarts_left = left, cause = cause, outcome = outcome, row_process = row_process})
-		} else {
-			system.log_fact(.Info, Row_Restarted_Without_Outcome{restarts_left = left, cause = cause, row_process = row_process})
-		}
+		if cause == .Itself { system.log_fact(.Info, Row_Restarted{restarts_left = left, cause = cause, outcome = outcome, row_process = row_process}) } else { system.log_fact(.Info, Row_Restarted_Without_Outcome{restarts_left = left, cause = cause, row_process = row_process}) }
 		row_start(index)
 		return true
 	}
 	return false
 }
 
-// command_call sends one command of the root ring and waits for its
-// completion: with one command in flight, the ring has room for it. A
-// completion of another tag is a fault of the root service: one line. The
-// outcome is the outcome that the root service named.
+// command_call sends one root ring command and waits for its completion.
 command_call :: proc "contextless" (command: root_ring.Root_Command, arguments: [7]u64) -> (outcome: call_outcome.Call_Outcome, values: [7]u64) {
 	tag := next_tag
 	next_tag += 1
-	if !system.send(&requests.commands, ring.Record{kind = u32(command), tag = tag, values = arguments}) {
-		return .Callee_Busy, {}
-	}
+	if !system.send(&requests.commands, ring.Record{kind = u32(command), tag = tag, values = arguments}) { return .Callee_Busy, {} }
 	for {
 		wait := system.wait_begin()
 		if answer, received := system.receive(&requests.completions); received {
@@ -227,9 +223,7 @@ command_call :: proc "contextless" (command: root_ring.Root_Command, arguments: 
 				continue
 			}
 			read, _ := call_outcome.completion_outcome(answer.kind, answer.values)
-			if read == .Answer_Unreadable {
-				system.log_fact(.Warning, Completion_Status_Refused{outcome_word = u64(answer.kind)})
-			}
+			if read == .Answer_Unreadable { system.log_fact(.Warning, Completion_Status_Refused{outcome_word = u64(answer.kind)}) }
 			return read, answer.values
 		}
 		system.wait_records(&wait, &requests.completions)

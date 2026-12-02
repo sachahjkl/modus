@@ -252,17 +252,78 @@ row_start_waits :: proc "contextless" (outcome: call_outcome.Call_Outcome, value
 	return outcome == .Callee_Busy && record.unit == i64(errors.Unit.Processes) && record.value == module.PROCESSES_STOPS_RECORD_VALUE
 }
 
+// Waiting state of one start row whose Start or reader row waits for a
+// stopping one-on-the-machine process. Zero value: not waiting.
+Busy_Wait :: struct {
+	waiting:       bool,
+	logged:        bool,
+	next_retry_at: u64,
+}
+
+// busy_wait_begin records a waiting refusal at time now: returns true once
+// per waiting episode so the caller logs the refusal once, and schedules
+// the next retry after BUSY_ROW_RETRY_MILLISECONDS.
+busy_wait_begin :: proc "contextless" (wait: ^Busy_Wait, now: u64) -> (should_log: bool) {
+	should_log = !wait.logged
+	wait.waiting = true
+	wait.logged = true
+	wait.next_retry_at = now > max(u64) - BUSY_ROW_RETRY_MILLISECONDS ? max(u64) : now + BUSY_ROW_RETRY_MILLISECONDS
+	return should_log
+}
+
+// busy_wait_clear ends a waiting episode after the row starts or stops
+// waiting for a busy predecessor.
+busy_wait_clear :: proc "contextless" (wait: ^Busy_Wait) {
+	wait^ = {}
+}
+
+// busy_wait_record updates wait after a refusal: when waits is true, starts
+// or continues a waiting episode and returns true once per episode; when
+// waits is false, clears wait and returns true so the caller logs the error.
+busy_wait_record :: proc "contextless" (wait: ^Busy_Wait, waits: bool, now: u64) -> (should_log: bool) {
+	if !waits {
+		busy_wait_clear(wait)
+		return true
+	}
+	return busy_wait_begin(wait, now)
+}
+
+// busy_wait_due reports whether a waiting row is due to retry at time now.
+busy_wait_due :: proc "contextless" (wait: Busy_Wait, now: u64) -> bool {
+	return wait.waiting && now >= wait.next_retry_at
+}
+
+// busy_wait_wake folds a row's retry time into the earliest wait deadline.
+busy_wait_wake :: proc "contextless" (earliest: u64, wait: Busy_Wait) -> u64 {
+	if !wait.waiting {
+		return earliest
+	}
+	return min(earliest, wait.next_retry_at)
+}
+
+// principal_close_cause_allowed says whether cause is a clean or holder stop
+// after a principal close: any fault cause still escalates.
+principal_close_cause_allowed :: proc "contextless" (cause: op.Stop_Cause) -> bool {
+	switch cause {
+	case .Holder, .Itself, .Last_Thread_Ended:
+		return true
+	case .None, .Handles_Closed, .Fault, .Not_Committed, .Cannot_Return, .Fault_Unanswered:
+		return false
+	}
+	return false
+}
+
 // row_stop_step decides the stop of the process of a row with the stop
-// outcome outcome: no restart after Done or Refused, then the restart
+// cause and outcome: no restart after Done or Refused, then the restart
 // bound of restart_window_take, then the mark of the row past the bound
 // (src/md/features/supervision.md, "A holder that stops in a loop, and the
 // escalation"). A row with no restart that stays stopped is Silent, unless
 // it is needed; a needed row escalates past its bound, unless the root
-// service says that the principal closed it: whatever ended the process
-// after the close, the principal asked its end. It calls clock only for a
-// row with a restart window, so a row with none never reads the time.
-// restarts_left: what the window allows after a restart.
-row_stop_step :: proc "contextless" (row: ^Start_Row, window: ^Restart_Window, asker: Stop_Asker, outcome: op.Stop_Outcome, clock: proc "contextless" () -> u64) -> (step: Row_Stop_Step, restarts_left: u32) {
+// service says that the principal closed it and the stop cause is Holder,
+// Itself or Last_Thread_Ended: any fault cause still escalates. It calls
+// clock only for a row with a restart window, so a row with none never
+// reads the time. restarts_left: what the window allows after a restart.
+row_stop_step :: proc "contextless" (row: ^Start_Row, window: ^Restart_Window, asker: Stop_Asker, cause: op.Stop_Cause, outcome: op.Stop_Outcome, clock: proc "contextless" () -> u64) -> (step: Row_Stop_Step, restarts_left: u32) {
 	if !stop_restarts(outcome) {
 		return row.restart_count == 0 ? .Silent : .Not_Restarted, 0
 	}
@@ -274,7 +335,7 @@ row_stop_step :: proc "contextless" (row: ^Start_Row, window: ^Restart_Window, a
 	switch {
 	case allowed:
 		return .Restarted, left
-	case row.usable_mark == .Needed && asker == .Principal:
+	case row.usable_mark == .Needed && asker == .Principal && principal_close_cause_allowed(cause):
 		return .Closed_By_Principal, 0
 	case row.usable_mark == .Needed:
 		return .Escalate, 0

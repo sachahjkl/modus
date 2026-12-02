@@ -153,4 +153,9 @@ work_area_at_each_edge_holds_the_zones_and_the_notifications :: proc(t: ^testing
 	_, first_ok := notification_corner_rect(short, 0)
 	_, second_ok := notification_corner_rect(short, 1)
 	testing.expect(t, first_ok && !second_ok)
+	// snap_zone_is_half classifies only the four half zones.
+	for zone in Snap_Zone {
+		expected := zone == .Left_Half || zone == .Right_Half || zone == .Top_Half || zone == .Bottom_Half
+		testing.expect_value(t, snap_zone_is_half(zone), expected)
+	}
 }

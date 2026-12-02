@@ -2,14 +2,15 @@
 // (src/md/features/codebase_ast.md).
 //
 // Format layout (all integers little-endian):
-//   Header (24 bytes):
-//     [0..8)   magic = "codebase syntax tree\x00"
-//     [8..10)  version = 1 (u16)
-//     [10..12) flags = 0 (u16)
-//     [12..16) node_count (u32, <= MAX_NODES)
-//     [16..20) list_count (u32, <= MAX_LIST_ITEMS)
-//     [20..22) def_count (u16, <= MAX_DEFS)
-//     [22..24) name_count (u16, <= MAX_NAMES)
+//   Header (28 bytes, MODAST_HEADER_BYTES):
+//     [0..8)   magic = "MODASTCB" (row Codebase_Syntax_Tree of format_header)
+//     [8..12)  version = 2 (u32)
+//     [12..14) flags = 0 (u16)
+//     [14..16) reserved = 0 (u16)
+//     [16..20) node_count (u32, <= MAX_NODES)
+//     [20..24) list_count (u32, <= MAX_LIST_ITEMS)
+//     [24..26) def_count (u16, <= MAX_DEFS)
+//     [26..28) name_count (u16, <= MAX_NAMES)
 //   Nodes (node_count variable-length records)
 //   List items (list_count * 4 bytes)
 //   Definitions (def_count variable-length records)

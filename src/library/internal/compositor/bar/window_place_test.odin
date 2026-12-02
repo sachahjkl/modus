@@ -335,4 +335,8 @@ windows_follow_the_work_area_when_the_bar_moves :: proc(t: ^testing.T) {
 	// A window higher than the work area starts at its top.
 	_, y = window_place_after_bar_move(300, 200, frame, SCREEN_HEIGHT, top_work, bottom_work)
 	testing.expect_value(t, y, 0)
+	// Saved geometry of a maximized window moved from Top to Left bar must not
+	// remain under the Left bar when unmaximized.
+	saved_x, saved_y := window_place_after_bar_move(0, HEIGHT + 10, frame, SURFACE_HEIGHT, top_work, left_work)
+	testing.expect(t, saved_x >= left_work.x && saved_y >= left_work.y)
 }

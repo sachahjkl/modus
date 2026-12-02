@@ -56,9 +56,9 @@ header :: proc "contextless" (file: []u8) -> (value: Header, error: Error) {
 		return {}, .Unknown_Feature
 	case value.machine != .X86_64:
 		return {}, .Unknown_Machine
-	case !header_category_words_valid(file):
+	case !header_category_words_valid(&value):
 		return {}, .Unknown_Category
-	case !header_processes_word_valid(file, value.entry_export):
+	case !header_processes_word_valid(&value):
 		return {}, .Unknown_Processes
 	}
 	return value, .None
@@ -66,24 +66,27 @@ header :: proc "contextless" (file: []u8) -> (value: Header, error: Error) {
 
 // header_category_words_valid is the border of the category and the subjects of
 // a header: the category byte names a member, and each tag bit names a
-// member. It reads the bytes of the file as numbers, so
-// a word that names no member is never held as the enum. The caller read a
-// whole header from the file.
+// member. It reads the bytes of the local copied header as numbers, so
+// a word that names no member is never held as the enum and the source slice is
+// never read twice.
 @(private)
-header_category_words_valid :: proc "contextless" (file: []u8) -> bool {
-	category_word := file[offset_of(Header, category)]
-	subject_word := u16(file[offset_of(Header, subjects)]) | u16(file[offset_of(Header, subjects) + 1]) << 8
+header_category_words_valid :: proc "contextless" (head: ^Header) -> bool {
+	bytes := ([^]u8)(head)[:size_of(Header)]
+	category_word := bytes[offset_of(Header, category)]
+	subject_word := u16(bytes[offset_of(Header, subjects)]) | u16(bytes[offset_of(Header, subjects) + 1]) << 8
 	return category_word <= u8(max(Module_Category)) && subject_word & ~SUBJECT_BITS == 0
 }
 
 // header_processes_word_valid is the border of the processes byte of a
-// header: it names a member, read as a number so a word that names no member
-// is never held as the enum, and a file with no entry, which never runs as a
+// header: it names a member, read as a number from the local copied header so
+// a word that names no member is never held as the enum and the source slice
+// is never read twice, and a file with no entry, which never runs as a
 // process, states Any.
 @(private)
-header_processes_word_valid :: proc "contextless" (file: []u8, entry_export: u32) -> bool {
-	word := file[offset_of(Header, processes)]
-	return word <= u8(max(Module_Processes)) && (entry_export != 0 || word == u8(Module_Processes.Any))
+header_processes_word_valid :: proc "contextless" (head: ^Header) -> bool {
+	bytes := ([^]u8)(head)[:size_of(Header)]
+	word := bytes[offset_of(Header, processes)]
+	return word <= u8(max(Module_Processes)) && (head.entry_export != 0 || word == u8(Module_Processes.Any))
 }
 
 // module_processes_of gives how many processes of a module file run on the

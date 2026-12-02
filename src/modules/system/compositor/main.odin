@@ -96,6 +96,7 @@ import "modus:contract/errors"
 import "modus:contract/settings"
 import "modus:contract/scale_factor"
 import "modus:contract/date"
+import "modus:contract/desktop_layout"
 import "modus:contract/desktop_shell"
 import "modus:calendar"
 import "modus:graphics"
@@ -346,6 +347,9 @@ Client :: struct {
 	// workspace is shown (src/md/features/workspaces.md).
 	workspace:       bar.Workspace,
 	maximized:       bool,
+	// Explicit snap zone of the window (cleared on drag, resize, or unmaximize)
+	// so cell-quantized windows keep their zone across bar moves.
+	snap_zone:       desktop_layout.Snap_Zone,
 	// The place and the size of a maximized window before its maximize: the
 	// second toggle gives them back.
 	saved_x, saved_y: int,
@@ -353,6 +357,9 @@ Client :: struct {
 	// A restore came while a request of the window waited for its answer:
 	// the saved size is asked when that request ends.
 	restore_size_due: bool,
+	// A bar move came while a request of a maximized or snapped window waited
+	// for its answer: the window refits to the new work area when it ends.
+	bar_refit_due:    bool,
 	decoration:      desktop_shell.Window_Decoration,
 }
 
@@ -1807,6 +1814,9 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 					return
 				}
 				desktop_restore_under_pointer(&clients[dragging]) // desktop_features.odin
+			} else if !bar.press_still(drag_press_x, drag_press_y, pointer_x, pointer_y) {
+				clients[dragging].snap_zone = .Floating
+				clients[dragging].bar_refit_due = false
 			}
 			damage_window(&clients[dragging])
 			// The window follows the pointer to the pixel, and a part
@@ -2799,6 +2809,9 @@ screen_build :: proc "contextless" (now: u64, interface_font: ^display.Interface
 	}
 	if lock_start := pointer_lock_mark_records(table, tray_end); lock_start < tray_end {
 		tray_end = lock_start - TRAY_BADGE_GAP
+	}
+	if wide_start, drawn := wide_grant_mark_records(table, tray_end); drawn {
+		tray_end = wide_start - TRAY_BADGE_GAP
 	}
 	desktop_taskbar_and_tray_records(table, tray_end) // desktop_features.odin
 	bar_focus_records(table) // keyboard_desktop.odin: after each item of the bar, so none covers the outline.

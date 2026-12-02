@@ -71,7 +71,13 @@ Format_Magic_Declaration :: struct {
 // format_header_table_problems gives a sentence for each fault of the table.
 format_header_table_problems :: proc(rows: [format_header.Format]format_header.Format_Identity) -> []string {
 	problems := make([dynamic]string, context.temp_allocator)
+	if rows[.None] != {} {
+		append(&problems, "the format None must have an empty identity row")
+	}
 	for format in format_header.Format {
+		if format == .None {
+			continue
+		}
 		row := rows[format]
 		if len(row.magic) != format_header.MAGIC_SIZE {
 			append(&problems, fmt.tprintf("the format %v has a magic of %d bytes; a magic has %d bytes", format, len(row.magic), format_header.MAGIC_SIZE))
@@ -201,6 +207,9 @@ format_magic_literals_of_source :: proc(file, source: string, rows: [format_head
 		append(&candidates, characters[:])
 		for candidate, place in candidates {
 			for format in format_header.Format {
+				if format == .None {
+					continue
+				}
 				magic := rows[format].magic
 				if place == character_run ? strings.contains(string(candidate), magic) : string(candidate) == magic {
 					append(&found, Format_Magic_Literal{file = file, line = line_number, format = format, literal = strings.trim_space(code)})
@@ -266,6 +275,7 @@ format_header_check :: proc() -> bool {
 		fmt.eprintfln("modustool: test failed: %d faults of the table of the format headers, and %d magic constants or literals outside it", len(problems), refused)
 		return false
 	}
-	foundation.test_passed_print("the %d formats of the table have %d different magics, and none of the %d source files that are not tests declares another magic of the system or writes a magic of the table as a literal", len(format_header.Format), len(format_header.Format), file_count)
+	format_count := len(format_header.Format) - 1
+	foundation.test_passed_print("the %d formats of the table have %d different magics, and none of the %d source files that are not tests declares another magic of the system or writes a magic of the table as a literal", format_count, format_count, file_count)
 	return true
 }

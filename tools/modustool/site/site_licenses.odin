@@ -505,12 +505,17 @@ site_boot_image_read :: proc(path: string) -> (entries: []Site_Image_Entry, prob
 // through the border of boot_info, so the page reads the layout that the
 // build writes.
 site_boot_image_entries :: proc(data: []u8, path: string) -> (entries: []Site_Image_Entry, problem: string) {
-	if _, reading, header_valid := info.image_header_read(data); !header_valid {
-		if !format_header.accepted(reading) {
+	if _, reading, problem := info.image_header_read(data); problem != .None {
+		switch problem {
+		case .None:
+		case .Format_Refused:
 			text: [format_header.REFUSAL_TEXT_CAPACITY]u8
 			return nil, fmt.tprintf("%s: %s", path, format_header.refusal_text(reading, text[:]))
+		case .Truncated:
+			return nil, fmt.tprintf("%s: the boot image is shorter than its header", path)
+		case .Reserved_Not_Zero:
+			return nil, fmt.tprintf("%s: the reserved word of the boot image header is not 0", path)
 		}
-		return nil, fmt.tprintf("%s: the header of the boot image is not whole", path)
 	}
 	modules, resources, tables_valid := info.image_tables(data)
 	if !tables_valid {

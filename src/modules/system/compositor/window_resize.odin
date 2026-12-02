@@ -579,6 +579,8 @@ resize_begin :: proc "contextless" (index: int, edges: bar.Resize_Edges) {
 // keyboard resize actually asks for a new size, keeping saved restore geometry
 // intact when a border click or canceled drag asks for no resize.
 window_unmaximize_on_resize :: proc "contextless" (client: ^Client) {
+	client.snap_zone = .Floating
+	client.bar_refit_due = false
 	if !client.maximized {
 		return
 	}

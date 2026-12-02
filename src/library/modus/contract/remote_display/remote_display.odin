@@ -510,13 +510,13 @@ viewer_record_check :: proc "contextless" (header: Record_Header, body: []u8, sc
 		record.screen_size_ask = ask
 	case .Session_Start:
 		start := body_read(body, Session_Start_Body)
+		record.session_start = start
 		if !format_header.accepted(session_start_reading(start)) {
-			return {}, .Other_Format
+			return record, .Other_Format
 		}
 		if start.reserved != 0 {
 			return {}, .Bad_Field
 		}
-		record.session_start = start
 	case .Viewer_Frame_Taken:
 		record.viewer_frame_taken = body_read(body, Viewer_Frame_Taken_Body)
 		if record.viewer_frame_taken.serial == 0 {

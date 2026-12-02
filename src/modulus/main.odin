@@ -198,9 +198,18 @@ root_start :: proc "contextless" (boot: ^info.Boot_Info) {
 	image := info.physical_slice(boot.boot_image, boot.boot_image_size, u8)
 	entries, _, image_valid := info.image_tables(image)
 	if !image_valid {
-		_, reading, _ := info.image_header_read(image)
+		_, reading, problem := info.image_header_read(image)
 		sentence: [format_header.REFUSAL_TEXT_CAPACITY]u8
-		fail(format_header.accepted(reading) ? "the tables of the boot image do not fit in it" : format_header.refusal_text(reading, sentence[:]))
+		switch problem {
+		case .None:
+			fail("the tables of the boot image do not fit in it")
+		case .Format_Refused:
+			fail(format_header.refusal_text(reading, sentence[:]))
+		case .Truncated:
+			fail("the boot image is shorter than its header")
+		case .Reserved_Not_Zero:
+			fail("the reserved word of the boot image header is not 0")
+		}
 	}
 	file: []u8
 	hash: [32]u8 // As the boot image names it.

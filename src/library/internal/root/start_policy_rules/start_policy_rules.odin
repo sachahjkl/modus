@@ -132,6 +132,16 @@ once_state_of :: proc "contextless" (entries: []Once_Entry) -> Once_State {
 	return state
 }
 
+// rescue_waits_for_asker says whether a Start of a module that runs once
+// on the machine must wait for the rescue: during the stop pass before the
+// rescue (Stopping) for every asker, and while the rescue runs before
+// Machine_Usable (rescue && Running) for every asker other than the rescue
+// start policy itself, so a surviving console of the menu cannot take a
+// one-on-the-machine service before the rescue starts it.
+rescue_waits_for_asker :: proc "contextless" (stage: Stage, rescue: bool, asker_is_start_policy: bool) -> bool {
+	return stage == .Stopping || (rescue && stage == .Running && !asker_is_start_policy)
+}
+
 // processes_start_refusal decides each start of a module, from the boot
 // image or the disk, from any asker (a start policy, a console, the desktop,
 // a service on demand), by the processes byte of its header and the

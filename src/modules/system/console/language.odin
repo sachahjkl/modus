@@ -795,7 +795,11 @@ evaluation_refusal_fail :: proc "contextless" (record: lex_evaluator.Refusal_Rec
 		switch {
 		case record.field != "":
 			described, _ := module.enum_type(record.file, record.detail)
-			fail(record.command, ": the member .", record.field, " of ", module.enum_name(record.file, described), " has the value ", record.left, ", and a flag set holds the values 0 to ", i64(lex_evaluator.FLAG_SET_MEMBER_VALUE_MOST))
+			if record.command == "" {
+				fail("the member .", record.field, " of ", module.enum_name(record.file, described), " has the value ", record.left, ", and a flag set holds the values 0 to ", i64(lex_evaluator.FLAG_SET_MEMBER_VALUE_MOST))
+			} else {
+				fail(record.command, ": the member .", record.field, " of ", module.enum_name(record.file, described), " has the value ", record.left, ", and a flag set holds the values 0 to ", i64(lex_evaluator.FLAG_SET_MEMBER_VALUE_MOST))
+			}
 		case record.parameter == 0:
 			fail("a member of the value ", record.left, " is in no flag set: a flag set holds the values 0 to ", i64(lex_evaluator.FLAG_SET_MEMBER_VALUE_MOST))
 		case record.right_kind == .Enum:

@@ -733,7 +733,29 @@ static int heap_step_refused(Heap_Step step, uint64_t row, Glue_Place arena, Glu
                               step.offset, (int64_t)arena.count, (int64_t)row);
     return 1;
   }
+  if ((step.operation == HEAP_OPERATION_ALLOCATE || step.operation == HEAP_OPERATION_RESIZE) && step.size < 0) {
+    *answer = refuse_argument(error, operation, MODUS_ERROR_KIND_OUT_OF_RANGE, MODUS_ERROR_UNIT_BYTES, 2,
+                              step.size, INT64_MAX, (int64_t)row);
+    return 1;
+  }
   return 0;
+}
+
+// Reads one heap step from caller-shared memory through volatile loads so the
+// compiler never re-reads fields after validation.
+static Heap_Step heap_step_read(const Heap_Step *place) {
+  const volatile Heap_Step *shared = place;
+  Heap_Step copy;
+  copy.operation = shared->operation;
+  copy.pattern = shared->pattern;
+  copy.from_block = shared->from_block;
+  copy.reserved = 0;
+  copy.block = shared->block;
+  copy.offset = shared->offset;
+  copy.size = shared->size;
+  copy.word = shared->word;
+  copy.source = shared->source;
+  return copy;
 }
 
 static int bytes_hold(const unsigned char *bytes, uint64_t count, uint8_t pattern) {
@@ -744,13 +766,13 @@ static int bytes_hold(const unsigned char *bytes, uint64_t count, uint8_t patter
 }
 
 // The address that a step names: an offset from the first byte of the arena,
-// or from the payload that the block held last. The sum wraps as the address
+// or from the copied payload offset of the block. The sum wraps as the address
 // of C would: the heap and the checks of the arena refuse an address outside.
 static unsigned char *heap_step_address(Heap_Step step, int64_t offset, unsigned char *arena_bytes,
-                                        const Heap_Block *blocks) {
+                                        uint64_t block_offset) {
   uintptr_t base = (uintptr_t)arena_bytes;
   if (step.from_block)
-    base += (uintptr_t)blocks[step.block].offset;
+    base += (uintptr_t)block_offset;
   return (unsigned char *)(base + (uintptr_t)offset);
 }
 
@@ -788,9 +810,12 @@ static Heap_Step_Status heap_step_run(Modus_Heap *heap, Heap_Step step, unsigned
       *block = (Heap_Block){0, 0, 0, 0, {0}};
       return HEAP_STEP_REFUSED;
     }
+    if (!inside_arena(taken, (uint64_t)step.size, arena_bytes, arena))
+      return HEAP_STEP_OUTSIDE_ARENA;
     memset(taken, step.pattern, (size_t)step.size);
-    *block = (Heap_Block){(uint64_t)(taken - arena_bytes), (uint64_t)step.size, step.pattern, 1, {0}};
-    outcome->block_offset = block->offset;
+    uint64_t offset = (uint64_t)(taken - arena_bytes);
+    *block = (Heap_Block){offset, (uint64_t)step.size, step.pattern, 1, {0}};
+    outcome->block_offset = offset;
     return HEAP_STEP_DONE;
   }
   case HEAP_OPERATION_RELEASE:
@@ -801,7 +826,7 @@ static Heap_Step_Status heap_step_run(Modus_Heap *heap, Heap_Step step, unsigned
     *block = row;
     return HEAP_STEP_DONE;
   case HEAP_OPERATION_RELEASE_AT:
-    return modus_heap_release(heap, heap_step_address(step, step.offset, arena_bytes, blocks)) == 0
+    return modus_heap_release(heap, heap_step_address(step, step.offset, arena_bytes, row.offset)) == 0
                ? HEAP_STEP_DONE
                : HEAP_STEP_REFUSED;
   case HEAP_OPERATION_RESIZE: {
@@ -815,8 +840,9 @@ static Heap_Step_Status heap_step_run(Modus_Heap *heap, Heap_Step step, unsigned
       return HEAP_STEP_OUTSIDE_ARENA;
     Heap_Step_Status status = bytes_hold(moved, kept, row.pattern) ? HEAP_STEP_DONE : HEAP_STEP_CONTENT_LOST;
     memset(moved, step.pattern, (size_t)step.size);
-    *block = (Heap_Block){(uint64_t)(moved - arena_bytes), (uint64_t)step.size, step.pattern, 1, {0}};
-    outcome->block_offset = block->offset;
+    uint64_t offset = (uint64_t)(moved - arena_bytes);
+    *block = (Heap_Block){offset, (uint64_t)step.size, step.pattern, 1, {0}};
+    outcome->block_offset = offset;
     return status;
   }
   case HEAP_OPERATION_VERIFY:
@@ -829,15 +855,15 @@ static Heap_Step_Status heap_step_run(Modus_Heap *heap, Heap_Step step, unsigned
     outcome->fault = (uint8_t)modus_heap_check(heap);
     return HEAP_STEP_DONE;
   case HEAP_OPERATION_WRITE_WORD: {
-    unsigned char *target = heap_step_address(step, step.offset, arena_bytes, blocks);
+    unsigned char *target = heap_step_address(step, step.offset, arena_bytes, row.offset);
     if (!inside_arena(target, 8, arena_bytes, arena))
       return HEAP_STEP_OUTSIDE_ARENA;
     memcpy(target, &step.word, 8);
     return HEAP_STEP_DONE;
   }
   case HEAP_OPERATION_COPY_WORD: {
-    unsigned char *target = heap_step_address(step, step.offset, arena_bytes, blocks);
-    unsigned char *source = heap_step_address(step, step.source, arena_bytes, blocks);
+    unsigned char *target = heap_step_address(step, step.offset, arena_bytes, row.offset);
+    unsigned char *source = heap_step_address(step, step.source, arena_bytes, row.offset);
     if (!inside_arena(target, 8, arena_bytes, arena) || !inside_arena(source, 8, arena_bytes, arena))
       return HEAP_STEP_OUTSIDE_ARENA;
     memmove(target, source, 8);
@@ -868,14 +894,14 @@ Modus_Answer call_heap_run(Glue_Place *arena_place, const Glue_Place *steps_plac
   Heap_Outcome *outcome_rows = (Heap_Outcome *)(uintptr_t)outcomes.address + outcomes.count;
   unsigned char *arena_bytes = (unsigned char *)(uintptr_t)arena.address;
   for (uint64_t index = 0; index < steps.count; index++)
-    if (heap_step_refused(step_rows[index], index + 1, arena, blocks, error, &answer))
+    if (heap_step_refused(heap_step_read(&step_rows[index]), index + 1, arena, blocks, error, &answer))
       return answer;
   Modus_Heap heap;
   memset(&heap, 0, sizeof heap);
   for (uint64_t index = 0; index < steps.count; index++) {
     // The caller can change its steps while the run reads them: each step is
     // read once and checked again before it runs.
-    Heap_Step step = step_rows[index];
+    Heap_Step step = heap_step_read(&step_rows[index]);
     if (heap_step_refused(step, index + 1, arena, blocks, error, &answer))
       return answer;
     Heap_Outcome outcome;
@@ -1179,6 +1205,24 @@ static uint64_t store_step_output_bytes(Store_Step step) {
   int appends = step.operation == STORE_OPERATION_FILE_READ || step.operation == STORE_OPERATION_VFS_RANDOMNESS ||
                 step.operation == STORE_OPERATION_VFS_FULL_PATHNAME;
   return appends && step.second > 0 ? (uint64_t)step.second : 0;
+}
+
+// Reads one store step from caller-shared memory through volatile loads so
+// the compiler never re-reads fields after validation.
+static Store_Step store_step_read(const Store_Step *place) {
+  const volatile Store_Step *shared = place;
+  Store_Step copy;
+  copy.operation = shared->operation;
+  copy.name_absent = shared->name_absent;
+  copy.file = shared->file;
+  copy.store = shared->store;
+  copy.word = shared->word;
+  copy.first = shared->first;
+  copy.second = shared->second;
+  copy.input_offset = shared->input_offset;
+  for (int index = 0; index < STORE_VFS_NAME_LIMIT; index++)
+    copy.name[index] = shared->name[index];
+  return copy;
 }
 
 // The refusal of one step at the border, or 0 when the step can run.
@@ -1498,7 +1542,7 @@ Modus_Answer call_store_run(int64_t random_seed, Glue_Place *slots_place, Glue_P
   // passes the room: it stays below the room plus INT_MAX and never wraps.
   uint64_t output_needed = 0;
   for (uint64_t index = 0; index < steps.count; index++) {
-    Store_Step step = step_rows[index];
+    Store_Step step = store_step_read(&step_rows[index]);
     if (store_step_refused(step, index + 1, input, error, &answer))
       return answer;
     output_needed += store_step_output_bytes(step);
@@ -1523,7 +1567,7 @@ Modus_Answer call_store_run(int64_t random_seed, Glue_Place *slots_place, Glue_P
   for (uint64_t index = 0; index < steps.count; index++) {
     // The caller can change its steps while the run reads them: each step is
     // read once and checked again before it runs.
-    Store_Step step = step_rows[index];
+    Store_Step step = store_step_read(&step_rows[index]);
     if (store_step_refused(step, index + 1, input, error, &answer)) {
       glue_heap_close(&run->heap);
       return answer;

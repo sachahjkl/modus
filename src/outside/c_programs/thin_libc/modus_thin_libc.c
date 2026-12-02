@@ -25,8 +25,8 @@ static Modus_Heap_Block **next_free_place(Modus_Heap_Block *block) {
   return (Modus_Heap_Block **)((unsigned char *)block + MODUS_HEAP_HEADER_SIZE);
 }
 
-static unsigned char *block_end(Modus_Heap_Block *block) {
-  return (unsigned char *)block + MODUS_HEAP_HEADER_SIZE + block->payload_size;
+static const unsigned char *block_end(const Modus_Heap_Block *block) {
+  return (const unsigned char *)block + MODUS_HEAP_HEADER_SIZE + block->payload_size;
 }
 
 // The map of the starts of the blocks: one bit for each 16 bytes of the
@@ -55,11 +55,12 @@ static int start_marked(const Modus_Heap *heap, const Modus_Heap_Block *block) {
   return (start_map(heap)[bit / 8] >> (bit % 8)) & 1;
 }
 
-// A link of the free list names a free block below top, or nothing. A free
-// block keeps its link in its payload, where a program can write after a
-// release: a link that names anything else stops each walk of the list, and
+// A link of the free list names a free block strictly after previous and
+// below top, or nothing. A free block keeps its link in its payload, where a
+// program can write after a release: a link that loops, goes backwards,
+// overlaps previous, or names anything else stops each walk of the list, and
 // the check reports the list as damaged.
-static int free_link_valid(const Modus_Heap *heap, const Modus_Heap_Block *link) {
+static int free_link_valid(const Modus_Heap *heap, const Modus_Heap_Block *previous, const Modus_Heap_Block *link) {
   if (!link)
     return 1;
   uintptr_t at = (uintptr_t)link;
@@ -69,7 +70,11 @@ static int free_link_valid(const Modus_Heap *heap, const Modus_Heap_Block *link)
   if (offset >= heap->top || (offset & (MODUS_HEAP_ALIGNMENT - 1)) != 0 ||
       heap->top - offset < MODUS_HEAP_HEADER_SIZE + MODUS_HEAP_SMALLEST_PAYLOAD)
     return 0;
+  if (previous && (at <= (uintptr_t)previous || block_end(previous) > (const unsigned char *)link))
+    return 0;
   if (!start_marked(heap, link) || link->state != HEAP_BLOCK_FREE)
+    return 0;
+  if ((link->payload_size & (MODUS_HEAP_ALIGNMENT - 1)) != 0 || link->payload_size < MODUS_HEAP_SMALLEST_PAYLOAD)
     return 0;
   return link->payload_size <= heap->top - offset - MODUS_HEAP_HEADER_SIZE;
 }
@@ -99,19 +104,26 @@ int modus_heap_init(Modus_Heap *heap, void *arena, size_t arena_size) {
 
 // Removes the free block that ends at top, so that top only covers blocks.
 static void heap_lower_top(Modus_Heap *heap) {
+  Modus_Heap_Block *previous = 0;
   Modus_Heap_Block **place = &heap->free_blocks;
   while (*place) {
-    if (!free_link_valid(heap, *place)) {
+    if (!free_link_valid(heap, previous, *place)) {
       heap->damaged_links++;
       return;
     }
     Modus_Heap_Block *block = *place;
     if (block_end(block) == heap->start + heap->top) {
-      *place = *next_free_place(block);
+      Modus_Heap_Block *after = *next_free_place(block);
+      if (!free_link_valid(heap, block, after)) {
+        heap->damaged_links++;
+        return;
+      }
+      *place = after;
       heap->top = (size_t)((unsigned char *)block - heap->start);
       start_clear(heap, block);
       return;
     }
+    previous = block;
     place = next_free_place(block);
   }
 }
@@ -126,31 +138,39 @@ void *modus_heap_allocate(Modus_Heap *heap, size_t size) {
   size_t payload = size < MODUS_HEAP_SMALLEST_PAYLOAD ? MODUS_HEAP_SMALLEST_PAYLOAD : align_up(size);
 
   // First fit in the free blocks, by address: the oldest holes fill first.
+  Modus_Heap_Block *previous = 0;
   Modus_Heap_Block **place = &heap->free_blocks;
   while (*place) {
-    if (!free_link_valid(heap, *place)) {
+    if (!free_link_valid(heap, previous, *place)) {
       heap->damaged_links++;
       heap->refused_requests++;
       return 0;
     }
     Modus_Heap_Block *block = *place;
     if (block->payload_size >= payload) {
+      Modus_Heap_Block *after = *next_free_place(block);
+      if (!free_link_valid(heap, block, after)) {
+        heap->damaged_links++;
+        heap->refused_requests++;
+        return 0;
+      }
       size_t rest = block->payload_size - payload;
       if (rest >= MODUS_HEAP_HEADER_SIZE + MODUS_HEAP_SMALLEST_PAYLOAD) {
         Modus_Heap_Block *tail = (Modus_Heap_Block *)((unsigned char *)block + MODUS_HEAP_HEADER_SIZE + payload);
         tail->payload_size = rest - MODUS_HEAP_HEADER_SIZE;
         tail->state = HEAP_BLOCK_FREE;
         start_mark(heap, tail);
-        *next_free_place(tail) = *next_free_place(block);
+        *next_free_place(tail) = after;
         *place = tail;
         block->payload_size = payload;
       } else {
-        *place = *next_free_place(block);
+        *place = after;
       }
       block->state = HEAP_BLOCK_IN_USE;
       heap->live_bytes += block->payload_size;
       return (unsigned char *)block + MODUS_HEAP_HEADER_SIZE;
     }
+    previous = block;
     place = next_free_place(block);
   }
 
@@ -184,6 +204,8 @@ static Modus_Heap_Block *heap_block_in_use(Modus_Heap *heap, void *payload) {
   Modus_Heap_Block *block = (Modus_Heap_Block *)(bytes - MODUS_HEAP_HEADER_SIZE);
   if (!start_marked(heap, block) || block->state != HEAP_BLOCK_IN_USE)
     return 0;
+  if ((block->payload_size & (MODUS_HEAP_ALIGNMENT - 1)) != 0 || block->payload_size < MODUS_HEAP_SMALLEST_PAYLOAD)
+    return 0;
   if (block->payload_size > (size_t)(heap->start + heap->top - bytes))
     return 0;
   return block;
@@ -203,7 +225,7 @@ int modus_heap_release(Modus_Heap *heap, void *payload) {
   Modus_Heap_Block *previous = 0;
   Modus_Heap_Block *next = heap->free_blocks;
   for (;;) {
-    if (!free_link_valid(heap, next)) {
+    if (!free_link_valid(heap, previous, next)) {
       heap->damaged_links++;
       heap->refused_releases++;
       return -1;
@@ -212,6 +234,12 @@ int modus_heap_release(Modus_Heap *heap, void *payload) {
       break;
     previous = next;
     next = *next_free_place(next);
+  }
+  if (next && block_end(block) == (const unsigned char *)next &&
+      !free_link_valid(heap, next, *next_free_place(next))) {
+    heap->damaged_links++;
+    heap->refused_releases++;
+    return -1;
   }
   heap->live_bytes -= block->payload_size;
   block->state = HEAP_BLOCK_FREE;

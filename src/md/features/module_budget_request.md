@@ -84,7 +84,7 @@ The rule of the division (`system.start_list_sizes`) runs once, before the first
 
 **The pages of the class are a ceiling.** The root service makes the budget of the class at the first disk process, with half of its free pages past the start-list reserves, never more than the pages of the row (`disk_process.processes_budget_pages`). The other half stays for the processes of the image that a principal starts later, a console or a session: a file that a principal chose never takes the last pages of the system. A start finds the budget made when the floor of its file fits in it; else the start is refused with the floor and the pages that the class can give, and the root service keeps its pages. An amount that had to be free whole refused every disk process on a machine where the sessions held the pages, though each file needed a few hundred.
 
-The budget does not grow when the root service gets pages back. The kernel moves pages into a budget only at its creation, and the pages of a budget return only when its last handle closes, so a growth would end the budget of the running disk processes or add a second budget that a process cannot draw on. A class made small on a full machine stays small until the machine starts again.
+While any disk process is running, the budget does not grow: closing its handle would disrupt live processes. When zero disk processes are running and the existing budget cannot cover the asker's floor or the root service now holds more free pages to offer up to the plan ceiling, the root service closes the unused `disk_processes_budget` handle (returning its pages to the root budget) and recreates it from current free pages.
 
 ## The refused forms
 

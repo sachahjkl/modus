@@ -8,16 +8,46 @@ import "core:testing"
 // more and a name with its article.
 @(test)
 table_rows_are_whole_and_unique :: proc(t: ^testing.T) {
+	testing.expect_value(t, format_identities[.None], Format_Identity{})
 	for format in Format {
+		if format == .None {
+			continue
+		}
 		row := format_identities[format]
 		testing.expectf(t, len(row.magic) == MAGIC_SIZE, "%v: the magic has %d bytes", format, len(row.magic))
 		testing.expectf(t, row.version >= 1, "%v: the version is 0", format)
 		testing.expectf(t, len(row.name) > 4 && row.name[:4] == "the ", "%v: the name %q has no article", format, row.name)
 		for other in Format {
-			if other != format {
+			if other != .None && other != format {
 				testing.expectf(t, format_identities[other].magic != row.magic, "%v and %v have one magic %q", format, other, row.magic)
 			}
 		}
+	}
+}
+
+// Zero-initialized Format(0) (.None), out-of-range Format values, and zero
+// Header_Reading{} are refused cleanly without OOB reads.
+@(test)
+format_none_and_zero_reading_are_refused :: proc(t: ^testing.T) {
+	zero_reading: Header_Reading
+	testing.expect(t, !accepted(zero_reading))
+	buf: [REFUSAL_TEXT_CAPACITY]u8
+	testing.expect_value(t, refusal_text(zero_reading, buf[:]), "The format header is not read: no format is named")
+	for bad in ([?]Format{Format(0), .None, Format(u16(max(Format)) + 1), Format(max(u16))}) {
+		testing.expect_value(t, identity(bad), Format_Identity{})
+		testing.expect_value(t, header_of(bad), Header{})
+		out: [HEADER_SIZE]u8
+		testing.expect(t, !header_write(out[:], bad))
+		testing.expect_value(t, out, [HEADER_SIZE]u8{})
+		check_r := header_check(Header{}, bad)
+		testing.expect(t, !accepted(check_r))
+		testing.expect_value(t, check_r.refusal, Header_Refusal.Other_Magic)
+		read_r := header_read(out[:], bad)
+		testing.expect(t, !accepted(read_r))
+		testing.expect_value(t, read_r.refusal, Header_Refusal.Other_Magic)
+		read_short := header_read(out[:3], bad)
+		testing.expect(t, !accepted(read_short))
+		testing.expect_value(t, refusal_text(check_r, buf[:]), "The format header is not read: no format is named")
 	}
 }
 
@@ -27,6 +57,9 @@ table_rows_are_whole_and_unique :: proc(t: ^testing.T) {
 @(test)
 each_format_refuses_each_broken_header :: proc(t: ^testing.T) {
 	for format in Format {
+		if format == .None {
+			continue
+		}
 		row := format_identities[format]
 		bytes: [HEADER_SIZE + 4]u8
 		testing.expect(t, header_write(bytes[:], format))
@@ -66,6 +99,9 @@ each_format_refuses_each_broken_header :: proc(t: ^testing.T) {
 @(test)
 a_header_of_another_format_is_refused :: proc(t: ^testing.T) {
 	for writer in Format {
+		if writer == .None {
+			continue
+		}
 		bytes: [HEADER_SIZE]u8
 		header_write(bytes[:], writer)
 		for reader in Format {
@@ -110,6 +146,9 @@ refusal_text_names_both_values :: proc(t: ^testing.T) {
 @(test)
 refusal_text_fits_its_capacity :: proc(t: ^testing.T) {
 	for format in Format {
+		if format == .None {
+			continue
+		}
 		reading := Header_Reading {
 			refusal       = .Other_Magic,
 			format        = format,
@@ -132,6 +171,9 @@ refusal_text_fits_its_capacity :: proc(t: ^testing.T) {
 @(test)
 each_header_case_is_refused_for_each_format :: proc(t: ^testing.T) {
 	for format in Format {
+		if format == .None {
+			continue
+		}
 		for header_case in Header_Case {
 			bytes: [HEADER_SIZE]u8
 			header_write(bytes[:], format)

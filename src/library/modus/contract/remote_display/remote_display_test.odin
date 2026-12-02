@@ -101,8 +101,9 @@ viewer_record_check_refuses_each_field_out_of_its_range :: proc(t: ^testing.T) {
 	// The format header of each direction: another version or another
 	// magic is Other_Format, and session_start_reading names both versions.
 	for start in starts {
-		_, refused := viewer_check(.Session_Start, start)
+		checked, refused := viewer_check(.Session_Start, start)
 		testing.expectf(t, refused == .Other_Format, "the start %v gave %v", start, refused)
+		testing.expect_value(t, checked.session_start, start)
 		_, service_refused := service_check(.Service_Start, start)
 		testing.expectf(t, service_refused == .Other_Format, "the service start %v gave %v", start, service_refused)
 		reading := session_start_reading(start)

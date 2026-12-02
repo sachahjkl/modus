@@ -383,6 +383,16 @@ a_column_opens_its_menus_beside_it :: proc(t: ^testing.T) {
 		testing.expect(t, narrow_x >= 0)
 		corner_x, corner_y := menu_corner(narrow, 0, 7, max(int) / 2, 100)
 		testing.expect(t, corner_x >= 0 && corner_y == 7)
+		// Vertical clamping beside a column: a popup near the bottom or taller
+		// than the screen never clips past the bottom or goes negative.
+		_, low_y := menu_corner(layout, 0, 680, 200, 120)
+		testing.expect_value(t, low_y, 720 - 120)
+		_, tall_y := menu_corner(layout, 0, 100, 200, 900)
+		testing.expect_value(t, tall_y, 0)
+		_, huge_y := menu_corner(layout, 0, 100, 200, max(int))
+		testing.expect_value(t, huge_y, 0)
+		_, neg_y := menu_corner(layout, 0, -20, 200, 100)
+		testing.expect_value(t, neg_y, 0)
 	}
 }
 

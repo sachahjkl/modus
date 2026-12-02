@@ -582,10 +582,9 @@ viewer_read :: proc "contextless" (connection: ^quic.Connection, viewer: ^Viewer
 			record, problem := protocol.viewer_record_check(header, viewer.incoming[protocol.RECORD_HEADER_SIZE:viewer.incoming_count], viewer_border_screen(viewer))
 			viewer.incoming_count = 0
 			if problem == .Other_Format {
-				// A viewer of another build: the line names both versions.
-				start: protocol.Session_Start_Body
-				intrinsics.mem_copy_non_overlapping(&start, &viewer.incoming[protocol.RECORD_HEADER_SIZE], size_of(start))
-				reading := protocol.session_start_reading(start)
+				// A viewer of another build: the line names both versions, read from the
+				// copy that viewer_record_check already decoded.
+				reading := protocol.session_start_reading(record.session_start)
 				if reading.refusal != .Other_Version {
 					viewer_refuse(connection, viewer, .Other_Format, protocol.RECORD_PROBLEM_SENTENCES[problem])
 					return

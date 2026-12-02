@@ -521,20 +521,30 @@ image_header_of :: proc "contextless" (count, resource_count: u32) -> Image_Head
 	return {format = format_header.header_of(.Boot_Image), count = count, resource_count = resource_count}
 }
 
+// Why image_header_read refused the header of a boot image.
+Image_Header_Problem :: enum u8 {
+	None              = 0, // The header is whole and valid.
+	Format_Refused    = 1, // The format header failed: reading names the magic, version or short header.
+	Truncated         = 2, // The format header matched, and the image has fewer than size_of(Image_Header) bytes.
+	Reserved_Not_Zero = 3, // The reserved word of Image_Header is not 0.
+}
+
 // image_header_read is the border of the boot image: it copies the header
-// once, then checks its format header and its reserved word. A refused
-// image gives the reading of its format header, for a text that names the
-// found magic or version beside the one of this system.
-image_header_read :: proc "contextless" (image: []u8) -> (header: Image_Header, reading: format_header.Header_Reading, valid: bool) {
+// once, then checks its format header, full 24-byte length, and reserved word.
+// A refused image gives the reading of its format header and the exact problem.
+image_header_read :: proc "contextless" (image: []u8) -> (header: Image_Header, reading: format_header.Header_Reading, problem: Image_Header_Problem) {
 	reading = format_header.header_read(image, .Boot_Image)
-	if !format_header.accepted(reading) || len(image) < size_of(Image_Header) {
-		return {}, reading, false
+	if !format_header.accepted(reading) {
+		return {}, reading, .Format_Refused
+	}
+	if len(image) < size_of(Image_Header) {
+		return {}, reading, .Truncated
 	}
 	intrinsics.mem_copy_non_overlapping(&header, raw_data(image), size_of(Image_Header))
 	if header.reserved != 0 {
-		return {}, reading, false
+		return {}, reading, .Reserved_Not_Zero
 	}
-	return header, reading, true
+	return header, reading, .None
 }
 
 // One file of the boot image: a module or a resource. A reader checks the
@@ -554,8 +564,8 @@ Image_Entry :: struct {
 // resources of a boot image. valid is false when the header is wrong or
 // the tables do not fit in the image.
 image_tables :: proc "contextless" (image: []u8) -> (modules, resources: []Image_Entry, valid: bool) {
-	header, _, header_valid := image_header_read(image)
-	if !header_valid {
+	header, _, header_problem := image_header_read(image)
+	if header_problem != .None {
 		return
 	}
 	total := int(header.count) + int(header.resource_count)

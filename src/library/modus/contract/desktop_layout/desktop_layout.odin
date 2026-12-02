@@ -259,6 +259,18 @@ snap_zone_of_word :: proc "contextless" (word: u64) -> (zone: Snap_Zone, ok: boo
 	return enum_word.member_of_word(Snap_Zone, word)
 }
 
+// snap_zone_is_half reports whether zone is one of the four half-screen snap
+// zones (excluding Floating, Maximized, and Minimized).
+snap_zone_is_half :: proc "contextless" (zone: Snap_Zone) -> bool {
+	switch zone {
+	case .Left_Half, .Right_Half, .Top_Half, .Bottom_Half:
+		return true
+	case .Floating, .Maximized, .Minimized:
+		return false
+	}
+	return false
+}
+
 Window_Snap_State :: struct {
 	zone:          Snap_Zone,
 	current_rect:  Rect,
