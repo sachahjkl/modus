@@ -1,0 +1,39 @@
+The result of a struct or a union of more than 16 bytes (System V AMD64,
+section 3.2.3).
+
+The caller passes the address of a buffer in rdi, and the callee returns that
+address in rax. chibicc copied the value into the buffer, then returned in rax
+the address of its own copy, in the frame of the callee, which is dead after
+the return. The caller built by chibicc then copied the value from that
+address. When the caller moved rsp before the copy, as for the room of a
+stack argument in f(g(), x), the copy wrote over the dead frame while it read
+it, and the bytes past the first 16 came out wrong. The callee now returns the
+address of the buffer, and the caller reads its own buffer.
+
+--- a/codegen.c
++++ b/codegen.c
+@@ -672,6 +672,11 @@
+     println("  mov %d(%%rax), %%dl", i);
+     println("  mov %%dl, %d(%%rdi)", i);
+   }
++
++  // modus: the result is the address of the buffer of the caller, as the
++  // ABI says (System V AMD64, 3.2.3), not the address of the value in this
++  // frame, which is dead after the return.
++  println("  mov %%rdi, %%rax");
+ }
+ 
+ static void builtin_alloca(void) {
+@@ -965,6 +970,12 @@
+       println("  lea %d(%%rbp), %%rax", node->ret_buffer->offset);
+     }
+ 
++    // modus: a large struct is in the buffer of this frame, which the
++    // caller passed; the value is read from there, not from the address
++    // that the callee returns.
++    if (node->ret_buffer && node->ty->size > 16)
++      println("  lea %d(%%rbp), %%rax", node->ret_buffer->offset);
++
+     return;
+   }
+   case ND_LABEL_VAL:

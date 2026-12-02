@@ -146,7 +146,10 @@ static void fill(void *start, int size, int seed) {
   }
 
 // The callers of a case: each takes the address of a callee of the other
-// build, and gives the hash of what the callee gave.
+// build, and gives the hash of what the callee gave. The fourth kind passes
+// the result straight to a call with stack arguments: the caller moves rsp
+// before it copies the result, so a result that the callee left in its own
+// dead frame comes out wrong.
 #define DEFINE_CALLERS(NAME, COUNT) \
   static u64 call_take_##NAME##_##COUNT(void *callee) { \
     NAME s; \
@@ -164,6 +167,14 @@ static void fill(void *start, int size, int seed) {
     fill(&s, (int)sizeof s, 17 + COUNT * 3); \
     NAME r = ((NAME (*)(FILLERS_##COUNT NAME, long, double))callee)(FILLER_VALUES_##COUNT s, 779L, 4.75); \
     return mix_bytes(HASH_START, &r, (int)sizeof r); \
+  } \
+  static u64 mix_given_##NAME##_##COUNT(NAME r, NAME s) { \
+    return mix_bytes(mix_bytes(HASH_START, &r, (int)sizeof r), &s, (int)sizeof s); \
+  } \
+  static u64 call_give_pass_##NAME##_##COUNT(void *callee) { \
+    NAME s; \
+    fill(&s, (int)sizeof s, 19 + COUNT * 3); \
+    return mix_given_##NAME##_##COUNT(((NAME (*)(FILLERS_##COUNT NAME, long, double))callee)(FILLER_VALUES_##COUNT s, 780L, 5.75), s); \
   }
 
 // One line for each type: the preprocessor of chibicc copies the tokens of
@@ -208,10 +219,11 @@ DEFINE_CASES(I24)
 DEFINE_CASES(D24)
 
 // The table of callees and the results list the calls in one order: for
-// each type, for each count of fillers, take, take_two, then give.
-#define CALLEE_ENTRIES(NAME, COUNT) (void *)take_##NAME##_##COUNT, (void *)take_two_##NAME##_##COUNT, (void *)give_##NAME##_##COUNT,
+// each type, for each count of fillers, take, take_two, give, then give
+// with its result passed on.
+#define CALLEE_ENTRIES(NAME, COUNT) (void *)take_##NAME##_##COUNT, (void *)take_two_##NAME##_##COUNT, (void *)give_##NAME##_##COUNT, (void *)give_##NAME##_##COUNT,
 #define CALLEE_ENTRIES_OF_TYPE(NAME, FIELDS) FILLER_COUNTS(CALLEE_ENTRIES, NAME)
-#define CALLER_ENTRIES(NAME, COUNT) call_take_##NAME##_##COUNT, call_take_two_##NAME##_##COUNT, call_give_##NAME##_##COUNT,
+#define CALLER_ENTRIES(NAME, COUNT) call_take_##NAME##_##COUNT, call_take_two_##NAME##_##COUNT, call_give_##NAME##_##COUNT, call_give_pass_##NAME##_##COUNT,
 #define CALLER_ENTRIES_OF_TYPE(NAME, FIELDS) FILLER_COUNTS(CALLER_ENTRIES, NAME)
 
 typedef u64 (*Caller)(void *callee);

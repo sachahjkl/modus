@@ -7,7 +7,8 @@
 # The patches are the ones of chibicc.nix by name, so a fix of chibicc lands
 # in both builds at once:
 #   0002 reproducible dates, 0006 a long double is a double, 0007 static
-#   assert, 0008 include guard nesting, 0009 the class of an argument.
+#   assert, 0008 include guard nesting, 0009 the class of an argument, 0010
+#   the result of a large struct.
 # Left out, each for its reason:
 #   0001 the headers of the thin libc: the host build uses the headers of
 #   chibicc; 0003 the assembly of modus: the host build writes GNU assembly;
@@ -34,6 +35,7 @@ stdenv.mkDerivation {
     "0007-static-assert.patch"
     "0008-include-guard-nesting.patch"
     "0009-class-of-an-argument.patch"
+    "0010-result-of-a-large-struct.patch"
   ];
   nativeBuildInputs = [makeWrapper];
   dontConfigure = true;

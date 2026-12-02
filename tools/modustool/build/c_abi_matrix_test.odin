@@ -153,7 +153,9 @@ c_abi_chibicc_build :: proc(work: string, program: C_Program) -> (file: []u8, di
 // that they cross the end of the general and of the XMM registers, as one
 // argument, as two, and as the result. Each build calls its own callees and
 // those of the other build; the four pairs give the same hash for each
-// call. pair.c gives 46 in each build.
+// call. The fourth kind passes a result straight to a call with stack
+// arguments, which finds a result returned from the dead frame of the
+// callee. pair.c gives 46 in each build.
 @(test)
 chibicc_and_clang_agree_on_the_class_of_each_argument :: proc(t: ^testing.T) {
 	folder := os.get_env(foundation.CHIBICC.variable, context.temp_allocator)
@@ -206,8 +208,8 @@ chibicc_and_clang_agree_on_the_class_of_each_argument :: proc(t: ^testing.T) {
 	}
 	count := builds[0].count(0)
 	testing.expect_value(t, builds[1].count(0), count)
-	// 35 struct types, 9 counts of fillers, 3 kinds of call.
-	if !testing.expect_value(t, count, 35 * 9 * 3) {
+	// 35 struct types, 9 counts of fillers, 4 kinds of call.
+	if !testing.expect_value(t, count, 35 * 9 * 4) {
 		return
 	}
 	tables: [2][]rawptr
@@ -235,7 +237,7 @@ chibicc_and_clang_agree_on_the_class_of_each_argument :: proc(t: ^testing.T) {
 				if results[caller][callee][index] != reference[index] {
 					failures += 1
 					if failures <= 20 {
-						testing.expectf(t, false, "call %d (struct type %d, %d fillers, kind %d): caller %s, callee %s gives %x, clang gives %x", index, index / 27, (index / 3) % 9, index % 3, build_names[caller], build_names[callee], results[caller][callee][index], reference[index])
+						testing.expectf(t, false, "call %d (struct type %d, %d fillers, kind %d): caller %s, callee %s gives %x, clang gives %x", index, index / 36, (index / 4) % 9, index % 4, build_names[caller], build_names[callee], results[caller][callee][index], reference[index])
 					}
 				}
 			}
