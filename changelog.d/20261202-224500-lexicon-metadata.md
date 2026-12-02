@@ -1,0 +1,3 @@
+type: Added
+
+**Lexicon metadata, output descriptions, and lexicon bill of materials.** Lexicons now declare `about`, `license` (checked against a pinned SPDX License List and expression grammar), `documentation`, `changelog`, `home`, `issues`, `security_contact`, `funding`, `mark`, `screenshots`, `subjects`, `keywords`, and `deprecated`, while outputs attach descriptions with `described(value, { … })` without changing recipe hashes and `archive`/`github_release` require `provenance`. `lexicons.inputs`, console completion, and `modustool sbom lexicon <folder>` read these fields from that one place.

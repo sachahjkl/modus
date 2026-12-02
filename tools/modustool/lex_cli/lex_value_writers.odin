@@ -376,6 +376,55 @@ lex_write_value :: proc(builder: ^strings.Builder, reader: ^declaration_eval.Out
 				return problem
 			}
 		}
+	case .Described:
+		switch form {
+		case .Json:
+			strings.write_string(builder, "{\"$described\":{\"value\":")
+			if problem = lex_write_value(builder, reader, depth + 1, form); problem != "" {
+				return problem
+			}
+			strings.write_string(builder, ",\"description\":")
+			if problem = lex_write_value(builder, reader, depth + 1, form); problem != "" {
+				return problem
+			}
+			strings.write_string(builder, "}}")
+		case .Lex:
+			strings.write_string(builder, "described(")
+			if problem = lex_write_value(builder, reader, depth + 1, form); problem != "" {
+				return problem
+			}
+			strings.write_string(builder, ", ")
+			if problem = lex_write_value(builder, reader, depth + 1, form); problem != "" {
+				return problem
+			}
+			strings.write_byte(builder, ')')
+		}
+	case .Flag_Set:
+		count, count_refusal := declaration_eval.output_read_u32(reader)
+		if count_refusal != .None {
+			return lex_read_problem(count_refusal)
+		}
+		if form == .Json {
+			strings.write_string(builder, "{\"$flag_set\":[")
+		}
+		for index in 0 ..< count {
+			name, name_refusal := declaration_eval.output_read_string(reader)
+			if name_refusal != .None {
+				return lex_read_problem(name_refusal)
+			}
+			if index > 0 {
+				strings.write_string(builder, form == .Json ? "," : " | ")
+			}
+			if form == .Json {
+				write_text(builder, name, .Json)
+			} else {
+				strings.write_byte(builder, '.')
+				strings.write_string(builder, name)
+			}
+		}
+		if form == .Json {
+			strings.write_string(builder, "]}")
+		}
 	}
 	return ""
 }

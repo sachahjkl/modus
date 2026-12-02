@@ -71,7 +71,7 @@ store_ref_make :: proc "contextless" (eval: ^Evaluation, arguments: []Host_Value
 	case .Flag_Set:
 		// The members of a set never change: the store keeps them in place.
 		first, right_count = int(rights.data), len(flag_set_members_of(eval, rights))
-	case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set:
+	case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Described:
 		return {}, .Rights_Not_A_Set
 	}
 	name_vm, nok := host_to_value(eval, arguments[0])
@@ -320,6 +320,7 @@ Decl_Layout :: struct {
 	max_follows:      int,
 	max_stores:       int,
 	max_tagged:       int,
+	max_described:    int,
 	max_host_objs:    int,
 	text_bytes:       int,
 }
@@ -368,6 +369,7 @@ compute_layout :: proc "contextless" (pools: Declaration_Pools) -> Decl_Layout {
 		max_follows      = max(128, n / 64),
 		max_stores       = max(128, n / 64),
 		max_tagged       = max(128, n / 64),
+		max_described    = max(256, n / 16),
 		max_host_objs    = max(256, n / 32),
 		text_bytes       = max(pools.text_bytes, 4096),
 	}
@@ -446,6 +448,7 @@ declaration_workspace_bytes :: proc "contextless" (pools: Declaration_Pools) -> 
 	at = align_up(at, l.max_follows * size_of(Follow_Value))
 	at = align_up(at, l.max_stores * size_of(Store_Value))
 	at = align_up(at, l.max_tagged * size_of(Value))
+	at = align_up(at, l.max_described * size_of(Described_Value))
 	at = align_up(at, l.max_host_objs * size_of(Host_Obj))
 	at = align_up(at, l.text_bytes)
 	return at
@@ -539,6 +542,7 @@ declaration_workspace_carve :: proc "contextless" (ws: ^Declaration_Workspace, m
 		follows           = carve_slice(Follow_Value, base, &at, l.max_follows),
 		stores            = carve_slice(Store_Value, base, &at, l.max_stores),
 		tagged_records    = carve_slice(Value, base, &at, l.max_tagged),
+		described_values  = carve_slice(Described_Value, base, &at, l.max_described),
 		host_objs         = carve_slice(Host_Obj, base, &at, l.max_host_objs),
 		text_arena        = carve_slice(u8, base, &at, l.text_bytes),
 	}
@@ -780,7 +784,7 @@ declaration_serialize_value :: proc "contextless" (ws: ^Declaration_Workspace, v
 // ---- Step-charged canonical serialization (defeats exponential DAG DoS).
 
 @(private)
-serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: ^declaration_eval.Output_Writer, value: Value, depth: int) -> declaration_eval.Failure_Kind {
+serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: ^declaration_eval.Output_Writer, value: Value, depth: int, strip_descriptions: bool = false) -> declaration_eval.Failure_Kind {
 	if depth >= declaration_eval.OUTPUT_DEPTH_LIMIT {
 		return .Depth_Bound_Reached
 	}
@@ -865,13 +869,13 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 		declaration_eval.output_write_bytes(writer, rh[:])
 		declaration_eval.output_write_bytes(writer, bh[:])
 		declaration_eval.output_write_string(writer, rec.builder_entry)
-		return serialize_value_into(ws, writer, rec.arguments, depth + 1)
+		return serialize_value_into(ws, writer, rec.arguments, depth + 1, true)
 	case .List:
 		items := list_items_of(&ws.evaluation, value)
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.List))
 		declaration_eval.output_write_u32(writer, u32(len(items)))
 		for item in items {
-			if err := serialize_value_into(ws, writer, item, depth + 1); err != .None {
+			if err := serialize_value_into(ws, writer, item, depth + 1, strip_descriptions); err != .None {
 				return err
 			}
 		}
@@ -905,7 +909,7 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 			if !fok {
 				return decl_result_from_refusal(ws).failure_kind
 			}
-			if err := serialize_value_into(ws, writer, fval, depth + 1); err != .None {
+			if err := serialize_value_into(ws, writer, fval, depth + 1, strip_descriptions); err != .None {
 				return err
 			}
 		}
@@ -916,7 +920,7 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 			return .Unserializable_Value
 		}
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Plan))
-		return serialize_value_into(ws, writer, ws.evaluation.tagged_records[idx], depth + 1)
+		return serialize_value_into(ws, writer, ws.evaluation.tagged_records[idx], depth + 1, strip_descriptions)
 	case .Lexicon_Value:
 		idx := int(value.data)
 		if idx < 0 || idx >= ws.evaluation.tagged_record_count {
@@ -926,13 +930,36 @@ serialize_value_into :: proc "contextless" (ws: ^Declaration_Workspace, writer: 
 			return decl_result_from_refusal(ws).failure_kind
 		}
 		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Lexicon))
-		return serialize_value_into(ws, writer, ws.evaluation.tagged_records[idx], depth + 1)
+		return serialize_value_into(ws, writer, ws.evaluation.tagged_records[idx], depth + 1, strip_descriptions)
+	case .Described:
+		idx := int(value.data)
+		if idx < 0 || idx >= ws.evaluation.described_count {
+			return .Unserializable_Value
+		}
+		entry := ws.evaluation.described_values[idx]
+		if strip_descriptions {
+			return serialize_value_into(ws, writer, entry.inner, depth, true)
+		}
+		declaration_eval.output_write_described_head(writer)
+		if err := serialize_value_into(ws, writer, entry.inner, depth + 1, false); err != .None {
+			return err
+		}
+		return serialize_value_into(ws, writer, entry.description, depth + 1, false)
 	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Enum, .Function:
 		return .Unserializable_Value
-	case .Enum_Set, .Flag_Set:
-		// A flag set crosses no border of a declaration but as the rights
-		// of a store, which store_ref_make keeps as its members.
+	case .Enum_Set:
 		return .Unserializable_Value
+	case .Flag_Set:
+		members := flag_set_members_of(&ws.evaluation, value)
+		declaration_eval.output_write_u8(writer, u8(declaration_eval.Value_Tag.Flag_Set))
+		declaration_eval.output_write_u32(writer, u32(len(members)))
+		for member in members {
+			if !charge_steps(&ws.evaluation, 1, 0, lex_parser.NO_NODE) {
+				return .Step_Bound_Reached
+			}
+			declaration_eval.output_write_string(writer, member_name_of(&ws.evaluation, member))
+		}
+		return .None
 	}
 	return .Unserializable_Value
 }
@@ -1304,6 +1331,10 @@ decl_host_command_find :: proc "contextless" (data: rawptr, name: string) -> (si
 		signature = {parameter_count = 1, untyped = true}
 		signature.names[0] = "arguments"
 		return signature, true
+	case "described":
+		signature = {parameter_count = 2, untyped = true}
+		signature.names[0], signature.names[1] = "value", "description"
+		return signature, true
 	case INPUT_VALUE_COMMAND:
 		if _, allowed := decl_input_value_allowed(ws, ws.evaluation.host_chunk); allowed {
 			signature = {parameter_count = 1, untyped = true}
@@ -1346,7 +1377,7 @@ decl_host_command_find :: proc "contextless" (data: rawptr, name: string) -> (si
 			if !hok {
 				return {}, false
 			}
-			fn_val := hv.vm_value
+			fn_val := unwrap_described(&ws.evaluation, hv.vm_value)
 			if fn_val.kind != .Function {
 				decl_host_fail(ws, .Type_Error, name, {})
 				return {}, false
@@ -1480,7 +1511,12 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 		return {}, false
 
 	case "lexicon":
-		if len(arguments) != 1 || !is_lazy_record(arguments[0].vm_value.kind) {
+		if len(arguments) != 1 {
+			decl_host_fail(ws, .Type_Error, "lexicon", {})
+			return {}, false
+		}
+		rec_vm := unwrap_described(&ws.evaluation, arguments[0].vm_value)
+		if !is_lazy_record(rec_vm.kind) {
 			decl_host_fail(ws, .Type_Error, "lexicon", {})
 			return {}, false
 		}
@@ -1489,9 +1525,31 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			return {}, false
 		}
 		idx := ws.evaluation.tagged_record_count
-		ws.evaluation.tagged_records[idx] = arguments[0].vm_value
+		ws.evaluation.tagged_records[idx] = rec_vm
 		ws.evaluation.tagged_record_count += 1
 		return value_to_host(&ws.evaluation, {kind = .Lexicon_Value, data = u64(idx)}), true
+
+	case "described":
+		if len(arguments) != 2 {
+			decl_host_fail(ws, .Type_Error, "described", {})
+			return {}, false
+		}
+		desc_vm := unwrap_described(&ws.evaluation, arguments[1].vm_value)
+		if !is_lazy_record(desc_vm.kind) {
+			decl_host_fail(ws, .Type_Error, "described", {})
+			return {}, false
+		}
+		if ws.evaluation.described_count >= len(ws.evaluation.described_values) {
+			ws.exhausted = .Nodes
+			decl_host_fail(ws, .Pool_Exhausted, "described", {})
+			return {}, false
+		}
+		// Replacing an outer description drops the inner one whole.
+		inner_vm := unwrap_described(&ws.evaluation, arguments[0].vm_value)
+		idx := ws.evaluation.described_count
+		ws.evaluation.described_values[idx] = {inner = inner_vm, description = desc_vm}
+		ws.evaluation.described_count += 1
+		return value_to_host(&ws.evaluation, {kind = .Described, data = u64(idx)}), true
 
 	case "recipe":
 		if len(arguments) != 2 {
@@ -1499,7 +1557,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			return {}, false
 		}
 		// The builder is a module file, or the output entry of a recipe.
-		builder_vm := arguments[0].vm_value
+		builder_vm := unwrap_described(&ws.evaluation, arguments[0].vm_value)
 		builder_hash: blake3.Hash
 		builder_entry: string
 		switch builder_vm.kind {
@@ -1517,18 +1575,23 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 				return {}, false
 			}
 			builder_hash, builder_entry = builder.recipe_hash, builder.entry_name
-		case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set:
+		case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Enum_Set, .Flag_Set, .Described:
 			decl_host_fail(ws, .Type_Error, "recipe", {})
 			return {}, false
 		}
 		return decl_recipe_make(ws, "recipe", builder_hash, builder_entry, arguments[1])
 
 	case "module_build":
-		if len(arguments) != 1 || !is_lazy_record(arguments[0].vm_value.kind) {
+		if len(arguments) != 1 {
 			decl_host_fail(ws, .Type_Error, "module_build", {})
 			return {}, false
 		}
-		return decl_recipe_make(ws, "module_build", plans_recipes.module_builder_hash(), "", arguments[0])
+		args_vm := unwrap_described(&ws.evaluation, arguments[0].vm_value)
+		if !is_lazy_record(args_vm.kind) {
+			decl_host_fail(ws, .Type_Error, "module_build", {})
+			return {}, false
+		}
+		return decl_recipe_make(ws, "module_build", plans_recipes.module_builder_hash(), "", value_to_host(&ws.evaluation, args_vm))
 
 	case "subtree":
 		if len(arguments) != 2 || arguments[0].kind != .Tree_Ref || arguments[1].kind != .Text {
@@ -1575,11 +1638,17 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 		return decl_entries_list(ws, tree)
 
 	case "field":
-		if len(arguments) != 2 || !is_lazy_record(arguments[0].vm_value.kind) || arguments[1].kind != .Text {
+		if len(arguments) != 2 {
 			decl_host_fail(ws, .Type_Error, "field", {})
 			return {}, false
 		}
-		v := field_force(&ws.evaluation, arguments[0].vm_value, arguments[1].text, ws.evaluation.host_chunk) or_return
+		rec_vm := unwrap_described(&ws.evaluation, arguments[0].vm_value)
+		key_vm := unwrap_described(&ws.evaluation, arguments[1].vm_value)
+		if !is_lazy_record(rec_vm.kind) || key_vm.kind != .Text {
+			decl_host_fail(ws, .Type_Error, "field", {})
+			return {}, false
+		}
+		v := field_force(&ws.evaluation, rec_vm, value_text(&ws.evaluation, key_vm), ws.evaluation.host_chunk) or_return
 		return value_to_host(&ws.evaluation, v), true
 
 	case "import":
@@ -1645,7 +1714,7 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 	// Dotted call into a pre-bound top-level binding (e.g. `catalog.odin.module("src")`).
 	if dot := index_byte(name, '.'); dot > 0 {
 		hv := decl_host_name_value(data, name) or_return
-		fn_val := hv.vm_value
+		fn_val := unwrap_described(&ws.evaluation, hv.vm_value)
 		if fn_val.kind != .Function {
 			decl_host_fail(ws, .Type_Error, name, {})
 			return {}, false
@@ -1710,7 +1779,7 @@ decl_recipe_make :: proc "contextless" (ws: ^Declaration_Workspace, name: string
 		return {}, false
 	}
 	a_writer := declaration_eval.Output_Writer{buffer = ws.recipe_arguments[:]}
-	ser_err := serialize_value_into(ws, &a_writer, args_vm, 0)
+	ser_err := serialize_value_into(ws, &a_writer, args_vm, 0, true)
 	if ser_err != .None {
 		if !refused(&ws.evaluation) && ws.host_failure_kind == .None {
 			decl_host_fail(ws, ser_err, name, {})
@@ -1778,11 +1847,12 @@ decl_entry_names_grow :: proc "contextless" (data: rawptr, current: []plans_reci
 // decl_force_whole forces each field and each item of value, to the depth
 // of an output.
 @(private)
-decl_force_whole :: proc "contextless" (ws: ^Declaration_Workspace, value: Value, depth: int) -> bool {
+decl_force_whole :: proc "contextless" (ws: ^Declaration_Workspace, value_in: Value, depth: int) -> bool {
 	if depth >= declaration_eval.OUTPUT_DEPTH_LIMIT {
 		return false
 	}
 	eval := &ws.evaluation
+	value := unwrap_described(eval, value_in)
 	if value.kind == .List {
 		for item in list_items_of(eval, value) {
 			decl_force_whole(ws, item, depth + 1) or_return

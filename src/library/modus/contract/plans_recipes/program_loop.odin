@@ -8,6 +8,7 @@ package plans_recipes
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
 import "modus:contract/errors"
+import "modus:contract/lexicon_metadata"
 import module "modus:contract/module"
 import "modus:contract/object_cache"
 import "modus:contract/root_delegation"
@@ -139,18 +140,20 @@ c_build_recipe :: proc "contextless" (compiler_hash, assembler_hash: blake3.Hash
 }
 
 // The bytes of the evaluation of a new lexicon, at most.
-LEXICON_NEW_EVALUATION_BYTES :: 256
+LEXICON_NEW_EVALUATION_BYTES :: 512
+
+// Default metadata for lexicons created with no explicit about or license.
+LEXICON_NEW_DEFAULT_ABOUT :: "Provides a local lexicon."
+LEXICON_NEW_DEFAULT_LICENSE :: "MIT"
 
 // lexicon_new_evaluation writes the evaluation of the lexicon that
-// lexicons.new makes for name: its source the empty tree, and its
-// development field the store of the same name, with Read and Write, the
-// store of its source. ok is false when the buffer is too small or the
-// empty tree has no hash.
-//
-// Example: lexicon_new_evaluation("hello", buffer[:]) gives the
-// evaluation of lexicon { development = { stores =
-// [store("hello", .Read | .Write)] }, source = <empty tree> }.
-lexicon_new_evaluation :: proc "contextless" (name: string, buffer: []u8) -> (written: int, ok: bool) {
+// lexicons.new makes for name: its about sentence, license, development store,
+// and empty source tree. ok is false when about or license fails validation,
+// the buffer is too small, or the empty tree has no hash.
+lexicon_new_evaluation :: proc "contextless" (name: string, buffer: []u8, about: string = LEXICON_NEW_DEFAULT_ABOUT, license: string = LEXICON_NEW_DEFAULT_LICENSE) -> (written: int, ok: bool) {
+	if lexicon_metadata.about_validate(about) != .None || lexicon_metadata.spdx_validate(license) != .None {
+		return 0, false
+	}
 	empty: [tree_hash.HEADER_SIZE]u8
 	encoded, encode_refusal := tree_hash.tree_encode(nil, empty[:])
 	if encode_refusal != .None {
@@ -163,8 +166,10 @@ lexicon_new_evaluation :: proc "contextless" (name: string, buffer: []u8) -> (wr
 	writer := declaration_eval.output_writer_start(buffer, {status = .Ok})
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Lexicon))
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
-	// The fields of a record come in the order of their names.
-	declaration_eval.output_write_u32(&writer, 2)
+	// The fields of a record come in strict ascending UTF-8 order: about, development, license, source.
+	declaration_eval.output_write_u32(&writer, 4)
+	declaration_eval.output_write_string(&writer, "about")
+	declaration_eval.output_write_text(&writer, about)
 	declaration_eval.output_write_string(&writer, "development")
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
 	declaration_eval.output_write_u32(&writer, 1)
@@ -176,6 +181,8 @@ lexicon_new_evaluation :: proc "contextless" (name: string, buffer: []u8) -> (wr
 	declaration_eval.output_write_u32(&writer, 2)
 	declaration_eval.output_write_string(&writer, "Read")
 	declaration_eval.output_write_string(&writer, "Write")
+	declaration_eval.output_write_string(&writer, "license")
+	declaration_eval.output_write_text(&writer, license)
 	// The source is a tree, as here() gives it: a bare hash names no kind.
 	declaration_eval.output_write_string(&writer, "source")
 	declaration_eval.output_write_tree(&writer, source)

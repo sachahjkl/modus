@@ -526,11 +526,13 @@ lexicon_evaluation :: proc(buffer: []u8, shape: Lexicon_Evaluation_Shape) -> int
 	}
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Lexicon))
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
-	field_count: u32 = shape == .No_Source ? 2 : 3
+	field_count: u32 = shape == .No_Source ? 4 : 5
 	if shape == .Unknown_Lexicon_Field {
 		field_count += 1
 	}
 	declaration_eval.output_write_u32(&writer, field_count)
+	declaration_eval.output_write_string(&writer, "about")
+	declaration_eval.output_write_text(&writer, "Provides the kernel lexicon for tests.")
 	if shape == .Unknown_Lexicon_Field {
 		declaration_eval.output_write_string(&writer, "console")
 		declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
@@ -582,6 +584,9 @@ lexicon_evaluation :: proc(buffer: []u8, shape: Lexicon_Evaluation_Shape) -> int
 	declaration_eval.output_write_string(&writer, shape == .Store_Twice ? "kernel" : "notes")
 	declaration_eval.output_write_u32(&writer, 1)
 	declaration_eval.output_write_string(&writer, "Read")
+
+	declaration_eval.output_write_string(&writer, "license")
+	declaration_eval.output_write_text(&writer, "MIT")
 
 	declaration_eval.output_write_string(&writer, "outputs")
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))

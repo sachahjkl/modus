@@ -118,10 +118,11 @@ modus_source_resource_evaluates_all_application_lexicons_offline_and_filters_rel
 			}
 			break
 		}
-		testing.expectf(t, result.ok && result.value.kind == .Recipe_Ref, "%s evaluates offline against modus_source alone: %v %q", name, result.failure_kind, result.detail)
+		unwrapped := lex_evaluator.unwrap_described(&workspace.evaluation, result.value)
+		testing.expectf(t, result.ok && unwrapped.kind == .Recipe_Ref, "%s evaluates offline against modus_source alone: %v %q", name, result.failure_kind, result.detail)
 		if name == "collatz" && result.ok {
 			// Verify all 4 C tool module recipes resolve via Boot_Image realisations in modus_source.
-			spec_recipe := workspace.evaluation.recipes[int(result.value.data)]
+			spec_recipe := workspace.evaluation.recipes[int(unwrapped.data)]
 			builder_mod, has_builder := modus_source.find_realisation(encoded, spec_recipe.builder_hash)
 			testing.expect(t, has_builder && builder_mod == blake3.hash(c_builder_bytes), "collatz builder resolves to c_builder in modus_source")
 		}

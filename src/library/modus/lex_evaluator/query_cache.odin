@@ -417,7 +417,7 @@ hasher_put_str :: #force_inline proc "contextless" (h: ^blake3.Hasher, s: string
 }
 
 @(private)
-hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.Hasher, value: Value, depth: int) -> (ok: bool, is_closure: bool) {
+hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.Hasher, value: Value, depth: int, strip_descriptions: bool = false) -> (ok: bool, is_closure: bool) {
 	if depth >= declaration_eval.OUTPUT_DEPTH_LIMIT {
 		return false, false
 	}
@@ -514,13 +514,13 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 		blake3.hasher_update(h, rh[:])
 		blake3.hasher_update(h, bh[:])
 		hasher_put_str(h, rec.builder_entry)
-		return hash_value_stream(ws, h, rec.arguments, depth + 1)
+		return hash_value_stream(ws, h, rec.arguments, depth + 1, true)
 	case .List:
 		items := list_items_of(&ws.evaluation, value)
 		hasher_put_u8(h, u8(declaration_eval.Value_Tag.List))
 		hasher_put_u32(h, u32(len(items)))
 		for item in items {
-			iok, icl := hash_value_stream(ws, h, item, depth + 1)
+			iok, icl := hash_value_stream(ws, h, item, depth + 1, strip_descriptions)
 			if !iok {
 				return false, icl
 			}
@@ -541,7 +541,7 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 				if !ook {
 					return false, false
 				}
-				iok, icl := hash_value_stream(ws, h, oval, depth + 1)
+				iok, icl := hash_value_stream(ws, h, oval, depth + 1, true)
 				if !iok {
 					return false, icl
 				}
@@ -567,7 +567,7 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 			if !fok {
 				return false, false
 			}
-			iok, icl := hash_value_stream(ws, h, fval, depth + 1)
+			iok, icl := hash_value_stream(ws, h, fval, depth + 1, strip_descriptions)
 			if !iok {
 				return false, icl
 			}
@@ -579,17 +579,40 @@ hash_value_stream :: proc "contextless" (ws: ^Declaration_Workspace, h: ^blake3.
 			return false, false
 		}
 		hasher_put_u8(h, u8(declaration_eval.Value_Tag.Plan))
-		return hash_value_stream(ws, h, ws.evaluation.tagged_records[idx], depth + 1)
+		return hash_value_stream(ws, h, ws.evaluation.tagged_records[idx], depth + 1, strip_descriptions)
 	case .Lexicon_Value:
 		idx := int(value.data)
 		if idx < 0 || idx >= ws.evaluation.tagged_record_count {
 			return false, false
 		}
 		hasher_put_u8(h, u8(declaration_eval.Value_Tag.Lexicon))
-		return hash_value_stream(ws, h, ws.evaluation.tagged_records[idx], depth + 1)
+		return hash_value_stream(ws, h, ws.evaluation.tagged_records[idx], depth + 1, strip_descriptions)
+	case .Described:
+		idx := int(value.data)
+		if idx < 0 || idx >= ws.evaluation.described_count {
+			return false, false
+		}
+		entry := ws.evaluation.described_values[idx]
+		if strip_descriptions {
+			return hash_value_stream(ws, h, entry.inner, depth, true)
+		}
+		hasher_put_u8(h, u8(declaration_eval.Value_Tag.Described))
+		iok, icl := hash_value_stream(ws, h, entry.inner, depth + 1, false)
+		if !iok {
+			return false, icl
+		}
+		return hash_value_stream(ws, h, entry.description, depth + 1, false)
+	case .Flag_Set:
+		members := flag_set_members_of(&ws.evaluation, value)
+		hasher_put_u8(h, u8(declaration_eval.Value_Tag.Flag_Set))
+		hasher_put_u32(h, u32(len(members)))
+		for member in members {
+			hasher_put_str(h, member_name_of(&ws.evaluation, member))
+		}
+		return true, false
 	case .Function:
 		return false, true
-	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Enum, .Enum_Set, .Flag_Set:
+	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Enum, .Enum_Set:
 		return false, false
 	}
 	return false, false

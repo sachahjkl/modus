@@ -302,6 +302,8 @@ VALUE_TAG_WORDS := [declaration_eval.Value_Tag]string {
 	.Integer_Unit = "an Integer with a unit",
 	.Declaration_Ref = "an input value",
 	.Entry_Ref       = "an output entry of a recipe",
+	.Described       = "a described value",
+	.Flag_Set        = "a member set",
 }
 
 // The cursor of the reader over one canonical output, which
@@ -447,7 +449,7 @@ read_defines :: proc(reader: ^Description_Reader, field: string) -> (defines: []
 		case .Text:
 			value := read_string(reader) or_return
 			list[index] = fmt.aprintf("%s=%s", name, value)
-		case .Integer_Unit, .Hash, .Member, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .List, .Record, .Plan, .Lexicon, .Tree_Ref, .Declaration_Ref, .Entry_Ref:
+		case .Integer_Unit, .Hash, .Member, .Flag_Set, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .List, .Record, .Plan, .Lexicon, .Tree_Ref, .Declaration_Ref, .Entry_Ref, .Described:
 			// A setting of the compiler is a constant of Odin: a Boolean,
 			// an Integer or a Text.
 			words := VALUE_TAG_WORDS
@@ -627,7 +629,7 @@ module_descriptions_of_output :: proc(output: []u8, folder: string) -> (descript
 			}
 			append(&list, description)
 		}
-	case .Integer, .Integer_Unit, .Boolean, .Text, .Hash, .Member, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Lexicon, .Tree_Ref, .Declaration_Ref, .Entry_Ref:
+	case .Integer, .Integer_Unit, .Boolean, .Text, .Hash, .Member, .Flag_Set, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Lexicon, .Tree_Ref, .Declaration_Ref, .Entry_Ref, .Described:
 		// A value of another kind describes no module.
 		reader_fail(&reader, .Not_A_Description)
 		return nil, reader.problem

@@ -149,6 +149,7 @@ Eval_Pools :: struct {
 	follows:           []Follow_Value,
 	stores:            []Store_Value,
 	tagged_records:    []Value,
+	described_values:  []Described_Value,
 	host_objs:         []Host_Obj,
 	text_arena:        []u8,
 }
@@ -207,6 +208,7 @@ Console_Eval_Buffers :: struct {
 	follows:           [16]Follow_Value,
 	stores:            [32]Store_Value,
 	tagged_records:    [TAGGED_RECORD_CAPACITY]Value,
+	described_values:  [256]Described_Value,
 	host_objs:         [CONSOLE_HOST_OBJ_CAPACITY]Host_Obj,
 	text_arena:        [CONSOLE_TEXT_ARENA]u8,
 }
@@ -269,6 +271,7 @@ console_eval_pools :: proc "contextless" (buf: ^Console_Eval_Buffers, seed: u64 
 		follows           = buf.follows[:],
 		stores            = buf.stores[:],
 		tagged_records    = buf.tagged_records[:],
+		described_values  = buf.described_values[:],
 		host_objs         = buf.host_objs[:],
 		text_arena        = buf.text_arena[:],
 	}
@@ -395,6 +398,8 @@ Evaluation :: struct {
 	store_count:           int,
 	tagged_records:        []Value,
 	tagged_record_count:   int,
+	described_values:      []Described_Value,
+	described_count:       int,
 	host_objs:             []Host_Obj,
 	host_obj_count:        int,
 	text_arena:            []u8,
@@ -478,6 +483,7 @@ evaluation_start_with_pools :: proc "contextless" (
 		follows           = pools.follows,
 		stores            = pools.stores,
 		tagged_records    = pools.tagged_records,
+		described_values  = pools.described_values,
 		host_objs         = pools.host_objs,
 		text_arena        = pools.text_arena,
 	}
@@ -714,10 +720,38 @@ value_to_host :: proc "contextless" (eval: ^Evaluation, v: Value) -> Host_Value 
 			}
 		}
 		return {kind = v.kind, detail = v.meta, vm_value = v}
-	case .Record_Literal, .Record_With, .Member, .Function, .Recipe_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set:
+	case .Record_Literal, .Record_With, .Member, .Function, .Recipe_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set, .Described:
 		return {kind = v.kind, integer = i64(v.data), detail = v.meta, vm_value = v}
 	}
 	return {}
+}
+
+// unwrap_described returns the underlying value of a described(...) wrapper,
+// or v unchanged when v is not .Described.
+unwrap_described :: proc "contextless" (eval: ^Evaluation, v: Value) -> Value {
+	cur := v
+	for cur.kind == .Described {
+		idx := int(cur.data)
+		if idx < 0 || idx >= eval.described_count {
+			return {}
+		}
+		cur = eval.described_values[idx].inner
+	}
+	return cur
+}
+
+// described_parts extracts the underlying value and its description record
+// when v is a .Described value.
+described_parts :: proc "contextless" (eval: ^Evaluation, v: Value) -> (inner, description: Value, ok: bool) {
+	if v.kind != .Described {
+		return v, {}, false
+	}
+	idx := int(v.data)
+	if idx < 0 || idx >= eval.described_count {
+		return {}, {}, false
+	}
+	entry := eval.described_values[idx]
+	return entry.inner, entry.description, true
 }
 
 host_to_value :: proc "contextless" (eval: ^Evaluation, hv: Host_Value) -> (v: Value, ok: bool) {
@@ -776,7 +810,7 @@ host_to_value :: proc "contextless" (eval: ^Evaluation, hv: Host_Value) -> (v: V
 			return hv.vm_value, true
 		}
 		return {kind = hv.kind, meta = hv.detail}, true
-	case .Record_Literal, .Record_With, .Member, .Function, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set:
+	case .Record_Literal, .Record_With, .Member, .Function, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set, .Described:
 		if hv.vm_value.kind == hv.kind {
 			return hv.vm_value, true
 		}
@@ -930,6 +964,8 @@ lazy_record_base_shape :: proc "contextless" (eval: ^Evaluation, v: Value) -> (s
 				return 0, false
 			}
 			cur = eval.tagged_records[idx]
+		case .Described:
+			cur = unwrap_described(eval, cur)
 		case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input,
 		     .Enum, .Member, .Function, .List, .Hash, .Boolean, .Module_Ref, .Recipe_Ref,
 		     .Follow_Ref, .Store_Ref, .Tree_Ref, .Enum_Set, .Flag_Set:
@@ -964,6 +1000,8 @@ lazy_record_import_owner :: proc "contextless" (eval: ^Evaluation, v: Value) -> 
 				return -1
 			}
 			cur = eval.tagged_records[idx]
+		case .Described:
+			cur = unwrap_described(eval, cur)
 		case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input,
 		     .Enum, .Member, .Function, .List, .Hash, .Boolean, .Module_Ref, .Recipe_Ref,
 		     .Follow_Ref, .Store_Ref, .Tree_Ref, .Enum_Set, .Flag_Set:
@@ -1012,6 +1050,8 @@ lazy_record_lookup_thunk :: proc "contextless" (eval: ^Evaluation, v: Value, sym
 				return NO_THUNK, false
 			}
 			cur = eval.tagged_records[idx]
+		case .Described:
+			cur = unwrap_described(eval, cur)
 		case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input,
 		     .Enum, .Member, .Function, .List, .Hash, .Boolean, .Module_Ref, .Recipe_Ref,
 		     .Follow_Ref, .Store_Ref, .Tree_Ref, .Enum_Set, .Flag_Set:
@@ -1025,8 +1065,12 @@ lazy_record_lookup_thunk :: proc "contextless" (eval: ^Evaluation, v: Value, sym
 // Lazy_Record by copying Thunk_Refs without forcing any field thunk, charging
 // EVALUATION_BUDGET_STEPS per field.
 lazy_record_compact :: proc "contextless" (eval: ^Evaluation, v: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (rec_idx: u32, ok: bool) {
-	cur := v
-	for cur.kind == .Plan_Value || cur.kind == .Lexicon_Value {
+	cur := unwrap_described(eval, v)
+	for cur.kind == .Plan_Value || cur.kind == .Lexicon_Value || cur.kind == .Described {
+		if cur.kind == .Described {
+			cur = unwrap_described(eval, cur)
+			continue
+		}
 		idx := int(cur.data)
 		if idx < 0 || idx >= eval.tagged_record_count {
 			return 0, false
@@ -1236,10 +1280,11 @@ force :: proc "contextless" (eval: ^Evaluation, node_idx: lex_parser.Node_Index)
 }
 
 // field_force forces one field of a lazy record (or console host Record) by name.
-field_force :: proc "contextless" (eval: ^Evaluation, base: Value, field_name: string, chunk_id: u16 = 0, node_idx: lex_parser.Node_Index = lex_parser.NO_NODE) -> (val: Value, ok: bool) {
+field_force :: proc "contextless" (eval: ^Evaluation, base_in: Value, field_name: string, chunk_id: u16 = 0, node_idx: lex_parser.Node_Index = lex_parser.NO_NODE) -> (val: Value, ok: bool) {
 	if refused(eval) {
 		return {}, false
 	}
+	base := unwrap_described(eval, base_in)
 	if base.kind == .Record {
 		hv := value_to_host(eval, base)
 		if res, found := record_field_value(hv, field_name); found {
@@ -1684,7 +1729,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 
 		case .Neg:
 			b := int(inst_b(inst))
-			v := eval.reg_stack[reg_base + b]
+			v := unwrap_described(eval, eval.reg_stack[reg_base + b])
 			if v.kind != .Integer {
 				refuse(eval, {refusal = .Negate_Kind, chunk_id = frame.chunk_id, node = node_idx, left_kind = v.kind})
 				return false
@@ -1698,7 +1743,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			eval.reg_stack[reg_base + a] = value_int_unit(opp, value_unit(v))
 
 		case .Not:
-			v := eval.reg_stack[reg_base + int(inst_b(inst))]
+			v := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
 			if v.kind != .Boolean {
 				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, left_kind = v.kind})
 				return false
@@ -1706,8 +1751,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			eval.reg_stack[reg_base + a] = value_bool(!value_boolean(v))
 
 		case .List_Concat:
-			lv := eval.reg_stack[reg_base + int(inst_b(inst))]
-			rv := eval.reg_stack[reg_base + int(inst_c(inst))]
+			lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
+			rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
 			res, lok := vm_list_concat(eval, lv, rv, frame.chunk_id, node_idx)
 			if !lok {
 				return false
@@ -1715,8 +1760,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			eval.reg_stack[reg_base + a] = res
 
 		case .Flag_Set:
-			lv := eval.reg_stack[reg_base + int(inst_b(inst))]
-			rv := eval.reg_stack[reg_base + int(inst_c(inst))]
+			lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
+			rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
 			res, sok := vm_flag_set(eval, lv, rv, frame.chunk_id, node_idx)
 			if !sok {
 				return false
@@ -1724,8 +1769,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			eval.reg_stack[reg_base + a] = res
 
 		case .Add:
-			lv := eval.reg_stack[reg_base + int(inst_b(inst))]
-			rv := eval.reg_stack[reg_base + int(inst_c(inst))]
+			lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
+			rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
 			if lv.kind == .Integer && rv.kind == .Integer {
 				lu, ru := value_unit(lv), value_unit(rv)
 				li, ri, out_u, astatus := align_integer_units(value_integer(lv), value_integer(rv), lu, ru)
@@ -1795,8 +1840,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			}
 
 		case .Sub:
-			lv := eval.reg_stack[reg_base + int(inst_b(inst))]
-			rv := eval.reg_stack[reg_base + int(inst_c(inst))]
+			lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
+			rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
 			if lv.kind != .Integer || rv.kind != .Integer {
 				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = .Subtract, left_kind = lv.kind, right_kind = rv.kind})
 				return false
@@ -1820,8 +1865,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			eval.reg_stack[reg_base + a] = value_int_unit(res, out_u)
 
 		case .Mul:
-			lv := eval.reg_stack[reg_base + int(inst_b(inst))]
-			rv := eval.reg_stack[reg_base + int(inst_c(inst))]
+			lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
+			rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
 			if lv.kind != .Integer || rv.kind != .Integer {
 				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = .Multiply, left_kind = lv.kind, right_kind = rv.kind})
 				return false
@@ -1841,8 +1886,8 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			eval.reg_stack[reg_base + a] = value_int_unit(res, out_u)
 
 		case .Div, .Rem:
-			lv := eval.reg_stack[reg_base + int(inst_b(inst))]
-			rv := eval.reg_stack[reg_base + int(inst_c(inst))]
+			lv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_b(inst))])
+			rv := unwrap_described(eval, eval.reg_stack[reg_base + int(inst_c(inst))])
 			op_kind: lex_parser.Operator = op == .Div ? .Divide : .Remainder
 			if lv.kind != .Integer || rv.kind != .Integer {
 				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = lv.kind, right_kind = rv.kind})
@@ -1904,7 +1949,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			}
 
 		case .Jmp_If_False:
-			cond := eval.reg_stack[reg_base + a]
+			cond := unwrap_described(eval, eval.reg_stack[reg_base + a])
 			if cond.kind != .Boolean {
 				refuse(eval, {refusal = .Condition_Not_Boolean, chunk_id = frame.chunk_id, node = node_idx, left_kind = cond.kind})
 				return false
@@ -1918,7 +1963,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			}
 
 		case .Jmp_If_False_Keep:
-			cond := eval.reg_stack[reg_base + a]
+			cond := unwrap_described(eval, eval.reg_stack[reg_base + a])
 			if cond.kind != .Boolean {
 				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = .Logical_And, left_kind = cond.kind})
 				return false
@@ -1932,7 +1977,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			}
 
 		case .Jmp_If_True_Keep:
-			cond := eval.reg_stack[reg_base + a]
+			cond := unwrap_described(eval, eval.reg_stack[reg_base + a])
 			if cond.kind != .Boolean {
 				refuse(eval, {refusal = .Condition_Not_Boolean, chunk_id = frame.chunk_id, node = node_idx, operator = .Logical_Or, left_kind = cond.kind})
 				return false
@@ -1946,7 +1991,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			}
 
 		case .Check_Bool:
-			val := eval.reg_stack[reg_base + a]
+			val := unwrap_described(eval, eval.reg_stack[reg_base + a])
 			if val.kind != .Boolean {
 				op_kind, _ := lex_parser.operator_of_byte(inst_b(inst))
 				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, operator = op_kind, left_kind = .Boolean, right_kind = val.kind})
@@ -1975,7 +2020,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 
 		case .Check_Call:
 			argc := int(inst_b(inst))
-			callee := eval.reg_stack[reg_base + a]
+			callee := unwrap_described(eval, eval.reg_stack[reg_base + a])
 			if callee.kind != .Function {
 				refuse(eval, {refusal = .Not_A_Function, chunk_id = frame.chunk_id, node = node_idx, command = node_text_in_chunk(eval, frame.chunk_id, node_idx), left_kind = callee.kind})
 				return false
@@ -1990,7 +2035,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 
 		case .Call, .Tail_Call:
 			argc := int(inst_b(inst))
-			callee := eval.reg_stack[reg_base + a]
+			callee := unwrap_described(eval, eval.reg_stack[reg_base + a])
 			if callee.kind != .Function {
 				refuse(eval, {refusal = .Not_A_Function, chunk_id = frame.chunk_id, node = node_idx, command = node_text_in_chunk(eval, frame.chunk_id, node_idx), left_kind = callee.kind})
 				return false
@@ -2115,7 +2160,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			sym_rel := has_extra && c_op == 255 ? extra : u32(c_op)
 			chunk := &eval.chunks[frame.chunk_id]
 			sym := eval.field_syms[int(chunk.field_sym_start) + int(sym_rel)]
-			base := eval.reg_stack[reg_base + b]
+			base := unwrap_described(eval, eval.reg_stack[reg_base + b])
 			if is_lazy_record(base.kind) {
 				if tref, found := lazy_record_lookup_thunk(eval, base, sym); found {
 					if !vm_push_or_load_thunk(eval, frame, tref, u8(a), node_idx) {
@@ -2171,7 +2216,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			sym_rel := has_extra && c_op == 255 ? extra : u32(c_op)
 			chunk := &eval.chunks[frame.chunk_id]
 			sym := eval.field_syms[int(chunk.field_sym_start) + int(sym_rel)]
-			base := eval.reg_stack[reg_base + b]
+			base := unwrap_described(eval, eval.reg_stack[reg_base + b])
 			if is_lazy_record(base.kind) {
 				if sid, sok := lazy_record_base_shape(eval, base); sok {
 					record_shape_dep(eval, base, sid)
@@ -2217,14 +2262,14 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 
 		case .Make_Rec_Comp:
 			comp_rel := has_extra ? extra : u32(inst_bx(inst))
-			iter_val := eval.reg_stack[reg_base + a]
+			iter_val := unwrap_described(eval, eval.reg_stack[reg_base + a])
 			if !vm_start_rec_comp(eval, frame, u8(a), iter_val, comp_rel, node_idx) {
 				return false
 			}
 
 		case .Destructure:
 			pat_rel := has_extra ? extra : u32(inst_bx(inst))
-			src_val := eval.reg_stack[reg_base + a]
+			src_val := unwrap_described(eval, eval.reg_stack[reg_base + a])
 			if !vm_destructure(eval, frame, src_val, pat_rel, node_idx) {
 				return false
 			}
@@ -2258,7 +2303,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 		case .Match_Bind_Field:
 			pf_abs := int(has_extra ? extra : u32(inst_bx(inst)))
 			pf := eval.pat_fields[pf_abs]
-			src_val := eval.reg_stack[reg_base + a]
+			src_val := unwrap_described(eval, eval.reg_stack[reg_base + a])
 			if is_lazy_record(src_val.kind) {
 				if tref, found := lazy_record_lookup_thunk(eval, src_val, pf.sym); found {
 					eval.let_slots[int(frame.let_base) + int(pf.let_slot)] = tref
@@ -2346,7 +2391,7 @@ vm_run :: proc "contextless" (eval: ^Evaluation, target_depth: int) -> bool {
 			eval.reg_stack[reg_base + a] = res
 
 		case .Assert_Fail:
-			mv := eval.reg_stack[reg_base + a]
+			mv := unwrap_described(eval, eval.reg_stack[reg_base + a])
 			if mv.kind != .Text {
 				refuse(eval, {refusal = .Operator_Kinds, chunk_id = frame.chunk_id, node = node_idx, command = ASSERT_NAME, left_kind = mv.kind})
 				return false
@@ -2981,7 +3026,7 @@ vm_instantiate_record :: proc "contextless" (eval: ^Evaluation, frame: ^VM_Frame
 // ---- Comparison (step-charged).
 
 @(private)
-vm_compare :: proc "contextless" (eval: ^Evaluation, op: Opcode, left, right: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (bool, bool) {
+vm_compare :: proc "contextless" (eval: ^Evaluation, op: Opcode, left_in, right_in: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (bool, bool) {
 	Compare_Op :: enum u8 {
 		Eq,
 		Neq,
@@ -3011,6 +3056,8 @@ vm_compare :: proc "contextless" (eval: ^Evaluation, op: Opcode, left, right: Va
 		refuse(eval, {refusal = .Host_Refused, chunk_id = chunk_id, node = node_idx})
 		return false, false
 	}
+	left := unwrap_described(eval, left_in)
+	right := unwrap_described(eval, right_in)
 	if left.kind != right.kind {
 		refuse(eval, {refusal = .Operator_Kinds, chunk_id = chunk_id, node = node_idx, operator = parser_op, left_kind = left.kind, right_kind = right.kind})
 		return false, false
@@ -3103,7 +3150,7 @@ vm_compare :: proc "contextless" (eval: ^Evaluation, op: Opcode, left, right: Va
 		left_host, right_host := value_to_host(eval, left), value_to_host(eval, right)
 		same := left_host.integer == right_host.integer && module.enums_equal(left_host.file, left_host.detail, right_host.file, right_host.detail)
 		return op == .Eq ? same : !same, true
-	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Record_With, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Function, .List, .Record_With, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Described:
 	}
 	refuse(eval, {refusal = .Operator_Kinds, chunk_id = chunk_id, node = node_idx, operator = parser_op, left_kind = left.kind, right_kind = right.kind})
 	return false, false
@@ -3115,7 +3162,11 @@ vm_compare :: proc "contextless" (eval: ^Evaluation, op: Opcode, left, right: Va
 REC_VAL_FLAG_HAS_PATH :: u8(1)
 
 @(private)
-vm_with :: proc "contextless" (eval: ^Evaluation, left, right: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (result: Value, ok: bool) {
+vm_with :: proc "contextless" (eval: ^Evaluation, left_in, right_in: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (result: Value, ok: bool) {
+	// `with` drops any outer described(...) wrapper: a changed value is another
+	// value whose old description no longer applies.
+	left := unwrap_described(eval, left_in)
+	right := unwrap_described(eval, right_in)
 	if eval.reference_with != nil {
 		eval.host_chunk = chunk_id
 		value, handled, host_ok := eval.reference_with(eval.host.data, left, right, chunk_id, node_idx)
@@ -3235,96 +3286,97 @@ vm_check_param_annot :: proc "contextless" (
 	parameter: int,
 	field: string,
 ) -> (Value, bool) {
+	unwrapped := unwrap_described(eval, val)
 	switch annot {
 	case .None:
 		return val, true
 	case .Integer:
-		if val.kind != .Integer {
-			return refuse(eval, {refusal = .Parameter_Kind, chunk_id = chunk_id, node = node_idx, command = command, parameter = parameter, field = field, left_kind = val.kind, expected_annot = .Integer, right_unit = unit})
+		if unwrapped.kind != .Integer {
+			return refuse(eval, {refusal = .Parameter_Kind, chunk_id = chunk_id, node = node_idx, command = command, parameter = parameter, field = field, left_kind = unwrapped.kind, expected_annot = .Integer, right_unit = unit})
 		}
 		if unit.kind != .None {
-			vu := value_unit(val)
-			converted, status := convert_integer_unit(value_integer(val), vu, unit, false)
+			vu := value_unit(unwrapped)
+			converted, status := convert_integer_unit(value_integer(unwrapped), vu, unit, false)
 			switch status {
 			case .Ok:
 				return value_int_unit(converted, unit), true
 			case .Overflow:
-				return refuse(eval, {refusal = .Overflow, chunk_id = chunk_id, node = node_idx, left = value_integer(val)})
+				return refuse(eval, {refusal = .Overflow, chunk_id = chunk_id, node = node_idx, left = value_integer(unwrapped)})
 			case .Incompatible, .Non_Exact:
 				return refuse(eval, {refusal = .Unit_Mismatch, chunk_id = chunk_id, node = node_idx, command = command, parameter = parameter, field = field, left_kind = .Integer, right_kind = .Integer, left_unit = vu, right_unit = unit})
 			}
 		}
 		return val, true
 	case .Boolean:
-		if val.kind == .Boolean {
+		if unwrapped.kind == .Boolean {
 			return val, true
 		}
 	case .Text:
-		if val.kind == .Text {
+		if unwrapped.kind == .Text {
 			return val, true
 		}
 	case .Hash:
-		if val.kind == .Hash {
+		if unwrapped.kind == .Hash {
 			return val, true
 		}
 	case .List:
-		if val.kind == .List {
+		if unwrapped.kind == .List {
 			return val, true
 		}
 	case .Record:
-		if is_lazy_record(val.kind) || val.kind == .Record {
+		if is_lazy_record(unwrapped.kind) || unwrapped.kind == .Record {
 			return val, true
 		}
 	case .Function:
-		if val.kind == .Function {
+		if unwrapped.kind == .Function {
 			return val, true
 		}
 	case .Enum:
-		if val.kind == .Member || val.kind == .Enum {
+		if unwrapped.kind == .Member || unwrapped.kind == .Enum {
 			return val, true
 		}
 	case .Module_Ref:
-		if val.kind == .Module_Ref {
+		if unwrapped.kind == .Module_Ref {
 			return val, true
 		}
 	case .Tree_Ref:
-		if val.kind == .Tree_Ref {
+		if unwrapped.kind == .Tree_Ref {
 			return val, true
 		}
 	case .Recipe_Ref:
-		if val.kind == .Recipe_Ref {
+		if unwrapped.kind == .Recipe_Ref {
 			return val, true
 		}
 	case .Follow_Ref:
-		if val.kind == .Follow_Ref {
+		if unwrapped.kind == .Follow_Ref {
 			return val, true
 		}
 	case .Store_Ref:
-		if val.kind == .Store_Ref {
+		if unwrapped.kind == .Store_Ref {
 			return val, true
 		}
 	case .Plan:
-		if val.kind == .Plan_Value {
+		if unwrapped.kind == .Plan_Value {
 			return val, true
 		}
 	case .Lexicon:
-		if val.kind == .Lexicon_Value {
+		if unwrapped.kind == .Lexicon_Value {
 			return val, true
 		}
 	case .Handle:
-		if val.kind == .Handle {
+		if unwrapped.kind == .Handle {
 			return val, true
 		}
 	case .Table:
-		if val.kind == .Table {
+		if unwrapped.kind == .Table {
 			return val, true
 		}
 	case .Bytes:
-		if val.kind == .Bytes {
+		if unwrapped.kind == .Bytes {
 			return val, true
 		}
 	}
-	return refuse(eval, {refusal = .Parameter_Kind, chunk_id = chunk_id, node = node_idx, command = command, parameter = parameter, field = field, left_kind = val.kind, expected_annot = annot, right_unit = unit})
+	return refuse(eval, {refusal = .Parameter_Kind, chunk_id = chunk_id, node = node_idx, command = command, parameter = parameter, field = field, left_kind = unwrapped.kind, expected_annot = annot, right_unit = unit})
 }
 
 @(private)
@@ -3395,7 +3447,9 @@ vm_prepare_fn_args :: proc "contextless" (
 }
 
 @(private)
-vm_with_nested :: proc "contextless" (eval: ^Evaluation, left, right: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (Value, bool) {
+vm_with_nested :: proc "contextless" (eval: ^Evaluation, left_in, right_in: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (Value, bool) {
+	left := unwrap_described(eval, left_in)
+	right := unwrap_described(eval, right_in)
 	if !is_lazy_record(left.kind) {
 		return refuse(eval, {refusal = .With_Kinds, chunk_id = chunk_id, node = node_idx, left_kind = left.kind, right_kind = .Record_Literal})
 	}
@@ -3566,7 +3620,9 @@ vm_with_nested_group :: proc "contextless" (
 }
 
 @(private)
-vm_match_eq :: proc "contextless" (eval: ^Evaluation, left, right: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (bool, bool) {
+vm_match_eq :: proc "contextless" (eval: ^Evaluation, left_in, right_in: Value, chunk_id: u16, node_idx: lex_parser.Node_Index) -> (bool, bool) {
+	left := unwrap_described(eval, left_in)
+	right := unwrap_described(eval, right_in)
 	if left.kind != right.kind {
 		return false, true
 	}
@@ -3606,14 +3662,15 @@ vm_match_eq :: proc "contextless" (eval: ^Evaluation, left, right: Value, chunk_
 		return true, true
 	case .None, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal,
 	     .Enum, .Function, .List, .Record_With, .Recipe_Ref, .Follow_Ref, .Store_Ref,
-	     .Plan_Value, .Lexicon_Value, .Enum_Set:
+	     .Plan_Value, .Lexicon_Value, .Enum_Set, .Described:
 		return false, true
 	}
 	return false, true
 }
 
 @(private)
-vm_check_rec_shape :: proc "contextless" (eval: ^Evaluation, frame: ^VM_Frame, src_val: Value, pat_desc_rel: u32, node_idx: lex_parser.Node_Index) -> (bool, bool) {
+vm_check_rec_shape :: proc "contextless" (eval: ^Evaluation, frame: ^VM_Frame, src_in: Value, pat_desc_rel: u32, node_idx: lex_parser.Node_Index) -> (bool, bool) {
+	src_val := unwrap_described(eval, src_in)
 	chunk := &eval.chunks[frame.chunk_id]
 	desc := eval.pat_descs[int(chunk.pat_desc_start) + int(pat_desc_rel)]
 	pfields := eval.pat_fields[int(desc.fields_start):int(desc.fields_start) + int(desc.field_count)]

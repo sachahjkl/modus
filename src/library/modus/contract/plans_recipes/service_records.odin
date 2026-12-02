@@ -12,6 +12,7 @@ package plans_recipes
 import "modus:contract/blake3"
 import "modus:contract/chosen_values"
 import "modus:contract/declaration_eval"
+import "modus:contract/lexicon_metadata"
 import "modus:contract/lexicon_pins"
 import "modus:contract/object_cache"
 import "modus:contract/plans_recipes_status"
@@ -236,6 +237,39 @@ Pin_Update_Row :: struct {
 Pin_Target :: struct {
 	tree_hash: value_kinds.Hash_Field,
 }
+
+// Lexicon-level metadata summary returned by lexicons.inputs: its about
+// sentence and SPDX license expression.
+Lexicon_About_Row :: struct {
+	about:   [160]u8,
+	license: [64]u8,
+}
+
+#assert(size_of(Lexicon_About_Row) == 224)
+#assert(len(Lexicon_About_Row{}.about) == lexicon_metadata.ABOUT_BYTES_MOST)
+
+// One input row returned by lexicons.inputs: its name, pinned tree hash,
+// commit, source provenance, and lexicon license.
+Lexicon_Input_Row :: struct {
+	tree_hash:  value_kinds.Hash_Field,
+	name:       [64]u8,
+	provenance: [16]u8,
+	license:    [64]u8,
+	commit:     [40]u8,
+}
+
+#assert(size_of(Lexicon_Input_Row) == 216)
+
+// One output row returned by lexicons.inputs: its name, about sentence, and
+// effective SPDX license.
+Lexicon_Output_Row :: struct {
+	name:    [32]u8,
+	about:   [160]u8,
+	license: [64]u8,
+}
+
+#assert(size_of(Lexicon_Output_Row) == 256)
+#assert(len(Lexicon_Output_Row{}.about) == lexicon_metadata.ABOUT_BYTES_MOST)
 
 // text_field_length gives the length of a Text field: its bytes up to the
 // first zero. ok is false when a byte after that zero is not zero, as a
@@ -640,11 +674,14 @@ line_split :: proc "contextless" (text: []u8) -> (line, rest: []u8) {
 // misspelt or former name would otherwise load a lexicon that silently
 // lacks what its author wrote. The name of the lexicon comes from its tree, as Lex
 // gives a lexicon no name. On a refusal, out is zero.
-lexicon_declaration_of_evaluation :: proc "contextless" (name: []u8, evaluation: []u8, out: ^Lexicon_Declaration) -> Lexicon_Refusal {
+lexicon_declaration_of_evaluation :: proc "contextless" (name: []u8, evaluation: []u8, out: ^Lexicon_Declaration, detail: ^Lexicon_Refusal_Detail = nil) -> Lexicon_Refusal {
 	if out == nil {
 		return .Buffer_Too_Small
 	}
 	out^ = {}
+	if detail != nil {
+		detail^ = {}
+	}
 	if !lex_field_name_valid(name) {
 		return .Unknown_Lexicon
 	}
@@ -655,7 +692,7 @@ lexicon_declaration_of_evaluation :: proc "contextless" (name: []u8, evaluation:
 	if header.status != .Ok {
 		return .Evaluation_Refused
 	}
-	refusal := lexicon_declaration_read(evaluation, out)
+	refusal := lexicon_declaration_read(evaluation, out, detail)
 	if refusal != .None {
 		out^ = {}
 		return refusal
@@ -666,7 +703,7 @@ lexicon_declaration_of_evaluation :: proc "contextless" (name: []u8, evaluation:
 }
 
 @(private = "file")
-lexicon_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Lexicon_Declaration) -> Lexicon_Refusal {
+lexicon_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Lexicon_Declaration, detail: ^Lexicon_Refusal_Detail) -> Lexicon_Refusal {
 	_, reader, header_refusal := declaration_eval.output_read_header(evaluation)
 	if header_refusal != .None {
 		return .Bad_Evaluation
@@ -682,6 +719,8 @@ lexicon_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Lexicon_
 		return .Bad_Evaluation
 	}
 	has_source := false
+	has_about := false
+	has_license := false
 	for _ in 0 ..< field_count {
 		field_name, name_refusal := declaration_eval.output_read_string(&reader)
 		if name_refusal != .None {
@@ -693,6 +732,7 @@ lexicon_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Lexicon_
 			// no kind (src/md/features/application_lexicons.md).
 			tag, tag_refusal := declaration_eval.output_read_tag(&reader)
 			if tag_refusal != .None || tag != .Tree_Ref {
+				detail_set(detail, .Field_Type, "source")
 				return .Missing_Field
 			}
 			source_hash, hash_refusal := declaration_eval.output_read_hash(&reader)
@@ -708,15 +748,40 @@ lexicon_declaration_read :: proc "contextless" (evaluation: []u8, out: ^Lexicon_
 			if refusal := lexicon_development_read(&reader, out); refusal != .None {
 				return refusal
 			}
-		case "inputs", "outputs":
+		case "inputs":
 			if declaration_eval.output_skip_value(&reader, 2) != .None {
 				return .Bad_Evaluation
 			}
+		case "outputs":
+			if refusal := lexicon_outputs_validate(&reader, detail); refusal != .None {
+				return refusal
+			}
 		case:
-			return .Unknown_Field
+			handled, meta_refusal := lexicon_metadata_field_read(field_name, &reader, &out.metadata, detail)
+			if !handled {
+				detail_set(detail, .Field_Unknown, field_name)
+				return .Unknown_Field
+			}
+			if meta_refusal != .None {
+				return meta_refusal
+			}
+			if field_name == "about" {
+				has_about = true
+			} else if field_name == "license" {
+				has_license = true
+			}
 		}
 	}
 	if !has_source {
+		detail_set(detail, .None, "source")
+		return .Missing_Field
+	}
+	if !has_about {
+		detail_set(detail, .None, "about")
+		return .Missing_Field
+	}
+	if !has_license {
+		detail_set(detail, .None, "license")
 		return .Missing_Field
 	}
 	if reader.offset != len(evaluation) {

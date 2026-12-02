@@ -340,7 +340,7 @@ value_read :: proc(reader: ^declaration_eval.Output_Reader, depth: int) -> (valu
 			field.value = value_read(reader, depth + 1) or_return
 		}
 		return {kind = .Record, fields = fields}, .None
-	case .Integer, .Boolean, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .List, .Plan, .Lexicon, .Tree_Ref, .Integer_Unit, .Declaration_Ref, .Entry_Ref:
+	case .Integer, .Boolean, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .List, .Plan, .Lexicon, .Tree_Ref, .Integer_Unit, .Declaration_Ref, .Entry_Ref, .Described, .Flag_Set:
 		reader.offset = start
 		declaration_eval.output_skip_value(reader, depth) or_return
 		return {kind = .Other}, .None

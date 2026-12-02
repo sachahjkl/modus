@@ -8,6 +8,7 @@ import "modus:contract/blake3"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import "modus:contract/isolated"
+import "modus:contract/lexicon_metadata"
 import "modus:contract/lexicon_pins"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/value_kinds"
@@ -117,7 +118,7 @@ lexicon_refusal_fail :: proc "contextless" (error: ^errors.Error_Record, refusal
 		return call_outcome.fail(error, .Data_Damaged, .Damaged, .Store, argument, 0, 0, found)
 	case .Bad_Evaluation, .Evaluation_Refused, .Not_A_Lexicon, .Trailing_Tokens, .Pins_Refused:
 		return call_outcome.fail(error, .Argument_Refused, .Malformed, .None, argument, 0, 0, found)
-	case .None, .Invalid_Pin_Name, .Zero_Hash, .Invalid_Upstream_Ref, .Unknown_Field, .Missing_Field, .Bad_Resolver_Action, .Bad_Resolver_Status, .Invalid_Address, .Host_Mismatch, .Hash_Mismatch, .Invalid_Module_Name, .Duplicate_Module, .Invalid_Store_Name, .Duplicate_Store, .Bad_Store_Rights, .Empty_Development:
+	case .None, .Invalid_Pin_Name, .Zero_Hash, .Invalid_Upstream_Ref, .Unknown_Field, .Missing_Field, .Bad_Resolver_Action, .Bad_Resolver_Status, .Invalid_Address, .Host_Mismatch, .Hash_Mismatch, .Invalid_Module_Name, .Duplicate_Module, .Invalid_Store_Name, .Duplicate_Store, .Bad_Store_Rights, .Empty_Development, .Metadata_Refused, .Output_Without_About, .Path_Absent, .Known_Vulnerability:
 		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument, 0, 0, found)
 	}
 	return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, argument, 0, 0, found)
@@ -321,6 +322,97 @@ pins :: proc "c" (lexicon_name: ^string, result: ^[]pr.Pin_Row, error: ^errors.E
 	for index in 0 ..< lexicon.pin_count {
 		if index < len(result^) {
 			result[index] = pr.pin_row_of_pin(&lexicon.pins[index])
+		}
+	}
+	return .Succeeded, i64(lexicon.pin_count)
+}
+
+// Scratch tables for lexicons.inputs (kept in BSS to keep call stack frames small).
+export_input_sources: [lexicon_pins.PINS_MOST]pr.Lexicon_Input_Source
+export_output_summaries: [lexicon_metadata.OUTPUT_METADATA_MOST]lexicon_metadata.Output_Summary
+
+// inputs gives the metadata, pinned inputs with source provenance, and
+// described outputs of a loaded lexicon of the principal of the caller
+// (src/md/features/lexicon_metadata.md, "Where the metadata is shown").
+//
+// - **lexicon_name**: the name that load or new gave the lexicon.
+// - **about**: one row carrying the lexicon's about sentence and license.
+// - **outputs**: one row for each first-level output with its about sentence
+//   and effective license.
+// - **result**: one row for each pinned input with its name, provenance,
+//   commit, and pinned tree hash.
+//
+// The value is the count of pinned inputs.
+@(export, link_name = "inputs")
+inputs :: proc "c" (
+	lexicon_name: ^string,
+	about: ^system.Table_To_Append(pr.Lexicon_About_Row),
+	outputs: ^system.Table_To_Append(pr.Lexicon_Output_Row),
+	result: ^[]pr.Lexicon_Input_Row,
+	error: ^errors.Error_Record,
+) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	principal, failure, allowed := caller_principal(false, error)
+	if !allowed {
+		return failure, 0
+	}
+	name, name_failure, name_ok := name_copy(lexicon_name, copied_lexicon_name[:], 1, error)
+	if !name_ok {
+		return name_failure, 0
+	}
+	lexicon, refusal := lexicons_core.lexicon_of(&loaded_lexicons, &service_state, principal, name)
+	if refusal != .None {
+		return lexicon_refusal_fail(error, refusal, 1)
+	}
+	lex_about := lexicon_metadata.metadata_about(&lexicon.declaration.metadata)
+	lex_license := lexicon_metadata.metadata_license(&lexicon.declaration.metadata)
+	if about != nil {
+		row: pr.Lexicon_About_Row
+		copy(row.about[:], lex_about)
+		copy(row.license[:], lex_license)
+		system.table_append(about, row)
+	}
+	eval_bytes := lexicon.evaluation[:lexicon.evaluation_length]
+	if outputs != nil {
+		out_count, out_refusal := pr.lexicon_outputs_metadata_read(eval_bytes, export_output_summaries[:])
+		if out_refusal == .None {
+			for index in 0 ..< min(out_count, len(export_output_summaries)) {
+				item := &export_output_summaries[index]
+				row: pr.Lexicon_Output_Row
+				copy(row.name[:], lexicon_metadata.output_summary_name(item))
+				copy(row.about[:], lexicon_metadata.output_summary_about(item))
+				eff_license := lexicon_metadata.output_summary_license(item)
+				if len(eff_license) == 0 {
+					eff_license = lex_license
+				}
+				copy(row.license[:], eff_license)
+				system.table_append(outputs, row)
+			}
+		}
+	}
+	src_count, src_refusal := pr.lexicon_inputs_sources_read(eval_bytes, export_input_sources[:])
+	if src_refusal != .None {
+		src_count = 0
+	}
+	for index in 0 ..< lexicon.pin_count {
+		if index < len(result^) {
+			pin := &lexicon.pins[index]
+			pin_name := lexicon_pins.pin_name(pin)
+			prov := lexicon_metadata.Source_Provenance.Source
+			for sindex in 0 ..< min(src_count, len(export_input_sources)) {
+				src := &export_input_sources[sindex]
+				if string(src.name_bytes[:src.name_length]) == pin_name {
+					prov = src.provenance
+					break
+				}
+			}
+			row := pr.Lexicon_Input_Row{
+				tree_hash = value_kinds.Hash_Field(pin.tree),
+			}
+			copy(row.name[:], pin_name)
+			copy(row.provenance[:], lexicon_metadata.source_provenance_name(prov))
+			copy(row.license[:], lex_license)
+			copy(row.commit[:], lexicon_pins.pin_commit(pin))
+			result[index] = row
 		}
 	}
 	return .Succeeded, i64(lexicon.pin_count)

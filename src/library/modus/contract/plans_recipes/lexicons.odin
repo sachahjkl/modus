@@ -9,6 +9,7 @@ package plans_recipes
 
 import "modus:contract/blake3"
 import "modus:contract/enum_word"
+import "modus:contract/lexicon_metadata"
 import "modus:contract/object_cache"
 import "modus:contract/powerbox"
 import "modus:contract/text_encoding"
@@ -92,6 +93,27 @@ Lexicon_Refusal :: enum u8 {
 	Store_Failed           = 41, // The private store did not take the write: the lexicon and its pins did not change.
 	Store_Damaged          = 42, // The lexicon object of the private store does not decode, or names another lexicon.
 	Pins_Refused           = 43, // The evaluation of pins.lex is not the one form of the pins (modus:contract/lexicon_pins).
+	Metadata_Refused       = 44, // A metadata field of the lexicon or of an output broke a rule of lexicon_metadata.
+	Output_Without_About   = 45, // A first-level output has no described(..., { about = "..." }) description.
+	Path_Absent            = 46, // A documentation, changelog, mark, screenshot, or LicenseRef file is absent from the tree.
+	Known_Vulnerability    = 47, // An output carries an .Affected vulnerability statement not accepted by the caller.
+}
+
+// Optional refusal detail naming the exact metadata refusal and offending
+// field or output name when lexicon_declaration_of_evaluation refuses.
+Lexicon_Refusal_Detail :: struct {
+	metadata_refusal: lexicon_metadata.Metadata_Refusal,
+	field_bytes:      [MAX_ENTRY_NAME_BYTES]u8,
+	field_length:     u8,
+}
+
+// One input source summary extracted from a lexicon's `inputs` record.
+Lexicon_Input_Source :: struct {
+	name_bytes:  [MAX_ENTRY_NAME_BYTES]u8,
+	name_length: u8,
+	kind_bytes:  [32]u8,
+	kind_length: u8,
+	provenance:  lexicon_metadata.Source_Provenance,
 }
 
 // Closed set of commands accepted on the lexicons service ring. The pins
@@ -175,6 +197,7 @@ Lexicon_Declaration :: struct {
 	name_bytes:               [MAX_ENTRY_NAME_BYTES]u8,
 	name_length:              u8,
 	lexicon_tree_hash:        blake3.Hash,
+	metadata:                 lexicon_metadata.Lexicon_Metadata,
 	has_development_field:    bool,
 	development_module_count: u32,
 	development_modules:      [MAX_DEVELOPMENT_MODULES]Lexicon_Development_Module,

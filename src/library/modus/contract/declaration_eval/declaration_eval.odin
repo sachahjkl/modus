@@ -563,6 +563,8 @@ Value_Tag :: enum u8 {
 	Integer_Unit = 15, // A typed unit integer: kind:u8, unit:u8, value:i64 LE (kind != .None).
 	Declaration_Ref = 16, // An input value: the tree hash, then the count of the overrides as u32, then each override as its path and its value.
 	Entry_Ref       = 17, // An output entry of a recipe: the recipe hash, then the entry name.
+	Described       = 18, // A value paired with an output description record: inner value, then description record.
+	Flag_Set        = 19, // A sorted set of untyped member names: count as u32, then each member name string.
 }
 
 // Why an output buffer is refused by a reader.
@@ -730,6 +732,12 @@ output_write_follow_ref :: proc "contextless" (writer: ^Output_Writer, publisher
 	p := publisher
 	output_write_bytes(writer, p[:])
 	output_write_string(writer, name)
+}
+
+// output_write_described_head writes the tag for a described value; the caller
+// writes the inner value followed by the description record.
+output_write_described_head :: proc "contextless" (writer: ^Output_Writer) {
+	output_write_u8(writer, u8(Value_Tag.Described))
 }
 
 output_write_refusal :: proc "contextless" (buffer: []u8, failure_kind: Failure_Kind, steps_taken, line, column: u32, detail: string) -> (written: int, ok: bool) {
@@ -1029,6 +1037,32 @@ output_validate_value :: proc "contextless" (reader: ^Output_Reader, depth: int)
 			if err := output_validate_value(reader, depth + 1); err != .None {
 				return err
 			}
+		}
+		return .None
+	case .Described:
+		if err := output_validate_value(reader, depth + 1); err != .None {
+			return err
+		}
+		return output_validate_value(reader, depth + 1)
+	case .Flag_Set:
+		count, r := output_read_u32(reader)
+		if r != .None {
+			return r
+		}
+		if u64(count) > u64(len(reader.bytes) - reader.offset) / 4 {
+			return .Truncated
+		}
+		previous_name := ""
+		has_previous := false
+		for _ in 0 ..< count {
+			name, name_err := output_read_string(reader)
+			if name_err != .None {
+				return name_err
+			}
+			if has_previous && name <= previous_name {
+				return .Unsorted_Record
+			}
+			previous_name, has_previous = name, true
 		}
 		return .None
 	}

@@ -212,4 +212,11 @@ lexicon {
 
 ## State
 
-Left: each layer above. Today the reader of a lexicon refuses each field other than `source`, `development`, `inputs` and `outputs` with `Unknown_Field`, and no command writes the bill of materials of a lexicon: `modustool sbom` writes the one of modus ([../infrastructure/software_bill_of_materials.md](../infrastructure/software_bill_of_materials.md)).
+Built:
+- `src/library/modus/contract/lexicon_metadata` holding the closed enums `Source_Provenance` and `Vulnerability_State`, the pinned SPDX License List and Exceptions (`SPDX_LIST_VERSION`), recursive-descent SPDX expression parsing (`LicenseRef-<name>` support, `NOASSERTION`/`NONE` refused), and pure validators for `about`, relative `.md`/`.png` paths, square PNG marks, `https:`/`mailto:` addresses, `Subject` sets, keywords, and OSV vulnerability identifiers.
+- `described(value, description)` and `Value_Tag.Described` / `Value_Tag.Flag_Set` in `declaration_eval` and `lex_evaluator`: transparent to value uses, dropped by `with`, replaced whole by outer `described(...)`, and stripped before recipe hashing and reference serialization so descriptions change no recipe hash.
+- Required `provenance` on `archive(...)` and `github_release(...)` (defaulting to `.Source` on `github(...)` and `git(...)`).
+- Lexicon and first-level output validation in `plans_recipes.lexicon_declaration_of_evaluation` (requiring `about`, `license`, and `described` on every first-level output while refusing unknown fields such as `version` or `maintainers`), plus the metadata fields on `lexicon.lex` and the repository application lexicons (`collatz`, `db_browser`, `store_explorer`).
+- `lexicons.inputs` export returning lexicon `about`/`license`, pinned inputs with source provenance, and described outputs; console completion showing each output's `about` sentence beside its name; and `modustool sbom` reading Modus's `about`/`license` from root `lexicon.lex` plus `modustool sbom lexicon <folder>` writing a CycloneDX 1.6 document with VEX statements and path/`Mark_Not_Square` verification.
+
+Left: layer 2 (`lexicons.search`, its index, and `modustool lex search`) and enforcing `accepted_vulnerabilities` inside `recipes.build` and `plans.apply`.

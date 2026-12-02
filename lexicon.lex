@@ -21,7 +21,7 @@ let
     |> filter(holds_a_description),
   // A module.lex gives one description, or a list of them when one source
   // gives several modules.
-  described = flat_map(folders, (folder) =>
+  module_items = flat_map(folders, (folder) =>
     let value = import(folder + "/module.lex") in
     match value {
       { name, ... } => [{ folder = folder, description = value }],
@@ -52,18 +52,26 @@ let
       value = subtree(here(), "src/outside/" + name)
     }),
   ], (list) => list))),
-  modules = from_entries(map(described, (item) => { name = item.description.name, value = module_recipe(item) })),
+  modules = from_entries(map(module_items, (item) => { name = item.description.name, value = module_recipe(item) })),
   // A lexicon of this repository takes modus from this tree: it cannot pin
   // the tree that holds its pin.
   repository_lexicon = (folder) => declaration(subtree(here(), folder)) with { inputs.modus = declaration(here()) },
 in
 lexicon {
-  source = here(),
-  inputs = {
+  about         = "Provides a capability-based desktop environment, module catalog, and reproducible build recipes.",
+  license       = "MIT",
+  documentation = "README.md",
+  changelog     = "CHANGELOG.md",
+  home          = "https://modus.systems",
+  issues        = "https://github.com/sachahjkl/modus/issues",
+  subjects      = .Kernel | .Security | .Storage | .Graphics | .Network,
+  keywords      = ["capability", "reproducible", "desktop"],
+  source        = here(),
+  inputs        = {
     lexpkgs = github("sachahjkl/lexpkgs", branch = "main"),
   },
-  outputs = {
-    catalog = {
+  outputs       = {
+    catalog = described({
       modules = modules,
       c = {
         builder = modules.c_builder,
@@ -79,11 +87,17 @@ lexicon {
           source = source,
         }),
       },
-    },
-    lexicons = {
+    }, {
+      about    = "Exposes the module recipes and builders of this release.",
+      subjects = .Kernel | .Processes,
+    }),
+    lexicons = described({
       collatz = repository_lexicon("src/outside/lexicons/collatz"),
       db_browser = repository_lexicon("src/outside/lexicons/db_browser"),
       store_explorer = repository_lexicon("src/outside/lexicons/store_explorer"),
-    },
+    }, {
+      about    = "Collects the example application lexicons built over the catalog.",
+      subjects = .Processes,
+    }),
   },
 }

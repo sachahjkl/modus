@@ -16,8 +16,10 @@ package console
 // second thread changes the tables of names during a line, never between
 // two lines.
 
+import "modus:contract/lexicon_metadata"
 import module "modus:contract/module"
 import op "modus:contract/operation"
+import pr "modus:contract/plans_recipes"
 import "modus:contract/text_encoding"
 import "modus:contract/value_kinds"
 import "modus:console_language"
@@ -80,9 +82,64 @@ Completion :: struct {
 	// The description of the table of a stage `facts(...)`, whose fields
 	// the list offers in a condition after it.
 	description:     [DESCRIPTION_SIZE]u8,
+	// 1-based index into lexicon_completions when completing outputs of a
+	// lexicon after `owner.`; 0 for any other completion list.
+	member_lexicon:  int,
 }
 
 completion: Completion
+
+LEXICON_COMPLETION_CAPACITY :: 8
+LEXICON_COMPLETION_OUTPUTS :: 16
+
+Lexicon_Completion_Entry :: struct {
+	active:       bool,
+	name_bytes:   [pr.MAX_ENTRY_NAME_BYTES]u8,
+	name_length:  u8,
+	output_count: int,
+	outputs:      [LEXICON_COMPLETION_OUTPUTS]lexicon_metadata.Output_Summary,
+}
+
+lexicon_completions: [LEXICON_COMPLETION_CAPACITY]Lexicon_Completion_Entry
+
+// lexicon_completion_register records the first-level output descriptions of a
+// lexicon evaluation under owner so console completion shows each output name
+// beside its about sentence.
+lexicon_completion_register :: proc "contextless" (owner: string, evaluation: []u8) -> bool {
+	if len(owner) == 0 || len(owner) > pr.MAX_ENTRY_NAME_BYTES {
+		return false
+	}
+	slot: ^Lexicon_Completion_Entry
+	for &entry in lexicon_completions {
+		if entry.active && string(entry.name_bytes[:entry.name_length]) == owner {
+			slot = &entry
+			break
+		}
+	}
+	if slot == nil {
+		for &entry in lexicon_completions {
+			if !entry.active {
+				slot = &entry
+				break
+			}
+		}
+	}
+	if slot == nil {
+		return false
+	}
+	outputs_buf: [LEXICON_COMPLETION_OUTPUTS]lexicon_metadata.Output_Summary
+	count, refusal := pr.lexicon_outputs_metadata_read(evaluation, outputs_buf[:])
+	if refusal != .None {
+		return false
+	}
+	slot^ = {active = true, output_count = min(count, LEXICON_COMPLETION_OUTPUTS)}
+	copy(slot.name_bytes[:], owner)
+	slot.name_length = u8(len(owner))
+	for index in 0 ..< slot.output_count {
+		slot.outputs[index] = outputs_buf[index]
+	}
+	return true
+}
 
 // The names that the lines of the history used, how often and how lately
 // (src/md/features/fuzzy_match.md, "The frecency model"). The first thread
@@ -589,6 +646,9 @@ pipe_left_record_at :: proc "contextless" (text: string, call_start: int) -> (fi
 // names_collect fills a table of candidates for a place of the caret.
 names_collect :: proc "contextless" (table: ^Candidate_Table, place: line_editor.Completion_Context) {
 	table.count, table.dropped = 0, 0
+	if table == &completion.names {
+		completion.member_lexicon = 0
+	}
 	switch place.place {
 	case .None:
 	case .Name:
@@ -633,6 +693,19 @@ names_collect :: proc "contextless" (table: ^Candidate_Table, place: line_editor
 				if value, _, _, _, ok := module.record_input(found.file, row); ok && value.record != 0 {
 					candidate_add(table, module.string_at(found.file, value.name_offset, value.name_count), .Stream, int(row))
 				}
+			}
+		}
+		// Described outputs of a loaded or inspected lexicon: show each output
+		// name beside its about sentence.
+		for &entry, lex_index in lexicon_completions {
+			if entry.active && string(entry.name_bytes[:entry.name_length]) == owner {
+				if table == &completion.names {
+					completion.member_lexicon = lex_index + 1
+				}
+				for out_index in 0 ..< entry.output_count {
+					candidate_add(table, lexicon_metadata.output_summary_name(&entry.outputs[out_index]), .Field, out_index)
+				}
+				break
 			}
 		}
 	case .Quoted:
@@ -1124,6 +1197,13 @@ candidate_about :: proc "contextless" (writer: ^system.Writer, candidate: line_e
 	case .Fact_Type:
 		system.write_part(writer, "fact type")
 	case .Field:
+		if completion.member_lexicon > 0 && completion.member_lexicon <= LEXICON_COMPLETION_CAPACITY {
+			entry := &lexicon_completions[completion.member_lexicon - 1]
+			if entry.active && candidate.number >= 0 && int(candidate.number) < entry.output_count {
+				system.write_part(writer, lexicon_metadata.output_summary_about(&entry.outputs[candidate.number]))
+				return
+			}
+		}
 		system.write_part(writer, "field")
 	case .Member:
 		// A member of an Enum argument: its display text, which the

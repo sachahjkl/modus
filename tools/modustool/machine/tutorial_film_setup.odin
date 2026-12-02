@@ -377,11 +377,12 @@ tutorial_evaluate_lexicon_recipe :: proc(lexicon_lex: string, pins_lex: string, 
 				continue
 			}
 		}
-		if !result.ok || result.value.kind != .Recipe_Ref {
+		val := lex_evaluator.unwrap_described(&workspace.evaluation, result.value)
+		if !result.ok || val.kind != .Recipe_Ref {
 			fmt.eprintfln("modustool: tutorial: lexicon.lex outputs.default did not evaluate to a recipe (%v %q)", result.failure_kind, result.detail)
 			return {}, false
 		}
-		return workspace.evaluation.recipes[int(result.value.data)].recipe_hash, true
+		return workspace.evaluation.recipes[int(val.data)].recipe_hash, true
 	}
 }
 

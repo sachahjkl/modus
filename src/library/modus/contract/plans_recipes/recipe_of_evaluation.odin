@@ -149,7 +149,7 @@ spec_of_arguments :: proc "contextless" (builder: blake3.Hash, builder_entry: st
 			spec.input_count += 1
 		case .Hash:
 			return .Untyped_Hash
-		case .Integer, .Integer_Unit, .Boolean, .Text, .Member, .Record, .List, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Lexicon, .Declaration_Ref:
+		case .Integer, .Integer_Unit, .Boolean, .Text, .Member, .Flag_Set, .Record, .List, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Lexicon, .Declaration_Ref, .Described:
 			reader.offset = value_start
 			if refusal := argument_value_check(&reader, 0); refusal != .None {
 				return refusal
@@ -226,7 +226,7 @@ argument_value_check :: proc "contextless" (reader: ^declaration_eval.Output_Rea
 		return .Damaged_Recipe
 	}
 	switch tag {
-	case .Integer, .Integer_Unit, .Boolean, .Text, .Member:
+	case .Integer, .Integer_Unit, .Boolean, .Text, .Member, .Flag_Set:
 		reader.offset -= 1
 		if declaration_eval.output_skip_value(reader, depth) != .None {
 			return .Damaged_Recipe
@@ -236,7 +236,7 @@ argument_value_check :: proc "contextless" (reader: ^declaration_eval.Output_Rea
 		return .Untyped_Hash
 	case .Tree_Ref, .Module_Ref, .Entry_Ref:
 		return .Nested_Input
-	case .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Lexicon, .Declaration_Ref:
+	case .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan, .Lexicon, .Declaration_Ref, .Described:
 		return .Unsupported_Argument
 	case .List:
 		count, count_refusal := declaration_eval.output_read_u32(reader)
@@ -303,8 +303,20 @@ spec_of_output :: proc "contextless" (output: []u8, spec: ^Recipe_Spec) -> (hash
 	if reader_refusal != .None {
 		return {}, .Damaged_Recipe
 	}
-	if tag, tag_refusal := declaration_eval.output_read_tag(&reader); tag_refusal != .None || tag != .Recipe_Ref {
-		return {}, tag_refusal != .None ? .Damaged_Recipe : .Not_A_Recipe
+	tag, tag_refusal := declaration_eval.output_read_tag(&reader)
+	if tag_refusal != .None {
+		return {}, .Damaged_Recipe
+	}
+	has_description := false
+	if tag == .Described {
+		has_description = true
+		tag, tag_refusal = declaration_eval.output_read_tag(&reader)
+		if tag_refusal != .None {
+			return {}, .Damaged_Recipe
+		}
+	}
+	if tag != .Recipe_Ref {
+		return {}, .Not_A_Recipe
 	}
 	written, written_refusal := declaration_eval.output_read_hash(&reader)
 	builder, builder_refusal := declaration_eval.output_read_hash(&reader)
@@ -313,10 +325,19 @@ spec_of_output :: proc "contextless" (output: []u8, spec: ^Recipe_Spec) -> (hash
 		return {}, .Damaged_Recipe
 	}
 	arguments_start := reader.offset
-	if declaration_eval.output_skip_value(&reader, 1) != .None || reader.offset != len(output) {
+	if declaration_eval.output_skip_value(&reader, 1) != .None {
 		return {}, .Damaged_Recipe
 	}
-	if refusal = recipe_spec_of_arguments(builder, builder_entry, output[arguments_start:reader.offset], spec); refusal != .None {
+	arguments_end := reader.offset
+	if has_description {
+		if declaration_eval.output_skip_value(&reader, 1) != .None {
+			return {}, .Damaged_Recipe
+		}
+	}
+	if reader.offset != len(output) {
+		return {}, .Damaged_Recipe
+	}
+	if refusal = recipe_spec_of_arguments(builder, builder_entry, output[arguments_start:arguments_end], spec); refusal != .None {
 		return {}, refusal
 	}
 	hash, refusal = recipe_hash(spec)

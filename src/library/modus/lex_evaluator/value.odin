@@ -130,6 +130,10 @@ Kind :: enum u8 {
 	// of its members in list_items, meta their count, in the byte order of
 	// their names, so two equal sets have one form.
 	Flag_Set       = 25,
+	// `described(value, description)`: pairs a value with an output
+	// description record. Transparent to every use and stripped before
+	// recipe hashing.
+	Described      = 26,
 }
 
 // Backing storage tag in Value.flags for .Text values.
@@ -261,6 +265,12 @@ Store_Value :: struct {
 	name:       Value, // .Text VM value.
 	rights_off: u32,
 	rights_len: u32,
+}
+
+// `described(value, description)` entry in VM.described_values.
+Described_Value :: struct {
+	inner:       Value,
+	description: Value,
 }
 
 // Cold host-only payload for console values (Record, Table, Bytes, Stream,

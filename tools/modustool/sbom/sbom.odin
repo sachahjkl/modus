@@ -101,7 +101,8 @@ Records :: struct {
 	credits:          string, // The text of docs/CREDITS.md.
 	pins:             string, // The JSON projection of pins.lex; "" when the repository has none.
 	release_number:   string,
-	modus_license:    string, // The SPDX identifier of LICENSE.
+	modus_about:      string, // The about sentence of root lexicon.lex.
+	modus_license:    string, // The SPDX identifier of lexicon.lex (cross-checked against LICENSE).
 	place_hashes:     proc(place: string) -> (sha256, blake3: string, coverage: Hash_Coverage, problem: string),
 }
 
@@ -154,6 +155,14 @@ sbom_records_read :: proc() -> (records: Records, problems: []string) {
 		}
 	} else {
 		append(&found, fmt.tprintf("%s was not read", LICENSE_FILE))
+	}
+	if lex_about, lex_license, lex_ok := root_lexicon_about_and_license(); lex_ok {
+		records.modus_about = lex_about
+		if records.modus_license != "" && lex_license != records.modus_license {
+			append(&found, fmt.tprintf("lexicon.lex gives license %q, while %s gives %q", lex_license, LICENSE_FILE, records.modus_license))
+		} else if records.modus_license == "" {
+			records.modus_license = lex_license
+		}
 	}
 	list_path := os.get_env(SBOM_COMPONENTS_VARIABLE, context.temp_allocator)
 	if list_path == "" {
@@ -738,14 +747,15 @@ sbom_collect :: proc(records: Records) -> (document: Sbom, problems: []string) {
 	repository := strings.trim_prefix(checks.REPOSITORY_ADDRESS, GITHUB_ADDRESS_START)
 	owner_and_name := strings.split(repository, "/", context.temp_allocator)
 	document.root = Component {
-		reference  = "modus",
-		type       = .Application,
-		name       = "modus",
-		version    = records.release_number,
-		purl       = purl_of_github(owner_and_name[0], owner_and_name[len(owner_and_name) - 1], records.release_number),
-		address    = checks.REPOSITORY_ADDRESS,
-		license    = records.modus_license,
-		depends_on = root_references[:],
+		reference   = "modus",
+		type        = .Application,
+		name        = "modus",
+		version     = records.release_number,
+		description = records.modus_about,
+		purl        = purl_of_github(owner_and_name[0], owner_and_name[len(owner_and_name) - 1], records.release_number),
+		address     = checks.REPOSITORY_ADDRESS,
+		license     = records.modus_license,
+		depends_on  = root_references[:],
 	}
 	document.components = components[:]
 	return document, found[:]
@@ -893,11 +903,14 @@ timestamp_valid :: proc(text: string) -> bool {
 
 // ---- The command and the check.
 
-SBOM_USAGE :: "usage: modustool sbom [--format cyclonedx] [--output <file>] [--timestamp <YYYY-MM-DDTHH:MM:SSZ>]"
+SBOM_USAGE :: "usage: modustool sbom [lexicon <folder>] [--format cyclonedx] [--output <file>] [--timestamp <YYYY-MM-DDTHH:MM:SSZ>]"
 
 // run_sbom writes the software bill of materials to the output file, or
 // to the standard output.
 run_sbom :: proc(args: []string) -> int {
+	if len(args) > 0 && args[0] == "lexicon" {
+		return run_sbom_lexicon(args[1:])
+	}
 	format := Sbom_Format.Cyclonedx
 	output := ""
 	timestamp := ""

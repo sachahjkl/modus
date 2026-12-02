@@ -135,12 +135,14 @@ a_lexicon_of_the_repository_refuses_a_pin_that_gives_no_catalog :: proc(t: ^test
 	// lexicon of modus, which overrides the input with that same tree.
 	this_source := Tree_Loader{folder = COLLATZ_FOLDER, tree = tree, pins = pin_of(tree.root), has_pins = true}
 	pinned_result, pinned_workspace := evaluate_on(lexicon, "outputs.default", &this_source, here)
-	testing.expectf(t, pinned_result.ok && pinned_result.value.kind == .Recipe_Ref, "a pin of this source: %v %q", pinned_result.failure_kind, pinned_result.detail)
+	pinned_val := lex_evaluator.unwrap_described(&pinned_workspace.evaluation, pinned_result.value)
+	testing.expectf(t, pinned_result.ok && pinned_val.kind == .Recipe_Ref, "a pin of this source: %v %q", pinned_result.failure_kind, pinned_result.detail)
 	root := Tree_Loader{folder = ".", tree = tree}
 	through_root, root_workspace := evaluate_on("declaration(here()).lexicons.collatz.default", "", &root, tree.root)
-	testing.expectf(t, through_root.ok && through_root.value.kind == .Recipe_Ref, "collatz through the lexicon of modus: %v %q", through_root.failure_kind, through_root.detail)
+	through_val := lex_evaluator.unwrap_described(&root_workspace.evaluation, through_root.value)
+	testing.expectf(t, through_root.ok && through_val.kind == .Recipe_Ref, "collatz through the lexicon of modus: %v %q", through_root.failure_kind, through_root.detail)
 	if pinned_result.ok && through_root.ok {
-		testing.expect(t, pinned_workspace.evaluation.recipes[int(pinned_result.value.data)].recipe_hash == root_workspace.evaluation.recipes[int(through_root.value.data)].recipe_hash, "the pin and the override of one tree give one recipe")
+		testing.expect(t, pinned_workspace.evaluation.recipes[int(pinned_val.data)].recipe_hash == root_workspace.evaluation.recipes[int(through_val.data)].recipe_hash, "the pin and the override of one tree give one recipe")
 	}
 }
 
@@ -307,8 +309,9 @@ a_lexicon_that_needs_four_modules_realises_those_four :: proc(t: ^testing.T) {
 	}
 	root := Tree_Loader{folder = ".", tree = tree}
 	for name in ([?]string{"collatz", "db_browser", "store_explorer"}) {
-		result, _ := evaluate_on(fmt.tprintf("declaration(here()).lexicons.%s.default", name), "", &root, tree.root)
-		testing.expectf(t, result.ok && result.value.kind == .Recipe_Ref, "%s through the lexicon of modus: %v %q", name, result.failure_kind, result.detail)
+		result, ws := evaluate_on(fmt.tprintf("declaration(here()).lexicons.%s.default", name), "", &root, tree.root)
+		val := lex_evaluator.unwrap_described(&ws.evaluation, result.value)
+		testing.expectf(t, result.ok && val.kind == .Recipe_Ref, "%s through the lexicon of modus: %v %q", name, result.failure_kind, result.detail)
 	}
 
 	source := "declaration(here()).lexicons.collatz.default"
@@ -316,6 +319,7 @@ a_lexicon_that_needs_four_modules_realises_those_four :: proc(t: ^testing.T) {
 	if !testing.expectf(t, result.ok, "collatz: %v %q", result.failure_kind, result.detail) {
 		return
 	}
+	collatz_val := lex_evaluator.unwrap_described(&workspace.evaluation, result.value)
 	forced := 0
 	for index in 0 ..< workspace.evaluation.recipe_count {
 		recipe := workspace.evaluation.recipes[index]
@@ -347,7 +351,7 @@ a_lexicon_that_needs_four_modules_realises_those_four :: proc(t: ^testing.T) {
 	spec.entry_names.arena = make([]pr.Entry_Name, pr.RING_ENTRY_NAMES_MOST - pr.ENTRY_NAMES_INLINE, context.temp_allocator)
 	recipe, register_refusal := recipes_core.register_evaluation(registry, output[:written], spec)
 	testing.expect_value(t, register_refusal, pr.Recipe_Refusal.None)
-	testing.expect(t, recipe == workspace.evaluation.recipes[int(result.value.data)].recipe_hash, "the service registers the hash of the evaluator")
+	testing.expect(t, recipe == workspace.evaluation.recipes[int(collatz_val.data)].recipe_hash, "the service registers the hash of the evaluator")
 	testing.expect_value(t, spec.builder_source, pr.Recipe_Input_Source.Output_Entry)
 
 	state := new(recipes_core.Recipes_State, context.temp_allocator)

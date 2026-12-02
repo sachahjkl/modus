@@ -8,6 +8,7 @@ package lex_evaluator
 
 import "modus:contract/blake3"
 import "modus:contract/declaration_eval"
+import "modus:contract/lexicon_metadata"
 import "modus:lex_parser"
 
 // The declaration of a chunk that no lexicon text holds: a binding of the
@@ -35,7 +36,7 @@ KEYS_REFUSAL_DETAIL :: "keys: a declaration writes its publisher key in the file
 RESERVED_INPUT_NAMES := [?]string {
 	"lexicon", "plan", "declaration", "github", "git", "archive", "github_release",
 	"here", "import", "module", "recipe", "linux_build", "store", "map", "inputs",
-	"subtree", "entries", "field", "module_build",
+	"subtree", "entries", "field", "module_build", "described",
 }
 
 // x.inputs and x.source of a reference are no outputs, and x.outputs is
@@ -578,8 +579,9 @@ decl_is_input_source :: proc "contextless" (ws: ^Declaration_Workspace, value: V
 // x.inputs and x.source; x.outputs is refused, as the value of a lexicon is
 // its outputs.
 @(private)
-decl_missing_field :: proc "contextless" (data: rawptr, base: Value, field: string) -> (value: Value, handled: bool, ok: bool) {
+decl_missing_field :: proc "contextless" (data: rawptr, base_in: Value, field: string) -> (value: Value, handled: bool, ok: bool) {
 	ws := (^Declaration_Workspace)(data)
+	base := unwrap_described(&ws.evaluation, base_in)
 	if base.kind == .Recipe_Ref {
 		value, ok = decl_entry_make(ws, int(base.data), field)
 		return value, true, ok
@@ -617,10 +619,10 @@ Source_Function :: struct {
 
 @(rodata, private)
 SOURCE_FUNCTIONS := [?]Source_Function {
-	{name = "github", parameters = {"repository", "branch", "tag", "commit", "newest_tag"}, required = 1, references = true},
-	{name = "git", parameters = {"address", "branch", "tag", "commit", "newest_tag"}, required = 1, references = true},
-	{name = "archive", parameters = {"address"}, required = 1},
-	{name = "github_release", parameters = {"repository", "tag", "file", "provenance"}, required = 3},
+	{name = "github", parameters = {"repository", "branch", "tag", "commit", "newest_tag", "provenance"}, required = 1, references = true},
+	{name = "git", parameters = {"address", "branch", "tag", "commit", "newest_tag", "provenance"}, required = 1, references = true},
+	{name = "archive", parameters = {"address", "provenance"}, required = 2},
+	{name = "github_release", parameters = {"repository", "tag", "file", "provenance"}, required = 4},
 }
 
 @(private)
@@ -681,6 +683,15 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 				decl_host_fail(ws, .Type_Error, parameter, {})
 				return {}, false
 			}
+			// github and git default to .Source when provenance is omitted.
+			if parameter == "provenance" {
+				sym, interned := lex_parser.intern(&eval.interner, "Source")
+				if !interned {
+					decl_host_fail(ws, .Pool_Exhausted, "provenance", {})
+					return {}, false
+				}
+				add_pair(ws, &pairs, &pair_count, parameter, value_member(sym, chunk, lex_parser.NO_NODE), chunk) or_return
+			}
 			continue
 		}
 		wanted: Kind = parameter == "provenance" ? .Member : .Text
@@ -688,7 +699,13 @@ decl_source_make :: proc "contextless" (ws: ^Declaration_Workspace, function: So
 			decl_host_fail(ws, .Type_Error, parameter, {})
 			return {}, false
 		}
-		if function.references && index >= 1 {
+		if parameter == "provenance" {
+			if _, prov_ok := lexicon_metadata.source_provenance_of_member(member_name_of(eval, argument.vm_value)); !prov_ok {
+				decl_host_fail(ws, .Type_Error, parameter, {})
+				return {}, false
+			}
+		}
+		if function.references && index >= 1 && index <= 4 {
 			if reference_count == len(given_references) {
 				decl_host_fail(ws, .Type_Error, function.name, {})
 				return {}, false
@@ -943,7 +960,7 @@ decl_reference_serialize :: proc "contextless" (ws: ^Declaration_Workspace, writ
 		if !ok {
 			return decl_result_from_refusal(ws).failure_kind
 		}
-		if err := serialize_value_into(ws, writer, value, depth + 1); err != .None {
+		if err := serialize_value_into(ws, writer, value, depth + 1, true); err != .None {
 			return err
 		}
 	}

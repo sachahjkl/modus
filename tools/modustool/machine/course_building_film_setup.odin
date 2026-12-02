@@ -44,12 +44,16 @@ COURSE_BUILDING_CALC_LEXICON_LEX :: `let
   release_build = default_build with { heap = 4 MiB },
 in
 lexicon {
-  source = here(),
-  inputs = {
+  about   = "Evaluates arithmetic expressions from a local lexicon.",
+  license = "MIT",
+  source  = here(),
+  inputs  = {
     modus = github("sachahjkl/modus", newest_tag = "v{version}"),
   },
   outputs = {
-    default = recipe(modus.catalog.modules.c_builder.module, release_build),
+    default = described(recipe(modus.catalog.modules.c_builder.module, release_build), {
+      about = "Builds the calculator module.",
+    }),
   },
   development = {
     stores = [store("calc", .Read | .Write)],

@@ -147,7 +147,7 @@ set_operand_read :: proc "contextless" (eval: ^Evaluation, operand: ^Set_Operand
 		operand.typed, operand.file, operand.enum_index = true, host.file, host.detail
 		operand.bits = u64(host.integer)
 		return true
-	case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref:
+	case .None, .Integer, .Text, .Record, .Handle, .Table, .Bytes, .Stream, .Record_Input, .Record_Literal, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Tree_Ref, .Described:
 	}
 	refuse(eval, {refusal = .Set_Operand_Kind, chunk_id = place.chunk_id, node = place.node, command = place.command, parameter = place.parameter, operator = .Flag_Set, left_kind = value.kind})
 	return false

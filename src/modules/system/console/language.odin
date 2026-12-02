@@ -115,7 +115,7 @@ type_of_kind :: proc "contextless" (kind: Kind) -> (type: module.Type) {
 		type = .Enum
 	case .Enum_Set:
 		type = .Enum_Set
-	case .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set:
+	case .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set, .Described:
 		// No type of the module contract: no export takes one, and
 		// type_text names it itself.
 		type = .None
@@ -159,6 +159,7 @@ kind_names := [Kind]string {
 	.Tree_Ref       = "a tree",
 	.Enum_Set       = "Enum_Set",
 	.Flag_Set       = "a flag set",
+	.Described      = "a described value",
 }
 
 // type_text gives the name of a type: "Integer", the name of a record or of
@@ -546,7 +547,7 @@ assign :: proc "contextless" (name: string, value: Value) {
 	switch value.kind {
 	case .List:
 		kept_bytes = list_keeping.item_count * size_of(Value) + list_keeping.byte_count
-	case .None, .Integer, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Enum_Set, .Member, .Flag_Set, .Function, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+	case .None, .Integer, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Enum_Set, .Member, .Flag_Set, .Function, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Described:
 		// The value holds no memory of the line: the slot keeps it as it is.
 		// A Bytes value and a Stream were refused above; the evaluator
 		// refuses a literal, a member and a flag set that nothing typed. An
@@ -588,7 +589,7 @@ assign :: proc "contextless" (name: string, value: Value) {
 	switch value.kind {
 	case .List:
 		list_keeping_commit(slot)
-	case .None, .Integer, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Enum_Set, .Member, .Flag_Set, .Function, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value:
+	case .None, .Integer, .Handle, .Bytes, .Stream, .Record_Input, .Record_Literal, .Enum, .Enum_Set, .Member, .Flag_Set, .Function, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Described:
 	case .Text:
 		count := copy(memory_bytes, value.text)
 		slot.value.text = string(memory_bytes[:count])
@@ -1706,7 +1707,7 @@ result_knowledge :: proc "contextless" (found: ^Command) -> (value: Value, knowl
 	case .Handle, .Bytes:
 		// The rights of a Handle come with the value.
 		knowledge = .Kind
-	case .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set:
+	case .Stream, .Record_Input, .Record_Literal, .Member, .Function, .List, .Hash, .Boolean, .Record_With, .Module_Ref, .Tree_Ref, .Recipe_Ref, .Follow_Ref, .Store_Ref, .Plan_Value, .Lexicon_Value, .Flag_Set, .Described:
 		// A command of the console makes a Stream, and the record of the
 		// record output comes with the value when the line runs.
 		knowledge = .Kind

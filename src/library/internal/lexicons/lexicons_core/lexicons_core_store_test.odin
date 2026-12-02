@@ -58,7 +58,11 @@ store_evaluation :: proc(buffer: []u8) -> int {
 	writer := declaration_eval.output_writer_start(buffer, {status = .Ok})
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Lexicon))
 	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
-	declaration_eval.output_write_u32(&writer, 1)
+	declaration_eval.output_write_u32(&writer, 3)
+	declaration_eval.output_write_string(&writer, "about")
+	declaration_eval.output_write_text(&writer, "Provides a test lexicon.")
+	declaration_eval.output_write_string(&writer, "license")
+	declaration_eval.output_write_text(&writer, "MIT")
 	declaration_eval.output_write_string(&writer, "source")
 	declaration_eval.output_write_tree(&writer, store_hash(7))
 	return writer.written
