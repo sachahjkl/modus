@@ -84,6 +84,8 @@ bootstrap_chain_tests_run :: proc(part: ^Test_Part_Run) -> bool {
 		{kind = .Wait, text = fmt.tprintf("bootstrap_chain: hex1 gives hex2: %d bytes, hash %s", len(hex2_mod), chain_hex(blake3.hash(hex2_mod))), fails_on = BOOTSTRAP_CHAIN_WRONG},
 		{kind = .Wait, text = fmt.tprintf("bootstrap_chain: hex2 gives the M0 of stage0-posix: %d bytes, hash %s", len(m0), chain_hex(blake3.hash(m0))), fails_on = BOOTSTRAP_CHAIN_WRONG},
 		{kind = .Wait, text = "bootstrap_chain: the recipe of a hex2 text with an undefined label was refused as asked: the refusal 17", fails_on = BOOTSTRAP_CHAIN_WRONG},
+		{kind = .Wait, text = "bootstrap_chain: checked 7 stages from their realisations", fails_on = BOOTSTRAP_CHAIN_WRONG},
+		{kind = .Wait, text = "bootstrap_chain: caught missing realisation (3) and one-byte mismatch at offset 10", fails_on = BOOTSTRAP_CHAIN_WRONG},
 		{kind = .Wait, text = "bootstrap_chain: each stage gave the bytes of the host", fails_on = BOOTSTRAP_CHAIN_WRONG},
 		{kind = .Wait, text = "root: bootstrap_chain stopped: itself, done", fails_on = BOOTSTRAP_CHAIN_WRONG},
 		{kind = .Front, text = "console"},

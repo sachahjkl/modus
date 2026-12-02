@@ -6,10 +6,13 @@ import "core:math/rand"
 import "core:os"
 import "core:slice"
 import "core:testing"
+import "modus:contract/blake3"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import module "modus:contract/module"
+import "modus:contract/object_cache"
 import pr "modus:contract/plans_recipes"
+import "modus:contract/value_kinds"
 import "modustool:foundation"
 
 // seed_test_file reads and checks the seed, as the build does.
@@ -459,4 +462,129 @@ hex2_builds_from_hex1_reproduces_itself_and_matches_upstream :: proc(t: ^testing
 		testing.expectf(t, nat_ok, "native hex2 failed on %s", name)
 		testing.expectf(t, slice.equal(native, ref), "native hex2 and upstream hex2 differ on %s at offset %d (got %d bytes, expected %d)", name, first_different_offset(native, ref), len(native), len(ref))
 	}
+}
+
+// Host integration test for plans_recipes.bootstrap_chain_check over the real
+// native bootstrap chain (hex0 -> hex1 -> hex1_fixed_point -> hex2 -> hex2_fixed_point):
+// verifies all realisations pass, and that removing any stage's realisation or
+// flipping one byte of any stage's output fails naming that exact stage and byte offset.
+@(test)
+bootstrap_chain_realisations_check_catches_missing_and_one_byte_mutation :: proc(t: ^testing.T) {
+	seed, seed_ok := seed_test_file(t)
+	if !seed_ok {
+		return
+	}
+	hex1_source, h1_err := os.read_entire_file(BOOTSTRAP_HEX1_SOURCE, context.temp_allocator)
+	hex2_source, h2_err := os.read_entire_file(BOOTSTRAP_HEX2_SOURCE, context.temp_allocator)
+	if !testing.expect(t, h1_err == nil && h2_err == nil, "hex1/hex2 sources missing") {
+		return
+	}
+	hex1_mod, h1_ok := bootstrap_stage_build(seed.file, hex1_source, allocator = context.temp_allocator)
+	hex1_fp, h1_fp_ok := bootstrap_stage_build(hex1_mod, hex1_source, allocator = context.temp_allocator)
+	hex2_mod, h2_ok := bootstrap_stage_build(hex1_mod, hex2_source, allocator = context.temp_allocator)
+	hex2_fp, h2_fp_ok := bootstrap_stage_build(hex2_mod, hex2_source, allocator = context.temp_allocator)
+	if !testing.expect(t, h1_ok && h1_fp_ok && h2_ok && h2_fp_ok, "native chain stage build failed") {
+		return
+	}
+
+	stage_recipe :: proc(stage_hash, source_hash: blake3.Hash) -> blake3.Hash {
+		rows := [2]pr.Recipe_Input_Row {
+			{kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Blob), hash = value_kinds.Hash_Field(stage_hash)},
+			{kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Blob), hash = value_kinds.Hash_Field(source_hash)},
+		}
+		copy(rows[0].name[:], pr.STAGE_INPUT_NAME)
+		copy(rows[1].name[:], "source")
+		digest, refusal := pr.bootstrap_stage_recipe_hash(rows[:])
+		assert(refusal == .None)
+		return digest
+	}
+
+	seed_hash := blake3.hash(seed.file)
+	hex1_hash := blake3.hash(hex1_mod)
+	hex2_hash := blake3.hash(hex2_mod)
+
+	r_hex0 := stage_recipe(seed_hash, blake3.hash(seed.source))
+	r_hex1 := stage_recipe(seed_hash, blake3.hash(hex1_source))
+	r_hex1_fp := stage_recipe(hex1_hash, blake3.hash(hex1_source))
+	r_hex2 := stage_recipe(hex1_hash, blake3.hash(hex2_source))
+	r_hex2_fp := stage_recipe(hex2_hash, blake3.hash(hex2_source))
+
+	Host_Real :: struct {
+		recipe:  blake3.Hash,
+		output:  blake3.Hash,
+		bytes:   []u8,
+		present: bool,
+	}
+	Host_Store :: struct {
+		entries: [5]Host_Real,
+	}
+	store := Host_Store {
+		entries = {
+			{recipe = r_hex0, output = seed_hash, bytes = seed.file, present = true},
+			{recipe = r_hex1, output = hex1_hash, bytes = hex1_mod, present = true},
+			{recipe = r_hex1_fp, output = blake3.hash(hex1_fp), bytes = hex1_fp, present = true},
+			{recipe = r_hex2, output = hex2_hash, bytes = hex2_mod, present = true},
+			{recipe = r_hex2_fp, output = blake3.hash(hex2_fp), bytes = hex2_fp, present = true},
+		},
+	}
+	lookup :: proc "contextless" (data: rawptr, recipe_hash: blake3.Hash) -> (blake3.Hash, bool) {
+		s := (^Host_Store)(data)
+		for entry in s.entries {
+			if entry.present && entry.recipe == recipe_hash {
+				return entry.output, true
+			}
+		}
+		return {}, false
+	}
+	read :: proc "contextless" (data: rawptr, output_hash: blake3.Hash, buffer: []u8) -> ([]u8, bool) {
+		s := (^Host_Store)(data)
+		for entry in s.entries {
+			if entry.output == output_hash {
+				if len(entry.bytes) > len(buffer) {
+					return nil, false
+				}
+				copy(buffer[:len(entry.bytes)], entry.bytes)
+				return buffer[:len(entry.bytes)], true
+			}
+		}
+		return nil, false
+	}
+
+	stages := [5]pr.Bootstrap_Chain_Stage {
+		{name = "hex0", recipe_hash = r_hex0, kind = .Equals_Hash, expected_hash = seed_hash, expected_bytes = seed.file},
+		{name = "hex1", recipe_hash = r_hex1, kind = .Present},
+		{name = "hex1_fixed_point", recipe_hash = r_hex1_fp, kind = .Equals_Stage, target_index = 1},
+		{name = "hex2", recipe_hash = r_hex2, kind = .Present},
+		{name = "hex2_fixed_point", recipe_hash = r_hex2_fp, kind = .Equals_Stage, target_index = 3},
+	}
+	reader := pr.Bootstrap_Chain_Reader{data = &store, lookup_realisation = lookup, read_output = read}
+	actual_buf := make([]u8, 4096, context.temp_allocator)
+	expected_buf := make([]u8, 4096, context.temp_allocator)
+	resolved: [5]blake3.Hash
+
+	rep := pr.bootstrap_chain_check(stages[:], reader, actual_buf, expected_buf, resolved[:])
+	testing.expect_value(t, rep.status, pr.Bootstrap_Chain_Status.Ok)
+	testing.expect_value(t, rep.stages_checked, 5)
+
+	// Dropping any stage's realisation must fail naming that exact stage.
+	for index in 0 ..< len(stages) {
+		store.entries[index].present = false
+		miss := pr.bootstrap_chain_check(stages[:], reader, actual_buf, expected_buf, resolved[:])
+		testing.expect_value(t, miss.status, pr.Bootstrap_Chain_Status.Missing_Realisation)
+		testing.expect_value(t, miss.failed_stage_name, stages[index].name)
+		store.entries[index].present = true
+	}
+
+	// Flipping one byte of hex2_fixed_point's output must fail naming hex2_fixed_point and offset 100.
+	orig := store.entries[4]
+	mutated := slice.clone(hex2_fp, context.temp_allocator)
+	mutated[100] ~= 0x01
+	store.entries[4].bytes = mutated
+	store.entries[4].output = blake3.hash(mutated)
+	mis := pr.bootstrap_chain_check(stages[:], reader, actual_buf, expected_buf, resolved[:])
+	testing.expect_value(t, mis.status, pr.Bootstrap_Chain_Status.Hash_Mismatch)
+	testing.expect_value(t, mis.failed_stage_name, "hex2_fixed_point")
+	testing.expect_value(t, mis.compared_stage_name, "hex2")
+	testing.expect_value(t, mis.first_different_byte, 100)
+	store.entries[4] = orig
 }

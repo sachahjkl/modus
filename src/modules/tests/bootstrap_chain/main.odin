@@ -61,7 +61,10 @@ register_export: u32
 build_export: u32
 put_memory_export: u32
 realisations_export: u32
+cache_lookup_export: u32
 read_output_export: u32
+chain_actual_buffer: [16384]u8
+chain_expected_buffer: [16384]u8
 
 @(private = "file")
 wrong :: proc "contextless" (text: string, value: u64) -> ! {
@@ -258,9 +261,10 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	build_export = module.export_find(recipes_file, "build")
 	put_memory_export = module.export_find(recipes_file, "put_memory")
 	realisations_export = module.export_find(recipes_file, "realisations")
+	cache_lookup_export = module.export_find(recipes_file, "cache_lookup")
 	read_output_export = module.export_find(recipes_file, "read_output")
-	if register_export == 0 || build_export == 0 || put_memory_export == 0 || realisations_export == 0 || read_output_export == 0 {
-		wrong("recipes has no export register, build, put_memory, realisations or read_output", 0)
+	if register_export == 0 || build_export == 0 || put_memory_export == 0 || realisations_export == 0 || cache_lookup_export == 0 || read_output_export == 0 {
+		wrong("recipes has no export register, build, put_memory, realisations, cache_lookup or read_output", 0)
 	}
 	system.ready()
 
@@ -291,30 +295,79 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 
 	// 3. The seed reads the text of hex1 of stage0-posix as upstream does.
-	hex1_upstream := built("hex1 of stage0-posix", register(.Blob, {{"source", .Blob, hex1_upstream_text}, {pr.STAGE_INPUT_NAME, .Blob, seed_hash}}), .Build_Only, .Built_Locally)
+	hex1_upstream_recipe := register(.Blob, {{"source", .Blob, hex1_upstream_text}, {pr.STAGE_INPUT_NAME, .Blob, seed_hash}})
+	hex1_upstream := built("hex1 of stage0-posix", hex1_upstream_recipe, .Build_Only, .Built_Locally)
 	system.log_fact(.Info, Stage_Output{size = output_size(hex1_upstream), hash = value_kinds.Hash_Field(hex1_upstream)}, "hex0 gives the hex1 of stage0-posix")
 
 	// 4. Native chain on modus: hex0 -> hex1 -> hex1 (fixed point) -> hex2 -> hex2 (fixed point).
-	hex1_mod := built("hex0 builds hex1", register(.Blob, {{"source", .Blob, hex1_source}, {pr.STAGE_INPUT_NAME, .Blob, seed_hash}}), .Build_Only, .Built_Locally)
-	hex1_fp := built("hex1 fixed point", register(.Blob, {{"source", .Blob, hex1_source}, {pr.STAGE_INPUT_NAME, .Blob, hex1_mod}}), .Build_Only, .Built_Locally)
+	hex1_recipe := register(.Blob, {{"source", .Blob, hex1_source}, {pr.STAGE_INPUT_NAME, .Blob, seed_hash}})
+	hex1_mod := built("hex0 builds hex1", hex1_recipe, .Build_Only, .Built_Locally)
+	hex1_fp_recipe := register(.Blob, {{"source", .Blob, hex1_source}, {pr.STAGE_INPUT_NAME, .Blob, hex1_mod}})
+	hex1_fp := built("hex1 fixed point", hex1_fp_recipe, .Build_Only, .Built_Locally)
 	if hex1_fp != hex1_mod {
 		wrong("hex1 did not reproduce itself on modus", 0)
 	}
 	system.log_fact(.Info, Stage_Output{size = output_size(hex1_mod), hash = value_kinds.Hash_Field(hex1_mod)}, "hex0 gives hex1")
 
-	hex2_mod := built("hex1 builds hex2", register(.Blob, {{"source", .Blob, hex2_source}, {pr.STAGE_INPUT_NAME, .Blob, hex1_mod}}), .Build_Only, .Built_Locally)
-	hex2_fp := built("hex2 fixed point", register(.Blob, {{"source", .Blob, hex2_source}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}}), .Build_Only, .Built_Locally)
+	hex2_recipe := register(.Blob, {{"source", .Blob, hex2_source}, {pr.STAGE_INPUT_NAME, .Blob, hex1_mod}})
+	hex2_mod := built("hex1 builds hex2", hex2_recipe, .Build_Only, .Built_Locally)
+	hex2_fp_recipe := register(.Blob, {{"source", .Blob, hex2_source}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
+	hex2_fp := built("hex2 fixed point", hex2_fp_recipe, .Build_Only, .Built_Locally)
 	if hex2_fp != hex2_mod {
 		wrong("hex2 did not reproduce itself on modus", 0)
 	}
 	system.log_fact(.Info, Stage_Output{size = output_size(hex2_mod), hash = value_kinds.Hash_Field(hex2_mod)}, "hex1 gives hex2")
 
 	// 5. Native hex2 joins two inputs in name order (00_elf + 01_m0) and gives upstream M0.
-	m0_upstream := built("hex2 gives M0 of stage0-posix", register(.Blob, {{"00_elf", .Blob, elf_header}, {"01_m0", .Blob, m0_text}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}}), .Build_Only, .Built_Locally)
+	m0_upstream_recipe := register(.Blob, {{"00_elf", .Blob, elf_header}, {"01_m0", .Blob, m0_text}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
+	m0_upstream := built("hex2 gives M0 of stage0-posix", m0_upstream_recipe, .Build_Only, .Built_Locally)
 	system.log_fact(.Info, Stage_Output{size = output_size(m0_upstream), hash = value_kinds.Hash_Field(m0_upstream)}, "hex2 gives the M0 of stage0-posix")
 
 	// 6. Native hex2 refuses an undefined label with an error record, leaving no realisation.
 	refused_as_asked("a hex2 text with an undefined label", register(.Blob, {{"source", .Blob, bad_label_text}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}}), .Builder_Failed)
+
+	// 7. Check the whole native chain from its realisations in recipes, then
+	// verify that a missing realisation and a one-byte mismatch both fail naming the stage.
+	chain_stages := [?]pr.Bootstrap_Chain_Stage {
+		{name = "hex0", recipe_hash = itself, kind = .Equals_Hash, expected_hash = seed_hash, expected_bytes = seed_file},
+		{name = "hex1_upstream", recipe_hash = hex1_upstream_recipe, kind = .Present},
+		{name = "hex1", recipe_hash = hex1_recipe, kind = .Present},
+		{name = "hex1_fixed_point", recipe_hash = hex1_fp_recipe, kind = .Equals_Stage, target_index = 2},
+		{name = "hex2", recipe_hash = hex2_recipe, kind = .Present},
+		{name = "hex2_fixed_point", recipe_hash = hex2_fp_recipe, kind = .Equals_Stage, target_index = 4},
+		{name = "m0_upstream", recipe_hash = m0_upstream_recipe, kind = .Present},
+	}
+	chain_reader := pr.Bootstrap_Chain_Reader{lookup_realisation = chain_lookup_realisation, read_output = chain_read_output}
+	resolved_hashes: [len(chain_stages)]blake3.Hash
+	chain_report := pr.bootstrap_chain_check(chain_stages[:], chain_reader, chain_actual_buffer[:], chain_expected_buffer[:], resolved_hashes[:])
+	if chain_report.status != .Ok || chain_report.stages_checked != len(chain_stages) {
+		wrong("bootstrap chain check from realisations failed; status", u64(chain_report.status))
+	}
+	system.log_fact(.Info, Chain_Checked{stages = u64(chain_report.stages_checked)})
+
+	missing_recipe := blake3.hash(transmute([]u8)string("unbuilt bootstrap stage"))
+	missing_stages := [1]pr.Bootstrap_Chain_Stage{{name = "unbuilt_stage", recipe_hash = missing_recipe, kind = .Present}}
+	missing_resolved: [1]blake3.Hash
+	missing_report := pr.bootstrap_chain_check(missing_stages[:], chain_reader, chain_actual_buffer[:], chain_expected_buffer[:], missing_resolved[:])
+	if missing_report.status != .Missing_Realisation || missing_report.failed_stage_name != "unbuilt_stage" {
+		wrong("bootstrap chain check did not catch missing realisation; status", u64(missing_report.status))
+	}
+
+	if len(seed_file) > len(chain_expected_buffer) || len(seed_file) <= 10 {
+		wrong("seed size out of bounds for one-byte mismatch check", u64(len(seed_file)))
+	}
+	copy(chain_expected_buffer[:len(seed_file)], seed_file)
+	chain_expected_buffer[10] ~= 0x01
+	mutated_seed := chain_expected_buffer[:len(seed_file)]
+	mutated_stages := [1]pr.Bootstrap_Chain_Stage{
+		{name = "hex0", recipe_hash = itself, kind = .Equals_Hash, expected_hash = blake3.hash(mutated_seed), expected_bytes = mutated_seed},
+	}
+	mutated_resolved: [1]blake3.Hash
+	mutated_report := pr.bootstrap_chain_check(mutated_stages[:], chain_reader, chain_actual_buffer[:], nil, mutated_resolved[:])
+	if mutated_report.status != .Hash_Mismatch || mutated_report.failed_stage_name != "hex0" || mutated_report.first_different_byte != 10 {
+		wrong("bootstrap chain check did not catch one-byte mismatch; status", u64(mutated_report.status))
+	}
+	system.log_fact(.Info, Chain_Faults_Caught{missing_status = u64(missing_report.status), mismatch_offset = u64(mutated_report.first_different_byte)})
 
 	system.call_connection_end(&connection)
 	storage.close(&store_client)
@@ -361,4 +414,55 @@ output_size :: proc "contextless" (output: blake3.Hash) -> u64 {
 		pages = (u64(error.limit) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
 	}
 	wrong("recipes.read_output refused an output twice", 0)
+}
+
+@(private = "file")
+chain_lookup_realisation :: proc "contextless" (_: rawptr, recipe_hash: blake3.Hash) -> (output_hash: blake3.Hash, found: bool) {
+	reference := pr.Recipe_Reference{recipe_hash = value_kinds.Hash_Field(recipe_hash)}
+	arguments := [1]isolated.Argument{{record = ([^]u8)(&reference)[:size_of(reference)]}}
+	rows: [1]pr.Realisation_Row
+	error: errors.Error_Record
+	count, outcome := system.call_isolated(&connection, recipes_file, cache_lookup_export, arguments[:], &error, false, ([^]u8)(&rows[0])[:size_of(rows)])
+	if outcome != .Succeeded || count != 1 {
+		return {}, false
+	}
+	return blake3.Hash(rows[0].output_hash), true
+}
+
+@(private = "file")
+chain_read_output :: proc "contextless" (_: rawptr, output_hash: blake3.Hash, buffer: []u8) -> (bytes: []u8, ok: bool) {
+	hex_digits := "0123456789abcdef"
+	digits: [2 * blake3.HASH_SIZE]u8
+	for value, index in output_hash {
+		digits[2 * index] = hex_digits[value >> 4]
+		digits[2 * index + 1] = hex_digits[value & 0x0f]
+	}
+	pages := u64(1)
+	for attempt in 0 ..< 2 {
+		memory, create_status := system.memory_create(pages)
+		if create_status != .Succeeded {
+			return nil, false
+		}
+		defer system.close(memory)
+		arguments := [3]isolated.Argument{{table = {records = digits[:], count = len(digits)}}, {text = nil}, {integer = u64(memory)}}
+		error: errors.Error_Record
+		size, outcome := system.call_isolated(&connection, recipes_file, read_output_export, arguments[:], &error)
+		if outcome == .Succeeded {
+			if size <= 0 || u64(size) > pages * system.PAGE_SIZE || int(size) > len(buffer) {
+				return nil, false
+			}
+			address, map_status := system.memory_map(memory, {})
+			if map_status != .Succeeded {
+				return nil, false
+			}
+			defer system.memory_unmap(address)
+			copy(buffer[:size], ([^]u8)(address)[:size])
+			return buffer[:size], true
+		}
+		if attempt == 1 || error.kind != i64(errors.Kind.Too_Small) || error.limit <= 0 {
+			return nil, false
+		}
+		pages = (u64(error.limit) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+	}
+	return nil, false
 }

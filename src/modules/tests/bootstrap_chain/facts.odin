@@ -29,6 +29,19 @@ Stage_Output :: struct {
 	what: value_kinds.Text_View,
 }
 
+// Every stage of the chain passed the realisation check.
+@(log_fact = "bootstrap_chain: checked {stages} stages from their realisations")
+Chain_Checked :: struct {
+	stages: u64,
+}
+
+// Both injected faults (missing realisation and one-byte mismatch) were caught.
+@(log_fact = "bootstrap_chain: caught missing realisation ({missing_status}) and one-byte mismatch at offset {mismatch_offset}")
+Chain_Faults_Caught :: struct {
+	missing_status:  u64,
+	mismatch_offset: u64,
+}
+
 // Each check passed.
 @(log_fact = "bootstrap_chain: each stage gave the bytes of the host")
 Done :: struct {}
