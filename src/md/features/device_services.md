@@ -86,6 +86,57 @@ USB adds one level. The device service of the xHCI controller owns the controlle
 | A Linux driver loaded into a process of the system, with a layer of its kernel interface | It brings the kernel interface of Linux into the system. A whole Linux in a driver domain keeps that interface inside the guest |
 | One USB device service for every USB device | A fault in the code of one class reaches the devices of every class |
 
+## The kernel-to-driver capability boundary
+
+Over existing `Device_Create`, `Memory_Physical`, `Write_Combining`, and IOMMU primitives, four capabilities close the remaining real-hardware gaps:
+
+1. **Page-granularity BAR sub-range grants.** A BAR that holds both device registers and the MSI-X table or PBA is mapped to the device service with the MSI-X table and PBA pages excluded. Real NVMe, NIC, and GPU controllers sharing BAR0 with MSI-X then run without allowing the driver to forge interrupt vectors.
+2. **Hardware IOMMU group as the atomic isolation boundary.** The kernel models the hardware IOMMU group (not only an individual PCIe bus/device/function) as the isolation boundary:
+   - Devices in dedicated IOMMU groups each receive an isolated IOMMU domain and a dedicated user-space device service principal.
+   - Devices that share one hardware IOMMU group (for example behind a chipset switch that lacks ACS isolation) cannot be isolated from each other by DMA hardware. An explicit `Iommu_Group` capability grant records that constraint: either one combined chipset device service owns the group, or policy explicitly grants sibling principals shared membership in that group with shared trust recorded in policy and never silently faked.
+3. **Strict teardown and Function-Level Reset (FLR).** On stop, crash, or live revocation, the root service clears PCI Bus Master, the kernel tears down the IOMMU domain, and the root service runs PCI Function-Level Reset (FLR) before freeing DMA memory or re-arming. Repeated failures apply bounded restart backoff.
+4. **Hard gate for disk device services.** Zero third-party or disk device services start unless an active IOMMU unit covers the device's IOMMU group.
+
+## Principal device grants and live revocation
+
+A principal declares a device binding (`Device_Grant`) in its plan or through the `grants` window:
+
+- Matches PCI identity `(vendor, device, class, subclass, revision)` with an optional bus-location pin.
+- Binds that identity to a module BLAKE3 hash (from `module_files` or a lexicon) and read-only firmware blob hashes passed in `Context`.
+- Every active `Device_Grant` is visible and revocable in `grants`. Live revocation clears Bus Master, tears down the IOMMU domain, runs FLR, and stops the device service immediately.
+
+## Pure state-machine driver architecture and verification harness
+
+Every real-hardware device service splits cleanly into two layers:
+
+1. **Pure freestanding hardware state machine.** Holds structured register offsets, bitfields, command/completion descriptor rings, error handling, and reset logic over abstract `Register_IO` and `DMA` interfaces with zero syscalls, housed in dedicated driver packages under `src/library`.
+2. **Thin Modus capability and class-ring adapter.** Maps the BAR sub-ranges, binds interrupts, declares DMA buffers via `Memory_Physical`, and bridges the pure state machine onto its class protocol (`block`, `frame`, `input`, `timed_stream`, `display`, `usb`, `gpu`).
+
+This split enables a repeatable verification harness for every driver port:
+
+- **Host fuzzing and fault-injection replay** directly over the pure state machine: malformed completion entries, `0xFFFF_FFFF` surprise-unplug register reads, timeouts, and reset sequences.
+- **QEMU emulated hardware suites** (`nvme`, `xhci`, `igb`/`e1000e`, `virtio-gpu`) run with `-trace` and strict zero-IOMMU-fault assertions.
+
+## First bare-metal target: `house-desktop`
+
+Following Property 7 (fixed hardware first), the first real-hardware target profile is `house-desktop`:
+
+- **Processor:** AMD Ryzen 7 5800X 8-Core Processor (16 threads, `AuthenticAMD`, Matisse/Vermeer).
+- **IOMMU:** AMD-Vi `00:00.2` AMD Starship/Matisse IOMMU `[1022:1481]`.
+- **Clean isolated IOMMU groups** (each device runs in its own IOMMU domain):
+  - **Group 14:** `01:00.0` Samsung NVMe SSD Controller SM981/PM981/PM983 `[144d:a808]`.
+  - **Group 16:** `0b:00.0` NVIDIA GeForce RTX 4070 SUPER (AD104) `[10de:2783]` + `0b:00.1` AD104 HD Audio `[10de:22bc]`.
+  - **Group 20:** `0d:00.3` AMD Matisse USB 3.0 xHCI Host Controller `[1022:149c]`.
+  - **Group 21:** `0d:00.4` AMD Starship/Matisse HD Audio `[1022:1487]`.
+- **Shared chipset IOMMU group** (AMD 500 Series Chipset switch `02:00.2` lacks ACS isolation, placing all chipset-attached devices in one IOMMU group):
+  - **Group 15:** `02:00.0` AMD 500 Series Chipset USB 3.1 xHCI `[1022:43ee]`, `02:00.1` AMD 500 Series Chipset SATA `[1022:43eb]`, `06:00.0` MediaTek MT7927 Wi-Fi 7 `[14c3:7927]`, `08:00.0` MAXIO MAP1202 NVMe SSD `[1e4b:1202]`, and `0a:00.0` Intel I225-V 2.5GbE Ethernet `[8086:15f3]` (rev 03).
+
+### Rollout order for `house-desktop`
+
+1. **Stage 1 (isolated groups and open specs):** AMD-Vi (`1022:1481`) enablement, then Samsung NVMe (`144d:a808`, Group 14), then AMD CPU USB 3.0 xHCI (`1022:149c`, Group 20) with per-USB-device endpoint handles.
+2. **Stage 2 (shared chipset Group 15):** explicit `Iommu_Group` grant covering Intel I225-V Ethernet (`8086:15f3`) and MAXIO MAP1202 NVMe (`1e4b:1202`).
+3. **Stage 3 (complex and firmware-heavy devices):** RTX 4070 SUPER (`10de:2783`, Group 16 — UEFI GOP framebuffer and `display` class protocol first, then either an open-gpu-kernel-modules/GSP user-space port or the IOMMU Linux driver domain of [gpu_access.md](gpu_access.md)) and MediaTek MT7927 Wi-Fi 7 (`14c3:7927`, Group 15, via driver domain without pulling Linux kernel ABIs into Modus).
+
 ## The open points
 
 - **The table of identities.** Its format, its place in the system description, and the rule for one identity that two modules serve.
