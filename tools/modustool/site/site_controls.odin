@@ -60,6 +60,8 @@ site_controls := [?]Site_Control {
 	{name = "a stage of the line of time of the start", selector = ".boot-stage-row", form = .Row},
 	{name = "the run button of an embedded guide console", selector = ".guide-console-bar button", form = .Button, current = ".guide-console-bar button[aria-expanded=\"true\"]"},
 	{name = "the link to open the full Web Console from a guide", selector = ".guide-console-bar a", form = .Button},
+	{name = "the copy prompt button of the Lex agent section", selector = ".lex-agent-copy", form = .Button},
+	{name = "the SKILL.md link of the Lex agent section", selector = ".lex-agent-link", form = .Button},
 }
 
 // The colors of the states of a button in one form of the page.

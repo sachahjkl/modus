@@ -92,7 +92,7 @@ free_frames + stacked == (machine_total_pages - root.sub_used) + reserved_pages 
 - Elastic budgets (`limit > reserved`) run at full memory speed on all succeeding commits and all commits inside `reserved`. The per-budget refusal cooldown (`ELASTIC_REFUSAL_COOLDOWN_MS`, 1000 ms) latches only when an elastic spend fails due to shared-pool exhaustion, bounding the cross-budget observation rate to one bit per second while never stalling legitimate growth.
 - Refusals on shared-pool exhaustion report zero ancestor or sibling amounts in `Error_Record`.
 
-## Root hierarchy: three budget profiles
+## The chosen form
 
 `root` organizes process budgets into three clear profiles under the root budget (`reserved = 0`, `limit = machine_total_pages`):
 
@@ -108,16 +108,35 @@ free_frames + stacked == (machine_total_pages - root.sub_used) + reserved_pages 
    - `root` creates one `apps` container budget under the root budget with `reserved = 0` and `limit = machine_total_pages - system_headroom`.
    - `system_headroom` is plan-configurable (default 20% of machine pages, with a minimum floor that guarantees `unlock`, `console`, `monitor`, and `debugger` start on a 1 GiB machine).
    - Each application, demonstration, or disk process receives `reserved = load_floor` and `limit = min(apps.limit, policy_limit)`.
-   - The `disk_processes` container budget and per-principal session budgets use `reserved = 0` and a bounded `limit`, locking zero pages while idle and removing the close-and-recreate-when-idle path.
 
-**`Screen_Budget`.** `Root_Command.Screen_Budget` remains for cross-process compositor and `remote_display` display surfaces because those surfaces belong to the display owner and are replaced atomically on screen resize.
+### The pages of the class are a ceiling
+
+The `disk_processes` container budget and per-principal session budgets use `reserved = 0` and a bounded `limit`, locking zero pages while idle and removing the close-and-recreate-when-idle path.
+
+### The size, part by part
+
+Plan rows set per-module elastic ceilings (`pages` or `share_parts` of machine RAM, `processor`, `log_records`, `screen_pages`, or `budget_strict = 1`), and principal 0's `system_headroom_parts` sizes the `apps` container ceiling live via `Budget_Update`. `Root_Command.Screen_Budget` remains for cross-process compositor and `remote_display` display surfaces because those surfaces belong to the display owner and are replaced atomically on screen resize.
 
 **Removed mechanisms.** The root-ring `Budget_Grow` command, its budget-growth policy package and root handler, unbounded start options (`Start_Budget_Option.Unbounded`, `Budget_Size_Kind.unbounded`, `start(name, "unbounded")`), growth reserve/period plan fields, and desktop Shift+Enter unbounded start are removed completely. Every elastic budget grows directly through `Memory_Commit` and shrinks directly through `Memory_Decommit`.
 
-## Two-tier module floor
+## The floor of a start
 
-- **System modules (`src/modules/system/*`).** Keep the full counted `Floor` (module, load, threads, window, screen, `MODULE_START_OBJECTS`, `PACKAGE_START_OBJECTS`, `MODULE_START_BUDGETS`, children, wiring, and given object page tables), the `system.ready()` peak check (`Budget_Peak_At_Ready` and `Budget_Floor_Passed`), and the build-time proof that the default start list boots inside a 1 GiB machine.
+### The floor is counted whole
+
+- **System modules (`src/modules/system/*`).** Keep the full counted `Floor` (module, load, threads, window, screen, `MODULE_START_OBJECTS`, `PACKAGE_START_OBJECTS`, `MODULE_START_BUDGETS`, children, wiring, and given object page tables) and the build-time proof that the default start list boots inside a 1 GiB machine.
 - **Applications, demonstrations, tests, and disk modules.** Use a mechanical load floor computed from the binary (module segments, initial stack, context page, own log ring, and load page tables). `MODULE_START_OBJECTS`, `PACKAGE_START_OBJECTS`, and `system.ready()` peak checks are optional for non-system modules because their working memory grows elastically above `reserved = load_floor`.
+
+### The sum first
+
+Before the start policy launches the first row, `root` sums the start floors of every row in the start list and keeps the system headroom and unstarted-row reserves so start order never starves a later system service.
+
+### The first state of work
+
+Each started module reports readiness on its ready ring (`system.ready()`). For Tier 1 system modules (`src/modules/system/*`), `root` compares the kernel peak against the start floor and logs `Budget_Peak_At_Ready` (plus `Budget_Floor_Passed` if peak exceeds floor).
+
+### The peak of a budget
+
+The kernel tracks `node.peak_used = max(peak_used, own + child_charge)` in `budget_tree` and exposes it through `Budget_Read(.Page_Bounds)` and `Process_Report.budget_peak_pages`.
 
 ## Synchronous purgeable memory (Layer 3)
 

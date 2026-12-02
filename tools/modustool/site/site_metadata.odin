@@ -803,6 +803,7 @@ site_language_model_index :: proc(site: ^Site) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&b, "# %s\n\n> %s\n\n", SITE_SYSTEM_NAME, site_plain_text(site.readme.lead))
 	fmt.sbprintf(&b, "The documentation of %s, generated from the repository %s at the release %s.\n", SITE_SYSTEM_NAME, checks.REPOSITORY_ADDRESS, site.release)
+	fmt.sbprintf(&b, "\n## Agent skills\n\n- [Lex SKILL.md](%s): Concise reference for AI agents writing, formatting, linting, and evaluating Lex expressions and `.lex` files.\n", site_lex_skill_url(site.address))
 	line :: proc(site: ^Site, b: ^strings.Builder, page: Site_Page) {
 		address := site_feed_page_address(site, page.path)
 		fmt.sbprintf(b, "- [%s](%s): %s\n", page.title, address, page.description)

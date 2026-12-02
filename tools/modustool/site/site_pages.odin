@@ -400,7 +400,21 @@ site_guides_add :: proc(site: ^Site) -> bool {
 		b := strings.builder_make(context.temp_allocator)
 		// The headings of the guide are in the list "On this page" of the frame.
 		strings.write_string(&b, "<article class=\"prose\">\n")
-		strings.write_string(&b, strings.to_string(renderer.builder))
+		rendered_html := strings.to_string(renderer.builder)
+		if guide.source == SITE_LEX_GUIDE_SOURCE {
+			if h1_end := strings.index(rendered_html, "</h1>"); h1_end >= 0 {
+				split := h1_end + len("</h1>")
+				strings.write_string(&b, rendered_html[:split])
+				strings.write_byte(&b, '\n')
+				strings.write_string(&b, site_lex_agent_section_html(site, guide.path))
+				strings.write_string(&b, rendered_html[split:])
+			} else {
+				strings.write_string(&b, site_lex_agent_section_html(site, guide.path))
+				strings.write_string(&b, rendered_html)
+			}
+		} else {
+			strings.write_string(&b, rendered_html)
+		}
 		strings.write_string(&b, "</article>\n<nav class=\"neighbours\" aria-label=\"Other guides\">\n")
 		if index > 0 {
 			previous := site.guides[index - 1]
@@ -419,7 +433,7 @@ site_guides_add :: proc(site: ^Site) -> bool {
 		if description == "" {
 			description = site_description_cut(strings.concatenate({"The guide \"", guide.title, "\" of ", SITE_SYSTEM_NAME, "."}, context.temp_allocator))
 		}
-		guide_script: string = renderer.has_guide_console ? SITE_GUIDE_CONSOLE_SCRIPT : ""
+		guide_script: string = (renderer.has_guide_console || guide.source == SITE_LEX_GUIDE_SOURCE) ? SITE_GUIDE_CONSOLE_SCRIPT : ""
 		site_page_add(site, Site_Page{path = guide.path, title = guide.title, description = description, section = .Guides, crumbs = site_crumbs(.Guides), body = strings.to_string(b), sources = site_sources(guide.source), layout = .Documentation, script = guide_script})
 	}
 

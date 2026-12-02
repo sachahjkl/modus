@@ -772,6 +772,7 @@ site_build :: proc(address: string, commands: []foundation.Command) -> bool {
 	manifest := site_manifest(&site)
 	site_write_file(&site, SITE_MANIFEST, transmute([]u8)manifest) or_return
 	site_write_file(&site, SITE_LANGUAGE_MODEL_INDEX, transmute([]u8)site_language_model_index(&site)) or_return
+	site_write_file(&site, SITE_LEX_SKILL_FILE, transmute([]u8)site_lex_skill_markdown(site.address)) or_return
 
 	// The copies: the pictures of the machine and of the guides, the icons,
 	// and the films of the news, which are written as they are.

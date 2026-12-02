@@ -282,6 +282,46 @@ site_guide_console_script :: proc() -> string {
 // console.image lazily on first click; zero external dependencies.
 (function () {
   "use strict";
+  var copyButtons = document.querySelectorAll("[data-copy-prompt]");
+  for (var c = 0; c < copyButtons.length; c += 1) {
+    (function (btn) {
+      var idleLabel = btn.textContent || "Copy";
+      var timer = 0;
+      function markCopied() {
+        btn.textContent = "Copied";
+        if (timer) {
+          window.clearTimeout(timer);
+        }
+        timer = window.setTimeout(function () {
+          btn.textContent = idleLabel;
+          timer = 0;
+        }, 1500);
+      }
+      btn.addEventListener("click", function () {
+        var text = btn.getAttribute("data-copy-prompt") || "";
+        if (!text) {
+          return;
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(markCopied, function () {});
+          return;
+        }
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand("copy");
+          markCopied();
+        } catch (_err) {}
+        document.body.removeChild(ta);
+      });
+    })(copyButtons[c]);
+  }
+
   var widgets = document.querySelectorAll(".guide-console[data-console-lines]");
   if (!widgets.length) {
     return;
