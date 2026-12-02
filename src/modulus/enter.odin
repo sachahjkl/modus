@@ -6,6 +6,7 @@ import "modus:contract/errors"
 import "modus:contract/ring"
 import "base:intrinsics"
 import op "modus:contract/operation"
+import "modulus:budget_tree"
 import "modulus:slot_set"
 import "modus:contract/text_encoding"
 import "modus:contract/value_kinds"
@@ -905,7 +906,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 	case .Budget_Create:
 		require_control() or_return
 		from := handle_find(process, v[0], .Budget, {.Spend}) or_return
-		created := budget_create(from.object, {pages = v[1], processes = v[2], threads = v[3], processor = v[4], log_records = v[5]}) or_return
+		created := budget_create(from.object, {pages = v[1], processes = v[2], threads = v[3], processor = v[4], log_records = v[5], limit_pages = v[6]}) or_return
 		handle := handle_insert(process, {kind = .Budget, rights = RIGHTS_BUDGET, object = created})
 		if handle == 0 {
 			budgets[created].references = 1
@@ -927,17 +928,41 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		return .Succeeded
 
 	case .Budget_Read:
+		kind, kind_known := enum_word.member_of_word(op.Budget_Read_Kind, v[1])
+		if !kind_known {
+			return .Argument_Refused
+		}
 		slot := handle_find(process, v[0], .Budget, {.Read}) or_return
-		amounts := budgets[slot.object].amounts
-		results[0] = amounts.pages
-		results[1] = amounts.processes
-		results[2] = amounts.threads
-		results[3] = amounts.processor
-		results[4] = amounts.log_records
-		// A Process_Flag.No_Clock process cannot read elapsed CPU time.
-		results[5] = process.no_clock ? 0 : microseconds(budgets[slot.object].spent_total)
-		results[6] = budgets[slot.object].refused
+		switch kind {
+		case .Amounts:
+			budget := &budgets[slot.object]
+			lock_take(&frame_lock, .Frame)
+			results[0] = budget_tree.available_own(&budget_page_nodes[slot.object])
+			lock_free(&frame_lock, .Frame)
+			results[1] = budget.amounts.processes
+			results[2] = budget.amounts.threads
+			results[3] = budget.amounts.processor
+			results[4] = budget.amounts.log_records
+			// A Process_Flag.No_Clock process cannot read elapsed CPU time.
+			results[5] = process.no_clock ? 0 : microseconds(budget.spent_total)
+			results[6] = budget.refused
+		case .Page_Bounds:
+			lock_take(&frame_lock, .Frame)
+			node := budget_page_nodes[slot.object]
+			lock_free(&frame_lock, .Frame)
+			results[0] = node.reserved
+			results[1] = node.limit
+			results[2] = node.own
+			results[3] = node.sub_used
+			results[4] = node.charge
+			results[5] = node.peak_used
+			results[6] = node.elastic_refusals
+		}
 		return .Succeeded
+
+	case .Budget_Update:
+		slot := handle_find(process, v[0], .Budget, {.Control}) or_return
+		return budget_update(slot.object, v[1], v[2])
 
 	case .Word_Wait:
 		// A refused command leaves the entry with no wait: the words that
@@ -1112,9 +1137,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			lock_take(&frame_lock, .Frame)
 			report.free_pages, report.reserved_pages = frames_counted() // With the frame caches.
 			report.free_runs_2m, report.free_runs_1g, report.fallback_2m, report.fallback_1g = frame_runs_report_counts(&frame_runs_table)
-			for budget in budgets {
-				report.budget_pages += budget.amounts.pages
-			}
+			report.budget_pages = machine_total_pages - budget_page_nodes[ROOT_BUDGET].sub_used
 			lock_free(&frame_lock, .Frame)
 			for cpu in processors[:processor_count] {
 				report.entries += intrinsics.volatile_load(&cpu.entries)
@@ -1145,24 +1168,30 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 				if about.state == .None {
 					report = {state = .None, process_serial = u64(about.serial)}
 				} else {
+					lock_take(&frame_lock, .Frame)
+					page_node := budget_page_nodes[about.budget]
+					lock_free(&frame_lock, .Frame)
+					budget_report := budgets[about.budget].amounts
+					budget_report.pages = budget_tree.available_own(&page_node)
+					budget_report.limit_pages = page_node.limit
 					report = {
-						state          = process_state(u32(v[2])),
-						thread_count   = u64(about.thread_count),
-						stop_cause     = u32(about.cause),
-						stop_outcome   = u32(about.outcome),
-						name           = about.name,
-						mapped_pages   = about.mapped_pages,
-						handle_count   = u64(about.handles_held),
-						handles_peak   = u64(about.handles_peak),
-						mapping_count  = u64(about.mappings_held),
-						mappings_peak  = u64(about.mappings_peak),
-						present_pages  = about.table == 0 ? 0 : present_pages(about),
-						process_serial = u64(about.serial),
-						run_time       = about.run_time,
-						start_time     = about.start_time,
-						entries        = about.entries,
-						budget         = budgets[about.budget].amounts,
-						budget_least_pages = budgets[about.budget].least_pages,
+						state             = process_state(u32(v[2])),
+						thread_count      = u64(about.thread_count),
+						stop_cause        = u32(about.cause),
+						stop_outcome      = u32(about.outcome),
+						name              = about.name,
+						mapped_pages      = about.mapped_pages,
+						handle_count      = u64(about.handles_held),
+						handles_peak      = u64(about.handles_peak),
+						mapping_count     = u64(about.mappings_held),
+						mappings_peak     = u64(about.mappings_peak),
+						present_pages     = about.table == 0 ? 0 : present_pages(about),
+						process_serial    = u64(about.serial),
+						run_time          = about.run_time,
+						start_time        = about.start_time,
+						entries           = about.entries,
+						budget            = budget_report,
+						budget_peak_pages = page_node.peak_used,
 					}
 				}
 			}

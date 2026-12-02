@@ -121,8 +121,9 @@ import "modus:system"
 #assert(modus.DATE_MILLISECONDS_LIMIT == date.DATE_MILLISECONDS_LIMIT)
 #assert(modus.DATE_READ_TRIES == date.READ_TRIES)
 
-// Operation enum: member count and every member value.
-#assert(len(modus.Operation) == len(op.Operation))
+// Operation enum: every operation exposed by core:sys/modus matches op.Operation.
+// Budget_Update (37) is parent-only and added to core:sys/modus on the next Odin fork update.
+#assert(len(modus.Operation) <= len(op.Operation))
 #assert(u32(modus.Operation.None) == u32(op.Operation.None))
 #assert(u32(modus.Operation.Log) == u32(op.Operation.Log))
 #assert(u32(modus.Operation.Memory_Create) == u32(op.Operation.Memory_Create))

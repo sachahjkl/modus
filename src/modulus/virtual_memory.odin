@@ -1,6 +1,5 @@
 package kernel
 
-import "modulus:budget_peak"
 import "modus:contract/call_outcome"
 import "base:intrinsics"
 import "modulus:frame_runs"
@@ -367,7 +366,7 @@ region_prefault_range :: proc "contextless" (region: ^Region, first: u64, count:
 			if range_all_frameless(region, offset, frame_runs.RUN_2M_PAGES) {
 				lock_take(&frame_lock, .Frame)
 				b := region.budget
-				phys, ok := frames_take_run_2m_held(b, budgets[b].quota_pages)
+				phys, ok := frames_take_run_2m_held(b, budget_page_nodes[b].limit)
 				if ok {
 					reserved_pages -= frame_runs.RUN_2M_PAGES
 				} else {
@@ -428,13 +427,11 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 			}
 		}
 		lock_take(&frame_lock, .Frame)
-		budget := &budgets[region.budget]
-		if !budget.live || budget.amounts.pages < needed {
+		if !budgets[region.budget].live || budget_pages_spend(region.budget, needed) != .Ok {
 			lock_free(&frame_lock, .Frame)
 			lock_free(region_lock, .Region)
 			return 0, .Budget_Or_Capacity_Exhausted
 		}
-		budget_pages_spend(budget, needed)
 		reserved_pages += needed
 		region.committed += needed
 		for range in ranges {
@@ -545,7 +542,7 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 			changed += 1
 		}
 	}
-	budget_peak.give_back(&budgets[region.budget].amounts.pages, changed)
+	budget_pages_give_back(region.budget, changed)
 	region.committed -= changed
 	return changed, .Succeeded
 }
@@ -606,8 +603,7 @@ commit_continuation_try_begin :: proc "contextless" (cpu: ^Processor, index: u32
 	}
 	lock_take(&frame_lock, .Frame)
 	needed := frame_runs.RUN_1G_PAGES - region.committed
-	payer := &budgets[region.budget]
-	if !payer.live || payer.amounts.pages < needed {
+	if !budgets[region.budget].live || budget_pages_check_spend(region.budget, needed) != .Ok {
 		lock_free(&frame_lock, .Frame)
 		lock_free(region_lock, .Region)
 		process_unlock(process_index, taken)
@@ -627,14 +623,14 @@ commit_continuation_try_begin :: proc "contextless" (cpu: ^Processor, index: u32
 	}
 	started_1g := false
 	if frame_runs_arch_enabled() && frame_runs_table.supports_1g && region.committed == 0 && region.present == 0 {
-		phys, ok := frames_take_run_1g_held(region.budget, payer.quota_pages)
+		phys, ok := frames_take_run_1g_held(region.budget, budget_page_nodes[region.budget].limit)
 		if ok {
 			progress, refusal := frame_runs.zero_run_init(phys, frame_runs.RUN_1G_PAGES * PAGE_SIZE)
 			if refusal != .None {
 				frames_free_held(phys, frame_runs.RUN_1G_PAGES)
 				frame_runs.note_fallback(&frame_runs_table, .Run_1G)
 			} else {
-				budget_pages_spend(payer, frame_runs.RUN_1G_PAGES)
+				budget_pages_commit_spend(region.budget, frame_runs.RUN_1G_PAGES)
 				region.zeroing_active = true
 				intrinsics.atomic_add(&region.references, 1)
 				thread.commit_continuation = {
@@ -652,7 +648,7 @@ commit_continuation_try_begin :: proc "contextless" (cpu: ^Processor, index: u32
 		}
 	}
 	if !started_1g {
-		budget_pages_spend(payer, needed)
+		budget_pages_commit_spend(region.budget, needed)
 		reserved_pages += needed
 		region.zeroing_active = true
 		intrinsics.atomic_add(&region.references, 1)
@@ -755,7 +751,7 @@ commit_continuation_step :: proc "contextless" (cpu: ^Processor, thread: ^Thread
 		if uncommitted_in_slice == frame_runs.RUN_2M_PAGES && all_frameless && frame_runs_arch_enabled() {
 			lock_take(&frame_lock, .Frame)
 			b := region.budget
-			phys_2m, took_2m = frames_take_run_2m_held(b, budgets[b].quota_pages)
+			phys_2m, took_2m = frames_take_run_2m_held(b, budget_page_nodes[b].limit)
 			if took_2m {
 				reserved_pages -= frame_runs.RUN_2M_PAGES
 			} else {
@@ -875,14 +871,14 @@ commit_continuation_abort :: proc "contextless" (thread: ^Thread) {
 		if tail_pages != 0 {
 			lock_take(&frame_lock, .Frame)
 			frames_free_held(tail_phys, tail_pages)
-			budget_peak.give_back(&budgets[region.budget].amounts.pages, tail_pages)
+			budget_pages_give_back(region.budget, tail_pages)
 			lock_free(&frame_lock, .Frame)
 		}
 	case .Fallback_2M:
 		if cont.fallback_reserved_left != 0 {
 			lock_take(&frame_lock, .Frame)
 			reserved_pages -= cont.fallback_reserved_left
-			budget_peak.give_back(&budgets[region.budget].amounts.pages, cont.fallback_reserved_left)
+			budget_pages_give_back(region.budget, cont.fallback_reserved_left)
 			lock_free(&frame_lock, .Frame)
 		}
 	}

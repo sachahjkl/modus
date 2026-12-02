@@ -1,6 +1,6 @@
 package kernel
 
-import "modulus:budget_peak"
+import "modulus:budget_tree"
 import info "modus:contract/boot_info"
 import "base:intrinsics"
 import "modulus:frame_runs"
@@ -411,7 +411,7 @@ frames_check :: proc "contextless" () {
 	for word in frame_bits {
 		free_bits += 64 - u64(intrinsics.count_ones(word))
 	}
-	stacked, taken, budget_pages: u64
+	stacked, taken: u64
 	marked := true
 	for cpu in processors[:processor_count] {
 		cache := &cpu.frame_cache
@@ -423,12 +423,11 @@ frames_check :: proc "contextless" () {
 		}
 		lock_free(&cache.lock, .Cache)
 	}
-	for budget in budgets {
-		budget_pages += budget.amounts.pages
-	}
-	if free_bits != free_frames || !marked || free_frames + stacked != budget_pages + reserved_pages - taken {
+	free_budget_pages := machine_total_pages - budget_page_nodes[ROOT_BUDGET].sub_used
+	tree_ok := budget_tree.check_invariants(budget_page_nodes[:], ROOT_BUDGET, machine_total_pages)
+	if free_bits != free_frames || !marked || !tree_ok || free_frames + stacked != free_budget_pages + reserved_pages - taken {
 		fault_report_begin()
-		log("kernel: the frames do not add up: free bits ", free_bits, ", free frames ", free_frames, ", in stacks ", stacked, ", marked ", u64(marked), ", budgets ", budget_pages, ", reserved ", reserved_pages, ", taken ", taken)
+		log("kernel: the frames do not add up: free bits ", free_bits, ", free frames ", free_frames, ", in stacks ", stacked, ", marked ", u64(marked), ", tree ", u64(tree_ok), ", budgets ", free_budget_pages, ", reserved ", reserved_pages, ", taken ", taken)
 		machine_stop(.Invariant_Broken)
 	}
 }
@@ -667,7 +666,7 @@ page_tables_free :: proc "contextless" (table: u64, budget: ^u32, freed: ^Freed_
 		frames_free_held(page, 1)
 		page = next
 	}
-	budget_peak.give_back(&budgets[budget^].amounts.pages, freed.count)
+	budget_pages_give_back(budget^, freed.count)
 	lock_free(&frame_lock, .Frame)
 	freed^ = {}
 }
@@ -702,14 +701,14 @@ frame_paid :: proc "contextless" (budget_field: ^u32) -> u64 {
 frame_paid_held :: proc "contextless" (budget_field: ^u32) -> u64 {
 	frame: u64
 	budget := budget_field^
-	if budgets[budget].live && budgets[budget].amounts.pages != 0 {
+	if budgets[budget].live && budget_pages_check_spend(budget, 1) == .Ok {
 		frame = frames_take(1)
 		if frame == 0 {
 			caches_drain()
 			frame = frames_take(1)
 		}
 		if frame != 0 {
-			budget_pages_spend(&budgets[budget], 1)
+			budget_pages_commit_spend(budget, 1)
 		}
 	}
 	return frame
@@ -745,7 +744,7 @@ address_space_free :: proc "contextless" (table: u64, budget: ^u32) {
 	}
 	lock_take(&frame_lock, .Frame)
 	frames_free_held(table, 1)
-	budget_peak.give_back(&budgets[budget^].amounts.pages, 1)
+	budget_pages_give_back(budget^, 1)
 	lock_free(&frame_lock, .Frame)
 }
 

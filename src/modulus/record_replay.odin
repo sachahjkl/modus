@@ -1,6 +1,5 @@
 package kernel
 
-import "modulus:budget_peak"
 import "base:intrinsics"
 import "modus:contract/call_outcome"
 import "modus:contract/enum_word"
@@ -390,7 +389,7 @@ history_region_in_use :: proc "contextless" (region_index: u32) -> bool {
 point_copy_frame_allocate :: proc "contextless" (history_region: u32) -> (frame: u64, ok: bool) {
 	lock_take(&frame_lock, .Frame)
 	budget := regions[history_region].budget
-	if budget == 0 || !budgets[budget].live || budgets[budget].amounts.pages == 0 {
+	if budget == 0 || !budgets[budget].live || budget_pages_check_spend(budget, 1) != .Ok {
 		lock_free(&frame_lock, .Frame)
 		return 0, false
 	}
@@ -399,7 +398,7 @@ point_copy_frame_allocate :: proc "contextless" (history_region: u32) -> (frame:
 		lock_free(&frame_lock, .Frame)
 		return 0, false
 	}
-	budget_pages_spend(&budgets[budget], 1)
+	budget_pages_commit_spend(budget, 1)
 	lock_free(&frame_lock, .Frame)
 	frames_zero(frame, 1)
 	return frame, true
@@ -416,7 +415,7 @@ point_copy_frame_free :: proc "contextless" (history_region: u32, frame: u64) {
 	frames_free_held(frame, 1)
 	budget := regions[history_region].budget
 	if budget != 0 && budgets[budget].live {
-		budget_peak.give_back(&budgets[budget].amounts.pages, 1)
+		budget_pages_give_back(budget, 1)
 	}
 	lock_free(&frame_lock, .Frame)
 }
@@ -2025,7 +2024,7 @@ record_command_output_range :: proc "contextless" (command: ring.Record, outcome
 			return v[3], results[0]
 		case .None, .Stop, .Resume, .Write_Registers, .Write_Extended_State, .Write_Schedule, .Write_Breakpoints, .Write_Placement, .Write_Process_Schedule, .Start_Counters, .Stop_Counters, .Record_Start, .Record_End, .Replay_Start, .Wait_Room:
 		}
-	case .None, .Log, .Memory_Create, .Memory_Map, .Memory_Unmap, .Memory_Size, .Process_Create, .Process_Start, .Process_Stop, .Handle_Give, .Handle_Close, .Interrupt_Read, .Device_Create, .Machine_Stop, .Thread_Create, .Thread_Stop, .Thread_State, .Word_Wait, .Word_Wake, .Budget_Create, .Budget_Read, .Handle_State, .Handle_Revoke, .Memory_Physical, .Process_Module, .Strategy_Set, .Memory_Commit, .Memory_Protect, .Fault_Handler_Set, .Fault_Answer, .Events_Set, .Guest_Run:
+	case .None, .Log, .Memory_Create, .Memory_Map, .Memory_Unmap, .Memory_Size, .Process_Create, .Process_Start, .Process_Stop, .Handle_Give, .Handle_Close, .Interrupt_Read, .Device_Create, .Machine_Stop, .Thread_Create, .Thread_Stop, .Thread_State, .Word_Wait, .Word_Wake, .Budget_Create, .Budget_Read, .Handle_State, .Handle_Revoke, .Memory_Physical, .Process_Module, .Strategy_Set, .Memory_Commit, .Memory_Protect, .Fault_Handler_Set, .Fault_Answer, .Events_Set, .Guest_Run, .Budget_Update:
 	}
 	return 0, 0
 }
@@ -2944,7 +2943,7 @@ replay_enter :: proc "contextless" (cpu: ^Processor, index: u32) {
 						exec_command.values[0] = real_handle
 						run_local = true
 					}
-				case .None, .Log, .Memory_Size, .Process_Create, .Process_Start, .Process_State, .Handle_Give, .Interrupt_Read, .Device_Create, .Inspect, .Machine_Stop, .Thread_Create, .Thread_State, .Word_Wait, .Word_Wake, .Budget_Create, .Budget_Read, .Handle_State, .Handle_Revoke, .Memory_Physical, .Process_Module, .Strategy_Set, .Fault_Handler_Set, .Fault_Answer, .Events_Set, .Thread_Control, .Guest_Run, .Log_Read, .Memory_Read:
+				case .None, .Log, .Memory_Size, .Process_Create, .Process_Start, .Process_State, .Handle_Give, .Interrupt_Read, .Device_Create, .Inspect, .Machine_Stop, .Thread_Create, .Thread_State, .Word_Wait, .Word_Wake, .Budget_Create, .Budget_Read, .Handle_State, .Handle_Revoke, .Memory_Physical, .Process_Module, .Strategy_Set, .Fault_Handler_Set, .Fault_Answer, .Events_Set, .Thread_Control, .Guest_Run, .Log_Read, .Memory_Read, .Budget_Update:
 				}
 			}
 		}

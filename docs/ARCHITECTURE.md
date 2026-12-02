@@ -877,7 +877,7 @@ offset  size  field        type
 
 **The answer `Stop`** writes the stop report of the fault (`process_fault_report`, the same code as a fault with no handler: the stop cause `Fault`, the vector, the instruction, the address of a page fault), with the stack trace of the waiting thread: the answering thread is of the same process, so the page table of its processor is the one of the process. The instruction address and the frame pointer of the report are those of the fault, which `fault_deliver` keeps in the thread: a write of `Thread_Control` while the thread waits changes its frame, and the report still names the instruction that faulted.
 
-**The kernel operations**: 30 `Fault_Handler_Set` and 31 `Fault_Answer`. With `Events_Set` (32, "Kernel events"), `Thread_Control` (33, "The control of a thread"), `Guest_Run` (34, "A guest"), `Log_Read` (35, "The own log ring of a process") and `Memory_Read` (36, "The read of a memory object by its handle"), the kernel has 36 operations.
+**The kernel operations**: 30 `Fault_Handler_Set` and 31 `Fault_Answer`. With `Events_Set` (32, "Kernel events"), `Thread_Control` (33, "The control of a thread"), `Guest_Run` (34, "A guest"), `Log_Read` (35, "The own log ring of a process"), `Memory_Read` (36, "The read of a memory object by its handle") and `Budget_Update` (37, "Live adjustment of budget bounds"), the kernel has 37 operations.
 
 **The address of a fault** is read from `cr2` once, at the start of `kernel_interrupt`, and each path of the page fault (`page_fault`, `fault_deliver`, `process_fault`) takes that value. For another kind the address is 0.
 
@@ -1699,7 +1699,16 @@ A process that reads an object that another process made cannot trust its pages.
 - **The border.** `Memory_Size` gives the flags of the creation that the object keeps (`Contiguous`, `Uncommitted`) beside its pages, so a reader refuses an `Uncommitted` object before it reads it at all.
 - **Record and replay.** The bytes that the copy wrote are the output of the command: a replay gives them again.
 
-The reason for one more operation: no operation of before copies a memory object by its handle. `Thread_Control` reads the memory of a process, with a thread handle that has **Inspect** and **Write**: a right over the whole process of the maker, which the reader must not hold. A fault handler in each reader that turns a fault of a lost mapping into a refusal is a second mechanism in each process, with its own thread and its own state machine; a copy by the kernel is one place that each reader uses. The kernel has 36 operations.
+The reason for one more operation: no operation of before copies a memory object by its handle. `Thread_Control` reads the memory of a process, with a thread handle that has **Inspect** and **Write**: a right over the whole process of the maker, which the reader must not hold. A fault handler in each reader that turns a fault of a lost mapping into a refusal is a second mechanism in each process, with its own thread and its own state machine; a copy by the kernel is one place that each reader uses.
+
+## Live adjustment of budget bounds
+
+A parent that starts a process or manages a container budget needs to adjust a live budget's `(reserved, limit)` page bounds when a plan changes, when a display resizes, or when a container headroom shifts, without killing the child or handing out separate side-budgets through `Budget_Grow` or `Screen_Budget`.
+
+- **What it does.** `Budget_Update(budget, reserved, limit)` updates the `(reserved, limit)` bounds of a live non-root budget in place under `frame_lock`. `limit == 0` defaults to `reserved`. It requires **Control** on the budget handle; `system.process_start` strips **Control** when passing `CONTEXT_BUDGET` to a started process, so a process can never raise its own reserve or limit.
+- **Validation.** `Budget_Update` refuses the root budget or `0 < limit < reserved` with `Argument_Refused`, refuses `limit` below current live demand (`own + child_charge`) or below any live direct child's `limit` with `Wrong_State`, and refuses `limit > parent.limit` or a reservation increase that ancestors cannot absorb with `Budget_Or_Capacity_Exhausted`. Lowering `reserved` immediately returns unused reservation charge to ancestors.
+
+The reason for one more operation: live parent-controlled adjustment of a child budget's bounds replaces the root-ring `Budget_Grow` and `Screen_Budget` workarounds with one capability-gated primitive while keeping `Budget_Create` and `Budget_Read` minimal. The kernel has 37 operations.
 
 ## How the systems depend on each other
 

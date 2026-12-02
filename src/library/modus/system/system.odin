@@ -42,6 +42,7 @@ Handle :: op.Handle
 Right :: op.Right
 Rights :: op.Rights
 Budget_Amounts :: op.Budget_Amounts
+Budget_Page_Bounds :: op.Budget_Page_Bounds
 Context :: op.Context
 PAGE_SIZE :: op.PAGE_SIZE
 WAIT_FOREVER :: op.WAIT_FOREVER
@@ -426,19 +427,44 @@ own_budget :: proc "contextless" () -> Handle {
 // ```
 budget_create :: proc "contextless" (amounts: Budget_Amounts, from: Handle = 0, error: ^errors.Error_Record = nil) -> (budget: Handle, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Budget_Create, u64(from == 0 ? own_budget() : from), amounts.pages, amounts.processes, amounts.threads, amounts.processor, amounts.log_records)
+	results, status = call_with_error(error, .Budget_Create, u64(from == 0 ? own_budget() : from), amounts.pages, amounts.processes, amounts.threads, amounts.processor, amounts.log_records, amounts.limit_pages)
 	return Handle(results[0]), status
 }
 
 // budget_read gives what a budget (0: the budget of this process) can still pay.
 //
-// The handle needs **Read**. `processor` is the limit of the budget, and
+// The handle needs **Read**. `pages` is the budget's own remaining page headroom
+// (`limit - (own + child_charge)`). `processor` is the limit of the budget, and
 // `log_records` the records of each second that it holds after the budgets
 // that came from it; neither is what is left in this period.
 budget_read :: proc "contextless" (budget: Handle = 0, error: ^errors.Error_Record = nil) -> (amounts: Budget_Amounts, status: call_outcome.Call_Outcome) {
 	results: [7]u64
-	results, status = call_with_error(error, .Budget_Read, u64(budget == 0 ? own_budget() : budget))
+	results, status = call_with_error(error, .Budget_Read, u64(budget == 0 ? own_budget() : budget), u64(op.Budget_Read_Kind.Amounts))
 	return {pages = results[0], processes = results[1], threads = results[2], processor = results[3], log_records = results[4]}, status
+}
+
+// budget_read_pages gives the two-bound page accounting of a budget
+// (0: the budget of this process). The handle needs **Read**.
+budget_read_pages :: proc "contextless" (budget: Handle = 0, error: ^errors.Error_Record = nil) -> (bounds: Budget_Page_Bounds, status: call_outcome.Call_Outcome) {
+	results: [7]u64
+	results, status = call_with_error(error, .Budget_Read, u64(budget == 0 ? own_budget() : budget), u64(op.Budget_Read_Kind.Page_Bounds))
+	return {
+		reserved         = results[0],
+		limit            = results[1],
+		own              = results[2],
+		sub_used         = results[3],
+		charge           = results[4],
+		peak_used        = results[5],
+		elastic_refusals = results[6],
+	}, status
+}
+
+// budget_update changes the `(reserved, limit)` page bounds of a live non-root
+// child budget in place. The handle needs **Control** (`limit == 0` defaults
+// to `reserved`).
+budget_update :: proc "contextless" (budget: Handle, reserved: u64, limit: u64 = 0, error: ^errors.Error_Record = nil) -> (status: call_outcome.Call_Outcome) {
+	_, status = call_with_error(error, .Budget_Update, u64(budget), reserved, limit)
+	return status
 }
 
 // budget_used gives the microseconds of processor time that a budget (0: the

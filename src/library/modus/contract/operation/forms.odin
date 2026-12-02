@@ -69,8 +69,8 @@ OPERATIONS := [Operation]Operation_Form {
 	.Thread_State = {"Thread_State", {{"thread", .Handle, .Thread, {.Read}, 0}, {}, {}, {}, {}, {}, {}}},
 	.Word_Wait = {"Word_Wait", {{"words", .Address, .None, {}, 0}, {"count", .Count, .None, {}, WORD_WAIT_MOST}, {}, {}, {}, {}, {}}},
 	.Word_Wake = {"Word_Wake", {{"word", .Address, .None, {}, 0}, {"count", .Value, .None, {}, 0}, {}, {}, {}, {}, {}}},
-	.Budget_Create = {"Budget_Create", {{"budget", .Handle, .Budget, {.Spend}, 0}, {"pages", .Count, .None, {}, 0}, {"processes", .Count, .None, {}, 0}, {"threads", .Count, .None, {}, 0}, {"processor", .Count, .None, {}, 0}, {"log_records", .Count, .None, {}, 0}, {}}},
-	.Budget_Read = {"Budget_Read", {{"budget", .Handle, .Budget, {.Read}, 0}, {}, {}, {}, {}, {}, {}}},
+	.Budget_Create = {"Budget_Create", {{"budget", .Handle, .Budget, {.Spend}, 0}, {"pages", .Count, .None, {}, 0}, {"processes", .Count, .None, {}, 0}, {"threads", .Count, .None, {}, 0}, {"processor", .Count, .None, {}, 0}, {"log_records", .Count, .None, {}, 0}, {"limit_pages", .Count, .None, {}, 0}}},
+	.Budget_Read = {"Budget_Read", {{"budget", .Handle, .Budget, {.Read}, 0}, {"kind", .Choice, .None, {}, u64(max(Budget_Read_Kind))}, {}, {}, {}, {}, {}}},
 	.Handle_State = {"Handle_State", {{"handle", .Handle, .None, {}, 0}, {"memory", .Handle_Or_Zero, .Memory, {}, 0}, {}, {}, {}, {}, {}}},
 	.Handle_Revoke = {"Handle_Revoke", {{"handle", .Handle, .None, {}, 0}, {"process", .Handle_Or_Zero, .Process, {.Control}, 0}, {}, {}, {}, {}, {}}},
 	.Memory_Physical = {"Memory_Physical", {{"machine", .Handle, .Machine, {.Physical}, 0}, {"memory", .Handle, .Memory, {.Read}, 0}, {}, {}, {}, {}, {}}},
@@ -89,6 +89,7 @@ OPERATIONS := [Operation]Operation_Form {
 	.Guest_Run = {"Guest_Run", {{"process", .Handle, .Process, {.Control}, 0}, {"registers", .Address, .None, {}, 0}, {"processor", .Bounded, .None, {}, GUEST_PROCESSOR_CAPACITY - 1}, {}, {}, {}, {}}},
 	.Log_Read = {"Log_Read", {{"memory", .Handle, .Memory, {.Read}, 0}, {"process", .Value, .None, {}, 0}, {"serial", .Value, .None, {}, 0}, {"after", .Value, .None, {}, 0}, {"records", .Address, .None, {}, 0}, {"count", .Count, .None, {}, OWN_LOG_RECORD_CAPACITY}, {}}},
 	.Memory_Read = {"Memory_Read", {{"memory", .Handle, .Memory, {.Read}, 0}, {"offset", .Value, .None, {}, 0}, {"address", .Address, .None, {}, 0}, {"length", .Count, .None, {}, MEMORY_READ_LIMIT}, {}, {}, {}}},
+	.Budget_Update = {"Budget_Update", {{"budget", .Handle, .Budget, {.Control}, 0}, {"reserved", .Count, .None, {}, 0}, {"limit", .Count, .None, {}, 0}, {}, {}, {}, {}}},
 }
 
 // The name of each object kind, for the sentence of an error record

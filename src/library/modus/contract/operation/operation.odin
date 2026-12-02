@@ -835,38 +835,45 @@ Operation :: enum u32 {
 	// ```odin
 	// system.word_wake(&ready)
 	// ```
-	Budget_Create  = 21, // (budget, pages, processes, threads, processor, log_records) -> budget handle.
-	// Makes a budget from a budget, and gives a handle to it with **Give**, **Read**, **Spend** and
-	// **Commit** (`Budget_Amounts` says what each amount is). The pages, the process slots, the thread
-	// slots and the log records of each second move from `budget` to the new budget. The processor time is
-	// a limit for each second, for the new budget and each budget that comes from it. When the last handle
-	// to the new budget closes, what it holds returns to `budget`, which pays for its objects.
+	Budget_Create  = 21, // (budget, pages, processes, threads, processor, log_records, limit_pages) -> budget handle.
+	// Makes a child budget from a budget, and gives a handle to it with **Give**, **Read**, **Spend** and
+	// **Commit** (`Budget_Amounts` says what each amount is). `pages` reserves guaranteed pages for the
+	// child; `limit_pages` sets its page ceiling (`0` defaults to `pages`; `0 < limit_pages < pages` is
+	// refused with `Argument_Refused`; `limit_pages > parent.limit` is refused with
+	// `Budget_Or_Capacity_Exhausted`). Pages above `pages` up to `limit_pages` draw elastically from the
+	// parent pool on `Memory_Commit` and return immediately on `Memory_Decommit`. Process slots, thread
+	// slots, and log records move from `budget` to the child; processor time is a hierarchical limit.
+	// When the last handle to the child closes, its live objects and child budgets reparent to `budget`.
 	//
 	// **Arguments**
 	//
 	// - `budget`: a budget handle with **Spend**.
-	// - `pages`, `processes`, `threads`: what moves to the new budget.
+	// - `pages`: guaranteed reserved pages for the new budget.
+	// - `processes`, `threads`: slots that move to the new budget.
 	// - `processor`: microseconds of processor time in each second, on all the processors together: at most
 	//   the limit of `budget`.
 	// - `log_records`: records of the log in each second, which move to the new budget.
+	// - `limit_pages`: page ceiling for the new budget and its descendants; `0` means `limit_pages == pages`.
 	//
 	// **Results**: the budget handle.
 	//
 	// **Statuses**
 	//
-	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `budget` is not a budget handle with **Spend**.
-	// - `Budget_Or_Capacity_Exhausted`: `budget` holds less than an amount that moves, or a limit is above its own.
+	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `budget` is not a budget handle with **Spend**, or `0 < limit_pages < pages`.
+	// - `Budget_Or_Capacity_Exhausted`: `budget` or an ancestor lacks page capacity, `limit_pages` exceeds parent limit, or a slot/limit exceeds `budget`.
 	// - `Callee_Busy`, `Budget_Or_Capacity_Exhausted`: the table of the budgets of the kernel is full, or the handle table of the process.
-	Budget_Read    = 22, // (budget) -> pages, processes, threads, processor, log_records, processor time, refused.
-	// Gives what a budget can still pay, its limits, and what it used.
+	Budget_Read    = 22, // (budget, kind: Budget_Read_Kind) -> 7 words of budget state.
+	// Gives a budget's remaining headroom and limits (`Amounts`), or its two-bound page accounting
+	// (`Page_Bounds`).
 	//
 	// **Arguments**
 	//
 	// - `budget`: a budget handle with **Read**.
+	// - `kind`: `Budget_Read_Kind` (`0`: `Amounts`, `1`: `Page_Bounds`).
 	//
-	// **Results**
+	// **Results (`Amounts`)**
 	//
-	// 1. the pages that it can still pay;
+	// 1. remaining own page headroom (`limit - (own + child_charge)`, independent of parent or sibling usage);
 	// 2. the process slots that it can still pay;
 	// 3. the thread slots that it can still pay;
 	// 4. its limit of processor time: microseconds in each second;
@@ -874,9 +881,19 @@ Operation :: enum u32 {
 	// 6. the microseconds of processor time that its threads used since it was made;
 	// 7. the log records that the kernel refused to it.
 	//
+	// **Results (`Page_Bounds`)**
+	//
+	// 1. `reserved`: guaranteed reserved pages;
+	// 2. `limit`: page ceiling;
+	// 3. `own`: pages paid directly by this budget;
+	// 4. `sub_used`: pages paid by this budget and its descendants;
+	// 5. `charge`: effective page charge (`max(reserved, own + child_charge)`);
+	// 6. `peak_used`: largest page demand (`own + child_charge`) observed since creation;
+	// 7. `elastic_refusals`: count of elastic spends refused on shared-pool exhaustion or cooldown.
+	//
 	// **Statuses**
 	//
-	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `budget` is not a budget handle with **Read**.
+	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `budget` is not a budget handle with **Read**, or `kind` is unknown.
 	Handle_State   = 23, // (handle, memory) -> kind: Object_Kind, rights: Rights, through, holdings.
 	// Gives the kind and the rights of a handle of this process, and proves where it came from. A process
 	// that receives the number of a handle from another process, in a ring, proves with this operation that
@@ -1421,6 +1438,27 @@ Operation :: enum u32 {
 	// ```odin
 	// copied, status := system.memory_read(memory, 0, buffer[:])
 	// ```
+	Budget_Update = 37, // (budget, reserved, limit) -> (no result words).
+	// Updates the `(reserved, limit)` page bounds of a live non-root child budget in place.
+	// Only a holder with **Control** on the budget handle can update its bounds; `process_start`
+	// strips **Control** from `CONTEXT_BUDGET`, so a started process can never raise its own
+	// reserve or limit.
+	//
+	// **Arguments**
+	//
+	// - `budget`: a budget handle with **Control**.
+	// - `reserved`: new guaranteed reserved pages.
+	// - `limit`: new page ceiling (`0` defaults to `reserved`).
+	//
+	// **Statuses**
+	//
+	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `budget` is not a budget handle with **Control**, is the root budget, or `0 < limit < reserved`.
+	// - `Wrong_State`: `limit` is below the budget's live demand (`own + child_charge`) or below a live direct child's limit.
+	// - `Budget_Or_Capacity_Exhausted`: `limit` exceeds parent limit, or raising `reserved` exceeds parent or ancestor page capacity.
+	//
+	// ```odin
+	// status := system.budget_update(child_budget, 256, 4096)
+	// ```
 }
 
 // The bytes of one Memory_Read: a read of a larger range is several calls.
@@ -1952,11 +1990,30 @@ Module_Report :: struct {
 // log_records = 100}` is 16 MiB, one process of four threads, a quarter of
 // one processor, and 100 lines of log in each second.
 Budget_Amounts :: struct {
-	pages:       u64, // Moves. The pages of memory objects, of thread areas, of frame lists and of page tables.
-	processes:    u64, // Moves. Process slots: one for each `Process_Create`.
+	pages:       u64, // On Budget_Create: guaranteed reserved pages. On Budget_Read: remaining own headroom (limit - (own + child_charge)).
+	processes:   u64, // Moves. Process slots: one for each `Process_Create`.
 	threads:     u64, // Moves. Thread slots: one for each thread that runs, the first one included.
 	processor:   u64, // A limit. Microseconds of processor time in each second, on all the processors together: 1 000 000 is one full processor.
 	log_records: u64, // Moves. Records on the log in each second; `Log` gives `Budget_Or_Capacity_Exhausted` above it.
+	limit_pages: u64, // On Budget_Create: page ceiling (`0` defaults to `pages`). On Process_Report: page ceiling of the budget.
+}
+
+// Which 7-word view `Budget_Read` returns.
+Budget_Read_Kind :: enum u64 {
+	Amounts     = 0, // Remaining own headroom, slots, limits, processor time used, and refused log count.
+	Page_Bounds = 1, // Two-bound page accounting (`Budget_Page_Bounds`).
+}
+
+// Two-bound page accounting of one budget, returned by `Budget_Read` with
+// `Budget_Read_Kind.Page_Bounds`.
+Budget_Page_Bounds :: struct {
+	reserved:         u64, // Guaranteed pages reserved at creation.
+	limit:            u64, // Page ceiling for this budget and its descendants.
+	own:              u64, // Pages paid directly by this budget.
+	sub_used:         u64, // Pages paid by this budget and its descendants.
+	charge:           u64, // Effective page charge (`max(reserved, own + child_charge)`).
+	peak_used:        u64, // Largest page demand (`own + child_charge`) observed since creation.
+	elastic_refusals: u64, // Count of elastic spends refused on shared-pool exhaustion or cooldown.
 }
 
 // One word of a word wait: the address of 32 bits of memory, and the value
@@ -3921,10 +3978,9 @@ Process_Report :: struct {
 	handles_peak:   u64, // Largest count of handles held at once since this process was created.
 	mapping_count:  u64, // Mappings currently in its mapping table.
 	mappings_peak:  u64, // Largest count of mappings held at once since this process was created.
-	// The least count of free pages of the budget that pays for the process
-	// since that budget was made: its pages at the creation less this are
-	// the most that it paid at one time, its peak.
-	budget_least_pages: u64,
+	// Largest page demand (`own + child_charge`) observed on the process budget
+	// since that budget was created.
+	budget_peak_pages: u64,
 }
 
 // The context: the one record that a process receives when it starts, in

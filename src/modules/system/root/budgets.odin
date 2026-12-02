@@ -772,7 +772,7 @@ ready_peak_log :: proc "contextless" (item: ^Started) {
 	if _, status := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&report)), size_of(report)); status != .Succeeded || report.process_serial != serial || report.state == .Stopped {
 		return
 	}
-	peak := item.budget_pages - min(item.budget_pages, report.budget_least_pages)
+	peak := report.budget_peak_pages
 	name := system.name_of(item.name[:])
 	system.log_fact(.Info, Budget_Peak_At_Ready{peak_pages = peak, floor_pages = item.floor_pages, ready_process = module_name_field(name)})
 	if peak > item.floor_pages {

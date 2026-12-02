@@ -5,7 +5,7 @@ import "modus:contract/input_history"
 import "modus:contract/ring"
 import "base:intrinsics"
 import op "modus:contract/operation"
-import "modulus:budget_peak"
+import "modulus:budget_tree"
 import "modulus:extended_switch"
 import "modulus:frame_runs"
 import "modulus:memory_wx"
@@ -154,7 +154,7 @@ RIGHTS_THREAD :: op.Rights{.Give, .Read, .Write, .Control, .Inspect}
 RIGHTS_PORTS :: op.Rights{.Give}
 RIGHTS_INTERRUPT :: op.Rights{.Give, .Read}
 RIGHTS_MACHINE :: op.Rights{.Give, .Inspect, .Devices, .Stop, .Physical, .Schedule, .Events, .Counters}
-RIGHTS_BUDGET :: op.Rights{.Give, .Read, .Spend, .Commit}
+RIGHTS_BUDGET :: op.Rights{.Give, .Read, .Spend, .Commit, .Control}
 RIGHTS_LOG :: op.Rights{.Give, .Write}
 
 Handle_Slot :: struct {
@@ -658,23 +658,16 @@ module_of :: proc "contextless" (process: ^Process, address: u64) -> ^op.Module_
 // divide its own among its children and its parts (a build with one
 // budget for each worker). A budget is small: the table keeps its most.
 BUDGET_CAPACITY :: 4 * PROCESS_CAPACITY_MOST
+ROOT_BUDGET :: u32(1)
 
 // A budget: see operation.Budget_Amounts. Budget 0 is not live: it holds
-// what returned to no budget.
+// what returned to no budget. Page bounds and accounting live in the parallel
+// `budget_page_nodes` array managed exclusively by `budget_tree` under frame_lock.
 Budget :: struct {
-	live:       bool,
-	parent:     u32, // The budget that this budget came from. It is live, or it is 0.
-	references: u32, // Handles to this budget.
-	amounts:    op.Budget_Amounts,
-	// The least count of free pages since the budget was made: its pages at
-	// the creation less this is its peak. The root service reads it at the
-	// first state of work of a process, to check its floor
-	// (src/md/features/module_budget_request.md, "The peak of a budget").
-	// Frame lock, as amounts.pages.
-	least_pages: u64,
-	// Total pages assigned to this budget (initial pages minus pages carved
-	// to live child budgets): bounds its 2 MiB and 1 GiB run quota. Frame lock.
-	quota_pages: u64,
+	live:        bool,
+	parent:      u32, // The budget that this budget came from. It is live, or it is 0.
+	references:  u32, // Handles to this budget.
+	amounts:     op.Budget_Amounts, // Non-page amounts (processes, threads, processor, log_records); pages live in budget_page_nodes.
 	// limit.odin:
 	spent:       u64, // Cycles of processor time in this period, and what was above the part of the periods before.
 	spent_total: u64, // Cycles of processor time since the budget was made.
@@ -684,6 +677,8 @@ Budget :: struct {
 }
 
 budgets: [BUDGET_CAPACITY]Budget
+budget_page_nodes: [BUDGET_CAPACITY]budget_tree.Node // Guarded by frame_lock; mutated only by budget_tree.
+machine_total_pages: u64 // Total free frames at boot when ROOT_BUDGET is initialized.
 // Taken at the start (tables_start), with the size of this machine.
 regions: []Region
 processes: []Process
@@ -701,20 +696,51 @@ boot_image_region: u32 // Immutable read-only boot image memory object (not MMIO
 debug_image_region: u32 // Immutable read-only debug image memory object (not MMIO).
 time_record: ^op.Time_Record
 
-// budget_pages_spend takes count pages from a budget that holds them. Each
-// place that takes pages from a budget calls it, so that the least count of
-// free pages holds the peak of every spend, also of an object that ended
-// before a read. The caller holds the frame lock.
-budget_pages_spend :: proc "contextless" (budget: ^Budget, count: u64) {
-	_ = budget_peak.spend(&budget.amounts.pages, &budget.least_pages, count)
+// budget_pages_check_spend validates spending `count` pages on `index`,
+// latching the elastic refusal cooldown on shared-pool exhaustion.
+// The caller holds frame_lock.
+budget_pages_check_spend :: proc "contextless" (index: u32, count: u64) -> budget_tree.Spend_Outcome {
+	now_ms := intrinsics.atomic_load(&time_milliseconds)
+	return budget_tree.check_spend(budget_page_nodes[:], index, count, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS)
 }
 
-// budget_create moves amounts from a budget to a new budget.
+// budget_pages_commit_spend applies a page spend validated by
+// budget_pages_check_spend under the same frame_lock section.
+budget_pages_commit_spend :: proc "contextless" (index: u32, count: u64) {
+	budget_tree.commit_spend(budget_page_nodes[:], index, count)
+}
+
+// budget_pages_spend checks and commits spending `count` pages on `index`.
+// The caller holds frame_lock.
+budget_pages_spend :: proc "contextless" (index: u32, count: u64) -> budget_tree.Spend_Outcome {
+	now_ms := intrinsics.atomic_load(&time_milliseconds)
+	return budget_tree.spend(budget_page_nodes[:], index, count, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS)
+}
+
+// budget_pages_give_back returns `count` directly owned pages from `index`.
+// The caller holds frame_lock.
+budget_pages_give_back :: proc "contextless" (index: u32, count: u64) {
+	budget_tree.give_back(budget_page_nodes[:], index, count)
+}
+
+// budget_create creates a child budget from `parent` with reserved pages
+// `amounts.pages` and ceiling `amounts.limit_pages` (0 defaults to `amounts.pages`).
 budget_create :: proc "contextless" (parent: u32, amounts: op.Budget_Amounts) -> (index: u32, status: Operation_Outcome) {
+	if amounts.limit_pages != 0 && amounts.limit_pages < amounts.pages {
+		return 0, .Argument_Refused
+	}
 	from := &budgets[parent]
 	lock_take(&frame_lock, .Frame)
 	defer lock_free(&frame_lock, .Frame)
-	if !from.live || amounts.pages > from.amounts.pages || amounts.processes > from.amounts.processes || amounts.threads > from.amounts.threads || amounts.processor > from.amounts.processor || amounts.log_records > from.amounts.log_records {
+	if !from.live || amounts.processes > from.amounts.processes || amounts.threads > from.amounts.threads || amounts.processor > from.amounts.processor || amounts.log_records > from.amounts.log_records {
+		return 0, .Budget_Or_Capacity_Exhausted
+	}
+	now_ms := intrinsics.atomic_load(&time_milliseconds)
+	page_check := budget_tree.check_create_child(budget_page_nodes[:], parent, amounts.pages, amounts.limit_pages, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS)
+	if page_check == .Invalid_Bounds {
+		return 0, .Argument_Refused
+	}
+	if page_check != .Ok {
 		return 0, .Budget_Or_Capacity_Exhausted
 	}
 	for &budget, slot in budgets[1:] {
@@ -724,25 +750,58 @@ budget_create :: proc "contextless" (parent: u32, amounts: op.Budget_Amounts) ->
 				// through this slot: after processor_sync, none does.
 				processor_sync(all_other_processors())
 			}
-			budget_pages_spend(from, amounts.pages)
-			from.quota_pages = from.quota_pages > amounts.pages ? from.quota_pages - amounts.pages : 0
+			child_index := u32(slot + 1)
+			budget_tree.commit_create_child(budget_page_nodes[:], parent, child_index, amounts.pages, amounts.limit_pages)
 			from.amounts.processes -= amounts.processes
 			from.amounts.threads -= amounts.threads
 			// Log reads it with no lock (budget_log).
 			intrinsics.atomic_sub(&from.amounts.log_records, amounts.log_records)
-			budget = {live = true, parent = parent, amounts = amounts, quota_pages = amounts.pages}
-			budget_peak.created(&budget.amounts.pages, &budget.least_pages, amounts.pages)
+			budget = {
+				live   = true,
+				parent = parent,
+				amounts = {
+					processes   = amounts.processes,
+					threads     = amounts.threads,
+					processor   = amounts.processor,
+					log_records = amounts.log_records,
+				},
+			}
 			// The count of this second moves with the log records.
-			budget_log_count_to_child(parent, u32(slot + 1))
-			return u32(slot + 1), .Succeeded
+			budget_log_count_to_child(parent, child_index)
+			return child_index, .Succeeded
 		}
 	}
 	return 0, .Callee_Busy
 }
 
+// budget_update changes the `(reserved, limit)` page bounds of a live non-root
+// budget in place under frame_lock.
+budget_update :: proc "contextless" (index: u32, new_reserved: u64, new_limit: u64) -> Operation_Outcome {
+	if new_limit != 0 && new_limit < new_reserved {
+		return .Argument_Refused
+	}
+	lock_take(&frame_lock, .Frame)
+	defer lock_free(&frame_lock, .Frame)
+	if index == 0 || index == ROOT_BUDGET || !budgets[index].live {
+		return .Argument_Refused
+	}
+	now_ms := intrinsics.atomic_load(&time_milliseconds)
+	switch budget_tree.update_bounds(budget_page_nodes[:], index, new_reserved, new_limit, now_ms, budget_tree.ELASTIC_REFUSAL_COOLDOWN_MS) {
+	case .Ok:
+		return .Succeeded
+	case .Invalid_Bounds, .Not_Live:
+		return .Argument_Refused
+	case .Below_Demand:
+		return .Wrong_State
+	case .Own_Limit, .Shared_Pool, .Cooldown, .Parent_Limit:
+		return .Budget_Or_Capacity_Exhausted
+	}
+	return .Budget_Or_Capacity_Exhausted
+}
+
 // budget_release closes one handle to a budget. With no handle, the budget
-// ends: what it holds returns to its parent, and its parent pays for the
-// objects that it paid for.
+// ends: its live objects and child budgets reparent to its parent, and its
+// unused reservation returns immediately.
 budget_release :: proc "contextless" (index: u32) {
 	budget := &budgets[index]
 	// A copy of a Budget handle in its own process adds 1 with no control
@@ -753,8 +812,7 @@ budget_release :: proc "contextless" (index: u32) {
 	parent := budget.parent
 	lock_take(&frame_lock, .Frame)
 	defer lock_free(&frame_lock, .Frame)
-	budget_peak.give_back(&budgets[parent].amounts.pages, budget.amounts.pages)
-	budgets[parent].quota_pages += budget.quota_pages
+	budget_tree.release_child(budget_page_nodes[:], index)
 	frame_runs.on_budget_ended(&frame_runs_table, index)
 	budgets[parent].amounts.processes += budget.amounts.processes
 	budgets[parent].amounts.threads += budget.amounts.threads
@@ -836,7 +894,7 @@ region_create :: proc "contextless" (budget: u32, page_count: u64, contiguous :=
 	if budget_of_region != 0 {
 		budget = regions[budget_of_region].budget
 	}
-	if !budgets[budget].live || budgets[budget].amounts.pages < cost {
+	if !budgets[budget].live || budget_pages_check_spend(budget, cost) != .Ok {
 		lock_free(&frame_lock, .Frame)
 		return 0, .Budget_Or_Capacity_Exhausted
 	}
@@ -882,7 +940,7 @@ region_create :: proc "contextless" (budget: u32, page_count: u64, contiguous :=
 			reserved_pages += cost - lists
 		}
 	}
-	budget_pages_spend(&budgets[budget], cost)
+	budget_pages_commit_spend(budget, cost)
 	lock_free(&frame_lock, .Frame)
 	if contiguous {
 		frames_zero(region.physical, page_count)
@@ -1109,7 +1167,7 @@ region_release :: proc "contextless" (index: u32) {
 		// before its frames are free.
 		iommu_region_end_held(index)
 		frames_free_held(region.physical, region.page_count)
-		budget_peak.give_back(&budgets[region.budget].amounts.pages, region.page_count)
+		budget_pages_give_back(region.budget, region.page_count)
 	case:
 		// A device that the window of the object was declared to reaches it
 		// no more before its frames are free.
@@ -1143,7 +1201,7 @@ region_release :: proc "contextless" (index: u32) {
 		reserved_pages -= paid - region.present
 		base := region.uncommitted ? uncommitted_base_cost(region.page_count) : list_pages(region.page_count)
 		reserved_pages -= base - list_pages(region.page_count) // The page with no frame of a small Uncommitted object.
-		budget_peak.give_back(&budgets[region.budget].amounts.pages, base + paid)
+		budget_pages_give_back(region.budget, base + paid)
 	}
 	region^ = {serial = region.serial}
 	lock_free(&frame_lock, .Frame)
@@ -1520,7 +1578,7 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 		run := min(512 - (run_address >> 12 & 511), count - page)
 		run_first_entry := page_entry_hold(process.table, run_address, run, &process.budget, &freed)
 		if run_first_entry == nil {
-			refusal: Operation_Outcome = budgets[process.budget].amounts.pages == 0 ? .Budget_Or_Capacity_Exhausted : .Callee_Busy
+			refusal: Operation_Outcome = .Budget_Or_Capacity_Exhausted
 			for undo := u64(0); undo < page; {
 				undo_address := address + undo * PAGE_SIZE
 				undo_run := min(512 - (undo_address >> 12 & 511), page - undo)
@@ -1896,7 +1954,7 @@ process_reset :: proc "contextless" (process: ^Process, ports_serial: u64, seria
 // process_create makes a process with no memory. The budget pays for the
 // slot and for the page tables. The caller holds the control lock.
 process_create :: proc "contextless" (budget: u32, name: []u8, no_clock: bool = false) -> (index: u32, status: Operation_Outcome) {
-	if !budgets[budget].live || budgets[budget].amounts.processes == 0 || budgets[budget].amounts.pages == 0 {
+	if !budgets[budget].live || budgets[budget].amounts.processes == 0 {
 		return 0, .Budget_Or_Capacity_Exhausted
 	}
 	for &process, slot in processes[1:] {

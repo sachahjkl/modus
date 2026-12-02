@@ -26,6 +26,9 @@ the_operations_that_take_error_details :: proc(t: ^testing.T) {
 	testing.expect(t, !command_takes_error_details(.None))
 	testing.expect(t, command_takes_error_details(.Log))
 	testing.expect(t, !command_takes_error_details(.Guest_Run))
+	testing.expect(t, !command_takes_error_details(.Budget_Create))
+	testing.expect(t, command_takes_error_details(.Budget_Read))
+	testing.expect(t, command_takes_error_details(.Budget_Update))
 	testing.expect(t, command_takes_error_details(.Memory_Create))
 	testing.expect(t, command_takes_error_details(.Memory_Map))
 	testing.expect(t, command_takes_error_details(.Thread_Control))
@@ -156,6 +159,17 @@ a_choice_out_of_its_range :: proc(t: ^testing.T) {
 	values[1] = max(u64)
 	problem, _ = argument_value_problem(.Fault_Handler_Set, 1, values)
 	testing.expect_value(t, problem, errors.Kind.Bad_Value)
+	// Budget_Read kind: 0 (Amounts) and 1 (Page_Bounds) pass; 2+ fails.
+	values = {}
+	problem, _ = argument_value_problem(.Budget_Read, 1, values)
+	testing.expect_value(t, problem, errors.Kind.None)
+	values[1] = u64(Budget_Read_Kind.Page_Bounds)
+	problem, _ = argument_value_problem(.Budget_Read, 1, values)
+	testing.expect_value(t, problem, errors.Kind.None)
+	values[1] = u64(max(Budget_Read_Kind)) + 1
+	problem, limit = argument_value_problem(.Budget_Read, 1, values)
+	testing.expect_value(t, problem, errors.Kind.Bad_Value)
+	testing.expect_value(t, limit, u64(max(Budget_Read_Kind)))
 }
 
 // Each bound of the table is the named constant that the kernel checks, so

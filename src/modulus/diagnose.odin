@@ -4,6 +4,7 @@ import "modus:contract/call_outcome"
 import "modus:contract/enum_word"
 import "base:intrinsics"
 import "modus:contract/errors"
+import "modulus:budget_tree"
 import "modulus:frame_runs"
 import op "modus:contract/operation"
 import "modus:contract/ring"
@@ -268,7 +269,8 @@ read_budget :: proc "contextless" (process: ^Process, handle: u64, operation: op
 			amounts = budget.amounts
 		}
 		lock_take(&frame_lock, .Frame)
-		amounts.pages = budget.amounts.pages
+		amounts.pages = budget_tree.available_own(&budget_page_nodes[slot.object])
+		amounts.limit_pages = budget_page_nodes[slot.object].limit
 		lock_free(&frame_lock, .Frame)
 	}
 	process_unlock(at, taken)
@@ -423,7 +425,7 @@ read_commit_needed :: proc "contextless" (process: ^Process, handle: u64, ranges
 			lock_take(&region_locks[slot.object], .Region)
 			needed = frame_runs.RUN_1G_PAGES - region.committed
 			lock_take(&frame_lock, .Frame)
-			pages = budgets[region.budget].amounts.pages
+			pages = budget_tree.available_own(&budget_page_nodes[region.budget])
 			lock_free(&frame_lock, .Frame)
 			lock_free(&region_locks[slot.object], .Region)
 			return needed, pages, true
@@ -447,7 +449,7 @@ read_commit_needed :: proc "contextless" (process: ^Process, handle: u64, ranges
 		}
 	}
 	lock_take(&frame_lock, .Frame)
-	pages = budgets[region.budget].amounts.pages
+	pages = budget_tree.available_own(&budget_page_nodes[region.budget])
 	lock_free(&frame_lock, .Frame)
 	return needed, pages, true
 }
@@ -1071,6 +1073,9 @@ budget_explain :: proc "contextless" (record: ^errors.Error_Record, process: ^Pr
 				break
 			}
 		}
+		if asked <= held && v[6] != 0 && v[6] > holds.limit_pages {
+			argument, unit, asked, held = 7, .Pages, v[6], holds.limit_pages
+		}
 	}
 	// The cause is gone: the budget can pay now.
 	if asked <= held {
@@ -1135,6 +1140,17 @@ address_explain :: proc "contextless" (record: ^errors.Error_Record, process: ^P
 			return false
 		}
 		record_set(record, .Bad_Address, .Bytes, 3, v[2], size_of(errors.Error_Record), 0)
+	case .Budget_Create:
+		if v[6] == 0 || v[6] >= v[1] {
+			return false
+		}
+		record_set(record, .Bad_Value, .Pages, 7, v[6], v[1], 0)
+	case .Budget_Update:
+		if v[2] != 0 && v[2] < v[1] {
+			record_set(record, .Bad_Value, .Pages, 3, v[2], v[1], 0)
+			return true
+		}
+		return false
 	case .Process_State:
 		if read_range(process, v[1], size_of(op.Stop_Report), true) {
 			return false
