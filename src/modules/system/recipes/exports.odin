@@ -614,6 +614,26 @@ read_output :: proc "c" (output_hash_hex: ^system.Bytes_To_Read, entry_name: ^st
 	target_text := pr.private_object_name_text(&target_name)
 	target_size, sz_status := pr.private_store_size(&service_state.store, target_text)
 	if sz_status == .Absent {
+		if image_bytes, has_image := boot_image_module_of_hash(target_hash); has_image {
+			img_size := u64(len(image_bytes))
+			if img_size > recipes_core.PUT_MEMORY_BYTES_MOST {
+				return call_outcome.fail(error, .Argument_Refused, .Out_Of_Range, .Bytes, 1, i64(img_size), i64(recipes_core.PUT_MEMORY_BYTES_MOST))
+			}
+			out_pages, out_sz_status := system.memory_size(out_memory.handle)
+			if out_sz_status != .Succeeded {
+				out_pages = 0
+			}
+			if img_size > out_pages * system.PAGE_SIZE {
+				return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, 3, i64(out_pages * system.PAGE_SIZE), i64(img_size))
+			}
+			out_addr, out_map := system.memory_map(out_memory.handle, {.Write})
+			if out_map != .Succeeded {
+				return call_outcome.fail(error, .Argument_Refused, .Refused, .Kernel_Status, 3, 0, 0, i64(out_map))
+			}
+			defer system.memory_unmap(out_addr)
+			intrinsics.mem_copy_non_overlapping(out_addr, raw_data(image_bytes), len(image_bytes))
+			return .Succeeded, i64(img_size)
+		}
 		return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Objects, 1)
 	}
 	if sz_status != .Ok {
@@ -651,6 +671,117 @@ read_output :: proc "c" (output_hash_hex: ^system.Bytes_To_Read, entry_name: ^st
 	}
 	if blake3.hasher_finish(&hasher) != target_hash {
 		return call_outcome.fail(error, .Data_Damaged, .Damaged, .Objects, 1)
+	}
+	return .Succeeded, i64(target_size)
+}
+
+// fetch_object retrieves a verified content-addressed tree node or file blob
+// by its 64-hex hash into out_memory: first from recipes's local store, then
+// (when allow_remote != 0 and the caller's principal has a configured remote
+// QUIC cache) from the remote cache via Get_Object (trying Tree then Blob,
+// verifying hashes and Bao proofs before storing). Returns Too_Small with the
+// exact byte count in error.limit when out_memory is undersized.
+@(export, link_name = "fetch_object")
+fetch_object :: proc "c" (hash_hex: ^system.Bytes_To_Read, allow_remote: i64, out_memory: system.Lent({.Read, .Write}), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if failure, ok := caller_check(allow_remote != 0, error); !ok {
+		return failure, 0
+	}
+	if hash_hex == nil {
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Address, .None, 1)
+	}
+	hex_count := intrinsics.volatile_load(&hash_hex.count)
+	if hex_count != 2 * blake3.HASH_SIZE {
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .Bytes, 1, i64(hex_count), 2 * blake3.HASH_SIZE)
+	}
+	digits: [2 * blake3.HASH_SIZE]u8
+	intrinsics.mem_copy_non_overlapping(&digits[0], hash_hex.bytes, len(digits))
+	target_hash, hash_ok := pr.hash_of_hexadecimal(digits[:])
+	if !hash_ok || object_cache.hash_is_zero(target_hash) {
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1)
+	}
+
+	target_name := pr.blob_object_name(target_hash)
+	target_text := pr.private_object_name_text(&target_name)
+	target_size, sz_status := pr.private_store_size(&service_state.store, target_text)
+	if sz_status == .Absent && allow_remote != 0 {
+		signer_slot: [1][object_cache.PUBLIC_KEY_SIZE]u8
+		_ = remote_cache_prepare_for_principal(caller_principal(), &signer_slot)
+		defer remote_cache_clear_active()
+		if service_state.remote_cache_fetch != nil {
+			_, tree_ref := recipes_core.cache_quic_fetch_object_to_store(&remote_cache.client, &service_state, target_hash, .Tree)
+			if tree_ref == .Cache_Miss {
+				_, blob_ref := recipes_core.cache_quic_fetch_object_to_store(&remote_cache.client, &service_state, target_hash, .Blob)
+				if blob_ref != .None && blob_ref != .Cache_Miss {
+					return recipe_refusal_fail(error, blob_ref, 1)
+				}
+			} else if tree_ref != .None {
+				return recipe_refusal_fail(error, tree_ref, 1)
+			}
+			target_size, sz_status = pr.private_store_size(&service_state.store, target_text)
+		}
+	}
+	if sz_status == .Absent {
+		return call_outcome.fail(error, .Nothing_Has_That_Name, .Absent, .Objects, 1)
+	}
+	if sz_status != .Ok {
+		return call_outcome.fail(error, .Data_Damaged, .Damaged, .Objects, 1)
+	}
+	if target_size > recipes_core.PUT_MEMORY_BYTES_MOST {
+		return call_outcome.fail(error, .Argument_Refused, .Out_Of_Range, .Bytes, 1, i64(target_size), i64(recipes_core.PUT_MEMORY_BYTES_MOST))
+	}
+
+	out_pages, out_sz_status := system.memory_size(out_memory.handle)
+	if out_sz_status != .Succeeded {
+		out_pages = 0
+	}
+	if target_size > out_pages * system.PAGE_SIZE {
+		return call_outcome.fail(error, .Argument_Refused, .Too_Small, .Bytes, 3, i64(out_pages * system.PAGE_SIZE), i64(target_size))
+	}
+
+	out_addr, out_map := system.memory_map(out_memory.handle, {.Write})
+	if out_map != .Succeeded {
+		return call_outcome.fail(error, .Argument_Refused, .Refused, .Kernel_Status, 3, 0, 0, i64(out_map))
+	}
+	defer system.memory_unmap(out_addr)
+
+	hasher := blake3.hasher_make()
+	read_offset := u64(0)
+	for read_offset < target_size {
+		want := int(min(u64(recipes_core.STORE_PIECE_BYTES), target_size - read_offset))
+		chunk, chunk_status := pr.private_store_read_range(&service_state.store, target_text, read_offset, copied_object[:want])
+		if chunk_status != .Ok || len(chunk) == 0 || u64(len(chunk)) > target_size - read_offset {
+			return call_outcome.fail(error, .Data_Damaged, .Damaged, .Objects, 1)
+		}
+		blake3.hasher_update(&hasher, chunk)
+		intrinsics.mem_copy_non_overlapping(rawptr(uintptr(out_addr) + uintptr(read_offset)), raw_data(chunk), len(chunk))
+		read_offset += u64(len(chunk))
+	}
+	if blake3.hasher_finish(&hasher) != target_hash {
+		// Not a raw Blob; re-read into private memory and verify as a canonical
+		// content Tree node so a concurrent caller cannot race the hash check.
+		if target_size == 0 || target_size > u64(object_cache.MAX_TREE_PAYLOAD_BYTES) {
+			return call_outcome.fail(error, .Data_Damaged, .Damaged, .Objects, 1)
+		}
+		tree_pages := (target_size + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+		priv_mem, priv_create := system.memory_create(tree_pages)
+		if priv_create != .Succeeded {
+			return call_outcome.fail(error, system.own_operation_outcome(priv_create), .Refused, .Kernel_Status, 1, 0, 0, i64(priv_create))
+		}
+		defer system.close(priv_mem)
+		priv_addr, priv_map := system.memory_map(priv_mem, {.Write})
+		if priv_map != .Succeeded {
+			return call_outcome.fail(error, system.own_operation_outcome(priv_map), .Refused, .Kernel_Status, 1, 0, 0, i64(priv_map))
+		}
+		defer system.memory_unmap(priv_addr)
+		tree_bytes, tr_status := pr.private_store_read(&service_state.store, target_text, ([^]u8)(priv_addr)[:target_size])
+		if tr_status != .Ok || u64(len(tree_bytes)) != target_size {
+			return call_outcome.fail(error, .Data_Damaged, .Damaged, .Objects, 1)
+		}
+		computed_tree, th_ref := tree_hash.tree_hash(tree_bytes)
+		if th_ref != .None || computed_tree != target_hash {
+			return call_outcome.fail(error, .Data_Damaged, .Damaged, .Objects, 1)
+		}
+		intrinsics.mem_copy_non_overlapping(out_addr, raw_data(tree_bytes), len(tree_bytes))
 	}
 	return .Succeeded, i64(target_size)
 }

@@ -171,3 +171,78 @@ an_output_entry_is_realised_before_the_builder_runs :: proc(t: ^testing.T) {
 	testing.expect_value(t, result.refusal, pr.Recipe_Refusal.None)
 	testing.expect(t, harness.saw_builder == module_file && harness.saw_input == cached_file, "a recipe of the ring builds with the objects of its entries")
 }
+
+@(test)
+boot_image_realisations_skip_top_level_build_only_and_serve_output_entries :: proc(t: ^testing.T) {
+	Boot_Image_Table :: struct {
+		c_builder_recipe:  blake3.Hash,
+		c_builder_module:  blake3.Hash,
+		c_compiler_recipe: blake3.Hash,
+		c_compiler_module: blake3.Hash,
+	}
+	boot_lookup :: proc "contextless" (recipe_hash: blake3.Hash, user_data: rawptr) -> (blake3.Hash, bool) {
+		tbl := (^Boot_Image_Table)(user_data)
+		if recipe_hash == tbl.c_builder_recipe {
+			return tbl.c_builder_module, true
+		}
+		if recipe_hash == tbl.c_compiler_recipe {
+			return tbl.c_compiler_module, true
+		}
+		return {}, false
+	}
+
+	state := new(Recipes_State, context.temp_allocator)
+	store := new(pr.Memory_Private_Store, context.temp_allocator)
+	state_init(state, pr.memory_private_store_port(store))
+	harness := new(Entry_Harness, context.temp_allocator)
+
+	cb_spec := new(pr.Recipe_Spec, context.temp_allocator)
+	cb_spec^ = {builder_hash = pr.module_builder_hash(), output_kind = .Tree}
+	cb_spec.inputs[0], _ = pr.recipe_input_make("module", .Tree, entry_test_hash("boot c_builder folder"))
+	cb_spec.input_count = 1
+	cb_recipe, _ := pr.recipe_hash(cb_spec)
+
+	cc_spec := new(pr.Recipe_Spec, context.temp_allocator)
+	cc_spec^ = {builder_hash = pr.module_builder_hash(), output_kind = .Tree}
+	cc_spec.inputs[0], _ = pr.recipe_input_make("module", .Tree, entry_test_hash("boot c_compiler folder"))
+	cc_spec.input_count = 1
+	cc_recipe, _ := pr.recipe_hash(cc_spec)
+
+	table := Boot_Image_Table{
+		c_builder_recipe  = cb_recipe,
+		c_builder_module  = entry_test_hash("boot c_builder bytes"),
+		c_compiler_recipe = cc_recipe,
+		c_compiler_module = entry_test_hash("boot c_compiler bytes"),
+	}
+	state.boot_image_realise = boot_lookup
+	state.boot_image_user = &table
+	state.remote_cache_fetch = entry_harness_fetch
+	state.remote_cache_user = harness
+
+	// 1. Top-level Build_Only on a module recipe must NOT use its Boot_Image realisation.
+	top_build_only := build_recipe(state, cb_spec, .Build_Only, {}, nil, nil, nil, nil, harness)
+	testing.expect_value(t, top_build_only.outcome, pr.Recipe_Build_Outcome.Refused)
+	testing.expect_value(t, top_build_only.refusal, pr.Recipe_Refusal.Builder_Failed)
+
+	// 2. Top-level Cache_Only hits Boot_Image with origin = .Boot_Image and zero signer.
+	top_cache := build_recipe(state, cb_spec, .Cache_Only, {}, nil, nil, nil, nil, harness)
+	testing.expect_value(t, top_cache.outcome, pr.Recipe_Build_Outcome.From_Cache)
+	testing.expect_value(t, top_cache.refusal, pr.Recipe_Refusal.None)
+	testing.expect_value(t, top_cache.signer_public_key, [32]u8{})
+	prov, has_prov := query_provenance(state, cb_recipe)
+	testing.expect(t, has_prov && prov.origin == .Boot_Image)
+	testing.expect_value(t, harness.fetches, 0)
+
+	// 3. Outer recipe (like collatz) in Build_Only resolves its builder and input
+	//    entries from Boot_Image realisations with zero remote cache calls.
+	outer := new(pr.Recipe_Spec, context.temp_allocator)
+	outer.entry_names = new(pr.Entry_Name_Table, context.temp_allocator)
+	entry_spec(outer, cb_recipe, "module", cc_recipe, "module")
+	entry_module_tree(harness, "module", .Object, entry_test_hash("built collatz module"))
+	built := build_recipe(state, outer, .Build_Only, {}, nil, entry_harness_invoke, nil, nil, harness)
+	testing.expect_value(t, built.refusal, pr.Recipe_Refusal.None)
+	testing.expect_value(t, built.outcome, pr.Recipe_Build_Outcome.Built_Locally)
+	testing.expect_value(t, harness.saw_builder, table.c_builder_module)
+	testing.expect_value(t, harness.saw_input, table.c_compiler_module)
+	testing.expect_value(t, harness.fetches, 0)
+}

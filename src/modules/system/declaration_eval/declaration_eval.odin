@@ -19,11 +19,13 @@ import "modus:system"
 
 SOURCE_BYTES_MOST :: lex_parser.DECLARATION_TEXT_BYTES_MOST
 FIELD_PATH_BYTES_MOST :: 256
+BUNDLE_BYTES_MOST :: 16 * 1024 * 1024
 
 ARGUMENT_SOURCE :: 1
 ARGUMENT_FIELD_PATH :: 2
 ARGUMENT_BUNDLE :: 3
-ARGUMENT_OUTPUT :: 4
+ARGUMENT_BUNDLE_SIZE :: 4
+ARGUMENT_OUTPUT :: 5
 
 MEMORY_MAP_ARGUMENT_MEMORY :: 1
 
@@ -70,7 +72,8 @@ output_map :: proc "contextless" (memory: system.Handle, error: ^errors.Error_Re
 evaluate :: proc "c" (
 	source: ^system.Bytes_To_Read,
 	field_path: ^system.Bytes_To_Read,
-	bundle: ^system.Bytes_To_Read,
+	bundle: system.Lent({.Read}),
+	bundle_size: i64,
 	output: system.Lent({.Read, .Write}),
 	error: ^errors.Error_Record,
 ) -> (outcome: call_outcome.Call_Outcome, value: i64) {
@@ -79,9 +82,6 @@ evaluate :: proc "c" (
 	}
 	if field_path == nil {
 		return call_outcome.fail(error, .Argument_Refused, .Empty, .Bytes, ARGUMENT_FIELD_PATH, 0, FIELD_PATH_BYTES_MOST)
-	}
-	if bundle == nil {
-		return call_outcome.fail(error, .Argument_Refused, .Empty, .Bytes, ARGUMENT_BUNDLE, 0, 0)
 	}
 	source_count := intrinsics.volatile_load(&source.count)
 	source_bytes := intrinsics.volatile_load(&source.bytes)
@@ -99,17 +99,22 @@ evaluate :: proc "c" (
 	if path_count > 0 && path_bytes == nil {
 		return call_outcome.fail(error, .Argument_Refused, .Empty, .Bytes, ARGUMENT_FIELD_PATH, i64(path_count), FIELD_PATH_BYTES_MOST)
 	}
-	bundle_count := intrinsics.volatile_load(&bundle.count)
-	bundle_bytes := intrinsics.volatile_load(&bundle.bytes)
-	if bundle_count > 0 && bundle_bytes == nil {
-		return call_outcome.fail(error, .Argument_Refused, .Empty, .Bytes, ARGUMENT_BUNDLE, i64(bundle_count), 0)
+	if bundle_size < 0 || u64(bundle_size) > BUNDLE_BYTES_MOST {
+		return call_outcome.fail(error, .Argument_Refused, .Out_Of_Range, .Bytes, ARGUMENT_BUNDLE_SIZE, bundle_size, BUNDLE_BYTES_MOST)
 	}
-	amounts, budget_status := system.budget_read()
+	bundle_count := u64(bundle_size)
+	if bundle_count > 0 {
+		bundle_pages, bsize_status := system.memory_size(bundle.handle)
+		if bsize_status != .Succeeded || bundle_count > bundle_pages * system.PAGE_SIZE {
+			return call_outcome.fail(error, .Argument_Refused, .Out_Of_Range, .Bytes, ARGUMENT_BUNDLE_SIZE, bundle_size, i64(bundle_pages * system.PAGE_SIZE))
+		}
+	}
+	bounds, budget_status := system.budget_read_pages()
 	if budget_status != .Succeeded {
 		return call_outcome.fail(error, .Callee_Unavailable, .Refused, .None, 0, 0, 0, i64(budget_status))
 	}
 	arena_refusal: errors.Error_Record
-	arena, arena_status := system.arena_create(system.arena_reservation_pages(amounts.pages), 0, &arena_refusal)
+	arena, arena_status := system.arena_create(system.arena_reservation_pages(max(bounds.reserved, bounds.limit)), 0, &arena_refusal)
 	if arena_status != .Succeeded {
 		return refusal_give(error, arena_refusal)
 	}
@@ -128,15 +133,22 @@ evaluate :: proc "c" (
 	}
 	path_text := string(field_path_copy[:path_count])
 
-	// Copy bundle into the arena (bounded only by process memory budget, no 256 KiB cap).
+	// Copy bundle once out of lent memory into private arena memory so the
+	// caller cannot mutate it between validation and evaluation.
 	bundle_view = nil
 	config := lex_evaluator.Declaration_Config{}
 	if bundle_count > 0 {
+		bundle_mapped, bundle_map_status := system.memory_map(bundle.handle, {})
+		if bundle_map_status != .Succeeded {
+			return call_outcome.fail(error, .Argument_Refused, .Refused, .Kernel_Status, ARGUMENT_BUNDLE, 0, 0, i64(bundle_map_status))
+		}
 		bundle_address, bundle_status := system.arena_push(&arena, bundle_count, 8, &arena_refusal)
 		if bundle_status != .Succeeded {
+			system.memory_unmap(bundle_mapped)
 			return refusal_give(error, arena_refusal)
 		}
-		intrinsics.mem_copy_non_overlapping(bundle_address, bundle_bytes, int(bundle_count))
+		intrinsics.mem_copy_non_overlapping(bundle_address, bundle_mapped, int(bundle_count))
+		system.memory_unmap(bundle_mapped)
 		bundle_view = ([^]u8)(bundle_address)[:bundle_count]
 		if refusal := contract.bundle_validate(bundle_view); refusal != .None {
 			return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, ARGUMENT_BUNDLE, 0, 0, i64(refusal))
@@ -163,7 +175,7 @@ evaluate :: proc "c" (
 
 	pools_mark := arena.used_bytes
 	config.text_bytes_most = SOURCE_BYTES_MOST
-	scale := lex_evaluator.declaration_scale_of_text(source_count + bundle_count)
+	scale := lex_evaluator.declaration_scale_of_text(source_count)
 	written: int
 	ok: bool
 	for {

@@ -49,7 +49,7 @@ A reader of bytes from a disk, a file, an object of a store or another machine m
 
 ## The inventory
 
-72 formats cross time or machines and carry the header:
+73 formats cross time or machines and carry the header:
 
 | Format | Owner | Today | Crosses time or machines | New form |
 |---|---|---|---|---|
@@ -66,6 +66,7 @@ A reader of bytes from a disk, a file, an object of a store or another machine m
 | `Replacement_List` | `modus:contract/replacement_list` | u64 `REPLLIST`, u32 version 1 | yes: a store object | `REPLLIST` v1, same bytes |
 | `Start_List` | `modus:contract/start_list` | u64 `STARTLST`, u32 version 6 | yes: a resource | `STARTLST` v6, same bytes |
 | `Image_Tree` | `modus:contract/image_tree` | `IMGTREE1`, u32 version 1 | yes | `IMGTREEF` v2 |
+| `Modus_Source` | `modus:contract/modus_source` | — | yes: a resource | `MODUSSRC` v1 |
 | `Plan_Value_Set` | `modus:contract/plan_values` | u64 `PLANVAL1`, no version | yes: a resource | `PLANVALS` v2 |
 | `Language_Pack_Manifest` | `modus:contract/interface_language_pack` | `MODLPK01`, u32 version 1 | yes: an object | `MODLPKMF` v2 |
 | `Script_Font_Manifest` | `modus:contract/interface_language_pack` | `MODSFP01`, no separate version | yes: an object | `MODSFPMF` v2 |

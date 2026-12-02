@@ -13,6 +13,7 @@ import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import "modus:contract/isolated"
 import module "modus:contract/module"
+import "modus:contract/modus_source"
 import op "modus:contract/operation"
 import pr "modus:contract/plans_recipes"
 import "modus:contract/storage_status"
@@ -26,6 +27,7 @@ import "modus:system"
 builder_image: []u8
 builder_image_memory: system.Handle
 builder_log: system.Handle
+builder_modus_source: []u8 // Validated modus_source resource of builder_image, when present.
 // The file of the storage service in the boot image: the call host of a
 // builder maps it, as its exports describe the calls of its stores.
 storage_file_entry_first: u64
@@ -78,6 +80,34 @@ builder_start_init :: proc "contextless" (ctx: ^system.Context) {
 		}
 	}
 	builder_start = {invoke = builder_invoke}
+	if entry := system.image_resource_find(builder_image, modus_source.RESOURCE_NAME); entry != nil {
+		if entry.offset <= u64(len(builder_image)) && entry.size <= u64(len(builder_image)) - entry.offset {
+			candidate := builder_image[entry.offset:][:entry.size]
+			if blake3.hash(candidate) == entry.hash {
+				if _, val_ref := modus_source.validate(candidate); val_ref == .None {
+					builder_modus_source = candidate
+					service_state.boot_image_realise = builder_boot_image_realise
+				}
+			}
+		}
+	}
+}
+
+// builder_boot_image_realise resolves a module recipe from the validated
+// modus_source resource and confirms the module file exists in builder_image.
+@(private = "file")
+builder_boot_image_realise :: proc "contextless" (recipe_hash: blake3.Hash, _: rawptr) -> (module_hash: blake3.Hash, found: bool) {
+	if len(builder_modus_source) == 0 {
+		return {}, false
+	}
+	candidate_hash, has_entry := modus_source.find_realisation(builder_modus_source, recipe_hash)
+	if !has_entry {
+		return {}, false
+	}
+	if _, in_image := boot_image_module_of_hash(candidate_hash); !in_image {
+		return {}, false
+	}
+	return candidate_hash, true
 }
 
 // builder_invoke is the start of recipes_core for each builder that is not

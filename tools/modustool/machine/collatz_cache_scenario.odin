@@ -97,7 +97,7 @@ scenario_collatz_builder := [?]Step {
 	{kind = .Type, text = "unload(collatz)"},
 	{kind = .Wait, text = "[console]   module    collatz"},
 	{kind = .Type, text = "release(f)"},
-	{kind = .Type, text = "pub = pkg.recipe |> recipes.publish"},
+	{kind = .Type, text = "pub = recipes.publish(pkg.recipe)"},
 	{kind = .Wait, text = "recipes: published recipe {collatz_recipe}"},
 	{kind = .Type, text = "pub"},
 	{kind = .Wait, text = "[console]   bytes_uploaded"},
@@ -137,6 +137,12 @@ scenario_collatz_consumer := [?]Step {
 	{kind = .Type, text = "unload(collatz)"},
 	{kind = .Wait, text = "[console]   module    collatz"},
 	{kind = .Type, text = "release(f)"},
+	{kind = .Type, text = "lexicons.install(\"collatz\", \"prefer_cache\")"},
+	{kind = .Wait, text = "module_files: put collatz: "},
+	{kind = .Wait, text = "[console]   outcome  cached"},
+	{kind = .Wait, text = "[console]   origin   remote_cache"},
+	{kind = .Wait, text = "[console]   recipe   {collatz_recipe}"},
+	{kind = .Wait, text = "[console]   module   "},
 	{kind = .Type, text = "shutdown()"},
 	{kind = .Wait, text = "kernel: the machine stops with code 0"},
 }
@@ -342,4 +348,13 @@ collatz_cache_run :: proc(part: ^Test_Part_Run, boot_volume: string) -> bool {
 		data_disk      = fixture.consumer_disk_path,
 		cache_endpoint = fixture.cache_endpoint,
 	})
+}
+
+collatz_cache_tests_run :: proc(part: ^Test_Part_Run) -> bool {
+	return collatz_cache_run(part, build.BOOT_VOLUME)
+}
+
+@(init)
+collatz_cache_test_part_register :: proc "contextless" () {
+	test_part_scenario_register("collatz_cache", collatz_cache_tests_run)
 }

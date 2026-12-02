@@ -10,7 +10,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Next
 
-- **Lexicons that build on a machine over the catalog of modus.** `recipes.build_lexicon` and `lexicons.install` fetch the objects of the tree of modus that an evaluation reaches and the realisations of its module recipes, so collatz, db_browser and store_explorer give a module on a machine again. [Design](src/md/features/lexicon_inputs.md)
 - **Boot images as recipes over the module recipes.** Each boot image is a recipe over the module recipes that its placement selects, described in `images.lex` in place of the table of the tool, so an image is named by what it holds and rebuilt only when one of its modules changes. [Design](src/md/features/module_descriptions.md)
 - **The toolchain seed of the lexicon of modus.** The Odin fork, LLVM and the guest image of a build in one archive pinned by its tree hash, so a module recipe names its compiler and a machine with no realisation builds the module in the guest builder. [Design](src/md/features/lexicon_inputs.md)
 - **Development modules from the catalog.** `development = { modules = [modus.catalog.modules.host.module] }` gives `lexicons.enter` the module that the entry of a recipe names, which the service `recipes` realises first. [Design](src/md/features/lexicon_inputs.md)

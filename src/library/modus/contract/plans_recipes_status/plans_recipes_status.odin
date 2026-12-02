@@ -153,6 +153,7 @@ Provenance_Origin :: enum u8 {
 	None         = 0,
 	Local_Build  = 1,
 	Remote_Cache = 2,
+	Boot_Image   = 3,
 }
 
 Provenance_Origin_Word :: distinct u64
@@ -163,6 +164,7 @@ PROVENANCE_ORIGIN_NAMES := [Provenance_Origin]string {
 	.None         = "None",
 	.Local_Build  = "Local_Build",
 	.Remote_Cache = "Remote_Cache",
+	.Boot_Image   = "Boot_Image",
 }
 
 // provenance_origin_of_word converts a transport word to Provenance_Origin,

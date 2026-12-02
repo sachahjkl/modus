@@ -13,6 +13,7 @@ import "core:time"
 import "modus:contract/blake3"
 import info "modus:contract/boot_info"
 import "modus:contract/image_tree"
+import "modus:contract/modus_source"
 import op "modus:contract/operation"
 import "modus:contract/pointer_pictures"
 import "modus:contract/replacement_list"
@@ -631,7 +632,7 @@ browser_machine_page_image_files :: proc(base: []u8, image := Browser_Machine_Im
 		}
 		for &entry in resources {
 			name := system_description.name_of(&entry.name)
-			if name == system_description.RESOURCE_DESCRIPTION || name == system_description.RESOURCE_SIGNATURE || name == replacement_list.RESOURCE_NAME || name == image_tree.RESOURCE_NAME {
+			if name == system_description.RESOURCE_DESCRIPTION || name == system_description.RESOURCE_SIGNATURE || name == replacement_list.RESOURCE_NAME || name == image_tree.RESOURCE_NAME || name == modus_source.RESOURCE_NAME {
 				continue
 			}
 			is_theme := false

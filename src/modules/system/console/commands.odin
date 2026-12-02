@@ -2853,13 +2853,23 @@ sandbox_start :: proc "contextless" (sandbox: ^Sandbox) -> call_outcome.Call_Out
 	load_error = {}
 	// Computed: isolated call hosts get 512 pages (2 MiB) by default for the
 	// host, module, stack, and call region. declaration_eval carves its
-	// scale-0 declaration workspace (8.5 MiB, ~2075 pages) plus bundle and
-	// output staging from the call-host arena, so it gets 3072 pages (12 MiB).
-	sandbox_pages := u64(512)
+	// growing workspace arena on demand (scale 2 reaches ~33 MiB for the full
+	// modus catalog), so it keeps a 512-page reserve and an elastic ceiling
+	// up to 16384 pages (64 MiB), bounded by console's own page limit.
+	sandbox_budget := system.Budget_Amounts{pages = 512, processes = 1, threads = 1, processor = 500_000, log_records = SANDBOX_LOG_RECORDS}
 	if sandbox.name == "declaration_eval" {
-		sandbox_pages = 3072
+		limit := u64(16384)
+		if bounds, ok_b := system.budget_read_pages(); ok_b == .Succeeded {
+			if bounds.limit > 2048 {
+				limit = min(limit, bounds.limit - 2048)
+			} else {
+				limit = min(limit, bounds.limit)
+			}
+		}
+		sandbox_budget.pages = min(u64(512), limit)
+		sandbox_budget.limit_pages = limit
 	}
-	sandbox.process, status = system.process_start(system.image_find(image, "host"), sandbox.name, grants, random.values_with_seed(&process_generator, values), {pages = sandbox_pages, processes = 1, threads = 1, processor = 500_000, log_records = SANDBOX_LOG_RECORDS}, mappings[:sandbox.file_count + 1], &prepared)
+	sandbox.process, status = system.process_start(system.image_find(image, "host"), sandbox.name, grants, random.values_with_seed(&process_generator, values), sandbox_budget, mappings[:sandbox.file_count + 1], &prepared)
 	if status != .Succeeded {
 		return status
 	}

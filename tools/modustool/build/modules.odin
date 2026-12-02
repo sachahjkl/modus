@@ -903,6 +903,10 @@ build_boot_image :: proc(path: string, without: string, resource_files: []resour
 	for resource in lists {
 		append(&files, Image_File{name = resource.name, file = foundation.read_file(resource.path) or_return})
 	}
+	if source_problem := modus_source_append_to_files(&files, module_count); source_problem != "" {
+		fmt.eprintfln("modustool: %s: %s", path, source_problem)
+		return false
+	}
 	if tree_problem := image_tree_append_to_files(&files, module_count); tree_problem != "" {
 		fmt.eprintfln("modustool: %s: %s", path, tree_problem)
 		return false

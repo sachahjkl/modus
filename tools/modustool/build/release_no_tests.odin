@@ -8,6 +8,7 @@ import "core:os"
 import "core:strings"
 import info "modus:contract/boot_info"
 import "modus:contract/image_tree"
+import "modus:contract/modus_source"
 import "modus:contract/plan_values"
 import "modus:contract/system_description"
 import "modustool:foundation"
@@ -182,6 +183,14 @@ release_boot_image_of :: proc(build_image: []u8) -> (image: []u8, problem: strin
 		if !inside {
 			return nil, fmt.tprintf("the entry %s of the boot image of the build points outside it", name)
 		}
+		if name == modus_source.RESOURCE_NAME {
+			filtered, filter_problem := modus_source_filter_for_modules(bytes, files[:module_count])
+			if filter_problem != "" {
+				return nil, filter_problem
+			}
+			append(&files, Image_File{name = name, file = filtered})
+			continue
+		}
 		append(&files, Image_File{name = name, file = bytes})
 	}
 	if tree_problem := image_tree_append_to_files(&files, module_count); tree_problem != "" {
@@ -218,6 +227,10 @@ release_boot_image_write_direct :: proc(resource_files: []resources.Resource_Fil
 	lists := start_list_resources(BOOT_IMAGE, "") or_return
 	for resource in lists {
 		append(&files, Image_File{name = resource.name, file = foundation.read_file(resource.path) or_return})
+	}
+	if source_problem := modus_source_append_to_files(&files, module_count); source_problem != "" {
+		fmt.eprintfln("modustool: release: %s", source_problem)
+		return false
 	}
 	if tree_problem := image_tree_append_to_files(&files, module_count); tree_problem != "" {
 		fmt.eprintfln("modustool: release: %s", tree_problem)

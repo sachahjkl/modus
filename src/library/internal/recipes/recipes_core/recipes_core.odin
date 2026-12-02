@@ -28,6 +28,7 @@ package recipes_core
 import "modus:contract/blake3"
 import "modus:contract/object_cache"
 import pr "modus:contract/plans_recipes"
+import "modus:contract/tree_hash"
 
 // The entries of the index of the local store in memory. A full index
 // forgets the entry that was used least recently: the store keeps it, and
@@ -172,7 +173,16 @@ Recipes_State :: struct {
 	// always supplied per-call in Substitution_Policy, never globally.
 	remote_cache_fetch: Cache_Fetch_Proc,
 	remote_cache_user:  rawptr,
+	// Boot-image module recipe realisation provider backed by the verified
+	// `modus_source` resource of the running boot image (zero network, no
+	// signer, skipped by top-level Build_Only).
+	boot_image_realise: Boot_Image_Realise_Proc,
+	boot_image_user:    rawptr,
 }
+
+// Callback that resolves a module recipe shipped in the verified boot image
+// (`modus_source`) to the BLAKE3 hash of its module file in that boot image.
+Boot_Image_Realise_Proc :: proc "contextless" (recipe_hash: blake3.Hash, user_data: rawptr) -> (module_hash: blake3.Hash, found: bool)
 
 // state_init zeroes state, binds the private store that keeps the
 // realisations, and marks it ready.
@@ -322,6 +332,8 @@ realisation_recall :: proc "contextless" (state: ^Recipes_State, recipe_hash: bl
 		origin = .Local_Build
 	case u64(Provenance_Origin.Remote_Cache):
 		origin = .Remote_Cache
+	case u64(Provenance_Origin.Boot_Image):
+		origin = .Boot_Image
 	case:
 		return false, .Store_Damaged
 	}
@@ -631,6 +643,51 @@ retention_remove :: proc "contextless" (state: ^Recipes_State, candidate: ^Reten
 	return .None
 }
 
+// boot_image_materialise resolves a module recipe from the verified boot
+// image (`modus_source`), encodes its canonical single-entry `{ module }`
+// output tree into state.store, and indexes the unsigned Boot_Image
+// realisation in state.realisations.
+@(private)
+boot_image_materialise :: proc "contextless" (state: ^Recipes_State, recipe_hash: blake3.Hash) -> (slot: ^Local_Realisation_Slot, refusal: pr.Recipe_Refusal) {
+	if state.boot_image_realise == nil {
+		return nil, .None
+	}
+	module_hash, found := state.boot_image_realise(recipe_hash, state.boot_image_user)
+	if !found {
+		return nil, .None
+	}
+	entry, entry_ref := tree_hash.tree_entry_make(.Object, "module", module_hash)
+	if entry_ref != .None {
+		return nil, .Malformed_Output
+	}
+	node_buf: [tree_hash.HEADER_SIZE + tree_hash.ENTRY_SIZE_MOST]u8
+	written, enc_ref := tree_hash.tree_encode([]tree_hash.Tree_Entry{entry}, node_buf[:])
+	if enc_ref != .None {
+		return nil, .Malformed_Output
+	}
+	output_hash, hash_ref := tree_hash.tree_hash(node_buf[:written])
+	if hash_ref != .None {
+		return nil, .Malformed_Output
+	}
+	if state.store.write != nil {
+		if room_refusal := retention_make_room(state, u64(written)); room_refusal != .None {
+			return nil, room_refusal
+		}
+		obj_name := pr.blob_object_name(output_hash)
+		if pr.private_store_write(&state.store, pr.private_object_name_text(&obj_name), node_buf[:written]) != .Ok {
+			return nil, .Store_Failed
+		}
+	}
+	store_local_object(state, output_hash, .Tree, u64(written))
+	record := object_cache.Realisation_Record {
+		recipe_hash = recipe_hash,
+		output_hash = output_hash,
+		output_kind = .Tree,
+	}
+	store_local_realisation(state, record, .Boot_Image, false)
+	return find_local_realisation(state, recipe_hash), .None
+}
+
 // build_recipe executes the full recipes.build pipeline:
 //   local store -> remote object_cache (under Substitution_Policy) ->
 //   sandboxed builder -> output hashing (tree_hash / BLAKE3) -> record realisation.
@@ -690,6 +747,13 @@ build_recipe :: proc "contextless" (
 				return {outcome = .Refused, refusal = recall_refusal, recipe_hash = rhash, output_kind = expected_kind}
 			}
 			recalled = found
+		}
+		if find_local_realisation(state, rhash) == nil && expected_kind == .Tree && state.boot_image_realise != nil {
+			_, boot_refusal := boot_image_materialise(state, rhash)
+			if boot_refusal != .None {
+				state.counters.total_refusals += 1
+				return {outcome = .Refused, refusal = boot_refusal, recipe_hash = rhash, output_kind = expected_kind}
+			}
 		}
 		if existing_real := find_local_realisation(state, rhash); existing_real != nil {
 			if obj := find_local_object(state, existing_real.record.output_hash); obj != nil && obj.kind == expected_kind {

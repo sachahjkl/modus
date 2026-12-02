@@ -230,6 +230,7 @@ RESERVED_BOOT_RECORDS := [?]string {
 	"default_plan_values",
 	"test_plan_values",
 	"measure_run",
+	"modus_source",
 	RESOURCE_NAME,
 }
 

@@ -57,6 +57,13 @@ entry_realise :: proc "contextless" (state: ^Recipes_State, recipe: blake3.Hash,
 		}
 		known = find_local_realisation(state, recipe)
 	}
+	if known == nil && state.boot_image_realise != nil {
+		boot_slot, boot_refusal := boot_image_materialise(state, recipe)
+		if boot_refusal != .None {
+			return {}, {}, boot_refusal
+		}
+		known = boot_slot
+	}
 	if known == nil && state.remote_cache_fetch != nil && policy.mode != .Build_Only {
 		fetched: object_cache.Realisation_Record
 		length: u64
