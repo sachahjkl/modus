@@ -7,7 +7,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 - **A resize of the window during the boot.** A change of the size of the display while the system starts does not stop the start.
 - **A pass over every window of the desktop.** Each window is used as a principal uses it, and each defect becomes an entry of this file, so a release shows no defect that a first user finds in ten minutes.
 - **The check of the bootstrap chain from its realisations.** From the recipe of the seed on, a check reads the realisation of each stage of the native chain and compares the hashes of the outputs that the stages built, and a stage with no realisation or one changed byte in one output makes it fail with the name of that stage. [Design](src/md/features/bootstrap.md)
-- **A Lex guide that describes what exists.** `docs/LEX.md` describes the commands of `lexicons` and `recipes` that exist, and `follow` checks its publisher, so each example of the guide evaluates.
 - **Windows of the system built from the interface library.** Settings, inspect, monitor, manual, unlock and remote use the widgets of the interface library: text fields, tables that scroll and sort, copy, and no demonstration data in a tool of the system.
 
 ## Next

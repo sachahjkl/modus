@@ -345,7 +345,6 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 	ws := new_workspace()
 
 	here_hash, _ := hash_literal_of("kernel-source-tree-v1")
-	gt_key_hash, gt_key_lit := hash_literal_of("publisher-gui-toolkit")
 	odin_hash, odin_lit := hash_literal_of("module-odin-compiler")
 	nasm_hash, nasm_lit := hash_literal_of("module-nasm")
 	wren_decl_hash, wren_decl_lit := hash_literal_of("wren-declaration-tree")
@@ -355,8 +354,18 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 	pins_source := strings.concatenate({
 		"// Pinned declaration inputs.\n",
 		"{\n",
-		"  tool = { commit = \"a1b2c3\", tree = ", tool_tree_lit, " },\n",
-		"  gt   = { publisher = ", gt_key_lit, ", number = 41, tree = ", gt_tree_lit, " },\n",
+		"  gt = {\n",
+		"    address = \"https://github.com/sachahjkl/gui_toolkit\",\n",
+		"    branch = \"main\",\n",
+		"    commit = \"a2fced8cfaca4c44b980fabed8702575b2a9558e\",\n",
+		"    tree = ", gt_tree_lit, ",\n",
+		"  },\n",
+		"  tool = {\n",
+		"    address = \"https://example.invalid/tool\",\n",
+		"    branch = \"main\",\n",
+		"    commit = \"a1b2c3\",\n",
+		"    tree = ", tool_tree_lit, ",\n",
+		"  },\n",
 		"}\n",
 	}, context.temp_allocator)
 
@@ -369,13 +378,8 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 		"    module = (src_path) => recipe(module(", odin_lit, "), { path = src_path }),\n",
 		"  },\n",
 		"  nasm = module(", nasm_lit, "),\n",
-		"  git = {\n",
-		"    source = (address, branch) => { kind = .Git, address = address, branch = branch },\n",
-		"  },\n",
 		"}\n",
 	}, context.temp_allocator)
-
-	keys_source := strings.concatenate({"{\n  gui_toolkit = ", gt_key_lit, ",\n}\n"}, context.temp_allocator)
 
 	lexicon_source := strings.concatenate({
 		"// Real lexicon.lex declaration.\n",
@@ -387,8 +391,8 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 		"  source = here(),\n",
 		"  inputs = {\n",
 		"    modus = toolset,\n",
-		"    gt = follow(publisher = keys.gui_toolkit, name = \"gui_toolkit\"),\n",
-		"    tool_src = toolset.git.source(address = \"https://example.invalid/tool\", branch = \"main\"),\n",
+		"    gt = github(\"sachahjkl/gui_toolkit\", branch = \"main\"),\n",
+		"    tool = git(\"https://example.invalid/tool\", branch = \"main\"),\n",
 		"    pinned_gt_tree = pins.gt.tree,\n",
 		"    pinned_tool_tree = pins.tool.tree,\n",
 		"  },\n",
@@ -429,9 +433,8 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 	wren_tree.bundle = bundle_buf[:b_written]
 	test_tree_put(wren_tree, wren_decl_hash, {{path = "lexicon.lex", content = wren_source}})
 
-	bindings := [2]Declaration_Binding {
+	bindings := [1]Declaration_Binding {
 		{name = "toolset", kind = .Lex_Source, source = toolset_source},
-		{name = "keys", kind = .Lex_Source, source = keys_source},
 	}
 	cfg := Declaration_Config {
 		loader      = test_tree_loader(wren_tree),
@@ -474,10 +477,8 @@ declaration_end_to_end_pins_lexicon_and_plan :: proc(t: ^testing.T) {
 	wren_mod_hash, _ := hash_of(&ws.evaluation, wren_res.value)
 	testing.expect_value(t, wren_mod_hash, nasm_hash)
 
-	gt_follow := declaration_evaluate(ws, lexicon_source, "inputs.gt", cfg)
-	testing.expect(t, gt_follow.ok && gt_follow.value.kind == .Follow_Ref && value_follow_name(&ws.evaluation, gt_follow.value) == "gui_toolkit")
-	follow_pub, _ := hash_of(&ws.evaluation, gt_follow.value)
-	testing.expect_value(t, follow_pub, gt_key_hash)
+	gt_source := declaration_evaluate(ws, lexicon_source, "inputs.gt.kind", cfg)
+	testing.expect(t, gt_source.ok && gt_source.value.kind == .Text && value_text(&ws.evaluation, gt_source.value) == "github")
 
 	development_len, development_ok := declaration_evaluate_to_buffer(ws, lexicon_source, "development", cfg, out_buf[:])
 	testing.expect(t, development_ok)
@@ -865,4 +866,143 @@ declaration_parse_refusal_output_reads :: proc(t: ^testing.T) {
 	reader := declaration_eval.Output_Reader{bytes = out_buf[:written], offset = declaration_eval.OUTPUT_HEADER_BYTES}
 	detail, _ := declaration_eval.output_read_string(&reader)
 	testing.expect_value(t, detail, "# not lex")
+}
+
+// Machine-local channel names (follow and keys) are refused in declarations
+// with Unknown_Name and a message pointing to explicit file inputs.
+@(test)
+declaration_refuses_follow_and_keys :: proc(t: ^testing.T) {
+	_, pub_lit := hash_literal_of("publisher-key")
+	Case :: struct {
+		source: string,
+		want:   string,
+	}
+	cases := [?]Case {
+		{strings.concatenate({"follow(", pub_lit, ", \"gui_toolkit\")"}, context.temp_allocator), FOLLOW_REFUSAL_DETAIL},
+		{strings.concatenate({"follow(publisher = ", pub_lit, ", name = \"gui_toolkit\")"}, context.temp_allocator), FOLLOW_REFUSAL_DETAIL},
+		{"follow", FOLLOW_REFUSAL_DETAIL},
+		{"keys", KEYS_REFUSAL_DETAIL},
+		{"keys.gui_toolkit", KEYS_REFUSAL_DETAIL},
+		{"keys.lookup(\"gui_toolkit\")", KEYS_REFUSAL_DETAIL},
+	}
+	for test_case in cases {
+		ws := new_workspace()
+		res := declaration_evaluate(ws, test_case.source, "", {stack_bytes = DECL_TEST_STACK})
+		testing.expectf(t, !res.ok && res.failure_kind == .Unknown_Name, "%q: got ok=%v kind=%v detail=%q", test_case.source, res.ok, res.failure_kind, res.detail)
+		testing.expect_value(t, res.detail, test_case.want)
+	}
+}
+
+// Pure Lex expressions and declaration examples shown in docs/LEX.md evaluate
+// cleanly with the declaration evaluator.
+@(test)
+declaration_docs_lex_examples_evaluate :: proc(t: ^testing.T) {
+	here_hash, _ := hash_literal_of("docs-lex-example-tree")
+	ws := new_workspace()
+	cfg := Declaration_Config {
+		has_here    = true,
+		here_hash   = here_hash,
+		stack_bytes = DECL_TEST_STACK,
+	}
+
+	// Section 2: let destructuring & match examples.
+	let_example := `
+let
+  config = { host = "example.org", extra = 1 },
+  pair = { a = 2, b = 3 },
+  width = 6,
+  { host, port = 8080, ... } = config,
+  r @ { a, b } = pair,
+  area_fn = ({ w, h = width }) => w * h
+in
+  area_fn({ w = width }) + port + r.a + a + b
+`
+	res := declaration_evaluate(ws, let_example, "", cfg)
+	testing.expectf(t, res.ok && res.value.kind == .Integer && i64(res.value.data) == 36 + 8080 + 2 + 2 + 3, "let example failed: %v %q", res.failure_kind, res.detail)
+
+	match_example := `
+let cfg = { mode = .Verify, net = { port = 8443 } } in
+match cfg {
+  { mode = .Verify, net = { port = p }, ... } if p > 1024 => p,
+  { mode = .Fast, ... } => 80,
+  _ => 8080,
+}
+`
+	res = declaration_evaluate(ws, match_example, "", cfg)
+	testing.expectf(t, res.ok && res.value.kind == .Integer && i64(res.value.data) == 8443, "match example failed: %v %q", res.failure_kind, res.detail)
+
+	// Section 3: every built-in pure standard function example in docs/LEX.md.
+	stdlib_exprs := [?]string {
+		`map([1, 2, 3], (x) => x * 2)`,
+		`filter([1, 2, 3, 4], (x) => x % 2 = 0)`,
+		`[1, 2, 3, 4] |> fold(0, (acc, x) => acc + x)`,
+		`zip([10, 20], [1, 2]) |> map(({ first, second }) => first + second)`,
+		`len("café")`,
+		`at([10, 20, 30], 1)`,
+		`slice([10, 20, 30, 40], 1, 3)`,
+		`any([1, 2, 3], (x) => x > 2)`,
+		`all([2, 4, 6], (x) => x % 2 = 0)`,
+		`flat_map([1, 2], (x) => [x, x * 10])`,
+		`unique([1, 2, 1, 3])`,
+		`sort_by(["c", "a", "b"], (s) => s)`,
+		`from_entries([{ name = "a", value = 1 }])`,
+		`split("a,b,c", ",") |> join_text("-")`,
+		`replace_text("foo bar foo", "foo", "baz")`,
+		`fields({ b = 2, a = 1 })`,
+		`has({ a = 1 }, "a")`,
+		`extend({ a = 1 }, { b = 2 })`,
+		`merge_deep({ net = { port = 80 } }, { net = { host = "h" } })`,
+		`let port = 8080 in assert(port > 0, "port must be positive", port)`,
+		`let port = 8080 in trace("resolved port", port)`,
+	}
+	for expr in stdlib_exprs {
+		r := declaration_evaluate(ws, expr, "", cfg)
+		testing.expectf(t, r.ok, "docs/LEX.md stdlib example %q failed: %v %q", expr, r.failure_kind, r.detail)
+	}
+
+	// Section 4: pins.lex and lexicon.lex examples.
+	pins_example := `
+{
+  gt = {
+    address = "https://github.com/sachahjkl/gui_toolkit",
+    commit = "a2fced8cfaca4c44b980fabed8702575b2a9558e",
+    tree = blake3:1111111111111111111111111111111111111111111111111111111111111111,
+  },
+  tool = {
+    address = "https://example.org/tool",
+    branch = "main",
+    commit = "6e8a012f30289ebcf888dd6f41e99ace06f3b84e",
+    tree = blake3:3333333333333333333333333333333333333333333333333333333333333333,
+  },
+}
+`
+	res = declaration_evaluate(ws, pins_example, "tool.branch", cfg)
+	testing.expectf(t, res.ok && res.value.kind == .Text && value_text(&ws.evaluation, res.value) == "main", "pins example failed: %v %q", res.failure_kind, res.detail)
+
+	lexicon_example := `
+lexicon {
+  source = here(),
+  inputs = {
+    modus = github("sachahjkl/modus", newest_tag = "v{version}"),
+    gt    = github("sachahjkl/gui_toolkit", branch = "main"),
+    tool  = git("https://example.org/tool", branch = "main"),
+  },
+  outputs = {
+    default = gt.window_app(here()),
+    tools   = modus.catalog.c.module(here(), "tools/main.c"),
+  },
+  development = {
+    modules = [module(blake3:2222222222222222222222222222222222222222222222222222222222222222)],
+    stores  = [store("kernel", .Read | .Write)],
+  },
+}
+`
+	res = declaration_evaluate(ws, lexicon_example, "development.stores", cfg)
+	testing.expectf(t, res.ok && res.value.kind == .List, "lexicon example development.stores failed: %v %q", res.failure_kind, res.detail)
+	stores := list_items_of(&ws.evaluation, res.value)
+	testing.expect_value(t, len(stores), 1)
+	if len(stores) == 1 {
+		testing.expect_value(t, stores[0].kind, Kind.Store_Ref)
+		testing.expect_value(t, value_store_name(&ws.evaluation, stores[0]), "kernel")
+	}
 }

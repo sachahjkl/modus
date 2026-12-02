@@ -25,6 +25,9 @@ INPUT_VALUE_COMMAND :: "input_value"
 // The detail of a refusal of the name catalog in a declaration: it says
 // where the catalog of a declaration comes from.
 CATALOG_REFUSAL_DETAIL :: "catalog: a declaration reads the catalog of an input, modus.catalog, with modus = github(\"sachahjkl/modus\", ...) in its inputs"
+// The details of refusals of the removed machine-table names follow and keys.
+FOLLOW_REFUSAL_DETAIL :: "follow: a declaration pins its inputs with github(...), git(...), archive(...) or declaration(...) in its file"
+KEYS_REFUSAL_DETAIL :: "keys: a declaration writes its publisher key in the file beside its input, not from a machine table"
 
 // An input with one of these names gives the name two meanings in one
 // file: the names of the evaluation, and inputs, the record of the inputs.

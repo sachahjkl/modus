@@ -1012,7 +1012,7 @@ decl_result_from_refusal :: proc "contextless" (ws: ^Declaration_Workspace) -> D
 				MAP_NAME, FILTER_NAME, FOLD_NAME, ZIP_NAME, FIELDS_NAME, VALUES_NAME, HAS_NAME, EXTEND_NAME, MERGE_DEEP_NAME, ASSERT_NAME, TRACE_NAME,
 				FROM_ENTRIES_NAME, LEN_NAME, AT_NAME, SLICE_NAME, ANY_NAME, ALL_NAME, FLAT_MAP_NAME, UNIQUE_NAME, SORT_BY_NAME,
 				SPLIT_NAME, JOIN_TEXT_NAME, STARTS_WITH_NAME, ENDS_WITH_NAME, CONTAINS_NAME, REPLACE_TEXT_NAME,
-				"module", "recipe", "plan", "lexicon", "import", "declaration", "here", "follow", "store",
+				"module", "recipe", "plan", "lexicon", "import", "declaration", "here", "store",
 				"github", "git", "archive", "github_release", "inputs",
 				"subtree", "entries", "field", "module_build",
 			}) {
@@ -1171,10 +1171,18 @@ decl_host_name_value :: proc "contextless" (data: rawptr, name: string) -> (valu
 	// A nested evaluation below changes the chunk of the host: the name is
 	// of the text that asked first.
 	asking_chunk := ws.evaluation.host_chunk
-	// The catalog of the machine is a name of the console only: a
-	// declaration that read it would mean another thing on each machine.
+	// Machine-local names (catalog, follow, keys) are refused in declarations:
+	// a declaration that read them would mean another thing on each machine.
 	if name == "catalog" || (len(name) > len("catalog") && name[:len("catalog") + 1] == "catalog.") {
 		decl_host_fail(ws, .Unknown_Name, CATALOG_REFUSAL_DETAIL, {})
+		return {}, false
+	}
+	if name == "follow" || (len(name) > len("follow") && name[:len("follow") + 1] == "follow.") {
+		decl_host_fail(ws, .Unknown_Name, FOLLOW_REFUSAL_DETAIL, {})
+		return {}, false
+	}
+	if name == "keys" || (len(name) > len("keys") && name[:len("keys") + 1] == "keys.") {
+		decl_host_fail(ws, .Unknown_Name, KEYS_REFUSAL_DETAIL, {})
 		return {}, false
 	}
 	for i in 0 ..< ws.binding_count {
@@ -1254,9 +1262,8 @@ decl_host_command_find :: proc "contextless" (data: rawptr, name: string) -> (si
 		signature = {parameter_count = 0, untyped = true}
 		return signature, true
 	case "follow":
-		signature = {parameter_count = 2, untyped = true}
-		signature.names[0], signature.names[1] = "publisher", "name"
-		return signature, true
+		decl_host_fail(ws, .Unknown_Name, FOLLOW_REFUSAL_DETAIL, {})
+		return {}, false
 	case "store":
 		signature = {parameter_count = 2, untyped = true}
 		signature.names[0], signature.names[1] = "name", "rights"
@@ -1318,6 +1325,10 @@ decl_host_command_find :: proc "contextless" (data: rawptr, name: string) -> (si
 		head := name[:dot]
 		if head == "catalog" {
 			decl_host_fail(ws, .Unknown_Name, CATALOG_REFUSAL_DETAIL, {})
+			return {}, false
+		}
+		if head == "keys" {
+			decl_host_fail(ws, .Unknown_Name, KEYS_REFUSAL_DETAIL, {})
 			return {}, false
 		}
 		known := false
@@ -1439,27 +1450,6 @@ decl_host_call_run :: proc "contextless" (data: rawptr, name: string, arguments:
 			return {}, false
 		}
 		return value_to_host(&ws.evaluation, {kind = .Tree_Ref, meta = idx}), true
-
-	case "follow":
-		if len(arguments) != 2 || arguments[0].kind != .Hash || arguments[1].kind != .Text {
-			decl_host_fail(ws, .Type_Error, "follow", {})
-			return {}, false
-		}
-		pub, pok := hash_of(&ws.evaluation, arguments[0].vm_value)
-		if !pok || ws.evaluation.follow_count >= len(ws.evaluation.follows) {
-			decl_host_fail(ws, .Pool_Exhausted, "follow", {})
-			return {}, false
-		}
-		name_vm, nok := host_to_value(&ws.evaluation, arguments[1])
-		if !nok {
-			decl_host_fail(ws, .Pool_Exhausted, "follow", {})
-			return {}, false
-		}
-		fidx := ws.evaluation.follow_count
-		ws.evaluation.follows[fidx] = {publisher = pub, name = name_vm}
-		ws.evaluation.follow_count += 1
-		v := Value{kind = .Follow_Ref, data = u64(fidx), meta = arguments[0].vm_value.meta}
-		return value_to_host(&ws.evaluation, v), true
 
 	case "store":
 		made, problem := store_ref_make(&ws.evaluation, arguments)

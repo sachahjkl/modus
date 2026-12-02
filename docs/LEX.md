@@ -21,7 +21,7 @@ One grammar, one parser (`src/library/modus/lex_parser`), and one lazy evaluator
 | Effects and calls | Allowed: built-in commands, loaded exports, isolated calls, service calls, record streams | Refused at the border with `Effect_Refused` before arguments run |
 | Input format | One line of up to 4096 bytes; supports top-level `name = expr` variable assignment | Multi-line `.lex` file up to 16 MiB; supports trailing commas; refuses top-level assignment |
 | Authority | Acts for the principal of the console session | Zero authority: read-only input bundle, no writable store, no network, no root ring |
-| Cross-file loading | Not performed directly; declaration expressions return a typed declaration reference | `import("path.lex")` and `declaration(blake3:...)` read from the caller-supplied read-only bundle |
+| Cross-file loading | Not performed directly; console commands evaluate lexicon stores through `declaration_eval` | `import("path.lex")` and `declaration(blake3:...)` read from the caller-supplied read-only bundle |
 
 **Why one language has one meaning in both modes.** Every call forces its arguments from left to right before execution. In mode `console`, forcing the whole line guarantees that no side-effecting call is skipped because its result went unused. In mode `declaration`, effects are refused at the border, and pure sub-expressions stay lazy until needed. Pure expressions produce the exact same value in both modes.
 
@@ -118,7 +118,6 @@ Every value of Lex carries one explicit kind (`lex_evaluator.Kind`).
 | `Module_Ref` | `module(blake3:...)` | Exact content-addressed module file in declarations: an object. |
 | `Tree_Ref` | `here()` | A tree reference: the tree hash of the source tree of the current lexicon, typed as a tree. A bare `Hash` names no kind, so only a `Tree_Ref` or a `Module_Ref` is an input of a recipe. |
 | `Recipe_Ref` | `recipe(module(blake3:...), args)` | Lazy build specification identified by its recipe hash. Forcing it does not run a build. |
-| `Follow_Ref` | `follow(publisher, name)` | Publisher-signed release pointer input in a declaration. |
 | `Store_Ref` | `store("kernel", .Read \| .Write)` | Store grant specification inside the development field of a lexicon or a plan. |
 | `Plan_Value` / `Lexicon_Value` | `plan { ... }`, `lexicon { ... }` | Tagged lazy record values passed to `plans` and `lexicons` services. In the console, a plan given to `plans.apply` or `plans.difference` becomes the rows of the plan, each value typed by the description of its owner ("A plan in the console"). |
 
@@ -152,7 +151,7 @@ Unit arithmetic enforces exact overflow-checked integer conversions with zero si
     width = 6,
     { host, port = 8080, ... } = config,
     r @ { a, b } = pair,
-    area_fn = ({ w, h = w }) => w * h
+    area_fn = ({ w, h = width }) => w * h
   in
     area_fn({ w = width })
   ```
@@ -287,7 +286,6 @@ Declarations describe a whole system, session, or lexicon as one lazy value in a
 | `plan { ... }` | Tagged plan record consumed by the `plans` service |
 | `lexicon { ... }` | Tagged lexicon record with `source`, `inputs`, `outputs`, and `development` |
 | `github("owner/repository", branch = …)`, `git("https://…", …)`, `archive("https://…")`, `github_release("owner/repository", tag = …, file = …)` | An input source: the record of its kind and its arguments. A call with more than one of `branch`, `tag`, `commit` and `newest_tag` is refused. The evaluation reaches no network: the pin of the input gives its tree |
-| `follow(publisher, name)` | Release pointer input signed by a trusted publisher key from `keys` |
 | `here()` | A tree reference (`Tree_Ref`): the tree of the declaration whose text holds the call |
 | `store(name, .Read \| .Write)` | Store access grant declared in the development field of a lexicon or a plan |
 
@@ -347,27 +345,42 @@ The names of a lexicon (`src/md/features/lexicon_inputs.md`, "The names of a lex
 - **A lexicon with no input** has the pins `{}`.
 - **One reader.** The text is read only by the evaluator of Lex. The tool on the host and the evaluation process on modus give the value to one reader, `modus:contract/lexicon_pins`, so a refusal of the text names its line and its column, and a refusal of a pin names the pin and the field. The service `lexicons` takes the evaluation of `pins.lex`, never its text.
 
-### Applying plans, building recipes, and entering lexicons
+### Applying plans, building recipes, and managing lexicons
 
-Three separated services hold least authority (`src/library/modus/contract/plans_recipes`):
+Three separated services hold least authority (`src/library/modus/contract/plans_recipes`). Built-in console commands connect to their service when needed; lower-level service exports are available after `connect("plans")`, `connect("recipes")`, or `connect("lexicons")`:
 
 - **Plans (`plans` service):**
-  - `plans.difference(p)` forces plan `p` in a sandboxed evaluator and asks the root service for the grant, role, module, and store difference against the current applied plan.
-  - `plans.apply(name, p)` (with an optional third `Plan_Expected` argument, defaulting to `{}`) validates plan `p` up front, displays the root-computed difference on the trusted display (`Show_Plan_Difference`), waits on the console command thread for whole-plan consent, commits generation `N + 1`, and returns the committed `Plan_Generation_Row` table (`standing = Current`).
-  - `plans.rollback()` and `plans.rollback(n)` display the difference back to the previous or numbered generation on the trusted display, wait for principal consent, select that generation without writing a new record, and return the `Plan_Generation_Row` table. Programmatic clients call the two-step service exports `apply`/`apply_poll` and `rollback`/`rollback_to`/`rollback_poll`.
+  - Console commands:
+    - `plans.apply(name, p)` (with an optional third `Plan_Expected` record, defaulting to `{}`) validates a `plan { ... }` value or `Plan_Entry_Row` table, shows the root-computed difference on the trusted display, waits for principal consent, commits generation `N + 1`, and returns the committed `Plan_Generation_Row` table (`standing = Current`).
+    - `plans.rollback()` and `plans.rollback(n)` display the difference back to the previous or numbered generation on the trusted display, wait for principal consent, select that generation without writing a new record, and return the `Plan_Generation_Row` table.
+  - Service exports (after `connect("plans")`):
+    - `plans.difference(rows)` asks the root service for the grant, role, module, and store difference against the current applied plan.
+    - `plans.generations()`, `plans.current_generation()`, `plans.status()`, and `plans.diff_count()` inspect applied plan history.
+    - Programmatic clients use the two-step exports `apply`/`apply_poll` and `rollback`/`rollback_to`/`rollback_poll`.
 - **Recipes (`recipes` service):**
-  - `recipes.build(target)` realises `outputs.default` (or a named output such as `recipes.build(kernel.tools)`).
-  - Substitution mode is passed as a named argument: `recipes.build(kernel, substitution = { mode = .Verify })`. Modes are `.Prefer_Cache`, `.Build_Only`, `.Cache_Only`, and `.Verify` (builds locally and verifies byte-for-byte equality with a signed cache realisation).
+  - Console commands:
+    - `recipes.ingest_tree(store)` freezes a principal store into canonical content-addressed objects inside `recipes` and returns its 64-hex BLAKE3 tree hash for `here()`.
+    - `recipes.build_lexicon(lexicon)` (or `recipes.build_lexicon(lexicon, mode)`) ingests a lexicon store, evaluates `lexicon.lex` `outputs.default` in a zero-grant `declaration_eval` call host, registers the recipe, and builds or substitutes it, returning a `Lexicon_Build` record (`outcome`, `recipe`, `output`). Optional `mode` text is `"prefer_cache"` (default), `"build_only"`, `"cache_only"`, or `"verify"` (builds locally and compares byte-for-byte with a signed cache realisation, refusing when no signed realisation exists).
+    - `recipes.provenance(recipe_hash)` queries `recipes.realisations()` for a 64-hex recipe hash and returns a `Provenance` record (`origin`, `output`, `signer`).
+    - `recipes.deliver_module(output_hash, entry, nickname)` reads a verified built or cached module from `recipes` (direct blob when `entry` is `""`, or a named entry of a tree output such as `"module"`), validates its module format, and stores it in `module_files` under `nickname`.
+    - `recipes.collect_garbage()` runs mark-and-sweep garbage collection over `recipes`'s private store.
+    - `recipes.publisher_key()` returns the caller principal's 64-hex Ed25519 cache publisher public key (generating and persisting a private seed inside `recipes` when absent, without ever exposing the seed).
+    - `recipes.configure_publisher(seed_hex)` sets the caller principal's Ed25519 cache publisher key from a 64-hex non-zero seed inside `recipes` and returns only the 64-hex public key.
+    - `recipes.publish(recipe_hash)` verifies and uploads a locally realised recipe's output closure bottom-up over QUIC and then uploads its signed `Realisation_Record` to the caller principal's configured object cache, returning a `Publish_Result` record (`recipe`, `output`, `signer`, `objects_uploaded`, `objects_skipped`, `bytes_uploaded`).
+  - Service exports (after `connect("recipes")`): `register`, `register_evaluation`, `build`, `build_stored`, `build_cancel`, `build_c`, `put`, `put_memory`, `read_output`, `cache_lookup`, `builds`, `realisations`, `configure_cache`, `status`, `build_count`, and `cache_hits`.
   - Sandboxed builders receive read-only inputs, an empty output store, a frozen date, a deterministic seed equal to `recipe_hash`, zero network access, and no root ring.
-  - `recipes.provenance(target)` reports whether an output came from a local build or a signed cache realisation and names its signer.
-  - `recipes.publisher_key()` returns the caller principal's 64-hex Ed25519 cache publisher public key (generating and persisting a private seed inside `recipes` when absent, without ever exposing the seed).
-  - `recipes.configure_publisher(seed_hex)` sets the caller principal's Ed25519 cache publisher key from a 64-hex non-zero seed inside `recipes` and returns only the 64-hex public key.
-  - `recipes.publish(recipe_hash)` verifies and uploads a locally realised recipe's output closure bottom-up over QUIC and then uploads its signed `Realisation_Record` to the caller principal's configured object cache, returning a `Publish_Result` record (`recipe`, `output`, `signer`, `objects_uploaded`, `objects_skipped`, `bytes_uploaded`).
 - **Lexicons (`lexicons` service):**
-  - `lexicons.pins(p)` lists each pinned input with its name, its tree hash and its commit.
-  - `lexicons.update(p)` (or `lexicons.update(p, inputs.gt)`) runs each input's source resolver with a network grant restricted to that source's host and writes a new version of `pins.lex`.
-  - `lexicons.enter(p)` starts a child console connected to the hashes in `console.modules` and granted only attenuated rights to stores already held by the caller. Nothing is installed globally.
-  - `exit()` stops the child console and returns control to the parent console.
+  - Console commands:
+    - `lexicons.install(lexicon)` (or `lexicons.install(lexicon, mode)`) ingests the lexicon store, evaluates and builds `outputs.default`, validates and delivers the module into `module_files` under `lexicon`, and returns a `Lexicon_Install` record (`outcome`, `origin`, `signer`, `recipe`, `output`, `module`).
+    - `build(lexicon, file)` and `run(lexicon)` (or `run(lexicon, entry)`) compile a C source in a lexicon store via `recipes.build_c`, store its module in `module_files`, and run its exported entry in a zero-grant call host.
+    - `exit()` leaves a child lexicon console and returns control to the parent console.
+  - Service exports (after `connect("lexicons")`):
+    - `lexicons.new(name)` creates a lexicon with its own store (Read and Write).
+    - `lexicons.load(tree_name, lexicon_evaluation, pins_evaluation)` loads a lexicon from canonical `declaration_eval` outputs.
+    - `lexicons.pins(name)` lists the pinned inputs of a loaded lexicon (`Pin_Row` table).
+    - `lexicons.update(name, input, target)` updates one named pin to a `Pin_Target` tree hash and returns the changed line diff, update summary, and new canonical `pins.lex` bytes.
+    - `lexicons.build_recipe(name)` returns the `Recipe_Head` and `Recipe_Input_Row` table for a loaded lexicon's pinned inputs.
+    - `lexicons.status()` and `lexicons.active_console_count()` inspect service counters.
 
 ## 5. Record stream short forms and the body region
 
@@ -375,23 +388,23 @@ Record outputs (`server.requests`, `server.log`) and record inputs (`server.orde
 
 ### Short forms for frequent stream tasks
 
-Four short forms expand purely into validated wiring lists (`src/library/internal/console/console_stream/short_forms.odin`) with zero special paths in the root service:
+Three built-in console commands expand into validated wiring lists (`src/modules/system/console/tables.odin`) with zero special paths in the root service, and `collector` exports chain verification after `connect("collector")`:
 
-| Short form | Expansion | Pace and space terms | Refused inputs |
-|---|---|---|---|
-| `audit(server)` | One row per declared record output of `server` plus `server.log`, all to `collector.sources` | `Always_Holds_Writer`, space `Audit` | Invalid name, `"collector"` self-audit, generic or `Paired` output, damaged module, out-of-bounds block limit, `> 32` rows |
-| `audited(wire(shop.orders, server.orders))` | Row 1: `shop.orders` to `collector.sources` (`forward = true`); Row 2: `collector.forward` to `server.orders` | `Always_Holds_Writer`, space `Audit` | Self-wiring, `"collector"` as source or target, `log` stream, asker reader |
-| `keep(stream, limit)` | One row from `stream` (preserving its `where` condition) to `collector.sources` | `Never_Holds_Writer`, space `Keep`, block limit `1 ..= 1048576` (default `1024`) | `limit <= 0` or `limit > 1048576`, `"collector"` self-keep, `log` stream, generic or missing output |
-| `merge(a, b)` | Rows `a -> merge.sources`, `b -> merge.sources`, plus `merge.merged -> asker` | `Writer_Chooses` | Fewer than 2 or more than 7 sources, cyclic self-merge (`merge` as source), duplicate `(owner, stream)` or `(owner, index)`, `log` stream, mismatched record types |
-| `collector.verify(space)` | Validates typed name `owner.stream` (including `owner.log`) and verifies the BLAKE3 segment hash chain of that `Audit` space | Service call (refused in mode `declaration` with `Effect_Refused`) | Malformed typed name, `"collector"` self-verify, absent space, `Keep` space (only `Audit` spaces hold a hash chain) |
+| Short form | Expansion or action | Refused inputs |
+|---|---|---|
+| `audit("server")` | One wiring row that sends the service's log output to `collector.in` | Empty or invalid module name, `"collector"` self-audit |
+| `keep(stream)` | One wiring row from `stream` (preserving its `where` condition) to `collector.in` | Non-stream argument, `"collector"` self-keep, generic or missing output |
+| `merge(a, b)` | Wiring rows sending two compatible record streams `a` and `b` through `merge` | Self-merge (`merge` as source), duplicate source, mismatched record types |
+| `collector.verify_chain()` | Verifies the BLAKE3 hash chain of `collector`'s act records | Refused in mode `declaration` with `Effect_Refused` |
+| `collector.space_verify(space)` | Verifies the BLAKE3 segment hash chain of numbered `Audit` space `space` | Unknown space or non-`Audit` space |
 
-Composing an audited server start:
+Composing wired starts and stream verification:
 
 ```lex
-start("server", audit(server) + audited(wire(shop.orders, server.orders)))
-start("server", keep(server.requests |> where(status >= 500), 2048))
-merge(alpha.requests, beta.requests) |> where(status >= 500) |> first(10)
-collector.verify(server.log)
+start("server", audit("server") + wire(shop.orders, server.orders))
+start("server", keep(server.requests |> where(status >= 500)))
+merge(alpha.requests, beta.requests)
+collector.verify_chain()
 ```
 
 ### Large payloads: the body region
@@ -497,12 +510,12 @@ error: Rectangle has no field widht; its fields are x, y, width, height
 | Refusal kind | Concrete example | What failed | How to fix |
 |---|---|---|---|
 | `Parse_Error` (`Text_Without_End_Quote`, `Unexpected`, `Hash_Not_Valid`, `Word_As_Name`, `If_Then_Missing`, `Let_In_Missing`) | `let with = 1 in with` or `blake3:ABCD` | Invalid syntax, reserved word used as a name, or malformed 64-hex lowercase BLAKE3 hash | Rename bindings away from reserved words; write `blake3:` with exactly 64 lowercase hex digits; close all quotes, braces, and branches |
-| `Effect_Refused` | `plans.apply(p)` or `collector.verify("server.log")` inside `lexicon.lex` | A command with an effect ran in mode `declaration` | Move the effect command to the console; keep `.lex` declarations pure values |
+| `Effect_Refused` | `plans.apply("evening", p)` or `lexicons.install("db_browser")` inside `lexicon.lex` | A command with an effect ran in mode `declaration` | Move the effect command to the console; keep `.lex` declarations pure values |
 | `Cycle_Detected` (`Cycle`) | `let a = b, b = a in a` or `a.lex` imports `b.lex` imports `a.lex` | A thunk or imported file forced itself while still computing | Break the circular dependency so each binding or import forms a directed acyclic graph |
 | `Step_Bound_Reached` (`Budget_Exceeded`) | `let f = (n) => f(n + 1) in f(0)` | Evaluation exceeded `EVALUATION_BUDGET_STEPS` (33 554 432 steps; charged across VM ops, thunk forces, bulk ops, `=`, and canonical serialization) | Add a base case with `if ... then ... else ...` so recursion terminates |
 | `Depth_Bound_Reached` (`Depth_Exceeded`) | 5000 nested non-tail calls or >64 nested `merge_deep` layers | Arena-backed VM frame depth exceeded `EVALUATION_DEPTH_LIMIT` (4096) or `MERGE_DEEP_DEPTH_LIMIT` (64) | Convert recursion to tail calls (O(1) stack) or flatten nested merges |
 | `Assertion_Failed` | `assert(port > 0, "port must be positive", port)` | `assert` condition evaluated to `false` | Fix the value that violated the assertion; the refusal detail holds the message |
-| `Unknown_Name` / `Unknown_Command` | `unknwon_var` or `foo(1)` | Identifier is not bound in `let`, parameters, variables, or command table | Bind or connect the module (`m = load("...")`, `s = isolate("...")`, `connect("...")`), or fix the spelling |
+| `Unknown_Name` / `Unknown_Command` | `unknwon_var`, `foo(1)`, or `catalog`, `follow(...)`, `keys` in a declaration | Identifier is not bound, or names a machine-local table removed from declarations | Bind or connect the module (`m = load("...")`, `s = isolate("...")`, `connect("...")`), fix the spelling, or declare inputs explicitly with `github(...)`, `git(...)`, `archive(...)`, or `declaration(...)` |
 | `Field_Unknown` / `Literal_Field_Unknown` | `{ widht = 3 }` or `r.missing` | Record does not declare that field | Check the listed field names in the error sentence |
 | `Literal_Field_Missing` | `area({ x = 0, y = 0, width = 3 })` | Required record field omitted; fields have no implicit zero default | Supply every field of the record, or modify an existing record with `r with { width = 3 }` |
 | `Literal_No_Type` / `Member_No_Type` | `{ a = 1 }` or `.french` alone on a console line | Untyped literal or enum member has no typed receiver | Pass it to a typed parameter or compose it with `record with { ... }` |
@@ -537,20 +550,23 @@ error: Rectangle has no field widht; its fields are x, y, width, height
 | Change one setting with a named enum argument | `settings.set(keyboard_layout = .french)` |
 | Watch live errors from a record output | `server.requests \|> where(status >= 500)` |
 | Capture the first N matching stream records as a table | `server.requests \|> where(status = 404) \|> first(5)` |
-| Start a server with full audit of outputs, log, and inputs | `start("server", audit(server) + audited(wire(shop.orders, server.orders)))` |
-| Keep filtered server errors in a bounded collector space | `start("server", keep(server.requests \|> where(status >= 500), 2048))` |
-| Merge two record outputs into one stream | `merge(alpha.requests, beta.requests) \|> where(status >= 500)` |
-| Verify the hash chain of an audit space | `collector.verify(server.log)` |
-| Inspect a plan grant difference without applying | `plans.difference(system)` |
-| Apply a plan after trusted-display approval | `plans.apply(system)` |
+| Start a server with audited log and wired input | `start("server", audit("server") + wire(shop.orders, server.orders))` |
+| Keep filtered server errors in collector | `start("server", keep(server.requests \|> where(status >= 500)))` |
+| Merge two record outputs into one wiring list | `merge(alpha.requests, beta.requests)` |
+| Verify the hash chain of collector act records or an audit space | `collector.verify_chain()`, `collector.space_verify(space)` |
+| Inspect a plan difference without applying (after `connect("plans")`) | `plans.difference(rows)` |
+| Apply a plan after trusted-display approval | `plans.apply("evening", plan { locks = { settings = { appearance = .dark } } })` |
 | Roll back to the previous or numbered applied plan | `plans.rollback()`, `plans.rollback(4)` |
-| Read the outputs of the lexicon of the current source tree | `kernel = declaration(here())` |
-| Build default or named lexicon output with verification | `recipes.build(kernel)`, `recipes.build(kernel.tools, substitution = { mode = .Verify })` |
+| Freeze a store tree into `recipes` and get its `here()` hash | `recipes.ingest_tree("hello")` |
+| Build a lexicon store's default output with optional verification | `recipes.build_lexicon("db_browser")`, `recipes.build_lexicon("db_browser", "verify")` |
+| Inspect realisation provenance of a recipe hash | `recipes.provenance("<recipe_hash>")` |
+| Deliver a built or cached module into `module_files` | `recipes.deliver_module("<output_hash>", "module", "db_browser")` |
 | Install a lexicon module into `module_files` in one step | `lexicons.install("db_browser")`, `lexicons.install("db_browser", "verify")` |
+| Create a lexicon, compile a C file in it, and run its `main` export | `lexicons.new("hello")`, `build("hello", "hello.c")`, `run("hello")` |
+| List pins of a loaded lexicon (after `connect("lexicons")`) | `lexicons.pins("hello")` |
 | Start a boot-image module or installed disk process | `start("notes")`, `start("db_browser", "<hash>")`, `start("db_browser")` |
 | Show all commands or help on one name | `help()`, `help("start")`, `help("let")` |
-| Update pinned declaration inputs in `pins.lex` | `lexicons.update(kernel)`, `lexicons.update(kernel, inputs.gt)` |
-| Enter and leave the console of a lexicon | `lexicons.enter(kernel)`, then `exit()` |
+| Leave an active child lexicon console | `exit()` |
 
 ## 9. Formatting, linting and evaluation (`modustool lex`)
 
@@ -570,6 +586,6 @@ nix develop -c modustool lex eval pins.lex --json | jq .
 - **`modustool lex eval <file> [<field path>] [--json]`:** Evaluates the file in mode `declaration` with the evaluator of modus, forces each field, or the field path alone, and prints the value on one line: in Lex notation, or, with `--json`, as its JSON projection. `import("path.lex")` reads a file of the folder of the file, and an input reads the `pins.lex` beside it. The tree source is the tree of the files that git tracks in the repository: `here()` is the tree of the folder of the file in it, and `declaration(blake3:...)` or an input that names another tree stops with `Tree_Absent`. `catalog` has no value in a declaration. The command prints the refusal of the evaluator, with its place, and exits with status 1. The JSON projection:
   - A record is an object with its fields in the byte order of their names, a list an array, a text a string, a boolean `true` or `false`.
   - An integer within ±9007199254740991 (2^53 − 1, the largest integer that every JSON reader keeps exactly) is a number; past it, `{"$integer": "<decimal>"}`. An integer with a unit is always `{"$integer": "64", "$unit": "MiB"}`.
-  - Each other kind is an object with one `$` key, which no field name of Lex can be: `{"$member": "Read"}`, `{"$hash": "blake3:..."}`, `{"$module": "blake3:..."}`, `{"$tree": "blake3:..."}`, `{"$follow": {"name": ..., "publisher": ...}}`, `{"$store": {"name": ..., "rights": [...]}}`, `{"$recipe": {"arguments": ..., "builder": ..., "recipe": ...}}`, `{"$plan": {...}}`, `{"$lexicon": {...}}`, `{"$declaration": "blake3:..."}` for an input value, `{"$declaration": {"overrides": [{"path": ..., "value": ...}], "tree": ...}}` for one with overrides, and `{"$entry": {"name": ..., "recipe": ...}}` for an output entry, also as the `builder` of a `$recipe`.
+  - Each other kind is an object with one `$` key, which no field name of Lex can be: `{"$member": "Read"}`, `{"$hash": "blake3:..."}`, `{"$module": "blake3:..."}`, `{"$tree": "blake3:..."}`, `{"$store": {"name": ..., "rights": [...]}}`, `{"$recipe": {"arguments": ..., "builder": ..., "recipe": ...}}`, `{"$plan": {...}}`, `{"$lexicon": {...}}`, `{"$declaration": "blake3:..."}` for an input value, `{"$declaration": {"overrides": [{"path": ..., "value": ...}], "tree": ...}}` for one with overrides, and `{"$entry": {"name": ..., "recipe": ...}}` for an output entry, also as the `builder` of a `$recipe`.
   - A value that holds a function has no form: the command refuses it.
   - The JSON is computed when a program asks. No JSON file stands beside a `.lex` file.
