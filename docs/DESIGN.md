@@ -522,7 +522,7 @@ A view that shows a part of a longer content has a scroll bar at its right (or u
 
 | Part | Size | Look |
 |---|---|---|
-| Arrow button, at each end | 17 by 17 pixels | A solid triangle of four rows (1, 3, 5 and 7 pixels), its point toward its end of the bar. At rest it has no border and no fill: the track shows under it |
+| Arrow button, at each end | 17 by 17 pixels | A solid vector triangle of 7 by 4 pixels, its point toward its end of the bar. At rest it has no border and no fill: the track shows under it |
 | Track | The bar less the two buttons | A border of 1 pixel, and a gradient across it of three stops, at 0, 50 and 100 % |
 | Thumb, on the track | The share of the track that the view has of the content; at least 8 % of the track and 8 pixels | A border of 1 pixel; a gradient across it of four stops, at 0, 45, 55 and 100 %, lighter at the left; an inner line of 1 pixel inside the border, the fill moved toward white; a grip in its middle |
 | Grip | 4 lines of 7 by 1 pixels, 1 pixel apart | Only on a thumb longer than 20 pixels |
@@ -594,7 +594,7 @@ A window that the keyboard drives names its keys in an action bar at its bottom 
 | Band | 24 pixels high (a line of a table); two rows for a bar that wraps | `colors.card_bottom`, a line of 1 pixel of `colors.track` at its top |
 | Box of an item | The row high; 8 pixels of room at its left and its right | No fill at rest |
 | Keycap | 20 pixels high, 2 pixels under the top of the row; 6 pixels from each side to its label; at least 20 pixels wide | A border of 1 pixel in `colors.not_usable`; inside it the gradient of a card, from `colors.card_top` to `colors.card_bottom`: the one sign of depth of section 3. Its label in the text color, in the interface font |
-| Arrow of a face | 7 by 4 pixels | A solid triangle of rows of 1, 3, 5 and 7 pixels, in the text color, as the arrow of the scroll bar. `Page Up` is the word `Page` and the triangle, 4 pixels apart |
+| Arrow of a face | 7 by 4 pixels | A solid triangle of rows of 1, 3, 5 and 7 pixels, in the text color. `Page Up` is the word `Page` and the triangle, 4 pixels apart |
 | Combination | 3 pixels on each side of a `+` | The `+` in the dim color, between two keycaps |
 | Name of the action | 6 pixels after the last keycap | The text color, in the interface font |
 | Divider | 1 by 12 pixels, in the middle of the row | `colors.track`, between two boxes |

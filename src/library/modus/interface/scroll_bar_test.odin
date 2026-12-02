@@ -2,6 +2,7 @@
 #+build !modus
 package interface
 
+import "modus:contract/draw_record"
 import "modus:display"
 import "modus:graphics"
 import "core:testing"
@@ -381,12 +382,16 @@ scroll_bar_takes_the_wheel_over_its_view :: proc(t: ^testing.T) {
 
 // The records of one color and one kind, and the last of them. A
 // Rectangle is a solid one: a pattern, such as the grid of points, is not a
-// part of a bar.
+// part of a bar. For a Path, the match checks its opaque fill color.
 @(private = "file")
 records_of :: proc(table: ^Draw_Table, kind: Draw_Kind, color: graphics.Color) -> (count: int, last: Draw_Record) {
 	for record in table.records[:table.record_count] {
 		view := record_view(record)
-		if view.read && view.kind == kind && !is_pattern(view) && view.color == color {
+		if !view.read || view.kind != kind || is_pattern(view) {
+			continue
+		}
+		matched := kind == .Path ? (view.fill_color == color && view.fill_alpha == 255 && view.stroke_width == 0) : (view.color == color)
+		if matched {
 			count += 1
 			last = record
 		}
@@ -400,6 +405,20 @@ expect_record :: proc(t: ^testing.T, record: Draw_Record, kind: Draw_Kind, x, y,
 	testing.expectf(t, view.read && view.kind == kind && !is_pattern(view) && view.x == x && view.y == y && view.width == width && view.height == height && view.color == first_color && view.second_color == second_color, "the record is %v at %d,%d of %d by %d in %06x and %06x", view.kind, view.x, view.y, view.width, view.height, view.color, view.second_color, loc = loc)
 }
 
+@(private = "file")
+expect_triangle_path :: proc(t: ^testing.T, table: ^Draw_Table, record: Draw_Record, x, y, width, height: int, color: graphics.Color, expected: [4]Path_Point, loc := #caller_location) {
+	view := record_view(record)
+	testing.expectf(t, view.read && view.kind == .Path && view.x == x && view.y == y && view.width == width && view.height == height && view.fill_color == color && view.fill_alpha == 255 && view.stroke_width == 0, "the path record is %v at %d,%d of %d by %d fill %06x alpha %d stroke %d", view.kind, view.x, view.y, view.width, view.height, view.fill_color, view.fill_alpha, view.stroke_width, loc = loc)
+	points: [8]Path_Point
+	count, ok := path_of(table, record, points[:])
+	testing.expectf(t, ok && count == 4, "path_of returned ok=%v count=%d", ok, count, loc = loc)
+	if ok && count == 4 {
+		for index in 0 ..< 4 {
+			testing.expect_value(t, points[index], expected[index], loc = loc)
+		}
+	}
+}
+
 @(test)
 scroll_bar_at_rest_draws_the_table :: proc(t: ^testing.T) {
 	memory: Bar_Tables
@@ -409,48 +428,55 @@ scroll_bar_at_rest_draws_the_table :: proc(t: ^testing.T) {
 	bar_frame(&table, &state, &input, 37)
 	colors := graphics.scroll_bar_colors_dark
 	records := table.records[:table.record_count]
-	testing.expect_value(t, table.record_count, 26)
-	if table.record_count != 26 {
+	testing.expect_value(t, table.record_count, 20)
+	if table.record_count != 20 {
 		return
 	}
 	testing.expect_value(t, record_view(records[0]).kind, Draw_Kind.Element_Push)
-	testing.expect_value(t, record_view(records[25]).kind, Draw_Kind.Element_Pop)
-	drawn := records[1:25]
+	testing.expect_value(t, record_view(records[19]).kind, Draw_Kind.Element_Pop)
+	drawn := records[1:19]
 	// The track: its border under the whole bar, then its three stops as
 	// two gradients across the 15 pixels inside the border.
 	expect_record(t, drawn[0], .Rectangle, 0, 0, 17, 428, colors.track_border)
 	expect_record(t, drawn[1], .Gradient, 1, 1, 8, 426, colors.track[0], colors.track[1])
 	expect_record(t, drawn[2], .Gradient, 8, 1, 8, 426, colors.track[1], colors.track[2])
-	// At rest an arrow button is its triangle: rows of 1, 3, 5 and 7
-	// pixels, the point toward its end of the bar, on the column 8.
-	expect_record(t, drawn[3], .Rectangle, 8, 6, 1, 1, colors.triangle)
-	expect_record(t, drawn[4], .Rectangle, 7, 7, 3, 1, colors.triangle)
-	expect_record(t, drawn[5], .Rectangle, 6, 8, 5, 1, colors.triangle)
-	expect_record(t, drawn[6], .Rectangle, 5, 9, 7, 1, colors.triangle)
-	expect_record(t, drawn[7], .Rectangle, 5, 417, 7, 1, colors.triangle)
-	expect_record(t, drawn[10], .Rectangle, 8, 420, 1, 1, colors.triangle)
+	// At rest an arrow button is its vector triangle: 7 by 4 pixels, the
+	// point toward its end of the bar, centered at x = 8.5.
+	U :: draw_record.UNITS_PER_PIXEL
+	expect_triangle_path(t, &table, drawn[3], 5, 6, 7, 4, colors.triangle, {
+		{command = .Move, x = 8 * U + U / 2, y = 6 * U},
+		{command = .Line, x = 12 * U, y = 10 * U},
+		{command = .Line, x = 5 * U, y = 10 * U},
+		{command = .Close},
+	})
+	expect_triangle_path(t, &table, drawn[4], 5, 418, 7, 4, colors.triangle, {
+		{command = .Move, x = 8 * U + U / 2, y = 422 * U},
+		{command = .Line, x = 12 * U, y = 418 * U},
+		{command = .Line, x = 5 * U, y = 418 * U},
+		{command = .Close},
+	})
 	// The thumb, at 163 ..< 265: its border, the inner line (the stops of
 	// its fill moved toward white), its fill inside the line, the two
 	// sides of the line.
-	expect_record(t, drawn[11], .Rectangle, 0, 163, 17, 102, colors.thumb_border)
+	expect_record(t, drawn[5], .Rectangle, 0, 163, 17, 102, colors.thumb_border)
 	lined: [4]graphics.Color
 	for &color, index in lined {
 		color = graphics.mix(colors.thumb_rest[index], graphics.COLOR_WHITE, colors.thumb_line_level)
 	}
-	expect_record(t, drawn[12], .Gradient, 1, 164, 7, 100, lined[0], lined[1])
-	expect_record(t, drawn[13], .Gradient, 7, 164, 3, 100, lined[1], lined[2])
-	expect_record(t, drawn[14], .Gradient, 9, 164, 7, 100, lined[2], lined[3])
-	expect_record(t, drawn[15], .Gradient, 1, 165, 7, 98, colors.thumb_rest[0], colors.thumb_rest[1])
-	expect_record(t, drawn[16], .Gradient, 7, 165, 3, 98, colors.thumb_rest[1], colors.thumb_rest[2])
-	expect_record(t, drawn[17], .Gradient, 9, 165, 7, 98, colors.thumb_rest[2], colors.thumb_rest[3])
-	expect_record(t, drawn[18], .Rectangle, 1, 165, 1, 98, lined[0])
-	expect_record(t, drawn[19], .Rectangle, 15, 165, 1, 98, lined[3])
+	expect_record(t, drawn[6], .Gradient, 1, 164, 7, 100, lined[0], lined[1])
+	expect_record(t, drawn[7], .Gradient, 7, 164, 3, 100, lined[1], lined[2])
+	expect_record(t, drawn[8], .Gradient, 9, 164, 7, 100, lined[2], lined[3])
+	expect_record(t, drawn[9], .Gradient, 1, 165, 7, 98, colors.thumb_rest[0], colors.thumb_rest[1])
+	expect_record(t, drawn[10], .Gradient, 7, 165, 3, 98, colors.thumb_rest[1], colors.thumb_rest[2])
+	expect_record(t, drawn[11], .Gradient, 9, 165, 7, 98, colors.thumb_rest[2], colors.thumb_rest[3])
+	expect_record(t, drawn[12], .Rectangle, 1, 165, 1, 98, lined[0])
+	expect_record(t, drawn[13], .Rectangle, 15, 165, 1, 98, lined[3])
 	// The grip: four lines of 7 pixels in the middle of the thumb.
 	for grip_line in 0 ..< 4 {
-		expect_record(t, drawn[20 + grip_line], .Rectangle, 5, 210 + 2 * grip_line, 7, 1, colors.grip)
+		expect_record(t, drawn[14 + grip_line], .Rectangle, 5, 210 + 2 * grip_line, 7, 1, colors.grip)
 	}
 	// Each drawn record and the push have the identity of the bar, and stay inside it.
-	for record in records[:25] {
+	for record in records[:19] {
 		testing.expect_value(t, record.element, u32(identity("bar")))
 		view := record_view(record)
 		testing.expect(t, view.x >= 0 && view.y >= 0 && view.x + view.width <= 17 && view.y + view.height <= 428)
@@ -472,7 +498,7 @@ scroll_bar_states_draw_the_colors_of_the_table :: proc(t: ^testing.T) {
 	// the hot fill and the lit grip.
 	pointer_at(&input, 8, 200, false)
 	bar_frame(&table, &state, &input, 37)
-	testing.expect_value(t, table.record_count, 30)
+	testing.expect_value(t, table.record_count, 24)
 	count, record = records_of(&table, .Rectangle, colors.lit_border)
 	testing.expect_value(t, count, 2)
 	expect_record(t, record, .Rectangle, 0, 411, 17, 17, colors.lit_border)
@@ -486,8 +512,8 @@ scroll_bar_states_draw_the_colors_of_the_table :: proc(t: ^testing.T) {
 	testing.expect_value(t, count, 1)
 	count, _ = records_of(&table, .Rectangle, colors.grip_lit)
 	testing.expect_value(t, count, 4)
-	count, _ = records_of(&table, .Rectangle, colors.triangle)
-	testing.expect_value(t, count, 8)
+	count, _ = records_of(&table, .Path, colors.triangle)
+	testing.expect_value(t, count, 2)
 
 	// The pointer over the arrow button at the end: that button is hot,
 	// the other one lit.
@@ -498,10 +524,10 @@ scroll_bar_states_draw_the_colors_of_the_table :: proc(t: ^testing.T) {
 	expect_record(t, record, .Gradient, 1, 412, 15, 15, colors.arrow_hot[0], colors.arrow_hot[1])
 	count, _ = records_of(&table, .Gradient, colors.arrow_lit[0])
 	testing.expect_value(t, count, 1)
-	count, _ = records_of(&table, .Rectangle, colors.triangle_hot)
-	testing.expect_value(t, count, 4)
-	count, _ = records_of(&table, .Rectangle, colors.triangle)
-	testing.expect_value(t, count, 4)
+	count, _ = records_of(&table, .Path, colors.triangle_hot)
+	testing.expect_value(t, count, 1)
+	count, _ = records_of(&table, .Path, colors.triangle)
+	testing.expect_value(t, count, 1)
 	// The hot border: the hot button and the thumb of a lit bar.
 	count, _ = records_of(&table, .Rectangle, colors.hot_border)
 	testing.expect_value(t, count, 2)
@@ -531,7 +557,7 @@ scroll_bar_states_draw_the_colors_of_the_table :: proc(t: ^testing.T) {
 	bar_frame(&table, &state, &input, 37)
 
 	// The pointer away: the records of the bar at rest.
-	testing.expect_value(t, table.record_count, 26)
+	testing.expect_value(t, table.record_count, 20)
 	count, _ = records_of(&table, .Rectangle, colors.thumb_border)
 	testing.expect_value(t, count, 1)
 }
@@ -543,20 +569,77 @@ scroll_bar_horizontal_is_the_vertical_one_turned :: proc(t: ^testing.T) {
 	colors := graphics.scroll_bar_colors_dark
 	scroll_bar_draw(&table, {0, 0, 428, 17}, .Horizontal, scroll_bar_geometry(428, 17, {total = 100, visible = 26, first = 37}))
 	records := table.records[:table.record_count]
-	testing.expect_value(t, table.record_count, 24)
-	if table.record_count != 24 {
+	testing.expect_value(t, table.record_count, 18)
+	if table.record_count != 18 {
 		return
 	}
 	// The gradients go from the top down.
 	expect_record(t, records[0], .Rectangle, 0, 0, 428, 17, colors.track_border)
 	expect_record(t, records[1], .Gradient, 1, 1, 426, 8, colors.track[0], colors.track[1])
 	expect_record(t, records[2], .Gradient, 1, 8, 426, 8, colors.track[1], colors.track[2])
-	// The triangle of the first arrow button points to the left.
-	expect_record(t, records[3], .Rectangle, 6, 8, 1, 1, colors.triangle)
-	expect_record(t, records[6], .Rectangle, 9, 5, 1, 7, colors.triangle)
-	expect_record(t, records[11], .Rectangle, 163, 0, 102, 17, colors.thumb_border)
+	// The triangles of the arrow buttons point left and right.
+	U :: draw_record.UNITS_PER_PIXEL
+	expect_triangle_path(t, &table, records[3], 6, 5, 4, 7, colors.triangle, {
+		{command = .Move, x = 6 * U, y = 8 * U + U / 2},
+		{command = .Line, x = 10 * U, y = 5 * U},
+		{command = .Line, x = 10 * U, y = 12 * U},
+		{command = .Close},
+	})
+	expect_triangle_path(t, &table, records[4], 418, 5, 4, 7, colors.triangle, {
+		{command = .Move, x = 422 * U, y = 8 * U + U / 2},
+		{command = .Line, x = 418 * U, y = 5 * U},
+		{command = .Line, x = 418 * U, y = 12 * U},
+		{command = .Close},
+	})
+	expect_record(t, records[5], .Rectangle, 163, 0, 102, 17, colors.thumb_border)
 	// The lines of the grip stand.
-	expect_record(t, records[20], .Rectangle, 210, 5, 1, 7, colors.grip)
+	expect_record(t, records[14], .Rectangle, 210, 5, 1, 7, colors.grip)
+}
+
+@(test)
+scroll_bar_triangle_draws_anti_aliased_pixels :: proc(t: ^testing.T) {
+	HEIGHT :: 64
+	memory: Bar_Tables
+	table := bar_table_of(&memory)
+	colors := graphics.scroll_bar_colors_dark
+	scroll_bar_draw(&table, {0, 0, SCROLL_BAR_THICKNESS, HEIGHT}, .Vertical, scroll_bar_geometry(HEIGHT, SCROLL_BAR_THICKNESS, {total = 100, visible = 26, first = 37}))
+	testing.expect(t, !table.full && !table.refused)
+	pixels: [SCROLL_BAR_THICKNESS * HEIGHT]graphics.Color
+	canvas := graphics.Canvas{pixels = raw_data(pixels[:]), width = SCROLL_BAR_THICKNESS, height = HEIGHT, stride = SCROLL_BAR_THICKNESS}
+	execute(&table, canvas)
+	at :: proc(pixels: []graphics.Color, x, y: int) -> graphics.Color {
+		return pixels[y * SCROLL_BAR_THICKNESS + x]
+	}
+	// The center of the up triangle is solid; the sloped edge at (7, 7) blends
+	// smoothly between the track and the triangle color.
+	track_x7 := at(pixels[:], 7, 12)
+	testing.expect_value(t, at(pixels[:], 8, 8), colors.triangle)
+	sloped := at(pixels[:], 7, 7)
+	testing.expect(t, sloped != track_x7 && sloped != colors.triangle)
+	// The flat base sits on an integer line: row 10 is untouched track.
+	for x in 5 ..< 12 {
+		testing.expect_value(t, at(pixels[:], x, 10), at(pixels[:], x, 12))
+	}
+	// Mirror symmetry between the up and down arrow buttons over the real track.
+	for row in 0 ..< graphics.SCROLL_BAR_TRIANGLE_HEIGHT {
+		up_y := 6 + row
+		down_y := HEIGHT - 1 - up_y
+		for x in 5 ..< 12 {
+			testing.expect_value(t, at(pixels[:], x, up_y), at(pixels[:], x, down_y))
+		}
+	}
+	// Exact left-right symmetry of the triangle coverage on a uniform track.
+	flat := colors
+	flat.track = {colors.track[1], colors.track[1], colors.track[1]}
+	draw_table_clear(&table)
+	scroll_bar_draw(&table, {0, 0, SCROLL_BAR_THICKNESS, HEIGHT}, .Vertical, scroll_bar_geometry(HEIGHT, SCROLL_BAR_THICKNESS, {total = 100, visible = 26, first = 37}), {}, &flat)
+	execute(&table, canvas)
+	for row in 0 ..< graphics.SCROLL_BAR_TRIANGLE_HEIGHT {
+		up_y := 6 + row
+		for dx in 1 ..= 3 {
+			testing.expect_value(t, at(pixels[:], 8 - dx, up_y), at(pixels[:], 8 + dx, up_y))
+		}
+	}
 }
 
 @(test)
@@ -578,7 +661,7 @@ scroll_bar_short_bar_draws_its_track_and_its_thumb :: proc(t: ^testing.T) {
 	table := bar_table_of(&memory)
 	colors := graphics.scroll_bar_colors_dark
 	scroll_bar_draw(&table, {0, 0, 17, 32}, .Vertical, scroll_bar_geometry(32, 17, {total = 40, visible = 2, first = 10}))
-	count, _ := records_of(&table, .Rectangle, colors.triangle)
+	count, _ := records_of(&table, .Path, colors.triangle)
 	testing.expect_value(t, count, 0)
 	count, _ = records_of(&table, .Rectangle, colors.grip)
 	testing.expect_value(t, count, 0)

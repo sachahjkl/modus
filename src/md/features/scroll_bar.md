@@ -9,7 +9,7 @@ The form before was a flat rectangle on a track, drawn again in each process, wi
 ## Constraints
 
 - **One standard.** The form is the scroll bar of the desktop shell that the design of the system comes from (the project `shojiwm-desktop`: `crates/shell/src/ui/scroll.rs`, and the same colors in `gtk-theme/_scroll-bar-colours.scss`). Its geometry, its colors and its states are taken as they are. The site had a form of its own before.
-- **One description for two drawers.** The system draws rectangles and gradients into a draw table. The site writes a style sheet. Both must show the same numbers, and a change of one number must change both.
+- **One description for two drawers.** The system draws rectangles, gradients and vector paths into a draw table. The site writes a style sheet. Both must show the same numbers, and a change of one number must change both.
 - **No blend.** A draw of the system is opaque ([`docs/DESIGN.md`](../../../docs/DESIGN.md), "2. Forms"). The standard has one translucent line.
 - **No state in a process.** A process must get the pointer on its scroll bar with one call, and keep nothing between two frames.
 - **No wait in a test.** A held arrow button repeats in time. A test of it must not wait.
@@ -59,7 +59,7 @@ Each owner of a view writes one line when the wheel moved it: `terminal: the whe
 - **An arrow button moves the view by one line**, not by a tenth of the content. A line is the unit that a reader of a text follows.
 - **The thumb has a least length of 8 pixels**, beside the 8 % of the standard. On a short track 8 % is less than a border, a line and a place for the pointer.
 - **A bar shorter than two buttons and a least thumb has no arrow button.** The completion list of the terminal can be one row high. The track takes the whole bar.
-- **The triangle is rows of 1, 3, 5 and 7 pixels.** The standard draws a character of a font at 7 pixels. The system draws rectangles, as it draws its icons.
+- **The triangle is a vector polygon of 7 by 4 pixels.** The standard draws a character of a font at 7 pixels. The system draws an anti-aliased path (`draw_path`), and the site writes an SVG `<polygon>` from the same base and height.
 - **The site cannot light the whole bar.** A style sheet reaches a part of a scroll bar only under the pointer. On the site the thumb is hot when the pointer is over the thumb, and a button when the pointer is over that button.
 - **The site has a least thumb of 21 pixels.** A style sheet cannot remove the grip of a short thumb, so each thumb is long enough for its grip.
 

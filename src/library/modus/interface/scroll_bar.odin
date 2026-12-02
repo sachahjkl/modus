@@ -1,5 +1,6 @@
 package interface
 
+import "modus:contract/draw_record"
 import "modus:graphics"
 
 // The scroll bar (docs/INTERFACE.md, "4.1 The scroll bar"): the one
@@ -375,6 +376,46 @@ scroll_bar_gradient_across :: proc "contextless" (table: ^Draw_Table, area: Area
 	}
 }
 
+// scroll_bar_triangle_draw appends a smooth vector triangle for an arrow
+// button, centered across the button with its point toward the end of the
+// bar that the button scrolls to. Base and height come from
+// src/library/modus/graphics/scroll_bar.odin; the flat base sits on a whole
+// pixel line and the two sloped edges are anti-aliased by draw_path.
+@(private = "file")
+scroll_bar_triangle_draw :: proc "contextless" (table: ^Draw_Table, area: Area, direction: Scroll_Bar_Direction, start, arrow_length, thickness: int, forward: bool, color: graphics.Color, element: u32) {
+	UNITS :: draw_record.UNITS_PER_PIXEL
+	HALF :: UNITS / 2
+	along_margin := (arrow_length - graphics.SCROLL_BAR_TRIANGLE_HEIGHT) / 2
+	across_from := (thickness - graphics.SCROLL_BAR_TRIANGLE_BASE) / 2
+	across_to := across_from + graphics.SCROLL_BAR_TRIANGLE_BASE
+	apex_along := forward ? start + arrow_length - along_margin : start + along_margin
+	base_along := forward ? apex_along - graphics.SCROLL_BAR_TRIANGLE_HEIGHT : apex_along + graphics.SCROLL_BAR_TRIANGLE_HEIGHT
+	apex_along_u := i32(apex_along * UNITS)
+	base_along_u := i32(base_along * UNITS)
+	across_from_u := i32(across_from * UNITS)
+	across_to_u := i32(across_to * UNITS)
+	across_mid_u := i32((across_from + across_to) * HALF)
+	origin_x := i32(area.x * UNITS)
+	origin_y := i32(area.y * UNITS)
+	points: [4]Path_Point
+	if direction == .Vertical {
+		points = {
+			{command = .Move, x = origin_x + across_mid_u, y = origin_y + apex_along_u},
+			{command = .Line, x = origin_x + across_to_u, y = origin_y + base_along_u},
+			{command = .Line, x = origin_x + across_from_u, y = origin_y + base_along_u},
+			{command = .Close},
+		}
+	} else {
+		points = {
+			{command = .Move, x = origin_x + apex_along_u, y = origin_y + across_mid_u},
+			{command = .Line, x = origin_x + base_along_u, y = origin_y + across_from_u},
+			{command = .Line, x = origin_x + base_along_u, y = origin_y + across_to_u},
+			{command = .Close},
+		}
+	}
+	draw_path(table, points[:], draw_record.opaque(color), 0, 0, element)
+}
+
 // scroll_bar_draw appends the records of a scroll bar: the track with its
 // border, the two arrow buttons, the thumb with its border, its inner line
 // and its grip. It takes no input: a bar that only shows a place (a list
@@ -422,12 +463,7 @@ scroll_bar_draw :: proc "contextless" (table: ^Draw_Table, area: Area, direction
 			// The triangle: its point toward the end of the bar that the
 			// button scrolls to, on the middle line of the bar.
 			triangle_color := pressed || hot ? used.triangle_hot : used.triangle
-			top := start + (geometry.arrow_length - graphics.SCROLL_BAR_TRIANGLE_ROWS) / 2
-			middle := geometry.thickness / 2
-			for row in 0 ..< graphics.SCROLL_BAR_TRIANGLE_ROWS {
-				half := which == .Arrow_Back ? row : graphics.SCROLL_BAR_TRIANGLE_ROWS - 1 - row
-				scroll_bar_part_rectangle(table, area, direction, top + row, 1, middle - half, 2 * half + 1, triangle_color, element)
-			}
+			scroll_bar_triangle_draw(table, area, direction, start, geometry.arrow_length, geometry.thickness, which == .Arrow_Forward, triangle_color, element)
 		}
 	}
 

@@ -360,15 +360,18 @@ site_style_sheet_scroll_bars :: proc(t: ^testing.T) {
 		// grip are under 3 to 1. The numbers are a measure, not a bound.
 		log.infof("the scroll bar at rest (light form: %v): the border of the thumb on the track %.2f to 1, the grip on the thumb %.2f to 1", is_light, resources.contrast_ratio(colors.thumb_border, colors.track[1]), resources.contrast_ratio(colors.grip, colors.thumb_rest[1]))
 	}
-	// A triangle is four rows of 1, 3, 5 and 7 pixels in the middle of a
+	// A triangle is a smooth vector polygon of 7 by 4 pixels in the middle of a
 	// square of 17, its point on the middle line, toward its end of the bar.
 	up := site_scroll_arrow_svg(.Up, graphics.COLOR_WHITE)
 	testing.expect(t, strings.contains(up, "width=\"17\" height=\"17\""), up)
-	testing.expect(t, strings.contains(up, "<rect x=\"8\" y=\"6\" width=\"1\" height=\"1\"/><rect x=\"7\" y=\"7\" width=\"3\" height=\"1\"/><rect x=\"6\" y=\"8\" width=\"5\" height=\"1\"/><rect x=\"5\" y=\"9\" width=\"7\" height=\"1\"/>"), up)
+	testing.expect(t, !strings.contains(up, "crispEdges") && !strings.contains(up, "<rect"), up)
+	testing.expect(t, strings.contains(up, "<polygon points=\"8.5,6 12,10 5,10\"/>"), up)
 	down := site_scroll_arrow_svg(.Down, graphics.COLOR_WHITE)
-	testing.expect(t, strings.contains(down, "<rect x=\"5\" y=\"6\" width=\"7\" height=\"1\"/>") && strings.contains(down, "<rect x=\"8\" y=\"9\" width=\"1\" height=\"1\"/>"), down)
+	testing.expect(t, strings.contains(down, "<polygon points=\"5,7 12,7 8.5,11\"/>"), down)
+	left := site_scroll_arrow_svg(.Left, graphics.COLOR_WHITE)
+	testing.expect(t, strings.contains(left, "<polygon points=\"6,8.5 10,5 10,12\"/>"), left)
 	right := site_scroll_arrow_svg(.Right, graphics.COLOR_WHITE)
-	testing.expect(t, strings.contains(right, "<rect x=\"6\" y=\"5\" width=\"1\" height=\"7\"/>") && strings.contains(right, "<rect x=\"9\" y=\"8\" width=\"1\" height=\"1\"/>"), right)
+	testing.expect(t, strings.contains(right, "<polygon points=\"7,5 11,8.5 7,12\"/>"), right)
 	// A grip is four lines of 7 pixels, 2 pixels from one to the next.
 	grip := site_scroll_grip_svg(true, graphics.COLOR_WHITE)
 	testing.expect(t, strings.contains(grip, "width=\"7\" height=\"7\"") && strings.contains(grip, "<rect x=\"0\" y=\"0\" width=\"7\" height=\"1\"/><rect x=\"0\" y=\"2\" width=\"7\" height=\"1\"/><rect x=\"0\" y=\"4\" width=\"7\" height=\"1\"/><rect x=\"0\" y=\"6\" width=\"7\" height=\"1\"/>"), grip)

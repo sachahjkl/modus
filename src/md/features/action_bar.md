@@ -39,7 +39,7 @@ The action bar is one element of the interface package for that line. Each item 
 
 - The bar is a band of 24 pixels (a line of a table), on `colors.card_bottom`, with a line of 1 pixel of `colors.track` at its top.
 - A keycap is a rectangle 20 pixels high, at least 20 wide, with a border of 1 pixel in `colors.not_usable` and inside it the gradient of a card, from `colors.card_top` to `colors.card_bottom`. Its label is in the text color, 6 pixels from each side.
-- A face for an arrow key draws a solid triangle of four rows (1, 3, 5 and 7 pixels), as the arrow button of the scroll bar does. The fonts have no arrow character ([data/text_encoding.md](../data/text_encoding.md)). `Page Up` is the word `Page` and the triangle.
+- A face for an arrow key draws a solid triangle of four rows (1, 3, 5 and 7 pixels). The fonts have no arrow character ([data/text_encoding.md](../data/text_encoding.md)). `Page Up` is the word `Page` and the triangle.
 - The keycaps of one combination have a dim `+` between them.
 - The name of the action is 6 pixels after the last keycap, in the text color.
 - Between two items is a divider: a line of 1 by 12 pixels in `colors.track`, in the middle of the band. An item has 8 pixels of room on each side.

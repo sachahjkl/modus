@@ -886,24 +886,36 @@ site_scroll_direction_names := [Site_Scroll_Direction]string {
 
 // site_scroll_arrow_svg gives the triangle of an arrow button, as the
 // system draws it: a square of the thickness of the bar, and in its middle
-// a solid triangle of four rows of 1, 3, 5 and 7 pixels, its point on the
-// middle line. One rect for each row, as the icons of the values are drawn.
+// a solid vector triangle of the base and height of the table, its point on
+// the middle line toward the end that the button scrolls to.
 site_scroll_arrow_svg :: proc(direction: Site_Scroll_Direction, color: graphics.Color) -> string {
 	SIDE :: graphics.SCROLL_BAR_THICKNESS
-	ROWS :: graphics.SCROLL_BAR_TRIANGLE_ROWS
-	first := (SIDE - ROWS) / 2
-	middle := SIDE / 2
+	BASE :: graphics.SCROLL_BAR_TRIANGLE_BASE
+	HEIGHT :: graphics.SCROLL_BAR_TRIANGLE_HEIGHT
+	along_margin := (SIDE - HEIGHT) / 2
+	across_from := (SIDE - BASE) / 2
+	across_to := across_from + BASE
+	// SIDE is odd, so the middle line sits at SIDE / 2 + 0.5.
+	mid_whole := SIDE / 2
 	b := strings.builder_make(context.temp_allocator)
-	fmt.sbprintf(&b, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" viewBox=\"0 0 %d %d\" shape-rendering=\"crispEdges\" fill=\"%s\">", SIDE, SIDE, SIDE, SIDE, site_color(color))
-	for row in 0 ..< ROWS {
-		// The point is toward the end that the button scrolls to.
-		half := direction == .Up || direction == .Left ? row : ROWS - 1 - row
-		switch direction {
-		case .Up, .Down:
-			fmt.sbprintf(&b, "<rect x=\"%d\" y=\"%d\" width=\"%d\" height=\"1\"/>", middle - half, first + row, 2 * half + 1)
-		case .Left, .Right:
-			fmt.sbprintf(&b, "<rect x=\"%d\" y=\"%d\" width=\"1\" height=\"%d\"/>", first + row, middle - half, 2 * half + 1)
-		}
+	fmt.sbprintf(&b, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"%d\" height=\"%d\" viewBox=\"0 0 %d %d\" fill=\"%s\">", SIDE, SIDE, SIDE, SIDE, site_color(color))
+	switch direction {
+	case .Up:
+		apex := along_margin
+		base := apex + HEIGHT
+		fmt.sbprintf(&b, "<polygon points=\"%d.5,%d %d,%d %d,%d\"/>", mid_whole, apex, across_to, base, across_from, base)
+	case .Down:
+		apex := SIDE - along_margin
+		base := apex - HEIGHT
+		fmt.sbprintf(&b, "<polygon points=\"%d,%d %d,%d %d.5,%d\"/>", across_from, base, across_to, base, mid_whole, apex)
+	case .Left:
+		apex := along_margin
+		base := apex + HEIGHT
+		fmt.sbprintf(&b, "<polygon points=\"%d,%d.5 %d,%d %d,%d\"/>", apex, mid_whole, base, across_from, base, across_to)
+	case .Right:
+		apex := SIDE - along_margin
+		base := apex - HEIGHT
+		fmt.sbprintf(&b, "<polygon points=\"%d,%d %d,%d.5 %d,%d\"/>", base, across_from, apex, mid_whole, base, across_to)
 	}
 	strings.write_string(&b, "</svg>")
 	return strings.to_string(b)

@@ -175,7 +175,7 @@ HEIGHT :: 180
 ROOT_ANSWER_LIMIT :: 10_000
 
 records_now, records_before: [320]interface.Draw_Record
-text_now, text_before: [4096]u8
+text_words_now, text_words_before: [4096 / 4]u32 // Four-byte aligned for Draw_Table path points.
 drawing: interface.Window_Drawing
 
 Mode :: enum {
@@ -2674,7 +2674,9 @@ machine_passphrase_back :: proc "contextless" () -> bool {
 
 draw :: proc "contextless" (window: ^display.Window) -> interface.Action_Bar_Result {
 	if drawing.now.records == nil {
-		drawing = interface.window_drawing_of(records_now[:], records_before[:], text_now[:], text_before[:])
+		text_now := ([^]u8)(&text_words_now[0])[:len(text_words_now) * 4]
+		text_before := ([^]u8)(&text_words_before[0])[:len(text_words_before) * 4]
+		drawing = interface.window_drawing_of(records_now[:], records_before[:], text_now, text_before)
 	}
 	frame := interface.window_frame_begin(&drawing, window)
 	interface.action_bar_input_take(&frame, &bar)

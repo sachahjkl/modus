@@ -21,11 +21,14 @@ SCROLL_BAR_GRIP_LINE_LENGTH :: 7 // The length of a line of the grip.
 SCROLL_BAR_GRIP_LINE_STEP :: 2 // From one line of the grip to the next: a line of 1 pixel and a gap of 1 pixel.
 SCROLL_BAR_GRIP_LENGTH :: (SCROLL_BAR_GRIP_LINES - 1) * SCROLL_BAR_GRIP_LINE_STEP + 1 // The grip along the thumb.
 SCROLL_BAR_GRIP_THUMB_LEAST :: 20 // A thumb longer than this has a grip.
-SCROLL_BAR_TRIANGLE_ROWS :: 4 // The triangle of an arrow button: rows of 1, 3, 5 and 7 pixels.
+SCROLL_BAR_TRIANGLE_BASE :: 7 // The base width of the triangle of an arrow button, in pixels.
+SCROLL_BAR_TRIANGLE_HEIGHT :: 4 // The height of the triangle of an arrow button, from base to point, in pixels.
 SCROLL_BAR_REPEAT_AFTER :: 400 // Milliseconds: a held arrow button starts to repeat after this.
 SCROLL_BAR_REPEAT_EVERY :: 60 // Milliseconds between two steps of a held arrow button.
 
 #assert((SCROLL_BAR_THICKNESS - SCROLL_BAR_GRIP_LINE_LENGTH) % 2 == 0)
+#assert((SCROLL_BAR_THICKNESS - SCROLL_BAR_TRIANGLE_BASE) % 2 == 0)
+#assert(SCROLL_BAR_TRIANGLE_HEIGHT > 0 && SCROLL_BAR_TRIANGLE_HEIGHT < SCROLL_BAR_THICKNESS)
 #assert(SCROLL_BAR_THICKNESS % 2 == 1)
 
 // Where each stop of a gradient is across its box, in percent.

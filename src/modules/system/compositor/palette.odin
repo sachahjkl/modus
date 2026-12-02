@@ -38,7 +38,7 @@ palette_frames, palette_time: u64
 // kind_icons.RECTANGLE_LIMIT rectangles, 240 for a full list; and the
 // buttons of the setting rows, at most 3 records for each of 6 values.
 palette_records_now, palette_records_before: [768]interface.Draw_Record
-palette_text_now, palette_text_before: [6144]u8
+palette_text_words_now, palette_text_words_before: [6144 / 4]u32 // Four-byte aligned for Draw_Table path points.
 palette_now, palette_before: interface.Draw_Table
 palette_interface_state: interface.Interface_State
 // The pointer, as the next frame of the panel reads it: the scroll bar of
@@ -277,8 +277,10 @@ ACT_NAME_SETS_LOGGED :: 8 // The sets of act names of one window that the log na
 // the ranking thread and asks for the first list. The compositor calls it
 // once, after the interface font is loaded.
 palette_start :: proc "contextless" () {
-	palette_now = {records = palette_records_now[:], text = palette_text_now[:], interface_font = display.interface_font_of()}
-	palette_before = {records = palette_records_before[:], text = palette_text_before[:], interface_font = palette_now.interface_font}
+	text_now := ([^]u8)(&palette_text_words_now[0])[:len(palette_text_words_now) * 4]
+	text_before := ([^]u8)(&palette_text_words_before[0])[:len(palette_text_words_before) * 4]
+	palette_now = {records = palette_records_now[:], text = text_now, interface_font = display.interface_font_of()}
+	palette_before = {records = palette_records_before[:], text = text_before, interface_font = palette_now.interface_font}
 	palette_panel.pressed_row = palette.NO_ROW
 	palette_panel.list = &palette_lists[0]
 	if _, status := system.thread_start(palette_ranking_thread, nil); status != .Succeeded {
