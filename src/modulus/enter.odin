@@ -18,15 +18,6 @@ import "modus:contract/value_kinds"
 
 enter :: proc "contextless" (cpu: ^Processor, index: u32) {
 	thread := &threads[index]
-	if intrinsics.atomic_load(&thread.record_mode) == .Replaying {
-		replay_enter(cpu, index)
-		return
-	}
-	// The recorded thread reaches an input point: its shared writers may run
-	// from here to its return (record_replay.odin).
-	if thread.record_outside_point {
-		record_enter_input_point(thread)
-	}
 	intrinsics.atomic_add(&processes[thread.process].entries, 1)
 	thread.in_enter = true
 	wait_begin(thread)
@@ -54,9 +45,6 @@ enter_command_finish :: proc "contextless" (cpu: ^Processor, index: u32, command
 		// The error record: the values of a failed operation, and the
 		// table of error details that the command names (diagnose.odin).
 		completion.values = transmute([7]u64)diagnose_command(thread.process, command, outcome)
-	}
-	if intrinsics.atomic_load(&thread.record_mode) == .Recording {
-		record_kernel_completion(cpu, thread, command, outcome, completion.values)
 	}
 	// The room was checked before the run, and only the reader changes
 	// the read counter: the push fails only after a thread of the
@@ -116,15 +104,6 @@ enter_commands_loop :: proc "contextless" (cpu: ^Processor, index: u32, executed
 	}
 	// A word that changed before the wait: the thread reads it again.
 	wait_end(thread, thread.frame.rdi)
-	if !executed_any && intrinsics.atomic_load(&thread.record_mode) == .Recording {
-		if intrinsics.atomic_load(&thread.state) == .Waiting {
-			// Defer recording until the thread wakes in run() so the history
-			// captures post-wake milliseconds and post-wake point copies.
-			thread.record_wait_pending = true
-		} else {
-			record_kernel_completion(cpu, thread, ring.Record{values = {0 = thread.frame.rdi}}, .Succeeded, {})
-		}
-	}
 }
 
 // The result of a kernel operation inside the kernel: each outcome that the
@@ -223,10 +202,6 @@ command_run :: proc "contextless" (index: u32, command: ring.Record, results: ^[
 	// A guest runs with no lock held: the operation takes its own locks
 	// (guest.odin).
 	if command.kind == u32(op.Operation.Guest_Run) {
-		if intrinsics.atomic_load(&threads[index].record_mode) != .None {
-			cpu.operation.running = false
-			return .Wrong_State
-		}
 		guest_outcome := guest_run(index, command.values, results)
 		cpu.operation.running = false
 		stop_wait(cpu)
@@ -647,9 +622,6 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		return .Succeeded
 
 	case .Thread_Create:
-		if intrinsics.atomic_load(&threads[index].record_mode) != .None {
-			return .Wrong_State
-		}
 		require_control() or_return
 		budget := handle_find(process, v[0], .Budget, {.Spend}) or_return
 		// A weight above the full weight would raise the share: a process
@@ -680,9 +652,6 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 	case .Thread_Stop:
 		require_control() or_return
 		if v[0] == 0 {
-			if intrinsics.atomic_load(&threads[index].record_mode) == .Recording {
-				record_self_stop_completion_locked(processor_self(), &threads[index], command)
-			}
 			thread_stop(index)
 			return .Succeeded
 		}
@@ -735,9 +704,6 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 				return .Argument_Refused
 			}
 			stop_error = accepted
-		}
-		if to == process && intrinsics.atomic_load(&threads[index].record_mode) == .Recording {
-			record_self_stop_completion_locked(processor_self(), &threads[index], command)
 		}
 		process_stop(index_of_process(to), cause, outcome, stop_error)
 		return .Succeeded

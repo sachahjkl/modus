@@ -30,7 +30,6 @@ tables_start :: proc "contextless" () {
 	before := free_frames
 	processes = table_take(Process, process_capacity, "the processes")
 	origins = table_take(Origin_Link, process_capacity * HOLDINGS_PER_PROCESS, "the origin tree")
-	process_records = table_take(Process_Record_State, process_capacity, "the records of the processes")
 	threads = table_take(Thread, thread_table_capacity, "the threads")
 	wait_entries = table_take(Wait_Entry, thread_table_capacity * op.WORD_WAIT_INLINE, "the word wait")
 	// One bucket of the word wait for each frame of the machine: a wake

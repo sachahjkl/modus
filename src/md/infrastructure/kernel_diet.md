@@ -13,7 +13,7 @@
 1. **Structured logging (`Log`, `Log_Read`, `Log_Fact`, color `Value_Run`s, and UTF-8 filtering in `src/modulus/serial.odin`).**
    - Keep only raw emergency panic/boot serial output in the kernel.
    - Move structured log rings, fact encoding, color runs, and UTF-8 filtering into a dedicated user-space log service and an opt-in `modus:*` logging library.
-2. **Deterministic record-and-replay (`src/modulus/record_replay.odin` and `replay_filter`).**
+2. **Deterministic record-and-replay (former kernel recorder and `replay_filter`).**
    - Move history management, checkpoint orchestration, and replay filtering out of the kernel core into an opt-in user-space recorder service over minimal debug/trap primitives.
 3. **Kernel-side module-list tracking (`Process_Module`).**
    - The root service and starters already know which module bytes and mappings they placed in a process. Remove kernel-maintained module metadata tables and serve module inspection from user space.

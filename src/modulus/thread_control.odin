@@ -139,9 +139,6 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 	if op.thread_control_counts_the_caller(command) {
 		return thread_counters_control(caller_index, caller_process, command, v, results)
 	}
-	if op.thread_control_records_a_process(command) {
-		return record_replay_control(caller_index, caller_process, command, v, results)
-	}
 	if op.thread_control_sizes_the_wait(command) {
 		// A room serves the thread that waits: no other thread is named.
 		if v[0] != 0 || v[1] != 0 {
@@ -382,10 +379,6 @@ thread_control :: proc "contextless" (caller_index: u32, v: [7]u64, results: ^[7
 		return .Argument_Refused
 	case .Start_Counters, .Read_Counters, .Stop_Counters:
 		// They act on the calling thread: thread_counters_control runs them
-		// before a thread is named.
-		return .Argument_Refused
-	case .Record_Start, .Record_End, .Replay_Start:
-		// They act on a process handle: record_replay_control runs them
 		// before a thread is named.
 		return .Argument_Refused
 	case .Wait_Room:
@@ -715,9 +708,6 @@ thread_placement_read :: proc "contextless" (thread: ^Thread, by_machine: bool, 
 // home and the take of the locks: then the locks are freed and the choice
 // starts again.
 thread_placement_write :: proc "contextless" (thread: ^Thread, written: op.Thread_Placement, by_machine: bool, is_caller: bool, target_argument: i64, target_value: u64, can_read_state: bool) -> (status: Operation_Outcome, refusal: op.Thread_Write_Refusal, most: u64) {
-	if intrinsics.atomic_load(&thread.record_mode) != .None {
-		return thread_control_state_refuse(.Thread_Recording, target_argument, target_value, 0, can_read_state ? u64(intrinsics.atomic_load(&thread.state)) : 0), .None, 0
-	}
 	every_processor := machine_processors()
 	held := op.Thread_Placement {
 		processors       = intrinsics.atomic_load(&thread.processors),

@@ -1,7 +1,6 @@
 package kernel
 
 import "base:intrinsics"
-import "modus:contract/input_history"
 import op "modus:contract/operation"
 import "modus:contract/value_kinds"
 import "modulus:extended_switch"
@@ -131,16 +130,9 @@ Processor :: struct {
 	// debug exception of a thread whose breakpoints were removed, clears
 	// it with the control register.
 	breakpoints_loaded: bool,
-	// CR4.TSD is enabled on this processor (for a recorded/replayed thread or
-	// a Process_Flag.No_Clock thread). Only this processor writes it.
+	// CR4.TSD is enabled on this processor (for a Process_Flag.No_Clock thread).
+	// Only this processor writes it.
 	tsd_loaded: bool,
-	// CPUID faulting is enabled on this processor (for a recorded or replayed
-	// thread). Only this processor writes it.
-	cpuid_fault_loaded: bool,
-	// The recorded thread of this processor could not leave its input point
-	// while a shared writer ran: the next pass of schedule opens one
-	// interrupt window first (schedule.odin). Only this processor writes it.
-	record_leave_retry: bool,
 	// A thread yielded between bounded 2 MiB slices of a 1 GiB zeroing
 	// continuation: schedule opens one interrupt window with no thread and no
 	// lock held before picking the next thread. Only this processor writes it.
@@ -248,13 +240,6 @@ Processor :: struct {
 	// writes: copied from the caller once, checked here, then copied to the
 	// thread, so the caller cannot change it between the check and the use.
 	extended_state_written: Extended_State_Area,
-	// Scratch buffers for encoding page deltas, snapshotting live shared pages,
-	// snapshotting replay history records once, and capturing kernel-to-user
-	// output bytes during process recording/replay (record_replay.odin).
-	page_snapshot_scratch:  [PAGE_SIZE]u8,
-	page_delta_scratch:     [input_history.PAGE_DELTA_MAX_BYTES]u8,
-	record_copy_scratch:    [RECORD_COPY_SCRATCH_BYTES]u8,
-	replay_record_scratch:  [REPLAY_RECORD_SCRATCH_BYTES]u8,
 	segments:      [7]u64,
 	task_state:    Task_State,
 }
@@ -317,10 +302,9 @@ sync_acknowledge :: proc "contextless" (cpu: ^Processor) {
 	if current != 0 {
 		current_table = processes[threads[current].process].table
 	}
-	want_tsd := current != 0 && (intrinsics.atomic_load(&threads[current].record_mode) != .None || threads[current].no_clock)
-	want_cpuid := current != 0 && intrinsics.atomic_load(&threads[current].record_mode) != .None
-	if (cpu.tsd_loaded && !want_tsd) || (cpu.cpuid_fault_loaded && !want_cpuid) {
-		processor_traps_sync(cpu, want_tsd, want_cpuid)
+	want_tsd := current != 0 && threads[current].no_clock
+	if cpu.tsd_loaded && !want_tsd {
+		processor_tsd_sync(cpu, false)
 	}
 	if current_table == 0 || intrinsics.atomic_load(&cpu.table) != current_table {
 		intrinsics.atomic_store(&cpu.table, kernel_table)
@@ -508,7 +492,17 @@ processor_setup :: proc "contextless" (cpu: ^Processor) {
 	apic_setup(cpu)
 	guest_processor_setup(cpu)
 	thread_counters_processor_setup(cpu)
-	record_replay_processor_setup(cpu)
+}
+
+CR4_TSD :: u64(1) << 2
+
+processor_tsd_sync :: proc "contextless" (cpu: ^Processor, want_tsd: bool) {
+	if cpu.tsd_loaded == want_tsd {
+		return
+	}
+	cr4 := control_register_4_read()
+	control_register_4_write(want_tsd ? (cr4 | CR4_TSD) : (cr4 &~ CR4_TSD))
+	cpu.tsd_loaded = want_tsd
 }
 
 // processor_start prepares the first processor.
@@ -566,7 +560,6 @@ processor_start :: proc "contextless" () {
 	return_to_process_log()
 	control_registers_log()
 	thread_counters_log()
-	record_replay_log()
 	timer_calibrate()
 	timer_start()
 }

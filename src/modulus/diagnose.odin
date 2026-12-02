@@ -419,7 +419,7 @@ read_commit_needed :: proc "contextless" (process: ^Process, handle: u64, ranges
 	if !region.uncommitted {
 		return
 	}
-	if count == 1 && process_records[at].mode == .None {
+	if count == 1 {
 		range: op.Page_Range
 		if read_user(process, ranges_address, &range, size_of(range)) && range.first == 0 && range.page_count == frame_runs.RUN_1G_PAGES && !region.contiguous && region.page_count == frame_runs.RUN_1G_PAGES {
 			lock_take(&region_locks[slot.object], .Region)
@@ -517,9 +517,6 @@ read_memory_info :: proc "contextless" (process: ^Process, handle: u64) -> (unco
 read_memory_is_resumable_1g :: proc "contextless" (process: ^Process, handle: u64) -> bool {
 	at, taken := caller_lock(process)
 	defer process_unlock(at, taken)
-	if process_records[at].mode != .None {
-		return false
-	}
 	slot, ok := find(process, handle, .Memory, {})
 	if !ok {
 		return false
@@ -690,10 +687,6 @@ unsupported_explain :: proc "contextless" (record: ^errors.Error_Record, operati
 	} else if operation == .Thread_Control {
 		if command, command_known := enum_word.member_of_word(op.Thread_Control_Command, v[2]); command_known {
 			if op.thread_control_counts_the_caller(command) && counter_plan.vendor == .None {
-				record_set(record, .Unsupported, .None, 0, u64(op.Operation.Thread_Control), 0, 0)
-				return true
-			}
-			if (command == .Record_Start || command == .Replay_Start) && !intrinsics.atomic_load(&cpuid_faulting_supported) {
 				record_set(record, .Unsupported, .None, 0, u64(op.Operation.Thread_Control), 0, 0)
 				return true
 			}
@@ -884,13 +877,6 @@ handle_argument_explain :: proc "contextless" (record: ^errors.Error_Record, pro
 		}
 		return false
 	}
-	// Record_Start and Replay_Start pass the history memory handle in v[1]
-	// (parameter `number`, whose generic form is Value).
-	if operation == .Thread_Control && n == 1 {
-		if command, command_known := enum_word.member_of_word(op.Thread_Control_Command, v[2]); command_known && (command == .Record_Start || command == .Replay_Start) {
-			return handle_explain(record, process, 2, v[1], .Memory, {.Read, .Write}, check_rights)
-		}
-	}
 	// A handle that the operation does not read with these values names no
 	// fault: the budget of a decommit, the thread of a command out of range.
 	parameter := op.OPERATIONS[operation].parameters[n]
@@ -942,9 +928,6 @@ handle_argument_explain :: proc "contextless" (record: ^errors.Error_Record, pro
 				// The thread counters: the machine handle with Counters
 				// only.
 				kind, rights = .Machine, op.THREAD_COUNTERS_RIGHTS
-			} else if op.thread_control_records_a_process(command) {
-				// Record and replay take a process handle with Debug.
-				kind, rights = .Process, {.Debug}
 			} else if slot, found := read_handle_find(process, v[0], .None); found && slot.kind == .Machine && by_machine_number {
 				kind, rights = .Machine, machine_rights
 			} else if op.thread_control_needs_the_debugger(command) || found && slot.kind == .Process && op.thread_control_takes_debug_handle(command) {

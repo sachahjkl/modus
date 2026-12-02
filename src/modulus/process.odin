@@ -1,7 +1,6 @@
 package kernel
 
 import "modus:contract/errors"
-import "modus:contract/input_history"
 import "modus:contract/ring"
 import "base:intrinsics"
 import op "modus:contract/operation"
@@ -97,10 +96,6 @@ Region :: struct {
 	// The IOMMU window of an object that is not contiguous, from its first
 	// declaration until it ends (iommu.odin). 0: none. Frame lock.
 	window: u32,
-	// Count of mappings of this region currently held by active recorded or
-	// replayed processes (record_replay.odin). Atomic: prevents another process
-	// from gaining a writable mapping to a recorded/replayed region.
-	recorded_mappings: u32,
 	// Uncommitted purgeable cache state (src/md/features/module_budget_request.md).
 	// Guarded by frame_lock; reclaimable_pages is also read atomically.
 	reclaimable_pages: u64,
@@ -260,9 +255,6 @@ Thread :: struct #align (64) {
 	// not count reads no other line for it. Only the processor that runs
 	// the thread writes it: the thread in its own kernel entry.
 	counting: bool,
-	// Whether this thread is recorded or replayed (record_replay.odin).
-	// Kept in the hot line so switching normal threads reads no extra line.
-	record_mode: input_history.Record_Mode,
 	// Process was created with Process_Flag.No_Clock: CR4.TSD stays enabled,
 	// kernel entry returns 0, and wall-clock deadlines do not apply.
 	// Kept in the hot line so switching normal threads reads no extra line.
@@ -379,20 +371,6 @@ Thread :: struct #align (64) {
 	// the thread reads and writes them: the release of the run lock at the
 	// leave orders them before the take of another processor.
 	counter_totals: [processor_counters.Event]u64,
-	// Per-thread record/replay entry state (record_replay.odin). Written and
-	// read only by the processor running this thread.
-	replay_return_time:  u64,  // Return value placed in rax on kernel entry return.
-	record_wait_pending: bool, // Pure wait entry deferred until wake so post-wake time and point copies are recorded.
-	// The recorded thread runs its own instructions, between two input
-	// points: its shared writers wait (record_replay.odin). Written and read
-	// only by the processor running this thread.
-	record_outside_point: bool,
-	// The recorded process whose gate counted this thread of a shared writer
-	// as running on its processor, and the generation of that record: the
-	// leave of the processor ends that run (record_replay.odin). 0: none.
-	// Written and read only by the processor running this thread.
-	shared_writer_gate_process:    u32,
-	shared_writer_gate_generation: u64,
 	// Extended-state switch tracking (modulus:extended_switch): generation
 	// bumped on creation, Thread_Control writes, or stop, plus the processor
 	// (1 + index, 0 for none) that last saved this thread's extended state.
@@ -425,7 +403,6 @@ Commit_Continuation :: struct {
 
 #assert(offset_of(Thread, placed) < 64)
 #assert(offset_of(Thread, counting) < 64)
-#assert(offset_of(Thread, record_mode) < 64)
 #assert(offset_of(Thread, no_clock) < 64)
 #assert(offset_of(Thread, has_breakpoints) < 64)
 #assert(offset_of(Thread, placement_restricted) < 64)
@@ -491,11 +468,6 @@ Process :: struct {
 	thread_count: u32,
 	has_ports:    bool,
 	no_clock:     bool, // Process_Flag.No_Clock: no time page, CR4.TSD set, inherited by child processes.
-	// The recorded process whose shared memory this process writes: its
-	// threads run only while the recorded thread is at an input point
-	// (record_replay.odin). 0: none. Written under the control lock (atomic:
-	// the pick of a processor reads it with no lock).
-	shared_writer_of: u32,
 	// The new-thread weight limit of the process (op.Process_Schedule): no
 	// thread of the process creates a thread with a higher weight limit.
 	// 0 is op.WEIGHT_FULL, so a new process, whose record is zero, has the
@@ -1622,7 +1594,6 @@ handle_close :: proc "contextless" (process: ^Process, slot: ^Handle_Slot) {
 		// both come here.
 		if .Debug in slot.rights {
 			debug_right_closed(process, slot)
-			record_right_closed(process, slot)
 		}
 		if intrinsics.atomic_sub(&processes[slot.object].references, 1) == 1 {
 			slot_set.add(&stops_pending, slot.object)
@@ -1687,12 +1658,6 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 		if write_counted {
 			intrinsics.atomic_sub(&region.writable_mapping_count, 1)
 		}
-	}
-	// A recorded process can map memory that another process holds: the
-	// record takes the mapping after it is made (record_received_mapping_locked).
-	received_by_record, record_status := record_replay_map_check(index_of_process(process), region_index, flags, first, count, by_the_process)
-	if record_status != .Succeeded {
-		return 0, record_status
 	}
 	count := count
 	if count == 0 && first < region.page_count {
@@ -1871,20 +1836,10 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 	cache_claimed = false
 	wx_claimed = false
 	intrinsics.atomic_add(&region.references, 1)
-	if process_records[index_of_process(process)].mode != .None {
-		intrinsics.atomic_add(&region.recorded_mappings, 1)
-	}
 	process.mapped_pages += count
 	process.mappings_held += 1
 	if process.mappings_held > process.mappings_peak {
 		process.mappings_peak = process.mappings_held
-	}
-	if received_by_record {
-		if taken_status := record_received_mapping_locked(process, mapping); taken_status != .Succeeded {
-			// The unmap frees what the record took for this mapping.
-			unmap(process, mapping)
-			return 0, taken_status
-		}
 	}
 	return address, .Succeeded
 }
@@ -2013,8 +1968,6 @@ unmap :: proc "contextless" (process: ^Process, mapping: ^Mapping) {
 	// processor that loads the table after the read sees the 0 entries.
 	intrinsics.atomic_thread_fence(.Seq_Cst)
 	processor_sync(processors_with_table(process.table))
-	// Release any point copies inside the unmapped range after shoot-down.
-	record_replay_on_unmap(index_of_process(process), mapping.region, mapping.address, mapping.page_count)
 	// No processor walks into a freed table now: the frames can serve again.
 	page_tables_free(process.table, &process.budget, &freed)
 	// The test build checks the count of the present pages against the
@@ -2352,9 +2305,6 @@ thread_create :: proc "contextless" (process_index: u32, budget: u32, entry, sta
 	if placement_limit == 0 {
 		placement_limit = every_processor
 	}
-	if record_replay_thread_create_refused(process_index, placement_limit) {
-		return 0, .Wrong_State
-	}
 	number := u32(op.THREAD_CAPACITY)
 	for candidate in 0 ..< u32(op.THREAD_CAPACITY) {
 		if !slot_set.has(&process.thread_areas, candidate) {
@@ -2438,7 +2388,6 @@ thread_create :: proc "contextless" (process_index: u32, budget: u32, entry, sta
 	budgets[budget].amounts.threads -= 1
 	slot_set.add(&process.thread_areas, number)
 	process.thread_count += 1
-	record_replay_thread_init(process_index, thread)
 	thread_queue(thread)
 	return index, .Succeeded
 }
@@ -2500,7 +2449,6 @@ thread_finish :: proc "contextless" (index: u32, serial: u32) {
 		debug_handler_end(debugged)
 	}
 	taken := process_lock(process_index)
-	record_replay_thread_finished(process_index, index)
 	thread.events = nil
 	thread.record_in_kernel = nil
 	thread.ring = {}
@@ -2610,7 +2558,6 @@ process_stop :: proc "contextless" (index: u32, cause: op.Stop_Cause, outcome: o
 	// is free for another process, and no ring takes a record of a process
 	// that stops.
 	debug_handler_end(index)
-	record_replay_end_locked(index, .Normal_Stop)
 	process_unlock(index, taken)
 	self := processor_self()
 	running: u64
@@ -2668,10 +2615,6 @@ process_cleanup :: proc "contextless" (index: u32) {
 	// The event table belongs to the process that gave it: it ends with it,
 	// before its handles close (events.odin). No process lock is held here.
 	event_table_end_for(index)
-	record_replay_recorder_stopped(index, process.serial)
-	// No thread of this process is on a processor now: a recorded thread
-	// no longer waits for it as a shared writer.
-	record_replay_writer_stopped(index)
 	for &thread, slot in threads[1:] {
 		if thread.process == index && thread.state == .Stopped && !thread.finished {
 			thread_finish(u32(slot + 1), thread.serial)
@@ -2924,11 +2867,6 @@ kernel_interrupt :: proc "c" (frame: ^Frame) {
 					thread_wake(&waiting, now)
 				}
 			}
-			// The bound of a shared writer that waits for a recorded
-			// thread: one word read when no record has a shared writer.
-			if intrinsics.atomic_load(&shared_writer_recordings) != 0 {
-				shared_writer_wait_bound_check(now)
-			}
 		}
 		// The lines of the log go to the serial port here, not in Log. Each
 		// processor tries, so a hang of one does not silence the others.
@@ -2988,10 +2926,6 @@ kernel_interrupt :: proc "c" (frame: ^Frame) {
 		if event_wanted(cpu, OBSERVED_FAULT, .Fault, thread.process) {
 			event_record(cpu, .Fault, thread.process, thread.number, frame.vector, fault_address, u64(op.Event_Fault_Outcome.First_Use))
 		}
-	case from_process && frame.vector == VECTOR_PROTECTION_FAULT && (intrinsics.atomic_load(&thread.record_mode) != .None || cpu.cpuid_fault_loaded || (!thread.no_clock && cpu.tsd_loaded)) && record_replay_handle_gp(cpu, thread):
-		// Emulated rdtsc, rdtscp, or cpuid for a recorded or replayed thread
-		// (or stale trap unload after recording ended); never delivered to a
-		// user fault handler.
 	case:
 		delivery := Fault_Delivery.Stops_The_Process
 		if from_process && frame.vector < VECTOR_INTERRUPT_BASE {

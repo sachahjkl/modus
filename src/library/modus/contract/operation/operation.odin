@@ -2474,21 +2474,6 @@ Thread_Control_Command :: enum u64 {
 	// Succeeded on each machine: it only takes a capability away, so a thread
 	// whose right was revoked can still stop.
 	Stop_Counters        = 18,
-	// Starts recording process inputs of the target process (handle in
-	// `thread` with Debug) into the contiguous memory object named by the
-	// handle in `number` (with Read and Write) -> nothing. The target must
-	// be in state Created, hold no device or shared writable mapping, and
-	// not already be recorded or replayed.
-	Record_Start         = 19,
-	// Ends recording or replay of the target process (handle in `thread`
-	// with Debug), writes the end record into the input history, and
-	// restores any point copies -> nothing.
-	Record_End           = 20,
-	// Starts replaying the target process (handle in `thread` with Debug)
-	// from the input history in the contiguous memory object named by the
-	// handle in `number` (with Read and Write) -> nothing. The target must
-	// be in state Created and not already be recorded or replayed.
-	Replay_Start         = 21,
 	// Gives the calling thread room for `size` words in each wait from now
 	// on -> the words of the room. `thread` and `number` are 0: a room
 	// serves the thread that waits. The kernel takes the pages of the room
@@ -2499,21 +2484,13 @@ Thread_Control_Command :: enum u64 {
 	// a number that is not 0; Wrong_State when the entry registered words
 	// already; Budget_Or_Capacity_Exhausted when the budget cannot pay the
 	// pages: nothing changes.
-	Wait_Room            = 22,
+	Wait_Room            = 19,
 }
 
 // thread_control_sizes_the_wait says if a command of Thread_Control gives
 // the calling thread its wait room: it names no thread and reads no handle.
 thread_control_sizes_the_wait :: proc "contextless" (command: Thread_Control_Command) -> bool {
 	return command == .Wait_Room
-}
-
-// thread_control_records_a_process says if a command of Thread_Control
-// controls record or replay of a process: it takes the process handle with
-// the right Debug (and for Record_Start / Replay_Start, the memory handle of
-// the contiguous input history in `number`).
-thread_control_records_a_process :: proc "contextless" (command: Thread_Control_Command) -> bool {
-	return command == .Record_Start || command == .Record_End || command == .Replay_Start
 }
 
 // thread_control_counts_the_caller says if a command of Thread_Control is a
@@ -2583,7 +2560,7 @@ thread_control_rights :: proc "contextless" (command: Thread_Control_Command) ->
 		return {.Inspect, .Write}
 	case .Write_Schedule, .Write_Placement:
 		return {.Control}
-	case .None, .Stop, .Resume, .Read_Registers, .Read_Extended_State, .Read_Schedule, .Read_Breakpoints, .Write_Breakpoints, .Read_Placement, .Read_Process_Schedule, .Write_Process_Schedule, .Start_Counters, .Read_Counters, .Stop_Counters, .Record_Start, .Record_End, .Replay_Start, .Wait_Room:
+	case .None, .Stop, .Resume, .Read_Registers, .Read_Extended_State, .Read_Schedule, .Read_Breakpoints, .Write_Breakpoints, .Read_Placement, .Read_Process_Schedule, .Write_Process_Schedule, .Start_Counters, .Read_Counters, .Stop_Counters, .Wait_Room:
 		return {.Inspect}
 	}
 	// Only a cast that skipped the border of the command reaches this line:
@@ -2612,7 +2589,7 @@ thread_control_machine_rights :: proc "contextless" (command: Thread_Control_Com
 	switch command {
 	case .Read_Schedule, .Write_Schedule, .Read_Placement, .Write_Placement, .Read_Process_Schedule, .Write_Process_Schedule:
 		return {.Schedule, .Inspect}, true
-	case .None, .Stop, .Resume, .Read_Registers, .Write_Registers, .Read_Extended_State, .Write_Extended_State, .Read_Breakpoints, .Write_Breakpoints, .Read_Memory, .Start_Counters, .Read_Counters, .Stop_Counters, .Record_Start, .Record_End, .Replay_Start, .Wait_Room:
+	case .None, .Stop, .Resume, .Read_Registers, .Write_Registers, .Read_Extended_State, .Write_Extended_State, .Read_Breakpoints, .Write_Breakpoints, .Read_Memory, .Start_Counters, .Read_Counters, .Stop_Counters, .Wait_Room:
 		return {}, false
 	}
 	// Only a cast that skipped the border of the command reaches this line.
@@ -2630,7 +2607,7 @@ thread_control_takes_debug_handle :: proc "contextless" (command: Thread_Control
 	switch command {
 	case .None, .Read_Schedule, .Write_Schedule, .Read_Placement, .Write_Placement, .Read_Process_Schedule, .Write_Process_Schedule, .Start_Counters, .Read_Counters, .Stop_Counters, .Wait_Room:
 		return false
-	case .Stop, .Resume, .Read_Registers, .Write_Registers, .Read_Extended_State, .Write_Extended_State, .Read_Breakpoints, .Write_Breakpoints, .Read_Memory, .Record_Start, .Record_End, .Replay_Start:
+	case .Stop, .Resume, .Read_Registers, .Write_Registers, .Read_Extended_State, .Write_Extended_State, .Read_Breakpoints, .Write_Breakpoints, .Read_Memory:
 		return true
 	}
 	// Only a cast that skipped the border of the command reaches this line.

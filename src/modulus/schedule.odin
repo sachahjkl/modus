@@ -504,8 +504,8 @@ schedule :: proc "contextless" () -> ! {
 		if cpu.breakpoints_loaded {
 			breakpoints_unload(cpu)
 		}
-		if cpu.tsd_loaded || cpu.cpuid_fault_loaded {
-			processor_traps_sync(cpu, false, false)
+		if cpu.tsd_loaded {
+			processor_tsd_sync(cpu, false)
 		}
 		// The counters of the thread leave the processor with it, before
 		// the release of the run lock below orders its totals before a take
@@ -576,11 +576,6 @@ schedule :: proc "contextless" () -> ! {
 			lock_free(&run_queues[target].lock, .Run)
 		}
 		run_unlock(home)
-		// The gate of a recorded process counted this thread of a shared
-		// writer while it ran (record_replay.odin).
-		if thread.shared_writer_gate_process != 0 {
-			shared_writer_run_end(thread)
-		}
 		if displaced {
 			// The thread is in the list of another processor: that
 			// processor, or an idle one of its set, looks at it.
@@ -599,12 +594,10 @@ schedule :: proc "contextless" () -> ! {
 		}
 	}
 	for {
-		// A recorded thread that waits for its writers to leave the
-		// processors, or a thread that yielded between bounded 2 MiB zeroing
-		// slices, left this one: the interrupts that wait come now, with
-		// no thread and no lock held, as in the idle wait.
-		if cpu.record_leave_retry || cpu.continuation_yield {
-			cpu.record_leave_retry = false
+		// A thread that yielded between bounded 2 MiB zeroing slices left
+		// this processor: the interrupts that wait come now, with no thread
+		// and no lock held, as in the idle wait.
+		if cpu.continuation_yield {
 			cpu.continuation_yield = false
 			interrupt_window()
 		}
@@ -636,21 +629,14 @@ schedule :: proc "contextless" () -> ! {
 			if thread.counting {
 				thread_counters_load()
 			}
-			// Two bytes of the hot line: a normal thread pays these tests only.
-			if mode := intrinsics.atomic_load(&thread.record_mode); mode != .None || thread.no_clock {
-				processor_traps_sync(cpu, true, mode != .None)
+			// One byte of the hot line: a normal thread pays this test only.
+			if thread.no_clock {
+				processor_tsd_sync(cpu, true)
 			}
 			// The event point of a switch of threads (events.odin). The
 			// thread is the current thread of this processor now.
 			if event_wanted(cpu, OBSERVED_SWITCH, .Switch, thread.process) {
 				event_record(cpu, .Switch, thread.process, thread.number, 0, u64(left_process), u64(left_number))
-			}
-			// One word when no record has a shared writer. A writer that
-			// the gate holds goes back to its queue, where the pick passes
-			// over it until the recorded thread reaches an input point
-			// (record_replay.odin).
-			if intrinsics.atomic_load(&shared_writer_recordings) != 0 && !shared_writer_run_begin(thread) {
-				schedule_on_a_fresh_stack(cpu)
 			}
 			run(cpu, thread)
 		}
@@ -731,41 +717,16 @@ run :: proc "contextless" (cpu: ^Processor, thread: ^Thread) -> ! {
 	if thread.commit_continuation.kind != .None {
 		commit_continuation_resume(cpu, thread)
 	}
-	if thread.record_wait_pending {
-		record_wait_wake_completion(cpu, thread)
-	}
-	// A recorded thread leaves its input point: its shared writers stop
-	// first, and their writes enter the history at this point. While a
-	// writer is still on a processor, the thread passes through schedule
-	// and tries again (record_replay.odin). Each try answers a
-	// processor_sync and opens one interrupt window in schedule: the
-	// writer can wait in processor_sync for this processor, and the tick of
-	// the first processor must go on.
-	if intrinsics.atomic_load(&thread.record_mode) == .Recording && !thread.record_outside_point && !record_leave_input_point(cpu, thread) {
-		sync_acknowledge(cpu)
-		cpu.record_leave_retry = true
-		schedule_on_a_fresh_stack(cpu)
-	}
 	// Switch the TSS I/O bitmap after continuation resume so any batched
 	// commands that closed or received port handles are reflected before
 	// returning to user mode.
 	ports_switch(cpu, intrinsics.atomic_load(&process.has_ports) ? thread.process : 0)
-	mode := intrinsics.atomic_load(&thread.record_mode)
-	want_tsd := mode != .None || thread.no_clock
-	want_cpuid := mode != .None
-	if cpu.tsd_loaded != want_tsd || cpu.cpuid_fault_loaded != want_cpuid {
-		processor_traps_sync(cpu, want_tsd, want_cpuid)
+	if cpu.tsd_loaded != thread.no_clock {
+		processor_tsd_sync(cpu, thread.no_clock)
 	}
 	if thread.in_enter {
 		thread.in_enter = false
-		switch {
-		case thread.no_clock:
-			thread.frame.rax = 0
-		case mode != .None:
-			thread.frame.rax = record_replay_entry_return_time(thread)
-		case:
-			thread.frame.rax = intrinsics.atomic_load(&time_milliseconds)
-		}
+		thread.frame.rax = thread.no_clock ? 0 : intrinsics.atomic_load(&time_milliseconds)
 	}
 	resume(&thread.frame)
 }

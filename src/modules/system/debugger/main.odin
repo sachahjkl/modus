@@ -583,8 +583,6 @@ session_end :: proc "contextless" (why: string) {
 		return
 	}
 	system.log_fact(.Info, Debugging_Ended{debugged_process = value_kinds.module_name_field(session_name()), why = value_kinds.text_field(why, SESSION_END_FIELD_BYTES)})
-	// The record ends while the service still holds the process handle.
-	record_session_end()
 	system.close(session.process)
 	// The root service forgets the debug access: another caller can then
 	// ask for this process.

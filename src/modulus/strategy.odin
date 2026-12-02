@@ -350,7 +350,7 @@ round_robin_ready :: proc "contextless" (queue: ^Run_Queue, home: u32, thread: ^
 // period: one line of the queue and one line of each thread passed over.
 round_robin_pick :: proc "contextless" (queue: ^Run_Queue, home: u32, taker: u32) -> ^Thread {
 	for index := queue.head; index != 0; index = threads[index].queue_next {
-		if pick_allowed(&threads[index], home, taker) && !budget_spent(threads[index].budget) && !shared_writer_held(&threads[index]) {
+		if pick_allowed(&threads[index], home, taker) && !budget_spent(threads[index].budget) {
 			return &threads[index]
 		}
 	}
@@ -441,7 +441,7 @@ fair_pick :: proc "contextless" (queue: ^Run_Queue, home: u32, taker: u32) -> ^T
 	for index := queue.head; index != 0; index = threads[index].queue_next {
 		thread := &threads[index]
 		floor_to(thread, floor)
-		if pick_allowed(thread, home, taker) && !budget_spent(thread.budget) && !shared_writer_held(thread) && (best == nil || before(thread.virtual, best.virtual)) {
+		if pick_allowed(thread, home, taker) && !budget_spent(thread.budget) && (best == nil || before(thread.virtual, best.virtual)) {
 			best = thread
 		}
 	}
@@ -580,7 +580,7 @@ eevdf_pick :: proc "contextless" (queue: ^Run_Queue, home: u32, taker: u32) -> ^
 	best, least: ^Thread
 	for index := queue.head; index != 0; index = threads[index].queue_next {
 		thread := &threads[index]
-		if !pick_allowed(thread, home, taker) || budget_spent(thread.budget) || shared_writer_held(thread) {
+		if !pick_allowed(thread, home, taker) || budget_spent(thread.budget) {
 			continue
 		}
 		if least == nil || before(thread.virtual, least.virtual) {

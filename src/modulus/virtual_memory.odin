@@ -116,7 +116,7 @@ mapping_install_present_range :: proc "contextless" (process: ^Process, mapping:
 	if mapping.bits == 0 || mapping_is_switching(mapping) {
 		return
 	}
-	allow_runs := !region.contiguous && frame_runs_arch_enabled() && process_records[index_of_process(process)].mode == .None && intrinsics.atomic_load(&region.marked_pages) == 0 && intrinsics.atomic_load(&region.reclaimable_pages) == 0
+	allow_runs := !region.contiguous && frame_runs_arch_enabled() && intrinsics.atomic_load(&region.marked_pages) == 0 && intrinsics.atomic_load(&region.reclaimable_pages) == 0
 	flush_and_park_pts :: proc "contextless" (process: ^Process, replaced: []u64) {
 		if len(replaced) == 0 {
 			return
@@ -481,7 +481,7 @@ memory_commit :: proc "contextless" (process: ^Process, region_index: u32, range
 		return 0, 0, .Wrong_State
 	}
 	if reclaimable || pin {
-		if region.contiguous || process_records[index_of_process(process)].mode != .None || intrinsics.atomic_load(&region.recorded_mappings) != 0 {
+		if region.contiguous {
 			return 0, 0, .Wrong_State
 		}
 	}
@@ -678,9 +678,6 @@ COMMIT_CONTINUATION_SLICES_TOTAL :: u32(frame_runs.RUN_1G_PAGES / frame_runs.RUN
 // yielding through schedule().
 commit_continuation_try_begin :: proc "contextless" (cpu: ^Processor, index: u32, command: ring.Record, started_cycles: u64) -> (handled: bool, outcome: call_outcome.Call_Outcome, changed: u64) {
 	thread := &threads[index]
-	if intrinsics.atomic_load(&thread.record_mode) != .None {
-		return false, .Succeeded, 0
-	}
 	process_index := thread.process
 	process := &processes[process_index]
 	v := command.values
@@ -1207,12 +1204,6 @@ protect_check :: proc "contextless" (process: ^Process, ranges: []op.Address_Ran
 		if mapping.address >= op.THREAD_AREA_BASE {
 			return mappings, .Argument_Refused // The thread areas and the time page keep their protection.
 		}
-		if record_replay_mapping_has_point_copies(index_of_process(process), mapping) {
-			return mappings, .Wrong_State // Point-copied shared pages keep their read-only protection while recorded/replayed.
-		}
-		if .Write in flags && mapping.bits & PAGE_WRITE == 0 && record_replay_write_conflict(index_of_process(process), mapping.region) {
-			return mappings, .Wrong_State // A new writer of memory that a recorded process maps would write outside its gate.
-		}
 		// More than the handle permitted when the process mapped the object.
 		if .Write in flags && mapping.limit_bits & PAGE_WRITE == 0 || .Execute in flags && mapping.limit_bits & PAGE_NO_EXECUTE != 0 {
 			return mappings, .Argument_Refused
@@ -1365,16 +1356,6 @@ memory_protect :: proc "contextless" (process: ^Process, ranges: []op.Address_Ra
 			gains[index] = true
 			gain_count += 1
 			intrinsics.atomic_add(&regions[mapping.region].writable_mapping_count, 1)
-		}
-	}
-	for gained, index in gains[:len(ranges)] {
-		if gained && record_replay_write_conflict(index_of_process(process), process.mappings[places[index]].region) {
-			for taken, back in gains[:len(ranges)] {
-				if taken {
-					intrinsics.atomic_sub(&regions[process.mappings[places[back]].region].writable_mapping_count, 1)
-				}
-			}
-			return 0, .Wrong_State
 		}
 	}
 	// W^X across all mappings of each memory object (modulus:memory_wx):
