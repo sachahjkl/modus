@@ -729,7 +729,7 @@ formula_kernel_compile_command :: proc(
 formula_kernel_build :: proc(
 	toolchain: Formula_Toolchain,
 	desc: foundation.Module_Description,
-	release := false,
+	release := true,
 	allocator := context.allocator,
 	work_folder: string = FORMULA_KERNEL_FOLDER,
 ) -> (result: Formula_Kernel_Result, ok: bool) {
@@ -872,7 +872,7 @@ formula_kernel_build :: proc(
 // formula_kernel_install builds the Formula kernel and installs it at
 // `foundation.module_path(desc.name)` for `modustool build --formula-kernel`
 // and `modustool build --formula-all`.
-formula_kernel_install :: proc(toolchain: Formula_Toolchain, desc: foundation.Module_Description, release := false) -> (result: Formula_Kernel_Result, ok: bool) {
+formula_kernel_install :: proc(toolchain: Formula_Toolchain, desc: foundation.Module_Description, release := true) -> (result: Formula_Kernel_Result, ok: bool) {
 	result = formula_kernel_build(toolchain, desc, release) or_return
 	module_folder := foundation.join(foundation.module_build_folder, "/", desc.name)
 	foundation.make_folder(module_folder) or_return

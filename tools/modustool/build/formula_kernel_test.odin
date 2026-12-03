@@ -88,7 +88,7 @@ formula_kernel_builds_and_passes_vector_proof_when_toolchain_present :: proc(t: 
 	if !found {
 		return
 	}
-	res, ok := formula_kernel_build(tc, desc, release = false)
+	res, ok := formula_kernel_build(tc, desc, release = true)
 	testing.expect(t, ok, "formula_kernel_build succeeds")
 	if !ok {
 		return

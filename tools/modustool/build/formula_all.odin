@@ -375,7 +375,7 @@ formula_all_determinism_check :: proc(
 		clang_kernel, clang_kernel_ok := formula_kernel_build(
 			clang_tc,
 			kernel_desc,
-			release = false,
+			release = true,
 			allocator = context.temp_allocator,
 			work_folder = det_clang_kernel_dir,
 		)
@@ -390,7 +390,7 @@ formula_all_determinism_check :: proc(
 	chibicc_kernel, kernel_ok := formula_kernel_build(
 		chibicc_tc,
 		kernel_desc,
-		release = false,
+		release = true,
 		allocator = context.temp_allocator,
 		work_folder = det_chibicc_kernel_dir,
 	)
@@ -478,7 +478,7 @@ formula_all_build :: proc(
 	formula_boot_prepare(toolchain) or_return
 
 	// 1. Formula-compiled Modus kernel (`--no-simd`, vector_check 0 refused, module.validate).
-	kernel_res := formula_kernel_build(toolchain, kernel_desc, release = false, allocator = allocator) or_return
+	kernel_res := formula_kernel_build(toolchain, kernel_desc, release = true, allocator = allocator) or_return
 	kernel_cleanup := true
 	defer if kernel_cleanup {
 		delete(kernel_res.module_bytes, allocator)

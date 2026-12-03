@@ -72,7 +72,7 @@ formula_kernel_tests_run :: proc(part: ^Test_Part_Run) -> bool {
 	}
 
 	build.formula_boot_prepare(toolchain) or_return
-	res := build.formula_kernel_build(toolchain, desc, release = false) or_return
+	res := build.formula_kernel_build(toolchain, desc, release = true) or_return
 	defer {
 		delete(res.module_bytes)
 		for line in res.stack_lines {
