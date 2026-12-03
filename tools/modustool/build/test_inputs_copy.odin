@@ -15,7 +15,7 @@ TEST_INPUT_REFUSED_SUFFIXES :: [?]string{".build_record", ".json", ".ll", ".bc",
 
 // The folders of a build that hold no test input: the parts of the build of
 // a module that name the compiler, and the folders of the other commands.
-TEST_INPUT_REFUSED_FOLDERS :: [?]string{"llvm_ir", "objects", "tool", "screenshots", "host_tests", "fuzzing", "different_builds", "modules_without_debug_information", "flake_check", "site", "films", "similarity", "part_cache"}
+TEST_INPUT_REFUSED_FOLDERS :: [?]string{"llvm_ir", "objects", "tool", "screenshots", "host_tests", "fuzzing", "different_builds", "modules_without_debug_information", "flake_check", "site", "films", "similarity", "part_cache", "formula"}
 
 // test_input_kept_path says if a file of the build folder, by its path
 // relative to that folder, is a test input. A path that leaves the folder,

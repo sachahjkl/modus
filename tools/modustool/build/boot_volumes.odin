@@ -52,6 +52,8 @@ Boot_Volume :: struct {
 	// The build of this volume also writes the variable store of Secure
 	// Boot: every machine with Secure Boot on is in the part of this volume.
 	with_secure_boot_variables: bool,
+	// Build BOOTX64.EFI with Formula (formula:pe) instead of Odin, NASM, and lld-link.
+	formula_boot:               bool,
 }
 
 // The file of the boot program in the object folder of a volume.
@@ -387,15 +389,28 @@ boot_volume_build :: proc(volume: Boot_Volume) -> bool {
 	step_started = time.tick_now()
 	foundation.reset_folder(folder) or_return
 	boot_volume_system_key_write(volume) or_return
-	foundation.run(boot_program_compile_command(volume)) or_return
-	compile_time := time.tick_since(step_started)
-	step_started = time.tick_now()
-	foundation.run(boot_program_jump_command(volume)) or_return
-	foundation.run(boot_program_memory_command(volume)) or_return
-	objects := foundation.files_with_suffix(folder, ".obj") or_return
-	link := boot_program_link_command(volume)
-	append(&link, ..objects)
-	foundation.run(link[:]) or_return
+	use_formula := volume.formula_boot || build_formula_boot
+	compile_time: time.Duration
+	if use_formula {
+		toolchain, problem := formula_toolchain_find()
+		if problem != "" {
+			fmt.eprintfln("modustool: %s", problem)
+			return false
+		}
+		formula_boot_program_build(toolchain, volume, release = true) or_return
+		compile_time = time.tick_since(step_started)
+		step_started = time.tick_now()
+	} else {
+		foundation.run(boot_program_compile_command(volume)) or_return
+		compile_time = time.tick_since(step_started)
+		step_started = time.tick_now()
+		foundation.run(boot_program_jump_command(volume)) or_return
+		foundation.run(boot_program_memory_command(volume)) or_return
+		objects := foundation.files_with_suffix(folder, ".obj") or_return
+		link := boot_program_link_command(volume)
+		append(&link, ..objects)
+		foundation.run(link[:]) or_return
+	}
 	process_path := boot_volume_program_path(volume)
 	if volume.firmware_signature != .None {
 		boot_program_sign(volume.firmware_signature, process_path, boot_volume_signed_program_path(volume)) or_return
@@ -452,23 +467,37 @@ main_boot_volume_build :: proc() -> bool {
 }
 
 // volume_arguments_parse reads the arguments of `modustool volume`:
-// `<name> [speed|none]`. An unknown optimization mode is refused.
-volume_arguments_parse :: proc(args: []string) -> (name: string, optimization: Optimization_Mode, ok: bool) {
-	if len(args) != 1 && len(args) != 2 {
-		return "", .Speed, false
+// `<name> [speed|none] [--formula-boot]`. Unknown options or duplicate flags
+// are refused.
+volume_arguments_parse :: proc(args: []string) -> (name: string, optimization: Optimization_Mode, formula_boot: bool, ok: bool) {
+	if len(args) < 1 || len(args) > 3 {
+		return "", .Speed, false, false
 	}
-	if args[0] == "" {
-		return "", .Speed, false
+	if args[0] == "" || strings.has_prefix(args[0], "-") {
+		return "", .Speed, false, false
 	}
+	name = args[0]
 	optimization = .Speed
-	if len(args) == 2 {
-		mode_ok: bool
-		optimization, mode_ok = optimization_mode_of_argument(args[1])
-		if !mode_ok {
-			return "", .Speed, false
+	has_optimization := false
+	for argument in args[1:] {
+		if argument == BUILD_FORMULA_BOOT_FLAG {
+			if formula_boot {
+				return "", .Speed, false, false
+			}
+			formula_boot = true
+			continue
 		}
+		if has_optimization {
+			return "", .Speed, false, false
+		}
+		mode_ok: bool
+		optimization, mode_ok = optimization_mode_of_argument(argument)
+		if !mode_ok {
+			return "", .Speed, false, false
+		}
+		has_optimization = true
 	}
-	return args[0], optimization, true
+	return name, optimization, formula_boot, true
 }
 
 // The command volume: build one boot volume in this process. The build
@@ -476,17 +505,18 @@ volume_arguments_parse :: proc(args: []string) -> (name: string, optimization: O
 // see the errors of one volume alone, after a build wrote the modules, the
 // boot images and the public key of the system.
 run_volume :: proc(args: []string) -> int {
-	if name, optimization, parsed := volume_arguments_parse(args); parsed {
+	if name, optimization, formula_boot, parsed := volume_arguments_parse(args); parsed {
 		for volume in boot_volumes() {
 			if boot_volume_name(volume.path) == name {
 				// The process that leads the build said which key signs.
 				signing_key_said = true
 				build_optimization_mode = optimization
+				build_formula_boot = formula_boot
 				return boot_volume_build(volume) ? 0 : foundation.EXIT_FAILURE
 			}
 		}
 	}
-	fmt.eprintfln("modustool: volume <name> [speed|none]; the names: %s", boot_volume_names())
+	fmt.eprintfln("modustool: volume <name> [speed|none] [%s]; the names: %s", BUILD_FORMULA_BOOT_FLAG, boot_volume_names())
 	return foundation.EXIT_USAGE
 }
 
@@ -544,14 +574,24 @@ boot_volume_key_inputs :: proc(volume: Boot_Volume, shared: Boot_Volume_Shared_I
 	settings := make([dynamic]string, context.temp_allocator)
 	append(&settings, ..shared.settings)
 	append(&settings, "optimization", optimization_mode_argument(optimization))
-	append(&settings, "the compiler")
-	append(&settings, ..boot_program_compile_command(volume))
-	append(&settings, "the assembler")
-	append(&settings, ..boot_program_jump_command(volume))
-	append(&settings, ..boot_program_memory_command(volume))
-	append(&settings, "the linker")
-	link := boot_program_link_command(volume)
-	append(&settings, ..link[:])
+	if volume.formula_boot || build_formula_boot {
+		append(&settings, "boot compiler", "formula")
+		toolchain, problem := formula_toolchain_find()
+		if problem == "" {
+			append(&settings, ..formula_boot_compile_command(toolchain, volume, release = true))
+		} else {
+			append(&settings, ..formula_boot_compile_command({compiler_path = "formula"}, volume, release = true))
+		}
+	} else {
+		append(&settings, "the compiler")
+		append(&settings, ..boot_program_compile_command(volume))
+		append(&settings, "the assembler")
+		append(&settings, ..boot_program_jump_command(volume))
+		append(&settings, ..boot_program_memory_command(volume))
+		append(&settings, "the linker")
+		link := boot_program_link_command(volume)
+		append(&settings, ..link[:])
+	}
 	append(&settings, "the volume", volume.path, volume.image, volume.kernel)
 	append(&settings, fmt.tprintf("self test %d", volume.self_test))
 	append(&settings, fmt.tprintf("change %v", volume.change))
@@ -813,16 +853,29 @@ boot_volumes_build :: proc(needed_paths: []string) -> bool {
 	if len(to_build) == 0 {
 		return true
 	}
+	any_formula_boot := build_formula_boot
+	for volume in to_build {
+		any_formula_boot = any_formula_boot || volume.formula_boot
+	}
+	if any_formula_boot {
+		toolchain, problem := formula_toolchain_find()
+		if problem != "" {
+			fmt.eprintfln("modustool: %s", problem)
+			return false
+		}
+		formula_boot_prepare(toolchain) or_return
+	}
 	// The binary of this process, not its first argument (parallel_build.odin).
 	tool_path := foundation.tool_executable_path() or_return
 	commands := make([][]string, len(to_build), context.temp_allocator)
 	for volume, place in to_build {
-		command := make([]string, 4, context.temp_allocator)
-		command[0] = tool_path
-		command[1] = "volume"
-		command[2] = boot_volume_name(volume.path)
-		command[3] = optimization_mode_argument(build_optimization_mode)
-		commands[place] = command
+		use_formula := volume.formula_boot || build_formula_boot
+		command := make([dynamic]string, context.temp_allocator)
+		append(&command, tool_path, "volume", boot_volume_name(volume.path), optimization_mode_argument(build_optimization_mode))
+		if use_formula {
+			append(&command, BUILD_FORMULA_BOOT_FLAG)
+		}
+		commands[place] = command[:]
 	}
 	host_processes := boot_volume_host_processes(len(to_build), module_build_host_processes, os.get_processor_core_count())
 	build_measure.volume_host_processes = host_processes

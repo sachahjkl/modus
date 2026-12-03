@@ -1259,12 +1259,13 @@ build_system :: proc(needed_volumes: []string, filter_modules := false, extra_mo
 Build_Command_Options :: struct {
 	whole:          bool,
 	optimization:   Optimization_Mode,
+	formula_boot:   bool,   // Build BOOTX64.EFI with Formula instead of Odin, NASM, and lld-link.
 	cache_folder:   string, // "": use MODUS_BUILD_CACHE if set (except in whole builds).
 	volume_path:    string, // "": every boot volume.
 	host_processes: int,    // 0: default (processor count).
 }
 
-BUILD_COMMAND_USAGE :: "build [whole] [--fast] [--cache <dir>] [volume_name] [host_processes]"
+BUILD_COMMAND_USAGE :: "build [whole] [--fast] [--formula-boot] [--cache <dir>] [volume_name] [host_processes]"
 
 // build_arguments_parse parses the arguments of `modustool build`. It refuses
 // duplicate options, unknown flags, non-positive process counts, unknown
@@ -1283,6 +1284,11 @@ build_arguments_parse :: proc(args: []string) -> (options: Build_Command_Options
 				return {}, "build: `--fast` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
 			}
 			options.optimization = .None
+		case argument == BUILD_FORMULA_BOOT_FLAG:
+			if options.formula_boot {
+				return {}, "build: `--formula-boot` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
+			}
+			options.formula_boot = true
 		case argument == BUILD_CACHE_FLAG:
 			if options.cache_folder != "" {
 				return {}, "build: `--cache` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
@@ -1334,6 +1340,7 @@ run_build :: proc(args: []string) -> int {
 	}
 	build_whole = options.whole
 	build_optimization_mode = options.optimization
+	build_formula_boot = options.formula_boot
 	build_cache_folder_set(options.whole ? "" : build_cache_resolve(options.cache_folder))
 	if options.host_processes > 0 {
 		module_build_host_processes = options.host_processes

@@ -61,5 +61,6 @@
   "bootstrap_chain": ["bootstrap_chain_scenario.odin"],
   "browser_machine": ["browser_machine_scenario.odin"],
   "mesh": ["mesh_scenario.odin"],
-  "collatz_cache": ["collatz_cache_scenario.odin"]
+  "collatz_cache": ["collatz_cache_scenario.odin"],
+  "formula_boot": ["formula_boot_scenario.odin"]
 }

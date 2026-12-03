@@ -193,25 +193,28 @@ module_and_volume_subcommand_arguments_parse_and_refusals :: proc(t: ^testing.T)
 		{"main", "speed", "extra"},
 	}
 	for args in bad_volume {
-		_, _, ok := volume_arguments_parse(args)
+		_, _, _, ok := volume_arguments_parse(args)
 		testing.expectf(t, !ok, "`volume %v` is refused", args)
 	}
 
 	// `volume` valid forms.
-	vol_name, vol_mode, vol_ok := volume_arguments_parse([]string{"main"})
+	vol_name, vol_mode, vol_formula, vol_ok := volume_arguments_parse([]string{"main"})
 	testing.expect(t, vol_ok)
 	testing.expect_value(t, vol_name, "main")
 	testing.expect_value(t, vol_mode, Optimization_Mode.Speed)
+	testing.expect(t, !vol_formula)
 
-	vol_name, vol_mode, vol_ok = volume_arguments_parse([]string{"main", "none"})
+	vol_name, vol_mode, vol_formula, vol_ok = volume_arguments_parse([]string{"main", "none"})
 	testing.expect(t, vol_ok)
 	testing.expect_value(t, vol_name, "main")
 	testing.expect_value(t, vol_mode, Optimization_Mode.None)
+	testing.expect(t, !vol_formula)
 
-	vol_name, vol_mode, vol_ok = volume_arguments_parse([]string{"shortage", "speed"})
+	vol_name, vol_mode, vol_formula, vol_ok = volume_arguments_parse([]string{"shortage", "speed"})
 	testing.expect(t, vol_ok)
 	testing.expect_value(t, vol_name, "shortage")
 	testing.expect_value(t, vol_mode, Optimization_Mode.Speed)
+	testing.expect(t, !vol_formula)
 }
 
 // Switching between Speed and None invalidates module build records cleanly in

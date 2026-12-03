@@ -122,7 +122,7 @@ COMMANDS :: [?]foundation.Command {
 	// ```
 	// nix develop -c modustool build 8
 	// ```
-	{name = "build", about = "the modules, the boot image and the boot program, as " + build.BOOT_PROGRAM + "; one host process for each module, as many at once as the processors, or `build <host_processes>`; a module or a boot volume whose inputs are the same is kept; `build whole`: ignore the build records and build all; `build --fast [--cache <dir>] [volume]`: build user modules without full optimization, and when a volume is named, build only the modules and boot image needed by that volume (optional shared host module cache via `--cache <dir>` or `MODUS_BUILD_CACHE`)", run = build.run_build},
+	{name = "build", about = "the modules, the boot image and the boot program, as " + build.BOOT_PROGRAM + "; one host process for each module, as many at once as the processors, or `build <host_processes>`; a module or a boot volume whose inputs are the same is kept; `build whole`: ignore the build records and build all; `build --fast [--formula-boot] [--cache <dir>] [volume]`: build user modules without full optimization, optionally compile BOOTX64.EFI with Formula (`--formula-boot`), and when a volume is named, build only the modules and boot image needed by that volume (optional shared host module cache via `--cache <dir>` or `MODUS_BUILD_CACHE`)", run = build.run_build},
 	// Builds one module of the module descriptions in this process, with the
 	// options of one build.
 	//
@@ -208,7 +208,7 @@ COMMANDS :: [?]foundation.Command {
 	// The build runs this command once for each boot volume that it must
 	// build, several at once. Run it by hand, after a build, to see the
 	// errors of one volume alone.
-	{name = "volume", about = "volume <name> [speed|none]: build one boot volume, after a build wrote the modules and the boot images (the build runs this command for each volume that it must build)", run = build.run_volume},
+	{name = "volume", about = "volume <name> [speed|none] [--formula-boot]: build one boot volume, after a build wrote the modules and the boot images (the build runs this command for each volume that it must build)", run = build.run_volume},
 	// Runs the machine tests: it builds, starts each test machine under QEMU,
 	// plays its scenario, and checks its log.
 	//
