@@ -182,7 +182,7 @@ format_identities := [Format]Format_Identity {
 	.Principal_Tpm_File            = {magic = "PRINCIPT", version = 3, name = "the TPM file of a principal"},
 	.Non_Tpm_Recovery_Record       = {magic = "PRINCREC", version = 1, name = "the recovery record of a principal"},
 	.Principal_Removal             = {magic = "MODUSRMV", version = 1, name = "the removal record of a principal"},
-	.Disk_Grant_Table              = {magic = "DISKGRNT", version = 5, name = "the grant table of a disk process"},
+	.Disk_Grant_Table              = {magic = "DISKGRNT", version = 6, name = "the grant table of a disk process"},
 	.Storage_Authorization_Seal    = {magic = "MODHAUTH", version = 2, name = "the storage authorization seal"},
 	.Authorized_Tpm_Policy         = {magic = "MODTPOLI", version = 2, name = "the authorized TPM policy"},
 	.Machine_Key_Pin               = {magic = "MODUSMKP", version = 3, name = "the pin of the machine key record"},

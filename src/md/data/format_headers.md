@@ -84,7 +84,7 @@ A reader of bytes from a disk, a file, an object of a store or another machine m
 | `Principal_Tpm_File` | `principals` | `PRINCIPT`, a format word | yes | `PRINCIPT` v3 |
 | `Non_Tpm_Recovery_Record` | `principals` | `PRINCREC`, a format word | yes | `PRINCREC` v1 |
 | `Principal_Removal` | `principals` | `MODUSRMV` | yes | `MODUSRMV` v1 |
-| `Disk_Grant_Table` | `disk_process` | `DISKGRNT` | yes: a store object | `DISKGRNT` v5 |
+| `Disk_Grant_Table` | `disk_process` | `DISKGRNT` | yes: a store object | `DISKGRNT` v6 |
 | `Storage_Authorization_Seal` | `modus:contract/tpm_policy` | `MODHAUT1`, u32 version 1 | yes: a sealed record | `MODHAUTH` v2 |
 | `Authorized_Tpm_Policy` | `modus:contract/tpm_policy` | `MODTPOL1`, u32 version 1 | yes | `MODTPOLI` v2 |
 | `Machine_Key_Pin` | `modus:contract/tpm_attestation` | `MODUSMKP` | yes | `MODUSMKP` v3 |

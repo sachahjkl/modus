@@ -148,7 +148,7 @@ fuzz_root_ring_sender_model :: proc(command: root_ring.Root_Command, start_grant
 		return .Remote_Clients in start_grant_set
 	case .Start, .Stop, .Wire:
 		return .Root_Ring in start_grant_set || .Start_Policy in start_grant_set
-	case .Grants, .Revoke, .Disk_Grant, .Wide_Grant_End, .Grants_Read:
+	case .Grants, .Revoke, .Disk_Grant, .Wide_Grant_End, .Grants_Read, .Device_Grant:
 		return .Root_Ring in start_grant_set || .Grants_Manage in start_grant_set
 	case .Start_Edit:
 		return .Root_Ring in start_grant_set || .Open_Editor in start_grant_set

@@ -28,7 +28,15 @@ BAR_COUNT :: 6 // The base address registers of a device of type 0.
 // shares one requester, and the kernel makes its domain only for a service
 // that holds the registers of each of them. 0: not given.
 GRANT_BRIDGE_DEVICE :: GRANT_BAR + BAR_COUNT
-BRIDGE_DEVICE_COUNT :: 3 // The other devices behind one conventional bridge that a device service can hold.
+BRIDGE_DEVICE_COUNT :: 2 // The other devices behind one conventional bridge that a device service can hold.
+// Read-only verified firmware blob bundle memory object delivered to a device
+// service when its Device_Grant names firmware blob hashes (0: none).
+GRANT_FIRMWARE :: GRANT_BRIDGE_DEVICE + BRIDGE_DEVICE_COUNT
+#assert(GRANT_FIRMWARE < op.CONTEXT_LOG)
+// Context values carrying firmware bundle byte length and blob count when
+// GRANT_FIRMWARE is present.
+VALUE_FIRMWARE_BYTES :: 0
+VALUE_FIRMWARE_COUNT :: 1
 
 // service_context_trial writes a stand-in handle into each slot that the
 // context of a device service can take: the log, the machine, each other
@@ -45,6 +53,7 @@ service_context_trial :: proc "contextless" (ring_slot: int) -> (trial: system.C
 	for index in 0 ..< BRIDGE_DEVICE_COUNT {
 		system.grant_put(&trial, GRANT_BRIDGE_DEVICE + index, stand_in)
 	}
+	system.grant_put(&trial, GRANT_FIRMWARE, stand_in)
 	system.grant_put(&trial, GRANT_INTERRUPT, stand_in)
 	for index in 0 ..< BAR_COUNT {
 		system.grant_put(&trial, GRANT_BAR + index, stand_in)
@@ -551,7 +560,13 @@ SOUND_DEVICE :: 0x14
 TABLET_DEVICE :: 0x15
 // The virtio GPU device, when the machine has one.
 GPU_DEVICE :: 0x16
+// The USB 3.0 xHCI host controller device on bus 0, when the machine has one.
+USB_XHCI_DEVICE :: 0x18
 VENDOR_VIRTIO :: 0x1AF4 // The vendor identifier of the virtio devices.
+VENDOR_AMD :: 0x1022 // AMD PCI vendor identifier.
+DEVICE_AMD_MATISSE_XHCI :: 0x149C // AMD Starship/Matisse USB 3.0 xHCI Host Controller.
+VENDOR_QEMU :: 0x1B36 // QEMU PCI vendor identifier.
+DEVICE_QEMU_XHCI :: 0x000D // QEMU qemu-xhci USB 3.0 Host Controller.
 DEVICE_VIRTIO_BLOCK :: 0x1042 // A virtio 1 block device with no older interface.
 DEVICE_VIRTIO_NETWORK :: 0x1041 // A virtio 1 network device with no older interface.
 DEVICE_VIRTIO_ENTROPY :: 0x1044 // A virtio 1 entropy device with no older interface.

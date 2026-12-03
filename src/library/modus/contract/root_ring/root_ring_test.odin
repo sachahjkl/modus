@@ -352,6 +352,24 @@ each_ring_grant_sends_its_own_commands_only :: proc(t: ^testing.T) {
 	{
 		kind, idx, _, valid := grants_read_words_of_values({0 = u64(Grants_Read_Kind.Disk_Grant), 1 = 5})
 		testing.expect(t, valid && kind == .Disk_Grant && idx == 5)
+		d_kind, d_idx, _, d_valid := grants_read_words_of_values({0 = u64(Grants_Read_Kind.Device_Grant), 1 = 2})
+		testing.expect(t, d_valid && d_kind == .Device_Grant && d_idx == 2)
+	}
+	// Device_Grant border checks.
+	for bad_action in ([?]u64{0, u64(max(Device_Grant_Action)) + 1, max(u64)}) {
+		_, _, place, ok := device_grant_words_of_values({0 = bad_action, 1 = 1})
+		testing.expect(t, !ok && place == 1)
+	}
+	{
+		_, _, place, ok := device_grant_words_of_values({0 = u64(Device_Grant_Action.Revoke), 1 = 0})
+		testing.expect(t, !ok && place == 2)
+		_, _, place, ok = device_grant_words_of_values({0 = u64(Device_Grant_Action.Revoke), 1 = 7, 2 = 1})
+		testing.expect(t, !ok && place == 3)
+		act, target, _, valid := device_grant_words_of_values({0 = u64(Device_Grant_Action.Revoke), 1 = 7})
+		testing.expect(t, valid && act == .Revoke && target == 7)
+		testing.expect(t, sender_allowed(.Device_Grant, {.Grants_Manage}))
+		testing.expect(t, sender_allowed(.Device_Grant, {.Root_Ring}))
+		testing.expect(t, !sender_allowed(.Device_Grant, {.Connect}))
 	}
 	// Disk grant metadata packing/unpacking border.
 	for p in Disk_Grant_Row_Persistence {

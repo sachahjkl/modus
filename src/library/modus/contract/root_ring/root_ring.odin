@@ -633,13 +633,56 @@ Root_Command :: enum u32 {
 	// and the answer forgets the mark (src/md/features/supervision.md, "A
 	// needed row that a principal closed does not escalate").
 	Row_Stop_Asker = 47,
+	// Device_Grant registers or live-revokes a revocable principal Device_Grant
+	// binding (src/md/features/device_services.md): values[0] is a
+	// Device_Grant_Action (Register or Revoke); for Register, values[1] is a
+	// read-only memory handle lent through the root ring holding one encoded
+	// root_delegation.Device_Grant record (192 bytes) and values[2..6] are 0
+	// (Root_Ring + Acts_For_Principal only); for Revoke, values[1] is the
+	// non-zero grant serial and values[2..6] are 0 (Root_Ring or Grants_Manage,
+	// scoped strictly to caller.principal). Live revocation immediately clears
+	// PCI Bus Master, stops the device service (tearing down the kernel IOMMU
+	// domain), and runs PCIe FLR.
+	Device_Grant = 48,
 }
 
 // The kind of a Grants_Read query, in values[0].
 Grants_Read_Kind :: enum u64 {
-	Process    = 1, // Active or revoked Root_Grants of running processes in caller.principal.
-	Wide_Grant = 2, // Active wide grant of caller.principal (values[6] == 0 when none).
-	Disk_Grant = 3, // Remembered disk grant rows of caller.principal.
+	Process      = 1, // Active or revoked Root_Grants of running processes in caller.principal.
+	Wide_Grant   = 2, // Active wide grant of caller.principal (values[6] == 0 when none).
+	Disk_Grant   = 3, // Remembered disk grant rows of caller.principal.
+	Device_Grant = 4, // Revocable principal Device_Grant rows of caller.principal.
+}
+
+// Closed action of Root_Command.Device_Grant, in values[0].
+Device_Grant_Action :: enum u64 {
+	Register = 1, // Register a new principal Device_Grant from a read-only memory handle in values[1].
+	Revoke   = 2, // Live-revoke an active principal Device_Grant by non-zero serial in values[1].
+}
+
+// device_grant_action_of_word is the border of values[0] of Device_Grant.
+device_grant_action_of_word :: proc "contextless" (word: u64) -> (action: Device_Grant_Action, ok: bool) {
+	return enum_word.member_of_word(Device_Grant_Action, word)
+}
+
+// device_grant_words_of_values checks the words of Root_Command.Device_Grant
+// at the border: values[0] must name a Device_Grant_Action, values[1] must be
+// non-zero (memory handle for Register, grant serial for Revoke), and
+// values[2..6] must be 0.
+device_grant_words_of_values :: proc "contextless" (values: [7]u64) -> (action: Device_Grant_Action, target: u64, bad_place: i64, ok: bool) {
+	parsed, action_ok := device_grant_action_of_word(values[0])
+	if !action_ok {
+		return .Register, 0, 1, false
+	}
+	if values[1] == 0 {
+		return .Register, 0, 2, false
+	}
+	for place in 2 ..< len(values) {
+		if values[place] != 0 {
+			return .Register, 0, i64(place) + 1, false
+		}
+	}
+	return parsed, values[1], 0, true
 }
 
 // grants_read_kind_of_word is the border of values[0] of Grants_Read.
@@ -1048,6 +1091,7 @@ ROOT_COMMAND_SENDERS := [Root_Command]Root_Command_Sender {
 	.Principal_Remove_By_Grant = .Root_Ring,
 	.Debuggable             = .Debugger,
 	.Row_Stop_Asker         = .Start_Policy,
+	.Device_Grant           = .Root_Ring_Or_Grants_Manage,
 }
 
 // The start grants that give a process a root ring. A process with none of
@@ -1537,6 +1581,7 @@ root_command_names := [Root_Command]string {
 	.Principal_Remove_By_Grant = "Principal_Remove_By_Grant",
 	.Debuggable             = "Debuggable",
 	.Row_Stop_Asker         = "Row_Stop_Asker",
+	.Device_Grant           = "Device_Grant",
 }
 
 // The name of the argument 1 of an error record of each command: the name
@@ -1591,6 +1636,7 @@ root_first_argument_names := [Root_Command]string {
 	.Principal_Remove_By_Grant = "principal",
 	.Debuggable             = "name",
 	.Row_Stop_Asker         = "reserved",
+	.Device_Grant           = "action",
 }
 
 // The name of the argument 2 of an error record of each command: values[4],
@@ -1646,6 +1692,7 @@ root_second_argument_names := [Root_Command]string {
 	.Principal_Remove_By_Grant = "target",
 	.Debuggable             = "",
 	.Row_Stop_Asker         = "process",
+	.Device_Grant           = "serial",
 }
 
 // command_of_record reads the command that an error record names: the

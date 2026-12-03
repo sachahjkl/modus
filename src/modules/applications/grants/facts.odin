@@ -27,6 +27,12 @@ Disk_Grant_Disallowed :: struct {
 	grant:    [32]u8,
 }
 
+@(log_fact = "grants: revoked device grant {serial}, stopped {stopped} device service(s)")
+Device_Grant_Revoked :: struct {
+	serial:  u64,
+	stopped: u64,
+}
+
 @(log_fact = "grants: revocation refused: {cause}")
 Revocation_Refused :: struct {
 	cause: [96]u8,

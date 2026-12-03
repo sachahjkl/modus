@@ -320,10 +320,12 @@ Started :: struct {
 	driver:            ^Started, // The device service that serves this process. nil: none, or it stopped.
 	is_driver:          bool, // A device service: it has the device at `device`.
 	bus_master_active:  bool, // True while PCI Bus Master is on for this device service.
-	flr_capable:        bool, // True when the device supports PCIe Function-Level Reset.
-	iommu_group_id:     u32, // Hardware IOMMU group identifier from Device_Create(.Memory), 0 when none.
-	shared_iommu_group: bool, // True when the device shares its hardware IOMMU group with another endpoint.
-	device:             pci.Place,
+	flr_capable:         bool, // True when the device supports PCIe Function-Level Reset.
+	iommu_covered:       bool, // True when an active hardware IOMMU unit covers this device.
+	iommu_group_id:      u32, // Hardware IOMMU group identifier from Device_Create(.Memory), 0 when none.
+	shared_iommu_group:  bool, // True when the device shares its hardware IOMMU group with another endpoint.
+	device_grant_serial: u64, // Non-zero principal Device_Grant serial bound to this running device service.
+	device:              pci.Place,
 	bridge_group:    Bridge_Group, // A device behind a conventional bridge: the buses behind it, whose devices this service holds too (devices.odin). Zero: none.
 	queues:          system.Handle, // A block service: the memory of the queue of its device.
 	network:            ring.Ring, // The network service: the control ring from this service.
@@ -904,6 +906,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// the entropy device when they come (entropy.odin).
 	entropy_service_start()
 	tpm_service_start()
+	_ = usb_xhci_driver_start()
 	// The principals service holds the mirror of the principals and of
 	// their tables before the start policy gives them a change
 	// (principals_delegation.odin).
@@ -3005,6 +3008,9 @@ release :: proc "contextless" (item: ^Started, stop: Process_Stop = {}) {
 	wide_grant_process_released(item) // wide_grant_authority.odin
 	if gpu_device_started == item {
 		gpu_device_started = nil
+	}
+	if usb_xhci_device_started == item {
+		usb_xhci_device_started = nil
 	}
 	wiring_emit_stop_notice(item, stop)
 	for &other in started {

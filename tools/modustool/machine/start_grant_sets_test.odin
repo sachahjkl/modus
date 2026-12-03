@@ -10,6 +10,7 @@ import "modus:contract/frame"
 import op "modus:contract/operation"
 import "modus:contract/root_ring"
 import "modus:contract/start_grant"
+import "modus:contract/usb"
 import "driver:pci"
 import "modus:system"
 import "modustool:foundation"
@@ -112,17 +113,17 @@ each_start_grant_set_takes_each_context_slot_once :: proc(t: ^testing.T) {
 // exactly the slots of the layout.
 @(test)
 the_layout_of_a_device_service_takes_each_slot_once :: proc(t: ^testing.T) {
-	refused := [?]int{-1, op.CONTEXT_HANDLES, max(int), op.CONTEXT_LOG, op.CONTEXT_BUDGET, pci.GRANT_MACHINE, pci.GRANT_QUEUES, pci.GRANT_INTERRUPT, pci.GRANT_CONFIGURATION, pci.GRANT_BAR + pci.BAR_COUNT - 1, pci.GRANT_BRIDGE_DEVICE + pci.BRIDGE_DEVICE_COUNT - 1}
+	refused := [?]int{-1, op.CONTEXT_HANDLES, max(int), op.CONTEXT_LOG, op.CONTEXT_BUDGET, pci.GRANT_MACHINE, pci.GRANT_QUEUES, pci.GRANT_INTERRUPT, pci.GRANT_CONFIGURATION, pci.GRANT_BAR + pci.BAR_COUNT - 1, pci.GRANT_BRIDGE_DEVICE + pci.BRIDGE_DEVICE_COUNT - 1, pci.GRANT_FIRMWARE}
 	for ring_slot in refused {
 		trial := pci.service_context_trial(ring_slot)
 		testing.expectf(t, trial.refusal == (system.Context_Refusal{refused = true, place = ring_slot}), "the ring at the slot %d is taken: %v", ring_slot, trial.refusal)
 	}
-	rings := [?]int{block.SERVICE_RING, frame.SERVICE_RING, entropy_service.SERVICE_RING}
+	rings := [?]int{block.SERVICE_RING, frame.SERVICE_RING, entropy_service.SERVICE_RING, usb.SERVICE_RING}
 	for ring_slot in rings {
 		trial := pci.service_context_trial(ring_slot)
 		testing.expectf(t, !trial.refusal.refused, "the ring of a contract at the slot %d is refused at %d", ring_slot, trial.refusal.place)
 		expected: bit_set[0 ..< op.CONTEXT_HANDLES; u32]
-		expected += {ring_slot, op.CONTEXT_LOG, pci.GRANT_MACHINE, pci.GRANT_INTERRUPT, pci.GRANT_CONFIGURATION, pci.GRANT_QUEUES}
+		expected += {ring_slot, op.CONTEXT_LOG, pci.GRANT_MACHINE, pci.GRANT_INTERRUPT, pci.GRANT_CONFIGURATION, pci.GRANT_QUEUES, pci.GRANT_FIRMWARE}
 		for index in 0 ..< pci.BAR_COUNT {
 			expected += {pci.GRANT_BAR + index}
 		}

@@ -6,6 +6,7 @@ import "core:testing"
 import "modus:contract/format_header"
 import "modus:contract/byte_order"
 import "modus:contract/remote"
+import rd "modus:contract/root_delegation"
 import "modus:contract/root_ring"
 import "modus:contract/start_grant"
 
@@ -300,6 +301,9 @@ hostile_tables :: proc(t: ^testing.T) {
 	older_4: [OLDER_FORMAT_4_TABLE_SIZE]u8
 	_, problem = table_decode(older_4[:], &key)
 	testing.expect_value(t, problem, Table_File_Problem.Older_Format)
+	older_5: [OLDER_FORMAT_5_TABLE_SIZE]u8
+	_, problem = table_decode(older_5[:], &key)
+	testing.expect_value(t, problem, Table_File_Problem.Older_Format)
 	// One byte past the table, and one byte past the table of format 3.
 	long: [TABLE_SIZE + 1]u8
 	_, problem = table_decode(long[:], &key)
@@ -327,7 +331,9 @@ hostile_tables :: proc(t: ^testing.T) {
 		{TABLE_OFFSET_CLIENT_KEYS, 1, .Bad_Client_Keys},
 		{TABLE_OFFSET_MACHINE_GRANT_COUNT, MACHINE_GRANT_CAPACITY + 1, .Bad_Machine_Grants},
 		{TABLE_OFFSET_MACHINE_GRANTS, 1, .Bad_Machine_Grants},
-		{TABLE_OFFSET_TAG - 1, 1, .Bad_Machine_Grants},
+		{TABLE_OFFSET_DEVICE_GRANT_COUNT, rd.DEVICE_GRANT_CAPACITY + 1, .Bad_Device_Grants},
+		{TABLE_OFFSET_DEVICE_GRANTS, 1, .Bad_Device_Grants},
+		{TABLE_OFFSET_TAG - 1, 1, .Bad_Device_Grants},
 		{TABLE_HEADER_SIZE + ROW_OFFSET_LENGTH, NAME_LIMIT + 1, .Bad_Row},
 		{TABLE_HEADER_SIZE + ROW_OFFSET_NICKNAME, '.', .Bad_Row},
 		{TABLE_HEADER_SIZE + ROW_OFFSET_NICKNAME + 20, 'x', .Bad_Row},
@@ -624,4 +630,45 @@ a_table_with_two_start_policies_is_refused :: proc(t: ^testing.T) {
 	_, problem = table_decode(twice[:], &key)
 	testing.expect_value(t, problem, Table_File_Problem.Two_Start_Policies)
 	testing.expect(t, len(table_problem_sentences[.Two_Start_Policies]) > 0)
+}
+
+@(test)
+device_grant_persistence_roundtrip_and_refusals :: proc(t: ^testing.T) {
+	table: Grant_Table
+	key := key_of(11)
+	dg := rd.Device_Grant {
+		identity = {
+			pci_vendor_id = rd.PCI_VENDOR_AMD,
+			pci_device_id = rd.PCI_DEVICE_AMD_MATISSE_XHCI,
+			pci_class     = rd.PCI_CLASS_SERIAL_BUS,
+			pci_subclass  = rd.PCI_SUBCLASS_USB,
+			match_class   = true,
+			pin_location  = true,
+			location      = {bus = 0x0D, device = 0, function = 3},
+		},
+		role            = .Usb_Host_Controller,
+		module_hash     = hash_of(3),
+		firmware_hashes = {0 = hash_of(9)},
+		firmware_count  = 1,
+		from_disk       = true,
+	}
+	serial, add_ref := rd.device_grant_table_add(&table.device_grants, dg)
+	testing.expect_value(t, add_ref, rd.Principal_Device_Grant_Refusal.None)
+	testing.expect_value(t, serial, u64(1))
+
+	bytes: [TABLE_SIZE]u8
+	table_encode(&table, &key, &bytes)
+	decoded, prob := table_decode(bytes[:], &key)
+	testing.expect_value(t, prob, Table_File_Problem.None)
+	testing.expect_value(t, decoded.device_grants.count, u32(1))
+	testing.expect_value(t, decoded.device_grants.grants[0].serial, serial)
+	testing.expect_value(t, decoded.device_grants.grants[0].module_hash, hash_of(3))
+	testing.expect_value(t, decoded.device_grants.grants[0].firmware_hashes[0], hash_of(9))
+
+	// forget_by_default drops persisted device grants cleanly.
+	table.forget_by_default = true
+	table_encode(&table, &key, &bytes)
+	forgotten, fprob := table_decode(bytes[:], &key)
+	testing.expect_value(t, fprob, Table_File_Problem.None)
+	testing.expect_value(t, forgotten.device_grants.count, u32(0))
 }

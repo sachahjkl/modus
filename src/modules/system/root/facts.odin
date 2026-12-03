@@ -298,6 +298,59 @@ Gpu_Driver_Failed :: struct {
 	device: u64,
 }
 
+// The xHCI USB host controller device service started for a discovered PCI xHCI device.
+@(log_fact = "root: started usb_xhci for the USB host controller at PCI bus {bus} device {device} function {function}")
+Usb_Xhci_Driver_Started :: struct {
+	bus:      u64,
+	device:   u64,
+	function: u64,
+}
+
+// The xHCI USB host controller device service could not start.
+@(log_fact = "root: usb_xhci at PCI bus {bus} device {device} function {function} failed to start with {status}")
+Usb_Xhci_Driver_Failed :: struct {
+	status:   call_outcome.Call_Outcome,
+	bus:      u64,
+	device:   u64,
+	function: u64,
+}
+
+// Hard IOMMU gate refused a disk or third-party device service because no active
+// hardware IOMMU unit covers the device's IOMMU group.
+@(log_fact = "root: refused disk device service {service} at PCI bus {bus} device {device}: no active IOMMU coverage")
+Device_Grant_Refused_No_Iommu :: struct {
+	bus:     u64,
+	device:  u64,
+	service: value_kinds.Module_Name_Field,
+}
+
+// Shared hardware IOMMU group split refused without an explicit matching group grant.
+@(log_fact = "root: refused device service {service} at PCI bus {bus} device {device}: ungranted shared IOMMU group {group}")
+Device_Grant_Refused_Shared_Group :: struct {
+	bus:     u64,
+	device:  u64,
+	group:   u64,
+	service: value_kinds.Module_Name_Field,
+}
+
+// A principal registered a revocable Device_Grant binding.
+@(log_fact = "root: principal {principal} registered device grant {serial} for PCI {vendor}:{device}")
+Device_Grant_Registered :: struct {
+	principal: u64,
+	serial:    u64,
+	vendor:    u64,
+	device:    u64,
+}
+
+// A principal live-revoked a Device_Grant binding, stopping any active service
+// after clearing Bus Master, tearing down its IOMMU domain, and running FLR.
+@(log_fact = "root: principal {principal} revoked device grant {serial}, stopped {stopped} device service(s)")
+Device_Grant_Revoked :: struct {
+	principal: u64,
+	serial:    u64,
+	stopped:   u64,
+}
+
 // The tables of this service after the stop of a process that can ask for
 // wirings: the measure record reads its start (OWN_TABLES_MEASURE_LINE).
 @(log_fact = "root: the tables of this service after the stop of {stopped_process}: {handles} handles, {prepared_parts} of them prepared parts, and {mappings} mappings, of {capacity} each")

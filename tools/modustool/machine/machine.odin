@@ -1256,6 +1256,7 @@ Machine_Options :: struct {
 	gpu_scanout: bool, // The display device is the VirtIO-GPU with its VGA part, as on the machine of a person (gpu_scanout_scenario.odin).
 	data_disk_without_ioevent: bool, // The data disk has no ioevent file (machine_command).
 	data_disk_interface: Data_Disk_Interface, // The device of the data disk (machine_command).
+	usb_xhci:            bool, // Attach a QEMU qemu-xhci USB 3.0 controller with a USB HID keyboard (xhci_usb_scenario.odin).
 	without_pit:    bool, // No 8254: `-machine q35,pit=off` (src/md/features/missing_hardware.md).
 	// The variable store of the firmware that the machines of a part share,
 	// so a boot entry that one machine writes is there at the next start
@@ -1452,7 +1453,7 @@ machine_test :: proc(part: ^Test_Part_Run, steps: []Step, options: Machine_Optio
 	clock: Machine_Clock
 	for try := 1; ; try += 1 {
 		clock = machine_clock_of(time.time_to_unix(time.now()))
-		command, ok := machine_command(volume, output, data_disk, &peer, forward, options.processor, firmware, options.vnc, start_paused, options.iommu, options.entropy_device, tpm_device, clock.argument, options.memory_file, options.sound_device ? machine_file(output, SOUND_OUTPUT_SUFFIX) : "", options.without_screen, options.without_ps2_controller, options.entropy_device_silent, options.no_network_device, options.data_disk_without_ioevent, options.without_pit, options.firmware_variables, serial_input_path, options.tablet, options.gpu_scanout, "", use_qcow2, qcow2_vars, qcow2_scratch, serial_append, options.memory_mib, options.data_disk_interface)
+		command, ok := machine_command(volume, output, data_disk, &peer, forward, options.processor, firmware, options.vnc, start_paused, options.iommu, options.entropy_device, tpm_device, clock.argument, options.memory_file, options.sound_device ? machine_file(output, SOUND_OUTPUT_SUFFIX) : "", options.without_screen, options.without_ps2_controller, options.entropy_device_silent, options.no_network_device, options.data_disk_without_ioevent, options.without_pit, options.firmware_variables, serial_input_path, options.tablet, options.gpu_scanout, "", use_qcow2, qcow2_vars, qcow2_scratch, serial_append, options.memory_mib, options.data_disk_interface, options.usb_xhci)
 		if !ok {
 			return false
 		}

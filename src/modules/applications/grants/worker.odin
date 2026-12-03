@@ -16,20 +16,22 @@ import "modus:system"
 STATUS_TEXT_CAPACITY :: 160
 
 Worker_Job_Kind :: enum u8 {
-	Refresh        = 0,
-	Revoke_Process = 1,
-	Revoke_Wide    = 2,
-	Disallow_Disk  = 3,
+	Refresh             = 0,
+	Revoke_Process      = 1,
+	Revoke_Wide         = 2,
+	Disallow_Disk       = 3,
+	Revoke_Device_Grant = 4,
 }
 
 Worker_Request :: struct {
-	kind:            Worker_Job_Kind,
-	process_name:    [len(system.Name) - 1]u8,
-	process_length:  int,
-	root_grant:      system.Root_Grant,
-	wide_key:        [32]u8,
-	nickname:        [disk_process.NAME_LIMIT]u8,
-	nickname_length: int,
+	kind:                Worker_Job_Kind,
+	process_name:        [len(system.Name) - 1]u8,
+	process_length:      int,
+	root_grant:          system.Root_Grant,
+	wide_key:            [32]u8,
+	nickname:            [disk_process.NAME_LIMIT]u8,
+	nickname_length:     int,
+	device_grant_serial: u64,
 }
 
 Worker_Result :: struct {
@@ -184,6 +186,34 @@ worker_read_snapshot :: proc "contextless" (snap: ^grants_model.Snapshot) -> (ok
 		snap.disks_truncated = disk_total - u64(grants_model.DISK_ROW_CAPACITY)
 	}
 
+	// 4. Principal hardware Device_Grant bindings.
+	dev_rec, dev_answered := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Device_Grant), 1 = 0})
+	if !dev_answered {
+		snap.has_error = true
+		return false, "the root service gave no answer."
+	}
+	if outcome, _ := call_outcome.completion_outcome(dev_rec.kind, dev_rec.values); outcome != .Succeeded {
+		snap.has_error = true
+		return false, "the root service refused to list device grants."
+	}
+	dev_total, _ := grants_model.snapshot_add_device_grant_completion(snap, dev_rec.values)
+	dev_fetch := min(dev_total, u64(grants_model.DEVICE_GRANT_ROW_CAPACITY))
+	for idx in u64(1) ..< dev_fetch {
+		rec, answered := worker_root_call(.Grants_Read, {0 = u64(root_ring.Grants_Read_Kind.Device_Grant), 1 = idx})
+		if !answered {
+			snap.has_error = true
+			return false, "the root service gave no answer."
+		}
+		if outcome, _ := call_outcome.completion_outcome(rec.kind, rec.values); outcome != .Succeeded {
+			snap.has_error = true
+			return false, "the root service refused to list device grants."
+		}
+		_, _ = grants_model.snapshot_add_device_grant_completion(snap, rec.values)
+	}
+	if dev_total > u64(grants_model.DEVICE_GRANT_ROW_CAPACITY) {
+		snap.device_grants_truncated = dev_total - u64(grants_model.DEVICE_GRANT_ROW_CAPACITY)
+	}
+
 	snap.loaded = true
 	return true, ""
 }
@@ -273,6 +303,27 @@ worker_job_run :: proc "contextless" (_: rawptr) {
 		}
 		_, _ = worker_read_snapshot(&res.snapshot)
 		res.has_snapshot = true
+	case .Revoke_Device_Grant:
+		rec, answered := worker_root_call(.Device_Grant, {
+			0 = u64(root_ring.Device_Grant_Action.Revoke),
+			1 = req.device_grant_serial,
+		})
+		if !answered {
+			worker_status_set(res, true, "Cannot revoke device grant: the root service gave no answer.")
+			fact: Revocation_Refused
+			worker_fact_copy(fact.cause[:], "no answer from the root service")
+			system.log_fact(.Warning, Revocation_Refused(fact))
+		} else if outcome, _ := call_outcome.completion_outcome(rec.kind, rec.values); outcome != .Succeeded {
+			worker_status_set(res, true, "Cannot revoke device grant: the root service refused the request.")
+			fact: Revocation_Refused
+			worker_fact_copy(fact.cause[:], call_outcome.CALL_OUTCOME_NAMES[outcome])
+			system.log_fact(.Warning, Revocation_Refused(fact))
+		} else {
+			worker_status_set(res, false, "Revoked device grant ", req.device_grant_serial, ".")
+			system.log_fact(.Info, Device_Grant_Revoked{serial = req.device_grant_serial, stopped = rec.values[0]})
+		}
+		_, _ = worker_read_snapshot(&res.snapshot)
+		res.has_snapshot = true
 	}
 }
 
@@ -307,5 +358,13 @@ worker_ask_disallow_disk :: proc "contextless" (nickname: string) -> bool {
 	}
 	worker_request = {kind = .Disallow_Disk}
 	worker_request.nickname_length = copy(worker_request.nickname[:], nickname)
+	return interface.background_work_ask(&worker_bg, worker_job_run, nil)
+}
+
+worker_ask_revoke_device_grant :: proc "contextless" (serial: u64) -> bool {
+	if interface.background_work_busy(&worker_bg) || serial == 0 {
+		return false
+	}
+	worker_request = {kind = .Revoke_Device_Grant, device_grant_serial = serial}
 	return interface.background_work_ask(&worker_bg, worker_job_run, nil)
 }

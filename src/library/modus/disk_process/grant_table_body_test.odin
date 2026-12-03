@@ -4,6 +4,7 @@ package disk_process
 
 import "core:testing"
 import "modus:contract/format_header"
+import rd "modus:contract/root_delegation"
 
 // The table that the principals service gives the root service is read
 // again with table_body_decode: a forged or damaged table gives no row. Each
@@ -55,6 +56,9 @@ table_body_decode_refuses_each_forged_field :: proc(t: ^testing.T) {
 		{TABLE_OFFSET_SETTING, 2, .Bad_Setting},
 		{TABLE_OFFSET_MACHINE_GRANT_COUNT, MACHINE_GRANT_CAPACITY + 1, .Bad_Machine_Grants},
 		{TABLE_OFFSET_MACHINE_GRANTS, 1, .Bad_Machine_Grants},
+		{TABLE_OFFSET_DEVICE_GRANT_COUNT, rd.DEVICE_GRANT_CAPACITY + 1, .Bad_Device_Grants},
+		{TABLE_OFFSET_DEVICE_GRANT_COUNT + 1, 1, .Bad_Device_Grants},
+		{TABLE_OFFSET_DEVICE_GRANTS, 1, .Bad_Device_Grants},
 		// A nickname longer than a name.
 		{TABLE_HEADER_SIZE + ROW_OFFSET_LENGTH, NAME_LIMIT + 1, .Bad_Row},
 		{TABLE_HEADER_SIZE + ROW_OFFSET_LENGTH, 255, .Bad_Row},

@@ -38,6 +38,9 @@ Devices_Bind_Refusal :: enum u8 {
 	// Two distinct device services attempted to bind devices in the same hardware
 	// IOMMU group without explicit shared-group policy grants on both.
 	Shared_Group_Split_Refused = 12,
+	// A disk/third-party device service attempted to bind a device without
+	// active hardware IOMMU coverage.
+	No_Iommu_Coverage          = 13,
 }
 
 // Active binding between a PCI bus location, its device service slot, its
@@ -228,6 +231,12 @@ scan_and_bind :: proc "contextless" (
 	if !rd.pci_location_valid(discovered.location) {
 		state.counters.total_refusals += 1
 		return {}, .Invalid_Pci_Location, .None
+	}
+	// Hard IOMMU gate: zero disk/third-party device services start without
+	// active hardware IOMMU coverage over the device's IOMMU group.
+	if discovered.from_disk && (!discovered.iommu_covered || discovered.iommu_group_id == 0) {
+		state.counters.total_refusals += 1
+		return {}, .No_Iommu_Coverage, .None
 	}
 
 	identity, id_refusal := rd.device_identity_table_lookup(&state.identities, discovered.pci_vendor_id, discovered.pci_device_id)

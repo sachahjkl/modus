@@ -2,6 +2,7 @@
 package grants_model
 
 import "core:testing"
+import rd "modus:contract/root_delegation"
 import "modus:contract/root_ring"
 import "modus:contract/wide_grants"
 import "modus:disk_process"
@@ -151,8 +152,8 @@ display_list_empty_and_formatting_helpers :: proc(t: ^testing.T) {
 	empty_snap: Snapshot
 	list: Display_List
 	display_list_build(&list, &empty_snap)
-	// 3 section headings + 3 empty notices = 6 rows.
-	testing.expect_value(t, list.count, 6)
+	// 4 section headings + 4 empty notices = 8 rows.
+	testing.expect_value(t, list.count, 8)
 
 	hex_buf: [16]u8
 	testing.expect_value(t, format_hex_prefix(&hex_buf, 0x0807060504030201), "0102030405060708")
@@ -192,5 +193,58 @@ zero_grant_disk_row_renders_no_grant_and_is_not_removable :: proc(t: ^testing.T)
 
 	confirm: Confirm_State
 	testing.expect(t, !confirm_arm(&confirm, &snap, {kind = .Disk_Grant, disk_index = 0, disk_grant = .Store}))
+	testing.expect(t, !confirm.armed)
+}
+
+@(test)
+device_grant_completion_border_display_and_confirmation :: proc(t: ^testing.T) {
+	snap: Snapshot
+	// Zero serial, invalid PCI ID, unknown role, unknown flag bit, bad running word refused.
+	_, added := snapshot_add_device_grant_completion(&snap, {0 = 0, 1 = u64(0x1022) | (u64(0x149C) << 16) | (u64(rd.Device_Class_Role.Usb_Host_Controller) << 32), 6 = 1})
+	testing.expect(t, !added)
+	_, added = snapshot_add_device_grant_completion(&snap, {0 = 1, 1 = u64(0xFFFF) | (u64(0x149C) << 16) | (u64(rd.Device_Class_Role.Usb_Host_Controller) << 32), 6 = 1})
+	testing.expect(t, !added)
+	_, added = snapshot_add_device_grant_completion(&snap, {0 = 1, 1 = u64(0x1022) | (u64(0x149C) << 16) | (u64(99) << 32), 6 = 1})
+	testing.expect(t, !added)
+	_, added = snapshot_add_device_grant_completion(&snap, {0 = 1, 1 = u64(0x1022) | (u64(0x149C) << 16) | (u64(rd.Device_Class_Role.Usb_Host_Controller) << 32), 2 = 0x80, 6 = 1})
+	testing.expect(t, !added)
+	testing.expect_value(t, snap.device_grant_count, 0)
+
+	// Valid AMD Matisse xHCI Device_Grant row with 1 firmware blob and active_running=true.
+	flags := u64(transmute(u8)(rd.Device_Grant_Flags{.Match_Class, .Pin_Location, .From_Disk}))
+	meta := flags | (u64(1) << 8) | (u64(0x0D) << 16) | (u64(0) << 24) | (u64(3) << 32) | (u64(1) << 40)
+	_, ok := snapshot_add_device_grant_completion(&snap, {
+		0 = 42,
+		1 = u64(0x1022) | (u64(0x149C) << 16) | (u64(rd.Device_Class_Role.Usb_Host_Controller) << 32),
+		2 = meta,
+		3 = u64(0x0C) << 32 | u64(0x03) << 40,
+		4 = 0x0807060504030201,
+		5 = 0x1122334455667788,
+		6 = 1,
+	})
+	testing.expect(t, ok && snap.device_grant_count == 1)
+	testing.expect_value(t, snap.device_grants[0].serial, u64(42))
+	testing.expect(t, snap.device_grants[0].active_running && snap.device_grants[0].firmware_count == 1)
+
+	pci_buf: [9]u8
+	testing.expect_value(t, format_pci_id(&pci_buf, 0x1022, 0x149C), "1022:149c")
+
+	list: Display_List
+	display_list_build(&list, &snap)
+	found_row := false
+	for row in list.rows[:list.count] {
+		if row.kind == .Device_Grant_Item {
+			found_row = true
+			testing.expect(t, row.removable && row.device_grant_index == 0)
+		}
+	}
+	testing.expect(t, found_row)
+
+	confirm: Confirm_State
+	target := Action_Target{kind = .Device_Grant, device_grant_index = 0}
+	testing.expect(t, confirm_arm(&confirm, &snap, target))
+	testing.expect(t, confirm_matches(&confirm, target))
+	snap.device_grant_count = 0
+	confirm_reconcile(&confirm, &snap)
 	testing.expect(t, !confirm.armed)
 }

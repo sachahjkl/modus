@@ -143,3 +143,20 @@ restart_backoff_bounds_saturation_and_reset :: proc(t: ^testing.T) {
 	testing.expect(t, !ex_sat)
 	testing.expect_value(t, state.next_allowed_ms, max(u64))
 }
+
+@(test)
+live_revoke_clears_bus_master_stops_and_runs_flr_once :: proc(t: ^testing.T) {
+	bm := true
+	flr := true
+	testing.expect_value(t, live_revoke_decide(false, true, &bm, &flr), Revoke_Actions{})
+	testing.expect(t, bm && flr)
+	testing.expect_value(t, live_revoke_decide(true, false, &bm, &flr), Revoke_Actions{})
+	testing.expect(t, bm && flr)
+
+	// Live revocation disables Bus Master, stops process, and schedules FLR immediately.
+	testing.expect_value(t, live_revoke_decide(true, true, &bm, &flr), Revoke_Actions{disable_bus_master = true, stop_process = true, run_flr = true})
+	testing.expect(t, !bm && !flr)
+
+	// Subsequent reap closes queues only (no duplicate Bus Master clear or FLR).
+	testing.expect_value(t, reap_decide(true, &bm, flr), Reap_Actions{disable_bus_master = false, run_flr = false, close_queues = true})
+}

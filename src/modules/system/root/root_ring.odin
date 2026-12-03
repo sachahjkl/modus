@@ -26,6 +26,7 @@ import "base:intrinsics"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import "modus:contract/ring"
+import rd "modus:contract/root_delegation"
 import "modus:contract/root_ring"
 import "modus:contract/wide_grants"
 import "modus:disk_process"
@@ -304,6 +305,8 @@ root_command_run :: proc "contextless" (item: ^Started, command: root_ring.Root_
 		answer.outcome, answer.held = principal_stores_reclaim(item, record.tag, record.values, &answer.values)
 	case .Principal_Remove_By_Grant:
 		answer.outcome, answer.held = principal_remove_by_grant(item, record.tag, record.values, &answer.values)
+	case .Device_Grant:
+		answer.outcome = device_grant_command(item, record, &answer.values)
 	}
 	return answer
 }
@@ -406,6 +409,122 @@ grants_read_command :: proc "contextless" (caller: ^Started, record: ring.Record
 			5 = root_ring.disk_grant_meta_pack(persistence, table.forget_by_default, lasting),
 			6 = total,
 		}
+		return .Succeeded
+	case .Device_Grant:
+		table := disk_grant_table_of(caller.principal)
+		if table == nil {
+			values^ = {}
+			return .Succeeded
+		}
+		total := u64(table.device_grants.count)
+		if index >= total {
+			values^ = {6 = total}
+			return .Succeeded
+		}
+		dg := &table.device_grants.grants[index]
+		running := false
+		for &other in started {
+			if other.process != 0 && other.is_driver && other.principal == caller.principal && other.device_grant_serial == dg.serial {
+				running = true
+				break
+			}
+		}
+		flags_byte := rd.device_grant_flags_pack(dg)
+		mod_words := transmute([4]u64)dg.module_hash
+		fw_prefix := dg.firmware_count > 0 ? (transmute([4]u64)dg.firmware_hashes[0])[0] : u64(0)
+		values^ = {
+			0 = dg.serial,
+			1 = u64(dg.identity.pci_vendor_id) | (u64(dg.identity.pci_device_id) << 16) | (u64(dg.role) << 32),
+			2 = u64(flags_byte) | (u64(dg.firmware_count) << 8) | (u64(dg.identity.location.bus) << 16) | (u64(dg.identity.location.device) << 24) | (u64(dg.identity.location.function) << 32) | (u64(running ? 1 : 0) << 40),
+			3 = u64(dg.iommu_group_id) | (u64(dg.identity.pci_class) << 32) | (u64(dg.identity.pci_subclass) << 40) | (u64(dg.identity.pci_revision) << 48),
+			4 = mod_words[0],
+			5 = fw_prefix,
+			6 = total,
+		}
+		return .Succeeded
+	}
+	return .Operation_Unsupported
+}
+
+// device_grant_command serves Root_Command.Device_Grant: registers a new
+// principal Device_Grant (Root_Ring + Acts_For_Principal) or live-revokes an
+// existing Device_Grant by serial (Root_Ring or Grants_Manage, scoped strictly
+// to caller.principal).
+device_grant_command :: proc "contextless" (caller: ^Started, record: ring.Record, values: ^[7]u64) -> call_outcome.Call_Outcome {
+	kind := u32(root_ring.Root_Command.Device_Grant)
+	action, target, bad_place, ok := root_ring.device_grant_words_of_values(record.values)
+	if !ok {
+		limit: u64 = bad_place == 1 ? u64(max(root_ring.Device_Grant_Action)) : 0
+		values^ = root_ring.word_refusal(.Device_Grant, bad_place, record.values[bad_place - 1], limit)
+		return .Argument_Refused
+	}
+	switch action {
+	case .Register:
+		handle := system.Handle(target)
+		handle_kind, rights, through := system.handle_state(handle, caller.requests_memory)
+		defer if through {
+			system.close(handle)
+		}
+		if grants_manage_only(caller) {
+			return root_ring.refuse(values, .Grant_Or_Right_Missing, kind, .No_Grant, .Grants, 1)
+		}
+		if .Acts_For_Principal not_in caller.start_grant_set.grants || .Acts_For_Principal in caller.revoked {
+			return root_ring.refuse(values, .Grant_Or_Right_Missing, kind, .No_Grant, .Acts_For_Principal, 1)
+		}
+		if persisted_table_refusal(caller.principal) {
+			return root_ring.refuse(values, .Wrong_State, kind, .Refused, .Grants, 1)
+		}
+		if !through || handle_kind != .Memory || .Read not_in rights {
+			return root_ring.refuse(values, .Argument_Refused, kind, .Bad_Value, .Objects, 2)
+		}
+		pages, size_status := system.memory_size(handle)
+		if size_status != .Succeeded || pages * system.PAGE_SIZE < rd.DEVICE_GRANT_ENCODED_SIZE {
+			return root_ring.refuse(values, .Argument_Refused, kind, .Too_Small, .Bytes, 2)
+		}
+		mapped, map_status := system.memory_map(handle, {})
+		if map_status != .Succeeded {
+			return kernel_refused(values, kind, map_status)
+		}
+		raw: [rd.DEVICE_GRANT_ENCODED_SIZE]u8
+		intrinsics.mem_copy_non_overlapping(&raw[0], mapped, rd.DEVICE_GRANT_ENCODED_SIZE)
+		system.memory_unmap(mapped)
+		decoded, dec_ref := rd.device_grant_decode(raw[:])
+		if dec_ref != .None {
+			return root_ring.refuse(values, .Argument_Refused, kind, .Bad_Value, .Records, 2, i64(dec_ref))
+		}
+		table := disk_grant_table_of(caller.principal)
+		if table == nil {
+			return root_ring.refuse(values, .Nothing_Has_That_Name, kind, .Absent, .Principals, 0)
+		}
+		decoded.serial = 0
+		serial, add_ref := rd.device_grant_table_add(&table.device_grants, decoded)
+		switch add_ref {
+		case .None:
+		case .Duplicate_Grant:
+			return root_ring.refuse(values, .Name_Already_Taken, kind, .Exists, .Grants, 2)
+		case .Table_Full:
+			return root_ring.refuse(values, .Budget_Or_Capacity_Exhausted, kind, .Full, .Grants, 2, 0, rd.DEVICE_GRANT_CAPACITY)
+		case .Zero_Serial, .Invalid_Pci_Id, .Unknown_Device_Class, .Invalid_Pci_Location, .Nonzero_Unpinned_Location, .Zero_Module_Hash, .Too_Many_Firmware_Blobs, .Zero_Firmware_Hash, .Trailing_Firmware_Hash, .Invalid_Iommu_Group_Flag, .Not_Found, .No_Iommu_Coverage, .Firmware_Empty, .Firmware_Hash_Mismatch, .Unknown_Flags, .Buffer_Too_Small, .Malformed_Bundle:
+			return root_ring.refuse(values, .Argument_Refused, kind, .Bad_Value, .Records, 2, i64(add_ref))
+		}
+		persisted_table_changed(caller.principal)
+		system.log_fact(.Info, Device_Grant_Registered{
+			principal = caller.principal,
+			serial    = serial,
+			vendor    = u64(decoded.identity.pci_vendor_id),
+			device    = u64(decoded.identity.pci_device_id),
+		})
+		values^ = {0 = serial}
+		return .Succeeded
+	case .Revoke:
+		if !grants_manage_only(caller) && (.Acts_For_Principal not_in caller.start_grant_set.grants || .Acts_For_Principal in caller.revoked) {
+			return root_ring.refuse(values, .Grant_Or_Right_Missing, kind, .No_Grant, .Acts_For_Principal, 1)
+		}
+		stopped, found := device_grant_live_revoke(caller.principal, target)
+		if !found {
+			return root_ring.refuse(values, .Nothing_Has_That_Name, kind, .Absent, .Grants, 2)
+		}
+		values^ = {0 = stopped}
 		return .Succeeded
 	}
 	return .Operation_Unsupported

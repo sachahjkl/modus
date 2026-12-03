@@ -17,16 +17,18 @@ Property 2 ([`docs/PROPERTIES.md`](../../../docs/PROPERTIES.md), "2. Sandbox by 
 
 **Least-privilege start grant (`start_grant.Grant.Grants_Manage`).** A dedicated start grant gives the window a root ring (`root_ring.ROOT_RING_GRANTS`) and nothing else: no `Inspect`, no `Image`, no `Store`, no `Serve`, no `Acts_For_Principal`. `disk_process.grant_by_command` classifies `Grants_Manage` as `Never`, so no disk process can ever receive it. The sender rule `root_ring.Root_Command_Sender.Root_Ring_Or_Grants_Manage` permits `Grants_Manage` solely on:
 
-- `Root_Command.Grants_Read`: a read-only indexed query with a closed enum `Grants_Read_Kind` (`Process`, `Wide_Grant`, `Disk_Grant`), returning only records belonging to `caller.principal`.
+- `Root_Command.Grants_Read`: a read-only indexed query with a closed enum `Grants_Read_Kind` (`Process`, `Wide_Grant`, `Disk_Grant`, `Device_Grant`), returning only records belonging to `caller.principal`.
 - `Root_Command.Grants` and `Root_Command.Revoke`: scoped strictly to `other.principal == caller.principal` when the caller lacks `Root_Ring`.
 - `Root_Command.Wide_Grant_End`: scoped strictly to `wide_grant_flow_state.principal == caller.principal`.
 - `Root_Command.Disk_Grant`: restricted strictly to `Disk_Grant_Action.Disallow` when the caller lacks `Root_Ring`; `Disk_Grant_Action.Allow` is refused with `Grant_Or_Right_Missing` (`No_Grant`).
+- `Root_Command.Device_Grant`: restricted strictly to `Device_Grant_Action.Revoke` when the caller lacks `Root_Ring`; live revocation clears PCI Bus Master, stops the device service (tearing down its IOMMU domain), and runs PCIe FLR.
 
 **Single-record wire encoding.** Every `Grants_Read` response fits within the seven `u64` words of a `ring.Record` completion, requiring no extra shared memory page:
 
 - `Process`: packed process name (`values[0..3]`), held `Root_Grant` bitset (`values[4]`), revoked `Root_Grant` bitset (`values[5]`), and total matching process count (`values[6]`).
 - `Wide_Grant`: client public key (`values[0..3]`), active `Wide_Authorities` word (`values[4]`), expiry timestamp `ends_at_ms` (`values[5]`), and grant serial (`values[6]`, zero when no wide grant is active for `caller.principal`).
 - `Disk_Grant`: packed nickname (`values[0..2]`), 8-byte hash prefix (`values[3]`), `Disk_Grants` bitset (`values[4]`), packed persistence and table-lasting enum bytes (`values[5]`), and total disk grant row count (`values[6]`).
+- `Device_Grant`: grant serial (`values[0]`), PCI vendor/device and `Device_Class_Role` (`values[1]`), flags, firmware count, location, and active-running flag (`values[2]`), IOMMU group and class/subclass/revision (`values[3]`), module hash prefix (`values[4]`), first firmware hash prefix (`values[5]`), and total device grant row count (`values[6]`).
 
 **Pure model and off-thread worker.** All snapshot parsing, validation, row indexing, confirmation state, and formatting live in the pure internal package `internal:grants/grants_model`, tested on the host across empty, populated, boundary, overflow, and refusal inputs. The window module `src/modules/applications/grants` runs root-ring snapshot refreshes and revocations inside `interface.Background_Work` using `system.ANSWER_BOUND_MILLISECONDS` as its hang bound, wakes the window thread when done, and draws from the immutable snapshot using `modus:layout`.
 

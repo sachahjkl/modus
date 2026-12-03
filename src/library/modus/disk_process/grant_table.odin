@@ -22,6 +22,7 @@ import "modus:contract/byte_order"
 import "modus:contract/format_header"
 import "modus:contract/enum_word"
 import "modus:contract/remote"
+import rd "modus:contract/root_delegation"
 import "modus:contract/start_grant"
 import blake2 "modus:cryptography/_blake2"
 
@@ -154,6 +155,9 @@ Grant_Table :: struct {
 	// System). Always persisted regardless of forget_by_default.
 	machine_grants:      [MACHINE_GRANT_CAPACITY]Machine_Grant_Row,
 	machine_grant_count: int,
+	// Principal Device_Grant bindings persisted under the same keyed tag:
+	// PCI identity/location -> module BLAKE3 hash and firmware blob hashes.
+	device_grants:       rd.Device_Grant_Table,
 }
 
 row_nickname :: proc "contextless" (row: ^Grant_Row) -> string {
@@ -532,7 +536,8 @@ TABLE_OFFSET_COUNT :: 12 // u8: the rows that follow, ROW_CAPACITY at most.
 TABLE_OFFSET_SETTING :: 13 // u8: 1 when the global setting is to forget, else 0.
 TABLE_OFFSET_CLIENT_KEY_COUNT :: 14 // u8: the client key rows after the disk grant rows, CLIENT_KEY_CAPACITY at most.
 TABLE_OFFSET_MACHINE_GRANT_COUNT :: 15 // u8: the machine grant rows after the client keys, MACHINE_GRANT_CAPACITY at most (principal 0 only).
-TABLE_HEADER_SIZE :: 16
+TABLE_OFFSET_DEVICE_GRANT_COUNT :: 16 // u8: the principal Device_Grant rows after the machine grants, rd.DEVICE_GRANT_CAPACITY at most.
+TABLE_HEADER_SIZE :: 20 // Bytes 17..19 reserved, must be zero.
 // A row: the length of the nickname (u8), the nickname with zero bytes
 // after it (NAME_LIMIT bytes), the hash, the grants (u8), the persistence
 // (u8), two zero bytes.
@@ -551,22 +556,26 @@ CLIENT_KEY_ROW_SIZE :: CLIENT_KEY_SIZE + 8 // 40.
 // The client key rows follow the disk grant rows: CLIENT_KEY_ROW_SIZE bytes each.
 TABLE_OFFSET_CLIENT_KEYS :: TABLE_HEADER_SIZE + ROW_CAPACITY * ROW_SIZE // 976.
 // The machine grant rows follow the client key rows: MACHINE_GRANT_ROW_SIZE bytes each.
-TABLE_OFFSET_MACHINE_GRANTS :: TABLE_OFFSET_CLIENT_KEYS + CLIENT_KEY_CAPACITY * CLIENT_KEY_ROW_SIZE // 1296.
+TABLE_OFFSET_MACHINE_GRANTS :: TABLE_OFFSET_CLIENT_KEYS + CLIENT_KEY_CAPACITY * CLIENT_KEY_ROW_SIZE // 1300.
+// The principal Device_Grant rows follow the machine grants: rd.DEVICE_GRANT_ENCODED_SIZE bytes each.
+TABLE_OFFSET_DEVICE_GRANTS :: TABLE_OFFSET_MACHINE_GRANTS + MACHINE_GRANT_CAPACITY * MACHINE_GRANT_ROW_SIZE // 1940.
 // The tag covers each byte before it. The rows after each count are zero bytes:
 // the table always has this size.
-TABLE_OFFSET_TAG :: TABLE_OFFSET_MACHINE_GRANTS + MACHINE_GRANT_CAPACITY * MACHINE_GRANT_ROW_SIZE // 1936.
-TABLE_SIZE :: TABLE_OFFSET_TAG + TAG_SIZE // 1968.
-#assert(TABLE_SIZE == 1968)
-// The bytes of tables of formats 1 to 4. This system does not read them; the
+TABLE_OFFSET_TAG :: TABLE_OFFSET_DEVICE_GRANTS + rd.DEVICE_GRANT_CAPACITY * rd.DEVICE_GRANT_ENCODED_SIZE // 5012.
+TABLE_SIZE :: TABLE_OFFSET_TAG + TAG_SIZE // 5044.
+#assert(TABLE_SIZE == 5044)
+// The bytes of tables of formats 1 to 5. This system does not read them; the
 // sizes name them as an older format in the log.
 OLDER_FORMAT_TABLE_SIZE :: 1008
 OLDER_FORMAT_2_TABLE_SIZE :: 1136
 OLDER_FORMAT_3_TABLE_SIZE :: 1168
 OLDER_FORMAT_4_TABLE_SIZE :: 2288
-#assert(OLDER_FORMAT_TABLE_SIZE != TABLE_SIZE && OLDER_FORMAT_2_TABLE_SIZE != TABLE_SIZE && OLDER_FORMAT_3_TABLE_SIZE != TABLE_SIZE && OLDER_FORMAT_4_TABLE_SIZE != TABLE_SIZE)
+OLDER_FORMAT_5_TABLE_SIZE :: 1968
+#assert(OLDER_FORMAT_TABLE_SIZE != TABLE_SIZE && OLDER_FORMAT_2_TABLE_SIZE != TABLE_SIZE && OLDER_FORMAT_3_TABLE_SIZE != TABLE_SIZE && OLDER_FORMAT_4_TABLE_SIZE != TABLE_SIZE && OLDER_FORMAT_5_TABLE_SIZE != TABLE_SIZE)
 // The counts fit in one byte of the header.
 #assert(CLIENT_KEY_CAPACITY <= 255)
 #assert(MACHINE_GRANT_CAPACITY <= 255)
+#assert(rd.DEVICE_GRANT_CAPACITY <= 255)
 #assert(ROW_OFFSET_PERSISTENCE + 1 <= ROW_SIZE)
 
 // Why `table_decode` refused a table. The sentence of each one is in
@@ -590,14 +599,15 @@ Table_File_Problem :: enum u8 {
 	Bad_Client_Keys, // More than CLIENT_KEY_CAPACITY client keys, a key of zero bytes, one key two times, or a byte after the last key that is not zero.
 	Bad_Machine_Grants, // More than MACHINE_GRANT_CAPACITY machine grants, a zero identifier, duplicate identifier, bad scope bits, or non-zero trailing bytes.
 	Machine_Grant_Of_A_Named_Principal, // The table of a named principal holds a machine grant row, which only principal 0 holds.
+	Bad_Device_Grants, // More than DEVICE_GRANT_CAPACITY device grants, invalid PCI/hash/firmware/flags fields, duplicate binding, or non-zero trailing bytes.
 }
 
 // The sentence of each problem of a persisted table, for the log.
 @(rodata)
 table_problem_sentences := [Table_File_Problem]string {
 	.None                               = "",
-	.Wrong_Size                         = "the table does not have 1968 bytes",
-	.Older_Format                       = "the table has the size of a format of an older system (1008, 1136, 1168 or 2288 bytes), which this system does not read; no version of it can be restored to verify",
+	.Wrong_Size                         = "the table does not have 5044 bytes",
+	.Older_Format                       = "the table has the size of a format of an older system (1008, 1136, 1168, 1968 or 2288 bytes), which this system does not read; no version of it can be restored to verify",
 	.Not_Authentic                      = "its tag does not verify under the key of the principal: another key wrote it, or a byte changed",
 	.Wrong_Magic                        = "the table does not start with DISKGRNT",
 	.Wrong_Format                       = "the table has another format number",
@@ -611,6 +621,7 @@ table_problem_sentences := [Table_File_Problem]string {
 	.Bad_Client_Keys                    = "the client keys of remote in the table are more than 8, or one is zero bytes, or one comes two times, or its uses are refused, or a byte after the last key is not zero",
 	.Bad_Machine_Grants                 = "the machine grants exceed 16 rows, have a zero or repeated identifier, or unknown scopes",
 	.Machine_Grant_Of_A_Named_Principal = "the table of a named principal holds a machine grant row, which only principal 0 holds",
+	.Bad_Device_Grants                  = "the device grants exceed 16 rows, have an invalid binding or hash, or trailing bytes",
 }
 
 // table_principal_problem checks a table that its tag verified against its
@@ -707,6 +718,15 @@ table_body_encode :: proc "contextless" (table: ^Grant_Table, out: ^[TABLE_SIZE]
 		row_place[MACHINE_GRANT_ROW_OFFSET_SCOPES] = transmute(u8)table.machine_grants[place].scopes
 	}
 	out^[TABLE_OFFSET_MACHINE_GRANT_COUNT] = u8(machine_grant_count)
+	device_grant_count := 0
+	if !table.forget_by_default {
+		device_grant_count = clamp(int(table.device_grants.count), 0, rd.DEVICE_GRANT_CAPACITY)
+		for place in 0 ..< device_grant_count {
+			row_place := out^[TABLE_OFFSET_DEVICE_GRANTS + place * rd.DEVICE_GRANT_ENCODED_SIZE:][:rd.DEVICE_GRANT_ENCODED_SIZE]
+			_ = rd.device_grant_encode(&table.device_grants.grants[place], row_place)
+		}
+	}
+	out^[TABLE_OFFSET_DEVICE_GRANT_COUNT] = u8(device_grant_count)
 }
 
 // table_decode reads a persisted table that a store gave. It copies the
@@ -724,7 +744,7 @@ table_decode :: proc "contextless" (bytes: []u8, key: ^[KEY_SIZE]u8) -> (table: 
 // change them after the check. kept is zero bytes unless the tag verified.
 table_decode_kept :: proc "contextless" (bytes: []u8, key: ^[KEY_SIZE]u8, kept: ^[TABLE_SIZE]u8) -> (table: Grant_Table, problem: Table_File_Problem) {
 	kept^ = {}
-	if len(bytes) == OLDER_FORMAT_TABLE_SIZE || len(bytes) == OLDER_FORMAT_2_TABLE_SIZE || len(bytes) == OLDER_FORMAT_3_TABLE_SIZE || len(bytes) == OLDER_FORMAT_4_TABLE_SIZE {
+	if len(bytes) == OLDER_FORMAT_TABLE_SIZE || len(bytes) == OLDER_FORMAT_2_TABLE_SIZE || len(bytes) == OLDER_FORMAT_3_TABLE_SIZE || len(bytes) == OLDER_FORMAT_4_TABLE_SIZE || len(bytes) == OLDER_FORMAT_5_TABLE_SIZE {
 		return {}, .Older_Format
 	}
 	if len(bytes) != TABLE_SIZE {
@@ -760,6 +780,11 @@ table_body_decode :: proc "contextless" (kept: ^[TABLE_SIZE]u8) -> (table: Grant
 	setting := kept[TABLE_OFFSET_SETTING]
 	if setting > 1 {
 		return {}, .Bad_Setting
+	}
+	for reserved_byte in kept[TABLE_OFFSET_DEVICE_GRANT_COUNT + 1:TABLE_HEADER_SIZE] {
+		if reserved_byte != 0 {
+			return {}, .Bad_Device_Grants
+		}
 	}
 	table.forget_by_default = setting == 1
 	for index in 0 ..< count {
@@ -855,9 +880,28 @@ table_body_decode :: proc "contextless" (kept: ^[TABLE_SIZE]u8) -> (table: Grant
 		table.machine_grants[place] = {principal_identifier = identifier, scopes = scopes}
 		table.machine_grant_count = place + 1
 	}
-	for after in kept[TABLE_OFFSET_MACHINE_GRANTS + machine_grant_count * MACHINE_GRANT_ROW_SIZE:TABLE_OFFSET_TAG] {
+	for after in kept[TABLE_OFFSET_MACHINE_GRANTS + machine_grant_count * MACHINE_GRANT_ROW_SIZE:TABLE_OFFSET_DEVICE_GRANTS] {
 		if after != 0 {
 			return {}, .Bad_Machine_Grants
+		}
+	}
+	device_grant_count := int(kept[TABLE_OFFSET_DEVICE_GRANT_COUNT])
+	if device_grant_count > rd.DEVICE_GRANT_CAPACITY {
+		return {}, .Bad_Device_Grants
+	}
+	for place in 0 ..< device_grant_count {
+		row_place := kept[TABLE_OFFSET_DEVICE_GRANTS + place * rd.DEVICE_GRANT_ENCODED_SIZE:][:rd.DEVICE_GRANT_ENCODED_SIZE]
+		grant, dec_ref := rd.device_grant_decode(row_place)
+		if dec_ref != .None {
+			return {}, .Bad_Device_Grants
+		}
+		if _, add_ref := rd.device_grant_table_add(&table.device_grants, grant); add_ref != .None {
+			return {}, .Bad_Device_Grants
+		}
+	}
+	for after in kept[TABLE_OFFSET_DEVICE_GRANTS + device_grant_count * rd.DEVICE_GRANT_ENCODED_SIZE:TABLE_OFFSET_TAG] {
+		if after != 0 {
+			return {}, .Bad_Device_Grants
 		}
 	}
 	return table, .None

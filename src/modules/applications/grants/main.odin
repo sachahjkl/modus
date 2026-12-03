@@ -72,7 +72,7 @@ row_height_of :: proc "contextless" (kind: grants_model.Display_Row_Kind) -> int
 		return SECTION_HEADING_HEIGHT
 	case .Process_Heading:
 		return PROCESS_HEADING_HEIGHT
-	case .Empty_Notice, .Wide_Grant_Item, .Process_Grant, .Disk_Grant_Item, .Truncation_Notice:
+	case .Empty_Notice, .Wide_Grant_Item, .Process_Grant, .Disk_Grant_Item, .Device_Grant_Item, .Truncation_Notice:
 		return ROW_HEIGHT
 	}
 	return ROW_HEIGHT
@@ -115,6 +115,8 @@ section_title_and_accent :: proc "contextless" (section: grants_model.Section_Ki
 		return "RUNNING PROCESS GRANTS", graphics.colors.process
 	case .Disk_Grant:
 		return "REMEMBERED DISK GRANTS", graphics.colors.memory
+	case .Device_Grant:
+		return "HARDWARE DEVICE GRANTS", graphics.colors.warning
 	}
 	return "", graphics.colors.dim
 }
@@ -128,6 +130,8 @@ empty_notice_text :: proc "contextless" (section: grants_model.Section_Kind) -> 
 		return "No running process holds a revocable grant."
 	case .Disk_Grant:
 		return "No remembered disk grant."
+	case .Device_Grant:
+		return "No hardware device grant."
 	}
 	return ""
 }
@@ -153,6 +157,13 @@ execute_confirmed_action :: proc "contextless" (target: grants_model.Action_Targ
 		if target.disk_index >= 0 && target.disk_index < active_snapshot.disk_count {
 			nickname := grants_model.disk_row_nickname(&active_snapshot.disks[target.disk_index])
 			if worker_ask_disallow_disk(nickname) {
+				grants_model.confirm_cancel(&confirm_state)
+			}
+		}
+	case .Device_Grant:
+		if target.device_grant_index >= 0 && target.device_grant_index < active_snapshot.device_grant_count {
+			serial := active_snapshot.device_grants[target.device_grant_index].serial
+			if worker_ask_revoke_device_grant(serial) {
 				grants_model.confirm_cancel(&confirm_state)
 			}
 		}
@@ -368,8 +379,46 @@ draw :: proc "contextless" (window: ^display.Window) -> (bar_result: interface.A
 				shown := interface.text_fit(table, FONT_MONO_CAPTION, system.written(&w), max(text_limit - (row_area.x + 12), 0))
 				interface.draw_text(table, row_area.x + 12, row_area.y + 9, shown, row.removable ? graphics.colors.text : graphics.colors.dim, FONT_MONO_CAPTION)
 			}
+		case .Device_Grant_Item:
+			if row.device_grant_index >= 0 && row.device_grant_index < active_snapshot.device_grant_count {
+				dgrow := &active_snapshot.device_grants[row.device_grant_index]
+				text_limit := row_area.x + row_area.width - 8
+				if row.removable {
+					target := grants_model.Action_Target{kind = .Device_Grant, device_grant_index = row.device_grant_index}
+					text_limit = draw_action_controls(&frame, row_area, i, target, "Revoke", "Confirm revoke", busy, &redraw)
+				}
+				pci_buf: [9]u8
+				hex_buf: [16]u8
+				line_buf: [144]u8
+				w := system.Writer{buffer = line_buf[:]}
+				system.write_part(&w, "PCI ")
+				system.write_part(&w, grants_model.format_pci_id(&pci_buf, dgrow.pci_vendor_id, dgrow.pci_device_id))
+				system.write_part(&w, "  ")
+				system.write_part(&w, grants_model.format_hex_prefix(&hex_buf, dgrow.module_hash_prefix))
+				if dgrow.firmware_count > 0 {
+					system.write_part(&w, "  fw:")
+					system.write_part(&w, u64(dgrow.firmware_count))
+				}
+				if dgrow.allow_shared_iommu_group {
+					system.write_part(&w, "  group:")
+					system.write_part(&w, u64(dgrow.iommu_group_id))
+				}
+				system.write_part(&w, dgrow.active_running ? "  active" : "  idle")
+				shown := interface.text_fit(table, FONT_MONO_CAPTION, system.written(&w), max(text_limit - (row_area.x + 12), 0))
+				interface.draw_text(table, row_area.x + 12, row_area.y + 9, shown, dgrow.active_running ? graphics.colors.text_strong : graphics.colors.text, FONT_MONO_CAPTION)
+			}
 		case .Truncation_Notice:
-			extra := row.section == .Process ? active_snapshot.processes_truncated : active_snapshot.disks_truncated
+			extra: u64
+			switch row.section {
+			case .Wide_Grant:
+				extra = 0
+			case .Process:
+				extra = active_snapshot.processes_truncated
+			case .Disk_Grant:
+				extra = active_snapshot.disks_truncated
+			case .Device_Grant:
+				extra = active_snapshot.device_grants_truncated
+			}
 			note_buf: [80]u8
 			w := system.Writer{buffer = note_buf[:]}
 			system.write_part(&w, extra)

@@ -1,0 +1,3 @@
+type: Added
+
+**Revocable principal device grants, hard IOMMU gating, and USB 3.0 xHCI host controller service.** Principals can register, persist (`DISKGRNT` v6), inspect, and live-revoke `Device_Grant` bindings with BLAKE3-verified read-only firmware blobs in `grants` (clearing PCI Bus Master, tearing down the IOMMU domain, running PCIe FLR, and stopping the service immediately), disk device services are hard-gated on active hardware IOMMU coverage, and `usb_xhci` (`driver:xhci` + `modus:contract/usb`) drives AMD Matisse (`1022:149c`) and QEMU (`1b36:000d`) xHCI controllers with per-USB-device endpoint handles.

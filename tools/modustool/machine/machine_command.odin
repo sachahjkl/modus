@@ -212,7 +212,9 @@ MACHINE_VIDEO_MEMORY_MIB :: 16
 // seeded boot log of a restored QMP snapshot.
 // data_disk_interface: the device of the data disk at its place
 // (Data_Disk_Interface).
-machine_command :: proc(volume: string, test_output: string, data_disk: string, peer: ^Peer, forward: Forward = {}, processor: Processor_Model = .Maximum, firmware: Machine_Firmware = .Usual, vnc := false, paused := false, iommu: Machine_Iommu = .None, entropy_device := false, tpm_device := false, clock_argument := "base=utc", memory_file := "", sound_output := "", without_screen := false, without_ps2_controller := false, entropy_device_silent := false, no_network_device := false, data_disk_without_ioevent := false, without_pit := false, shared_variables := "", serial_input := "", tablet: Machine_Tablet = .None, gpu_scanout := false, console_log := "", qcow2_drives := false, qcow2_variables := "", qcow2_scratch := "", serial_append := false, memory_mib := 0, data_disk_interface: Data_Disk_Interface = .Virtio_Block) -> (command: []string, ok: bool) {
+// usb_xhci: attaches a QEMU qemu-xhci USB 3.0 host controller at
+// pci.USB_XHCI_DEVICE with a USB HID keyboard on port 1 (xhci_usb_scenario.odin).
+machine_command :: proc(volume: string, test_output: string, data_disk: string, peer: ^Peer, forward: Forward = {}, processor: Processor_Model = .Maximum, firmware: Machine_Firmware = .Usual, vnc := false, paused := false, iommu: Machine_Iommu = .None, entropy_device := false, tpm_device := false, clock_argument := "base=utc", memory_file := "", sound_output := "", without_screen := false, without_ps2_controller := false, entropy_device_silent := false, no_network_device := false, data_disk_without_ioevent := false, without_pit := false, shared_variables := "", serial_input := "", tablet: Machine_Tablet = .None, gpu_scanout := false, console_log := "", qcow2_drives := false, qcow2_variables := "", qcow2_scratch := "", serial_append := false, memory_mib := 0, data_disk_interface: Data_Disk_Interface = .Virtio_Block, usb_xhci := false) -> (command: []string, ok: bool) {
 	if console_log != "" && test_output != "" {
 		fmt.eprintln("modustool: console_log and test_output cannot both be set")
 		return nil, false
@@ -476,6 +478,18 @@ machine_command :: proc(volume: string, test_output: string, data_disk: string, 
 		// takes the scanout. virtio-gpu-pci with no VGA has a graphics
 		// output with no framebuffer in the firmware: no screen at all.
 		append(&list, "-vga", "virtio")
+	}
+	if usb_xhci {
+		// QEMU qemu-xhci exposes a 16 KiB BAR0 with MSI-X Table and PBA in
+		// the top 4 KiB page (0x3000..0x3FFF), exercising page-granularity
+		// MSI-X-excluded BAR sub-range grants alongside AMD-Vi IOMMU.
+		append(
+			&list,
+			"-device",
+			fmt.tprintf("qemu-xhci,id=xhci,addr=0x%x", pci.USB_XHCI_DEVICE),
+			"-device",
+			"usb-kbd,bus=xhci.0",
+		)
 	}
 	if sound_output != "" {
 		// The sound device writes each frame that its stream gives to a wave

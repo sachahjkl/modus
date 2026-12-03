@@ -417,6 +417,8 @@ devices_bind_tell :: proc "contextless" (driver: ^Started, armed: ^Armed_Device)
 		has_interrupt      = true,
 		iommu_group_id     = armed.iommu_group_id,
 		shared_iommu_group = armed.shared_iommu_group,
+		from_disk          = driver.from_disk,
+		iommu_covered      = armed.iommu_covered,
 	}
 	bound_devices[index] = discovered
 	bound_device_present[index] = true

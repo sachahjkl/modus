@@ -4,6 +4,7 @@
 // tested on the host.
 package grants_model
 
+import rd "modus:contract/root_delegation"
 import "modus:contract/root_ring"
 import "modus:contract/wide_grants"
 import "modus:disk_process"
@@ -18,11 +19,16 @@ PROCESS_ROW_CAPACITY :: 64
 // disk_process.ROW_CAPACITY rows.
 DISK_ROW_CAPACITY :: disk_process.ROW_CAPACITY
 
+// Format property: one principal holds at most rd.DEVICE_GRANT_CAPACITY
+// revocable Device_Grant rows.
+DEVICE_GRANT_ROW_CAPACITY :: rd.DEVICE_GRANT_CAPACITY
+
 // Computed: worst-case flat display rows built once per snapshot refresh:
-// 3 section headers + 1 wide grant row (or empty line) + 1 process empty line
+// 4 section headers + 1 wide grant row (or empty line) + 1 process empty line
 // or PROCESS_ROW_CAPACITY * (1 process heading + len(system.Root_Grant) grant
-// rows) + 1 truncation footnote + 1 disk empty line or DISK_ROW_CAPACITY * 2.
-DISPLAY_ROW_CAPACITY :: 3 + 1 + 1 + PROCESS_ROW_CAPACITY * (1 + len(system.Root_Grant)) + 1 + DISK_ROW_CAPACITY * 2
+// rows) + 1 truncation footnote + 1 disk empty line or DISK_ROW_CAPACITY * 2
+// + 1 device empty line or DEVICE_GRANT_ROW_CAPACITY + 1 truncation footnote.
+DISPLAY_ROW_CAPACITY :: 4 + 1 + 1 + PROCESS_ROW_CAPACITY * (1 + len(system.Root_Grant)) + 1 + DISK_ROW_CAPACITY * 2 + 1 + DEVICE_GRANT_ROW_CAPACITY + 1
 
 // Complete mask of valid system.Root_Grant bits for border validation.
 ALL_ROOT_GRANTS_MASK :: u64(1 << len(system.Root_Grant)) - 1
@@ -58,19 +64,43 @@ Disk_Row :: struct {
 	lasting:           root_ring.Disk_Grant_Lasting,
 }
 
+// One revocable principal Device_Grant binding shown in the Grants window.
+Device_Grant_Row :: struct {
+	serial:                   u64,
+	pci_vendor_id:            u16,
+	pci_device_id:            u16,
+	role:                     rd.Device_Class_Role,
+	pci_class:                u8,
+	pci_subclass:             u8,
+	pci_revision:             u8,
+	pin_location:             bool,
+	location:                 rd.Pci_Location,
+	allow_shared_iommu_group: bool,
+	iommu_group_id:           u32,
+	from_disk:                bool,
+	firmware_count:           u8,
+	module_hash_prefix:       u64,
+	firmware_hash_prefix:     u64,
+	active_running:           bool,
+}
+
 // Immutable grant state captured by the worker thread from the root service.
 Snapshot :: struct {
-	loaded:              bool,
-	has_error:           bool,
-	wide_grant:          Wide_Grant_Row,
-	processes:           [PROCESS_ROW_CAPACITY]Process_Row,
-	process_count:       int,
-	processes_total:     u64,
-	processes_truncated: u64,
-	disks:               [DISK_ROW_CAPACITY]Disk_Row,
-	disk_count:          int,
-	disks_total:         u64,
-	disks_truncated:     u64,
+	loaded:                  bool,
+	has_error:               bool,
+	wide_grant:              Wide_Grant_Row,
+	processes:               [PROCESS_ROW_CAPACITY]Process_Row,
+	process_count:           int,
+	processes_total:         u64,
+	processes_truncated:     u64,
+	disks:                   [DISK_ROW_CAPACITY]Disk_Row,
+	disk_count:              int,
+	disks_total:             u64,
+	disks_truncated:         u64,
+	device_grants:           [DEVICE_GRANT_ROW_CAPACITY]Device_Grant_Row,
+	device_grant_count:      int,
+	device_grants_total:     u64,
+	device_grants_truncated: u64,
 }
 
 // What one revocation action targets.
@@ -79,14 +109,16 @@ Action_Target_Kind :: enum u8 {
 	Wide_Grant    = 1,
 	Process_Grant = 2,
 	Disk_Grant    = 3,
+	Device_Grant  = 4,
 }
 
 Action_Target :: struct {
-	kind:          Action_Target_Kind,
-	process_index: int,
-	root_grant:    system.Root_Grant,
-	disk_index:    int,
-	disk_grant:    disk_process.Disk_Grant,
+	kind:               Action_Target_Kind,
+	process_index:      int,
+	root_grant:         system.Root_Grant,
+	disk_index:         int,
+	disk_grant:         disk_process.Disk_Grant,
+	device_grant_index: int,
 }
 
 // Inline two-step confirmation state so one press arms the action and a second
@@ -98,9 +130,10 @@ Confirm_State :: struct {
 
 // Section classification of a precomputed display row.
 Section_Kind :: enum u8 {
-	Wide_Grant = 0,
-	Process    = 1,
-	Disk_Grant = 2,
+	Wide_Grant   = 0,
+	Process      = 1,
+	Disk_Grant   = 2,
+	Device_Grant = 3,
 }
 
 // Visual kind of one precomputed display row.
@@ -112,19 +145,21 @@ Display_Row_Kind :: enum u8 {
 	Process_Grant     = 4,
 	Disk_Grant_Item   = 5,
 	Truncation_Notice = 6,
+	Device_Grant_Item = 7,
 }
 
 // One flat row in the precomputed view list; rebuilt only when Snapshot changes.
 Display_Row :: struct {
-	kind:          Display_Row_Kind,
-	section:       Section_Kind,
-	process_index: int,
-	root_grant:    system.Root_Grant,
-	grant_revoked: bool, // True when Process_Grant is already revoked (read-only).
-	disk_index:    int,
-	disk_grant:    disk_process.Disk_Grant,
-	has_grant:     bool, // True when Disk_Grant_Item names a held grant; false when the row holds no grant.
-	removable:     bool,
+	kind:               Display_Row_Kind,
+	section:            Section_Kind,
+	process_index:      int,
+	root_grant:         system.Root_Grant,
+	grant_revoked:      bool, // True when Process_Grant is already revoked (read-only).
+	disk_index:         int,
+	disk_grant:         disk_process.Disk_Grant,
+	device_grant_index: int,
+	has_grant:          bool, // True when Disk_Grant_Item names a held grant; false when the row holds no grant.
+	removable:          bool,
 }
 
 // Precomputed flat list of rows for O(visible) frame rendering.
@@ -246,6 +281,85 @@ snapshot_add_disk_completion :: proc "contextless" (snap: ^Snapshot, values: [7]
 	return total, true
 }
 
+// snapshot_add_device_grant_completion validates one Grants_Read(.Device_Grant)
+// completion at the border and appends it to snap. Refuses zero serial, invalid
+// PCI IDs, unknown device roles, unknown flag bits, invalid firmware counts,
+// and malformed location fields.
+snapshot_add_device_grant_completion :: proc "contextless" (snap: ^Snapshot, values: [7]u64) -> (total: u64, added: bool) {
+	if snap == nil {
+		return 0, false
+	}
+	total = values[6]
+	snap.device_grants_total = total
+	serial := values[0]
+	if serial == 0 {
+		return total, false
+	}
+	vendor := u16(values[1] & 0xFFFF)
+	device := u16((values[1] >> 16) & 0xFFFF)
+	if !rd.pci_id_valid(vendor, device) {
+		return total, false
+	}
+	role, role_ok := rd.device_class_role_from_word(values[1] >> 32)
+	if !role_ok {
+		return total, false
+	}
+	flags_byte := u8(values[2] & 0xFF)
+	if (flags_byte &~ rd.DEVICE_GRANT_FLAGS_KNOWN_MASK) != 0 {
+		return total, false
+	}
+	fw_count := u8((values[2] >> 8) & 0xFF)
+	if fw_count > rd.FIRMWARE_BLOB_CAPACITY {
+		return total, false
+	}
+	loc := rd.Pci_Location{
+		bus      = u8((values[2] >> 16) & 0xFF),
+		device   = u8((values[2] >> 24) & 0xFF),
+		function = u8((values[2] >> 32) & 0xFF),
+	}
+	running_word := (values[2] >> 40) & 0xFF
+	if running_word > 1 || (values[2] >> 48) != 0 {
+		return total, false
+	}
+	flags := transmute(rd.Device_Grant_Flags)flags_byte
+	if .Pin_Location in flags && !rd.pci_location_valid(loc) {
+		return total, false
+	}
+	if snap.device_grant_count >= DEVICE_GRANT_ROW_CAPACITY {
+		snap.device_grants_truncated += 1
+		return total, false
+	}
+	snap.device_grants[snap.device_grant_count] = {
+		serial                   = serial,
+		pci_vendor_id            = vendor,
+		pci_device_id            = device,
+		role                     = role,
+		pci_class                = u8((values[3] >> 32) & 0xFF),
+		pci_subclass             = u8((values[3] >> 40) & 0xFF),
+		pci_revision             = u8((values[3] >> 48) & 0xFF),
+		pin_location             = .Pin_Location in flags,
+		location                 = loc,
+		allow_shared_iommu_group = .Allow_Shared_Iommu_Group in flags,
+		iommu_group_id           = u32(values[3] & 0xFFFF_FFFF),
+		from_disk                = .From_Disk in flags,
+		firmware_count           = fw_count,
+		module_hash_prefix       = values[4],
+		firmware_hash_prefix     = values[5],
+		active_running           = running_word == 1,
+	}
+	snap.device_grant_count += 1
+	return total, true
+}
+
+// device_grant_removable reports whether a Device_Grant row is valid and can
+// be live-revoked from the Grants window.
+device_grant_removable :: proc "contextless" (snap: ^Snapshot, device_grant_index: int) -> bool {
+	if snap == nil || device_grant_index < 0 || device_grant_index >= snap.device_grant_count {
+		return false
+	}
+	return snap.device_grants[device_grant_index].serial != 0
+}
+
 // process_grant_removable reports whether a process grant is currently held
 // and can be revoked.
 process_grant_removable :: proc "contextless" (snap: ^Snapshot, process_index: int, grant: system.Root_Grant) -> bool {
@@ -285,6 +399,8 @@ target_valid :: proc "contextless" (snap: ^Snapshot, target: Action_Target) -> b
 		return process_grant_removable(snap, target.process_index, target.root_grant)
 	case .Disk_Grant:
 		return disk_grant_removable(snap, target.disk_index, target.disk_grant)
+	case .Device_Grant:
+		return device_grant_removable(snap, target.device_grant_index)
 	}
 	return false
 }
@@ -302,6 +418,8 @@ targets_equal :: proc "contextless" (a, b: Action_Target) -> bool {
 		return a.process_index == b.process_index && a.root_grant == b.root_grant
 	case .Disk_Grant:
 		return a.disk_index == b.disk_index && a.disk_grant == b.disk_grant
+	case .Device_Grant:
+		return a.device_grant_index == b.device_grant_index
 	}
 	return false
 }
@@ -441,6 +559,40 @@ display_list_build :: proc "contextless" (list: ^Display_List, snap: ^Snapshot) 
 			display_list_append(list, {kind = .Truncation_Notice, section = .Disk_Grant})
 		}
 	}
+
+	// Section 4: Principal hardware device grants.
+	display_list_append(list, {kind = .Section_Heading, section = .Device_Grant})
+	if snap.device_grant_count == 0 {
+		display_list_append(list, {kind = .Empty_Notice, section = .Device_Grant})
+	} else {
+		for dg in 0 ..< snap.device_grant_count {
+			display_list_append(list, {
+				kind               = .Device_Grant_Item,
+				section            = .Device_Grant,
+				device_grant_index = dg,
+				removable          = snap.device_grants[dg].serial != 0,
+			})
+		}
+		if snap.device_grants_truncated > 0 {
+			display_list_append(list, {kind = .Truncation_Notice, section = .Device_Grant})
+		}
+	}
+}
+
+// format_pci_id formats a PCI vendor:device pair as 9 lowercase hex ASCII bytes
+// (for example "1022:149c").
+format_pci_id :: proc "contextless" (out: ^[9]u8, vendor, device: u16) -> string {
+	digits := "0123456789abcdef"
+	out[0] = digits[(vendor >> 12) & 0xF]
+	out[1] = digits[(vendor >> 8) & 0xF]
+	out[2] = digits[(vendor >> 4) & 0xF]
+	out[3] = digits[vendor & 0xF]
+	out[4] = ':'
+	out[5] = digits[(device >> 12) & 0xF]
+	out[6] = digits[(device >> 8) & 0xF]
+	out[7] = digits[(device >> 4) & 0xF]
+	out[8] = digits[device & 0xF]
+	return string(out[:])
 }
 
 // format_hex_prefix formats an 8-byte little-endian word as 16 lowercase

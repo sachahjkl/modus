@@ -3,6 +3,7 @@ package root
 import "modus:contract/call_outcome"
 import "internal:root/device_stop"
 import "internal:root/principal_closes"
+import "modus:contract/blake3"
 import "modus:contract/block"
 import "driver:bochs_display"
 import "modus:contract/bridge_requester"
@@ -12,10 +13,13 @@ import op "modus:contract/operation"
 import "modus:contract/ring"
 import rd "modus:contract/root_delegation"
 import "driver:pci"
+import "driver:principals"
 import "modus:random"
 import "modus:system"
 import "driver:virtio"
+import "driver:xhci"
 import "modus:contract/timed_stream"
+import "modus:contract/usb"
 import "modus:contract/virtio_gpu"
 
 // The devices of the bus. This service holds the two ports of the
@@ -59,9 +63,123 @@ DRIVER_SOUND :: Driver{"sound", .Sound_Device, timed_stream.RING_CAPACITY, timed
 // The VirtIO-GPU 1.2 device service (PCI 0x1AF4:0x1050) for 2D scanout and
 // Venus Vulkan capability discovery (src/md/features/gpu_access.md).
 DRIVER_GPU :: Driver{"gpu_device", .Gpu_Device, virtio_gpu.RING_CAPACITY, virtio_gpu.SERVICE_RING, true}
+// The USB 3.0 xHCI host controller device service (AMD 1022:149C and QEMU
+// 1B36:000D) with per-USB-device endpoint handle isolation
+// (src/md/features/device_services.md).
+DRIVER_USB_XHCI :: Driver{"usb_xhci", .Usb_Host_Controller, usb.RING_CAPACITY, usb.SERVICE_RING, true}
 gpu_client_ring_memory: system.Handle
 gpu_device_started: ^Started
+usb_xhci_client_ring_memory: system.Handle
+usb_xhci_device_started: ^Started
 #assert(timed_stream.GRANT_RING == system.GRANT_DEVICE_RING)
+#assert(usb.GRANT_RING == system.GRANT_DEVICE_RING)
+
+// usb_xhci_device_place gives the place of the first device on any PCI bus
+// that the devices service classified as a USB xHCI host controller.
+usb_xhci_device_place :: proc "contextless" () -> (place: pci.Place, found: bool) {
+	for item in classified_devices[:classified_device_count] {
+		if item.role == .Usb_Host_Controller {
+			return item.place, true
+		}
+	}
+	return {}, false
+}
+
+// usb_xhci_driver_start starts usb_xhci automatically when an xHCI USB host
+// controller is present on the PCI bus and usb_xhci is in the boot image.
+usb_xhci_driver_start :: proc "contextless" () -> bool {
+	if usb_xhci_client_ring_memory != 0 {
+		return true
+	}
+	if len(image_file_checked("usb_xhci")) == 0 {
+		return false
+	}
+	place, found := usb_xhci_device_place()
+	if !found {
+		return false
+	}
+	driver, ring_mem, status := driver_start(place, DRIVER_USB_XHCI)
+	if status != .Succeeded {
+		system.log_fact(.Warning, Usb_Xhci_Driver_Failed{status = status, bus = u64(place.bus), device = u64(place.device), function = u64(place.function)})
+		return false
+	}
+	system.log_fact(.Info, Usb_Xhci_Driver_Started{bus = u64(place.bus), device = u64(place.device), function = u64(place.function)})
+	usb_xhci_device_started = driver
+	usb_xhci_client_ring_memory = ring_mem
+	return true
+}
+
+// firmware_bundle_memory_create verifies each firmware blob against its
+// expected BLAKE3 hash and packs them into a fresh memory object ready to be
+// granted read-only at pci.GRANT_FIRMWARE in a device service Context.
+firmware_bundle_memory_create :: proc "contextless" (
+	blobs: [][]u8,
+	expected_hashes: []blake3.Hash,
+) -> (handle: system.Handle, total_bytes: u64, status: call_outcome.Call_Outcome) {
+	if len(blobs) != len(expected_hashes) || len(blobs) == 0 || len(blobs) > rd.FIRMWARE_BLOB_CAPACITY {
+		return 0, 0, .Argument_Refused
+	}
+	need_bytes := u64(rd.FIRMWARE_BUNDLE_HEADER_BYTES)
+	for blob in blobs {
+		if len(blob) == 0 || u64(len(blob)) > max(u64) - need_bytes {
+			return 0, 0, .Argument_Refused
+		}
+		need_bytes += u64(len(blob))
+	}
+	pages := (need_bytes + system.PAGE_SIZE - 1) / system.PAGE_SIZE
+	mem, create_status := system.memory_create(pages)
+	if create_status != .Succeeded {
+		return 0, 0, create_status
+	}
+	mapped, map_status := system.memory_map(mem, {.Write})
+	if map_status != .Succeeded {
+		system.close(mem)
+		return 0, 0, map_status
+	}
+	slice := ([^]u8)(mapped)[:pages * system.PAGE_SIZE]
+	written, ref := rd.firmware_bundle_build(slice, blobs, expected_hashes)
+	system.memory_unmap(mapped)
+	if ref != .None {
+		system.close(mem)
+		return 0, 0, .Data_Damaged
+	}
+	return mem, written, .Succeeded
+}
+
+// device_grant_live_revoke removes serial from principal's Device_Grant_Table,
+// persists the change, and immediately tears down every running device service
+// bound to that grant: clears PCI Bus Master, stops the process (tearing down
+// the kernel IOMMU domain), and runs PCIe FLR.
+device_grant_live_revoke :: proc "contextless" (principal: u64, serial: u64) -> (stopped_count: u64, found: bool) {
+	table := disk_grant_table_of(principal)
+	if table == nil {
+		return 0, false
+	}
+	_, removed_ok := rd.device_grant_table_revoke(&table.device_grants, serial)
+	if !removed_ok {
+		return 0, false
+	}
+	persisted_table_changed(principal)
+	for &item in started {
+		if item.process == 0 || !item.is_driver || item.principal != principal || item.device_grant_serial != serial {
+			continue
+		}
+		first_stop_ask_record(&item)
+		actions := device_stop.live_revoke_decide(item.process != 0, item.is_driver, &item.bus_master_active, &item.flr_capable)
+		if actions.disable_bus_master {
+			driver_bus_master_disable(&item)
+		}
+		if actions.stop_process {
+			system.process_stop(item.process)
+		}
+		if actions.run_flr {
+			_ = pci.flr_execute(item.device)
+		}
+		stopped_count += 1
+	}
+	system.log_fact(.Info, Device_Grant_Revoked{principal = principal, serial = serial, stopped = stopped_count})
+	return stopped_count, true
+}
 
 // gpu_device_place gives the place of the first device of bus 0 that the
 // devices service classified as a GPU (devices_delegation.odin).
@@ -274,7 +392,17 @@ bridge_devices_hold :: proc "contextless" (group: Bridge_Group, place: pci.Place
 // bus. It gives the ring of the device service: this service gives it to
 // the client. The lines of the log name a device of bus 0 by its place
 // only, and another one with its bus.
-driver_start :: proc "contextless" (place: pci.Place, kind: Driver = DRIVER_BLOCK) -> (driver: ^Started, ring_memory: system.Handle, status: call_outcome.Call_Outcome) {
+driver_start :: proc "contextless" (
+	place: pci.Place,
+	kind: Driver = DRIVER_BLOCK,
+	from_disk: bool = false,
+	device_grant_serial: u64 = 0,
+	allow_shared_iommu_group: bool = false,
+	granted_iommu_group_id: u32 = 0,
+	firmware_memory: system.Handle = 0,
+	firmware_bytes: u64 = 0,
+	firmware_count: u64 = 0,
+) -> (driver: ^Started, ring_memory: system.Handle, status: call_outcome.Call_Outcome) {
 	configuration_open() or_return
 	service_name := kind.fixed_module ? kind.name : device_class_holder_name(kind.role, kind.name)
 	// The devices service classified the bus before any device service:
@@ -354,14 +482,59 @@ driver_start :: proc "contextless" (place: pci.Place, kind: Driver = DRIVER_BLOC
 		return nil, 0, status
 	}
 	defer device_arm_handles_close(&armed)
+	effective_from_disk := from_disk
+	effective_serial := device_grant_serial
+	effective_allow_shared := allow_shared_iommu_group
+	effective_group_id := granted_iommu_group_id
+	if effective_serial == 0 {
+		class_rev := pci.read_32(place, 0x08)
+		pci_class := u8((class_rev >> 24) & 0xFF)
+		pci_subclass := u8((class_rev >> 16) & 0xFF)
+		pci_revision := u8(class_rev & 0xFF)
+		pci_loc := rd.Pci_Location{bus = u8(place.bus), device = u8(place.device), function = u8(place.function)}
+		if tbl := disk_grant_table_of(principals.MACHINE); tbl != nil {
+			if dg, matched := rd.device_grant_table_find_matching(&tbl.device_grants, u16(identity & 0xFFFF), u16(identity >> 16), pci_class, pci_subclass, pci_revision, pci_loc); matched {
+				effective_from_disk = dg.from_disk
+				effective_serial = dg.serial
+				effective_allow_shared = dg.allow_shared_iommu_group
+				effective_group_id = dg.iommu_group_id
+			}
+		}
+	}
+	// Hard IOMMU gate: zero disk/third-party device services start unless an
+	// active hardware IOMMU unit covers the device's IOMMU group; shared
+	// hardware groups require an explicit matching group grant.
+	gate_ref := rd.device_grant_iommu_gate_allows(
+		effective_from_disk,
+		armed.iommu_covered,
+		armed.iommu_group_id,
+		armed.shared_iommu_group,
+		effective_allow_shared,
+		effective_group_id,
+	)
+	if gate_ref == .No_Iommu_Coverage {
+		system.log_fact(.Warning, Device_Grant_Refused_No_Iommu{bus = u64(place.bus), device = u64(place.device), service = module_name_field(service_name)})
+		device_arm_undo(&armed)
+		driver^ = {}
+		return nil, 0, .Grant_Or_Right_Missing
+	}
 	if armed.iommu_group_id != 0 {
 		for &item in started {
 			if item.process != 0 && item.is_driver && item.iommu_group_id == armed.iommu_group_id {
-				device_arm_undo(&armed)
-				driver^ = {}
-				return nil, 0, .Wrong_State // Ungranted split of a shared hardware IOMMU group.
+				if gate_ref != .None {
+					system.log_fact(.Warning, Device_Grant_Refused_Shared_Group{bus = u64(place.bus), device = u64(place.device), group = u64(armed.iommu_group_id), service = module_name_field(service_name)})
+					device_arm_undo(&armed)
+					driver^ = {}
+					return nil, 0, .Wrong_State
+				}
 			}
 		}
+	}
+	if firmware_memory != 0 {
+		// Firmware blobs are always delivered read-only (never Write or Execute).
+		system.grant_put(&context_grants, pci.GRANT_FIRMWARE, {firmware_memory, {.Read}})
+		system.value_put(&values, pci.VALUE_FIRMWARE_BYTES, firmware_bytes)
+		system.value_put(&values, pci.VALUE_FIRMWARE_COUNT, firmware_count)
 	}
 	if kind.role == .Network_Device {
 		network_device_windows = armed.windows
@@ -397,6 +570,8 @@ driver_start :: proc "contextless" (place: pci.Place, kind: Driver = DRIVER_BLOC
 	start_budget_note(driver, driver_budget)
 	driver.start_grant_set = start_grant_set
 	driver.granted = {.Log}
+	driver.from_disk = effective_from_disk
+	driver.device_grant_serial = effective_serial
 	copy(driver.name[:len(driver.name) - 1], kind.name)
 	if place.bus == 0 {
 		system.log_fact(.Info, Device_Service_Started{service = module_name_field(kind.name), device = u64(place.device)})
@@ -443,6 +618,7 @@ Armed_Device :: struct {
 	table_bar:          u32,
 	pending_bar:        u32,
 	flr_capable:        bool,
+	iommu_covered:      bool,
 	iommu_group_id:     u32,
 	shared_iommu_group: bool,
 	// Each memory range of the device has device windows of the IOMMU, and
@@ -509,6 +685,11 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 	if identity & 0xFFFF == pci.VENDOR_VIRTIO && !virtio_device_reset(armed.bars, bytes[:]) {
 		return armed, .Wrong_State
 	}
+	// Verify xHCI PCI class/subclass/prog-if (0x0C:0x03:0x30) before arming
+	// an AMD Matisse or QEMU xHCI host controller.
+	if (identity == (u32(pci.DEVICE_AMD_MATISSE_XHCI) << 16 | u32(pci.VENDOR_AMD)) || identity == (u32(pci.DEVICE_QEMU_XHCI) << 16 | u32(pci.VENDOR_QEMU))) && !xhci.pci_is_xhci_controller(bytes[:]) {
+		return armed, .Argument_Refused
+	}
 	table_place := configuration[(table + 4) / 4]
 	armed.table_bar = msix.table_bar
 	armed.pending_bar = msix.pba_bar
@@ -570,6 +751,7 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		}
 		mem_facts := transmute(op.Device_Memory_Facts)facts[1]
 		windows &&= .Windows in mem_facts
+		armed.iommu_covered ||= .Domain in mem_facts
 		armed.shared_iommu_group ||= .Shared_Group in mem_facts
 		if facts[2] != 0 {
 			armed.iommu_group_id = u32(facts[2])
@@ -674,6 +856,7 @@ device_arm_keep :: proc "contextless" (slot: ^Started, armed: ^Armed_Device) {
 	slot.is_driver = true
 	slot.bus_master_active = true
 	slot.flr_capable = armed.flr_capable
+	slot.iommu_covered = armed.iommu_covered
 	slot.iommu_group_id = armed.iommu_group_id
 	slot.shared_iommu_group = armed.shared_iommu_group
 	slot.device = armed.place

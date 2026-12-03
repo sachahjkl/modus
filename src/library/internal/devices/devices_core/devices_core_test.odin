@@ -364,3 +364,50 @@ shared_iommu_group_split_refused_unless_explicitly_granted_or_same_service :: pr
 	testing.expect_value(t, g2, Devices_Bind_Refusal.None)
 	testing.expect_value(t, state.counters.active_bindings, u64(2))
 }
+
+@(test)
+hard_iommu_gate_and_xhci_identities :: proc(t: ^testing.T) {
+	state: Devices_State
+	state_init(&state)
+
+	// Disk/third-party device service without active IOMMU coverage is refused.
+	disk_xhci := rd.Pci_Discovered_Device{
+		location         = {bus = 0x0D, device = 0, function = 3},
+		pci_vendor_id    = rd.PCI_VENDOR_AMD,
+		pci_device_id    = rd.PCI_DEVICE_AMD_MATISSE_XHCI,
+		bars             = {0 = {base_address = 0xFD00_0000, page_count = 3}},
+		bar_count        = 1,
+		interrupt_vector = 0x52,
+		has_interrupt    = true,
+		from_disk        = true,
+		iommu_covered    = false,
+		iommu_group_id   = 0,
+	}
+	_, no_iommu_ref, _ := scan_and_bind(&state, &disk_xhci, 40)
+	testing.expect_value(t, no_iommu_ref, Devices_Bind_Refusal.No_Iommu_Coverage)
+	testing.expect_value(t, state.counters.active_bindings, u64(0))
+
+	// Disk device service with active IOMMU coverage and non-zero group succeeds.
+	disk_xhci.iommu_covered = true
+	disk_xhci.iommu_group_id = 20
+	spec, ok_ref, _ := scan_and_bind(&state, &disk_xhci, 40)
+	testing.expect_value(t, ok_ref, Devices_Bind_Refusal.None)
+	testing.expect_value(t, spec.role, rd.Device_Class_Role.Usb_Host_Controller)
+
+	// Boot-image QEMU xHCI device service still binds on non-IOMMU test machine.
+	boot_xhci := rd.Pci_Discovered_Device{
+		location         = {bus = 0, device = 0x18, function = 0},
+		pci_vendor_id    = rd.PCI_VENDOR_QEMU_NVME,
+		pci_device_id    = rd.PCI_DEVICE_QEMU_XHCI,
+		bars             = {0 = {base_address = 0xFD10_0000, page_count = 3}},
+		bar_count        = 1,
+		interrupt_vector = 0x53,
+		has_interrupt    = true,
+		from_disk        = false,
+		iommu_covered    = false,
+		iommu_group_id   = 0,
+	}
+	qemu_spec, qemu_ref, _ := scan_and_bind(&state, &boot_xhci, 41)
+	testing.expect_value(t, qemu_ref, Devices_Bind_Refusal.None)
+	testing.expect_value(t, qemu_spec.role, rd.Device_Class_Role.Usb_Host_Controller)
+}

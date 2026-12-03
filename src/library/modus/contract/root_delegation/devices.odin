@@ -53,6 +53,12 @@ PCI_VENDOR_QEMU_NVME :: u16(0x1B36)
 PCI_DEVICE_QEMU_NVME :: u16(0x0010)
 PCI_VENDOR_SAMSUNG :: u16(0x144D)
 PCI_DEVICE_SAMSUNG_NVME_SM981 :: u16(0xA808)
+PCI_VENDOR_AMD :: u16(0x1022)
+PCI_DEVICE_AMD_MATISSE_XHCI :: u16(0x149C)
+PCI_DEVICE_QEMU_XHCI :: u16(0x000D)
+PCI_CLASS_SERIAL_BUS :: u8(0x0C)
+PCI_SUBCLASS_USB :: u8(0x03)
+PCI_PROG_IF_XHCI :: u8(0x30)
 PCI_VENDOR_INFINEON_TPM :: u16(0x15D1)
 PCI_DEVICE_TPM_SLB9670 :: u16(0x001B)
 
@@ -63,14 +69,15 @@ DEVICE_GRANT_ALLOWED_RIGHTS_MASK :: u64((u32(1) << u32(op.Right.Read)) | (u32(1)
 // Closed set of device class roles bound by the devices service.
 // Zero means unset and is refused at the border.
 Device_Class_Role :: enum u32 {
-	None           = 0,
-	Block_Device   = 1,
-	Network_Device = 2,
-	Sound_Device   = 3,
-	Entropy_Device = 4,
-	Tpm_Device     = 5,
-	Input_Device   = 6,
-	Gpu_Device     = 7,
+	None                = 0,
+	Block_Device        = 1,
+	Network_Device      = 2,
+	Sound_Device        = 3,
+	Entropy_Device      = 4,
+	Tpm_Device          = 5,
+	Input_Device        = 6,
+	Gpu_Device          = 7,
+	Usb_Host_Controller = 8,
 }
 
 // Commands accepted on the delegated devices service ring.
@@ -164,6 +171,8 @@ Pci_Discovered_Device :: struct {
 	iommu_group_id:       u32,
 	shared_iommu_group:   bool,
 	shared_group_granted: bool,
+	from_disk:            bool,
+	iommu_covered:        bool,
 }
 
 // Attenuated per-device grant minted by the devices service for one device
@@ -355,6 +364,8 @@ device_class_to_system_role :: proc "contextless" (class: Device_Class_Role) -> 
 		return .Input, true
 	case .Gpu_Device:
 		return .Display, true
+	case .Usb_Host_Controller:
+		return .None, false
 	}
 	return .None, false
 }
@@ -413,9 +424,10 @@ device_identity_table_add :: proc "contextless" (table: ^Device_Identity_Table, 
 }
 
 // device_identity_table_default returns the built-in PCI identity table for
-// the supported VirtIO 1.0 devices, QEMU NVMe, Samsung SM981/PM981 NVMe, and TPM 2.0.
+// the supported VirtIO 1.0 devices, QEMU NVMe, Samsung SM981/PM981 NVMe,
+// AMD Matisse xHCI, QEMU xHCI, and TPM 2.0.
 device_identity_table_default :: proc "contextless" () -> (table: Device_Identity_Table) {
-	defaults := [9]Device_Identity_Entry {
+	defaults := [11]Device_Identity_Entry {
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_BLOCK, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_QEMU_NVME, pci_device_id = PCI_DEVICE_QEMU_NVME, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_SAMSUNG, pci_device_id = PCI_DEVICE_SAMSUNG_NVME_SM981, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
@@ -425,6 +437,8 @@ device_identity_table_default :: proc "contextless" () -> (table: Device_Identit
 		{pci_vendor_id = PCI_VENDOR_INFINEON_TPM, pci_device_id = PCI_DEVICE_TPM_SLB9670, role = .Tpm_Device, required_bar_count = 1, needs_iommu = false, needs_interrupt = false},
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_INPUT, role = .Input_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_GPU, role = .Gpu_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
+		{pci_vendor_id = PCI_VENDOR_AMD, pci_device_id = PCI_DEVICE_AMD_MATISSE_XHCI, role = .Usb_Host_Controller, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
+		{pci_vendor_id = PCI_VENDOR_QEMU_NVME, pci_device_id = PCI_DEVICE_QEMU_XHCI, role = .Usb_Host_Controller, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 	}
 	for entry in defaults {
 		_ = device_identity_table_add(&table, entry)

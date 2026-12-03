@@ -123,7 +123,7 @@ device_identity_table_and_grant_spec_refuse_unknown_duplicates_and_escalation ::
 	testing.expect_value(t, device_identity_table_validate(&table), Device_Identity_Refusal.None)
 
 	// Border checks on Device_Class_Role.
-	for bad_role in ([?]u64{0, u64(Device_Class_Role.Gpu_Device) + 1, 99, max(u64)}) {
+	for bad_role in ([?]u64{0, u64(max(Device_Class_Role)) + 1, 99, max(u64)}) {
 		role, ok := device_class_role_from_word(bad_role)
 		testing.expect(t, !ok && role == .None)
 	}
@@ -422,4 +422,134 @@ samsung_nvme_identity_and_iommu_group_grant_validation :: proc(t: ^testing.T) {
 	shared_ok.shared_iommu_group = true
 	shared_ok.shared_group_granted = true
 	testing.expect_value(t, validate_device_grant_spec(&shared_ok, &table), Device_Grant_Refusal.None)
+}
+
+@(test)
+xhci_identities_and_principal_device_grant_borders :: proc(t: ^testing.T) {
+	table := device_identity_table_default()
+	amd_xhci, amd_ref := device_identity_table_lookup(&table, PCI_VENDOR_AMD, PCI_DEVICE_AMD_MATISSE_XHCI)
+	testing.expect_value(t, amd_ref, Device_Identity_Refusal.None)
+	testing.expect_value(t, amd_xhci.role, Device_Class_Role.Usb_Host_Controller)
+	testing.expect(t, amd_xhci.needs_iommu && amd_xhci.needs_interrupt)
+
+	qemu_xhci, qemu_ref := device_identity_table_lookup(&table, PCI_VENDOR_QEMU_NVME, PCI_DEVICE_QEMU_XHCI)
+	testing.expect_value(t, qemu_ref, Device_Identity_Refusal.None)
+	testing.expect_value(t, qemu_xhci.role, Device_Class_Role.Usb_Host_Controller)
+
+	mod_hash := blake3.hash(transmute([]u8)string("xhci-third-party-module"))
+	fw_bytes := transmute([]u8)string("xhci-firmware-image-v1")
+	fw_hash := blake3.hash(fw_bytes)
+
+	base := Device_Grant {
+		serial = 1,
+		identity = {
+			pci_vendor_id  = PCI_VENDOR_AMD,
+			pci_device_id  = PCI_DEVICE_AMD_MATISSE_XHCI,
+			pci_class      = PCI_CLASS_SERIAL_BUS,
+			pci_subclass   = PCI_SUBCLASS_USB,
+			pci_revision   = 0x00,
+			match_class    = true,
+			match_revision = false,
+			pin_location   = true,
+			location       = {bus = 0x0D, device = 0x00, function = 3},
+		},
+		role                     = .Usb_Host_Controller,
+		module_hash              = mod_hash,
+		firmware_hashes          = {0 = fw_hash},
+		firmware_count           = 1,
+		allow_shared_iommu_group = false,
+		iommu_group_id           = 0,
+		from_disk                = true,
+	}
+	testing.expect_value(t, device_grant_validate(&base), Principal_Device_Grant_Refusal.None)
+
+	// Refusal edges: zero serial, bad PCI ID, unknown class, nonzero unpinned location,
+	// zero module hash, too many firmware blobs, trailing firmware hash, invalid shared group flag.
+	bad := base
+	bad.serial = 0
+	testing.expect_value(t, device_grant_validate(&bad), Principal_Device_Grant_Refusal.Zero_Serial)
+
+	bad = base
+	bad.identity.pci_vendor_id = 0xFFFF
+	testing.expect_value(t, device_grant_validate(&bad), Principal_Device_Grant_Refusal.Invalid_Pci_Id)
+
+	bad = base
+	bad.role = .None
+	testing.expect_value(t, device_grant_validate(&bad), Principal_Device_Grant_Refusal.Unknown_Device_Class)
+
+	bad = base
+	bad.identity.pin_location = false
+	testing.expect_value(t, device_grant_validate(&bad), Principal_Device_Grant_Refusal.Nonzero_Unpinned_Location)
+
+	bad = base
+	bad.module_hash = {}
+	testing.expect_value(t, device_grant_validate(&bad), Principal_Device_Grant_Refusal.Zero_Module_Hash)
+
+	bad = base
+	bad.firmware_count = FIRMWARE_BLOB_CAPACITY + 1
+	testing.expect_value(t, device_grant_validate(&bad), Principal_Device_Grant_Refusal.Too_Many_Firmware_Blobs)
+
+	bad = base
+	bad.firmware_hashes[1] = fw_hash
+	testing.expect_value(t, device_grant_validate(&bad), Principal_Device_Grant_Refusal.Trailing_Firmware_Hash)
+
+	bad = base
+	bad.allow_shared_iommu_group = true
+	bad.iommu_group_id = 0
+	testing.expect_value(t, device_grant_validate(&bad), Principal_Device_Grant_Refusal.Invalid_Iommu_Group_Flag)
+
+	// Hard IOMMU gate: disk/third-party device services refused without active IOMMU coverage.
+	testing.expect_value(t, device_grant_iommu_gate_allows(true, false, 0, false, false, 0), Principal_Device_Grant_Refusal.No_Iommu_Coverage)
+	testing.expect_value(t, device_grant_iommu_gate_allows(true, true, 0, false, false, 0), Principal_Device_Grant_Refusal.No_Iommu_Coverage)
+	testing.expect_value(t, device_grant_iommu_gate_allows(true, true, 20, false, false, 0), Principal_Device_Grant_Refusal.None)
+	// Boot-image services still start on non-IOMMU test machines.
+	testing.expect_value(t, device_grant_iommu_gate_allows(false, false, 0, false, false, 0), Principal_Device_Grant_Refusal.None)
+	// Shared group requires explicit matching grant.
+	testing.expect_value(t, device_grant_iommu_gate_allows(true, true, 15, true, false, 0), Principal_Device_Grant_Refusal.Invalid_Iommu_Group_Flag)
+	testing.expect_value(t, device_grant_iommu_gate_allows(true, true, 15, true, true, 14), Principal_Device_Grant_Refusal.Invalid_Iommu_Group_Flag)
+	testing.expect_value(t, device_grant_iommu_gate_allows(true, true, 15, true, true, 15), Principal_Device_Grant_Refusal.None)
+
+	// Matching prefers location-pinned grant and checks class/location.
+	testing.expect(t, device_grant_matches_pci(&base, PCI_VENDOR_AMD, PCI_DEVICE_AMD_MATISSE_XHCI, PCI_CLASS_SERIAL_BUS, PCI_SUBCLASS_USB, 0x01, {bus = 0x0D, device = 0x00, function = 3}))
+	testing.expect(t, !device_grant_matches_pci(&base, PCI_VENDOR_AMD, PCI_DEVICE_AMD_MATISSE_XHCI, PCI_CLASS_SERIAL_BUS, PCI_SUBCLASS_USB, 0x01, {bus = 0x0D, device = 0x00, function = 4}))
+	testing.expect(t, !device_grant_matches_pci(&base, PCI_VENDOR_AMD, PCI_DEVICE_AMD_MATISSE_XHCI, 0x01, 0x08, 0x01, {bus = 0x0D, device = 0x00, function = 3}))
+
+	// Firmware bundle build and verify + tampered byte refusal.
+	bundle_buf: [512]u8
+	blobs := [1][]u8{fw_bytes}
+	hashes := [1]blake3.Hash{fw_hash}
+	total, build_ref := firmware_bundle_build(bundle_buf[:], blobs[:], hashes[:])
+	testing.expect_value(t, build_ref, Principal_Device_Grant_Refusal.None)
+	testing.expect(t, total == u64(FIRMWARE_BUNDLE_HEADER_BYTES + len(fw_bytes)))
+	hdr, ver_ref := firmware_bundle_verify(bundle_buf[:total], hashes[:])
+	testing.expect_value(t, ver_ref, Principal_Device_Grant_Refusal.None)
+	got_blob, got_ok := firmware_bundle_entry_bytes(bundle_buf[:total], &hdr, 0)
+	testing.expect(t, got_ok && string(got_blob) == "xhci-firmware-image-v1")
+	bundle_buf[FIRMWARE_BUNDLE_HEADER_BYTES] ~= 0x01
+	_, tamper_ref := firmware_bundle_verify(bundle_buf[:total], hashes[:])
+	testing.expect_value(t, tamper_ref, Principal_Device_Grant_Refusal.Firmware_Hash_Mismatch)
+
+	// Encode/decode roundtrip + unknown flag refusal.
+	raw: [DEVICE_GRANT_ENCODED_SIZE]u8
+	testing.expect_value(t, device_grant_encode(&base, raw[:]), Principal_Device_Grant_Refusal.None)
+	decoded, dec_ref := device_grant_decode(raw[:])
+	testing.expect_value(t, dec_ref, Principal_Device_Grant_Refusal.None)
+	testing.expect_value(t, decoded, base)
+	raw[15] |= 0x80 // Unknown flag bit.
+	_, bad_flag_ref := device_grant_decode(raw[:])
+	testing.expect_value(t, bad_flag_ref, Principal_Device_Grant_Refusal.Unknown_Flags)
+
+	// Table add, find, duplicate refusal, revoke.
+	dg_table: Device_Grant_Table
+	base_no_serial := base
+	base_no_serial.serial = 0
+	serial, add_ref := device_grant_table_add(&dg_table, base_no_serial)
+	testing.expect_value(t, add_ref, Principal_Device_Grant_Refusal.None)
+	testing.expect_value(t, serial, u64(1))
+	_, dup_ref := device_grant_table_add(&dg_table, base_no_serial)
+	testing.expect_value(t, dup_ref, Principal_Device_Grant_Refusal.Duplicate_Grant)
+	found, found_ok := device_grant_table_find_matching(&dg_table, PCI_VENDOR_AMD, PCI_DEVICE_AMD_MATISSE_XHCI, PCI_CLASS_SERIAL_BUS, PCI_SUBCLASS_USB, 0, {bus = 0x0D, device = 0x00, function = 3})
+	testing.expect(t, found_ok && found.serial == serial)
+	removed, rev_ok := device_grant_table_revoke(&dg_table, serial)
+	testing.expect(t, rev_ok && removed.serial == serial && dg_table.count == 0)
 }

@@ -55,6 +55,39 @@ Reap_Actions :: struct {
 	close_queues:       bool,
 }
 
+// Revoke_Actions names the strict live-revocation teardown sequence executed
+// immediately when a principal revokes an active Device_Grant:
+// 1. disable_bus_master (stops DMA before Process_Stop),
+// 2. stop_process (Process_Stop tears down the kernel IOMMU domain),
+// 3. run_flr (PCIe Function-Level Reset after IOMMU teardown).
+Revoke_Actions :: struct {
+	disable_bus_master: bool,
+	stop_process:       bool,
+	run_flr:            bool,
+}
+
+// live_revoke_decide gives the immediate live-revocation teardown actions for
+// an active device service and clears bus_master_active and flr_capable once
+// scheduled so subsequent reap will not run a duplicate Bus Master clear or FLR.
+live_revoke_decide :: proc "contextless" (has_process, is_driver: bool, bus_master_active: ^bool, flr_capable: ^bool) -> Revoke_Actions {
+	if !has_process || !is_driver {
+		return {}
+	}
+	disable := bus_master_active != nil && bus_master_active^
+	if disable {
+		bus_master_active^ = false
+	}
+	flr := flr_capable != nil && flr_capable^
+	if flr {
+		flr_capable^ = false
+	}
+	return {
+		disable_bus_master = disable,
+		stop_process       = true,
+		run_flr            = flr,
+	}
+}
+
 // stop_decide gives the actions for stopping a started process and clears
 // bus_master_active once Bus Master is scheduled to be turned off.
 stop_decide :: proc "contextless" (has_process, is_driver: bool, bus_master_active: ^bool) -> Stop_Actions {
