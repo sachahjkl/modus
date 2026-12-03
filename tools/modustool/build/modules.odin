@@ -1250,13 +1250,14 @@ Build_Command_Options :: struct {
 	whole:                bool,
 	optimization:         Optimization_Mode,
 	formula_boot:         bool,   // Build BOOTX64.EFI with Formula instead of Odin, NASM, and lld-link.
+	formula_kernel:       bool,   // Build kernel.module with Formula (--no-simd) instead of Odin and LLVM.
 	formula_modules_spec: string, // Comma-separated real Modus modules compiled with Formula ("" = none).
 	cache_folder:         string, // "": use MODUS_BUILD_CACHE if set (except in whole builds).
 	volume_path:          string, // "": every boot volume.
 	host_processes:       int,    // 0: default (processor count).
 }
 
-BUILD_COMMAND_USAGE :: "build [whole] [--fast] [--formula-boot] [--formula-modules[=<list>]] [--cache <dir>] [volume_name] [host_processes]"
+BUILD_COMMAND_USAGE :: "build [whole] [--fast] [--formula-boot] [--formula-kernel] [--formula-modules[=<list>]] [--cache <dir>] [volume_name] [host_processes]"
 
 // build_arguments_parse parses the arguments of `modustool build`. It refuses
 // duplicate options, unknown flags, non-positive process counts, unknown
@@ -1281,6 +1282,11 @@ build_arguments_parse :: proc(args: []string) -> (options: Build_Command_Options
 				return {}, "build: `--formula-boot` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
 			}
 			options.formula_boot = true
+		case argument == BUILD_FORMULA_KERNEL_FLAG:
+			if options.formula_kernel {
+				return {}, "build: `--formula-kernel` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
+			}
+			options.formula_kernel = true
 		case argument == BUILD_FORMULA_MODULES_FLAG || strings.has_prefix(argument, BUILD_FORMULA_MODULES_PREFIX):
 			if has_formula_modules {
 				return {}, "build: `--formula-modules` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
@@ -1343,6 +1349,7 @@ run_build :: proc(args: []string) -> int {
 	build_whole = options.whole
 	build_optimization_mode = options.optimization
 	build_formula_boot = options.formula_boot
+	build_formula_kernel = options.formula_kernel
 	build_formula_modules = options.formula_modules_spec != "" ? strings.split(options.formula_modules_spec, ",", context.temp_allocator) : nil
 	build_cache_folder_set(options.whole ? "" : build_cache_resolve(options.cache_folder))
 	if options.host_processes > 0 {

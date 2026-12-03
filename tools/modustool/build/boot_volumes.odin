@@ -54,6 +54,9 @@ Boot_Volume :: struct {
 	with_secure_boot_variables: bool,
 	// Build BOOTX64.EFI with Formula (formula:pe) instead of Odin, NASM, and lld-link.
 	formula_boot:               bool,
+	// Explicit path to a replacement kernel module file (for example a
+	// Formula-compiled kernel.module), or "" for foundation.module_path(kernel).
+	kernel_module_path:         string,
 }
 
 // The file of the boot program in the object folder of a volume.
@@ -193,6 +196,9 @@ boot_volume_record_path :: proc(volume: Boot_Volume) -> string {
 boot_volume_kernel_module_path :: proc(volume: Boot_Volume) -> string {
 	if volume.change.kernel_changed_after_description || volume.change.kernel_memory_raised {
 		return foundation.join(strings.trim_suffix(signed_image_path(volume.path), ".image"), "_kernel.module")
+	}
+	if volume.kernel_module_path != "" {
+		return volume.kernel_module_path
 	}
 	return foundation.module_path(volume.kernel)
 }
@@ -376,7 +382,7 @@ boot_volume_build :: proc(volume: Boot_Volume) -> bool {
 	folder := boot_volume_folder(volume)
 	step_started := time.tick_now()
 	signed_image := signed_image_path(volume.path)
-	signed := boot_image_signed_write(volume.image, volume.kernel, signed_image, volume.change) or_return
+	signed := boot_image_signed_write(volume.image, volume.kernel, signed_image, volume.change, volume.kernel_module_path) or_return
 	if signed.kernel_module_path != boot_volume_kernel_module_path(volume) {
 		// The build key names the kernel module of the volume by this path.
 		fmt.eprintfln("modustool: the kernel module of %s is %s, and the build key expects %s", volume.path, signed.kernel_module_path, boot_volume_kernel_module_path(volume))

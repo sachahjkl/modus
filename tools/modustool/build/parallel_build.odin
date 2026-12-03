@@ -185,15 +185,18 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 	formula_total_bytes := 0
 	formula_odin_bytes := 0
 	formula_compared := 0
-	if len(build_formula_modules) > 0 {
-		if problem := formula_modules_validate(build_formula_modules); problem != "" {
-			fmt.eprintfln("modustool: %s", problem)
-			return false
+	if len(build_formula_modules) > 0 || build_formula_kernel {
+		if len(build_formula_modules) > 0 {
+			if problem := formula_modules_validate(build_formula_modules); problem != "" {
+				fmt.eprintfln("modustool: %s", problem)
+				return false
+			}
 		}
 		problem: string
 		formula_toolchain, problem = formula_toolchain_find()
 		if problem != "" {
-			fmt.eprintfln("modustool: %s: %s", BUILD_FORMULA_MODULES_FLAG, problem)
+			flag := build_formula_kernel ? BUILD_FORMULA_KERNEL_FLAG : BUILD_FORMULA_MODULES_FLAG
+			fmt.eprintfln("modustool: %s: %s", flag, problem)
 			return false
 		}
 		formula_boot_prepare(formula_toolchain) or_return
@@ -216,7 +219,7 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 				continue
 			}
 			desc := foundation.module_descriptions()[index]
-			if formula_module_selected(desc.name) {
+			if formula_module_selected(desc.name) || (build_formula_kernel && desc.form == .Kernel && desc.name == "kernel") {
 				built_count += 1
 				append(&formula_indexes, index)
 				if built_count + converted_count <= BUILT_MODULE_NAMES_MOST {
@@ -256,6 +259,23 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 		formula_ok := true
 		for index in formula_indexes {
 			desc := foundation.module_descriptions()[index]
+			if desc.form == .Kernel {
+				kres, built := formula_kernel_install(formula_toolchain, desc)
+				if !built {
+					fmt.eprintfln("modustool: the Formula kernel build of %s failed", desc.name)
+					formula_ok = false
+					continue
+				}
+				done_count += 1
+				formula_built_count += 1
+				formula_total_time += kres.compile_time
+				formula_total_bytes += len(kres.module_bytes)
+				if kres.odin_bytes > 0 {
+					formula_odin_bytes += kres.odin_bytes
+					formula_compared += 1
+				}
+				continue
+			}
 			res, built := formula_module_install(formula_toolchain, desc, release = true)
 			if !built {
 				fmt.eprintfln("modustool: the Formula build of %s failed", desc.name)

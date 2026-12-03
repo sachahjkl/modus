@@ -800,6 +800,12 @@ stack_pointer_scan :: proc(procedure: ^Stack_Procedure, procedures: []Stack_Proc
 	for &count in counts {
 		count = STACK_SCAN_NOT_REACHED
 	}
+	// Recognize standard fixed-frame prologues (`pushq %rbp; movq %rsp, %rbp`)
+	// whose epilogues restore `%rsp` from `%rbp` (`movq %rbp, %rsp` or
+	// `leaq -0xN(%rbp), %rsp`), as emitted by Formula alongside llc's `addq`.
+	has_frame_pointer := len(instructions) >= 2 &&
+		(instructions[0].mnemonic == "push" || instructions[0].mnemonic == "pushq") && instructions[0].operands == "%rbp" &&
+		(instructions[1].mnemonic == "mov" || instructions[1].mnemonic == "movq") && instructions[1].operands == "%rsp, %rbp"
 	positions := make(map[u64]int, context.temp_allocator)
 	for instruction, position in instructions {
 		positions[instruction.address] = position
@@ -856,6 +862,16 @@ stack_pointer_scan :: proc(procedure: ^Stack_Procedure, procedures: []Stack_Proc
 					}
 				} else {
 					append(&procedure.scan_problems, fmt.tprintf("%s jumps to an address where no instruction of it and no procedure starts: %s", name, instruction.text))
+					return counts
+				}
+			case has_frame_pointer && (mnemonic == "mov" || mnemonic == "movq") && first_operand == "%rbp" && last_operand == "%rsp":
+				after = STACK_WORD_BYTES
+			case has_frame_pointer && (mnemonic == "lea" || mnemonic == "leaq") && last_operand == "%rsp" && strings.has_prefix(first_operand, "-0x") && strings.has_suffix(first_operand, "(%rbp)"):
+				disp_hex := first_operand[len("-0x"):len(first_operand) - len("(%rbp)")]
+				if disp, ok_disp := listing_hexadecimal(disp_hex); ok_disp && disp <= u64(STACK_SCAN_DEPTH_MOST) {
+					after = STACK_WORD_BYTES + int(disp)
+				} else {
+					append(&procedure.scan_problems, fmt.tprintf("%s writes its stack pointer in a form that the scan does not read: %s", name, instruction.text))
 					return counts
 				}
 			case last_operand == "%rsp" && !strings.has_prefix(mnemonic, "cmp") && !strings.has_prefix(mnemonic, "test") && !stack_is_call(mnemonic):

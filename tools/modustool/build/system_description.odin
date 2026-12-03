@@ -272,7 +272,7 @@ file_create_new :: proc(path: string, data: []u8, mode: int) -> bool {
 // system description of kernel_name and of each file of the image, and its
 // description signature. The tool checks the result with the code of the
 // boot program before it writes it.
-boot_image_signed_write :: proc(base_path, kernel_name, output_path: string, change: Image_Change) -> (signed: Signed_Image, ok: bool) {
+boot_image_signed_write :: proc(base_path, kernel_name, output_path: string, change: Image_Change, kernel_module_path_override := "") -> (signed: Signed_Image, ok: bool) {
 	base := foundation.read_file(base_path) or_return
 	modules, resources, valid := info.image_tables(base)
 	if !valid {
@@ -300,7 +300,8 @@ boot_image_signed_write :: proc(base_path, kernel_name, output_path: string, cha
 	if change.module_changed_before_description != "" {
 		image_file_change(files[:module_count], change.module_changed_before_description) or_return
 	}
-	kernel := foundation.read_file(foundation.module_path(kernel_name)) or_return
+	kernel_source_path := kernel_module_path_override != "" ? kernel_module_path_override : foundation.module_path(kernel_name)
+	kernel := foundation.read_file(kernel_source_path) or_return
 	if change.kernel_memory_raised {
 		kernel = kernel_memory_raise(kernel) or_return
 	}
@@ -360,7 +361,7 @@ boot_image_signed_write :: proc(base_path, kernel_name, output_path: string, cha
 	if change.stated_hash_changed_module != "" {
 		image_stated_hash_change(image, change.stated_hash_changed_module) or_return
 	}
-	signed.kernel_module_path = foundation.module_path(kernel_name)
+	signed.kernel_module_path = kernel_source_path
 	kernel_held := kernel
 	if change.kernel_changed_after_description || change.kernel_memory_raised {
 		if change.kernel_changed_after_description {
