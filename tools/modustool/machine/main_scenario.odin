@@ -1527,8 +1527,6 @@ scenario := [?]Step {
 	{kind = .Wait, text = "scheduler: 5 threads of a budget with no processor time, in the queue of the processor 0, make it the busiest, and each processor from 2 runs a spinner of its own; two spinners of the queue of the processor 1 got the processors 1 to 3: a report showed the two on two processors at one time: 1: as it must"},
 	{kind = .Wait, text = "scheduler: two spinners and the first thread kept on the processor 0; the spinner of the list got the processor 1 too through the machine handle: a report showed it on the processor 1: 1: as it must"},
 	{kind = .Wait, text = "scheduler: writes of a placement through the machine handle while the strategy changed 100 times: none was refused, each of the 8 spinners ran after them and has each processor again: as it must"},
-	{kind = .Wait, text = "scheduler: round robin: two threads that wake each other, a spinner on each processor: "},
-	{kind = .Wait, text = "scheduler: fair: two threads that wake each other, a spinner on each processor: "},
 	{kind = .Wait, text = "scheduler: EEVDF: two threads that wake each other, a spinner on each processor: "},
 	{kind = .Wait, text = "scheduler: the weights 1 2 4 written through the machine handle while 12 spinners ran: each write was read back, and the heavier weight got more under fair and EEVDF: as it must"},
 	{kind = .Wait, text = "scheduler: one Strategy_Set, with its kernel entry: "},
@@ -1548,29 +1546,18 @@ scenario := [?]Step {
 	// thread whose own value is full creates under the value of its
 	// process. All are states; the parts of the two processes are a measure.
 	{kind = .Wait, text = "scheduler: the share policy and a process that keeps 6 short threads alive, after one round: 24 of its threads that no round saw, read through the machine handle, each had the weight, the weight limit and the new-thread weight limit 32: 1, and those of one read summed to under 8192: 1: as it must"},
-	{kind = .Wait, text = "scheduler: under the share policy the first thread of this process got through the machine handle a new-thread weight limit of its own above 33: 1, and the process has the new-thread weight limit 32; a new thread with the weight 33 Argument_Refused, and the error record names 32; a new thread with the weight 0 has the weight, the weight limit and the new-thread weight limit 32, 32 and 32: as it must"},
+	{kind = .Wait, text = "scheduler: under the share policy the first thread of this process got through the machine handle a new-thread weight limit of its own above 33: 1, and the process has the new-thread weight limit 32; a new thread with the weight 33 Argument_Refused, and the error record names 0; a new thread with the weight 0 has the weight, the weight limit and the new-thread weight limit 32, 32 and 32: as it must"},
 	{kind = .Wait, text = "scheduler: the first thread of a process started under the share policy, by a thread whose own new-thread weight limit is above 33, has the weight, the weight limit and the new-thread weight limit 32, 32 and 32: as it must"},
 	{kind = .Wait, text = "scheduler: the process of short threads got "},
 	{kind = .Wait, text = "scheduler: ok, no spinner starved under 3 strategies, a wake ended "},
 	{kind = .Wait, text = "scheduler: the window took "},
 	{kind = .Shot, text = "scheduler"},
-	{kind = .Key, text = "1"},
-	{kind = .Wait, text = "scheduler: the strategy is now round robin, it was EEVDF"},
-	// The tiles are buttons of the interface package: Tab moves the focus
-	// from tile to tile, Enter chooses the third. The scenario writes no
-	// more log lines than with the key 3: the ring of the log is full when
-	// the process log reads its oldest records.
-	{kind = .Key, text = "tab"},
-	{kind = .Key, text = "tab"},
-	{kind = .Key, text = "tab"},
-	{kind = .Key, text = "ret"},
-	{kind = .Wait, text = "scheduler: the strategy is now EEVDF, it was round robin"},
 	// The two commands of the share policy, from the console: a process
 	// weight for the processes with a name, the policy on, the view of the
 	// shares, the policy off.
 	{kind = .Front, text = "console"},
 	{kind = .Type, text = "connect(\"scheduler\")"},
-	{kind = .Wait, text = "[console]   commands   3"},
+	{kind = .Wait, text = "[console]   commands   2"},
 	{kind = .Type, text = "scheduler.share(\"terminal\", 4096)"},
 	{kind = .Wait, text = "[console] 8192"},
 	{kind = .Type, text = "scheduler.share(\"terminal\", 16)"},

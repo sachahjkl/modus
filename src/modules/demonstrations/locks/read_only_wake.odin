@@ -9,10 +9,10 @@ import "modus:system"
 // A wake needs Write on its word. One memory object, mapped with Write and
 // a second time read-only: a thread waits on the word through the mapping
 // with Write; a wake of the same word through the read-only mapping is
-// refused with Bad_Address and its record (the word, found 1: the process
-// can read it), and the thread still waits; a wake through the mapping
-// with Write then wakes it. Each condition is a status, a record, a count
-// or a state that the kernel reports: no time but the hang bound.
+// refused with Argument_Refused and its compact error record, and the thread
+// still waits; a wake through the mapping with Write then wakes it. Each
+// condition is a status, a record, a count or a state that the kernel
+// reports: no time but the hang bound.
 read_only_waiter_word: ^u32
 read_only_waiter_ended: u32
 
@@ -56,7 +56,7 @@ read_only_wake_case :: proc "contextless" () {
 	}
 	_, refused_status = system.call_with_error(&record, .Word_Wake, u64(uintptr(readable)), system.WAKE_ALL)
 	still_waits = u64(waiting(waiter) && intrinsics.atomic_load(&read_only_waiter_ended) == 0)
-	record_right := record.kind == i64(errors.Kind.Bad_Address) && record.value == i64(uintptr(readable)) && record.found == 1
+	record_right := record.kind == i64(errors.Kind.Refused) && record.unit == i64(errors.Unit.Kernel_Status) && record.operation == i64(op.Operation.Word_Wake) && record.found == i64(call_outcome.Call_Outcome.Argument_Refused)
 	woken = system.word_wake(read_only_waiter_word, system.WAKE_ALL)
 	right = refused_status == .Argument_Refused && record_right && still_waits == 1 && woken == 1
 }

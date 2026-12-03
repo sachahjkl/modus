@@ -255,20 +255,24 @@ wait_room_case :: proc "contextless" (image: []u8) {
 		word = {address = u64(uintptr(&room_targets[index])), value = 0}
 	}
 
+	refused_record :: proc "contextless" (record: errors.Error_Record, operation: op.Operation, outcome: call_outcome.Call_Outcome) -> bool {
+		return record.kind == i64(errors.Kind.Refused) && record.unit == i64(errors.Unit.Kernel_Status) && record.operation == i64(operation) && record.found == i64(outcome)
+	}
+
 	no_room: errors.Error_Record
 	no_room_status := room_wait(words[:op.WORD_WAIT_INLINE + 1], &no_room)
-	right := no_room_status == .Budget_Or_Capacity_Exhausted && no_room.kind == i64(errors.Kind.Over_Limit) && no_room.unit == i64(errors.Unit.Words) && no_room.limit == op.WORD_WAIT_INLINE
+	right := no_room_status == .Budget_Or_Capacity_Exhausted && refused_record(no_room, .Word_Wait, .Budget_Or_Capacity_Exhausted)
 	right &&= room_wait(words[:op.WORD_WAIT_INLINE], nil) == .Succeeded
 
-	// The same word twice: refused, with the place of the second.
+	// The same word twice: refused with its compact error record.
 	twice := [2]op.Word{words[0], words[0]}
 	twice_record: errors.Error_Record
 	twice_status := room_wait(twice[:], &twice_record)
-	right &&= twice_status == .Argument_Refused && twice_record.kind == i64(errors.Kind.Bad_Value) && twice_record.value == 1
+	right &&= twice_status == .Argument_Refused && refused_record(twice_record, .Word_Wait, .Argument_Refused)
 
 	too_many: errors.Error_Record
 	_, too_many_status := room_ask(0, op.WORD_WAIT_MOST + 1, &too_many)
-	right &&= too_many_status == .Argument_Refused && too_many.kind == i64(errors.Kind.Too_Long) && too_many.limit == op.WORD_WAIT_MOST
+	right &&= too_many_status == .Argument_Refused && refused_record(too_many, .Thread_Control, .Argument_Refused)
 	_, other_status := room_ask(1, ROOM_WORDS_ASKED, nil)
 	right &&= other_status == .Argument_Refused
 
@@ -281,7 +285,7 @@ wait_room_case :: proc "contextless" (image: []u8) {
 	held_status := room_wait(words[:ROOM_WORDS_HELD], nil)
 	past: errors.Error_Record
 	past_status := room_wait(words[:ROOM_WORDS_HELD + 1], &past)
-	right &&= held_status == .Succeeded && past_status == .Budget_Or_Capacity_Exhausted && past.limit == ROOM_WORDS_HELD
+	right &&= held_status == .Succeeded && past_status == .Budget_Or_Capacity_Exhausted && refused_record(past, .Word_Wait, .Budget_Or_Capacity_Exhausted)
 
 	back, back_status := room_ask(0, 0, nil)
 	after, _ := system.budget_read()

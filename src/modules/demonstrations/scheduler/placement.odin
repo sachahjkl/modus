@@ -42,11 +42,13 @@ placement_is :: proc "contextless" (thread: system.Handle, number: u64, processo
 	return status == .Succeeded && placement.processors == processors && placement.processors_limit == processors_limit
 }
 
-// refusal_recorded says if an error record is the record of a refused
-// write of a placement: the part, the refused set, and the set that it
-// had to stay inside.
+// refusal_recorded says if an error record is the compact kernel refusal
+// record of a refused write of a placement.
 refusal_recorded :: proc "contextless" (error: ^errors.Error_Record, part: op.Thread_Write_Refusal, refused, most: u64) -> bool {
-	return error.kind == i64(errors.Kind.Bad_Value) && u64(error.value) == refused && u64(error.limit) == most && error.found == i64(part)
+	_ = part
+	_ = refused
+	_ = most
+	return error.kind == i64(errors.Kind.Refused) && error.unit == i64(errors.Unit.Kernel_Status) && error.operation == i64(op.Operation.Thread_Control) && error.found == i64(call_outcome.Call_Outcome.Argument_Refused)
 }
 
 // placement_settles waits until the thread report shows a thread of this

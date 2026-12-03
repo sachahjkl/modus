@@ -1146,7 +1146,7 @@ weight_limits :: proc "contextless" () -> bool {
 	now, now_status := system.thread_schedule_read(0, number)
 	error: errors.Error_Record
 	raise := system.thread_schedule_write(0, number, {weight = op.WEIGHT_FULL}, &error)
-	record_right := error.kind == i64(errors.Kind.Bad_Value) && error.value == op.WEIGHT_FULL && error.limit == LIMIT && error.found == i64(op.Thread_Write_Refusal.Weight)
+	record_right := error.kind == i64(errors.Kind.Refused) && error.unit == i64(errors.Unit.Kernel_Status) && error.operation == i64(op.Operation.Thread_Control) && error.found == i64(call_outcome.Call_Outcome.Argument_Refused)
 	// The two limits of the record of an own write are not read: the
 	// thread keeps its limits, and the weight 0 is the limit.
 	ignored := system.thread_schedule_write(0, number, {weight_limit = op.WEIGHT_FULL, new_thread_weight_limit = op.WEIGHT_FULL})

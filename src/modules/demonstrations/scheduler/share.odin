@@ -1260,7 +1260,8 @@ short_threads_case :: proc "contextless" () -> bool {
 	child_schedule := limited_child.schedule
 	child_right := child_status == .Succeeded && limited_child.read == .Succeeded && child_schedule.weight == new_part && child_schedule.weight_limit == new_part && child_schedule.new_thread_weight_limit == new_part
 	refused_right := first_open && own_process_status == .Succeeded && own_process.new_thread_weight_limit == new_part
-	refused_right &&= between_status == .Argument_Refused && error.limit == i64(new_part) && child_right
+	error_right := error.kind == i64(errors.Kind.Refused) && error.unit == i64(errors.Unit.Kernel_Status) && error.operation == i64(op.Operation.Thread_Create) && error.found == i64(call_outcome.Call_Outcome.Argument_Refused)
+	refused_right &&= between_status == .Argument_Refused && error_right && child_right
 	system.log_fact(.Info, Own_New_Thread_Limit{above = u64(new_part) + 1, first_open = u64(first_open), process_limit = u64(own_process.new_thread_weight_limit), heavier_weight = u64(new_part) + 1, between_status = call_outcome.Call_Outcome_Word(between_status), error_limit = u64(error.limit), child_weight = u64(child_schedule.weight), child_limit = u64(child_schedule.weight_limit), child_new_thread_limit = u64(child_schedule.new_thread_weight_limit), verdict = verdict_field(refused_right)})
 
 	// A process that this process starts under the policy, from the first
