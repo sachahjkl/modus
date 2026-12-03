@@ -243,16 +243,17 @@ enumeration_read :: proc(content, file, enumeration: string) -> (members: []Enum
 }
 
 // names_table_read reads a table of texts of an enumeration. The form:
-//   a line "<table> := [<Enumeration>]string {" at the start of a line;
+//   a line "<table> := [<Enumeration>]string {" or "<table> := #sparse [<Enumeration>]string {" at the start of a line;
 //   one line ".<Name> = \"<text>\"," for each member;
 //   a line "}" at the start of a line ends it.
 names_table_read :: proc(content, file, table: string) -> (names: map[string]string, problem: string) {
 	lines := lines_of_text(content)
 	start := strings.concatenate({table, " := ["}, context.temp_allocator)
+	sparse_start := strings.concatenate({table, " := #sparse ["}, context.temp_allocator)
 	names = make(map[string]string, context.temp_allocator)
 	first := -1
 	for line, index in lines {
-		if strings.has_prefix(line, start) && strings.has_suffix(line, "{") {
+		if (strings.has_prefix(line, start) || strings.has_prefix(line, sparse_start)) && strings.has_suffix(line, "{") {
 			first = index + 1
 			break
 		}
