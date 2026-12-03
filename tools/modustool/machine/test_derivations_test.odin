@@ -389,6 +389,7 @@ dropped_file_readers := [?]string {
 	"boot_volume_record_write",
 	"boot_volumes_build",
 	"boot_volumes_kept",
+	"formula_module_install",
 	"module_compile",
 	"module_compile_command",
 	"module_cache_store",

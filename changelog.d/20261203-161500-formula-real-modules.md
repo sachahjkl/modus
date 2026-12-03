@@ -1,0 +1,3 @@
+type: Added
+
+**Real Modus modules compiled with Formula (`--formula-modules`)**: `modustool build --formula-modules` (or `--formula-modules=<comma-list>`) compiles real `src/modules/` packages (`math`, `calendar`, `calendar_fixed`, `calendar_changed`, `ghostty_vt`, `test_callee`, `test_caller`, `lonely`) directly into validated `.module` binaries with Formula (`formula:module_image` and translated `modus:contract/module_file_writer`) without Odin or LLVM, logs compile time and size comparisons, and `modustool test formula_modules` boots and executes them live inside Modus under QEMU from a Formula-built `BOOTX64.EFI`.

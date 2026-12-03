@@ -179,6 +179,25 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 	// The folder that every module process writes under exists before the
 	// first process starts.
 	foundation.make_folder(foundation.module_build_folder) or_return
+	formula_toolchain: Formula_Toolchain
+	formula_built_count := 0
+	formula_total_time: time.Duration
+	formula_total_bytes := 0
+	formula_odin_bytes := 0
+	formula_compared := 0
+	if len(build_formula_modules) > 0 {
+		if problem := formula_modules_validate(build_formula_modules); problem != "" {
+			fmt.eprintfln("modustool: %s", problem)
+			return false
+		}
+		problem: string
+		formula_toolchain, problem = formula_toolchain_find()
+		if problem != "" {
+			fmt.eprintfln("modustool: %s: %s", BUILD_FORMULA_MODULES_FLAG, problem)
+			return false
+		}
+		formula_boot_prepare(formula_toolchain) or_return
+	}
 	// The modules whose steps of this build are done, kept and cached ones too.
 	done_count := 0
 	highest := 0
@@ -188,6 +207,7 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 	for level_number in 0 ..= highest {
 		// What the build does with each module of the level.
 		checks_started := time.tick_now()
+		formula_indexes := make([dynamic]int, context.temp_allocator)
 		compile_indexes := make([dynamic]int, context.temp_allocator)
 		convert_indexes := make([dynamic]int, context.temp_allocator)
 		convert_steps := make([dynamic]Module_Step, context.temp_allocator)
@@ -195,21 +215,30 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 			if level != level_number || !module_filter_allows(module_filter, index) {
 				continue
 			}
-			step, reason := module_step_of_build(foundation.module_descriptions()[index])
+			desc := foundation.module_descriptions()[index]
+			if formula_module_selected(desc.name) {
+				built_count += 1
+				append(&formula_indexes, index)
+				if built_count + converted_count <= BUILT_MODULE_NAMES_MOST {
+					fmt.sbprintf(&step_names, "%s%s (formula)", built_count + converted_count > 1 ? ", " : "", desc.name)
+				}
+				continue
+			}
+			step, reason := module_step_of_build(desc)
 			switch step {
 			case .Kept:
 				kept_count += 1
 				done_count += 1
 				continue
 			case .Converted:
-				if module_cache_restore(foundation.module_descriptions()[index]) {
+				if module_cache_restore(desc) {
 					cached_count += 1
 					done_count += 1
 					continue
 				}
 				converted_count += 1
 			case .Built:
-				if module_cache_restore(foundation.module_descriptions()[index]) {
+				if module_cache_restore(desc) {
 					cached_count += 1
 					done_count += 1
 					continue
@@ -220,10 +249,28 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 			append(&convert_indexes, index)
 			append(&convert_steps, step)
 			if built_count + converted_count <= BUILT_MODULE_NAMES_MOST {
-				fmt.sbprintf(&step_names, "%s%s (%s: %s)", built_count + converted_count > 1 ? ", " : "", foundation.module_descriptions()[index].name, step == .Built ? "built" : "converted", reason)
+				fmt.sbprintf(&step_names, "%s%s (%s: %s)", built_count + converted_count > 1 ? ", " : "", desc.name, step == .Built ? "built" : "converted", reason)
 			}
 		}
 		build_measure.record_checks += time.tick_since(checks_started)
+		formula_ok := true
+		for index in formula_indexes {
+			desc := foundation.module_descriptions()[index]
+			res, built := formula_module_install(formula_toolchain, desc, release = true)
+			if !built {
+				fmt.eprintfln("modustool: the Formula build of %s failed", desc.name)
+				formula_ok = false
+				continue
+			}
+			done_count += 1
+			formula_built_count += 1
+			formula_total_time += res.compile_time
+			formula_total_bytes += len(res.module_bytes)
+			if res.odin_bytes > 0 {
+				formula_odin_bytes += res.odin_bytes
+				formula_compared += 1
+			}
+		}
 		step_started := time.tick_now()
 		_, compiled := module_step_host_processes_run(tool_path, compile_indexes[:], MODULE_STEP_COMPILE, host_processes)
 		build_measure.module_compile_steps += time.tick_since(step_started)
@@ -250,9 +297,27 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 			}
 		}
 		build_measure.record_writes += time.tick_since(writes_started)
-		if !compiled || !converted {
+		if !formula_ok || !compiled || !converted {
 			fmt.eprintfln("modustool: %d of %d modules are not built, because a step of a module failed", target_count - done_count, target_count)
 			return false
+		}
+	}
+	if formula_built_count > 0 {
+		if formula_compared == formula_built_count {
+			fmt.printfln(
+				"modustool: formula modules summary: %d real modules compiled with Formula in %.1f ms (%d bytes vs Odin/LLVM %d bytes)",
+				formula_built_count,
+				time.duration_milliseconds(formula_total_time),
+				formula_total_bytes,
+				formula_odin_bytes,
+			)
+		} else {
+			fmt.printfln(
+				"modustool: formula modules summary: %d real modules compiled with Formula in %.1f ms (%d bytes)",
+				formula_built_count,
+				time.duration_milliseconds(formula_total_time),
+				formula_total_bytes,
+			)
 		}
 	}
 	build_measure.modules_built += built_count

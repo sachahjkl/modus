@@ -976,28 +976,18 @@ Host_Module :: struct {
 // loader code that the system uses (package module). imports are the loaded
 // modules of the import table, in order.
 load_on_host :: proc(name: string, imports: []Host_Module) -> (loaded: Host_Module, ok: bool) {
+	file := foundation.read_file(foundation.module_path(name)) or_return
+	return load_module_bytes_on_host(name, file, imports)
+}
+
+// host_module_map_and_bind maps, rebases, binds, and protects a validated
+// module file inside the host process address space.
+host_module_map_and_bind :: proc(name: string, file: []u8, head: module.Header, bound: []module.Bound_Import) -> (loaded: Host_Module, ok: bool) {
 	fail :: proc(name: string, format: string, args: ..any) -> (Host_Module, bool) {
 		fmt.eprintf("modustool: load %s: ", name)
 		fmt.eprintfln(format, ..args)
 		return {}, false
 	}
-	file := foundation.read_file(foundation.module_path(name)) or_return
-	if error := module.validate(file); error != .None {
-		return fail(name, "%v", error)
-	}
-	head, _ := module.header(file)
-	if int(module.count(file, .Imports)) != len(imports) + 1 {
-		return fail(name, "the module has %d imports; %d were given", module.count(file, .Imports) - 1, len(imports))
-	}
-	bound := make([dynamic]module.Bound_Import, context.temp_allocator)
-	for item, index in imports {
-		record, _ := module.record(file, .Imports, u32(index + 1), module.Import)
-		if record.hash != blake3.hash(item.file) {
-			return fail(name, "import %d does not have the hash that the module names", index + 1)
-		}
-		append(&bound, module.Bound_Import{file = item.file, base = uintptr(raw_data(item.memory))})
-	}
-
 	address, map_error := linux.mmap(0, uint(head.memory_size), {.READ, .WRITE}, {.PRIVATE, .ANONYMOUS})
 	if map_error != .NONE {
 		return fail(name, "cannot reserve %d bytes: %v", head.memory_size, map_error)
@@ -1007,7 +997,7 @@ load_on_host :: proc(name: string, imports: []Host_Module) -> (loaded: Host_Modu
 	if error := module.rebase(file, memory, uintptr(address)); error != .None {
 		return fail(name, "rebase: %v", error)
 	}
-	if error: module.Load_Error; !module.bind(file, memory, bound[:], &error) {
+	if error: module.Load_Error; !module.bind(file, memory, bound, &error) {
 		return fail(name, "bind: %v of import slot %d", error.stage, error.import_slot)
 	}
 	// Each loader writes the hash of the module at its own-hash place.
@@ -1257,20 +1247,22 @@ build_system :: proc(needed_volumes: []string, filter_modules := false, extra_mo
 
 // The parsed arguments of `modustool build`.
 Build_Command_Options :: struct {
-	whole:          bool,
-	optimization:   Optimization_Mode,
-	formula_boot:   bool,   // Build BOOTX64.EFI with Formula instead of Odin, NASM, and lld-link.
-	cache_folder:   string, // "": use MODUS_BUILD_CACHE if set (except in whole builds).
-	volume_path:    string, // "": every boot volume.
-	host_processes: int,    // 0: default (processor count).
+	whole:                bool,
+	optimization:         Optimization_Mode,
+	formula_boot:         bool,   // Build BOOTX64.EFI with Formula instead of Odin, NASM, and lld-link.
+	formula_modules_spec: string, // Comma-separated real Modus modules compiled with Formula ("" = none).
+	cache_folder:         string, // "": use MODUS_BUILD_CACHE if set (except in whole builds).
+	volume_path:          string, // "": every boot volume.
+	host_processes:       int,    // 0: default (processor count).
 }
 
-BUILD_COMMAND_USAGE :: "build [whole] [--fast] [--formula-boot] [--cache <dir>] [volume_name] [host_processes]"
+BUILD_COMMAND_USAGE :: "build [whole] [--fast] [--formula-boot] [--formula-modules[=<list>]] [--cache <dir>] [volume_name] [host_processes]"
 
 // build_arguments_parse parses the arguments of `modustool build`. It refuses
 // duplicate options, unknown flags, non-positive process counts, unknown
 // volume names, and `--cache` combined with `whole` before any build starts.
 build_arguments_parse :: proc(args: []string) -> (options: Build_Command_Options, problem: string) {
+	has_formula_modules := false
 	for index := 0; index < len(args); index += 1 {
 		argument := args[index]
 		switch {
@@ -1289,6 +1281,16 @@ build_arguments_parse :: proc(args: []string) -> (options: Build_Command_Options
 				return {}, "build: `--formula-boot` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
 			}
 			options.formula_boot = true
+		case argument == BUILD_FORMULA_MODULES_FLAG || strings.has_prefix(argument, BUILD_FORMULA_MODULES_PREFIX):
+			if has_formula_modules {
+				return {}, "build: `--formula-modules` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
+			}
+			selected, parse_problem := formula_modules_selection_parse(argument)
+			if parse_problem != "" {
+				return {}, parse_problem
+			}
+			options.formula_modules_spec = strings.join(selected, ",", context.temp_allocator)
+			has_formula_modules = true
 		case argument == BUILD_CACHE_FLAG:
 			if options.cache_folder != "" {
 				return {}, "build: `--cache` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
@@ -1341,6 +1343,7 @@ run_build :: proc(args: []string) -> int {
 	build_whole = options.whole
 	build_optimization_mode = options.optimization
 	build_formula_boot = options.formula_boot
+	build_formula_modules = options.formula_modules_spec != "" ? strings.split(options.formula_modules_spec, ",", context.temp_allocator) : nil
 	build_cache_folder_set(options.whole ? "" : build_cache_resolve(options.cache_folder))
 	if options.host_processes > 0 {
 		module_build_host_processes = options.host_processes
