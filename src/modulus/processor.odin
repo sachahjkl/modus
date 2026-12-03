@@ -2,7 +2,6 @@ package kernel
 
 import "base:intrinsics"
 import op "modus:contract/operation"
-import "modus:contract/value_kinds"
 import "modulus:extended_switch"
 import "modulus:stolen_time"
 
@@ -206,14 +205,8 @@ Processor :: struct {
 	// Records too large for the kernel stack, for the operation that runs on
 	// this processor.
 	log_text:       [op.LOG_TEXT_BYTES_MOST]u8,
-	log_runs:       [op.LOG_CALL_RUN_LIMIT]value_kinds.Value_Run_In_Call,
-	// The copy of an own log ring that Log_Read makes under the log lock,
-	// then gives to the caller after the lock: a copy to memory of a
-	// process never lengthens the hold of the one log lock.
-	own_log_copy:   [op.OWN_LOG_RECORD_CAPACITY]op.Log_Record,
 	boot_report:    op.Boot_Report,
 	mapping_report: op.Mapping_Report,
-	module_report:  op.Module_Report,
 	// The reports of a developer tool (report.odin): built here under the
 	// locks, then copied to the caller with no lock of another process.
 	process_mapping_report: op.Process_Mapping_Report,

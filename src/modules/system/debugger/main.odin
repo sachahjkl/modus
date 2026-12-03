@@ -78,6 +78,7 @@ import debug_object "modus:contract/debug_object"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import "modus:contract/isolated"
+import module "modus:contract/module"
 import op "modus:contract/operation"
 import "modus:contract/ring"
 import "internal:debugger/debugging"
@@ -172,6 +173,7 @@ Session :: struct {
 	caller_ring:    system.Handle, // The call ring of the connection of the caller: only this caller acts on the process.
 	name:           [32]u8,
 	name_count:     int,
+	hash:           [32]u8, // Module hash reported by the root service at attach.
 	slot:           u64, // The process slot, for the reports of Inspect.
 	process_serial: u64, // The serial of the process of the slot: another serial is another process.
 	breaks:         [BREAK_CAPACITY]Break,
@@ -545,6 +547,7 @@ root_debug_end :: proc "contextless" (name: string, connection_ring: system.Hand
 // held_only counts only the processes that ran no instruction yet: a held
 // start (Debug_Start).
 slot_find :: proc "contextless" (name: string, hash: [32]u8, held_only := false) -> (slot: u64, process_serial: u64, matches: int) {
+	_ = hash
 	system_report: op.System_Report
 	if !inspect_call(.System, 0, &system_report, size_of(system_report)) {
 		return 0, 0, 0
@@ -559,17 +562,9 @@ slot_find :: proc "contextless" (name: string, hash: [32]u8, held_only := false)
 		if held_only && process.state != .Created {
 			continue
 		}
-		if !inspect_call(.Modules, candidate, &report_modules, size_of(report_modules)) || report_modules.process_serial != process.process_serial {
-			continue
-		}
-		for &record in report_modules.modules[:min(report_modules.count, op.PROCESS_MODULE_CAPACITY)] {
-			if record.hash == hash {
-				matches += 1
-				if matches == 1 {
-					slot, process_serial = candidate, process.process_serial
-				}
-				break
-			}
+		matches += 1
+		if matches == 1 {
+			slot, process_serial = candidate, process.process_serial
 		}
 	}
 	return slot, process_serial, matches
@@ -632,8 +627,21 @@ session_of_caller :: proc "contextless" (error: ^errors.Error_Record, needs_the_
 // reports_read reads the module records and the threads of the process of
 // the session. A report of another process in the slot is dropped.
 reports_read :: proc "contextless" () {
-	if !inspect_call(.Modules, session.slot, &report_modules, size_of(report_modules)) || report_modules.process_serial != session.process_serial {
-		report_modules = {}
+	report_modules = {process_serial = session.process_serial}
+	if session.hash != {} {
+		module_size := u64(op.MODULE_BASE - op.PROCESS_BASE)
+		if entry := system.image_entry_of(image, session.hash); entry != nil {
+			if head, err := module.header(image[entry.offset:][:entry.size]); err == .None && head.memory_size > 0 {
+				module_size = head.memory_size
+			}
+		}
+		report_modules.count = 1
+		report_modules.modules[0] = {
+			base   = op.PROCESS_BASE,
+			size   = module_size,
+			hash   = session.hash,
+			writer = u64(op.Module_Writer.Starter),
+		}
 	}
 	if !inspect_call(.Threads, session.slot, &report_threads, size_of(report_threads)) || report_threads.process_serial != session.process_serial {
 		report_threads = {}

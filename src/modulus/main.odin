@@ -250,9 +250,6 @@ root_start :: proc "contextless" (boot: ^info.Boot_Info) {
 	process := &processes[index]
 	taken := process_lock(index)
 	defer process_unlock(index, taken)
-	// The kernel is the starter of the root service: the record is of the
-	// writer Starter, which the root service cannot change.
-	process_module(process, {base = op.PROCESS_BASE, size = head.memory_size, hash = hash}, by_the_process = false)
 	if module.count(file, .Imports) > 1 || module.rebase_range(file, nil, op.PROCESS_BASE, 0, 0) != .None {
 		fail("the module cannot be loaded")
 	}
@@ -303,8 +300,8 @@ root_start :: proc "contextless" (boot: ^info.Boot_Info) {
 	record.handles[op.CONTEXT_BUDGET] = handle_insert(process, {kind = .Budget, rights = RIGHTS_BUDGET, object = ROOT_BUDGET})
 	record.handles[op.CONTEXT_LOG] = handle_insert(process, {kind = .Log, rights = RIGHTS_LOG})
 	if log_head != nil {
-		log_region = region_device(physical_of(log_head), op.LOG_PAGES)
-		record.handles[op.ROOT_LOG_RECORDS] = handle_insert(process, {kind = .Memory, rights = {.Give, .Read}, object = log_region})
+		log_mem := region_device(physical_of(log_head), op.LOG_PAGES)
+		record.handles[op.ROOT_LOG_RECORDS] = handle_insert(process, {kind = .Memory, rights = {.Give, .Read}, object = log_mem})
 	}
 	record.handles[op.ROOT_MACHINE] = handle_insert(process, {kind = .Machine, rights = RIGHTS_MACHINE})
 	framebuffer := boot.framebuffer

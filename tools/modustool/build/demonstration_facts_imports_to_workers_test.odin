@@ -126,13 +126,7 @@ the_facts_of_imports_and_interface_elements_write_the_lines_of_before :: proc(t:
 	if !imports_ok || !elements_ok {
 		return
 	}
-	writers := [3]string{"process", "starter", "not found"}
 	for count in DEMONSTRATION_EDGE_COUNTS {
-		other := max(u64) - count
-		facts_expect_line(t, fact_test_render(t, imports, "imports", "Module_Writer_Unknown", {{"base", count}, {"writer_word", other}}), line_of_before("imports: the module record at ", count, " has the writer word ", other, ", which names no writer"))
-		for writer in writers {
-			facts_expect_line(t, fact_test_render(t, imports, "imports", "Root_Service_Module_Record", {{"refused", count}, {"changes", other}, {"process_writer", writer}, {"own_writer", "process"}}), line_of_before("imports: the module record of the root service: ", count, " of ", other, " changes refused with Starter_Module, writer ", writer, "; calendar, loaded by this process: writer ", "process"))
-		}
 		facts_expect_line(t, fact_test_render(t, imports, "imports", "Cases_Passed", {{"cases", count}}), line_of_before("imports: ok, ", count, " cases"))
 		facts_expect_line(t, fact_test_render(t, elements, "interface_elements", "Button_Pressed", {{"presses", count}}), line_of_before("interface_elements: the button was pressed ", count, " times"))
 	}
@@ -456,9 +450,6 @@ the_facts_of_scheduler_write_the_lines_of_before :: proc(t: ^testing.T) {
 			facts_expect_line(t, render(t, file, "Started_Process_Weights", {{"above", count}, {"weight", other}, {"limit", count}, {"thread_limit", other}, {"verdict", verdict}}), line_of_before("scheduler: the first thread of a process started under the share policy, by a thread whose own new-thread weight limit is above ", count, ", has the weight, the weight limit and the new-thread weight limit ", other, ", ", count, " and ", other, ": ", verdict))
 		}
 	}
-	for name in ([1]string{"EEVDF"}) {
-		facts_expect_line(t, render(t, file, "Strategy_Changed", {{"strategy", name}, {"previous_strategy", name}}), line_of_before("scheduler: the strategy is now ", name, ", it was ", name))
-	}
 	for status in call_outcome.Call_Outcome {
 		facts_expect_line(t, render(t, file, "Share_Policy_Thread_Not_Started", {{"status", u64(status)}}), line_of_before("scheduler: the thread of the share policy did not start: ", call_outcome.CALL_OUTCOME_NAMES[status]))
 	}
@@ -470,7 +461,6 @@ the_facts_of_scheduler_write_the_lines_of_before :: proc(t: ^testing.T) {
 		other := max(u64) - count
 		facts_expect_line(t, render(t, file, "Lag_Not_Checked", {{"processors", count}}), line_of_before("scheduler: the lag of a held spinner is not checked on a machine with ", count, " processors or more: each spinner can be alone in its queue"))
 		facts_expect_line(t, render(t, file, "Lag_Measured", {{"rounds", count}, {"owing", other}, {"owed", count}, {"largest", other}}), line_of_before("scheduler: in ", count, " rounds the kernel reported the held spinner with a lag below 0 ", other, " times and above 0 ", count, " times; the lowest lag was minus ", other, " weighted cycles (measures)"))
-		facts_expect_line(t, render(t, file, "Eevdf_Wakes_Compared", {{"ratio", count}}), line_of_before("scheduler: EEVDF woke ", count, " times as often as round robin (a measure)"))
 		facts_expect_line(t, render(t, file, "Strategies_Passed", {{"eevdf_stints", count}, {"changes", other}}), line_of_before("scheduler: ok, no spinner starved under 3 strategies, a wake ended ", count, " stints under EEVDF and 0 under round robin, the weights ordered the shares, each thread ran after ", other, " changes, 0 wakes lost, a change needs the right Schedule"))
 		facts_expect_line(t, render(t, file, "Refused_Placement_Not_Checked", {{"processors", count}}), line_of_before("scheduler: the refused writes of a placement are not checked on a machine with ", count, " processors: the case needs a processor that the thread does not have, and a processor that the machine does not have"))
 		facts_expect_line(t, render(t, file, "Placement_Limit_Not_Checked", {{"processors", count}}), line_of_before("scheduler: the limit of a placement is not checked on a machine with ", count, " processors: the case needs a limit of two processors and a processor outside it"))
@@ -620,11 +610,6 @@ the_facts_with_no_value_of_the_demonstrations_write_the_lines_of_before :: proc(
 		{"interface_font", "Script_Fonts_Not_Mapped", "interface_font: no script font set is mapped: the line of Hebrew, Arabic, Thai, Devanagari, the ideographs and an emoji draws the replacement glyph"},
 		{"interface_through_module", "Draw_Tables_Equal", "interface_through_module: ok, the two draw tables are equal"},
 		{"interface_through_module", "Draw_Tables_Differ", "interface_through_module: wrong: the two draw tables differ"},
-		{"kernel_events", "Faulter_Not_Started", "kernel_events: the child that faults did not start: the cases 3 to 8 do not run"},
-		{"kernel_events", "Table_Given", "kernel_events: the table is given; waiting for the revocation of the grant machine"},
-		{"kernel_events", "No_Random_Seed", "kernel_events: no random seed in the context"},
-		{"kernel_events", "No_Boot_Image", "kernel_events: no boot image"},
-		{"kernel_events", "Load_Child_Not_Started", "kernel_events: the load child did not start: the cases 3 to 12 do not run"},
 		{"life", "Running", "life: ok"},
 		{"locks", "No_Random_Seed", "locks: no random seed in the context"},
 		{"locks", "No_Boot_Image_Or_Memory", "locks: no boot image or no memory"},
@@ -809,14 +794,13 @@ the_measures_of_the_demonstrations_write_their_decimals :: proc(t: ^testing.T) {
 // its number, a long line as several facts.
 @(test)
 the_facts_of_the_demonstrations_with_statuses_and_addresses_write_their_lines :: proc(t: ^testing.T) {
-	events, events_ok := facts_file_of_demonstration(t, "kernel_events")
 	locks, locks_ok := facts_file_of_demonstration(t, "locks")
 	quic, quic_ok := facts_file_of_demonstration(t, "quic_echo")
 	return_fault, return_fault_ok := facts_file_of_demonstration(t, "return_fault")
 	rights, rights_ok := facts_file_of_demonstration(t, "rights")
 	server, server_ok := facts_file_of_demonstration(t, "server")
 	tone, tone_ok := facts_file_of_demonstration(t, "tone")
-	if !events_ok || !locks_ok || !quic_ok || !return_fault_ok || !rights_ok || !server_ok || !tone_ok {
+	if !locks_ok || !quic_ok || !return_fault_ok || !rights_ok || !server_ok || !tone_ok {
 		return
 	}
 	addresses := [3]u64{0, 0xffff_8000_0000_1000, max(u64)}
@@ -826,42 +810,24 @@ the_facts_of_the_demonstrations_with_statuses_and_addresses_write_their_lines ::
 		for verdict in DEMONSTRATION_VERDICTS {
 			for cause in op.Stop_Cause {
 				for outcome in op.Stop_Outcome {
-					facts_expect_line(t, fact_test_render(t, events, "kernel_events", "Fault_Once_Stopped", {{"records", u64(1)}, {"vector", u64(14)}, {"address", address}, {"cause", u64(cause)}, {"outcome", u64(outcome)}, {"verdict", verdict}}), line_of_before("kernel_events: a child that faults once: ", u64(1), " record of a fault that stopped it, vector ", u64(14), ", address ", hex, ", stopped: ", op.STOP_CAUSE_TEXTS[cause], ", ", op.STOP_OUTCOME_TEXTS[outcome], ": ", verdict))
 					for name in case_names {
 						facts_expect_line(t, fact_test_render(t, return_fault, "return_fault", "Child_Stopped_Itself", {{"address", address}, {"cause", u64(cause)}, {"outcome", u64(outcome)}, {"case_name", name}, {"verdict", verdict}}), line_of_before("return_fault: ", name, ": the child stopped: ", op.STOP_CAUSE_TEXTS[cause], ", ", op.STOP_OUTCOME_TEXTS[outcome], ", the address ", hex, ": ", verdict))
 					}
 				}
-				facts_expect_line(t, fact_test_render(t, events, "kernel_events", "Fault_Once_Stopped_Without_Outcome", {{"records", max(u64)}, {"vector", u64(0)}, {"address", address}, {"cause", u64(cause)}, {"verdict", verdict}}), line_of_before("kernel_events: a child that faults once: ", max(u64), " record of a fault that stopped it, vector ", u64(0), ", address ", hex, ", stopped: ", op.STOP_CAUSE_TEXTS[cause], ": ", verdict))
 				for name in case_names {
 					facts_expect_line(t, fact_test_render(t, return_fault, "return_fault", "Child_Stopped_On_Fault", {{"address", address}, {"vector", max(u64)}, {"cause", u64(cause)}, {"case_name", name}, {"verdict", verdict}}), line_of_before("return_fault: ", name, ": the child stopped: ", op.STOP_CAUSE_TEXTS[cause], ", vector ", max(u64), ", the address ", hex, ": ", verdict))
 					facts_expect_line(t, fact_test_render(t, return_fault, "return_fault", "Child_Stopped", {{"address", address}, {"cause", u64(cause)}, {"case_name", name}, {"verdict", verdict}}), line_of_before("return_fault: ", name, ": the child stopped: ", op.STOP_CAUSE_TEXTS[cause], ", the address ", hex, ": ", verdict))
 				}
 			}
-			for count in DEMONSTRATION_EDGE_COUNTS {
-				facts_expect_line(t, fact_test_render(t, events, "kernel_events", "Fault_Address_In_A_Record", {{"page_faults", count}, {"with_address", max(u64) - count}, {"address", address}, {"verdict", verdict}}), line_of_before("kernel_events: the address of a fault: a rule for every process: ", count, " page faults, ", max(u64) - count, " with an address; a rule that names the child: its first use at ", hex, " is in a record: ", verdict))
-				facts_expect_line(t, fact_test_render(t, events, "kernel_events", "Fault_Address_In_No_Record", {{"page_faults", count}, {"with_address", max(u64) - count}, {"address", address}, {"verdict", verdict}}), line_of_before("kernel_events: the address of a fault: a rule for every process: ", count, " page faults, ", max(u64) - count, " with an address; a rule that names the child: its first use at ", hex, " is in no record: ", verdict))
-			}
 		}
 		for count in DEMONSTRATION_EDGE_COUNTS {
-			facts_expect_line(t, fact_test_render(t, events, "kernel_events", "Record_After_End", {{"end", count}, {"offset", address}}), line_of_before("kernel_events: 1000 gives and ends under load: WRONG: after the end ", count, ", the word at the offset ", hex, " of the memory object of the rings changed: a record written after the end"))
 			for time in DEMONSTRATION_EDGE_TIMES {
 				facts_expect_line(t, fact_test_render(t, server, "server", "Sink_Received", {{"body_size", time}, {"body_hash", address}, {"rate", count}}), line_of_before("server: received /sink: ", time, " bytes, fnv1a64 ", hex, ", ", count, " MB/s"))
 			}
 		}
 	}
-	// The cost line of kernel_events is one fact for each rule.
 	for count in DEMONSTRATION_EDGE_COUNTS {
 		other := max(u64) - count
-		for time in DEMONSTRATION_EDGE_TIMES {
-			head :: "kernel_events: kernel entries in one second of the load child (its own count and time): "
-			facts_expect_line(t, fact_test_render(t, events, "kernel_events", "Cost_Without_Rule", {{"rate", count}, {"operations", other}, {"elapsed", time}}), line_of_before(head, "no rule ", count, " (", other, " operations in ", time, " ns)"))
-			counted := []Fact_Test_Field{{"rate", count}, {"operations", other}, {"elapsed", time}, {"records", count}, {"lost", other}}
-			facts_expect_line(t, fact_test_render(t, events, "kernel_events", "Cost_Rule_Of_Another_Process", counted), line_of_before(head, "a rule that names another process ", count, " (", other, " operations in ", time, " ns; ", count, " records + ", other, " lost, of 0)"))
-			facts_expect_line(t, fact_test_render(t, events, "kernel_events", "Cost_Rule_Matching_Nothing", counted), line_of_before(head, "a rule for every process that matches nothing ", count, " (", other, " operations in ", time, " ns; ", count, " records + ", other, " lost, of 0)"))
-			for verdict in DEMONSTRATION_VERDICTS {
-				facts_expect_line(t, fact_test_render(t, events, "kernel_events", "Cost_Rule_Of_Each_Operation", {{"rate", count}, {"operations", other}, {"elapsed", time}, {"records", count}, {"lost", other}, {"total", count}, {"expected", other}, {"verdict", verdict}}), line_of_before(head, "a rule that accepts each of its operations ", count, " (", other, " operations in ", time, " ns; ", count, " records + ", other, " lost = ", count, ", of ", other, "): ", verdict))
-			}
-		}
 		facts_expect_line(t, fact_test_render(t, locks, "locks", "Stress_Done", {{"started", count}, {"stopped", other}, {"closed_only", count}, {"pages", other}, {"pages_at_start", count}, {"processes", other}, {"processes_at_start", count}, {"threads", other}, {"threads_at_start", count}, {"free_pages", other}, {"budget_pages", count}, {"reserved_pages", other}}), line_of_before("locks: stress: ", count, " processes started, ", other, " stopped by this process (some by a thread while another thread closed the last handle), ", count, " only by the close of their last handle, while their threads ran and they stopped each other; budget: pages ", other, " of ", count, ", processes ", other, " of ", count, ", threads ", other, " of ", count, "; free pages ", other, ", in budgets ", count, ", reserved ", other))
 		// The lock waits are one fact for each lock, and the frame caches
 		// one fact for each processor.
@@ -1040,10 +1006,9 @@ the_facts_of_net_pointers_and_tables_write_their_texts :: proc(t: ^testing.T) {
 // the counts at their edges.
 @(test)
 the_refused_starts_of_the_demonstrations_write_their_statuses :: proc(t: ^testing.T) {
-	events, events_ok := facts_file_of_demonstration(t, "kernel_events")
 	scheduler, scheduler_ok := facts_file_of_demonstration(t, "scheduler")
 	tables, tables_ok := facts_file_of_demonstration(t, "tables")
-	if !events_ok || !scheduler_ok || !tables_ok {
+	if !scheduler_ok || !tables_ok {
 		return
 	}
 	Status_Case :: struct {
@@ -1055,15 +1020,11 @@ the_refused_starts_of_the_demonstrations_write_their_statuses :: proc(t: ^testin
 		append(&statuses, Status_Case{u64(status), call_outcome.CALL_OUTCOME_NAMES[status]})
 	}
 	append(&statuses, Status_Case{max(u64), "18446744073709551615"})
-	children := [2]string{"the child that faults", "the load child"}
 	names := [2]string{"started_under_policy", "spinner_1"}
 	for status in statuses {
 		facts_expect_line(t, fact_test_render(t, tables, "tables", "Call_Host_Not_Started", {{"status", status.word}}), line_of_before("tables: the call host did not start: status ", status.text))
 		for count in DEMONSTRATION_EDGE_COUNTS {
 			other := max(u64) - count
-			for child in children {
-				facts_expect_line(t, fact_test_render(t, events, "kernel_events", "Child_Start_Refused", {{"status", status.word}, {"given_pages", count}, {"given_processes", other}, {"given_threads", count}, {"given_processor", other}, {"given_log_records", count}, {"asked_pages", other}, {"asked_processes", count}, {"asked_threads", other}, {"asked_processor", count}, {"asked_log_records", other}, {"child", child}}), line_of_before("kernel_events: ", child, ": process_start failed: ", status.text, "; this process can give pages ", count, ", processes ", other, ", threads ", count, ", processor ", other, ", log records ", count, "; the child asks pages ", other, ", processes ", count, ", threads ", other, ", processor ", count, ", log records ", other))
-			}
 			for name in names {
 				facts_expect_line(t, fact_test_render(t, scheduler, "scheduler", "Share_Process_Not_Started", {{"status", status.word}, {"given_pages", count}, {"given_processes", other}, {"given_threads", count}, {"asked_pages", other}, {"asked_threads", count}, {"process_name", name}}), line_of_before("scheduler: the process ", name, " did not start: ", status.text, "; this process can give pages ", count, ", processes ", other, ", threads ", count, "; the process asks pages ", other, ", threads ", count))
 			}
@@ -1122,7 +1083,7 @@ the_load_errors_of_the_demonstrations_write_each_stage :: proc(t: ^testing.T) {
 		type_head: string,
 		head:      string,
 	}
-	modules := [3]Load_Fact_Module{{"kernel_events", "Child_Load_", "kernel_events: the load of the child: "}, {"scheduler", "Share_Load_", "scheduler: the load of a process of the share policy: "}, {"tables", "Call_Host_Load_", "tables: the load of the call host: "}}
+	modules := [2]Load_Fact_Module{{"scheduler", "Share_Load_", "scheduler: the load of a process of the share policy: "}, {"tables", "Call_Host_Load_", "tables: the load of the call host: "}}
 	names := [3]string{strings.repeat("m", module.NAME_SIZE, context.temp_allocator), "calendar", ""}
 	edges := [3]u32{0, 1, max(u32)}
 	for item in modules {

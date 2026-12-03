@@ -149,13 +149,11 @@ import "modus:system"
 #assert(u32(modus.Operation.Handle_State) == u32(op.Operation.Handle_State))
 #assert(u32(modus.Operation.Handle_Revoke) == u32(op.Operation.Handle_Revoke))
 #assert(u32(modus.Operation.Memory_Physical) == u32(op.Operation.Memory_Physical))
-#assert(u32(modus.Operation.Process_Module) == u32(op.Operation.Process_Module))
 #assert(u32(modus.Operation.Memory_Commit) == u32(op.Operation.Memory_Commit))
 #assert(u32(modus.Operation.Memory_Protect) == u32(op.Operation.Memory_Protect))
 #assert(u32(modus.Operation.Fault_Handler_Set) == u32(op.Operation.Fault_Handler_Set))
 #assert(u32(modus.Operation.Thread_Control) == u32(op.Operation.Thread_Control))
 #assert(u32(modus.Operation.Guest_Run) == u32(op.Operation.Guest_Run))
-#assert(u32(modus.Operation.Log_Read) == u32(op.Operation.Log_Read))
 #assert(u32(modus.Operation.Memory_Read) == u32(op.Operation.Memory_Read))
 
 // Call_Outcome enum: member count and every member value.

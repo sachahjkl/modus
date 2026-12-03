@@ -102,7 +102,7 @@ Status: Decided.
 - **Forbids**: file systems, network protocols, device drivers, window management and text formats in the kernel.
 - **Cost**: Each service that leaves the kernel needs a user-space home and a fast path to reach it. Properties 4, 5 and 6 pay this cost.
 - **Reuse**: seL4 and Zircon show that a kernel of this scope ships. NT shows that one handle table for every kernel resource scales to a full system. [Notes `existing_kernels_good_ideas.md` §1, §3]
-- **Open**: the limit itself. The first target was 32 operations or fewer. The kernel has 34 operations after removing `Strategy_Set`, `Events_Set`, and folding `Fault_Answer` into `Fault_Handler_Set`.
+- **Open**: the limit itself. The first target was 32 operations or fewer. The kernel has 32 operations after removing `Strategy_Set`, `Events_Set`, `Process_Module`, `Log_Read`, and folding `Fault_Answer` into `Fault_Handler_Set`.
 
 ## 2. Sandbox by default
 

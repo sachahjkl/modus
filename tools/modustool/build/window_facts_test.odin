@@ -171,7 +171,6 @@ the_facts_of_inspect_write_the_lines_of_before :: proc(t: ^testing.T) {
 	names := [2]string{name_longest(), NAME_SHORT}
 	for count in COUNTS {
 		other := max(u64) - count
-		facts_expect_line(t, render(t, file, "Module_Writer_Refused", {{"base", count}, {"writer_word", other}}), line_of_before("inspect: the module record at ", count, " has the writer word ", other, ", which names no writer"))
 		facts_expect_line(t, render(t, file, "Sample_Mixed", {{"slot", count}, {"dropped", other}}), line_of_before("inspect: a sample mixed two processes of slot ", count, ": dropped, ", other, " in all"))
 		facts_expect_line(t, render(t, file, "Filter_Emptied", {{"processes", count}}), line_of_before("inspect: the list shows all ", count, " processes"))
 		facts_expect_line(t, render(t, file, "Window_Ready", {{"processes", count}}), line_of_before("inspect: ok, ", count, " processes; up, down, letters: choose; space: freeze; tab: the bytes of its own memory"))
@@ -398,7 +397,6 @@ the_facts_of_the_console_write_the_lines_of_before :: proc(t: ^testing.T) {
 	names := [2]string{name_longest(), "sandboxed"}
 	for count in COUNTS {
 		other := max(u64) - count
-		facts_expect_line(t, render(t, file, "Module_Writer_Refused", {{"base", count}, {"slot", other}, {"writer_word", count}}), line_of_before("console: process_modules: the module record at ", count, " of the process slot ", other, " has the writer word ", count, ", which names no writer"))
 		for search in searches {
 			facts_expect_line(t, render(t, file, "History_Search_Chose", {{"row", count}, {"rows", other}, {"search", search}}), line_of_before("console: the history search \"", search, "\" chooses the row ", count, " of ", other))
 		}

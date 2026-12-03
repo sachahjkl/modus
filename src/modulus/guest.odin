@@ -448,9 +448,6 @@ guest_create :: proc "contextless" (index: u32, processor_index: u32) -> Operati
 			break
 		}
 	}
-	// A guest has no thread, so it never writes a log record: its own log
-	// ring returns to its budget, as the time page leaves it.
-	own_log_ring_end(process)
 	// No processor uses this table as its cr3: the process has no thread,
 	// and Process_Start refuses it from now.
 	for &entry in direct(process.table, [512]u64)^[256:] {

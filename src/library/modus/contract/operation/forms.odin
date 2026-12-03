@@ -74,7 +74,6 @@ OPERATIONS := #sparse [Operation]Operation_Form {
 	.Handle_State = {"Handle_State", {{"handle", .Handle, .None, {}, 0}, {"memory", .Handle_Or_Zero, .Memory, {}, 0}, {}, {}, {}, {}, {}}},
 	.Handle_Revoke = {"Handle_Revoke", {{"handle", .Handle, .None, {}, 0}, {"process", .Handle_Or_Zero, .Process, {.Control}, 0}, {}, {}, {}, {}, {}}},
 	.Memory_Physical = {"Memory_Physical", {{"machine", .Handle, .Machine, {.Physical}, 0}, {"memory", .Handle, .Memory, {.Read}, 0}, {}, {}, {}, {}, {}}},
-	.Process_Module = {"Process_Module", {{"process", .Handle_Or_Zero, .Process, {.Control}, 0}, {"record", .Address, .None, {}, 0}, {}, {}, {}, {}, {}}},
 	.Memory_Commit = {"Memory_Commit", {{"memory", .Handle, .Memory, {.Write}, 0}, {"budget", .Handle, .Budget, {}, 0}, {"ranges", .Address, .None, {}, 0}, {"count", .Count, .None, {}, RANGE_TABLE_CAPACITY}, {"flags", .Flags, .None, {}, COMMIT_FLAGS_KNOWN}, {}, {}}},
 	.Memory_Protect = {"Memory_Protect", {{"ranges", .Address, .None, {}, 0}, {"count", .Count, .None, {}, RANGE_TABLE_CAPACITY}, {"flags", .Flags, .None, {}, PROTECT_FLAGS_KNOWN}, {"process", .Handle_Or_Zero, .Process, {.Control}, 0}, {}, {}, {}}},
 	.Fault_Handler_Set = {"Fault_Handler_Set", {{"thread", .Handle_Or_Zero, .Thread, {.Control}, 0}, {"end", .Choice, .None, {}, u64(max(Fault_Handler_Action))}, {"kinds", .Flags, .None, {}, FAULT_KINDS_DELIVERED}, {"process", .Handle_Or_Zero, .Process, {.Debug}, 0}, {"answer", .Choice, .None, {}, u64(max(Fault_Answer_Kind))}, {}, {}}},
@@ -84,7 +83,6 @@ OPERATIONS := #sparse [Operation]Operation_Form {
 	// (thread_control_machine_rights).
 	.Thread_Control = {"Thread_Control", {{"thread", .Handle_Or_Zero, .Thread, {}, 0}, {"number", .Value, .None, {}, 0}, {"command", .Choice, .None, {}, u64(max(Thread_Control_Command))}, {"address", .Address, .None, {}, 0}, {"size", .Count, .None, {}, 0}, {"source", .Address, .None, {}, 0}, {}}},
 	.Guest_Run = {"Guest_Run", {{"process", .Handle, .Process, {.Control}, 0}, {"registers", .Address, .None, {}, 0}, {"processor", .Bounded, .None, {}, GUEST_PROCESSOR_CAPACITY - 1}, {}, {}, {}, {}}},
-	.Log_Read = {"Log_Read", {{"memory", .Handle, .Memory, {.Read}, 0}, {"process", .Value, .None, {}, 0}, {"serial", .Value, .None, {}, 0}, {"after", .Value, .None, {}, 0}, {"records", .Address, .None, {}, 0}, {"count", .Count, .None, {}, OWN_LOG_RECORD_CAPACITY}, {}}},
 	.Memory_Read = {"Memory_Read", {{"memory", .Handle, .Memory, {.Read}, 0}, {"offset", .Value, .None, {}, 0}, {"address", .Address, .None, {}, 0}, {"length", .Count, .None, {}, MEMORY_READ_LIMIT}, {}, {}, {}}},
 	.Budget_Update = {"Budget_Update", {{"budget", .Handle, .Budget, {.Control}, 0}, {"reserved", .Count, .None, {}, 0}, {"limit", .Count, .None, {}, 0}, {}, {}, {}, {}}},
 }

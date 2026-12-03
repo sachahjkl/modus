@@ -96,19 +96,14 @@ hex_row :: proc "contextless" (area: interface.Area, y: int, address: u64, bytes
 draw_hex :: proc "contextless" (frame: ^interface.Frame) {
 	// The bytes take the place of the modules and the threads.
 	inside := card_at(frame, places.low_row, "BYTES OF INSPECT", "its own memory; Inspect_Kind.Pages: which pages have a frame", graphics.colors.memory)
-	own: op.Module_Report
-	own_slot := slot_of("inspect")
-	inspect_call(.Modules, own_slot, &own, size_of(own))
-	modules := own.modules[:min(own.count, op.PROCESS_MODULE_CAPACITY)]
+	modules: []op.Module_Record
 	y := 0
 	// The first bytes of the code of the export entry of this process.
 	code := u64(0)
-	if len(modules) > 0 {
-		if file := module_file(modules[0].hash); file != nil {
-			head, _ := module.header(file)
-			if address, ok := module.export_address(file, uintptr(modules[0].base), head.entry_export); ok {
-				code = u64(address) &~ 15
-			}
+	if file := system.image_find(image, "inspect"); file != nil {
+		head, _ := module.header(file)
+		if address, ok := module.export_address(file, uintptr(op.PROCESS_BASE), head.entry_export); ok {
+			code = u64(address) &~ 15
 		}
 	}
 	if code != 0 {

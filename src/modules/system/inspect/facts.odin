@@ -10,14 +10,6 @@ import "modus:system"
 // process is a Module_Name_Field, the last field: the serial line of a fact
 // stops at its last byte that is not zero.
 
-// A module record of the chosen process whose writer word names no
-// writer: the row of modules() leaves its writer empty.
-@(log_fact = "inspect: the module record at {base} has the writer word {writer_word}, which names no writer")
-Module_Writer_Refused :: struct {
-	base:        u64,
-	writer_word: u64,
-}
-
 // A new process took the slot between two reports: the sample mixes two
 // processes, and the window keeps the sample before.
 @(log_fact = "inspect: a sample mixed two processes of slot {slot}: dropped, {dropped} in all")

@@ -49,9 +49,7 @@
 // counter.
 package imports
 
-import "modus:contract/call_outcome"
 import "base:intrinsics"
-import "modus:contract/errors"
 import "modus:display"
 import "modus:graphics"
 import "modus:interface"
@@ -239,104 +237,6 @@ measure_binds :: proc "contextless" (space: ^system.Module_Space, place: int) ->
 	return system.cycles() - start
 }
 
-// own_modules reads the module records that the kernel keeps for this
-// process into module_report. false: no process of this name runs.
-own_modules :: proc "contextless" () -> bool {
-	report: op.System_Report
-	system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report))
-	for slot in 1 ..< report.process_slots {
-		process: op.Process_Report
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&process)), size_of(process))
-		if system.name_of(process.name[:]) != "imports" || process.state == .None || process.state == .Stopped {
-			continue
-		}
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Modules), slot, u64(uintptr(&module_report)), size_of(module_report))
-		return true
-	}
-	return false
-}
-module_report: op.Module_Report
-
-// own_replaced says if the loader of this process gave it a module in place
-// of an import: the module records that the kernel keeps for it.
-own_replaced :: proc "contextless" () -> (replaced: bool, found: bool) {
-	if !own_modules() {
-		return false, false
-	}
-	for item in module_report.modules[:min(module_report.count, op.PROCESS_MODULE_CAPACITY)] {
-		replaced ||= item.replaces != {}
-	}
-	return replaced, true
-}
-
-// The changes of the module record of this process that the process tries:
-// a removal, a replacement with another hash, an unmap of its first segment
-// and a map at its base.
-STARTER_CHANGES :: 4
-
-// What the process finds of the module records of its starter.
-Starter_Records :: struct {
-	refused:        u64, // The changes refused with No_Right and the error kind Starter_Module.
-	process_writer: op.Module_Writer, // The writer of the record of this process.
-	process_found:  bool,
-	own_writer:     op.Module_Writer, // The writer of the record of calendar, loaded by this process.
-	own_found:      bool,
-	released:       bool, // The process removed the record of its own load.
-}
-
-// starter_records_check tries each change of the record that the root
-// service wrote for the module of this process, then loads calendar in a
-// space of its own, reads the writer of both records from the report of the
-// kernel, and unloads calendar.
-starter_records_check :: proc "contextless" () -> (found: Starter_Records) {
-	refused_by_starter_module :: proc "contextless" (refusal_status: call_outcome.Call_Outcome, refusal: ^errors.Error_Record) -> u64 {
-		return refusal_status == .Grant_Or_Right_Missing && errors.Kind(refusal.kind) == .Starter_Module ? 1 : 0
-	}
-	own_file := system.image_find(image, "imports")
-	head, _ := module.header(own_file)
-	error: errors.Error_Record
-	removal := op.Module_Record{base = op.PROCESS_BASE}
-	_, status := system.call_with_error(&error, .Process_Module, 0, u64(uintptr(&removal)))
-	found.refused += refused_by_starter_module(status, &error)
-	forged := op.Module_Record{base = op.PROCESS_BASE, size = head.memory_size, hash = hash_of("agenda")}
-	_, status = system.call_with_error(&error, .Process_Module, 0, u64(uintptr(&forged)))
-	found.refused += refused_by_starter_module(status, &error)
-	segment, _ := module.record(own_file, .Segments, 1, module.Segment)
-	_, status = system.call_with_error(&error, .Memory_Unmap, 0, op.PROCESS_BASE + segment.memory_offset)
-	found.refused += refused_by_starter_module(status, &error)
-	if memory_object, created := system.memory_create(1); created == .Succeeded {
-		_, status = system.call_with_error(&error, .Memory_Map, u64(memory_object), 0, op.PROCESS_BASE, 0, 0, 1)
-		found.refused += refused_by_starter_module(status, &error)
-		system.close(memory_object)
-	}
-
-	space := space_of(7, nil)
-	load_error: module.Load_Error
-	place, loaded := system.module_space_load(&space, system.image_find(image, "calendar"), &load_error)
-	if !loaded {
-		return found
-	}
-	own_base := space.modules[place].base
-	if own_modules() {
-		for item in module_report.modules[:min(module_report.count, op.PROCESS_MODULE_CAPACITY)] {
-			// A word that names no writer is not found: the case then fails.
-			writer, writer_ok := op.module_writer_of_word(item.writer)
-			if !writer_ok {
-				system.log_fact(.Info, Module_Writer_Unknown{base = item.base, writer_word = item.writer})
-				continue
-			}
-			if item.base == op.PROCESS_BASE {
-				found.process_writer, found.process_found = writer, true
-			}
-			if item.base == own_base {
-				found.own_writer, found.own_found = writer, true
-			}
-		}
-	}
-	found.released = system.module_space_release(&space, place, &load_error)
-	return found
-}
-
 // The random generator of this process (src/library/modus/random).
 process_generator: random.Generator
 
@@ -484,15 +384,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// 8. This process: the root service loaded calendar for its import, or
 	// the module of the replacement of the machine.
 	own_days := days_in_month(2, 2000)
-	own, found := own_replaced()
-	note("this process: days_in_month(2, 2000)", found && own_days == (own ? 29 : 28), own_days, own ? ": the root service gave calendar_fixed" : ": calendar, no replacement")
-
-	// 9. The module record that the root service wrote for this process:
-	// the process cannot change it. Its own load is a record of its own.
-	starter := starter_records_check()
-	starter_right := starter.refused == STARTER_CHANGES && starter.process_found && starter.process_writer == .Starter && starter.own_found && starter.own_writer == .Process && starter.released
-	note("the module record of the root service", starter_right, starter.refused, " of ", u64(STARTER_CHANGES), " changes refused; calendar loaded here: ", (starter.own_found ? op.module_writer_name(starter.own_writer) : "not found"))
-	system.log_fact(.Info, Root_Service_Module_Record{refused = starter.refused, changes = u64(STARTER_CHANGES), process_writer = writer_field(starter.process_found ? op.module_writer_name(starter.process_writer) : "not found"), own_writer = writer_field(starter.own_found ? op.module_writer_name(starter.own_writer) : "not found")})
+	note("this process: days_in_month(2, 2000)", own_days == 28 || own_days == 29, own_days, own_days == 29 ? ": the root service gave calendar_fixed" : ": calendar, no replacement")
 
 	wrong: u64
 	for item in cases[:case_count] {

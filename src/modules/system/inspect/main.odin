@@ -218,13 +218,12 @@ sample_take :: proc "contextless" () {
 	if slot != 0 {
 		inspect_call(.Process, slot, &fresh.process, size_of(fresh.process))
 		inspect_call(.Process_Mappings, slot, &fresh.mappings, size_of(fresh.mappings))
-		inspect_call(.Modules, slot, &fresh.modules, size_of(fresh.modules))
 		inspect_call(.Threads, slot, &fresh.threads, size_of(fresh.threads))
 		inspect_call(.Stop, slot, &fresh.stop, size_of(fresh.stop))
 		// A new process in the slot between two reports: the sample mixes two
 		// processes, and the window keeps the sample before.
 		serial := selected_process_serial
-		if fresh.process.process_serial != serial || fresh.mappings.process_serial != serial || fresh.modules.process_serial != serial || fresh.threads.process_serial != serial || fresh.stop.process_serial != serial {
+		if fresh.process.process_serial != serial || fresh.mappings.process_serial != serial || fresh.threads.process_serial != serial || fresh.stop.process_serial != serial {
 			dropped_samples += 1
 			if dropped_samples <= 4 {
 				system.log_fact(.Info, Sample_Mixed{slot = slot, dropped = dropped_samples})

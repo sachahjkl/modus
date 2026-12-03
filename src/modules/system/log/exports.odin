@@ -73,22 +73,38 @@ log_memory: system.Handle // The memory of the log: the whole log, and the autho
 // at a time, on its one thread, so one copy serves each call.
 own_copy: [op.OWN_LOG_RECORD_CAPACITY]op.Log_Record
 
-// own_records_read copies the own log ring of the process of a scope from
-// the own number `after` on: the records, the own records from `after` that
-// the ring no longer keeps, and the records of the ring from the first one
-// to the last one. A scope that names no process, and a process that has
-// no ring now, give none.
+// own_records_read scans the whole log ring for records belonging to the
+// process of `scope` from the own number `after` on.
 own_records_read :: proc "contextless" (scope: log_scope.Scope, after: i64) -> (copies: []op.Log_Record, lost: u64, total: u64) {
 	if !log_scope.reads_own_records(scope) {
 		return nil, 0, 0
 	}
-	// An own number has 32 bits: `after` counts modulo 2^32.
-	own_after := u64(u32(max(after, 0)))
-	results, status := system.call(.Log_Read, u64(log_memory), scope.process, scope.process_serial, own_after, u64(uintptr(&own_copy[0])), u64(len(own_copy)))
-	if status != .Succeeded {
-		return nil, 0, 0
+	own_after := u32(max(after, 0))
+	written := intrinsics.atomic_load(&reader_head.written)
+	first_kept, _ := op.log_first_kept(0, written)
+	count := 0
+	first_found := false
+	for number := first_kept; number < written; number += 1 {
+		record, whole := record_copy(number)
+		if !whole || u64(record.process) != scope.process || u64(record.process_serial) != scope.process_serial {
+			continue
+		}
+		// Wrapping distance from own_after: skip records older than own_after.
+		diff := record.own_number - own_after
+		if diff >= 1 << 31 {
+			continue
+		}
+		if !first_found {
+			first_found = true
+			lost = u64(diff)
+		}
+		total += 1
+		if count < len(own_copy) {
+			own_copy[count] = record
+			count += 1
+		}
 	}
-	return own_copy[:int(min(results[0], u64(len(own_copy))))], results[1], results[2]
+	return own_copy[:count], lost, total
 }
 
 // row_fill writes the row of a record with its number: the number in the

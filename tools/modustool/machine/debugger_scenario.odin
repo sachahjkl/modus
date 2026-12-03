@@ -360,9 +360,9 @@ scenario_debugger_commands := [?]Step {
 	{kind = .Wait, text = "display: time_page" + WINDOW_TAKEN, any_order = true},
 	{kind = .Front, text = "console"},
 	{kind = .Type, text = "columns(debug(\"time_page\"), process, described)"},
-	// Three modules with a debug object: time_page, drawing, and
-	// text_rendering.
-	{kind = .Wait, text = "[console] time_page          3"},
+	// Kernel Diet removed kernel module-list tracking; debugger tracks the
+	// main module reported by the root service.
+	{kind = .Wait, text = "[console] time_page          1"},
 	{kind = .Type, text = "columns(hold(0), thread, state)"},
 	{kind = .Wait, text = "[console]      0  held"},
 	{kind = .Type, text = "revoke(\"console\", \"machine\")"},

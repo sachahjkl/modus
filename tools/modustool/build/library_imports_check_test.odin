@@ -259,7 +259,7 @@ library_import_of_a_kernel_part_outside_the_kernel_is_refused :: proc(t: ^testin
 	testing.expect_value(t, module.reason, Library_Import_Breach_Reason.Refused_Import)
 	sentence := library_import_breach_sentence(module)
 	testing.expect(t, strings.contains(sentence, foundation.DEMONSTRATION_MODULE_SOURCES + "clock/main.odin:4: the import \"" + part + "\" is refused"), sentence)
-	testing.expect(t, strings.contains(sentence, "is imported from " + foundation.SOURCE_FOLDER_KERNEL + " only"), sentence)
+	testing.expect(t, strings.contains(sentence, "never driver:, lex:, or modulus:"), sentence)
 	for file in ([]string{foundation.SOURCE_FOLDER_PUBLIC + "/sentence/tables.odin", foundation.SOURCE_FOLDER_PUBLIC + "/sentence/tables_test.odin", foundation.SOURCE_FOLDER_CONTRACT + "/ring/device.odin", foundation.SOURCE_FOLDER_KERNEL + "/itself.odin", foundation.SOURCE_FOLDER_KERNEL + "/around.odin", foundation.SOURCE_FOLDER_KERNEL + "/here.odin", foundation.SOURCE_FOLDER_PUBLIC + "/sentence/whole_test.odin"}) {
 		testing.expectf(t, breach_count_of_file(reading.breaches[:], file) == 1, "%s: the import is not refused one time", file)
 	}

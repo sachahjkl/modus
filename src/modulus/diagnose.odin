@@ -72,16 +72,13 @@ diagnose_command :: proc "contextless" (process_index: u32, command: ring.Record
 // the instruction; each next frame is the return address that the frame
 // pointer names.
 stack_trace :: proc "contextless" (process: ^Process, frame: ^Frame, report: ^op.Stop_Report) {
-	add :: proc "contextless" (process: ^Process, report: ^op.Stop_Report, address: u64) {
+	add :: proc "contextless" (report: ^op.Stop_Report, address: u64) {
 		item := &report.frames[report.frame_count]
 		item.address = address
-		if found := module_of(process, address); found != nil {
-			item.base, item.hash = found.base, found.hash
-		}
 		report.frame_count += 1
 	}
 	report.frame_count = 0
-	add(process, report, frame.rip)
+	add(report, frame.rip)
 	at := frame.rbp
 	for report.frame_count < op.STOP_FRAME_CAPACITY {
 		pair: [2]u64
@@ -91,7 +88,7 @@ stack_trace :: proc "contextless" (process: ^Process, frame: ^Frame, report: ^op
 		if pair[1] == 0 {
 			break
 		}
-		add(process, report, pair[1])
+		add(report, pair[1])
 		if pair[0] <= at {
 			break
 		}

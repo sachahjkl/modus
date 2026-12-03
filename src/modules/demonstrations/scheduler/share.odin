@@ -704,7 +704,7 @@ SHARE_PROCESS_TABLE_PAGES :: 64
 // process and writes no log record.
 share_process_amounts :: proc "contextless" (threads: u64) -> system.Budget_Amounts {
 	processors := min(threads, u64(system.thread_record().processors))
-	first_thread_pages := u64(op.STACK_PAGES + 1 + (op.THREAD_AREA_PAGES - 1) + op.OWN_LOG_PAGES)
+	first_thread_pages := u64(op.STACK_PAGES + 1 + (op.THREAD_AREA_PAGES - 1))
 	other_threads := max(threads, 1) - 1
 	other_thread_pages := other_threads * u64(system.THREAD_STACK_PAGES + (op.THREAD_AREA_PAGES - 1))
 	pages := share_process_module_pages() + first_thread_pages + SHARE_PROCESS_TABLE_PAGES + other_thread_pages

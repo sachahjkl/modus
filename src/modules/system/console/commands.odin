@@ -1351,38 +1351,11 @@ process_modules :: proc "contextless" (arguments: []Value) -> Value {
 	if !ok {
 		return {}
 	}
+	_ = report
 	columns := [6]Column{integer_column("slot"), text_column("process", 32), text_column("module", 32), text_column("replaces", 32), text_column("hash_head", 16), text_column("writer", 8)}
 	table, made := made_table("Process_Module", columns[:])
 	if !made {
 		return fail("process_modules: the line has no room for the description")
-	}
-	for slot in 1 ..< report.process_slots {
-		process: op.Process_Report
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Process), slot, u64(uintptr(&process)), size_of(process))
-		if process.state == .None {
-			continue
-		}
-		modules := &module_report
-		modules^ = {}
-		system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Modules), slot, u64(uintptr(modules)), size_of(modules^))
-		for item in modules.modules[:min(int(modules.count), len(modules.modules))] {
-			row := made_row(&table)
-			head: [16]u8
-			made_integer(&table, row, 0, i64(slot))
-			made_text(&table, row, 1, system.name_of(process.name[:]))
-			made_text(&table, row, 2, module_name_of(item.hash))
-			if item.replaces != {} {
-				made_text(&table, row, 3, module_name_of(item.replaces))
-			}
-			made_text(&table, row, 4, hash_head_text(&head, item.hash))
-			// A word that names no writer leaves the cell empty, with a line:
-			// the table never says who made a claim that no kernel marked.
-			if writer, writer_ok := op.module_writer_of_word(item.writer); writer_ok {
-				made_text(&table, row, 5, op.module_writer_name(writer))
-			} else {
-				system.log_fact(.Info, Module_Writer_Refused{base = item.base, slot = u64(slot), writer_word = item.writer})
-			}
-		}
 	}
 	return made_value(&table, "process_modules")
 }

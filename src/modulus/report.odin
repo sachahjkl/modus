@@ -188,10 +188,8 @@ process_mappings_report :: proc "contextless" (report: ^op.Process_Mapping_Repor
 }
 
 // stop_report_for_inspect writes the stop report of process slot `index`
-// for a holder of the machine with Inspect (op.Inspect_Kind.Stop): only the
-// frames that a module record of the process holds, and the address of the
-// fault only in the first page or in such a record. The other values can be
-// words of the memory of the process. The caller holds the control lock.
+// for a holder of the machine with Inspect (op.Inspect_Kind.Stop).
+// The caller holds the control lock.
 stop_report_for_inspect :: proc "contextless" (report: ^op.Stop_Report, index: u32) {
 	report^ = {}
 	if index == 0 || index >= process_capacity {
@@ -205,30 +203,6 @@ stop_report_for_inspect :: proc "contextless" (report: ^op.Stop_Report, index: u
 	}
 	report^ = about.stop
 	report.process_serial = u64(about.serial)
-	in_module :: proc "contextless" (about: ^Process, address: u64) -> bool {
-		for record in about.modules {
-			if record.size != 0 && address >= record.base && address - record.base < record.size {
-				return true
-			}
-		}
-		return false
-	}
-	if report.address >= PAGE_SIZE && !in_module(about, report.address) {
-		report.address = 0
-		report.hidden_value_count += 1
-	}
-	if report.instruction != 0 && !in_module(about, report.instruction) {
-		report.instruction = 0
-		report.hidden_value_count += 1
-	}
-	for &frame in report.frames[:min(report.frame_count, op.STOP_FRAME_CAPACITY)] {
-		if frame.base == 0 || !in_module(about, frame.address) {
-			if frame.address != 0 {
-				report.hidden_value_count += 1
-			}
-			frame = {}
-		}
-	}
 }
 
 // threads_report writes the threads of process slot `index`. The caller

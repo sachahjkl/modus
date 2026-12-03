@@ -976,35 +976,6 @@ Operation :: enum u32 {
 	//   (the record `Full` of the unit `Device_Windows`). A window returns when no device has the pages of
 	//   its object.
 	// - `Budget_Or_Capacity_Exhausted`: the budget of the caller cannot pay for a page of the tables of the device.
-	Process_Module = 26, // (process, record: Module_Record).
-	// Records a module that a loader put in a process, in the module records of the process. The kernel
-	// does not read the module: the record is what the loader asserts. The kernel names the module of the
-	// address of a fault with it, and `Inspect` gives the records (`Module_Report`). The kernel writes the
-	// writer of the record (`Module_Writer`): `Process` when the process records a module in itself,
-	// `Starter` when another process does it through the process handle. A process cannot replace or
-	// remove a record of the writer `Starter`, and cannot map or unmap where such a record is, so the
-	// record names the code that its starter put there
-	// ([the writer of a module record](docs/MODULE_CONTRACT.md#the-writer-of-a-module-record)).
-	//
-	// **Arguments**
-	//
-	// - `process`: 0 for this process, or a process handle with **Control**.
-	// - `record`: the address of a `Module_Record` that the process can read. A record with the base of a
-	//   record that exists replaces it; a record with the size 0 removes the record of its base. A process
-	//   has at most `PROCESS_MODULE_CAPACITY` records, and no two of them share an address. The kernel
-	//   does not read the field `writer`.
-	//
-	// **Results**: none.
-	//
-	// **Statuses**
-	//
-	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `process` is not a process handle with **Control**.
-	// - `Grant_Or_Right_Missing`: also, the process replaces or removes in itself a record of the writer `Starter`. The
-	//   error kind is `Starter_Module`: the fix is with the holder of the process handle.
-	// - `Wrong_State`: the process is stopped.
-	// - `Argument_Refused`: the process cannot read the record; the module passes `USER_END`; it meets another
-	//   record; or a record of size 0 names a base that no record has.
-	// - `Budget_Or_Capacity_Exhausted`: the process has `PROCESS_MODULE_CAPACITY` records.
 	Memory_Commit = 28, // (memory, budget, ranges: Page_Range, count, flags: Commit_Flags) -> pages changed.
 	// Commits the pages of ranges of an object made with `Uncommitted`: the budget pays one page for each
 	// page that was not committed, and each gets a frame at its first use. With `Decommit`, the committed
@@ -1272,46 +1243,6 @@ Operation :: enum u32 {
 	//
 	// ```odin
 	// exit, status := system.guest_run(guest, &registers)
-	// ```
-	Log_Read = 35, // (memory, process, serial, after, records: Log_Record, count) -> copied, lost, total.
-	// Copies the records of the own log ring of one process: the last `OWN_LOG_RECORD_CAPACITY` records
-	// that the process wrote, which only its own records push out. The ring lives until the slot of the
-	// process is free: after its stop, while a handle names it, it is still read. The log service reads
-	// the [own records](term:own-records) of a caller with it, and the records of a process whose handle
-	// a starter lends (src/md/features/own_log_ring.md). The kernel
-	// copies whole records under the log lock, so no copy is torn, and gives them to the caller after
-	// the lock. A guest has no own log ring after its first `Guest_Run`.
-	//
-	// **Arguments**
-	//
-	// - `memory`: a handle of the memory of the log (`ROOT_LOG_RECORDS`) with **Read**. Its holder reads
-	//   each record of the whole log, so a copy of an own log ring gives it no new fact.
-	// - `process`, `serial`: the process slot and the process serial of the process, as `Process_State`
-	//   gives them.
-	// - `after`: an own number (`Log_Record.own_number`), modulo 2^32: the first record to copy. An `after`
-	//   past the count of the records of the process gives no record (`own_log_window`).
-	// - `records`: the address of `count` records that the process can write.
-	// - `count`: the records that fit at `records`, at most `OWN_LOG_RECORD_CAPACITY`.
-	//
-	// **Results**
-	//
-	// 1. the records copied, in the order of their own numbers;
-	// 2. the own records from `after` that the ring no longer keeps: the process wrote more records after
-	//    them than the ring holds;
-	// 3. the records that the ring keeps from the first one copied to the last one: more than the first
-	//    result when `count` is too small.
-	//
-	// **Statuses**
-	//
-	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `memory` is not a handle of the memory of the log with **Read**.
-	// - `Argument_Refused`: `process` is 0 or past the process slots, or `count` is above
-	//   `OWN_LOG_RECORD_CAPACITY`.
-	// - `Wrong_State`: the slot holds no process with this serial and an own log ring: the slot is free,
-	//   another process has it, or the process is a guest.
-	// - `Argument_Refused`: the process cannot write the `count` records at `records`.
-	//
-	// ```odin
-	// results, status := system.call(.Log_Read, u64(log_memory), slot, serial, after, u64(uintptr(&rows[0])), u64(len(rows)))
 	// ```
 	Memory_Read = 36, // (memory, offset, address, length) -> bytes copied.
 	// Copies bytes of a memory object, named by its handle, into memory of this process, and gives a
@@ -3063,7 +2994,6 @@ Inspect_Kind :: enum u64 {
 	Processor = 3, // The `Processor_Report` of the processor `index`, from 0.
 	Boot      = 4, // The `Boot_Report`. `index` is not read.
 	Mappings  = 5, // The `Mapping_Report` of a page table. `index` 0: the kernel half of the addresses. Another value: the half of the process that asks.
-	Modules   = 6, // The `Module_Report` of the process slot `index`.
 	// The reports of a developer tool (docs/TOOLS.md): what one process has,
 	// read with the right Inspect: counts, places and states. A process
 	// without that right sees no other process.

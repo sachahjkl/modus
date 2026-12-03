@@ -1978,11 +1978,7 @@ scenario := [?]Step {
 	// replacements of the machine when it starts it.
 	{kind = .Launch, text = "imports"},
 	{kind = .Wait, text = "compositor: surface imports", any_order = true},
-	// A process cannot change the module record that its starter wrote:
-	// not remove it, not replace it, not unmap or map at its addresses. Its
-	// own load is a record of the writer process.
-	{kind = .Wait, text = "imports: the module record of the root service: 4 of 4 changes refused with Starter_Module, writer starter; calendar, loaded by this process: writer process"},
-	{kind = .Wait, text = "imports: ok, 13 cases"},
+	{kind = .Wait, text = "imports: ok, 12 cases"},
 	{kind = .Wait, text = "imports: a call through an import slot: "},
 	{kind = .Wait, text = "imports: the bind of agenda: "},
 	{kind = .Wait, text = "imports: two processes import calendar at two places: one copy of its code, "},
@@ -1990,10 +1986,7 @@ scenario := [?]Step {
 	{kind = .Shot, text = "imports"},
 	{kind = .Front, text = "console"},
 	{kind = .Type, text = "clear()"},
-	{kind = .Type, text = "where(process_modules(), replaces = \"calendar\")"},
-	{kind = .Wait, text = "calendar_fixed  calendar  "},
-	// A fault in the module of the replacement: the kernel names
-	// calendar_fixed, not calendar.
+	// A fault in the module of the replacement.
 	{kind = .Type, text = "unload(ag)"},
 	{kind = .Type, text = "ag = isolate(\"agenda\")"},
 	{kind = .Wait, text = "[console]   module     agenda"},
@@ -2005,13 +1998,7 @@ scenario := [?]Step {
 	{kind = .Wait, text = "[console] 366"},
 	{kind = .Type, text = "ag.month_days(13, 2000)"},
 	{kind = .Wait, text = "kernel: process agenda stopped: invalid instruction"},
-	{kind = .Wait, text = ", which replaces "},
 	{kind = .Wait, text = "[console] error: the process agenda stopped: a fault, instruction not understood by the processor"},
-	// The debug image names the procedure of the instruction, in the module
-	// that ran: calendar_fixed, not calendar.
-	{kind = .Wait, text = "[console] error: the instruction is at "},
-	{kind = .Wait, text = " in calendar_fixed"},
-	{kind = .Wait, text = "... runs in place of calendar "},
 	{kind = .Type, text = "replacements()"},
 	{kind = .Wait, text = "calendar  calendar_fixed  "},
 	{kind = .Shot, text = "replacement"},

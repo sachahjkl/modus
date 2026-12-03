@@ -289,6 +289,7 @@ attach :: proc "c" (process: ^string, result: ^[]Attached, error: ^errors.Error_
 		attached       = true,
 		process        = handle,
 		caller_ring    = caller.ring_memory,
+		hash           = hash,
 		slot           = slot,
 		process_serial = process_serial,
 	}

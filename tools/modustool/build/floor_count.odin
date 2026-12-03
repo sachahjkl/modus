@@ -20,10 +20,9 @@ import "modustool:foundation"
 // build, priced by the cost functions of the contract.
 
 // The pages that the starter and the kernel pay for the process and its
-// first thread: its stack, the page of the context of the process, its
-// thread area, and the own log ring that the kernel takes from the budget
-// at Process_Create. The guard page of a thread area has no memory.
-FLOOR_FIRST_THREAD_PAGES :: op.STACK_PAGES + 1 + (op.THREAD_AREA_PAGES - 1) + op.OWN_LOG_PAGES
+// first thread: its stack, the page of the context of the process, and its
+// thread area. The guard page of a thread area has no memory.
+FLOOR_FIRST_THREAD_PAGES :: op.STACK_PAGES + 1 + (op.THREAD_AREA_PAGES - 1)
 
 // The pages of each other thread: the stack that system.thread_start makes
 // when its caller gives no count, and its thread area.

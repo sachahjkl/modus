@@ -116,19 +116,9 @@ mappings :: proc "c" (process: ^string, result: ^[]Mapping, error: ^errors.Error
 	if found != .Succeeded {
 		return found, 0
 	}
-	// Two reports: read them again when a new process took the slot between
-	// them (their serials differ).
-	for _ in 0 ..< 3 {
-		inspect_call(.Process_Mappings, slot, &call_mappings, size_of(call_mappings))
-		inspect_call(.Modules, slot, &call_modules, size_of(call_modules))
-		if call_mappings.process_serial == call_modules.process_serial {
-			break
-		}
-	}
-	if call_mappings.process_serial != call_modules.process_serial {
-		return call_outcome.fail(error, .Another_Change_Came_First, .Absent, .Processes, 1) // The process of that name is not there at one instant.
-	}
-	modules := call_modules.modules[:min(call_modules.count, op.PROCESS_MODULE_CAPACITY)]
+	inspect_call(.Process_Mappings, slot, &call_mappings, size_of(call_mappings))
+	call_modules = {}
+	modules := call_modules.modules[:0]
 	count := int(min(call_mappings.count, op.MAPPING_REPORT_CAPACITY))
 	for &item, number in call_mappings.mappings[:count] {
 		if number >= len(result^) {
@@ -243,33 +233,10 @@ threads :: proc "c" (process: ^string, result: ^[]Thread, error: ^errors.Error_R
 // ```
 @(export, link_name = "modules")
 modules :: proc "c" (process: ^string, result: ^[]Module, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
-	slot, found := process_find(process, error)
+	_, found := process_find(process, error)
 	if found != .Succeeded {
 		return found, 0
 	}
-	inspect_call(.Modules, slot, &call_modules, size_of(call_modules))
-	count := int(min(call_modules.count, op.PROCESS_MODULE_CAPACITY))
-	for &item, number in call_modules.modules[:count] {
-		if number >= len(result^) {
-			break
-		}
-		row := &result[number]
-		row^ = {base = i64(item.base), size = i64(item.size)}
-		if entry := system.image_entry_of(image, item.hash); entry != nil {
-			copy(row.name[:len(row.name) - 1], system.name_of(entry.name[:]))
-		}
-		writer := system.Writer{buffer = row.hash[:]}
-		digits := system.HEX_DIGITS
-		for byte in item.hash {
-			system.write_bytes(&writer, {digits[byte >> 4], digits[byte & 15]})
-		}
-		// A word that names no writer leaves the field empty, with a line:
-		// the row never says who made a claim that no kernel marked.
-		if module_writer, module_writer_ok := op.module_writer_of_word(item.writer); module_writer_ok {
-			copy(row.writer[:], op.module_writer_name(module_writer))
-		} else {
-			system.log_fact(.Info, Module_Writer_Refused{base = item.base, writer_word = item.writer})
-		}
-	}
-	return .Succeeded, i64(count)
+	_ = result
+	return .Succeeded, 0
 }

@@ -785,16 +785,6 @@ place_map :: proc "contextless" (space: ^Module_Space, item: ^Placed, head: modu
 		return false
 	}
 	item.mapped = true
-	record := op.Module_Record {
-		base     = item.base,
-		size     = head.memory_size,
-		hash     = item.hash,
-		replaces = item.replaces,
-	}
-	if _, status = call(.Process_Module, u64(space.process), u64(uintptr(&record))); status != .Succeeded {
-		error^ = {stage = u32(module.Load_Stage.Map), status = u32(status), module = named_of(space.source, item.hash)}
-		return false
-	}
 	return true
 }
 
@@ -835,12 +825,6 @@ place_unmap :: proc "contextless" (space: ^Module_Space, item: ^Placed) -> (resu
 place_remove :: proc "contextless" (space: ^Module_Space, item: ^Placed) -> (status: call_outcome.Call_Outcome) {
 	if item.mapped {
 		status = place_unmap(space, item)
-		record := op.Module_Record {
-			base = item.base,
-		}
-		if _, removed := call(.Process_Module, u64(space.process), u64(uintptr(&record))); removed != .Succeeded && status == .Succeeded {
-			status = removed
-		}
 	}
 	item^ = {}
 	return status

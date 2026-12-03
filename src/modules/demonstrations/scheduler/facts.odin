@@ -578,19 +578,6 @@ Lag_Measured :: struct {
 	largest: u64,
 }
 
-// The strategy of the machine changed.
-@(log_fact = "scheduler: the strategy is now {strategy}, it was {previous_strategy}")
-Strategy_Changed :: struct {
-	strategy:          [16]u8,
-	previous_strategy: [16]u8,
-}
-
-// How many times as often EEVDF woke the two threads as round robin.
-@(log_fact = "scheduler: EEVDF woke {ratio} times as often as round robin (a measure)")
-Eevdf_Wakes_Compared :: struct {
-	ratio: u64,
-}
-
 // Each check of the strategies passed.
 @(log_fact = "scheduler: ok, no spinner starved under 3 strategies, a wake ended {eevdf_stints} stints under EEVDF and 0 under round robin, the weights ordered the shares, each thread ran after {changes} changes, 0 wakes lost, a change needs the right Schedule")
 Strategies_Passed :: struct {
@@ -722,7 +709,6 @@ Short_Threads_Parts :: struct {
 }
 
 #assert(size_of(Check_Failed) == PROBLEM_FIELD_BYTES)
-#assert(size_of(Strategy_Changed) == 2 * STRATEGY_FIELD_BYTES)
 
 // verdict_field gives the Text field of the verdict of a case in the words
 // of the line: "as it must" or "WRONG".

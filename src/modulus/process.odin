@@ -506,7 +506,6 @@ Process :: struct {
 	// map at a chosen address walks it once. Process lock.
 	mapping_order:       [MAPPING_CAPACITY]u16,
 	mapping_order_count: int,
-	modules:      [op.PROCESS_MODULE_CAPACITY]op.Module_Record, // What the loaders asserted (Process_Module).
 	stop:         op.Stop_Report, // A process that stopped on a fault: where.
 	// The processors that run a thread of the process, plus 1 while a stop
 	// marks the threads; HOLDS_STOPPED when the marks are done (atomic).
@@ -516,21 +515,13 @@ Process :: struct {
 	serial:       u32, // Changes for each new process in the slot. It stays when the slot serves a new process.
 	// The log records of this process: the count of its next record, whose
 	// low 32 bits are its own number (op.Log_Record.own_number). Log lock;
-	// process_create sets it to 0, when no thread of the slot runs. A new
-	// process starts at 0, so its own numbers say nothing of the processes
-	// before it in the slot. 64 bits: the window of the own log ring
-	// (op.own_log_window) needs the count, not its low bits.
+	// process_create sets it to 0, when no thread of the slot runs.
 	log_records_written:  u64,
 	// The Log operations of this process that its log limit refused since
 	// its last accepted one. Process lock (Log runs under it); the cleanup
 	// reads it after the threads ended, and writes it on the log when it is
 	// not 0, so a refusal that no later line said is not silent.
 	log_lines_refused: u64,
-	// The frames of the own log ring of this process (op.OWN_LOG_PAGES),
-	// which its budget paid: a copy of each record of the process, which
-	// only its own records push out (src/md/features/own_log_ring.md).
-	// Set and cleared under the log lock; all 0: no ring.
-	log_ring_frames:      [op.OWN_LOG_PAGES]u64,
 	// The fault ring (fault_ring.odin), under the process lock. 0: no fault
 	// handler, and every fault stops the process.
 	fault_handler:        u32, // The thread whose thread record holds the fault ring.
@@ -567,71 +558,6 @@ HOLDS_STOPPED :: u64(1) << 32
 // it was the last one after a stop, and the caller cleans the process up.
 process_leave :: proc "contextless" (index: u32) -> bool {
 	return intrinsics.atomic_sub(&processes[index].holds, 1) - 1 == HOLDS_STOPPED
-}
-
-// process_module records a module that a loader put in a process, replaces
-// the record with the same base, or removes it (size 0). Two records do not
-// share an address. by_the_process: the process writes in itself. The kernel
-// writes the writer of the record, and the process cannot change a record of
-// its starter: else a process could name its code by the module of another
-// (src/md/features/module_record_writer.md).
-process_module :: proc "contextless" (process: ^Process, record: op.Module_Record, by_the_process: bool) -> Operation_Outcome {
-	if record.size != 0 && (record.base >= op.USER_END || record.size > op.USER_END - record.base) {
-		return .Argument_Refused
-	}
-	place: ^op.Module_Record
-	for &item in process.modules {
-		if item.size != 0 && item.base == record.base {
-			place = &item
-		} else if item.size != 0 && record.size != 0 && record.base < item.base + item.size && item.base < record.base + record.size {
-			return .Argument_Refused
-		} else if item.size == 0 && place == nil {
-			place = &item
-		}
-	}
-	if place == nil {
-		return .Budget_Or_Capacity_Exhausted
-	}
-	if record.size == 0 && (place.size == 0 || place.base != record.base) {
-		return .Argument_Refused
-	}
-	if by_the_process && place.size != 0 && place.writer == u64(op.Module_Writer.Starter) {
-		return .Grant_Or_Right_Missing
-	}
-	written := record
-	written.writer = by_the_process ? u64(op.Module_Writer.Process) : u64(op.Module_Writer.Starter)
-	place^ = record.size == 0 ? {} : written
-	return .Succeeded
-}
-
-// starter_module_meeting gives the module record of the writer Starter that
-// meets a range of addresses of a process, or nil. The caller holds the
-// process lock. The test compares offsets from the lower start, so no sum
-// of an address and a size from the process wraps.
-starter_module_meeting :: proc "contextless" (process: ^Process, address: u64, size: u64) -> ^op.Module_Record {
-	if size == 0 {
-		return nil
-	}
-	for &item in process.modules {
-		if item.size == 0 || item.writer != u64(op.Module_Writer.Starter) {
-			continue
-		}
-		meets := address >= item.base ? address - item.base < item.size : item.base - address < size
-		if meets {
-			return &item
-		}
-	}
-	return nil
-}
-
-// module_of gives the module record of a process that holds an address, or nil.
-module_of :: proc "contextless" (process: ^Process, address: u64) -> ^op.Module_Record {
-	for &item in process.modules {
-		if item.size != 0 && address >= item.base && address - item.base < item.size {
-			return &item
-		}
-	}
-	return nil
 }
 
 // The budgets of the machine: each process has one, and a process can
@@ -1711,12 +1637,7 @@ map_region :: proc "contextless" (process: ^Process, region_index: u32, address:
 	if address % PAGE_SIZE != 0 || address < PAGE_SIZE && !at_zero || address >= USER_END || size > USER_END - address {
 		return 0, .Argument_Refused
 	}
-	// Memory of the process where its starter recorded a module would run
-	// under the name of that module. Before the check of the mappings, so
-	// that a map over that module always gives the same status.
-	if by_the_process && starter_module_meeting(process, address, size) != nil {
-		return 0, .Grant_Or_Right_Missing
-	}
+	_ = by_the_process
 	// A page on first use has no page table entry yet: the mappings say
 	// which addresses are taken.
 	if mapping_order.overlaps(process.mapping_order[:process.mapping_order_count], process.mappings[:], address, size) {
@@ -1856,23 +1777,7 @@ chosen_address :: proc "contextless" (process: ^Process, count: u64, alignment: 
 	candidate := align_up(u64(op.CHOSEN_BASE), alignment)
 	size := count * PAGE_SIZE
 	order := process.mapping_order[:process.mapping_order_count]
-	for _ in 0 ..= op.PROCESS_MODULE_CAPACITY {
-		candidate = mapping_order.free_range(order, process.mappings[:], candidate, size, alignment, PAGE_SIZE)
-		moved := false
-		for item in process.modules {
-			if item.size == 0 || item.writer != u64(op.Module_Writer.Starter) {
-				continue
-			}
-			end := item.base + item.size
-			if candidate < end + PAGE_SIZE && item.base < candidate + size + PAGE_SIZE {
-				candidate = align_up(end + PAGE_SIZE, alignment)
-				moved = true
-			}
-		}
-		if !moved {
-			break
-		}
-	}
+	candidate = mapping_order.free_range(order, process.mappings[:], candidate, size, alignment, PAGE_SIZE)
 	// The range of the chosen addresses ends where the modules start.
 	if candidate + size > op.MODULE_BASE {
 		return 0
@@ -2176,15 +2081,6 @@ process_create :: proc "contextless" (budget: u32, name: []u8, no_clock: bool = 
 			process_reset(&process, ports_serial, serial)
 			return 0, .Budget_Or_Capacity_Exhausted
 		}
-		// The own log ring: the budget of the process pays it, as it pays
-		// the top table, so a process with many records fills memory that
-		// it paid for.
-		ring_frames, ring_taken := own_log_ring_take(&process.budget)
-		if !ring_taken {
-			address_space_free(process.table, &process.budget)
-			process_reset(&process, ports_serial, serial)
-			return 0, .Budget_Or_Capacity_Exhausted
-		}
 		budgets[budget].amounts.processes -= 1
 		copy(process.name[:len(process.name) - 1], name)
 		process.no_clock = no_clock
@@ -2192,18 +2088,12 @@ process_create :: proc "contextless" (budget: u32, name: []u8, no_clock: bool = 
 		// A process created with Process_Flag.No_Clock receives no time page.
 		if !no_clock {
 			if _, map_status := map_region(&process, time_region, op.TIME_ADDRESS, {}, 0, 1); map_status != .Succeeded {
-				own_log_ring_give_back(ring_frames, &process.budget)
 				address_space_free(process.table, &process.budget)
 				budgets[budget].amounts.processes += 1
 				process_reset(&process, ports_serial, serial)
 				return 0, map_status
 			}
 		}
-		// Under the log lock: Log_Read finds the frames of the ring only
-		// with the serial of this process, which the reset above wrote.
-		log_taken := log_take()
-		process.log_ring_frames = ring_frames
-		log_free(log_taken)
 		process.state = .Created
 		process.start_time = microseconds(cycles_now())
 		return index, .Succeeded
@@ -2215,16 +2105,10 @@ process_create :: proc "contextless" (budget: u32, name: []u8, no_clock: bool = 
 // after its cleanup. Stopped alone does not say that the cleanup ran: a
 // thread of it can still run on a processor. The caller holds the control
 // lock, and no lock after the process lock.
-//
-// The own log ring ends here, not at the cleanup: while a handle names the
-// process, its holder can read its last records (Log_Read with the slot
-// and the serial). Its pages return to the budget with the slot, before
-// the slot can serve a new process.
 process_free :: proc "contextless" (process: ^Process) {
 	if process.state != .Stopped || !process.cleaned {
 		return
 	}
-	own_log_ring_end(process)
 	process.state = .None
 	// A slot with no process has no stop cause and no stop outcome. Its
 	// other facts (the name, the counts) stay until a new process takes the
@@ -2979,9 +2863,6 @@ process_fault_report :: proc "contextless" (index: u32, frame: ^Frame, address: 
 	process := &processes[index]
 	taken := process_lock(index)
 	name := frame.vector < 32 ? EXCEPTION_NAMES[frame.vector] : ""
-	// The module of the instruction, as the loader recorded it: a
-	// replacement names the module that runs, not the one of the import.
-	found := module_of(process, frame.rip)
 	// The first stop is the one that the report keeps: a process that a stop
 	// or another fault already stopped keeps its cause and its report.
 	first := process.state != .Stopped && process.state != .None
@@ -3003,17 +2884,8 @@ process_fault_report :: proc "contextless" (index: u32, frame: ^Frame, address: 
 		if frame.vector == 14 {
 			process.stop.address = address
 		}
-		if found != nil {
-			process.stop.module = found^
-		}
 	}
-	if found == nil {
-		log_with_level(.Warning, "kernel: process ", Module_Name{process_name(process)}, " stopped: ", name, " vector ", frame.vector, " error ", Hex(frame.error), " at ", Hex(frame.rip), " address ", Hex(address))
-	} else if found.replaces == {} {
-		log_with_level(.Warning, "kernel: process ", Module_Name{process_name(process)}, " stopped: ", name, " vector ", frame.vector, " at ", Hex(frame.rip), " address ", Hex(address), ", in module ", Hash{found.hash[:8]}, " at offset ", Hex(frame.rip - found.base))
-	} else {
-		log_with_level(.Warning, "kernel: process ", Module_Name{process_name(process)}, " stopped: ", name, " vector ", frame.vector, " at ", Hex(frame.rip), " address ", Hex(address), ", in module ", Hash{found.hash[:8]}, " at offset ", Hex(frame.rip - found.base), ", which replaces ", Hash{found.replaces[:8]})
-	}
+	log_with_level(.Warning, "kernel: process ", Module_Name{process_name(process)}, " stopped: ", name, " vector ", frame.vector, " error ", Hex(frame.error), " at ", Hex(frame.rip), " address ", Hex(address))
 	// The stack trace: the page table of the process is the one of this
 	// processor, and the process lock is held (user_range, user_copy_from_process, user_copy_to_process).
 	if first {

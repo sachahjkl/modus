@@ -67,13 +67,11 @@ fuzz_address_parameters := [?]Fuzz_Address_Parameter {
 	{operation = .Thread_Create, parameter = 2},
 	{operation = .Word_Wait, parameter = 0},
 	{operation = .Word_Wake, parameter = 0},
-	{operation = .Process_Module, parameter = 1},
 	{operation = .Memory_Commit, parameter = 2, record = .Page_Range_Table},
 	{operation = .Memory_Protect, parameter = 0, record = .Address_Range_Table},
 	{operation = .Thread_Control, parameter = 3, record = .Thread_Control_Command},
 	{operation = .Thread_Control, parameter = 5},
 	{operation = .Guest_Run, parameter = 1, record = .Guest_Registers},
-	{operation = .Log_Read, parameter = 4},
 	{operation = .Memory_Read, parameter = 2},
 }
 

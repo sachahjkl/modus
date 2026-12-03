@@ -9,7 +9,6 @@ import op "modus:contract/operation"
 import "modulus:budget_tree"
 import "modulus:slot_set"
 import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
 
 // The kernel entry (docs/ARCHITECTURE.md, "Rings and wait"). It executes the
 // command records of the kernel ring
@@ -362,8 +361,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		if v[4] > op.LOG_CALL_RUN_LIMIT {
 			return .Argument_Refused
 		}
-		run_bytes := v[4] * size_of(value_kinds.Value_Run_In_Call)
-		if v[2] > op.LOG_TEXT_BYTES_MOST || !user_range(process, v[1], v[2] + run_bytes, false) {
+		if v[2] > op.LOG_TEXT_BYTES_MOST || !user_range(process, v[1], v[2], false) {
 			return .Argument_Refused
 		}
 		level, level_known := enum_word.member_of_word(op.Log_Level, v[3])
@@ -373,34 +371,14 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		name := transmute([]u8)process_name(process)
 		log_text := &processor_self().log_text
 		user_copy_from_process(log_text, v[1], v[2])
-		// The text of a log record is UTF-8 with no control character: the
-		// serial port goes to a terminal of the host, which acts on a
-		// carriage return or an escape sequence, so a process could forge or
-		// hide a line. Each byte of an invalid sequence becomes "?" in the copy, which
-		// keeps each offset of the value runs.
-		text_encoding.invalid_sequences_replace(log_text[:v[2]])
-		// A Log spends the records that its text takes, counted in the copy
-		// as log_record cuts it: the amount bounds the lines of the serial
-		// port, and a text of LOG_TEXT_BYTES_MOST bytes is 25 records.
 		if !budget_log(process.budget, log_records_of_text(log_text[:v[2]])) {
 			process.log_lines_refused += 1
 			return .Budget_Or_Capacity_Exhausted
 		}
 		process.log_lines_refused = 0
-		// The value runs: checked once, in the copy of this processor. Runs
-		// that do not fit the text leave the record plain; the text is whole.
-		log_runs := processor_self().log_runs[:v[4]]
-		user_copy_from_process(raw_data(log_runs), v[1] + v[2], run_bytes)
-		if !value_kinds.value_runs_check(log_runs, int(v[2])) {
-			log_runs = nil
-		}
-		// The records only, under the log lock: the serial writer writes
-		// their line on the serial port after it. A Log that waited
-		// for the serial port would learn from its own time how much the
-		// other processes wrote (src/md/features/log_side_channels.md).
 		taken := log_take()
 		if taken && log_head != nil {
-			log_record(process_index, intrinsics.atomic_load(&process.serial), process, index, name, level, log_text[:v[2]], log_runs)
+			log_record(process_index, intrinsics.atomic_load(&process.serial), process, index, name, level, log_text[:v[2]])
 			log_free(taken)
 			serial_drain_before_the_tick()
 			return .Succeeded
@@ -412,39 +390,6 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		log_bytes(log_text[:v[2]])
 		log_bytes({'\r', '\n'})
 		log_free(taken)
-		return .Succeeded
-
-	case .Log_Read:
-		// The authority is the memory of the log: its holder reads each
-		// record of the whole log, so the own log ring of a process tells it
-		// nothing new (src/md/features/own_log_ring.md).
-		memory := handle_find(process, v[0], .Memory, {.Read}) or_return
-		if log_region == 0 || memory.object != log_region {
-			return .Argument_Refused
-		}
-		if v[1] == 0 || v[1] >= u64(process_capacity) || v[5] > op.OWN_LOG_RECORD_CAPACITY {
-			return .Argument_Refused
-		}
-		// The pages of the caller are present before the log lock: a page on
-		// first use takes the frame lock, which comes before it. The process
-		// lock of the caller keeps them mapped until the copy ends.
-		record_size := u64(size_of(op.Log_Record))
-		if !user_range(process, v[4], v[5] * record_size, true) {
-			return .Argument_Refused
-		}
-		// The records go to the buffer of this processor under the log
-		// lock, and to the caller after it.
-		buffer := &processor_self().own_log_copy
-		copied, lost, total, found := own_log_ring_copy(&processes[v[1]], v[2], u32(v[3]), v[5], buffer)
-		if !found {
-			return .Wrong_State
-		}
-		if copied > 0 {
-			user_copy_to_process(v[4], &buffer[0], copied * record_size)
-		}
-		results[0] = copied
-		results[1] = lost
-		results[2] = total
 		return .Succeeded
 
 	case .Memory_Create:
@@ -514,13 +459,6 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		}
 		for &mapping in to.mappings {
 			if mapping.page_count != 0 && mapping.address == v[1] && mapping.address < op.THREAD_AREA_BASE {
-				// The code of a module of the starter stays: else the
-				// process maps its own code there, under the name of
-				// that module. The refusal changes nothing, so it comes
-				// before the request of the control lock.
-				if to == process && starter_module_meeting(to, mapping.address, mapping.page_count * PAGE_SIZE) != nil {
-					return .Grant_Or_Right_Missing
-				}
 				// The registers of a function behind a conventional bridge can
 				// end the domain of its group: the control lock, as for a close.
 				if regions[mapping.region].bridge_function != 0 {
@@ -820,24 +758,6 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		}
 		results[0] = revoke(holding_of_handle(process, slot), process_index, only)
 		return .Succeeded
-
-	case .Process_Module:
-		if v[0] != 0 {
-			require_control() or_return
-		}
-		to, taken := target_lock(process, v[0]) or_return
-		defer process_unlock(index_of_process(to), taken)
-		if to.state == .None || to.state == .Stopped {
-			return .Wrong_State
-		}
-		if !user_range(process, v[1], size_of(op.Module_Record), false) {
-			return .Argument_Refused
-		}
-		record: op.Module_Record
-		user_copy_from_process(&record, v[1], size_of(record))
-		// The writer is the party: a process that holds a handle to itself
-		// is still the process.
-		return process_module(to, record, by_the_process = to == process)
 
 	case .Handle_Close:
 		slot := handle_find(process, v[0], .None) or_return
@@ -1171,35 +1091,6 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			}
 			user_copy_to_process(v[3], record, size_of(op.Mapping_Report))
 			results[0] = size_of(op.Mapping_Report)
-		case .Modules:
-			if v[4] < size_of(op.Module_Report) || !user_range(process, v[3], size_of(op.Module_Report), true) {
-				return .Argument_Refused
-			}
-			require_control() or_return
-			report := &processor_self().module_report
-			report^ = {}
-			if v[2] != 0 && v[2] < u64(process_capacity) {
-				about_taken := process_lock(u32(v[2]))
-				defer process_unlock(u32(v[2]), about_taken)
-				if processes[v[2]].state != .None {
-					report.process_serial = u64(processes[v[2]].serial)
-				}
-				// In the order of the addresses: the module of the process first.
-				for item in processes[v[2]].modules {
-					if item.size == 0 {
-						continue
-					}
-					place := report.count
-					for place > 0 && report.modules[place - 1].base > item.base {
-						report.modules[place] = report.modules[place - 1]
-						place -= 1
-					}
-					report.modules[place] = item
-					report.count += 1
-				}
-			}
-			user_copy_to_process(v[3], report, size_of(op.Module_Report))
-			results[0] = size_of(op.Module_Report)
 		case .Processor:
 			if v[4] < size_of(op.Processor_Report) || !user_range(process, v[3], size_of(op.Processor_Report), true) {
 				return .Argument_Refused

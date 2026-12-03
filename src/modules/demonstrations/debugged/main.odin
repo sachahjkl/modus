@@ -542,7 +542,7 @@ cases_of_one_child :: proc "contextless" () {
 	error = {}
 	kernel_refused := system.thread_breakpoints_write(child, 0, hostile, &error)
 	kept, _ := system.thread_breakpoints_read(child, 0)
-	system.log_fact(.Info, Kernel_Breakpoint_Refused{verdict = verdict(kernel_refused == .Argument_Refused && error.found == i64(op.Thread_Write_Refusal.Breakpoint_Address) && u64(error.value) == KERNEL_ADDRESS && kept.breakpoints[0].address == target && kept.breakpoints[0].kind == .Execute)})
+	system.log_fact(.Info, Kernel_Breakpoint_Refused{verdict = verdict(kernel_refused == .Argument_Refused && error.kind == i64(errors.Kind.Refused) && error.found == i64(call_outcome.Call_Outcome.Argument_Refused) && kept.breakpoints[0].address == target && kept.breakpoints[0].kind == .Execute)})
 	system.log_fact(.Info, Execute_Breakpoint_Reached{verdict = verdict(reached)})
 
 	// 6. The registers at the stop.

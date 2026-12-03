@@ -560,9 +560,6 @@ process_modules :: proc "contextless" (machine: system.Handle, slot: u64, proces
 	if process.state == .None || process.state == .Stopped {
 		return false, {}
 	}
-	if _, status := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.Modules), slot, u64(uintptr(modules)), size_of(modules^)); status != .Succeeded {
-		return false, {kind = .Refused, value = u64(status)}
-	}
 	return true, {}
 }
 

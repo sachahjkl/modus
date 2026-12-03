@@ -202,15 +202,6 @@ Completion_Key_Measured :: struct {
 // longest, "the names of this console", and a zero byte, on 8 bytes.
 NAME_SET_FIELD_BYTES :: 32
 
-// A module record of a process whose writer word names no writer: the
-// cell of its writer stays empty.
-@(log_fact = "console: process_modules: the module record at {base} of the process slot {slot} has the writer word {writer_word}, which names no writer")
-Module_Writer_Refused :: struct {
-	base:        u64,
-	slot:        u64,
-	writer_word: u64,
-}
-
 // A module from memory, which a call host runs in a sandboxed process.
 @(log_fact = "console: {module_name} is a module from memory: {size}, the hash {module_hash}")
 Module_From_Memory :: struct {
