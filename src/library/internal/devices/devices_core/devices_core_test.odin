@@ -308,37 +308,60 @@ shared_iommu_group_split_refused_unless_explicitly_granted_or_same_service :: pr
 	state: Devices_State
 	state_init(&state)
 
-	// Two devices in hardware IOMMU group 15 (like house-desktop chipset group).
+	// Two sibling devices in shared hardware IOMMU group 15 (house-desktop chipset):
+	// MAXIO MAP1202 NVMe at 08:00.0 and Intel I225-V Ethernet at 0a:00.0.
 	dev_a := rd.Pci_Discovered_Device{
 		location           = {bus = 8, device = 0, function = 0},
-		pci_vendor_id      = rd.PCI_VENDOR_SAMSUNG,
-		pci_device_id      = rd.PCI_DEVICE_SAMSUNG_NVME_SM981,
+		pci_vendor_id      = rd.PCI_VENDOR_MAXIO,
+		pci_device_id      = rd.PCI_DEVICE_MAXIO_NVME_MAP1202,
 		bars               = {0 = {base_address = 0xFC80_0000, page_count = 2}},
 		bar_count          = 1,
 		interrupt_vector   = 0x50,
 		has_interrupt      = true,
 		iommu_group_id     = 15,
 		shared_iommu_group = true,
+		iommu_covered      = true,
 	}
 	dev_b := rd.Pci_Discovered_Device{
 		location           = {bus = 10, device = 0, function = 0},
-		pci_vendor_id      = rd.PCI_VENDOR_VIRTIO,
-		pci_device_id      = rd.PCI_DEVICE_VIRTIO_NETWORK,
-		bars               = {0 = {base_address = 0xFC90_0000, page_count = 2}},
+		pci_vendor_id      = rd.PCI_VENDOR_INTEL,
+		pci_device_id      = rd.PCI_DEVICE_INTEL_I225_V,
+		bars               = {0 = {base_address = 0xFC90_0000, page_count = 32}},
 		bar_count          = 1,
 		interrupt_vector   = 0x51,
 		has_interrupt      = true,
 		iommu_group_id     = 15,
 		shared_iommu_group = true,
+		iommu_covered      = true,
+	}
+	// An isolated device in Group 14 (Samsung NVMe at 01:00.0) to verify group teardown scope.
+	dev_isolated := rd.Pci_Discovered_Device{
+		location           = {bus = 1, device = 0, function = 0},
+		pci_vendor_id      = rd.PCI_VENDOR_SAMSUNG,
+		pci_device_id      = rd.PCI_DEVICE_SAMSUNG_NVME_SM981,
+		bars               = {0 = {base_address = 0xFCA0_0000, page_count = 2}},
+		bar_count          = 1,
+		interrupt_vector   = 0x52,
+		has_interrupt      = true,
+		iommu_group_id     = 14,
+		shared_iommu_group = false,
+		iommu_covered      = true,
 	}
 
-	// First service claims dev_a in group 15.
-	spec_a, ref_a, _ := scan_and_bind(&state, &dev_a, 20)
+	// (a) Ungranted shared-group device is refused by default.
+	_, default_ref, _ := scan_and_bind(&state, &dev_a, 20)
+	testing.expect_value(t, default_ref, Devices_Bind_Refusal.Shared_Group_Split_Refused)
+	testing.expect_value(t, state.counters.active_bindings, u64(0))
+
+	// A combined conventional-bridge owner service may hold both devices in its group,
+	// while a second distinct service trying to split the group is refused.
+	dev_a_combined := dev_a
+	dev_a_combined.combined_group_owner = true
+	spec_a, ref_a, _ := scan_and_bind(&state, &dev_a_combined, 20)
 	testing.expect_value(t, ref_a, Devices_Bind_Refusal.None)
 	testing.expect_value(t, spec_a.iommu_group_id, u32(15))
-	testing.expect(t, spec_a.shared_iommu_group)
+	testing.expect(t, spec_a.shared_iommu_group && !spec_a.shared_trust_recorded)
 
-	// Distinct service 21 attempting to split group 15 without explicit grant is refused.
 	_, split_ref, _ := scan_and_bind(&state, &dev_b, 21)
 	testing.expect_value(t, split_ref, Devices_Bind_Refusal.Shared_Group_Split_Refused)
 	testing.expect_value(t, state.counters.active_bindings, u64(1))
@@ -349,20 +372,49 @@ shared_iommu_group_split_refused_unless_explicitly_granted_or_same_service :: pr
 	_, one_sided_ref, _ := scan_and_bind(&state, &dev_b_one_sided, 21)
 	testing.expect_value(t, one_sided_ref, Devices_Bind_Refusal.Shared_Group_Split_Refused)
 
-	// Same combined service (slot 20) may bind both devices in group 15.
-	spec_b_same, same_ref, _ := scan_and_bind(&state, &dev_b, 20)
+	// Same combined owner service (slot 20) may bind both devices in group 15.
+	dev_b_combined := dev_b
+	dev_b_combined.combined_group_owner = true
+	spec_b_same, same_ref, _ := scan_and_bind(&state, &dev_b_combined, 20)
 	testing.expect_value(t, same_ref, Devices_Bind_Refusal.None)
 	testing.expect_value(t, spec_b_same.iommu_group_id, u32(15))
 
-	// Release combined service, then verify explicit mutual shared_group_granted allows split.
+	// Release combined service, then verify (b) explicit mutual Iommu_Group grants bind
+	// sibling services in Group 15 and record shared trust explicitly in policy.
 	testing.expect_value(t, release_service(&state, 20), u32(2))
+	_, iso_ref, _ := scan_and_bind(&state, &dev_isolated, 25)
+	testing.expect_value(t, iso_ref, Devices_Bind_Refusal.None)
+
 	dev_a.shared_group_granted = true
+	dev_a.device_grant_serial = 101
 	dev_b.shared_group_granted = true
-	_, g1, _ := scan_and_bind(&state, &dev_a, 30)
-	_, g2, _ := scan_and_bind(&state, &dev_b, 31)
+	dev_b.device_grant_serial = 102
+	spec_g1, g1, _ := scan_and_bind(&state, &dev_a, 30)
+	spec_g2, g2, _ := scan_and_bind(&state, &dev_b, 31)
 	testing.expect_value(t, g1, Devices_Bind_Refusal.None)
 	testing.expect_value(t, g2, Devices_Bind_Refusal.None)
-	testing.expect_value(t, state.counters.active_bindings, u64(2))
+	testing.expect(t, spec_g1.shared_group_granted && spec_g1.shared_trust_recorded)
+	testing.expect(t, spec_g2.shared_group_granted && spec_g2.shared_trust_recorded)
+	testing.expect_value(t, state.counters.active_bindings, u64(3))
+	testing.expect_value(t, state.counters.shared_group_binds, u64(2))
+
+	binding_a, found_a := find_binding(&state, dev_a.location)
+	binding_b, found_b := find_binding(&state, dev_b.location)
+	testing.expect(t, found_a && binding_a.shared_trust_recorded && binding_a.device_grant_serial == 101)
+	testing.expect(t, found_b && binding_b.shared_trust_recorded && binding_b.device_grant_serial == 102)
+
+	// (c) Revoking the shared-group grant tears down all bound devices and IRTEs in Group 15
+	// while leaving isolated Group 14 untouched.
+	testing.expect_value(t, release_iommu_group(&state, 0), u32(0))
+	testing.expect_value(t, release_iommu_group(&state, 15), u32(2))
+	testing.expect_value(t, state.counters.active_bindings, u64(1))
+	_, still_a := find_binding(&state, dev_a.location)
+	_, still_b := find_binding(&state, dev_b.location)
+	_, still_iso := find_binding(&state, dev_isolated.location)
+	testing.expect(t, !still_a && !still_b && still_iso)
+	testing.expect_value(t, verify_device_interrupt(&state, dev_a.location, 0x50), pci_topology.Iommu_Decision.Refuse_Forged_Irq)
+	testing.expect_value(t, verify_device_interrupt(&state, dev_b.location, 0x51), pci_topology.Iommu_Decision.Refuse_Forged_Irq)
+	testing.expect_value(t, verify_device_interrupt(&state, dev_isolated.location, 0x52), pci_topology.Iommu_Decision.Allow)
 }
 
 @(test)

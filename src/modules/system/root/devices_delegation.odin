@@ -408,17 +408,20 @@ devices_bind_tell :: proc "contextless" (driver: ^Started, armed: ^Armed_Device)
 		return
 	}
 	discovered := rd.Pci_Discovered_Device{
-		location           = {bus = u8(armed.place.bus), device = u8(armed.place.device), function = u8(armed.place.function)},
-		pci_vendor_id      = u16(armed.identity & 0xFFFF),
-		pci_device_id      = u16(armed.identity >> 16),
-		bars               = armed.granted_bars,
-		bar_count          = armed.granted_bar_count,
-		interrupt_vector   = armed.interrupt_vector,
-		has_interrupt      = true,
-		iommu_group_id     = armed.iommu_group_id,
-		shared_iommu_group = armed.shared_iommu_group,
-		from_disk          = driver.from_disk,
-		iommu_covered      = armed.iommu_covered,
+		location             = {bus = u8(armed.place.bus), device = u8(armed.place.device), function = u8(armed.place.function)},
+		pci_vendor_id        = u16(armed.identity & 0xFFFF),
+		pci_device_id        = u16(armed.identity >> 16),
+		bars                 = armed.granted_bars,
+		bar_count            = armed.granted_bar_count,
+		interrupt_vector     = armed.interrupt_vector,
+		has_interrupt        = true,
+		iommu_group_id       = armed.iommu_group_id,
+		shared_iommu_group   = armed.shared_iommu_group,
+		shared_group_granted = driver.shared_group_granted,
+		combined_group_owner = driver.combined_group_owner,
+		from_disk            = driver.from_disk,
+		iommu_covered        = armed.iommu_covered,
+		device_grant_serial  = driver.device_grant_serial,
 	}
 	bound_devices[index] = discovered
 	bound_device_present[index] = true

@@ -71,9 +71,23 @@ NVME_PRP_LIST_PAGE_COUNT :: 3
 // Computed: Admin and I/O queue depths fitting inside one 4 KiB page each.
 NVME_ADMIN_QUEUE_SIZE :: u16(64)
 NVME_IO_QUEUE_SIZE :: u16(32)
+// Plan value: conservative power-of-two I/O queue depth and 128 KiB transfer
+// cap for DRAM-less MAXIO MAP1202 NVMe controllers with Host Memory Buffer
+// kept disabled.
+NVME_MAXIO_MAP1202_IO_QUEUE_SIZE :: u16(16)
+NVME_MAXIO_MAP1202_MAX_TRANSFER_BYTES :: u64(128 * 1024)
 NVME_IO_QUEUE_ID :: u16(1)
 NVME_PRIMARY_NSID :: u32(1)
 NVME_PRP_ENTRIES_PER_PAGE :: int(nvme.PAGE_SIZE / size_of(u64))
+
+// Closed set of hardware quirks applied to specific NVMe PCI identities.
+Nvme_Quirk :: enum u8 {
+	Disable_Hmb              = 0, // Keep Host Memory Buffer disabled on DRAM-less controllers.
+	Conservative_Queue_Depth = 1, // Clamp I/O queue depth to NVME_MAXIO_MAP1202_IO_QUEUE_SIZE.
+	Cap_Max_Transfer_128k    = 2, // Cap single I/O request transfer size to 128 KiB.
+	Disable_Deep_Power_State = 3, // Keep controller out of deep autonomous power states.
+}
+Nvme_Quirks :: bit_set[Nvme_Quirk; u8]
 
 // Plan value: bounded register poll iterations waiting for CSTS.RDY or an
 // Admin completion during bring-up so a hung controller stops cleanly.
@@ -110,6 +124,9 @@ Nvme_Io_Request :: struct {
 // Live runtime state for one NVMe 1.4+ controller serving the block class ring.
 Nvme_Runtime :: struct {
 	initialized:        bool,
+	quirks:             Nvme_Quirks,
+	io_queue_size:      u16,
+	hmb_enabled:        bool,
 	bar_ops:            Nvme_Bar_Ops,
 	bar_size:           u64,
 	dstrd:              u8,
@@ -157,6 +174,31 @@ Nvme_Harvested :: struct {
 	tag:     u32,
 	outcome: call_outcome.Call_Outcome,
 	values:  [7]u64,
+}
+
+// pci_read_vendor_device extracts the 16-bit PCI vendor and device identifiers
+// from a 256-byte configuration copy.
+pci_read_vendor_device :: proc "contextless" (configuration: []u8) -> (vendor_id, device_id: u16, ok: bool) {
+	if len(configuration) < pci.CONFIGURATION_SIZE {
+		return 0, 0, false
+	}
+	vendor_id = byte_order.read_u16_little_endian(configuration, 0)
+	device_id = byte_order.read_u16_little_endian(configuration, 2)
+	if vendor_id == 0 || vendor_id == 0xFFFF || device_id == 0 || device_id == 0xFFFF {
+		return 0, 0, false
+	}
+	return vendor_id, device_id, true
+}
+
+// nvme_quirks_for_pci_id returns the hardware quirk set for a PCI NVMe
+// controller identity. MAXIO MAP1202 (1e4b:1202) runs with HMB disabled,
+// conservative 16-entry I/O queues, a 128 KiB max transfer cap, and deep
+// autonomous power states disabled.
+nvme_quirks_for_pci_id :: proc "contextless" (vendor_id, device_id: u16) -> Nvme_Quirks {
+	if vendor_id == pci.VENDOR_MAXIO && device_id == pci.DEVICE_MAXIO_NVME_MAP1202 {
+		return {.Disable_Hmb, .Conservative_Queue_Depth, .Cap_Max_Transfer_128k, .Disable_Deep_Power_State}
+	}
+	return {}
 }
 
 // pci_is_nvme_controller reports whether a PCI configuration header identifies
@@ -278,6 +320,7 @@ nvme_runtime_start :: proc "contextless" (
 	queue_phys: u64,
 	queue_pages: u64,
 	poll_limit: u32 = NVME_POLL_BOUND,
+	quirks: Nvme_Quirks = {},
 ) -> Nvme_Startup_Refusal {
 	if rt == nil || bar_ops.read_32 == nil || bar_ops.write_32 == nil || bar_ops.read_64 == nil || bar_ops.write_64 == nil {
 		return .Bad_Bar
@@ -290,7 +333,11 @@ nvme_runtime_start :: proc "contextless" (
 		return .Bad_Bar
 	}
 
+	io_qsize := (.Conservative_Queue_Depth in quirks) ? NVME_MAXIO_MAP1202_IO_QUEUE_SIZE : NVME_IO_QUEUE_SIZE
 	rt^ = {}
+	rt.quirks = quirks
+	rt.io_queue_size = io_qsize
+	rt.hmb_enabled = false
 	rt.bar_ops = bar_ops
 	rt.bar_size = bar_size
 	rt.poll_limit = poll_limit > 0 ? poll_limit : NVME_POLL_BOUND
@@ -309,7 +356,7 @@ nvme_runtime_start :: proc "contextless" (
 	dstrd := u8((cap >> 32) & 0x0F)
 	rt.cap_timeout_500ms = u8((cap >> 24) & 0xFF)
 	mqes := u32(cap & 0xFFFF) + 1
-	if mqes < u32(NVME_IO_QUEUE_SIZE) {
+	if mqes < u32(io_qsize) {
 		return .Queue_Init_Failed
 	}
 	rt.dstrd = dstrd
@@ -392,6 +439,9 @@ nvme_runtime_start :: proc "contextless" (
 			max_xfer = ctrl_max
 		}
 	}
+	if .Cap_Max_Transfer_128k in quirks && max_xfer > NVME_MAXIO_MAP1202_MAX_TRANSFER_BYTES {
+		max_xfer = NVME_MAXIO_MAP1202_MAX_TRANSFER_BYTES
+	}
 	if max_xfer < block.BLOCK_SIZE {
 		return .Bad_Namespace
 	}
@@ -433,15 +483,15 @@ nvme_runtime_start :: proc "contextless" (
 	rt.disk_blocks = disk_blocks
 
 	// 3. Create I/O Completion Queue 1 and I/O Submission Queue 1.
-	create_cq, cq_ref := nvme.build_create_io_cq(nvme_next_command_id(rt), NVME_IO_QUEUE_ID, NVME_IO_QUEUE_SIZE, rt.io_cq_phys, 0, true)
+	create_cq, cq_ref := nvme.build_create_io_cq(nvme_next_command_id(rt), NVME_IO_QUEUE_ID, io_qsize, rt.io_cq_phys, 0, true)
 	if cq_ref != .None || !nvme_admin_run(rt, create_cq) {
 		return .Admin_Command_Failed
 	}
-	create_sq, sq_ref := nvme.build_create_io_sq(nvme_next_command_id(rt), NVME_IO_QUEUE_ID, NVME_IO_QUEUE_ID, NVME_IO_QUEUE_SIZE, rt.io_sq_phys)
+	create_sq, sq_ref := nvme.build_create_io_sq(nvme_next_command_id(rt), NVME_IO_QUEUE_ID, NVME_IO_QUEUE_ID, io_qsize, rt.io_sq_phys)
 	if sq_ref != .None || !nvme_admin_run(rt, create_sq) {
 		return .Admin_Command_Failed
 	}
-	if nvme.queue_pair_init(&rt.io_qp, NVME_IO_QUEUE_ID, NVME_IO_QUEUE_SIZE, NVME_IO_QUEUE_SIZE) != .None {
+	if nvme.queue_pair_init(&rt.io_qp, NVME_IO_QUEUE_ID, io_qsize, io_qsize) != .None {
 		return .Queue_Init_Failed
 	}
 
@@ -489,14 +539,15 @@ nvme_runtime_submit_block :: proc "contextless" (
 		}
 	}
 
+	io_limit := rt.io_queue_size > 0 ? rt.io_queue_size : NVME_IO_QUEUE_SIZE
 	req_idx := -1
-	for idx in 0 ..< int(NVME_IO_QUEUE_SIZE) {
+	for idx in 0 ..< int(io_limit) {
 		if !rt.requests[idx].busy {
 			req_idx = idx
 			break
 		}
 	}
-	if req_idx < 0 || rt.in_flight >= u32(NVME_IO_QUEUE_SIZE - 1) {
+	if req_idx < 0 || rt.in_flight >= u32(io_limit - 1) {
 		return .Succeeded, .Full, {}
 	}
 
@@ -684,7 +735,11 @@ nvme_stop_all_in_flight :: proc "contextless" (cause: Device_Stop) -> ! {
 
 // nvme_device_entry maps BAR0 and DMA queue memory for an NVMe controller,
 // brings up Admin and I/O queue pairs, and serves the block class ring.
-nvme_device_entry :: proc "contextless" (ctx: ^system.Context) -> ! {
+nvme_device_entry :: proc "contextless" (ctx: ^system.Context, configuration: []u8) -> ! {
+	quirks: Nvme_Quirks
+	if vendor_id, device_id, id_ok := pci_read_vendor_device(configuration); id_ok {
+		quirks = nvme_quirks_for_pci_id(vendor_id, device_id)
+	}
 	bar0_handle := ctx.handles[pci.GRANT_BAR]
 	if bar0_handle == 0 {
 		fail("the nvme device has no BAR0 registers")
@@ -716,6 +771,8 @@ nvme_device_entry :: proc "contextless" (ctx: ^system.Context) -> ! {
 		uintptr(queue_addr),
 		queue_phys,
 		queue_pages,
+		NVME_POLL_BOUND,
+		quirks,
 	)
 	if start_ref != .None {
 		fail("the nvme controller did not start")
@@ -725,8 +782,8 @@ nvme_device_entry :: proc "contextless" (ctx: ^system.Context) -> ! {
 	has_flush = true
 	system.log_fact(.Info, Ready_With_Flush{
 		disk_size          = value_kinds.Size_In_Blocks(disk_blocks),
-		queue_size         = u64(NVME_IO_QUEUE_SIZE),
-		requests_in_flight = u64(NVME_IO_QUEUE_SIZE - 1),
+		queue_size         = u64(nvme_state.io_queue_size),
+		requests_in_flight = u64(nvme_state.io_queue_size - 1),
 	})
 
 	waiting: ring.Record

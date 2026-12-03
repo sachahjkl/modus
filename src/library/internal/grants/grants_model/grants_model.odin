@@ -325,6 +325,10 @@ snapshot_add_device_grant_completion :: proc "contextless" (snap: ^Snapshot, val
 	if .Pin_Location in flags && !rd.pci_location_valid(loc) {
 		return total, false
 	}
+	iommu_group_id := u32(values[3] & 0xFFFF_FFFF)
+	if (.Allow_Shared_Iommu_Group in flags) != (iommu_group_id != 0) {
+		return total, false
+	}
 	if snap.device_grant_count >= DEVICE_GRANT_ROW_CAPACITY {
 		snap.device_grants_truncated += 1
 		return total, false
@@ -340,7 +344,7 @@ snapshot_add_device_grant_completion :: proc "contextless" (snap: ^Snapshot, val
 		pin_location             = .Pin_Location in flags,
 		location                 = loc,
 		allow_shared_iommu_group = .Allow_Shared_Iommu_Group in flags,
-		iommu_group_id           = u32(values[3] & 0xFFFF_FFFF),
+		iommu_group_id           = iommu_group_id,
 		from_disk                = .From_Disk in flags,
 		firmware_count           = fw_count,
 		module_hash_prefix       = values[4],
@@ -577,6 +581,18 @@ display_list_build :: proc "contextless" (list: ^Display_List, snap: ^Snapshot) 
 			display_list_append(list, {kind = .Truncation_Notice, section = .Device_Grant})
 		}
 	}
+}
+
+// device_grant_shared_group_badge formats a prominent shared-trust badge text
+// when row explicitly authorizes shared membership in a hardware IOMMU group.
+device_grant_shared_group_badge :: proc "contextless" (out: ^[32]u8, row: ^Device_Grant_Row) -> (label: string, is_shared: bool) {
+	if out == nil || row == nil || !row.allow_shared_iommu_group || row.iommu_group_id == 0 {
+		return "", false
+	}
+	w := system.Writer{buffer = out[:]}
+	system.write_part(&w, "SHARED IOMMU GROUP ")
+	system.write_part(&w, u64(row.iommu_group_id))
+	return system.written(&w), true
 }
 
 // format_pci_id formats a PCI vendor:device pair as 9 lowercase hex ASCII bytes

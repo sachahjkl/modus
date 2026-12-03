@@ -567,6 +567,12 @@ VENDOR_AMD :: 0x1022 // AMD PCI vendor identifier.
 DEVICE_AMD_MATISSE_XHCI :: 0x149C // AMD Starship/Matisse USB 3.0 xHCI Host Controller.
 VENDOR_QEMU :: 0x1B36 // QEMU PCI vendor identifier.
 DEVICE_QEMU_XHCI :: 0x000D // QEMU qemu-xhci USB 3.0 Host Controller.
+VENDOR_MAXIO :: 0x1E4B // MAXIO Technology PCI vendor identifier.
+DEVICE_MAXIO_NVME_MAP1202 :: 0x1202 // MAXIO MAP1202 NVMe SSD Controller.
+VENDOR_INTEL :: 0x8086 // Intel Corporation PCI vendor identifier.
+DEVICE_INTEL_I225_V :: 0x15F3 // Intel Ethernet Controller I225-V 2.5GbE.
+DEVICE_INTEL_82576_IGB :: 0x10C9 // Intel 82576 Gigabit Ethernet Controller (QEMU igb).
+DEVICE_INTEL_82574L_E1000E :: 0x10D3 // Intel 82574L Gigabit Ethernet Controller (QEMU e1000e).
 DEVICE_VIRTIO_BLOCK :: 0x1042 // A virtio 1 block device with no older interface.
 DEVICE_VIRTIO_NETWORK :: 0x1041 // A virtio 1 network device with no older interface.
 DEVICE_VIRTIO_ENTROPY :: 0x1044 // A virtio 1 entropy device with no older interface.

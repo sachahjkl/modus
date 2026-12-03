@@ -289,7 +289,7 @@ start_prepare :: proc "contextless" (work: ^Start_Work) -> call_outcome.Call_Out
 		place := .Data_Disk in grants ? pci.Place{device = pci.DATA_DISK_DEVICE} : scratch_disk_place()
 		work.driver, work.device_ring, status = driver_start(place, name == "iommu" ? DRIVER_IOMMU_DEVICE : DRIVER_BLOCK)
 	} else if .Network_Device in grants {
-		work.driver, work.device_ring, status = driver_start(pci.Place{device = pci.NETWORK_DEVICE}, DRIVER_FRAME)
+		work.driver, work.device_ring, status = driver_start(network_device_place(), DRIVER_FRAME)
 	} else if .Sound_Device in grants {
 		// One process plays at a time: a second one finds the sound service
 		// of the device started, and does not start (src/md/features/timed_stream.md,

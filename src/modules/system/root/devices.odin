@@ -12,6 +12,7 @@ import "modus:contract/frame"
 import op "modus:contract/operation"
 import "modus:contract/ring"
 import rd "modus:contract/root_delegation"
+import "driver:igc"
 import "driver:pci"
 import "driver:principals"
 import "modus:random"
@@ -85,6 +86,22 @@ usb_xhci_device_place :: proc "contextless" () -> (place: pci.Place, found: bool
 	return {}, false
 }
 
+// network_device_place gives pci.NETWORK_DEVICE on bus 0 when classified as a
+// network device, or falls back to the first classified network device on any
+// PCI bus (for PCIe endpoints behind a root port or chipset switch such as
+// Intel I225-V or QEMU igb). Returns pci.NETWORK_DEVICE when none is present
+// so missing-hardware reporting stays unchanged.
+network_device_place :: proc "contextless" () -> pci.Place {
+	fixed := pci.Place{device = pci.NETWORK_DEVICE}
+	if _, found := classified_identity_at(fixed, .Network_Device); found {
+		return fixed
+	}
+	if found_dev, found := classified_device_of_role(.Network_Device); found {
+		return found_dev.place
+	}
+	return fixed
+}
+
 // usb_xhci_driver_start starts usb_xhci automatically when an xHCI USB host
 // controller is present on the PCI bus and usb_xhci is in the boot image.
 usb_xhci_driver_start :: proc "contextless" () -> bool {
@@ -155,13 +172,18 @@ device_grant_live_revoke :: proc "contextless" (principal: u64, serial: u64) -> 
 	if table == nil {
 		return 0, false
 	}
-	_, removed_ok := rd.device_grant_table_revoke(&table.device_grants, serial)
+	removed, removed_ok := rd.device_grant_table_revoke(&table.device_grants, serial)
 	if !removed_ok {
 		return 0, false
 	}
 	persisted_table_changed(principal)
 	for &item in started {
-		if item.process == 0 || !item.is_driver || item.principal != principal || item.device_grant_serial != serial {
+		if item.process == 0 || !item.is_driver {
+			continue
+		}
+		same_grant := item.principal == principal && item.device_grant_serial == serial
+		same_shared_group := removed.allow_shared_iommu_group && removed.iommu_group_id != 0 && item.iommu_group_id == removed.iommu_group_id
+		if !same_grant && !same_shared_group {
 			continue
 		}
 		first_stop_ask_record(&item)
@@ -503,7 +525,10 @@ driver_start :: proc "contextless" (
 	}
 	// Hard IOMMU gate: zero disk/third-party device services start unless an
 	// active hardware IOMMU unit covers the device's IOMMU group; shared
-	// hardware groups require an explicit matching group grant.
+	// hardware groups require an explicit matching group grant unless one
+	// boot-image combined owner service holds every endpoint behind a
+	// conventional bridge.
+	effective_combined_owner := behind_conventional_bridge && !effective_from_disk
 	gate_ref := rd.device_grant_iommu_gate_allows(
 		effective_from_disk,
 		armed.iommu_covered,
@@ -518,10 +543,17 @@ driver_start :: proc "contextless" (
 		driver^ = {}
 		return nil, 0, .Grant_Or_Right_Missing
 	}
+	if gate_ref == .Invalid_Iommu_Group_Flag && !effective_combined_owner {
+		system.log_fact(.Warning, Device_Grant_Refused_Shared_Group{bus = u64(place.bus), device = u64(place.device), group = u64(armed.iommu_group_id), service = module_name_field(service_name)})
+		device_arm_undo(&armed)
+		driver^ = {}
+		return nil, 0, .Grant_Or_Right_Missing
+	}
+	effective_shared_granted := armed.shared_iommu_group && effective_allow_shared && armed.iommu_group_id != 0 && effective_group_id == armed.iommu_group_id
 	if armed.iommu_group_id != 0 {
 		for &item in started {
 			if item.process != 0 && item.is_driver && item.iommu_group_id == armed.iommu_group_id {
-				if gate_ref != .None {
+				if !(item.shared_group_granted && effective_shared_granted) {
 					system.log_fact(.Warning, Device_Grant_Refused_Shared_Group{bus = u64(place.bus), device = u64(place.device), group = u64(armed.iommu_group_id), service = module_name_field(service_name)})
 					device_arm_undo(&armed)
 					driver^ = {}
@@ -572,6 +604,8 @@ driver_start :: proc "contextless" (
 	driver.granted = {.Log}
 	driver.from_disk = effective_from_disk
 	driver.device_grant_serial = effective_serial
+	driver.shared_group_granted = effective_shared_granted
+	driver.combined_group_owner = effective_combined_owner
 	copy(driver.name[:len(driver.name) - 1], kind.name)
 	if place.bus == 0 {
 		system.log_fact(.Info, Device_Service_Started{service = module_name_field(kind.name), device = u64(place.device)})
@@ -690,6 +724,13 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 	if (identity == (u32(pci.DEVICE_AMD_MATISSE_XHCI) << 16 | u32(pci.VENDOR_AMD)) || identity == (u32(pci.DEVICE_QEMU_XHCI) << 16 | u32(pci.VENDOR_QEMU))) && !xhci.pci_is_xhci_controller(bytes[:]) {
 		return armed, .Argument_Refused
 	}
+	// Verify Intel Ethernet PCI class/subclass/prog-if (0x02:0x00:0x00) before
+	// arming an Intel I225-V, 82576 igb, or 82574L e1000e controller.
+	if identity & 0xFFFF == pci.VENDOR_INTEL &&
+		(identity >> 16 == pci.DEVICE_INTEL_I225_V || identity >> 16 == pci.DEVICE_INTEL_82576_IGB || identity >> 16 == pci.DEVICE_INTEL_82574L_E1000E) &&
+		!igc.pci_is_intel_ethernet(bytes[:]) {
+		return armed, .Argument_Refused
+	}
 	table_place := configuration[(table + 4) / 4]
 	armed.table_bar = msix.table_bar
 	armed.pending_bar = msix.pba_bar
@@ -706,7 +747,10 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		return armed, status
 	}
 	armed.made[0] = interrupt
-	armed.interrupt_vector = u32(message[2])
+	// Under IOMMU interrupt remapping, message[2] carries the IRTE slot index
+	// (0..op.MESSAGE_CAPACITY-1) which the kernel routes to IDT vector 64 + index.
+	raw_vector := u32(message[2])
+	armed.interrupt_vector = raw_vector < op.MESSAGE_CAPACITY ? 64 + raw_vector : raw_vector
 	{
 		// Entry 0 of the table of the device: the address, the value, not masked.
 		page := (armed.bars[armed.table_bar].address + u64(table_place &~ 7)) &~ (system.PAGE_SIZE - 1)

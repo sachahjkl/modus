@@ -400,7 +400,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	}
 	configuration := ([^]u8)(configuration_address)[:pci.CONFIGURATION_SIZE]
 	if pci_is_nvme_controller(configuration) {
-		nvme_device_entry(ctx)
+		nvme_device_entry(ctx, configuration)
 	}
 	found: bool
 	if device, found = virtio.find(ctx, configuration); !found {

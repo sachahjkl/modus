@@ -553,3 +553,125 @@ xhci_identities_and_principal_device_grant_borders :: proc(t: ^testing.T) {
 	removed, rev_ok := device_grant_table_revoke(&dg_table, serial)
 	testing.expect(t, rev_ok && removed.serial == serial && dg_table.count == 0)
 }
+
+@(test)
+shared_chipset_group_identities_and_group_grant_revocation :: proc(t: ^testing.T) {
+	table := device_identity_table_default()
+
+	// Verify MAXIO MAP1202 NVMe and Intel I225-V / 82576 igb / 82574L e1000e identities.
+	maxio, maxio_ref := device_identity_table_lookup(&table, PCI_VENDOR_MAXIO, PCI_DEVICE_MAXIO_NVME_MAP1202)
+	testing.expect_value(t, maxio_ref, Device_Identity_Refusal.None)
+	testing.expect_value(t, maxio.role, Device_Class_Role.Block_Device)
+	testing.expect(t, maxio.needs_iommu && maxio.needs_interrupt)
+
+	for dev_id in ([3]u16{PCI_DEVICE_INTEL_I225_V, PCI_DEVICE_INTEL_82576_IGB, PCI_DEVICE_INTEL_82574L_E1000E}) {
+		nic, nic_ref := device_identity_table_lookup(&table, PCI_VENDOR_INTEL, dev_id)
+		testing.expect_value(t, nic_ref, Device_Identity_Refusal.None)
+		testing.expect_value(t, nic.role, Device_Class_Role.Network_Device)
+		testing.expect(t, nic.needs_iommu && nic.needs_interrupt)
+	}
+
+	// Device_Grant_Spec refuses shared_trust_recorded without shared_group_granted.
+	bad_trust := Device_Grant_Spec {
+		location              = {bus = 0x0A, device = 0, function = 0},
+		pci_vendor_id         = PCI_VENDOR_INTEL,
+		pci_device_id         = PCI_DEVICE_INTEL_I225_V,
+		role                  = .Network_Device,
+		bar_count             = 1,
+		bars                  = {0 = {base_address = 0xFC70_0000, page_count = 32}},
+		interrupt_vector      = 0x45,
+		has_interrupt         = true,
+		iommu_allowed         = true,
+		config_read_only      = true,
+		granted_rights_word   = DEVICE_GRANT_ALLOWED_RIGHTS_MASK,
+		iommu_group_id        = 15,
+		shared_iommu_group    = true,
+		shared_group_granted  = false,
+		shared_trust_recorded = true,
+	}
+	testing.expect_value(t, validate_device_grant_spec(&bad_trust, &table), Device_Grant_Refusal.Invalid_Iommu_Group)
+
+	// Group 15 sibling Device_Grants (Intel I225-V + MAXIO MAP1202) + isolated Group 14 (Samsung NVMe).
+	mod_nic := blake3.hash(transmute([]u8)string("frame-i225v-module"))
+	mod_nvme := blake3.hash(transmute([]u8)string("block-map1202-module"))
+	mod_samsung := blake3.hash(transmute([]u8)string("block-sm981-module"))
+
+	dg_nic := Device_Grant {
+		identity = {
+			pci_vendor_id  = PCI_VENDOR_INTEL,
+			pci_device_id  = PCI_DEVICE_INTEL_I225_V,
+			pci_class      = PCI_CLASS_NETWORK,
+			pci_subclass   = PCI_SUBCLASS_ETHERNET,
+			pci_revision   = 0x03,
+			match_class    = true,
+			match_revision = true,
+			pin_location   = true,
+			location       = {bus = 0x0A, device = 0, function = 0},
+		},
+		role                     = .Network_Device,
+		module_hash              = mod_nic,
+		allow_shared_iommu_group = true,
+		iommu_group_id           = 15,
+		from_disk                = true,
+	}
+	dg_maxio := Device_Grant {
+		identity = {
+			pci_vendor_id = PCI_VENDOR_MAXIO,
+			pci_device_id = PCI_DEVICE_MAXIO_NVME_MAP1202,
+			pci_class     = PCI_CLASS_MASS_STORAGE,
+			pci_subclass  = PCI_SUBCLASS_NVM,
+			match_class   = true,
+			pin_location  = true,
+			location      = {bus = 0x08, device = 0, function = 0},
+		},
+		role                     = .Block_Device,
+		module_hash              = mod_nvme,
+		allow_shared_iommu_group = true,
+		iommu_group_id           = 15,
+		from_disk                = true,
+	}
+	dg_samsung := Device_Grant {
+		identity = {
+			pci_vendor_id = PCI_VENDOR_SAMSUNG,
+			pci_device_id = PCI_DEVICE_SAMSUNG_NVME_SM981,
+			pci_class     = PCI_CLASS_MASS_STORAGE,
+			pci_subclass  = PCI_SUBCLASS_NVM,
+			match_class   = true,
+			pin_location  = true,
+			location      = {bus = 0x01, device = 0, function = 0},
+		},
+		role                     = .Block_Device,
+		module_hash              = mod_samsung,
+		allow_shared_iommu_group = false,
+		iommu_group_id           = 0,
+		from_disk                = true,
+	}
+
+	dg_table: Device_Grant_Table
+	s1, r1 := device_grant_table_add(&dg_table, dg_nic)
+	s2, r2 := device_grant_table_add(&dg_table, dg_maxio)
+	s3, r3 := device_grant_table_add(&dg_table, dg_samsung)
+	testing.expect(t, r1 == .None && r2 == .None && r3 == .None && s1 == 1 && s2 == 2 && s3 == 3)
+
+	// Verify shared-group helper predicates and 192-byte wire encoding roundtrip.
+	g1, f1 := device_grant_table_find_serial(&dg_table, s1)
+	testing.expect(t, f1 && device_grant_allows_shared_group(g1, 15))
+	testing.expect(t, !device_grant_allows_shared_group(g1, 14))
+	testing.expect(t, !device_grant_allows_shared_group(g1, 0))
+	testing.expect_value(t, device_grant_table_shared_group_count(&dg_table, 15), u32(2))
+	testing.expect_value(t, device_grant_table_shared_group_count(&dg_table, 14), u32(0))
+
+	encoded: [DEVICE_GRANT_ENCODED_SIZE]u8
+	testing.expect_value(t, device_grant_encode(g1, encoded[:]), Principal_Device_Grant_Refusal.None)
+	decoded, dec_ref := device_grant_decode(encoded[:])
+	testing.expect_value(t, dec_ref, Principal_Device_Grant_Refusal.None)
+	testing.expect(t, decoded.allow_shared_iommu_group && decoded.iommu_group_id == 15)
+
+	// Revoking Group 15 removes both sibling grants while leaving isolated Group 14 intact.
+	testing.expect_value(t, device_grant_table_revoke_group(&dg_table, 0), u32(0))
+	testing.expect_value(t, device_grant_table_revoke_group(&dg_table, 14), u32(0))
+	testing.expect_value(t, device_grant_table_revoke_group(&dg_table, 15), u32(2))
+	testing.expect_value(t, dg_table.count, u32(1))
+	g3, f3 := device_grant_table_find_serial(&dg_table, s3)
+	testing.expect(t, f3 && g3.identity.pci_vendor_id == PCI_VENDOR_SAMSUNG)
+}

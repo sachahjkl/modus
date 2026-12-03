@@ -120,6 +120,16 @@ Data_Disk_Interface :: enum {
 	Nvme,
 }
 
+// The PCI network device at pci.NETWORK_DEVICE: the virtio network device of
+// each test machine, or an Intel 82576 (igb) / 82574L (e1000e) Ethernet
+// controller driven by frame through driver:igc
+// (src/md/features/device_services.md; igc_net_scenario.odin).
+Network_Device_Interface :: enum {
+	Virtio_Net,
+	Intel_Igb,
+	Intel_E1000e,
+}
+
 // A free place of bus 0 for a tablet that the root service must not take.
 TABLET_OTHER_PLACE :: 0x17
 #assert(TABLET_OTHER_PLACE != pci.TABLET_DEVICE && TABLET_OTHER_PLACE != pci.GPU_DEVICE && TABLET_OTHER_PLACE != pci.SCRATCH_BRIDGE_DEVICE)
@@ -214,7 +224,9 @@ MACHINE_VIDEO_MEMORY_MIB :: 16
 // (Data_Disk_Interface).
 // usb_xhci: attaches a QEMU qemu-xhci USB 3.0 host controller at
 // pci.USB_XHCI_DEVICE with a USB HID keyboard on port 1 (xhci_usb_scenario.odin).
-machine_command :: proc(volume: string, test_output: string, data_disk: string, peer: ^Peer, forward: Forward = {}, processor: Processor_Model = .Maximum, firmware: Machine_Firmware = .Usual, vnc := false, paused := false, iommu: Machine_Iommu = .None, entropy_device := false, tpm_device := false, clock_argument := "base=utc", memory_file := "", sound_output := "", without_screen := false, without_ps2_controller := false, entropy_device_silent := false, no_network_device := false, data_disk_without_ioevent := false, without_pit := false, shared_variables := "", serial_input := "", tablet: Machine_Tablet = .None, gpu_scanout := false, console_log := "", qcow2_drives := false, qcow2_variables := "", qcow2_scratch := "", serial_append := false, memory_mib := 0, data_disk_interface: Data_Disk_Interface = .Virtio_Block, usb_xhci := false) -> (command: []string, ok: bool) {
+// network_device_interface: selects VirtIO-Net, Intel 82576 igb (behind a PCIe
+// root port so its SR-IOV VFs fit inside bus 1), or Intel 82574L e1000e.
+machine_command :: proc(volume: string, test_output: string, data_disk: string, peer: ^Peer, forward: Forward = {}, processor: Processor_Model = .Maximum, firmware: Machine_Firmware = .Usual, vnc := false, paused := false, iommu: Machine_Iommu = .None, entropy_device := false, tpm_device := false, clock_argument := "base=utc", memory_file := "", sound_output := "", without_screen := false, without_ps2_controller := false, entropy_device_silent := false, no_network_device := false, data_disk_without_ioevent := false, without_pit := false, shared_variables := "", serial_input := "", tablet: Machine_Tablet = .None, gpu_scanout := false, console_log := "", qcow2_drives := false, qcow2_variables := "", qcow2_scratch := "", serial_append := false, memory_mib := 0, data_disk_interface: Data_Disk_Interface = .Virtio_Block, usb_xhci := false, network_device_interface: Network_Device_Interface = .Virtio_Net) -> (command: []string, ok: bool) {
 	if console_log != "" && test_output != "" {
 		fmt.eprintln("modustool: console_log and test_output cannot both be set")
 		return nil, false
@@ -360,7 +372,22 @@ machine_command :: proc(volume: string, test_output: string, data_disk: string, 
 		append(&list, "-object", strings.concatenate({"filter-dump,id=frames,netdev=network,file=", frames_of_user_network_file(test_output)}, context.temp_allocator))
 	}
 	if !no_network_device {
-		append(&list, "-device", fmt.tprintf("virtio-net-pci,netdev=network,disable-legacy=on,mac=%s,addr=0x%x%s", MACHINE_HARDWARE, pci.NETWORK_DEVICE, virtio_iommu))
+		switch network_device_interface {
+		case .Virtio_Net:
+			append(&list, "-device", fmt.tprintf("virtio-net-pci,netdev=network,disable-legacy=on,mac=%s,addr=0x%x%s", MACHINE_HARDWARE, pci.NETWORK_DEVICE, virtio_iommu))
+		case .Intel_Igb:
+			// Place igb at device 0 behind a dedicated PCIe root port so its
+			// SR-IOV VF BDF offset stays within its secondary bus.
+			append(
+				&list,
+				"-device",
+				fmt.tprintf("pcie-root-port,id=igb_port,bus=pcie.0,chassis=2,addr=0x%x", pci.NETWORK_DEVICE),
+				"-device",
+				fmt.tprintf("igb,bus=igb_port,netdev=network,mac=%s,addr=0x0", MACHINE_HARDWARE),
+			)
+		case .Intel_E1000e:
+			append(&list, "-device", fmt.tprintf("e1000e,netdev=network,mac=%s,addr=0x%x", MACHINE_HARDWARE, pci.NETWORK_DEVICE))
+		}
 	}
 	data_disk_device: string
 	switch data_disk_interface {

@@ -247,4 +247,47 @@ device_grant_completion_border_display_and_confirmation :: proc(t: ^testing.T) {
 	snap.device_grant_count = 0
 	confirm_reconcile(&confirm, &snap)
 	testing.expect(t, !confirm.armed)
+
+	// Shared IOMMU group flag/ID mismatch is refused at the border.
+	bad_shared_flags := u64(transmute(u8)(rd.Device_Grant_Flags{.Allow_Shared_Iommu_Group, .From_Disk}))
+	_, bad_zero_group := snapshot_add_device_grant_completion(&snap, {
+		0 = 43,
+		1 = u64(0x8086) | (u64(0x15F3) << 16) | (u64(rd.Device_Class_Role.Network_Device) << 32),
+		2 = bad_shared_flags,
+		3 = 0, // group_id == 0 with Allow_Shared_Iommu_Group must be refused.
+		6 = 1,
+	})
+	testing.expect(t, !bad_zero_group)
+	_, bad_nonzero_group := snapshot_add_device_grant_completion(&snap, {
+		0 = 44,
+		1 = u64(0x8086) | (u64(0x15F3) << 16) | (u64(rd.Device_Class_Role.Network_Device) << 32),
+		2 = u64(transmute(u8)(rd.Device_Grant_Flags{.From_Disk})),
+		3 = 15, // group_id != 0 without Allow_Shared_Iommu_Group must be refused.
+		6 = 1,
+	})
+	testing.expect(t, !bad_nonzero_group)
+
+	// Valid Group 15 shared-trust Device_Grant decodes and formats visible shared badge.
+	shared_meta := bad_shared_flags | (u64(1) << 40)
+	_, shared_ok := snapshot_add_device_grant_completion(&snap, {
+		0 = 45,
+		1 = u64(0x8086) | (u64(0x15F3) << 16) | (u64(rd.Device_Class_Role.Network_Device) << 32),
+		2 = shared_meta,
+		3 = 15 | (u64(0x02) << 32),
+		4 = 0xAABB_CCDD_EEFF_0011,
+		6 = 1,
+	})
+	testing.expect(t, shared_ok && snap.device_grant_count == 1)
+	testing.expect(t, snap.device_grants[0].allow_shared_iommu_group && snap.device_grants[0].iommu_group_id == 15)
+	badge_buf: [32]u8
+	badge, is_shared := device_grant_shared_group_badge(&badge_buf, &snap.device_grants[0])
+	testing.expect(t, is_shared)
+	testing.expect_value(t, badge, "SHARED IOMMU GROUP 15")
+
+	// Non-shared row produces no shared-group badge.
+	isolated := snap.device_grants[0]
+	isolated.allow_shared_iommu_group = false
+	isolated.iommu_group_id = 0
+	no_badge, not_shared := device_grant_shared_group_badge(&badge_buf, &isolated)
+	testing.expect(t, !not_shared && no_badge == "")
 }

@@ -389,6 +389,7 @@ draw :: proc "contextless" (window: ^display.Window) -> (bar_result: interface.A
 				}
 				pci_buf: [9]u8
 				hex_buf: [16]u8
+				badge_buf: [32]u8
 				line_buf: [144]u8
 				w := system.Writer{buffer = line_buf[:]}
 				system.write_part(&w, "PCI ")
@@ -399,12 +400,24 @@ draw :: proc "contextless" (window: ^display.Window) -> (bar_result: interface.A
 					system.write_part(&w, "  fw:")
 					system.write_part(&w, u64(dgrow.firmware_count))
 				}
-				if dgrow.allow_shared_iommu_group {
-					system.write_part(&w, "  group:")
-					system.write_part(&w, u64(dgrow.iommu_group_id))
-				}
 				system.write_part(&w, dgrow.active_running ? "  active" : "  idle")
-				shown := interface.text_fit(table, FONT_MONO_CAPTION, system.written(&w), max(text_limit - (row_area.x + 12), 0))
+				badge_text, has_badge := grants_model.device_grant_shared_group_badge(&badge_buf, dgrow)
+				row_text_limit := text_limit
+				if has_badge {
+					badge_w := len(badge_text) * 8 + 12
+					if row_text_limit - badge_w > row_area.x + 120 {
+						badge_x := row_text_limit - badge_w
+						badge_y := row_area.y + 4
+						badge_h := row_area.height - 8
+						interface.draw_outline(table, badge_x, badge_y, badge_w, badge_h, 1, graphics.colors.warning)
+						interface.draw_text(table, badge_x + 6, row_area.y + 9, badge_text, graphics.colors.warning, FONT_MONO_CAPTION)
+						row_text_limit = badge_x - 8
+					} else {
+						system.write_part(&w, "  ")
+						system.write_part(&w, badge_text)
+					}
+				}
+				shown := interface.text_fit(table, FONT_MONO_CAPTION, system.written(&w), max(row_text_limit - (row_area.x + 12), 0))
 				interface.draw_text(table, row_area.x + 12, row_area.y + 9, shown, dgrow.active_running ? graphics.colors.text_strong : graphics.colors.text, FONT_MONO_CAPTION)
 			}
 		case .Truncation_Notice:

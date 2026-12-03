@@ -390,6 +390,57 @@ device_grant_table_add :: proc "contextless" (table: ^Device_Grant_Table, grant:
 	return candidate.serial, .None
 }
 
+// device_grant_allows_shared_group reports whether grant explicitly authorizes
+// shared membership in hardware IOMMU group iommu_group_id.
+@(require_results)
+device_grant_allows_shared_group :: proc "contextless" (grant: ^Device_Grant, iommu_group_id: u32) -> bool {
+	if grant == nil || iommu_group_id == 0 {
+		return false
+	}
+	return grant.allow_shared_iommu_group && grant.iommu_group_id == iommu_group_id
+}
+
+// device_grant_table_shared_group_count returns the count of validated grants
+// in table that explicitly record shared trust for iommu_group_id.
+@(require_results)
+device_grant_table_shared_group_count :: proc "contextless" (table: ^Device_Grant_Table, iommu_group_id: u32) -> u32 {
+	if table == nil || iommu_group_id == 0 || table.count > DEVICE_GRANT_CAPACITY {
+		return 0
+	}
+	matched := u32(0)
+	for idx in u32(0) ..< table.count {
+		if device_grant_allows_shared_group(&table.grants[idx], iommu_group_id) {
+			matched += 1
+		}
+	}
+	return matched
+}
+
+// device_grant_table_revoke_group removes every Device_Grant in table whose
+// explicit shared-group authorization targets iommu_group_id, compacting the
+// table and returning how many grants were removed.
+@(require_results)
+device_grant_table_revoke_group :: proc "contextless" (table: ^Device_Grant_Table, iommu_group_id: u32) -> (removed_count: u32) {
+	if table == nil || iommu_group_id == 0 || table.count > DEVICE_GRANT_CAPACITY {
+		return 0
+	}
+	write_idx := u32(0)
+	for read_idx in u32(0) ..< table.count {
+		entry := table.grants[read_idx]
+		if entry.allow_shared_iommu_group && entry.iommu_group_id == iommu_group_id {
+			removed_count += 1
+			continue
+		}
+		table.grants[write_idx] = entry
+		write_idx += 1
+	}
+	for idx in write_idx ..< table.count {
+		table.grants[idx] = {}
+	}
+	table.count = write_idx
+	return removed_count
+}
+
 // device_grant_table_revoke removes the Device_Grant matching serial, shifting
 // remaining rows to keep the table compact.
 @(require_results)

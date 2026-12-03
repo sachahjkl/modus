@@ -29,6 +29,7 @@ Sim_Nvme_Controller :: struct {
 	io_sq_head:         u16,
 	io_cq_tail:         u16,
 	io_cq_phase:        bool,
+	io_queue_size:      u16,
 	ns_sectors:         u64,
 	lbads:              u8,
 	lba_metadata_bytes: u16,
@@ -117,8 +118,9 @@ sim_post_io_cqe :: proc "contextless" (sim: ^Sim_Nvme_Controller, cid: u16, stat
 		command_id       = cid,
 		status_and_phase = nvme.encode_status_and_phase(sim.io_cq_phase, status_code, .Generic),
 	}
+	qsize := sim.io_queue_size > 0 ? sim.io_queue_size : NVME_IO_QUEUE_SIZE
 	sim.io_cq_tail += 1
-	if sim.io_cq_tail == NVME_IO_QUEUE_SIZE {
+	if sim.io_cq_tail == qsize {
 		sim.io_cq_tail = 0
 		sim.io_cq_phase = !sim.io_cq_phase
 	}
@@ -176,6 +178,7 @@ sim_write_32 :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
 				sim_post_admin_cqe(sim, sqe.command_id, 0)
 			case .Create_IO_CQ:
 				sim.io_cq_phys = sqe.prp1
+				sim.io_queue_size = u16((sqe.cdw10 >> 16) + 1)
 				sim_post_admin_cqe(sim, sqe.command_id, 0)
 			case .Create_IO_SQ:
 				sim.io_sq_phys = sqe.prp1
@@ -189,11 +192,12 @@ sim_write_32 :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
 	if offset == isq_db {
 		sim.io_doorbell_writes += 1
 		isq := ([^]nvme.Submission_Entry)(sim_phys_to_virt(sim, sim.io_sq_phys))
+		qsize := sim.io_queue_size > 0 ? sim.io_queue_size : NVME_IO_QUEUE_SIZE
 		target_tail := u16(value)
 		for sim.io_sq_head != target_tail {
 			sqe := isq[sim.io_sq_head]
 			sim.last_io_sqe = sqe
-			sim.io_sq_head = (sim.io_sq_head + 1) & (NVME_IO_QUEUE_SIZE - 1)
+			sim.io_sq_head = (sim.io_sq_head + 1) & (qsize - 1)
 			sc := sim.fail_next_io ? u8(0x81) : u8(0)
 			sim.fail_next_io = false
 			sim_post_io_cqe(sim, sqe.command_id, sc)
@@ -507,4 +511,75 @@ nvme_fault_injection_and_deterministic_reset_replay :: proc(t: ^testing.T) {
 	testing.expect(t, outcome == .Succeeded && progress == .Sent)
 	testing.expect_value(t, nvme_runtime_harvest(rt, harvested[:]), 1)
 	testing.expect_value(t, harvested[0].outcome, call_outcome.Call_Outcome.Succeeded)
+}
+
+@(test)
+maxio_map1202_quirks_clamp_queue_depth_transfer_size_and_keep_hmb_disabled :: proc(t: ^testing.T) {
+	// PCI config detection for MAXIO MAP1202 (1e4b:1202, class 01:08:02).
+	cfg: [pci.CONFIGURATION_SIZE]u8
+	byte_order.write_u16_little_endian(cfg[:], 0, pci.VENDOR_MAXIO)
+	byte_order.write_u16_little_endian(cfg[:], 2, pci.DEVICE_MAXIO_NVME_MAP1202)
+	cfg[PCI_OFFSET_CLASS_CODE] = PCI_CLASS_MASS_STORAGE
+	cfg[PCI_OFFSET_SUBCLASS] = PCI_SUBCLASS_NVM
+	cfg[PCI_OFFSET_PROG_IF] = PCI_PROG_IF_NVME
+	testing.expect(t, pci_is_nvme_controller(cfg[:]))
+	vid, did, id_ok := pci_read_vendor_device(cfg[:])
+	testing.expect(t, id_ok && vid == pci.VENDOR_MAXIO && did == pci.DEVICE_MAXIO_NVME_MAP1202)
+
+	// Quirk lookup applies conservative profile to MAP1202 and empty set to Samsung/QEMU.
+	quirks := nvme_quirks_for_pci_id(vid, did)
+	testing.expect(t, .Disable_Hmb in quirks)
+	testing.expect(t, .Conservative_Queue_Depth in quirks)
+	testing.expect(t, .Cap_Max_Transfer_128k in quirks)
+	testing.expect(t, .Disable_Deep_Power_State in quirks)
+	testing.expect_value(t, nvme_quirks_for_pci_id(0x144D, 0xA808), Nvme_Quirks{})
+	testing.expect_value(t, nvme_quirks_for_pci_id(0x1B36, 0x0010), Nvme_Quirks{})
+
+	// Start simulated MAP1202 with MDTS=0 (controller advertises unlimited transfer)
+	// and verify 16-entry I/O queue, 128 KiB transfer cap, and HMB disabled.
+	queue_mem := new([pci.QUEUE_PAGES * system.PAGE_SIZE]u8)
+	defer free(queue_mem)
+	rt := new(Nvme_Runtime)
+	defer free(rt)
+
+	sim := Sim_Nvme_Controller{
+		cap             = u64(255) | (u64(0) << 32) | (u64(1) << 37),
+		queue_base_virt = uintptr(raw_data(queue_mem[:])),
+		queue_base_phys = 0x5000_0000,
+		admin_cq_phase  = true,
+		io_cq_phase     = true,
+		ns_sectors      = 16384,
+		lbads           = 9,
+		mdts            = 0,
+	}
+	ops := make_sim_ops(&sim)
+	testing.expect_value(t, nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64, quirks), Nvme_Startup_Refusal.None)
+	testing.expect(t, rt.initialized && !rt.hmb_enabled)
+	testing.expect_value(t, rt.io_queue_size, NVME_MAXIO_MAP1202_IO_QUEUE_SIZE)
+	testing.expect_value(t, sim.io_queue_size, NVME_MAXIO_MAP1202_IO_QUEUE_SIZE)
+	testing.expect_value(t, rt.max_transfer_bytes, NVME_MAXIO_MAP1202_MAX_TRANSFER_BYTES)
+
+	// 33-block transfer (132 KiB) is refused past the 128 KiB MAP1202 cap.
+	region_phys := u64(0x6000_0000)
+	region_bytes := u64(64 * block.BLOCK_SIZE)
+	outcome, progress, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 1, values = {0 = 0, 1 = 33, 2 = 0}}, .Read, true, region_phys, region_bytes, 100)
+	testing.expect(t, outcome == .Argument_Refused && progress == .Done)
+
+	// Queue depth enforces 15 concurrent requests in flight (16th returns Full).
+	for i in u32(0) ..< u32(NVME_MAXIO_MAP1202_IO_QUEUE_SIZE - 1) {
+		o, p, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 10 + i, values = {0 = u64(i), 1 = 1, 2 = 0}}, .Read, true, region_phys, region_bytes, 100)
+		testing.expect(t, o == .Succeeded && p == .Sent)
+	}
+	o_full, p_full, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 99, values = {0 = 0, 1 = 1, 2 = 0}}, .Read, true, region_phys, region_bytes, 100)
+	testing.expect(t, o_full == .Succeeded && p_full == .Full)
+
+	// Harvest all 15 completions, then exercise phase wraparound across 20 more requests.
+	harvested: [NVME_IO_QUEUE_SIZE]Nvme_Harvested
+	testing.expect_value(t, nvme_runtime_harvest(rt, harvested[:]), int(NVME_MAXIO_MAP1202_IO_QUEUE_SIZE - 1))
+	for i in u32(0) ..< 20 {
+		o, p, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Write), tag = 200 + i, values = {0 = u64(i), 1 = 1, 2 = 0}}, .Write, true, region_phys, region_bytes, 200)
+		testing.expect(t, o == .Succeeded && p == .Sent)
+		testing.expect_value(t, nvme_runtime_harvest(rt, harvested[:]), 1)
+		testing.expect_value(t, harvested[0].outcome, call_outcome.Call_Outcome.Succeeded)
+	}
 }

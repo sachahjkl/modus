@@ -47,19 +47,22 @@ Devices_Bind_Refusal :: enum u8 {
 // dedicated 4 KiB ECAM function page (when ECAM is configured), and its
 // attenuated grant specification.
 Device_Binding :: struct {
-	active:             bool,
-	service_slot:       u32,
-	ecam_function_page: u64,
-	grant_spec:         rd.Device_Grant_Spec,
+	active:                bool,
+	service_slot:          u32,
+	device_grant_serial:   u64,
+	shared_trust_recorded: bool,
+	ecam_function_page:    u64,
+	grant_spec:            rd.Device_Grant_Spec,
 }
 
 // Operational counters exposed through the devices service status export.
 Devices_Counters :: struct {
-	identity_count:  u64,
-	active_bindings: u64,
-	total_binds:     u64,
-	total_releases:  u64,
-	total_refusals:  u64,
+	identity_count:     u64,
+	active_bindings:    u64,
+	total_binds:        u64,
+	total_releases:     u64,
+	total_refusals:     u64,
+	shared_group_binds: u64,
 }
 
 // Fixed-capacity state of the delegated devices service, including live PCI
@@ -238,6 +241,13 @@ scan_and_bind :: proc "contextless" (
 		state.counters.total_refusals += 1
 		return {}, .No_Iommu_Coverage, .None
 	}
+	// Shared hardware IOMMU group gate: refuse shared-group devices by default
+	// unless an explicit shared-group grant authorizes shared trust or one
+	// combined owner service holds the entire conventional bridge group.
+	if discovered.shared_iommu_group && discovered.iommu_group_id != 0 && !discovered.shared_group_granted && !discovered.combined_group_owner {
+		state.counters.total_refusals += 1
+		return {}, .Shared_Group_Split_Refused, .None
+	}
 
 	identity, id_refusal := rd.device_identity_table_lookup(&state.identities, discovered.pci_vendor_id, discovered.pci_device_id)
 	if id_refusal != .None {
@@ -270,20 +280,21 @@ scan_and_bind :: proc "contextless" (
 	}
 
 	spec := rd.Device_Grant_Spec {
-		location             = discovered.location,
-		pci_vendor_id        = discovered.pci_vendor_id,
-		pci_device_id        = discovered.pci_device_id,
-		role                 = identity.role,
-		bars                 = discovered.bars,
-		bar_count            = discovered.bar_count,
-		interrupt_vector     = discovered.interrupt_vector,
-		has_interrupt        = discovered.has_interrupt,
-		iommu_allowed        = identity.needs_iommu,
-		config_read_only     = true,
-		granted_rights_word  = rd.DEVICE_GRANT_ALLOWED_RIGHTS_MASK,
-		iommu_group_id       = discovered.iommu_group_id,
-		shared_iommu_group   = discovered.shared_iommu_group,
-		shared_group_granted = discovered.shared_group_granted,
+		location              = discovered.location,
+		pci_vendor_id         = discovered.pci_vendor_id,
+		pci_device_id         = discovered.pci_device_id,
+		role                  = identity.role,
+		bars                  = discovered.bars,
+		bar_count             = discovered.bar_count,
+		interrupt_vector      = discovered.interrupt_vector,
+		has_interrupt         = discovered.has_interrupt,
+		iommu_allowed         = identity.needs_iommu,
+		config_read_only      = true,
+		granted_rights_word   = rd.DEVICE_GRANT_ALLOWED_RIGHTS_MASK,
+		iommu_group_id        = discovered.iommu_group_id,
+		shared_iommu_group    = discovered.shared_iommu_group,
+		shared_group_granted  = discovered.shared_group_granted,
+		shared_trust_recorded = discovered.shared_group_granted,
 	}
 
 	g_refusal := rd.validate_device_grant_spec(&spec, &state.identities)
@@ -351,13 +362,18 @@ scan_and_bind :: proc "contextless" (
 	}
 
 	state.bindings[free_index] = {
-		active             = true,
-		service_slot       = service_slot,
-		ecam_function_page = ecam_page,
-		grant_spec         = spec,
+		active                = true,
+		service_slot          = service_slot,
+		device_grant_serial   = discovered.device_grant_serial,
+		shared_trust_recorded = spec.shared_trust_recorded,
+		ecam_function_page    = ecam_page,
+		grant_spec            = spec,
 	}
 	state.counters.active_bindings += 1
 	state.counters.total_binds += 1
+	if spec.shared_trust_recorded {
+		state.counters.shared_group_binds += 1
+	}
 	return spec, .None, .None
 }
 
@@ -458,6 +474,26 @@ release_service :: proc "contextless" (state: ^Devices_State, service_slot: u32)
 	released := u32(0)
 	for &entry in state.bindings {
 		if entry.active && entry.service_slot == service_slot {
+			iommu_unbind_device(&state.iommu, pci_bdf_of(entry.grant_spec.location))
+			entry = {}
+			state.counters.active_bindings -= 1
+			state.counters.total_releases += 1
+			released += 1
+		}
+	}
+	return released
+}
+
+// release_iommu_group releases every active device binding belonging to
+// hardware IOMMU group iommu_group_id and unbinds each device's IRTE entries
+// so revoking a shared-group grant tears down the entire group cleanly.
+release_iommu_group :: proc "contextless" (state: ^Devices_State, iommu_group_id: u32) -> u32 {
+	if state == nil || !state.initialized || iommu_group_id == 0 {
+		return 0
+	}
+	released := u32(0)
+	for &entry in state.bindings {
+		if entry.active && entry.grant_spec.iommu_group_id == iommu_group_id {
 			iommu_unbind_device(&state.iommu, pci_bdf_of(entry.grant_spec.location))
 			entry = {}
 			state.counters.active_bindings -= 1

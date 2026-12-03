@@ -53,6 +53,18 @@ PCI_VENDOR_QEMU_NVME :: u16(0x1B36)
 PCI_DEVICE_QEMU_NVME :: u16(0x0010)
 PCI_VENDOR_SAMSUNG :: u16(0x144D)
 PCI_DEVICE_SAMSUNG_NVME_SM981 :: u16(0xA808)
+PCI_VENDOR_MAXIO :: u16(0x1E4B)
+PCI_DEVICE_MAXIO_NVME_MAP1202 :: u16(0x1202)
+PCI_CLASS_MASS_STORAGE :: u8(0x01)
+PCI_SUBCLASS_NVM :: u8(0x08)
+PCI_PROG_IF_NVME :: u8(0x02)
+PCI_VENDOR_INTEL :: u16(0x8086)
+PCI_DEVICE_INTEL_I225_V :: u16(0x15F3)
+PCI_DEVICE_INTEL_82576_IGB :: u16(0x10C9)
+PCI_DEVICE_INTEL_82574L_E1000E :: u16(0x10D3)
+PCI_CLASS_NETWORK :: u8(0x02)
+PCI_SUBCLASS_ETHERNET :: u8(0x00)
+PCI_PROG_IF_ETHERNET :: u8(0x00)
 PCI_VENDOR_AMD :: u16(0x1022)
 PCI_DEVICE_AMD_MATISSE_XHCI :: u16(0x149C)
 PCI_DEVICE_QEMU_XHCI :: u16(0x000D)
@@ -171,27 +183,30 @@ Pci_Discovered_Device :: struct {
 	iommu_group_id:       u32,
 	shared_iommu_group:   bool,
 	shared_group_granted: bool,
+	combined_group_owner: bool,
 	from_disk:            bool,
 	iommu_covered:        bool,
+	device_grant_serial:  u64,
 }
 
 // Attenuated per-device grant minted by the devices service for one device
 // service process.
 Device_Grant_Spec :: struct {
-	location:             Pci_Location,
-	pci_vendor_id:        u16,
-	pci_device_id:        u16,
-	role:                 Device_Class_Role,
-	bars:                 [PCI_BAR_CAPACITY]Device_Bar_Range,
-	bar_count:            u8,
-	interrupt_vector:     u32,
-	has_interrupt:        bool,
-	iommu_allowed:        bool,
-	config_read_only:     bool,
-	granted_rights_word:  u64,
-	iommu_group_id:       u32,
-	shared_iommu_group:   bool,
-	shared_group_granted: bool,
+	location:              Pci_Location,
+	pci_vendor_id:         u16,
+	pci_device_id:         u16,
+	role:                  Device_Class_Role,
+	bars:                  [PCI_BAR_CAPACITY]Device_Bar_Range,
+	bar_count:             u8,
+	interrupt_vector:      u32,
+	has_interrupt:         bool,
+	iommu_allowed:         bool,
+	config_read_only:      bool,
+	granted_rights_word:   u64,
+	iommu_group_id:        u32,
+	shared_iommu_group:    bool,
+	shared_group_granted:  bool,
+	shared_trust_recorded: bool,
 }
 
 // device_class_role_from_word converts a transport word into a
@@ -424,14 +439,19 @@ device_identity_table_add :: proc "contextless" (table: ^Device_Identity_Table, 
 }
 
 // device_identity_table_default returns the built-in PCI identity table for
-// the supported VirtIO 1.0 devices, QEMU NVMe, Samsung SM981/PM981 NVMe,
-// AMD Matisse xHCI, QEMU xHCI, and TPM 2.0.
+// the supported VirtIO 1.0 devices, QEMU/Samsung/MAXIO NVMe controllers,
+// Intel Ethernet controllers (I225-V, 82576 igb, 82574L e1000e), AMD Matisse
+// and QEMU xHCI controllers, and TPM 2.0.
 device_identity_table_default :: proc "contextless" () -> (table: Device_Identity_Table) {
-	defaults := [11]Device_Identity_Entry {
+	defaults := [15]Device_Identity_Entry {
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_BLOCK, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_QEMU_NVME, pci_device_id = PCI_DEVICE_QEMU_NVME, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_SAMSUNG, pci_device_id = PCI_DEVICE_SAMSUNG_NVME_SM981, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
+		{pci_vendor_id = PCI_VENDOR_MAXIO, pci_device_id = PCI_DEVICE_MAXIO_NVME_MAP1202, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_NETWORK, role = .Network_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
+		{pci_vendor_id = PCI_VENDOR_INTEL, pci_device_id = PCI_DEVICE_INTEL_I225_V, role = .Network_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
+		{pci_vendor_id = PCI_VENDOR_INTEL, pci_device_id = PCI_DEVICE_INTEL_82576_IGB, role = .Network_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
+		{pci_vendor_id = PCI_VENDOR_INTEL, pci_device_id = PCI_DEVICE_INTEL_82574L_E1000E, role = .Network_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_SOUND, role = .Sound_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_ENTROPY, role = .Entropy_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_INFINEON_TPM, pci_device_id = PCI_DEVICE_TPM_SLB9670, role = .Tpm_Device, required_bar_count = 1, needs_iommu = false, needs_interrupt = false},
@@ -557,7 +577,7 @@ validate_device_grant_spec :: proc "contextless" (spec: ^Device_Grant_Spec, tabl
 	if _, rights_ok := device_rights_from_word(spec.granted_rights_word); !rights_ok {
 		return .Elevated_Or_Empty_Rights
 	}
-	if (spec.shared_iommu_group && spec.iommu_group_id == 0) || (spec.shared_group_granted && !spec.shared_iommu_group) {
+	if (spec.shared_iommu_group && spec.iommu_group_id == 0) || (spec.shared_group_granted && !spec.shared_iommu_group) || (spec.shared_trust_recorded && !spec.shared_group_granted) {
 		return .Invalid_Iommu_Group
 	}
 	return .None

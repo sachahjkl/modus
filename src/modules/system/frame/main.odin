@@ -60,6 +60,7 @@ import "modus:contract/frame"
 import op "modus:contract/operation"
 import "modus:contract/ring"
 import "modus:contract/value_kinds"
+import "driver:igc"
 import "driver:pci"
 import "modus:system"
 import "driver:virtio"
@@ -497,8 +498,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if configuration_status != .Succeeded {
 		fail("no configuration of the device")
 	}
+	configuration := ([^]u8)(configuration_address)[:pci.CONFIGURATION_SIZE]
+	if igc_variant, is_intel := igc.pci_detect_variant(configuration); is_intel {
+		igc_device_entry(ctx, igc_variant)
+	}
 	found: bool
-	if device, found = virtio.find(ctx, ([^]u8)(configuration_address)[:pci.CONFIGURATION_SIZE]); !found {
+	if device, found = virtio.find(ctx, configuration); !found {
 		fail("the device has no virtio registers in the memory that it received")
 	}
 	start(ctx.handles[pci.GRANT_QUEUES])
