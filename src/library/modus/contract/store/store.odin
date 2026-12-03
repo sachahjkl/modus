@@ -112,8 +112,6 @@ Block_Kind :: enum u32 {
 	Count_Directory     = 0x52494443, // The bytes "CDIR".
 	Tree_Node           = 0x45455254, // The bytes "TREE".
 	Object_Node         = 0x424F4C42, // The bytes "BLOB".
-	Repair_Scratch_Page = 0x50524353, // The bytes "SCRP".
-	Repair_Tally_Page   = 0x594C4154, // The bytes "TALY".
 }
 // The first byte of the name field of a cell of a store of a named
 // principal: its name tag follows (src/md/features/store_encryption.md,
@@ -330,13 +328,7 @@ Count_Directory :: struct {
 	level:    u32, // 1 or more: its children are of the level below.
 	first:    u64, // The first block under it: a multiple of count_span(level).
 	children: [COUNT_DIRECTORY_FANOUT]Count_Child,
-	// The top directory only, 0 in each other one: the last leaves of the
-	// disk, in this count, that can hold names that no state holds, after a
-	// release that met a wrong block. A recount counts them again, from the
-	// first one (src/md/data/storage_capacity.md, "A recount frees the
-	// blocks that a release could not read"). At most count_tree_leaves.
-	leaves_to_recount: u64,
-	padding:  [BLOCK_SIZE - 24 - COUNT_DIRECTORY_FANOUT * size_of(Count_Child)]u8, // 0.
+	padding:  [BLOCK_SIZE - 16 - COUNT_DIRECTORY_FANOUT * size_of(Count_Child)]u8, // 0.
 }
 #assert(size_of(Count_Directory) == BLOCK_SIZE)
 
@@ -379,6 +371,22 @@ count_free_blocks :: proc "contextless" (level: int, first: u64, disk_blocks: u6
 	return end > start ? end - start : 0
 }
 
+// Per-store policy flags persisted in Store_Block.flags.
+Store_Flag :: enum u64 {
+	Unversioned = 0, // Overwriting an object releases its previous blocks immediately with no version index.
+}
+Store_Flags :: bit_set[Store_Flag; u64]
+STORE_FLAGS_KNOWN :: u64(1) << u64(Store_Flag.Unversioned)
+
+// store_flags_of_word validates a Store_Block.flags word at the border.
+// Refuses any unknown bit.
+store_flags_of_word :: proc "contextless" (word: u64) -> (flags: Store_Flags, ok: bool) {
+	if word &~ STORE_FLAGS_KNOWN != 0 {
+		return {}, false
+	}
+	return transmute(Store_Flags)word, true
+}
+
 // The block of one store: the root of its tree, its removal queue, and the
 // counts that a commit needs with no walk.
 Store_Block :: struct {
@@ -404,7 +412,8 @@ Store_Block :: struct {
 	name_sealed:      [OWNER_FIELD_SIZE]u8, // The name of the store, encrypted under the key of the store.
 	store_generation: u64, // Root generation of this store's last commit (at least 1 for encrypted stores; 0 for clear stores).
 	mac:              [MAC_SIZE]u8, // 128-bit SIV tag over the store block for encrypted stores; zero for clear stores.
-	reserved:         [4]u64, // 0.
+	flags:            u64, // Store_Flags word, validated through store_flags_of_word.
+	reserved:         [3]u64, // 0.
 	padding:          [BLOCK_SIZE - 264]u8, // 0.
 }
 

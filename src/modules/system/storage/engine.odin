@@ -231,53 +231,23 @@ used :: proc "contextless" (number: u64) -> bool {
 	return storage_mount.used(&opened, number)
 }
 
-mark :: proc "contextless" (number: u64, value: bool) {
-	storage_mount.mark(&opened, number, value)
-}
-
-// blocks_in_use gives the blocks in use, in either form of the counts.
+// blocks_in_use gives the blocks in use from the count tree.
 blocks_in_use :: proc "contextless" () -> u64 {
 	return storage_mount.blocks_in_use(&opened)
 }
 
-// allocate gives a free block and marks it, or 0 when the disk is full.
-// In the form Count_Tree, a free block has the count 0 in the count tree
-// and no name in the plan: a block that the last commit freed is free, a
-// block that the plan stops naming is not (its root still names it).
+// allocate gives a free block from the count tree, or 0 when the disk is full.
+// A free block has count 0 in the count tree and no positive delta or active
+// group-commit reservation in flight.
 allocate :: proc "contextless" () -> u64 {
-	if opened.form == .Count_Tree {
-		// A page of the tally of a recount whose write runs is not free: the
-		// leaves after the commit still read it.
-		in_plan :: proc "contextless" (data: rawptr, number: u64) -> bool {
-			return delta_of(number) > 0 || group_block_taken(number) || storage_mount.recount_holds_block(&opened, number)
-		}
-		number := block_counts.free_search(&opened.counts, next_free, in_plan, nil)
-		if number != 0 {
-			next_free = number + 1
-		}
-		return number
+	in_plan :: proc "contextless" (data: rawptr, number: u64) -> bool {
+		return delta_of(number) > 0 || group_block_taken(number)
 	}
-	searched: u64
-	for searched < root.disk_blocks {
-		if next_free < 2 || next_free >= root.disk_blocks {
-			next_free = 2
-		}
-		number := next_free
-		// A word of the bitmap with each block in use is passed whole: the
-		// search of a disk of millions of blocks reads one word for 64.
-		if number % 64 == 0 && number + 64 <= root.disk_blocks && opened.in_use[number / 64] == max(u64) {
-			next_free += 64
-			searched += 64
-			continue
-		}
-		next_free += 1
-		searched += 1
-		if !used(number) {
-			mark(number, true)
-			return number
-		}
+	number := block_counts.free_search(&opened.counts, next_free, in_plan, nil)
+	if number != 0 {
+		next_free = number + 1
 	}
-	return 0
+	return number
 }
 
 // A request to the block service: one block, to or from one slot of the region.
@@ -691,57 +661,78 @@ mount_reader: storage_mount.Block_Reader
 // time").
 HASH_ROOTS_MOST :: u64(1) << 17
 
-// The memory of the state that the service holds now. A new binding is
-// made and bound before the one before ends: a refusal keeps the binding
-// before whole.
+// The always-committed state memory (hash index, commit staging, fallback cache,
+// damage/visited sets) and the separate Reclaimable LRU cache memory for the
+// on-disk Count_Tree.
 state_memory: system.Handle
 state_memory_address: rawptr
+count_cache_memory: system.Handle
+count_cache_address: rawptr
+count_cache_mem_pages: u64
+count_cache_is_reclaimable: bool
 
-// The blocks that the tables of the open held: the fact of a root that
-// neither form opens names them.
-table_blocks_held: u64
-
-// state_memory_bind makes the memory of a form of the state from the
-// budget of the service, binds it, then ends the memory before it.
-// In-memory block tables (.Tables) are an inline capacity bounded by
-// STATE_PAGES_OF_16_GIB (the floor share); a disk whose tables exceed it
-// falls through to .Count_Tree so mount stays within the floor before
-// system.ready and leaves the growth factor for commit pools.
-state_memory_bind :: proc "contextless" (binder: ^storage_mount.Memory_Binder, blocks: u64, form: storage_mount.Count_Form, cache_pages: u64) -> bool {
-	layout, ok := storage_mount.state_layout(blocks, min(blocks, HASH_ROOTS_MOST), form, cache_pages)
-	pages := (layout.bytes + BLOCK_SIZE - 1) / BLOCK_SIZE
-	if !ok || pages > op.MEMORY_PAGE_LIMIT || (form == .Tables && pages > STATE_PAGES_OF_16_GIB) {
-		return false
+// state_memory_open allocates state_memory (always committed) and
+// count_cache_memory (Uncommitted, marked Reclaimable while idle) for the
+// unified Count_Tree mount mode, halving cache_pages down to the minimum if
+// the budget refuses.
+state_memory_open :: proc "contextless" (disk_blocks: u64) -> bool {
+	blocks := min(disk_blocks, format.DISK_BLOCKS_MAX)
+	hash_roots := min(blocks, HASH_ROOTS_MOST)
+	least := storage_mount.COUNT_CACHE_PAGES_LEAST
+	for cache_pages := storage_mount.COUNT_CACHE_PAGES_MOST; ; cache_pages = max(cache_pages / 2, least) {
+		layout, ok := storage_mount.state_layout(blocks, hash_roots, cache_pages)
+		state_pages := (layout.state_bytes + BLOCK_SIZE - 1) / BLOCK_SIZE
+		cache_pages_mem := (layout.cache_bytes + BLOCK_SIZE - 1) / BLOCK_SIZE
+		if ok && state_pages <= op.MEMORY_PAGE_LIMIT && cache_pages_mem <= op.MEMORY_PAGE_LIMIT && cache_pages_mem <= op.RANGE_TABLE_PAGE_LIMIT {
+			smem, s_status := system.memory_create(state_pages)
+			if s_status == .Succeeded {
+				saddr, smap := system.memory_map(smem, {.Write})
+				if smap == .Succeeded {
+					cmem, c_status := system.memory_create(cache_pages_mem, 0, {.Uncommitted})
+					if c_status == .Succeeded {
+						caddr, cmap := system.memory_map(cmem, {.Write})
+						if cmap == .Succeeded {
+							commit_range := [1]op.Page_Range{{first = 0, page_count = cache_pages_mem}}
+							_, c_commit := system.memory_commit(cmem, commit_range[:])
+							if c_commit == .Succeeded {
+								slot_key := opened.hash_index.slot_key
+								if storage_mount.state_bind_split(&opened, ([^]u8)(saddr)[:layout.state_bytes], ([^]u8)(caddr)[:layout.cache_bytes], blocks, hash_roots, cache_pages) {
+									opened.hash_index.slot_key = slot_key
+									state_memory_release()
+									state_memory, state_memory_address = smem, saddr
+									count_cache_memory, count_cache_address = cmem, caddr
+									count_cache_mem_pages = cache_pages_mem
+									count_cache_is_reclaimable = false
+									plan_fixed.count_staging = opened.count_staging
+									plan_fixed.count_staged_slots = opened.count_staged_slots
+									return true
+								}
+							}
+							system.memory_unmap(caddr, 0)
+						}
+						system.close(cmem)
+					}
+					system.memory_unmap(saddr, 0)
+				}
+				system.close(smem)
+			}
+		}
+		if cache_pages == least {
+			break
+		}
 	}
-	memory, status := system.memory_create(pages)
-	if status != .Succeeded {
-		return false
-	}
-	address, map_status := system.memory_map(memory, {.Write})
-	if map_status != .Succeeded {
-		system.close(memory)
-		return false
-	}
-	// state_bind checks the size before it changes the state: a refusal
-	// leaves the binding before as it was.
-	slot_key := opened.hash_index.slot_key
-	if !storage_mount.state_bind(&opened, ([^]u8)(address)[:layout.bytes], blocks, min(blocks, HASH_ROOTS_MOST), form, cache_pages) {
-		system.memory_unmap(address, 0)
-		system.close(memory)
-		return false
-	}
-	opened.hash_index.slot_key = slot_key
-	state_memory_release(binder)
-	state_memory, state_memory_address = memory, address
-	// The staging of the count tree in the memory of the state: the one
-	// that each commit takes again after a large one.
-	plan_fixed.count_staging = opened.count_staging
-	plan_fixed.count_staged_slots = opened.count_staged_slots
-	return true
+	return false
 }
 
-// state_memory_release ends the memory of the state.
-state_memory_release :: proc "contextless" (binder: ^storage_mount.Memory_Binder) {
+// state_memory_release frees both state_memory and count_cache_memory.
+state_memory_release :: proc "contextless" () {
+	if count_cache_memory != 0 {
+		system.memory_unmap(count_cache_address, 0)
+		system.close(count_cache_memory)
+		count_cache_memory, count_cache_address = 0, nil
+		count_cache_mem_pages = 0
+		count_cache_is_reclaimable = false
+	}
 	if state_memory != 0 {
 		system.memory_unmap(state_memory_address, 0)
 		system.close(state_memory)
@@ -749,25 +740,154 @@ state_memory_release :: proc "contextless" (binder: ^storage_mount.Memory_Binder
 	}
 }
 
-state_binder := storage_mount.Memory_Binder {
-	bind    = state_memory_bind,
-	release = state_memory_release,
+// count_cache_release_to_kernel marks the Count_Tree LRU cache Reclaimable
+// while the storage service sleeps idle so the kernel can synchronously
+// reclaim those frames under memory pressure.
+count_cache_release_to_kernel :: proc "contextless" () {
+	if count_cache_memory == 0 || count_cache_mem_pages == 0 || count_cache_is_reclaimable || opened.using_fallback {
+		return
+	}
+	r := [1]op.Page_Range{{first = 0, page_count = count_cache_mem_pages}}
+	if _, status := system.memory_reclaimable(count_cache_memory, r[:]); status == .Succeeded {
+		count_cache_is_reclaimable = true
+	}
 }
 
-// mount opens the disk (storage_mount.open_with_forms), and formats a disk
-// that has never had a commit: the first root goes to block 1.
+// count_cache_pin pins the Count_Tree LRU cache back into active use on
+// wakeup. If the kernel reclaimed any pages while idle, re-commits them and
+// clears the cache index; if the budget temporarily refuses re-commit, falls
+// back to the always-committed minimal cache in state_memory.
+count_cache_pin :: proc "contextless" () {
+	if count_cache_memory == 0 || count_cache_mem_pages == 0 {
+		return
+	}
+	r := [1]op.Page_Range{{first = 0, page_count = count_cache_mem_pages}}
+	if count_cache_is_reclaimable {
+		count_cache_is_reclaimable = false
+		_, discarded, status := system.memory_pin(count_cache_memory, r[:])
+		if status != .Succeeded {
+			storage_mount.state_use_fallback_cache(&opened)
+			return
+		}
+		if discarded == 0 {
+			storage_mount.state_use_primary_cache(&opened, false)
+			return
+		}
+		if _, commit_status := system.memory_commit(count_cache_memory, r[:]); commit_status == .Succeeded {
+			storage_mount.state_use_primary_cache(&opened, true)
+		} else {
+			storage_mount.state_use_fallback_cache(&opened)
+		}
+		return
+	}
+	if opened.using_fallback {
+		if _, commit_status := system.memory_commit(count_cache_memory, r[:]); commit_status == .Succeeded {
+			storage_mount.state_use_primary_cache(&opened, true)
+		}
+	}
+}
+
+// offline_repair_at_mount synchronously walks all live blocks reachable from
+// root and commits a fresh complete Count_Tree before the service accepts calls.
+offline_repair_at_mount :: proc "contextless" (mounted: ^Mount) -> bool {
+	total_leaves := format.count_tree_leaves(disk_size)
+	max_leaves := min(max(total_leaves, 1), storage_mount.REPAIR_LEAVES_MOST)
+	ws_memory: system.Handle
+	ws_addr: rawptr
+	ws: storage_mount.Repair_Workspace
+	bound := false
+	for leaves := max_leaves; leaves >= 1; leaves /= 2 {
+		layout, ok := storage_mount.repair_workspace_layout(leaves)
+		pages := (layout.bytes + BLOCK_SIZE - 1) / BLOCK_SIZE
+		if ok && pages <= op.MEMORY_PAGE_LIMIT {
+			mem, m_status := system.memory_create(pages)
+			if m_status == .Succeeded {
+				addr, map_status := system.memory_map(mem, {.Write})
+				if map_status == .Succeeded {
+					if storage_mount.repair_workspace_bind(&ws, ([^]u8)(addr)[:layout.bytes], leaves) {
+						ws_memory, ws_addr = mem, addr
+						bound = true
+						break
+					}
+					system.memory_unmap(addr, 0)
+				}
+				system.close(mem)
+			}
+		}
+		if leaves == 1 {
+			break
+		}
+	}
+	if !bound {
+		return false
+	}
+	defer {
+		system.memory_unmap(ws_addr, 0)
+		system.close(ws_memory)
+	}
+	res := storage_mount.offline_repair_build(&opened, &mount_reader, &ws, mounted)
+	if res.status != .Ok {
+		return false
+	}
+	// Write all staged count-tree blocks to disk in REGION_BLOCKS batches.
+	for first := 0; first < len(res.staged_pages); first += REGION_BLOCKS {
+		part := res.staged_pages[first:min(first + REGION_BLOCKS, len(res.staged_pages))]
+		requests: [REGION_BLOCKS]Request
+		for &page, idx in part {
+			intrinsics.mem_copy_non_overlapping(raw_data(slot(u64(idx))), &page.bytes, BLOCK_SIZE)
+			requests[idx] = {number = page.block, slot = u64(idx)}
+		}
+		if !transfer(.Write, requests[:len(part)]) {
+			block_counts.commit_drop(&ws.commit)
+			return false
+		}
+		blocks_written += u64(len(part))
+	}
+	if !flush() {
+		block_counts.commit_drop(&ws.commit)
+		return false
+	}
+	next_root := root
+	next_root.generation = root.generation + 1
+	next_root.time = time_now()
+	next_root.date = date_now()
+	next_root.counts = res.counts_root
+	next_root.counts_complete = 1
+	next_root.check = root_check(&next_root)
+	intrinsics.mem_copy_non_overlapping(raw_data(slot(0)), &next_root, BLOCK_SIZE)
+	place := 1 - root_place
+	if !transfer(.Write, {{number = place, slot = 0}}) || !flush() {
+		block_counts.commit_drop(&ws.commit)
+		return false
+	}
+	blocks_written += 1
+	if root_read_back(place, &next_root) != .Good {
+		block_counts.commit_drop(&ws.commit)
+		return false
+	}
+	root = next_root
+	root_place = place
+	opened.root = next_root
+	opened.root_place = place
+	mounted.generation = root.generation
+	block_counts.commit_install(&ws.commit, res.counts_root)
+	commits += 1
+	system.log_fact(.Info, Count_Tree_Repaired{leaves = res.leaves_rebuilt, blocks = blocks_field(res.blocks_counted)})
+	return true
+}
+
+// mount opens the disk in unified Count_Tree mode, formats a new disk, or
+// runs offline repair at mount when the count tree is missing, incomplete,
+// or has a checksum/consistency mismatch.
 mount :: proc "contextless" (disk_blocks: u64) -> (result: Mount) {
 	mount_reader = {read = read_through_block_service}
-	open := storage_mount.open_with_forms(&opened, &mount_reader, disk_blocks, &state_binder)
-	result = open.result
-	table_blocks_held = open.table_blocks
-	if open.no_memory {
+	if !state_memory_open(disk_blocks) {
+		result.failed = true
+		result.no_memory = true
 		system.log_fact(.Error, No_Table_Memory{disk_blocks = blocks_field(disk_blocks)})
 		return result
 	}
-	if open.from_tree && !result.failed {
-		system.log_fact(.Info, Disk_Larger_Than_Tables{disk_blocks = blocks_field(disk_blocks), used_blocks = blocks_field(open.table_blocks)})
-	}
+	result = storage_mount.mount(&opened, &mount_reader, disk_blocks)
 	disk_size = opened.disk_size
 	service_started = system.time()
 	if result.failed {
@@ -787,8 +907,6 @@ mount :: proc "contextless" (disk_blocks: u64) -> (result: Mount) {
 		opened.store_versions = {}
 		opened.store_pages = {}
 		opened.store_page_damaged = {}
-		mark(0, true)
-		mark(1, true)
 		storage_mount.count_tree_bind(&opened, &mount_reader, &root)
 		result.generation = 1
 		return result
@@ -799,11 +917,20 @@ mount :: proc "contextless" (disk_blocks: u64) -> (result: Mount) {
 	store_damaged = opened.store_damaged
 	store_faulty = opened.store_faulty
 	time_at_start = root.time
-	// The count of each store is the recount of the open: the next commit
-	// of the store writes it in its page.
+	if result.count_tree_needs_repair {
+		if result.count_tree_damaged {
+			system.log_fact(.Warning, Count_Tree_Damaged{})
+		}
+		if !offline_repair_at_mount(&result) {
+			system.log_fact(.Error, Count_Tree_Repair_Failed{})
+			result.failed = true
+			return result
+		}
+	}
+	// Apply any store block counts recomputed during mount or offline repair.
 	for index in 0 ..< store_numbers() {
 		entry := store_cell(index)
-		if entry.name[0] != 0 && !store_damaged[index] {
+		if entry.name[0] != 0 && !store_damaged[index] && opened.store_recount[index] != 0 {
 			entry.used = opened.store_recount[index]
 		}
 	}
@@ -950,7 +1077,7 @@ Plan :: struct {
 	count_fault:      bool, // A count would go below 0: a fault of the engine.
 	count_overflow:   bool, // A count would pass REFERENCE_LIMIT.
 	dropped_versions: u64, // Version indexes and leaves with a wrong check that the plan drops.
-	release_damaged:  u64, // States that the plan releases with a wrong block under their root or in their list, one count for each: the blocks under it keep dead names until a recount (recount_record), or the next open of the form Tables.
+	release_damaged:  u64, // States that the plan releases with a wrong block under their root or in their list: sets counts_complete to 0 so offline repair rebuilds the count tree at the next open.
 	dead_blocks:      u64, // The blocks that the plan leaves with dead names, as the parents of the wrong nodes count them: at least, as a wrong list or a dropped index gives no count.
 	tree_damaged:     bool, // A node of a tree has a wrong check or breaks a rule: the store is damaged.
 	// The trees that the commit opened, and the entries whose versions it
@@ -1305,11 +1432,8 @@ plan_reset_reclaim :: proc "contextless" (store_index: int, sb: Store_Block) {
 	plan_trees_reset()
 }
 
-// plan_drop frees the blocks that the plan allocated and erases plan keys.
+// plan_drop clears the plan's allocations and erases plan keys.
 plan_drop :: proc "contextless" () {
-	for number in plan.taken[:plan.taken_count] {
-		mark(number, false)
-	}
 	plan.taken_count = 0
 	block_counts.commit_drop(&opened.count_commit)
 	plan_crypto_end()
@@ -2206,11 +2330,9 @@ plan_page_write :: proc "contextless" () -> bool {
 }
 
 // count_pages_make makes the pages of the count tree of the plan: each leaf
-// whose counts the plan changes, the leaves that the tree does not hold yet
-// (the form Tables, while half of the staging is free), their directories,
-// and the leaves of their own blocks. Their writes join the writes of the
-// plan, and the new root names the new tree. It gives the refusal of a
-// commit that cannot make them.
+// whose counts the plan changes, their directories, and the leaves of their
+// own blocks. Their writes join the writes of the plan, and the new root
+// names the new tree.
 count_pages_make :: proc "contextless" (error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, refused: bool) {
 	switch opened.counts.failure {
 	case .Good:
@@ -2229,32 +2351,12 @@ count_pages_make :: proc "contextless" (error: ^errors.Error_Record) -> (outcome
 	for place in plan.delta_places[:plan.delta_count] {
 		block_counts.commit_leaf_add(commit, plan.delta_blocks[place])
 	}
-	// The leaves that a repair counted again: this commit writes them.
-	for &leaf in opened.counts.repaired {
-		block_counts.commit_leaf_add(commit, leaf.first)
-	}
-	recount_record(commit)
-	if opened.form == .Tables && opened.leaves_to_write_count > 0 {
-		leaves: for word, index in opened.leaves_to_write {
-			for bit in u64(0) ..< 64 {
-				if word >> bit & 1 == 0 {
-					continue
-				}
-				if commit.staged >= len(commit.staging) / 2 {
-					break leaves
-				}
-				block_counts.commit_leaf_add(commit, (u64(index) * 64 + bit) * format.COUNTS_OF_A_PAGE)
-			}
-		}
-	}
 	counts_root, made := block_counts.commit_finish(commit)
 	if !made {
 		switch commit.failure {
 		case .None, .Full:
 			return refuse(error, .Budget_Or_Capacity_Exhausted, .Full, .Commit_Blocks, 0, 0, storage_mount.COUNT_STAGING_PAGES), true
 		case .No_Block:
-			// A search of a free block that could not read a leaf finds none:
-			// the read is the cause, not a full disk.
 			switch opened.counts.failure {
 			case .Good:
 				return refuse(error, .Budget_Or_Capacity_Exhausted, .Full), true
@@ -2269,8 +2371,6 @@ count_pages_make :: proc "contextless" (error: ^errors.Error_Record) -> (outcome
 			return refuse(error, .Callee_Unavailable, .Device), true
 		}
 	}
-	// The counts of the pages themselves passed through delta_add: a count
-	// out of its range, or a table of the plan that is full, refuses here.
 	if plan.capacity_reached {
 		return refuse(error, .Budget_Or_Capacity_Exhausted, .Full, .Commit_Blocks, 0, 0, i64(plan.capacity_limit)), true
 	}
@@ -2286,305 +2386,22 @@ count_pages_make :: proc "contextless" (error: ^errors.Error_Record) -> (outcome
 	if plan.write_count + commit.staged > len(plan.writes) {
 		return refuse(error, .Budget_Or_Capacity_Exhausted, .Full, .Commit_Blocks, 0, 0, i64(len(plan.writes))), true
 	}
-	remaining := opened.leaves_to_write_count
 	for &page in commit.staging[:commit.staged] {
 		plan.writes[plan.write_count] = {number = page.block, bytes = &page.bytes}
 		plan.write_count += 1
-		if page.level == 0 && leaf_is_to_write(page.first / format.COUNTS_OF_A_PAGE) {
-			remaining -= 1
-		}
 	}
 	plan.next.counts = counts_root
-	plan.next.counts_complete = remaining == 0 ? 1 : 0
+	// If this commit encountered damaged release/version blocks and left dead
+	// reference counts, mark counts_complete = 0 so the next mount runs
+	// offline repair to reclaim them cleanly.
+	plan.next.counts_complete = (plan.release_damaged > 0 || plan.dropped_versions > 0) ? 0 : 1
 	return .Succeeded, false
 }
 
-// The record of the leaves to recount that the commit in progress writes,
-// for count_pages_install.
-plan_recount: struct {
-	dead:   bool,
-	leaves: u64,
-	set:    bool,
-}
-
-// plan_dead_names says if the plan leaves names that no state holds: a
-// release that met a wrong block, or a version index or leaf dropped with
-// the states under it.
-plan_dead_names :: proc "contextless" () -> bool {
-	return plan.release_damaged > 0 || plan.dropped_versions > 0
-}
-
-// recount_record gives the new top directory of the commit its leaves to
-// recount (src/md/data/storage_capacity.md, "A recount frees the blocks
-// that a release could not read"), as storage_mount.recount_record_decide
-// gives them.
-recount_record :: proc "contextless" (commit: ^block_counts.Commit) {
-	dead := plan_dead_names()
-	leaves, set := storage_mount.recount_record_decide(&opened, dead)
-	plan_recount = {dead = dead, leaves = leaves, set = set}
-	if set {
-		block_counts.commit_recount_set(commit, leaves)
-	}
-}
-
-// recount_ask asks for a recount, and gives the leaves that wait for it.
-recount_ask :: proc "contextless" () -> u64 {
-	if broken {
-		return 0
-	}
-	return storage_mount.recount_request(&opened)
-}
-
-// recount_waits_say writes the leaves that wait for a recount at the open,
-// with the free blocks and the bound under which the recount starts.
-recount_waits_say :: proc "contextless" () {
-	if opened.form != .Count_Tree || opened.counts.leaves_to_recount == 0 {
-		return
-	}
-	free, _ := block_counts.free_blocks(&opened.counts)
-	system.log_fact(.Info, Count_Recount_Waits{leaves = opened.counts.leaves_to_recount, free = blocks_field(free), start_below = blocks_field(storage_mount.recount_free_bound(&opened))})
-}
-
-// leaf_is_to_write says if the tree does not hold a leaf yet (the form
-// Tables).
-leaf_is_to_write :: proc "contextless" (leaf: u64) -> bool {
-	word := leaf / 64
-	return word < u64(len(opened.leaves_to_write)) && opened.leaves_to_write[word] >> (leaf % 64) & 1 != 0
-}
-
-// count_pages_install makes the pages of the commit the count tree of the
-// root, after the root is on the disk.
+// count_pages_install installs the staged count tree pages after the new root
+// is durable on disk.
 count_pages_install :: proc "contextless" () {
-	commit := &opened.count_commit
-	for &page in commit.staging[:commit.staged] {
-		if page.level == 0 {
-			storage_mount.leaf_written(&opened, page.first / format.COUNTS_OF_A_PAGE)
-		}
-	}
-	repaired := storage_mount.repair_commit_waits(&opened)
-	wrong_before := opened.counts.wrong_leaf_count
-	block_counts.commit_install(commit, root.counts)
-	storage_mount.recount_record_written(&opened, plan_recount.dead, plan_recount.leaves, plan_recount.set)
-	if plan_recount.dead {
-		free, _ := block_counts.free_blocks(&opened.counts)
-		system.log_fact(.Warning, Dead_Names_Kept{blocks = blocks_field(plan.dead_blocks), free = blocks_field(free), start_below = blocks_field(storage_mount.recount_free_bound(&opened))})
-	}
-	plan_recount = {}
-	if repaired {
-		storage_mount.repair_written(&opened)
-		if opened.counts.wrong_leaf_count < wrong_before {
-			system.log_fact(.Info, Count_Leaves_Repaired{})
-		}
-	}
-	// The pages that a commit of the write of a recount takes and frees
-	// change the tally of the leaves after its directory. After the install
-	// and the end of the repaired leaves: a new page of the tally takes a
-	// block that the tree gives free, never a block of this commit.
-	for at in plan.delta_places[:plan.delta_count] {
-		number := plan.delta_blocks[at]
-		change := i64(plan.delta_values[at])
-		storage_mount.recount_delta(&opened, &mount_reader, &repair_disk, number, change, change > 0 ? owner_after(number) : 0)
-	}
-	recount_ended_say()
-}
-
-// recount_ended_say writes the end of a recount once, with the blocks that
-// it freed.
-recount_ended_say :: proc "contextless" () {
-	if ended, freed := storage_mount.recount_ended_take(&opened); ended {
-		recount_start_said = false
-		system.log_fact(.Info, Count_Recount_Ended{freed = blocks_field(freed)})
-		// The slower tier of the sort of the names: visible when it ran.
-		if sorts := opened.repair.recount_sorts_full; sorts != 0 {
-			system.log_fact(.Info, Count_Recount_Sorts_Full{sorts = sorts, names = opened.repair.recount_names})
-		}
-	}
-}
-
-// The service in the repair state (src/md/data/storage_capacity.md, "The
-// repair state"): the walk gives the roots of the last commit, and the
-// writes of its scratch go through the block service.
-repair_disk := storage_mount.Repair_Disk {
-	write = proc "contextless" (_: ^storage_mount.Repair_Disk, number: u64, bytes: ^[BLOCK_SIZE]u8) -> bool {
-		intrinsics.mem_copy_non_overlapping(raw_data(slot(0)), bytes, BLOCK_SIZE)
-		if !transfer(.Write, {{number = number, slot = 0}}) {
-			return false
-		}
-		blocks_written += 1
-		return true
-	},
-	store_damaged = proc "contextless" (_: ^storage_mount.Repair_Disk, store_index: int) {
-		// Its counts are not whole either: the blocks under the wrong node
-		// have no name of it.
-		store_damaged[store_index] = true
-		store_faulty[store_index] = true
-		system.log_fact(.Error, Count_Repair_Store_Damaged{store = store_field(store_name_of(store_index))})
-	},
-}
-
-// The lines of the repair that the service writes once for each repair:
-// a device that fails at each try writes one line, not one for each call.
-repair_start_said: bool
-repair_device_said: bool
-repair_room_said: bool
-repair_commit_said: bool
-recount_start_said: bool
-// The commit of the repaired leaves failed: it is made again after the
-// next call.
-repair_commit_waits_call: bool
-
-// repair_waits says if a step of the repair of the count tree waits: a
-// walk, or the commit of the leaves that it counted.
-repair_waits :: proc "contextless" () -> bool {
-	if broken {
-		return false
-	}
-	if storage_mount.repair_commit_waits(&opened) {
-		return !repair_commit_waits_call
-	}
-	return storage_mount.repair_waits(&opened)
-}
-
-// recount_waits says if a run of a recount of the count tree can start:
-// the service starts it when no call waits and no removal waits.
-recount_waits :: proc "contextless" () -> bool {
-	return !broken && !opened.damage_set_full && storage_mount.recount_waits(&opened)
-}
-
-// repair_call_came says that a call came: a repair or its commit that
-// failed on the device tries again.
-repair_call_came :: proc "contextless" () {
-	storage_mount.repair_call_came(&opened)
-	repair_commit_waits_call = false
-}
-
-// repair_refusal refuses a change while the service repairs its count
-// tree: Busy, with the stores that the walk ended and the stores in all.
-// The caller can make the call again after the repair.
-repair_refusal :: proc "contextless" (error: ^errors.Error_Record) -> (refused: bool, outcome: call_outcome.Call_Outcome) {
-	if broken || !storage_mount.repair_active(&opened) {
-		return false, .Succeeded
-	}
-	walked, total := storage_mount.repair_progress(&opened)
-	// The repair or the recount ends by itself, with no act of the caller.
-	unit := storage_mount.recount_running(&opened) ? errors.Unit.Count_Recount : errors.Unit.Count_Repair
-	return true, refuse(error, .Callee_Busy, .Busy, unit, 0, i64(walked), i64(total))
-}
-
-// repair_step runs one step of the repair of the count tree, or the commit
-// of the leaves that it counted.
-repair_step :: proc "contextless" () {
-	if !storage_mount.repair_commit_waits(&opened) {
-		if opened.counts.wrong_leaf_count > 0 && !repair_start_said {
-			repair_start_said = true
-			system.log_fact(.Warning, Count_Repair_Started{leaves = u64(opened.counts.wrong_leaf_count)})
-		}
-		leaves := opened.counts.leaves_to_recount
-		repair_disk.root = &root
-		repair_disk.heads = store_blocks[:]
-		outcome := storage_mount.repair_step(&opened, &mount_reader, &repair_disk)
-		if storage_mount.recount_running(&opened) && !recount_start_said {
-			recount_start_said = true
-			free, _ := block_counts.free_blocks(&opened.counts)
-			system.log_fact(.Info, Count_Recount_Started{leaves = leaves, free = blocks_field(free)})
-		}
-		recount_ended_say()
-		recount_room_say()
-		switch outcome {
-		case .Running:
-			return
-		case .Done:
-			// A run that ended with no leaf to write makes no commit.
-			if !storage_mount.repair_commit_waits(&opened) {
-				return
-			}
-		case .Device:
-			if !repair_device_said {
-				repair_device_said = true
-				system.log_fact(.Warning, Count_Repair_Device{})
-			}
-			return
-		case .No_Room:
-			// A recount says its own line (recount_room_say).
-			if !storage_mount.recount_running(&opened) && opened.repair.no_room && !repair_room_said {
-				repair_room_said = true
-				system.log_fact(.Warning, Count_Repair_No_Room{})
-			}
-			return
-		case .Damage_Full:
-			recount_start_said = false
-			system.log_fact(.Warning, Count_Recount_Damage_Full{wrong_blocks = u64(len(opened.wrong_set) / 2)})
-			return
-		}
-	}
-	recounting := storage_mount.recount_running(&opened)
-	committed, full := repair_commit()
-	if committed {
-		return
-	}
-	// A commit of the write of a recount that finds no block: the recount
-	// stops, its record on the disk stays right, and the changes come back.
-	if recounting && full {
-		storage_mount.recount_stop_for_room(&opened)
-		recount_start_said = false
-		recount_room_say()
-		return
-	}
-	repair_commit_waits_call = true
-	if !repair_commit_said {
-		repair_commit_said = true
-		system.log_fact(.Warning, Count_Repair_Commit_Failed{})
-	}
-}
-
-// recount_room_say writes once that a recount found no room for its tally
-// or its commit no block, with the free blocks then.
-recount_room_say :: proc "contextless" () {
-	said, free, need := storage_mount.recount_blocked_take(&opened)
-	if !said {
-		return
-	}
-	recount_start_said = false
-	if need == 0 {
-		system.log_fact(.Warning, Count_Recount_Stopped_For_Room{free = blocks_field(free)})
-	} else {
-		system.log_fact(.Warning, Count_Recount_No_Room{free = blocks_field(free), need = blocks_field(need)})
-	}
-}
-
-// repair_commit writes the leaves that the repair counted in one commit
-// that changes no store; the service then leaves the repair state.
-repair_commit :: proc "contextless" () -> (committed: bool, full: bool) {
-	plan_reset(-1)
-	error: errors.Error_Record
-	if outcome, refused := count_pages_make(&error); refused {
-		block_counts.commit_drop(&opened.count_commit)
-		plan_drop()
-		return false, outcome == .Budget_Or_Capacity_Exhausted
-	}
-	place, written := plan_write_with_root(&error)
-	if written != .Succeeded {
-		return false, written == .Budget_Or_Capacity_Exhausted
-	}
-	root = plan.next
-	root_place = place
-	commits += 1
-	// The commit changes the counts of the pages of the count tree only;
-	// the form Count_Tree has no table to change.
-	for at in plan.delta_places[:plan.delta_count] {
-		if opened.form != .Tables {
-			break
-		}
-		number := plan.delta_blocks[at]
-		after := i64(storage_mount.block_count(&opened, number)) + i64(plan.delta_values[at])
-		storage_mount.block_set(&opened, number, u32(max(after, 0)), after <= 0 ? 0 : owner_after(number))
-	}
-	count_pages_install()
-	plan.taken_count = 0
-	plan_crypto_end()
-	storage_mount.repair_commit_came(&opened)
-	repair_start_said, repair_device_said, repair_room_said, repair_commit_said = false, false, false, false
-	return true, false
+	block_counts.commit_install(&opened.count_commit, root.counts)
 }
 
 // count_after_commit gives the count and the owner of a block after the
@@ -2851,12 +2668,6 @@ plan_commit :: proc "contextless" (error: ^errors.Error_Record) -> (value: i64, 
 		plan_drop()
 		return call_outcome.fail_with_value_first(error, .Callee_Unavailable, .Device)
 	}
-	// No commit runs while the service repairs its count tree: its walk
-	// counts the trees of the last commit.
-	if refused, result := repair_refusal(error); refused {
-		plan_drop()
-		return 0, result
-	}
 	// A read of the count tree that failed comes first: the counts that it
 	// gave are not the counts of the disk, so they are no fault of the
 	// engine, and the store stays trusted.
@@ -2929,17 +2740,8 @@ plan_commit :: proc "contextless" (error: ^errors.Error_Record) -> (value: i64, 
 	if refusal, refused := count_pages_make(error); refused {
 		block_counts.commit_drop(&opened.count_commit)
 		plan_drop()
-		// A leaf that this commit found wrong starts the repair state: the
-		// call can be made again after the repair, as each change after it.
-		if busy, result := repair_refusal(error); busy {
-			return 0, result
-		}
 		return 0, refusal
 	}
-	// The shared blocks of the store after the commit, from the counts
-	// before it, read now: after the root, a read of a leaf that the commit
-	// replaced would read the tree before, and a wrong page there would
-	// start a repair of a leaf that the commit wrote.
 	shared_change: i64
 	for at in plan.delta_places[:plan.delta_count] {
 		number := plan.delta_blocks[at]
@@ -2962,9 +2764,6 @@ plan_commit :: proc "contextless" (error: ^errors.Error_Record) -> (value: i64, 
 	case .Wrong:
 		block_counts.commit_drop(&opened.count_commit)
 		plan_drop()
-		if busy, result := repair_refusal(error); busy {
-			return 0, result
-		}
 		return call_outcome.fail_with_value_first(error, .Data_Damaged, .Damaged, .Counts)
 	}
 	place, written := plan_write_with_root(error)
@@ -3001,17 +2800,7 @@ plan_commit :: proc "contextless" (error: ^errors.Error_Record) -> (value: i64, 
 		}
 		opened.store_shared[plan.store_index] = u64(max(i64(opened.store_shared[plan.store_index]) + shared_change, 0))
 	}
-	// The tables of the form Tables; in the form Count_Tree the leaves of
-	// the commit hold the counts, and no page is read here.
-	if opened.form == .Tables {
-		for at in plan.delta_places[:plan.delta_count] {
-			number := plan.delta_blocks[at]
-			after := i64(storage_mount.block_count(&opened, number)) + i64(plan.delta_values[at]) // From 0 to REFERENCE_LIMIT: delta_add refused the commit else.
-			storage_mount.block_set(&opened, number, u32(after), after == 0 ? 0 : owner_after(number))
-		}
-	}
-	// The leaves and the directories of the count tree: the new tree of the
-	// root. In the form Count_Tree the counts come from them from now on.
+	// Install the new pages of the count tree into the cache.
 	count_pages_install()
 	// The hash index follows the entries that the commit changed, after the
 	// owners: a root of the index is a block of its store. While the store
@@ -3040,8 +2829,6 @@ plan_commit :: proc "contextless" (error: ^errors.Error_Record) -> (value: i64, 
 		reclaim_stalled_clear(plan.reclaiming ? plan.store_index : -1)
 	}
 	plan_crypto_end()
-	// A commit can free the blocks that a repair found no room for.
-	storage_mount.repair_commit_came(&opened)
 	return i64(root.generation), .Succeeded
 }
 

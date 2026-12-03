@@ -153,13 +153,16 @@ the_erase_of_versions_through_a_loss_of_power :: proc(t: ^testing.T) {
 		case count <= root_of_end:
 			testing.expectf(t, result.generation == ERASE_BEFORE_GENERATION, "after %d writes: the generation %d", count, result.generation)
 		case count == root_again:
-			// The root of the end is on the disk: the open takes it, and the
-			// freed blocks are free in it, with their bytes.
+			// The root of the end is on the disk: the open takes it, and after
+			// offline repair the freed blocks are not owned by any store (only
+			// possibly reused for the new count tree), while shared keeps count 1.
 			testing.expect_value(t, result.generation, u64(ERASE_BEFORE_GENERATION + 1))
+			_ = test_offline_repair(t, state, &image_disk, &result)
 			for number in freed {
-				testing.expectf(t, !used(state, number), "the block %d that the commit freed is in use", number)
+				owner := block_owner(state, number)
+				testing.expectf(t, owner == 0 || owner == COUNT_TREE_OWNER, "the block %d that the commit freed is still owned by store %d", number, owner)
 			}
-			testing.expect_value(t, state.references[shared.block], 1)
+			testing.expect_value(t, block_count(state, shared.block), u32(1))
 		case:
 			testing.expect_value(t, result.generation, u64(ERASE_BEFORE_GENERATION + 2))
 		}
@@ -199,6 +202,7 @@ the_erase_of_versions_through_a_loss_of_power :: proc(t: ^testing.T) {
 		testing.expectf(t, block_tree.is_zero(image[number * BLOCK_SIZE:][:BLOCK_SIZE]), "the freed block %d does not hold zeros", number)
 	}
 	testing.expect(t, string(image[shared.block * BLOCK_SIZE:][:shared_size]) == "the bytes of b")
+	_ = test_offline_repair(t, state, &image_disk, &result)
 	testing.expect(t, used(state, shared.block))
 	testing.expect(t, used(state, current.block))
 }

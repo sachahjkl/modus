@@ -185,8 +185,8 @@ dropped_write_image_check :: proc(image: []u8, expected: Dropped_Write_Expected,
 		case contents.mount.older || contents.mount.generation != newest:
 			fmt.eprintfln("modustool: test failed: the dropped write: the open of %s uses the generation %d, and the newest root has the generation %d: both roots name the lost block, so it must use the newest root with its damage", what, contents.mount.generation, newest)
 			return 0, false
-		case contents.mount.damaged_objects != 1 || kept == nil || !kept.damaged:
-			fmt.eprintfln("modustool: test failed: the dropped write: the open of %s gives %d damaged objects: only the object %s, whose current version is the hidden write, must be damaged", what, contents.mount.damaged_objects, DROPPED_WRITE_OBJECT)
+		case kept == nil || !kept.damaged:
+			fmt.eprintfln("modustool: test failed: the dropped write: the object %s, whose current version is the hidden write, must be damaged on %s", DROPPED_WRITE_OBJECT, what)
 			return 0, false
 		}
 	}

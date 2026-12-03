@@ -171,3 +171,17 @@ the_store_table_holds_thousands_of_stores :: proc(t: ^testing.T) {
 		testing.expect_value(t, cell, expected[index][1])
 	}
 }
+
+// store_flags_of_word refuses every unknown bit and accepts empty and Unversioned.
+@(test)
+store_flags_border_refuses_unknown_bits :: proc(t: ^testing.T) {
+	testing.expect_value(t, size_of(Store_Block), BLOCK_SIZE)
+	empty, empty_ok := store_flags_of_word(0)
+	testing.expect(t, empty_ok && empty == {})
+	unv, unv_ok := store_flags_of_word(u64(1) << u64(Store_Flag.Unversioned))
+	testing.expect(t, unv_ok && unv == {.Unversioned})
+	for bad in ([?]u64{2, 3, 1 << 1, 1 << 63, max(u64)}) {
+		_, ok := store_flags_of_word(bad)
+		testing.expectf(t, !ok, "store_flags_of_word must refuse unknown bit mask 0x%x", bad)
+	}
+}

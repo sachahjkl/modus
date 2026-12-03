@@ -41,7 +41,7 @@ In `storage`:
 - When `active_queued_connections() <= 1`, the service executes commands immediately on the solo path with zero staging overhead, including single-connection bursts.
 - When two or more distinct connections or shares have commands queued, the service dispatches in round-robin sweeps (one command per ready connection per sweep).
 - The seven standard mutating exports (`write`, `remove`, `add`, `rename`, `restore`, `clone`, and normal range `commit`) are groupable. Every other export (`read`, `list`, `erase_versions`, `freeze_tree`, `collect_garbage`, `share`, `stores`, etc.) flushes any staged group before running.
-- Each distinct `store_index` appears at most once in a batch. Before touching a store or running `store_prepare` guards (`broken`, repair, damage-set bounds), the service flushes any staged group if the target store is already in the batch or if the call creates a new store.
+- Each distinct `store_index` appears at most once in a batch. Before touching a store or running `store_prepare` guards (`broken`, damage-set bounds), the service flushes any staged group if the target store is already in the batch or if the call creates a new store.
 - Each groupable call plans normally in `plan`. If planning fails, `plan_drop()` frees only that store's taken blocks and the refusal completion goes back to the caller immediately.
 - When `plan_commit` succeeds its checks and the store fits in `group_commit.Batch`, `group_stage` encrypts any `encrypted_data` blocks with the store's own `plan.store_keys` into `group_batch.blocks`, records the store's cell, `Store_Block`, deltas (each tagged with `owner = u16(store_index + 1)`), cached leaves/indexes, hash-index entry changes, and post-commit metadata, transfers ownership of `plan.taken` to the batch, and volatile-zeroes `plan.store_keys`. The dispatcher holds the client's command and completion record in `group_participants`.
 - If a second store hits `plan.full` or `plan.capacity_reached` during planning (`plan_refusal` or `plan_commit`) or does not fit in the remaining inline capacity of `group_batch`, `plan_drop()` drops that store's plan cleanly (leaving any pending range object intact), the dispatcher flushes the staged group, and the store retries once solo. Likewise, if a multi-store `group_flush` hits `Budget_Or_Capacity_Exhausted` before `plan_write_with_root`, `group_replay_solo` aborts the batch, frees its staged blocks, and executes each saved participant command solo so grouping never introduces a capacity or out-of-space refusal.
@@ -59,7 +59,7 @@ In `storage`:
 
 ## Subtle points
 
-- **Free-block search in `Count_Tree` mode.** `allocate()` in `.Count_Tree` mode checks `group_block_taken(number)` inside its `in_plan` predicate so store B never allocates a block already claimed by store A in the active group.
+- **Free-block search in the count tree.** `allocate()` checks `group_block_taken(number)` inside its `in_plan` predicate so store B never allocates a block already claimed by store A in the active group.
 - **Per-block owner attribution.** `owner_after(number)` checks `outside_find(number)` first, then looks up `number` in `group_batch`'s O(1) owner hash table during `group_flush`, so `block_counts` and `opened.block_owner` attribute every block to its exact owning store.
 - **Observability.** `stores()` reports `group_commit_batches` (batches of 2+ stores), `group_commit_members`, `block_requests_sent`, and `blocks_transferred`; each multi-store flush also emits `storage_service.Group_Commit_Batch`.
 

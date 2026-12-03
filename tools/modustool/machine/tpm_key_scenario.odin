@@ -894,7 +894,7 @@ principal_file_parts_absent :: proc(parts: ^Principal_File_Parts, dropped_block:
 	}
 	// A free block keeps the bytes that the disk did not write over, as
 	// the log said; a block that a later commit took holds that commit.
-	dropped_block_free := dropped_block < u64(len(image)) / format.BLOCK_SIZE && state.references[dropped_block] == 0
+	dropped_block_free := dropped_block < u64(len(image)) / format.BLOCK_SIZE && storage_mount.block_count(state, dropped_block) == 0
 	if dropped_block_free && !salt_in_dropped_block {
 		fmt.eprintfln("modustool: test failed: the block %d is free, and does not hold the salt of the file of alice before the change: the disk wrote over it, or the test dropped the write of another block", dropped_block)
 		return false

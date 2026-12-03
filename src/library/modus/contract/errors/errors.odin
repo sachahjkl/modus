@@ -311,10 +311,8 @@ Unit :: enum i64 {
 	Recorded_Writes = 61, // Absent: no input of the history before the point wrote a byte of the range of a watch back (src/md/features/record_and_replay.md). value: the address; limit: the count of bytes; found: the point, 0 for the whole history.
 	Kernel_Status = 62, // Refused: a kernel operation inside the call refused, and found is its call_outcome.Call_Outcome word, which a sentence names in words.
 	Device_Windows = 63, // Full: the device windows of the IOMMU, which the objects that a service declares and that are not contiguous hold; limit their count.
-	Count_Repair = 64, // Busy: the storage service repairs the counts of the blocks of its disk and makes no change until the end (src/md/data/storage_capacity.md). value: the stores that the repair walked; limit: the stores in all.
-	Act_Records = 65, // Full: the act record of a call under a wide grant found no room, and the call did not run (src/md/features/wide_grants.md, "The size of the act records"): the audit space of the grant in the collector is full, or its ring did not take the record. found: the wide_grants.Act_Write_Status of the write.
-	Plan_Lock      = 66, // No_Grant: a setting that a lock of the plan of principal 0 holds (src/md/features/module_settings.md, "The lock"). argument: the setting, from 1.
-	Count_Recount  = 67, // No_Grant: the caller of recount has no start grant Recount. Busy: the storage service counts again each name of the blocks of the leaves of its count tree that can hold names that no state holds, and makes no change until the end (src/md/data/storage_capacity.md, "A recount is one walk"). value: the stores that the recount walked; limit: the stores in all.
+	Act_Records = 64, // Full: the act record of a call under a wide grant found no room, and the call did not run (src/md/features/wide_grants.md, "The size of the act records"): the audit space of the grant in the collector is full, or its ring did not take the record. found: the wide_grants.Act_Write_Status of the write.
+	Plan_Lock      = 65, // No_Grant: a setting that a lock of the plan of principal 0 holds (src/md/features/module_settings.md, "The lock"). argument: the setting, from 1.
 }
 
 // The name of each error kind, as the contract names it: a column of a
@@ -369,7 +367,7 @@ KIND_NAMES := [Kind]string {
 // The name of each unit, as the contract names it. UNIT_NAMES gives the
 // words of a sentence; a column of a table and a log fact write the name.
 @(rodata)
-UNIT_MEMBER_NAMES := [Unit]string {
+UNIT_MEMBER_NAMES := #sparse [Unit]string {
 	.None               = "None",
 	.Bytes              = "Bytes",
 	.Pages              = "Pages",
@@ -434,10 +432,8 @@ UNIT_MEMBER_NAMES := [Unit]string {
 	.Recorded_Writes    = "Recorded_Writes",
 	.Kernel_Status      = "Kernel_Status",
 	.Device_Windows     = "Device_Windows",
-	.Count_Repair       = "Count_Repair",
 	.Act_Records        = "Act_Records",
 	.Plan_Lock          = "Plan_Lock",
-	.Count_Recount      = "Count_Recount",
 }
 
 // The word of a Kind as the record of another party holds it: a field of a
@@ -536,7 +532,7 @@ fail :: proc "contextless" (error: ^Error_Record, result: i64, kind: Kind, unit:
 // The words of each unit in a sentence: "the budget holds 10 pages". `None`
 // has no words.
 @(rodata)
-UNIT_NAMES := [Unit]string {
+UNIT_NAMES := #sparse [Unit]string {
 	.None        = "",
 	.Bytes       = "bytes",
 	.Pages       = "pages",
@@ -601,10 +597,8 @@ UNIT_NAMES := [Unit]string {
 	.Recorded_Writes = "writes of the input history",
 	.Kernel_Status = "status of the kernel",
 	.Device_Windows = "device windows of the IOMMU",
-	.Count_Repair = "repair of the counts of the blocks",
 	.Act_Records   = "act records of the wide grant",
 	.Plan_Lock     = "lock of the plan",
-	.Count_Recount = "recount of the names of the blocks",
 }
 
 // A ring completion (src/library/modus/contract/ring) has the status of the contract of its

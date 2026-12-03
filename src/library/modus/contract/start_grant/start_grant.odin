@@ -65,7 +65,6 @@ Grant :: enum i64 {
 	Start_Policy       = 31, // A root ring for Start, Stop, Machine_Usable and Wire (the wiring rows of a start list only), and the machine parts page, read-only: the one process that starts the machine (src/md/features/start_policy.md). It has no window and nothing else.
 	Screen_Capture     = 32, // The capture face and the input face of the compositor on the ring of its window: a copy of the screen, and keys and a pointer that go to the desktop, while the bar shows the mark of a viewer (src/md/features/remote_display.md).
 	Plans              = 33, // A root ring for Plan_Roles only, and Connect to the services of its start grant set: the holder of the role Plans, which gives the core the roles of the plan of principal 0 that the principal accepted (src/md/features/declarations.md).
-	Recount            = 34, // Ask the storage service for a recount of the count tree of its disk (isolated.CALLER_RECOUNTS), which refuses each change while it walks each store: the console of the person (docs/STORAGE.md, "3.5 The count tree").
 	Grants_Manage      = 35, // A root ring restricted to reading and revoking active process grants, active wide grants, and remembered disk grants (Disallow only) of the caller's own principal session (src/md/features/grants_window.md).
 	Open_Editor        = 36, // A root ring restricted to launching `edit` on an object of a store belonging to the caller's own principal session (Root_Command.Start_Edit; src/md/features/store_explorer.md).
 	Read_Only_Trees    = 37, // A connection to the storage service with connection-level read-only image-tree subtree grants and no private store unless Store is also granted (src/md/features/objects_by_hash.md).
@@ -108,7 +107,6 @@ GRANT_NAMES := #sparse [Grant]string {
 	.Start_Policy       = "Start_Policy",
 	.Screen_Capture     = "Screen_Capture",
 	.Plans              = "Plans",
-	.Recount            = "Recount",
 	.Grants_Manage      = "Grants_Manage",
 	.Open_Editor        = "Open_Editor",
 	.Read_Only_Trees    = "Read_Only_Trees",

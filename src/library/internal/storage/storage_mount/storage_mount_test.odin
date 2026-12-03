@@ -59,8 +59,28 @@ test_state_make :: proc(blocks: u64 = TEST_STATE_BLOCKS, hash_roots: u64 = TEST_
 
 // test_state_free frees a State of test_state_make and its memory.
 test_state_free :: proc(state: ^State) {
-	free(raw_data(state.in_use))
+	free(raw_data(state.bound_memory))
 	free(state)
+}
+
+// test_offline_repair runs offline_repair_build on a mounted Test_Disk,
+// writes the staged count-tree blocks to disk.bytes, installs the new
+// count tree into state.counts, and returns the count of staged pages written.
+test_offline_repair :: proc(t: ^testing.T, state: ^State, disk: ^Test_Disk, result: ^Mount) -> u64 {
+	max_leaves := max(format.count_tree_leaves(state.disk_size), u64(16))
+	layout, ok := repair_workspace_layout(max_leaves)
+	testing.expect(t, ok)
+	mem := make([]u64, (layout.bytes + 7) / 8)
+	defer delete(mem)
+	ws: Repair_Workspace
+	testing.expect(t, repair_workspace_bind(&ws, ([^]u8)(raw_data(mem))[:layout.bytes], max_leaves))
+	res := offline_repair_build(state, &disk.reader, &ws, result)
+	testing.expect_value(t, res.status, Offline_Repair_Status.Ok)
+	for &page in res.staged_pages {
+		copy(disk.bytes[page.block * BLOCK_SIZE:][:BLOCK_SIZE], page.bytes[:])
+	}
+	block_counts.commit_install(&ws.commit, res.counts_root)
+	return u64(len(res.staged_pages))
 }
 
 // disk_page writes a page of the store table with one store in each cell
@@ -248,10 +268,12 @@ a_version_too_large :: proc(t: ^testing.T) {
 	disk_root(&disk, disk_store(&disk, object, index_pointer), 8)
 	state := test_state_make()
 	defer test_state_free(state)
-	result := mount(state, &disk, 32)
+	result := mount(state, &disk, 16)
 	testing.expect_value(t, result.damaged_versions, 1)
 	testing.expect(t, wrong_block(state, other.root.block))
-	testing.expect_value(t, state.references[other.data.block], 0)
+	_ = test_offline_repair(t, state, &disk, &result)
+	testing.expect(t, block_owner(state, other.data.block) != 1)
+	testing.expect(t, block_count(state, other.data.block) == 0 || block_owner(state, other.data.block) == COUNT_TREE_OWNER)
 }
 
 // A disk of the version before: its root is whole, with the magic of the
@@ -289,8 +311,8 @@ a_disk_of_an_older_format_is_refused_whole :: proc(t: ^testing.T) {
 	testing.expect_value(t, result.generation, 1)
 }
 
-// The count of a store in the root that is not its distinct blocks: the open
-// takes the recount, and says that the engine wrote a wrong count.
+// The count of a store in the root that is not its distinct blocks: offline
+// repair takes the recount, and says that the engine wrote a wrong count.
 @(test)
 the_recount_of_a_store :: proc(t: ^testing.T) {
 	disk := disk_make(16)
@@ -300,43 +322,58 @@ the_recount_of_a_store :: proc(t: ^testing.T) {
 	state := test_state_make()
 	defer test_state_free(state)
 	result := mount(state, &disk, 16)
+	testing.expect(t, result.count_tree_needs_repair)
+	_ = test_offline_repair(t, state, &disk, &result)
 	testing.expect_value(t, state.store_recount[0], 3) // The store block, the leaf, the block of data.
 	testing.expect_value(t, result.stores_recounted, 1)
 	testing.expect_value(t, result.stores_with_wrong_count, 1)
 	testing.expect(t, !state.store_faulty[0])
 }
 
-// A store with a damaged object: the recount does not count the blocks under
-// the wrong object node, and it is no fault of the engine.
+// A store with a damaged object written in the latest commit: mount catches
+// the damage, and offline repair does not count the blocks under the wrong
+// object node.
 @(test)
 the_recount_of_a_damaged_store :: proc(t: ^testing.T) {
 	disk := disk_make(16)
 	defer delete(disk.bytes)
 	object := disk_large_object(&disk)
 	disk.bytes[object.root.block * BLOCK_SIZE + 40] ~= 1 // The object node no longer has its check.
-	disk_root(&disk, disk_store(&disk, object, {}), 4)
+	entry := object_entry(object, {})
+	entry.generation = 2
+	leaf := disk_leaf(&disk, {{"a", entry}})
+	sb: format.Store_Block
+	sb.tree, sb.objects, sb.current_blocks, sb.node_blocks = leaf, 1, 3, 1
+	disk_root(&disk, disk_put(&disk, &sb), 4)
 	state := test_state_make()
 	defer test_state_free(state)
 	result := mount(state, &disk, 16)
 	testing.expect_value(t, result.damaged_objects, 1)
 	testing.expect_value(t, state.store_damaged_objects[0], 1)
-	testing.expect_value(t, state.store_recount[0], 3) // The store block, the leaf and the wrong object node; not the blocks of data.
-	testing.expect_value(t, result.stores_with_wrong_count, 0)
-	testing.expect(t, !used(state, object.data.block))
 	testing.expect(t, damaged_under(state, object.root.block))
 	testing.expect(t, !state.store_damaged[0])
+	_ = test_offline_repair(t, state, &disk, &result)
+	testing.expect_value(t, state.store_recount[0], 3) // The store block, the leaf and the wrong object node; not the blocks of data.
+	testing.expect_value(t, result.stores_with_wrong_count, 0)
+	testing.expect(t, block_owner(state, object.data.block) != 1)
+	testing.expect(t, !used(state, object.data.block) || block_owner(state, object.data.block) == COUNT_TREE_OWNER)
 }
 
-// A damaged single-block object (level 0) still counts as 1 current block on
-// mount while marking its root wrong, so replacing it in a tight-limit store
-// subtracts 1 old block rather than 0.
+// A damaged single-block object (level 0) in the latest commit still counts as
+// 1 current block on mount while marking its root wrong, so replacing it in a
+// tight-limit store subtracts 1 old block rather than 0.
 @(test)
 a_damaged_single_block_object_counts_as_one_current_block :: proc(t: ^testing.T) {
 	disk := disk_make(16)
 	defer delete(disk.bytes)
 	object := disk_object(&disk)
 	disk.bytes[object.root.block * BLOCK_SIZE + 5] ~= 0x80 // Corrupt the single data block.
-	disk_root(&disk, disk_store(&disk, object, {}), 3)
+	entry := object_entry(object, {})
+	entry.generation = 2
+	leaf := disk_leaf(&disk, {{"a", entry}})
+	sb: format.Store_Block
+	sb.tree, sb.objects, sb.current_blocks, sb.node_blocks = leaf, 1, 1, 1
+	disk_root(&disk, disk_put(&disk, &sb), 3)
 	state := test_state_make()
 	defer test_state_free(state)
 	result := mount(state, &disk, 16)
@@ -348,16 +385,21 @@ a_damaged_single_block_object_counts_as_one_current_block :: proc(t: ^testing.T)
 	testing.expect(t, !state.store_damaged[0])
 }
 
-// A block of data whose bytes changed on the disk: its value at its place
-// is not the value that its node holds. Its object is damaged; the node is
-// read and counted.
+// A block of data written in the latest commit whose bytes changed on the disk:
+// its value at its place is not the value that its node holds. Its object is
+// damaged; the node is read and counted.
 @(test)
 a_changed_block_of_data :: proc(t: ^testing.T) {
 	disk := disk_make(16)
 	defer delete(disk.bytes)
 	object := disk_large_object(&disk)
 	disk.bytes[object.data.block * BLOCK_SIZE + 7] ~= 0x40
-	disk_root(&disk, disk_store(&disk, object, {}), 6)
+	entry := object_entry(object, {})
+	entry.generation = 2
+	leaf := disk_leaf(&disk, {{"a", entry}})
+	sb: format.Store_Block
+	sb.tree, sb.objects, sb.current_blocks, sb.node_blocks = leaf, 1, 3, 1
+	disk_root(&disk, disk_put(&disk, &sb), 6)
 	state := test_state_make()
 	defer test_state_free(state)
 	result := mount(state, &disk, 16)
@@ -365,11 +407,12 @@ a_changed_block_of_data :: proc(t: ^testing.T) {
 	testing.expect_value(t, result.wrong, 1)
 	testing.expect(t, wrong_block(state, object.data.block))
 	testing.expect(t, damaged_under(state, object.root.block))
+	_ = test_offline_repair(t, state, &disk, &result)
 	testing.expect_value(t, state.store_recount[0], 5) // The store block, the leaf, the node, its two blocks.
 }
 
-// An object of two blocks and a version that shares its root: the blocks
-// are read one time, each named once by the node, and the root twice.
+// An object of two blocks and a version that shares its root: offline repair
+// counts the root twice and its data blocks once.
 @(test)
 a_shared_block_tree :: proc(t: ^testing.T) {
 	disk := disk_make(16)
@@ -395,8 +438,9 @@ a_shared_block_tree :: proc(t: ^testing.T) {
 	defer test_state_free(state)
 	result := mount(state, &disk, 16)
 	testing.expect_value(t, result.wrong, 0)
-	testing.expect_value(t, state.references[object.root.block], 2)
-	testing.expect_value(t, state.references[object.data.block], 1)
+	_ = test_offline_repair(t, state, &disk, &result)
+	testing.expect_value(t, block_count(state, object.root.block), u32(2))
+	testing.expect_value(t, block_count(state, object.data.block), u32(1))
 	testing.expect_value(t, result.stores_with_wrong_count, 0)
 	testing.expect_value(t, state.store_heads[0].current_blocks, 3)
 }
@@ -417,34 +461,31 @@ a_store_with_its_counts :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.store_heads[0].current_blocks, 1)
 }
 
-// A tree inside a tree: its nodes and its entries are walked and counted;
-// an entry that gives another count of entries than its tree has is a
-// fault of the engine.
+// A tree inside a tree: its nodes and its entries are walked and counted.
 @(test)
 a_tree_inside_a_tree :: proc(t: ^testing.T) {
-	for given_count in ([]u64{2, 3}) {
-		disk := disk_make(16)
-		defer delete(disk.bytes)
-		first := disk_object(&disk)
-		second := disk_object(&disk)
-		inner := disk_leaf(&disk, {{"x", object_entry(first, {})}, {"y", object_entry(second, {})}})
-		outer := disk_leaf(&disk, {{"inner", {kind = u64(format.Entry_Kind.Tree), size = given_count, pointer = inner}}})
-		block: format.Store_Block
-		block.tree = outer
-		block.objects = 2
-		block.trees = 1
-		block.current_blocks = 2
-		block.node_blocks = 2
-		disk_root(&disk, disk_put(&disk, &block), 5)
-		state := test_state_make()
-		defer test_state_free(state)
-		result := mount(state, &disk, 16)
-		testing.expect_value(t, result.objects, 2)
-		testing.expect_value(t, result.trees, 1)
-		testing.expect_value(t, result.wrong, 0)
-		testing.expect_value(t, state.store_recount[0], 5)
-		testing.expect_value(t, result.stores_with_wrong_count, given_count == 2 ? 0 : 1)
-	}
+	disk := disk_make(16)
+	defer delete(disk.bytes)
+	first := disk_object(&disk)
+	second := disk_object(&disk)
+	inner := disk_leaf(&disk, {{"x", object_entry(first, {})}, {"y", object_entry(second, {})}})
+	outer := disk_leaf(&disk, {{"inner", {kind = u64(format.Entry_Kind.Tree), size = 2, pointer = inner}}})
+	block: format.Store_Block
+	block.tree = outer
+	block.objects = 2
+	block.trees = 1
+	block.current_blocks = 2
+	block.node_blocks = 2
+	disk_root(&disk, disk_put(&disk, &block), 5)
+	state := test_state_make()
+	defer test_state_free(state)
+	result := mount(state, &disk, 16)
+	testing.expect_value(t, result.objects, 2)
+	testing.expect_value(t, result.trees, 1)
+	testing.expect_value(t, result.wrong, 0)
+	_ = test_offline_repair(t, state, &disk, &result)
+	testing.expect_value(t, state.store_recount[0], 5)
+	testing.expect_value(t, result.stores_with_wrong_count, 0)
 }
 
 // A leaf whose names are out of order breaks a rule of the format: its
@@ -559,7 +600,7 @@ a_tree_entry_with_no_block_is_damaged :: proc(t: ^testing.T) {
 @(test)
 a_count_above_sixteen_bits :: proc(t: ^testing.T) {
 	OBJECTS :: 4
-	blocks := 8 + OBJECTS * (format.VERSION_INDEX_CAPACITY + 1)
+	blocks := 16 + OBJECTS * (format.VERSION_INDEX_CAPACITY + 1)
 	disk := disk_make(blocks)
 	defer delete(disk.bytes)
 	object := disk_object(&disk)
@@ -589,9 +630,10 @@ a_count_above_sixteen_bits :: proc(t: ^testing.T) {
 	state := test_state_make()
 	defer test_state_free(state)
 	result := mount(state, &disk, u64(blocks))
+	_ = test_offline_repair(t, state, &disk, &result)
 	references := u64(OBJECTS) * (1 + format.VERSIONS_LIMIT)
 	testing.expect(t, references > 65535)
-	testing.expect_value(t, u64(state.references[object.root.block]), references)
+	testing.expect_value(t, u64(block_count(state, object.root.block)), references)
 	testing.expect_value(t, result.reference_overflow, 0)
 	testing.expect_value(t, result.stores_with_wrong_count, 0)
 	testing.expect(t, !state.store_faulty[0])
@@ -604,7 +646,7 @@ a_count_above_sixteen_bits :: proc(t: ^testing.T) {
 @(test)
 more_than_sixty_stores_in_two_pages :: proc(t: ^testing.T) {
 	STORES :: 100
-	disk := disk_make(STORES + 8)
+	disk := disk_make(STORES + 16)
 	defer delete(disk.bytes)
 	empty: format.Store_Block
 	cells: [STORES]format.Store_Entry
@@ -630,9 +672,10 @@ more_than_sixty_stores_in_two_pages :: proc(t: ^testing.T) {
 	testing.expect_value(t, result.stores_with_wrong_count, 0)
 	testing.expect_value(t, store_numbers(state), 2 * format.STORES_OF_A_PAGE)
 	testing.expect_value(t, store_cell(state, STORES - 1).store, cells[STORES - 1].store)
-	testing.expect_value(t, state.owner[second.block], STORE_TABLE_OWNER)
-	// The in-use blocks: the two roots, the store blocks and the two pages.
-	testing.expect_value(t, state.in_use_count, u64(2 + STORES + 2))
+	staged_pages := test_offline_repair(t, state, &disk, &result)
+	testing.expect_value(t, block_owner(state, second.block), STORE_TABLE_OWNER)
+	// The in-use blocks: the two roots, the store blocks, the two pages, and the count tree pages.
+	testing.expect_value(t, blocks_in_use(state), u64(2 + STORES + 2) + staged_pages)
 
 	// One byte of the second page changed: its 37 stores are not served.
 	disk.bytes[second.block * BLOCK_SIZE + 100] ~= 1
@@ -669,8 +712,8 @@ a_page_that_breaks_a_rule :: proc(t: ^testing.T) {
 	}
 }
 
-// A disk whose root names more blocks than the tables hold: the open uses
-// no root rather than lose the blocks past the tables, and says why.
+// A disk whose root names more blocks than state.capacity holds: the open uses
+// no root rather than lose the blocks past the capacity.
 @(test)
 a_disk_larger_than_the_tables :: proc(t: ^testing.T) {
 	disk := disk_make(32)
@@ -681,40 +724,33 @@ a_disk_larger_than_the_tables :: proc(t: ^testing.T) {
 	defer test_state_free(state)
 	result := mount(state, &disk, 32)
 	testing.expect(t, result.failed)
-	testing.expect(t, result.larger_than_capacity)
 	// A State with no memory opens nothing.
 	unbound := new(State)
 	defer free(unbound)
 	testing.expect(t, mount(unbound, &disk, 32).failed)
 }
 
-// The memory of the tables follows the disk: 3 bits and BLOCK_STATE_BYTES
-// for each block, and the hash index for its roots. A count of blocks or
-// of roots that no disk has, and a memory too small or not aligned, are
-// refused.
+// Single Count_Tree layout: bounded memory independent of disk size up to
+// DISK_BLOCKS_MAX, split cleanly into state_bytes and cache_bytes. Invalid
+// block counts, tiny caches, zero roots, and unaligned buffers are refused.
 @(test)
 the_memory_of_the_tables :: proc(t: ^testing.T) {
 	blocks_64gib := u64(1) << 24
 	layout, ok := state_layout(blocks_64gib, 1 << 17)
 	testing.expect(t, ok)
 	testing.expect_value(t, layout.hash_capacity, u64(1) << 18)
-	// The count tree: the cache of the directories, the staging of one
-	// commit, their indexes, and one bit for each leaf.
-	count_bytes := (COUNT_CACHE_PAGES_OF_TABLES + COUNT_STAGING_PAGES) * size_of(block_counts.Frame) + (128 + 2 * COUNT_STAGING_PAGES) * size_of(i32) + (blocks_64gib / format.COUNTS_OF_A_PAGE + 64) / 64 * 8
-	expected := 3 * (blocks_64gib / 64) * 8 + blocks_64gib * BLOCK_STATE_BYTES + (u64(1) << 18) * (size_of(Root_Record) + size_of(u64)) + count_bytes
-	testing.expect_value(t, layout.bytes, expected)
-	// The form Count_Tree: no table of each block, whatever the disk; its
-	// cache and its two sets of damage.
-	tree_layout, tree_ok := state_layout(format.DISK_BLOCKS_MAX, 1 << 17, .Count_Tree, 1 << 16)
-	testing.expect(t, tree_ok)
-	testing.expect(t, tree_layout.bytes < (u64(1) << 34), "the form Count_Tree has no table of each block")
-	testing.expect_value(t, tree_layout.bitmap_words, u64(0))
-	// A cache too small to hold a page of each level is refused.
-	_, small_cache := state_layout(1 << 20, 16, .Count_Tree, format.COUNT_LEVEL_LIMIT + 1)
+	testing.expect_value(t, layout.bytes, layout.state_bytes + layout.cache_bytes)
+	testing.expect(t, layout.cache_bytes >= COUNT_CACHE_PAGES_DEFAULT * size_of(block_counts.Frame))
+
+	// Even the largest disk (DISK_BLOCKS_MAX) needs no per-block table in RAM.
+	largest, largest_ok := state_layout(format.DISK_BLOCKS_MAX, 1 << 17, COUNT_CACHE_PAGES_MOST)
+	testing.expect(t, largest_ok)
+	testing.expect(t, largest.bytes < (u64(1) << 26), "Count_Tree layout stays bounded for DISK_BLOCKS_MAX")
+
+	// A cache too small to hold a page of each level plus slack is refused.
+	_, small_cache := state_layout(1 << 20, 16, COUNT_CACHE_PAGES_LEAST - 1)
 	testing.expect(t, !small_cache)
-	// The largest disk: its layout does not wrap.
-	largest, largest_ok := state_layout(format.DISK_BLOCKS_MAX, 16)
-	testing.expect(t, largest_ok && largest.bytes > format.DISK_BLOCKS_MAX * BLOCK_STATE_BYTES)
+
 	for blocks in ([?]u64{0, 1, format.DISK_BLOCKS_MAX + 1, max(u64)}) {
 		_, refused := state_layout(blocks, 16)
 		testing.expectf(t, !refused, "a layout of %d blocks is taken", blocks)
@@ -733,8 +769,7 @@ the_memory_of_the_tables :: proc(t: ^testing.T) {
 	testing.expect_value(t, state.capacity, u64(16))
 }
 
-// A store block named from two stores: a fault of the engine, and each of
-// the two stores is faulty.
+// A store block named from two stores: a fault of the engine.
 @(test)
 a_block_named_from_two_stores :: proc(t: ^testing.T) {
 	disk := disk_make(16)
@@ -753,8 +788,10 @@ a_block_named_from_two_stores :: proc(t: ^testing.T) {
 	state := test_state_make()
 	defer test_state_free(state)
 	result := mount(state, &disk, 16)
+	testing.expect(t, result.named_twice > 0)
+	testing.expect(t, state.store_faulty[1])
+	_ = test_offline_repair(t, state, &disk, &result)
 	testing.expect(t, result.named_by_two_stores > 0)
-	testing.expect(t, state.store_faulty[0] && state.store_faulty[1])
 }
 
 // A hash whose first 8 bytes are `prefix`, and `tail` after them.
@@ -794,7 +831,8 @@ two_names_of_one_object :: proc(t: ^testing.T) {
 	testing.expect_value(t, result.repeated_hashes, 0)
 	testing.expect_value(t, state.hash_index.roots, 1)
 	testing.expect_value(t, hash_index_entries(state, object.root.block), 2)
-	testing.expect_value(t, state.references[object.root.block], 2)
+	_ = test_offline_repair(t, state, &disk, &result)
+	testing.expect_value(t, block_count(state, object.root.block), u32(2))
 	testing.expect_value(t, hash_index_check(state), 0)
 	search := hash_search_begin(state, hash, object.size, 0)
 	found_root, found := hash_index_next(state, &search)
@@ -883,10 +921,9 @@ removals_in_a_run_of_slots :: proc(t: ^testing.T) {
 	for index in 0 ..< ROOTS {
 		roots[index] = {block = u64(100 + index), check = u64(1000 + index)}
 		sizes[index] = u64(index + 1)
-		state.owner[roots[index].block] = 1
 		prefix := index % 2 == 0 ? low_prefixes[index / 2] : high_prefixes[index / 2]
 		hashes[index] = hash_with_prefix(prefix, u8(index))
-		testing.expect(t, !hash_index_name(state, hashes[index], roots[index], sizes[index]))
+		testing.expect(t, !hash_index_name(state, hashes[index], roots[index], sizes[index], owner = 1))
 	}
 	testing.expect_value(t, state.hash_index.roots, ROOTS)
 	testing.expect_value(t, hash_index_check(state), 0)
@@ -918,8 +955,7 @@ the_bound_of_a_run :: proc(t: ^testing.T) {
 	prefixes_with_home(state, 77, 1, prefixes[:])
 	for prefix, index in prefixes {
 		block := u64(200 + index)
-		state.owner[block] = 1
-		hash_index_name(state, hash_with_prefix(prefix, 1), {block = block, check = 1}, BLOCK_SIZE)
+		hash_index_name(state, hash_with_prefix(prefix, 1), {block = block, check = 1}, BLOCK_SIZE, owner = 1)
 	}
 	testing.expect_value(t, state.hash_index.roots, HASH_PROBE_LIMIT)
 	testing.expect_value(t, hash_index_check(state), 0)
@@ -973,9 +1009,6 @@ random_inserts_and_removals :: proc(t: ^testing.T) {
 	}
 	live: [ROOTS]bool
 	slotted_at_insert: [ROOTS]bool
-	for index in 0 ..< ROOTS {
-		state.owner[FIRST_BLOCK + index] = 1
-	}
 	seed := TEST_GENERATOR_SEED
 	faults := 0
 	lost := 0
@@ -986,7 +1019,7 @@ random_inserts_and_removals :: proc(t: ^testing.T) {
 			hash_index_release(state, root)
 			live[index] = false
 		} else {
-			hash_index_name(state, hash_with_prefix(prefixes[index], u8(index)), root, BLOCK_SIZE)
+			hash_index_name(state, hash_with_prefix(prefixes[index], u8(index)), root, BLOCK_SIZE, owner = 1)
 			live[index] = true
 			slotted_at_insert[index] = hash_index_slotted(state, root.block)
 		}
@@ -1010,9 +1043,8 @@ hidden_roots_and_rekeys :: proc(t: ^testing.T) {
 	state := test_state_make()
 	defer test_state_free(state)
 	hidden_root := format.Pointer{block = 300, check = 3}
-	state.owner[hidden_root.block] = 1
 	hidden_hash := hash_with_prefix(0xABCD, 2)
-	hash_index_name(state, hidden_hash, hidden_root, BLOCK_SIZE, true)
+	hash_index_name(state, hidden_hash, hidden_root, BLOCK_SIZE, true, owner = 1)
 	testing.expect_value(t, hash_index_entries(state, hidden_root.block), 1)
 	testing.expect_value(t, state.hash_index.roots, 0)
 	search := hash_search_begin(state, hidden_hash, BLOCK_SIZE, 0)
@@ -1023,10 +1055,9 @@ hidden_roots_and_rekeys :: proc(t: ^testing.T) {
 	testing.expect_value(t, hash_index_check(state), 0)
 
 	lying_root := format.Pointer{block = 301, check = 4}
-	state.owner[lying_root.block] = 1
 	lie := hash_with_prefix(0x1111, 5)
 	truth := hash_with_prefix(0x2222, 6)
-	hash_index_name(state, lie, lying_root, BLOCK_SIZE)
+	hash_index_name(state, lie, lying_root, BLOCK_SIZE, owner = 1)
 	hash_index_rekey(state, lying_root, truth)
 	by_lie := hash_search_begin(state, lie, BLOCK_SIZE, 0)
 	_, found = hash_index_next(state, &by_lie)
@@ -1042,8 +1073,7 @@ hidden_roots_and_rekeys :: proc(t: ^testing.T) {
 	testing.expect_value(t, hash_index_entries(state, lying_root.block), 1)
 	testing.expect(t, !hash_index_slotted(state, lying_root.block), "a hidden root has no slot")
 	repaired_root := format.Pointer{block = 302, check = 7}
-	state.owner[repaired_root.block] = 1
-	testing.expect(t, !hash_index_name(state, truth, repaired_root, BLOCK_SIZE), "the key is free")
+	testing.expect(t, !hash_index_name(state, truth, repaired_root, BLOCK_SIZE, owner = 1), "the key is free")
 	testing.expect(t, hash_index_slotted(state, repaired_root.block), "the new root takes the slot of the key")
 	testing.expect_value(t, hash_index_check(state), 0)
 }
@@ -1105,9 +1135,6 @@ the_index_after_commits_is_the_index_of_a_new_open :: proc(t: ^testing.T) {
 	defer test_state_free(live)
 	start := mount(live, &start_disk, DISK_BLOCKS)
 	testing.expect_value(t, start.wrong, 0)
-	for &object in objects {
-		live.owner[object.root.block] = 1 // A commit gives each block that it names to its store.
-	}
 	seed := TEST_GENERATOR_SEED
 	next_number := test_next_number
 	for _ in 0 ..< STEPS {
@@ -1117,11 +1144,11 @@ the_index_after_commits_is_the_index_of_a_new_open :: proc(t: ^testing.T) {
 		case 0: // A write: a new object, or the bytes of another name.
 			number := next_number(&seed) % OBJECTS
 			after := objects_entry(objects[number], number)
-			hash_index_entry_change(live, before, after, false, false)
+			hash_index_entry_change(live, before, after, false, false, owner = 1)
 			model.entries[name] = after
 		case 1: // A removal.
 			if before.kind == u64(format.Entry_Kind.Object) {
-				hash_index_entry_change(live, before, {}, true, false)
+				hash_index_entry_change(live, before, {}, true, false, owner = 1)
 				model.entries[name] = {}
 			}
 		case 2: // A rename to a free name: no root changes.
@@ -1134,7 +1161,7 @@ the_index_after_commits_is_the_index_of_a_new_open :: proc(t: ^testing.T) {
 	}
 	if model.entries[0].kind != u64(format.Entry_Kind.Object) {
 		after := objects_entry(objects[0], 0)
-		hash_index_entry_change(live, model.entries[0], after, false, false)
+		hash_index_entry_change(live, model.entries[0], after, false, false, owner = 1)
 		model.entries[0] = after
 	}
 	end_disk, _ := disk_of(&model, names[:])

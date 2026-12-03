@@ -110,25 +110,15 @@ The design: `src/md/data/storage_capacity.md`, "A large state is released in ste
 
 Do not use: deferred free, orphan, zombie state.
 
-### Repair state
+### Offline repair
 
-The repair state is the time during which the storage service counts again the names of the blocks of the leaves of its count tree that have a wrong check, and makes no change.
+Offline repair is the synchronous walk of every live block that the storage service runs at the open when the count tree is missing, incomplete, or has a wrong check or free-block count.
 
-In the repair state, the storage service serves reads and refuses changes with `Busy`, unit `Count_Repair`, reporting walked and total stores. The storage client retries up to 60 seconds. No commit runs while the repair walks trees in steps between calls, recording visited nodes in a scratch on free disk blocks that no root names. One commit writes the recounted leaves and ends the repair state. It is not store damage: no data is lost, and power loss restarts repair at the next open.
+If the open finds a missing, incomplete, or damaged count tree, the storage service allocates a transient repair workspace, walks every store table page, store block, tree node, object block tree, version index and leaf, and queued release state, commits a complete new count tree, and frees the workspace before accepting client calls. No client receives a live repair refusal while running. If power fails during offline repair, the previous root stays intact and the next open runs offline repair again.
 
-The design: `src/md/data/storage_capacity.md`, "The repair state".
+The design: `src/md/data/storage_capacity.md`, "The counts of names live on the disk".
 
-Do not use: read-only mode, maintenance mode, fsck.
-
-### Recount
-
-A recount is one walk of each store that counts again every name of the blocks of the leaves of the count tree that can hold names that no state holds, then writes the leaves that differ.
-
-A damaged release list, release node, or version index leaves dead names that keep blocks in use, so the commit marks leaves for recount in the top count-tree directory. A recount starts when free blocks fall below one sixteenth of the disk or when a process with grant `Recount` calls `recount`. It tallies names on free disk blocks, then commits changed leaves one 128-leaf directory at a time, refusing changes with `Busy`, unit `Count_Recount`. Unlike repair, every leaf it counts has a valid check.
-
-The design: `src/md/data/storage_capacity.md`, "A recount is one walk".
-
-Do not use: scrub, garbage collection, sweep.
+Do not use: background fsck, live repair, maintenance mode.
 
 ### Version
 
@@ -176,7 +166,7 @@ Do not use: deduplicated block, extent reference.
 
 A reference count is, for each block in use, the count of what names it: the nodes that name it, and the entries and versions that name it as a root.
 
-The reference count lets the storage service free a block at the commit that drops its last name, with no walk of the disk. A node with no name left gives one name less to each of its children. The counts are in the memory of the service only: the open of the disk makes them again. Only object nodes and blocks of data can have a count above 1. A reference count is not a link count of a file: no process sees it.
+The reference count lets the storage service free a block at the commit that drops its last name, with no walk of the disk. A node with no name left gives one name less to each of its children. The counts live in the on-disk count tree, cached in a `Reclaimable` LRU cache in the memory of the service. Only object nodes and blocks of data can have a count above 1. A reference count is not a link count of a file: no process sees it.
 
 The design: `docs/STORAGE.md`, "Versions, thinning and the limit".
 
@@ -350,7 +340,7 @@ Do not use: store directory, superblock table, store list.
 
 The count tree is the count of names and the owner of each block of a data disk, kept on the disk itself in leaves of 512 blocks under directories of 128 children, which the root block names.
 
-The storage service tracks reference counts to free blocks when their last name drops. Keeping counts only in memory scaled with disk size and forced a full walk on open. Now each commit updates changed count leaves with copy on write, so disks larger than memory open from the count tree using a page cache. When memory holds full tables, open still walks and checks every block against the tree. It is not a free bitmap: shared blocks need reference counts.
+The storage service tracks reference counts to free blocks when their last name drops. Keeping counts only in memory scaled with disk size and forced a full walk on open. Each commit updates changed count leaves with copy on write, and every open reads counts from the count tree through a `Reclaimable` LRU cache. If the count tree is missing, incomplete, or damaged at open, offline repair rebuilds it synchronously before the service serves calls. It is not a free bitmap: shared blocks need reference counts.
 
 The design: `src/md/data/storage_capacity.md`, "The counts of names live on the disk".
 

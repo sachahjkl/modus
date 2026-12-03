@@ -255,10 +255,8 @@ grant_for :: proc "contextless" (caller: ^Started, service: ^Started) -> u64 {
 		if amount != 0 && .Versions_Erase in start_grant_set.grants {
 			grant |= isolated.CALLER_ERASES_VERSIONS
 		}
-		// A recount refuses the changes of each caller while it walks: only
-		// the holder of this grant asks for one.
-		if .Recount in start_grant_set.grants {
-			grant |= isolated.CALLER_RECOUNTS
+		if amount != 0 && start_grant_set.store_unversioned {
+			grant |= isolated.CALLER_UNVERSIONED
 		}
 		return grant
 	}

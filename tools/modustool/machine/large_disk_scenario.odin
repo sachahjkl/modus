@@ -6,28 +6,21 @@ import format "modus:contract/store"
 import "modustool:foundation"
 import "modustool:build"
 
-// A data disk larger than the tables of the storage service
-// (src/md/data/storage_capacity.md, "The open has two forms"): 32 GiB,
-// where the budget of the service holds the tables of 16 GiB. The first
-// machine formats the whole disk with its count tree, commits and removes
-// an object, then commits another (within the 3-block store limit of the
-// console); the second opens the disk from its count tree, with no walk of
-// its blocks, reads the kept object back and finds no removed one. Then
-// the host changes a byte of leaf 0 of the count tree in the image: the
-// third machine opens it, and its overwrite meets the wrong leaf. The
-// service enters the repair state and answers Busy; the client of the
-// console makes the write again until the repair has written the leaf, and
-// the write passes (src/md/data/storage_capacity.md, "The repair state").
+// A 32 GiB sparse data disk opened in the unified Count_Tree mount mode.
+// The first machine formats the whole disk with its count tree, commits and
+// removes an object, then commits another (within the 3-block store limit of
+// the console); the second opens the disk from its count tree, reads the kept
+// object back and finds no removed one. Then the host corrupts a byte of
+// leaf 0 of the count tree in the image: the third machine detects the
+// checksum mismatch at mount, runs offline repair synchronously before
+// serving, and accepts the overwrite immediately with no Busy retry.
 
 TEST_LARGE_DISK :: foundation.BUILD_FOLDER + "/test_large_disk.img"
 TEST_OUTPUT_LARGE_DISK :: foundation.BUILD_FOLDER + "/test_output_large_disk_%d.txt"
 
-// The size of the disk: twice the disk whose tables the budget of the
-// service holds, so the open takes the form Count_Tree.
 LARGE_DISK_SIZE :: i64(32) << 30
 
 scenario_large_disk_first := [?]Step {
-	{kind = .Wait, text = "the service reads the counts of the blocks from the count tree of the disk", any_order = true},
 	{kind = .Wait, text = "storage: ok, a new disk: generation 1, "},
 	{kind = .Wait, text = "compositor: surface console"},
 	{kind = .Front, text = "console"},
@@ -52,7 +45,6 @@ scenario_large_disk_first := [?]Step {
 }
 
 scenario_large_disk_second := [?]Step {
-	{kind = .Wait, text = "the service reads the counts of the blocks from the count tree of the disk", any_order = true},
 	{kind = .Wait, text = "storage: ok, generation "},
 	{kind = .Wait, text = "compositor: surface console"},
 	{kind = .Front, text = "console"},
@@ -67,10 +59,9 @@ scenario_large_disk_second := [?]Step {
 }
 
 scenario_large_disk_third := [?]Step {
-	{kind = .Wait, text = "the service reads the counts of the blocks from the count tree of the disk", any_order = true},
+	{kind = .Wait, text = "storage: the count tree of the disk has a wrong page: offline repair rebuilds it at mount"},
+	{kind = .Wait, text = "storage: offline repair at mount rebuilt "},
 	{kind = .Wait, text = "storage: ok, generation "},
-	{kind = .Wait, text = "storage: the count tree has a wrong check in 1 of its leaves"},
-	{kind = .Wait, text = "storage: the leaves of the count tree that had a wrong check are counted again and written"},
 	{kind = .Wait, text = "compositor: surface console"},
 	{kind = .Front, text = "console"},
 	{kind = .Type, text = "connect(\"storage\")"},

@@ -47,8 +47,9 @@ READ_ONLY_TREE_LIMIT :: 4
 Start_Grant_Set_Terms :: struct {
 	callable:         [CALLABLE_LIMIT]string, // With the grant Connect: the services that it can connect to.
 	read_only_trees:  [READ_ONLY_TREE_LIMIT]string, // With the grant Read_Only_Trees: read-only image-tree subtrees granted on its storage connection.
-	store_blocks:     u64, // With the grant Store: the blocks of its private store. 0: STORE_BLOCKS_DEFAULT.
-	log_gives:        bool, // The log with the right Give: it gives the log to the processes that it starts.
+	store_blocks:      u64, // With the grant Store: the blocks of its private store. 0: STORE_BLOCKS_DEFAULT.
+	store_unversioned: bool, // With the grant Store: its private store defaults to Store_Flag.Unversioned (immediate block release on overwrite, no version history).
+	log_gives:         bool, // The log with the right Give: it gives the log to the processes that it starts.
 	store_gives:      bool, // With the grant Store: the storage service with the right Give: it gives it to the processes that it starts with a share of its store.
 	terminal_columns: u64, // With the grant Terminal: the columns of its terminal. 0: TERMINAL_COLUMNS_DEFAULT.
 	terminal_rows:    u64, // 0: TERMINAL_ROWS_DEFAULT.
@@ -110,7 +111,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// - **Palette**: its commands show in the palette of the desktop,
 	//   and the palette names the one that the input chose.
 	// It gives the log to the processes that it starts, which write on it.
-	{name = "console", scope = .Session, grants = {.Root_Ring, .Inspect, .Stop, .Image, .Terminal, .Store, .Acts_For_Principal, .Replacements, .Replace, .History_Store, .Debug_Image, .Palette, .Recount}, terms = {store_blocks = 3, log_gives = true}},
+	{name = "console", scope = .Session, grants = {.Root_Ring, .Inspect, .Stop, .Image, .Terminal, .Store, .Acts_For_Principal, .Replacements, .Replace, .History_Store, .Debug_Image, .Palette}, terms = {store_blocks = 3, log_gives = true}},
 	// It writes its lines to a terminal and reads the key Space from it:
 	// it has no surface and needs nothing else. It shows the rates of the
 	// process in a terminal of a fixed size, so that its measures compare
@@ -307,7 +308,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// pays. Network gives one scoped UDP client endpoint to the object cache
 	// (port 5010), used only by recipes itself and never passed to a builder
 	// or a guest.
-	{name = "recipes", scope = .Session, grants = {.Serve, .Store, .Image, .Network}, terms = {store_blocks = 16384, on_demand = true, log_gives = true, store_gives = true}},
+	{name = "recipes", scope = .Session, grants = {.Serve, .Store, .Image, .Network}, terms = {store_blocks = 16384, store_unversioned = true, on_demand = true, log_gives = true, store_gives = true}},
 	// The holder of the role Lexicons: the pins of each lexicon in its
 	// private store (src/md/features/declarations.md).
 	{name = "lexicons", scope = .Session, grants = {.Serve, .Store}, terms = {on_demand = true}},

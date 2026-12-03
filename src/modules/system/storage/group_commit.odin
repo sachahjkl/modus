@@ -166,9 +166,6 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 		return false, false, refuse(error, .Callee_Unavailable, .Device)
 	case .Wrong:
 		plan_drop()
-		if busy, result := repair_refusal(error); busy {
-			return false, false, result
-		}
 		return false, false, refuse(error, .Data_Damaged, .Damaged, .Counts)
 	}
 
@@ -248,11 +245,6 @@ group_stage_current_plan :: proc "contextless" (error: ^errors.Error_Record) -> 
 }
 
 @(private = "file")
-group_free_block_cb :: proc "contextless" (_: rawptr, number: u64) {
-	mark(number, false)
-}
-
-@(private = "file")
 group_fail_all :: proc "contextless" (outcome: call_outcome.Call_Outcome, err: errors.Error_Record) {
 	count := group_batch.store_count
 	for i in 0 ..< count {
@@ -266,7 +258,7 @@ group_fail_all :: proc "contextless" (outcome: call_outcome.Call_Outcome, err: e
 		}
 		p^ = {}
 	}
-	gc_batch.batch_abort(&group_batch, group_free_block_cb, nil)
+	gc_batch.batch_abort(&group_batch, nil, nil)
 	group_last_staged_slot = -1
 }
 
@@ -284,7 +276,7 @@ group_replay_solo :: proc "contextless" () {
 		saved_commands[i] = group_participants[i].command
 		group_participants[i] = {}
 	}
-	gc_batch.batch_abort(&group_batch, group_free_block_cb, nil)
+	gc_batch.batch_abort(&group_batch, nil, nil)
 	group_last_staged_slot = -1
 	group_flush_active = false
 
@@ -393,10 +385,6 @@ group_flush :: proc "contextless" () {
 	if refusal, refused := count_pages_make(&flush_err); refused {
 		block_counts.commit_drop(&opened.count_commit)
 		plan_drop()
-		if busy, result := repair_refusal(&flush_err); busy {
-			group_fail_all(result, flush_err)
-			return
-		}
 		if refusal == .Budget_Or_Capacity_Exhausted && group_batch.store_count > 1 {
 			group_replay_solo()
 			return
@@ -449,13 +437,6 @@ group_flush :: proc "contextless" () {
 		}
 	}
 
-	if opened.form == .Tables {
-		for at in plan.delta_places[:plan.delta_count] {
-			number := plan.delta_blocks[at]
-			after := i64(storage_mount.block_count(&opened, number)) + i64(plan.delta_values[at])
-			storage_mount.block_set(&opened, number, u32(after), after == 0 ? 0 : owner_after(number))
-		}
-	}
 	count_pages_install()
 
 	for i in 0 ..< group_batch.hash_entry_count {
@@ -470,7 +451,6 @@ group_flush :: proc "contextless" () {
 	plan.taken_count = 0
 	plan_crypto_end()
 	reclaim_stalled_clear(-1)
-	storage_mount.repair_commit_came(&opened)
 
 	if group_batch.store_count > 1 {
 		group_commit_batches += 1

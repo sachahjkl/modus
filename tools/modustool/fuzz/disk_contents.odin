@@ -154,7 +154,7 @@ mount_state_make :: proc(blocks: u64 = MOUNT_STATE_BLOCKS, hash_roots: u64 = MOU
 
 // mount_state_free frees a State of mount_state_make and its memory.
 mount_state_free :: proc(state: ^storage_mount.State) {
-	free(raw_data(state.in_use))
+	free(raw_data(state.bound_memory))
 	free(state)
 }
 

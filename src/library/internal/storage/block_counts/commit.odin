@@ -28,10 +28,6 @@ Commit :: struct {
 	release:      proc "contextless" (commit: ^Commit, number: u64),
 	data:         rawptr,
 	failure:      Commit_Failure,
-	// The leaves to recount that the new top directory names, when the
-	// commit changes them; else the top keeps the value of the top before.
-	recount_set:  bool,
-	recount:      u64,
 }
 
 // commit_begin starts the new pages of a commit on a count tree.
@@ -44,7 +40,6 @@ commit_begin :: proc "contextless" (commit: ^Commit, counts: ^Counts, staging: [
 	commit.staged_slots = staged_slots
 	commit.staged = 0
 	commit.failure = .None
-	commit.recount_set, commit.recount = false, 0
 	intrinsics.mem_zero(raw_data(staged_slots), len(staged_slots) * size_of(i32))
 	return true
 }
@@ -78,10 +73,6 @@ stage :: proc "contextless" (commit: ^Commit, level: int, first: u64) {
 		old_block: u64
 		if at == commit.counts.levels {
 			old_block = commit.counts.root.block
-		} else if at == 0 && directory_is_wrong(commit.counts, page_first(1, page)) {
-			// The block of a leaf under a wrong directory is not known: it
-			// keeps its name, a block lost, not a block named twice.
-			old_block = 0
 		} else if commit.counts.root.block != 0 {
 			parent, outcome := page_get(commit.counts, at + 1, page_first(at + 1, page))
 			switch outcome {
@@ -115,17 +106,6 @@ commit_leaf_add :: proc "contextless" (commit: ^Commit, number: u64) {
 	stage(commit, 0, page_first(0, number))
 }
 
-// commit_recount_set makes the new top directory name these leaves to
-// recount, at most each leaf of the disk: the commit stages the top.
-commit_recount_set :: proc "contextless" (commit: ^Commit, leaves: u64) {
-	if commit.failure != .None {
-		return
-	}
-	commit.recount_set = true
-	commit.recount = min(leaves, format.count_tree_leaves(commit.counts.disk_blocks))
-	stage(commit, commit.counts.levels, 0)
-}
-
 // commit_finish gives each staged page a new block, until no page is added
 // (the new blocks and the blocks that they replace change the counts of
 // their leaves), then makes the bytes of each page from the counts after
@@ -143,7 +123,7 @@ commit_finish :: proc "contextless" (commit: ^Commit) -> (root: Pointer, ok: boo
 			commit_fail(commit, .No_Block)
 			break
 		}
-		if frame.old_block != 0 {
+		if frame.old_block != 0 && commit.release != nil {
 			commit.release(commit, frame.old_block)
 		}
 	}
@@ -206,19 +186,7 @@ directory_fill :: proc "contextless" (commit: ^Commit, frame: ^Frame) -> bool {
 	counts := commit.counts
 	span := format.count_span(frame.level - 1)
 	before: ^Frame
-	// A wrong directory is made again from its leaves: the commit of its
-	// repair holds each of them, as a missing child would make each count
-	// under it 0.
-	rebuilt := frame.level == 1 && directory_is_wrong(counts, frame.first)
-	if rebuilt {
-		for place in 0 ..< format.COUNT_DIRECTORY_FANOUT {
-			child_first := frame.first + u64(place) * span
-			if child_first < counts.disk_blocks && commit_staged(commit, 0, child_first) == nil {
-				commit_fail(commit, .Wrong)
-				return false
-			}
-		}
-	} else if counts.root.block != 0 {
+	if counts.root.block != 0 {
 		outcome: Read
 		before, outcome = page_get(counts, frame.level, frame.first)
 		if outcome != .Good {
@@ -235,12 +203,6 @@ directory_fill :: proc "contextless" (commit: ^Commit, frame: ^Frame) -> bool {
 	directory.kind = u32(format.Block_Kind.Count_Directory)
 	directory.level = u32(frame.level)
 	directory.first = frame.first
-	if frame.level == counts.levels && commit.recount_set {
-		directory.leaves_to_recount = commit.recount
-	} else if frame.level == counts.levels && rebuilt {
-		// The record of the wrong top is not known: each leaf, the safe side.
-		directory.leaves_to_recount = format.count_tree_leaves(counts.disk_blocks)
-	}
 	frame.free = 0
 	for &child, place in directory.children {
 		child_first := frame.first + u64(place) * span
@@ -279,12 +241,8 @@ commit_install :: proc "contextless" (commit: ^Commit, root: Pointer) {
 		frame.referenced = false
 		slot_insert(counts.frames, counts.slots, index)
 	}
-	if top := commit_staged(commit, counts.levels, 0); top != nil {
-		counts.leaves_to_recount = (^format.Count_Directory)(&top.bytes).leaves_to_recount
-	}
 	counts.root = root
 	commit.staged = 0
-	commit.recount_set = false
 }
 
 // commit_drop forgets the staged pages: the counts are those of the tree
@@ -292,5 +250,4 @@ commit_install :: proc "contextless" (commit: ^Commit, root: Pointer) {
 commit_drop :: proc "contextless" (commit: ^Commit) {
 	commit.staged = 0
 	commit.failure = .None
-	commit.recount_set = false
 }

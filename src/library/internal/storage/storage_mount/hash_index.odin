@@ -178,7 +178,7 @@ record_free :: proc "contextless" (index: ^Hash_Index, block: u64) {
 @(private = "file")
 same_key :: proc "contextless" (state: ^State, block: u64, prefix: u64, size: u64, owner: u16) -> bool {
 	record := hash_index_record(state, block)
-	return record != nil && record.hash_prefix == prefix && record.size == size && block < state.capacity && block_owner(state, block) == owner
+	return record != nil && record.hash_prefix == prefix && record.size == size && block < state.capacity && record.owner == owner
 }
 
 // hash_index_reset empties the index, and keeps its key of the slots.
@@ -201,7 +201,7 @@ hash_index_reset :: proc "contextless" (state: ^State) {
 slot_insert :: proc "contextless" (state: ^State, record: ^Root_Record) -> (repeated: bool) {
 	index := &state.hash_index
 	block := record.block
-	owner := block_owner(state, block)
+	owner := record.owner
 	at := hash_home(index, record.hash_prefix)
 	for _ in 0 ..< HASH_PROBE_LIMIT {
 		other := index.slots[at]
@@ -298,7 +298,7 @@ hash_index_clear_store :: proc "contextless" (state: ^State, store_index: int) {
 // not hold yet gets a record, when the records have room, and a slot unless
 // `hidden`. It gives true when the store of the root has another root with
 // the same key: the open counts these.
-hash_index_name :: proc "contextless" (state: ^State, hash: [32]u8, root: format.Pointer, size: u64, hidden: bool = false, data_check: u64 = 0) -> (repeated: bool) {
+hash_index_name :: proc "contextless" (state: ^State, hash: [32]u8, root: format.Pointer, size: u64, hidden: bool = false, data_check: u64 = 0, owner: u16 = 0) -> (repeated: bool) {
 	if root.block < 2 || root.block >= state.capacity {
 		return false
 	}
@@ -312,8 +312,8 @@ hash_index_name :: proc "contextless" (state: ^State, hash: [32]u8, root: format
 	if record == nil {
 		return false
 	}
-	owner := block_owner(state, root.block)
-	record^ = {block = root.block, hash_prefix = hash_prefix(hash), size = size, check = root.check, data_check = data_check, entries = 1, owner = owner, hidden = hidden}
+	resolved_owner := owner != 0 ? owner : block_owner(state, root.block)
+	record^ = {block = root.block, hash_prefix = hash_prefix(hash), size = size, check = root.check, data_check = data_check, entries = 1, owner = resolved_owner, hidden = hidden}
 	if hidden {
 		return false
 	}
@@ -342,7 +342,7 @@ hash_index_release :: proc "contextless" (state: ^State, root: format.Pointer) {
 // it). `hidden`: the store had a writable share of a tree open at the
 // commit, so a root that the index does not hold yet is never a candidate.
 // The storage service calls it after the root of the commit is on the disk.
-hash_index_entry_change :: proc "contextless" (state: ^State, before: format.Entry, after: format.Entry, gone: bool, hidden: bool) {
+hash_index_entry_change :: proc "contextless" (state: ^State, before: format.Entry, after: format.Entry, gone: bool, hidden: bool, owner: u16 = 0) {
 	// The index keys a root by its hash and its size. A change that keeps
 	// all three (an erase of the versions, which changes only the version
 	// index) leaves the record as it is: a hidden root stays hidden.
@@ -353,7 +353,7 @@ hash_index_entry_change :: proc "contextless" (state: ^State, before: format.Ent
 		hash_index_release(state, before.pointer)
 	}
 	if !gone && after.kind == u64(format.Entry_Kind.Object) {
-		hash_index_name(state, after.hash, after.pointer, after.size, hidden, after.data_check)
+		hash_index_name(state, after.hash, after.pointer, after.size, hidden, after.data_check, owner)
 	}
 }
 
@@ -495,7 +495,7 @@ hash_index_check :: proc "contextless" (state: ^State) -> (faults: u64) {
 		for probe != u64(at) {
 			if index.slots[probe] == 0 {
 				faults += 1
-			} else if same_key(state, index.slots[probe], record.hash_prefix, record.size, block_owner(state, block)) {
+			} else if same_key(state, index.slots[probe], record.hash_prefix, record.size, record.owner) {
 				faults += 1
 			}
 			probe = slot_next(index, probe)

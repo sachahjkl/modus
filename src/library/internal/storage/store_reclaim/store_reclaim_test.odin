@@ -3,6 +3,7 @@ package store_reclaim
 
 import "core:testing"
 import "modus:contract/format_header"
+import "internal:storage/block_counts"
 import "internal:storage/storage_mount"
 import block_tree "internal:storage/storage_object"
 import "internal:storage/storage_release"
@@ -106,11 +107,27 @@ disk_verify_mount :: proc(t: ^testing.T, d: ^Test_Disk, expect_clean := true) ->
 	mem := make([]u8, layout.bytes)
 	defer delete(mem)
 	testing.expect(t, storage_mount.state_bind(state, mem, TEST_DISK_BLOCKS, TEST_DISK_BLOCKS))
-	reader := storage_mount.Block_Reader{read = disk_reader_read, data = d}
+	// Work on a copy of blocks so offline repair staging does not mutate `d`.
+	snap := new(Test_Disk)
+	defer free(snap)
+	snap^ = d^
+	reader := storage_mount.Block_Reader{read = disk_reader_read, data = snap}
 	res := storage_mount.mount(state, &reader, TEST_DISK_BLOCKS)
 	testing.expect(t, !res.failed, "mount must not fail")
 	testing.expect_value(t, res.damaged_store_pages, u64(0))
 	if expect_clean {
+		ws_layout, ws_ok := storage_mount.repair_workspace_layout(16)
+		testing.expect(t, ws_ok)
+		ws_mem := make([]u64, (ws_layout.bytes + 7) / 8)
+		defer delete(ws_mem)
+		ws: storage_mount.Repair_Workspace
+		testing.expect(t, storage_mount.repair_workspace_bind(&ws, ([^]u8)(raw_data(ws_mem))[:ws_layout.bytes], 16))
+		repaired := storage_mount.offline_repair_build(state, &reader, &ws, &res)
+		testing.expect_value(t, repaired.status, storage_mount.Offline_Repair_Status.Ok)
+		for &page in repaired.staged_pages {
+			snap.blocks[page.block] = page.bytes
+		}
+		block_counts.commit_install(&ws.commit, repaired.counts_root)
 		testing.expect_value(t, res.wrong, u64(0))
 		testing.expect_value(t, res.damaged_stores, u64(0))
 		testing.expect_value(t, res.damaged_objects, u64(0))
@@ -119,7 +136,7 @@ disk_verify_mount :: proc(t: ^testing.T, d: ^Test_Disk, expect_clean := true) ->
 		testing.expect_value(t, res.stores_recounted, u64(0))
 		testing.expect_value(t, res.named_twice, u64(0))
 		testing.expect_value(t, res.named_by_two_stores, u64(0))
-		testing.expect_value(t, storage_mount.blocks_in_use(state), disk_blocks_in_use(d))
+		testing.expect_value(t, storage_mount.blocks_in_use(state), disk_blocks_in_use(d) + u64(len(repaired.staged_pages)))
 	}
 	return res
 }

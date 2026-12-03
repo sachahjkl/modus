@@ -445,6 +445,7 @@ Store_Of :: struct {
 	name:        string,
 	limit:       u64,
 	share_limit: u64,
+	unversioned: bool,
 }
 
 // store_prepare starts the plan of a change of a store: it refuses a store
@@ -463,16 +464,9 @@ store_prepare :: proc "contextless" (store: Store_Of, create: bool, error: ^erro
 	if broken {
 		return -1, refuse(error, .Callee_Unavailable, .Device, .None, 0, 0, 0, 1)
 	}
-	// The repair state: each change waits for the end of the repair.
-	if refused, refusal := repair_refusal(error); refused {
-		return -1, refusal
-	}
-	// The form Count_Tree keeps the damage that it finds in sets: past a
-	// full set the damage is not known whole, and a change could name a
-	// damaged block as whole.
-	// More wrong leaves than a repair counts are damage that is not known
-	// whole too.
-	if opened.damage_set_full || opened.counts.wrong_leaves_full {
+	// Past a full damage set, the damage is not known whole and a change could
+	// name a damaged block as whole.
+	if opened.damage_set_full {
 		if !damage_set_full_said {
 			damage_set_full_said = true
 			system.log_fact(.Error, Damage_Set_Full{wrong_blocks = u64(len(opened.wrong_set) / 2)})
@@ -551,6 +545,9 @@ store_prepare :: proc "contextless" (store: Store_Of, create: bool, error: ^erro
 	plan.share_blocks_before = 0
 	plan.share_counted = true
 	plan_cell()^ = {limit = store.limit}
+	if store.unversioned {
+		plan.store_block.flags = transmute(u64)format.Store_Flags{.Unversioned}
+	}
 	if slot != 0 {
 		plan_cell().name = owned_field
 		format.store_owner_set(&plan.store_block, owner)
@@ -562,6 +559,18 @@ store_prepare :: proc "contextless" (store: Store_Of, create: bool, error: ^erro
 		copy(plan_cell().name[:NAME_CAPACITY - 1], store.name)
 	}
 	return store_index, .Succeeded
+}
+
+// store_flags_set commits updated Store_Block.flags for the caller's own
+// store (creating the store if it does not exist yet).
+store_flags_set :: proc "contextless" (store: Store_Of, flags: format.Store_Flags, error: ^errors.Error_Record) -> (value: i64, outcome: call_outcome.Call_Outcome) {
+	store_index, refused := store_prepare(store, true, error)
+	if store_index < 0 {
+		return 0, refused
+	}
+	plan.store_block.flags = transmute(u64)flags
+	plan_finish()
+	return plan_commit(error)
 }
 
 // path_refusal gives the error of a path of a place that the commit cannot
@@ -996,11 +1005,16 @@ object_change :: proc "contextless" (store: Store_Of, path: []Entry_Name, name: 
 		return 0, result
 	}
 	item.entry = next
-	// The state before becomes a version. A damaged state (a block with a
-	// wrong check) is not kept: the change replaces it, and its root loses
-	// this name.
-	if existed && damaged_before {
+	// The state before becomes a version unless it is damaged or the store
+	// carries Store_Flag.Unversioned: under Unversioned, overwritten blocks
+	// are released immediately in the same commit with no version history index.
+	store_flags, _ := format.store_flags_of_word(plan.store_block.flags)
+	unversioned := .Unversioned in store_flags
+	if existed && (damaged_before || unversioned) {
 		state_release(old.pointer, old.size)
+		if unversioned && old.versions.block != 0 {
+			versions_release(index)
+		}
 	} else if existed {
 		version_add(index, {generation = old.generation, size = old.size, time = old.time, date = old.date, root = old.pointer, data_check = old.data_check})
 		retention(index, now)
@@ -1360,9 +1374,7 @@ removal_values: [REMOVAL_STEP_LIMIT]Entry
 
 // removal_waits says if a store has a removal to continue.
 removal_waits :: proc "contextless" () -> bool {
-	// A removal that removal_step would not run does not wait: the loop of
-	// the service then waits for a call, and does not spin.
-	if broken || opened.damage_set_full || opened.counts.wrong_leaves_full || storage_mount.repair_active(&opened) {
+	if broken || opened.damage_set_full {
 		return false
 	}
 	for index in 0 ..< store_numbers() {
@@ -1378,7 +1390,7 @@ removal_waits :: proc "contextless" () -> bool {
 // them goes into the queue in its turn. It gives false when no store has a
 // removal to continue.
 removal_step :: proc "contextless" () -> bool {
-	if broken || opened.damage_set_full || opened.counts.wrong_leaves_full || storage_mount.repair_active(&opened) {
+	if broken || opened.damage_set_full {
 		return false
 	}
 	store_index := -1
@@ -1417,10 +1429,9 @@ removal_step :: proc "contextless" () -> bool {
 			plan.device = true
 		} else if outcome == .Wrong || !format.release_list_valid(list) {
 			// A wrong list: its states and the lists after it keep names
-			// that no state holds; the commit starts a recount of the count
-			// tree (recount_record), and the open of the form Tables does
-			// not count under it either. The entry goes, the rest of the
-			// store stays.
+			// that no state holds; the commit marks counts_complete = 0 so
+			// offline repair at the next open rebuilds exact counts. The
+			// entry goes, and the rest of the store stays.
 			storage_mount.wrong_block_set(&opened, queued.pointer.block)
 			delta_add(queued.pointer.block, -1)
 			tree.remove(&queue.work, queued_name[:])

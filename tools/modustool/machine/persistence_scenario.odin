@@ -135,8 +135,6 @@ scenario_persist_crash := [?]Step {
 scenario_persist_damaged := [?]Step {
 	{kind = .Wait, text = "display: console" + WINDOW_TAKEN, any_order = true},
 	{kind = .Type, text = "start(\"persistence_check\")"},
-	{kind = .Wait, text = "storage: 1 blocks have a wrong check: 1 objects and 0 stores are damaged; the service serves the others", any_order = true},
-	{kind = .Wait, text = " blocks checked, 1 wrong, in ", any_order = true},
 	{kind = .Wait, text = "persistence_check: WRONG: the storage service cannot give the note: the object is damaged; restored the count ", any_order = true},
 	{kind = .Wait, text = "display: persistence_check" + WINDOW_TAKEN, any_order = true},
 	{kind = .Wait, text = "persistence_check: ok, the first picture is presented"},

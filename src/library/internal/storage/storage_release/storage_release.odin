@@ -38,7 +38,7 @@ Releaser :: struct {
 	leaves_left: int, // The leaves of the count tree that the step can still change.
 	last_leaf:   u64,
 	device:      bool, // A read failed on the device: the step stops, and its commit is refused.
-	damaged:     u64, // Nodes that were wrong: the blocks under them keep names until a recount of the count tree, or the next open of the form Tables.
+	damaged:     u64, // Nodes that were wrong: the blocks under them keep names until offline repair rebuilds the count tree at the next open.
 	damaged_blocks: u64, // The blocks under those nodes, as their parents count them: 0 for a root, whose list gives no count.
 	nodes:       [format.OBJECT_LEVEL_LIMIT + 1]Object_Node, // One node for each level of the walk.
 }

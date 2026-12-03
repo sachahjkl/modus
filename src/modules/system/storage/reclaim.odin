@@ -139,7 +139,7 @@ storage_principal_reclaim :: proc "contextless" (svc: ^system.Service, tag: u32,
 // reclaim_waits reports whether any reclaiming store has work that
 // reclaim_step can run now without spinning.
 reclaim_waits :: proc "contextless" () -> bool {
-	if broken || opened.damage_set_full || opened.counts.wrong_leaves_full || storage_mount.repair_active(&opened) {
+	if broken || opened.damage_set_full {
 		return false
 	}
 	for index in 0 ..< store_numbers() {
@@ -256,7 +256,7 @@ reclaim_prepend_queued_releases :: proc "contextless" () -> store_reclaim.Step_O
 // reclaim_step executes one bounded copy-on-write reclamation commit for a
 // RECLAIMING_CELL_MARK store when no caller waits. Returns true if a step ran.
 reclaim_step :: proc "contextless" () -> bool {
-	if broken || opened.damage_set_full || opened.counts.wrong_leaves_full || storage_mount.repair_active(&opened) {
+	if broken || opened.damage_set_full {
 		return false
 	}
 	store_index := -1

@@ -273,8 +273,9 @@ keyless_mount_walks_encrypted_store_and_detects_tampered_ciphertext :: proc(t: ^
 	testing.expect_value(t, res.damaged_objects, u64(0))
 	testing.expect_value(t, res.damaged_versions, u64(0))
 	testing.expect_value(t, res.stores_with_wrong_count, u64(0))
+	_ = test_offline_repair(t, state, &disk, &res)
 	testing.expect_value(t, state.store_recount[0], u64(10))
-	testing.expect_value(t, state.references[d0_block], u32(3)) // current + version + release list
+	testing.expect_value(t, block_count(state, d0_block), u32(3)) // current + version + release list
 	testing.expect_value(t, state.hash_index.record_count, u64(0)) // encrypted hashes not indexed at keyless mount
 
 	// Tamper one byte of encrypted data block d2 on disk: keyless mount must detect it.
@@ -295,14 +296,12 @@ hash_index_clear_store_removes_only_target_store :: proc(t: ^testing.T) {
 	for i in u64(0) ..< 12 {
 		b0 := u64(10 + i)
 		b1 := u64(40 + i)
-		block_set(state, b0, 1, 1) // store 0
-		block_set(state, b1, 1, 2) // store 1
 		h0: [32]u8
 		h1: [32]u8
 		h0[0] = u8(i + 1)
 		h1[0] = u8(i + 100)
-		hash_index_name(state, h0, {block = b0, check = b0 * 7}, 512, false, 0xCAFE + i)
-		hash_index_name(state, h1, {block = b1, check = b1 * 7}, 512, false, 0xBEEF + i)
+		hash_index_name(state, h0, {block = b0, check = b0 * 7}, 512, false, 0xCAFE + i, owner = 1)
+		hash_index_name(state, h1, {block = b1, check = b1 * 7}, 512, false, 0xBEEF + i, owner = 2)
 	}
 	testing.expect_value(t, state.hash_index.record_count, u64(24))
 	testing.expect_value(t, hash_index_check(state), u64(0))

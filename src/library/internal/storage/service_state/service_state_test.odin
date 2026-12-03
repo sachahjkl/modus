@@ -139,7 +139,7 @@ fonts_only_connection_refused_store_access :: proc(t: ^testing.T) {
 	testing.expect_value(t, isolated.caller_principal(fonts_grant), u64(0))
 	testing.expect(t, fonts_grant & isolated.CALLER_READS_ONLY != 0)
 	testing.expect(t, fonts_grant & isolated.CALLER_ACTS_FOR_PRINCIPAL == 0)
-	testing.expect(t, fonts_grant & isolated.CALLER_RECOUNTS == 0)
+	testing.expect(t, fonts_grant & isolated.CALLER_UNVERSIONED == 0)
 	testing.expect(t, fonts_grant & isolated.CALLER_ERASES_VERSIONS == 0)
 
 	// Legitimate store owners and principal actors still pass.

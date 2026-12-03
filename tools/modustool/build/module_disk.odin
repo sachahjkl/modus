@@ -13,6 +13,7 @@ import "modus:contract/blake3"
 import debug_object "modus:contract/debug_object"
 import format "modus:contract/store"
 import "modus:disk_process"
+import "internal:storage/block_counts"
 import block_tree "internal:storage/storage_object"
 import tree "internal:storage/storage_tree"
 
@@ -28,12 +29,15 @@ Module_File :: struct {
 	bytes: []u8,
 }
 
-// The disk that the writer fills: the image, and the next free block.
+// The disk that the writer fills: the image, the next free block, and the
+// owner of each written block (for building the on-disk Count_Tree).
 // Blocks 0 and 1 are the two places of the root.
 Module_Disk :: struct {
-	image: []u8,
-	next:  u64,
-	full:  bool, // A block did not fit: the image is not a disk.
+	image:         []u8,
+	owners:        []u16,
+	current_owner: u16,
+	next:          u64,
+	full:          bool, // A block did not fit: the image is not a disk.
 }
 
 // module_disk_put writes one block in the next free block, and gives its
@@ -46,6 +50,9 @@ module_disk_put :: proc(disk: ^Module_Disk, bytes: []u8) -> u64 {
 	}
 	disk.next += 1
 	copy(disk.image[number * format.BLOCK_SIZE:][:format.BLOCK_SIZE], bytes)
+	if int(number) < len(disk.owners) {
+		disk.owners[number] = disk.current_owner
+	}
 	return number
 }
 
@@ -277,24 +284,97 @@ module_files_store_put :: proc(disk: ^Module_Disk, store_name: string, sorted: [
 	return cell, true
 }
 
+// module_disk_write_count_tree builds a complete Count_Tree for all blocks
+// written to `disk` and copies every staged page into `disk.image`.
+@(private = "file")
+module_disk_write_count_tree :: proc(disk: ^Module_Disk, disk_blocks: u64) -> (counts_root: format.Pointer, ok: bool) {
+	noop_read :: proc "contextless" (_: ^block_counts.Source, _: u64, _: ^block_counts.Block) -> bool {
+		return false
+	}
+	count_after :: proc "contextless" (commit: ^block_counts.Commit, number: u64) -> (count: u32, owner: u16) {
+		disk := (^Module_Disk)(commit.data)
+		if int(number) < len(disk.owners) && disk.owners[number] != 0 {
+			return 1, disk.owners[number]
+		}
+		return 0, 0
+	}
+	count_take :: proc "contextless" (commit: ^block_counts.Commit) -> u64 {
+		disk := (^Module_Disk)(commit.data)
+		number := disk.next
+		if (number + 1) * format.BLOCK_SIZE > u64(len(disk.image)) {
+			disk.full = true
+			return 0
+		}
+		disk.next += 1
+		if int(number) < len(disk.owners) {
+			disk.owners[number] = format.COUNT_TREE_OWNER
+		}
+		block_counts.commit_leaf_add(commit, number)
+		return number
+	}
+	source := block_counts.Source{read = noop_read}
+	frames := make([]block_counts.Frame, format.COUNT_LEVEL_LIMIT + 2, context.temp_allocator)
+	slots := make([]i32, 32, context.temp_allocator)
+	counts: block_counts.Counts
+	if !block_counts.counts_bind(&counts, &source, {}, disk_blocks, frames, slots) {
+		return {}, false
+	}
+	used_leaves := format.count_tree_leaves(disk.next)
+	staging_cap := int(used_leaves + used_leaves / 64 + 64)
+	slot_cap := 2
+	for slot_cap < 2 * staging_cap {
+		slot_cap *= 2
+	}
+	staging := make([]block_counts.Frame, staging_cap, context.temp_allocator)
+	staged_slots := make([]i32, slot_cap, context.temp_allocator)
+	commit := block_counts.Commit{
+		after = count_after,
+		take  = count_take,
+		data  = disk,
+	}
+	if !block_counts.commit_begin(&commit, &counts, staging, staged_slots) {
+		return {}, false
+	}
+	for leaf in u64(0) ..< used_leaves {
+		block_counts.commit_leaf_add(&commit, leaf * format.COUNTS_OF_A_PAGE)
+	}
+	counts_root, ok = block_counts.commit_finish(&commit)
+	if !ok {
+		return {}, false
+	}
+	for &page in commit.staging[:commit.staged] {
+		copy(disk.image[page.block * format.BLOCK_SIZE:][:format.BLOCK_SIZE], page.bytes[:])
+	}
+	return counts_root, true
+}
+
 // module_disk_root writes the page of the store table with these cells,
-// and the root that names it in block 0. false: the page does not fit.
+// builds the complete Count_Tree, and writes the root in block 0.
 module_disk_root :: proc(disk: ^Module_Disk, cells: []format.Store_Entry, disk_size: int) -> bool {
 	page := new(format.Store_Table_Page, context.temp_allocator)
 	page.kind = u32(format.Block_Kind.Store_Table_Page)
 	copy(page.cells[:], cells)
 	page_bytes := ([^]u8)(page)[:format.BLOCK_SIZE]
+	disk.current_owner = format.STORE_TABLE_OWNER
 	page_number := module_disk_put(disk, page_bytes)
 	if disk.full {
 		fmt.eprintfln("modustool: the store table does not fit in a disk of %d bytes", disk_size)
 		return false
 	}
+	disk_blocks := u64(disk_size) / format.BLOCK_SIZE
+	counts_root, counts_ok := module_disk_write_count_tree(disk, disk_blocks)
+	if !counts_ok {
+		fmt.eprintfln("modustool: the count tree does not fit in a disk of %d bytes", disk_size)
+		return false
+	}
 	root := new(format.Root, context.temp_allocator)
 	root.format = format_header.header_of(.Store_Root)
 	root.generation = MODULE_DISK_GENERATION
-	root.disk_blocks = u64(disk_size) / format.BLOCK_SIZE
+	root.disk_blocks = disk_blocks
 	root.store_page_count = 1
 	root.store_pages[0] = {block = page_number, check = format.check(page_bytes)}
+	root.counts = counts_root
+	root.counts_complete = 1
 	root.check = format.root_check(root)
 	copy(disk.image[:format.BLOCK_SIZE], ([^]u8)(root)[:format.BLOCK_SIZE])
 	return true
@@ -313,16 +393,19 @@ module_disk_encode :: proc(files: []Module_File, disk_size: int, principal_files
 		principal_sorted = module_files_check(PRINCIPAL_MODULE_FILES_STORE, principal_files) or_return
 	}
 	disk := Module_Disk {
-		image = make([]u8, disk_size, allocator),
-		next  = 2,
+		image  = make([]u8, disk_size, allocator),
+		owners = make([]u16, disk_size / format.BLOCK_SIZE, context.temp_allocator),
+		next   = 2,
 	}
 	defer if !ok {
 		delete(disk.image, allocator)
 	}
 	cells: [2]format.Store_Entry
+	disk.current_owner = 1
 	cells[0] = module_files_store_put(&disk, disk_process.STORE_NAME, sorted, disk_size) or_return
 	count := 1
 	if len(principal_sorted) > 0 {
+		disk.current_owner = 2
 		cells[1] = module_files_store_put(&disk, PRINCIPAL_MODULE_FILES_STORE, principal_sorted, disk_size) or_return
 		count = 2
 	}
@@ -495,14 +578,16 @@ data_disk_encode_stores :: proc(stores: []Data_Disk_Store, disk_size: int, alloc
 		}
 	}
 	disk := Module_Disk {
-		image = make([]u8, disk_size, allocator),
-		next  = 2,
+		image  = make([]u8, disk_size, allocator),
+		owners = make([]u16, disk_size / format.BLOCK_SIZE, context.temp_allocator),
+		next   = 2,
 	}
 	defer if !ok {
 		delete(disk.image, allocator)
 	}
 	cells := make([]format.Store_Entry, len(stores), context.temp_allocator)
 	for store, index in stores {
+		disk.current_owner = u16(index + 1)
 		cells[index] = data_disk_store_put(&disk, store, disk_size) or_return
 	}
 	module_disk_root(&disk, cells, disk_size) or_return

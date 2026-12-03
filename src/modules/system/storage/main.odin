@@ -26,6 +26,7 @@ package storage_service
 import "modus:contract/block"
 import "modus:contract/date"
 import "modus:contract/call_outcome"
+import "modus:contract/enum_word"
 import "modus:contract/errors"
 import "modus:contract/format_header"
 import "modus:contract/isolated"
@@ -43,24 +44,29 @@ import tree "internal:storage/storage_tree"
 import "modus:random"
 import "modus:system"
 
-// The pages of the tables of the blocks for a disk of 16 GiB (below).
-STATE_PAGES_OF_16_GIB :: 10704
+// Computed start-time bounds for state_memory_open at HASH_ROOTS_MOST (2^17)
+// and COUNT_CACHE_PAGES_MOST (4096), plus the transient offline repair
+// workspace at REPAIR_LEAVES_MOST (4096):
+// - state_memory: hash index (3584 pages) + commit staging (1038 pages) +
+//   16-page fallback cache (17 pages) + damage/visited sets (1280 pages) = 5919 pages.
+// - count_cache_memory: 4096 Count_Tree LRU frames + slot table = 4152 pages
+//   (created Uncommitted and marked Reclaimable while idle).
+// - offline_repair workspace: 4096 sparse leaves + staging + hash tables = 7378 pages
+//   (freed immediately when offline repair finishes before ready).
+STATE_MEMORY_PAGES_MOST     :: 5919
+COUNT_CACHE_PAGES_MOST      :: 4152
+REPAIR_WORKSPACE_PAGES_MOST :: 7378
 
-// Its fixed tables are data of its module, so the tool counts them with the
-// module. The block transfer region (REGION_BLOCKS) and the tables of the
-// blocks for a disk of 16 GiB (STATE_PAGES_OF_16_GIB, which exceeds the
-// largest count-tree cache of 8 326 pages used for larger disks;
-// src/md/data/storage_capacity.md) are created before ready.
-MODULE_START_OBJECTS :: [?]system.Start_Object{REGION_BLOCKS, STATE_PAGES_OF_16_GIB}
-// On the machine of the machine tests (50 000 pages per process), the start
-// objects and the fixed static tables of the module (under 10 240 pages, 40
-// MiB) stay below the largest budget so no test boot writes Budget_Part_Limited.
-// On the smallest machine (16 384 pages), the static tables and transfer
-// region leave memory for storage_mount.open_with_forms, which halves its
-// disk tables and count-tree cache when the budget refuses.
+// The memory objects created at start: the block data region (REGION_BLOCKS),
+// the always-committed mount state (STATE_MEMORY_PAGES_MOST), the Reclaimable
+// Count_Tree LRU cache (COUNT_CACHE_PAGES_MOST), and the transient offline
+// repair workspace when a damaged or missing count tree is rebuilt at mount
+// (REPAIR_WORKSPACE_PAGES_MOST).
+MODULE_START_OBJECTS :: [?]system.Start_Object{REGION_BLOCKS, STATE_MEMORY_PAGES_MOST, COUNT_CACHE_PAGES_MOST, REPAIR_WORKSPACE_PAGES_MOST}
 STORAGE_MODULE_PAGES_BOUND :: 10240
-#assert(REGION_BLOCKS + STATE_PAGES_OF_16_GIB + STORAGE_MODULE_PAGES_BOUND <= module.TEST_MACHINE_LARGEST_BUDGET_PAGES)
+#assert(REGION_BLOCKS + STATE_MEMORY_PAGES_MOST + COUNT_CACHE_PAGES_MOST + REPAIR_WORKSPACE_PAGES_MOST + STORAGE_MODULE_PAGES_BOUND <= module.TEST_MACHINE_LARGEST_BUDGET_PAGES)
 #assert(REGION_BLOCKS + STORAGE_MODULE_PAGES_BOUND <= module.LARGEST_BUDGET_LEAST_PAGES)
+
 
 // refuse writes the error record of a refusal and gives its call outcome:
 // the last result of a procedure of this service that gives the outcome of
@@ -111,9 +117,9 @@ Caller :: struct {
 	principal:  u64, // The principal of the session of the caller (isolated.caller_principal).
 	read_only:  bool,
 	erases_versions: bool, // The root service gave it the grant Versions_Erase (isolated.CALLER_ERASES_VERSIONS).
-	recounts:   bool, // The root service gave it the grant Recount (isolated.CALLER_RECOUNTS).
-	depth:      int,
-	path:       [NESTING_LIMIT]Entry_Name, // The root of the connection.
+	unversioned:     bool, // The root service gave its private store Store_Flag.Unversioned by default (isolated.CALLER_UNVERSIONED).
+	depth:           int,
+	path:            [NESTING_LIMIT]Entry_Name, // The root of the connection.
 }
 
 share_of :: proc "contextless" (connection: ^system.Connection) -> ^Share {
@@ -156,7 +162,7 @@ caller_of :: proc "contextless" (caller: ^Caller) {
 	caller.principal = 0
 	caller.read_only = false
 	caller.erases_versions = false
-	caller.recounts = false
+	caller.unversioned = false
 	caller.depth = 0
 	connection := system.service_caller()
 	if connection == nil {
@@ -165,7 +171,8 @@ caller_of :: proc "contextless" (caller: ^Caller) {
 	caller.connection = connection
 	item := share_of(connection)
 	if item == nil {
-		caller.store = {name = system.name_of(connection.caller[:]), limit = connection.grant & isolated.CALLER_AMOUNT_MASK}
+		unversioned := connection.grant & isolated.CALLER_UNVERSIONED != 0
+		caller.store = {name = system.name_of(connection.caller[:]), limit = connection.grant & isolated.CALLER_AMOUNT_MASK, unversioned = unversioned}
 		caller.acts_for_principal = connection.grant & isolated.CALLER_ACTS_FOR_PRINCIPAL != 0
 		caller.principal = isolated.caller_principal(connection.grant)
 		// The root service gives a connection that reads only, for the
@@ -174,7 +181,7 @@ caller_of :: proc "contextless" (caller: ^Caller) {
 		caller.read_only = connection.grant & isolated.CALLER_READS_ONLY != 0
 		// A share never has it: the field stays false below.
 		caller.erases_versions = connection.grant & isolated.CALLER_ERASES_VERSIONS != 0
-		caller.recounts = connection.grant & isolated.CALLER_RECOUNTS != 0
+		caller.unversioned = unversioned
 		return
 	}
 	store, _, found := connection_store(item.maker, 0)
@@ -956,6 +963,9 @@ stores :: proc "c" (result: ^[]u8, error: ^errors.Error_Record) -> (outcome: cal
 		for part in line {
 			system.write_part(&writer, part)
 		}
+		if .Unversioned in counts.flags {
+			system.write_part(&writer, ", unversioned")
+		}
 		if counts.removing != 0 {
 			tail := [?]system.Part{", ", counts.removing, " trees to free"}
 			for part in tail {
@@ -974,23 +984,57 @@ stores :: proc "c" (result: ^[]u8, error: ^errors.Error_Record) -> (outcome: cal
 	return .Succeeded, i64(writer.count + writer.dropped)
 }
 
-// recount asks for a recount of the count tree of the disk: a release or a dropped version that met a wrong block left names that no state holds, and their blocks stay in use until the service counts each name of their leaves again. With no request, the recount starts when the free blocks of the disk fall under a sixteenth of it. It starts when no call and no removal waits, and when the disk has a free block for each page of its tally (one for each leaf in use): after a recount that found no room, none starts until the free blocks grow. It walks each store: during the walk the service serves reads, and refuses each change with Busy, unit Count_Recount, with the stores walked and the stores in all. Only a process with the start grant Recount may ask, as a recount refuses the changes of every caller. A request that a failure of the recount ends is not made again. The result is the leaves of the count tree that wait for a recount: 0 when none waits, and nothing starts (a disk whose tables of each block fit in the memory of the service counts each name at its open).
+// store_flags returns the Store_Flags of the caller's own private store.
+// Refused on tree shares and callers without a private store.
 //
 // **Error kinds**
 //
-// - `No_Grant` (Grant_Or_Right_Missing, unit Count_Recount: the caller has no start grant Recount);
+// - `No_Grant` (Grant_Or_Right_Missing, unit Store: no private store or called through a share);
 // - `Device` (Callee_Unavailable: the disk went silent before the open).
-@(export, link_name = "recount")
-recount :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+@(export, link_name = "store_flags")
+store_flags :: proc "c" (error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
 	if refused, refusal := disk_unopened_refusal(error); refused {
 		return refusal, 0
 	}
 	caller: Caller
 	caller_of(&caller)
-	if !caller.recounts {
-		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Count_Recount)
+	if caller.connection == nil || caller.depth > 0 || !service_state.caller_has_own_store(caller.store.name, caller.store.limit) {
+		return refuse(error, .Grant_Or_Right_Missing, .No_Grant, .Store), 0
 	}
-	return .Succeeded, i64(recount_ask())
+	if index := store_find(caller.store.name); index >= 0 {
+		return .Succeeded, i64(transmute(u64)store_blocks[index].flags)
+	}
+	if caller.unversioned {
+		return .Succeeded, i64(transmute(u64)format.Store_Flags{.Unversioned})
+	}
+	return .Succeeded, 0
+}
+
+// set_store_flags updates the persisted Store_Flags of the caller's own
+// private store in one commit. Setting `.unversioned` causes overwrites to
+// release previous blocks immediately with no version history index.
+//
+// **Error kinds**
+//
+// - `No_Grant` (Grant_Or_Right_Missing, unit Store: read-only, tree share, or no private store);
+// - `Bad_Flags` (Argument_Refused: a bit in flags names no Store_Flag);
+// - `Device` (Callee_Unavailable: the disk went silent or failed).
+@(export, link_name = "set_store_flags")
+set_store_flags :: proc "c" (flags: bit_set[format.Store_Flag; u64], error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
+	if refused, refusal := disk_unopened_refusal(error); refused {
+		return refusal, 0
+	}
+	caller: Caller
+	caller_of(&caller)
+	if caller.connection == nil || caller.read_only || caller.depth > 0 || !service_state.caller_has_own_store(caller.store.name, caller.store.limit) {
+		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Store)
+	}
+	validated, ok := enum_word.set_of_argument(flags)
+	if !ok {
+		return call_outcome.fail(error, .Argument_Refused, .Bad_Flags, .None, 1, i64(transmute(u64)flags), i64(format.STORE_FLAGS_KNOWN))
+	}
+	gen, call_res := store_flags_set(caller.store, validated, error)
+	return call_res, gen
 }
 
 // ---------------------------------------------------------------------
@@ -1409,13 +1453,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		system.log_fact(.Error, No_Seed{})
 		system.stop(.Refused)
 	}
-	// The nonce of the scratch of a repair of the count tree comes from the
-	// same draw: a page that a start before wrote is not taken for a page of
-	// this start, with a date or with none.
-	slot_key: [16]u8
+	slot_key: [8]u8
 	random.fill(&salt_generator, slot_key[:])
 	opened.hash_index.slot_key = intrinsics.unaligned_load((^u64)(&slot_key[0]))
-	repair_disk.nonce = intrinsics.unaligned_load((^u64)(&slot_key[8]))
 	ok: bool
 	if service, ok = system.service_open(ctx); !ok {
 		system.log_fact(.Error, No_Service_Ring{})
@@ -1518,11 +1558,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			}
 		}
 	}
-	// A removal that waits runs when no call waits, and a step of a repair
-	// after each round of calls; a run of a recount starts when no call and
-	// no removal waits; a service that makes no change runs none, and waits.
+	// A removal or orphaned store reclamation runs when no call waits. While
+	// idle in wait_end, the Count_Tree LRU cache is marked Reclaimable so the
+	// kernel can synchronously reclaim its pages under memory pressure.
 	for {
-		if !disk_opened || broken || !removal_waits() && !reclaim_waits() && !repair_waits() && !recount_waits() {
+		if !disk_opened || broken || !removal_waits() && !reclaim_waits() {
 			wait: system.Wait
 			system.service_wait(&wait, &service)
 			for &item in shares {
@@ -1531,26 +1571,21 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				}
 			}
 			system.plan_values_wait(&wait, &ctx.values, &retention_plan_copy)
+			if disk_opened && !broken {
+				count_cache_release_to_kernel()
+			}
 			system.wait_end(&wait)
+			if disk_opened && !broken {
+				count_cache_pin()
+			}
 		}
 		if system.plan_values_changed(&ctx.values, &retention_plan_copy) {
 			retention_rule_read(ctx)
 		}
 		calls := storage_serve_pass()
-		if disk_opened && !broken {
-			if calls > 0 {
-				repair_call_came()
-			}
-			// A step of a repair runs after each round of calls, so a service
-			// that is never idle still ends its repair; a removal or orphaned
-			// store reclamation runs when no call waits, and a run of a recount
-			// when none of those wait either.
-			if repair_waits() {
-				repair_step()
-			} else if calls == 0 {
-				if !removal_step() && !reclaim_step() && recount_waits() {
-					repair_step()
-				}
+		if disk_opened && !broken && calls == 0 {
+			if !removal_step() {
+				_ = reclaim_step()
 			}
 		}
 	}
@@ -1612,14 +1647,6 @@ disk_open :: proc "contextless" () {
 			return
 		}
 		system.stop(.Failed)
-	case mounted.failed && mounted.larger_than_capacity:
-		disk_state_advance(.Open_Unusable)
-		system.log_fact(.Error, Root_Larger_Than_Tables{used_blocks = blocks_field(table_blocks_held)})
-		if readiness.image_tree_ready {
-			broken = true
-			return
-		}
-		system.stop(.Failed)
 	case mounted.failed:
 		disk_state_advance(.Open_Unusable)
 		system.log_fact(.Error, No_Valid_Root{})
@@ -1649,13 +1676,6 @@ disk_open :: proc "contextless" () {
 		if mounted.damaged_store_pages != 0 {
 			system.log_fact(.Warning, Store_Pages_Damaged{pages = mounted.damaged_store_pages})
 		}
-		// A disk with no count tree yet (one that the tool wrote) has each of
-		// its leaves to write: only a tree that differs is a fact.
-		if mounted.count_tree_damaged {
-			system.log_fact(.Warning, Count_Tree_Damaged{})
-		} else if mounted.count_leaves_differ != 0 && opened.root.counts.block != 0 {
-			system.log_fact(.Warning, Count_Leaves_Differ{leaves = mounted.count_leaves_differ})
-		}
 		if mounted.named_twice != 0 || mounted.named_by_two_stores != 0 || mounted.reference_overflow != 0 {
 			faulty: u64
 			for flag in opened.store_faulty {
@@ -1669,7 +1689,6 @@ disk_open :: proc "contextless" () {
 				system.log_fact(.Error, Engine_Fault{named_twice = u64(mounted.named_twice), named_by_two_stores = u64(mounted.named_by_two_stores), reference_overflow = u64(mounted.reference_overflow), faulty_stores = faulty})
 			}
 		}
-		recount_waits_say()
 		if mounted.stores_recounted != 0 || mounted.stores_with_wrong_count != 0 {
 			system.log_fact(.Warning, Store_Counts_Differ{stores_recounted = mounted.stores_recounted, stores_with_wrong_count = mounted.stores_with_wrong_count})
 		}

@@ -206,71 +206,15 @@ connected :: proc "contextless" (client: ^Client) -> bool {
 	return !client.gone
 }
 
-// The most milliseconds that a call waits while the storage service
-// repairs the counts of the blocks of its disk, and the time between two
-// tries. Past the bound the caller gets the refusal Busy, unit Count_Repair
-// or Count_Recount, whose sentence names the repair or the recount and gives
-// its progress.
-REPAIR_WAIT_BOUND_MILLISECONDS :: 60_000
-REPAIR_RETRY_MILLISECONDS :: 100
-
-// repair_retry says if a call that the storage service answered is made
-// again: a refusal Busy with the unit Count_Repair or Count_Recount (the
-// service makes no change while it repairs or recounts its counts) before
-// the bound. wait is the time
-// to the next try.
-repair_retry :: proc "contextless" (status: storage_status.Status, outcome: call_outcome.Call_Outcome, record: ^errors.Error_Record, waited_milliseconds: u64) -> (retry: bool, wait_milliseconds: u64) {
-	if status != .Failed || outcome != .Callee_Busy {
-		return false, 0
-	}
-	if record.kind != i64(errors.Kind.Busy) || record.unit != i64(errors.Unit.Count_Repair) && record.unit != i64(errors.Unit.Count_Recount) {
-		return false, 0
-	}
-	if waited_milliseconds >= REPAIR_WAIT_BOUND_MILLISECONDS {
-		return false, 0
-	}
-	return true, min(REPAIR_RETRY_MILLISECONDS, REPAIR_WAIT_BOUND_MILLISECONDS - waited_milliseconds)
-}
-
 // call makes one isolated call of the export with a name. For a Text result,
 // text has the bytes in the call region: copy them before the next call.
 // When the export fails, the status is Failed, outcome says how it ended,
-// and error has its error record, as the storage service wrote it. A change
-// that the service refuses while it repairs the counts of its disk is made
-// again, up to REPAIR_WAIT_BOUND_MILLISECONDS (repair_retry). With no answer
-// before storage_status.ANSWER_BOUND_MILLISECONDS, the status is No_Answer:
-// the service can still write the answer into the call region, so the next
-// call waits for that answer first (late_answer_wait), and runs when it
-// came. The connection stays: a service that was slow once serves again.
+// and error has its error record, as the storage service wrote it. With no
+// answer before storage_status.ANSWER_BOUND_MILLISECONDS, the status is
+// No_Answer: the service can still write the answer into the call region, so
+// the next call waits for that answer first (late_answer_wait), and runs when
+// it came. The connection stays: a service that was slow once serves again.
 call :: proc "contextless" (client: ^Client, name: string, arguments: []isolated.Argument, error: ^errors.Error_Record = nil) -> (value: i64, text: []u8, status: storage_status.Status, outcome: call_outcome.Call_Outcome) {
-	local: errors.Error_Record
-	record := error != nil ? error : &local
-	if client.no_clock {
-		attempts := u64(0)
-		for {
-			value, text, status, outcome = call_once(client, name, arguments, record)
-			retry, _ := repair_retry(status, outcome, record, attempts * REPAIR_RETRY_MILLISECONDS)
-			if !retry {
-				return value, text, status, outcome
-			}
-			attempts += 1
-			system.enter(0)
-		}
-	}
-	start := system.time()
-	for {
-		value, text, status, outcome = call_once(client, name, arguments, record)
-		retry, wait := repair_retry(status, outcome, record, system.time() - start)
-		if !retry {
-			return value, text, status, outcome
-		}
-		system.sleep(system.time() + wait)
-	}
-}
-
-// call_once makes one isolated call and waits for its answer.
-@(private)
-call_once :: proc "contextless" (client: ^Client, name: string, arguments: []isolated.Argument, error: ^errors.Error_Record) -> (value: i64, text: []u8, status: storage_status.Status, outcome: call_outcome.Call_Outcome) {
 	if client.late_tag != 0 {
 		if status = late_answer_wait(client); status != .Ok {
 			return 0, nil, status, .Succeeded
@@ -793,16 +737,6 @@ Usage :: struct {
 // or a block of it is wrong.
 USAGE_NOT_COUNTED :: -1
 
-// recount asks the storage service for a recount of the names of the
-// blocks of its disk, which frees the blocks that only names of no state
-// hold. It gives the leaves of the count tree that wait for it: 0 when none
-// waits, and nothing starts. Only a process with the start grant Recount
-// may ask (Failed with No_Grant, unit Count_Recount).
-recount :: proc "contextless" (client: ^Client, error: ^errors.Error_Record = nil) -> (leaves: i64, status: storage_status.Status) {
-	leaves, _, status, _ = call(client, "recount", nil, error)
-	return leaves, status
-}
-
 // usage gives the counts of the store of the connection.
 usage :: proc "contextless" (client: ^Client) -> (counts: Usage, status: storage_status.Status) {
 	bytes: []u8
@@ -966,4 +900,29 @@ clone :: proc "contextless" (client: ^Client, place: Place, name: string, new_na
 	arguments := [3]isolated.Argument{{integer = u64(place)}, {text = transmute([]u8)name}, {text = transmute([]u8)new_name}}
 	commit, _, status, _ = call(client, "clone", arguments[:], error)
 	return commit, status
+}
+
+Store_Flag :: store_contract.Store_Flag
+Store_Flags :: store_contract.Store_Flags
+
+// store_flags returns the persisted Store_Flags of the caller's own private store.
+store_flags :: proc "contextless" (client: ^Client, error: ^errors.Error_Record = nil) -> (flags: Store_Flags, status: storage_status.Status) {
+	word: i64
+	word, _, status, _ = call(client, "store_flags", nil, error)
+	if status != .Ok {
+		return {}, status
+	}
+	parsed, ok := store_contract.store_flags_of_word(u64(word))
+	if !ok {
+		return {}, .Refused
+	}
+	return parsed, .Ok
+}
+
+// set_store_flags updates the persisted Store_Flags of the caller's own
+// private store in one commit.
+set_store_flags :: proc "contextless" (client: ^Client, flags: Store_Flags, error: ^errors.Error_Record = nil) -> (generation: i64, status: storage_status.Status) {
+	arguments := [1]isolated.Argument{{integer = transmute(u64)flags}}
+	generation, _, status, _ = call(client, "set_store_flags", arguments[:], error)
+	return generation, status
 }
