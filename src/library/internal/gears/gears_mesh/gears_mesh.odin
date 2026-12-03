@@ -200,17 +200,17 @@ emit_outer_wall :: proc "contextless" (
 @(private = "file")
 emit_inner_wall :: proc "contextless" (
 	writer: ^Mesh_Writer,
-	ax, ay, bx, by: f32,
-	nax, nay, nbx, nby: f32,
+	a, b: [2]f32,
+	na, nb: [2]f32,
 	half_width: f32,
 ) {
 	base := u16(writer.vertex_count)
 	c := writer.color
 	// Reverse winding relative to outer walls so normals point inward into the bore.
-	writer.vertices[writer.vertex_count + 0] = {x = ax, y = ay, z = -half_width, nx = nax, ny = nay, nz = 0.0, r = c[0], g = c[1], b = c[2], a = c[3]}
-	writer.vertices[writer.vertex_count + 1] = {x = ax, y = ay, z = half_width, nx = nax, ny = nay, nz = 0.0, r = c[0], g = c[1], b = c[2], a = c[3]}
-	writer.vertices[writer.vertex_count + 2] = {x = bx, y = by, z = half_width, nx = nbx, ny = nby, nz = 0.0, r = c[0], g = c[1], b = c[2], a = c[3]}
-	writer.vertices[writer.vertex_count + 3] = {x = bx, y = by, z = -half_width, nx = nbx, ny = nby, nz = 0.0, r = c[0], g = c[1], b = c[2], a = c[3]}
+	writer.vertices[writer.vertex_count + 0] = {x = a[0], y = a[1], z = -half_width, nx = na[0], ny = na[1], nz = 0.0, r = c[0], g = c[1], b = c[2], a = c[3]}
+	writer.vertices[writer.vertex_count + 1] = {x = a[0], y = a[1], z = half_width, nx = na[0], ny = na[1], nz = 0.0, r = c[0], g = c[1], b = c[2], a = c[3]}
+	writer.vertices[writer.vertex_count + 2] = {x = b[0], y = b[1], z = half_width, nx = nb[0], ny = nb[1], nz = 0.0, r = c[0], g = c[1], b = c[2], a = c[3]}
+	writer.vertices[writer.vertex_count + 3] = {x = b[0], y = b[1], z = -half_width, nx = nb[0], ny = nb[1], nz = 0.0, r = c[0], g = c[1], b = c[2], a = c[3]}
 	writer.vertex_count += 4
 
 	writer.indices[writer.index_count + 0] = base + 0
@@ -321,8 +321,8 @@ gear_mesh_generate :: proc "contextless" (
 		emit_outer_wall(&writer, rt3_x, rt3_y, rt4_x, rt4_y, half_width)
 
 		// Inner cylinder bore with smooth inward radial normals, split at a3 to match annulus faces.
-		emit_inner_wall(&writer, in0_x, in0_y, in3_x, in3_y, -c0, -s0, -c3, -s3, half_width)
-		emit_inner_wall(&writer, in3_x, in3_y, in4_x, in4_y, -c3, -s3, -c4, -s4, half_width)
+		emit_inner_wall(&writer, {in0_x, in0_y}, {in3_x, in3_y}, {-c0, -s0}, {-c3, -s3}, half_width)
+		emit_inner_wall(&writer, {in3_x, in3_y}, {in4_x, in4_y}, {-c3, -s3}, {-c4, -s4}, half_width)
 	}
 
 	return Gear_Mesh_Counts{

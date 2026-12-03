@@ -35,29 +35,28 @@ formula_modules_cli_parsing_and_refusals :: proc(t: ^testing.T) {
 	_, dup_mixed := build_arguments_parse([]string{BUILD_FORMULA_MODULES_FLAG, "--formula-modules=math"})
 	testing.expect(t, dup_mixed != "", "mixed duplicate `--formula-modules` is refused")
 
-	// Default curated set (32 real Modus modules including 17 system services).
+	// Default full set (every eligible freestanding module under `src/modules/`).
 	curated, cur_err := formula_modules_selection_parse(BUILD_FORMULA_MODULES_FLAG)
 	testing.expect_value(t, cur_err, "")
-	testing.expect(t, len(curated) == len(FORMULA_VERIFIED_MODULES), "curated set matches FORMULA_VERIFIED_MODULES")
-	testing.expect(t, len(curated) >= 20, "curated set covers at least 20 real Modus modules")
-	testing.expect(t, slice.contains(curated, "math"), "curated set includes math")
-	testing.expect(t, slice.contains(curated, "calendar_fixed"), "curated set includes calendar_fixed")
-	testing.expect(t, slice.contains(curated, "cryptography"), "curated set includes cryptography")
-	testing.expect(t, slice.contains(curated, "agenda"), "curated set includes agenda")
-	testing.expect(t, slice.contains(curated, "imports"), "curated set includes multi-import imports")
-	testing.expect(t, slice.contains(curated, "wired_reader"), "curated set includes wired_reader")
-	testing.expect(t, slice.contains(curated, "wired_writer"), "curated set includes wired_writer")
-	testing.expect(t, slice.contains(curated, "entropy"), "curated set includes system service entropy")
-	testing.expect(t, slice.contains(curated, "date"), "curated set includes system service date")
-	testing.expect(t, slice.contains(curated, "start_policy"), "curated set includes system service start_policy")
-	testing.expect(t, slice.contains(curated, "block"), "curated set includes system service block")
-	testing.expect(t, slice.contains(curated, "input"), "curated set includes system service input")
-	testing.expect(t, slice.contains(curated, "wiring"), "curated set includes system service wiring")
-	testing.expect(t, slice.contains(curated, "devices"), "curated set includes system service devices")
-	testing.expect(t, slice.contains(curated, "principals"), "curated set includes system service principals")
-	testing.expect(t, slice.contains(curated, "usb_hid"), "curated set includes system service usb_hid")
-	testing.expect(t, slice.contains(curated, "test_callee"), "curated set includes test_callee")
-	testing.expect(t, slice.contains(curated, "test_caller"), "curated set includes test_caller")
+	testing.expect(t, len(curated) >= 180, "full Formula set covers all freestanding modules under src/modules/")
+	boot_set := formula_boot_image_module_names()
+	testing.expect(t, len(boot_set) >= 150, "Formula boot image set covers every main boot-image module")
+	expected_members := []string {
+		// Libraries (including zero-rebase .Library modules).
+		"math", "calendar", "calendar_fixed", "calendar_changed", "ghostty_vt", "cryptography",
+		"drawing", "text_rendering", "store_library", "store_importer",
+		// Inter-module import, multi-import, GUI, asm, and wired record-stream modules.
+		"test_callee", "test_caller", "agenda", "imports", "clock", "wired_reader", "wired_writer",
+		"fault_ring", "debugged", "extended_state", "return_fault", "gears",
+		// System services (including compositor, root, console, storage, network, terminal, unlock, c_compiler).
+		"root", "compositor", "console", "storage", "network", "terminal", "unlock", "c_compiler",
+		"entropy", "date", "start_policy", "block", "input", "wiring", "devices", "principals", "usb_hid",
+		// Applications (all 6 including doom).
+		"assistant", "code", "doom", "files", "grants", "notes",
+	}
+	for name in expected_members {
+		testing.expectf(t, slice.contains(curated, name), "full Formula set includes %s", name)
+	}
 
 	// Explicit comma list combined with `--fast`, `--formula-boot`, volume, and workers.
 	opts, problem := build_arguments_parse([]string{BUILD_FAST_FLAG, BUILD_FORMULA_BOOT_FLAG, "--formula-modules=math,calendar_fixed", "main", "4"})
@@ -72,18 +71,31 @@ formula_modules_cli_parsing_and_refusals :: proc(t: ^testing.T) {
 	})
 }
 
-// Eligibility validation accepts every curated real Modus module and refuses
-// unknown names, kernel modules, library modules, Hex0 seeds, and C modules.
+// Eligibility validation accepts every freestanding module under `src/modules/`
+// (including `.Library`, C outside-source, and `.asm` modules) and refuses
+// unknown names, kernel modules, and Hex0 seeds.
 @(test)
 formula_modules_validate_curated_and_refusals :: proc(t: ^testing.T) {
 	testing.expect_value(t, formula_modules_validate(formula_verified_module_names()), "")
 
+	// Object-linked detection distinguishes C/.asm modules from pure Odin modules.
+	if c_desc, found := formula_module_description_find("c_compiler"); found {
+		testing.expect(t, formula_module_needs_object_link(c_desc), "c_compiler uses object-linked Formula path")
+	}
+	if doom_desc, found := formula_module_description_find("doom"); found {
+		testing.expect(t, formula_module_needs_object_link(doom_desc), "doom uses object-linked Formula path")
+	}
+	if fr_desc, found := formula_module_description_find("fault_ring"); found {
+		testing.expect(t, formula_module_needs_object_link(fr_desc), "fault_ring uses object-linked Formula path")
+	}
+	if math_desc, found := formula_module_description_find("math"); found {
+		testing.expect(t, !formula_module_needs_object_link(math_desc), "math uses direct Formula module_image path")
+	}
+
 	refused_names := []string {
 		"does_not_exist_module",
 		"kernel",
-		"text_rendering",
-		"store_library",
-		"c_compiler",
+		"hex0",
 	}
 	for name in refused_names {
 		problem := formula_modules_validate([]string{name})
@@ -177,6 +189,27 @@ formula_module_command_and_build_source_wiring :: proc(t: ^testing.T) {
 		}
 	}
 
+	// Object-linked build source wiring: `c_compiler` emits `formula:elf` `write_object`.
+	if cc_desc, cc_found := formula_module_description_find("c_compiler"); cc_found {
+		cc_src, ccok := describe_package_for_target(cc_desc.source, cc_desc.target, false)
+		testing.expect(t, ccok, "c_compiler describes cleanly")
+		cc_fm, cfm_ok := formula_module_object_build_source(cc_desc, cc_src)
+		testing.expect(t, cfm_ok, "object build.fm generates cleanly for c_compiler")
+		testing.expect(t, strings.contains(cc_fm, `import "formula:elf"`), "object build.fm imports formula:elf")
+		testing.expect(t, strings.contains(cc_fm, `elf.write_object(w, "c_compiler.o")`), "object build.fm writes ET_REL .o")
+	}
+
+	// Shadowed support-package fact filtering keeps own-module facts and drops
+	// conflicting support-package facts (such as compositor vs display.Surface_Not_Mapped).
+	if comp_desc, comp_found := formula_module_description_find("compositor"); comp_found {
+		if comp_sources, sok := formula_module_sources_collect(comp_desc.source); sok {
+			if raw_facts, fok := facts_of_sources(comp_sources); fok {
+				filtered := formula_facts_filter_shadowed(comp_desc.source, raw_facts)
+				testing.expect(t, len(filtered) > 0 && len(filtered) < len(raw_facts), "compositor drops shadowed display.Surface_Not_Mapped fact")
+			}
+		}
+	}
+
 	// Procedure range parser rejects out-of-range or malformed lines.
 	parsed := formula_module_procs_parse("0 64 gcd\n64 32 power\nbad line\n99999 10 oob\n", 4096)
 	testing.expect_value(t, len(parsed), 2)
@@ -186,11 +219,13 @@ formula_module_command_and_build_source_wiring :: proc(t: ^testing.T) {
 	}
 }
 
-// When FORMULA_SOURCE or FORMULA_BIN is set, compile ALL curated real Modus
-// modules with Formula (zero Odin/LLVM!), validate every header/export/floor,
-// load them through Modus's own loader on the host, and execute their real
-// exported x86-64 procedures (including error records, string slices, rebases,
-// writable globals, and inter-module import slots).
+// When FORMULA_SOURCE or FORMULA_BIN is set, compile a representative cross-section
+// of real Modus modules in topological parallel waves with Formula — covering pure
+// `.Callable`, zero-rebase `.Library` (`store_library`, `text_rendering`, `drawing`),
+// `.Process` system services (`date`, `wired_writer`), multi-import (`imports`,
+// `store_importer`), and object-linked C/asm (`c_compiler`, `debugged`) — validate
+// every header/export/floor, load them through Modus's own loader on the host, and
+// execute their real exported x86-64 procedures.
 @(test)
 formula_real_modules_compile_validate_and_execute_when_toolchain_present :: proc(t: ^testing.T) {
 	if os.get_env(FORMULA_SOURCE_ENV, context.temp_allocator) == "" && os.get_env(FORMULA_BIN_ENV, context.temp_allocator) == "" {
@@ -202,33 +237,48 @@ formula_real_modules_compile_validate_and_execute_when_toolchain_present :: proc
 		return
 	}
 
-	built_bytes := make(map[string][]u8, allocator = context.temp_allocator)
-	for name in FORMULA_VERIFIED_MODULES {
-		desc, found := formula_module_description_find(name)
-		testing.expectf(t, found, "curated module %s exists", name)
-		if !found {
-			return
-		}
-		// Skip modules whose external Odin-built library import (e.g. `text_rendering`)
-		// is not yet on disk in a fresh checkout; all self-contained and Formula-chain
-		// modules (including all 17 system services) always compile.
-		missing_external_import := false
-		for imp in desc.imports {
-			if _, in_mem := built_bytes[imp]; !in_mem && !os.is_file(foundation.module_import_path(imp)) {
-				missing_external_import = true
-				break
-			}
-		}
-		if missing_external_import {
-			continue
-		}
-		res, ok := formula_module_build_to_bytes(tc, desc, built_bytes, release = true, allocator = context.temp_allocator)
-		testing.expectf(t, ok, "Formula compiles real Modus module %s", name)
-		if !ok {
-			return
-		}
+	sample_names := []string {
+		"math",
+		"calendar",
+		"calendar_fixed",
+		"calendar_changed",
+		"ghostty_vt",
+		"cryptography",
+		"store_library",
+		"text_rendering",
+		"drawing",
+		"test_callee",
+		"test_caller",
+		"agenda",
+		"store_importer",
+		"imports",
+		"date",
+		"wired_writer",
+		"debugged",
+		"c_compiler",
+	}
+	results, build_ok := formula_modules_build_parallel(tc, sample_names, release = true, allocator = context.temp_allocator)
+	testing.expect(t, build_ok, "Formula compiles representative real Modus modules across every category")
+	if !build_ok {
+		return
+	}
+	built_bytes := make(map[string][]u8, len(results), context.temp_allocator)
+	for res in results {
 		testing.expect_value(t, module.validate(res.module_bytes), module.Error.None)
-		built_bytes[name] = res.module_bytes
+		built_bytes[res.name] = res.module_bytes
+	}
+	// All three `.Library` modules have zero rebases and pass `module_is_a_library_check`.
+	for lib_name in ([?]string{"store_library", "text_rendering", "drawing"}) {
+		testing.expectf(t, module.count(built_bytes[lib_name], .Rebases) == 0, "Formula library module %s has 0 rebases", lib_name)
+		testing.expectf(t, module_is_a_library_check(lib_name, built_bytes[lib_name]), "Formula library module %s passes library check", lib_name)
+	}
+
+	// Execute Formula-compiled zero-rebase `.Library` module `store_library` on host.
+	if sl_mod, sl_ok := load_module_bytes_on_host("store_library", built_bytes["store_library"], nil); sl_ok {
+		if addr, ok := module.export_address(sl_mod.file, uintptr(raw_data(sl_mod.memory)), 1); ok {
+			triple_fn := cast(proc "c" (v: i64) -> i64)rawptr(addr)
+			testing.expect_value(t, triple_fn(14), i64(42))
+		}
 	}
 
 	// Execute real Formula-compiled `math` exports on the host.

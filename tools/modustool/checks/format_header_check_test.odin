@@ -5,28 +5,28 @@ import "modus:contract/format_header"
 
 @(test)
 format_header_table_of_the_system_has_no_fault :: proc(t: ^testing.T) {
-	testing.expect_value(t, len(format_header_table_problems(format_header.format_identities)), 0)
+	testing.expect_value(t, len(format_header_table_problems(format_header.identities())), 0)
 }
 
 @(test)
 format_header_table_refuses_each_fault :: proc(t: ^testing.T) {
-	rows := format_header.format_identities
+	rows := format_header.identities()
 	rows[.Boot_Image].magic = rows[.Module_File].magic
 	testing.expect_value(t, len(format_header_table_problems(rows)), 1)
 
-	rows = format_header.format_identities
+	rows = format_header.identities()
 	rows[.Boot_Image].magic = "BOTIMAG"
 	testing.expect_value(t, len(format_header_table_problems(rows)), 1)
 
-	rows = format_header.format_identities
+	rows = format_header.identities()
 	rows[.Boot_Image].magic = "BOTIMAGE9"
 	testing.expect_value(t, len(format_header_table_problems(rows)), 1)
 
-	rows = format_header.format_identities
+	rows = format_header.identities()
 	rows[.Boot_Image].version = 0
 	testing.expect_value(t, len(format_header_table_problems(rows)), 1)
 
-	rows = format_header.format_identities
+	rows = format_header.identities()
 	rows[.Boot_Image].name = "boot image"
 	testing.expect_value(t, len(format_header_table_problems(rows)), 1)
 }
@@ -49,7 +49,7 @@ format_magic_declarations_are_found_past_comments :: proc(t: ^testing.T) {
 // comment, another word, a magic of 7 bytes and a name are not.
 @(test)
 format_magic_literals_are_found_in_each_form :: proc(t: ^testing.T) {
-	rows := format_header.format_identities
+	rows := format_header.identities()
 	source := `package p
 // "BOTIMAGE" in a comment
 a := 0x4547414D49544F42

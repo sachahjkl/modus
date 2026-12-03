@@ -13,13 +13,16 @@ import "core:path/filepath"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
+import "core:sync"
+import "core:thread"
 import "core:time"
 import "modustool:foundation"
 
 // Real Modus module compilation with Formula (`formula translate` +
-// `formula:module_image` + `modus:contract/module_file_writer`), producing
-// validated `.module` binaries from real `src/modules/` packages with zero
-// Odin, LLVM, NASM, or `ld.lld` invocations on the Formula path.
+// `formula:module_image` + `modus:contract/module_file_writer` for pure Odin
+// modules, and `formula:elf` `ET_REL` `.o` + `module_objects_link` + `convert`
+// for modules linking C outside sources or custom `.asm` files), producing
+// validated `.module` binaries across every `src/modules/` package.
 
 // Flags for `modustool build --formula-modules` and
 // `modustool build --formula-modules=<comma-list>`.
@@ -29,85 +32,6 @@ BUILD_FORMULA_MODULES_PREFIX :: "--formula-modules="
 // Working folder under `build/formula/` for generated Formula module build
 // programs and their compiled `.module` outputs.
 FORMULA_MODULES_FOLDER :: FORMULA_BUILD_FOLDER + "/modules"
-
-// Curated real `src/modules/` modules verified to translate, compile, pass
-// `module.validate`, and execute cleanly through Formula (covering freestanding
-// libraries, multi-return error records, text slices, function pointer rebases,
-// writable private data, runtime/system assembly bindings, log facts with
-// exact Formula `typeid_of` keys, record streams, single- and multi-import
-// slots, and real `src/modules/system/` boot services and drivers).
-FORMULA_VERIFIED_MODULES :: [?]string {
-	// Core freestanding libraries & demonstrations.
-	"math",
-	"calendar",
-	"calendar_fixed",
-	"calendar_changed",
-	"ghostty_vt",
-	"cryptography",
-	// Inter-module import, multi-import, GUI, and wired record-stream modules.
-	"test_callee",
-	"test_caller",
-	"lonely",
-	"agenda",
-	"imports",
-	"clock",
-	"time_page",
-	"wired_reader",
-	"wired_writer",
-	// Real `src/modules/system/` services (boot services, device drivers, delegated authorities).
-	"entropy",
-	"date",
-	"start_policy",
-	"input",
-	"block",
-	"wiring",
-	"devices",
-	"principals",
-	"collector",
-	"settings",
-	"boot",
-	"usb_hid",
-	"usb_xhci",
-	"tpm",
-	"sound",
-	"assemble",
-	"declaration_eval",
-}
-
-// Subset of `FORMULA_VERIFIED_MODULES` substituted into the main boot image
-// for live QEMU verification (excludes host-only test modules `test_callee`
-// and `test_caller`, and `cryptography` which Odin-built `unlock` imports).
-FORMULA_BOOT_IMAGE_VERIFIED_MODULES :: [?]string {
-	"math",
-	"calendar",
-	"calendar_fixed",
-	"calendar_changed",
-	"ghostty_vt",
-	"lonely",
-	"agenda",
-	"imports",
-	"clock",
-	"time_page",
-	"wired_reader",
-	"wired_writer",
-	"entropy",
-	"date",
-	"start_policy",
-	"input",
-	"block",
-	"wiring",
-	"devices",
-	"principals",
-	"collector",
-	"settings",
-	"boot",
-	"usb_hid",
-	"usb_xhci",
-	"tpm",
-	"sound",
-	"assemble",
-	"declaration_eval",
-}
 
 // Module names selected for Formula compilation during `modustool build`.
 // Empty in default builds so the Odin/LLVM path stays unchanged unless opted in.
@@ -131,15 +55,39 @@ Formula_Module_Result :: struct {
 	odin_time:      time.Duration, // > 0 when measured alongside Formula.
 }
 
-// formula_verified_module_names returns a temporary slice of the curated
-// verified real Modus module names.
+// formula_verified_module_names returns all eligible freestanding Modus module
+// names under `src/modules/` (every system service, library, application,
+// demonstration, and test module).
 formula_verified_module_names :: proc(allocator := context.temp_allocator) -> []string {
-	verified := FORMULA_VERIFIED_MODULES
-	result := make([]string, len(verified), allocator)
-	for name, index in verified {
-		result[index] = name
+	descriptions := foundation.module_descriptions()
+	result := make([dynamic]string, 0, len(descriptions), allocator)
+	for desc in descriptions {
+		if !strings.has_prefix(desc.source, "src/modules/") {
+			continue
+		}
+		if formula_module_eligibility_problem(desc) != "" {
+			continue
+		}
+		append(&result, desc.name)
 	}
-	return result
+	return result[:]
+}
+
+// formula_boot_image_module_names returns all eligible freestanding Modus
+// module names under `src/modules/` that belong in the main boot image.
+formula_boot_image_module_names :: proc(allocator := context.temp_allocator) -> []string {
+	descriptions := foundation.module_descriptions()
+	result := make([dynamic]string, 0, len(descriptions), allocator)
+	for desc in descriptions {
+		if !strings.has_prefix(desc.source, "src/modules/") || !foundation.module_in_boot_image(desc) {
+			continue
+		}
+		if formula_module_eligibility_problem(desc) != "" {
+			continue
+		}
+		append(&result, desc.name)
+	}
+	return result[:]
 }
 
 // formula_modules_selection_parse parses `--formula-modules` (curated verified
@@ -179,6 +127,19 @@ formula_module_selected :: proc(name: string) -> bool {
 	return slice.contains(build_formula_modules, name)
 }
 
+// formula_module_needs_object_link reports whether `desc` links C outside
+// source or custom `.asm` files alongside its Formula-compiled Odin code via
+// `formula:elf` (`ET_REL` `.o`) and `module_objects_link`.
+formula_module_needs_object_link :: proc(desc: foundation.Module_Description) -> bool {
+	if desc.outside_source.folder != "" {
+		return true
+	}
+	if asm_files, ok := foundation.files_with_suffix(desc.source, ".asm"); ok && len(asm_files) > 0 {
+		return true
+	}
+	return false
+}
+
 // formula_module_eligibility_problem checks whether one module description can
 // be compiled through the Formula freestanding module pipeline.
 formula_module_eligibility_problem :: proc(desc: foundation.Module_Description) -> string {
@@ -188,17 +149,8 @@ formula_module_eligibility_problem :: proc(desc: foundation.Module_Description) 
 	if desc.form == .Kernel {
 		return fmt.tprintf("module `%s` is a kernel module; Formula module builds do not compile kernel modules yet", desc.name)
 	}
-	if desc.form == .Library {
-		return fmt.tprintf("module `%s` is a Library module; Formula emits read-only context relocations that library modules forbid", desc.name)
-	}
-	if desc.outside_source.folder != "" {
-		return fmt.tprintf("module `%s` compiles C outside source `%s`; Formula module builds cover Odin modules only", desc.name, desc.outside_source.work)
-	}
 	if !strings.has_prefix(desc.source, "src/") {
 		return fmt.tprintf("module `%s` source `%s` is not under `src/`", desc.name, desc.source)
-	}
-	if asm_files, ok := foundation.files_with_suffix(desc.source, ".asm"); ok && len(asm_files) > 0 {
-		return fmt.tprintf("module `%s` links custom assembly files; Formula module builds do not assemble `.asm` files yet", desc.name)
 	}
 	return ""
 }
@@ -787,6 +739,49 @@ formula_import_bindings_collect :: proc(
 	return bindings[:]
 }
 
+// formula_fact_code_add_source builds the optional `compiler.code_add` snippet
+// that extracts exact Formula `typeid_of(T)` keys for every fact type used by
+// this module.
+@(private = "file")
+formula_fact_code_add_source :: proc(desc: foundation.Module_Description, source_desc: Source_Description) -> string {
+	if len(source_desc.facts) == 0 {
+		return ""
+	}
+	root_dir := strings.trim_right(desc.source, "/")
+	cb := strings.builder_make(context.temp_allocator)
+	ext_pkgs := make([dynamic]string, context.temp_allocator)
+	ext_aliases := make(map[string]string, context.temp_allocator)
+	fact_exprs := make([dynamic]string, 0, len(source_desc.facts), context.temp_allocator)
+	for fact in source_desc.facts {
+		fact_dir := strings.trim_right(filepath.dir(fact.file), "/")
+		if fact_dir == root_dir || fact_dir == "" {
+			append(&fact_exprs, fmt.tprintf("typeid_of(%s)", fact.type_name))
+		} else if imp_path, imp_ok := formula_folder_to_import_path(fact_dir); imp_ok {
+			alias, exists := ext_aliases[imp_path]
+			if !exists {
+				alias = fmt.tprintf("__fm_fact_pkg_%d", len(ext_pkgs))
+				ext_aliases[imp_path] = alias
+				append(&ext_pkgs, imp_path)
+			}
+			append(&fact_exprs, fmt.tprintf("typeid_of(%s.%s)", alias, fact.type_name))
+		} else {
+			append(&fact_exprs, fmt.tprintf("typeid_of(%s)", fact.type_name))
+		}
+	}
+	for imp_path in ext_pkgs {
+		fmt.sbprintf(&cb, "import %s \"%s\"\n", ext_aliases[imp_path], imp_path)
+	}
+	fmt.sbprintf(&cb, "__fm_fact_keys: [%d]typeid = {{", len(fact_exprs))
+	for expr, idx in fact_exprs {
+		if idx > 0 {
+			strings.write_string(&cb, ", ")
+		}
+		strings.write_string(&cb, expr)
+	}
+	strings.write_string(&cb, "}\n")
+	return strings.to_string(cb)
+}
+
 // formula_module_build_source generates the deterministic Formula `#run` build
 // program that compiles `desc` from the translated tree and emits `<name>.module`
 // through `formula:module_image` and `modus:contract/module_file_writer`.
@@ -803,45 +798,7 @@ formula_module_build_source :: proc(
 ) -> (source: string, ok: bool) {
 	rel_source := formula_module_translated_source(desc) or_return
 	target_path := rel_source
-	root_dir := strings.trim_right(desc.source, "/")
-
-	// Build optional `compiler.code_add` snippet that extracts exact Formula
-	// `typeid_of(T)` keys for every fact type used by this module.
-	fact_code_add := ""
-	if len(source_desc.facts) > 0 {
-		cb := strings.builder_make(context.temp_allocator)
-		ext_pkgs := make([dynamic]string, context.temp_allocator)
-		ext_aliases := make(map[string]string, context.temp_allocator)
-		fact_exprs := make([dynamic]string, 0, len(source_desc.facts), context.temp_allocator)
-		for fact in source_desc.facts {
-			fact_dir := strings.trim_right(filepath.dir(fact.file), "/")
-			if fact_dir == root_dir || fact_dir == "" {
-				append(&fact_exprs, fmt.tprintf("typeid_of(%s)", fact.type_name))
-			} else if imp_path, imp_ok := formula_folder_to_import_path(fact_dir); imp_ok {
-				alias, exists := ext_aliases[imp_path]
-				if !exists {
-					alias = fmt.tprintf("__fm_fact_pkg_%d", len(ext_pkgs))
-					ext_aliases[imp_path] = alias
-					append(&ext_pkgs, imp_path)
-				}
-				append(&fact_exprs, fmt.tprintf("typeid_of(%s.%s)", alias, fact.type_name))
-			} else {
-				append(&fact_exprs, fmt.tprintf("typeid_of(%s)", fact.type_name))
-			}
-		}
-		for imp_path in ext_pkgs {
-			fmt.sbprintf(&cb, "import %s \"%s\"\n", ext_aliases[imp_path], imp_path)
-		}
-		fmt.sbprintf(&cb, "__fm_fact_keys: [%d]typeid = {{", len(fact_exprs))
-		for expr, idx in fact_exprs {
-			if idx > 0 {
-				strings.write_string(&cb, ", ")
-			}
-			strings.write_string(&cb, expr)
-		}
-		strings.write_string(&cb, "}\n")
-		fact_code_add = strings.to_string(cb)
-	}
+	fact_code_add := formula_fact_code_add_source(desc, source_desc)
 
 	b := strings.builder_make(allocator)
 	strings.write_string(&b, "module build\n\n")
@@ -1525,6 +1482,537 @@ formula_module_code_end :: proc(module_file: []u8) -> u64 {
 	return code_end
 }
 
+// formula_facts_filter_shadowed keeps every fact declared in `root_folder` and
+// drops support-package facts whose record name collides with an own-module
+// fact having a different layout (for example `compositor` declares its own
+// `Surface_Not_Mapped` and never calls client-side `display.Surface_Not_Mapped`).
+@(private)
+formula_facts_filter_shadowed :: proc(root_folder: string, facts: []Fact_Description, allocator := context.temp_allocator) -> []Fact_Description {
+	root_clean := strings.trim_right(root_folder, "/")
+	own_records := make(map[string]Record_Description, context.temp_allocator)
+	for fact in facts {
+		if strings.trim_right(filepath.dir(fact.file), "/") == root_clean {
+			own_records[fact.record.name] = fact.record
+		}
+	}
+	if len(own_records) == 0 {
+		return facts
+	}
+	kept := make([dynamic]Fact_Description, 0, len(facts), allocator)
+	for fact in facts {
+		if strings.trim_right(filepath.dir(fact.file), "/") == root_clean {
+			append(&kept, fact)
+			continue
+		}
+		if own, shadowed := own_records[fact.record.name]; shadowed && !record_descriptions_equal(own, fact.record) {
+			continue
+		}
+		append(&kept, fact)
+	}
+	return kept[:]
+}
+
+// One global data symbol to append to an ELF64 `ET_REL` object emitted by
+// `formula:elf` so `convert` locates `modus_own_hash` and record stream places.
+@(private = "file")
+Formula_Elf_Data_Symbol :: struct {
+	name:   string,
+	offset: u64,
+	size:   u64,
+}
+
+// formula_elf_object_prepare_for_shared_link adapts an `ET_REL` ELF64 object
+// emitted by `formula:elf` for `ld.lld -shared -z relro`:
+//   1. When `.rela.rodata` is present, renames `.rodata` to `.data.rel.ro` with
+//      `SHF_WRITE` so `ld.lld -shared -z relro` emits `R_X86_64_RELATIVE`
+//      rebases inside `PT_GNU_RELRO` instead of rejecting `R_X86_64_64` in a
+//      read-only section.
+//   2. Renames `SHN_UNDEF` foreign symbols whose Odin source identifier differs
+//      from their `@(link_name = "...")` alias (e.g. `module_process_fonts_open`
+//      -> `process_fonts_open`) so `ld.lld` and `convert` bind Modus import slots.
+//   3. Appends `STB_GLOBAL STT_OBJECT` data symbols (`modus_own_hash`, record
+//      stream globals) to `.symtab` / `.strtab` without shifting any existing
+//      section or symbol index.
+@(private = "file")
+formula_elf_object_prepare_for_shared_link :: proc(
+	object_bytes: []u8,
+	extras: []Formula_Elf_Data_Symbol,
+	undef_renames: map[string]string = nil,
+	allocator := context.temp_allocator,
+) -> (patched: []u8, ok: bool) {
+	if len(object_bytes) < size_of(Elf_Header) {
+		return nil, false
+	}
+	header: Elf_Header
+	mem.copy(&header, raw_data(object_bytes), size_of(header))
+	if header.magic != ELF_MAGIC || header.type != ELF_TYPE_RELOCATABLE || header.section_header_size != size_of(Elf_Section_Header) {
+		return nil, false
+	}
+	sh_count := int(header.section_header_count)
+	sh_off := int(header.section_header_offset)
+	if sh_count == 0 || sh_off + sh_count * size_of(Elf_Section_Header) > len(object_bytes) {
+		return nil, false
+	}
+	sections := make([]Elf_Section_Header, sh_count, context.temp_allocator)
+	mem.copy(raw_data(sections), raw_data(object_bytes[sh_off:]), sh_count * size_of(Elf_Section_Header))
+
+	if int(header.section_name_section_index) >= sh_count {
+		return nil, false
+	}
+	shstr_shndx := int(header.section_name_section_index)
+	shstr_sec := sections[shstr_shndx]
+	if int(shstr_sec.offset + shstr_sec.size) > len(object_bytes) {
+		return nil, false
+	}
+	shstrtab := object_bytes[shstr_sec.offset:shstr_sec.offset + shstr_sec.size]
+
+	rodata_shndx := -1
+	has_rela_rodata := false
+	data_shndx := -1
+	symtab_shndx := -1
+	strtab_shndx := -1
+	for sec, idx in sections {
+		name := text_until_zero(shstrtab, u64(sec.name))
+		switch name {
+		case ".rodata":
+			rodata_shndx = idx
+		case ".rela.rodata":
+			has_rela_rodata = sec.size > 0
+		case ".data":
+			data_shndx = idx
+		case ".symtab":
+			symtab_shndx = idx
+		case ".strtab":
+			strtab_shndx = idx
+		}
+	}
+	if len(extras) > 0 && (data_shndx < 0 || symtab_shndx < 0 || strtab_shndx < 0) {
+		return nil, false
+	}
+	needs_sym_patch := len(extras) > 0 || (len(undef_renames) > 0 && symtab_shndx >= 0 && strtab_shndx >= 0)
+	if !needs_sym_patch && !(rodata_shndx >= 0 && has_rela_rodata) {
+		return slice.clone(object_bytes, allocator), true
+	}
+
+	out := make([dynamic]u8, 0, len(object_bytes) + 4096 + len(extras) * 64 + sh_count * size_of(Elf_Section_Header), allocator)
+	append(&out, ..object_bytes)
+
+	// Rename relocated `.rodata` to `.data.rel.ro` with `SHF_WRITE` for `-shared -z relro`.
+	if rodata_shndx >= 0 && has_rela_rodata {
+		new_shstr_off := len(out)
+		append(&out, ..shstrtab)
+		relro_name_off := u32(len(out) - new_shstr_off)
+		relro_name := ".data.rel.ro"
+		append(&out, ..transmute([]u8)relro_name)
+		append(&out, 0)
+		sections[shstr_shndx].offset = u64(new_shstr_off)
+		sections[shstr_shndx].size = u64(len(out) - new_shstr_off)
+		sections[rodata_shndx].name = relro_name_off
+		sections[rodata_shndx].flags |= ELF_SECTION_FLAG_WRITE
+	}
+
+	if needs_sym_patch {
+		sym_sec := sections[symtab_shndx]
+		str_sec := sections[strtab_shndx]
+		if int(sym_sec.offset + sym_sec.size) > len(object_bytes) || int(str_sec.offset + str_sec.size) > len(object_bytes) {
+			return nil, false
+		}
+		old_strtab := object_bytes[str_sec.offset:str_sec.offset + str_sec.size]
+		old_symtab := object_bytes[sym_sec.offset:sym_sec.offset + sym_sec.size]
+
+		// Append extended `.strtab`.
+		new_strtab_off := len(out)
+		append(&out, ..old_strtab)
+		extra_name_offsets := make([]u32, len(extras), context.temp_allocator)
+		for extra, i in extras {
+			extra_name_offsets[i] = u32(len(out) - new_strtab_off)
+			append(&out, ..transmute([]u8)extra.name)
+			append(&out, 0)
+		}
+
+		// Copy existing `.symtab`, rewriting any `SHN_UNDEF` symbol whose Odin
+		// source name has a `@(link_name)` alias in `undef_renames`.
+		existing_sym_count := len(old_symtab) / size_of(Elf_Symbol)
+		rewritten_syms := make([]Elf_Symbol, existing_sym_count, context.temp_allocator)
+		if existing_sym_count > 0 {
+			mem.copy(raw_data(rewritten_syms), raw_data(old_symtab), existing_sym_count * size_of(Elf_Symbol))
+		}
+		if len(undef_renames) > 0 {
+			for &sym in rewritten_syms {
+				if sym.section_index != ELF_SECTION_INDEX_UNDEFINED || u64(sym.name) >= u64(len(old_strtab)) {
+					continue
+				}
+				orig_name := text_until_zero(old_strtab, u64(sym.name))
+				if target_name, renamed := undef_renames[orig_name]; renamed {
+					sym.name = u32(len(out) - new_strtab_off)
+					append(&out, ..transmute([]u8)target_name)
+					append(&out, 0)
+				}
+			}
+		}
+		new_strtab_size := len(out) - new_strtab_off
+
+		// Align to 8 bytes and append extended `.symtab`.
+		for len(out) % 8 != 0 {
+			append(&out, 0)
+		}
+		new_symtab_off := len(out)
+		if existing_sym_count > 0 {
+			symtab_bytes := ([^]u8)(raw_data(rewritten_syms))[:existing_sym_count * size_of(Elf_Symbol)]
+			append(&out, ..symtab_bytes)
+		}
+		for extra, i in extras {
+			sym := Elf_Symbol{
+				name          = extra_name_offsets[i],
+				info          = u8((ELF_SYMBOL_BINDING_GLOBAL << 4) | ELF_SYMBOL_OBJECT),
+				other         = 0,
+				section_index = u16(data_shndx),
+				value         = extra.offset,
+				size          = extra.size,
+			}
+			sym_bytes := transmute([size_of(Elf_Symbol)]u8)sym
+			append(&out, ..sym_bytes[:])
+		}
+		new_symtab_size := len(out) - new_symtab_off
+
+		sections[symtab_shndx].offset = u64(new_symtab_off)
+		sections[symtab_shndx].size = u64(new_symtab_size)
+		sections[strtab_shndx].offset = u64(new_strtab_off)
+		sections[strtab_shndx].size = u64(new_strtab_size)
+	}
+
+	for len(out) % 8 != 0 {
+		append(&out, 0)
+	}
+	new_sh_off := len(out)
+	sh_bytes := ([^]u8)(raw_data(sections))[:sh_count * size_of(Elf_Section_Header)]
+	append(&out, ..sh_bytes)
+
+	header.section_header_offset = u64(new_sh_off)
+	mem.copy(raw_data(out[:]), &header, size_of(header))
+	return out[:], true
+}
+
+// formula_module_object_build_source generates a Formula `#run` program that
+// compiles `desc` to an `ET_REL` ELF64 object via `formula:elf` (`write_object`)
+// and writes `<name>.meta.txt` and `<name>.procs.txt` so `module_objects_link`
+// and `convert` can link Formula code with C outside sources or `.asm` files.
+@(private)
+formula_module_object_build_source :: proc(
+	desc: foundation.Module_Description,
+	source_desc: Source_Description,
+	allocator := context.temp_allocator,
+) -> (source: string, ok: bool) {
+	rel_source := formula_module_translated_source(desc) or_return
+	fact_code_add := formula_fact_code_add_source(desc, source_desc)
+
+	b := strings.builder_make(allocator)
+	strings.write_string(&b, "module build\n\n")
+	strings.write_string(&b, "import \"base:compiler\"\n")
+	strings.write_string(&b, "import \"formula:elf\"\n\n")
+	strings.write_string(&b, "#run build()\n\n")
+	strings.write_string(&b, `read_u64_le :: proc(buf: []u8, offset: int) -> u64 {
+	return u64(buf[offset + 0]) |
+		(u64(buf[offset + 1]) << 8) |
+		(u64(buf[offset + 2]) << 16) |
+		(u64(buf[offset + 3]) << 24) |
+		(u64(buf[offset + 4]) << 32) |
+		(u64(buf[offset + 5]) << 40) |
+		(u64(buf[offset + 6]) << 48) |
+		(u64(buf[offset + 7]) << 56)
+}
+
+formula_fact_key_mix :: proc(raw: u64) -> u64 {
+	k := raw
+	k = (k ~ (k >> 30)) * 0xbf58476d1ce4e5b9
+	k = (k ~ (k >> 27)) * 0x94d049bb133111eb
+	return k ~ (k >> 31)
+}
+
+buf_put :: proc(buf: []u8, pos: ^int, text: string) {
+	for i in 0 ..< len(text) {
+		if pos^ < len(buf) {
+			buf[pos^] = text[i]
+			pos^ += 1
+		}
+	}
+}
+
+buf_put_u64 :: proc(buf: []u8, pos: ^int, value: u64) {
+	if value == 0 {
+		buf_put(buf, pos, "0")
+		return
+	}
+	n := value
+	digits: [32]u8
+	count := 0
+	for n > 0 {
+		digits[count] = u8(48 + (n % 10))
+		count += 1
+		n /= 10
+	}
+	for i := count - 1; i >= 0; i -= 1 {
+		if pos^ < len(buf) {
+			buf[pos^] = digits[i]
+			pos^ += 1
+		}
+	}
+}
+
+build :: proc() {
+	w := compiler.workspace_create()
+`)
+	if fact_code_add != "" {
+		strings.write_string(&b, "\tassert(compiler.code_add(w, ")
+		formula_string_literal_write(&b, fact_code_add)
+		strings.write_string(&b, "))\n")
+	}
+	strings.write_string(&b, "\tassert(compiler.workspace_compile(w, ")
+	formula_string_literal_write(&b, rel_source)
+	strings.write_string(&b, "))\n\tassert(elf.write_object(w, ")
+	formula_string_literal_write(&b, strings.concatenate({desc.name, ".o"}, context.temp_allocator))
+	strings.write_string(&b, `))
+	raw_image := compiler.output_image(w)
+	data_start := compiler.output_data_start(w)
+
+	meta_buf := compiler.bytes_new(max(4096, 65536))
+	meta_pos := 0
+	own_hash_pos := compiler.global_place(w, "own_hash")
+	if own_hash_pos >= data_start {
+		buf_put(meta_buf, &meta_pos, "own_hash ")
+		buf_put_u64(meta_buf, &meta_pos, u64(own_hash_pos - data_start))
+		buf_put(meta_buf, &meta_pos, "\n")
+	}
+`)
+	if len(source_desc.facts) > 0 {
+		strings.write_string(&b, "\tkeys_pos := compiler.global_place(w, \"__fm_fact_keys\")\n")
+		strings.write_string(&b, "\tif own_hash_pos >= 0 && keys_pos >= 0 {\n")
+		fmt.sbprintf(&b, "\t\tfor f_idx in 0 ..< %d {{\n", len(source_desc.facts))
+		strings.write_string(&b, "\t\t\tkey := formula_fact_key_mix(read_u64_le(raw_image, keys_pos + f_idx * 8))\n")
+		strings.write_string(&b, "\t\t\tassert(key != 0)\n")
+		strings.write_string(&b, "\t\t\tbuf_put(meta_buf, &meta_pos, \"fact \")\n")
+		strings.write_string(&b, "\t\t\tbuf_put_u64(meta_buf, &meta_pos, u64(f_idx))\n")
+		strings.write_string(&b, "\t\t\tbuf_put(meta_buf, &meta_pos, \" \")\n")
+		strings.write_string(&b, "\t\t\tbuf_put_u64(meta_buf, &meta_pos, key)\n")
+		strings.write_string(&b, "\t\t\tbuf_put(meta_buf, &meta_pos, \"\\n\")\n")
+		strings.write_string(&b, "\t\t}\n")
+		strings.write_string(&b, "\t}\n")
+	}
+	for item, idx in source_desc.record_outputs {
+		fmt.sbprintf(&b, "\trec_out_%d := compiler.global_place(w, ", idx)
+		formula_string_literal_write(&b, item.name)
+		strings.write_string(&b, ")\n")
+		fmt.sbprintf(&b, "\tif rec_out_%d >= data_start {{\n", idx)
+		strings.write_string(&b, "\t\tbuf_put(meta_buf, &meta_pos, \"rec_out ")
+		strings.write_string(&b, item.package_name)
+		strings.write_string(&b, ".")
+		strings.write_string(&b, item.name)
+		strings.write_string(&b, " \")\n")
+		fmt.sbprintf(&b, "\t\tbuf_put_u64(meta_buf, &meta_pos, u64(rec_out_%d - data_start))\n", idx)
+		strings.write_string(&b, "\t\tbuf_put(meta_buf, &meta_pos, \"\\n\")\n\t}\n")
+	}
+	for item, idx in source_desc.record_inputs {
+		fmt.sbprintf(&b, "\trec_in_%d := compiler.global_place(w, ", idx)
+		formula_string_literal_write(&b, item.name)
+		strings.write_string(&b, ")\n")
+		fmt.sbprintf(&b, "\tif rec_in_%d >= data_start {{\n", idx)
+		strings.write_string(&b, "\t\tbuf_put(meta_buf, &meta_pos, \"rec_in ")
+		strings.write_string(&b, item.package_name)
+		strings.write_string(&b, ".")
+		strings.write_string(&b, item.name)
+		strings.write_string(&b, " \")\n")
+		fmt.sbprintf(&b, "\t\tbuf_put_u64(meta_buf, &meta_pos, u64(rec_in_%d - data_start))\n", idx)
+		strings.write_string(&b, "\t\tbuf_put(meta_buf, &meta_pos, \"\\n\")\n\t}\n")
+	}
+	strings.write_string(&b, "\tassert(compiler.output_write(")
+	formula_string_literal_write(&b, strings.concatenate({desc.name, ".meta.txt"}, context.temp_allocator))
+	strings.write_string(&b, `, meta_buf[:meta_pos], false))
+
+	proc_count := compiler.procedure_count(w)
+	procs_buf := compiler.bytes_new(max(4096, proc_count * 128))
+	procs_pos := 0
+	for p_idx in 0 ..< proc_count {
+		p_start := compiler.procedure_start(w, p_idx)
+		p_size := compiler.procedure_size(w, p_idx)
+		p_name := compiler.procedure_name(w, p_idx)
+		if p_size > 0 && len(p_name) > 0 {
+			buf_put_u64(procs_buf, &procs_pos, u64(p_start))
+			buf_put(procs_buf, &procs_pos, " ")
+			buf_put_u64(procs_buf, &procs_pos, u64(p_size))
+			buf_put(procs_buf, &procs_pos, " ")
+			buf_put(procs_buf, &procs_pos, p_name)
+			buf_put(procs_buf, &procs_pos, "\n")
+		}
+	}
+	assert(compiler.output_write(`)
+	formula_string_literal_write(&b, strings.concatenate({desc.name, ".procs.txt"}, context.temp_allocator))
+	strings.write_string(&b, `, procs_buf[:procs_pos], false))
+}
+`)
+	return strings.to_string(b), true
+}
+
+// formula_module_build_object_linked compiles a Modus module that combines
+// Formula-compiled Odin code (`formula:elf` `ET_REL` `.o`) with C outside
+// sources (`chibicc`, `doomgeneric`) or custom `.asm` files via `nasm`,
+// `clang`, `module_objects_link`, and `convert`.
+@(private = "file")
+formula_module_build_object_linked :: proc(
+	toolchain: Formula_Toolchain,
+	desc: foundation.Module_Description,
+	source_desc: ^Source_Description,
+	sources: []Fact_Source,
+	imports: []Import_File,
+	import_overrides: map[string][]u8,
+	foreign_symbols: map[string][dynamic]string,
+	release: bool,
+	allocator: mem.Allocator,
+) -> (result: Formula_Module_Result, ok: bool) {
+	out_folder := formula_module_folder(desc.name)
+	objects_folder := foundation.join(out_folder, "/objects")
+	foundation.reset_folder(out_folder) or_return
+	foundation.reset_folder(objects_folder) or_return
+
+	build_source := formula_module_object_build_source(desc, source_desc^) or_return
+	build_file := formula_module_build_file(desc.name)
+	if err := os.write_entire_file(build_file, build_source); err != nil {
+		fmt.eprintfln("modustool: cannot write %s: %v", build_file, err)
+		return {}, false
+	}
+
+	started := time.tick_now()
+	foundation.run(formula_module_compile_command(toolchain, desc.name, release, desc.defines)) or_return
+
+	// Parse metadata emitted by Formula (`own_hash`, Formula fact keys, record streams).
+	meta_path := foundation.join(out_folder, "/", desc.name, ".meta.txt")
+	meta_bytes := foundation.read_file(meta_path) or_return
+	extra_syms := make([dynamic]Formula_Elf_Data_Symbol, context.temp_allocator)
+	has_own_hash := false
+	rest := string(meta_bytes)
+	for line in strings.split_lines_iterator(&rest) {
+		if line == "" {
+			continue
+		}
+		parts := strings.fields(line, context.temp_allocator)
+		if len(parts) < 2 {
+			continue
+		}
+		switch parts[0] {
+		case "own_hash":
+			if off, parsed := strconv.parse_u64(parts[1]); parsed {
+				append(&extra_syms, Formula_Elf_Data_Symbol{
+					name   = module.OWN_HASH_PLACE_SYMBOL,
+					offset = off,
+					size   = module.HASH_SIZE,
+				})
+				has_own_hash = true
+			}
+		case "fact":
+			if len(parts) == 3 {
+				f_idx, i_ok := strconv.parse_int(parts[1])
+				f_key, k_ok := strconv.parse_u64(parts[2])
+				if i_ok && k_ok && f_idx >= 0 && f_idx < len(source_desc.facts) {
+					source_desc.facts[f_idx].key = f_key
+				}
+			}
+		case "rec_out", "rec_in":
+			if len(parts) == 3 {
+				if off, parsed := strconv.parse_u64(parts[2]); parsed {
+					append(&extra_syms, Formula_Elf_Data_Symbol{
+						name   = strings.clone(parts[1], context.temp_allocator),
+						offset = off,
+						size   = module.RECORD_STREAM_PLACE_SIZE,
+					})
+				}
+			}
+		}
+	}
+	if !has_own_hash {
+		source_desc.facts = nil
+	} else if len(source_desc.facts) > 1 {
+		slice.sort_by(source_desc.facts, proc(a, b: Fact_Description) -> bool {
+			return a.key < b.key
+		})
+	}
+
+	undef_renames := make(map[string]string, context.temp_allocator)
+	for link_name, aliases in foreign_symbols {
+		for alias in aliases {
+			undef_renames[alias] = link_name
+		}
+	}
+	raw_obj_path := foundation.join(out_folder, "/", desc.name, ".o")
+	raw_obj := foundation.read_file(raw_obj_path) or_return
+	patched_obj, patch_ok := formula_elf_object_prepare_for_shared_link(raw_obj, extra_syms[:], undef_renames)
+	if !patch_ok {
+		fmt.eprintfln("modustool: Formula module %s: cannot patch data symbols into %s", desc.name, raw_obj_path)
+		return {}, false
+	}
+	obj_in_objects := foundation.join(objects_folder, "/", desc.name, ".o")
+	if err := os.write_entire_file(obj_in_objects, patched_obj); err != nil {
+		fmt.eprintfln("modustool: cannot write %s: %v", obj_in_objects, err)
+		return {}, false
+	}
+
+	// Assemble runtime, system library, and module `.asm` files.
+	assembly := module_assembly_files(desc) or_return
+	for asm_src in assembly {
+		asm_name := asm_src[strings.last_index(asm_src, "/") + 1:]
+		foundation.run({"nasm", "-f", "elf64", "-o", foundation.join(objects_folder, "/", asm_name, ".o"), asm_src}) or_return
+	}
+
+	// Compile C outside-source files when present (`chibicc`, `doomgeneric`).
+	if desc.outside_source.folder != "" {
+		c_commands := outside_source_c_commands(desc.outside_source, foundation.join("the module ", desc.name), objects_folder) or_return
+		for command in c_commands {
+			foundation.run(command) or_return
+		}
+	}
+
+	export_names := make([dynamic]string, 0, len(source_desc.exports), context.temp_allocator)
+	for exp in source_desc.exports {
+		append(&export_names, exp.name)
+	}
+	linked_path := foundation.join(out_folder, "/linked.elf")
+	module_objects_link(out_folder, objects_folder, export_names[:], linked_path) or_return
+
+	source_desc.budget.has_entry = desc.form == .Process || description_has_entry(source_desc^)
+	if source_desc.budget.has_entry || source_desc.budget.stated {
+		source_desc.budget.import_costs = formula_floor_import_costs(desc, import_overrides) or_return
+		source_desc.budget.start_objects = start_objects_of_sources(desc.source, sources) or_return
+		source_desc.budget.children = formula_floor_children_of(desc, import_overrides) or_return
+		source_desc.budget.start_budgets = start_budgets_of_sources(desc.source, sources) or_return
+		source_desc.budget.wiring_derived = floor_wiring_derived(desc.name, desc.source, sources) or_return
+	}
+
+	linked_elf := foundation.read_file(linked_path) or_return
+	built := convert(desc.name, linked_elf, source_desc^, imports) or_return
+	defer delete(built)
+	elapsed := time.tick_since(started)
+
+	if validation_error := module.validate(built); validation_error != .None {
+		fmt.eprintfln("modustool: Formula object-linked module %s failed module.validate: %v", desc.name, validation_error)
+		return {}, false
+	}
+	if int(module.count(built, .Exports)) != len(source_desc.exports) + 1 {
+		fmt.eprintfln("modustool: Formula object-linked module %s has %d exports, expected %d", desc.name, int(module.count(built, .Exports)) - 1, len(source_desc.exports))
+		return {}, false
+	}
+	output_path := formula_module_output_file(desc.name)
+	_ = os.write_entire_file(output_path, built)
+
+	procs: []Debug_Procedure
+	if procs_bytes, read_ok := foundation.read_file(formula_module_procs_file(desc.name)); read_ok {
+		procs = formula_module_procs_parse(string(procs_bytes), formula_module_code_end(built), allocator)
+	}
+	return Formula_Module_Result{
+		name         = strings.clone(desc.name, allocator),
+		module_bytes = slice.clone(built, allocator),
+		procedures   = procs,
+		compile_time = elapsed,
+	}, true
+}
+
 // formula_module_build_to_bytes compiles one real Modus module from `src/modules/`
 // with Formula (`formula --release`, `formula:module_image`, and Modus's own
 // translated `modus:contract/module_file_writer`), returning caller-owned
@@ -1560,7 +2048,7 @@ formula_module_build_to_bytes :: proc(
 	// log facts, record streams, start objects, start budgets, and wiring flags.
 	sources := formula_module_sources_collect(desc.source) or_return
 	export_symbols, foreign_symbols := formula_symbol_maps_collect(desc.source, sources) or_return
-	facts := facts_of_sources(sources) or_return
+	facts := formula_facts_filter_shadowed(desc.source, facts_of_sources(sources) or_return)
 	facts_merge(&source_desc, facts) or_return
 	outputs, inputs := record_streams_of_sources(desc.source, sources) or_return
 	record_streams_merge(&source_desc, outputs, inputs) or_return
@@ -1578,6 +2066,10 @@ formula_module_build_to_bytes :: proc(
 		import_bytes := foundation.read_file(foundation.module_import_path(import_name)) or_return
 		append(&imports, Import_File{name = import_name, file = import_bytes})
 	}
+	if formula_module_needs_object_link(desc) {
+		return formula_module_build_object_linked(toolchain, desc, &source_desc, sources, imports[:], import_overrides, foreign_symbols, release, allocator)
+	}
+
 	bindings := formula_import_bindings_collect(imports[:], foreign_symbols)
 
 	has_floor := desc.form == .Process || description_has_entry(source_desc) || source_desc.budget.stated
@@ -1643,6 +2135,175 @@ formula_module_build_to_bytes :: proc(
 		procedures   = procs,
 		compile_time = elapsed,
 	}, true
+}
+
+// formula_modules_build_parallel compiles `names` in topological dependency
+// waves (respecting both `imports` and `children` edges within `names`) across
+// up to `workers` OS threads. Each wave reads only the immutable results of
+// earlier waves, avoiding shared map mutation while ensuring every importer
+// binds the Formula-compiled dependency hashes and child floors.
+formula_modules_build_parallel :: proc(
+	toolchain: Formula_Toolchain,
+	names: []string,
+	workers := 0,
+	release := true,
+	allocator := context.allocator,
+) -> (results: []Formula_Module_Result, ok: bool) {
+	if len(names) == 0 {
+		return nil, true
+	}
+	if !os.is_dir(FORMULA_MODUS_TREE_FOLDER + "/modules") {
+		formula_boot_prepare(toolchain) or_return
+	}
+
+	descs := make([]foundation.Module_Description, len(names), context.temp_allocator)
+	index_of := make(map[string]int, len(names), context.temp_allocator)
+	for name, i in names {
+		desc, found := formula_module_description_find(name)
+		if !found {
+			fmt.eprintfln("modustool: Formula parallel build: unknown module %s", name)
+			return nil, false
+		}
+		descs[i] = desc
+		index_of[name] = i
+	}
+
+	out := make([]Formula_Module_Result, len(names), allocator)
+	done := make([]bool, len(names), context.temp_allocator)
+	built_map := make(map[string][]u8, len(names), context.temp_allocator)
+	remaining := len(names)
+
+	Wave_Context :: struct {
+		toolchain:        Formula_Toolchain,
+		descs:            []foundation.Module_Description,
+		wave_indices:     []int,
+		import_overrides: map[string][]u8,
+		release:          bool,
+		allocator:        mem.Allocator,
+		out:              []Formula_Module_Result,
+		succeeded:        []bool,
+		cursor:           int,
+	}
+
+	wave_worker :: proc(t: ^thread.Thread) {
+		ctx := (^Wave_Context)(t.data)
+		for {
+			slot := sync.atomic_add(&ctx.cursor, 1)
+			if slot >= len(ctx.wave_indices) {
+				break
+			}
+			free_all(context.temp_allocator)
+			mod_idx := ctx.wave_indices[slot]
+			res, built_ok := formula_module_build_to_bytes(
+				ctx.toolchain,
+				ctx.descs[mod_idx],
+				ctx.import_overrides,
+				release = ctx.release,
+				allocator = ctx.allocator,
+			)
+			ctx.out[mod_idx] = res
+			ctx.succeeded[slot] = built_ok
+		}
+	}
+
+	effective_workers := workers
+	if effective_workers <= 0 {
+		effective_workers = foundation.test_processors_of(os.get_processor_core_count(), os.get_env("NIX_BUILD_CORES", context.temp_allocator))
+	}
+	effective_workers = max(effective_workers, 1)
+	for remaining > 0 {
+		wave := make([dynamic]int, 0, remaining, context.temp_allocator)
+		for i in 0 ..< len(names) {
+			if done[i] {
+				continue
+			}
+			ready := true
+			for imp in descs[i].imports {
+				if dep_idx, in_set := index_of[imp]; in_set && !done[dep_idx] {
+					ready = false
+					break
+				}
+			}
+			if ready {
+				for child in descs[i].children {
+					if dep_idx, in_set := index_of[child]; in_set && !done[dep_idx] {
+						ready = false
+						break
+					}
+				}
+			}
+			if ready {
+				append(&wave, i)
+			}
+		}
+		if len(wave) == 0 {
+			fmt.eprintln("modustool: Formula parallel build: cyclic module dependency in selection")
+			return nil, false
+		}
+
+		succeeded := make([]bool, len(wave), context.temp_allocator)
+		ctx := Wave_Context{
+			toolchain        = toolchain,
+			descs            = descs,
+			wave_indices     = wave[:],
+			import_overrides = built_map,
+			release          = release,
+			allocator        = allocator,
+			out              = out,
+			succeeded        = succeeded,
+			cursor           = 0,
+		}
+
+		worker_count := min(effective_workers, len(wave))
+		if worker_count <= 1 {
+			for mod_idx, slot in wave {
+				res, built_ok := formula_module_build_to_bytes(toolchain, descs[mod_idx], built_map, release = release, allocator = allocator)
+				out[mod_idx] = res
+				succeeded[slot] = built_ok
+			}
+		} else {
+			threads := make([]^thread.Thread, worker_count, context.temp_allocator)
+			for w_idx in 0 ..< worker_count {
+				threads[w_idx] = thread.create(wave_worker)
+				threads[w_idx].data = &ctx
+				thread.start(threads[w_idx])
+			}
+			for w_idx in 0 ..< worker_count {
+				thread.join(threads[w_idx])
+				thread.destroy(threads[w_idx])
+			}
+		}
+
+		wave_ok := true
+		for mod_idx, slot in wave {
+			if !succeeded[slot] {
+				fmt.eprintfln("modustool: Formula parallel build: failed to compile %s", names[mod_idx])
+				wave_ok = false
+			} else {
+				done[mod_idx] = true
+				built_map[names[mod_idx]] = out[mod_idx].module_bytes
+				remaining -= 1
+			}
+		}
+		if !wave_ok {
+			for i in 0 ..< len(out) {
+				if len(out[i].module_bytes) > 0 {
+					delete(out[i].module_bytes, allocator)
+				}
+				if out[i].name != "" {
+					delete(out[i].name, allocator)
+				}
+				for p in out[i].procedures {
+					delete(p.name, allocator)
+				}
+				delete(out[i].procedures, allocator)
+			}
+			delete(out, allocator)
+			return nil, false
+		}
+	}
+
+	return out, true
 }
 
 // formula_module_debug_object_write encodes a valid Modus `.debug` object for a

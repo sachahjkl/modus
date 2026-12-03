@@ -9,7 +9,7 @@ import "modus:contract/format_header"
 import "modustool:foundation"
 
 // The check of the format headers (src/md/data/format_headers.md, "The
-// check"). One table, format_header.format_identities, holds the magic and
+// check"). One table, format_header.identities(), holds the magic and
 // the version of each binary format of the system that crosses time or
 // machines. The check refuses two rows with one magic, a magic that is not
 // 8 bytes, a version 0 and a name with no article; then it reads each
@@ -234,7 +234,8 @@ format_magic_declaration_foreign :: proc(declaration: Format_Magic_Declaration) 
 
 // format_header_check runs the check on the table and on the sources.
 format_header_check :: proc() -> bool {
-	problems := format_header_table_problems(format_header.format_identities)
+	rows := format_header.identities()
+	problems := format_header_table_problems(rows)
 	for problem in problems {
 		fmt.eprintfln("modustool: %s: %s", FORMAT_HEADER_PACKAGE_FOLDER, problem)
 	}
@@ -266,7 +267,7 @@ format_header_check :: proc() -> bool {
 			fmt.eprintfln("modustool: %s:%d: the constant %s is a magic outside the table of the format headers: give its format a row in %s, and read its header with format_header.header_read", declaration.file, declaration.line, declaration.name, FORMAT_HEADER_PACKAGE_FOLDER)
 			refused += 1
 		}
-		for literal in format_magic_literals_of_source(file, source, format_header.format_identities) {
+		for literal in format_magic_literals_of_source(file, source, rows) {
 			fmt.eprintfln("modustool: %s:%d: a literal holds the magic of the format %v outside %s: read and write it with format_header.header_read and format_header.header_write (%s)", literal.file, literal.line, literal.format, FORMAT_HEADER_PACKAGE_FOLDER, literal.literal)
 			refused += 1
 		}

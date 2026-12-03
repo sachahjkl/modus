@@ -13,6 +13,10 @@ formula_modules_scenario_steps_cover_real_modules :: proc(t: ^testing.T) {
 	testing.expect(t, len(steps) >= 60, "scenario covers boot, system services, multi-import modules, console modules, and shutdown")
 
 	has_boot_verified := false
+	has_compositor := false
+	has_terminal := false
+	has_settings := false
+	has_disk_processes := false
 	has_devices := false
 	has_principals := false
 	has_block := false
@@ -23,7 +27,10 @@ formula_modules_scenario_steps_cover_real_modules :: proc(t: ^testing.T) {
 	has_wired_writer := false
 	has_wired_reader := false
 	has_agenda_replace := false
+	has_imports_launch := false
 	has_clock_launch := false
+	has_notes_launch := false
+	has_files_launch := false
 	has_math_isolate := false
 	has_math_roman := false
 	has_math_error := false
@@ -36,6 +43,14 @@ formula_modules_scenario_steps_cover_real_modules :: proc(t: ^testing.T) {
 		switch {
 		case step.kind == .Wait && step.text == "boot program: the kernel and each module and resource have the hash of the system description":
 			has_boot_verified = true
+		case step.kind == .Wait && step.text == "compositor: first frame":
+			has_compositor = true
+		case step.kind == .Wait && step.text == "terminal: ok, console writes in a ring of ":
+			has_terminal = true
+		case step.kind == .Wait && step.text == "settings: the boot pass: no settings kept: the defaults: ":
+			has_settings = true
+		case step.kind == .Wait && step.text == "disk_processes: ready":
+			has_disk_processes = true
 		case step.kind == .Wait && step.text == "devices: ready, known identities ":
 			has_devices = true
 		case step.kind == .Wait && step.text == "principals: ready with ":
@@ -56,8 +71,14 @@ formula_modules_scenario_steps_cover_real_modules :: proc(t: ^testing.T) {
 			has_wired_reader = true
 		case step.kind == .Type && step.text == `replace("calendar", "calendar_fixed")`:
 			has_agenda_replace = true
+		case step.kind == .Launch && step.text == "imports":
+			has_imports_launch = true
 		case step.kind == .Launch && step.text == "clock":
 			has_clock_launch = true
+		case step.kind == .Launch && step.text == "notes":
+			has_notes_launch = true
+		case step.kind == .Launch && step.text == "files":
+			has_files_launch = true
 		case step.kind == .Type && step.text == `m = isolate("math")`:
 			has_math_isolate = true
 		case step.kind == .Wait && step.text == "[console] IVXXMMXV":
@@ -77,6 +98,10 @@ formula_modules_scenario_steps_cover_real_modules :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect(t, has_boot_verified, "verifies Ed25519 and BLAKE3 boot checks")
+	testing.expect(t, has_compositor, "verifies Formula-compiled compositor display service")
+	testing.expect(t, has_terminal, "verifies Formula-compiled terminal service")
+	testing.expect(t, has_settings, "verifies Formula-compiled settings service")
+	testing.expect(t, has_disk_processes, "verifies Formula-compiled disk_processes service")
 	testing.expect(t, has_devices, "verifies Formula-compiled devices system service")
 	testing.expect(t, has_principals, "verifies Formula-compiled principals system service")
 	testing.expect(t, has_block, "verifies Formula-compiled block system service")
@@ -87,7 +112,10 @@ formula_modules_scenario_steps_cover_real_modules :: proc(t: ^testing.T) {
 	testing.expect(t, has_wired_writer, "verifies Formula-compiled wired_writer record stream")
 	testing.expect(t, has_wired_reader, "verifies Formula-compiled wired_reader record stream")
 	testing.expect(t, has_agenda_replace, "verifies Formula-compiled agenda with live calendar replacement")
+	testing.expect(t, has_imports_launch, "verifies Formula-compiled imports inside 256 KiB stack")
 	testing.expect(t, has_clock_launch, "verifies Formula-compiled multi-import clock GUI module")
+	testing.expect(t, has_notes_launch, "verifies Formula-compiled notes application")
+	testing.expect(t, has_files_launch, "verifies Formula-compiled files application")
 	testing.expect(t, has_math_isolate, "isolates real math module")
 	testing.expect(t, has_math_roman, "verifies math.roman + math.reverse output")
 	testing.expect(t, has_math_error, "verifies math.square_root error record")

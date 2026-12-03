@@ -138,96 +138,182 @@ Format_Identity :: struct {
 	name:    string, // A noun phrase with its article, as "the module file".
 }
 
-// The one table of the magics of the system. A new format gets its row
-// here; modustool check static refuses two rows with one magic and a
-// magic constant of the system outside this table.
-@(rodata)
-format_identities := [Format]Format_Identity {
-	.None                          = {},
+// identity gives the row of a format, or zero for None or an unknown member.
+// Implemented as an exhaustive switch returning literal values rather than a
+// global table of strings so read-only library modules carry zero address
+// relocations (rebases) across both Formula and unoptimized Odin builds.
+identity :: proc "contextless" (format: Format) -> Format_Identity {
+	switch format {
+	case .None:
+		return {}
 	// The start of the machine.
-	.Boot_Information              = {magic = "BOOTINFO", version = 2, name = "the boot information"},
-	.Boot_Image                    = {magic = "BOTIMAGE", version = 2, name = "the boot image"},
-	.Boot_Load_Options             = {magic = "MODUSOPT", version = 1, name = "the load options of the boot entry"},
-	.Browser_Resize                = {magic = "MODVRESZ", version = 2, name = "the resize record of the browser machine"},
-	.System_Description            = {magic = "SYSDESCR", version = 2, name = "the system description"},
+	case .Boot_Information:
+		return {magic = "BOOTINFO", version = 2, name = "the boot information"}
+	case .Boot_Image:
+		return {magic = "BOTIMAGE", version = 2, name = "the boot image"}
+	case .Boot_Load_Options:
+		return {magic = "MODUSOPT", version = 1, name = "the load options of the boot entry"}
+	case .Browser_Resize:
+		return {magic = "MODVRESZ", version = 2, name = "the resize record of the browser machine"}
+	case .System_Description:
+		return {magic = "SYSDESCR", version = 2, name = "the system description"}
 
 	// The resources of the boot image and the files of a build.
-	.Module_File                   = {magic = "MODULE\x00\x00", version = 9, name = "the module file"},
-	.Debug_Object                  = {magic = "DEBUGOBJ", version = 2, name = "the debug object"},
-	.Font_Outlines                 = {magic = "OUTLINES", version = 1, name = "the font outlines file"},
-	.Manual_Pages                  = {magic = "MANPAGES", version = 1, name = "the manual pages file"},
-	.Pointer_Pictures              = {magic = "POINTERS", version = 2, name = "the pointer theme file"},
-	.Replacement_List              = {magic = "REPLLIST", version = 1, name = "the replacement list"},
-	.Start_List                    = {magic = "STARTLST", version = 6, name = "the start list"},
-	.Image_Tree                    = {magic = "IMGTREEF", version = 2, name = "the image tree"},
-	.Modus_Source                  = {magic = "MODUSSRC", version = 1, name = "the source of modus"},
-	.Plan_Value_Set                = {magic = "PLANVALS", version = 2, name = "the set of plan values"},
-	.Language_Pack_Manifest        = {magic = "MODLPKMF", version = 2, name = "the manifest of a language pack"},
-	.Script_Font_Manifest          = {magic = "MODSFPMF", version = 2, name = "the manifest of a script font pack"},
-	.Message_Table                 = {magic = "MODMSGTB", version = 2, name = "the message table"},
-	.Interface_Language_Pack       = {magic = "MODLANGP", version = 2, name = "the interface language pack"},
+	case .Module_File:
+		return {magic = "MODULE\x00\x00", version = 9, name = "the module file"}
+	case .Debug_Object:
+		return {magic = "DEBUGOBJ", version = 2, name = "the debug object"}
+	case .Font_Outlines:
+		return {magic = "OUTLINES", version = 1, name = "the font outlines file"}
+	case .Manual_Pages:
+		return {magic = "MANPAGES", version = 1, name = "the manual pages file"}
+	case .Pointer_Pictures:
+		return {magic = "POINTERS", version = 2, name = "the pointer theme file"}
+	case .Replacement_List:
+		return {magic = "REPLLIST", version = 1, name = "the replacement list"}
+	case .Start_List:
+		return {magic = "STARTLST", version = 6, name = "the start list"}
+	case .Image_Tree:
+		return {magic = "IMGTREEF", version = 2, name = "the image tree"}
+	case .Modus_Source:
+		return {magic = "MODUSSRC", version = 1, name = "the source of modus"}
+	case .Plan_Value_Set:
+		return {magic = "PLANVALS", version = 2, name = "the set of plan values"}
+	case .Language_Pack_Manifest:
+		return {magic = "MODLPKMF", version = 2, name = "the manifest of a language pack"}
+	case .Script_Font_Manifest:
+		return {magic = "MODSFPMF", version = 2, name = "the manifest of a script font pack"}
+	case .Message_Table:
+		return {magic = "MODMSGTB", version = 2, name = "the message table"}
+	case .Interface_Language_Pack:
+		return {magic = "MODLANGP", version = 2, name = "the interface language pack"}
 
 	// The disk and the objects of a store.
-	.Store_Root                    = {magic = "MODSTORE", version = 8, name = "the root block of the data disk"},
-	.Content_Tree                  = {magic = "MODTREEC", version = 3, name = "the content tree"},
-	.Typed_Object                  = {magic = "MODTYPED", version = 2, name = "the typed object"},
-	.Binary_Fuse_Filter            = {magic = "MODBFUS8", version = 2, name = "the set filter"},
-	.Chosen_Values                 = {magic = "CHOSENVL", version = 3, name = "the record of chosen values"},
+	case .Store_Root:
+		return {magic = "MODSTORE", version = 8, name = "the root block of the data disk"}
+	case .Content_Tree:
+		return {magic = "MODTREEC", version = 3, name = "the content tree"}
+	case .Typed_Object:
+		return {magic = "MODTYPED", version = 2, name = "the typed object"}
+	case .Binary_Fuse_Filter:
+		return {magic = "MODBFUS8", version = 2, name = "the set filter"}
+	case .Chosen_Values:
+		return {magic = "CHOSENVL", version = 3, name = "the record of chosen values"}
 
 	// The principals, the keys and the records of trust.
-	.Principal_File                = {magic = "PRINCIPL", version = 3, name = "the file of a principal"},
-	.Machine_Key_Record            = {magic = "MACHINEK", version = 1, name = "the record of the machine key"},
-	.Machine_Tpm_Record            = {magic = "MACHINET", version = 2, name = "the TPM record of the machine key"},
-	.Machine_Tpm_Passphrase_Record = {magic = "MACHINEP", version = 1, name = "the TPM passphrase record of the machine key"},
-	.Principal_Tpm_File            = {magic = "PRINCIPT", version = 3, name = "the TPM file of a principal"},
-	.Non_Tpm_Recovery_Record       = {magic = "PRINCREC", version = 1, name = "the recovery record of a principal"},
-	.Principal_Removal             = {magic = "MODUSRMV", version = 1, name = "the removal record of a principal"},
-	.Disk_Grant_Table              = {magic = "DISKGRNT", version = 6, name = "the grant table of a disk process"},
-	.Storage_Authorization_Seal    = {magic = "MODHAUTH", version = 2, name = "the storage authorization seal"},
-	.Authorized_Tpm_Policy         = {magic = "MODTPOLI", version = 2, name = "the authorized TPM policy"},
-	.Machine_Key_Pin               = {magic = "MODUSMKP", version = 3, name = "the pin of the machine key record"},
-	.Principal_File_Pin            = {magic = "MODUSPFP", version = 5, name = "the pin of the file of a principal"},
-	.Hardware_Key_Record           = {magic = "MODHWKEY", version = 2, name = "the record of a hardware key"},
-	.Attestation_Quote             = {magic = "MODATTQT", version = 2, name = "the attestation quote"},
-	.Headless_Proof                = {magic = "MODHLPRF", version = 2, name = "the headless proof of a wide grant"},
-	.Retained_Grants               = {magic = "MCOLACTG", version = 2, name = "the retained grants of the collector"},
-	.Collector_Segment             = {magic = "MCOLSEGM", version = 3, name = "the segment of the collector"},
-	.Collector_Space_Index         = {magic = "MCOLSPCS", version = 5, name = "the space index of the collector"},
-	.Collector_Slot_Map            = {magic = "MCOLSLOT", version = 2, name = "the slot map of the collector"},
+	case .Principal_File:
+		return {magic = "PRINCIPL", version = 3, name = "the file of a principal"}
+	case .Machine_Key_Record:
+		return {magic = "MACHINEK", version = 1, name = "the record of the machine key"}
+	case .Machine_Tpm_Record:
+		return {magic = "MACHINET", version = 2, name = "the TPM record of the machine key"}
+	case .Machine_Tpm_Passphrase_Record:
+		return {magic = "MACHINEP", version = 1, name = "the TPM passphrase record of the machine key"}
+	case .Principal_Tpm_File:
+		return {magic = "PRINCIPT", version = 3, name = "the TPM file of a principal"}
+	case .Non_Tpm_Recovery_Record:
+		return {magic = "PRINCREC", version = 1, name = "the recovery record of a principal"}
+	case .Principal_Removal:
+		return {magic = "MODUSRMV", version = 1, name = "the removal record of a principal"}
+	case .Disk_Grant_Table:
+		return {magic = "DISKGRNT", version = 6, name = "the grant table of a disk process"}
+	case .Storage_Authorization_Seal:
+		return {magic = "MODHAUTH", version = 2, name = "the storage authorization seal"}
+	case .Authorized_Tpm_Policy:
+		return {magic = "MODTPOLI", version = 2, name = "the authorized TPM policy"}
+	case .Machine_Key_Pin:
+		return {magic = "MODUSMKP", version = 3, name = "the pin of the machine key record"}
+	case .Principal_File_Pin:
+		return {magic = "MODUSPFP", version = 5, name = "the pin of the file of a principal"}
+	case .Hardware_Key_Record:
+		return {magic = "MODHWKEY", version = 2, name = "the record of a hardware key"}
+	case .Attestation_Quote:
+		return {magic = "MODATTQT", version = 2, name = "the attestation quote"}
+	case .Headless_Proof:
+		return {magic = "MODHLPRF", version = 2, name = "the headless proof of a wide grant"}
+	case .Retained_Grants:
+		return {magic = "MCOLACTG", version = 2, name = "the retained grants of the collector"}
+	case .Collector_Segment:
+		return {magic = "MCOLSEGM", version = 3, name = "the segment of the collector"}
+	case .Collector_Space_Index:
+		return {magic = "MCOLSPCS", version = 5, name = "the space index of the collector"}
+	case .Collector_Slot_Map:
+		return {magic = "MCOLSLOT", version = 2, name = "the slot map of the collector"}
 
 	// The messages between two machines, or between a machine and its host.
-	.Address_Hint                  = {magic = "MODMADHT", version = 2, name = "the address hint"},
-	.Machine_List                  = {magic = "MODMLIST", version = 2, name = "the machine list"},
-	.Signed_Grant                  = {magic = "MODMSGNT", version = 2, name = "the signed grant"},
-	.Store_Sync_Message            = {magic = "MODMSYNC", version = 2, name = "the store synchronisation message"},
-	.Object_Cache_Request          = {magic = "MODOCREQ", version = 3, name = "the request to the object cache"},
-	.Object_Cache_Response         = {magic = "MODOCRSP", version = 3, name = "the response of the object cache"},
-	.Closure_Stream                = {magic = "MODCLOSR", version = 2, name = "the closure stream"},
-	.Agent_Bridge_Message          = {magic = "MODAGBRG", version = 3, name = "the agent bridge message"},
-	.Remote_Semantic_Tree          = {magic = "MODRSTRE", version = 2, name = "the remote semantic tree"},
-	.Remote_Stream                 = {magic = "MODREMST", version = 1, name = "the stream of remote"},
-	.Remote_Display_Session        = {magic = "MODRDISP", version = 4, name = "the start of a remote display session"},
-	.Remote_Display_Gateway_Frame  = {magic = "MODRDGWF", version = 2, name = "the frame of the remote display gateway"},
-	.Video_Frame                   = {magic = "MODVIDFR", version = 2, name = "the video frame"},
-	.Guest_Builder_Specification   = {magic = "MODGBSPC", version = 5, name = "the specification of a guest build"},
-	.Guest_Builder_Disk            = {magic = "MODGBDSK", version = 3, name = "the disk of a guest build"},
+	case .Address_Hint:
+		return {magic = "MODMADHT", version = 2, name = "the address hint"}
+	case .Machine_List:
+		return {magic = "MODMLIST", version = 2, name = "the machine list"}
+	case .Signed_Grant:
+		return {magic = "MODMSGNT", version = 2, name = "the signed grant"}
+	case .Store_Sync_Message:
+		return {magic = "MODMSYNC", version = 2, name = "the store synchronisation message"}
+	case .Object_Cache_Request:
+		return {magic = "MODOCREQ", version = 3, name = "the request to the object cache"}
+	case .Object_Cache_Response:
+		return {magic = "MODOCRSP", version = 3, name = "the response of the object cache"}
+	case .Closure_Stream:
+		return {magic = "MODCLOSR", version = 2, name = "the closure stream"}
+	case .Agent_Bridge_Message:
+		return {magic = "MODAGBRG", version = 3, name = "the agent bridge message"}
+	case .Remote_Semantic_Tree:
+		return {magic = "MODRSTRE", version = 2, name = "the remote semantic tree"}
+	case .Remote_Stream:
+		return {magic = "MODREMST", version = 1, name = "the stream of remote"}
+	case .Remote_Display_Session:
+		return {magic = "MODRDISP", version = 4, name = "the start of a remote display session"}
+	case .Remote_Display_Gateway_Frame:
+		return {magic = "MODRDGWF", version = 2, name = "the frame of the remote display gateway"}
+	case .Video_Frame:
+		return {magic = "MODVIDFR", version = 2, name = "the video frame"}
+	case .Guest_Builder_Specification:
+		return {magic = "MODGBSPC", version = 5, name = "the specification of a guest build"}
+	case .Guest_Builder_Disk:
+		return {magic = "MODGBDSK", version = 3, name = "the disk of a guest build"}
 
 	// The files of the applications and of the tool.
-	.Assistant_Conversation        = {magic = "MODASCNV", version = 2, name = "the conversation of the assistant"},
-	.Paint_Picture                 = {magic = "MODPAINT", version = 5, name = "the picture of paint"},
-	.Line_History                  = {magic = "MODLNHIS", version = 3, name = "the history of the line editor"},
-	.Codebase_Syntax_Tree          = {magic = "MODASTCB", version = 2, name = "the syntax tree of a codebase"},
-	.Applied_Plan                  = {magic = "MODPLANA", version = 2, name = "the applied plan"},
-	.Plan_Generation               = {magic = "MODPGENR", version = 3, name = "the plan generation"},
-	.Plan_Current                  = {magic = "MODPCURR", version = 2, name = "the current plan record"},
-	.Realisation_Object            = {magic = "MODREALS", version = 2, name = "the realisation object"},
-	.Lexicon_Object                = {magic = "MODLEXNO", version = 3, name = "the lexicon object"},
-	.Recipe_Object                 = {magic = "MODRECIP", version = 3, name = "the recipe object"},
-	.Resumable_Put_State           = {magic = "MODRPUTS", version = 2, name = "the state of a resumable put"},
-	.Replay_History                = {magic = "MODREPLH", version = 2, name = "the replay history"},
-	.Input_History                 = {magic = "MODINHIS", version = 2, name = "the input history"},
-	.Operation_Sequence            = {magic = "OPERSEQS", version = 2, name = "the operation sequence"},
-	.Operation_Regression          = {magic = "OPERREGR", version = 2, name = "the operation regression case"},
+	case .Assistant_Conversation:
+		return {magic = "MODASCNV", version = 2, name = "the conversation of the assistant"}
+	case .Paint_Picture:
+		return {magic = "MODPAINT", version = 5, name = "the picture of paint"}
+	case .Line_History:
+		return {magic = "MODLNHIS", version = 3, name = "the history of the line editor"}
+	case .Codebase_Syntax_Tree:
+		return {magic = "MODASTCB", version = 2, name = "the syntax tree of a codebase"}
+	case .Applied_Plan:
+		return {magic = "MODPLANA", version = 2, name = "the applied plan"}
+	case .Plan_Generation:
+		return {magic = "MODPGENR", version = 3, name = "the plan generation"}
+	case .Plan_Current:
+		return {magic = "MODPCURR", version = 2, name = "the current plan record"}
+	case .Realisation_Object:
+		return {magic = "MODREALS", version = 2, name = "the realisation object"}
+	case .Lexicon_Object:
+		return {magic = "MODLEXNO", version = 3, name = "the lexicon object"}
+	case .Recipe_Object:
+		return {magic = "MODRECIP", version = 3, name = "the recipe object"}
+	case .Resumable_Put_State:
+		return {magic = "MODRPUTS", version = 2, name = "the state of a resumable put"}
+	case .Replay_History:
+		return {magic = "MODREPLH", version = 2, name = "the replay history"}
+	case .Input_History:
+		return {magic = "MODINHIS", version = 2, name = "the input history"}
+	case .Operation_Sequence:
+		return {magic = "OPERSEQS", version = 2, name = "the operation sequence"}
+	case .Operation_Regression:
+		return {magic = "OPERREGR", version = 2, name = "the operation regression case"}
+	}
+	return {}
+}
+
+// identities builds the complete table of format identities on demand for
+// static checks and tests without placing string pointers in `.rodata`.
+identities :: proc "contextless" () -> (rows: [Format]Format_Identity) {
+	for format in Format {
+		rows[format] = identity(format)
+	}
+	return rows
 }
 
 // Why a header was refused. Accepted is the one value that lets the
@@ -256,21 +342,13 @@ format_known :: proc "contextless" (format: Format) -> bool {
 	return format != .None && format <= max(Format)
 }
 
-// identity gives the row of a format, or zero for None or an unknown member.
-identity :: proc "contextless" (format: Format) -> Format_Identity {
-	if !format_known(format) {
-		return {}
-	}
-	return format_identities[format]
-}
-
 // header_of gives the header that a writer of the format puts first, or zero
 // for None or an unknown member.
 header_of :: proc "contextless" (format: Format) -> (header: Header) {
 	if !format_known(format) {
 		return {}
 	}
-	row := format_identities[format]
+	row := identity(format)
 	for index in 0 ..< MAGIC_SIZE {
 		header.magic[index] = row.magic[index]
 	}
@@ -302,7 +380,7 @@ header_check :: proc "contextless" (header: Header, format: Format) -> (reading:
 		reading.refusal = .Other_Magic
 		return
 	}
-	row := format_identities[format]
+	row := identity(format)
 	for index in 0 ..< MAGIC_SIZE {
 		if header.magic[index] != row.magic[index] {
 			reading.refusal = .Other_Magic
@@ -367,7 +445,7 @@ header_case_write :: proc "contextless" (bytes: []u8, format: Format, header_cas
 	if !format_known(format) || len(bytes) < HEADER_SIZE {
 		return bytes
 	}
-	version := format_identities[format].version
+	version := identity(format).version
 	switch header_case {
 	case .Version_Zero:
 		byte_order.write_u32_little_endian(bytes, VERSION_OFFSET, 0)
@@ -410,7 +488,7 @@ refusal_text :: proc "contextless" (reading: Header_Reading, buffer: []u8) -> st
 		text_add(&target, "The format header is not read: no format is named")
 		return string(target.buffer[:target.length])
 	}
-	row := format_identities[reading.format]
+	row := identity(reading.format)
 	text_name_capitalised(&target, row.name)
 	switch reading.refusal {
 	case .Accepted:

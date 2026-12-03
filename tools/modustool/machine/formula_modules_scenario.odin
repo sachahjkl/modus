@@ -10,47 +10,44 @@ import "modus:disk_process"
 import "modustool:build"
 import "modustool:foundation"
 
-// Live QEMU end-to-end verification of REAL Modus `src/modules/` modules
-// compiled with Formula (zero Odin, LLVM, NASM, or `ld.lld`):
-//   1. Compiles all 32 curated real Modus modules — including 17 real
-//      `src/modules/system/` services (`entropy`, `date`, `start_policy`,
-//      `input`, `block`, `wiring`, `devices`, `principals`, `collector`,
-//      `settings`, `boot`, `usb_hid`, `usb_xhci`, `tpm`, `sound`, `assemble`,
-//      `declaration_eval`), multi-import modules (`imports` -> `calendar` +
-//      `text_rendering`, `clock` and `time_page` -> `drawing` +
-//      `text_rendering`, `agenda` -> `calendar`), wired record-stream pair
-//      (`wired_reader`, `wired_writer`), and freestanding libraries (`math`,
-//      `calendar`, `calendar_fixed`, `calendar_changed`, `ghostty_vt`,
-//      `cryptography`, `test_callee`, `test_caller`, `lonely`) — logging
-//      compile time and binary size comparison against Odin/LLVM.
-//   2. Verifies real inter-module import slots and runtime bindings on the host
-//      (`test_caller` -> `test_callee` == 53, `agenda` -> `calendar` == 365,
-//      and `cryptography.sha256`).
-//   3. Replaces 29 modules (including all 17 real `src/modules/system/`
-//      services, `wired_reader`, `wired_writer`, `agenda`, `imports`, `clock`,
-//      `time_page`, and the 6 core library/demo modules) in
-//      `build/formula/boot_formula_modules.image` and packs a Formula-booted
-//      UEFI volume (`BOOTX64.EFI` built by Formula).
+// Live QEMU end-to-end verification of ALL real Modus `src/modules/` modules
+// compiled with Formula:
+//   1. Compiles every freestanding module under `src/modules/` (50 `system`,
+//      12 `libraries`, 6 `applications`, 59 `demonstrations`, 60 `tests` — 187
+//      modules total) in topological parallel waves, using `formula:module_image`
+//      + `modus:contract/module_file_writer` for pure Odin modules (including
+//      zero-rebase `.Library` modules `store_library`, `text_rendering`, and
+//      `drawing`) and `formula:elf` `ET_REL` `.o` + `module_objects_link` +
+//      `convert` for C outside-source (`c_compiler`, `doom`) and custom `.asm`
+//      (`debugged`, `extended_state`, `fault_ring`, `return_fault`) modules.
+//   2. Verifies real inter-module import slots, runtime bindings, and zero-rebase
+//      `.Library` execution on the host (`test_caller` -> `test_callee` == 53,
+//      `agenda` -> `calendar` == 365, `store_library.triple(14)` == 42, and
+//      `cryptography.sha256("abc")`).
+//   3. Replaces ALL main boot-image modules (100% Formula user space, 159/159
+//      modules) in `build/formula/boot_formula_modules.image` and packs a
+//      Formula-booted UEFI volume (`BOOTX64.EFI` built by Formula).
 //   4. Boots Modus in QEMU/OVMF, verifies Ed25519 + BLAKE3 boot checks, asserts
-//      real startup log facts from Formula-compiled `devices`, `principals`,
-//      `block`, `wiring`, `input`, `date`, `start_policy`, `wired_writer`, and
-//      `wired_reader` (plus `storage` running on Formula `block`), exercises
-//      Formula-compiled `agenda` + live `replace("calendar", "calendar_fixed")`,
-//      launches multi-import GUI module `clock` (`clock: ok, the first frame is
-//      drawn`), invokes `math`, `calendar`, `calendar_fixed`, `calendar_changed`,
-//      and `ghostty_vt` from the live console, and shuts down cleanly.
+//      real startup log facts from Formula-compiled `root`, `compositor`,
+//      `terminal`, `settings`, `disk_processes`, `devices`, `principals`,
+//      `block`, `storage`, `wiring`, `input`, `date`, `start_policy`,
+//      `wired_writer`, and `wired_reader`, exercises Formula-compiled `agenda`
+//      + live `replace("calendar", "calendar_fixed")`, launches Formula-compiled
+//      `imports` (`imports: ok, 12 cases` inside the 256 KiB stack), GUI module
+//      `clock`, and real applications `notes` and `files`, invokes `math`,
+//      `calendar`, `calendar_fixed`, `calendar_changed`, and `ghostty_vt` from
+//      the Formula-compiled `console`, and shuts down cleanly.
 
 TEST_OUTPUT_FORMULA_MODULES :: foundation.BUILD_FOLDER + "/test_output_formula_modules.txt"
 TEST_IMAGE_FORMULA_MODULES :: build.FORMULA_BUILD_FOLDER + "/boot_formula_modules.image"
 TEST_VOLUME_FORMULA_MODULES :: build.FORMULA_BUILD_FOLDER + "/test_volume_formula_modules.img"
 
 // formula_modules_scenario_steps builds the live QEMU scenario that verifies
-// real Formula-compiled `src/modules/` modules inside a Formula-booted Modus
-// machine.
+// the 100% Formula user-space Modus boot image inside a Formula-booted machine.
 formula_modules_scenario_steps :: proc() -> []Step {
 	steps := make([dynamic]Step, context.temp_allocator)
 	append(&steps,
-		// Formula-compiled BOOTX64.EFI -> Ed25519 + BLAKE3 verification of Formula modules -> kernel -> SMP -> root -> Formula system services.
+		// Formula-compiled BOOTX64.EFI -> Ed25519 + BLAKE3 verification of all 159 Formula modules -> kernel -> SMP -> Formula root & system services.
 		Step{kind = .Wait, text = "boot program: started"},
 		Step{kind = .Wait, text = "boot program: the kernel and each module and resource have the hash of the system description"},
 		Step{kind = .Wait, text = "boot program: ok"},
@@ -58,6 +55,11 @@ formula_modules_scenario_steps :: proc() -> []Step {
 		Step{kind = .Wait, text = "kernel: boot: kernel: other processors: ", any_order = true},
 		Step{kind = .Wait, text = "root: ok"},
 		// Real Formula-compiled `src/modules/system/` boot services active during boot:
+		Step{kind = .Wait, text = "compositor: ok ", any_order = true},
+		Step{kind = .Wait, text = "compositor: first frame", any_order = true},
+		Step{kind = .Wait, text = "terminal: ok, console writes in a ring of ", any_order = true},
+		Step{kind = .Wait, text = "settings: the boot pass: no settings kept: the defaults: ", any_order = true},
+		Step{kind = .Wait, text = "disk_processes: ready", any_order = true},
 		Step{kind = .Wait, text = "devices: ready, known identities ", any_order = true},
 		Step{kind = .Wait, text = "principals: ready with ", any_order = true},
 		Step{kind = .Wait, text = "block: ok, ", any_order = true},
@@ -87,11 +89,27 @@ formula_modules_scenario_steps :: proc() -> []Step {
 		Step{kind = .Wait, text = "[console] 366"},
 		Step{kind = .Type, text = "unload(ag)"},
 		Step{kind = .Wait, text = "[console]   module    agenda"},
-		// Real Formula-compiled multi-import GUI module `clock` (`drawing` + `text_rendering`, `DRAWING_THROUGH_MODULE=true`):
+		// Real Formula-compiled `imports` running inside Modus's 256 KiB stack (importing Formula `calendar` + `text_rendering`):
+		Step{kind = .Launch, text = "imports"},
+		Step{kind = .Wait, text = "imports: ok, 12 cases"},
+		Step{kind = .Wait, text = "imports: a call through an import slot: "},
+		Step{kind = .Wait, text = "imports: two processes import calendar at two places: one copy of its code, "},
+		Step{kind = .Close, text = "imports"},
+		Step{kind = .Wait, text = "root: imports stopped"},
+		// Real Formula-compiled multi-import GUI module `clock` (Formula `drawing` + `text_rendering`):
 		Step{kind = .Launch, text = "clock"},
 		Step{kind = .Wait, text = "clock: ok, the first frame is drawn"},
 		Step{kind = .Close, text = "clock"},
 		Step{kind = .Wait, text = "root: clock stopped"},
+		// Real Formula-compiled `src/modules/applications/` GUI apps (`notes`, `files`):
+		Step{kind = .Launch, text = "notes"},
+		Step{kind = .Wait, text = "notes: ok, the first picture is presented"},
+		Step{kind = .Close, text = "notes"},
+		Step{kind = .Wait, text = "root: notes stopped"},
+		Step{kind = .Launch, text = "files"},
+		Step{kind = .Wait, text = "files: first picture presented"},
+		Step{kind = .Close, text = "files"},
+		Step{kind = .Wait, text = "root: files stopped"},
 		Step{kind = .Front, text = "console"},
 		// Real Formula-compiled `math` module (8 exports: scalars, error records, text input, text output, rodata rebases).
 		Step{kind = .Type, text = "m = isolate(\"math\")"},
@@ -160,45 +178,58 @@ formula_modules_tests_run :: proc(part: ^Test_Part_Run) -> bool {
 
 	build.formula_boot_prepare(toolchain) or_return
 
-	// Compile all curated real `src/modules/` packages with Formula (zero Odin/LLVM).
-	// Keep built module bytes on the heap allocator (not `temp_allocator`) because
-	// `machine_test` clears `context.temp_allocator` between scenario steps while
-	// `fact_outside_modules` continues reading these slices to render log facts.
-	built_map := make(map[string][]u8)
+	all_names := build.formula_verified_module_names(context.temp_allocator)
+	boot_names := build.formula_boot_image_module_names(context.temp_allocator)
+	boot_set := make(map[string]bool, len(boot_names), context.temp_allocator)
+	for name in boot_names {
+		boot_set[name] = true
+	}
+
+	// Compile EVERY freestanding `src/modules/` package with Formula in
+	// topological parallel waves. Keep built module bytes on the heap allocator
+	// because `machine_test` clears `context.temp_allocator` between scenario
+	// steps while `fact_outside_modules` continues reading these slices.
+	wall_started := time.tick_now()
+	results, built_ok := build.formula_modules_build_parallel(toolchain, all_names, release = true, allocator = context.allocator)
+	wall_elapsed := time.tick_since(wall_started)
+	if !built_ok {
+		fmt.eprintln("modustool: formula_modules: Formula parallel build failed")
+		return false
+	}
+	defer delete(results)
+
+	built_map := make(map[string][]u8, len(results))
 	defer {
-		for _, bytes in built_map {
+		for key, bytes in built_map {
+			delete(key)
 			delete(bytes)
 		}
 		delete(built_map)
 	}
-	boot_overrides := make(map[string][]u8)
+	boot_overrides := make(map[string][]u8, len(boot_names))
 	defer delete(boot_overrides)
-	boot_set := build.FORMULA_BOOT_IMAGE_VERIFIED_MODULES
 
 	total_formula_time: time.Duration
 	total_formula_bytes := 0
 	total_odin_bytes := 0
 	compared_count := 0
+	group_counts: [foundation.Module_Group]int
 
-	for name in build.FORMULA_VERIFIED_MODULES {
-		desc, found := build.formula_module_description_find(name)
-		if !found {
-			fmt.eprintfln("modustool: formula_modules: missing module description %s", name)
-			return false
-		}
-		res, ok := build.formula_module_build_to_bytes(toolchain, desc, built_map, release = true, allocator = context.allocator)
-		if !ok {
-			fmt.eprintfln("modustool: formula_modules: Formula failed to compile %s", name)
-			return false
-		}
-		delete(res.name)
+	for res in results {
+		name := res.name
+		built_map[name] = res.module_bytes
+		total_formula_time += res.compile_time
+		total_formula_bytes += len(res.module_bytes)
 		for p in res.procedures {
 			delete(p.name)
 		}
 		delete(res.procedures)
-		built_map[name] = res.module_bytes
-		total_formula_time += res.compile_time
-		total_formula_bytes += len(res.module_bytes)
+
+		if desc, found := build.formula_module_description_find(name); found {
+			if group, has_group := foundation.module_group_of_source(desc.source); has_group {
+				group_counts[group] += 1
+			}
+		}
 
 		odin_bytes := 0
 		if existing, read_err := os.read_entire_file(foundation.module_path(name), context.temp_allocator); read_err == nil {
@@ -228,27 +259,51 @@ formula_modules_tests_run :: proc(part: ^Test_Part_Run) -> bool {
 			)
 		}
 
-		for boot_name in boot_set {
-			if boot_name == name {
-				boot_overrides[name] = res.module_bytes
-				break
-			}
+		if boot_set[name] {
+			boot_overrides[name] = res.module_bytes
 		}
 	}
 
-	if compared_count > 0 {
-		foundation.test_passed_print(
-			"Formula compiled %d real Modus modules in %.1f ms total (%d bytes vs Odin/LLVM %d bytes across %d compared)",
-			len(build.FORMULA_VERIFIED_MODULES),
-			time.duration_milliseconds(total_formula_time),
-			total_formula_bytes,
-			total_odin_bytes,
-			compared_count,
-		)
+	foundation.test_passed_print(
+		"Formula compiled ALL %d real Modus modules (system=%d, libraries=%d, applications=%d, demonstrations=%d, tests=%d) in %.1f s wall (%.1f s CPU sum, %d bytes vs Odin/LLVM %d bytes across %d compared)",
+		len(results),
+		group_counts[.System],
+		group_counts[.Libraries],
+		group_counts[.Applications],
+		group_counts[.Demonstrations],
+		group_counts[.Tests],
+		time.duration_seconds(wall_elapsed),
+		time.duration_seconds(total_formula_time),
+		total_formula_bytes,
+		total_odin_bytes,
+		compared_count,
+	)
+
+	// Verify zero-rebase `.Library` modules (`store_library`, `text_rendering`, `drawing`)
+	// and execute `store_library.triple(14) == 42` on the host.
+	for lib_name in ([?]string{"store_library", "text_rendering", "drawing"}) {
+		rebases := module.count(built_map[lib_name], .Rebases)
+		if rebases != 0 {
+			fmt.eprintfln("modustool: formula_modules: Formula library module %s has %d rebases, expected 0", lib_name, rebases)
+			return false
+		}
+		build.module_is_a_library_check(lib_name, built_map[lib_name]) or_return
 	}
+	sl_mod := build.load_module_bytes_on_host("store_library", built_map["store_library"], nil) or_return
+	triple_addr, triple_ok := module.export_address(sl_mod.file, uintptr(raw_data(sl_mod.memory)), 1)
+	if !triple_ok {
+		fmt.eprintln("modustool: formula_modules: Formula store_library has no triple export")
+		return false
+	}
+	triple_fn := cast(proc "c" (v: i64) -> i64)rawptr(triple_addr)
+	if got := triple_fn(14); got != 42 {
+		fmt.eprintfln("modustool: formula_modules: Formula store_library.triple(14) returned %d, expected 42", got)
+		return false
+	}
+	foundation.test_passed_print("Formula zero-rebase .Library modules (store_library, text_rendering, drawing) verified: store_library.triple(14) == 42")
 
 	// Verify real inter-module import slots on the host (`test_caller` -> `test_callee`,
-	// `agenda` -> `calendar` == 365, `agenda` -> `calendar_fixed` == 366).
+	// `agenda` -> `calendar` == 365).
 	callee_mod := build.load_module_bytes_on_host("test_callee", built_map["test_callee"], nil) or_return
 	caller_mod := build.load_module_bytes_on_host("test_caller", built_map["test_caller"], {callee_mod}) or_return
 	caller_head, _ := module.header(caller_mod.file)
@@ -278,9 +333,7 @@ formula_modules_tests_run :: proc(part: ^Test_Part_Run) -> bool {
 	}
 	foundation.test_passed_print("Formula agenda called Formula calendar via Modus import slot: year_days(2000) == 365")
 
-	// Verify Formula-compiled `cryptography` SHA-256 export on the host (exercises
-	// `erase_secret_bytes` / `erase_stack_below_the_caller` runtime bindings and
-	// `@(link_name)` export resolution).
+	// Verify Formula-compiled `cryptography` SHA-256 export on the host.
 	crypto_mod := build.load_module_bytes_on_host("cryptography", built_map["cryptography"], nil) or_return
 	sha256_addr := uintptr(0)
 	for idx in 1 ..< module.count(crypto_mod.file, .Exports) {
@@ -307,8 +360,8 @@ formula_modules_tests_run :: proc(part: ^Test_Part_Run) -> bool {
 	}
 	foundation.test_passed_print("Formula cryptography.sha256(\"abc\") verified on host (ba7816bf...ad)")
 
-	// Build dedicated boot image with Formula-compiled real Modus modules and
-	// pack it into a Formula-booted UEFI volume (`BOOTX64.EFI` built by Formula).
+	// Build dedicated 100% Formula user-space boot image and pack it into a
+	// Formula-booted UEFI volume (`BOOTX64.EFI` built by Formula).
 	replaced := build.boot_image_replace_modules(build.BOOT_IMAGE, TEST_IMAGE_FORMULA_MODULES, boot_overrides) or_return
 	if replaced != len(boot_overrides) {
 		fmt.eprintfln("modustool: formula_modules: replaced %d modules in boot image, expected %d", replaced, len(boot_overrides))
@@ -316,7 +369,7 @@ formula_modules_tests_run :: proc(part: ^Test_Part_Run) -> bool {
 	}
 	build.formula_boot_volume_build(toolchain, TEST_VOLUME_FORMULA_MODULES, TEST_IMAGE_FORMULA_MODULES, system_description.KERNEL_ENTRY_NAME) or_return
 	build.boot_volume_ready_note(TEST_VOLUME_FORMULA_MODULES)
-	foundation.test_passed_print("Formula built %s embedding %d Formula-compiled real Modus modules", TEST_VOLUME_FORMULA_MODULES, replaced)
+	foundation.test_passed_print("Formula built %s embedding ALL %d Formula-compiled real Modus boot-image modules", TEST_VOLUME_FORMULA_MODULES, replaced)
 
 	// Register every Formula-compiled boot-image module in the machine fact
 	// catalog so log facts emitted by Formula-compiled system services render

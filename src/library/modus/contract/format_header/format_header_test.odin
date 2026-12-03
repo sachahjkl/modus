@@ -8,18 +8,19 @@ import "core:testing"
 // more and a name with its article.
 @(test)
 table_rows_are_whole_and_unique :: proc(t: ^testing.T) {
-	testing.expect_value(t, format_identities[.None], Format_Identity{})
+	rows := identities()
+	testing.expect_value(t, rows[.None], Format_Identity{})
 	for format in Format {
 		if format == .None {
 			continue
 		}
-		row := format_identities[format]
+		row := rows[format]
 		testing.expectf(t, len(row.magic) == MAGIC_SIZE, "%v: the magic has %d bytes", format, len(row.magic))
 		testing.expectf(t, row.version >= 1, "%v: the version is 0", format)
 		testing.expectf(t, len(row.name) > 4 && row.name[:4] == "the ", "%v: the name %q has no article", format, row.name)
 		for other in Format {
 			if other != .None && other != format {
-				testing.expectf(t, format_identities[other].magic != row.magic, "%v and %v have one magic %q", format, other, row.magic)
+				testing.expectf(t, rows[other].magic != row.magic, "%v and %v have one magic %q", format, other, row.magic)
 			}
 		}
 	}
@@ -60,7 +61,7 @@ each_format_refuses_each_broken_header :: proc(t: ^testing.T) {
 		if format == .None {
 			continue
 		}
-		row := format_identities[format]
+		row := identity(format)
 		bytes: [HEADER_SIZE + 4]u8
 		testing.expect(t, header_write(bytes[:], format))
 
@@ -178,7 +179,7 @@ each_header_case_is_refused_for_each_format :: proc(t: ^testing.T) {
 			bytes: [HEADER_SIZE]u8
 			header_write(bytes[:], format)
 			changed := header_case_write(bytes[:], format, header_case)
-			if header_case == .Version_Before && format_identities[format].version == 1 {
+			if header_case == .Version_Before && identity(format).version == 1 {
 				testing.expect_value(t, header_read(changed, format).found_version, 0)
 			}
 			testing.expectf(t, !accepted(header_read(changed, format)), "%v, %v: taken", format, header_case)
