@@ -126,25 +126,29 @@ Iommu_Unit :: struct {
 	wait_status:    u64, // The physical address of the word where the unit writes the number of a wait descriptor that it reached.
 }
 
-// The domain of one device: its requester, its unit, the process that
-// owns it, and its second-level tables. A slot whose owner is 0 is free.
+// The domain of one device: its requester, its unit, its hardware IOMMU
+// group, the process that owns it, and its second-level tables. A slot whose
+// owner is 0 is free.
 Iommu_Device :: struct {
 	requester:    u16,
 	unit:         u32,
+	group_id:     u32, // Hardware IOMMU group identifier. 0: none.
 	present:      bool, // Its context entry is present.
 	owner:        u32, // The process slot of the service that owns the domain. 0: a free slot. Atomic.
 	owner_serial: u32, // The serial of that process, when it took the domain.
 	top:          u64, // The top table of the domain.
 }
 
-// The standing domain of a device that a reserved memory range names: its
-// ranges, mapped at their own addresses in tables of the kernel. Its
-// context entry is present while no service owns the device.
+// The standing domain of a device (or an AMD-Vi IVMD requester range) that a
+// reserved memory range names: its ranges, mapped at their own addresses in
+// tables of the kernel. Its context entry is present while no service owns
+// the device.
 Iommu_Standing :: struct {
-	used:      bool,
-	requester: u16,
-	unit:      u32,
-	top:       u64,
+	used:            bool,
+	requester_first: u16,
+	requester_last:  u16,
+	unit:            u32,
+	top:             u64,
 }
 
 iommu_in_use: bool // Translation is on. Written once, at the end of the start of the units, before the root service.
@@ -158,19 +162,27 @@ iommu_last_bus: u32 // The last bus of that memory.
 iommu_dmar: iommu.Dmar // The table DMAR as read at the start.
 iommu_scopes: [iommu.SCOPE_CAPACITY]iommu.Resolved_Scope // Each scope of iommu_dmar, resolved at the start.
 // The reserved memory ranges of the table of either vendor, and the devices
-// that they name. Written once at the start.
+// or requester ranges that they name. Written once at the start.
 iommu_reserved_ranges: [iommu.RESERVED_RANGE_CAPACITY]iommu.Reserved_Range
 iommu_reserved_range_count: u32
 Reserved_Device :: struct {
-	range_index: u8, // The index of its reserved range.
-	requester:   u16,
-	named:       bool, // The table names one device that the bus has: not a bridge, not a path to no device.
+	range_index:     u8, // The index of its reserved range.
+	requester_first: u16,
+	requester_last:  u16,
+	named:           bool, // The table names one device or a valid requester range: not a bridge, not a path to no device.
 }
 iommu_reserved_devices: [iommu.SCOPE_CAPACITY]Reserved_Device
 iommu_reserved_device_count: u32
 iommu_reserved_mapped: [iommu.RESERVED_RANGE_CAPACITY]bool // The reserved ranges that the domains map.
 iommu_standing: [IOMMU_STANDING_CAPACITY]Iommu_Standing
 iommu_devices: [IOMMU_DEVICE_CAPACITY]Iommu_Device
+// Boot-time PCI topology (with probed BAR windows and ACS state) and computed
+// hardware IOMMU groups. Written once at iommu_start in BSS to stay off the
+// kernel stack, read-only thereafter.
+iommu_topology: iommu.Topology_Table
+iommu_groups: iommu.Group_Table
+iommu_boot_aliases: [iommu.TOPOLOGY_FUNCTION_CAPACITY]iommu.Alias_Pair
+iommu_framebuffer_address: u64
 // Interrupt remapping is on in every unit. Written once at the start.
 iommu_interrupt_remapping: bool
 // The interrupt table that every unit reads: one entry for each message
@@ -448,6 +460,117 @@ configuration_read :: proc "contextless" (bus, device, function, register: u32) 
 	return intrinsics.volatile_load(direct(iommu_configuration + iommu.configuration_offset(bus, device, function, register), u32))
 }
 
+@(private = "file")
+ecam_read_16 :: proc "contextless" (bus, device, function, register: u32) -> u16 {
+	return intrinsics.volatile_load(direct(iommu_configuration + iommu.configuration_offset(bus, device, function, register), u16))
+}
+
+@(private = "file")
+ecam_write_16 :: proc "contextless" (bus, device, function, register: u32, value: u16) {
+	intrinsics.volatile_store(direct(iommu_configuration + iommu.configuration_offset(bus, device, function, register), u16), value)
+}
+
+@(private = "file")
+ecam_write_32 :: proc "contextless" (bus, device, function, register: u32, value: u32) {
+	intrinsics.volatile_store(direct(iommu_configuration + iommu.configuration_offset(bus, device, function, register), u32), value)
+}
+
+Ecam_Target :: struct {
+	bus, device, function: u32,
+}
+
+@(private = "file")
+ecam_target_read_32 :: proc "contextless" (user: rawptr, offset: u32) -> u32 {
+	target := (^Ecam_Target)(user)
+	return configuration_read(target.bus, target.device, target.function, offset)
+}
+
+// ecam_probe_bars probes the memory BAR sizes of one non-bridge PCI function
+// once during boot before any device service starts. Skips the firmware
+// framebuffer device and AMD-Vi IOMMU functions so neither loses memory decode.
+@(private = "file")
+ecam_probe_bars :: proc "contextless" (bus, device, function: u32, header: [iommu.HEADER_WORDS]u32, out_bars: ^[6]iommu.Bar_Window) -> u8 {
+	if header[3] >> 16 & 0x7F != 0 {
+		return 0
+	}
+	class_word := configuration_read(bus, device, function, 8)
+	if iommu.amd_function_is_unit(class_word) {
+		return 0
+	}
+	bases, base_count := iommu.header_memory_bases(header)
+	if base_count == 0 {
+		return 0
+	}
+	if iommu_framebuffer_address != 0 {
+		if (class_word >> 24) == 0x03 {
+			return 0
+		}
+		for base in bases[:base_count] {
+			if base == iommu_framebuffer_address {
+				return 0
+			}
+		}
+	}
+	command := ecam_read_16(bus, device, function, 0x04)
+	ecam_write_16(bus, device, function, 0x04, command &~ u16(1 << 1))
+	count := u8(0)
+	for index := 0; index < 6; index += 1 {
+		low := header[4 + index]
+		if low & 1 != 0 {
+			continue
+		}
+		wide := (low >> 1) & 3 == 2
+		reg := u32(0x10 + 4 * index)
+		ecam_write_32(bus, device, function, reg, max(u32))
+		mask_low := configuration_read(bus, device, function, reg)
+		ecam_write_32(bus, device, function, reg, low)
+		mask := u64(mask_low &~ u32(0xF))
+		base := u64(low &~ u32(0xF))
+		if wide && index + 1 < 6 {
+			high := header[4 + index + 1]
+			ecam_write_32(bus, device, function, reg + 4, max(u32))
+			mask_high := configuration_read(bus, device, function, reg + 4)
+			ecam_write_32(bus, device, function, reg + 4, high)
+			mask |= u64(mask_high) << 32
+			base |= u64(high) << 32
+		} else {
+			mask |= 0xFFFF_FFFF_0000_0000
+		}
+		if mask != 0xFFFF_FFFF_0000_0000 && base != 0 {
+			if win, ok := iommu.bar_window_page_aligned(base, ~mask + 1); ok {
+				out_bars[count] = win
+				count += 1
+			}
+		}
+		if wide {
+			index += 1
+		}
+	}
+	ecam_write_16(bus, device, function, 0x04, command)
+	return count
+}
+
+// topology_bar_window_of returns the boot-probed BAR window for (requester, bar_base),
+// if recorded at boot.
+@(private = "file")
+topology_bar_window_of :: proc "contextless" (requester: u16, bar_base: u64) -> (win: iommu.Bar_Window, found: bool) {
+	count := min(int(iommu_topology.count), iommu.TOPOLOGY_FUNCTION_CAPACITY)
+	for i in 0 ..< count {
+		fn := &iommu_topology.functions[i]
+		if fn.requester != requester {
+			continue
+		}
+		bar_n := min(int(fn.bar_count), len(fn.bars))
+		for b in 0 ..< bar_n {
+			if fn.bars[b].base == (bar_base &~ u64(0xFFF)) {
+				return fn.bars[b], true
+			}
+		}
+		return {}, false
+	}
+	return {}, false
+}
+
 // header_read reads the words of the header of a function that the walk
 // needs: the identity, the header type and the six registers, which hold
 // the bus numbers of a bridge. A place with no function gives the identity
@@ -502,6 +625,7 @@ bridge_kind :: proc "contextless" (bus, device, function, secondary: u32) -> (pa
 // that requester, and checks that `holder` holds the registers of each.
 Bus_Walk :: struct {
 	physical:                   u64,
+	size:                       u64, // Byte size of the requested BAR sub-range (0 for base-only probe).
 	make_tables:                bool,
 	found:                      bool,
 	requester:                  u16, // The function that was found.
@@ -534,6 +658,10 @@ buses_walk :: proc "contextless" (walk: ^Bus_Walk) {
 	queued: [256]bool
 	conventional: [256]bool
 	shared: [256]u16
+	parent_bridge: [256]i16
+	for &entry in parent_bridge {
+		entry = -1
+	}
 	count := 1
 	queued[0] = true
 	for next := 0; next < count; next += 1 {
@@ -543,6 +671,7 @@ buses_walk :: proc "contextless" (walk: ^Bus_Walk) {
 			iommu_shared_of_bus[bus] = 1 + u32(shared[bus])
 		}
 		for device in u32(0) ..< 32 {
+			device_multi := false
 			for function in u32(0) ..< 8 {
 				header := header_read(bus, device, function)
 				if header[0] & 0xFFFF == 0xFFFF {
@@ -551,12 +680,39 @@ buses_walk :: proc "contextless" (walk: ^Bus_Walk) {
 					}
 					continue
 				}
+				if function == 0 {
+					device_multi = iommu.header_is_multi_function(header)
+				}
 				identifier := iommu.requester(bus, device, function)
 				if walk.make_tables && !conventional[bus] && !function_found_at_start(identifier) {
 					walk.no_memory = true
 					return
 				}
-				if iommu.header_is_bridge(header) {
+				is_bridge := iommu.header_is_bridge(header)
+				topo_idx := i16(-1)
+				if walk.make_tables {
+					if int(iommu_topology.count) < iommu.TOPOLOGY_FUNCTION_CAPACITY {
+						topo_idx = i16(iommu_topology.count)
+						iommu_topology.count += 1
+						target := Ecam_Target{bus = bus, device = device, function = function}
+						acs_info := iommu.pcie_acs_read(ecam_target_read_32, &target)
+						fn := &iommu_topology.functions[topo_idx]
+						fn^ = {
+							requester           = identifier,
+							is_bridge           = is_bridge,
+							is_multi_function   = device_multi || function != 0,
+							acs_isolates        = iommu.acs_isolates(acs_info),
+							has_parent_bridge   = parent_bridge[bus] >= 0,
+							parent_bridge_index = parent_bridge[bus] >= 0 ? u16(parent_bridge[bus]) : 0,
+						}
+						if !is_bridge {
+							fn.bar_count = ecam_probe_bars(bus, device, function, header, &fn.bars)
+						}
+					} else {
+						iommu_topology.overflowed = true
+					}
+				}
+				if is_bridge {
 					secondary, _ := iommu.bridge_buses(header)
 					followed := secondary > bus && secondary <= iommu_last_bus && !queued[secondary]
 					// A bridge of the group whose secondary bus the walk does
@@ -567,6 +723,7 @@ buses_walk :: proc "contextless" (walk: ^Bus_Walk) {
 					}
 					if followed {
 						queued[secondary] = true
+						parent_bridge[secondary] = topo_idx
 						if conventional[bus] {
 							conventional[secondary], shared[secondary] = true, shared[bus]
 						} else if passes, shared_requester := bridge_kind(bus, device, function, secondary); !passes {
@@ -577,6 +734,8 @@ buses_walk :: proc "contextless" (walk: ^Bus_Walk) {
 								walk.no_memory = true
 								return
 							}
+						} else if walk.make_tables && topo_idx >= 0 {
+							iommu_topology.functions[topo_idx].passes_requesters = true
 						}
 						queue[count] = u8(secondary)
 						count += 1
@@ -587,8 +746,15 @@ buses_walk :: proc "contextless" (walk: ^Bus_Walk) {
 					}
 				} else if walk.physical != 0 {
 					bases, base_count := iommu.header_memory_bases(header)
+					effective_size := walk.size == 0 ? u64(PAGE_SIZE) : walk.size
 					for base in bases[:base_count] {
-						if base == walk.physical {
+						matched := base == walk.physical
+						if !matched {
+							if win, win_ok := topology_bar_window_of(identifier, base); win_ok {
+								matched = iommu.bar_subrange_matches(win, walk.physical, effective_size)
+							}
+						}
+						if matched {
 							walk.found = true
 							walk.requester = identifier
 							walk.behind_conventional_bridge = conventional[bus]
@@ -597,7 +763,7 @@ buses_walk :: proc "contextless" (walk: ^Bus_Walk) {
 						}
 					}
 				}
-				if function == 0 && !iommu.header_is_multi_function(header) {
+				if function == 0 && !device_multi {
 					break
 				}
 			}
@@ -759,18 +925,28 @@ context_entry_write :: proc "contextless" (unit_index: u32, requester: u16, pres
 	write_back(physical_of(entry), iommu.ENTRY_SIZE)
 }
 
-// standing_of gives the standing domain of a requester, or nil.
+// standing_of gives the standing domain of a requester, or nil. An exact
+// single-device standing domain wins over a multi-device IVMD range domain.
 @(private = "file")
 standing_of :: proc "contextless" (requester: u16) -> (standing: ^Iommu_Standing, domain: u16) {
+	best: ^Iommu_Standing
+	best_domain: u16
+	best_span := u32(max(u16)) + 1
 	for &item, index in iommu_standing {
-		if item.used && item.requester == requester {
-			return &item, u16(IOMMU_STANDING_DOMAIN_FIRST + index)
+		if !item.used || requester < item.requester_first || requester > item.requester_last {
+			continue
+		}
+		span := u32(item.requester_last) - u32(item.requester_first)
+		if span < best_span {
+			best = &item
+			best_domain = u16(IOMMU_STANDING_DOMAIN_FIRST + index)
+			best_span = span
 		}
 	}
-	return nil, 0
+	return best, best_domain
 }
 
-// reserved_ranges_map maps each reserved range of a requester at its own
+// reserved_ranges_map maps each reserved range covering requester at its own
 // address, readable and writable, in the tables of a domain: the firmware
 // keeps using it through the device. A budget pays the tables; with no
 // budget, at the start, the kernel does. The caller holds the frame lock.
@@ -778,7 +954,7 @@ standing_of :: proc "contextless" (requester: u16) -> (standing: ^Iommu_Standing
 @(private = "file")
 reserved_ranges_map :: proc "contextless" (requester: u16, top: u64, levels: u32, budget: ^u32) -> bool {
 	for item in iommu_reserved_devices[:iommu_reserved_device_count] {
-		if !item.named || item.requester != requester || !iommu_reserved_mapped[item.range_index] {
+		if !item.named || requester < item.requester_first || requester > item.requester_last || !iommu_reserved_mapped[item.range_index] {
 			continue
 		}
 		reserved := iommu_reserved_ranges[item.range_index]
@@ -789,10 +965,11 @@ reserved_ranges_map :: proc "contextless" (requester: u16, top: u64, levels: u32
 	return true
 }
 
-// standing_domains_make gives each device that a reserved range names its
-// standing domain, at the start, before translation is on. It writes one
-// line for each range or scope that it does not map. false: more devices
-// than IOMMU_STANDING_CAPACITY, or no memory for a table.
+// standing_domains_make gives each device (and each AMD-Vi multi-device IVMD
+// range) that a reserved range names its standing domain, at the start, before
+// translation is on. It writes one line for each range or scope that it does
+// not map. false: more standing domains than IOMMU_STANDING_CAPACITY, or no
+// memory for a table.
 @(private = "file")
 standing_domains_make :: proc "contextless" () -> bool {
 	for index in 0 ..< int(iommu_reserved_range_count) {
@@ -809,6 +986,8 @@ standing_domains_make :: proc "contextless" () -> bool {
 	}
 	lock_take(&frame_lock, .Frame)
 	defer lock_free(&frame_lock, .Frame)
+
+	// Pass 1: Single-device reserved scopes (Intel RMRR endpoints and AMD IVMD 0x21).
 	for item in iommu_reserved_devices[:iommu_reserved_device_count] {
 		if !iommu_reserved_mapped[item.range_index] {
 			continue
@@ -817,21 +996,25 @@ standing_domains_make :: proc "contextless" () -> bool {
 			log("kernel: IOMMU: a device scope of a reserved memory range is a bridge, or names no device on the bus: the range is not mapped for it")
 			continue
 		}
-		unit_index, covered := unit_of(item.requester)
+		if item.requester_first != item.requester_last {
+			continue
+		}
+		req := item.requester_first
+		unit_index, covered := unit_of(req)
 		if !covered {
 			continue // Its accesses pass every unit: the firmware keeps its range with no table.
 		}
-		item_bus := iommu.requester_bus(item.requester)
-		if !bus_translated(unit_index, item_bus) || iommu_shared_of_bus[item_bus & 0xFF] != 0 || requester_aliased(item.requester) {
+		item_bus := iommu.requester_bus(req)
+		if !bus_translated(unit_index, item_bus) || iommu_shared_of_bus[item_bus & 0xFF] != 0 || requester_aliased(req) {
 			// A bus that the walk from bus 0 did not reach: another root bus;
 			// a bus behind a conventional bridge, whose devices carry the
 			// requester of the bridge; or a device whose accesses carry
 			// another requester. The device faults on its range, as on every
 			// access.
-			log("kernel: IOMMU: the device at bus ", u64(item_bus), ", device ", u64(iommu.requester_device(item.requester)), ", function ", u64(iommu.requester_function(item.requester)), " of a reserved memory range is on a bus with no entries of the unit, is behind a conventional bridge, or has an alias: the range is not mapped for it, and its accesses are refused")
+			log("kernel: IOMMU: the device at bus ", u64(item_bus), ", device ", u64(iommu.requester_device(req)), ", function ", u64(iommu.requester_function(req)), " of a reserved memory range is on a bus with no entries of the unit, is behind a conventional bridge, or has an alias: the range is not mapped for it, and its accesses are refused")
 			continue
 		}
-		if existing, _ := standing_of(item.requester); existing != nil {
+		if existing, _ := standing_of(req); existing != nil && existing.requester_first == existing.requester_last {
 			continue // The first scope of the device mapped each of its ranges.
 		}
 		place := -1
@@ -847,20 +1030,114 @@ standing_domains_make :: proc "contextless" () -> bool {
 		}
 		standing := &iommu_standing[place]
 		levels := iommu_units[unit_index].levels
-		standing^ = {used = true, requester = item.requester, unit = unit_index, top = table_take(nil)}
-		if standing.top == 0 || !reserved_ranges_map(item.requester, standing.top, levels, nil) {
+		standing^ = {used = true, requester_first = req, requester_last = req, unit = unit_index, top = table_take(nil)}
+		if standing.top == 0 || !reserved_ranges_map(req, standing.top, levels, nil) {
 			log("kernel: no IOMMU in use: no memory for the tables of a reserved memory range; each device reaches all memory")
 			return false
 		}
-		device_entry_write(unit_index, item.requester, true, standing.top, u16(IOMMU_STANDING_DOMAIN_FIRST + place))
+		device_entry_write(unit_index, req, true, standing.top, u16(IOMMU_STANDING_DOMAIN_FIRST + place))
+	}
+
+	// Pass 2: Multi-device reserved ranges (AMD-Vi IVMD 0x20 Every_Device and
+	// 0x22 Device_Range). One shared standing domain per unit and range covers
+	// all matching discovered endpoints without exhausting IOMMU_STANDING_CAPACITY.
+	topo_count := min(int(iommu_topology.count), iommu.TOPOLOGY_FUNCTION_CAPACITY)
+	for item in iommu_reserved_devices[:iommu_reserved_device_count] {
+		if !iommu_reserved_mapped[item.range_index] || !item.named || item.requester_first == item.requester_last {
+			continue
+		}
+		reserved := iommu_reserved_ranges[item.range_index]
+		pages := (reserved.end - reserved.start) / PAGE_SIZE
+		for unit_index in u32(0) ..< iommu_unit_count {
+			has_target := false
+			for fn_idx in 0 ..< topo_count {
+				fn := iommu_topology.functions[fn_idx]
+				if fn.is_bridge || fn.requester < item.requester_first || fn.requester > item.requester_last {
+					continue
+				}
+				fn_unit, covered := unit_of(fn.requester)
+				if !covered || fn_unit != unit_index {
+					continue
+				}
+				fn_bus := iommu.requester_bus(fn.requester)
+				if !bus_translated(unit_index, fn_bus) || iommu_shared_of_bus[fn_bus & 0xFF] != 0 || requester_aliased(fn.requester) {
+					continue
+				}
+				if existing, _ := standing_of(fn.requester); existing != nil && existing.requester_first == existing.requester_last {
+					continue
+				}
+				has_target = true
+				break
+			}
+			if !has_target {
+				continue
+			}
+			place := -1
+			for &candidate, slot in iommu_standing {
+				if candidate.used && candidate.unit == unit_index && candidate.requester_first == item.requester_first && candidate.requester_last == item.requester_last {
+					place = slot
+					break
+				}
+			}
+			if place < 0 {
+				for &candidate, slot in iommu_standing {
+					if !candidate.used {
+						place = slot
+						break
+					}
+				}
+				if place < 0 {
+					log("kernel: no IOMMU in use: more than 8 standing domains need a reserved memory range; each device reaches all memory")
+					return false
+				}
+				standing := &iommu_standing[place]
+				standing^ = {
+					used            = true,
+					requester_first = item.requester_first,
+					requester_last  = item.requester_last,
+					unit            = unit_index,
+					top             = table_take(nil),
+				}
+				if standing.top == 0 {
+					log("kernel: no IOMMU in use: no memory for the tables of a reserved memory range; each device reaches all memory")
+					return false
+				}
+			}
+			standing := &iommu_standing[place]
+			levels := iommu_units[unit_index].levels
+			if !pages_change(standing.top, levels, reserved.start, pages, .Map, nil, true, nil) {
+				log("kernel: no IOMMU in use: no memory for the tables of a reserved memory range; each device reaches all memory")
+				return false
+			}
+			domain_id := u16(IOMMU_STANDING_DOMAIN_FIRST + place)
+			for fn_idx in 0 ..< topo_count {
+				fn := iommu_topology.functions[fn_idx]
+				if fn.is_bridge || fn.requester < item.requester_first || fn.requester > item.requester_last {
+					continue
+				}
+				fn_unit, covered := unit_of(fn.requester)
+				if !covered || fn_unit != unit_index {
+					continue
+				}
+				fn_bus := iommu.requester_bus(fn.requester)
+				if !bus_translated(unit_index, fn_bus) || iommu_shared_of_bus[fn_bus & 0xFF] != 0 || requester_aliased(fn.requester) {
+					continue
+				}
+				if existing, _ := standing_of(fn.requester); existing != nil && existing.requester_first == existing.requester_last {
+					continue
+				}
+				device_entry_write(unit_index, fn.requester, true, standing.top, domain_id)
+			}
+		}
 	}
 	return true
 }
 
 // reserved_devices_read keeps the reserved memory ranges of the table of
-// the vendor, and the device of each, in the form that the standing domains
-// read. On VT-d a scope names its device by a path through the bridges,
-// which this resolves; on AMD-Vi a range names one requester.
+// the vendor, and the device or requester range of each, in the form that
+// the standing domains read. On VT-d a scope names its device by a path
+// through the bridges, which this resolves; on AMD-Vi an IVMD names one
+// requester (0x21), a range (0x22), or every device (0x20).
 @(private = "file")
 reserved_devices_read :: proc "contextless" () {
 	switch iommu_vendor {
@@ -876,14 +1153,25 @@ reserved_devices_read :: proc "contextless" () {
 				continue
 			}
 			resolved := &iommu_scopes[index]
-			iommu_reserved_devices[iommu_reserved_device_count] = {range_index = scope.owner, requester = resolved.requester, named = !scope.bridge && resolved.found}
+			iommu_reserved_devices[iommu_reserved_device_count] = {
+				range_index     = scope.owner,
+				requester_first = resolved.requester,
+				requester_last  = resolved.requester,
+				named           = !scope.bridge && resolved.found,
+			}
 			iommu_reserved_device_count += 1
 		}
 	case .Amd:
 		iommu_reserved_ranges = iommu_ivrs.reserved_ranges
 		iommu_reserved_range_count = iommu_ivrs.reserved_range_count
 		for index in 0 ..< iommu_ivrs.reserved_range_count {
-			iommu_reserved_devices[index] = {range_index = u8(index), requester = iommu_ivrs.reserved_requesters[index], named = true}
+			scope := iommu_ivrs.reserved_scopes[index]
+			iommu_reserved_devices[index] = {
+				range_index     = u8(index),
+				requester_first = scope.requester_first,
+				requester_last  = scope.requester_last,
+				named           = true,
+			}
 		}
 		iommu_reserved_device_count = iommu_ivrs.reserved_range_count
 	}
@@ -1060,12 +1348,34 @@ iommu_start :: proc "contextless" (boot: ^info.Boot_Info) {
 			return
 		}
 	}
+	iommu_framebuffer_address = boot.framebuffer.address
+	iommu_topology = {}
+	iommu_groups = {}
 	walk := Bus_Walk{make_tables = true}
 	buses_walk(&walk)
 	if walk.no_memory {
 		log("kernel: no IOMMU in use: no memory for its context tables")
 		return
 	}
+	alias_count := 0
+	if iommu_vendor == .Amd {
+		topo_count := min(int(iommu_topology.count), iommu.TOPOLOGY_FUNCTION_CAPACITY)
+		range_count := min(int(iommu_ivrs.range_count), iommu.AMD_REQUESTER_RANGE_CAPACITY)
+		for fn_idx in 0 ..< topo_count {
+			req := iommu_topology.functions[fn_idx].requester
+			for r_idx in 0 ..< range_count {
+				item := &iommu_ivrs.ranges[r_idx]
+				if item.aliased && req >= item.first && req <= item.last && req != item.alias_target {
+					if alias_count < len(iommu_boot_aliases) {
+						iommu_boot_aliases[alias_count] = {source = req, target = item.alias_target}
+						alias_count += 1
+					}
+					break
+				}
+			}
+		}
+	}
+	iommu.groups_compute_into(&iommu_topology, iommu_boot_aliases[:alias_count], &iommu_groups)
 	if !standing_domains_make() {
 		return
 	}
@@ -1316,24 +1626,38 @@ iommu_owns_range :: proc "contextless" (start: u64, page_count: u64) -> bool {
 	return meets(start, end, iommu_configuration, iommu_configuration_size)
 }
 
-// iommu_requester_of gives 1 + the requester that the unit sees for the
-// accesses of the function whose memory base address register starts at
-// this physical address: the device of a memory object that Device_Create
-// makes over its registers. 0: none, no IOMMU in use, or a device that gets
-// no domain, with one line that says why. Behind a conventional bridge it is
-// the shared requester of the bridge, and bridge_function is 1 + the
-// requester of the function itself: the domain of the shared requester is
-// made only for a service that holds the registers of each function that
-// shares it (iommu_declare). It walks the buses through bridges, and writes
-// nothing: the root service owns the bus.
-iommu_requester_of :: proc "contextless" (physical: u64) -> (requester: u32, bridge_function: u32) {
-	if !iommu_in_use {
-		return 0, 0
+// iommu_group_is_shared reports whether hardware IOMMU group_id contains more
+// than one endpoint (or an external alias).
+@(private = "file")
+iommu_group_is_shared :: proc "contextless" (group_id: u32) -> bool {
+	if group_id == 0 {
+		return false
 	}
-	walk := Bus_Walk{physical = physical}
+	count := min(int(iommu_groups.count), iommu.TOPOLOGY_FUNCTION_CAPACITY)
+	for i in 0 ..< count {
+		if iommu_groups.entries[i].group_id == group_id {
+			return iommu_groups.entries[i].shared
+		}
+	}
+	return false
+}
+
+// iommu_requester_of gives 1 + the requester that the unit sees for the
+// accesses of the function whose memory base address register holds the range
+// [physical, physical + size): the device of a memory object that Device_Create
+// makes over its registers (including MSI-X-excluded sub-ranges). 0: none, no
+// IOMMU in use, or a device that gets no domain, with one line that says why.
+// Behind a conventional bridge it is the shared requester of the bridge, and
+// bridge_function is 1 + the requester of the function itself. group_id is the
+// hardware IOMMU group identifier computed at boot (0 when no domain).
+iommu_requester_of :: proc "contextless" (physical: u64, size: u64 = 0) -> (requester: u32, bridge_function: u32, group_id: u32) {
+	if !iommu_in_use {
+		return 0, 0, 0
+	}
+	walk := Bus_Walk{physical = physical, size = size}
 	buses_walk(&walk)
 	if !walk.found {
-		return 0, 0
+		return 0, 0, 0
 	}
 	function_requester := walk.requester
 	bus, device, function := u64(iommu.requester_bus(function_requester)), u64(iommu.requester_device(function_requester)), u64(iommu.requester_function(function_requester))
@@ -1347,7 +1671,7 @@ iommu_requester_of :: proc "contextless" (physical: u64) -> (requester: u32, bri
 	// log says so.
 	if !covered {
 		log("kernel: IOMMU: the device at bus ", bus, ", device ", device, ", function ", function, " is not behind a unit: it reaches all memory, the tables of the units too, and no device is isolated from it")
-		return 0, 0
+		return 0, 0, 0
 	}
 	if walk.behind_conventional_bridge {
 		// The table of AMD-Vi names the devices behind such a bridge by an
@@ -1355,13 +1679,13 @@ iommu_requester_of :: proc "contextless" (physical: u64) -> (requester: u32, bri
 		// means that the table and the bus disagree on what the unit sees.
 		if !requester_alias_agrees(function_requester, seen) || !requester_alias_agrees(seen, seen) {
 			log("kernel: IOMMU: the device at bus ", bus, ", device ", device, ", function ", function, " is behind a conventional bridge, and the I/O virtualization table gives its accesses another requester than the bridge does: it gets no domain, and each of its accesses is refused")
-			return 0, 0
+			return 0, 0, 0
 		}
 		// An alias to the shared requester from a device outside the bridge
 		// would put that device in the domain of the group.
 		if !shared_alias_sources_behind(seen) {
 			log("kernel: IOMMU: the device at bus ", bus, ", device ", device, ", function ", function, " is behind a conventional bridge, and the I/O virtualization table gives the requester of the bridge to a device outside it: it gets no domain, and each of its accesses is refused")
-			return 0, 0
+			return 0, 0, 0
 		}
 	} else if requester_aliased(function_requester) {
 		// An alias of the table of AMD-Vi that no conventional bridge
@@ -1369,16 +1693,19 @@ iommu_requester_of :: proc "contextless" (physical: u64) -> (requester: u32, bri
 		// the target would let the other device reach what its service
 		// declared.
 		log("kernel: IOMMU: the device at bus ", bus, ", device ", device, ", function ", function, " shares its requester with another device through an alias of the I/O virtualization table: it gets no domain, and each of its accesses is refused")
-		return 0, 0
+		return 0, 0, 0
 	}
 	if !bus_translated(unit, iommu.requester_bus(seen)) {
 		log("kernel: IOMMU: the device at bus ", bus, ", device ", device, ", function ", function, " is on a bus that the kernel did not find at its start: it gets no domain, and each of its accesses is refused")
-		return 0, 0
+		return 0, 0, 0
+	}
+	if entry, found := iommu.group_lookup(&iommu_groups, function_requester); found {
+		group_id = entry.group_id
 	}
 	if walk.behind_conventional_bridge {
-		return 1 + u32(seen), 1 + u32(function_requester)
+		return 1 + u32(seen), 1 + u32(function_requester), group_id
 	}
-	return 1 + u32(seen), 0
+	return 1 + u32(seen), 0, group_id
 }
 
 // iommu_bridge_function_made follows Device_Create of the registers of a
@@ -1425,15 +1752,18 @@ iommu_bridge_function_made :: proc "contextless" (region_index: u32) {
 
 // iommu_device_facts gives what Device_Create of registers says of their
 // device (1 + its requester, as iommu_requester_of gave it): whether it has
-// a domain, and whether its unit gives device windows. The root service
-// chooses the memory of the device with it.
-iommu_device_facts :: proc "contextless" (requester: u32) -> (facts: op.Device_Memory_Facts) {
+// a domain, whether its unit gives device windows, and whether it shares its
+// hardware IOMMU group with another endpoint.
+iommu_device_facts :: proc "contextless" (requester: u32, group_id: u32 = 0) -> (facts: op.Device_Memory_Facts) {
 	if !iommu_in_use || requester == 0 {
 		return {}
 	}
 	facts += {.Domain}
 	if unit, _ := unit_of(u16(requester - 1)); iommu_units[unit].windows {
 		facts += {.Windows}
+	}
+	if iommu_group_is_shared(group_id) {
+		facts += {.Shared_Group}
 	}
 	return facts
 }
@@ -1467,7 +1797,7 @@ iommu_message_bind :: proc "contextless" (index: u32, physical: u64) -> (address
 	if !iommu_interrupt_remapping {
 		return compatible, vector
 	}
-	requester, bridge_function := iommu_requester_of(physical)
+	requester, bridge_function, _ := iommu_requester_of(physical, 0)
 	if requester == 0 {
 		return compatible, vector
 	}
@@ -1668,11 +1998,14 @@ owned_of :: proc "contextless" (process_index: u32, requester: u32) -> (owned: u
 
 // device_slot gives the slot of the domain of a requester for a process:
 // the slot that the process owns, or a free slot, which the process owns
-// only after its first declaration. Wrong_State: another process owns it.
+// only after its first declaration. Wrong_State: another process owns this
+// requester or owns another device in the same hardware IOMMU group.
 // The caller holds the frame lock.
 @(private = "file")
-device_slot :: proc "contextless" (requester: u16, process_index: u32) -> (slot: u32, status: Operation_Outcome) {
+device_slot :: proc "contextless" (requester: u16, group_id: u32, process_index: u32) -> (slot: u32, status: Operation_Outcome) {
 	free := u32(IOMMU_DEVICE_CAPACITY)
+	matched := u32(IOMMU_DEVICE_CAPACITY)
+	serial := processes[process_index].serial
 	for &device, index in iommu_devices {
 		if device.owner == 0 {
 			if free == IOMMU_DEVICE_CAPACITY {
@@ -1680,12 +2013,20 @@ device_slot :: proc "contextless" (requester: u16, process_index: u32) -> (slot:
 			}
 			continue
 		}
+		same_owner := device.owner == process_index && device.owner_serial == serial
 		if device.requester == requester {
-			if device.owner != process_index || device.owner_serial != processes[process_index].serial {
+			if !same_owner {
 				return 0, .Wrong_State
 			}
-			return u32(index), .Succeeded
+			matched = u32(index)
+		} else if group_id != 0 && device.group_id == group_id && !same_owner {
+			// Two distinct processes cannot independently attach DMA domains for
+			// devices in the same hardware IOMMU group.
+			return 0, .Wrong_State
 		}
+	}
+	if matched != IOMMU_DEVICE_CAPACITY {
+		return matched, .Succeeded
 	}
 	if free == IOMMU_DEVICE_CAPACITY {
 		return 0, .Callee_Busy
@@ -1885,7 +2226,7 @@ Declaration_Change :: enum {
 // of the domain became present. The caller holds the frame lock, and
 // invalidates after it by what changed.
 @(private = "file")
-declare_to_device :: proc "contextless" (process_index: u32, requester: u16, slot: u32, region_index: u32, writable: bool, write_held: bool) -> (change: Declaration_Change, made: bool, status: Operation_Outcome) {
+declare_to_device :: proc "contextless" (process_index: u32, requester: u16, group_id: u32, slot: u32, region_index: u32, writable: bool, write_held: bool) -> (change: Declaration_Change, made: bool, status: Operation_Outcome) {
 	device := &iommu_devices[slot]
 	region := &regions[region_index]
 	bit := u32(1) << slot
@@ -1911,7 +2252,7 @@ declare_to_device :: proc "contextless" (process_index: u32, requester: u16, slo
 		if !covered || !bus_translated(unit, iommu.requester_bus(requester)) {
 			return .None, false, .Wrong_State
 		}
-		device^ = {requester = requester, unit = unit}
+		device^ = {requester = requester, unit = unit, group_id = group_id}
 		device.top = table_take(budget)
 		if device.top == 0 {
 			device^ = {}
@@ -2134,6 +2475,7 @@ declare :: proc "contextless" (process_index: u32, region_index: u32, writable: 
 	}
 	process := &processes[process_index]
 	requesters: [IOMMU_DEVICES_OF_A_SERVICE]u32
+	groups: [IOMMU_DEVICES_OF_A_SERVICE]u32
 	count := 0
 	for slot in process.handles {
 		if slot.kind != .Memory {
@@ -2143,9 +2485,16 @@ declare :: proc "contextless" (process_index: u32, region_index: u32, writable: 
 		if requester == 0 {
 			continue
 		}
+		group_id := regions[slot.object].iommu_group
 		seen := false
-		for known in requesters[:count] {
-			seen ||= known == requester
+		for known, k_idx in requesters[:count] {
+			if known == requester {
+				seen = true
+				if groups[k_idx] == 0 && group_id != 0 {
+					groups[k_idx] = group_id
+				}
+				break
+			}
 		}
 		if seen {
 			continue
@@ -2154,6 +2503,7 @@ declare :: proc "contextless" (process_index: u32, region_index: u32, writable: 
 			return 0, .Callee_Busy
 		}
 		requesters[count] = requester
+		groups[count] = group_id
 		count += 1
 	}
 	if count == 0 {
@@ -2226,7 +2576,7 @@ declare :: proc "contextless" (process_index: u32, region_index: u32, writable: 
 	status = .Succeeded
 	for requester, index in requesters[:count] {
 		slot: u32
-		slot, status = device_slot(u16(requester - 1), process_index)
+		slot, status = device_slot(u16(requester - 1), groups[index], process_index)
 		if status != .Succeeded {
 			break
 		}
@@ -2245,7 +2595,7 @@ declare :: proc "contextless" (process_index: u32, region_index: u32, writable: 
 		}
 		change: Declaration_Change
 		entry_made: bool
-		change, entry_made, status = declare_to_device(process_index, u16(requester - 1), slot, region_index, writable, write_held)
+		change, entry_made, status = declare_to_device(process_index, u16(requester - 1), groups[index], slot, region_index, writable, write_held)
 		if entry_made {
 			made |= 1 << slot
 		}

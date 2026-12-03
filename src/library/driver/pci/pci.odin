@@ -12,6 +12,7 @@
 package pci
 
 import "base:intrinsics"
+import "driver:driver_harness"
 import op "modus:contract/operation"
 import "modus:system"
 
@@ -101,7 +102,28 @@ OFFSET_CAPABILITIES :: 0x34 // The pointer to the first capability.
 COMMAND_MEMORY :: 1 << 1 // The device answers its memory.
 COMMAND_BUS_MASTER :: 1 << 2 // The device can read and write memory: its queues.
 COMMAND_NO_LINE_INTERRUPT :: 1 << 10 // The device sends no interrupt of a line: it uses message interrupts.
-CAPABILITY_MSI_X :: 0x11 // The identifier of the capability MSI-X.
+// Closed set of PCI capability identifiers read by device services.
+Capability_Id :: enum u8 {
+	Pci_Express = 0x10,
+	Msi_X       = 0x11,
+}
+
+// Format property: PCIe capability register offsets and Function-Level Reset bits.
+PCIE_OFFSET_DEVICE_CAPABILITIES :: u32(0x04) // u32
+PCIE_OFFSET_DEVICE_CONTROL :: u32(0x08) // u16
+PCIE_OFFSET_DEVICE_STATUS :: u32(0x0A) // u16
+PCIE_DEV_CAP_FLR :: u32(1) << 28 // Device supports Function-Level Reset.
+PCIE_DEV_CTL_INITIATE_FLR :: u16(1) << 15 // Initiate Function-Level Reset.
+PCIE_DEV_STS_TRANSACTIONS_PENDING :: u16(1) << 5 // Non-posted transactions still in flight.
+// Format property: PCIe Base Specification minimum 100 ms FLR completion time.
+PCIE_FLR_WAIT_MILLISECONDS :: u64(100)
+// Plan value: bounded poll iterations waiting for Transactions Pending to clear.
+PCIE_FLR_PENDING_POLL_LIMIT :: u32(1000)
+
+// Format property: MSI-X table entry size (16 bytes) and max disjoint BAR
+// sub-ranges after subtracting up to 2 page ranges (table + PBA).
+MSIX_ENTRY_BYTES :: u64(16)
+BAR_SUBRANGE_CAPACITY :: 3
 
 // Bar: the memory of one base address register.
 Bar :: struct {
@@ -202,7 +224,7 @@ bar_addresses :: proc "contextless" (configuration: []u8) -> (addresses: [BAR_CO
 
 // capability gives the offset of the first capability of a kind in a copy
 // of the configuration, or 0.
-capability :: proc "contextless" (configuration: []u8, kind: u8) -> u32 {
+capability :: proc "contextless" (configuration: []u8, kind: Capability_Id) -> u32 {
 	if len(configuration) < CONFIGURATION_SIZE {
 		return 0
 	}
@@ -211,12 +233,299 @@ capability :: proc "contextless" (configuration: []u8, kind: u8) -> u32 {
 		if offset < 0x40 || offset > CONFIGURATION_SIZE - 4 {
 			return 0
 		}
-		if configuration[offset] == kind {
+		if configuration[offset] == u8(kind) {
 			return offset
 		}
 		offset = u32(configuration[offset + 1]) &~ 3
 	}
 	return 0
+}
+
+// Parsed MSI-X capability layout: table and PBA BAR indices, byte offsets,
+// and byte sizes.
+Msix_Layout :: struct {
+	table_bar:    u32,
+	table_offset: u64,
+	table_bytes:  u64,
+	pba_bar:      u32,
+	pba_offset:   u64,
+	pba_bytes:    u64,
+	table_size:   u16, // 1..=2048 entries.
+}
+
+// Why bar_split_excluding_msix refused a BAR or MSI-X layout.
+Bar_Subrange_Refusal :: enum u8 {
+	None                  = 0,
+	Invalid_Bar           = 1,
+	Msix_Table_Out_Of_Bar = 2,
+	Msix_Pba_Out_Of_Bar   = 3,
+	Address_Overflow      = 4,
+}
+
+// Disjoint, ascending, page-aligned sub-ranges of one BAR after excluding
+// MSI-X Table and PBA pages.
+Bar_Subrange_Split :: struct {
+	ranges: [BAR_SUBRANGE_CAPACITY]Bar,
+	count:  int,
+}
+
+// msix_layout_parse parses the MSI-X capability (ID 0x11) from a 256-byte
+// PCI configuration copy.
+msix_layout_parse :: proc "contextless" (configuration: []u8) -> (layout: Msix_Layout, found: bool) {
+	cap := capability(configuration, .Msi_X)
+	if cap == 0 || int(cap) + 12 > len(configuration) {
+		return {}, false
+	}
+	control := intrinsics.unaligned_load((^u16)(&configuration[cap + 2]))
+	table_word := intrinsics.unaligned_load((^u32)(&configuration[cap + 4]))
+	pba_word := intrinsics.unaligned_load((^u32)(&configuration[cap + 8]))
+	entries := u16((control & 0x07FF) + 1)
+	table_bytes := u64(entries) * MSIX_ENTRY_BYTES
+	pba_bytes := ((u64(entries) + 63) / 64) * 8
+	return {
+		table_bar    = table_word & 7,
+		table_offset = u64(table_word &~ u32(7)),
+		table_bytes  = table_bytes,
+		pba_bar      = pba_word & 7,
+		pba_offset   = u64(pba_word &~ u32(7)),
+		pba_bytes    = pba_bytes,
+		table_size   = entries,
+	}, true
+}
+
+// bar_split_excluding_msix subtracts the page-aligned MSI-X Table and PBA
+// page ranges from bar (at bar_index), yielding 0..3 disjoint page-aligned
+// sub-ranges. Refuses zero/unaligned BARs, out-of-bounds MSI-X table/PBA
+// offsets, and arithmetic overflow.
+bar_split_excluding_msix :: proc "contextless" (bar_index: u32, bar: Bar, msix: Msix_Layout) -> (split: Bar_Subrange_Split, refusal: Bar_Subrange_Refusal) {
+	page_size := u64(op.PAGE_SIZE)
+	page_mask := page_size - 1
+	if bar_index >= BAR_COUNT || bar.address == 0 || bar.size == 0 || (bar.address & page_mask) != 0 {
+		return {}, .Invalid_Bar
+	}
+	if bar.size > max(u64) - page_mask {
+		return {}, .Address_Overflow
+	}
+	bar_aligned_size := (bar.size + page_mask) &~ page_mask
+	if bar_aligned_size > max(u64) - bar.address {
+		return {}, .Address_Overflow
+	}
+
+	Span :: struct {
+		start: u64,
+		end:   u64,
+	}
+	excluded: [2]Span
+	ex_count := 0
+
+	if msix.table_bar == bar_index {
+		if msix.table_bytes == 0 || msix.table_offset > bar.size || msix.table_bytes > bar.size - msix.table_offset {
+			return {}, .Msix_Table_Out_Of_Bar
+		}
+		raw_end := msix.table_offset + msix.table_bytes
+		if raw_end > max(u64) - page_mask {
+			return {}, .Address_Overflow
+		}
+		excluded[ex_count] = {
+			start = msix.table_offset &~ page_mask,
+			end   = min((raw_end + page_mask) &~ page_mask, bar_aligned_size),
+		}
+		ex_count += 1
+	}
+
+	if msix.pba_bar == bar_index {
+		if msix.pba_bytes == 0 || msix.pba_offset > bar.size || msix.pba_bytes > bar.size - msix.pba_offset {
+			return {}, .Msix_Pba_Out_Of_Bar
+		}
+		raw_end := msix.pba_offset + msix.pba_bytes
+		if raw_end > max(u64) - page_mask {
+			return {}, .Address_Overflow
+		}
+		excluded[ex_count] = {
+			start = msix.pba_offset &~ page_mask,
+			end   = min((raw_end + page_mask) &~ page_mask, bar_aligned_size),
+		}
+		ex_count += 1
+	}
+
+	if ex_count == 2 && excluded[1].start < excluded[0].start {
+		excluded[0], excluded[1] = excluded[1], excluded[0]
+	}
+	// Merge overlapping or adjacent excluded page intervals.
+	if ex_count == 2 && excluded[1].start <= excluded[0].end {
+		if excluded[1].end > excluded[0].end {
+			excluded[0].end = excluded[1].end
+		}
+		ex_count = 1
+	}
+
+	cursor := u64(0)
+	for i in 0 ..< ex_count {
+		ex := excluded[i]
+		if ex.start > cursor {
+			split.ranges[split.count] = {address = bar.address + cursor, size = ex.start - cursor}
+			split.count += 1
+		}
+		if ex.end > cursor {
+			cursor = ex.end
+		}
+	}
+	if cursor < bar_aligned_size {
+		split.ranges[split.count] = {address = bar.address + cursor, size = bar_aligned_size - cursor}
+		split.count += 1
+	}
+	return split, .None
+}
+
+// pcie_flr_capability_offset finds the PCI Express capability (0x10) in a
+// 256-byte configuration copy and reports whether Device Capabilities bit 28
+// (Function-Level Reset) is set.
+pcie_flr_capability_offset :: proc "contextless" (configuration: []u8) -> (pcie_cap_offset: u32, flr_capable: bool) {
+	cap := capability(configuration, .Pci_Express)
+	if cap == 0 || int(cap + PCIE_OFFSET_DEVICE_STATUS + 2) > len(configuration) {
+		return 0, false
+	}
+	dev_cap := intrinsics.unaligned_load((^u32)(&configuration[cap + PCIE_OFFSET_DEVICE_CAPABILITIES]))
+	if driver_harness.is_surprise_unplug_32(dev_cap) {
+		return cap, false
+	}
+	return cap, (dev_cap & PCIE_DEV_CAP_FLR) != 0
+}
+
+// pcie_flr_control_word sets bit 15 (Initiate FLR) on a Device Control word.
+pcie_flr_control_word :: proc "contextless" (device_control: u16) -> u16 {
+	return device_control | PCIE_DEV_CTL_INITIATE_FLR
+}
+
+// pcie_flr_transactions_pending reports whether Device Status bit 5
+// (Transactions Pending) is set.
+pcie_flr_transactions_pending :: proc "contextless" (device_status: u16) -> bool {
+	return (device_status & PCIE_DEV_STS_TRANSACTIONS_PENDING) != 0
+}
+
+// Closed state of one PCIe Function-Level Reset sequence.
+Flr_State :: enum u8 {
+	Not_Supported = 0,
+	Idle          = 1,
+	Draining      = 2,
+	Resetting     = 3,
+	Completed     = 4,
+	Timed_Out     = 5,
+}
+
+// Next hardware step emitted by flr_step.
+Flr_Step_Action :: enum u8 {
+	None                = 0,
+	Poll_Pending        = 1,
+	Write_Initiate_Flr  = 2,
+	Wait_Reset_Duration = 3,
+	Done                = 4,
+	Failed_Timeout      = 5,
+}
+
+// Pure PCIe Function-Level Reset state machine (drain Transactions Pending ->
+// write Initiate FLR -> wait at least 100 ms until reset completes).
+Flr_Machine :: struct {
+	state:           Flr_State,
+	pcie_cap_offset: u32,
+	pending_polls:   u32,
+	poll_limit:      u32,
+	reset_start_ms:  u64,
+}
+
+// flr_begin initializes an FLR state machine from a 256-byte configuration copy.
+flr_begin :: proc "contextless" (machine: ^Flr_Machine, configuration: []u8, poll_limit: u32 = PCIE_FLR_PENDING_POLL_LIMIT) -> Flr_State {
+	if machine == nil {
+		return .Not_Supported
+	}
+	cap, capable := pcie_flr_capability_offset(configuration)
+	if !capable {
+		machine^ = {state = .Not_Supported, pcie_cap_offset = cap}
+		return .Not_Supported
+	}
+	machine^ = {
+		state           = .Draining,
+		pcie_cap_offset = cap,
+		poll_limit      = poll_limit > 0 ? poll_limit : PCIE_FLR_PENDING_POLL_LIMIT,
+	}
+	return .Draining
+}
+
+// flr_step advances machine by one Device Status sample at time now_ms.
+// Detects surprise unplug (0xFFFF) and bounded pending-transaction timeouts.
+flr_step :: proc "contextless" (machine: ^Flr_Machine, device_status: u16, now_ms: u64) -> Flr_Step_Action {
+	if machine == nil {
+		return .None
+	}
+	switch machine.state {
+	case .Not_Supported, .Idle:
+		return .None
+	case .Completed:
+		return .Done
+	case .Timed_Out:
+		return .Failed_Timeout
+	case .Draining:
+		if driver_harness.is_surprise_unplug_16(device_status) {
+			machine.state = .Timed_Out
+			return .Failed_Timeout
+		}
+		if pcie_flr_transactions_pending(device_status) {
+			machine.pending_polls += 1
+			if machine.pending_polls >= machine.poll_limit {
+				machine.state = .Timed_Out
+				return .Failed_Timeout
+			}
+			return .Poll_Pending
+		}
+		machine.state = .Resetting
+		machine.reset_start_ms = now_ms
+		return .Write_Initiate_Flr
+	case .Resetting:
+		deadline := PCIE_FLR_WAIT_MILLISECONDS > max(u64) - machine.reset_start_ms ? max(u64) : machine.reset_start_ms + PCIE_FLR_WAIT_MILLISECONDS
+		if now_ms < deadline {
+			return .Wait_Reset_Duration
+		}
+		if driver_harness.is_surprise_unplug_16(device_status) || pcie_flr_transactions_pending(device_status) {
+			machine.state = .Timed_Out
+			return .Failed_Timeout
+		}
+		machine.state = .Completed
+		return .Done
+	}
+	return .None
+}
+
+// flr_execute performs PCIe Function-Level Reset on place over PCI config
+// ports when the device advertises FLR capability. Only the holder of the
+// configuration ports (the root service) calls it.
+flr_execute :: proc "contextless" (place: Place) -> Flr_State {
+	configuration: [CONFIGURATION_SIZE / 4]u32
+	for &word, index in configuration {
+		word = read_32(place, u32(index * 4))
+	}
+	bytes := transmute([CONFIGURATION_SIZE]u8)configuration
+	machine: Flr_Machine
+	if flr_begin(&machine, bytes[:]) != .Draining {
+		return machine.state
+	}
+	ctl_off := machine.pcie_cap_offset + PCIE_OFFSET_DEVICE_CONTROL
+	sts_off := machine.pcie_cap_offset + PCIE_OFFSET_DEVICE_STATUS
+	for {
+		status := read_16(place, sts_off)
+		action := flr_step(&machine, status, system.time())
+		switch action {
+		case .None, .Done, .Failed_Timeout:
+			return machine.state
+		case .Poll_Pending:
+			intrinsics.cpu_relax()
+		case .Write_Initiate_Flr:
+			ctl := read_16(place, ctl_off)
+			write_16(place, ctl_off, pcie_flr_control_word(ctl))
+		case .Wait_Reset_Duration:
+			wait := system.wait_begin()
+			_ = system.wait_end(&wait, machine.reset_start_ms + PCIE_FLR_WAIT_MILLISECONDS)
+		}
+	}
 }
 
 // The fixed machine: the system targets one fixed machine at a time, so the

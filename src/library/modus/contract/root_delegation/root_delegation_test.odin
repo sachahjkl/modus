@@ -380,3 +380,46 @@ devices_bind_places_stay_inside_the_region :: proc(t: ^testing.T) {
 	_, _, past_ok := devices_bind_place_offsets(DEVICES_BIND_PLACE_COUNT, max(int))
 	testing.expect(t, !past_ok)
 }
+
+@(test)
+samsung_nvme_identity_and_iommu_group_grant_validation :: proc(t: ^testing.T) {
+	table := device_identity_table_default()
+	entry, ref := device_identity_table_lookup(&table, PCI_VENDOR_SAMSUNG, PCI_DEVICE_SAMSUNG_NVME_SM981)
+	testing.expect_value(t, ref, Device_Identity_Refusal.None)
+	testing.expect_value(t, entry.role, Device_Class_Role.Block_Device)
+	testing.expect(t, entry.needs_iommu && entry.needs_interrupt)
+
+	spec := Device_Grant_Spec {
+		location            = {bus = 1, device = 0, function = 0},
+		pci_vendor_id       = PCI_VENDOR_SAMSUNG,
+		pci_device_id       = PCI_DEVICE_SAMSUNG_NVME_SM981,
+		role                = .Block_Device,
+		bar_count           = 1,
+		bars                = {0 = {base_address = 0xFC80_0000, page_count = 2}},
+		interrupt_vector    = 0x41,
+		has_interrupt       = true,
+		iommu_allowed       = true,
+		config_read_only    = true,
+		granted_rights_word = DEVICE_GRANT_ALLOWED_RIGHTS_MASK,
+		iommu_group_id      = 14,
+	}
+	testing.expect_value(t, validate_device_grant_spec(&spec, &table), Device_Grant_Refusal.None)
+
+	// Shared group flag with zero group_id is refused.
+	bad_zero_group := spec
+	bad_zero_group.iommu_group_id = 0
+	bad_zero_group.shared_iommu_group = true
+	testing.expect_value(t, validate_device_grant_spec(&bad_zero_group, &table), Device_Grant_Refusal.Invalid_Iommu_Group)
+
+	// shared_group_granted without shared_iommu_group is refused.
+	bad_flag := spec
+	bad_flag.shared_group_granted = true
+	testing.expect_value(t, validate_device_grant_spec(&bad_flag, &table), Device_Grant_Refusal.Invalid_Iommu_Group)
+
+	// Valid shared group with explicit grant passes border validation.
+	shared_ok := spec
+	shared_ok.iommu_group_id = 15
+	shared_ok.shared_iommu_group = true
+	shared_ok.shared_group_granted = true
+	testing.expect_value(t, validate_device_grant_spec(&shared_ok, &table), Device_Grant_Refusal.None)
+}

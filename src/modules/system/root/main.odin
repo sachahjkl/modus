@@ -318,9 +318,12 @@ Started :: struct {
 	writer:          ^Started, // A terminal: the process that writes in it. nil after that process stopped.
 	is_terminal:     bool,
 	driver:            ^Started, // The device service that serves this process. nil: none, or it stopped.
-	is_driver:         bool, // A device service: it has the device at `device`.
-	bus_master_active: bool, // True while PCI Bus Master is on for this device service.
-	device:            pci.Place,
+	is_driver:          bool, // A device service: it has the device at `device`.
+	bus_master_active:  bool, // True while PCI Bus Master is on for this device service.
+	flr_capable:        bool, // True when the device supports PCIe Function-Level Reset.
+	iommu_group_id:     u32, // Hardware IOMMU group identifier from Device_Create(.Memory), 0 when none.
+	shared_iommu_group: bool, // True when the device shares its hardware IOMMU group with another endpoint.
+	device:             pci.Place,
 	bridge_group:    Bridge_Group, // A device behind a conventional bridge: the buses behind it, whose devices this service holds too (devices.odin). Zero: none.
 	queues:          system.Handle, // A block service: the memory of the queue of its device.
 	network:            ring.Ring, // The network service: the control ring from this service.

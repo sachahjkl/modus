@@ -35,6 +35,9 @@ Devices_Bind_Refusal :: enum u8 {
 	Ecam_Page_Conflict       = 10,
 	// Interrupt vector is out of 32..=255 or AMD-Vi IRTE table could not bind it.
 	Irte_Bind_Failed         = 11,
+	// Two distinct device services attempted to bind devices in the same hardware
+	// IOMMU group without explicit shared-group policy grants on both.
+	Shared_Group_Split_Refused = 12,
 }
 
 // Active binding between a PCI bus location, its device service slot, its
@@ -245,6 +248,12 @@ scan_and_bind :: proc "contextless" (
 			state.counters.total_refusals += 1
 			return {}, .Location_Already_Claimed, .None
 		}
+		if discovered.iommu_group_id != 0 && binding.grant_spec.iommu_group_id == discovered.iommu_group_id && binding.service_slot != service_slot {
+			if !(binding.grant_spec.shared_group_granted && discovered.shared_group_granted) {
+				state.counters.total_refusals += 1
+				return {}, .Shared_Group_Split_Refused, .None
+			}
+		}
 	}
 	if free_index < 0 {
 		state.counters.total_refusals += 1
@@ -252,17 +261,20 @@ scan_and_bind :: proc "contextless" (
 	}
 
 	spec := rd.Device_Grant_Spec {
-		location            = discovered.location,
-		pci_vendor_id       = discovered.pci_vendor_id,
-		pci_device_id       = discovered.pci_device_id,
-		role                = identity.role,
-		bars                = discovered.bars,
-		bar_count           = discovered.bar_count,
-		interrupt_vector    = discovered.interrupt_vector,
-		has_interrupt       = discovered.has_interrupt,
-		iommu_allowed       = identity.needs_iommu,
-		config_read_only    = true,
-		granted_rights_word = rd.DEVICE_GRANT_ALLOWED_RIGHTS_MASK,
+		location             = discovered.location,
+		pci_vendor_id        = discovered.pci_vendor_id,
+		pci_device_id        = discovered.pci_device_id,
+		role                 = identity.role,
+		bars                 = discovered.bars,
+		bar_count            = discovered.bar_count,
+		interrupt_vector     = discovered.interrupt_vector,
+		has_interrupt        = discovered.has_interrupt,
+		iommu_allowed        = identity.needs_iommu,
+		config_read_only     = true,
+		granted_rights_word  = rd.DEVICE_GRANT_ALLOWED_RIGHTS_MASK,
+		iommu_group_id       = discovered.iommu_group_id,
+		shared_iommu_group   = discovered.shared_iommu_group,
+		shared_group_granted = discovered.shared_group_granted,
 	}
 
 	g_refusal := rd.validate_device_grant_spec(&spec, &state.identities)

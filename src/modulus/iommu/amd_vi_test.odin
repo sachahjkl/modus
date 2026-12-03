@@ -47,10 +47,13 @@ ivrs_entry_add :: proc(builder: ^Ivrs_Builder, block: int, kind: u8, requester: 
 }
 
 // ivrs_reserved_add writes a reserved memory range block of a kind.
-ivrs_reserved_add :: proc(builder: ^Ivrs_Builder, kind: u8, requester: u16, start_address, size: u64) {
+// For AMD_BLOCK_RESERVED_DEVICE_RANGE (0x22), last_requester goes into bytes 6..7.
+ivrs_reserved_add :: proc(builder: ^Ivrs_Builder, kind: u8, requester: u16, start_address, size: u64, last_requester: u16 = 0, flags: u8 = 0) {
 	start := builder.length
 	builder.bytes[start] = kind
+	builder.bytes[start + 1] = flags
 	store_16(builder.bytes[:], start + 4, requester)
+	store_16(builder.bytes[:], start + 6, last_requester)
 	store_64(builder.bytes[:], start + 16, start_address)
 	store_64(builder.bytes[:], start + 24, size)
 	builder.length += AMD_BLOCK_RESERVED_SIZE
@@ -323,43 +326,87 @@ settings_keep_ranges_apart :: proc(t: ^testing.T) {
 	testing.expect_value(t, ivrs.ranges[1].settings, u8(0))
 }
 
-// A reserved memory range of one device is kept with its device; a range
-// of every device or of a range of devices leaves the IOMMU off.
+// Reserved memory ranges of one device (0x21), every device (0x20), and a
+// device range (0x22) are parsed with their requester scopes, while invalid
+// bounds, reversed device ranges, and capacity overflows are refused.
 @(test)
 reserved_memory_ranges :: proc(t: ^testing.T) {
 	builder: Ivrs_Builder
 	ivrs_builder_start(&builder)
 	block := ivrs_unit_add(&builder, AMD_BLOCK_UNIT_SECOND_FORM, requester(0, 0, 2), 0xFED8_0000)
 	ivrs_entry_add(&builder, block, AMD_ENTRY_EVERY_DEVICE, 0)
-	ivrs_reserved_add(&builder, AMD_BLOCK_RESERVED_ONE_DEVICE, requester(0, 0x14, 0), 0x7D00_0000, 0x10_0000)
+	ivrs_reserved_add(&builder, AMD_BLOCK_RESERVED_ONE_DEVICE, requester(0, 0x14, 0), 0x7D00_0000, 0x10_0000, flags = 0x06)
+	ivrs_reserved_add(&builder, AMD_BLOCK_RESERVED_EVERY_DEVICE, 0, 0x7E00_0000, 0x2_0000, flags = 0x01)
+	ivrs_reserved_add(&builder, AMD_BLOCK_RESERVED_DEVICE_RANGE, requester(1, 0, 0), 0x7E01_0000, 0x3_0000, last_requester = requester(1, 31, 7), flags = 0x06)
 	ivrs, problem := ivrs_read(ivrs_table(&builder))
 	testing.expect_value(t, problem, Ivrs_Problem.None)
-	testing.expect_value(t, ivrs.reserved_range_count, u32(1))
+	testing.expect_value(t, ivrs.reserved_range_count, u32(3))
 	testing.expect_value(t, ivrs.reserved_ranges[0], Reserved_Range{start = 0x7D00_0000, end = 0x7D10_0000})
-	testing.expect_value(t, ivrs.reserved_requesters[0], requester(0, 0x14, 0))
+	testing.expect_value(t, ivrs.reserved_scopes[0], Amd_Reserved_Scope{kind = .One_Device, requester_first = requester(0, 0x14, 0), requester_last = requester(0, 0x14, 0), flags = 0x06})
+	testing.expect_value(t, ivrs.reserved_ranges[1], Reserved_Range{start = 0x7E00_0000, end = 0x7E02_0000})
+	testing.expect_value(t, ivrs.reserved_scopes[1], Amd_Reserved_Scope{kind = .Every_Device, requester_first = 0, requester_last = max(u16), flags = 0x01})
+	testing.expect_value(t, ivrs.reserved_ranges[2], Reserved_Range{start = 0x7E01_0000, end = 0x7E04_0000})
+	testing.expect_value(t, ivrs.reserved_scopes[2], Amd_Reserved_Scope{kind = .Device_Range, requester_first = requester(1, 0, 0), requester_last = requester(1, 31, 7), flags = 0x06})
 
-	several_kinds := [?]u8{AMD_BLOCK_RESERVED_EVERY_DEVICE, AMD_BLOCK_RESERVED_DEVICE_RANGE}
-	for kind in several_kinds {
-		several: Ivrs_Builder
-		ivrs_builder_start(&several)
-		unit_block := ivrs_unit_add(&several, AMD_BLOCK_UNIT_SECOND_FORM, requester(0, 0, 2), 0xFED8_0000)
-		ivrs_entry_add(&several, unit_block, AMD_ENTRY_EVERY_DEVICE, 0)
-		ivrs_reserved_add(&several, kind, 0, 0x7D00_0000, 0x1000)
-		_, problem = ivrs_read(ivrs_table(&several))
-		testing.expect_value(t, problem, Ivrs_Problem.Reserved_Range_Of_Several_Devices)
+	// Scope applicability and overlapping range enforcement.
+	testing.expect(t, amd_reserved_range_applies(&ivrs, 0, requester(0, 0x14, 0)))
+	testing.expect(t, !amd_reserved_range_applies(&ivrs, 0, requester(0, 0x15, 0)))
+	testing.expect(t, amd_reserved_range_applies(&ivrs, 1, requester(0x0D, 0, 3)))
+	testing.expect(t, amd_reserved_range_applies(&ivrs, 2, requester(1, 0, 0)))
+	testing.expect(t, amd_reserved_range_applies(&ivrs, 2, requester(1, 31, 7)))
+	testing.expect(t, !amd_reserved_range_applies(&ivrs, 2, requester(2, 0, 0)))
+	testing.expect(t, !amd_reserved_range_applies(&ivrs, -1, 0))
+	testing.expect(t, !amd_reserved_range_applies(&ivrs, 3, 0))
+
+	// Bus 1 device hits both the overlapping 0x20 and 0x22 ranges; bus 2 device hits only 0x20.
+	testing.expect(t, amd_reserved_range_meets(&ivrs, requester(1, 0, 0), 0x7E02_0000, 0x1000))
+	testing.expect(t, !amd_reserved_range_meets(&ivrs, requester(2, 0, 0), 0x7E02_0000, 0x1000))
+	testing.expect(t, amd_reserved_range_meets(&ivrs, requester(2, 0, 0), 0x7E01_F000, 0x1000))
+	testing.expect(t, !amd_reserved_range_meets(&ivrs, requester(2, 0, 0), 0x7D00_0000, 0x1000))
+	// Overflow or zero size fails closed as meeting a reserved range.
+	testing.expect(t, amd_reserved_range_meets(&ivrs, requester(2, 0, 0), 0x1000, 0))
+	testing.expect(t, amd_reserved_range_meets(&ivrs, requester(2, 0, 0), max(u64) - 0xFFF, 0x2000))
+
+	// Reversed device range (start requester > end requester) is refused.
+	reversed: Ivrs_Builder
+	ivrs_builder_start(&reversed)
+	rev_block := ivrs_unit_add(&reversed, AMD_BLOCK_UNIT_SECOND_FORM, requester(0, 0, 2), 0xFED8_0000)
+	ivrs_entry_add(&reversed, rev_block, AMD_ENTRY_EVERY_DEVICE, 0)
+	ivrs_reserved_add(&reversed, AMD_BLOCK_RESERVED_DEVICE_RANGE, requester(2, 0, 0), 0x7D00_0000, 0x1000, last_requester = requester(1, 0, 0))
+	_, problem = ivrs_read(ivrs_table(&reversed))
+	testing.expect_value(t, problem, Ivrs_Problem.Bad_Structure)
+
+	// Invalid start alignment, zero size, unaligned size, and wraparound across all IVMD kinds.
+	broken_cases := [?]struct {
+		kind:  u8,
+		start: u64,
+		size:  u64,
+	}{
+		{AMD_BLOCK_RESERVED_ONE_DEVICE, 0x7D00_0001, 0x1000},
+		{AMD_BLOCK_RESERVED_ONE_DEVICE, 0x7D00_0000, 0},
+		{AMD_BLOCK_RESERVED_EVERY_DEVICE, 0x7D00_0000, 0x800},
+		{AMD_BLOCK_RESERVED_DEVICE_RANGE, 0x7D00_0000, max(u64) - 0xFFF},
 	}
-
-	// A range that is not whole pages, and a range that wraps.
-	broken_sizes := [?]u64{0x800, max(u64) - 0xFFF}
-	for size in broken_sizes {
+	for item in broken_cases {
 		broken: Ivrs_Builder
 		ivrs_builder_start(&broken)
 		unit_block := ivrs_unit_add(&broken, AMD_BLOCK_UNIT_SECOND_FORM, requester(0, 0, 2), 0xFED8_0000)
 		ivrs_entry_add(&broken, unit_block, AMD_ENTRY_EVERY_DEVICE, 0)
-		ivrs_reserved_add(&broken, AMD_BLOCK_RESERVED_ONE_DEVICE, 0, 0x7D00_0000, size)
+		ivrs_reserved_add(&broken, item.kind, 0, item.start, item.size, last_requester = 1)
 		_, problem = ivrs_read(ivrs_table(&broken))
 		testing.expect_value(t, problem, Ivrs_Problem.Bad_Structure)
 	}
+
+	// Capacity overflow: RESERVED_RANGE_CAPACITY + 1 IVMD blocks is refused.
+	too_many: Ivrs_Builder
+	ivrs_builder_start(&too_many)
+	many_block := ivrs_unit_add(&too_many, AMD_BLOCK_UNIT_SECOND_FORM, requester(0, 0, 2), 0xFED8_0000)
+	ivrs_entry_add(&too_many, many_block, AMD_ENTRY_EVERY_DEVICE, 0)
+	for index in 0 ..= RESERVED_RANGE_CAPACITY {
+		ivrs_reserved_add(&too_many, AMD_BLOCK_RESERVED_EVERY_DEVICE, 0, 0x7000_0000 + u64(index) * 0x1_0000, 0x1000)
+	}
+	_, problem = ivrs_read(ivrs_table(&too_many))
+	testing.expect_value(t, problem, Ivrs_Problem.Too_Many_Ranges)
 }
 
 // The tables that the kernel refuses.

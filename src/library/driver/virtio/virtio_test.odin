@@ -183,7 +183,7 @@ virtio_capability :: proc(kind, bar: u8, place, length: u32) -> []u8 {
 @(test)
 register_extents_are_the_end_of_the_last_structure_of_each_bar :: proc(t: ^testing.T) {
 	msi_x := make([]u8, 12, context.temp_allocator)
-	msi_x[0] = pci.CAPABILITY_MSI_X
+	msi_x[0] = u8(pci.Capability_Id.Msi_X)
 	(^u16)(&msi_x[2])^ = 2 // Three entries.
 	(^u32)(&msi_x[4])^ = 0x0000 | 4
 	(^u32)(&msi_x[8])^ = 0x0800 | 4
@@ -241,7 +241,7 @@ register_extents_refuse_what_places_no_structure :: proc(t: ^testing.T) {
 	// A 12-byte MSI-X capability at 0xF4 (past 0xF0) still fits in the
 	// 256-byte configuration.
 	msi_x_tail := make([]u8, 12, context.temp_allocator)
-	msi_x_tail[0] = pci.CAPABILITY_MSI_X
+	msi_x_tail[0] = u8(pci.Capability_Id.Msi_X)
 	(^u16)(&msi_x_tail[2])^ = 0 // One entry.
 	(^u32)(&msi_x_tail[4])^ = 0x0000 | 4
 	(^u32)(&msi_x_tail[8])^ = 0x0400 | 4

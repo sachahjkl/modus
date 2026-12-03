@@ -302,3 +302,65 @@ amd_iommu_irte_refuses_bad_vectors_exhaustion_and_unbinds_on_release :: proc(t: 
 	testing.expect_value(t, full_ref, Devices_Bind_Refusal.Irte_Bind_Failed)
 	testing.expect_value(t, state.counters.active_bindings, u64(0))
 }
+
+@(test)
+shared_iommu_group_split_refused_unless_explicitly_granted_or_same_service :: proc(t: ^testing.T) {
+	state: Devices_State
+	state_init(&state)
+
+	// Two devices in hardware IOMMU group 15 (like house-desktop chipset group).
+	dev_a := rd.Pci_Discovered_Device{
+		location           = {bus = 8, device = 0, function = 0},
+		pci_vendor_id      = rd.PCI_VENDOR_SAMSUNG,
+		pci_device_id      = rd.PCI_DEVICE_SAMSUNG_NVME_SM981,
+		bars               = {0 = {base_address = 0xFC80_0000, page_count = 2}},
+		bar_count          = 1,
+		interrupt_vector   = 0x50,
+		has_interrupt      = true,
+		iommu_group_id     = 15,
+		shared_iommu_group = true,
+	}
+	dev_b := rd.Pci_Discovered_Device{
+		location           = {bus = 10, device = 0, function = 0},
+		pci_vendor_id      = rd.PCI_VENDOR_VIRTIO,
+		pci_device_id      = rd.PCI_DEVICE_VIRTIO_NETWORK,
+		bars               = {0 = {base_address = 0xFC90_0000, page_count = 2}},
+		bar_count          = 1,
+		interrupt_vector   = 0x51,
+		has_interrupt      = true,
+		iommu_group_id     = 15,
+		shared_iommu_group = true,
+	}
+
+	// First service claims dev_a in group 15.
+	spec_a, ref_a, _ := scan_and_bind(&state, &dev_a, 20)
+	testing.expect_value(t, ref_a, Devices_Bind_Refusal.None)
+	testing.expect_value(t, spec_a.iommu_group_id, u32(15))
+	testing.expect(t, spec_a.shared_iommu_group)
+
+	// Distinct service 21 attempting to split group 15 without explicit grant is refused.
+	_, split_ref, _ := scan_and_bind(&state, &dev_b, 21)
+	testing.expect_value(t, split_ref, Devices_Bind_Refusal.Shared_Group_Split_Refused)
+	testing.expect_value(t, state.counters.active_bindings, u64(1))
+
+	// Even if only the newcomer claims shared_group_granted, split is still refused.
+	dev_b_one_sided := dev_b
+	dev_b_one_sided.shared_group_granted = true
+	_, one_sided_ref, _ := scan_and_bind(&state, &dev_b_one_sided, 21)
+	testing.expect_value(t, one_sided_ref, Devices_Bind_Refusal.Shared_Group_Split_Refused)
+
+	// Same combined service (slot 20) may bind both devices in group 15.
+	spec_b_same, same_ref, _ := scan_and_bind(&state, &dev_b, 20)
+	testing.expect_value(t, same_ref, Devices_Bind_Refusal.None)
+	testing.expect_value(t, spec_b_same.iommu_group_id, u32(15))
+
+	// Release combined service, then verify explicit mutual shared_group_granted allows split.
+	testing.expect_value(t, release_service(&state, 20), u32(2))
+	dev_a.shared_group_granted = true
+	dev_b.shared_group_granted = true
+	_, g1, _ := scan_and_bind(&state, &dev_a, 30)
+	_, g2, _ := scan_and_bind(&state, &dev_b, 31)
+	testing.expect_value(t, g1, Devices_Bind_Refusal.None)
+	testing.expect_value(t, g2, Devices_Bind_Refusal.None)
+	testing.expect_value(t, state.counters.active_bindings, u64(2))
+}

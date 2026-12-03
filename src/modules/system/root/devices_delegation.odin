@@ -399,31 +399,24 @@ devices_bind_send :: proc "contextless" (index: int) {
 }
 
 // devices_bind_tell records the device of a device service that started,
-// and tells the devices service of the binding. table_bar and pending_bar
-// name the BARs of the MSI-X table and of its pending bits, which the core
-// keeps out of the grant of the device service: the record leaves them out
-// too, so the grant that the devices service records is the grant given.
-devices_bind_tell :: proc "contextless" (driver: ^Started, place: pci.Place, identity: u32, bars: [pci.BAR_COUNT]pci.Bar, interrupt_vector: u32, table_bar, pending_bar: u32) {
+// and tells the devices service of the binding, carrying the exact
+// MSI-X-excluded BAR sub-ranges and hardware IOMMU group facts granted by
+// device_arm.
+devices_bind_tell :: proc "contextless" (driver: ^Started, armed: ^Armed_Device) {
 	index, ok := started_index_of(driver)
-	if !ok {
+	if !ok || armed == nil {
 		return
 	}
 	discovered := rd.Pci_Discovered_Device{
-		location         = {bus = u8(place.bus), device = u8(place.device), function = u8(place.function)},
-		pci_vendor_id    = u16(identity & 0xFFFF),
-		pci_device_id    = u16(identity >> 16),
-		interrupt_vector = interrupt_vector,
-		has_interrupt    = true,
-	}
-	for bar, bar_index in bars {
-		if bar.size == 0 || bar.address == 0 || rd.device_bar_withheld(u32(bar_index), table_bar, pending_bar) {
-			continue
-		}
-		// A count of pages past the limit is written as max(u32), which
-		// the devices service refuses whole: a cut count would record a
-		// grant smaller than the window of a 64-bit BAR.
-		discovered.bars[discovered.bar_count] = {base_address = bar.address, page_count = rd.device_bar_page_count_word(bar.size)}
-		discovered.bar_count += 1
+		location           = {bus = u8(armed.place.bus), device = u8(armed.place.device), function = u8(armed.place.function)},
+		pci_vendor_id      = u16(armed.identity & 0xFFFF),
+		pci_device_id      = u16(armed.identity >> 16),
+		bars               = armed.granted_bars,
+		bar_count          = armed.granted_bar_count,
+		interrupt_vector   = armed.interrupt_vector,
+		has_interrupt      = true,
+		iommu_group_id     = armed.iommu_group_id,
+		shared_iommu_group = armed.shared_iommu_group,
 	}
 	bound_devices[index] = discovered
 	bound_device_present[index] = true

@@ -85,6 +85,7 @@ Region :: struct {
 	serial:     u64, // A number that no other memory object has had: a slot of the table serves many objects in time.
 	requester:  u32, // Device memory over the registers of a function of the bus: 1 + the requester identifier that the unit sees for its accesses, when the IOMMU is in use and a unit gives it a domain (iommu.odin). 0: none.
 	bridge_function: u32, // A function behind a conventional bridge: 1 + its own requester identifier, while `requester` names the one that it shares with the devices behind the bridge. 0: a function with its own requester.
+	iommu_group:     u32, // Hardware IOMMU group identifier of the function (non-zero when the IOMMU gives it a domain). 0: none.
 	declared:          u32, // A bit for each device slot of the IOMMU whose domain maps the pages (iommu.odin). Frame lock.
 	declared_writable: u32, // The slots of `declared` whose device can also write the pages. Frame lock.
 	// The mappings of this object in every process, and those with Write

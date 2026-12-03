@@ -69,6 +69,21 @@ Amd_Unit :: struct {
 	capability_offset: u16, // The place of its capability header in the configuration of that function.
 }
 
+// The scope of an AMD-Vi IVMD reserved memory range block.
+Amd_Reserved_Scope_Kind :: enum u8 {
+	Every_Device = AMD_BLOCK_RESERVED_EVERY_DEVICE,
+	One_Device   = AMD_BLOCK_RESERVED_ONE_DEVICE,
+	Device_Range = AMD_BLOCK_RESERVED_DEVICE_RANGE,
+}
+
+// Which PCI requesters an AMD-Vi IVMD reserved memory range covers.
+Amd_Reserved_Scope :: struct {
+	kind:            Amd_Reserved_Scope_Kind,
+	requester_first: u16,
+	requester_last:  u16,
+	flags:           u8,
+}
+
 // What the kernel found in the table IVRS.
 Ivrs :: struct {
 	unit_kind:                  u8, // The kind of the unit blocks that the kernel read.
@@ -78,7 +93,7 @@ Ivrs :: struct {
 	ranges:                     [AMD_REQUESTER_RANGE_CAPACITY]Requester_Range,
 	reserved_range_count:       u32,
 	reserved_ranges:            [RESERVED_RANGE_CAPACITY]Reserved_Range,
-	reserved_requesters:        [RESERVED_RANGE_CAPACITY]u16, // The one device of each reserved range.
+	reserved_scopes:            [RESERVED_RANGE_CAPACITY]Amd_Reserved_Scope,
 	names_interrupt_controller: bool, // A unit names an IOAPIC: the platform remaps interrupts.
 }
 
@@ -92,23 +107,21 @@ Ivrs_Problem :: enum u8 {
 	Other_Segment, // A unit of a segment of PCI other than 0.
 	Too_Many_Ranges, // More than RESERVED_RANGE_CAPACITY reserved ranges.
 	Too_Many_Device_Entries, // More than AMD_REQUESTER_RANGE_CAPACITY ranges of requesters.
-	Reserved_Range_Of_Several_Devices, // A reserved range of every device, or of a range of devices.
 	Units_Overlap, // Two units name one requester.
 }
 
 // The text of each problem, after "no IOMMU in use: " on the log.
 @(rodata)
 IVRS_PROBLEM_TEXTS := [Ivrs_Problem]string {
-	.None                              = "none",
-	.Too_Short                         = "the I/O virtualization table is too short",
-	.Bad_Structure                     = "a block or a device entry of the I/O virtualization table has a wrong length, a range of devices has no end, or a reserved range is not whole pages",
-	.No_Unit                           = "the I/O virtualization table has no unit",
-	.Too_Many_Units                    = "the I/O virtualization table has more than 4 units",
-	.Other_Segment                     = "a unit is of a segment of PCI other than 0",
-	.Too_Many_Ranges                   = "the I/O virtualization table has more than 8 reserved memory ranges",
-	.Too_Many_Device_Entries           = "the I/O virtualization table names more than 256 ranges of devices",
-	.Reserved_Range_Of_Several_Devices = "a reserved memory range of the I/O virtualization table is for every device or for a range of devices",
-	.Units_Overlap                     = "two units of the I/O virtualization table name one device",
+	.None                    = "none",
+	.Too_Short               = "the I/O virtualization table is too short",
+	.Bad_Structure           = "a block or a device entry of the I/O virtualization table has a wrong length, a range of devices has no end, or a reserved range is not whole pages",
+	.No_Unit                 = "the I/O virtualization table has no unit",
+	.Too_Many_Units          = "the I/O virtualization table has more than 4 units",
+	.Other_Segment           = "a unit is of a segment of PCI other than 0",
+	.Too_Many_Ranges         = "the I/O virtualization table has more than 8 reserved memory ranges",
+	.Too_Many_Device_Entries = "the I/O virtualization table names more than 256 ranges of devices",
+	.Units_Overlap           = "two units of the I/O virtualization table name one device",
 }
 
 // amd_unit_block_kind says if a block kind is a unit block that the kernel
@@ -159,9 +172,7 @@ ivrs_read :: proc "contextless" (table: []u8) -> (ivrs: Ivrs, problem: Ivrs_Prob
 				return ivrs, entry_problem
 			}
 			ivrs.unit_count += 1
-		case kind == AMD_BLOCK_RESERVED_EVERY_DEVICE || kind == AMD_BLOCK_RESERVED_DEVICE_RANGE:
-			return ivrs, .Reserved_Range_Of_Several_Devices
-		case kind == AMD_BLOCK_RESERVED_ONE_DEVICE:
+		case kind == AMD_BLOCK_RESERVED_EVERY_DEVICE || kind == AMD_BLOCK_RESERVED_ONE_DEVICE || kind == AMD_BLOCK_RESERVED_DEVICE_RANGE:
 			if length < AMD_BLOCK_RESERVED_SIZE {
 				return ivrs, .Bad_Structure
 			}
@@ -174,8 +185,29 @@ ivrs_read :: proc "contextless" (table: []u8) -> (ivrs: Ivrs, problem: Ivrs_Prob
 			if start % 4096 != 0 || size == 0 || size % 4096 != 0 || size > max(u64) - start {
 				return ivrs, .Bad_Structure
 			}
+			scope := Amd_Reserved_Scope{flags = block[1]}
+			switch kind {
+			case AMD_BLOCK_RESERVED_EVERY_DEVICE:
+				scope.kind = .Every_Device
+				scope.requester_first = 0
+				scope.requester_last = max(u16)
+			case AMD_BLOCK_RESERVED_ONE_DEVICE:
+				dev := load_16(block, 4)
+				scope.kind = .One_Device
+				scope.requester_first = dev
+				scope.requester_last = dev
+			case AMD_BLOCK_RESERVED_DEVICE_RANGE:
+				first := load_16(block, 4)
+				last := load_16(block, 6)
+				if first > last {
+					return ivrs, .Bad_Structure
+				}
+				scope.kind = .Device_Range
+				scope.requester_first = first
+				scope.requester_last = last
+			}
 			ivrs.reserved_ranges[ivrs.reserved_range_count] = {start = start, end = start + size}
-			ivrs.reserved_requesters[ivrs.reserved_range_count] = load_16(block, 4)
+			ivrs.reserved_scopes[ivrs.reserved_range_count] = scope
 			ivrs.reserved_range_count += 1
 		}
 		offset += length
@@ -308,6 +340,38 @@ amd_unit_of :: proc "contextless" (ivrs: ^Ivrs, requester: u16) -> (unit: u32, c
 		}
 	}
 	return unit, covered, aliased
+}
+
+// amd_reserved_range_applies reports whether the IVMD reserved memory range
+// at range_index applies to requester.
+amd_reserved_range_applies :: proc "contextless" (ivrs: ^Ivrs, range_index: int, requester: u16) -> bool {
+	count := min(int(ivrs.reserved_range_count), RESERVED_RANGE_CAPACITY)
+	if range_index < 0 || range_index >= count {
+		return false
+	}
+	scope := ivrs.reserved_scopes[range_index]
+	return requester >= scope.requester_first && requester <= scope.requester_last
+}
+
+// amd_reserved_range_meets reports whether [physical, physical + size) overlaps
+// any IVMD reserved memory range that covers requester, refusing zero or
+// overflowing sizes.
+amd_reserved_range_meets :: proc "contextless" (ivrs: ^Ivrs, requester: u16, physical, size: u64) -> bool {
+	if size == 0 || size > max(u64) - physical {
+		return true
+	}
+	end := physical + size
+	count := min(int(ivrs.reserved_range_count), RESERVED_RANGE_CAPACITY)
+	for index in 0 ..< count {
+		if !amd_reserved_range_applies(ivrs, index, requester) {
+			continue
+		}
+		reserved := ivrs.reserved_ranges[index]
+		if physical < reserved.end && reserved.start < end {
+			return true
+		}
+	}
+	return false
 }
 
 // amd_alias_sources_behind says if every alias whose target is a shared

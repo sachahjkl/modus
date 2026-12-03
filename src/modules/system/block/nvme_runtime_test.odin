@@ -2,6 +2,7 @@
 package block_service
 
 import "core:testing"
+import "driver:driver_harness"
 import "modus:contract/block"
 import "modus:contract/byte_order"
 import "modus:contract/call_outcome"
@@ -380,4 +381,130 @@ nvme_runtime_refuses_bad_hardware_and_serves_live_io_roundtrip :: proc(t: ^testi
 	_ = nvme_runtime_harvest(rt, harvested[:])
 	testing.expect(t, rt.corrupt_completion)
 	testing.expect_value(t, sim.io_cq_db_writes, db_before_corrupt)
+}
+
+@(private = "file")
+reset_sim_controller :: proc(sim: ^Sim_Nvme_Controller) {
+	sim.cc = 0
+	sim.csts = 0
+	sim.aqa = 0
+	sim.admin_sq_head = 0
+	sim.admin_cq_tail = 0
+	sim.admin_cq_phase = true
+	sim.io_sq_head = 0
+	sim.io_cq_tail = 0
+	sim.io_cq_phase = true
+	sim.fail_next_io = false
+	sim.corrupt_next_sq_id = false
+	sim.hang_enable = false
+	sim.hang_disable = false
+}
+
+// Adversarial NVMe fault-injection suite via driver_harness.Fault_Injector:
+// exercises surprise unplug (0xFFFF_FFFF) at every bring-up and I/O phase,
+// CSTS.CFS, CAP.MPSMIN/DSTRD/TO, timeouts, corrupt CQEs, and deterministic
+// reset replay.
+@(test)
+nvme_fault_injection_and_deterministic_reset_replay :: proc(t: ^testing.T) {
+	queue_mem := new([pci.QUEUE_PAGES * system.PAGE_SIZE]u8)
+	defer free(queue_mem)
+	rt := new(Nvme_Runtime)
+	defer free(rt)
+
+	dma := driver_harness.Dma_Memory{
+		virt = uintptr(raw_data(queue_mem[:])),
+		phys = 0x3000_0000,
+		size = pci.QUEUE_PAGES * system.PAGE_SIZE,
+	}
+	testing.expect(t, driver_harness.dma_memory_valid(dma))
+
+	// Samsung NVMe-like CAP: MQES=256, TO=20 (10s), DSTRD=2 (16B stride), CSS.NVM=1, MPSMIN=0.
+	base_cap := u64(255) | (u64(20) << 24) | (u64(2) << 32) | (u64(1) << 37)
+	sim := Sim_Nvme_Controller{
+		cap             = base_cap,
+		queue_base_virt = dma.virt,
+		queue_base_phys = dma.phys,
+		admin_cq_phase  = true,
+		io_cq_phase     = true,
+		ns_sectors      = 4096,
+		lbads           = 9,
+		mdts            = 4,
+	}
+
+	inj: driver_harness.Fault_Injector
+	driver_harness.fault_injector_init(&inj, make_sim_ops(&sim))
+	io := driver_harness.fault_injector_io(&inj)
+
+	// 1. Surprise unplug (0xFFFF_FFFF) on CAP read -> Bad_Bar.
+	driver_harness.fault_injector_arm_surprise_unplug(&inj, after_reads = 0)
+	testing.expect_value(t, nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 32), Nvme_Startup_Refusal.Bad_Bar)
+
+	// 2. Surprise unplug right after CAP read (on CC read) -> Controller_Fatal.
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_arm_surprise_unplug(&inj, after_reads = 1)
+	testing.expect_value(t, nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 32), Nvme_Startup_Refusal.Controller_Fatal)
+
+	// 3. Surprise unplug during disable CSTS poll -> Controller_Fatal.
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_arm_surprise_unplug(&inj, after_reads = 2)
+	testing.expect_value(t, nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 32), Nvme_Startup_Refusal.Controller_Fatal)
+
+	// 4. CSTS.CFS asserted during enable wait -> Controller_Fatal.
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_arm_forced_read(&inj, NVME_REG_CSTS, u64(NVME_CSTS_CFS), after_reads = 1)
+	testing.expect_value(t, nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 32), Nvme_Startup_Refusal.Controller_Fatal)
+
+	// 5. Dropped CC writes induce bounded Enable_Timeout without hanging.
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_arm_drop_writes(&inj, match_offset = true, offset = NVME_REG_CC)
+	testing.expect_value(t, nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 16), Nvme_Startup_Refusal.Enable_Timeout)
+
+	// 6. Dropped Admin SQ doorbell writes induce bounded Admin_Command_Failed.
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_arm_drop_writes(&inj, match_offset = true, offset = nvme.DOORBELL_BASE_OFFSET)
+	testing.expect_value(t, nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 16), Nvme_Startup_Refusal.Admin_Command_Failed)
+
+	// 7. Oversized CAP.DSTRD = 12 overflows an 8 KiB MSI-X-excluded BAR0 -> Bad_Doorbell.
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_clear(&inj)
+	sim.cap = u64(255) | (u64(12) << 32) | (u64(1) << 37)
+	testing.expect_value(t, nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 32), Nvme_Startup_Refusal.Bad_Doorbell)
+
+	// 8. Non-zero CAP.DSTRD = 2 + CAP.TO = 20 works inside an 8 KiB MSI-X-excluded BAR0!
+	sim.cap = base_cap
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_mark_reset(&inj)
+	testing.expect_value(t, nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 64), Nvme_Startup_Refusal.None)
+	// Snapshot the clean startup trace before additional health probes.
+	clean_startup_inj := inj
+	testing.expect_value(t, rt.dstrd, u8(2))
+	testing.expect_value(t, rt.cap_timeout_500ms, u8(20))
+	testing.expect_value(t, rt.io_sq_db_offset, u64(0x1020))
+	testing.expect_value(t, rt.io_cq_db_offset, u64(0x1030))
+	testing.expect(t, nvme_runtime_check_health(rt))
+
+	// 9. Inject CSTS.CFS during live operation -> check_health detects fatal state.
+	driver_harness.fault_injector_arm_forced_read(&inj, NVME_REG_CSTS, u64(NVME_CSTS_CFS))
+	testing.expect(t, !nvme_runtime_check_health(rt))
+	testing.expect(t, rt.controller_fatal)
+
+	// 10. Inject surprise unplug (0xFFFF_FFFF) during live operation -> check_health detects fatal state.
+	rt.controller_fatal = false
+	driver_harness.fault_injector_arm_surprise_unplug(&inj, after_reads = 0)
+	testing.expect(t, !nvme_runtime_check_health(rt))
+	testing.expect(t, rt.controller_fatal)
+
+	// 11. Deterministic reset replay: clear fault, reset controller, restart, verify identical trace.
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_mark_reset(&inj)
+	testing.expect_value(t, nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 64), Nvme_Startup_Refusal.None)
+	testing.expect(t, !rt.controller_fatal)
+	testing.expect(t, driver_harness.fault_injector_trace_matches(&clean_startup_inj, &inj))
+
+	// Live I/O succeeds cleanly after reset replay.
+	harvested: [NVME_IO_QUEUE_SIZE]Nvme_Harvested
+	outcome, progress, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 900, values = {0 = 0, 1 = 1, 2 = 0}}, .Read, true, 0x4000_0000, 4 * block.BLOCK_SIZE, 100)
+	testing.expect(t, outcome == .Succeeded && progress == .Sent)
+	testing.expect_value(t, nvme_runtime_harvest(rt, harvested[:]), 1)
+	testing.expect_value(t, harvested[0].outcome, call_outcome.Call_Outcome.Succeeded)
 }

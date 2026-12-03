@@ -8,6 +8,7 @@
 package block_service
 
 import "base:intrinsics"
+import "driver:driver_harness"
 import "modus:contract/block"
 import "modus:contract/byte_order"
 import "modus:contract/call_outcome"
@@ -91,15 +92,9 @@ Nvme_Startup_Refusal :: enum u8 {
 	Bad_Namespace        = 8,
 }
 
-// Register access callbacks so hardware MMIO and host simulation share one
-// controller state machine.
-Nvme_Bar_Ops :: struct {
-	read_32:  proc "contextless" (user: rawptr, offset: u64) -> u32,
-	write_32: proc "contextless" (user: rawptr, offset: u64, value: u32),
-	read_64:  proc "contextless" (user: rawptr, offset: u64) -> u64,
-	write_64: proc "contextless" (user: rawptr, offset: u64, value: u64),
-	user:     rawptr,
-}
+// Register access callbacks shared with driver_harness so hardware MMIO and
+// host fault-injection harnesses execute one controller state machine.
+Nvme_Bar_Ops :: driver_harness.Register_IO
 
 // One in-flight NVMe I/O request tracked by command_id slot.
 Nvme_Io_Request :: struct {
@@ -118,6 +113,7 @@ Nvme_Runtime :: struct {
 	bar_ops:            Nvme_Bar_Ops,
 	bar_size:           u64,
 	dstrd:              u8,
+	cap_timeout_500ms:  u8,
 	admin_sq_db_offset: u64,
 	admin_cq_db_offset: u64,
 	io_sq_db_offset:    u64,
@@ -153,6 +149,7 @@ Nvme_Runtime :: struct {
 	requests_done:      u64,
 	blocks_moved:       u64,
 	corrupt_completion: bool,
+	controller_fatal:   bool,
 }
 
 // One harvested NVMe completion ready to push to the block class ring.
@@ -173,37 +170,22 @@ pci_is_nvme_controller :: proc "contextless" (configuration: []u8) -> bool {
 		configuration[PCI_OFFSET_PROG_IF] == PCI_PROG_IF_NVME
 }
 
-@(private = "file")
-mmio_read_32 :: proc "contextless" (user: rawptr, offset: u64) -> u32 {
-	return intrinsics.volatile_load((^u32)(uintptr(user) + uintptr(offset)))
-}
-
-@(private = "file")
-mmio_write_32 :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
-	intrinsics.volatile_store((^u32)(uintptr(user) + uintptr(offset)), value)
-}
-
-@(private = "file")
-mmio_read_64 :: proc "contextless" (user: rawptr, offset: u64) -> u64 {
-	low := u64(mmio_read_32(user, offset))
-	high := u64(mmio_read_32(user, offset + 4))
-	return low | (high << 32)
-}
-
-@(private = "file")
-mmio_write_64 :: proc "contextless" (user: rawptr, offset: u64, value: u64) {
-	mmio_write_32(user, offset, u32(value))
-	mmio_write_32(user, offset + 4, u32(value >> 32))
-}
-
 nvme_mmio_bar_ops :: proc "contextless" (bar0_base: rawptr) -> Nvme_Bar_Ops {
-	return {
-		read_32  = mmio_read_32,
-		write_32 = mmio_write_32,
-		read_64  = mmio_read_64,
-		write_64 = mmio_write_64,
-		user     = bar0_base,
+	return driver_harness.mmio_register_io(bar0_base)
+}
+
+// nvme_runtime_check_health checks CSTS for Controller Fatal Status (CFS) or
+// PCIe surprise unplug (0xFFFF_FFFF), latching rt.controller_fatal on fault.
+nvme_runtime_check_health :: proc "contextless" (rt: ^Nvme_Runtime) -> bool {
+	if rt == nil || !rt.initialized || rt.bar_ops.read_32 == nil {
+		return false
 	}
+	csts := rt.bar_ops.read_32(rt.bar_ops.user, NVME_REG_CSTS)
+	if driver_harness.is_surprise_unplug_32(csts) || (csts & NVME_CSTS_CFS) != 0 {
+		rt.controller_fatal = true
+		return false
+	}
+	return true
 }
 
 @(private = "file")
@@ -314,7 +296,7 @@ nvme_runtime_start :: proc "contextless" (
 	rt.poll_limit = poll_limit > 0 ? poll_limit : NVME_POLL_BOUND
 
 	cap := bar_ops.read_64(bar_ops.user, NVME_REG_CAP)
-	if cap == 0 || cap == max(u64) {
+	if cap == 0 || driver_harness.is_surprise_unplug_64(cap) {
 		return .Bad_Bar
 	}
 	// Verify CAP.MPSMIN == 0 (4 KiB host page size supported for CC.MPS = 0)
@@ -325,6 +307,7 @@ nvme_runtime_start :: proc "contextless" (
 		return .Bad_Bar
 	}
 	dstrd := u8((cap >> 32) & 0x0F)
+	rt.cap_timeout_500ms = u8((cap >> 24) & 0xFF)
 	mqes := u32(cap & 0xFFFF) + 1
 	if mqes < u32(NVME_IO_QUEUE_SIZE) {
 		return .Queue_Init_Failed
@@ -363,10 +346,17 @@ nvme_runtime_start :: proc "contextless" (
 
 	// Disable controller cleanly and wait for CSTS.RDY == 0.
 	cc := bar_ops.read_32(bar_ops.user, NVME_REG_CC)
+	if driver_harness.is_surprise_unplug_32(cc) {
+		return .Controller_Fatal
+	}
 	if (cc & NVME_CC_ENABLE) != 0 {
 		bar_ops.write_32(bar_ops.user, NVME_REG_CC, cc &~ NVME_CC_ENABLE)
 	}
 	if !nvme_wait_csts_ready(rt, false) {
+		csts := bar_ops.read_32(bar_ops.user, NVME_REG_CSTS)
+		if driver_harness.is_surprise_unplug_32(csts) || (csts & NVME_CSTS_CFS) != 0 {
+			return .Controller_Fatal
+		}
 		return .Disable_Timeout
 	}
 
@@ -378,7 +368,7 @@ nvme_runtime_start :: proc "contextless" (
 	bar_ops.write_32(bar_ops.user, NVME_REG_CC, NVME_CC_ENABLE | NVME_CC_IOSQES_64B | NVME_CC_IOCQES_16B)
 	if !nvme_wait_csts_ready(rt, true) {
 		csts := bar_ops.read_32(bar_ops.user, NVME_REG_CSTS)
-		if (csts & NVME_CSTS_CFS) != 0 {
+		if driver_harness.is_surprise_unplug_32(csts) || (csts & NVME_CSTS_CFS) != 0 {
 			return .Controller_Fatal
 		}
 		return .Enable_Timeout
@@ -754,8 +744,7 @@ nvme_device_entry :: proc "contextless" (ctx: ^system.Context) -> ! {
 			complete(item.tag, item.outcome, item.values)
 		}
 		if changed == 0 && nvme_state.in_flight != 0 {
-			csts := nvme_state.bar_ops.read_32(nvme_state.bar_ops.user, NVME_REG_CSTS)
-			if (csts & NVME_CSTS_CFS) != 0 {
+			if !nvme_runtime_check_health(&nvme_state) {
 				nvme_stop_all_in_flight(.Needs_Reset)
 			}
 		}

@@ -80,5 +80,66 @@ self_stopped_device_service_turns_bus_master_off_at_reap :: proc(t: ^testing.T) 
 @(test)
 nil_bus_master_pointer_is_safe :: proc(t: ^testing.T) {
 	testing.expect_value(t, stop_decide(true, true, nil), Stop_Actions{disable_bus_master_before_stop = false, stop_process = true})
-	testing.expect_value(t, reap_decide(true, nil), Reap_Actions{disable_bus_master = false, close_queues = true})
+	testing.expect_value(t, reap_decide(true, nil), Reap_Actions{disable_bus_master = false, run_flr = false, close_queues = true})
+	testing.expect_value(t, reap_decide(true, nil, true), Reap_Actions{disable_bus_master = false, run_flr = true, close_queues = true})
+}
+
+// FLR is scheduled at reap for FLR-capable drivers only, never for non-drivers.
+@(test)
+reap_schedules_flr_only_for_flr_capable_drivers :: proc(t: ^testing.T) {
+	active := true
+	testing.expect_value(t, reap_decide(false, &active, true), Reap_Actions{})
+	testing.expect(t, active)
+
+	// Managed stop cleared Bus Master first; reap runs FLR before closing DMA queues.
+	stop := stop_decide(true, true, &active)
+	testing.expect_value(t, stop, Stop_Actions{disable_bus_master_before_stop = true, stop_process = true})
+	testing.expect_value(t, reap_decide(true, &active, true), Reap_Actions{disable_bus_master = false, run_flr = true, close_queues = true})
+
+	// Self-stopped FLR-capable driver clears Bus Master, runs FLR, then closes queues.
+	active = true
+	testing.expect_value(t, reap_decide(true, &active, true), Reap_Actions{disable_bus_master = true, run_flr = true, close_queues = true})
+	testing.expect(t, !active)
+}
+
+// Bounded restart backoff doubles delays up to RESTART_BACKOFF_MAX_MS,
+// refuses starts before next_allowed_ms, stops permanently at
+// RESTART_FAILURE_LIMIT, handles u64 timestamp saturation, and resets cleanly.
+@(test)
+restart_backoff_bounds_saturation_and_reset :: proc(t: ^testing.T) {
+	// Nil pointer fails closed.
+	testing.expect(t, !restart_backoff_can_start(nil, 0))
+	delay, exhausted := restart_backoff_record_failure(nil, 0)
+	testing.expect(t, delay == 0 && exhausted)
+
+	state: Restart_Backoff
+	testing.expect(t, restart_backoff_can_start(&state, 0))
+
+	expected_delays := [?]u64{250, 500, 1000, 2000}
+	now := u64(1000)
+	for expected, idx in expected_delays {
+		d, ex := restart_backoff_record_failure(&state, now)
+		testing.expect_value(t, d, expected)
+		testing.expect(t, !ex)
+		testing.expect_value(t, state.consecutive_failures, u32(idx + 1))
+		testing.expect(t, !restart_backoff_can_start(&state, now + expected - 1))
+		testing.expect(t, restart_backoff_can_start(&state, now + expected))
+		now += expected
+	}
+
+	// Fifth consecutive failure exhausts the backoff budget permanently.
+	d_final, ex_final := restart_backoff_record_failure(&state, now)
+	testing.expect_value(t, d_final, u64(0))
+	testing.expect(t, ex_final)
+	testing.expect(t, !restart_backoff_can_start(&state, max(u64)))
+	// Repeated failure after exhaustion stays exhausted without wrapping.
+	d_again, ex_again := restart_backoff_record_failure(&state, now)
+	testing.expect(t, d_again == 0 && ex_again)
+
+	// Reset restores clean startability; near-max(u64) timestamp saturates without wrap.
+	restart_backoff_reset(&state)
+	testing.expect(t, restart_backoff_can_start(&state, 0))
+	_, ex_sat := restart_backoff_record_failure(&state, max(u64) - 10)
+	testing.expect(t, !ex_sat)
+	testing.expect_value(t, state.next_allowed_ms, max(u64))
 }

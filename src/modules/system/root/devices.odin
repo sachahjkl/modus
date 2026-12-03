@@ -354,6 +354,15 @@ driver_start :: proc "contextless" (place: pci.Place, kind: Driver = DRIVER_BLOC
 		return nil, 0, status
 	}
 	defer device_arm_handles_close(&armed)
+	if armed.iommu_group_id != 0 {
+		for &item in started {
+			if item.process != 0 && item.is_driver && item.iommu_group_id == armed.iommu_group_id {
+				device_arm_undo(&armed)
+				driver^ = {}
+				return nil, 0, .Wrong_State // Ungranted split of a shared hardware IOMMU group.
+			}
+		}
+	}
 	if kind.role == .Network_Device {
 		network_device_windows = armed.windows
 	}
@@ -425,22 +434,27 @@ DEVICE_SERVICE_LAYOUT :: Device_Context_Layout {
 // Its bus master is on, its message interrupt is entry 0 of its table, and
 // the handles of made are in the context grants of the process.
 Armed_Device :: struct {
-	place:            pci.Place,
-	identity:         u32,
-	bars:             [pci.BAR_COUNT]pci.Bar,
-	interrupt_vector: u32,
-	table_bar:        u32,
-	pending_bar:      u32,
+	place:              pci.Place,
+	identity:           u32,
+	bars:               [pci.BAR_COUNT]pci.Bar,
+	granted_bars:       [rd.PCI_BAR_CAPACITY]rd.Device_Bar_Range,
+	granted_bar_count:  u8,
+	interrupt_vector:   u32,
+	table_bar:          u32,
+	pending_bar:        u32,
+	flr_capable:        bool,
+	iommu_group_id:     u32,
+	shared_iommu_group: bool,
 	// Each memory range of the device has device windows of the IOMMU, and
 	// one range at least was read.
-	windows:          bool,
-	bus_master_on:    bool,
+	windows:            bool,
+	bus_master_on:      bool,
 	// This service keeps the memory of the queues until the device stops
 	// using it (driver_end).
-	queues:           system.Handle,
+	queues:             system.Handle,
 	// What this service creates for the start and does not keep: the
 	// interrupt, the copy of the configuration, and the memory of each BAR.
-	made:             [2 + pci.BAR_COUNT]system.Handle,
+	made:               [2 + pci.BAR_COUNT]system.Handle,
 }
 
 // classified_identity_at reads the identifiers of the device at a place
@@ -482,10 +496,12 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 	bytes := transmute([pci.CONFIGURATION_SIZE]u8)configuration
 	screen_bars, holds_screen := screen_device_bars(bytes[:])
 	armed.bars = holds_screen ? screen_bars : pci.bars(place)
-	table := pci.capability(bytes[:], pci.CAPABILITY_MSI_X)
-	if table == 0 {
+	table := pci.capability(bytes[:], .Msi_X)
+	msix, msix_found := pci.msix_layout_parse(bytes[:])
+	if table == 0 || !msix_found {
 		return armed, .Argument_Refused
 	}
+	_, armed.flr_capable = pci.pcie_flr_capability_offset(bytes[:])
 	// A virtio device that a process held before keeps the addresses of
 	// its queues in memory that is free now: it is reset before its bus
 	// master goes on, so it writes nowhere until its new holder gives it
@@ -494,9 +510,8 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 		return armed, .Wrong_State
 	}
 	table_place := configuration[(table + 4) / 4]
-	pending_place := configuration[(table + 8) / 4]
-	armed.table_bar = table_place & 7
-	armed.pending_bar = pending_place & 7
+	armed.table_bar = msix.table_bar
+	armed.pending_bar = msix.pba_bar
 	if armed.table_bar >= pci.BAR_COUNT || armed.bars[armed.table_bar].size == 0 {
 		return armed, .Argument_Refused
 	}
@@ -529,25 +544,45 @@ device_arm :: proc "contextless" (place: pci.Place, identity: u32, layout: Devic
 	pci.write_16(place, pci.OFFSET_COMMAND, command | pci.COMMAND_MEMORY | pci.COMMAND_BUS_MASTER | pci.COMMAND_NO_LINE_INTERRUPT)
 	armed.bus_master_on = true
 
-	// The memory of each BAR, except the BARs of the table of the
-	// interrupts: the process does not change its interrupt.
-	// The kernel says of each range whether the IOMMU gives the device
-	// device windows; every range of one device names the same device.
-	// No range read: no fact, so the region of the network stays contiguous.
+	// Grant page-granularity BAR sub-ranges excluding the MSI-X table and PBA
+	// pages so controllers sharing BAR0 with MSI-X (such as real NVMe) receive
+	// their registers without access to interrupt vector entries.
+	// The kernel reports Device_Memory_Facts in facts[1] and hardware IOMMU
+	// group_id in facts[2].
 	windows, read_a_range := true, false
 	for bar, index in armed.bars {
-		if bar.size == 0 || u32(index) == armed.table_bar || u32(index) == armed.pending_bar {
+		if bar.size == 0 {
 			continue
 		}
+		split, split_ref := pci.bar_split_excluding_msix(u32(index), bar, msix)
+		if split_ref != .None {
+			return armed, .Argument_Refused
+		}
+		if split.count == 0 {
+			continue
+		}
+		sub := split.ranges[0]
 		memory: system.Handle
 		facts: [7]u64
-		memory, facts, status = device_handle(.Memory, bar.address, (bar.size + system.PAGE_SIZE - 1) / system.PAGE_SIZE)
+		memory, facts, status = device_handle(.Memory, sub.address, sub.size / system.PAGE_SIZE)
 		if status != .Succeeded {
 			return armed, status
 		}
-		windows &&= .Windows in transmute(op.Device_Memory_Facts)facts[1]
+		mem_facts := transmute(op.Device_Memory_Facts)facts[1]
+		windows &&= .Windows in mem_facts
+		armed.shared_iommu_group ||= .Shared_Group in mem_facts
+		if facts[2] != 0 {
+			armed.iommu_group_id = u32(facts[2])
+		}
 		read_a_range = true
 		armed.made[2 + index] = memory
+		if int(armed.granted_bar_count) < rd.PCI_BAR_CAPACITY {
+			armed.granted_bars[armed.granted_bar_count] = {
+				base_address = sub.address,
+				page_count   = rd.device_bar_page_count_word(sub.size),
+			}
+			armed.granted_bar_count += 1
+		}
 	}
 	armed.windows = windows && read_a_range
 	copied := system.memory_create(1) or_return
@@ -620,6 +655,9 @@ device_arm_undo :: proc "contextless" (armed: ^Armed_Device) {
 		current := pci.read_16(armed.place, pci.OFFSET_COMMAND)
 		pci.write_16(armed.place, pci.OFFSET_COMMAND, current &~ pci.COMMAND_BUS_MASTER)
 		armed.bus_master_on = false
+		if armed.flr_capable {
+			_ = pci.flr_execute(armed.place)
+		}
 	}
 	if armed.queues != 0 {
 		system.close(armed.queues)
@@ -629,16 +667,20 @@ device_arm_undo :: proc "contextless" (armed: ^Armed_Device) {
 }
 
 // device_arm_keep records the device in the place of its started process:
-// the stop of the process then turns its bus master off and frees its
-// queues (driver_end), and the devices service binds it to the process.
+// the stop of the process then turns its bus master off, runs PCIe FLR if
+// supported, and frees its queues (driver_end), and the devices service binds
+// it to the process.
 device_arm_keep :: proc "contextless" (slot: ^Started, armed: ^Armed_Device) {
 	slot.is_driver = true
 	slot.bus_master_active = true
+	slot.flr_capable = armed.flr_capable
+	slot.iommu_group_id = armed.iommu_group_id
+	slot.shared_iommu_group = armed.shared_iommu_group
 	slot.device = armed.place
 	slot.queues = armed.queues
 	armed.bus_master_on = false
 	armed.queues = 0
-	devices_bind_tell(slot, armed.place, armed.identity, armed.bars, armed.interrupt_vector, armed.table_bar, armed.pending_bar)
+	devices_bind_tell(slot, armed)
 }
 
 // The display registers of the standard VGA, mapped while the compositor
@@ -741,13 +783,17 @@ first_stop_ask_record :: proc "contextless" (item: ^Started) {
 }
 
 // driver_end takes the device back from a device service that stopped: turns
-// PCI Bus Master off if the service stopped on its own, then closes the
-// memory of its queue so it returns to the budget.
+// PCI Bus Master off if the service stopped on its own, runs PCIe FLR (after
+// Process_Stop and kernel IOMMU teardown) when FLR-capable, then closes the
+// memory of its queues so it returns to the budget.
 driver_end :: proc "contextless" (driver: ^Started) {
 	devices_release_tell(driver)
-	actions := device_stop.reap_decide(driver.is_driver, &driver.bus_master_active)
+	actions := device_stop.reap_decide(driver.is_driver, &driver.bus_master_active, driver.flr_capable)
 	if actions.disable_bus_master {
 		driver_bus_master_disable(driver)
+	}
+	if actions.run_flr {
+		_ = pci.flr_execute(driver.device)
 	}
 	if actions.close_queues {
 		system.close(driver.queues)

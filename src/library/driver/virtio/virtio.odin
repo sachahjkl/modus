@@ -293,7 +293,7 @@ register_extents :: proc "contextless" (configuration: []u8) -> (extents: [pci.B
 					}
 				}
 			}
-		case pci.CAPABILITY_MSI_X:
+		case u8(pci.Capability_Id.Msi_X):
 			if offset <= pci.CONFIGURATION_SIZE - 12 {
 				// The table size is the field of 11 bits of the message
 				// control, minus one; each entry is 16 bytes, and each 64

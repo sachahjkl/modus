@@ -873,3 +873,356 @@ fault_read :: proc "contextless" (low: u64, high: u64) -> (fault: Fault, recorde
 	}
 	return fault, high >> 63 != 0
 }
+
+// PCIe Extended Configuration Space and Access Control Services (ACS)
+// capability (PCIe Base Specification, section 7.7.8).
+PCIE_CONFIG_SIZE :: 4096
+PCIE_EXT_CAP_START :: u32(0x100)
+PCIE_EXT_CAP_ACS :: u16(0x000D)
+// Format property: bounded walk over extended capability linked list in 3840 bytes.
+PCIE_EXT_CAP_WALK_LIMIT :: 128
+
+// ACS Capability and Control register bits.
+ACS_SOURCE_VALIDATION :: u16(1 << 0)       // SV (0x0001)
+ACS_TRANSLATION_BLOCKING :: u16(1 << 1)    // TB (0x0002)
+ACS_P2P_REQUEST_REDIRECT :: u16(1 << 2)    // RR (0x0004)
+ACS_P2P_COMPLETION_REDIRECT :: u16(1 << 3) // CR (0x0008)
+ACS_UPSTREAM_FORWARDING :: u16(1 << 4)     // UF (0x0010)
+// Bits required for peer-to-peer DMA isolation on a port or multi-function device.
+ACS_ISOLATION_MASK :: ACS_SOURCE_VALIDATION | ACS_P2P_REQUEST_REDIRECT | ACS_P2P_COMPLETION_REDIRECT | ACS_UPSTREAM_FORWARDING
+#assert(ACS_ISOLATION_MASK == 0x001D)
+
+// Config_Read_32 reads one 32-bit word from a function's 4 KiB ECAM space.
+Config_Read_32 :: #type proc "contextless" (user: rawptr, offset: u32) -> u32
+
+// Parsed PCIe ACS Extended Capability (ID 0x000D).
+Acs_Info :: struct {
+	found:      bool,
+	offset:     u32,
+	capability: u16,
+	control:    u16,
+}
+
+// pcie_acs_read walks the PCIe Extended Capability list starting at 0x100
+// and extracts the ACS Capability and Control registers when present.
+// Refuses malformed offsets, unaligned pointers, 0/all-ones headers, and loops.
+pcie_acs_read :: proc "contextless" (read_32: Config_Read_32, user: rawptr) -> (info: Acs_Info) {
+	if read_32 == nil {
+		return {}
+	}
+	offset := PCIE_EXT_CAP_START
+	for _ in 0 ..< PCIE_EXT_CAP_WALK_LIMIT {
+		if offset < PCIE_EXT_CAP_START || offset > PCIE_CONFIG_SIZE - 8 || (offset & 3) != 0 {
+			return {}
+		}
+		header := read_32(user, offset)
+		if header == 0 || header == max(u32) {
+			return {}
+		}
+		cap_id := u16(header & 0xFFFF)
+		if cap_id == PCIE_EXT_CAP_ACS {
+			acs_word := read_32(user, offset + 4)
+			return {
+				found      = true,
+				offset     = offset,
+				capability = u16(acs_word & 0xFFFF),
+				control    = u16(acs_word >> 16),
+			}
+		}
+		next := (header >> 20) & 0xFFC
+		if next == 0 || next == offset {
+			return {}
+		}
+		offset = next
+	}
+	return {}
+}
+
+// acs_isolates reports whether ACS capability supports and ACS control enables
+// the isolation bits (SV | RR | CR | UF = 0x001D).
+acs_isolates :: proc "contextless" (info: Acs_Info) -> bool {
+	if !info.found {
+		return false
+	}
+	return (info.capability & ACS_ISOLATION_MASK) == ACS_ISOLATION_MASK &&
+		(info.control & ACS_ISOLATION_MASK) == ACS_ISOLATION_MASK
+}
+
+// One memory Base Address Register window of a PCI function.
+Bar_Window :: struct {
+	base: u64,
+	size: u64,
+}
+
+// bar_window_page_aligned normalizes a raw hardware BAR (base, size) to a
+// page-aligned window covering every page touched by the BAR, refusing zero
+// or overflowing spans.
+bar_window_page_aligned :: proc "contextless" (base, size: u64) -> (window: Bar_Window, ok: bool) {
+	if base == 0 || size == 0 || size > max(u64) - base {
+		return {}, false
+	}
+	aligned_base := base &~ u64(0xFFF)
+	raw_end := base + size
+	if raw_end > max(u64) - 0xFFF {
+		return {}, false
+	}
+	aligned_end := (raw_end + 0xFFF) &~ u64(0xFFF)
+	if aligned_end <= aligned_base {
+		return {}, false
+	}
+	return {base = aligned_base, size = aligned_end - aligned_base}, true
+}
+
+// bar_subrange_matches reports whether [physical, physical + size) is a
+// non-empty, page-aligned sub-range strictly within [bar.base, bar.base + bar.size)
+// without wraparound.
+bar_subrange_matches :: proc "contextless" (bar: Bar_Window, physical, size: u64) -> bool {
+	if bar.base == 0 || bar.size == 0 || physical == 0 || size == 0 {
+		return false
+	}
+	if (physical & 0xFFF) != 0 || (size & 0xFFF) != 0 {
+		return false
+	}
+	if bar.size > max(u64) - bar.base || size > max(u64) - physical {
+		return false
+	}
+	return physical >= bar.base && physical + size <= bar.base + bar.size
+}
+
+// Plan value: maximum PCI functions tracked in one boot topology table for
+// hardware IOMMU group computation and BAR sub-range lookup.
+TOPOLOGY_FUNCTION_CAPACITY :: 256
+
+// One discovered PCI function in the boot topology walk.
+Topology_Function :: struct {
+	requester:           u16,
+	is_bridge:           bool,
+	is_multi_function:   bool,
+	passes_requesters:   bool, // Bridges only: PCIe Root Port, Switch Upstream, or Switch Downstream.
+	acs_isolates:        bool,
+	has_parent_bridge:   bool,
+	parent_bridge_index: u16,
+	bar_count:           u8,
+	bars:                [6]Bar_Window,
+}
+
+// All PCI functions discovered at boot.
+Topology_Table :: struct {
+	functions:  [TOPOLOGY_FUNCTION_CAPACITY]Topology_Function,
+	count:      u32,
+	overflowed: bool,
+}
+
+// One IOMMU requester alias pair (source requester arrives as target requester).
+Alias_Pair :: struct {
+	source: u16,
+	target: u16,
+}
+
+// Computed hardware IOMMU group assignment for one PCI function.
+Group_Entry :: struct {
+	requester:      u16,
+	group_id:       u32, // Non-zero deterministic hardware IOMMU group identifier.
+	endpoint_count: u16, // Number of non-bridge endpoint functions in this group.
+	shared:         bool, // True when multiple endpoints or an external alias share this group.
+}
+
+// Computed hardware IOMMU groups for all discovered PCI functions.
+Group_Table :: struct {
+	entries:     [TOPOLOGY_FUNCTION_CAPACITY]Group_Entry,
+	count:       u32,
+	group_count: u32,
+}
+
+@(private = "file")
+dsu_find :: proc "contextless" (parent: ^[TOPOLOGY_FUNCTION_CAPACITY]u16, idx: u16) -> u16 {
+	root := idx
+	for parent[root] != root {
+		root = parent[root]
+	}
+	curr := idx
+	for parent[curr] != root {
+		next := parent[curr]
+		parent[curr] = root
+		curr = next
+	}
+	return root
+}
+
+@(private = "file")
+dsu_union :: proc "contextless" (parent: ^[TOPOLOGY_FUNCTION_CAPACITY]u16, a, b: u16) {
+	ra := dsu_find(parent, a)
+	rb := dsu_find(parent, b)
+	if ra != rb {
+		if ra < rb {
+			parent[rb] = ra
+		} else {
+			parent[ra] = rb
+		}
+	}
+}
+
+// groups_compute_into computes hardware IOMMU groups over topology and aliases
+// into out without returning a multi-kilobyte struct on the kernel stack.
+groups_compute_into :: proc "contextless" (topology: ^Topology_Table, aliases: []Alias_Pair, out: ^Group_Table) {
+	if out == nil {
+		return
+	}
+	out^ = {}
+	if topology == nil {
+		return
+	}
+	count := min(int(topology.count), TOPOLOGY_FUNCTION_CAPACITY)
+	if count == 0 {
+		return
+	}
+	parent: [TOPOLOGY_FUNCTION_CAPACITY]u16
+	for i in 0 ..< count {
+		parent[i] = u16(i)
+	}
+
+	// Rule 1: Coalesce behind conventional bridges and non-ACS PCIe bridges/ports.
+	for i in 0 ..< count {
+		fn := topology.functions[i]
+		if !fn.has_parent_bridge {
+			continue
+		}
+		p_idx := int(fn.parent_bridge_index)
+		if p_idx < 0 || p_idx >= count || p_idx == i {
+			continue
+		}
+		parent_bridge := topology.functions[p_idx]
+		if !parent_bridge.passes_requesters || !parent_bridge.acs_isolates {
+			dsu_union(&parent, u16(i), u16(p_idx))
+		}
+	}
+
+	// Rule 2: Coalesce multi-function siblings on the same (bus, device) lacking ACS.
+	for i in 0 ..< count {
+		a := topology.functions[i]
+		a_slot := a.requester >> 3
+		for j in i + 1 ..< count {
+			b := topology.functions[j]
+			if (b.requester >> 3) != a_slot {
+				continue
+			}
+			if !a.acs_isolates || !b.acs_isolates {
+				dsu_union(&parent, u16(i), u16(j))
+			}
+		}
+	}
+
+	// Rule 3: Coalesce IVRS/DMAR alias pairs and shared alias targets.
+	external_alias: [TOPOLOGY_FUNCTION_CAPACITY]bool
+	for alias in aliases {
+		src_idx := -1
+		tgt_idx := -1
+		for i in 0 ..< count {
+			req := topology.functions[i].requester
+			if req == alias.source {
+				src_idx = i
+			}
+			if req == alias.target {
+				tgt_idx = i
+			}
+		}
+		if src_idx >= 0 && tgt_idx >= 0 && src_idx != tgt_idx {
+			dsu_union(&parent, u16(src_idx), u16(tgt_idx))
+		} else if src_idx >= 0 && alias.source != alias.target {
+			// Target is not itself a discovered function (for example a PCIe-to-PCI
+			// secondary bus 00:00 alias); coalesce all discovered sources sharing it.
+			for other in aliases {
+				if other.target != alias.target || other.source == alias.source {
+					continue
+				}
+				for j in 0 ..< count {
+					if topology.functions[j].requester == other.source {
+						dsu_union(&parent, u16(src_idx), u16(j))
+					}
+				}
+			}
+			if tgt_idx < 0 {
+				external_alias[src_idx] = true
+			}
+		}
+	}
+
+	// Assign deterministic 1-based group IDs and count non-bridge endpoints per group.
+	root_to_group: [TOPOLOGY_FUNCTION_CAPACITY]u32
+	endpoint_counts: [TOPOLOGY_FUNCTION_CAPACITY]u16
+	root_external_alias: [TOPOLOGY_FUNCTION_CAPACITY]bool
+	for i in 0 ..< count {
+		root := dsu_find(&parent, u16(i))
+		if root_to_group[root] == 0 {
+			out.group_count += 1
+			root_to_group[root] = out.group_count
+		}
+		if !topology.functions[i].is_bridge {
+			endpoint_counts[root] += 1
+		}
+		if external_alias[i] {
+			root_external_alias[root] = true
+		}
+	}
+
+	out.count = u32(count)
+	for i in 0 ..< count {
+		root := dsu_find(&parent, u16(i))
+		ep_count := endpoint_counts[root]
+		out.entries[i] = {
+			requester      = topology.functions[i].requester,
+			group_id       = root_to_group[root],
+			endpoint_count = ep_count,
+			shared         = ep_count > 1 || root_external_alias[root],
+		}
+	}
+}
+
+// groups_compute computes hardware IOMMU groups over topology and aliases
+// using disjoint-set coalescing for:
+// - conventional PCI bridges and PCIe bridges/ports lacking ACS isolation,
+// - multi-function devices lacking ACS isolation, and
+// - IVRS/DMAR alias groups.
+groups_compute :: proc "contextless" (topology: ^Topology_Table, aliases: []Alias_Pair = nil) -> (table: Group_Table) {
+	groups_compute_into(topology, aliases, &table)
+	return table
+}
+
+// group_lookup returns the computed hardware IOMMU group entry for requester.
+group_lookup :: proc "contextless" (table: ^Group_Table, requester: u16) -> (entry: Group_Entry, found: bool) {
+	if table == nil {
+		return {}, false
+	}
+	count := min(int(table.count), TOPOLOGY_FUNCTION_CAPACITY)
+	for i in 0 ..< count {
+		if table.entries[i].requester == requester {
+			return table.entries[i], true
+		}
+	}
+	return {}, false
+}
+
+// topology_find_bar_owner finds the non-bridge PCI function whose BAR contains
+// the page-aligned sub-range [physical, physical + size). When size == 0, a
+// single-page probe at physical is matched so Device_Create(.Message) resolves
+// BAR bases cleanly.
+topology_find_bar_owner :: proc "contextless" (topology: ^Topology_Table, physical, size: u64) -> (index: int, found: bool) {
+	if topology == nil || physical == 0 || (physical & 0xFFF) != 0 {
+		return -1, false
+	}
+	effective_size := size == 0 ? u64(4096) : size
+	count := min(int(topology.count), TOPOLOGY_FUNCTION_CAPACITY)
+	for i in 0 ..< count {
+		fn := &topology.functions[i]
+		if fn.is_bridge {
+			continue
+		}
+		bar_n := min(int(fn.bar_count), len(fn.bars))
+		for b in 0 ..< bar_n {
+			if bar_subrange_matches(fn.bars[b], physical, effective_size) {
+				return i, true
+			}
+		}
+	}
+	return -1, false
+}

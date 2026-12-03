@@ -941,7 +941,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			// conventional bridge, the requester is the one that the devices
 			// there share.
 			if registers {
-				regions[region].requester, regions[region].bridge_function = iommu_requester_of(v[2])
+				regions[region].requester, regions[region].bridge_function, regions[region].iommu_group = iommu_requester_of(v[2], v[3] * PAGE_SIZE)
 			}
 			handle := handle_insert(process, {kind = .Memory, rights = {.Give, .Read, .Write}, object = region})
 			if handle == 0 {
@@ -950,7 +950,8 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 				return .Budget_Or_Capacity_Exhausted
 			}
 			results[0] = u64(handle)
-			results[1] = transmute(u64)iommu_device_facts(regions[region].requester)
+			results[1] = transmute(u64)iommu_device_facts(regions[region].requester, regions[region].iommu_group)
+			results[2] = u64(regions[region].iommu_group)
 			// A function behind a conventional bridge that the check of its
 			// group did not count ends the domain of the group.
 			iommu_bridge_function_made(region)

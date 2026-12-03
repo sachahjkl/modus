@@ -636,11 +636,12 @@ Operation :: enum u32 {
 	// 1. the handle;
 	// 2. for `Message`: the address that the device writes: the remappable form of the entry with
 	//    interrupt remapping of Intel in use, else the compatible form of the first processor; for
-	//    `Memory`: the `Device_Memory_Facts` of the device whose base address register starts at `a`
+	//    `Memory`: the `Device_Memory_Facts` of the device whose base address register holds the range
 	//    (empty with no IOMMU in use, and always empty for `Display_Memory`);
-	// 3. for `Message` only: the value that the device writes there: 0 in the remappable form; the
+	// 3. for `Message`: the value that the device writes there: 0 in the remappable form; the
 	//    index of the entry in the interrupt table of the device with interrupt remapping of AMD in use;
-	//    else the vector.
+	//    else the vector; for `Memory`: the hardware IOMMU group identifier of the device (non-zero
+	//    when `Domain` is set, 0 otherwise).
 	//
 	// **Statuses**
 	//
@@ -2974,8 +2975,9 @@ Device_Kind :: enum u64 {
 // "Device addresses"). An empty set: no IOMMU in use, or a device that gets
 // no domain.
 Device_Memory_Fact :: enum u64 {
-	Domain  = 0, // The IOMMU gives the device a device domain: it reaches only the memory that its service declares. Behind a conventional bridge, the one domain of each device there.
-	Windows = 1, // The remapping unit of the device gives device windows: `Memory_Physical` accepts an object that is not contiguous.
+	Domain       = 0, // The IOMMU gives the device a device domain: it reaches only the memory that its service declares. Behind a conventional bridge, the one domain of each device there.
+	Windows      = 1, // The remapping unit of the device gives device windows: `Memory_Physical` accepts an object that is not contiguous.
+	Shared_Group = 2, // The device shares its hardware IOMMU group with another endpoint (non-ACS bridge/switch, multi-function device without ACS, conventional bridge, or alias).
 }
 Device_Memory_Facts :: bit_set[Device_Memory_Fact; u64]
 

@@ -645,3 +645,218 @@ a_record_of_a_refused_interrupt :: proc(t: ^testing.T) {
 	fault, _ = fault_read(0, u64(1) << 63 | u64(0x30) << 32)
 	testing.expect(t, !fault.interrupt)
 }
+
+@(private = "file")
+ecam_array_read_32 :: proc "contextless" (user: rawptr, offset: u32) -> u32 {
+	words := (^[PCIE_CONFIG_SIZE / 4]u32)(user)
+	if offset > PCIE_CONFIG_SIZE - 4 || (offset & 3) != 0 {
+		return max(u32)
+	}
+	return words[offset / 4]
+}
+
+// PCIe Extended Capability ACS (0x000D) parser handles malformed chains,
+// surprise unplug, loops, partial bits, and full isolation bits.
+@(test)
+pcie_acs_extended_capability_parsing :: proc(t: ^testing.T) {
+	// Nil callback and empty/all-ones ECAM space return not found.
+	testing.expect(t, !pcie_acs_read(nil, nil).found)
+
+	words: [PCIE_CONFIG_SIZE / 4]u32
+	testing.expect(t, !pcie_acs_read(ecam_array_read_32, &words).found)
+
+	words[0x100 / 4] = max(u32)
+	testing.expect(t, !pcie_acs_read(ecam_array_read_32, &words).found)
+
+	// Self-loop and two-node cycle terminate without hanging.
+	words[0x100 / 4] = u32(0x0001) | (u32(0x100) << 20)
+	testing.expect(t, !pcie_acs_read(ecam_array_read_32, &words).found)
+	words[0x100 / 4] = u32(0x0001) | (u32(0x140) << 20)
+	words[0x140 / 4] = u32(0x0002) | (u32(0x100) << 20)
+	testing.expect(t, !pcie_acs_read(ecam_array_read_32, &words).found)
+
+	// Out-of-bounds next pointer (> 0xFF8) is refused cleanly.
+	words[0x100 / 4] = u32(0x0001) | (u32(0xFFC) << 20)
+	testing.expect(t, !pcie_acs_read(ecam_array_read_32, &words).found)
+
+	// Valid chain: AER (0x0001) at 0x100 -> ACS (0x000D) at 0x180.
+	words = {}
+	words[0x100 / 4] = u32(0x0001) | (u32(1) << 16) | (u32(0x180) << 20)
+	words[0x180 / 4] = u32(PCIE_EXT_CAP_ACS) | (u32(1) << 16)
+	// Capability supports ACS_ISOLATION_MASK, but control has bits disabled -> no isolation.
+	words[0x184 / 4] = u32(ACS_ISOLATION_MASK) | (u32(ACS_SOURCE_VALIDATION) << 16)
+	info := pcie_acs_read(ecam_array_read_32, &words)
+	testing.expect(t, info.found)
+	testing.expect_value(t, info.offset, u32(0x180))
+	testing.expect_value(t, info.capability, ACS_ISOLATION_MASK)
+	testing.expect_value(t, info.control, ACS_SOURCE_VALIDATION)
+	testing.expect(t, !acs_isolates(info))
+
+	// Exact 0x001D (SV | RR | CR | UF) in both capability and control isolates.
+	words[0x184 / 4] = u32(ACS_ISOLATION_MASK) | (u32(ACS_ISOLATION_MASK) << 16)
+	testing.expect(t, acs_isolates(pcie_acs_read(ecam_array_read_32, &words)))
+
+	// Including TB (0x001F) also isolates; missing UF (0x000D) does not.
+	words[0x184 / 4] = u32(ACS_ISOLATION_MASK | ACS_TRANSLATION_BLOCKING) | (u32(ACS_ISOLATION_MASK | ACS_TRANSLATION_BLOCKING) << 16)
+	testing.expect(t, acs_isolates(pcie_acs_read(ecam_array_read_32, &words)))
+	words[0x184 / 4] = u32(ACS_ISOLATION_MASK) | (u32(ACS_ISOLATION_MASK &~ ACS_UPSTREAM_FORWARDING) << 16)
+	testing.expect(t, !acs_isolates(pcie_acs_read(ecam_array_read_32, &words)))
+}
+
+// Page-aligned BAR sub-range lookup matches sub-ranges inside a BAR (even
+// after an excluded MSI-X page) and refuses misaligned, out-of-range, or
+// overflowing queries.
+@(test)
+bar_subrange_lookup_and_edges :: proc(t: ^testing.T) {
+	// Normalization refusals and alignment.
+	_, ok := bar_window_page_aligned(0, 0x4000)
+	testing.expect(t, !ok)
+	_, ok = bar_window_page_aligned(0xFE00_0000, 0)
+	testing.expect(t, !ok)
+	_, ok = bar_window_page_aligned(max(u64) - 0xFFF, 0x2000)
+	testing.expect(t, !ok)
+
+	win, win_ok := bar_window_page_aligned(0xFE00_0000, 0x4000)
+	testing.expect(t, win_ok)
+	testing.expect_value(t, win, Bar_Window{base = 0xFE00_0000, size = 0x4000})
+
+	// Refusal edges: zero, unaligned, before base, past end, overflow.
+	testing.expect(t, !bar_subrange_matches(win, 0, 0x1000))
+	testing.expect(t, !bar_subrange_matches(win, 0xFE00_0000, 0))
+	testing.expect(t, !bar_subrange_matches(win, 0xFE00_0001, 0x1000))
+	testing.expect(t, !bar_subrange_matches(win, 0xFE00_0000, 0x1001))
+	testing.expect(t, !bar_subrange_matches(win, 0xFDFF_F000, 0x1000))
+	testing.expect(t, !bar_subrange_matches(win, 0xFE00_0000, 0x5000))
+	testing.expect(t, !bar_subrange_matches(win, 0xFE00_3000, 0x2000))
+	testing.expect(t, !bar_subrange_matches(win, 0xFE00_0000, max(u64) - 0xFFF))
+
+	// Valid sub-ranges: whole BAR, before MSI-X page, and after MSI-X page.
+	testing.expect(t, bar_subrange_matches(win, 0xFE00_0000, 0x4000))
+	testing.expect(t, bar_subrange_matches(win, 0xFE00_0000, 0x2000))
+	testing.expect(t, bar_subrange_matches(win, 0xFE00_2000, 0x2000))
+	testing.expect(t, bar_subrange_matches(win, 0xFE00_3000, 0x1000))
+
+	// Topology lookup resolves sub-range after excluded MSI-X page and skips bridges.
+	topo: Topology_Table
+	topo.functions[0] = {requester = requester(0, 1, 1), is_bridge = true, bar_count = 1, bars = {0 = win}}
+	topo.functions[1] = {requester = requester(1, 0, 0), is_bridge = false, bar_count = 1, bars = {0 = win}}
+	topo.count = 2
+	idx, found := topology_find_bar_owner(&topo, 0xFE00_2000, 0x2000)
+	testing.expect(t, found)
+	testing.expect_value(t, idx, 1)
+	// Size 0 probe (Device_Create .Message) matches BAR base.
+	idx, found = topology_find_bar_owner(&topo, 0xFE00_0000, 0)
+	testing.expect(t, found)
+	testing.expect_value(t, idx, 1)
+	// Sub-range past end finds nothing.
+	_, found = topology_find_bar_owner(&topo, 0xFE00_4000, 0x1000)
+	testing.expect(t, !found)
+}
+
+// Hardware IOMMU group computation models house-desktop isolation: isolated
+// NVMe (Group 14), coalesced non-ACS chipset switch (Group 15), multi-function
+// GPU+audio without ACS (Group 16), isolated multi-function CPU xHCI+audio
+// with ACS (Groups 20 & 21), conventional PCI bridge, and IVRS alias coalescing.
+@(test)
+hardware_iommu_group_coalescing :: proc(t: ^testing.T) {
+	topo: Topology_Table
+	add_fn :: proc(tbl: ^Topology_Table, fn: Topology_Function) -> u16 {
+		idx := u16(tbl.count)
+		tbl.functions[idx] = fn
+		tbl.count += 1
+		return idx
+	}
+
+	// Root Port 00:01.1 (ACS on) -> Samsung NVMe 01:00.0 (dedicated group).
+	rp_nvme := add_fn(&topo, {requester = requester(0, 1, 1), is_bridge = true, passes_requesters = true, acs_isolates = true})
+	_ = add_fn(&topo, {requester = requester(1, 0, 0), has_parent_bridge = true, parent_bridge_index = rp_nvme})
+
+	// Root Port 00:01.2 (ACS on) -> AMD 500 Chipset 02:00.0 (xHCI), 02:00.1 (SATA), 02:00.2 (Switch Upstream, no ACS)
+	// -> Downstream ports 03:04.0 & 03:08.0 (no ACS) -> Wi-Fi 06:00.0, MAXIO NVMe 08:00.0, I225-V 0a:00.0.
+	rp_chipset := add_fn(&topo, {requester = requester(0, 1, 2), is_bridge = true, passes_requesters = true, acs_isolates = true})
+	_ = add_fn(&topo, {requester = requester(2, 0, 0), is_multi_function = true, has_parent_bridge = true, parent_bridge_index = rp_chipset})
+	_ = add_fn(&topo, {requester = requester(2, 0, 1), is_multi_function = true, has_parent_bridge = true, parent_bridge_index = rp_chipset})
+	sw_up := add_fn(&topo, {requester = requester(2, 0, 2), is_bridge = true, is_multi_function = true, passes_requesters = true, acs_isolates = false, has_parent_bridge = true, parent_bridge_index = rp_chipset})
+	sw_dn1 := add_fn(&topo, {requester = requester(3, 4, 0), is_bridge = true, passes_requesters = true, acs_isolates = false, has_parent_bridge = true, parent_bridge_index = sw_up})
+	sw_dn2 := add_fn(&topo, {requester = requester(3, 8, 0), is_bridge = true, passes_requesters = true, acs_isolates = false, has_parent_bridge = true, parent_bridge_index = sw_up})
+	_ = add_fn(&topo, {requester = requester(6, 0, 0), has_parent_bridge = true, parent_bridge_index = sw_dn1})
+	_ = add_fn(&topo, {requester = requester(8, 0, 0), has_parent_bridge = true, parent_bridge_index = sw_dn2})
+	_ = add_fn(&topo, {requester = requester(0x0A, 0, 0), has_parent_bridge = true, parent_bridge_index = sw_dn2})
+
+	// Root Port 00:03.1 (ACS on) -> RTX 4070 SUPER 0b:00.0 + Audio 0b:00.1 (multi-function without ACS).
+	rp_gpu := add_fn(&topo, {requester = requester(0, 3, 1), is_bridge = true, passes_requesters = true, acs_isolates = true})
+	_ = add_fn(&topo, {requester = requester(0x0B, 0, 0), is_multi_function = true, has_parent_bridge = true, parent_bridge_index = rp_gpu})
+	_ = add_fn(&topo, {requester = requester(0x0B, 0, 1), is_multi_function = true, has_parent_bridge = true, parent_bridge_index = rp_gpu})
+
+	// Root Port 00:08.1 (ACS on) -> Matisse 0d:00.3 (xHCI, ACS on) & 0d:00.4 (HD Audio, ACS on).
+	rp_cpu := add_fn(&topo, {requester = requester(0, 8, 1), is_bridge = true, passes_requesters = true, acs_isolates = true})
+	_ = add_fn(&topo, {requester = requester(0x0D, 0, 3), is_multi_function = true, acs_isolates = true, has_parent_bridge = true, parent_bridge_index = rp_cpu})
+	_ = add_fn(&topo, {requester = requester(0x0D, 0, 4), is_multi_function = true, acs_isolates = true, has_parent_bridge = true, parent_bridge_index = rp_cpu})
+
+	// Conventional PCI bridge 00:1C.0 -> two endpoints 0E:01.0 and 0E:02.0.
+	conv_br := add_fn(&topo, {requester = requester(0, 0x1C, 0), is_bridge = true, passes_requesters = false})
+	_ = add_fn(&topo, {requester = requester(0x0E, 1, 0), has_parent_bridge = true, parent_bridge_index = conv_br})
+	_ = add_fn(&topo, {requester = requester(0x0E, 2, 0), has_parent_bridge = true, parent_bridge_index = conv_br})
+
+	// Standalone bus 0 devices coalesced by an IVRS alias pair.
+	_ = add_fn(&topo, {requester = requester(0, 0x15, 0)})
+	_ = add_fn(&topo, {requester = requester(0, 0x16, 0)})
+	aliases := [?]Alias_Pair{{source = requester(0, 0x16, 0), target = requester(0, 0x15, 0)}}
+
+	groups := groups_compute(&topo, aliases[:])
+
+	// Group 14 (Samsung NVMe): isolated, endpoint_count == 1, shared == false.
+	nvme_g, nvme_ok := group_lookup(&groups, requester(1, 0, 0))
+	testing.expect(t, nvme_ok)
+	testing.expect(t, nvme_g.group_id != 0)
+	testing.expect_value(t, nvme_g.endpoint_count, u16(1))
+	testing.expect(t, !nvme_g.shared)
+
+	// Group 15 (AMD 500 Chipset): all 5 endpoints share one group_id, shared == true.
+	chipset_reqs := [?]u16{requester(2, 0, 0), requester(2, 0, 1), requester(6, 0, 0), requester(8, 0, 0), requester(0x0A, 0, 0)}
+	chip_g, chip_ok := group_lookup(&groups, chipset_reqs[0])
+	testing.expect(t, chip_ok)
+	testing.expect(t, chip_g.group_id != nvme_g.group_id)
+	testing.expect_value(t, chip_g.endpoint_count, u16(5))
+	testing.expect(t, chip_g.shared)
+	for req in chipset_reqs[1:] {
+		member, ok := group_lookup(&groups, req)
+		testing.expect(t, ok)
+		testing.expect_value(t, member.group_id, chip_g.group_id)
+		testing.expect(t, member.shared)
+	}
+
+	// Group 16 (RTX 4070 SUPER + Audio): coalesced, endpoint_count == 2, shared == true.
+	gpu_g, gpu_ok := group_lookup(&groups, requester(0x0B, 0, 0))
+	aud_g, aud_ok := group_lookup(&groups, requester(0x0B, 0, 1))
+	testing.expect(t, gpu_ok && aud_ok)
+	testing.expect_value(t, gpu_g.group_id, aud_g.group_id)
+	testing.expect_value(t, gpu_g.endpoint_count, u16(2))
+	testing.expect(t, gpu_g.shared)
+	testing.expect(t, gpu_g.group_id != nvme_g.group_id && gpu_g.group_id != chip_g.group_id)
+
+	// Groups 20 & 21 (Matisse xHCI & Audio with ACS): separate isolated groups.
+	xhci_g, xhci_ok := group_lookup(&groups, requester(0x0D, 0, 3))
+	hda_g, hda_ok := group_lookup(&groups, requester(0x0D, 0, 4))
+	testing.expect(t, xhci_ok && hda_ok)
+	testing.expect(t, xhci_g.group_id != hda_g.group_id)
+	testing.expect(t, !xhci_g.shared && !hda_g.shared)
+
+	// Conventional bridge endpoints coalesce into one shared group.
+	conv1, c1_ok := group_lookup(&groups, requester(0x0E, 1, 0))
+	conv2, c2_ok := group_lookup(&groups, requester(0x0E, 2, 0))
+	testing.expect(t, c1_ok && c2_ok)
+	testing.expect_value(t, conv1.group_id, conv2.group_id)
+	testing.expect(t, conv1.shared)
+
+	// IVRS alias pair coalesces 00:15.0 and 00:16.0.
+	al1, a1_ok := group_lookup(&groups, requester(0, 0x15, 0))
+	al2, a2_ok := group_lookup(&groups, requester(0, 0x16, 0))
+	testing.expect(t, a1_ok && a2_ok)
+	testing.expect_value(t, al1.group_id, al2.group_id)
+	testing.expect(t, al1.shared)
+
+	// Unknown requester returns found = false.
+	_, unknown_ok := group_lookup(&groups, requester(0x7F, 0, 0))
+	testing.expect(t, !unknown_ok)
+}

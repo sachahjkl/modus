@@ -51,6 +51,8 @@ PCI_DEVICE_VIRTIO_INPUT :: u16(0x1052)
 PCI_DEVICE_VIRTIO_SOUND :: u16(0x1059)
 PCI_VENDOR_QEMU_NVME :: u16(0x1B36)
 PCI_DEVICE_QEMU_NVME :: u16(0x0010)
+PCI_VENDOR_SAMSUNG :: u16(0x144D)
+PCI_DEVICE_SAMSUNG_NVME_SM981 :: u16(0xA808)
 PCI_VENDOR_INFINEON_TPM :: u16(0x15D1)
 PCI_DEVICE_TPM_SLB9670 :: u16(0x001B)
 
@@ -116,6 +118,7 @@ Device_Grant_Refusal :: enum u8 {
 	Unexpected_Interrupt     = 11,
 	Unauthorized_Iommu       = 12,
 	Elevated_Or_Empty_Rights = 13,
+	Invalid_Iommu_Group      = 14,
 }
 
 // One PCI (vendor, device) -> Device_Class_Role entry in the identity table.
@@ -151,29 +154,35 @@ Device_Bar_Range :: struct {
 // Raw PCI discovery record that the core reads from the configuration of a
 // device after it armed the device, sent with Bind_Device.
 Pci_Discovered_Device :: struct {
-	location:         Pci_Location,
-	pci_vendor_id:    u16,
-	pci_device_id:    u16,
-	bars:             [PCI_BAR_CAPACITY]Device_Bar_Range,
-	bar_count:        u8,
-	interrupt_vector: u32,
-	has_interrupt:    bool,
+	location:             Pci_Location,
+	pci_vendor_id:        u16,
+	pci_device_id:        u16,
+	bars:                 [PCI_BAR_CAPACITY]Device_Bar_Range,
+	bar_count:            u8,
+	interrupt_vector:     u32,
+	has_interrupt:        bool,
+	iommu_group_id:       u32,
+	shared_iommu_group:   bool,
+	shared_group_granted: bool,
 }
 
 // Attenuated per-device grant minted by the devices service for one device
 // service process.
 Device_Grant_Spec :: struct {
-	location:            Pci_Location,
-	pci_vendor_id:       u16,
-	pci_device_id:       u16,
-	role:                Device_Class_Role,
-	bars:                [PCI_BAR_CAPACITY]Device_Bar_Range,
-	bar_count:           u8,
-	interrupt_vector:    u32,
-	has_interrupt:       bool,
-	iommu_allowed:       bool,
-	config_read_only:    bool,
-	granted_rights_word: u64,
+	location:             Pci_Location,
+	pci_vendor_id:        u16,
+	pci_device_id:        u16,
+	role:                 Device_Class_Role,
+	bars:                 [PCI_BAR_CAPACITY]Device_Bar_Range,
+	bar_count:            u8,
+	interrupt_vector:     u32,
+	has_interrupt:        bool,
+	iommu_allowed:        bool,
+	config_read_only:     bool,
+	granted_rights_word:  u64,
+	iommu_group_id:       u32,
+	shared_iommu_group:   bool,
+	shared_group_granted: bool,
 }
 
 // device_class_role_from_word converts a transport word into a
@@ -404,11 +413,12 @@ device_identity_table_add :: proc "contextless" (table: ^Device_Identity_Table, 
 }
 
 // device_identity_table_default returns the built-in PCI identity table for
-// the supported VirtIO 1.0 devices, QEMU NVMe, and TPM 2.0.
+// the supported VirtIO 1.0 devices, QEMU NVMe, Samsung SM981/PM981 NVMe, and TPM 2.0.
 device_identity_table_default :: proc "contextless" () -> (table: Device_Identity_Table) {
-	defaults := [8]Device_Identity_Entry {
+	defaults := [9]Device_Identity_Entry {
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_BLOCK, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_QEMU_NVME, pci_device_id = PCI_DEVICE_QEMU_NVME, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
+		{pci_vendor_id = PCI_VENDOR_SAMSUNG, pci_device_id = PCI_DEVICE_SAMSUNG_NVME_SM981, role = .Block_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_NETWORK, role = .Network_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_SOUND, role = .Sound_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
 		{pci_vendor_id = PCI_VENDOR_VIRTIO, pci_device_id = PCI_DEVICE_VIRTIO_ENTROPY, role = .Entropy_Device, required_bar_count = 1, needs_iommu = true, needs_interrupt = true},
@@ -532,6 +542,9 @@ validate_device_grant_spec :: proc "contextless" (spec: ^Device_Grant_Spec, tabl
 	}
 	if _, rights_ok := device_rights_from_word(spec.granted_rights_word); !rights_ok {
 		return .Elevated_Or_Empty_Rights
+	}
+	if (spec.shared_iommu_group && spec.iommu_group_id == 0) || (spec.shared_group_granted && !spec.shared_iommu_group) {
+		return .Invalid_Iommu_Group
 	}
 	return .None
 }

@@ -45,9 +45,13 @@ Stop_Actions :: struct {
 }
 
 // Reap_Actions names what the root service does when it reaps a stopped
-// device service: disable_bus_master runs before close_queues.
+// device service in strict teardown order:
+// 1. disable_bus_master (if the service stopped on its own with Bus Master on),
+// 2. run_flr (after Process_Stop / IOMMU domain teardown, if FLR-capable),
+// 3. close_queues (release DMA memory).
 Reap_Actions :: struct {
 	disable_bus_master: bool,
+	run_flr:            bool,
 	close_queues:       bool,
 }
 
@@ -64,10 +68,11 @@ stop_decide :: proc "contextless" (has_process, is_driver: bool, bus_master_acti
 	return {disable_bus_master_before_stop = disable, stop_process = true}
 }
 
-// reap_decide gives the actions for reaping a stopped process and clears
-// bus_master_active if the device service stopped on its own while Bus
-// Master was still on.
-reap_decide :: proc "contextless" (is_driver: bool, bus_master_active: ^bool) -> Reap_Actions {
+// reap_decide gives the actions for reaping a stopped process, clears
+// bus_master_active if the device service stopped on its own while Bus Master
+// was still on, and schedules PCIe FLR before DMA queues are released when
+// flr_capable is true.
+reap_decide :: proc "contextless" (is_driver: bool, bus_master_active: ^bool, flr_capable: bool = false) -> Reap_Actions {
 	if !is_driver {
 		return {}
 	}
@@ -75,5 +80,59 @@ reap_decide :: proc "contextless" (is_driver: bool, bus_master_active: ^bool) ->
 	if disable {
 		bus_master_active^ = false
 	}
-	return {disable_bus_master = disable, close_queues = true}
+	return {disable_bus_master = disable, run_flr = flr_capable, close_queues = true}
+}
+
+// Plan values: bounded exponential restart backoff for failing device services
+// so a crashing or wedged device cannot storm the root service or IOMMU.
+RESTART_BACKOFF_INITIAL_MS :: u64(250)
+RESTART_BACKOFF_MAX_MS :: u64(16_000)
+RESTART_FAILURE_LIMIT :: u32(5)
+
+// Bounded restart backoff state for one PCI device slot.
+Restart_Backoff :: struct {
+	consecutive_failures: u32,
+	next_allowed_ms:      u64,
+	exhausted:            bool,
+}
+
+// restart_backoff_record_failure records one device service failure at now_ms,
+// doubles the backoff delay up to RESTART_BACKOFF_MAX_MS, and marks the device
+// exhausted once consecutive_failures reaches RESTART_FAILURE_LIMIT.
+restart_backoff_record_failure :: proc "contextless" (state: ^Restart_Backoff, now_ms: u64) -> (delay_ms: u64, exhausted: bool) {
+	if state == nil {
+		return 0, true
+	}
+	if state.exhausted {
+		return 0, true
+	}
+	state.consecutive_failures += 1
+	if state.consecutive_failures >= RESTART_FAILURE_LIMIT {
+		state.exhausted = true
+		state.next_allowed_ms = max(u64)
+		return 0, true
+	}
+	shift := min(state.consecutive_failures - 1, u32(16))
+	delay := RESTART_BACKOFF_INITIAL_MS << uint(shift)
+	if delay > RESTART_BACKOFF_MAX_MS {
+		delay = RESTART_BACKOFF_MAX_MS
+	}
+	state.next_allowed_ms = delay > max(u64) - now_ms ? max(u64) : now_ms + delay
+	return delay, false
+}
+
+// restart_backoff_can_start reports whether a restart is permitted at now_ms.
+restart_backoff_can_start :: proc "contextless" (state: ^Restart_Backoff, now_ms: u64) -> bool {
+	if state == nil || state.exhausted {
+		return false
+	}
+	return now_ms >= state.next_allowed_ms
+}
+
+// restart_backoff_reset clears failure history after a healthy run or manual reset.
+restart_backoff_reset :: proc "contextless" (state: ^Restart_Backoff) {
+	if state == nil {
+		return
+	}
+	state^ = {}
 }
