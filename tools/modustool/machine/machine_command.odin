@@ -483,12 +483,14 @@ machine_command :: proc(volume: string, test_output: string, data_disk: string, 
 		// QEMU qemu-xhci exposes a 16 KiB BAR0 with MSI-X Table and PBA in
 		// the top 4 KiB page (0x3000..0x3FFF), exercising page-granularity
 		// MSI-X-excluded BAR sub-range grants alongside AMD-Vi IOMMU.
+		// Attach usb-mouse (not usb-kbd) so QMP keyboard injection still
+		// reaches the PS/2 keyboard until a USB HID input class driver exists.
 		append(
 			&list,
 			"-device",
 			fmt.tprintf("qemu-xhci,id=xhci,addr=0x%x", pci.USB_XHCI_DEVICE),
 			"-device",
-			"usb-kbd,bus=xhci.0",
+			"usb-mouse,bus=xhci.0",
 		)
 	}
 	if sound_output != "" {
