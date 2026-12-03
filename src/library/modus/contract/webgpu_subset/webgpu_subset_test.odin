@@ -884,3 +884,273 @@ draw_table_to_software_3d_end_to_end :: proc(t: ^testing.T) {
 	testing.expect_value(t, framebuffer[p_path + 2], u8(255))
 }
 
+@(test)
+software_3d_lit_mesh_refusals_and_edge_cases :: proc(t: ^testing.T) {
+	W :: 16
+	H :: 16
+
+	// Closed border conversion for Software_Shader_Mode.
+	mode_lit, lit_ok := software_shader_mode_of_word(3)
+	testing.expect(t, lit_ok && mode_lit == .Lit_Mesh_3D)
+	for bad_word in ([?]u32{0, 4, 99, max(u32)}) {
+		_, ok := software_shader_mode_of_word(bad_word)
+		testing.expect(t, !ok)
+	}
+
+	// Encoder bounds refusals for Vertex_Lit_3D and Lit_Uniform_3D.
+	v_sample := Vertex_Lit_3D{x = 1, y = 2, z = -3, nx = 0, ny = 0, nz = 1, r = 0.8, g = 0.4, b = 0.2, a = 1.0}
+	v_small: [size_of(Vertex_Lit_3D) - 1]u8
+	testing.expect(t, !vertex_lit_3d_encode(v_sample, v_small[:], 0))
+	v_exact: [size_of(Vertex_Lit_3D)]u8
+	testing.expect(t, !vertex_lit_3d_encode(v_sample, v_exact[:], -1))
+	testing.expect(t, !vertex_lit_3d_encode(v_sample, v_exact[:], 1))
+	testing.expect(t, vertex_lit_3d_encode(v_sample, v_exact[:], 0))
+
+	u_sample := Lit_Uniform_3D{
+		mvp       = matrix_4x4_identity(),
+		model_rot = matrix_4x4_identity(),
+		light_dir = {0.0, 0.0, 1.0, 0.25},
+	}
+	u_small: [LIT_UNIFORM_3D_BYTES - 1]u8
+	testing.expect(t, !lit_uniform_3d_encode(u_sample, u_small[:], 0))
+	u_exact: [LIT_UNIFORM_3D_BYTES]u8
+	testing.expect(t, !lit_uniform_3d_encode(u_sample, u_exact[:], -1))
+	testing.expect(t, !lit_uniform_3d_encode(u_sample, u_exact[:], 1))
+	testing.expect(t, lit_uniform_3d_encode(u_sample, u_exact[:], 0))
+	u_roundtrip := lit_uniform_3d_decode(u_exact[:], 0)
+	testing.expect_value(t, u_roundtrip, u_sample)
+
+	// Refusals that must leave color and depth sentinels untouched:
+	// 1. vertex_stride < 48 (32 and 47 bytes).
+	// 2. undersized uniform buffer (64 bytes and 143 bytes) bound before Draw and Draw_Indexed,
+	//    including when Set_Bind_Group precedes Set_Pipeline.
+	sentinel_color: [W * H * 4]u8
+	sentinel_depth: [W * H]u32
+	for &b in sentinel_color { b = 0x5A }
+	for &d in sentinel_depth { d = 0x0012_3456 }
+
+	vb: [size_of(Vertex_Lit_3D) * 3]u8
+	ib: [6]u8
+	byte_order.write_u16_little_endian(ib[:], 0, 0)
+	byte_order.write_u16_little_endian(ib[:], 2, 1)
+	byte_order.write_u16_little_endian(ib[:], 4, 2)
+	ub_64: [MATRIX_4X4_BYTES]u8
+	ub_143: [LIT_UNIFORM_3D_BYTES - 1]u8
+
+	t_desc := [?]Texture_Desc{
+		{width = W, height = H, format = .BGRA8_Unorm, usage = {.Render_Attachment}},
+		{width = W, height = H, format = .Depth24_Plus, usage = {.Render_Attachment}},
+	}
+	backing_tex := [?]Software_Texture_Memory{
+		{color_bytes = sentinel_color[:]},
+		{depth_values = sentinel_depth[:]},
+	}
+	shaders := [?]Software_Shader_Mode{.Lit_Mesh_3D}
+
+	for bad_stride in ([?]u32{VERTEX_3D_STRIDE, VERTEX_LIT_3D_STRIDE - 1}) {
+		b_desc := [?]Buffer_Desc{
+			{size = u64(len(vb)), usage = {.Vertex}},
+			{size = u64(len(u_exact)), usage = {.Uniform}},
+		}
+		p_desc := [?]Pipeline_Desc{
+			{topology = .Triangle_List, color_format = .BGRA8_Unorm, src_blend = .One, dst_blend = .Zero, vertex_stride = bad_stride},
+		}
+		cmd: [COMMAND_RECORD_SIZE * 8]u8
+		enc := encoder_init(cmd[:])
+		_ = encode_begin_render_pass(&enc, 1, 2, .Clear, .Store)
+		_ = encode_set_pipeline(&enc, 1)
+		_ = encode_set_vertex_buffer(&enc, 0, 1, 0, u64(len(vb)))
+		_ = encode_set_bind_group(&enc, 0, 1)
+		_ = encode_draw(&enc, 3, 1, 0, 0)
+		_ = encode_end_render_pass(&enc)
+		backing_bufs := [?][]u8{vb[:], u_exact[:]}
+		bg_u := [?]u32{2}
+		_, refusal := software_3d_execute(encoder_finish(&enc), Software_Device{
+			resources           = Resource_Registry{buffers = b_desc[:], textures = t_desc[:], pipelines = p_desc[:], bind_group_count = 1},
+			buffers             = backing_bufs[:],
+			textures            = backing_tex[:],
+			pipeline_shaders    = shaders[:],
+			bind_group_uniforms = bg_u[:],
+		})
+		testing.expect_value(t, refusal, Gpu_Refusal.Vertex_Stride_Too_Small)
+	}
+
+	for short_ub in ([?][]u8{ub_64[:], ub_143[:]}) {
+		b_desc := [?]Buffer_Desc{
+			{size = u64(len(vb)), usage = {.Vertex}},
+			{size = u64(len(ib)), usage = {.Index}},
+			{size = u64(len(short_ub)), usage = {.Uniform}},
+		}
+		p_desc := [?]Pipeline_Desc{
+			{topology = .Triangle_List, color_format = .BGRA8_Unorm, src_blend = .One, dst_blend = .Zero, vertex_stride = VERTEX_LIT_3D_STRIDE},
+		}
+		backing_bufs := [?][]u8{vb[:], ib[:], short_ub}
+		bg_u := [?]u32{3}
+		reg := Resource_Registry{buffers = b_desc[:], textures = t_desc[:], pipelines = p_desc[:], bind_group_count = 1}
+
+		// Set_Bind_Group before Set_Pipeline, then Draw.
+		cmd_draw: [COMMAND_RECORD_SIZE * 8]u8
+		enc_draw := encoder_init(cmd_draw[:])
+		_ = encode_begin_render_pass(&enc_draw, 1, 2, .Clear, .Store)
+		_ = encode_set_bind_group(&enc_draw, 0, 1)
+		_ = encode_set_pipeline(&enc_draw, 1)
+		_ = encode_set_vertex_buffer(&enc_draw, 0, 1, 0, u64(len(vb)))
+		_ = encode_draw(&enc_draw, 3, 1, 0, 0)
+		_ = encode_end_render_pass(&enc_draw)
+		_, ref_draw := software_3d_execute(encoder_finish(&enc_draw), Software_Device{
+			resources = reg, buffers = backing_bufs[:], textures = backing_tex[:], pipeline_shaders = shaders[:], bind_group_uniforms = bg_u[:],
+		})
+		testing.expect_value(t, ref_draw, Gpu_Refusal.Backing_Buffer_Too_Small)
+
+		// Draw_Indexed with undersized uniform buffer.
+		cmd_idx: [COMMAND_RECORD_SIZE * 10]u8
+		enc_idx := encoder_init(cmd_idx[:])
+		_ = encode_begin_render_pass(&enc_idx, 1, 2, .Clear, .Store)
+		_ = encode_set_pipeline(&enc_idx, 1)
+		_ = encode_set_vertex_buffer(&enc_idx, 0, 1, 0, u64(len(vb)))
+		_ = encode_set_index_buffer(&enc_idx, 2, .Uint16, 0, u64(len(ib)))
+		_ = encode_set_bind_group(&enc_idx, 0, 1)
+		_ = encode_draw_indexed(&enc_idx, 3, 1, 0, 0, 0)
+		_ = encode_end_render_pass(&enc_idx)
+		_, ref_idx := software_3d_execute(encoder_finish(&enc_idx), Software_Device{
+			resources = reg, buffers = backing_bufs[:], textures = backing_tex[:], pipeline_shaders = shaders[:], bind_group_uniforms = bg_u[:],
+		})
+		testing.expect_value(t, ref_idx, Gpu_Refusal.Backing_Buffer_Too_Small)
+	}
+
+	expect_all_bytes_equal(t, sentinel_color[:], 0x5A, "color framebuffer must remain untouched after Lit_Mesh_3D refusal")
+	for d in sentinel_depth {
+		testing.expect_value(t, d, u32(0x0012_3456))
+	}
+
+	// Non-finite normals, zero-length normal, and non-finite uniform matrices or
+	// light vectors must refuse the affected triangle cleanly (0 triangles rasterized).
+	nan_f32 := transmute(f32)u32(0x7FC0_0000)
+	inf_f32 := transmute(f32)u32(0x7F80_0000)
+	proj, proj_ok := matrix_4x4_perspective_turns(0.25, 1.0, 0.5, 20.0)
+	testing.expect(t, proj_ok)
+	valid_uniform := Lit_Uniform_3D{
+		mvp       = proj,
+		model_rot = matrix_4x4_identity(),
+		light_dir = {0.0, 0.0, 1.0, 0.25},
+	}
+
+	run_single_lit_triangle :: proc(verts: [3]Vertex_Lit_3D, uniform: Lit_Uniform_3D) -> (summary: Software_Execution_Summary, refusal: Gpu_Refusal, color: [W * H * 4]u8) {
+		vb_local: [size_of(Vertex_Lit_3D) * 3]u8
+		for v, i in verts {
+			_ = vertex_lit_3d_encode(v, vb_local[:], i * size_of(Vertex_Lit_3D))
+		}
+		ub_local: [LIT_UNIFORM_3D_BYTES]u8
+		_ = lit_uniform_3d_encode(uniform, ub_local[:], 0)
+		depth_local: [W * H]u32
+
+		b_desc := [?]Buffer_Desc{
+			{size = u64(len(vb_local)), usage = {.Vertex}},
+			{size = u64(len(ub_local)), usage = {.Uniform}},
+		}
+		t_local := [?]Texture_Desc{
+			{width = W, height = H, format = .BGRA8_Unorm, usage = {.Render_Attachment}},
+			{width = W, height = H, format = .Depth24_Plus, usage = {.Render_Attachment}},
+		}
+		p_local := [?]Pipeline_Desc{
+			{topology = .Triangle_List, color_format = .BGRA8_Unorm, src_blend = .One, dst_blend = .Zero, vertex_stride = VERTEX_LIT_3D_STRIDE},
+		}
+		cmd: [COMMAND_RECORD_SIZE * 8]u8
+		enc := encoder_init(cmd[:])
+		_ = encode_begin_render_pass(&enc, 1, 2, .Clear, .Store, Clear_Color{a_bits = transmute(u32)f32(1.0)})
+		_ = encode_set_pipeline(&enc, 1)
+		_ = encode_set_vertex_buffer(&enc, 0, 1, 0, u64(len(vb_local)))
+		_ = encode_set_bind_group(&enc, 0, 1)
+		_ = encode_draw(&enc, 3, 1, 0, 0)
+		_ = encode_end_render_pass(&enc)
+		backing_bufs := [?][]u8{vb_local[:], ub_local[:]}
+		backing_t := [?]Software_Texture_Memory{{color_bytes = color[:]}, {depth_values = depth_local[:]}}
+		sh := [?]Software_Shader_Mode{.Lit_Mesh_3D}
+		bg := [?]u32{2}
+		summary, refusal = software_3d_execute(encoder_finish(&enc), Software_Device{
+			resources           = Resource_Registry{buffers = b_desc[:], textures = t_local[:], pipelines = p_local[:], bind_group_count = 1},
+			buffers             = backing_bufs[:],
+			textures            = backing_t[:],
+			pipeline_shaders    = sh[:],
+			bind_group_uniforms = bg[:],
+		})
+		return
+	}
+
+	base_tri := [3]Vertex_Lit_3D{
+		{x = -2.0, y = -2.0, z = -2.0, nx = 0, ny = 0, nz = 1, r = 1.0, g = 0.0, b = 0.0, a = 1.0},
+		{x =  2.0, y = -2.0, z = -2.0, nx = 0, ny = 0, nz = 1, r = 1.0, g = 0.0, b = 0.0, a = 1.0},
+		{x =  0.0, y =  2.0, z = -2.0, nx = 0, ny = 0, nz = 1, r = 1.0, g = 0.0, b = 0.0, a = 1.0},
+	}
+
+	// Non-finite normal (NaN and Inf) refused.
+	nan_norm := base_tri
+	nan_norm[1].ny = nan_f32
+	s_nan, r_nan, _ := run_single_lit_triangle(nan_norm, valid_uniform)
+	testing.expect_value(t, r_nan, Gpu_Refusal.None)
+	testing.expect_value(t, s_nan.triangles_rasterized, u64(0))
+	testing.expect_value(t, s_nan.pixels_shaded, u64(0))
+
+	inf_norm := base_tri
+	inf_norm[2].nz = inf_f32
+	s_inf, r_inf, _ := run_single_lit_triangle(inf_norm, valid_uniform)
+	testing.expect_value(t, r_inf, Gpu_Refusal.None)
+	testing.expect_value(t, s_inf.triangles_rasterized, u64(0))
+
+	// Zero-length normal refused without NaN or division by zero.
+	zero_norm := base_tri
+	zero_norm[0].nx, zero_norm[0].ny, zero_norm[0].nz = 0, 0, 0
+	s_zero, r_zero, _ := run_single_lit_triangle(zero_norm, valid_uniform)
+	testing.expect_value(t, r_zero, Gpu_Refusal.None)
+	testing.expect_value(t, s_zero.triangles_rasterized, u64(0))
+
+	// Non-finite MVP, non-finite model_rot, non-finite light_dir refused.
+	bad_mvp := valid_uniform
+	bad_mvp.mvp[0] = nan_f32
+	s_bmvp, r_bmvp, _ := run_single_lit_triangle(base_tri, bad_mvp)
+	testing.expect_value(t, r_bmvp, Gpu_Refusal.None)
+	testing.expect_value(t, s_bmvp.triangles_rasterized, u64(0))
+
+	bad_rot := valid_uniform
+	bad_rot.model_rot[5] = inf_f32
+	s_brot, r_brot, _ := run_single_lit_triangle(base_tri, bad_rot)
+	testing.expect_value(t, r_brot, Gpu_Refusal.None)
+	testing.expect_value(t, s_brot.triangles_rasterized, u64(0))
+
+	bad_light := valid_uniform
+	bad_light.light_dir[2] = nan_f32
+	s_blight, r_blight, _ := run_single_lit_triangle(base_tri, bad_light)
+	testing.expect_value(t, r_blight, Gpu_Refusal.None)
+	testing.expect_value(t, s_blight.triangles_rasterized, u64(0))
+
+	// Positive Lambertian lighting checks in linear light (gamma 2) on BGRA8_Unorm:
+	// 1. Head-on: normal (0,0,1), light (0,0,1), ambient 0.25 -> intensity = 1.0 -> R = 255.
+	s_lit, r_lit, c_lit := run_single_lit_triangle(base_tri, valid_uniform)
+	testing.expect_value(t, r_lit, Gpu_Refusal.None)
+	testing.expect_value(t, s_lit.triangles_rasterized, u64(1))
+	center := (8 * W + 8) * 4
+	testing.expect_value(t, c_lit[center + 0], u8(0))   // B
+	testing.expect_value(t, c_lit[center + 1], u8(0))   // G
+	testing.expect_value(t, c_lit[center + 2], u8(255)) // R
+	testing.expect_value(t, c_lit[center + 3], u8(255)) // A
+
+	// 2. Back-facing normal (0,0,-1) against light (0,0,1), ambient 0.25 -> intensity = 0.25
+	//    In gamma-2 encoding: sqrt(0.25) * 255 = 127.5 -> 128.
+	back_tri := base_tri
+	for &v in back_tri { v.nz = -1.0 }
+	s_back, r_back, c_back := run_single_lit_triangle(back_tri, valid_uniform)
+	testing.expect_value(t, r_back, Gpu_Refusal.None)
+	testing.expect_value(t, s_back.triangles_rasterized, u64(1))
+	testing.expect(t, c_back[center + 2] >= 127 && c_back[center + 2] <= 128, "ambient-only linear 0.25 encodes to ~128")
+
+	// 3. Normal transformed by upper 3x3 of model_rot: rotate_y(0.25) turns (0,0,1) to (1,0,0),
+	//    perpendicular to light (0,0,1), giving ambient-only intensity 0.25.
+	rot_uniform := valid_uniform
+	rot_uniform.model_rot = matrix_4x4_rotate_y(0.25)
+	s_rot, r_rot, c_rot := run_single_lit_triangle(base_tri, rot_uniform)
+	testing.expect_value(t, r_rot, Gpu_Refusal.None)
+	testing.expect_value(t, s_rot.triangles_rasterized, u64(1))
+	testing.expect_value(t, c_rot[center + 2], c_back[center + 2])
+}
+
+

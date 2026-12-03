@@ -655,3 +655,108 @@ cube_frame_shaded :: proc(width, height: u32, format: Texture_Format, angle_turn
 	}, form)
 	return summary.pixels_shaded
 }
+
+// A lit 3D cube with flat face normals shaded through Lit_Mesh_3D across widths,
+// formats, angles in turns, and load operations: the scalar and SSE2 vector
+// forms must produce bit-identical color bytes, depth values, and counts.
+@(test)
+lit_mesh_forms_give_the_same_bytes :: proc(t: ^testing.T) {
+	FACE_NORMALS :: [6][3]f32{
+		{0, 0, -1}, {0, 0, 1}, {0, -1, 0}, {0, 1, 0}, {-1, 0, 0}, {1, 0, 0},
+	}
+	FACE_QUADS :: [6][4]u16{
+		{0, 3, 2, 1}, // back
+		{4, 5, 6, 7}, // front
+		{0, 1, 5, 4}, // bottom
+		{3, 7, 6, 2}, // top
+		{0, 4, 7, 3}, // left
+		{1, 2, 6, 5}, // right
+	}
+	vertex_bytes: [24 * size_of(Vertex_Lit_3D)]u8
+	index_bytes: [36 * 2]u8
+	corners := CUBE_CORNERS
+	normals := FACE_NORMALS
+	quads := FACE_QUADS
+	for face in 0 ..< 6 {
+		n := normals[face]
+		q := quads[face]
+		base_v := u16(face * 4)
+		for k in 0 ..< 4 {
+			c := corners[q[k]]
+			_ = vertex_lit_3d_encode(Vertex_Lit_3D{
+				x = c[0], y = c[1], z = c[2],
+				nx = n[0], ny = n[1], nz = n[2],
+				r = 0.75, g = 0.25 + 0.1 * f32(face), b = 0.15, a = 1.0,
+			}, vertex_bytes[:], int(base_v + u16(k)) * size_of(Vertex_Lit_3D))
+		}
+		base_i := face * 6
+		face_idx := [6]u16{base_v + 0, base_v + 1, base_v + 2, base_v + 0, base_v + 2, base_v + 3}
+		for idx, k in face_idx {
+			byte_order.write_u16_little_endian(index_bytes[:], (base_i + k) * 2, idx)
+		}
+	}
+
+	ANGLES :: [?]f64{0.0, 0.08, 0.21, 0.45, 0.77}
+	seed := u64(0x632B_E59B_D9B4_E019)
+	total_shaded: u64 = 0
+	for width in FORM_TEST_WIDTHS {
+		for height in ([?]u32{1, 31}) {
+			for format in FORM_TEST_COLOR_FORMATS {
+				for angle in ANGLES {
+					for load_op in ([?]Load_Op{.Clear, .Load}) {
+						seed += 1
+						model_rot := matrix_4x4_multiply(matrix_4x4_rotate_y(angle), matrix_4x4_rotate_x(angle * 0.4 + 0.06))
+						view := matrix_4x4_translate(0.05, -0.05, -4.0)
+						proj, proj_ok := matrix_4x4_perspective_turns(0.18, f32(width) / f32(height), 0.5, 20.0)
+						testing.expect(t, proj_ok)
+						uniform := Lit_Uniform_3D{
+							mvp       = matrix_4x4_multiply(proj, matrix_4x4_multiply(view, model_rot)),
+							model_rot = model_rot,
+							light_dir = {5.0, 5.0, 10.0, 0.22},
+						}
+						uniform_bytes: [LIT_UNIFORM_3D_BYTES]u8
+						_ = lit_uniform_3d_encode(uniform, uniform_bytes[:], 0)
+
+						buffers := [?]Buffer_Desc{
+							{size = u64(len(vertex_bytes)), usage = {.Vertex}},
+							{size = u64(len(index_bytes)), usage = {.Index}},
+							{size = u64(len(uniform_bytes)), usage = {.Uniform}},
+						}
+						textures := [?]Texture_Desc{
+							{width = width, height = height, format = format, usage = {.Render_Attachment}},
+							{width = width, height = height, format = .Depth24_Plus, usage = {.Render_Attachment}},
+						}
+						pipelines := [?]Pipeline_Desc{
+							{topology = .Triangle_List, color_format = format, src_blend = .One, dst_blend = .Zero, vertex_stride = VERTEX_LIT_3D_STRIDE},
+						}
+						command_bytes: [COMMAND_RECORD_SIZE * 8]u8
+						encoder := encoder_init(command_bytes[:])
+						_ = encode_begin_render_pass(&encoder, 1, 2, load_op, .Store, Clear_Color{a_bits = transmute(u32)f32(1.0)})
+						_ = encode_set_pipeline(&encoder, 1)
+						_ = encode_set_vertex_buffer(&encoder, 0, 1, 0, u64(len(vertex_bytes)))
+						_ = encode_set_index_buffer(&encoder, 2, .Uint16, 0, u64(len(index_bytes)))
+						_ = encode_set_bind_group(&encoder, 0, 1)
+						_ = encode_draw_indexed(&encoder, 36, 1, 0, 0, 0)
+						_ = encode_end_render_pass(&encoder)
+
+						backing := [?][]u8{vertex_bytes[:], index_bytes[:], uniform_bytes[:]}
+						shaders := [?]Software_Shader_Mode{.Lit_Mesh_3D}
+						uniforms := [?]u32{3}
+						label := fmt.tprintf("lit cube %dx%d %v at %.3f turns, %v", width, height, format, angle, load_op)
+						summary := expect_forms_give_the_same_bytes(t, Form_Scene{
+							registry            = Resource_Registry{buffers = buffers[:], textures = textures[:], pipelines = pipelines[:], bind_group_count = 1},
+							buffers             = backing[:],
+							shaders             = shaders[:],
+							bind_group_uniforms = uniforms[:],
+							stream              = encoder_finish(&encoder),
+							start_seed          = seed,
+						}, label)
+						total_shaded += summary.pixels_shaded
+					}
+				}
+			}
+		}
+	}
+	testing.expect(t, total_shaded > 10_000, "the lit cubes must shade pixels")
+}
+

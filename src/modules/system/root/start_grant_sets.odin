@@ -489,6 +489,9 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	{name = "operation_sequence_runner", scope = .Machine},
 	// A load that never ends and never waits for an input.
 	{name = "plasma", scope = .Session},
+	// Three meshing 3D gears drawn through the WebGPU subset: a window is all
+	// that it needs.
+	{name = "gears", scope = .Session},
 	// A test window that never answers the close: a window is all that it
 	// needs.
 	{name = "close_unanswered", scope = .Session},
@@ -755,6 +758,7 @@ font_consumer_names := [?]string{
 	"files",
 	"flow",
 	"frames",
+	"gears",
 	"grants",
 	"hall_of_fame",
 	"heron",

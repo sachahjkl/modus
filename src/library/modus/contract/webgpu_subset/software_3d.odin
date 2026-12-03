@@ -2,13 +2,16 @@
 // (src/md/features/gpu_access.md, "The WebGPU of the system").
 //
 // Executes a validated Gpu_Command_Stream directly into caller-owned RGBA/BGRA
-// color framebuffers and u32 Depth24_Plus depth buffers using two built-in
+// color framebuffers and u32 Depth24_Plus depth buffers using three built-in
 // freestanding shader modes:
 // - Solid_Color_2D: pixel-space 2D vertices with linear-light RGBA colors.
 // - Vertex_Color_3D: 3D vertices transformed by a 4x4 column-major MVP matrix
 //   with perspective divide, edge-function triangle rasterization, top-left
 //   fill rule, strict '<' 24-bit depth testing, scissor clipping, and
 //   linear-light gamma-2 alpha blending.
+// - Lit_Mesh_3D: 3D vertices with object-space surface normals transformed by
+//   a 4x4 MVP matrix and the upper 3x3 of a rotation matrix, shaded with
+//   directional Lambertian lighting in linear light.
 //
 // Triangles have a scalar form and an SSE2 vector form of four pixels side by
 // side, which give the same bytes; on amd64 the vector form runs
@@ -26,14 +29,19 @@ import "modus:contract/enum_word"
 // Maximum representable 24-bit depth value (represents NDC z = 1.0).
 DEPTH24_MAX :: u32(0x00FF_FFFF)
 
-// Byte size of one column-major 4x4 f32 matrix uniform.
+// Format property: byte size of one column-major 4x4 f32 matrix uniform.
 MATRIX_4X4_BYTES :: 64
+
+// Format property: byte size of one Lit_Uniform_3D uniform record (two 4x4
+// f32 matrices plus one 4-float directional light and ambient vector).
+LIT_UNIFORM_3D_BYTES :: 144
 
 // Closed set of built-in freestanding shader modes for the processor backend.
 Software_Shader_Mode :: enum u32 {
 	None            = 0,
 	Solid_Color_2D  = 1,
 	Vertex_Color_3D = 2,
+	Lit_Mesh_3D     = 3,
 }
 
 // 32-byte 3D vertex for Vertex_Color_3D pipelines. Colors are linear-light
@@ -52,8 +60,40 @@ Vertex_3D :: struct {
 #assert(size_of(Vertex_3D) == 32)
 VERTEX_3D_STRIDE :: u32(size_of(Vertex_3D))
 
+// 48-byte lit 3D vertex for Lit_Mesh_3D pipelines. Position and surface normal
+// are in object space. Colors are linear-light RGB (gamma 2) with straight
+// alpha in [0.0, 1.0].
+Vertex_Lit_3D :: struct {
+	x:    f32,
+	y:    f32,
+	z:    f32,
+	nx:   f32,
+	ny:   f32,
+	nz:   f32,
+	r:    f32,
+	g:    f32,
+	b:    f32,
+	a:    f32,
+	pad0: f32,
+	pad1: f32,
+}
+
+#assert(size_of(Vertex_Lit_3D) == 48)
+VERTEX_LIT_3D_STRIDE :: u32(size_of(Vertex_Lit_3D))
+
 // Column-major 4x4 transform matrix: element at (col, row) is m[col*4 + row].
 Matrix_4x4 :: [16]f32
+
+// 144-byte uniform record for Lit_Mesh_3D pipelines. light_dir holds the
+// light direction (x, y, z) pointing toward the directional light source in
+// the space of model_rot, and linear ambient intensity in [0.0, 1.0] in w.
+Lit_Uniform_3D :: struct {
+	mvp:       Matrix_4x4,
+	model_rot: Matrix_4x4,
+	light_dir: [4]f32,
+}
+
+#assert(size_of(Lit_Uniform_3D) == LIT_UNIFORM_3D_BYTES)
 
 // Caller-provided backing memory for one declared Texture_Desc.
 // Color textures use color_bytes; Depth24_Plus textures use depth_values.
@@ -68,7 +108,7 @@ Software_Device :: struct {
 	buffers:             [][]u8,
 	textures:            []Software_Texture_Memory,
 	pipeline_shaders:    []Software_Shader_Mode,
-	bind_group_uniforms: []u32, // Optional 1-based buffer ID per bind group holding a 64-byte Matrix_4x4 MVP.
+	bind_group_uniforms: []u32, // Optional 1-based buffer ID per bind group holding a 64-byte Matrix_4x4 or 144-byte Lit_Uniform_3D.
 }
 
 // Summary returned by a successful software_3d_execute run.
@@ -179,6 +219,53 @@ vertex_3d_encode :: proc "contextless" (v: Vertex_3D, destination: []u8, offset:
 	return true
 }
 
+vertex_lit_3d_encode :: proc "contextless" (v: Vertex_Lit_3D, destination: []u8, offset: int) -> bool {
+	if offset < 0 || offset > len(destination) || len(destination) - offset < size_of(Vertex_Lit_3D) {
+		return false
+	}
+	byte_order.write_u32_little_endian(destination, offset + 0, transmute(u32)v.x)
+	byte_order.write_u32_little_endian(destination, offset + 4, transmute(u32)v.y)
+	byte_order.write_u32_little_endian(destination, offset + 8, transmute(u32)v.z)
+	byte_order.write_u32_little_endian(destination, offset + 12, transmute(u32)v.nx)
+	byte_order.write_u32_little_endian(destination, offset + 16, transmute(u32)v.ny)
+	byte_order.write_u32_little_endian(destination, offset + 20, transmute(u32)v.nz)
+	byte_order.write_u32_little_endian(destination, offset + 24, transmute(u32)v.r)
+	byte_order.write_u32_little_endian(destination, offset + 28, transmute(u32)v.g)
+	byte_order.write_u32_little_endian(destination, offset + 32, transmute(u32)v.b)
+	byte_order.write_u32_little_endian(destination, offset + 36, transmute(u32)v.a)
+	byte_order.write_u32_little_endian(destination, offset + 40, transmute(u32)v.pad0)
+	byte_order.write_u32_little_endian(destination, offset + 44, transmute(u32)v.pad1)
+	return true
+}
+
+lit_uniform_3d_encode :: proc "contextless" (uniform: Lit_Uniform_3D, destination: []u8, offset: int = 0) -> bool {
+	if offset < 0 || offset > len(destination) || len(destination) - offset < LIT_UNIFORM_3D_BYTES {
+		return false
+	}
+	if !matrix_4x4_encode(uniform.mvp, destination, offset) {
+		return false
+	}
+	if !matrix_4x4_encode(uniform.model_rot, destination, offset + MATRIX_4X4_BYTES) {
+		return false
+	}
+	light_offset := offset + MATRIX_4X4_BYTES * 2
+	for i in 0 ..< 4 {
+		byte_order.write_u32_little_endian(destination, light_offset + i * 4, transmute(u32)uniform.light_dir[i])
+	}
+	return true
+}
+
+lit_uniform_3d_decode :: proc "contextless" (source: []u8, offset: int = 0) -> Lit_Uniform_3D {
+	uniform: Lit_Uniform_3D
+	uniform.mvp = matrix_4x4_decode(source, offset)
+	uniform.model_rot = matrix_4x4_decode(source, offset + MATRIX_4X4_BYTES)
+	light_offset := offset + MATRIX_4X4_BYTES * 2
+	for i in 0 ..< 4 {
+		uniform.light_dir[i] = transmute(f32)byte_order.read_u32_little_endian(source, light_offset + i * 4)
+	}
+	return uniform
+}
+
 @(private = "file")
 vertex_2d_decode :: proc "contextless" (source: []u8, offset: int) -> Vertex_2D {
 	return Vertex_2D{
@@ -204,6 +291,24 @@ vertex_3d_decode :: proc "contextless" (source: []u8, offset: int) -> Vertex_3D 
 		b   = transmute(f32)byte_order.read_u32_little_endian(source, offset + 20),
 		a   = transmute(f32)byte_order.read_u32_little_endian(source, offset + 24),
 		pad = transmute(f32)byte_order.read_u32_little_endian(source, offset + 28),
+	}
+}
+
+@(private = "file")
+vertex_lit_3d_decode :: proc "contextless" (source: []u8, offset: int) -> Vertex_Lit_3D {
+	return Vertex_Lit_3D{
+		x    = transmute(f32)byte_order.read_u32_little_endian(source, offset + 0),
+		y    = transmute(f32)byte_order.read_u32_little_endian(source, offset + 4),
+		z    = transmute(f32)byte_order.read_u32_little_endian(source, offset + 8),
+		nx   = transmute(f32)byte_order.read_u32_little_endian(source, offset + 12),
+		ny   = transmute(f32)byte_order.read_u32_little_endian(source, offset + 16),
+		nz   = transmute(f32)byte_order.read_u32_little_endian(source, offset + 20),
+		r    = transmute(f32)byte_order.read_u32_little_endian(source, offset + 24),
+		g    = transmute(f32)byte_order.read_u32_little_endian(source, offset + 28),
+		b    = transmute(f32)byte_order.read_u32_little_endian(source, offset + 32),
+		a    = transmute(f32)byte_order.read_u32_little_endian(source, offset + 36),
+		pad0 = transmute(f32)byte_order.read_u32_little_endian(source, offset + 40),
+		pad1 = transmute(f32)byte_order.read_u32_little_endian(source, offset + 44),
 	}
 }
 
@@ -301,12 +406,67 @@ Screen_Vertex :: struct {
 	valid: bool,
 }
 
+// Pre-validated per-bind-group state for Lit_Mesh_3D vertex shading so
+// finiteness checks and light vector normalization run once per bind group
+// instead of once per vertex.
+@(private = "file")
+Active_Lit_State :: struct {
+	mvp:       Matrix_4x4,
+	model_rot: Matrix_4x4,
+	light_x:   f32,
+	light_y:   f32,
+	light_z:   f32,
+	ambient:   f32,
+	diffuse:   f32,
+	has_light: bool,
+	finite:    bool,
+}
+
+@(private = "file")
+active_lit_state_from_uniform :: proc "contextless" (uniform: Lit_Uniform_3D) -> Active_Lit_State {
+	if !matrix_4x4_is_finite(uniform.mvp) || !matrix_4x4_is_finite(uniform.model_rot) ||
+	   !f32_is_finite(uniform.light_dir[0]) || !f32_is_finite(uniform.light_dir[1]) ||
+	   !f32_is_finite(uniform.light_dir[2]) || !f32_is_finite(uniform.light_dir[3]) {
+		return {}
+	}
+	ambient := clamp_unit(uniform.light_dir[3])
+	state := Active_Lit_State{
+		mvp       = uniform.mvp,
+		model_rot = uniform.model_rot,
+		ambient   = ambient,
+		diffuse   = 1.0 - ambient,
+		finite    = true,
+	}
+	lx := uniform.light_dir[0]
+	ly := uniform.light_dir[1]
+	lz := uniform.light_dir[2]
+	light_len_sq := lx * lx + ly * ly + lz * lz
+	if f32_is_finite(light_len_sq) && light_len_sq > 1e-12 {
+		inv_light := 1.0 / sqrt_f32(light_len_sq)
+		state.light_x = lx * inv_light
+		state.light_y = ly * inv_light
+		state.light_z = lz * inv_light
+		state.has_light = true
+	}
+	return state
+}
+
+@(private = "file")
+active_lit_state_default :: proc "contextless" () -> Active_Lit_State {
+	return active_lit_state_from_uniform(Lit_Uniform_3D{
+		mvp       = matrix_4x4_identity(),
+		model_rot = matrix_4x4_identity(),
+		light_dir = {0.0, 0.0, 1.0, 0.25},
+	})
+}
+
 @(private = "file")
 shade_vertex :: proc "contextless" (
 	mode: Software_Shader_Mode,
 	vertex_bytes: []u8,
 	vertex_offset: int,
 	mvp: Matrix_4x4,
+	lit_state: Active_Lit_State,
 	pass_width, pass_height: u32,
 ) -> Screen_Vertex {
 	switch mode {
@@ -357,6 +517,62 @@ shade_vertex :: proc "contextless" (
 			r     = clamp_unit(v.r) * inv_w,
 			g     = clamp_unit(v.g) * inv_w,
 			b     = clamp_unit(v.b) * inv_w,
+			a     = clamp_unit(v.a) * inv_w,
+			valid = true,
+		}
+
+	case .Lit_Mesh_3D:
+		if !lit_state.finite {
+			return {}
+		}
+		v := vertex_lit_3d_decode(vertex_bytes, vertex_offset)
+		if !f32_is_finite(v.x) || !f32_is_finite(v.y) || !f32_is_finite(v.z) ||
+		   !f32_is_finite(v.nx) || !f32_is_finite(v.ny) || !f32_is_finite(v.nz) ||
+		   !f32_is_finite(v.r) || !f32_is_finite(v.g) || !f32_is_finite(v.b) || !f32_is_finite(v.a) {
+			return {}
+		}
+		lit_mvp := lit_state.mvp
+		cx := lit_mvp[0] * v.x + lit_mvp[4] * v.y + lit_mvp[8] * v.z + lit_mvp[12]
+		cy := lit_mvp[1] * v.x + lit_mvp[5] * v.y + lit_mvp[9] * v.z + lit_mvp[13]
+		cz := lit_mvp[2] * v.x + lit_mvp[6] * v.y + lit_mvp[10] * v.z + lit_mvp[14]
+		cw := lit_mvp[3] * v.x + lit_mvp[7] * v.y + lit_mvp[11] * v.z + lit_mvp[15]
+		if !f32_is_finite(cx) || !f32_is_finite(cy) || !f32_is_finite(cz) || !f32_is_finite(cw) || cw <= 1e-6 {
+			return {}
+		}
+		rot := lit_state.model_rot
+		tnx := rot[0] * v.nx + rot[4] * v.ny + rot[8] * v.nz
+		tny := rot[1] * v.nx + rot[5] * v.ny + rot[9] * v.nz
+		tnz := rot[2] * v.nx + rot[6] * v.ny + rot[10] * v.nz
+		normal_len_sq := tnx * tnx + tny * tny + tnz * tnz
+		if !f32_is_finite(normal_len_sq) || normal_len_sq <= 1e-12 {
+			return {}
+		}
+		inv_normal := 1.0 / sqrt_f32(normal_len_sq)
+		nx := tnx * inv_normal
+		ny := tny * inv_normal
+		nz := tnz * inv_normal
+
+		ndotl: f32 = 0.0
+		if lit_state.has_light {
+			dot := nx * lit_state.light_x + ny * lit_state.light_y + nz * lit_state.light_z
+			if dot > 0.0 {
+				ndotl = dot
+			}
+		}
+		intensity := clamp_unit(lit_state.ambient + lit_state.diffuse * ndotl)
+
+		inv_w := 1.0 / cw
+		ndc_x := cx * inv_w
+		ndc_y := cy * inv_w
+		ndc_z := cz * inv_w
+		return Screen_Vertex{
+			x     = (ndc_x * 0.5 + 0.5) * f32(pass_width),
+			y     = (0.5 - ndc_y * 0.5) * f32(pass_height),
+			z     = ndc_z,
+			inv_w = inv_w,
+			r     = clamp_unit(v.r) * intensity * inv_w,
+			g     = clamp_unit(v.g) * intensity * inv_w,
+			b     = clamp_unit(v.b) * intensity * inv_w,
 			a     = clamp_unit(v.a) * inv_w,
 			valid = true,
 		}
@@ -926,6 +1142,8 @@ software_device_and_indices_validate :: proc "contextless" (stream: Gpu_Command_
 			min_stride = VERTEX_2D_STRIDE
 		case .Vertex_Color_3D:
 			min_stride = VERTEX_3D_STRIDE
+		case .Lit_Mesh_3D:
+			min_stride = VERTEX_LIT_3D_STRIDE
 		}
 		if res.pipelines[i].vertex_stride < min_stride {
 			return .Vertex_Stride_Too_Small
@@ -953,7 +1171,10 @@ software_device_and_indices_validate :: proc "contextless" (stream: Gpu_Command_
 		}
 	}
 
-	// Verify all Draw_Indexed index entries resolve inside the bound vertex buffer.
+	// Verify all Lit_Mesh_3D uniform buffer sizes and all Draw_Indexed index
+	// entries resolve inside the bound vertex buffer before modifying any pixel.
+	active_shader: Software_Shader_Mode = .None
+	active_uniform_buf_id: u32 = 0
 	active_stride: u64 = 0
 	vb_size: u64 = 0
 	ib_buf_id: u32 = 0
@@ -965,8 +1186,10 @@ software_device_and_indices_validate :: proc "contextless" (stream: Gpu_Command_
 		rec := stream.bytes[i * COMMAND_RECORD_SIZE : (i + 1) * COMMAND_RECORD_SIZE]
 		kind, _ := gpu_command_kind_of_word(byte_order.read_u32_little_endian(rec, 0))
 		switch kind {
-		case .None, .Begin_Render_Pass, .Set_Bind_Group, .Set_Scissor_Rect, .Draw, .End_Render_Pass, .Copy_Buffer_To_Buffer, .Copy_Buffer_To_Texture:
+		case .None, .Begin_Render_Pass, .Set_Scissor_Rect, .End_Render_Pass, .Copy_Buffer_To_Buffer, .Copy_Buffer_To_Texture:
 			if kind == .Begin_Render_Pass || kind == .End_Render_Pass {
+				active_shader = .None
+				active_uniform_buf_id = 0
 				active_stride = 0
 				vb_size = 0
 				ib_buf_id = 0
@@ -975,6 +1198,7 @@ software_device_and_indices_validate :: proc "contextless" (stream: Gpu_Command_
 			}
 		case .Set_Pipeline:
 			pid := byte_order.read_u32_little_endian(rec, 8)
+			active_shader = device.pipeline_shaders[pid - 1]
 			active_stride = u64(res.pipelines[pid - 1].vertex_stride)
 		case .Set_Vertex_Buffer:
 			slot := byte_order.read_u32_little_endian(rec, 8)
@@ -985,7 +1209,28 @@ software_device_and_indices_validate :: proc "contextless" (stream: Gpu_Command_
 			ib_buf_id = byte_order.read_u32_little_endian(rec, 8)
 			ib_format, _ = index_format_of_word(byte_order.read_u32_little_endian(rec, 12))
 			ib_offset = byte_order.read_u64_little_endian(rec, 16)
+		case .Set_Bind_Group:
+			slot := byte_order.read_u32_little_endian(rec, 8)
+			bg_id := byte_order.read_u32_little_endian(rec, 12)
+			if slot == 0 {
+				if len(device.bind_group_uniforms) > 0 {
+					active_uniform_buf_id = device.bind_group_uniforms[bg_id - 1]
+				} else {
+					active_uniform_buf_id = 0
+				}
+			}
+		case .Draw:
+			if active_shader == .Lit_Mesh_3D && active_uniform_buf_id != 0 {
+				if res.buffers[active_uniform_buf_id - 1].size < LIT_UNIFORM_3D_BYTES {
+					return .Backing_Buffer_Too_Small
+				}
+			}
 		case .Draw_Indexed:
+			if active_shader == .Lit_Mesh_3D && active_uniform_buf_id != 0 {
+				if res.buffers[active_uniform_buf_id - 1].size < LIT_UNIFORM_3D_BYTES {
+					return .Backing_Buffer_Too_Small
+				}
+			}
 			index_count := byte_order.read_u32_little_endian(rec, 8)
 			first_index := byte_order.read_u32_little_endian(rec, 16)
 			base_vertex := i32(byte_order.read_u32_little_endian(rec, 20))
@@ -1048,6 +1293,7 @@ software_3d_execute_in_form :: proc "contextless" (stream: Gpu_Command_Stream, d
 	ib_format: Index_Format = .None
 	ib_offset: u64 = 0
 	active_mvp := matrix_4x4_identity()
+	active_lit_state := active_lit_state_default()
 
 	record_count := len(stream.bytes) / COMMAND_RECORD_SIZE
 	for i in 0 ..< record_count {
@@ -1106,6 +1352,7 @@ software_3d_execute_in_form :: proc "contextless" (stream: Gpu_Command_Stream, d
 			ib_format = .None
 			ib_offset = 0
 			active_mvp = matrix_4x4_identity()
+			active_lit_state = active_lit_state_default()
 
 			if load_op == .Clear {
 				cr := linear_to_encoded_u8(transmute(f32)byte_order.read_u32_little_endian(rec, 24))
@@ -1166,9 +1413,18 @@ software_3d_execute_in_form :: proc "contextless" (stream: Gpu_Command_Stream, d
 			if slot == 0 && len(device.bind_group_uniforms) > 0 {
 				u_buf_id := device.bind_group_uniforms[bg_id - 1]
 				if u_buf_id != 0 {
-					active_mvp = matrix_4x4_decode(device.buffers[u_buf_id - 1], 0)
+					uniform_bytes := device.buffers[u_buf_id - 1]
+					active_mvp = matrix_4x4_decode(uniform_bytes, 0)
+					if len(uniform_bytes) >= LIT_UNIFORM_3D_BYTES {
+						active_lit_state = active_lit_state_from_uniform(lit_uniform_3d_decode(uniform_bytes, 0))
+					} else {
+						active_lit_state = active_lit_state_default()
+						active_lit_state.mvp = active_mvp
+						active_lit_state.finite = matrix_4x4_is_finite(active_mvp)
+					}
 				} else {
 					active_mvp = matrix_4x4_identity()
+					active_lit_state = active_lit_state_default()
 				}
 			}
 
@@ -1200,9 +1456,9 @@ software_3d_execute_in_form :: proc "contextless" (stream: Gpu_Command_Stream, d
 			case .None:
 			case .Triangle_List:
 				for base := u32(0); base + 2 < vertex_count; base += 3 {
-					sv0 := shade_vertex(shader, v_slice, int(first_vertex + base + 0) * stride, active_mvp, pass_width, pass_height)
-					sv1 := shade_vertex(shader, v_slice, int(first_vertex + base + 1) * stride, active_mvp, pass_width, pass_height)
-					sv2 := shade_vertex(shader, v_slice, int(first_vertex + base + 2) * stride, active_mvp, pass_width, pass_height)
+					sv0 := shade_vertex(shader, v_slice, int(first_vertex + base + 0) * stride, active_mvp, active_lit_state, pass_width, pass_height)
+					sv1 := shade_vertex(shader, v_slice, int(first_vertex + base + 1) * stride, active_mvp, active_lit_state, pass_width, pass_height)
+					sv2 := shade_vertex(shader, v_slice, int(first_vertex + base + 2) * stride, active_mvp, active_lit_state, pass_width, pass_height)
 					drawn, shaded := rasterize_triangle(form, sv0, sv1, sv2, color_bytes, depth_values, has_depth, pass_format, pipe, pass_width, scissor_x0, scissor_y0, scissor_x1, scissor_y1)
 					if drawn {
 						summary.triangles_rasterized += 1
@@ -1211,9 +1467,9 @@ software_3d_execute_in_form :: proc "contextless" (stream: Gpu_Command_Stream, d
 				}
 			case .Triangle_Strip:
 				for base := u32(0); base + 2 < vertex_count; base += 1 {
-					sv0 := shade_vertex(shader, v_slice, int(first_vertex + base + 0) * stride, active_mvp, pass_width, pass_height)
-					sv1 := shade_vertex(shader, v_slice, int(first_vertex + base + 1) * stride, active_mvp, pass_width, pass_height)
-					sv2 := shade_vertex(shader, v_slice, int(first_vertex + base + 2) * stride, active_mvp, pass_width, pass_height)
+					sv0 := shade_vertex(shader, v_slice, int(first_vertex + base + 0) * stride, active_mvp, active_lit_state, pass_width, pass_height)
+					sv1 := shade_vertex(shader, v_slice, int(first_vertex + base + 1) * stride, active_mvp, active_lit_state, pass_width, pass_height)
+					sv2 := shade_vertex(shader, v_slice, int(first_vertex + base + 2) * stride, active_mvp, active_lit_state, pass_width, pass_height)
 					drawn, shaded := rasterize_triangle(form, sv0, sv1, sv2, color_bytes, depth_values, has_depth, pass_format, pipe, pass_width, scissor_x0, scissor_y0, scissor_x1, scissor_y1)
 					if drawn {
 						summary.triangles_rasterized += 1
@@ -1222,8 +1478,8 @@ software_3d_execute_in_form :: proc "contextless" (stream: Gpu_Command_Stream, d
 				}
 			case .Line_List:
 				for base := u32(0); base + 1 < vertex_count; base += 2 {
-					sv0 := shade_vertex(shader, v_slice, int(first_vertex + base + 0) * stride, active_mvp, pass_width, pass_height)
-					sv1 := shade_vertex(shader, v_slice, int(first_vertex + base + 1) * stride, active_mvp, pass_width, pass_height)
+					sv0 := shade_vertex(shader, v_slice, int(first_vertex + base + 0) * stride, active_mvp, active_lit_state, pass_width, pass_height)
+					sv1 := shade_vertex(shader, v_slice, int(first_vertex + base + 1) * stride, active_mvp, active_lit_state, pass_width, pass_height)
 					summary.pixels_shaded += rasterize_line(sv0, sv1, color_bytes, depth_values, has_depth, pass_format, pipe, pass_width, scissor_x0, scissor_y0, scissor_x1, scissor_y1)
 				}
 			}
@@ -1251,9 +1507,9 @@ software_3d_execute_in_form :: proc "contextless" (stream: Gpu_Command_Stream, d
 					i0 := int(i64(read_index_value(i_slice, ib_format, first_index + base + 0)) + i64(base_vertex))
 					i1 := int(i64(read_index_value(i_slice, ib_format, first_index + base + 1)) + i64(base_vertex))
 					i2 := int(i64(read_index_value(i_slice, ib_format, first_index + base + 2)) + i64(base_vertex))
-					sv0 := shade_vertex(shader, v_slice, i0 * stride, active_mvp, pass_width, pass_height)
-					sv1 := shade_vertex(shader, v_slice, i1 * stride, active_mvp, pass_width, pass_height)
-					sv2 := shade_vertex(shader, v_slice, i2 * stride, active_mvp, pass_width, pass_height)
+					sv0 := shade_vertex(shader, v_slice, i0 * stride, active_mvp, active_lit_state, pass_width, pass_height)
+					sv1 := shade_vertex(shader, v_slice, i1 * stride, active_mvp, active_lit_state, pass_width, pass_height)
+					sv2 := shade_vertex(shader, v_slice, i2 * stride, active_mvp, active_lit_state, pass_width, pass_height)
 					drawn, shaded := rasterize_triangle(form, sv0, sv1, sv2, color_bytes, depth_values, has_depth, pass_format, pipe, pass_width, scissor_x0, scissor_y0, scissor_x1, scissor_y1)
 					if drawn {
 						summary.triangles_rasterized += 1
@@ -1265,9 +1521,9 @@ software_3d_execute_in_form :: proc "contextless" (stream: Gpu_Command_Stream, d
 					i0 := int(i64(read_index_value(i_slice, ib_format, first_index + base + 0)) + i64(base_vertex))
 					i1 := int(i64(read_index_value(i_slice, ib_format, first_index + base + 1)) + i64(base_vertex))
 					i2 := int(i64(read_index_value(i_slice, ib_format, first_index + base + 2)) + i64(base_vertex))
-					sv0 := shade_vertex(shader, v_slice, i0 * stride, active_mvp, pass_width, pass_height)
-					sv1 := shade_vertex(shader, v_slice, i1 * stride, active_mvp, pass_width, pass_height)
-					sv2 := shade_vertex(shader, v_slice, i2 * stride, active_mvp, pass_width, pass_height)
+					sv0 := shade_vertex(shader, v_slice, i0 * stride, active_mvp, active_lit_state, pass_width, pass_height)
+					sv1 := shade_vertex(shader, v_slice, i1 * stride, active_mvp, active_lit_state, pass_width, pass_height)
+					sv2 := shade_vertex(shader, v_slice, i2 * stride, active_mvp, active_lit_state, pass_width, pass_height)
 					drawn, shaded := rasterize_triangle(form, sv0, sv1, sv2, color_bytes, depth_values, has_depth, pass_format, pipe, pass_width, scissor_x0, scissor_y0, scissor_x1, scissor_y1)
 					if drawn {
 						summary.triangles_rasterized += 1
@@ -1278,8 +1534,8 @@ software_3d_execute_in_form :: proc "contextless" (stream: Gpu_Command_Stream, d
 				for base := u32(0); base + 1 < index_count; base += 2 {
 					i0 := int(i64(read_index_value(i_slice, ib_format, first_index + base + 0)) + i64(base_vertex))
 					i1 := int(i64(read_index_value(i_slice, ib_format, first_index + base + 1)) + i64(base_vertex))
-					sv0 := shade_vertex(shader, v_slice, i0 * stride, active_mvp, pass_width, pass_height)
-					sv1 := shade_vertex(shader, v_slice, i1 * stride, active_mvp, pass_width, pass_height)
+					sv0 := shade_vertex(shader, v_slice, i0 * stride, active_mvp, active_lit_state, pass_width, pass_height)
+					sv1 := shade_vertex(shader, v_slice, i1 * stride, active_mvp, active_lit_state, pass_width, pass_height)
 					summary.pixels_shaded += rasterize_line(sv0, sv1, color_bytes, depth_values, has_depth, pass_format, pipe, pass_width, scissor_x0, scissor_y0, scissor_x1, scissor_y1)
 				}
 			}

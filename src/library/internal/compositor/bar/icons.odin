@@ -59,7 +59,7 @@ icon_of :: proc "contextless" (name: string) -> Icon {
 		return .Debugger
 	case "cryptography_vectors", "grants", "origin", "rights":
 		return .Grant
-	case "frames", "heron", "life", "paint", "plasma", "vector_glyphs":
+	case "frames", "gears", "heron", "life", "paint", "plasma", "vector_glyphs":
 		return .Picture
 	case "sound", "tone":
 		return .Sound
