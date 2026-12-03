@@ -35,12 +35,27 @@ formula_modules_cli_parsing_and_refusals :: proc(t: ^testing.T) {
 	_, dup_mixed := build_arguments_parse([]string{BUILD_FORMULA_MODULES_FLAG, "--formula-modules=math"})
 	testing.expect(t, dup_mixed != "", "mixed duplicate `--formula-modules` is refused")
 
-	// Default curated set.
+	// Default curated set (32 real Modus modules including 17 system services).
 	curated, cur_err := formula_modules_selection_parse(BUILD_FORMULA_MODULES_FLAG)
 	testing.expect_value(t, cur_err, "")
 	testing.expect(t, len(curated) == len(FORMULA_VERIFIED_MODULES), "curated set matches FORMULA_VERIFIED_MODULES")
+	testing.expect(t, len(curated) >= 20, "curated set covers at least 20 real Modus modules")
 	testing.expect(t, slice.contains(curated, "math"), "curated set includes math")
 	testing.expect(t, slice.contains(curated, "calendar_fixed"), "curated set includes calendar_fixed")
+	testing.expect(t, slice.contains(curated, "cryptography"), "curated set includes cryptography")
+	testing.expect(t, slice.contains(curated, "agenda"), "curated set includes agenda")
+	testing.expect(t, slice.contains(curated, "imports"), "curated set includes multi-import imports")
+	testing.expect(t, slice.contains(curated, "wired_reader"), "curated set includes wired_reader")
+	testing.expect(t, slice.contains(curated, "wired_writer"), "curated set includes wired_writer")
+	testing.expect(t, slice.contains(curated, "entropy"), "curated set includes system service entropy")
+	testing.expect(t, slice.contains(curated, "date"), "curated set includes system service date")
+	testing.expect(t, slice.contains(curated, "start_policy"), "curated set includes system service start_policy")
+	testing.expect(t, slice.contains(curated, "block"), "curated set includes system service block")
+	testing.expect(t, slice.contains(curated, "input"), "curated set includes system service input")
+	testing.expect(t, slice.contains(curated, "wiring"), "curated set includes system service wiring")
+	testing.expect(t, slice.contains(curated, "devices"), "curated set includes system service devices")
+	testing.expect(t, slice.contains(curated, "principals"), "curated set includes system service principals")
+	testing.expect(t, slice.contains(curated, "usb_hid"), "curated set includes system service usb_hid")
 	testing.expect(t, slice.contains(curated, "test_callee"), "curated set includes test_callee")
 	testing.expect(t, slice.contains(curated, "test_caller"), "curated set includes test_caller")
 
@@ -87,12 +102,13 @@ formula_module_command_and_build_source_wiring :: proc(t: ^testing.T) {
 		library_folder = "/dev/formula/library",
 		translate_path = "/dev/formula/build/translate",
 	}
-	cmd := formula_module_compile_command(tc, "math", release = true)
+	cmd := formula_module_compile_command(tc, "math", release = true, defines = {"DRAWING_THROUGH_MODULE=true"})
 	testing.expect_value(t, cmd[0], tc.compiler_path)
 	testing.expect_value(t, cmd[1], "--release")
 	testing.expect(t, slice.contains(cmd, "formula=/dev/formula/library"), "command passes formula collection")
 	testing.expect(t, slice.contains(cmd, "modus=build/formula/modus/library/modus"), "command passes modus collection")
 	testing.expect(t, slice.contains(cmd, "TARGET_OS=Freestanding"), "command sets TARGET_OS=Freestanding")
+	testing.expect(t, slice.contains(cmd, "DRAWING_THROUGH_MODULE=true"), "command propagates module defines")
 	testing.expect_value(t, cmd[len(cmd) - 4], "--out")
 	testing.expect_value(t, cmd[len(cmd) - 3], formula_module_folder("math"))
 	testing.expect_value(t, cmd[len(cmd) - 2], "build")
@@ -118,6 +134,49 @@ formula_module_command_and_build_source_wiring :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(build_fm, `module.validate(file) == .None`), "build.fm validates emitted module bytes")
 	testing.expect(t, strings.contains(build_fm, `compiler.output_write("math.module"`), "build.fm writes math.module")
 
+	// System service wiring: `date` emits runtime asm bindings, `code_add` fact
+	// key extraction, SplitMix64 mixing, and `own_hash` lookup.
+	if date_desc, date_found := formula_module_description_find("date"); date_found {
+		date_src, dok := describe_package_for_target(date_desc.source, date_desc.target, false)
+		testing.expect(t, dok, "date package describes cleanly")
+		date_src.about = date_desc.about
+		date_src.category, _ = foundation.module_category_of_row(date_desc)
+		date_sources, sok := formula_module_sources_collect(date_desc.source)
+		testing.expect(t, sok && len(date_sources) > 0, "date sources collect without Odin")
+		if sok {
+			date_facts, fok := facts_of_sources(date_sources)
+			testing.expect(t, fok && len(date_facts) > 0, "date facts extract from sources")
+			if fok {
+				_ = facts_merge(&date_src, date_facts)
+			}
+			date_fm, dfm_ok := formula_module_build_source(date_desc, date_src, nil, nil, true, {pages = 100, processes = 1, threads = 1})
+			testing.expect(t, dfm_ok, "build.fm generates cleanly for system service date")
+			testing.expect(t, strings.contains(date_fm, `compiler.code_add(w,`), "date build.fm injects fact typeid table via code_add")
+			testing.expect(t, strings.contains(date_fm, `formula_fact_key_mix(`), "date build.fm mixes Formula fact keys")
+			testing.expect(t, strings.contains(date_fm, `compiler.global_place(w, "own_hash")`), "date build.fm resolves own_hash")
+			testing.expect(t, strings.contains(date_fm, `name = "system_enter"`), "date build.fm includes system_enter binding")
+			testing.expect(t, strings.contains(date_fm, `name = "port_read_8"`), "date build.fm includes port_read_8 binding")
+		}
+	}
+
+	// Record-stream wiring: `wired_writer` resolves its `numbers` Record_Output global.
+	if ww_desc, ww_found := formula_module_description_find("wired_writer"); ww_found {
+		ww_src, wok := describe_package_for_target(ww_desc.source, ww_desc.target, false)
+		testing.expect(t, wok, "wired_writer describes cleanly")
+		ww_src.about = ww_desc.about
+		ww_src.category, _ = foundation.module_category_of_row(ww_desc)
+		if ww_sources, sok := formula_module_sources_collect(ww_desc.source); sok {
+			outs, ins, rok := record_streams_of_sources(ww_desc.source, ww_sources)
+			testing.expect(t, rok && len(outs) == 1 && len(ins) == 0, "wired_writer declares 1 record output")
+			if rok {
+				_ = record_streams_merge(&ww_src, outs, ins)
+			}
+			ww_fm, wfm_ok := formula_module_build_source(ww_desc, ww_src, nil, nil, true, {pages = 100, processes = 1, threads = 1})
+			testing.expect(t, wfm_ok, "build.fm generates cleanly for wired_writer")
+			testing.expect(t, strings.contains(ww_fm, `compiler.global_place(w, "numbers")`), "wired_writer resolves numbers record output")
+		}
+	}
+
 	// Procedure range parser rejects out-of-range or malformed lines.
 	parsed := formula_module_procs_parse("0 64 gcd\n64 32 power\nbad line\n99999 10 oob\n", 4096)
 	testing.expect_value(t, len(parsed), 2)
@@ -127,7 +186,7 @@ formula_module_command_and_build_source_wiring :: proc(t: ^testing.T) {
 	}
 }
 
-// When FORMULA_SOURCE or FORMULA_BIN is set, compile ALL 8 curated real Modus
+// When FORMULA_SOURCE or FORMULA_BIN is set, compile ALL curated real Modus
 // modules with Formula (zero Odin/LLVM!), validate every header/export/floor,
 // load them through Modus's own loader on the host, and execute their real
 // exported x86-64 procedures (including error records, string slices, rebases,
@@ -149,6 +208,19 @@ formula_real_modules_compile_validate_and_execute_when_toolchain_present :: proc
 		testing.expectf(t, found, "curated module %s exists", name)
 		if !found {
 			return
+		}
+		// Skip modules whose external Odin-built library import (e.g. `text_rendering`)
+		// is not yet on disk in a fresh checkout; all self-contained and Formula-chain
+		// modules (including all 17 system services) always compile.
+		missing_external_import := false
+		for imp in desc.imports {
+			if _, in_mem := built_bytes[imp]; !in_mem && !os.is_file(foundation.module_import_path(imp)) {
+				missing_external_import = true
+				break
+			}
+		}
+		if missing_external_import {
+			continue
 		}
 		res, ok := formula_module_build_to_bytes(tc, desc, built_bytes, release = true, allocator = context.temp_allocator)
 		testing.expectf(t, ok, "Formula compiles real Modus module %s", name)
@@ -284,6 +356,35 @@ formula_real_modules_compile_validate_and_execute_when_toolchain_present :: proc
 			if entry_ok {
 				entry := cast(proc "c" (ctx: rawptr) -> i64)rawptr(addr)
 				testing.expect_value(t, entry(nil), i64(MODULE_TEST_RESULT))
+			}
+		}
+	}
+
+	// Execute Formula-compiled `agenda` calling Formula-compiled `calendar` via import slot.
+	if cal_mod, cal_ok := load_module_bytes_on_host("calendar", built_bytes["calendar"], nil); cal_ok {
+		if agenda_mod, ag_ok := load_module_bytes_on_host("agenda", built_bytes["agenda"], {cal_mod}); ag_ok {
+			if addr, ok := module.export_address(agenda_mod.file, uintptr(raw_data(agenda_mod.memory)), 1); ok {
+				year_days := cast(proc "c" (year: i64) -> i64)rawptr(addr)
+				testing.expect_value(t, year_days(2000), i64(365))
+			}
+		}
+	}
+
+	// Execute Formula-compiled `cryptography` SHA-256 export on the host.
+	if crypto_mod, cr_ok := load_module_bytes_on_host("cryptography", built_bytes["cryptography"], nil); cr_ok {
+		for idx in 1 ..< module.count(crypto_mod.file, .Exports) {
+			if module_export_name(crypto_mod.file, idx) == "sha256" {
+				if addr, ok := module.export_address(crypto_mod.file, uintptr(raw_data(crypto_mod.memory)), idx); ok {
+					sha256_fn := cast(proc "c" (text: ^string, out: ^[]u8) -> i64)rawptr(addr)
+					msg := "abc"
+					digest: [32]u8
+					slice_out := digest[:]
+					testing.expect_value(t, sha256_fn(&msg, &slice_out), i64(32))
+					testing.expect_value(t, digest[0], u8(0xba))
+					testing.expect_value(t, digest[1], u8(0x78))
+					testing.expect_value(t, digest[31], u8(0xad))
+				}
+				break
 			}
 		}
 	}

@@ -464,6 +464,7 @@ formula_first_module_compile_command :: proc(toolchain: Formula_Toolchain, relea
 // before any parallel Formula boot volume build so worker processes never race
 // on the translated tree and never write into `toolchain.source_folder`.
 formula_boot_prepare :: proc(toolchain: Formula_Toolchain) -> bool {
+	foundation.make_folder(foundation.BUILD_FOLDER) or_return
 	foundation.make_folder(FORMULA_BUILD_FOLDER) or_return
 	translate_binary := toolchain.translate_path
 	if translate_binary == "" {
@@ -481,6 +482,22 @@ formula_boot_prepare :: proc(toolchain: Formula_Toolchain) -> bool {
 	if !os.is_file(FORMULA_MODUS_TREE_FOLDER + "/boot/main.fm") {
 		fmt.eprintfln("modustool: Formula translation produced no %s/boot/main.fm", FORMULA_MODUS_TREE_FOLDER)
 		return false
+	}
+	// Mix Formula's small sequential `typeid_of(T)` into a full-entropy 64-bit
+	// key (bijective SplitMix64 finalizer) inside the translated `modus:system`
+	// package so Modus's 24-bit serial fact key tags (`key >> 40`) stay unique
+	// per fact type, matching `formula_fact_key_mix` in `formula_modules.odin`.
+	text_fm_path := FORMULA_MODUS_TREE_FOLDER + "/library/modus/system/text.fm"
+	if text_bytes, read_ok := foundation.read_file(text_fm_path); read_ok {
+		old_line :: "fact.key = transmute(u64)typeid_of(T)"
+		new_lines :: "_fm_k := transmute(u64)typeid_of(T)\n\t_fm_k = (_fm_k ~ (_fm_k >> 30)) * 0xbf58476d1ce4e5b9\n\t_fm_k = (_fm_k ~ (_fm_k >> 27)) * 0x94d049bb133111eb\n\tfact.key = _fm_k ~ (_fm_k >> 31)"
+		patched, _ := strings.replace(string(text_bytes), old_line, new_lines, 1, context.temp_allocator)
+		if patched != string(text_bytes) {
+			if err := os.write_entire_file(text_fm_path, patched); err != nil {
+				fmt.eprintfln("modustool: cannot write %s: %v", text_fm_path, err)
+				return false
+			}
+		}
 	}
 	if err := os.write_entire_file(FORMULA_BOOT_BUILD_FILE, FORMULA_BOOT_BUILD_SOURCE); err != nil {
 		fmt.eprintfln("modustool: cannot write %s: %v", FORMULA_BOOT_BUILD_FILE, err)
