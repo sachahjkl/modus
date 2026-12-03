@@ -72,6 +72,7 @@ gpu_client_ring_memory: system.Handle
 gpu_device_started: ^Started
 usb_xhci_client_ring_memory: system.Handle
 usb_xhci_device_started: ^Started
+usb_hid_service_started: ^Started
 #assert(timed_stream.GRANT_RING == system.GRANT_DEVICE_RING)
 #assert(usb.GRANT_RING == system.GRANT_DEVICE_RING)
 
@@ -123,6 +124,72 @@ usb_xhci_driver_start :: proc "contextless" () -> bool {
 	system.log_fact(.Info, Usb_Xhci_Driver_Started{bus = u64(place.bus), device = u64(place.device), function = u64(place.function)})
 	usb_xhci_device_started = driver
 	usb_xhci_client_ring_memory = ring_mem
+	return true
+}
+
+// usb_hid_service_start starts the least-privilege usb_hid class device
+// service when usb_xhci is running and usb_hid is in the boot image.
+// Gives usb_hid ONLY the modus:contract/usb ring handle and read-only
+// usb_xhci process handle (zero PCI, zero MMIO, zero IOMMU).
+usb_hid_service_start :: proc "contextless" () -> bool {
+	if usb_hid_service_started != nil {
+		return true
+	}
+	if usb_xhci_client_ring_memory == 0 || usb_xhci_device_started == nil || usb_xhci_device_started.process == 0 {
+		return false
+	}
+	module_bytes := image_file_checked("usb_hid")
+	if len(module_bytes) == 0 {
+		return false
+	}
+	slot: ^Started
+	for &item in started {
+		if place_is_free(&item) {
+			slot = &item
+			break
+		}
+	}
+	if slot == nil {
+		system.log_fact(.Warning, Usb_Hid_Service_Failed{status = .Callee_Busy})
+		return false
+	}
+	start_grant_set := start_grant_set_of("usb_hid")
+	context_grants: system.Context_Grants
+	values: system.Context_Values
+	system.grant_put(&context_grants, op.CONTEXT_LOG, log_grant(start_grant_set))
+	system.grant_put(&context_grants, usb.GRANT_RING, {usb_xhci_client_ring_memory, {.Read, .Write}})
+	system.grant_put(&context_grants, usb.GRANT_SERVICE, {usb_xhci_device_started.process, {.Read}})
+	mappings: [1]system.Mapping
+	mapping_count := 0
+	fresh_bytes_page_give(slot, mappings[:], &mapping_count, &values)
+	status: call_outcome.Call_Outcome
+	process: system.Handle
+	hid_budget: Start_Budget
+	hid_ready: system.Ready_Ring
+	budget_ok: bool
+	if context_refused("usb_hid", &context_grants, &values) {
+		status = .Wrong_State
+	} else if hid_budget, budget_ok = budget_of(module_bytes, "usb_hid"); !budget_ok {
+		status = .Budget_Or_Capacity_Exhausted
+	} else {
+		process, status = system.process_start(module_bytes, "usb_hid", context_grants.grants, random.values_with_seed(&process_generator, values.values), hid_budget.amounts, mappings[:mapping_count], nil, load_source(), ready = &hid_ready)
+	}
+	if status != .Succeeded {
+		fresh_bytes_forget(slot)
+		system.log_fact(.Warning, Usb_Hid_Service_Failed{status = status})
+		return false
+	}
+	slot^ = {}
+	slot.process = process
+	slot.process_slot, slot.process_serial, _ = system.process_place(process)
+	session_table_record_slot(slot)
+	start_budget_note(slot, hid_budget)
+	slot.ready = hid_ready
+	slot.start_grant_set = start_grant_set
+	slot.granted = {.Log}
+	copy(slot.name[:len(slot.name) - 1], "usb_hid")
+	usb_hid_service_started = slot
+	system.log_fact(.Info, Usb_Hid_Service_Started{})
 	return true
 }
 

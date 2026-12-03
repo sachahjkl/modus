@@ -87,4 +87,46 @@ usb_descriptors_and_endpoint_grant_isolation :: proc(t: ^testing.T) {
 	testing.expect(t, endpoint_grant_revoke(&table, grant.token))
 	_, found := endpoint_grant_find(&table, grant.token)
 	testing.expect(t, !found && table.count == 0)
+
+	// Configuration tree parsing (Configuration + HID Boot Mouse Interface + HID class desc + EP1 IN).
+	raw_cfg := [?]u8{
+		// Configuration Descriptor (9 bytes, total 34 bytes).
+		9, u8(Descriptor_Type.Configuration), 34, 0, 1, 1, 0, 0xA0, 50,
+		// Interface Descriptor (9 bytes, HID Boot Mouse 0x03:0x01:0x02).
+		9, u8(Descriptor_Type.Interface), 0, 0, 1, 0x03, 0x01, 0x02, 0,
+		// HID Class Descriptor (9 bytes, type 0x21 — skipped by generic parser).
+		9, 0x21, 0x11, 0x01, 0x00, 1, 0x22, 52, 0,
+		// Endpoint Descriptor (7 bytes, EP1 IN Interrupt, MPS 4, interval 10).
+		7, u8(Descriptor_Type.Endpoint), 0x81, u8(Transfer_Type.Interrupt), 4, 0, 10,
+	}
+	endpoints: [MAX_ENDPOINTS_PER_DEVICE]Endpoint_Descriptor
+	cfg, iface, has_iface, ep_cnt, cfg_ref := parse_configuration_tree(raw_cfg[:], &endpoints)
+	testing.expect_value(t, cfg_ref, Usb_Refusal.None)
+	testing.expect_value(t, cfg.configuration_value, u8(1))
+	testing.expect(t, has_iface)
+	testing.expect_value(t, iface.interface_class, u8(0x03))
+	testing.expect_value(t, iface.interface_subclass, u8(0x01))
+	testing.expect_value(t, iface.interface_protocol, u8(0x02))
+	testing.expect_value(t, ep_cnt, u8(1))
+	testing.expect_value(t, endpoints[0].dci, u8(3))
+	testing.expect_value(t, endpoints[0].max_packet_size, u16(4))
+
+	// Truncated/corrupt configuration descriptor refused.
+	_, _, _, _, bad_cfg_ref := parse_configuration_tree(raw_cfg[:8], &endpoints)
+	testing.expect_value(t, bad_cfg_ref, Usb_Refusal.Bad_Descriptor)
+	bad_len_cfg := raw_cfg
+	bad_len_cfg[9] = 0 // Zero bLength on interface descriptor must refuse without looping.
+	_, _, _, _, zero_len_ref := parse_configuration_tree(bad_len_cfg[:], &endpoints)
+	testing.expect_value(t, zero_len_ref, Usb_Refusal.Bad_Descriptor)
+
+	// Inline payload pack/unpack round-trip and clamping.
+	src := [?]u8{0x01, 0xFE, 0x03, 0xFF, 0x11, 0x22, 0x33, 0x44, 0x55}
+	packed := payload_pack(src[:], u32(len(src)))
+	out: [INLINE_TRANSFER_BYTES]u8
+	got_total, got_inline := payload_unpack(packed, &out)
+	testing.expect_value(t, got_total, u32(len(src)))
+	testing.expect_value(t, got_inline, len(src))
+	for b, i in src {
+		testing.expect_value(t, out[i], b)
+	}
 }

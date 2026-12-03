@@ -30,6 +30,14 @@ Device_Enumerated :: struct {
 	class_code: u64,
 }
 
+@(log_fact = "usb_xhci: port {port} slot {slot} classified as USB HID boot kind {hid_kind} (dci {dci})")
+Hid_Boot_Classified :: struct {
+	port:     u64,
+	slot:     u64,
+	hid_kind: u64,
+	dci:      u64,
+}
+
 @(log_fact = "usb_xhci: opened endpoint grant {token} for USB slot {slot} port {port}")
 Endpoint_Grant_Opened :: struct {
 	token: u64,

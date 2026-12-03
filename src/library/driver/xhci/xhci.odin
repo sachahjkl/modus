@@ -81,6 +81,7 @@ PORTSC_RW1CS_MASK :: PORTSC_PED | PORTSC_CSC | PORTSC_PEC | PORTSC_WRC | PORTSC_
 // Format property: TRB control word flags.
 TRB_CYCLE :: u32(1 << 0)
 TRB_TOGGLE_CYCLE :: u32(1 << 1)
+TRB_ISP :: u32(1 << 2)
 TRB_IOC :: u32(1 << 5)
 TRB_IDT :: u32(1 << 6)
 TRB_DIR_IN :: u32(1 << 16)
@@ -93,7 +94,8 @@ TRB_TRT_IN_DATA :: u32(3 << 16)
 // Page 1: Event Ring (4 KiB = 256 TRBs).
 // Page 2: Input Context (4 KiB, supports both 32B and 64B contexts).
 // Page 3: Control Transfer Data Buffer (4 KiB).
-// Pages 4..7: 4 managed USB device slots (each: 2 KiB Output Context + 1 KiB EP0 Ring + 1 KiB spare).
+// Pages 4..7: 4 managed USB device slots (each: 2 KiB Output Context + 1 KiB EP0 Ring
+// + 512 B Interrupt-IN Ring + 512 B Interrupt-IN DMA report buffer).
 DMA_OFF_DCBAA :: u64(0x0000)
 DMA_OFF_CMD_RING :: u64(0x0800)
 DMA_OFF_ERST :: u64(0x0C00)
@@ -105,10 +107,14 @@ DMA_OFF_DEVICE_SLOTS :: u64(0x4000)
 DMA_STRIDE_DEVICE_SLOT :: u64(0x1000)
 DMA_SLOT_OFF_OUT_CTX :: u64(0x0000)
 DMA_SLOT_OFF_EP0_RING :: u64(0x0800)
+DMA_SLOT_OFF_INTR_RING :: u64(0x0C00)
+DMA_SLOT_OFF_INTR_BUF :: u64(0x0E00)
 
 CMD_RING_TRBS :: u32(64)
 EVENT_RING_TRBS :: u32(256)
 EP0_RING_TRBS :: u32(64)
+INTR_RING_TRBS :: u32(32)
+INTR_BUF_BYTES :: u32(512)
 MAX_MANAGED_DEVICES :: 4
 MAX_SCRATCHPAD_ARRAY_ENTRIES :: 96
 
@@ -232,16 +238,30 @@ Command_Completion :: struct {
 	slot_id:          u8,
 }
 
-// Per-device EP0 ring producer state inside Controller.
+// Per-device EP0 and Interrupt-IN transfer ring producer state inside Controller.
 Device_Ring_State :: struct {
-	active:       bool,
-	slot_id:      u8,
-	port_id:      u8,
-	out_ctx_phys: u64,
-	ep0_ring:     [^]Trb,
-	ep0_phys:     u64,
-	ep0_enqueue:  u32,
-	ep0_cycle:    bool,
+	active:            bool,
+	slot_id:           u8,
+	port_id:           u8,
+	speed:             usb.Speed,
+	out_ctx_virt:      [^]u8,
+	out_ctx_phys:      u64,
+	ep0_ring:          [^]Trb,
+	ep0_phys:          u64,
+	ep0_enqueue:       u32,
+	ep0_cycle:         bool,
+	intr_active:       bool,
+	intr_dci:          u8,
+	intr_mps:          u16,
+	intr_ring:         [^]Trb,
+	intr_phys:         u64,
+	intr_enqueue:      u32,
+	intr_cycle:        bool,
+	intr_buf:          [^]u8,
+	intr_buf_phys:     u64,
+	intr_report_ready: bool,
+	intr_report_len:   u32,
+	intr_report_data:  [usb.INLINE_TRANSFER_BYTES]u8,
 }
 
 // Complete freestanding xHCI Host Controller state machine.
@@ -734,6 +754,9 @@ submit_command :: proc "contextless" (ctrl: ^Controller, trb: Trb) -> (comp: Com
 		if kind == .Port_Status_Change_Event {
 			continue
 		}
+		if capture_interrupt_transfer_event(ctrl, ev) {
+			continue
+		}
 		if kind != .Command_Completion_Event {
 			ctrl.faulted = true
 			return {}, .Malformed_Event_Trb
@@ -862,16 +885,126 @@ prepare_address_device :: proc "contextless" (ctrl: ^Controller, managed_idx: in
 	}
 
 	ctrl.slot_rings[managed_idx] = {
-		active       = true,
-		slot_id      = slot_id,
-		port_id      = port_id,
-		out_ctx_phys = out_ctx_phys,
-		ep0_ring     = ep0_ring,
-		ep0_phys     = ep0_phys,
-		ep0_enqueue  = 0,
-		ep0_cycle    = true,
+		active        = true,
+		slot_id       = slot_id,
+		port_id       = port_id,
+		speed         = speed,
+		out_ctx_virt  = ([^]u8)(out_ctx_virt),
+		out_ctx_phys  = out_ctx_phys,
+		ep0_ring      = ep0_ring,
+		ep0_phys      = ep0_phys,
+		ep0_enqueue   = 0,
+		ep0_cycle     = true,
+		intr_ring     = ([^]Trb)(ctrl.dma.virt + uintptr(slot_dma_off + DMA_SLOT_OFF_INTR_RING)),
+		intr_phys     = ctrl.dma.phys + slot_dma_off + DMA_SLOT_OFF_INTR_RING,
+		intr_buf      = ([^]u8)(ctrl.dma.virt + uintptr(slot_dma_off + DMA_SLOT_OFF_INTR_BUF)),
+		intr_buf_phys = ctrl.dma.phys + slot_dma_off + DMA_SLOT_OFF_INTR_BUF,
 	}
 	return .None
+}
+
+@(private = "file")
+xhci_interrupt_interval :: proc "contextless" (speed: usb.Speed, b_interval: u8) -> u8 {
+	switch speed {
+	case .Unknown, .Low, .Full:
+		ms := b_interval > 0 ? u32(b_interval) : 10
+		uframes := ms * 8
+		exp: u8 = 3
+		for exp < 10 && (u32(1) << (uint(exp) + 1)) <= uframes {
+			exp += 1
+		}
+		return exp
+	case .High, .Super, .Super_Plus:
+		if b_interval == 0 {
+			return 3
+		}
+		return min(b_interval - 1, 15)
+	}
+	return 6
+}
+
+@(private = "file")
+intr_enqueue_normal_trb :: proc "contextless" (ctrl: ^Controller, sr: ^Device_Ring_State) {
+	if !sr.intr_active || sr.intr_ring == nil || sr.intr_buf == nil || sr.intr_mps == 0 {
+		return
+	}
+	if sr.intr_enqueue >= INTR_RING_TRBS - 1 {
+		link_ctrl := (u32(Trb_Type.Link) << 10) | TRB_TOGGLE_CYCLE
+		if sr.intr_cycle {
+			link_ctrl |= TRB_CYCLE
+		}
+		sr.intr_ring[INTR_RING_TRBS - 1] = {
+			parameter = sr.intr_phys,
+			status    = 0,
+			control   = link_ctrl,
+		}
+		sr.intr_enqueue = 0
+		sr.intr_cycle = !sr.intr_cycle
+	}
+	intrinsics.mem_zero(sr.intr_buf, int(sr.intr_mps))
+	idx := sr.intr_enqueue
+	placed := Trb{
+		parameter = sr.intr_buf_phys,
+		status    = u32(sr.intr_mps),
+		control   = (u32(Trb_Type.Normal) << 10) | TRB_IOC | TRB_ISP,
+	}
+	if sr.intr_cycle {
+		placed.control |= TRB_CYCLE
+	}
+	sr.intr_ring[idx] = placed
+	sr.intr_enqueue += 1
+	ring_doorbell(ctrl, sr.slot_id, u32(sr.intr_dci))
+}
+
+@(private = "file")
+capture_interrupt_transfer_event :: proc "contextless" (ctrl: ^Controller, ev: Trb) -> bool {
+	kind, kind_ok := trb_type_of(ev)
+	if !kind_ok || kind != .Transfer_Event {
+		return false
+	}
+	ev_slot := u8((ev.control >> 24) & 0xFF)
+	ev_dci := u8((ev.control >> 16) & 0x1F)
+	sr := find_slot_ring(ctrl, ev_slot)
+	if sr == nil || !sr.intr_active || sr.intr_dci != ev_dci {
+		return false
+	}
+	code, code_ok := completion_code_of(ev)
+	if code_ok && (code == .Success || code == .Short_Packet) {
+		residual := ev.status & 0x00FF_FFFF
+		actual := u32(sr.intr_mps)
+		if residual <= actual {
+			actual -= residual
+		} else {
+			actual = 0
+		}
+		capped := min(actual, u32(usb.INLINE_TRANSFER_BYTES))
+		if capped > 0 {
+			copy(sr.intr_report_data[:capped], sr.intr_buf[:capped])
+		}
+		sr.intr_report_len = capped
+		sr.intr_report_ready = true
+		intr_enqueue_normal_trb(ctrl, sr)
+	}
+	return true
+}
+
+// drain_events drains all ready Event Ring TRBs without blocking, capturing
+// any completed asynchronous Interrupt-IN transfers into their slot buffers.
+@(require_results)
+drain_events :: proc "contextless" (ctrl: ^Controller) -> Xhci_Refusal {
+	if ctrl == nil || !ctrl.initialized {
+		return .Not_Initialized
+	}
+	for {
+		ev, ready, poll_ref := poll_event(ctrl)
+		if poll_ref != .None {
+			return poll_ref
+		}
+		if !ready {
+			return .None
+		}
+		_ = capture_interrupt_transfer_event(ctrl, ev)
+	}
 }
 
 @(private = "file")
@@ -1000,6 +1133,9 @@ control_transfer_raw :: proc "contextless" (
 		if kind == .Port_Status_Change_Event {
 			continue
 		}
+		if capture_interrupt_transfer_event(ctrl, ev) {
+			continue
+		}
 		if kind != .Transfer_Event {
 			ctrl.faulted = true
 			return 0, .Malformed_Event_Trb
@@ -1056,6 +1192,140 @@ control_transfer_granted :: proc "contextless" (
 		return 0, .Endpoint_Access_Refused
 	}
 	return control_transfer_raw(ctrl, grant.slot_id, setup, data_buf)
+}
+
+// configure_interrupt_in_granted configures an Interrupt-IN endpoint on
+// slot_id strictly authorized by a Device_Endpoint_Grant token, runs xHCI
+// Configure Endpoint, and arms the first Normal TRB non-blockingly.
+@(require_results)
+configure_interrupt_in_granted :: proc "contextless" (
+	ctrl: ^Controller,
+	token: u64,
+	slot_id: u8,
+	dci: u8,
+	max_packet_size: u16,
+	interval: u8,
+) -> Xhci_Refusal {
+	if ctrl == nil || !ctrl.initialized {
+		return .Not_Initialized
+	}
+	// Interrupt-IN endpoints are odd DCIs in 3..31.
+	if dci < 3 || (dci & 1) == 0 || max_packet_size == 0 || u32(max_packet_size) > INTR_BUF_BYTES {
+		return .Endpoint_Access_Refused
+	}
+	grant, found := usb.endpoint_grant_find(&ctrl.endpoint_grants, token)
+	if !found {
+		return .Endpoint_Access_Refused
+	}
+	if access := usb.endpoint_access_allowed(grant, token, slot_id, dci, u32(max_packet_size)); access != .None {
+		return .Endpoint_Access_Refused
+	}
+	sr := find_slot_ring(ctrl, grant.slot_id)
+	if sr == nil || sr.intr_ring == nil || sr.intr_buf == nil {
+		return .Invalid_Slot_Id
+	}
+
+	intrinsics.mem_zero(sr.intr_ring, int(INTR_RING_TRBS) * size_of(Trb))
+	sr.intr_ring[INTR_RING_TRBS - 1] = {
+		parameter = sr.intr_phys,
+		status    = 0,
+		control   = (u32(Trb_Type.Link) << 10) | TRB_TOGGLE_CYCLE,
+	}
+
+	intrinsics.mem_zero(ctrl.input_ctx, int(PAGE_SIZE))
+	size_64 := ctrl.caps.context_size_64
+
+	// Input Control Context: Add Slot Context (bit 0) and the granted Interrupt-IN DCI.
+	icc := context_entry_words(ctrl.input_ctx, 0, size_64)
+	icc[1] = (u32(1) << 0) | (u32(1) << uint(dci))
+
+	// Copy Slot Context fields DW0..DW2 from Output Device Context (DW3 is
+	// hardware-owned and must be zero in Configure Endpoint Input Context).
+	slot_in := context_entry_words(ctrl.input_ctx, 1, size_64)
+	if sr.out_ctx_virt != nil {
+		slot_out := context_entry_words(sr.out_ctx_virt, 0, size_64)
+		slot_in[0] = slot_out[0]
+		slot_in[1] = slot_out[1]
+		slot_in[2] = slot_out[2]
+		slot_in[3] = 0
+	}
+	cur_entries := (slot_in[0] >> 27) & 0x1F
+	new_entries := max(cur_entries, u32(dci))
+	if slot_in[0] == 0 {
+		slot_in[0] = (u32(sr.speed) << 20) | (new_entries << 27)
+		slot_in[1] = u32(sr.port_id) << 16
+	} else {
+		slot_in[0] = (slot_in[0] &~ (u32(0x1F) << 27)) | (new_entries << 27)
+	}
+
+	// Endpoint Context at Input Context index dci + 1: EP Type = 7 (Interrupt IN), CErr = 3.
+	ep_ctx := context_entry_words(ctrl.input_ctx, int(dci) + 1, size_64)
+	ep_ctx[0] = u32(xhci_interrupt_interval(sr.speed, interval)) << 16
+	ep_ctx[1] = (u32(3) << 1) | (u32(7) << 3) | (u32(max_packet_size) << 16)
+	deq := sr.intr_phys | 1
+	ep_ctx[2] = u32(deq)
+	ep_ctx[3] = u32(deq >> 32)
+	ep_ctx[4] = u32(max_packet_size) | (u32(max_packet_size) << 16)
+
+	intrinsics.atomic_thread_fence(.Seq_Cst)
+	trb := Trb{
+		parameter = ctrl.input_ctx_phys,
+		status    = 0,
+		control   = (u32(Trb_Type.Configure_Endpoint) << 10) | (u32(grant.slot_id) << 24),
+	}
+	if _, ref := submit_command(ctrl, trb); ref != .None {
+		return ref
+	}
+
+	sr.intr_active = true
+	sr.intr_dci = dci
+	sr.intr_mps = max_packet_size
+	sr.intr_enqueue = 0
+	sr.intr_cycle = true
+	sr.intr_report_ready = false
+	sr.intr_report_len = 0
+	intr_enqueue_normal_trb(ctrl, sr)
+	return .None
+}
+
+// poll_interrupt_in_granted performs a non-blocking read of one pending
+// Interrupt-IN report authorized strictly by token, slot_id, and dci.
+@(require_results)
+poll_interrupt_in_granted :: proc "contextless" (
+	ctrl: ^Controller,
+	token: u64,
+	slot_id: u8,
+	dci: u8,
+	out_buf: []u8,
+) -> (received: u32, ready: bool, refusal: Xhci_Refusal) {
+	if ctrl == nil || !ctrl.initialized {
+		return 0, false, .Not_Initialized
+	}
+	grant, found := usb.endpoint_grant_find(&ctrl.endpoint_grants, token)
+	if !found {
+		return 0, false, .Endpoint_Access_Refused
+	}
+	check_len := u32(min(len(out_buf), usb.INLINE_TRANSFER_BYTES))
+	if access := usb.endpoint_access_allowed(grant, token, slot_id, dci, check_len); access != .None {
+		return 0, false, .Endpoint_Access_Refused
+	}
+	if drain_ref := drain_events(ctrl); drain_ref != .None {
+		return 0, false, drain_ref
+	}
+	sr := find_slot_ring(ctrl, grant.slot_id)
+	if sr == nil || !sr.intr_active || sr.intr_dci != dci {
+		return 0, false, .Endpoint_Access_Refused
+	}
+	if !sr.intr_report_ready {
+		return 0, false, .None
+	}
+	n := min(sr.intr_report_len, u32(len(out_buf)))
+	if n > 0 {
+		copy(out_buf[:n], sr.intr_report_data[:n])
+	}
+	sr.intr_report_ready = false
+	sr.intr_report_len = 0
+	return n, true, .None
 }
 
 // port_reset_and_enable resets a connected root hub port when it is not yet
@@ -1153,12 +1423,54 @@ enumerate_ports :: proc "contextless" (ctrl: ^Controller) -> (enumerated: u32, r
 			return ctrl.device_count, xfer_ref
 		}
 
+		// Read Configuration Descriptor tree over EP0 to discover interface
+		// class/subclass/protocol and device endpoints for scoped grants.
+		cfg_val: u8
+		iface: usb.Interface_Descriptor
+		endpoints: [usb.MAX_ENDPOINTS_PER_DEVICE]usb.Endpoint_Descriptor
+		ep_cnt: u8
+		cfg_hdr_buf: [usb.CONFIGURATION_DESCRIPTOR_BYTES]u8
+		cfg_hdr_setup := usb.setup_get_configuration_descriptor(0, usb.CONFIGURATION_DESCRIPTOR_BYTES)
+		cfg_hdr_got, cfg_hdr_ref := control_transfer_raw(ctrl, slot_id, cfg_hdr_setup, cfg_hdr_buf[:])
+		if cfg_hdr_ref == .Surprise_Unplug || cfg_hdr_ref == .Host_System_Error || cfg_hdr_ref == .Malformed_Event_Trb {
+			return ctrl.device_count, cfg_hdr_ref
+		}
+		if cfg_hdr_ref == .None && cfg_hdr_got >= usb.CONFIGURATION_DESCRIPTOR_BYTES {
+			hdr, hdr_ref := usb.parse_configuration_descriptor(cfg_hdr_buf[:])
+			if hdr_ref == .None {
+				fetch_len := min(hdr.total_length, usb.MAX_CONFIG_DESCRIPTOR_BYTES)
+				cfg_full_buf: [usb.MAX_CONFIG_DESCRIPTOR_BYTES]u8
+				cfg_full_setup := usb.setup_get_configuration_descriptor(0, fetch_len)
+				cfg_full_got, cfg_full_ref := control_transfer_raw(ctrl, slot_id, cfg_full_setup, cfg_full_buf[:fetch_len])
+				if cfg_full_ref == .Surprise_Unplug || cfg_full_ref == .Host_System_Error || cfg_full_ref == .Malformed_Event_Trb {
+					return ctrl.device_count, cfg_full_ref
+				}
+				if cfg_full_ref == .None && cfg_full_got >= usb.CONFIGURATION_DESCRIPTOR_BYTES {
+					parsed_cfg, parsed_iface, has_iface, parsed_ep_cnt, tree_ref := usb.parse_configuration_tree(cfg_full_buf[:cfg_full_got], &endpoints)
+					if tree_ref == .None {
+						cfg_val = parsed_cfg.configuration_value
+						if has_iface {
+							iface = parsed_iface
+						}
+						ep_cnt = parsed_ep_cnt
+					}
+				}
+			}
+		}
+
 		ctrl.devices[managed_idx] = {
-			active     = true,
-			slot_id    = slot_id,
-			port_id    = port_id,
-			speed      = speed,
-			descriptor = desc,
+			active              = true,
+			slot_id             = slot_id,
+			port_id             = port_id,
+			speed               = speed,
+			descriptor          = desc,
+			configuration_value = cfg_val,
+			interface_number    = iface.interface_number,
+			interface_class     = iface.interface_class,
+			interface_subclass  = iface.interface_subclass,
+			interface_protocol  = iface.interface_protocol,
+			endpoints           = endpoints,
+			endpoint_cnt        = ep_cnt,
 		}
 		ctrl.device_count += 1
 	}

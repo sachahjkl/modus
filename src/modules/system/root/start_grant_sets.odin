@@ -453,6 +453,9 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// The USB 3.0 xHCI host controller device and its isolated per-USB-device
 	// endpoint handle ring (driver_start).
 	{name = "usb_xhci", scope = .Machine, grants = {.System_Part}},
+	// The USB HID boot-protocol class device service: receives only the
+	// modus:contract/usb ring handle (zero PCI, zero MMIO, zero IOMMU).
+	{name = "usb_hid", scope = .Machine, grants = {.System_Part}},
 	// The registers of the TPM, and the ring and the region that `unlock`
 	// receives (tpm_service_start).
 	{name = "tpm", scope = .Machine, grants = {.System_Part}},
@@ -688,7 +691,7 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 // (tools/modustool/build/start_grant_sets_check.odin), because the debug access to
 // a process reads that grant. The names are strings that the tool reads.
 @(rodata)
-system_part_names := [?]string{"root", "input", "compositor", "terminal", "serial_terminal", "grid_terminal", "dom_terminal", "block", "frame", "iommu_device", "tpm", "entropy", "sound", "gpu_device", "usb_xhci", "wiring", "powerbox", "disk_processes", "devices", "principals"}
+system_part_names := [?]string{"root", "input", "compositor", "terminal", "serial_terminal", "grid_terminal", "dom_terminal", "block", "frame", "iommu_device", "tpm", "entropy", "sound", "gpu_device", "usb_xhci", "usb_hid", "wiring", "powerbox", "disk_processes", "devices", "principals"}
 
 // name_is_a_system_part says if a name is one of system_part_names.
 name_is_a_system_part :: proc "contextless" (name: string) -> bool {

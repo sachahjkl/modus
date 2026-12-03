@@ -49,6 +49,8 @@ STRICT_SYSTEM_MODULES := [?]string {
 	"terminal",
 	"tpm",
 	"unlock",
+	"usb_hid",
+	"usb_xhci",
 }
 
 // Elastic system modules: directly under root, reserving only `start_floor`

@@ -23,8 +23,10 @@ scenario_xhci_usb := [?]Step {
 	{kind = .Wait, text = "root: started usb_xhci for the USB host controller at PCI bus 0 device 24 function 0", any_order = true, fails_on = "kernel: a DMA fault of the device "},
 	{kind = .Wait, text = "usb_xhci: port 5 slot 1 speed ", any_order = true, fails_on = "kernel: a DMA fault of the device "},
 	{kind = .Wait, text = "usb_xhci: ok, xHCI 256, 4 slots, 8 ports, 1 USB device(s) enumerated", any_order = true, fails_on = "kernel: a DMA fault of the device "},
-	{kind = .Wait, text = "compositor: surface console", any_order = true, fails_on = "kernel: a DMA fault of the device "},
-	{kind = .Front, text = "console"},
+	{kind = .Wait, text = "root: started usb_hid over modus:contract/usb", any_order = true, fails_on = "kernel: a DMA fault of the device "},
+	{kind = .Wait, text = "usb_hid: ok, bound boot mouse on port 5 slot 1 grant ", any_order = true, fails_on = "kernel: a DMA fault of the device "},
+	{kind = .Wait, text = "usb_hid: initial boot report decoded (", any_order = true, fails_on = "kernel: a DMA fault of the device "},
+	{kind = .Wait, text = "compositor: window console is shown", any_order = true, fails_on = "kernel: a DMA fault of the device "},
 	{kind = .Type, text = "shutdown()"},
 	{kind = .Wait, text = "kernel: the machine stops with code 0", fails_on = "kernel: a DMA fault of the device "},
 }

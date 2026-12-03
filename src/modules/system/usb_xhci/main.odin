@@ -10,6 +10,7 @@ package usb_xhci_service
 
 import "driver:driver_harness"
 import "driver:pci"
+import "driver:usb_hid"
 import "driver:xhci"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
@@ -69,13 +70,37 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			return
 		}
 		dev := &controller.devices[idx]
+		intr_dci: u8
+		intr_mps: u16
+		intr_interval: u8
+		ep_cnt := min(int(dev.endpoint_cnt), usb.MAX_ENDPOINTS_PER_DEVICE)
+		for i in 0 ..< ep_cnt {
+			ep := dev.endpoints[i]
+			if ep.direction == .In && ep.transfer_type == .Interrupt {
+				intr_dci = ep.dci
+				intr_mps = ep.max_packet_size
+				intr_interval = ep.interval
+				break
+			}
+		}
 		reply(command.tag, .Succeeded, {
 			0 = u64(dev.slot_id),
 			1 = u64(dev.port_id),
 			2 = u64(dev.speed),
 			3 = u64(dev.descriptor.vendor_id) | (u64(dev.descriptor.product_id) << 16),
-			4 = u64(dev.descriptor.device_class) | (u64(dev.descriptor.device_subclass) << 8) | (u64(dev.descriptor.device_protocol) << 16),
-			5 = u64(dev.descriptor.max_packet_size_0),
+			4 = u64(dev.descriptor.device_class) |
+				(u64(dev.descriptor.device_subclass) << 8) |
+				(u64(dev.descriptor.device_protocol) << 16) |
+				(u64(dev.interface_class) << 24) |
+				(u64(dev.interface_subclass) << 32) |
+				(u64(dev.interface_protocol) << 40) |
+				(u64(dev.interface_number) << 48) |
+				(u64(dev.configuration_value) << 56),
+			5 = u64(dev.descriptor.max_packet_size_0) |
+				(u64(dev.endpoint_cnt) << 8) |
+				(u64(intr_dci) << 16) |
+				(u64(intr_mps) << 24) |
+				(u64(intr_interval) << 40),
 			6 = u64(controller.device_count),
 		})
 	case .Open_Device_Grant:
@@ -134,7 +159,41 @@ handle_command :: proc "contextless" (command: ring.Record) {
 			reply(command.tag, outcome, errors.ring_fail(command.kind, .Refused, .None, 1, i64(ref)))
 			return
 		}
-		reply(command.tag, .Succeeded, {0 = u64(transferred)})
+		dir_in := (setup.request_type & 0x80) != 0
+		if dir_in && transferred > 0 {
+			reply(command.tag, .Succeeded, usb.payload_pack(ctrl_xfer_buf[:transferred], transferred))
+		} else {
+			reply(command.tag, .Succeeded, {0 = u64(transferred)})
+		}
+	case .Configure_Interrupt_In:
+		token := command.values[0]
+		slot_id := u8(command.values[1] & 0xFF)
+		dci := u8(command.values[2] & 0xFF)
+		mps := u16(command.values[3] & 0xFFFF)
+		interval := u8(command.values[4] & 0xFF)
+		ref := xhci.configure_interrupt_in_granted(&controller, token, slot_id, dci, mps, interval)
+		if ref != .None {
+			outcome: call_outcome.Call_Outcome = ref == .Endpoint_Access_Refused ? .Grant_Or_Right_Missing : .Wrong_State
+			reply(command.tag, outcome, errors.ring_fail(command.kind, .Refused, .None, 1, i64(ref)))
+			return
+		}
+		reply(command.tag, .Succeeded, {0 = u64(dci), 1 = u64(mps)})
+	case .Interrupt_In_Poll:
+		token := command.values[0]
+		slot_id := u8(command.values[1] & 0xFF)
+		dci := u8(command.values[2] & 0xFF)
+		poll_buf: [usb.INLINE_TRANSFER_BYTES]u8
+		received, ready, ref := xhci.poll_interrupt_in_granted(&controller, token, slot_id, dci, poll_buf[:])
+		if ref != .None {
+			outcome: call_outcome.Call_Outcome = ref == .Endpoint_Access_Refused ? .Grant_Or_Right_Missing : .Wrong_State
+			reply(command.tag, outcome, errors.ring_fail(command.kind, .Refused, .None, 1, i64(ref)))
+			return
+		}
+		if ready && received > 0 {
+			reply(command.tag, .Succeeded, usb.payload_pack(poll_buf[:received], received))
+		} else {
+			reply(command.tag, .Succeeded, {0 = 0})
+		}
 	}
 }
 
@@ -249,6 +308,22 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			product    = u64(dev.descriptor.product_id),
 			class_code = u64(dev.descriptor.device_class),
 		})
+		if hid_kind, is_hid := usb_hid.classify_interface_codes(dev.interface_class, dev.interface_subclass, dev.interface_protocol); is_hid {
+			intr_dci: u64
+			ep_cnt := min(int(dev.endpoint_cnt), usb.MAX_ENDPOINTS_PER_DEVICE)
+			for e in 0 ..< ep_cnt {
+				if dev.endpoints[e].direction == .In && dev.endpoints[e].transfer_type == .Interrupt {
+					intr_dci = u64(dev.endpoints[e].dci)
+					break
+				}
+			}
+			system.log_fact(.Info, Hid_Boot_Classified{
+				port     = u64(dev.port_id),
+				slot     = u64(dev.slot_id),
+				hid_kind = u64(hid_kind),
+				dci      = intr_dci,
+			})
+		}
 	}
 
 	system.log_fact(.Info, Controller_Ready{
@@ -266,18 +341,13 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			xhci.controller_stop(&controller)
 			system.stop(.Failed)
 		}
-		// Acknowledge any pending message interrupts and drain controller events.
+		// Acknowledge any pending message interrupts and drain controller events,
+		// capturing any completed asynchronous Interrupt-IN transfers.
 		_, _ = system.call(.Interrupt_Read, u64(interrupt))
-		for {
-			_, ready, poll_ref := xhci.poll_event(&controller)
-			if poll_ref != .None {
-				system.log_fact(.Error, Controller_Fault{refusal = u64(poll_ref)})
-				xhci.controller_stop(&controller)
-				system.stop(.Failed)
-			}
-			if !ready {
-				break
-			}
+		if drain_ref := xhci.drain_events(&controller); drain_ref != .None {
+			system.log_fact(.Error, Controller_Fault{refusal = u64(drain_ref)})
+			xhci.controller_stop(&controller)
+			system.stop(.Failed)
 		}
 		answered := false
 		for ring.count(&clients.completions) < ring.capacity(&clients.completions) {

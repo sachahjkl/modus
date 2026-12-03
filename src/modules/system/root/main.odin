@@ -908,7 +908,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// the entropy device when they come (entropy.odin).
 	entropy_service_start()
 	tpm_service_start()
-	_ = usb_xhci_driver_start()
+	if usb_xhci_driver_start() {
+		_ = usb_hid_service_start()
+	}
 	// The principals service holds the mirror of the principals and of
 	// their tables before the start policy gives them a change
 	// (principals_delegation.odin).
@@ -3013,6 +3015,9 @@ release :: proc "contextless" (item: ^Started, stop: Process_Stop = {}) {
 	}
 	if usb_xhci_device_started == item {
 		usb_xhci_device_started = nil
+	}
+	if usb_hid_service_started == item {
+		usb_hid_service_started = nil
 	}
 	wiring_emit_stop_notice(item, stop)
 	for &other in started {

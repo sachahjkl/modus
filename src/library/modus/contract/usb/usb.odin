@@ -38,6 +38,12 @@ MAX_ENDPOINTS_PER_DEVICE :: 16
 // Plan value: maximum single control transfer payload fitting in one 4 KiB page.
 MAX_CONTROL_TRANSFER_BYTES :: u32(4096)
 
+// Format property: maximum transfer bytes carried inline in ring.Record values[1..6].
+INLINE_TRANSFER_BYTES :: 6 * 8
+
+// Plan value: maximum USB Configuration Descriptor tree fetched during enumeration.
+MAX_CONFIG_DESCRIPTOR_BYTES :: u16(256)
+
 // Closed set of USB link speeds reported by xHCI Port Speed ID (PSIV).
 Speed :: enum u8 {
 	Unknown    = 0,
@@ -87,12 +93,14 @@ Direction :: enum u8 {
 
 // Closed set of commands accepted on the usb_xhci class ring.
 Ring_Command :: enum u32 {
-	None               = 0,
-	Controller_Info    = 1, // Returns max_slots, max_ports, enumerated_devices, active_grants.
-	List_Device        = 2, // Returns enumerated USB device summary at index values[0].
-	Open_Device_Grant  = 3, // Mints an isolated per-USB-device endpoint handle token for port values[0].
-	Close_Device_Grant = 4, // Revokes an active per-USB-device endpoint handle token values[0].
-	Control_Transfer   = 5, // Executes an EP0 control transfer authorized strictly by token values[0].
+	None                   = 0,
+	Controller_Info        = 1, // Returns max_slots, max_ports, enumerated_devices, active_grants.
+	List_Device            = 2, // Returns enumerated USB device summary at index values[0].
+	Open_Device_Grant      = 3, // Mints an isolated per-USB-device endpoint handle token for port values[0].
+	Close_Device_Grant     = 4, // Revokes an active per-USB-device endpoint handle token values[0].
+	Control_Transfer       = 5, // Executes an EP0 control transfer authorized strictly by token values[0].
+	Configure_Interrupt_In = 6, // Configures a granted Interrupt-IN endpoint on slot values[1], dci values[2].
+	Interrupt_In_Poll      = 7, // Non-blocking read of one pending Interrupt-IN report for token values[0].
 }
 
 // Closed set of refusals returned by USB descriptor parsing and endpoint grant
@@ -171,13 +179,18 @@ Setup_Packet :: struct {
 
 // One enumerated USB device visible to the xHCI host controller service.
 Enumerated_Device :: struct {
-	active:       bool,
-	slot_id:      u8,
-	port_id:      u8,
-	speed:        Speed,
-	descriptor:   Device_Descriptor,
-	endpoints:    [MAX_ENDPOINTS_PER_DEVICE]Endpoint_Descriptor,
-	endpoint_cnt: u8,
+	active:              bool,
+	slot_id:             u8,
+	port_id:             u8,
+	speed:               Speed,
+	descriptor:          Device_Descriptor,
+	configuration_value: u8,
+	interface_number:    u8,
+	interface_class:     u8,
+	interface_subclass:  u8,
+	interface_protocol:  u8,
+	endpoints:           [MAX_ENDPOINTS_PER_DEVICE]Endpoint_Descriptor,
+	endpoint_cnt:        u8,
 }
 
 // Isolated per-USB-device endpoint handle grant minted by usb_xhci for one
@@ -353,6 +366,51 @@ parse_device_descriptor :: proc "contextless" (raw: []u8) -> (desc: Device_Descr
 	}, .None
 }
 
+// parse_configuration_descriptor validates and parses a 9-byte USB
+// Configuration Descriptor header.
+@(require_results)
+parse_configuration_descriptor :: proc "contextless" (raw: []u8) -> (cfg: Configuration_Descriptor, refusal: Usb_Refusal) {
+	if len(raw) < CONFIGURATION_DESCRIPTOR_BYTES {
+		return {}, .Bad_Descriptor
+	}
+	if raw[0] < CONFIGURATION_DESCRIPTOR_BYTES || raw[1] != u8(Descriptor_Type.Configuration) {
+		return {}, .Bad_Descriptor
+	}
+	total_len := byte_order.read_u16_little_endian(raw, 2)
+	if int(total_len) < CONFIGURATION_DESCRIPTOR_BYTES {
+		return {}, .Bad_Descriptor
+	}
+	return {
+		total_length        = total_len,
+		num_interfaces      = raw[4],
+		configuration_value = raw[5],
+		configuration_index = raw[6],
+		attributes          = raw[7],
+		max_power_2ma       = raw[8],
+	}, .None
+}
+
+// parse_interface_descriptor validates and parses a 9-byte USB Interface
+// Descriptor.
+@(require_results)
+parse_interface_descriptor :: proc "contextless" (raw: []u8) -> (iface: Interface_Descriptor, refusal: Usb_Refusal) {
+	if len(raw) < INTERFACE_DESCRIPTOR_BYTES {
+		return {}, .Bad_Descriptor
+	}
+	if raw[0] < INTERFACE_DESCRIPTOR_BYTES || raw[1] != u8(Descriptor_Type.Interface) {
+		return {}, .Bad_Descriptor
+	}
+	return {
+		interface_number   = raw[2],
+		alternate_setting  = raw[3],
+		num_endpoints      = raw[4],
+		interface_class    = raw[5],
+		interface_subclass = raw[6],
+		interface_protocol = raw[7],
+		interface_index    = raw[8],
+	}, .None
+}
+
 // parse_endpoint_descriptor validates and parses a 7-byte USB Endpoint Descriptor.
 @(require_results)
 parse_endpoint_descriptor :: proc "contextless" (raw: []u8) -> (ep: Endpoint_Descriptor, refusal: Usb_Refusal) {
@@ -386,6 +444,91 @@ parse_endpoint_descriptor :: proc "contextless" (raw: []u8) -> (ep: Endpoint_Des
 		interval         = raw[6],
 		dci              = dci,
 	}, .None
+}
+
+// parse_configuration_tree walks a USB Configuration Descriptor buffer,
+// extracting the Configuration header, its first Interface Descriptor, and up
+// to MAX_ENDPOINTS_PER_DEVICE Endpoint Descriptors while safely skipping class
+// descriptors (such as HID 0x21).
+@(require_results)
+parse_configuration_tree :: proc "contextless" (
+	raw: []u8,
+	endpoints: ^[MAX_ENDPOINTS_PER_DEVICE]Endpoint_Descriptor,
+) -> (
+	cfg: Configuration_Descriptor,
+	primary_iface: Interface_Descriptor,
+	has_iface: bool,
+	endpoint_cnt: u8,
+	refusal: Usb_Refusal,
+) {
+	cfg, refusal = parse_configuration_descriptor(raw)
+	if refusal != .None {
+		return {}, {}, false, 0, refusal
+	}
+	limit := min(len(raw), int(cfg.total_length))
+	offset := int(raw[0])
+	if offset > limit {
+		return {}, {}, false, 0, .Bad_Descriptor
+	}
+	for offset < limit {
+		if offset + 2 > limit {
+			return {}, {}, false, 0, .Bad_Descriptor
+		}
+		desc_len := int(raw[offset])
+		desc_type := raw[offset + 1]
+		if desc_len < 2 || offset + desc_len > limit {
+			return {}, {}, false, 0, .Bad_Descriptor
+		}
+		sub := raw[offset : offset + desc_len]
+		if desc_type == u8(Descriptor_Type.Interface) {
+			iface, iface_ref := parse_interface_descriptor(sub)
+			if iface_ref != .None {
+				return {}, {}, false, 0, iface_ref
+			}
+			if !has_iface {
+				primary_iface = iface
+				has_iface = true
+			}
+		} else if desc_type == u8(Descriptor_Type.Endpoint) {
+			ep, ep_ref := parse_endpoint_descriptor(sub)
+			if ep_ref != .None {
+				return {}, {}, false, 0, ep_ref
+			}
+			if endpoints != nil && int(endpoint_cnt) < MAX_ENDPOINTS_PER_DEVICE {
+				endpoints[endpoint_cnt] = ep
+				endpoint_cnt += 1
+			}
+		}
+		offset += desc_len
+	}
+	return cfg, primary_iface, has_iface, endpoint_cnt, .None
+}
+
+// payload_pack encodes total_transferred in values[0] and up to
+// INLINE_TRANSFER_BYTES bytes little-endian across values[1..6].
+@(require_results)
+payload_pack :: proc "contextless" (bytes: []u8, total_transferred: u32) -> (values: [7]u64) {
+	values[0] = u64(total_transferred)
+	count := min(len(bytes), INLINE_TRANSFER_BYTES)
+	for index in 0 ..< count {
+		values[1 + index / 8] |= u64(bytes[index]) << (8 * uint(index % 8))
+	}
+	return
+}
+
+// payload_unpack decodes total_transferred from values[0] and unpacks up to
+// INLINE_TRANSFER_BYTES inline payload bytes from values[1..6] into out.
+@(require_results)
+payload_unpack :: proc "contextless" (values: [7]u64, out: ^[INLINE_TRANSFER_BYTES]u8) -> (transferred: u32, inline_count: int) {
+	transferred = u32(min(values[0], u64(max(u32))))
+	inline_count = int(min(values[0], u64(INLINE_TRANSFER_BYTES)))
+	if out == nil {
+		return transferred, 0
+	}
+	for index in 0 ..< inline_count {
+		out[index] = u8(values[1 + index / 8] >> (8 * uint(index % 8)))
+	}
+	return transferred, inline_count
 }
 
 // endpoint_grant_mint creates an isolated per-USB-device endpoint handle grant

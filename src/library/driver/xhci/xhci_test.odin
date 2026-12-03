@@ -42,6 +42,9 @@ Fake_Xhci_Device :: struct {
 	inject_cmd_fail:     bool,
 	inject_hcrst_stuck:  bool,
 	device_descriptor:   [usb.DEVICE_DESCRIPTOR_BYTES]u8,
+	config_descriptor:   [34]u8,
+	intr_report:         [4]u8,
+	intr_report_armed:   bool,
 }
 
 @(private = "file")
@@ -62,10 +65,20 @@ fake_xhci_init :: proc(dev: ^Fake_Xhci_Device, dma: driver_harness.Dma_Memory, c
 			0x00, 0x02,
 			0x00, 0x00, 0x00,
 			64,
-			0x27, 0x06, // QEMU USB Keyboard vendor 0x0627
+			0x27, 0x06, // QEMU USB HID vendor 0x0627
 			0x01, 0x00, // product 0x0001
 			0x00, 0x01,
 			1, 2, 3, 1,
+		},
+		config_descriptor = {
+			// Configuration Descriptor (9 bytes, total 34 bytes).
+			9, u8(usb.Descriptor_Type.Configuration), 34, 0, 1, 1, 0, 0xA0, 50,
+			// Interface Descriptor (9 bytes, HID Boot Mouse 0x03:0x01:0x02).
+			9, u8(usb.Descriptor_Type.Interface), 0, 0, 1, 0x03, 0x01, 0x02, 0,
+			// HID Class Descriptor (9 bytes, type 0x21).
+			9, 0x21, 0x11, 0x01, 0x00, 1, 0x22, 52, 0,
+			// Endpoint Descriptor (7 bytes, EP1 IN Interrupt, MPS 4, interval 10).
+			7, u8(usb.Descriptor_Type.Endpoint), 0x81, u8(usb.Transfer_Type.Interrupt), 4, 0, 10,
 		},
 	}
 	if connected_port1 {
@@ -159,7 +172,8 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 		return
 	}
 	ring := ([^]Trb)(ep0_virt)
-	// Find the latest Status Stage TRB and copy device descriptor into any preceding Data Stage TRB.
+	// Find the latest Setup/Data/Status TRBs and copy the requested descriptor into Data Stage TRB.
+	setup_word: u64
 	data_phys: u64
 	data_len: u32
 	status_trb_phys: u64
@@ -172,7 +186,11 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 		if !kind_ok {
 			continue
 		}
-		if kind == .Data_Stage {
+		if kind == .Setup_Stage {
+			setup_word = t.parameter
+			data_phys = 0
+			data_len = 0
+		} else if kind == .Data_Stage {
 			data_phys = t.parameter
 			data_len = t.status & 0x1FFFF
 		} else if kind == .Status_Stage {
@@ -182,9 +200,17 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 	if data_phys != 0 && data_len > 0 {
 		if buf_virt, buf_ok := driver_harness.dma_phys_to_virt(dev.dma, data_phys, u64(data_len)); buf_ok {
 			dst := ([^]u8)(buf_virt)
-			n := min(int(data_len), len(dev.device_descriptor))
-			for j in 0 ..< n {
-				dst[j] = dev.device_descriptor[j]
+			desc_type := u8((setup_word >> 24) & 0xFF)
+			if desc_type == u8(usb.Descriptor_Type.Configuration) {
+				n := min(int(data_len), len(dev.config_descriptor))
+				for j in 0 ..< n {
+					dst[j] = dev.config_descriptor[j]
+				}
+			} else {
+				n := min(int(data_len), len(dev.device_descriptor))
+				for j in 0 ..< n {
+					dst[j] = dev.device_descriptor[j]
+				}
 			}
 		}
 	}
@@ -195,6 +221,50 @@ fake_process_ep0_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id
 			control   = (u32(Trb_Type.Transfer_Event) << 10) | (u32(slot_id) << 24) | (u32(usb.EP0_DCI) << 16),
 		})
 	}
+}
+
+@(private = "file")
+fake_process_intr_doorbell :: proc "contextless" (dev: ^Fake_Xhci_Device, slot_id: u8, dci: u8) {
+	if !dev.intr_report_armed {
+		return
+	}
+	managed_idx := int(slot_id) - 1
+	if managed_idx < 0 || managed_idx >= MAX_MANAGED_DEVICES {
+		return
+	}
+	intr_phys := dev.dma.phys + DMA_OFF_DEVICE_SLOTS + u64(managed_idx) * DMA_STRIDE_DEVICE_SLOT + DMA_SLOT_OFF_INTR_RING
+	intr_virt, ok := driver_harness.dma_phys_to_virt(dev.dma, intr_phys, u64(INTR_RING_TRBS) * size_of(Trb))
+	if !ok {
+		return
+	}
+	ring := ([^]Trb)(intr_virt)
+	last_trb: Trb
+	last_phys: u64
+	for i in u32(0) ..< INTR_RING_TRBS - 1 {
+		t := ring[i]
+		if t.control == 0 {
+			break
+		}
+		last_trb = t
+		last_phys = intr_phys + u64(i) * size_of(Trb)
+	}
+	if last_phys == 0 {
+		return
+	}
+	req_len := last_trb.status & 0x1FFFF
+	if buf_virt, buf_ok := driver_harness.dma_phys_to_virt(dev.dma, last_trb.parameter, u64(req_len)); buf_ok {
+		dst := ([^]u8)(buf_virt)
+		n := min(int(req_len), len(dev.intr_report))
+		for j in 0 ..< n {
+			dst[j] = dev.intr_report[j]
+		}
+	}
+	dev.intr_report_armed = false
+	fake_push_event(dev, Trb{
+		parameter = last_phys,
+		status    = u32(Completion_Code.Success) << 24,
+		control   = (u32(Trb_Type.Transfer_Event) << 10) | (u32(slot_id) << 24) | (u32(dci) << 16),
+	})
 }
 
 @(private = "file")
@@ -319,6 +389,8 @@ fake_write_32 :: proc "contextless" (user: rawptr, offset: u64, val: u32) {
 			fake_process_command_doorbell(dev)
 		} else if val == u32(usb.EP0_DCI) {
 			fake_process_ep0_doorbell(dev, slot_id)
+		} else if val >= 3 && (val & 1) == 1 {
+			fake_process_intr_doorbell(dev, slot_id, u8(val))
 		}
 	}
 }
@@ -397,13 +469,18 @@ xhci_bringup_enumeration_and_endpoint_isolation :: proc(t: ^testing.T) {
 	testing.expect(t, ctrl.initialized && ctrl.caps.context_size_64)
 	testing.expect_value(t, ctrl.dcbaa[0], dma.phys + DMA_OFF_SCRATCHPAD_ARRAY)
 
-	// Enumerates Port 1 -> Enable Slot -> Address Device -> GET_DESCRIPTOR(Device).
+	// Enumerates Port 1 -> Enable Slot -> Address Device -> Device + Configuration Descriptors.
 	count, enum_ref := enumerate_ports(&ctrl)
 	testing.expect_value(t, enum_ref, Xhci_Refusal.None)
 	testing.expect_value(t, count, u32(1))
 	testing.expect_value(t, ctrl.devices[0].slot_id, u8(1))
 	testing.expect_value(t, ctrl.devices[0].descriptor.vendor_id, u16(0x0627))
 	testing.expect_value(t, ctrl.devices[0].descriptor.product_id, u16(0x0001))
+	testing.expect_value(t, ctrl.devices[0].interface_class, u8(0x03))
+	testing.expect_value(t, ctrl.devices[0].interface_subclass, u8(0x01))
+	testing.expect_value(t, ctrl.devices[0].interface_protocol, u8(0x02))
+	testing.expect_value(t, ctrl.devices[0].endpoint_cnt, u8(1))
+	testing.expect_value(t, ctrl.devices[0].endpoints[0].dci, u8(3))
 
 	// Mint isolated per-USB-device endpoint grant and enforce slot/token border.
 	grant, mint_ref := usb.endpoint_grant_mint(&ctrl.endpoint_grants, &ctrl.devices[0])
@@ -419,6 +496,31 @@ xhci_bringup_enumeration_and_endpoint_isolation :: proc(t: ^testing.T) {
 	testing.expect_value(t, bad_slot, Xhci_Refusal.Endpoint_Access_Refused)
 	_, bad_tok := control_transfer_granted(&ctrl, grant.token + 99, 1, usb.setup_get_device_descriptor(), out_desc[:])
 	testing.expect_value(t, bad_tok, Xhci_Refusal.Endpoint_Access_Refused)
+
+	// Interrupt-IN configuration refuses ungranted DCI, OUT DCI, and cross-slot attempts.
+	testing.expect_value(t, configure_interrupt_in_granted(&ctrl, grant.token, 1, 5, 4, 10), Xhci_Refusal.Endpoint_Access_Refused)
+	testing.expect_value(t, configure_interrupt_in_granted(&ctrl, grant.token, 1, 2, 4, 10), Xhci_Refusal.Endpoint_Access_Refused)
+	testing.expect_value(t, configure_interrupt_in_granted(&ctrl, grant.token, 2, 3, 4, 10), Xhci_Refusal.Endpoint_Access_Refused)
+
+	// Arm a synthetic 4-byte mouse report and verify Interrupt-IN configure + non-blocking poll.
+	fake.intr_report = {0x01, 0x05, 0xFB, 0x01}
+	fake.intr_report_armed = true
+	testing.expect_value(t, configure_interrupt_in_granted(&ctrl, grant.token, 1, 3, 4, 10), Xhci_Refusal.None)
+
+	report_buf: [8]u8
+	got_intr, intr_ready, intr_ref := poll_interrupt_in_granted(&ctrl, grant.token, 1, 3, report_buf[:])
+	testing.expect_value(t, intr_ref, Xhci_Refusal.None)
+	testing.expect(t, intr_ready)
+	testing.expect_value(t, got_intr, u32(4))
+	testing.expect_value(t, report_buf[0], u8(0x01))
+	testing.expect_value(t, report_buf[1], u8(0x05))
+	testing.expect_value(t, report_buf[2], u8(0xFB))
+	testing.expect_value(t, report_buf[3], u8(0x01))
+
+	// Subsequent poll with no new report returns non-blocking ready == false.
+	got_idle, idle_ready, idle_ref := poll_interrupt_in_granted(&ctrl, grant.token, 1, 3, report_buf[:])
+	testing.expect_value(t, idle_ref, Xhci_Refusal.None)
+	testing.expect(t, !idle_ready && got_idle == 0)
 
 	controller_stop(&ctrl)
 	testing.expect(t, !ctrl.initialized && ctrl.endpoint_grants.count == 0)

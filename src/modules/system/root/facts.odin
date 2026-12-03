@@ -315,6 +315,16 @@ Usb_Xhci_Driver_Failed :: struct {
 	function: u64,
 }
 
+// The least-privilege USB HID class device service started over modus:contract/usb.
+@(log_fact = "root: started usb_hid over modus:contract/usb")
+Usb_Hid_Service_Started :: struct {}
+
+// The USB HID class device service could not start.
+@(log_fact = "root: usb_hid failed to start with {status}")
+Usb_Hid_Service_Failed :: struct {
+	status: call_outcome.Call_Outcome,
+}
+
 // Hard IOMMU gate refused a disk or third-party device service because no active
 // hardware IOMMU unit covers the device's IOMMU group.
 @(log_fact = "root: refused disk device service {service} at PCI bus {bus} device {device}: no active IOMMU coverage")
