@@ -4,7 +4,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 ## Now
 
-- **A resize of the window during the boot.** A change of the size of the display while the system starts does not stop the start.
 - **A pass over every window of the desktop.** Each window is used as a principal uses it, and each defect becomes an entry of this file, so a release shows no defect that a first user finds in ten minutes.
 - **Windows of the system built from the interface library.** Settings, inspect, monitor, manual, unlock and remote use the widgets of the interface library: text fields, tables that scroll and sort, copy, and no demonstration data in a tool of the system.
 
@@ -21,7 +20,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 - **User-space hardware driver system for `house-desktop`.** Add USB class device services over `modus:contract/usb` and Stage 3 RTX 4070 SUPER display/GPU and MT7927 Wi-Fi via native port or IOMMU driver domain. [Design](src/md/features/device_services.md)
 - **Exact causes in each refusal.** The guest builder, the SQLite adapter, `c_builder`, the TPM flush, the entropy ring border, the block device faults and the partial switches of the contract packages report the cause that happened, and a failed write leaves no part of an object.
 - **Lex input under the fuzzer, with places in each refusal.** Fuzz targets read Lex lines, declaration bundles and outputs, and each refusal names its file, its line and its column.
-- **Small defects of the desktop.** Fixed windows hide maximize, the protected field hides its text, the powerbox picker has a bound, the menus show titles, notifications can be dismissed, and the names in settings are complete words.
 - **The bootstrap seed and the stages of stage0 as modules.** The module `hex0`, a commented hexadecimal file that a reader checks byte by byte, builds itself, then `hex1`, `hex2`, `M1` and M2-Planet as modules of modus, each with its fixed point and the texts of the reference run on the host, so the trust root of modus is a seed that runs on modus and no guest Linux. [Design](src/md/features/bootstrap.md)
 - **`chibicc` from the seed.** `mes` and `mescc`, built by M2-Planet, build `chibicc` and the stage assembler as modules, and that `chibicc` gives the same stage 1 as the `chibicc` that clang built, so the C compiler of modus no longer rests on clang. [Design](src/md/features/bootstrap.md)
 - **A native compiler for the Odin of the system.** A compiler in C of the language that the sources of `src` use, with a backend of its own for x86-64, builds each module into the text of `assemble`, and the image that it builds passes the machine tests, so LLVM and C++ leave the trusted path and become an optimised build. [Design](src/md/features/bootstrap.md)

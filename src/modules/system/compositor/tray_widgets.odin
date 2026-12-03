@@ -20,6 +20,8 @@ tray_state: bar.Tray_State
 // The notifications that the desktop showed, the newest first: the dot of
 // the bell and the notification center read it.
 notification_history: bar.Notification_History
+// 1-based hovered dismiss button row in notification center (0 = none).
+notification_history_dismiss_hovered: int
 
 // The shadow of a card of the bar, as menu_card_records draws it.
 TRAY_CARD_SHADOW :: 3
@@ -112,6 +114,16 @@ tray_widgets_pointer_move :: proc "contextless" (x, y: int) {
 	if button_changed {
 		damage_bar()
 	}
+	next_dismiss := 0
+	if tray_state.open == .Notifications {
+		if row := bar.notification_row_dismiss_hit(bar_layout, desktop_width, notification_history.count, x, y); row >= 0 {
+			next_dismiss = row + 1
+		}
+	}
+	if next_dismiss != notification_history_dismiss_hovered {
+		notification_history_dismiss_hovered = next_dismiss
+		part_changed = true
+	}
 	if part_changed {
 		tray_card_damage(tray_state.open)
 	}
@@ -120,6 +132,16 @@ tray_widgets_pointer_move :: proc "contextless" (x, y: int) {
 // tray_widgets_press takes a press of the left button. It reports whether
 // the tray widgets took it: then nothing under it receives it.
 tray_widgets_press :: proc "contextless" (x, y: int) -> bool {
+	if tray_state.open == .Notifications {
+		if row := bar.notification_row_dismiss_hit(bar_layout, desktop_width, notification_history.count, x, y); row >= 0 {
+			if bar.notification_history_remove(&notification_history, row) {
+				notification_history_dismiss_hovered = 0
+				damage_bar()
+				tray_card_damage(.Notifications)
+			}
+			return true
+		}
+	}
 	before := tray_state.open
 	press := bar.tray_press(&tray_state, bar_layout, desktop_width, notification_history.count, x, y)
 	switch press.kind {
@@ -380,9 +402,18 @@ notification_center_records :: proc "contextless" (table: ^interface.Draw_Table,
 		time_width := interface.text_measured_width(table, interface.FONT_CAPTION_CELLS, time)
 		text_x := row_x + bar.PADDING
 		right := row_x + row_width - bar.PADDING
-		title := interface.text_fit(table, interface.FONT_INTERFACE, bar.notification_title(record), right - time_width - bar.PADDING - text_x)
+		time_right := right
+		if dismiss_box, dismiss_ok := bar.notification_row_dismiss_button(bar_layout, desktop_width, count, index); dismiss_ok {
+			dismiss_hot := notification_history_dismiss_hovered == index + 1
+			if dismiss_hot {
+				interface.draw_vertical_gradient(table, dismiss_box.x, dismiss_box.y, dismiss_box.width, dismiss_box.height, graphics.colors.stop_process, graphics.shade(graphics.colors.stop_process, 86))
+			}
+			interface.draw_character(table, dismiss_box.x + (dismiss_box.width - graphics.CELL_WIDTH) / 2, dismiss_box.y + (dismiss_box.height - graphics.CELL_HEIGHT) / 2, 'x', dismiss_hot ? graphics.COLOR_WHITE : graphics.colors.dim)
+			time_right = dismiss_box.x - 6
+		}
+		title := interface.text_fit(table, interface.FONT_INTERFACE, bar.notification_title(record), max(0, time_right - time_width - bar.PADDING - text_x))
 		interface.draw_text(table, text_x, row_y + 8, title, graphics.colors.text_strong, interface.FONT_INTERFACE)
-		interface.draw_text_right(table, right, interface.text_top_on_baseline(table, interface.FONT_INTERFACE, row_y + 8, interface.FONT_CAPTION_CELLS), time, graphics.colors.dim, interface.FONT_CAPTION_CELLS)
+		interface.draw_text_right(table, time_right, interface.text_top_on_baseline(table, interface.FONT_INTERFACE, row_y + 8, interface.FONT_CAPTION_CELLS), time, graphics.colors.dim, interface.FONT_CAPTION_CELLS)
 		if body := bar.notification_body(record); body != "" {
 			interface.draw_text(table, text_x, row_y + 28, interface.text_fit(table, interface.FONT_INTERFACE, body, right - text_x), graphics.colors.dim, interface.FONT_INTERFACE)
 		}

@@ -7,6 +7,7 @@ package compositor
 
 import "base:intrinsics"
 import "internal:compositor/bar"
+import "modus:contract/enum_word"
 import "modus:contract/powerbox"
 import "modus:contract/ring"
 import "modus:system"
@@ -15,22 +16,13 @@ picker_ring: ring.Ring
 picker_region: []u8
 picker_next_tag: u32
 
-// What the picker waits for, or shows.
-Picker_Stage :: enum u8 {
-	None,
-	Opening, // The Open waits for the list of the powerbox.
-	Ready, // A page shows.
-	Paging, // A Page waits; the page of before still shows.
-	Picking, // A Pick waits: the prompt closes at its answer.
-	No_List, // The powerbox gave no list, or no powerbox runs.
-}
-
 Picker_Client :: struct {
-	stage:        Picker_Stage,
-	tag:          u32, // Of the command that waits.
-	serial:       u64, // The dialog of the powerbox.
-	page:         powerbox.Picker_Page, // The copy of the page that shows, checked at its border.
-	chosen:       [powerbox.MAX_NAME_BYTES]u8,
+	stage:         bar.Picker_Stage,
+	tag:           u32, // Of the command that waits.
+	deadline:      u64, // Hang bound of the command that waits.
+	serial:        u64, // The dialog of the powerbox.
+	page:          powerbox.Picker_Page, // The copy of the page that shows, checked at its border.
+	chosen:        [powerbox.MAX_NAME_BYTES]u8,
 	chosen_length: int,
 }
 
@@ -80,8 +72,11 @@ powerbox_picker_open :: proc "contextless" (principal: u64) {
 	picker = {}
 	// With every place of the set taken, an Open that the principal left
 	// could not be kept: its dialog of the powerbox would stay open.
-	picker.stage = !bar.abandoned_tags_full(&picker_abandoned_tags) && picker_send(.Open, {0 = principal}) ? .Opening : .No_List
-	if picker.stage == .No_List {
+	if !bar.abandoned_tags_full(&picker_abandoned_tags) && picker_send(.Open, {0 = principal}) {
+		picker.stage = .Opening
+		picker.deadline = bar.picker_deadline_of(system.time(), system.ANSWER_BOUND_MILLISECONDS)
+	} else {
+		picker.stage = .No_List
 		system.log_fact(.Warning, Store_Picker_No_List{})
 	}
 }
@@ -117,6 +112,7 @@ powerbox_picker_show :: proc "contextless" (first, rows: int) {
 	intrinsics.mem_copy_non_overlapping(&picker_region[powerbox.PICKER_REGION_REQUEST_OFFSET], &request, size_of(powerbox.Picker_Page_Request))
 	if picker_send(.Page, {0 = picker.serial}) {
 		picker.stage = .Paging
+		picker.deadline = bar.picker_deadline_of(system.time(), system.ANSWER_BOUND_MILLISECONDS)
 	}
 }
 
@@ -136,6 +132,7 @@ powerbox_picker_pick :: proc "contextless" (list_index: int) -> bool {
 		}
 		picker.chosen_length = copy(picker.chosen[:], candidate.name_bytes[:candidate.name_length])
 		picker.stage = .Picking
+		picker.deadline = bar.picker_deadline_of(system.time(), system.ANSWER_BOUND_MILLISECONDS)
 		return true
 	}
 	return false
@@ -152,82 +149,95 @@ powerbox_picker_close :: proc "contextless" () {
 	picker = {}
 }
 
-// powerbox_picker_step reads the answers of the powerbox. A page is
-// copied once out of the region and checked before it shows. An answer
-// with the tag of no command that waits is dropped.
-powerbox_picker_step :: proc "contextless" () {
-	if picker_ring.head == nil {
-		return
+// powerbox_picker_step reads the answers of the powerbox and enforces the
+// hang bound on any waiting Open, Page, or Pick request. A page is copied once
+// out of the region and checked before it shows. An answer with the tag of no
+// command that waits is dropped.
+powerbox_picker_step :: proc "contextless" (now: u64) {
+	if picker_ring.head != nil {
+		for _ in 0 ..< system.records_of_turn(&picker_ring.completions) {
+			record := system.receive(&picker_ring.completions) or_break
+			if bar.abandoned_tags_take(&picker_abandoned_tags, record.tag) {
+				// values[1] is the serial of the dialog of an Open that was
+				// answered; an Open with no list made no dialog.
+				if record.kind == u32(powerbox.Picker_Ring_Status.Ok) && record.values[1] != 0 {
+					// The answer of that Close names no command that waits:
+					// the picker of now keeps its own tag.
+					saved := picker
+					picker_send(.Close, {0 = record.values[1]})
+					picker = saved
+				}
+				continue
+			}
+			if record.tag != picker.tag || !bar.picker_stage_waits(picker.stage) {
+				continue
+			}
+			status, known := enum_member_of_picker_status(record.kind)
+			ok := known && status == .Ok
+			switch picker.stage {
+			case .None, .Ready, .No_List:
+			case .Opening, .Paging:
+				if !ok {
+					system.log_fact(.Warning, Store_Picker_No_List{})
+					picker.stage = .No_List
+					break
+				}
+				page: powerbox.Picker_Page
+				intrinsics.mem_copy_non_overlapping(&page, &picker_region[powerbox.PICKER_REGION_PAGE_OFFSET], size_of(powerbox.Picker_Page))
+				refusal, _ := powerbox.picker_page_validate(&page)
+				if refusal != .None || page.dialog_serial != record.values[1] || (picker.stage == .Paging && page.dialog_serial != picker.serial) {
+					picker.stage = .No_List
+					break
+				}
+				if picker.stage == .Opening {
+					system.log_fact(.Info, Store_Picker_Listed{stores = u64(page.total)})
+				}
+				picker.page = page
+				picker.serial = page.dialog_serial
+				picker.stage = .Ready
+			case .Picking:
+				powerbox_prompt_picked(ok, string(picker.chosen[:picker.chosen_length]))
+				picker = {}
+			}
+			damage_whole_screen()
+		}
 	}
-	for {
-		record := system.receive(&picker_ring.completions) or_break
-		if bar.abandoned_tags_take(&picker_abandoned_tags, record.tag) {
-			// values[1] is the serial of the dialog of an Open that was
-			// answered; an Open with no list made no dialog.
-			if record.kind == u32(powerbox.Picker_Ring_Status.Ok) && record.values[1] != 0 {
-				// The answer of that Close names no command that waits:
-				// the picker of now keeps its own tag.
-				saved := picker
-				picker_send(.Close, {0 = record.values[1]})
-				picker = saved
-			}
-			continue
+	switch bar.picker_timeout_action(picker.stage, now, picker.deadline) {
+	case .None:
+	case .Abandon_Open:
+		bar.abandoned_tags_add(&picker_abandoned_tags, picker.tag)
+		picker.stage = .No_List
+		system.log_fact(.Warning, Store_Picker_No_List{})
+		damage_whole_screen()
+	case .Cancel_Page:
+		if picker.serial != 0 {
+			_ = picker_send(.Close, {0 = picker.serial})
+			picker.serial = 0
 		}
-		if record.tag != picker.tag || picker.stage == .None || picker.stage == .Ready || picker.stage == .No_List {
-			continue
+		picker.stage = .No_List
+		system.log_fact(.Warning, Store_Picker_No_List{})
+		damage_whole_screen()
+	case .Refuse_Pick:
+		if picker.serial != 0 {
+			_ = picker_send(.Close, {0 = picker.serial})
 		}
-		status, known := enum_member_of_picker_status(record.kind)
-		ok := known && status == .Ok
-		switch picker.stage {
-		case .None, .Ready, .No_List:
-		case .Opening, .Paging:
-			if !ok {
-				system.log_fact(.Warning, Store_Picker_No_List{})
-				picker.stage = .No_List
-				break
-			}
-			page: powerbox.Picker_Page
-			intrinsics.mem_copy_non_overlapping(&page, &picker_region[powerbox.PICKER_REGION_PAGE_OFFSET], size_of(powerbox.Picker_Page))
-			refusal, _ := powerbox.picker_page_validate(&page)
-			if refusal != .None || page.dialog_serial != record.values[1] || (picker.stage == .Paging && page.dialog_serial != picker.serial) {
-				picker.stage = .No_List
-				break
-			}
-			if picker.stage == .Opening {
-				system.log_fact(.Info, Store_Picker_Listed{stores = u64(page.total)})
-			}
-			picker.page = page
-			picker.serial = page.dialog_serial
-			picker.stage = .Ready
-		case .Picking:
-			powerbox_prompt_picked(ok, string(picker.chosen[:picker.chosen_length]))
-			picker = {}
-		}
+		powerbox_prompt_picked(false, "")
+		picker = {}
 		damage_whole_screen()
 	}
 }
 
 @(private = "file")
 enum_member_of_picker_status :: proc "contextless" (word: u32) -> (status: powerbox.Picker_Ring_Status, ok: bool) {
-	switch word {
-	case u32(powerbox.Picker_Ring_Status.Ok):
-		return .Ok, true
-	case u32(powerbox.Picker_Ring_Status.Refused):
-		return .Refused, true
-	case u32(powerbox.Picker_Ring_Status.Bad_Command):
-		return .Bad_Command, true
-	case u32(powerbox.Picker_Ring_Status.Busy):
-		return .Busy, true
-	case u32(powerbox.Picker_Ring_Status.No_List):
-		return .No_List, true
-	}
-	return .Refused, false
+	return enum_word.member_of_word(powerbox.Picker_Ring_Status, u64(word))
 }
 
-// powerbox_picker_wait adds the answers of the powerbox to the wait.
-powerbox_picker_wait :: proc "contextless" (wait: ^system.Wait) {
+// powerbox_picker_wait adds the answers of the powerbox to the wait and bounds
+// the loop deadline while an Open, Page, or Pick request is in flight.
+powerbox_picker_wait :: proc "contextless" (wait: ^system.Wait, deadline: u64) -> u64 {
 	if picker_ring.head != nil {
 		system.wait_records(wait, &picker_ring.completions)
 	}
+	return bar.picker_wait_deadline(picker.stage, picker.deadline, deadline)
 }
 

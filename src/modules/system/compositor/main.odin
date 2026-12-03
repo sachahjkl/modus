@@ -879,24 +879,21 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	red_first = ctx.values[VALUE_FORMAT] == FORMAT_RED_FIRST
 	// The frame and the background have the size of the screen, and the
 	// budget is counted at the reference screen: a firmware that kept a
-	// larger mode gives a screen that the budget cannot pay. The line names
-	// both amounts, and the compositor stops with its code, so the root
-	// service runs on with no desktop.
-	canvas_pages := (u64(width) * u64(height) * size_of(graphics.Color) + system.PAGE_SIZE - 1) / system.PAGE_SIZE
-	needed_pages: u64 = 2 * canvas_pages
-	if ctx.handles[GRANT_GPU_RING] != 0 {
-		needed_pages += canvas_pages + 1 // The screen memory of the scanout and its present list.
-	}
+	// larger mode gives a screen that the budget cannot pay. Only the
+	// mandatory frame + background pages stop the start; optional virtual GPU
+	// scanout allocates after them and falls back to framebuffer pages when
+	// budget headroom is tight (such as a larger screen mode during boot).
+	mandatory_pages, _, startup_ok := bar.compositor_startup_pages_needed(width, height)
 	budget_left, budget_status := system.budget_read()
-	if budget_status != .Succeeded || budget_left.pages < needed_pages {
-		system.log_fact(.Info, Screen_Past_Budget{width = u64(width), height = u64(height), needed_pages = needed_pages, budget_pages = u64(budget_left.pages)})
+	if !startup_ok || budget_status != .Succeeded || budget_left.pages < mandatory_pages {
+		system.log_fact(.Info, Screen_Past_Budget{width = u64(width), height = u64(height), needed_pages = mandatory_pages, budget_pages = u64(budget_left.pages)})
 		system.stop(.Failed)
 	}
 	frame, frame_memory_handle = canvas_create_with_handle(width, height)
+	background, background_memory_handle = canvas_create_with_handle(width, height)
 	if !screen_of_memory {
 		gpu_scanout_open(ctx, width, height) // gpu_scanout.odin
 	}
-	background, background_memory_handle = canvas_create_with_handle(width, height)
 	if screen_of_memory {
 		system.log_fact(.Info, Screen_Of_Memory_Started{width = u64(width), height = u64(height)})
 	}
@@ -969,15 +966,15 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 				system.wait_records(&wait, &client.ring.commands)
 			}
 		}
-		powerbox_picker_step() // powerbox_picker.odin
+		powerbox_picker_step(system.time()) // powerbox_picker.odin
 		plan_difference_memory_step() // powerbox_dialog.odin
-		powerbox_picker_wait(&wait)
 		plan_difference_reading_wait(&wait) // powerbox_dialog.odin
 		window_events_wait(&wait) // window_events.odin
 		// Pace frames by display readiness (src/md/infrastructure/whole_frame.md):
 		// draw immediately when damaged unless a VirtIO-GPU scanout present is in flight.
 		draw_ready := damage_count > 0 && !(gpu_attached && gpu_in_flight)
 		deadline := draw_ready ? u64(0) : next_second_of_bar(system.time())
+		deadline = powerbox_picker_wait(&wait, deadline) // powerbox_picker.odin
 		if wake := pointer_wake(); wake != 0 {
 			deadline = min(deadline, wake) // An animated pointer shape shows.
 		}
@@ -994,6 +991,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 			deadline = 0
 		}
 		now := system.wait_end(&wait, deadline)
+		powerbox_picker_step(now) // powerbox_picker.odin
 		gpu_scanout_poll(now)
 		display_choices_step()
 		desktop_features_tick(now) // desktop_features.odin
@@ -1854,6 +1852,7 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	desktop_magnifier_track(i32(pointer_x), i32(pointer_y))
 	capture_popover_pointer_move(pointer_x, pointer_y)
 	tray_widgets_pointer_move(pointer_x, pointer_y) // tray_widgets.odin
+	desktop_notifications_pointer_move(pointer_x, pointer_y) // desktop_features.odin
 	desktop_taskbar_pointer_move(pointer_x, pointer_y)
 	if hovered := bar.button_at(bar_layout, pointer_x, pointer_y); hovered != bar_button_hovered {
 		bar_button_hovered = hovered
@@ -1938,6 +1937,9 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 		if tray_widgets_press(pointer_x, pointer_y) { // tray_widgets.odin
 			return
 		}
+		if desktop_notifications_press(pointer_x, pointer_y) { // desktop_features.odin
+			return
+		}
 		was_open := menu_open
 		if menu_open != .None && menu_choice_do(false) { // start_menu.odin
 			return // A press on a grant row keeps the menu open, and reaches nothing under it.
@@ -1987,10 +1989,12 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 			raise(position)
 			if !csd {
 				if pointer_y < client.y + TITLE_HEIGHT {
-					title_double_press = last_title_press
-					if bar.double_press_take(&title_double_press, system.time(), pointer_x, pointer_y, client_index) {
-						_ = desktop_toggle_maximize(client)
-						return
+					if client.resizable || client.maximized {
+						title_double_press = last_title_press
+						if bar.double_press_take(&title_double_press, system.time(), pointer_x, pointer_y, client_index) {
+							_ = desktop_toggle_maximize(client)
+							return
+						}
 					}
 					dragging = client_index
 					drag_x, drag_y = pointer_x - client.x, pointer_y - client.y
@@ -2022,34 +2026,15 @@ pointer_moved :: proc "contextless" (motion_x, motion_y: int, new_buttons: u32, 
 	}
 }
 
-// Title_Button names the server-side titlebar action buttons.
-Title_Button :: enum u8 {
-	None,
-	Minimize,
-	Maximize,
-	Close,
-}
-
 // title_button_at returns which visible titlebar button holds (px, py), matching
-// the exact geometry and narrow-window visibility rules of frame_records.
-title_button_at :: proc "contextless" (client: ^Client, px, py: int) -> Title_Button {
+// the exact geometry and fixed/narrow-window visibility rules of frame_records.
+title_button_at :: proc "contextless" (client: ^Client, px, py: int) -> bar.Title_Button {
 	if client == nil || client.decoration == .Client {
 		return .None
 	}
 	outer_width, _ := window_outer_size(client)
-	close_x := client.x + outer_width - BORDER - CLOSE_SIZE
-	max_x := close_x - TITLE_CTRL_PITCH
-	min_x := max_x - TITLE_CTRL_PITCH
-	if inside(px, py, close_x, client.y, CLOSE_SIZE, TITLE_HEIGHT) {
-		return .Close
-	}
-	if max_x > client.x + TITLE_CTRL_MIN_LEFT && inside(px, py, max_x, client.y, TITLE_CTRL_PITCH, TITLE_HEIGHT) {
-		return .Maximize
-	}
-	if min_x > client.x + TITLE_CTRL_MIN_LEFT && inside(px, py, min_x, client.y, TITLE_CTRL_PITCH, TITLE_HEIGHT) {
-		return .Minimize
-	}
-	return .None
+	buttons := bar.title_buttons_layout(client.x, outer_width, BORDER, CLOSE_SIZE, TITLE_CTRL_PITCH, TITLE_CTRL_MIN_LEFT, TITLE_TEXT_X, client.resizable, client.maximized)
+	return bar.title_button_hit(buttons, client.y, TITLE_HEIGHT, CLOSE_SIZE, TITLE_CTRL_PITCH, px, py)
 }
 
 // window_outer_size gives the size of a window with its frame: the surface
@@ -2103,6 +2088,9 @@ pointer_leaves_front :: proc "contextless" () {
 
 // draw draws again each damage rectangle, then copies it to the screen.
 draw :: proc "contextless" (now: u64) {
+	if frame.pixels == nil || background.pixels == nil || screen.width <= 0 || screen.height <= 0 {
+		return
+	}
 	start := system.nanoseconds()
 	quality_frame_start() // quality_measures.odin
 	capture_before_frame() // capture.odin: before the frame takes its areas.
@@ -2300,11 +2288,11 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 	interface.draw_rectangle(table, left_part.left, left_part.top, left_part.right - left_part.left, left_part.bottom - left_part.top, start)
 	interface.draw_rectangle(table, right_part.left, right_part.top, right_part.right - right_part.left, right_part.bottom - right_part.top, end)
 	// The icon of the module, then the title: a name, cut in its font to
-	// the room before minimize/maximize/close.
+	// the room before visible titlebar controls. Fixed windows hide Maximize.
 	icon_color := focus ? graphics.COLOR_WHITE : graphics.colors.dim
 	bar.icon_records(table, x + TITLE_ICON_X, y + (TITLE_HEIGHT - bar.ICON_SIZE) / 2, client.icon, icon_color, focus ? graphics.shade(graphics.colors.title, 170) : graphics.colors.dim)
-	title_room := max(24, outer_width - CLOSE_SIZE - 2 * 28 - 20 - (TITLE_TEXT_X - 8))
-	title := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(client.title[:]), title_room)
+	buttons := bar.title_buttons_layout(x, outer_width, BORDER, CLOSE_SIZE, TITLE_CTRL_PITCH, TITLE_CTRL_MIN_LEFT, TITLE_TEXT_X, client.resizable, client.maximized)
+	title := interface.text_fit(table, interface.FONT_INTERFACE, system.name_of(client.title[:]), buttons.title_room)
 	interface.draw_text(table, x + TITLE_TEXT_X, y + 4, title, focus ? graphics.COLOR_WHITE : graphics.colors.dim, interface.FONT_INTERFACE)
 	base := graphics.Color(graphics.colors.stop_process_quiet)
 	cross_color := graphics.Color(graphics.colors.stop_process_quiet_mark)
@@ -2312,24 +2300,21 @@ frame_records :: proc "contextless" (table: ^interface.Draw_Table, client: ^Clie
 		base = pointer_over ? graphics.colors.stop_process_pointer_over : graphics.colors.stop_process
 		cross_color = graphics.COLOR_WHITE
 	}
-	close_x := x + outer_width - BORDER - CLOSE_SIZE
-	CTRL_PITCH :: 28
-	max_x := close_x - CTRL_PITCH
-	min_x := max_x - CTRL_PITCH
+	close_x := buttons.close_x
 	ctrl_mark := focus ? graphics.COLOR_WHITE : graphics.colors.dim
 	// Minimize button: flush on the title gradient (Kernel theme), crisp 1px bar, subtle hover highlight.
-	if min_x > x + 40 {
-		if inside(pointer_x, pointer_y, min_x, y, CTRL_PITCH, TITLE_HEIGHT) {
-			interface.draw_vertical_gradient(table, min_x, y + 1, CTRL_PITCH, TITLE_HEIGHT - 1, graphics.shade(end, 132), graphics.shade(end, 108))
+	if buttons.has_minimize {
+		if inside(pointer_x, pointer_y, buttons.minimize_x, y, TITLE_CTRL_PITCH, TITLE_HEIGHT) {
+			interface.draw_vertical_gradient(table, buttons.minimize_x, y + 1, TITLE_CTRL_PITCH, TITLE_HEIGHT - 1, graphics.shade(end, 132), graphics.shade(end, 108))
 		}
-		interface.draw_rectangle(table, min_x + (CTRL_PITCH - 9) / 2, y + TITLE_HEIGHT - 9, 9, 1, ctrl_mark)
+		interface.draw_rectangle(table, buttons.minimize_x + (TITLE_CTRL_PITCH - 9) / 2, y + TITLE_HEIGHT - 9, 9, 1, ctrl_mark)
 	}
-	// Maximize / Restore button: flush on the title gradient, crisp 1px 8x8 frame with 2px top header bar.
-	if max_x > x + 40 {
-		if inside(pointer_x, pointer_y, max_x, y, CTRL_PITCH, TITLE_HEIGHT) {
-			interface.draw_vertical_gradient(table, max_x, y + 1, CTRL_PITCH, TITLE_HEIGHT - 1, graphics.shade(end, 132), graphics.shade(end, 108))
+	// Maximize / Restore button: shown only for resizable or currently maximized windows.
+	if buttons.has_maximize {
+		if inside(pointer_x, pointer_y, buttons.maximize_x, y, TITLE_CTRL_PITCH, TITLE_HEIGHT) {
+			interface.draw_vertical_gradient(table, buttons.maximize_x, y + 1, TITLE_CTRL_PITCH, TITLE_HEIGHT - 1, graphics.shade(end, 132), graphics.shade(end, 108))
 		}
-		mx := max_x + (CTRL_PITCH - 9) / 2
+		mx := buttons.maximize_x + (TITLE_CTRL_PITCH - 9) / 2
 		my := y + (TITLE_HEIGHT - 8) / 2
 		if client.maximized {
 			// The restore: a second window behind the first, of which

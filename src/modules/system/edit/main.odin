@@ -256,7 +256,7 @@ edit_ctx_menu_open :: proc "contextless" (x, y, w, h: int) {
 		items[n] = {id = u32(Edit_Menu_Action.Format_Lex), label = "Format Lex", shortcut = "Ctrl+Shift+F"}; n += 1
 	}
 	items[n] = {id = u32(Edit_Menu_Action.Open_Palette), label = "Command palette", shortcut = "Ctrl+K", separator_before = true}; n += 1
-	interface.context_menu_open_compact(&edit_ctx_menu, x, y, w, h, items[:n])
+	interface.context_menu_open_compact(&edit_ctx_menu, x, y, w, h, items[:n], "Edit")
 }
 
 edit_palette_open :: proc "contextless" (h: int) {

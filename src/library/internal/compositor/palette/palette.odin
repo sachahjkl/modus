@@ -438,7 +438,9 @@ list_collect :: proc "contextless" (list: ^List, uses: Uses, process_names: []st
 		if window.resizable {
 			entry_add(list, uses, {kind = .Resize_Window, mark = .Has_Focus, number = window.number}, RESIZE_WINDOW_NAME, "")
 		}
-		entry_add(list, uses, {kind = .Maximize_Window, mark = .Has_Focus, number = window.number}, window.maximized ? RESTORE_WINDOW_NAME : MAXIMIZE_WINDOW_NAME, "")
+		if window.resizable || window.maximized {
+			entry_add(list, uses, {kind = .Maximize_Window, mark = .Has_Focus, number = window.number}, window.maximized ? RESTORE_WINDOW_NAME : MAXIMIZE_WINDOW_NAME, "")
+		}
 		break
 	}
 	for window in windows {

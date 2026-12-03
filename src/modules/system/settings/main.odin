@@ -118,26 +118,26 @@ SIDEBAR_MIN_WIDTH :: 580 // Below this width, navigation collapses to a compact 
 SIDEBAR_WIDTH :: 176
 SIDEBAR_SEARCH_HEIGHT :: 26
 SIDEBAR_ROW_HEIGHT :: 28
-COMPACT_NAV_HEIGHT :: 30
+COMPACT_NAVIGATION_HEIGHT :: 30
 STATUS_FOOTER_HEIGHT :: 24
 STATUS_RIGHT_CLEARANCE :: 22 // 11 px resize grip + 2 px border + 9 px margin.
 SEGMENTED_HEIGHT :: 28
 
 // Closed set of navigation categories in the settings sidebar / compact tab bar.
-Nav_Category :: enum u8 {
-	All,
-	Display,
-	Pointer,
-	Keyboard,
-	Region_And_Language,
-	Modules,
+Navigation_Category :: enum u8 {
+	All                 = 0,
+	Display             = 1,
+	Pointer             = 2,
+	Keyboard            = 3,
+	Region_And_Language = 4,
+	Modules             = 5,
 }
 
 @(rodata)
-nav_categories := [len(Nav_Category)]Nav_Category{.All, .Display, .Pointer, .Keyboard, .Region_And_Language, .Modules}
+navigation_categories := [len(Navigation_Category)]Navigation_Category{.All, .Display, .Pointer, .Keyboard, .Region_And_Language, .Modules}
 
 @(rodata)
-nav_category_labels := [Nav_Category]string {
+navigation_category_labels := [Navigation_Category]string {
 	.All                 = "All",
 	.Display             = "Display",
 	.Pointer             = "Pointer",
@@ -147,41 +147,41 @@ nav_category_labels := [Nav_Category]string {
 }
 
 @(rodata)
-nav_sidebar_labels := [Nav_Category]string {
+navigation_sidebar_labels := [Navigation_Category]string {
 	.All                 = "All settings",
 	.Display             = "Display",
 	.Pointer             = "Pointer",
 	.Keyboard            = "Keyboard",
-	.Region_And_Language = "Region & language",
+	.Region_And_Language = "Region and language",
 	.Modules             = "Modules",
 }
 
 // Closed set of actions in the settings right-click menu and Ctrl+K palette.
 Settings_Menu_Action :: enum u32 {
-	None             = 0,
-	Cat_All          = 1,
-	Cat_Display      = 2,
-	Cat_Pointer      = 3,
-	Cat_Keyboard     = 4,
-	Cat_Region       = 5,
-	Cat_Modules      = 6,
-	Clear_Search     = 7,
-	Appearance_Auto  = 8,
-	Appearance_Dark  = 9,
-	Appearance_Light = 10,
-	Font_Vector      = 11,
-	Font_Spleen      = 12,
-	Scale_100        = 13,
-	Scale_125        = 14,
-	Scale_150        = 15,
-	Scale_200        = 16,
-	Open_Palette     = 17,
+	None              = 0,
+	Category_All      = 1,
+	Category_Display  = 2,
+	Category_Pointer  = 3,
+	Category_Keyboard = 4,
+	Category_Region   = 5,
+	Category_Modules  = 6,
+	Clear_Search      = 7,
+	Appearance_Auto   = 8,
+	Appearance_Dark   = 9,
+	Appearance_Light  = 10,
+	Font_Vector       = 11,
+	Font_Spleen       = 12,
+	Scale_100         = 13,
+	Scale_125         = 14,
+	Scale_150         = 15,
+	Scale_200         = 16,
+	Open_Palette      = 17,
 }
 
-nav_category: Nav_Category = .All
-search_buf: [32]u8 // Plan value: covers multi-word setting filter queries.
-search_len: int
-settings_ctx_menu: interface.Context_Menu_State
+navigation_category: Navigation_Category = .All
+search_buffer: [32]u8 // Plan value: covers multi-word setting filter queries.
+search_length: int
+settings_context_menu: interface.Context_Menu_State
 settings_palette: interface.Command_Palette_State
 palette_pill_area: interface.Area
 
@@ -1190,7 +1190,7 @@ setting_texts := [settings.Setting]Setting_Text {
 	.Subpixel_Order  = {"Color stripes", "The order of the color stripes of the screen: text is sharper when it matches.", {"RGB", "BGR", "None (gray)", "", "", "", "", "", ""}},
 	.Pointer_Theme   = {"Pointer theme", "Posy when the boot image holds it; without it, both are the theme of the system.", {"Posy", "System", "", "", "", "", "", "", ""}},
 	.Grid_Fit        = {"Grid fit", "Puts the stems of the glyphs on whole pixels: sharper, and a little less exact.", {"On", "Off", "", "", "", "", "", "", ""}},
-	.Keyboard_Layout = {"Layout", "The characters of the keys. A change holds from the next key.", {"US (QWERTY)", "French (AZERTY)", "", "", "", "", "", "", ""}},
+	.Keyboard_Layout = {"Layout", "The characters of the keys. A change holds from the next key.", {"United States (QWERTY)", "French (AZERTY)", "", "", "", "", "", "", ""}},
 	.Appearance      = {"Appearance", "Auto is light from 07:00 to 19:00 of the local time, and dark at night.", {"Auto", "Dark", "Light", "", "", "", "", "", ""}},
 	.Scale           = {"Scale", "The size of each thing on the screen, from 100 % to 200 %. The whole desktop draws again at once.", {"100 %", "112.5 %", "125 %", "137.5 %", "150 %", "162.5 %", "175 %", "187.5 %", "200 %"}},
 }
@@ -1475,7 +1475,7 @@ Language_Boxes :: struct {
 Settings_Boxes :: struct {
 	has_sidebar:           bool,
 	sidebar:               layout.Box_Index, // Left navigation sidebar when width >= SIDEBAR_MIN_WIDTH.
-	compact_nav:           layout.Box_Index, // Top tab bar when width < SIDEBAR_MIN_WIDTH.
+	compact_navigation:    layout.Box_Index, // Top tab bar when width < SIDEBAR_MIN_WIDTH.
 	view:                  layout.Box_Index, // The part of the window that scrolls.
 	scroll_bar:            layout.Box_Index, // NO_BOX: the content fits the view.
 	store_note:            layout.Box_Index, // NO_BOX: the store keeps the choices.
@@ -1618,11 +1618,11 @@ LANGUAGE_REMOVE :: "Remove"
 LANGUAGE_ADD :: "Add"
 STORE_NOTE :: "Not kept: no store. The choices last until the next start."
 
-// section_matches_filter reports whether a core section should be shown for the
+// section_matches_filter reports whether a core section is shown for the
 // active navigation category and live search query.
-section_matches_filter :: proc "contextless" (section: Section, cat: Nav_Category, query: string) -> bool {
+section_matches_filter :: proc "contextless" (section: Section, category: Navigation_Category, query: string) -> bool {
 	if query == "" {
-		switch cat {
+		switch category {
 		case .All:
 			return true
 		case .Display:
@@ -1726,7 +1726,7 @@ section_add :: proc "contextless" (builder: ^Layout_Builder, boxes: ^Settings_Bo
 // settings_tree_build builds the tree of the window at a size: the left
 // sidebar (or compact top tab bar on narrow windows), the scrollable view of
 // cards, the scroll bar when needed, and the slim status footer.
-settings_tree_build :: proc "contextless" (table: ^interface.Draw_Table, texts: ^Frame_Texts, width, height, scroll: int, with_scroll_bar: bool, tokens: layout.Element_Tokens, discovered: ^Discovered_Set = nil, cat: Nav_Category = .All, query := "") -> (boxes: Settings_Boxes, ok: bool) {
+settings_tree_build :: proc "contextless" (table: ^interface.Draw_Table, texts: ^Frame_Texts, width, height, scroll: int, with_scroll_bar: bool, tokens: layout.Element_Tokens, discovered: ^Discovered_Set = nil, category: Navigation_Category = .All, query := "") -> (boxes: Settings_Boxes, ok: bool) {
 	tree := &layout_tree
 	if layout.tree_begin(tree, i32(width), i32(height), {child_axis = .Y}) != .Done {
 		return {}, false
@@ -1735,12 +1735,12 @@ settings_tree_build :: proc "contextless" (table: ^interface.Draw_Table, texts: 
 	gap := int(tokens.gap)
 	boxes.has_sidebar = width >= SIDEBAR_MIN_WIDTH
 	if !boxes.has_sidebar {
-		boxes.compact_nav = builder_add(&builder, line_box(COMPACT_NAV_HEIGHT))
+		boxes.compact_navigation = builder_add(&builder, line_box(COMPACT_NAVIGATION_HEIGHT))
 	}
-	content_total_w := width - (boxes.has_sidebar ? SIDEBAR_WIDTH : 0)
-	view_width := content_total_w - (with_scroll_bar ? interface.SCROLL_BAR_THICKNESS : 0)
+	content_total_width := width - (boxes.has_sidebar ? SIDEBAR_WIDTH : 0)
+	view_width := content_total_width - (with_scroll_bar ? interface.SCROLL_BAR_THICKNESS : 0)
 	// Two columns when showing All sections with plenty of room past the sidebar.
-	columns := (cat == .All && query == "" && content_total_w >= TWO_COLUMNS_WIDTH) ? 2 : 1
+	columns := (category == .All && query == "" && content_total_width >= TWO_COLUMNS_WIDTH) ? 2 : 1
 	column_width := max((view_width - 2 * gap - (columns - 1) * gap) / columns, 1)
 	room := max(column_width - 2 * int(tokens.margin), 1)
 	builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.fill()}, child_axis = .X})
@@ -1753,11 +1753,11 @@ settings_tree_build :: proc "contextless" (table: ^interface.Draw_Table, texts: 
 		boxes.store_note = builder_add(&builder, line_box(interface.caption_height(table, STORE_NOTE, max(view_width - 2 * gap, 1))))
 	}
 	builder_open(&builder, {size = {.X = layout.fill(), .Y = layout.children_sum()}, child_axis = .X, gap = i32(gap)})
-	show_modules := (cat == .All || cat == .Modules)
+	show_modules := (category == .All || category == .Modules)
 	for column in 0 ..< columns {
 		builder_open(&builder, {size = {.X = layout.px(i32(column_width)), .Y = layout.children_sum()}, child_axis = .Y, gap = i32(gap)})
 		for section in Section {
-			if !section_matches_filter(section, cat, query) {
+			if !section_matches_filter(section, category, query) {
 				continue
 			}
 			// One column holds each section; two hold Display at the left and the others at the right.
@@ -1766,12 +1766,12 @@ settings_tree_build :: proc "contextless" (table: ^interface.Draw_Table, texts: 
 			}
 		}
 		if discovered != nil && (show_modules || query != "") {
-			for mod_idx in 0 ..< min(discovered.module_count, DISCOVERED_MODULE_CAPACITY) {
-				if query != "" && interface.find_without_case(discovered_module_title(&discovered.modules[mod_idx]), query) < 0 {
+			for module_index in 0 ..< min(discovered.module_count, DISCOVERED_MODULE_CAPACITY) {
+				if query != "" && !discovered_module_matches_query(&discovered.modules[module_index], query) {
 					continue
 				}
-				if columns == 1 || (mod_idx % 2 == 0) == (column == 0) {
-					discovered_section_add(&builder, &boxes.discovered_cards[mod_idx], table, &discovered.modules[mod_idx], room, tokens)
+				if columns == 1 || (module_index % 2 == 0) == (column == 0) {
+					discovered_section_add(&builder, &boxes.discovered_cards[module_index], table, &discovered.modules[module_index], room, tokens)
 				}
 			}
 		}
@@ -1798,16 +1798,16 @@ settings_tree_build :: proc "contextless" (table: ^interface.Draw_Table, texts: 
 // size, with the first line of the content that the view shows. A content
 // taller than the view gets the scroll bar: the tree is built again with
 // the bar, whose width can wrap more lines.
-settings_layout :: proc "contextless" (table: ^interface.Draw_Table, texts: ^Frame_Texts, width, height, scroll: int, tokens: layout.Element_Tokens, discovered: ^Discovered_Set = nil, cat: Nav_Category = .All, query := "") -> (boxes: Settings_Boxes, ok: bool) {
+settings_layout :: proc "contextless" (table: ^interface.Draw_Table, texts: ^Frame_Texts, width, height, scroll: int, tokens: layout.Element_Tokens, discovered: ^Discovered_Set = nil, category: Navigation_Category = .All, query := "") -> (boxes: Settings_Boxes, ok: bool) {
 	if width <= 0 || height <= 0 || width > layout.LENGTH_LIMIT || height > layout.LENGTH_LIMIT {
 		return {}, false
 	}
-	boxes, ok = settings_tree_build(table, texts, width, height, 0, false, tokens, discovered, cat, query)
+	boxes, ok = settings_tree_build(table, texts, width, height, 0, false, tokens, discovered, category, query)
 	if !ok {
 		return {}, false
 	}
 	if boxes.content_height > int(area_of(&layout_tree, boxes.view).height) {
-		boxes, ok = settings_tree_build(table, texts, width, height, scroll, true, tokens, discovered, cat, query)
+		boxes, ok = settings_tree_build(table, texts, width, height, scroll, true, tokens, discovered, category, query)
 	}
 	return boxes, ok
 }
@@ -1986,52 +1986,52 @@ region_draw :: proc "contextless" (frame: ^interface.Frame, boxes: ^Settings_Box
 	}
 }
 
-// settings_ctx_menu_open opens the compact right-click menu for settings.
-settings_ctx_menu_open :: proc "contextless" (x, y, w, h: int, has_modules: bool) {
+// settings_context_menu_open opens the compact right-click menu for settings.
+settings_context_menu_open :: proc "contextless" (x, y, width, height: int, has_modules: bool) {
 	interface.command_palette_close(&settings_palette)
 	items: [8]interface.Context_Menu_Item
-	n := 0
-	items[n] = {id = u32(Settings_Menu_Action.Cat_All), label = "All settings", disabled = nav_category == .All && search_len == 0}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Cat_Display), label = "Display", disabled = nav_category == .Display}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Cat_Pointer), label = "Pointer", disabled = nav_category == .Pointer}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Cat_Keyboard), label = "Keyboard", disabled = nav_category == .Keyboard}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Cat_Region), label = "Region & language", disabled = nav_category == .Region_And_Language}; n += 1
+	count := 0
+	items[count] = {id = u32(Settings_Menu_Action.Category_All), label = "All settings", disabled = navigation_category == .All && search_length == 0}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Category_Display), label = "Display", disabled = navigation_category == .Display}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Category_Pointer), label = "Pointer", disabled = navigation_category == .Pointer}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Category_Keyboard), label = "Keyboard", disabled = navigation_category == .Keyboard}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Category_Region), label = "Region and language", disabled = navigation_category == .Region_And_Language}; count += 1
 	if has_modules {
-		items[n] = {id = u32(Settings_Menu_Action.Cat_Modules), label = "Modules", disabled = nav_category == .Modules}; n += 1
+		items[count] = {id = u32(Settings_Menu_Action.Category_Modules), label = "Modules", disabled = navigation_category == .Modules}; count += 1
 	}
-	if search_len > 0 {
-		items[n] = {id = u32(Settings_Menu_Action.Clear_Search), label = "Clear search", separator_before = true}; n += 1
+	if search_length > 0 {
+		items[count] = {id = u32(Settings_Menu_Action.Clear_Search), label = "Clear search", separator_before = true}; count += 1
 	}
-	items[n] = {id = u32(Settings_Menu_Action.Open_Palette), label = "Command palette", shortcut = "Ctrl+K", separator_before = true}; n += 1
-	interface.context_menu_open_compact(&settings_ctx_menu, x, y, w, h, items[:n])
+	items[count] = {id = u32(Settings_Menu_Action.Open_Palette), label = "Command palette", shortcut = "Ctrl+K", separator_before = true}; count += 1
+	interface.context_menu_open_compact(&settings_context_menu, x, y, width, height, items[:count], "Settings")
 }
 
 // settings_palette_open opens the Ctrl+K fuzzy command palette for settings.
-settings_palette_open :: proc "contextless" (h: int, has_modules: bool) {
-	interface.context_menu_close(&settings_ctx_menu)
+settings_palette_open :: proc "contextless" (height: int, has_modules: bool) {
+	interface.context_menu_close(&settings_context_menu)
 	items: [16]interface.Command_Palette_Item
-	n := 0
-	items[n] = {id = u32(Settings_Menu_Action.Cat_All), label = "Show all sections", category = "Navigate"}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Cat_Display), label = "Display", category = "Navigate"}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Cat_Pointer), label = "Pointer", category = "Navigate"}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Cat_Keyboard), label = "Keyboard", category = "Navigate"}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Cat_Region), label = "Region & language", category = "Navigate"}; n += 1
+	count := 0
+	items[count] = {id = u32(Settings_Menu_Action.Category_All), label = "Show all sections", category = "Navigate"}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Category_Display), label = "Display", category = "Navigate"}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Category_Pointer), label = "Pointer", category = "Navigate"}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Category_Keyboard), label = "Keyboard", category = "Navigate"}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Category_Region), label = "Region and language", category = "Navigate"}; count += 1
 	if has_modules {
-		items[n] = {id = u32(Settings_Menu_Action.Cat_Modules), label = "Modules", category = "Navigate"}; n += 1
+		items[count] = {id = u32(Settings_Menu_Action.Category_Modules), label = "Modules", category = "Navigate"}; count += 1
 	}
-	items[n] = {id = u32(Settings_Menu_Action.Appearance_Auto), label = "Appearance: Auto", category = "Display"}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Appearance_Dark), label = "Appearance: Dark", category = "Display"}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Appearance_Light), label = "Appearance: Light", category = "Display"}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Font_Vector), label = "Font: Vector", category = "Display"}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Font_Spleen), label = "Font: Spleen 8x16", category = "Display"}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Scale_100), label = "Scale: 100 %", category = "Display"}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Scale_125), label = "Scale: 125 %", category = "Display"}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Scale_150), label = "Scale: 150 %", category = "Display"}; n += 1
-	items[n] = {id = u32(Settings_Menu_Action.Scale_200), label = "Scale: 200 %", category = "Display"}; n += 1
-	if search_len > 0 {
-		items[n] = {id = u32(Settings_Menu_Action.Clear_Search), label = "Clear search filter", category = "Search"}; n += 1
+	items[count] = {id = u32(Settings_Menu_Action.Appearance_Auto), label = "Appearance: Auto", category = "Display"}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Appearance_Dark), label = "Appearance: Dark", category = "Display"}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Appearance_Light), label = "Appearance: Light", category = "Display"}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Font_Vector), label = "Font: Vector", category = "Display"}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Font_Spleen), label = "Font: Spleen 8x16", category = "Display"}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Scale_100), label = "Scale: 100 %", category = "Display"}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Scale_125), label = "Scale: 125 %", category = "Display"}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Scale_150), label = "Scale: 150 %", category = "Display"}; count += 1
+	items[count] = {id = u32(Settings_Menu_Action.Scale_200), label = "Scale: 200 %", category = "Display"}; count += 1
+	if search_length > 0 {
+		items[count] = {id = u32(Settings_Menu_Action.Clear_Search), label = "Clear search filter", category = "Search"}; count += 1
 	}
-	interface.command_palette_open(&settings_palette, "Settings commands", items[:n], h)
+	interface.command_palette_open(&settings_palette, "Settings commands", items[:count], height)
 }
 
 settings_apply_quick_value :: proc "contextless" (choice: settings.Choice, setting: settings.Setting, place: int) {
@@ -2042,7 +2042,7 @@ settings_apply_quick_value :: proc "contextless" (choice: settings.Choice, setti
 	}
 }
 
-settings_menu_action_run :: proc "contextless" (action_word: u32, choice: settings.Choice, h: int, has_modules: bool) -> bool {
+settings_menu_action_run :: proc "contextless" (action_word: u32, choice: settings.Choice, height: int, has_modules: bool) -> bool {
 	action, ok := enum_word.member_of_word(Settings_Menu_Action, u64(action_word))
 	if !ok {
 		return false
@@ -2050,33 +2050,33 @@ settings_menu_action_run :: proc "contextless" (action_word: u32, choice: settin
 	switch action {
 	case .None:
 		return false
-	case .Cat_All:
-		nav_category = .All
-		search_len = 0
+	case .Category_All:
+		navigation_category = .All
+		search_length = 0
 		view_scroll = 0
 		return true
-	case .Cat_Display:
-		nav_category = .Display
+	case .Category_Display:
+		navigation_category = .Display
 		view_scroll = 0
 		return true
-	case .Cat_Pointer:
-		nav_category = .Pointer
+	case .Category_Pointer:
+		navigation_category = .Pointer
 		view_scroll = 0
 		return true
-	case .Cat_Keyboard:
-		nav_category = .Keyboard
+	case .Category_Keyboard:
+		navigation_category = .Keyboard
 		view_scroll = 0
 		return true
-	case .Cat_Region:
-		nav_category = .Region_And_Language
+	case .Category_Region:
+		navigation_category = .Region_And_Language
 		view_scroll = 0
 		return true
-	case .Cat_Modules:
-		nav_category = .Modules
+	case .Category_Modules:
+		navigation_category = .Modules
 		view_scroll = 0
 		return true
 	case .Clear_Search:
-		search_len = 0
+		search_length = 0
 		view_scroll = 0
 		return true
 	case .Appearance_Auto:
@@ -2107,7 +2107,7 @@ settings_menu_action_run :: proc "contextless" (action_word: u32, choice: settin
 		settings_apply_quick_value(choice, .Scale, 8)
 		return true
 	case .Open_Palette:
-		settings_palette_open(h, has_modules)
+		settings_palette_open(height, has_modules)
 		return true
 	}
 	return false
@@ -2119,55 +2119,55 @@ sidebar_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Are
 	table := frame.table
 	interface.draw_rectangle(table, area.x, area.y, area.width, area.height, graphics.colors.card_bottom)
 	interface.draw_rectangle(table, area.x + area.width - 1, area.y, 1, area.height, graphics.colors.track)
-	pad := 10
-	inner_w := max(area.width - 2 * pad - 1, 1)
+	padding := 10
+	inner_width := max(area.width - 2 * padding - 1, 1)
 	y := area.y + 12
-	interface.draw_text(table, area.x + pad, y, "SETTINGS", graphics.colors.kernel, interface.FONT_INTERFACE_BOLD)
+	interface.draw_text(table, area.x + padding, y, "SETTINGS", graphics.colors.kernel, interface.FONT_INTERFACE_BOLD)
 	y += interface.LINE + 10
-	search_area := interface.Area{area.x + pad, y, inner_w, SIDEBAR_SEARCH_HEIGHT}
-	sr := interface.text_input(frame, search_area, interface.identity("settings search"), search_buf[:], &search_len, "Search...", name = "Search settings")
-	changed := sr.changed
-	if sr.changed {
+	search_area := interface.Area{area.x + padding, y, inner_width, SIDEBAR_SEARCH_HEIGHT}
+	search_result := interface.text_input(frame, search_area, interface.identity("settings search"), search_buffer[:], &search_length, "Search...", name = "Search settings")
+	changed := search_result.changed
+	if search_result.changed {
 		view_scroll = 0
 	}
 	y += SIDEBAR_SEARCH_HEIGHT + 12
 
-	cat_count := has_modules ? len(Nav_Category) : len(Nav_Category) - 1
-	nav_area := interface.Area{area.x + 6, y, max(area.width - 13, 1), cat_count * (SIDEBAR_ROW_HEIGHT + 2)}
-	nav_id := interface.identity("settings nav")
-	nav_res := interface.element_interact(frame, nav_id, nav_area, .List)
-	if nav_res.focused {
+	category_count := has_modules ? len(Navigation_Category) : len(Navigation_Category) - 1
+	navigation_area := interface.Area{area.x + 6, y, max(area.width - 13, 1), category_count * (SIDEBAR_ROW_HEIGHT + 2)}
+	navigation_identity := interface.identity("settings navigation")
+	navigation_result := interface.element_interact(frame, navigation_identity, navigation_area, .List)
+	if navigation_result.focused {
 		for &key in frame.input.keys[:frame.input.key_count] {
 			if key.taken {
 				continue
 			}
 			switch key.code {
 			case display.KEY_UP:
-				idx := (int(nav_category) + cat_count - 1) % cat_count
-				nav_category = nav_categories[idx]
+				next_index := (int(navigation_category) + category_count - 1) % category_count
+				navigation_category = navigation_categories[next_index]
 				view_scroll = 0
 				changed = true
 				key.taken = true
 			case display.KEY_DOWN:
-				idx := (int(nav_category) + 1) % cat_count
-				nav_category = nav_categories[idx]
+				next_index := (int(navigation_category) + 1) % category_count
+				navigation_category = navigation_categories[next_index]
 				view_scroll = 0
 				changed = true
 				key.taken = true
 			}
 		}
 	}
-	for i in 0 ..< cat_count {
-		cat := nav_categories[i]
-		row_area := interface.Area{nav_area.x, y + i * (SIDEBAR_ROW_HEIGHT + 2), nav_area.width, SIDEBAR_ROW_HEIGHT}
-		interface.element_name(frame, row_area, nav_sidebar_labels[cat])
+	for index in 0 ..< category_count {
+		category := navigation_categories[index]
+		row_area := interface.Area{navigation_area.x, y + index * (SIDEBAR_ROW_HEIGHT + 2), navigation_area.width, SIDEBAR_ROW_HEIGHT}
+		interface.element_name(frame, row_area, navigation_sidebar_labels[category])
 		hovered := frame.input.pointer_known && interface.area_contains(row_area, frame.input.pointer_x, frame.input.pointer_y)
 		if hovered && frame.input.pressed {
-			nav_category = cat
+			navigation_category = category
 			view_scroll = 0
 			changed = true
 		}
-		is_active := nav_category == cat
+		is_active := navigation_category == category
 		if is_active {
 			interface.draw_rectangle(table, row_area.x, row_area.y, row_area.width, row_area.height, graphics.colors.track)
 			interface.draw_rectangle(table, row_area.x, row_area.y + 4, 3, row_area.height - 8, graphics.colors.title)
@@ -2175,12 +2175,12 @@ sidebar_draw :: proc "contextless" (frame: ^interface.Frame, area: interface.Are
 			interface.draw_rectangle(table, row_area.x, row_area.y, row_area.width, row_area.height, graphics.colors.card_top)
 		}
 		font := is_active ? interface.FONT_INTERFACE_BOLD : interface.FONT_INTERFACE
-		shown := interface.text_fit(table, font, nav_sidebar_labels[cat], max(row_area.width - 18, 0))
-		col := is_active ? graphics.colors.text_strong : (hovered ? graphics.colors.text : graphics.colors.dim)
-		interface.draw_text(table, row_area.x + 12, row_area.y + (row_area.height - interface.LINE) / 2, shown, col, font)
+		shown := interface.text_fit(table, font, navigation_sidebar_labels[category], max(row_area.width - 18, 0))
+		color := is_active ? graphics.colors.text_strong : (hovered ? graphics.colors.text : graphics.colors.dim)
+		interface.draw_text(table, row_area.x + 12, row_area.y + (row_area.height - interface.LINE) / 2, shown, color, font)
 	}
-	if nav_res.focus_ring_shown {
-		interface.draw_focus_ring(table, nav_area, u32(nav_id))
+	if navigation_result.focus_ring_shown {
+		interface.draw_focus_ring(table, navigation_area, u32(navigation_identity))
 	}
 	return changed
 }
@@ -2201,10 +2201,10 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 	frame := interface.window_frame_start(&window_memory, window)
 	tokens, _ := layout.tokens_for(graphics.appearance, .Standard)
 	width, height := window.width, window.height
-	discovered_snapshot := discovered_ui_sync()
+	discovered_snapshot := discovered_interface_sync()
 	has_modules := discovered_snapshot.module_count > 0
-	if !has_modules && nav_category == .Modules {
-		nav_category = .All
+	if !has_modules && navigation_category == .Modules {
+		navigation_category = .All
 	}
 	outcome: Draw_Outcome
 
@@ -2223,21 +2223,21 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 			continue
 		}
 		if settings_palette.open {
-			consumed, act := interface.command_palette_handle_key(&settings_palette, key.code, key.character, true, key.modifiers, height)
+			consumed, action := interface.command_palette_handle_key(&settings_palette, key.code, key.character, true, key.modifiers, height)
 			if consumed {
 				key.taken = true
 			}
-			if act != 0 && settings_menu_action_run(act, choice, height, has_modules) {
+			if action != 0 && settings_menu_action_run(action, choice, height, has_modules) {
 				outcome.draw_again = true
 			}
 			continue
 		}
-		if settings_ctx_menu.open {
-			consumed, act := interface.context_menu_handle_key(&settings_ctx_menu, key.code, key.character, true, key.modifiers)
+		if settings_context_menu.open {
+			consumed, action := interface.context_menu_handle_key(&settings_context_menu, key.code, key.character, true, key.modifiers)
 			if consumed {
 				key.taken = true
 			}
-			if act != 0 && settings_menu_action_run(act, choice, height, has_modules) {
+			if action != 0 && settings_menu_action_run(action, choice, height, has_modules) {
 				outcome.draw_again = true
 			}
 		}
@@ -2246,19 +2246,19 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 	// Right-click opens compact settings context menu; open overlays take pointer first.
 	if frame.input.right_pressed {
 		frame.input.right_pressed = false
-		settings_ctx_menu_open(frame.input.right_press_x, frame.input.right_press_y, width, height, has_modules)
+		settings_context_menu_open(frame.input.right_press_x, frame.input.right_press_y, width, height, has_modules)
 	}
 	if settings_palette.open {
-		res := interface.command_palette_pointer(&settings_palette, frame.input.pointer_x, frame.input.pointer_y, frame.input.pressed, frame.input.wheel, width, height)
-		if res.triggered && settings_menu_action_run(res.triggered_id, choice, height, has_modules) {
+		result := interface.command_palette_pointer(&settings_palette, frame.input.pointer_x, frame.input.pointer_y, frame.input.pressed, frame.input.wheel, width, height)
+		if result.triggered && settings_menu_action_run(result.triggered_id, choice, height, has_modules) {
 			outcome.draw_again = true
 		}
 		frame.input.pressed = false
 		frame.input.released = false
 		frame.input.wheel = 0
-	} else if settings_ctx_menu.open {
-		res := interface.context_menu_pointer(&settings_ctx_menu, frame.input.pointer_x, frame.input.pointer_y, frame.input.pressed)
-		if res.triggered && settings_menu_action_run(res.triggered_id, choice, height, has_modules) {
+	} else if settings_context_menu.open {
+		result := interface.context_menu_pointer(&settings_context_menu, frame.input.pointer_x, frame.input.pointer_y, frame.input.pressed)
+		if result.triggered && settings_menu_action_run(result.triggered_id, choice, height, has_modules) {
 			outcome.draw_again = true
 		}
 		frame.input.pressed = false
@@ -2269,8 +2269,8 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 	interface.background(&frame, {0, 0, width, height})
 	texts: Frame_Texts
 	frame_texts_of(&texts, choice, display.windows_that_declined_the_scale())
-	query := string(search_buf[:search_len])
-	boxes, laid_out := settings_layout(frame.table, &texts, width, height, view_scroll, tokens, discovered_snapshot, nav_category, query)
+	query := string(search_buffer[:search_length])
+	boxes, laid_out := settings_layout(frame.table, &texts, width, height, view_scroll, tokens, discovered_snapshot, navigation_category, query)
 	tree := &layout_tree
 	footer_area := interface.Area{0, height - STATUS_FOOTER_HEIGHT, width, STATUS_FOOTER_HEIGHT}
 	if laid_out {
@@ -2283,15 +2283,15 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 				outcome.draw_again = true
 			}
 		} else {
-			cat_count := has_modules ? len(Nav_Category) : len(Nav_Category) - 1
-			tab_labels: [len(Nav_Category)]string
-			for i in 0 ..< cat_count {
-				tab_labels[i] = nav_category_labels[nav_categories[i]]
+			category_count := has_modules ? len(Navigation_Category) : len(Navigation_Category) - 1
+			tab_labels: [len(Navigation_Category)]string
+			for index in 0 ..< category_count {
+				tab_labels[index] = navigation_category_labels[navigation_categories[index]]
 			}
-			active_idx := int(nav_category)
-			tab_res := interface.tab_bar(&frame, area_of(tree, boxes.compact_nav), interface.identity("settings tabs"), tab_labels[:cat_count], &active_idx)
-			if tab_res.changed {
-				nav_category = nav_categories[clamp(active_idx, 0, cat_count - 1)]
+			active_index := int(navigation_category)
+			tab_result := interface.tab_bar(&frame, area_of(tree, boxes.compact_navigation), interface.identity("settings tabs"), tab_labels[:category_count], &active_index)
+			if tab_result.changed {
+				navigation_category = navigation_categories[clamp(active_index, 0, category_count - 1)]
 				view_scroll = 0
 				outcome.draw_again = true
 			}
@@ -2326,12 +2326,12 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 					continue
 				}
 				if setting_boxes.control != layout.NO_BOX {
-					ctrl_area := area_of(tree, setting_boxes.control)
-					seg_res, chosen_place := setting_segmented(&frame, ctrl_area, setting, values, locked)
-					if seg_res.focused {
-						focus_area = ctrl_area
+					control_area := area_of(tree, setting_boxes.control)
+					segmented_result, chosen_place := setting_segmented(&frame, control_area, setting, values, locked)
+					if segmented_result.focused {
+						focus_area = control_area
 					}
-					if seg_res.changed {
+					if segmented_result.changed {
 						if changed, changed_ok, _ := with_value(choice, setting, chosen_place); changed_ok {
 							given: settings.Given
 							given.values[setting] = true
@@ -2344,9 +2344,9 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 				region_draw(&frame, &boxes, choice, &texts, tokens, &focus_area)
 			}
 		}
-		for mod_idx in 0 ..< min(discovered_snapshot.module_count, DISCOVERED_MODULE_CAPACITY) {
-			if boxes.discovered_cards[mod_idx].card != layout.NO_BOX {
-				discovered_card_draw(&frame, mod_idx, &discovered_snapshot.modules[mod_idx], &boxes.discovered_cards[mod_idx], tokens, &focus_area)
+		for module_index in 0 ..< min(discovered_snapshot.module_count, DISCOVERED_MODULE_CAPACITY) {
+			if boxes.discovered_cards[module_index].card != layout.NO_BOX {
+				discovered_card_draw(&frame, module_index, &discovered_snapshot.modules[module_index], &boxes.discovered_cards[module_index], tokens, &focus_area)
 			}
 		}
 		interface.draw_clip_pop(frame.table)
@@ -2377,28 +2377,28 @@ draw :: proc "contextless" (window: ^display.Window) -> Draw_Outcome {
 	interface.draw_rectangle(frame.table, footer_area.x, footer_area.y, footer_area.width, 1, graphics.colors.track)
 	badge_text := has_store ? "Kept in private store" : "Session only"
 	badge_accent := has_store ? graphics.colors.process : graphics.colors.warning
-	badge_w := min(interface.text_measured_width(frame.table, interface.FONT_CAPTION, badge_text) + 16, max(footer_area.width - 100, 0))
-	if badge_w > 24 {
-		interface.badge(&frame, {footer_area.x + 8, footer_area.y + 3, badge_w, 18}, badge_text, badge_accent)
+	badge_width := min(interface.text_measured_width(frame.table, interface.FONT_CAPTION, badge_text) + 16, max(footer_area.width - 100, 0))
+	if badge_width > 24 {
+		interface.badge(&frame, {footer_area.x + 8, footer_area.y + 3, badge_width, 18}, badge_text, badge_accent)
 	}
 	pill_label := "Ctrl+K"
-	pill_w := interface.text_measured_width(frame.table, interface.FONT_CAPTION, pill_label) + 14
-	palette_pill_area = {footer_area.x + footer_area.width - STATUS_RIGHT_CLEARANCE - pill_w, footer_area.y + 3, pill_w, 18}
-	if palette_pill_area.x > footer_area.x + badge_w + 16 {
-		hot := !settings_ctx_menu.open && !settings_palette.open && frame.input.pointer_known && interface.area_contains(palette_pill_area, frame.input.pointer_x, frame.input.pointer_y)
+	pill_width := interface.text_measured_width(frame.table, interface.FONT_CAPTION, pill_label) + 14
+	palette_pill_area = {footer_area.x + footer_area.width - STATUS_RIGHT_CLEARANCE - pill_width, footer_area.y + 3, pill_width, 18}
+	if palette_pill_area.x > footer_area.x + badge_width + 16 {
+		hot := !settings_context_menu.open && !settings_palette.open && frame.input.pointer_known && interface.area_contains(palette_pill_area, frame.input.pointer_x, frame.input.pointer_y)
 		if hot && frame.input.pressed {
 			settings_palette_open(height, has_modules)
 			outcome.draw_again = true
 		}
 		interface.draw_rectangle(frame.table, palette_pill_area.x, palette_pill_area.y, palette_pill_area.width, palette_pill_area.height, hot ? graphics.shade(graphics.colors.track, 128) : graphics.colors.track)
 		interface.draw_outline(frame.table, palette_pill_area.x, palette_pill_area.y, palette_pill_area.width, palette_pill_area.height, 1, hot ? graphics.colors.title : graphics.colors.not_usable)
-		cap_y := palette_pill_area.y + (palette_pill_area.height - interface.line_height(interface.FONT_CAPTION)) / 2
-		interface.draw_text(frame.table, palette_pill_area.x + 7, cap_y, pill_label, hot ? graphics.colors.text_strong : graphics.colors.dim, interface.FONT_CAPTION)
+		caption_y := palette_pill_area.y + (palette_pill_area.height - interface.line_height(interface.FONT_CAPTION)) / 2
+		interface.draw_text(frame.table, palette_pill_area.x + 7, caption_y, pill_label, hot ? graphics.colors.text_strong : graphics.colors.dim, interface.FONT_CAPTION)
 	}
 
 	// Draw floating overlays last above all content.
-	if settings_ctx_menu.open {
-		interface.context_menu_draw(frame.table, &settings_ctx_menu)
+	if settings_context_menu.open {
+		interface.context_menu_draw(frame.table, &settings_context_menu)
 	}
 	if settings_palette.open {
 		interface.command_palette_draw(frame.table, &settings_palette, width, height)

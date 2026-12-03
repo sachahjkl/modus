@@ -70,3 +70,37 @@ the_hold_of_a_restored_title_keeps_its_part :: proc(t: ^testing.T) {
 	testing.expect_value(t, restored_hold_x(10, 1536, 0), 0)
 	testing.expect_value(t, restored_hold_x(10, -5, 640), 0)
 }
+
+@(test)
+fixed_windows_hide_maximize_and_resizable_windows_show_all_controls :: proc(t: ^testing.T) {
+	// Resizable window shows Close, Maximize, and Minimize in order.
+	resizable := title_buttons_layout(100, 400, 2, 24, 28, 40, 28, true, false)
+	testing.expect(t, resizable.has_maximize)
+	testing.expect(t, resizable.has_minimize)
+	testing.expect_value(t, resizable.close_x, 100 + 400 - 2 - 24)
+	testing.expect_value(t, resizable.maximize_x, resizable.close_x - 28)
+	testing.expect_value(t, resizable.minimize_x, resizable.maximize_x - 28)
+	testing.expect_value(t, title_button_hit(resizable, 50, 24, 24, 28, resizable.close_x + 4, 60), Title_Button.Close)
+	testing.expect_value(t, title_button_hit(resizable, 50, 24, 24, 28, resizable.maximize_x + 4, 60), Title_Button.Maximize)
+	testing.expect_value(t, title_button_hit(resizable, 50, 24, 24, 28, resizable.minimize_x + 4, 60), Title_Button.Minimize)
+	testing.expect_value(t, title_button_hit(resizable, 50, 24, 24, 28, resizable.minimize_x - 1, 60), Title_Button.None)
+
+	// Fixed window hides Maximize, places Minimize beside Close, and widens title room.
+	fixed := title_buttons_layout(100, 400, 2, 24, 28, 40, 28, false, false)
+	testing.expect(t, !fixed.has_maximize)
+	testing.expect(t, fixed.has_minimize)
+	testing.expect_value(t, fixed.close_x, resizable.close_x)
+	testing.expect_value(t, fixed.minimize_x, fixed.close_x - 28)
+	testing.expect_value(t, fixed.title_room, resizable.title_room + 28)
+	// Clicking where Maximize was on a resizable window hits Minimize on a fixed window.
+	testing.expect_value(t, title_button_hit(fixed, 50, 24, 24, 28, resizable.maximize_x + 4, 60), Title_Button.Minimize)
+	// Clicking where Minimize was on a resizable window hits title area (.None) on a fixed window.
+	testing.expect_value(t, title_button_hit(fixed, 50, 24, 24, 28, resizable.minimize_x + 4, 60), Title_Button.None)
+
+	// Very narrow fixed window hides Minimize too when it would collide with icon/title.
+	narrow := title_buttons_layout(100, 90, 2, 24, 28, 40, 28, false, false)
+	testing.expect(t, !narrow.has_maximize)
+	testing.expect(t, !narrow.has_minimize)
+	testing.expect_value(t, title_button_hit(narrow, 50, 24, 24, 28, narrow.close_x + 2, 60), Title_Button.Close)
+	testing.expect_value(t, title_button_hit(narrow, 50, 24, 24, 28, narrow.minimize_x + 2, 60), Title_Button.None)
+}

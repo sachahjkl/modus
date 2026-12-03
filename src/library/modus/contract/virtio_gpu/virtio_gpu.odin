@@ -37,6 +37,8 @@ CONFIG_OFFSET_EVENTS_CLEAR :: 4
 CONFIG_OFFSET_NUM_SCANOUTS :: 8
 CONFIG_OFFSET_NUM_CAPSETS :: 12
 CONFIG_TOTAL_SIZE :: 16
+// Format property: VIRTIO_GPU_EVENT_DISPLAY bit in events_read / events_clear.
+EVENT_DISPLAY :: u32(1 << 0)
 
 // Exact wire sizes and strict protocol bounds in bytes or counts.
 CTRL_HEADER_SIZE :: 24

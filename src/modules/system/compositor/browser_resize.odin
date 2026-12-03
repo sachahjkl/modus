@@ -9,6 +9,7 @@ package compositor
 // observes a half-resized framebuffer.
 
 import "base:intrinsics"
+import "internal:compositor/bar"
 import info "modus:contract/boot_info"
 import "modus:contract/ring"
 import "modus:contract/settings"
@@ -45,15 +46,17 @@ browser_resize_open :: proc "contextless" (framebuffer_pages: u64) {
 		return
 	}
 	browser_resize_page = candidate
-	seq := intrinsics.atomic_load_explicit(&candidate.req_seq, .Acquire)
-	browser_resize_last_seq = seq
-	browser_resize_pending_seq = seq
-	browser_resize_ack_seq = seq
+	// Keep sequence tracking at 0 on open so any resize request written during
+	// boot before the compositor attached stays pending and runs on the first
+	// ready turn of browser_resize_poll instead of being acknowledged unapplied.
+	browser_resize_last_seq = 0
+	browser_resize_pending_seq = 0
+	browser_resize_ack_seq = 0
 	browser_resize_keyboard_layout_last_seq = 0
 	candidate.ack_width = u32(screen.width)
 	candidate.ack_height = u32(screen.height)
 	// desktop_width and desktop_height are published in browser_resize_ack_after_frame once desktop_scale_take has run.
-	intrinsics.atomic_store_explicit(&candidate.ack_seq, seq, .Release)
+	intrinsics.atomic_store_explicit(&candidate.ack_seq, 0, .Release)
 }
 
 // browser_keyboard_layout_poll checks for an updated browser keyboard layout
@@ -91,7 +94,10 @@ browser_keyboard_layout_poll :: proc "contextless" () {
 }
 
 // browser_resize_poll checks for a pending live viewport resize request from
-// the browser host and applies it before the frame draws.
+// the browser host and applies it before the frame draws. Requests that arrive
+// before startup finishes are deferred without advancing browser_resize_last_seq,
+// and budget headroom is verified before releasing active canvases so a resize
+// during boot never leaves a nil canvas.
 browser_resize_poll :: proc "contextless" () -> bool {
 	page := browser_resize_page
 	if page == nil {
@@ -99,37 +105,68 @@ browser_resize_poll :: proc "contextless" () -> bool {
 	}
 	browser_keyboard_layout_poll()
 	req_seq := intrinsics.atomic_load_explicit(&page.req_seq, .Acquire)
-	if req_seq == browser_resize_last_seq {
-		return false
-	}
-	browser_resize_last_seq = req_seq
+	ready := frame.pixels != nil && background.pixels != nil && desktop_features_ready && bar_layout_known
 	req_w := int(page.req_width)
 	req_h := int(page.req_height)
 	max_w := min(int(page.max_width), info.BROWSER_RESIZE_MAX_WIDTH)
 	max_h := min(int(page.max_height), info.BROWSER_RESIZE_MAX_HEIGHT)
+	free_pages: u64
+	if budget_left, budget_status := system.budget_read(); budget_status == .Succeeded && budget_left.pages > 0 {
+		free_pages = u64(budget_left.pages)
+	}
 
-	valid := req_w >= info.BROWSER_RESIZE_MIN_WIDTH &&
-		req_w <= max_w &&
-		req_h >= info.BROWSER_RESIZE_MIN_HEIGHT &&
-		req_h <= max_h &&
-		u64(req_w) * u64(req_h) * 4 <= info.BROWSER_RESIZE_MAX_BYTES
-	if !valid || (req_w == screen.width && req_h == screen.height) {
+	plan := bar.display_resize_plan(
+		ready,
+		req_seq,
+		browser_resize_last_seq,
+		req_w,
+		req_h,
+		info.BROWSER_RESIZE_MIN_WIDTH,
+		info.BROWSER_RESIZE_MIN_HEIGHT,
+		max_w,
+		max_h,
+		info.BROWSER_RESIZE_MAX_BYTES,
+		screen.width,
+		screen.height,
+		free_pages,
+	)
+
+	switch plan.action {
+	case .None, .Defer:
+		return false
+	case .Acknowledge_Unchanged, .Refuse_Invalid, .Refuse_Budget:
+		browser_resize_last_seq = req_seq
 		browser_resize_pending_seq = req_seq
 		damage_whole_screen()
 		return true
-	}
-
-	// Allocate new frame first, then swap frame and rebuild background so peak
-	// working memory during resize stays bounded by old_frame + new_frame
-	// (never 2x old + 2x new simultaneously).
-	new_frame, new_frame_memory, frame_made := canvas_try_create(req_w, req_h)
-	if !frame_made {
-		// Free old background temporarily to make headroom for a larger frame.
+	case .Apply:
+		browser_resize_last_seq = req_seq
+		new_frame, new_frame_memory, frame_made := canvas_try_create(req_w, req_h)
+		if !frame_made {
+			browser_resize_pending_seq = req_seq
+			damage_whole_screen()
+			return true
+		}
+		new_bg, new_bg_mem, bg_made := canvas_try_create(req_w, req_h)
+		if !bg_made {
+			canvas_free(new_frame, new_frame_memory)
+			browser_resize_pending_seq = req_seq
+			damage_whole_screen()
+			return true
+		}
+		capture_pictures_leave()
+		canvas_free(background, background_memory_handle)
+		canvas_free(frame, frame_memory_handle)
+		frame, frame_memory_handle = new_frame, new_frame_memory
+		background, background_memory_handle = new_bg, new_bg_mem
+	case .Apply_Free_Background_First:
+		browser_resize_last_seq = req_seq
+		// Release background temporarily to bound peak memory by old_frame + new_frame
+		// while keeping old frame intact until new_frame succeeds.
 		canvas_free(background, background_memory_handle)
 		background, background_memory_handle = {}, 0
-		new_frame, new_frame_memory, frame_made = canvas_try_create(req_w, req_h)
+		new_frame, new_frame_memory, frame_made := canvas_try_create(req_w, req_h)
 		if !frame_made {
-			// Restore previous background if budget cannot fit the requested size.
 			if restored_bg, restored_mem, bg_ok := canvas_try_create(screen.width, screen.height); bg_ok {
 				background, background_memory_handle = restored_bg, restored_mem
 				background_build()
@@ -138,33 +175,28 @@ browser_resize_poll :: proc "contextless" () -> bool {
 			damage_whole_screen()
 			return true
 		}
-	}
+		old_frame, old_frame_mem := frame, frame_memory_handle
+		capture_pictures_leave()
+		canvas_free(old_frame, old_frame_mem)
+		frame, frame_memory_handle = new_frame, new_frame_memory
 
-	old_frame, old_frame_mem := frame, frame_memory_handle
-	old_bg, old_bg_mem := background, background_memory_handle
-	capture_pictures_leave()
-	canvas_free(old_bg, old_bg_mem)
-	background, background_memory_handle = {}, 0
-	canvas_free(old_frame, old_frame_mem)
-	frame, frame_memory_handle = new_frame, new_frame_memory
-
-	new_bg, new_bg_mem, bg_made := canvas_try_create(req_w, req_h)
-	if !bg_made {
-		// Fall back cleanly to previous size if background could not allocate.
-		canvas_free(frame, frame_memory_handle)
-		frame, frame_memory_handle = {}, 0
-		if f, fm, ok := canvas_try_create(screen.width, screen.height); ok {
-			frame, frame_memory_handle = f, fm
+		new_bg, new_bg_mem, bg_made := canvas_try_create(req_w, req_h)
+		if !bg_made {
+			canvas_free(frame, frame_memory_handle)
+			frame, frame_memory_handle = {}, 0
+			if f, fm, ok := canvas_try_create(screen.width, screen.height); ok {
+				frame, frame_memory_handle = f, fm
+			}
+			if b, bm, ok := canvas_try_create(screen.width, screen.height); ok {
+				background, background_memory_handle = b, bm
+				background_build()
+			}
+			browser_resize_pending_seq = req_seq
+			damage_whole_screen()
+			return true
 		}
-		if b, bm, ok := canvas_try_create(screen.width, screen.height); ok {
-			background, background_memory_handle = b, bm
-			background_build()
-		}
-		browser_resize_pending_seq = req_seq
-		damage_whole_screen()
-		return true
+		background, background_memory_handle = new_bg, new_bg_mem
 	}
-	background, background_memory_handle = new_bg, new_bg_mem
 
 	screen.width = req_w
 	screen.height = req_h

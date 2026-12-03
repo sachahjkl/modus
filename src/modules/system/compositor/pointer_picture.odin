@@ -241,10 +241,13 @@ pointer_shape_under :: proc "contextless" () -> pointer_pictures.Pointer_Shape {
 		if row := interface.context_menu_row_at(&desktop_context_menu, pointer_x, pointer_y); row >= 0 {
 			return interface.context_menu_row_enabled(&desktop_context_menu, row) ? .Pointing_Hand : .Arrow
 		}
-		if !desktop_context_menu.compact && pointer_y < desktop_context_menu.y + interface.CONTEXT_MENU_HEADER_HEIGHT {
+		if interface.context_menu_filter_contains(&desktop_context_menu, pointer_x, pointer_y) {
 			return .Text
 		}
 		return .Arrow
+	}
+	if notification_history_dismiss_hovered > 0 || notification_hovered_active {
+		return .Pointing_Hand
 	}
 	if bar.button_at(bar_layout, pointer_x, pointer_y) != .None {
 		return .Pointing_Hand

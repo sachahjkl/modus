@@ -702,3 +702,51 @@ a_labelled_source_keeps_its_limit_of_records :: proc(t: ^testing.T) {
 	testing.expect_value(t, history.count, NOTIFICATION_HISTORY_CAPACITY)
 	testing.expect_value(t, history.records[NOTIFICATION_HISTORY_CAPACITY - 1].seconds, i64(100))
 }
+
+@(test)
+notifications_banner_and_history_dismiss_hit_and_remove :: proc(t: ^testing.T) {
+	// Banner hit-testing refuses empty counts and misses outside cards.
+	idx, on_btn := notification_banner_hit(1280, 32, 320, 64, 12, 8, 0, 1100, 50)
+	testing.expect(t, idx == -1 && !on_btn)
+
+	first := notification_banner_rect(1280, 32, 320, 64, 12, 8, 0)
+	second := notification_banner_rect(1280, 32, 320, 64, 12, 8, 1)
+	testing.expect_value(t, first, Notification_Banner_Box{948, 44, 320, 64})
+	testing.expect_value(t, second, Notification_Banner_Box{948, 116, 320, 64})
+	btn0 := notification_banner_dismiss_button(first)
+	testing.expect(t, btn0.width == NOTIFICATION_DISMISS_BUTTON_SIZE && btn0.x > first.x && btn0.x + btn0.width < first.x + first.width)
+
+	// Point on dismiss button of banner 0 reports slot 0, on_dismiss = true.
+	idx, on_btn = notification_banner_hit(1280, 32, 320, 64, 12, 8, 2, btn0.x + 4, btn0.y + 4)
+	testing.expect(t, idx == 0 && on_btn)
+	// Point on body of banner 1 reports slot 1, on_dismiss = false.
+	idx, on_btn = notification_banner_hit(1280, 32, 320, 64, 12, 8, 2, second.x + 20, second.y + 30)
+	testing.expect(t, idx == 1 && !on_btn)
+	// Gap between banners reports -1.
+	idx, on_btn = notification_banner_hit(1280, 32, 320, 64, 12, 8, 2, first.x + 20, first.y + first.height + 2)
+	testing.expect(t, idx == -1 && !on_btn)
+
+	// Individual history removal refuses out-of-range indices and preserves order.
+	history: Notification_History
+	testing.expect(t, !notification_history_remove(nil, 0))
+	testing.expect(t, !notification_history_remove(&history, 0))
+	testing.expect(t, notification_history_add(&history, "first", "", 1, true))
+	testing.expect(t, notification_history_add(&history, "second", "", 2, true))
+	testing.expect(t, notification_history_add(&history, "third", "", 3, true))
+	testing.expect(t, !notification_history_remove(&history, -1))
+	testing.expect(t, !notification_history_remove(&history, 3))
+	testing.expect_value(t, history.count, 3)
+
+	// Remove middle record ("second" at index 1): leaves "third", "first".
+	testing.expect(t, notification_history_remove(&history, 1))
+	testing.expect_value(t, history.count, 2)
+	testing.expect_value(t, notification_title(&history.records[0]), "third")
+	testing.expect_value(t, notification_title(&history.records[1]), "first")
+
+	// History row dismiss button hit-testing works for visible rows.
+	layout := placed(layout_of(.None), .Top, 1280, 720)
+	row_btn, row_ok := notification_row_dismiss_button(layout, 1280, history.count, 1)
+	testing.expect(t, row_ok)
+	testing.expect_value(t, notification_row_dismiss_hit(layout, 1280, history.count, row_btn.x + 4, row_btn.y + 4), 1)
+	testing.expect_value(t, notification_row_dismiss_hit(layout, 1280, history.count, 0, 0), -1)
+}

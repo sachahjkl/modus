@@ -596,6 +596,123 @@ notification_history_clear :: proc "contextless" (history: ^Notification_History
 	return held
 }
 
+// notification_history_remove removes one notification at index from the
+// history, keeping newer and older entries in order. Refuses an index outside
+// 0 ..< history.count without modifying history.
+@(require_results)
+notification_history_remove :: proc "contextless" (history: ^Notification_History, index: int) -> bool {
+	if history == nil || index < 0 || index >= history.count || history.count > NOTIFICATION_HISTORY_CAPACITY {
+		return false
+	}
+	for i := index; i < history.count - 1; i += 1 {
+		history.records[i] = history.records[i + 1]
+	}
+	history.count -= 1
+	history.records[history.count] = {}
+	return true
+}
+
+// Plan value: square dismiss button size on notification banners and history rows.
+NOTIFICATION_DISMISS_BUTTON_SIZE :: 20
+
+// Notification_Banner_Box holds the logical pixel rectangle of one visible
+// notification banner or its dismiss button.
+Notification_Banner_Box :: struct {
+	x, y, width, height: int,
+}
+
+// notification_banner_rect computes the top-right placement of the visible
+// notification banner at slot index (0-based from the top of the work area).
+@(require_results)
+notification_banner_rect :: proc "contextless" (
+	work_right, work_top, banner_width, banner_height, banner_margin, banner_gap, index: int,
+) -> Notification_Banner_Box {
+	if index < 0 || banner_width <= 0 || banner_height <= 0 {
+		return {}
+	}
+	return {
+		x      = max(0, work_right - banner_width - banner_margin),
+		y      = work_top + banner_margin + index * (banner_height + banner_gap),
+		width  = banner_width,
+		height = banner_height,
+	}
+}
+
+// notification_banner_dismiss_button gives the top-right dismiss button area
+// inside a notification banner box.
+@(require_results)
+notification_banner_dismiss_button :: proc "contextless" (box: Notification_Banner_Box, button_size := NOTIFICATION_DISMISS_BUTTON_SIZE) -> Notification_Banner_Box {
+	if box.width <= button_size || box.height <= button_size || button_size <= 0 {
+		return {}
+	}
+	return {
+		x      = box.x + box.width - button_size - 6,
+		y      = box.y + 6,
+		width  = button_size,
+		height = button_size,
+	}
+}
+
+// notification_banner_hit returns the visible banner index under (point_x, point_y)
+// (or -1 when none), and whether the point lies inside its dismiss button.
+@(require_results)
+notification_banner_hit :: proc "contextless" (
+	work_right, work_top, banner_width, banner_height, banner_margin, banner_gap, visible_count, point_x, point_y: int,
+	button_size := NOTIFICATION_DISMISS_BUTTON_SIZE,
+) -> (index: int, on_dismiss: bool) {
+	if visible_count <= 0 {
+		return -1, false
+	}
+	for slot in 0 ..< visible_count {
+		box := notification_banner_rect(work_right, work_top, banner_width, banner_height, banner_margin, banner_gap, slot)
+		if inside(point_x, point_y, box.x, box.y, box.width, box.height) {
+			btn := notification_banner_dismiss_button(box, button_size)
+			return slot, btn.width > 0 && inside(point_x, point_y, btn.x, btn.y, btn.width, btn.height)
+		}
+	}
+	return -1, false
+}
+
+// notification_row_dismiss_button gives the dismiss button rectangle for row
+// index inside the notification center card.
+@(require_results)
+notification_row_dismiss_button :: proc "contextless" (
+	layout: Layout,
+	screen_width, notification_count, index: int,
+	button_size := NOTIFICATION_DISMISS_BUTTON_SIZE,
+) -> (box: Notification_Banner_Box, ok: bool) {
+	row_x, row_y, row_width, row_height, row_ok := notification_row(layout, screen_width, notification_count, index)
+	if !row_ok || row_width <= button_size + PADDING || row_height <= button_size || button_size <= 0 {
+		return {}, false
+	}
+	return {
+		x      = row_x + row_width - PADDING - button_size,
+		y      = row_y + 6,
+		width  = button_size,
+		height = button_size,
+	}, true
+}
+
+// notification_row_dismiss_hit returns the history row index whose dismiss
+// button holds (point_x, point_y), or -1 when none.
+@(require_results)
+notification_row_dismiss_hit :: proc "contextless" (
+	layout: Layout,
+	screen_width, notification_count, point_x, point_y: int,
+	button_size := NOTIFICATION_DISMISS_BUTTON_SIZE,
+) -> int {
+	if notification_count <= 0 {
+		return -1
+	}
+	for index in 0 ..< notification_count {
+		btn, ok := notification_row_dismiss_button(layout, screen_width, notification_count, index, button_size)
+		if ok && inside(point_x, point_y, btn.x, btn.y, btn.width, btn.height) {
+			return index
+		}
+	}
+	return -1
+}
+
 // notification_title gives the title of a record.
 notification_title :: proc "contextless" (record: ^Notification_Record) -> string {
 	return string(record.title[:min(int(record.title_length), NOTIFICATION_TITLE_BYTES)])

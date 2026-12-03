@@ -189,7 +189,7 @@ assistant_menu_open :: proc "contextless" (x, y, win_w, win_h: int, running: boo
 	items: [12]interface.Context_Menu_Item
 	count := code_mode_build_context_menu(&code_mode, running, items[:])
 	if count > 0 {
-		interface.context_menu_open_compact(&assistant_ctx_menu, x, y, win_w, win_h, items[:count])
+		interface.context_menu_open_compact(&assistant_ctx_menu, x, y, win_w, win_h, items[:count], "Assistant")
 	}
 }
 

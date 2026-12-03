@@ -111,11 +111,11 @@ settings_layout_fits_each_size :: proc(t: ^testing.T) {
 				testing.expectf(t, footer == interface.Area{0, height - STATUS_FOOTER_HEIGHT, width, STATUS_FOOTER_HEIGHT}, "at %dx%d the footer is %v", width, height, footer)
 				testing.expect(t, boxes.has_sidebar == (width >= SIDEBAR_MIN_WIDTH))
 				if boxes.has_sidebar {
-					sb := area_of(tree, boxes.sidebar)
-					testing.expectf(t, sb.x == 0 && sb.width == SIDEBAR_WIDTH, "at %dx%d sidebar is %v", width, height, sb)
+					sidebar := area_of(tree, boxes.sidebar)
+					testing.expectf(t, sidebar.x == 0 && sidebar.width == SIDEBAR_WIDTH, "at %dx%d sidebar is %v", width, height, sidebar)
 				} else {
-					nav := area_of(tree, boxes.compact_nav)
-					testing.expectf(t, nav.x == 0 && nav.y == 0 && nav.width == width && nav.height == COMPACT_NAV_HEIGHT, "at %dx%d compact nav is %v", width, height, nav)
+					navigation := area_of(tree, boxes.compact_navigation)
+					testing.expectf(t, navigation.x == 0 && navigation.y == 0 && navigation.width == width && navigation.height == COMPACT_NAVIGATION_HEIGHT, "at %dx%d compact navigation is %v", width, height, navigation)
 				}
 				view := area_of(tree, boxes.view)
 				if boxes.content_height > view.height {
@@ -416,45 +416,52 @@ synthetic_settings_module :: proc(t: ^testing.T) -> []u8 {
 @(test)
 discovered_module_settings_and_layout :: proc(t: ^testing.T) {
 	layout_tree_begin()
-	mod: Discovered_Module
+	discovered_module: Discovered_Module
 	// Refusal cases: empty, invalid binary, non-optional set export.
-	testing.expect(t, !module_settings_discover_file("", nil, &mod))
+	testing.expect(t, !module_settings_discover_file("", nil, &discovered_module))
 	bad := [16]u8{0 = 1, 1 = 2, 2 = 3, 3 = 4}
-	testing.expect(t, !module_settings_discover_file("broken", bad[:], &mod))
-	testing.expect_value(t, mod.param_count, 0)
+	testing.expect(t, !module_settings_discover_file("broken", bad[:], &discovered_module))
+	testing.expect_value(t, discovered_module.parameter_count, 0)
 
 	file := synthetic_settings_module(t)
-	testing.expect(t, module_settings_discover_file("sample_mod", file, &mod))
-	testing.expect_value(t, discovered_module_name(&mod), "sample_mod")
-	testing.expect_value(t, discovered_module_title(&mod), "SAMPLE MOD")
-	testing.expect_value(t, mod.param_count, 5)
-	testing.expect(t, mod.has_instances && mod.instance_param_index == 0)
-	testing.expect_value(t, mod.params[0].kind, Discovered_Param_Kind.Instances)
-	testing.expect_value(t, mod.params[1].kind, Discovered_Param_Kind.Enum)
-	testing.expect_value(t, mod.params[1].value_count, 2)
-	testing.expect_value(t, mod.params[2].kind, Discovered_Param_Kind.Range)
-	testing.expect(t, mod.params[2].value_count >= 2 && mod.params[2].values[0] == 250 && mod.params[2].values[mod.params[2].value_count - 1] == 5000)
-	testing.expect_value(t, mod.params[3].kind, Discovered_Param_Kind.Choices)
-	testing.expect_value(t, mod.params[4].kind, Discovered_Param_Kind.Text)
+	testing.expect(t, module_settings_discover_file("sample_mod", file, &discovered_module))
+	testing.expect_value(t, discovered_module_name(&discovered_module), "sample_mod")
+	testing.expect_value(t, discovered_module_title(&discovered_module), "SAMPLE MOD")
+	testing.expect_value(t, discovered_module.parameter_count, 5)
+	testing.expect(t, discovered_module.has_instances && discovered_module.instance_parameter_index == 0)
+	testing.expect_value(t, discovered_module.parameters[0].kind, Discovered_Parameter_Kind.Instances)
+	testing.expect_value(t, discovered_parameter_title(&discovered_module.parameters[0]), "Screen")
+	testing.expect_value(t, discovered_module.parameters[1].kind, Discovered_Parameter_Kind.Enum)
+	testing.expect_value(t, discovered_module.parameters[1].value_count, 2)
+	testing.expect_value(t, discovered_value_label(&discovered_module.parameters[1], 0), "Off")
+	testing.expect_value(t, discovered_value_label(&discovered_module.parameters[1], 1), "On")
+	testing.expect_value(t, discovered_module.parameters[2].kind, Discovered_Parameter_Kind.Range)
+	testing.expect_value(t, discovered_parameter_title(&discovered_module.parameters[2]), "Delay milliseconds")
+	testing.expect(t, discovered_module.parameters[2].value_count >= 2 && discovered_module.parameters[2].values[0] == 250 && discovered_module.parameters[2].values[discovered_module.parameters[2].value_count - 1] == 5000)
+	testing.expect_value(t, discovered_module.parameters[3].kind, Discovered_Parameter_Kind.Choices)
+	testing.expect_value(t, discovered_module.parameters[4].kind, Discovered_Parameter_Kind.Text)
+	testing.expect(t, discovered_module_matches_query(&discovered_module, "delay milliseconds"))
+	testing.expect(t, discovered_module_matches_query(&discovered_module, "delay_ms"))
+	testing.expect(t, !discovered_module_matches_query(&discovered_module, "unrelated"))
 
 	// Decode instances_export and choices_export table rows.
 	Choice_Row :: struct #packed {
 		id:   i64,
 		name: [16]u8,
 	}
-	inst_rows := [2]Choice_Row{{id = 10}, {id = 20}}
-	copy(inst_rows[0].name[:], "Screen A")
-	copy(inst_rows[1].name[:], "Screen B")
-	inst_count := discovered_table_choices_decode(file, mod.params[0].instances_export, ([^]u8)(&inst_rows[0])[:size_of(inst_rows)], 2, &mod.params[0])
-	testing.expect_value(t, inst_count, 2)
-	testing.expect_value(t, discovered_value_label(&mod.params[0], 1), "Screen B")
+	instance_rows := [2]Choice_Row{{id = 10}, {id = 20}}
+	copy(instance_rows[0].name[:], "Screen A")
+	copy(instance_rows[1].name[:], "Screen B")
+	instance_count := discovered_table_choices_decode(file, discovered_module.parameters[0].instances_export, ([^]u8)(&instance_rows[0])[:size_of(instance_rows)], 2, &discovered_module.parameters[0])
+	testing.expect_value(t, instance_count, 2)
+	testing.expect_value(t, discovered_value_label(&discovered_module.parameters[0], 1), "Screen B")
 
 	choice_rows := [2]Choice_Row{{id = 101}, {id = 202}}
 	copy(choice_rows[0].name[:], "Warm")
 	copy(choice_rows[1].name[:], "Cool")
-	choice_count := discovered_table_choices_decode(file, mod.params[3].choices_export, ([^]u8)(&choice_rows[0])[:size_of(choice_rows)], 2, &mod.params[3])
+	choice_count := discovered_table_choices_decode(file, discovered_module.parameters[3].choices_export, ([^]u8)(&choice_rows[0])[:size_of(choice_rows)], 2, &discovered_module.parameters[3])
 	testing.expect_value(t, choice_count, 2)
-	testing.expect_value(t, discovered_value_label(&mod.params[3], 0), "Warm")
+	testing.expect_value(t, discovered_value_label(&discovered_module.parameters[3], 0), "Warm")
 
 	// Apply settings_state: refuse unknown layer word first, then apply valid rows.
 	State_Row :: struct #packed {
@@ -462,38 +469,38 @@ discovered_module_settings_and_layout :: proc(t: ^testing.T) {
 		value: i64,
 	}
 	bad_state := [1]State_Row{{layer = 99, value = 1}}
-	testing.expect(t, !discovered_state_apply(&mod, ([^]u8)(&bad_state[0])[:size_of(bad_state)], 1))
+	testing.expect(t, !discovered_state_apply(&discovered_module, ([^]u8)(&bad_state[0])[:size_of(bad_state)], 1))
 	good_state := [3]State_Row{
 		{layer = i64(chosen_values.Layer.Chosen), value = 1},
 		{layer = i64(chosen_values.Layer.Locked), value = 5000},
 		{layer = i64(chosen_values.Layer.Plan_Default), value = 202},
 	}
-	testing.expect(t, discovered_state_apply(&mod, ([^]u8)(&good_state[0])[:size_of(good_state)], 3))
-	testing.expect(t, mod.state_loaded)
-	testing.expect_value(t, mod.params[1].layer, chosen_values.Layer.Chosen)
-	testing.expect_value(t, mod.params[2].layer, chosen_values.Layer.Locked)
-	testing.expect_value(t, mod.params[2].current_value, i64(5000))
-	testing.expect_value(t, mod.params[3].current_value, i64(202))
+	testing.expect(t, discovered_state_apply(&discovered_module, ([^]u8)(&good_state[0])[:size_of(good_state)], 3))
+	testing.expect(t, discovered_module.state_loaded)
+	testing.expect_value(t, discovered_module.parameters[1].layer, chosen_values.Layer.Chosen)
+	testing.expect_value(t, discovered_module.parameters[2].layer, chosen_values.Layer.Locked)
+	testing.expect_value(t, discovered_module.parameters[2].current_value, i64(5000))
+	testing.expect_value(t, discovered_module.parameters[3].current_value, i64(202))
 
 	// Build setter arguments with selected instance 1 (id = 20) and delay_ms = 5000.
-	mod.selected_instance_index = 1
-	args: [module.PARAMETER_CAPACITY]isolated.Argument
-	arg_count, args_ok := discovered_set_arguments_build(&mod, mod.params[2].param_index, 5000, args[:])
-	testing.expect(t, args_ok && arg_count == 5)
-	testing.expect(t, args[0].presence == .Given && args[0].integer == 20)
-	testing.expect(t, args[1].presence == .Absent)
-	testing.expect(t, args[2].presence == .Given && args[2].integer == 5000)
-	testing.expect(t, args[3].presence == .Absent && args[4].presence == .Absent)
+	discovered_module.selected_instance_index = 1
+	arguments: [module.PARAMETER_CAPACITY]isolated.Argument
+	argument_count, arguments_ok := discovered_set_arguments_build(&discovered_module, discovered_module.parameters[2].parameter_index, 5000, arguments[:])
+	testing.expect(t, arguments_ok && argument_count == 5)
+	testing.expect(t, arguments[0].presence == .Given && arguments[0].integer == 20)
+	testing.expect(t, arguments[1].presence == .Absent)
+	testing.expect(t, arguments[2].presence == .Given && arguments[2].integer == 5000)
+	testing.expect(t, arguments[3].presence == .Absent && arguments[4].presence == .Absent)
 
 	// Layout with discovered cards has zero overlap and every button inside its card.
 	set: Discovered_Set
-	set.modules[0] = mod
+	set.modules[0] = discovered_module
 	set.module_count = 1
 	table: interface.Draw_Table
 	texts: Frame_Texts
 	frame_texts_of(&texts, settings.choice_default())
-	for app in ([?]graphics.Appearance{.Dark, .Light}) {
-		tokens, _ := layout.tokens_for(app, .Standard)
+	for appearance in ([?]graphics.Appearance{.Dark, .Light}) {
+		tokens, _ := layout.tokens_for(appearance, .Standard)
 		for width in ([?]int{LEAST_WIDTH, WIDTH, TWO_COLUMNS_WIDTH, LARGEST_WIDTH}) {
 			boxes, ok := settings_layout(&table, &texts, width, HEIGHT, 0, tokens, &set)
 			testing.expectf(t, ok, "settings_layout failed with discovered module at width %d", width)
@@ -503,10 +510,10 @@ discovered_module_settings_and_layout :: proc(t: ^testing.T) {
 			for section in Section {
 				testing.expectf(t, areas_apart(card, area_of(tree, boxes.cards[section])), "discovered card overlaps %v at width %d", section, width)
 			}
-			for p in 0 ..< mod.param_count {
-				for v in 0 ..< mod.params[p].value_count {
-					btn := area_of(tree, boxes.discovered_cards[0].params[p].values[v])
-					testing.expectf(t, area_inside(btn, content), "button %d.%d %v outside card %v at width %d", p, v, btn, content, width)
+			for parameter_index in 0 ..< discovered_module.parameter_count {
+				for value_index in 0 ..< discovered_module.parameters[parameter_index].value_count {
+					button := area_of(tree, boxes.discovered_cards[0].parameters[parameter_index].values[value_index])
+					testing.expectf(t, area_inside(button, content), "button %d.%d %v outside card %v at width %d", parameter_index, value_index, button, content, width)
 				}
 			}
 		}
@@ -516,53 +523,89 @@ discovered_module_settings_and_layout :: proc(t: ^testing.T) {
 @(test)
 discovered_queue_sync_and_instance_clamp :: proc(t: ^testing.T) {
 	// Reset queue state cleanly.
-	discovered_req_head = 0
-	discovered_req_count = 0
-	discovered_req_dropped = 0
+	discovered_request_head = 0
+	discovered_request_count = 0
+	discovered_request_dropped = 0
 	discovered_set = {}
-	discovered_ui_snapshot = {}
+	discovered_interface_snapshot = {}
 	discovered_dirty = 1
-	discovered_ui_seen = max(u32)
+	discovered_interface_seen = max(u32)
 
 	// Bounded FIFO queue preserves all DISCOVERED_REQUEST_QUEUE_CAPACITY rapid clicks
 	// in order and counts overflow without overwriting queued items.
-	for i in 0 ..< DISCOVERED_REQUEST_QUEUE_CAPACITY {
-		testing.expect(t, discovered_queue_push(0, i, i64(i * 100)))
+	for index in 0 ..< DISCOVERED_REQUEST_QUEUE_CAPACITY {
+		testing.expect(t, discovered_queue_push(0, index, i64(index * 100)))
 	}
 	testing.expect(t, !discovered_queue_push(0, 99, 999))
-	testing.expect_value(t, discovered_req_dropped, u64(1))
-	for i in 0 ..< DISCOVERED_REQUEST_QUEUE_CAPACITY {
-		req, ok := discovered_dequeue()
+	testing.expect_value(t, discovered_request_dropped, u64(1))
+	for index in 0 ..< DISCOVERED_REQUEST_QUEUE_CAPACITY {
+		request, ok := discovered_dequeue()
 		testing.expect(t, ok)
-		testing.expect_value(t, req.param_idx, i)
-		testing.expect_value(t, req.value, i64(i * 100))
+		testing.expect_value(t, request.parameter_index, index)
+		testing.expect_value(t, request.value, i64(index * 100))
 	}
 	_, empty_ok := discovered_dequeue()
 	testing.expect(t, !empty_ok)
 
-	// discovered_ui_sync copies only when discovered_dirty changes.
+	// discovered_interface_sync copies only when discovered_dirty changes.
 	discovered_set.module_count = 1
-	snap1 := discovered_ui_sync()
-	testing.expect_value(t, snap1.module_count, 1)
+	snapshot_1 := discovered_interface_sync()
+	testing.expect_value(t, snapshot_1.module_count, 1)
 	discovered_set.module_count = 2
-	// Dirty unchanged -> UI snapshot stays at 1 without recopying.
-	snap2 := discovered_ui_sync()
-	testing.expect_value(t, snap2.module_count, 1)
+	// Dirty unchanged -> interface snapshot stays at 1 without recopying.
+	snapshot_2 := discovered_interface_sync()
+	testing.expect_value(t, snapshot_2.module_count, 1)
 	discovered_dirty += 1
-	snap3 := discovered_ui_sync()
-	testing.expect_value(t, snap3.module_count, 2)
+	snapshot_3 := discovered_interface_sync()
+	testing.expect_value(t, snapshot_3.module_count, 2)
 
 	// Instance index clamping when instances shrink or empty.
-	mod: Discovered_Module
-	mod.has_instances = true
-	mod.instance_param_index = 0
-	mod.param_count = 1
-	mod.params[0].kind = .Instances
-	mod.params[0].value_count = 2
-	mod.selected_instance_index = 5
-	discovered_instance_index_clamp(&mod)
-	testing.expect_value(t, mod.selected_instance_index, 1)
-	mod.params[0].value_count = 0
-	discovered_instance_index_clamp(&mod)
-	testing.expect_value(t, mod.selected_instance_index, 0)
+	discovered_module: Discovered_Module
+	discovered_module.has_instances = true
+	discovered_module.instance_parameter_index = 0
+	discovered_module.parameter_count = 1
+	discovered_module.parameters[0].kind = .Instances
+	discovered_module.parameters[0].value_count = 2
+	discovered_module.selected_instance_index = 5
+	discovered_instance_index_clamp(&discovered_module)
+	testing.expect_value(t, discovered_module.selected_instance_index, 1)
+	discovered_module.parameters[0].value_count = 0
+	discovered_instance_index_clamp(&discovered_module)
+	testing.expect_value(t, discovered_module.selected_instance_index, 0)
+}
+
+@(test)
+settings_names_are_complete_words_and_menu_has_title :: proc(t: ^testing.T) {
+	buffer: [DISCOVERED_TITLE_BYTES]u8
+	testing.expect_value(t, discovered_title_format(buffer[:], ""), 0)
+	testing.expect_value(t, discovered_title_format(nil, "bar_edge"), 0)
+
+	cases := [?][2]string{
+		{"bar_edge", "Bar edge"},
+		{"do_not_disturb", "Do not disturb"},
+		{"notification_show_milliseconds", "Notification show milliseconds"},
+		{"sample_interval", "Sample interval"},
+		{"delay_ms", "Delay milliseconds"},
+		{"__extra__sep__", "Extra sep"},
+	}
+	for entry in cases {
+		length := discovered_title_format(buffer[:], entry[0])
+		testing.expect_value(t, string(buffer[:length]), entry[1])
+	}
+
+	// Destination smaller than the formatted words truncates cleanly.
+	small: [6]u8
+	small_len := discovered_title_format(small[:], "bar_edge")
+	testing.expect_value(t, string(small[:small_len]), "Bar ed")
+
+	// Sidebar labels and keyboard labels use complete words, never "&" or "US (QWERTY)".
+	testing.expect_value(t, navigation_sidebar_labels[.Region_And_Language], "Region and language")
+	testing.expect_value(t, setting_texts[.Keyboard_Layout].value_labels[0], "United States (QWERTY)")
+
+	// Settings context menu opens with the title "Settings".
+	settings_context_menu = {}
+	settings_context_menu_open(40, 40, WIDTH, HEIGHT, true)
+	testing.expect(t, settings_context_menu.open)
+	testing.expect_value(t, interface.context_menu_title_of(&settings_context_menu), "Settings")
+	interface.context_menu_close(&settings_context_menu)
 }

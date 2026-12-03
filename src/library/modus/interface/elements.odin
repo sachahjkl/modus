@@ -817,8 +817,8 @@ text_input :: proc "contextless" (frame: ^Frame, area: Area, element: Element_Id
 		// selection and inserts at the caret.
 		sel_lo := min(state.text_anchor, state.text_caret)
 		sel_hi := max(state.text_anchor, state.text_caret)
-		if frame.input.copy_asked && !frame.copy_given {
-			if !protected && sel_hi > sel_lo {
+		if !protected && frame.input.copy_asked && !frame.copy_given {
+			if sel_hi > sel_lo {
 				frame.copied, frame.copy_given = text[sel_lo:sel_hi], true
 			} else {
 				frame.copied, frame.copy_given = text[:count^], true
@@ -897,7 +897,12 @@ text_input :: proc "contextless" (frame: ^Frame, area: Area, element: Element_Id
 			draw_rectangle(table, area.x + 8 + (vis_sel_lo - first_char) * graphics.CELL_WIDTH, y, (vis_sel_hi - vis_sel_lo) * graphics.CELL_WIDTH, LINE, graphics.colors.chosen, u32(element))
 		}
 	}
-	after := draw_text(table, area.x + 8, y, visible, graphics.colors.text_strong, {}, u32(element))
+	after: int
+	if protected {
+		after = draw_masked_text(table, area.x + 8, y, shown_end - first_char, graphics.colors.text_strong, {}, u32(element))
+	} else {
+		after = draw_text(table, area.x + 8, y, visible, graphics.colors.text_strong, {}, u32(element))
+	}
 	if result.focused {
 		caret_x := area.x + 8 + clamp(caret_char - first_char, 0, max(keep, 0)) * graphics.CELL_WIDTH
 		draw_rectangle(table, caret_x + 1, y, 2, LINE, graphics.colors.title, u32(element))
@@ -1188,10 +1193,39 @@ text_input_line :: proc "contextless" (frame: ^Frame, area: Area, text: string, 
 	}
 	// The caret first: a glyph beside it draws over its edge, not under it.
 	draw_rectangle(table, text_x + (caret_place - first) * cell_width, text_y, caret_width, text_height, graphics.colors.title, u32(el))
-	draw_text(table, text_x, text_y, shown, graphics.colors.text_strong, font, u32(el))
+	if protected {
+		draw_masked_text(table, text_x, text_y, shown_end - first, graphics.colors.text_strong, font, u32(el))
+	} else {
+		draw_text(table, text_x, text_y, shown, graphics.colors.text_strong, font, u32(el))
+	}
 	if len(text) == 0 && placeholder != "" {
 		placeholder_x := text_x + cell_width
 		placeholder_font := Font{kind = .Interface, size = size}
 		draw_text(table, placeholder_x, text_y, text_fit(table, placeholder_font, placeholder, area.x + area.width - TEXT_INPUT_LINE_MARGIN - placeholder_x), graphics.colors.dim, placeholder_font, u32(el))
 	}
+}
+
+// Inline capacity: stack chunk size for rendering masked protected characters
+// with zero allocation and zero plaintext written to the draw table.
+MASKED_TEXT_CHUNK_BYTES :: 64
+
+// draw_masked_text draws character_count mask glyphs ('*') starting at (x, y)
+// in chunks so protected fields never expose plaintext pixels or text bytes.
+@(private = "file")
+draw_masked_text :: proc "contextless" (table: ^Draw_Table, x, y, character_count: int, color: graphics.Color, font: Font, element: u32) -> int {
+	if character_count <= 0 {
+		return x
+	}
+	chunk: [MASKED_TEXT_CHUNK_BYTES]u8
+	for i in 0 ..< len(chunk) {
+		chunk[i] = '*'
+	}
+	cursor := x
+	remaining := character_count
+	for remaining > 0 {
+		step := min(remaining, len(chunk))
+		cursor = draw_text(table, cursor, y, string(chunk[:step]), color, font, element)
+		remaining -= step
+	}
+	return cursor
 }

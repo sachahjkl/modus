@@ -23,6 +23,7 @@ const idleWait = (boundNanoseconds) => {
 };
 
 let machine = null;
+let pendingResize = null;
 let pendingLines = [];
 let pendingConsoleLines = [];
 let lastPostedState = null;
@@ -177,6 +178,10 @@ async function start({ kernelUrl, bootImageUrl, memoryMebibytes, width = 0, heig
   });
   if (cacheBaseUrl && !machine.objectCache.configured) pendingLines.push("page: the object cache address is refused: the machine has no object cache");
   await machine.start();
+  if (pendingResize) {
+    machine.requestResize(pendingResize.width, pendingResize.height);
+    pendingResize = null;
+  }
   loop();
 }
 
@@ -209,6 +214,8 @@ self.onmessage = (event) => {
       if (machine) {
         machine.requestResize(message.width, message.height);
         wakeLoop();
+      } else {
+        pendingResize = { width: message.width, height: message.height };
       }
       return;
     case "keyboard_layout":

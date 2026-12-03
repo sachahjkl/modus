@@ -185,7 +185,7 @@ demo_ctx_menu_open :: proc "contextless" (x, y: int) {
 		{id = u32(Demo_Action.Toggle_Damage), label = show_damage ? "Hide frame damage" : "Show frame damage"},
 		{id = u32(Demo_Action.Open_Palette), label = "Command palette", shortcut = "Ctrl+K", separator_before = true},
 	}
-	interface.context_menu_open_compact(&demo_ctx_menu, x, y, window_w, window_h, items[:])
+	interface.context_menu_open_compact(&demo_ctx_menu, x, y, window_w, window_h, items[:], "Controls")
 }
 
 demo_palette_open :: proc "contextless" () {

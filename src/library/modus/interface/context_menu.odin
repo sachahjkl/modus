@@ -15,12 +15,18 @@ import "modus:graphics"
 CONTEXT_MENU_MAX_ITEMS :: 32
 // Plan value: caps live fuzzy filter queries in filterable context menus.
 CONTEXT_MENU_MAX_FILTER :: 32
+// Plan value: caps menu title text stored inside Context_Menu_State.
+CONTEXT_MENU_MAX_TITLE :: 64
 // Plan value: width of a filterable desktop context menu holding label + shortcut in Spleen 8x16.
 CONTEXT_MENU_WIDTH :: 264
 // Plan value: width of a compact right-click menu; holds "Snap right" + "Ctrl+Shift+Right" (224 px) in Spleen 8x16 within 232 px label room.
 CONTEXT_MENU_COMPACT_WIDTH :: 256
 // Plan value: row height (16 px text + 5 px vertical padding each side) for crisp pointer targets.
 CONTEXT_MENU_ROW_HEIGHT :: 26
+// Plan value: height of an optional caption title band and hairline at the top of a menu.
+CONTEXT_MENU_TITLE_HEIGHT :: 26
+// Plan value: height of an optional section heading above a group of menu rows.
+CONTEXT_MENU_SECTION_HEIGHT :: 22
 // Plan value: height of the filter field, its margins, and the hairline under it.
 CONTEXT_MENU_HEADER_HEIGHT :: 36
 // Plan value: top inset for compact right-click menus without a filter field.
@@ -46,6 +52,7 @@ Context_Menu_Item :: struct {
 	id:               u32,
 	label:            string,
 	shortcut:         string, // A dim text at the right of the row: the keys that do the same act. Empty: none.
+	section_title:    string, // Optional dim section heading drawn above this row when unfiltered.
 	disabled:         bool,
 	danger:           bool, // Draws destructive actions (Close, Delete) in the failure/coral accent.
 	separator_before: bool, // Draws a 1 px horizontal divider above this row when not the first visible row.
@@ -62,6 +69,8 @@ Context_Menu_State :: struct {
 	compact:     bool, // True for crisp right-click menus without a search header.
 	x, y:        int,
 	width:       int,
+	title:       [CONTEXT_MENU_MAX_TITLE]u8,
+	title_len:   int,
 	items:       [CONTEXT_MENU_MAX_ITEMS]Context_Menu_Item,
 	item_count:  int,
 	filter:      [CONTEXT_MENU_MAX_FILTER]u8,
@@ -148,12 +157,41 @@ context_menu_refilter :: proc "contextless" (m: ^Context_Menu_State) {
 	}
 }
 
+// context_menu_title_of returns the stored title of the menu, or "" when none.
+@(require_results)
+context_menu_title_of :: proc "contextless" (m: ^Context_Menu_State) -> string {
+	if m == nil || m.title_len <= 0 {
+		return ""
+	}
+	return string(m.title[:min(m.title_len, CONTEXT_MENU_MAX_TITLE)])
+}
+
+@(private = "file")
+context_menu_title_height :: proc "contextless" (m: ^Context_Menu_State) -> int {
+	if m != nil && m.title_len > 0 {
+		return CONTEXT_MENU_TITLE_HEIGHT
+	}
+	return 0
+}
+
 @(private = "file")
 context_menu_header_height :: proc "contextless" (m: ^Context_Menu_State) -> int {
+	title_h := context_menu_title_height(m)
 	if m != nil && m.compact {
-		return CONTEXT_MENU_COMPACT_HEAD
+		return title_h + CONTEXT_MENU_COMPACT_HEAD
 	}
-	return CONTEXT_MENU_HEADER_HEIGHT
+	return title_h + CONTEXT_MENU_HEADER_HEIGHT
+}
+
+// context_menu_filter_contains reports whether (point_x, point_y) lies inside
+// the filter input header of an open non-compact context menu.
+@(require_results)
+context_menu_filter_contains :: proc "contextless" (m: ^Context_Menu_State, point_x, point_y: int) -> bool {
+	if !context_menu_contains(m, point_x, point_y) || m.compact {
+		return false
+	}
+	top := m.y + context_menu_title_height(m)
+	return point_y >= top && point_y < top + CONTEXT_MENU_HEADER_HEIGHT
 }
 
 @(private = "file")
@@ -162,6 +200,14 @@ context_menu_card_width :: proc "contextless" (m: ^Context_Menu_State) -> int {
 		return m.width
 	}
 	return (m != nil && m.compact) ? CONTEXT_MENU_COMPACT_WIDTH : CONTEXT_MENU_WIDTH
+}
+
+@(private = "file")
+context_menu_row_has_section :: proc "contextless" (m: ^Context_Menu_State, row: int) -> bool {
+	if m == nil || row < 0 || row >= m.match_count || m.filter_len > 0 {
+		return false
+	}
+	return len(m.items[m.matches[row].item_index].section_title) > 0
 }
 
 @(private = "file")
@@ -177,34 +223,41 @@ context_menu_row_has_separator :: proc "contextless" (m: ^Context_Menu_State, ro
 context_menu_height :: proc "contextless" (m: ^Context_Menu_State) -> int {
 	rows := m == nil ? 1 : max(1, m.match_count)
 	seps := 0
+	sections := 0
 	if m != nil {
-		for row in 1 ..< m.match_count {
+		for row in 0 ..< m.match_count {
 			if context_menu_row_has_separator(m, row) {
 				seps += 1
 			}
+			if context_menu_row_has_section(m, row) {
+				sections += 1
+			}
 		}
 	}
-	return context_menu_header_height(m) + rows * CONTEXT_MENU_ROW_HEIGHT + seps * CONTEXT_MENU_SEPARATOR_HEIGHT + CONTEXT_MENU_FOOT
+	return context_menu_header_height(m) + rows * CONTEXT_MENU_ROW_HEIGHT + seps * CONTEXT_MENU_SEPARATOR_HEIGHT + sections * CONTEXT_MENU_SECTION_HEIGHT + CONTEXT_MENU_FOOT
 }
 
 // context_menu_open opens a filterable context menu clamped to screen bounds.
-context_menu_open :: proc "contextless" (m: ^Context_Menu_State, x, y, screen_w, screen_h: int, items: []Context_Menu_Item) {
-	context_menu_open_mode(m, x, y, screen_w, screen_h, items, false)
+context_menu_open :: proc "contextless" (m: ^Context_Menu_State, x, y, screen_w, screen_h: int, items: []Context_Menu_Item, title := "") {
+	context_menu_open_mode(m, x, y, screen_w, screen_h, items, false, title)
 }
 
 // context_menu_open_compact opens a sleek right-click menu without a search
 // field at the top, suited for app and titlebar action menus.
-context_menu_open_compact :: proc "contextless" (m: ^Context_Menu_State, x, y, screen_w, screen_h: int, items: []Context_Menu_Item) {
-	context_menu_open_mode(m, x, y, screen_w, screen_h, items, true)
+context_menu_open_compact :: proc "contextless" (m: ^Context_Menu_State, x, y, screen_w, screen_h: int, items: []Context_Menu_Item, title := "") {
+	context_menu_open_mode(m, x, y, screen_w, screen_h, items, true, title)
 }
 
 @(private = "file")
-context_menu_open_mode :: proc "contextless" (m: ^Context_Menu_State, x, y, screen_w, screen_h: int, items: []Context_Menu_Item, compact: bool) {
+context_menu_open_mode :: proc "contextless" (m: ^Context_Menu_State, x, y, screen_w, screen_h: int, items: []Context_Menu_Item, compact: bool, title: string) {
 	if m == nil {
 		return
 	}
 	w := compact ? CONTEXT_MENU_COMPACT_WIDTH : CONTEXT_MENU_WIDTH
 	m^ = {open = true, compact = compact, width = w}
+	if len(title) > 0 {
+		m.title_len = copy(m.title[:], title)
+	}
 	n := min(len(items), CONTEXT_MENU_MAX_ITEMS)
 	for i in 0 ..< n {
 		m.items[i] = items[i]
@@ -244,6 +297,9 @@ context_menu_row_rect :: proc "contextless" (m: ^Context_Menu_State, row: int) -
 	for r in 0 ..= row {
 		if context_menu_row_has_separator(m, r) {
 			y_pos += CONTEXT_MENU_SEPARATOR_HEIGHT
+		}
+		if context_menu_row_has_section(m, r) {
+			y_pos += CONTEXT_MENU_SECTION_HEIGHT
 		}
 		if r < row {
 			y_pos += CONTEXT_MENU_ROW_HEIGHT
@@ -376,14 +432,23 @@ context_menu_draw :: proc "contextless" (table: ^Draw_Table, m: ^Context_Menu_St
 	draw_outline(table, m.x, m.y, card_w, total_h, 1, graphics.colors.edge)
 	draw_rectangle(table, m.x + 1, m.y + 1, card_w - 2, 1, graphics.shade(graphics.colors.card_top, 130))
 
+	title_h := context_menu_title_height(m)
+	if title_h > 0 {
+		title_text := text_fit(table, FONT_CAPTION, context_menu_title_of(m), max(card_w - 2 * CONTEXT_MENU_TEXT_X, 0))
+		title_y := m.y + (title_h - line_height(FONT_CAPTION)) / 2
+		draw_text(table, m.x + CONTEXT_MENU_TEXT_X, title_y, title_text, graphics.colors.dim, FONT_CAPTION)
+		draw_rectangle(table, m.x + 1, m.y + title_h - 1, card_w - 2, 1, graphics.colors.track)
+	}
+
 	if !m.compact {
 		// The filter field has the focus while the menu is open: the line of
 		// the focus is always drawn, with the caret at the end of the filter.
+		filter_top := m.y + title_h
 		field_frame := Frame{table = table}
-		field := Area{m.x + CONTEXT_MENU_FIELD_MARGIN, m.y + CONTEXT_MENU_FIELD_MARGIN, card_w - 2 * CONTEXT_MENU_FIELD_MARGIN, CONTEXT_MENU_HEADER_HEIGHT - 2 * CONTEXT_MENU_FIELD_MARGIN - 1}
+		field := Area{m.x + CONTEXT_MENU_FIELD_MARGIN, filter_top + CONTEXT_MENU_FIELD_MARGIN, card_w - 2 * CONTEXT_MENU_FIELD_MARGIN, CONTEXT_MENU_HEADER_HEIGHT - 2 * CONTEXT_MENU_FIELD_MARGIN - 1}
 		filter_text := string(m.filter[:m.filter_len])
 		text_input_line(&field_frame, field, filter_text, len(filter_text), 0, "Type to filter", name = "filter")
-		draw_rectangle(table, m.x + 1, m.y + CONTEXT_MENU_HEADER_HEIGHT - 1, card_w - 2, 1, graphics.colors.track)
+		draw_rectangle(table, m.x + 1, filter_top + CONTEXT_MENU_HEADER_HEIGHT - 1, card_w - 2, 1, graphics.colors.track)
 	}
 
 	if m.match_count == 0 {
@@ -394,9 +459,16 @@ context_menu_draw :: proc "contextless" (table: ^Draw_Table, m: ^Context_Menu_St
 		match := m.matches[row]
 		item := m.items[match.item_index]
 		row_x, row_y, row_width, row_height, _ := context_menu_row_rect(m, row)
+		has_section := context_menu_row_has_section(m, row)
+		above_row := has_section ? row_y - CONTEXT_MENU_SECTION_HEIGHT : row_y
 		if context_menu_row_has_separator(m, row) {
-			sep_y := row_y - CONTEXT_MENU_SEPARATOR_HEIGHT / 2 - 1
+			sep_y := above_row - CONTEXT_MENU_SEPARATOR_HEIGHT / 2 - 1
 			draw_rectangle(table, m.x + 8, sep_y, card_w - 16, 1, graphics.colors.track)
+		}
+		if has_section {
+			section_text := text_fit(table, FONT_CAPTION, item.section_title, max(card_w - 2 * CONTEXT_MENU_TEXT_X, 0))
+			section_y := above_row + (CONTEXT_MENU_SECTION_HEIGHT - line_height(FONT_CAPTION)) / 2
+			draw_text(table, m.x + CONTEXT_MENU_TEXT_X, section_y, section_text, graphics.colors.dim, FONT_CAPTION)
 		}
 		chosen := row == m.selected && !item.disabled
 		if chosen {

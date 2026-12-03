@@ -77,8 +77,8 @@ desktop_size_follow_screen :: proc "contextless" (zones: bool) {
 		desktop_features_resize() // desktop_features.odin
 	}
 	before_x, before_y := pointer_x, pointer_y
-	pointer_x = clamp(pointer_x, 0, desktop_width - 1)
-	pointer_y = clamp(pointer_y, 0, desktop_height - 1)
+	pointer_x = clamp(pointer_x, 0, max(desktop_width - 1, 0))
+	pointer_y = clamp(pointer_y, 0, max(desktop_height - 1, 0))
 	if pointer_x != before_x || pointer_y != before_y {
 		capture_note_machine_pointer_move()
 	}

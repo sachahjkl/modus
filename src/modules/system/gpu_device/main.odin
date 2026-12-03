@@ -188,22 +188,34 @@ control_nodata :: proc "contextless" (name: string, request_bytes: int) -> (head
 	return decoded, true
 }
 
-// query_display_info executes Get_Display_Info and selects the first enabled scanout.
-query_display_info :: proc "contextless" () {
+// query_display_info executes Get_Display_Info and selects the first enabled
+// scanout. During runtime display resize events (fail_on_error = false), a
+// transient error or all-disabled scanout leaves the current geometry intact
+// instead of stopping the device service.
+query_display_info :: proc "contextless" (fail_on_error := true) {
 	written, enc_problem := virtio_gpu.get_display_info_encode(request_buffer[:REQUEST_BUFFER_BYTES])
 	if enc_problem != .None {
-		fail("failed to encode Get_Display_Info")
+		if fail_on_error {
+			fail("failed to encode Get_Display_Info")
+		}
+		return
 	}
 	response, received, answered := control_exchange("GET_DISPLAY_INFO", u32(written), virtio_gpu.RESP_DISPLAY_INFO_SIZE)
 	if !answered {
-		fail("the device did not answer GET_DISPLAY_INFO")
+		if fail_on_error {
+			fail("the device did not answer GET_DISPLAY_INFO")
+		}
+		return
 	}
 	info, dec_problem := virtio_gpu.display_info_response_decode(response[:received])
 	if dec_problem != .None {
 		if dec_problem == .Device_Error_Response {
 			system.log_fact(.Error, Request_Refused{response_word = u64(info.header.command_type), request = request_field("GET_DISPLAY_INFO")})
 		}
-		fail("the device returned a display info response that breaks the virtio GPU contract")
+		if fail_on_error {
+			fail("the device returned a display info response that breaks the virtio GPU contract")
+		}
+		return
 	}
 	limit := min(num_scanouts, u32(virtio_gpu.MAX_SCANOUTS))
 	for scanout in u32(0) ..< limit {
@@ -215,9 +227,23 @@ query_display_info :: proc "contextless" () {
 			return
 		}
 	}
-	active_scanout_id = 0
-	display_width = info.displays[0].rect.width
-	display_height = info.displays[0].rect.height
+	if fail_on_error {
+		active_scanout_id = 0
+		display_width = info.displays[0].rect.width
+		display_height = info.displays[0].rect.height
+	}
+}
+
+// poll_display_events acknowledges pending VirtIO-GPU display configuration
+// events (such as a host window resize arriving during boot or runtime) and
+// refreshes the reported scanout geometry without interrupting active boot.
+poll_display_events :: proc "contextless" () {
+	events := virtio.load_32(device.device_config + virtio_gpu.CONFIG_OFFSET_EVENTS_READ)
+	if events & virtio_gpu.EVENT_DISPLAY == 0 {
+		return
+	}
+	virtio.store_32(device.device_config + virtio_gpu.CONFIG_OFFSET_EVENTS_CLEAR, events)
+	query_display_info(false)
 }
 
 // probe_venus_capsets iterates reported capability sets looking for Capset_Id.Venus.
@@ -551,6 +577,7 @@ start_device :: proc "contextless" (queues: system.Handle) {
 
 	virtio.ready(&device)
 	query_display_info()
+	poll_display_events()
 	probe_venus_capsets()
 	venus_context_start()
 	system.log_fact(.Info, Device_Ready{
@@ -896,6 +923,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		if virtio.status_read(&device) & virtio.STATUS_NEEDS_RESET != 0 {
 			fail("the device needs a reset")
 		}
+		poll_display_events()
 		answered := false
 		for ring.count(&clients.completions) < ring.capacity(&clients.completions) {
 			command := system.receive(&clients.commands) or_break

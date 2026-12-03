@@ -248,3 +248,43 @@ context_menu_draws_its_shortcut :: proc(t: ^testing.T) {
 	context_menu_draw(&table, &menu)
 	testing.expect_value(t, table.record_count, 0)
 }
+
+@(test)
+context_menu_draws_title_and_section_titles_with_matching_hit_boxes :: proc(t: ^testing.T) {
+	records: [256]Draw_Record
+	text: [2048]u8
+	table := Draw_Table{records = records[:], text = text[:]}
+	items := [3]Context_Menu_Item{
+		{id = 1, label = "Maximize", section_title = "Window"},
+		{id = 2, label = "Minimize"},
+		{id = 3, label = "Close", section_title = "Session", separator_before = true, danger = true},
+	}
+	menu: Context_Menu_State
+	context_menu_open_compact(&menu, 80, 60, 1280, 720, items[:], "console")
+	testing.expect_value(t, context_menu_title_of(&menu), "console")
+	expected_h := CONTEXT_MENU_TITLE_HEIGHT + CONTEXT_MENU_COMPACT_HEAD + 3 * CONTEXT_MENU_ROW_HEIGHT + CONTEXT_MENU_SEPARATOR_HEIGHT + 2 * CONTEXT_MENU_SECTION_HEIGHT + CONTEXT_MENU_FOOT
+	testing.expect_value(t, context_menu_height(&menu), expected_h)
+
+	// Clicking the title band does not trigger any row and stays consumed.
+	title_res := context_menu_pointer(&menu, menu.x + 20, menu.y + 10, true)
+	testing.expect(t, title_res.consumed && !title_res.triggered && menu.open)
+	// Clicking row 2 ("Close") hits its exact shifted row rectangle.
+	rx, ry, rw, rh, row_ok := context_menu_row_rect(&menu, 2)
+	testing.expect(t, row_ok && ry > menu.y + CONTEXT_MENU_TITLE_HEIGHT + CONTEXT_MENU_SECTION_HEIGHT)
+	context_menu_draw(&table, &menu)
+	testing.expect(t, !table.refused && !table.full)
+	drawn := string(table.text[:table.text_count])
+	testing.expect(t, strings.contains(drawn, "console"))
+	testing.expect(t, strings.contains(drawn, "Window"))
+	testing.expect(t, strings.contains(drawn, "Session"))
+
+	click_res := context_menu_pointer(&menu, rx + rw / 2, ry + rh / 2, true)
+	testing.expect(t, click_res.consumed && click_res.triggered && click_res.triggered_id == 3 && !menu.open)
+
+	// Non-compact titled menu places the filter field directly below the title band.
+	filter_menu: Context_Menu_State
+	context_menu_open(&filter_menu, 100, 100, 1280, 720, DESKTOP_ITEMS[:], "Desktop")
+	testing.expect(t, !context_menu_filter_contains(&filter_menu, filter_menu.x + 20, filter_menu.y + 8))
+	testing.expect(t, context_menu_filter_contains(&filter_menu, filter_menu.x + 20, filter_menu.y + CONTEXT_MENU_TITLE_HEIGHT + 8))
+	testing.expect(t, !context_menu_filter_contains(&filter_menu, filter_menu.x + 20, filter_menu.y + CONTEXT_MENU_TITLE_HEIGHT + CONTEXT_MENU_HEADER_HEIGHT + 4))
+}

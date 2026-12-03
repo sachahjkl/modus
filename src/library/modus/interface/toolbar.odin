@@ -554,10 +554,15 @@ toolbar :: proc "contextless" (
 							continue
 						}
 						sep := last_folded_group >= 0 && items[j].group != last_folded_group
+						group_title := ""
+						if items[j].group != last_folded_group && items[j].group >= 0 && items[j].group < len(groups) {
+							group_title = groups[items[j].group].title
+						}
 						menu_items[menu_count] = {
 							id               = items[j].id,
 							label            = items[j].label,
 							shortcut         = items[j].shortcut,
+							section_title    = group_title,
 							disabled         = items[j].disabled,
 							danger           = items[j].variant == .Danger,
 							separator_before = sep,
@@ -567,7 +572,7 @@ toolbar :: proc "contextless" (
 					}
 					mw := win_w > 0 ? win_w : area.x + area.width
 					mh := win_h > 0 ? win_h : area.y + 400
-					context_menu_open_compact(&state.overflow_menu, more_box.x, more_box.y + more_box.height + 2, mw, mh, menu_items[:menu_count])
+					context_menu_open_compact(&state.overflow_menu, more_box.x, more_box.y + more_box.height + 2, mw, mh, menu_items[:menu_count], "More")
 				}
 			}
 			rx += TOOLBAR_MORE_WIDTH

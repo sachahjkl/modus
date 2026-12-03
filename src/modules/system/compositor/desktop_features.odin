@@ -73,6 +73,9 @@ workspace_move_labels := [bar.Workspace]string {
 // The workspace that the screen shows (src/md/features/workspaces.md).
 desktop_workspace_shown: bar.Workspace
 desktop_notifications: notifications.Notification_Queue
+notification_hovered_active: bool
+notification_hovered_slot: int
+notification_hovered_dismiss: bool
 desktop_magnifier: screen_reader.Magnifier_State
 desktop_bar_position: desktop_shell.Bar_Position = .Top
 desktop_tray: desktop_shell.Tray_State
@@ -278,11 +281,11 @@ desktop_window_closed :: proc "contextless" (index: int) {
 	damage_bar()
 }
 
-desktop_features_tick :: proc "contextless" (now_ns: u64) {
+desktop_features_tick :: proc "contextless" (now_ms: u64) {
 	if !desktop_features_ready {
 		return
 	}
-	if notifications.queue_expire(&desktop_notifications, now_ns / 1_000_000) > 0 {
+	if notifications.queue_expire(&desktop_notifications, now_ms) > 0 {
 		desktop_damage_notifications()
 	}
 }
@@ -295,15 +298,96 @@ desktop_damage_notifications :: proc "contextless" () {
 	damage_add(x, work_top, right - x, min(h, max(0, desktop_work_bottom() - work_top)))
 }
 
+// desktop_notifications_visible_count returns how many active banners are
+// currently shown on screen (at most NOTIFICATION_MAX_VISIBLE).
+@(private = "file")
+desktop_notifications_visible_count :: proc "contextless" () -> int {
+	if !desktop_features_ready {
+		return 0
+	}
+	count := 0
+	for &item in desktop_notifications.items {
+		if item.active {
+			count += 1
+			if count >= NOTIFICATION_MAX_VISIBLE {
+				break
+			}
+		}
+	}
+	return count
+}
+
+// desktop_notifications_pointer_move updates hover state over visible
+// notification banners and their dismiss buttons.
+desktop_notifications_pointer_move :: proc "contextless" (x, y: int) {
+	visible := desktop_notifications_visible_count()
+	slot, on_dismiss := bar.notification_banner_hit(
+		desktop_work_right(),
+		desktop_work_top(),
+		NOTIFICATION_BANNER_WIDTH,
+		NOTIFICATION_BANNER_HEIGHT,
+		NOTIFICATION_BANNER_MARGIN,
+		NOTIFICATION_BANNER_GAP,
+		visible,
+		x,
+		y,
+	)
+	active := slot >= 0
+	if active != notification_hovered_active || (active && (slot != notification_hovered_slot || on_dismiss != notification_hovered_dismiss)) {
+		notification_hovered_active = active
+		notification_hovered_slot = active ? slot : 0
+		notification_hovered_dismiss = active && on_dismiss
+		desktop_damage_notifications()
+	}
+}
+
+// desktop_notifications_press dismisses a visible notification banner when
+// pressed and consumes the pointer press so nothing beneath receives it.
+desktop_notifications_press :: proc "contextless" (x, y: int) -> bool {
+	visible := desktop_notifications_visible_count()
+	if visible == 0 {
+		return false
+	}
+	slot, _ := bar.notification_banner_hit(
+		desktop_work_right(),
+		desktop_work_top(),
+		NOTIFICATION_BANNER_WIDTH,
+		NOTIFICATION_BANNER_HEIGHT,
+		NOTIFICATION_BANNER_MARGIN,
+		NOTIFICATION_BANNER_GAP,
+		visible,
+		x,
+		y,
+	)
+	if slot < 0 {
+		return false
+	}
+	shown := 0
+	for &item in desktop_notifications.items {
+		if !item.active {
+			continue
+		}
+		if shown == slot {
+			_ = notifications.queue_dismiss(&desktop_notifications, item.id)
+			notification_hovered_active = false
+			notification_hovered_slot = 0
+			notification_hovered_dismiss = false
+			desktop_damage_notifications()
+			return true
+		}
+		shown += 1
+	}
+	return false
+}
+
 // desktop_notifications_records draws urgency-badged rectangular notification
-// cards with symmetric top/bottom padding in the top-right corner of the
-// work area.
+// cards with symmetric top/bottom padding and a dismiss button in the
+// top-right corner of the work area.
 desktop_notifications_records :: proc "contextless" (table: ^interface.Draw_Table) {
 	if !desktop_features_ready {
 		return
 	}
 	shown := 0
-	x := max(0, desktop_work_right() - NOTIFICATION_BANNER_WIDTH - NOTIFICATION_BANNER_MARGIN)
 	for &item in desktop_notifications.items {
 		if !item.active {
 			continue
@@ -311,7 +395,16 @@ desktop_notifications_records :: proc "contextless" (table: ^interface.Draw_Tabl
 		if shown >= NOTIFICATION_MAX_VISIBLE {
 			break
 		}
-		y := desktop_work_top() + NOTIFICATION_BANNER_MARGIN + shown * (NOTIFICATION_BANNER_HEIGHT + NOTIFICATION_BANNER_GAP)
+		box := bar.notification_banner_rect(
+			desktop_work_right(),
+			desktop_work_top(),
+			NOTIFICATION_BANNER_WIDTH,
+			NOTIFICATION_BANNER_HEIGHT,
+			NOTIFICATION_BANNER_MARGIN,
+			NOTIFICATION_BANNER_GAP,
+			shown,
+		)
+		x, y := box.x, box.y
 		rail_color := graphics.colors.title
 		switch item.urgency {
 		case .Low:
@@ -324,22 +417,34 @@ desktop_notifications_records :: proc "contextless" (table: ^interface.Draw_Tabl
 		// A card plate: the gradient of the cards, a line of light under its
 		// top edge and a border of the track. The title is the strong text:
 		// white on the dark card, black on the white one.
-		interface.draw_vertical_gradient(table, x, y, NOTIFICATION_BANNER_WIDTH, NOTIFICATION_BANNER_HEIGHT, graphics.colors.card_top, graphics.colors.card_bottom)
-		interface.draw_outline(table, x, y, NOTIFICATION_BANNER_WIDTH, NOTIFICATION_BANNER_HEIGHT, 1, graphics.colors.track)
-		interface.draw_rectangle(table, x + 1, y + 1, NOTIFICATION_BANNER_WIDTH - 2, 1, graphics.shade(graphics.colors.card_top, 125))
+		interface.draw_vertical_gradient(table, x, y, box.width, box.height, graphics.colors.card_top, graphics.colors.card_bottom)
+		interface.draw_outline(table, x, y, box.width, box.height, 1, graphics.colors.track)
+		interface.draw_rectangle(table, x + 1, y + 1, box.width - 2, 1, graphics.shade(graphics.colors.card_top, 125))
 		// Crisp 3px urgency accent rail (matching Kernel theme Control Panel / Notifications).
-		interface.draw_rectangle(table, x + 11, y + 12, NOTIFICATION_RAIL_WIDTH, NOTIFICATION_BANNER_HEIGHT - 24, rail_color)
+		interface.draw_rectangle(table, x + 11, y + 12, NOTIFICATION_RAIL_WIDTH, box.height - 24, rail_color)
+
+		dismiss := bar.notification_banner_dismiss_button(box)
+		dismiss_hot := notification_hovered_active && notification_hovered_slot == shown && notification_hovered_dismiss
+		if dismiss.width > 0 {
+			if dismiss_hot {
+				interface.draw_vertical_gradient(table, dismiss.x, dismiss.y, dismiss.width, dismiss.height, graphics.colors.stop_process, graphics.shade(graphics.colors.stop_process, 86))
+			} else if notification_hovered_active && notification_hovered_slot == shown {
+				interface.draw_rectangle(table, dismiss.x, dismiss.y, dismiss.width, dismiss.height, graphics.colors.track)
+			}
+			interface.draw_character(table, dismiss.x + (dismiss.width - graphics.CELL_WIDTH) / 2, dismiss.y + (dismiss.height - graphics.CELL_HEIGHT) / 2, 'x', dismiss_hot ? graphics.COLOR_WHITE : graphics.colors.dim)
+		}
 
 		text_x := x + 24
-		text_room := NOTIFICATION_BANNER_WIDTH - 36
+		text_right := dismiss.width > 0 ? dismiss.x - 6 : x + box.width - 12
+		text_room := max(0, text_right - text_x)
 		// The label of a caller: its process name, in the dim color before
 		// the title (src/md/features/tray_widgets.md, "The export notify").
 		if item.label_len > 0 {
 			label_str := string(item.label[:min(int(item.label_len), notifications.MAX_LABEL_BYTES)])
 			label_fit := interface.text_fit(table, interface.FONT_INTERFACE, label_str, text_room / 2)
-			label_y := item.body_len > 0 ? y + 12 : y + (NOTIFICATION_BANNER_HEIGHT - graphics.CELL_HEIGHT) / 2
+			label_y := item.body_len > 0 ? y + 12 : y + (box.height - graphics.CELL_HEIGHT) / 2
 			after := interface.draw_text(table, text_x, label_y, label_fit, graphics.colors.dim, interface.FONT_INTERFACE)
-			text_room -= after + 8 - text_x
+			text_room = max(0, text_right - (after + 8))
 			text_x = after + 8
 		}
 		title_str := string(item.title[:item.title_len])
@@ -347,10 +452,11 @@ desktop_notifications_records :: proc "contextless" (table: ^interface.Draw_Tabl
 		if item.body_len > 0 {
 			interface.draw_text(table, text_x, y + 12, title_fit, graphics.colors.text_strong, interface.FONT_INTERFACE)
 			body_str := string(item.body[:item.body_len])
-			body_fit := interface.text_fit(table, interface.FONT_INTERFACE, body_str, text_room)
-			interface.draw_text(table, text_x, y + 34, body_fit, graphics.colors.dim, interface.FONT_INTERFACE)
+			body_room := max(0, x + box.width - 12 - (x + 24))
+			body_fit := interface.text_fit(table, interface.FONT_INTERFACE, body_str, body_room)
+			interface.draw_text(table, x + 24, y + 34, body_fit, graphics.colors.dim, interface.FONT_INTERFACE)
 		} else {
-			interface.draw_text(table, text_x, y + (NOTIFICATION_BANNER_HEIGHT - graphics.CELL_HEIGHT) / 2, title_fit, graphics.colors.text_strong, interface.FONT_INTERFACE)
+			interface.draw_text(table, text_x, y + (box.height - graphics.CELL_HEIGHT) / 2, title_fit, graphics.colors.text_strong, interface.FONT_INTERFACE)
 		}
 		shown += 1
 	}
@@ -370,13 +476,14 @@ desktop_context_menu_open :: proc "contextless" (x, y: int) {
 	// The entry of the toggle names what it does to the window in front.
 	front_index, front_shown := front_window_shown()
 	front_maximized := front_shown && clients[front_index].maximized
+	front_can_maximize := front_shown && (clients[front_index].resizable || clients[front_index].maximized)
 	items := [12]interface.Context_Menu_Item{
 		{id = u32(Desktop_Context_Action.New_Console), label = "New console"},
 		{id = u32(Desktop_Context_Action.Open_Monitor), label = "Open monitor"},
 		{id = u32(Desktop_Context_Action.Open_Clock), label = "Open clock"},
 		{id = u32(Desktop_Context_Action.Snap_Left), label = "Snap window left", shortcut = "Ctrl+Shift+Left"},
 		{id = u32(Desktop_Context_Action.Snap_Right), label = "Snap window right", shortcut = "Ctrl+Shift+Right"},
-		{id = u32(Desktop_Context_Action.Maximize), label = front_maximized ? "Restore window" : "Maximize window", shortcut = "Ctrl+Shift+Up"},
+		{id = u32(Desktop_Context_Action.Maximize), label = front_maximized ? "Restore window" : "Maximize window", shortcut = "Ctrl+Shift+Up", disabled = !front_can_maximize},
 		{id = u32(Desktop_Context_Action.Toggle_Mag), label = "Toggle magnifier", shortcut = "Ctrl+Shift+M"},
 		{id = u32(Desktop_Context_Action.Restore_All), label = "Restore minimized"},
 		{id = u32(Desktop_Context_Action.Bar_Top), label = "Bar position top", disabled = edge == .Top},
@@ -385,15 +492,15 @@ desktop_context_menu_open :: proc "contextless" (x, y: int) {
 		{id = u32(Desktop_Context_Action.Bar_Right), label = "Bar position right", disabled = edge == .Right},
 	}
 	// The menu stays in the work area: it never covers the bar.
-	interface.context_menu_open(&desktop_context_menu, max(x, desktop_work_left()), y, desktop_work_right(), desktop_work_bottom(), items[:])
+	interface.context_menu_open(&desktop_context_menu, max(x, desktop_work_left()), y, desktop_work_right(), desktop_work_bottom(), items[:], "Desktop")
 	damage_whole_screen()
 }
 
 // desktop_context_menu_damage records the card of the open context menu
-// including its shadow and any group separators, so closing or filtering leaves
-// no stale pixels.
+// including its title, shadow, and any group separators, so closing or
+// filtering leaves no stale pixels.
 desktop_context_menu_damage :: proc "contextless" () {
-	height := interface.CONTEXT_MENU_HEADER_HEIGHT + max(1, desktop_context_menu.item_count) * (interface.CONTEXT_MENU_ROW_HEIGHT + interface.CONTEXT_MENU_SEPARATOR_HEIGHT) + interface.CONTEXT_MENU_FOOT + interface.CONTEXT_MENU_SHADOW_OFFSET
+	height := interface.CONTEXT_MENU_TITLE_HEIGHT + interface.CONTEXT_MENU_HEADER_HEIGHT + max(1, desktop_context_menu.item_count) * (interface.CONTEXT_MENU_ROW_HEIGHT + interface.CONTEXT_MENU_SEPARATOR_HEIGHT + interface.CONTEXT_MENU_SECTION_HEIGHT) + interface.CONTEXT_MENU_FOOT + interface.CONTEXT_MENU_SHADOW_OFFSET
 	width := max(desktop_context_menu.width, interface.CONTEXT_MENU_WIDTH) + interface.CONTEXT_MENU_SHADOW_OFFSET
 	damage_add(desktop_context_menu.x, desktop_context_menu.y, width, height)
 }
@@ -809,8 +916,8 @@ desktop_taskbar_menu_open :: proc "contextless" (x, y: int) -> bool {
 		{id = u32(Desktop_Context_Action.Window_Minimize), label = "Minimize", disabled = client.minimized},
 		{id = u32(Desktop_Context_Action.Window_Close), label = "Close", danger = true, separator_before = true},
 	}
-	// The menu of a plate opens in the work area, at the pointer.
-	interface.context_menu_open_compact(&desktop_context_menu, max(x, desktop_work_left()), max(y, desktop_work_top()), desktop_work_right(), desktop_work_bottom(), items[:])
+	// The menu of a plate opens in the work area, at the pointer, titled with its window.
+	interface.context_menu_open_compact(&desktop_context_menu, max(x, desktop_work_left()), max(y, desktop_work_top()), desktop_work_right(), desktop_work_bottom(), items[:], system.name_of(client.title[:]))
 	damage_whole_screen()
 	return true
 }
@@ -842,7 +949,7 @@ desktop_window_menu_open :: proc "contextless" (client_index, x, y: int) {
 	}
 	items[count] = {id = u32(Desktop_Context_Action.Window_Close), label = "Close", danger = true, separator_before = true}
 	count += 1
-	interface.context_menu_open_compact(&desktop_context_menu, max(x, desktop_work_left()), max(y, desktop_work_top()), desktop_work_right(), desktop_work_bottom(), items[:count])
+	interface.context_menu_open_compact(&desktop_context_menu, max(x, desktop_work_left()), max(y, desktop_work_top()), desktop_work_right(), desktop_work_bottom(), items[:count], system.name_of(client.title[:]))
 	damage_whole_screen()
 }
 
@@ -1283,7 +1390,7 @@ desktop_toggle_maximize :: proc "contextless" (client: ^Client) -> bool {
 		return false
 	}
 	if !client.maximized {
-		if window_waits_for_answer(client) {
+		if !client.resizable || window_waits_for_answer(client) {
 			return false
 		}
 		x, y, outer_width, outer_height, ok := desktop_zone_frame(.Maximized)

@@ -95,7 +95,7 @@ files_ctx_menu_open :: proc "contextless" (x, y, w, h: int) {
 		{id = u32(Files_Menu_Action.Delete_Entry), label = "Delete selected", shortcut = "Ctrl+D", danger = true, disabled = !browsing || !has_sel || session.read_only, separator_before = true},
 		{id = u32(Files_Menu_Action.Open_Palette), label = "Command palette", shortcut = "Ctrl+K", separator_before = true},
 	}
-	interface.context_menu_open_compact(&files_ctx_menu, x, y, w, h, items[:])
+	interface.context_menu_open_compact(&files_ctx_menu, x, y, w, h, items[:], "Files")
 }
 
 files_palette_open :: proc "contextless" (h: int) {

@@ -1705,7 +1705,7 @@ terminal_context_menu_open :: proc "contextless" (x, y: int) {
 		{id = u32(Terminal_Action.Page_Down), label = "Page down", shortcut = "PgDn"},
 		{id = u32(Terminal_Action.Open_Palette), label = "Command palette", shortcut = "Ctrl+Shift+P", separator_before = true},
 	}
-	interface.context_menu_open_compact(&term_ctx_menu, x, y, width, height, items[:])
+	interface.context_menu_open_compact(&term_ctx_menu, x, y, width, height, items[:], "Terminal")
 }
 
 terminal_palette_open :: proc "contextless" () {
