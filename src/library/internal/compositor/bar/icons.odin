@@ -39,7 +39,7 @@ Icon :: enum u8 {
 // (start_menu_names.odin).
 icon_of :: proc "contextless" (name: string) -> Icon {
 	switch name {
-	case "console", "terminal", "kernel_events":
+	case "console", "terminal":
 		return .Console
 	case "boot", "monitor", "budget", "crowd", "limits", "processors", "scheduler", "tally", "threads", "workers":
 		return .Monitor

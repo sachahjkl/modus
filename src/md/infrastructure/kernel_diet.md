@@ -17,7 +17,7 @@
    - Move history management, checkpoint orchestration, and replay filtering out of the kernel core into an opt-in user-space recorder service over minimal debug/trap primitives.
 3. **Kernel-side module-list tracking (`Process_Module`).**
    - The root service and starters already know which module bytes and mappings they placed in a process. Remove kernel-maintained module metadata tables and serve module inspection from user space.
-4. **Diagnostic formatting (`src/modulus/diagnose.odin`, `src/modulus/events.odin`).**
+4. **Diagnostic formatting (`src/modulus/diagnose.odin`, former kernel event rings).**
    - The kernel emits compact typed fault/event records only. Human-readable diagnostic formatting moves into user-space tools and libraries.
 5. **Extra scheduling strategies (`Strategy_Set`).**
    - Keep EEVDF as the one kernel scheduler and remove alternate scheduling strategy machinery and switches.

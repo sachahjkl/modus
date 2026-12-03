@@ -52,7 +52,6 @@ Grant :: enum i64 {
 	Settings           = 17, // The settings page with Write (modus:contract/settings): the one writer of the settings of the machine.
 	Clock              = 18, // The date page with Write and the two ports of the real-time clock (modus:contract/date): the one writer of the date.
 	History_Store      = 19, // A store of its own in the storage service for the line history of the process, apart from its private store (Root_Command.Connect_History).
-	Events             = 20, // The machine, with the right Events: give the event table of the machine (kernel events of every process).
 	Principals         = 21, // A ring to the root service for Principal_Record, Principal_Unlock and Machine_Key only: the process that keeps the records of the named principals (docs/PRINCIPALS.md).
 	Debug_Image        = 22, // The debug image, read-only: the names of the procedures and the source lines of a stop report (src/modules/system/root/debug_image.odin).
 	Debugger           = 23, // A ring to the root service for Debug only: the service that debugs a process on behalf of a caller of its connections (Root_Command.Debug).
@@ -75,7 +74,7 @@ Grant :: enum i64 {
 // The name of each start grant, as the log of the root service and the
 // sentence of an error record write it: the name of the member.
 @(rodata)
-GRANT_NAMES := [Grant]string {
+GRANT_NAMES := #sparse [Grant]string {
 	.Root_Ring          = "Root_Ring",
 	.Inspect            = "Inspect",
 	.Stop               = "Stop",
@@ -96,7 +95,6 @@ GRANT_NAMES := [Grant]string {
 	.Settings           = "Settings",
 	.Clock              = "Clock",
 	.History_Store      = "History_Store",
-	.Events             = "Events",
 	.Principals         = "Principals",
 	.Debug_Image        = "Debug_Image",
 	.Debugger           = "Debugger",

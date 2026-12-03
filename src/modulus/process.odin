@@ -157,7 +157,7 @@ RIGHTS_PROCESS :: op.Rights{.Give, .Read, .Control, .Debug}
 RIGHTS_THREAD :: op.Rights{.Give, .Read, .Write, .Control, .Inspect}
 RIGHTS_PORTS :: op.Rights{.Give}
 RIGHTS_INTERRUPT :: op.Rights{.Give, .Read}
-RIGHTS_MACHINE :: op.Rights{.Give, .Inspect, .Devices, .Stop, .Physical, .Schedule, .Events, .Counters}
+RIGHTS_MACHINE :: op.Rights{.Give, .Inspect, .Devices, .Stop, .Physical, .Schedule, .Counters}
 RIGHTS_BUDGET :: op.Rights{.Give, .Read, .Spend, .Commit, .Control}
 RIGHTS_LOG :: op.Rights{.Give, .Write}
 
@@ -393,8 +393,7 @@ Commit_Continuation_Kind :: enum u8 {
 Commit_Continuation :: struct {
 	kind:                   Commit_Continuation_Kind,
 	region:                 u32,   // Holds one region reference while kind != .None.
-	command:                ring.Record, // Popped Memory_Commit command (tag, recording, events).
-	started_cycles:         u64,   // Non-zero when OBSERVED_OPERATION wanted an event.
+	command:                ring.Record, // Popped Memory_Commit command.
 	changed_total:          u64,   // Pages committed by this call (completion.values[0]).
 	zero_progress:          frame_runs.Zero_Run_Progress, // Active when kind == .Run_1G.
 	fallback_slice_index:   u32,   // Next 2 MiB slice (0..512) when kind == .Fallback_2M.
@@ -1612,11 +1611,7 @@ handle_close :: proc "contextless" (process: ^Process, slot: ^Handle_Slot) {
 		slot.kind = .None
 		ports_changed(process)
 	case .Machine:
-		// The event table of the process lives while it has the right
-		// Events (events.odin): a close and a revocation both come here.
-		if .Events in slot.rights {
-			event_right_closed(process, slot)
-		}
+		// The machine handle holds no kernel-side table to release.
 	case .Log:
 		// The log never ends: the handle holds nothing to release.
 	case .None:
@@ -2612,9 +2607,6 @@ process_stop :: proc "contextless" (index: u32, cause: op.Stop_Cause, outcome: o
 // a thread of it. The caller holds the control lock.
 process_cleanup :: proc "contextless" (index: u32) {
 	process := &processes[index]
-	// The event table belongs to the process that gave it: it ends with it,
-	// before its handles close (events.odin). No process lock is held here.
-	event_table_end_for(index)
 	for &thread, slot in threads[1:] {
 		if thread.process == index && thread.state == .Stopped && !thread.finished {
 			thread_finish(u32(slot + 1), thread.serial)
@@ -2833,9 +2825,6 @@ kernel_interrupt :: proc "c" (frame: ^Frame) {
 		// its frame pointer.
 		frame.vector = VECTOR_DEBUG
 		process_fault(thread.process, frame, 0)
-		if event_wanted(cpu, OBSERVED_FAULT, .Fault, thread.process) {
-			event_record(cpu, .Fault, thread.process, thread.number, frame.vector, 0, u64(op.Event_Fault_Outcome.Stopped))
-		}
 	case frame.vector == VECTOR_KERNEL_ENTER:
 		cpu.entries += 1
 		enter(cpu, cpu.current)
@@ -2920,12 +2909,6 @@ kernel_interrupt :: proc "c" (frame: ^Frame) {
 		// A page on first use, or a page that another thread made present
 		// while this one waited for the lock: the instruction runs again.
 		cpu.first_use_faults += 1
-		// The event points of a fault (events.odin) come after the work, so
-		// that the record says what the kernel did. The thread keeps its
-		// process and its number until its processor leaves it.
-		if event_wanted(cpu, OBSERVED_FAULT, .Fault, thread.process) {
-			event_record(cpu, .Fault, thread.process, thread.number, frame.vector, fault_address, u64(op.Event_Fault_Outcome.First_Use))
-		}
 	case:
 		delivery := Fault_Delivery.Stops_The_Process
 		if from_process && frame.vector < VECTOR_INTERRUPT_BASE {
@@ -2935,20 +2918,13 @@ kernel_interrupt :: proc "c" (frame: ^Frame) {
 		case .Waits_For_An_Answer:
 			// A record of a fault ring: the thread is Waiting until a
 			// thread of its process, or its debugger, answers, so the end
-			// below goes to schedule. The address is 0 for a fault that is
-			// not a page fault.
-			if event_wanted(cpu, OBSERVED_FAULT, .Fault, thread.process) {
-				event_record(cpu, .Fault, thread.process, thread.number, frame.vector, fault_address, u64(op.Event_Fault_Outcome.Fault_Ring))
-			}
+			// below goes to schedule.
 		case .Continues:
 			// A debug exception of a breakpoint or of a single step that
 			// its debugger no longer waits for: the thread goes on below,
 			// and it is no fault of the process.
 		case .Stops_The_Process:
 			process_fault(thread.process, frame, fault_address)
-			if from_process && frame.vector < VECTOR_INTERRUPT_BASE && event_wanted(cpu, OBSERVED_FAULT, .Fault, thread.process) {
-				event_record(cpu, .Fault, thread.process, thread.number, frame.vector, fault_address, u64(op.Event_Fault_Outcome.Stopped))
-			}
 		}
 	}
 	when KERNEL_EDGE_COUNTERS {

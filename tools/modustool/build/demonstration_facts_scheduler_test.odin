@@ -1,7 +1,6 @@
 package build
 
 import "modus:contract/call_outcome"
-import op "modus:contract/operation"
 import "core:fmt"
 import "core:testing"
 import "modustool:foundation"
@@ -74,9 +73,7 @@ the_facts_of_a_strategy_write_two_lines_with_shares_in_hundredths :: proc(t: ^te
 	if !ok {
 		return
 	}
-	strategies := [4]op.Strategy{.None, .Round_Robin, .Fair, .Eevdf}
-	for strategy in strategies {
-		name := op.STRATEGY_NAMES[strategy]
+	for name in ([1]string{"EEVDF"}) {
 		for count in SCHEDULER_EDGE_COUNTS {
 			other := max(u64) - count
 			for time in SCHEDULER_EDGE_TIMES {

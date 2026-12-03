@@ -100,17 +100,6 @@ the_pages_of_a_contiguous_object :: proc(t: ^testing.T) {
 	testing.expect_value(t, problem, errors.Kind.None)
 }
 
-// Events_Set with no memory takes the table away and reads no count.
-@(test)
-the_counts_of_events_set :: proc(t: ^testing.T) {
-	values := [7]u64{0, 0, 0, EVENT_RULE_CAPACITY + 1, 0, 0, 0}
-	problem, _ := argument_value_problem(.Events_Set, 3, values)
-	testing.expect_value(t, problem, errors.Kind.None)
-	values[1] = 1
-	problem, _ = argument_value_problem(.Events_Set, 3, values)
-	testing.expect_value(t, problem, errors.Kind.Too_Long)
-}
-
 // A flag outside the flags of the form; a form with no flags named refuses
 // none.
 @(test)

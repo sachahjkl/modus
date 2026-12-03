@@ -45,16 +45,6 @@ lock_take :: proc "contextless" (lock: ^Lock, kind: op.Lock_Kind) {
 	count.takes += 1
 	if intrinsics.atomic_load(&lock.serving) != ticket {
 		count.waits += 1
-		// The event point of a wait for a lock (events.odin): only on the
-		// path that waits, and with no read of the cycle counter when no
-		// rule of this kind can accept it. The record is written after the
-		// take: event_record takes no lock, so it can run with this one held.
-		started: u64
-		if event_observed(cpu, OBSERVED_LOCK_WAIT) {
-			if process, _ := event_current(cpu); event_wanted(cpu, OBSERVED_LOCK_WAIT, .Lock_Wait, process) {
-				started = cycles_now()
-			}
-		}
 		// A wait past LOCK_WAIT_BEFORE_DRAIN_MILLISECONDS is a hang: the
 		// waiter then drains the log at each turn, so the lines that explain
 		// the hang reach the serial port even when the processors that
@@ -66,10 +56,6 @@ lock_take :: proc "contextless" (lock: ^Lock, kind: op.Lock_Kind) {
 				serial_drain_of_a_processor(cpu)
 			}
 			intrinsics.cpu_relax()
-		}
-		if started != 0 {
-			process, thread_number := event_current(cpu)
-			event_record(cpu, .Lock_Wait, process, thread_number, u64(kind), cycles_now() - started, 0)
 		}
 	}
 	cpu.held[kind] += 1

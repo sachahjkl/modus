@@ -88,19 +88,6 @@ fuzz_record_form_problem :: proc(type: Fuzz_Record_Type, form: Fuzz_Record_Form,
 		count := len(bytes) / size_of(operation.Address_Range)
 		copy(([^]u8)(&ranges[0])[:len(bytes)], bytes)
 		refused = !fuzz_address_ranges_follow_the_rules(ranges[:count])
-	case .Event_Rule_Table:
-		if len(bytes) % size_of(operation.Event_Rule) != 0 || len(bytes) > operation.EVENT_RULE_CAPACITY * size_of(operation.Event_Rule) {
-			return fmt.tprintf("a table of event rules of %d bytes", len(bytes))
-		}
-		rules: [operation.EVENT_RULE_CAPACITY]operation.Event_Rule
-		count := len(bytes) / size_of(operation.Event_Rule)
-		copy(([^]u8)(&rules[0])[:len(bytes)], bytes)
-		for rule in rules[:count] {
-			if _, ok := operation.event_rule_check_fields(rule); !ok {
-				refused = true
-				break
-			}
-		}
 	case .Register_Image:
 		if len(bytes) != size_of(operation.Thread_Registers) {
 			return fmt.tprintf("a register image of %d bytes", len(bytes))
@@ -250,14 +237,6 @@ each_record_of_the_writers_is_what_its_form_says :: proc(t: ^testing.T) {
 			placement := fuzz_thread_placement_write(&choices, form)
 			problem = fuzz_record_form_problem(.Thread_Placement, form, ([^]u8)(&placement)[:size_of(placement)], 0)
 			testing.expectf(t, problem == "", "round %d, %v: %s", round, form, problem)
-
-			for rule_count in ([?]int{1, 2, operation.EVENT_RULE_CAPACITY}) {
-				choices = fuzz_choices_of(input[:length])
-				rules: [operation.EVENT_RULE_CAPACITY]operation.Event_Rule
-				fuzz_event_rules_write(&choices, form, rules[:rule_count])
-				problem = fuzz_record_form_problem(.Event_Rule_Table, form, ([^]u8)(&rules[0])[:rule_count * size_of(operation.Event_Rule)], 0)
-				testing.expectf(t, problem == "", "round %d, %v, %d event rules: %s", round, form, rule_count, problem)
-			}
 
 			for range_count in ([?]int{1, 2, operation.RANGE_TABLE_CAPACITY}) {
 				choices = fuzz_choices_of(input[:length])
@@ -547,12 +526,6 @@ the_table_of_the_address_parameters_refuses_a_record_in_the_wrong_place :: proc(
 			row.record = .Guest_Registers
 		}
 	}
-	bad_events := fuzz_address_parameters
-	for &row in bad_events {
-		if row.operation == .Process_State {
-			row.record = .Event_Rule_Table
-		}
-	}
 	bad_protect := fuzz_address_parameters
 	for &row in bad_protect {
 		if row.operation == .Process_State {
@@ -562,7 +535,6 @@ the_table_of_the_address_parameters_refuses_a_record_in_the_wrong_place :: proc(
 	testing.expect(t, fuzz_address_parameters_problem(no_count[:]) != "", "a table of ranges with no count is taken")
 	testing.expect(t, fuzz_address_parameters_problem(moved[:]) != "", "the records of Thread_Control on Memory_Commit are taken")
 	testing.expect(t, fuzz_address_parameters_problem(bad_guest[:]) != "", "Guest_Registers on Process_State is taken")
-	testing.expect(t, fuzz_address_parameters_problem(bad_events[:]) != "", "Event_Rule_Table with no count is taken")
 	testing.expect(t, fuzz_address_parameters_problem(bad_protect[:]) != "", "Address_Range_Table with no count is taken")
 	testing.expect_value(t, fuzz_address_parameters_problem(fuzz_address_parameters[:]), "")
 }

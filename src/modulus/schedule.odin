@@ -1,7 +1,6 @@
 package kernel
 
 import "base:intrinsics"
-import op "modus:contract/operation"
 import "modulus:extended_switch"
 
 // The scheduler (docs/ARCHITECTURE.md, "Scheduler"; docs/ARCHITECTURE.md,
@@ -36,7 +35,6 @@ Run_Queue :: struct #align (64) {
 	tail:     u32,
 	count:    u32,
 	pushes:   u32, // Threads put in the queue since boot: an idle processor sees a new one.
-	strategy: op.Strategy, // The strategy whose state the queue and the threads of this home hold.
 	weight:   u32, // The sum of the weights of the threads in the list.
 	virtual:  u64, // The queue clock: it never goes back (strategy.odin).
 }
@@ -183,13 +181,7 @@ queue_pick :: proc "contextless" (home: u32, cpu: ^Processor) -> u32 {
 	index := thread_index(thread)
 	if home != cpu.index {
 		to := &run_queues[cpu.index]
-		if to.strategy == queue.strategy {
-			queue_strategy_move(queue, home, to, cpu.index, thread)
-		} else {
-			// During a change of strategy: the fields of the old strategy
-			// mean nothing in the new one (strategy_change).
-			strategy_clear(thread)
-		}
+		queue_strategy_move(queue, home, to, cpu.index, thread)
 		cpu.moves += 1
 	}
 	queue_remove(thread)
@@ -538,18 +530,8 @@ schedule :: proc "contextless" () -> ! {
 		waits := ended || thread.state != .Ready || held
 		queue_strategy_stopping(queue, cpu, thread, spent, waits)
 		if target != home && !ended {
-			// The move of a thread to another queue, as queue_pick makes
-			// it: the strategy of the two queues moves its place, or,
-			// during a change of strategy, the fields of the old strategy
-			// are cleared. The thread is still the current thread of this
-			// processor: the average of the old queue counts it. A thread
-			// that waits, or that a stop holds, keeps what `stopping`
-			// wrote: a value relative to its queue, which has its meaning
-			// in each queue of the same strategy.
 			to := &run_queues[target]
-			if to.strategy != queue.strategy {
-				strategy_clear(thread)
-			} else if !waits {
+			if !waits {
 				queue_strategy_move(queue, home, to, target, thread)
 			}
 			intrinsics.atomic_store(&thread.home, target)
@@ -632,11 +614,6 @@ schedule :: proc "contextless" () -> ! {
 			// One byte of the hot line: a normal thread pays this test only.
 			if thread.no_clock {
 				processor_tsd_sync(cpu, true)
-			}
-			// The event point of a switch of threads (events.odin). The
-			// thread is the current thread of this processor now.
-			if event_wanted(cpu, OBSERVED_SWITCH, .Switch, thread.process) {
-				event_record(cpu, .Switch, thread.process, thread.number, 0, u64(left_process), u64(left_number))
 			}
 			run(cpu, thread)
 		}

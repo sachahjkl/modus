@@ -947,50 +947,14 @@ PALETTE_STRATEGY_VALUE_CAPACITY :: 16 // The bytes of the name of a strategy as 
 // The act name of the entries of the strategies, and the name of their
 // row: the name of the command that they run. The process `scheduler`
 // names the tile of the strategy in use with it.
-PALETTE_STRATEGY_ACT_NAME :: "strategy"
-
-// palette_strategy_value gives the name of a scheduling strategy as the
-// command `strategy` takes it: the name of the kernel contract in lower
-// case, with "_" for a space: "round_robin", "fair", "eevdf". The process
-// `scheduler` reads the same names (its export `strategy_set`). A name
-// that does not fit gives "".
-palette_strategy_value :: proc "contextless" (buffer: ^[PALETTE_STRATEGY_VALUE_CAPACITY]u8, strategy: op.Strategy) -> string {
-	name := op.STRATEGY_NAMES[strategy]
-	if len(name) > len(buffer) {
-		return ""
-	}
-	for index in 0 ..< len(name) {
-		character := name[index]
-		switch {
-		case character >= 'A' && character <= 'Z':
-			character += 'a' - 'A'
-		case character == ' ':
-			character = '_'
-		}
-		buffer[index] = character
-	}
-	return string(buffer[:len(name)])
-}
-
-// palette_strategy_in_use gives the scheduling strategy that the machine
-// uses now, from the system report, or None when the report is refused:
-// no entry then has the mark.
-palette_strategy_in_use :: proc "contextless" () -> op.Strategy {
-	report: op.System_Report
-	if _, status := system.call(.Inspect, u64(machine), u64(op.Inspect_Kind.System), 0, u64(uintptr(&report)), size_of(report)); status != .Succeeded {
-		return .None
-	}
-	return report.strategy
-}
-
 // palette_table_write writes the entry table from the command table of
-// now and the scheduling strategy of now, when it differs from the table
-// before. The writer adds 1 to the change count before the change and 1
-// after it, and wakes the reader. One thread writes: the first thread at
-// the start, before the thread of the lines runs; then only the thread of
-// the lines, after each line and for each refresh. call_getters: call the
-// getter of each row of buttons for its member in use, all within
-// PALETTE_GETTERS_LIMIT; else each row keeps the mark of the last call.
+// now when it differs from the table before. The writer adds 1 to the change
+// count before the change and 1 after it, and wakes the reader. One thread
+// writes: the first thread at the start, before the thread of the lines runs;
+// then only the thread of the lines, after each line and for each refresh.
+// call_getters: call the getter of each row of buttons for its member in use,
+// all within PALETTE_GETTERS_LIMIT; else each row keeps the mark of the last
+// call.
 palette_table_write :: proc "contextless" (call_getters := false) {
 	if !palette_active() {
 		return
@@ -1019,49 +983,6 @@ palette_table_write :: proc "contextless" (call_getters := false) {
 	// Setting rows for ranged Integer parameters (module.range_stops) and
 	// choices_export parameters from module.Parameter_Settings.
 	count = palette_setting_rows_write(count, call_getters ? &refresh : nil)
-	// One entry for each scheduling strategy: "set strategy to eevdf". Its
-	// help is the line that the console runs for it. The strategy is a
-	// state of the kernel that no page holds: the console reads it in the
-	// system report, and marks the entry of the strategy in use.
-	strategy_in_use := palette_strategy_in_use()
-	for strategy in op.Strategy {
-		if strategy == .None {
-			continue
-		}
-		value_buffer: [PALETTE_STRATEGY_VALUE_CAPACITY]u8
-		value := palette_strategy_value(&value_buffer, strategy)
-		entry := palette_table.Entry{kind = u8(palette_table.Entry_Kind.Provider_Setting), result = u8(palette_table.Value_Kind.Integer)}
-		if strategy == strategy_in_use {
-			entry.flags += {.In_Use}
-		}
-		name := system.Writer{buffer = entry.name[:]}
-		system.write_part(&name, "set strategy to ")
-		system.write_part(&name, value)
-		about := system.Writer{buffer = entry.about[:]}
-		system.write_part(&about, "strategy(\"")
-		system.write_part(&about, value)
-		system.write_part(&about, "\")")
-		// One row for the strategies; the window of `scheduler` names the
-		// tile of the strategy in use with the same act name.
-		act := system.Writer{buffer = entry.act_name[:]}
-		system.write_part(&act, PALETTE_STRATEGY_ACT_NAME)
-		row := system.Writer{buffer = entry.setting_name[:]}
-		system.write_part(&row, PALETTE_STRATEGY_ACT_NAME)
-		value_name := system.Writer{buffer = entry.value_name[:]}
-		system.write_part(&value_name, value)
-		if value == "" || name.dropped != 0 || about.dropped != 0 || act.dropped != 0 || row.dropped != 0 || value_name.dropped != 0 {
-			continue
-		}
-		entry.name_length = u8(name.count)
-		entry.signature_length = u8(copy(entry.signature[:], entry.name[:name.count]))
-		entry.about_length = u8(about.count)
-		entry.act_name_length = u8(act.count)
-		entry.setting_name_length = u8(row.count)
-		entry.value_name_length = u8(value_name.count)
-		if !palette_next_append(&count, entry) {
-			break
-		}
-	}
 	expected_bytes, bytes_ok := palette_table.table_bytes_for(u64(count))
 	if !bytes_ok {
 		return
@@ -1586,13 +1507,7 @@ palette_candidates_give :: proc "contextless" (record: ring.Record) {
 	switch kind {
 	case .None:
 	case .Strategy:
-		for strategy in op.Strategy {
-			if strategy == .None {
-				continue
-			}
-			value_buffer: [PALETTE_STRATEGY_VALUE_CAPACITY]u8
-			palette_candidate_add(&page, palette_strategy_value(&value_buffer, strategy))
-		}
+		palette_candidate_add(&page, "eevdf")
 	case .Member:
 		// The members of the enum of the parameter, as its module file
 		// names them; a line writes each one after a ".".
@@ -1710,21 +1625,6 @@ palette_commands_add :: proc "contextless" () {
 	// Errors: those of `connect("manual")`, and those of the export.
 	command("manual_page", {.Text}, .Integer, "show the page of a module in the manual: manual.show()", proc "contextless" (arguments: []Value) -> Value {
 		return bound_call("manual", "show", arguments)
-	})
-	// Sets the scheduling strategy of the machine: the export
-	// `strategy_set` of the service `scheduler`, under a short name. It
-	// gives the number of the strategy that the machine used before.
-	//
-	// - `name`: `round_robin`, `fair` or `eevdf`.
-	//
-	// The console holds no right to change the strategy: the process
-	// `scheduler` holds it, and must run. The command starts no process.
-	// The palette of the desktop runs it for an entry such as "set
-	// strategy to eevdf".
-	//
-	// Errors: those of `connect("scheduler")`, and those of the export.
-	command("strategy", {.Text}, .Integer, "set the scheduling strategy: scheduler.strategy_set()", proc "contextless" (arguments: []Value) -> Value {
-		return bound_call("scheduler", "strategy_set", arguments)
 	})
 	// The names of the parameters of the built-in commands that the form
 	// of the palette asks for: a field says what it takes. help() and

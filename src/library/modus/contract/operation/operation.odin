@@ -199,15 +199,12 @@ Right :: enum u32 {
 	Stop    = 7, // Machine: stop the machine.
 	Spend   = 8, // Budget: create objects with it, and take a part of it for a new budget.
 	Physical = 9, // Machine: read the physical address of a memory object (Memory_Physical).
-	// Machine: change the scheduling strategy of the machine (Strategy_Set), and the weight, the request, the
-	// two weight limits and the placement of any thread (Thread_Control).
+	// Machine: change the weight, the request, the two weight limits and the
+	// placement of any thread (Thread_Control).
 	Schedule = 10,
 	// Budget: pay pages of a memory object that this budget already pays for (Memory_Commit), and nothing else: no
 	// object, thread, process or budget is created with it. The narrow form of Spend, to give to another process.
 	Commit = 11,
-	// Machine: give the event table of the machine (Events_Set): the kernel then writes records of its own work,
-	// for every process or for the processes that the rules name, into memory of the caller.
-	Events = 12,
 	// Process: debug it. The holder becomes the debugger of the process (Fault_Handler_Set with the process
 	// handle): it receives its debug exceptions and its breakpoints, holds its threads by their numbers, reads
 	// and writes their registers and their breakpoints, and reads the memory of the process (Thread_Control).
@@ -1008,26 +1005,6 @@ Operation :: enum u32 {
 	// - `Argument_Refused`: the process cannot read the record; the module passes `USER_END`; it meets another
 	//   record; or a record of size 0 names a base that no record has.
 	// - `Budget_Or_Capacity_Exhausted`: the process has `PROCESS_MODULE_CAPACITY` records.
-	Strategy_Set = 27, // (machine, strategy: Strategy) -> the strategy before.
-	// Changes the scheduling strategy of the machine while it runs: no thread stops, and none is lost. The
-	// state of the strategy of each thread starts from zero
-	// ([the change of strategy](docs/SCHEDULING.md#the-change-of-strategy-is-a-kernel-operation-with-a-right)).
-	//
-	// **Arguments**
-	//
-	// - `machine`: the machine handle, with **Schedule**.
-	// - `strategy`: `Round_Robin`, `Fair` or `Eevdf`.
-	//
-	// **Results**: the `Strategy` before.
-	//
-	// **Statuses**
-	//
-	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `machine` is not the machine handle with **Schedule**.
-	// - `Argument_Refused`: `strategy` is `None` or a strategy that the kernel does not know.
-	//
-	// ```odin
-	// before, status := system.strategy_set(machine, .Eevdf)
-	// ```
 	Memory_Commit = 28, // (memory, budget, ranges: Page_Range, count, flags: Commit_Flags) -> pages changed.
 	// Commits the pages of ranges of an object made with `Uncommitted`: the budget pays one page for each
 	// page that was not committed, and each gets a frame at its first use. With `Decommit`, the committed
@@ -1159,72 +1136,6 @@ Operation :: enum u32 {
 	// ```odin
 	// status := system.fault_handler_set(kinds = {.Page_Fault, .Breakpoint})
 	// ```
-	Fault_Answer = 31, // (thread, serial, answer: Fault_Answer_Kind, process).
-	// Answers a thread of this process that waits in the fault ring, by the two values of its
-	// `Fault_Record`.
-	//
-	// **Arguments**
-	//
-	// - `thread`, `serial`: the `thread` and the `serial` of the record.
-	// - `answer`: a `Fault_Answer_Kind`:
-	//   - `Resume`: the thread continues with its registers, at the instruction of its record (the faulting
-	//     instruction again, or the next one after a trap), or where `Thread_Control` wrote;
-	//   - `Stop`: the process stops as with no handler: the stop cause and the stop report of the fault.
-	// - `process`: 0, or the process handle with **Debug** of the process that the caller debugs: the answer
-	//   is for a thread of that process, whose record came to the debug handler. Only `Resume`: a debugger
-	//   stops a process with `Process_Stop` and the right **Control**. After a `Debug` fault of an execute
-	//   breakpoint, `Resume` at the same instruction sets the resume flag of the thread, so that the
-	//   instruction runs once and the breakpoint stays.
-	//
-	// **Results**: none.
-	//
-	// **Statuses**
-	//
-	// - `Argument_Refused`: `answer` is not `Resume` or `Stop`; `Stop` with `process`.
-	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `process` is not a process handle with **Debug**.
-	// - `Wrong_State`: no thread with that number waits for the fault of that serial: a wrong answer, a second
-	//   answer, or an answer from another process; an answer with no `process` for a fault that went to the
-	//   debugger of the process; with `process`, the caller is not the debugger. Also for `Resume` after a fault kind that does not resume
-	//   by itself (`fault_kind_resumes`) when `Thread_Control` wrote neither the registers nor the extended
-	//   state of the thread since its fault: the thread still waits, and `Stop` ends it.
-	//
-	// ```odin
-	// status := system.fault_answer(record, .Resume)
-	// ```
-	Events_Set = 32, // (machine, memory, rules: Event_Rule, count, records) -> ring bytes, processors.
-	// Gives the event table of the machine: the kernel writes an `Event_Record` into the event ring of the
-	// processor of each [kernel event](docs/ARCHITECTURE.md#kernel-events) that a rule accepts. A new table
-	// replaces the table of the caller. The table also ends when its process ends, and when the last
-	// machine handle of its process with **Events** closes or is revoked: the table lives while the right
-	// that made it lives.
-	//
-	// **Arguments**
-	//
-	// - `machine`: the machine handle, with **Events**.
-	// - `memory`: a memory handle with **Write** of an object made `Contiguous` (not the registers of a
-	//   device), with room for one ring of `EVENT_RING_HEAD_BYTES` plus `records` times 64 bytes for each
-	//   processor, one after the other from its first byte. 0: the caller takes its table away; when the
-	//   operation returns, no processor writes in the old memory object.
-	// - `rules`, `count`: a table of `count` records `Event_Rule`, from 1 to `EVENT_RULE_CAPACITY`.
-	// - `records`: the records of each ring: a power of two from `EVENT_RING_RECORDS_LEAST` to
-	//   `EVENT_RING_RECORDS_MOST`.
-	//
-	// **Results**
-	//
-	// 1. the bytes of one event ring;
-	// 2. the count of processors: the count of rings.
-	//
-	// **Statuses**
-	//
-	// - `Argument_Refused`, `Grant_Or_Right_Missing`: `machine` is not the machine handle with **Events**, or `memory` not a
-	//   memory handle with **Write**; the process of a rule is not a process handle with **Read**.
-	// - `Wrong_State`: `memory` is 0 and the caller has no table; or another process has the table: one table
-	//   at a time.
-	// - `Argument_Refused`: `count` is above `EVENT_RULE_CAPACITY`.
-	// - `Argument_Refused`: `count` is 0; `records` is not a power of two in its range; the object is not
-	//   contiguous, is the registers of a device, or is too small for the rings; a rule that the kernel
-	//   refuses (its kind, its flags, its reserved values, its least duration or its one in N).
-	// - `Argument_Refused`: the process cannot read the table of rules.
 	Thread_Control = 33, // (thread, number, command: Thread_Control_Command, address, size, source) -> see the command.
 	// Controls a thread: holds it and releases it, reads its registers and its extended state, and writes
 	// them ([the control of a thread](docs/ARCHITECTURE.md#the-control-of-a-thread)). `Stop` and `Resume`
@@ -1491,35 +1402,6 @@ memory_read_destination_meets :: proc "contextless" (address, length, mapping_ad
 		return false
 	}
 	return address < mapping_address + mapping_bytes && mapping_address < address + length
-}
-
-// The scheduling strategy of the machine (docs/SCHEDULING.md): the rule that
-// orders the ready threads of each run queue. 0 is no strategy: a report of
-// a kernel that has none.
-//
-// `Strategy_Set` changes it at run time, with the right **Schedule** of the
-// machine; `System_Report.strategy` and `Processor_Report.strategy` show it.
-// A change gives each thread the zero values of the new strategy: each
-// thread starts equal (docs/SCHEDULING.md, "The change at run time").
-// Each strategy ends a stint after the time slice of 10 ticks at most.
-Strategy :: enum u32 {
-	None        = 0, // No strategy: only in a report of a kernel that has none.
-	Round_Robin = 1, // A queue in order, a time slice of 10 ms, no wake preemption. The reference: it reads no weight and no request.
-	// Virtual time and weights: the least virtual time runs (the idea of CFS). A target latency of 6 ms divided by
-	// weight, a least stint of 0.75 ms, a sleeper credit of 3 ms, and wake preemption with a granularity of 1 ms.
-	Fair        = 2,
-	// Earliest eligible virtual deadline first: weights for the share, the request for the delay. A thread is
-	// eligible when it is owed time (its lag is not negative); of those, the earliest virtual deadline runs.
-	Eevdf       = 3,
-}
-
-// The name of each strategy, for a report or a line of the log.
-@(rodata)
-STRATEGY_NAMES := [Strategy]string {
-	.None        = "none",
-	.Round_Robin = "round robin",
-	.Fair        = "fair",
-	.Eevdf       = "EEVDF",
 }
 
 // The weight of a thread created with the weight 0: the most. A weight is
@@ -2316,8 +2198,9 @@ fault_kinds_of_debugger_argument :: proc "contextless" (argument: u64) -> (mask:
 // What `Fault_Handler_Set` does, in its argument `end`. Its word crosses
 // the command record, so each value is explicit.
 Fault_Handler_Action :: enum u64 {
-	Set = 0, // The thread becomes the fault handler of the process, or the debug handler of the process of `process`.
-	End = 1, // The delivery ends: each fault stops the process again. With `process`: the debugging ends (the detach).
+	Set    = 0, // The thread becomes the fault handler of the process, or the debug handler of the process of `process`.
+	End    = 1, // The delivery ends: each fault stops the process again. With `process`: the debugging ends (the detach).
+	Answer = 2, // Answers a thread waiting in the fault ring: v[0]=thread, v[2]=serial, v[3]=process, v[4]=Fault_Answer_Kind.
 }
 
 // What a faulting access was: the bits of the error code of the processor.
@@ -2898,203 +2781,6 @@ extended_state_refusal :: proc "contextless" (area: []u8, components: u64, mxcsr
 	return .None, 0
 }
 
-// Kernel events (docs/ARCHITECTURE.md, "Kernel events"). The kind of a
-// kernel event, and what the fields of its Event_Record hold:
-//   Operation: one operation of a kernel entry. detail: the Operation;
-//              value_0: its cycles of the cycle counter, from the start of
-//              its execution to its end; value_1: its Status.
-//   Switch:    a processor takes a thread from a run queue. The process and
-//              the thread of the record are the thread taken; value_0: the
-//              process slot of the thread that the processor left just
-//              before (0: none: it was idle, or it took no thread first);
-//              value_1: the number of that thread.
-//   Fault:     an exception of a thread of a process. detail: the vector;
-//              value_0: the address of a page fault, only when a rule that
-//              names the process accepted the event (a rule for every
-//              process gets 0: the order of the pages that a process
-//              touches can show its data); 0 for another vector;
-//              value_1: the Event_Fault_Outcome.
-//   Lock_Wait: a processor took a lock of the kernel after a wait. detail:
-//              the Lock_Kind; value_0: the cycles of the wait. The process
-//              and the thread are the current thread of the processor (0:
-//              none).
-//
-// A process with the right **Events** on the machine chooses the kinds to
-// record with the rules of its event table (`Events_Set`). See
-// [kernel event](term:kernel-event).
-Event_Kind :: enum u32 {
-	None      = 0, // No kind: a rule of this kind is refused.
-	Operation = 1, // One kernel operation, at its end.
-	Switch    = 2, // A processor takes a thread from a run queue.
-	Fault     = 3, // An exception of a thread of a process.
-	Lock_Wait = 4, // A processor took a lock of the kernel after a wait.
-}
-
-// event_kind_of_word is the border of the kind of an event record
-// (Event_Record.kind): the member, or false for a word that names no kind.
-// The ring is memory that its reader shares with the kernel, so the reader
-// never takes the word for a kind that the kernel did not write.
-event_kind_of_word :: proc "contextless" (word: u32) -> (kind: Event_Kind, ok: bool) {
-	for member in Event_Kind {
-		if u32(member) == word {
-			return member, true
-		}
-	}
-	return {}, false
-}
-
-// What the kernel did with a fault of a process (Event_Record.value_1 of a
-// Fault).
-Event_Fault_Outcome :: enum u64 {
-	None      = 0,
-	First_Use = 1, // A page on first use: the page has its frame, and the instruction runs again.
-	Fault_Ring = 2, // A record of the fault ring of the process: the thread waits for an answer.
-	Stopped   = 3, // The process stops.
-}
-
-// A flag of an event rule. A flag that the kernel does not know makes the
-// rule not valid: `Events_Set` gives `Argument_Refused`.
-Event_Rule_Flag :: enum u32 {
-	Match_Detail = 0, // The detail of the event must be the detail of the rule. Not for Switch.
-}
-// The flags of one `Event_Rule`.
-Event_Rule_Flags :: bit_set[Event_Rule_Flag;u32]
-
-// One rule of the event table. A rule accepts a kernel event of its kind
-// when each of its tests passes: the process, the detail with Match_Detail,
-// the least duration; then "one in N": of the events that passed the other
-// tests of this rule, since the table was given, the event N, 2N, 3N and so
-// on. A kernel event that a rule accepts is one Event_Record, whatever the
-// other rules say. The kernel tests the rules in their order: at most
-// EVENT_RULE_CAPACITY tests of a few fields, with no lock.
-//
-// A process gives a table of rules to `Events_Set`; the kernel copies it and
-// checks each rule first: an unknown kind or flag, a reserved word that is
-// not 0, a duration for Switch or Fault, a detail for Switch or a duration
-// above `EVENT_LEAST_NANOSECONDS_MOST` gives `Argument_Refused`; a bad process
-// handle gives `Argument_Refused`. "One in N" is a count, never a random choice.
-// 64 bytes. See [event rule](term:event-rule).
-//
-// Example: `{kind = u32(Event_Kind.Operation), flags = {.Match_Detail}, detail =
-// u64(Operation.Memory_Map), least_nanoseconds = 10_000}` records each
-// `Memory_Map` of the machine that takes 10 µs or more.
-Event_Rule :: struct {
-	kind:    u32, // The word of an Event_Kind (event_kind_of_word). None is refused.
-	flags:   Event_Rule_Flags, // `Match_Detail`, or no flag.
-	// A process handle of the caller with the right Read: only the events
-	// of that process, with the address of its page faults (Read gives its
-	// stop report, which has that address already). 0: every process and
-	// the kernel itself (process 0), with no address of a fault.
-	process: u64,
-	detail:  u64, // With Match_Detail: the Operation, the vector of a Fault, or the Lock_Kind.
-	// Operation and Lock_Wait: the least duration in nanoseconds, at most
-	// EVENT_LEAST_NANOSECONDS_MOST. 0 for Switch and Fault.
-	least_nanoseconds: u64,
-	one_in:  u64, // 0 and 1: each event. N: one in N, at most EVENT_ONE_IN_MOST.
-	reserved: [3]u64, // 0.
-}
-#assert(size_of(Event_Rule) == 64)
-
-// event_rule_check_fields validates the non-handle fields of an Event_Rule
-// and decodes its kind through event_kind_of_word. Used by both the kernel
-// and host tests so one border enforces every rule constraint.
-event_rule_check_fields :: proc "contextless" (rule: Event_Rule) -> (kind: Event_Kind, ok: bool) {
-	parsed_kind, known := event_kind_of_word(rule.kind)
-	if !known || parsed_kind == .None || rule.flags - {.Match_Detail} != {} || rule.reserved[0] | rule.reserved[1] | rule.reserved[2] != 0 {
-		return {}, false
-	}
-	if rule.least_nanoseconds > EVENT_LEAST_NANOSECONDS_MOST || rule.one_in > EVENT_ONE_IN_MOST {
-		return {}, false
-	}
-	switch parsed_kind {
-	case .None:
-		return {}, false
-	case .Switch:
-		if .Match_Detail in rule.flags || rule.least_nanoseconds != 0 {
-			return {}, false
-		}
-	case .Fault:
-		if rule.least_nanoseconds != 0 {
-			return {}, false
-		}
-	case .Operation, .Lock_Wait:
-	}
-	return parsed_kind, true
-}
-
-// The rules of one event table. The bound makes the cost of an event point
-// a bound that does not depend on the table: at most 16 tests of a few
-// fields. `Events_Set` gives `Budget_Or_Capacity_Exhausted` for more.
-EVENT_RULE_CAPACITY :: 16
-// The longest least duration of a rule: one second. The kernel converts it
-// to cycles once, when the table is given.
-EVENT_LEAST_NANOSECONDS_MOST :: 1_000_000_000
-// The largest N of "one in N".
-EVENT_ONE_IN_MOST :: 1 << 32
-// The fewest records of one event ring. The count of records of a ring is
-// a power of two from this to `EVENT_RING_RECORDS_MOST`: the kernel indexes
-// a ring with its own count and the capacity, never with a value of the
-// process.
-EVENT_RING_RECORDS_LEAST :: 16
-// The most records of one event ring: 2^20 records of 64 bytes, 64 MiB for
-// each processor.
-EVENT_RING_RECORDS_MOST :: 1 << 20
-
-// One kernel event, in the event ring of the processor where it came.
-//
-// The kernel writes it at an event point when a rule accepts the event; the
-// process that gave the event table reads it with no kernel entry. What
-// `detail`, `value_0` and `value_1` hold depends on `kind` (see
-// `Event_Kind`). A record shows the address of a page fault only when a rule
-// names its process with a handle with **Read**. 64 bytes. See
-// [event record](term:event-record).
-//
-// Example: a `Switch` record with `process = 7`, `thread = 2`, `value_0 = 0`:
-// the processor was idle, and took the thread 2 of the process in slot 7.
-Event_Record :: struct {
-	time:      u64, // The cycle counter at the event point (Time_Record: cycle_start and cycle_frequency).
-	kind:      u32, // The word of an Event_Kind, read through event_kind_of_word.
-	processor: u32, // The index of the processor.
-	process:   u32, // The slot of the process. 0: the kernel, with no thread.
-	thread:    u32, // The number of the thread in its process (Thread_Record.number). 0 when process is 0.
-	process_serial: u64, // The serial of the process of the slot (Process_Report.process_serial).
-	detail:    u64, // By kind: the Operation, the vector of a Fault, or the Lock_Kind. 0 for Switch.
-	value_0:   u64, // By kind: see `Event_Kind`.
-	value_1:   u64, // By kind: see `Event_Kind`.
-	reserved:  u64, // 0.
-}
-#assert(size_of(Event_Record) == 64)
-
-// The head of one event ring. The ring of processor p starts at the byte
-// p * (EVENT_RING_HEAD_BYTES + records * 64) of the memory object; its
-// records follow its head. The kernel writes the record n at the index
-// n % records, then `written` = n + 1. The process reads the records from
-// `read` to `written`, then writes `read`: a place is free for the kernel
-// again once `read` passed it. When records - (written - read) is 0, the
-// kernel drops the record and adds 1 to `lost`: it never waits, and it
-// never writes over a record that the process did not read. The kernel
-// keeps its own counts; it reads only `read` from this memory, and a false
-// value there loses records of this process, or lets the kernel write over
-// records that this process did not read: nothing else.
-//
-// The two lines of 64 bytes keep the words that the kernel writes and the
-// word that the process writes on two cache lines. 128 bytes. See
-// [event ring](term:event-ring).
-Event_Ring :: struct {
-	// The line that the kernel writes.
-	written:   u64, // The count of records written in this ring since the table was given.
-	lost:      u64, // The records that the kernel dropped because the ring was full (the lost count).
-	records:   u64, // The capacity of the ring, written when the table is given.
-	processor: u64, // The index of the processor of this ring.
-	reserved_kernel: [4]u64, // Not written.
-	// The line that the process writes.
-	read:      u64, // The count of records that the process read: the kernel can write over each record before it.
-	reserved_process: [7]u64, // Not read.
-}
-#assert(size_of(Event_Ring) == 128)
-// The bytes of the head of one event ring, before its records.
-EVENT_RING_HEAD_BYTES :: size_of(Event_Ring)
-
 // The kernel writes one completion for each command of the kernel ring,
 // with a `call_outcome.Call_Outcome` in its `kind`. With `Succeeded` the
 // values of the completion are the results of the operation. With another
@@ -3526,8 +3212,6 @@ System_Report :: struct {
 	reserved_pages:   u64, // Pages that a budget paid for and that have no page frame yet: pages on first use.
 	first_use_faults: u64, // Page faults of processes after which the page was present.
 	locks:            [LOCK_KIND_CAPACITY]Lock_Count, // By Lock_Kind.
-	strategy:         Strategy, // The scheduling strategy of the machine (Strategy_Set): the new one as soon as a change starts, before each run queue converted (Processor_Report.strategy).
-	strategy_changes: u32, // The calls of Strategy_Set since boot.
 	free_runs_2m:     u64, // Whole aligned free 2 MiB frame runs now (0 on wasm64p32).
 	free_runs_1g:     u64, // Whole aligned free 1 GiB frame runs now (0 on wasm64p32 or without pdpe1gb).
 	fallback_2m:      u64, // 2 MiB prefault commits that fell back to 4 KiB frames since boot.
@@ -3582,7 +3266,6 @@ Processor_Report :: struct {
 	same:      u64, // 1: the process is the process that asks.
 	apic_id:   u64, // The number that the machine gives to the processor.
 	// The scheduler (docs/SCHEDULING.md), since boot.
-	strategy:    Strategy, // The strategy of the run queue of the processor.
 	queued:      u32, // The threads in the run queue now.
 	picks:       u64, // Threads that a pick gave to the processor.
 	preemptions: u64, // Stints that a wake preemption ended.

@@ -70,7 +70,6 @@ fuzz_address_parameters := [?]Fuzz_Address_Parameter {
 	{operation = .Process_Module, parameter = 1},
 	{operation = .Memory_Commit, parameter = 2, record = .Page_Range_Table},
 	{operation = .Memory_Protect, parameter = 0, record = .Address_Range_Table},
-	{operation = .Events_Set, parameter = 2, record = .Event_Rule_Table},
 	{operation = .Thread_Control, parameter = 3, record = .Thread_Control_Command},
 	{operation = .Thread_Control, parameter = 5},
 	{operation = .Guest_Run, parameter = 1, record = .Guest_Registers},
@@ -80,18 +79,18 @@ fuzz_address_parameters := [?]Fuzz_Address_Parameter {
 
 // The grammar that the start of the generated target reads once.
 @(private = "file")
-fuzz_operation_results: [operation.Operation]Fuzz_Operation_Result
+fuzz_operation_results: #sparse [operation.Operation]Fuzz_Operation_Result
 
 // fuzz_operation_results_read reads the result of each operation from the
 // reference comments. A member of `Operation` that the comments do not
 // name stops the start.
-fuzz_operation_results_read :: proc(reference: string) -> (results: [operation.Operation]Fuzz_Operation_Result, ok: bool) {
+fuzz_operation_results_read :: proc(reference: string) -> (results: #sparse [operation.Operation]Fuzz_Operation_Result, ok: bool) {
 	members, problem := foundation.enumeration_read(reference, foundation.OPERATION_SOURCE, "Operation")
 	if problem != "" {
 		fmt.eprintfln("modustool: %s", problem)
 		return {}, false
 	}
-	found: [operation.Operation]bool
+	found: #sparse [operation.Operation]bool
 	for member in members {
 		named := false
 		for candidate in operation.Operation {
@@ -160,7 +159,7 @@ fuzz_address_parameters_problem :: proc(rows: []Fuzz_Address_Parameter) -> strin
 		}
 		switch row.record {
 		case .Plain_Bytes:
-		case .Page_Range_Table, .Address_Range_Table, .Event_Rule_Table:
+		case .Page_Range_Table, .Address_Range_Table:
 			if row.parameter + 1 >= operation_sequence.ARGUMENTS || operation.OPERATIONS[row.operation].parameters[row.parameter + 1].form != .Count {
 				return fmt.tprintf("the row %s %d names a table of records, and the parameter after it is not its count", operation.OPERATIONS[row.operation].name, row.parameter)
 			}

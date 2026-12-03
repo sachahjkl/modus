@@ -88,7 +88,7 @@ MANIFEST_BUDGET_PART_NAMES := [Manifest_Budget_Part]string {
 }
 
 @(private = "file")
-MANIFEST_RIGHT_NAMES := [op.Right]string {
+MANIFEST_RIGHT_NAMES := #sparse [op.Right]string {
 	.Give     = "give",
 	.Read     = "read",
 	.Write    = "write",
@@ -101,7 +101,6 @@ MANIFEST_RIGHT_NAMES := [op.Right]string {
 	.Physical = "physical",
 	.Schedule = "schedule",
 	.Commit   = "commit",
-	.Events   = "events",
 	.Debug    = "debug",
 	.Counters = "counters",
 }

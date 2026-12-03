@@ -420,7 +420,6 @@ c_render_modus_operation_h :: proc(allocator := context.temp_allocator) -> strin
 	c_emit_enum_u32(&out, "Modus_Process_State", "MODUS_PROCESS_STATE", op.Process_State)
 	c_emit_enum_u32(&out, "Modus_Stop_Cause", "MODUS_STOP_CAUSE", op.Stop_Cause)
 	c_emit_enum_u32(&out, "Modus_Stop_Outcome", "MODUS_STOP_OUTCOME", op.Stop_Outcome)
-	c_emit_enum_u32(&out, "Modus_Strategy", "MODUS_STRATEGY", op.Strategy)
 	c_emit_enum_u64(&out, "Modus_Memory_Flag", "MODUS_MEMORY_FLAG", op.Memory_Flag)
 	c_emit_enum_u64(&out, "Modus_Map_Flag", "MODUS_MAP_FLAG", op.Map_Flag)
 	c_emit_enum_u64(&out, "Modus_Commit_Flag", "MODUS_COMMIT_FLAG", op.Commit_Flag)

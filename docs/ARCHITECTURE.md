@@ -1406,7 +1406,7 @@ A tool that wants to see what the kernel does (which operations take long, which
 
 The process `kernel_events` shows it: its window shows the four rates of its measure (section 11, `docs/screenshots/kernel_events.png`).
 
-The kernel has fixed event points (kernel entry, thread switch, fault, lock take). A process with a grant gives the kernel a table of rules (kind of event, process, threshold); the kernel applies them in bounded time and writes the records in a ring. The terms are in `glossary/running_code.md`: kernel event, event point, observed kinds, event rule, event table, event ring, event record, lost count. The code is `src/modulus/events.odin`, the event points in `src/modulus/enter.odin`, `src/modulus/schedule.odin`, `src/modulus/process.odin` (`kernel_interrupt`) and `src/modulus/lock.odin`, the operation `Events_Set`; the test is the process `kernel_events` (`modustool test kernel_events`).
+Under Kernel Diet (`src/md/infrastructure/kernel_diet.md`), the in-kernel event table (`Events_Set`) and its event points were removed from `src/modulus/` to shrink the kernel and keep its operation count within 32. The sections below remain as the historical design record.
 
 ### 1. What it is, and what it is not
 

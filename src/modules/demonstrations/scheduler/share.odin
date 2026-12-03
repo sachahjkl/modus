@@ -1001,11 +1001,6 @@ share_case :: proc "contextless" () -> bool {
 		system.log_fact(.Info, Share_Policy_Without_Image{})
 		return false
 	}
-	before, set_status := system.strategy_set(machine, .Eevdf)
-	if set_status != .Succeeded {
-		return false
-	}
-	defer system.strategy_set(machine, before)
 	defer case_processes_stop(share_processes[:])
 	if !share_processes_start() {
 		system.log_fact(.Info, Share_Policy_Without_Processes{})
@@ -1215,11 +1210,6 @@ short_threads_case :: proc "contextless" () -> bool {
 		}
 		system.sleep(system.time() + 1)
 	}
-	before, set_status := system.strategy_set(machine, .Eevdf)
-	if set_status != .Succeeded {
-		return false
-	}
-	defer system.strategy_set(machine, before)
 	defer case_processes_stop(short_case_processes[:])
 	defer case_processes_stop(started_under_policy[:])
 	if !case_processes_start(short_case_processes[:], described[:]) {

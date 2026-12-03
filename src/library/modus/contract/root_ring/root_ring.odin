@@ -1108,7 +1108,7 @@ start_grant_set_handles :: proc "contextless" (start_grant_set: bit_set[start_gr
 	if root_ring_given(start_grant_set) {
 		handles += {.Root_Ring}
 	}
-	if start_grant_set & {.Inspect, .Stop, .Schedule, .Events, .Counters} != {} {
+	if start_grant_set & {.Inspect, .Stop, .Schedule, .Counters} != {} {
 		handles += {.Machine}
 	}
 	if .Image in start_grant_set {

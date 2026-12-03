@@ -76,7 +76,6 @@ the_texts_of_the_facts_from_imports_to_workers_come_last_and_whole :: proc(t: ^t
 		{"interface_elements", {{"chosen_name", len("compositor")}, {"typed_text", 32}, {"overlay", len("hidden")}, {"measure", 18}}},
 		{"interface_font", {{"font", len("paper_mono_semibold")}}},
 		{"interface_through_module", {{"full_count", len("not the count of the full frame")}}},
-		{"kernel_events", {{"child", len("the child that faults")}, {"verdict", len("as it must")}, {"operation", len("an unknown operation")}}},
 		{"limits", {}},
 		{"locker", {}},
 		{"locks", {{"lock", 7}, {"verdict", len("as it must")}}},
@@ -109,7 +108,7 @@ the_texts_of_the_facts_from_imports_to_workers_come_last_and_whole :: proc(t: ^t
 		for text in item.texts {
 			most[text.name] = text.most
 		}
-		if item.folder == "kernel_events" || item.folder == "scheduler" || item.folder == "tables" {
+		if item.folder == "scheduler" || item.folder == "tables" {
 			for name in load_names {
 				most[name] = module.NAME_SIZE
 			}
@@ -203,78 +202,6 @@ the_facts_of_the_interface_demonstrations_write_the_lines_of_before :: proc(t: ^
 		facts_expect_line(t, render_font(t, font, "Line_Measured", {{"characters", max(u64)}, {"shaping", time}, {"drawing", other}, {"first_drawing", time}}), line_of_before("interface_font: one line of ", max(u64), " characters in B612 at scale 1 (the least of 50 batches): shaping ", time, " ns, drawing ", other, " ns; its first draw, each glyph from its outline: ", time, " ns"))
 		facts_expect_line(t, render_module(t, module_file, "Frame_Built", {{"records", max(u64)}, {"text_bytes", u64(0)}, {"calls", u64(1)}, {"through_module", time}, {"compiled_in", other}, {"builds", max(u64)}}), line_of_before("interface_through_module: one frame of ", max(u64), " draw records and ", u64(0), " text bytes in ", u64(1), " element calls: ", time, " ns through the module, ", other, " ns with the package compiled in, the least of ", max(u64)))
 		facts_expect_line(t, render_module(t, module_file, "Frame_Drawn", {{"drawing", time}, {"module_code", other}}), line_of_before("interface_through_module: the damage and the drawing through the module: ", time, " ns; interface_module has ", other, " bytes of code"))
-	}
-}
-
-// Each fact type of kernel_events writes the line of before: each status,
-// each stop cause and outcome, each verdict.
-@(test)
-the_facts_of_kernel_events_write_the_lines_of_before :: proc(t: ^testing.T) {
-	file, ok := facts_file_of_demonstration(t, "kernel_events")
-	if !ok {
-		return
-	}
-	render :: proc(t: ^testing.T, file: []u8, type_name: string, values: []Fact_Test_Field) -> string {
-		return fact_test_render(t, file, "kernel_events", type_name, values)
-	}
-	children := [2]string{"the child that faults", "the load child"}
-	for status in call_outcome.Call_Outcome {
-		word := u64(status)
-		name := call_outcome.CALL_OUTCOME_NAMES[status]
-		for child in children {
-			facts_expect_line(t, render(t, file, "Shared_Page_Not_Made", {{"status", word}, {"child", child}}), line_of_before("kernel_events: ", child, ": memory_create of the shared page failed: ", name))
-			facts_expect_line(t, render(t, file, "Shared_Page_Not_Mapped", {{"status", word}, {"child", child}}), line_of_before("kernel_events: ", child, ": memory_map of the shared page failed: ", name))
-		}
-		facts_expect_line(t, render(t, file, "Events_Set_Refused", {{"records", max(u64)}, {"rules", u64(max(u32))}, {"status", word}}), line_of_before("kernel_events: Events_Set with ", u64(max(u32)), " rules and ", max(u64), " records gave ", name))
-		facts_expect_line(t, render(t, file, "Drainer_Not_Started", {{"status", word}}), line_of_before("kernel_events: the thread that empties the rings did not start: ", name))
-		facts_expect_line(t, render(t, file, "Load_Memory_Not_Made", {{"status", word}}), line_of_before("kernel_events: the load child could not make its memory object: ", name))
-		facts_expect_line(t, render(t, file, "Rings_Not_Made", {{"status", word}}), line_of_before("kernel_events: memory_create of the rings failed: ", name))
-		facts_expect_line(t, render(t, file, "Rings_Not_Mapped", {{"status", word}}), line_of_before("kernel_events: memory_map of the rings failed: ", name))
-		for verdict in DEMONSTRATION_VERDICTS {
-			facts_expect_line(t, render(t, file, "No_Grant_Refused", {{"status", word}, {"verdict", verdict}}), line_of_before("kernel_events: no grant: Events_Set with a copy of the machine handle with no right gave ", name, ": ", verdict))
-			facts_expect_line(t, render(t, file, "Seventeenth_Rule_Refused", {{"sixteen_rules", word}, {"seventeen_rules", u64(call_outcome.Call_Outcome.Argument_Refused)}, {"verdict", verdict}}), line_of_before("kernel_events: a seventeenth rule: 16 rules ", name, ", 17 rules ", call_outcome.CALL_OUTCOME_NAMES[.Argument_Refused], ": ", verdict))
-			facts_expect_line(t, render(t, file, "Table_Taken_Away", {{"records_after", max(u64)}, {"second_take", word}, {"verdict", verdict}}), line_of_before("kernel_events: the table taken away: ", max(u64), " records after it; a second take gave ", name, ": ", verdict))
-			facts_expect_line(t, render(t, file, "Right_Revoked", {{"records_before", u64(1000)}, {"calls", u64(1000)}, {"records_after", u64(0)}, {"status", word}, {"verdict", verdict}}), line_of_before("kernel_events: the right revoked: ", u64(1000), " records of ", u64(1000), " before it; ", u64(0), " records after it; Events_Set after it gave ", name, ": ", verdict))
-		}
-	}
-	rounds := [3]u64{0, 1, u64(max(u32))}
-	for cause in op.Stop_Cause {
-		for round in rounds {
-			if cause == .Itself {
-				for outcome in op.Stop_Outcome {
-					facts_expect_line(t, render(t, file, "Load_Child_Stopped", {{"round", round}, {"cause", u64(cause)}, {"outcome", u64(outcome)}}), line_of_before("kernel_events: the load child stopped: ", op.STOP_CAUSE_TEXTS[cause], ", ", op.STOP_OUTCOME_TEXTS[outcome], ", before the end of the round ", round))
-				}
-			} else {
-				facts_expect_line(t, render(t, file, "Load_Child_Stopped_Without_Outcome", {{"round", round}, {"cause", u64(cause)}}), line_of_before("kernel_events: the load child stopped: ", op.STOP_CAUSE_TEXTS[cause], ", before the end of the round ", round))
-			}
-		}
-		facts_expect_line(t, render(t, file, "Fault_Cause_Kept", {{"cause", u64(cause)}}), line_of_before("kernel_events: the child that faults, stopped again by this process: its stop cause stays ", op.STOP_CAUSE_TEXTS[cause], ": as it must"))
-		facts_expect_line(t, render(t, file, "Fault_Cause_Changed", {{"cause", u64(cause)}}), line_of_before("kernel_events: the child that faults, stopped again by this process: its stop cause stays ", op.STOP_CAUSE_TEXTS[cause], ", not a fault: WRONG"))
-	}
-	operations := [3]string{"Fault_Handler_Set", "an unknown operation", "Log"}
-	for count in DEMONSTRATION_EDGE_COUNTS {
-		other := max(u64) - count
-		for time in DEMONSTRATION_EDGE_TIMES {
-			for child in children {
-				facts_expect_line(t, render(t, file, "Child_Budget_Not_Back", {{"bound", time}, {"child", child}}), line_of_before("kernel_events: ", child, ": the budget of this process did not get back every page, thread and process of the child in ", time, " ms"))
-			}
-			facts_expect_line(t, render(t, file, "Round_Not_Ended", {{"round", count}, {"bound", time}}), line_of_before("kernel_events: the load child did not end the round ", count, " in ", time, " ms"))
-			for operation in operations {
-				facts_expect_line(t, render(t, file, "Every_Process_Shown", {{"operations", count}, {"longest", time}, {"lock_waits", other}, {"operation", operation}}), line_of_before("kernel_events: in 200 ms while this process sleeps, every process: ", count, " operations, the longest ", operation, " in ", time, " ns; ", other, " waits for a lock (shown, not checked)"))
-			}
-		}
-		for verdict in DEMONSTRATION_VERDICTS {
-			facts_expect_line(t, render(t, file, "Operations_Counted", {{"records", count}, {"lost", other}, {"verdict", verdict}}), line_of_before("kernel_events: 1000 operations Memory_Size of one process: ", count, " records, ", other, " lost: ", verdict))
-			facts_expect_line(t, render(t, file, "Sleeps_Counted", {{"switches", count}, {"verdict", verdict}}), line_of_before("kernel_events: a thread that sleeps 20 times: ", count, " switches to it: ", verdict))
-			facts_expect_line(t, render(t, file, "One_In_Ten_Counted", {{"records", count}, {"verdict", verdict}}), line_of_before("kernel_events: one in 10: ", count, " records of 1000 operations: ", verdict))
-			facts_expect_line(t, render(t, file, "Full_Ring_Counted", {{"written", count}, {"lost", other}, {"total", count}, {"verdict", verdict}}), line_of_before("kernel_events: a full ring of 16 records: ", count, " written, ", other, " lost, ", count, " of 1000: ", verdict))
-			facts_expect_line(t, render(t, file, "Ends_Under_Load", {{"ends", count}, {"loaders", other}, {"records", count}, {"lost", other}, {"verdict", verdict}}), line_of_before("kernel_events: 1000 gives and ends under load: ", count, " ends with ", other, " loaders, ", count, " records and ", other, " lost in all, the pattern whole after each end: ", verdict))
-		}
-		facts_expect_line(t, render(t, file, "Round_Word_Unknown", {{"round_word", count}}), line_of_before("kernel_events: the load child got the round ", count, ", which names no round: it stops"))
-		facts_expect_line(t, render(t, file, "Child_Past_Its_Fault", {{"role", count}}), line_of_before("kernel_events: the child of the role ", count, " came past its fault"))
-		facts_expect_line(t, render(t, file, "Role_Word_Unknown", {{"role", count}}), line_of_before("kernel_events: the context names the role ", count, ", which names no role"))
-		facts_expect_line(t, render(t, file, "Cases_Passed", {{"cases", count}}), line_of_before("kernel_events: ok, ", count, " cases: each count of the rings was exact, each refusal came, and each child gave back every page and every thread"))
-		facts_expect_line(t, render(t, file, "Cases_Failed", {{"failed", count}, {"cases", other}}), line_of_before("kernel_events: failed: ", count, " cases of ", other))
 	}
 }
 
@@ -529,11 +456,8 @@ the_facts_of_scheduler_write_the_lines_of_before :: proc(t: ^testing.T) {
 			facts_expect_line(t, render(t, file, "Started_Process_Weights", {{"above", count}, {"weight", other}, {"limit", count}, {"thread_limit", other}, {"verdict", verdict}}), line_of_before("scheduler: the first thread of a process started under the share policy, by a thread whose own new-thread weight limit is above ", count, ", has the weight, the weight limit and the new-thread weight limit ", other, ", ", count, " and ", other, ": ", verdict))
 		}
 	}
-	strategies := [4]op.Strategy{.None, .Round_Robin, .Fair, .Eevdf}
-	for strategy in strategies {
-		for previous in strategies {
-			facts_expect_line(t, render(t, file, "Strategy_Changed", {{"strategy", op.STRATEGY_NAMES[strategy]}, {"previous_strategy", op.STRATEGY_NAMES[previous]}}), line_of_before("scheduler: the strategy is now ", op.STRATEGY_NAMES[strategy], ", it was ", op.STRATEGY_NAMES[previous]))
-		}
+	for name in ([1]string{"EEVDF"}) {
+		facts_expect_line(t, render(t, file, "Strategy_Changed", {{"strategy", name}, {"previous_strategy", name}}), line_of_before("scheduler: the strategy is now ", name, ", it was ", name))
 	}
 	for status in call_outcome.Call_Outcome {
 		facts_expect_line(t, render(t, file, "Share_Policy_Thread_Not_Started", {{"status", u64(status)}}), line_of_before("scheduler: the thread of the share policy did not start: ", call_outcome.CALL_OUTCOME_NAMES[status]))

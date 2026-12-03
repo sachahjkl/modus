@@ -24,26 +24,16 @@ enter :: proc "contextless" (cpu: ^Processor, index: u32) {
 	enter_commands_loop(cpu, index)
 }
 
-// enter_command_finish records the operation event, error record, and history
-// entry of one completed command and pushes its completion record. Returns
-// false when the thread was requested to stop.
-enter_command_finish :: proc "contextless" (cpu: ^Processor, index: u32, command: ring.Record, started: u64, outcome: call_outcome.Call_Outcome, values: [7]u64) -> bool {
+// enter_command_finish records the error record of one completed command and
+// pushes its completion record. Returns false when the thread was requested
+// to stop.
+enter_command_finish :: proc "contextless" (cpu: ^Processor, index: u32, command: ring.Record, outcome: call_outcome.Call_Outcome, values: [7]u64) -> bool {
 	thread := &threads[index]
-	if started != 0 {
-		// The operation can have stopped this thread or its process: its
-		// slot keeps its process and its number until its processor
-		// leaves it (schedule), so the record names it.
-		event_record(cpu, .Operation, thread.process, thread.number, u64(command.kind &~ op.COMMAND_NAMES_ERROR_DETAILS), cycles_now() - started, u64(outcome))
-	}
-	// The operation can end the thread: self-stopping commands already
-	// recorded their completion before process_stop ended the history.
 	if intrinsics.atomic_load(&thread.stop_requested) {
 		return false
 	}
 	completion := ring.Record{tag = command.tag, kind = u32(outcome), values = values}
 	if outcome != .Succeeded {
-		// The error record: the values of a failed operation, and the
-		// table of error details that the command names (diagnose.odin).
 		completion.values = transmute([7]u64)diagnose_command(thread.process, command, outcome)
 	}
 	// The room was checked before the run, and only the reader changes
@@ -81,24 +71,16 @@ enter_commands_loop :: proc "contextless" (cpu: ^Processor, index: u32, executed
 			break
 		}
 		executed_any = true
-		// The event point of an operation (events.odin): with no rule of
-		// this kind, one branch on a word of this processor; with a rule for
-		// another process only, one more load and branch. No read of the
-		// cycle counter in either case.
-		started: u64
-		if event_wanted(cpu, OBSERVED_OPERATION, .Operation, thread.process) {
-			started = cycles_now()
-		}
 		values: [7]u64
 		outcome: call_outcome.Call_Outcome
 		handled := false
 		if command.kind &~ op.COMMAND_NAMES_ERROR_DETAILS == u32(op.Operation.Memory_Commit) {
-			handled, outcome, values[0] = commit_continuation_try_begin(cpu, index, command, started)
+			handled, outcome, values[0] = commit_continuation_try_begin(cpu, index, command)
 		}
 		if !handled {
 			outcome = command_run(index, command, &values)
 		}
-		if !enter_command_finish(cpu, index, command, started, outcome, values) {
+		if !enter_command_finish(cpu, index, command, outcome, values) {
 			return
 		}
 	}
@@ -859,14 +841,12 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 
 	case .Handle_Close:
 		slot := handle_find(process, v[0], .None) or_return
-		// A machine handle with Events can end the event table, which
-		// changes under the control lock (events.odin). The registers of a
-		// function behind a conventional bridge can end the domain of its
-		// group, and the interrupt entries of the group with it, which
-		// change under the control lock (src/md/infrastructure/iommu.md,
+		// The registers of a function behind a conventional bridge can end the
+		// domain of its group, and the interrupt entries of the group with it,
+		// which change under the control lock (src/md/infrastructure/iommu.md,
 		// "The domain of a conventional bridge").
 		bridge_registers := slot.kind == .Memory && regions[slot.object].bridge_function != 0
-		if handle_needs_control(slot.kind) || slot.kind == .Machine && .Events in slot.rights || bridge_registers {
+		if handle_needs_control(slot.kind) || bridge_registers {
 			require_control() or_return
 		}
 		handle_close(process, slot)
@@ -1105,8 +1085,6 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 				process_slots = u64(process_capacity),
 				processors    = u64(processor_count),
 				locks         = lock_counts_sum(),
-				strategy      = intrinsics.atomic_load(&strategy_chosen),
-				strategy_changes = u32(intrinsics.atomic_load(&strategy_changes)),
 			}
 			// One section of the frame lock: the free pages are the pages of
 			// the budgets and the reserved pages, at this moment.
@@ -1231,9 +1209,8 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 				cpu := processors[v[2]]
 				report.busy_time = cpu.busy_time
 				report.apic_id = u64(cpu.apic_id)
-				// Counts that the processor writes alone, and two words of
-				// its queue: read with no lock, each one whole.
-				report.strategy = intrinsics.atomic_load(&run_queues[cpu.index].strategy)
+				// Counts that the processor writes alone, and the queue length:
+				// read with no lock, each one whole.
 				report.queued = intrinsics.atomic_load(&run_queues[cpu.index].count)
 				report.picks = intrinsics.volatile_load(&cpu.picks)
 				report.preemptions = intrinsics.volatile_load(&cpu.preemptions)
@@ -1363,16 +1340,60 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		return .Succeeded
 
 	case .Fault_Handler_Set:
-		// The fault ring (fault_ring.odin): the process names one of its
-		// own threads. The handler of the faults of a process is a thread
-		// of that process.
+		// The fault ring (fault_ring.odin): configure a handler or answer a
+		// delivered fault record.
 		action, action_known := enum_word.member_of_word(op.Fault_Handler_Action, v[1])
+		if !action_known {
+			return .Argument_Refused
+		}
+		if action == .Answer {
+			answer, answer_known := enum_word.member_of_word(op.Fault_Answer_Kind, v[4])
+			if !answer_known || answer == .None {
+				return .Argument_Refused
+			}
+			if v[3] != 0 {
+				if answer != .Resume {
+					return .Argument_Refused
+				}
+				debugged := handle_find(process, v[3], .Process, {.Debug}) or_return
+				require_control() or_return
+				return debug_fault_answer(process_index, debugged.object, v[0], v[2])
+			}
+			if answer == .Stop {
+				require_control() or_return
+			}
+			waiter_index := fault_waiter_find(process_index, v[0], v[2])
+			if waiter_index == 0 || threads[waiter_index].fault_to_debugger {
+				return .Wrong_State
+			}
+			waiter := &threads[waiter_index]
+			if answer == .Resume && !op.fault_kind_resumes(waiter.frame.vector) && !waiter.registers_written {
+				return .Wrong_State
+			}
+			if answer == .Resume {
+				if waiter.frame.vector == VECTOR_DEBUG && intrinsics.atomic_load(&waiter.has_breakpoints) {
+					if !thread_held_off_processor(waiter) {
+						return .Wrong_State
+					}
+					breakpoint_resume_flag_set(waiter)
+				}
+				waiter.fault_waits = false
+				thread_wake(waiter)
+				return .Succeeded
+			}
+			waiter.fault_waits = false
+			fault_frame := waiter.frame
+			fault_frame.rip = waiter.fault_instruction
+			fault_frame.rbp = waiter.fault_frame_pointer
+			process_stop(process_index, process_fault_report(process_index, &fault_frame, waiter.fault_address), .None)
+			return .Succeeded
+		}
 		if v[3] != 0 {
 			// The debugger of another process: the thread takes the debug
 			// exceptions and the breakpoints of that process. Two processes:
 			// the control lock.
 			debugger_kinds, debugger_known := op.fault_kinds_of_debugger_argument(v[2])
-			if !action_known || !debugger_known || action == .End && v[2] != 0 {
+			if !debugger_known || action == .End && v[2] != 0 {
 				return .Argument_Refused
 			}
 			debugged := handle_find(process, v[3], .Process, {.Debug}) or_return
@@ -1387,10 +1408,12 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 					debug_handler = slot.object
 				}
 				return debug_handler_set(process_index, debug_handler, debugged.object, debugger_kinds)
+			case .Answer:
+				return .Argument_Refused
 			}
 		}
 		kinds, known := op.fault_kinds_of_argument(v[2])
-		if !action_known || !known {
+		if !known {
 			return .Argument_Refused
 		}
 		switch action {
@@ -1400,6 +1423,8 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			}
 			return fault_handler_set(process_index, 0, 0)
 		case .Set:
+		case .Answer:
+			return .Argument_Refused
 		}
 		handler := index
 		if v[0] != 0 {
@@ -1407,88 +1432,6 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 			handler = slot.object
 		}
 		return fault_handler_set(process_index, handler, kinds)
-
-	case .Fault_Answer:
-		answer, answer_known := enum_word.member_of_word(op.Fault_Answer_Kind, v[2])
-		if !answer_known || answer == .None {
-			return .Argument_Refused
-		}
-		if v[3] != 0 {
-			// The answer of the debugger of another process. Only Resume:
-			// the report of a stop reads the stack of the process through
-			// the page table of this processor, which is the one of the
-			// debugger here; a debugger stops a process with Process_Stop.
-			if answer != .Resume {
-				return .Argument_Refused
-			}
-			debugged := handle_find(process, v[3], .Process, {.Debug}) or_return
-			require_control() or_return
-			return debug_fault_answer(process_index, debugged.object, v[0], v[1])
-		}
-		// A stop of the process on a fault takes the control lock.
-		if answer == .Stop {
-			require_control() or_return
-		}
-		waiter_index := fault_waiter_find(process_index, v[0], v[1])
-		// A thread whose record went to the debugger of the process waits
-		// for the debugger: the process does not answer in its place.
-		if waiter_index == 0 || threads[waiter_index].fault_to_debugger {
-			return .Wrong_State // No thread with that number and fault serial waits: an old answer, or a wrong one.
-		}
-		waiter := &threads[waiter_index]
-		// A fault that is not a page fault and not a trap would run the same
-		// instruction on the same registers, and fault again with no end,
-		// unless the handler wrote the registers or the extended state of
-		// the thread since the fault (Thread_Control): then the handler
-		// chose where and with what the thread goes on, and each new fault
-		// is a new record that it reads. With no write, the refusal leaves
-		// the thread waiting, so that Stop still ends it with its report.
-		// The vector is the one of its fault: a write of Thread_Control
-		// does not change it.
-		if answer == .Resume && !op.fault_kind_resumes(waiter.frame.vector) && !waiter.registers_written {
-			return .Wrong_State
-		}
-		if answer == .Resume {
-			// A thread that goes on at an execute breakpoint of its own
-			// runs that instruction once (breakpoints.odin). Its frame is
-			// written only after it left its processor.
-			if waiter.frame.vector == VECTOR_DEBUG && intrinsics.atomic_load(&waiter.has_breakpoints) {
-				if !thread_held_off_processor(waiter) {
-					return .Wrong_State
-				}
-				breakpoint_resume_flag_set(waiter)
-			}
-			waiter.fault_waits = false
-			thread_wake(waiter)
-			return .Succeeded
-		}
-		waiter.fault_waits = false
-		// The report of the fault, as with no handler. A write of
-		// Thread_Control can have moved the instruction address and the
-		// frame pointer of the waiting thread since its fault: the report
-		// takes the two of the fault, which fault_deliver kept, so that it
-		// names the instruction that faulted and its stack trace. The vector
-		// and the error code are the fault's: no write changes them. The page
-		// table of this processor is the one of the process (the stack trace).
-		fault_frame := waiter.frame
-		fault_frame.rip = waiter.fault_instruction
-		fault_frame.rbp = waiter.fault_frame_pointer
-		process_stop(process_index, process_fault_report(process_index, &fault_frame, waiter.fault_address), .None)
-		return .Succeeded
-
-	case .Events_Set:
-		// Kernel events (events.odin): the table changes under the control
-		// lock.
-		return events_set(process_index, v, results)
-
-	case .Strategy_Set:
-		_ = handle_find(process, v[0], .Machine, {.Schedule}) or_return
-		strategy, strategy_known := enum_word.member_of_word(op.Strategy, v[1])
-		if !strategy_known || strategy == .None {
-			return .Argument_Refused
-		}
-		results[0] = u64(strategy_change(strategy))
-		return .Succeeded
 
 	case .Thread_Control:
 		// The control of a thread (thread_control.odin).

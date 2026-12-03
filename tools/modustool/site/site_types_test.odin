@@ -62,7 +62,7 @@ site_types_table_is_complete :: proc(t: ^testing.T) {
 	wrong := make([dynamic]Site_Type_Row, context.temp_allocator)
 	for row in rows {
 		if row.package_name == "operation" && row.name == "Fault_Record" {
-			append(&wrong, Site_Type_Row{"operation", "Fault_Record", type_info_of(op.Event_Record)})
+			append(&wrong, Site_Type_Row{"operation", "Fault_Record", type_info_of(op.Time_Record)})
 		} else {
 			append(&wrong, row)
 		}
@@ -70,7 +70,7 @@ site_types_table_is_complete :: proc(t: ^testing.T) {
 	wrong_problems := site_types_problems(declarations, wrong[:])
 	testing.expect_value(t, len(wrong_problems), 1)
 	if len(wrong_problems) == 1 {
-		testing.expect(t, strings.contains(wrong_problems[0], "holds the type information of operation.Event_Record"), wrong_problems[0])
+		testing.expect(t, strings.contains(wrong_problems[0], "holds the type information of operation.Time_Record"), wrong_problems[0])
 	}
 	// Each row of a named type has the name that the compiler gives it; the
 	// rows of an alias (the bit sets of the contract) have no name to check.

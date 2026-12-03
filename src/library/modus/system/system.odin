@@ -667,7 +667,7 @@ fault_handler_end :: proc "contextless" () -> call_outcome.Call_Outcome {
 // does not resume: op.fault_kind_resumes), Stop stops the process with the
 // report of the fault.
 fault_answer :: proc "contextless" (record: op.Fault_Record, answer: op.Fault_Answer_Kind, error: ^errors.Error_Record = nil) -> call_outcome.Call_Outcome {
-	_, status := call_with_error(error, .Fault_Answer, record.thread, record.serial, u64(answer))
+	_, status := call_with_error(error, .Fault_Handler_Set, record.thread, u64(op.Fault_Handler_Action.Answer), record.serial, 0, u64(answer))
 	return status
 }
 
@@ -739,7 +739,7 @@ debug_detach :: proc "contextless" (process: Handle, error: ^errors.Error_Record
 // breakpoint once, and the breakpoint stays. A debugger gives no answer
 // Stop: it stops a process with Process_Stop and the right Control.
 debug_fault_answer :: proc "contextless" (process: Handle, record: op.Fault_Record, error: ^errors.Error_Record = nil) -> call_outcome.Call_Outcome {
-	_, status := call_with_error(error, .Fault_Answer, record.thread, record.serial, u64(op.Fault_Answer_Kind.Resume), u64(process))
+	_, status := call_with_error(error, .Fault_Handler_Set, record.thread, u64(op.Fault_Handler_Action.Answer), record.serial, u64(process), u64(op.Fault_Answer_Kind.Resume))
 	return status
 }
 
@@ -1178,22 +1178,6 @@ thread_start :: proc "contextless" (entry: proc "c" (parameter: rawptr) -> !, pa
 	return thread, .Succeeded
 }
 
-// strategy_set changes the scheduling strategy of the machine while it
-// runs, and gives the strategy before. The machine handle needs the right
-// Schedule.
-strategy_set :: proc "contextless" (machine: Handle, strategy: op.Strategy, error: ^errors.Error_Record = nil) -> (before: op.Strategy, status: call_outcome.Call_Outcome) {
-	results: [7]u64
-	results, status = call_with_error(error, .Strategy_Set, u64(machine), u64(strategy))
-	if status != .Succeeded {
-		return {}, status
-	}
-	strategy_before, known := enum_word.member_of_word(op.Strategy, results[0])
-	if !known {
-		kernel_word_refused("the strategy before", results[0])
-	}
-	return strategy_before, status
-}
-
 // thread_schedule_read gives the schedule of a thread: its weight and its
 // request, the values in use (docs/SCHEDULING.md, "The schedule of a live
 // thread"). The thread is named in one of three ways:
@@ -1299,25 +1283,6 @@ thread_placement_write :: proc "contextless" (thread: Handle, number: u64, place
 	return status
 }
 
-// events_set gives the event table of the machine (docs/ARCHITECTURE.md,
-// "Kernel events"): the rules, and a Contiguous memory object with Write
-// that holds one event ring of `records` records for each processor. It
-// gives the bytes of one ring and the count of processors. A new table of
-// this process replaces its table. The machine handle needs the right
-// Events.
-events_set :: proc "contextless" (machine: Handle, memory: Handle, rules: []op.Event_Rule, records: u64, error: ^errors.Error_Record = nil) -> (ring_bytes: u64, processor_count: u64, status: call_outcome.Call_Outcome) {
-	results: [7]u64
-	results, status = call_with_error(error, .Events_Set, u64(machine), u64(memory), u64(uintptr(raw_data(rules))), u64(len(rules)), records)
-	return results[0], results[1], status
-}
-
-// events_end takes the event table of this process away. When it returns,
-// the kernel writes no more record in the memory object of the rings.
-events_end :: proc "contextless" (machine: Handle, error: ^errors.Error_Record = nil) -> call_outcome.Call_Outcome {
-	_, status := call_with_error(error, .Events_Set, u64(machine), 0)
-	return status
-}
-
 // One exit of a guest processor: the results of `Guest_Run`
 // (`op.Guest_Exit_Kind` says what `a`, `b` and `c` hold).
 Guest_Exit :: struct {
@@ -1361,28 +1326,6 @@ guest_run :: proc "contextless" (process: Handle, registers: ^op.Guest_Registers
 		return {}, .Answer_Unreadable
 	}
 	return {kind = kind, a = results[1], b = results[2], c = results[3], next = results[4], code = results[5], information = results[6]}, .Succeeded
-}
-
-// event_ring gives the head and the records of the event ring of one
-// processor, in the memory object of the rings mapped at base. records is
-// the count that this process gave to events_set.
-event_ring :: proc "contextless" (base: rawptr, ring_bytes: u64, processor: u64, records: u64) -> (head: ^op.Event_Ring, ring_records: []op.Event_Record) {
-	head = (^op.Event_Ring)(uintptr(base) + uintptr(processor * ring_bytes))
-	ring_records = ([^]op.Event_Record)(uintptr(head) + op.EVENT_RING_HEAD_BYTES)[:records]
-	return
-}
-
-// event_next gives the next record of an event ring, or false when the ring
-// is empty. The place of the record is free for the kernel again after it.
-event_next :: proc "contextless" (head: ^op.Event_Ring, ring_records: []op.Event_Record) -> (record: op.Event_Record, ok: bool) {
-	written := intrinsics.atomic_load(&head.written)
-	read := intrinsics.atomic_load(&head.read)
-	if read == written || len(ring_records) == 0 {
-		return {}, false
-	}
-	record = ring_records[read % u64(len(ring_records))]
-	intrinsics.atomic_store(&head.read, read + 1)
-	return record, true
 }
 
 // thread_stop ends the thread that calls it. Its stack stays until another

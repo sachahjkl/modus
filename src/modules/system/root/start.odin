@@ -718,9 +718,6 @@ start_handles_of_the_start_grant_set_give :: proc "contextless" (work: ^Start_Wo
 	if .Schedule in grants {
 		work.machine_rights += {.Schedule}
 	}
-	if .Events in grants {
-		work.machine_rights += {.Events}
-	}
 	if .Counters in grants {
 		work.machine_rights += {.Counters}
 	}

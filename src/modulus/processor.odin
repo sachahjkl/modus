@@ -137,11 +137,6 @@ Processor :: struct {
 	// continuation: schedule opens one interrupt window with no thread and no
 	// lock held before picking the next thread. Only this processor writes it.
 	continuation_yield: bool,
-	// The kinds of kernel events that the event table has rules for: bit n
-	// for the Event_Kind n; 0 with no table (events.odin). Each event point
-	// reads it first. It is in the first line of the record, which each
-	// kernel entry reads already. The control path writes it (atomic).
-	observed_kinds: u32,
 	table:         u64, // The page table that the processor uses. Only this processor writes it; others read it (unmap).
 	slice_left:    u64, // Ticks left of the time slice, the longest stint under each strategy; 0: the stint ends (strategy.odin).
 	charged_from:  u64, // The cycle counter when the kernel last counted the time of the current thread (limit.odin).
@@ -200,18 +195,6 @@ Processor :: struct {
 	// a bit of operation.stopped_processes, so the reset of the record at
 	// each command does not write it.
 	stopped_serials: [PROCESS_CAPACITY_MOST]u32,
-	// The event ring of this processor (events.odin): only this processor
-	// writes these fields and the ring, while observed_kinds is not 0; the
-	// control path writes them only while it is 0 and after a
-	// processor_sync. The counts are the kernel's own: event_written and
-	// event_lost are what the head of the ring says, event_read_seen is the
-	// last `read` of the process that the kernel loaded.
-	event_ring:      ^op.Event_Ring,
-	event_records:   [^]op.Event_Record,
-	event_capacity:  u64, // A power of two.
-	event_written:   u64,
-	event_read_seen: u64,
-	event_lost:      u64,
 	// The steal-time record that the host fills for this processor under
 	// KVM (stolen_time.odin). The record is in the direct map and aligned on
 	// 64 bytes, so it does not cross a page.
@@ -246,7 +229,6 @@ Processor :: struct {
 
 #assert(offset_of(Processor, user_stack) == 8)
 #assert(offset_of(Processor, self) == 16) // processor_self in instructions_amd64.odin and instructions_wasm64p32.odin
-#assert(offset_of(Processor, observed_kinds) < 64) // The first line of the record.
 
 processors: [PROCESSOR_CAPACITY]^Processor
 processor_count: u32

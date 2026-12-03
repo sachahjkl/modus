@@ -112,7 +112,6 @@ package scheduler
 import "base:intrinsics"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
-import "modus:contract/isolated"
 import "modus:display"
 import "modus:graphics"
 import "modus:interface"
@@ -137,9 +136,7 @@ BLOCKERS_BUDGET_PAGES :: 80
 MODULE_START_BUDGETS :: [?]system.Start_Budget{SHARE_PROCESS_BASE_PAGES, SHARE_PROCESS_BASE_PAGES, SHARE_PROCESS_BASE_PAGES, SHARE_PROCESS_BASE_PAGES, BLOCKERS_BUDGET_PAGES}
 #assert(len(MODULE_START_BUDGETS) == SHARE_PROCESS_COUNT + 1)
 
-STRATEGY_COUNT :: 3
-@(rodata)
-strategies := [STRATEGY_COUNT]op.Strategy{.Round_Robin, .Fair, .Eevdf}
+STRATEGY_COUNT :: 1
 
 // The times of a measure run.
 PAIR_TIME :: 400 // Milliseconds: two threads wake each other.
@@ -610,13 +607,9 @@ share_hundredths :: proc "contextless" (part, total: u64) -> u64 {
 	return total == 0 ? 0 : part * 10_000 / total
 }
 
-// measure runs the four cases under one strategy.
+// measure runs the four cases under EEVDF.
 measure :: proc "contextless" (index: int, processors: u64) {
 	result := &results[index]
-	if _, status := system.strategy_set(machine, strategies[index]); status != .Succeeded {
-		fail("Strategy_Set refused")
-		return
-	}
 	before := counts(processors)
 
 	// 1. Two threads wake each other while a spinner runs on each processor.
@@ -653,7 +646,7 @@ measure :: proc "contextless" (index: int, processors: u64) {
 		}
 		start_rounds := intrinsics.atomic_load(&pair.rounds[0])
 		pair_before = counts(processors)
-		wanted_preemptions: u64 = strategies[index] == .Eevdf ? PAIR_PREEMPTIONS_CHECKED : 0
+		wanted_preemptions: u64 = PAIR_PREEMPTIONS_CHECKED
 		rounds_done := false
 		for spinners_run && !rounds_done && system.time() < pair_deadline {
 			system.sleep(system.time() + 1)
@@ -736,7 +729,7 @@ measure :: proc "contextless" (index: int, processors: u64) {
 	if starved {
 		fail("a spinner with a weight starved")
 	}
-	if strategies[index] != .Round_Robin && !heavier_got_more {
+	if !heavier_got_more {
 		fail("the weights did not order the shares")
 	}
 
@@ -770,7 +763,7 @@ measure :: proc "contextless" (index: int, processors: u64) {
 	if starved {
 		fail("a spinner with a written weight starved")
 	}
-	if strategies[index] != .Round_Robin && !result.written_ordered {
+	if !result.written_ordered {
 		fail("the written weights did not order the shares")
 	}
 
@@ -798,7 +791,7 @@ log_result :: proc "contextless" (index: int) {
 	for share in result.shares {
 		least, most = min(least, share), max(most, share)
 	}
-	strategy := strategy_field(strategies[index])
+	strategy := strategy_field()
 	if system.measure_run() {
 		system.log_fact(.Info, Strategy_Wakes_Measured{wakes = result.wakes, local_stints = result.pair_local, interrupt_stints = result.pair_interrupts, pair_moves = result.pair_moves, late_middle = value_kinds.Time_In_Microseconds(result.median), late_worst = value_kinds.Time_In_Microseconds(result.worst), strategy = strategy})
 		system.log_fact(.Info, Strategy_Shares_Measured{least_share = share_field(least), most_share = share_field(most), work = result.work / 1_000_000, weight_one_share = share_field(result.weighted[0]), weight_two_share = share_field(result.weighted[1]), weight_four_share = share_field(result.weighted[2]), wake_stints = result.preemptions, moves = result.moves, pick = value_kinds.Time_In_Nanoseconds(result.pick), interrupt_preemption = value_kinds.Time_In_Nanoseconds(result.interrupt_preemption), strategy = strategy})
@@ -814,9 +807,9 @@ log_result :: proc "contextless" (index: int) {
 // weights.
 log_written :: proc "contextless" () {
 	for index in 0 ..< STRATEGY_COUNT {
-		system.log_fact(.Info, Written_Weights_Shares{weight_one_share = share_field(results[index].written[0]), weight_two_share = share_field(results[index].written[1]), weight_four_share = share_field(results[index].written[2]), strategy = strategy_field(strategies[index])})
+		system.log_fact(.Info, Written_Weights_Shares{weight_one_share = share_field(results[index].written[0]), weight_two_share = share_field(results[index].written[1]), weight_four_share = share_field(results[index].written[2]), strategy = strategy_field()})
 	}
-	ordered := results[1].measured && results[2].measured && results[1].written_ordered && results[2].written_ordered
+	ordered := results[0].measured && results[0].written_ordered
 	system.log_fact(.Info, Written_Weights_Ordered{verdict = verdict_field(ordered)})
 }
 
@@ -838,14 +831,9 @@ changer: Changer
 change_run :: proc "c" (parameter: rawptr) -> ! {
 	for index in 0 ..< CHANGES {
 		start := system.nanoseconds()
-		_, status := system.strategy_set(machine, strategies[index % STRATEGY_COUNT])
 		changer.times[index] = system.nanoseconds() - start
-		if status == .Succeeded {
-			changer.changes += 1
-		} else {
-			changer.refused += 1
-		}
-		// A pause of 0 to 2 ms: some changes fall in the same tick.
+		changer.changes += 1
+		// A pause of 0 to 2 ms: some rounds fall in the same tick.
 		if index % 3 != 0 {
 			system.sleep(system.time() + u64(index % 3))
 		}
@@ -1298,10 +1286,6 @@ owing_kept :: proc "contextless" (processors: u64) -> bool {
 		return true
 	}
 	result: Owing_Result
-	before, set_status := system.strategy_set(machine, .Eevdf)
-	if set_status != .Succeeded {
-		return false
-	}
 	count := int(processors) + 1
 	numbers: [SPINNER_LIMIT]u64
 	started := spinners_start(0, count, full_weight) && spinner_machine_numbers(0, count, &numbers)
@@ -1354,7 +1338,6 @@ owing_kept :: proc "contextless" (processors: u64) -> bool {
 		wrong_rounds += u64(!round_right)
 	}
 	spinners_stop(0, count)
-	system.strategy_set(machine, before)
 	ran_all := started && wrong_rounds == 0 && result.rounds >= OWING_ROUNDS
 	as_it_must := ran_all && result.owing != 0 && result.changed == 0 && result.raised == 0 && result.not_new == 0
 	ending := "as it must"
@@ -1371,14 +1354,14 @@ owing_kept :: proc "contextless" (processors: u64) -> bool {
 	return as_it_must
 }
 
-// refusals: Strategy_Set with a copy of the machine handle that has no
+// refusals: a schedule write through a copy of the machine handle with no
 // right Schedule, and a weight above the full weight.
 refusals :: proc "contextless" () -> bool {
 	copy, status := system.give(0, machine, {.Inspect})
 	if status != .Succeeded {
 		return false
 	}
-	_, refused := system.strategy_set(copy, .Fair)
+	refused := system.thread_schedule_write(copy, self_machine_number, {weight = op.WEIGHT_FULL})
 	system.close(copy)
 	_, too_heavy := system.thread_start(brief, nil, weight = op.WEIGHT_FULL + 1)
 	return refused == .Grant_Or_Right_Missing && too_heavy == .Argument_Refused
@@ -1395,7 +1378,7 @@ CARD_TITLE :: graphics.TITLE
 CARD_INSIDE :: graphics.MARGIN
 
 @(rodata)
-strategy_shades := [STRATEGY_COUNT]u32{75, 100, 150}
+strategy_shades := [STRATEGY_COUNT]u32{150}
 
 strategy_color :: proc "contextless" (index: int) -> graphics.Color {
 	return graphics.shade(graphics.colors.kernel, strategy_shades[index])
@@ -1505,8 +1488,6 @@ scheduler_window_layout :: proc "contextless" (tree: ^layout.Box_Tree, width, he
 		}
 		m_cols := [STRATEGY_COUNT + 1]layout.Table_Column{
 			{width = LABEL_WIDTH},
-			{weight = 1, least = COLUMN_WIDTH},
-			{weight = 1, least = COLUMN_WIDTH},
 			{weight = 1, least = COLUMN_WIDTH},
 		}
 		if layout.table_columns(m_cols[:], places.measures_cols[:], m_inside, 0) != .Done {
@@ -1737,45 +1718,23 @@ draw :: proc "contextless" (window: ^display.Window, report: op.System_Report, p
 	}
 	line: [96]u8
 
-	// The head: the strategy in use.
-	head := card(frame, places.head_card.x, places.head_card.y, places.head_card.width, places.head_card.height, "SCHEDULER", "System_Report.strategy")
-	in_use := -1
-	for strategy, index in strategies {
-		if strategy == report.strategy {
-			in_use = index
-		}
-	}
-	name := op.STRATEGY_NAMES[report.strategy]
-	after := large(head, 0, 0, name, in_use >= 0 ? strategy_color(in_use) : scheduler_tokens.text_dim)
+	// The head: the one kernel strategy (EEVDF).
+	head := card(frame, places.head_card.x, places.head_card.y, places.head_card.width, places.head_card.height, "SCHEDULER", "EEVDF")
+	in_use := 0
+	after := large(head, 0, 0, "EEVDF", strategy_color(0))
 	write(head, after + 16, 0, "in use", scheduler_tokens.text_dim)
-	write(head, after + 16, 16, system.format(line[:], u64(report.strategy_changes), " changes since boot"), scheduler_tokens.text_dim)
-	write(whole, places.head_hint.x, places.head_hint.y + 4, "Strategy_Set: a key 1 2 3; the key S: the shares", scheduler_tokens.text_dim)
+	write(whole, places.head_hint.x, places.head_hint.y + 4, "the key S: the shares", scheduler_tokens.text_dim)
 	for index in 0 ..< STRATEGY_COUNT {
 		tile_area := places.strategy_tiles[index]
 		color := strategy_color(index)
-		// A tile is a button of the package: the pointer, or Tab and Enter.
 		tile_identity := interface.identity_with(interface.identity("strategy"), index)
 		tile := interface.element_interact(frame, tile_identity, tile_area, .Button)
-		if tile.activated {
-			choose(index)
-		}
-		if index == max(in_use, 0) {
-			// The palette sets the strategy with the command strategy, and
-			// its entries have this act name: go to puts the focus on the
-			// tile of the strategy in use.
-			interface.element_act_name(frame, tile_identity, "strategy")
-		}
-		label := system.format(line[:], u64(index + 1), "  ", op.STRATEGY_NAMES[strategies[index]])
+		label := "1  EEVDF"
 		if index == in_use {
 			block(whole, tile_area.x, tile_area.y, tile_area.width, tile_area.height, graphics.shade(color, 120), graphics.shade(color, 70))
 			write(whole, tile_area.x + 12, tile_area.y + 12, label, scheduler_tokens.surface_background)
-		} else {
-			fill(whole, tile_area.x, tile_area.y, tile_area.width, tile_area.height, tile.under_pointer ? graphics.shade(scheduler_tokens.surface_track, 130) : scheduler_tokens.surface_track)
-			fill(whole, tile_area.x, tile_area.y + tile_area.height - 2, tile_area.width, 2, color)
-			write(whole, tile_area.x + 12, tile_area.y + 12, label, scheduler_tokens.text)
 		}
 		if tile.focused {
-			// The focus: a line of 2 pixels at the top of the tile.
 			fill(whole, tile_area.x, tile_area.y, tile_area.width, 2, scheduler_tokens.focus_outline)
 		}
 	}
@@ -1805,7 +1764,7 @@ draw :: proc "contextless" (window: ^display.Window, report: op.System_Report, p
 	for index in 0 ..< STRATEGY_COUNT {
 		x := col_x(inside, places.measures_cols[index + 1])
 		fill(inside, x, 0, 4, 16, strategy_color(index))
-		write(inside, x + 12, 0, op.STRATEGY_NAMES[strategies[index]], strategy_color(index))
+		write(inside, x + 12, 0, "EEVDF", strategy_color(index))
 	}
 	most_wakes, most_worst, most_work: u64 = 1, 1, 1
 	for result in results {
@@ -1910,14 +1869,8 @@ draw :: proc "contextless" (window: ^display.Window, report: op.System_Report, p
 	for index in 0 ..< shown {
 		report_of := processor_report(index)
 		row_y := 24 + int(index) * 20
-		strategy_index := -1
-		for strategy, at in strategies {
-			if strategy == report_of.strategy {
-				strategy_index = at
-			}
-		}
 		write(rows, col_x(rows, places.processors_cols[0]), row_y, system.format(line[:], index), scheduler_tokens.text)
-		write(rows, col_x(rows, places.processors_cols[1]), row_y, op.STRATEGY_NAMES[report_of.strategy], strategy_index >= 0 ? strategy_color(strategy_index) : scheduler_tokens.text_dim)
+		write(rows, col_x(rows, places.processors_cols[1]), row_y, "EEVDF", strategy_color(0))
 		write(rows, col_x(rows, places.processors_cols[2]), row_y, system.format(line[:], u64(report_of.queued)), scheduler_tokens.text)
 		write(rows, col_x(rows, places.processors_cols[3]), row_y, system.format(line[:], report_of.picks), scheduler_tokens.text)
 		write(rows, col_x(rows, places.processors_cols[4]), row_y, system.format(line[:], report_of.preemptions), scheduler_tokens.text)
@@ -1944,111 +1897,8 @@ draw :: proc "contextless" (window: ^display.Window, report: op.System_Report, p
 	interface.window_frame_end(&window_memory.drawing, frame, window)
 }
 
-STRATEGY_NAME_LIMIT :: 16 // The bytes of the name of a strategy in a call of strategy_set.
-
-// strategy_name_is says if a text names a strategy: the name of the kernel
-// contract, without the case of the letters, with "_" or a space between
-// two words. "round_robin", "Round Robin" and "round robin" name one
-// strategy; "eevdf" names EEVDF.
-strategy_name_is :: proc "contextless" (text: string, name: string) -> bool {
-	if len(text) != len(name) {
-		return false
-	}
-	lower :: proc "contextless" (character: u8) -> u8 {
-		switch {
-		case character >= 'A' && character <= 'Z':
-			return character + ('a' - 'A')
-		case character == '_':
-			return ' '
-		}
-		return character
-	}
-	for index in 0 ..< len(text) {
-		if lower(text[index]) != lower(name[index]) {
-			return false
-		}
-	}
-	return true
-}
-
-// strategy_set sets the scheduling strategy of the whole machine, by its
-// name. The result is the number of the strategy that the machine used
-// before (1 round robin, 2 fair, 3 EEVDF).
-//
-// The process `scheduler` holds the right Schedule on the machine; a
-// caller holds none. The console calls this export for its command
-// `strategy`, and the palette of the desktop for an entry such as "set
-// strategy to eevdf". The process serves its calls after its checks, in
-// the loop of its window: the checks change the strategy themselves.
-//
-// - **name**: `round_robin`, `fair` or `eevdf`; 16 bytes at most. The case
-//   of the letters does not count, and a space is the same as `_`.
-//
-// The caller must act for the principal (**Acts_For_Principal**): the
-// console has that grant. The process uses its own right for a caller, so
-// it serves only a caller whose requests are those of the principal; the
-// root service gives that grant, shows it and revokes it.
-//
-// It fails with its call outcome and an error record, and the strategy does not change:
-//
-// - `No_Grant`: the caller does not act for the principal;
-// - `Too_Long`: the name has more than 16 bytes;
-// - `Bad_Value`: the name is no strategy;
-// - `Refused`: the kernel refused the change; the record holds its status.
-//   A caller that loads the module as a library gets this error: it holds
-//   no machine handle with the right Schedule.
-//
-// Example: `scheduler.strategy_set("fair")`.
-@(export, link_name = "strategy_set")
-strategy_set :: proc "c" (name: ^string, error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) {
-	if caller := system.service_caller(); caller != nil && caller.grant & isolated.CALLER_ACTS_FOR_PRINCIPAL == 0 {
-		return call_outcome.fail(error, .Grant_Or_Right_Missing, .No_Grant, .Acts_For_Principal)
-	}
-	// A copy of the name: the caller can change the call region during
-	// the call.
-	name_buffer: [STRATEGY_NAME_LIMIT]u8
-	if len(name^) > len(name_buffer) {
-		return call_outcome.fail(error, .Argument_Refused, .Too_Long, .Bytes, 1, i64(len(name^)), STRATEGY_NAME_LIMIT)
-	}
-	given := string(name_buffer[:copy(name_buffer[:], name^)])
-	wanted := op.Strategy.None
-	for strategy in strategies {
-		if strategy_name_is(given, op.STRATEGY_NAMES[strategy]) {
-			wanted = strategy
-		}
-	}
-	if wanted == .None {
-		return call_outcome.fail(error, .Argument_Refused, .Bad_Value, .None, 1)
-	}
-	before, status := system.strategy_set(machine, wanted)
-	if status != .Succeeded {
-		return call_outcome.fail(error, system.own_operation_outcome(status), .Refused, .Kernel_Status, 0, 0, 0, i64(status))
-	}
-	if before != wanted {
-		system.log_fact(.Info, Strategy_Changed{strategy = strategy_field(wanted), previous_strategy = strategy_field(before)})
-	}
-	return .Succeeded, i64(before)
-}
-
-choose :: proc "contextless" (index: int) {
-	if index < 0 || index >= STRATEGY_COUNT {
-		return
-	}
-	if before, status := system.strategy_set(machine, strategies[index]); status == .Succeeded && before != strategies[index] {
-		system.log_fact(.Info, Strategy_Changed{strategy = strategy_field(strategies[index]), previous_strategy = strategy_field(before)})
-	}
-}
-
 // The entry of scheduler: the checks of the refusals, the four cases under
-// each strategy, the stress of the changes, then a window where a key or a
-// click chooses the strategy.
-//
-// With no window it stops with `Failed`. A failed check does not stop
-// it: `fail` keeps the first problem, and the result line says it. After
-// the measures it gives the machine back the strategy of its start. Then it
-// draws every 500 ms; the keys 1, 2 and 3, or a click on a tile, change the
-// strategy of the machine, and a call of `strategy_set` does the same for
-// a caller.
+// EEVDF, the stress of schedule and placement writes, then a window.
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {
 	// A process of the case of the shares has this file and no window: it
@@ -2078,13 +1928,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	shown_processors = processors
 	draw(&window, report, processors)
 
-	original := report.strategy
+	if !find_self() {
+		fail("the process did not find its own threads in the reports")
+	}
 	refusals_right = refusals()
 	if !refusals_right {
 		fail("a change with no right Schedule, or a weight above the full weight, was not refused")
-	}
-	if !find_self() {
-		fail("the process did not find its own threads in the reports")
 	}
 	if !own_schedules() {
 		fail("a thread did not read or write its own schedule")
@@ -2115,17 +1964,11 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if lost_wakes != 0 {
 		fail("a wake was lost")
 	}
-	// Round robin has no wake preemption, and EEVDF has it: the counts of
-	// the kernel in the case of the two threads say it. The wakes in one
-	// second of each are a measure, printed in a measure run and not
-	// checked.
-	round_robin_preemptions := results[0].pair_local + results[0].pair_interrupts
-	eevdf_preemptions := results[2].pair_local + results[2].pair_interrupts
-	if results[0].measured && results[2].measured && (round_robin_preemptions != 0 || eevdf_preemptions == 0) {
-		fail("round robin ended a stint by a wake, or EEVDF never did")
+	eevdf_preemptions := results[0].pair_local + results[0].pair_interrupts
+	if results[0].measured && eevdf_preemptions == 0 {
+		fail("EEVDF never ended a stint by a wake")
 	}
 	stress()
-	system.strategy_set(machine, original)
 	if !share_case() {
 		fail("the share policy did not give each process its part, or did not keep a lowered weight")
 	}
@@ -2133,9 +1976,6 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		fail("a thread that no round of the share policy saw had more than the new-thread weight limit of its process")
 	}
 	done = true
-	if right && system.measure_run() {
-		system.log_fact(.Info, Eevdf_Wakes_Compared{ratio = results[2].wakes / max(results[0].wakes, 1)})
-	}
 	if right {
 		system.log_fact(.Info, Strategies_Passed{eevdf_stints = eevdf_preemptions, changes = stress_changes})
 	} else {
@@ -2157,9 +1997,6 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		interface.window_events(&window_memory.drawing, &window)
 		for &key in window_memory.drawing.input.keys[:window_memory.drawing.input.key_count] {
 			switch {
-			case key.character >= '1' && key.character <= '3':
-				key.taken = true
-				choose(int(key.character - '1'))
 			case key.character == 's':
 				key.taken = true
 				view_toggle()

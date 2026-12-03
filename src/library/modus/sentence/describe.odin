@@ -9,7 +9,7 @@ import "modus:contract/value_kinds"
 
 // The name of each right, as `op.Right` names it.
 @(rodata)
-right_names := [op.Right]string {
+right_names := #sparse [op.Right]string {
 	.Give    = "Give",
 	.Read    = "Read",
 	.Write   = "Write",
@@ -22,7 +22,6 @@ right_names := [op.Right]string {
 	.Physical = "Physical",
 	.Schedule = "Schedule",
 	.Commit   = "Commit",
-	.Events   = "Events",
 	.Debug    = "Debug",
 	.Counters = "Counters",
 }

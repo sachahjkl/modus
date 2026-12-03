@@ -121,9 +121,8 @@ import "modus:system"
 #assert(modus.DATE_MILLISECONDS_LIMIT == date.DATE_MILLISECONDS_LIMIT)
 #assert(modus.DATE_READ_TRIES == date.READ_TRIES)
 
-// Operation enum: every operation exposed by core:sys/modus matches op.Operation.
-// Budget_Update (37) is parent-only and added to core:sys/modus on the next Odin fork update.
-#assert(len(modus.Operation) <= len(op.Operation))
+// Operation enum: every remaining kernel operation exposed by core:sys/modus
+// matches op.Operation by numeric ID.
 #assert(u32(modus.Operation.None) == u32(op.Operation.None))
 #assert(u32(modus.Operation.Log) == u32(op.Operation.Log))
 #assert(u32(modus.Operation.Memory_Create) == u32(op.Operation.Memory_Create))
@@ -151,12 +150,9 @@ import "modus:system"
 #assert(u32(modus.Operation.Handle_Revoke) == u32(op.Operation.Handle_Revoke))
 #assert(u32(modus.Operation.Memory_Physical) == u32(op.Operation.Memory_Physical))
 #assert(u32(modus.Operation.Process_Module) == u32(op.Operation.Process_Module))
-#assert(u32(modus.Operation.Strategy_Set) == u32(op.Operation.Strategy_Set))
 #assert(u32(modus.Operation.Memory_Commit) == u32(op.Operation.Memory_Commit))
 #assert(u32(modus.Operation.Memory_Protect) == u32(op.Operation.Memory_Protect))
 #assert(u32(modus.Operation.Fault_Handler_Set) == u32(op.Operation.Fault_Handler_Set))
-#assert(u32(modus.Operation.Fault_Answer) == u32(op.Operation.Fault_Answer))
-#assert(u32(modus.Operation.Events_Set) == u32(op.Operation.Events_Set))
 #assert(u32(modus.Operation.Thread_Control) == u32(op.Operation.Thread_Control))
 #assert(u32(modus.Operation.Guest_Run) == u32(op.Operation.Guest_Run))
 #assert(u32(modus.Operation.Log_Read) == u32(op.Operation.Log_Read))
@@ -183,7 +179,6 @@ import "modus:system"
 #assert(u64(modus.Call_Outcome.Answer_Unreadable) == u64(call_outcome.Call_Outcome.Answer_Unreadable))
 
 // Rights, object kinds, states, flags, and fixed ranges.
-#assert(len(modus.Right) == len(op.Right))
 #assert(u32(modus.Right.Give) == u32(op.Right.Give))
 #assert(u32(modus.Right.Read) == u32(op.Right.Read))
 #assert(u32(modus.Right.Write) == u32(op.Right.Write))
@@ -196,7 +191,6 @@ import "modus:system"
 #assert(u32(modus.Right.Physical) == u32(op.Right.Physical))
 #assert(u32(modus.Right.Schedule) == u32(op.Right.Schedule))
 #assert(u32(modus.Right.Commit) == u32(op.Right.Commit))
-#assert(u32(modus.Right.Events) == u32(op.Right.Events))
 #assert(u32(modus.Right.Debug) == u32(op.Right.Debug))
 #assert(u32(modus.Right.Counters) == u32(op.Right.Counters))
 

@@ -35,7 +35,7 @@ TEST_OUTPUT_OPERATION_REPLAY :: foundation.BUILD_FOLDER + "/test_output_operatio
 
 // The outcomes that the reference comment of each operation lists in its
 // part "**Statuses**". `Succeeded` is no refusal and is in no list.
-Operation_Statuses :: [operation.Operation]bit_set[call_outcome.Call_Outcome]
+Operation_Statuses :: #sparse [operation.Operation]bit_set[call_outcome.Call_Outcome]
 
 // operation_statuses_of_comment reads the list "**Statuses**" of the
 // comment of one operation: each line "- `A`, `B`: text" names the outcomes
@@ -105,7 +105,7 @@ operation_statuses_read :: proc(reference: string) -> (statuses: Operation_Statu
 	if read_problem != "" {
 		return {}, read_problem
 	}
-	found: [operation.Operation]bool
+	found: #sparse [operation.Operation]bool
 	for member in members {
 		for candidate in operation.Operation {
 			if operation.OPERATIONS[candidate].name != member.name {
@@ -159,7 +159,7 @@ Operation_Finding :: struct {
 // The grammar that the oracles read: the result of each operation and its
 // statuses, from the reference comments.
 Operation_Grammar :: struct {
-	results:  [operation.Operation]fuzz.Fuzz_Operation_Result,
+	results:  #sparse [operation.Operation]fuzz.Fuzz_Operation_Result,
 	statuses: Operation_Statuses,
 }
 

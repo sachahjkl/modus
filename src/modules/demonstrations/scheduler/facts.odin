@@ -2,7 +2,6 @@ package scheduler
 
 import "modus:contract/call_outcome"
 import module "modus:contract/module"
-import op "modus:contract/operation"
 import "modus:contract/value_kinds"
 import "modus:system"
 
@@ -731,7 +730,7 @@ verdict_field :: proc "contextless" (right: bool) -> [16]u8 {
 	return value_kinds.text_field(right ? "as it must" : "WRONG", 16)
 }
 
-// strategy_field gives the Text field of the name of a strategy.
-strategy_field :: proc "contextless" (strategy: op.Strategy) -> [STRATEGY_FIELD_BYTES]u8 {
-	return value_kinds.text_field(op.STRATEGY_NAMES[strategy], STRATEGY_FIELD_BYTES)
+// strategy_field gives the Text field of the one kernel strategy (EEVDF).
+strategy_field :: proc "contextless" () -> [STRATEGY_FIELD_BYTES]u8 {
+	return value_kinds.text_field("EEVDF", STRATEGY_FIELD_BYTES)
 }

@@ -20,7 +20,6 @@ Fuzz_Address_Record :: enum u8 {
 	Plain_Bytes,            // The bytes that the choices gave the area.
 	Page_Range_Table,       // A table of `Page_Range`, with the count of the next argument.
 	Address_Range_Table,    // A table of `Address_Range`, with the count of the next argument.
-	Event_Rule_Table,       // A table of `Event_Rule`, with the count of the next argument.
 	Thread_Control_Command, // The record that the command of Thread_Control reads; plain bytes for a command that reads none.
 	Guest_Registers,        // `operation.Guest_Registers` for `Guest_Run`.
 }
@@ -29,7 +28,6 @@ Fuzz_Address_Record :: enum u8 {
 Fuzz_Record_Type :: enum u8 {
 	Page_Range_Table,    // `operation.Page_Range`, as many as the count argument.
 	Address_Range_Table, // `operation.Address_Range`, as many as the count argument.
-	Event_Rule_Table,    // `operation.Event_Rule`, as many as the count argument.
 	Register_Image,      // `operation.Thread_Registers`.
 	Breakpoint_Image,    // `operation.Thread_Breakpoints`.
 	Extended_State_Area, // The legacy part and the header of an extended state area.
@@ -317,75 +315,6 @@ fuzz_extended_state_write :: proc(choices: ^Fuzz_Choices, form: Fuzz_Record_Form
 	return area
 }
 
-// The fields of an Event_Rule that a write checks
-// (`operation.event_rule_check_fields`).
-Fuzz_Event_Rule_Field :: enum u8 {
-	Kind,
-	Flags,
-	Least_Nanoseconds,
-	One_In,
-	Reserved,
-}
-
-// fuzz_event_rules_write fills a table of kernel event rules: each rule
-// holds a valid Event_Kind, allowed flags and bounds for that kind, zero
-// reserved words, and process 0. Edge and Names_Nothing break one field of
-// one rule.
-fuzz_event_rules_write :: proc(choices: ^Fuzz_Choices, form: Fuzz_Record_Form, rules: []operation.Event_Rule) {
-	valid_kinds := [?]operation.Event_Kind{.Operation, .Switch, .Fault, .Lock_Wait}
-	for &rule in rules {
-		kind := valid_kinds[fuzz_choice_below(choices, len(valid_kinds))]
-		rule = {kind = u32(kind)}
-		if fuzz_choice_below(choices, 4) == 3 {
-			rule.one_in = operation.EVENT_ONE_IN_MOST
-		} else {
-			rule.one_in = u64(fuzz_choice_below(choices, 16))
-		}
-		switch kind {
-		case .None:
-		case .Switch:
-			// Switch accepts neither Match_Detail nor least_nanoseconds.
-		case .Fault:
-			if fuzz_choice_flag(choices) {
-				rule.flags = {.Match_Detail}
-				rule.detail = u64(fuzz_choice_below(choices, 32))
-			}
-		case .Operation, .Lock_Wait:
-			if fuzz_choice_flag(choices) {
-				rule.flags = {.Match_Detail}
-				rule.detail = fuzz_choice_word(choices, 1)
-			}
-			if fuzz_choice_below(choices, 4) == 3 {
-				rule.least_nanoseconds = operation.EVENT_LEAST_NANOSECONDS_MOST
-			} else {
-				rule.least_nanoseconds = u64(fuzz_choice_below(choices, 10_000))
-			}
-		}
-	}
-	if form == .Valid || len(rules) == 0 {
-		return
-	}
-	rule := &rules[fuzz_choice_below(choices, len(rules))]
-	switch fuzz_member_of_choice(choices, Fuzz_Event_Rule_Field) {
-	case .Kind:
-		edges := [?]u64{0, 1, u64(max(operation.Event_Kind)), u64(max(operation.Event_Kind)) + 1}
-		rule.kind = u32(fuzz_edge_or_nothing(choices, form, edges[:], u64(max(u32))))
-	case .Flags:
-		edges := [?]u64{0, 1, 2, 3}
-		rule.flags = transmute(operation.Event_Rule_Flags)u32(fuzz_edge_or_nothing(choices, form, edges[:], u64(max(u32))))
-	case .Least_Nanoseconds:
-		edges := [?]u64{0, 1, operation.EVENT_LEAST_NANOSECONDS_MOST, operation.EVENT_LEAST_NANOSECONDS_MOST + 1}
-		rule.least_nanoseconds = fuzz_edge_or_nothing(choices, form, edges[:], max(u64))
-	case .One_In:
-		edges := [?]u64{0, 1, operation.EVENT_ONE_IN_MOST, operation.EVENT_ONE_IN_MOST + 1}
-		rule.one_in = fuzz_edge_or_nothing(choices, form, edges[:], max(u64))
-	case .Reserved:
-		slot := fuzz_choice_below(choices, len(rule.reserved))
-		edges := [?]u64{0, 1, max(u64)}
-		rule.reserved[slot] = fuzz_edge_or_nothing(choices, form, edges[:], max(u64))
-	}
-}
-
 // fuzz_guest_registers_write fills a Guest_Registers record: any general
 // registers and instruction pointer, with defined flags in Valid, edge
 // flags in Edge, and all bits set in Names_Nothing.
@@ -609,16 +538,6 @@ fuzz_step_records_write :: proc(choices: ^Fuzz_Choices, sequence: ^operation_seq
 			form := fuzz_record_form_choose(choices)
 			fuzz_address_ranges_write(choices, form, table)
 			fuzz_record_place(&place, .Address_Range_Table, form, ([^]u8)(&ranges[0])[:len(table) * size_of(operation.Address_Range)])
-		case .Event_Rule_Table:
-			count := item.arguments[row.parameter + 1]
-			if count.source != .Value || count.value < 1 || count.value > operation.EVENT_RULE_CAPACITY {
-				continue
-			}
-			rules: [operation.EVENT_RULE_CAPACITY]operation.Event_Rule
-			table := rules[:count.value]
-			form := fuzz_record_form_choose(choices)
-			fuzz_event_rules_write(choices, form, table)
-			fuzz_record_place(&place, .Event_Rule_Table, form, ([^]u8)(&rules[0])[:len(table) * size_of(operation.Event_Rule)])
 		case .Guest_Registers:
 			form := fuzz_record_form_choose(choices)
 			registers := fuzz_guest_registers_write(choices, form)

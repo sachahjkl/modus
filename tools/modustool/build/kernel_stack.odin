@@ -210,12 +210,12 @@ kernel_stack_rules := Kernel_Stack_Rules {
 		// writes the serial port only and takes no lock (log_take), and
 		// machine_stop takes none. So no lock is taken below it.
 		{"kernel::[lock.odin]::lock_order_broken", "kernel::lock_take"},
-		// queue_ready logs only when a thread enters a queue outside its
-		// placement (queue_push, a check of the test build), after
-		// fault_report_begin: from then log_record returns before its wake
-		// of the readers of the log, and the machine stops. That log is the
-		// one way from queue_ready to word_wake.
-		{"kernel::queue_ready", "kernel::word_wake"},
+		// queue_push logs only when a thread enters a queue outside its
+		// placement (a check of the test build), after fault_report_begin:
+		// from then log_record returns before its wake of the readers of the
+		// log, and the machine stops. That log is the one way from queue_push
+		// to word_wake.
+		{"kernel::queue_push", "kernel::word_wake"},
 		// process_stop marks its process Stopped before it finishes its
 		// threads and cleans it up. thread_finish stops the process of its
 		// thread only while that process is not Stopped, and each thread

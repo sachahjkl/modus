@@ -740,22 +740,14 @@ thread_placement_write :: proc "contextless" (thread: ^Thread, written: op.Threa
 			intrinsics.atomic_store(&thread.processors_limit, after.processors_limit)
 			intrinsics.atomic_store(&thread.placement_restricted, after.processors != every_processor)
 			if target != home && thread.processor == 0 {
-				from, to := &run_queues[home], &run_queues[target]
-				same_strategy := from.strategy == to.strategy
+				from := &run_queues[home]
 				if thread.queued {
-					if same_strategy {
-						strategy_leaves_list(from, home, thread)
-					} else {
-						strategy_clear(thread)
-					}
+					strategy_leaves_list(from, home, thread)
 					queue_remove(thread)
 					intrinsics.atomic_store(&thread.home, target)
 					queue_ready(thread, .Woken)
 					entered = true
 				} else {
-					if !same_strategy {
-						strategy_clear(thread)
-					}
 					intrinsics.atomic_store(&thread.home, target)
 				}
 			} else if thread.queued && after.processors &~ held.processors != 0 {

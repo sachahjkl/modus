@@ -341,9 +341,6 @@ counts_read :: proc "contextless" (rows: ^[COUNT_CAPACITY]Count) -> (total: int,
 		{"first use faults", report.first_use_faults, "faults"},
 		{"lock takes", takes, "takes"},
 		{"lock waits", waits, "waits"},
-		// The value is the number of the strategy; the unit names it.
-		{"strategy", u64(report.strategy), report.strategy <= max(op.Strategy) ? op.STRATEGY_NAMES[report.strategy] : "unknown"},
-		{"strategy changes", u64(report.strategy_changes), "changes"},
 	}
 	#assert(len(items) <= COUNT_CAPACITY)
 	for item, index in items {

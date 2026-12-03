@@ -676,7 +676,7 @@ COMMIT_CONTINUATION_SLICES_TOTAL :: u32(frame_runs.RUN_1G_PAGES / frame_runs.RUN
 // takes a 1 GiB run (when pdpe1gb and quota permit) or enters the 512-slice
 // fallback path, releases all locks, and runs the first 2 MiB slice before
 // yielding through schedule().
-commit_continuation_try_begin :: proc "contextless" (cpu: ^Processor, index: u32, command: ring.Record, started_cycles: u64) -> (handled: bool, outcome: call_outcome.Call_Outcome, changed: u64) {
+commit_continuation_try_begin :: proc "contextless" (cpu: ^Processor, index: u32, command: ring.Record) -> (handled: bool, outcome: call_outcome.Call_Outcome, changed: u64) {
 	thread := &threads[index]
 	process_index := thread.process
 	process := &processes[process_index]
@@ -749,12 +749,11 @@ commit_continuation_try_begin :: proc "contextless" (cpu: ^Processor, index: u32
 				region.zeroing_active = true
 				intrinsics.atomic_add(&region.references, 1)
 				thread.commit_continuation = {
-					kind           = .Run_1G,
-					region         = region_index,
-					command        = command,
-					started_cycles = started_cycles,
-					changed_total  = frame_runs.RUN_1G_PAGES,
-					zero_progress  = progress,
+					kind          = .Run_1G,
+					region        = region_index,
+					command       = command,
+					changed_total = frame_runs.RUN_1G_PAGES,
+					zero_progress = progress,
 				}
 				started_1g = true
 			}
@@ -771,7 +770,6 @@ commit_continuation_try_begin :: proc "contextless" (cpu: ^Processor, index: u32
 			kind                   = .Fallback_2M,
 			region                 = region_index,
 			command                = command,
-			started_cycles         = started_cycles,
 			changed_total          = needed,
 			fallback_slice_index   = 0,
 			fallback_reserved_left = needed,
@@ -957,7 +955,7 @@ commit_continuation_resume :: proc "contextless" (cpu: ^Processor, thread: ^Thre
 	cont := thread.commit_continuation
 	commit_continuation_install_and_release(thread)
 	index := thread_index(thread)
-	if enter_command_finish(cpu, index, cont.command, cont.started_cycles, .Succeeded, {0 = cont.changed_total}) {
+	if enter_command_finish(cpu, index, cont.command, .Succeeded, {0 = cont.changed_total}) {
 		enter_commands_loop(cpu, index, executed_already = true)
 	}
 	if intrinsics.atomic_load(&thread.stop_requested) || intrinsics.atomic_load(&thread.state) != .Ready || intrinsics.atomic_load(&thread.control_stops) != 0 || cpu.slice_left == 0 {

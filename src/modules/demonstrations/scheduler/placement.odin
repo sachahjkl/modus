@@ -781,10 +781,6 @@ placement_write_run :: proc "c" (parameter: rawptr) -> ! {
 
 placement_changes :: proc "contextless" (processors: u64) -> bool {
 	every := every_processor(processors)
-	before, set_status := system.strategy_set(machine, .Eevdf)
-	if set_status != .Succeeded {
-		return false
-	}
 	placement_writer = {processors = processors}
 	changer = {}
 	started := spinners_start(0, EQUAL_COUNT, full_weight) && spinner_machine_numbers(0, EQUAL_COUNT, &placement_writer.numbers)
@@ -826,7 +822,6 @@ placement_changes :: proc "contextless" (processors: u64) -> bool {
 		}
 	}
 	spinners_stop(0, EQUAL_COUNT)
-	system.strategy_set(machine, before)
 	as_it_must := started && ran && placed && changer.changes == CHANGES && changer.refused == 0
 	system.log_fact(.Info, Placement_Writes_During_Changes{changes = u64(CHANGES), spinners = u64(EQUAL_COUNT), verdict = verdict_field(as_it_must)})
 	system.log_fact(.Info, Placement_Writes_Measured{writes = placement_writer.writes, changes = changer.changes, refused = placement_writer.refused})

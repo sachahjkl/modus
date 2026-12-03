@@ -206,9 +206,6 @@ start_grant_sets := [?]Start_Grant_Set_Row {
 	// each one: no grant of this service gives it that. A child writes one
 	// line from a buffer that its debugger watches.
 	{name = "debugged", scope = .Session, grants = {.Image}, terms = {log_gives = true}},
-	// It gives the event table of the machine, and starts its children
-	// from the boot image.
-	{name = "kernel_events", scope = .Session, grants = {.Events, .Image}},
 	// It counts the events of the processor for its own loop
 	// (docs/ARCHITECTURE.md, "The counters of a thread").
 	{name = "counters", scope = .Session, grants = {.Counters}},
@@ -765,7 +762,6 @@ font_consumer_names := [?]string{
 	"interface_elements",
 	"interface_font",
 	"interface_through_module",
-	"kernel_events",
 	"life",
 	"limits",
 	"locks",

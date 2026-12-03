@@ -1642,7 +1642,7 @@ find_for_principal :: proc "contextless" (name: string, principal: u64) -> ^Star
 grants_held :: proc "contextless" (item: ^Started) -> bit_set[Grant] {
 	held := item.start_grant_set.grants
 	if .Machine in item.revoked {
-		held -= {.Inspect, .Stop, .Schedule, .Events, .Counters}
+		held -= {.Inspect, .Stop, .Schedule, .Counters}
 	}
 	if .Image in item.revoked {
 		held -= {.Image}

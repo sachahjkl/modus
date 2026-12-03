@@ -47,7 +47,7 @@ Operation_Form :: struct {
 // sentences of the error records read this one table, so a parameter has
 // one name everywhere. A new operation adds its row here.
 @(rodata)
-OPERATIONS := [Operation]Operation_Form {
+OPERATIONS := #sparse [Operation]Operation_Form {
 	.None = {name = "None"},
 	.Log = {"Log", {{"log", .Handle, .Log, {.Write}, 0}, {"address", .Address, .None, {}, 0}, {"length", .Count, .None, {}, LOG_TEXT_BYTES_MOST}, {"level", .Choice, .None, {}, u64(max(Log_Level))}, {"runs", .Count, .None, {}, LOG_CALL_RUN_LIMIT}, {"form", .Choice, .None, {}, u64(max(Log_Record_Form))}, {}}},
 	.Memory_Create = {"Memory_Create", {{"budget", .Handle, .Budget, {.Spend}, 0}, {"pages", .Count, .None, {}, MEMORY_PAGE_LIMIT}, {"flags", .Flags, .None, {}, MEMORY_FLAGS_KNOWN}, {}, {}, {}, {}}},
@@ -75,12 +75,9 @@ OPERATIONS := [Operation]Operation_Form {
 	.Handle_Revoke = {"Handle_Revoke", {{"handle", .Handle, .None, {}, 0}, {"process", .Handle_Or_Zero, .Process, {.Control}, 0}, {}, {}, {}, {}, {}}},
 	.Memory_Physical = {"Memory_Physical", {{"machine", .Handle, .Machine, {.Physical}, 0}, {"memory", .Handle, .Memory, {.Read}, 0}, {}, {}, {}, {}, {}}},
 	.Process_Module = {"Process_Module", {{"process", .Handle_Or_Zero, .Process, {.Control}, 0}, {"record", .Address, .None, {}, 0}, {}, {}, {}, {}, {}}},
-	.Strategy_Set = {"Strategy_Set", {{"machine", .Handle, .Machine, {.Schedule}, 0}, {"strategy", .Choice, .None, {}, u64(max(Strategy))}, {}, {}, {}, {}, {}}},
 	.Memory_Commit = {"Memory_Commit", {{"memory", .Handle, .Memory, {.Write}, 0}, {"budget", .Handle, .Budget, {}, 0}, {"ranges", .Address, .None, {}, 0}, {"count", .Count, .None, {}, RANGE_TABLE_CAPACITY}, {"flags", .Flags, .None, {}, COMMIT_FLAGS_KNOWN}, {}, {}}},
 	.Memory_Protect = {"Memory_Protect", {{"ranges", .Address, .None, {}, 0}, {"count", .Count, .None, {}, RANGE_TABLE_CAPACITY}, {"flags", .Flags, .None, {}, PROTECT_FLAGS_KNOWN}, {"process", .Handle_Or_Zero, .Process, {.Control}, 0}, {}, {}, {}}},
-	.Fault_Handler_Set = {"Fault_Handler_Set", {{"thread", .Handle_Or_Zero, .Thread, {.Control}, 0}, {"end", .Choice, .None, {}, u64(max(Fault_Handler_Action))}, {"kinds", .Flags, .None, {}, FAULT_KINDS_DELIVERED}, {"process", .Handle_Or_Zero, .Process, {.Debug}, 0}, {}, {}, {}}},
-	.Fault_Answer = {"Fault_Answer", {{"thread", .Value, .None, {}, 0}, {"serial", .Value, .None, {}, 0}, {"answer", .Choice, .None, {}, u64(max(Fault_Answer_Kind))}, {"process", .Handle_Or_Zero, .Process, {.Debug}, 0}, {}, {}, {}}},
-	.Events_Set = {"Events_Set", {{"machine", .Handle, .Machine, {.Events}, 0}, {"memory", .Handle_Or_Zero, .Memory, {.Write}, 0}, {"rules", .Address, .None, {}, 0}, {"count", .Count, .None, {}, EVENT_RULE_CAPACITY}, {"records", .Count, .None, {}, EVENT_RING_RECORDS_MOST}, {}, {}}},
+	.Fault_Handler_Set = {"Fault_Handler_Set", {{"thread", .Handle_Or_Zero, .Thread, {.Control}, 0}, {"end", .Choice, .None, {}, u64(max(Fault_Handler_Action))}, {"kinds", .Flags, .None, {}, FAULT_KINDS_DELIVERED}, {"process", .Handle_Or_Zero, .Process, {.Debug}, 0}, {"answer", .Choice, .None, {}, u64(max(Fault_Answer_Kind))}, {}, {}}},
 	// The form names no right of the thread handle: each command has its
 	// own (thread_control_rights: Inspect, Inspect and Write, or Control),
 	// and a command of the schedule also takes the machine handle
