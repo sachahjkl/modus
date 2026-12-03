@@ -60,6 +60,25 @@ diagnose_command :: proc "contextless" (process_index: u32, command: ring.Record
 		}
 		process_unlock(at, taken)
 	}
+	// Check pure contract parameter bounds (Count, Flags, Choice, Bounded)
+	// with no locks and no kernel-table forensics.
+	if outcome == .Argument_Refused {
+		for index in 0 ..< len(command.values) {
+			if !op.argument_is_read(operation, index, command.values) {
+				continue
+			}
+			problem, limit := op.argument_value_problem(operation, index, command.values)
+			if problem != .None {
+				return errors.Error_Record {
+					kind      = i64(problem),
+					operation = i64(operation),
+					argument  = i64(index + 1),
+					value     = i64(command.values[index]),
+					limit     = i64(limit),
+				}
+			}
+		}
+	}
 	return errors.Error_Record {
 		kind      = i64(errors.Kind.Refused),
 		unit      = i64(errors.Unit.Kernel_Status),
