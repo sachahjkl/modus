@@ -40,6 +40,83 @@ file_move :: proc(source, destination: string) -> os.Error {
 	return os.remove(source)
 }
 
+SOURCE_EXTENSION_ODIN :: ".odin"
+SOURCE_EXTENSION_FORMULA :: ".fm"
+
+// path_is_system_source reports whether path names an Odin or Formula source file.
+path_is_system_source :: proc(path: string) -> bool {
+	return strings.has_suffix(path, SOURCE_EXTENSION_ODIN) || strings.has_suffix(path, SOURCE_EXTENSION_FORMULA)
+}
+
+// source_files_in_folder gives the sorted .odin and .fm files directly in folder.
+source_files_in_folder :: proc(folder: string) -> (paths: []string, ok: bool) {
+	entries, err := os.read_all_directory_by_path(folder, context.temp_allocator)
+	if err != nil {
+		fmt.eprintfln("modustool: cannot list %s: %v", folder, err)
+		return nil, false
+	}
+	list := make([dynamic]string, context.temp_allocator)
+	for entry in entries {
+		if path_is_system_source(entry.name) {
+			append(&list, join(folder, "/", entry.name))
+		}
+	}
+	slice.sort(list[:])
+	return list[:], true
+}
+
+// source_for_odin_parser normalizes a Formula `.fm` file header (`module <name>`)
+// to `package <name>` so Modus's Odin AST-based checks and package describers
+// inspect `.fm` sources identically to `.odin` sources while keeping line numbers.
+source_for_odin_parser :: proc(path, source: string, allocator := context.temp_allocator) -> string {
+	if !strings.has_suffix(path, SOURCE_EXTENSION_FORMULA) {
+		return source
+	}
+	i := 0
+	for i < len(source) {
+		ch := source[i]
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+			i += 1
+			continue
+		}
+		if ch == '/' && i + 1 < len(source) && source[i + 1] == '/' {
+			i += 2
+			for i < len(source) && source[i] != '\n' {
+				i += 1
+			}
+			continue
+		}
+		if ch == '/' && i + 1 < len(source) && source[i + 1] == '*' {
+			depth := 1
+			i += 2
+			for i < len(source) && depth > 0 {
+				if source[i] == '/' && i + 1 < len(source) && source[i + 1] == '*' {
+					depth += 1
+					i += 2
+				} else if source[i] == '*' && i + 1 < len(source) && source[i + 1] == '/' {
+					depth -= 1
+					i += 2
+				} else {
+					i += 1
+				}
+			}
+			continue
+		}
+		if ch == '#' && i + 1 < len(source) && source[i + 1] == '+' {
+			i += 2
+			for i < len(source) && source[i] != '\n' {
+				i += 1
+			}
+			continue
+		}
+		break
+	}
+	if strings.has_prefix(source[i:], "module") && i + 6 < len(source) && (source[i + 6] == ' ' || source[i + 6] == '\t') {
+		return strings.concatenate({source[:i], "package", source[i + 6:]}, allocator)
+	}
+	return source
+}
+
 // files_with_suffix gives the paths of the files of a folder that end with suffix.
 files_with_suffix :: proc(folder, suffix: string) -> (paths: []string, ok: bool) {
 	entries, err := os.read_all_directory_by_path(folder, context.temp_allocator)
@@ -100,8 +177,8 @@ file_copy_as_new :: proc(target, source: string) -> bool {
 	return true
 }
 
-// source_files_of_a_folder appends the .odin files of a folder and of its
-// folders.
+// source_files_of_a_folder appends the .odin and .fm files of a folder and of
+// its folders.
 source_files_of_a_folder :: proc(folder: string, files: ^[dynamic]string) -> bool {
 	entries, err := os.read_all_directory_by_path(folder, context.temp_allocator)
 	if err != nil {
@@ -113,7 +190,7 @@ source_files_of_a_folder :: proc(folder: string, files: ^[dynamic]string) -> boo
 		switch {
 		case entry.type == .Directory:
 			source_files_of_a_folder(path, files) or_return
-		case strings.has_suffix(entry.name, ".odin"):
+		case path_is_system_source(entry.name):
 			append(files, path)
 		}
 	}

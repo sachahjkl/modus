@@ -65,6 +65,7 @@ formula_modules_cli_parsing_and_refusals :: proc(t: ^testing.T) {
 		whole                = false,
 		optimization         = .None,
 		formula_boot         = true,
+		formula_modules      = true,
 		formula_modules_spec = "math,calendar_fixed",
 		volume_path          = BOOT_VOLUME,
 		host_processes       = 4,
@@ -438,4 +439,24 @@ formula_real_modules_compile_validate_and_execute_when_toolchain_present :: proc
 			}
 		}
 	}
+}
+
+// formula_module_sources_collect reads native `.fm` modules directly and
+// transitively follows imports into still-`.odin` contract packages.
+@(test)
+formula_modules_collect_mixes_native_fm_and_odin_imports :: proc(t: ^testing.T) {
+	sources, ok := formula_module_sources_collect("src/modules/libraries/math")
+	testing.expect(t, ok, "formula_module_sources_collect succeeds on native .fm math module")
+	has_math_fm := false
+	has_contract_odin := false
+	for src in sources {
+		if src.path == "src/modules/libraries/math/math.fm" {
+			has_math_fm = true
+		}
+		if strings.has_prefix(src.path, "src/library/modus/contract/call_outcome/") && strings.has_suffix(src.path, ".odin") {
+			has_contract_odin = true
+		}
+	}
+	testing.expect(t, has_math_fm, "collected native src/modules/libraries/math/math.fm")
+	testing.expect(t, has_contract_odin, "transitively collected still-.odin call_outcome contract")
 }

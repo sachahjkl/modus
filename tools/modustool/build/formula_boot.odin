@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
+import "core:sync"
 import "modustool:foundation"
 
 // Formula compiler integration for building the UEFI boot program (BOOTX64.EFI)
@@ -18,7 +19,10 @@ BUILD_FORMULA_BOOT_FLAG :: "--formula-boot"
 // development shells without writing into a read-only source tree.
 FORMULA_BIN_ENV :: "FORMULA_BIN"
 FORMULA_SOURCE_ENV :: "FORMULA_SOURCE"
+FORMULA_LIBRARY_ENV :: "FORMULA_LIBRARY"
 FORMULA_TRANSLATE_BIN_ENV :: "FORMULA_TRANSLATE_BIN"
+FORMULA_NIX_DEFAULT_BIN_ENV :: "FORMULA_NIX_DEFAULT_BIN"
+FORMULA_NIX_DEFAULT_LIBRARY_ENV :: "FORMULA_NIX_DEFAULT_LIBRARY"
 
 // Working folders under build/ for translated sources, the translator binary
 // (when built on demand), and Formula-built examples.
@@ -249,7 +253,35 @@ formula_toolchain_resolve :: proc(
 	dir_exists: proc(path: string) -> bool,
 	allocator := context.temp_allocator,
 ) -> (toolchain: Formula_Toolchain, problem: string) {
-	// 1. Validate explicit FORMULA_SOURCE when provided.
+	return formula_toolchain_resolve_with_library(
+		formula_bin_env,
+		formula_source_env,
+		formula_translate_env,
+		"",
+		path_env,
+		cwd,
+		file_exists,
+		dir_exists,
+		allocator,
+	)
+}
+
+// formula_toolchain_resolve_with_library extends `formula_toolchain_resolve`
+// with an explicit `FORMULA_LIBRARY` directory (set by `nix develop` or a user)
+// while keeping `FORMULA_SOURCE` and `FORMULA_BIN` overrides isolated from any
+// unrelated sibling checkout.
+formula_toolchain_resolve_with_library :: proc(
+	formula_bin_env: string,
+	formula_source_env: string,
+	formula_translate_env: string,
+	formula_library_env: string,
+	path_env: string,
+	cwd: string,
+	file_exists: proc(path: string) -> bool,
+	dir_exists: proc(path: string) -> bool,
+	allocator := context.temp_allocator,
+) -> (toolchain: Formula_Toolchain, problem: string) {
+	// 1. Validate explicit FORMULA_SOURCE, FORMULA_BIN, and FORMULA_LIBRARY when provided.
 	source_folder := strings.trim_right(formula_source_env, "/")
 	if source_folder != "" {
 		if !dir_exists(source_folder) {
@@ -257,7 +289,6 @@ formula_toolchain_resolve :: proc(
 		}
 	}
 
-	// 2. Locate compiler binary: FORMULA_BIN -> FORMULA_SOURCE/build/... -> sibling ../formula/build/... -> PATH.
 	compiler_path := formula_bin_env
 	if compiler_path != "" {
 		if !file_exists(compiler_path) {
@@ -265,7 +296,15 @@ formula_toolchain_resolve :: proc(
 		}
 	}
 
-	// Probe source folder from compiler ancestors or sibling ../formula when FORMULA_SOURCE is unset.
+	explicit_library := strings.trim_right(formula_library_env, "/")
+	if explicit_library != "" {
+		if !dir_exists(explicit_library) {
+			return {}, fmt.tprintf("%s=%s does not name an existing folder", FORMULA_LIBRARY_ENV, explicit_library)
+		}
+	}
+
+	// 2. Locate compiler binary: FORMULA_BIN -> FORMULA_SOURCE/build/... -> PATH -> sibling ../formula/build/...
+	// Probe source folder from compiler ancestors when FORMULA_SOURCE is unset.
 	if source_folder == "" && compiler_path != "" {
 		dir := formula_parent_folder(compiler_path)
 		for _ in 0 ..< 3 {
@@ -277,14 +316,6 @@ formula_toolchain_resolve :: proc(
 				break
 			}
 			dir = formula_parent_folder(dir)
-		}
-	}
-	if source_folder == "" {
-		sibling := cwd != "" ? formula_path_join(formula_parent_folder(cwd), "formula") : "../formula"
-		if formula_source_looks_valid(sibling, file_exists, dir_exists) {
-			source_folder = sibling
-		} else if formula_source_looks_valid("../formula", file_exists, dir_exists) {
-			source_folder = "../formula"
 		}
 	}
 
@@ -314,13 +345,38 @@ formula_toolchain_resolve :: proc(
 			}
 		}
 	}
+	// Only fall back to a sibling `../formula` checkout when neither an explicit
+	// binary, explicit source, nor a `formula` on PATH was found. This prevents a
+	// pinned Nix `formula` toolchain from silently mixing with a local sibling checkout.
+	if compiler_path == "" && source_folder == "" {
+		sibling := cwd != "" ? formula_path_join(formula_parent_folder(cwd), "formula") : "../formula"
+		if formula_source_looks_valid(sibling, file_exists, dir_exists) {
+			source_folder = sibling
+		} else if formula_source_looks_valid("../formula", file_exists, dir_exists) {
+			source_folder = "../formula"
+		}
+		if source_folder != "" {
+			candidates := [3]string{
+				"build/clang-optimised/formula",
+				"build/clang/formula",
+				"build/chibicc/formula",
+			}
+			for rel in candidates {
+				candidate := formula_path_join(source_folder, rel)
+				if file_exists(candidate) {
+					compiler_path = candidate
+					break
+				}
+			}
+		}
+	}
 	if compiler_path == "" {
 		return {}, fmt.tprintf("no Formula compiler found: set %s or %s, put `formula` on PATH, or place a built `../formula` checkout beside this repository", FORMULA_BIN_ENV, FORMULA_SOURCE_ENV)
 	}
 
 	// 3. Locate the `formula:` library folder.
-	library_folder := ""
-	if source_folder != "" {
+	library_folder := explicit_library
+	if library_folder == "" && source_folder != "" {
 		candidate := formula_path_join(source_folder, "library")
 		if dir_exists(candidate) {
 			library_folder = candidate
@@ -357,6 +413,12 @@ formula_toolchain_resolve :: proc(
 				translate_path = prebuilt
 			}
 		}
+		if translate_path == "" {
+			sibling_translate := formula_path_join(formula_parent_folder(compiler_path), "formula-translate")
+			if file_exists(sibling_translate) {
+				translate_path = sibling_translate
+			}
+		}
 		if translate_path == "" && path_env != "" {
 			for entry in strings.split(path_env, ":", context.temp_allocator) {
 				if entry == "" {
@@ -386,12 +448,29 @@ formula_toolchain_resolve :: proc(
 }
 
 // formula_toolchain_find resolves the Formula toolchain on this host.
+// When `FORMULA_SOURCE` is set inside `nix develop`, it overrides the shell's
+// default Nix `FORMULA_BIN` / `FORMULA_LIBRARY` unless the user explicitly
+// pointed `FORMULA_BIN` or `FORMULA_LIBRARY` elsewhere.
 formula_toolchain_find :: proc(allocator := context.temp_allocator) -> (toolchain: Formula_Toolchain, problem: string) {
 	cwd, _ := os.get_working_directory(context.temp_allocator)
-	return formula_toolchain_resolve(
-		os.get_env(FORMULA_BIN_ENV, context.temp_allocator),
-		os.get_env(FORMULA_SOURCE_ENV, context.temp_allocator),
+	formula_bin := os.get_env(FORMULA_BIN_ENV, context.temp_allocator)
+	formula_source := os.get_env(FORMULA_SOURCE_ENV, context.temp_allocator)
+	formula_library := os.get_env(FORMULA_LIBRARY_ENV, context.temp_allocator)
+	if formula_source != "" {
+		nix_default_bin := os.get_env(FORMULA_NIX_DEFAULT_BIN_ENV, context.temp_allocator)
+		nix_default_lib := os.get_env(FORMULA_NIX_DEFAULT_LIBRARY_ENV, context.temp_allocator)
+		if nix_default_bin != "" && formula_bin == nix_default_bin {
+			formula_bin = ""
+		}
+		if nix_default_lib != "" && formula_library == nix_default_lib {
+			formula_library = ""
+		}
+	}
+	return formula_toolchain_resolve_with_library(
+		formula_bin,
+		formula_source,
 		os.get_env(FORMULA_TRANSLATE_BIN_ENV, context.temp_allocator),
+		formula_library,
 		os.get_env("PATH", context.temp_allocator),
 		cwd,
 		os.is_file,
@@ -461,28 +540,191 @@ formula_first_module_compile_command :: proc(toolchain: Formula_Toolchain, relea
 	return command[:]
 }
 
-// formula_boot_prepare translates Modus's `src/` tree into
-// `FORMULA_MODUS_TREE_FOLDER` and writes `FORMULA_BOOT_BUILD_FILE`. Runs once
-// before any parallel Formula boot volume build so worker processes never race
-// on the translated tree and never write into `toolchain.source_folder`.
-formula_boot_prepare :: proc(toolchain: Formula_Toolchain) -> bool {
-	foundation.make_folder(foundation.BUILD_FOLDER) or_return
-	foundation.make_folder(FORMULA_BUILD_FOLDER) or_return
-	translate_binary := toolchain.translate_path
-	if translate_binary == "" {
-		translate_source := formula_path_join(toolchain.source_folder, "tools/translate")
-		foundation.run([]string{"odin", "build", translate_source, foundation.join("-out:", FORMULA_TRANSLATE_BINARY)}) or_return
-		translate_binary = FORMULA_TRANSLATE_BINARY
-	}
-	foundation.reset_folder(FORMULA_MODUS_TREE_FOLDER) or_return
-	modus_root, cwd_err := os.get_working_directory(context.temp_allocator)
-	if cwd_err != nil || modus_root == "" {
-		fmt.eprintfln("modustool: cannot read the working directory for Formula translation: %v", cwd_err)
+// formula_file_is_non_test_fm reports whether file name is a non-test Formula source.
+@(private = "file")
+formula_file_is_non_test_fm :: proc(name: string) -> bool {
+	return strings.has_suffix(name, ".fm") && !strings.has_suffix(name, "_test.fm") && !strings.contains(name, "_test_")
+}
+
+// formula_file_is_non_test_odin reports whether file name is a non-test Odin source.
+@(private = "file")
+formula_file_is_non_test_odin :: proc(name: string) -> bool {
+	return strings.has_suffix(name, ".odin") && !strings.has_suffix(name, "_test.odin") && !strings.contains(name, "_test_")
+}
+
+// formula_folder_has_native_sources reports whether `folder` contains at least
+// one native non-test `.fm` source file.
+formula_folder_has_native_sources :: proc(folder: string) -> bool {
+	if folder == "" || !os.is_dir(folder) {
 		return false
 	}
-	foundation.run(formula_translate_command(translate_binary, modus_root, FORMULA_MODUS_TREE_FOLDER)) or_return
+	entries, err := os.read_all_directory_by_path(folder, context.temp_allocator)
+	if err != nil {
+		return false
+	}
+	for entry in entries {
+		if entry.type == .Regular && formula_file_is_non_test_fm(entry.name) {
+			return true
+		}
+	}
+	return false
+}
+
+// formula_folder_is_native reports whether `folder` has been permanently
+// converted to native `.fm` sources (at least one non-test `.fm` file and zero
+// non-test `.odin` files).
+formula_folder_is_native :: proc(folder: string) -> bool {
+	if folder == "" || !os.is_dir(folder) {
+		return false
+	}
+	entries, err := os.read_all_directory_by_path(folder, context.temp_allocator)
+	if err != nil {
+		return false
+	}
+	has_fm := false
+	has_odin := false
+	for entry in entries {
+		if entry.type != .Regular {
+			continue
+		}
+		if formula_file_is_non_test_fm(entry.name) {
+			has_fm = true
+		} else if formula_file_is_non_test_odin(entry.name) {
+			has_odin = true
+		}
+	}
+	return has_fm && !has_odin
+}
+
+// formula_src_has_odin_files reports whether any non-test `.odin` source file
+// remains under `src_root` (skipping `md`, `outside`, and dot folders).
+formula_src_has_odin_files :: proc(src_root: string) -> bool {
+	if src_root == "" || !os.is_dir(src_root) {
+		return false
+	}
+	entries, err := os.read_all_directory_by_path(src_root, context.temp_allocator)
+	if err != nil {
+		return false
+	}
+	for entry in entries {
+		if strings.has_prefix(entry.name, ".") {
+			continue
+		}
+		path := formula_path_join(src_root, entry.name)
+		if entry.type == .Directory {
+			if entry.name == "md" || entry.name == "outside" {
+				continue
+			}
+			if formula_src_has_odin_files(path) {
+				return true
+			}
+		} else if entry.type == .Regular && formula_file_is_non_test_odin(entry.name) {
+			return true
+		}
+	}
+	return false
+}
+
+// formula_native_sources_sync overlays every folder under `src_root` that
+// contains native `.fm` files directly into `dest_root`. Any previously
+// translated `.fm` files in a matching `dest_root` subfolder are removed first
+// so native `.fm` sources always take precedence without stale declarations.
+formula_native_sources_sync :: proc(src_root, dest_root: string) -> (folders: int, files: int, ok: bool) {
+	walk :: proc(root_clean, dir, dest_root: string, folders, files: ^int) -> bool {
+		entries, err := os.read_all_directory_by_path(dir, context.temp_allocator)
+		if err != nil {
+			fmt.eprintfln("modustool: cannot list %s for native Formula sources: %v", dir, err)
+			return false
+		}
+		slice.sort_by(entries, proc(a, b: os.File_Info) -> bool {return a.name < b.name})
+		native_fm := make([dynamic]string, context.temp_allocator)
+		for entry in entries {
+			if strings.has_prefix(entry.name, ".") {
+				continue
+			}
+			if entry.type == .Regular && formula_file_is_non_test_fm(entry.name) {
+				append(&native_fm, entry.name)
+			}
+		}
+		if len(native_fm) > 0 {
+			rel := strings.trim_left(strings.trim_prefix(dir, root_clean), "/")
+			dest_dir := rel == "" ? dest_root : formula_path_join(dest_root, rel)
+			foundation.make_folder(dest_dir) or_return
+			// Clear any translated `.fm` files in this package folder so native `.fm`
+			// sources never collide with translated `.odin` output.
+			if existing, list_err := os.read_all_directory_by_path(dest_dir, context.temp_allocator); list_err == nil {
+				for item in existing {
+					if item.type == .Regular && strings.has_suffix(item.name, ".fm") {
+						_ = os.remove(formula_path_join(dest_dir, item.name))
+					}
+				}
+			}
+			for name in native_fm {
+				src_file := formula_path_join(dir, name)
+				dst_file := formula_path_join(dest_dir, name)
+				foundation.file_copy_as_new(dst_file, src_file) or_return
+				files^ += 1
+			}
+			folders^ += 1
+		}
+		for entry in entries {
+			if entry.type != .Directory || strings.has_prefix(entry.name, ".") {
+				continue
+			}
+			if dir == root_clean && (entry.name == "md" || entry.name == "outside") {
+				continue
+			}
+			walk(root_clean, formula_path_join(dir, entry.name), dest_root, folders, files) or_return
+		}
+		return true
+	}
+
+	root_clean := strings.trim_right(src_root, "/")
+	if !os.is_dir(root_clean) {
+		return 0, 0, true
+	}
+	if !walk(root_clean, root_clean, strings.trim_right(dest_root, "/"), &folders, &files) {
+		return 0, 0, false
+	}
+	return folders, files, true
+}
+
+// Serializes `formula_boot_prepare` across concurrent host test threads so two
+// tests never reset `FORMULA_MODUS_TREE_FOLDER` under each other.
+@(private = "file")
+formula_prepare_mutex: sync.Mutex
+
+// formula_boot_prepare prepares `FORMULA_MODUS_TREE_FOLDER` for Formula
+// compilation: translates remaining `.odin` packages under `src/` (when any
+// exist), overlays all native `.fm` source folders directly from `src/` with no
+// translation step, and writes `FORMULA_BOOT_BUILD_FILE`. Runs once before any
+// parallel Formula build so workers never race on the prepared tree.
+formula_boot_prepare :: proc(toolchain: Formula_Toolchain) -> bool {
+	sync.mutex_lock(&formula_prepare_mutex)
+	defer sync.mutex_unlock(&formula_prepare_mutex)
+	foundation.make_folder(foundation.BUILD_FOLDER) or_return
+	foundation.make_folder(FORMULA_BUILD_FOLDER) or_return
+	foundation.reset_folder(FORMULA_MODUS_TREE_FOLDER) or_return
+	if formula_src_has_odin_files("src") {
+		translate_binary := toolchain.translate_path
+		if translate_binary == "" {
+			translate_source := formula_path_join(toolchain.source_folder, "tools/translate")
+			foundation.run([]string{"odin", "build", translate_source, foundation.join("-out:", FORMULA_TRANSLATE_BINARY)}) or_return
+			translate_binary = FORMULA_TRANSLATE_BINARY
+		}
+		modus_root, cwd_err := os.get_working_directory(context.temp_allocator)
+		if cwd_err != nil || modus_root == "" {
+			fmt.eprintfln("modustool: cannot read the working directory for Formula translation: %v", cwd_err)
+			return false
+		}
+		foundation.run(formula_translate_command(translate_binary, modus_root, FORMULA_MODUS_TREE_FOLDER)) or_return
+	}
+	_, _, synced := formula_native_sources_sync("src", FORMULA_MODUS_TREE_FOLDER)
+	if !synced {
+		return false
+	}
 	if !os.is_file(FORMULA_MODUS_TREE_FOLDER + "/boot/main.fm") {
-		fmt.eprintfln("modustool: Formula translation produced no %s/boot/main.fm", FORMULA_MODUS_TREE_FOLDER)
+		fmt.eprintfln("modustool: Formula prepare produced no %s/boot/main.fm", FORMULA_MODUS_TREE_FOLDER)
 		return false
 	}
 	// Mix Formula's small sequential `typeid_of(T)` into a full-entropy 64-bit

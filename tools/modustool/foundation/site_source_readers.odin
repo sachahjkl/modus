@@ -88,7 +88,7 @@ Comment_Syntax :: struct {
 // extension of its name; known is false for another kind of file.
 comment_syntax_of :: proc(path: string) -> (syntax: Comment_Syntax, known: bool) {
 	switch {
-	case strings.has_suffix(path, ".odin"):
+	case strings.has_suffix(path, ".odin"), strings.has_suffix(path, ".fm"):
 		// A rune literal is a string too: else the quote of '"' opens one.
 		return {marker = "//", escaped_quotes = "\"'", raw_quotes = "`"}, true
 	case strings.has_suffix(path, ".asm"):
@@ -386,7 +386,7 @@ start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Sta
 	defer virtual.arena_destroy(&arena)
 	context.allocator = virtual.arena_allocator(&arena)
 	tree := ast.new_from_positions(ast.File, {}, {})
-	tree.src = content
+	tree.src = source_for_odin_parser(file, content, context.allocator)
 	tree.fullpath = file
 	reader := parser.default_parser()
 	reader.err = tokenizer_quiet_error
@@ -505,7 +505,7 @@ string_list_read :: proc(content, file, list_name: string) -> (texts: []string, 
 	defer virtual.arena_destroy(&arena)
 	context.allocator = virtual.arena_allocator(&arena)
 	tree := ast.new_from_positions(ast.File, {}, {})
-	tree.src = content
+	tree.src = source_for_odin_parser(file, content, context.allocator)
 	tree.fullpath = file
 	reader := parser.default_parser()
 	reader.err = tokenizer_quiet_error

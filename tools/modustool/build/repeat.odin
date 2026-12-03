@@ -39,6 +39,12 @@ module_build_outputs :: proc(build: foundation.Module_Description) -> []Build_Ou
 		out[0] = {kind = "module", path = fmt.aprintf("%s/%s.module", foundation.MODULE_BUILD_FOLDER, build.name)}
 		return out
 	}
+	if formula_folder_is_native(build.source) || formula_module_selected(build.name) {
+		out := make([]Build_Output, 2, context.temp_allocator)
+		out[0] = {kind = "module", path = fmt.aprintf("%s/%s.module", foundation.MODULE_BUILD_FOLDER, build.name)}
+		out[1] = {kind = "debug object", path = fmt.aprintf("%s/%s.debug", foundation.MODULE_BUILD_FOLDER, build.name)}
+		return out
+	}
 	folder := fmt.aprintf("%s/%s", foundation.MODULE_BUILD_FOLDER, build.name)
 	out := make([]Build_Output, 4, context.temp_allocator)
 	out[0] = {kind = "module", path = fmt.aprintf("%s/%s.module", foundation.MODULE_BUILD_FOLDER, build.name)}

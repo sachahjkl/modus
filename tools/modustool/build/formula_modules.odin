@@ -494,17 +494,24 @@ formula_module_sources_collect :: proc(root_folder: string) -> (sources: []Fact_
 		if !os.is_dir(folder) {
 			continue
 		}
-		files, files_ok := foundation.files_with_suffix(folder, ".odin")
+		use_native_fm := formula_folder_has_native_sources(folder)
+		files, files_ok := foundation.files_with_suffix(folder, use_native_fm ? ".fm" : ".odin")
 		if !files_ok {
 			return nil, false
 		}
 		for path in files {
 			if strings.has_suffix(path, "_test.odin") ||
+				strings.has_suffix(path, "_test.fm") ||
 				strings.has_suffix(path, "_linux.odin") ||
+				strings.has_suffix(path, "_linux.fm") ||
 				strings.has_suffix(path, "_windows.odin") ||
+				strings.has_suffix(path, "_windows.fm") ||
 				strings.has_suffix(path, "_darwin.odin") ||
+				strings.has_suffix(path, "_darwin.fm") ||
 				strings.has_suffix(path, "_unix.odin") ||
-				strings.has_suffix(path, "_wasm64p32.odin") {
+				strings.has_suffix(path, "_unix.fm") ||
+				strings.has_suffix(path, "_wasm64p32.odin") ||
+				strings.has_suffix(path, "_wasm64p32.fm") {
 				continue
 			}
 			bytes := foundation.read_file(path) or_return

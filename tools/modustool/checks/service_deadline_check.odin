@@ -83,7 +83,7 @@ service_deadline_uses_of_source :: proc(file, source: string) -> (uses: []Servic
 	{
 		context.allocator = virtual.arena_allocator(&arena)
 		tree := ast.new_from_positions(ast.File, {}, {})
-		tree.src = source
+		tree.src = foundation.source_for_odin_parser(file, source, context.allocator)
 		tree.fullpath = file
 		reader := parser.default_parser()
 		reader.err = foundation.tokenizer_quiet_error
@@ -104,7 +104,7 @@ service_deadline_uses_of_source :: proc(file, source: string) -> (uses: []Servic
 // of the tests: a host test, a test module, a demonstration, and the file
 // that defines the bounds.
 service_deadline_path_allowed :: proc(relative_path: string) -> bool {
-	if relative_path == SERVICE_DEADLINE_DEFINITION_FILE || strings.has_suffix(relative_path, "_test.odin") {
+	if relative_path == SERVICE_DEADLINE_DEFINITION_FILE || strings.has_suffix(relative_path, "_test.odin") || strings.has_suffix(relative_path, "_test.fm") {
 		return true
 	}
 	folders := SERVICE_DEADLINE_ALLOWED_FOLDERS

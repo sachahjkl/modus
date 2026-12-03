@@ -76,7 +76,7 @@ site_context_folders :: proc(index: ^build.Declaration_Index, text: string) -> [
 		}
 		if strings.contains(word, "/") {
 			candidate := strings.trim_suffix(word, "/")
-			if strings.has_suffix(candidate, ".odin") {
+			if foundation.path_is_system_source(candidate) {
 				candidate = candidate[:max(strings.last_index_byte(candidate, '/'), 0)]
 			}
 			if candidate in index.folders {

@@ -71,7 +71,7 @@ scenario_waits_of_sources :: proc(sources: []Export_Source) -> (found: Scenario_
 	constants := make(map[string]^ast.Expr)
 	for source in sources {
 		file := ast.new_from_positions(ast.File, {}, {})
-		file.src = source.text
+		file.src = foundation.source_for_odin_parser(source.path, source.text)
 		file.fullpath = source.path
 		reader := parser.default_parser()
 		reader.err = foundation.tokenizer_quiet_error

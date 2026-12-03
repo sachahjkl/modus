@@ -68,7 +68,7 @@ image_checks_uses_of_source :: proc(file, source: string) -> (uses: []Image_Chec
 	{
 		context.allocator = virtual.arena_allocator(&arena)
 		tree := ast.new_from_positions(ast.File, {}, {})
-		tree.src = source
+		tree.src = foundation.source_for_odin_parser(file, source, context.allocator)
 		tree.fullpath = file
 		reader := parser.default_parser()
 		reader.err = foundation.tokenizer_quiet_error

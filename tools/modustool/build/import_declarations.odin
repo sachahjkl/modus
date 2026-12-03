@@ -531,8 +531,8 @@ package_state_of_file :: proc(path: string, state: ^Describe_State) -> (target: 
 	state.records = make([dynamic]Record_Description, context.temp_allocator)
 	state.structs = make(map[string]Struct_Source, context.temp_allocator)
 	file_name := path[strings.last_index_byte(path, '/') + 1:]
-	for other in foundation.files_with_suffix(folder_of_path(path), ".odin") or_return {
-		if strings.has_suffix(other, "_test.odin") {
+	for other in foundation.source_files_in_folder(folder_of_path(path)) or_return {
+		if strings.has_suffix(other, "_test.odin") || strings.has_suffix(other, "_test.fm") {
 			continue
 		}
 		source := foundation.read_file(other) or_return

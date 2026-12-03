@@ -185,7 +185,14 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 	formula_total_bytes := 0
 	formula_odin_bytes := 0
 	formula_compared := 0
-	if len(build_formula_modules) > 0 || build_formula_kernel {
+	has_native_formula := false
+	for desc, index in foundation.module_descriptions() {
+		if module_filter_allows(module_filter, index) && formula_folder_is_native(desc.source) {
+			has_native_formula = true
+			break
+		}
+	}
+	if len(build_formula_modules) > 0 || build_formula_kernel || has_native_formula {
 		if len(build_formula_modules) > 0 {
 			if problem := formula_modules_validate(build_formula_modules); problem != "" {
 				fmt.eprintfln("modustool: %s", problem)
@@ -195,7 +202,7 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 		problem: string
 		formula_toolchain, problem = formula_toolchain_find()
 		if problem != "" {
-			flag := build_formula_kernel ? BUILD_FORMULA_KERNEL_FLAG : BUILD_FORMULA_MODULES_FLAG
+			flag := build_formula_kernel ? BUILD_FORMULA_KERNEL_FLAG : (len(build_formula_modules) > 0 ? BUILD_FORMULA_MODULES_FLAG : "native Formula module")
 			fmt.eprintfln("modustool: %s: %s", flag, problem)
 			return false
 		}
@@ -219,7 +226,7 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 				continue
 			}
 			desc := foundation.module_descriptions()[index]
-			if formula_module_selected(desc.name) || (build_formula_kernel && desc.form == .Kernel && desc.name == "kernel") {
+			if formula_module_selected(desc.name) || formula_folder_is_native(desc.source) || (build_formula_kernel && desc.form == .Kernel && desc.name == "kernel") {
 				built_count += 1
 				append(&formula_indexes, index)
 				if built_count + converted_count <= BUILT_MODULE_NAMES_MOST {

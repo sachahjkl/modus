@@ -325,8 +325,8 @@ fact_package :: proc(extraction: ^Fact_Extraction, folder: string) -> (found: ^F
 	if given, is_given := extraction.given[folder]; is_given {
 		append(&sources, ..given[:])
 	} else {
-		for path in foundation.files_with_suffix(folder, ".odin") or_return {
-			if strings.has_suffix(path, "_test.odin") {
+		for path in foundation.source_files_in_folder(folder) or_return {
+			if strings.has_suffix(path, "_test.odin") || strings.has_suffix(path, "_test.fm") {
 				continue
 			}
 			source := foundation.read_file(path) or_return
@@ -334,7 +334,7 @@ fact_package :: proc(extraction: ^Fact_Extraction, folder: string) -> (found: ^F
 		}
 	}
 	for item in sources {
-		if strings.has_suffix(item.path, "_test.odin") {
+		if strings.has_suffix(item.path, "_test.odin") || strings.has_suffix(item.path, "_test.fm") {
 			continue
 		}
 		file := parse_source(item.path, item.source, &found.state) or_return
@@ -697,7 +697,7 @@ module_source_list_text :: proc(compiler_sources: []string) -> string {
 	paths := make([dynamic]string, context.temp_allocator)
 	for listed_path in compiler_sources {
 		path, of_the_repository := source_of_the_repository(listed_path)
-		if !of_the_repository || !strings.has_suffix(path, ".odin") || slice.contains(paths[:], path) {
+		if !of_the_repository || !foundation.path_is_system_source(path) || slice.contains(paths[:], path) {
 			continue
 		}
 		append(&paths, path)

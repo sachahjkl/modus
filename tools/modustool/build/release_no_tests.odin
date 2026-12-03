@@ -118,7 +118,7 @@ release_names_problems :: proc() -> []string {
 		if row.name == ROOT_SERVICE_MODULE {
 			continue
 		}
-		paths, listed := foundation.files_with_suffix(row.source, ".odin")
+		paths, listed := foundation.source_files_in_folder(row.source)
 		if !listed {
 			continue
 		}

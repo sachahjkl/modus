@@ -49,6 +49,7 @@ Each source that the build fetches or pins and whose record gives no licence: th
 | `chibicc` | chibicc | MIT | https://github.com/sponsors/rui314 |
 | `doomgeneric` | doomgeneric | GPL-2.0-or-later | — |
 | `flake-compat` | flake-compat | MIT | https://opencollective.com/nixos |
+| `formula` | Formula | MIT | — |
 | `git-hooks` | git-hooks.nix | Apache-2.0 | — |
 | `lexpkgs` | lexpkgs | MIT | — |
 | `llvm-dead-store-elimination-deterministic-order.patch` | LLVM | Apache-2.0 WITH LLVM-exception | — |

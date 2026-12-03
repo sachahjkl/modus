@@ -104,7 +104,7 @@ the_group_of_a_module_is_its_folder :: proc(t: ^testing.T) {
 // procedure entry at the start of a line of a file that is not a test.
 @(private = "file")
 module_source_declares_entry :: proc(folder: string) -> bool {
-	paths, listed := foundation.files_with_suffix(folder, ".odin")
+	paths, listed := foundation.source_files_in_folder(folder)
 	if !listed {
 		return false
 	}

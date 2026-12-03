@@ -162,8 +162,8 @@ describe_package_for_target :: proc(folder: string, target: Module_Target, libra
 	has_main := false
 	// The structs of all the files first: an export of one file can use a
 	// struct of another file.
-	for path in foundation.files_with_suffix(folder, ".odin") or_return {
-		if strings.has_suffix(path, "_test.odin") || strings.has_suffix(path, "_wasm64p32.odin") {
+	for path in foundation.source_files_in_folder(folder) or_return {
+		if strings.has_suffix(path, "_test.odin") || strings.has_suffix(path, "_test.fm") || strings.has_suffix(path, "_wasm64p32.odin") || strings.has_suffix(path, "_wasm64p32.fm") {
 			continue
 		}
 		source := foundation.read_file(path) or_return
@@ -261,7 +261,7 @@ type_text :: proc(source: string, type: ^ast.Expr) -> string {
 parse_source :: proc(path, source: string, state: ^Describe_State) -> (file: ^ast.File, ok: bool) {
 	context.allocator = context.temp_allocator
 	file = ast.new_from_positions(ast.File, {}, {})
-	file.src = source
+	file.src = foundation.source_for_odin_parser(path, source)
 	file.fullpath = path
 	reader := parser.default_parser()
 	if !parser.parse_file(&reader, file) {
@@ -331,13 +331,13 @@ imported_structs :: proc(name: string, state: ^Describe_State) -> bool {
 		return known
 	}
 	state.read[name] = true
-	for path in foundation.files_with_suffix(folder, ".odin") or_return {
-		if strings.has_suffix(path, "_test.odin") || strings.has_suffix(path, "_wasm64p32.odin") {
+	for path in foundation.source_files_in_folder(folder) or_return {
+		if strings.has_suffix(path, "_test.odin") || strings.has_suffix(path, "_test.fm") || strings.has_suffix(path, "_wasm64p32.odin") || strings.has_suffix(path, "_wasm64p32.fm") {
 			continue
 		}
 		source := foundation.read_file(path) or_return
 		file := ast.new_from_positions(ast.File, {}, {})
-		file.src = string(source)
+		file.src = foundation.source_for_odin_parser(path, string(source))
 		file.fullpath = path
 		reader := parser.default_parser()
 		if !parser.parse_file(&reader, file) {

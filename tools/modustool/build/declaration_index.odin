@@ -281,7 +281,7 @@ declarations_of_file :: proc(path, source: string) -> (found: []Indexed_Declarat
 	{
 		context.allocator = virtual.arena_allocator(&arena)
 		file := ast.new_from_positions(ast.File, {}, {})
-		file.src = source
+		file.src = foundation.source_for_odin_parser(path, source, context.allocator)
 		file.fullpath = path
 		reader := parser.default_parser()
 		// The command reports a file that the parser refuses by its count.
@@ -293,7 +293,7 @@ declarations_of_file :: proc(path, source: string) -> (found: []Indexed_Declarat
 		// The texts are cloned out of the arena: the name of the package is
 		// a part of the source, but a copy costs nothing here.
 		package_name := strings.clone(file.pkg_name, context.temp_allocator)
-		declarations_of_statements(&list, file.decls[:], path, folder, package_name, source)
+		declarations_of_statements(&list, file.decls[:], path, folder, package_name, file.src)
 	}
 	return list[:], true
 }
@@ -479,7 +479,7 @@ odin_files_under :: proc(folder: string, paths: ^[dynamic]string) {
 		path := strings.concatenate({folder, "/", entry.name}, context.temp_allocator)
 		if entry.type == .Directory {
 			odin_files_under(path, paths)
-		} else if strings.has_suffix(entry.name, ".odin") && !strings.has_suffix(entry.name, "_test.odin") {
+		} else if foundation.path_is_system_source(entry.name) && !strings.has_suffix(entry.name, "_test.odin") && !strings.has_suffix(entry.name, "_test.fm") {
 			append(paths, path)
 		}
 	}

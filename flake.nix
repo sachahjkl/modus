@@ -77,6 +77,74 @@
       '';
     });
 
+    # Formula, the low-level compiler for modus modules and boot programs,
+    # pinned at v0.3.0. Built from C with zero libc dependency alongside its
+    # standard library (`share/formula/library`) and the Odin-to-Formula
+    # translator (`formula-translate`) for still-unconverted packages.
+    formulaRelease = "0.3.0";
+    formulaSrc = pkgs.fetchFromGitHub {
+      owner = "sachahjkl";
+      repo = "formula";
+      rev = "5d9a73e8ff30560155b0037209ba37794a0fa378";
+      hash = "sha256-XY+IpfvVQcf6Bdpb6afdrVADK3Yg1KxlqFpC7jSMPfE=";
+    };
+    formula = pkgs.stdenvNoCC.mkDerivation {
+      pname = "formula";
+      version = formulaRelease;
+      src = formulaSrc;
+      nativeBuildInputs = [
+        pkgs.llvmPackages_18.clang-unwrapped
+        pkgs.binutils-unwrapped
+      ];
+      buildPhase = ''
+        runHook preBuild
+        clang -std=c11 -ffreestanding -fno-builtin -nostdinc -fno-stack-protector \
+          -fno-pic -fno-pie -Wall -Wextra -Werror -O2 -Isrc -c -o formula.o src/formula.c
+        as -o system_linux.o src/system_linux.s
+        ld -static -nostdlib -e _start -o formula formula.o system_linux.o
+        runHook postBuild
+      '';
+      installPhase = ''
+        runHook preInstall
+        mkdir -p $out/bin $out/share/formula/library
+        cp formula $out/bin/formula
+        chmod 0755 $out/bin/formula
+        cp -r library/. $out/share/formula/library/
+        runHook postInstall
+      '';
+      doInstallCheck = true;
+      installCheckPhase = ''
+        runHook preInstallCheck
+        unset FORMULA_ROOT
+        test "$($out/bin/formula --version)" = "formula ${formulaRelease}"
+        runHook postInstallCheck
+      '';
+      meta = {
+        description = "A low-level, data-oriented programming language";
+        homepage = "https://formula.modus.systems/";
+        license = pkgs.lib.licenses.mit;
+        mainProgram = "formula";
+        platforms = ["x86_64-linux"];
+      };
+    };
+    formulaTranslate = pkgs.stdenvNoCC.mkDerivation {
+      pname = "formula-translate";
+      version = formulaRelease;
+      src = formulaSrc;
+      nativeBuildInputs = [odin];
+      buildPhase = ''
+        runHook preBuild
+        export HOME=$TMPDIR
+        odin build tools/translate -out:formula-translate -vet -strict-style
+        runHook postBuild
+      '';
+      installPhase = ''
+        runHook preInstall
+        install -D -m 0755 formula-translate $out/bin/formula-translate
+        runHook postInstall
+      '';
+    };
+
     # QEMU with no io_uring: its main loop then waits on epoll. With io_uring,
     # QEMU 10.2 sometimes misses the wake-up of a finished request, so the
     # firmware waits 135 s for the answer of the software TPM and cancels it
@@ -103,7 +171,7 @@
     # clang of LLVM 18, the one that the Odin compiler links with: it links
     # the instrumented child of the fuzzing from the objects that llc made,
     # with the flags that the compiler prints (src/md/infrastructure/fuzzing.md).
-    buildTools = [odin llvm pkgs.llvmPackages.lld pkgs.llvmPackages_18.clang pkgs.nasm qemu pkgs.coreutils pkgs.openssl pkgs.swtpm pkgs.sbsigntool pkgs.python3Packages.virt-firmware pkgs.zstd];
+    buildTools = [odin formula formulaTranslate llvm pkgs.llvmPackages.lld pkgs.llvmPackages_18.clang pkgs.nasm qemu pkgs.coreutils pkgs.openssl pkgs.swtpm pkgs.sbsigntool pkgs.python3Packages.virt-firmware pkgs.zstd];
     # Node 24 runs the host of the browser machine: the tests of its stage
     # tracker in "modustool check", and "modustool browser-machine boot" in
     # the development shell. Only those two take it, so no other derivation
@@ -553,6 +621,12 @@
         fetch = odin.src;
         dependsOn = ["llvm"];
       })
+      (sbomSource {
+        name = "formula";
+        version = formulaRelease;
+        type = "application";
+        fetch = formulaSrc;
+      })
       ((sbomPackage {
           package = llvm;
           fetch = llvm.monorepoSrc;
@@ -654,6 +728,7 @@
     # its name ends with _test, before the suffixes of a platform that the
     # compiler reads (blend_vectors_test_amd64.odin).
     sourcesOfOdin = inputs.nixpkgs.lib.fileset.fileFilter (file: file.hasExt "odin" && builtins.match ".*_test(_[a-z0-9]+)*\\.odin" file.name == null);
+    sourcesOfSystem = inputs.nixpkgs.lib.fileset.fileFilter (file: (file.hasExt "odin" || file.hasExt "fm") && builtins.match ".*_test(_[a-z0-9]+)*\\.(odin|fm)" file.name == null);
     # The module descriptions: the file module.lex of each module folder.
     # Each command that builds, checks or tests modules reads them all
     # (src/md/features/module_descriptions.md), so a narrow source of such a
@@ -762,7 +837,7 @@
     # for manual_pages. Edits to flake.nix, README, CHANGELOG, changelog.d,
     # news, ROADMAP, AGENTS, host tests, intent files, or unrelated tool
     # packages never invalidate systemBuild or reproducibleCheck.
-    isTestFile = file: builtins.match ".*_test(_[a-z0-9]+)*\\.odin" file.name != null;
+    isTestFile = file: builtins.match ".*_test(_[a-z0-9]+)*\\.(odin|fm)" file.name != null;
     systemBuildSrc = lib.fileset.toSource {
       root = ./.;
       fileset = lib.fileset.unions [
@@ -1063,7 +1138,7 @@
       name = "modus-scenario-waits";
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [(sourcesOfOdin ./tools/modustool) (sourcesOfOdin ./src/modules) (sourcesOfOdin ./src/library) moduleDescriptions];
+        fileset = lib.fileset.unions [(sourcesOfOdin ./tools/modustool) (sourcesOfSystem ./src/modules) (sourcesOfSystem ./src/library) moduleDescriptions];
       };
       nativeBuildInputs = [modustoolBinary];
       buildPhase = ''
@@ -1179,6 +1254,14 @@
       {
         name = "odin";
         path = odin;
+      }
+      {
+        name = "formula";
+        path = formula;
+      }
+      {
+        name = "formula-translate";
+        path = formulaTranslate;
       }
       {
         name = "llvm";
@@ -1320,6 +1403,7 @@
     packages.${system} = {
       default = modustoolBinary;
       modustool = modustoolBinary;
+      inherit formula;
       chibicc-source = chibiccSource;
       chibicc-host = pkgs.callPackage ./src/outside/chibicc/chibicc_host.nix {};
       toolchain = toolchainClosure;
@@ -1348,7 +1432,15 @@
           # publisher in secrets/production.yaml (secrets/README.md).
           # chromium: the test part browser_machine boots the Web Console in it.
           packages = buildTools ++ [modustool browserMachineHost pkgs.chromium pkgs.ffmpeg pkgs.sops] ++ preCommitCheck.enabledPackages;
-          inherit (preCommitCheck) shellHook;
+          shellHook = ''
+            ${preCommitCheck.shellHook}
+            export FORMULA_NIX_DEFAULT_BIN="${formula}/bin/formula"
+            export FORMULA_NIX_DEFAULT_LIBRARY="${formula}/share/formula/library"
+            if [ -z "''${FORMULA_SOURCE:-}" ]; then
+              export FORMULA_BIN="''${FORMULA_BIN:-${formula}/bin/formula}"
+              export FORMULA_LIBRARY="''${FORMULA_LIBRARY:-${formula}/share/formula/library}"
+            fi
+          '';
         }
         // guestImages
         // firmware

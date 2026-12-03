@@ -177,7 +177,7 @@ outcome_binding_collect_stmt :: proc(statement: ^ast.Stmt, path: string, outcome
 outcome_binding_faults_of_source :: proc(path, text: string, found: ^[dynamic]Outcome_Binding_Fault) -> (binding_count: int, ok: bool) {
 	context.allocator = context.temp_allocator
 	file := ast.new_from_positions(ast.File, {}, {})
-	file.src = text
+	file.src = foundation.source_for_odin_parser(path, text)
 	file.fullpath = path
 	reader := parser.default_parser()
 	// The parser can give true for a file with errors: their count decides.
@@ -215,7 +215,7 @@ outcome_binding_faults_of_tree :: proc(root: string) -> (found: []Outcome_Bindin
 	slice.sort(files[:])
 	list := make([dynamic]Outcome_Binding_Fault, context.temp_allocator)
 	for file in files {
-		if source_is_a_test(file) || !strings.has_suffix(file, ".odin") {
+		if source_is_a_test(file) || !foundation.path_is_system_source(file) {
 			continue
 		}
 		text, read_ok := foundation.read_text_file_quiet(file)

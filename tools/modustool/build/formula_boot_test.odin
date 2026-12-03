@@ -123,6 +123,94 @@ formula_toolchain_resolve_checks_refusals_and_layouts :: proc(t: ^testing.T) {
 	testing.expect_value(t, tc.compiler_path, "/usr/local/bin/formula")
 	testing.expect_value(t, tc.library_folder, "/usr/local/share/formula/library")
 	testing.expect_value(t, tc.translate_path, "/usr/local/bin/formula-translate")
+
+	// Refusal: explicit FORMULA_LIBRARY that does not exist.
+	_, problem = formula_toolchain_resolve_with_library("/usr/local/bin/formula", "", "/usr/local/bin/formula-translate", "/missing/library", "", "/work/modus", formula_test_file_exists, formula_test_dir_exists)
+	testing.expect(t, strings.contains(problem, FORMULA_LIBRARY_ENV), "missing FORMULA_LIBRARY is refused")
+
+	// Explicit FORMULA_BIN + FORMULA_LIBRARY + PATH formula-translate stays isolated
+	// from an unrelated sibling ../formula checkout on disk.
+	formula_test_dirs = {
+		"/nix/store/formula/share/formula/library",
+		"/dev/formula",
+		"/dev/formula/library",
+	}
+	formula_test_files = {
+		"/nix/store/formula/bin/formula",
+		"/nix/store/translate/bin/formula-translate",
+		"/dev/formula/library/pe/pe.fm",
+		"/dev/formula/build/clang-optimised/formula",
+		"/dev/formula/build/translate",
+	}
+	tc, problem = formula_toolchain_resolve_with_library(
+		"/nix/store/formula/bin/formula",
+		"",
+		"",
+		"/nix/store/formula/share/formula/library",
+		"/nix/store/formula/bin:/nix/store/translate/bin",
+		"/dev/kernel",
+		formula_test_file_exists,
+		formula_test_dir_exists,
+	)
+	testing.expect_value(t, problem, "")
+	testing.expect_value(t, tc.compiler_path, "/nix/store/formula/bin/formula")
+	testing.expect_value(t, tc.source_folder, "")
+	testing.expect_value(t, tc.library_folder, "/nix/store/formula/share/formula/library")
+	testing.expect_value(t, tc.translate_path, "/nix/store/translate/bin/formula-translate")
+}
+
+// Native `.fm` folder detection and overlay syncing handle pure-Odin, mixed,
+// and pure-Formula packages cleanly while ignoring `_test.fm` files and
+// clearing stale translated `.fm` output.
+@(test)
+formula_boot_native_sources_detection_and_sync :: proc(t: ^testing.T) {
+	root, mk_err := os.make_directory_temp("", "formula_native_sync_*", context.temp_allocator)
+	testing.expect_value(t, mk_err, nil)
+	defer os.remove_all(root)
+
+	src_root := fmt.tprintf("%s/src", root)
+	dst_root := fmt.tprintf("%s/out", root)
+	pure_odin := fmt.tprintf("%s/modules/odin_only", src_root)
+	pure_fm := fmt.tprintf("%s/modules/fm_only", src_root)
+	mixed := fmt.tprintf("%s/modules/mixed", src_root)
+	for dir in ([]string{pure_odin, pure_fm, mixed, fmt.tprintf("%s/modules/mixed", dst_root)}) {
+		_ = os.make_directory_all(dir)
+	}
+	_ = os.write_entire_file(fmt.tprintf("%s/a.odin", pure_odin), "package odin_only\n")
+	_ = os.write_entire_file(fmt.tprintf("%s/b.fm", pure_fm), "module fm_only\n// native\n")
+	_ = os.write_entire_file(fmt.tprintf("%s/b_test.fm", pure_fm), "module fm_only\n// test\n")
+	_ = os.write_entire_file(fmt.tprintf("%s/c.odin", mixed), "package mixed\n")
+	_ = os.write_entire_file(fmt.tprintf("%s/c_native.fm", mixed), "module mixed\n// native wins\n")
+	// Pre-populate a stale translated file in dst_root/modules/mixed to prove overlay clears it.
+	_ = os.write_entire_file(fmt.tprintf("%s/modules/mixed/c.fm", dst_root), "module mixed\n// stale translated\n")
+
+	testing.expect(t, !formula_folder_has_native_sources(pure_odin), "odin-only folder has no native .fm sources")
+	testing.expect(t, !formula_folder_is_native(pure_odin), "odin-only folder is not native")
+	testing.expect(t, formula_folder_has_native_sources(pure_fm), "fm-only folder has native .fm sources")
+	testing.expect(t, formula_folder_is_native(pure_fm), "fm-only folder is native")
+	testing.expect(t, formula_folder_has_native_sources(mixed), "mixed folder has native .fm sources")
+	testing.expect(t, !formula_folder_is_native(mixed), "mixed folder with .odin is not pure-native")
+	testing.expect(t, formula_src_has_odin_files(src_root), "src tree with .odin reports odin files present")
+
+	folders, files, ok := formula_native_sources_sync(src_root, dst_root)
+	testing.expect(t, ok, "formula_native_sources_sync succeeds")
+	testing.expect_value(t, folders, 2)
+	testing.expect_value(t, files, 2)
+	testing.expect(t, os.is_file(fmt.tprintf("%s/modules/fm_only/b.fm", dst_root)), "native fm_only/b.fm copied")
+	testing.expect(t, !os.is_file(fmt.tprintf("%s/modules/fm_only/b_test.fm", dst_root)), "test .fm file is not copied")
+	testing.expect(t, os.is_file(fmt.tprintf("%s/modules/mixed/c_native.fm", dst_root)), "native mixed/c_native.fm copied")
+	testing.expect(t, !os.is_file(fmt.tprintf("%s/modules/mixed/c.fm", dst_root)), "stale translated mixed/c.fm removed")
+
+	// Permanently converted Modus modules are recognized as native `.fm`.
+	for native_mod in ([]string{
+		"src/modules/libraries/math",
+		"src/modules/libraries/calendar",
+		"src/modules/demonstrations/calendar_fixed",
+		"src/modules/demonstrations/calendar_changed",
+		"src/modules/tests/store_library",
+	}) {
+		testing.expectf(t, formula_folder_is_native(native_mod), "%s is permanently native Formula (.fm)", native_mod)
+	}
 }
 
 // formula_boot_compile_command and formula_first_module_compile_command emit

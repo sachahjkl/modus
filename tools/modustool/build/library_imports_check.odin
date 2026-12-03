@@ -169,13 +169,18 @@ library_source_is_a_test :: proc(file: string) -> bool {
 	if slash := strings.last_index(file, "/"); slash >= 0 {
 		name = file[slash + 1:]
 	}
-	if strings.has_suffix(name, "_test.odin") {
+	if strings.has_suffix(name, "_test.odin") || strings.has_suffix(name, "_test.fm") {
 		return true
 	}
-	if !strings.has_suffix(name, ".odin") {
+	stem := ""
+	switch {
+	case strings.has_suffix(name, ".odin"):
+		stem = name[:len(name) - len(".odin")]
+	case strings.has_suffix(name, ".fm"):
+		stem = name[:len(name) - len(".fm")]
+	case:
 		return false
 	}
-	stem := name[:len(name) - len(".odin")]
 	at := strings.last_index(stem, "_test_")
 	if at < 0 {
 		return false
@@ -872,7 +877,7 @@ library_import_breaches_of_source :: proc(file, source: string, form: Library_So
 	{
 		context.allocator = virtual.arena_allocator(&arena)
 		tree := ast.new_from_positions(ast.File, {}, {})
-		tree.src = source
+		tree.src = foundation.source_for_odin_parser(file, source, context.allocator)
 		tree.fullpath = file
 		reader := parser.default_parser()
 		// The check reports a file that the parser refuses in its own words.
@@ -1020,7 +1025,7 @@ library_tool_import_breaches_of_source :: proc(file, source: string) -> []Librar
 	{
 		context.allocator = virtual.arena_allocator(&arena)
 		tree := ast.new_from_positions(ast.File, {}, {})
-		tree.src = source
+		tree.src = foundation.source_for_odin_parser(file, source, context.allocator)
 		tree.fullpath = file
 		reader := parser.default_parser()
 		reader.err = foundation.tokenizer_quiet_error

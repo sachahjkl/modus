@@ -160,7 +160,7 @@ choice_sources_parse :: proc(sources: []Export_Source) -> (parsed: []Choice_Pars
 	list := make([dynamic]Choice_Parsed)
 	for source in sources {
 		file := ast.new_from_positions(ast.File, {}, {})
-		file.src = source.text
+		file.src = foundation.source_for_odin_parser(source.path, source.text)
 		file.fullpath = source.path
 		reader := parser.default_parser()
 		// The parser gives true after an error in a declaration: its count of

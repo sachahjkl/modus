@@ -557,15 +557,15 @@ site_type_from_info :: proc(info: ^runtime.Type_Info, keys: map[typeid]string) -
 site_type_declarations_read :: proc(folder: string) -> (declarations: []Site_Type_Declaration, ok: bool) {
 	context.allocator = context.temp_allocator
 	package_name := folder[strings.last_index_byte(folder, '/') + 1:]
-	paths := foundation.files_with_suffix(folder, ".odin") or_return
+	paths := foundation.source_files_in_folder(folder) or_return
 	list := make([dynamic]Site_Type_Declaration)
 	for path in paths {
-		if strings.has_suffix(path, "_test.odin") {
+		if strings.has_suffix(path, "_test.odin") || strings.has_suffix(path, "_test.fm") {
 			continue
 		}
 		source := foundation.read_text_file(path) or_return
 		file := ast.new_from_positions(ast.File, {}, {})
-		file.src = source
+		file.src = foundation.source_for_odin_parser(path, source)
 		file.fullpath = path
 		reader := parser.default_parser()
 		if !parser.parse_file(&reader, file) {
