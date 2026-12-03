@@ -731,6 +731,7 @@ formula_kernel_build :: proc(
 	desc: foundation.Module_Description,
 	release := false,
 	allocator := context.allocator,
+	work_folder: string = FORMULA_KERNEL_FOLDER,
 ) -> (result: Formula_Kernel_Result, ok: bool) {
 	if desc.form != .Kernel || desc.target != .Freestanding {
 		fmt.eprintfln("modustool: formula_kernel_build: %s is not a freestanding kernel module", desc.name)
@@ -740,8 +741,13 @@ formula_kernel_build :: proc(
 	if !os.is_dir(FORMULA_MODUS_TREE_FOLDER + "/modulus") {
 		formula_boot_prepare(toolchain) or_return
 	}
-	foundation.make_folder(FORMULA_KERNEL_FOLDER) or_return
-	foundation.reset_folder(FORMULA_KERNEL_OBJECTS_FOLDER) or_return
+	objects_folder := work_folder == FORMULA_KERNEL_FOLDER ? FORMULA_KERNEL_OBJECTS_FOLDER : foundation.join(work_folder, "/objects")
+	linked_file := work_folder == FORMULA_KERNEL_FOLDER ? FORMULA_KERNEL_LINKED_FILE : foundation.join(work_folder, "/linked.elf")
+	output_file := work_folder == FORMULA_KERNEL_FOLDER ? FORMULA_KERNEL_OUTPUT_FILE : foundation.join(work_folder, "/kernel.module")
+	stack_measure_file := work_folder == FORMULA_KERNEL_FOLDER ? FORMULA_KERNEL_STACK_MEASURE_FILE : foundation.join(work_folder, "/kernel_stack.measure")
+
+	foundation.make_folder(work_folder) or_return
+	foundation.reset_folder(objects_folder) or_return
 
 	if err := os.write_entire_file(FORMULA_KERNEL_BUILD_FILE, FORMULA_KERNEL_BUILD_SOURCE); err != nil {
 		fmt.eprintfln("modustool: cannot write %s: %v", FORMULA_KERNEL_BUILD_FILE, err)
@@ -757,7 +763,7 @@ formula_kernel_build :: proc(
 
 	// 1. Compile `src/modulus/` with Formula (`--no-simd`) -> `kernel_formula.o`.
 	compile_started := time.tick_now()
-	foundation.run(formula_kernel_compile_command(toolchain, FORMULA_KERNEL_OBJECTS_FOLDER, release, extra_defines[:])) or_return
+	foundation.run(formula_kernel_compile_command(toolchain, objects_folder, release, extra_defines[:])) or_return
 	compile_time := time.tick_since(compile_started)
 
 	// 2. Assemble `processor.asm` and `memory.asm -DWITHOUT_VECTOR_REGISTERS` (identical to modules.odin).
@@ -765,9 +771,9 @@ formula_kernel_build :: proc(
 	for source in assembly {
 		name := source[strings.last_index(source, "/") + 1:]
 		if source == RUNTIME_MEMORY {
-			foundation.run({"nasm", "-f", "elf64", "-DWITHOUT_VECTOR_REGISTERS", "-o", foundation.join(FORMULA_KERNEL_OBJECTS_FOLDER, "/", name, ".o"), source}) or_return
+			foundation.run({"nasm", "-f", "elf64", "-DWITHOUT_VECTOR_REGISTERS", "-o", foundation.join(objects_folder, "/", name, ".o"), source}) or_return
 		} else {
-			foundation.run({"nasm", "-f", "elf64", "-o", foundation.join(FORMULA_KERNEL_OBJECTS_FOLDER, "/", name, ".o"), source}) or_return
+			foundation.run({"nasm", "-f", "elf64", "-o", foundation.join(objects_folder, "/", name, ".o"), source}) or_return
 		}
 	}
 
@@ -777,17 +783,17 @@ formula_kernel_build :: proc(
 	for export in description.exports {
 		append(&export_names, export.name)
 	}
-	module_objects_link(FORMULA_KERNEL_FOLDER, FORMULA_KERNEL_OBJECTS_FOLDER, export_names[:], FORMULA_KERNEL_LINKED_FILE) or_return
+	module_objects_link(work_folder, objects_folder, export_names[:], linked_file) or_return
 
 	// 4. Enforce Modus's real vector-instruction proof on the Formula-linked kernel.
-	listing := kernel_listing(FORMULA_KERNEL_LINKED_FILE) or_return
+	listing := kernel_listing(linked_file) or_return
 	vec_check := vector_check_listing(listing)
 	if !kernel_has_no_vector_instruction(listing) {
 		return {}, false
 	}
 
 	// 5. Measure stack depth via `.stack_sizes` and `kernel_stack_measure`.
-	elf_bytes := foundation.read_file(FORMULA_KERNEL_LINKED_FILE) or_return
+	elf_bytes := foundation.read_file(linked_file) or_return
 	frames, frames_problem := kernel_stack_frames_read(elf_bytes)
 	if frames_problem != "" {
 		fmt.eprintfln("modustool: Formula kernel %s: cannot read .stack_sizes: %s", desc.name, frames_problem)
@@ -796,10 +802,10 @@ formula_kernel_build :: proc(
 	stack_measure := kernel_stack_measure(desc.name, listing, frames, formula_kernel_stack_rules)
 	if len(stack_measure.lines) > 0 {
 		text := strings.join(stack_measure.lines[:], "\n", context.temp_allocator)
-		_ = os.write_entire_file(FORMULA_KERNEL_STACK_MEASURE_FILE, text)
+		_ = os.write_entire_file(stack_measure_file, text)
 	} else if len(stack_measure.problems) > 0 {
 		text := strings.join(stack_measure.problems[:], "\n", context.temp_allocator)
-		_ = os.write_entire_file(FORMULA_KERNEL_STACK_MEASURE_FILE, text)
+		_ = os.write_entire_file(stack_measure_file, text)
 	}
 
 	// 6. Convert linked ELF -> `kernel.module` using Modus's existing `convert`.
@@ -829,8 +835,8 @@ formula_kernel_build :: proc(
 		fmt.eprintfln("modustool: Formula kernel %s failed module.validate: %v", desc.name, validation_error)
 		return {}, false
 	}
-	if err := os.write_entire_file(FORMULA_KERNEL_OUTPUT_FILE, module_file); err != nil {
-		fmt.eprintfln("modustool: cannot write %s: %v", FORMULA_KERNEL_OUTPUT_FILE, err)
+	if err := os.write_entire_file(output_file, module_file); err != nil {
+		fmt.eprintfln("modustool: cannot write %s: %v", output_file, err)
 		return {}, false
 	}
 
@@ -849,8 +855,8 @@ formula_kernel_build :: proc(
 	}
 
 	return Formula_Kernel_Result{
-		module_path                 = FORMULA_KERNEL_OUTPUT_FILE,
-		linked_path                 = FORMULA_KERNEL_LINKED_FILE,
+		module_path                 = output_file,
+		linked_path                 = linked_file,
 		module_bytes                = slice.clone(module_file, allocator),
 		compile_time                = compile_time,
 		total_time                  = time.tick_since(total_started),
@@ -864,13 +870,22 @@ formula_kernel_build :: proc(
 }
 
 // formula_kernel_install builds the Formula kernel and installs it at
-// `foundation.module_path(desc.name)` for `modustool build --formula-kernel`.
+// `foundation.module_path(desc.name)` for `modustool build --formula-kernel`
+// and `modustool build --formula-all`.
 formula_kernel_install :: proc(toolchain: Formula_Toolchain, desc: foundation.Module_Description, release := false) -> (result: Formula_Kernel_Result, ok: bool) {
 	result = formula_kernel_build(toolchain, desc, release) or_return
+	module_folder := foundation.join(foundation.module_build_folder, "/", desc.name)
+	foundation.make_folder(module_folder) or_return
 	if err := os.write_entire_file(foundation.module_path(desc.name), result.module_bytes); err != nil {
 		fmt.eprintfln("modustool: cannot install Formula kernel %s: %v", foundation.module_path(desc.name), err)
 		return {}, false
 	}
+	if debug_information {
+		formula_module_debug_object_write(desc.name, result.module_bytes, nil) or_return
+	}
+	_ = os.remove(module_compile_record_path(desc.name))
+	_ = os.remove(module_convert_record_path(desc.name))
+	_ = module_reached_facts_write(desc.name, nil)
 	return result, true
 }
 

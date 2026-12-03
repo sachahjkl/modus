@@ -413,10 +413,12 @@ formula_translate_command :: proc(translate_binary, modus_root, output_folder: s
 
 // formula_boot_compile_command gives the exact Formula compiler command that
 // compiles `src/boot` (translated into `FORMULA_MODUS_TREE_FOLDER`) and writes
-// `BOOTX64.EFI` into `boot_volume_folder(volume)` using `formula:pe`.
-formula_boot_compile_command :: proc(toolchain: Formula_Toolchain, volume: Boot_Volume, release := true) -> []string {
+// `BOOTX64.EFI` into `out_folder` (or `boot_volume_folder(volume)` when empty)
+// using `formula:pe`.
+formula_boot_compile_command :: proc(toolchain: Formula_Toolchain, volume: Boot_Volume, release := true, out_folder: string = "") -> []string {
 	command := make([dynamic]string, context.temp_allocator)
 	to_root := foundation.path_from_folder_to_root(FORMULA_MODUS_TREE_FOLDER + "/boot")
+	target_out := out_folder != "" ? out_folder : boot_volume_folder(volume)
 	append(&command, toolchain.compiler_path)
 	if release {
 		append(&command, "--release")
@@ -434,7 +436,7 @@ formula_boot_compile_command :: proc(toolchain: Formula_Toolchain, volume: Boot_
 		"--define", foundation.join("KERNEL_MODULE=", to_root, boot_volume_kernel_module_path(volume)),
 		"--define", foundation.join("BOOT_IMAGE=", to_root, signed_image_path(volume.path)),
 		"--define", foundation.join("SYSTEM_KEY=", to_root, boot_volume_system_key_path(volume)),
-		"--out", boot_volume_folder(volume),
+		"--out", target_out,
 		"build", FORMULA_BOOT_BUILD_FILE,
 	)
 	return command[:]

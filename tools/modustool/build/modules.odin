@@ -1249,20 +1249,25 @@ build_system :: proc(needed_volumes: []string, filter_modules := false, extra_mo
 Build_Command_Options :: struct {
 	whole:                bool,
 	optimization:         Optimization_Mode,
+	formula_all:          bool,   // Build BOOTX64.EFI, kernel.module, and all real Modus modules with Formula.
 	formula_boot:         bool,   // Build BOOTX64.EFI with Formula instead of Odin, NASM, and lld-link.
 	formula_kernel:       bool,   // Build kernel.module with Formula (--no-simd) instead of Odin and LLVM.
+	formula_modules:      bool,   // Build real Modus modules with Formula instead of Odin and LLVM.
 	formula_modules_spec: string, // Comma-separated real Modus modules compiled with Formula ("" = none).
 	cache_folder:         string, // "": use MODUS_BUILD_CACHE if set (except in whole builds).
 	volume_path:          string, // "": every boot volume.
 	host_processes:       int,    // 0: default (processor count).
 }
 
-BUILD_COMMAND_USAGE :: "build [whole] [--fast] [--formula-boot] [--formula-kernel] [--formula-modules[=<list>]] [--cache <dir>] [volume_name] [host_processes]"
+BUILD_COMMAND_USAGE :: "build [whole] [--fast] [--formula-all] [--formula-boot] [--formula-kernel] [--formula-modules[=<list>]] [--cache <dir>] [volume_name] [host_processes]"
 
 // build_arguments_parse parses the arguments of `modustool build`. It refuses
 // duplicate options, unknown flags, non-positive process counts, unknown
 // volume names, and `--cache` combined with `whole` before any build starts.
 build_arguments_parse :: proc(args: []string) -> (options: Build_Command_Options, problem: string) {
+	has_formula_all := false
+	has_formula_boot := false
+	has_formula_kernel := false
 	has_formula_modules := false
 	for index := 0; index < len(args); index += 1 {
 		argument := args[index]
@@ -1277,15 +1282,22 @@ build_arguments_parse :: proc(args: []string) -> (options: Build_Command_Options
 				return {}, "build: `--fast` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
 			}
 			options.optimization = .None
+		case argument == BUILD_FORMULA_ALL_FLAG:
+			if has_formula_all {
+				return {}, "build: `--formula-all` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
+			}
+			has_formula_all = true
 		case argument == BUILD_FORMULA_BOOT_FLAG:
-			if options.formula_boot {
+			if has_formula_boot {
 				return {}, "build: `--formula-boot` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
 			}
+			has_formula_boot = true
 			options.formula_boot = true
 		case argument == BUILD_FORMULA_KERNEL_FLAG:
-			if options.formula_kernel {
+			if has_formula_kernel {
 				return {}, "build: `--formula-kernel` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
 			}
+			has_formula_kernel = true
 			options.formula_kernel = true
 		case argument == BUILD_FORMULA_MODULES_FLAG || strings.has_prefix(argument, BUILD_FORMULA_MODULES_PREFIX):
 			if has_formula_modules {
@@ -1295,6 +1307,7 @@ build_arguments_parse :: proc(args: []string) -> (options: Build_Command_Options
 			if parse_problem != "" {
 				return {}, parse_problem
 			}
+			options.formula_modules = true
 			options.formula_modules_spec = strings.join(selected, ",", context.temp_allocator)
 			has_formula_modules = true
 		case argument == BUILD_CACHE_FLAG:
@@ -1326,6 +1339,15 @@ build_arguments_parse :: proc(args: []string) -> (options: Build_Command_Options
 				return {}, "build: more than one boot volume is named; the form: `" + BUILD_COMMAND_USAGE + "`"
 			}
 			options.volume_path = path
+		}
+	}
+	if has_formula_all {
+		options.formula_all = true
+		options.formula_boot = true
+		options.formula_kernel = true
+		options.formula_modules = true
+		if !has_formula_modules {
+			options.formula_modules_spec = strings.join(formula_verified_module_names(), ",", context.temp_allocator)
 		}
 	}
 	if options.whole && options.cache_folder != "" {
