@@ -31,6 +31,7 @@ print_help :: proc() {
 	commands.out_str("  run <scenario|list>                  Inspect or launch headless QEMU/OVMF\n")
 	commands.out_str("  test [--filter=SUBSTR] [--jobs N] [--clean]\n")
 	commands.out_str("                                       Run all native *_test.fm unit tests in parallel\n")
+	commands.out_str("  site [--out=DIR]                     Generate the static Modus site (default: build/site)\n")
 	commands.out_str("  bench                                Run built-in speed, size, and boot benchmarks\n")
 }
 
@@ -86,6 +87,8 @@ main :: proc() -> int {
 		return commands.cmd_bench(&arena, opts)
 	case .Test:
 		return commands.cmd_test(&arena, opts)
+	case .Site:
+		return commands.cmd_site(&arena, opts)
 	case .Self_Test:
 		commands.out_str("modustool: run unit tests with `formula test tools/modustool/tests`\n")
 		return commands.EXIT_OK

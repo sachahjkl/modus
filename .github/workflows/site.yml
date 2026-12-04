@@ -23,10 +23,7 @@ jobs:
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
       - run: nix develop -c modustool check
       - run: nix develop -c modustool build --release
-      - name: Prepare static Pages bundle
-        run: |
-          mkdir -p build/site
-          cp README.md CHANGELOG.md ROADMAP.md build/site/
+      - run: nix develop -c modustool site
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: build/site

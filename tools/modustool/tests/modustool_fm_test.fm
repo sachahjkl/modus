@@ -1,0 +1,160 @@
+// Pure-Formula unit test suite for `modustool site` runnable via:
+//   modustool test --filter=modustool_fm
+//   formula test tools/modustool/tests
+// Verifies CLI parsing for `site [--out=<dir>]`, Markdown-to-HTML rendering,
+// full static site generation (index, docs, modules, changelog, roadmap,
+// style.css, search-index.json, assets), and zero broken relative links.
+module modustool_fm_test
+
+import "../commands"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "formula:testing"
+
+// run: run_site_tests() == 0
+
+test_site_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// Default `site` command.
+	a0 := [1]string{"site"}
+	o0 := commands.parse_cli_args(arena, a0[:])
+	testing.expect_value(t, o0.command, .Site)
+	testing.expect_value(t, o0.out_dir, "")
+	testing.expect_value(t, o0.error_message, "")
+
+	// `--out=DIR` form.
+	a1 := [2]string{"site", "--out=/tmp/custom_site"}
+	o1 := commands.parse_cli_args(arena, a1[:])
+	testing.expect_value(t, o1.command, .Site)
+	testing.expect_value(t, o1.out_dir, "/tmp/custom_site")
+	testing.expect_value(t, o1.error_message, "")
+
+	// `--out DIR` and `-o DIR` forms.
+	a2 := [3]string{"site", "--out", "build/preview"}
+	o2 := commands.parse_cli_args(arena, a2[:])
+	testing.expect_value(t, o2.command, .Site)
+	testing.expect_value(t, o2.out_dir, "build/preview")
+	testing.expect_value(t, o2.error_message, "")
+
+	a3 := [3]string{"site", "-o", "build/short"}
+	o3 := commands.parse_cli_args(arena, a3[:])
+	testing.expect_value(t, o3.command, .Site)
+	testing.expect_value(t, o3.out_dir, "build/short")
+	testing.expect_value(t, o3.error_message, "")
+
+	// Refusals: missing `--out` value and empty `--out=`.
+	b0 := [2]string{"site", "--out"}
+	ob0 := commands.parse_cli_args(arena, b0[:])
+	testing.expect(t, len(ob0.error_message) > 0)
+
+	b1 := [2]string{"site", "--out="}
+	ob1 := commands.parse_cli_args(arena, b1[:])
+	testing.expect(t, len(ob1.error_message) > 0)
+}
+
+test_site_markdown_renderer :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	md := "# System Overview\n\nA **pure** *Formula* guide with `code` and [link](https://modus.systems/).\n\n## Table Check\n\n| Name | Role |\n|---|---|\n| `modulus` | Kernel |\n\n```fm\nif a < b && c > 0 {}\n```\n\n- First item\n- Second item\n\n> Quoted note.\n"
+	html := commands.render_markdown_to_html(nil, arena, md, "docs", "../")
+	testing.expect(t, strings.contains(html, "<h1 id=\"system-overview\">System Overview</h1>"))
+	testing.expect(t, strings.contains(html, "<strong>pure</strong>"))
+	testing.expect(t, strings.contains(html, "<em>Formula</em>"))
+	testing.expect(t, strings.contains(html, "<code>code</code>"))
+	testing.expect(t, strings.contains(html, "<a href=\"https://modus.systems/\">link</a>"))
+	testing.expect(t, strings.contains(html, "<h2 id=\"table-check\">Table Check</h2>"))
+	testing.expect(t, strings.contains(html, "<table><thead><tr><th>Name</th><th>Role</th></tr></thead>"))
+	testing.expect(t, strings.contains(html, "<pre><code class=\"language-fm\">if a &lt; b &amp;&amp; c &gt; 0 {}\n</code></pre>"))
+	testing.expect(t, strings.contains(html, "<ul>\n<li>First item</li>\n<li>Second item</li>\n</ul>"))
+	testing.expect(t, strings.contains(html, "<blockquote><p>Quoted note.</p></blockquote>"))
+}
+
+test_site_generation_and_zero_broken_links :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	out_dir :: "/tmp/modustool_fm_site_test_out"
+	_ = commands.remove_all(out_dir)
+	defer _ = commands.remove_all(out_dir)
+
+	stats, ok := commands.generate_site(arena, out_dir)
+	testing.expect(t, ok)
+	testing.expect(t, stats.module_count >= 190)
+	testing.expect(t, stats.page_count >= 195)
+	testing.expect_value(t, stats.broken_links, 0)
+	testing.expect(t, stats.links_checked >= 500)
+
+	// Verify required core pages and assets exist and are non-empty.
+	required_non_empty := [13]string{
+		out_dir + "/index.html",
+		out_dir + "/modules/index.html",
+		out_dir + "/modules/math/index.html",
+		out_dir + "/modules/root/index.html",
+		out_dir + "/docs/index.html",
+		out_dir + "/changelog/index.html",
+		out_dir + "/roadmap/index.html",
+		out_dir + "/404.html",
+		out_dir + "/style.css",
+		out_dir + "/search-index.json",
+		out_dir + "/search.js",
+		out_dir + "/assets/logo.svg",
+		out_dir + "/assets/favicon.svg",
+	}
+	for req in required_non_empty {
+		testing.expect(t, commands.is_regular_file(req))
+		sz, sok := os.file_size(req)
+		testing.expect(t, sok && sz > 0)
+	}
+	testing.expect(t, commands.is_regular_file(out_dir + "/.nojekyll"))
+
+	// Verify index.html content and core navigation links.
+	idx_html, iok := commands.read_text_file(arena, out_dir + "/index.html")
+	testing.expect(t, iok)
+	testing.expect(t, strings.has_prefix(idx_html, "<!DOCTYPE html>"))
+	testing.expect(t, strings.contains(idx_html, "docs/index.html"))
+	testing.expect(t, strings.contains(idx_html, "modules/index.html"))
+	testing.expect(t, strings.contains(idx_html, "changelog/index.html"))
+	testing.expect(t, strings.contains(idx_html, "roadmap/index.html"))
+	testing.expect(t, strings.contains(idx_html, "style.css"))
+	testing.expect(t, strings.contains(idx_html, "assets/logo.svg"))
+
+	// Verify modules/index.html lists categories and modules.
+	mods_html, mok := commands.read_text_file(arena, out_dir + "/modules/index.html")
+	testing.expect(t, mok)
+	testing.expect(t, strings.contains(mods_html, "math/index.html"))
+	testing.expect(t, strings.contains(mods_html, "root/index.html"))
+	testing.expect(t, strings.contains(mods_html, "kernel/index.html"))
+
+	// Verify search-index.json structure and entries.
+	search_json, sjok := commands.read_text_file(arena, out_dir + "/search-index.json")
+	testing.expect(t, sjok)
+	trimmed_json := strings.trim_space(search_json)
+	testing.expect(t, strings.has_prefix(trimmed_json, "["))
+	testing.expect(t, strings.has_suffix(trimmed_json, "]"))
+	testing.expect(t, strings.contains(trimmed_json, "\"u\":\"index.html\""))
+	testing.expect(t, strings.contains(trimmed_json, "\"u\":\"modules/math/index.html\""))
+
+	// Re-run link verification directly on the output tree.
+	checked, broken := commands.verify_site_links(arena, out_dir)
+	testing.expect(t, checked >= 500)
+	testing.expect_value(t, len(broken), 0)
+
+	// Negative test: verify that injecting a broken relative link is caught.
+	testing.expect(t, commands.write_text_file(out_dir + "/broken_probe.html", "<a href=\"missing_target_page.html\">broken</a>"))
+	_, broken_after := commands.verify_site_links(arena, out_dir)
+	testing.expect_value(t, len(broken_after), 1)
+}
+
+run_site_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, arena: ^memory.Arena)) {
+	mark := memory.arena_mark(arena)
+	fn(t, arena)
+	memory.arena_reset(arena, mark)
+}
+
+run_site_tests :: proc() -> int {
+	slab, ok := os.memory_allocate(64 * 1024 * 1024)
+	if !ok do return -1
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	t: testing.T
+	run_site_one(&t, &arena, test_site_cli_parsing)
+	run_site_one(&t, &arena, test_site_markdown_renderer)
+	run_site_one(&t, &arena, test_site_generation_and_zero_broken_links)
+	return t.failed
+}

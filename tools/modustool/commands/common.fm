@@ -42,6 +42,7 @@ Cli_Command :: enum u8 {
 	Run,
 	Bench,
 	Test,
+	Site,
 	Self_Test,
 }
 
@@ -56,6 +57,8 @@ Cli_Options :: struct {
 	timeout_seconds: int,
 	module_filter:   string,
 	test_filter:     string,
+	out_dir:         string,
+	site_address:    string,
 	positional:      []string,
 	error_message:   string,
 }
@@ -408,6 +411,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		opts.command = .Bench
 	case "test":
 		opts.command = .Test
+	case "site":
+		opts.command = .Site
 	case "self-test":
 		opts.command = .Self_Test
 	case:
@@ -462,6 +467,29 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 			opts.test_filter = args[i]
 		} else if strings.has_prefix(arg, "--filter=") {
 			opts.test_filter = arg[len("--filter="):]
+		} else if arg == "--out" || arg == "-o" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--out` requires a directory path argument"
+				return opts
+			}
+			i += 1
+			opts.out_dir = args[i]
+		} else if strings.has_prefix(arg, "--out=") {
+			val := arg[len("--out="):]
+			if len(val) == 0 {
+				opts.error_message = "`--out=` requires a non-empty directory path"
+				return opts
+			}
+			opts.out_dir = val
+		} else if arg == "--address" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--address` requires a URL argument"
+				return opts
+			}
+			i += 1
+			opts.site_address = args[i]
+		} else if strings.has_prefix(arg, "--address=") {
+			opts.site_address = arg[len("--address="):]
 		} else if strings.has_prefix(arg, "--timeout=") {
 			parsed, ok := strings.parse_int(arg[len("--timeout="):])
 			if !ok || parsed <= 0 {

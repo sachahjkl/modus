@@ -655,7 +655,17 @@
       name = "modus-unit-tests";
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = lib.fileset.unions [./src ./resources ./tools/modustool ./flake.nix ./CHANGELOG.md ./ROADMAP.md ./changelog.d];
+        fileset = lib.fileset.unions [
+          ./src
+          ./resources
+          ./tools/modustool
+          ./flake.nix
+          ./README.md
+          ./CHANGELOG.md
+          ./ROADMAP.md
+          ./changelog.d
+          (lib.fileset.fileFilter (file: file.hasExt "md") ./docs)
+        ];
       };
       nativeBuildInputs = [formula modustoolBinary pkgs.nasm pkgs.llvmPackages.lld];
       buildPhase = ''
