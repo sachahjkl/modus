@@ -721,34 +721,36 @@
 
     # Pure-Formula unit test suite across src/modules, src/modulus, src/runtime,
     # src/library, and tools/modustool/tests.
-    unitTestsCheck = pkgs.stdenvNoCC.mkDerivation {
-      name = "modus-unit-tests";
-      src = lib.fileset.toSource {
-        root = ./.;
-        fileset = lib.fileset.unions [
-          ./src
-          ./resources
-          ./tools/modustool
-          ./flake.nix
-          ./README.md
-          ./CHANGELOG.md
-          ./ROADMAP.md
-          ./changelog.d
-          (lib.fileset.fileFilter (file: file.hasExt "md") ./docs)
-        ];
-      };
-      nativeBuildInputs = [formula modustoolBinary pkgs.nasm pkgs.llvmPackages.lld];
-      buildPhase = ''
-        export HOME=$TMPDIR
-        export FORMULA_BIN="${formula}/bin/formula"
-        export FORMULA_LIBRARY="${formula}/share/formula/library"
-        modustool test
-      '';
-      installPhase = ''
-        mkdir -p $out
-        touch $out/passed
-      '';
-    };
+    unitTestsCheck = pkgs.stdenvNoCC.mkDerivation ({
+        name = "modus-unit-tests";
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [
+            ./src
+            ./resources
+            ./tools/modustool
+            ./flake.nix
+            ./README.md
+            ./CHANGELOG.md
+            ./ROADMAP.md
+            ./changelog.d
+            (lib.fileset.fileFilter (file: file.hasExt "md") ./docs)
+          ];
+        };
+        nativeBuildInputs = [formula modustoolBinary pkgs.nasm pkgs.llvmPackages.lld];
+        buildPhase = ''
+          export HOME=$TMPDIR
+          export FORMULA_BIN="${formula}/bin/formula"
+          export FORMULA_LIBRARY="${formula}/share/formula/library"
+          modustool test
+        '';
+        installPhase = ''
+          mkdir -p $out
+          touch $out/passed
+        '';
+      }
+      // scriptFontSources
+      // vectorFontSources);
 
     # Pure-Formula full OS build check: kernel.module (0 SIMD), all 187+ modules,
     # signed build/boot.image, BOOTX64.EFI, and UEFI FAT32 build/boot_volume.img.
