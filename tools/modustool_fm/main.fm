@@ -1,0 +1,83 @@
+// Pure-Formula `modustool_fm` CLI entry point (zero Odin, zero libc).
+module main
+
+import "commands"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+
+MAIN_ARENA_BYTES :: 128 * 1024 * 1024
+
+print_help :: proc() {
+	commands.out_str("modustool_fm ")
+	commands.out_str(commands.MODUSTOOL_FM_VERSION)
+	commands.out_str(" - pure-Formula automation and OS builder for modus\n\n")
+	commands.out_str("Usage:\n")
+	commands.out_str("  modustool_fm <command> [options] [arguments]\n\n")
+	commands.out_str("Commands:\n")
+	commands.out_str("  help                                 Show this help message\n")
+	commands.out_str("  version                              Show modustool_fm and system release version\n")
+	commands.out_str("  check [changelog|roadmap|source_paths|catalog|static]\n")
+	commands.out_str("                                       Run static repository checks (default: static)\n")
+	commands.out_str("  build [--release|--debug] [--formula-all] [--clean] [--jobs N] [--modules=a,b]\n")
+	commands.out_str("                                       Build kernel.module, BOOTX64.EFI, and modules\n")
+	commands.out_str("  boot [--release|--debug] [--clean]   Build Formula BOOTX64.EFI via formula:pe\n")
+	commands.out_str("  kernel [--release|--debug] [--clean] Build Formula kernel.module + 0-SIMD proof\n")
+	commands.out_str("  modules [--release|--debug] [--jobs N] [--modules=a,b]\n")
+	commands.out_str("                                       Parallel Formula build of src/modules/\n")
+	commands.out_str("  run <scenario|list>                  Inspect or launch QEMU/OVMF scenario\n")
+	commands.out_str("  bench                                Run built-in speed & size benchmarks\n")
+}
+
+main :: proc() -> int {
+	slab, alloc_ok := os.memory_allocate(MAIN_ARENA_BYTES)
+	if !alloc_ok {
+		commands.err_str("modustool_fm: cannot allocate working arena\n")
+		return commands.EXIT_FAILURE
+	}
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	args, args_ok := os.command_line_arguments(&arena)
+	cli_args: []string
+	if args_ok && len(args) > 1 {
+		cli_args = args[1:]
+	}
+
+	opts := commands.parse_cli_args(&arena, cli_args)
+	if len(opts.error_message) > 0 {
+		a := [1]format.Value{format.value(opts.error_message)}
+		commands.err_fmt(&arena, "modustool_fm: {}\nRun `modustool_fm help` for usage.\n", a[:])
+		return commands.EXIT_USAGE
+	}
+
+	switch opts.command {
+	case .None, .Help:
+		print_help()
+		return commands.EXIT_OK
+	case .Version:
+		rel, rok := commands.read_release_number_source(&arena)
+		if !rok do rel = "unknown"
+		a := [2]format.Value{format.value(commands.MODUSTOOL_FM_VERSION), format.value(rel)}
+		commands.out_fmt(&arena, "modustool_fm {} (modus {})\n", a[:])
+		return commands.EXIT_OK
+	case .Check:
+		return commands.cmd_check(&arena, opts)
+	case .Build:
+		return commands.cmd_build(&arena, opts)
+	case .Boot:
+		return commands.cmd_boot(&arena, opts)
+	case .Kernel:
+		return commands.cmd_kernel(&arena, opts)
+	case .Modules:
+		return commands.cmd_modules(&arena, opts)
+	case .Run:
+		return commands.cmd_run(&arena, opts)
+	case .Bench:
+		return commands.cmd_bench(&arena, opts)
+	case .Self_Test:
+		commands.out_str("modustool_fm: run unit tests with `formula test tools/modustool_fm/tests`\n")
+		return commands.EXIT_OK
+	}
+	return commands.EXIT_USAGE
+}

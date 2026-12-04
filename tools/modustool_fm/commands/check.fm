@@ -1,0 +1,1449 @@
+// Static repository validators for `modustool_fm check`:
+//   - `changelog`: validates `CHANGELOG.md`, `changelog.d/` fragments, and `RELEASE_NUMBER`.
+//   - `roadmap`: validates `ROADMAP.md`, design links, and changelog cross-checks.
+//   - `source_paths`: validates source path code spans in docs & `src/md/`, plus `.fm`/`.odin` inventory.
+//   - `static` (or default): runs all validators + `module.lex` catalog & level check.
+module commands
+
+import "formula:collections"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+
+CHANGELOG_FILE           :: "CHANGELOG.md"
+FRAGMENT_FOLDER          :: "changelog.d"
+FRAGMENT_GUIDE           :: "README.md"
+RELEASE_NUMBER_FILE      :: "src/library/modus/contract/release/release.odin"
+RELEASE_LINK_PREFIX      :: "https://github.com/sachahjkl/modus/releases/tag/v"
+FRAGMENT_SUBJECT_MAX     :: 48
+FRAGMENT_TIME_LEN        :: 16
+ROADMAP_FILE             :: "ROADMAP.md"
+ROADMAP_SUMMARY_MAX      :: 80
+ROADMAP_INTENT_PREFIX    :: "src/md/"
+ROADMAP_DESIGN_START     :: " [Design]("
+
+Release_Number :: struct {
+	major: int,
+	minor: int,
+	patch: int,
+}
+
+Changelog_Fragment :: struct {
+	file_name:  string,
+	type_index: int,
+	joined:     string,
+}
+
+Changelog_Release_Info :: struct {
+	number:      Release_Number,
+	date:        string,
+	time_of_day: string,
+	line:        int,
+	entry_count: int,
+	leads:       []string,
+	entries:     []string,
+}
+
+Changelog_Parse_Result :: struct {
+	releases: []Changelog_Release_Info,
+	problems: []string,
+}
+
+Roadmap_Section :: enum u8 {
+	Now   = 0,
+	Next  = 1,
+	Later = 2,
+	Maybe = 3,
+}
+
+Roadmap_Entry :: struct {
+	section: Roadmap_Section,
+	summary: string,
+	text:    string,
+	design:  string,
+	line:    int,
+}
+
+Roadmap_Parse_Result :: struct {
+	entries:  []Roadmap_Entry,
+	problems: []string,
+}
+
+Source_Inventory :: struct {
+	src_fm:       int,
+	src_odin:     int,
+	src_asm:      int,
+	src_lex:      int,
+	tools_fm:     int,
+	tools_odin:   int,
+	fm_folders:   int,
+	odin_folders: int,
+}
+
+// ============================================================================
+// Shared parsing utilities for changelog & roadmap
+// ============================================================================
+
+@(private)
+digits_value :: proc "contextless" (text: string) -> int {
+	if len(text) == 0 do return -1
+	val := 0
+	for ch in transmute([]u8)text {
+		if ch < '0' || ch > '9' do return -1
+		val = val * 10 + int(ch - '0')
+	}
+	return val
+}
+
+@(private)
+date_valid :: proc "contextless" (year: int, month: int, day: int) -> bool {
+	if year < 2000 || year > 2999 || month < 1 || month > 12 || day < 1 do return false
+	days := [12]int{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
+	if year % 4 == 0 && (year % 100 != 0 || year % 400 == 0) {
+		days[1] = 29
+	}
+	return day <= days[month - 1]
+}
+
+@(private)
+date_text_valid :: proc "contextless" (text: string) -> bool {
+	if len(text) != 10 || text[4] != '-' || text[7] != '-' do return false
+	return date_valid(digits_value(text[0:4]), digits_value(text[5:7]), digits_value(text[8:10]))
+}
+
+@(private)
+time_of_day_valid :: proc "contextless" (text: string) -> bool {
+	if len(text) != 5 || text[2] != ':' do return false
+	h := digits_value(text[0:2])
+	m := digits_value(text[3:5])
+	return h >= 0 && h <= 23 && m >= 0 && m <= 59
+}
+
+change_type_index :: proc "contextless" (name: string) -> int {
+	switch name {
+	case "Added":      return 0
+	case "Changed":    return 1
+	case "Deprecated": return 2
+	case "Removed":    return 3
+	case "Fixed":      return 4
+	case "Security":   return 5
+	}
+	return -1
+}
+
+release_number_parse :: proc "contextless" (text: string) -> (num: Release_Number, ok: bool) {
+	d1 := strings.index_byte(text, '.')
+	if d1 <= 0 do return {}, false
+	rest := text[d1 + 1:]
+	d2 := strings.index_byte(rest, '.')
+	if d2 <= 0 do return {}, false
+	p0 := text[:d1]
+	p1 := rest[:d2]
+	p2 := rest[d2 + 1:]
+	if strings.index_byte(p2, '.') >= 0 do return {}, false
+
+	parts := [3]string{p0, p1, p2}
+	vals: [3]int
+	for idx in 0 ..< 3 {
+		p := parts[idx]
+		if len(p) == 0 || len(p) > 6 || (len(p) > 1 && p[0] == '0') do return {}, false
+		v := digits_value(p)
+		if v < 0 do return {}, false
+		vals[idx] = v
+	}
+	return Release_Number{major = vals[0], minor = vals[1], patch = vals[2]}, true
+}
+
+release_number_less :: proc "contextless" (a: Release_Number, b: Release_Number) -> bool {
+	if a.major != b.major do return a.major < b.major
+	if a.minor != b.minor do return a.minor < b.minor
+	return a.patch < b.patch
+}
+
+release_number_text :: proc(arena: ^memory.Arena, num: Release_Number) -> string {
+	args := [3]format.Value{format.value(num.major), format.value(num.minor), format.value(num.patch)}
+	s, ok := format.format_arena(arena, "{}.{}.{}", args[:])
+	if !ok do return "0.0.0"
+	return s
+}
+
+changelog_entry_lead :: proc "contextless" (text: string) -> string {
+	if !strings.has_prefix(text, "**") do return ""
+	end := strings.index_string(text[2:], "**")
+	if end < 0 do return ""
+	return text[2 : 2 + end]
+}
+
+// ============================================================================
+// Changelog fragment & CHANGELOG.md validation
+// ============================================================================
+
+fragment_name_problem :: proc(arena: ^memory.Arena, file_name: string) -> string {
+	expected :: "fragment name must be <yyyymmdd-hhmmss>-<subject>.md"
+	if !strings.has_suffix(file_name, ".md") || len(file_name) <= FRAGMENT_TIME_LEN + 3 {
+		return expected
+	}
+	stamp := file_name[:FRAGMENT_TIME_LEN]
+	if stamp[8] != '-' || stamp[15] != '-' do return expected
+	if !date_valid(digits_value(stamp[0:4]), digits_value(stamp[4:6]), digits_value(stamp[6:8])) {
+		return "fragment filename has an invalid calendar date"
+	}
+	h := digits_value(stamp[9:11])
+	m := digits_value(stamp[11:13])
+	s := digits_value(stamp[13:15])
+	if h < 0 || h > 23 || m < 0 || m > 59 || s < 0 || s > 59 {
+		return "fragment filename has an invalid time of day"
+	}
+	subject := file_name[FRAGMENT_TIME_LEN : len(file_name) - 3]
+	if len(subject) == 0 do return "fragment subject is empty"
+	if len(subject) > FRAGMENT_SUBJECT_MAX {
+		args := [2]format.Value{format.value(len(subject)), format.value(FRAGMENT_SUBJECT_MAX)}
+		if msg, ok := format.format_arena(arena, "fragment subject is {} bytes (max {})", args[:]); ok do return msg
+		return "fragment subject is too long"
+	}
+	for ch in transmute([]u8)subject {
+		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-') {
+			return "fragment subject may only contain lowercase ASCII letters, digits, and '-'"
+		}
+	}
+	if subject[0] == '-' || subject[len(subject) - 1] == '-' || strings.contains(subject, "--") {
+		return "fragment subject cannot start/end with '-' or contain '--'"
+	}
+	return ""
+}
+
+@(private)
+entry_line_problem :: proc "contextless" (line: string) -> string {
+	if contains_any_byte(line, "\t\r") do return "line contains a tab or carriage return"
+	if strings.has_prefix(line, "#") do return "line cannot be a heading"
+	if strings.has_prefix(line, "- ") || strings.has_prefix(line, "* ") do return "fragment line cannot start with '- ' or '* '"
+	if strings.has_prefix(line, " ") do return "line cannot start with a space"
+	if strings.has_suffix(line, " ") do return "line cannot end with a space"
+	return ""
+}
+
+// Validates a single changelog fragment file and returns its parsed record + any problems.
+parse_changelog_fragment :: proc(arena: ^memory.Arena, file_name: string, content: string) -> (frag: Changelog_Fragment, problems: []string) {
+	probs := collections.array_make(arena, string)
+	frag.file_name = file_name
+	frag.type_index = -1
+
+	if name_err := fragment_name_problem(arena, file_name); len(name_err) > 0 {
+		args := [2]format.Value{format.value(file_name), format.value(name_err)}
+		if msg, ok := format.format_arena(arena, "changelog.d/{}: {}", args[:]); ok {
+			_ = collections.array_append(&probs, msg)
+		}
+	}
+
+	lines, split_ok := strings.split_byte(arena, content, '\n')
+	if !split_ok {
+		_ = collections.array_append(&probs, "failed to split fragment lines")
+		return frag, collections.array_slice(&probs)
+	}
+	if len(lines) > 0 && len(lines[len(lines) - 1]) == 0 {
+		lines = lines[:len(lines) - 1]
+	}
+
+	if len(lines) == 0 || !strings.has_prefix(lines[0], "type: ") {
+		args := [1]format.Value{format.value(file_name)}
+		if msg, ok := format.format_arena(arena, "changelog.d/{}, line 1: expected `type: <type>`", args[:]); ok {
+			_ = collections.array_append(&probs, msg)
+		}
+		return frag, collections.array_slice(&probs)
+	}
+	type_name := lines[0][6:]
+	frag.type_index = change_type_index(type_name)
+	if frag.type_index < 0 {
+		args := [2]format.Value{format.value(file_name), format.value(type_name)}
+		if msg, ok := format.format_arena(arena, "changelog.d/{}, line 1: unknown type `{}`", args[:]); ok {
+			_ = collections.array_append(&probs, msg)
+		}
+	}
+	if len(lines) < 2 || len(lines[1]) != 0 {
+		args := [1]format.Value{format.value(file_name)}
+		if msg, ok := format.format_arena(arena, "changelog.d/{}, line 2: expected empty line after type", args[:]); ok {
+			_ = collections.array_append(&probs, msg)
+		}
+		return frag, collections.array_slice(&probs)
+	}
+	body := lines[2:]
+	if len(body) == 0 || len(strings.trim_space(body[0])) == 0 {
+		args := [1]format.Value{format.value(file_name)}
+		if msg, ok := format.format_arena(arena, "changelog.d/{}, line 3: entry text is empty", args[:]); ok {
+			_ = collections.array_append(&probs, msg)
+		}
+		return frag, collections.array_slice(&probs)
+	}
+
+	joined := strings.builder_make(arena)
+	for i in 0 ..< len(body) {
+		line := body[i]
+		if len(line) == 0 {
+			args := [2]format.Value{format.value(file_name), format.value(i + 3)}
+			if msg, ok := format.format_arena(arena, "changelog.d/{}, line {}: empty line inside fragment entry", args[:]); ok {
+				_ = collections.array_append(&probs, msg)
+			}
+			continue
+		}
+		if lp := entry_line_problem(line); len(lp) > 0 {
+			args := [3]format.Value{format.value(file_name), format.value(i + 3), format.value(lp)}
+			if msg, ok := format.format_arena(arena, "changelog.d/{}, line {}: {}", args[:]); ok {
+				_ = collections.array_append(&probs, msg)
+			}
+		}
+		if joined.length > 0 do _ = strings.builder_append_byte(&joined, ' ')
+		_ = strings.builder_append_string(&joined, strings.trim_space(line))
+	}
+	frag.joined = strings.builder_to_string(&joined)
+	return frag, collections.array_slice(&probs)
+}
+
+@(private)
+parse_release_heading :: proc "contextless" (line: string) -> (num: Release_Number, date: string, tod: string, ok: bool) {
+	if !strings.has_prefix(line, "## [") do return {}, "", "", false
+	rest := line[4:]
+	end := strings.index_string(rest, "] - ")
+	if end < 0 do return {}, "", "", false
+	parsed, num_ok := release_number_parse(rest[:end])
+	if !num_ok do return {}, "", "", false
+	moment := rest[end + 4:]
+	if len(moment) == 10 {
+		if !date_text_valid(moment) do return {}, "", "", false
+		return parsed, moment, "", true
+	}
+	if len(moment) == 16 {
+		if moment[10] != ' ' do return {}, "", "", false
+		day := moment[:10]
+		clock := moment[11:16]
+		if !date_text_valid(day) || !time_of_day_valid(clock) do return {}, "", "", false
+		return parsed, day, clock, true
+	}
+	return {}, "", "", false
+}
+
+@(private)
+release_moment_after :: proc(arena: ^memory.Arena, a: Changelog_Release_Info, b: Changelog_Release_Info) -> bool {
+	if len(a.time_of_day) == 0 || len(b.time_of_day) == 0 {
+		return memory.bytes_compare(transmute([]u8)a.date, transmute([]u8)b.date) > 0
+	}
+	cmp_date := memory.bytes_compare(transmute([]u8)a.date, transmute([]u8)b.date)
+	if cmp_date != 0 do return cmp_date > 0
+	return memory.bytes_compare(transmute([]u8)a.time_of_day, transmute([]u8)b.time_of_day) > 0
+}
+
+@(private)
+is_release_link_line :: proc "contextless" (line: string) -> bool {
+	return strings.has_prefix(line, "[") && strings.contains(line, "]: ")
+}
+
+// Validates the complete structure of `CHANGELOG.md`.
+parse_changelog :: proc(arena: ^memory.Arena, content: string) -> Changelog_Parse_Result {
+	probs := collections.array_make(arena, string)
+	releases := collections.array_make(arena, Changelog_Release_Info)
+	links := collections.array_make(arena, string)
+	link_lines := collections.array_make(arena, int)
+
+	add_at :: proc(arena: ^memory.Arena, probs: ^collections.Dynamic_Array(string), line_no: int, msg: string) {
+		args := [2]format.Value{format.value(line_no), format.value(msg)}
+		if text, ok := format.format_arena(arena, "CHANGELOG.md, line {}: {}", args[:]); ok {
+			_ = collections.array_append(probs, text)
+		}
+	}
+
+	if !strings.has_suffix(content, "\n") || strings.has_suffix(content, "\n\n") {
+		_ = collections.array_append(&probs, "CHANGELOG.md: file must end with a single line feed")
+	}
+
+	trimmed_content := trim_right_bytes(content, "\n")
+	lines, split_ok := strings.split_byte(arena, trimmed_content, '\n')
+	if !split_ok || len(lines) == 0 || lines[0] != "# Changelog" {
+		add_at(arena, &probs, 1, "expected title `# Changelog`")
+		return Changelog_Parse_Result{problems = collections.array_slice(&probs)}
+	}
+
+	Prev_Kind :: enum u8 { Title, Preamble, Empty, Release_Heading, Type_Heading, Entry, Link }
+	prev := Prev_Kind.Title
+	type_index := -1
+	type_has_entry := true
+	type_heading_line := 0
+
+	cur_entries := collections.array_make(arena, string)
+	cur_leads := collections.array_make(arena, string)
+	cur_entry_builder := strings.builder_make(arena)
+	in_entry := false
+
+	flush_entry :: proc(
+		arena: ^memory.Arena,
+		cur_entry_builder: ^strings.String_Builder,
+		in_entry: ^bool,
+		cur_entries: ^collections.Dynamic_Array(string),
+		cur_leads: ^collections.Dynamic_Array(string),
+	) {
+		if !in_entry^ do return
+		s, ok := memory.arena_clone_string(arena, strings.builder_to_string(cur_entry_builder))
+		if ok {
+			_ = collections.array_append(cur_entries, s)
+			if lead := changelog_entry_lead(s); len(lead) > 0 {
+				_ = collections.array_append(cur_leads, lead)
+			}
+		}
+		strings.builder_clear(cur_entry_builder)
+		in_entry^ = false
+	}
+
+	flush_release :: proc(
+		arena: ^memory.Arena,
+		releases: ^collections.Dynamic_Array(Changelog_Release_Info),
+		cur_entries: ^collections.Dynamic_Array(string),
+		cur_leads: ^collections.Dynamic_Array(string),
+		probs: ^collections.Dynamic_Array(string),
+	) {
+		if releases.count == 0 do return
+		last := &releases.data[releases.count - 1]
+		es := collections.array_slice(cur_entries)
+		ls := collections.array_slice(cur_leads)
+		if len(es) > 0 {
+			copied, ok := memory.arena_allocate_slice(arena, string, len(es))
+			if ok {
+				for k in 0 ..< len(es) do copied[k] = es[k]
+				last.entries = copied
+			}
+		}
+		if len(ls) > 0 {
+			copied, ok := memory.arena_allocate_slice(arena, string, len(ls))
+			if ok {
+				for k in 0 ..< len(ls) do copied[k] = ls[k]
+				last.leads = copied
+			}
+		}
+		last.entry_count = len(es)
+		collections.array_clear(cur_entries)
+		collections.array_clear(cur_leads)
+		if last.entry_count == 0 {
+			add_at(arena, probs, last.line, "release has no entries")
+		}
+	}
+
+	for idx in 1 ..< len(lines) {
+		line := lines[idx]
+		line_no := idx + 1
+		if len(line) > 0 && (contains_any_byte(line, "\t\r") || strings.has_suffix(line, " ")) {
+			add_at(arena, &probs, line_no, "line has a tab, carriage return, or trailing space")
+		}
+		if len(line) == 0 {
+			if prev == .Empty {
+				add_at(arena, &probs, line_no, "consecutive empty lines")
+			}
+			if prev == .Entry {
+				flush_entry(arena, &cur_entry_builder, &in_entry, &cur_entries, &cur_leads)
+			}
+			prev = .Empty
+			continue
+		}
+		if links.count > 0 {
+			if !is_release_link_line(line) {
+				add_at(arena, &probs, line_no, "expected release link `[<version>]: <url>`")
+				continue
+			}
+			if prev == .Empty {
+				add_at(arena, &probs, line_no, "empty line between release links")
+			}
+			_ = collections.array_append(&links, line)
+			_ = collections.array_append(&link_lines, line_no)
+			prev = .Link
+			continue
+		}
+		if releases.count > 0 && prev == .Empty && is_release_link_line(line) {
+			_ = collections.array_append(&links, line)
+			_ = collections.array_append(&link_lines, line_no)
+			prev = .Link
+			continue
+		}
+		if strings.has_prefix(line, "#") {
+			if prev != .Empty {
+				add_at(arena, &probs, line_no, "expected empty line before heading")
+			}
+			if strings.has_prefix(line, "## ") {
+				if !type_has_entry {
+					add_at(arena, &probs, type_heading_line, "change-type section has no entry")
+				}
+				flush_release(arena, &releases, &cur_entries, &cur_leads, &probs)
+				rnum, rdate, rtod, h_ok := parse_release_heading(line)
+				rel := Changelog_Release_Info{number = rnum, date = rdate, time_of_day = rtod, line = line_no}
+				if !h_ok {
+					add_at(arena, &probs, line_no, "invalid release heading (expected `## [M.m.p] - yyyy-mm-dd hh:mm`)")
+				} else if releases.count > 0 {
+					newer := releases.data[releases.count - 1]
+					if !release_number_less(rnum, newer.number) {
+						add_at(arena, &probs, line_no, "release number must be strictly older than release above it")
+					}
+					if release_moment_after(arena, rel, newer) {
+						add_at(arena, &probs, line_no, "release timestamp is newer than release above it")
+					}
+				}
+				_ = collections.array_append(&releases, rel)
+				type_index = -1
+				type_has_entry = true
+				prev = .Release_Heading
+				continue
+			}
+			if strings.has_prefix(line, "### ") {
+				if releases.count == 0 {
+					add_at(arena, &probs, line_no, "change-type heading before first release heading")
+				}
+				if !type_has_entry {
+					add_at(arena, &probs, type_heading_line, "change-type section has no entry")
+				}
+				new_type := change_type_index(line[4:])
+				if new_type < 0 {
+					add_at(arena, &probs, line_no, "unknown change type heading")
+				} else if new_type <= type_index {
+					add_at(arena, &probs, line_no, "change types must follow order Added, Changed, Deprecated, Removed, Fixed, Security")
+				}
+				if new_type > type_index do type_index = new_type
+				type_has_entry = false
+				type_heading_line = line_no
+				prev = .Type_Heading
+				continue
+			}
+			add_at(arena, &probs, line_no, "expected level-2 release heading or level-3 change type heading")
+			prev = .Empty
+			continue
+		}
+		if releases.count == 0 {
+			prev = .Preamble
+			continue
+		}
+		if prev == .Release_Heading || prev == .Type_Heading {
+			add_at(arena, &probs, line_no, "expected empty line after heading")
+		}
+		if strings.has_prefix(line, "- ") {
+			if type_index < 0 {
+				add_at(arena, &probs, line_no, "entry before change-type heading")
+			}
+			if prev == .Entry {
+				flush_entry(arena, &cur_entry_builder, &in_entry, &cur_entries, &cur_leads)
+			}
+			if lp := entry_line_problem(line[2:]); len(lp) > 0 {
+				add_at(arena, &probs, line_no, lp)
+			}
+			_ = strings.builder_append_string(&cur_entry_builder, strings.trim_space(line[2:]))
+			in_entry = true
+			type_has_entry = true
+			prev = .Entry
+			continue
+		}
+		if strings.has_prefix(line, "  ") && prev == .Entry {
+			if lp := entry_line_problem(line[2:]); len(lp) > 0 {
+				add_at(arena, &probs, line_no, lp)
+			}
+			if cur_entry_builder.length > 0 do _ = strings.builder_append_byte(&cur_entry_builder, ' ')
+			_ = strings.builder_append_string(&cur_entry_builder, strings.trim_space(line[2:]))
+			continue
+		}
+		add_at(arena, &probs, line_no, "expected `- <text>` entry or two-space continuation line")
+		prev = .Entry
+	}
+
+	if prev == .Entry {
+		flush_entry(arena, &cur_entry_builder, &in_entry, &cur_entries, &cur_leads)
+	}
+	if !type_has_entry {
+		add_at(arena, &probs, type_heading_line, "change-type section has no entry")
+	}
+	flush_release(arena, &releases, &cur_entries, &cur_leads, &probs)
+
+	rel_slice := collections.array_slice(&releases)
+	link_slice := collections.array_slice(&links)
+	link_line_slice := collections.array_slice(&link_lines)
+
+	if len(rel_slice) > 0 && len(rel_slice[0].time_of_day) == 0 && len(rel_slice[0].date) > 0 {
+		add_at(arena, &probs, rel_slice[0].line, "newest release heading must include UTC time `hh:mm`")
+	}
+
+	// Verify release links at end of file match every release in order.
+	for i in 0 ..< len(rel_slice) {
+		ver := release_number_text(arena, rel_slice[i].number)
+		largs := [3]format.Value{format.value(ver), format.value(RELEASE_LINK_PREFIX), format.value(ver)}
+		expected, _ := format.format_arena(arena, "[{}]: {}{}", largs[:])
+		if i >= len(link_slice) {
+			add_at(arena, &probs, rel_slice[i].line, "release is missing its release link at end of CHANGELOG.md")
+		} else if link_slice[i] != expected {
+			add_at(arena, &probs, link_line_slice[i], "release link does not match release order/tag URL")
+		}
+	}
+	if len(link_slice) > len(rel_slice) {
+		for i in len(rel_slice) ..< len(link_slice) {
+			add_at(arena, &probs, link_line_slice[i], "extra release link with no matching release")
+		}
+	}
+
+	return Changelog_Parse_Result{
+		releases = rel_slice,
+		problems = collections.array_slice(&probs),
+	}
+}
+
+// Reads `RELEASE_NUMBER :: "<ver>"` from `src/library/modus/contract/release/release.odin`.
+read_release_number_source :: proc(arena: ^memory.Arena) -> (ver: string, ok: bool) {
+	text, read_ok := read_text_file(arena, RELEASE_NUMBER_FILE)
+	if !read_ok do return "", false
+	idx := strings.index_string(text, "RELEASE_NUMBER :: \"")
+	if idx < 0 do return "", false
+	rest := text[idx + len("RELEASE_NUMBER :: \""):]
+	end := strings.index_byte(rest, '"')
+	if end <= 0 do return "", false
+	return rest[:end], true
+}
+
+// ============================================================================
+// ROADMAP.md validation
+// ============================================================================
+
+@(private)
+is_ascii_letter :: proc "contextless" (ch: u8) -> bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+}
+
+@(private)
+is_ascii_digit :: proc "contextless" (ch: u8) -> bool {
+	return ch >= '0' && ch <= '9'
+}
+
+roadmap_date_in_text :: proc(arena: ^memory.Arena, text: string) -> string {
+	// Check yyyy-mm-dd.
+	for i := 0; i + 10 <= len(text); i += 1 {
+		w := text[i : i + 10]
+		if w[4] != '-' || w[7] != '-' do continue
+		all_digits := true
+		for p in 0 ..< 10 {
+			if p != 4 && p != 7 && !is_ascii_digit(w[p]) {
+				all_digits = false
+				break
+			}
+		}
+		if all_digits {
+			before := i > 0 && is_ascii_digit(text[i - 1])
+			after := i + 10 < len(text) && is_ascii_digit(text[i + 10])
+			if !before && !after do return w
+		}
+	}
+	lower, ok := strings.ascii_lower(arena, text)
+	if !ok do return ""
+	months := [12]string{"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"}
+	for month in months {
+		search := 0
+		for search < len(lower) {
+			found := strings.index_string(lower[search:], month)
+			if found < 0 do break
+			start := search + found
+			end := start + len(month)
+			search = end
+			if start > 0 && is_ascii_letter(lower[start - 1]) do continue
+			yr := end
+			if yr < len(lower) && lower[yr] == ',' do yr += 1
+			spaces := 0
+			for yr < len(lower) && lower[yr] == ' ' {
+				yr += 1
+				spaces += 1
+			}
+			if spaces == 0 || yr + 4 > len(lower) do continue
+			cent := lower[yr : yr + 2]
+			if cent != "19" && cent != "20" do continue
+			if !is_ascii_digit(lower[yr + 2]) || !is_ascii_digit(lower[yr + 3]) do continue
+			if yr + 4 < len(lower) && is_ascii_digit(lower[yr + 4]) do continue
+			return text[start : yr + 4]
+		}
+	}
+	return ""
+}
+
+roadmap_html_in_text :: proc "contextless" (text: string) -> bool {
+	in_code := false
+	for i in 0 ..< len(text) {
+		ch := text[i]
+		if ch == '`' {
+			in_code = !in_code
+			continue
+		}
+		if in_code || ch != '<' || i + 1 >= len(text) do continue
+		nxt := text[i + 1]
+		if is_ascii_letter(nxt) || nxt == '/' || nxt == '!' do return true
+	}
+	return false
+}
+
+roadmap_word_in_text :: proc(arena: ^memory.Arena, text: string, word: string) -> bool {
+	lower, ok := strings.ascii_lower(arena, text)
+	if !ok do return false
+	search := 0
+	for search < len(lower) {
+		found := strings.index_string(lower[search:], word)
+		if found < 0 do return false
+		start := search + found
+		end := start + len(word)
+		search = end
+		if start > 0 && is_ascii_letter(lower[start - 1]) do continue
+		if end < len(lower) && is_ascii_letter(lower[end]) do continue
+		return true
+	}
+	return false
+}
+
+roadmap_sentence_count :: proc "contextless" (text: string) -> (count: int, ends_whole: bool) {
+	in_code := false
+	for i in 0 ..< len(text) {
+		ch := text[i]
+		if ch == '`' {
+			in_code = !in_code
+			continue
+		}
+		if in_code || (ch != '.' && ch != '?' && ch != '!') do continue
+		if i + 1 == len(text) {
+			count += 1
+			ends_whole = true
+		} else if text[i + 1] == ' ' {
+			count += 1
+		}
+	}
+	return count, ends_whole
+}
+
+@(private)
+roadmap_metadata_line :: proc "contextless" (line: string) -> bool {
+	colon := strings.index_string(line, ": ")
+	if colon <= 0 do return false
+	for ch in transmute([]u8)(line[:colon]) {
+		if !((ch >= 'a' && ch <= 'z') || is_ascii_digit(ch) || ch == '_' || ch == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+@(private)
+roadmap_section_heading :: proc "contextless" (idx: int) -> string {
+	switch idx {
+	case 0: return "## Now"
+	case 1: return "## Next"
+	case 2: return "## Later"
+	case 3: return "## Maybe"
+	}
+	return ""
+}
+
+@(private)
+roadmap_text_problem :: proc(arena: ^memory.Arena, text: string) -> string {
+	if d := roadmap_date_in_text(arena, text); len(d) > 0 {
+		return "contains a date; roadmap gives no dates"
+	}
+	if roadmap_html_in_text(text) {
+		return "contains an HTML tag; roadmap is plain Markdown"
+	}
+	if roadmap_word_in_text(arena, text, "owner") {
+		return "contains the word `owner`; roadmap names no person or role"
+	}
+	return ""
+}
+
+// Validates `ROADMAP.md` structure, entries, unique summaries, and optional
+// design link existence (via `check_design_files`).
+parse_roadmap :: proc(arena: ^memory.Arena, content: string, check_design_files: bool) -> Roadmap_Parse_Result {
+	probs := collections.array_make(arena, string)
+	entries := collections.array_make(arena, Roadmap_Entry)
+
+	add_at :: proc(arena: ^memory.Arena, probs: ^collections.Dynamic_Array(string), line_no: int, msg: string) {
+		args := [2]format.Value{format.value(line_no), format.value(msg)}
+		if text, ok := format.format_arena(arena, "ROADMAP.md, line {}: {}", args[:]); ok {
+			_ = collections.array_append(probs, text)
+		}
+	}
+
+	if !strings.has_suffix(content, "\n") || strings.has_suffix(content, "\n\n") {
+		_ = collections.array_append(&probs, "ROADMAP.md: file must end with a single line feed")
+	}
+
+	lines, split_ok := strings.split_byte(arena, trim_right_bytes(content, "\n"), '\n')
+	if !split_ok || len(lines) == 0 || lines[0] != "# Roadmap" {
+		add_at(arena, &probs, 1, "expected `# Roadmap` on line 1 with no front matter")
+		return Roadmap_Parse_Result{problems = collections.array_slice(&probs)}
+	}
+
+	Prev_Kind :: enum u8 { Title, Preamble, Empty, Heading, Entry }
+	prev := Prev_Kind.Title
+	sections_seen := 0
+	cur_section := Roadmap_Section.Now
+	entry_line := 0
+	entry_builder := strings.builder_make(arena)
+	has_open_entry := false
+
+	finish_entry :: proc(
+		arena: ^memory.Arena,
+		entries: ^collections.Dynamic_Array(Roadmap_Entry),
+		entry_builder: ^strings.String_Builder,
+		has_open: ^bool,
+		sec: Roadmap_Section,
+		line_no: int,
+		probs: ^collections.Dynamic_Array(string),
+	) {
+		if !has_open^ do return
+		full_text, _ := memory.arena_clone_string(arena, strings.builder_to_string(entry_builder))
+		strings.builder_clear(entry_builder)
+		has_open^ = false
+
+		if tp := roadmap_text_problem(arena, full_text); len(tp) > 0 {
+			add_at(arena, probs, line_no, tp)
+		}
+		entry := Roadmap_Entry{section = sec, line = line_no}
+		if !strings.has_prefix(full_text, "**") {
+			add_at(arena, probs, line_no, "entry must start with bold summary `**<summary>.**`")
+			_ = collections.array_append(entries, entry)
+			return
+		}
+		bold_end := strings.index_string(full_text[2:], "**")
+		if bold_end < 0 {
+			add_at(arena, probs, line_no, "unclosed bold summary")
+			_ = collections.array_append(entries, entry)
+			return
+		}
+		bold := full_text[2 : 2 + bold_end]
+		rest := full_text[2 + bold_end + 2:]
+		if !strings.has_suffix(bold, ".") {
+			add_at(arena, probs, line_no, "bold summary must end with a period inside `**`")
+		}
+		entry.summary = strings.trim_suffix(bold, ".")
+		if len(entry.summary) == 0 {
+			add_at(arena, probs, line_no, "summary is empty")
+		} else if len(entry.summary) > ROADMAP_SUMMARY_MAX {
+			add_at(arena, probs, line_no, "summary exceeds 80 bytes")
+		} else if strings.trim_space(entry.summary) != entry.summary {
+			add_at(arena, probs, line_no, "summary starts or ends with whitespace")
+		} else if contains_any_byte(entry.summary, "*[]<>") {
+			add_at(arena, probs, line_no, "summary contains forbidden markup characters (* [ ] < >)")
+		}
+		if !strings.has_prefix(rest, " ") || len(strings.trim_space(rest)) == 0 {
+			add_at(arena, probs, line_no, "expected one or two sentences after bold summary")
+			_ = collections.array_append(entries, entry)
+			return
+		}
+		rest = rest[1:]
+		if link_start := last_index_string(rest, ROADMAP_DESIGN_START); link_start >= 0 {
+			if !strings.has_suffix(rest, ")") {
+				add_at(arena, probs, line_no, "design link must be the last element of the entry")
+			} else {
+				entry.design = rest[link_start + len(ROADMAP_DESIGN_START) : len(rest) - 1]
+				if !strings.has_prefix(entry.design, ROADMAP_INTENT_PREFIX) ||
+					!strings.has_suffix(entry.design, ".md") ||
+					strings.contains(entry.design, "..") ||
+					contains_any_byte(entry.design, " ()") {
+					add_at(arena, probs, line_no, "design link must name an intent file `src/md/<file>.md`")
+				}
+			}
+			rest = rest[:link_start]
+		}
+		entry.text = rest
+		if strings.contains(rest, "](") {
+			add_at(arena, probs, line_no, "unexpected inline link inside sentences (only trailing `[Design](src/md/...)` allowed)")
+		}
+		scount, ends_whole := roadmap_sentence_count(rest)
+		if !ends_whole {
+			add_at(arena, probs, line_no, "entry text does not end with sentence punctuation")
+		} else if scount > 2 {
+			add_at(arena, probs, line_no, "entry has more than 2 sentences after summary")
+		}
+		_ = collections.array_append(entries, entry)
+	}
+
+	for idx in 1 ..< len(lines) {
+		line := lines[idx]
+		line_no := idx + 1
+		if len(line) > 0 && (contains_any_byte(line, "\t\r") || strings.has_suffix(line, " ")) {
+			add_at(arena, &probs, line_no, "line has a tab, carriage return, or trailing space")
+		}
+		if len(line) == 0 {
+			if prev == .Empty {
+				add_at(arena, &probs, line_no, "consecutive empty lines")
+			}
+			if prev == .Entry {
+				finish_entry(arena, &entries, &entry_builder, &has_open_entry, cur_section, entry_line, &probs)
+			}
+			prev = .Empty
+			continue
+		}
+		if strings.has_prefix(line, "#") {
+			if prev == .Entry {
+				finish_entry(arena, &entries, &entry_builder, &has_open_entry, cur_section, entry_line, &probs)
+			}
+			if prev != .Empty {
+				add_at(arena, &probs, line_no, "expected empty line before heading")
+			}
+			expected := roadmap_section_heading(sections_seen)
+			if len(expected) > 0 && line == expected {
+				cur_section = Roadmap_Section(u8(sections_seen))
+				sections_seen += 1
+			} else {
+				add_at(arena, &probs, line_no, "unexpected section heading (expected ## Now, ## Next, ## Later, optional ## Maybe in order)")
+				if sections_seen == 0 do sections_seen = 1
+			}
+			prev = .Heading
+			continue
+		}
+		if sections_seen == 0 {
+			if line == "---" || line == "+++" {
+				add_at(arena, &probs, line_no, "front matter is forbidden in ROADMAP.md")
+			} else if roadmap_metadata_line(line) {
+				add_at(arena, &probs, line_no, "metadata `key: value` field is forbidden in ROADMAP.md")
+			} else if strings.has_prefix(line, "- ") || strings.has_prefix(line, "* ") {
+				add_at(arena, &probs, line_no, "entry before first section heading")
+			}
+			if tp := roadmap_text_problem(arena, line); len(tp) > 0 {
+				add_at(arena, &probs, line_no, tp)
+			}
+			prev = .Preamble
+			continue
+		}
+		if prev == .Heading {
+			add_at(arena, &probs, line_no, "expected empty line after heading")
+		}
+		if strings.has_prefix(line, "- ") {
+			if prev == .Entry {
+				finish_entry(arena, &entries, &entry_builder, &has_open_entry, cur_section, entry_line, &probs)
+			}
+			if strings.has_prefix(line[2:], " ") {
+				add_at(arena, &probs, line_no, "two spaces after `-`")
+			}
+			_ = strings.builder_append_string(&entry_builder, strings.trim_space(line[2:]))
+			entry_line = line_no
+			has_open_entry = true
+			prev = .Entry
+			continue
+		}
+		if strings.has_prefix(line, "  ") && prev == .Entry && has_open_entry {
+			if entry_builder.length > 0 do _ = strings.builder_append_byte(&entry_builder, ' ')
+			_ = strings.builder_append_string(&entry_builder, strings.trim_space(line[2:]))
+			continue
+		}
+		add_at(arena, &probs, line_no, "expected `- **<summary>.** ...` entry or two-space continuation")
+		if prev == .Entry {
+			finish_entry(arena, &entries, &entry_builder, &has_open_entry, cur_section, entry_line, &probs)
+		}
+		prev = .Preamble
+	}
+
+	if prev == .Entry {
+		finish_entry(arena, &entries, &entry_builder, &has_open_entry, cur_section, entry_line, &probs)
+	}
+	if sections_seen < 3 {
+		add_at(arena, &probs, len(lines), "missing required sections (## Now, ## Next, ## Later)")
+	}
+
+	entry_slice := collections.array_slice(&entries)
+	seen_keys := collections.map_make(arena, string, int, collections.hash_string, collections.equal_string)
+	for e in entry_slice {
+		if len(e.summary) > 0 {
+			slug := text_slug(arena, e.summary)
+			if _, dup := collections.map_get(&seen_keys, slug); dup {
+				add_at(arena, &probs, e.line, "duplicate roadmap summary")
+			} else {
+				_ = collections.map_set(&seen_keys, slug, e.line)
+			}
+		}
+		if check_design_files && len(e.design) > 0 && !os.path_exists(e.design) {
+			add_at(arena, &probs, e.line, "design link target does not exist")
+		}
+	}
+
+	return Roadmap_Parse_Result{
+		entries  = entry_slice,
+		problems = collections.array_slice(&probs),
+	}
+}
+
+// ============================================================================
+// Source paths check & `.fm` / `.odin` inventory
+// ============================================================================
+
+@(private)
+source_path_name_byte :: proc "contextless" (ch: u8) -> bool {
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+		(ch >= '0' && ch <= '9') || ch == '_' || ch == '.' || ch == '-' || ch == '/'
+}
+
+// Extracts a source path from an inline Markdown code span if it begins with
+// one of `starts` (e.g. "src/modulus/", "tools/", "modulus/").
+source_path_of_span :: proc "contextless" (span: string, starts: []string) -> (extracted: string, is_source: bool) {
+	matched := false
+	for s in starts {
+		if strings.has_prefix(span, s) {
+			matched = true
+			break
+		}
+	}
+	if !matched do return "", false
+
+	end := 0
+	for end < len(span) && source_path_name_byte(span[end]) {
+		end += 1
+	}
+	p := span[:end]
+	if end < len(span) {
+		ch := span[end]
+		if ch != ':' && ch != ' ' && ch != ',' && ch != ';' && ch != ')' && ch != '"' && ch != '\'' {
+			slash := strings.last_index_byte(p, '/')
+			if slash >= 0 {
+				p = p[:slash + 1]
+			} else {
+				p = ""
+			}
+		}
+	}
+	return trim_right_bytes(p, "/."), true
+}
+
+// Builds the list of source path prefixes checked in Markdown documents.
+build_source_path_starts :: proc(arena: ^memory.Arena) -> []string {
+	folders := [15]string{
+		"src/modulus",
+		"src/boot",
+		"src/runtime",
+		"src/modules",
+		"src/library/modus",
+		"src/library/driver",
+		"src/library/lex",
+		"src/library/internal",
+		"src/guest",
+		"src/programs",
+		"src/library/support",
+		"src/library/contract",
+		"src/library/private",
+		"src/kernel",
+		"tools",
+	}
+	arr := collections.array_make(arena, string)
+	add_unique :: proc(arena: ^memory.Arena, arr: ^collections.Dynamic_Array(string), name: string) {
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&b, name)
+		_ = strings.builder_append_byte(&b, '/')
+		s := strings.builder_to_string(&b)
+		for existing in collections.array_slice(arr) {
+			if existing == s do return
+		}
+		_ = collections.array_append(arr, s)
+	}
+	for f in folders {
+		add_unique(arena, &arr, f)
+		slash := strings.last_index_byte(f, '/')
+		if slash >= 0 {
+			add_unique(arena, &arr, f[slash + 1:])
+		}
+	}
+	return collections.array_slice(&arr)
+}
+
+// Checks every inline code span in `content` outside fenced code blocks against `exists_fn`.
+check_document_source_paths :: proc(
+	arena: ^memory.Arena,
+	doc_path: string,
+	content: string,
+	starts: []string,
+	exists_fn: proc(p: string) -> bool,
+) -> (problems: []string, span_count: int) {
+	probs := collections.array_make(arena, string)
+	fenced := false
+	line_no := 0
+	pos := 0
+	for pos < len(content) {
+		line_start := pos
+		for pos < len(content) && content[pos] != '\n' {
+			pos += 1
+		}
+		line := content[line_start:pos]
+		if pos < len(content) && content[pos] == '\n' do pos += 1
+		line_no += 1
+
+		trimmed := strings.trim_space(line)
+		if strings.has_prefix(trimmed, "```") {
+			fenced = !fenced
+			continue
+		}
+		if fenced do continue
+
+		col := 0
+		for col < len(line) {
+			open := strings.index_byte(line[col:], '`')
+			if open < 0 do break
+			open += col
+			close := strings.index_byte(line[open + 1:], '`')
+			if close < 0 do break
+			span := line[open + 1 : open + 1 + close]
+			col = open + 1 + close + 1
+
+			ref_path, is_src := source_path_of_span(span, starts)
+			if !is_src do continue
+			span_count += 1
+			if len(ref_path) > 0 && exists_fn(ref_path) do continue
+
+			args := [4]format.Value{
+				format.value(doc_path),
+				format.value(line_no),
+				format.value(span),
+				format.value(ref_path),
+			}
+			if msg, ok := format.format_arena(arena, "{}, line {}: code span `{}` names missing path `{}`", args[:]); ok {
+				_ = collections.array_append(&probs, msg)
+			}
+		}
+	}
+	return collections.array_slice(&probs), span_count
+}
+
+@(private)
+collect_md_files :: proc(arena: ^memory.Arena, dir: string, recursive: bool, out: ^collections.Dynamic_Array(string)) {
+	entries, ok := os.list_directory(arena, dir)
+	if !ok do return
+	for entry in entries {
+		if strings.has_prefix(entry.name, ".") do continue
+		child, join_ok := path.join(arena, dir, entry.name)
+		if !join_ok do continue
+		if entry.is_directory {
+			if recursive {
+				collect_md_files(arena, child, true, out)
+			}
+		} else if strings.has_suffix(entry.name, ".md") {
+			_ = collections.array_append(out, child)
+		}
+	}
+}
+
+@(private)
+scan_inventory_dir :: proc(arena: ^memory.Arena, dir: string, in_tools: bool, inv: ^Source_Inventory) {
+	entries, ok := os.list_directory(arena, dir)
+	if !ok do return
+	has_fm := false
+	has_odin := false
+	for entry in entries {
+		if strings.has_prefix(entry.name, ".") do continue
+		child, join_ok := path.join(arena, dir, entry.name)
+		if !join_ok do continue
+		if entry.is_directory {
+			if dir == "src" && (entry.name == "md" || entry.name == "outside") do continue
+			scan_inventory_dir(arena, child, in_tools, inv)
+		} else {
+			if strings.has_suffix(entry.name, ".fm") {
+				if in_tools do inv.tools_fm += 1
+				else do inv.src_fm += 1
+				has_fm = true
+			} else if strings.has_suffix(entry.name, ".odin") {
+				if in_tools do inv.tools_odin += 1
+				else do inv.src_odin += 1
+				has_odin = true
+			} else if !in_tools && strings.has_suffix(entry.name, ".asm") {
+				inv.src_asm += 1
+			} else if !in_tools && entry.name == "module.lex" {
+				inv.src_lex += 1
+			}
+		}
+	}
+	if !in_tools {
+		if has_fm do inv.fm_folders += 1
+		if has_odin do inv.odin_folders += 1
+	}
+}
+
+// ============================================================================
+// CLI entrypoints for `modustool_fm check`
+// ============================================================================
+
+run_check_changelog :: proc(arena: ^memory.Arena) -> bool {
+	t0 := os.monotonic_nanoseconds()
+	content, read_ok := read_text_file(arena, CHANGELOG_FILE)
+	if !read_ok {
+		err_str("modustool_fm: cannot read CHANGELOG.md\n")
+		return false
+	}
+	parsed := parse_changelog(arena, content)
+	all_probs := collections.array_make(arena, string)
+	for p in parsed.problems {
+		_ = collections.array_append(&all_probs, p)
+	}
+
+	// Verify RELEASE_NUMBER matches newest release.
+	if len(parsed.releases) > 0 {
+		newest := release_number_text(arena, parsed.releases[0].number)
+		if src_ver, src_ok := read_release_number_source(arena); src_ok {
+			if src_ver != newest {
+				args := [2]format.Value{format.value(src_ver), format.value(newest)}
+				if msg, ok := format.format_arena(arena, "RELEASE_NUMBER `{}` does not match newest CHANGELOG.md release `{}`", args[:]); ok {
+					_ = collections.array_append(&all_probs, msg)
+				}
+			}
+		}
+	}
+
+	// Build set of existing changelog entries to detect duplicates in fragments.
+	existing_entries := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	for rel in parsed.releases {
+		for e in rel.entries {
+			_ = collections.map_set(&existing_entries, e, true)
+		}
+	}
+
+	// Validate every fragment in `changelog.d/`.
+	frag_count := 0
+	if os.is_directory(FRAGMENT_FOLDER) {
+		entries, list_ok := os.list_directory(arena, FRAGMENT_FOLDER)
+		if list_ok {
+			for entry in entries {
+				if entry.is_directory || entry.name == FRAGMENT_GUIDE || strings.has_prefix(entry.name, ".") {
+					continue
+				}
+				frag_count += 1
+				fpath, _ := path.join(arena, FRAGMENT_FOLDER, entry.name)
+				fcontent, fok := read_text_file(arena, fpath)
+				if !fok {
+					_ = collections.array_append(&all_probs, "cannot read changelog fragment")
+					continue
+				}
+				frag, fprobs := parse_changelog_fragment(arena, entry.name, fcontent)
+				for fp in fprobs {
+					_ = collections.array_append(&all_probs, fp)
+				}
+				if len(frag.joined) > 0 {
+					if _, dup := collections.map_get(&existing_entries, frag.joined); dup {
+						args := [1]format.Value{format.value(entry.name)}
+						if msg, ok := format.format_arena(arena, "changelog.d/{}: entry already exists in CHANGELOG.md", args[:]); ok {
+							_ = collections.array_append(&all_probs, msg)
+						}
+					}
+				}
+			}
+		}
+	}
+
+	elapsed := os.monotonic_nanoseconds() - t0
+	probs := collections.array_slice(&all_probs)
+	if len(probs) > 0 {
+		for p in probs {
+			args := [1]format.Value{format.value(p)}
+			err_fmt(arena, "  FAIL: {}\n", args[:])
+		}
+		fargs := [1]format.Value{format.value(len(probs))}
+		err_fmt(arena, "modustool_fm: check changelog failed ({} problems)\n", fargs[:])
+		return false
+	}
+
+	newest_str := "none"
+	if len(parsed.releases) > 0 {
+		newest_str = release_number_text(arena, parsed.releases[0].number)
+	}
+	ok_args := [4]format.Value{
+		format.value(len(parsed.releases)),
+		format.value(newest_str),
+		format.value(frag_count),
+		format.value(format_duration_ms(arena, elapsed)),
+	}
+	out_fmt(arena, "modustool_fm: [PASS] changelog: {} releases (newest {}), {} fragments ({})\n", ok_args[:])
+	return true
+}
+
+run_check_roadmap :: proc(arena: ^memory.Arena) -> bool {
+	t0 := os.monotonic_nanoseconds()
+	content, read_ok := read_text_file(arena, ROADMAP_FILE)
+	if !read_ok {
+		err_str("modustool_fm: cannot read ROADMAP.md\n")
+		return false
+	}
+	rm := parse_roadmap(arena, content, true)
+	all_probs := collections.array_make(arena, string)
+	for p in rm.problems {
+		_ = collections.array_append(&all_probs, p)
+	}
+
+	// Cross-check roadmap summaries against CHANGELOG.md and changelog.d/ leads.
+	lead_map := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	if cl_text, cl_ok := read_text_file(arena, CHANGELOG_FILE); cl_ok {
+		cl := parse_changelog(arena, cl_text)
+		for rel in cl.releases {
+			for lead in rel.leads {
+				_ = collections.map_set(&lead_map, text_slug(arena, lead), true)
+			}
+		}
+	}
+	if os.is_directory(FRAGMENT_FOLDER) {
+		if entries, ok := os.list_directory(arena, FRAGMENT_FOLDER); ok {
+			for entry in entries {
+				if entry.is_directory || entry.name == FRAGMENT_GUIDE || strings.has_prefix(entry.name, ".") do continue
+				fpath, _ := path.join(arena, FRAGMENT_FOLDER, entry.name)
+				if ftext, fok := read_text_file(arena, fpath); fok {
+					frag, _ := parse_changelog_fragment(arena, entry.name, ftext)
+					if lead := changelog_entry_lead(frag.joined); len(lead) > 0 {
+						_ = collections.map_set(&lead_map, text_slug(arena, lead), true)
+					}
+				}
+			}
+		}
+	}
+	for e in rm.entries {
+		if len(e.summary) == 0 do continue
+		if _, matched := collections.map_get(&lead_map, text_slug(arena, e.summary)); matched {
+			args := [2]format.Value{format.value(e.line), format.value(e.summary)}
+			if msg, ok := format.format_arena(arena, "ROADMAP.md, line {}: summary `{}` matches an existing changelog entry", args[:]); ok {
+				_ = collections.array_append(&all_probs, msg)
+			}
+		}
+	}
+
+	elapsed := os.monotonic_nanoseconds() - t0
+	probs := collections.array_slice(&all_probs)
+	if len(probs) > 0 {
+		for p in probs {
+			args := [1]format.Value{format.value(p)}
+			err_fmt(arena, "  FAIL: {}\n", args[:])
+		}
+		fargs := [1]format.Value{format.value(len(probs))}
+		err_fmt(arena, "modustool_fm: check roadmap failed ({} problems)\n", fargs[:])
+		return false
+	}
+
+	c_now, c_next, c_later, c_maybe := 0, 0, 0, 0
+	for e in rm.entries {
+		switch e.section {
+		case .Now:   c_now += 1
+		case .Next:  c_next += 1
+		case .Later: c_later += 1
+		case .Maybe: c_maybe += 1
+		}
+	}
+	ok_args := [6]format.Value{
+		format.value(len(rm.entries)),
+		format.value(c_now),
+		format.value(c_next),
+		format.value(c_later),
+		format.value(c_maybe),
+		format.value(format_duration_ms(arena, elapsed)),
+	}
+	out_fmt(arena, "modustool_fm: [PASS] roadmap: {} entries ({} now, {} next, {} later, {} maybe) ({})\n", ok_args[:])
+	return true
+}
+
+run_check_source_paths :: proc(arena: ^memory.Arena) -> bool {
+	t0 := os.monotonic_nanoseconds()
+	starts := build_source_path_starts(arena)
+
+	docs := collections.array_make(arena, string)
+	collect_md_files(arena, "docs", false, &docs)
+	collect_md_files(arena, "docs/glossary", false, &docs)
+	if is_regular_file("README.md") do _ = collections.array_append(&docs, "README.md")
+	if is_regular_file("AGENTS.md") do _ = collections.array_append(&docs, "AGENTS.md")
+	collect_md_files(arena, "src/md", true, &docs)
+
+	all_probs := collections.array_make(arena, string)
+	total_spans := 0
+	doc_slice := collections.array_slice(&docs)
+	for doc in doc_slice {
+		content, ok := read_text_file(arena, doc)
+		if !ok {
+			args := [1]format.Value{format.value(doc)}
+			if msg, fok := format.format_arena(arena, "cannot read {}", args[:]); fok {
+				_ = collections.array_append(&all_probs, msg)
+			}
+			continue
+		}
+		dprobs, dspans := check_document_source_paths(arena, doc, content, starts, os.path_exists)
+		total_spans += dspans
+		for dp in dprobs {
+			_ = collections.array_append(&all_probs, dp)
+		}
+	}
+
+	inv: Source_Inventory
+	scan_inventory_dir(arena, "src", false, &inv)
+	scan_inventory_dir(arena, "tools", true, &inv)
+
+	elapsed := os.monotonic_nanoseconds() - t0
+	probs := collections.array_slice(&all_probs)
+	if len(probs) > 0 {
+		for p in probs {
+			args := [1]format.Value{format.value(p)}
+			err_fmt(arena, "  FAIL: {}\n", args[:])
+		}
+		fargs := [1]format.Value{format.value(len(probs))}
+		err_fmt(arena, "modustool_fm: check source_paths failed ({} problems)\n", fargs[:])
+		return false
+	}
+
+	ok_args := [3]format.Value{
+		format.value(total_spans),
+		format.value(len(doc_slice)),
+		format.value(format_duration_ms(arena, elapsed)),
+	}
+	out_fmt(arena, "modustool_fm: [PASS] source_paths: {} spans across {} docs verified ({})\n", ok_args[:])
+	inv_args := [6]format.Value{
+		format.value(inv.src_fm),
+		format.value(inv.src_odin),
+		format.value(inv.src_asm),
+		format.value(inv.src_lex),
+		format.value(inv.tools_fm),
+		format.value(inv.tools_odin),
+	}
+	out_fmt(arena, "modustool_fm: [INFO] inventory: src/ ({} .fm, {} .odin, {} .asm, {} module.lex) | tools/ ({} .fm, {} .odin)\n", inv_args[:])
+	return true
+}
+
+run_check_modules_catalog :: proc(arena: ^memory.Arena) -> bool {
+	t0 := os.monotonic_nanoseconds()
+	mods, err := discover_all_modules(arena)
+	if len(err) > 0 {
+		args := [1]format.Value{format.value(err)}
+		err_fmt(arena, "modustool_fm: [FAIL] module catalog: {}\n", args[:])
+		return false
+	}
+	_, max_lvl, lerr := compute_module_levels(arena, mods)
+	if len(lerr) > 0 {
+		args := [1]format.Value{format.value(lerr)}
+		err_fmt(arena, "modustool_fm: [FAIL] module dependency levels: {}\n", args[:])
+		return false
+	}
+	elapsed := os.monotonic_nanoseconds() - t0
+	args := [3]format.Value{
+		format.value(len(mods)),
+		format.value(max_lvl + 1),
+		format.value(format_duration_ms(arena, elapsed)),
+	}
+	out_fmt(arena, "modustool_fm: [PASS] module_catalog: {} modules across {} dependency levels ({})\n", args[:])
+	return true
+}
+
+cmd_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	t0 := os.monotonic_nanoseconds()
+	target := opts.subcommand
+	if len(target) == 0 || target == "static" {
+		ok1 := run_check_changelog(arena)
+		ok2 := run_check_roadmap(arena)
+		ok3 := run_check_source_paths(arena)
+		ok4 := run_check_modules_catalog(arena)
+		total := os.monotonic_nanoseconds() - t0
+		if ok1 && ok2 && ok3 && ok4 {
+			args := [1]format.Value{format.value(format_duration_ms(arena, total))}
+			out_fmt(arena, "modustool_fm: all static checks passed in {}\n", args[:])
+			return EXIT_OK
+		}
+		return EXIT_FAILURE
+	}
+	switch target {
+	case "changelog":
+		return EXIT_OK if run_check_changelog(arena) else EXIT_FAILURE
+	case "roadmap":
+		return EXIT_OK if run_check_roadmap(arena) else EXIT_FAILURE
+	case "source_paths":
+		return EXIT_OK if run_check_source_paths(arena) else EXIT_FAILURE
+	case "catalog":
+		return EXIT_OK if run_check_modules_catalog(arena) else EXIT_FAILURE
+	case:
+		args := [1]format.Value{format.value(target)}
+		err_fmt(arena, "modustool_fm: unknown check `{}` (expected changelog, roadmap, source_paths, catalog, or static)\n", args[:])
+		return EXIT_USAGE
+	}
+}

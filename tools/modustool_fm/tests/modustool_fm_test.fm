@@ -1,0 +1,381 @@
+// Pure-Formula unit test suite for `modustool_fm` runnable via:
+//   formula test tools/modustool_fm/tests
+// Verifies CLI parsing, `module.lex` & dependency levels, changelog/roadmap
+// validation, source path span checking, Modus v9 `.module` header/W^X
+// validation, kernel forbidden SIMD/x87 disassembly checking, and
+// `formula:threads` parallel worker scheduling.
+module modustool_fm_test
+
+import "../commands"
+import "formula:crypto"
+import "formula:memory"
+import "formula:os"
+import "formula:testing"
+
+// run: run_all() == 0
+
+test_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// Empty args -> Help
+	o0 := commands.parse_cli_args(arena, nil)
+	testing.expect_value(t, o0.command, .Help)
+	testing.expect_value(t, o0.error_message, "")
+
+	// Build with flags
+	a1 := [5]string{"build", "--release", "--formula-all", "--jobs=8", "--modules=math,calendar"}
+	o1 := commands.parse_cli_args(arena, a1[:])
+	testing.expect_value(t, o1.command, .Build)
+	testing.expect(t, o1.release)
+	testing.expect(t, o1.formula_all)
+	testing.expect_value(t, o1.jobs, 8)
+	testing.expect_value(t, o1.module_filter, "math,calendar")
+	testing.expect_value(t, o1.error_message, "")
+
+	// Check subcommand
+	a2 := [2]string{"check", "changelog"}
+	o2 := commands.parse_cli_args(arena, a2[:])
+	testing.expect_value(t, o2.command, .Check)
+	testing.expect_value(t, o2.subcommand, "changelog")
+	testing.expect_value(t, o2.error_message, "")
+
+	// Debug mode override
+	a3 := [2]string{"kernel", "--debug"}
+	o3 := commands.parse_cli_args(arena, a3[:])
+	testing.expect_value(t, o3.command, .Kernel)
+	testing.expect(t, !o3.release)
+
+	// Invalid --jobs
+	a4 := [3]string{"modules", "--jobs", "0"}
+	o4 := commands.parse_cli_args(arena, a4[:])
+	testing.expect(t, len(o4.error_message) > 0)
+
+	// Unknown command
+	a5 := [1]string{"nonexistent"}
+	o5 := commands.parse_cli_args(arena, a5[:])
+	testing.expect(t, len(o5.error_message) > 0)
+}
+
+test_module_lex_and_levels :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	src1 := `// Sample module
+{
+  name = "compositor",
+  about = "Desktop compositor",
+  form = .Process,
+  category = .Service,
+  imports = ["drawing", "text_rendering"],
+  defines = { DRAWING_THROUGH_MODULE = true },
+}
+`
+	d1, err1 := commands.parse_module_lex(arena, "src/modules/system/compositor", src1)
+	testing.expect_value(t, err1, "")
+	testing.expect_value(t, len(d1), 1)
+	testing.expect_value(t, d1[0].name, "compositor")
+	testing.expect_value(t, d1[0].category, "Service")
+	testing.expect_value(t, len(d1[0].imports), 2)
+	testing.expect_value(t, d1[0].imports[0], "drawing")
+	testing.expect_value(t, d1[0].imports[1], "text_rendering")
+	testing.expect_value(t, len(d1[0].defines), 1)
+	testing.expect_value(t, d1[0].defines[0].key, "DRAWING_THROUGH_MODULE")
+	testing.expect_value(t, d1[0].defines[0].value, "true")
+
+	// Multi-entry `let ... in [ base, base with { ... } ]`
+	src2 := `let k = {
+  name = "kernel",
+  form = .Kernel,
+  placement = .Boot_Volume,
+} in [
+  k,
+  k with { name = "kernel_edge_counters", defines = { KERNEL_EDGE_COUNTERS = true } },
+]`
+	d2, err2 := commands.parse_module_lex(arena, "src/modulus", src2)
+	testing.expect_value(t, err2, "")
+	testing.expect_value(t, len(d2), 2)
+	testing.expect_value(t, d2[0].name, "kernel")
+	testing.expect_value(t, d2[1].name, "kernel_edge_counters")
+	testing.expect_value(t, d2[1].form, "Kernel")
+	testing.expect_value(t, len(d2[1].defines), 1)
+
+	// Topological dependency levels: c -> b -> a
+	imp_b := [1]string{"a"}
+	imp_c := [1]string{"b"}
+	mods := [3]commands.Module_Desc{
+		{name = "c", imports = imp_c[:]},
+		{name = "a"},
+		{name = "b", imports = imp_b[:]},
+	}
+	lvls, max_l, lerr := commands.compute_module_levels(arena, mods[:])
+	testing.expect_value(t, lerr, "")
+	testing.expect_value(t, max_l, 2)
+	testing.expect_value(t, lvls[0], 2) // c
+	testing.expect_value(t, lvls[1], 0) // a
+	testing.expect_value(t, lvls[2], 1) // b
+
+	// Cycle detection: x <-> y
+	imp_x := [1]string{"y"}
+	imp_y := [1]string{"x"}
+	cyc := [2]commands.Module_Desc{
+		{name = "x", imports = imp_x[:]},
+		{name = "y", imports = imp_y[:]},
+	}
+	_, _, cerr := commands.compute_module_levels(arena, cyc[:])
+	testing.expect(t, len(cerr) > 0)
+}
+
+test_changelog_validation :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	valid_cl := "# Changelog\n\nAll changes.\n\n## [0.2.0] - 2026-11-30 12:00\n\n### Added\n\n- **New tool.** Added pure-Formula modustool.\n\n## [0.1.0] - 2026-11-29 10:00\n\n### Fixed\n\n- **First fix.** Fixed boot path.\n\n[0.2.0]: https://github.com/sachahjkl/modus/releases/tag/v0.2.0\n[0.1.0]: https://github.com/sachahjkl/modus/releases/tag/v0.1.0\n"
+	res := commands.parse_changelog(arena, valid_cl)
+	testing.expect_value(t, len(res.problems), 0)
+	testing.expect_value(t, len(res.releases), 2)
+
+	// Invalid: ascending versions + missing link
+	bad_cl := "# Changelog\n\n## [0.1.0] - 2026-11-30 12:00\n\n### Added\n\n- **One.** First.\n\n## [0.2.0] - 2026-11-29 10:00\n\n### Added\n\n- **Two.** Second.\n"
+	bad_res := commands.parse_changelog(arena, bad_cl)
+	testing.expect(t, len(bad_res.problems) >= 2)
+
+	// Valid fragment
+	frag_ok, fprobs_ok := commands.parse_changelog_fragment(arena, "20261204-010000-modustool-fm.md", "type: Added\n\n**Pure-Formula modustool_fm.** Added Wave 1 pure-Formula tooling.\n")
+	testing.expect_value(t, len(fprobs_ok), 0)
+	testing.expect_value(t, frag_ok.type_index, 0)
+
+	// Invalid fragment: unknown type + bad filename + leading dash in body
+	_, fprobs_bad := commands.parse_changelog_fragment(arena, "badname.md", "type: Bogus\n\n- bullet not allowed\n")
+	testing.expect(t, len(fprobs_bad) >= 3)
+}
+
+test_roadmap_validation :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	valid_rm := "# Roadmap\n\nPlanned work.\n\n## Now\n\n- **Pure-Formula build tool.** Replaces Odin host automation with a static Formula binary. [Design](src/md/infrastructure/fast_build.md)\n\n## Next\n\n- **Parallel builds.** Compiles all modules concurrently across host cores.\n\n## Later\n\n- **Native seed.** Bootstraps without host LLVM.\n"
+	rm := commands.parse_roadmap(arena, valid_rm, false)
+	testing.expect_value(t, len(rm.problems), 0)
+	testing.expect_value(t, len(rm.entries), 3)
+	testing.expect_value(t, rm.entries[0].summary, "Pure-Formula build tool")
+	testing.expect_value(t, rm.entries[0].design, "src/md/infrastructure/fast_build.md")
+
+	// Reject dates, HTML, owner, front matter, and duplicate summaries
+	bad_rm := "# Roadmap\n\n---\n\n## Now\n\n- **Ship in November 2026.** The owner will ship <div>html</div> on 2026-11-30.\n- **Ship in November 2026.** Duplicate summary entry.\n\n## Next\n"
+	brm := commands.parse_roadmap(arena, bad_rm, false)
+	testing.expect(t, len(brm.problems) >= 4)
+
+	// Backticked angle brackets must not trigger HTML detection
+	testing.expect(t, !commands.roadmap_html_in_text("Use `<file>.md` syntax."))
+	testing.expect(t, commands.roadmap_html_in_text("Use <b>bold</b> syntax."))
+}
+
+@(private)
+mock_path_exists :: proc(p: string) -> bool {
+	return p == "src/modulus/main.odin" || p == "src/modules" || p == "tools/modustool_fm/main.fm"
+}
+
+test_source_paths_checker :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	starts := commands.build_source_path_starts(arena)
+
+	p1, ok1 := commands.source_path_of_span("src/modulus/main.odin:42", starts)
+	testing.expect(t, ok1)
+	testing.expect_value(t, p1, "src/modulus/main.odin")
+
+	p2, ok2 := commands.source_path_of_span("src/modules/*/main.odin", starts)
+	testing.expect(t, ok2)
+	testing.expect_value(t, p2, "src/modules")
+
+	_, ok3 := commands.source_path_of_span("build/modules/kernel.module", starts)
+	testing.expect(t, !ok3)
+
+	doc := "See `src/modulus/main.odin:10` and `tools/modustool_fm/main.fm`.\n```\n`src/modulus/does_not_exist.odin`\n```\nMissing: `src/modulus/missing.odin`.\n"
+	probs, spans := commands.check_document_source_paths(arena, "docs/test.md", doc, starts, mock_path_exists)
+	testing.expect_value(t, spans, 3)
+	testing.expect_value(t, len(probs), 1)
+}
+
+test_v9_module_validation :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// Build a valid minimal v9 `.module` buffer in memory (header + 20 table entries + 2 segment records + 2 export records + 1 page payload).
+	total := 4096 + 4096
+	buf, ok := memory.arena_allocate_bytes(arena, total, 8)
+	testing.expect(t, ok)
+
+	// Header
+	magic := transmute([]u8)string(commands.MODULE_MAGIC)
+	_ = memory.bytes_copy(buf[:8], magic)
+	commands.write_u32_le(buf, 8, commands.MODULE_VERSION)
+	commands.write_u32_le(buf, 12, commands.MODULE_HEADER_SIZE)
+	commands.write_u64_le(buf, 16, 0)
+	commands.write_u32_le(buf, 24, commands.MODULE_MACHINE_X86_64)
+	commands.write_u32_le(buf, 28, commands.MODULE_TABLE_COUNT)
+	commands.write_u64_le(buf, 32, 4096) // memory_size = 1 page
+	commands.write_u32_le(buf, 40, 1)    // entry_export = 1
+
+	// Table directory: Segments at 512 (2 records * 40B), Exports at 640 (2 records * 16B)
+	seg_dir := int(commands.MODULE_HEADER_SIZE) + int(commands.TABLE_SEGMENTS) * int(commands.MODULE_TABLE_ENTRY_SZ)
+	commands.write_u64_le(buf, seg_dir + 0, 512)
+	commands.write_u32_le(buf, seg_dir + 8, 2)
+	commands.write_u32_le(buf, seg_dir + 12, commands.MODULE_SEGMENT_SZ)
+
+	exp_dir := int(commands.MODULE_HEADER_SIZE) + int(commands.TABLE_EXPORTS) * int(commands.MODULE_TABLE_ENTRY_SZ)
+	commands.write_u64_le(buf, exp_dir + 0, 640)
+	commands.write_u32_le(buf, exp_dir + 8, 2)
+	commands.write_u32_le(buf, exp_dir + 12, commands.MODULE_EXPORT_SZ)
+
+	// Segment 1 (at 512 + 40 = 552): RX code segment at file_offset 4096, len 16
+	commands.write_u64_le(buf, 552 + 0, 4096)
+	commands.write_u64_le(buf, 552 + 8, 16)
+	commands.write_u64_le(buf, 552 + 16, 0)
+	commands.write_u64_le(buf, 552 + 24, 4096)
+	commands.write_u32_le(buf, 552 + 32, commands.SEG_FLAG_READ | commands.SEG_FLAG_EXECUTE)
+
+	info, verr := commands.validate_v9_module(buf)
+	testing.expect_value(t, verr, .None)
+	testing.expect_value(t, info.segment_count, u32(1))
+	testing.expect_value(t, info.export_count, u32(1))
+
+	// Mutate to W^X violation (Write | Execute) -> must reject with Bad_Segment
+	commands.write_u32_le(buf, 552 + 32, commands.SEG_FLAG_READ | commands.SEG_FLAG_WRITE | commands.SEG_FLAG_EXECUTE)
+	_, wx_err := commands.validate_v9_module(buf)
+	testing.expect_value(t, wx_err, .Bad_Segment)
+	commands.write_u32_le(buf, 552 + 32, commands.SEG_FLAG_READ | commands.SEG_FLAG_EXECUTE)
+
+	// Mutate version to 8 -> must reject with Unknown_Version
+	commands.write_u32_le(buf, 8, 8)
+	_, ver_err := commands.validate_v9_module(buf)
+	testing.expect_value(t, ver_err, .Unknown_Version)
+	commands.write_u32_le(buf, 8, commands.MODULE_VERSION)
+
+	// Mutate magic -> Bad_Magic
+	buf[0] = 'X'
+	_, mag_err := commands.validate_v9_module(buf)
+	testing.expect_value(t, mag_err, .Bad_Magic)
+}
+
+test_simd_vector_verifier :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// Unit checks on individual instructions
+	testing.expect(t, !commands.instruction_uses_vector_registers("movq %rdi, %rax"))
+	testing.expect(t, !commands.instruction_uses_vector_registers("rep movsb (%rsi), (%rdi)"))
+	testing.expect(t, !commands.instruction_uses_vector_registers("verr %ax"))
+	testing.expect(t, !commands.instruction_uses_vector_registers("verw %ax"))
+	testing.expect(t, commands.instruction_uses_vector_registers("movaps %xmm0, (%rsp)"))
+	testing.expect(t, commands.instruction_uses_vector_registers("vmovdqu (%rdi), %ymm0"))
+	testing.expect(t, commands.instruction_uses_vector_registers("fldl (%rax)"))
+	testing.expect(t, commands.instruction_uses_vector_registers("wait"))
+	testing.expect(t, commands.instruction_uses_vector_registers("kmovw %eax, %k1"))
+	testing.expect(t, commands.instruction_is_virtualization("vmrun"))
+
+	// Clean synthetic kernel listing
+	clean_listing := `0000000000001000 <entry>:
+1000:	movq	%rdi, %rax
+1003:	retq
+
+0000000000001010 <guest_enter>:
+1010:	vmrun	%rax
+1013:	retq
+
+0000000000001020 <extended_state_save>:
+1020:	fxsave64	(%rdi)
+1024:	retq
+
+0000000000001030 <extended_state_save_end>:
+1030:	nop
+
+0000000000001040 <extended_state_restore>:
+1040:	fxrstor64	(%rdi)
+1044:	retq
+
+0000000000001050 <extended_state_restore_end>:
+1050:	nop
+
+0000000000001060 <extended_state_restore_and_read>:
+1060:	xrstor64	(%rdi)
+1064:	retq
+
+0000000000001070 <extended_state_restore_and_read_end>:
+1070:	nop
+`
+	vc_ok := commands.vector_check_listing(arena, clean_listing, 5)
+	testing.expect_value(t, len(vc_ok.refused), 0)
+	testing.expect_value(t, len(vc_ok.problems), 0)
+
+	// Listing with forbidden SSE instruction inside `entry` and `vmrun` outside `guest_enter`
+	dirty_listing := `0000000000001000 <entry>:
+1000:	movaps	%xmm0, (%rsp)
+1004:	vmrun	%rax
+1007:	retq
+
+0000000000001020 <extended_state_save>:
+1020:	fxsave64	(%rdi)
+1024:	retq
+
+0000000000001030 <extended_state_save_end>:
+1030:	nop
+
+0000000000001040 <extended_state_restore>:
+1040:	fxrstor64	(%rdi)
+1044:	retq
+
+0000000000001050 <extended_state_restore_end>:
+1050:	nop
+
+0000000000001060 <extended_state_restore_and_read>:
+1060:	xrstor64	(%rdi)
+1064:	retq
+
+0000000000001070 <extended_state_restore_and_read_end>:
+1070:	nop
+`
+	vc_bad := commands.vector_check_listing(arena, dirty_listing, 5)
+	testing.expect_value(t, len(vc_bad.refused), 2)
+}
+
+@(private)
+Parallel_Test_Ctx :: struct {
+	hits:    [64]int,
+	digests: [64]crypto.Digest_256,
+}
+
+@(private)
+parallel_hash_task :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ctx: rawptr) {
+	ctx := (^Parallel_Test_Ctx)(raw_ctx)
+	buf, ok := memory.arena_allocate_bytes(worker_arena, 64, 8)
+	if !ok do return
+	for i in 0 ..< 64 {
+		buf[i] = u8((task_index * 31 + i) & 0xFF)
+	}
+	ctx.digests[task_index] = crypto.blake3_hash(buf)
+	ctx.hits[task_index] += 1
+}
+
+test_parallel_worker_pool :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	_ = arena
+	ctx: Parallel_Test_Ctx
+	completed := commands.run_parallel_tasks(64, 4, 256 * 1024, parallel_hash_task, rawptr(&ctx))
+	testing.expect_value(t, completed, 64)
+
+	// Verify every slot executed exactly once and matches single-threaded BLAKE3.
+	for i in 0 ..< 64 {
+		testing.expect_value(t, ctx.hits[i], 1)
+		expected_buf: [64]u8
+		for j in 0 ..< 64 {
+			expected_buf[j] = u8((i * 31 + j) & 0xFF)
+		}
+		expected := crypto.blake3_hash(expected_buf[:])
+		testing.expect(t, crypto.constant_time_equal(ctx.digests[i][:], expected[:]))
+	}
+}
+
+run_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, arena: ^memory.Arena)) {
+	mark := memory.arena_mark(arena)
+	fn(t, arena)
+	memory.arena_reset(arena, mark)
+}
+
+run_all :: proc() -> int {
+	slab, ok := os.memory_allocate(16 * 1024 * 1024)
+	if !ok do return -1
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	t: testing.T
+	run_one(&t, &arena, test_cli_parsing)
+	run_one(&t, &arena, test_module_lex_and_levels)
+	run_one(&t, &arena, test_changelog_validation)
+	run_one(&t, &arena, test_roadmap_validation)
+	run_one(&t, &arena, test_source_paths_checker)
+	run_one(&t, &arena, test_v9_module_validation)
+	run_one(&t, &arena, test_simd_vector_verifier)
+	run_one(&t, &arena, test_parallel_worker_pool)
+	return t.failed
+}
