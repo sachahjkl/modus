@@ -1,0 +1,907 @@
+# M0: the macro assembler of the bootstrap chain, ported from stage0-posix
+# 1.9.1 (AMD64/M0_AMD64.hex2) to the pure stage form of modus
+# (src/md/features/bootstrap.md, "The native chain").
+#
+# Built by native hex2 from module-amd64.hex2 + this file: one RX segment,
+# zero writable segments, zero rebases, zero imports, zero syscalls.
+#
+# The one export (provided by module-amd64.hex2):
+#   stage(source: Bytes Read, output: Bytes Append, work: Bytes Change,
+#         error: ^Error_Record) -> (Call_Outcome, Integer)
+#
+# Changes from upstream AMD64/M0_AMD64.hex2:
+#   - Replaced Linux open/read/write/brk/exit syscalls with lent source,
+#     output (Bytes Append), and work (bump arena with zeroing and Too_Small
+#     error record on exhaustion).
+#   - Streamed token strings directly into work (exact length + NUL) instead
+#     of fixed 256-byte allocations, avoiding buffer overflows and 7x waste.
+#   - Handled empty input and EOF inside comments/atoms/strings without
+#     looping or null dereference.
+#
+# SPDX-FileCopyrightText: 2019 Jeremiah Orians <jeremiah@pdp10.guru>
+# SPDX-FileCopyrightText: 2023 Andrius Štikonas <andrius@stikonas.eu>
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+    # Frame layout (relative to rbp, below 5 callee-saved pushes at rbp-8..-40):
+    #   [rbp - 48]  (D0)  src_cur       [rbp - 56]  (C8)  src_end
+    #   [rbp - 64]  (C0)  &output       [rbp - 72]  (B8)  output_start
+    #   [rbp - 80]  (B0)  output_room   [rbp - 88]  (A8)  work_end
+    #   [rbp - 96]  (A0)  work_count    [rbp - 104] (98)  &error
+    #   [rbp - 112] (90)  written
+    #
+    # Register usage:
+    #   R12 => MALLOC bump pointer inside work
+    #   R13 => HEAD of token linked list
+    #
+    # Struct Token (size 32):
+    #   NEXT       => 0
+    #   TYPE       => 8   (0 = None, 1 = MACRO, 2 = STRING)
+    #   TEXT       => 16
+    #   EXPRESSION => 24
+
+:_start
+    55                      ; push rbp
+    48 89 E5                ; mov rbp, rsp
+    53                      ; push rbx
+    41 54                   ; push r12
+    41 55                   ; push r13
+    41 56                   ; push r14
+    41 57                   ; push r15
+    48 83 EC 58             ; sub rsp, 88
+
+    48 8B 07                ; mov rax, [rdi]            # source.address
+    48 89 45 D0             ; mov [rbp - 48], rax       # src_cur
+    48 03 47 08             ; add rax, [rdi + 8]        # + source.count
+    48 89 45 C8             ; mov [rbp - 56], rax       # src_end
+
+    48 89 75 C0             ; mov [rbp - 64], rsi       # &output
+    48 8B 06                ; mov rax, [rsi]            # output.address
+    4C 8B 46 08             ; mov r8, [rsi + 8]         # output.count
+    4C 8B 4E 10             ; mov r9, [rsi + 16]        # output.capacity
+    45 31 D2                ; xor r10d, r10d
+    4D 29 C1                ; sub r9, r8                # capacity - count
+    4D 0F 42 CA             ; cmovb r9, r10             # clamp to 0
+    4C 01 C0                ; add rax, r8               # output_start
+    48 89 45 B8             ; mov [rbp - 72], rax       # output_start
+    4C 89 4D B0             ; mov [rbp - 80], r9        # output_room
+
+    4C 8B 22                ; mov r12, [rdx]            # work.address
+    48 8B 42 08             ; mov rax, [rdx + 8]        # work.count
+    48 89 45 A0             ; mov [rbp - 96], rax       # work_count
+    4C 01 E0                ; add rax, r12              # work_end
+    48 89 45 A8             ; mov [rbp - 88], rax       # work_end
+
+    48 89 4D 98             ; mov [rbp - 104], rcx      # &error
+    48 C7 45 90 00 00 00 00 ; mov qword ptr [rbp - 112], 0 # written = 0
+
+    4D 31 ED                ; xor r13, r13              # HEAD = NULL
+    E8 %Tokenize_Line       ; call %Tokenize_Line
+    4C 89 E8                ; mov rax, r13
+    E8 %Reverse_List        ; call %Reverse_List
+    49 89 C5                ; mov r13, rax
+    48 85 C0                ; test rax, rax             # empty input?
+    0F 84 %Done             ; jz %Done
+    E8 %Identify_Macros     ; call %Identify_Macros
+    E8 %Line_Macro          ; call %Line_Macro
+    E8 %Process_String      ; call %Process_String
+    E8 %Eval_Immediates     ; call %Eval_Immediates
+    E8 %Preserve_Other      ; call %Preserve_Other
+    E8 %Print_Hex           ; call %Print_Hex
+
+:Done
+    48 8B 75 C0             ; mov rsi, [rbp - 64]       # &output
+    48 8B 55 90             ; mov rdx, [rbp - 112]      # written
+    48 8B 46 08             ; mov rax, [rsi + 8]        # output.count
+    48 01 D0                ; add rax, rdx
+    48 19 C9                ; sbb rcx, rcx              # saturate on carry
+    48 09 C8                ; or rax, rcx
+    48 89 46 08             ; mov [rsi + 8], rax
+    31 C0                   ; xor eax, eax              # Call_Outcome.Succeeded (0)
+    E9 %M0_epilogue         ; jmp %M0_epilogue
+
+:M0_oom
+    48 8D 65 80             ; lea rsp, [rbp - 128]      # unwind nested frames
+    48 8B 4D 98             ; mov rcx, [rbp - 104]      # &error
+    48 C7 01 03 00 00 00    ; mov qword ptr [rcx], 3    # Kind.Too_Small
+    48 C7 41 08 01 00 00 00 ; mov qword ptr [rcx + 8], 1  # Unit.Bytes
+    48 C7 41 18 03 00 00 00 ; mov qword ptr [rcx + 24], 3 # argument 3 (work)
+    48 8B 55 A0             ; mov rdx, [rbp - 96]       # work_count
+    48 89 51 20             ; mov [rcx + 32], rdx       # value = work_count
+    48 01 C2                ; add rdx, rax              # limit = work_count + request
+    48 89 51 28             ; mov [rcx + 40], rdx       # limit
+    B8 06 00 00 00          ; mov eax, 6                # Call_Outcome.Budget_Or_Capacity_Exhausted
+    31 D2                   ; xor edx, edx              # answer = 0
+
+:M0_epilogue
+    48 83 C4 58             ; add rsp, 88
+    41 5F                   ; pop r15
+    41 5E                   ; pop r14
+    41 5D                   ; pop r13
+    41 5C                   ; pop r12
+    5B                      ; pop rbx
+    5D                      ; pop rbp
+    C3                      ; ret
+
+
+# Tokenize_Line function
+# Creates a linked list of Token structs at HEAD (R13)
+:Tokenize_Line
+    53                      ; push rbx
+    51                      ; push rcx
+    52                      ; push rdx
+
+:restart
+    E8 %fgetc               ; call %fgetc               # Read a char
+    48 3D FC FF FF FF       ; cmp rax, -4               # Check for EOF
+    0F 84 %done             ; je %done                  # File is collected
+
+    48 0F B6 C0             ; movzx rax, al
+    48 89 C1                ; mov rcx, rax              # Protect C
+
+    48 8D 1D %comments      ; lea rbx, [rip + %comments] # "#;"
+    E8 %In_Set              ; call %In_Set
+    48 3D 01 00 00 00       ; cmp rax, 1
+    0F 84 %Purge_LineComment ; je %Purge_LineComment
+
+    48 89 C8                ; mov rax, rcx
+    48 8D 1D %terminators   ; lea rbx, [rip + %terminators] # "\n\t "
+    E8 %In_Set              ; call %In_Set
+    48 3D 01 00 00 00       ; cmp rax, 1
+    74 !restart             ; je8 !restart
+
+    48 C7 C0 20 00 00 00    ; mov rax, 32               # Malloc struct Token
+    E8 %malloc              ; call %malloc
+    48 89 C2                ; mov rdx, rax              # Protect P
+    4C 89 2A                ; mov [rdx], r13            # P->NEXT = HEAD
+    49 89 D5                ; mov r13, rdx              # HEAD = P
+
+    48 89 C8                ; mov rax, rcx
+    48 8D 1D %string_char   ; lea rbx, [rip + %string_char] # "\"'"
+    E8 %In_Set              ; call %In_Set
+    48 3D 01 00 00 00       ; cmp rax, 1
+    0F 84 %Store_String     ; je %Store_String
+
+    E8 %Store_Atom          ; call %Store_Atom
+    EB !restart             ; jmp8 !restart
+
+:done
+    5A                      ; pop rdx
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    C3                      ; ret
+
+
+# fgetc function
+# Reads next byte from [rbp - 48] (src_cur) up to [rbp - 56] (src_end).
+# Returns -4 (EOF) or unsigned byte in RAX.
+:fgetc
+    4C 8B 45 D0             ; mov r8, [rbp - 48]        # src_cur
+    4C 3B 45 C8             ; cmp r8, [rbp - 56]        # src_cur >= src_end?
+    0F 83 %fgetc_eof        ; jae %fgetc_eof
+    41 0F B6 00             ; movzx eax, byte ptr [r8]
+    49 FF C0                ; inc r8
+    4C 89 45 D0             ; mov [rbp - 48], r8
+    C3                      ; ret
+:fgetc_eof
+    48 C7 C0 FC FF FF FF    ; mov rax, -4
+    C3                      ; ret
+
+
+# malloc function
+# Bump-allocates and zeroes RAX bytes from R12 inside [work_base, work_end).
+# On exhaustion jumps to M0_oom with Budget_Or_Capacity_Exhausted / Too_Small.
+:malloc
+    51                      ; push rcx
+    57                      ; push rdi
+    4C 8B 45 A8             ; mov r8, [rbp - 88]        # work_end
+    4D 29 E0                ; sub r8, r12               # remaining = work_end - r12
+    4C 39 C0                ; cmp rax, r8               # need > remaining?
+    0F 87 %M0_oom           ; ja %M0_oom
+    4D 89 E0                ; mov r8, r12               # ptr = r12
+    4C 89 E7                ; mov rdi, r12              # dst = r12
+    48 89 C1                ; mov rcx, rax              # count = rax
+    31 C0                   ; xor eax, eax              # fill byte = 0
+    FC                      ; cld
+    F3 AA                   ; rep stosb                 # zero [ptr..ptr+count)
+    49 89 FC                ; mov r12, rdi              # advance bump ptr
+    4C 89 C0                ; mov rax, r8               # return ptr
+    5F                      ; pop rdi
+    59                      ; pop rcx
+    C3                      ; ret
+
+
+# Purge_LineComment function
+# Reads chars until LF or EOF.
+:Purge_LineComment
+    E8 %fgetc               ; call %fgetc
+    48 3D FC FF FF FF       ; cmp rax, -4               # EOF?
+    0F 84 %done             ; je %done
+    48 0F B6 C0             ; movzx rax, al
+    48 83 F8 0A             ; cmp rax, 10               # LF?
+    75 !Purge_LineComment   ; jne8 !Purge_LineComment
+    E9 %restart             ; jmp %restart
+
+
+# Store_String function
+# Receives quote char C in RCX and Token* HEAD in RDX.
+# Streams bytes directly into work bump arena (R12) and NUL-terminates.
+:Store_String
+    53                      ; push rbx
+    51                      ; push rcx
+    52                      ; push rdx
+
+    48 C7 C0 02 00 00 00    ; mov rax, 2                # TYPE = STRING
+    48 89 42 08             ; mov [rdx + 8], rax        # HEAD->TYPE = STRING
+    4C 89 62 10             ; mov [rdx + 16], r12       # HEAD->TEXT = r12
+    48 89 CB                ; mov rbx, rcx              # terminator quote
+:Store_String_Loop
+    4C 3B 65 A8             ; cmp r12, [rbp - 88]
+    0F 83 %Store_Oom        ; jae %Store_Oom
+    41 88 0C 24             ; mov [r12], cl             # write byte
+    49 FF C4                ; inc r12
+    E8 %fgetc               ; call %fgetc
+    48 3D FC FF FF FF       ; cmp rax, -4               # EOF?
+    74 !Store_String_End    ; je8 !Store_String_End
+    48 0F B6 C0             ; movzx rax, al
+    48 89 C1                ; mov rcx, rax
+    48 39 D9                ; cmp rcx, rbx              # closing quote?
+    75 !Store_String_Loop   ; jne8 !Store_String_Loop
+
+:Store_String_End
+    4C 3B 65 A8             ; cmp r12, [rbp - 88]
+    0F 83 %Store_Oom        ; jae %Store_Oom
+    41 C6 04 24 00          ; mov byte ptr [r12], 0     # NUL terminator
+    49 FF C4                ; inc r12
+
+    5A                      ; pop rdx
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    48 89 D0                ; mov rax, rdx
+    E9 %restart             ; jmp %restart
+
+
+# Store_Atom function
+# Receives first char C in RCX and Token* HEAD in RDX.
+# Streams bytes directly into work bump arena (R12) until terminator or EOF.
+:Store_Atom
+    53                      ; push rbx
+    51                      ; push rcx
+    52                      ; push rdx
+
+    4C 89 62 10             ; mov [rdx + 16], r12       # HEAD->TEXT = r12
+    48 8D 1D %terminators   ; lea rbx, [rip + %terminators] # "\n\t "
+:Store_Atom_loop
+    4C 3B 65 A8             ; cmp r12, [rbp - 88]
+    0F 83 %Store_Oom        ; jae %Store_Oom
+    41 88 0C 24             ; mov [r12], cl             # write byte
+    49 FF C4                ; inc r12
+    E8 %fgetc               ; call %fgetc
+    48 3D FC FF FF FF       ; cmp rax, -4               # EOF?
+    74 !Store_Atom_end      ; je8 !Store_Atom_end
+    48 0F B6 C0             ; movzx rax, al
+    48 89 C1                ; mov rcx, rax
+    E8 %In_Set              ; call %In_Set
+    48 83 F8 00             ; cmp rax, 0
+    74 !Store_Atom_loop     ; je8 !Store_Atom_loop
+
+:Store_Atom_end
+    4C 3B 65 A8             ; cmp r12, [rbp - 88]
+    0F 83 %Store_Oom        ; jae %Store_Oom
+    41 C6 04 24 00          ; mov byte ptr [r12], 0     # NUL terminator
+    49 FF C4                ; inc r12
+
+    5A                      ; pop rdx
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    48 89 D0                ; mov rax, rdx
+    C3                      ; ret
+
+:Store_Oom
+    48 C7 C0 01 00 00 00    ; mov rax, 1
+    E9 %M0_oom              ; jmp %M0_oom
+
+
+# In_Set function
+# Receives Char C in RAX and CHAR* in RBX
+# Returns 1 if true, zero if false in RAX
+:In_Set
+    53                      ; push rbx
+    51                      ; push rcx
+:In_Set_loop
+    8A 0B                   ; mov cl, [rbx]
+    48 0F B6 C9             ; movzx rcx, cl
+
+    48 39 C8                ; cmp rax, rcx
+    74 !In_Set_True         ; je8 !In_Set_True
+
+    48 81 F9 00 00 00 00    ; cmp rcx, 0
+    74 !In_Set_False        ; je8 !In_Set_False
+
+    48 81 C3 01 00 00 00    ; add rbx, 1
+    EB !In_Set_loop         ; jmp8 !In_Set_loop
+
+:In_Set_True
+    48 C7 C0 01 00 00 00    ; mov rax, 1
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    C3                      ; ret
+
+:In_Set_False
+    48 C7 C0 00 00 00 00    ; mov rax, 0
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    C3                      ; ret
+
+# Char sets
+:terminators
+    0A 09 20 00             # "\n\t \0"
+
+:comments
+    23 3B 00                # "#;\0"
+
+:string_char
+    22 27 00                # "\"'\0"
+
+
+# Reverse_List function
+# Receives List in RAX
+# Returns the list reversed in RAX
+:Reverse_List
+    53                      ; push rbx
+    51                      ; push rcx
+    48 89 C3                ; mov rbx, rax              # Set HEAD
+    48 C7 C0 00 00 00 00    ; mov rax, 0                # ROOT = NULL
+:Reverse_List_Loop
+    48 83 FB 00             ; cmp rbx, 0                # WHILE HEAD != NULL
+    74 !Reverse_List_Done   ; je8 !Reverse_List_Done
+
+    48 8B 0B                ; mov rcx, [rbx]            # NEXT = HEAD->NEXT
+    48 89 03                ; mov [rbx], rax            # HEAD->NEXT = ROOT
+    48 89 D8                ; mov rax, rbx              # ROOT = HEAD
+    48 89 CB                ; mov rbx, rcx              # HEAD = NEXT
+    EB !Reverse_List_Loop   ; jmp8 !Reverse_List_Loop
+
+:Reverse_List_Done
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    C3                      ; ret
+
+
+# Identify_Macros function
+# Receives List in RAX
+# Updates the list in place; does not modify registers
+:Identify_Macros
+    50                      ; push rax
+    53                      ; push rbx
+    51                      ; push rcx
+    52                      ; push rdx
+    48 8D 1D %DEFINE_str    ; lea rbx, [rip + %DEFINE_str]
+    48 89 C1                ; mov rcx, rax              # I = HEAD
+:Identify_Macros_Loop
+    48 8B 41 10             ; mov rax, [rcx + 16]       # I->TEXT
+    E8 %match               ; call %match               # IF "DEFINE" == I->TEXT
+    48 83 F8 00             ; cmp rax, 0
+    0F 85 %Identify_Macros_Next ; jne %Identify_Macros_Next
+
+    # Guard truncated DEFINE (needs I->NEXT and I->NEXT->NEXT)
+    48 8B 01                ; mov rax, [rcx]            # I->NEXT
+    48 85 C0                ; test rax, rax
+    0F 84 %Identify_Macros_Next ; jz %Identify_Macros_Next
+    48 8B 10                ; mov rdx, [rax]            # I->NEXT->NEXT
+    48 85 D2                ; test rdx, rdx
+    0F 84 %Identify_Macros_Next ; jz %Identify_Macros_Next
+
+    # Deal with MACRO
+    48 C7 C0 01 00 00 00    ; mov rax, 1                # Using MACRO
+    48 89 41 08             ; mov [rcx + 8], rax        # I->TYPE = MACRO
+
+    48 8B 01                ; mov rax, [rcx]            # I->NEXT
+    48 8B 40 10             ; mov rax, [rax + 16]       # I->NEXT->TEXT
+    48 89 41 10             ; mov [rcx + 16], rax       # I->TEXT = I->NEXT->TEXT
+
+    48 8B 42 10             ; mov rax, [rdx + 16]       # I->NEXT->NEXT->TEXT
+    48 89 41 18             ; mov [rcx + 24], rax       # I->EXPRESSION = I->NEXT->NEXT->TEXT
+
+    48 8B 02                ; mov rax, [rdx]            # I->NEXT->NEXT->NEXT
+    48 89 01                ; mov [rcx], rax            # I->NEXT = I->NEXT->NEXT->NEXT
+
+:Identify_Macros_Next
+    48 8B 09                ; mov rcx, [rcx]            # I = I->NEXT
+    48 83 F9 00             ; cmp rcx, 0
+    0F 85 %Identify_Macros_Loop ; jne %Identify_Macros_Loop
+
+    5A                      ; pop rdx
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    58                      ; pop rax
+    C3                      ; ret
+
+:DEFINE_str
+    44 45 46 49 4E 45 00    # "DEFINE"
+
+
+# match function
+# Receives CHAR* in RAX and CHAR* in RBX
+# Returns 0 (TRUE) or 1 (FALSE) in RAX
+:match
+    53                      ; push rbx
+    51                      ; push rcx
+    52                      ; push rdx
+    48 89 C1                ; mov rcx, rax              # S1
+    48 89 DA                ; mov rdx, rbx              # S2
+:match_Loop
+    8A 01                   ; mov al, [rcx]
+    48 0F B6 C0             ; movzx rax, al
+    8A 1A                   ; mov bl, [rdx]
+    48 0F B6 DB             ; movzx rbx, bl
+    48 39 D8                ; cmp rax, rbx
+    75 !match_False         ; jne8 !match_False
+
+    48 83 C1 01             ; add rcx, 1
+    48 83 C2 01             ; add rdx, 1
+    48 83 F8 00             ; cmp rax, 0
+    74 !match_Done          ; je8 !match_Done
+    EB !match_Loop          ; jmp8 !match_Loop
+
+:match_False
+    48 C7 C0 01 00 00 00    ; mov rax, 1
+:match_Done
+    5A                      ; pop rdx
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    C3                      ; ret
+
+
+# Line_Macro function
+# Receives List in RAX
+# Updates the list in place; does not modify registers
+:Line_Macro
+    50                      ; push rax
+    53                      ; push rbx
+    51                      ; push rcx
+    52                      ; push rdx
+:Line_Macro_Loop
+    48 8B 58 08             ; mov rbx, [rax + 8]        # I->TYPE
+    48 83 FB 01             ; cmp rbx, 1                # IF MACRO == I->TYPE
+    75 !Line_Macro_Next     ; jne8 !Line_Macro_Next
+
+    # Is a macro apply
+    48 8B 58 10             ; mov rbx, [rax + 16]       # I->TEXT
+    48 8B 48 18             ; mov rcx, [rax + 24]       # I->EXPRESSION
+    48 8B 00                ; mov rax, [rax]            # I->NEXT
+    48 85 C0                ; test rax, rax             # guard NULL I->NEXT
+    74 !Line_Macro_Done     ; jz8 !Line_Macro_Done
+    E8 %Set_Expression      ; call %Set_Expression
+    EB !Line_Macro_Loop     ; jmp8 !Line_Macro_Loop
+
+:Line_Macro_Next
+    48 8B 00                ; mov rax, [rax]            # I->NEXT
+    48 83 F8 00             ; cmp rax, 0
+    75 !Line_Macro_Loop     ; jne8 !Line_Macro_Loop
+
+:Line_Macro_Done
+    5A                      ; pop rdx
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    58                      ; pop rax
+    C3                      ; ret
+
+
+# Set_Expression function
+# Receives List in RAX, CHAR* in RBX and CHAR* in RCX
+# Updates the list in place; does not modify registers
+:Set_Expression
+    50                      ; push rax
+    53                      ; push rbx
+    51                      ; push rcx
+    52                      ; push rdx
+    48 89 C2                ; mov rdx, rax              # Set I
+:Set_Expression_Loop
+    48 8B 42 08             ; mov rax, [rdx + 8]        # I->TYPE
+    48 83 F8 01             ; cmp rax, 1                # IF MACRO == I->TYPE
+    74 !Set_Expression_Next ; je8 !Set_Expression_Next
+
+    48 8B 42 10             ; mov rax, [rdx + 16]       # I->TEXT
+    E8 %match               ; call %match
+    48 83 F8 00             ; cmp rax, 0
+    75 !Set_Expression_Next ; jne8 !Set_Expression_Next
+
+    # We have a non-macro match
+    48 89 4A 18             ; mov [rdx + 24], rcx       # I->EXPRESSION = EXP
+
+:Set_Expression_Next
+    48 8B 12                ; mov rdx, [rdx]            # I = I->NEXT
+    48 83 FA 00             ; cmp rdx, 0
+    75 !Set_Expression_Loop ; jne8 !Set_Expression_Loop
+
+    5A                      ; pop rdx
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    58                      ; pop rax
+    C3                      ; ret
+
+
+# Process_String function
+# Receives List in RAX
+# Updates the list in place; does not modify registers
+:Process_String
+    50                      ; push rax
+    53                      ; push rbx
+    51                      ; push rcx
+    52                      ; push rdx
+    48 89 C1                ; mov rcx, rax              # I = HEAD
+:Process_String_loop
+    48 8B 41 08             ; mov rax, [rcx + 8]        # I->TYPE
+    48 83 F8 02             ; cmp rax, 2                # IF STRING == I->TYPE
+    75 !Process_String_Next ; jne8 !Process_String_Next
+
+    48 8B 59 10             ; mov rbx, [rcx + 16]       # I->TEXT
+    8A 03                   ; mov al, [rbx]             # I->TEXT[0]
+    48 0F B6 C0             ; movzx rax, al
+    48 83 F8 27             ; cmp rax, 39               # IF '\'' == I->TEXT[0]
+    75 !Process_String_Raw  ; jne8 !Process_String_Raw
+
+    # Deal with '\''
+    48 83 C3 01             ; add rbx, 1
+    48 89 59 18             ; mov [rcx + 24], rbx       # I->EXPRESSION = I->TEXT + 1
+    EB !Process_String_Next ; jmp8 !Process_String_Next
+
+:Process_String_Raw
+    48 89 D8                ; mov rax, rbx
+    E8 %string_length       ; call %string_length
+    48 C1 E8 02             ; shr rax, 2
+    48 83 C0 01             ; add rax, 1
+    48 C1 E0 03             ; shl rax, 3
+    E8 %malloc              ; call %malloc
+    48 89 DA                ; mov rdx, rbx              # S = I->TEXT
+    48 83 C2 01             ; add rdx, 1                # S = S + 1
+    48 89 41 18             ; mov [rcx + 24], rax       # I->EXPRESSION = hexify
+    48 89 C3                ; mov rbx, rax              # hexify buffer
+
+:Process_String_Raw_Loop
+    8A 02                   ; mov al, [rdx]
+    48 0F B6 C0             ; movzx rax, al
+    48 83 C2 01             ; add rdx, 1
+    3C 00                   ; cmp al, 0
+    9C                      ; pushf
+    E8 %hex8                ; call %hex8
+    9D                      ; popf
+    75 !Process_String_Raw_Loop ; jne8 !Process_String_Raw_Loop
+
+:Process_String_Next
+    48 8B 09                ; mov rcx, [rcx]            # I = I->NEXT
+    48 83 F9 00             ; cmp rcx, 0
+    75 !Process_String_loop ; jne8 !Process_String_loop
+
+    5A                      ; pop rdx
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    58                      ; pop rax
+    C3                      ; ret
+
+
+# string_length function
+# Receives CHAR* in RAX
+# Returns INT in RAX
+:string_length
+    53                      ; push rbx
+    51                      ; push rcx
+    48 89 C3                ; mov rbx, rax              # S
+    B9 00 00 00 00          ; mov ecx, 0                # INDEX = 0
+:string_length_loop
+    8A 04 0B                ; mov al, [rbx + rcx]
+    48 0F B6 C0             ; movzx rax, al
+    48 83 F8 00             ; cmp rax, 0
+    74 !string_length_done  ; je8 !string_length_done
+
+    48 83 C1 01             ; add rcx, 1
+    EB !string_length_loop  ; jmp8 !string_length_loop
+
+:string_length_done
+    48 89 C8                ; mov rax, rcx
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    C3                      ; ret
+
+
+# Eval_Immediates function
+# Receives List in RAX
+# Updates the list in place; does not modify registers
+:Eval_Immediates
+    50                      ; push rax
+    53                      ; push rbx
+    51                      ; push rcx
+    52                      ; push rdx
+    48 89 C2                ; mov rdx, rax              # I = HEAD
+:Eval_Immediates_Loop
+    # Check for MACRO
+    48 8B 42 08             ; mov rax, [rdx + 8]
+    48 83 F8 01             ; cmp rax, 1
+    74 !Eval_Immediates_Next ; je8 !Eval_Immediates_Next
+
+    # Check for NULL EXPRESSION
+    48 8B 42 18             ; mov rax, [rdx + 24]
+    48 83 F8 00             ; cmp rax, 0
+    75 !Eval_Immediates_Next ; jne8 !Eval_Immediates_Next
+
+    # Check if number
+    48 8B 42 10             ; mov rax, [rdx + 16]       # I->TEXT
+    8A 18                   ; mov bl, [rax]             # I->TEXT[0]
+    48 0F B6 DB             ; movzx rbx, bl
+    48 83 C0 01             ; add rax, 1                # I->TEXT + 1
+    8A 08                   ; mov cl, [rax]             # I->TEXT[1]
+    48 0F B6 C9             ; movzx rcx, cl
+    E8 %numerate_string     ; call %numerate_string
+    48 83 F8 00             ; cmp rax, 0
+    75 !Eval_Immediates_value ; jne8 !Eval_Immediates_value
+
+    # Last chance for Immediate
+    48 83 F9 30             ; cmp rcx, 48               # '0'
+    75 !Eval_Immediates_Next ; jne8 !Eval_Immediates_Next
+
+:Eval_Immediates_value
+    E8 %express_number      ; call %express_number
+    48 89 42 18             ; mov [rdx + 24], rax
+
+:Eval_Immediates_Next
+    48 8B 12                ; mov rdx, [rdx]
+    48 83 FA 00             ; cmp rdx, 0
+    75 !Eval_Immediates_Loop ; jne8 !Eval_Immediates_Loop
+
+    5A                      ; pop rdx
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    58                      ; pop rax
+    C3                      ; ret
+
+
+# numerate_string function
+# Receives CHAR* in RAX
+# Returns value of CHAR* in RAX
+:numerate_string
+    53                      ; push rbx
+    51                      ; push rcx
+    52                      ; push rdx
+    56                      ; push rsi
+    48 89 C3                ; mov rbx, rax
+    48 C7 C0 00 00 00 00    ; mov rax, 0
+:numerate_string_loop
+    8A 4B 01                ; mov cl, [rbx + 1]         # S[1]
+    48 0F B6 C9             ; movzx rcx, cl
+    48 83 F9 78             ; cmp rcx, 120              # 'x'
+    74 !numerate_hex        ; je8 !numerate_hex
+
+    # Assume decimal input
+    48 C7 C6 00 00 00 00    ; mov rsi, 0
+    8A 0B                   ; mov cl, [rbx]
+    48 0F B6 C9             ; movzx rcx, cl
+    48 83 F9 2D             ; cmp rcx, 45               # '-'
+    75 !numerate_decimal    ; jne8 !numerate_decimal
+
+    48 C7 C6 01 00 00 00    ; mov rsi, 1
+    48 83 C3 01             ; add rbx, 1
+
+:numerate_decimal
+    8A 0B                   ; mov cl, [rbx]
+    48 0F B6 C9             ; movzx rcx, cl
+    48 83 F9 00             ; cmp rcx, 0
+    74 !numerate_decimal_done ; je8 !numerate_decimal_done
+
+    48 6B C0 0A             ; imul rax, 10
+    48 83 E9 30             ; sub rcx, 48
+    48 83 F9 09             ; cmp rcx, 9
+    7F !numerate_string_fail ; jg8 !numerate_string_fail
+    48 83 F9 00             ; cmp rcx, 0
+    7C !numerate_string_fail ; jl8 !numerate_string_fail
+    48 01 C8                ; add rax, rcx
+    48 83 C3 01             ; add rbx, 1
+    EB !numerate_decimal    ; jmp8 !numerate_decimal
+
+:numerate_decimal_done
+    48 83 FE 01             ; cmp rsi, 1
+    75 !numerate_string_done ; jne8 !numerate_string_done
+
+    48 6B C0 FF             ; imul rax, -1
+    EB !numerate_string_done ; jmp8 !numerate_string_done
+
+:numerate_hex
+    48 83 C3 02             ; add rbx, 2
+:numerate_hex_loop
+    8A 0B                   ; mov cl, [rbx]
+    48 0F B6 C9             ; movzx rcx, cl
+    48 83 F9 00             ; cmp rcx, 0
+    0F 84 %numerate_string_done ; je %numerate_string_done
+
+    48 C1 E0 04             ; shl rax, 4
+    48 83 E9 30             ; sub rcx, 48
+    48 83 F9 0A             ; cmp rcx, 10
+    7C !numerate_hex_digit  ; jl8 !numerate_hex_digit
+    48 83 E9 07             ; sub rcx, 7
+:numerate_hex_digit
+    48 83 F9 0F             ; cmp rcx, 15
+    7F !numerate_string_fail ; jg8 !numerate_string_fail
+    48 83 F9 00             ; cmp rcx, 0
+    7C !numerate_string_fail ; jl8 !numerate_string_fail
+    48 01 C8                ; add rax, rcx
+    48 83 C3 01             ; add rbx, 1
+    EB !numerate_hex_loop   ; jmp8 !numerate_hex_loop
+
+:numerate_string_fail
+    48 C7 C0 00 00 00 00    ; mov rax, 0
+
+:numerate_string_done
+    5E                      ; pop rsi
+    5A                      ; pop rdx
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    C3                      ; ret
+
+
+# express_number function
+# Receives INT in RAX and CHAR in RBX
+# Allocates a string and expresses the value in hex
+# Returns string in RAX
+:express_number
+    53                      ; push rbx
+    51                      ; push rcx
+    52                      ; push rdx
+    48 89 D9                ; mov rcx, rbx
+    48 89 C3                ; mov rbx, rax
+    48 83 F9 25             ; cmp rcx, 37               # '%'
+    75 !express_number2     ; jne8 !express_number2
+
+    48 C7 C0 09 00 00 00    ; mov rax, 9
+    E8 %malloc              ; call %malloc
+    48 93                   ; xchg rax, rbx
+    53                      ; push rbx
+    E8 %hex32l              ; call %hex32l
+    EB !express_number_done ; jmp8 !express_number_done
+
+:express_number2
+    48 83 F9 40             ; cmp rcx, 64               # '@'
+    75 !express_number1     ; jne8 !express_number1
+
+    48 C7 C0 05 00 00 00    ; mov rax, 5
+    E8 %malloc              ; call %malloc
+    48 93                   ; xchg rax, rbx
+    53                      ; push rbx
+    E8 %hex16l              ; call %hex16l
+    EB !express_number_done ; jmp8 !express_number_done
+
+:express_number1
+    48 C7 C0 03 00 00 00    ; mov rax, 3
+    E8 %malloc              ; call %malloc
+    48 93                   ; xchg rax, rbx
+    53                      ; push rbx
+    E8 %hex8                ; call %hex8
+
+:express_number_done
+    58                      ; pop rax
+    5A                      ; pop rdx
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    C3                      ; ret
+
+
+# HEX to ascii routine
+# Receives INT in RAX and CHAR* in RBX
+:hex64l
+    50                      ; push rax
+    E8 %hex32l              ; call %hex32l
+    58                      ; pop rax
+    48 C1 E8 20             ; shr rax, 32
+:hex32l
+    50                      ; push rax
+    E8 %hex16l              ; call %hex16l
+    58                      ; pop rax
+    48 C1 E8 10             ; shr rax, 16
+:hex16l
+    50                      ; push rax
+    E8 %hex8                ; call %hex8
+    58                      ; pop rax
+    48 C1 E8 08             ; shr rax, 8
+:hex8
+    50                      ; push rax
+    48 C1 E8 04             ; shr rax, 4
+    E8 %hex4                ; call %hex4
+    58                      ; pop rax
+:hex4
+    48 83 E0 0F             ; and rax, 0xF
+    04 30                   ; add al, '0'
+    3C 39                   ; cmp al, '9'
+    76 !hex1                ; jbe8 !hex1
+    04 07                   ; add al, 7
+:hex1
+    88 03                   ; mov [rbx], al
+    48 83 C3 01             ; add rbx, 1
+    C3                      ; ret
+
+
+# Preserve_Other function
+# Receives List in RAX
+:Preserve_Other
+    50                      ; push rax
+    53                      ; push rbx
+    51                      ; push rcx
+    52                      ; push rdx
+:Preserve_Other_Loop
+    48 8B 58 18             ; mov rbx, [rax + 24]
+    48 83 FB 00             ; cmp rbx, 0
+    75 !Preserve_Other_Next ; jne8 !Preserve_Other_Next
+
+    48 8B 58 10             ; mov rbx, [rax + 16]
+    48 89 58 18             ; mov [rax + 24], rbx
+
+:Preserve_Other_Next
+    48 8B 00                ; mov rax, [rax]
+    48 83 F8 00             ; cmp rax, 0
+    75 !Preserve_Other_Loop ; jne8 !Preserve_Other_Loop
+
+    5A                      ; pop rdx
+    59                      ; pop rcx
+    5B                      ; pop rbx
+    58                      ; pop rax
+    C3                      ; ret
+
+
+# Print_Hex function
+# Walks R13 (HEAD) and prints EXPRESSION for each non-MACRO token + '\n'
+:Print_Hex
+    53                      ; push rbx
+    4C 89 EB                ; mov rbx, r13
+:Print_Hex_Loop
+    48 8B 43 08             ; mov rax, [rbx + 8]
+    48 83 F8 01             ; cmp rax, 1
+    74 !Print_Hex_Next      ; je8 !Print_Hex_Next
+
+    48 8B 43 18             ; mov rax, [rbx + 24]
+    E8 %File_Print          ; call %File_Print
+    48 C7 C0 0A 00 00 00    ; mov rax, 10
+    E8 %fputc               ; call %fputc
+
+:Print_Hex_Next
+    48 8B 1B                ; mov rbx, [rbx]
+    48 83 FB 00             ; cmp rbx, 0
+    75 !Print_Hex_Loop      ; jne8 !Print_Hex_Loop
+
+    5B                      ; pop rbx
+    C3                      ; ret
+
+
+# File_Print function
+# Receives CHAR* in RAX, calls fputc for every non-null char
+:File_Print
+    53                      ; push rbx
+    48 89 C3                ; mov rbx, rax
+    48 83 F8 00             ; cmp rax, 0
+    74 !File_Print_Done     ; je8 !File_Print_Done
+:File_Print_Loop
+    8A 03                   ; mov al, [rbx]
+    48 0F B6 C0             ; movzx rax, al
+    48 83 F8 00             ; cmp rax, 0
+    74 !File_Print_Done     ; je8 !File_Print_Done
+
+    E8 %fputc               ; call %fputc
+    48 83 C3 01             ; add rbx, 1
+    EB !File_Print_Loop     ; jmp8 !File_Print_Loop
+
+:File_Print_Done
+    5B                      ; pop rbx
+    C3                      ; ret
+
+
+# fputc function
+# Appends byte AL to lent output obeying Bytes Append (writes only below room,
+# always advances written count at [rbp - 112]). Preserves RAX..RDI, R12..R13.
+:fputc
+    4C 8B 45 90             ; mov r8, [rbp - 112]       # written
+    4C 3B 45 B0             ; cmp r8, [rbp - 80]        # written >= output_room?
+    73 !fputc_skip          ; jae8 !fputc_skip
+    4C 8B 4D B8             ; mov r9, [rbp - 72]        # output_start
+    43 88 04 01             ; mov [r9 + r8], al
+:fputc_skip
+    49 FF C0                ; inc r8
+    4C 89 45 90             ; mov [rbp - 112], r8
+    C3                      ; ret
+
+:MODULE_end

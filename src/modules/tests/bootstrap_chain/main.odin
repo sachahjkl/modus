@@ -47,9 +47,12 @@ STORE_PIECE_BYTES :: 57_344
 SEED_SOURCE_OBJECT :: "hex0.hex0"
 HEX1_SOURCE_OBJECT :: "hex1.hex0"
 HEX2_SOURCE_OBJECT :: "hex2.hex1"
+MODULE_HEADER_OBJECT :: "module-amd64.hex2"
+M0_SOURCE_OBJECT :: "M0.hex2"
 ELF_HEADER_OBJECT :: "ELF-amd64.hex2"
 M0_TEXT_OBJECT :: "M0_AMD64.hex2"
 HEX1_UPSTREAM_TEXT_OBJECT :: "hex1_AMD64.hex0"
+CC_AMD64_M1_OBJECT :: "cc_amd64.M1"
 BAD_LABEL_OBJECT :: "bad_label.hex2"
 
 requests: ring.Ring
@@ -63,8 +66,8 @@ put_memory_export: u32
 realisations_export: u32
 cache_lookup_export: u32
 read_output_export: u32
-chain_actual_buffer: [16384]u8
-chain_expected_buffer: [16384]u8
+chain_actual_buffer: [65536]u8
+chain_expected_buffer: [65536]u8
 
 @(private = "file")
 wrong :: proc "contextless" (text: string, value: u64) -> ! {
@@ -141,7 +144,7 @@ build :: proc "contextless" (recipe: blake3.Hash, mode: pr.Build_Mode) -> (row: 
 // realisation_count gives the count of the realisations of recipes.
 @(private = "file")
 realisation_count :: proc "contextless" () -> i64 {
-	rows: [16]pr.Realisation_Row
+	rows: [32]pr.Realisation_Row
 	error: errors.Error_Record
 	count, outcome := system.call_isolated(&connection, recipes_file, realisations_export, nil, &error, false, ([^]u8)(&rows[0])[:size_of(rows)])
 	if outcome != .Succeeded {
@@ -271,9 +274,12 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	seed_source, _ := put(SEED_SOURCE_OBJECT)
 	hex1_source, _ := put(HEX1_SOURCE_OBJECT)
 	hex2_source, _ := put(HEX2_SOURCE_OBJECT)
+	module_header, _ := put(MODULE_HEADER_OBJECT)
+	m0_source, _ := put(M0_SOURCE_OBJECT)
 	elf_header, _ := put(ELF_HEADER_OBJECT)
 	m0_text, _ := put(M0_TEXT_OBJECT)
 	hex1_upstream_text, _ := put(HEX1_UPSTREAM_TEXT_OBJECT)
+	cc_amd64_m1, _ := put(CC_AMD64_M1_OBJECT)
 	bad_label_text, _ := put(BAD_LABEL_OBJECT)
 
 	// 1. The refusals, each before any build of its inputs.
@@ -323,6 +329,41 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	m0_upstream := built("hex2 gives M0 of stage0-posix", m0_upstream_recipe, .Build_Only, .Built_Locally)
 	system.log_fact(.Info, Stage_Output{size = output_size(m0_upstream), hash = value_kinds.Hash_Field(m0_upstream)}, "hex2 gives the M0 of stage0-posix")
 
+	// 5b. Native M0 built by native hex2 from module-amd64.hex2 + M0.hex2, then
+	// native M0 builds cc_amd64.hex2 from cc_amd64.M1, and native hex2 links
+	// ELF-amd64.hex2 + cc_amd64.hex2 into upstream cc_amd64 byte-for-byte.
+	m0_recipe := register(.Blob, {{"00_hdr", .Blob, module_header}, {"01_m0", .Blob, m0_source}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
+	m0_mod := built("hex2 builds M0", m0_recipe, .Build_Only, .Built_Locally)
+	system.log_fact(.Info, Stage_Output{size = output_size(m0_mod), hash = value_kinds.Hash_Field(m0_mod)}, "hex2 gives M0")
+
+	cc_hex2_recipe := register(.Blob, {{"source", .Blob, cc_amd64_m1}, {pr.STAGE_INPUT_NAME, .Blob, m0_mod}})
+	cc_hex2 := built("M0 builds cc_amd64.hex2", cc_hex2_recipe, .Build_Only, .Built_Locally)
+	system.log_fact(.Info, Stage_Output{size = output_size(cc_hex2), hash = value_kinds.Hash_Field(cc_hex2)}, "M0 gives cc_amd64.hex2 of stage0-posix")
+
+	cc_elf_recipe := register(.Blob, {{"00_elf", .Blob, elf_header}, {"01_cc", .Blob, cc_hex2}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}})
+	cc_elf := built("hex2 builds cc_amd64", cc_elf_recipe, .Build_Only, .Built_Locally)
+	system.log_fact(.Info, Stage_Output{size = output_size(cc_elf), hash = value_kinds.Hash_Field(cc_elf)}, "hex2 gives cc_amd64 of stage0-posix")
+
+	// 5c. Verify cache-only substitution (From_Cache without rebuilding) on every native stage.
+	cached_checks := [6]struct {
+		recipe:   blake3.Hash,
+		expected: blake3.Hash,
+	}{
+		{itself, seed_hash},
+		{hex1_recipe, hex1_mod},
+		{hex2_recipe, hex2_mod},
+		{m0_recipe, m0_mod},
+		{cc_hex2_recipe, cc_hex2},
+		{cc_elf_recipe, cc_elf},
+	}
+	for item, idx in cached_checks {
+		substituted := built("cache_only stage substitution", item.recipe, .Cache_Only, .From_Cache)
+		if substituted != item.expected {
+			wrong("cache_only stage substitution gave another hash than the build; stage", u64(idx))
+		}
+	}
+	system.log_fact(.Info, Cache_Hits_Verified{stages = u64(len(cached_checks))})
+
 	// 6. Native hex2 refuses an undefined label with an error record, leaving no realisation.
 	refused_as_asked("a hex2 text with an undefined label", register(.Blob, {{"source", .Blob, bad_label_text}, {pr.STAGE_INPUT_NAME, .Blob, hex2_mod}}), .Builder_Failed)
 
@@ -336,6 +377,9 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		{name = "hex2", recipe_hash = hex2_recipe, kind = .Present},
 		{name = "hex2_fixed_point", recipe_hash = hex2_fp_recipe, kind = .Equals_Stage, target_index = 4},
 		{name = "m0_upstream", recipe_hash = m0_upstream_recipe, kind = .Present},
+		{name = "m0", recipe_hash = m0_recipe, kind = .Present},
+		{name = "cc_amd64_hex2", recipe_hash = cc_hex2_recipe, kind = .Present},
+		{name = "cc_amd64_elf", recipe_hash = cc_elf_recipe, kind = .Present},
 	}
 	chain_reader := pr.Bootstrap_Chain_Reader{lookup_realisation = chain_lookup_realisation, read_output = chain_read_output}
 	resolved_hashes: [len(chain_stages)]blake3.Hash

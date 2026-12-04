@@ -21,6 +21,7 @@ BOOTSTRAP_SEED_NAME :: "hex0"
 BOOTSTRAP_HEX1_SOURCE :: "src/bootstrap/hex1/hex1.hex0"
 BOOTSTRAP_HEX2_SOURCE :: "src/bootstrap/hex2/hex2.hex1"
 BOOTSTRAP_MODULE_HEADER_HEX2 :: "src/bootstrap/hex2/module-amd64.hex2"
+BOOTSTRAP_M0_SOURCE :: "src/bootstrap/M0/M0.hex2"
 
 // Plan value: host work buffer size when building bootstrap chain stages on
 // the host (matches STAGE_WORK_BYTES_LEAST in recipes/stage_builder.odin).
@@ -260,6 +261,18 @@ bootstrap_seed_source_description :: proc(about: string) -> (description: Source
 		category = .Service,
 	}, true
 }
+@(private = "file")
+upstream_ensure_dir :: proc(work: string) -> bool {
+	if os.is_dir(work) {
+		return true
+	}
+	if err := os.make_directory_all(work); err != nil && !os.is_dir(work) {
+		fmt.eprintfln("modustool: cannot create %s: %v", work, err)
+		return false
+	}
+	return true
+}
+
 // upstream_hex0_run is the reference run of a text of hexadecimal: the
 // upstream hex0-seed of stage0-posix (STAGE0_POSIX_SOURCE) runs on this host
 // on the text AMD64/<name>, in the folder work, and gives what it wrote.
@@ -269,7 +282,7 @@ upstream_hex0_run :: proc(source_folder: string, name: string, work: string, all
 		fmt.eprintfln("modustool: the upstream hex0-seed is missing in %s: %v", source_folder, read_error)
 		return nil, false
 	}
-	foundation.make_folder(work) or_return
+	upstream_ensure_dir(work) or_return
 	upstream := foundation.join(work, "/hex0-seed")
 	if !os.exists(upstream) {
 		if os.write_entire_file(upstream, seed) != nil || os.chmod(upstream, {.Read_User, .Write_User, .Execute_User}) != nil {
@@ -299,11 +312,12 @@ upstream_hex0_run :: proc(source_folder: string, name: string, work: string, all
 // bootstrap_stage_build runs stage on source on the host with a fresh zeroed
 // work buffer, resizing the output buffer once if the first estimate was too
 // small, and returns the exact output bytes.
-bootstrap_stage_build :: proc(stage: []u8, source: []u8, work_bytes: int = BOOTSTRAP_HOST_WORK_BYTES, allocator := context.allocator) -> (output: []u8, ok: bool) {
+bootstrap_stage_build :: proc(stage: []u8, source: []u8, work_bytes: int = 0, allocator := context.allocator) -> (output: []u8, ok: bool) {
+	actual_work := work_bytes > 0 ? work_bytes : max(len(source) * 16, BOOTSTRAP_HOST_WORK_BYTES)
 	capacity := max(len(source) * 2, 4096)
 	for attempt in 0 ..< 2 {
 		buf := make([]u8, capacity, allocator)
-		work := make([]u8, work_bytes, context.temp_allocator)
+		work := make([]u8, actual_work, context.temp_allocator)
 		run, problem := stage_run_on_host(stage, source, buf, work)
 		if problem != "" || run.outcome != .Succeeded {
 			fmt.eprintfln("modustool: bootstrap stage failed: problem=%q outcome=%v error=%v", problem, run.outcome, run.error)
@@ -323,7 +337,7 @@ bootstrap_stage_build :: proc(stage: []u8, source: []u8, work_bytes: int = BOOTS
 // upstream_hex1_run runs the upstream hex1 built by hex0-seed on AMD64/<name>
 // and returns its exact output bytes.
 upstream_hex1_run :: proc(source_folder: string, name: string, work: string, allocator := context.allocator) -> (output: []u8, ok: bool) {
-	foundation.make_folder(work) or_return
+	upstream_ensure_dir(work) or_return
 	hex1_path := foundation.join(work, "/hex1")
 	if !os.exists(hex1_path) {
 		hex1_bin := upstream_hex0_run(source_folder, "hex1_AMD64.hex0", work, context.temp_allocator) or_return
@@ -355,7 +369,7 @@ upstream_hex1_run :: proc(source_folder: string, name: string, work: string, all
 // concatenation of AMD64/ELF-amd64.hex2 and AMD64/<name>, returning its exact
 // output bytes.
 upstream_hex2_run :: proc(source_folder: string, name: string, work: string, allocator := context.allocator) -> (output: []u8, ok: bool) {
-	foundation.make_folder(work) or_return
+	upstream_ensure_dir(work) or_return
 	hex2_path := foundation.join(work, "/hex2")
 	if !os.exists(hex2_path) {
 		hex2_bin := upstream_hex1_run(source_folder, "hex2_AMD64.hex1", work, context.temp_allocator) or_return
@@ -383,6 +397,91 @@ upstream_hex2_run :: proc(source_folder: string, name: string, work: string, all
 	state, wait_error := os.process_wait(child)
 	if wait_error != nil || !state.exited || state.exit_code != 0 {
 		fmt.eprintfln("modustool: the upstream hex2 failed on %s", name)
+		return nil, false
+	}
+	bytes, output_error := os.read_entire_file(output_path, allocator)
+	if output_error != nil {
+		fmt.eprintfln("modustool: cannot read %s: %v", output_path, output_error)
+		return nil, false
+	}
+	return bytes, true
+}
+
+// bootstrap_join_sources concatenates parts in order into one source slice for
+// multi-input stages (such as module-amd64.hex2 + M0.hex2).
+bootstrap_join_sources :: proc(parts: [][]u8, allocator := context.temp_allocator) -> []u8 {
+	total := 0
+	for part in parts {
+		total += len(part)
+	}
+	joined := make([]u8, total, allocator)
+	pos := 0
+	for part in parts {
+		copy(joined[pos:], part)
+		pos += len(part)
+	}
+	return joined
+}
+
+// upstream_m0_run runs the upstream M0 built by upstream hex2 on AMD64/<name>
+// and returns its exact hex2 output bytes.
+upstream_m0_run :: proc(source_folder: string, name: string, work: string, allocator := context.allocator) -> (output: []u8, ok: bool) {
+	upstream_ensure_dir(work) or_return
+	m0_path := foundation.join(work, "/M0")
+	if !os.exists(m0_path) {
+		m0_bin := upstream_hex2_run(source_folder, "M0_AMD64.hex2", work, context.temp_allocator) or_return
+		if os.write_entire_file(m0_path, m0_bin) != nil || os.chmod(m0_path, {.Read_User, .Write_User, .Execute_User}) != nil {
+			fmt.eprintfln("modustool: cannot write %s", m0_path)
+			return nil, false
+		}
+	}
+	output_path := foundation.join(work, "/", name, ".m0.out")
+	child, start_error := os.process_start({command = {m0_path, foundation.join(source_folder, "/AMD64/", name), output_path}})
+	if start_error != nil {
+		fmt.eprintfln("modustool: the upstream M0 did not start: %v", start_error)
+		return nil, false
+	}
+	state, wait_error := os.process_wait(child)
+	if wait_error != nil || !state.exited || state.exit_code != 0 {
+		fmt.eprintfln("modustool: the upstream M0 failed on %s", name)
+		return nil, false
+	}
+	bytes, output_error := os.read_entire_file(output_path, allocator)
+	if output_error != nil {
+		fmt.eprintfln("modustool: cannot read %s: %v", output_path, output_error)
+		return nil, false
+	}
+	return bytes, true
+}
+
+// upstream_hex2_run_bytes runs the upstream hex2 on the concatenation of
+// AMD64/ELF-amd64.hex2 and body_bytes, returning its exact ELF output bytes.
+upstream_hex2_run_bytes :: proc(source_folder: string, label: string, body_bytes: []u8, work: string, allocator := context.allocator) -> (output: []u8, ok: bool) {
+	upstream_ensure_dir(work) or_return
+	hex2_path := foundation.join(work, "/hex2")
+	if !os.exists(hex2_path) {
+		hex2_bin := upstream_hex1_run(source_folder, "hex2_AMD64.hex1", work, context.temp_allocator) or_return
+		if os.write_entire_file(hex2_path, hex2_bin) != nil || os.chmod(hex2_path, {.Read_User, .Write_User, .Execute_User}) != nil {
+			fmt.eprintfln("modustool: cannot write %s", hex2_path)
+			return nil, false
+		}
+	}
+	elf_header := foundation.read_file(foundation.join(source_folder, "/AMD64/ELF-amd64.hex2")) or_return
+	joined := bootstrap_join_sources({elf_header, body_bytes}, context.temp_allocator)
+	joined_path := foundation.join(work, "/", label, ".joined.hex2")
+	if os.write_entire_file(joined_path, joined) != nil {
+		fmt.eprintfln("modustool: cannot write %s", joined_path)
+		return nil, false
+	}
+	output_path := foundation.join(work, "/", label, ".elf.out")
+	child, start_error := os.process_start({command = {hex2_path, joined_path, output_path}})
+	if start_error != nil {
+		fmt.eprintfln("modustool: the upstream hex2 did not start: %v", start_error)
+		return nil, false
+	}
+	state, wait_error := os.process_wait(child)
+	if wait_error != nil || !state.exited || state.exit_code != 0 {
+		fmt.eprintfln("modustool: the upstream hex2 failed on %s", label)
 		return nil, false
 	}
 	bytes, output_error := os.read_entire_file(output_path, allocator)

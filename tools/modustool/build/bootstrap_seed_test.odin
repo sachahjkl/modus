@@ -588,3 +588,119 @@ bootstrap_chain_realisations_check_catches_missing_and_one_byte_mutation :: proc
 	testing.expect_value(t, mis.first_different_byte, 100)
 	store.entries[4] = orig
 }
+
+// Native M0 macro assembler built by native hex2 from module-amd64.hex2 +
+// src/bootstrap/M0/M0.hex2: validates as a single-RX-segment zero-rebase
+// stage module, refuses exhausted work buffers with Too_Small, handles empty
+// input, EOF in comments/atoms, dirty work buffers, and partial output
+// capacity, and matches upstream stage0-posix 1.9.1 M0 and hex2 byte-for-byte
+// on AMD64/cc_amd64.M1 -> cc_amd64.hex2 -> cc_amd64!
+@(test)
+m0_builds_from_hex2_and_matches_upstream :: proc(t: ^testing.T) {
+	seed, seed_ok := seed_test_file(t)
+	if !seed_ok {
+		return
+	}
+	hex1_source, err1 := os.read_entire_file(BOOTSTRAP_HEX1_SOURCE, context.temp_allocator)
+	hex2_source, err2 := os.read_entire_file(BOOTSTRAP_HEX2_SOURCE, context.temp_allocator)
+	mod_hdr, err_hdr := os.read_entire_file(BOOTSTRAP_MODULE_HEADER_HEX2, context.temp_allocator)
+	m0_source, err_m0 := os.read_entire_file(BOOTSTRAP_M0_SOURCE, context.temp_allocator)
+	if !testing.expect(t, err1 == nil && err2 == nil && err_hdr == nil && err_m0 == nil, "bootstrap stage sources missing") {
+		return
+	}
+	hex1_mod, ok1 := bootstrap_stage_build(seed.file, hex1_source, allocator = context.temp_allocator)
+	if !testing.expect(t, ok1, "hex0 failed to build hex1") {
+		return
+	}
+	hex2_mod, ok2 := bootstrap_stage_build(hex1_mod, hex2_source, allocator = context.temp_allocator)
+	if !testing.expect(t, ok2, "hex1 failed to build hex2") {
+		return
+	}
+	m0_joined := bootstrap_join_sources({mod_hdr, m0_source}, context.temp_allocator)
+	m0_mod, ok_m0 := bootstrap_stage_build(hex2_mod, m0_joined, allocator = context.temp_allocator)
+	if !testing.expect(t, ok_m0, "hex2 failed to build M0") {
+		return
+	}
+	testing.expect_value(t, module.validate(m0_mod), module.Error.None)
+	_, is_stage := pr.stage_export(m0_mod)
+	testing.expect(t, is_stage, "M0 is not of the stage form")
+	testing.expect_value(t, module.count(m0_mod, .Segments), 2)
+	testing.expect_value(t, module.count(m0_mod, .Imports), 0)
+	testing.expect_value(t, module.count(m0_mod, .Rebases), 0)
+
+	// Edge 1: empty input and comment-only input without trailing newline return 0 bytes.
+	work := make([]u8, 8192, context.temp_allocator)
+	slice.fill(work, 0xA5)
+	out := make([]u8, 256, context.temp_allocator)
+	slice.fill(out, 0xA5)
+	for empty_case in ([?]string{"", "   \t\n", "# comment at EOF", "; comment\n# second"}) {
+		run, problem := stage_run_on_host(m0_mod, transmute([]u8)empty_case, out, work)
+		testing.expectf(t, problem == "" && run.outcome == .Succeeded && run.answer == 0 && run.count == 0, "empty case %q failed: prob=%q outcome=%v ans=%d", empty_case, problem, run.outcome, run.answer)
+	}
+
+	// Edge 2: exhausted work buffer gives Budget_Or_Capacity_Exhausted + Too_Small (arg 3, Bytes).
+	tiny_work := make([]u8, 16, context.temp_allocator)
+	run_oom, prob_oom := stage_run_on_host(m0_mod, transmute([]u8)string("DEFINE NOP 90\nNOP\n"), out, tiny_work)
+	testing.expect(t, prob_oom == "")
+	testing.expect_value(t, run_oom.outcome, call_outcome.Call_Outcome.Budget_Or_Capacity_Exhausted)
+	testing.expect_value(t, run_oom.error.kind, i64(errors.Kind.Too_Small))
+	testing.expect_value(t, run_oom.error.unit, i64(errors.Unit.Bytes))
+	testing.expect_value(t, run_oom.error.argument, i64(3))
+
+	// Edge 3: macro expansion, strings, immediates, dirty work buffer, and partial output capacity.
+	sample_m1 := "DEFINE NOP 90\nNOP !5 @-1 %0x1234 \"AB\" 'CD'\n"
+	expected_hex2 := "90\n05\nFFFF\n34120000\n414200\nCD\n"
+	slice.fill(work, 0xA5)
+	slice.fill(out, 0xA5)
+	run_ok, prob_ok := stage_run_on_host(m0_mod, transmute([]u8)sample_m1, out, work)
+	testing.expect(t, prob_ok == "" && run_ok.outcome == .Succeeded)
+	testing.expect_value(t, string(out[:run_ok.answer]), expected_hex2)
+	testing.expect(t, slice.all_of(out[run_ok.answer:], u8(0xA5)), "M0 wrote past its answer")
+
+	short_out := make([]u8, 5, context.temp_allocator)
+	slice.fill(short_out, 0xA5)
+	run_short, prob_short := stage_run_on_host(m0_mod, transmute([]u8)sample_m1, short_out, work)
+	testing.expect(t, prob_short == "" && run_short.outcome == .Succeeded)
+	testing.expect_value(t, run_short.answer, u64(len(expected_hex2)))
+	testing.expect_value(t, run_short.count, u64(len(expected_hex2)))
+	testing.expect_value(t, string(short_out), expected_hex2[:5])
+
+	fmt.printfln("native M0: %d bytes, hash %s", len(m0_mod), hash_as_hexadecimal(blake3.hash(m0_mod)))
+
+	// Upstream reference: native M0 on AMD64/cc_amd64.M1 matches upstream M0
+	// byte-for-byte, and native hex2 on ELF-amd64.hex2 + native_M0(cc_amd64.M1)
+	// matches upstream cc_amd64 ELF byte-for-byte!
+	source_folder := os.get_env(STAGE0_POSIX_SOURCE_ENV, context.temp_allocator)
+	if source_folder == "" {
+		return
+	}
+	cc_m1, cc_err := os.read_entire_file(foundation.join(source_folder, "/AMD64/cc_amd64.M1"), context.temp_allocator)
+	if !testing.expect(t, cc_err == nil, "AMD64/cc_amd64.M1 missing") {
+		return
+	}
+	elf_header, elf_err := os.read_entire_file(foundation.join(source_folder, "/AMD64/ELF-amd64.hex2"), context.temp_allocator)
+	if !testing.expect(t, elf_err == nil, "AMD64/ELF-amd64.hex2 missing") {
+		return
+	}
+	work_dir := fmt.tprintf("%s/m0_reference_test_%d", foundation.BUILD_FOLDER, os.get_pid())
+	defer _ = os.remove_all(work_dir)
+
+	ref_cc_hex2, ref_m0_ok := upstream_m0_run(source_folder, "cc_amd64.M1", work_dir, context.temp_allocator)
+	if !testing.expect(t, ref_m0_ok, "upstream M0 failed on cc_amd64.M1") {
+		return
+	}
+	native_cc_hex2, nat_m0_ok := bootstrap_stage_build(m0_mod, cc_m1, allocator = context.temp_allocator)
+	testing.expect(t, nat_m0_ok, "native M0 failed on cc_amd64.M1")
+	testing.expectf(t, slice.equal(native_cc_hex2, ref_cc_hex2), "native M0 and upstream M0 differ on cc_amd64.M1 at offset %d (got %d bytes, expected %d)", first_different_offset(native_cc_hex2, ref_cc_hex2), len(native_cc_hex2), len(ref_cc_hex2))
+
+	ref_cc_elf, ref_cc_ok := upstream_hex2_run_bytes(source_folder, "cc_amd64", ref_cc_hex2, work_dir, context.temp_allocator)
+	if !testing.expect(t, ref_cc_ok, "upstream hex2 failed on cc_amd64.hex2") {
+		return
+	}
+	native_cc_elf, nat_cc_ok := bootstrap_stage_build(hex2_mod, bootstrap_join_sources({elf_header, native_cc_hex2}, context.temp_allocator), allocator = context.temp_allocator)
+	testing.expect(t, nat_cc_ok, "native hex2 failed on cc_amd64.hex2")
+	testing.expectf(t, slice.equal(native_cc_elf, ref_cc_elf), "native hex2(M0(cc_amd64.M1)) differs from upstream cc_amd64 at offset %d (got %d bytes, expected %d)", first_different_offset(native_cc_elf, ref_cc_elf), len(native_cc_elf), len(ref_cc_elf))
+
+	fmt.printfln("native M0(cc_amd64.M1): %d bytes, hash %s (matches upstream M0 byte-for-byte)", len(native_cc_hex2), hash_as_hexadecimal(blake3.hash(native_cc_hex2)))
+	fmt.printfln("native hex2(cc_amd64.hex2): %d bytes, hash %s (matches upstream cc_amd64 byte-for-byte)", len(native_cc_elf), hash_as_hexadecimal(blake3.hash(native_cc_elf)))
+}

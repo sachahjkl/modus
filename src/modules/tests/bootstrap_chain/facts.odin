@@ -29,6 +29,12 @@ Stage_Output :: struct {
 	what: value_kinds.Text_View,
 }
 
+// Every stage of the chain was substituted from recipes's content-addressed cache without rebuilding.
+@(log_fact = "bootstrap_chain: substituted {stages} stages from cache without rebuilding")
+Cache_Hits_Verified :: struct {
+	stages: u64,
+}
+
 // Every stage of the chain passed the realisation check.
 @(log_fact = "bootstrap_chain: checked {stages} stages from their realisations")
 Chain_Checked :: struct {
