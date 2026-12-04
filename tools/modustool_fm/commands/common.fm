@@ -15,17 +15,16 @@ import "formula:strings"
 import "formula:sync"
 import "formula:threads"
 
-MODUSTOOL_FM_VERSION :: "0.1.0-wave1"
+MODUSTOOL_FM_VERSION :: "0.2.0-wave2"
 
 EXIT_OK      :: 0
 EXIT_FAILURE :: 1
 EXIT_USAGE   :: 2
 
 // Linux x86-64 syscalls not yet wrapped in `formula:os` / `formula:linux`.
-SYS_GETCWD           :: uintptr(79)
-SYS_RMDIR            :: uintptr(84)
-SYS_SYMLINK          :: uintptr(88)
-SYS_SCHED_GETAFFINITY :: uintptr(204)
+SYS_KILL    :: uintptr(62)
+SYS_SYMLINK :: uintptr(88)
+SIGKILL     :: uintptr(9)
 
 // Parsed CLI command selector.
 Cli_Command :: enum u8 {
@@ -37,6 +36,7 @@ Cli_Command :: enum u8 {
 	Modules,
 	Boot,
 	Kernel,
+	Boot_Run,
 	Run,
 	Bench,
 	Self_Test,
@@ -44,15 +44,16 @@ Cli_Command :: enum u8 {
 
 // Parsed CLI options shared across subcommands.
 Cli_Options :: struct {
-	command:       Cli_Command,
-	subcommand:    string,
-	release:       bool,
-	formula_all:   bool,
-	clean:         bool,
-	jobs:          int,
-	module_filter: string,
-	positional:    []string,
-	error_message: string,
+	command:         Cli_Command,
+	subcommand:      string,
+	release:         bool,
+	formula_all:     bool,
+	clean:           bool,
+	jobs:            int,
+	timeout_seconds: int,
+	module_filter:   string,
+	positional:      []string,
+	error_message:   string,
 }
 
 // Resolved host toolchain paths discovered from environment and PATH.
@@ -131,83 +132,8 @@ blake3_short_hex :: proc(arena: ^memory.Arena, data: []u8) -> string {
 }
 
 // ============================================================================
-// OS helpers missing from `formula:os` 0.3.0
+// OS helpers built on native `formula:os` (`032857b`+)
 // ============================================================================
-
-// Returns the current working directory via Linux `SYS_GETCWD`.
-current_working_directory :: proc(arena: ^memory.Arena) -> (cwd: string, ok: bool) {
-	if arena == nil do return "", false
-	buf: [1024]u8
-	res := i64(intrinsics.syscall(SYS_GETCWD, uintptr(&buf[0]), uintptr(len(buf))))
-	if res <= 0 {
-		if env_pwd, found := os.environment_get(arena, "PWD"); found && len(env_pwd) > 0 {
-			return env_pwd, true
-		}
-		return "", false
-	}
-	length := 0
-	for length < len(buf) && buf[length] != 0 {
-		length += 1
-	}
-	return memory.arena_clone_string(arena, transmute(string)(buf[:length]))
-}
-
-// Returns the number of online logical CPUs available to this process.
-processor_count :: proc() -> int {
-	mask: [16]u64
-	res := i64(intrinsics.syscall(SYS_SCHED_GETAFFINITY, 0, uintptr(size_of(mask)), uintptr(&mask[0])))
-	if res <= 0 do return 4
-	count := 0
-	word_count := int(res) / 8
-	if word_count > len(mask) do word_count = len(mask)
-	for i in 0 ..< word_count {
-		w := mask[i]
-		for w != 0 {
-			w &= w - 1
-			count += 1
-		}
-	}
-	if count <= 0 do return 4
-	return count
-}
-
-// Creates a directory and all missing parent directories.
-make_directory_all :: proc(arena: ^memory.Arena, dir_path: string) -> bool {
-	if len(dir_path) == 0 do return false
-	if os.is_directory(dir_path) do return true
-	mark := memory.arena_mark(arena)
-	defer memory.arena_reset(arena, mark)
-
-	builder := strings.builder_make(arena)
-	bytes := transmute([]u8)dir_path
-	i := 0
-	if bytes[0] == '/' {
-		if !strings.builder_append_byte(&builder, '/') do return false
-		i = 1
-	}
-	for i < len(bytes) {
-		start := i
-		for i < len(bytes) && bytes[i] != '/' {
-			i += 1
-		}
-		if i > start {
-			if builder.length > 0 && builder.data[builder.length - 1] != '/' {
-				if !strings.builder_append_byte(&builder, '/') do return false
-			}
-			if !strings.builder_append_string(&builder, dir_path[start:i]) do return false
-			partial := strings.builder_to_string(&builder)
-			if !os.is_directory(partial) {
-				if !os.make_directory(partial) && !os.is_directory(partial) {
-					return false
-				}
-			}
-		}
-		for i < len(bytes) && bytes[i] == '/' {
-			i += 1
-		}
-	}
-	return os.is_directory(dir_path)
-}
 
 // Creates a symbolic link at `link_path` pointing to `target` via Linux `SYS_SYMLINK`.
 make_symlink :: proc(target: string, link_path: string) -> bool {
@@ -222,38 +148,11 @@ make_symlink :: proc(target: string, link_path: string) -> bool {
 	return i64(intrinsics.syscall(SYS_SYMLINK, uintptr(&c_target[0]), uintptr(&c_link[0]))) == 0
 }
 
-// Removes an empty directory via Linux `SYS_RMDIR`.
-remove_empty_directory :: proc(dir_path: string) -> bool {
-	if len(dir_path) == 0 || len(dir_path) >= 1024 do return false
-	c_path: [1024]u8
-	for i in 0 ..< len(dir_path) {
-		c_path[i] = dir_path[i]
-	}
-	c_path[len(dir_path)] = 0
-	return i64(intrinsics.syscall(SYS_RMDIR, uintptr(&c_path[0]))) == 0
-}
-
-// Recursively removes a directory tree or single file if it exists.
-remove_all :: proc(arena: ^memory.Arena, target: string) -> bool {
+// Recursively removes a directory tree or single file if it exists, delegating
+// to native `os.remove_tree`.
+remove_all :: proc(target: string) -> bool {
 	if len(target) == 0 || !os.path_exists(target) do return true
-	if !os.is_directory(target) {
-		return os.remove_file(target)
-	}
-	mark := memory.arena_mark(arena)
-	defer memory.arena_reset(arena, mark)
-
-	entries, ok := os.list_directory(arena, target)
-	if !ok do return false
-	for entry in entries {
-		child, join_ok := path.join(arena, target, entry.name)
-		if !join_ok do return false
-		if entry.is_directory {
-			if !remove_all(arena, child) do return false
-		} else {
-			if !os.remove_file(child) do return false
-		}
-	}
-	return remove_empty_directory(target)
+	return os.remove_tree(target)
 }
 
 // Reads a file into arena as a UTF-8 string.
@@ -473,6 +372,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		opts.command = .Boot
 	case "kernel":
 		opts.command = .Kernel
+	case "boot-run", "qemu-boot":
+		opts.command = .Boot_Run
 	case "run":
 		opts.command = .Run
 	case "bench":
@@ -522,6 +423,13 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 			opts.jobs = int(parsed)
 		} else if strings.has_prefix(arg, "--modules=") {
 			opts.module_filter = arg[len("--modules="):]
+		} else if strings.has_prefix(arg, "--timeout=") {
+			parsed, ok := strings.parse_int(arg[len("--timeout="):])
+			if !ok || parsed <= 0 {
+				opts.error_message = "`--timeout=` expects a positive integer (seconds)"
+				return opts
+			}
+			opts.timeout_seconds = int(parsed)
 		} else if strings.has_prefix(arg, "-") {
 			msg_args := [1]format.Value{format.value(arg)}
 			if msg, ok := format.format_arena(arena, "unknown option `{}`", msg_args[:]); ok {
@@ -595,7 +503,7 @@ run_parallel_tasks :: proc(
 	if task_count <= 0 || callback == nil do return 0
 
 	workers := worker_count
-	if workers <= 0 do workers = processor_count()
+	if workers <= 0 do workers = os.processor_count()
 	if workers > task_count do workers = task_count
 	if workers > 32 do workers = 32
 

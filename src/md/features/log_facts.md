@@ -496,7 +496,7 @@ The rules that decided each line, past those of the root service:
 
 ### The facts of the storage service and of the disk
 
-The storage service and the block service are the third writers that convert: the lines of the disk, of the commits, of the open of the disk, of the stores and of the erase are the lines that a reader groups by store or by object, and filters on a fault of the disk. The fact types are in `src/modules/system/storage/facts.fm` and `src/modules/system/block/facts.odin`. The package of the storage service is `storage_service`, and the package of the block service is `block_service`, so their fact names are `storage_service.Disk_Silent` and `block_service.Device_Silent`.
+The storage service and the block service are the third writers that convert: the lines of the disk, of the commits, of the open of the disk, of the stores and of the erase are the lines that a reader groups by store or by object, and filters on a fault of the disk. The fact types are in `src/modules/system/storage/facts.fm` and `src/modules/system/block/facts.fm`. The package of the storage service is `storage_service`, and the package of the block service is `block_service`, so their fact names are `storage_service.Disk_Silent` and `block_service.Device_Silent`.
 
 | Line | Fact types | Fields |
 |---|---|---|

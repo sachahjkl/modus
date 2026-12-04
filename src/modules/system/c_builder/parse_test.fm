@@ -1,0 +1,189 @@
+// Pure-Formula unit test suite for `c_builder`, runnable via:
+//   formula --collection modus=build/formula/modus/library/modus \
+//           --collection internal=build/formula/modus/library/internal \
+//           --define TARGET_OS=Freestanding run src/modules/system/c_builder run_parse_tests
+module c_builder
+
+import "modus:contract/blake3"
+import "modus:contract/declaration_eval"
+import "modus:contract/object_cache"
+import pr "modus:contract/plans_recipes"
+import "modus:contract/value_kinds"
+
+@(private = "file")
+encode_record_with_path :: proc(buf: []u8, field_name: string, path_value: string) -> []u8 {
+	w := declaration_eval.Output_Writer{buffer = buf}
+	rec_tag := [1]u8{u8(declaration_eval.Value_Tag.Record)}
+	txt_tag := [1]u8{u8(declaration_eval.Value_Tag.Text)}
+	declaration_eval.output_write_bytes(&w, rec_tag[:])
+	declaration_eval.output_write_u32(&w, 1)
+	declaration_eval.output_write_string(&w, field_name)
+	declaration_eval.output_write_bytes(&w, txt_tag[:])
+	declaration_eval.output_write_string(&w, path_value)
+	return buf[:w.written]
+}
+
+@(private = "file")
+argument_path_refusals_and_valid_paths :: proc() -> int {
+	buf: [512]u8
+	_, ok_empty := argument_path(nil)
+	if ok_empty do return 1
+
+	bad_paths := [9]string{"", "/", "/collatz.c", "collatz.c/", "a//b.c", "..", "../collatz.c", "a/../b.c", "."}
+	for bad in bad_paths {
+		encoded := encode_record_with_path(buf[:], "path", bad)
+		_, ok := argument_path(encoded)
+		if ok do return 2
+	}
+
+	wrong_field := encode_record_with_path(buf[:], "file", "collatz.c")
+	_, ok_wrong := argument_path(wrong_field)
+	if ok_wrong do return 3
+
+	good_paths := [3]string{"collatz.c", "src/collatz.c", "a/b/c/main.c"}
+	for good in good_paths {
+		encoded := encode_record_with_path(buf[:], "path", good)
+		got, ok := argument_path(encoded)
+		if !ok || got != good do return 4
+	}
+
+	encoded_good := encode_record_with_path(buf[:], "path", "collatz.c")
+	buf[len(encoded_good)] = 0xAA
+	_, ok_trailing := argument_path(buf[:len(encoded_good) + 1])
+	if ok_trailing do return 5
+
+	w := declaration_eval.Output_Writer{buffer = buf[:]}
+	rec_tag := [1]u8{u8(declaration_eval.Value_Tag.Record)}
+	txt_tag := [1]u8{u8(declaration_eval.Value_Tag.Text)}
+	declaration_eval.output_write_bytes(&w, rec_tag[:])
+	declaration_eval.output_write_u32(&w, 2)
+	declaration_eval.output_write_string(&w, "path")
+	declaration_eval.output_write_bytes(&w, txt_tag[:])
+	declaration_eval.output_write_string(&w, "a.c")
+	declaration_eval.output_write_string(&w, "path")
+	declaration_eval.output_write_bytes(&w, txt_tag[:])
+	declaration_eval.output_write_string(&w, "b.c")
+	_, ok_dup := argument_path(buf[:w.written])
+	if ok_dup do return 6
+	return 0
+}
+
+@(private = "file")
+input_row_find_checks_name_kind_and_nonzero_hash :: proc() -> int {
+	h1 := blake3.hash(transmute([]u8)string("compiler"))
+	h2 := blake3.hash(transmute([]u8)string("source"))
+	rows := [3]pr.Recipe_Input_Row{
+		{kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Blob), hash = value_kinds.Hash_Field(h1)},
+		{kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Tree), hash = value_kinds.Hash_Field(h2)},
+		{kind = pr.Recipe_Object_Kind_Word(object_cache.Cache_Object_Kind.Blob), hash = {}},
+	}
+	copy(rows[0].name[:], "compiler")
+	copy(rows[1].name[:], "source")
+	copy(rows[2].name[:], "zero")
+
+	_, wrong_kind := input_row_find(rows[:], "compiler", .Tree)
+	if wrong_kind do return 10
+	_, zero_found := input_row_find(rows[:], "zero", .Blob)
+	if zero_found do return 11
+	_, absent := input_row_find(rows[:], "assembler", .Blob)
+	if absent do return 12
+
+	got1, ok1 := input_row_find(rows[:], "compiler", .Blob)
+	if !ok1 || got1 != h1 do return 13
+	got2, ok2 := input_row_find(rows[:], "source", .Tree)
+	if !ok2 || got2 != h2 do return 14
+	return 0
+}
+
+@(private = "file")
+Test_Field :: struct {
+	name:    string,
+	is_list: bool,
+	text:    string,
+	items:   []string,
+}
+
+@(private = "file")
+encode_multi_record :: proc(buf: []u8, fields: []Test_Field) -> []u8 {
+	w := declaration_eval.Output_Writer{buffer = buf}
+	declaration_eval.output_write_u8(&w, u8(declaration_eval.Value_Tag.Record))
+	declaration_eval.output_write_u32(&w, u32(len(fields)))
+	for field in fields {
+		declaration_eval.output_write_string(&w, field.name)
+		if field.is_list {
+			declaration_eval.output_write_u8(&w, u8(declaration_eval.Value_Tag.List))
+			declaration_eval.output_write_u32(&w, u32(len(field.items)))
+			for item in field.items {
+				declaration_eval.output_write_text(&w, item)
+			}
+		} else {
+			declaration_eval.output_write_text(&w, field.text)
+		}
+	}
+	return buf[:w.written]
+}
+
+@(private = "file")
+arguments_parse_multi_unit_refusals_and_valid :: proc() -> int {
+	buf: [2048]u8
+	parsed: Build_Arguments
+
+	u_ab := [2]string{"a.c", "b.c"}
+	f_mixed := [2]Test_Field{
+		{name = "path", text = "a.c"},
+		{name = "units", is_list = true, items = u_ab[:]},
+	}
+	if arguments_parse(encode_multi_record(buf[:], f_mixed[:]), &parsed) do return 20
+
+	f_empty := [1]Test_Field{{name = "units", is_list = true}}
+	if arguments_parse(encode_multi_record(buf[:], f_empty[:]), &parsed) do return 21
+
+	f_wrong := [1]Test_Field{{name = "units", text = "chibicc/parse.c"}}
+	if arguments_parse(encode_multi_record(buf[:], f_wrong[:]), &parsed) do return 22
+
+	u_dup := [2]string{"chibicc/parse.c", "chibicc/parse.c"}
+	f_dup := [1]Test_Field{{name = "units", is_list = true, items = u_dup[:]}}
+	if arguments_parse(encode_multi_record(buf[:], f_dup[:]), &parsed) do return 23
+
+	h_bad := [1]string{"../escape.h"}
+	u_one := [1]string{"chibicc/parse.c"}
+	f_bad_hdr := [2]Test_Field{
+		{name = "headers", is_list = true, items = h_bad[:]},
+		{name = "units", is_list = true, items = u_one[:]},
+	}
+	if arguments_parse(encode_multi_record(buf[:], f_bad_hdr[:]), &parsed) do return 24
+
+	f_pwe := [2]Test_Field{
+		{name = "exports", text = "main"},
+		{name = "path", text = "a.c"},
+	}
+	if arguments_parse(encode_multi_record(buf[:], f_pwe[:]), &parsed) do return 25
+
+	a_list := [1]string{"chibicc/self_host/jump.s"}
+	h_list := [2]string{"chibicc/chibicc.h", "libc/include/stdio.h"}
+	u_list := [3]string{"chibicc/codegen.c", "chibicc/compile.c", "chibicc/parse.c"}
+	f_valid := [4]Test_Field{
+		{name = "assembly", is_list = true, items = a_list[:]},
+		{name = "exports", text = "compile_record_at"},
+		{name = "headers", is_list = true, items = h_list[:]},
+		{name = "units", is_list = true, items = u_list[:]},
+	}
+	if !arguments_parse(encode_multi_record(buf[:], f_valid[:]), &parsed) do return 26
+	if parsed.mode != .Multi_Unit do return 27
+	if parsed.unit_count != 3 do return 28
+	if parsed.units[0] != "chibicc/codegen.c" do return 29
+	if parsed.units[2] != "chibicc/parse.c" do return 30
+	if parsed.assembly_count != 1 do return 31
+	if parsed.assembly[0] != "chibicc/self_host/jump.s" do return 32
+	if parsed.header_count != 2 do return 33
+	if parsed.headers[1] != "libc/include/stdio.h" do return 34
+	if parsed.exports != "compile_record_at" do return 35
+	return 0
+}
+
+run_parse_tests :: proc() -> int {
+	if rc := argument_path_refusals_and_valid_paths(); rc != 0 do return rc
+	if rc := input_row_find_checks_name_kind_and_nonzero_hash(); rc != 0 do return rc
+	if rc := arguments_parse_multi_unit_refusals_and_valid(); rc != 0 do return rc
+	return 0
+}

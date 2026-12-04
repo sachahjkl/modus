@@ -997,8 +997,7 @@ align_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) -
 		return refuse(.Number_Not_Valid, place)
 	}
 	if alignment < 1 || alignment > ALIGNMENT_MOST || alignment & (alignment - 1) != 0 {
-		clamped := alignment > i128(max(u64)) ? max(u64) : u64(alignment)
-		return refuse(.Alignment_Not_Valid, place, clamped)
+		return refuse(.Alignment_Not_Valid, place, u64(min(alignment, i128(max(u64)))))
 	}
 	if !at_end(cursor) {
 		return refuse(.Directive_Not_Valid, place_here(cursor))
@@ -1151,8 +1150,7 @@ number_read :: proc "contextless" (cursor: ^Cursor) -> (value: i128, ok: bool) {
 		case:
 			return 0, false
 		}
-		next := value * base + digit
-		value = next > PAST_64_BITS ? PAST_64_BITS : next
+		value = min(value * base + digit, PAST_64_BITS)
 		digits += 1
 		cursor.position += 1
 	}
@@ -1228,8 +1226,7 @@ zero_directive :: proc "contextless" (cursor: ^Cursor, workspace: ^Workspace) ->
 	}
 	extent := i128(workspace.extents[cursor.section^]) + count
 	if extent > i128(SECTION_EXTENT_MOST) {
-		clamped := extent > i128(max(u64)) ? max(u64) : u64(extent)
-		return refuse(.Section_Past_Capacity, place, clamped)
+		return refuse(.Section_Past_Capacity, place, u64(min(extent, i128(max(u64)))))
 	}
 	if !at_end(cursor) {
 		return refuse(.Directive_Not_Valid, place_here(cursor))

@@ -25,7 +25,7 @@ bench_worker_noop :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ctx:
 
 cmd_bench :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	_ = opts
-	out_str("modustool_fm: running Wave 1 benchmarks...\n")
+	out_str("modustool_fm: running Wave 2 benchmarks...\n")
 
 	// 1. Static checks timing (changelog + roadmap + source_paths + catalog).
 	t_chk := os.monotonic_nanoseconds()
@@ -49,7 +49,7 @@ cmd_bench :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 
 	// 3. `formula:threads` worker pool dispatch (1000 tasks across host CPUs).
 	bctx: Bench_Worker_Ctx
-	cpus := processor_count()
+	cpus := os.processor_count()
 	t_pool := os.monotonic_nanoseconds()
 	done := run_parallel_tasks(1000, cpus, 64 * 1024, bench_worker_noop, rawptr(&bctx))
 	pool_ns := os.monotonic_nanoseconds() - t_pool

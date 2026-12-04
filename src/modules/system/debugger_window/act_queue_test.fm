@@ -1,0 +1,113 @@
+// Pure-Formula unit test suite for `debugger_window`, runnable via:
+//   formula --collection modus=build/formula/modus/library/modus \
+//           --collection internal=build/formula/modus/library/internal \
+//           --define TARGET_OS=Freestanding run src/modules/system/debugger_window run_act_queue_tests
+module debugger_window
+
+import "modus:system"
+
+@(private = "file")
+queue_empty :: proc() {
+	act_queue_count, window_note_count = 0, 0
+}
+
+@(private = "file")
+act_queue_refuses_one_past_its_capacity_and_keeps_the_order :: proc() -> int {
+	queue_empty()
+	defer queue_empty()
+	_, taken := act_queue_take()
+	if taken do return 1
+	for index in 0 ..< ACT_QUEUE_CAPACITY {
+		act_queue_add(.Remove_Breakpoint, index, "place")
+	}
+	if act_queue_count != ACT_QUEUE_CAPACITY do return 2
+	if window_note_count != 0 do return 3
+	act_queue_add(.Detach)
+	if act_queue_count != ACT_QUEUE_CAPACITY do return 4
+	if string(window_note[:window_note_count]) != "the window holds 8 acts that wait for the service debugger already: the detach did not run" do return 5
+	for slot in act_queue[:act_queue_count] {
+		if slot.act != .Remove_Breakpoint do return 6
+	}
+	first, has_first := act_queue_take()
+	if !has_first do return 7
+	if first.index != 0 do return 8
+	if string(first.text[:first.text_count]) != "place" do return 9
+	act_queue_add(.Hold)
+	if act_queue_count != ACT_QUEUE_CAPACITY do return 10
+	for expected in 1 ..< ACT_QUEUE_CAPACITY {
+		act, has := act_queue_take()
+		if !has || act.index != expected do return 11
+	}
+	last, has_last := act_queue_take()
+	if !has_last || last.act != .Hold do return 12
+	_, taken = act_queue_take()
+	if taken do return 13
+	return 0
+}
+
+@(private = "file")
+act_queue_cuts_a_text_at_the_bytes_of_a_place :: proc() -> int {
+	queue_empty()
+	defer queue_empty()
+	long: [PLACE_LIMIT + 1]u8
+	for &byte in long {
+		byte = 'a'
+	}
+	act_queue_add(.Break_At_Place, 0, string(long[:]))
+	act, _ := act_queue_take()
+	if act.text_count != PLACE_LIMIT do return 20
+	act_queue_add(.Break_At_Place, 0, "")
+	act, _ = act_queue_take()
+	if act.text_count != 0 do return 21
+	return 0
+}
+
+@(private = "file")
+loop_wake_never_gives_a_time_that_passed :: proc() -> int {
+	if loop_wake(1000, true, false, 0, 1500) != 1500 do return 30
+	if loop_wake(1000, true, false, 0, 1000) != 1000 do return 31
+	if loop_wake(1000, true, false, 0, 0) != 1000 do return 32
+	if loop_wake(1000, true, true, 800, 0) != u64(800 + REFRESH_MILLISECONDS) do return 33
+	if loop_wake(800 + REFRESH_MILLISECONDS - 1, true, true, 800, 0) != u64(800 + REFRESH_MILLISECONDS) do return 34
+	if loop_wake(800 + REFRESH_MILLISECONDS, true, true, 800, 0) != system.WAIT_FOREVER do return 35
+	if loop_wake(60_000, true, true, 800, 0) != system.WAIT_FOREVER do return 36
+	if loop_wake(1000, false, false, 0, 0) != system.WAIT_FOREVER do return 37
+	if loop_wake(1000, false, true, 800, 0) != system.WAIT_FOREVER do return 38
+	return 0
+}
+
+@(private = "file")
+Watch_Case :: struct {
+	text:   string,
+	place:  string,
+	length: i64,
+}
+
+@(private = "file")
+watch_place_and_length_takes_only_a_length_of_the_hardware :: proc() -> int {
+	cases := [10]Watch_Case{
+		{"", "", WATCH_LENGTH},
+		{"4", "4", WATCH_LENGTH},
+		{" 4", " 4", WATCH_LENGTH},
+		{"a 3", "a 3", WATCH_LENGTH},
+		{"a 0", "a 0", WATCH_LENGTH},
+		{"a 16", "a 16", WATCH_LENGTH},
+		{"rounds4", "rounds4", WATCH_LENGTH},
+		{"a 1", "a", 1},
+		{"debug_target::shape.phase 4", "debug_target::shape.phase", 4},
+		{"0x403010  8", "0x403010", 8},
+	}
+	for item in cases {
+		place, length := watch_place_and_length(item.text)
+		if place != item.place || length != item.length do return 40
+	}
+	return 0
+}
+
+run_act_queue_tests :: proc() -> int {
+	if rc := act_queue_refuses_one_past_its_capacity_and_keeps_the_order(); rc != 0 do return rc
+	if rc := act_queue_cuts_a_text_at_the_bytes_of_a_place(); rc != 0 do return rc
+	if rc := loop_wake_never_gives_a_time_that_passed(); rc != 0 do return rc
+	if rc := watch_place_and_length_takes_only_a_length_of_the_hardware(); rc != 0 do return rc
+	return 0
+}

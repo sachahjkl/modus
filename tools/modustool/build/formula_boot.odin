@@ -630,7 +630,7 @@ formula_src_has_odin_files :: proc(src_root: string) -> bool {
 // translated `.fm` files in a matching `dest_root` subfolder are removed first
 // so native `.fm` sources always take precedence without stale declarations.
 formula_native_sources_sync :: proc(src_root, dest_root: string) -> (folders: int, files: int, ok: bool) {
-	walk :: proc(root_clean, dir, dest_root: string, folders, files: ^int) -> bool {
+	walk :: proc(root_clean, dir, dest_root: string, inside_native: bool, folders, files: ^int) -> bool {
 		entries, err := os.read_all_directory_by_path(dir, context.temp_allocator)
 		if err != nil {
 			fmt.eprintfln("modustool: cannot list %s for native Formula sources: %v", dir, err)
@@ -638,34 +638,47 @@ formula_native_sources_sync :: proc(src_root, dest_root: string) -> (folders: in
 		}
 		slice.sort_by(entries, proc(a, b: os.File_Info) -> bool {return a.name < b.name})
 		native_fm := make([dynamic]string, context.temp_allocator)
+		assets := make([dynamic]string, context.temp_allocator)
 		for entry in entries {
 			if strings.has_prefix(entry.name, ".") {
 				continue
 			}
-			if entry.type == .Regular && formula_file_is_non_test_fm(entry.name) {
-				append(&native_fm, entry.name)
+			if entry.type == .Regular {
+				if formula_file_is_non_test_fm(entry.name) {
+					append(&native_fm, entry.name)
+				} else if inside_native && !strings.has_suffix(entry.name, ".fm") && !strings.has_suffix(entry.name, ".odin") && !strings.has_suffix(entry.name, ".md") && entry.name != "module.lex" {
+					append(&assets, entry.name)
+				}
 			}
 		}
-		if len(native_fm) > 0 {
+		now_native := inside_native || len(native_fm) > 0
+		if len(native_fm) > 0 || len(assets) > 0 {
 			rel := strings.trim_left(strings.trim_prefix(dir, root_clean), "/")
 			dest_dir := rel == "" ? dest_root : formula_path_join(dest_root, rel)
 			foundation.make_folder(dest_dir) or_return
-			// Clear any translated `.fm` files in this package folder so native `.fm`
-			// sources never collide with translated `.odin` output.
-			if existing, list_err := os.read_all_directory_by_path(dest_dir, context.temp_allocator); list_err == nil {
-				for item in existing {
-					if item.type == .Regular && strings.has_suffix(item.name, ".fm") {
-						_ = os.remove(formula_path_join(dest_dir, item.name))
+			if len(native_fm) > 0 {
+				// Clear any translated `.fm` files in this package folder so native `.fm`
+				// sources never collide with translated `.odin` output.
+				if existing, list_err := os.read_all_directory_by_path(dest_dir, context.temp_allocator); list_err == nil {
+					for item in existing {
+						if item.type == .Regular && strings.has_suffix(item.name, ".fm") {
+							_ = os.remove(formula_path_join(dest_dir, item.name))
+						}
 					}
 				}
+				for name in native_fm {
+					src_file := formula_path_join(dir, name)
+					dst_file := formula_path_join(dest_dir, name)
+					foundation.file_copy_as_new(dst_file, src_file) or_return
+					files^ += 1
+				}
+				folders^ += 1
 			}
-			for name in native_fm {
+			for name in assets {
 				src_file := formula_path_join(dir, name)
 				dst_file := formula_path_join(dest_dir, name)
 				foundation.file_copy_as_new(dst_file, src_file) or_return
-				files^ += 1
 			}
-			folders^ += 1
 		}
 		for entry in entries {
 			if entry.type != .Directory || strings.has_prefix(entry.name, ".") {
@@ -674,7 +687,7 @@ formula_native_sources_sync :: proc(src_root, dest_root: string) -> (folders: in
 			if dir == root_clean && (entry.name == "md" || entry.name == "outside") {
 				continue
 			}
-			walk(root_clean, formula_path_join(dir, entry.name), dest_root, folders, files) or_return
+			walk(root_clean, formula_path_join(dir, entry.name), dest_root, now_native, folders, files) or_return
 		}
 		return true
 	}
@@ -683,7 +696,7 @@ formula_native_sources_sync :: proc(src_root, dest_root: string) -> (folders: in
 	if !os.is_dir(root_clean) {
 		return 0, 0, true
 	}
-	if !walk(root_clean, root_clean, strings.trim_right(dest_root, "/"), &folders, &files) {
+	if !walk(root_clean, root_clean, strings.trim_right(dest_root, "/"), false, &folders, &files) {
 		return 0, 0, false
 	}
 	return folders, files, true

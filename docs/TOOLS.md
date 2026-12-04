@@ -383,7 +383,7 @@ The creator of a process also has the right `Debug` on the handle that the creat
 
 ### The exports of the service
 
-Each export gives a table, or a failure with its call outcome and an error record. A caller that does not act for the principal gets `No_Grant` (`Acts_For_Principal`). The reference of each export, with its parameters and its errors, is its comment in `src/modules/system/debugger/exports.odin`.
+Each export gives a table, or a failure with its call outcome and an error record. A caller that does not act for the principal gets `No_Grant` (`Acts_For_Principal`). The reference of each export, with its parameters and its errors, is its comment in `src/modules/system/debugger/exports.fm`.
 
 | Export | What it gives |
 |---|---|

@@ -1,0 +1,520 @@
+// Pure-Formula unit test suite for `block` NVMe runtime, runnable via:
+//   formula --collection modus=build/formula/modus/library/modus \
+//           --collection driver=build/formula/modus/library/driver \
+//           --collection internal=build/formula/modus/library/internal \
+//           --define TARGET_OS=Freestanding run src/modules/system/block run_nvme_runtime_tests
+module block_service
+
+import "driver:driver_harness"
+import "driver:pci"
+import "modus:contract/block"
+import "modus:contract/byte_order"
+import "modus:contract/call_outcome"
+import "modus:contract/nvme"
+import "modus:system"
+
+@(private = "file")
+test_nvme_queue_mem: [pci.QUEUE_PAGES * system.PAGE_SIZE]u8
+@(private = "file")
+test_nvme_rt: Nvme_Runtime
+
+Sim_Nvme_Controller :: struct {
+	cap:                u64,
+	cc:                 u32,
+	csts:               u32,
+	aqa:                u32,
+	asq_phys:           u64,
+	acq_phys:           u64,
+	io_sq_phys:         u64,
+	io_cq_phys:         u64,
+	queue_base_virt:    uintptr,
+	queue_base_phys:    u64,
+	admin_sq_head:      u16,
+	admin_cq_tail:      u16,
+	admin_cq_phase:     bool,
+	io_sq_head:         u16,
+	io_cq_tail:         u16,
+	io_cq_phase:        bool,
+	io_queue_size:      u16,
+	ns_sectors:         u64,
+	lbads:              u8,
+	lba_metadata_bytes: u16,
+	mdts:               u8,
+	fail_next_io:       bool,
+	corrupt_next_sq_id: bool,
+	hang_enable:        bool,
+	hang_disable:       bool,
+	last_io_sqe:        nvme.Submission_Entry,
+	io_doorbell_writes: u32,
+	io_cq_db_writes:    u32,
+}
+
+@(private = "file")
+sim_phys_to_virt :: proc "contextless" (sim: ^Sim_Nvme_Controller, phys: u64) -> uintptr {
+	return sim.queue_base_virt + uintptr(phys - sim.queue_base_phys)
+}
+
+@(private = "file")
+sim_read_32 :: proc "contextless" (user: rawptr, offset: u64) -> u32 {
+	sim := (^Sim_Nvme_Controller)(user)
+	switch offset {
+	case NVME_REG_CAP:
+		return u32(sim.cap)
+	case NVME_REG_CAP + 4:
+		return u32(sim.cap >> 32)
+	case NVME_REG_CC:
+		return sim.cc
+	case NVME_REG_CSTS:
+		return sim.csts
+	case NVME_REG_AQA:
+		return sim.aqa
+	}
+	return 0
+}
+
+@(private = "file")
+sim_read_64 :: proc "contextless" (user: rawptr, offset: u64) -> u64 {
+	sim := (^Sim_Nvme_Controller)(user)
+	switch offset {
+	case NVME_REG_CAP:
+		return sim.cap
+	case NVME_REG_ASQ:
+		return sim.asq_phys
+	case NVME_REG_ACQ:
+		return sim.acq_phys
+	}
+	return 0
+}
+
+@(private = "file")
+sim_write_64 :: proc "contextless" (user: rawptr, offset: u64, value: u64) {
+	sim := (^Sim_Nvme_Controller)(user)
+	switch offset {
+	case NVME_REG_ASQ:
+		sim.asq_phys = value
+	case NVME_REG_ACQ:
+		sim.acq_phys = value
+	}
+}
+
+@(private = "file")
+sim_post_admin_cqe :: proc "contextless" (sim: ^Sim_Nvme_Controller, cid: u16, status_code: u8) {
+	acq := ([^]nvme.Completion_Entry)(sim_phys_to_virt(sim, sim.acq_phys))
+	acq[sim.admin_cq_tail] = {
+		sq_head          = sim.admin_sq_head,
+		sq_id            = 0,
+		command_id       = cid,
+		status_and_phase = nvme.encode_status_and_phase(sim.admin_cq_phase, status_code, .Generic),
+	}
+	sim.admin_cq_tail += 1
+	if sim.admin_cq_tail == NVME_ADMIN_QUEUE_SIZE {
+		sim.admin_cq_tail = 0
+		sim.admin_cq_phase = !sim.admin_cq_phase
+	}
+}
+
+@(private = "file")
+sim_post_io_cqe :: proc "contextless" (sim: ^Sim_Nvme_Controller, cid: u16, status_code: u8) {
+	icq := ([^]nvme.Completion_Entry)(sim_phys_to_virt(sim, sim.io_cq_phys))
+	sq_id := sim.corrupt_next_sq_id ? u16(99) : NVME_IO_QUEUE_ID
+	sim.corrupt_next_sq_id = false
+	icq[sim.io_cq_tail] = {
+		sq_head          = sim.io_sq_head,
+		sq_id            = sq_id,
+		command_id       = cid,
+		status_and_phase = nvme.encode_status_and_phase(sim.io_cq_phase, status_code, .Generic),
+	}
+	qsize := sim.io_queue_size > 0 ? sim.io_queue_size : NVME_IO_QUEUE_SIZE
+	sim.io_cq_tail += 1
+	if sim.io_cq_tail == qsize {
+		sim.io_cq_tail = 0
+		sim.io_cq_phase = !sim.io_cq_phase
+	}
+}
+
+@(private = "file")
+sim_write_32 :: proc "contextless" (user: rawptr, offset: u64, value: u32) {
+	sim := (^Sim_Nvme_Controller)(user)
+	switch offset {
+	case NVME_REG_CC:
+		sim.cc = value
+		if (value & NVME_CC_ENABLE) != 0 {
+			if !sim.hang_enable do sim.csts |= NVME_CSTS_RDY
+		} else {
+			if !sim.hang_disable do sim.csts &= ~NVME_CSTS_RDY
+		}
+		return
+	case NVME_REG_AQA:
+		sim.aqa = value
+		return
+	}
+	dstrd := u8((sim.cap >> 32) & 0x0F)
+	asq_db, _ := nvme.doorbell_offset(0, false, dstrd)
+	isq_db, _ := nvme.doorbell_offset(NVME_IO_QUEUE_ID, false, dstrd)
+	icq_db, _ := nvme.doorbell_offset(NVME_IO_QUEUE_ID, true, dstrd)
+	if offset == icq_db {
+		sim.io_cq_db_writes += 1
+		return
+	}
+	if offset == asq_db {
+		asq := ([^]nvme.Submission_Entry)(sim_phys_to_virt(sim, sim.asq_phys))
+		target_tail := u16(value)
+		for sim.admin_sq_head != target_tail {
+			sqe := asq[sim.admin_sq_head]
+			sim.admin_sq_head = (sim.admin_sq_head + 1) & (NVME_ADMIN_QUEUE_SIZE - 1)
+			op, ok := nvme.admin_opcode_of_word(u64(sqe.opcode))
+			if !ok {
+				sim_post_admin_cqe(sim, sqe.command_id, 1)
+				continue
+			}
+			switch op {
+			case .Identify:
+				buf := ([^]u8)(sim_phys_to_virt(sim, sqe.prp1))[:system.PAGE_SIZE]
+				if sqe.cdw10 == u32(nvme.Identify_Cns.Controller) {
+					buf[NVME_CTRL_OFFSET_MDTS] = sim.mdts
+				} else if sqe.cdw10 == u32(nvme.Identify_Cns.Namespace) {
+					byte_order.write_u64_little_endian(buf, NVME_NS_OFFSET_NSZE, sim.ns_sectors)
+					buf[NVME_NS_OFFSET_FLBAS] = 0
+					byte_order.write_u32_little_endian(buf, NVME_NS_OFFSET_LBAF0, u32(sim.lba_metadata_bytes) | (u32(sim.lbads) << 16))
+				}
+				sim_post_admin_cqe(sim, sqe.command_id, 0)
+			case .Create_IO_CQ:
+				sim.io_cq_phys = sqe.prp1
+				sim.io_queue_size = u16((sqe.cdw10 >> 16) + 1)
+				sim_post_admin_cqe(sim, sqe.command_id, 0)
+			case .Create_IO_SQ:
+				sim.io_sq_phys = sqe.prp1
+				sim_post_admin_cqe(sim, sqe.command_id, 0)
+			case .Delete_IO_SQ, .Delete_IO_CQ, .Set_Features:
+				sim_post_admin_cqe(sim, sqe.command_id, 0)
+			}
+		}
+		return
+	}
+	if offset == isq_db {
+		sim.io_doorbell_writes += 1
+		isq := ([^]nvme.Submission_Entry)(sim_phys_to_virt(sim, sim.io_sq_phys))
+		qsize := sim.io_queue_size > 0 ? sim.io_queue_size : NVME_IO_QUEUE_SIZE
+		target_tail := u16(value)
+		for sim.io_sq_head != target_tail {
+			sqe := isq[sim.io_sq_head]
+			sim.last_io_sqe = sqe
+			sim.io_sq_head = (sim.io_sq_head + 1) & (qsize - 1)
+			sc := sim.fail_next_io ? u8(0x81) : u8(0)
+			sim.fail_next_io = false
+			sim_post_io_cqe(sim, sqe.command_id, sc)
+		}
+	}
+}
+
+@(private = "file")
+make_sim_ops :: proc(sim: ^Sim_Nvme_Controller) -> Nvme_Bar_Ops {
+	return {
+		read_32  = sim_read_32,
+		write_32 = sim_write_32,
+		read_64  = sim_read_64,
+		write_64 = sim_write_64,
+		user     = sim,
+	}
+}
+
+@(private = "file")
+reset_sim_controller :: proc(sim: ^Sim_Nvme_Controller) {
+	sim.cc = 0
+	sim.csts = 0
+	sim.aqa = 0
+	sim.admin_sq_head = 0
+	sim.admin_cq_tail = 0
+	sim.admin_cq_phase = true
+	sim.io_sq_head = 0
+	sim.io_cq_tail = 0
+	sim.io_cq_phase = true
+	sim.fail_next_io = false
+	sim.corrupt_next_sq_id = false
+	sim.hang_enable = false
+	sim.hang_disable = false
+}
+
+@(private = "file")
+pci_nvme_class_detection_refuses_other_devices :: proc() -> int {
+	short: [pci.CONFIGURATION_SIZE - 1]u8
+	if pci_is_nvme_controller(short[:]) do return 1
+
+	cfg: [pci.CONFIGURATION_SIZE]u8
+	if pci_is_nvme_controller(cfg[:]) do return 2
+	cfg[PCI_OFFSET_CLASS_CODE] = PCI_CLASS_MASS_STORAGE
+	cfg[PCI_OFFSET_SUBCLASS] = 0x06
+	cfg[PCI_OFFSET_PROG_IF] = 0x01
+	if pci_is_nvme_controller(cfg[:]) do return 3
+
+	cfg[PCI_OFFSET_SUBCLASS] = PCI_SUBCLASS_NVM
+	cfg[PCI_OFFSET_PROG_IF] = 0x01
+	if pci_is_nvme_controller(cfg[:]) do return 4
+
+	cfg[PCI_OFFSET_PROG_IF] = PCI_PROG_IF_NVME
+	if !pci_is_nvme_controller(cfg[:]) do return 5
+	return 0
+}
+
+@(private = "file")
+nvme_runtime_refuses_bad_hardware_and_serves_live_io_roundtrip :: proc() -> int {
+	test_nvme_queue_mem = {}
+	test_nvme_rt = {}
+	rt := &test_nvme_rt
+
+	sim := Sim_Nvme_Controller{
+		cap             = u64(255) | (u64(0) << 32) | (u64(1) << 37),
+		queue_base_virt = uintptr(raw_data(test_nvme_queue_mem[:])),
+		queue_base_phys = 0x2000_0000,
+		admin_cq_phase  = true,
+		io_cq_phase     = true,
+		ns_sectors      = 8192,
+		lbads           = 9,
+		mdts            = 5,
+	}
+	ops := make_sim_ops(&sim)
+
+	if nvme_runtime_start(nil, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64) != .Bad_Bar do return 10
+	if nvme_runtime_start(rt, {}, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64) != .Bad_Bar do return 11
+	if nvme_runtime_start(rt, ops, 0x1000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64) != .Bad_Bar do return 12
+	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys + 1, pci.QUEUE_PAGES, 64) != .Bad_Bar do return 13
+	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, max(u64) - 0x1000 + 1, pci.QUEUE_PAGES, 64) != .Bad_Bar do return 14
+	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES - 1, 64) != .Bad_Bar do return 15
+
+	saved_cap := sim.cap
+	sim.cap = saved_cap | (u64(1) << 48)
+	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64) != .Bad_Bar do return 16
+	sim.cap = saved_cap &~ (u64(1) << 37)
+	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64) != .Bad_Bar do return 17
+	sim.cap = saved_cap
+
+	sim.lba_metadata_bytes = 8
+	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64) != .Bad_Namespace do return 18
+	sim.lba_metadata_bytes = 0
+	sim.cc, sim.csts = 0, 0
+	sim.admin_sq_head, sim.admin_cq_tail, sim.admin_cq_phase = 0, 0, true
+
+	sim.hang_enable = true
+	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 16) != .Enable_Timeout do return 19
+	sim.hang_enable = false
+	sim.cc = 0
+	sim.csts = 0
+
+	sim.ns_sectors = 0
+	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64) != .Bad_Namespace do return 20
+	sim.ns_sectors = 8192
+	sim.admin_sq_head, sim.admin_cq_tail, sim.admin_cq_phase = 0, 0, true
+
+	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64) != .None do return 21
+	if !rt.initialized || rt.sector_size != 512 || rt.disk_blocks != 1024 || rt.max_transfer_bytes != 32 * block.BLOCK_SIZE do return 22
+
+	region_phys := u64(0x4000_0000)
+	region_bytes := u64(64 * block.BLOCK_SIZE)
+	outcome, progress, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 1, values = {0 = 0, 1 = 1, 2 = 0}}, .Read, false, region_phys, region_bytes, 100)
+	if outcome != .Argument_Refused || progress != .Done do return 23
+	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 2, values = {0 = 0, 1 = 0, 2 = 0}}, .Read, true, region_phys, region_bytes, 100)
+	if outcome != .Argument_Refused || progress != .Done do return 24
+	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 3, values = {0 = 0, 1 = 33, 2 = 0}}, .Read, true, region_phys, region_bytes, 100)
+	if outcome != .Argument_Refused || progress != .Done do return 25
+	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 4, values = {0 = 0, 1 = 1, 2 = 512}}, .Read, true, region_phys, region_bytes, 100)
+	if outcome != .Argument_Refused || progress != .Done do return 26
+	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Write), tag = 5, values = {0 = 1024, 1 = 1, 2 = 0}}, .Write, true, region_phys, region_bytes, 100)
+	if outcome != .Argument_Refused || progress != .Done do return 27
+
+	harvested: [NVME_IO_QUEUE_SIZE]Nvme_Harvested
+
+	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 10, values = {0 = 2, 1 = 1, 2 = 0}}, .Read, true, region_phys, region_bytes, 100)
+	if outcome != .Succeeded || progress != .Sent do return 28
+	if sim.last_io_sqe.prp1 != region_phys || sim.last_io_sqe.prp2 != 0 || sim.last_io_sqe.cdw10 != 16 || sim.last_io_sqe.cdw12 != 7 do return 29
+
+	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Write), tag = 11, values = {0 = 5, 1 = 2, 2 = block.BLOCK_SIZE}}, .Write, true, region_phys, region_bytes, 100)
+	if outcome != .Succeeded || progress != .Sent do return 30
+	if sim.last_io_sqe.prp1 != region_phys + block.BLOCK_SIZE || sim.last_io_sqe.prp2 != region_phys + 2 * block.BLOCK_SIZE do return 31
+
+	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 12, values = {0 = 10, 1 = 4, 2 = 0}}, .Read, true, region_phys, region_bytes, 100)
+	if outcome != .Succeeded || progress != .Sent do return 32
+	if sim.last_io_sqe.prp2 != rt.prp_lists_phys[0] do return 33
+	if rt.prp_lists_virt[0][0] != region_phys + 1 * nvme.PAGE_SIZE || rt.prp_lists_virt[0][1] != region_phys + 2 * nvme.PAGE_SIZE || rt.prp_lists_virt[0][2] != region_phys + 3 * nvme.PAGE_SIZE do return 34
+
+	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Flush), tag = 13}, .Flush, true, region_phys, region_bytes, 100)
+	if outcome != .Succeeded || progress != .Sent do return 35
+
+	got := nvme_runtime_harvest(rt, harvested[:])
+	if got != 4 || rt.corrupt_completion || rt.in_flight != 0 || rt.requests_done != 4 || rt.blocks_moved != 7 || rt.prp_list_busy[0] do return 36
+
+	for step in u32(0) ..< u32(NVME_IO_QUEUE_SIZE + 5) {
+		outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 100 + step, values = {0 = 0, 1 = 1, 2 = 0}}, .Read, true, region_phys, region_bytes, 200)
+		if outcome != .Succeeded || progress != .Sent do return 37
+		n := nvme_runtime_harvest(rt, harvested[:])
+		if n != 1 || harvested[0].outcome != .Succeeded || harvested[0].tag != 100 + step do return 38
+	}
+
+	sim.fail_next_io = true
+	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Write), tag = 500, values = {0 = 0, 1 = 1, 2 = 0}}, .Write, true, region_phys, region_bytes, 300)
+	if outcome != .Succeeded || progress != .Sent do return 39
+	got = nvme_runtime_harvest(rt, harvested[:])
+	if got != 1 || harvested[0].outcome != block.device_failure_outcome(.Write) do return 40
+
+	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 6, values = {0 = 0, 1 = 1, 2 = 0}}, .Read, true, max(u64) - block.BLOCK_SIZE + 1, region_bytes, 100)
+	if outcome != .Argument_Refused || progress != .Done do return 41
+	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 7, values = {0 = 0, 1 = 1, 2 = 0}}, .Read, true, 0x4000_0001, region_bytes, 100)
+	if outcome != .Argument_Refused || progress != .Done do return 42
+
+	db_before_corrupt := sim.io_cq_db_writes
+	sim.corrupt_next_sq_id = true
+	outcome, progress, _ = nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 501, values = {0 = 0, 1 = 1, 2 = 0}}, .Read, true, region_phys, region_bytes, 300)
+	if outcome != .Succeeded || progress != .Sent do return 43
+	_ = nvme_runtime_harvest(rt, harvested[:])
+	if !rt.corrupt_completion || sim.io_cq_db_writes != db_before_corrupt do return 44
+	return 0
+}
+
+@(private = "file")
+nvme_fault_injection_and_deterministic_reset_replay :: proc() -> int {
+	test_nvme_queue_mem = {}
+	test_nvme_rt = {}
+	rt := &test_nvme_rt
+
+	dma := driver_harness.Dma_Memory{
+		virt = uintptr(raw_data(test_nvme_queue_mem[:])),
+		phys = 0x3000_0000,
+		size = pci.QUEUE_PAGES * system.PAGE_SIZE,
+	}
+	if !driver_harness.dma_memory_valid(dma) do return 50
+
+	base_cap := u64(255) | (u64(20) << 24) | (u64(2) << 32) | (u64(1) << 37)
+	sim := Sim_Nvme_Controller{
+		cap             = base_cap,
+		queue_base_virt = dma.virt,
+		queue_base_phys = dma.phys,
+		admin_cq_phase  = true,
+		io_cq_phase     = true,
+		ns_sectors      = 4096,
+		lbads           = 9,
+		mdts            = 4,
+	}
+
+	inj: driver_harness.Fault_Injector
+	driver_harness.fault_injector_init(&inj, make_sim_ops(&sim))
+	io := driver_harness.fault_injector_io(&inj)
+
+	driver_harness.fault_injector_arm_surprise_unplug(&inj, after_reads = 0)
+	if nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 32) != .Bad_Bar do return 51
+
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_arm_surprise_unplug(&inj, after_reads = 1)
+	if nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 32) != .Controller_Fatal do return 52
+
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_arm_surprise_unplug(&inj, after_reads = 2)
+	if nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 32) != .Controller_Fatal do return 53
+
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_arm_forced_read(&inj, NVME_REG_CSTS, u64(NVME_CSTS_CFS), after_reads = 1)
+	if nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 32) != .Controller_Fatal do return 54
+
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_arm_drop_writes(&inj, match_offset = true, offset = NVME_REG_CC)
+	if nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 16) != .Enable_Timeout do return 55
+
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_arm_drop_writes(&inj, match_offset = true, offset = nvme.DOORBELL_BASE_OFFSET)
+	if nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 16) != .Admin_Command_Failed do return 56
+
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_clear(&inj)
+	sim.cap = u64(255) | (u64(12) << 32) | (u64(1) << 37)
+	if nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 32) != .Bad_Doorbell do return 57
+
+	sim.cap = base_cap
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_mark_reset(&inj)
+	if nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 64) != .None do return 58
+	clean_startup_inj := inj
+	if rt.dstrd != 2 || rt.cap_timeout_500ms != 20 || rt.io_sq_db_offset != 0x1020 || rt.io_cq_db_offset != 0x1030 do return 59
+	if !nvme_runtime_check_health(rt) do return 60
+
+	driver_harness.fault_injector_arm_forced_read(&inj, NVME_REG_CSTS, u64(NVME_CSTS_CFS))
+	if nvme_runtime_check_health(rt) || !rt.controller_fatal do return 61
+
+	rt.controller_fatal = false
+	driver_harness.fault_injector_arm_surprise_unplug(&inj, after_reads = 0)
+	if nvme_runtime_check_health(rt) || !rt.controller_fatal do return 62
+
+	reset_sim_controller(&sim)
+	driver_harness.fault_injector_mark_reset(&inj)
+	if nvme_runtime_start(rt, io, 0x2000, dma.virt, dma.phys, pci.QUEUE_PAGES, 64) != .None do return 63
+	if rt.controller_fatal || !driver_harness.fault_injector_trace_matches(&clean_startup_inj, &inj) do return 64
+
+	harvested: [NVME_IO_QUEUE_SIZE]Nvme_Harvested
+	outcome, progress, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 900, values = {0 = 0, 1 = 1, 2 = 0}}, .Read, true, 0x4000_0000, 4 * block.BLOCK_SIZE, 100)
+	if outcome != .Succeeded || progress != .Sent do return 65
+	if nvme_runtime_harvest(rt, harvested[:]) != 1 || harvested[0].outcome != .Succeeded do return 66
+	return 0
+}
+
+@(private = "file")
+maxio_map1202_quirks_clamp_queue_depth_transfer_size_and_keep_hmb_disabled :: proc() -> int {
+	cfg: [pci.CONFIGURATION_SIZE]u8
+	byte_order.write_u16_little_endian(cfg[:], 0, pci.VENDOR_MAXIO)
+	byte_order.write_u16_little_endian(cfg[:], 2, pci.DEVICE_MAXIO_NVME_MAP1202)
+	cfg[PCI_OFFSET_CLASS_CODE] = PCI_CLASS_MASS_STORAGE
+	cfg[PCI_OFFSET_SUBCLASS] = PCI_SUBCLASS_NVM
+	cfg[PCI_OFFSET_PROG_IF] = PCI_PROG_IF_NVME
+	if !pci_is_nvme_controller(cfg[:]) do return 70
+	vid, did, id_ok := pci_read_vendor_device(cfg[:])
+	if !id_ok || vid != pci.VENDOR_MAXIO || did != pci.DEVICE_MAXIO_NVME_MAP1202 do return 71
+
+	quirks := nvme_quirks_for_pci_id(vid, did)
+	if !(.Disable_Hmb in quirks) || !(.Conservative_Queue_Depth in quirks) || !(.Cap_Max_Transfer_128k in quirks) || !(.Disable_Deep_Power_State in quirks) do return 72
+	if nvme_quirks_for_pci_id(0x144D, 0xA808) != {} || nvme_quirks_for_pci_id(0x1B36, 0x0010) != {} do return 73
+
+	test_nvme_queue_mem = {}
+	test_nvme_rt = {}
+	rt := &test_nvme_rt
+
+	sim := Sim_Nvme_Controller{
+		cap             = u64(255) | (u64(0) << 32) | (u64(1) << 37),
+		queue_base_virt = uintptr(raw_data(test_nvme_queue_mem[:])),
+		queue_base_phys = 0x5000_0000,
+		admin_cq_phase  = true,
+		io_cq_phase     = true,
+		ns_sectors      = 16384,
+		lbads           = 9,
+		mdts            = 0,
+	}
+	ops := make_sim_ops(&sim)
+	if nvme_runtime_start(rt, ops, 0x4000, sim.queue_base_virt, sim.queue_base_phys, pci.QUEUE_PAGES, 64, quirks) != .None do return 74
+	if !rt.initialized || rt.hmb_enabled do return 75
+	if rt.io_queue_size != NVME_MAXIO_MAP1202_IO_QUEUE_SIZE || sim.io_queue_size != NVME_MAXIO_MAP1202_IO_QUEUE_SIZE do return 76
+	if rt.max_transfer_bytes != NVME_MAXIO_MAP1202_MAX_TRANSFER_BYTES do return 77
+
+	region_phys := u64(0x6000_0000)
+	region_bytes := u64(64 * block.BLOCK_SIZE)
+	outcome, progress, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 1, values = {0 = 0, 1 = 33, 2 = 0}}, .Read, true, region_phys, region_bytes, 100)
+	if outcome != .Argument_Refused || progress != .Done do return 78
+
+	for i in u32(0) ..< u32(NVME_MAXIO_MAP1202_IO_QUEUE_SIZE - 1) {
+		o, p, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 10 + i, values = {0 = u64(i), 1 = 1, 2 = 0}}, .Read, true, region_phys, region_bytes, 100)
+		if o != .Succeeded || p != .Sent do return 79
+	}
+	o_full, p_full, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Read), tag = 99, values = {0 = 0, 1 = 1, 2 = 0}}, .Read, true, region_phys, region_bytes, 100)
+	if o_full != .Succeeded || p_full != .Full do return 80
+
+	harvested: [NVME_IO_QUEUE_SIZE]Nvme_Harvested
+	if nvme_runtime_harvest(rt, harvested[:]) != int(NVME_MAXIO_MAP1202_IO_QUEUE_SIZE - 1) do return 81
+	for i in u32(0) ..< 20 {
+		o, p, _ := nvme_runtime_submit_block(rt, {kind = u32(block.Command.Write), tag = 200 + i, values = {0 = u64(i), 1 = 1, 2 = 0}}, .Write, true, region_phys, region_bytes, 200)
+		if o != .Succeeded || p != .Sent do return 82
+		if nvme_runtime_harvest(rt, harvested[:]) != 1 || harvested[0].outcome != .Succeeded do return 83
+	}
+	return 0
+}
+
+run_nvme_runtime_tests :: proc() -> int {
+	if rc := pci_nvme_class_detection_refuses_other_devices(); rc != 0 do return rc
+	if rc := nvme_runtime_refuses_bad_hardware_and_serves_live_io_roundtrip(); rc != 0 do return rc
+	if rc := nvme_fault_injection_and_deterministic_reset_replay(); rc != 0 do return rc
+	if rc := maxio_map1202_quirks_clamp_queue_depth_transfer_size_and_keep_hmb_disabled(); rc != 0 do return rc
+	return 0
+}

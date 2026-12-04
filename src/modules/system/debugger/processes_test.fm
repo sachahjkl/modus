@@ -1,0 +1,51 @@
+// Pure-Formula unit test suite for `debugger`, runnable via:
+//   formula --collection modus=build/formula/modus/library/modus \
+//           --collection internal=build/formula/modus/library/internal \
+//           --define TARGET_OS=Freestanding run src/modules/system/debugger run_processes_tests
+module debugger
+
+import "modus:system"
+
+@(private = "file")
+with_name :: proc(packed: [4]u64, next: u64) -> [7]u64 {
+	return {packed[0], packed[1], packed[2], packed[3], next, 0, 0}
+}
+
+@(private = "file")
+debuggable_answer_read_refuses_a_place_that_does_not_move_forward :: proc() -> int {
+	packed := system.name_pack("debug_target")
+	_, next, read := debuggable_answer_read({4 = 9}, 5)
+	if read != .End do return 1
+	if next != 5 do return 2
+	for answered in ([3]u64{5, 4, 0}) {
+		_, _, refused := debuggable_answer_read(with_name(packed, answered), 5)
+		if refused != .Place_Not_Forward do return 3
+	}
+	_, _, at_the_largest := debuggable_answer_read(with_name(packed, 0), max(u64))
+	if at_the_largest != .Place_Not_Forward do return 4
+	for answered in ([2]u64{6, max(u64)}) {
+		name, moved, taken := debuggable_answer_read(with_name(packed, answered), 5)
+		if taken != .Name do return 5
+		if moved != answered do return 6
+		if system.name_of(name[:]) != "debug_target" do return 7
+	}
+	return 0
+}
+
+@(private = "file")
+process_row_holds_finds_only_a_listed_name :: proc() -> int {
+	rows: [2]Process_Row
+	system.format(rows[0].process[:], "clock")
+	system.format(rows[1].process[:], "debug_target")
+	if process_row_holds(rows[:0], "clock") do return 10
+	if !process_row_holds(rows[:], "debug_target") do return 11
+	if process_row_holds(rows[:], "debug") do return 12
+	if process_row_holds(rows[:], "debug_target_two") do return 13
+	return 0
+}
+
+run_processes_tests :: proc() -> int {
+	if rc := debuggable_answer_read_refuses_a_place_that_does_not_move_forward(); rc != 0 do return rc
+	if rc := process_row_holds_finds_only_a_listed_name(); rc != 0 do return rc
+	return 0
+}

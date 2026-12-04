@@ -156,7 +156,7 @@ An access record is the record of one request that `server` answered: the remote
 
 The access records let the principal see the traffic of the server with no text log to parse. `server` keeps the last ones in its window, and writes each one into its record output `requests`: `server.requests` in the console. An access record is not a line of a log, nor of an access log in a common format: it is a record of fixed size, checked by its reader against its record description. Its fields and an example row: `docs/NETWORK.md`, "The HTTP server".
 
-The design: `src/modules/demonstrations/server/requests.odin` and `src/md/features/module_outputs.md`, "The migration".
+The design: `src/modules/demonstrations/server/requests.fm` and `src/md/features/module_outputs.md`, "The migration".
 
 Do not use: access log line, hit.
 

@@ -6,7 +6,7 @@ The module `hall_of_fame` shows the people whose work inspired modus: one card f
 
 - A reader sees where the ideas of the system come from: the language that it is written in, the emulator that runs its tests, the immediate-mode interface, the engines, the browsers and the streams that showed how to build a system from scratch.
 - A person is in it for work that the system learned from or uses. Fame, a following or an opinion is no reason. A new person comes with a line that says what of their work reached modus.
-- The list is one table of the module (`people` in `src/modules/demonstrations/hall_of_fame/main.odin`). This file names nobody: the table is the one place of the names.
+- The list is one table of the module (`people` in `src/modules/demonstrations/hall_of_fame/main.fm`). This file names nobody: the table is the one place of the names.
 
 ## Constraints
 

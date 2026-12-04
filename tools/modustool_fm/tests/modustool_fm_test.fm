@@ -52,6 +52,23 @@ test_cli_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	a5 := [1]string{"nonexistent"}
 	o5 := commands.parse_cli_args(arena, a5[:])
 	testing.expect(t, len(o5.error_message) > 0)
+
+	// Wave 2 boot-run / qemu-boot + --timeout
+	a6 := [3]string{"boot-run", "--debug", "--timeout=15"}
+	o6 := commands.parse_cli_args(arena, a6[:])
+	testing.expect_value(t, o6.command, .Boot_Run)
+	testing.expect(t, !o6.release)
+	testing.expect_value(t, o6.timeout_seconds, 15)
+	testing.expect_value(t, o6.error_message, "")
+
+	a7 := [1]string{"qemu-boot"}
+	o7 := commands.parse_cli_args(arena, a7[:])
+	testing.expect_value(t, o7.command, .Boot_Run)
+	testing.expect_value(t, o7.error_message, "")
+
+	a8 := [2]string{"boot-run", "--timeout=0"}
+	o8 := commands.parse_cli_args(arena, a8[:])
+	testing.expect(t, len(o8.error_message) > 0)
 }
 
 test_module_lex_and_levels :: proc(t: ^testing.T, arena: ^memory.Arena) {
@@ -377,6 +394,126 @@ test_formula_stamp_roundtrip_and_refusals :: proc(t: ^testing.T, arena: ^memory.
 	testing.expect_value(t, pp, "build/tool_fm/work/modules/math/math.module")
 }
 
+test_native_os_032857b_apis :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	cwd, cwd_ok := os.current_working_directory(arena)
+	testing.expect(t, cwd_ok && len(cwd) > 0)
+	testing.expect(t, os.processor_count() >= 1)
+
+	tmp_dir :: "/tmp/modustool_fm_wave2_os_test"
+	_ = commands.remove_all(tmp_dir)
+	nested :: tmp_dir + "/a/b/c"
+	testing.expect(t, os.make_directory_all(nested))
+	testing.expect(t, os.is_directory(nested))
+	testing.expect(t, commands.write_text_file(nested + "/note.txt", "wave2"))
+
+	// Verify `os.run_process_capture_with_options` with working_directory override.
+	env_args := [1]string{"MODUS_FM_WAVE2=ok"}
+	opts := os.Process_Options{working_directory = nested, extra_environment = env_args[:]}
+	ls_args := [1]string{"note.txt"}
+	proc_out, ran := os.run_process_capture_with_options(arena, "ls", ls_args[:], opts)
+	testing.expect(t, ran && proc_out.exit_code == 0)
+	testing.expect(t, len(proc_out.stdout_bytes) >= len("note.txt"))
+
+	testing.expect(t, os.remove_tree(tmp_dir))
+	testing.expect(t, !os.path_exists(tmp_dir))
+}
+
+test_fat32_volume_encode_and_refusals :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	_ = arena
+	// 8.3 short name refusals and valid encodings.
+	_, bad0 := commands.volume_name("")
+	testing.expect(t, !bad0)
+	_, bad1 := commands.volume_name("TOOLONGNAME.EFI")
+	testing.expect(t, !bad1)
+	_, bad2 := commands.volume_name("boot.efi")
+	testing.expect(t, !bad2)
+	_, bad3 := commands.volume_name("A.LONG")
+	testing.expect(t, !bad3)
+
+	s_efi, ok_efi := commands.volume_name("BOOTX64.EFI")
+	testing.expect(t, ok_efi && string(s_efi[:]) == "BOOTX64 EFI")
+	s_dir, ok_dir := commands.volume_name("EFI")
+	testing.expect(t, ok_dir && string(s_dir[:]) == "EFI        ")
+
+	payload := transmute([]u8)string("MZ_PURE_FORMULA_BOOTX64_TEST_PAYLOAD")
+	files := [1]commands.Volume_File{{path = commands.BOOT_PROGRAM_VOLUME_PATH, data = payload}}
+	layout := commands.volume_layout_of(files[:])
+	testing.expect_value(t, layout.sectors, commands.VOLUME_SECTORS_LEAST)
+	testing.expect_value(t, layout.table_sectors, commands.VOLUME_TABLE_SECTORS_LEAST)
+
+	vol_slab, alloc_ok := os.memory_allocate(layout.sectors * commands.VOLUME_SECTOR + 2 * 1024 * 1024)
+	testing.expect(t, alloc_ok)
+	if !alloc_ok do return
+	defer _ = os.memory_free(vol_slab)
+	vol_arena := memory.arena_make(vol_slab)
+
+	img, enc_ok := commands.volume_encode(&vol_arena, files[:])
+	testing.expect(t, enc_ok)
+	testing.expect_value(t, len(img), layout.sectors * commands.VOLUME_SECTOR)
+	// Boot sector signature (0xAA55) at sector 0 and backup sector 6.
+	testing.expect_value(t, img[510], u8(0x55))
+	testing.expect_value(t, img[511], u8(0xAA))
+	testing.expect_value(t, img[6 * 512 + 510], u8(0x55))
+	testing.expect_value(t, img[6 * 512 + 511], u8(0xAA))
+	testing.expect(t, string(img[82:90]) == "FAT32   ")
+	// Payload lives in cluster 5 (cluster 2=root, 3=EFI, 4=BOOT, 5=BOOTX64.EFI).
+	p_off := commands.volume_cluster_offset(layout, 5)
+	testing.expect(t, memory.bytes_equal(img[p_off : p_off + len(payload)], payload))
+}
+
+test_signed_boot_image_encode_and_ed25519_verify :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// RFC 8032 test vector 1 seed (same seed as resources/keys/test_signing_key).
+	seed := crypto.Ed25519_Seed{
+		0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60,
+		0xba, 0x84, 0x4a, 0xf4, 0x92, 0xec, 0x2c, 0xc4,
+		0x44, 0x49, 0xc5, 0x69, 0x7b, 0x32, 0x69, 0x19,
+		0x70, 0x3b, 0xac, 0x03, 0x1c, 0xae, 0x7f, 0x60,
+	}
+	pub := crypto.ed25519_public_key(seed)
+	// First 4 bytes of RFC 8032 test vector 1 public key: d7 5a 98 01.
+	testing.expect_value(t, pub[0], u8(0xd7))
+	testing.expect_value(t, pub[1], u8(0x5a))
+	testing.expect_value(t, pub[2], u8(0x98))
+	testing.expect_value(t, pub[3], u8(0x01))
+
+	kernel_bytes := transmute([]u8)string("FAKE_KERNEL_V9")
+	root_bytes := transmute([]u8)string("FAKE_ROOT_V9")
+	mods := [1]commands.Boot_Image_File{{name = "root", data = root_bytes}}
+
+	img, ok := commands.signed_boot_image_encode(arena, kernel_bytes, mods[:], nil, seed)
+	testing.expect(t, ok)
+	testing.expect(t, len(img) >= commands.BOOT_IMAGE_HEADER_SIZE + 3 * commands.BOOT_IMAGE_ENTRY_SIZE)
+	// Check BOTIMAGE v2 header: 1 module, 2 resources (system_description + signature).
+	testing.expect(t, string(img[0:8]) == "BOTIMAGE")
+	testing.expect_value(t, commands.read_u32_le(img, 8), u32(2))
+	testing.expect_value(t, commands.read_u32_le(img, 12), u32(1))
+	testing.expect_value(t, commands.read_u32_le(img, 16), u32(2))
+	testing.expect_value(t, commands.read_u32_le(img, 20), u32(0))
+
+	// Extract system_description (entry 1) and signature (entry 2) and verify Ed25519 signature.
+	desc_entry := commands.BOOT_IMAGE_HEADER_SIZE + 1 * commands.BOOT_IMAGE_ENTRY_SIZE
+	sig_entry := commands.BOOT_IMAGE_HEADER_SIZE + 2 * commands.BOOT_IMAGE_ENTRY_SIZE
+	desc_off := int(commands.read_u64_le(img, desc_entry + 64))
+	desc_sz := int(commands.read_u64_le(img, desc_entry + 72))
+	sig_off := int(commands.read_u64_le(img, sig_entry + 64))
+	sig_sz := int(commands.read_u64_le(img, sig_entry + 72))
+	testing.expect_value(t, sig_sz, 64)
+
+	desc := img[desc_off : desc_off + desc_sz]
+	testing.expect(t, string(desc[0:8]) == "SYSDESCR")
+	testing.expect_value(t, commands.read_u32_le(desc, 8), u32(2))
+	testing.expect_value(t, commands.read_u32_le(desc, 12), u32(2)) // kernel + root
+
+	msg: [64]u8
+	label := transmute([]u8)string(commands.SYS_DESC_SIGNATURE_LABEL)
+	for i in 0 ..< len(label) do msg[i] = label[i]
+	dh := crypto.blake3_hash(desc)
+	for i in 0 ..< 32 do msg[32 + i] = dh[i]
+	sig: crypto.Ed25519_Signature
+	for i in 0 ..< 64 do sig[i] = img[sig_off + i]
+	testing.expect(t, crypto.ed25519_verify(pub, msg[:], sig))
+}
+
 run_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, arena: ^memory.Arena)) {
 	mark := memory.arena_mark(arena)
 	fn(t, arena)
@@ -399,5 +536,8 @@ run_all :: proc() -> int {
 	run_one(&t, &arena, test_simd_vector_verifier)
 	run_one(&t, &arena, test_parallel_worker_pool)
 	run_one(&t, &arena, test_formula_stamp_roundtrip_and_refusals)
+	run_one(&t, &arena, test_native_os_032857b_apis)
+	run_one(&t, &arena, test_fat32_volume_encode_and_refusals)
+	run_one(&t, &arena, test_signed_boot_image_encode_and_ed25519_verify)
 	return t.failed
 }

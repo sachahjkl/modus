@@ -715,45 +715,68 @@ files_have_same_blake3 :: proc(arena: ^memory.Arena, a_path: string, b_path: str
 }
 
 @(private)
-sync_native_fm_walk :: proc(arena: ^memory.Arena, src_dir: string, dst_dir: string, count: ^int, updated: ^int) -> bool {
+is_native_asset :: proc "contextless" (name: string) -> bool {
+	return !strings.has_suffix(name, ".fm") && !strings.has_suffix(name, ".odin") && !strings.has_suffix(name, ".md") && name != "module.lex"
+}
+
+@(private)
+sync_native_fm_walk :: proc(arena: ^memory.Arena, src_dir: string, dst_dir: string, inside_native: bool, count: ^int, updated: ^int) -> bool {
 	entries, ok := os.list_directory(arena, src_dir)
 	if !ok do return true
 	has_native := false
+	has_assets := false
 	for entry in entries {
-		if !entry.is_directory && is_non_test_fm(entry.name) {
+		if entry.is_directory || strings.has_prefix(entry.name, ".") do continue
+		if is_non_test_fm(entry.name) {
 			has_native = true
-			break
+		} else if inside_native && is_native_asset(entry.name) {
+			has_assets = true
 		}
 	}
-	if has_native {
-		if !make_directory_all(arena, dst_dir) do return false
-		// Remove stale `.fm` files in `dst_dir` that do not exist as native `.fm` in `src_dir`.
-		if existing, list_ok := os.list_directory(arena, dst_dir); list_ok {
-			for ex in existing {
-				if !ex.is_directory && strings.has_suffix(ex.name, ".fm") {
-					still_there := false
-					for se in entries {
-						if !se.is_directory && se.name == ex.name && is_non_test_fm(se.name) {
-							still_there = true
-							break
+	now_native := inside_native || has_native
+	if has_native || has_assets {
+		if !os.make_directory_all(dst_dir) do return false
+		if has_native {
+			// Remove stale `.fm` files in `dst_dir` that do not exist as native `.fm` in `src_dir`.
+			if existing, list_ok := os.list_directory(arena, dst_dir); list_ok {
+				for ex in existing {
+					if !ex.is_directory && strings.has_suffix(ex.name, ".fm") {
+						still_there := false
+						for se in entries {
+							if !se.is_directory && se.name == ex.name && is_non_test_fm(se.name) {
+								still_there = true
+								break
+							}
 						}
-					}
-					if !still_there {
-						p, _ := path.join(arena, dst_dir, ex.name)
-						_ = os.remove_file(p)
+						if !still_there {
+							p, _ := path.join(arena, dst_dir, ex.name)
+							_ = os.remove_file(p)
+						}
 					}
 				}
 			}
-		}
-		for entry in entries {
-			if !entry.is_directory && is_non_test_fm(entry.name) {
-				s, _ := path.join(arena, src_dir, entry.name)
-				d, _ := path.join(arena, dst_dir, entry.name)
-				if !files_have_same_blake3(arena, s, d) {
-					if !os.copy_file(arena, s, d) do return false
-					updated^ += 1
+			for entry in entries {
+				if !entry.is_directory && is_non_test_fm(entry.name) {
+					s, _ := path.join(arena, src_dir, entry.name)
+					d, _ := path.join(arena, dst_dir, entry.name)
+					if !files_have_same_blake3(arena, s, d) {
+						if !os.copy_file(arena, s, d) do return false
+						updated^ += 1
+					}
+					count^ += 1
 				}
-				count^ += 1
+			}
+		}
+		if has_assets {
+			for entry in entries {
+				if !entry.is_directory && !strings.has_prefix(entry.name, ".") && is_native_asset(entry.name) {
+					s, _ := path.join(arena, src_dir, entry.name)
+					d, _ := path.join(arena, dst_dir, entry.name)
+					if !files_have_same_blake3(arena, s, d) {
+						if !os.copy_file(arena, s, d) do return false
+						updated^ += 1
+					}
+				}
 			}
 		}
 	}
@@ -762,14 +785,14 @@ sync_native_fm_walk :: proc(arena: ^memory.Arena, src_dir: string, dst_dir: stri
 		if src_dir == "src" && (entry.name == "md" || entry.name == "outside") do continue
 		next_src, _ := path.join(arena, src_dir, entry.name)
 		next_dst, _ := path.join(arena, dst_dir, entry.name)
-		if !sync_native_fm_walk(arena, next_src, next_dst, count, updated) do return false
+		if !sync_native_fm_walk(arena, next_src, next_dst, now_native, count, updated) do return false
 	}
 	return true
 }
 
 prepare_formula_tree :: proc(arena: ^memory.Arena, tc: Toolchain, clean: bool) -> bool {
 	t0 := os.monotonic_nanoseconds()
-	if !make_directory_all(arena, WORK_ROOT) {
+	if !os.make_directory_all(WORK_ROOT) {
 		err_str("modustool_fm: cannot create Formula work root\n")
 		return false
 	}
@@ -783,7 +806,7 @@ prepare_formula_tree :: proc(arena: ^memory.Arena, tc: Toolchain, clean: bool) -
 		// in `src/modules/` are picked up immediately without re-running `formula-translate`.
 		native_files := 0
 		updated_files := 0
-		if !sync_native_fm_walk(arena, "src", WORK_MODUS_TREE, &native_files, &updated_files) {
+		if !sync_native_fm_walk(arena, "src", WORK_MODUS_TREE, false, &native_files, &updated_files) {
 			err_str("modustool_fm: failed syncing native .fm sources\n")
 			return false
 		}
@@ -799,15 +822,15 @@ prepare_formula_tree :: proc(arena: ^memory.Arena, tc: Toolchain, clean: bool) -
 		err_str("modustool_fm: `formula-translate` not found on PATH or FORMULA_TRANSLATE_BIN\n")
 		return false
 	}
-	if !remove_all(arena, WORK_MODUS_TREE) {
+	if !remove_all(WORK_MODUS_TREE) {
 		err_str("modustool_fm: cannot reset Formula work tree\n")
 		return false
 	}
-	if !make_directory_all(arena, WORK_MODUS_TREE) {
+	if !os.make_directory_all(WORK_MODUS_TREE) {
 		err_str("modustool_fm: cannot create Formula work tree\n")
 		return false
 	}
-	cwd, cwd_ok := current_working_directory(arena)
+	cwd, cwd_ok := os.current_working_directory(arena)
 	if !cwd_ok {
 		err_str("modustool_fm: cannot read current working directory\n")
 		return false
@@ -824,7 +847,7 @@ prepare_formula_tree :: proc(arena: ^memory.Arena, tc: Toolchain, clean: bool) -
 
 	native_files := 0
 	updated_files := 0
-	if !sync_native_fm_walk(arena, "src", WORK_MODUS_TREE, &native_files, &updated_files) {
+	if !sync_native_fm_walk(arena, "src", WORK_MODUS_TREE, false, &native_files, &updated_files) {
 		err_str("modustool_fm: failed syncing native .fm sources\n")
 		return false
 	}
@@ -877,8 +900,8 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool)
 	}
 
 	obj_dir :: WORK_KERNEL_DIR + "/objects"
-	_ = remove_all(arena, obj_dir)
-	if !make_directory_all(arena, obj_dir) {
+	_ = remove_all(obj_dir)
+	if !os.make_directory_all(obj_dir) {
 		err_str("modustool_fm: cannot create kernel objects folder\n")
 		return stats
 	}
@@ -1077,7 +1100,14 @@ Boot_Build_Stats :: struct {
 	blake3_prefix: string,
 }
 
-build_boot_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, kernel_path: string) -> Boot_Build_Stats {
+build_boot_formula :: proc(
+	arena: ^memory.Arena,
+	tc: Toolchain,
+	release: bool,
+	kernel_path: string,
+	boot_image_override: string = "",
+	out_dir_override: string = "",
+) -> Boot_Build_Stats {
 	stats: Boot_Build_Stats
 	t0 := os.monotonic_nanoseconds()
 
@@ -1085,7 +1115,8 @@ build_boot_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, k
 		err_str("modustool_fm: boot build requires `formula` on PATH\n")
 		return stats
 	}
-	if !make_directory_all(arena, WORK_BOOT_DIR) {
+	boot_out_dir := out_dir_override if len(out_dir_override) > 0 else WORK_BOOT_DIR
+	if !os.make_directory_all(boot_out_dir) {
 		err_str("modustool_fm: cannot create boot work folder\n")
 		return stats
 	}
@@ -1096,7 +1127,7 @@ build_boot_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, k
 		return stats
 	}
 
-	sys_key_path := WORK_BOOT_DIR + "/system_key.bin"
+	sys_key_path, _ := path.join(arena, boot_out_dir, "system_key.bin")
 	if !ensure_boot_system_key(arena, sys_key_path) {
 		err_str("modustool_fm: cannot write system_key.bin from resources/keys/test_signing_key.public\n")
 		return stats
@@ -1109,17 +1140,20 @@ build_boot_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, k
 		} else if is_regular_file("build/modules/kernel.module") {
 			kpath = "build/modules/kernel.module"
 		} else {
-			kpath = WORK_BOOT_DIR + "/placeholder_kernel.module"
+			kpath, _ = path.join(arena, boot_out_dir, "placeholder_kernel.module")
 			placeholder: [64]u8
 			_ = os.write_entire_file(kpath, placeholder[:])
 		}
 	}
 
-	bimg_path := "build/boot.image"
-	if !is_regular_file(bimg_path) {
-		bimg_path = WORK_BOOT_DIR + "/boot_placeholder.image"
-		placeholder: [64]u8
-		_ = os.write_entire_file(bimg_path, placeholder[:])
+	bimg_path := boot_image_override
+	if len(bimg_path) == 0 {
+		bimg_path = "build/boot.image"
+		if !is_regular_file(bimg_path) {
+			bimg_path, _ = path.join(arena, boot_out_dir, "boot_placeholder.image")
+			placeholder: [64]u8
+			_ = os.write_entire_file(bimg_path, placeholder[:])
+		}
 	}
 
 	// `#load` inside `build/tool_fm/work/modus/boot/main.fm` resolves relative to
@@ -1162,7 +1196,7 @@ build_boot_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, k
 		_ = strings.builder_append_string(&b, sys_key_path)
 		_ = collections.array_append(&cmd, "--define"); _ = collections.array_append(&cmd, strings.builder_to_string(&b))
 	}
-	_ = collections.array_append(&cmd, "--out"); _ = collections.array_append(&cmd, WORK_BOOT_DIR)
+	_ = collections.array_append(&cmd, "--out"); _ = collections.array_append(&cmd, boot_out_dir)
 	_ = collections.array_append(&cmd, "build"); _ = collections.array_append(&cmd, boot_build_file)
 
 	res, ran := os.run_process_capture(arena, tc.formula_bin, collections.array_slice(&cmd))
@@ -1173,7 +1207,7 @@ build_boot_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, k
 		return stats
 	}
 
-	efi_path := WORK_BOOT_DIR + "/BOOTX64.EFI"
+	efi_path, _ := path.join(arena, boot_out_dir, "BOOTX64.EFI")
 	efi_bytes, read_ok := os.read_entire_file(arena, efi_path)
 	if !read_ok || len(efi_bytes) < 0x400 || efi_bytes[0] != 'M' || efi_bytes[1] != 'Z' {
 		err_str("modustool_fm: generated BOOTX64.EFI is missing valid MZ/PE32+ header\n")
@@ -1757,7 +1791,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 	build_fm_src := generate_module_build_fm(worker_arena, desc, rel_src, res.exports, collections.array_slice(&deps))
 
 	out_dir, _ := path.join(worker_arena, WORK_MODULES_DIR, desc.name)
-	if !make_directory_all(worker_arena, out_dir) {
+	if !os.make_directory_all(out_dir) {
 		res.ok = false
 		res.error_text = "cannot create module output dir"
 		res.compile_ns = os.monotonic_nanoseconds() - t0
@@ -1894,7 +1928,7 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 		err_str("modustool_fm: modules build requires `formula` on PATH\n")
 		return stats
 	}
-	if !make_directory_all(arena, WORK_MODULES_DIR) {
+	if !os.make_directory_all(WORK_MODULES_DIR) {
 		err_str("modustool_fm: cannot create modules output directory\n")
 		return stats
 	}
@@ -2025,7 +2059,7 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 	lib_tree_hash := compute_library_tree_hash(arena)
 
 	workers := jobs
-	if workers <= 0 do workers = processor_count()
+	if workers <= 0 do workers = os.processor_count()
 	stats.workers_used = workers
 
 	// Compile level by level using the `formula:threads` parallel worker pool.

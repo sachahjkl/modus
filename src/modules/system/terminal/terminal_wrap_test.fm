@@ -1,0 +1,382 @@
+// Pure-Formula wrap test suite for `terminal`, runnable via:
+//   formula --collection modus=build/formula/modus/library/modus \
+//           --collection internal=build/formula/modus/library/internal \
+//           --define TARGET_OS=Freestanding run src/modules/system/terminal run_wrap_tests
+module terminal_process
+
+import "modus:display"
+import terminal "modus:terminal"
+
+@(private = "file")
+test_lines_storage: [LINE_CAPACITY]Line
+@(private = "file")
+test_runs_storage: [RUN_CAPACITY]Run
+@(private = "file")
+test_bytes_storage: [BYTE_CAPACITY]u8
+@(private = "file")
+test_repeat_buf: [terminal.RUN_LIMIT]u8
+@(private = "file")
+test_row_buf: [COLUMNS_LIMIT * 4]u8
+
+@(private = "file")
+wrap_start :: proc(column_count, row_count: int) {
+	clear_count := int(lines_written) + 2
+	if clear_count > LINE_CAPACITY do clear_count = LINE_CAPACITY
+	for i in 0 ..< clear_count {
+		test_lines_storage[i] = {}
+	}
+	lines = &test_lines_storage[0]
+	runs = &test_runs_storage[0]
+	bytes = test_bytes_storage[:]
+	lines_written, runs_written, bytes_written, oldest = 0, 0, 0, 0
+	line_flows = {}
+	edit_line, hint_line, status_line = {}, {}, {}
+	columns, rows = column_count, row_count
+	request = {follow = true}
+	view = {}
+}
+
+@(private = "file")
+wrap_line :: proc(text: string) {
+	keep(transmute([]u8)text, nil, {flags = {.End_Line}})
+}
+
+@(private = "file")
+wrap_part :: proc(text: string) {
+	keep(transmute([]u8)text, nil, {})
+}
+
+@(private = "file")
+repeat_byte :: proc(ch: u8, count: int) -> string {
+	for i in 0 ..< count {
+		test_repeat_buf[i] = ch
+	}
+	return string(test_repeat_buf[:count])
+}
+
+@(private = "file")
+encode_utf8_rune :: proc(dst: []u8, pos: int, r: rune) -> int {
+	v := u32(r)
+	if v < 0x80 {
+		dst[pos] = u8(v)
+		return pos + 1
+	} else if v < 0x800 {
+		dst[pos + 0] = u8(0xC0 | (v >> 6))
+		dst[pos + 1] = u8(0x80 | (v & 0x3F))
+		return pos + 2
+	} else if v < 0x10000 {
+		dst[pos + 0] = u8(0xE0 | (v >> 12))
+		dst[pos + 1] = u8(0x80 | ((v >> 6) & 0x3F))
+		dst[pos + 2] = u8(0x80 | (v & 0x3F))
+		return pos + 3
+	}
+	dst[pos + 0] = u8(0xF0 | (v >> 18))
+	dst[pos + 1] = u8(0x80 | ((v >> 12) & 0x3F))
+	dst[pos + 2] = u8(0x80 | ((v >> 6) & 0x3F))
+	dst[pos + 3] = u8(0x80 | (v & 0x3F))
+	return pos + 4
+}
+
+@(private = "file")
+row_text :: proc(row: int) -> string {
+	last := 0
+	for cell, column in view.cells[row][:columns] {
+		if cell.character != 0 {
+			last = column + 1
+		}
+	}
+	pos := 0
+	for cell in view.cells[row][:last] {
+		ch := cell.character == 0 ? '.' : cell.character
+		pos = encode_utf8_rune(test_row_buf[:], pos, ch)
+	}
+	for pos > 0 && test_row_buf[pos - 1] == ' ' {
+		pos -= 1
+	}
+	return string(test_row_buf[:pos])
+}
+
+@(private = "file")
+rows_match :: proc(expected: []string) -> bool {
+	for text, row in expected {
+		if row_text(row) != text do return false
+	}
+	return true
+}
+
+@(private = "file")
+a_line_wraps_at_the_last_column :: proc() -> int {
+	wrap_start(10, 8)
+	wrap_line("")
+	wrap_line("0123456789")
+	wrap_line("0123456789A")
+	view_make()
+	exp := [5]string{"", "0123456789", "0123456789", "A", ""}
+	if !rows_match(exp[:]) do return 1
+	if view.text_lines != 3 do return 2
+	if line_rows(0) != 1 || line_rows(1) != 1 || line_rows(2) != 2 do return 3
+	if view.cells[1][9].character != '9' do return 4
+	return 0
+}
+
+@(private = "file")
+a_long_line_takes_each_row_that_it_needs :: proc() -> int {
+	wrap_start(10, 8)
+	wrap_line(repeat_byte('a', 35))
+	view_make()
+	exp1 := [5]string{"aaaaaaaaaa", "aaaaaaaaaa", "aaaaaaaaaa", "aaaaa", ""}
+	if !rows_match(exp1[:]) do return 10
+	if line_rows(0) != 4 do return 11
+	wrap_start(1, 8)
+	wrap_line("a日b")
+	view_make()
+	exp2 := [4]string{"a", "日", "b", ""}
+	if !rows_match(exp2[:]) do return 12
+	return 0
+}
+
+@(private = "file")
+a_wide_character_at_the_edge_starts_the_next_row :: proc() -> int {
+	wrap_start(10, 8)
+	wrap_line("abcdefghi日本")
+	wrap_line("abcdefgh日本")
+	view_make()
+	exp := [5]string{"abcdefghi", "日 本", "abcdefgh日", "本", ""}
+	if !rows_match(exp[:]) do return 20
+	if view.cells[0][9].character != 0 do return 21
+	if line_rows(0) != 2 || line_rows(1) != 2 do return 22
+	return 0
+}
+
+@(private = "file")
+a_resize_wraps_the_kept_lines_again :: proc() -> int {
+	wrap_start(10, 8)
+	wrap_line("0123456789ABCDE")
+	wrap_line("xy")
+	view_make()
+	exp1 := [4]string{"0123456789", "ABCDE", "xy", ""}
+	if !rows_match(exp1[:]) do return 30
+	columns = 4
+	view_make()
+	exp2 := [6]string{"0123", "4567", "89AB", "CDE", "xy", ""}
+	if !rows_match(exp2[:]) do return 31
+	if line_rows(0) != 4 do return 32
+	columns = 20
+	view_make()
+	exp3 := [3]string{"0123456789ABCDE", "xy", ""}
+	if !rows_match(exp3[:]) do return 33
+	if line_rows(0) != 1 do return 34
+	return 0
+}
+
+@(private = "file")
+the_rows_of_a_line_follow_its_new_runs :: proc() -> int {
+	wrap_start(10, 8)
+	wrap_part("01234567")
+	view_make()
+	if line_rows(0) != 1 do return 40
+	wrap_part("89AB")
+	view_make()
+	if line_rows(0) != 2 do return 41
+	exp := [3]string{"0123456789", "AB", ""}
+	if !rows_match(exp[:]) do return 42
+	return 0
+}
+
+@(private = "file")
+a_line_that_grows_after_a_resize_takes_the_new_columns :: proc() -> int {
+	wrap_start(10, 8)
+	wrap_part("0123456789AB")
+	view_make()
+	if line_rows(0) != 2 do return 50
+	columns = 4
+	wrap_part("CD")
+	view_make()
+	if line_rows(0) != 4 do return 51
+	exp := [5]string{"0123", "4567", "89AB", "CD", ""}
+	if !rows_match(exp[:]) do return 52
+	wrap_part("EF")
+	view_make()
+	if line_rows(0) != 4 do return 53
+	wrap_part("G")
+	if line_rows(0) != 5 do return 54
+	columns = 20
+	if line_rows(0) != 1 do return 55
+	return 0
+}
+
+@(private = "file")
+the_view_that_follows_shows_the_last_rows :: proc() -> int {
+	wrap_start(10, 4)
+	wrap_line(repeat_byte('a', 35))
+	wrap_line("b")
+	view_make()
+	exp := [4]string{"aaaaaaaaaa", "aaaaaaaaaa", "aaaaa", "b"}
+	if !rows_match(exp[:]) do return 60
+	if view.top != 0 || view.text_lines != 2 || view.follow_line != 1 do return 61
+	return 0
+}
+
+@(private = "file")
+the_held_view_moves_by_the_rows_of_its_lines :: proc() -> int {
+	wrap_start(5, 6)
+	for index in 0 ..< 20 {
+		wrap_line(index % 2 == 0 ? "lineAline" : "x")
+	}
+	view_make()
+	if view.top != 16 || view.follow_line != 16 do return 70
+	request = {follow = false, top = 4}
+	view_make()
+	exp1 := [6]string{"lineA", "line", "x", "lineA", "line", "x"}
+	if !rows_match(exp1[:]) do return 71
+	if view.top != 4 || view.text_lines != 4 do return 72
+	request.top = u64(i64(view.top) + page_move(display.KEY_PAGE_DOWN))
+	view_make()
+	if view.top != 7 do return 73
+	exp2 := [6]string{"x", "lineA", "line", "x", "lineA", "line"}
+	if !rows_match(exp2[:]) do return 74
+	if view.page_up_line != 4 || page_move(display.KEY_PAGE_UP) != -3 do return 75
+	request.top = 19
+	view_make()
+	if view.top != 16 do return 76
+	return 0
+}
+
+@(private = "file")
+a_lost_line_is_one_empty_row :: proc() -> int {
+	wrap_start(10, 4)
+	wrap_line("first")
+	wrap_line("second")
+	runs_written += RUN_CAPACITY
+	if line_valid(0) || line_rows(0) != 1 do return 80
+	view_make()
+	if row_text(0) != "" do return 81
+	return 0
+}
+
+@(private = "file")
+the_longest_line_at_one_column :: proc() -> int {
+	wrap_start(1, 3)
+	text := repeat_byte('z', terminal.RUN_LIMIT)
+	for _ in 0 ..< LINE_RUNS - 1 {
+		wrap_part(text)
+	}
+	wrap_line("xyz")
+	count := (LINE_RUNS - 1) * terminal.RUN_LIMIT + 3
+	if line_rows(0) != count do return 90
+	view_make()
+	exp := [3]string{"x", "y", "z"}
+	if !rows_match(exp[:]) do return 91
+	if view.top != 0 || view.follow_line != 1 do return 92
+	return 0
+}
+
+@(private = "file")
+page_up_moves_one_line_at_least :: proc() -> int {
+	wrap_start(5, 4)
+	wrap_line("a")
+	wrap_line("b")
+	wrap_line(repeat_byte('L', 20))
+	for text in ([6]string{"c", "d", "e", "f", "g", "h"}) {
+		wrap_line(text)
+	}
+	request = {follow = false, top = 3}
+	view_make()
+	if view.top != 3 || view.page_up_line != 3 || page_move(display.KEY_PAGE_UP) != -1 do return 100
+	request.top = u64(i64(view.top) + page_move(display.KEY_PAGE_UP))
+	view_make()
+	exp := [4]string{"LLLLL", "LLLLL", "LLLLL", "LLLLL"}
+	if !rows_match(exp[:]) || view.text_lines != 1 do return 101
+	return 0
+}
+
+@(private = "file")
+page_down_moves_one_line_at_least :: proc() -> int {
+	wrap_start(5, 3)
+	wrap_line(repeat_byte('T', 25))
+	for text in ([4]string{"n", "o", "p", "q"}) {
+		wrap_line(text)
+	}
+	request = {follow = false, top = 0}
+	view_make()
+	if view.top != 0 || view.text_lines != 1 do return 110
+	exp1 := [3]string{"TTTTT", "TTTTT", "TTTTT"}
+	if !rows_match(exp1[:]) do return 111
+	if page_move(display.KEY_PAGE_DOWN) != 1 do return 112
+	request.top = u64(i64(view.top) + page_move(display.KEY_PAGE_DOWN))
+	view_make()
+	if view.top != 1 do return 113
+	exp2 := [3]string{"n", "o", "p"}
+	if !rows_match(exp2[:]) do return 114
+	return 0
+}
+
+@(private = "file")
+two_lines_of_one_kept_place_give_their_own_rows :: proc() -> int {
+	wrap_start(10, 8)
+	wrap_line(repeat_byte('a', 25))
+	for _ in 1 ..< LINE_FLOW_COUNT {
+		wrap_line("x")
+	}
+	wrap_line(repeat_byte('b', 5))
+	for _ in 0 ..< 2 {
+		if line_rows(0) != 3 || line_rows(LINE_FLOW_COUNT) != 1 do return 120
+	}
+	if line_rows(0) != 3 do return 121
+	return 0
+}
+
+@(private = "file")
+the_view_that_follows_ends_with_the_edit_line :: proc() -> int {
+	wrap_start(10, 5)
+	wrap_line(repeat_byte('a', 25))
+	wrap_line("b")
+	prompt := "> ab"
+	edit_line.length = copy(edit_line.text[:], prompt)
+	edit_line.has_cursor = true
+	edit_line.cursor = edit_line.length
+	view_make()
+	follow_top, follow_skip := lines_start_before(view.count, rows - 2)
+	if follow_top != 0 || follow_skip != 1 do return 130
+	if view.follow_line != 0 || view.top != 0 || view.text_lines != 2 do return 131
+	exp := [5]string{"aaaaaaaaaa", "aaaaa", "b", "> ab", ""}
+	if !rows_match(exp[:]) do return 132
+	return 0
+}
+
+@(private = "file")
+a_held_view_below_the_oldest_line_is_gone :: proc() -> int {
+	wrap_start(10, 2)
+	for text in ([5]string{"zero", "one", "two", "three", "four"}) {
+		wrap_line(text)
+	}
+	request = {follow = false, top = 0}
+	view_make()
+	if view.gone do return 140
+	exp := [2]string{"zero", "one"}
+	if !rows_match(exp[:]) do return 141
+	oldest = 2
+	view_make()
+	if !view.gone || view.text_lines != 0 do return 142
+	if !rows_match(exp[:]) do return 143
+	return 0
+}
+
+run_wrap_tests :: proc() -> int {
+	if rc := a_line_wraps_at_the_last_column(); rc != 0 do return rc
+	if rc := a_long_line_takes_each_row_that_it_needs(); rc != 0 do return rc
+	if rc := a_wide_character_at_the_edge_starts_the_next_row(); rc != 0 do return rc
+	if rc := a_resize_wraps_the_kept_lines_again(); rc != 0 do return rc
+	if rc := the_rows_of_a_line_follow_its_new_runs(); rc != 0 do return rc
+	if rc := a_line_that_grows_after_a_resize_takes_the_new_columns(); rc != 0 do return rc
+	if rc := the_view_that_follows_shows_the_last_rows(); rc != 0 do return rc
+	if rc := the_held_view_moves_by_the_rows_of_its_lines(); rc != 0 do return rc
+	if rc := a_lost_line_is_one_empty_row(); rc != 0 do return rc
+	if rc := the_longest_line_at_one_column(); rc != 0 do return rc
+	if rc := page_up_moves_one_line_at_least(); rc != 0 do return rc
+	if rc := page_down_moves_one_line_at_least(); rc != 0 do return rc
+	if rc := two_lines_of_one_kept_place_give_their_own_rows(); rc != 0 do return rc
+	if rc := the_view_that_follows_ends_with_the_edit_line(); rc != 0 do return rc
+	if rc := a_held_view_below_the_oldest_line_is_gone(); rc != 0 do return rc
+	return 0
+}

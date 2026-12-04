@@ -1,0 +1,107 @@
+// Pure-Formula unit test suite for `wiring`, runnable via:
+//   formula --collection modus=build/formula/modus/library/modus \
+//           --collection internal=build/formula/modus/library/internal \
+//           --define TARGET_OS=Freestanding run src/modules/system/wiring run_wiring_tables_tests
+module wiring
+
+import "modus:contract/call_outcome"
+import "modus:system"
+
+@(private = "file")
+fake_creates: int
+@(private = "file")
+fake_creates_before_refusal: int
+@(private = "file")
+fake_budget_pages: u64
+@(private = "file")
+fake_budget_status: call_outcome.Call_Outcome
+@(private = "file")
+fake_reserved_pages: u64
+@(private = "file")
+fake_bytes: [64]u8
+
+@(private = "file")
+fake_budget :: proc "contextless" () -> (pages: u64, status: call_outcome.Call_Outcome) {
+	return fake_budget_pages, fake_budget_status
+}
+
+@(private = "file")
+fake_arena_create :: proc "contextless" (reserve_pages: u64) -> (arena: system.Arena, status: call_outcome.Call_Outcome) {
+	fake_creates += 1
+	fake_reserved_pages = reserve_pages
+	if fake_creates > fake_creates_before_refusal {
+		return {}, .Budget_Or_Capacity_Exhausted
+	}
+	return system.arena_of_reservation(&fake_bytes[0], reserve_pages, nil), .Succeeded
+}
+
+@(private = "file")
+fake_tables :: proc() -> Wiring_Tables {
+	fake_creates = 0
+	fake_creates_before_refusal = max(int)
+	fake_budget_pages = 300
+	fake_budget_status = .Succeeded
+	return {reservation = {budget_pages = fake_budget, arena_create = fake_arena_create}}
+}
+
+@(private = "file")
+arenas_of :: proc(tables: ^Wiring_Tables) -> [7]^system.Arena {
+	return {&tables.processes, &tables.handles, &tables.wirings, &tables.end_memory, &tables.ring_memory, &tables.ring_capacity, &tables.actions}
+}
+
+@(private = "file")
+test_wirings_grow_before_processes_refused :: proc() -> int {
+	tables := fake_tables()
+	if wirings_grow(&tables, 1, 0) != nil do return 1
+	if wirings_grow(&tables, 1, -1) != nil do return 2
+	if tables.reserved do return 3
+	if fake_creates != 0 do return 4
+	if tables.wiring_count != 0 do return 5
+	return 0
+}
+
+@(private = "file")
+test_reserve_refused_budget :: proc() -> int {
+	tables := fake_tables()
+	fake_budget_status = .Argument_Refused
+	if wiring_tables_reserve(&tables) do return 10
+	fake_budget_status = .Succeeded
+	fake_budget_pages = 0
+	if wiring_tables_reserve(&tables) do return 11
+	if tables.reserved do return 12
+	if fake_creates != 0 do return 13
+	return 0
+}
+
+@(private = "file")
+test_reserve_refusal_at_each_arena_then_retry :: proc() -> int {
+	for refused in 0 ..< 7 {
+		tables := fake_tables()
+		fake_creates_before_refusal = refused
+		if wiring_tables_reserve(&tables) do return 20
+		if tables.reserved do return 21
+		if fake_creates != refused + 1 do return 22
+		for arena in arenas_of(&tables) {
+			if arena.base != nil do return 23
+		}
+		fake_creates_before_refusal = max(int)
+		if !wiring_tables_reserve(&tables) do return 24
+		if !tables.reserved do return 25
+		for arena in arenas_of(&tables) {
+			if arena.base == nil do return 26
+			if !arena.exact_commits do return 27
+		}
+		if fake_reserved_pages != system.arena_reservation_pages(300) do return 28
+		creates := fake_creates
+		if !wiring_tables_reserve(&tables) do return 29
+		if fake_creates != creates do return 30
+	}
+	return 0
+}
+
+run_wiring_tables_tests :: proc() -> int {
+	if rc := test_wirings_grow_before_processes_refused(); rc != 0 do return rc
+	if rc := test_reserve_refused_budget(); rc != 0 do return rc
+	if rc := test_reserve_refusal_at_each_arena_then_retry(); rc != 0 do return rc
+	return 0
+}

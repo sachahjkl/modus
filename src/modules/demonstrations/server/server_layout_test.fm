@@ -1,0 +1,125 @@
+// Pure-Formula layout test suite for `server`, runnable via:
+//   formula --collection modus=build/formula/modus/library/modus \
+//           --collection internal=build/formula/modus/library/internal \
+//           --define TARGET_OS=Freestanding run src/modules/demonstrations/server run_layout_tests
+module server
+
+import "modus:contract/scale_factor"
+import "modus:graphics"
+import "modus:interface"
+import "modus:layout"
+
+@(private = "file")
+server_test_tree: layout.Box_Tree
+
+@(private = "file")
+area_inside :: proc(inner, outer: interface.Area) -> bool {
+	return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height
+}
+
+@(private = "file")
+areas_apart :: proc(first, second: interface.Area) -> bool {
+	return first.x + first.width <= second.x || second.x + second.width <= first.x || first.y + first.height <= second.y || second.y + second.height <= first.y
+}
+
+@(private = "file")
+server_layout_refuses_bad_inputs :: proc() -> int {
+	places, ok := server_layout(nil, WIDTH, HEIGHT)
+	if ok || places != {} do return 1
+	bad_sizes := [9][2]int{
+		{0, HEIGHT},
+		{WIDTH, 0},
+		{0, 0},
+		{-1, HEIGHT},
+		{WIDTH, -1},
+		{-100, -100},
+		{layout.LENGTH_LIMIT + 1, HEIGHT},
+		{WIDTH, layout.LENGTH_LIMIT + 1},
+		{max(int), HEIGHT},
+	}
+	for size in bad_sizes {
+		places, ok = server_layout(&server_test_tree, size[0], size[1])
+		if ok || places != {} do return 2
+	}
+	return 0
+}
+
+@(private = "file")
+server_layout_nominal_and_edge_sizes :: proc() -> int {
+	nominal, ok := server_layout(&server_test_tree, WIDTH, HEIGHT)
+	if !ok do return 10
+	if nominal.listen != (interface.Area{8, 8, LISTEN_CARD_WIDTH, TOP_HEIGHT}) do return 11
+	if nominal.answers != (interface.Area{272, 8, ANSWERS_CARD_WIDTH, TOP_HEIGHT}) do return 12
+	if nominal.measures != (interface.Area{512, 8, 456, TOP_HEIGHT}) do return 13
+	if nominal.connections != (interface.Area{8, 184, CONNECTIONS_CARD_WIDTH, 488}) do return 14
+	if nominal.requests != (interface.Area{552, 184, 416, 488}) do return 15
+
+	main_sizes := [3][2]int{{WIDTH, HEIGHT}, {1280, 720}, {layout.LENGTH_LIMIT, layout.LENGTH_LIMIT}}
+	for size in main_sizes {
+		places, size_ok := server_layout(&server_test_tree, size[0], size[1])
+		if !size_ok do return 16
+		window := interface.Area{0, 0, size[0], size[1]}
+		cards := [5]interface.Area{places.listen, places.answers, places.measures, places.connections, places.requests}
+		for card, i in cards {
+			if card.width <= 0 || card.height <= 0 do return 17
+			if !area_inside(card, window) do return 18
+			for other in cards[i + 1:] {
+				if !areas_apart(card, other) do return 19
+			}
+		}
+
+		for col, i in places.connection_columns {
+			col_area := interface.Area{int(col.x), places.connections_content.y, int(col.width), places.connections_content.height}
+			if col.width <= 0 do return 20
+			if !area_inside(col_area, places.connections_content) do return 21
+			for next in places.connection_columns[i + 1:] {
+				if col.x + col.width > next.x do return 22
+			}
+		}
+
+		for col, i in places.request_columns {
+			col_area := interface.Area{int(col.x), places.requests_content.y, int(col.width), places.requests_content.height}
+			if col.width <= 0 do return 23
+			if !area_inside(col_area, places.requests_content) do return 24
+			for next in places.request_columns[i + 1:] {
+				if col.x + col.width > next.x do return 25
+			}
+		}
+	}
+
+	edge_sizes := [3][2]int{{1, 1}, {16, 16}, {320, 200}}
+	for size in edge_sizes {
+		places, edge_ok := server_layout(&server_test_tree, size[0], size[1])
+		if !edge_ok do return 26
+		cards := [5]interface.Area{places.listen, places.answers, places.measures, places.connections, places.requests}
+		for card, i in cards {
+			for other in cards[i + 1:] {
+				if !areas_apart(card, other) do return 27
+			}
+		}
+		for col, i in places.connection_columns {
+			for next in places.connection_columns[i + 1:] {
+				if col.x + col.width > next.x do return 28
+			}
+		}
+		for col, i in places.request_columns {
+			for next in places.request_columns[i + 1:] {
+				if col.x + col.width > next.x do return 29
+			}
+		}
+	}
+
+	for scale in scale_factor.Scale {
+		sw := scale_factor.screen_pixel_of_logical_pixel(i32(WIDTH), scale)
+		sh := scale_factor.screen_pixel_of_logical_pixel(i32(HEIGHT), scale)
+		if sw < i64(WIDTH) || sh < i64(HEIGHT) do return 30
+	}
+	_ = graphics.GAP
+	return 0
+}
+
+run_layout_tests :: proc() -> int {
+	if rc := server_layout_refuses_bad_inputs(); rc != 0 do return rc
+	if rc := server_layout_nominal_and_edge_sizes(); rc != 0 do return rc
+	return 0
+}

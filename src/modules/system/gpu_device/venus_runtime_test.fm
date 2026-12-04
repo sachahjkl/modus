@@ -1,0 +1,201 @@
+// Pure-Formula unit test suite for `gpu_device`, runnable via:
+//   formula --collection modus=build/formula/modus/library/modus \
+//           --collection driver=build/formula/modus/library/driver \
+//           --collection internal=build/formula/modus/library/internal \
+//           --define TARGET_OS=Freestanding run src/modules/system/gpu_device run_venus_runtime_tests
+module gpu_device_service
+
+import "modus:contract/byte_order"
+import op "modus:contract/operation"
+import "driver:pci"
+import "modus:contract/venus_vulkan"
+import "driver:virtio"
+
+@(private = "file")
+venus_test_blob: [VENUS_COMBINED_BLOB_BYTES]u8
+
+@(private = "file")
+venus_cache_map_flags_select_write_combining_and_refuse_none :: proc() -> int {
+	flags, ok := venus_map_flags_for_cache(.None)
+	if ok || flags != {} do return 1
+
+	flags, ok = venus_map_flags_for_cache(.Write_Combined)
+	if !ok || flags != (op.Map_Flags{.Write, .Write_Combining}) do return 2
+
+	flags, ok = venus_map_flags_for_cache(.Uncached)
+	if !ok || flags != (op.Map_Flags{.Write}) do return 3
+
+	flags, ok = venus_map_flags_for_cache(.Cached)
+	if !ok || flags != (op.Map_Flags{.Write}) do return 4
+	return 0
+}
+
+@(private = "file")
+venus_runtime_ring_init_client_submit_notify_and_reply_exchange :: proc() -> int {
+	venus_test_blob = {}
+	blob := venus_test_blob[:]
+	rt: Venus_Ring_Runtime
+	create_cmd: [VENUS_CONTROL_CMD_MAX_BYTES]u8
+
+	_, prob := venus_runtime_init(nil, blob, 1, .Write_Combined, VENUS_RING_BUFFER_BYTES, create_cmd[:])
+	if prob != .Ring_Memory_Too_Small do return 10
+
+	_, prob = venus_runtime_init(&rt, blob, 0, .Write_Combined, VENUS_RING_BUFFER_BYTES, create_cmd[:])
+	if prob != .Zero_Object_Id do return 11
+
+	_, prob = venus_runtime_init(&rt, blob, 1, .None, VENUS_RING_BUFFER_BYTES, create_cmd[:])
+	if prob != .Ring_Status_Invalid do return 12
+
+	_, prob = venus_runtime_init(&rt, blob[:4096], 1, .Write_Combined, VENUS_RING_BUFFER_BYTES, create_cmd[:])
+	if prob != .Ring_Memory_Too_Small do return 13
+
+	_, prob = venus_runtime_init(&rt, blob, 1, .Write_Combined, VENUS_RING_BUFFER_BYTES, create_cmd[:8])
+	if prob != .Buffer_Too_Short || rt.active do return 14
+
+	create_len, init_prob := venus_runtime_init(&rt, blob, 7, .Write_Combined, VENUS_RING_BUFFER_BYTES, create_cmd[:])
+	if init_prob != .None || !rt.active || create_len <= 0 do return 15
+
+	dec := venus_vulkan.decoder_init(create_cmd[:create_len])
+	decoded, dec_prob := venus_vulkan.command_decode_next(&dec)
+	if dec_prob != .None || decoded.command_type != .Create_Ring do return 16
+
+	hostile_buf: [128]u8
+	hostile_enc := venus_vulkan.encoder_init(hostile_buf[:])
+	if venus_vulkan.encode_notify_ring(&hostile_enc, 1, 1) != .None do return 17
+	notify_cmd: [VENUS_CONTROL_CMD_MAX_BYTES]u8
+	res, _, _, submit_prob := venus_runtime_submit_client(&rt, venus_vulkan.encoder_bytes(&hostile_enc), notify_cmd[:])
+	if res != .Refused_Client_Stream || submit_prob == .None || rt.submissions != 0 do return 18
+
+	client_buf: [256]u8
+	client_enc := venus_vulkan.encoder_init(client_buf[:])
+	if venus_vulkan.encode_queue_wait_idle(&client_enc, 1, {}) != .None do return 19
+	client_bytes := venus_vulkan.encoder_bytes(&client_enc)
+
+	reader, reader_prob := venus_vulkan.ring_reader_init(blob[:venus_vulkan.ring_shared_bytes(VENUS_RING_BUFFER_BYTES, 0)], VENUS_RING_BUFFER_BYTES)
+	if reader_prob != .None do return 20
+
+	venus_vulkan.ring_reader_set_status(&reader, {.Idle, .Alive})
+	seqno: u32
+	notify_len: int
+	res, seqno, notify_len, submit_prob = venus_runtime_submit_client(&rt, client_bytes, notify_cmd[:])
+	if submit_prob != .None || res != .Submitted_Needs_Notify || seqno == 0 || notify_len <= 0 do return 21
+	if rt.submissions != 1 || rt.notifications != 1 do return 22
+
+	ndec := venus_vulkan.decoder_init(notify_cmd[:notify_len])
+	ndecoded, ndec_prob := venus_vulkan.command_decode_next(&ndec)
+	if ndec_prob != .None || ndecoded.command_type != .Notify_Ring do return 23
+
+	read_buf: [256]u8
+	read_n, read_prob := venus_vulkan.ring_reader_read(&reader, read_buf[:])
+	if read_prob != .None || read_n != len(client_bytes) do return 24
+
+	venus_vulkan.ring_reader_set_status(&reader, {.Alive})
+	svc_cmd_buf: [256]u8
+	svc_enc := venus_vulkan.encoder_init(svc_cmd_buf[:])
+	if venus_vulkan.encode_queue_wait_idle(&svc_enc, 1, {.Generate_Reply}) != .None do return 25
+	svc_cmd := venus_vulkan.encoder_bytes(&svc_enc)
+	reply_size := venus_vulkan.result_reply_bytes(.Queue_Wait_Idle)
+	staging: [512]u8
+	sub, svc_notify_len, sub_prob := venus_runtime_submit_with_reply(&rt, svc_cmd, reply_size, staging[:], notify_cmd[:])
+	if sub_prob != .None || svc_notify_len != 0 do return 26
+
+	reply_copy: [128]u8
+	_, ready, poll_prob := venus_runtime_poll_reply(&rt, &sub, reply_copy[:])
+	if poll_prob != .None || ready do return 27
+
+	took, take_prob := venus_vulkan.ring_reader_take(&reader, read_buf[:])
+	if take_prob != .None || took <= len(svc_cmd) do return 28
+	reply_enc := venus_vulkan.encoder_init(blob[VENUS_REPLY_STREAM_OFFSET + sub.reply_position:][:sub.reply_bytes])
+	if venus_vulkan.encode_result_reply(&reply_enc, .Queue_Wait_Idle, .Success) != .None do return 29
+	venus_vulkan.ring_reader_release(&reader)
+
+	got_reply, got_ready, got_prob := venus_runtime_poll_reply(&rt, &sub, reply_copy[:])
+	if got_prob != .None || !got_ready do return 30
+	reply_dec := venus_vulkan.decoder_init(got_reply)
+	vk_res, rdec_prob := venus_vulkan.decode_result_reply(&reply_dec, .Queue_Wait_Idle)
+	if rdec_prob != .None || vk_res != .Success do return 31
+
+	venus_vulkan.ring_reader_set_status(&reader, {.Fatal})
+	res, _, _, submit_prob = venus_runtime_submit_client(&rt, client_bytes, notify_cmd[:])
+	if res != .Refused_Ring_Fatal || submit_prob != .Ring_Fatal || !rt.fatal do return 32
+
+	inactive: Venus_Ring_Runtime
+	res, _, _, submit_prob = venus_runtime_submit_client(&inactive, client_bytes, notify_cmd[:])
+	if res != .Fallback_To_Submit_3d || submit_prob != .None do return 33
+	return 0
+}
+
+@(private = "file")
+virtio_shared_memory_place_walks_short_caps_and_refuses_overflow :: proc() -> int {
+	cfg: [pci.CONFIGURATION_SIZE]u8
+	cfg[pci.OFFSET_CAPABILITIES] = 0xEC
+	cfg[0xEC] = 0x05
+	cfg[0xED] = 0x40
+
+	cfg[0x40] = 0x09
+	cfg[0x41] = 0x00
+	cfg[0x42] = 24
+	cfg[0x43] = 8
+	cfg[0x44] = 4
+	cfg[0x45] = VIRTIO_GPU_SHM_ID_HOST_VISIBLE
+	byte_order.write_u32_little_endian(cfg[:], 0x40 + 8, 0x0000_2000)
+	byte_order.write_u32_little_endian(cfg[:], 0x40 + 16, 0x0000_0001)
+	byte_order.write_u32_little_endian(cfg[:], 0x40 + 12, 0x0010_0000)
+	byte_order.write_u32_little_endian(cfg[:], 0x40 + 20, 0x0000_0000)
+
+	bar, place, length, found := virtio.shared_memory_place(cfg[:], VIRTIO_GPU_SHM_ID_HOST_VISIBLE)
+	if !found || bar != 4 || place != 0x0000_0001_0000_2000 || length != 0x0010_0000 do return 40
+
+	byte_order.write_u32_little_endian(cfg[:], 0x40 + 8, 0xFFFF_F000)
+	byte_order.write_u32_little_endian(cfg[:], 0x40 + 16, 0xFFFF_FFFF)
+	byte_order.write_u32_little_endian(cfg[:], 0x40 + 12, 0x0000_2000)
+	byte_order.write_u32_little_endian(cfg[:], 0x40 + 20, 0x0000_0000)
+	_, _, _, found = virtio.shared_memory_place(cfg[:], VIRTIO_GPU_SHM_ID_HOST_VISIBLE)
+	if found do return 41
+	return 0
+}
+
+@(private = "file")
+venus_shm_window_and_corrupt_ring_fail_closed :: proc() -> int {
+	if venus_shm_window_valid(max(u64) - 8, 64, 4096) do return 50
+	if venus_shm_window_valid(4, 4096, 65536) do return 51
+	if venus_shm_window_valid(0, 0, 65536) do return 52
+	if venus_shm_window_valid(4096, 4097, 8192) do return 53
+	if !venus_shm_window_valid(4096, 4096, 8192) do return 54
+
+	venus_test_blob = {}
+	blob := venus_test_blob[:]
+	rt: Venus_Ring_Runtime
+	create_cmd: [VENUS_CONTROL_CMD_MAX_BYTES]u8
+	_, init_prob := venus_runtime_init(&rt, blob, 3, .Write_Combined, VENUS_RING_BUFFER_BYTES, create_cmd[:])
+	if init_prob != .None do return 55
+
+	client_buf: [128]u8
+	client_enc := venus_vulkan.encoder_init(client_buf[:])
+	if venus_vulkan.encode_queue_wait_idle(&client_enc, 1, {}) != .None do return 56
+	client_bytes := venus_vulkan.encoder_bytes(&client_enc)
+
+	byte_order.write_u32_little_endian(blob, int(venus_vulkan.RING_HEAD_OFFSET), 3)
+	notify_cmd: [VENUS_CONTROL_CMD_MAX_BYTES]u8
+	res, _, _, prob := venus_runtime_submit_client(&rt, client_bytes, notify_cmd[:])
+	if res != .Refused_Ring_Fatal || prob != .Ring_Head_Invalid || !rt.fatal do return 57
+
+	venus_test_blob = {}
+	_, init_prob = venus_runtime_init(&rt, blob, 3, .Write_Combined, VENUS_RING_BUFFER_BYTES, create_cmd[:])
+	if init_prob != .None do return 58
+	reader, rprob := venus_vulkan.ring_reader_init(blob[:venus_vulkan.ring_shared_bytes(VENUS_RING_BUFFER_BYTES, 0)], VENUS_RING_BUFFER_BYTES)
+	if rprob != .None do return 59
+	venus_vulkan.ring_reader_set_status(&reader, {.Idle, .Alive})
+
+	res, _, _, prob = venus_runtime_submit_client(&rt, client_bytes, notify_cmd[:4])
+	if res != .Refused_Ring_Fatal || prob != .Buffer_Too_Short || !rt.fatal do return 60
+	return 0
+}
+
+run_venus_runtime_tests :: proc() -> int {
+	if rc := venus_cache_map_flags_select_write_combining_and_refuse_none(); rc != 0 do return rc
+	if rc := venus_runtime_ring_init_client_submit_notify_and_reply_exchange(); rc != 0 do return rc
+	if rc := virtio_shared_memory_place_walks_short_caps_and_refuses_overflow(); rc != 0 do return rc
+	if rc := venus_shm_window_and_corrupt_ring_fail_closed(); rc != 0 do return rc
+	return 0
+}

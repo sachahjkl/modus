@@ -1,0 +1,411 @@
+// Pure-Formula unit test suite for `tls_tcp`, runnable via:
+//   formula --collection modus=build/formula/modus/library/modus \
+//           --define TARGET_OS=Freestanding run src/modules/libraries/tls_tcp run_tls_tcp_tests
+module tls_tcp_module
+
+import "modus:contract/call_outcome"
+import "modus:contract/errors"
+import "modus:quic"
+import "modus:system"
+import "modus:tls_tcp"
+
+@(private = "file")
+UNTOUCHED :: u8(0xA5)
+
+@(private = "file")
+UNTOUCHED_HEADER :: tls_tcp.Record_Header{content_type = .Alert, legacy_version = 0xBEEF, length = 0xBEEF}
+
+@(private = "file")
+UNTOUCHED_INTEGER :: Variable_Length_Integer{value = -7, size = -7}
+
+@(private = "file")
+UNTOUCHED_PROBE :: Quic_Header_Probe{form = .Long, version = 0xDEAD_BEEF}
+
+@(private = "file")
+bytes_to_read :: proc(bytes: []u8) -> system.Bytes_To_Read {
+	return {bytes = raw_data(bytes), count = u64(len(bytes)), capacity = u64(len(bytes))}
+}
+
+@(private = "file")
+bytes_to_change :: proc(bytes: []u8) -> system.Bytes_To_Change {
+	return {bytes = raw_data(bytes), count = u64(len(bytes)), capacity = u64(len(bytes))}
+}
+
+@(private = "file")
+all_untouched :: proc(bytes: []u8) -> bool {
+	for byte in bytes {
+		if byte != UNTOUCHED do return false
+	}
+	return true
+}
+
+@(private = "file")
+bytes_eq :: proc(a, b: []u8) -> bool {
+	if len(a) != len(b) do return false
+	for i in 0 ..< len(a) {
+		if a[i] != b[i] do return false
+	}
+	return true
+}
+
+@(private = "file")
+Answer :: struct {
+	outcome: call_outcome.Call_Outcome,
+	value:   i64,
+}
+
+@(private = "file")
+answer_of :: proc(outcome: call_outcome.Call_Outcome, value: i64) -> Answer {
+	return {outcome, value}
+}
+
+@(private = "file")
+refusal_ok :: proc(result: Answer, error: errors.Error_Record, expected: errors.Error_Record) -> bool {
+	return result == (Answer{.Argument_Refused, 0}) && error == expected
+}
+
+@(private = "file")
+parse_into :: proc(bytes: []u8) -> (result: Answer, error: errors.Error_Record, header: tls_tcp.Record_Header) {
+	input := bytes_to_read(bytes)
+	header = UNTOUCHED_HEADER
+	table := system.Table_To_Change(tls_tcp.Record_Header){records = &header, count = 1, capacity = 1}
+	result = answer_of(tls_record_header_parse(&input, &table, &error))
+	return
+}
+
+@(private = "file")
+record_header_parse_tests :: proc() -> int {
+	error: errors.Error_Record
+	header := UNTOUCHED_HEADER
+	table := system.Table_To_Change(tls_tcp.Record_Header){records = &header, count = 1, capacity = 1}
+	valid := [5]u8{22, 0x03, 0x03, 0x00, 0x10}
+	input := bytes_to_read(valid[:])
+
+	if !refusal_ok(answer_of(tls_record_header_parse(nil, &table, &error)), error, errors.error_make(.Bad_Address, .Bytes, 1)) do return 1
+	if !refusal_ok(answer_of(tls_record_header_parse(&input, nil, &error)), error, errors.error_make(.Bad_Address, .Records, 2, 0, 0, 1)) do return 2
+	empty := system.Bytes_To_Read{}
+	if !refusal_ok(answer_of(tls_record_header_parse(&empty, &table, &error)), error, errors.error_make(.Too_Small, .Bytes, 1, 0, 5)) do return 3
+	nil_bytes := system.Bytes_To_Read{bytes = nil, count = 5, capacity = 5}
+	if !refusal_ok(answer_of(tls_record_header_parse(&nil_bytes, &table, &error)), error, errors.error_make(.Bad_Address, .Bytes, 1, 0, 5)) do return 4
+	no_record := system.Table_To_Change(tls_tcp.Record_Header){records = &header, count = 0, capacity = 1}
+	if !refusal_ok(answer_of(tls_record_header_parse(&input, &no_record, &error)), error, errors.error_make(.Too_Small, .Records, 2, 0, 1)) do return 5
+	nil_records := system.Table_To_Change(tls_tcp.Record_Header){records = nil, count = 1, capacity = 1}
+	if !refusal_ok(answer_of(tls_record_header_parse(&input, &nil_records, &error)), error, errors.error_make(.Bad_Address, .Records, 2, 0, 1, 1)) do return 6
+	if header != UNTOUCHED_HEADER do return 7
+	if answer_of(tls_record_header_parse(&empty, &table, nil)) != (Answer{.Argument_Refused, 0}) do return 8
+
+	for count in 0 ..< 5 {
+		res, err, hdr := parse_into(valid[:count])
+		if !refusal_ok(res, err, errors.error_make(.Too_Small, .Bytes, 1, i64(count), 5)) || hdr != UNTOUCHED_HEADER do return 9
+	}
+
+	for content_type in ([7]u8{0, 1, 19, 24, 25, 0x80, 0xFF}) {
+		bytes := [5]u8{content_type, 0x03, 0x03, 0x00, 0x01}
+		res, err, hdr := parse_into(bytes[:])
+		if !refusal_ok(res, err, errors.error_make(.Bad_Value, .None, 1, i64(content_type), 23, 1)) || hdr != UNTOUCHED_HEADER do return 10
+	}
+
+	for version in ([7]u16{0x0000, 0x0300, 0x0301, 0x0302, 0x0304, 0x0403, 0xFFFF}) {
+		bytes := [5]u8{23, u8(version >> 8), u8(version), 0x00, 0x01}
+		res, err, hdr := parse_into(bytes[:])
+		if !refusal_ok(res, err, errors.error_make(.Bad_Value, .None, 1, i64(version), 0x0303, 2)) || hdr != UNTOUCHED_HEADER do return 11
+	}
+
+	Limit_Case :: struct {
+		content_type: tls_tcp.Tls_Content_Type,
+		limit:        int,
+	}
+	cases := [4]Limit_Case{
+		{.Application_Data, tls_tcp.MAX_CIPHERTEXT_SIZE},
+		{.Handshake, tls_tcp.MAX_PLAINTEXT_SIZE},
+		{.Alert, tls_tcp.MAX_PLAINTEXT_SIZE},
+		{.Change_Cipher_Spec, tls_tcp.MAX_PLAINTEXT_SIZE},
+	}
+	for each in cases {
+		for length in ([3]int{each.limit + 1, each.limit + 256, int(max(u16))}) {
+			bytes := [5]u8{u8(each.content_type), 0x03, 0x03, u8(length >> 8), u8(length)}
+			res, err, hdr := parse_into(bytes[:])
+			if !refusal_ok(res, err, errors.error_make(.Too_Long, .Bytes, 1, i64(length), i64(each.limit))) || hdr != UNTOUCHED_HEADER do return 12
+		}
+		bytes := [5]u8{u8(each.content_type), 0x03, 0x03, u8(each.limit >> 8), u8(each.limit)}
+		res, err, hdr := parse_into(bytes[:])
+		if res != (Answer{.Succeeded, 5}) || err != (errors.Error_Record{}) || hdr != (tls_tcp.Record_Header{content_type = each.content_type, legacy_version = 0x0303, length = u16(each.limit)}) do return 13
+	}
+
+	for content_type in tls_tcp.Tls_Content_Type {
+		for length in ([6]u16{0, 1, 255, 256, 0x1234, u16(tls_tcp.MAX_PLAINTEXT_SIZE)}) {
+			bytes := [9]u8{u8(content_type), 0x03, 0x03, u8(length >> 8), u8(length), 0xFF, 0xFF, 0xFF, 0xFF}
+			expected, refusal := tls_tcp.record_parse_header(bytes[:], false)
+			if refusal != .None do return 14
+			res, err, hdr := parse_into(bytes[:])
+			if res != (Answer{.Succeeded, 5}) || err != (errors.Error_Record{}) || hdr != expected do return 15
+		}
+	}
+	return 0
+}
+
+@(private = "file")
+tls_test_payload: [tls_tcp.MAX_PLAINTEXT_SIZE]u8
+@(private = "file")
+tls_test_package_record: [tls_tcp.RECORD_HEADER_SIZE + tls_tcp.MAX_PLAINTEXT_SIZE]u8
+
+@(private = "file")
+record_header_write_and_cipher_tests :: proc() -> int {
+	error: errors.Error_Record
+	buffer: [8]u8
+	for &byte in buffer do byte = UNTOUCHED
+	output := bytes_to_change(buffer[:])
+
+	for word in ([8]i64{min(i64), -1, 0, 19, 24, 255, 256, max(i64)}) {
+		if !refusal_ok(answer_of(tls_record_header_write(word, 1, &output, &error)), error, errors.error_make(.Bad_Value, .None, 1, word, 23)) do return 20
+	}
+	for length in ([2]i64{min(i64), -1}) {
+		if !refusal_ok(answer_of(tls_record_header_write(22, length, &output, &error)), error, errors.error_make(.Bad_Value, .Bytes, 2, length, tls_tcp.MAX_PLAINTEXT_SIZE)) do return 21
+	}
+	for length in ([3]i64{tls_tcp.MAX_PLAINTEXT_SIZE + 1, tls_tcp.MAX_CIPHERTEXT_SIZE, max(i64)}) {
+		if !refusal_ok(answer_of(tls_record_header_write(22, length, &output, &error)), error, errors.error_make(.Too_Long, .Bytes, 2, length, tls_tcp.MAX_PLAINTEXT_SIZE)) do return 22
+	}
+	for length in ([3]i64{tls_tcp.MAX_CIPHERTEXT_SIZE + 1, i64(max(u16)) + 1, max(i64)}) {
+		if !refusal_ok(answer_of(tls_record_header_write(23, length, &output, &error)), error, errors.error_make(.Too_Long, .Bytes, 2, length, tls_tcp.MAX_CIPHERTEXT_SIZE)) do return 23
+	}
+	if !refusal_ok(answer_of(tls_record_header_write(22, 1, nil, &error)), error, errors.error_make(.Bad_Address, .Bytes, 3, 0, 0, 1)) do return 24
+	for count in 0 ..< 5 {
+		short := bytes_to_change(buffer[:count])
+		if !refusal_ok(answer_of(tls_record_header_write(22, 1, &short, &error)), error, errors.error_make(.Too_Small, .Bytes, 3, i64(count), 5)) do return 25
+	}
+	nil_bytes := system.Bytes_To_Change{bytes = nil, count = 5, capacity = 5}
+	if !refusal_ok(answer_of(tls_record_header_write(22, 1, &nil_bytes, &error)), error, errors.error_make(.Bad_Address, .Bytes, 3, 0, 5, 1)) do return 26
+	if !all_untouched(buffer[:]) do return 27
+
+	for content_type in tls_tcp.Tls_Content_Type {
+		for length in ([5]int{0, 1, 255, 256, tls_tcp.MAX_PLAINTEXT_SIZE}) {
+			written, refusal := tls_tcp.record_write_plaintext(content_type, tls_test_payload[:length], tls_test_package_record[:])
+			if refusal != .None || written != 5 + length do return 28
+			buf := [6]u8{UNTOUCHED, UNTOUCHED, UNTOUCHED, UNTOUCHED, UNTOUCHED, UNTOUCHED}
+			out := bytes_to_change(buf[:])
+			err: errors.Error_Record
+			if answer_of(tls_record_header_write(i64(content_type), i64(length), &out, &err)) != (Answer{.Succeeded, 5}) do return 29
+			if err != (errors.Error_Record{}) || !bytes_eq(buf[:5], tls_test_package_record[:5]) || buf[5] != UNTOUCHED do return 30
+			res, perr, hdr := parse_into(buf[:5])
+			if res != (Answer{.Succeeded, 5}) || perr != (errors.Error_Record{}) || hdr != (tls_tcp.Record_Header{content_type = content_type, legacy_version = 0x0303, length = u16(length)}) do return 31
+		}
+	}
+
+	ebuf: [5]u8
+	eout := bytes_to_change(ebuf[:])
+	eerr: errors.Error_Record
+	if answer_of(tls_record_header_write(23, tls_tcp.MAX_CIPHERTEXT_SIZE, &eout, &eerr)) != (Answer{.Succeeded, 5}) do return 32
+	if ebuf != ([5]u8{23, 0x03, 0x03, 0x41, 0x00}) do return 33
+	expected, refusal := tls_tcp.record_parse_header(ebuf[:], false)
+	if refusal != .None || expected.length != u16(tls_tcp.MAX_CIPHERTEXT_SIZE) do return 34
+
+	for word in ([4]i64{min(i64), -1, i64(max(u16)) + 1, max(i64)}) {
+		if !refusal_ok(answer_of(cipher_suite_supported(word, &error)), error, errors.error_make(.Bad_Value, .None, 1, 0, i64(max(u16)), word)) do return 35
+	}
+	error = {}
+	if answer_of(cipher_suite_supported(0x1302, &error)) != (Answer{.Succeeded, 0}) do return 36
+	if answer_of(cipher_suite_supported(0, &error)) != (Answer{.Succeeded, 0}) do return 37
+	if answer_of(cipher_suite_supported(0x1301, &error)) != (Answer{.Succeeded, 1}) do return 38
+	if answer_of(cipher_suite_supported(0x1303, &error)) != (Answer{.Succeeded, 1}) do return 39
+	if error != (errors.Error_Record{}) do return 40
+	if record_max_plaintext_bytes() != 16384 || record_max_ciphertext_bytes() != 16640 do return 41
+	return 0
+}
+
+@(private = "file")
+integer_read_into :: proc(bytes: []u8) -> (result: Answer, error: errors.Error_Record, integer: Variable_Length_Integer) {
+	input := bytes_to_read(bytes)
+	integer = UNTOUCHED_INTEGER
+	table := system.Table_To_Change(Variable_Length_Integer){records = &integer, count = 1, capacity = 1}
+	result = answer_of(quic_variable_length_integer_read(&input, &table, &error))
+	return
+}
+
+@(private = "file")
+BOUNDARY_VALUES := [9]i64{0, 1, 63, 64, 16383, 16384, 1073741823, 1073741824, (i64(1) << 62) - 1}
+
+@(private = "file")
+BOUNDARY_SIZES := [9]i64{1, 1, 1, 2, 2, 4, 4, 8, 8}
+
+@(private = "file")
+quic_varint_tests :: proc() -> int {
+	error: errors.Error_Record
+	integer := UNTOUCHED_INTEGER
+	table := system.Table_To_Change(Variable_Length_Integer){records = &integer, count = 1, capacity = 1}
+	one := [1]u8{0x25}
+	input := bytes_to_read(one[:])
+	if !refusal_ok(answer_of(quic_variable_length_integer_read(nil, &table, &error)), error, errors.error_make(.Bad_Address, .Bytes, 1)) do return 50
+	if !refusal_ok(answer_of(quic_variable_length_integer_read(&input, nil, &error)), error, errors.error_make(.Bad_Address, .Records, 2, 0, 0, 1)) do return 51
+	empty := system.Bytes_To_Read{}
+	if !refusal_ok(answer_of(quic_variable_length_integer_read(&empty, &table, &error)), error, errors.error_make(.Too_Small, .Bytes, 1, 0, 1)) do return 52
+	nil_bytes := system.Bytes_To_Read{bytes = nil, count = 1, capacity = 1}
+	if !refusal_ok(answer_of(quic_variable_length_integer_read(&nil_bytes, &table, &error)), error, errors.error_make(.Bad_Address, .Bytes, 1, 0, 1)) do return 53
+	no_record := system.Table_To_Change(Variable_Length_Integer){records = &integer, count = 0, capacity = 1}
+	if !refusal_ok(answer_of(quic_variable_length_integer_read(&input, &no_record, &error)), error, errors.error_make(.Too_Small, .Records, 2, 0, 1)) do return 54
+	nil_records := system.Table_To_Change(Variable_Length_Integer){records = nil, count = 1, capacity = 1}
+	if !refusal_ok(answer_of(quic_variable_length_integer_read(&input, &nil_records, &error)), error, errors.error_make(.Bad_Address, .Records, 2, 0, 1, 1)) do return 55
+	if integer != UNTOUCHED_INTEGER do return 56
+
+	full := [8]u8{0, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
+	for prefix in 1 ..< 4 {
+		size := 1 << uint(prefix)
+		full[0] = u8(prefix << 6) | 0x3F
+		for count in 1 ..< size {
+			res, err, iv := integer_read_into(full[:count])
+			if !refusal_ok(res, err, errors.error_make(.Too_Small, .Bytes, 1, i64(count), i64(size))) || iv != UNTOUCHED_INTEGER do return 57
+			_, _, ok := quic.variable_length_integer_read(full[:count], 0)
+			if ok do return 58
+		}
+	}
+
+	buffer: [9]u8
+	for &byte in buffer do byte = UNTOUCHED
+	output := bytes_to_change(buffer[:])
+	for value in ([6]i64{min(i64), -(i64(1) << 62), -1, i64(1) << 62, (i64(1) << 62) + 1, max(i64)}) {
+		if !refusal_ok(answer_of(quic_variable_length_integer_write(value, &output, &error)), error, errors.error_make(.Bad_Value, .None, 1, value, QUIC_VARIABLE_LENGTH_INTEGER_LARGEST)) do return 59
+	}
+	if !refusal_ok(answer_of(quic_variable_length_integer_write(0, nil, &error)), error, errors.error_make(.Bad_Address, .Bytes, 2, 0, 0, 1)) do return 60
+	for value, index in BOUNDARY_VALUES {
+		size := BOUNDARY_SIZES[index]
+		for count in 0 ..< size {
+			short := bytes_to_change(buffer[:count])
+			if !refusal_ok(answer_of(quic_variable_length_integer_write(value, &short, &error)), error, errors.error_make(.Too_Small, .Bytes, 2, count, size)) do return 61
+		}
+	}
+	nil_out := system.Bytes_To_Change{bytes = nil, count = 8, capacity = 8}
+	if !refusal_ok(answer_of(quic_variable_length_integer_write(1, &nil_out, &error)), error, errors.error_make(.Bad_Address, .Bytes, 2, 0, 8, 1)) do return 62
+	if !all_untouched(buffer[:]) do return 63
+
+	for value, index in BOUNDARY_VALUES {
+		size := BOUNDARY_SIZES[index]
+		if i64(quic.variable_length_integer_size(u64(value))) != size do return 64
+		package_bytes: [8]u8
+		if i64(quic.variable_length_integer_write(package_bytes[:], 0, u64(value), int(size))) != size do return 65
+		buf := [9]u8{UNTOUCHED, UNTOUCHED, UNTOUCHED, UNTOUCHED, UNTOUCHED, UNTOUCHED, UNTOUCHED, UNTOUCHED, UNTOUCHED}
+		out := bytes_to_change(buf[:])
+		err: errors.Error_Record
+		if answer_of(quic_variable_length_integer_write(value, &out, &err)) != (Answer{.Succeeded, size}) do return 66
+		if err != (errors.Error_Record{}) || !bytes_eq(buf[:size], package_bytes[:size]) || !all_untouched(buf[size:]) do return 67
+		res, rerr, iv := integer_read_into(buf[:])
+		if res != (Answer{.Succeeded, size}) || rerr != (errors.Error_Record{}) || iv != (Variable_Length_Integer{value = value, size = size}) do return 68
+		pv, ps, ok := quic.variable_length_integer_read(buf[:], 0)
+		if !ok || i64(pv) != value || i64(ps) != size do return 69
+	}
+
+	b0 := [8]u8{0xC2, 0x19, 0x7C, 0x5E, 0xFF, 0x14, 0xE8, 0x8C}
+	b1 := [4]u8{0x9D, 0x7F, 0x3E, 0x7D}
+	b2 := [2]u8{0x7B, 0xBD}
+	b3 := [1]u8{0x25}
+	b4 := [2]u8{0x40, 0x25}
+	b5 := [8]u8{0xC0, 0, 0, 0, 0, 0, 0, 0}
+	b6 := [8]u8{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF}
+	Rfc_Case :: struct {
+		bytes: []u8,
+		value: i64,
+	}
+	rfc_cases := [7]Rfc_Case{
+		{b0[:], 151288809941952652},
+		{b1[:], 494878333},
+		{b2[:], 15293},
+		{b3[:], 37},
+		{b4[:], 37},
+		{b5[:], 0},
+		{b6[:], (i64(1) << 62) - 1},
+	}
+	for each in rfc_cases {
+		res, err, iv := integer_read_into(each.bytes)
+		if res != (Answer{.Succeeded, i64(len(each.bytes))}) || err != (errors.Error_Record{}) || iv != (Variable_Length_Integer{value = each.value, size = i64(len(each.bytes))}) do return 70
+	}
+	return 0
+}
+
+@(private = "file")
+probe_into :: proc(bytes: []u8) -> (result: Answer, error: errors.Error_Record, probe: Quic_Header_Probe) {
+	input := bytes_to_read(bytes)
+	probe = UNTOUCHED_PROBE
+	table := system.Table_To_Change(Quic_Header_Probe){records = &probe, count = 1, capacity = 1}
+	result = answer_of(quic_header_probe(&input, &table, &error))
+	return
+}
+
+@(private = "file")
+quic_header_probe_tests :: proc() -> int {
+	error: errors.Error_Record
+	probe := UNTOUCHED_PROBE
+	table := system.Table_To_Change(Quic_Header_Probe){records = &probe, count = 1, capacity = 1}
+	short_header := [1]u8{0x40}
+	input := bytes_to_read(short_header[:])
+	if !refusal_ok(answer_of(quic_header_probe(nil, &table, &error)), error, errors.error_make(.Bad_Address, .Bytes, 1)) do return 80
+	if !refusal_ok(answer_of(quic_header_probe(&input, nil, &error)), error, errors.error_make(.Bad_Address, .Records, 2, 0, 0, 1)) do return 81
+	empty := system.Bytes_To_Read{}
+	if !refusal_ok(answer_of(quic_header_probe(&empty, &table, &error)), error, errors.error_make(.Too_Small, .Bytes, 1, 0, 1)) do return 82
+	nil_bytes := system.Bytes_To_Read{bytes = nil, count = 1, capacity = 1}
+	if !refusal_ok(answer_of(quic_header_probe(&nil_bytes, &table, &error)), error, errors.error_make(.Bad_Address, .Bytes, 1, 0, 1)) do return 83
+	no_record := system.Table_To_Change(Quic_Header_Probe){records = &probe, count = 0, capacity = 1}
+	if !refusal_ok(answer_of(quic_header_probe(&input, &no_record, &error)), error, errors.error_make(.Too_Small, .Records, 2, 0, 1)) do return 84
+	nil_records := system.Table_To_Change(Quic_Header_Probe){records = nil, count = 1, capacity = 1}
+	if !refusal_ok(answer_of(quic_header_probe(&input, &nil_records, &error)), error, errors.error_make(.Bad_Address, .Records, 2, 0, 1, 1)) do return 85
+	if probe != UNTOUCHED_PROBE do return 86
+
+	long_header := [5]u8{0xC0, 0, 0, 0, 1}
+	for count in 1 ..< 5 {
+		res, err, pr := probe_into(long_header[:count])
+		if !refusal_ok(res, err, errors.error_make(.Too_Small, .Bytes, 1, i64(count), 5)) || pr != UNTOUCHED_PROBE do return 87
+	}
+	for first in ([3]u8{0x00, 0x01, 0x3F}) {
+		packet := [32]u8{0 = first}
+		res, err, pr := probe_into(packet[:])
+		if !refusal_ok(res, err, errors.error_make(.Bad_Value, .None, 1, i64(first), 0x40, 1)) || pr != UNTOUCHED_PROBE do return 88
+		header: quic.Packet_Header
+		pkg_err: errors.Error_Record
+		if quic.header_read(packet[:], 0, 0, &header, &pkg_err) || errors.Kind(pkg_err.kind) != .Bad_Value do return 89
+	}
+	for first in ([5]u8{0x80, 0x90, 0xA0, 0xB0, 0xBF}) {
+		packet := [32]u8{0 = first, 4 = 1}
+		res, err, pr := probe_into(packet[:])
+		if !refusal_ok(res, err, errors.error_make(.Bad_Value, .None, 1, i64(first), 0x40, 1)) || pr != UNTOUCHED_PROBE do return 90
+		header: quic.Packet_Header
+		pkg_err: errors.Error_Record
+		if quic.header_read(packet[:], 0, 0, &header, &pkg_err) || errors.Kind(pkg_err.kind) != .Bad_Value do return 91
+	}
+
+	sh: [21]u8
+	sh[0] = 0x40
+	hs: [28]u8
+	hs[0] = 0xE0
+	hs[4] = 1
+	hs[7] = 20
+	vn := [13]u8{0x80, 0, 0, 0, 0, 1, 0xAA, 1, 0xBB, 0, 0, 0, 1}
+	uv := [10]u8{0x00 | 0x80, 0xFF, 0x00, 0x00, 0x1D, 2, 0xAA, 0xAA, 0, 0x99}
+	Probe_Case :: struct {
+		packet: []u8,
+		probe:  Quic_Header_Probe,
+		read:   i64,
+		type:   quic.Packet_Type,
+	}
+	cases := [4]Probe_Case{
+		{sh[:], {form = .Short, version = 0}, 1, .One_Rtt},
+		{hs[:], {form = .Long, version = quic.QUIC_VERSION_1}, 5, .Handshake},
+		{vn[:], {form = .Long, version = 0}, 5, .Version_Negotiation},
+		{uv[:], {form = .Long, version = 0xFF00001D}, 5, .Unknown_Version},
+	}
+	for each in cases {
+		header: quic.Packet_Header
+		pkg_err: errors.Error_Record
+		if !quic.header_read(each.packet, 0, 0, &header, &pkg_err) do return 92
+		if header.type != each.type || header.version != each.probe.version do return 93
+		res, err, pr := probe_into(each.packet)
+		if res != (Answer{.Succeeded, each.read}) || err != (errors.Error_Record{}) || pr != each.probe do return 94
+		hres, herr, hpr := probe_into(each.packet[:each.read])
+		if hres != (Answer{.Succeeded, each.read}) || herr != (errors.Error_Record{}) || hpr != each.probe do return 95
+	}
+	return 0
+}
+
+run_tls_tcp_tests :: proc() -> int {
+	if rc := record_header_parse_tests(); rc != 0 do return rc
+	if rc := record_header_write_and_cipher_tests(); rc != 0 do return rc
+	if rc := quic_varint_tests(); rc != 0 do return rc
+	if rc := quic_header_probe_tests(); rc != 0 do return rc
+	return 0
+}

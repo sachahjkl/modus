@@ -25,6 +25,8 @@ print_help :: proc() {
 	commands.out_str("  kernel [--release|--debug] [--clean] Build Formula kernel.module + 0-SIMD proof\n")
 	commands.out_str("  modules [--release|--debug] [--jobs N] [--modules=a,b]\n")
 	commands.out_str("                                       Parallel Formula build of src/modules/\n")
+	commands.out_str("  boot-run [--release|--debug] [--clean] [--timeout=N]\n")
+	commands.out_str("                                       Assemble pure-Formula UEFI FAT32 image & boot live in QEMU\n")
 	commands.out_str("  run <scenario|list>                  Inspect or launch QEMU/OVMF scenario\n")
 	commands.out_str("  bench                                Run built-in speed & size benchmarks\n")
 }
@@ -71,6 +73,8 @@ main :: proc() -> int {
 		return commands.cmd_kernel(&arena, opts)
 	case .Modules:
 		return commands.cmd_modules(&arena, opts)
+	case .Boot_Run:
+		return commands.cmd_boot_run(&arena, opts)
 	case .Run:
 		return commands.cmd_run(&arena, opts)
 	case .Bench:

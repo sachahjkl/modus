@@ -85,8 +85,8 @@
     formulaSrc = pkgs.fetchFromGitHub {
       owner = "sachahjkl";
       repo = "formula";
-      rev = "5d9a73e8ff30560155b0037209ba37794a0fa378";
-      hash = "sha256-XY+IpfvVQcf6Bdpb6afdrVADK3Yg1KxlqFpC7jSMPfE=";
+      rev = "032857b4e401ef3c8d24ed2ab279432de002db46";
+      hash = "sha256-+H9WXLOE/pXAGSUf3w7aNUg6qhXVKef2JC1jXMymugc=";
     };
     formula = pkgs.stdenvNoCC.mkDerivation {
       pname = "formula";
