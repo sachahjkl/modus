@@ -1469,8 +1469,11 @@ cmd_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		ok3 := run_check_source_paths(arena)
 		ok4 := run_check_modules_catalog(arena)
 		ok5 := run_check_zero_odin(arena)
+		ok6 := run_check_library_imports(arena)
+		ok7 := run_check_facts(arena)
+		ok8 := run_check_sbom(arena)
 		total := os.monotonic_nanoseconds() - t0
-		if ok1 && ok2 && ok3 && ok4 && ok5 {
+		if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7 && ok8 {
 			args := [1]format.Value{format.value(format_duration_ms(arena, total))}
 			out_fmt(arena, "modustool: all static checks passed in {}\n", args[:])
 			return EXIT_OK
@@ -1488,9 +1491,15 @@ cmd_check :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 		return EXIT_OK if run_check_modules_catalog(arena) else EXIT_FAILURE
 	case "zero_odin":
 		return EXIT_OK if run_check_zero_odin(arena) else EXIT_FAILURE
+	case "library_imports":
+		return EXIT_OK if run_check_library_imports(arena) else EXIT_FAILURE
+	case "facts":
+		return EXIT_OK if run_check_facts(arena) else EXIT_FAILURE
+	case "sbom":
+		return EXIT_OK if run_check_sbom(arena, opts.out_path) else EXIT_FAILURE
 	case:
 		args := [1]format.Value{format.value(target)}
-		err_fmt(arena, "modustool: unknown check `{}` (expected changelog, roadmap, source_paths, catalog, zero_odin, or static)\n", args[:])
+		err_fmt(arena, "modustool: unknown check `{}` (expected changelog, roadmap, source_paths, catalog, zero_odin, library_imports, facts, sbom, or static)\n", args[:])
 		return EXIT_USAGE
 	}
 }

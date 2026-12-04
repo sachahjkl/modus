@@ -1,0 +1,414 @@
+// Extended pure-Formula unit tests for Wave-5 full-parity `modustool` commands:
+//   - `checks_extra`: library import boundaries, `@(log_fact)` templates, SBOM helpers.
+//   - `sdk`: `DEBUGOBJ` v2 encoding, validation, and refusal paths.
+//   - `cache_server`: live loopback HTTP PUT / GET / HEAD / corrupt-upload / on-disk-corruption tests.
+//   - `machine`: CLI parsing for all new commands and `STARTLST` v6 / `IMGTREEF` v2 encoders.
+module modustool_test
+
+import "../commands"
+import "formula:collections"
+import "formula:crypto"
+import "formula:http"
+import "formula:json"
+import "formula:memory"
+import "formula:net"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "formula:testing"
+
+// run: run_modustool_fm_all() == 0
+
+test_library_import_boundaries :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	mod_map := collections.map_make(arena, string, string, collections.hash_string, collections.equal_string)
+	_ = collections.map_set(&mod_map, "storage", "src/modules/system/storage")
+	_ = collections.map_set(&mod_map, "calendar", "src/modules/libraries/calendar")
+	_ = collections.map_set(&mod_map, "notes", "src/modules/applications/notes")
+
+	// Kernel: allows base:, modus:contract/*, modulus:*; refuses modus:system, formula:os, ..
+	kf := commands.Library_Source_Form{kind = .Kernel}
+	testing.expect(t, commands.library_import_is_allowed("base:intrinsics", kf))
+	testing.expect(t, commands.library_import_is_allowed("modus:contract/ring", kf))
+	testing.expect(t, commands.library_import_is_allowed("modulus:iommu", kf))
+	testing.expect(t, !commands.library_import_is_allowed("modus:system", kf))
+	testing.expect(t, !commands.library_import_is_allowed("formula:os", kf))
+	testing.expect(t, !commands.library_import_is_allowed("driver:pci", kf))
+	testing.expect(t, !commands.library_import_is_allowed("modus:contract/../system", kf))
+
+	// Contract: allows base:, modus:contract/* only.
+	cf := commands.Library_Source_Form{kind = .Contract}
+	testing.expect(t, commands.library_import_is_allowed("modus:contract/errors", cf))
+	testing.expect(t, !commands.library_import_is_allowed("modus:system", cf))
+	testing.expect(t, !commands.library_import_is_allowed("lex:parser", cf))
+
+	// Application: allows modus:*, lex:*, internal:*; refuses driver:*, modulus:*.
+	af := commands.Library_Source_Form{kind = .Application}
+	testing.expect(t, commands.library_import_is_allowed("modus:interface", af))
+	testing.expect(t, commands.library_import_is_allowed("lex:value", af))
+	testing.expect(t, !commands.library_import_is_allowed("driver:virtio", af))
+	testing.expect(t, !commands.library_import_is_allowed("modulus:schedule", af))
+
+	// Lex: allows contract, lex:, and pure foundation modus packages only.
+	lf := commands.Library_Source_Form{kind = .Lex}
+	testing.expect(t, commands.library_import_is_allowed("modus:hash_table", lf))
+	testing.expect(t, commands.library_import_is_allowed("lex:syntax", lf))
+	testing.expect(t, !commands.library_import_is_allowed("modus:system", lf))
+
+	// Relative import escapes into src/modulus or another module folder.
+	sf := commands.Library_Source_Form{kind = .System, is_test = true}
+	testing.expect(t, commands.library_relative_reaches_kernel(arena, "src/modules/system/root/main_test.fm", "../../../modulus", sf))
+	testing.expect(t, commands.library_relative_reaches_other_module(arena, "tools/modustool/main.fm", "../../src/modules/system/root"))
+	testing.expect(t, !commands.library_relative_reaches_other_module(arena, "src/modules/system/root/a.fm", "./sub"))
+
+	// Internal ownership check.
+	testing.expect(t, commands.library_private_import_allowed(arena, "src/modules/system/storage/main.fm", "internal:storage/tree", sf, &mod_map))
+	testing.expect(t, !commands.library_private_import_allowed(arena, "src/modules/applications/notes/main.fm", "internal:storage/tree", af, &mod_map))
+	testing.expect(t, commands.library_private_import_allowed(arena, "src/modules/applications/notes/foo_test.fm", "internal:calendar/calc", commands.Library_Source_Form{kind = .Application, is_test = true}, &mod_map))
+
+	// Import extractor ignores comments, strings, and `foreign import`.
+	sample_src := `module sample
+// import "formula:os"
+/* import "driver:pci" */
+import "modus:contract/errors"
+import m "modus:system"
+foreign import memory "../../../../runtime/memory.asm"
+msg :: "import \"bad\""
+`
+	imps := commands.extract_fm_imports(arena, sample_src)
+	testing.expect_value(t, len(imps), 2)
+	if len(imps) == 2 {
+		testing.expect_value(t, imps[0].path, "modus:contract/errors")
+		testing.expect_value(t, imps[1].path, "modus:system")
+	}
+}
+
+test_fact_templates_and_contracts :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// Valid template with format specifier and escaped braces.
+	ph, err0 := commands.validate_fact_template(arena, "root: started {name} (pages={pages:x}, literal={{ok}})")
+	testing.expect_value(t, err0, "")
+	testing.expect_value(t, len(ph), 2)
+	if len(ph) == 2 {
+		testing.expect_value(t, ph[0], "name")
+		testing.expect_value(t, ph[1], "pages")
+	}
+
+	// Refusals: empty, unclosed brace, stray closing brace, empty placeholder.
+	_, e1 := commands.validate_fact_template(arena, "")
+	testing.expect(t, len(e1) > 0)
+	_, e2 := commands.validate_fact_template(arena, "unclosed {foo")
+	testing.expect(t, len(e2) > 0)
+	_, e3 := commands.validate_fact_template(arena, "stray } brace")
+	testing.expect(t, len(e3) > 0)
+	_, e4 := commands.validate_fact_template(arena, "empty {}")
+	testing.expect(t, len(e4) > 0)
+
+	// Full source check: detects missing field and duplicate fact type name.
+	seen := collections.map_make(arena, string, string, collections.hash_string, collections.equal_string)
+	good_src := `module demo
+@(log_fact = "demo: ok, count {count}")
+Ready :: struct {
+	count: u64,
+}
+`
+	p_ok, cnt_ok := commands.check_facts_in_source(arena, "demo/facts.fm", good_src, &seen)
+	testing.expect_value(t, len(p_ok), 0)
+	testing.expect_value(t, cnt_ok, 1)
+
+	bad_src := `module demo
+@(log_fact = "demo: missing {ghost}")
+Ready :: struct {
+	actual: u64,
+}
+`
+	p_bad, _ := commands.check_facts_in_source(arena, "demo/facts2.fm", bad_src, &seen)
+	testing.expect(t, len(p_bad) >= 2) // duplicate Ready + missing field ghost
+}
+
+test_sbom_helpers_and_cyclonedx :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// Valid Nix SRI SHA-256 base64 decode (32 bytes -> 64 hex chars).
+	hex, ok := commands.sri_sha256_to_hex(arena, "sha256-JMAFfsWsKNSbBdnKrHe5QBzT0KCI+oa+Up+zZqIx/aY=")
+	testing.expect(t, ok)
+	testing.expect_value(t, len(hex), 64)
+
+	_, bad_sri := commands.sri_sha256_to_hex(arena, "md5-AAAA")
+	testing.expect(t, !bad_sri)
+
+	// SPDX validation.
+	testing.expect(t, commands.is_valid_spdx_expression(arena, "MIT"))
+	testing.expect(t, commands.is_valid_spdx_expression(arena, "BSD-3-Clause OR GPL-2.0-only"))
+	testing.expect(t, commands.is_valid_spdx_expression(arena, "Apache-2.0 WITH LLVM-exception"))
+	testing.expect(t, !commands.is_valid_spdx_expression(arena, "SIL OFL 1.1"))
+	testing.expect(t, !commands.is_valid_spdx_expression(arena, ""))
+
+	// Credits table parser.
+	sample_credits := `# Credits
+
+## Reused code
+
+| Work | Place | Upstream | Authors | License | License file | Funding |
+|---|---|---|---|---|---|---|
+| Demo | ` + "`resources/demo.txt`" + ` | DemoUp | Alice | MIT | ` + "`LICENSE`" + ` | — |
+
+## Build inputs
+
+| Input | Upstream | License | Funding |
+|---|---|---|---|
+| ` + "`formula`" + ` | Formula | MIT | — |
+`
+	cdoc := commands.parse_credits_md(arena, sample_credits)
+	testing.expect_value(t, len(cdoc.problems), 0)
+	testing.expect_value(t, len(cdoc.reused), 1)
+	testing.expect_value(t, len(cdoc.build_inputs), 1)
+	if len(cdoc.build_inputs) == 1 {
+		testing.expect_value(t, cdoc.build_inputs[0].input, "formula")
+		testing.expect_value(t, cdoc.build_inputs[0].license, "MIT")
+	}
+
+	// CycloneDX JSON output round-trips cleanly via `formula:json` with deterministic serialNumber.
+	comps := [1]commands.Sbom_Component{{
+		reference = "source:formula",
+		comp_type = "application",
+		name      = "formula",
+		version   = "0.4.1",
+		purl      = "pkg:github/sachahjkl/formula@0.4.1",
+		license   = "MIT",
+		sha256    = hex,
+		sha256_of = "nix_output",
+	}}
+	deps := [1]string{"source:formula"}
+	doc := commands.Sbom_Document{
+		root = {
+			reference   = "modus",
+			comp_type   = "application",
+			name        = "modus",
+			version     = "0.117.0",
+			description = "Test",
+			purl        = "pkg:github/sachahjkl/modus@0.117.0",
+			license     = "MIT",
+			depends_on  = deps[:],
+		},
+		components = comps[:],
+	}
+	j1 := commands.sbom_write_cyclonedx(arena, doc)
+	j2 := commands.sbom_write_cyclonedx(arena, doc)
+	testing.expect_value(t, j1, j2)
+	testing.expect(t, strings.contains(j1, "\"bomFormat\":\"CycloneDX\""))
+	testing.expect(t, strings.contains(j1, "\"serialNumber\":\"urn:uuid:"))
+	_, perr := json.tape_parse(arena, j1)
+	testing.expect_value(t, perr.kind, .None)
+}
+
+test_sdk_debug_object_v2 :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	mod_hash := crypto.blake3_hash(transmute([]u8)string("sample-module-bytes"))
+	src_hash := crypto.blake3_hash(transmute([]u8)string("module sample\nentry :: proc() {}\n"))
+
+	procs := [2]commands.Debug_Proc_Record{
+		{start = 0x100, size = 32, name = "helper"},
+		{start = 0x040, size = 48, name = "entry"}, // deliberately unsorted to verify encoder sorts!
+	}
+	files := [1]commands.Debug_File_Record{
+		{rel_path = "main.fm", hash = src_hash},
+	}
+
+	dbg, ok := commands.encode_debug_object_v2(arena, mod_hash, procs[:], files[:])
+	testing.expect(t, ok)
+
+	info, verr := commands.validate_debug_object_v2(dbg, &mod_hash)
+	testing.expect_value(t, verr, "")
+	testing.expect_value(t, info.procedure_count, u32(2))
+	testing.expect_value(t, info.file_count, u32(2)) // file 0 sentinel + main.fm
+
+	// Wrong expected module hash must be refused.
+	wrong_hash := crypto.blake3_hash(transmute([]u8)string("other-module"))
+	_, herr := commands.validate_debug_object_v2(dbg, &wrong_hash)
+	testing.expect(t, len(herr) > 0)
+
+	// Corrupted magic must be refused.
+	dbg[0] = 'X'
+	_, merr := commands.validate_debug_object_v2(dbg, &mod_hash)
+	testing.expect(t, len(merr) > 0)
+}
+
+test_cache_server_loopback_http :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// Unique temp directory per run so parallel debug/release `formula test` passes never collide.
+	tmp_base := "/tmp"
+	if td, tok := os.environment_get(arena, "TMPDIR"); tok && len(td) > 0 {
+		tmp_base = td
+	}
+	dir_b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&dir_b, tmp_base)
+	_ = strings.builder_append_string(&dir_b, "/modustool_fm_cache_")
+	_ = strings.builder_append_hex(&dir_b, u64(os.monotonic_nanoseconds()), false, 16)
+	tmp_dir := strings.builder_to_string(&dir_b)
+	_ = commands.remove_all(tmp_dir)
+	defer _ = commands.remove_all(tmp_dir)
+
+	server: commands.Cache_Server_Handle
+	started, serr := commands.cache_server_start(
+		arena,
+		&server,
+		tmp_dir,
+		net.Socket_Address{address = net.IP4_LOOPBACK, port = 0},
+		true,
+	)
+	testing.expect_value(t, serr, "")
+	testing.expect(t, started)
+	if !started do return
+	defer commands.cache_server_stop(&server)
+
+	testing.expect(t, server.bound_address.port > 0)
+
+	payload := transmute([]u8)string("MODUS_PURE_FORMULA_LEX_CACHE_OBJECT_PAYLOAD_V1")
+	key_hex, hok := commands.blake3_hex(arena, crypto.blake3_hash(payload))
+	testing.expect(t, hok)
+
+	// 1. Cold HEAD & GET miss -> 404 Not Found.
+	h0 := commands.cache_client_head(arena, server.bound_address, key_hex)
+	testing.expect(t, h0.ok)
+	testing.expect_value(t, h0.status, http.Status.Not_Found)
+
+	g0 := commands.cache_client_get(arena, server.bound_address, key_hex)
+	testing.expect(t, g0.ok)
+	testing.expect_value(t, g0.status, http.Status.Not_Found)
+
+	// 2. Corrupt upload (wrong BLAKE3 hash for body) -> 400 Bad Request!
+	wrong_key, _ := commands.blake3_hex(arena, crypto.blake3_hash(transmute([]u8)string("DIFFERENT_DATA")))
+	p_bad := commands.cache_client_put(arena, server.bound_address, wrong_key, payload)
+	testing.expect(t, p_bad.ok)
+	testing.expect_value(t, p_bad.status, http.Status.Bad_Request)
+
+	// 3. Malformed hash key -> 400 Bad Request!
+	p_mal := commands.cache_client_put(arena, server.bound_address, "not-a-64-char-hex-hash", payload)
+	testing.expect(t, p_mal.ok)
+	testing.expect_value(t, p_mal.status, http.Status.Bad_Request)
+
+	// 4. Valid PUT -> 201 Created, idempotent repeat PUT -> 200 OK!
+	p1 := commands.cache_client_put(arena, server.bound_address, key_hex, payload)
+	testing.expect(t, p1.ok)
+	testing.expect_value(t, p1.status, http.Status.Created)
+	testing.expect_value(t, p1.blake3_header, key_hex)
+
+	p2 := commands.cache_client_put(arena, server.bound_address, key_hex, payload)
+	testing.expect(t, p2.ok)
+	testing.expect_value(t, p2.status, http.Status.Ok)
+
+	// 5. Warm HEAD -> 200 OK with exact Content-Length & X-Modus-Blake3!
+	h1 := commands.cache_client_head(arena, server.bound_address, key_hex)
+	testing.expect(t, h1.ok)
+	testing.expect_value(t, h1.status, http.Status.Ok)
+	testing.expect_value(t, h1.content_length, len(payload))
+	testing.expect_value(t, h1.blake3_header, key_hex)
+
+	// 6. Warm GET -> 200 OK with byte-identical verified payload!
+	g1 := commands.cache_client_get(arena, server.bound_address, key_hex)
+	testing.expect(t, g1.ok)
+	testing.expect_value(t, g1.status, http.Status.Ok)
+	testing.expect_value(t, len(g1.body), len(payload))
+	testing.expect(t, memory.bytes_equal(g1.body, payload))
+
+	// 7. On-disk corruption detection: flip 1 byte on disk -> server refuses with 500!
+	disk_obj, _ := path.join(arena, server.objects_dir, key_hex)
+	corrupt := transmute([]u8)string("XODUS_PURE_FORMULA_LEX_CACHE_OBJECT_PAYLOAD_V1")
+	testing.expect(t, os.write_entire_file(disk_obj, corrupt))
+	g_corrupt := commands.cache_client_get(arena, server.bound_address, key_hex)
+	testing.expect(t, g_corrupt.ok)
+	testing.expect_value(t, g_corrupt.status, http.Status.Internal_Server_Error)
+}
+
+test_machine_cli_and_encoders :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// New CLI commands & flags.
+	a_sbom := [3]string{"sbom", "--check", "--out=build/custom.cdx.json"}
+	o_sbom := commands.parse_cli_args(arena, a_sbom[:])
+	testing.expect_value(t, o_sbom.command, .Sbom)
+	testing.expect(t, o_sbom.check_only)
+	testing.expect_value(t, o_sbom.out_path, "build/custom.cdx.json")
+	testing.expect_value(t, o_sbom.error_message, "")
+
+	a_mb := [4]string{"module-build", "src/modules/demonstrations/agenda", "--out=/tmp/agenda.module", "--system=."}
+	o_mb := commands.parse_cli_args(arena, a_mb[:])
+	testing.expect_value(t, o_mb.command, .Module_Build)
+	testing.expect_value(t, o_mb.subcommand, "src/modules/demonstrations/agenda")
+	testing.expect_value(t, o_mb.out_path, "/tmp/agenda.module")
+	testing.expect_value(t, o_mb.system_path, ".")
+	testing.expect_value(t, o_mb.error_message, "")
+
+	a_sdk := [1]string{"sdk-check"}
+	o_sdk := commands.parse_cli_args(arena, a_sdk[:])
+	testing.expect_value(t, o_sdk.command, .Sdk_Check)
+	testing.expect_value(t, o_sdk.error_message, "")
+
+	a_cs := [4]string{"cache-server", "--listen=127.0.0.1:9999", "--dir=/tmp/c", "--max-requests=10"}
+	o_cs := commands.parse_cli_args(arena, a_cs[:])
+	testing.expect_value(t, o_cs.command, .Cache_Server)
+	testing.expect_value(t, o_cs.listen_addr, "127.0.0.1:9999")
+	testing.expect_value(t, o_cs.cache_dir, "/tmp/c")
+	testing.expect_value(t, o_cs.max_requests, 10)
+	testing.expect_value(t, o_cs.error_message, "")
+
+	a_m := [3]string{"machine", "console", "--timeout=45"}
+	o_m := commands.parse_cli_args(arena, a_m[:])
+	testing.expect_value(t, o_m.command, .Machine)
+	testing.expect_value(t, o_m.subcommand, "console")
+	testing.expect_value(t, o_m.timeout_seconds, 45)
+	testing.expect_value(t, o_m.error_message, "")
+
+	// STARTLST v6 encoder check.
+	rows := [2]commands.Start_Row_Spec{
+		{name = "input", needs_screen = true, restart_count = 3, restart_window_seconds = 60},
+		{name = "console", needs_screen = false, usable_needed = true},
+	}
+	sl, sl_ok := commands.encode_start_list_v6(arena, rows[:])
+	testing.expect(t, sl_ok)
+	testing.expect_value(t, len(sl), 24 + 2 * 64)
+	testing.expect(t, string(sl[0:8]) == "STARTLST")
+	testing.expect_value(t, commands.read_u32_le(sl, 8), u32(6))
+	testing.expect_value(t, commands.read_u32_le(sl, 12), u32(2))
+
+	// IMGTREEF v2 empty manifest encoder check.
+	it, it_ok := commands.encode_empty_image_tree_v2(arena)
+	testing.expect(t, it_ok)
+	testing.expect_value(t, len(it), 40)
+	testing.expect(t, string(it[0:8]) == "IMGTREEF")
+	testing.expect_value(t, commands.read_u32_le(it, 8), u32(2))
+	testing.expect_value(t, commands.read_u32_le(it, 12), u32(1))
+	testing.expect_value(t, commands.read_u32_le(it, 32), u32(0xFFFF_FFFF))
+}
+
+test_floor_spec_scanner :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// Verify MODULE_BUDGET + wiring_derived scanning on real Modus system modules.
+	console_spec := commands.scan_module_floor_spec(arena, "src/modules/system/console", "console")
+	testing.expect_value(t, console_spec.processes, u64(5))
+	testing.expect_value(t, console_spec.threads, u64(6))
+	testing.expect(t, console_spec.wiring_derived)
+
+	comp_spec := commands.scan_module_floor_spec(arena, "src/modules/system/compositor", "compositor")
+	testing.expect_value(t, comp_spec.threads, u64(4))
+	testing.expect_value(t, comp_spec.screen_pictures, u64(2))
+	testing.expect_value(t, len(comp_spec.start_objects), 3)
+	testing.expect_value(t, comp_spec.start_objects[0], u64(2026))
+	testing.expect_value(t, comp_spec.start_objects[1], u64(354))
+}
+
+@(private = "file")
+run_one_fm :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(^testing.T, ^memory.Arena)) {
+	mark := memory.arena_mark(arena)
+	fn(t, arena)
+	memory.arena_reset(arena, mark)
+}
+
+run_modustool_fm_all :: proc() -> int {
+	slab, ok := os.memory_allocate(16 * 1024 * 1024)
+	if !ok do return -1
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	t: testing.T
+	run_one_fm(&t, &arena, test_library_import_boundaries)
+	run_one_fm(&t, &arena, test_fact_templates_and_contracts)
+	run_one_fm(&t, &arena, test_sbom_helpers_and_cyclonedx)
+	run_one_fm(&t, &arena, test_sdk_debug_object_v2)
+	run_one_fm(&t, &arena, test_cache_server_loopback_http)
+	run_one_fm(&t, &arena, test_machine_cli_and_encoders)
+	run_one_fm(&t, &arena, test_floor_spec_scanner)
+	return t.failed
+}

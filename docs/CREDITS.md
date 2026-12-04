@@ -51,13 +51,12 @@ Each source that the build fetches or pins and whose record gives no licence: th
 | `flake-compat` | flake-compat | MIT | https://opencollective.com/nixos |
 | `formula` | Formula | MIT | — |
 | `git-hooks` | git-hooks.nix | Apache-2.0 | — |
+| `lex` | Lex | MIT | — |
 | `lexpkgs` | lexpkgs | MIT | — |
-| `llvm-dead-store-elimination-deterministic-order.patch` | LLVM | Apache-2.0 WITH LLVM-exception | — |
 | `lua` | Lua | MIT | — |
 | `mes` | GNU Mes | GPL-3.0-or-later | https://www.fsf.org/about/ways-to-donate/ |
 | `nixpkgs` | Nixpkgs | MIT | https://opencollective.com/nixos |
 | `nyacc` | NYACC | LGPL-3.0-or-later AND GPL-3.0-or-later | — |
-| `odin` | Odin, the fork of this system | Zlib | https://github.com/sponsors/gingerBill |
 | `paper-mono-regular` | Paper Mono | OFL-1.1 | — |
 | `paper-mono-semibold` | Paper Mono | OFL-1.1 | — |
 | `sqlite` | SQLite | blessing | — |

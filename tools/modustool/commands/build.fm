@@ -1309,6 +1309,363 @@ category_enum_literal :: proc "contextless" (desc: Module_Desc) -> string {
 	return ".Service"
 }
 
+Module_Floor_Spec :: struct {
+	working_memory_pages: u64,
+	processes:            u64,
+	threads:              u64,
+	window_width:         u64,
+	window_height:        u64,
+	window_least_width:   u64,
+	window_least_height:  u64,
+	screen_pictures:      u64,
+	wiring_pages:         u64,
+	start_objects:        []u64,
+	start_budgets:        []u64,
+	wiring_derived:       bool,
+}
+
+Module_Cost_Info :: struct {
+	pages:         u64,
+	segment_pages: []u64,
+}
+
+@(private)
+parse_u64_literal :: proc "contextless" (raw: string) -> (val: u64, ok: bool) {
+	s := strings.trim_space(raw)
+	if len(s) == 0 do return 0, false
+	base: u64 = 10
+	i := 0
+	if len(s) >= 2 && s[0] == '0' {
+		if s[1] == 'x' || s[1] == 'X' {
+			base = 16
+			i = 2
+		} else if s[1] == 'o' || s[1] == 'O' {
+			base = 8
+			i = 2
+		} else if s[1] == 'b' || s[1] == 'B' {
+			base = 2
+			i = 2
+		}
+	}
+	if i >= len(s) do return 0, false
+	digits := 0
+	acc: u64 = 0
+	for i < len(s) {
+		ch := s[i]
+		i += 1
+		if ch == '_' do continue
+		d: u64 = 0
+		if ch >= '0' && ch <= '9' {
+			d = u64(ch - '0')
+		} else if ch >= 'a' && ch <= 'f' {
+			d = 10 + u64(ch - 'a')
+		} else if ch >= 'A' && ch <= 'F' {
+			d = 10 + u64(ch - 'A')
+		} else {
+			return 0, false
+		}
+		if d >= base do return 0, false
+		acc = acc * base + d
+		digits += 1
+	}
+	return acc, digits > 0
+}
+
+@(private)
+strip_line_comment :: proc "contextless" (line: string) -> string {
+	in_str := false
+	esc := false
+	for i := 0; i < len(line); i += 1 {
+		ch := line[i]
+		if in_str {
+			if esc {
+				esc = false
+			} else if ch == '\\' {
+				esc = true
+			} else if ch == '"' {
+				in_str = false
+			}
+			continue
+		}
+		if ch == '"' {
+			in_str = true
+			continue
+		}
+		if ch == '/' && i + 1 < len(line) && line[i + 1] == '/' {
+			return line[:i]
+		}
+	}
+	return line
+}
+
+@(private)
+extract_brace_body :: proc(arena: ^memory.Arena, text: string, start_pos: int) -> (body: string, ok: bool) {
+	open_idx := -1
+	i := start_pos
+	for i < len(text) {
+		if text[i] == '/' && i + 1 < len(text) && text[i + 1] == '/' {
+			for i < len(text) && text[i] != '\n' do i += 1
+			continue
+		}
+		if text[i] == '{' {
+			open_idx = i
+			break
+		}
+		if text[i] == '\n' do return "", false
+		i += 1
+	}
+	if open_idx < 0 do return "", false
+	depth := 0
+	b := strings.builder_make(arena)
+	j := open_idx + 1
+	for j < len(text) {
+		ch := text[j]
+		if ch == '/' && j + 1 < len(text) && text[j + 1] == '/' {
+			for j < len(text) && text[j] != '\n' do j += 1
+			continue
+		}
+		if ch == '{' {
+			depth += 1
+			_ = strings.builder_append_byte(&b, ch)
+		} else if ch == '}' {
+			if depth == 0 {
+				return strings.builder_to_string(&b), true
+			}
+			depth -= 1
+			_ = strings.builder_append_byte(&b, ch)
+		} else {
+			_ = strings.builder_append_byte(&b, ch)
+		}
+		j += 1
+	}
+	return "", false
+}
+
+@(private)
+resolve_budget_atom :: proc(consts: ^collections.Hash_Map(string, u64), raw: string) -> (val: u64, ok: bool) {
+	s := strings.trim_space(raw)
+	if len(s) == 0 do return 0, false
+	if v, pok := parse_u64_literal(s); pok do return v, true
+	return collections.map_get(consts, s)
+}
+
+@(private)
+module_has_root_ring_grant :: proc(arena: ^memory.Arena, mod_name: string) -> bool {
+	text, ok := read_text_file(arena, "src/modules/system/root/start_grant_sets.fm")
+	if !ok do return false
+	lines, lok := strings.split_byte(arena, text, '\n')
+	if !lok do return false
+	needle_b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&needle_b, "name = \"")
+	_ = strings.builder_append_string(&needle_b, mod_name)
+	_ = strings.builder_append_byte(&needle_b, '"')
+	needle := strings.builder_to_string(&needle_b)
+	for line in lines {
+		code := strip_line_comment(line)
+		if !strings.contains(code, needle) do continue
+		if strings.contains(code, ".Root_Ring") && !strings.contains(code, ".Start_Policy") {
+			return true
+		}
+	}
+	return false
+}
+
+// Scans all non-test `.fm` files in `folder` for MODULE_BUDGET,
+// MODULE_START_OBJECTS, MODULE_START_BUDGETS, and derived wiring usage.
+scan_module_floor_spec :: proc(arena: ^memory.Arena, folder: string, mod_name: string) -> Module_Floor_Spec {
+	spec: Module_Floor_Spec
+	entries, ok := os.list_directory(arena, folder)
+	if !ok do return spec
+
+	consts := collections.map_make(arena, string, u64, collections.hash_string, collections.equal_string)
+	sources := collections.array_make(arena, string)
+
+	// Pass 1: read all non-test `.fm` sources and collect package-level integer literal constants.
+	for entry in entries {
+		if entry.is_directory || !is_non_test_fm(entry.name) do continue
+		fpath, _ := path.join(arena, folder, entry.name)
+		text, tok := read_text_file(arena, fpath)
+		if !tok do continue
+		_ = collections.array_append(&sources, text)
+
+		lines, lok := strings.split_byte(arena, text, '\n')
+		if !lok do continue
+		for line in lines {
+			if len(line) == 0 || line[0] == ' ' || line[0] == '\t' do continue
+			code := strings.trim_space(strip_line_comment(line))
+			if len(code) == 0 do continue
+			dc := strings.index_string(code, "::")
+			if dc <= 0 do continue
+			lhs := strings.trim_space(code[:dc])
+			rhs := strings.trim_space(code[dc + 2:])
+			valid_ident := len(lhs) > 0
+			for ch in transmute([]u8)lhs {
+				if !is_ident_char(ch) {
+					valid_ident = false
+					break
+				}
+			}
+			if !valid_ident do continue
+			if v, pok := parse_u64_literal(rhs); pok {
+				cl_k, _ := memory.arena_clone_string(arena, lhs)
+				_ = collections.map_set(&consts, cl_k, v)
+			}
+		}
+	}
+
+	start_objs := collections.array_make(arena, u64)
+	start_buds := collections.array_make(arena, u64)
+	uses_wire := false
+
+	// Pass 2: parse MODULE_BUDGET, MODULE_START_OBJECTS, MODULE_START_BUDGETS, and Wire calls.
+	for text in collections.array_slice(&sources) {
+		if strings.contains(text, "Root_Command.Wire") ||
+		   strings.contains(text, "Wire_Step.List_Page") ||
+		   strings.contains(text, "Wire_Step.Apply") ||
+		   strings.contains(text, "(.Wire") {
+			uses_wire = true
+		}
+
+		// Scan top-level declarations line by line using byte offsets into `text`.
+		pos := 0
+		for pos < len(text) {
+			nl := strings.index_byte(text[pos:], '\n')
+			line_end := pos + nl if nl >= 0 else len(text)
+			line := text[pos:line_end]
+			if len(line) > 0 && line[0] != ' ' && line[0] != '\t' {
+				if strings.has_prefix(line, "MODULE_BUDGET") &&
+				   len(line) > len("MODULE_BUDGET") && !is_ident_char(line[len("MODULE_BUDGET")]) {
+					if body, bok := extract_brace_body(arena, text, pos); bok {
+						items, iok := strings.split_byte(arena, body, ',')
+						if iok {
+							for item in items {
+								it := strings.trim_space(item)
+								if len(it) == 0 do continue
+								eq := strings.index_byte(it, '=')
+								if eq <= 0 do continue
+								fk := strings.trim_space(it[:eq])
+								fv := strings.trim_space(it[eq + 1:])
+								if val, vok := resolve_budget_atom(&consts, fv); vok {
+									switch fk {
+									case "working_memory_pages": spec.working_memory_pages = val
+									case "processes":            spec.processes = val
+									case "threads":              spec.threads = val
+									case "window_width":         spec.window_width = val
+									case "window_height":        spec.window_height = val
+									case "window_least_width":   spec.window_least_width = val
+									case "window_least_height":  spec.window_least_height = val
+									case "screen_pictures":      spec.screen_pictures = val
+									case "wiring_pages":         spec.wiring_pages = val
+									}
+								}
+							}
+						}
+					}
+				} else if strings.has_prefix(line, "MODULE_START_OBJECTS") &&
+				   len(line) > len("MODULE_START_OBJECTS") && !is_ident_char(line[len("MODULE_START_OBJECTS")]) {
+					if body, bok := extract_brace_body(arena, text, pos); bok {
+						items, iok := strings.split_byte(arena, body, ',')
+						if iok {
+							for item in items {
+								if val, vok := resolve_budget_atom(&consts, item); vok {
+									_ = collections.array_append(&start_objs, val)
+								}
+							}
+						}
+					}
+				} else if strings.has_prefix(line, "MODULE_START_BUDGETS") &&
+				   len(line) > len("MODULE_START_BUDGETS") && !is_ident_char(line[len("MODULE_START_BUDGETS")]) {
+					if body, bok := extract_brace_body(arena, text, pos); bok {
+						items, iok := strings.split_byte(arena, body, ',')
+						if iok {
+							for item in items {
+								if val, vok := resolve_budget_atom(&consts, item); vok {
+									_ = collections.array_append(&start_buds, val)
+								}
+							}
+						}
+					}
+				}
+			}
+			pos = line_end + 1
+		}
+	}
+
+	spec.start_objects = collections.array_slice(&start_objs)
+	spec.start_budgets = collections.array_slice(&start_buds)
+	if spec.wiring_pages == 0 && uses_wire && module_has_root_ring_grant(arena, mod_name) {
+		spec.wiring_derived = true
+	}
+	return spec
+}
+
+@(private)
+read_module_cost_info :: proc(arena: ^memory.Arena, file: []u8) -> (cost: Module_Cost_Info, ok: bool) {
+	info, err := validate_v9_module(file)
+	if err != .None do return {}, false
+	cost.pages = info.memory_size / MODULE_PAGE_SIZE
+	if info.table_count <= TABLE_SEGMENTS do return cost, true
+	entry_pos := int(u64(info.header_size) + u64(TABLE_SEGMENTS) * u64(MODULE_TABLE_ENTRY_SZ))
+	seg_off := read_u64_le(file, entry_pos + 0)
+	seg_cnt := read_u32_le(file, entry_pos + 8)
+	seg_rsz := read_u32_le(file, entry_pos + 12)
+	if seg_cnt <= 1 || seg_rsz < 36 do return cost, true
+	segs := collections.array_make(arena, u64)
+	for i in u32(1) ..< seg_cnt {
+		pos := int(seg_off + u64(i) * u64(seg_rsz))
+		m_sz := read_u64_le(file, pos + 24)
+		_ = collections.array_append(&segs, m_sz / MODULE_PAGE_SIZE)
+	}
+	cost.segment_pages = collections.array_slice(&segs)
+	return cost, true
+}
+
+@(private)
+collect_transitive_import_costs :: proc(
+	arena: ^memory.Arena,
+	desc: Module_Desc,
+	modules_out: string,
+	all_results: []Module_Compile_Result,
+	name_to_idx: ^collections.Hash_Map(string, int),
+) -> []Module_Cost_Info {
+	names := collections.array_make(arena, string)
+	for imp in desc.imports {
+		if imp != desc.name do _ = collections.array_append(&names, imp)
+	}
+	for walked := 0; walked < names.count; walked += 1 {
+		cur_name := collections.array_slice(&names)[walked]
+		if idx, found := collections.map_get(name_to_idx, cur_name); found {
+			for inner in all_results[idx].desc.imports {
+				if inner == desc.name do continue
+				seen := false
+				for existing in collections.array_slice(&names) {
+					if existing == inner {
+						seen = true
+						break
+					}
+				}
+				if !seen do _ = collections.array_append(&names, inner)
+			}
+		}
+	}
+	costs := collections.array_make(arena, Module_Cost_Info)
+	for name in collections.array_slice(&names) {
+		mb := strings.builder_make(arena)
+		_ = strings.builder_append_string(&mb, modules_out)
+		_ = strings.builder_append_byte(&mb, '/')
+		_ = strings.builder_append_string(&mb, name)
+		_ = strings.builder_append_byte(&mb, '/')
+		_ = strings.builder_append_string(&mb, name)
+		_ = strings.builder_append_string(&mb, ".module")
+		if bytes, rok := os.read_entire_file(arena, strings.builder_to_string(&mb)); rok {
+			if c, cok := read_module_cost_info(arena, bytes); cok {
+				_ = collections.array_append(&costs, c)
+			}
+		}
+	}
+	return collections.array_slice(&costs)
+}
+
 // Generates a self-contained Formula `#run` build file for one Modus module.
 @(private)
 generate_module_build_fm :: proc(
@@ -1317,9 +1674,19 @@ generate_module_build_fm :: proc(
 	rel_src: string,
 	exports: []Discovered_Export,
 	dep_results: []^Module_Compile_Result,
+	floor_spec: Module_Floor_Spec = {},
+	import_costs: []Module_Cost_Info = nil,
 ) -> string {
+	has_entry := false
+	for exp in exports {
+		if exp.link_name == "entry" do has_entry = true
+	}
 	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, "module build\n\nimport \"base:compiler\"\nimport \"formula:module_image\"\nimport module \"modus:contract/module\"\nimport writer \"modus:contract/module_file_writer\"\n\n#run build()\n\n")
+	_ = strings.builder_append_string(&b, "module build\n\nimport \"base:compiler\"\nimport \"formula:module_image\"\nimport module \"modus:contract/module\"\nimport writer \"modus:contract/module_file_writer\"\n")
+	if has_entry {
+		_ = strings.builder_append_string(&b, "import op \"modus:contract/operation\"\nimport \"modus:contract/ring\"\nimport \"modus:contract/scale_factor\"\n")
+	}
+	_ = strings.builder_append_string(&b, "\n#run build()\n\n")
 	_ = strings.builder_append_string(&b, MODULE_RUNTIME_PRELUDE_FM)
 	_ = strings.builder_append_string(&b, "\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_compile(w, ")
 	_ = append_quoted_literal(&b, rel_src)
@@ -1352,9 +1719,24 @@ generate_module_build_fm :: proc(
 			for exp_idx in 0 ..< len(dep.exports) {
 				exp := dep.exports[exp_idx]
 				if exp.link_name == "entry" do continue
-				_ = strings.builder_append_string(&b, "\t{\n\t\tslot_assigned := false\n\t\tslot_offset := u64(0)\n\t\tfor p_idx in 0 ..< compiler.procedure_count(w) {\n\t\t\tif compiler.procedure_size(w, p_idx) == 6 && compiler.procedure_name(w, p_idx) == ")
+				// Match both the export link_name and any `module_*` foreign stub identifier
+				// declared with `@(link_name = "...")` in `modus:interface` / `modus:text_rendering`.
+				alias := ""
+				switch exp.link_name {
+				case "damage_of_draw_table_20":             alias = "module_damage_of_draw_table"
+				case "execute_draw_table_in_rectangles_20": alias = "module_execute_draw_table_in_rectangles"
+				case "draw_table_to_venus_20":              alias = "module_draw_table_to_venus"
+				case:
+					ab := strings.builder_make(arena)
+					_ = strings.builder_append_string(&ab, "module_")
+					_ = strings.builder_append_string(&ab, exp.link_name)
+					alias = strings.builder_to_string(&ab)
+				}
+				_ = strings.builder_append_string(&b, "\t{\n\t\tslot_assigned := false\n\t\tslot_offset := u64(0)\n\t\tfor p_idx in 0 ..< compiler.procedure_count(w) {\n\t\t\tif compiler.procedure_size(w, p_idx) == 6 && (compiler.procedure_name(w, p_idx) == ")
 				_ = append_quoted_literal(&b, exp.link_name)
-				_ = strings.builder_append_string(&b, " {\n\t\t\t\tstub := compiler.procedure_start(w, p_idx)\n\t\t\t\tassert(stub >= 0 && stub + 6 <= rodata)\n\t\t\t\tif !slot_assigned {\n\t\t\t\t\tslot_offset = slots_base + u64(slots_count) * 8\n")
+				_ = strings.builder_append_string(&b, " || compiler.procedure_name(w, p_idx) == ")
+				_ = append_quoted_literal(&b, alias)
+				_ = strings.builder_append_string(&b, ") {\n\t\t\t\tstub := compiler.procedure_start(w, p_idx)\n\t\t\t\tassert(stub >= 0 && stub + 6 <= rodata)\n\t\t\t\tif !slot_assigned {\n\t\t\t\t\tslot_offset = slots_base + u64(slots_count) * 8\n")
 				iargs := [2]format.Value{format.value(dep_idx + 1), format.value(exp_idx + 1)}
 				_ = format.write_template(&b, "\t\t\t\t\tslots_buffer[slots_count] = module.Import_Slot{{memory_offset = slot_offset, import_index = {}, export_index = {}}}\n\t\t\t\t\tslots_count += 1\n\t\t\t\t\tslot_assigned = true\n\t\t\t\t}}\n\t\t\t\tdisp := i64(slot_offset) - i64(stub + 6)\n\t\t\t\trel := u32(i32(disp))\n\t\t\t\timage_bytes[stub + 0] = 0xFF\n\t\t\t\timage_bytes[stub + 1] = 0x25\n\t\t\t\timage_bytes[stub + 2] = u8(rel)\n\t\t\t\timage_bytes[stub + 3] = u8(rel >> 8)\n\t\t\t\timage_bytes[stub + 4] = u8(rel >> 16)\n\t\t\t\timage_bytes[stub + 5] = u8(rel >> 24)\n\t\t\t}}\n\t\t}}\n\t}}\n", iargs[:])
 			}
@@ -1454,9 +1836,7 @@ generate_module_build_fm :: proc(
 	if exp_cap < 1 do exp_cap = 1
 	eargs := [1]format.Value{format.value(exp_cap)}
 	_ = format.write_template(&b, "\texports_buf: [{}]writer.Export_Part\n\texports_count := 0\n", eargs[:])
-	has_entry := false
 	for exp in exports {
-		if exp.link_name == "entry" do has_entry = true
 		_ = strings.builder_append_string(&b, "\t{\n\t\tp := compiler.procedure_place(w, ")
 		_ = append_quoted_literal(&b, exp.proc_name)
 		_ = strings.builder_append_string(&b, ")\n\t\tif p >= 0 {\n\t\t\texports_buf[exports_count] = writer.Export_Part{name = ")
@@ -1464,7 +1844,69 @@ generate_module_build_fm :: proc(
 		_ = strings.builder_append_string(&b, ", code_offset = u64(p)}\n\t\t\texports_count += 1\n\t\t}\n\t}\n")
 	}
 
-	_ = strings.builder_append_string(&b, "\tmemory_pages := cursor / module.PAGE_SIZE\n\tparts := writer.Module_Parts{\n\t\tsegments = segments[:seg_count],\n\t\texports = exports_buf[:exports_count],\n\t\trebases = rebases,\n")
+	_ = strings.builder_append_string(&b, "\tmemory_pages := cursor / module.PAGE_SIZE\n")
+	if has_entry {
+		// Exact Modus contract floor calculation matching `floor_count.odin`:
+		// address space + ready ring + self module + transitive imports + threads
+		// + window surfaces + start objects + start budgets + working memory + wiring.
+		_ = strings.builder_append_string(&b, `	floor_load_pages: u64 = 1 + op.mapping_table_pages_most(1) + op.memory_cost(ring.pages(ring.CAPACITY)) + op.mapping_table_pages_most(ring.pages(ring.CAPACITY))
+	floor_module_pages: u64 = memory_pages
+	{
+		seg_lists: u64 = 0
+		for si in 0 ..< seg_count {
+			seg_lists += op.memory_list_pages(segments[si].memory_size / module.PAGE_SIZE)
+		}
+		whole_list := op.memory_list_pages(memory_pages)
+		floor_load_pages += (seg_lists if seg_lists > whole_list else whole_list) + op.mapping_table_pages_most(memory_pages)
+	}
+`)
+		for ic in import_costs {
+			ic_args := [1]format.Value{format.value(ic.pages)}
+			_ = format.write_template(&b, "\t{{\n\t\timp_pages := u64({})\n\t\tfloor_module_pages += imp_pages\n\t\timp_seg_lists: u64 = 0\n", ic_args[:])
+			for sp in ic.segment_pages {
+				sp_args := [1]format.Value{format.value(sp)}
+				_ = format.write_template(&b, "\t\timp_seg_lists += op.memory_list_pages(u64({}))\n", sp_args[:])
+			}
+			_ = strings.builder_append_string(&b, "\t\timp_whole := op.memory_list_pages(imp_pages)\n\t\tfloor_load_pages += (imp_seg_lists if imp_seg_lists > imp_whole else imp_whole) + op.mapping_table_pages_most(imp_pages)\n\t}\n")
+		}
+		st_threads := floor_spec.threads
+		if st_threads < 1 do st_threads = 1
+		st_procs := floor_spec.processes
+		if st_procs < 1 do st_procs = 1
+		th_args := [1]format.Value{format.value(st_threads)}
+		_ = format.write_template(&b, "\tfloor_threads := u64({})\n", th_args[:])
+		_ = strings.builder_append_string(&b, "\tfloor_thread_pages: u64 = (op.STACK_PAGES + 1 + (op.THREAD_AREA_PAGES - 1)) + (floor_threads - 1) * (op.THREAD_STACK_PAGES + (op.THREAD_AREA_PAGES - 1))\n")
+		_ = strings.builder_append_string(&b, "\tfloor_load_pages += op.memory_list_pages(op.STACK_PAGES) + op.mapping_table_pages_most(op.STACK_PAGES) + op.mapping_table_pages_most(1) + (floor_threads - 1) * (op.memory_list_pages(op.THREAD_STACK_PAGES) + op.mapping_table_pages_most(op.THREAD_STACK_PAGES))\n")
+		_ = strings.builder_append_string(&b, "\tfloor_window_pages: u64 = 0\n")
+		if floor_spec.window_width > 0 && floor_spec.window_height > 0 {
+			w_args := [4]format.Value{
+				format.value(floor_spec.window_width),
+				format.value(floor_spec.window_height),
+				format.value(floor_spec.window_least_width),
+				format.value(floor_spec.window_least_height),
+			}
+			_ = format.write_template(&b, "\t{{\n\t\tbw, bh := scale_factor.window_surface_largest(i32({}), i32({}), i32({}), i32({}))\n\t\tpic_bytes := u64(bw) * u64(bh) * 4\n\t\tpic_pages := pic_bytes / module.PAGE_SIZE + u64(pic_bytes % module.PAGE_SIZE != 0)\n\t\tif pic_pages > 0 {{\n\t\t\tfloor_window_pages = pic_pages * 2\n\t\t\tfloor_load_pages += (op.memory_list_pages(pic_pages) + op.mapping_table_pages_most(pic_pages)) * 2\n\t\t}}\n\t}}\n", w_args[:])
+		}
+		_ = strings.builder_append_string(&b, "\tfloor_start_obj_pages: u64 = 0\n")
+		for so in floor_spec.start_objects {
+			so_args := [2]format.Value{format.value(so), format.value(so)}
+			_ = format.write_template(&b, "\tfloor_start_obj_pages += op.memory_cost(u64({})) + op.mapping_table_pages_most(u64({}))\n", so_args[:])
+		}
+		children_sum: u64 = 0
+		for sb in floor_spec.start_budgets do children_sum += sb
+		base_args := [4]format.Value{
+			format.value(floor_spec.working_memory_pages),
+			format.value(children_sum),
+			format.value(floor_spec.wiring_pages),
+			format.value(st_procs),
+		}
+		_ = format.write_template(&b, "\tfloor_total_pages: u64 = u64({}) + floor_module_pages + floor_load_pages + floor_thread_pages + floor_window_pages + floor_start_obj_pages + u64({})\n\tfloor_wiring_pages: u64 = u64({})\n\tfloor_processes: u64 = u64({})\n", base_args[:])
+		if floor_spec.wiring_pages == 0 && floor_spec.wiring_derived {
+			_ = strings.builder_append_string(&b, "\tfloor_wiring_pages = floor_total_pages\n")
+		}
+		_ = strings.builder_append_string(&b, "\tfloor_total_pages += floor_wiring_pages\n")
+	}
+	_ = strings.builder_append_string(&b, "\tparts := writer.Module_Parts{\n\t\tsegments = segments[:seg_count],\n\t\texports = exports_buf[:exports_count],\n\t\trebases = rebases,\n")
 	if len(dep_results) > 0 {
 		_ = strings.builder_append_string(&b, "\t\timports = import_hashes[:],\n\t\timport_slots = import_slots,\n")
 	}
@@ -1476,7 +1918,8 @@ generate_module_build_fm :: proc(
 	_ = strings.builder_append_string(&b, category_enum_literal(desc))
 	_ = strings.builder_append_string(&b, ",\n")
 	if has_entry {
-		_ = strings.builder_append_string(&b, "\t\thas_floor = true,\n\t\tfloor = {pages = memory_pages + module_image.STACK_PAGES, processes = 1, threads = 1},\n")
+		sp_args := [1]format.Value{format.value(floor_spec.screen_pictures)}
+		_ = format.write_template(&b, "\t\thas_floor = true,\n\t\tfloor = {{pages = floor_total_pages, processes = floor_processes, threads = floor_threads, screen_pictures = u64({}), wiring_pages = floor_wiring_pages}},\n", sp_args[:])
 	}
 	_ = strings.builder_append_string(&b, "\t}\n\tsize, refusal := writer.file_size_needed(parts)\n\tassert(refusal.refusal == .None)\n\tfile := compiler.bytes_new(int(size))\n\t_, refusal = writer.write(parts, file)\n\tassert(refusal.refusal == .None)\n\tassert(module.validate(file) == .None)\n\tassert(compiler.output_write(")
 	out_mod_b := strings.builder_make(arena)
@@ -1729,7 +2172,9 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		_ = collections.array_append(&deps, &ctx.all_results[dep_idx])
 	}
 
-	build_fm_src := generate_module_build_fm(worker_arena, desc, rel_src, res.exports, collections.array_slice(&deps))
+	floor_spec := scan_module_floor_spec(worker_arena, view_dir, desc.name)
+	import_costs := collect_transitive_import_costs(worker_arena, desc, ctx.modules_out, ctx.all_results, ctx.name_to_idx)
+	build_fm_src := generate_module_build_fm(worker_arena, desc, rel_src, res.exports, collections.array_slice(&deps), floor_spec, import_costs)
 
 	out_dir, _ := path.join(worker_arena, ctx.modules_out, desc.name)
 	if !os.make_directory_all(out_dir) {

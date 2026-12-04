@@ -1,0 +1,3 @@
+type: Added
+
+**Pure-Formula `modustool` full operational parity on Formula `v0.4.1`**: `modustool` now provides library import boundary checks, `@(log_fact)` template and contract checks, CycloneDX 1.6 SBOM generation and verification (`modustool sbom [--check]`), outside-module SDK builds with `.debug` v2 objects (`modustool module-build`, `modustool sdk-check`), an HTTP BLAKE3 Lex Object Cache server (`modustool cache-server`), contract floor counting and foreign import stub patching in the module builder, and a multi-scenario headless QEMU harness (`modustool machine boot|console|desktop|bootstrap_chain|list|all`) with zero Odin dependency.

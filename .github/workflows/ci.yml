@@ -4,7 +4,7 @@ name: check
 
 on:
   push:
-    tags-ignore: ["v*"]
+    branches: [master]
   workflow_dispatch:
 
 permissions:
@@ -21,21 +21,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix build --no-link --keep-going .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static .#checks.x86_64-linux.pins-reader
+      - run: nix build --no-link --keep-going .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static .#checks.x86_64-linux.sbom-check .#checks.x86_64-linux.pins-reader
 
   unit_tests:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix build --no-link --keep-going .#checks.x86_64-linux.unit-tests
+      - run: nix build --no-link --keep-going .#checks.x86_64-linux.unit-tests .#checks.x86_64-linux.sdk-check
 
   system_build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix build --no-link --keep-going .#checks.x86_64-linux.system-build .#checks.x86_64-linux.boot-run
+      - run: nix build --no-link --keep-going .#checks.x86_64-linux.system-build .#checks.x86_64-linux.boot-run .#checks.x86_64-linux.machine-console
 
   bootstrap_verify:
     runs-on: ubuntu-24.04

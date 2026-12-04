@@ -21,15 +21,15 @@
     lib = inputs.nixpkgs.lib;
 
     # Formula, the low-level compiler for modus modules, kernel, boot program,
-    # and modustool, pinned at v0.4.0. Built from freestanding C11 (`bootstrap/formula.c`
+    # and modustool, pinned at v0.4.1. Built from freestanding C11 (`bootstrap/formula.c`
     # + `bootstrap/system_linux.s`) with zero libc and zero Odin, alongside its
     # standard library (`share/formula/library`).
-    formulaRelease = "0.4.0";
+    formulaRelease = "0.4.1";
     formulaSrc = pkgs.fetchFromGitHub {
       owner = "sachahjkl";
       repo = "formula";
-      rev = "fee6eec164fa69fecd56909dddf2e4995fdc0b95";
-      hash = "sha256-CKXe8prpcFcEKYdhGxqJlkHuwHdVOFkvFcpzdZATlC0=";
+      rev = "623a50f02aa38092dbc7a3ee3e7a1031163f6e90";
+      hash = "sha256-AEGS8VBs5rsxs99nvBids1g1+dc72pUFjOWjzWN00v4=";
     };
     formula = pkgs.stdenvNoCC.mkDerivation {
       pname = "formula";
@@ -575,7 +575,7 @@
     };
     modustoolBinary = pkgs.stdenvNoCC.mkDerivation {
       pname = "modustool";
-      version = "0.4.0";
+      version = "0.4.1";
       src = modustoolSources;
       nativeBuildInputs = [formula];
       buildPhase = ''
@@ -631,23 +631,88 @@
     ];
 
     # Fast pure-Formula static check derivation (changelog, roadmap, source paths,
-    # 191 module.lex manifests, and zero .odin assertion).
-    staticChecks = pkgs.stdenvNoCC.mkDerivation {
-      name = "modus-static-checks";
+    # 191 module.lex manifests, zero .odin, import boundaries, facts, and SBOM).
+    staticChecks = pkgs.stdenvNoCC.mkDerivation ({
+        name = "modus-static-checks";
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = checkFiles;
+        };
+        nativeBuildInputs = [modustoolBinary lex];
+        buildPhase = ''
+          export HOME=$TMPDIR
+          export LEX_BIN="${lex}/bin/lex"
+          modustool check static
+        '';
+        installPhase = ''
+          mkdir -p $out
+          cp build/sbom.cdx.json $out/
+          touch $out/passed
+        '';
+      }
+      // sbomList);
+
+    # Standalone CycloneDX 1.6 SBOM generation & verification check.
+    sbomCheck = pkgs.stdenvNoCC.mkDerivation ({
+        name = "modus-sbom-check";
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = checkFiles;
+        };
+        nativeBuildInputs = [modustoolBinary lex];
+        buildPhase = ''
+          export HOME=$TMPDIR
+          export LEX_BIN="${lex}/bin/lex"
+          modustool sbom --check --out=build/sbom.cdx.json
+        '';
+        installPhase = ''
+          mkdir -p $out
+          cp build/sbom.cdx.json $out/
+        '';
+      }
+      // sbomList);
+
+    # Outside-module SDK check: builds all 5 real outside-module examples outside
+    # the repository tree against `src/library/modus` and validates v9 + `.debug`.
+    sdkCheck = pkgs.stdenvNoCC.mkDerivation {
+      name = "modus-sdk-check";
       src = lib.fileset.toSource {
         root = ./.;
-        fileset = checkFiles;
+        fileset = lib.fileset.unions [./src ./resources ./flake.nix];
       };
-      nativeBuildInputs = [modustoolBinary];
+      nativeBuildInputs = [formula modustoolBinary];
       buildPhase = ''
         export HOME=$TMPDIR
-        modustool check static
+        export FORMULA_BIN="${formula}/bin/formula"
+        export FORMULA_LIBRARY="${formula}/share/formula/library"
+        modustool sdk-check
       '';
       installPhase = ''
         mkdir -p $out
         touch $out/passed
       '';
     };
+
+    # Live headless QEMU/OVMF interactive console scenario check.
+    machineConsoleCheck = pkgs.stdenvNoCC.mkDerivation ({
+        name = "modus-machine-console";
+        src = lib.fileset.toSource {
+          root = ./.;
+          fileset = lib.fileset.unions [./src ./resources ./flake.nix];
+        };
+        nativeBuildInputs = [formula modustoolBinary pkgs.nasm pkgs.llvmPackages.lld pkgs.llvmPackages.bintools-unwrapped qemu];
+        buildPhase = ''
+          export HOME=$TMPDIR
+          export FORMULA_BIN="${formula}/bin/formula"
+          export FORMULA_LIBRARY="${formula}/share/formula/library"
+          modustool machine console --timeout=60
+        '';
+        installPhase = ''
+          mkdir -p $out
+          touch $out/passed
+        '';
+      }
+      // firmware);
 
     # Pure-Formula unit test suite across src/modules, src/modulus, src/runtime,
     # src/library, and tools/modustool/tests.
@@ -900,9 +965,12 @@
     checks.${system} = {
       pre-commit = preCommitCheck;
       static = staticChecks;
+      sbom-check = sbomCheck;
+      sdk-check = sdkCheck;
       unit-tests = unitTestsCheck;
       system-build = systemBuildCheck;
       boot-run = bootRunCheck;
+      machine-console = machineConsoleCheck;
       bootstrap-verify = bootstrapVerifyCheck;
       pins-reader = import ./tools/modustool/pins/pins_reader_check.nix {
         inherit pkgs;

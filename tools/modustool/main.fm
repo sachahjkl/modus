@@ -17,8 +17,17 @@ print_help :: proc() {
 	commands.out_str("Commands:\n")
 	commands.out_str("  help                                 Show this help message\n")
 	commands.out_str("  version                              Show modustool and system release version\n")
-	commands.out_str("  check [changelog|roadmap|source_paths|catalog|zero_odin|static]\n")
+	commands.out_str("  check [changelog|roadmap|source_paths|catalog|zero_odin|library_imports|facts|sbom|static]\n")
 	commands.out_str("                                       Run static repository checks (default: static)\n")
+	commands.out_str("  sbom [--check] [--out=PATH]          Generate or verify CycloneDX 1.6 SBOM\n")
+	commands.out_str("  library-imports                      Verify import layer boundaries across src/ and tools/\n")
+	commands.out_str("  module-build <folder> [--out=PATH] [--system=DIR]\n")
+	commands.out_str("                                       Build an external Formula module against the public SDK\n")
+	commands.out_str("  sdk-check                            Build & verify all 5 outside-module SDK examples\n")
+	commands.out_str("  cache-server [--listen=ADDR] [--dir=DIR] [--max-requests=N]\n")
+	commands.out_str("                                       Run pure-Formula BLAKE3 HTTP Lex object cache server\n")
+	commands.out_str("  machine <boot|console|desktop|bootstrap_chain|list|all> [--timeout=N]\n")
+	commands.out_str("                                       Run live headless QEMU/OVMF machine scenarios\n")
 	commands.out_str("  build [--release|--debug] [--clean] [--jobs N] [--modules=a,b]\n")
 	commands.out_str("                                       Build kernel.module, modules, signed boot.image, BOOTX64.EFI\n")
 	commands.out_str("  boot [--release|--debug] [--clean]   Build Formula BOOTX64.EFI via formula:pe\n")
@@ -89,6 +98,18 @@ main :: proc() -> int {
 		return commands.cmd_test(&arena, opts)
 	case .Site:
 		return commands.cmd_site(&arena, opts)
+	case .Sbom:
+		return commands.cmd_sbom(&arena, opts)
+	case .Library_Imports:
+		return commands.EXIT_OK if commands.run_check_library_imports(&arena) else commands.EXIT_FAILURE
+	case .Module_Build:
+		return commands.cmd_module_build(&arena, opts)
+	case .Sdk_Check:
+		return commands.cmd_sdk_check(&arena, opts)
+	case .Cache_Server:
+		return commands.cmd_cache_server(&arena, opts)
+	case .Machine:
+		return commands.cmd_machine(&arena, opts)
 	case .Self_Test:
 		commands.out_str("modustool: run unit tests with `formula test tools/modustool/tests`\n")
 		return commands.EXIT_OK

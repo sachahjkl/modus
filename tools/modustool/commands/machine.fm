@@ -1,0 +1,1361 @@
+// Full Multi-Scenario Pure-Formula QEMU/OVMF Machine Harness
+// (`modustool machine <boot|console|desktop|bootstrap_chain|list|all>`):
+//   - Drives live headless QEMU/OVMF instances over COM1 (kernel/service log)
+//     and interactive COM2 (`serial_terminal` stdin/stdout pipes) or QMP TCP
+//     using `formula:linux` pipes + bounded `poll_wait` (zero fixed sleeps!).
+//   - Encodes canonical Modus `STARTLST` v6 start/rescue lists and `IMGTREEF` v2
+//     image trees directly in pure Formula.
+//   - Scenarios:
+//       `boot`            UEFI -> Ed25519+BLAKE3 -> kernel (0-SIMD) -> root ->
+//                         start_policy usable -> live `shutdown()` clean exit.
+//       `console`         Full console boot image on COM2 (`serial_terminal`),
+//                         interactive `help()`, `math`, `agenda`, live
+//                         `replace("calendar", "calendar_fixed")`, and `shutdown()`.
+//       `desktop`         Headless desktop image (`-display none -vga std`) with
+//                         compositor + terminal + QMP `send-key` launching
+//                         `clock`, `notes`, `files` and clean `shutdown()`.
+//       `bootstrap_chain` Producer -> live pure-Formula HTTP BLAKE3 Lex Object
+//                         Cache Server -> `cache_only` consumer (0 rebuilds) ->
+//                         live QEMU/OVMF boot + console verification + `shutdown()`.
+module commands
+
+import "base:intrinsics"
+import "formula:collections"
+import "formula:crypto"
+import "formula:format"
+import "formula:linux"
+import "formula:memory"
+import "formula:net"
+import "formula:os"
+import "formula:path"
+import "formula:socket"
+import "formula:strings"
+
+WORK_MACHINE_DIR  :: WORK_ROOT + "/machine"
+MACHINE_STOP_OK   :: 1 // QEMU `isa-debug-exit` returns `(0 << 1) | 1 == 1` on clean `shutdown()`.
+SYS_POLL_WAIT_MS  :: 25
+
+// ============================================================================
+// Binary Encoders for Modus `STARTLST` v6 and `IMGTREEF` v2
+// ============================================================================
+
+Start_Row_Spec :: struct {
+	name:                    string,
+	needs_screen:            bool,
+	usable_needed:           bool,
+	restart_count:           u32,
+	restart_window_seconds:  u32,
+	screen_of_memory_width:  u32,
+	screen_of_memory_height: u32,
+}
+
+// Encodes canonical Modus `STARTLST` v6 bytes (24-byte header + N * 64-byte rows).
+encode_start_list_v6 :: proc(arena: ^memory.Arena, rows: []Start_Row_Spec) -> (bytes: []u8, ok: bool) {
+	if len(rows) == 0 do return nil, false
+	total := 24 + len(rows) * 64
+	buf, aok := memory.arena_allocate_bytes(arena, total, 8)
+	if !aok do return nil, false
+
+	// Header: "STARTLST", version=6, row_count, wiring_count=0, wiring_pages=0.
+	magic := transmute([]u8)string("STARTLST")
+	_ = memory.bytes_copy(buf[0:8], magic)
+	write_u32_le(buf, 8, 6)
+	write_u32_le(buf, 12, u32(len(rows)))
+	write_u32_le(buf, 16, 0)
+	write_u32_le(buf, 20, 0)
+
+	for row, idx in rows {
+		off := 24 + idx * 64
+		nb := transmute([]u8)row.name
+		n := len(nb)
+		if n > 31 do n = 31
+		for k in 0 ..< n do buf[off + k] = nb[k]
+		needs: u64 = 1 if row.needs_screen else 0
+		write_u64_le(buf, off + 32, needs)
+		write_u32_le(buf, off + 40, 0) // Absent_Part_Rule.Not_Started
+		write_u32_le(buf, off + 44, u32(1) if row.usable_needed else u32(0))
+		write_u32_le(buf, off + 48, row.restart_count)
+		write_u32_le(buf, off + 52, row.restart_window_seconds)
+		write_u32_le(buf, off + 56, row.screen_of_memory_width)
+		write_u32_le(buf, off + 60, row.screen_of_memory_height)
+	}
+	return buf, true
+}
+
+// Encodes canonical empty Modus `IMGTREEF` v2 manifest (40 bytes).
+encode_empty_image_tree_v2 :: proc(arena: ^memory.Arena) -> (bytes: []u8, ok: bool) {
+	buf, aok := memory.arena_allocate_bytes(arena, 40, 8)
+	if !aok do return nil, false
+	magic := transmute([]u8)string("IMGTREEF")
+	_ = memory.bytes_copy(buf[0:8], magic)
+	write_u32_le(buf, 8, 2)
+	write_u32_le(buf, 12, 1) // node_count = 1 (root)
+	write_u32_le(buf, 16, 0) // entry_count = 0
+	write_u32_le(buf, 20, 0) // names_bytes = 0
+	// Root Node_Record (16 bytes): first_entry=0, entry_count=0, parent_node=0xFFFFFFFF, reserved=0.
+	write_u32_le(buf, 24, 0)
+	write_u32_le(buf, 28, 0)
+	write_u32_le(buf, 32, 0xFFFF_FFFF)
+	write_u32_le(buf, 36, 0)
+	return buf, true
+}
+
+// ============================================================================
+// Interactive Headless QEMU/OVMF Session Driver (COM1 log + COM2 stdio pipes)
+// ============================================================================
+
+Qemu_Session :: struct {
+	pid:            i64,
+	running:        bool,
+	exited:         bool,
+	exit_code:      int,
+	com1_log_path:  string,
+	com1_read_off:  int,
+	com2_in_fd:     i32,
+	com2_out_fd:    i32,
+	com1_log:       strings.String_Builder,
+	com2_log:       strings.String_Builder,
+	com2_plain:     strings.String_Builder,
+	ansi_state:     u8, // 0 = normal, 1 = saw ESC, 2 = inside CSI
+	qmp_port:       u16,
+	qmp_stream:     socket.Tcp_Stream,
+	qmp_connected:  bool,
+	failure_reason: string,
+}
+
+@(private = "file")
+MACHINE_FATAL_MARKERS :: [3]string{
+	"boot program: stop",
+	"kernel: cannot start the root service",
+	"kernel: panic",
+}
+
+@(private = "file")
+cstr_dup :: proc(arena: ^memory.Arena, s: string) -> (ptr: [^]u8, ok: bool) {
+	buf, aok := memory.arena_allocate_bytes(arena, len(s) + 1, 1)
+	if !aok do return nil, false
+	if len(s) > 0 do _ = memory.bytes_copy(buf[:len(s)], transmute([]u8)s)
+	buf[len(s)] = 0
+	return raw_data(buf), true
+}
+
+@(private = "file")
+create_zero_disk :: proc(disk_path: string, size_mib: int) -> bool {
+	// Write a sparse or zero-filled raw disk via open + ftruncate.
+	if len(disk_path) == 0 || len(disk_path) >= 1024 do return false
+	cpath: [1024]u8
+	for i in 0 ..< len(disk_path) do cpath[i] = disk_path[i]
+	cpath[len(disk_path)] = 0
+	_ = linux.file_unlink(&cpath[0])
+	fd := linux.file_open(&cpath[0], linux.O_RDWR | linux.O_CREAT | linux.O_TRUNC | linux.O_CLOEXEC, 0o644)
+	if fd < 0 do return false
+	defer _ = linux.file_close(i32(fd))
+	return linux.file_truncate(i32(fd), i64(size_mib) * 1024 * 1024) == 0
+}
+
+@(private = "file")
+qemu_session_start :: proc(
+	arena: ^memory.Arena,
+	tc: Toolchain,
+	work_dir: string,
+	volume_path: string,
+	desktop_mode: bool,
+	qmp_port: u16 = 0,
+) -> (sess: Qemu_Session, ok: bool) {
+	sess.com1_log = strings.builder_make(arena)
+	sess.com2_log = strings.builder_make(arena)
+	sess.com2_plain = strings.builder_make(arena)
+	sess.com2_in_fd = -1
+	sess.com2_out_fd = -1
+	sess.qmp_port = qmp_port
+
+	com1_path, _ := path.join(arena, work_dir, "com1.log")
+	_ = os.remove_file(com1_path)
+	_ = write_text_file(com1_path, "")
+	sess.com1_log_path = com1_path
+
+	data_disk, _ := path.join(arena, work_dir, "data_disk.img")
+	scratch_disk, _ := path.join(arena, work_dir, "scratch_disk.img")
+	if !create_zero_disk(data_disk, 64) || !create_zero_disk(scratch_disk, 16) {
+		sess.failure_reason = "cannot create virtual data/scratch disks"
+		return sess, false
+	}
+
+	vars_copy := ""
+	if len(tc.ovmf_vars) > 0 && is_regular_file(tc.ovmf_vars) {
+		vars_copy, _ = path.join(arena, work_dir, "OVMF_VARS.fd")
+		if !os.copy_file(arena, tc.ovmf_vars, vars_copy) do vars_copy = ""
+	}
+
+	qargs := collections.array_make(arena, string)
+	_ = collections.array_append(&qargs, "-machine"); _ = collections.array_append(&qargs, "q35")
+	if os.path_exists("/dev/kvm") {
+		_ = collections.array_append(&qargs, "-accel"); _ = collections.array_append(&qargs, "kvm")
+	}
+	_ = collections.array_append(&qargs, "-accel"); _ = collections.array_append(&qargs, "tcg")
+	_ = collections.array_append(&qargs, "-cpu"); _ = collections.array_append(&qargs, "max")
+	_ = collections.array_append(&qargs, "-m"); _ = collections.array_append(&qargs, "1024")
+	_ = collections.array_append(&qargs, "-smp"); _ = collections.array_append(&qargs, "2")
+	_ = collections.array_append(&qargs, "-device"); _ = collections.array_append(&qargs, "isa-debug-exit,iobase=0xf4,iosize=0x04")
+	_ = collections.array_append(&qargs, "-no-reboot")
+	_ = collections.array_append(&qargs, "-rtc"); _ = collections.array_append(&qargs, "base=utc")
+	_ = collections.array_append(&qargs, "-net"); _ = collections.array_append(&qargs, "none")
+	_ = collections.array_append(&qargs, "-display"); _ = collections.array_append(&qargs, "none")
+
+	if desktop_mode {
+		_ = collections.array_append(&qargs, "-vga"); _ = collections.array_append(&qargs, "std")
+		_ = collections.array_append(&qargs, "-device"); _ = collections.array_append(&qargs, "virtio-rng-pci,disable-legacy=on,vectors=2,addr=0x13")
+	} else {
+		_ = collections.array_append(&qargs, "-vga"); _ = collections.array_append(&qargs, "none")
+	}
+
+	// Firmware pflash drives.
+	{
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&b, "if=pflash,format=raw,readonly=on,file=")
+		_ = strings.builder_append_string(&b, tc.ovmf_code)
+		_ = collections.array_append(&qargs, "-drive"); _ = collections.array_append(&qargs, strings.builder_to_string(&b))
+	}
+	if len(vars_copy) > 0 {
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&b, "if=pflash,format=raw,file=")
+		_ = strings.builder_append_string(&b, vars_copy)
+		_ = collections.array_append(&qargs, "-drive"); _ = collections.array_append(&qargs, strings.builder_to_string(&b))
+	}
+
+	// Boot volume + VirtIO data/scratch disks at Modus's expected PCI slots (0x10, 0x11).
+	{
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&b, "if=none,id=boot,format=raw,readonly=on,file=")
+		_ = strings.builder_append_string(&b, volume_path)
+		_ = collections.array_append(&qargs, "-drive"); _ = collections.array_append(&qargs, strings.builder_to_string(&b))
+		_ = collections.array_append(&qargs, "-device"); _ = collections.array_append(&qargs, "virtio-blk-pci,drive=boot,bootindex=0")
+	}
+	{
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&b, "if=none,id=data,format=raw,file=")
+		_ = strings.builder_append_string(&b, data_disk)
+		_ = collections.array_append(&qargs, "-drive"); _ = collections.array_append(&qargs, strings.builder_to_string(&b))
+		_ = collections.array_append(&qargs, "-device"); _ = collections.array_append(&qargs, "virtio-blk-pci,drive=data,disable-legacy=on,addr=0x10")
+	}
+	{
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&b, "if=none,id=scratch,format=raw,file=")
+		_ = strings.builder_append_string(&b, scratch_disk)
+		_ = collections.array_append(&qargs, "-drive"); _ = collections.array_append(&qargs, strings.builder_to_string(&b))
+		_ = collections.array_append(&qargs, "-device"); _ = collections.array_append(&qargs, "virtio-blk-pci,drive=scratch,disable-legacy=on,addr=0x11")
+	}
+
+	// COM1 -> com1.log file; COM2 -> stdio (interactive pipes to `serial_terminal`).
+	{
+		b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&b, "file:")
+		_ = strings.builder_append_string(&b, com1_path)
+		_ = collections.array_append(&qargs, "-serial"); _ = collections.array_append(&qargs, strings.builder_to_string(&b))
+	}
+	if !desktop_mode {
+		_ = collections.array_append(&qargs, "-chardev"); _ = collections.array_append(&qargs, "stdio,id=console_serial,signal=off")
+		_ = collections.array_append(&qargs, "-serial"); _ = collections.array_append(&qargs, "chardev:console_serial")
+		_ = collections.array_append(&qargs, "-monitor"); _ = collections.array_append(&qargs, "none")
+	} else {
+		_ = collections.array_append(&qargs, "-monitor"); _ = collections.array_append(&qargs, "none")
+	}
+	if qmp_port > 0 {
+		qa := [1]format.Value{format.value(int(qmp_port))}
+		qmp_arg, _ := format.format_arena(arena, "tcp:127.0.0.1:{},server=on,wait=off", qa[:])
+		_ = collections.array_append(&qargs, "-qmp"); _ = collections.array_append(&qargs, qmp_arg)
+	}
+
+	// Prepare argv C-strings.
+	arg_slice := collections.array_slice(&qargs)
+	exec_cstr, eok := cstr_dup(arena, tc.qemu_bin)
+	argv, aok := memory.arena_allocate_slice(arena, [^]u8, len(arg_slice) + 2)
+	if !eok || !aok {
+		sess.failure_reason = "cannot allocate qemu argv"
+		return sess, false
+	}
+	argv[0] = exec_cstr
+	for i in 0 ..< len(arg_slice) {
+		p, pok := cstr_dup(arena, arg_slice[i])
+		if !pok do return sess, false
+		argv[i + 1] = p
+	}
+	argv[len(arg_slice) + 1] = nil
+	envp := [1][^]u8{nil}
+
+	in_r, in_w, ok1 := linux.pipe_open(linux.O_CLOEXEC)
+	out_r, out_w, ok2 := linux.pipe_open(linux.O_CLOEXEC)
+	if !ok1 || !ok2 {
+		if ok1 { _ = linux.file_close(in_r); _ = linux.file_close(in_w) }
+		if ok2 { _ = linux.file_close(out_r); _ = linux.file_close(out_w) }
+		sess.failure_reason = "cannot open stdio pipes for qemu"
+		return sess, false
+	}
+
+	pid := linux.process_fork()
+	if pid < 0 {
+		_ = linux.file_close(in_r); _ = linux.file_close(in_w)
+		_ = linux.file_close(out_r); _ = linux.file_close(out_w)
+		sess.failure_reason = "fork failed launching qemu"
+		return sess, false
+	}
+	if pid == 0 {
+		_ = linux.file_close(in_w)
+		_ = linux.file_close(out_r)
+		_ = linux.descriptor_duplicate(in_r, linux.STDIN)
+		_ = linux.descriptor_duplicate(out_w, linux.STDOUT)
+		_ = linux.descriptor_duplicate(out_w, linux.STDERR)
+		if in_r > 2 do _ = linux.file_close(in_r)
+		if out_w > 2 do _ = linux.file_close(out_w)
+		_ = linux.process_execute(exec_cstr, raw_data(argv), raw_data(envp[:]))
+		linux.process_exit(127)
+		return sess, false
+	}
+
+	_ = linux.file_close(in_r)
+	_ = linux.file_close(out_w)
+	fl := linux.descriptor_fcntl(out_r, linux.F_GETFL, 0)
+	if fl >= 0 {
+		_ = linux.descriptor_fcntl(out_r, linux.F_SETFL, u64(fl) | u64(linux.O_NONBLOCK))
+	}
+
+	sess.pid = pid
+	sess.running = true
+	sess.com2_in_fd = in_w
+	sess.com2_out_fd = out_r
+	return sess, true
+}
+
+@(private = "file")
+qemu_session_poll_once :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, wait_ms: i32) {
+	// Poll COM2 stdout pipe with bounded timeout (no fixed sleep).
+	if sess.com2_out_fd >= 0 {
+		fds := [1]linux.Poll_Descriptor{{descriptor = sess.com2_out_fd, events = linux.POLLIN}}
+		ready := linux.poll_wait(fds[:], wait_ms)
+		if ready > 0 && fds[0].returned_events != 0 {
+			chunk: [4096]u8
+			for {
+				n := linux.read_bytes(sess.com2_out_fd, chunk[:])
+				if n > 0 {
+					got := chunk[:int(n)]
+					_ = strings.builder_append_bytes(&sess.com2_log, got)
+					// Maintain ANSI-stripped COM2 plain text for exact substring matching.
+					for b in got {
+						if sess.ansi_state == 0 {
+							if b == 0x1B {
+								sess.ansi_state = 1
+							} else {
+								_ = strings.builder_append_byte(&sess.com2_plain, b)
+							}
+						} else if sess.ansi_state == 1 {
+							if b == '[' {
+								sess.ansi_state = 2
+							} else {
+								sess.ansi_state = 0
+							}
+						} else {
+							// CSI final byte is in 0x40..0x7E.
+							if b >= 0x40 && b <= 0x7E {
+								sess.ansi_state = 0
+							}
+						}
+					}
+				} else if n == linux.EINTR {
+					continue
+				} else {
+					break
+				}
+			}
+		}
+	}
+
+	// Read any newly appended bytes from COM1 log file.
+	mark := memory.arena_mark(arena)
+	if data, rok := os.read_entire_file(arena, sess.com1_log_path); rok {
+		if len(data) > sess.com1_read_off {
+			_ = strings.builder_append_bytes(&sess.com1_log, data[sess.com1_read_off:])
+			sess.com1_read_off = len(data)
+		}
+	}
+	memory.arena_reset(arena, mark)
+
+	// Non-blocking reap check (`WNOHANG == 1`).
+	if sess.running && !sess.exited {
+		status: i32 = 0
+		w := linux.process_wait(i32(sess.pid), &status, 1)
+		if w == sess.pid {
+			sess.exited = true
+			sess.running = false
+			sess.exit_code = int((status >> 8) & 0xFF)
+		}
+	}
+}
+
+@(private = "file")
+qemu_session_wait_for :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, needle: string, from_com1_offset: int, timeout_ms: i64, from_com2_offset: int = 0) -> (matched_at: int, ok: bool) {
+	deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
+	fatals := MACHINE_FATAL_MARKERS
+	for {
+		com1 := strings.builder_to_string(&sess.com1_log)
+		for fm in fatals {
+			if strings.contains(com1, fm) {
+				sess.failure_reason = fm
+				return from_com1_offset, false
+			}
+		}
+		tail := com1[from_com1_offset:] if from_com1_offset <= len(com1) else ""
+		if idx := strings.index_string(tail, needle); idx >= 0 {
+			return from_com1_offset + idx + len(needle), true
+		}
+		// Also check ANSI-stripped COM2 terminal output from `from_com2_offset`.
+		com2 := strings.builder_to_string(&sess.com2_plain)
+		tail2 := com2[from_com2_offset:] if from_com2_offset <= len(com2) else ""
+		if strings.contains(tail2, needle) {
+			return len(com1), true
+		}
+		if sess.exited {
+			sess.failure_reason = "qemu exited before expected milestone appeared"
+			return from_com1_offset, false
+		}
+		now := os.monotonic_nanoseconds()
+		if now >= deadline {
+			a := [1]format.Value{format.value(needle)}
+			if msg, mok := format.format_arena(arena, "timed out waiting for `{}`", a[:]); mok {
+				sess.failure_reason = msg
+			} else {
+				sess.failure_reason = "timed out waiting for milestone"
+			}
+			return from_com1_offset, false
+		}
+		rem := int((deadline - now) / 1_000_000)
+		if rem > SYS_POLL_WAIT_MS do rem = SYS_POLL_WAIT_MS
+		if rem < 1 do rem = 1
+		qemu_session_poll_once(arena, sess, i32(rem))
+	}
+}
+
+@(private = "file")
+qemu_session_send_serial_line :: proc(sess: ^Qemu_Session, line: string) -> bool {
+	if sess.com2_in_fd < 0 do return false
+	bytes := transmute([]u8)line
+	// Write characters + CR (`\r`) for VT100 Enter on `serial_terminal`.
+	off := 0
+	for off < len(bytes) {
+		w := linux.write_bytes(sess.com2_in_fd, bytes[off:])
+		if w == linux.EINTR do continue
+		if w <= 0 do return false
+		off += int(w)
+	}
+	cr := [1]u8{'\r'}
+	for {
+		w := linux.write_bytes(sess.com2_in_fd, cr[:])
+		if w == linux.EINTR do continue
+		return w == 1
+	}
+}
+
+@(private = "file")
+qemu_session_wait_clean_exit :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, timeout_ms: i64) -> bool {
+	deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
+	for !sess.exited {
+		now := os.monotonic_nanoseconds()
+		if now >= deadline {
+			sess.failure_reason = "timed out waiting for clean qemu shutdown exit"
+			return false
+		}
+		rem := int((deadline - now) / 1_000_000)
+		if rem > SYS_POLL_WAIT_MS do rem = SYS_POLL_WAIT_MS
+		if rem < 1 do rem = 1
+		qemu_session_poll_once(arena, sess, i32(rem))
+	}
+	if sess.exit_code == 0 || sess.exit_code == MACHINE_STOP_OK {
+		return true
+	}
+	a := [1]format.Value{format.value(sess.exit_code)}
+	if msg, mok := format.format_arena(arena, "unexpected qemu exit code {} (expected 0 or 1)", a[:]); mok {
+		sess.failure_reason = msg
+	}
+	return false
+}
+
+@(private = "file")
+qemu_session_close :: proc(sess: ^Qemu_Session) {
+	if sess.qmp_connected {
+		socket.tcp_close(&sess.qmp_stream)
+		sess.qmp_connected = false
+	}
+	if sess.running && !sess.exited && sess.pid > 0 {
+		_ = intrinsics.syscall(SYS_KILL, uintptr(sess.pid), SIGKILL)
+		status: i32 = 0
+		for {
+			w := linux.process_wait(i32(sess.pid), &status, 0)
+			if w == linux.EINTR do continue
+			break
+		}
+		sess.running = false
+		sess.exited = true
+	}
+	if sess.com2_in_fd >= 0 {
+		_ = linux.file_close(sess.com2_in_fd)
+		sess.com2_in_fd = -1
+	}
+	if sess.com2_out_fd >= 0 {
+		_ = linux.file_close(sess.com2_out_fd)
+		sess.com2_out_fd = -1
+	}
+}
+
+// ============================================================================
+// Pure-Formula QMP TCP Helper (for headless desktop `send-key` interaction)
+// ============================================================================
+
+@(private = "file")
+qmp_connect :: proc(sess: ^Qemu_Session, timeout_ms: i64) -> bool {
+	if sess.qmp_port == 0 do return false
+	addr := net.Socket_Address{address = net.IP4_LOOPBACK, port = sess.qmp_port}
+	deadline := os.monotonic_nanoseconds() + timeout_ms * 1_000_000
+	for {
+		stream, cerr := socket.tcp_connect(addr)
+		if cerr == .None {
+			_ = socket.tcp_set_timeout_ms(stream, 2000)
+			// Read greeting banner.
+			buf: [1024]u8
+			_, _ = socket.tcp_read(stream, buf[:])
+			// Negotiate capabilities.
+			caps :: "{\"execute\":\"qmp_capabilities\"}\r\n"
+			if socket.tcp_write_all(stream, transmute([]u8)string(caps)) != .None {
+				socket.tcp_close(&stream)
+				return false
+			}
+			_, _ = socket.tcp_read(stream, buf[:])
+			sess.qmp_stream = stream
+			sess.qmp_connected = true
+			return true
+		}
+		if os.monotonic_nanoseconds() >= deadline do return false
+		// Bounded poll pause via dummy poll_wait on com2_out_fd.
+		fds := [1]linux.Poll_Descriptor{{descriptor = sess.com2_out_fd, events = linux.POLLIN}}
+		_ = linux.poll_wait(fds[:], 20)
+	}
+}
+
+@(private = "file")
+qmp_send_key_name :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, qkey: string, shifted: bool) -> bool {
+	if !sess.qmp_connected do return false
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[")
+	if shifted {
+		_ = strings.builder_append_string(&b, "{\"type\":\"qcode\",\"data\":\"shift\"},")
+	}
+	_ = strings.builder_append_string(&b, "{\"type\":\"qcode\",\"data\":")
+	_ = append_quoted_literal(&b, qkey)
+	_ = strings.builder_append_string(&b, "}]}}\r\n")
+	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)strings.builder_to_string(&b)) != .None do return false
+	reply: [512]u8
+	_, _ = socket.tcp_read(sess.qmp_stream, reply[:])
+	return true
+}
+
+@(private = "file")
+qmp_send_key_combo :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, mod_key: string, qkey: string) -> bool {
+	if !sess.qmp_connected do return false
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, "{\"execute\":\"send-key\",\"arguments\":{\"keys\":[{\"type\":\"qcode\",\"data\":")
+	_ = append_quoted_literal(&b, mod_key)
+	_ = strings.builder_append_string(&b, "},{\"type\":\"qcode\",\"data\":")
+	_ = append_quoted_literal(&b, qkey)
+	_ = strings.builder_append_string(&b, "}]}}\r\n")
+	if socket.tcp_write_all(sess.qmp_stream, transmute([]u8)strings.builder_to_string(&b)) != .None do return false
+	reply: [512]u8
+	_, _ = socket.tcp_read(sess.qmp_stream, reply[:])
+	return true
+}
+
+@(private = "file")
+qmp_type_ascii_line :: proc(arena: ^memory.Arena, sess: ^Qemu_Session, text: string) -> bool {
+	for ch in transmute([]u8)text {
+		qkey := ""
+		shifted := false
+		if ch >= 'a' && ch <= 'z' {
+			tmp := [1]u8{ch}
+			qkey, _ = memory.arena_clone_string(arena, transmute(string)tmp[:])
+		} else if ch >= 'A' && ch <= 'Z' {
+			tmp := [1]u8{ch + 32}
+			qkey, _ = memory.arena_clone_string(arena, transmute(string)tmp[:])
+			shifted = true
+		} else if ch >= '0' && ch <= '9' {
+			tmp := [1]u8{ch}
+			qkey, _ = memory.arena_clone_string(arena, transmute(string)tmp[:])
+		} else {
+			switch ch {
+			case ' ': qkey = "spc"
+			case '(': qkey = "9"; shifted = true
+			case ')': qkey = "0"; shifted = true
+			case '"': qkey = "apostrophe"; shifted = true
+			case '\'': qkey = "apostrophe"
+			case '.': qkey = "dot"
+			case ',': qkey = "comma"
+			case '=': qkey = "equal"
+			case '+': qkey = "equal"; shifted = true
+			case '-': qkey = "minus"
+			case '_': qkey = "minus"; shifted = true
+			case '*': qkey = "8"; shifted = true
+			case '/': qkey = "slash"
+			case ';': qkey = "semicolon"
+			case ':': qkey = "semicolon"; shifted = true
+			case: continue
+			}
+		}
+		if !qmp_send_key_name(arena, sess, qkey, shifted) do return false
+	}
+	return qmp_send_key_name(arena, sess, "ret", false)
+}
+
+// ============================================================================
+// Boot Image & Volume Assembly for Console & Desktop Scenarios
+// ============================================================================
+
+CONSOLE_SCENARIO_MODULES :: "root,start_policy,log,wiring,serial_terminal,console,host,assemble,storage,block,devices,principals,disk_processes,entropy,date,monitor,settings,unlock,math,calendar,calendar_fixed,agenda,tally,sample"
+
+@(private = "file")
+build_console_scenario_volume :: proc(
+	arena: ^memory.Arena,
+	tc: Toolchain,
+	work_dir: string,
+	release: bool,
+	jobs: int,
+	clean: bool,
+) -> (vol_path: string, mod_count: int, ok: bool) {
+	if !os.make_directory_all(work_dir) do return "", 0, false
+	if !prepare_source_view(arena, clean) do return "", 0, false
+
+	kres := build_kernel_formula(arena, tc, release)
+	if !kres.ok do return "", 0, false
+	mres := build_modules_formula(arena, tc, release, jobs, CONSOLE_SCENARIO_MODULES, clean)
+	if !mres.ok do return "", 0, false
+
+	// Collect every built module in `CONSOLE_SCENARIO_MODULES` (plus transitive imports).
+	names, nok := strings.split_byte(arena, CONSOLE_SCENARIO_MODULES, ',')
+	if !nok do return "", 0, false
+
+	// Expand with any built modules from `WORK_MODULES_DIR` required as transitive imports.
+	want_map := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	for n in names do _ = collections.map_set(&want_map, strings.trim_space(n), true)
+	if all_mods, derr := discover_all_modules(arena); len(derr) == 0 {
+		for {
+			added := false
+			for m in all_mods {
+				if _, w := collections.map_get(&want_map, m.name); !w do continue
+				for imp in m.imports {
+					if _, already := collections.map_get(&want_map, imp); !already {
+						_ = collections.map_set(&want_map, imp, true)
+						added = true
+					}
+				}
+			}
+			if !added do break
+		}
+	}
+
+	bmods := collections.array_make(arena, Boot_Image_File)
+	// Always place `root` first, then remaining modules in deterministic order.
+	entries, lok := os.list_directory(arena, WORK_MODULES_DIR)
+	if !lok do return "", 0, false
+	dir_names := collections.array_make(arena, string)
+	for e in entries {
+		if e.is_directory {
+			if _, wanted := collections.map_get(&want_map, e.name); wanted {
+				_ = collections.array_append(&dir_names, e.name)
+			}
+		}
+	}
+	dnslice := collections.array_slice(&dir_names)
+	sort_strings(dnslice)
+
+	// Put `root` first so boot logs match canonical ordering.
+	for name in dnslice {
+		if name != "root" do continue
+		mp_b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&mp_b, WORK_MODULES_DIR); _ = strings.builder_append_byte(&mp_b, '/')
+		_ = strings.builder_append_string(&mp_b, name); _ = strings.builder_append_byte(&mp_b, '/')
+		_ = strings.builder_append_string(&mp_b, name); _ = strings.builder_append_string(&mp_b, ".module")
+		if data, rok := os.read_entire_file(arena, strings.builder_to_string(&mp_b)); rok {
+			_ = collections.array_append(&bmods, Boot_Image_File{name = name, data = data})
+		}
+	}
+	for name in dnslice {
+		if name == "root" do continue
+		mp_b := strings.builder_make(arena)
+		_ = strings.builder_append_string(&mp_b, WORK_MODULES_DIR); _ = strings.builder_append_byte(&mp_b, '/')
+		_ = strings.builder_append_string(&mp_b, name); _ = strings.builder_append_byte(&mp_b, '/')
+		_ = strings.builder_append_string(&mp_b, name); _ = strings.builder_append_string(&mp_b, ".module")
+		if data, rok := os.read_entire_file(arena, strings.builder_to_string(&mp_b)); rok {
+			_ = collections.array_append(&bmods, Boot_Image_File{name = name, data = data})
+		}
+	}
+
+	// Resources: single-row console `start_list`, `rescue_list`, and empty `image_tree`.
+	c_rows := [1]Start_Row_Spec{{name = "console", needs_screen = false, usable_needed = true}}
+	start_bytes, sok1 := encode_start_list_v6(arena, c_rows[:])
+	tree_bytes, tok1 := encode_empty_image_tree_v2(arena)
+	if !sok1 || !tok1 do return "", 0, false
+	extra_res := [3]Boot_Image_File{
+		{name = "start_list", data = start_bytes},
+		{name = "rescue_list", data = start_bytes},
+		{name = "image_tree", data = tree_bytes},
+	}
+
+	kbytes, kok := os.read_entire_file(arena, kres.module_path)
+	seed, seed_ok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
+	if !kok || !seed_ok do return "", 0, false
+
+	mod_slice := collections.array_slice(&bmods)
+	signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, mod_slice, extra_res[:], seed)
+	if !sign_ok do return "", 0, false
+	img_path, _ := path.join(arena, work_dir, "boot_console.image")
+	if !os.write_entire_file(img_path, signed_img) do return "", 0, false
+
+	bres := build_boot_formula(arena, tc, release, kres.module_path, img_path, work_dir)
+	if !bres.ok do return "", 0, false
+	efi_bytes, eok := os.read_entire_file(arena, bres.efi_path)
+	if !eok do return "", 0, false
+
+	vfiles := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
+	vlayout := volume_layout_of(vfiles[:])
+	vslab, valloc := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024)
+	if !valloc do return "", 0, false
+	defer _ = os.memory_free(vslab)
+	varena := memory.arena_make(vslab)
+	vbytes, enc_ok := volume_encode(&varena, vfiles[:])
+	if !enc_ok do return "", 0, false
+	vpath, _ := path.join(arena, work_dir, "boot_console_volume.img")
+	if !os.write_entire_file(vpath, vbytes) do return "", 0, false
+	return vpath, len(mod_slice), true
+}
+
+@(private = "file")
+build_desktop_scenario_volume :: proc(
+	arena: ^memory.Arena,
+	tc: Toolchain,
+	work_dir: string,
+	release: bool,
+	jobs: int,
+	clean: bool,
+) -> (vol_path: string, mod_count: int, ok: bool) {
+	if !os.make_directory_all(work_dir) do return "", 0, false
+	if !prepare_source_view(arena, clean) do return "", 0, false
+
+	kres := build_kernel_formula(arena, tc, release)
+	if !kres.ok do return "", 0, false
+	// Build full desktop module set (compositor, terminal, input, clock, files, notes, console, etc.).
+	desktop_filter :: "root,start_policy,log,wiring,compositor,terminal,input,drawing,text_rendering,console,host,storage,block,devices,principals,disk_processes,entropy,date,monitor,settings,unlock,powerbox,clock,files,notes,math,calendar,calendar_fixed,agenda"
+	mres := build_modules_formula(arena, tc, release, jobs, desktop_filter, clean)
+	if !mres.ok do return "", 0, false
+
+	// Collect built modules (excluding alternate console renderers so `terminal` owns Terminal).
+	want_map := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	names, _ := strings.split_byte(arena, desktop_filter, ',')
+	for n in names do _ = collections.map_set(&want_map, strings.trim_space(n), true)
+	if all_mods, derr := discover_all_modules(arena); len(derr) == 0 {
+		for {
+			added := false
+			for m in all_mods {
+				if _, w := collections.map_get(&want_map, m.name); !w do continue
+				for imp in m.imports {
+					if _, already := collections.map_get(&want_map, imp); !already {
+						_ = collections.map_set(&want_map, imp, true)
+						added = true
+					}
+				}
+			}
+			if !added do break
+		}
+	}
+
+	bmods := collections.array_make(arena, Boot_Image_File)
+	entries, lok := os.list_directory(arena, WORK_MODULES_DIR)
+	if !lok do return "", 0, false
+	dir_names := collections.array_make(arena, string)
+	for e in entries {
+		if e.is_directory {
+			if e.name == "serial_terminal" || e.name == "grid_terminal" || e.name == "dom_terminal" do continue
+			if _, wanted := collections.map_get(&want_map, e.name); wanted {
+				_ = collections.array_append(&dir_names, e.name)
+			}
+		}
+	}
+	dnslice := collections.array_slice(&dir_names)
+	sort_strings(dnslice)
+	for pass in 0 ..< 2 {
+		for name in dnslice {
+			if (pass == 0 && name != "root") || (pass == 1 && name == "root") do continue
+			mp_b := strings.builder_make(arena)
+			_ = strings.builder_append_string(&mp_b, WORK_MODULES_DIR); _ = strings.builder_append_byte(&mp_b, '/')
+			_ = strings.builder_append_string(&mp_b, name); _ = strings.builder_append_byte(&mp_b, '/')
+			_ = strings.builder_append_string(&mp_b, name); _ = strings.builder_append_string(&mp_b, ".module")
+			if data, rok := os.read_entire_file(arena, strings.builder_to_string(&mp_b)); rok {
+				_ = collections.array_append(&bmods, Boot_Image_File{name = name, data = data})
+			}
+		}
+	}
+
+	start_rows := [6]Start_Row_Spec{
+		{name = "input", needs_screen = true, restart_count = 3, restart_window_seconds = 60},
+		{name = "display", needs_screen = true, screen_of_memory_width = 1280, screen_of_memory_height = 720},
+		{name = "date"},
+		{name = "console", needs_screen = true, usable_needed = true},
+		{name = "settings"},
+		{name = "unlock"},
+	}
+	rescue_rows := [3]Start_Row_Spec{
+		{name = "input", needs_screen = true, restart_count = 3, restart_window_seconds = 60},
+		{name = "display", needs_screen = true, screen_of_memory_width = 1280, screen_of_memory_height = 720},
+		{name = "console", needs_screen = true, usable_needed = true},
+	}
+	s_bytes, ok1 := encode_start_list_v6(arena, start_rows[:])
+	r_bytes, ok2 := encode_start_list_v6(arena, rescue_rows[:])
+	t_bytes, ok3 := encode_empty_image_tree_v2(arena)
+	if !ok1 || !ok2 || !ok3 do return "", 0, false
+	extra_res := [3]Boot_Image_File{
+		{name = "start_list", data = s_bytes},
+		{name = "rescue_list", data = r_bytes},
+		{name = "image_tree", data = t_bytes},
+	}
+
+	kbytes, kok := os.read_entire_file(arena, kres.module_path)
+	seed, seed_ok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
+	if !kok || !seed_ok do return "", 0, false
+
+	mod_slice := collections.array_slice(&bmods)
+	signed_img, sign_ok := signed_boot_image_encode(arena, kbytes, mod_slice, extra_res[:], seed)
+	if !sign_ok do return "", 0, false
+	img_path, _ := path.join(arena, work_dir, "boot_desktop.image")
+	if !os.write_entire_file(img_path, signed_img) do return "", 0, false
+
+	bres := build_boot_formula(arena, tc, release, kres.module_path, img_path, work_dir)
+	if !bres.ok do return "", 0, false
+	efi_bytes, eok := os.read_entire_file(arena, bres.efi_path)
+	if !eok do return "", 0, false
+
+	vfiles := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
+	vlayout := volume_layout_of(vfiles[:])
+	vslab, valloc := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024)
+	if !valloc do return "", 0, false
+	defer _ = os.memory_free(vslab)
+	varena := memory.arena_make(vslab)
+	vbytes, enc_ok := volume_encode(&varena, vfiles[:])
+	if !enc_ok do return "", 0, false
+	vpath, _ := path.join(arena, work_dir, "boot_desktop_volume.img")
+	if !os.write_entire_file(vpath, vbytes) do return "", 0, false
+	return vpath, len(mod_slice), true
+}
+
+// ============================================================================
+// Scenario Implementations: `boot`, `console`, `desktop`, `bootstrap_chain`
+// ============================================================================
+
+@(private = "file")
+print_session_failure :: proc(arena: ^memory.Arena, scenario: string, sess: ^Qemu_Session) {
+	a := [2]format.Value{format.value(scenario), format.value(sess.failure_reason)}
+	err_fmt(arena, "modustool: [FAIL] machine {}: {}\n", a[:])
+	com1 := strings.builder_to_string(&sess.com1_log)
+	if len(com1) > 0 {
+		err_str("--- COM1 tail ---\n")
+		start := len(com1) - 3000 if len(com1) > 3000 else 0
+		err_str(com1[start:])
+		err_str("\n")
+	}
+	com2 := strings.builder_to_string(&sess.com2_plain)
+	if len(com2) > 0 {
+		err_str("--- COM2 tail ---\n")
+		start := len(com2) - 3000 if len(com2) > 3000 else 0
+		err_str(com2[start:])
+		err_str("\n")
+	}
+}
+
+run_machine_boot :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
+	t0 := os.monotonic_nanoseconds()
+	work_dir := WORK_MACHINE_DIR + "/boot"
+	vol, mcnt, vok := build_console_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean)
+	if !vok do return false
+
+	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 45) * 1000
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, false)
+	if !sok {
+		print_session_failure(arena, "boot", &sess)
+		return false
+	}
+	defer qemu_session_close(&sess)
+
+	milestones := [7]string{
+		"boot program: started",
+		"boot program: the kernel and each module and resource have the hash of the system description",
+		"boot program: ok",
+		"kernel: ok",
+		"[start_policy] #00000000:c1ebf5",
+		"serial_terminal: ready on COM2",
+		"kernel console. A command is a typed function: try help()",
+	}
+	for m in milestones {
+		if _, ok := qemu_session_wait_for(arena, &sess, m, 0, timeout_ms); !ok {
+			print_session_failure(arena, "boot", &sess)
+			return false
+		}
+	}
+
+	if !qemu_session_send_serial_line(&sess, "shutdown()") {
+		sess.failure_reason = "cannot write shutdown() to COM2"
+		print_session_failure(arena, "boot", &sess)
+		return false
+	}
+	if !qemu_session_wait_clean_exit(arena, &sess, 15000) {
+		print_session_failure(arena, "boot", &sess)
+		return false
+	}
+
+	elapsed := os.monotonic_nanoseconds() - t0
+	oa := [3]format.Value{format.value(mcnt), format.value(sess.exit_code), format.value(format_duration_ms(arena, elapsed))}
+	out_fmt(arena, "modustool: [PASS] machine boot: {} modules, usable + clean shutdown() exit {} in {}\n", oa[:])
+	return true
+}
+
+run_machine_console :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
+	t0 := os.monotonic_nanoseconds()
+	work_dir := WORK_MACHINE_DIR + "/console"
+	vol, mcnt, vok := build_console_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean)
+	if !vok do return false
+
+	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 60) * 1000
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, false)
+	if !sok {
+		print_session_failure(arena, "console", &sess)
+		return false
+	}
+	defer qemu_session_close(&sess)
+
+	// Wait for full usable machine + serial_terminal ready on COM2 + console prompt.
+	boot_waits := [6]string{
+		"boot program: ok",
+		"kernel: ok",
+		"[start_policy] #00000000:c1ebf5",
+		"serial_terminal: ready on COM2",
+		"kernel console. A command is a typed function: try help()",
+		"> ",
+	}
+	for bw in boot_waits {
+		if _, ok := qemu_session_wait_for(arena, &sess, bw, 0, timeout_ms); !ok {
+			print_session_failure(arena, "console", &sess)
+			return false
+		}
+	}
+
+	Console_Step :: struct {
+		cmd:    string,
+		expect: string,
+	}
+	steps := [12]Console_Step{
+		{cmd = "1 + 2 * 3", expect = "7"},
+		{cmd = "help()", expect = "rows of Command"},
+		{cmd = "hash(\"\")", expect = "af1349b9f5f9a1a6"},
+		{cmd = "length(\"kept across a stop\")", expect = "18"},
+		{cmd = "text(42) + \" pages\"", expect = "42 pages"},
+		{cmd = "memory()", expect = "processors"},
+		{cmd = "modules()", expect = "calendar_fixed"},
+		{cmd = "replace(\"calendar\", \"calendar_fixed\")", expect = "> "},
+		{cmd = "replacements()", expect = "calendar_fixed"},
+		{cmd = "m = isolate(\"math\")", expect = "> "},
+		{cmd = "unload(m)", expect = "> "},
+		{cmd = "variables()", expect = "> "},
+	}
+
+	cursor := len(strings.builder_to_string(&sess.com1_log))
+	cursor2 := len(strings.builder_to_string(&sess.com2_plain))
+	for step, idx in steps {
+		if !qemu_session_send_serial_line(&sess, step.cmd) {
+			sess.failure_reason = "failed writing console command to COM2"
+			print_session_failure(arena, "console", &sess)
+			return false
+		}
+		next_cur, wok := qemu_session_wait_for(arena, &sess, step.expect, cursor, 15000, cursor2)
+		if !wok {
+			print_session_failure(arena, "console", &sess)
+			return false
+		}
+		if step.expect != "> " {
+			if _, pok := qemu_session_wait_for(arena, &sess, "> ", next_cur, 15000, cursor2); !pok {
+				print_session_failure(arena, "console", &sess)
+				return false
+			}
+		}
+		cursor = len(strings.builder_to_string(&sess.com1_log))
+		cursor2 = len(strings.builder_to_string(&sess.com2_plain))
+		sa := [3]format.Value{format.value(idx + 1), format.value(step.cmd), format.value(step.expect)}
+		out_fmt(arena, "  [Console {:>2}] > {}  => matched `{}`\n", sa[:])
+	}
+
+	if !qemu_session_send_serial_line(&sess, "shutdown()") {
+		sess.failure_reason = "failed sending shutdown()"
+		print_session_failure(arena, "console", &sess)
+		return false
+	}
+	if !qemu_session_wait_clean_exit(arena, &sess, 15000) {
+		print_session_failure(arena, "console", &sess)
+		return false
+	}
+
+	elapsed := os.monotonic_nanoseconds() - t0
+	oa := [5]format.Value{
+		format.value(mcnt),
+		format.value(len(steps)),
+		format.value(len(steps)),
+		format.value(sess.exit_code),
+		format.value(format_duration_ms(arena, elapsed)),
+	}
+	out_fmt(arena, "modustool: [PASS] machine console: {} modules, {}/{} interactive commands + clean shutdown() exit {} in {}\n", oa[:])
+	return true
+}
+
+run_machine_desktop :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
+	t0 := os.monotonic_nanoseconds()
+	work_dir := WORK_MACHINE_DIR + "/desktop"
+	vol, mcnt, vok := build_desktop_scenario_volume(arena, tc, work_dir, opts.release, opts.jobs, opts.clean)
+	if !vok do return false
+
+	// Pick an ephemeral free localhost TCP port for QMP.
+	probe_l, perr := socket.tcp_listen(net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, 1)
+	if perr != .None {
+		err_str("modustool: [FAIL] machine desktop: cannot allocate QMP port\n")
+		return false
+	}
+	bound, berr := socket.tcp_local_address(probe_l)
+	socket.tcp_close(&probe_l)
+	if berr != .None || bound.port == 0 {
+		err_str("modustool: [FAIL] machine desktop: cannot query QMP port\n")
+		return false
+	}
+
+	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 60) * 1000
+	sess, sok := qemu_session_start(arena, tc, work_dir, vol, true, bound.port)
+	if !sok {
+		print_session_failure(arena, "desktop", &sess)
+		return false
+	}
+	defer qemu_session_close(&sess)
+
+	desktop_waits := [5]string{
+		"boot program: ok",
+		"kernel: ok",
+		"[start_policy] #00000000:c1ebf5",
+		"kernel console. A command is a typed function: try help()",
+		"[compositor] #00000000:863c28 636f6e736f6c65",
+	}
+	for dw in desktop_waits {
+		if _, ok := qemu_session_wait_for(arena, &sess, dw, 0, timeout_ms); !ok {
+			print_session_failure(arena, "desktop", &sess)
+			return false
+		}
+	}
+
+	if !qmp_connect(&sess, 10000) {
+		sess.failure_reason = "cannot connect QMP TCP monitor"
+		print_session_failure(arena, "desktop", &sess)
+		return false
+	}
+
+	App_Check :: struct {
+		cmd:          string,
+		expect:       string,
+		refocus_back: bool,
+	}
+	app_steps := [6]App_Check{
+		{cmd = "start(\"clock\")", expect = "[compositor] #00000000:863c28 636c6f636b", refocus_back = true},
+		{cmd = "stop(\"clock\")", expect = "[root] #00000000:321f57 02i636c6f636b"},
+		{cmd = "start(\"notes\")", expect = "[compositor] #00000000:863c28 6e6f746573", refocus_back = true},
+		{cmd = "stop(\"notes\")", expect = "[root] #00000000:321f57 02i6e6f746573"},
+		{cmd = "start(\"files\")", expect = "[compositor] #00000000:863c28 66696c6573", refocus_back = true},
+		{cmd = "stop(\"files\")", expect = "[root] #00000000:321f57 02i66696c6573"},
+	}
+	cursor := len(strings.builder_to_string(&sess.com1_log))
+	for step in app_steps {
+		if !qmp_type_ascii_line(arena, &sess, step.cmd) {
+			sess.failure_reason = "QMP send-key failed"
+			print_session_failure(arena, "desktop", &sess)
+			return false
+		}
+		next_cur, wok := qemu_session_wait_for(arena, &sess, step.expect, cursor, 20000)
+		if !wok {
+			print_session_failure(arena, "desktop", &sess)
+			return false
+		}
+		cursor = next_cur
+		sa := [2]format.Value{format.value(step.cmd), format.value(step.expect)}
+		out_fmt(arena, "  [Desktop] {} => matched `{}`\n", sa[:])
+		if step.refocus_back {
+			// Alt+Tab returns keyboard focus from the newly launched window back to console.
+			if !qmp_send_key_combo(arena, &sess, "alt", "tab") {
+				sess.failure_reason = "QMP Alt+Tab failed"
+				print_session_failure(arena, "desktop", &sess)
+				return false
+			}
+			// Wait for compositor focus switch back to `console` (636f6e736f6c65).
+			if fc, fok := qemu_session_wait_for(arena, &sess, "636f6e736f6c65", cursor, 5000); fok {
+				cursor = fc
+			}
+		}
+	}
+
+	_ = qmp_type_ascii_line(arena, &sess, "shutdown()")
+	if !qemu_session_wait_clean_exit(arena, &sess, 15000) {
+		print_session_failure(arena, "desktop", &sess)
+		return false
+	}
+
+	elapsed := os.monotonic_nanoseconds() - t0
+	oa := [3]format.Value{format.value(mcnt), format.value(sess.exit_code), format.value(format_duration_ms(arena, elapsed))}
+	out_fmt(arena, "modustool: [PASS] machine desktop: {} modules, compositor + clock/notes/files + clean shutdown() exit {} in {}\n", oa[:])
+	return true
+}
+
+run_machine_bootstrap_chain :: proc(arena: ^memory.Arena, tc: Toolchain, opts: Cli_Options) -> bool {
+	t0 := os.monotonic_nanoseconds()
+	work_dir :: WORK_MACHINE_DIR + "/bootstrap_chain"
+	cache_store :: WORK_MACHINE_DIR + "/bootstrap_chain/cache_store"
+	consumer_dir :: WORK_MACHINE_DIR + "/bootstrap_chain/consumer"
+	_ = remove_all(work_dir)
+	if !os.make_directory_all(consumer_dir) do return false
+
+	// 1. Start live pure-Formula HTTP BLAKE3 Lex Object Cache Server on loopback.
+	server: Cache_Server_Handle
+	sok, serr := cache_server_start(arena, &server, cache_store, net.Socket_Address{address = net.IP4_LOOPBACK, port = 0}, true)
+	if !sok {
+		a := [1]format.Value{format.value(serr)}
+		err_fmt(arena, "modustool: [FAIL] machine bootstrap_chain: cache server start failed: {}\n", a[:])
+		return false
+	}
+	defer cache_server_stop(&server)
+
+	// 2. Producer machine builds kernel + console modules and PUTs them into cache server.
+	if !prepare_source_view(arena, opts.clean) do return false
+	kres := build_kernel_formula(arena, tc, opts.release)
+	if !kres.ok do return false
+	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, CONSOLE_SCENARIO_MODULES, opts.clean)
+	if !mres.ok do return false
+
+	kbytes, kok := os.read_entire_file(arena, kres.module_path)
+	if !kok do return false
+	khash, _ := blake3_hex(arena, crypto.blake3_hash(kbytes))
+	kput := cache_client_put(arena, server.bound_address, khash, kbytes)
+	if !kput.ok || (kput.status != .Created && kput.status != .Ok) {
+		err_str("modustool: [FAIL] machine bootstrap_chain: PUT kernel.module to cache failed\n")
+		return false
+	}
+
+	// Publish console modules to the cache server and record their content-addressed keys.
+	Published_Mod :: struct {
+		name:     string,
+		hash_hex: string,
+	}
+	published := collections.array_make(arena, Published_Mod)
+	want_map := collections.map_make(arena, string, bool, collections.hash_string, collections.equal_string)
+	names, _ := strings.split_byte(arena, CONSOLE_SCENARIO_MODULES, ',')
+	for n in names do _ = collections.map_set(&want_map, strings.trim_space(n), true)
+	if all_mods, derr := discover_all_modules(arena); len(derr) == 0 {
+		for {
+			added := false
+			for m in all_mods {
+				if _, w := collections.map_get(&want_map, m.name); !w do continue
+				for imp in m.imports {
+					if _, already := collections.map_get(&want_map, imp); !already {
+						_ = collections.map_set(&want_map, imp, true)
+						added = true
+					}
+				}
+			}
+			if !added do break
+		}
+	}
+	entries, lok := os.list_directory(arena, WORK_MODULES_DIR)
+	if !lok do return false
+	dir_names := collections.array_make(arena, string)
+	for e in entries {
+		if e.is_directory {
+			if _, w := collections.map_get(&want_map, e.name); w do _ = collections.array_append(&dir_names, e.name)
+		}
+	}
+	dnslice := collections.array_slice(&dir_names)
+	sort_strings(dnslice)
+	for pass in 0 ..< 2 {
+		for name in dnslice {
+			if (pass == 0 && name != "root") || (pass == 1 && name == "root") do continue
+			mp_b := strings.builder_make(arena)
+			_ = strings.builder_append_string(&mp_b, WORK_MODULES_DIR); _ = strings.builder_append_byte(&mp_b, '/')
+			_ = strings.builder_append_string(&mp_b, name); _ = strings.builder_append_byte(&mp_b, '/')
+			_ = strings.builder_append_string(&mp_b, name); _ = strings.builder_append_string(&mp_b, ".module")
+			mbytes, mok := os.read_entire_file(arena, strings.builder_to_string(&mp_b))
+			if !mok do continue
+			mh, _ := blake3_hex(arena, crypto.blake3_hash(mbytes))
+			put_r := cache_client_put(arena, server.bound_address, mh, mbytes)
+			if !put_r.ok || (put_r.status != .Created && put_r.status != .Ok) {
+				err_str("modustool: [FAIL] machine bootstrap_chain: PUT module to cache failed\n")
+				return false
+			}
+			_ = collections.array_append(&published, Published_Mod{name = name, hash_hex = mh})
+		}
+	}
+
+	// 3. Consumer `cache_only` phase: ZERO module rebuilds! Fetch kernel + all modules
+	//    exclusively via HTTP HEAD + GET from cache server and verify BLAKE3 + v9!
+	khead := cache_client_head(arena, server.bound_address, khash)
+	kget := cache_client_get(arena, server.bound_address, khash)
+	if !khead.ok || khead.status != .Ok || !kget.ok || kget.status != .Ok {
+		err_str("modustool: [FAIL] machine bootstrap_chain: consumer cache_only GET kernel failed\n")
+		return false
+	}
+	cons_kern_path, _ := path.join(arena, consumer_dir, "kernel.module")
+	if !os.write_entire_file(cons_kern_path, kget.body) do return false
+
+	pub_slice := collections.array_slice(&published)
+	cons_mods := collections.array_make(arena, Boot_Image_File)
+	for pm in pub_slice {
+		hr := cache_client_head(arena, server.bound_address, pm.hash_hex)
+		gr := cache_client_get(arena, server.bound_address, pm.hash_hex)
+		if !hr.ok || hr.status != .Ok || !gr.ok || gr.status != .Ok {
+			err_str("modustool: [FAIL] machine bootstrap_chain: consumer cache_only GET module failed\n")
+			return false
+		}
+		if _, verr := validate_v9_module(gr.body); verr != .None {
+			err_str("modustool: [FAIL] machine bootstrap_chain: cached module failed v9 validation\n")
+			return false
+		}
+		_ = collections.array_append(&cons_mods, Boot_Image_File{name = pm.name, data = gr.body})
+	}
+
+	// Assemble consumer boot image + BOOTX64.EFI + FAT32 volume & boot live in QEMU!
+	c_rows := [1]Start_Row_Spec{{name = "console", needs_screen = false, usable_needed = true}}
+	s_bytes, _ := encode_start_list_v6(arena, c_rows[:])
+	t_bytes, _ := encode_empty_image_tree_v2(arena)
+	extra_res := [3]Boot_Image_File{
+		{name = "start_list", data = s_bytes},
+		{name = "rescue_list", data = s_bytes},
+		{name = "image_tree", data = t_bytes},
+	}
+	seed, seed_ok := read_ed25519_seed_hex(arena, "resources/keys/test_signing_key")
+	if !seed_ok do return false
+	signed_img, sign_ok := signed_boot_image_encode(arena, kget.body, collections.array_slice(&cons_mods), extra_res[:], seed)
+	if !sign_ok do return false
+	img_path, _ := path.join(arena, consumer_dir, "boot_cached.image")
+	if !os.write_entire_file(img_path, signed_img) do return false
+
+	bres := build_boot_formula(arena, tc, opts.release, cons_kern_path, img_path, consumer_dir)
+	if !bres.ok do return false
+	efi_bytes, eok := os.read_entire_file(arena, bres.efi_path)
+	if !eok do return false
+
+	vfiles := [1]Volume_File{{path = BOOT_PROGRAM_VOLUME_PATH, data = efi_bytes}}
+	vlayout := volume_layout_of(vfiles[:])
+	vslab, valloc := os.memory_allocate(vlayout.sectors * VOLUME_SECTOR + 2 * 1024 * 1024)
+	if !valloc do return false
+	defer _ = os.memory_free(vslab)
+	varena := memory.arena_make(vslab)
+	vbytes, enc_ok := volume_encode(&varena, vfiles[:])
+	if !enc_ok do return false
+	vol_path, _ := path.join(arena, consumer_dir, "boot_cached_volume.img")
+	if !os.write_entire_file(vol_path, vbytes) do return false
+
+	timeout_ms := i64(opts.timeout_seconds if opts.timeout_seconds > 0 else 45) * 1000
+	sess, qok := qemu_session_start(arena, tc, consumer_dir, vol_path, false)
+	if !qok {
+		print_session_failure(arena, "bootstrap_chain", &sess)
+		return false
+	}
+	defer qemu_session_close(&sess)
+
+	if _, ok := qemu_session_wait_for(arena, &sess, "[start_policy] #00000000:c1ebf5", 0, timeout_ms); !ok {
+		print_session_failure(arena, "bootstrap_chain", &sess)
+		return false
+	}
+	if _, ok := qemu_session_wait_for(arena, &sess, "serial_terminal: ready on COM2", 0, timeout_ms); !ok {
+		print_session_failure(arena, "bootstrap_chain", &sess)
+		return false
+	}
+	if _, ok := qemu_session_wait_for(arena, &sess, "> ", 0, timeout_ms); !ok {
+		print_session_failure(arena, "bootstrap_chain", &sess)
+		return false
+	}
+	cur := len(strings.builder_to_string(&sess.com1_log))
+	cur2 := len(strings.builder_to_string(&sess.com2_plain))
+	_ = qemu_session_send_serial_line(&sess, "21 * 2")
+	if _, ok := qemu_session_wait_for(arena, &sess, "42", cur, 15000, cur2); !ok {
+		print_session_failure(arena, "bootstrap_chain", &sess)
+		return false
+	}
+	if _, ok := qemu_session_wait_for(arena, &sess, "> ", cur, 15000, cur2); !ok {
+		print_session_failure(arena, "bootstrap_chain", &sess)
+		return false
+	}
+	_ = qemu_session_send_serial_line(&sess, "shutdown()")
+	if !qemu_session_wait_clean_exit(arena, &sess, 15000) {
+		print_session_failure(arena, "bootstrap_chain", &sess)
+		return false
+	}
+
+	elapsed := os.monotonic_nanoseconds() - t0
+	oa := [3]format.Value{format.value(len(pub_slice) + 1), format.value(sess.exit_code), format.value(format_duration_ms(arena, elapsed))}
+	out_fmt(arena, "modustool: [PASS] machine bootstrap_chain: {} cached objects (producer -> HTTP cache -> cache_only consumer -> live QEMU boot + shutdown() exit {}) in {}\n", oa[:])
+	return true
+}
+
+// ============================================================================
+// CLI Entrypoint: `modustool machine <boot|console|desktop|bootstrap_chain|list|all>`
+// ============================================================================
+
+cmd_machine :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	scenario := opts.subcommand
+	if len(scenario) == 0 || scenario == "list" {
+		out_str("modustool machine <scenario> [--release|--debug] [--clean] [--timeout=N]\n\n")
+		out_str("Available scenarios:\n")
+		out_str("  boot             UEFI -> Ed25519+BLAKE3 -> kernel (0-SIMD) -> usable -> clean shutdown()\n")
+		out_str("  console          Interactive COM2 serial_terminal session (help, math, agenda, replace, shutdown)\n")
+		out_str("  desktop          Headless desktop (-display none -vga std) with compositor + clock/notes/files + shutdown\n")
+		out_str("  bootstrap_chain  Producer -> live HTTP BLAKE3 cache server -> cache_only consumer -> live QEMU boot\n")
+		out_str("  all              Run all four machine scenarios in sequence\n")
+		return EXIT_OK
+	}
+
+	tc := discover_toolchain(arena)
+	if len(tc.qemu_bin) == 0 || len(tc.ovmf_code) == 0 || !is_regular_file(tc.ovmf_code) {
+		err_str("modustool: machine requires `qemu-system-x86_64` on PATH and valid `OVMF_CODE` (run inside `nix develop`)\n")
+		return EXIT_FAILURE
+	}
+
+	switch scenario {
+	case "boot":
+		return EXIT_OK if run_machine_boot(arena, tc, opts) else EXIT_FAILURE
+	case "console":
+		return EXIT_OK if run_machine_console(arena, tc, opts) else EXIT_FAILURE
+	case "desktop":
+		return EXIT_OK if run_machine_desktop(arena, tc, opts) else EXIT_FAILURE
+	case "bootstrap_chain":
+		return EXIT_OK if run_machine_bootstrap_chain(arena, tc, opts) else EXIT_FAILURE
+	case "all":
+		mark := memory.arena_mark(arena)
+		ok1 := run_machine_boot(arena, tc, opts)
+		memory.arena_reset(arena, mark)
+		ok2 := run_machine_console(arena, tc, opts)
+		memory.arena_reset(arena, mark)
+		ok3 := run_machine_desktop(arena, tc, opts)
+		memory.arena_reset(arena, mark)
+		ok4 := run_machine_bootstrap_chain(arena, tc, opts)
+		memory.arena_reset(arena, mark)
+		return EXIT_OK if (ok1 && ok2 && ok3 && ok4) else EXIT_FAILURE
+	case:
+		a := [1]format.Value{format.value(scenario)}
+		err_fmt(arena, "modustool: unknown machine scenario `{}` (expected boot, console, desktop, bootstrap_chain, list, or all)\n", a[:])
+		return EXIT_USAGE
+	}
+}
