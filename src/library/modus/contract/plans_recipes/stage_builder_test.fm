@@ -1,0 +1,241 @@
+#+build !freestanding
+#+build !modus
+module plans_recipes
+
+import _rt "base:runtime"
+import "formula:memory"
+import "formula:os"
+import "formula:testing"
+import "modus:contract/blake3"
+import mod "modus:contract/module"
+import "modus:contract/object_cache"
+
+// stage_test_seed gives the module file of the bootstrap seed from its text:
+// the pairs of digits outside a comment. The tests run from the root of the
+// repository.
+@(private = "file")
+stage_test_seed :: proc(t: ^testing.T, arena: ^memory.Arena) -> (file: []u8, ok: bool) {
+	text, read_ok := os.read_entire_file(arena, "src/bootstrap/hex0/hex0.hex0")
+	if !testing.expect(t, read_ok, "the text of the seed is missing") {
+		return nil, false
+	}
+	bytes, alloc_ok := memory.arena_allocate_bytes(arena, len(text), 8)
+	if !testing.expect(t, alloc_ok, "arena allocation failed for seed bytes") {
+		return nil, false
+	}
+	out_len := 0
+	comment, have_high := false, false
+	high: u8
+	for character in text {
+		if comment {
+			comment = character != '\n'
+			continue
+		}
+		digit: u8
+		switch character {
+		case '#', ';':
+			comment = true
+			continue
+		case '0' ..= '9':
+			digit = character - '0'
+		case 'A' ..= 'F':
+			digit = character - 'A' + 10
+		case 'a' ..= 'f':
+			digit = character - 'a' + 10
+		case:
+			continue
+		}
+		if have_high {
+			bytes[out_len] = (high << 4) | digit
+			out_len += 1
+		}
+		high = digit
+		have_high = !have_high
+	}
+	return bytes[:out_len], true
+}
+
+@(private = "file")
+stage_test_sandbox :: proc(sandbox: ^Builder_Sandbox_Spec) {
+	sandbox^ = {}
+	sandbox.builder_hash = stage_builder_hash()
+	sandbox.output_kind = .Blob
+	sandbox.inputs_read_only = true
+	sandbox.output_store_empty = true
+	stage_test_input(sandbox, "source", .Blob)
+	stage_test_input(sandbox, STAGE_INPUT_NAME, .Blob)
+}
+
+@(private = "file")
+stage_test_input :: proc(sandbox: ^Builder_Sandbox_Spec, name: string, kind: object_cache.Cache_Object_Kind) {
+	input := &sandbox.inputs[sandbox.input_count]
+	copy(input.name_bytes[:], name)
+	input.name_length = u8(len(name))
+	input.kind = kind
+	input.hash = blake3.hash(transmute([]u8)name)
+	sandbox.input_count += 1
+}
+
+@(test)
+stage_builder_hash_is_its_own :: proc(t: ^testing.T) {
+	testing.expect(t, stage_builder_hash() != inputs_tree_builder_hash())
+	testing.expect(t, stage_builder_hash() != guest_builder_hash())
+	testing.expect(t, stage_builder_hash() == blake3.derive_key(STAGE_BUILDER_DOMAIN, nil))
+}
+
+// Each input that a recipe of the stage builder must not have is refused,
+// edges first; the recipe that it takes is last.
+@(test)
+stage_inputs_check_refuses_each_wrong_recipe :: proc(t: ^testing.T) {
+	sandbox_raw := _rt.heap_alloc(size_of(Builder_Sandbox_Spec))
+	defer _rt.heap_free(sandbox_raw)
+	memory.bytes_zero(([^]u8)(sandbox_raw)[:size_of(Builder_Sandbox_Spec)])
+	sandbox := (^Builder_Sandbox_Spec)(sandbox_raw)
+
+	stage, refusal := stage_inputs_check(nil)
+	testing.expect_value(t, refusal, Recipe_Refusal.Builder_Failed)
+
+	stage_test_sandbox(sandbox)
+	sandbox.builder_hash = inputs_tree_builder_hash()
+	_, refusal = stage_inputs_check(sandbox)
+	testing.expect_value(t, refusal, Recipe_Refusal.Builder_Needs_Sandbox)
+
+	stage_test_sandbox(sandbox)
+	sandbox.allow_network = true
+	_, refusal = stage_inputs_check(sandbox)
+	testing.expect_value(t, refusal, Recipe_Refusal.Sandbox_Violation)
+	stage_test_sandbox(sandbox)
+	sandbox.inputs_read_only = false
+	_, refusal = stage_inputs_check(sandbox)
+	testing.expect_value(t, refusal, Recipe_Refusal.Sandbox_Violation)
+	stage_test_sandbox(sandbox)
+	sandbox.arguments_length = 1
+	_, refusal = stage_inputs_check(sandbox)
+	testing.expect_value(t, refusal, Recipe_Refusal.Sandbox_Violation)
+
+	stage_test_sandbox(sandbox)
+	sandbox.output_kind = .Tree
+	_, refusal = stage_inputs_check(sandbox)
+	testing.expect_value(t, refusal, Recipe_Refusal.Bad_Output_Kind)
+	for word in ([?]u8{0, 3, 255}) {
+		stage_test_sandbox(sandbox)
+		(^u8)(&sandbox.output_kind)^ = word
+		_, refusal = stage_inputs_check(sandbox)
+		testing.expect(t, refusal == .Bad_Output_Kind, "invalid output kind word was taken")
+	}
+
+	stage_test_sandbox(sandbox)
+	sandbox.input_count = MAX_RECIPE_INPUTS + 1
+	_, refusal = stage_inputs_check(sandbox)
+	testing.expect_value(t, refusal, Recipe_Refusal.Too_Many_Inputs)
+
+	// No input stage, and an input stage that is a tree.
+	sandbox^ = {}
+	sandbox.builder_hash = stage_builder_hash()
+	sandbox.output_kind = .Blob
+	sandbox.inputs_read_only = true
+	sandbox.output_store_empty = true
+	_, refusal = stage_inputs_check(sandbox)
+	testing.expect_value(t, refusal, Recipe_Refusal.Not_A_Stage)
+	stage_test_input(sandbox, "source", .Blob)
+	_, refusal = stage_inputs_check(sandbox)
+	testing.expect_value(t, refusal, Recipe_Refusal.Not_A_Stage)
+	stage_test_input(sandbox, STAGE_INPUT_NAME, .Tree)
+	_, refusal = stage_inputs_check(sandbox)
+	testing.expect_value(t, refusal, Recipe_Refusal.Not_A_Stage)
+
+	// A text that is a tree, or whose kind word names no kind.
+	stage_test_sandbox(sandbox)
+	stage_test_input(sandbox, "tree", .Tree)
+	_, refusal = stage_inputs_check(sandbox)
+	testing.expect_value(t, refusal, Recipe_Refusal.Bad_Input_Kind)
+	stage_test_sandbox(sandbox)
+	(^u8)(&sandbox.inputs[0].kind)^ = 0
+	_, refusal = stage_inputs_check(sandbox)
+	testing.expect_value(t, refusal, Recipe_Refusal.Bad_Input_Kind)
+
+	// A stage with no text, then the recipe of the form: the index of the
+	// input stage.
+	sandbox^ = {}
+	sandbox.builder_hash = stage_builder_hash()
+	sandbox.output_kind = .Blob
+	sandbox.inputs_read_only = true
+	sandbox.output_store_empty = true
+	stage_test_input(sandbox, STAGE_INPUT_NAME, .Blob)
+	stage, refusal = stage_inputs_check(sandbox)
+	testing.expect_value(t, refusal, Recipe_Refusal.None)
+	testing.expect_value(t, stage, 0)
+	stage_test_sandbox(sandbox)
+	stage, refusal = stage_inputs_check(sandbox)
+	testing.expect_value(t, refusal, Recipe_Refusal.None)
+	testing.expect_value(t, stage, 1)
+}
+
+// A module that is not of the stage form is refused: each field of the
+// description of its export that the form fixes, changed alone.
+@(test)
+stage_export_refuses_each_other_form :: proc(t: ^testing.T) {
+	backing := ([^]u8)(_rt.heap_alloc(128 * 1024))[:128 * 1024]
+	defer _rt.heap_free(raw_data(backing))
+	arena := memory.arena_make(backing)
+
+	seed, ok := stage_test_seed(t, &arena)
+	if !ok {
+		return
+	}
+	export, is_stage := stage_export(seed)
+	testing.expect(t, is_stage, "the seed is not of the stage form")
+	testing.expect_value(t, export, 1)
+	testing.expect(t, !is_stage_of(nil), "no file is a stage")
+	testing.expect(t, !is_stage_of(seed[:47]), "a part of a header is a stage")
+
+	functions := mod.table(seed, .Functions)
+	record := functions.offset + u64(functions.record_size)
+	Change :: struct {
+		offset: u64,
+		value:  u8,
+		why:    string,
+	}
+	changes := [?]Change {
+		{0, 'X', "another magic"},
+		{u64(offset_of(mod.Header, entry_export)), 1, "an entry"},
+		{record + u64(offset_of(mod.Function, parameter_count)), 2, "two parameters"},
+		{record + u64(offset_of(mod.Function, parameter_count)), 4, "four parameters"},
+		{record + u64(offset_of(mod.Function, result)), u8(mod.Type.Text), "a Text result"},
+		{record + u64(offset_of(mod.Function, result)), 99, "a result that names no type"},
+		{record + u64(offset_of(mod.Function, parameters)), u8(mod.Type.Text), "a Text source"},
+		{record + u64(offset_of(mod.Function, parameters)) + 1, u8(mod.Type.Table), "a Table output"},
+		{record + u64(offset_of(mod.Function, parameters)) + 2, u8(mod.Type.Text), "a Text work"},
+		{record + u64(offset_of(mod.Function, parameter_directions)), u8(mod.Direction.Change), "a source that changes"},
+		{record + u64(offset_of(mod.Function, parameter_directions)) + 1, u8(mod.Direction.Read), "an output that reads"},
+		{record + u64(offset_of(mod.Function, parameter_directions)) + 2, u8(mod.Direction.Read), "a work that reads"},
+		{record + u64(offset_of(mod.Function, parameter_directions)) + 2, 9, "a direction that names none"},
+	}
+	damaged := ([^]u8)(_rt.heap_alloc(len(seed)))[:len(seed)]
+	defer _rt.heap_free(raw_data(damaged))
+	for change in changes {
+		copy(damaged, seed)
+		damaged[change.offset] = change.value
+		testing.expect(t, !is_stage_of(damaged), change.why)
+	}
+	// Two exports, read from the count of the table Exports.
+	exports := mod.table(seed, .Exports)
+	directory := u64(size_of(mod.Header)) + u64(mod.Table_Kind.Exports) * size_of(mod.Table_Entry)
+	copy(damaged, seed)
+	damaged[directory + u64(offset_of(mod.Table_Entry, count))] = 3
+	testing.expect(t, exports.count == 2 && !is_stage_of(damaged), "a module with two exports is a stage")
+}
+
+@(private = "file")
+is_stage_of :: proc(file: []u8) -> bool {
+	_, ok := stage_export(file)
+	return ok
+}
+
+run_stage_builder_test :: proc() -> int {
+	state: testing.T
+	stage_builder_hash_is_its_own(&state)
+	stage_inputs_check_refuses_each_wrong_recipe(&state)
+	stage_export_refuses_each_other_form(&state)
+	return state.failed
+}

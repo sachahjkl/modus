@@ -1,0 +1,64 @@
+#+build !freestanding
+#+build !modus
+module module
+
+import "formula:testing"
+
+@(private = "file")
+FN_TEST_TABLES :: int(Table_Kind.Functions) + 1
+@(private = "file")
+FN_TEST_EXPORTS_OFFSET :: size_of(Header) + FN_TEST_TABLES * size_of(Table_Entry)
+@(private = "file")
+FN_TEST_FUNCTIONS_OFFSET :: FN_TEST_EXPORTS_OFFSET + 2 * size_of(Export)
+@(private = "file")
+FN_TEST_FILE_SIZE :: FN_TEST_FUNCTIONS_OFFSET + 2 * size_of(Function)
+
+// A file with one export whose function record states a parameter count.
+// The fuzz target sentences found a count of 32: the sentence of an error
+// then indexed the 12 names of the parameters past their end.
+@(private = "file")
+file_with_parameter_count :: proc(count: u8) -> (file: [FN_TEST_FILE_SIZE]u8) {
+	(^Header)(&file[0])^ = {
+		format      = file_format_header(),
+		header_size = size_of(Header),
+		machine     = .X86_64,
+		table_count = u32(FN_TEST_TABLES),
+	}
+	directory := size_of(Header)
+	(^Table_Entry)(&file[directory + int(Table_Kind.Exports) * size_of(Table_Entry)])^ = {u64(FN_TEST_EXPORTS_OFFSET), 2, size_of(Export)}
+	(^Table_Entry)(&file[directory + int(Table_Kind.Functions) * size_of(Table_Entry)])^ = {u64(FN_TEST_FUNCTIONS_OFFSET), 2, size_of(Function)}
+	(^Export)(&file[FN_TEST_EXPORTS_OFFSET + size_of(Export)])^ = {function = 1}
+	(^Function)(&file[FN_TEST_FUNCTIONS_OFFSET + size_of(Function)])^ = {parameter_count = count}
+	return file
+}
+
+@(test)
+function_with_too_many_parameters_is_refused :: proc(t: ^testing.T) {
+	// The edges first: one past the capacity, the count of the finding, and
+	// the largest count of the field. Each one gives no description.
+	for count in ([3]u8{PARAMETER_CAPACITY + 1, 32, max(u8)}) {
+		file := file_with_parameter_count(count)
+		value, ok := function(file[:], 1)
+		testing.expect(t, !ok, "over-capacity parameter count accepted")
+		testing.expect_value(t, value.parameter_count, u8(0))
+	}
+	// An export index of 0 and one past the table name no function.
+	file := file_with_parameter_count(1)
+	_, ok_zero := function(file[:], 0)
+	testing.expect(t, !ok_zero)
+	_, ok_past := function(file[:], 2)
+	testing.expect(t, !ok_past)
+	// The counts within the capacity are read: 0, 1 and the capacity.
+	for count in ([3]u8{0, 1, PARAMETER_CAPACITY}) {
+		accepted := file_with_parameter_count(count)
+		value, ok := function(accepted[:], 1)
+		testing.expect(t, ok, "valid parameter count refused")
+		testing.expect_value(t, value.parameter_count, count)
+	}
+}
+
+run_function_test :: proc() -> int {
+	state: testing.T
+	function_with_too_many_parameters_is_refused(&state)
+	return state.failed
+}

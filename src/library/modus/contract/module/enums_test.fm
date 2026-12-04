@@ -1,0 +1,494 @@
+#+build !freestanding
+#+build !modus
+module module
+
+import _rt "base:runtime"
+import "formula:collections"
+import "formula:memory"
+import "formula:strings"
+import "formula:testing"
+
+// One enum of a test file: its name, its size and sign, and its members.
+@(private = "file")
+Test_Enum :: struct {
+	name:     string,
+	size:     u8,
+	unsigned: bool,
+	members:  []Test_Member,
+	reserved: [6]u8,
+}
+
+@(private = "file")
+Test_Member :: struct {
+	name:  string,
+	value: i64,
+}
+
+// The enums of most tests: a layout of the keyboard, and a font.
+@(private = "file", rodata)
+LAYOUT_MEMBERS := [2]Test_Member{{"united_states", 0}, {"french", 1}}
+@(private = "file", rodata)
+FONT_MEMBERS := [2]Test_Member{{"vector", 0}, {"spleen", 1}}
+
+@(private = "file")
+append_bytes :: proc(buf: ^collections.Dynamic_Array(u8), bytes: []u8) {
+	for b in bytes {
+		ok := collections.array_append(buf, b)
+		assert(ok)
+	}
+}
+
+// file_of writes a module file with the exports of functions, export n + 1
+// with the description functions[n], and the enums, enum n + 1 with
+// enums[n]. The strings are each name, after the byte 0.
+@(private = "file")
+file_of :: proc(arena: ^memory.Arena, functions: []Function, enums: []Test_Enum) -> []u8 {
+	str_bytes := collections.array_make(arena, u8)
+	_ = collections.array_append(&str_bytes, 0)
+	add :: proc(str_bytes: ^collections.Dynamic_Array(u8), text: string) -> (offset: u32, count: u32) {
+		offset = u32(str_bytes.count)
+		append_bytes(str_bytes, transmute([]u8)text)
+		return offset, u32(len(text))
+	}
+	enum_records := collections.array_make(arena, Enum_Type)
+	member_records := collections.array_make(arena, Member)
+	_ = collections.array_append(&enum_records, Enum_Type{})
+	_ = collections.array_append(&member_records, Member{})
+	for item in enums {
+		described := Enum_Type{first_member = u32(member_records.count), member_count = u32(len(item.members)), size = item.size, unsigned = item.unsigned, reserved = item.reserved}
+		described.name_offset, described.name_count = add(&str_bytes, item.name)
+		_ = collections.array_append(&enum_records, described)
+		for member in item.members {
+			record_of_member := Member{value = member.value}
+			record_of_member.name_offset, record_of_member.name_count = add(&str_bytes, member.name)
+			_ = collections.array_append(&member_records, record_of_member)
+		}
+	}
+	function_records := collections.array_make(arena, Function)
+	export_records := collections.array_make(arena, Export)
+	_ = collections.array_append(&function_records, Function{})
+	_ = collections.array_append(&export_records, Export{})
+	for item, index in functions {
+		_ = collections.array_append(&function_records, item)
+		_ = collections.array_append(&export_records, Export{function = u32(index + 1)})
+	}
+	directory := size_of(Header)
+	offset := directory + TABLE_COUNT * size_of(Table_Entry)
+	file := collections.array_make(arena, u8)
+	for _ in 0 ..< offset {
+		_ = collections.array_append(&file, 0)
+	}
+	place :: proc(file: ^collections.Dynamic_Array(u8), kind: Table_Kind, bytes: []u8, count: int, record_size: int) {
+		entry := Table_Entry{offset = u64(file.count), count = u32(count), record_size = u32(record_size)}
+		append_bytes(file, bytes)
+		slice := collections.array_slice(file)
+		(^Table_Entry)(&slice[size_of(Header) + int(kind) * size_of(Table_Entry)])^ = entry
+	}
+	ex_slice := collections.array_slice(&export_records)
+	fn_slice := collections.array_slice(&function_records)
+	en_slice := collections.array_slice(&enum_records)
+	mb_slice := collections.array_slice(&member_records)
+	st_slice := collections.array_slice(&str_bytes)
+	place(&file, .Exports, ([^]u8)(raw_data(ex_slice))[:len(ex_slice) * size_of(Export)], len(ex_slice), size_of(Export))
+	place(&file, .Functions, ([^]u8)(raw_data(fn_slice))[:len(fn_slice) * size_of(Function)], len(fn_slice), size_of(Function))
+	place(&file, .Enums, ([^]u8)(raw_data(en_slice))[:len(en_slice) * size_of(Enum_Type)], len(en_slice), size_of(Enum_Type))
+	place(&file, .Members, ([^]u8)(raw_data(mb_slice))[:len(mb_slice) * size_of(Member)], len(mb_slice), size_of(Member))
+	place(&file, .Strings, st_slice, len(st_slice), 1)
+	out := collections.array_slice(&file)
+	(^Header)(&out[0])^ = {format = file_format_header(), header_size = size_of(Header), machine = .X86_64, table_count = TABLE_COUNT}
+	return out
+}
+
+// enum_record_in gives the record of the enum index in the bytes of a file
+// of file_of, for a test that breaks it.
+@(private = "file")
+enum_record_in :: proc(file: []u8, index: u32) -> ^Enum_Type {
+	entry := (^Table_Entry)(&file[size_of(Header) + int(Table_Kind.Enums) * size_of(Table_Entry)])^
+	return (^Enum_Type)(&file[entry.offset + u64(index) * u64(entry.record_size)])
+}
+
+// setter_of gives the description of an export with one Enum parameter of
+// the enum enum_index, its getter the export getter, optional or not.
+@(private = "file")
+setter_of :: proc(enum_index, getter: u32, optional: bool) -> (function: Function) {
+	function.parameter_count = 1
+	function.parameters[0] = u8(Type.Enum)
+	function.parameter_details[0], _ = enum_detail_make(enum_index, getter)
+	function.result = u8(Type.Integer)
+	function.parameter_needs[0] = u8(optional ? Parameter_Need.Optional : Parameter_Need.Required)
+	return function
+}
+
+// getter_of gives the description of an export with no parameter that
+// gives the enum enum_index.
+@(private = "file")
+getter_of :: proc(enum_index: u32) -> Function {
+	return {result = u8(Type.Enum), result_detail = enum_index}
+}
+
+// A byte of a type past the last type names no type: the first one past
+// the last member, and the largest byte.
+@(test)
+a_type_byte_past_enum_is_refused :: proc(t: ^testing.T) {
+	for word in ([2]u8{u8(max(Type)) + 1, max(u8)}) {
+		_, ok := type_of_word(word)
+		testing.expect(t, !ok, "invalid type byte was accepted")
+	}
+	type, ok := type_of_word(u8(Type.Enum))
+	testing.expect(t, ok && type == .Enum)
+	type, ok = type_of_word(8)
+	testing.expect(t, ok && type == .Enum_Set)
+}
+
+// An Enum_Set names an enum whose members have values from 0 to 63
+// (src/md/features/flag_sets.md): a value of 64, or below 0, is refused for
+// a parameter and for a result. The getter of an Enum_Set gives an
+// Enum_Set, and the getter of an Enum an Enum. A word of a set holds the
+// bits of the members of its enum alone.
+@(test)
+an_enum_set_of_values_past_a_word_is_refused :: proc(t: ^testing.T) {
+	backing := ([^]u8)(_rt.heap_alloc(256 * 1024))[:256 * 1024]
+	defer _rt.heap_free(raw_data(backing))
+	arena := memory.arena_make(backing)
+
+	set_setter_of :: proc(enum_index, getter: u32) -> Function {
+		function := setter_of(enum_index, getter, false)
+		function.parameters[0] = u8(Type.Enum_Set)
+		return function
+	}
+	set_getter_of :: proc(enum_index: u32) -> Function {
+		return {result = u8(Type.Enum_Set), result_detail = enum_index}
+	}
+	right_members := [3]Test_Member{{"read", 0}, {"write", 1}, {"run", 63}}
+	wide_members := [2]Test_Member{{"low", 0}, {"high", 64}}
+	signed_members := [2]Test_Member{{"low", -1}, {"high", 1}}
+	font_members := FONT_MEMBERS
+	enums := [4]Test_Enum {
+		{"Right", 1, true, right_members[:], {}},
+		{"Wide", 1, true, wide_members[:], {}},
+		{"Signed", 1, false, signed_members[:], {}},
+		{"Font", 4, true, font_members[:], {}},
+	}
+	Case :: struct {
+		functions: [2]Function,
+		count:     int,
+		problem:   Enum_Problem,
+		parameter: int,
+	}
+	cases := [?]Case {
+		{{set_setter_of(2, 0), {}}, 1, .Bad_Member_Value, 0},
+		{{set_setter_of(3, 0), {}}, 1, .Bad_Member_Value, 0},
+		{{set_getter_of(2), {}}, 1, .Bad_Member_Value, -1},
+		{{set_getter_of(3), {}}, 1, .Bad_Member_Value, -1},
+		{{set_setter_of(1, 2), getter_of(1)}, 2, .Bad_Getter, 0},
+		{{setter_of(1, 2, false), set_getter_of(1)}, 2, .Bad_Getter, 0},
+		{{set_setter_of(1, 2), set_getter_of(4)}, 2, .Getter_Type, 0},
+		{{set_setter_of(0, 0), {}}, 1, .No_Enum, 0},
+		{{set_setter_of(5, 0), {}}, 1, .No_Enum, 0},
+	}
+	for item in cases {
+		mark := memory.arena_mark(&arena)
+		fns := item.functions
+		file := file_of(&arena, fns[:item.count], enums[:])
+		described, _ := function(file, 1)
+		parameter, problem := function_enums_check(file, described)
+		testing.expect(t, problem == item.problem && parameter == item.parameter, "unexpected enum set refusal")
+		memory.arena_reset(&arena, mark)
+	}
+	// An Enum of the same enum keeps its values past a word.
+	good_fns := [4]Function{setter_of(2, 0, false), set_setter_of(1, 3), set_getter_of(1), set_getter_of(4)}
+	file := file_of(&arena, good_fns[:], enums[:])
+	described, _ := function(file, 1)
+	_, enum_problem := function_enums_check(file, described)
+	testing.expect_value(t, enum_problem, Enum_Problem.None)
+	// The words of a set: a bit of no member, the bit past the members,
+	// and the highest bit of no member are refused; the bits of members
+	// are taken, with the empty set and the bit 63.
+	right, _ := enum_type(file, 1)
+	for bits in ([3]u64{0b100, 1 << 62, max(u64)}) {
+		testing.expect(t, !enum_set_bits_fit(file, right, bits), "invalid enum set bits accepted")
+	}
+	for bits in ([4]u64{0, 0b11, 1 << 63, 0b11 | 1 << 63}) {
+		testing.expect(t, enum_set_bits_fit(file, right, bits), "valid enum set bits refused")
+	}
+	// The successes come last: a set with a getter of its set, and a set
+	// result.
+	for export in ([2]u32{2, 3}) {
+		set_function, _ := function(file, export)
+		_, problem := function_enums_check(file, set_function)
+		testing.expect(t, problem == .None, "valid enum set export refused")
+	}
+}
+
+// Each rule of an enum refuses its edges: the size, the reserved bytes,
+// the count of members, each name and each value.
+@(test)
+an_enum_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
+	backing := ([^]u8)(_rt.heap_alloc(512 * 1024))[:512 * 1024]
+	defer _rt.heap_free(raw_data(backing))
+	arena := memory.arena_make(backing)
+
+	Case :: struct {
+		item:    Test_Enum,
+		problem: Enum_Problem,
+	}
+	too_many: [ENUM_MEMBER_CAPACITY + 1]Test_Member
+	for &member, index in too_many {
+		b := strings.builder_make(&arena)
+		_ = strings.builder_append_string(&b, "member_")
+		_ = strings.builder_append_int(&b, i64(index))
+		member = {name = strings.builder_to_string(&b), value = i64(index)}
+	}
+	font_members := FONT_MEMBERS
+	m_empty := [1]Test_Member{{"", 0}}
+	m_upper := [1]Test_Member{{"Vector", 0}}
+	m_digit := [1]Test_Member{{"1st", 0}}
+	m_under := [1]Test_Member{{"_vector", 0}}
+	m_space := [1]Test_Member{{"vec tor", 0}}
+	m_dot := [1]Test_Member{{"vector.", 0}}
+	m_long := [1]Test_Member{{"abcdefghijklmnopqrstuvwxyzabcdef", 0}}
+	m_dup_name := [2]Test_Member{{"vector", 0}, {"vector", 1}}
+	m_u8_hi := [1]Test_Member{{"vector", 256}}
+	m_u8_lo := [1]Test_Member{{"vector", -1}}
+	m_i8_hi := [1]Test_Member{{"vector", 128}}
+	m_i8_lo := [1]Test_Member{{"vector", -129}}
+	m_u32_hi := [1]Test_Member{{"vector", 1 << 32}}
+	m_dup_val := [2]Test_Member{{"vector", 1}, {"spleen", 1}}
+
+	cases := [?]Case {
+		{{"Font", 0, true, font_members[:], {}}, .Bad_Size},
+		{{"Font", 3, true, font_members[:], {}}, .Bad_Size},
+		{{"Font", 16, true, font_members[:], {}}, .Bad_Size},
+		{{"Font", max(u8), true, font_members[:], {}}, .Bad_Size},
+		{{"Font", 4, true, font_members[:], {1, 0, 0, 0, 0, 0}}, .Bad_Size},
+		{{"Font", 4, true, font_members[:], {0, 0, 0, 0, 0, max(u8)}}, .Bad_Size},
+		{{"Font", 4, true, nil, {}}, .Bad_Member_Count},
+		{{"Font", 4, true, too_many[:], {}}, .Bad_Member_Count},
+		{{"", 4, true, font_members[:], {}}, .Bad_Member_Name},
+		{{"Font", 4, true, m_empty[:], {}}, .Bad_Member_Name},
+		{{"Font", 4, true, m_upper[:], {}}, .Bad_Member_Name},
+		{{"Font", 4, true, m_digit[:], {}}, .Bad_Member_Name},
+		{{"Font", 4, true, m_under[:], {}}, .Bad_Member_Name},
+		{{"Font", 4, true, m_space[:], {}}, .Bad_Member_Name},
+		{{"Font", 4, true, m_dot[:], {}}, .Bad_Member_Name},
+		{{"Font", 4, true, m_long[:], {}}, .Bad_Member_Name},
+		{{"Font", 4, true, m_dup_name[:], {}}, .Bad_Member_Name},
+		{{"Font", 1, true, m_u8_hi[:], {}}, .Bad_Member_Value},
+		{{"Font", 1, true, m_u8_lo[:], {}}, .Bad_Member_Value},
+		{{"Font", 1, false, m_i8_hi[:], {}}, .Bad_Member_Value},
+		{{"Font", 1, false, m_i8_lo[:], {}}, .Bad_Member_Value},
+		{{"Font", 4, true, m_u32_hi[:], {}}, .Bad_Member_Value},
+		{{"Font", 4, true, m_dup_val[:], {}}, .Bad_Member_Value},
+	}
+	for item in cases {
+		mark := memory.arena_mark(&arena)
+		one := [1]Test_Enum{item.item}
+		file := file_of(&arena, nil, one[:])
+		_, problem := enum_type(file, 1)
+		testing.expect(t, problem == item.problem, "unexpected enum rule refusal")
+		memory.arena_reset(&arena, mark)
+	}
+	// An index of no enum: 0, one past the table, and the largest index.
+	font_one := [1]Test_Enum{{"Font", 4, true, font_members[:], {}}}
+	file := file_of(&arena, nil, font_one[:])
+	for index in ([3]u32{0, 2, max(u32)}) {
+		_, problem := enum_type(file, index)
+		testing.expect_value(t, problem, Enum_Problem.No_Enum)
+	}
+	// Members outside the table Members: the range ends one past the
+	// table, starts past it, starts at its largest index, or starts at 0,
+	// the record of no member, with members. The file has 2 members, at 1
+	// and 2.
+	Range :: struct {
+		first, count: u32,
+	}
+	for item in ([?]Range{{2, 2}, {3, 1}, {max(u32), 1}, {max(u32), max(u32)}, {0, 1}, {0, 2}}) {
+		mark := memory.arena_mark(&arena)
+		ranged := file_of(&arena, nil, font_one[:])
+		described := enum_record_in(ranged, 1)
+		described.first_member, described.member_count = item.first, item.count
+		_, problem := enum_type(ranged, 1)
+		testing.expect(t, problem == .Bad_Member_Count, "out-of-range members not refused")
+		memory.arena_reset(&arena, mark)
+	}
+	// The edges that are taken: a value at the top of each size and sign,
+	// the largest value of an unsigned byte, which no absent word takes now,
+	// a name of the largest length.
+	t_u8 := [2]Test_Member{{"a", 0}, {"b", 255}}
+	t_i8 := [3]Test_Member{{"a", -128}, {"b", 127}, {"c", -1}}
+	t_u32 := [1]Test_Member{{"a", 0xFFFF_FFFF}}
+	t_u64 := [3]Test_Member{{"a", 0}, {"b", max(i64)}, {"c", min(i64)}}
+	t_maxname := [1]Test_Member{{"abcdefghijklmnopqrstuvwxyzabcde", 0}}
+	taken := [?]Test_Enum {
+		{"Font", 1, true, t_u8[:], {}},
+		{"Font", 1, false, t_i8[:], {}},
+		{"Font", 4, true, t_u32[:], {}},
+		{"Font", 8, true, t_u64[:], {}},
+		{"Font", 4, true, t_maxname[:], {}},
+		{"Font", 4, true, too_many[:ENUM_MEMBER_CAPACITY], {}},
+	}
+	for item in taken {
+		mark := memory.arena_mark(&arena)
+		one := [1]Test_Enum{item}
+		taken_file := file_of(&arena, nil, one[:])
+		_, problem := enum_type(taken_file, 1)
+		testing.expect(t, problem == .None, "valid enum edge refused")
+		memory.arena_reset(&arena, mark)
+	}
+}
+
+// The getter of a parameter is refused when it names no export, takes a
+// parameter, gives an error record or no Enum, or gives another enum; an
+// Enum result with the bits of a getter is refused.
+@(test)
+a_getter_that_breaks_a_rule_is_refused :: proc(t: ^testing.T) {
+	backing := ([^]u8)(_rt.heap_alloc(256 * 1024))[:256 * 1024]
+	defer _rt.heap_free(raw_data(backing))
+	arena := memory.arena_make(backing)
+
+	layout_members := LAYOUT_MEMBERS
+	font_members := FONT_MEMBERS
+	enums := [2]Test_Enum{{"Keyboard_Layout", 4, true, layout_members[:], {}}, {"Font", 4, true, font_members[:], {}}}
+	with_parameter := getter_of(1)
+	with_parameter.parameter_count, with_parameter.parameters[0] = 1, u8(Type.Integer)
+	with_error := getter_of(1)
+	with_error.error_record = 1
+	integer_result := Function{result = u8(Type.Integer)}
+	Case :: struct {
+		functions: [2]Function,
+		count:     int,
+		problem:   Enum_Problem,
+		parameter: int,
+	}
+	getter_bits_on_result := getter_of(1)
+	getter_bits_on_result.result_detail, _ = enum_detail_make(1, 1)
+	cases := [?]Case {
+		{{setter_of(1, 2, false), {}}, 1, .No_Getter, 0},
+		{{setter_of(1, ENUM_DETAIL_INDEX_MOST, false), {}}, 1, .No_Getter, 0},
+		{{setter_of(1, 2, false), with_parameter}, 2, .Bad_Getter, 0},
+		{{setter_of(1, 2, false), with_error}, 2, .Bad_Getter, 0},
+		{{setter_of(1, 2, false), integer_result}, 2, .Bad_Getter, 0},
+		{{setter_of(1, 2, false), getter_of(2)}, 2, .Getter_Type, 0},
+		{{setter_of(1, 2, false), getter_of(3)}, 2, .Getter_Type, 0},
+		{{setter_of(0, 0, false), {}}, 1, .No_Enum, 0},
+		{{setter_of(3, 0, false), {}}, 1, .No_Enum, 0},
+		{{getter_bits_on_result, {}}, 1, .No_Enum, -1},
+		{{getter_of(0), {}}, 1, .No_Enum, -1},
+	}
+	for item in cases {
+		mark := memory.arena_mark(&arena)
+		fns := item.functions
+		file := file_of(&arena, fns[:item.count], enums[:])
+		described, _ := function(file, 1)
+		parameter, problem := function_enums_check(file, described)
+		testing.expect(t, problem == item.problem && parameter == item.parameter, "unexpected getter rule refusal")
+		memory.arena_reset(&arena, mark)
+	}
+	// The entry export is no getter, even with the form of one: it starts
+	// the process, and no caller calls it.
+	entry_fns := [2]Function{setter_of(1, 2, false), getter_of(1)}
+	entry_file := file_of(&arena, entry_fns[:], enums[:])
+	(^Header)(&entry_file[0]).entry_export = 2
+	entry_setter, _ := function(entry_file, 1)
+	_, entry_problem := function_enums_check(entry_file, entry_setter)
+	testing.expect_value(t, entry_problem, Enum_Problem.No_Getter)
+	// The detail holds an index up to its largest, and refuses one past it.
+	_, past_enum := enum_detail_make(ENUM_DETAIL_INDEX_MOST + 1, 0)
+	_, past_getter := enum_detail_make(1, ENUM_DETAIL_INDEX_MOST + 1)
+	_, largest := enum_detail_make(max(u32), max(u32))
+	testing.expect(t, !past_enum && !past_getter && !largest)
+	detail, made := enum_detail_make(ENUM_DETAIL_INDEX_MOST, ENUM_DETAIL_INDEX_MOST)
+	enum_index, getter := enum_detail_of(detail)
+	testing.expect(t, made && enum_index == ENUM_DETAIL_INDEX_MOST && getter == ENUM_DETAIL_INDEX_MOST)
+	// The success comes last: a setter whose getter gives its enum, and a
+	// setter with no getter.
+	good_fns := [3]Function{setter_of(1, 2, true), getter_of(1), setter_of(2, 0, false)}
+	file := file_of(&arena, good_fns[:], enums[:])
+	for export in ([3]u32{1, 2, 3}) {
+		described, _ := function(file, export)
+		_, problem := function_enums_check(file, described)
+		testing.expect(t, problem == .None, "valid setter/getter refused")
+	}
+}
+
+// A name that no member has gives no value, and a member of another enum
+// is no member: the console refuses both before the call.
+@(test)
+a_name_of_no_member_or_of_another_enum_gives_no_value :: proc(t: ^testing.T) {
+	backing := ([^]u8)(_rt.heap_alloc(64 * 1024))[:64 * 1024]
+	defer _rt.heap_free(raw_data(backing))
+	arena := memory.arena_make(backing)
+
+	layout_members := LAYOUT_MEMBERS
+	font_members := FONT_MEMBERS
+	enums := [2]Test_Enum{{"Keyboard_Layout", 4, true, layout_members[:], {}}, {"Font", 4, true, font_members[:], {}}}
+	file := file_of(&arena, nil, enums[:])
+	layout, layout_problem := enum_type(file, 1)
+	font, font_problem := enum_type(file, 2)
+	testing.expect(t, layout_problem == .None && font_problem == .None)
+	for name in ([?]string{"", "germany", "French", "spleen", ".french", "french "}) {
+		_, found := enum_value_of_name(file, layout, name)
+		testing.expect(t, !found, "unknown member name matched")
+	}
+	for value in ([?]i64{-1, 2, max(i64), min(i64)}) {
+		_, found := enum_name_of_value(file, layout, value)
+		testing.expect(t, !found, "unknown member value matched")
+	}
+	testing.expect(t, !enums_equal(file, 1, file, 2))
+	testing.expect(t, !enums_equal(file, 1, file, 0) && !enums_equal(file, 3, file, 3))
+	value, found := enum_value_of_name(file, layout, "french")
+	testing.expect(t, found && value == 1)
+	name, named := enum_name_of_value(file, font, 1)
+	testing.expect(t, named && name == "spleen")
+	testing.expect(t, enums_equal(file, 1, file, 1))
+}
+
+// The integer result of a getter holds the enum in its low bytes only:
+// the reader keeps those bytes and their sign.
+@(test)
+the_result_of_a_getter_is_read_at_the_size_of_its_enum :: proc(t: ^testing.T) {
+	unsigned_byte := Enum_Type{size = 1, unsigned = true}
+	signed_byte := Enum_Type{size = 1, unsigned = false}
+	unsigned_word := Enum_Type{size = 4, unsigned = true}
+	whole := Enum_Type{size = 8, unsigned = true}
+	testing.expect_value(t, enum_value_of_register(unsigned_byte, 0x7FFF_FF01), i64(1))
+	testing.expect_value(t, enum_value_of_register(unsigned_byte, -1), i64(255))
+	testing.expect_value(t, enum_value_of_register(signed_byte, 0xFF), i64(-1))
+	testing.expect_value(t, enum_value_of_register(signed_byte, 0x17F), i64(127))
+	testing.expect_value(t, enum_value_of_register(unsigned_word, -1), i64(0xFFFF_FFFF))
+	testing.expect_value(t, enum_value_of_register(whole, min(i64)), min(i64))
+}
+
+// The check of a replacement refuses an Enum parameter of another enum,
+// and one that a side may leave out and the other needs; the getter is
+// not compared.
+@(test)
+a_replacement_with_another_enum_or_another_optional_bit_is_refused :: proc(t: ^testing.T) {
+	backing := ([^]u8)(_rt.heap_alloc(64 * 1024))[:64 * 1024]
+	defer _rt.heap_free(raw_data(backing))
+	arena := memory.arena_make(backing)
+
+	layout_members := LAYOUT_MEMBERS
+	font_members := FONT_MEMBERS
+	enums := [2]Test_Enum{{"Keyboard_Layout", 4, true, layout_members[:], {}}, {"Font", 4, true, font_members[:], {}}}
+	fns := [5]Function{setter_of(1, 0, true), setter_of(2, 0, true), setter_of(1, 0, false), setter_of(1, 4, true), getter_of(1)}
+	file := file_of(&arena, fns[:], enums[:])
+	difference, parameter, _, _ := functions_compare(file, 1, file, 2)
+	testing.expect(t, difference == .Parameter_Detail && parameter == 1)
+	difference, parameter, _, _ = functions_compare(file, 1, file, 3)
+	testing.expect(t, difference == .Parameter_Detail && parameter == 1)
+	difference, _, _, _ = functions_compare(file, 1, file, 4)
+	testing.expect_value(t, difference, Difference.None)
+}
+
+run_enums_test :: proc() -> int {
+	state: testing.T
+	a_type_byte_past_enum_is_refused(&state)
+	an_enum_set_of_values_past_a_word_is_refused(&state)
+	an_enum_that_breaks_a_rule_is_refused(&state)
+	a_getter_that_breaks_a_rule_is_refused(&state)
+	a_name_of_no_member_or_of_another_enum_gives_no_value(&state)
+	the_result_of_a_getter_is_read_at_the_size_of_its_enum(&state)
+	a_replacement_with_another_enum_or_another_optional_bit_is_refused(&state)
+	return state.failed
+}

@@ -1,0 +1,645 @@
+#+build !freestanding
+#+build !modus
+module html_css
+
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "formula:testing"
+import "modus:contract/draw_record"
+
+// The tests of the tree builder after the WHATWG: each tries a page that
+// the standard reads in one exact way, or a page that tries to break the
+// bounds of the parser.
+
+@(private = "file")
+parser_scratch_backing: [64 * 1024]u8
+
+@(private = "file")
+parser_scratch_arena: memory.Arena
+
+@(private = "file")
+parser_scratch_reset :: proc() {
+	parser_scratch_arena = memory.arena_make(parser_scratch_backing[:])
+}
+
+@(private = "file")
+repeat_into_arena :: proc(arena: ^memory.Arena, piece: string, count: int) -> string {
+	builder := strings.builder_make(arena)
+	assert(strings.builder_reserve(&builder, len(piece) * count))
+	for _ in 0 ..< count {
+		assert(strings.builder_append_string(&builder, piece))
+	}
+	return strings.builder_to_string(&builder)
+}
+
+@(private = "file")
+test_origin :: proc() -> Document_Origin {
+	origin := Document_Origin {
+		principal_id = 1,
+		scheme       = .Https,
+		port         = 443,
+	}
+	origin.host_len = u16(copy(origin.host[:], "parser.example"))
+	return origin
+}
+
+@(private = "file")
+parse_text :: proc(tree: ^Dom_Tree, text: string) {
+	parse_html(tree, test_origin(), transmute([]u8)text)
+}
+
+// expect_tree_well_formed checks the invariants that the layout and the
+// browser rely on: preorder, links in both directions, depths, bounds.
+expect_tree_well_formed :: proc(t: ^testing.T, tree: ^Dom_Tree, location := #caller_location) {
+	count := int(tree.node_count)
+	testing.expect(t, count >= 1 && count <= len(tree.nodes), "node count out of bounds", loc = location)
+	testing.expect(t, tree.nodes[0].kind == .Document, "the first node is the document", loc = location)
+	children_seen := 0
+	deepest: u32 = 0
+	for index in 0 ..< count {
+		node := &tree.nodes[index]
+		if node.depth > deepest {
+			deepest = node.depth
+		}
+		if index > 0 {
+			testing.expect(t, node.parent != NO_NODE && int(node.parent) < index, "invalid node parent", loc = location)
+			if node.parent != NO_NODE && int(node.parent) < index {
+				expected_depth := tree.nodes[node.parent].depth + 1
+				if expected_depth > MAX_DOM_DEPTH {
+					expected_depth = MAX_DOM_DEPTH
+				}
+				testing.expect(t, node.depth == expected_depth, "unexpected node depth", loc = location)
+			}
+		}
+		previous := NO_NODE
+		child := node.first_child
+		for child != NO_NODE && children_seen <= count {
+			testing.expect(t, int(child) > index && int(child) < count, "child out of preorder range", loc = location)
+			if int(child) >= count {
+				break
+			}
+			testing.expect(t, tree.nodes[child].parent == u32(index), "child names another parent", loc = location)
+			children_seen += 1
+			previous = child
+			child = tree.nodes[child].next_sibling
+		}
+		testing.expect(t, node.last_child == previous, "last_child mismatch", loc = location)
+		if node.kind == .Element && is_void_tag(node.tag) {
+			testing.expect(t, node.first_child == NO_NODE, "void node has a child", loc = location)
+		}
+	}
+	testing.expect_value(t, children_seen, count - 1, loc = location)
+	testing.expect_value(t, deepest, tree.max_depth_reached, loc = location)
+	testing.expect(t, tree.max_depth_reached <= MAX_DOM_DEPTH, "depth past the bound", loc = location)
+}
+
+// first_element gives the first element of a tag, in preorder.
+@(private = "file")
+first_element :: proc(tree: ^Dom_Tree, tag: Html_Tag, after: int = 0) -> u32 {
+	for index in after ..< int(tree.node_count) {
+		if tree.nodes[index].kind == .Element && tree.nodes[index].tag == tag {
+			return u32(index)
+		}
+	}
+	return NO_NODE
+}
+
+@(private = "file")
+count_elements :: proc(tree: ^Dom_Tree, tag: Html_Tag) -> int {
+	count := 0
+	for index in 0 ..< int(tree.node_count) {
+		if tree.nodes[index].kind == .Element && tree.nodes[index].tag == tag {
+			count += 1
+		}
+	}
+	return count
+}
+
+// child_tags writes the tags of the children of a node, "#" for a text.
+@(private = "file")
+child_tags :: proc(tree: ^Dom_Tree, node: u32) -> string {
+	if len(parser_scratch_arena.buffer) == 0 {
+		parser_scratch_reset()
+	}
+	builder := strings.builder_make(&parser_scratch_arena)
+	child := tree.nodes[node].first_child
+	for child != NO_NODE {
+		if builder.length > 0 {
+			assert(strings.builder_append_byte(&builder, ' '))
+		}
+		switch tree.nodes[child].kind {
+		case .Element:
+			name := TAG_DESCRIPTIONS[tree.nodes[child].tag].name
+			assert(strings.builder_append_string(&builder, name != "" ? name : "?"))
+		case .Text:
+			assert(strings.builder_append_byte(&builder, '#'))
+		case .Comment:
+			assert(strings.builder_append_string(&builder, "!"))
+		case .Doctype:
+			assert(strings.builder_append_string(&builder, "doctype"))
+		case .Document:
+			assert(strings.builder_append_string(&builder, "document"))
+		}
+		child = tree.nodes[child].next_sibling
+	}
+	return strings.builder_to_string(&builder)
+}
+
+@(private = "file")
+first_text :: proc(tree: ^Dom_Tree, node: u32) -> string {
+	if node == NO_NODE {
+		return ""
+	}
+	child := tree.nodes[node].first_child
+	for child != NO_NODE {
+		if tree.nodes[child].kind == .Text {
+			return string(dom_node_text(tree, child))
+		}
+		child = tree.nodes[child].next_sibling
+	}
+	return ""
+}
+
+// The document gets its html, head and body even when the page names
+// none of them, and an element of the head goes into the head.
+@(test)
+the_implied_html_head_and_body :: proc(t: ^testing.T) {
+	parser_scratch_reset()
+	tree := test_tree_make()
+	defer test_tree_free(tree)
+	parse_text(tree, "")
+	testing.expect_value(t, child_tags(tree, 0), "html")
+	testing.expect_value(t, child_tags(tree, 1), "head body")
+	expect_tree_well_formed(t, tree)
+
+	parse_text(tree, "<!DOCTYPE html><title>T &amp; U</title><p>x")
+	testing.expect_value(t, child_tags(tree, 0), "doctype html")
+	testing.expect_value(t, string(dom_node_text(tree, 1)), "html")
+	html := first_element(tree, .Html)
+	testing.expect_value(t, child_tags(tree, html), "head body")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Head)), "title")
+	testing.expect_value(t, first_text(tree, first_element(tree, .Title)), "T & U")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Body)), "p")
+	expect_tree_well_formed(t, tree)
+
+	// A title after </head> still goes into the head.
+	parse_text(tree, "<html><head></head><title>late</title><body>b</body></html>")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Head)), "title")
+	testing.expect_value(t, count_elements(tree, .Body), 1)
+	// A second body and a second html are dropped.
+	parse_text(tree, "<body><body><html><p>x</p></body></html>")
+	testing.expect_value(t, count_elements(tree, .Body), 1)
+	testing.expect_value(t, count_elements(tree, .Html), 1)
+	expect_tree_well_formed(t, tree)
+}
+
+// <b><i>text</b>more</i>: the WHATWG closes i with b, then opens a copy of
+// i for the text after </b>.
+@(test)
+misnested_formatting_elements_are_reopened :: proc(t: ^testing.T) {
+	parser_scratch_reset()
+	tree := test_tree_make()
+	defer test_tree_free(tree)
+	parse_text(tree, "<b><i>text</b>more</i>")
+	body := first_element(tree, .Body)
+	testing.expect_value(t, child_tags(tree, body), "b i")
+	bold := first_element(tree, .B)
+	testing.expect_value(t, child_tags(tree, bold), "i")
+	inner := tree.nodes[bold].first_child
+	testing.expect_value(t, first_text(tree, inner), "text")
+	reopened := tree.nodes[bold].next_sibling
+	testing.expect_value(t, tree.nodes[reopened].tag, Html_Tag.I)
+	testing.expect_value(t, first_text(tree, reopened), "more")
+	expect_tree_well_formed(t, tree)
+}
+
+// <b>1<p>2</b>3</p>: the adoption agency moves the content of p after the
+// end of b into a copy of b inside p.
+@(test)
+adoption_agency_moves_the_furthest_block :: proc(t: ^testing.T) {
+	parser_scratch_reset()
+	tree := test_tree_make()
+	defer test_tree_free(tree)
+	parse_text(tree, "<b>1<p>2</b>3</p>")
+	body := first_element(tree, .Body)
+	testing.expect_value(t, child_tags(tree, body), "b p")
+	first_bold := first_element(tree, .B)
+	testing.expect_value(t, child_tags(tree, first_bold), "#")
+	paragraph := first_element(tree, .P)
+	testing.expect_value(t, tree.nodes[paragraph].parent, body)
+	testing.expect_value(t, child_tags(tree, paragraph), "b #")
+	testing.expect_value(t, first_text(tree, tree.nodes[paragraph].first_child), "2")
+	testing.expect_value(t, string(dom_node_text(tree, tree.nodes[paragraph].last_child)), "3")
+	expect_tree_well_formed(t, tree)
+
+	// An attribute of the formatting element goes with each copy.
+	parse_text(tree, "<a href=x>1<div>2</a>3</div>")
+	anchors := count_elements(tree, .A)
+	testing.expect_value(t, anchors, 2)
+	second := first_element(tree, .A, int(first_element(tree, .A)) + 1)
+	href, found := dom_node_attr(tree, second, "href")
+	testing.expect(t, found && string(href) == "x", "the copy of a keeps its href")
+	expect_tree_well_formed(t, tree)
+
+	// A new <a> closes an open one first.
+	parse_text(tree, "<a>1<a>2")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Body)), "a a")
+}
+
+// Pages that try to make the adoption agency and the reconstruction of
+// the formatting elements grow without bound: the tree stays in its pools
+// and well formed, and the work stays linear.
+@(test)
+hostile_formatting_stays_bounded :: proc(t: ^testing.T) {
+	tree := test_tree_make()
+	defer test_tree_free(tree)
+	backing, ok := os.memory_allocate(256 * 1024)
+	testing.expect(t, ok)
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+	patterns := [?]string {
+		"<b><i><u><s><em><strong><code><small>x</b>",
+		"<a><p><b><div></a>x</b>",
+		"<b><b><b><b><b><b><b><b><b><b>x<p>y</b>z",
+		"<table><b><tr><td>x</b></table>y",
+		"<i><div><i><div><i><div>t</i></i></i>",
+	}
+	for pattern in patterns {
+		memory.arena_clear(&arena)
+		page := repeat_into_arena(&arena, pattern, 16 * 1024 / len(pattern))
+		parse_text(tree, page)
+		testing.expect(t, int(tree.node_count) <= len(tree.nodes), "nodes bounded")
+		expect_tree_well_formed(t, tree)
+	}
+	// Noah's Ark: the list keeps at most 3 alike copies, so 10 nested <b>
+	// that a block closes are opened again 3 times, not 10.
+	parse_text(tree, "<p><b><b><b><b><b><b><b><b><b><b>x</p>y")
+	testing.expect_value(t, count_elements(tree, .B), 13)
+	expect_tree_well_formed(t, tree)
+}
+
+// 2000 nested <div>: the open elements stop at 64, the pool at 512 nodes,
+// the tree says that it is cut, and the layout and the paint stay valid.
+@(test)
+deep_nesting_2000_divs_is_bounded :: proc(t: ^testing.T) {
+	tree := test_tree_make()
+	sheet := test_sheet_make()
+	layout := test_layout_make()
+	defer test_tree_free(tree)
+	defer test_sheet_free(sheet)
+	defer test_layout_free(layout)
+	backing, ok := os.memory_allocate(2 << 20)
+	testing.expect(t, ok)
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+	builder := strings.builder_make(&arena)
+	for _ in 0 ..< 2000 {
+		assert(strings.builder_append_string(&builder, "<div>"))
+	}
+	assert(strings.builder_append_string(&builder, "leaf"))
+	for _ in 0 ..< 2000 {
+		assert(strings.builder_append_string(&builder, "</div>"))
+	}
+	parse_text(tree, strings.builder_to_string(&builder))
+	testing.expect(t, tree.truncated, "a page past the depth says that it is cut")
+	testing.expect(t, tree.max_depth_reached <= MAX_DOM_DEPTH, "depth bounded")
+	testing.expect(t, int(tree.node_count) <= len(tree.nodes), "nodes bounded")
+	expect_tree_well_formed(t, tree)
+	// The leaf text is still in the tree, under the deepest open div.
+	leaf_found := false
+	for index in 0 ..< int(tree.node_count) {
+		if tree.nodes[index].kind == .Text && string(dom_node_text(tree, u32(index))) == "leaf" {
+			leaf_found = true
+		}
+	}
+	testing.expect(t, leaf_found, "the text of the deepest element is kept")
+	compute_layout(tree, sheet, 800, 600, layout)
+	records, rec_ok := memory.arena_allocate_slice(&arena, draw_record.Draw_Record, 2048)
+	text, txt_ok := memory.arena_allocate_bytes(&arena, 1 << 20, 8)
+	testing.expect(t, rec_ok && txt_ok)
+	record_count, _ := emit_draw_records(tree, layout, records, text)
+	for record in records[:record_count] {
+		_, problem := draw_record.read(record)
+		testing.expect_value(t, problem, draw_record.Problem.None)
+	}
+}
+
+// A table with no tbody, an implied row, a cell closed by the next one,
+// and text inside the table that it cannot hold: the text goes before the
+// table (foster parenting).
+@(test)
+broken_tables_are_repaired :: proc(t: ^testing.T) {
+	parser_scratch_reset()
+	tree := test_tree_make()
+	defer test_tree_free(tree)
+	parse_text(tree, "<table><tr><td>a<td>b</tr>stray<tr><td>c</table>after")
+	body := first_element(tree, .Body)
+	testing.expect_value(t, child_tags(tree, body), "# table #")
+	testing.expect_value(t, first_text(tree, body), "stray")
+	table := first_element(tree, .Table)
+	testing.expect_value(t, child_tags(tree, table), "tbody")
+	body_rows := first_element(tree, .Tbody)
+	testing.expect_value(t, child_tags(tree, body_rows), "tr tr")
+	first_row := first_element(tree, .Tr)
+	testing.expect_value(t, child_tags(tree, first_row), "td td")
+	testing.expect_value(t, string(dom_node_text(tree, tree.nodes[body].last_child)), "after")
+	expect_tree_well_formed(t, tree)
+
+	// A cell with no row and no row group.
+	parse_text(tree, "<table><td>x</table>")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Table)), "tbody")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Tbody)), "tr")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Tr)), "td")
+	// Parts of a table outside a table are dropped, their text kept.
+	parse_text(tree, "<td>a</td><tr><th>b")
+	testing.expect_value(t, count_elements(tree, .Td) + count_elements(tree, .Tr) + count_elements(tree, .Th), 0)
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Body)), "#")
+	// A <div> inside a table but outside a cell goes before the table.
+	parse_text(tree, "<table><tr><div>moved</div><td>kept</td></tr></table>")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Body)), "div table")
+	// A second <table> in a table closes the first.
+	parse_text(tree, "<table><tr><td>1<table><tr><td>2</table></table>")
+	expect_tree_well_formed(t, tree)
+	testing.expect_value(t, count_elements(tree, .Table), 2)
+	// A nested table inside a cell, a caption, a row group of each kind.
+	parse_text(tree, "<table><caption>c</caption><thead><tr><th>h</thead><tbody><tr><td><table><tr><td>in</table></td></tr></tbody><tfoot><tr><td>f</tfoot></table>")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Table)), "caption thead tbody tfoot")
+	expect_tree_well_formed(t, tree)
+	// A table left open at the end of the page.
+	parse_text(tree, "<table><tr><td>open")
+	expect_tree_well_formed(t, tree)
+	testing.expect_value(t, first_text(tree, first_element(tree, .Td)), "open")
+}
+
+// Lists and definition lists close their items; a block closes an open p.
+@(test)
+implied_ends_of_lists_and_paragraphs :: proc(t: ^testing.T) {
+	parser_scratch_reset()
+	tree := test_tree_make()
+	defer test_tree_free(tree)
+	parse_text(tree, "<ul><li>a<li>b<ol><li>c<li>d</ol></ul>")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Ul)), "li li")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Ol)), "li li")
+	parse_text(tree, "<dl><dt>t<dd>d<dt>t2<dd>d2</dl>")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Dl)), "dt dd dt dd")
+	parse_text(tree, "<p>a<div>b</div><p>c<h1>d</h1><p>e<table></table>")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Body)), "p div p h1 p table")
+	parse_text(tree, "<h1>a<h2>b")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Body)), "h1 h2")
+	// A form inside a form is dropped.
+	parse_text(tree, "<form><form><input name=a></form>")
+	testing.expect_value(t, count_elements(tree, .Form), 1)
+	// A lone end tag closes nothing past a special element.
+	parse_text(tree, "<span><div>x</span>y</div>")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Div)), "#")
+	testing.expect_value(t, first_text(tree, first_element(tree, .Div)), "xy")
+	expect_tree_well_formed(t, tree)
+}
+
+// The void elements never hold a child, with or without a slash.
+@(test)
+void_elements_hold_nothing :: proc(t: ^testing.T) {
+	tree := test_tree_make()
+	defer test_tree_free(tree)
+	parse_text(tree, "<p>a<br>b<hr>c<img src=x>d<input value=v>e<meta charset=utf-8><link rel=x><br/></br>")
+	for tag in ([?]Html_Tag{.Br, .Hr, .Img, .Input, .Meta, .Link}) {
+		node := first_element(tree, tag)
+		testing.expect(t, node != NO_NODE, "void tag missing")
+		if node != NO_NODE {
+			testing.expect_value(t, tree.nodes[node].first_child, NO_NODE)
+		}
+	}
+	// </br> is read as <br>.
+	testing.expect_value(t, count_elements(tree, .Br), 3)
+	expect_tree_well_formed(t, tree)
+}
+
+// Character references: numeric ones replace 0, surrogates and values
+// past U+10FFFF with U+FFFD, read 0x80 to 0x9F as windows-1252, and take
+// no semicolon; a legacy named one takes no semicolon in text, and stays
+// as written in an attribute when a letter or '=' follows.
+@(test)
+character_references_after_the_whatwg :: proc(t: ^testing.T) {
+	parser_scratch_reset()
+	tree := test_tree_make()
+	defer test_tree_free(tree)
+	Case :: struct {
+		source, decoded: string,
+	}
+	cases := [?]Case {
+		{"&#0;", "\xEF\xBF\xBD"},
+		{"&#x110000;", "\xEF\xBF\xBD"},
+		{"&#xD800;", "\xEF\xBF\xBD"},
+		{"&#xDFFF;", "\xEF\xBF\xBD"},
+		{"&#99999999999999999999;", "\xEF\xBF\xBD"},
+		{"&#x10FFFF;", "\xF4\x8F\xBF\xBF"},
+		{"&#x1F600;", "\xF0\x9F\x98\x80"},
+		{"&#128;", "\xE2\x82\xAC"},
+		{"&#x81;", "\xC2\x81"},
+		{"&#65", "A"},
+		{"&#x41x", "Ax"},
+		{"&amp", "&"},
+		{"&ampx", "&x"},
+		{"&apos", "&apos"},
+		{"&apos;", "'"},
+		{"&AMP;&LT;", "&<"},
+		{"&copy=", "\xC2\xA9="},
+		{"&unknown;", "&unknown;"},
+		{"&#;&#x;&#xZZ;", "&#;&#x;&#xZZ;"},
+		{"a&b", "a&b"},
+		{"&", "&"},
+		{"x\x00y", "x\xEF\xBF\xBDy"},
+	}
+	for item in cases {
+		memory.arena_clear(&parser_scratch_arena)
+		b := strings.builder_make(&parser_scratch_arena)
+		assert(strings.builder_append_string(&b, "<p>"))
+		assert(strings.builder_append_string(&b, item.source))
+		assert(strings.builder_append_string(&b, "</p>"))
+		parse_text(tree, strings.builder_to_string(&b))
+		testing.expect(t, first_text(tree, first_element(tree, .P)) == item.decoded, "character reference decoded mismatch")
+	}
+	parse_text(tree, "<a href=\"?a=1&copy=2&amp;b=&lt;\" title='&copy x'>t</a>")
+	anchor := first_element(tree, .A)
+	href, _ := dom_node_attr(tree, anchor, "href")
+	testing.expect_value(t, string(href), "?a=1&copy=2&b=<")
+	title, _ := dom_node_attr(tree, anchor, "title")
+	testing.expect_value(t, string(title), "\xC2\xA9 x")
+}
+
+// Comments, doctypes, CDATA and processing instructions, well formed and
+// broken, become comments or a doctype; none becomes markup.
+@(test)
+comments_and_doctypes_malformed :: proc(t: ^testing.T) {
+	parser_scratch_reset()
+	tree := test_tree_make()
+	defer test_tree_free(tree)
+	Case :: struct {
+		source, comment: string,
+	}
+	cases := [?]Case {
+		{"<!--a-->", "a"},
+		{"<!-->", ""},
+		{"<!--->", ""},
+		{"<!--a--!>", "a"},
+		{"<!--a<b>c-->", "a<b>c"},
+		{"<!-- unterminated <p>", " unterminated <p>"},
+		{"<![CDATA[x<y]]>", "[CDATA[x<y]]"},
+		{"<?php echo 1 ?>", "?php echo 1 ?"},
+		{"</ space>", " space"},
+		{"<!bogus>", "bogus"},
+	}
+	for item in cases {
+		parse_text(tree, item.source)
+		found := false
+		for index in 0 ..< int(tree.node_count) {
+			if tree.nodes[index].kind == .Comment {
+				found = true
+				testing.expect(t, string(dom_node_text(tree, u32(index))) == item.comment, "comment text mismatch")
+			}
+		}
+		testing.expect(t, found, "comment not found")
+		testing.expect(t, count_elements(tree, .P) == 0, "comment made a p")
+		expect_tree_well_formed(t, tree)
+	}
+	parse_text(tree, "<!DOCTYPE>x")
+	testing.expect_value(t, tree.nodes[1].kind, Node_Kind.Doctype)
+	testing.expect_value(t, tree.nodes[1].text_len, u32(0))
+	parse_text(tree, "<!doctype HTML PUBLIC \"x\">")
+	testing.expect_value(t, string(dom_node_text(tree, 1)), "html")
+	// </> is dropped; a tag that the end of the page cuts is dropped.
+	parse_text(tree, "a</>b<div id=\"cut")
+	testing.expect_value(t, child_tags(tree, first_element(tree, .Body)), "#")
+	testing.expect_value(t, first_text(tree, first_element(tree, .Body)), "ab")
+	// A '<' that opens no tag is text.
+	parse_text(tree, "1 < 2 <3 <")
+	testing.expect_value(t, first_text(tree, first_element(tree, .Body)), "1 < 2 <3 <")
+}
+
+// The content of script and style is text with no references; the content
+// of title and textarea is text with references; neither holds a tag.
+@(test)
+text_only_elements :: proc(t: ^testing.T) {
+	tree := test_tree_make()
+	defer test_tree_free(tree)
+	parse_text(tree, "<script>a</scriptx>b<div>&amp;</script><style>p{}</STYLE ><textarea>\n<b>&lt;</textarea><title>x</title y>")
+	testing.expect_value(t, first_text(tree, first_element(tree, .Script)), "a</scriptx>b<div>&amp;")
+	testing.expect_value(t, first_text(tree, first_element(tree, .Style)), "p{}")
+	testing.expect_value(t, first_text(tree, first_element(tree, .Textarea)), "<b><")
+	testing.expect_value(t, first_text(tree, first_element(tree, .Title)), "x")
+	testing.expect_value(t, count_elements(tree, .Div) + count_elements(tree, .B), 0)
+	// A self-closing script still reads its content as text.
+	parse_text(tree, "<script/>x<p>y</script>")
+	testing.expect_value(t, count_elements(tree, .P), 0)
+	// An unterminated script holds the rest of the page.
+	parse_text(tree, "<script>never closed <p>")
+	testing.expect_value(t, first_text(tree, first_element(tree, .Script)), "never closed <p>")
+	// A newline right after <pre> is not part of its text.
+	parse_text(tree, "<pre>\nline</pre>")
+	testing.expect_value(t, first_text(tree, first_element(tree, .Pre)), "line")
+}
+
+// Attributes: names in lower case, the first of two with the same name
+// kept, values in quotes, with no quotes, and with none.
+@(test)
+attributes_after_the_whatwg :: proc(t: ^testing.T) {
+	parser_scratch_reset()
+	tree := test_tree_make()
+	defer test_tree_free(tree)
+	parse_text(tree, "<div ID=a id=b Class='x y' data-flag title=\"q'\" lang=en/>")
+	div := first_element(tree, .Div)
+	id, _ := dom_node_attr(tree, div, "id")
+	testing.expect_value(t, string(id), "a")
+	testing.expect_value(t, tree.nodes[div].attr_count, u32(5))
+	flag, has_flag := dom_node_attr(tree, div, "data-flag")
+	testing.expect(t, has_flag && len(flag) == 0, "an attribute with no value")
+	lang, _ := dom_node_attr(tree, div, "lang")
+	testing.expect_value(t, string(lang), "en/")
+	testing.expect(t, dom_node_has_class(tree, div, transmute([]u8)string("y")), "class y")
+	// The attributes past the capacity of a tag are dropped and counted as a cut.
+	many := strings.builder_make(&parser_scratch_arena)
+	assert(strings.builder_append_string(&many, "<p"))
+	for index in 0 ..< TOKEN_ATTRIBUTE_CAPACITY + 1 {
+		assert(strings.builder_append_string(&many, " a"))
+		assert(strings.builder_append_int(&many, i64(index)))
+	}
+	assert(strings.builder_append_string(&many, ">x"))
+	parse_text(tree, strings.builder_to_string(&many))
+	testing.expect_value(t, tree.nodes[first_element(tree, .P)].attr_count, u32(TOKEN_ATTRIBUTE_CAPACITY))
+	testing.expect(t, tree.truncated, "dropped attributes mark the tree as cut")
+}
+
+// The memory of a tree that cannot grow, at its bounds: one more node or
+// byte is dropped, the tree says so, and nothing past its memory is
+// written. A memory with no room for the order keeps the document node.
+@(test)
+pools_at_their_bounds :: proc(t: ^testing.T) {
+	parser_scratch_reset()
+	NODES :: 64
+	TEXT :: 1024
+	nodes: [NODES]Dom_Node
+	attrs: [16]Dom_Attr
+	text_pool: [TEXT]u8
+	order: [2 * NODES + 2]u32
+	tree: Dom_Tree
+	tree = {nodes = nodes[:], attrs = attrs[:], text_pool = text_pool[:], order = order[:]}
+	page := repeat_into_arena(&parser_scratch_arena, "<b>x</b>", NODES)
+	parse_text(&tree, page)
+	testing.expect_value(t, int(tree.node_count), NODES)
+	testing.expect(t, tree.truncated, "the node pool is full")
+	expect_tree_well_formed(t, &tree)
+	long_text := repeat_into_arena(&parser_scratch_arena, "&#x1F600;", TEXT / 4 + 8)
+	parse_text(&tree, long_text)
+	testing.expect(t, tree.truncated, "the text pool is full")
+	testing.expect(t, tree.text_len <= TEXT, "text bounded")
+	// No character is cut in two at the end of the pool.
+	testing.expect_value(t, tree.text_len % 4, u32(0))
+	tree.order = order[:2 * NODES - 1]
+	parse_text(&tree, page)
+	testing.expect(t, tree.truncated && tree.node_count == 1, "no room for the order: the document node alone")
+	expect_tree_well_formed(t, &tree)
+}
+
+// A memory that grows takes a page past each fixed count of before: 40 000
+// elements and their texts, 80 003 nodes, past the 16 bits of the indexes of before,
+// and 2 MB of text, past 1 MiB.
+@(test)
+a_tree_grows_with_its_page :: proc(t: ^testing.T) {
+	tree := test_tree_make()
+	defer test_tree_free(tree)
+	backing, ok := os.memory_allocate(4 << 20)
+	testing.expect(t, ok)
+	defer _ = os.memory_free(backing)
+	arena := memory.arena_make(backing)
+	ELEMENTS :: 40_000
+	page := repeat_into_arena(&arena, "<b>xy</b>", ELEMENTS)
+	parse_text(tree, page)
+	testing.expect(t, !tree.truncated, "nothing is cut")
+	testing.expect(t, int(tree.node_count) > int(max(u16)), "past the indexes of 16 bits")
+	testing.expect_value(t, count_elements(tree, .B), ELEMENTS)
+	expect_tree_well_formed(t, tree)
+	memory.arena_clear(&arena)
+	long_text := repeat_into_arena(&arena, "a", 2 << 20)
+	parse_text(tree, long_text)
+	testing.expect(t, !tree.truncated && tree.text_len >= 2 << 20, "2 MB of text")
+}
+
+run_html_parser_test :: proc() -> int {
+	state: testing.T
+	the_implied_html_head_and_body(&state)
+	misnested_formatting_elements_are_reopened(&state)
+	adoption_agency_moves_the_furthest_block(&state)
+	hostile_formatting_stays_bounded(&state)
+	deep_nesting_2000_divs_is_bounded(&state)
+	broken_tables_are_repaired(&state)
+	implied_ends_of_lists_and_paragraphs(&state)
+	void_elements_hold_nothing(&state)
+	character_references_after_the_whatwg(&state)
+	comments_and_doctypes_malformed(&state)
+	text_only_elements(&state)
+	attributes_after_the_whatwg(&state)
+	pools_at_their_bounds(&state)
+	a_tree_grows_with_its_page(&state)
+	return state.failed
+}

@@ -1,0 +1,48 @@
+#+build !freestanding
+#+build !modus
+module plans_recipes
+
+import _rt "base:runtime"
+import "formula:memory"
+import "formula:testing"
+
+// The memory of the plans of the tests: a plan of count entries with room
+// for capacity, and a difference with room for each item of two plans.
+
+TEST_PLAN_CAPACITY :: 64
+
+test_plan :: proc(principal: u64, count: u32, capacity := TEST_PLAN_CAPACITY) -> Plan_Spec {
+	bytes, _ := plan_bytes_for(max(int(count), capacity))
+	raw := _rt.heap_alloc(bytes)
+	buf := ([^]u8)(raw)[:bytes]
+	memory.bytes_zero(buf)
+	plan := plan_of_memory(principal, buf)
+	plan.entry_count = count
+	return plan
+}
+
+// test_plan_copy gives a plan with the entries of plan in memory of its own:
+// a change of the copy leaves plan as it was.
+test_plan_copy :: proc(plan: ^Plan_Spec) -> Plan_Spec {
+	copied := test_plan(plan.principal, 0, max(len(plan.entries), 1))
+	plan_copy(&copied, plan)
+	return copied
+}
+
+test_difference :: proc(capacity := 2 * TEST_PLAN_CAPACITY) -> Plan_Difference {
+	byte_len := size_of(Plan_Diff_Item) * capacity
+	raw := _rt.heap_alloc(byte_len)
+	memory.bytes_zero(([^]u8)(raw)[:byte_len])
+	return {changes = ([^]Plan_Diff_Item)(raw)[:capacity]}
+}
+
+run_plan_memory_test :: proc() -> int {
+	state: testing.T
+	plan := test_plan(1, 0)
+	testing.expect(&state, len(plan.entries) >= TEST_PLAN_CAPACITY)
+	copied := test_plan_copy(&plan)
+	testing.expect(&state, copied.principal == plan.principal && copied.entry_count == plan.entry_count)
+	diff := test_difference()
+	testing.expect(&state, len(diff.changes) == 2 * TEST_PLAN_CAPACITY)
+	return state.failed
+}

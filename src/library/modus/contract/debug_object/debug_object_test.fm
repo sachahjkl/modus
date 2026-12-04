@@ -1,0 +1,223 @@
+#+build !freestanding
+#+build !modus
+module debug_object
+
+import _rt "base:runtime"
+import "formula:testing"
+import "modus:contract/format_header"
+
+// The object of a small module: two procedures, one export with no
+// package, two files, and rows with a gap between the procedures.
+//   strings: "fault::three" (0, 12), "entry" (12, 5),
+//            "programs/fault/main.odin" (17, 24), "base:runtime/print.odin" (41, 23)
+@(private = "file")
+STRINGS :: "fault::threeentryprograms/fault/main.odinbase:runtime/print.odin"
+
+@(private = "file")
+alloc_bytes :: proc(n: int) -> []u8 {
+	if n <= 0 {
+		return nil
+	}
+	return ([^]u8)(_rt.heap_alloc(n))[:n]
+}
+
+@(private = "file")
+object_of :: proc(procedures: []Procedure, files: []File, lines: []Line) -> []u8 {
+	types: [1]Type // The type 0.
+	parts := Encode_Parts {
+		module_hash = {0 = 0xAB, 31 = 0xCD},
+		procedures  = procedures,
+		files       = files,
+		lines       = lines,
+		types       = types[:],
+		strings     = transmute([]u8)string(STRINGS),
+	}
+	bytes := alloc_bytes(int(encoded_size(parts)))
+	if !encode(parts, bytes) {
+		return nil
+	}
+	return bytes
+}
+
+@(private = "file")
+sample_object :: proc() -> []u8 {
+	procedures: [2]Procedure
+	procedures[0] = {start = 0x1470, size = 0x18, name_offset = 0, name_count = 12, package_count = 5}
+	procedures[1] = {start = 0x14d0, size = 0x73, name_offset = 12, name_count = 5}
+	files: [3]File
+	files[1] = {path_offset = 17, path_count = 24}
+	files[2] = {path_offset = 41, path_count = 23}
+	lines: [5]Line
+	lines[0] = {offset = 0x1470, place = row_place(1, 14)}
+	lines[1] = {offset = 0x1478, place = row_place(1, 15)}
+	lines[2] = {offset = 0x1488}
+	lines[3] = {offset = 0x14d0, place = row_place(2, 30)}
+	lines[4] = {offset = 0x1543}
+	return object_of(procedures[:], files[:], lines[:])
+}
+
+@(test)
+a_procedure_and_its_line_are_found_by_offset :: proc(t: ^testing.T) {
+	object := sample_object()
+	testing.expect_value(t, check(object), Fault.None)
+	place := place_of(object, 0x147B)
+	testing.expect_value(t, place.procedure, "fault::three")
+	testing.expect_value(t, place.procedure[:place.package_count], "fault")
+	testing.expect_value(t, place.offset_in_procedure, u64(0xB))
+	testing.expect_value(t, place.file, "programs/fault/main.odin")
+	testing.expect_value(t, place.line, u32(15))
+	// The first byte and the last byte of a procedure.
+	testing.expect_value(t, place_of(object, 0x1470).line, u32(14))
+	testing.expect_value(t, place_of(object, 0x1487).procedure, "fault::three")
+	export := place_of(object, 0x1500)
+	testing.expect_value(t, export.procedure, "entry")
+	testing.expect_value(t, export.package_count, 0)
+	testing.expect_value(t, export.file, "base:runtime/print.odin")
+	hash, valid := module_hash_of(object)
+	testing.expect(t, valid && hash[0] == 0xAB && hash[31] == 0xCD, "the object names its module")
+}
+
+@(test)
+an_offset_outside_each_procedure_has_no_name :: proc(t: ^testing.T) {
+	object := sample_object()
+	offsets := [?]u64{0, 0x146F, 0x1488, 0x14CF, 0x1543, 0xFFFF_FFFF, 1 << 40}
+	for offset in offsets {
+		place := place_of(object, offset)
+		testing.expect(t, place.procedure == "" && place.file == "", "offset outside procedures has no procedure and no line")
+	}
+}
+
+@(private = "file")
+Hostile_Case :: struct {
+	object: []u8,
+	fault:  Fault,
+}
+
+@(private = "file")
+changed_word :: proc(source: []u8, offset: int, value: u32) -> []u8 {
+	copy_of := alloc_bytes(len(source))
+	copy(copy_of, source)
+	(^u32)(rawptr(raw_data(copy_of[offset:])))^ = value
+	return copy_of
+}
+
+@(private = "file")
+with_bytes :: proc(source: []u8, offset: int, bytes: []u8) -> []u8 {
+	copy_of := alloc_bytes(len(source))
+	copy(copy_of, source)
+	copy(copy_of[offset:], bytes)
+	return copy_of
+}
+
+@(test)
+a_hostile_object_is_refused :: proc(t: ^testing.T) {
+	object := sample_object()
+	procedures_at := size_of(Header)
+	files_at := procedures_at + 2 * size_of(Procedure)
+	lines_at := files_at + 3 * size_of(File)
+	cases := [?]Hostile_Case {
+		{object[:size_of(Header) - 1], .Too_Small},
+		{object[:len(object) - 1], .Size_Differs},
+		{object[:0], .Too_Small},
+		{object[:format_header.HEADER_SIZE - 1], .Too_Small},
+		{changed_word(object, 0, 0x12345678), .Not_A_Debug_Object},
+		{changed_word(object, 4, 0), .Not_A_Debug_Object},
+		{changed_word(object, 8, format_header.identity(.Debug_Object).version + 1), .Version},
+		{changed_word(object, 8, 0), .Version},
+		{changed_word(object, 8, max(u32)), .Version},
+		{changed_word(object, 12, PROCEDURE_CAPACITY + 1), .Too_Many},
+		{changed_word(object, 12, 3), .Size_Differs}, // One more procedure than the bytes hold.
+		{changed_word(object, 60, TYPE_CAPACITY + 1), .Too_Many},
+		{changed_word(object, 60, 0), .Size_Differs}, // No type 0, with the bytes of one.
+		{changed_word(object, procedures_at + size_of(Procedure), 0x1480), .Procedure_Order}, // Starts inside the procedure before it.
+		{changed_word(object, procedures_at + 4, 0), .Procedure_Order}, // No byte.
+		{changed_word(object, procedures_at + 8, 60), .Procedure_Name}, // A name past the strings.
+		{changed_word(object, procedures_at + 12, 12 | 4 << 16), .Procedure_Package}, // "faul" then "t:".
+		{changed_word(object, files_at, 1), .File_Zero},
+		{changed_word(object, files_at + size_of(File) + 4, 200), .File_Path},
+		{changed_word(object, lines_at + size_of(Line), 0x1470), .Line_Order},
+		{changed_word(object, lines_at + 4, row_place(3, 14)), .Line_File}, // A file that the table does not have.
+		{changed_word(object, lines_at + size_of(Line) * 2 + 4, 7), .Line_File}, // A line with the file 0.
+		{changed_word(object, lines_at + size_of(Line) * 4 + 4, row_place(1, 0)), .Line_File}, // The last row with a file and the line 0.
+	}
+	for item in cases {
+		testing.expect_value(t, check(item.object), item.fault)
+		// A reader that did not check reads inside the object: no fault.
+		_ = place_of(item.object, 0x1478)
+	}
+	// The last row names a file, with a line: the line table has no end.
+	last := changed_word(object, lines_at + size_of(Line) * 4 + 4, row_place(1, 9))
+	testing.expect_value(t, check(last), Fault.Line_End)
+}
+
+@(test)
+an_empty_object_is_valid :: proc(t: ^testing.T) {
+	files: [1]File
+	object := object_of(nil, files[:], nil)
+	testing.expect_value(t, check(object), Fault.None)
+	testing.expect_value(t, place_of(object, 0x1000), Place{})
+}
+
+// A name or a path with a byte that is not a visible character of ASCII
+// would reach the log of the machine and the terminal of the host: a
+// carriage return or an escape sequence forges a line there.
+@(test)
+a_name_or_a_path_with_a_control_byte_is_refused :: proc(t: ^testing.T) {
+	object := sample_object()
+	strings_at := size_of(Header) + 2 * size_of(Procedure) + 3 * size_of(File) + 5 * size_of(Line) + size_of(Type)
+	b_cr := [1]u8{'\r'}
+	b_esc := [1]u8{0x1B}
+	b_del := [1]u8{0x7F}
+	b_sp := [1]u8{' '}
+	b_utf8 := [1]u8{0xC3}
+	b_lf := [1]u8{'\n'}
+	b_bel := [1]u8{0x07}
+	b_dot1 := [3]u8{'.', '.', '/'}
+	b_dot2 := [6]u8{'.', '.', '/', '.', '.', '/'}
+	cases := [?]Hostile_Case {
+		{with_bytes(object, strings_at + 3, b_cr[:]), .Procedure_Name}, // "fau\rt::three"
+		{with_bytes(object, strings_at + 12, b_esc[:]), .Procedure_Name}, // An escape at the start of "entry".
+		{with_bytes(object, strings_at + 13, b_del[:]), .Procedure_Name},
+		{with_bytes(object, strings_at + 14, b_sp[:]), .Procedure_Name},
+		{with_bytes(object, strings_at + 15, b_utf8[:]), .Procedure_Name}, // A byte of UTF-8.
+		{with_bytes(object, strings_at + 17 + 8, b_lf[:]), .File_Path},
+		{with_bytes(object, strings_at + 41 + 4, b_bel[:]), .File_Path},
+		{with_bytes(object, strings_at + 17, b_dot1[:]), .File_Path}, // "../grams/fault/main.odin"
+		{with_bytes(object, strings_at + 17 + 9, b_dot2[:]), .File_Path}, // "programs/../../main.odin"
+	}
+	for item in cases {
+		testing.expect_value(t, check(item.object), item.fault)
+	}
+	// The visible characters of the real names stay valid.
+	testing.expect(t, name_bytes_valid("module::record:proc\"contextless\"(file:[]u8,T:$module::Slot)->(value:module::Slot,ok:bool)"))
+	testing.expect(t, name_bytes_valid("__$equal$$struct{file_path:string,line:i32}"))
+	testing.expect(t, name_bytes_valid("sentence::[error.odin]::rights_text"))
+	testing.expect(t, !path_has_parent_part("programs/fault/main.odin") && !path_has_parent_part("a/..b/c") && path_has_parent_part(".."))
+}
+
+// Each case of the format header goes through the border of the format:
+// the version 0, one before, one after, the largest u32, another magic and
+// a header of 11 bytes are each refused; the good bytes read last.
+@(test)
+the_debug_object_refuses_each_header_case :: proc(t: ^testing.T) {
+	good := sample_object()
+	for header_case in format_header.Header_Case {
+		changed := alloc_bytes(len(good))
+		copy(changed, good)
+		changed = format_header.header_case_write(changed, .Debug_Object, header_case)
+		refused := check(changed) != .None
+		testing.expect(t, refused, "header case must be refused")
+	}
+	testing.expect_value(t, check(good), Fault.None)
+}
+
+run_debug_object_test :: proc() -> int {
+	state: testing.T
+	a_procedure_and_its_line_are_found_by_offset(&state)
+	an_offset_outside_each_procedure_has_no_name(&state)
+	a_hostile_object_is_refused(&state)
+	an_empty_object_is_valid(&state)
+	a_name_or_a_path_with_a_control_byte_is_refused(&state)
+	the_debug_object_refuses_each_header_case(&state)
+	return state.failed
+}
