@@ -1,0 +1,294 @@
+#+build !freestanding
+#+build !modus
+module vector_font
+
+import _rt "base:runtime"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "formula:testing"
+
+// The script fonts of the system (src/md/features/script_fonts.md), read
+// from SCRIPT_FONT_SOURCES: the development shell and the check of the
+// flake set it. A test fails when the variable or a file is missing.
+SCRIPT_FONT_SOURCES_VARIABLE :: "SCRIPT_FONT_SOURCES"
+
+script_font_bytes :: proc(t: ^testing.T, name: string) -> []u8 {
+	env_backing := ([^]u8)(_rt.heap_alloc(512 * 1024))[:512 * 1024]
+	defer _rt.heap_free(raw_data(env_backing))
+	env_arena := memory.arena_make(env_backing)
+	sources, found := os.environment_get(&env_arena, SCRIPT_FONT_SOURCES_VARIABLE)
+	testing.expect(t, found && sources != "", "SCRIPT_FONT_SOURCES is set: run the tests in the development shell or in the check of the flake")
+	if !found || sources == "" {
+		return nil
+	}
+	prefix_builder := strings.builder_make(&env_arena)
+	_ = strings.builder_append_string(&prefix_builder, name)
+	_ = strings.builder_append_byte(&prefix_builder, '=')
+	prefix := strings.builder_to_string(&prefix_builder)
+	items, split_ok := strings.split_byte(&env_arena, sources, ';')
+	testing.expect(t, split_ok, "SCRIPT_FONT_SOURCES splits cleanly")
+	for item in items {
+		if strings.has_prefix(item, prefix) {
+			path := item[len(prefix):]
+			size, size_ok := os.file_size(path)
+			testing.expect(t, size_ok && size > 0, "script font file size can be read")
+			if !size_ok || size <= 0 {
+				return nil
+			}
+			file_backing := ([^]u8)(_rt.heap_alloc(int(size)))[:int(size)]
+			file_arena := memory.arena_make(file_backing)
+			bytes, read_ok := os.read_entire_file(&file_arena, path)
+			testing.expect(t, read_ok, "script font file can be read")
+			if !read_ok {
+				_rt.heap_free(raw_data(file_backing))
+				return nil
+			}
+			return bytes
+		}
+	}
+	testing.expect(t, false, "SCRIPT_FONT_SOURCES names requested script font")
+	return nil
+}
+
+// script_font_open opens a script font file, the first face of a
+// collection.
+script_font_open :: proc(t: ^testing.T, bytes: []u8) -> (font: Font_File, ok: bool) {
+	face, face_problem := collection_face_offset(bytes, 0)
+	problem: Font_Problem
+	font, problem = font_open(bytes, face)
+	return font, testing.expect(t, face_problem == .None && problem == .None, "the font opens")
+}
+
+@(private = "file")
+outline_box :: proc(outline: ^Outline) -> (low_x, low_y, high_x, high_y: i32) {
+	low_x, low_y, high_x, high_y = max(i32), max(i32), min(i32), min(i32)
+	for point in outline.points[:outline.point_count] {
+		low_x, low_y = min(low_x, point.x), min(low_y, point.y)
+		high_x, high_y = max(high_x, point.x), max(high_y, point.y)
+	}
+	return
+}
+
+// A font of CFF outlines (Noto Sans Symbols 2) and one of CFF2 outlines in
+// a collection (Noto Sans CJK): the black square and the ideograph one have
+// closed contours inside the em of their font, as a glyph of glyf has; each
+// glyph of Noto Sans Symbols 2 and of Noto Sans CJK (65 535) reads with no
+// problem. Each cut of the table of Noto Sans Symbols 2 at a
+// place gives a problem or an outline, never a read past the table.
+@(test)
+the_outlines_of_cff_and_cff2 :: proc(t: ^testing.T) {
+	raw := _rt.heap_alloc(size_of(Render_Memory))
+	defer _rt.heap_free(raw)
+	memory.bytes_zero(([^]u8)(raw)[:size_of(Render_Memory)])
+	render_memory := (^Render_Memory)(raw)
+	outline := Outline{points = render_memory.points[:], contour_ends = render_memory.contours[:]}
+	Case :: struct {
+		name:           string,
+		character:      rune,
+		version:        int,
+		glyphs_to_read: int,
+	}
+	cases := [?]Case{{"noto_sans_symbols_2", 0x25A0, 1, max(int)}, {"noto_sans_cjk", 0x4E00, 2, max(int)}}
+	line_buf: [256]u8
+	for each in cases {
+		bytes := script_font_bytes(t, each.name)
+		defer if bytes != nil do _rt.heap_free(raw_data(bytes))
+		font, ok := script_font_open(t, bytes)
+		if !ok {
+			continue
+		}
+		testing.expect_value(t, font.cff.version, each.version)
+		glyph, problem := glyph_of(&font, each.character)
+		testing.expect(t, problem == .None && glyph > 0, "character has a glyph")
+		problem = glyph_outline(&font, glyph, &outline)
+		testing.expect_value(t, problem, Font_Problem.None)
+		testing.expect(t, outline.contour_count >= 1 && outline.point_count >= 4, "outline has contours and points")
+		low_x, low_y, high_x, high_y := outline_box(&outline)
+		units := i32(font.units_per_em)
+		testing.expect(t, low_x >= -units / 4 && high_x <= units + units / 4 && low_y >= -units / 2 && high_y <= units + units / 4 && high_x > low_x && high_y > low_y, "outline box fits em")
+		testing.expect(t, outline.advance > 0, "outline advance is positive")
+		failed := 0
+		for index in 0 ..< min(font.glyph_count, each.glyphs_to_read) {
+			glyph_problem := glyph_outline(&font, index, &outline)
+			if glyph_problem != .None {
+				if failed < 4 {
+					line_arena := memory.arena_make(line_buf[:])
+					args := [3]format.Value{format.value(each.name), format.value(index), format.value(int(glyph_problem))}
+					if line, fmt_ok := format.format_arena(&line_arena, "vector_font: {0}: the glyph {1}: {2}\n", args[:]); fmt_ok {
+						_ = os.write_standard_output(line)
+					}
+				}
+				failed += 1
+			}
+		}
+		testing.expect(t, failed == 0, "all glyphs read without problem")
+	}
+	// The cuts of a CFF font: a font cut inside its tables does not open,
+	// or opens and reads each glyph with a problem or an outline.
+	bytes := script_font_bytes(t, "noto_sans_symbols_2")
+	defer if bytes != nil do _rt.heap_free(raw_data(bytes))
+	font, ok := script_font_open(t, bytes)
+	if !ok {
+		return
+	}
+	cut := ([^]u8)(_rt.heap_alloc(len(bytes)))[:len(bytes)]
+	defer _rt.heap_free(raw_data(cut))
+	for length := font.cff.table.offset; length < len(bytes); length += 4099 {
+		copy(cut, bytes)
+		damaged := cut[:length]
+		opened, problem := font_open(damaged)
+		if problem != .None {
+			continue
+		}
+		for index in 0 ..< min(opened.glyph_count, 64) {
+			_ = glyph_outline(&opened, index, &outline)
+		}
+	}
+	// One changed byte at each of 64 places of the charstrings.
+	for place in 0 ..< 64 {
+		copy(cut, bytes)
+		at := font.cff.table.offset + (place * 7919) % font.cff.table.length
+		cut[at] ~= 0x5A
+		opened, problem := font_open(cut)
+		if problem != .None {
+			continue
+		}
+		for index in 0 ..< min(opened.glyph_count, 256) {
+			_ = glyph_outline(&opened, index, &outline)
+		}
+	}
+}
+
+// The character map of format 12: an emoji past U+FFFF has its glyph in
+// Noto Emoji, and a character past each group has none; the groups of a
+// built subtable that do not grow refuse the font.
+@(test)
+the_character_map_of_format_12 :: proc(t: ^testing.T) {
+	bytes := script_font_bytes(t, "noto_emoji")
+	defer if bytes != nil do _rt.heap_free(raw_data(bytes))
+	font, ok := script_font_open(t, bytes)
+	if !ok {
+		return
+	}
+	testing.expect(t, font.long_map.length > 0 && font.map_groups > 0)
+	for character in ([?]rune{0x1F600, 0x1F44D, 0x2764}) {
+		glyph, problem := glyph_of(&font, character)
+		testing.expect(t, problem == .None && glyph > 0, "emoji character has a glyph")
+	}
+	for character in ([?]rune{0x10FFFF, rune(-1), 0x110000}) {
+		_, problem := glyph_of(&font, character)
+		testing.expect(t, problem == .No_Glyph, "out-of-range character has no glyph")
+	}
+	// A subtable of two groups out of order, and one whose last passes
+	// U+10FFFF: each is refused.
+	table := [?]u8{0, 12, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0x50, 0, 0, 0, 0x60, 0, 0, 0, 1, 0, 0, 0, 0x40, 0, 0, 0, 0x45, 0, 0, 0, 2}
+	_, problem := long_map_groups_check(table[:])
+	testing.expect_value(t, problem, Font_Problem.Unknown_Format)
+	past := [?]u8{0, 12, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0x50, 0, 0x11, 0, 0, 0, 0, 0, 1}
+	_, problem = long_map_groups_check(past[:])
+	testing.expect_value(t, problem, Font_Problem.Unknown_Format)
+	short := [?]u8{0, 12, 0, 0, 0, 0, 0, 28, 0, 0, 0, 0, 0, 0, 0, 9}
+	_, problem = long_map_groups_check(short[:])
+	testing.expect_value(t, problem, Font_Problem.Too_Short)
+}
+
+@(private = "file")
+MEASURE :: #config(MEASURE, false)
+
+// The time to read the outlines of the glyphs of Noto Sans CJK (a CFF2
+// font of 65 535 glyphs and font dictionaries), with each glyph reading
+// its Private dictionary, then with the cache of the Private dictionaries.
+// Printed as a measure, never asserted; opt-in: -define:MEASURE=true.
+@(test)
+the_time_of_the_outlines_of_cff2 :: proc(t: ^testing.T) {
+	when !MEASURE {
+		return
+	}
+	raw := _rt.heap_alloc(size_of(Render_Memory))
+	defer _rt.heap_free(raw)
+	memory.bytes_zero(([^]u8)(raw)[:size_of(Render_Memory)])
+	render_memory := (^Render_Memory)(raw)
+	outline := Outline{points = render_memory.points[:], contour_ends = render_memory.contours[:]}
+	bytes := script_font_bytes(t, "noto_sans_cjk")
+	defer if bytes != nil do _rt.heap_free(raw_data(bytes))
+	font, ok := script_font_open(t, bytes)
+	if !ok {
+		return
+	}
+	GLYPHS :: 16384
+	cache: Cff_Private_Cache
+	line_buf: [256]u8
+	for pass in 0 ..< 2 {
+		if pass == 1 {
+			cff_private_cache_fill(&font, &cache)
+			testing.expect(t, font.cff.private_cache == &cache)
+		}
+		start := os.monotonic_nanoseconds()
+		for index in 0 ..< min(font.glyph_count, GLYPHS) {
+			_ = glyph_outline(&font, index, &outline)
+		}
+		elapsed := os.monotonic_nanoseconds() - start
+		line_arena := memory.arena_make(line_buf[:])
+		label := pass == 0 ? "each glyph reading its Private dictionary" : "the Private dictionaries cached"
+		args := [5]format.Value{format.value(GLYPHS), format.value(font.cff.font_dict_count), format.value(label), format.value(elapsed), format.value(elapsed / GLYPHS)}
+		if line, fmt_ok := format.format_arena(&line_arena, "vector_font: the outlines of {0} glyphs of Noto Sans CJK, {1} font dictionaries, {2}: {3} ns, {4} ns a glyph\n", args[:]); fmt_ok {
+			_ = os.write_standard_output(line)
+		}
+	}
+}
+
+// The cache of the Private dictionaries gives each glyph of Noto Sans CJK
+// and Noto Sans Symbols 2 the outline that the read of its own dictionary
+// gives.
+@(test)
+the_private_cache_gives_the_same_outlines :: proc(t: ^testing.T) {
+	raw_a := _rt.heap_alloc(size_of(Render_Memory))
+	defer _rt.heap_free(raw_a)
+	memory.bytes_zero(([^]u8)(raw_a)[:size_of(Render_Memory)])
+	render_memory := (^Render_Memory)(raw_a)
+	raw_b := _rt.heap_alloc(size_of(Render_Memory))
+	defer _rt.heap_free(raw_b)
+	memory.bytes_zero(([^]u8)(raw_b)[:size_of(Render_Memory)])
+	other := (^Render_Memory)(raw_b)
+	for name in ([2]string{"noto_sans_symbols_2", "noto_sans_cjk"}) {
+		bytes := script_font_bytes(t, name)
+		defer if bytes != nil do _rt.heap_free(raw_data(bytes))
+		plain, ok := script_font_open(t, bytes)
+		if !ok {
+			continue
+		}
+		cached := plain
+		cache: Cff_Private_Cache
+		cff_private_cache_fill(&cached, &cache)
+		testing.expect(t, cached.cff.private_cache != nil && cache.count == max(plain.cff.font_dict_count, 1), "private cache dictionary count mismatch")
+		differences := 0
+		for index := 0; index < plain.glyph_count; index += 7 {
+			a := Outline{points = render_memory.points[:], contour_ends = render_memory.contours[:]}
+			b := Outline{points = other.points[:], contour_ends = other.contours[:]}
+			problem_a := glyph_outline(&plain, index, &a)
+			problem_b := glyph_outline(&cached, index, &b)
+			if problem_a != problem_b || a.point_count != b.point_count || a.contour_count != b.contour_count || a.advance != b.advance {
+				differences += 1
+				continue
+			}
+			for point in 0 ..< a.point_count {
+				if a.points[point] != b.points[point] {
+					differences += 1
+					break
+				}
+			}
+		}
+		testing.expect(t, differences == 0, "private cache outlines must match uncached outlines")
+	}
+}
+
+run_script_fonts_test :: proc() -> int {
+	state: testing.T
+	the_outlines_of_cff_and_cff2(&state)
+	the_character_map_of_format_12(&state)
+	the_time_of_the_outlines_of_cff2(&state)
+	the_private_cache_gives_the_same_outlines(&state)
+	return state.failed
+}

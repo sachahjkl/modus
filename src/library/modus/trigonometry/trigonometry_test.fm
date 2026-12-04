@@ -1,0 +1,157 @@
+#+build !freestanding
+#+build !modus
+module trigonometry
+
+import "formula:math"
+import "formula:testing"
+
+@(private = "file")
+sign_bit_f64 :: proc "contextless" (value: f64) -> bool {
+	return (transmute(u64)value >> 63) != 0
+}
+
+@(private = "file")
+is_nan_f64 :: proc "contextless" (value: f64) -> bool {
+	return value != value
+}
+
+@(private = "file")
+pos_inf_f64 :: proc "contextless" () -> f64 {
+	return transmute(f64)u64(0x7FF0_0000_0000_0000)
+}
+
+@(private = "file")
+neg_inf_f64 :: proc "contextless" () -> f64 {
+	return transmute(f64)u64(0xFFF0_0000_0000_0000)
+}
+
+@(private = "file")
+max_f64 :: proc "contextless" () -> f64 {
+	return transmute(f64)u64(0x7FEF_FFFF_FFFF_FFFF)
+}
+
+@(private = "file")
+nan_f64 :: proc "contextless" () -> f64 {
+	return transmute(f64)u64(0x7FF8_0000_0000_0000)
+}
+
+// The angles that are exact in binary give exact results: 0, a quarter, a
+// half, three quarters and a whole turn, the same angles one turn later
+// and before, and -0.25, which is three quarters.
+@(test)
+whole_quarter_turns_are_exact :: proc(t: ^testing.T) {
+	Exact :: struct {
+		angle_turns: f64,
+		cosine:      f64,
+		sine:        f64,
+	}
+	cases := [?]Exact {
+		{0, 1, 0},
+		{0.25, 0, 1},
+		{0.5, -1, 0},
+		{0.75, 0, -1},
+		{1, 1, 0},
+		{-0.25, 0, -1},
+		{-0.5, -1, 0},
+		{-0.75, 0, 1},
+		{-1, 1, 0},
+		{1.25, 0, 1},
+		{2.5, -1, 0},
+		{-3.75, 0, 1},
+		{1e6 + 0.75, 0, -1},
+	}
+	for item in cases {
+		testing.expect(t, cosine(item.angle_turns) == item.cosine, "cosine of exact quarter turn mismatch")
+		testing.expect(t, sine(item.angle_turns) == item.sine, "sine of exact quarter turn mismatch")
+	}
+	// A right angle gives +0, not -0.
+	testing.expect(t, !sign_bit_f64(cosine(0.25)), "the cosine of a quarter turn is -0")
+	testing.expect(t, !sign_bit_f64(sine(0.5)), "the sine of a half turn is -0")
+}
+
+// An angle past one turn wraps: it has the value of its fraction of a
+// turn, at each count of whole turns and of each sign.
+@(test)
+an_angle_past_one_turn_wraps :: proc(t: ^testing.T) {
+	fractions := [?]f64{0.1, 0.125, 0.3, 0.6, 0.875, 0.999}
+	wholes := [?]f64{1, 2, 7, 1000, -1, -2, -1000}
+	for fraction in fractions {
+		for whole in wholes {
+			angle := whole + fraction
+			testing.expect(t, math.absolute(cosine(angle) - cosine(fraction)) < 1e-12, "cosine of wrapped angle mismatch")
+			testing.expect(t, math.absolute(sine(angle) - sine(fraction)) < 1e-12, "sine of wrapped angle mismatch")
+		}
+	}
+	testing.expect_value(t, fraction_of_turn(2.375), 0.375)
+	testing.expect_value(t, fraction_of_turn(-0.25), 0.75)
+	testing.expect_value(t, fraction_of_turn(-2.25), 0.75)
+	testing.expect_value(t, fraction_of_turn(0), 0.0)
+	// The largest whole numbers: each is a whole count of turns.
+	testing.expect_value(t, cosine(WHOLE_NUMBERS_FROM), 1.0)
+	testing.expect_value(t, cosine(max_f64()), 1.0)
+	testing.expect_value(t, sine(-max_f64()), 0.0)
+	// The f64 just under 2^52 holds a half: the direction of a half turn.
+	testing.expect_value(t, cosine(WHOLE_NUMBERS_FROM - 0.5), -1.0)
+	// A negative angle of less than 2^-53 turns rounds to the direction 0.
+	testing.expect_value(t, cosine(-1e-300), 1.0)
+	testing.expect(t, math.absolute(sine(-1e-300)) <= 1e-300, "the sine of -1e-300 turns is not near 0")
+}
+
+// An angle with no direction, infinite or NaN, gives a NaN, never a
+// number.
+@(test)
+an_angle_with_no_direction_gives_nan :: proc(t: ^testing.T) {
+	angles := [?]f64{pos_inf_f64(), neg_inf_f64(), nan_f64()}
+	for angle in angles {
+		testing.expect(t, is_nan_f64(cosine(angle)), "cosine of non-finite angle must be NaN")
+		testing.expect(t, is_nan_f64(sine(angle)), "sine of non-finite angle must be NaN")
+	}
+}
+
+// The precision against the radian form of the core library, and against
+// the series in radians that `tone` computed before. The radian form
+// rounds 2*pi * t, and that rounding grows with the angle: the bound is 4
+// units of the last place of an f64 near 1, times 1 + the angle in
+// radians.
+@(test)
+the_precision_matches_the_radian_form :: proc(t: ^testing.T) {
+	STEPS :: 200_000
+	BOUND :: 4 * 2.220446049250313e-16
+	worst_cosine, worst_sine, worst_identity: f64
+	for step in 0 ..= STEPS {
+		angle := -2.0 + 4.0 * f64(step) / f64(STEPS)
+		radians := angle * math.TAU
+		scale := 1.0 + math.absolute(radians)
+		ref_sine, ref_cosine := math.sine_cosine(math.Turns(angle))
+		worst_cosine = max(worst_cosine, math.absolute(cosine(angle) - ref_cosine) / scale)
+		worst_sine = max(worst_sine, math.absolute(sine(angle) - ref_sine) / scale)
+		worst_identity = max(worst_identity, math.absolute(cosine(angle) * cosine(angle) + sine(angle) * sine(angle) - 1.0))
+	}
+	testing.expect(t, worst_cosine <= BOUND, "cosine differs too much from the radian form")
+	testing.expect(t, worst_sine <= BOUND, "sine differs too much from the radian form")
+	testing.expect(t, worst_identity <= BOUND, "sine^2 + cosine^2 differs too much from 1")
+
+	// The series of eight terms in radians that `tone` used, at the step
+	// of its tone: 440 Hz at 48 000 frames in one second.
+	radian_series :: proc(angle_radians: f64) -> (sum: f64) {
+		term := 1.0
+		for order in 0 ..< 8 {
+			sum += term
+			n := f64(2 * order)
+			term *= -angle_radians * angle_radians / ((n + 1.0) * (n + 2.0))
+		}
+		return sum
+	}
+	step_turns := 440.0 / 48000.0
+	old := radian_series(2.0 * 3.141592653589793 * step_turns)
+	testing.expect(t, math.absolute(cosine(step_turns) - old) <= BOUND, "the step of the tone differs from the radian series")
+}
+
+run_trigonometry_test :: proc() -> int {
+	state: testing.T
+	whole_quarter_turns_are_exact(&state)
+	an_angle_past_one_turn_wraps(&state)
+	an_angle_with_no_direction_gives_nan(&state)
+	the_precision_matches_the_radian_form(&state)
+	return state.failed
+}

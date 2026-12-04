@@ -1,0 +1,187 @@
+#+build !freestanding
+#+build !modus
+module vector_font
+
+import _rt "base:runtime"
+import "formula:collections"
+import "formula:memory"
+import "formula:testing"
+
+@(private = "file")
+b612_file := #load("../../../../resources/fonts/b612.ttf")
+
+// One segment of a cmap of format 4 that a test writes: its first and last
+// code, and a delta that maps its first code to the glyph 1: a delta adds
+// one constant, so each next code of the segment takes the next glyph.
+@(private = "file")
+Test_Segment :: struct {
+	start, end: int,
+}
+
+@(private = "file")
+put_u16 :: proc(bytes: ^collections.Dynamic_Array(u8), value: int) {
+	_ = collections.array_append(bytes, u8(value >> 8 & 0xFF))
+	_ = collections.array_append(bytes, u8(value & 0xFF))
+}
+
+@(private = "file")
+put_u32 :: proc(bytes: ^collections.Dynamic_Array(u8), value: int) {
+	put_u16(bytes, value >> 16 & 0xFFFF)
+	put_u16(bytes, value & 0xFFFF)
+}
+
+@(private = "file")
+append_bytes :: proc(dst: ^collections.Dynamic_Array(u8), src: []u8) {
+	for b in src {
+		_ = collections.array_append(dst, b)
+	}
+}
+
+// character_map_of writes a table cmap with one subtable of format 4
+// (platform 3, encoding 1): the segments as given, each code mapped to the
+// glyph 1, with no range offset. doubled is the count of segments times 2
+// that the subtable states, and length the length that it states: a test
+// gives a wrong one.
+@(private = "file")
+character_map_of :: proc(arena: ^memory.Arena, segments: []Test_Segment, doubled, length: int) -> []u8 {
+	bytes := collections.array_make(arena, u8)
+	_ = collections.array_reserve(&bytes, 28 + 8 * len(segments))
+	put_u16(&bytes, 0) // The version.
+	put_u16(&bytes, 1) // One subtable.
+	put_u16(&bytes, 3)
+	put_u16(&bytes, 1)
+	put_u32(&bytes, 12)
+	put_u16(&bytes, 4) // The format.
+	put_u16(&bytes, length)
+	put_u16(&bytes, 0) // The language.
+	put_u16(&bytes, doubled)
+	put_u16(&bytes, 0)
+	put_u16(&bytes, 0)
+	put_u16(&bytes, 0)
+	for segment in segments {
+		put_u16(&bytes, segment.end)
+	}
+	put_u16(&bytes, 0) // The reserved word.
+	for segment in segments {
+		put_u16(&bytes, segment.start)
+	}
+	for segment in segments {
+		put_u16(&bytes, (1 - segment.start) & 0xFFFF)
+	}
+	for _ in segments {
+		put_u16(&bytes, 0)
+	}
+	return collections.array_slice(&bytes)
+}
+
+// font_with_character_map gives a copy of B612 whose directory names a new
+// table cmap, appended at its end on 4 bytes.
+@(private = "file")
+font_with_character_map :: proc(arena: ^memory.Arena, character_map: []u8) -> []u8 {
+	bytes := collections.array_make(arena, u8)
+	_ = collections.array_reserve(&bytes, len(b612_file) + len(character_map) + 4)
+	append_bytes(&bytes, b612_file)
+	for bytes.count % 4 != 0 {
+		_ = collections.array_append(&bytes, 0)
+	}
+	place := bytes.count
+	append_bytes(&bytes, character_map)
+	slice := collections.array_slice(&bytes)
+	count := read_u16(slice, 4) or_else 0
+	for index in 0 ..< count {
+		record := 12 + 16 * index
+		if string(slice[record:record + 4]) != "cmap" {
+			continue
+		}
+		for shift, at in ([4]uint{24, 16, 8, 0}) {
+			slice[record + 8 + at] = u8(place >> shift & 0xFF)
+			slice[record + 12 + at] = u8(len(character_map) >> shift & 0xFF)
+		}
+	}
+	return slice
+}
+
+// The segments of a cmap are checked once, at the open: two segments out
+// of order, two segments with one end, and an odd count are refused as an
+// unknown format; a count whose arrays pass the subtable is refused as too
+// short, with the largest count, 32 767 segments, in a subtable of the
+// largest length. One segment, and the largest count that a subtable holds,
+// 8 189 segments, open, and each code finds its segment by halves: the
+// first, the middle, the last, and none past the last; last.
+@(test)
+the_segments_of_a_character_map :: proc(t: ^testing.T) {
+	backing := ([^]u8)(_rt.heap_alloc(4 * 1024 * 1024))[:4 * 1024 * 1024]
+	defer _rt.heap_free(raw_data(backing))
+	arena := memory.arena_make(backing)
+
+	Refusal :: struct {
+		name:     string,
+		segments: []Test_Segment,
+		doubled:  int, // 0: the count of the segments.
+		problem:  Font_Problem,
+	}
+	unsorted := [3]Test_Segment{{10, 20}, {5, 8}, {0xFFFF, 0xFFFF}}
+	twice := [3]Test_Segment{{5, 8}, {8, 8}, {0xFFFF, 0xFFFF}}
+	one := [1]Test_Segment{{'A', 'Z'}}
+	refusals := [?]Refusal {
+		{"two segments out of order", unsorted[:], 0, .Unknown_Format},
+		{"two segments with one end", twice[:], 0, .Unknown_Format},
+		{"an odd count", one[:], 3, .Unknown_Format},
+		{"one segment past the subtable", one[:], 4, .Too_Short},
+		{"the largest count in the largest length", one[:], 0xFFFE, .Too_Short},
+	}
+	for refusal in refusals {
+		memory.arena_clear(&arena)
+		doubled := refusal.doubled != 0 ? refusal.doubled : 2 * len(refusal.segments)
+		character_map := character_map_of(&arena, refusal.segments, doubled, 16 + 8 * len(refusal.segments))
+		if refusal.doubled == 0xFFFE {
+			// The length field holds at most 0xFFFF: pad the subtable to it.
+			padded, ok_pad := memory.arena_allocate_slice(&arena, u8, 12 + 0xFFFF)
+			testing.expect(t, ok_pad)
+			copy(padded, character_map)
+			padded[12 + 2], padded[12 + 3] = 0xFF, 0xFF
+			character_map = padded
+		}
+		_, problem := font_open(font_with_character_map(&arena, character_map))
+		testing.expect(t, problem == refusal.problem, refusal.name)
+	}
+	// One segment: its codes, and a code on each side of it.
+	memory.arena_clear(&arena)
+	font, problem := font_open(font_with_character_map(&arena, character_map_of(&arena, one[:], 2, 16 + 8)))
+	testing.expect_value(t, problem, Font_Problem.None)
+	testing.expect_value(t, font.map_segments, 1)
+	for character in ([?]rune{'A', 'M', 'Z'}) {
+		glyph, found := glyph_of(&font, character)
+		expected := 1 + int(character - 'A')
+		testing.expect(t, found == .None && glyph == expected, "glyph in one segment mismatch")
+	}
+	for character in ([?]rune{'@', '[', 0, 0xFFFF}) {
+		_, found := glyph_of(&font, character)
+		testing.expect(t, found == .No_Glyph, "character outside one segment must give No_Glyph")
+	}
+	// The largest count that a subtable of the largest length holds.
+	memory.arena_clear(&arena)
+	LARGEST :: (0xFFFF - 16) / 8
+	many, ok_many := memory.arena_allocate_slice(&arena, Test_Segment, LARGEST)
+	testing.expect(t, ok_many)
+	for &segment, index in many {
+		segment = {2 * index + 1, 2 * index + 1}
+	}
+	font, problem = font_open(font_with_character_map(&arena, character_map_of(&arena, many, 2 * LARGEST, 16 + 8 * LARGEST)))
+	testing.expect_value(t, problem, Font_Problem.None)
+	testing.expect_value(t, font.map_segments, LARGEST)
+	for index in ([?]int{0, LARGEST / 2, LARGEST - 1}) {
+		glyph, found := glyph_of(&font, rune(2 * index + 1))
+		testing.expect(t, found == .None && glyph == 1, "segment lookup mismatch")
+		_, between := glyph_of(&font, rune(2 * index + 2))
+		testing.expect(t, between == .No_Glyph, "gap after segment must give No_Glyph")
+	}
+	_, past := glyph_of(&font, rune(2 * LARGEST + 1))
+	testing.expect_value(t, past, Font_Problem.No_Glyph)
+}
+
+run_character_map_test :: proc() -> int {
+	state: testing.T
+	the_segments_of_a_character_map(&state)
+	return state.failed
+}

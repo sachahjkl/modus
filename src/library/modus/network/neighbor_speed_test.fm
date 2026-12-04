@@ -1,0 +1,62 @@
+#+build !freestanding
+#+build !modus
+// The cost of the table of neighbors when it is full: a find of an address
+// that it does not hold, the worst find, and a learn that replaces the
+// oldest entry while requests wait for other addresses. It prints the least
+// time of one call over its batches, and checks no speed.
+module network
+
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "formula:testing"
+
+@(test)
+the_cost_of_a_full_table_of_neighbors :: proc(t: ^testing.T) {
+	BATCHES :: 7
+	CALLS :: 2000
+	BUSY :: 32
+	table: Neighbors
+	for index in 0 ..< ARP_CAPACITY {
+		neighbor_learn(&table, u32(0x0A00_0000 + index), {}, u64(index), true, nil)
+	}
+	busy: [BUSY]u32
+	for &item, index in busy {
+		item = u32(0x0A00_0000 + index)
+	}
+	find_least, learn_least := max(i64), max(i64)
+	now := u64(ARP_CAPACITY)
+	for _ in 0 ..< BATCHES {
+		start := os.monotonic_nanoseconds()
+		for call in 0 ..< CALLS {
+			_, found := neighbor_find(&table, u32(0x0B00_0000 + call))
+			testing.expect(t, !found)
+		}
+		find_least = min(find_least, (os.monotonic_nanoseconds() - start) / CALLS)
+		start = os.monotonic_nanoseconds()
+		for _ in 0 ..< CALLS {
+			now += 1
+			testing.expect_value(t, neighbor_learn(&table, u32(0x0C00_0000 + int(now)), {}, now, true, busy[:]), Learned.Replaced)
+		}
+		learn_least = min(learn_least, (os.monotonic_nanoseconds() - start) / CALLS)
+	}
+	buf: [256]u8
+	arena := memory.arena_make(buf[:])
+	builder := strings.builder_make(&arena)
+	strings.builder_append_string(&builder, "measure: a full table of ")
+	strings.builder_append_int(&builder, i64(ARP_CAPACITY))
+	strings.builder_append_string(&builder, " neighbors: a find that misses ")
+	strings.builder_append_int(&builder, find_least)
+	strings.builder_append_string(&builder, " ns, a learn that replaces with ")
+	strings.builder_append_int(&builder, i64(BUSY))
+	strings.builder_append_string(&builder, " requests that wait ")
+	strings.builder_append_int(&builder, learn_least)
+	strings.builder_append_string(&builder, " ns\n")
+	os.write_standard_output(strings.builder_to_string(&builder))
+}
+
+run_neighbor_speed_test :: proc() -> int {
+	state: testing.T
+	the_cost_of_a_full_table_of_neighbors(&state)
+	return state.failed
+}

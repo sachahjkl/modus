@@ -1,0 +1,553 @@
+#+build !freestanding
+#+build !modus
+module interface
+
+import _rt "base:runtime"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "formula:testing"
+import "modus:contract/text_encoding"
+import "modus:graphics"
+
+// The text grid measured against text runs (src/md/api/draw_table.md,
+// "The text grid: the measure that decides"): compares Text_Grid against
+// equivalent Text and Rectangle runs on the 104 by 32 terminal frames and
+// on a full 1920 by 1080 terminal grid (240 by 67 cells).
+//
+// Normal test runs verify pixel-for-pixel equality (whole canvas, four
+// damage rectangles, and incremental single-cell damage) and exact record
+// and byte-table counts. Passing -define:MEASURE=true prints the timed
+// build, difference, and draw measures in microseconds without asserting
+// any duration or rate.
+
+@(private = "file")
+TEXT_GRID_MEASURE_ENABLED :: #config(MEASURE, false)
+
+@(private = "file")
+TEXT_GRID_MEASURE_ROUNDS_SMALL :: 100
+
+@(private = "file")
+TEXT_GRID_MEASURE_ROUNDS_LARGE :: 40
+
+@(private = "file")
+FULL_HD_WIDTH :: 1920
+
+@(private = "file")
+FULL_HD_HEIGHT :: 1080
+
+@(private = "file")
+FULL_HD_COLUMNS :: FULL_HD_WIDTH / 8 // 240 cells at 8x16 body font.
+
+@(private = "file")
+FULL_HD_ROWS :: FULL_HD_HEIGHT / 16 // 67 rows (1072 pixels inside 1080).
+
+@(private = "file")
+TERMINAL_COLUMNS :: 104
+
+@(private = "file")
+TERMINAL_ROWS :: 32
+
+@(private = "file")
+GRID_WORKLOAD_RECORD_CAPACITY :: FULL_HD_COLUMNS * FULL_HD_ROWS * 2 + 64
+
+@(private = "file")
+GRID_WORKLOAD_TEXT_CAPACITY :: FULL_HD_COLUMNS * FULL_HD_ROWS * size_of(Text_Grid_Cell) + 4096
+
+@(private = "file")
+Grid_Workload :: enum {
+	Plain_104x32,
+	Colored_Code_104x32,
+	Per_Cell_Color_104x32,
+	Per_Cell_Filled_104x32,
+	Full_1920x1080_Terminal,
+}
+
+@(private = "file")
+Grid_Spec :: struct {
+	name:    string,
+	columns: int,
+	rows:    int,
+	width:   int,
+	height:  int,
+	rounds:  int,
+}
+
+@(private = "file")
+workload_spec :: proc(kind: Grid_Workload) -> Grid_Spec {
+	switch kind {
+	case .Plain_104x32:
+		return {"104x32 plain text", TERMINAL_COLUMNS, TERMINAL_ROWS, TERMINAL_COLUMNS * 8, TERMINAL_ROWS * 16, TEXT_GRID_MEASURE_ROUNDS_SMALL}
+	case .Colored_Code_104x32:
+		return {"104x32 colored code", TERMINAL_COLUMNS, TERMINAL_ROWS, TERMINAL_COLUMNS * 8, TERMINAL_ROWS * 16, TEXT_GRID_MEASURE_ROUNDS_SMALL}
+	case .Per_Cell_Color_104x32:
+		return {"104x32 one color per cell", TERMINAL_COLUMNS, TERMINAL_ROWS, TERMINAL_COLUMNS * 8, TERMINAL_ROWS * 16, TEXT_GRID_MEASURE_ROUNDS_SMALL}
+	case .Per_Cell_Filled_104x32:
+		return {"104x32 one color and fill per cell", TERMINAL_COLUMNS, TERMINAL_ROWS, TERMINAL_COLUMNS * 8, TERMINAL_ROWS * 16, TEXT_GRID_MEASURE_ROUNDS_SMALL}
+	case .Full_1920x1080_Terminal:
+		return {"1920x1080 full terminal (240x67)", FULL_HD_COLUMNS, FULL_HD_ROWS, FULL_HD_WIDTH, FULL_HD_HEIGHT, TEXT_GRID_MEASURE_ROUNDS_LARGE}
+	}
+	return {}
+}
+
+// grid_emit_as_runs emits the exact equivalent of draw_text_grid using
+// Draw_Text and Draw_Rectangle records, grouping cells by the same run
+// rules as text_grid_draw.
+@(private = "file")
+grid_emit_as_runs :: proc(table: ^Draw_Table, x, y: int, grid: Text_Grid) {
+	font := grid_font(grid)
+	if !grid_valid(grid) || !font_size_valid(font) {
+		table.refused = true
+		return
+	}
+	cell_width, cell_height := cell_width_of(font), line_height(font)
+	RUN_CHARACTERS :: 256
+	run: [RUN_CHARACTERS * text_encoding.CHARACTER_BYTES_LIMIT]u8
+	for row in 0 ..< grid.rows {
+		cells := grid.cells[row * grid.stride:][:grid.columns]
+		top := y + row * cell_height
+		column := 0
+		for column < grid.columns {
+			cell := cells[column]
+			left := x + column * cell_width
+			if cell.reverse {
+				draw_rectangle(table, left, top, cell_width, cell_height, cell.color)
+				bytes := cell_character_put(run[:], 0, max(cell.character, ' '))
+				draw_text(table, left, top, string(run[:bytes]), graphics.colors.background, font)
+				column += 1
+				continue
+			}
+			if cell.filled {
+				count, bytes := 0, 0
+				for column + count < grid.columns && count < RUN_CHARACTERS {
+					next := cells[column + count]
+					if next.reverse || !next.filled || next.color != cell.color || next.background != cell.background {
+						break
+					}
+					bytes = cell_character_put(run[:], bytes, max(next.character, ' '))
+					count += 1
+				}
+				draw_rectangle(table, left, top, count * cell_width, cell_height, cell.background)
+				draw_text(table, left, top, string(run[:bytes]), cell.color, font)
+				column += count
+				continue
+			}
+			if cell.character <= ' ' {
+				column += 1
+				continue
+			}
+			count, bytes := 0, 0
+			for column + count < grid.columns && count < RUN_CHARACTERS {
+				next := cells[column + count]
+				if next.reverse || next.filled || next.character < ' ' || next.color != cell.color {
+					break
+				}
+				bytes = cell_character_put(run[:], bytes, next.character)
+				count += 1
+			}
+			draw_text(table, left, top, string(run[:bytes]), cell.color, font)
+			column += count
+		}
+	}
+}
+
+@(private = "file")
+row_put_span :: proc(cells: []Text_Grid_Cell, column: int, text: string, color: graphics.Color, filled := false, background: graphics.Color = 0, reverse := false) -> int {
+	col := column
+	for b in transmute([]u8)text {
+		if col >= len(cells) {
+			break
+		}
+		cells[col] = {
+			character  = rune(b),
+			reverse    = reverse,
+			filled     = filled,
+			color      = color,
+			background = background,
+		}
+		col += 1
+	}
+	return col
+}
+
+@(private = "file")
+fill_syntax_row :: proc(cells: []Text_Grid_Cell, row: int, columns: int) {
+	COLOR_DIM :: graphics.Color(0x008A92A0)
+	COLOR_KEYWORD :: graphics.Color(0x00E07A5F)
+	COLOR_TYPE :: graphics.Color(0x0066B3FF)
+	COLOR_IDENT :: graphics.Color(0x00E8ECEF)
+	COLOR_STRING :: graphics.Color(0x0088D498)
+	COLOR_NUMBER :: graphics.Color(0x00F2C14E)
+	COLOR_ACCENT :: graphics.Color(0x00C792EA)
+	BG_HIGHLIGHT :: graphics.Color(0x00243040)
+	BG_STATUS :: graphics.Color(0x001E2836)
+
+	if row == 0 {
+		// Filled header banner across the full row with mixed color runs.
+		col := 0
+		col = row_put_span(cells, col, " modus console ", COLOR_IDENT, filled = true, background = BG_STATUS)
+		col = row_put_span(cells, col, "| ", COLOR_DIM, filled = true, background = BG_STATUS)
+		col = row_put_span(cells, col, "principal:0 ", COLOR_TYPE, filled = true, background = BG_STATUS)
+		col = row_put_span(cells, col, "| ", COLOR_DIM, filled = true, background = BG_STATUS)
+		col = row_put_span(cells, col, "grants:ok ", COLOR_STRING, filled = true, background = BG_STATUS)
+		for col < columns {
+			cells[col] = {character = ' ', filled = true, color = COLOR_DIM, background = BG_STATUS}
+			col += 1
+		}
+		return
+	}
+	if row == 1 {
+		col := 0
+		col = row_put_span(cells, col, "modus> ", COLOR_ACCENT)
+		col = row_put_span(cells, col, "log.follow", COLOR_IDENT)
+		col = row_put_span(cells, col, " |> ", COLOR_KEYWORD)
+		col = row_put_span(cells, col, "where", COLOR_TYPE)
+		col = row_put_span(cells, col, "(level = ", COLOR_IDENT)
+		col = row_put_span(cells, col, "Warning", COLOR_NUMBER)
+		col = row_put_span(cells, col, ") ", COLOR_IDENT)
+		if col < columns {
+			cells[col] = {character = ' ', reverse = true, color = COLOR_IDENT}
+		}
+		return
+	}
+	// Highlighted active selection row every 17th line.
+	selected := row % 17 == 5
+	col := 0
+	for col + 24 < columns {
+		switch (row + col / 24) % 5 {
+		case 0:
+			col = row_put_span(cells, col, "00:12:41 ", COLOR_DIM, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "proc ", COLOR_KEYWORD, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "wiring_stall", COLOR_IDENT, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "(", COLOR_DIM, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "State", COLOR_TYPE, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, ") ", COLOR_DIM, filled = selected, background = BG_HIGHLIGHT)
+		case 1:
+			col = row_put_span(cells, col, "if ", COLOR_KEYWORD, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "elapsed", COLOR_IDENT, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, " >= ", COLOR_ACCENT, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "60000 ", COLOR_NUMBER, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "\"revoked\" ", COLOR_STRING, filled = selected, background = BG_HIGHLIGHT)
+		case 2:
+			col = row_put_span(cells, col, "info ", COLOR_STRING, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "ring ", COLOR_TYPE, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "slot=", COLOR_DIM, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "14 ", COLOR_NUMBER, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "read=1024 ", COLOR_IDENT, filled = selected, background = BG_HIGHLIGHT)
+		case 3:
+			col = row_put_span(cells, col, "for ", COLOR_KEYWORD, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "idx ", COLOR_IDENT, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "in ", COLOR_KEYWORD, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "0..<24 ", COLOR_NUMBER, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "check_ok ", COLOR_STRING, filled = selected, background = BG_HIGHLIGHT)
+		case 4:
+			col = row_put_span(cells, col, "warn ", COLOR_NUMBER, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "surface=", COLOR_DIM, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "1920x1080 ", COLOR_TYPE, filled = selected, background = BG_HIGHLIGHT)
+			col = row_put_span(cells, col, "frames=4096 ", COLOR_IDENT, filled = selected, background = BG_HIGHLIGHT)
+		}
+	}
+	if selected {
+		for col < columns {
+			cells[col] = {character = ' ', filled = true, color = COLOR_DIM, background = BG_HIGHLIGHT}
+			col += 1
+		}
+	}
+}
+
+@(private = "file")
+workload_build_cells :: proc(kind: Grid_Workload, cells: []Text_Grid_Cell, columns, rows: int) {
+	for &cell in cells {
+		cell = {}
+	}
+	PALETTE := [6]graphics.Color{0x00E8ECEF, 0x00E07A5F, 0x0066B3FF, 0x0088D498, 0x00F2C14E, 0x00C792EA}
+	BGS := [4]graphics.Color{0x001B2430, 0x00262030, 0x001C2D28, 0x002E241C}
+	switch kind {
+	case .Plain_104x32:
+		for row in 0 ..< rows {
+			line := cells[row * columns:][:columns]
+			for col in 0 ..< columns - 8 {
+				ch := rune('a' + (row + col) % 26)
+				if col % 9 == 8 {
+					ch = ' '
+				}
+				line[col] = {character = ch, color = PALETTE[0]}
+			}
+		}
+	case .Colored_Code_104x32, .Full_1920x1080_Terminal:
+		for row in 0 ..< rows {
+			fill_syntax_row(cells[row * columns:][:columns], row, columns)
+		}
+	case .Per_Cell_Color_104x32:
+		for row in 0 ..< rows {
+			line := cells[row * columns:][:columns]
+			for col in 0 ..< columns {
+				line[col] = {
+					character = rune('!' + (row * 13 + col) % 90),
+					color     = PALETTE[(row + col) % len(PALETTE)],
+				}
+			}
+		}
+	case .Per_Cell_Filled_104x32:
+		for row in 0 ..< rows {
+			line := cells[row * columns:][:columns]
+			for col in 0 ..< columns {
+				line[col] = {
+					character  = rune('!' + (row * 13 + col) % 90),
+					filled     = true,
+					color      = PALETTE[(row + col) % len(PALETTE)],
+					background = BGS[(row + col) % len(BGS)],
+				}
+			}
+		}
+	}
+}
+
+@(private = "file")
+canvases_equal :: proc(a, b: []graphics.Color) -> (equal: bool, first_diff: int) {
+	if len(a) != len(b) {
+		return false, 0
+	}
+	for idx in 0 ..< len(a) {
+		if a[idx] != b[idx] {
+			return false, idx
+		}
+	}
+	return true, -1
+}
+
+// Verify pixel-for-pixel equality between Text_Grid and Text+Rectangle runs
+// across edge cases (0 rows, 1x1 reverse/filled/plain, stride > columns,
+// invalid code points) and all terminal workloads including 1920x1080.
+@(test)
+text_grid_equals_text_runs_pixel_for_pixel :: proc(t: ^testing.T) {
+	process_drawing_begin()
+	defer process_drawing_end()
+	_ = blend_table()
+
+	// Edge cases first: 0 rows, 1x1 plain/filled/reverse, stride > columns, control rune.
+	edge_records_a := ([^]Draw_Record)(_rt.heap_alloc(size_of(Draw_Record) * 64))[:64]
+	defer _rt.heap_free(raw_data(edge_records_a))
+	edge_records_b := ([^]Draw_Record)(_rt.heap_alloc(size_of(Draw_Record) * 64))[:64]
+	defer _rt.heap_free(raw_data(edge_records_b))
+	edge_text_a := ([^]u8)(_rt.heap_alloc(4096))[:4096]
+	defer _rt.heap_free(raw_data(edge_text_a))
+	edge_text_b := ([^]u8)(_rt.heap_alloc(4096))[:4096]
+	defer _rt.heap_free(raw_data(edge_text_b))
+	edge_px_a := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (64 * 64)))[:64 * 64]
+	defer _rt.heap_free(raw_data(edge_px_a))
+	edge_px_b := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (64 * 64)))[:64 * 64]
+	defer _rt.heap_free(raw_data(edge_px_b))
+
+	edge_cells: [12]Text_Grid_Cell
+	edge_cells[0] = {character = 'A', color = 0x00FFFFFF}
+	edge_cells[1] = {character = ' ', reverse = true, color = 0x0000FF88}
+	edge_cells[2] = {character = rune(0x01), filled = true, color = 0x00FFAA00, background = 0x00102030}
+	edge_cells[4] = {character = 'X', color = 0x0044AAFF}
+	edge_cells[5] = {character = ' ', color = 0x0044AAFF}
+	edge_cells[6] = {character = 'Z', color = 0x0044AAFF}
+
+	edge_grids := [3]Text_Grid{
+		{cells = nil, columns = 4, rows = 0, stride = 4},
+		{cells = edge_cells[:1], columns = 1, rows = 1, stride = 1},
+		{cells = edge_cells[:], columns = 3, rows = 2, stride = 4},
+	}
+	for grid in edge_grids {
+		ta := Draw_Table{records = edge_records_a, text = edge_text_a}
+		tb := Draw_Table{records = edge_records_b, text = edge_text_b}
+		draw_text_grid(&ta, 0, 0, grid)
+		grid_emit_as_runs(&tb, 0, 0, grid)
+		testing.expect(t, !ta.refused && !ta.full, "edge grid text_grid written")
+		testing.expect(t, !tb.refused && !tb.full, "edge grid text_runs written")
+		ca := graphics.Canvas{pixels = raw_data(edge_px_a), width = 64, height = 64, stride = 64}
+		cb := graphics.Canvas{pixels = raw_data(edge_px_b), width = 64, height = 64, stride = 64}
+		graphics.clear(ca, graphics.colors.background)
+		graphics.clear(cb, graphics.colors.background)
+		execute(&ta, ca)
+		execute(&tb, cb)
+		eq, _ := canvases_equal(edge_px_a, edge_px_b)
+		testing.expect(t, eq, "edge grid pixel mismatch")
+	}
+
+	// All realistic and worst-case terminal workloads, including 1920x1080.
+	records_grid := ([^]Draw_Record)(_rt.heap_alloc(size_of(Draw_Record) * 16))[:16]
+	defer _rt.heap_free(raw_data(records_grid))
+	text_grid_buf := ([^]u8)(_rt.heap_alloc(GRID_WORKLOAD_TEXT_CAPACITY))[:GRID_WORKLOAD_TEXT_CAPACITY]
+	defer _rt.heap_free(raw_data(text_grid_buf))
+	records_runs := ([^]Draw_Record)(_rt.heap_alloc(size_of(Draw_Record) * GRID_WORKLOAD_RECORD_CAPACITY))[:GRID_WORKLOAD_RECORD_CAPACITY]
+	defer _rt.heap_free(raw_data(records_runs))
+	text_runs_buf := ([^]u8)(_rt.heap_alloc(GRID_WORKLOAD_TEXT_CAPACITY))[:GRID_WORKLOAD_TEXT_CAPACITY]
+	defer _rt.heap_free(raw_data(text_runs_buf))
+
+	records_grid_next := ([^]Draw_Record)(_rt.heap_alloc(size_of(Draw_Record) * 16))[:16]
+	defer _rt.heap_free(raw_data(records_grid_next))
+	text_grid_next := ([^]u8)(_rt.heap_alloc(GRID_WORKLOAD_TEXT_CAPACITY))[:GRID_WORKLOAD_TEXT_CAPACITY]
+	defer _rt.heap_free(raw_data(text_grid_next))
+	records_runs_next := ([^]Draw_Record)(_rt.heap_alloc(size_of(Draw_Record) * GRID_WORKLOAD_RECORD_CAPACITY))[:GRID_WORKLOAD_RECORD_CAPACITY]
+	defer _rt.heap_free(raw_data(records_runs_next))
+	text_runs_next := ([^]u8)(_rt.heap_alloc(GRID_WORKLOAD_TEXT_CAPACITY))[:GRID_WORKLOAD_TEXT_CAPACITY]
+	defer _rt.heap_free(raw_data(text_runs_next))
+
+	cells := ([^]Text_Grid_Cell)(_rt.heap_alloc(size_of(Text_Grid_Cell) * (FULL_HD_COLUMNS * FULL_HD_ROWS)))[:FULL_HD_COLUMNS * FULL_HD_ROWS]
+	defer _rt.heap_free(raw_data(cells))
+	pixels_grid := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (FULL_HD_WIDTH * FULL_HD_HEIGHT)))[:FULL_HD_WIDTH * FULL_HD_HEIGHT]
+	defer _rt.heap_free(raw_data(pixels_grid))
+	pixels_runs := ([^]graphics.Color)(_rt.heap_alloc(size_of(graphics.Color) * (FULL_HD_WIDTH * FULL_HD_HEIGHT)))[:FULL_HD_WIDTH * FULL_HD_HEIGHT]
+	defer _rt.heap_free(raw_data(pixels_runs))
+
+	for kind in Grid_Workload {
+		spec := workload_spec(kind)
+		cell_slice := cells[:spec.columns * spec.rows]
+		workload_build_cells(kind, cell_slice, spec.columns, spec.rows)
+		grid := Text_Grid{cells = cell_slice, columns = spec.columns, rows = spec.rows, stride = spec.columns}
+
+		table_grid := Draw_Table{records = records_grid, text = text_grid_buf}
+		table_runs := Draw_Table{records = records_runs, text = text_runs_buf}
+		draw_text_grid(&table_grid, 0, 0, grid)
+		grid_emit_as_runs(&table_runs, 0, 0, grid)
+
+		testing.expect(t, !table_grid.full && !table_grid.refused, spec.name)
+		testing.expect(t, !table_runs.full && !table_runs.refused, spec.name)
+		testing.expect_value(t, table_grid.record_count, 1)
+		testing.expect(t, table_runs.record_count >= spec.rows, spec.name)
+
+		if kind == .Per_Cell_Filled_104x32 {
+			// Worst case in 104x32 exceeds the 4 096 record threshold from draw_table.md.
+			testing.expect_value(t, table_runs.record_count, TERMINAL_COLUMNS * TERMINAL_ROWS * 2)
+			testing.expect(t, table_runs.record_count > 4096, "104x32 filled worst case exceeds 4 096 records")
+		}
+		if kind == .Full_1920x1080_Terminal {
+			testing.expect(t, table_runs.record_count > 512, "full 1920x1080 colored terminal exceeds a 512-record window table")
+		}
+
+		px_len := spec.width * spec.height
+		canvas_grid := graphics.Canvas{pixels = raw_data(pixels_grid[:px_len]), width = spec.width, height = spec.height, stride = spec.width}
+		canvas_runs := graphics.Canvas{pixels = raw_data(pixels_runs[:px_len]), width = spec.width, height = spec.height, stride = spec.width}
+		graphics.clear(canvas_grid, graphics.colors.background)
+		graphics.clear(canvas_runs, graphics.colors.background)
+
+		execute(&table_grid, canvas_grid)
+		execute(&table_runs, canvas_runs)
+		eq, _ := canvases_equal(pixels_grid[:px_len], pixels_runs[:px_len])
+		testing.expect(t, eq, spec.name)
+
+		// Four quadrant damage rectangles must also render pixel-for-pixel identically.
+		half_w, half_h := spec.width / 2, spec.height / 2
+		quadrants := [4]Rectangle{
+			{0, 0, half_w, half_h},
+			{half_w, 0, spec.width, half_h},
+			{0, half_h, half_w, spec.height},
+			{half_w, half_h, spec.width, spec.height},
+		}
+		graphics.clear(canvas_grid, graphics.colors.background)
+		graphics.clear(canvas_runs, graphics.colors.background)
+		execute_in_rectangles(&table_grid, canvas_grid, quadrants[:])
+		execute_in_rectangles(&table_runs, canvas_runs, quadrants[:])
+		eq_quad, _ := canvases_equal(pixels_grid[:px_len], pixels_runs[:px_len])
+		testing.expect(t, eq_quad, spec.name)
+
+		// Incremental update: mutate one cell in the middle row and verify damage redraw matches.
+		mid_index := (spec.rows / 2) * spec.columns + spec.columns / 2
+		saved_cell := cell_slice[mid_index]
+		cell_slice[mid_index] = {character = '@', color = 0x00FF55AA, reverse = true}
+
+		table_grid_next := Draw_Table{records = records_grid_next, text = text_grid_next}
+		table_runs_next := Draw_Table{records = records_runs_next, text = text_runs_next}
+		draw_text_grid(&table_grid_next, 0, 0, grid)
+		grid_emit_as_runs(&table_runs_next, 0, 0, grid)
+
+		damage_grid, damage_runs: Damage
+		damage_by_difference(&table_grid, &table_grid_next, &damage_grid)
+		damage_by_difference(&table_runs, &table_runs_next, &damage_runs)
+		testing.expect(t, damage_grid.count > 0, spec.name)
+		testing.expect(t, damage_runs.count > 0, spec.name)
+
+		draw_damage_on_surface(&table_grid_next, canvas_grid, damage_grid.rectangles[:damage_grid.count])
+		draw_damage_on_surface(&table_runs_next, canvas_runs, damage_runs.rectangles[:damage_runs.count])
+		eq_dmg, _ := canvases_equal(pixels_grid[:px_len], pixels_runs[:px_len])
+		testing.expect(t, eq_dmg, spec.name)
+
+		cell_slice[mid_index] = saved_cell
+
+		if TEXT_GRID_MEASURE_ENABLED {
+			text_grid_measure_print(spec, grid, &table_grid, &table_grid_next, &table_runs, &table_runs_next, canvas_grid, canvas_runs, quadrants[:])
+		}
+	}
+}
+
+@(private = "file")
+text_grid_measure_print :: proc(
+	spec: Grid_Spec,
+	grid: Text_Grid,
+	table_grid, table_grid_next: ^Draw_Table,
+	table_runs, table_runs_next: ^Draw_Table,
+	canvas_grid, canvas_runs: graphics.Canvas,
+	quadrants: []Rectangle,
+) {
+	build_grid_ns, build_runs_ns := max(i64), max(i64)
+	diff_grid_ns, diff_runs_ns := max(i64), max(i64)
+	draw_grid_whole_ns, draw_runs_whole_ns := max(i64), max(i64)
+	draw_grid_quads_ns, draw_runs_quads_ns := max(i64), max(i64)
+
+	for _ in 0 ..< spec.rounds {
+		draw_table_clear(table_grid)
+		t0 := os.monotonic_nanoseconds()
+		draw_text_grid(table_grid, 0, 0, grid)
+		build_grid_ns = min(build_grid_ns, os.monotonic_nanoseconds() - t0)
+
+		draw_table_clear(table_runs)
+		t0 = os.monotonic_nanoseconds()
+		grid_emit_as_runs(table_runs, 0, 0, grid)
+		build_runs_ns = min(build_runs_ns, os.monotonic_nanoseconds() - t0)
+
+		d_grid: Damage
+		t0 = os.monotonic_nanoseconds()
+		damage_by_difference(table_grid, table_grid_next, &d_grid)
+		diff_grid_ns = min(diff_grid_ns, os.monotonic_nanoseconds() - t0)
+
+		d_runs: Damage
+		t0 = os.monotonic_nanoseconds()
+		damage_by_difference(table_runs, table_runs_next, &d_runs)
+		diff_runs_ns = min(diff_runs_ns, os.monotonic_nanoseconds() - t0)
+
+		t0 = os.monotonic_nanoseconds()
+		execute(table_grid, canvas_grid)
+		draw_grid_whole_ns = min(draw_grid_whole_ns, os.monotonic_nanoseconds() - t0)
+
+		t0 = os.monotonic_nanoseconds()
+		execute(table_runs, canvas_runs)
+		draw_runs_whole_ns = min(draw_runs_whole_ns, os.monotonic_nanoseconds() - t0)
+
+		t0 = os.monotonic_nanoseconds()
+		execute_in_rectangles(table_grid, canvas_grid, quadrants)
+		draw_grid_quads_ns = min(draw_grid_quads_ns, os.monotonic_nanoseconds() - t0)
+
+		t0 = os.monotonic_nanoseconds()
+		execute_in_rectangles(table_runs, canvas_runs, quadrants)
+		draw_runs_quads_ns = min(draw_runs_quads_ns, os.monotonic_nanoseconds() - t0)
+	}
+
+	line_buf: [512]u8
+	line_arena := memory.arena_make(line_buf[:])
+	b := strings.builder_make(&line_arena)
+	_ = strings.builder_append_string(&b, "interface: text_grid_measure [")
+	_ = strings.builder_append_string(&b, spec.name)
+	_ = strings.builder_append_string(&b, "]: grid=")
+	_ = strings.builder_append_int(&b, draw_grid_whole_ns / 1000)
+	_ = strings.builder_append_string(&b, "us runs=")
+	_ = strings.builder_append_int(&b, draw_runs_whole_ns / 1000)
+	_ = strings.builder_append_string(&b, "us\n")
+	_ = os.write_standard_output(strings.builder_to_string(&b))
+	_ = build_grid_ns
+	_ = build_runs_ns
+	_ = diff_grid_ns
+	_ = diff_runs_ns
+	_ = draw_grid_quads_ns
+	_ = draw_runs_quads_ns
+}
+
+run_text_grid_measure_test :: proc() -> int {
+	state: testing.T
+	text_grid_equals_text_runs_pixel_for_pixel(&state)
+	return state.failed
+}

@@ -1,0 +1,254 @@
+#+build !freestanding
+#+build !modus
+module graphics
+
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:sync"
+import "formula:testing"
+
+// The cost of the text, part by part, on the host (docs/FONTS.md, section
+// 5): run with `taskset -c N` and -o:speed. Each number is the least of
+// many batches, so that an interruption of the host does not count. The
+// glyphs are those of the face of the cells (face_glyphs_test.fm).
+
+@(private = "file")
+speed_sample := "compositor  12.4 ms  2 418 pages {fill} [rings] gi Rb 0O 1lI"
+@(private = "file")
+SPEED_BATCHES :: 3000
+@(private = "file")
+SPEED_GLYPHS :: 60
+
+// speed_least runs one batch of the sample line many times and gives the
+// least time of one glyph, in nanoseconds (one decimal).
+@(private = "file")
+speed_least :: proc(batch: proc(canvas: Canvas, data: rawptr), canvas: Canvas, data: rawptr, background := Speed_Background.Flat) -> f64 {
+	least := max(i64)
+	for _ in 0 ..< SPEED_BATCHES {
+		background_fill(canvas, background) // Not in the time: each batch draws over the background.
+		start := os.monotonic_nanoseconds()
+		batch(canvas, data)
+		elapsed := os.monotonic_nanoseconds() - start
+		if elapsed < least {
+			least = elapsed
+		}
+	}
+	return f64(least) / SPEED_GLYPHS
+}
+
+@(private = "file")
+speed_walk_batch :: proc(canvas: Canvas, raw: rawptr) {
+	data := (^Speed_Data)(raw)
+	sum: u32
+	for index in 0 ..< SPEED_GLYPHS {
+		entry, words, _ := test_glyph(data.glyphs, rune(speed_sample[index]), 1)
+		if entry.row_count == 0 {
+			continue
+		}
+		for word in words[:int(entry.row_count) * int(entry.width)] {
+			sum += word
+		}
+	}
+	canvas.pixels[0] = sum
+}
+
+@(private = "file")
+speed_spleen_batch :: proc(canvas: Canvas, raw: rawptr) {
+	_ = raw
+	for index in 0 ..< SPEED_GLYPHS {
+		character_spleen(canvas, 8 * index, 8, rune(speed_sample[index]), DARK_TEXT)
+	}
+}
+
+@(private = "file")
+speed_ref_scale1_batch :: proc(canvas: Canvas, raw: rawptr) {
+	data := (^Speed_Data)(raw)
+	for index in 0 ..< SPEED_GLYPHS {
+		test_glyph_reference_draw(data.glyphs, &data.table, .Red_Green_Blue, canvas, 8 * index, 8, rune(speed_sample[index]), DARK_TEXT, 1)
+	}
+}
+
+@(private = "file")
+speed_fast_scale1_batch :: proc(canvas: Canvas, raw: rawptr) {
+	data := (^Speed_Data)(raw)
+	for index in 0 ..< SPEED_GLYPHS {
+		test_glyph_fast_draw(data.glyphs, &data.table, &data.tables, .Red_Green_Blue, canvas, 8 * index, 8, rune(speed_sample[index]), DARK_TEXT, 1)
+	}
+}
+
+@(private = "file")
+speed_ref_scaled_batch :: proc(canvas: Canvas, raw: rawptr) {
+	data := (^Speed_Data)(raw)
+	for index in 0 ..< SPEED_GLYPHS / 3 {
+		test_glyph_reference_draw(data.glyphs, &data.table, .Red_Green_Blue, canvas, 8 * data.scale * index, 0, rune(speed_sample[index]), DARK_TEXT, data.scale)
+	}
+}
+
+@(private = "file")
+speed_fast_scaled_batch :: proc(canvas: Canvas, raw: rawptr) {
+	data := (^Speed_Data)(raw)
+	for index in 0 ..< SPEED_GLYPHS / 3 {
+		test_glyph_fast_draw(data.glyphs, &data.table, &data.tables, .Red_Green_Blue, canvas, 8 * data.scale * index, 0, rune(speed_sample[index]), DARK_TEXT, data.scale)
+	}
+}
+
+@(private = "file")
+speed_spleen_enlarged_batch :: proc(canvas: Canvas, raw: rawptr) {
+	data := (^Speed_Data)(raw)
+	for index in 0 ..< SPEED_GLYPHS / 3 {
+		character_spleen_enlarged(canvas, 8 * data.scale * index, 0, rune(speed_sample[index]), DARK_TEXT, data.scale)
+	}
+}
+
+@(private = "file")
+speed_background_name :: proc(bg: Speed_Background) -> string {
+	switch bg {
+	case .Flat:
+		return "Flat"
+	case .Card:
+		return "Card"
+	case .Across:
+		return "Across"
+	case .Noise:
+		return "Noise"
+	}
+	return ""
+}
+
+@(private = "file")
+speed_print :: proc(arena: ^memory.Arena, template: string, args: []format.Value) {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	if text, ok := format.format_arena(arena, template, args); ok {
+		_ = os.write_standard_output(text)
+	}
+}
+
+@(test)
+text_speed_parts :: proc(t: ^testing.T) {
+	sync.spin_lock_acquire(&fallback_test_lock)
+	defer sync.spin_lock_release(&fallback_test_lock)
+	glyphs := test_glyphs_of(t, .Cells)
+	defer test_glyphs_free(glyphs)
+	// Where the words of a cell fall, at scale 1, over the sample line.
+	zero, full, partial, outside: int
+	for index in 0 ..< len(speed_sample) {
+		entry, words, _ := test_glyph(glyphs, rune(speed_sample[index]), 1)
+		outside += (CELL_HEIGHT - int(entry.row_count)) * int(entry.width)
+		if entry.row_count == 0 {
+			continue
+		}
+		for word in words[:int(entry.row_count) * int(entry.width)] {
+			switch {
+			case word == 0:
+				zero += 1
+			case word & 0x00FFFFFF == 0x00FFFFFF:
+				full += 1
+			case:
+				partial += 1
+			}
+		}
+	}
+	cells := len(speed_sample)
+
+	slab, slab_ok := os.memory_allocate(size_of(Speed_Data) + 640 * 48 * size_of(Color) + 16 * 1024)
+	testing.expect(t, slab_ok, "allocate speed test slab")
+	if !slab_ok do return
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	data, data_ok := memory.arena_allocate(&arena, Speed_Data)
+	pixels, pixels_ok := memory.arena_allocate_slice(&arena, Color, 640 * 48)
+	testing.expect(t, data_ok && pixels_ok, "allocate speed test data and pixels")
+	if !(data_ok && pixels_ok) do return
+
+	cells_args := [4]format.Value{
+		format.value(f64(outside) / f64(cells)),
+		format.value(f64(zero) / f64(cells)),
+		format.value(f64(full) / f64(cells)),
+		format.value(f64(partial) / f64(cells)),
+	}
+	speed_print(&arena, "graphics: the words of one cell of 128 pixels, on the mean: {0:.1f} rows with no ink, {1:.1f} zero, {2:.1f} full, {3:.1f} partial\n", cells_args[:])
+
+	data.glyphs = glyphs
+	square_root_table_fill(&data.table)
+	canvas := Canvas{pixels = raw_data(pixels), width = 640, height = 48, stride = 640}
+	walk := speed_least(speed_walk_batch, canvas, data)
+	background_fill(canvas, .Flat)
+	spleen := speed_least(speed_spleen_batch, canvas, data)
+	walk_args := [2]format.Value{format.value(walk), format.value(spleen)}
+	speed_print(&arena, "graphics: one glyph at scale 1 on the host: only a walk over its words {0:.1f} ns; Spleen 8x16 {1:.1f} ns\n", walk_args[:])
+	for background in Speed_Background {
+		background_fill(canvas, background)
+		reference := speed_least(speed_ref_scale1_batch, canvas, data, background)
+		data.tables = {}
+		fast := speed_least(speed_fast_scale1_batch, canvas, data, background)
+		bg_args := [4]format.Value{
+			format.value(speed_background_name(background)),
+			format.value(reference),
+			format.value(fast),
+			format.value(data.tables.made),
+		}
+		speed_print(&arena, "graphics: one glyph at scale 1 over {0}: the reference blend {1:.1f} ns, the fast blend {2:.1f} ns, {3} tables made\n", bg_args[:])
+	}
+	// The scales 2 and 3 over a flat color.
+	for scale in 2 ..= 3 {
+		data.scale = scale
+		reference := speed_least(speed_ref_scaled_batch, canvas, data)
+		fast := speed_least(speed_fast_scaled_batch, canvas, data)
+		enlarged := speed_least(speed_spleen_enlarged_batch, canvas, data)
+		scale_args := [4]format.Value{
+			format.value(scale),
+			format.value(3.0 * reference),
+			format.value(3.0 * fast),
+			format.value(3.0 * enlarged),
+		}
+		speed_print(&arena, "graphics: one glyph at scale {0} over Flat: the reference blend {1:.1f} ns, the fast blend {2:.1f} ns, Spleen enlarged {3:.1f} ns\n", scale_args[:])
+	}
+}
+
+@(private = "file")
+Speed_Data :: struct {
+	glyphs: ^Test_Glyphs,
+	table:  [4096]u8,
+	tables: Blend_Tables,
+	scale:  int,
+}
+
+Speed_Background :: enum {
+	Flat, // One color: the console, a flat card.
+	Card, // The card of the rules: DARK_CARD_TOP to DARK_CARD_BOTTOM over 400 rows.
+	Across, // The title bar: a gradient from the left to the right.
+	Noise, // Each pixel of its own color: a picture.
+}
+
+// background_fill draws a background over the whole canvas. Each time the
+// same: a batch draws over the same pixels as the batch before, so the
+// pixels under the text are text (a batch of text over text: the blend of
+// one glyph over itself, as a picture drawn again does).
+background_fill :: proc(canvas: Canvas, background: Speed_Background) {
+	state := u32(99)
+	for y in 0 ..< canvas.height {
+		for x in 0 ..< canvas.width {
+			pixel := &canvas.pixels[y * canvas.stride + x]
+			switch background {
+			case .Flat:
+				pixel^ = DARK_CARD_BOTTOM
+			case .Card:
+				pixel^ = mix(DARK_CARD_TOP, DARK_CARD_BOTTOM, u32((y + 200) * 255 / 400))
+			case .Across:
+				pixel^ = mix(DARK_TITLE, DARK_TITLE_END, u32(x * 255 / canvas.width))
+			case .Noise:
+				state = state * 1664525 + 1013904223
+				pixel^ = state >> 8
+			}
+		}
+	}
+}
+
+run_text_speed_test :: proc() -> int {
+	state: testing.T
+	text_speed_parts(&state)
+	return state.failed
+}

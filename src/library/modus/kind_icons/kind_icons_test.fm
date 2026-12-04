@@ -1,0 +1,190 @@
+#+build !freestanding
+#+build !modus
+module kind_icons
+
+import "formula:memory"
+import "formula:strings"
+import "formula:testing"
+import "modus:contract/value_kinds"
+
+// The least cells of an icon: with fewer, a form of 12 pixels does not read.
+@(private = "file")
+SET_CELLS_LEAST :: 12
+
+// Upper bound on total value + desktop kinds collected by each_icon.
+@(private = "file")
+ICON_COLLECTION_LIMIT :: 64
+
+// One icon of the test: its name and its cells.
+@(private = "file")
+Named_Icon :: struct {
+	name:  string,
+	cells: ^Cells,
+}
+
+// Each icon of the package, the value kinds first.
+@(private = "file")
+each_icon :: proc(arena: ^memory.Arena, storage: []Named_Icon) -> []Named_Icon {
+	count := 0
+	for kind in value_kinds.Value_Kind {
+		if kind != .None {
+			builder := strings.builder_make(arena)
+			_ = strings.builder_append_string(&builder, "value kind ")
+			_ = strings.builder_append_uint(&builder, u64(kind))
+			storage[count] = Named_Icon{
+				name  = strings.builder_to_string(&builder),
+				cells = cells_of_value_kind(kind),
+			}
+			count += 1
+		}
+	}
+	for kind in Desktop_Kind {
+		builder := strings.builder_make(arena)
+		_ = strings.builder_append_string(&builder, "desktop kind ")
+		_ = strings.builder_append_uint(&builder, u64(kind))
+		storage[count] = Named_Icon{
+			name  = strings.builder_to_string(&builder),
+			cells = cells_of_desktop_kind(kind),
+		}
+		count += 1
+	}
+	return storage[:count]
+}
+
+// The text art of an icon: two characters for each cell, so that a cell is
+// about square in a log.
+@(private = "file")
+text_art :: proc(arena: ^memory.Arena, cells: ^Cells) -> string {
+	art := strings.builder_make(arena)
+	for y in 0 ..< ICON_SIZE {
+		_ = strings.builder_append_string(&art, "\n    ")
+		for x in 0 ..< ICON_SIZE {
+			_ = strings.builder_append_string(&art, cell_is_set(cells, x, y) ? "##" : " .")
+		}
+	}
+	return strings.builder_to_string(&art)
+}
+
+@(private = "file")
+cells_equal :: proc(a, b: ^Cells) -> bool {
+	for y in 0 ..< ICON_SIZE {
+		if a[y] != b[y] {
+			return false
+		}
+	}
+	return true
+}
+
+// Each kind has an icon; each icon is 12 rows of 12 cells, set or empty;
+// each has enough cells to read; no two icons are equal.
+@(test)
+each_icon_is_whole_and_no_two_are_equal :: proc(t: ^testing.T) {
+	arena_backing: [16384]u8
+	arena := memory.arena_make(arena_backing[:])
+	icon_storage: [ICON_COLLECTION_LIMIT]Named_Icon
+	icons := each_icon(&arena, icon_storage[:])
+
+	for icon, i in icons {
+		if !testing.expect(t, icon.cells != nil, "kind has no icon") {
+			continue
+		}
+		set_cells := 0
+		for row in icon.cells^ {
+			testing.expect(t, len(row) == ICON_SIZE, "icon row does not have ICON_SIZE cells")
+			for index in 0 ..< len(row) {
+				testing.expect(t, row[index] == '#' || row[index] == '.', "icon has invalid cell byte")
+				set_cells += row[index] == '#' ? 1 : 0
+			}
+		}
+		testing.expect(t, set_cells >= SET_CELLS_LEAST, "icon has too few set cells")
+		for j in 0 ..< i {
+			if icons[j].cells != nil {
+				testing.expect(t, !cells_equal(icon.cells, icons[j].cells), "two kinds share the same icon")
+			}
+		}
+		rectangles: [RECTANGLE_LIMIT]Cell_Rectangle
+		_ = rectangles_of(icon.cells, &rectangles)
+		_ = text_art(&arena, icon.cells)
+	}
+	// The kind None and a kind past the enumerations have no icon.
+	testing.expect(t, cells_of_value_kind(.None) == nil)
+	testing.expect(t, cells_of_value_kind(value_kinds.Value_Kind(200)) == nil)
+	testing.expect(t, cells_of_desktop_kind(Desktop_Kind(200)) == nil)
+}
+
+// The rectangles of an icon cover each of its cells once and no empty
+// cell, stay inside the grid, and are fewer than the limit: a display that
+// draws the rectangles draws the icon.
+@(test)
+rectangles_are_the_cells :: proc(t: ^testing.T) {
+	arena_backing: [4096]u8
+	arena := memory.arena_make(arena_backing[:])
+	icon_storage: [ICON_COLLECTION_LIMIT]Named_Icon
+	icons := each_icon(&arena, icon_storage[:])
+
+	for icon in icons {
+		if icon.cells == nil {
+			continue
+		}
+		rectangles: [RECTANGLE_LIMIT]Cell_Rectangle
+		count := rectangles_of(icon.cells, &rectangles)
+		testing.expect(t, count > 0 && count < RECTANGLE_LIMIT, "rectangle count out of range")
+		covered: [ICON_SIZE][ICON_SIZE]int
+		for rectangle in rectangles[:count] {
+			testing.expect(
+				t,
+				rectangle.width > 0 &&
+				rectangle.height > 0 &&
+				int(rectangle.x) + int(rectangle.width) <= ICON_SIZE &&
+				int(rectangle.y) + int(rectangle.height) <= ICON_SIZE,
+				"rectangle outside icon grid",
+			)
+			for y in int(rectangle.y) ..< min(int(rectangle.y) + int(rectangle.height), ICON_SIZE) {
+				for x in int(rectangle.x) ..< min(int(rectangle.x) + int(rectangle.width), ICON_SIZE) {
+					covered[y][x] += 1
+				}
+			}
+		}
+		for y in 0 ..< ICON_SIZE {
+			for x in 0 ..< ICON_SIZE {
+				expected := cell_is_set(icon.cells, x, y) ? 1 : 0
+				testing.expect_value(t, covered[y][x], expected)
+			}
+		}
+	}
+}
+
+// A frame of one cell is four rectangles, a full block one, and two runs
+// that only touch stay apart.
+@(test)
+rectangles_join_the_rows_of_one_run :: proc(t: ^testing.T) {
+	rectangles: [RECTANGLE_LIMIT]Cell_Rectangle
+	// The icon of the kind No: an empty square, rows 1 to 9, columns 1 to 10.
+	count := rectangles_of(cells_of_value_kind(.No), &rectangles)
+	testing.expect_value(t, count, 4)
+	testing.expect_value(t, rectangles[0], Cell_Rectangle{1, 1, 10, 1})
+	testing.expect_value(t, rectangles[1], Cell_Rectangle{1, 2, 1, 7})
+	testing.expect_value(t, rectangles[2], Cell_Rectangle{10, 2, 1, 7})
+	testing.expect_value(t, rectangles[3], Cell_Rectangle{1, 9, 10, 1})
+	// The icon of the kind Yes: one block.
+	count = rectangles_of(cells_of_value_kind(.Yes), &rectangles)
+	testing.expect_value(t, count, 1)
+	testing.expect_value(t, rectangles[0], Cell_Rectangle{1, 1, 10, 9})
+	// No icon: no rectangle, and no cell is set outside the grid.
+	testing.expect_value(t, rectangles_of(nil, &rectangles), 0)
+	testing.expect(
+		t,
+		!cell_is_set(cells_of_value_kind(.Yes), -1, 1) &&
+		!cell_is_set(cells_of_value_kind(.Yes), 1, ICON_SIZE) &&
+		!cell_is_set(cells_of_value_kind(.Yes), ICON_SIZE, 1),
+	)
+	testing.expect(t, cell_is_set(cells_of_value_kind(.Yes), 1, 1))
+}
+
+run_kind_icons_test :: proc() -> int {
+	state: testing.T
+	each_icon_is_whole_and_no_two_are_equal(&state)
+	rectangles_are_the_cells(&state)
+	rectangles_join_the_rows_of_one_run(&state)
+	return state.failed
+}

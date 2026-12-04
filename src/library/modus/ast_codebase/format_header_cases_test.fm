@@ -1,0 +1,44 @@
+#+build !freestanding
+#+build !modus
+module ast_codebase
+
+import _rt "base:runtime"
+import "formula:testing"
+import "modus:contract/format_header"
+
+// Each case of the format header goes through the border of the format:
+// the version 0, one before, one after, the largest u32, another magic and
+// a header of 11 bytes are each refused; the good bytes read last.
+@(test)
+the_codebase_syntax_tree_refuses_each_header_case :: proc(t: ^testing.T) {
+	codebase := (^Codebase)(_rt.heap_alloc(size_of(Codebase)))
+	defer _rt.heap_free(codebase)
+	decoded := (^Codebase)(_rt.heap_alloc(size_of(Codebase)))
+	defer _rt.heap_free(decoded)
+	parameter, _ := param_make("x", .Int)
+	variable, _ := ast_add_var(codebase, 0, "x")
+	returned, _ := ast_add_return(codebase, variable)
+	statements := [1]Node_Id{returned}
+	block, _ := ast_add_block(codebase, statements[:])
+	parameters := [1]Param{parameter}
+	_, added := codebase_add_definition(codebase, "identity", parameters[:], .Int, block)
+	testing.expect(t, added)
+	wire: [8192]u8
+	written, encoded := codebase_encode(codebase, wire[:])
+	testing.expect_value(t, encoded, Codec_Error.Ok)
+	good := wire[:written]
+	changed_buf: [8192]u8
+	for header_case in format_header.Header_Case {
+		changed := changed_buf[:len(good)]
+		copy(changed, good)
+		changed = format_header.header_case_write(changed, .Codebase_Syntax_Tree, header_case)
+		testing.expect(t, codebase_decode(changed, decoded) != .Ok, "Codebase_Syntax_Tree header case must be refused")
+	}
+	testing.expect_value(t, codebase_decode(good, decoded), Codec_Error.Ok)
+}
+
+run_format_header_cases_test :: proc() -> int {
+	state: testing.T
+	the_codebase_syntax_tree_refuses_each_header_case(&state)
+	return state.failed
+}

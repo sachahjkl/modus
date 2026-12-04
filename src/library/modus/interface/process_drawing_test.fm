@@ -1,0 +1,31 @@
+#+build !freestanding
+#+build !modus
+module interface
+
+import "formula:sync"
+
+// The drawing state of a process is one for each process: the blend
+// tables and the faces of its text state (graphics.text_state), and the
+// private glyph cache of its copy of the text rendering, which counts its
+// use in frames and evicts the glyphs of older frames. So one thread of a
+// process draws at a time (src/md/features/glyphs_on_demand.md, "Subtle
+// points"). Each test that writes a text or a grid, into a table (its
+// measure reads the font in use) or into pixels, that changes the text
+// state, or that presents (display.present starts a frame of the glyph
+// cache) holds this lock from its first draw to its last check.
+process_drawing_lock: sync.Spin_Lock
+
+// process_drawing_begin takes the lock, then fills the table of the blend
+// through blend_table. Callers pair it with `defer process_drawing_end()`.
+process_drawing_begin :: proc() {
+	sync.spin_lock_acquire(&process_drawing_lock)
+	_ = blend_table()
+}
+
+process_drawing_end :: proc() {
+	sync.spin_lock_release(&process_drawing_lock)
+}
+
+run_process_drawing_test :: proc() -> int {
+	return 0
+}

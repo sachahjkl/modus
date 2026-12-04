@@ -1,0 +1,136 @@
+#+build !freestanding
+#+build !modus
+// The cost of the work of new connections on the host, for the budgets of
+// SERVER_LIMITS_DEFAULT: one Retry (8 random bytes, the token, the packet
+// with its tag), one token check, one check of an authentic Initial. It
+// prints the least time of one call over its batches, and checks no speed.
+module quic
+
+import _rt "base:runtime"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "formula:testing"
+import "modus:contract/errors"
+
+@(private = "file")
+SPEED_BATCHES :: 7
+@(private = "file")
+SPEED_CALLS :: 500
+
+@(test)
+the_cost_of_the_work_of_new_connections :: proc(t: ^testing.T) {
+	harness := harness_make(0)
+	defer harness_free(harness)
+	server := &harness.server
+	// No budget stops the measure.
+	server.limits.retries_per_second, server.limits.retries_depth = 1 << 30, 1 << 30
+	error: errors.Error_Record
+	identifier: [CONNECTION_ID_SIZE]u8 = {0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F, 0x60, 0x61}
+	remote := Remote{0x0B00_0010, 40_010}
+	no_token := authentic_initial(&harness.cryptography, identifier)
+	header: Packet_Header
+	if !testing.expect(t, header_read(no_token[:], 0, CONNECTION_ID_SIZE, &header, &error), "header_read failed") {
+		return
+	}
+	answer: [MAX_DATAGRAM_SIZE]u8
+	// One Retry: what server_retry does for an Initial with no token.
+	retry_least := max(i64)
+	for _ in 0 ..< SPEED_BATCHES {
+		start := os.monotonic_nanoseconds()
+		for _ in 0 ..< SPEED_CALLS {
+			if server_retry(server, &header, remote, answer[:], harness.now) == 0 {
+				testing.expect(t, false, "a Retry was not written")
+				return
+			}
+		}
+		retry_least = min(retry_least, os.monotonic_nanoseconds() - start)
+	}
+	// One token check: the token of the last Retry, from its remote.
+	retry_header: Packet_Header
+	retry_length := server_retry(server, &header, remote, answer[:], harness.now)
+	if !testing.expect(t, header_read(answer[:retry_length], 0, 0, &retry_header, &error), "header_read of Retry failed") {
+		return
+	}
+	token := answer[retry_header.token_offset:][:retry_header.token_length]
+	facts: Retry_Token_Facts
+	token_least := max(i64)
+	for _ in 0 ..< SPEED_BATCHES {
+		start := os.monotonic_nanoseconds()
+		for _ in 0 ..< SPEED_CALLS {
+			if !retry_token_open(server.cryptography, &server.retry_key, token, remote, harness.now, &facts, &error) {
+				testing.expect(t, false, "the token did not open")
+				return
+			}
+		}
+		token_least = min(token_least, os.monotonic_nanoseconds() - start)
+	}
+	// One check of an authentic Initial of 1200 bytes: the Initial keys of
+	// its identifier, the header protection, the open, on a copy.
+	initial_least := max(i64)
+	for _ in 0 ..< SPEED_BATCHES {
+		start := os.monotonic_nanoseconds()
+		for _ in 0 ..< SPEED_CALLS {
+			if !server_initial_is_authentic(server, no_token[:], &header) {
+				testing.expect(t, false, "an authentic Initial did not open")
+				return
+			}
+		}
+		initial_least = min(initial_least, os.monotonic_nanoseconds() - start)
+	}
+	buf: [512]u8
+	arena := memory.arena_make(buf[:])
+	builder := strings.builder_make(&arena)
+	strings.builder_append_string(&builder, "quic: the work of new connections on the host: one Retry ")
+	strings.builder_append_int(&builder, retry_least / SPEED_CALLS)
+	strings.builder_append_string(&builder, " ns, one token check ")
+	strings.builder_append_int(&builder, token_least / SPEED_CALLS)
+	strings.builder_append_string(&builder, " ns, one Initial check ")
+	strings.builder_append_int(&builder, initial_least / SPEED_CALLS)
+	strings.builder_append_string(&builder, " ns; the least of ")
+	strings.builder_append_int(&builder, SPEED_BATCHES)
+	strings.builder_append_string(&builder, " batches of ")
+	strings.builder_append_int(&builder, SPEED_CALLS)
+	strings.builder_append_string(&builder, " calls\n")
+	os.write_standard_output(strings.builder_to_string(&builder))
+}
+
+// The cost of one take of the table of source ranges when it is full and
+// the range is new: the worst case, one pass over each slot. It prints the
+// least time of one take over its batches, and checks no speed.
+@(test)
+the_cost_of_a_take_on_a_full_table_of_source_ranges :: proc(t: ^testing.T) {
+	table := (^Source_Budget_Table)(_rt.heap_alloc(size_of(Source_Budget_Table)))
+	defer _rt.heap_free(table)
+	now := u64(1_000_000)
+	limits := Source_Budget_Limits{attempts_per_second = 32, burst = 64, active_handshakes_limit = 4, prefix_length = SOURCE_RANGE_PREFIX_LENGTH}
+	for &entry, index in table.entries {
+		entry = {used = true, prefix = 0x0B00_0000 + u32(index) << 8, last_seen = now}
+		entry.bucket = {level = 0, updated_at = now, filled = true}
+	}
+	least := max(i64)
+	for _ in 0 ..< SPEED_BATCHES {
+		start := os.monotonic_nanoseconds()
+		for call in 0 ..< SPEED_CALLS {
+			result := source_budget_take(table, 0xC000_0000 + u32(call) << 8, limits, now)
+			testing.expect(t, result == .Table_Full)
+		}
+		least = min(least, (os.monotonic_nanoseconds() - start) / SPEED_CALLS)
+	}
+	buf: [256]u8
+	arena := memory.arena_make(buf[:])
+	builder := strings.builder_make(&arena)
+	strings.builder_append_string(&builder, "measure: one take of a full table of ")
+	strings.builder_append_int(&builder, i64(SOURCE_BUDGET_CAPACITY))
+	strings.builder_append_string(&builder, " source ranges, for a new range: ")
+	strings.builder_append_int(&builder, least)
+	strings.builder_append_string(&builder, " ns\n")
+	os.write_standard_output(strings.builder_to_string(&builder))
+}
+
+run_server_speed_test :: proc() -> int {
+	state: testing.T
+	the_cost_of_the_work_of_new_connections(&state)
+	the_cost_of_a_take_on_a_full_table_of_source_ranges(&state)
+	return state.failed
+}
