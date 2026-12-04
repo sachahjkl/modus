@@ -1,0 +1,346 @@
+// The folders of the sources of the system: the one place of the tool that
+// writes where each is (src/md/infrastructure/repository_layout.md). Each
+// other path of a source in the tool is made from these constants, so the
+// move of a folder is a change of one line of this file.
+module foundation
+
+import rt "../rt"
+
+SOURCE_FOLDER_KERNEL   :: "src/modulus" // The kernel.
+SOURCE_FOLDER_BOOT     :: "src/boot" // The boot program.
+SOURCE_FOLDER_RUNTIME  :: "src/runtime" // The memory procedures in assembly.
+SOURCE_FOLDER_MODULES  :: "src/modules" // Each module of the system: one folder for each, in the folder of its module group.
+SOURCE_FOLDER_LIBRARY  :: "src/library" // The four source libraries of the modules: modus, driver, lex, and internal.
+SOURCE_FOLDER_PUBLIC   :: SOURCE_FOLDER_LIBRARY + "/" + SOURCE_LIBRARY_NAME // The public library: contracts and public app SDK packages.
+SOURCE_FOLDER_CONTRACT :: SOURCE_FOLDER_PUBLIC + "/" + LIBRARY_PART_CONTRACT // The contract packages.
+SOURCE_FOLDER_DRIVER   :: SOURCE_FOLDER_LIBRARY + "/" + DRIVER_LIBRARY_NAME // Hardware, boot, and privileged system support (excluded from SDK).
+SOURCE_FOLDER_LEX      :: SOURCE_FOLDER_LIBRARY + "/" + LEX_LIBRARY_NAME // Self-contained extractable Lex language subsystem (excluded from SDK).
+SOURCE_FOLDER_INTERNAL :: SOURCE_FOLDER_LIBRARY + "/" + INTERNAL_LIBRARY_NAME // The internal parts: one folder for each module that has one, named by the module.
+
+// The works of others in C that a module compiles in.
+SOURCE_FOLDER_OUTSIDE :: "src/outside"
+
+// The bootstrap seed in commented hexadecimal, and the ported stages of the native chain.
+SOURCE_FOLDER_BOOTSTRAP :: "src/bootstrap"
+BOOTSTRAP_SEED_FOLDER   :: SOURCE_FOLDER_BOOTSTRAP + "/hex0"
+
+// The programs of the system that run inside a guest of Linux, not on modus.
+SOURCE_FOLDER_GUEST :: "src/guest"
+
+// Each folder of the sources of the system.
+SOURCE_FOLDERS :: [9]string{
+	SOURCE_FOLDER_KERNEL,
+	SOURCE_FOLDER_BOOT,
+	SOURCE_FOLDER_RUNTIME,
+	SOURCE_FOLDER_MODULES,
+	SOURCE_FOLDER_PUBLIC,
+	SOURCE_FOLDER_DRIVER,
+	SOURCE_FOLDER_LEX,
+	SOURCE_FOLDER_INTERNAL,
+	SOURCE_FOLDER_GUEST,
+}
+
+// The folder of the programs of the host that build, test and tell the system.
+TOOLS_FOLDER :: "tools"
+
+// The folders of the sources that a move removed.
+SOURCE_FOLDERS_GONE :: [5]string{
+	"src/programs",
+	"src/library/support",
+	"src/library/contract",
+	"src/library/private",
+	"src/kernel",
+}
+
+// The module groups (src/md/infrastructure/repository_layout.md, "The module groups").
+Module_Group :: enum {
+	System, // The root service, the services, the desktop, the tools of a principal.
+	Applications, // The programs of a principal, each a window for the work of the principal.
+	Libraries, // The modules that export functions and have no entry, which other modules import.
+	Demonstrations, // The demonstration modules, which each show a property to a principal.
+	Tests, // The test modules, which only a machine test starts or imports.
+}
+
+SYSTEM_MODULE_SOURCES        :: SOURCE_FOLDER_MODULES + "/system/"
+APPLICATION_MODULE_SOURCES   :: SOURCE_FOLDER_MODULES + "/applications/"
+LIBRARY_MODULE_SOURCES       :: SOURCE_FOLDER_MODULES + "/libraries/"
+DEMONSTRATION_MODULE_SOURCES :: SOURCE_FOLDER_MODULES + "/demonstrations/"
+TEST_MODULE_SOURCES          :: SOURCE_FOLDER_MODULES + "/tests/"
+
+MODULE_GROUP_SOURCES :: [Module_Group]string {
+	.System         = SYSTEM_MODULE_SOURCES,
+	.Applications   = APPLICATION_MODULE_SOURCES,
+	.Libraries      = LIBRARY_MODULE_SOURCES,
+	.Demonstrations = DEMONSTRATION_MODULE_SOURCES,
+	.Tests          = TEST_MODULE_SOURCES,
+}
+
+// module_group_of_source gives the group of the source folder of a module,
+// from the folder that holds it. found is false for a folder in no group:
+// the kernel, and a folder outside src/modules.
+module_group_of_source :: proc(source: string) -> (group: Module_Group, found: bool) {
+	starts := MODULE_GROUP_SOURCES
+	for candidate in Module_Group {
+		start := starts[candidate]
+		if len(source) > len(start) && rt.str_has_prefix(source, start) {
+			return candidate, true
+		}
+	}
+	return .System, false
+}
+
+// The public source library of the system.
+SOURCE_LIBRARY_NAME         :: "modus"
+LIBRARY_PART_CONTRACT       :: "contract"
+SOURCE_LIBRARY_IMPORT_START :: SOURCE_LIBRARY_NAME + ":"
+CONTRACT_IMPORT_START       :: SOURCE_LIBRARY_IMPORT_START + LIBRARY_PART_CONTRACT + "/"
+SOURCE_LIBRARY_FLAG         :: "-collection:" + SOURCE_LIBRARY_NAME + "=" + SOURCE_FOLDER_PUBLIC
+
+// The driver and platform source library.
+DRIVER_LIBRARY_NAME :: "driver"
+DRIVER_IMPORT_START :: DRIVER_LIBRARY_NAME + ":"
+DRIVER_LIBRARY_FLAG :: "-collection:" + DRIVER_LIBRARY_NAME + "=" + SOURCE_FOLDER_DRIVER
+
+// The extractable Lex source library.
+LEX_LIBRARY_NAME :: "lex"
+LEX_IMPORT_START :: LEX_LIBRARY_NAME + ":"
+LEX_LIBRARY_FLAG :: "-collection:" + LEX_LIBRARY_NAME + "=" + SOURCE_FOLDER_LEX
+
+// The internal source library.
+INTERNAL_LIBRARY_NAME :: "internal"
+INTERNAL_IMPORT_START :: INTERNAL_LIBRARY_NAME + ":"
+INTERNAL_LIBRARY_FLAG :: "-collection:" + INTERNAL_LIBRARY_NAME + "=" + SOURCE_FOLDER_INTERNAL
+
+// Custom attributes read by the tool.
+LOG_FACT_ATTRIBUTE_NAME            :: "log_fact"
+ENUM_GETTERS_ATTRIBUTE_NAME        :: "enum_getters"
+PARAMETER_RANGES_ATTRIBUTE_NAME    :: "parameter_ranges"
+PARAMETER_CHOICES_ATTRIBUTE_NAME   :: "parameter_choices"
+PARAMETER_INSTANCES_ATTRIBUTE_NAME :: "parameter_instances"
+MEMBER_TEXTS_ATTRIBUTE_NAME        :: "member_texts"
+CUSTOM_ATTRIBUTES_FLAG             :: "-custom-attribute:" + LOG_FACT_ATTRIBUTE_NAME + "," + ENUM_GETTERS_ATTRIBUTE_NAME + "," + MEMBER_TEXTS_ATTRIBUTE_NAME + "," + PARAMETER_RANGES_ATTRIBUTE_NAME + "," + PARAMETER_CHOICES_ATTRIBUTE_NAME + "," + PARAMETER_INSTANCES_ATTRIBUTE_NAME
+
+// The source library of the kernel, modulus.
+KERNEL_LIBRARY_NAME :: "modulus"
+KERNEL_IMPORT_START :: KERNEL_LIBRARY_NAME + ":"
+KERNEL_LIBRARY_FLAG :: "-collection:" + KERNEL_LIBRARY_NAME + "=" + SOURCE_FOLDER_KERNEL
+
+source_folder_takes_kernel_library :: proc(folder: string) -> bool {
+	return folder == SOURCE_FOLDER_KERNEL || rt.str_has_prefix(folder, SOURCE_FOLDER_KERNEL + "/") || source_folder_is_of_the_tool(folder)
+}
+
+@(private = "file")
+internal_owner_of_folder :: proc(folder: string) -> (owner: string, ok: bool) {
+	prefix := SOURCE_FOLDER_INTERNAL + "/"
+	if !rt.str_has_prefix(folder, prefix) {
+		return "", false
+	}
+	rest := folder[len(prefix):]
+	if slash := rt.str_index_byte(rest, '/'); slash > 0 {
+		return rest[:slash], true
+	}
+	return rest, len(rest) > 0
+}
+
+@(private = "file")
+module_group_of_name :: proc(name: string) -> (group: Module_Group, found: bool) {
+	for build in module_descriptions() {
+		if build.form != .Kernel && build.name == name {
+			return module_group_of_source(build.source)
+		}
+	}
+	return .System, false
+}
+
+source_folder_takes_driver_library :: proc(folder: string) -> bool {
+	if folder == SOURCE_FOLDER_DRIVER || rt.str_has_prefix(folder, SOURCE_FOLDER_DRIVER + "/") {
+		return true
+	}
+	if folder == SOURCE_FOLDER_BOOT || rt.str_has_prefix(folder, SOURCE_FOLDER_BOOT + "/") {
+		return true
+	}
+	if rt.str_has_prefix(folder, SYSTEM_MODULE_SOURCES) || rt.str_has_prefix(folder, TEST_MODULE_SOURCES) {
+		return true
+	}
+	if source_folder_is_of_the_tool(folder) {
+		return true
+	}
+	if owner, ok := internal_owner_of_folder(folder); ok {
+		if owner == "boot_program" {
+			return true
+		}
+		if group, found := module_group_of_name(owner); found {
+			return group == .System || group == .Tests
+		}
+	}
+	return false
+}
+
+source_folder_takes_lex_library :: proc(folder: string) -> bool {
+	if folder == SOURCE_FOLDER_LEX || rt.str_has_prefix(folder, SOURCE_FOLDER_LEX + "/") {
+		return true
+	}
+	if rt.str_has_prefix(folder, SYSTEM_MODULE_SOURCES) || rt.str_has_prefix(folder, APPLICATION_MODULE_SOURCES) || rt.str_has_prefix(folder, TEST_MODULE_SOURCES) {
+		return true
+	}
+	if source_folder_is_of_the_tool(folder) {
+		return true
+	}
+	if owner, ok := internal_owner_of_folder(folder); ok {
+		if group, found := module_group_of_name(owner); found {
+			return group == .System || group == .Applications || group == .Tests
+		}
+	}
+	return false
+}
+
+source_folder_takes_internal_library :: proc(folder: string) -> bool {
+	return folder != SOURCE_FOLDER_KERNEL && !rt.str_has_prefix(folder, SOURCE_FOLDER_KERNEL + "/")
+}
+
+source_folder_is_of_the_tool :: proc(folder: string) -> bool {
+	return folder == TOOL_SOURCE_FOLDER || rt.str_has_prefix(folder, TOOL_SOURCE_FOLDER + "/")
+}
+
+// Optional override for the root of the public source library `modus:`.
+source_library_public_folder: string
+
+active_source_library_public_folder :: proc() -> string {
+	if source_library_public_folder != "" {
+		return source_library_public_folder
+	}
+	return SOURCE_FOLDER_PUBLIC
+}
+
+source_library_package_folder :: proc(import_path: string) -> (folder: string, found: bool) {
+	if len(import_path) > len(SOURCE_LIBRARY_IMPORT_START) && rt.str_has_prefix(import_path, SOURCE_LIBRARY_IMPORT_START) {
+		return join(active_source_library_public_folder(), "/", import_path[len(SOURCE_LIBRARY_IMPORT_START):]), true
+	}
+	if len(import_path) > len(DRIVER_IMPORT_START) && rt.str_has_prefix(import_path, DRIVER_IMPORT_START) {
+		return join(SOURCE_FOLDER_DRIVER, "/", import_path[len(DRIVER_IMPORT_START):]), true
+	}
+	if len(import_path) > len(LEX_IMPORT_START) && rt.str_has_prefix(import_path, LEX_IMPORT_START) {
+		return join(SOURCE_FOLDER_LEX, "/", import_path[len(LEX_IMPORT_START):]), true
+	}
+	if len(import_path) > len(INTERNAL_IMPORT_START) && rt.str_has_prefix(import_path, INTERNAL_IMPORT_START) {
+		return join(SOURCE_FOLDER_INTERNAL, "/", import_path[len(INTERNAL_IMPORT_START):]), true
+	}
+	if len(import_path) > len(KERNEL_IMPORT_START) && rt.str_has_prefix(import_path, KERNEL_IMPORT_START) {
+		return join(SOURCE_FOLDER_KERNEL, "/", import_path[len(KERNEL_IMPORT_START):]), true
+	}
+	return "", false
+}
+
+TOOL_LIBRARY_NAME :: "modustool"
+TOOL_IMPORT_START :: TOOL_LIBRARY_NAME + ":"
+TOOL_LIBRARY_FLAG :: "-collection:" + TOOL_LIBRARY_NAME + "=" + TOOL_SOURCE_FOLDER
+
+tool_library_package_folder :: proc(import_path: string) -> (folder: string, found: bool) {
+	if len(import_path) > len(TOOL_IMPORT_START) && rt.str_has_prefix(import_path, TOOL_IMPORT_START) {
+		return join(TOOL_SOURCE_FOLDER, "/", import_path[len(TOOL_IMPORT_START):]), true
+	}
+	return "", false
+}
+
+// path_from_folder_to_root gives the relative path from a folder of the
+// repository to its root: "../" for each part of the path of the folder.
+path_from_folder_to_root :: proc(folder: string) -> string {
+	parts := rt.str_count(rt.str_trim_suffix(folder, "/"), "/") + 1
+	b := rt.sb_make()
+	for _ in 0 ..< parts {
+		rt.sb_write(&b, "../")
+	}
+	return rt.sb_str(&b)
+}
+
+ROOT_MARK :: "flake.nix"
+
+BUILD_FOLDER :: "build"
+
+// The pictures and other files of the repository that a build reads.
+RESOURCE_FOLDER :: "resources"
+
+DOCUMENT_SCREENSHOT_FOLDER :: "docs/screenshots"
+
+// The development log: one folder of pictures per run of `screenshots`.
+DEVELOPMENT_LOG_NAME :: "kernel-devlog"
+
+development_log_folder :: proc() -> string {
+	if rt.is_dir(".git") || !rt.file_exists(".git") {
+		return "../" + DEVELOPMENT_LOG_NAME
+	}
+	content, _ := read_text_file_quiet(".git")
+	return development_log_folder_of(content)
+}
+
+development_log_folder_of :: proc(git_file: string) -> string {
+	text := rt.str_trim_space(git_file)
+	if rt.str_has_prefix(text, "gitdir: ") {
+		if at := rt.str_index(text, "/.git/worktrees/"); at > len("gitdir: ") {
+			return join(text[len("gitdir: "):at], "/../", DEVELOPMENT_LOG_NAME)
+		}
+	}
+	return "../" + DEVELOPMENT_LOG_NAME
+}
+
+// The file that declares the kernel operations.
+OPERATION_SOURCE :: SOURCE_FOLDER_CONTRACT + "/operation/operation.fm"
+
+TOOL_SOURCE_FOLDER :: "tools/modustool"
+
+FONT_OUTPUT :: SOURCE_FOLDER_PUBLIC + "/graphics/font.fm"
+// The sizes 12x24, 16x32 and 32x64 of Spleen, which only the boot display draws.
+BOOT_DISPLAY_FONT_OUTPUT :: SOURCE_FOLDER_DRIVER + "/bootscreen/spleen_sizes.fm"
+
+// The table of the start grant sets of the root service.
+ROOT_START_GRANT_SETS_FILE :: SYSTEM_MODULE_SOURCES + "root/start_grant_sets.fm"
+
+SYSTEM_GRANTS_FILE :: SYSTEM_LIBRARY_FOLDER + "/grants.fm"
+
+// git_commit_read reads the commit of the work tree from the files of git,
+// with no host process: .git is a folder, or a file "gitdir: <folder>" in a
+// work tree; HEAD names a reference, which is a file or a line of
+// packed-refs in the common folder.
+git_commit_read :: proc() -> string {
+	read_trimmed :: proc(p: string) -> string {
+		text, ok := rt.read_text(p)
+		if !ok {
+			return ""
+		}
+		return rt.str_trim_space(text)
+	}
+	git_folder := ".git"
+	if !rt.is_dir(git_folder) {
+		pointer := read_trimmed(".git")
+		if !rt.str_has_prefix(pointer, "gitdir: ") {
+			return ""
+		}
+		git_folder = pointer[len("gitdir: "):]
+	}
+	head := read_trimmed(join(git_folder, "/HEAD"))
+	if !rt.str_has_prefix(head, "ref: ") {
+		return len(head) == 40 ? head : ""
+	}
+	reference := head[len("ref: "):]
+	common := git_folder
+	if relative := read_trimmed(join(git_folder, "/commondir")); relative != "" {
+		if len(relative) > 0 && relative[0] == '/' {
+			common = relative
+		} else {
+			common = join(git_folder, "/", relative)
+		}
+	}
+	folders := [2]string{git_folder, common}
+	for folder in folders {
+		if commit := read_trimmed(join(folder, "/", reference)); len(commit) == 40 {
+			return commit
+		}
+	}
+	ref_suffix := join(" ", reference)
+	for line in lines_of_text(read_trimmed(join(common, "/packed-refs"))) {
+		if rt.str_has_suffix(line, ref_suffix) && len(line) > 40 {
+			return line[:40]
+		}
+	}
+	return ""
+}

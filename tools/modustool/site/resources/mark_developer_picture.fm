@@ -1,0 +1,96 @@
+// The picture of every frame of the animations of the mark for a developer,
+// a part of the generator of the pictures of the mark (mark_pictures.fm;
+// docs/TOOLS.md, "The pictures of the mark"). The row of the drawn forms of
+// an animation that moves is in mark_tile_map.fm.
+module resources
+
+import "formula:format"
+import "modus:graphics"
+import "modus:mark"
+import foundation "../foundation"
+import rt "../rt"
+
+// The picture of every frame for a developer, written by `modustool logo`
+// and by `modustool mark developer` into the build folder: one row for
+// each animation, its frames from the still heron at cells of 8 pixels,
+// each with its duration. It is not a file of the site or of the
+// repository.
+MARK_ANIMATIONS_PICTURE :: foundation.BUILD_FOLDER + "/mark_animations.png"
+MARK_ANIMATIONS_CELL_SIZE :: 8
+MARK_ANIMATIONS_MARGIN :: 32
+MARK_ANIMATIONS_GAP :: 16
+MARK_ANIMATIONS_LINE :: 24 // A line of text of the font of 8 by 16.
+
+mark_animations_picture_write :: proc() -> bool {
+	heron := mark.mark_size(MARK_ANIMATIONS_CELL_SIZE)
+	most_frames := 0
+	for animation in mark.Animation {
+		most_frames = max(most_frames, mark.animation_frame_count(animation))
+	}
+	// The still heron, then each frame.
+	column_width := heron + MARK_ANIMATIONS_GAP
+	row_height := MARK_ANIMATIONS_LINE + heron + MARK_ANIMATIONS_LINE + MARK_ANIMATIONS_GAP
+	width := 2 * MARK_ANIMATIONS_MARGIN + (most_frames + 1) * column_width
+	height := 2 * MARK_ANIMATIONS_MARGIN + MARK_ANIMATIONS_LINE + len(mark.Animation) * row_height + MARK_ANIMATIONS_LINE
+	// Under the frames of an animation that moves, the forms of its move.
+	sprites := mark_sprites() or_return
+	forms := mark_forms(&sprites) or_return
+	width = max(width, 2 * MARK_ANIMATIONS_MARGIN + mark_animation_forms_width(&forms))
+	for animation in mark.Animation {
+		height += mark_animation_forms_height(animation)
+	}
+	colors := rt.alloc_slice(graphics.Color, width * height)
+	canvas := graphics.Canvas{pixels = raw_data(colors), width = width, height = height, stride = width}
+	graphics.clear(canvas, graphics.DARK_BACKGROUND)
+	saved := graphics.text_state
+	defer graphics.text_state = saved
+	graphics.text_choice_set(.Spleen, .Red_Green_Blue)
+
+	y := MARK_ANIMATIONS_MARGIN
+	graphics.text(canvas, MARK_ANIMATIONS_MARGIN, y, "The animations of the mark (" + MARK_SOURCE_FOLDER + "): frame 0 is the still heron; cells of 8 pixels", graphics.DARK_TEXT)
+	y += MARK_ANIMATIONS_LINE
+	for animation in mark.Animation {
+		moves := mark.animation_moves(animation) ? "; the home of the site and the process heron move the heron" : ""
+		heading := rt.fmt4("{}: {} frames, {} ms{}", format.value(mark.animation_names[animation]), format.value(mark.animation_frame_count(animation)), format.value(mark.animation_duration(animation)), format.value(moves))
+		graphics.text(canvas, MARK_ANIMATIONS_MARGIN, y, heading, graphics.DARK_KERNEL)
+		count := mark.animation_frame_count(animation)
+		for frame in 0 ..= count {
+			x := MARK_ANIMATIONS_MARGIN + frame * column_width
+			cells, _ := mark.animation_frame_cells(animation, frame)
+			graphics.fill(canvas, x, y + MARK_ANIMATIONS_LINE, heron, heron, graphics.DARK_CARD_TOP)
+			mark.cells_draw(canvas, .Modus_Heron, &cells, x, y + MARK_ANIMATIONS_LINE, MARK_ANIMATIONS_CELL_SIZE, .Smooth, false)
+			caption := "still"
+			if frame > 0 {
+				row, _ := mark.animation_frame(animation, frame)
+				still := mark.still_cells(.Modus_Heron)
+				caption = rt.fmt3("{}: {} ms, {} cells", format.value(frame), format.value(int(row.duration_milliseconds)), format.value(mark.cells_differ_count(&cells, &still)))
+			}
+			assert(len(caption) * MARK_ANIMATIONS_CHARACTER_WIDTH <= heron)
+			graphics.text(canvas, x, y + MARK_ANIMATIONS_LINE + heron + 4, caption, graphics.DARK_DIM)
+		}
+		y += row_height
+		if mark.animation_moves(animation) {
+			mark_animation_forms_draw(canvas, MARK_ANIMATIONS_MARGIN, y, animation, &sprites, &forms)
+			y += mark_animation_forms_height(animation)
+		}
+	}
+	still_least, still_most := mark.still_bounds()
+	graphics.text(canvas, MARK_ANIMATIONS_MARGIN, y, rt.fmt2("On the home of the site: each animation once in a round, in an order of chance; still for {} to {} ms between two", format.value(still_least), format.value(still_most)), graphics.DARK_TEXT)
+
+	rgb := rt.alloc_bytes(3 * len(colors), 1)
+	for color, index in colors {
+		rgb[3 * index] = u8(color >> 16)
+		rgb[3 * index + 1] = u8(color >> 8)
+		rgb[3 * index + 2] = u8(color)
+	}
+	data := mark_pixels_png_quick(MARK_ANIMATIONS_PICTURE, width, height, 3, rgb) or_return
+	if !foundation.make_folder(foundation.BUILD_FOLDER) {
+		return false
+	}
+	if !rt.write_file(MARK_ANIMATIONS_PICTURE, data) {
+		rt.err_str(foundation.join("modustool: cannot write ", MARK_ANIMATIONS_PICTURE, "\n"))
+		return false
+	}
+	rt.out_str(rt.fmt4("modustool: wrote {} ({} by {} pixels, {} bytes): every frame of the animations of the mark\n", format.value(MARK_ANIMATIONS_PICTURE), format.value(width), format.value(height), format.value(len(data))))
+	return true
+}

@@ -1,0 +1,59 @@
+module resources
+
+import "formula:color"
+import "modus:contract/pointer_pictures"
+import "modus:graphics"
+import foundation "../foundation"
+
+// Pointer theme metadata, resource descriptor, and WCAG 2 contrast helpers
+// shared by the site generator, reuse list, and resource builders.
+
+POINTER_THEME_SOURCE_VARIABLE :: "POINTER_THEME_SOURCE"
+POINTER_BUILD_FOLDER :: foundation.BUILD_FOLDER + "/pointers"
+SYSTEM_POINTER_MANIFEST :: "resources/pointers/system.manifest"
+
+// One pointer theme that the build makes.
+//   resource: its name in the resource table of the boot image.
+//   needs_source: the manifest names files of an Xcursor theme.
+Pointer_Theme_Build :: struct {
+	resource:     string,
+	manifest:     string,
+	output:       string,
+	needs_source: bool,
+}
+
+pointer_theme_builds := [2]Pointer_Theme_Build {
+	{resource = pointer_pictures.RESOURCE_OF_THE_OWNER, manifest = "resources/pointers/posy.manifest", output = POINTER_BUILD_FOLDER + "/posy.pointers", needs_source = true},
+	{resource = pointer_pictures.RESOURCE_OF_THE_SYSTEM, manifest = SYSTEM_POINTER_MANIFEST, output = POINTER_BUILD_FOLDER + "/system.pointers"},
+}
+
+// A theme or outline file that the build made: a resource of the boot image.
+Resource_File :: struct {
+	name: string,
+	path: string,
+}
+
+// relative_luminance gives the relative luminance of a color (WCAG 2).
+relative_luminance :: proc(c: graphics.Color) -> f64 {
+	channel :: proc(value: u32) -> f64 {
+		part := f64(value) / 255.0
+		if part <= 0.03928 {
+			return part / 12.92
+		}
+		return color.power_f64((part + 0.055) / 1.055, 2.4)
+	}
+	value := u32(c)
+	return 0.2126 * channel((value >> 16) & 0xFF) + 0.7152 * channel((value >> 8) & 0xFF) + 0.0722 * channel(value & 0xFF)
+}
+
+// contrast_ratio gives the contrast ratio of two colors (WCAG 2).
+contrast_ratio :: proc(first, second: graphics.Color) -> f64 {
+	lighter := relative_luminance(first)
+	darker := relative_luminance(second)
+	if lighter < darker {
+		tmp := lighter
+		lighter = darker
+		darker = tmp
+	}
+	return (lighter + 0.05) / (darker + 0.05)
+}

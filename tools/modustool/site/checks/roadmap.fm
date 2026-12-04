@@ -1,0 +1,541 @@
+// The roadmap of the system (docs/glossary/project.md, "Roadmap", "Roadmap entry").
+// ROADMAP.md holds the planned work, in three sections: what is in work
+// now, what comes next, what comes later; then, optional, what may be done
+// one day and is not decided.
+module checks
+
+import "formula:collections"
+import rt "../rt"
+import foundation "../foundation"
+
+ROADMAP_FILE :: "ROADMAP.md"
+ROADMAP_TITLE :: "# Roadmap"
+// The longest summary of an entry, with no period: one line of a card of
+// the site at each width, and a title of the search index.
+ROADMAP_SUMMARY_MOST :: 80
+// The folder of the intent files: the design link of an entry names a file
+// of it.
+ROADMAP_INTENT_FOLDER :: "src/md/"
+// The start of the design link of an entry, after its sentences.
+ROADMAP_DESIGN_LINK_START :: " [Design]("
+
+// The sections of the file, in their order.
+Roadmap_Section :: enum {
+	Now, // The work that is in progress.
+	Next, // The work that is decided and comes after.
+	Later, // The work that is wanted and has no order.
+	Maybe, // What may be done one day and is not decided: the ways open, and what each waits for.
+}
+
+roadmap_section_names := [Roadmap_Section]string {
+	.Now   = "Now",
+	.Next  = "Next",
+	.Later = "Later",
+	.Maybe = "Maybe",
+}
+
+// The count of the sections that each file has: the sections up to Later.
+ROADMAP_REQUIRED_SECTION_COUNT :: int(Roadmap_Section.Later) + 1
+ROADMAP_SECTION_COUNT :: int(Roadmap_Section.Maybe) + 1
+
+// One entry: "- **<summary>.** <one or two sentences> [Design](src/md/<file>.md)",
+// the design link only when an intent file exists.
+Roadmap_Entry :: struct {
+	section: Roadmap_Section,
+	summary: string, // With no "**" and no period at its end.
+	text:    string, // The one or two sentences, on one line.
+	design:  string, // The path of its intent file, or "".
+	line:    int, // The line of its "- ", from 1.
+}
+
+Roadmap :: struct {
+	entries: []Roadmap_Entry, // In the order of the file.
+}
+
+@(private = "file")
+roadmap_quote :: proc(text: string) -> string {
+	b := rt.sb_make()
+	rt.sb_write_byte(&b, '"')
+	for i in 0 ..< len(text) {
+		c := text[i]
+		switch c {
+		case '"':
+			rt.sb_write(&b, "\\\"")
+		case '\\':
+			rt.sb_write(&b, "\\\\")
+		case '\n':
+			rt.sb_write(&b, "\\n")
+		case '\r':
+			rt.sb_write(&b, "\\r")
+		case '\t':
+			rt.sb_write(&b, "\\t")
+		case:
+			rt.sb_write_byte(&b, c)
+		}
+	}
+	rt.sb_write_byte(&b, '"')
+	return rt.sb_str(&b)
+}
+
+// roadmap_is_letter tells whether a byte is a letter of ASCII.
+roadmap_is_letter :: proc(character: u8) -> bool {
+	return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z')
+}
+
+// roadmap_is_digit tells whether a byte is a decimal digit.
+roadmap_is_digit :: proc(character: u8) -> bool {
+	return character >= '0' && character <= '9'
+}
+
+// roadmap_date_in_text gives the first date of a text, or "": a text of the
+// form yyyy-mm-dd, or the name of a month with a year after it.
+roadmap_date_in_text :: proc(text: string) -> string {
+	for index := 0; index + 10 <= len(text); index += 1 {
+		window := text[index:index + 10]
+		if window[4] != '-' || window[7] != '-' {
+			continue
+		}
+		digits := true
+		for character, place in transmute([]u8)window {
+			if place != 4 && place != 7 && !roadmap_is_digit(character) {
+				digits = false
+			}
+		}
+		before_is_digit := index > 0 && roadmap_is_digit(text[index - 1])
+		after_is_digit := index + 10 < len(text) && roadmap_is_digit(text[index + 10])
+		if digits && !before_is_digit && !after_is_digit {
+			return window
+		}
+	}
+	months := [12]string{"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"}
+	lower := rt.str_to_lower(text)
+	for month in months {
+		search := 0
+		for search < len(lower) {
+			found := rt.str_index(lower[search:], month)
+			if found < 0 {
+				break
+			}
+			start := search + found
+			end := start + len(month)
+			search = end
+			if start > 0 && roadmap_is_letter(lower[start - 1]) {
+				continue
+			}
+			year := end
+			if year < len(lower) && lower[year] == ',' {
+				year += 1
+			}
+			spaces := 0
+			for year < len(lower) && lower[year] == ' ' {
+				year += 1
+				spaces += 1
+			}
+			if spaces == 0 || year + 4 > len(lower) {
+				continue
+			}
+			century := lower[year:year + 2]
+			if century != "19" && century != "20" {
+				continue
+			}
+			if !roadmap_is_digit(lower[year + 2]) || !roadmap_is_digit(lower[year + 3]) {
+				continue
+			}
+			if year + 4 < len(lower) && roadmap_is_digit(lower[year + 4]) {
+				continue
+			}
+			return text[start:year + 4]
+		}
+	}
+	return ""
+}
+
+// roadmap_html_in_text tells whether a text holds a tag of HTML outside a
+// code span: a "<" with a letter, a "/" or a "!" after it.
+roadmap_html_in_text :: proc(text: string) -> bool {
+	in_code := false
+	for index in 0 ..< len(text) {
+		character := text[index]
+		if character == '`' {
+			in_code = !in_code
+			continue
+		}
+		if in_code || character != '<' || index + 1 >= len(text) {
+			continue
+		}
+		after := text[index + 1]
+		if roadmap_is_letter(after) || after == '/' || after == '!' {
+			return true
+		}
+	}
+	return false
+}
+
+// roadmap_word_in_text tells whether a text holds a word of lowercase
+// letters as a whole word, with no regard to case.
+roadmap_word_in_text :: proc(text, word: string) -> bool {
+	lower := rt.str_to_lower(text)
+	search := 0
+	for search < len(lower) {
+		found := rt.str_index(lower[search:], word)
+		if found < 0 {
+			return false
+		}
+		start := search + found
+		end := start + len(word)
+		search = end
+		if start > 0 && roadmap_is_letter(lower[start - 1]) {
+			continue
+		}
+		if end < len(lower) && roadmap_is_letter(lower[end]) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// roadmap_sentence_count counts the sentences of a text.
+roadmap_sentence_count :: proc(text: string) -> (count: int, ends_whole: bool) {
+	in_code := false
+	for index in 0 ..< len(text) {
+		character := text[index]
+		if character == '`' {
+			in_code = !in_code
+			continue
+		}
+		if in_code || (character != '.' && character != '?' && character != '!') {
+			continue
+		}
+		if index + 1 == len(text) {
+			count += 1
+			ends_whole = true
+		} else if text[index + 1] == ' ' {
+			count += 1
+		}
+	}
+	return count, ends_whole
+}
+
+// roadmap_summary_key gives the form in which two summaries are compared.
+roadmap_summary_key :: proc(summary: string) -> string {
+	return foundation.text_slug(summary)
+}
+
+// roadmap_entry_parse reads the text of one entry, on one line.
+roadmap_entry_parse :: proc(text: string, section: Roadmap_Section, line: int, problems: ^collections.Dynamic_Array(string)) -> (entry: Roadmap_Entry) {
+	entry.section = section
+	entry.line = line
+	form :: "the form of an entry is \"- **<summary>.** <one or two sentences>\""
+	if !rt.str_has_prefix(text, "**") {
+		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": the entry does not start with a bold summary; ", form))
+		return entry
+	}
+	bold_end := rt.str_index(text[2:], "**")
+	if bold_end < 0 {
+		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": the bold summary has no end; ", form))
+		return entry
+	}
+	bold := text[2:2 + bold_end]
+	rest := text[2 + bold_end + 2:]
+	if !rt.str_has_suffix(bold, ".") {
+		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": the summary does not end with a period inside the bold; ", form))
+	}
+	entry.summary = rt.str_trim_suffix(bold, ".")
+	switch {
+	case entry.summary == "":
+		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": the summary is empty"))
+	case len(entry.summary) > ROADMAP_SUMMARY_MOST:
+		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": the summary has ", rt.fmt_int(len(entry.summary)), " bytes; it can have at most ", rt.fmt_int(ROADMAP_SUMMARY_MOST)))
+	case rt.str_trim_space(entry.summary) != entry.summary:
+		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": the summary starts or ends with a space"))
+	case rt.str_contains_any(entry.summary, "*[]<>"):
+		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": the summary has one of the characters * [ ] < >; it is plain text, with code spans"))
+	}
+	if !rt.str_has_prefix(rest, " ") || rt.str_trim_space(rest) == "" {
+		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": one or two sentences are expected after the summary, after one space; ", form))
+		return entry
+	}
+	rest = rest[1:]
+	if link_start := rt.str_last_index(rest, ROADMAP_DESIGN_LINK_START); link_start >= 0 {
+		if !rt.str_has_suffix(rest, ")") {
+			rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": the design link is the last part of an entry: \"[Design](", ROADMAP_INTENT_FOLDER, "<file>.md)\", with nothing after it"))
+		} else {
+			entry.design = rest[link_start + len(ROADMAP_DESIGN_LINK_START):len(rest) - 1]
+			if !rt.str_has_prefix(entry.design, ROADMAP_INTENT_FOLDER) || !rt.str_has_suffix(entry.design, ".md") || rt.str_contains(entry.design, "..") || rt.str_contains_any(entry.design, " ()") {
+				rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": the design link names ", roadmap_quote(entry.design), "; it names an intent file, \"", ROADMAP_INTENT_FOLDER, "<file>.md\""))
+			}
+		}
+		rest = rest[:link_start]
+	}
+	entry.text = rest
+	if rt.str_contains(rest, "](") {
+		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": a link in the sentences; an entry has one link, its design, as its last part: \"[Design](", ROADMAP_INTENT_FOLDER, "<file>.md)\""))
+	}
+	count, ends_whole := roadmap_sentence_count(rest)
+	if !ends_whole {
+		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": the text after the summary does not end with the end of a sentence"))
+	} else if count > 2 {
+		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": ", rt.fmt_int(count), " sentences after the summary; an entry has one or two: what the work gives the user"))
+	}
+	return entry
+}
+
+// roadmap_text_problem gives the fault of a line of text of the file that
+// each part of it can have, or "".
+roadmap_text_problem :: proc(text: string) -> string {
+	if date := roadmap_date_in_text(text); date != "" {
+		return foundation.join("the date ", roadmap_quote(date), "; the roadmap gives no date")
+	}
+	if roadmap_html_in_text(text) {
+		return "a tag of HTML; the roadmap is plain Markdown"
+	}
+	if roadmap_word_in_text(text, "owner") {
+		return "the word \"owner\"; the roadmap names no person and no role of the project"
+	}
+	return ""
+}
+
+// roadmap_metadata_line tells whether a line of the preamble is a field of
+// metadata, "key: value".
+roadmap_metadata_line :: proc(line: string) -> bool {
+	colon := rt.str_index(line, ": ")
+	if colon <= 0 {
+		return false
+	}
+	key := line[:colon]
+	for character in transmute([]u8)key {
+		if !((character >= 'a' && character <= 'z') || roadmap_is_digit(character) || character == '_' || character == '-') {
+			return false
+		}
+	}
+	return true
+}
+
+// roadmap_entry_finish ends the entry whose lines are gathered, if one is open.
+roadmap_entry_finish :: proc(entries: ^collections.Dynamic_Array(Roadmap_Entry), entry_lines: ^collections.Dynamic_Array(string), section: Roadmap_Section, entry_line: int, problems: ^collections.Dynamic_Array(string)) {
+	slice_lines := rt.arr_slice(entry_lines)
+	if len(slice_lines) == 0 {
+		return
+	}
+	text := rt.str_clone(entry_joined(slice_lines))
+	rt.arr_clear(entry_lines)
+	if problem := roadmap_text_problem(text); problem != "" {
+		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(entry_line), ": the entry has ", problem))
+	}
+	rt.arr_push(entries, roadmap_entry_parse(text, section, entry_line, problems))
+}
+
+@(private = "file")
+roadmap_at :: proc(problems: ^collections.Dynamic_Array(string), line: int, sentence: string) {
+	rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(line), ": ", sentence))
+}
+
+// roadmap_parse reads ROADMAP.md and checks its structure.
+roadmap_parse :: proc(content: string) -> (roadmap: Roadmap, problems: []string) {
+	found := rt.arr_make(string)
+	if !rt.str_has_suffix(content, "\n") || rt.str_has_suffix(content, "\n\n") {
+		rt.arr_push(&found, foundation.join(ROADMAP_FILE, ": the file must end with one line feed"))
+	}
+	lines := rt.str_split(rt.str_trim_right(content, "\n"), "\n")
+	if len(lines) == 0 || lines[0] != ROADMAP_TITLE {
+		roadmap_at(&found, 1, "the title \"" + ROADMAP_TITLE + "\" is expected on the first line, with no front matter before it")
+		return roadmap, rt.arr_slice(&found)
+	}
+	sections_expected :: "the sections are \"## Now\", \"## Next\" and \"## Later\", in this order, each one time, then \"## Maybe\" one time if the file has it, and the file has no other heading"
+	entries := rt.arr_make(Roadmap_Entry)
+	entry_lines := rt.arr_make(string)
+	Previous :: enum {
+		Title,
+		Preamble,
+		Empty,
+		Heading,
+		Entry,
+	}
+	previous := Previous.Title
+	sections_seen := 0
+	section := Roadmap_Section.Now
+	entry_line := 0
+	for line, index in lines {
+		number := index + 1
+		if line != "" && (rt.str_contains_any(line, "\t\r") || rt.str_has_suffix(line, " ")) {
+			roadmap_at(&found, number, "the line has a tab, a carriage return or a space at its end")
+		}
+		if index == 0 {
+			continue
+		}
+		if line == "" {
+			if previous == .Empty {
+				roadmap_at(&found, number, "a second empty line; one empty line separates two parts")
+			}
+			if previous == .Entry {
+				roadmap_entry_finish(&entries, &entry_lines, section, entry_line, &found)
+			}
+			previous = .Empty
+			continue
+		}
+		if rt.str_has_prefix(line, "#") {
+			if previous == .Entry {
+				roadmap_entry_finish(&entries, &entry_lines, section, entry_line, &found)
+			}
+			if previous != .Empty {
+				roadmap_at(&found, number, "an empty line is expected before a heading")
+			}
+			expected := ""
+			if sections_seen < ROADMAP_SECTION_COUNT {
+				expected = foundation.join("## ", roadmap_section_names[foundation.enum_member_at(Roadmap_Section, sections_seen)])
+			}
+			if expected != "" && line == expected {
+				section = foundation.enum_member_at(Roadmap_Section, sections_seen)
+				sections_seen += 1
+			} else {
+				roadmap_at(&found, number, foundation.join("the heading ", roadmap_quote(line), " is not expected here; ", sections_expected))
+				if sections_seen < 1 {
+					sections_seen = 1
+				}
+			}
+			previous = .Heading
+			continue
+		}
+		if sections_seen == 0 {
+			switch {
+			case line == "---" || line == "+++":
+				roadmap_at(&found, number, "front matter; the roadmap is plain Markdown that a reader understands with no tool")
+			case roadmap_metadata_line(line):
+				roadmap_at(&found, number, "a field \"key: value\"; the roadmap has no metadata field")
+			case rt.str_has_prefix(line, "- ") || rt.str_has_prefix(line, "* "):
+				roadmap_at(&found, number, "an entry before the heading of its section (\"## Now\", \"## Next\", \"## Later\" or \"## Maybe\")")
+			}
+			if problem := roadmap_text_problem(line); problem != "" {
+				roadmap_at(&found, number, foundation.join("the line has ", problem))
+			}
+			previous = .Preamble
+			continue
+		}
+		if previous == .Heading {
+			roadmap_at(&found, number, "an empty line is expected after a heading")
+		}
+		if rt.str_has_prefix(line, "- ") {
+			if previous == .Entry {
+				roadmap_entry_finish(&entries, &entry_lines, section, entry_line, &found)
+			}
+			if rt.str_has_prefix(line[2:], " ") {
+				roadmap_at(&found, number, "two spaces after the \"-\" of an entry")
+			}
+			rt.arr_push(&entry_lines, line[2:])
+			entry_line = number
+			previous = .Entry
+			continue
+		}
+		if rt.str_has_prefix(line, "  ") && previous == .Entry && len(rt.arr_slice(&entry_lines)) > 0 {
+			rt.arr_push(&entry_lines, line[2:])
+			continue
+		}
+		roadmap_at(&found, number, "an entry \"- **<summary>.** <one or two sentences>\", or a line of its text that starts with two spaces, is expected: a section is a list")
+		if previous == .Entry {
+			roadmap_entry_finish(&entries, &entry_lines, section, entry_line, &found)
+		}
+		previous = .Preamble
+	}
+	if previous == .Entry {
+		roadmap_entry_finish(&entries, &entry_lines, section, entry_line, &found)
+	}
+	if sections_seen < ROADMAP_REQUIRED_SECTION_COUNT {
+		roadmap_at(&found, len(lines), foundation.join("the section \"## ", roadmap_section_names[foundation.enum_member_at(Roadmap_Section, sections_seen)], "\" is not in the file; ", sections_expected))
+	}
+	first_lines := rt.map_str_make(int)
+	entry_slice := rt.arr_slice(&entries)
+	for entry in entry_slice {
+		if entry.summary == "" {
+			continue
+		}
+		key := roadmap_summary_key(entry.summary)
+		if first_line, seen := rt.map_str_get(&first_lines, key); seen {
+			roadmap_at(&found, entry.line, foundation.join("the summary ", roadmap_quote(entry.summary), " is the summary of the entry of line ", rt.fmt_int(first_line), "; an entry is in the file one time"))
+		} else {
+			rt.map_str_set(&first_lines, key, entry.line)
+		}
+	}
+	roadmap.entries = entry_slice
+	return roadmap, rt.arr_slice(&found)
+}
+
+// roadmap_design_problems checks the design link of each entry: it names a
+// file that exists.
+roadmap_design_problems :: proc(roadmap: Roadmap, file_exists: proc(p: string) -> bool, problems: ^collections.Dynamic_Array(string)) {
+	for entry in roadmap.entries {
+		if entry.design != "" && !file_exists(entry.design) {
+			rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(entry.line), ": the design link names ", entry.design, ", which is not a file of the repository"))
+		}
+	}
+}
+
+// changelog_entry_lead gives the bold summary at the start of the text of
+// an entry of the changelog ("**The thing**: ..."), or "" when it has none.
+changelog_entry_lead :: proc(text: string) -> string {
+	if !rt.str_has_prefix(text, "**") {
+		return ""
+	}
+	end := rt.str_index(text[2:], "**")
+	if end < 0 {
+		return ""
+	}
+	return text[2:2 + end]
+}
+
+// roadmap_changelog_problems refuses an entry whose summary is the bold
+// summary of an entry of the changelog, in a fragment or in a release.
+roadmap_changelog_problems :: proc(roadmap: Roadmap, changelog: Changelog, fragments: []Fragment, problems: ^collections.Dynamic_Array(string)) {
+	places := rt.map_str_make(string)
+	for index := len(changelog.releases) - 1; index >= 0; index -= 1 {
+		changelog_release := changelog.releases[index]
+		for entry in changelog_release.entries {
+			if lead := changelog_entry_lead(entry_joined(entry.lines)); lead != "" {
+				rt.map_str_set(&places, roadmap_summary_key(lead), foundation.join("an entry of the release ", release_number_text(changelog_release.number), " of ", CHANGELOG_FILE))
+			}
+		}
+	}
+	for fragment in fragments {
+		if lead := changelog_entry_lead(entry_joined(fragment.lines)); lead != "" {
+			rt.map_str_set(&places, roadmap_summary_key(lead), foundation.join("the fragment ", FRAGMENT_FOLDER, "/", fragment.file_name))
+		}
+	}
+	for entry in roadmap.entries {
+		if entry.summary == "" {
+			continue
+		}
+		if place, found := rt.map_str_get(&places, roadmap_summary_key(entry.summary)); found {
+			rt.arr_push(problems, foundation.join(ROADMAP_FILE, ", line ", rt.fmt_int(entry.line), ": the summary ", roadmap_quote(entry.summary), " is the summary of ", place, ": this work has a changelog entry. If the work is done, remove its roadmap entry; if a part is left, give the entry a summary that names that part"))
+		}
+	}
+}
+
+// roadmap_file_exists tells whether a path names a file of the work tree.
+roadmap_file_exists :: proc(p: string) -> bool {
+	return rt.file_exists(p)
+}
+
+// roadmap_read reads ROADMAP.md, and checks its form and its design links.
+roadmap_read :: proc(problems: ^collections.Dynamic_Array(string)) -> (roadmap: Roadmap, ok: bool) {
+	content, read_ok := rt.read_text(ROADMAP_FILE)
+	if !read_ok {
+		rt.arr_push(problems, foundation.join(ROADMAP_FILE, ": cannot read"))
+		return Roadmap{}, false
+	}
+	parse_problems: []string
+	roadmap, parse_problems = roadmap_parse(content)
+	rt.arr_push_slice(problems, parse_problems)
+	roadmap_design_problems(roadmap, roadmap_file_exists, problems)
+	return roadmap, true
+}
+
+// roadmap_section_count gives the count of the entries of one section.
+roadmap_section_count :: proc(roadmap: Roadmap, section: Roadmap_Section) -> int {
+	count := 0
+	for entry in roadmap.entries {
+		if entry.section == section {
+			count += 1
+		}
+	}
+	return count
+}

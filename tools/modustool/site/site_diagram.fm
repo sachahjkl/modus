@@ -1,0 +1,242 @@
+// The diagrams of the guides (docs/SITE.md, "The diagrams"): a fence
+// "mermaid" of a guide becomes a picture in SVG inside the page, drawn when
+// the site is built, with no script and no other file than the font. The
+// text of the diagram stays in the page under the picture. A diagram that
+// the tool cannot draw stops the command with its file and its line.
+module site
+
+import "formula:format"
+import "formula:strings"
+import "foundation"
+import "resources"
+import "rt"
+
+// The font of the diagrams in the site, and the name of its family in the
+// style sheet. The text of a picture asks for this font only, so the
+// widths that the layout measured are the widths that the browser draws.
+SITE_DIAGRAM_FONT :: "fonts/" + resources.INTERFACE_VECTOR_FONT + ".ttf"
+SITE_DIAGRAM_FONT_FAMILY :: "modus diagram"
+SITE_DIAGRAM_LANGUAGE :: "mermaid"
+
+// site_diagram_fence_write writes the picture of a fence "mermaid" of a
+// guide in the place of its block. A diagram that the tool cannot draw is
+// recorded in the second pass over the guides only, so that it is printed
+// once, and its text is shown as a block of code.
+site_diagram_fence_write :: proc(renderer: ^Site_Renderer, body: string, fence_line: int) {
+	site := renderer.site
+	html, problem := site_diagram_html(renderer, body)
+	if problem.text == "" {
+		rt.sb_write(&renderer.builder, html)
+		return
+	}
+	if !site.document_headings_pending {
+		rt.arr_push(&site.diagram_problems, rt.fmt3("{}, line {}: {}", format.value(site_renderer_place(renderer)), format.value(fence_line + problem.line), format.value(problem.text)))
+	}
+	rt.sb_write(&renderer.builder, "<pre><code>")
+	foundation.html_escape(&renderer.builder, body)
+	rt.sb_write(&renderer.builder, "</code></pre>\n")
+}
+
+// site_diagram_html reads, lays out and writes one diagram.
+site_diagram_html :: proc(renderer: ^Site_Renderer, body: string) -> (html: string, problem: Site_Diagram_Problem) {
+	bytes, read_ok := rt.read_file(SITE_DIAGRAM_FONT_SOURCE)
+	if !read_ok {
+		return "", Site_Diagram_Problem{line = 0, text = rt.fmt1("cannot read the font of the diagrams {}", format.value(SITE_DIAGRAM_FONT_SOURCE))}
+	}
+	font, font_problem := site_diagram_font_open(bytes)
+	if font_problem != "" {
+		return "", Site_Diagram_Problem{line = 0, text = font_problem}
+	}
+	diagram, parse_problem := site_diagram_parse(body)
+	if parse_problem.text != "" {
+		return "", parse_problem
+	}
+	picture, draw_problem := site_diagram_draw(&diagram, &font)
+	if draw_problem.text != "" {
+		return "", draw_problem
+	}
+	headings := rt.arr_slice(&renderer.headings)
+	heading := len(headings) > 0 ? headings[len(headings) - 1].text : "The page"
+	id := site_unique_id(renderer, "diagram")
+	b := rt.sb_make()
+	site_diagram_html_write(&b, &picture, &font, id, site_diagram_title(&diagram, heading), body)
+	return rt.sb_str(&b), Site_Diagram_Problem{}
+}
+
+// site_diagram_title gives the name of a picture for a screen reader: the
+// heading above it and what it shows. The text of the diagram follows the
+// picture in the page.
+site_diagram_title :: proc(diagram: ^Site_Diagram, heading: string) -> string {
+	if diagram.kind == .Sequence {
+		return rt.fmt3("{}: a sequence diagram of {} participants and {} messages", format.value(heading), format.value(len(rt.arr_slice(&diagram.sequence.participants))), format.value(len(rt.arr_slice(&diagram.sequence.messages))))
+	}
+	return rt.fmt4("{}: a flowchart of {} boxes, {} subgraphs and {} edges", format.value(heading), format.value(len(rt.arr_slice(&diagram.flowchart.nodes))), format.value(len(rt.arr_slice(&diagram.flowchart.groups))), format.value(len(rt.arr_slice(&diagram.flowchart.edges))))
+}
+
+// site_diagram_html_write writes the figure: the picture, then the text of
+// the diagram in a disclosure. The order of the drawing: the lifelines,
+// the subgraphs, the nodes and the participants, the edges and the
+// messages, then the labels on their background over the lines.
+site_diagram_html_write :: proc(b: ^strings.String_Builder, picture: ^Site_Diagram_Picture, font: ^Site_Diagram_Font, id, title, body: string) {
+	rt.sb_write(b, "<figure class=\"diagram\" id=\"")
+	rt.sb_write(b, id)
+	rt.sb_write(b, "\">\n<svg class=\"diagram-picture\" width=\"")
+	rt.sb_write_int(b, picture.width)
+	rt.sb_write(b, "\" height=\"")
+	rt.sb_write_int(b, picture.height)
+	rt.sb_write(b, "\" viewBox=\"0 0 ")
+	rt.sb_write_int(b, picture.width)
+	rt.sb_write_byte(b, ' ')
+	rt.sb_write_int(b, picture.height)
+	rt.sb_write(b, "\" role=\"img\" aria-labelledby=\"")
+	rt.sb_write(b, id)
+	rt.sb_write(b, "-title\">\n<title id=\"")
+	rt.sb_write(b, id)
+	rt.sb_write(b, "-title\">")
+	site_plain(b, title)
+	rt.sb_write(b, "</title>\n")
+	picture_lines := rt.arr_slice(&picture.lines)
+	picture_boxes := rt.arr_slice(&picture.boxes)
+	for &line in picture_lines {
+		if line.kind == .Lifeline {
+			site_diagram_line_write(b, &line, "diagram-lifeline")
+		}
+	}
+	for &box in picture_boxes {
+		if box.kind == .Group {
+			site_diagram_box_write(b, font, &box, "diagram-group", "diagram-text diagram-group-label")
+		}
+	}
+	for &box in picture_boxes {
+		if box.kind == .Node || box.kind == .Participant {
+			site_diagram_box_write(b, font, &box, "diagram-node", "diagram-text")
+		}
+	}
+	for &line in picture_lines {
+		if line.kind != .Lifeline {
+			site_diagram_line_write(b, &line, line.style == .Dotted ? "diagram-line diagram-dotted" : "diagram-line")
+		}
+	}
+	for &box in picture_boxes {
+		if box.kind == .Edge_Label {
+			site_diagram_box_write(b, font, &box, "diagram-label", "diagram-text")
+		}
+	}
+	rt.sb_write(b, "</svg>\n<details class=\"diagram-source\"><summary>The text of the diagram</summary><pre><code>")
+	foundation.html_escape(b, body)
+	rt.sb_write(b, "</code></pre></details>\n</figure>\n")
+}
+
+// site_diagram_box_write writes a rectangle and its text, one element for
+// each line. Each line is held to the width that the layout measured, so
+// that a browser that sets the font a little wider or narrower still keeps
+// the text inside its box.
+site_diagram_box_write :: proc(b: ^strings.String_Builder, font: ^Site_Diagram_Font, box: ^Site_Diagram_Box, box_class, text_class: string) {
+	rectangle := box.rectangle
+	rt.sb_write(b, "<rect class=\"")
+	rt.sb_write(b, box_class)
+	rt.sb_write(b, "\" x=\"")
+	rt.sb_write_int(b, rectangle.x)
+	rt.sb_write(b, "\" y=\"")
+	rt.sb_write_int(b, rectangle.y)
+	rt.sb_write(b, "\" width=\"")
+	rt.sb_write_int(b, rectangle.width)
+	rt.sb_write(b, "\" height=\"")
+	rt.sb_write_int(b, rectangle.height)
+	rt.sb_write(b, "\"/>\n")
+	for line, line_index in box.text.lines {
+		x := box.text_place.x + box.text_place.width / 2
+		y := box.text_place.y + line_index * font.line_height + font.baseline
+		rt.sb_write(b, "<text class=\"")
+		rt.sb_write(b, text_class)
+		rt.sb_write(b, "\" x=\"")
+		rt.sb_write_int(b, x)
+		rt.sb_write(b, "\" y=\"")
+		rt.sb_write_int(b, y)
+		rt.sb_write(b, "\" text-anchor=\"middle\" textLength=\"")
+		rt.sb_write_int(b, box.text.widths[line_index])
+		rt.sb_write(b, "\" lengthAdjust=\"spacingAndGlyphs\">")
+		foundation.html_escape(b, line)
+		rt.sb_write(b, "</text>\n")
+	}
+}
+
+// site_diagram_line_write writes a line, and its arrow head at its last
+// point: the line stops at the base of the head, so its end does not show
+// past the point of the head.
+site_diagram_line_write :: proc(b: ^strings.String_Builder, line: ^Site_Diagram_Line, class: string) {
+	count := len(line.points)
+	if count < 2 {
+		return
+	}
+	rt.sb_write(b, "<polyline class=\"")
+	rt.sb_write(b, class)
+	rt.sb_write(b, "\" points=\"")
+	for point, index in line.points[:count - 1] {
+		if index > 0 {
+			rt.sb_write_byte(b, ' ')
+		}
+		rt.sb_write_int(b, point[0])
+		rt.sb_write_byte(b, ',')
+		rt.sb_write_int(b, point[1])
+	}
+	tip := line.points[count - 1]
+	if !line.arrow {
+		rt.sb_write_byte(b, ' ')
+		rt.sb_write_int(b, tip[0])
+		rt.sb_write_byte(b, ',')
+		rt.sb_write_int(b, tip[1])
+		rt.sb_write(b, "\"/>\n")
+		return
+	}
+	before := line.points[count - 2]
+	along_x, along_y := f64(tip[0] - before[0]), f64(tip[1] - before[1])
+	length := rt.sqrt(along_x * along_x + along_y * along_y)
+	along_x, along_y = along_x / length, along_y / length
+	base_x := f64(tip[0]) - along_x * f64(SITE_DIAGRAM_ARROW_LENGTH)
+	base_y := f64(tip[1]) - along_y * f64(SITE_DIAGRAM_ARROW_LENGTH)
+	rt.sb_write_byte(b, ' ')
+	rt.sb_write_f64(b, base_x, 1)
+	rt.sb_write_byte(b, ',')
+	rt.sb_write_f64(b, base_y, 1)
+	rt.sb_write(b, "\"/>\n")
+	half := f64(SITE_DIAGRAM_ARROW_HALF_WIDTH)
+	rt.sb_write(b, "<polygon class=\"diagram-arrow\" points=\"")
+	rt.sb_write_int(b, tip[0])
+	rt.sb_write_byte(b, ',')
+	rt.sb_write_int(b, tip[1])
+	rt.sb_write_byte(b, ' ')
+	rt.sb_write_f64(b, base_x - along_y * half, 1)
+	rt.sb_write_byte(b, ',')
+	rt.sb_write_f64(b, base_y + along_x * half, 1)
+	rt.sb_write_byte(b, ' ')
+	rt.sb_write_f64(b, base_x + along_y * half, 1)
+	rt.sb_write_byte(b, ',')
+	rt.sb_write_f64(b, base_y - along_x * half, 1)
+	rt.sb_write(b, "\"/>\n")
+}
+
+// site_diagram_rules gives the rules of the style sheet for the diagrams.
+// The colors are the tokens of the site, so a diagram follows the light and
+// the dark form with no rule of its own. The picture shrinks to the column
+// and keeps its shape; its text is the font that the layout measured.
+site_diagram_rules :: proc() -> string {
+	b := rt.sb_make()
+	rt.sb_write(&b, "/* The diagrams of the guides (docs/SITE.md, \"The diagrams\"). */\n")
+	rt.sb_write(&b, "@font-face { font-family: \"" + SITE_DIAGRAM_FONT_FAMILY + "\"; src: url(\"" + SITE_DIAGRAM_FONT + "\") format(\"truetype\"); font-weight: 400; font-style: normal; font-display: block; }\n")
+	rt.sb_write(&b, ".diagram { margin: 0 0 24px; }\n")
+	rt.sb_write(&b, ".diagram-picture { display: block; max-width: 100%; height: auto; }\n")
+	rt.sb_write(&b, ".diagram-text { font-family: \"" + SITE_DIAGRAM_FONT_FAMILY + "\", var(--reading); font-size: ")
+	rt.sb_write_int(&b, SITE_DIAGRAM_FONT_SIZE)
+	rt.sb_write(&b, "px; font-weight: 400; font-style: normal; font-synthesis: none; font-kerning: normal; letter-spacing: 0; fill: var(--text); }\n")
+	rt.sb_write(&b, ".diagram-group-label { fill: var(--dim); }\n")
+	rt.sb_write(&b, ".diagram-group { fill: var(--card-bottom); stroke: var(--line); stroke-width: 1px; }\n")
+	rt.sb_write(&b, ".diagram-node { fill: var(--card-top); stroke: var(--dim); stroke-width: 1px; }\n")
+	rt.sb_write(&b, ".diagram-label { fill: var(--background); }\n")
+	rt.sb_write(&b, ".diagram-line { fill: none; stroke: var(--dim); stroke-width: 1.5px; }\n")
+	rt.sb_write(&b, ".diagram-dotted { stroke-dasharray: 6 4; }\n")
+	rt.sb_write(&b, ".diagram-arrow { fill: var(--dim); }\n")
+	rt.sb_write(&b, ".diagram-lifeline { fill: none; stroke: var(--line); stroke-width: 1px; }\n")
+	rt.sb_write(&b, ".diagram-source summary { color: var(--dim); font-size: 14px; cursor: pointer; }\n")
+	return rt.sb_str(&b)
+}

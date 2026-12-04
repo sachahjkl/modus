@@ -1,0 +1,1069 @@
+// The module graph of the site (docs/SITE.md, "The module graph"): each
+// module of the module descriptions as a node, and each import as an edge, in layers
+// by the depth of the imports. The layout is computed here, in whole
+// pixels, with no randomness: the same build gives the same picture. The
+// same layout draws the neighbours of one module on its page, and one
+// procedure writes the identity card of a module on both pages.
+module site
+
+import "formula:collections"
+import "formula:strings"
+import "modus:contract/blake3"
+import "modus:contract/value_kinds"
+import "modus:graphics"
+import "rt"
+import "foundation"
+import "build"
+
+SITE_MODULE_GRAPH_FOLDER :: SITE_REFERENCE_FOLDER + "/module-graph"
+SITE_MODULE_GRAPH_SCRIPT :: "module_graph.js"
+
+// The sizes of the layout, in pixels of the picture.
+SITE_GRAPH_MARGIN :: 16
+SITE_GRAPH_HEADING :: 24 // The line of a heading above a part of the picture.
+SITE_GRAPH_ROW_PITCH :: 24
+SITE_GRAPH_NODE_HEIGHT :: 16
+SITE_GRAPH_BAR_LEAST :: 4 // The bar of the smallest module, or of a module whose size is not known.
+SITE_GRAPH_BAR_MOST :: 96 // The bar of the largest module.
+SITE_GRAPH_LABEL_GAP :: 6
+// The width of one character of a name: the names are ASCII, in the
+// monospace font of the reader at 12 pixels. The common monospace fonts
+// advance 0.6 em; 8 pixels leaves room for one that advances 0.66 em, so
+// that no name runs into the next column.
+SITE_GRAPH_CHARACTER_WIDTH :: 8
+SITE_GRAPH_LABEL_END :: 8
+SITE_GRAPH_EDGE_GAP_LEAST :: 48
+SITE_GRAPH_LANE_STEP :: 6
+SITE_GRAPH_LANE_MARGIN :: 16
+SITE_GRAPH_BAND_GAP :: 32
+SITE_GRAPH_BAND_COLUMN_GAP :: 16
+SITE_GRAPH_BAND_COLUMNS :: 2 // The columns of the modules with no edge, on the page of the graph.
+
+// The kind of a node: the kinds of the card of the boot image, and the
+// kernel. A resource of the boot image is not a module, imports nothing
+// and is imported by none: it is not a node.
+Site_Graph_Kind :: enum {
+	Kernel, // Runs in kernel mode.
+	Entry, // A module with an entry: it can start.
+	No_Entry, // A module with no entry: another module imports it, or a process loads it.
+}
+
+site_graph_kind_names := [Site_Graph_Kind]string {
+	.Kernel   = "kernel",
+	.Entry    = "module with an entry",
+	.No_Entry = "module with no entry",
+}
+
+site_graph_kind_classes := [Site_Graph_Kind]string {
+	.Kernel   = "graph-kernel",
+	.Entry    = "graph-entry",
+	.No_Entry = "graph-no-entry",
+}
+
+site_graph_kind_meanings := [Site_Graph_Kind]string {
+	.Kernel   = "runs in kernel mode",
+	.Entry    = "has an entry: it can start",
+	.No_Entry = "has no entry: another module imports it, or a process loads it by its name",
+}
+
+// The accent of each kind: the colors of the card of the boot image.
+site_graph_kind_colors := [Site_Graph_Kind]graphics.Color {
+	.Kernel   = graphics.DARK_KERNEL,
+	.Entry    = graphics.DARK_PROCESS,
+	.No_Entry = graphics.DARK_NO_ENTRY,
+}
+
+// The shade of each accent in the light form, so that a bar keeps the
+// contrast of a graphic on the light background.
+site_graph_kind_light_shades := [Site_Graph_Kind]u32 {
+	.Kernel   = 73,
+	.Entry    = 58,
+	.No_Entry = 55,
+}
+
+// site_graph_kind_color gives the color of a kind in one form.
+site_graph_kind_color :: proc(kind: Site_Graph_Kind, light: bool) -> graphics.Color {
+	if light {
+		return graphics.shade(site_graph_kind_colors[kind], site_graph_kind_light_shades[kind])
+	}
+	return site_graph_kind_colors[kind]
+}
+
+// One module, as the layout and the card read it.
+Site_Graph_Input :: struct {
+	name:       string,
+	kind:       Site_Graph_Kind,
+	size:       u64, // The bytes of the module file. 0: not known.
+	hash:       [32]u8,
+	hash_known: bool,
+	imports:    []string, // The names of the modules that it imports.
+}
+
+Site_Graph_Node :: struct {
+	layer:       int, // The depth of its imports, or -1: the node has no edge, and is in the band under the layers.
+	row:         int, // Its place in its layer, or in the band, from 0.
+	x, y:        int, // The top left corner of its bar.
+	bar_width:   int,
+	label_width: int,
+}
+
+// An edge: the module `from` imports the module `to`. Its line goes from
+// the left end of the bar of the importer to the end of the name of the
+// module that it imports: four points, three straight segments.
+Site_Graph_Edge :: struct {
+	from, to: int, // Indices of the inputs and of the nodes.
+	points:   [4][2]int,
+}
+
+Site_Graph_Layout :: struct {
+	nodes:        []Site_Graph_Node, // In the order of the inputs.
+	edges:        []Site_Graph_Edge, // In the order of the inputs and of their imports.
+	layer_count:  int, // 0 when no node has an edge.
+	column_x:     []int, // The left side of each layer.
+	column_width: int,
+	band_count:   int, // The nodes with no edge.
+	band_top:     int, // The line of the heading of the band, when the band has a node.
+	width:        int,
+	height:       int,
+}
+
+// site_graph_layout places the nodes and the edges.
+//
+// The rule:
+//   - an edge is an import of the module descriptions: A imports B. An import that
+//     names no module of the build, a module that imports itself, an
+//     import named twice and a cycle stop the command;
+//   - the layer of a node is the depth of its imports: 0 for a module that
+//     imports nothing, else one more than the deepest of its imports. A
+//     layer is a column, the layer 0 at the left: each importer is to the
+//     right of each module that it imports;
+//   - a node with no edge is in the band under the layers, by kind, then in
+//     the order of the build, column by column;
+//   - in a layer, the nodes start in the order of the build. One pass from
+//     the left orders each layer by the mean place of the imports of each
+//     node, then one pass from the right orders each layer by the mean
+//     place of its importers. A node with no such neighbour keeps its
+//     place; equal means keep their order;
+//   - each edge turns in the gap at the right of the layer of the module
+//     that it imports, on a lane of its own, in the order of the place of
+//     that module, then of the importer.
+site_graph_layout :: proc(inputs: []Site_Graph_Input, band_columns: int) -> (layout: Site_Graph_Layout, problem: string) {
+	count := len(inputs)
+	index_of := rt.map_str_make(int)
+	for input, index in inputs {
+		if rt.map_str_has(&index_of, input.name) {
+			return Site_Graph_Layout{}, foundation.join("two modules are named ", input.name)
+		}
+		rt.map_str_set(&index_of, input.name, index)
+	}
+	edges := rt.arr_make(Site_Graph_Edge)
+	has_edge := rt.alloc_slice(bool, count)
+	for input, from in inputs {
+		for name, place in input.imports {
+			to, found := rt.map_str_get(&index_of, name)
+			if !found {
+				return Site_Graph_Layout{}, foundation.join(input.name, " imports ", name, ", which is not a module of the build")
+			}
+			if to == from {
+				return Site_Graph_Layout{}, foundation.join(input.name, " imports itself")
+			}
+			for earlier in input.imports[:place] {
+				if earlier == name {
+					return Site_Graph_Layout{}, foundation.join(input.name, " imports ", name, " twice")
+				}
+			}
+			rt.arr_push(&edges, Site_Graph_Edge{from = from, to = to})
+			has_edge[from] = true
+			has_edge[to] = true
+		}
+	}
+
+	edges_slice := rt.arr_slice(&edges)
+
+	// The depth of each node. A path has at most count - 1 edges, so the
+	// depths stop changing within count rounds; a change after that is a
+	// cycle. Imports are hashes, so the files of a build cannot hold one.
+	depth := rt.alloc_slice(int, count)
+	for round in 0 ..= count {
+		changed := -1
+		for edge in edges_slice {
+			if depth[edge.from] < depth[edge.to] + 1 {
+				depth[edge.from] = depth[edge.to] + 1
+				changed = edge.from
+			}
+		}
+		if changed < 0 {
+			break
+		}
+		if round == count {
+			return Site_Graph_Layout{}, foundation.join("an import cycle through ", inputs[changed].name)
+		}
+	}
+
+	nodes := rt.alloc_slice(Site_Graph_Node, count)
+	layer_count := 0
+	for index in 0 ..< count {
+		nodes[index].layer = has_edge[index] ? depth[index] : -1
+		layer_count = max(layer_count, nodes[index].layer + 1)
+	}
+	layers := rt.alloc_slice(collections.Dynamic_Array(int), layer_count)
+	for i in 0 ..< layer_count {
+		layers[i] = rt.arr_make(int)
+	}
+	for index in 0 ..< count {
+		if nodes[index].layer >= 0 {
+			rt.arr_push(&layers[nodes[index].layer], index)
+		}
+	}
+	for i in 0 ..< layer_count {
+		for node, row in rt.arr_slice(&layers[i]) {
+			nodes[node].row = row
+		}
+	}
+	for layer in 1 ..< layer_count {
+		site_graph_order(rt.arr_slice(&layers[layer]), nodes, edges_slice, true)
+	}
+	for layer := layer_count - 2; layer >= 0; layer -= 1 {
+		site_graph_order(rt.arr_slice(&layers[layer]), nodes, edges_slice, false)
+	}
+
+	// The sizes of the bars and of the names.
+	largest: u64 = 0
+	longest := 0
+	for input in inputs {
+		largest = max(largest, input.size)
+		longest = max(longest, len(input.name))
+	}
+	for input, index in inputs {
+		nodes[index].bar_width = SITE_GRAPH_BAR_LEAST
+		if input.size > 0 && largest > 0 {
+			nodes[index].bar_width = SITE_GRAPH_BAR_LEAST + int(u64(SITE_GRAPH_BAR_MOST - SITE_GRAPH_BAR_LEAST) * input.size / largest)
+		}
+		nodes[index].label_width = len(input.name) * SITE_GRAPH_CHARACTER_WIDTH
+	}
+	column_width := SITE_GRAPH_BAR_MOST + SITE_GRAPH_LABEL_GAP + longest * SITE_GRAPH_CHARACTER_WIDTH + SITE_GRAPH_LABEL_END
+
+	// The lanes of the edges in each gap.
+	lane_counts := rt.alloc_slice(int, max(layer_count, 1))
+	lanes := rt.alloc_slice(int, len(edges_slice))
+	order := rt.alloc_slice(int, len(edges_slice))
+	for index in 0 ..< len(edges_slice) {
+		order[index] = index
+	}
+	// An insertion sort: stable, and the lists are short.
+	for index in 1 ..< len(order) {
+		held := order[index]
+		place := index
+		for place > 0 && site_graph_lane_before(nodes, edges_slice[held], edges_slice[order[place - 1]]) {
+			order[place] = order[place - 1]
+			place -= 1
+		}
+		order[place] = held
+	}
+	for index in order {
+		gap := nodes[edges_slice[index].to].layer
+		lanes[index] = lane_counts[gap]
+		lane_counts[gap] += 1
+	}
+	column_x := rt.alloc_slice(int, layer_count)
+	gap_widths := rt.alloc_slice(int, layer_count)
+	for layer in 0 ..< layer_count {
+		gap_widths[layer] = max(SITE_GRAPH_EDGE_GAP_LEAST, 2 * SITE_GRAPH_LANE_MARGIN + lane_counts[layer] * SITE_GRAPH_LANE_STEP)
+		column_x[layer] = SITE_GRAPH_MARGIN
+		if layer > 0 {
+			column_x[layer] = column_x[layer - 1] + column_width + gap_widths[layer - 1]
+		}
+	}
+
+	// The layers.
+	layers_top := SITE_GRAPH_MARGIN + SITE_GRAPH_HEADING
+	bottom := SITE_GRAPH_MARGIN
+	right := SITE_GRAPH_MARGIN
+	for layer in 0 ..< layer_count {
+		layer_nodes := rt.arr_slice(&layers[layer])
+		for node in layer_nodes {
+			nodes[node].x = column_x[layer]
+			nodes[node].y = layers_top + nodes[node].row * SITE_GRAPH_ROW_PITCH
+		}
+		bottom = max(bottom, layers_top + len(layer_nodes) * SITE_GRAPH_ROW_PITCH)
+		right = column_x[layer] + column_width
+	}
+
+	// The band: the nodes with no edge, by kind, then in the order of the
+	// build, column by column.
+	band := rt.arr_make(int)
+	for kind in Site_Graph_Kind {
+		for input, index in inputs {
+			if nodes[index].layer < 0 && input.kind == kind {
+				rt.arr_push(&band, index)
+			}
+		}
+	}
+	band_slice := rt.arr_slice(&band)
+	band_top := 0
+	if len(band_slice) > 0 {
+		band_top = layer_count > 0 ? bottom + SITE_GRAPH_BAND_GAP : SITE_GRAPH_MARGIN
+		columns := clamp(band_columns, 1, len(band_slice))
+		rows := (len(band_slice) + columns - 1) / columns
+		rows_top := band_top + SITE_GRAPH_HEADING
+		for node, place in band_slice {
+			nodes[node].row = place
+			nodes[node].x = SITE_GRAPH_MARGIN + (place / rows) * (column_width + SITE_GRAPH_BAND_COLUMN_GAP)
+			nodes[node].y = rows_top + (place % rows) * SITE_GRAPH_ROW_PITCH
+		}
+		used_columns := (len(band_slice) + rows - 1) / rows
+		bottom = rows_top + rows * SITE_GRAPH_ROW_PITCH
+		right = max(right, SITE_GRAPH_MARGIN + used_columns * column_width + (used_columns - 1) * SITE_GRAPH_BAND_COLUMN_GAP)
+	}
+
+	// The lines of the edges.
+	for &edge, index in edges_slice {
+		from := nodes[edge.from]
+		to := nodes[edge.to]
+		turn := column_x[to.layer] + column_width + SITE_GRAPH_LANE_MARGIN + lanes[index] * SITE_GRAPH_LANE_STEP
+		from_y := from.y + SITE_GRAPH_NODE_HEIGHT / 2
+		to_y := to.y + SITE_GRAPH_NODE_HEIGHT / 2
+		end := to.x + to.bar_width + SITE_GRAPH_LABEL_GAP + to.label_width + 4
+		edge.points = [4][2]int{{from.x, from_y}, {turn, from_y}, {turn, to_y}, {end, to_y}}
+	}
+
+	return Site_Graph_Layout{nodes = nodes, edges = edges_slice, layer_count = layer_count, column_x = column_x, column_width = column_width, band_count = len(band_slice), band_top = band_top, width = right + SITE_GRAPH_MARGIN, height = bottom + SITE_GRAPH_MARGIN}, ""
+}
+
+// site_graph_lane_before says if edge a takes a lane before edge b: by the
+// place of the module that it imports, then of the importer.
+site_graph_lane_before :: proc(nodes: []Site_Graph_Node, a, b: Site_Graph_Edge) -> bool {
+	if nodes[a.to].layer != nodes[b.to].layer {
+		return nodes[a.to].layer < nodes[b.to].layer
+	}
+	if nodes[a.to].row != nodes[b.to].row {
+		return nodes[a.to].row < nodes[b.to].row
+	}
+	return nodes[a.from].row < nodes[b.from].row
+}
+
+// site_graph_order orders one layer by the mean place of the neighbours of
+// each node: its imports (by_imports), or its importers. The mean is kept
+// as a whole number in 1024ths of a row, so that the order is the same on
+// every machine. The rows of the layer are numbered again after it.
+site_graph_order :: proc(layer: []int, nodes: []Site_Graph_Node, edges: []Site_Graph_Edge, by_imports: bool) {
+	keys := rt.alloc_slice(int, len(nodes))
+	for node in layer {
+		sum := 0
+		count := 0
+		for edge in edges {
+			if by_imports && edge.from == node {
+				sum += nodes[edge.to].row
+				count += 1
+			} else if !by_imports && edge.to == node {
+				sum += nodes[edge.from].row
+				count += 1
+			}
+		}
+		keys[node] = count > 0 ? sum * 1024 / count : nodes[node].row * 1024
+	}
+	for index in 1 ..< len(layer) {
+		held := layer[index]
+		place := index
+		for place > 0 && keys[held] < keys[layer[place - 1]] {
+			layer[place] = layer[place - 1]
+			place -= 1
+		}
+		layer[place] = held
+	}
+	for node, row in layer {
+		nodes[node].row = row
+	}
+}
+
+// site_graph_neighbours gives the names of the modules that a node imports
+// and that import it, each once, in the order of the edges.
+site_graph_neighbours :: proc(inputs: []Site_Graph_Input, layout: Site_Graph_Layout, node: int) -> []string {
+	names := rt.arr_make(string)
+	add :: proc(names: ^collections.Dynamic_Array(string), name: string) {
+		for present in rt.arr_slice(names) {
+			if present == name {
+				return
+			}
+		}
+		rt.arr_push(names, name)
+	}
+	for edge in layout.edges {
+		if edge.from == node {
+			add(&names, inputs[edge.to].name)
+		} else if edge.to == node {
+			add(&names, inputs[edge.from].name)
+		}
+	}
+	return rt.arr_slice(&names)
+}
+
+// site_graph_importer_count gives the count of the modules that import a node.
+site_graph_importer_count :: proc(layout: Site_Graph_Layout, node: int) -> (count: int) {
+	for edge in layout.edges {
+		if edge.to == node {
+			count += 1
+		}
+	}
+	return count
+}
+
+// site_graph_size_text gives the size of a module for a reader.
+site_graph_size_text :: proc(size: u64) -> string {
+	return size == 0 ? "size not known" : foundation.join(rt.fmt_u64(size), " bytes")
+}
+
+// site_graph_hash_text gives a hash in hexadecimal, 64 digits.
+site_graph_hash_text :: proc(hash: [32]u8) -> string {
+	b := rt.sb_make()
+	for byte_value in hash {
+		rt.sb_write_hex(&b, u64(byte_value), false, 2)
+	}
+	return rt.sb_str(&b)
+}
+
+// site_graph_svg writes the picture of a layout in a box that scrolls
+// sideways, as a table does: the picture keeps its pixels, so that a name
+// is never smaller than 12 pixels. Each node is a link to the page of its
+// module, but the node `current`, which is the page itself. With `cards`,
+// a node names the identity card that the script opens for it.
+site_graph_svg :: proc(site: ^Site, b: ^strings.String_Builder, page: string, inputs: []Site_Graph_Input, layout: Site_Graph_Layout, label: string, current: int, cards: bool) {
+	rt.sb_write(b, "<div class=\"graph-box\" role=\"region\" tabindex=\"0\" aria-label=\"")
+	foundation.html_escape(b, label)
+	rt.sb_write(b, "\">\n<svg class=\"graph\" width=\"")
+	rt.sb_write_int(b, layout.width)
+	rt.sb_write(b, "\" height=\"")
+	rt.sb_write_int(b, layout.height)
+	rt.sb_write(b, "\" viewBox=\"0 0 ")
+	rt.sb_write_int(b, layout.width)
+	rt.sb_write_byte(b, ' ')
+	rt.sb_write_int(b, layout.height)
+	rt.sb_write(b, "\" role=\"group\" aria-label=\"")
+	foundation.html_escape(b, label)
+	rt.sb_write(b, "\">\n")
+	// The heading of each layer, and of the band.
+	for x, layer in layout.column_x {
+		if !cards {
+			break
+		}
+		heading: string = layer == 0 ? "depth 0: imports none" : foundation.join("depth ", rt.fmt_int(layer))
+		rt.sb_write(b, "<text class=\"graph-heading\" x=\"")
+		rt.sb_write_int(b, x)
+		rt.sb_write(b, "\" y=\"")
+		rt.sb_write_int(b, SITE_GRAPH_MARGIN + 12)
+		rt.sb_write(b, "\">")
+		rt.sb_write(b, heading)
+		rt.sb_write(b, "</text>\n")
+	}
+	if layout.band_count > 0 {
+		rt.sb_write(b, "<text class=\"graph-heading\" x=\"")
+		rt.sb_write_int(b, SITE_GRAPH_MARGIN)
+		rt.sb_write(b, "\" y=\"")
+		rt.sb_write_int(b, layout.band_top + 12)
+		rt.sb_write(b, "\">no edge: imports none, imported by none (")
+		rt.sb_write_int(b, layout.band_count)
+		rt.sb_write(b, ")</text>\n")
+	}
+	// The edges first, so that a node is drawn over a line.
+	rt.sb_write(b, "<g class=\"graph-edges\">\n")
+	for edge in layout.edges {
+		rt.sb_write(b, "<polyline class=\"graph-edge\" data-from=\"")
+		rt.sb_write(b, inputs[edge.from].name)
+		rt.sb_write(b, "\" data-to=\"")
+		rt.sb_write(b, inputs[edge.to].name)
+		rt.sb_write(b, "\" points=\"")
+		for point, index in edge.points {
+			if index > 0 {
+				rt.sb_write_byte(b, ' ')
+			}
+			rt.sb_write_int(b, point[0])
+			rt.sb_write_byte(b, ',')
+			rt.sb_write_int(b, point[1])
+		}
+		rt.sb_write(b, "\"/>\n")
+	}
+	rt.sb_write(b, "</g>\n<g class=\"graph-nodes\">\n")
+	for input, index in inputs {
+		node := layout.nodes[index]
+		classes := foundation.join("graph-node ", site_graph_kind_classes[input.kind], input.size == 0 ? " graph-size-unknown" : "", index == current ? " graph-current" : "")
+		described := foundation.join(input.name, ", ", site_graph_kind_names[input.kind], ", ", site_graph_size_text(input.size))
+		if index == current {
+			rt.sb_write(b, "<g class=\"")
+			rt.sb_write(b, classes)
+			rt.sb_write(b, "\" data-module=\"")
+			rt.sb_write(b, input.name)
+			rt.sb_write(b, "\" aria-label=\"")
+			rt.sb_write(b, described)
+			rt.sb_write(b, "\">")
+		} else {
+			item, found := site_module_by_name(site, input.name)
+			address := found ? site_page_link(site, page, item.page) : site_page_link(site, page, site_module_page(input.name))
+			rt.sb_write(b, "<a class=\"")
+			rt.sb_write(b, classes)
+			rt.sb_write(b, "\" href=\"")
+			rt.sb_write(b, address)
+			rt.sb_write(b, "\" data-module=\"")
+			rt.sb_write(b, input.name)
+			rt.sb_write(b, "\" aria-label=\"")
+			rt.sb_write(b, described)
+			rt.sb_write_byte(b, '"')
+			if cards {
+				rt.sb_write(b, " data-card=\"")
+				rt.sb_write(b, site_module_card_id(input.name))
+				rt.sb_write(b, "\" data-neighbours=\"")
+				rt.sb_write(b, rt.str_join(site_graph_neighbours(inputs, layout, index), " "))
+				rt.sb_write_byte(b, '"')
+			}
+			rt.sb_write_byte(b, '>')
+		}
+		rt.sb_write(b, "<rect class=\"graph-bar\" x=\"")
+		rt.sb_write_int(b, node.x)
+		rt.sb_write(b, "\" y=\"")
+		rt.sb_write_int(b, node.y)
+		rt.sb_write(b, "\" width=\"")
+		rt.sb_write_int(b, node.bar_width)
+		rt.sb_write(b, "\" height=\"")
+		rt.sb_write_int(b, SITE_GRAPH_NODE_HEIGHT)
+		rt.sb_write(b, "\"/>")
+		rt.sb_write(b, "<text class=\"graph-name\" x=\"")
+		rt.sb_write_int(b, node.x + node.bar_width + SITE_GRAPH_LABEL_GAP)
+		rt.sb_write(b, "\" y=\"")
+		rt.sb_write_int(b, node.y + 12)
+		rt.sb_write(b, "\">")
+		rt.sb_write(b, input.name)
+		rt.sb_write(b, "</text>")
+		rt.sb_write(b, index == current ? "</g>\n" : "</a>\n")
+	}
+	rt.sb_write(b, "</g>\n</svg>\n</div>\n")
+}
+
+// site_graph_legend writes the legend of the picture: the color of each
+// kind, and what a line, a bar and a column are.
+site_graph_legend :: proc(b: ^strings.String_Builder) {
+	rt.sb_write(b, "<ul class=\"graph-legend\">\n")
+	for kind in Site_Graph_Kind {
+		rt.sb_write(b, "<li class=\"")
+		rt.sb_write(b, site_graph_kind_classes[kind])
+		rt.sb_write(b, "\"><svg class=\"graph-swatch\" width=\"16\" height=\"12\" aria-hidden=\"true\" focusable=\"false\"><rect class=\"graph-bar\" width=\"16\" height=\"12\"/></svg>")
+		rt.sb_write(b, site_graph_kind_names[kind])
+		rt.sb_write(b, ": ")
+		rt.sb_write(b, site_graph_kind_meanings[kind])
+		rt.sb_write(b, "</li>\n")
+	}
+	rt.sb_write(b, "<li class=\"graph-legend-line\"><svg class=\"graph-swatch\" width=\"16\" height=\"12\" aria-hidden=\"true\" focusable=\"false\"><polyline class=\"graph-edge\" points=\"0,6 16,6\"/></svg>an import: the line leaves the left end of the bar of the importer and ends after the name of the module that it imports, which is in a column at its left</li>\n")
+	rt.sb_write(b, "<li>A bar is as long as the bytes of the module: ")
+	rt.sb_write_int(b, SITE_GRAPH_BAR_MOST)
+	rt.sb_write(b, " pixels for the largest, ")
+	rt.sb_write_int(b, SITE_GRAPH_BAR_LEAST)
+	rt.sb_write(b, " for the smallest; an empty bar: the size is not known</li>\n")
+	rt.sb_write(b, "</ul>\n")
+}
+
+// The identity card of a module: who it is, what it holds, what it uses.
+Site_Module_Card :: struct {
+	name:           string,
+	kind:           Site_Graph_Kind,
+	page:           string, // The page of the module.
+	hash:           [32]u8,
+	hash_known:     bool,
+	size:           u64,
+	export_count:   int,
+	import_count:   int,
+	importer_count: int,
+	about:          string, // The first sentence of its documentation, with no reference.
+	licenses:       []Site_Module_License,
+}
+
+// A license of a module: the license of the system, and each row of the
+// licenses whose place is in the source folder of the module.
+Site_Module_License :: struct {
+	license: string,
+	what:    string,
+	anchor:  string, // The id of the row on the page of the licenses.
+}
+
+site_module_card_id :: proc(name: string) -> string {
+	return foundation.join("module-card-", foundation.text_slug(name))
+}
+
+// site_module_card_of gathers the identity card of one module from the
+// same facts as its page: its build, its source, the boot image, the
+// graph, and the licenses.
+site_module_card_of :: proc(site: ^Site, item: Site_Module, inputs: []Site_Graph_Input, layout: Site_Graph_Layout) -> Site_Module_Card {
+	card := Site_Module_Card{name = item.build.name, page = item.page, export_count = len(item.description.exports), import_count = len(item.build.imports)}
+	for export in item.description.exports {
+		if export.name == build.ENTRY_NAME {
+			card.export_count -= 1 // The entry is not a function that a caller calls.
+		}
+	}
+	for input, index in inputs {
+		if input.name == item.build.name {
+			card.kind = input.kind
+			card.size = input.size
+			card.hash = input.hash
+			card.hash_known = input.hash_known
+			card.importer_count = site_graph_importer_count(layout, index)
+		}
+	}
+	if item.build.about != "" {
+		card.about = site_source_comment_plain(site, item.build.about)
+	}
+	licenses := rt.arr_make(Site_Module_License)
+	system_ids, _ := site_license_row_ids(site.licenses)
+	source_prefix := foundation.join(item.build.source, "/")
+	for row, index in site.licenses.system_rows {
+		if index == 0 || (row.place != "" && rt.str_has_prefix(row.place, source_prefix)) {
+			rt.arr_push(&licenses, Site_Module_License{license = row.license, what = row.what, anchor = index < len(system_ids) ? system_ids[index] : ""})
+		}
+	}
+	card.licenses = rt.arr_slice(&licenses)
+	return card
+}
+
+// site_module_card_write writes the identity card of a module. The page of
+// the graph holds the card of each module, hidden until the script shows
+// the card of the node under the pointer or the focus; the page of a
+// module shows its own card. One markup for both.
+site_module_card_write :: proc(site: ^Site, b: ^strings.String_Builder, page: string, card: Site_Module_Card, hidden: bool) {
+	rt.sb_write(b, "<div class=\"module-card ")
+	rt.sb_write(b, site_graph_kind_classes[card.kind])
+	rt.sb_write(b, "\" id=\"")
+	rt.sb_write(b, site_module_card_id(card.name))
+	rt.sb_write_byte(b, '"')
+	if hidden {
+		rt.sb_write(b, " hidden")
+	}
+	rt.sb_write(b, ">\n<p class=\"module-card-title\">")
+	if card.page != "" && card.page != page {
+		rt.sb_write(b, "<a href=\"")
+		rt.sb_write(b, site_page_link(site, page, card.page))
+		rt.sb_write(b, "\">")
+		foundation.html_escape(b, card.name)
+		rt.sb_write(b, "</a>")
+	} else {
+		foundation.html_escape(b, card.name)
+	}
+	rt.sb_write(b, " <span class=\"module-card-kind\">")
+	rt.sb_write(b, site_graph_kind_names[card.kind])
+	rt.sb_write(b, "</span></p>\n<dl class=\"module-card-facts\">\n")
+	rt.sb_write(b, "<dt>Hash</dt><dd>")
+	site_value(b, .Version, card.hash_known ? site_graph_hash_text(card.hash) : "not known: the module is not built", false)
+	rt.sb_write(b, "</dd>\n<dt>Size</dt><dd>")
+	site_value(b, .Size, site_graph_size_text(card.size), false)
+	rt.sb_write(b, "</dd>\n<dt>Exports</dt><dd>")
+	site_value(b, .Number, rt.fmt_int(card.export_count), false)
+	rt.sb_write(b, "</dd>\n<dt>Imports</dt><dd>")
+	site_value(b, .Number, rt.fmt_int(card.import_count), false)
+	rt.sb_write(b, "</dd>\n<dt>Imported by</dt><dd>")
+	site_value(b, .Number, rt.fmt_int(card.importer_count), false)
+	rt.sb_write(b, "</dd>\n<dt>License</dt><dd>")
+	licenses_page := site_page_file(SITE_LICENSES_FOLDER)
+	for license, index in card.licenses {
+		if index > 0 {
+			rt.sb_write(b, "; ")
+		}
+		anchor: string = license.anchor != "" ? foundation.join("#", license.anchor) : ""
+		rt.sb_write(b, "<a href=\"")
+		rt.sb_write(b, site_page_link(site, page, foundation.join(licenses_page, anchor)))
+		rt.sb_write(b, "\">")
+		foundation.html_escape(b, license.license)
+		rt.sb_write(b, "</a>")
+		if index > 0 {
+			rt.sb_write(b, " (")
+			foundation.html_escape(b, license.what)
+			rt.sb_write(b, ")")
+		}
+	}
+	if len(card.licenses) == 0 {
+		rt.sb_write(b, "not recorded")
+	}
+	rt.sb_write(b, "</dd>\n</dl>\n")
+	if card.about != "" {
+		rt.sb_write(b, "<p class=\"module-card-about\">")
+		foundation.html_escape(b, card.about)
+		rt.sb_write(b, "</p>\n")
+	}
+	rt.sb_write(b, "</div>\n")
+}
+
+// site_graph_table writes the table of the edges under the picture: each
+// module, what it imports and what imports it. A reader with no picture
+// and a screen reader get the whole graph from it.
+site_graph_table :: proc(site: ^Site, b: ^strings.String_Builder, page: string, inputs: []Site_Graph_Input, layout: Site_Graph_Layout) {
+	// What a module imports and what imports it are lists of names.
+	cols := [4]Site_Column{{"Module", .Name}, {"Kind", .Short}, {"Imports", .List}, {"Imported by", .List}}
+	vals := [4]value_kinds.Value_Kind{.Module, .None, .Module, .Module}
+	table := site_table_start(b, "The edges of the module graph", cols[:], vals[:])
+	for input, index in inputs {
+		rt.sb_write(b, "<tr id=\"graph-")
+		rt.sb_write(b, foundation.text_slug(input.name))
+		rt.sb_write(b, "\"><td class=\"code name\">")
+		site_module_link(site, b, page, input.name)
+		rt.sb_write(b, "</td><td>")
+		rt.sb_write(b, site_graph_kind_names[input.kind])
+		rt.sb_write(b, "</td><td>")
+		imported := rt.arr_make(string)
+		importers := rt.arr_make(string)
+		for edge in layout.edges {
+			if edge.from == index {
+				rt.arr_push(&imported, inputs[edge.to].name)
+			}
+			if edge.to == index {
+				rt.arr_push(&importers, inputs[edge.from].name)
+			}
+		}
+		site_module_list(site, b, page, rt.arr_slice(&imported))
+		rt.sb_write(b, "</td><td>")
+		site_module_list(site, b, page, rt.arr_slice(&importers))
+		rt.sb_write(b, "</td></tr>\n")
+	}
+	site_table_end(b, table)
+}
+
+// site_module_graph_inputs gives the node of each module of the build: its
+// kind, and its size and hash from the boot image of the last build, or
+// from its module file for a module that is not in the image. A module
+// that is not built has no size and no hash.
+site_module_graph_inputs :: proc(site: ^Site) -> []Site_Graph_Input {
+	inputs := rt.alloc_slice(Site_Graph_Input, len(site.reference.modules))
+	for item, index in site.reference.modules {
+		input := Site_Graph_Input{name = item.build.name, kind = .No_Entry, imports = item.build.imports}
+		if item.build.form == .Kernel {
+			input.kind = .Kernel
+		} else {
+			for export in item.description.exports {
+				if export.name == build.ENTRY_NAME {
+					input.kind = .Entry
+				}
+			}
+		}
+		if entry, found := site_boot_image_entry(site, item.build.name); found {
+			input.size = entry.size
+			input.hash = entry.hash
+			input.hash_known = true
+		} else if data, read_ok := rt.read_file(foundation.module_path(item.build.name)); read_ok {
+			input.size = u64(len(data))
+			input.hash = blake3.hash(data)
+			input.hash_known = true
+		}
+		inputs[index] = input
+	}
+	return inputs
+}
+
+// site_module_neighbours_inputs gives the subgraph of one module: the
+// module, each module that it imports and each module that imports it,
+// with the edges of the module only.
+site_module_neighbours_inputs :: proc(inputs: []Site_Graph_Input, name: string) -> (neighbours: []Site_Graph_Input, current: int) {
+	list := rt.arr_make(Site_Graph_Input)
+	current = -1
+	for input in inputs {
+		if input.name == name {
+			current = list.count
+			rt.arr_push(&list, input)
+		}
+	}
+	if current < 0 {
+		return nil, -1
+	}
+	// The list grows in the loop: the imports are read from a copy.
+	own_imports := rt.arr_slice(&list)[current].imports
+	for imported in own_imports {
+		for input in inputs {
+			if input.name == imported {
+				kept := input
+				kept.imports = nil
+				rt.arr_push(&list, kept)
+			}
+		}
+	}
+	for input in inputs {
+		for imported in input.imports {
+			if imported == name {
+				kept := input
+				only := rt.alloc_slice(string, 1)
+				only[0] = name
+				kept.imports = only
+				rt.arr_push(&list, kept)
+			}
+		}
+	}
+	return rt.arr_slice(&list), current
+}
+
+// site_module_neighbours_write writes the figure of the neighbours of a
+// module on its page: the same layout procedure on its subgraph, with no
+// band. A module with no edge has a sentence.
+site_module_neighbours_write :: proc(site: ^Site, b: ^strings.String_Builder, page: string, inputs: []Site_Graph_Input, name: string) {
+	graph_page := site_page_file(SITE_MODULE_GRAPH_FOLDER)
+	rt.sb_write(b, "<h2 id=\"neighbours\">Neighbours</h2>\n")
+	neighbours, current := site_module_neighbours_inputs(inputs, name)
+	if current < 0 || len(neighbours) == 1 {
+		rt.sb_write(b, "<p>It imports no module, and no module imports it. The <a href=\"")
+		rt.sb_write(b, site_page_link(site, page, graph_page))
+		rt.sb_write(b, "#graph-")
+		rt.sb_write(b, foundation.text_slug(name))
+		rt.sb_write(b, "\">module graph</a> shows it with the other modules that have no edge.</p>\n")
+		return
+	}
+	layout, problem := site_graph_layout(neighbours, 1)
+	if problem != "" {
+		// The layout of the whole graph was checked before any page.
+		rt.sb_write(b, "<p class=\"missing\">The figure is not drawn: ")
+		rt.sb_write(b, problem)
+		rt.sb_write(b, ".</p>\n")
+		return
+	}
+	rt.sb_write(b, "<p>What it imports, at its left, and what imports it, at its right: the part of the <a href=\"")
+	rt.sb_write(b, site_page_link(site, page, graph_page))
+	rt.sb_write(b, "\">module graph</a> that touches it.</p>\n")
+	site_graph_svg(site, b, page, neighbours, layout, foundation.join("The neighbours of ", name), current, false)
+}
+
+// site_module_graph_page_add writes the page of the module graph, and
+// prints its counts: the nodes, the edges, the depth, and the modules
+// with no entry that no module imports.
+site_module_graph_page_add :: proc(site: ^Site, entries: ^collections.Dynamic_Array(Site_Reference_Entry), inputs: []Site_Graph_Input, layout: Site_Graph_Layout) {
+	path := site_page_file(SITE_MODULE_GRAPH_FOLDER)
+	modules_page := site_page_file(SITE_MODULES_FOLDER)
+	unimported := rt.arr_make(string)
+	for input, index in inputs {
+		if input.kind == .No_Entry && site_graph_importer_count(layout, index) == 0 {
+			rt.arr_push(&unimported, input.name)
+		}
+	}
+	unimported_slice := rt.arr_slice(&unimported)
+	depth := max(layout.layer_count - 1, 0)
+	b := rt.sb_make()
+	rt.sb_write(&b, "<h1>The module graph</h1>\n<p>Each module of the build is a node: ")
+	rt.sb_write_int(&b, len(inputs))
+	rt.sb_write(&b, " nodes. Each import is an edge: ")
+	rt.sb_write_int(&b, len(layout.edges))
+	rt.sb_write(&b, " edges, a depth of ")
+	rt.sb_write_int(&b, depth)
+	rt.sb_write(&b, ". An edge is an import of the module file: the module names the hash of another module, and a loader puts that module in the same process. ")
+	rt.sb_write(&b, "An edge is not a library of <code>contract</code> or <code>support</code>, which the build compiles into each module; not a module that a process loads by its name, as the console does; not a connection to a service; and not a replacement of an import, which the machine decides when a process starts.</p>\n")
+	rt.sb_write(&b, "<p>The nodes are read from the module descriptions; see the <a href=\"")
+	rt.sb_write(&b, site_page_link(site, path, modules_page))
+	rt.sb_write(&b, "\">modules</a> for the page of each. A pointer on a node, or the focus, marks its edges and its neighbours and shows its identity card; a click opens its page. The table under the picture gives every edge.</p>\n")
+	rt.sb_write(&b, "<figure class=\"graph-figure\" id=\"module-graph\">\n")
+	site_graph_svg(site, &b, path, inputs, layout, "The module graph", -1, true)
+	rt.sb_write(&b, "<figcaption>\n")
+	site_graph_legend(&b)
+	rt.sb_write(&b, "</figcaption>\n</figure>\n")
+	// The cards: hidden until the script shows one. With no script the
+	// page is the picture, its legend and the table.
+	rt.sb_write(&b, "<div class=\"graph-cards\" id=\"graph-cards\" aria-live=\"polite\" hidden>\n")
+	for item in site.reference.modules {
+		site_module_card_write(site, &b, path, site_module_card_of(site, item, inputs, layout), true)
+	}
+	rt.sb_write(&b, "</div>\n")
+	rt.sb_write(&b, "<h2 id=\"edges\">The edges</h2>\n")
+	site_graph_table(site, &b, path, inputs, layout)
+	rt.sb_write(&b, "<h2 id=\"no-importer\">Modules with no entry that no module imports</h2>\n")
+	if len(unimported_slice) == 0 {
+		rt.sb_write(&b, "<p>None.</p>\n")
+	} else {
+		rt.sb_write(&b, "<p>")
+		rt.sb_write_int(&b, len(unimported_slice))
+		rt.sb_write(&b, " modules have no entry and no importer in the build. A process can still load one by its name, or a replacement can put one in place of an import: the graph shows the build, not what runs.</p>\n<p>")
+		for name, index in unimported_slice {
+			if index > 0 {
+				rt.sb_write(&b, ", ")
+			}
+			site_module_link(site, &b, path, name)
+		}
+		rt.sb_write(&b, ".</p>\n")
+	}
+	rt.sb_write(&b, "<p class=\"source\">Read from the <code>module.lex</code> of each module folder, by the reader in <a href=\"")
+	rt.sb_write(&b, site_repository_file(site, SITE_MODULES_FILE))
+	rt.sb_write(&b, "\"><code>")
+	rt.sb_write(&b, SITE_MODULES_FILE)
+	rt.sb_write(&b, "</code></a>, the boot image of the last build and the module files of <code>")
+	rt.sb_write(&b, foundation.MODULE_BUILD_FOLDER)
+	rt.sb_write(&b, "</code>.</p>\n")
+	desc := foundation.join("The ", rt.fmt_int(len(inputs)), " modules of ", SITE_SYSTEM_NAME, " as a graph: ", rt.fmt_int(len(layout.edges)), " imports, in layers by depth, with the identity card of each module.")
+	site_page_add(site, Site_Page{path = path, title = "The module graph", description = site_description_cut(desc), section = .Reference, crumbs = site_crumbs(.Reference), body = rt.sb_str(&b), sources = site_sources(SITE_MODULES_FILE), layout = .Documentation, script = SITE_MODULE_GRAPH_SCRIPT})
+	rt.arr_push(entries, Site_Reference_Entry{path = path, title = "The module graph", what = "Each module as a node, each import as an edge, in layers by depth; the identity card of each module.", source = SITE_MODULES_FILE, count = len(layout.edges), kind = .Module})
+	log_line := rt.sb_make()
+	rt.sb_write(&log_line, "modustool: site: the module graph: ")
+	rt.sb_write_int(&log_line, len(inputs))
+	rt.sb_write(&log_line, " nodes, ")
+	rt.sb_write_int(&log_line, len(layout.edges))
+	rt.sb_write(&log_line, " edges, depth ")
+	rt.sb_write_int(&log_line, depth)
+	rt.sb_write(&log_line, ", ")
+	rt.sb_write_int(&log_line, layout.band_count)
+	rt.sb_write(&log_line, " nodes with no edge; modules with no entry that no module imports: ")
+	rt.sb_write(&log_line, len(unimported_slice) == 0 ? "none" : rt.str_join(unimported_slice, ", "))
+	rt.sb_write_byte(&log_line, '\n')
+	rt.out_str(rt.sb_str(&log_line))
+}
+
+// The rules of the style sheet for the graph and the identity cards. The
+// colors are variables of each form (site_module_graph_variables).
+SITE_MODULE_GRAPH_RULES :: `/* The module graph (docs/SITE.md, "The module graph"): a picture that
+   keeps its pixels in a box that scrolls sideways, as a table. */
+.graph-figure { margin: 0 0 24px; }
+.graph-box { overflow-x: auto; background: var(--card-bottom); border: 1px solid var(--track); }
+.graph { display: block; }
+.graph text { font-family: var(--mono); font-size: 12px; fill: var(--text); }
+.graph .graph-heading { fill: var(--dim); }
+.graph-kernel { --graph-color: var(--graph-kernel); }
+.graph-entry { --graph-color: var(--graph-entry); }
+.graph-no-entry { --graph-color: var(--graph-no-entry); }
+.graph-bar { fill: var(--graph-color); }
+.graph-size-unknown .graph-bar { fill: none; stroke: var(--graph-color); stroke-width: 1px; }
+.graph-edge { fill: none; stroke: var(--dim); stroke-width: 1px; }
+.graph-current .graph-name { font-weight: bold; }
+.graph-node:focus-visible .graph-bar { stroke: var(--line); stroke-width: 2px; }
+.graph-focused .graph-node, .graph-focused .graph-edge { opacity: 0.25; }
+.graph-focused .graph-node.graph-marked, .graph-focused .graph-edge.graph-marked { opacity: 1; }
+.graph-focused .graph-edge.graph-marked { stroke: var(--line); stroke-width: 2px; }
+.graph-legend { list-style: none; margin: 8px 0 0; padding: 0; font-size: 14px; color: var(--dim); }
+.graph-legend li { margin: 0; }
+.graph-swatch { display: inline-block; vertical-align: middle; margin-right: 8px; }
+.graph-cards { position: fixed; right: 16px; bottom: 16px; z-index: 20; width: 384px; max-width: calc(100vw - 32px); }
+.module-card { background: var(--card-top); border: 1px solid var(--track); border-left: 4px solid var(--graph-color); padding: 8px 12px; margin: 0 0 16px; max-width: 640px; }
+.graph-cards .module-card { margin: 0; }
+.module-card-title { margin: 0; font-family: var(--mono); font-weight: bold; }
+.module-card-kind { font-weight: normal; color: var(--dim); font-size: 13px; }
+.module-card-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0 12px; margin: 4px 0; font-size: 14px; }
+.module-card-facts dt { color: var(--dim); }
+.module-card-facts dd { margin: 0; overflow-wrap: anywhere; }
+.module-card-about { margin: 4px 0 0; font-size: 14px; }
+@media print {
+  .graph-cards { display: none; }
+}
+`
+
+// site_module_graph_variables writes the colors of the kinds in one form.
+site_module_graph_variables :: proc(builder: ^strings.String_Builder, light: bool) {
+	rt.sb_write(builder, ":root {\n")
+	site_variable(builder, "graph-kernel", site_graph_kind_color(.Kernel, light))
+	site_variable(builder, "graph-entry", site_graph_kind_color(.Entry, light))
+	site_variable(builder, "graph-no-entry", site_graph_kind_color(.No_Entry, light))
+	rt.sb_write(builder, "}\n")
+}
+
+site_module_graph_script :: proc() -> string {
+	return SITE_MODULE_GRAPH_SCRIPT_SOURCE
+}
+
+// The script of the page of the graph: plain JavaScript, no library. It
+// reads the markup only: a node names its card and its neighbours, an edge
+// its two ends. With ?selftest=1 it checks that the neighbours that the
+// tool wrote on each node are the other ends of its edges.
+SITE_MODULE_GRAPH_SCRIPT_SOURCE :: `// The module graph, written by modustool site (tools/modustool/site/site_module_graph.odin).
+// A pointer or the focus on a node marks its edges and its neighbours and
+// shows its identity card. The page is whole with no script.
+(function () {
+  "use strict";
+  var figure = document.getElementById("module-graph");
+  if (!figure) {
+    return;
+  }
+  var picture = figure.querySelector("svg.graph");
+  var cards = document.getElementById("graph-cards");
+  var nodes = Array.prototype.slice.call(picture.querySelectorAll(".graph-node"));
+  var edges = Array.prototype.slice.call(picture.querySelectorAll(".graph-edge"));
+  var shown = null;
+  var marked = "";
+
+  function words(text) {
+    return (text || "").split(" ").filter(function (word) { return word !== ""; });
+  }
+
+  function cardOf(node) {
+    var id = node.getAttribute("data-card");
+    return id ? document.getElementById(id) : null;
+  }
+
+  function mark(node) {
+    var name = node.getAttribute("data-module");
+    var neighbours = words(node.getAttribute("data-neighbours"));
+    marked = name;
+    picture.classList.add("graph-focused");
+    nodes.forEach(function (other) {
+      var near = other === node || neighbours.indexOf(other.getAttribute("data-module")) >= 0;
+      other.classList.toggle("graph-marked", near);
+    });
+    edges.forEach(function (edge) {
+      var touches = edge.getAttribute("data-from") === name || edge.getAttribute("data-to") === name;
+      edge.classList.toggle("graph-marked", touches);
+    });
+    var card = cardOf(node);
+    if (shown && shown !== card) {
+      shown.hidden = true;
+    }
+    if (card) {
+      card.hidden = false;
+    }
+    shown = card;
+  }
+
+  function clear(node) {
+    if (marked !== node.getAttribute("data-module")) {
+      return;
+    }
+    marked = "";
+    picture.classList.remove("graph-focused");
+    nodes.forEach(function (other) { other.classList.remove("graph-marked"); });
+    edges.forEach(function (edge) { edge.classList.remove("graph-marked"); });
+    if (shown) {
+      shown.hidden = true;
+      shown = null;
+    }
+  }
+
+  if (cards) {
+    Array.prototype.forEach.call(cards.querySelectorAll(".module-card"), function (card) { card.hidden = true; });
+    cards.hidden = false;
+  }
+  nodes.forEach(function (node) {
+    node.addEventListener("mouseenter", function () { mark(node); });
+    node.addEventListener("mouseleave", function () {
+      if (document.activeElement !== node) {
+        clear(node);
+      }
+    });
+    node.addEventListener("focus", function () { mark(node); });
+    node.addEventListener("blur", function () { clear(node); });
+  });
+  document.addEventListener("keydown", function (event) {
+    if (event.key === "Escape" && marked !== "") {
+      nodes.forEach(function (node) {
+        if (node.getAttribute("data-module") === marked) {
+          clear(node);
+        }
+      });
+    }
+  });
+
+  if (/[?&]selftest=1(&|$)/.test(window.location.search)) {
+    var pass = 0;
+    var first = "";
+    nodes.forEach(function (node) {
+      var name = node.getAttribute("data-module");
+      var found = [];
+      edges.forEach(function (edge) {
+        var from = edge.getAttribute("data-from");
+        var to = edge.getAttribute("data-to");
+        var other = from === name ? to : (to === name ? from : "");
+        if (other !== "" && found.indexOf(other) < 0) {
+          found.push(other);
+        }
+      });
+      var expected = words(node.getAttribute("data-neighbours")).sort().join(" ");
+      if (found.sort().join(" ") === expected && (cardOf(node) !== null || node.getAttribute("data-card") === null)) {
+        pass += 1;
+      } else if (first === "") {
+        first = name;
+      }
+    });
+    var line = "module graph self test: " + pass + " of " + nodes.length + " nodes agree" + (first !== "" ? "; the first that does not: " + first : "");
+    console.log(line);
+    document.documentElement.setAttribute("data-module-graph-self-test", line);
+  }
+})();
+`

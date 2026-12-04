@@ -1,0 +1,400 @@
+module resources
+
+import "formula:collections"
+import "formula:compress"
+import "formula:format"
+import "formula:image"
+import "formula:memory"
+import foundation "../foundation"
+import rt "../rt"
+
+// The PNG files of the tool: the pictures of the screen, the picture of the
+// font candidates and the files of the mark. One encoder writes them all,
+// filtering each row and compressing with RFC 1950/1951 Zlib Deflate from
+// formula:compress. Both 3-channel RGB (color type 2) and 4-channel RGBA
+// (color type 6) at 8 bits per channel are supported natively.
+//
+// The encoder gives the same bytes for the same pixels: it reads no clock, no
+// random number and no map, so a picture with no change of pixels is not a
+// change of the repository.
+
+PNG_SIGNATURE :: "\x89PNG\r\n\x1a\n"
+
+// Row filter strategies for PNG encoding.
+Png_Filter_Strategy :: enum u8 {
+	Adaptive,
+	None,
+	Sub,
+	Up,
+	Average,
+	Paeth,
+}
+
+@(private = "file")
+png_paeth_predictor :: proc "contextless" (left, above, upper_left: u8) -> u8 {
+	a := int(left)
+	b := int(above)
+	c := int(upper_left)
+	p := a + b - c
+	pa := p - a
+	if pa < 0 do pa = -pa
+	pb := p - b
+	if pb < 0 do pb = -pb
+	pc := p - c
+	if pc < 0 do pc = -pc
+	if pa <= pb && pa <= pc do return left
+	if pb <= pc do return above
+	return upper_left
+}
+
+@(private = "file")
+png_filter_scanline :: proc "contextless" (dst, current, previous: []u8, bpp: int, filter_type: u8, row_bytes: int) -> int {
+	score := 0
+	for i in 0 ..< row_bytes {
+		raw := current[i]
+		left: u8 = i >= bpp ? current[i - bpp] : 0
+		above: u8 = len(previous) > 0 ? previous[i] : 0
+		upper_left: u8 = (len(previous) > 0 && i >= bpp) ? previous[i - bpp] : 0
+		out_byte: u8 = raw
+		switch filter_type {
+		case 0:
+			out_byte = raw
+		case 1:
+			out_byte = u8((int(raw) - int(left)) & 0xFF)
+		case 2:
+			out_byte = u8((int(raw) - int(above)) & 0xFF)
+		case 3:
+			avg := (int(left) + int(above)) / 2
+			out_byte = u8((int(raw) - avg) & 0xFF)
+		case 4:
+			pred := png_paeth_predictor(left, above, upper_left)
+			out_byte = u8((int(raw) - int(pred)) & 0xFF)
+		}
+		dst[i] = out_byte
+		signed_val := int(out_byte)
+		if signed_val > 127 do signed_val = 256 - signed_val
+		score += signed_val
+	}
+	return score
+}
+
+@(private = "file")
+png_put_u32_be :: proc "contextless" (dst: []u8, offset: int, value: u32) {
+	dst[offset + 0] = u8((value >> 24) & 0xFF)
+	dst[offset + 1] = u8((value >> 16) & 0xFF)
+	dst[offset + 2] = u8((value >> 8) & 0xFF)
+	dst[offset + 3] = u8(value & 0xFF)
+}
+
+@(private = "file")
+png_write_raw_chunk :: proc "contextless" (dst: []u8, pos: ^int, a, b, c, d: u8, payload: []u8) {
+	png_put_u32_be(dst, pos^, u32(len(payload)))
+	type_off := pos^ + 4
+	dst[type_off + 0] = a
+	dst[type_off + 1] = b
+	dst[type_off + 2] = c
+	dst[type_off + 3] = d
+	if len(payload) > 0 {
+		_ = memory.bytes_copy(dst[type_off + 4:type_off + 4 + len(payload)], payload)
+	}
+	crc := compress.crc32(dst[type_off:type_off + 4 + len(payload)])
+	png_put_u32_be(dst, type_off + 4 + len(payload), crc)
+	pos^ += 12 + len(payload)
+}
+
+// png_encode_with encodes 8-bit 3-channel RGB (color type 2) or 4-channel RGBA
+// (color type 6) pixels using the requested row filter strategy and deflate mode.
+png_encode_with :: proc(width, height, channels: int, pixels: []u8, filter: Png_Filter_Strategy = .Adaptive, deflate_mode: compress.Deflate_Mode = .Auto) -> (file: []u8, encode_error: image.Image_Error) {
+	if width <= 0 || height <= 0 || (channels != 3 && channels != 4) {
+		return nil, .Invalid_Argument
+	}
+	if width > image.MAX_IMAGE_DIMENSION || height > image.MAX_IMAGE_DIMENSION {
+		return nil, .Invalid_Dimensions
+	}
+	row_bytes := width * channels
+	if len(pixels) != row_bytes * height {
+		return nil, .Invalid_Argument
+	}
+	filtered_stride := 1 + row_bytes
+	filtered_total := height * filtered_stride
+	filtered := rt.alloc_bytes(filtered_total, 1)
+	if filtered == nil {
+		return nil, .Out_Of_Memory
+	}
+	candidate := rt.alloc_bytes(row_bytes, 1)
+	if candidate == nil {
+		return nil, .Out_Of_Memory
+	}
+
+	for row in 0 ..< height {
+		current_row := pixels[row * row_bytes:(row + 1) * row_bytes]
+		previous_row: []u8
+		if row > 0 {
+			previous_row = pixels[(row - 1) * row_bytes:row * row_bytes]
+		}
+		target_off := row * filtered_stride
+		target_row := filtered[target_off + 1:target_off + filtered_stride]
+		switch filter {
+		case .None:
+			filtered[target_off] = 0
+			_ = memory.bytes_copy(target_row, current_row)
+		case .Sub:
+			filtered[target_off] = 1
+			_ = png_filter_scanline(target_row, current_row, previous_row, channels, 1, row_bytes)
+		case .Up:
+			filtered[target_off] = 2
+			_ = png_filter_scanline(target_row, current_row, previous_row, channels, 2, row_bytes)
+		case .Average:
+			filtered[target_off] = 3
+			_ = png_filter_scanline(target_row, current_row, previous_row, channels, 3, row_bytes)
+		case .Paeth:
+			filtered[target_off] = 4
+			_ = png_filter_scanline(target_row, current_row, previous_row, channels, 4, row_bytes)
+		case .Adaptive:
+			best_filter := u8(0)
+			best_score := png_filter_scanline(target_row, current_row, previous_row, channels, 0, row_bytes)
+			for f in u8(1) ..= u8(4) {
+				score := png_filter_scanline(candidate, current_row, previous_row, channels, f, row_bytes)
+				if score < best_score {
+					best_score = score
+					best_filter = f
+					_ = memory.bytes_copy(target_row, candidate)
+				}
+			}
+			filtered[target_off] = best_filter
+		}
+	}
+
+	zlib_opts := compress.Deflate_Options{mode = deflate_mode}
+	compressed, zlib_err := compress.zlib_compress(rt.site_arena, filtered, zlib_opts)
+	if zlib_err != .None {
+		return nil, .Invalid_Data
+	}
+
+	// PNG layout: 8 signature + 25 IHDR + (12 + len(compressed)) IDAT + 12 IEND.
+	total_size := 8 + 25 + 12 + len(compressed) + 12
+	output := rt.alloc_bytes(total_size, 1)
+	if output == nil {
+		return nil, .Out_Of_Memory
+	}
+	sig := transmute([]u8)string(PNG_SIGNATURE)
+	for i in 0 ..< 8 {
+		output[i] = sig[i]
+	}
+	pos := 8
+	ihdr: [13]u8
+	png_put_u32_be(ihdr[:], 0, u32(width))
+	png_put_u32_be(ihdr[:], 4, u32(height))
+	ihdr[8] = 8
+	ihdr[9] = channels == 3 ? u8(2) : u8(6)
+	ihdr[10] = 0
+	ihdr[11] = 0
+	ihdr[12] = 0
+	png_write_raw_chunk(output, &pos, 'I', 'H', 'D', 'R', ihdr[:])
+	png_write_raw_chunk(output, &pos, 'I', 'D', 'A', 'T', compressed)
+	png_write_raw_chunk(output, &pos, 'I', 'E', 'N', 'D', nil)
+	return output[:pos], .None
+}
+
+// png_encode gives a compressed PNG file of pixels of 8 bits for each channel.
+// Each pixel is `channels` bytes: 3 for red, green, blue (a screen has no
+// alpha, and a file with no alpha is smaller), 4 with alpha.
+png_encode :: proc(width, height, channels: int, pixels: []u8) -> (file: []u8, encode_error: image.Image_Error) {
+	return png_encode_with(width, height, channels, pixels, .Adaptive, .Auto)
+}
+
+// png_has_pixels decodes a PNG file and tells whether it has exactly these
+// pixels: the same width, height and channels, 8 bits for each channel, and
+// each byte.
+png_has_pixels :: proc(file: []u8, width, height, channels: int, pixels: []u8) -> bool {
+	header, hdr_err := image.png_decode_header(file)
+	if hdr_err != .None {
+		return false
+	}
+	if header.width != width || header.height != height || int(header.channels) != channels || header.bit_depth != 8 {
+		return false
+	}
+	if len(pixels) != width * height * channels {
+		return false
+	}
+	picture, dec_ok := rt.png_decode(file)
+	if !dec_ok || picture.width != width || picture.height != height {
+		return false
+	}
+	if channels == 4 {
+		return memory.bytes_equal(picture.pixels, pixels)
+	}
+	if channels == 3 {
+		pixel_count := width * height
+		for i in 0 ..< pixel_count {
+			if picture.pixels[i * 4 + 0] != pixels[i * 3 + 0] ||
+			   picture.pixels[i * 4 + 1] != pixels[i * 3 + 1] ||
+			   picture.pixels[i * 4 + 2] != pixels[i * 3 + 2] {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// png_data_is_stored tells whether the compressed data of a PNG file starts
+// with a stored block: a block of deflate that holds its bytes as they are.
+// The earlier writer of the tool gave only stored blocks; the encoder of the
+// standard library chooses a stored block only for data that it cannot
+// compress. `readable` is false when the file is not a PNG file with data
+// that the tool can read. The file is input from the disk: each length is
+// checked against the size of the file before its use.
+png_data_is_stored :: proc(file: []u8) -> (stored: bool, readable: bool) {
+	if len(file) < len(PNG_SIGNATURE) || transmute(string)file[:len(PNG_SIGNATURE)] != PNG_SIGNATURE {
+		return false, false
+	}
+	// Each chunk: its length (4 bytes, big endian), its kind (4 bytes), its
+	// data, its CRC (4 bytes).
+	position := len(PNG_SIGNATURE)
+	for len(file) - position >= 12 {
+		length := int(file[position]) << 24 | int(file[position + 1]) << 16 | int(file[position + 2]) << 8 | int(file[position + 3])
+		if length < 0 || length > len(file) - position - 12 {
+			return false, false
+		}
+		kind := transmute(string)file[position + 4:position + 8]
+		if kind == "IDAT" {
+			// A zlib header of 2 bytes (the method 8 is deflate), then the
+			// first block: bit 0 is the last block, bits 1 and 2 its type
+			// (0: stored).
+			if length < 3 || (file[position + 8] & 0x0F) != 8 {
+				return false, false
+			}
+			return ((file[position + 10] >> 1) & 3) == 0, true
+		}
+		position += 12 + length
+	}
+	return false, false
+}
+
+// The count of a run of `screenshots compress`.
+Picture_Compression_Count :: struct {
+	picture_count:    int, // Every PNG file in the folders.
+	compressed_count: int, // The files that had stored data and are now compressed.
+	bytes_before:     int, // The size of the compressed files before.
+	bytes_after:      int, // The size of the compressed files after.
+}
+
+// png_files_under adds the path of each PNG file in a folder and in its
+// folders to `paths`.
+png_files_under :: proc(folder: string, paths: ^collections.Dynamic_Array(string)) -> bool {
+	entries, listed := rt.list_dir(folder)
+	if !listed {
+		rt.err_str(foundation.join("modustool: cannot list ", folder, "\n"))
+		return false
+	}
+	for entry in entries {
+		p := foundation.join(folder, "/", entry.name)
+		if entry.is_directory {
+			if !png_files_under(p, paths) {
+				return false
+			}
+		} else if rt.str_has_suffix(entry.name, ".png") {
+			rt.arr_push(paths, p)
+		}
+	}
+	return true
+}
+
+// pictures_compress compresses each PNG file of the folders whose data is
+// stored. It decodes the file, encodes the same pixels with png_encode,
+// decodes the result and compares each pixel, and only then writes the file.
+// A file that is compressed already keeps its bytes. The first file that
+// fails stops the run, with its name.
+pictures_compress :: proc(folders: []string) -> (count: Picture_Compression_Count, ok: bool) {
+	paths := rt.arr_make(string)
+	for folder in folders {
+		if !png_files_under(folder, &paths) {
+			return count, false
+		}
+	}
+	sorted := rt.arr_slice(&paths)
+	rt.str_sort(sorted)
+	for p in sorted {
+		if !picture_compress(p, &count) {
+			return count, false
+		}
+	}
+	return count, true
+}
+
+// picture_compress compresses one file when its data is stored.
+picture_compress :: proc(p: string, count: ^Picture_Compression_Count) -> bool {
+	count.picture_count += 1
+	before, read_ok := rt.read_file(p)
+	if !read_ok {
+		rt.err_str(foundation.join("modustool: cannot read ", p, "\n"))
+		return false
+	}
+	stored, readable := png_data_is_stored(before)
+	if !readable {
+		rt.err_str(foundation.join("modustool: ", p, " is not a PNG file that the tool can read\n"))
+		return false
+	}
+	if !stored {
+		return true
+	}
+	header, hdr_err := image.png_decode_header(before)
+	if hdr_err != .None {
+		rt.err_str(foundation.join("modustool: cannot decode ", p, "\n"))
+		return false
+	}
+	if header.bit_depth != 8 {
+		rt.err_str(rt.fmt2("modustool: {} has {} bits for each channel; the tool writes 8\n", format.value(p), format.value(int(header.bit_depth))))
+		return false
+	}
+	picture, dec_ok := rt.png_decode(before)
+	if !dec_ok {
+		rt.err_str(foundation.join("modustool: cannot decode ", p, "\n"))
+		return false
+	}
+	channels := int(header.channels)
+	pixels := picture.pixels
+	if channels == 3 {
+		pixel_count := picture.width * picture.height
+		rgb := rt.alloc_bytes(pixel_count * 3, 1)
+		for i in 0 ..< pixel_count {
+			rgb[i * 3 + 0] = picture.pixels[i * 4 + 0]
+			rgb[i * 3 + 1] = picture.pixels[i * 4 + 1]
+			rgb[i * 3 + 2] = picture.pixels[i * 4 + 2]
+		}
+		pixels = rgb
+	} else {
+		channels = 4
+	}
+	after, encode_error := png_encode(picture.width, picture.height, channels, pixels)
+	if encode_error != .None {
+		rt.err_str(foundation.join("modustool: cannot encode ", p, "\n"))
+		return false
+	}
+	if !png_has_pixels(after, picture.width, picture.height, channels, pixels) {
+		rt.err_str(foundation.join("modustool: the compressed file of ", p, " does not have its pixels; the file is not changed\n"))
+		return false
+	}
+	if !rt.write_file(p, after) {
+		rt.err_str(foundation.join("modustool: cannot write ", p, "\n"))
+		return false
+	}
+	count.compressed_count += 1
+	count.bytes_before += len(before)
+	count.bytes_after += len(after)
+	rt.out_str(rt.fmt3("modustool: compressed {}: {} bytes before, {} bytes after\n", format.value(p), format.value(len(before)), format.value(len(after))))
+	return true
+}
+
+// png_with_stored_data gives a PNG file whose data is stored, not
+// compressed, as the earlier writer of the tool gave it: the tests of the
+// compression and of the site read such a file. It gives nil when the
+// encoder refuses the pixels.
+png_with_stored_data :: proc(width, height, channels: int, pixels: []u8) -> []u8 {
+	out, err := png_encode_with(width, height, channels, pixels, .None, .Stored)
+	if err != .None {
+		return nil
+	}
+	return out
+}

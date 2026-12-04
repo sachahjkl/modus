@@ -1,0 +1,402 @@
+// The news of the system (docs/glossary/project.md, "News entry"; docs/SITE.md,
+// "The news"). Each entry is one file of news/, named by its date and its subject.
+module checks
+
+import "formula:collections"
+import "formula:sort"
+import rt "../rt"
+import foundation "../foundation"
+import build "../build"
+
+NEWS_FOLDER :: "news"
+// The one file of the news folder that is not an entry.
+NEWS_FOLDER_GUIDE :: "README.md"
+// The longest text of an entry: a few sentences for a reader, not a guide.
+NEWS_TEXT_LIMIT :: 1200
+// The longest title: one line of a card and of a feed reader.
+NEWS_TITLE_LIMIT :: 80
+// The release of an entry whose thing is not in a release yet.
+NEWS_NEXT_RELEASE :: "next"
+// The value of picture or guide when the entry has none.
+NEWS_NONE :: "none"
+// "yyyy-mm-dd-": the date at the start of an entry name.
+NEWS_DATE_LENGTH :: 11
+// The folders that the picture of an entry can be in.
+NEWS_PICTURE_FOLDERS :: [2]string{"docs/screenshots/", "resources/logo/"}
+NEWS_KEYS :: [6]string{"title", "date", "release", "picture", "kind", "guide"}
+// The one key that an entry can leave out.
+NEWS_FILM_KEY :: "film"
+
+// What an entry reports. The kind is the colored mark of its card.
+News_Kind :: enum {
+	Shown, // A new thing can now be seen or used in the running system.
+	Measured, // A number about a thing that exists is measured, with its conditions.
+	Decided, // A choice of a thing that is seen: a name, a mark, a font.
+	Fixed, // A thing that failed in view now works.
+}
+
+news_kind_names := [News_Kind]string {
+	.Shown    = "Shown",
+	.Measured = "Measured",
+	.Decided  = "Decided",
+	.Fixed    = "Fixed",
+}
+
+News_Entry :: struct {
+	file_name: string, // "2026-11-11-paper-mono.md"
+	subject:   string, // "paper-mono"
+	title:     string,
+	date:      string, // yyyy-mm-dd
+	release:   string, // A release number of CHANGELOG.md, or NEWS_NEXT_RELEASE.
+	picture:   string, // A path of the repository, or NEWS_NONE.
+	kind:      News_Kind,
+	guide:     string, // A document of docs/, or NEWS_NONE.
+	film:      string, // A WebM file of docs/films/, or NEWS_NONE.
+	text:      string, // The Markdown of the text, with no head.
+	text_line: int, // The line of the file where the text starts, from 1.
+}
+
+// The documents of docs/ that are working records of the project, not
+// guides: the site leaves them out. A link of a page to one of them names
+// the file in the repository.
+SITE_WORKING_RECORDS :: [1]string{"SITE.md"}
+
+// An entry of the news with each field in its form, and the name of its file.
+NEWS_EXAMPLE_NAME :: "2026-11-11-a-thing.md"
+NEWS_EXAMPLE_TEXT :: "title: A thing a reader can see\ndate: 2026-11-11\nrelease: 0.58.0\npicture: docs/screenshots/console.png\nkind: Measured\nguide: docs/CONSOLE.md\n\nThe first sentence. The second sentence with `code`.\nA line that continues it.\n"
+
+@(private = "file")
+news_quote :: proc(text: string) -> string {
+	b := rt.sb_make()
+	rt.sb_write_byte(&b, '"')
+	for i in 0 ..< len(text) {
+		c := text[i]
+		switch c {
+		case '"':
+			rt.sb_write(&b, "\\\"")
+		case '\\':
+			rt.sb_write(&b, "\\\\")
+		case '\n':
+			rt.sb_write(&b, "\\n")
+		case '\r':
+			rt.sb_write(&b, "\\r")
+		case '\t':
+			rt.sb_write(&b, "\\t")
+		case:
+			rt.sb_write_byte(&b, c)
+		}
+	}
+	rt.sb_write_byte(&b, '"')
+	return rt.sb_str(&b)
+}
+
+news_kind_parse :: proc(name: string) -> (kind: News_Kind, ok: bool) {
+	for candidate in News_Kind {
+		if news_kind_names[candidate] == name {
+			return candidate, true
+		}
+	}
+	return .Shown, false
+}
+
+// news_name_problem reads the name of an entry file: the date and the
+// subject, or the fault of the name.
+news_name_problem :: proc(file_name: string) -> (date: string, subject: string, problem: string) {
+	expected :: "the name of a news entry is <yyyy-mm-dd>-<subject>.md"
+	if !rt.str_has_suffix(file_name, ".md") || len(file_name) <= NEWS_DATE_LENGTH + len(".md") || file_name[NEWS_DATE_LENGTH - 1] != '-' {
+		return "", "", expected
+	}
+	date = file_name[:NEWS_DATE_LENGTH - 1]
+	if !date_text_valid(date) {
+		return "", "", foundation.join(expected, ": ", date, " is not a date of the calendar")
+	}
+	subject = file_name[NEWS_DATE_LENGTH:len(file_name) - len(".md")]
+	if subject_problem_text := subject_problem(subject); subject_problem_text != "" {
+		return "", "", foundation.join(expected, ": ", subject_problem_text)
+	}
+	return date, subject, ""
+}
+
+// news_picture_problem gives the fault of the value of the key picture,
+// with no read of a file, or "".
+news_picture_problem :: proc(picture: string) -> string {
+	if picture == NEWS_NONE {
+		return ""
+	}
+	folders := NEWS_PICTURE_FOLDERS
+	inside := false
+	for folder in folders {
+		if rt.str_has_prefix(picture, folder) {
+			inside = true
+		}
+	}
+	if !inside || !rt.str_has_suffix(picture, ".png") || rt.str_contains(picture, "..") || rt.str_contains_any(picture, " \\") {
+		return foundation.join("the picture ", news_quote(picture), " is not a PNG file of docs/screenshots/ or resources/logo/, or \"none\"")
+	}
+	return ""
+}
+
+// news_guide_problem gives the fault of the value of the key guide, with
+// no read of a file, or "".
+news_guide_problem :: proc(guide: string) -> string {
+	if guide == NEWS_NONE {
+		return ""
+	}
+	if build.glossary_is_file(guide) {
+		return ""
+	}
+	if !rt.str_has_prefix(guide, "docs/") || !rt.str_has_suffix(guide, ".md") || rt.str_contains(guide[len("docs/"):], "/") {
+		return foundation.join("the guide ", news_quote(guide), " is not a document of docs/ (docs/<NAME>.md, docs/glossary/<group>.md), or \"none\"")
+	}
+	records := SITE_WORKING_RECORDS
+	for record in records {
+		if guide[len("docs/"):] == record {
+			return foundation.join("the guide ", news_quote(guide), " is a working record of the project, not a page of the site")
+		}
+	}
+	return ""
+}
+
+// news_film_problem gives the fault of the value of the key film, with no
+// read of a file, or "".
+news_film_problem :: proc(film: string) -> string {
+	if film == NEWS_NONE {
+		return ""
+	}
+	folder :: FILM_DOCUMENT_FOLDER + "/"
+	well_formed := rt.str_has_prefix(film, folder) && rt.str_has_suffix(film, FILM_DOCUMENT_SUFFIX) && len(film) > len(folder) + len(FILM_DOCUMENT_SUFFIX)
+	if !well_formed || rt.str_contains(film[len(folder):], "/") || rt.str_contains(film, "..") || rt.str_contains_any(film, " \\") {
+		return foundation.join("the film ", news_quote(film), " is not a WebM file of ", folder, " (", folder, "<name>", FILM_DOCUMENT_SUFFIX, "), or \"none\"")
+	}
+	return ""
+}
+
+// news_entry_has_film says whether an entry names a film.
+news_entry_has_film :: proc(entry: News_Entry) -> bool {
+	return entry.film != "" && entry.film != NEWS_NONE
+}
+
+// news_parse reads one entry and checks its form, with no read of another
+// file. Each problem is one sentence that names the file and the line.
+news_parse :: proc(file_name: string, content: string) -> (entry: News_Entry, problems: []string) {
+	found := rt.arr_make(string)
+	entry.file_name = file_name
+	place := foundation.join(NEWS_FOLDER, "/", file_name)
+	name_date, subject, name_problem := news_name_problem(file_name)
+	if name_problem != "" {
+		rt.arr_push(&found, foundation.join(place, ": ", name_problem))
+	}
+	entry.subject = subject
+	entry.film = NEWS_NONE
+	lines := rt.str_split(content, "\n")
+
+	keys := NEWS_KEYS
+	seen := rt.map_str_make(int)
+	index := 0
+	for index < len(lines) && lines[index] != "" {
+		line := lines[index]
+		number := index + 1
+		index += 1
+		if rt.str_contains_any(line, "\t\r") {
+			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the line has a tab or a carriage return"))
+			continue
+		}
+		colon := rt.str_index_byte(line, ':')
+		if colon <= 0 {
+			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": a line \"<key>: <value>\" of the head is expected, or an empty line before the text"))
+			continue
+		}
+		key := line[:colon]
+		value := rt.str_trim_prefix(line[colon + 1:], " ")
+		known := key == NEWS_FILM_KEY
+		for name in keys {
+			if name == key {
+				known = true
+			}
+		}
+		if !known {
+			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the key ", news_quote(key), " is not known; the keys are title, date, release, picture, kind, guide, and film, which an entry can leave out"))
+			continue
+		}
+		if earlier, repeated := rt.map_str_get(&seen, key); repeated {
+			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the key ", key, " is also on the line ", rt.fmt_int(earlier)))
+			continue
+		}
+		rt.map_str_set(&seen, key, number)
+		if value == "" || value != rt.str_trim_space(value) {
+			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the key ", key, " has no value, or a space at the start or the end of its value"))
+			continue
+		}
+		switch key {
+		case "title":
+			entry.title = value
+			if len(value) > NEWS_TITLE_LIMIT {
+				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the title has ", rt.fmt_int(len(value)), " bytes; it can have at most ", rt.fmt_int(NEWS_TITLE_LIMIT)))
+			}
+			if rt.str_contains_any(value, "`*[]<>") {
+				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the title is plain text: no ` * [ ] < >; a feed reader shows it as it is"))
+			}
+		case "date":
+			entry.date = value
+			if !date_text_valid(value) {
+				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the date ", news_quote(value), " is not a date of the calendar yyyy-mm-dd"))
+			} else if name_date != "" && value != name_date {
+				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the date ", value, " is not the date ", name_date, " of the file name"))
+			}
+		case "release":
+			entry.release = value
+			if _, number_ok := release_number_parse(value); !number_ok && value != NEWS_NEXT_RELEASE {
+				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the release ", news_quote(value), " is not a release number <major>.<minor>.<patch>, or \"next\""))
+			}
+		case "picture":
+			entry.picture = value
+			if problem := news_picture_problem(value); problem != "" {
+				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": ", problem))
+			}
+		case "kind":
+			kind, kind_ok := news_kind_parse(value)
+			entry.kind = kind
+			if !kind_ok {
+				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the kind ", news_quote(value), " is not known; the kinds are Shown, Measured, Decided, Fixed"))
+			}
+		case "guide":
+			entry.guide = value
+			if problem := news_guide_problem(value); problem != "" {
+				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": ", problem))
+			}
+		case NEWS_FILM_KEY:
+			entry.film = value
+			if problem := news_film_problem(value); problem != "" {
+				rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": ", problem))
+			}
+		}
+	}
+	for key in keys {
+		if !rt.map_str_has(&seen, key) {
+			rt.arr_push(&found, foundation.join(place, ": the head has no line \"", key, ": <value>\""))
+		}
+	}
+	if film_line, has_film_line := rt.map_str_get(&seen, NEWS_FILM_KEY); has_film_line && news_entry_has_film(entry) && entry.picture == NEWS_NONE {
+		rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(film_line), ": an entry with a film has a picture: the page shows it before the film plays, and the feed and a browser that cannot play the film show only it"))
+	}
+
+	entry.text_line = index + 2
+	text_lines: []string
+	if index + 1 <= len(lines) {
+		text_lines = lines[index + 1:]
+	}
+	entry.text = rt.str_trim_space(rt.str_join(text_lines, "\n"))
+	if entry.text == "" {
+		rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(entry.text_line), ": the text of the entry is expected after the empty line; it is empty"))
+	}
+	if len(entry.text) > NEWS_TEXT_LIMIT {
+		rt.arr_push(&found, foundation.join(place, ": the text has ", rt.fmt_int(len(entry.text)), " bytes; it can have at most ", rt.fmt_int(NEWS_TEXT_LIMIT), ": a longer report belongs in the guide that the entry names"))
+	}
+	for line, offset in text_lines {
+		number := index + 2 + offset
+		switch {
+		case rt.str_contains_any(line, "\t\r"):
+			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": the line has a tab or a carriage return"))
+		case rt.str_has_prefix(line, "#"):
+			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": a heading in the text; the title of the entry is its heading"))
+		case rt.str_has_prefix(rt.str_trim_space(line), "<"):
+			rt.arr_push(&found, foundation.join(place, ", line ", rt.fmt_int(number), ": a line of HTML; the site renders the Markdown of docs/SITE.md only"))
+		}
+	}
+	return entry, rt.arr_slice(&found)
+}
+
+// news_text gives the content of a new entry file.
+news_text :: proc(date: string) -> string {
+	return foundation.join("title: \ndate: ", date, "\nrelease: ", NEWS_NEXT_RELEASE, "\npicture: ", NEWS_NONE, "\nkind: ", news_kind_names[.Shown], "\nguide: ", NEWS_NONE, "\n\n")
+}
+
+@(private = "file")
+news_entry_newer :: proc(a, b: News_Entry) -> bool {
+	return rt.str_compare(a.file_name, b.file_name) > 0
+}
+
+// news_read reads each entry of a folder, newest first.
+news_read :: proc(folder: string, problems: ^collections.Dynamic_Array(string)) -> []News_Entry {
+	entries := rt.arr_make(News_Entry)
+	if !rt.file_exists(folder) {
+		return nil
+	}
+	files, listed := rt.list_dir(folder)
+	if !listed {
+		rt.arr_push(problems, foundation.join(folder, ": cannot list the folder"))
+		return nil
+	}
+	for file in files {
+		if file.name == NEWS_FOLDER_GUIDE {
+			continue
+		}
+		if file.is_directory {
+			rt.arr_push(problems, foundation.join(NEWS_FOLDER, "/", file.name, ": a folder; the news folder holds only entry files"))
+			continue
+		}
+		content, read_ok := rt.read_text(foundation.join(folder, "/", file.name))
+		if !read_ok {
+			rt.arr_push(problems, foundation.join(NEWS_FOLDER, "/", file.name, ": cannot read"))
+			continue
+		}
+		entry, entry_problems := news_parse(file.name, content)
+		rt.arr_push_slice(problems, entry_problems)
+		rt.arr_push(&entries, entry)
+	}
+	result := rt.arr_slice(&entries)
+	if len(result) > 1 {
+		sort.in_place_merge_sort(result, news_entry_newer)
+	}
+	return result
+}
+
+// news_files_problems checks what an entry names outside itself.
+news_files_problems :: proc(entries: []News_Entry, changelog: Changelog, problems: ^collections.Dynamic_Array(string)) {
+	releases := rt.map_str_make(bool)
+	for changelog_release in changelog.releases {
+		rt.map_str_set(&releases, release_number_text(changelog_release.number), true)
+	}
+	titles := rt.map_str_make(string)
+	for entry in entries {
+		place := foundation.join(NEWS_FOLDER, "/", entry.file_name)
+		if entry.release != "" && entry.release != NEWS_NEXT_RELEASE && !rt.map_str_has(&releases, entry.release) {
+			rt.arr_push(problems, foundation.join(place, ": the release ", entry.release, " is not a release of ", CHANGELOG_FILE, "; an entry whose thing is not released yet has \"release: next\""))
+		}
+		if entry.picture != "" && entry.picture != NEWS_NONE && news_picture_problem(entry.picture) == "" {
+			data, read_ok := rt.read_file(entry.picture)
+			_, _, is_png := foundation.png_size(data)
+			if !read_ok || !is_png {
+				rt.arr_push(problems, foundation.join(place, ": the picture ", entry.picture, " is not a PNG file of the repository"))
+			}
+		}
+		if entry.guide != "" && entry.guide != NEWS_NONE && news_guide_problem(entry.guide) == "" && !rt.file_exists(entry.guide) {
+			rt.arr_push(problems, foundation.join(place, ": the guide ", entry.guide, " is not a file of the repository"))
+		}
+		if news_entry_has_film(entry) && news_film_problem(entry.film) == "" {
+			data, read_ok := rt.read_file(entry.film)
+			if !read_ok {
+				rt.arr_push(problems, foundation.join(place, ": the film ", entry.film, " is not a file of the repository; `modustool film <name>` writes it"))
+			} else if problem := film_document_problem(data); problem != "" {
+				rt.arr_push(problems, foundation.join(place, ": the film ", entry.film, " ", problem))
+			}
+		}
+		if entry.title != "" {
+			if other, found := rt.map_str_get(&titles, entry.title); found {
+				rt.arr_push(problems, foundation.join(place, ": the title \"", entry.title, "\" is also the title of ", NEWS_FOLDER, "/", other))
+			}
+			rt.map_str_set(&titles, entry.title, entry.file_name)
+		}
+	}
+}
+
+// news_all_read reads CHANGELOG.md and the entries, and checks all.
+news_all_read :: proc() -> (entries: []News_Entry, problems: []string) {
+	found := rt.arr_make(string)
+	changelog, changelog_ok := changelog_read(&found)
+	entries = news_read(NEWS_FOLDER, &found)
+	if changelog_ok {
+		news_files_problems(entries, changelog, &found)
+	}
+	return entries, rt.arr_slice(&found)
+}

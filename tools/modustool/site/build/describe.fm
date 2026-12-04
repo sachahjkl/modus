@@ -1,0 +1,1981 @@
+// Package source description, record/enum layout extraction, floor count,
+// comment Markdown conversion, and field value rendering for Modus modules
+// (ported from describe.odin, convert.odin, floor_count.odin).
+module build
+
+import "formula:collections"
+import "formula:strings"
+import module "modus:contract/module"
+import "modus:contract/module_file_writer"
+import op "modus:contract/operation"
+import "modus:contract/ring"
+import "modus:contract/scale_factor"
+import "modus:contract/value_kinds"
+import rt "../rt"
+import foundation "../foundation"
+
+// ============================================================================
+// Core description types (from convert.odin, facts.odin, record_streams.odin)
+// ============================================================================
+
+ENTRY_NAME               :: "entry"
+MAIN_NAME                :: "main"
+BUDGET_REQUEST_NAME      :: "MODULE_BUDGET"
+BUDGET_WINDOW_PART_LIMIT :: 8192
+PRESENCE_TYPE_TEXT       :: "module.Presence"
+PRESENCE_SUFFIX          :: "_presence"
+
+Parameter_Setting_Source :: struct {
+	parameter:      int,
+	has_range:      bool,
+	least:          i64,
+	most:           i64,
+	choices_name:   string,
+	instances_name: string,
+}
+
+Export_Description :: struct {
+	name:            string,
+	parameters:      []module.Type,
+	names:           []string,
+	result:          module.Type,
+	about:           string,
+	text:            string,
+	markdown:        string,
+	details:         []u32,
+	directions:      []module.Direction,
+	needs:           []module.Parameter_Need,
+	setting_sources: []Parameter_Setting_Source,
+	setting_rows:    []module.Parameter_Setting,
+	getter_names:    []string,
+	result_detail:   u32,
+	error_record:    u32,
+	file:            string,
+	line:            int,
+}
+
+Record_Description      :: module_file_writer.Record_Description
+Field_Description       :: module_file_writer.Field_Description
+Enum_Description        :: module_file_writer.Enum_Description
+Member_Description      :: module_file_writer.Member_Description
+Member_Text_Description :: module_file_writer.Member_Text_Description
+
+Fact_Description :: struct {
+	key:          u64,
+	package_name: string,
+	type_name:    string,
+	template:     string,
+	record:       Record_Description,
+	record_index: u32,
+	file:         string,
+	line:         int,
+}
+
+Record_Stream_Direction :: enum {
+	Output,
+	Input,
+}
+
+Record_Stream_Form :: enum {
+	Output,
+	Input,
+	Input_With_Terms,
+}
+
+Record_Stream_Description :: struct {
+	direction:    Record_Stream_Direction,
+	name:         string,
+	about:        string,
+	text:         string,
+	generic:      bool,
+	record:       Record_Description,
+	record_index: u32,
+	pairing:      module.Record_Output_Pairing,
+	wirings:      module.Wiring_Count,
+	has_terms:    bool,
+	terms:        Record_Description,
+	terms_index:  u32,
+	package_name: string,
+	file:         string,
+	line:         int,
+}
+
+Stated_Budget :: struct {
+	working_memory_pages: u64,
+	processes:            u64,
+	threads:              u64,
+	window_width:         u64,
+	window_height:        u64,
+	window_least_width:   u64,
+	window_least_height:  u64,
+	screen_pictures:      u64,
+	wiring_pages:         u64,
+}
+
+Module_Cost :: struct {
+	pages:         u64,
+	segment_pages: []u64,
+}
+
+Budget_Description :: struct {
+	stated:         bool,
+	has_entry:      bool,
+	parts:          Stated_Budget,
+	window_names:   [4]string,
+	comment:        string,
+	file:           string,
+	line:           int,
+	import_costs:   []Module_Cost,
+	start_objects:  []u64,
+	children:       []module.Floor,
+	start_budgets:  []u64,
+	wiring_derived: bool,
+}
+
+Source_Description :: struct {
+	about:          string,
+	text:           string,
+	markdown:       string,
+	exports:        []Export_Description,
+	records:        []Record_Description,
+	enums:          []Enum_Description,
+	member_texts:   []Member_Text_Description,
+	budget:         Budget_Description,
+	category:       module.Module_Category,
+	subjects:       module.Subjects,
+	processes:      module.Module_Processes,
+	facts:          []Fact_Description,
+	record_outputs: []Record_Stream_Description,
+	record_inputs:  []Record_Stream_Description,
+}
+
+description_has_entry :: proc(description: Source_Description) -> bool {
+	for item in description.exports {
+		if item.name == ENTRY_NAME {
+			return true
+		}
+	}
+	return false
+}
+
+// ============================================================================
+// Floor count (from floor_count.odin)
+// ============================================================================
+
+FLOOR_FIRST_THREAD_PAGES :: op.STACK_PAGES + 1 + (op.THREAD_AREA_PAGES - 1)
+FLOOR_OTHER_THREAD_PAGES :: op.THREAD_STACK_PAGES + (op.THREAD_AREA_PAGES - 1)
+FLOOR_WINDOW_PICTURES    :: 2
+FLOOR_WINDOW_PIXEL_BYTES :: 4
+
+Floor_Inputs :: struct {
+	stated:         Stated_Budget,
+	modules:        []Module_Cost,
+	start_objects:  []u64,
+	children:       []module.Floor,
+	start_budgets:  []u64,
+	wiring_derived: bool,
+}
+
+Floor_Count :: struct {
+	floor:                module.Floor,
+	working_memory_pages: u64,
+	module_pages:         u64,
+	load_pages:           u64,
+	thread_pages:         u64,
+	window_pages:         u64,
+	start_object_pages:   u64,
+	children_pages:       u64,
+	wiring_pages:         u64,
+}
+
+// floor_ready_ring_pages gives what the ready ring of a process costs its budget.
+floor_ready_ring_pages :: proc() -> u64 {
+	pages := ring.pages(ring.CAPACITY)
+	return op.memory_cost(pages) + op.mapping_table_pages_most(pages)
+}
+
+// module_pages_of_size gives the pages of a size in bytes, rounded up.
+module_pages_of_size :: proc(size: u64) -> u64 {
+	rem: u64 = size % module.PAGE_SIZE != 0 ? 1 : 0
+	return size / module.PAGE_SIZE + rem
+}
+
+@(private = "file")
+checked_add_u64 :: proc(sum: ^u64, value: u64) -> bool {
+	total := sum^ + value
+	if total < sum^ {
+		return false
+	}
+	sum^ = total
+	return true
+}
+
+@(private = "file")
+checked_mul_u64 :: proc(left, right: u64) -> (product: u64, fits: bool) {
+	if left == 0 || right == 0 {
+		return 0, true
+	}
+	if left > max(u64) / right {
+		return 0, false
+	}
+	return left * right, true
+}
+
+@(private = "file")
+floor_object_load :: proc(pages: u64) -> u64 {
+	return op.memory_list_pages(pages) + op.mapping_table_pages_most(pages)
+}
+
+// floor_count gives the floor that the table Floor of a module holds.
+floor_count :: proc(inputs: Floor_Inputs) -> (counted: Floor_Count, ok: bool) {
+	stated := inputs.stated
+
+	if !checked_add_u64(&counted.load_pages, 1 + op.mapping_table_pages_most(1)) do return Floor_Count{}, false
+	if !checked_add_u64(&counted.load_pages, floor_ready_ring_pages()) do return Floor_Count{}, false
+	for item in inputs.modules {
+		if !checked_add_u64(&counted.module_pages, item.pages) do return Floor_Count{}, false
+		segment_lists: u64 = 0
+		for pages in item.segment_pages {
+			if !checked_add_u64(&segment_lists, op.memory_list_pages(pages)) do return Floor_Count{}, false
+		}
+		if !checked_add_u64(&counted.load_pages, max(op.memory_list_pages(item.pages), segment_lists)) do return Floor_Count{}, false
+		if !checked_add_u64(&counted.load_pages, op.mapping_table_pages_most(item.pages)) do return Floor_Count{}, false
+	}
+
+	thread_count := max(stated.threads, u64(1))
+	other_pages, ok_op := checked_mul_u64(thread_count - 1, FLOOR_OTHER_THREAD_PAGES)
+	if !ok_op do return Floor_Count{}, false
+	counted.thread_pages = FLOOR_FIRST_THREAD_PAGES
+	if !checked_add_u64(&counted.thread_pages, other_pages) do return Floor_Count{}, false
+	if !checked_add_u64(&counted.load_pages, floor_object_load(op.STACK_PAGES) + op.mapping_table_pages_most(1)) do return Floor_Count{}, false
+	other_load, ok_ol := checked_mul_u64(thread_count - 1, floor_object_load(op.THREAD_STACK_PAGES))
+	if !ok_ol do return Floor_Count{}, false
+	if !checked_add_u64(&counted.load_pages, other_load) do return Floor_Count{}, false
+
+	if stated.window_width > BUDGET_WINDOW_PART_LIMIT || stated.window_height > BUDGET_WINDOW_PART_LIMIT || stated.window_least_width > stated.window_width || stated.window_least_height > stated.window_height {
+		return Floor_Count{}, false
+	}
+	bound_width, bound_height := scale_factor.window_surface_largest(i32(stated.window_width), i32(stated.window_height), i32(stated.window_least_width), i32(stated.window_least_height))
+	pixels, ok_px := checked_mul_u64(u64(bound_width), u64(bound_height))
+	if !ok_px do return Floor_Count{}, false
+	picture_bytes, ok_pb := checked_mul_u64(pixels, FLOOR_WINDOW_PIXEL_BYTES)
+	if !ok_pb do return Floor_Count{}, false
+	picture_pages := module_pages_of_size(picture_bytes)
+	if picture_pages != 0 {
+		counted.window_pages = picture_pages * FLOOR_WINDOW_PICTURES
+		if !checked_add_u64(&counted.load_pages, floor_object_load(picture_pages) * FLOOR_WINDOW_PICTURES) do return Floor_Count{}, false
+	}
+
+	for pages in inputs.start_objects {
+		if !checked_add_u64(&counted.start_object_pages, op.memory_cost(pages)) do return Floor_Count{}, false
+		if !checked_add_u64(&counted.start_object_pages, op.mapping_table_pages_most(pages)) do return Floor_Count{}, false
+	}
+
+	processes := max(stated.processes, u64(1))
+	threads := thread_count
+	child_processes: u64 = 1
+	child_threads: u64 = 1
+	for child in inputs.children {
+		if !checked_add_u64(&counted.children_pages, child.pages) do return Floor_Count{}, false
+		if !checked_add_u64(&child_processes, child.processes) do return Floor_Count{}, false
+		if !checked_add_u64(&child_threads, child.threads) do return Floor_Count{}, false
+	}
+	for pages in inputs.start_budgets {
+		if !checked_add_u64(&counted.children_pages, pages) do return Floor_Count{}, false
+	}
+
+	if stated.screen_pictures > module.SCREEN_PICTURES_LIMIT {
+		return Floor_Count{}, false
+	}
+	counted.working_memory_pages = stated.working_memory_pages
+	pages := counted.working_memory_pages
+	parts := [6]u64{
+		counted.module_pages,
+		counted.load_pages,
+		counted.thread_pages,
+		counted.window_pages,
+		counted.start_object_pages,
+		counted.children_pages,
+	}
+	for part in parts {
+		if !checked_add_u64(&pages, part) do return Floor_Count{}, false
+	}
+	counted.wiring_pages = stated.wiring_pages
+	if counted.wiring_pages == 0 && inputs.wiring_derived {
+		counted.wiring_pages = pages
+	}
+	if !checked_add_u64(&pages, counted.wiring_pages) do return Floor_Count{}, false
+	counted.floor = module.Floor{
+		pages           = pages,
+		processes       = max(processes, child_processes),
+		threads         = max(threads, child_threads),
+		screen_pictures = stated.screen_pictures,
+		wiring_pages    = counted.wiring_pages,
+	}
+	return counted, true
+}
+
+floor_count_line :: proc(counted: Floor_Count) -> string {
+	b := rt.sb_make()
+	rt.sb_write_u64(&b, counted.floor.pages)
+	rt.sb_write(&b, " pages (")
+	rt.sb_write_u64(&b, counted.working_memory_pages)
+	rt.sb_write(&b, " of working memory, ")
+	rt.sb_write_u64(&b, counted.module_pages)
+	rt.sb_write(&b, " of the module and its imports, ")
+	rt.sb_write_u64(&b, counted.load_pages)
+	rt.sb_write(&b, " of their load, ")
+	rt.sb_write_u64(&b, counted.thread_pages)
+	rt.sb_write(&b, " of its threads, ")
+	rt.sb_write_u64(&b, counted.window_pages)
+	rt.sb_write(&b, " of the pictures of its window, ")
+	rt.sb_write_u64(&b, counted.start_object_pages)
+	rt.sb_write(&b, " of its start objects, ")
+	rt.sb_write_u64(&b, counted.children_pages)
+	rt.sb_write(&b, " of its children, ")
+	rt.sb_write_u64(&b, counted.wiring_pages)
+	rt.sb_write(&b, " of its wirings), ")
+	rt.sb_write_u64(&b, counted.floor.processes)
+	rt.sb_write(&b, " processes, ")
+	rt.sb_write_u64(&b, counted.floor.threads)
+	rt.sb_write(&b, " threads, ")
+	rt.sb_write_u64(&b, counted.floor.screen_pictures)
+	rt.sb_write(&b, " pictures of the screen")
+	return rt.sb_str(&b)
+}
+
+// ============================================================================
+// Comment Markdown & field_value helpers (from describe.odin)
+// ============================================================================
+
+// markdown_of gives the Markdown of a raw comment block (one or more `// ...`
+// lines separated by `\n`), with `//` and one space removed, and no empty line
+// at its start or end.
+markdown_of :: proc(raw_comment: string) -> string {
+	if raw_comment == "" {
+		return ""
+	}
+	comment := ""
+	for raw_line in foundation.lines_of_text(raw_comment) {
+		trimmed := rt.str_trim_left_space(raw_line)
+		if !rt.str_has_prefix(trimmed, "//") {
+			continue
+		}
+		_, line, _ := foundation.markdown_comment_line(trimmed)
+		comment = foundation.markdown_comment_add(comment, line)
+	}
+	return foundation.markdown_comment_end(comment)
+}
+
+// text_of gives the documentation text of a raw comment block.
+text_of :: proc(raw_comment: string) -> string {
+	return markdown_of(raw_comment)
+}
+
+// about_of gives the first sentence of a documentation text, without the name
+// of the export at its start and without the period at its end.
+about_of :: proc(documentation: string, name: string) -> string {
+	text := documentation
+	if end := rt.str_index_byte(text, '\n'); end >= 0 {
+		text = text[:end]
+	}
+	if end := rt.str_index(text, ". "); end >= 0 {
+		text = text[:end]
+	}
+	text = rt.str_trim_suffix(text, ".")
+	if name != "" && rt.str_has_prefix(text, name) && len(text) > len(name) && text[len(name)] == ' ' {
+		text = text[len(name) + 1:]
+	}
+	return rt.str_trim_space(text)
+}
+
+// field_value gives the text of one field of a record, by its field kind.
+field_value :: proc(record: []u8, item: module.Field) -> string {
+	type, type_ok := module.field_type(item)
+	kind, kind_ok := module.field_kind(item)
+	if !type_ok || !kind_ok {
+		return "?"
+	}
+	written: [module.FACT_SENTENCE_BYTES_MOST]u8
+	if text, _, by_kind := module.field_kind_text(written[:], record, item); by_kind {
+		return rt.str_clone(text)
+	}
+	switch type {
+	case .None, .Record, .Table, .Enum, .Enum_Set:
+	case .Bytes:
+		bytes := module.field_bytes(record, item)
+		if len(bytes) == 0 && item.detail > 0 {
+			return "?"
+		}
+		if kind == .Fact_Values || kind == .Log_Body {
+			for len(bytes) > 0 && bytes[len(bytes) - 1] == 0 {
+				bytes = bytes[:len(bytes) - 1]
+			}
+		}
+		digits := rt.sb_make()
+		for value in bytes {
+			rt.sb_write_hex(&digits, u64(value), false, 2)
+		}
+		return rt.sb_str(&digits)
+	case .Integer:
+		if u64(item.offset) + u64(module.field_size(item)) <= u64(len(record)) {
+			value := module.field_integer(record, item)
+			switch kind {
+			case .Hexadecimal:
+				alphabet :: "0123456789abcdef"
+				digits := rt.sb_make()
+				rt.sb_write(&digits, "0x")
+				for index := 2 * int(module.field_size(item)) - 1; index >= 0; index -= 1 {
+					rt.sb_write_byte(&digits, alphabet[(u64(value) >> (4 * u64(index))) & 0xF])
+				}
+				return rt.sb_str(&digits)
+			case .Status:
+				which, which_ok := module.field_contract_enum(item)
+				if name, named := module.contract_enum_member_name(which, u64(value)); which_ok && named {
+					return name
+				}
+			case .Plain, .Module_Name, .Hash, .Fact_Values, .Hash_Head, .Text_View, .Log_Body:
+			case .Hexadecimal_Sixteen_Digits, .Hundredths, .Nanoseconds_As_Microseconds, .Tenths, .Hexadecimal_No_Leading_Zero, .Time_Of_Day:
+			}
+			return rt.fmt_i64(value)
+		}
+	case .Handle:
+		if u64(item.offset) + 4 <= u64(len(record)) {
+			off := int(item.offset)
+			v := u32(record[off]) | (u32(record[off + 1]) << 8) | (u32(record[off + 2]) << 16) | (u32(record[off + 3]) << 24)
+			return foundation.join("0x", rt.fmt_hex(u64(v)))
+		}
+	case .Text:
+		return module.field_text(record, item)
+	}
+	return "?"
+}
+
+// ============================================================================
+// Pure-Formula package descriptor (describe_package / describe_package_for_target)
+// ============================================================================
+
+@(private = "file")
+Fm_Struct_Source :: struct {
+	decl:   rt.Fm_Decl,
+	path:   string,
+	prefix: string, // "pkg." for imported structs, "" for package-local.
+}
+
+@(private = "file")
+Fm_Enum_Source :: struct {
+	decl: rt.Fm_Decl,
+	path: string,
+}
+
+@(private = "file")
+Fm_Parsed_Source :: struct {
+	path:   string,
+	source: string,
+	tokens: []rt.Fm_Token,
+	parsed: rt.Fm_File_Decls,
+}
+
+@(private = "file")
+Describe_State :: struct {
+	folder:            string,
+	structs:           collections.Hash_Map(string, Fm_Struct_Source),
+	enums:             collections.Hash_Map(string, Fm_Enum_Source),
+	imports:           collections.Hash_Map(string, string), // alias (or "prefix.alias") -> folder
+	read:              collections.Hash_Map(string, bool),
+	records:           collections.Dynamic_Array(Record_Description),
+	enum_descriptions: collections.Dynamic_Array(Enum_Description),
+	enum_keys:         collections.Dynamic_Array(string),
+}
+
+@(private = "file")
+describe_state_make :: proc(folder: string) -> Describe_State {
+	return Describe_State{
+		folder            = folder,
+		structs           = rt.map_str_make(Fm_Struct_Source),
+		enums             = rt.map_str_make(Fm_Enum_Source),
+		imports           = rt.map_str_make(string),
+		read              = rt.map_str_make(bool),
+		records           = rt.arr_make(Record_Description),
+		enum_descriptions = rt.arr_make(Enum_Description),
+		enum_keys         = rt.arr_make(string),
+	}
+}
+
+@(private = "file")
+describe_fail_line :: proc(p: string, line: int, msg: string) -> bool {
+	rt.err_str(foundation.join("modustool: describe ", p, "(", rt.fmt_int(line), "): ", msg, "\n"))
+	return false
+}
+
+@(private = "file")
+import_alias_of :: proc(imp: rt.Fm_Import) -> string {
+	if imp.alias != "" {
+		return imp.alias
+	}
+	raw := imp.path
+	if colon := rt.str_last_index_byte(raw, ':'); colon >= 0 {
+		raw = raw[colon + 1:]
+	}
+	if slash := rt.str_last_index_byte(raw, '/'); slash >= 0 {
+		raw = raw[slash + 1:]
+	}
+	return raw
+}
+
+@(private = "file")
+resolve_import_folder :: proc(base_folder: string, imp_path: string) -> (folder: string, ok: bool) {
+	if lib_folder, found := foundation.source_library_package_folder(imp_path); found {
+		return lib_folder, true
+	}
+	if rt.str_contains(imp_path, ":") {
+		return "", false
+	}
+	return path_without_dots(foundation.join(base_folder, "/", imp_path)), true
+}
+
+@(private = "file")
+register_file_decls :: proc(state: ^Describe_State, p: string, folder: string, prefix: string, parsed: rt.Fm_File_Decls) {
+	for imp in parsed.imports {
+		if imp_folder, ok := resolve_import_folder(folder, imp.path); ok {
+			alias := import_alias_of(imp)
+			key := prefix == "" ? alias : foundation.join(prefix, alias)
+			rt.map_str_set(&state.imports, key, imp_folder)
+		}
+	}
+	for decl in parsed.decls {
+		key := prefix == "" ? decl.name : foundation.join(prefix, decl.name)
+		if decl.kind == .Struct {
+			rt.map_str_set(&state.structs, key, Fm_Struct_Source{decl = decl, path = p, prefix = prefix})
+		} else if decl.kind == .Enum {
+			rt.map_str_set(&state.enums, key, Fm_Enum_Source{decl = decl, path = p})
+		}
+	}
+}
+
+@(private = "file")
+imported_structs_load :: proc(state: ^Describe_State, pkg_name: string) -> bool {
+	if rt.map_str_has(&state.read, pkg_name) {
+		return true
+	}
+	folder, imported := rt.map_str_get(&state.imports, pkg_name)
+	if !imported {
+		return false
+	}
+	rt.map_str_set(&state.read, pkg_name, true)
+	paths, ok := foundation.source_files_in_folder(folder)
+	if !ok {
+		return false
+	}
+	prefix := foundation.join(pkg_name, ".")
+	for p in paths {
+		if rt.str_has_suffix(p, "_wasm64p32.fm") || rt.str_has_suffix(p, "_wasm64p32.odin") {
+			continue
+		}
+		text, read_ok := rt.read_text(p)
+		if !read_ok {
+			continue
+		}
+		parsed := rt.fm_parse_file(text)
+		register_file_decls(state, p, folder, prefix, parsed)
+	}
+	return true
+}
+
+@(private = "file")
+parse_u64_prefixed :: proc(raw: string) -> (value: u64, ok: bool) {
+	s := rt.str_remove_all(rt.str_trim_space(raw), "_")
+	if len(s) == 0 {
+		return 0, false
+	}
+	if rt.str_has_prefix(s, "0x") || rt.str_has_prefix(s, "0X") {
+		return rt.parse_hex(s[2:])
+	}
+	if rt.str_has_prefix(s, "0b") || rt.str_has_prefix(s, "0B") {
+		v: u64 = 0
+		if len(s) <= 2 do return 0, false
+		for i in 2 ..< len(s) {
+			if s[i] != '0' && s[i] != '1' do return 0, false
+			v = (v << 1) | u64(s[i] - '0')
+		}
+		return v, true
+	}
+	if rt.str_has_prefix(s, "0o") || rt.str_has_prefix(s, "0O") {
+		v: u64 = 0
+		if len(s) <= 2 do return 0, false
+		for i in 2 ..< len(s) {
+			if s[i] < '0' || s[i] > '7' do return 0, false
+			v = (v << 3) | u64(s[i] - '0')
+		}
+		return v, true
+	}
+	return rt.parse_u64(s)
+}
+
+@(private = "file")
+right_from_name :: proc(name: string) -> (right: op.Right, ok: bool) {
+	switch name {
+	case "Give":     return .Give, true
+	case "Read":     return .Read, true
+	case "Write":    return .Write, true
+	case "Execute":  return .Execute, true
+	case "Control":  return .Control, true
+	case "Inspect":  return .Inspect, true
+	case "Devices":  return .Devices, true
+	case "Stop":     return .Stop, true
+	case "Spend":    return .Spend, true
+	case "Physical": return .Physical, true
+	case "Schedule": return .Schedule, true
+	case "Commit":   return .Commit, true
+	case "Debug":    return .Debug, true
+	case "Counters": return .Counters, true
+	}
+	return .Give, false
+}
+
+// Parses `Lent({.Read, .Write})` or `system.Lent({.Read})` from a type string.
+@(private = "file")
+parse_lent_rights :: proc(type_str: string) -> (rights: op.Rights, is_lent, ok: bool) {
+	t := rt.str_trim_space(type_str)
+	lp := rt.str_index_byte(t, '(')
+	if lp < 0 || !rt.str_has_suffix(t, ")") {
+		return {}, false, false
+	}
+	callee := rt.str_trim_space(t[:lp])
+	if dot := rt.str_last_index_byte(callee, '.'); dot >= 0 {
+		callee = callee[dot + 1:]
+	}
+	if callee != "Lent" {
+		return {}, false, false
+	}
+	inner := rt.str_trim_space(t[lp + 1:len(t) - 1])
+	if !rt.str_has_prefix(inner, "{") || !rt.str_has_suffix(inner, "}") {
+		return {}, true, false
+	}
+	body := rt.str_trim_space(inner[1:len(inner) - 1])
+	if body == "" {
+		return {}, true, true
+	}
+	for part in rt.str_split(body, ",") {
+		item := rt.str_trim_space(part)
+		if item == "" {
+			continue
+		}
+		if !rt.str_has_prefix(item, ".") {
+			return {}, true, false
+		}
+		r, known := right_from_name(item[1:])
+		if !known {
+			return {}, true, false
+		}
+		rights += {r}
+	}
+	return rights, true, true
+}
+
+@(private = "file")
+contract_type_name_str :: proc(state: ^Describe_State, type_str: string, package_name: string, prefix: string = "") -> string {
+	t := rt.str_trim_space(type_str)
+	contract_folder := foundation.join(foundation.active_source_library_public_folder(), "/", foundation.LIBRARY_PART_CONTRACT, "/", package_name)
+	dot := rt.str_index_byte(t, '.')
+	if dot < 0 {
+		if rt.str_has_suffix(prefix, ".") {
+			if folder, imported := rt.map_str_get(&state.imports, prefix[:len(prefix) - 1]); imported && folder == contract_folder {
+				return t
+			}
+		}
+		return ""
+	}
+	lib := rt.str_trim_space(t[:dot])
+	field := rt.str_trim_space(t[dot + 1:])
+	if rt.str_contains(field, ".") || !foundation.is_odin_identifier(lib) || !foundation.is_odin_identifier(field) {
+		return ""
+	}
+	key := prefix == "" ? lib : foundation.join(prefix, lib)
+	folder, imported := rt.map_str_get(&state.imports, key)
+	if !imported && prefix == "" {
+		folder, imported = rt.map_str_get(&state.imports, lib)
+	}
+	if !imported || folder != contract_folder {
+		return ""
+	}
+	return field
+}
+
+@(private = "file")
+is_contract_type_str :: proc(state: ^Describe_State, type_str: string, package_name: string, name: string) -> bool {
+	return contract_type_name_str(state, type_str, package_name) == name
+}
+
+@(private = "file")
+integer_unit_of_str :: proc(state: ^Describe_State, type_str: string) -> (integer_unit: value_kinds.Integer_Unit, is_unit: bool) {
+	name := contract_type_name_str(state, type_str, "value_kinds")
+	if name == "" {
+		return value_kinds.Integer_Unit{}, false
+	}
+	return value_kinds.integer_unit_of_type_name(name)
+}
+
+@(private = "file")
+field_kind_of_str :: proc(state: ^Describe_State, type_str: string, prefix: string = "") -> (item: Field_Description, size, alignment: u32, is_kind: bool) {
+	if row, found := value_kinds.field_kind_of_type_name(contract_type_name_str(state, type_str, "value_kinds", prefix)); found {
+		integer_detail := row.size == 8 ? u32(0) : row.size
+		switch row.kind {
+		case .Hexadecimal, .Hexadecimal_Sixteen_Digits, .Hundredths, .Nanoseconds_As_Microseconds, .Tenths, .Hexadecimal_No_Leading_Zero, .Time_Of_Day:
+			return Field_Description{type = .Integer, detail = integer_detail, unsigned = row.unsigned, kind = row.kind}, row.size, row.size, true
+		case .Module_Name:
+			return Field_Description{type = .Text, detail = row.size, kind = .Module_Name}, row.size, 1, true
+		case .Hash, .Hash_Head, .Fact_Values, .Log_Body:
+			return Field_Description{type = .Bytes, detail = row.size, kind = row.kind}, row.size, 1, true
+		case .Text_View:
+			return Field_Description{type = .Bytes, detail = row.size, kind = .Text_View}, row.size, 4, true
+		case .Plain, .Status:
+		}
+		return Field_Description{}, 0, 0, false
+	}
+	for which in value_kinds.Contract_Enum {
+		if which == .None {
+			continue
+		}
+		row := value_kinds.CONTRACT_ENUM_TYPES[which]
+		name := contract_type_name_str(state, type_str, row.package_name, prefix)
+		enum_field_size: u32 = 0
+		if name == "" {
+			continue
+		} else if name == row.name {
+			enum_field_size = module.CONTRACT_ENUM_SIZES[which]
+		} else if row.word_name != "" && name == row.word_name {
+			enum_field_size = module.CONTRACT_ENUM_WORD_SIZES[which]
+		} else {
+			continue
+		}
+		return Field_Description{
+			type          = .Integer,
+			detail        = enum_field_size == 8 ? u32(0) : enum_field_size,
+			unsigned      = true,
+			kind          = .Status,
+			contract_enum = which,
+		}, enum_field_size, enum_field_size, true
+	}
+	return Field_Description{}, 0, 0, false
+}
+
+@(private = "file")
+integer_size_str :: proc(state: ^Describe_State, prefix, text: string) -> (size: u32, unsigned: bool) {
+	t := rt.str_trim_space(text)
+	switch t {
+	case "i64": return 8, false
+	case "u64": return 8, true
+	case "i32": return 4, false
+	case "u32": return 4, true
+	case "i16": return 2, false
+	case "u16": return 2, true
+	case "i8":  return 1, false
+	case "u8":  return 1, true
+	}
+	if prefix != "" {
+		if found, is_enum := rt.map_str_get(&state.enums, foundation.join(prefix, t)); is_enum && found.decl.backing_text != "" {
+			return integer_size_str(state, prefix, found.decl.backing_text)
+		}
+	}
+	if found, is_enum := rt.map_str_get(&state.enums, t); is_enum && found.decl.backing_text != "" {
+		return integer_size_str(state, "", found.decl.backing_text)
+	}
+	// Try loading imported enum `pkg.Enum`
+	if dot := rt.str_index_byte(t, '.'); dot > 0 {
+		lib := t[:dot]
+		if imported_structs_load(state, lib) {
+			if found, is_enum := rt.map_str_get(&state.enums, t); is_enum && found.decl.backing_text != "" {
+				return integer_size_str(state, "", found.decl.backing_text)
+			}
+		}
+	}
+	return 0, false
+}
+
+@(private = "file")
+text_size_str :: proc(type_str: string) -> (size: u32, is_text, ok: bool) {
+	t := rt.str_trim_space(type_str)
+	if !rt.str_has_prefix(t, "[") {
+		return 0, false, false
+	}
+	cb := rt.str_index_byte(t, ']')
+	if cb <= 1 {
+		return 0, false, false
+	}
+	elem := rt.str_trim_space(t[cb + 1:])
+	if elem != "u8" {
+		return 0, false, false
+	}
+	count_text := rt.str_trim_space(t[1:cb])
+	value, parsed := parse_u64_prefixed(count_text)
+	if !parsed || value == 0 || value > module.RECORD_SIZE_LIMIT {
+		return 0, true, false
+	}
+	return u32(value), true, true
+}
+
+@(private = "file")
+resolve_named_type :: proc(state: ^Describe_State, type_str: string) -> (key: string, name: string) {
+	t := rt.str_trim_space(type_str)
+	if dot := rt.str_index_byte(t, '.'); dot > 0 {
+		lib := rt.str_trim_space(t[:dot])
+		field := rt.str_trim_space(t[dot + 1:])
+		if foundation.is_odin_identifier(lib) && foundation.is_odin_identifier(field) {
+			if imported_structs_load(state, lib) {
+				return foundation.join(lib, ".", field), field
+			}
+		}
+		return "", ""
+	}
+	if foundation.is_odin_identifier(t) {
+		return t, t
+	}
+	return "", ""
+}
+
+@(private = "file")
+enum_of_str :: proc(state: ^Describe_State, type_str: string) -> (number: u32, is_enum, ok: bool) {
+	key, name := resolve_named_type(state, type_str)
+	if key == "" {
+		return 0, false, false
+	}
+	found, known := rt.map_str_get(&state.enums, key)
+	if !known {
+		return 0, false, false
+	}
+	for item, index in rt.arr_slice(&state.enum_keys) {
+		if item == key {
+			return u32(index + 1), true, true
+		}
+	}
+	size, unsigned := integer_size_str(state, "", found.decl.backing_text)
+	if found.decl.backing_text == "" || size == 0 {
+		return 0, true, describe_fail_line(found.path, found.decl.line, foundation.join("the enum ", name, " has no backing type of 1, 2, 4 or 8 bytes"))
+	}
+	members := rt.arr_make(Member_Description)
+	for m in found.decl.members {
+		lower := rt.str_to_lower(m.name)
+		if !module.enum_member_name_valid(lower) {
+			return 0, true, describe_fail_line(found.path, m.line, foundation.join("the enum ", name, ": invalid member name ", m.name))
+		}
+		rt.arr_push(&members, Member_Description{name = lower, value = m.value})
+	}
+	member_slice := rt.arr_slice(&members)
+	if len(member_slice) == 0 || len(member_slice) > module.ENUM_MEMBER_CAPACITY {
+		return 0, true, describe_fail_line(found.path, found.decl.line, foundation.join("the enum ", name, " has invalid member count"))
+	}
+	described := Enum_Description{name = name, size = u8(size), unsigned = unsigned, members = member_slice}
+	for member, index in member_slice {
+		if !module.enum_value_fits(described.size, unsigned, member.value) {
+			return 0, true, describe_fail_line(found.path, found.decl.line, foundation.join("the enum ", name, ": value out of range for ", member.name))
+		}
+		for other in member_slice[:index] {
+			if other.name == member.name || other.value == member.value {
+				return 0, true, describe_fail_line(found.path, found.decl.line, foundation.join("the enum ", name, ": duplicate member ", member.name))
+			}
+		}
+	}
+	rt.arr_push(&state.enum_descriptions, described)
+	rt.arr_push(&state.enum_keys, key)
+	return u32(len(rt.arr_slice(&state.enum_descriptions))), true, true
+}
+
+@(private = "file")
+enum_set_of_str :: proc(state: ^Describe_State, p: string, line: int, type_str: string) -> (number: u32, is_set, ok: bool) {
+	t := rt.str_trim_space(type_str)
+	if !rt.str_has_prefix(t, "bit_set") {
+		return 0, false, false
+	}
+	lb := rt.str_index_byte(t, '[')
+	rb := rt.str_last_index_byte(t, ']')
+	if lb < 0 || rb <= lb {
+		return 0, true, describe_fail_line(p, line, "a flag set is bit_set[Name; u64]")
+	}
+	inner := rt.str_trim_space(t[lb + 1:rb])
+	semi := rt.str_index_byte(inner, ';')
+	if semi < 0 || rt.str_trim_space(inner[semi + 1:]) != "u64" {
+		return 0, true, describe_fail_line(p, line, "a flag set is bit_set[Name; u64]")
+	}
+	elem := rt.str_trim_space(inner[:semi])
+	enum_number, is_enum, enum_ok := enum_of_str(state, elem)
+	if !is_enum {
+		return 0, true, describe_fail_line(p, line, "a flag set is bit_set[Name; u64], with Name an enum")
+	}
+	if !enum_ok {
+		return 0, true, false
+	}
+	described := rt.arr_slice(&state.enum_descriptions)[enum_number - 1]
+	for member in described.members {
+		if member.value < 0 || member.value > module.ENUM_SET_MEMBER_VALUE_MOST {
+			return 0, true, describe_fail_line(p, line, foundation.join("the enum ", described.name, " of a flag set has member out of 0..63"))
+		}
+	}
+	return enum_number, true, true
+}
+
+@(private = "file")
+struct_record_named_fm :: proc(state: ^Describe_State, key, record_name: string, result: bool, no_field_taken: bool = false) -> (number: u32, is_record, ok: bool) {
+	if key == "" {
+		return 0, false, false
+	}
+	found, has_struct := rt.map_str_get(&state.structs, key)
+	if !has_struct {
+		return 0, false, false
+	}
+	if found.decl.is_packed {
+		return 0, true, describe_fail_line(found.path, found.decl.line, foundation.join("the record ", record_name, " must not be #packed"))
+	}
+	if len(found.decl.fields) == 0 && !no_field_taken {
+		return 0, true, describe_fail_line(found.path, found.decl.line, foundation.join("the record ", record_name, " must have fields"))
+	}
+	fields := rt.arr_make(Field_Description)
+	size: u32 = 0
+	alignment: u32 = 1
+	has_handle := false
+	for field in found.decl.fields {
+		if field.name == "" || field.name == "_" {
+			return 0, true, describe_fail_line(found.path, field.line, foundation.join("the record ", record_name, ": each field has a name"))
+		}
+		item: Field_Description
+		field_size: u32 = 0
+		field_alignment: u32 = 1
+		if rights, is_lent, lent_ok := parse_lent_rights(field.type_text); is_lent {
+			if !lent_ok {
+				return 0, true, describe_fail_line(found.path, field.line, foundation.join("the record ", record_name, ": invalid Lent rights"))
+			}
+			item = Field_Description{type = .Handle, detail = transmute(u32)rights}
+			field_size = 4
+			field_alignment = 4
+			has_handle = true
+		} else if kind_item, kind_size, kind_alignment, is_kind := field_kind_of_str(state, field.type_text, found.prefix); is_kind {
+			item = kind_item
+			field_size = kind_size
+			field_alignment = kind_alignment
+		} else if integer_unit, is_unit := integer_unit_of_str(state, field.type_text); is_unit {
+			item = Field_Description{type = .Integer, detail = 0, integer_unit = integer_unit}
+			field_size = 8
+			field_alignment = 8
+		} else if integer, unsigned := integer_size_str(state, found.prefix, field.type_text); integer != 0 {
+			item = Field_Description{type = .Integer, detail = integer == 8 ? u32(0) : integer, unsigned = unsigned}
+			field_size = integer
+			field_alignment = integer
+		} else if count, is_text, text_ok := text_size_str(field.type_text); is_text {
+			if !text_ok {
+				return 0, true, describe_fail_line(found.path, field.line, foundation.join("the record ", record_name, ": invalid [N]u8 field"))
+			}
+			item = Field_Description{type = .Text, detail = count}
+			field_size = count
+			field_alignment = 1
+		} else {
+			return 0, true, describe_fail_line(found.path, field.line, foundation.join("the record ", record_name, ": the type ", field.type_text, " has no description"))
+		}
+		if field_alignment > alignment {
+			alignment = field_alignment
+		}
+		size = (size + field_alignment - 1) / field_alignment * field_alignment
+		item.name = field.name
+		item.offset = size
+		rt.arr_push(&fields, item)
+		size += field_size
+	}
+	size = (size + alignment - 1) / alignment * alignment
+	if size > module.RECORD_SIZE_LIMIT {
+		return 0, true, describe_fail_line(found.path, found.decl.line, foundation.join("the record ", record_name, " exceeds RECORD_SIZE_LIMIT"))
+	}
+	if result && has_handle {
+		return 0, true, describe_fail_line(found.path, found.decl.line, foundation.join("the record ", record_name, " is a result or table record: it has no handle"))
+	}
+	existing := rt.arr_slice(&state.records)
+	for item, index in existing {
+		if item.name == record_name {
+			return u32(index + 1), true, true
+		}
+	}
+	rt.arr_push(&state.records, Record_Description{name = record_name, size = size, fields = rt.arr_slice(&fields)})
+	return u32(len(rt.arr_slice(&state.records))), true, true
+}
+
+@(private = "file")
+struct_record_str :: proc(state: ^Describe_State, type_str: string, result: bool) -> (number: u32, is_record, ok: bool) {
+	key, record_name := resolve_named_type(state, type_str)
+	return struct_record_named_fm(state, key, record_name, result)
+}
+
+@(private = "file")
+record_of_str :: proc(state: ^Describe_State, type_str: string, result: bool) -> (number: u32, is_record, ok: bool) {
+	t := rt.str_trim_space(type_str)
+	if !rt.str_has_prefix(t, "^") {
+		return 0, false, false
+	}
+	return struct_record_str(state, t[1:], result)
+}
+
+@(private = "file")
+table_of_str :: proc(state: ^Describe_State, type_str: string) -> (number: u32, is_table, ok: bool) {
+	t := rt.str_trim_space(type_str)
+	if !rt.str_has_prefix(t, "^[]") {
+		return 0, false, false
+	}
+	return struct_record_str(state, t[3:], true)
+}
+
+@(private = "file")
+table_parameter_str :: proc(state: ^Describe_State, type_str: string) -> (kind: module.Type, number: u32, direction: module.Direction, is_table, ok: bool) {
+	t := rt.str_trim_space(type_str)
+	if !rt.str_has_prefix(t, "^") {
+		return .None, 0, .Read, false, false
+	}
+	elem := rt.str_trim_space(t[1:])
+	forms := [3]string{"Read", "Change", "Append"}
+	dirs := [3]module.Direction{.Read, .Change, .Append}
+	if lp := rt.str_index_byte(elem, '('); lp > 0 && rt.str_has_suffix(elem, ")") {
+		callee := rt.str_trim_space(elem[:lp])
+		if dot := rt.str_last_index_byte(callee, '.'); dot >= 0 {
+			callee = callee[dot + 1:]
+		}
+		arg := rt.str_trim_space(elem[lp + 1:len(elem) - 1])
+		for f, idx in forms {
+			if callee == foundation.join("Table_To_", f) {
+				rec, is_rec, rec_ok := struct_record_str(state, arg, true)
+				return .Table, rec, dirs[idx], true, is_rec && rec_ok
+			}
+		}
+		return .None, 0, .Read, false, false
+	}
+	name := elem
+	if dot := rt.str_last_index_byte(name, '.'); dot >= 0 {
+		name = name[dot + 1:]
+	}
+	for f, idx in forms {
+		if name == foundation.join("Bytes_To_", f) {
+			return .Bytes, 0, dirs[idx], true, true
+		}
+	}
+	return .None, 0, .Read, false, false
+}
+
+// Extracts the doc comment immediately preceding `module <name>` / `package <name>`.
+@(private = "file")
+file_package_doc_comment :: proc(tokens: []rt.Fm_Token) -> string {
+	for tok, i in tokens {
+		if tok.kind == .Newline || tok.kind == .Comment {
+			continue
+		}
+		if tok.text == "module" || tok.text == "package" {
+			return rt.fm_collect_doc_comment(tokens, i)
+		}
+		break
+	}
+	return ""
+}
+
+// Scans top-level tokens of a file for `main :: proc(...)`, integer literal constants,
+// and `MODULE_BUDGET :: system.Stated_Budget{...}` (or `MODULE_BUDGET : system.Stated_Budget : {...}`).
+@(private = "file")
+scan_file_metadata :: proc(
+	pf: Fm_Parsed_Source,
+	has_main: ^bool,
+	constants: ^collections.Hash_Map(string, u64),
+	budget: ^Budget_Description,
+) -> bool {
+	tokens := pf.tokens
+	n := len(tokens)
+	i := 0
+	brace_depth := 0
+	for i < n {
+		t := tokens[i]
+		if t.kind == .Newline || t.kind == .Comment {
+			i += 1
+			continue
+		}
+		if t.text == "{" {
+			brace_depth += 1
+			i += 1
+			continue
+		}
+		if t.text == "}" {
+			if brace_depth > 0 do brace_depth -= 1
+			i += 1
+			continue
+		}
+		if brace_depth > 0 {
+			i += 1
+			continue
+		}
+		if t.kind == .Ident {
+			next := rt.fm_next_sig(tokens, i + 1)
+			if next < n && (tokens[next].text == "::" || tokens[next].text == ":") {
+				decl_name := t.text
+				decl_idx := i
+				rhs_idx := -1
+				type_name := ""
+				if tokens[next].text == "::" {
+					rhs_idx = rt.fm_next_sig(tokens, next + 1)
+				} else {
+					// `NAME : Type : value` -> find second `:` at depth 0
+					k := rt.fm_next_sig(tokens, next + 1)
+					t_start := k
+					for k < n && tokens[k].kind != .Newline && tokens[k].text != ":" && tokens[k].text != "=" {
+						k += 1
+					}
+					if k < n && tokens[k].text == ":" {
+						if k > t_start {
+							type_name = tokens[k - 1].text
+						}
+						rhs_idx = rt.fm_next_sig(tokens, k + 1)
+					}
+				}
+				if rhs_idx >= 0 && rhs_idx < n {
+					// Check `main :: proc`
+					if decl_name == MAIN_NAME && tokens[rhs_idx].text == "proc" {
+						has_main^ = true
+					}
+					// Check integer literal constant `NAME :: 123` (single number token on the line)
+					if tokens[rhs_idx].kind == .Number {
+						after := rt.fm_next_sig(tokens, rhs_idx + 1)
+						if after >= n || tokens[after].line > tokens[rhs_idx].line || tokens[after].text == ";" {
+							if v, ok := parse_u64_prefixed(tokens[rhs_idx].text); ok {
+								rt.map_str_set(constants, decl_name, v)
+							}
+						}
+					}
+					// Check `MODULE_BUDGET`
+					if decl_name == BUDGET_REQUEST_NAME {
+						if !parse_budget_literal(pf, decl_idx, rhs_idx, type_name, budget) {
+							return false
+						}
+					}
+				}
+			}
+		}
+		i += 1
+	}
+	return true
+}
+
+@(private = "file")
+parse_budget_literal :: proc(pf: Fm_Parsed_Source, decl_idx, rhs_idx: int, decl_type_name: string, budget: ^Budget_Description) -> bool {
+	tokens := pf.tokens
+	n := len(tokens)
+	k := rhs_idx
+	lit_type_name := decl_type_name
+	for k < n && tokens[k].text != "{" && tokens[k].kind != .Newline {
+		if tokens[k].kind == .Ident {
+			lit_type_name = tokens[k].text
+		}
+		k += 1
+	}
+	if k >= n || tokens[k].text != "{" {
+		return describe_fail_line(pf.path, tokens[decl_idx].line, "MODULE_BUDGET is not a record literal")
+	}
+	if lit_type_name != "Stated_Budget" {
+		return describe_fail_line(pf.path, tokens[decl_idx].line, "MODULE_BUDGET must have type system.Stated_Budget")
+	}
+	close := rt.fm_find_matching(tokens, k, "{", "}")
+	stated: Stated_Budget
+	window_names: [4]string
+	j := k + 1
+	for j < close {
+		j = rt.fm_next_sig(tokens, j)
+		if j >= close do break
+		if tokens[j].text == "," || tokens[j].text == ";" {
+			j += 1
+			continue
+		}
+		if tokens[j].kind != .Ident {
+			j += 1
+			continue
+		}
+		field_name := tokens[j].text
+		eq := rt.fm_next_sig(tokens, j + 1)
+		if eq >= close || tokens[eq].text != "=" {
+			return describe_fail_line(pf.path, tokens[j].line, "MODULE_BUDGET: expected `field = value`")
+		}
+		val_idx := rt.fm_next_sig(tokens, eq + 1)
+		if val_idx >= close do break
+		val_tok := tokens[val_idx]
+
+		place: ^u64 = nil
+		window_index := -1
+		switch field_name {
+		case "working_memory_pages": place = &stated.working_memory_pages
+		case "processes":            place = &stated.processes
+		case "threads":              place = &stated.threads
+		case "window_width":         place = &stated.window_width; window_index = 0
+		case "window_height":        place = &stated.window_height; window_index = 1
+		case "window_least_width":   place = &stated.window_least_width; window_index = 2
+		case "window_least_height":  place = &stated.window_least_height; window_index = 3
+		case "screen_pictures":      place = &stated.screen_pictures
+		case "wiring_pages":         place = &stated.wiring_pages
+		case:
+			return describe_fail_line(pf.path, tokens[j].line, foundation.join("MODULE_BUDGET: unknown part ", field_name))
+		}
+		if val_tok.kind == .Ident {
+			if window_index < 0 {
+				return describe_fail_line(pf.path, val_tok.line, foundation.join("MODULE_BUDGET: part ", field_name, " must be a literal"))
+			}
+			window_names[window_index] = val_tok.text
+		} else if val_tok.kind == .Number {
+			v, ok := parse_u64_prefixed(val_tok.text)
+			if !ok {
+				return describe_fail_line(pf.path, val_tok.line, foundation.join("MODULE_BUDGET: invalid integer ", val_tok.text))
+			}
+			place^ = v
+		}
+		j = val_idx + 1
+	}
+	doc := markdown_of(rt.fm_collect_doc_comment(tokens, decl_idx))
+	budget^ = Budget_Description{
+		stated       = true,
+		parts        = stated,
+		window_names = window_names,
+		comment      = doc,
+		file         = pf.path,
+		line         = tokens[decl_idx].line,
+	}
+	return true
+}
+
+@(private = "file")
+budget_window_resolve_fm :: proc(budget: ^Budget_Description, constants: ^collections.Hash_Map(string, u64)) -> bool {
+	if !budget.stated {
+		return true
+	}
+	places := [4]^u64{
+		&budget.parts.window_width,
+		&budget.parts.window_height,
+		&budget.parts.window_least_width,
+		&budget.parts.window_least_height,
+	}
+	for name, index in budget.window_names {
+		if name == "" {
+			continue
+		}
+		value, found := rt.map_str_get(constants, name)
+		if !found {
+			return describe_fail_line(budget.file, budget.line, foundation.join("MODULE_BUDGET: constant ", name, " not found"))
+		}
+		if value == 0 {
+			return describe_fail_line(budget.file, budget.line, foundation.join("MODULE_BUDGET: constant ", name, " is 0"))
+		}
+		places[index]^ = value
+	}
+	return true
+}
+
+// Parsed parameter group `(a, b: Type)` of a `proc`.
+@(private = "file")
+Parsed_Param :: struct {
+	names:     []string,
+	type_text: string,
+	line:      int,
+}
+
+@(private = "file")
+parse_param_list :: proc(source: string, tokens: []rt.Fm_Token, open_paren, close_paren: int) -> []Parsed_Param {
+	params := rt.arr_make(Parsed_Param)
+	i := open_paren + 1
+	for i < close_paren {
+		i = rt.fm_next_sig(tokens, i)
+		if i >= close_paren do break
+		if tokens[i].text == "," {
+			i += 1
+			continue
+		}
+		group_line := tokens[i].line
+		// Scan ahead to see if `i` starts `ident (, ident)* : Type`.
+		// Note: parameter names in Modus occasionally match keywords like `module`.
+		colon := -1
+		k := i
+		all_idents := true
+		for k < close_paren {
+			k = rt.fm_next_sig(tokens, k)
+			if k >= close_paren do break
+			if tokens[k].kind != .Ident && tokens[k].kind != .Keyword {
+				all_idents = false
+				break
+			}
+			k = rt.fm_next_sig(tokens, k + 1)
+			if k >= close_paren do break
+			if tokens[k].text == "," {
+				k += 1
+				continue
+			}
+			if tokens[k].text == ":" {
+				colon = k
+			}
+			break
+		}
+		_ = all_idents
+		dp, db, dc := 0, 0, 0
+		names := rt.arr_make(string)
+		type_idx := i
+		if colon >= 0 {
+			// Collect identifiers between i and colon
+			p := i
+			for p < colon {
+				if tokens[p].kind == .Ident || tokens[p].kind == .Keyword {
+					rt.arr_push(&names, tokens[p].text)
+				}
+				p += 1
+			}
+			type_idx = rt.fm_next_sig(tokens, colon + 1)
+		}
+		// Scan type expression until `,` or `=` at depth 0 or close_paren
+		if type_idx >= close_paren do break
+		t_start := tokens[type_idx].offset
+		t_end := t_start
+		dp, db, dc = 0, 0, 0
+		j := type_idx
+		for j < close_paren {
+			tk := tokens[j]
+			if dp == 0 && db == 0 && dc == 0 && (tk.text == "," || tk.text == "=") {
+				break
+			}
+			if tk.text == "(" { dp += 1 } else if tk.text == ")" && dp > 0 { dp -= 1 }
+			if tk.text == "[" { db += 1 } else if tk.text == "]" && db > 0 { db -= 1 }
+			if tk.text == "{" { dc += 1 } else if tk.text == "}" && dc > 0 { dc -= 1 }
+			if tk.kind != .Newline && tk.kind != .Comment {
+				t_end = tk.offset + len(tk.text)
+			}
+			j += 1
+		}
+		// If there was a default value `= ...`, skip it until `,` at depth 0
+		if j < close_paren && tokens[j].text == "=" {
+			dp, db, dc = 0, 0, 0
+			for j < close_paren {
+				tk := tokens[j]
+				if dp == 0 && db == 0 && dc == 0 && tk.text == "," {
+					break
+				}
+				if tk.text == "(" { dp += 1 } else if tk.text == ")" && dp > 0 { dp -= 1 }
+				if tk.text == "[" { db += 1 } else if tk.text == "]" && db > 0 { db -= 1 }
+				if tk.text == "{" { dc += 1 } else if tk.text == "}" && dc > 0 { dc -= 1 }
+				j += 1
+			}
+		}
+		type_str := rt.str_trim_space(source[t_start:t_end])
+		rt.arr_push(&params, Parsed_Param{names = rt.arr_slice(&names), type_text = type_str, line = group_line})
+		i = j + 1
+	}
+	return rt.arr_slice(&params)
+}
+
+@(private = "file")
+parameter_find_fm :: proc(description: ^Export_Description, name: string) -> int {
+	for item, index in description.names {
+		if item == name {
+			return index
+		}
+	}
+	return -1
+}
+
+@(private = "file")
+parameter_attributes_read_fm :: proc(p: string, line: int, description: ^Export_Description, getters_text: string) -> bool {
+	if rt.str_trim_space(getters_text) == "" {
+		return true
+	}
+	for part in rt.str_split(getters_text, ",") {
+		pair := rt.str_split(part, "=")
+		if len(pair) != 2 {
+			return describe_fail_line(p, line, foundation.join(description.name, ": invalid enum_getters entry"))
+		}
+		parameter_name := rt.str_trim_space(pair[0])
+		getter_name := rt.str_trim_space(pair[1])
+		index := parameter_find_fm(description, parameter_name)
+		if index < 0 || (description.parameters[index] != .Enum && description.parameters[index] != .Enum_Set) || getter_name == "" {
+			return describe_fail_line(p, line, foundation.join(description.name, ": invalid enum_getters parameter ", parameter_name))
+		}
+		description.getter_names[index] = getter_name
+	}
+	return true
+}
+
+@(private = "file")
+parameter_settings_read_fm :: proc(p: string, line: int, description: ^Export_Description, ranges_text, choices_text, instances_text: string) -> bool {
+	sources := rt.arr_make(Parameter_Setting_Source)
+	find_or_add :: proc(sources: ^collections.Dynamic_Array(Parameter_Setting_Source), parameter: int) -> ^Parameter_Setting_Source {
+		s := rt.arr_slice(sources)
+		for i in 0 ..< len(s) {
+			if s[i].parameter == parameter {
+				return &s[i]
+			}
+		}
+		rt.arr_push(sources, Parameter_Setting_Source{parameter = parameter})
+		s2 := rt.arr_slice(sources)
+		return &s2[len(s2) - 1]
+	}
+	texts := [3]string{ranges_text, choices_text, instances_text}
+	for attr_text, attr_index in texts {
+		if rt.str_trim_space(attr_text) == "" {
+			continue
+		}
+		for part in rt.str_split(attr_text, ",") {
+			pair := rt.str_split(part, "=")
+			if len(pair) != 2 {
+				return describe_fail_line(p, line, foundation.join(description.name, ": invalid parameter setting pair"))
+			}
+			parameter_name := rt.str_trim_space(pair[0])
+			value := rt.str_trim_space(pair[1])
+			index := parameter_find_fm(description, parameter_name)
+			if index < 0 {
+				return describe_fail_line(p, line, foundation.join(description.name, ": unknown parameter ", parameter_name))
+			}
+			item := find_or_add(&sources, index)
+			switch attr_index {
+			case 0:
+				bounds := rt.str_split(value, "..")
+				if len(bounds) != 2 {
+					return describe_fail_line(p, line, foundation.join(description.name, ": invalid range ", value))
+				}
+				least, lok := rt.parse_i64(rt.str_trim_space(bounds[0]))
+				most, mok := rt.parse_i64(rt.str_trim_space(bounds[1]))
+				if !lok || !mok || least > most {
+					return describe_fail_line(p, line, foundation.join(description.name, ": invalid range ", value))
+				}
+				item.has_range = true
+				item.least = least
+				item.most = most
+			case 1:
+				item.choices_name = value
+			case 2:
+				item.instances_name = value
+			}
+		}
+	}
+	out := rt.arr_slice(&sources)
+	for idx := 1; idx < len(out); idx += 1 {
+		key := out[idx]
+		j := idx - 1
+		for j >= 0 && out[j].parameter > key.parameter {
+			out[j + 1] = out[j]
+			j -= 1
+		}
+		out[j + 1] = key
+	}
+	description.setting_sources = out
+	return true
+}
+
+@(private = "file")
+enum_getters_resolve_fm :: proc(exports: []Export_Description, enums: []Enum_Description) -> bool {
+	for i in 0 ..< len(exports) {
+		item := &exports[i]
+		for getter_name, index in item.getter_names {
+			if getter_name == "" {
+				continue
+			}
+			getter := -1
+			for other, other_index in exports {
+				if other.name == getter_name {
+					getter = other_index
+				}
+			}
+			if getter < 0 {
+				return describe_fail_line(item.file, item.line, foundation.join(item.name, ": unknown getter ", getter_name))
+			}
+			enum_number := item.details[index]
+			detail, made := module.enum_detail_make(enum_number, u32(getter + 1))
+			if !made {
+				return describe_fail_line(item.file, item.line, foundation.join(item.name, ": enum detail overflow"))
+			}
+			item.details[index] = detail
+		}
+	}
+	_ = enums
+	return true
+}
+
+@(private = "file")
+parameter_settings_resolve_fm :: proc(exports: []Export_Description) -> bool {
+	for export_index in 0 ..< len(exports) {
+		item := &exports[export_index]
+		rows := rt.alloc_slice(module.Parameter_Setting, len(item.setting_sources))
+		for src, row_index in item.setting_sources {
+			row := module.Parameter_Setting{
+				export_index = u32(export_index + 1),
+				parameter    = u8(src.parameter),
+				has_range    = src.has_range ? module.PARAMETER_RANGE_GIVEN : module.PARAMETER_RANGE_NONE,
+				least        = src.least,
+				most         = src.most,
+			}
+			if src.choices_name != "" {
+				found := -1
+				for other, idx in exports {
+					if other.name == src.choices_name {
+						found = idx
+					}
+				}
+				if found < 0 {
+					return describe_fail_line(item.file, item.line, foundation.join(item.name, ": unknown choices export ", src.choices_name))
+				}
+				row.choices_export = u32(found + 1)
+			}
+			if src.instances_name != "" {
+				found := -1
+				for other, idx in exports {
+					if other.name == src.instances_name {
+						found = idx
+					}
+				}
+				if found < 0 {
+					return describe_fail_line(item.file, item.line, foundation.join(item.name, ": unknown instances export ", src.instances_name))
+				}
+				row.instances_export = u32(found + 1)
+			}
+			rows[row_index] = row
+		}
+		item.setting_rows = rows
+	}
+	return true
+}
+
+// Describes all `@(export ...)` procedures in one parsed file.
+@(private = "file")
+describe_file_fm :: proc(pf: Fm_Parsed_Source, list: ^collections.Dynamic_Array(Export_Description), state: ^Describe_State) -> bool {
+	tokens := pf.tokens
+	n := len(tokens)
+	i := 0
+	brace_depth := 0
+
+	exported := false
+	link_name := ""
+	getters_text := ""
+	ranges_text := ""
+	choices_text := ""
+	instances_text := ""
+	attr_doc_idx := -1
+
+	reset_attrs :: proc(exported: ^bool, link_name, getters_text, ranges_text, choices_text, instances_text: ^string, attr_doc_idx: ^int) {
+		exported^ = false
+		link_name^ = ""
+		getters_text^ = ""
+		ranges_text^ = ""
+		choices_text^ = ""
+		instances_text^ = ""
+		attr_doc_idx^ = -1
+	}
+
+	for i < n {
+		t := tokens[i]
+		if t.kind == .Newline || t.kind == .Comment {
+			i += 1
+			continue
+		}
+		if t.text == "{" {
+			brace_depth += 1
+			i += 1
+			continue
+		}
+		if t.text == "}" {
+			if brace_depth > 0 do brace_depth -= 1
+			i += 1
+			continue
+		}
+		if brace_depth > 0 {
+			i += 1
+			continue
+		}
+
+		// Parse `@export` or `@(...)`
+		if t.kind == .Attribute {
+			if attr_doc_idx < 0 {
+				attr_doc_idx = i
+			}
+			if t.text == "@export" {
+				exported = true
+				i += 1
+				continue
+			}
+			if t.text == "@" && i + 1 < n && tokens[i + 1].text == "(" {
+				close := rt.fm_find_matching(tokens, i + 1, "(", ")")
+				k := i + 2
+				for k < close {
+					k = rt.fm_next_sig(tokens, k)
+					if k >= close do break
+					if tokens[k].text == "," {
+						k += 1
+						continue
+					}
+					if tokens[k].kind == .Ident {
+						aname := tokens[k].text
+						eq := rt.fm_next_sig(tokens, k + 1)
+						if eq < close && tokens[eq].text == "=" {
+							val_i := rt.fm_next_sig(tokens, eq + 1)
+							if val_i < close && tokens[val_i].kind == .String {
+								vtext := rt.fm_unquote(tokens[val_i].text)
+								switch aname {
+								case "link_name":
+									link_name = vtext
+								case foundation.ENUM_GETTERS_ATTRIBUTE_NAME:
+									getters_text = vtext
+								case foundation.PARAMETER_RANGES_ATTRIBUTE_NAME:
+									ranges_text = vtext
+								case foundation.PARAMETER_CHOICES_ATTRIBUTE_NAME:
+									choices_text = vtext
+								case foundation.PARAMETER_INSTANCES_ATTRIBUTE_NAME:
+									instances_text = vtext
+								}
+								k = val_i + 1
+								continue
+							}
+						} else if aname == "export" {
+							exported = true
+						}
+					}
+					k += 1
+				}
+				i = close + 1
+				continue
+			}
+			i += 1
+			continue
+		}
+
+		if t.kind == .Ident {
+			next := rt.fm_next_sig(tokens, i + 1)
+			if next < n && tokens[next].text == "::" {
+				rhs_idx := rt.fm_next_sig(tokens, next + 1)
+				if exported && rhs_idx < n && tokens[rhs_idx].text == "proc" {
+					decl_line := t.line
+					export_name := link_name != "" ? link_name : t.text
+					doc_anchor := attr_doc_idx >= 0 ? attr_doc_idx : i
+					doc_raw := rt.fm_collect_doc_comment(tokens, doc_anchor)
+
+					// Parse `proc "c" (...) -> ...`
+					p_idx := rt.fm_next_sig(tokens, rhs_idx + 1)
+					if p_idx < n && tokens[p_idx].kind == .String {
+						p_idx = rt.fm_next_sig(tokens, p_idx + 1)
+					}
+					if p_idx >= n || tokens[p_idx].text != "(" {
+						return describe_fail_line(pf.path, decl_line, foundation.join(export_name, ": expected parameter list"))
+					}
+					close_p := rt.fm_find_matching(tokens, p_idx, "(", ")")
+					fields := parse_param_list(pf.source, tokens, p_idx, close_p)
+
+					// Parse optional `-> results`
+					after_p := rt.fm_next_sig(tokens, close_p + 1)
+					result_text := ""
+					returns_outcome := false
+					diverging := false
+					if after_p < n && tokens[after_p].text == "->" {
+						r_idx := rt.fm_next_sig(tokens, after_p + 1)
+						if r_idx < n && tokens[r_idx].text == "!" {
+							diverging = true
+						} else if r_idx < n && tokens[r_idx].text == "(" {
+							r_close := rt.fm_find_matching(tokens, r_idx, "(", ")")
+							results := parse_param_list(pf.source, tokens, r_idx, r_close)
+							if len(results) == 1 {
+								result_text = results[0].type_text
+								if is_contract_type_str(state, result_text, "call_outcome", "Call_Outcome") {
+									result_text = ""
+									returns_outcome = true
+								}
+							} else if len(results) == 2 {
+								if !is_contract_type_str(state, results[0].type_text, "call_outcome", "Call_Outcome") || results[1].type_text != "i64" {
+									return describe_fail_line(pf.path, decl_line, foundation.join(export_name, ": invalid two-result signature"))
+								}
+								result_text = "i64"
+								returns_outcome = true
+							}
+						} else if r_idx < n {
+							r_start := tokens[r_idx].offset
+							r_end := r_start
+							rk := r_idx
+							dp, db := 0, 0
+							for rk < n {
+								rtk := tokens[rk]
+								if dp == 0 && db == 0 && (rtk.text == "{" || rtk.kind == .Newline || rtk.text == "where") {
+									break
+								}
+								if rtk.text == "(" { dp += 1 } else if rtk.text == ")" && dp > 0 { dp -= 1 }
+								if rtk.text == "[" { db += 1 } else if rtk.text == "]" && db > 0 { db -= 1 }
+								if rtk.kind != .Newline && rtk.kind != .Comment {
+									r_end = rtk.offset + len(rtk.text)
+								}
+								rk += 1
+							}
+							result_text = rt.str_trim_space(pf.source[r_start:r_end])
+							if is_contract_type_str(state, result_text, "call_outcome", "Call_Outcome") {
+								result_text = ""
+								returns_outcome = true
+							}
+						}
+					}
+
+					if export_name == ENTRY_NAME {
+						md := markdown_of(doc_raw)
+						entry_desc := Export_Description{
+							name     = export_name,
+							file     = pf.path,
+							line     = decl_line,
+							markdown = md,
+							text     = md,
+							about    = about_of(documentation_text_of_markdown(md), export_name),
+						}
+						rt.arr_push(list, entry_desc)
+						reset_attrs(&exported, &link_name, &getters_text, &ranges_text, &choices_text, &instances_text, &attr_doc_idx)
+						i = close_p + 1
+						continue
+					}
+
+					if diverging {
+						return describe_fail_line(pf.path, decl_line, foundation.join(export_name, " does not return"))
+					}
+
+					desc := Export_Description{
+						name = export_name,
+						file = pf.path,
+						line = decl_line,
+					}
+					parameters := rt.arr_make(module.Type)
+					names := rt.arr_make(string)
+					details := rt.arr_make(u32)
+					directions := rt.arr_make(module.Direction)
+					needs := rt.arr_make(module.Parameter_Need)
+
+					// Check trailing `error: ^errors.Error_Record`
+					if len(fields) > 0 && len(fields[len(fields) - 1].names) == 1 && fields[len(fields) - 1].names[0] == "error" {
+						last_f := fields[len(fields) - 1]
+						number, is_rec, rec_ok := record_of_str(state, last_f.type_text, true)
+						if !is_rec || !rec_ok {
+							return describe_fail_line(pf.path, last_f.line, foundation.join(export_name, ": invalid error parameter"))
+						}
+						desc.error_record = number
+						fields = fields[:len(fields) - 1]
+					}
+
+					presence_of := ""
+					for field, f_idx in fields {
+						if len(field.names) == 0 {
+							return describe_fail_line(pf.path, field.line, foundation.join(export_name, ": parameter has no name"))
+						}
+						last := f_idx == len(fields) - 1 && len(field.names) == 1
+						first_name := field.names[0]
+						is_result := last && first_name == "result"
+						if field.type_text == PRESENCE_TYPE_TEXT {
+							presence_of = rt.str_trim_suffix(first_name, PRESENCE_SUFFIX)
+							continue
+						}
+
+						kind: module.Type = .None
+						detail: u32 = 0
+						direction: module.Direction = .Read
+
+						if field.type_text == "i64" {
+							kind = .Integer
+						} else if field.type_text == "^string" {
+							kind = .Text
+						} else if field.type_text == "^[]u8" {
+							if !last {
+								return describe_fail_line(pf.path, field.line, foundation.join(export_name, ": ^[]u8 must be last parameter"))
+							}
+							desc.result = .Text
+							continue
+						} else if integer_unit, is_unit := integer_unit_of_str(state, field.type_text); is_unit {
+							kind = .Integer
+							detail = value_kinds.integer_unit_detail(integer_unit)
+						} else if rights, is_lent, lent_ok := parse_lent_rights(field.type_text); is_lent {
+							if !lent_ok {
+								return describe_fail_line(pf.path, field.line, foundation.join(export_name, ": invalid Lent rights"))
+							}
+							kind = .Handle
+							detail = transmute(u32)rights
+						} else if number, is_enum, enum_ok := enum_of_str(state, field.type_text); is_enum {
+							if !enum_ok do return false
+							kind = .Enum
+							detail = number
+						} else if number, is_set, set_ok := enum_set_of_str(state, pf.path, field.line, field.type_text); is_set {
+							if !set_ok do return false
+							kind = .Enum_Set
+							detail = number
+						} else if table_kind, number, table_dir, is_param, param_ok := table_parameter_str(state, field.type_text); is_param {
+							if !param_ok {
+								return describe_fail_line(pf.path, field.line, foundation.join(export_name, ": invalid table/bytes parameter ", field.type_text))
+							}
+							kind = table_kind
+							detail = number
+							direction = table_dir
+						} else if number, is_table, table_ok := table_of_str(state, field.type_text); is_table {
+							if !table_ok do return false
+							if !is_result {
+								return describe_fail_line(pf.path, field.line, foundation.join(export_name, ": ^[]Name must be last parameter named result"))
+							}
+							desc.result = .Table
+							desc.result_detail = number
+							continue
+						} else if number, is_record, record_ok := record_of_str(state, field.type_text, is_result); is_record {
+							if !record_ok do return false
+							if is_result {
+								desc.result = .Record
+								desc.result_detail = number
+								continue
+							}
+							kind = .Record
+							detail = number
+						} else {
+							return describe_fail_line(pf.path, field.line, foundation.join(export_name, ": unsupported parameter type ", field.type_text))
+						}
+
+						for pname in field.names {
+							need := module.Parameter_Need.Required
+							if presence_of != "" {
+								need = .Optional
+								presence_of = ""
+							}
+							rt.arr_push(&parameters, kind)
+							rt.arr_push(&names, pname)
+							rt.arr_push(&details, detail)
+							rt.arr_push(&directions, direction)
+							rt.arr_push(&needs, need)
+						}
+					}
+
+					if result_text != "" && result_text != "i64" && desc.result == .None {
+						if number, is_enum, enum_ok := enum_of_str(state, result_text); is_enum {
+							if !enum_ok do return false
+							desc.result = .Enum
+							desc.result_detail = number
+						} else if set_number, is_set, set_ok := enum_set_of_str(state, pf.path, decl_line, result_text); is_set {
+							if !set_ok do return false
+							desc.result = .Enum_Set
+							desc.result_detail = set_number
+						} else {
+							return describe_fail_line(pf.path, decl_line, foundation.join(export_name, ": unsupported result type ", result_text))
+						}
+					} else if result_text == "i64" && desc.result != .Text && desc.result != .Table {
+						desc.result = .Integer
+					}
+
+					desc.parameters = rt.arr_slice(&parameters)
+					desc.names = rt.arr_slice(&names)
+					desc.details = rt.arr_slice(&details)
+					desc.directions = rt.arr_slice(&directions)
+					desc.needs = rt.arr_slice(&needs)
+					desc.getter_names = rt.alloc_slice(string, len(desc.parameters))
+
+					if !parameter_attributes_read_fm(pf.path, decl_line, &desc, getters_text) || !parameter_settings_read_fm(pf.path, decl_line, &desc, ranges_text, choices_text, instances_text) {
+						return false
+					}
+
+					md := markdown_of(doc_raw)
+					desc.markdown = md
+					desc.text = md
+					desc.about = about_of(documentation_text_of_markdown(md), export_name)
+					rt.arr_push(list, desc)
+					reset_attrs(&exported, &link_name, &getters_text, &ranges_text, &choices_text, &instances_text, &attr_doc_idx)
+					i = close_p + 1
+					continue
+				}
+			}
+		}
+
+		reset_attrs(&exported, &link_name, &getters_text, &ranges_text, &choices_text, &instances_text, &attr_doc_idx)
+		i += 1
+	}
+	return true
+}
+
+@(private = "file")
+module_description_apply_target_fm :: proc(description: ^Source_Description, target: foundation.Module_Target, library: bool, has_main: bool) -> string {
+	switch target {
+	case .Freestanding:
+		return ""
+	case .Hex0:
+		return "target hex0 is not a Formula package"
+	case .Modus:
+		if library {
+			return ""
+		}
+		if description_has_entry(description^) {
+			return "target modus provides `entry` through runtime; define `main :: proc()` instead of exporting `entry`"
+		}
+		if !has_main {
+			return "target modus requires a `main` procedure"
+		}
+		exports := rt.alloc_slice(Export_Description, len(description.exports) + 1)
+		for idx in 0 ..< len(description.exports) {
+			exports[idx] = description.exports[idx]
+		}
+		exports[len(description.exports)] = Export_Description{name = ENTRY_NAME}
+		description.exports = exports
+		return ""
+	}
+	return ""
+}
+
+// describe_package gives the description of the Formula package in a folder:
+// the documentation of the module, its exports, its records, its enums, and
+// its stated budget.
+describe_package :: proc(folder: string) -> (description: Source_Description, ok: bool) {
+	return describe_package_for_target(folder, .Freestanding, false)
+}
+
+// describe_package_for_target describes a Formula package for a specific
+// Module_Target and library mode.
+describe_package_for_target :: proc(folder: string, target: foundation.Module_Target, library: bool = false) -> (description: Source_Description, ok: bool) {
+	paths, listed := foundation.source_files_in_folder(folder)
+	if !listed {
+		return Source_Description{}, false
+	}
+	state := describe_state_make(folder)
+	parsed_files := rt.arr_make(Fm_Parsed_Source)
+	integer_constants := rt.map_str_make(u64)
+	has_main := false
+
+	for p in paths {
+		if rt.str_has_suffix(p, "_wasm64p32.fm") || rt.str_has_suffix(p, "_wasm64p32.odin") {
+			continue
+		}
+		text, read_ok := foundation.read_text_file(p)
+		if !read_ok {
+			return Source_Description{}, false
+		}
+		tokens := rt.fm_tokenize(text)
+		parsed := rt.fm_parse_file(text)
+		register_file_decls(&state, p, folder, "", parsed)
+		pf := Fm_Parsed_Source{path = p, source = text, tokens = tokens, parsed = parsed}
+		if !scan_file_metadata(pf, &has_main, &integer_constants, &description.budget) {
+			return Source_Description{}, false
+		}
+		rt.arr_push(&parsed_files, pf)
+		if description.markdown == "" {
+			if md := markdown_of(file_package_doc_comment(tokens)); md != "" {
+				description.markdown = md
+				description.text = md
+				description.about = about_of(documentation_text_of_markdown(md), "")
+			}
+		}
+	}
+
+	if !budget_window_resolve_fm(&description.budget, &integer_constants) {
+		return Source_Description{}, false
+	}
+
+	exports_list := rt.arr_make(Export_Description)
+	for pf in rt.arr_slice(&parsed_files) {
+		if !describe_file_fm(pf, &exports_list, &state) {
+			return Source_Description{}, false
+		}
+	}
+
+	exports := rt.arr_slice(&exports_list)
+	description.records = rt.arr_slice(&state.records)
+	description.enums = rt.arr_slice(&state.enum_descriptions)
+
+	if !enum_getters_resolve_fm(exports, description.enums) || !parameter_settings_resolve_fm(exports) {
+		return Source_Description{}, false
+	}
+	description.exports = exports
+	if description_has_entry(description) {
+		description.budget.has_entry = true
+	}
+
+	if target_problem := module_description_apply_target_fm(&description, target, library, has_main); target_problem != "" {
+		rt.err_str(foundation.join("modustool: describe ", folder, ": ", target_problem, "\n"))
+		return Source_Description{}, false
+	}
+	return description, true
+}

@@ -1,0 +1,213 @@
+module resources
+
+import "formula:format"
+import "formula:os"
+import "formula:strings"
+import "modus:contract/font_characters"
+import foundation "../foundation"
+import rt "../rt"
+
+// The bitmap font of the system is Spleen, a font that is drawn for each
+// of its sizes. The command "font" converts four of its BDF files to Formula
+// data: 8x16, the font of the cells of the graphics library, and 12x24,
+// 16x32 and 32x64, the cells of the boot display at 12, 16 and 32 eighths
+// (src/md/features/boot_display_scale.md, "The text"). The results are in
+// the repository, so that a build does not need the BDF files. Each holds
+// the characters with a character index, in the order of that index
+// (font_characters.character_index): ASCII 32 to 126, then the Latin-1
+// Supplement, then the added characters. A character that a BDF file lacks
+// stops the command.
+
+// The folder of the BDF files of Spleen: the development shell sets it.
+FONT_SOURCE_VARIABLE :: "FONT_SOURCE"
+FONT_WIDTH :: 8
+FONT_HEIGHT :: 16
+// The sizes of the boot display, past 8x16.
+BOOT_DISPLAY_FONT_SIZES :: [3][2]int{{12, 24}, {16, 32}, {32, 64}}
+// The widest row of a size that a table keeps: 32 bits.
+FONT_ROW_BITS_MOST :: 32
+
+// bdf_glyphs_read reads the glyphs of the characters with a character index from
+// a BDF file of one size: rows gets height rows for each character index,
+// each row as the BDF file writes it (the left pixel in the high bit of its
+// bytes). Every glyph must have the box of the size, at the offsets of the
+// first glyph. It gives false, after one line on the standard error, for a
+// file that does not read, a glyph of another box, or a missing character.
+bdf_glyphs_read :: proc(p: string, width, height: int, rows: []u32) -> bool {
+	source, read_ok := rt.read_text(p)
+	if !read_ok {
+		rt.err_str(foundation.join("modustool: cannot read ", p, "\n"))
+		return false
+	}
+	found := 0
+	index := -1 // The character index of the glyph that is read; -1 for a character that the font of the system does not hold.
+	row := -1 // The next line of the bitmap; -1 outside a bitmap.
+	first_box := ""
+	for line in foundation.lines_of_text(source) {
+		if rt.str_has_prefix(line, "ENCODING ") {
+			encoding, _ := rt.parse_int(line[len("ENCODING "):])
+			index = -1
+			if encoding >= 0 {
+				if character_index, in_font := font_characters.character_index(rune(encoding)); in_font {
+					index = character_index
+				}
+			}
+		} else if rt.str_has_prefix(line, "BBX ") {
+			fields := rt.str_fields(line)
+			box_width, box_height := -1, -1
+			if len(fields) == 5 {
+				box_width, _ = rt.parse_int(fields[1])
+				box_height, _ = rt.parse_int(fields[2])
+			}
+			if first_box == "" {
+				first_box = rt.str_clone(line)
+			}
+			if box_width != width || box_height != height || line != first_box {
+				rt.err_str(rt.fmt4("modustool: {}: a glyph is not {}x{} at the offsets of the first glyph: {}\n", format.value(p), format.value(width), format.value(height), format.value(line)))
+				return false
+			}
+		} else if line == "BITMAP" {
+			row = 0
+		} else if line == "ENDCHAR" {
+			if index >= 0 && row == height {
+				found += 1
+			}
+			row = -1
+		} else if row >= 0 && row < height {
+			if index >= 0 {
+				bits, _ := rt.parse_hex(line)
+				rows[index * height + row] = u32(bits)
+			}
+			row += 1
+		}
+	}
+	if found != font_characters.CHARACTER_COUNT {
+		rt.err_str(rt.fmt3("modustool: {} has {} of the {} characters\n", format.value(p), format.value(found), format.value(font_characters.CHARACTER_COUNT)))
+		return false
+	}
+	return true
+}
+
+// bdf_path gives the BDF file of a size in the folder of the font.
+bdf_path :: proc(folder: string, width, height: int) -> string {
+	return rt.fmt3("{}/spleen-{}x{}.bdf", format.value(folder), format.value(width), format.value(height))
+}
+
+run_font :: proc(args: []string) -> int {
+	_ = args
+	folder, _ := os.environment_get(rt.site_arena, FONT_SOURCE_VARIABLE)
+	if folder == "" {
+		rt.err_str("modustool: " + FONT_SOURCE_VARIABLE + " is not set. Use the development shell: nix develop\n")
+		return foundation.EXIT_FAILURE
+	}
+
+	// 8x16, the font of the cells: one byte for each row.
+	glyphs := rt.alloc_slice(u32, font_characters.CHARACTER_COUNT * FONT_HEIGHT)
+	if !bdf_glyphs_read(bdf_path(folder, FONT_WIDTH, FONT_HEIGHT), FONT_WIDTH, FONT_HEIGHT, glyphs) {
+		return foundation.EXIT_FAILURE
+	}
+	out := rt.sb_make()
+	rt.sb_write(&out, "// This file is the output of \"modustool font\". Do not change it by hand.\n")
+	rt.sb_write(&out, "//\n")
+	rt.sb_write(&out, "// The font is Spleen 8x16 2.1.0, Copyright (c) 2018-2024, Frederic Cambus.\n")
+	rt.sb_write(&out, "// Its license is BSD 2-Clause: see " + SPLEEN_LICENSE_FILE + ".\n")
+	rt.sb_write(&out, "module graphics\n\n")
+	rt.sb_write(&out, "import \"modus:contract/font_characters\"\n\n")
+	rt.sb_write(&out, "// One glyph is one byte per line, from the top. Bit 7 is the left pixel.\n")
+	rt.sb_write(&out, "// The glyphs are in the order of font_characters.character_index: the comment\n")
+	rt.sb_write(&out, "// of each glyph is its code point.\n")
+	rt.sb_write(&out, rt.fmt1("CELL_WIDTH :: {}\n", format.value(FONT_WIDTH)))
+	rt.sb_write(&out, rt.fmt1("CELL_HEIGHT :: {}\n\n", format.value(FONT_HEIGHT)))
+	rt.sb_write(&out, "@(rodata)\n")
+	rt.sb_write(&out, "font := [font_characters.CHARACTER_COUNT][CELL_HEIGHT]u8 {\n")
+	glyph_rows_write(&out, glyphs, FONT_HEIGHT, 2)
+	rt.sb_write(&out, "}\n")
+	if !rt.write_text(foundation.FONT_OUTPUT, rt.sb_str(&out)) {
+		rt.err_str(foundation.join("modustool: cannot write ", foundation.FONT_OUTPUT, "\n"))
+		return foundation.EXIT_FAILURE
+	}
+	rt.out_str(rt.fmt4("modustool: wrote {}: {} characters of {}x{} pixels\n", format.value(foundation.FONT_OUTPUT), format.value(font_characters.CHARACTER_COUNT), format.value(FONT_WIDTH), format.value(FONT_HEIGHT)))
+
+	// 12x24 and 16x32, the cells of the boot display: 16 bits for each row,
+	// the left pixel in bit 15. A row of the BDF file of a width of 9 to 16
+	// pixels has two bytes, so its bits are already in that place.
+	sizes := rt.sb_make()
+	rt.sb_write(&sizes, "// This file is the output of \"modustool font\". Do not change it by hand.\n")
+	rt.sb_write(&sizes, "//\n")
+	rt.sb_write(&sizes, "// The font is Spleen 12x24, 16x32 and 32x64 2.1.0, Copyright (c) 2018-2024, Frederic Cambus.\n")
+	rt.sb_write(&sizes, "// Its license is BSD 2-Clause: see " + SPLEEN_LICENSE_FILE + ".\n")
+	rt.sb_write(&sizes, "module bootscreen\n\n")
+	rt.sb_write(&sizes, "import \"modus:contract/font_characters\"\n\n")
+	rt.sb_write(&sizes, "// One glyph is one row per line, from the top: 16 bits for a width up to\n")
+	rt.sb_write(&sizes, "// 16, with the left pixel in bit 15, and 32 bits for 32x64, with the left\n")
+	rt.sb_write(&sizes, "// pixel in bit 31. The glyphs are in the order of\n")
+	rt.sb_write(&sizes, "// font_characters.character_index: the comment of each glyph is its code point.\n")
+	boot_display_sizes := BOOT_DISPLAY_FONT_SIZES
+	for size in boot_display_sizes {
+		width, height := size[0], size[1]
+		// A row of the BDF file has the bytes of its width: 2 bytes for 9 to
+		// 16 pixels, 4 bytes for 25 to 32, so its left pixel is the high bit.
+		row_bits := width <= 16 ? 16 : 32
+		if width <= row_bits / 2 || width > FONT_ROW_BITS_MOST || (row_bits == 32 && width <= 24) {
+			rt.err_str(rt.fmt2("modustool: a size of {}x{} does not take rows of 16 or 32 bits\n", format.value(width), format.value(height)))
+			return foundation.EXIT_FAILURE
+		}
+		rows := rt.alloc_slice(u32, font_characters.CHARACTER_COUNT * height)
+		if !bdf_glyphs_read(bdf_path(folder, width, height), width, height, rows) {
+			return foundation.EXIT_FAILURE
+		}
+		rt.sb_write(&sizes, "\n")
+		rt.sb_write(&sizes, rt.fmt3("SPLEEN_{}X{}_WIDTH :: {}\n", format.value(width), format.value(height), format.value(width)))
+		rt.sb_write(&sizes, rt.fmt3("SPLEEN_{}X{}_HEIGHT :: {}\n\n", format.value(width), format.value(height), format.value(height)))
+		rt.sb_write(&sizes, "@(rodata)\n")
+		rt.sb_write(&sizes, "spleen_")
+		rt.sb_write_int(&sizes, width)
+		rt.sb_write_byte(&sizes, 'x')
+		rt.sb_write_int(&sizes, height)
+		rt.sb_write(&sizes, " := [font_characters.CHARACTER_COUNT][SPLEEN_")
+		rt.sb_write_int(&sizes, width)
+		rt.sb_write_byte(&sizes, 'X')
+		rt.sb_write_int(&sizes, height)
+		rt.sb_write(&sizes, "_HEIGHT]u")
+		rt.sb_write_int(&sizes, row_bits)
+		rt.sb_write(&sizes, " {\n")
+		glyph_rows_write(&sizes, rows, height, row_bits / 4)
+		rt.sb_write(&sizes, "}\n")
+	}
+	if !rt.write_text(foundation.BOOT_DISPLAY_FONT_OUTPUT, rt.sb_str(&sizes)) {
+		rt.err_str(foundation.join("modustool: cannot write ", foundation.BOOT_DISPLAY_FONT_OUTPUT, "\n"))
+		return foundation.EXIT_FAILURE
+	}
+	rt.out_str(rt.fmt2("modustool: wrote {}: {} characters of 12x24, 16x32 and 32x64 pixels\n", format.value(foundation.BOOT_DISPLAY_FONT_OUTPUT), format.value(font_characters.CHARACTER_COUNT)))
+	return 0
+}
+
+// glyph_rows_write writes one line for each glyph: its rows in hexadecimal
+// with two, four or eight digits, then its code point as a comment.
+glyph_rows_write :: proc(out: ^strings.String_Builder, rows: []u32, height, digits: int) {
+	for glyph_index in 0 ..< font_characters.CHARACTER_COUNT {
+		rt.sb_write(out, "\t{")
+		for line in 0 ..< height {
+			bits := rows[glyph_index * height + line]
+			if line > 0 {
+				rt.sb_write(out, ", ")
+			}
+			rt.sb_write(out, "0x")
+			if digits == 2 {
+				rt.sb_write_hex(out, u64(bits), true, 2)
+			} else if digits == 4 {
+				rt.sb_write_hex(out, u64(bits), true, 4)
+			} else {
+				rt.sb_write_hex(out, u64(bits), true, 8)
+			}
+		}
+		character, _ := font_characters.character_of_index(glyph_index)
+		rt.sb_write(out, "}, // ")
+		rt.sb_write_int(out, int(character))
+		rt.sb_write_byte(out, '\n')
+	}
+}
+
+// The license of Spleen, beside the data that this command writes; the
+// reuse list and the site read it.
+SPLEEN_LICENSE_FILE :: foundation.SOURCE_FOLDER_PUBLIC + "/graphics/FONT_LICENSE"

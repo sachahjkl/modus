@@ -1,0 +1,488 @@
+// The formats of a file of the mark, a part of the generator of the
+// pictures of the mark (mark_pictures.fm; docs/TOOLS.md, "The pictures
+// of the mark"). Each format starts from the pixels of one picture, which
+// mark_picture_pixels draws:
+//   an icon file (ICO) is several PNG files of the generator, one for each
+//     size, behind a directory;
+//   a vector file (SVG) is the pixels of a picture in the cells variant,
+//     cut into rectangles of one color;
+//   an animated PNG file (APNG) is the PNG data of each frame of one
+//     animation, with the time of each frame.
+// So a format adds no second way to compute a color of the heron, and a
+// test reads each format back into the pixels of the picture.
+module resources
+
+import "formula:collections"
+import "formula:format"
+import "formula:hash"
+import "formula:memory"
+import "modus:mark"
+import foundation "../foundation"
+import rt "../rt"
+
+// The format of the file of a request.
+Mark_Format :: enum {
+	Usual, // The format of what is asked: a PNG file for a picture and a tile map, an animated PNG file for an animation, JSON for a table.
+	PNG, // One picture.
+	ICO, // An icon file: one PNG entry for each size.
+	SVG, // A vector file: the cells as rectangles.
+	APNG, // An animated PNG file: the frames of one animation.
+	JSON, // The text of a table.
+}
+
+// The name of each format, as the command reads it. The command does not
+// read the first one: it is what a request with no format has.
+mark_format_names := [Mark_Format]string {
+	.Usual = "usual",
+	.PNG   = "png",
+	.ICO   = "ico",
+	.SVG   = "svg",
+	.APNG  = "apng",
+	.JSON  = "json",
+}
+
+// The end of the name of a file of each format.
+mark_format_extensions := [Mark_Format]string {
+	.Usual = "",
+	.PNG   = ".png",
+	.ICO   = ".ico",
+	.SVG   = ".svg",
+	.APNG  = ".apng",
+	.JSON  = ".json",
+}
+
+// The longest side of an entry of an icon file: the directory holds a side
+// in one byte, where 0 is 256.
+MARK_ICON_FILE_SIDE_MOST :: 256
+
+// mark_icon_file_refusal gives the sentence that says why the entries
+// cannot be one icon file, or "".
+mark_icon_file_refusal :: proc(entries: []Mark_Picture) -> string {
+	if len(entries) == 0 {
+		return "an icon file has at least one entry"
+	}
+	for entry, index in entries {
+		if refusal := mark_picture_refusal(entry); refusal != "" {
+			return refusal
+		}
+		if entry.drawn_mark != entries[0].drawn_mark {
+			return "the entries of an icon file are pictures of one mark"
+		}
+		width, height := mark_picture_size(entry)
+		if width > MARK_ICON_FILE_SIDE_MOST || height > MARK_ICON_FILE_SIDE_MOST {
+			return rt.fmt3("an entry of an icon file is at most {} pixels on a side, not {} by {}", format.value(MARK_ICON_FILE_SIDE_MOST), format.value(width), format.value(height))
+		}
+		for other in entries[:index] {
+			other_width, other_height := mark_picture_size(other)
+			if other_width == width && other_height == height {
+				return rt.fmt2("two entries of an icon file are {} by {} pixels: a reader chooses an entry by its size", format.value(width), format.value(height))
+			}
+		}
+	}
+	return ""
+}
+
+// mark_icon_file gives an icon file whose entries are the pictures, each
+// drawn with the same cells and encoded as the PNG file of the generator.
+// The caller asks mark_icon_file_refusal first.
+mark_icon_file :: proc(entries: []Mark_Picture, cells: ^mark.Mark_Cells) -> (file: []u8, ok: bool) {
+	pictures := rt.arr_make([]u8)
+	for entry in entries {
+		data := mark_frame_png(entry, cells) or_return
+		rt.arr_push(&pictures, data)
+	}
+	return mark_ico_encode(rt.arr_slice(&pictures))
+}
+
+// One entry of the directory of an ICO file.
+Mark_Icon_File_Entry :: struct {
+	width:  int,
+	height: int,
+	bytes:  int,
+	offset: int,
+}
+
+MARK_ICO_HEADER_SIZE :: 6
+MARK_ICO_ENTRY_SIZE :: 16
+
+// mark_ico_encode gives an ICO file whose entries are PNG files: a header
+// of 6 bytes (0, the type 1, the count), one entry of 16 bytes for each
+// picture (width, height, 0 colors, 0, 1 plane, 32 bits, the bytes, the
+// offset; little endian; a size of 256 is written 0), then the PNG files.
+mark_ico_encode :: proc(pictures: [][]u8) -> (file: []u8, ok: bool) {
+	if len(pictures) == 0 || len(pictures) > 0xFFFF {
+		return nil, false
+	}
+	output := rt.arr_make(u8)
+	little_16 :: proc(out: ^collections.Dynamic_Array(u8), value: int) {
+		rt.arr_push(out, u8(value))
+		rt.arr_push(out, u8(value >> 8))
+	}
+	little_32 :: proc(out: ^collections.Dynamic_Array(u8), value: int) {
+		rt.arr_push(out, u8(value))
+		rt.arr_push(out, u8(value >> 8))
+		rt.arr_push(out, u8(value >> 16))
+		rt.arr_push(out, u8(value >> 24))
+	}
+	little_16(&output, 0)
+	little_16(&output, 1)
+	little_16(&output, len(pictures))
+	offset := MARK_ICO_HEADER_SIZE + MARK_ICO_ENTRY_SIZE * len(pictures)
+	for picture in pictures {
+		width, height, is_png := foundation.png_size(picture)
+		if !is_png || width < 1 || width > MARK_ICON_FILE_SIDE_MOST || height < 1 || height > MARK_ICON_FILE_SIDE_MOST {
+			return nil, false
+		}
+		rt.arr_push(&output, u8(width & 0xFF))
+		rt.arr_push(&output, u8(height & 0xFF))
+		rt.arr_push(&output, u8(0))
+		rt.arr_push(&output, u8(0))
+		little_16(&output, 1)
+		little_16(&output, 32)
+		little_32(&output, len(picture))
+		little_32(&output, offset)
+		offset += len(picture)
+	}
+	for picture in pictures {
+		rt.arr_push_slice(&output, picture)
+	}
+	return rt.arr_slice(&output), true
+}
+
+// mark_ico_read reads the directory of an ICO file, and checks that each
+// entry lies inside the file and is a PNG file of the size of its entry.
+mark_ico_read :: proc(file: []u8) -> (entries: []Mark_Icon_File_Entry, problem: string) {
+	little :: proc(bytes: []u8) -> int {
+		value := 0
+		for index := len(bytes) - 1; index >= 0; index -= 1 {
+			value = (value << 8) | int(bytes[index])
+		}
+		return value
+	}
+	if len(file) < MARK_ICO_HEADER_SIZE || little(file[0:2]) != 0 || little(file[2:4]) != 1 {
+		return nil, "not an ICO file"
+	}
+	count := little(file[4:6])
+	if count == 0 || len(file) < MARK_ICO_HEADER_SIZE + MARK_ICO_ENTRY_SIZE * count {
+		return nil, "no entry, or a directory longer than the file"
+	}
+	list := rt.alloc_slice(Mark_Icon_File_Entry, count)
+	for index in 0 ..< count {
+		base := MARK_ICO_HEADER_SIZE + MARK_ICO_ENTRY_SIZE * index
+		entry_bytes := file[base:base + MARK_ICO_ENTRY_SIZE]
+		entry := Mark_Icon_File_Entry {
+			width  = int(entry_bytes[0]) == 0 ? 256 : int(entry_bytes[0]),
+			height = int(entry_bytes[1]) == 0 ? 256 : int(entry_bytes[1]),
+			bytes  = little(entry_bytes[8:12]),
+			offset = little(entry_bytes[12:16]),
+		}
+		if entry.offset < 0 || entry.bytes <= 0 || entry.offset > len(file) || entry.bytes > len(file) - entry.offset {
+			return nil, rt.fmt1("the entry {} lies outside the file", format.value(index))
+		}
+		width, height, is_png := foundation.png_size(file[entry.offset:entry.offset + entry.bytes])
+		if !is_png || width != entry.width || height != entry.height {
+			return nil, rt.fmt3("the entry {} is not a PNG file of {} by {}", format.value(index), format.value(entry.width), format.value(entry.height))
+		}
+		list[index] = entry
+	}
+	return list, ""
+}
+
+// mark_color_hex gives "#rrggbb".
+mark_color_hex :: proc(c: u32) -> string {
+	b := rt.sb_make()
+	rt.sb_write_byte(&b, '#')
+	rt.sb_write_hex(&b, u64(c & 0xFFFFFF), false, 6)
+	return rt.sb_str(&b)
+}
+
+// The start of the name of the class of a rectangle of a vector file whose
+// color is another one in the dark scheme; a number follows it.
+MARK_VECTOR_DARK_CLASS :: "dark-"
+
+// mark_vector_refusal gives the sentence that says why a picture cannot be
+// a vector file, or "".
+mark_vector_refusal :: proc(picture: Mark_Picture, dark_rule: bool) -> string {
+	if refusal := mark_picture_refusal(picture); refusal != "" {
+		return refusal
+	}
+	if picture.variant != .Cells {
+		return "a vector file holds the cells variant only: each cell is a rectangle of one color that the tool computed; in the smooth variant the reader of the file would compute the gradient of each part, and round it in its own way; ask for the cells variant, or for a PNG file"
+	}
+	if dark_rule && !picture.on_light {
+		return "the rule of the dark scheme gives the dark colors to a picture of the light scheme: ask for the light scheme"
+	}
+	return ""
+}
+
+// mark_pixel_color gives the color of the pixel number index of pixels of
+// 3 or 4 bytes, and whether the pixel is covered: a pixel with an alpha of
+// 0 is not.
+@(private = "file")
+mark_pixel_color :: proc(pixels: []u8, channels, index: int) -> (c: u32, covered: bool) {
+	base := index * channels
+	pixel := pixels[base:base + channels]
+	if channels == 4 && pixel[3] == 0 {
+		return 0, false
+	}
+	return (u32(pixel[0]) << 16) | (u32(pixel[1]) << 8) | u32(pixel[2]), true
+}
+
+// mark_picture_svg gives a picture as a vector file: the pixels of the
+// picture, cut into rectangles of one color.
+// The caller asks mark_vector_refusal first.
+mark_picture_svg :: proc(picture: Mark_Picture, cells: ^mark.Mark_Cells, dark_rule: bool) -> string {
+	width, height := mark_picture_size(picture)
+	channels := mark_picture_channels(picture)
+	row_bytes := width * channels
+	pixels := mark_picture_pixels(picture, cells)
+	// The same picture in the dark scheme: the same pixels are covered.
+	dark_pixels := pixels
+	if dark_rule {
+		dark_picture := picture
+		dark_picture.on_light = false
+		dark_pixels = mark_picture_pixels(dark_picture, cells)
+	}
+	rectangles := rt.sb_make()
+	dark_colors := rt.arr_make(u32) // The dark color of each class.
+	light_colors := rt.arr_make(u32) // The light color of the rectangles of each class.
+	y := 0
+	for y < height {
+		// The rows after this one that have its pixels, in both schemes.
+		band_end := y + 1
+		for band_end < height {
+			same := memory.bytes_equal(pixels[band_end * row_bytes:band_end * row_bytes + row_bytes], pixels[y * row_bytes:y * row_bytes + row_bytes])
+			if same {
+				same = memory.bytes_equal(dark_pixels[band_end * row_bytes:band_end * row_bytes + row_bytes], dark_pixels[y * row_bytes:y * row_bytes + row_bytes])
+			}
+			if !same {
+				break
+			}
+			band_end += 1
+		}
+		x := 0
+		for x < width {
+			c, covered := mark_pixel_color(pixels, channels, y * width + x)
+			if !covered {
+				x += 1
+				continue
+			}
+			dark_color, _ := mark_pixel_color(dark_pixels, channels, y * width + x)
+			run_end := x + 1
+			for run_end < width {
+				next_color, next_covered := mark_pixel_color(pixels, channels, y * width + run_end)
+				next_dark_color, _ := mark_pixel_color(dark_pixels, channels, y * width + run_end)
+				if !next_covered || next_color != c || next_dark_color != dark_color {
+					break
+				}
+				run_end += 1
+			}
+			rt.sb_write(&rectangles, "<rect x=\"")
+			rt.sb_write_int(&rectangles, x)
+			rt.sb_write(&rectangles, "\" y=\"")
+			rt.sb_write_int(&rectangles, y)
+			rt.sb_write(&rectangles, "\" width=\"")
+			rt.sb_write_int(&rectangles, run_end - x)
+			rt.sb_write(&rectangles, "\" height=\"")
+			rt.sb_write_int(&rectangles, band_end - y)
+			rt.sb_write_byte(&rectangles, '"')
+			if dark_color != c {
+				class := -1
+				dark_slice := rt.arr_slice(&dark_colors)
+				light_slice := rt.arr_slice(&light_colors)
+				for known, index in dark_slice {
+					if known == dark_color && light_slice[index] == c {
+						class = index
+						break
+					}
+				}
+				if class < 0 {
+					class = dark_colors.count
+					rt.arr_push(&dark_colors, dark_color)
+					rt.arr_push(&light_colors, c)
+				}
+				rt.sb_write(&rectangles, " class=\"")
+				rt.sb_write(&rectangles, MARK_VECTOR_DARK_CLASS)
+				rt.sb_write_int(&rectangles, class)
+				rt.sb_write_byte(&rectangles, '"')
+			}
+			rt.sb_write(&rectangles, " fill=\"")
+			rt.sb_write(&rectangles, mark_color_hex(c))
+			rt.sb_write(&rectangles, "\"/>\n")
+			x = run_end
+		}
+		y = band_end
+	}
+	b := rt.sb_make()
+	rt.sb_write(&b, "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 ")
+	rt.sb_write_int(&b, width)
+	rt.sb_write_byte(&b, ' ')
+	rt.sb_write_int(&b, height)
+	rt.sb_write(&b, "\" width=\"")
+	rt.sb_write_int(&b, width)
+	rt.sb_write(&b, "\" height=\"")
+	rt.sb_write_int(&b, height)
+	rt.sb_write(&b, "\" shape-rendering=\"crispEdges\">\n")
+	if dark_colors.count > 0 {
+		rt.sb_write(&b, "<style>\n@media (prefers-color-scheme: dark) {\n")
+		for dark_color, class in rt.arr_slice(&dark_colors) {
+			rt.sb_write_byte(&b, '.')
+			rt.sb_write(&b, MARK_VECTOR_DARK_CLASS)
+			rt.sb_write_int(&b, class)
+			rt.sb_write(&b, " { fill: ")
+			rt.sb_write(&b, mark_color_hex(dark_color))
+			rt.sb_write(&b, "; }\n")
+		}
+		rt.sb_write(&b, "}\n</style>\n")
+	}
+	rt.sb_write(&b, rt.sb_str(&rectangles))
+	rt.sb_write(&b, "</svg>\n")
+	return rt.sb_str(&b)
+}
+
+// One chunk of a PNG file: its type of four letters, its data, and whether
+// the sum at its end is the sum of its type and its data.
+Mark_Png_Chunk :: struct {
+	type:         string,
+	data:         []u8,
+	sum_is_right: bool,
+}
+
+// mark_png_chunks reads the chunks of a PNG file: after the signature,
+// each chunk is the length of its data (4 bytes, big endian), its type,
+// its data and a sum of 4 bytes. Each length is checked against the size
+// of the file before its use. The type and the data are views of the file.
+mark_png_chunks :: proc(file: []u8) -> (chunks: []Mark_Png_Chunk, ok: bool) {
+	if len(file) < len(PNG_SIGNATURE) || transmute(string)file[:len(PNG_SIGNATURE)] != PNG_SIGNATURE {
+		return nil, false
+	}
+	big_u32 :: proc(bytes: []u8) -> u32 {
+		return (u32(bytes[0]) << 24) | (u32(bytes[1]) << 16) | (u32(bytes[2]) << 8) | u32(bytes[3])
+	}
+	list := rt.arr_make(Mark_Png_Chunk)
+	at := len(PNG_SIGNATURE)
+	for at < len(file) {
+		if len(file) - at < 12 {
+			return nil, false
+		}
+		length := int(big_u32(file[at:at + 4]))
+		if length < 0 || length > len(file) - at - 12 {
+			return nil, false
+		}
+		summed := file[at + 4:at + 8 + length]
+		expected_crc := big_u32(file[at + 8 + length:at + 12 + length])
+		rt.arr_push(&list, Mark_Png_Chunk{
+			type         = transmute(string)summed[:4],
+			data         = summed[4:],
+			sum_is_right = hash.crc32_bytes(summed) == expected_crc,
+		})
+		at += 12 + length
+	}
+	return rt.arr_slice(&list), true
+}
+
+// mark_png_chunk_write adds one chunk to a PNG file: the length of the
+// data, the type, the data, and the sum of the type and the data.
+mark_png_chunk_write :: proc(output: ^collections.Dynamic_Array(u8), type: string, data: []u8) {
+	big_32 :: proc(out: ^collections.Dynamic_Array(u8), value: u32) {
+		rt.arr_push(out, u8(value >> 24))
+		rt.arr_push(out, u8(value >> 16))
+		rt.arr_push(out, u8(value >> 8))
+		rt.arr_push(out, u8(value))
+	}
+	big_32(output, u32(len(data)))
+	start := output.count
+	rt.arr_push_slice(output, transmute([]u8)type)
+	rt.arr_push_slice(output, data)
+	slice_now := rt.arr_slice(output)
+	big_32(output, hash.crc32_bytes(slice_now[start:]))
+}
+
+// The size of the data of the chunk that says how one frame of an animated
+// PNG file is shown.
+MARK_APNG_FRAME_CONTROL_SIZE :: 26
+// How many times a reader plays an animated PNG file of the mark: 0 is
+// with no end.
+MARK_APNG_PLAYS :: 0
+
+// mark_animation_png gives an animated PNG file of one animation: each
+// frame of the animation as one picture, in its place, for the time that
+// the table of the animations gives it. It does not show the move of the
+// heron across a page.
+mark_animation_png :: proc(picture: Mark_Picture, animation: mark.Animation) -> (file: []u8, ok: bool) {
+	big_16 :: proc(out: ^collections.Dynamic_Array(u8), value: int) {
+		rt.arr_push(out, u8(value >> 8))
+		rt.arr_push(out, u8(value))
+	}
+	big_32 :: proc(out: ^collections.Dynamic_Array(u8), value: int) {
+		rt.arr_push(out, u8(value >> 24))
+		rt.arr_push(out, u8(value >> 16))
+		rt.arr_push(out, u8(value >> 8))
+		rt.arr_push(out, u8(value))
+	}
+	count := mark.animation_frame_count(animation)
+	width, height := mark_picture_size(picture)
+	output := rt.arr_make(u8)
+	rt.arr_push_slice(&output, transmute([]u8)string(PNG_SIGNATURE))
+	header: []u8
+	sequence := 0
+	for frame in 1 ..= count {
+		cells, cells_found := mark.animation_frame_cells(animation, frame)
+		row, row_found := mark.animation_frame(animation, frame)
+		if !cells_found || !row_found {
+			rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", format.value(mark.animation_names[animation]), format.value(frame)))
+			return nil, false
+		}
+		data := mark_frame_png(picture, &cells) or_return
+		chunks := mark_png_chunks(data) or_return
+		if len(chunks) == 0 || chunks[0].type != "IHDR" {
+			rt.err_str(rt.fmt2("modustool: the PNG file of the frame {} of {} has no header\n", format.value(frame), format.value(picture.file_name)))
+			return nil, false
+		}
+		if frame == 1 {
+			header = chunks[0].data
+			mark_png_chunk_write(&output, "IHDR", header)
+			animation_control := rt.arr_make(u8)
+			big_32(&animation_control, count)
+			big_32(&animation_control, MARK_APNG_PLAYS)
+			mark_png_chunk_write(&output, "acTL", rt.arr_slice(&animation_control))
+		} else if !memory.bytes_equal(chunks[0].data, header) {
+			rt.err_str(rt.fmt2("modustool: the PNG file of the frame {} of {} has another header than the first frame\n", format.value(frame), format.value(picture.file_name)))
+			return nil, false
+		}
+		frame_control := rt.arr_make(u8)
+		big_32(&frame_control, sequence)
+		sequence += 1
+		big_32(&frame_control, width)
+		big_32(&frame_control, height)
+		big_32(&frame_control, 0) // The frame starts at the left edge
+		big_32(&frame_control, 0) // and at the top.
+		big_16(&frame_control, int(row.duration_milliseconds)) // The time: this many
+		big_16(&frame_control, 1000) // thousandths of a second.
+		rt.arr_push(&frame_control, u8(0)) // After its time the frame stays until the next one is drawn.
+		rt.arr_push(&frame_control, u8(0)) // The next frame replaces every pixel, also with a transparent one.
+		assert(frame_control.count == MARK_APNG_FRAME_CONTROL_SIZE)
+		mark_png_chunk_write(&output, "fcTL", rt.arr_slice(&frame_control))
+		for chunk in chunks[1:] {
+			if chunk.type == "IDAT" {
+				if frame == 1 {
+					mark_png_chunk_write(&output, "IDAT", chunk.data)
+					continue
+				}
+				frame_data := rt.arr_make(u8)
+				big_32(&frame_data, sequence)
+				sequence += 1
+				rt.arr_push_slice(&frame_data, chunk.data)
+				mark_png_chunk_write(&output, "fdAT", rt.arr_slice(&frame_data))
+			} else if chunk.type == "IEND" {
+			} else {
+				if len(chunk.type) > 0 && chunk.type[0] >= 'A' && chunk.type[0] <= 'Z' {
+					rt.err_str(rt.fmt3("modustool: the PNG file of the frame {} of {} has a chunk {} that an animated file cannot hold for one frame\n", format.value(frame), format.value(picture.file_name), format.value(chunk.type)))
+					return nil, false
+				}
+			}
+		}
+	}
+	mark_png_chunk_write(&output, "IEND", nil)
+	return rt.arr_slice(&output), true
+}

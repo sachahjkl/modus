@@ -1,0 +1,882 @@
+// Shared runtime, arena, string, formatting, OS, time, PNG, and JSON helpers
+// for the pure-Formula verbatim port of Modus's site generator.
+module rt
+
+import "base:intrinsics"
+import "formula:collections"
+import "formula:crypto"
+import "formula:encoding"
+import "formula:format"
+import "formula:image"
+import "formula:json"
+import "formula:linux"
+import "formula:math"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:sort"
+import "formula:strings"
+import "formula:utf8"
+
+// Global working arena bound for the duration of a site generation or check.
+site_arena: ^memory.Arena
+
+arena_set :: proc(arena: ^memory.Arena) -> ^memory.Arena {
+	prev := site_arena
+	site_arena = arena
+	return prev
+}
+
+arena_get :: proc() -> ^memory.Arena {
+	return site_arena
+}
+
+// Reusable 128 MiB scratch arena for large ephemeral work (e.g. per-screenshot
+// PNG decode/re-encode and thumbnail scaling) so temporary pixel buffers never
+// accumulate in `site_arena`.
+scratch_slab: []u8
+scratch_arena: memory.Arena
+
+scratch_enter :: proc() -> ^memory.Arena {
+	prev := site_arena
+	if len(scratch_slab) == 0 {
+		slab, ok := os.memory_allocate(128 * 1024 * 1024)
+		if !ok do return prev
+		scratch_slab = slab
+		scratch_arena = memory.arena_make(slab)
+	}
+	memory.arena_reset(&scratch_arena, memory.Arena_Mark{used = 0})
+	site_arena = &scratch_arena
+	return prev
+}
+
+scratch_leave :: proc(prev: ^memory.Arena) {
+	site_arena = prev
+}
+
+// ============================================================================
+// Allocation helpers
+// ============================================================================
+
+alloc_bytes :: proc(count: int, align: int = 8) -> []u8 {
+	if count <= 0 do return nil
+	b, ok := memory.arena_allocate_bytes(site_arena, count, align)
+	if !ok do return nil
+	return b
+}
+
+alloc_slice :: proc($T: typeid, count: int) -> []T {
+	if count <= 0 do return nil
+	s, ok := memory.arena_allocate_slice(site_arena, T, count)
+	if !ok do return nil
+	return s
+}
+
+clone_slice :: proc(src: []$T) -> []T {
+	if len(src) == 0 do return nil
+	dst := alloc_slice(T, len(src))
+	for i in 0 ..< len(src) {
+		dst[i] = src[i]
+	}
+	return dst
+}
+
+// ============================================================================
+// Dynamic array and hash map helpers
+// ============================================================================
+
+arr_make :: proc($T: typeid) -> collections.Dynamic_Array(T) {
+	return collections.array_make(site_arena, T)
+}
+
+arr_push :: proc(a: ^collections.Dynamic_Array($T), value: T) {
+	_ = collections.array_append(a, value)
+}
+
+arr_push_slice :: proc(a: ^collections.Dynamic_Array($T), values: []T) {
+	for v in values {
+		_ = collections.array_append(a, v)
+	}
+}
+
+arr_slice :: proc(a: ^collections.Dynamic_Array($T)) -> []T {
+	return collections.array_slice(a)
+}
+
+arr_clear :: proc(a: ^collections.Dynamic_Array($T)) {
+	collections.array_clear(a)
+}
+
+map_str_make :: proc($V: typeid) -> collections.Hash_Map(string, V) {
+	return collections.map_make(site_arena, string, V, collections.hash_string, collections.equal_string)
+}
+
+map_str_set :: proc(m: ^collections.Hash_Map(string, $V), key: string, value: V) {
+	_ = collections.map_set(m, key, value)
+}
+
+map_str_get :: proc(m: ^collections.Hash_Map(string, $V), key: string) -> (value: V, found: bool) {
+	return collections.map_get(m, key)
+}
+
+map_str_has :: proc(m: ^collections.Hash_Map(string, $V), key: string) -> bool {
+	_, found := collections.map_get(m, key)
+	return found
+}
+
+map_str_remove :: proc(m: ^collections.Hash_Map(string, $V), key: string) {
+	_ = collections.map_remove(m, key)
+}
+
+map_int_make :: proc($V: typeid) -> collections.Hash_Map(int, V) {
+	return collections.map_make(site_arena, int, V, collections.hash_int, collections.equal_int)
+}
+
+map_int_set :: proc(m: ^collections.Hash_Map(int, $V), key: int, value: V) {
+	_ = collections.map_set(m, key, value)
+}
+
+map_int_get :: proc(m: ^collections.Hash_Map(int, $V), key: int) -> (value: V, found: bool) {
+	return collections.map_get(m, key)
+}
+
+map_int_has :: proc(m: ^collections.Hash_Map(int, $V), key: int) -> bool {
+	_, found := collections.map_get(m, key)
+	return found
+}
+
+// ============================================================================
+// String_Builder helpers
+// ============================================================================
+
+sb_make :: proc() -> strings.String_Builder {
+	return strings.builder_make(site_arena)
+}
+
+sb_make_cap :: proc(cap: int) -> strings.String_Builder {
+	b := strings.builder_make(site_arena)
+	if cap > 0 {
+		_ = strings.builder_reserve(&b, cap)
+	}
+	return b
+}
+
+sb_str :: proc(b: ^strings.String_Builder) -> string {
+	return strings.builder_to_string(b)
+}
+
+sb_bytes :: proc(b: ^strings.String_Builder) -> []u8 {
+	return strings.builder_to_bytes(b)
+}
+
+sb_len :: proc(b: ^strings.String_Builder) -> int {
+	return len(strings.builder_to_bytes(b))
+}
+
+sb_clear :: proc(b: ^strings.String_Builder) {
+	strings.builder_clear(b)
+}
+
+sb_write :: proc(b: ^strings.String_Builder, text: string) {
+	_ = strings.builder_append_string(b, text)
+}
+
+sb_write_byte :: proc(b: ^strings.String_Builder, ch: u8) {
+	_ = strings.builder_append_byte(b, ch)
+}
+
+sb_write_bytes :: proc(b: ^strings.String_Builder, data: []u8) {
+	_ = strings.builder_append_bytes(b, data)
+}
+
+sb_write_rune :: proc(b: ^strings.String_Builder, r: u32) {
+	_ = strings.builder_append_rune(b, r)
+}
+
+sb_write_int :: proc(b: ^strings.String_Builder, v: int) {
+	_ = strings.builder_append_int(b, i64(v))
+}
+
+sb_write_i64 :: proc(b: ^strings.String_Builder, v: i64) {
+	_ = strings.builder_append_int(b, v)
+}
+
+sb_write_u64 :: proc(b: ^strings.String_Builder, v: u64) {
+	_ = strings.builder_append_uint(b, v)
+}
+
+sb_write_hex :: proc(b: ^strings.String_Builder, v: u64, upper: bool = false, min_digits: int = 1) {
+	_ = strings.builder_append_hex(b, v, upper, min_digits)
+}
+
+sb_write_f64 :: proc(b: ^strings.String_Builder, v: f64, precision: int = 2) {
+	_ = format.format_float_fixed_builder(b, v, precision)
+}
+
+sb_write_f64_general :: proc(b: ^strings.String_Builder, v: f64, precision: int = -1) {
+	_ = format.format_float_general_builder(b, v, precision)
+}
+
+// printf-style formatting using `formula:format` (`{}` placeholders).
+sb_fmt :: proc(b: ^strings.String_Builder, template: string, args: []format.Value) {
+	if text, ok := format.format_arena(site_arena, template, args); ok {
+		sb_write(b, text)
+	}
+}
+
+fmt_str :: proc(template: string, args: []format.Value) -> string {
+	text, ok := format.format_arena(site_arena, template, args)
+	if !ok do return ""
+	return text
+}
+
+fmt1 :: proc(template: string, a: format.Value) -> string {
+	arr := [1]format.Value{a}
+	return fmt_str(template, arr[:])
+}
+
+fmt2 :: proc(template: string, a, b: format.Value) -> string {
+	arr := [2]format.Value{a, b}
+	return fmt_str(template, arr[:])
+}
+
+fmt3 :: proc(template: string, a, b, c: format.Value) -> string {
+	arr := [3]format.Value{a, b, c}
+	return fmt_str(template, arr[:])
+}
+
+fmt4 :: proc(template: string, a, b, c, d: format.Value) -> string {
+	arr := [4]format.Value{a, b, c, d}
+	return fmt_str(template, arr[:])
+}
+
+fmt_int :: proc(v: int) -> string {
+	b := sb_make()
+	sb_write_int(&b, v)
+	return sb_str(&b)
+}
+
+fmt_i64 :: proc(v: i64) -> string {
+	b := sb_make()
+	sb_write_i64(&b, v)
+	return sb_str(&b)
+}
+
+fmt_u64 :: proc(v: u64) -> string {
+	b := sb_make()
+	sb_write_u64(&b, v)
+	return sb_str(&b)
+}
+
+fmt_hex :: proc(v: u64, upper: bool = false, min_digits: int = 1) -> string {
+	b := sb_make()
+	sb_write_hex(&b, v, upper, min_digits)
+	return sb_str(&b)
+}
+
+fmt_f64 :: proc(v: f64, precision: int = 2) -> string {
+	b := sb_make()
+	sb_write_f64(&b, v, precision)
+	return sb_str(&b)
+}
+
+fmt_f64_general :: proc(v: f64, precision: int = -1) -> string {
+	b := sb_make()
+	sb_write_f64_general(&b, v, precision)
+	return sb_str(&b)
+}
+
+// Formats a zero-padded decimal integer (e.g. width=2 -> "05", width=4 -> "2026").
+sb_write_int_pad :: proc(b: ^strings.String_Builder, v: int, width: int) {
+	if v < 0 {
+		sb_write_byte(b, '-')
+		sb_write_uint_pad(b, u64(-i64(v)), width)
+	} else {
+		sb_write_uint_pad(b, u64(v), width)
+	}
+}
+
+sb_write_uint_pad :: proc(b: ^strings.String_Builder, v: u64, width: int) {
+	tmp := sb_make()
+	sb_write_u64(&tmp, v)
+	s := sb_str(&tmp)
+	pad := width - len(s)
+	for _ in 0 ..< pad {
+		sb_write_byte(b, '0')
+	}
+	sb_write(b, s)
+}
+
+fmt_uint_pad :: proc(v: u64, width: int) -> string {
+	b := sb_make()
+	sb_write_uint_pad(&b, v, width)
+	return sb_str(&b)
+}
+
+// ============================================================================
+// String utilities (matching Odin core:strings semantics)
+// ============================================================================
+
+str_clone :: proc(text: string) -> string {
+	if len(text) == 0 do return ""
+	buf := alloc_bytes(len(text), 1)
+	for i in 0 ..< len(text) {
+		buf[i] = text[i]
+	}
+	return transmute(string)buf
+}
+
+str_concat :: proc(parts: []string) -> string {
+	total := 0
+	for p in parts do total += len(p)
+	if total == 0 do return ""
+	buf := alloc_bytes(total, 1)
+	pos := 0
+	for p in parts {
+		for i in 0 ..< len(p) {
+			buf[pos] = p[i]
+			pos += 1
+		}
+	}
+	return transmute(string)buf
+}
+
+str_join :: proc(parts: []string, sep: string) -> string {
+	if len(parts) == 0 do return ""
+	if len(parts) == 1 do return parts[0]
+	total := len(sep) * (len(parts) - 1)
+	for p in parts do total += len(p)
+	if total == 0 do return ""
+	buf := alloc_bytes(total, 1)
+	pos := 0
+	for p, idx in parts {
+		if idx > 0 {
+			for j in 0 ..< len(sep) {
+				buf[pos] = sep[j]
+				pos += 1
+			}
+		}
+		for j in 0 ..< len(p) {
+			buf[pos] = p[j]
+			pos += 1
+		}
+	}
+	return transmute(string)buf
+}
+
+str_repeat :: proc(text: string, count: int) -> string {
+	if count <= 0 || len(text) == 0 do return ""
+	b := sb_make_cap(len(text) * count)
+	for _ in 0 ..< count {
+		sb_write(&b, text)
+	}
+	return sb_str(&b)
+}
+
+str_has_prefix :: proc(s, prefix: string) -> bool {
+	return strings.has_prefix(s, prefix)
+}
+
+str_has_suffix :: proc(s, suffix: string) -> bool {
+	return strings.has_suffix(s, suffix)
+}
+
+str_trim_prefix :: proc(s, prefix: string) -> string {
+	return strings.trim_prefix(s, prefix)
+}
+
+str_trim_suffix :: proc(s, suffix: string) -> string {
+	return strings.trim_suffix(s, suffix)
+}
+
+str_contains :: proc(s, needle: string) -> bool {
+	return strings.contains(s, needle)
+}
+
+str_index :: proc(s, needle: string) -> int {
+	return strings.index_string(s, needle)
+}
+
+str_index_byte :: proc(s: string, ch: u8) -> int {
+	return strings.index_byte(s, ch)
+}
+
+str_last_index_byte :: proc(s: string, ch: u8) -> int {
+	return strings.last_index_byte(s, ch)
+}
+
+str_last_index :: proc(s, needle: string) -> int {
+	if len(needle) == 0 do return len(s)
+	if len(needle) > len(s) do return -1
+	for i := len(s) - len(needle); i >= 0; i -= 1 {
+		if s[i:i + len(needle)] == needle {
+			return i
+		}
+	}
+	return -1
+}
+
+str_index_any :: proc(s, chars: string) -> int {
+	for i in 0 ..< len(s) {
+		c := s[i]
+		for j in 0 ..< len(chars) {
+			if c == chars[j] do return i
+		}
+	}
+	return -1
+}
+
+str_contains_any :: proc(s, chars: string) -> bool {
+	return str_index_any(s, chars) >= 0
+}
+
+str_count :: proc(s, substr: string) -> int {
+	if len(substr) == 0 do return len(s) + 1
+	count := 0
+	pos := 0
+	for pos + len(substr) <= len(s) {
+		idx := strings.index_string(s[pos:], substr)
+		if idx < 0 do break
+		count += 1
+		pos += idx + len(substr)
+	}
+	return count
+}
+
+str_trim_space :: proc(s: string) -> string {
+	return strings.trim_space(s)
+}
+
+str_trim_left_space :: proc(s: string) -> string {
+	start := 0
+	for start < len(s) && strings.is_ascii_space(s[start]) {
+		start += 1
+	}
+	return s[start:]
+}
+
+str_trim_right_space :: proc(s: string) -> string {
+	end := len(s)
+	for end > 0 && strings.is_ascii_space(s[end - 1]) {
+		end -= 1
+	}
+	return s[:end]
+}
+
+str_trim_left :: proc(s, cutset: string) -> string {
+	start := 0
+	for start < len(s) {
+		found := false
+		for j in 0 ..< len(cutset) {
+			if s[start] == cutset[j] {
+				found = true
+				break
+			}
+		}
+		if !found do break
+		start += 1
+	}
+	return s[start:]
+}
+
+str_trim_right :: proc(s, cutset: string) -> string {
+	end := len(s)
+	for end > 0 {
+		found := false
+		for j in 0 ..< len(cutset) {
+			if s[end - 1] == cutset[j] {
+				found = true
+				break
+			}
+		}
+		if !found do break
+		end -= 1
+	}
+	return s[:end]
+}
+
+str_trim :: proc(s, cutset: string) -> string {
+	return str_trim_right(str_trim_left(s, cutset), cutset)
+}
+
+str_to_lower :: proc(s: string) -> string {
+	out, ok := strings.ascii_lower(site_arena, s)
+	if !ok do return s
+	return out
+}
+
+str_to_upper :: proc(s: string) -> string {
+	out, ok := strings.ascii_upper(site_arena, s)
+	if !ok do return s
+	return out
+}
+
+str_equal_fold :: proc(a, b: string) -> bool {
+	return strings.ascii_equal_fold(a, b)
+}
+
+str_compare :: proc(a, b: string) -> int {
+	n := min(len(a), len(b))
+	for i in 0 ..< n {
+		if a[i] < b[i] do return -1
+		if a[i] > b[i] do return 1
+	}
+	if len(a) < len(b) do return -1
+	if len(a) > len(b) do return 1
+	return 0
+}
+
+str_less :: proc(a, b: string) -> bool {
+	return str_compare(a, b) < 0
+}
+
+str_replace_all :: proc(s, old, new_str: string) -> string {
+	if len(old) == 0 || !strings.contains(s, old) do return s
+	b := sb_make_cap(len(s))
+	pos := 0
+	for pos < len(s) {
+		idx := strings.index_string(s[pos:], old)
+		if idx < 0 {
+			sb_write(&b, s[pos:])
+			break
+		}
+		sb_write(&b, s[pos:pos + idx])
+		sb_write(&b, new_str)
+		pos += idx + len(old)
+	}
+	return sb_str(&b)
+}
+
+str_remove_all :: proc(s, sub: string) -> string {
+	return str_replace_all(s, sub, "")
+}
+
+str_split :: proc(s, sep: string) -> []string {
+	parts := arr_make(string)
+	if len(sep) == 0 {
+		arr_push(&parts, s)
+		return arr_slice(&parts)
+	}
+	pos := 0
+	for {
+		idx := strings.index_string(s[pos:], sep)
+		if idx < 0 {
+			arr_push(&parts, s[pos:])
+			break
+		}
+		arr_push(&parts, s[pos:pos + idx])
+		pos += idx + len(sep)
+	}
+	return arr_slice(&parts)
+}
+
+str_split_byte :: proc(s: string, sep: u8) -> []string {
+	parts, ok := strings.split_byte(site_arena, s, sep)
+	if !ok do return nil
+	return parts
+}
+
+str_split_lines :: proc(s: string) -> []string {
+	lines := arr_make(string)
+	start := 0
+	for i := 0; i < len(s); i += 1 {
+		if s[i] == '\n' {
+			end := i
+			if end > start && s[end - 1] == '\r' do end -= 1
+			arr_push(&lines, s[start:end])
+			start = i + 1
+		}
+	}
+	if start <= len(s) {
+		end := len(s)
+		if end > start && s[end - 1] == '\r' do end -= 1
+		arr_push(&lines, s[start:end])
+	}
+	return arr_slice(&lines)
+}
+
+str_fields :: proc(s: string) -> []string {
+	out := arr_make(string)
+	i := 0
+	for i < len(s) {
+		for i < len(s) && strings.is_ascii_space(s[i]) {
+			i += 1
+		}
+		start := i
+		for i < len(s) && !strings.is_ascii_space(s[i]) {
+			i += 1
+		}
+		if i > start {
+			arr_push(&out, s[start:i])
+		}
+	}
+	return arr_slice(&out)
+}
+
+str_cut :: proc(s, sep: string) -> (before: string, after: string, found: bool) {
+	idx := strings.index_string(s, sep)
+	if idx < 0 do return s, "", false
+	return s[:idx], s[idx + len(sep):], true
+}
+
+str_sort :: proc(items: []string) {
+	if len(items) > 1 {
+		sort.in_place_merge_sort(items, str_less)
+	}
+}
+
+parse_int :: proc(s: string) -> (int, bool) {
+	v, ok := strings.parse_int(s)
+	return int(v), ok
+}
+
+parse_i64 :: proc(s: string) -> (i64, bool) {
+	return strings.parse_int(s)
+}
+
+parse_u64 :: proc(s: string) -> (u64, bool) {
+	return strings.parse_uint(s)
+}
+
+parse_hex :: proc(s: string) -> (u64, bool) {
+	return strings.parse_hex(s)
+}
+
+parse_f64 :: proc(s: string) -> (f64, bool) {
+	trimmed := strings.trim_space(s)
+	if len(trimmed) == 0 do return 0, false
+	return json.parse_number_f64(trimmed)
+}
+
+// ============================================================================
+// OS, filesystem, process, and time helpers
+// ============================================================================
+
+file_exists :: proc(p: string) -> bool {
+	return os.path_exists(p)
+}
+
+is_dir :: proc(p: string) -> bool {
+	return os.is_directory(p)
+}
+
+read_file :: proc(p: string) -> ([]u8, bool) {
+	return os.read_entire_file(site_arena, p)
+}
+
+read_text :: proc(p: string) -> (string, bool) {
+	bytes, ok := os.read_entire_file(site_arena, p)
+	if !ok do return "", false
+	return transmute(string)bytes, true
+}
+
+write_file :: proc(p: string, data: []u8) -> bool {
+	parent_dir := path.parent(p)
+	if len(parent_dir) > 0 && parent_dir != "." {
+		_ = os.make_directory_all(parent_dir)
+	}
+	return os.write_entire_file(p, data)
+}
+
+write_text :: proc(p: string, text: string) -> bool {
+	return write_file(p, transmute([]u8)text)
+}
+
+make_dir_all :: proc(p: string) -> bool {
+	return os.make_directory_all(p)
+}
+
+remove_tree :: proc(p: string) -> bool {
+	return os.remove_tree(p)
+}
+
+remove_file :: proc(p: string) -> bool {
+	return os.remove_file(p)
+}
+
+list_dir :: proc(p: string) -> ([]os.Directory_Entry, bool) {
+	return os.list_directory(site_arena, p)
+}
+
+copy_file :: proc(src, dst: string) -> bool {
+	parent_dir := path.parent(dst)
+	if len(parent_dir) > 0 && parent_dir != "." {
+		_ = os.make_directory_all(parent_dir)
+	}
+	return os.copy_file(site_arena, src, dst)
+}
+
+file_size :: proc(p: string) -> (i64, bool) {
+	return os.file_size(p)
+}
+
+// Returns file modification time in Unix nanoseconds, or (0, false) if stat fails.
+file_mtime_ns :: proc(p: string) -> (ns: i64, ok: bool) {
+	if len(p) == 0 || len(p) >= 2048 do return 0, false
+	cpath: [2048]u8
+	for i in 0 ..< len(p) do cpath[i] = p[i]
+	cpath[len(p)] = 0
+	st: linux.File_Status
+	rc := linux.file_status(&cpath[0], &st)
+	if rc < 0 do return 0, false
+	return st.modification_seconds * 1_000_000_000 + st.modification_nanoseconds, true
+}
+
+// UTC calendar date and time.
+Utc_Date_Time :: struct {
+	year:   int,
+	month:  int,
+	day:    int,
+	hour:   int,
+	minute: int,
+	second: int,
+}
+
+// Converts Unix epoch seconds (UTC) into civil date/time (Howard Hinnant algorithm).
+unix_sec_to_utc :: proc(unix_sec: i64) -> Utc_Date_Time {
+	secs := unix_sec
+	days := secs / 86400
+	rem := secs % 86400
+	if rem < 0 {
+		rem += 86400
+		days -= 1
+	}
+	z := days + 719468
+	era := (z >= 0 ? z : z - 146096) / 146097
+	doe := u64(z - era * 146097)
+	yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+	y := i64(yoe) + era * 400
+	doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+	mp := (5 * doy + 2) / 153
+	d := doy - (153 * mp + 2) / 5 + 1
+	m := i64(mp) + (mp < 10 ? i64(3) : i64(-9))
+	if m <= 2 do y += 1
+	return Utc_Date_Time{
+		year   = int(y),
+		month  = int(m),
+		day    = int(d),
+		hour   = int(rem / 3600),
+		minute = int((rem % 3600) / 60),
+		second = int(rem % 60),
+	}
+}
+
+unix_ns_to_utc :: proc(ns: i64) -> Utc_Date_Time {
+	return unix_sec_to_utc(ns / 1_000_000_000)
+}
+
+CLOCK_REALTIME :: u32(0)
+
+// Returns current wall-clock UTC time in Unix nanoseconds.
+utc_now_ns :: proc() -> i64 {
+	ts: linux.Time_Specification
+	rc := i64(intrinsics.syscall(linux.SYS_CLOCK_GETTIME, uintptr(CLOCK_REALTIME), uintptr(&ts)))
+	if rc < 0 do return 0
+	return ts.seconds * 1_000_000_000 + ts.nanoseconds
+}
+
+utc_now :: proc() -> Utc_Date_Time {
+	return unix_ns_to_utc(utc_now_ns())
+}
+
+// Formats a Unix nanosecond timestamp as "YYYY-MM-DD HH:MM UTC" or ISO-8601.
+utc_iso_string :: proc(ns: i64) -> string {
+	dt := unix_ns_to_utc(ns)
+	b := sb_make()
+	sb_write_uint_pad(&b, u64(dt.year), 4)
+	sb_write_byte(&b, '-')
+	sb_write_uint_pad(&b, u64(dt.month), 2)
+	sb_write_byte(&b, '-')
+	sb_write_uint_pad(&b, u64(dt.day), 2)
+	sb_write_byte(&b, 'T')
+	sb_write_uint_pad(&b, u64(dt.hour), 2)
+	sb_write_byte(&b, ':')
+	sb_write_uint_pad(&b, u64(dt.minute), 2)
+	sb_write_byte(&b, ':')
+	sb_write_uint_pad(&b, u64(dt.second), 2)
+	sb_write_byte(&b, 'Z')
+	return sb_str(&b)
+}
+
+run_capture :: proc(executable: string, args: []string) -> (stdout_text: string, exit_code: int, ok: bool) {
+	res, ran := os.run_process_capture(site_arena, executable, args)
+	if !ran do return "", -1, false
+	return transmute(string)res.stdout_bytes, res.exit_code, true
+}
+
+out_str :: proc(text: string) {
+	_ = os.write_standard_output(text)
+}
+
+err_str :: proc(text: string) {
+	_ = os.write_standard_error(text)
+}
+
+// ============================================================================
+// PNG and encoding helpers
+// ============================================================================
+
+png_decode :: proc(data: []u8) -> (img: image.Image, ok: bool) {
+	decoded, err := image.png_decode(site_arena, data)
+	return decoded, err == .None
+}
+
+png_encode :: proc(width, height: int, rgba_pixels: []u8) -> (bytes: []u8, ok: bool) {
+	img := image.Image{width = width, height = height, pixels = rgba_pixels}
+	encoded, err := image.png_encode(site_arena, img)
+	return encoded, err == .None
+}
+
+png_dimensions :: proc(data: []u8) -> (width, height: int, ok: bool) {
+	hdr, err := image.png_decode_header(data)
+	if err != .None do return 0, 0, false
+	return hdr.width, hdr.height, true
+}
+
+base64url_encode :: proc(data: []u8) -> string {
+	n := encoding.base64url_encoded_len(len(data), false)
+	if n <= 0 do return ""
+	buf := alloc_bytes(n, 1)
+	written, err := encoding.base64url_encode(buf, data, false)
+	if err != .None do return ""
+	return transmute(string)written
+}
+
+base64_decode :: proc(text: string) -> ([]u8, bool) {
+	n, err := encoding.base64_decoded_len(transmute([]u8)text)
+	if err != .None || n < 0 do return nil, false
+	if n == 0 do return nil, true
+	buf := alloc_bytes(n, 1)
+	written, derr := encoding.base64_decode_string(buf, text)
+	if derr != .None do return nil, false
+	return written, true
+}
+
+blake3_hex :: proc(data: []u8) -> string {
+	digest := crypto.blake3_hash(data)
+	alphabet :: "0123456789abcdef"
+	buf := alloc_bytes(64, 1)
+	for i in 0 ..< 32 {
+		b := digest[i]
+		buf[i * 2 + 0] = alphabet[b >> 4]
+		buf[i * 2 + 1] = alphabet[b & 0x0F]
+	}
+	return transmute(string)buf
+}
+
+// ============================================================================
+// Math / UTF-8 / JSON convenience re-exports
+// ============================================================================
+
+sqrt :: proc(x: f64) -> f64 {
+	return math.square_root(x)
+}
+
+utf8_decode :: proc(s: string) -> (r: u32, width: int) {
+	return utf8.decode_rune_string(s)
+}
+
+json_parse :: proc(source: string) -> (tape: json.Tape, ok: bool) {
+	t, err := json.tape_parse(site_arena, source)
+	return t, err.kind == .None
+}

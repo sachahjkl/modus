@@ -1,0 +1,560 @@
+// The measure record: the file of the repository that holds the measured
+// numbers of the last full check, and the facts of its run.
+module checks
+
+import "modus:contract/reference_screen"
+import "modus:graphics"
+import rt "../rt"
+import foundation "../foundation"
+import build "../build"
+
+MEASURE_RECORD_FOLDER :: "docs/measures"
+MEASURE_RECORD_FILE :: MEASURE_RECORD_FOLDER + "/measures.txt"
+// The first line names the form: a reader refuses another form.
+MEASURE_RECORD_FIRST_LINE :: "measure record 1"
+// The last line: a file with no such line was not written whole.
+MEASURE_RECORD_LAST_LINE :: "end"
+// The count of the first digits of a commit that a page shows.
+MEASURE_COMMIT_SHORT_LENGTH :: 7
+// A user name or a host name that is shorter is not replaced in a text.
+MEASURE_PRIVATE_NAME_LEAST_LENGTH :: 3
+
+PROPERTIES_FILE :: "docs/PROPERTIES.md"
+
+BOOT_STAGE_PREFIX :: "kernel: boot: "
+
+TEST_OUTPUT_CRYPTOGRAPHY :: foundation.BUILD_FOLDER + "/test_output_cryptography.txt"
+TEST_OUTPUT_NETWORK :: foundation.BUILD_FOLDER + "/test_output_network.txt"
+TEST_OUTPUT :: foundation.BUILD_FOLDER + "/test_output.txt"
+TEST_OUTPUT_MAIN_PALETTE_PROVIDER :: foundation.BUILD_FOLDER + "/test_output_main_palette_provider.txt"
+TEST_OUTPUT_MAIN_CONSOLE_CALLS_AND_COMPILER :: foundation.BUILD_FOLDER + "/test_output_main_console_calls_and_compiler.txt"
+TEST_OUTPUT_MAIN_DEMOS_AND_CONCURRENCY :: foundation.BUILD_FOLDER + "/test_output_main_demos_and_concurrency.txt"
+TEST_OUTPUT_MAIN_MEMORY_AND_SERVICES :: foundation.BUILD_FOLDER + "/test_output_main_memory_and_services.txt"
+TEST_OUTPUT_MAIN_MANUAL_AND_IMPORTS :: foundation.BUILD_FOLDER + "/test_output_main_manual_and_imports.txt"
+TEST_OUTPUT_MAIN_LOG_AND_STREAMS :: foundation.BUILD_FOLDER + "/test_output_main_log_and_streams.txt"
+TEST_OUTPUT_MAIN_TABLES_TERMINAL_AND_STORAGE :: foundation.BUILD_FOLDER + "/test_output_main_tables_terminal_and_storage.txt"
+TEST_OUTPUT_MAIN_NOTES_EDITOR_INSPECT_AND_UI :: foundation.BUILD_FOLDER + "/test_output_main_notes_editor_inspect_and_ui.txt"
+TEST_OUTPUT_MAIN_SETTINGS_EDITOR_AND_BUILDERS :: foundation.BUILD_FOLDER + "/test_output_main_settings_editor_and_builders.txt"
+TEST_OUTPUT_MEASURE :: foundation.BUILD_FOLDER + "/test_output_measure.txt"
+TEST_OUTPUT_MEASURE_TIME_PAGE :: foundation.BUILD_FOLDER + "/test_output_measure_time_page.txt"
+TEST_OUTPUT_MEASURE_DISK :: foundation.BUILD_FOLDER + "/test_output_measure_disk.txt"
+TEST_OUTPUT_MEASURE_SCHEDULER :: foundation.BUILD_FOLDER + "/test_output_scheduler_1.txt"
+TEST_OUTPUT_TCP_REAL :: foundation.BUILD_FOLDER + "/test_output_tcp_real.txt"
+
+// Processor frame measure line patterns (from processor_frame_measure.odin).
+PROCESSOR_FRAME_CLEAR_AND_PRESENT :: "processor_frame: measure: a clear and a present of 1920x1080"
+PROCESSOR_FRAME_FULL_FRAME :: "processor_frame: measure: a full frame of the compositor at 1920x1080 with 4 windows"
+PROCESSOR_FRAME_FRAME_IN_ITS_DAMAGE :: "processor_frame: measure: a frame of the compositor at 1920x1080 with 4 windows in its damage"
+PROCESSOR_FRAME_DRAW_TABLE :: "processor_frame: measure: the execution of a draw table of 1920x1080 with "
+PROCESSOR_FRAME_LEAST :: ": least "
+PROCESSOR_FRAME_MEDIAN :: " us, median "
+PROCESSOR_FRAME_FRAMES :: " us, "
+PROCESSOR_FRAME_ROUNDS :: " frames in one second at the median, over "
+PROCESSOR_FRAME_END :: " frames"
+
+// Quality measure line patterns (from quality_measure.odin).
+QUALITY_PROFILE_LINE :: "compositor: the quality profile is the processor profile: the system drives no GPU device"
+QUALITY_FRAME :: "compositor: measure: the time of a frame, from the first record that the compositor reads to the flip"
+QUALITY_KEY :: "compositor: measure: the time of a key to the screen, from its record in the input service to the flip that shows it"
+QUALITY_WINDOW_START :: "compositor: measure: the start of the window "
+QUALITY_WINDOW_START_TAIL :: ", from Process_Start to its first frame: "
+QUALITY_WINDOW_START_LOCKS :: QUALITY_WINDOW_START + "locks" + QUALITY_WINDOW_START_TAIL
+QUALITY_LEAST :: ": least "
+QUALITY_MEDIAN :: " us, median "
+QUALITY_OVER :: " us, over "
+QUALITY_MICROSECONDS :: " us"
+
+// Whether the work tree had changes that were not committed when the run
+// started.
+Measure_Tree_State :: enum {
+	Unknown,
+	Clean,
+	Changed,
+}
+
+measure_tree_state_names := [Measure_Tree_State]string {
+	.Unknown = "unknown",
+	.Clean   = "clean",
+	.Changed = "changed",
+}
+
+// What the pass reads before it changes the tree.
+Measure_Run_Facts :: struct {
+	started: i64, // Unix nanoseconds.
+	commit:  string, // 40 hexadecimal digits, or "" when the tool cannot read it.
+	tree:    Measure_Tree_State,
+}
+
+// One number of `measure_entries` in the record: the whole line of the log
+// that holds it, or why the run did not give it.
+Measure_Record_Number :: struct {
+	sentence:       string, // The sentence of the table: the key of the number.
+	found:          bool,
+	log:            string, // The path of the log, relative to the repository.
+	line_number:    int,
+	matching_lines: int,
+	machine:        string, // The machine that wrote the log.
+	line:           string, // The whole line, with its label "[process] ".
+	absent:         string, // Why the run did not give the number.
+}
+
+Measure_Record :: struct {
+	time:          string, // When the record was written, "2026-11-12 02:09 UTC".
+	release:       string, // The newest release of the changelog in the tree of the run.
+	commit:        string, // The commit of the tree of the run, or "".
+	tree:          Measure_Tree_State,
+	host:          string, // The processor of the host and the accelerator of QEMU.
+	checks_passed: int,
+	numbers:       []Measure_Record_Number,
+	boot_lines:    []string, // The lines "kernel: boot: ..." of the main machine.
+}
+
+// The texts of the host that no line of the record may hold.
+Measure_Private_Names :: struct {
+	repository_folder: string,
+	home_folder:       string,
+	user_name:         string,
+	host_name:         string,
+}
+
+// measure_time_text gives a time (Unix nanoseconds) as the pages show it.
+measure_time_text :: proc(ns: i64) -> string {
+	dt := rt.unix_ns_to_utc(ns)
+	b := rt.sb_make()
+	rt.sb_write_int_pad(&b, dt.year, 4)
+	rt.sb_write_byte(&b, '-')
+	rt.sb_write_int_pad(&b, dt.month, 2)
+	rt.sb_write_byte(&b, '-')
+	rt.sb_write_int_pad(&b, dt.day, 2)
+	rt.sb_write_byte(&b, ' ')
+	rt.sb_write_int_pad(&b, dt.hour, 2)
+	rt.sb_write_byte(&b, ':')
+	rt.sb_write_int_pad(&b, dt.minute, 2)
+	rt.sb_write(&b, " UTC")
+	return rt.sb_str(&b)
+}
+
+// measure_text_without_private cuts the texts of the host out of a text.
+measure_text_without_private :: proc(text: string, names: Measure_Private_Names) -> string {
+	result := text
+	if len(names.repository_folder) > 1 {
+		result = rt.str_replace_all(result, foundation.join(names.repository_folder, "/"), "")
+		result = rt.str_replace_all(result, names.repository_folder, ".")
+	}
+	if len(names.home_folder) > 1 {
+		result = rt.str_replace_all(result, names.home_folder, "~")
+	}
+	if len(names.user_name) >= MEASURE_PRIVATE_NAME_LEAST_LENGTH {
+		result = rt.str_replace_all(result, names.user_name, "<user>")
+	}
+	if len(names.host_name) >= MEASURE_PRIVATE_NAME_LEAST_LENGTH {
+		result = rt.str_replace_all(result, names.host_name, "<host>")
+	}
+	return result
+}
+
+// measure_host_text gives the host as the record states it.
+measure_host_text :: proc(processor_information: string, has_kvm: bool) -> string {
+	model := "a processor whose model the tool cannot read"
+	count := 0
+	for line in foundation.lines_of_text(processor_information) {
+		colon := rt.str_index_byte(line, ':')
+		if colon < 0 {
+			continue
+		}
+		key := rt.str_trim_space(line[:colon])
+		if key == "processor" {
+			count += 1
+		}
+		if key == "model name" && count <= 1 {
+			model = rt.str_trim_space(line[colon + 1:])
+		}
+	}
+	accelerator: string = has_kvm ? "QEMU with KVM" : "QEMU with TCG, with no KVM"
+	return foundation.join(model, ", ", rt.fmt_int(count), " logical processors; ", accelerator)
+}
+
+// measure_record_number_from_log takes the line of a number from the
+// content of one log. It gives false when the log has no such line.
+measure_record_number_from_log :: proc(number: ^Measure_Record_Number, measure: Measure_Entry, p, content: string, names: Measure_Private_Names) -> bool {
+	line, line_number, matching_lines := log_line_choose(content, measure.pattern, measure.choice)
+	if matching_lines == 0 {
+		return false
+	}
+	number.found = true
+	number.log = measure_text_without_private(p, names)
+	number.line_number = line_number
+	number.matching_lines = matching_lines
+	number.machine = measure_output_conditions(p)
+	number.line = measure_text_without_private(line, names)
+	number.absent = ""
+	return true
+}
+
+// measure_log_rendered gives the text of a log with the line of each fact
+// rendered by the module files of the build.
+measure_log_rendered :: proc(content: string) -> (rendered: string, problem: string) {
+	return build.fact_lines_render_of_build(content)
+}
+
+// measure_record_number_read reads one number from the logs of the run.
+measure_record_number_read :: proc(measure: Measure_Entry, started_ns: i64, names: Measure_Private_Names) -> Measure_Record_Number {
+	number := Measure_Record_Number{sentence = measure.sentence}
+	reasons := rt.arr_make(string)
+	for p in measure.files {
+		if p == "" {
+			continue
+		}
+		mtime_ns, stat_ok := rt.file_mtime_ns(p)
+		if !stat_ok {
+			rt.arr_push(&reasons, foundation.join(p, ": no file"))
+			continue
+		}
+		if mtime_ns < started_ns {
+			rt.arr_push(&reasons, foundation.join(p, ": written before the start of the run"))
+			continue
+		}
+		content, read_ok := rt.read_text(p)
+		if !read_ok {
+			rt.arr_push(&reasons, foundation.join(p, ": cannot read"))
+			continue
+		}
+		rendered, render_problem := measure_log_rendered(content)
+		if render_problem != "" {
+			rt.arr_push(&reasons, foundation.join(p, ": the facts cannot be rendered: ", render_problem))
+			continue
+		}
+		if measure_record_number_from_log(&number, measure, p, rendered, names) {
+			return number
+		}
+		rt.arr_push(&reasons, foundation.join(p, ": no line with \"", measure.pattern, "\""))
+	}
+	number.absent = measure_text_without_private(rt.str_join(rt.arr_slice(&reasons), "; "), names)
+	return number
+}
+
+// measure_boot_lines gives the lines of the stages of the start of a log of
+// the main machine, with the texts of the host cut out.
+measure_boot_lines :: proc(content: string, names: Measure_Private_Names) -> []string {
+	lines := rt.arr_make(string)
+	for line in foundation.lines_of_text(content) {
+		if rt.str_has_prefix(line, BOOT_STAGE_PREFIX) {
+			rt.arr_push(&lines, measure_text_without_private(line, names))
+		}
+	}
+	return rt.arr_slice(&lines)
+}
+
+// measure_value gives a text that fits on one line of the record.
+measure_value :: proc(text: string) -> string {
+	one_line := rt.str_replace_all(text, "\n", " ")
+	one_line = rt.str_replace_all(one_line, "\r", " ")
+	return one_line
+}
+
+// measure_record_format writes the record in its form.
+measure_record_format :: proc(record: Measure_Record) -> string {
+	b := rt.sb_make()
+	rt.sb_write(&b, MEASURE_RECORD_FIRST_LINE)
+	rt.sb_write_byte(&b, '\n')
+	rt.sb_write(&b, "time ")
+	rt.sb_write(&b, measure_value(record.time))
+	rt.sb_write_byte(&b, '\n')
+	rt.sb_write(&b, "release ")
+	rt.sb_write(&b, measure_value(record.release))
+	rt.sb_write_byte(&b, '\n')
+	commit: string = record.commit != "" ? record.commit : "unknown"
+	rt.sb_write(&b, "commit ")
+	rt.sb_write(&b, measure_value(commit))
+	rt.sb_write_byte(&b, '\n')
+	rt.sb_write(&b, "tree ")
+	rt.sb_write(&b, measure_tree_state_names[record.tree])
+	rt.sb_write_byte(&b, '\n')
+	rt.sb_write(&b, "host ")
+	rt.sb_write(&b, measure_value(record.host))
+	rt.sb_write_byte(&b, '\n')
+	rt.sb_write(&b, "checks ")
+	rt.sb_write_int(&b, record.checks_passed)
+	rt.sb_write_byte(&b, '\n')
+	for number in record.numbers {
+		rt.sb_write(&b, "number ")
+		rt.sb_write(&b, measure_value(number.sentence))
+		rt.sb_write_byte(&b, '\n')
+		if number.found {
+			rt.sb_write(&b, "log ")
+			rt.sb_write(&b, measure_value(number.log))
+			rt.sb_write_byte(&b, '\n')
+			rt.sb_write(&b, "line ")
+			rt.sb_write_int(&b, number.line_number)
+			rt.sb_write_byte(&b, '\n')
+			rt.sb_write(&b, "matching ")
+			rt.sb_write_int(&b, number.matching_lines)
+			rt.sb_write_byte(&b, '\n')
+			rt.sb_write(&b, "machine ")
+			rt.sb_write(&b, measure_value(number.machine))
+			rt.sb_write_byte(&b, '\n')
+			rt.sb_write(&b, "text ")
+			rt.sb_write(&b, measure_value(number.line))
+			rt.sb_write_byte(&b, '\n')
+		} else {
+			rt.sb_write(&b, "absent ")
+			rt.sb_write(&b, measure_value(number.absent))
+			rt.sb_write_byte(&b, '\n')
+		}
+	}
+	for line in record.boot_lines {
+		rt.sb_write(&b, "boot ")
+		rt.sb_write(&b, measure_value(line))
+		rt.sb_write_byte(&b, '\n')
+	}
+	rt.sb_write(&b, MEASURE_RECORD_LAST_LINE)
+	rt.sb_write_byte(&b, '\n')
+	return rt.sb_str(&b)
+}
+
+// measure_record_parse reads a record in its form.
+measure_record_parse :: proc(text: string) -> (record: Measure_Record, problem: string) {
+	lines := foundation.lines_of_text(text)
+	for len(lines) > 0 && lines[len(lines) - 1] == "" {
+		lines = lines[:len(lines) - 1]
+	}
+	if len(lines) == 0 || lines[0] != MEASURE_RECORD_FIRST_LINE {
+		return Measure_Record{}, foundation.join("the first line is not \"", MEASURE_RECORD_FIRST_LINE, "\"")
+	}
+	if len(lines) < 2 || lines[len(lines) - 1] != MEASURE_RECORD_LAST_LINE {
+		return Measure_Record{}, foundation.join("the last line is not \"", MEASURE_RECORD_LAST_LINE, "\": the file is not whole")
+	}
+	numbers := rt.arr_make(Measure_Record_Number)
+	boot_lines := rt.arr_make(string)
+	for line, index in lines[1:len(lines) - 1] {
+		line_number := index + 2
+		key := line
+		value := ""
+		if space := rt.str_index_byte(line, ' '); space >= 0 {
+			key = line[:space]
+			value = line[space + 1:]
+		}
+		num_slice := rt.arr_slice(&numbers)
+		current: ^Measure_Record_Number
+		if len(num_slice) > 0 {
+			current = &num_slice[len(num_slice) - 1]
+		}
+		switch key {
+		case "time":
+			record.time = value
+		case "release":
+			record.release = value
+		case "commit":
+			record.commit = value == "unknown" ? "" : value
+		case "tree":
+			known := false
+			for state in Measure_Tree_State {
+				if measure_tree_state_names[state] == value {
+					record.tree = state
+					known = true
+				}
+			}
+			if !known {
+				return Measure_Record{}, foundation.join("line ", rt.fmt_int(line_number), ": the tree \"", value, "\" is not clean, changed or unknown")
+			}
+		case "host":
+			record.host = value
+		case "checks":
+			checks_count, checks_ok := rt.parse_int(value)
+			if !checks_ok || checks_count < 0 {
+				return Measure_Record{}, foundation.join("line ", rt.fmt_int(line_number), ": the count of checks \"", value, "\" is not a count")
+			}
+			record.checks_passed = checks_count
+		case "number":
+			rt.arr_push(&numbers, Measure_Record_Number{sentence = value})
+		case "boot":
+			rt.arr_push(&boot_lines, value)
+		case "log", "line", "matching", "machine", "text", "absent":
+			if current == nil {
+				return Measure_Record{}, foundation.join("line ", rt.fmt_int(line_number), ": \"", key, "\" before the first line \"number\"")
+			}
+			switch key {
+			case "log":
+				current.log = value
+				current.found = true
+			case "line", "matching":
+				count, count_ok := rt.parse_int(value)
+				if !count_ok || count < 1 {
+					return Measure_Record{}, foundation.join("line ", rt.fmt_int(line_number), ": \"", value, "\" is not a count of at least 1")
+				}
+				if key == "line" {
+					current.line_number = count
+				} else {
+					current.matching_lines = count
+				}
+			case "machine":
+				current.machine = value
+			case "text":
+				current.line = value
+			case "absent":
+				current.absent = value
+			}
+		case:
+			return Measure_Record{}, foundation.join("line ", rt.fmt_int(line_number), ": the key \"", key, "\" is not a key of the form")
+		}
+	}
+	if record.time == "" || record.release == "" {
+		return Measure_Record{}, "the line \"time\" or the line \"release\" is absent"
+	}
+	final_numbers := rt.arr_slice(&numbers)
+	for number in final_numbers {
+		if number.found == (number.absent != "") {
+			return Measure_Record{}, foundation.join("the number \"", number.sentence, "\" needs a line \"log\" or a line \"absent\", not both")
+		}
+		if number.found && (number.line_number == 0 || number.matching_lines == 0 || number.line == "") {
+			return Measure_Record{}, foundation.join("the number \"", number.sentence, "\" has a log but no line, count or text")
+		}
+	}
+	record.numbers = final_numbers
+	record.boot_lines = rt.arr_slice(&boot_lines)
+	return record, ""
+}
+
+// measure_process_lines gives the lines of a log that a process wrote.
+measure_process_lines :: proc(log: string, name: string) -> []string {
+	mark := foundation.join(name, ": ")
+	lines := rt.arr_make(string)
+	for line in rt.str_split_lines(log) {
+		if rt.str_contains(line, mark) {
+			rt.arr_push(&lines, rt.str_trim_right(line, "\r"))
+		}
+	}
+	return rt.arr_slice(&lines)
+}
+
+// Which line a number takes when the log has several lines with its text.
+Measure_Line_Choice :: enum {
+	First,
+	Last,
+}
+
+// The section of the page that shows a number.
+Site_Measure_Place :: enum {
+	Numbers,
+	Build,
+}
+
+// One measured number.
+Measure_Entry :: struct {
+	sentence: string,
+	files:    [2]string, // "" for no second log.
+	pattern:  string,
+	choice:   Measure_Line_Choice,
+	accent:   graphics.Color,
+	place:    Site_Measure_Place,
+	required: bool,
+	reading:  string,
+}
+
+// The full frame of the compositor on the main machine.
+COMPOSITOR_FULL_FRAME_SENTENCE :: "A full frame of the compositor at 1920 x 1080, with the windows of the main test"
+ROOT_TABLES_AFTER_THE_ASKER :: "root: the tables of this service after the stop of output_wiring"
+COMPOSITOR_FULL_FRAME :: "compositor: a full frame of 1920x1080 "
+
+// Reference screen assertion check constant (1920 x 1080).
+MEASURE_REFERENCE_WIDTH :: reference_screen.WIDTH
+MEASURE_REFERENCE_HEIGHT :: reference_screen.HEIGHT
+
+// The sentences of the measures of the log of the main machine.
+LOG_RECORDS_OF_THE_START_SENTENCE :: "The log records of the main machine up to the end of its start"
+LOG_MODULE_FILES_SENTENCE :: "The module files of the root service and of the compositor"
+
+measure_entries := [24]Measure_Entry {
+	{sentence = "Kernel entries in one second, with 1, 2 and 4 processes that each take the locks of their own objects", files = {TEST_OUTPUT_MEASURE, ""}, pattern = "locks: kernel entries in one second", choice = .First, accent = graphics.DARK_KERNEL, place = .Numbers, required = true, reading = "Each locker is a process that enters the kernel again and again and takes only the locks of its own objects, so no two lockers wait for one lock. A count that grows with the lockers shows that the kernel serves several processors at once. It does not say what happens when processes share one object."},
+	{sentence = "Reads of the time in one second from the time page, with no kernel entry", files = {TEST_OUTPUT_MEASURE_TIME_PAGE, ""}, pattern = "time_page: the time page:", choice = .First, accent = graphics.DARK_KERNEL, place = .Numbers, required = true, reading = "A process reads the time from a page that the kernel keeps up to date. The part that matters is the second one: **0 kernel entries for one million reads**, so the time costs a read of memory. The count of reads follows the speed of the host processor."},
+	{sentence = "Wakes in one second of two threads that wake each other on a busy machine, under the strategy EEVDF", files = {TEST_OUTPUT_MEASURE_SCHEDULER, ""}, pattern = "scheduler: EEVDF: two threads that wake each other", choice = .First, accent = graphics.DARK_KERNEL, place = .Numbers, required = true, reading = "Two threads wake each other while a spinner keeps each processor busy: the count is their wakes in one second. The same line gives how late a thread that sleeps 2 ms wakes among spinners; the next line gives the share of the processor of each spinner of one weight. It shows the scheduler under load; it compares no other strategy."},
+	{sentence = "One glyph of the vector font, from its outline and from the glyph cache", files = {TEST_OUTPUT_MAIN_NOTES_EDITOR_INSPECT_AND_UI, TEST_OUTPUT}, pattern = "vector_glyphs: one glyph from its outline", choice = .First, accent = graphics.DARK_PROCESS, place = .Numbers, required = true, reading = "The time to draw one glyph of the vector font from its outline at three scales, the time to copy it from the private glyph cache of the process, and the time of one glyph of the bitmap font. A process draws each glyph from its outline once, then copies it at each frame."},
+	{sentence = "The handles and the mappings of the root service in the main test, after the stop of the asker of the record outputs", files = {TEST_OUTPUT_MAIN_LOG_AND_STREAMS, TEST_OUTPUT}, pattern = ROOT_TABLES_AFTER_THE_ASKER, choice = .Last, accent = graphics.DARK_KERNEL, place = .Numbers, required = false, reading = "The root service holds handles for each process that it starts and for each service of the system, in a table of 1024, as each process. It writes this line after the stop of `output_wiring`, whose wirings, list page and budget handle end with it: the handles that stay are those of the processes of the run and of the system. The second number is the parts of the table of prepared modules among them: a cache that gives its handles back, the parts used least recently first, when a start or a wiring needs the room. The kernel gives no peak, so the line is the count at that point only (src/md/features/module_outputs.md, \"The budget\")."},
+	{sentence = COMPOSITOR_FULL_FRAME_SENTENCE, files = {TEST_OUTPUT, TEST_OUTPUT_MAIN_SETTINGS_EDITOR_AND_BUILDERS}, pattern = COMPOSITOR_FULL_FRAME, choice = .Last, accent = graphics.DARK_PROCESS, place = .Numbers, required = false, reading = "The time to draw the whole reference screen with its windows, on the processor: the system has no graphics device. The compositor prints it only when a frame redraws the whole screen, so the number is not required. Most frames redraw their damage rectangles only, and cost less. The sentence names the size of the screen: a frame of another size is another measure, with a series of its own."},
+	{sentence = "A clear and a present of a frame of 1920 x 1080 on the processor", files = {TEST_OUTPUT_MEASURE, ""}, pattern = PROCESSOR_FRAME_CLEAR_AND_PRESENT, choice = .First, accent = graphics.DARK_MEMORY, place = .Numbers, required = true, reading = "The process `processor_frame` fills a canvas of 1920 x 1080 with one color, then copies it into a second canvas, as the compositor copies its frame into a screen page: 8.3 MB written, then 8.3 MB read and written. It is the bound of the memory bandwidth for a frame of the reference screen with no GPU. The least and the median of 21 frames; the frames in one second come from the median."},
+	{sentence = "A full frame of the compositor at 1920 x 1080 with 4 windows, on the processor", files = {TEST_OUTPUT_MEASURE, ""}, pattern = PROCESSOR_FRAME_FULL_FRAME, choice = .First, accent = graphics.DARK_PROCESS, place = .Numbers, required = true, reading = "The phases of a frame of the compositor at the reference screen, in memory: the background, one call of the drawing module for each of 4 windows and one for the bar, then the copy into a screen page. `processor_frame` draws the frame in canvases of its own, with the records of each window in the form of the compositor, so the parts stay apart. The pointer and the page flip are not in it; the full frame of the compositor itself, on the main machine, holds them."},
+	{sentence = "A frame of the compositor at 1920 x 1080 in its damage, on the processor", files = {TEST_OUTPUT_MEASURE, ""}, pattern = PROCESSOR_FRAME_FRAME_IN_ITS_DAMAGE, choice = .First, accent = graphics.DARK_PROCESS, place = .Numbers, required = true, reading = "The same frame in its damage only: a rectangle of 400 x 300 of the front window, which one Present changed, and the clock of the bar. Most frames of a desktop are of this kind."},
+	{sentence = "The execution of a draw table of a desktop at 1920 x 1080, on the processor", files = {TEST_OUTPUT_MEASURE, ""}, pattern = PROCESSOR_FRAME_DRAW_TABLE, choice = .First, accent = graphics.DARK_PROCESS, place = .Numbers, required = true, reading = "One call of the drawing module draws a table that fills the screen: twelve cards with gradients, texts in the font of the cells and in the interface font, opaque pictures, pictures and rectangles with alpha. The line gives the count of each kind. The table is built once; the time is its execution."},
+	{sentence = "The time of a frame of the compositor, from the first record that it reads to the flip", files = {TEST_OUTPUT_MEASURE, ""}, pattern = QUALITY_FRAME, choice = .Last, accent = graphics.DARK_PROCESS, place = .Numbers, required = true, reading = "A measure of the standard of quality, on the path of the system: from the read of the first record of the root service, of the input service or of a window in the turn that draws the frame (or the start of the draw when that turn read none) to its page flip. The compositor draws at most one frame each 16 ms; that wait is not in the time, so it compares with the 8.3 ms of a frame at 120 Hz. The least and the median of the last 64 frames, at the last line of the run."},
+	{sentence = "The time of a key to the screen, through the console", files = {TEST_OUTPUT_MEASURE, ""}, pattern = QUALITY_KEY, choice = .Last, accent = graphics.DARK_PROCESS, place = .Numbers, required = true, reading = "A measure of the standard of quality: from the read of the key by the input service to the page flip of the frame that shows its character in the line of the console. The console names the key with its line, its terminal names it with the picture, and the compositor ties the two. The least and the median of 16 keys that the machine test typed, at the last line of the run."},
+	{sentence = "The start of a window, from Process_Start to its first frame", files = {TEST_OUTPUT_MEASURE, ""}, pattern = QUALITY_WINDOW_START_LOCKS, choice = .First, accent = graphics.DARK_PROCESS, place = .Numbers, required = true, reading = "A measure of the standard of quality: from the call of the start by the root service (the load of the module, its hash and Process_Start) to the page flip of the first frame of the window of `locks`, which draws its window before its measures."},
+	{sentence = "Blocks read in one second from a virtio disk, through the block service in user space", files = {TEST_OUTPUT_MEASURE_DISK, ""}, pattern = "disk: read, 1 block in each request, 32 in flight", choice = .First, accent = graphics.DARK_MEMORY, place = .Numbers, required = true, reading = "One block in each request, 32 requests in flight, through the block service, which is a process. The kernel entries for 100 requests show that the blocks do not pass through the kernel. The disk is a file of the host under virtio: the number is not the speed of a real disk."},
+	{sentence = "1000 commits of a process to its private store, one commit for each step", files = {foundation.BUILD_FOLDER + "/test_output_persist_1.txt", ""}, pattern = "persistence_check: count 1000, stopped", choice = .First, accent = graphics.DARK_MEMORY, place = .Numbers, required = true, reading = "The test process `persistence_check` commits 1000 times in a row to its private store; each commit is durable on the data disk before the next one starts. The time of one commit is the total divided by 1000. The disk is a file of the host: the number is not the speed of a real disk."},
+	{sentence = "The header and the checksum of one UDP datagram, in the process that sends it", files = {TEST_OUTPUT_NETWORK, ""}, pattern = "net: the header and the checksum of a datagram", choice = .First, accent = graphics.DARK_MACHINE, place = .Numbers, required = true, reading = "The time that the process `net` takes to write the UDP header of one datagram of 1472 bytes and to compute its checksum, with no help of the device. The process that sends a datagram does this work: the network service copies the datagram and computes no checksum of it."},
+	{sentence = "The round trip of one UDP datagram", files = {TEST_OUTPUT_NETWORK, ""}, pattern = "net: the round trip of one datagram", choice = .First, accent = graphics.DARK_MACHINE, place = .Numbers, required = true, reading = "A datagram of 64 bytes goes to the peer of the tool and back, over the loopback of the host: the least and the middle of 1000 trips. Each trip passes the frame service, the network service and QEMU."},
+	{sentence = "UDP datagrams in one second, with 64 in flight", files = {TEST_OUTPUT_NETWORK, ""}, pattern = "net: a burst with 64 datagrams in flight", choice = .First, accent = graphics.DARK_MACHINE, place = .Numbers, required = true, reading = "The process keeps 64 datagrams in flight, and the peer answers each one: the count of answered datagrams in one second, and the count lost."},
+	{sentence = "TCP: 1 MiB that the process `fetch` receives from a server of the host", files = {TEST_OUTPUT_TCP_REAL, ""}, pattern = "fetch: GET /large:", choice = .First, accent = graphics.DARK_MACHINE, place = .Numbers, required = true, reading = "The process `fetch` receives 1 MiB over TCP from a server of the host, through the user networking of QEMU (libslirp); a hash checks each byte. The rate includes libslirp, which is not a part of the system."},
+	{sentence = "TCP: 1 MiB that the process `fetch` sends to a server of the host", files = {TEST_OUTPUT_TCP_REAL, ""}, pattern = "fetch: POST /sink, 1 MiB", choice = .First, accent = graphics.DARK_MACHINE, place = .Numbers, required = true, reading = "The process `fetch` sends 1 MiB over TCP to a server of the host, which checks the hash. The rate includes the user networking of QEMU, which is not a part of the system."},
+	{sentence = "ChaCha20-Poly1305: the seal of one QUIC datagram of 1200 bytes, through the module `cryptography`", files = {TEST_OUTPUT_CRYPTOGRAPHY, ""}, pattern = "cryptography_vectors: seal ChaCha20-Poly1305", choice = .First, accent = graphics.DARK_PROCESS, place = .Numbers, required = true, reading = "The time of the seal of one datagram of 1200 bytes, the size of a QUIC datagram, by the module `cryptography`, and its rate."},
+	{sentence = "The same bytes after a second build", files = {build.REPRODUCIBLE_BUILD_RECORD, ""}, pattern = "the same bytes after a second build", choice = .Last, accent = graphics.DARK_KERNEL, place = .Build, required = true, reading = "Not a time: a fact. A second build gives each module, its LLVM IR, its object, the pointer theme files and the boot program, byte for byte. It holds for the compiler of the flake, on the host of the run."},
+	{sentence = LOG_RECORDS_OF_THE_START_SENTENCE, files = {build.LOG_MEASURES_RECORD, ""}, pattern = "measure: the records of the log of", choice = .First, accent = graphics.DARK_KERNEL, place = .Build, required = true, reading = "Not a time: a count. The log records that the main machine wrote up to the line \"kernel: ok\" and up to the line of the root service that the machine is usable, as the tool counts them on the serial log: one record for each fact, and one for each 168 bytes of a text. Each second of a budget holds a count of records, so a line that takes more records takes more of it. `modustool measure-compare` reads the count of two records."},
+	{sentence = LOG_MODULE_FILES_SENTENCE, files = {build.LOG_MEASURES_RECORD, ""}, pattern = "measure: the module files:", choice = .First, accent = graphics.DARK_PROCESS, place = .Build, required = true, reading = "Not a time: a size. The bytes of the module files of the root service and of the compositor, and the bytes of their segments of code. A log fact writes no text at its call, so a module that writes facts holds less code that formats; its fact templates are in the file. `modustool measure-compare` reads the sizes of two records."},
+}
+
+// What each log is: the machine that wrote it and what else ran.
+Measure_Output_File :: struct {
+	path:       string,
+	conditions: string,
+}
+
+measure_output_files := [14]Measure_Output_File {
+	{TEST_OUTPUT_MEASURE, "The machine of `modustool measure`: a measure run, only the desktop and the process that measures run"},
+	{TEST_OUTPUT_MEASURE_TIME_PAGE, "The machine of `modustool measure time_page`: a measure run, only the desktop and the process `time_page` run"},
+	{TEST_OUTPUT_MEASURE_DISK, "The machine of `modustool measure disk`: a measure run, only the desktop and the process `disk` run"},
+	{TEST_OUTPUT_MEASURE_SCHEDULER, "The machine of `modustool measure scheduler`: a measure run, only the desktop and the process `scheduler` run"},
+	{TEST_OUTPUT, "The main machine of `modustool test`, while the other processes of the test run"},
+	{TEST_OUTPUT_MAIN_LOG_AND_STREAMS, "The `main_log_and_streams` shard of `modustool test`"},
+	{TEST_OUTPUT_MAIN_NOTES_EDITOR_INSPECT_AND_UI, "The `main_notes_editor_inspect_and_ui` shard of `modustool test`"},
+	{TEST_OUTPUT_MAIN_SETTINGS_EDITOR_AND_BUILDERS, "The `main_settings_editor_and_builders` shard of `modustool test`"},
+	{TEST_OUTPUT_NETWORK, "The network machine of `modustool test`: the remote is the peer of the tool, on the loopback of the host"},
+	{TEST_OUTPUT_TCP_REAL, "The machine of `modustool test` with QEMU user networking: the remote is the TCP of the host, through libslirp"},
+	{TEST_OUTPUT_CRYPTOGRAPHY, "The machine of `modustool test crypto`"},
+	{foundation.BUILD_FOLDER + "/test_output_persist_1.txt", "The first machine of the test of persistence of `modustool test`, on a new data disk"},
+	{build.REPRODUCIBLE_BUILD_RECORD, "Written by `modustool check`, after it built every module and the boot program a second time and compared the bytes"},
+	{build.LOG_MEASURES_RECORD, "Written by `modustool test`, after the main machine, from its serial log and the module files of the build"},
+}
+
+// log_line_choose finds the lines of a log that contain the pattern, and
+// gives the first or the last one whole, with its label.
+log_line_choose :: proc(content, pattern: string, choice: Measure_Line_Choice) -> (line: string, line_number: int, matching_lines: int) {
+	for candidate, index in foundation.lines_of_text(content) {
+		if !rt.str_contains(candidate, pattern) {
+			continue
+		}
+		matching_lines += 1
+		if matching_lines == 1 || choice == .Last {
+			line = candidate
+			line_number = index + 1
+		}
+	}
+	return line, line_number, matching_lines
+}
+
+measure_output_conditions :: proc(p: string) -> string {
+	for output in measure_output_files {
+		if output.path == p {
+			return output.conditions
+		}
+	}
+	return ""
+}
+
+// measure_record_example gives a record with each kind of field.
+measure_record_example :: proc() -> Measure_Record {
+	numbers := rt.alloc_slice(Measure_Record_Number, 2)
+	numbers[0] = Measure_Record_Number{sentence = "Reads of the time", found = true, log = "build/test_output.txt", line_number = 812, matching_lines = 2, machine = "The main machine of `modustool test`", line = "[clock] clock: the time page: 1000 reads"}
+	numbers[1] = Measure_Record_Number{sentence = "A full frame of the compositor", absent = "build/test_output.txt: no line with \"compositor: a full frame of\""}
+	boot_lines := rt.alloc_slice(string, 2)
+	boot_lines[0] = "kernel: boot: firmware: 1031293 us"
+	boot_lines[1] = "kernel: boot: kernel: root service: 2096 us"
+	return Measure_Record {
+		time = "2026-11-12 02:09 UTC",
+		release = "0.91.0",
+		commit = "264fa303aaaabbbbccccddddeeeeffff00001111",
+		tree = .Changed,
+		host = "AMD Ryzen 7 5800X 8-Core Processor, 16 logical processors; QEMU with KVM",
+		checks_passed = 1234,
+		numbers = numbers,
+		boot_lines = boot_lines,
+	}
+}

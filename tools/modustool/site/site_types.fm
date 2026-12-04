@@ -1,0 +1,2325 @@
+// The types on the site (docs/SITE.md, "The types"): the page of the
+// types, the card of each type, and the reference that shows a type
+// wherever a page names one. The size and the alignment of each contract
+// type come from the compiler (size_of / align_of), and the fields,
+// offsets, members, declarations, comments and lines come from the Formula
+// parser (rt.fm_parse_file), cross-checked against the compiler sizes.
+module site
+
+import "formula:collections"
+import "formula:format"
+import "formula:strings"
+import "modus:contract/errors"
+import "modus:contract/fixed_addresses"
+import module "modus:contract/module"
+import op "modus:contract/operation"
+import "modus:contract/start_grant"
+import "modus:contract/value_kinds"
+import "rt"
+import "foundation"
+import "build"
+import "checks"
+
+SITE_TYPES_FOLDER :: SITE_REFERENCE_FOLDER + "/types"
+SITE_TYPES_FILE :: "tools/modustool/site/site_types.fm"
+SITE_MODULE_CONTRACT_DOCUMENT :: "docs/MODULE_CONTRACT.md"
+// The host platform of this Formula build of the site generator.
+SITE_HOST_OS_STRING :: "Linux"
+SITE_HOST_ARCH_STRING :: "amd64"
+// The packages whose types the site documents: the packages whose files the
+// reference tables read, and the module contract, whose types the
+// descriptions of the exports use.
+SITE_TYPE_PACKAGES :: [5]string{
+	foundation.SOURCE_FOLDER_CONTRACT + "/operation",
+	foundation.SOURCE_FOLDER_CONTRACT + "/errors",
+	checks.FIXED_ADDRESSES_FOLDER,
+	foundation.SOURCE_FOLDER_CONTRACT + "/module",
+	foundation.SOURCE_FOLDER_CONTRACT + "/start_grant",
+}
+// A short card shows at most this many fields, members or bits; the page of
+// the types shows them all.
+SITE_TYPE_CARD_ROWS :: 8
+// The id of the card of a type on a page is this prefix and the id of the
+// type; its first line, which a screen reader reads with the reference, has
+// the suffix too.
+SITE_TYPE_CARD_PREFIX :: "card-"
+SITE_TYPE_CARD_SUMMARY_SUFFIX :: "-summary"
+
+Site_Type_Kind :: enum {
+	Struct,
+	Enum,
+	Bit_Set,
+	Distinct,
+	Union,
+	Array,
+	Basic,
+	Wire_Form, // A type of the module contract as a call carries it: module.Type.
+	Module_Record, // A record that the exports of one module use, as the build describes it.
+}
+
+site_type_kind_names := [Site_Type_Kind]string {
+	.Struct        = "struct",
+	.Enum          = "enum",
+	.Bit_Set       = "bit set",
+	.Distinct      = "distinct",
+	.Union         = "union",
+	.Array         = "array",
+	.Basic         = "basic",
+	.Wire_Form     = "wire form",
+	.Module_Record = "record of a module",
+}
+
+// One row of the layout of a struct or of a record: a field, or bytes that
+// no field uses.
+Site_Type_Field :: struct {
+	name:       string,
+	type_text:  string,
+	type_key:   string, // The key of the type of the field, or "" when the page has no card for it.
+	offset:     int,
+	size:       int,
+	is_padding: bool,
+}
+
+// One member of an enum, or one bit of a bit set.
+Site_Type_Member :: struct {
+	name:  string,
+	value: i64, // The value of a member; the place of a bit.
+}
+
+// One place that names a type: another type, an operation, the exports of
+// a module, a command of the console.
+Site_Type_Use :: struct {
+	text: string,
+	page: string, // The file of the page, with "#" and the anchor.
+}
+
+// A type that a page can show, with its card.
+Site_Type :: struct {
+	key:               string, // "operation.Fault_Record", "basic.u64", "wire.Table", "record.math.Rectangle".
+	id:                string, // The anchor on the page of the types: "type-operation-fault-record".
+	name:              string,
+	package_name:      string, // The package, or the module of a record of a module; "" for a basic type or a wire form.
+	kind:              Site_Type_Kind,
+	alias_of:          string, // The type that an alias names ("bit_set[Right; u32]"), or "".
+	size:              int, // -1 for a wire form: it has a size only as what it points to.
+	alignment:         int,
+	base_text:         string, // The base of a distinct type or of an enum, the underlying type of a bit set, the element of an array.
+	base_key:          string,
+	element_text:      string, // The enum of a bit set.
+	element_key:       string,
+	fields:            []Site_Type_Field, // With a row for each run of padding.
+	padding:           int, // The bytes that no field uses.
+	members:           []Site_Type_Member,
+	variants:          []string, // A union.
+	depends_on_target: string, // The part of the type whose size follows the target, or "".
+	description:       string,
+	declaration:       string, // The source text of the declaration, as the parser has it.
+	source:            string,
+	line:              int,
+	names:             []string, // The keys of the types that the text of a wire form names.
+	uses:              collections.Dynamic_Array(Site_Type_Use),
+}
+
+// One declaration of a type in a package of SITE_TYPE_PACKAGES, as the
+// parser reads it.
+Site_Type_Declaration :: struct {
+	package_name: string,
+	name:         string,
+	file:         string,
+	line:         int,
+	description:  string,
+	declaration:  string,
+}
+
+// One row of the table of the types of the contract: the package and the
+// name of the declaration, and its compiler-verified size and alignment.
+Site_Type_Row :: struct {
+	package_name: string,
+	name:         string,
+	size:         int,
+	alignment:    int,
+}
+
+// ============================================================================
+// Pure-Formula type layout & constant expression resolver
+// (shared by site_types.fm and byte_layout.fm)
+// ============================================================================
+
+Site_Parsed_Decl :: struct {
+	decl:   rt.Fm_Decl,
+	file:   string,
+	source: string,
+}
+
+Site_Type_Package :: struct {
+	name:        string,
+	folder:      string,
+	imports:     collections.Hash_Map(string, string), // import alias -> target folder
+	decls:       collections.Hash_Map(string, Site_Parsed_Decl),
+	const_cache: collections.Hash_Map(string, i64),
+	loaded:      bool,
+}
+
+Site_Type_Env :: struct {
+	packages: collections.Hash_Map(string, ^Site_Type_Package), // folder -> package
+}
+
+site_type_env_make :: proc() -> Site_Type_Env {
+	return Site_Type_Env{
+		packages = rt.map_str_make(^Site_Type_Package),
+	}
+}
+
+// site_decl_trailing_comment extracts any `// ...` comment on the same line
+// immediately after `end_offset` of a parsed declaration.
+site_decl_trailing_comment :: proc(source: string, end_offset: int) -> string {
+	if end_offset < 0 || end_offset >= len(source) {
+		return ""
+	}
+	rest := source[end_offset:]
+	if nl := rt.str_index_byte(rest, '\n'); nl >= 0 {
+		rest = rest[:nl]
+	}
+	trimmed := rt.str_trim_left_space(rest)
+	if rt.str_has_prefix(trimmed, "//") {
+		return rt.str_trim_right_space(trimmed)
+	}
+	return ""
+}
+
+site_type_env_load_folder :: proc(env: ^Site_Type_Env, folder: string) -> (pkg: ^Site_Type_Package, ok: bool) {
+	if env == nil || folder == "" {
+		return nil, false
+	}
+	if existing, found := rt.map_str_get(&env.packages, folder); found {
+		return existing, existing.loaded
+	}
+	slot := rt.alloc_slice(Site_Type_Package, 1)
+	if len(slot) == 0 {
+		return nil, false
+	}
+	pkg_name := folder
+	if slash := rt.str_last_index_byte(folder, '/'); slash >= 0 {
+		pkg_name = folder[slash + 1:]
+	}
+	pkg = &slot[0]
+	pkg^ = Site_Type_Package{
+		name        = pkg_name,
+		folder      = folder,
+		imports     = rt.map_str_make(string),
+		decls       = rt.map_str_make(Site_Parsed_Decl),
+		const_cache = rt.map_str_make(i64),
+		loaded      = true,
+	}
+	rt.map_str_set(&env.packages, folder, pkg)
+
+	paths, listed := foundation.source_files_in_folder(folder)
+	if !listed {
+		pkg.loaded = false
+		return pkg, false
+	}
+	for file_path in paths {
+		source, read_ok := foundation.read_text_file(file_path)
+		if !read_ok {
+			continue
+		}
+		parsed := rt.fm_parse_file(source)
+		for imp in parsed.imports {
+			target_folder, has_folder := foundation.source_library_package_folder(imp.path)
+			if !has_folder {
+				continue
+			}
+			alias := imp.alias
+			if alias == "" {
+				alias = imp.path
+				if slash := rt.str_last_index_byte(alias, '/'); slash >= 0 {
+					alias = alias[slash + 1:]
+				}
+				if colon := rt.str_last_index_byte(alias, ':'); colon >= 0 {
+					alias = alias[colon + 1:]
+				}
+			}
+			rt.map_str_set(&pkg.imports, alias, target_folder)
+		}
+		for decl in parsed.decls {
+			if decl.name != "" {
+				rt.map_str_set(&pkg.decls, decl.name, Site_Parsed_Decl{
+					decl   = decl,
+					file   = file_path,
+					source = source,
+				})
+			}
+		}
+	}
+	return pkg, true
+}
+
+@(private = "file")
+site_align_up :: proc(value, align: int) -> int {
+	if align <= 1 {
+		return value
+	}
+	rem := value % align
+	if rem == 0 {
+		return value
+	}
+	return value + (align - rem)
+}
+
+@(private = "file")
+site_primitive_layout :: proc(name: string) -> (size: int, align: int, is_prim: bool) {
+	switch name {
+	case "u8", "i8", "bool", "byte":
+		return 1, 1, true
+	case "u16", "i16":
+		return 2, 2, true
+	case "u32", "i32", "f32", "rune":
+		return 4, 4, true
+	case "u64", "i64", "f64", "int", "uint", "uintptr", "rawptr", "typeid":
+		return 8, 8, true
+	case "u128", "i128":
+		return 16, 16, true
+	case "string", "any":
+		return 16, 8, true
+	}
+	return 0, 0, false
+}
+
+@(private = "file")
+site_is_cast_type_name :: proc(name: string) -> bool {
+	switch name {
+	case "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "int", "uint", "uintptr", "byte":
+		return true
+	}
+	return false
+}
+
+// Expression parser state for constant integer expressions in contract files.
+@(private = "file")
+Site_Expr_Parser :: struct {
+	env:    ^Site_Type_Env,
+	pkg:    ^Site_Type_Package,
+	source: string,
+	tokens: []rt.Fm_Token,
+	pos:    int,
+	depth:  int,
+}
+
+@(private = "file")
+site_expr_skip :: proc(p: ^Site_Expr_Parser) {
+	for p.pos < len(p.tokens) && (p.tokens[p.pos].kind == .Newline || p.tokens[p.pos].kind == .Comment) {
+		p.pos += 1
+	}
+}
+
+@(private = "file")
+site_expr_peek :: proc(p: ^Site_Expr_Parser) -> (tok: rt.Fm_Token, ok: bool) {
+	site_expr_skip(p)
+	if p.pos >= len(p.tokens) {
+		return rt.Fm_Token{}, false
+	}
+	return p.tokens[p.pos], true
+}
+
+@(private = "file")
+site_expr_parse_or :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
+	lhs, ok := site_expr_parse_xor(p)
+	if !ok do return 0, false
+	for {
+		tok, has := site_expr_peek(p)
+		if !has || tok.text != "|" do break
+		p.pos += 1
+		rhs, rok := site_expr_parse_xor(p)
+		if !rok do return 0, false
+		lhs = lhs | rhs
+	}
+	return lhs, true
+}
+
+@(private = "file")
+site_expr_parse_xor :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
+	lhs, ok := site_expr_parse_and(p)
+	if !ok do return 0, false
+	for {
+		tok, has := site_expr_peek(p)
+		if !has || tok.text != "~" do break
+		p.pos += 1
+		rhs, rok := site_expr_parse_and(p)
+		if !rok do return 0, false
+		lhs = lhs ~ rhs
+	}
+	return lhs, true
+}
+
+@(private = "file")
+site_expr_parse_and :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
+	lhs, ok := site_expr_parse_shift(p)
+	if !ok do return 0, false
+	for {
+		tok, has := site_expr_peek(p)
+		if !has || (tok.text != "&" && tok.text != "&~") do break
+		op_text := tok.text
+		p.pos += 1
+		rhs, rok := site_expr_parse_shift(p)
+		if !rok do return 0, false
+		if op_text == "&" {
+			lhs = lhs & rhs
+		} else {
+			lhs = lhs & ~rhs
+		}
+	}
+	return lhs, true
+}
+
+@(private = "file")
+site_expr_parse_shift :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
+	lhs, ok := site_expr_parse_add(p)
+	if !ok do return 0, false
+	for {
+		tok, has := site_expr_peek(p)
+		if !has || (tok.text != "<<" && tok.text != ">>") do break
+		op_text := tok.text
+		p.pos += 1
+		rhs, rok := site_expr_parse_add(p)
+		if !rok || rhs < 0 || rhs >= 64 do return 0, false
+		if op_text == "<<" {
+			lhs = lhs << u64(rhs)
+		} else {
+			lhs = lhs >> u64(rhs)
+		}
+	}
+	return lhs, true
+}
+
+@(private = "file")
+site_expr_parse_add :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
+	lhs, ok := site_expr_parse_mul(p)
+	if !ok do return 0, false
+	for {
+		tok, has := site_expr_peek(p)
+		if !has || (tok.text != "+" && tok.text != "-") do break
+		op_text := tok.text
+		p.pos += 1
+		rhs, rok := site_expr_parse_mul(p)
+		if !rok do return 0, false
+		if op_text == "+" {
+			lhs += rhs
+		} else {
+			lhs -= rhs
+		}
+	}
+	return lhs, true
+}
+
+@(private = "file")
+site_expr_parse_mul :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
+	lhs, ok := site_expr_parse_unary(p)
+	if !ok do return 0, false
+	for {
+		tok, has := site_expr_peek(p)
+		if !has || (tok.text != "*" && tok.text != "/" && tok.text != "%") do break
+		op_text := tok.text
+		p.pos += 1
+		rhs, rok := site_expr_parse_unary(p)
+		if !rok do return 0, false
+		if op_text == "*" {
+			lhs *= rhs
+		} else if op_text == "/" {
+			if rhs == 0 do return 0, false
+			lhs /= rhs
+		} else {
+			if rhs == 0 do return 0, false
+			lhs %= rhs
+		}
+	}
+	return lhs, true
+}
+
+@(private = "file")
+site_expr_parse_unary :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
+	tok, has := site_expr_peek(p)
+	if !has do return 0, false
+	if tok.text == "+" {
+		p.pos += 1
+		return site_expr_parse_unary(p)
+	}
+	if tok.text == "-" {
+		p.pos += 1
+		v, ok := site_expr_parse_unary(p)
+		return -v, ok
+	}
+	if tok.text == "~" {
+		p.pos += 1
+		v, ok := site_expr_parse_unary(p)
+		return ~v, ok
+	}
+	return site_expr_parse_primary(p)
+}
+
+@(private = "file")
+site_expr_parse_primary :: proc(p: ^Site_Expr_Parser) -> (i64, bool) {
+	tok, has := site_expr_peek(p)
+	if !has do return 0, false
+	if tok.text == "(" {
+		p.pos += 1
+		v, ok := site_expr_parse_or(p)
+		if !ok do return 0, false
+		close_tok, has_close := site_expr_peek(p)
+		if has_close && close_tok.text == ")" {
+			p.pos += 1
+		}
+		return v, true
+	}
+	if tok.kind == .Number {
+		p.pos += 1
+		return rt.fm_eval_simple_int(tok.text)
+	}
+	if tok.kind == .Ident {
+		name := tok.text
+		p.pos += 1
+		next_tok, has_next := site_expr_peek(p)
+		// Built-in queries or casts: size_of(T), align_of(T), len(E), max(E), u64(x), ...
+		if has_next && next_tok.text == "(" {
+			open_idx := p.pos
+			close_idx := rt.fm_find_matching(p.tokens, open_idx, "(", ")")
+			inner := rt.str_trim_space(p.source[p.tokens[open_idx].offset + 1:p.tokens[close_idx].offset])
+			p.pos = close_idx + 1
+			if name == "size_of" {
+				sz, _, ok := site_resolve_type_layout(p.env, p.pkg, inner, p.depth + 1)
+				return i64(sz), ok
+			}
+			if name == "align_of" {
+				_, al, ok := site_resolve_type_layout(p.env, p.pkg, inner, p.depth + 1)
+				return i64(al), ok
+			}
+			if name == "len" {
+				if p.pkg != nil {
+					if parsed, found := rt.map_str_get(&p.pkg.decls, inner); found && parsed.decl.kind == .Enum {
+						return i64(len(parsed.decl.members)), true
+					}
+				}
+				return 0, false
+			}
+			if name == "max" {
+				if p.pkg != nil {
+					if parsed, found := rt.map_str_get(&p.pkg.decls, inner); found && parsed.decl.kind == .Enum && len(parsed.decl.members) > 0 {
+						best := parsed.decl.members[0].value
+						for m in parsed.decl.members {
+							if m.value > best {
+								best = m.value
+							}
+						}
+						return best, true
+					}
+				}
+				return 0, false
+			}
+			if site_is_cast_type_name(name) {
+				return site_eval_const_expr(p.env, p.pkg, inner, p.depth + 1)
+			}
+			return 0, false
+		}
+		// Qualified identifier: alias.NAME or Enum.Member
+		if has_next && next_tok.text == "." {
+			p.pos += 1
+			rhs_tok, has_rhs := site_expr_peek(p)
+			if !has_rhs || rhs_tok.kind != .Ident {
+				return 0, false
+			}
+			rhs_name := rhs_tok.text
+			p.pos += 1
+			if p.pkg != nil {
+				if target_folder, is_imp := rt.map_str_get(&p.pkg.imports, name); is_imp {
+					if target_pkg, loaded := site_type_env_load_folder(p.env, target_folder); loaded {
+						return site_eval_named_const(p.env, target_pkg, rhs_name, p.depth + 1)
+					}
+				}
+				if parsed, found := rt.map_str_get(&p.pkg.decls, name); found && parsed.decl.kind == .Enum {
+					for m in parsed.decl.members {
+						if m.name == rhs_name {
+							return m.value, true
+						}
+					}
+				}
+			}
+			return 0, false
+		}
+		// Unqualified constant name
+		return site_eval_named_const(p.env, p.pkg, name, p.depth + 1)
+	}
+	return 0, false
+}
+
+site_eval_named_const :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, name: string, depth: int) -> (i64, bool) {
+	if pkg == nil || depth > 24 {
+		return 0, false
+	}
+	if cached, found := rt.map_str_get(&pkg.const_cache, name); found {
+		return cached, true
+	}
+	parsed, found := rt.map_str_get(&pkg.decls, name)
+	if !found || parsed.decl.kind != .Constant {
+		return 0, false
+	}
+	val, ok := site_eval_const_expr(env, pkg, parsed.decl.type_text, depth + 1)
+	if ok {
+		rt.map_str_set(&pkg.const_cache, name, val)
+	}
+	return val, ok
+}
+
+site_eval_const_expr :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, expr: string, depth: int = 0) -> (i64, bool) {
+	if depth > 24 {
+		return 0, false
+	}
+	trimmed := rt.str_trim_space(expr)
+	if trimmed == "" {
+		return 0, false
+	}
+	if fast, ok := rt.fm_eval_simple_int(trimmed); ok {
+		return fast, true
+	}
+	tokens := rt.fm_tokenize(trimmed)
+	parser := Site_Expr_Parser{
+		env    = env,
+		pkg    = pkg,
+		source = trimmed,
+		tokens = tokens,
+		pos    = 0,
+		depth  = depth,
+	}
+	return site_expr_parse_or(&parser)
+}
+
+// site_split_array_type splits `[N]Elem` into `(N, Elem, true)` when `text`
+// is a fixed-size array type (not `[]T` or `[^]T`).
+site_split_array_type :: proc(text: string) -> (len_expr: string, elem_text: string, is_array: bool) {
+	trimmed := rt.str_trim_space(text)
+	if len(trimmed) < 3 || trimmed[0] != '[' {
+		return "", "", false
+	}
+	if trimmed[1] == ']' || trimmed[1] == '^' {
+		return "", "", false
+	}
+	depth := 0
+	close_idx := -1
+	for i in 0 ..< len(trimmed) {
+		if trimmed[i] == '[' {
+			depth += 1
+		} else if trimmed[i] == ']' {
+			depth -= 1
+			if depth == 0 {
+				close_idx = i
+				break
+			}
+		}
+	}
+	if close_idx <= 1 || close_idx + 1 >= len(trimmed) {
+		return "", "", false
+	}
+	inner := rt.str_trim_space(trimmed[1:close_idx])
+	if inner == "dynamic" || inner == "?" {
+		return "", "", false
+	}
+	return inner, rt.str_trim_space(trimmed[close_idx + 1:]), true
+}
+
+// site_split_bit_set_type splits `bit_set[Elem; Backing]` or `bit_set[Elem]`.
+site_split_bit_set_type :: proc(text: string) -> (elem_text: string, backing_text: string, is_bit_set: bool) {
+	trimmed := rt.str_trim_space(text)
+	if !rt.str_has_prefix(trimmed, "bit_set") {
+		return "", "", false
+	}
+	open := rt.str_index_byte(trimmed, '[')
+	close := rt.str_last_index_byte(trimmed, ']')
+	if open < 0 || close <= open {
+		return "", "", false
+	}
+	inner := rt.str_trim_space(trimmed[open + 1:close])
+	if semi := rt.str_index_byte(inner, ';'); semi >= 0 {
+		return rt.str_trim_space(inner[:semi]), rt.str_trim_space(inner[semi + 1:]), true
+	}
+	return inner, "", true
+}
+
+site_normalize_bit_set_text :: proc(elem_text, backing_text: string) -> string {
+	if backing_text != "" {
+		return foundation.join("bit_set[", elem_text, "; ", backing_text, "]")
+	}
+	return foundation.join("bit_set[", elem_text, "]")
+}
+
+// site_resolve_type_layout computes the x86-64 natural size and alignment of
+// any Formula type expression `type_text` in the scope of `pkg`.
+site_resolve_type_layout :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, type_text: string, depth: int = 0) -> (size: int, align: int, ok: bool) {
+	if depth > 24 {
+		return 0, 1, false
+	}
+	trimmed := rt.str_trim_space(type_text)
+	if trimmed == "" {
+		return 0, 1, false
+	}
+	if sz, al, is_prim := site_primitive_layout(trimmed); is_prim {
+		return sz, al, true
+	}
+	if rt.str_has_prefix(trimmed, "^") || rt.str_has_prefix(trimmed, "[^]") {
+		return 8, 8, true
+	}
+	if rt.str_has_prefix(trimmed, "[]") {
+		return 16, 8, true
+	}
+	if rt.str_has_prefix(trimmed, "[dynamic]") {
+		return 32, 8, true
+	}
+	if rt.str_has_prefix(trimmed, "map[") {
+		return 32, 8, true
+	}
+	if rt.str_has_prefix(trimmed, "proc") {
+		return 8, 8, true
+	}
+	if len_expr, elem_text, is_arr := site_split_array_type(trimmed); is_arr {
+		count, cok := site_eval_const_expr(env, pkg, len_expr, depth + 1)
+		if !cok || count < 0 {
+			return 0, 1, false
+		}
+		esize, ealign, eok := site_resolve_type_layout(env, pkg, elem_text, depth + 1)
+		if !eok {
+			return 0, 1, false
+		}
+		return int(count) * esize, ealign, true
+	}
+	if elem_text, backing_text, is_bs := site_split_bit_set_type(trimmed); is_bs {
+		if backing_text != "" {
+			return site_resolve_type_layout(env, pkg, backing_text, depth + 1)
+		}
+		// Default backing size for bit_set[Enum] without explicit backing type.
+		if pkg != nil {
+			if parsed, found := rt.map_str_get(&pkg.decls, elem_text); found && parsed.decl.kind == .Enum {
+				bits := len(parsed.decl.members)
+				if bits <= 8 do return 1, 1, true
+				if bits <= 16 do return 2, 2, true
+				if bits <= 32 do return 4, 4, true
+				return 8, 8, true
+			}
+		}
+		return 8, 8, true
+	}
+	// Qualified type: alias.Name
+	if dot := rt.str_index_byte(trimmed, '.'); dot > 0 {
+		alias := rt.str_trim_space(trimmed[:dot])
+		name := rt.str_trim_space(trimmed[dot + 1:])
+		if pkg != nil {
+			if target_folder, is_imp := rt.map_str_get(&pkg.imports, alias); is_imp {
+				if target_pkg, loaded := site_type_env_load_folder(env, target_folder); loaded {
+					return site_resolve_type_layout(env, target_pkg, name, depth + 1)
+				}
+			}
+		}
+		return 0, 1, false
+	}
+	// Named declaration in pkg
+	if pkg == nil {
+		return 0, 1, false
+	}
+	parsed, found := rt.map_str_get(&pkg.decls, trimmed)
+	if !found {
+		return 0, 1, false
+	}
+	decl := parsed.decl
+	switch decl.kind {
+	case .Struct:
+		_, total_size, struct_align, sok := site_compute_struct_layout(env, pkg, decl.fields, decl.is_packed, nil, false, depth + 1)
+		return total_size, struct_align, sok
+	case .Enum:
+		if decl.backing_text != "" {
+			return site_resolve_type_layout(env, pkg, decl.backing_text, depth + 1)
+		}
+		return 8, 8, true
+	case .Bit_Set:
+		if decl.backing_text != "" {
+			return site_resolve_type_layout(env, pkg, decl.backing_text, depth + 1)
+		}
+		return site_resolve_type_layout(env, pkg, decl.type_text, depth + 1)
+	case .Distinct, .Array_Type, .Type_Alias, .Constant:
+		return site_resolve_type_layout(env, pkg, decl.type_text, depth + 1)
+	case .Union:
+		max_size := 0
+		max_align := 1
+		for variant in decl.variants {
+			vsz, val, vok := site_resolve_type_layout(env, pkg, variant, depth + 1)
+			if !vok do return 0, 1, false
+			max_size = max(max_size, vsz)
+			max_align = max(max_align, val)
+		}
+		tag_size := 1
+		if len(decl.variants) >= 255 {
+			tag_size = 2
+		}
+		total := site_align_up(max_size + tag_size, max_align)
+		return total, max_align, true
+	case .Unknown, .Proc, .Variable:
+	}
+	return 0, 1, false
+}
+
+// site_resolve_type_key gives the card key in `keys` for a type expression in `pkg`,
+// and its display text (with evaluated array lengths and short named types, as Odin's
+// reflect.write_type wrote for the types page).
+site_resolve_type_display_and_key :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, type_text: string, keys: ^collections.Hash_Map(string, string), depth: int = 0) -> (display: string, key: string) {
+	trimmed := rt.str_trim_space(type_text)
+	if trimmed == "" {
+		return "", ""
+	}
+	if keys != nil {
+		if k, found := rt.map_str_get(keys, trimmed); found {
+			return trimmed, k
+		}
+	}
+	if len_expr, elem_text, is_arr := site_split_array_type(trimmed); is_arr {
+		elem_disp, _ := site_resolve_type_display_and_key(env, pkg, elem_text, keys, depth + 1)
+		if count, ok := site_eval_const_expr(env, pkg, len_expr, depth + 1); ok {
+			return foundation.join("[", rt.fmt_i64(count), "]", elem_disp), ""
+		}
+		return foundation.join("[", len_expr, "]", elem_disp), ""
+	}
+	if elem_text, backing_text, is_bs := site_split_bit_set_type(trimmed); is_bs {
+		norm := site_normalize_bit_set_text(elem_text, backing_text)
+		if keys != nil && pkg != nil {
+			qualified := site_normalize_bit_set_text(foundation.join(pkg.name, ".", elem_text), backing_text)
+			if k, found := rt.map_str_get(keys, qualified); found {
+				return norm, k
+			}
+		}
+		return norm, ""
+	}
+	if dot := rt.str_index_byte(trimmed, '.'); dot > 0 {
+		alias := rt.str_trim_space(trimmed[:dot])
+		name := rt.str_trim_space(trimmed[dot + 1:])
+		if pkg != nil {
+			if target_folder, is_imp := rt.map_str_get(&pkg.imports, alias); is_imp {
+				target_pkg := target_folder
+				if slash := rt.str_last_index_byte(target_folder, '/'); slash >= 0 {
+					target_pkg = target_folder[slash + 1:]
+				}
+				if keys != nil {
+					if k, found := rt.map_str_get(keys, foundation.join(target_pkg, ".", name)); found {
+						return name, k
+					}
+				}
+				return name, ""
+			}
+		}
+		return name, ""
+	}
+	if keys != nil && pkg != nil {
+		if k, found := rt.map_str_get(keys, foundation.join(pkg.name, ".", trimmed)); found {
+			return trimmed, k
+		}
+	}
+	return trimmed, ""
+}
+
+// site_compute_struct_layout computes natural x86-64 offsets and sizes for the
+// fields of a struct declaration. When `resolve_display` is true (for the types
+// page), field type texts are normalized and linked via `keys`; when false (for
+// byte layouts), field type texts are kept verbatim from source.
+site_compute_struct_layout :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, source_fields: []rt.Fm_Field, is_packed: bool, keys: ^collections.Hash_Map(string, string), resolve_display: bool, depth: int = 0) -> (fields: []Site_Type_Field, total_size: int, struct_align: int, ok: bool) {
+	list := rt.arr_make(Site_Type_Field)
+	offset := 0
+	struct_align = 1
+	for f in source_fields {
+		fsize, falign, fok := site_resolve_type_layout(env, pkg, f.type_text, depth + 1)
+		if !fok {
+			return nil, 0, 1, false
+		}
+		if !is_packed {
+			offset = site_align_up(offset, falign)
+			struct_align = max(struct_align, falign)
+		}
+		ftext := f.type_text
+		fkey := ""
+		if resolve_display {
+			ftext, fkey = site_resolve_type_display_and_key(env, pkg, f.type_text, keys, depth + 1)
+		}
+		rt.arr_push(&list, Site_Type_Field{
+			name      = f.name,
+			type_text = ftext,
+			type_key  = fkey,
+			offset    = offset,
+			size      = fsize,
+		})
+		offset += fsize
+	}
+	if is_packed {
+		total_size = offset
+	} else {
+		total_size = site_align_up(offset, struct_align)
+	}
+	return rt.arr_slice(&list), total_size, struct_align, true
+}
+
+// site_type_target_dependence_text gives the part of a type whose size is the
+// size of an address of the target (an address, a slice, a string, int or
+// uintptr), or "".
+site_type_target_dependence_text :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, type_text: string, depth: int = 0) -> string {
+	if depth > 16 {
+		return ""
+	}
+	trimmed := rt.str_trim_space(type_text)
+	if trimmed == "" {
+		return ""
+	}
+	if trimmed == "int" || trimmed == "uint" || trimmed == "uintptr" || trimmed == "rawptr" || trimmed == "string" || trimmed == "any" {
+		return trimmed
+	}
+	if rt.str_has_prefix(trimmed, "^") || rt.str_has_prefix(trimmed, "[^]") || rt.str_has_prefix(trimmed, "[]") || rt.str_has_prefix(trimmed, "[dynamic]") || rt.str_has_prefix(trimmed, "map[") || rt.str_has_prefix(trimmed, "proc") {
+		return trimmed
+	}
+	if _, elem_text, is_arr := site_split_array_type(trimmed); is_arr {
+		return site_type_target_dependence_text(env, pkg, elem_text, depth + 1)
+	}
+	if dot := rt.str_index_byte(trimmed, '.'); dot > 0 {
+		alias := rt.str_trim_space(trimmed[:dot])
+		name := rt.str_trim_space(trimmed[dot + 1:])
+		if pkg != nil {
+			if target_folder, is_imp := rt.map_str_get(&pkg.imports, alias); is_imp {
+				if target_pkg, loaded := site_type_env_load_folder(env, target_folder); loaded {
+					return site_type_target_dependence_text(env, target_pkg, name, depth + 1)
+				}
+			}
+		}
+		return ""
+	}
+	if pkg == nil {
+		return ""
+	}
+	parsed, found := rt.map_str_get(&pkg.decls, trimmed)
+	if !found {
+		return ""
+	}
+	return site_type_target_dependence_decl(env, pkg, parsed.decl, depth + 1)
+}
+
+site_type_target_dependence_decl :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, decl: rt.Fm_Decl, depth: int = 0) -> string {
+	if depth > 16 {
+		return ""
+	}
+	switch decl.kind {
+	case .Struct:
+		for f in decl.fields {
+			if part := site_type_target_dependence_text(env, pkg, f.type_text, depth + 1); part != "" {
+				return part
+			}
+		}
+	case .Enum:
+		if decl.backing_text == "" {
+			return "int"
+		}
+		return site_type_target_dependence_text(env, pkg, decl.backing_text, depth + 1)
+	case .Bit_Set:
+		if decl.backing_text != "" {
+			return site_type_target_dependence_text(env, pkg, decl.backing_text, depth + 1)
+		}
+	case .Distinct, .Array_Type, .Type_Alias:
+		return site_type_target_dependence_text(env, pkg, decl.type_text, depth + 1)
+	case .Union:
+		for v in decl.variants {
+			if part := site_type_target_dependence_text(env, pkg, v, depth + 1); part != "" {
+				return part
+			}
+		}
+	case .Unknown, .Proc, .Constant, .Variable:
+	}
+	return ""
+}
+
+// site_contract_type_rows gives one row for each type that the contract
+// packages declare. site_types_problems checks that the rows and the
+// declarations of the sources are the same set, so a new type of the
+// contract stops `modustool site` until it has its row.
+site_contract_type_rows :: proc() -> []Site_Type_Row {
+	rows := [168]Site_Type_Row {
+		// src/library/modus/contract/operation
+		{"operation", "Form", size_of(op.Form), align_of(op.Form)},
+		{"operation", "Parameter_Form", size_of(op.Parameter_Form), align_of(op.Parameter_Form)},
+		{"operation", "Operation_Form", size_of(op.Operation_Form), align_of(op.Operation_Form)},
+		{"operation", "Error_Details_Place", size_of(op.Error_Details_Place), align_of(op.Error_Details_Place)},
+		{"operation", "Time_Record", size_of(op.Time_Record), align_of(op.Time_Record)},
+		{"operation", "Handle", size_of(op.Handle), align_of(op.Handle)},
+		{"operation", "Right", size_of(op.Right), align_of(op.Right)},
+		{"operation", "Rights", size_of(op.Rights), align_of(op.Rights)},
+		{"operation", "Object_Kind", size_of(op.Object_Kind), align_of(op.Object_Kind)},
+		{"operation", "Operation", size_of(op.Operation), align_of(op.Operation)},
+		{"operation", "Module_Record", size_of(op.Module_Record), align_of(op.Module_Record)},
+		{"operation", "Module_Writer", size_of(op.Module_Writer), align_of(op.Module_Writer)},
+		{"operation", "Stop_Report", size_of(op.Stop_Report), align_of(op.Stop_Report)},
+		{"operation", "Stop_Frame", size_of(op.Stop_Frame), align_of(op.Stop_Frame)},
+		{"operation", "Module_Report", size_of(op.Module_Report), align_of(op.Module_Report)},
+		{"operation", "Budget_Amounts", size_of(op.Budget_Amounts), align_of(op.Budget_Amounts)},
+		{"operation", "Budget_Read_Kind", size_of(op.Budget_Read_Kind), align_of(op.Budget_Read_Kind)},
+		{"operation", "Memory_Pressure_Level", size_of(op.Memory_Pressure_Level), align_of(op.Memory_Pressure_Level)},
+		{"operation", "Budget_Pressure_Page", size_of(op.Budget_Pressure_Page), align_of(op.Budget_Pressure_Page)},
+		{"operation", "Budget_Page_Bounds", size_of(op.Budget_Page_Bounds), align_of(op.Budget_Page_Bounds)},
+		{"operation", "Word", size_of(op.Word), align_of(op.Word)},
+		{"operation", "Thread_Record", size_of(op.Thread_Record), align_of(op.Thread_Record)},
+		{"operation", "Fault_Record", size_of(op.Fault_Record), align_of(op.Fault_Record)},
+		{"operation", "Fault_Access_Bit", size_of(op.Fault_Access_Bit), align_of(op.Fault_Access_Bit)},
+		{"operation", "Fault_Access", size_of(op.Fault_Access), align_of(op.Fault_Access)},
+		{"operation", "Fault_Kind", size_of(op.Fault_Kind), align_of(op.Fault_Kind)},
+		{"operation", "Fault_Kinds", size_of(op.Fault_Kinds), align_of(op.Fault_Kinds)},
+		{"operation", "Fault_Class", size_of(op.Fault_Class), align_of(op.Fault_Class)},
+		{"operation", "Fault_Answer_Kind", size_of(op.Fault_Answer_Kind), align_of(op.Fault_Answer_Kind)},
+		{"operation", "Thread_Control_Command", size_of(op.Thread_Control_Command), align_of(op.Thread_Control_Command)},
+		{"operation", "Thread_Control_State_Refusal", size_of(op.Thread_Control_State_Refusal), align_of(op.Thread_Control_State_Refusal)},
+		{"operation", "Fault_Handler_Action", size_of(op.Fault_Handler_Action), align_of(op.Fault_Handler_Action)},
+		{"operation", "Extended_State_Layout", size_of(op.Extended_State_Layout), align_of(op.Extended_State_Layout)},
+		{"operation", "Thread_Registers", size_of(op.Thread_Registers), align_of(op.Thread_Registers)},
+		{"operation", "Thread_Write_Refusal", size_of(op.Thread_Write_Refusal), align_of(op.Thread_Write_Refusal)},
+		{"operation", "Thread_Schedule", size_of(op.Thread_Schedule), align_of(op.Thread_Schedule)},
+		{"operation", "Process_Schedule", size_of(op.Process_Schedule), align_of(op.Process_Schedule)},
+		{"operation", "Thread_Placement", size_of(op.Thread_Placement), align_of(op.Thread_Placement)},
+		{"operation", "Thread_Counters", size_of(op.Thread_Counters), align_of(op.Thread_Counters)},
+		{"operation", "Thread_Breakpoint_Kind", size_of(op.Thread_Breakpoint_Kind), align_of(op.Thread_Breakpoint_Kind)},
+		{"operation", "Thread_Breakpoint", size_of(op.Thread_Breakpoint), align_of(op.Thread_Breakpoint)},
+		{"operation", "Thread_Breakpoints", size_of(op.Thread_Breakpoints), align_of(op.Thread_Breakpoints)},
+		{"operation", "Guest_Registers", size_of(op.Guest_Registers), align_of(op.Guest_Registers)},
+		{"operation", "Guest_Exit_Kind", size_of(op.Guest_Exit_Kind), align_of(op.Guest_Exit_Kind)},
+		{"operation", "Guest_Mode_Load", size_of(op.Guest_Mode_Load), align_of(op.Guest_Mode_Load)},
+		{"operation", "Guest_Inject_Kind", size_of(op.Guest_Inject_Kind), align_of(op.Guest_Inject_Kind)},
+		{"operation", "Guest_Registers_Refusal", size_of(op.Guest_Registers_Refusal), align_of(op.Guest_Registers_Refusal)},
+		{"operation", "Guest_Requests", size_of(op.Guest_Requests), align_of(op.Guest_Requests)},
+		{"operation", "Memory_Flag", size_of(op.Memory_Flag), align_of(op.Memory_Flag)},
+		{"operation", "Memory_Flags", size_of(op.Memory_Flags), align_of(op.Memory_Flags)},
+		{"operation", "Page_Range", size_of(op.Page_Range), align_of(op.Page_Range)},
+		{"operation", "Address_Range", size_of(op.Address_Range), align_of(op.Address_Range)},
+		{"operation", "Commit_Flag", size_of(op.Commit_Flag), align_of(op.Commit_Flag)},
+		{"operation", "Commit_Flags", size_of(op.Commit_Flags), align_of(op.Commit_Flags)},
+		{"operation", "Map_Flag", size_of(op.Map_Flag), align_of(op.Map_Flag)},
+		{"operation", "Map_Flags", size_of(op.Map_Flags), align_of(op.Map_Flags)},
+		{"operation", "Process_Flag", size_of(op.Process_Flag), align_of(op.Process_Flag)},
+		{"operation", "Process_Flags", size_of(op.Process_Flags), align_of(op.Process_Flags)},
+		{"operation", "Process_State", size_of(op.Process_State), align_of(op.Process_State)},
+		{"operation", "Stop_Cause", size_of(op.Stop_Cause), align_of(op.Stop_Cause)},
+		{"operation", "Stop_Outcome", size_of(op.Stop_Outcome), align_of(op.Stop_Outcome)},
+		{"operation", "Device_Kind", size_of(op.Device_Kind), align_of(op.Device_Kind)},
+		{"operation", "Device_Memory_Fact", size_of(op.Device_Memory_Fact), align_of(op.Device_Memory_Fact)},
+		{"operation", "Device_Memory_Facts", size_of(op.Device_Memory_Facts), align_of(op.Device_Memory_Facts)},
+		{"operation", "Inspect_Kind", size_of(op.Inspect_Kind), align_of(op.Inspect_Kind)},
+		{"operation", "Process_Mapping_Flag", size_of(op.Process_Mapping_Flag), align_of(op.Process_Mapping_Flag)},
+		{"operation", "Process_Mapping", size_of(op.Process_Mapping), align_of(op.Process_Mapping)},
+		{"operation", "Process_Mapping_Report", size_of(op.Process_Mapping_Report), align_of(op.Process_Mapping_Report)},
+		{"operation", "Thread_Report", size_of(op.Thread_Report), align_of(op.Thread_Report)},
+		{"operation", "Thread_Table_Report", size_of(op.Thread_Table_Report), align_of(op.Thread_Table_Report)},
+		{"operation", "Page_Report", size_of(op.Page_Report), align_of(op.Page_Report)},
+		{"operation", "System_Report", size_of(op.System_Report), align_of(op.System_Report)},
+		{"operation", "Lock_Kind", size_of(op.Lock_Kind), align_of(op.Lock_Kind)},
+		{"operation", "Lock_Count", size_of(op.Lock_Count), align_of(op.Lock_Count)},
+		{"operation", "Processor_Report", size_of(op.Processor_Report), align_of(op.Processor_Report)},
+		{"operation", "Log_Level", size_of(op.Log_Level), align_of(op.Log_Level)},
+		{"operation", "Log_Head", size_of(op.Log_Head), align_of(op.Log_Head)},
+		{"operation", "Log_Record", size_of(op.Log_Record), align_of(op.Log_Record)},
+		{"operation", "Log_Record_Form", size_of(op.Log_Record_Form), align_of(op.Log_Record_Form)},
+		{"operation", "Log_Fact", size_of(op.Log_Fact), align_of(op.Log_Fact)},
+		{"operation", "Log_Fact_Call", size_of(op.Log_Fact_Call), align_of(op.Log_Fact_Call)},
+		{"operation", "Log_Fact_Part", size_of(op.Log_Fact_Part), align_of(op.Log_Fact_Part)},
+		{"operation", "Log_Fact_Join", size_of(op.Log_Fact_Join), align_of(op.Log_Fact_Join)},
+		{"operation", "Log_Fact_Join_Fault", size_of(op.Log_Fact_Join_Fault), align_of(op.Log_Fact_Join_Fault)},
+		{"operation", "Log_Record_Form_Word", size_of(op.Log_Record_Form_Word), align_of(op.Log_Record_Form_Word)},
+		{"operation", "Stop_Cause_Word", size_of(op.Stop_Cause_Word), align_of(op.Stop_Cause_Word)},
+		{"operation", "Stop_Outcome_Word", size_of(op.Stop_Outcome_Word), align_of(op.Stop_Outcome_Word)},
+		{"operation", "Object_Kind_Word", size_of(op.Object_Kind_Word), align_of(op.Object_Kind_Word)},
+		{"operation", "Mapping_Flag", size_of(op.Mapping_Flag), align_of(op.Mapping_Flag)},
+		{"operation", "Mapping_Run", size_of(op.Mapping_Run), align_of(op.Mapping_Run)},
+		{"operation", "Mapping_Report", size_of(op.Mapping_Report), align_of(op.Mapping_Report)},
+		{"operation", "Boot_Stage", size_of(op.Boot_Stage), align_of(op.Boot_Stage)},
+		{"operation", "Boot_Range", size_of(op.Boot_Range), align_of(op.Boot_Range)},
+		{"operation", "Boot_Report", size_of(op.Boot_Report), align_of(op.Boot_Report)},
+		{"operation", "Process_Report", size_of(op.Process_Report), align_of(op.Process_Report)},
+		{"operation", "Context", size_of(op.Context), align_of(op.Context)},
+		{"operation", "Seed_Strength", size_of(op.Seed_Strength), align_of(op.Seed_Strength)},
+		// src/library/modus/contract/errors
+		{"errors", "Error_Record", size_of(errors.Error_Record), align_of(errors.Error_Record)},
+		{"errors", "Kind", size_of(errors.Kind), align_of(errors.Kind)},
+		{"errors", "Unit", size_of(errors.Unit), align_of(errors.Unit)},
+		{"errors", "End", size_of(errors.End), align_of(errors.End)},
+		{"errors", "Unanswered", size_of(errors.Unanswered), align_of(errors.Unanswered)},
+		{"errors", "Error_Record_Fact_Fields", size_of(errors.Error_Record_Fact_Fields), align_of(errors.Error_Record_Fact_Fields)},
+		{"errors", "Kind_Word", size_of(errors.Kind_Word), align_of(errors.Kind_Word)},
+		{"errors", "Unit_Word", size_of(errors.Unit_Word), align_of(errors.Unit_Word)},
+		// src/library/modus/contract/fixed_addresses
+		{"fixed_addresses", "Fixed_Range", size_of(fixed_addresses.Fixed_Range), align_of(fixed_addresses.Fixed_Range)},
+		{"fixed_addresses", "Fixed_Ranges", size_of(fixed_addresses.Fixed_Ranges), align_of(fixed_addresses.Fixed_Ranges)},
+		{"fixed_addresses", "Address_Range", size_of(fixed_addresses.Address_Range), align_of(fixed_addresses.Address_Range)},
+		// src/library/modus/contract/module
+		{"module", "Load_Stage", size_of(module.Load_Stage), align_of(module.Load_Stage)},
+		{"module", "Difference", size_of(module.Difference), align_of(module.Difference)},
+		{"module", "Described", size_of(module.Described), align_of(module.Described)},
+		{"module", "Named", size_of(module.Named), align_of(module.Named)},
+		{"module", "Load_Error", size_of(module.Load_Error), align_of(module.Load_Error)},
+		{"module", "Load_Stage_Word", size_of(module.Load_Stage_Word), align_of(module.Load_Stage_Word)},
+		{"module", "Error_Word", size_of(module.Error_Word), align_of(module.Error_Word)},
+		{"module", "Difference_Word", size_of(module.Difference_Word), align_of(module.Difference_Word)},
+		{"module", "Load_Find_Fields", size_of(module.Load_Find_Fields), align_of(module.Load_Find_Fields)},
+		{"module", "Load_Read_Fields", size_of(module.Load_Read_Fields), align_of(module.Load_Read_Fields)},
+		{"module", "Load_Cycle_Fields", size_of(module.Load_Cycle_Fields), align_of(module.Load_Cycle_Fields)},
+		{"module", "Load_Check_Fields", size_of(module.Load_Check_Fields), align_of(module.Load_Check_Fields)},
+		{"module", "Load_Bind_Fields", size_of(module.Load_Bind_Fields), align_of(module.Load_Bind_Fields)},
+		{"module", "Load_Memory_Fields", size_of(module.Load_Memory_Fields), align_of(module.Load_Memory_Fields)},
+		{"module", "Load_Room_Fields", size_of(module.Load_Room_Fields), align_of(module.Load_Room_Fields)},
+		{"module", "Machine", size_of(module.Machine), align_of(module.Machine)},
+		{"module", "Header", size_of(module.Header), align_of(module.Header)},
+		{"module", "Module_Category", size_of(module.Module_Category), align_of(module.Module_Category)},
+		{"module", "Module_Processes", size_of(module.Module_Processes), align_of(module.Module_Processes)},
+		{"module", "Subject", size_of(module.Subject), align_of(module.Subject)},
+		{"module", "Subjects", size_of(module.Subjects), align_of(module.Subjects)},
+		{"module", "Table_Kind", size_of(module.Table_Kind), align_of(module.Table_Kind)},
+		{"module", "Table_Entry", size_of(module.Table_Entry), align_of(module.Table_Entry)},
+		{"module", "Segment_Flag", size_of(module.Segment_Flag), align_of(module.Segment_Flag)},
+		{"module", "Segment_Flags", size_of(module.Segment_Flags), align_of(module.Segment_Flags)},
+		{"module", "Segment", size_of(module.Segment), align_of(module.Segment)},
+		{"module", "Import", size_of(module.Import), align_of(module.Import)},
+		{"module", "Import_Slot", size_of(module.Import_Slot), align_of(module.Import_Slot)},
+		{"module", "Export", size_of(module.Export), align_of(module.Export)},
+		{"module", "Type", size_of(module.Type), align_of(module.Type)},
+		{"module", "Direction", size_of(module.Direction), align_of(module.Direction)},
+		{"module", "Table_Place", size_of(module.Table_Place), align_of(module.Table_Place)},
+		{"module", "Function", size_of(module.Function), align_of(module.Function)},
+		{"module", "Record", size_of(module.Record), align_of(module.Record)},
+		{"module", "Field", size_of(module.Field), align_of(module.Field)},
+		{"module", "Documentation", size_of(module.Documentation), align_of(module.Documentation)},
+		{"module", "Floor", size_of(module.Floor), align_of(module.Floor)},
+		{"module", "Fact", size_of(module.Fact), align_of(module.Fact)},
+		{"module", "Own_Hash_Place", size_of(module.Own_Hash_Place), align_of(module.Own_Hash_Place)},
+		{"module", "Fact_Template_Fault", size_of(module.Fact_Template_Fault), align_of(module.Fact_Template_Fault)},
+		{"module", "Record_Output_Pairing", size_of(module.Record_Output_Pairing), align_of(module.Record_Output_Pairing)},
+		{"module", "Wiring_Count", size_of(module.Wiring_Count), align_of(module.Wiring_Count)},
+		{"module", "Record_Output", size_of(module.Record_Output), align_of(module.Record_Output)},
+		{"module", "Record_Input", size_of(module.Record_Input), align_of(module.Record_Input)},
+		{"module", "Record_Stream_Fault", size_of(module.Record_Stream_Fault), align_of(module.Record_Stream_Fault)},
+		{"module", "Enum_Type", size_of(module.Enum_Type), align_of(module.Enum_Type)},
+		{"module", "Member", size_of(module.Member), align_of(module.Member)},
+		{"module", "Enum_Problem", size_of(module.Enum_Problem), align_of(module.Enum_Problem)},
+		{"module", "Member_Text", size_of(module.Member_Text), align_of(module.Member_Text)},
+		{"module", "Member_Text_Problem", size_of(module.Member_Text_Problem), align_of(module.Member_Text_Problem)},
+		{"module", "Presence", size_of(module.Presence), align_of(module.Presence)},
+		{"module", "Parameter_Need", size_of(module.Parameter_Need), align_of(module.Parameter_Need)},
+		{"module", "Parameter_Setting", size_of(module.Parameter_Setting), align_of(module.Parameter_Setting)},
+		{"module", "Parameter_Setting_Problem", size_of(module.Parameter_Setting_Problem), align_of(module.Parameter_Setting_Problem)},
+		{"module", "Fact_Render_Refusal", size_of(module.Fact_Render_Refusal), align_of(module.Fact_Render_Refusal)},
+		{"module", "Fact_Field_Text", size_of(module.Fact_Field_Text), align_of(module.Fact_Field_Text)},
+		{"module", "Error", size_of(module.Error), align_of(module.Error)},
+		{"module", "Bound_Import", size_of(module.Bound_Import), align_of(module.Bound_Import)},
+		{"module", "Replacement", size_of(module.Replacement), align_of(module.Replacement)},
+		// src/library/modus/contract/start_grant
+		{"start_grant", "Grant", size_of(start_grant.Grant), align_of(start_grant.Grant)},
+	}
+	return rt.clone_slice(rows[:])
+}
+
+// site_type_row_key gives the key of a row: "operation.Rights".
+site_type_row_key :: proc(row: Site_Type_Row) -> string {
+	return foundation.join(row.package_name, ".", row.name)
+}
+
+// A basic type of Formula that a field or a parameter of the contract uses.
+Site_Basic_Type :: struct {
+	name:      string, // As the compiler writes it.
+	slug:      string, // The part of its key and of its id: "[]u8" has no letter of its own.
+	size:      int,
+	alignment: int,
+	what:      string, // One line: what it is.
+}
+
+site_basic_types :: proc() -> []Site_Basic_Type {
+	rows := [14]Site_Basic_Type {
+		{"u8", "u8", size_of(u8), align_of(u8), "An unsigned integer of 8 bits."},
+		{"u16", "u16", size_of(u16), align_of(u16), "An unsigned integer of 16 bits, little-endian."},
+		{"u32", "u32", size_of(u32), align_of(u32), "An unsigned integer of 32 bits, little-endian."},
+		{"u64", "u64", size_of(u64), align_of(u64), "An unsigned integer of 64 bits, little-endian."},
+		{"i8", "i8", size_of(i8), align_of(i8), "A signed integer of 8 bits, in two's complement."},
+		{"i16", "i16", size_of(i16), align_of(i16), "A signed integer of 16 bits, in two's complement, little-endian."},
+		{"i32", "i32", size_of(i32), align_of(i32), "A signed integer of 32 bits, in two's complement, little-endian."},
+		{"i64", "i64", size_of(i64), align_of(i64), "A signed integer of 64 bits, in two's complement, little-endian."},
+		{"int", "int", size_of(int), align_of(int), "A signed integer of the size of an address of the target."},
+		{"bool", "bool", size_of(bool), align_of(bool), "A boolean of one byte: 0 is false, 1 is true."},
+		{"rawptr", "rawptr", size_of(rawptr), align_of(rawptr), "An address with no type."},
+		{"uintptr", "uintptr", size_of(uintptr), align_of(uintptr), "An unsigned integer of the size of an address of the target."},
+		{"string", "string", size_of(string), align_of(string), "UTF-8 bytes that the process does not own: their address, then their count."},
+		{"[]u8", "slice-of-u8", size_of([]u8), align_of([]u8), "Bytes that the process does not own: their address, then their count."},
+	}
+	return rt.clone_slice(rows[:])
+}
+
+// site_type_key_id gives the id of a type on the page of the types.
+site_type_key_id :: proc(key: string) -> string {
+	return foundation.join("type-", foundation.text_slug(key))
+}
+
+// site_type_layout gives the rows of the layout of a struct: each field at
+// its offset, and a row of padding for each run of bytes that no field
+// uses, also at its end. The fields of a raw union overlap: no padding is
+// counted between them.
+site_type_layout :: proc(fields: []Site_Type_Field, size: int) -> (rows: []Site_Type_Field, padding: int) {
+	list := rt.arr_make(Site_Type_Field)
+	position := 0
+	for field in fields {
+		if field.offset > position {
+			rt.arr_push(&list, Site_Type_Field{name = "padding", offset = position, size = field.offset - position, is_padding = true})
+			padding += field.offset - position
+		}
+		rt.arr_push(&list, field)
+		position = max(position, field.offset + field.size)
+	}
+	if size > position {
+		rt.arr_push(&list, Site_Type_Field{name = "padding", offset = position, size = size - position, is_padding = true})
+		padding += size - position
+	}
+	return rt.arr_slice(&list), padding
+}
+
+// site_type_from_decl builds a Site_Type from a parsed contract declaration and
+// its compiler-verified size and alignment.
+site_type_from_decl :: proc(env: ^Site_Type_Env, pkg: ^Site_Type_Package, parsed: Site_Parsed_Decl, row: Site_Type_Row, keys: ^collections.Hash_Map(string, string)) -> Site_Type {
+	type := Site_Type{
+		key               = site_type_row_key(row),
+		id                = site_type_key_id(site_type_row_key(row)),
+		name              = row.name,
+		package_name      = row.package_name,
+		size              = row.size,
+		alignment         = row.alignment,
+		depends_on_target = site_type_target_dependence_decl(env, pkg, parsed.decl, 0),
+		uses              = rt.arr_make(Site_Type_Use),
+	}
+	decl := parsed.decl
+	switch decl.kind {
+	case .Struct:
+		type.kind = .Struct
+		fields, _, _, ok := site_compute_struct_layout(env, pkg, decl.fields, decl.is_packed, keys, true, 0)
+		if ok {
+			type.fields, type.padding = site_type_layout(fields, row.size)
+		}
+	case .Enum:
+		type.kind = .Enum
+		backing := decl.backing_text != "" ? decl.backing_text : "int"
+		type.base_text, type.base_key = site_resolve_type_display_and_key(env, pkg, backing, keys, 0)
+		members := rt.arr_make(Site_Type_Member)
+		next_val: i64 = 0
+		for m in decl.members {
+			val := m.value
+			if m.has_value && m.value_expr != "" {
+				if evaluated, eok := site_eval_const_expr(env, pkg, m.value_expr, 0); eok {
+					val = evaluated
+				}
+			} else if !m.has_value {
+				val = next_val
+			}
+			rt.arr_push(&members, Site_Type_Member{name = m.name, value = val})
+			next_val = val + 1
+		}
+		type.members = rt.arr_slice(&members)
+	case .Bit_Set:
+		type.kind = .Bit_Set
+		elem_disp, elem_key := site_resolve_type_display_and_key(env, pkg, decl.elem_text, keys, 0)
+		type.element_text = elem_disp
+		type.element_key = elem_key
+		if decl.backing_text != "" {
+			type.base_text, type.base_key = site_resolve_type_display_and_key(env, pkg, decl.backing_text, keys, 0)
+		}
+		type.alias_of = site_normalize_bit_set_text(elem_disp, type.base_text)
+		members := rt.arr_make(Site_Type_Member)
+		if pkg != nil {
+			if enum_parsed, found := rt.map_str_get(&pkg.decls, decl.elem_text); found && enum_parsed.decl.kind == .Enum {
+				for m in enum_parsed.decl.members {
+					rt.arr_push(&members, Site_Type_Member{name = m.name, value = m.value})
+				}
+			}
+		}
+		type.members = rt.arr_slice(&members)
+	case .Union:
+		type.kind = .Union
+		variants := rt.arr_make(string)
+		for part in decl.variants {
+			vdisp, _ := site_resolve_type_display_and_key(env, pkg, part, keys, 0)
+			rt.arr_push(&variants, vdisp)
+		}
+		type.variants = rt.arr_slice(&variants)
+	case .Array_Type:
+		type.kind = .Array
+		arr_disp, _ := site_resolve_type_display_and_key(env, pkg, decl.type_text, keys, 0)
+		type.alias_of = arr_disp
+		type.base_text, type.base_key = site_resolve_type_display_and_key(env, pkg, decl.elem_text, keys, 0)
+	case .Distinct:
+		type.kind = .Distinct
+		type.base_text, type.base_key = site_resolve_type_display_and_key(env, pkg, decl.type_text, keys, 0)
+	case .Type_Alias, .Constant, .Unknown, .Proc, .Variable:
+		type.kind = .Basic
+	}
+	return type
+}
+
+// site_type_declarations_read reads the declarations of types of a package
+// folder with the Formula parser: each declaration "Name :: struct",
+// "enum", "bit_set", "union", "distinct", or an array type. The test files
+// are not a part of the contract.
+site_type_declarations_read :: proc(folder: string) -> (declarations: []Site_Type_Declaration, ok: bool) {
+	package_name := folder[rt.str_last_index_byte(folder, '/') + 1:]
+	paths := foundation.source_files_in_folder(folder) or_return
+	list := rt.arr_make(Site_Type_Declaration)
+	for path in paths {
+		if rt.str_has_suffix(path, "_test.odin") || rt.str_has_suffix(path, "_test.fm") {
+			continue
+		}
+		source := foundation.read_text_file(path) or_return
+		parsed := rt.fm_parse_file(source)
+		for decl in parsed.decls {
+			is_type := false
+			switch decl.kind {
+			case .Struct, .Enum, .Bit_Set, .Union, .Distinct, .Array_Type, .Type_Alias:
+				is_type = true
+			case .Unknown, .Proc, .Constant, .Variable:
+			}
+			if !is_type {
+				continue
+			}
+			description := build.markdown_of(decl.doc_comment)
+			if description == "" {
+				description = build.markdown_of(site_decl_trailing_comment(source, decl.end_offset))
+			}
+			rt.arr_push(&list, Site_Type_Declaration{
+				package_name = package_name,
+				name         = decl.name,
+				file         = path,
+				line         = decl.line,
+				description  = description,
+				declaration  = decl.source_text,
+			})
+		}
+	}
+	return rt.arr_slice(&list), true
+}
+
+// site_types_problems gives the faults of the table of the types: each
+// declaration of a type of the documented packages has a row of
+// site_contract_type_rows, each row names a declaration, no row is there
+// twice, and each row has valid size information.
+site_types_problems :: proc(declarations: []Site_Type_Declaration, type_rows: []Site_Type_Row) -> []string {
+	problems := rt.arr_make(string)
+	rows := rt.map_str_make(bool)
+	row_keys := rt.arr_make(string)
+	for row in type_rows {
+		key := site_type_row_key(row)
+		if row.alignment <= 0 {
+			rt.arr_push(&problems, foundation.join("the row ", key, " of the table of the types (", SITE_TYPES_FILE, ", site_contract_type_rows) has no type information"))
+			continue
+		}
+		if rt.map_str_has(&rows, key) {
+			rt.arr_push(&problems, foundation.join("the type ", key, " has two rows in the table of the types (", SITE_TYPES_FILE, ", site_contract_type_rows)"))
+		} else {
+			rt.arr_push(&row_keys, key)
+		}
+		rt.map_str_set(&rows, key, true)
+	}
+	declared := rt.map_str_make(bool)
+	for declaration in declarations {
+		key := foundation.join(declaration.package_name, ".", declaration.name)
+		rt.map_str_set(&declared, key, true)
+		if !rt.map_str_has(&rows, key) {
+			rt.arr_push(&problems, foundation.join(declaration.file, ", line ", rt.fmt_int(declaration.line), ": the type ", key, " has no row in the table of the types (", SITE_TYPES_FILE, ", site_contract_type_rows)"))
+		}
+	}
+	packages := SITE_TYPE_PACKAGES
+	pkg_list := rt.str_join(packages[:], ", ")
+	for key in rt.arr_slice(&row_keys) {
+		if !rt.map_str_has(&declared, key) {
+			rt.arr_push(&problems, foundation.join("the row ", key, " of the table of the types (", SITE_TYPES_FILE, ", site_contract_type_rows) names no declaration of the packages [", pkg_list, "]"))
+		}
+	}
+	return rt.arr_slice(&problems)
+}
+
+// site_type_keys_make gives the key of each type that has a card: the basic
+// types, then each row of the contract (and the canonical bit_set form of
+// each bit_set alias), so that a field finds the card of its type.
+site_type_keys_make :: proc(env: ^Site_Type_Env, basics: []Site_Basic_Type, type_rows: []Site_Type_Row) -> collections.Hash_Map(string, string) {
+	keys := rt.map_str_make(string)
+	for basic in basics {
+		rt.map_str_set(&keys, basic.name, foundation.join("basic.", basic.slug))
+	}
+	for row in type_rows {
+		key := site_type_row_key(row)
+		if !rt.map_str_has(&keys, key) {
+			rt.map_str_set(&keys, key, key)
+		}
+		folder := foundation.join(foundation.SOURCE_FOLDER_CONTRACT, "/", row.package_name)
+		if pkg, loaded := site_type_env_load_folder(env, folder); loaded {
+			if parsed, found := rt.map_str_get(&pkg.decls, row.name); found && parsed.decl.kind == .Bit_Set {
+				canonical := site_normalize_bit_set_text(foundation.join(row.package_name, ".", parsed.decl.elem_text), parsed.decl.backing_text)
+				if !rt.map_str_has(&keys, canonical) {
+					rt.map_str_set(&keys, canonical, key)
+				}
+			}
+		}
+	}
+	return keys
+}
+
+// site_type_add adds a type to the types of the site.
+site_type_add :: proc(site: ^Site, type: Site_Type) {
+	idx := site.types.count
+	rt.arr_push(&site.types, type)
+	rt.map_str_set(&site.type_keys, type.key, idx)
+	rt.map_str_set(&site.type_ids, type.id, idx)
+}
+
+// site_type_use_add records that a place names a type, once.
+site_type_use_add :: proc(site: ^Site, key, text, page: string) {
+	index, found := site_type_index(site, key)
+	if !found {
+		return
+	}
+	types := rt.arr_slice(&site.types)
+	for use in rt.arr_slice(&types[index].uses) {
+		if use.page == page && use.text == text {
+			return
+		}
+	}
+	rt.arr_push(&types[index].uses, Site_Type_Use{text = text, page = page})
+}
+
+// site_module_record_key gives the key of a record that the exports of a
+// module use.
+site_module_record_key :: proc(module_name, record_name: string) -> string {
+	return foundation.join("record.", module_name, ".", record_name)
+}
+
+// site_module_type_name gives the exact name of a module.Type member.
+site_module_type_name :: proc(form: module.Type) -> string {
+	switch form {
+	case .None:
+		return "None"
+	case .Integer:
+		return "Integer"
+	case .Text:
+		return "Text"
+	case .Record:
+		return "Record"
+	case .Handle:
+		return "Handle"
+	case .Table:
+		return "Table"
+	case .Bytes:
+		return "Bytes"
+	case .Enum:
+		return "Enum"
+	case .Enum_Set:
+		return "Enum_Set"
+	}
+	return "?"
+}
+
+// site_wire_form_key gives the key of a wire form.
+site_wire_form_key :: proc(form: module.Type) -> string {
+	return foundation.join("wire.", site_module_type_name(form))
+}
+
+// site_types_read makes the types of the site: the basic types, each type
+// of the contract packages with its declaration, the wire forms of the
+// module contract and the records of each module; then where each one is
+// named. A declaration with no row, or a row with no declaration, stops
+// the command.
+site_types_read :: proc(site: ^Site) -> bool {
+	site.types = rt.arr_make(Site_Type)
+	site.type_keys = rt.map_str_make(int)
+	site.type_ids = rt.map_str_make(int)
+
+	env := site_type_env_make()
+	basics := site_basic_types()
+	type_rows := site_contract_type_rows()
+	keys := site_type_keys_make(&env, basics, type_rows)
+
+	declarations := rt.arr_make(Site_Type_Declaration)
+	packages := SITE_TYPE_PACKAGES
+	for folder in packages {
+		found := site_type_declarations_read(folder) or_return
+		rt.arr_push_slice(&declarations, found)
+	}
+	decls_slice := rt.arr_slice(&declarations)
+	if problems := site_types_problems(decls_slice, type_rows); len(problems) > 0 {
+		for problem in problems {
+			rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
+		}
+		return false
+	}
+	by_key := rt.map_str_make(Site_Type_Declaration)
+	for declaration in decls_slice {
+		rt.map_str_set(&by_key, foundation.join(declaration.package_name, ".", declaration.name), declaration)
+	}
+
+	for basic in basics {
+		key := foundation.join("basic.", basic.slug)
+		dep := site_type_target_dependence_text(&env, nil, basic.name, 0)
+		type := Site_Type{
+			key               = key,
+			id                = site_type_key_id(key),
+			name              = basic.name,
+			kind              = .Basic,
+			size              = basic.size,
+			alignment         = basic.alignment,
+			depends_on_target = dep,
+			description       = basic.what,
+			uses              = rt.arr_make(Site_Type_Use),
+		}
+		site_type_add(site, type)
+	}
+	for row in type_rows {
+		folder := foundation.join(foundation.SOURCE_FOLDER_CONTRACT, "/", row.package_name)
+		pkg, _ := site_type_env_load_folder(&env, folder)
+		parsed := Site_Parsed_Decl{}
+		if pkg != nil {
+			if found_decl, has_decl := rt.map_str_get(&pkg.decls, row.name); has_decl {
+				parsed = found_decl
+			}
+		}
+		type := site_type_from_decl(&env, pkg, parsed, row, &keys)
+		declaration, _ := rt.map_str_get(&by_key, type.key)
+		type.description = declaration.description
+		type.declaration = declaration.declaration
+		type.source = declaration.file
+		type.line = declaration.line
+		site_type_add(site, type)
+	}
+
+	// The wire forms: the members of module.Type that the compiler knows,
+	// with the comment of each member in the source of the contract.
+	format_file :: foundation.SOURCE_FOLDER_CONTRACT + "/module/format.fm"
+	format_text := foundation.read_text_file(format_file) or_return
+	members, problem := foundation.enumeration_read(format_text, format_file, "Type")
+	if problem != "" {
+		rt.err_str(foundation.join("modustool: site: ", problem, "\n"))
+		return false
+	}
+	for form in module.Type {
+		if form == .None {
+			continue
+		}
+		key := site_wire_form_key(form)
+		type := Site_Type{
+			key       = key,
+			id        = site_type_key_id(key),
+			name      = site_module_type_name(form),
+			kind      = .Wire_Form,
+			size      = -1,
+			alignment = -1,
+			source    = format_file,
+			uses      = rt.arr_make(Site_Type_Use),
+		}
+		for member in members {
+			if member.name == type.name {
+				type.description = member.comment
+				type.line = member.line
+			}
+		}
+		// The types of the module contract that the text of the form names:
+		// what the register of a parameter points to.
+		named := rt.arr_make(string)
+		for row in type_rows {
+			if row.package_name != "module" {
+				continue
+			}
+			for index in 0 ..< len(type.description) {
+				if site_whole_word_at(type.description, index, row.name) {
+					rt.arr_push(&named, site_type_row_key(row))
+					break
+				}
+			}
+		}
+		type.names = rt.arr_slice(&named)
+		site_type_add(site, type)
+	}
+
+	// The records of the modules, as the build describes them: the size and
+	// the offsets of the description, the size of each field from its type.
+	for item in site.reference.modules {
+		for record in item.description.records {
+			key := site_module_record_key(item.build.name, record.name)
+			if rt.map_str_has(&site.type_keys, key) {
+				continue
+			}
+			type := Site_Type{
+				key          = key,
+				id           = site_type_key_id(key),
+				name         = record.name,
+				package_name = item.build.name,
+				kind         = .Module_Record,
+				size         = int(record.size),
+				alignment    = 1,
+				uses         = rt.arr_make(Site_Type_Use),
+			}
+			fields := rt.arr_make(Site_Type_Field)
+			for field in record.fields {
+				size, alignment := site_record_field_size(field)
+				type.alignment = max(type.alignment, alignment)
+				text := site_record_field_type_text(field, size)
+				rt.arr_push(&fields, Site_Type_Field{
+					name      = field.name,
+					type_text = text,
+					type_key  = site_wire_form_key(field.type),
+					offset    = int(field.offset),
+					size      = size,
+				})
+			}
+			type.fields, type.padding = site_type_layout(rt.arr_slice(&fields), type.size)
+			site_type_add(site, type)
+		}
+	}
+
+	site_type_uses_make(site)
+	return true
+}
+
+// site_record_field_size gives the size and the alignment of a field of a
+// record of a module (src/library/modus/contract/module, Field): an Integer of its size, 8
+// when the detail is 0; a Handle of the size of a handle; a Text of its
+// detail bytes, which hold no number.
+site_record_field_size :: proc(field: build.Field_Description) -> (size: int, alignment: int) {
+	switch field.type {
+	case .Integer:
+		size = field.detail == 0 ? 8 : int(field.detail)
+		return size, size
+	case .Handle:
+		return size_of(op.Handle), align_of(op.Handle)
+	case .Text, .Bytes:
+		return int(field.detail), 1
+	case .None, .Record, .Table, .Enum, .Enum_Set:
+	}
+	return 0, 1
+}
+
+// site_record_field_type_text gives the type of a field of a record of a
+// module on the page of the types, with its field kind: "u32" for a plain
+// Integer, "hexadecimal u32", the name of the contract enum of a status
+// ("Log_Level"), "Text(16)", "Module_Name(32)", "Hash(32)". size is the
+// size of the field in bytes.
+site_record_field_type_text :: proc(field: build.Field_Description, size: int) -> string {
+	switch field.kind {
+	case .Hexadecimal:
+		return foundation.join("hexadecimal u", rt.fmt_int(size * 8))
+	case .Status:
+		return value_kinds.CONTRACT_ENUM_TYPES[field.contract_enum].name
+	case .Module_Name:
+		return foundation.join("Module_Name(", rt.fmt_u64(u64(field.detail)), ")")
+	case .Hash:
+		return foundation.join("Hash(", rt.fmt_u64(u64(field.detail)), ")")
+	case .Fact_Values:
+		return foundation.join("Fact_Values(", rt.fmt_u64(u64(field.detail)), ")")
+	case .Log_Body:
+		return foundation.join("Log_Body(", rt.fmt_u64(u64(field.detail)), ")")
+	case .Hexadecimal_Sixteen_Digits:
+		return "hexadecimal of 16 digits"
+	case .Hash_Head:
+		return foundation.join("Hash_Head(", rt.fmt_u64(u64(field.detail)), ")")
+	case .Hundredths:
+		return foundation.join("hundredths ", field.unsigned ? "u" : "i", rt.fmt_int(size * 8))
+	case .Nanoseconds_As_Microseconds:
+		return foundation.join("nanoseconds as microseconds u", rt.fmt_int(size * 8))
+	case .Tenths:
+		return foundation.join("tenths ", field.unsigned ? "u" : "i", rt.fmt_int(size * 8))
+	case .Hexadecimal_No_Leading_Zero:
+		return "hexadecimal with no leading zero"
+	case .Time_Of_Day:
+		return foundation.join("time of day u", rt.fmt_int(size * 8))
+	case .Text_View:
+		return "Text_View"
+	case .Plain:
+	}
+	switch field.type {
+	case .Integer:
+		return foundation.join(field.unsigned ? "u" : "i", rt.fmt_int(size * 8))
+	case .Text:
+		return foundation.join("Text(", rt.fmt_u64(u64(field.detail)), ")")
+	case .None, .Record, .Handle, .Table, .Bytes, .Enum, .Enum_Set:
+	}
+	return site_module_type_name(field.type)
+}
+
+// site_type_uses_make records where each type is named: the types whose
+// fields, base or element it is, the kernel operations whose words name
+// it, the exports that take or give it, and the commands of the console.
+site_type_uses_make :: proc(site: ^Site) {
+	types_page := site_page_file(SITE_TYPES_FOLDER)
+	types_slice := rt.arr_slice(&site.types)
+	for index in 0 ..< len(types_slice) {
+		type := types_slice[index]
+		page := foundation.join(types_page, "#", type.id)
+		for field in type.fields {
+			if field.type_key != "" {
+				site_type_use_add(site, field.type_key, type.name, page)
+			}
+		}
+		if type.base_key != "" {
+			site_type_use_add(site, type.base_key, type.name, page)
+		}
+		if type.element_key != "" {
+			site_type_use_add(site, type.element_key, type.name, page)
+		}
+	}
+	operations_page := site_page_file(SITE_OPERATIONS_FOLDER)
+	for operation in site.reference.operations {
+		if operation.member.number == 0 {
+			continue
+		}
+		page := foundation.join(operations_page, "#operation-", foundation.text_slug(operation.member.name))
+		texts := [2]string{operation.parameters, operation.result}
+		for text in texts {
+			for word in site_identifiers_of(text) {
+				site_type_use_add(site, foundation.join("operation.", word), operation.member.name, page)
+			}
+		}
+	}
+	for item in site.reference.modules {
+		page := foundation.join(item.page, "#exports")
+		for export in item.description.exports {
+			forms := rt.arr_make(module.Type)
+			details := rt.arr_make(u32)
+			rt.arr_push_slice(&forms, export.parameters)
+			for type_index in 0 ..< len(export.parameters) {
+				rt.arr_push(&details, type_index < len(export.details) ? export.details[type_index] : 0)
+			}
+			rt.arr_push(&forms, export.result)
+			rt.arr_push(&details, export.result_detail)
+			forms_slice := rt.arr_slice(&forms)
+			details_slice := rt.arr_slice(&details)
+			for form, form_index in forms_slice {
+				if form == .None {
+					continue
+				}
+				site_type_use_add(site, site_wire_form_key(form), item.build.name, page)
+				detail := details_slice[form_index]
+				if (form == .Record || form == .Table) && detail >= 1 && int(detail) <= len(item.description.records) {
+					site_type_use_add(site, site_module_record_key(item.build.name, item.description.records[detail - 1].name), item.build.name, page)
+				}
+			}
+			if export.error_record >= 1 && int(export.error_record) <= len(item.description.records) {
+				site_type_use_add(site, site_module_record_key(item.build.name, item.description.records[export.error_record - 1].name), item.build.name, page)
+			}
+		}
+	}
+	console_page := site_page_file(SITE_CONSOLE_FOLDER)
+	for command in site.reference.console_commands {
+		page := foundation.join(console_page, "#command-", foundation.text_slug(command.name))
+		for name in command.parameters {
+			site_type_use_add(site, foundation.join("wire.", name), command.name, page)
+		}
+		site_type_use_add(site, foundation.join("wire.", command.result), command.name, page)
+	}
+}
+
+// site_identifiers_of gives each identifier of a text, in its order.
+site_identifiers_of :: proc(text: string) -> []string {
+	list := rt.arr_make(string)
+	index := 0
+	for index < len(text) {
+		if !foundation.is_word_byte(text[index]) {
+			index += 1
+			continue
+		}
+		end := index
+		for end < len(text) && foundation.is_word_byte(text[end]) {
+			end += 1
+		}
+		rt.arr_push(&list, text[index:end])
+		index = end
+	}
+	return rt.arr_slice(&list)
+}
+
+// site_type_reference writes a type where a page shows it: a button that
+// opens the card of the type, a popover that the page holds once at the end
+// of its text. The popover is in the top layer, so the box of a table that
+// scrolls does not cut it, and it opens with a click, a tap or the keyboard
+// with no script. A screen reader reads the first line of the card with the
+// button. marked: the reference has the look of a value of the kind Type
+// (a fact, a prose cell); a reference inside a signature or a cell of a
+// column of types takes the look of its place. A text that names no type of
+// the site is written as text.
+site_type_reference :: proc(site: ^Site, b: ^strings.String_Builder, key, text: string, marked: bool) {
+	index, found := site_type_index(site, key)
+	if !found {
+		// A type with no card: its name as a value of the kind Type, with no
+		// reference. The command prints the count.
+		site.type_names_without_card += 1
+		site_value(b, .Type, text, false)
+		return
+	}
+	id := rt.arr_slice(&site.types)[index].id
+	class: string = marked ? "type-reference value value-type" : "type-reference"
+	rt.sb_write(b, "<button type=\"button\" class=\"")
+	rt.sb_write(b, class)
+	rt.sb_write(b, "\" popovertarget=\"")
+	rt.sb_write(b, SITE_TYPE_CARD_PREFIX)
+	rt.sb_write(b, id)
+	rt.sb_write(b, "\" popovertargetaction=\"show\" aria-describedby=\"")
+	rt.sb_write(b, SITE_TYPE_CARD_PREFIX)
+	rt.sb_write(b, id)
+	rt.sb_write(b, SITE_TYPE_CARD_SUMMARY_SUFFIX)
+	rt.sb_write(b, "\">")
+	foundation.html_escape(b, text)
+	rt.sb_write(b, "</button>")
+}
+
+// site_type_index gives the place of a type in the types of the site by its
+// key, or false: also when the site has no types, or when the place is not
+// one of its types.
+site_type_index :: proc(site: ^Site, key: string) -> (index: int, found: bool) {
+	if site == nil || key == "" || site.types.count == 0 {
+		return 0, false
+	}
+	index, found = rt.map_str_get(&site.type_keys, key)
+	if !found || index < 0 || index >= site.types.count {
+		return 0, false
+	}
+	return index, true
+}
+
+// site_type_reference_html gives the markup of a reference.
+site_type_reference_html :: proc(site: ^Site, key, text: string, marked: bool) -> string {
+	b := rt.sb_make()
+	site_type_reference(site, &b, key, text, marked)
+	return rt.sb_str(&b)
+}
+
+// site_text_with_type_references writes a text with each identifier that
+// names a type of a package as a reference: the words of the comment of a
+// kernel operation, which are its only form of the parameters.
+site_text_with_type_references :: proc(site: ^Site, b: ^strings.String_Builder, text, package_name: string) {
+	index := 0
+	for index < len(text) {
+		if !foundation.is_word_byte(text[index]) {
+			foundation.html_escape(b, text[index:index + 1])
+			index += 1
+			continue
+		}
+		end := index
+		for end < len(text) && foundation.is_word_byte(text[end]) {
+			end += 1
+		}
+		// A word of the comment that names no type is a word, not a type
+		// with no card.
+		word := text[index:end]
+		key := foundation.join(package_name, ".", word)
+		if _, is_type := site_type_index(site, key); is_type {
+			site_type_reference(site, b, key, word, false)
+		} else {
+			foundation.html_escape(b, word)
+		}
+		index = end
+	}
+}
+
+// site_type_summary gives the first line of the card of a type: its kind,
+// its size and its alignment, then the first sentence of its description.
+site_type_summary :: proc(site: ^Site, type: Site_Type) -> string {
+	b := rt.sb_make()
+	switch type.kind {
+	case .Wire_Form:
+		rt.sb_write(&b, "A wire form of the module contract: one word of a call.")
+	case .Module_Record:
+		rt.sb_write(&b, "A record of the module ")
+		rt.sb_write(&b, type.package_name)
+		rt.sb_write(&b, ": ")
+		rt.sb_write_int(&b, type.size)
+		rt.sb_write(&b, " bytes, aligned on ")
+		rt.sb_write_int(&b, type.alignment)
+		rt.sb_write(&b, " bytes, ")
+		rt.sb_write_int(&b, type.padding)
+		rt.sb_write(&b, " bytes of padding.")
+	case .Struct:
+		rt.sb_write(&b, "A struct of the package ")
+		rt.sb_write(&b, type.package_name)
+		rt.sb_write(&b, ": ")
+		rt.sb_write_int(&b, type.size)
+		rt.sb_write(&b, " bytes, aligned on ")
+		rt.sb_write_int(&b, type.alignment)
+		rt.sb_write(&b, " bytes, ")
+		rt.sb_write_int(&b, type.padding)
+		rt.sb_write(&b, " bytes of padding.")
+	case .Enum:
+		rt.sb_write(&b, "An enum of the package ")
+		rt.sb_write(&b, type.package_name)
+		rt.sb_write(&b, " on ")
+		rt.sb_write(&b, type.base_text)
+		rt.sb_write(&b, ": ")
+		rt.sb_write_int(&b, type.size)
+		rt.sb_write(&b, " bytes, ")
+		rt.sb_write_int(&b, len(type.members))
+		rt.sb_write(&b, " members.")
+	case .Bit_Set:
+		rt.sb_write(&b, "A bit set of the package ")
+		rt.sb_write(&b, type.package_name)
+		rt.sb_write(&b, " of ")
+		rt.sb_write(&b, type.element_text)
+		rt.sb_write(&b, ": ")
+		rt.sb_write_int(&b, type.size)
+		rt.sb_write(&b, " bytes, ")
+		rt.sb_write_int(&b, len(type.members))
+		rt.sb_write(&b, " bits.")
+	case .Distinct:
+		rt.sb_write(&b, "A distinct type of the package ")
+		rt.sb_write(&b, type.package_name)
+		rt.sb_write(&b, " on ")
+		rt.sb_write(&b, type.base_text)
+		rt.sb_write(&b, ": ")
+		rt.sb_write_int(&b, type.size)
+		rt.sb_write(&b, " bytes, aligned on ")
+		rt.sb_write_int(&b, type.alignment)
+		rt.sb_write(&b, " bytes.")
+	case .Union:
+		rt.sb_write(&b, "A union of the package ")
+		rt.sb_write(&b, type.package_name)
+		rt.sb_write(&b, ": ")
+		rt.sb_write_int(&b, type.size)
+		rt.sb_write(&b, " bytes, aligned on ")
+		rt.sb_write_int(&b, type.alignment)
+		rt.sb_write(&b, " bytes.")
+	case .Array:
+		rt.sb_write(&b, "An array of the package ")
+		rt.sb_write(&b, type.package_name)
+		rt.sb_write(&b, ": ")
+		rt.sb_write_int(&b, type.size)
+		rt.sb_write(&b, " bytes, aligned on ")
+		rt.sb_write_int(&b, type.alignment)
+		rt.sb_write(&b, " bytes.")
+	case .Basic:
+		rt.sb_write(&b, "A basic type: ")
+		rt.sb_write_int(&b, type.size)
+		rt.sb_write(&b, " bytes, aligned on ")
+		rt.sb_write_int(&b, type.alignment)
+		rt.sb_write(&b, " bytes.")
+	}
+	if type.alias_of != "" {
+		rt.sb_write(&b, " An alias of ")
+		rt.sb_write(&b, type.alias_of)
+		rt.sb_write_byte(&b, '.')
+	}
+	if first := site_source_comment_plain(site, build.markdown_first_sentence(type.description)); first != "" {
+		rt.sb_write_byte(&b, ' ')
+		rt.sb_write(&b, first)
+		rt.sb_write_byte(&b, '.')
+	}
+	return rt.sb_str(&b)
+}
+
+// site_type_card_write writes the card of a type that a page shows: its
+// name as a link to the page of the types, its first line, its first
+// fields or members, and the size that follows the target.
+site_type_card_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, type: Site_Type) {
+	rt.sb_write(b, "<div class=\"type-card\" id=\"")
+	rt.sb_write(b, SITE_TYPE_CARD_PREFIX)
+	rt.sb_write(b, type.id)
+	rt.sb_write(b, "\" popover>\n<p class=\"type-card-title\"><a href=\"")
+	foundation.html_escape(b, site_page_link(site, from_page, foundation.join(site_page_file(SITE_TYPES_FOLDER), "#", type.id)))
+	rt.sb_write(b, "\"><code>")
+	foundation.html_escape(b, type.name)
+	rt.sb_write(b, "</code></a> <span class=\"type-card-kind\">")
+	rt.sb_write(b, site_type_kind_names[type.kind])
+	rt.sb_write(b, "</span></p>\n<p class=\"type-card-summary\" id=\"")
+	rt.sb_write(b, SITE_TYPE_CARD_PREFIX)
+	rt.sb_write(b, type.id)
+	rt.sb_write(b, SITE_TYPE_CARD_SUMMARY_SUFFIX)
+	rt.sb_write(b, "\">")
+	foundation.html_escape(b, site_type_summary(site, type))
+	rt.sb_write(b, "</p>\n")
+	shown, total := 0, 0
+	if len(type.fields) > 0 {
+		rt.sb_write(b, "<ul class=\"type-card-rows\">\n")
+		for field in type.fields {
+			if !field.is_padding {
+				total += 1
+			}
+			if shown >= SITE_TYPE_CARD_ROWS {
+				continue
+			}
+			if field.is_padding {
+				rt.sb_write(b, "<li class=\"padding\"><span>padding</span><span></span><span>")
+				rt.sb_write_int(b, field.offset)
+				rt.sb_write(b, "</span><span>")
+				rt.sb_write_int(b, field.size)
+				rt.sb_write(b, " bytes</span></li>\n")
+				continue
+			}
+			shown += 1
+			rt.sb_write(b, "<li><code>")
+			foundation.html_escape(b, field.name)
+			rt.sb_write(b, "</code><code>")
+			foundation.html_escape(b, field.type_text)
+			rt.sb_write(b, "</code><span>")
+			rt.sb_write_int(b, field.offset)
+			rt.sb_write(b, "</span><span>")
+			rt.sb_write_int(b, field.size)
+			rt.sb_write(b, " bytes</span></li>\n")
+		}
+		rt.sb_write(b, "</ul>\n")
+	} else if len(type.members) > 0 {
+		total = len(type.members)
+		rt.sb_write(b, "<ul class=\"type-card-rows\">\n")
+		for member in type.members[:min(len(type.members), SITE_TYPE_CARD_ROWS)] {
+			rt.sb_write(b, "<li><code>")
+			foundation.html_escape(b, member.name)
+			if type.kind == .Bit_Set {
+				rt.sb_write(b, "</code><span>bit ")
+				rt.sb_write_i64(b, member.value)
+				rt.sb_write(b, "</span></li>\n")
+			} else {
+				rt.sb_write(b, "</code><span>")
+				rt.sb_write_i64(b, member.value)
+				rt.sb_write(b, "</span></li>\n")
+			}
+			shown += 1
+		}
+		rt.sb_write(b, "</ul>\n")
+	}
+	if total > shown {
+		rt.sb_write(b, "<p class=\"type-card-more\">and ")
+		rt.sb_write_int(b, total - shown)
+		rt.sb_write(b, " more</p>\n")
+	}
+	if type.depends_on_target != "" {
+		rt.sb_write(b, "<p class=\"type-card-target\">Holds <code>")
+		foundation.html_escape(b, type.depends_on_target)
+		rt.sb_write(b, "</code>: its size follows the size of an address of the target.</p>\n")
+	}
+	rt.sb_write(b, "</div>\n")
+}
+
+// site_type_cards_html gives the cards of the types that the text of a page
+// names: one for each type, in the order of the first reference to it, at
+// the end of the text. With no support of popover in the browser, the
+// cards are a list at the end of the text, and each one is still read.
+site_type_cards_html :: proc(site: ^Site, from_page, body: string) -> string {
+	if site == nil || site.types.count == 0 {
+		return ""
+	}
+	seen := rt.map_str_make(bool)
+	b := rt.sb_make()
+	types_slice := rt.arr_slice(&site.types)
+	for target in site_attribute_values(body, "popovertarget=\"") {
+		if !rt.str_has_prefix(target, SITE_TYPE_CARD_PREFIX) || rt.map_str_has(&seen, target) {
+			continue
+		}
+		rt.map_str_set(&seen, target, true)
+		index, found := rt.map_str_get(&site.type_ids, target[len(SITE_TYPE_CARD_PREFIX):])
+		if !found || index < 0 || index >= len(types_slice) {
+			continue // The check of the page names it.
+		}
+		if rt.sb_len(&b) == 0 {
+			rt.sb_write(&b, "<div class=\"type-cards\">\n")
+		}
+		site_type_card_write(site, &b, from_page, types_slice[index])
+	}
+	if rt.sb_len(&b) > 0 {
+		rt.sb_write(&b, "</div>\n")
+	}
+	return rt.sb_str(&b)
+}
+
+// site_type_cards_problem gives the fault of the cards of a written page,
+// or "": each popovertarget, each card of a declaration and each
+// aria-describedby names an id of the page, and no two cards have one id.
+site_type_cards_problem :: proc(html: string, page_ids: ^collections.Hash_Map(string, bool)) -> string {
+	attributes := [3]string{"popovertarget", "data-declaration-card", "aria-describedby"}
+	for attribute in attributes {
+		for value in site_attribute_values(html, foundation.join(attribute, "=\"")) {
+			if !rt.map_str_has(page_ids, value) {
+				return rt.fmt2("the attribute {} names \"{}\", which is not an id of the page", format.value(attribute), format.value(value))
+			}
+		}
+	}
+	cards := rt.map_str_make(bool)
+	for id in site_attribute_values(html, "id=\"") {
+		if !rt.str_has_prefix(id, SITE_TYPE_CARD_PREFIX) && !rt.str_has_prefix(id, SITE_DECLARATION_CARD_PREFIX) {
+			continue
+		}
+		if rt.map_str_has(&cards, id) {
+			return rt.fmt1("two elements have the id \"{}\"; a page has one card for each type and each declaration", format.value(id))
+		}
+		rt.map_str_set(&cards, id, true)
+	}
+	return ""
+}
+
+// site_type_size_text gives a count of bytes.
+site_type_size_text :: proc(bytes: int) -> string {
+	return bytes == 1 ? "1 byte" : foundation.join(rt.fmt_int(bytes), " bytes")
+}
+
+// site_type_hexadecimal gives a value of an enum in hexadecimal, as the
+// bytes of its base hold it: a negative value in two's complement.
+site_type_hexadecimal :: proc(value: i64, size: int) -> string {
+	bits := u64(value)
+	if size > 0 && size < 8 {
+		bits &= (u64(1) << u64(size * 8)) - 1
+	}
+	return foundation.join("0x", rt.fmt_hex(bits, true, 1))
+}
+
+// site_type_symbol_write writes one type on the page of the types, as a
+// documented symbol: its declaration, its description, its facts, and the
+// table of its fields, members or bits.
+site_type_symbol_write :: proc(site: ^Site, b: ^strings.String_Builder, type: Site_Type) {
+	page := site_page_file(SITE_TYPES_FOLDER)
+	facts := rt.arr_make(Site_Symbol_Fact)
+	rt.arr_push(&facts, Site_Symbol_Fact{label = "Kind", html = site_text_html(site_type_kind_names[type.kind])})
+	if type.alias_of != "" {
+		rt.arr_push(&facts, Site_Symbol_Fact{label = "An alias of", kind = .Type, html = site_value_html(.Type, type.alias_of)})
+	}
+	if type.package_name != "" {
+		label: string = type.kind == .Module_Record ? "Module" : "Package"
+		if type.kind == .Module_Record {
+			rt.arr_push(&facts, Site_Symbol_Fact{label = label, kind = .Module, html = foundation.join("<a href=\"", site_page_link(site, page, site_module_page(type.package_name)), "\">", site_value_html(.Module, type.package_name), "</a>")})
+		} else {
+			folder := foundation.join(foundation.SOURCE_FOLDER_CONTRACT, "/", type.package_name)
+			link := rt.sb_make()
+			site_value_link(&link, .File, site_folder_address(site, folder), folder, false)
+			rt.arr_push(&facts, Site_Symbol_Fact{label = label, kind = .File, html = rt.sb_str(&link)})
+		}
+	}
+	if type.kind == .Wire_Form {
+		rt.arr_push(&facts, Site_Symbol_Fact{label = "In a call", html = foundation.join(site_text_html(foundation.join("one word of the call form for a parameter, a register or a word of the stack: an export has at most ", rt.fmt_int(module.PARAMETER_CAPACITY), " arguments (")), "<code>module.PARAMETER_CAPACITY</code>)")})
+		if len(type.names) > 0 {
+			names := rt.arr_make(string)
+			for key in type.names {
+				rt.arr_push(&names, site_type_reference_html(site, key, key[len("module."):], true))
+			}
+			rt.arr_push(&facts, Site_Symbol_Fact{label = "Types that its text names", kind = .Type, html = site_value_list_html(rt.arr_slice(&names))})
+		}
+		if type.name == "Handle" {
+			rt.arr_push(&facts, Site_Symbol_Fact{label = "In a record", kind = .Type, html = foundation.join(site_type_reference_html(site, "operation.Handle", "Handle", true), site_text_html(foundation.join(": ", rt.fmt_int(size_of(op.Handle)), " bytes")))})
+		}
+		// A reference to the heading of the call form, with its title: "section
+		// 4" alone means nothing on a page.
+		if rt.map_str_has(&site.documents, SITE_MODULE_CONTRACT_DOCUMENT) {
+			rt.arr_push(&facts, Site_Symbol_Fact{label = "The contract", html = site_source_comment_html(site, page, SITE_MODULE_CONTRACT_DOCUMENT + ", section 4", .Line)})
+		}
+	} else {
+		rt.arr_push(&facts, Site_Symbol_Fact{label = "Size", kind = .Size, html = site_value_html(.Size, site_type_size_text(type.size))})
+		rt.arr_push(&facts, Site_Symbol_Fact{label = "Alignment", kind = .Size, html = site_value_html(.Size, site_type_size_text(type.alignment))})
+	}
+	if type.kind == .Struct || type.kind == .Module_Record {
+		rt.arr_push(&facts, Site_Symbol_Fact{label = "Padding", kind = .Size, html = site_value_html(.Size, site_type_size_text(type.padding))})
+	}
+	if type.base_text != "" {
+		label: string
+		switch type.kind {
+		case .Bit_Set:
+			label = "Underlying type"
+		case .Enum:
+			label = "Base type"
+		case .Struct, .Distinct, .Union, .Array, .Basic, .Wire_Form, .Module_Record:
+			label = "Base"
+		}
+		rt.arr_push(&facts, Site_Symbol_Fact{label = label, kind = .Type, html = site_type_reference_html(site, type.base_key, type.base_text, true)})
+	}
+	if type.element_text != "" {
+		rt.arr_push(&facts, Site_Symbol_Fact{label = "Element", kind = .Type, html = site_type_reference_html(site, type.element_key, type.element_text, true)})
+	}
+	if len(type.variants) > 0 {
+		variants := rt.arr_make(string)
+		for variant in type.variants {
+			rt.arr_push(&variants, site_value_html(.Type, variant))
+		}
+		rt.arr_push(&facts, Site_Symbol_Fact{label = "Variants", kind = .Type, html = site_value_list_html(rt.arr_slice(&variants))})
+	}
+	if type.depends_on_target != "" {
+		rt.arr_push(&facts, Site_Symbol_Fact{label = "On the target", html = foundation.join("<code>", site_text_html(type.depends_on_target), "</code>", site_text_html(foundation.join(" has the size of an address of the target: the sizes here are those of ", SITE_HOST_OS_STRING, " ", SITE_HOST_ARCH_STRING, ", where the page was made")))})
+	}
+	uses_slice := rt.arr_slice(&type.uses)
+	if len(uses_slice) > 0 {
+		uses := rt.arr_make(string)
+		for use in uses_slice {
+			use_link := rt.sb_make()
+			rt.sb_write(&use_link, "<a href=\"")
+			foundation.html_escape(&use_link, site_page_link(site, page, use.page))
+			rt.sb_write(&use_link, "\"><code>")
+			foundation.html_escape(&use_link, use.text)
+			rt.sb_write(&use_link, "</code></a>")
+			rt.arr_push(&uses, rt.sb_str(&use_link))
+		}
+		rt.arr_push(&facts, Site_Symbol_Fact{label = "Named by", html = site_value_list_html(rt.arr_slice(&uses))})
+	}
+
+	after := rt.sb_make()
+	if len(type.fields) > 0 {
+		field_cols := [4]Site_Column{{"Field", .Name}, {"Type", .Name}, {"Offset", .Number}, {"Size", .Number}}
+		field_vals := [4]value_kinds.Value_Kind{.None, .Type, .Size, .Size}
+		fields_table := site_table_start(&after, foundation.join("Fields of ", type.name), field_cols[:], field_vals[:])
+		field_bytes := 0
+		for field in type.fields {
+			if field.is_padding {
+				rt.sb_write(&after, "<tr class=\"padding\"><td>padding</td><td></td><td>")
+				rt.sb_write_int(&after, field.offset)
+				rt.sb_write(&after, "</td><td>")
+				rt.sb_write_int(&after, field.size)
+				rt.sb_write(&after, "</td></tr>\n")
+				continue
+			}
+			field_bytes += field.size
+			rt.sb_write(&after, "<tr><td class=\"code name\"><code>")
+			foundation.html_escape(&after, field.name)
+			rt.sb_write(&after, "</code></td><td>")
+			site_type_reference(site, &after, field.type_key, field.type_text, false)
+			rt.sb_write(&after, "</td><td>")
+			rt.sb_write_int(&after, field.offset)
+			rt.sb_write(&after, "</td><td>")
+			rt.sb_write_int(&after, field.size)
+			rt.sb_write(&after, "</td></tr>\n")
+		}
+		site_table_end(&after, fields_table)
+		rt.sb_write(&after, "<p class=\"type-layout\">")
+		rt.sb_write(&after, site_type_size_text(field_bytes))
+		rt.sb_write(&after, " of fields and ")
+		rt.sb_write(&after, site_type_size_text(type.padding))
+		rt.sb_write(&after, " of padding: ")
+		rt.sb_write(&after, site_type_size_text(type.size))
+		rt.sb_write(&after, ".</p>\n")
+	} else if len(type.members) > 0 && type.kind == .Bit_Set {
+		bit_cols := [3]Site_Column{{"Bit", .Number}, {"Member", .Name}, {"Mask", .Number}}
+		bits_table := site_table_start(&after, foundation.join("Bits of ", type.name), bit_cols[:])
+		for member in type.members {
+			rt.sb_write(&after, "<tr><td>")
+			rt.sb_write_i64(&after, member.value)
+			rt.sb_write(&after, "</td><td class=\"code name\"><code>")
+			foundation.html_escape(&after, member.name)
+			mask := "-" // A bit outside 0 to 63 has no mask of 64 bits.
+			if member.value >= 0 && member.value < 64 {
+				mask = site_type_hexadecimal(i64(u64(1) << u64(member.value)), type.size)
+			}
+			rt.sb_write(&after, "</code></td><td>")
+			rt.sb_write(&after, mask)
+			rt.sb_write(&after, "</td></tr>\n")
+		}
+		site_table_end(&after, bits_table)
+	} else if len(type.members) > 0 {
+		member_cols := [3]Site_Column{{"Member", .Name}, {"Value", .Number}, {"Hexadecimal", .Number}}
+		members_table := site_table_start(&after, foundation.join("Members of ", type.name), member_cols[:])
+		for member in type.members {
+			rt.sb_write(&after, "<tr><td class=\"code name\"><code>")
+			foundation.html_escape(&after, member.name)
+			rt.sb_write(&after, "</code></td><td>")
+			rt.sb_write_i64(&after, member.value)
+			rt.sb_write(&after, "</td><td>")
+			rt.sb_write(&after, site_type_hexadecimal(member.value, type.size))
+			rt.sb_write(&after, "</td></tr>\n")
+		}
+		site_table_end(&after, members_table)
+	}
+
+	// The declaration in the colors of the code, each type of the contract
+	// inside it a reference to its card.
+	declaration_html := ""
+	if type.declaration != "" {
+		declaration_html = site_code_block_html(site, type.declaration, type.package_name, foundation.join(type.source, ":", rt.fmt_int(type.line)))
+	}
+	site_symbol_write(site, b, Site_Symbol{
+		id               = type.id,
+		name             = type.name,
+		signature        = type.declaration,
+		signature_html   = declaration_html,
+		description      = type.description,
+		page             = site_page_file(SITE_TYPES_FOLDER),
+		facts            = rt.arr_slice(&facts),
+		source           = type.source,
+		line             = type.line,
+		after_facts_html = rt.sb_str(&after),
+	})
+}
+
+// site_types_page_add adds the page of the types and its line in the index
+// of the reference.
+site_types_page_add :: proc(site: ^Site, entries: ^collections.Dynamic_Array(Site_Reference_Entry)) {
+	path := site_page_file(SITE_TYPES_FOLDER)
+	types_slice := rt.arr_slice(&site.types)
+	counts: [Site_Type_Kind]int
+	for type in types_slice {
+		counts[type.kind] += 1
+	}
+	b := rt.sb_make()
+	rt.sb_write(&b, "<h1>Types</h1>\n<p>Each type that the pages of the reference show: ")
+	rt.sb_write_int(&b, len(types_slice))
+	rt.sb_write(&b, " types. The size, the alignment, the offsets and the values come from the compiler, which builds this tool with the contract; the declaration, the text and the line come from the source.</p>\n<p>")
+	first := true
+	for kind in Site_Type_Kind {
+		if counts[kind] == 0 {
+			continue
+		}
+		if !first {
+			rt.sb_write(&b, ", ")
+		}
+		first = false
+		rt.sb_write(&b, site_type_kind_names[kind])
+		rt.sb_write(&b, ": ")
+		rt.sb_write_int(&b, counts[kind])
+	}
+	rt.sb_write(&b, ".</p>\n<p>Wherever a page shows a type, the name of the type opens its card: a click, a tap, or Enter; a pointer that rests on it opens the card too.</p>\n")
+	rt.sb_write(&b, "<h2 id=\"host-and-target\">The machine of this page and the target</h2>\n<p>The tool runs on ")
+	rt.sb_write(&b, SITE_HOST_OS_STRING)
+	rt.sb_write(&b, " ")
+	rt.sb_write(&b, SITE_HOST_ARCH_STRING)
+	rt.sb_write(&b, ", and its sizes are those of that machine. The system is built for x86-64 with no operating system. A size that the contract asserts with <code>#assert</code> is checked twice: when the tool is built, and when the system is built. A type that holds an address, a slice, a string, <code>int</code> or <code>uintptr</code> says so on its card: its size follows the size of an address of the target, 8 bytes on x86-64.</p>\n")
+
+	packages := SITE_TYPE_PACKAGES
+	for folder in packages {
+		package_name := folder[rt.str_last_index_byte(folder, '/') + 1:]
+		rt.sb_write(&b, "<h2 id=\"package-")
+		rt.sb_write(&b, foundation.text_slug(package_name))
+		rt.sb_write(&b, "\">The package ")
+		rt.sb_write(&b, package_name)
+		rt.sb_write(&b, "</h2>\n")
+		for type in types_slice {
+			if type.package_name == package_name && type.kind != .Basic && type.kind != .Wire_Form && type.kind != .Module_Record {
+				site_type_symbol_write(site, &b, type)
+			}
+		}
+	}
+	rt.sb_write(&b, "<h2 id=\"wire-forms\">The wire forms of the module contract</h2>\n<p>How a call between modules carries a parameter or a result: the members of <code>Type</code> of the package module. The text of each one is its comment in the contract.</p>\n")
+	for type in types_slice {
+		if type.kind == .Wire_Form {
+			site_type_symbol_write(site, &b, type)
+		}
+	}
+	rt.sb_write(&b, "<h2 id=\"module-records\">The records of the modules</h2>\n<p>The records that the exports of each module take or give, as the build describes them in the module: the size and the offsets of the description, the size of each field from its wire form.</p>\n")
+	for type in types_slice {
+		if type.kind == .Module_Record {
+			site_type_symbol_write(site, &b, type)
+		}
+	}
+	rt.sb_write(&b, "<h2 id=\"basic-types\">The basic types</h2>\n")
+	for type in types_slice {
+		if type.kind == .Basic {
+			site_type_symbol_write(site, &b, type)
+		}
+	}
+	sources := rt.arr_make(string)
+	rt.arr_push(&sources, SITE_TYPES_FILE)
+	for folder in packages {
+		rt.arr_push(&sources, folder)
+	}
+	desc := foundation.join("The ", rt.fmt_int(len(types_slice)), " types of the contract of ", SITE_SYSTEM_NAME, " and of its modules: the size, the alignment, the fields and the members of each, from the compiler.")
+	site_page_add(site, Site_Page{
+		path        = path,
+		title       = "Types",
+		description = site_description_cut(desc),
+		section     = .Reference,
+		crumbs      = site_crumbs(.Reference),
+		body        = rt.sb_str(&b),
+		sources     = rt.arr_slice(&sources),
+		layout      = .Documentation,
+	})
+	rt.arr_push(entries, Site_Reference_Entry{
+		path   = path,
+		title  = "Types",
+		what   = "Each type of the contract and of the modules, with its size, its alignment and its layout.",
+		source = SITE_TYPES_FILE,
+		count  = len(types_slice),
+		kind   = .Type,
+	})
+}

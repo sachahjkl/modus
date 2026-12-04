@@ -1,0 +1,578 @@
+// The pages of the modules (docs/SITE.md, "The reference tables"): an index,
+// and one page for each module of the module descriptions. A page gives the
+// documentation of the module, its exports as the console prints them, its
+// imports, and for a module with an entry what the root service gives it. Each fact is
+// read from the source that the build reads: the list of the builds, the
+// source of the module (describe.fm), and the root service.
+module site
+
+import "formula:collections"
+import "formula:strings"
+import module "modus:contract/module"
+import "modus:contract/value_kinds"
+import "modus:graphics"
+import "rt"
+import "foundation"
+import "build"
+
+// site_module_by_name gives the module of the module descriptions with this name.
+site_module_by_name :: proc(site: ^Site, name: string) -> (item: Site_Module, found: bool) {
+	for candidate in site.reference.modules {
+		if candidate.build.name == name {
+			return candidate, true
+		}
+	}
+	return Site_Module{}, false
+}
+
+// site_module_link writes the name of a module as a link to its page, from
+// a page of the site.
+site_module_link :: proc(site: ^Site, b: ^strings.String_Builder, from_page, name: string) {
+	if item, found := site_module_by_name(site, name); found {
+		site_value_link(b, .Module, site_page_link(site, from_page, item.page), name, false)
+		return
+	}
+	rt.sb_write(b, "<code>")
+	foundation.html_escape(b, name)
+	rt.sb_write(b, "</code>")
+}
+
+// site_module_list writes names of modules as a list of values, each a link
+// to the page of its module; "none" for no name.
+site_module_list :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, names: []string) {
+	if len(names) == 0 {
+		rt.sb_write(b, "none")
+		return
+	}
+	items := rt.arr_make(string)
+	for name in names {
+		item := rt.sb_make()
+		site_module_link(site, &item, from_page, name)
+		rt.arr_push(&items, rt.sb_str(&item))
+	}
+	site_value_list(b, rt.arr_slice(&items))
+}
+
+// site_process_names_cell writes the names of a case of the root service,
+// each a link to the page of its module.
+site_process_names_cell :: proc(site: ^Site, b: ^strings.String_Builder, names: []string) {
+	rt.sb_write(b, "<td>")
+	site_module_list(site, b, site_page_file(SITE_GRANTS_FOLDER), names)
+	rt.sb_write(b, "</td>")
+}
+
+// site_start_grant_set_row_of gives the row of the table of the start grant sets of a process.
+// The site reads the table only when each process has its row
+// (start_grant_sets_problems), so found is false only for a module that is no
+// process of the boot image.
+site_start_grant_set_row_of :: proc(rows: []foundation.Start_Grant_Set_Row, name: string) -> (row: foundation.Start_Grant_Set_Row, found: bool) {
+	for candidate in rows {
+		if candidate.name == name {
+			return candidate, true
+		}
+	}
+	return foundation.Start_Grant_Set_Row{}, false
+}
+
+// site_boot_image_entry gives the entry of a module in the boot image of
+// the last build.
+site_boot_image_entry :: proc(site: ^Site, name: string) -> (entry: Site_Image_Entry, found: bool) {
+	for candidate in site.boot_image {
+		if !candidate.resource && candidate.name == name {
+			return candidate, true
+		}
+	}
+	return Site_Image_Entry{}, false
+}
+
+@(private = "file")
+Site_Floor_Part :: struct {
+	name:  string,
+	value: u64,
+	count: bool, // A count of slots, not a size.
+}
+
+site_module_pages_add :: proc(site: ^Site, entries: ^collections.Dynamic_Array(Site_Reference_Entry)) {
+	reference := &site.reference
+
+	modules_page := site_page_file(SITE_MODULES_FOLDER)
+	// The graph of the imports: its page, the identity card and the
+	// neighbours of each module. site_reference_read checked its layout.
+	graph_inputs := site_module_graph_inputs(site)
+	graph_layout, _ := site_graph_layout(graph_inputs, SITE_GRAPH_BAND_COLUMNS)
+	// The index.
+	{
+		b := rt.sb_make()
+		in_image := 0
+		for item in reference.modules {
+			if foundation.module_in_boot_image(item.build) {
+				in_image += 1
+			}
+		}
+		rt.sb_write(&b, "<h1>Modules</h1>\n<p>The ")
+		rt.sb_write_int(&b, len(reference.modules))
+		rt.sb_write(&b, " modules that the tool builds, ")
+		rt.sb_write_int(&b, in_image)
+		rt.sb_write(&b, " of them in the boot image. A kernel runs in kernel mode; a module with an entry is one that the root service starts as a process; the others are modules that a process loads or calls. The source of each is in <code>" + foundation.SOURCE_FOLDER_MODULES + "/</code>, in the folder of its group: <code>system</code>, <code>libraries</code>, <code>demonstrations</code> or <code>tests</code>. The purpose of each is the first sentence of the comment before <code>package</code> in its source.</p>\n")
+		rt.sb_write(&b, "<p>The <a href=\"")
+		rt.sb_write(&b, site_page_link(site, modules_page, site_page_file(SITE_MODULE_GRAPH_FOLDER)))
+		rt.sb_write(&b, "\">module graph</a> shows who imports whom: ")
+		rt.sb_write_int(&b, len(graph_layout.edges))
+		rt.sb_write(&b, " imports between the ")
+		rt.sb_write_int(&b, len(reference.modules))
+		rt.sb_write(&b, " modules.</p>\n")
+		// One table for each group, in the order of the tree of the documentation.
+		for group in Site_Module_Group {
+			count := 0
+			for item in reference.modules {
+				if site_module_group(item) == group {
+					count += 1
+				}
+			}
+			if count == 0 {
+				continue
+			}
+			rt.sb_write(&b, "<h2 id=\"")
+			rt.sb_write(&b, site_module_group_ids[group])
+			rt.sb_write(&b, "\">")
+			rt.sb_write(&b, site_module_group_titles[group])
+			rt.sb_write(&b, "</h2>\n")
+			cols := [5]Site_Column{{"Module", .Name}, {"Boot image", .Short}, {"Exports", .Number}, {"Imports", .List}, {"Purpose", .Prose}}
+			vals := [5]value_kinds.Value_Kind{.Module, .None, .None, .Module, .None}
+			modules_table := site_table_start(&b, site_module_group_titles[group], cols[:], vals[:])
+			for item in reference.modules {
+				if site_module_group(item) != group {
+					continue
+				}
+				rt.sb_write(&b, "<tr id=\"module-")
+				rt.sb_write(&b, foundation.text_slug(item.build.name))
+				rt.sb_write(&b, "\"><td class=\"code name\">")
+				site_module_link(site, &b, modules_page, item.build.name)
+				// A column of two states: each cell has the icon of its state.
+				rt.sb_write(&b, "</td><td>")
+				in_boot := foundation.module_in_boot_image(item.build)
+				site_value(&b, in_boot ? value_kinds.Value_Kind.Yes : value_kinds.Value_Kind.No, in_boot ? "yes" : "no", true)
+				rt.sb_write(&b, "</td><td>")
+				rt.sb_write_int(&b, len(item.description.exports))
+				rt.sb_write(&b, "</td><td>")
+				// A module with no import has an empty cell: "none" in most
+				// rows would hide the few that import.
+				if len(item.build.imports) > 0 {
+					site_module_list(site, &b, modules_page, item.build.imports)
+				}
+				rt.sb_write(&b, "</td>")
+				// A summary: the page of the module shows the whole text with its references.
+				site_text_cell(&b, site_source_comment_plain(site, item.build.about))
+				rt.sb_write(&b, "</tr>\n")
+			}
+			site_table_end(&b, modules_table)
+		}
+		rt.sb_write(&b, "<p class=\"source\">Read from the <code>module.lex</code> of each module folder, by the reader of the module descriptions in <a href=\"")
+		foundation.html_escape(&b, site_repository_file(site, SITE_MODULES_FILE))
+		rt.sb_write(&b, "\"><code>" + SITE_MODULES_FILE + "</code></a>, and from the source folder of each module.</p>\n")
+		desc := foundation.join("The ", rt.fmt_int(len(reference.modules)), " modules of ", SITE_SYSTEM_NAME, ", ", rt.fmt_int(in_image), " of them in the boot image, with their purpose, their exports and their imports.")
+		site_page_add(site, Site_Page{path = modules_page, is_index = true, title = "Modules", description = site_description_cut(desc), section = .Reference, crumbs = site_crumbs(.Reference), body = rt.sb_str(&b), sources = site_sources(SITE_MODULES_FILE), layout = .Documentation})
+		rt.arr_push(entries, Site_Reference_Entry{path = modules_page, title = "Modules", what = "Each module, with a page for each: its documentation, its exports, its imports, and for a module with an entry its grants and its budget.", source = SITE_MODULES_FILE, count = len(reference.modules), kind = .Module})
+	}
+	site_module_graph_page_add(site, entries, graph_inputs, graph_layout)
+
+	// One page for each module.
+	crumbs := rt.arr_make(Site_Crumb)
+	rt.arr_push_slice(&crumbs, site_crumbs(.Reference))
+	rt.arr_push(&crumbs, Site_Crumb{title = "Modules", path = modules_page})
+	crumbs_slice := rt.arr_slice(&crumbs)
+	for item in reference.modules {
+		module_build := item.build
+		description := item.description
+		b := rt.sb_make()
+		title := foundation.join("The ", item.kind, " ", module_build.name)
+		rt.sb_write(&b, "<h1>")
+		foundation.html_escape(&b, title)
+		rt.sb_write(&b, "</h1>\n<div class=\"prose\">\n")
+		// A build of the source of another module with settings of its own
+		// says so first: the documentation below is the comment of that
+		// source, which describes the other module.
+		if len(module_build.defines) > 0 {
+			site_module_build_note(site, &b, item)
+		}
+		// The documentation text: one paragraph for each line (text_of),
+		// then the references to the documents that it names.
+		site_source_comment(site, &b, item.page, description.markdown, .Paragraphs)
+		rt.sb_write(&b, "</div>\n")
+		// Its identity card: the same markup as on the page of the graph.
+		site_module_card_write(site, &b, item.page, site_module_card_of(site, item, graph_inputs, graph_layout), false)
+
+		// The facts of the build.
+		fact_cols := [2]Site_Column{{"Fact", .Short}, {"Value", .Prose}}
+		facts_table := site_table_start(&b, "Facts", fact_cols[:])
+		group := site_module_group(item)
+		rt.sb_write(&b, "<tr><td>Kind</td><td><a href=\"")
+		rt.sb_write(&b, site_page_link(site, item.page, modules_page))
+		rt.sb_write_byte(&b, '#')
+		rt.sb_write(&b, site_module_group_ids[group])
+		rt.sb_write(&b, "\">")
+		rt.sb_write(&b, site_module_group_titles[group])
+		rt.sb_write(&b, "</a></td></tr>\n")
+		// The facts hold values of several kinds: each value has its icon.
+		rt.sb_write(&b, "<tr><td>Source</td><td class=\"name\">")
+		site_value_link(&b, .File, site_folder_address(site, module_build.source), module_build.source, true)
+		rt.sb_write(&b, "</td></tr>\n<tr><td>Boot image</td><td>")
+		if !foundation.module_in_boot_image(module_build) {
+			site_value(&b, .No, "no", true)
+			rt.sb_write(&b, ": not in the boot image")
+		} else if entry, found := site_boot_image_entry(site, module_build.name); found {
+			site_value(&b, .Yes, "yes", true)
+			rt.sb_write(&b, ": in the boot image, ")
+			site_value(&b, .Size, foundation.join(rt.fmt_u64(entry.size), " bytes"), true)
+			rt.sb_write(&b, " in this build")
+		} else if len(site.boot_image) == 0 {
+			site_value(&b, .Yes, "yes", true)
+			rt.sb_write(&b, ": in the boot image; the image is not built, so its size is not known")
+		} else {
+			site_value(&b, .No, "no", true)
+			rt.sb_write(&b, ": in the list of the boot image, not in the image of the last build")
+		}
+		rt.sb_write(&b, "</td></tr>\n")
+		if module_build.form == .Kernel {
+			rt.sb_write(&b, "<tr><td>Mode</td><td>runs in kernel mode</td></tr>\n")
+		}
+		// The settings of the compiler for this module only: two modules of
+		// one source differ by them.
+		rt.sb_write(&b, "<tr><td>Build settings</td><td>")
+		if len(module_build.defines) == 0 {
+			rt.sb_write(&b, "none: the defaults of the source")
+		} else {
+			settings := rt.arr_make(string)
+			for define in module_build.defines {
+				rt.arr_push(&settings, foundation.join("<code>", site_text_html(define), "</code>"))
+			}
+			site_value_list(&b, rt.arr_slice(&settings))
+		}
+		rt.sb_write(&b, "</td></tr>\n")
+		rt.sb_write(&b, "<tr><td>Imports</td><td>")
+		site_module_list(site, &b, item.page, module_build.imports)
+		rt.sb_write(&b, "</td></tr>\n<tr><td>Imported by</td><td>")
+		importers := rt.arr_make(string)
+		for other in reference.modules {
+			for name in other.build.imports {
+				if name == module_build.name {
+					rt.arr_push(&importers, other.build.name)
+				}
+			}
+		}
+		site_module_list(site, &b, item.page, rt.arr_slice(&importers))
+		rt.sb_write(&b, "</td></tr>\n")
+		site_table_end(&b, facts_table)
+
+		// What it imports and what imports it, as a figure.
+		site_module_neighbours_write(site, &b, item.page, graph_inputs, module_build.name)
+
+		// The exports: a summary table, then each export as a documented
+		// symbol, as a package page of a programming language shows it.
+		rt.sb_write(&b, "<h2 id=\"exports\">Exports</h2>\n")
+		if len(description.exports) == 0 {
+			rt.sb_write(&b, "<p>No export.</p>\n")
+		} else {
+			export_cols := [2]Site_Column{{"Export", .Name}, {"What it does", .Prose}}
+			exports_table := site_table_start(&b, "Exports", export_cols[:])
+			for export in description.exports {
+				rt.sb_write(&b, "<tr><td class=\"code name\"><a href=\"#export-")
+				rt.sb_write(&b, foundation.text_slug(export.name))
+				rt.sb_write(&b, "\"><code>")
+				foundation.html_escape(&b, site_export_signature(description, export))
+				rt.sb_write(&b, "</code></a></td>")
+				site_text_cell(&b, site_source_comment_plain(site, export.about))
+				rt.sb_write(&b, "</tr>\n")
+			}
+			site_table_end(&b, exports_table)
+			for export in description.exports {
+				site_export_symbol_write(site, &b, item.page, module_build.name, description, export)
+			}
+		}
+		rt.sb_write(&b, "<p class=\"source\">Read from the source of the module, as the build reads it to describe the exports (<a href=\"")
+		rt.sb_write(&b, site_repository_file(site, "tools/modustool/build/describe.odin"))
+		rt.sb_write(&b, "\"><code>tools/modustool/build/describe.odin</code></a>).</p>\n")
+
+		// What the root service gives a process.
+		sources := rt.arr_make(string)
+		rt.arr_push(&sources, foundation.join(module_build.source, "/", foundation.MODULE_DESCRIPTION_FILE_NAME))
+		rt.arr_push(&sources, module_build.source)
+		if item.kind == "entry" {
+			start_grant_set, has_start_grant_set := site_start_grant_set_row_of(reference.start_grant_sets, module_build.name)
+			budget := description.budget
+			rt.sb_write(&b, "<h2 id=\"root\">What the root service gives it</h2>\n")
+			// The grants and the fields of the budget are lists of values: a
+			// grant leads to its row on the page of the grants.
+			budget_cols := [3]Site_Column{{"What", .Short}, {"Value", .List}, {"As the root service says", .Prose}}
+			budget_table := site_table_start(&b, "Grants and budget", budget_cols[:])
+			// Only a process with a row of the table of the start grant sets has a row on
+			// the page of the grants: the root service and a disk process
+			// have none, so their cell names the grants with no link.
+			if has_start_grant_set {
+				rt.sb_write(&b, "<tr><td><a href=\"")
+				rt.sb_write(&b, site_page_link(site, item.page, site_page_file(SITE_GRANTS_FOLDER)))
+				rt.sb_write(&b, "#processes-")
+				rt.sb_write(&b, foundation.text_slug(module_build.name))
+				rt.sb_write(&b, "\">Grants</a></td><td>")
+			} else {
+				rt.sb_write(&b, "<tr><td>Grants</td><td>")
+			}
+			site_grant_set_write(site, &b, item.page, start_grant_set.grants, true)
+			rt.sb_write(&b, "</td>")
+			site_comment_cell(site, &b, item.page, has_start_grant_set ? start_grant_set.comment : "No row: the kernel starts the root service, and a disk process has the start grant set of its row in the disk grant table of its principal.")
+			rt.sb_write(&b, "</tr>\n<tr><td>Other terms of its start grant set</td>")
+			site_start_grant_set_terms_cell(&b, start_grant_set.terms)
+			rt.sb_write(&b, "<td></td></tr>\n<tr><td>Floor</td><td>")
+			// The parts that the source states, and the counted parts that
+			// the source alone gives: the threads and the window. The pages
+			// of the module and of its imports, of their load and of the
+			// start objects come from the files of a build, which the site
+			// does not read.
+			amounts := rt.arr_make(string)
+			if budget.stated {
+				counted, _ := build.floor_count(build.Floor_Inputs{stated = budget.parts})
+				parts := [6]Site_Floor_Part{
+					{"working memory pages", counted.working_memory_pages, false},
+					{"pages of its threads", counted.thread_pages, false},
+					{"pages of the pictures of its window", counted.window_pages, false},
+					{"pages of the module, its imports, their load and its start objects", 0, false},
+					{"processes", counted.floor.processes, true},
+					{"threads", counted.floor.threads, true},
+				}
+				for part in parts {
+					switch {
+					case part.name == "pages of the module, its imports, their load and its start objects":
+						rt.arr_push(&amounts, foundation.join(site_text_html(part.name), " from the files of the build"))
+					case:
+						// The pages are a size; the processes and the threads are counts.
+						kind := part.count ? value_kinds.Value_Kind.Number : value_kinds.Value_Kind.Size
+						rt.arr_push(&amounts, foundation.join(site_text_html(part.name), " ", site_value_html_with_icon(kind, rt.fmt_u64(part.value))))
+					}
+				}
+			} else {
+				rt.arr_push(&amounts, "the counted parts alone, one process and one thread")
+			}
+			site_value_list(&b, rt.arr_slice(&amounts))
+			rt.sb_write(&b, "</td>")
+			site_comment_cell(site, &b, item.page, budget.stated ? budget.comment : "No `MODULE_BUDGET` in its source: its floor is what the tool counts.")
+			rt.sb_write(&b, "</tr>\n")
+			site_table_end(&b, budget_table)
+			rt.sb_write(&b, "<p class=\"source\">The start grant set is read from <code>start_grant_sets</code> in <a href=\"")
+			rt.sb_write(&b, site_repository_file(site, foundation.ROOT_START_GRANT_SETS_FILE))
+			rt.sb_write(&b, "\"><code>")
+			rt.sb_write(&b, foundation.ROOT_START_GRANT_SETS_FILE)
+			rt.sb_write(&b, "</code></a>. The stated budget is read from the constant <code>MODULE_BUDGET</code> of the source of the module")
+			if budget.stated {
+				rt.sb_write(&b, " (<a href=\"")
+				rt.sb_write(&b, site_line_address(site, budget.file, budget.line))
+				rt.sb_write(&b, "\">its line</a>)")
+			}
+			rt.sb_write(&b, "; the build adds the counted parts and writes the sum in the module (<a href=\"")
+			rt.sb_write(&b, site_repository_file(site, "tools/modustool/build/floor_count.odin"))
+			rt.sb_write(&b, "\"><code>tools/modustool/build/floor_count.odin</code></a>); the root service reserves that floor, gives a size of twice it at most a share of the machine, and adds the limits of processor time and of log records (<a href=\"")
+			rt.sb_write(&b, site_repository_file(site, SITE_ROOT_BUDGETS_FILE))
+			rt.sb_write(&b, "\"><code>")
+			rt.sb_write(&b, SITE_ROOT_BUDGETS_FILE)
+			rt.sb_write(&b, "</code></a>).</p>\n")
+			rt.arr_push(&sources, foundation.ROOT_START_GRANT_SETS_FILE)
+			rt.arr_push(&sources, SITE_ROOT_BUDGETS_FILE)
+		}
+		about := site_source_comment_plain(site, module_build.about)
+		if len(module_build.defines) > 0 {
+			about = foundation.join("its source ", module_build.source, " built with ", rt.str_join(module_build.defines, ", "))
+		}
+		page_desc := foundation.join("The ", item.kind, " ", module_build.name, " of ", SITE_SYSTEM_NAME, ": ", about, ".")
+		site_page_add(site, Site_Page{path = item.page, title = title, description = site_description_cut(page_desc), section = .Reference, crumbs = crumbs_slice, body = rt.sb_str(&b), sources = rt.arr_slice(&sources), layout = .Documentation})
+	}
+}
+
+// site_module_build_note writes the first paragraph of a module that is a
+// build of the source of another module with settings of its own: "The
+// module kernel built with the setting ...", then the comment above its
+// description in its module.lex, which says why it exists.
+site_module_build_note :: proc(site: ^Site, b: ^strings.String_Builder, item: Site_Module) {
+	same_source := ""
+	for other in site.reference.modules {
+		if other.build.name != item.build.name && other.build.source == item.build.source && len(other.build.defines) == 0 {
+			same_source = other.build.name
+			break
+		}
+	}
+	rt.sb_write(b, "<p>")
+	if other_item, found := site_module_by_name(site, same_source); found {
+		// A link in a sentence: no colored value in running prose.
+		rt.sb_write(b, "The module <a href=\"")
+		rt.sb_write(b, site_page_link(site, item.page, other_item.page))
+		rt.sb_write(b, "\"><code>")
+		foundation.html_escape(b, same_source)
+		rt.sb_write(b, "</code></a> built with ")
+	} else {
+		rt.sb_write(b, "The source <code>")
+		foundation.html_escape(b, item.build.source)
+		rt.sb_write(b, "</code> built with ")
+	}
+	rt.sb_write(b, len(item.build.defines) == 1 ? "the setting " : "the settings ")
+	for define, index in item.build.defines {
+		if index > 0 {
+			rt.sb_write(b, ", ")
+		}
+		rt.sb_write(b, "<code>")
+		foundation.html_escape(b, define)
+		rt.sb_write(b, "</code>")
+	}
+	rt.sb_write(b, ". The text after this paragraph is the comment of that source.</p>\n")
+	description_text, _ := foundation.read_text_file_quiet(foundation.join(item.build.source, "/", foundation.MODULE_DESCRIPTION_FILE_NAME))
+	if comment := site_comment_above_module_description(description_text, item.build.name); comment != "" {
+		site_source_comment(site, b, item.page, comment, .Paragraphs)
+	}
+}
+
+// site_comment_above_module_description gives the comment above the record
+// of one module in the text of a module.lex: the comment lines above the
+// line that opens the record whose field name is that module.
+site_comment_above_module_description :: proc(text, name: string) -> string {
+	lines := foundation.lines_of_text(text)
+	name_line := foundation.join("name = \"", name, "\",")
+	for line, index in lines {
+		if rt.str_trim_space(line) != name_line {
+			continue
+		}
+		opening := index
+		for opening > 0 && !rt.str_has_suffix(rt.str_trim_space(lines[opening]), "{") {
+			opening -= 1
+		}
+		above := opening
+		for above > 0 && rt.str_has_prefix(rt.str_trim_space(lines[above - 1]), "//") {
+			above -= 1
+		}
+		comment := ""
+		for comment_line in lines[above:opening] {
+			_, comment_text, _ := foundation.markdown_comment_line(comment_line)
+			comment = foundation.markdown_comment_add(comment, comment_text)
+		}
+		return foundation.markdown_comment_end(comment)
+	}
+	return ""
+}
+
+// site_export_symbol_write writes one export of a module as a documented
+// symbol: its signature as the console prints it, the text of its comment,
+// its parameters, its result, how it fails, and its line in the source. The
+// rules that give these facts are those of the build (describe.fm): no
+// fact is typed here.
+site_export_symbol_write :: proc(site: ^Site, b: ^strings.String_Builder, page, module_name: string, description: build.Source_Description, export: build.Export_Description) {
+	facts := rt.arr_make(Site_Symbol_Fact)
+	if export.name == build.ENTRY_NAME {
+		rt.arr_push(&facts, Site_Symbol_Fact{label = "Form", html = site_text_html("The entry of the module: one parameter, an address, fixed by the contract.")})
+	} else {
+		// Each type opens its card: the wire form and the record.
+		// The parameters in their order, as a list of values.
+		parameters := rt.arr_make(string)
+		for type, index in export.parameters {
+			name := index < len(export.names) ? export.names[index] : ""
+			detail: u32 = index < len(export.details) ? export.details[index] : 0
+			direction: module.Direction = index < len(export.directions) ? export.directions[index] : .Read
+			parameter := rt.sb_make()
+			rt.sb_write(&parameter, "<code class=\"value value-type\">")
+			foundation.html_escape(&parameter, name)
+			rt.sb_write(&parameter, ": ")
+			rt.sb_write(&parameter, site_type_html(site, module_name, description, type, detail, direction, true))
+			rt.sb_write(&parameter, "</code>")
+			rt.arr_push(&parameters, rt.sb_str(&parameter))
+		}
+		parameters_slice := rt.arr_slice(&parameters)
+		parameters_html := len(parameters_slice) == 0 ? "none" : site_value_list_html(parameters_slice)
+		rt.arr_push(&facts, Site_Symbol_Fact{label = "Parameters", kind = .Type, html = parameters_html})
+		result: string = export.result == .None ? site_value_html(.Type, "none") : foundation.join("<code class=\"value value-type\">", site_type_html(site, module_name, description, export.result, export.result_detail, .Read, false), "</code>")
+		rt.arr_push(&facts, Site_Symbol_Fact{label = "Result", kind = .Type, html = result})
+		if export.error_record != 0 {
+			// The rule of the build: an export with an error record fails
+			// when its result is negative, and writes the record.
+			record_name := "an error record"
+			if int(export.error_record) <= len(description.records) {
+				record_name = description.records[export.error_record - 1].name
+			}
+			rt.arr_push(&facts, Site_Symbol_Fact{label = "When it fails", html = foundation.join(site_text_html("a negative result, and the error record "), site_type_reference_html(site, site_module_record_key(module_name, record_name), record_name, true))})
+		}
+	}
+	site_symbol_write(site, b, Site_Symbol{id = foundation.join("export-", foundation.text_slug(export.name)), name = export.name, signature = site_export_signature(description, export), signature_html = site_export_signature_html(site, module_name, description, export), description = export.markdown, page = page, facts = rt.arr_slice(&facts), source = export.file, line = export.line})
+}
+
+// The tiles of the boot image on the home: one tile for each module of the
+// image of the last build, its width from its size, its color from the
+// first byte of its hash (graphics.hue_color). The colors go into the style sheet: the pages hold
+// no inline style.
+SITE_TILE_ROWS :: 5
+SITE_TILE_ROW_WIDTH :: 1088 // A card on a wide page: the page without its padding and the padding of the card.
+SITE_TILE_LEAST :: 48
+
+site_tiles_write :: proc(site: ^Site, b: ^strings.String_Builder, page: string) {
+	entries := rt.arr_make(Site_Image_Entry)
+	for entry in site.boot_image {
+		if !entry.resource {
+			rt.arr_push(&entries, entry)
+		}
+	}
+	built := entries.count > 0
+	if !built {
+		for module_build in foundation.module_descriptions() {
+			if foundation.module_in_boot_image(module_build) {
+				rt.arr_push(&entries, Site_Image_Entry{name = module_build.name})
+			}
+		}
+	}
+	entries_slice := rt.arr_slice(&entries)
+	total: u64 = 1
+	for entry in entries_slice {
+		total += entry.size
+	}
+	rules := rt.sb_make()
+	rt.sb_write(b, "<section class=\"card accent-boot\" aria-labelledby=\"boot-image\">\n<h2 id=\"boot-image\">The boot image</h2>\n<ul class=\"tiles\">\n")
+	for entry in entries_slice {
+		class := foundation.join("tile-", foundation.text_slug(entry.name))
+		if built {
+			width := max(int(entry.size * SITE_TILE_ROWS * SITE_TILE_ROW_WIDTH / total), SITE_TILE_LEAST)
+			color := graphics.hue_color(entry.hash[0])
+			rt.sb_write(&rules, ".tiles .")
+			rt.sb_write(&rules, class)
+			rt.sb_write(&rules, " { flex-basis: ")
+			rt.sb_write_int(&rules, width)
+			rt.sb_write(&rules, "px; background: linear-gradient(")
+			rt.sb_write(&rules, site_color(graphics.shade(color, 70)))
+			rt.sb_write(&rules, ", ")
+			rt.sb_write(&rules, site_color(graphics.shade(color, 40)))
+			rt.sb_write(&rules, "); border-bottom-color: ")
+			rt.sb_write(&rules, site_color(color))
+			rt.sb_write(&rules, "; color: ")
+			rt.sb_write(&rules, site_color(graphics.shade(color, 175)))
+			rt.sb_write(&rules, "; }\n")
+		}
+		rt.sb_write(b, "<li class=\"tile ")
+		rt.sb_write(b, class)
+		rt.sb_write(b, "\">")
+		if item, found := site_module_by_name(site, entry.name); found {
+			rt.sb_write(b, "<a href=\"")
+			rt.sb_write(b, site_page_link(site, page, item.page))
+			rt.sb_write(b, "\">")
+			foundation.html_escape(b, entry.name)
+			rt.sb_write(b, "</a>")
+		} else {
+			foundation.html_escape(b, entry.name)
+		}
+		rt.sb_write(b, "</li>\n")
+	}
+	rt.sb_write(b, "</ul>\n")
+	if built {
+		rt.sb_write(b, "<p class=\"source\">")
+		rt.sb_write_int(b, len(entries_slice))
+		rt.sb_write(b, " modules, ")
+		rt.sb_write_u64(b, (total - 1) / 1024)
+		rt.sb_write(b, " KiB, in <code>")
+		rt.sb_write(b, build.BOOT_IMAGE)
+		rt.sb_write(b, "</code> of the last build. A tile is a module: its width follows its size, and is at least the width of its name; its color comes from its hash.</p>\n")
+	} else {
+		rt.sb_write(b, "<p class=\"missing\">The boot image is not built: the tiles are the modules of the module descriptions that it holds, with no size and no color.</p>\n")
+	}
+	rt.sb_write(b, "</section>\n")
+	site.tile_rules = rt.sb_str(&rules)
+}

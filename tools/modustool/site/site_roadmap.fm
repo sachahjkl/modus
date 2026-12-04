@@ -1,0 +1,218 @@
+// The roadmap on the site (docs/SITE.md, "The roadmap"): the page of the
+// planned work, beside the page of the releases, which lists the work that
+// is done. The entries are those of ROADMAP.md (tools/modustool/site/checks/roadmap.fm);
+// the site adds no sentence to them.
+module site
+
+import "checks"
+import "formula:collections"
+import "formula:format"
+import "formula:strings"
+import "foundation"
+import "rt"
+
+SITE_ROADMAP_FOLDER :: "roadmap"
+
+// The class of the accent of a section: the mark of each of its cards.
+// What is in work has the color of a process, the color of what runs;
+// what comes next has the color of the kernel, the color of a decision;
+// what comes later has no accent: the dim color (SITE_ROADMAP_RULES); what
+// may be done one day is not decided either, and has the same dim color.
+site_roadmap_section_classes := [checks.Roadmap_Section]string {
+	.Now   = "accent-process",
+	.Next  = "accent-kernel",
+	.Later = "roadmap-later",
+	.Maybe = "roadmap-later",
+}
+
+// What a section holds, in a few words under its heading.
+site_roadmap_section_words := [checks.Roadmap_Section]string {
+	.Now   = "In work.",
+	.Next  = "Decided. It comes after the work of now.",
+	.Later = "Wanted. It has no order.",
+	.Maybe = "Each entry says the ways open, and what each one waits for.",
+}
+
+// The rules of the page. Three columns on a wide screen: the three
+// sections are one line of time, read from the left to the right, and a
+// reader sees the count of each one at once. One column under 960 pixels,
+// in the same order: a column of a third of a narrower window holds too
+// few words a line. The section Maybe is not on that line of time, so it
+// comes under the columns, with its cards in the same grid. A card is the
+// card of the site; a card of the section "Later" or "Maybe" takes the dim
+// color in the place of an accent.
+SITE_ROADMAP_RULES :: `
+.roadmap-columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 16px; align-items: start; }
+.roadmap-maybe-cards { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 16px; align-items: start; }
+@media (min-width: 960px) {
+  .roadmap-columns { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .roadmap-maybe-cards { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+.roadmap-column { min-width: 0; }
+.roadmap-column h2 { margin: 24px 0 8px; }
+.roadmap-column h2 .date { font-size: 14px; font-weight: 400; margin-left: 8px; }
+.card.roadmap-entry h3 { text-transform: none; font-family: var(--reading); margin-bottom: 8px; overflow-wrap: anywhere; }
+.card.roadmap-entry p { overflow-wrap: anywhere; }
+.roadmap-later { --accent: var(--dim); --accent-text: var(--dim); --border-top: var(--track); --border-bottom: var(--track); }
+`
+
+// site_roadmap_section_id gives the id of the heading of a section on the page.
+site_roadmap_section_id :: proc(section: checks.Roadmap_Section) -> string {
+	return rt.str_to_lower(checks.roadmap_section_names[section])
+}
+
+// site_roadmap_entry_id gives the id of an entry on the page: from its
+// summary, which no other entry has (roadmap_parse refuses two entries
+// with one key).
+site_roadmap_entry_id :: proc(entry: checks.Roadmap_Entry) -> string {
+	return foundation.join("roadmap-", checks.roadmap_summary_key(entry.summary))
+}
+
+// site_roadmap_entry_words gives the count of entries in words: "1 entry",
+// "5 entries".
+site_roadmap_entry_words :: proc(count: int) -> string {
+	return count == 1 ? "1 entry" : rt.fmt1("{} entries", format.value(count))
+}
+
+// site_roadmap_read reads and checks ROADMAP.md, before any page is
+// written: a fault of its form stops the command with its line.
+site_roadmap_read :: proc(site: ^Site) -> bool {
+	problems := rt.arr_make(string)
+	roadmap, read_ok := checks.roadmap_read(&problems)
+	if !read_ok || problems.count > 0 {
+		checks.problems_print(rt.arr_slice(&problems))
+		rt.err_str(foundation.join("modustool: site: ", checks.ROADMAP_FILE, " does not have its form; `modustool roadmap check` says the same\n"))
+		return false
+	}
+	site.roadmap = roadmap
+	return true
+}
+
+// site_roadmap_section_write writes one section: its heading with its
+// count, the line of what it holds, and its cards. The cards of the section
+// Maybe go in a grid of their own, because that section is not a column.
+site_roadmap_section_write :: proc(site: ^Site, b: ^strings.String_Builder, renderer: ^Site_Renderer, section: checks.Roadmap_Section) {
+	roadmap := site.roadmap
+	section_id := site_roadmap_section_id(section)
+	count := checks.roadmap_section_count(roadmap, section)
+	rt.sb_write(b, "<section class=\"roadmap-column\" aria-labelledby=\"")
+	rt.sb_write(b, section_id)
+	rt.sb_write(b, "\">\n<h2 id=\"")
+	rt.sb_write(b, section_id)
+	rt.sb_write(b, "\">")
+	rt.sb_write(b, checks.roadmap_section_names[section])
+	rt.sb_write(b, " <span class=\"date\">")
+	rt.sb_write(b, site_roadmap_entry_words(count))
+	rt.sb_write(b, "</span></h2>\n<p class=\"source\">")
+	rt.sb_write(b, site_roadmap_section_words[section])
+	rt.sb_write(b, "</p>\n")
+	if count == 0 {
+		rt.sb_write(b, "<p class=\"missing\">No entry.</p>\n")
+	}
+	if section == .Maybe && count > 0 {
+		rt.sb_write(b, "<div class=\"roadmap-maybe-cards\">\n")
+	}
+	for entry in roadmap.entries {
+		if entry.section != section {
+			continue
+		}
+		rt.sb_clear(&renderer.builder)
+		site_render_markdown(renderer, entry.text, entry.line)
+		rt.sb_write(b, "<article class=\"card roadmap-entry ")
+		rt.sb_write(b, site_roadmap_section_classes[section])
+		rt.sb_write(b, "\" id=\"")
+		rt.sb_write(b, site_roadmap_entry_id(entry))
+		rt.sb_write(b, "\">\n<h3>")
+		site_inline(b, entry.summary)
+		rt.sb_write(b, "</h3>\n")
+		rt.sb_write(b, rt.sb_str(&renderer.builder))
+		if entry.design != "" {
+			rt.sb_write(b, "<p class=\"source\"><a href=\"")
+			foundation.html_escape(b, site_repository_file(site, entry.design))
+			rt.sb_write(b, "\">Design</a></p>\n")
+		}
+		rt.sb_write(b, "</article>\n")
+	}
+	if section == .Maybe && count > 0 {
+		rt.sb_write(b, "</div>\n")
+	}
+	rt.sb_write(b, "</section>\n")
+}
+
+// site_roadmap_add writes the page of the roadmap: the three sections of
+// the planned work, each a column of cards, then the section Maybe under
+// them.
+site_roadmap_add :: proc(site: ^Site) {
+	path := site_section_page(.Roadmap)
+	roadmap := site.roadmap
+	b := rt.sb_make()
+	rt.sb_write(&b, "<h1>Roadmap</h1>\n<p>The planned work of ")
+	rt.sb_write(&b, SITE_SYSTEM_NAME)
+	rt.sb_write(&b, ": ")
+	rt.sb_write(&b, site_roadmap_entry_words(len(roadmap.entries)))
+	rt.sb_write(&b, ". <strong>Now</strong> is the work that is in progress, <strong>Next</strong> the work that is decided and comes after, <strong>Later</strong> the work that is wanted and has no order. <strong>Maybe</strong> is what may be done one day and is not decided. An entry says what the work gives a user of the system, or a developer who builds on it. It gives no date.</p>\n")
+	rt.sb_write(&b, "<p>An entry leaves this page when its work is done: the work is then a change of a release, on the page <a href=\"")
+	rt.sb_write(&b, site_page_link(site, path, site_section_page(.Releases)))
+	rt.sb_write(&b, "\">Releases</a>. The state of each property of the system, and the gaps of what is built, are on the page <a href=\"")
+	rt.sb_write(&b, site_page_link(site, path, site_section_page(.Status)))
+	rt.sb_write(&b, "\">Status</a>.</p>\n")
+	site_source_line(site, &b, checks.ROADMAP_FILE)
+	// One renderer for the page: the ids of the page stay unique, and each
+	// term of the glossary links once.
+	renderer := site_renderer_make(site, path, checks.ROADMAP_FILE)
+	// The ids of the sections and of the entries first: an id that the
+	// text makes cannot take one.
+	for section in checks.Roadmap_Section {
+		rt.map_str_set(&renderer.ids, site_roadmap_section_id(section), true)
+	}
+	for entry in roadmap.entries {
+		rt.map_str_set(&renderer.ids, site_roadmap_entry_id(entry), true)
+	}
+	rt.sb_write(&b, "<div class=\"roadmap-columns\">\n")
+	for section in checks.Roadmap_Section {
+		if section != .Maybe {
+			site_roadmap_section_write(site, &b, &renderer, section)
+		}
+	}
+	rt.sb_write(&b, "</div>\n")
+	site_roadmap_section_write(site, &b, &renderer, .Maybe)
+	desc_b := rt.sb_make()
+	rt.sb_write(&desc_b, "The planned work of ")
+	rt.sb_write(&desc_b, SITE_SYSTEM_NAME)
+	rt.sb_write(&desc_b, ": ")
+	rt.sb_write_int(&desc_b, checks.roadmap_section_count(roadmap, .Now))
+	rt.sb_write(&desc_b, " entries in work now, ")
+	rt.sb_write_int(&desc_b, checks.roadmap_section_count(roadmap, .Next))
+	rt.sb_write(&desc_b, " that come next, ")
+	rt.sb_write_int(&desc_b, checks.roadmap_section_count(roadmap, .Later))
+	rt.sb_write(&desc_b, " that come later and ")
+	rt.sb_write_int(&desc_b, checks.roadmap_section_count(roadmap, .Maybe))
+	rt.sb_write(&desc_b, " that may come, each with what it gives a user.")
+	description := rt.sb_str(&desc_b)
+	site_page_add(site, Site_Page{path = path, title = "Roadmap", description = site_description_cut(description), section = .Roadmap, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = site_sources(checks.ROADMAP_FILE)})
+}
+
+// site_roadmap_link_line writes one line that leads to the page of the
+// roadmap, on a page that shows what is done (the releases, the home, the
+// status).
+site_roadmap_link_line :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string) {
+	roadmap := site.roadmap
+	rt.sb_write(b, "<p>What is planned: the <a href=\"")
+	rt.sb_write(b, site_page_link(site, from_page, site_section_page(.Roadmap)))
+	rt.sb_write(b, "\">roadmap</a>, with ")
+	rt.sb_write(b, site_roadmap_entry_words(checks.roadmap_section_count(roadmap, .Now)))
+	rt.sb_write(b, " in work now, ")
+	rt.sb_write_int(b, checks.roadmap_section_count(roadmap, .Next))
+	rt.sb_write(b, " next and ")
+	rt.sb_write_int(b, checks.roadmap_section_count(roadmap, .Later))
+	rt.sb_write(b, " later.</p>\n")
+}
+
+// site_roadmap_search_add adds each entry of the roadmap to the index of
+// the search: a reader finds a planned work by its summary.
+site_roadmap_search_add :: proc(site: ^Site, entries: ^collections.Dynamic_Array(Site_Search_Entry)) {
+	page := site_section_page(.Roadmap)
+	for entry in site.roadmap.entries {
+		site_search_add(entries, entry.summary, page, site_roadmap_entry_id(entry), .Roadmap_Entry, foundation.join(checks.roadmap_section_names[entry.section], ": ", entry.text))
+	}
+}

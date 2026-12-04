@@ -1,0 +1,636 @@
+// Credits, reuse list, font license, pointer manifest, and cryptography origin
+// definitions shared with the site generator.
+module checks
+
+import "formula:collections"
+import rt "../rt"
+import foundation "../foundation"
+import build "../build"
+
+// ============================================================================
+// Cryptography origin constants (from cryptography_origin.odin)
+// ============================================================================
+
+CRYPTOGRAPHY_SYSTEM_FILES :: foundation.CRYPTOGRAPHY_FOLDER + "/system_files.manifest"
+CRYPTOGRAPHY_ORIGIN_PREFIX :: "core/crypto/"
+HASH_TO_COMPUTE :: "TO_COMPUTE"
+CRYPTOGRAPHY_ORIGIN_RELEASE :: "dev-2026-11a"
+CRYPTOGRAPHY_PACKAGE_PREFIX :: "modus_"
+
+Cryptography_Package :: struct {
+	folder:      string,
+	origin_name: string,
+}
+
+cryptography_packages := [24]Cryptography_Package {
+	{"_aes", "_aes"},
+	{"_aes/ct64", "aes_ct64"},
+	{"_aes/hw", "aes_hw"},
+	{"_blake2", "_blake2"},
+	{"_chacha20", "_chacha20"},
+	{"_chacha20/ref", "chacha20_ref"},
+	{"_chacha20/simd128", "chacha20_simd128"},
+	{"_edwards25519", "_edwards25519"},
+	{"_fiat", "fiat"},
+	{"_fiat/field_curve25519", "field_curve25519"},
+	{"_fiat/field_poly1305", "field_poly1305"},
+	{"_fiat/field_scalar25519", "field_scalar25519"},
+	{"_subtle", "_subtle"},
+	{"aes", "aes"},
+	{"argon2id", "argon2id"},
+	{"blake2b", "blake2b"},
+	{"chacha20", "chacha20"},
+	{"chacha20poly1305", "chacha20poly1305"},
+	{"ed25519", "ed25519"},
+	{"hkdf", "hkdf"},
+	{"hmac", "hmac"},
+	{"poly1305", "poly1305"},
+	{"sha2", "sha2"},
+	{"x25519", "x25519"},
+}
+
+// ============================================================================
+// Credits & reuse list (from reuse_list.odin)
+// ============================================================================
+
+CREDITS_FILE :: "docs/CREDITS.md"
+REUSE_LIST_DOCUMENT :: CREDITS_FILE
+REUSE_LIST_HEADING :: "## Reused code"
+REUSE_LIST_HEADER_ROW :: "| Work | Place | Upstream | Authors | License | License file | Funding |"
+REUSE_LIST_COLUMN_COUNT :: 7
+
+CREDITS_BUILD_INPUTS_HEADING :: "## Build inputs"
+CREDITS_BUILD_INPUTS_HEADER_ROW :: "| Input | Upstream | License | Funding |"
+CREDITS_BUILD_INPUTS_COLUMN_COUNT :: 4
+
+CREDITS_ALGORITHMS_HEADING :: "## Reimplemented algorithms"
+CREDITS_ALGORITHMS_HEADER_ROW :: "| Algorithm | Authors | Upstream | Reference license | Place | Funding |"
+CREDITS_ALGORITHMS_COLUMN_COUNT :: 6
+
+CREDITS_INSPIRATIONS_HEADING :: "## Inspirations"
+CREDITS_INSPIRATIONS_HEADER_ROW :: "| System or idea | Authors | Took and left | Link | Funding |"
+CREDITS_INSPIRATIONS_COLUMN_COUNT :: 5
+
+REUSE_COMPILER_RUNTIME :: "base:runtime"
+REUSE_CORE_LIBRARY_START :: "core:"
+REUSE_SPLEEN_FONT_DATA :: foundation.SOURCE_FOLDER_PUBLIC + "/graphics/font.fm"
+REUSE_FIAT_FOLDER :: foundation.CRYPTOGRAPHY_FOLDER + "/_fiat"
+REUSE_HOST_ONLY_TAG :: "!freestanding"
+
+FONT_FOLDER :: "resources/fonts"
+OUTSIDE_SOURCE_LICENSE_NAME :: "LICENSE"
+ODIN_LICENSE_FILE :: foundation.CRYPTOGRAPHY_FOLDER + "/LICENSE.odin.txt"
+FIAT_LICENSE_FILE :: foundation.CRYPTOGRAPHY_FOLDER + "/LICENSE.fiat-crypto.txt"
+SPDX_IDENTIFIER_LINE_START :: "SPDX-License-Identifier: "
+
+// A work of others that the system ships or copies.
+Reused_Work :: struct {
+	what:         string,
+	place:        string,
+	license:      string,
+	license_file: string,
+}
+
+// One row of the Reused code table.
+Reuse_Row :: struct {
+	line:         int,
+	work:         string,
+	place:        string,
+	upstream:     string,
+	authors:      string,
+	license:      string,
+	license_file: string,
+	funding:      string,
+}
+
+// One row of the Build inputs table.
+Build_Input_Row :: struct {
+	line:     int,
+	input:    string,
+	upstream: string,
+	license:  string,
+	funding:  string,
+}
+
+// One row of the Reimplemented algorithms table.
+Algorithm_Row :: struct {
+	line:              int,
+	algorithm:         string,
+	authors:           string,
+	upstream:          string,
+	reference_license: string,
+	place:             string,
+	funding:           string,
+}
+
+// One row of the Inspirations table.
+Inspiration_Row :: struct {
+	line:          int,
+	system:        string,
+	authors:       string,
+	took_and_left: string,
+	link:          string,
+	funding:       string,
+}
+
+// All four tables parsed from docs/CREDITS.md.
+Credits_Document :: struct {
+	reused:       []Reuse_Row,
+	build_inputs: []Build_Input_Row,
+	algorithms:   []Algorithm_Row,
+	inspirations: []Inspiration_Row,
+}
+
+Credits_Section :: enum {
+	None,
+	Reused_Code,
+	Build_Inputs,
+	Reimplemented_Algorithms,
+	Inspirations,
+}
+
+// is_name_byte says if a byte is a letter or a digit of a name.
+is_name_byte :: proc(character: u8) -> bool {
+	return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9')
+}
+
+@(private = "file")
+credits_quote :: proc(text: string) -> string {
+	b := rt.sb_make()
+	rt.sb_write_byte(&b, '"')
+	for i in 0 ..< len(text) {
+		c := text[i]
+		switch c {
+		case '"':
+			rt.sb_write(&b, "\\\"")
+		case '\\':
+			rt.sb_write(&b, "\\\\")
+		case '\n':
+			rt.sb_write(&b, "\\n")
+		case '\r':
+			rt.sb_write(&b, "\\r")
+		case '\t':
+			rt.sb_write(&b, "\\t")
+		case:
+			rt.sb_write_byte(&b, c)
+		}
+	}
+	rt.sb_write_byte(&b, '"')
+	return rt.sb_str(&b)
+}
+
+// reuse_license_is_spdx_expression tells whether a cell is an SPDX
+// identifier, or identifiers joined by OR, AND and WITH.
+reuse_license_is_spdx_expression :: proc(cell: string) -> bool {
+	words := rt.str_split(cell, " ")
+	if len(words) % 2 == 0 {
+		return false
+	}
+	for word, index in words {
+		if index % 2 == 1 {
+			if word != "OR" && word != "AND" && word != "WITH" {
+				return false
+			}
+			continue
+		}
+		if word == "" || word == "OR" || word == "AND" || word == "WITH" {
+			return false
+		}
+		for character in transmute([]u8)word {
+			if !is_name_byte(character) && character != '.' && character != '-' && character != '+' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// reuse_code_span gives the text of a cell that is one code span.
+reuse_code_span :: proc(cell: string) -> (text: string, found: bool) {
+	if len(cell) < 3 || cell[0] != '`' || cell[len(cell) - 1] != '`' || rt.str_contains(cell[1:len(cell) - 1], "`") {
+		return "", false
+	}
+	return cell[1:len(cell) - 1], true
+}
+
+// credits_table_cells splits one Markdown table row into trimmed cells.
+credits_table_cells :: proc(line: string) -> []string {
+	trimmed := rt.str_trim_space(line)
+	if rt.str_has_prefix(trimmed, "|") {
+		trimmed = trimmed[1:]
+	}
+	if rt.str_has_suffix(trimmed, "|") {
+		trimmed = trimmed[:len(trimmed) - 1]
+	}
+	raw := rt.str_split(trimmed, "|")
+	for i in 0 ..< len(raw) {
+		raw[i] = rt.str_trim_space(raw[i])
+	}
+	return raw
+}
+
+// credits_parse reads all four tables of docs/CREDITS.md: Reused code,
+// Build inputs, Reimplemented algorithms, and Inspirations.
+credits_parse :: proc(document: string, problems: ^collections.Dynamic_Array(string)) -> Credits_Document {
+	reused := rt.arr_make(Reuse_Row)
+	build_inputs := rt.arr_make(Build_Input_Row)
+	algorithms := rt.arr_make(Algorithm_Row)
+	inspirations := rt.arr_make(Inspiration_Row)
+
+	section: Credits_Section = .None
+	found_reused := false
+	found_build_inputs := false
+	found_algorithms := false
+	found_inspirations := false
+	table_line := 0
+
+	for line, index in foundation.lines_of_text(document) {
+		number := index + 1
+		if rt.str_has_prefix(line, "## ") {
+			table_line = 0
+			switch line {
+			case REUSE_LIST_HEADING:
+				section = .Reused_Code
+				found_reused = true
+			case CREDITS_BUILD_INPUTS_HEADING:
+				section = .Build_Inputs
+				found_build_inputs = true
+			case CREDITS_ALGORITHMS_HEADING:
+				section = .Reimplemented_Algorithms
+				found_algorithms = true
+			case CREDITS_INSPIRATIONS_HEADING:
+				section = .Inspirations
+				found_inspirations = true
+			case:
+				section = .None
+			}
+			continue
+		}
+		if section == .None || !rt.str_has_prefix(line, "|") {
+			continue
+		}
+		table_line += 1
+		switch section {
+		case .None:
+			continue
+		case .Reused_Code:
+			if table_line == 1 {
+				if line != REUSE_LIST_HEADER_ROW {
+					rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the header of ", REUSE_LIST_HEADING, " must be ", credits_quote(REUSE_LIST_HEADER_ROW)))
+				}
+				continue
+			}
+			if table_line == 2 {
+				continue
+			}
+			cells := credits_table_cells(line)
+			if len(cells) != REUSE_LIST_COLUMN_COUNT {
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Reused code has ", rt.fmt_int(len(cells)), " cells, not ", rt.fmt_int(REUSE_LIST_COLUMN_COUNT)))
+				continue
+			}
+			place, place_found := reuse_code_span(cells[1])
+			license_file, file_found := reuse_code_span(cells[5])
+			row := Reuse_Row {
+				line         = number,
+				work         = cells[0],
+				place        = place,
+				upstream     = cells[2],
+				authors      = cells[3],
+				license      = cells[4],
+				license_file = license_file,
+				funding      = cells[6],
+			}
+			switch {
+			case row.work == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Reused code names no work"))
+			case !place_found:
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the place of a row of Reused code is one code span: a path of the repository or an import path"))
+			case row.upstream == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Reused code has an empty Upstream cell"))
+			case row.authors == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Reused code has an empty Authors cell"))
+			case !reuse_license_is_spdx_expression(row.license):
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the license ", credits_quote(row.license), " is not an SPDX identifier, or identifiers joined by OR and AND (", build.REUSE_LICENSE_NONE, " for a work with no license)"))
+			case !file_found:
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the license file of a row of Reused code is one code span: a path of the repository"))
+			case row.funding == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Reused code has an empty Funding cell (use — when none is known)"))
+			case:
+				rt.arr_push(&reused, row)
+			}
+
+		case .Build_Inputs:
+			if table_line == 1 {
+				if line != CREDITS_BUILD_INPUTS_HEADER_ROW {
+					rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the header of ", CREDITS_BUILD_INPUTS_HEADING, " must be ", credits_quote(CREDITS_BUILD_INPUTS_HEADER_ROW)))
+				}
+				continue
+			}
+			if table_line == 2 {
+				continue
+			}
+			cells := credits_table_cells(line)
+			if len(cells) != CREDITS_BUILD_INPUTS_COLUMN_COUNT {
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Build inputs has ", rt.fmt_int(len(cells)), " cells, not ", rt.fmt_int(CREDITS_BUILD_INPUTS_COLUMN_COUNT)))
+				continue
+			}
+			input, input_found := reuse_code_span(cells[0])
+			row := Build_Input_Row {
+				line     = number,
+				input    = input,
+				upstream = cells[1],
+				license  = cells[2],
+				funding  = cells[3],
+			}
+			duplicate := false
+			for earlier in rt.arr_slice(&build_inputs) {
+				if earlier.input == row.input {
+					duplicate = true
+				}
+			}
+			switch {
+			case !input_found:
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the input of a row of Build inputs is one code span: the name of a component"))
+			case duplicate:
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the input ", row.input, " has two rows in Build inputs"))
+			case row.upstream == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Build inputs has an empty Upstream cell"))
+			case !reuse_license_is_spdx_expression(row.license):
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the license ", credits_quote(row.license), " is not an SPDX identifier, or identifiers joined by OR, AND and WITH"))
+			case row.funding == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Build inputs has an empty Funding cell (use — when none is known)"))
+			case:
+				rt.arr_push(&build_inputs, row)
+			}
+
+		case .Reimplemented_Algorithms:
+			if table_line == 1 {
+				if line != CREDITS_ALGORITHMS_HEADER_ROW {
+					rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the header of ", CREDITS_ALGORITHMS_HEADING, " must be ", credits_quote(CREDITS_ALGORITHMS_HEADER_ROW)))
+				}
+				continue
+			}
+			if table_line == 2 {
+				continue
+			}
+			cells := credits_table_cells(line)
+			if len(cells) != CREDITS_ALGORITHMS_COLUMN_COUNT {
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Reimplemented algorithms has ", rt.fmt_int(len(cells)), " cells, not ", rt.fmt_int(CREDITS_ALGORITHMS_COLUMN_COUNT)))
+				continue
+			}
+			place, place_found := reuse_code_span(cells[4])
+			row := Algorithm_Row {
+				line              = number,
+				algorithm         = cells[0],
+				authors           = cells[1],
+				upstream          = cells[2],
+				reference_license = cells[3],
+				place             = place,
+				funding           = cells[5],
+			}
+			switch {
+			case row.algorithm == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Reimplemented algorithms has an empty Algorithm cell"))
+			case row.authors == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Reimplemented algorithms has an empty Authors cell"))
+			case row.upstream == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Reimplemented algorithms has an empty Upstream cell"))
+			case row.reference_license == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Reimplemented algorithms has an empty Reference license cell"))
+			case !place_found:
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the place of a row of Reimplemented algorithms is one code span: a path in src/"))
+			case row.funding == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Reimplemented algorithms has an empty Funding cell (use — when none is known)"))
+			case:
+				rt.arr_push(&algorithms, row)
+			}
+
+		case .Inspirations:
+			if table_line == 1 {
+				if line != CREDITS_INSPIRATIONS_HEADER_ROW {
+					rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": the header of ", CREDITS_INSPIRATIONS_HEADING, " must be ", credits_quote(CREDITS_INSPIRATIONS_HEADER_ROW)))
+				}
+				continue
+			}
+			if table_line == 2 {
+				continue
+			}
+			cells := credits_table_cells(line)
+			if len(cells) != CREDITS_INSPIRATIONS_COLUMN_COUNT {
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Inspirations has ", rt.fmt_int(len(cells)), " cells, not ", rt.fmt_int(CREDITS_INSPIRATIONS_COLUMN_COUNT)))
+				continue
+			}
+			row := Inspiration_Row {
+				line          = number,
+				system        = cells[0],
+				authors       = cells[1],
+				took_and_left = cells[2],
+				link          = cells[3],
+				funding       = cells[4],
+			}
+			switch {
+			case row.system == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Inspirations has an empty System or idea cell"))
+			case row.authors == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Inspirations has an empty Authors cell"))
+			case row.took_and_left == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Inspirations has an empty Took and left cell"))
+			case row.link == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Inspirations has an empty Link cell"))
+			case row.funding == "":
+				rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(number), ": a row of Inspirations has an empty Funding cell (use — when none is known)"))
+			case:
+				rt.arr_push(&inspirations, row)
+			}
+		}
+	}
+	if !found_reused {
+		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", credits_quote(REUSE_LIST_HEADING)))
+	}
+	if !found_build_inputs {
+		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", credits_quote(CREDITS_BUILD_INPUTS_HEADING)))
+	}
+	if !found_algorithms {
+		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", credits_quote(CREDITS_ALGORITHMS_HEADING)))
+	}
+	if !found_inspirations {
+		rt.arr_push(problems, foundation.join(REUSE_LIST_DOCUMENT, ": no section ", credits_quote(CREDITS_INSPIRATIONS_HEADING)))
+	}
+	return Credits_Document{
+		reused       = rt.arr_slice(&reused),
+		build_inputs = rt.arr_slice(&build_inputs),
+		algorithms   = rt.arr_slice(&algorithms),
+		inspirations = rt.arr_slice(&inspirations),
+	}
+}
+
+// reuse_list_problems checks all tables of docs/CREDITS.md against
+// the works that the repository records and file_exists.
+reuse_list_problems :: proc(document: string, works: []Reused_Work, file_exists: proc(p: string) -> bool) -> []string {
+	problems := rt.arr_make(string)
+	credits := credits_parse(document, &problems)
+
+	row_of_place := rt.map_str_make(int)
+	for row, row_index in credits.reused {
+		if earlier, seen := rt.map_str_get(&row_of_place, row.place); seen {
+			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Reused code names `", row.place, "` a second time (line ", rt.fmt_int(credits.reused[earlier].line), ")"))
+			continue
+		}
+		rt.map_str_set(&row_of_place, row.place, row_index)
+		work_index := -1
+		for work, index in works {
+			if work.place == row.place {
+				work_index = index
+				break
+			}
+		}
+		if work_index < 0 {
+			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Reused code names `", row.place, "`, which the system does not ship and the repository does not hold: remove the row, or correct its place"))
+		} else {
+			work := works[work_index]
+			if work.license != "" && row.license != work.license {
+				rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Reused code gives `", row.place, "` the license ", row.license, "; its record says ", work.license))
+			}
+			if work.license_file != "" && row.license_file != work.license_file {
+				rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Reused code gives `", row.place, "` the license file `", row.license_file, "`; its record names `", work.license_file, "`"))
+			}
+		}
+		if rt.str_index_byte(row.place, ':') < 0 && !file_exists(row.place) {
+			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": the place `", row.place, "` of Reused code does not exist"))
+		}
+		if !file_exists(row.license_file) {
+			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": the license file `", row.license_file, "` of `", row.place, "` does not exist"))
+		}
+	}
+	for work in works {
+		if !rt.map_str_has(&row_of_place, work.place) {
+			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ": ", work.what, " (`", work.place, "`) is shipped or copied by the system, and Reused code has no row for it"))
+		}
+	}
+
+	algo_seen := rt.map_str_make(int)
+	for row in credits.algorithms {
+		if earlier, seen := rt.map_str_get(&algo_seen, row.algorithm); seen {
+			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Reimplemented algorithms names ", credits_quote(row.algorithm), " a second time (line ", rt.fmt_int(earlier), ")"))
+		} else {
+			rt.map_str_set(&algo_seen, row.algorithm, row.line)
+		}
+		if !file_exists(row.place) {
+			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": the place `", row.place, "` of Reimplemented algorithms does not exist"))
+		}
+	}
+
+	insp_seen := rt.map_str_make(int)
+	for row in credits.inspirations {
+		if earlier, seen := rt.map_str_get(&insp_seen, row.system); seen {
+			rt.arr_push(&problems, foundation.join(REUSE_LIST_DOCUMENT, ":", rt.fmt_int(row.line), ": Inspirations names ", credits_quote(row.system), " a second time (line ", rt.fmt_int(earlier), ")"))
+		} else {
+			rt.map_str_set(&insp_seen, row.system, row.line)
+		}
+	}
+
+	return rt.arr_slice(&problems)
+}
+
+reuse_file_exists :: proc(p: string) -> bool {
+	return rt.file_exists(p)
+}
+
+// reuse_source_is_host_only tells whether the first line of a source is a
+// build tag that leaves it out of every module.
+reuse_source_is_host_only :: proc(source: string) -> bool {
+	end := rt.str_index_byte(source, '\n')
+	first := end < 0 ? source : source[:end]
+	return rt.str_has_prefix(first, "#+build") && rt.str_contains(first, REUSE_HOST_ONLY_TAG)
+}
+
+// reuse_core_imports_of_source appends each package of the core library
+// that one source imports, once.
+reuse_core_imports_of_source :: proc(source: string, imports: ^collections.Dynamic_Array(string)) {
+	for line in foundation.lines_of_text(source) {
+		trimmed := rt.str_trim_space(line)
+		if !rt.str_has_prefix(trimmed, "import ") {
+			continue
+		}
+		p, _, found := foundation.quoted_text_after(trimmed)
+		if !found || !rt.str_has_prefix(p, REUSE_CORE_LIBRARY_START) {
+			continue
+		}
+		known := false
+		for earlier in rt.arr_slice(imports) {
+			if earlier == p {
+				known = true
+			}
+		}
+		if !known {
+			rt.arr_push(imports, p)
+		}
+	}
+}
+
+// What a ".license" file beside a font subset records.
+Font_License :: struct {
+	copyright: string,
+	address:   string,
+	family:    string,
+	license:   string,
+}
+
+font_license_parse :: proc(file_name, content: string) -> (font: Font_License, problem: string) {
+	lines := foundation.lines_of_text(content)
+	if len(lines) == 0 || rt.str_trim_space(lines[0]) == "" {
+		return Font_License{}, foundation.join(file_name, ": line 1 must be the copyright")
+	}
+	font.copyright = rt.str_trim_space(lines[0])
+	if open := rt.str_last_index(font.copyright, " (http"); open > 0 && rt.str_has_suffix(font.copyright, ")") {
+		font.address = font.copyright[open + 2:len(font.copyright) - 1]
+		font.copyright = font.copyright[:open]
+	}
+	FAMILY :: "carries the name \""
+	LICENSE :: "License of the source: "
+	for line in lines {
+		if start := rt.str_index(line, FAMILY); start >= 0 {
+			rest := line[start + len(FAMILY):]
+			if end := rt.str_index_byte(rest, '"'); end > 0 {
+				font.family = rest[:end]
+			}
+		}
+		if rt.str_has_prefix(line, LICENSE) {
+			font.license = rt.str_trim_suffix(rt.str_trim_space(line[len(LICENSE):]), ".")
+		}
+	}
+	if font.family == "" {
+		return Font_License{}, foundation.join(file_name, ": no line with ", FAMILY, "<family>\"")
+	}
+	if font.license == "" {
+		return Font_License{}, foundation.join(file_name, ": no line \"", LICENSE, "<words>.\"")
+	}
+	return font, ""
+}
+
+// What a pointer manifest records in its head: "theme <name>",
+// "license <SPDX identifier>", and lines "attribution <text>".
+Pointer_Manifest_Head :: struct {
+	theme:       string,
+	license:     string,
+	attribution: []string,
+}
+
+pointer_manifest_head_parse :: proc(file_name, content: string) -> (manifest: Pointer_Manifest_Head, problem: string) {
+	attribution := rt.arr_make(string)
+	for line in foundation.lines_of_text(content) {
+		switch {
+		case rt.str_has_prefix(line, "theme "):
+			manifest.theme = rt.str_trim_space(line[len("theme "):])
+		case rt.str_has_prefix(line, "license "):
+			manifest.license = rt.str_trim_space(line[len("license "):])
+		case rt.str_has_prefix(line, "attribution "):
+			rt.arr_push(&attribution, rt.str_trim_space(line[len("attribution "):]))
+		}
+	}
+	manifest.attribution = rt.arr_slice(&attribution)
+	if manifest.theme == "" || manifest.license == "" {
+		return Pointer_Manifest_Head{}, foundation.join(file_name, ": a line \"theme <name>\" and a line \"license <identifier>\" are expected")
+	}
+	return manifest, ""
+}

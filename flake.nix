@@ -571,6 +571,11 @@
         ./tools/modustool/build.fm
         ./tools/modustool/main.fm
         ./tools/modustool/commands
+        ./tools/modustool/site
+        ./tools/modustool/build/browser_machine
+        (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/library/modus)
+        (lib.fileset.fileFilter (file: !(lib.hasSuffix "_test.fm" file.name)) ./src/library/lex)
+        ./resources/fonts
       ];
     };
     modustoolBinary = pkgs.stdenvNoCC.mkDerivation {

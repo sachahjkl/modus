@@ -1,0 +1,1378 @@
+// The reader of the module descriptions: the file module.lex in the folder
+// of each module, parsed and evaluated into typed Module_Description records.
+module foundation
+
+import "formula:linux"
+import "formula:sort"
+import info "modus:contract/boot_info"
+import mod "modus:contract/module"
+import rt "../rt"
+
+MODULE_DESCRIPTION_FILE_NAME :: "module.lex"
+MODULE_TEXT_FILE_NAME        :: "module.txt"
+MODULE_NAME_BYTES_MOST       :: info.IMAGE_NAME_SIZE - 1
+
+Module_Form :: enum u8 {
+	Callable = 0,
+	Process  = 1,
+	Library  = 2,
+	Kernel   = 3,
+}
+
+Module_Placement :: enum u8 {
+	Boot_Images = 0,
+	Data_Disk   = 1,
+	Boot_Volume = 2,
+	Host_Test   = 3,
+}
+
+// One module, as its module.lex describes it.
+Module_Description :: struct {
+	name:           string,
+	about:          string,
+	source:         string,
+	form:           Module_Form,
+	category:       mod.Module_Category,
+	subjects:       mod.Subjects,
+	keywords:       []string,
+	imports:        []string,
+	children:       []string,
+	defines:        []string,
+	target:         Module_Target,
+	placement:      Module_Placement,
+	boot_image:     string,
+	outside_source: Outside_Source,
+	menu:           Menu_Presence,
+	processes:      mod.Module_Processes,
+}
+
+Module_Description_Refusal :: enum u8 {
+	None                   = 0,
+	No_Description_File    = 1,
+	Module_Text_File       = 2,
+	Not_Evaluated          = 3,
+	Not_A_Description      = 4,
+	Empty_List             = 5,
+	Unknown_Field          = 6,
+	Missing_Field          = 7,
+	Field_Kind             = 8,
+	Unknown_Member         = 9,
+	Name_Not_Valid         = 10,
+	About_Empty            = 11,
+	About_Line_Break       = 12,
+	About_Full_Stop        = 13,
+	About_Second_Sentence  = 14,
+	Category_Not_Allowed   = 15,
+	Written_Twice          = 16,
+	Define_Kind            = 17,
+	Boot_Image_Unknown     = 18,
+	Boot_Image_Placement   = 19,
+	Outside_Source_Unknown = 20,
+	Menu_Category          = 21,
+	Form_Placement         = 22,
+	Module_Name_Twice      = 23,
+	Unknown_Import         = 24,
+	Unknown_Child          = 25,
+	Import_Cycle           = 26,
+	Processes_Form         = 27,
+}
+
+Module_Description_Problem :: struct {
+	refusal: Module_Description_Refusal,
+	folder:  string,
+	field:   string,
+	detail:  string,
+}
+
+TEST_BOOT_IMAGES :: [4]string{
+	BOOT_IMAGE_OPERATION_SEQUENCES,
+	BOOT_IMAGE_SHORTAGE,
+	BOOT_IMAGE_MISSING_CONSOLE,
+	BOOT_IMAGE_PLAN_AND_AUDIT,
+}
+
+OUTSIDE_SOURCES :: [2]Outside_Source{CHIBICC, DOOMGENERIC}
+
+@(private = "file")
+module_form_name :: proc(f: Module_Form) -> string {
+	switch f {
+	case .Callable: return "Callable"
+	case .Process:  return "Process"
+	case .Library:  return "Library"
+	case .Kernel:   return "Kernel"
+	}
+	return "Unknown"
+}
+
+@(private = "file")
+module_placement_name :: proc(p: Module_Placement) -> string {
+	switch p {
+	case .Boot_Images: return "Boot_Images"
+	case .Data_Disk:   return "Data_Disk"
+	case .Boot_Volume: return "Boot_Volume"
+	case .Host_Test:   return "Host_Test"
+	}
+	return "Unknown"
+}
+
+@(private = "file")
+subject_name :: proc(s: mod.Subject) -> string {
+	switch s {
+	case .Graphics:  return "Graphics"
+	case .Text:      return "Text"
+	case .Network:   return "Network"
+	case .Storage:   return "Storage"
+	case .Security:  return "Security"
+	case .Processes: return "Processes"
+	case .Memory:    return "Memory"
+	case .Time:      return "Time"
+	case .Sound:     return "Sound"
+	case .Input:     return "Input"
+	case .Faults:    return "Faults"
+	case .Kernel:    return "Kernel"
+	}
+	return "Unknown"
+}
+
+@(private = "file")
+parse_module_form :: proc(word: string) -> (Module_Form, bool) {
+	switch word {
+	case "Callable": return .Callable, true
+	case "Process":  return .Process, true
+	case "Library":  return .Library, true
+	case "Kernel":   return .Kernel, true
+	}
+	return .Callable, false
+}
+
+@(private = "file")
+parse_module_category :: proc(word: string) -> (mod.Module_Category, bool) {
+	switch word {
+	case "None":           return .None, true
+	case "Application":    return .Application, true
+	case "System_Tool":    return .System_Tool, true
+	case "Developer_Tool": return .Developer_Tool, true
+	case "Service":        return .Service, true
+	case "Library":        return .Library, true
+	case "Demonstration":  return .Demonstration, true
+	case "Test":           return .Test, true
+	}
+	return .None, false
+}
+
+@(private = "file")
+parse_subject :: proc(word: string) -> (mod.Subject, bool) {
+	switch word {
+	case "Graphics":  return .Graphics, true
+	case "Text":      return .Text, true
+	case "Network":   return .Network, true
+	case "Storage":   return .Storage, true
+	case "Security":  return .Security, true
+	case "Processes": return .Processes, true
+	case "Memory":    return .Memory, true
+	case "Time":      return .Time, true
+	case "Sound":     return .Sound, true
+	case "Input":     return .Input, true
+	case "Faults":    return .Faults, true
+	case "Kernel":    return .Kernel, true
+	}
+	return .Graphics, false
+}
+
+@(private = "file")
+parse_module_target :: proc(word: string) -> (Module_Target, bool) {
+	switch word {
+	case "Freestanding": return .Freestanding, true
+	case "Modus":        return .Modus, true
+	case "Hex0":         return .Hex0, true
+	}
+	return .Freestanding, false
+}
+
+@(private = "file")
+parse_module_placement :: proc(word: string) -> (Module_Placement, bool) {
+	switch word {
+	case "Boot_Images": return .Boot_Images, true
+	case "Data_Disk":   return .Data_Disk, true
+	case "Boot_Volume": return .Boot_Volume, true
+	case "Host_Test":   return .Host_Test, true
+	}
+	return .Boot_Images, false
+}
+
+@(private = "file")
+parse_menu_presence :: proc(word: string) -> (Menu_Presence, bool) {
+	switch word {
+	case "Listed":       return .Listed, true
+	case "Partner_Only": return .Partner_Only, true
+	case "Log_Only":     return .Log_Only, true
+	}
+	return .Listed, false
+}
+
+@(private = "file")
+parse_module_processes :: proc(word: string) -> (mod.Module_Processes, bool) {
+	switch word {
+	case "Any":                return .Any, true
+	case "One_On_The_Machine": return .One_On_The_Machine, true
+	}
+	return .Any, false
+}
+
+module_description_problem_sentence :: proc(problem: Module_Description_Problem) -> string {
+	file := join(problem.folder, "/", MODULE_DESCRIPTION_FILE_NAME)
+	field := problem.field
+	detail := problem.detail
+	cause := ""
+	switch problem.refusal {
+	case .None:
+		return ""
+	case .No_Description_File:
+		return join(problem.folder, " is not a module: it holds no ", MODULE_DESCRIPTION_FILE_NAME, ", the description of its module")
+	case .Module_Text_File:
+		return join(problem.folder, ": the file ", MODULE_TEXT_FILE_NAME, " is not read: write the description of the module in ", MODULE_DESCRIPTION_FILE_NAME)
+	case .Not_Evaluated:
+		return detail
+	case .Not_A_Description:
+		cause = "its value is not a record of the fields of a module, or a list of such records"
+	case .Empty_List:
+		cause = "its value is a list with no description"
+	case .Unknown_Field:
+		cause = join("a module description has no field ", field)
+	case .Missing_Field:
+		cause = join("the field ", field, " is absent, and a module description needs it")
+	case .Field_Kind:
+		cause = join("the field ", field, " holds ", detail, ", a kind of value that it does not take")
+	case .Unknown_Member:
+		cause = join("the field ", field, " names .", detail, ", which is not one of its members")
+	case .Name_Not_Valid:
+		cause = join("\"", detail, "\" in the field ", field, " is not a name of a module: a name has lower case letters, digits and _, and at most ", rt.fmt_int(MODULE_NAME_BYTES_MOST), " bytes")
+	case .About_Empty:
+		cause = "the about sentence is empty"
+	case .About_Line_Break:
+		cause = "the about sentence holds a line break: it is one line"
+	case .About_Full_Stop:
+		cause = "the about sentence ends with a full stop: it has none"
+	case .About_Second_Sentence:
+		cause = "the about sentence holds a second sentence: it is one sentence"
+	case .Category_Not_Allowed:
+		cause = detail
+	case .Written_Twice:
+		cause = join("the field ", field, " holds ", detail, " two times")
+	case .Define_Kind:
+		cause = join("the define ", field, " holds ", detail, ": a define is a Boolean, an Integer or a Text")
+	case .Boot_Image_Unknown:
+		cause = join("no boot image of a test has the name \"", detail, "\"")
+	case .Boot_Image_Placement:
+		cause = join("boot_image names an image, and the placement is .", detail, ": only a module of the boot images is in one image")
+	case .Outside_Source_Unknown:
+		cause = join("no outside source of the reuse list has the name \"", detail, "\"")
+	case .Menu_Category:
+		cause = join("menu is set on a module of the category ", detail, ", which the start menu does not list")
+	case .Form_Placement:
+		cause = detail
+	case .Module_Name_Twice:
+		cause = join("the module ", field, " has a second description in ", detail)
+	case .Unknown_Import:
+		cause = join("the import ", detail, " is the name of no module")
+	case .Unknown_Child:
+		cause = join("the child ", detail, " is the name of no module")
+	case .Import_Cycle:
+		cause = join("the imports make a cycle: ", detail)
+	case .Processes_Form:
+		cause = join("processes is set on a module of the form .", detail, ": only a process runs")
+	}
+	return join(file, ": the module description was not read: ", cause)
+}
+
+module_name_is_valid :: proc(name: string) -> bool {
+	if len(name) == 0 || len(name) > MODULE_NAME_BYTES_MOST {
+		return false
+	}
+	for index in 0 ..< len(name) {
+		ch := name[index]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+about_refusal :: proc(about: string) -> Module_Description_Refusal {
+	if rt.str_trim_space(about) == "" {
+		return .About_Empty
+	}
+	if rt.str_index_any(about, "\r\n") >= 0 {
+		return .About_Line_Break
+	}
+	if rt.str_has_suffix(about, ".") {
+		return .About_Full_Stop
+	}
+	if len(about) >= 3 {
+		for index in 0 ..< len(about) - 2 {
+			if about[index] == '.' && about[index + 1] == ' ' && about[index + 2] >= 'A' && about[index + 2] <= 'Z' {
+				return .About_Second_Sentence
+			}
+		}
+	}
+	return .None
+}
+
+// ============================================================================
+// Self-contained Lex value parser/evaluator for module.lex
+// ============================================================================
+
+@(private = "file")
+Lex_Value_Kind :: enum u8 {
+	Integer = 0,
+	Boolean,
+	Text,
+	Member,
+	List,
+	Record,
+}
+
+@(private = "file")
+Lex_Record_Entry :: struct {
+	name:  string,
+	value: ^Lex_Value,
+}
+
+@(private = "file")
+Lex_Value :: struct {
+	kind:    Lex_Value_Kind,
+	integer: i64,
+	boolean: bool,
+	text:    string,
+	items:   []^Lex_Value,
+	fields:  []Lex_Record_Entry,
+}
+
+@(private = "file")
+Lex_Binding :: struct {
+	name:  string,
+	value: ^Lex_Value,
+}
+
+@(private = "file")
+Lex_Parser :: struct {
+	source:   string,
+	pos:      int,
+	bindings: []Lex_Binding,
+	error:    string,
+}
+
+@(private = "file")
+lex_value_kind_words :: proc(k: Lex_Value_Kind) -> string {
+	switch k {
+	case .Integer: return "an Integer"
+	case .Boolean: return "a Boolean"
+	case .Text:    return "a Text"
+	case .Member:  return "a member"
+	case .List:    return "a List"
+	case .Record:  return "a Record"
+	}
+	return "a value"
+}
+
+@(private = "file")
+lex_alloc_value :: proc(v: Lex_Value) -> ^Lex_Value {
+	s := rt.alloc_slice(Lex_Value, 1)
+	if len(s) == 0 {
+		return nil
+	}
+	s[0] = v
+	return &s[0]
+}
+
+@(private = "file")
+lex_skip_ws :: proc(p: ^Lex_Parser) {
+	n := len(p.source)
+	for p.pos < n {
+		ch := p.source[p.pos]
+		if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' {
+			p.pos += 1
+			continue
+		}
+		if ch == '/' && p.pos + 1 < n && p.source[p.pos + 1] == '/' {
+			p.pos += 2
+			for p.pos < n && p.source[p.pos] != '\n' {
+				p.pos += 1
+			}
+			continue
+		}
+		break
+	}
+}
+
+@(private = "file")
+lex_peek :: proc(p: ^Lex_Parser) -> u8 {
+	lex_skip_ws(p)
+	if p.pos >= len(p.source) {
+		return 0
+	}
+	return p.source[p.pos]
+}
+
+@(private = "file")
+lex_ident_start :: proc(c: u8) -> bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+}
+
+@(private = "file")
+lex_ident_cont :: proc(c: u8) -> bool {
+	return lex_ident_start(c) || (c >= '0' && c <= '9')
+}
+
+@(private = "file")
+lex_read_ident :: proc(p: ^Lex_Parser) -> (ident: string, ok: bool) {
+	lex_skip_ws(p)
+	if p.pos >= len(p.source) || !lex_ident_start(p.source[p.pos]) {
+		return "", false
+	}
+	start := p.pos
+	p.pos += 1
+	for p.pos < len(p.source) && lex_ident_cont(p.source[p.pos]) {
+		p.pos += 1
+	}
+	return p.source[start:p.pos], true
+}
+
+@(private = "file")
+lex_read_string :: proc(p: ^Lex_Parser) -> (text: string, ok: bool) {
+	lex_skip_ws(p)
+	if p.pos >= len(p.source) || p.source[p.pos] != '"' {
+		return "", false
+	}
+	p.pos += 1
+	b := rt.sb_make()
+	for p.pos < len(p.source) {
+		ch := p.source[p.pos]
+		p.pos += 1
+		if ch == '"' {
+			return rt.sb_str(&b), true
+		}
+		if ch == '\\' && p.pos < len(p.source) {
+			esc := p.source[p.pos]
+			p.pos += 1
+			switch esc {
+			case '"':  rt.sb_write_byte(&b, '"')
+			case '\\': rt.sb_write_byte(&b, '\\')
+			case 'n':  rt.sb_write_byte(&b, '\n')
+			case 'r':  rt.sb_write_byte(&b, '\r')
+			case 't':  rt.sb_write_byte(&b, '\t')
+			case:      rt.sb_write_byte(&b, esc)
+			}
+			continue
+		}
+		rt.sb_write_byte(&b, ch)
+	}
+	p.error = "unterminated string literal"
+	return "", false
+}
+
+@(private = "file")
+lex_record_merge :: proc(base, overlay: ^Lex_Value) -> ^Lex_Value {
+	entries := rt.arr_make(Lex_Record_Entry)
+	for f in base.fields {
+		rt.arr_push(&entries, f)
+	}
+	for ov in overlay.fields {
+		replaced := false
+		slice_entries := rt.arr_slice(&entries)
+		for i in 0 ..< len(slice_entries) {
+			if slice_entries[i].name == ov.name {
+				slice_entries[i].value = ov.value
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			rt.arr_push(&entries, ov)
+		}
+	}
+	return lex_alloc_value(Lex_Value{kind = .Record, fields = rt.arr_slice(&entries)})
+}
+
+@(private = "file")
+lex_parse_record :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
+	if lex_peek(p) != '{' {
+		p.error = "expected '{'"
+		return nil, false
+	}
+	p.pos += 1
+	entries := rt.arr_make(Lex_Record_Entry)
+	for {
+		ch := lex_peek(p)
+		if ch == '}' {
+			p.pos += 1
+			return lex_alloc_value(Lex_Value{kind = .Record, fields = rt.arr_slice(&entries)}), true
+		}
+		if ch == 0 {
+			p.error = "unterminated record"
+			return nil, false
+		}
+		name, name_ok := lex_read_ident(p)
+		if !name_ok {
+			p.error = "expected field name in record"
+			return nil, false
+		}
+		if lex_peek(p) != '=' {
+			p.error = "expected '=' after record field name"
+			return nil, false
+		}
+		p.pos += 1
+		val, val_ok := lex_parse_expr(p)
+		if !val_ok {
+			return nil, false
+		}
+		rt.arr_push(&entries, Lex_Record_Entry{name = name, value = val})
+		if lex_peek(p) == ',' {
+			p.pos += 1
+		}
+	}
+}
+
+@(private = "file")
+lex_parse_list :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
+	if lex_peek(p) != '[' {
+		p.error = "expected '['"
+		return nil, false
+	}
+	p.pos += 1
+	items := rt.arr_make(^Lex_Value)
+	for {
+		ch := lex_peek(p)
+		if ch == ']' {
+			p.pos += 1
+			return lex_alloc_value(Lex_Value{kind = .List, items = rt.arr_slice(&items)}), true
+		}
+		if ch == 0 {
+			p.error = "unterminated list"
+			return nil, false
+		}
+		item, item_ok := lex_parse_expr(p)
+		if !item_ok {
+			return nil, false
+		}
+		rt.arr_push(&items, item)
+		if lex_peek(p) == ',' {
+			p.pos += 1
+		}
+	}
+}
+
+@(private = "file")
+lex_parse_primary :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
+	ch := lex_peek(p)
+	if ch == 0 {
+		p.error = "unexpected end of declaration"
+		return nil, false
+	}
+	if ch == '{' {
+		return lex_parse_record(p)
+	}
+	if ch == '[' {
+		return lex_parse_list(p)
+	}
+	if ch == '"' {
+		text, ok := lex_read_string(p)
+		if !ok {
+			return nil, false
+		}
+		return lex_alloc_value(Lex_Value{kind = .Text, text = text}), true
+	}
+	if ch == '.' {
+		p.pos += 1
+		member, ok := lex_read_ident(p)
+		if !ok {
+			p.error = "expected member name after '.'"
+			return nil, false
+		}
+		return lex_alloc_value(Lex_Value{kind = .Member, text = member}), true
+	}
+	if ch == '-' || (ch >= '0' && ch <= '9') {
+		start := p.pos
+		if ch == '-' {
+			p.pos += 1
+		}
+		digits_start := p.pos
+		for p.pos < len(p.source) && ((p.source[p.pos] >= '0' && p.source[p.pos] <= '9') || p.source[p.pos] == '_') {
+			p.pos += 1
+		}
+		if p.pos == digits_start {
+			p.error = "expected integer digits"
+			return nil, false
+		}
+		clean := rt.str_remove_all(p.source[start:p.pos], "_")
+		val, ok := rt.parse_i64(clean)
+		if !ok {
+			p.error = "invalid integer literal"
+			return nil, false
+		}
+		return lex_alloc_value(Lex_Value{kind = .Integer, integer = val}), true
+	}
+	if ch == '(' {
+		p.pos += 1
+		val, ok := lex_parse_expr(p)
+		if !ok {
+			return nil, false
+		}
+		if lex_peek(p) != ')' {
+			p.error = "expected ')'"
+			return nil, false
+		}
+		p.pos += 1
+		return val, true
+	}
+	ident, ok := lex_read_ident(p)
+	if !ok {
+		p.error = "unexpected token in declaration"
+		return nil, false
+	}
+	if ident == "true" {
+		return lex_alloc_value(Lex_Value{kind = .Boolean, boolean = true}), true
+	}
+	if ident == "false" {
+		return lex_alloc_value(Lex_Value{kind = .Boolean, boolean = false}), true
+	}
+	if ident == "let" {
+		saved := p.bindings
+		binds := rt.arr_make(Lex_Binding)
+		for b in saved {
+			rt.arr_push(&binds, b)
+		}
+		for {
+			bname, bok := lex_read_ident(p)
+			if !bok {
+				p.error = "expected binding name after 'let'"
+				return nil, false
+			}
+			if lex_peek(p) != '=' {
+				p.error = "expected '=' in let binding"
+				return nil, false
+			}
+			p.pos += 1
+			p.bindings = rt.arr_slice(&binds)
+			bval, vok := lex_parse_expr(p)
+			if !vok {
+				return nil, false
+			}
+			rt.arr_push(&binds, Lex_Binding{name = bname, value = bval})
+			if lex_peek(p) == ',' || lex_peek(p) == ';' {
+				p.pos += 1
+				continue
+			}
+			save_pos := p.pos
+			kw, has_kw := lex_read_ident(p)
+			if has_kw && kw == "in" {
+				break
+			}
+			p.pos = save_pos
+			p.error = "expected 'in' after let binding"
+			return nil, false
+		}
+		p.bindings = rt.arr_slice(&binds)
+		body, body_ok := lex_parse_expr(p)
+		p.bindings = saved
+		return body, body_ok
+	}
+	// Lookup variable binding (innermost wins).
+	for i := len(p.bindings) - 1; i >= 0; i -= 1 {
+		if p.bindings[i].name == ident {
+			return p.bindings[i].value, true
+		}
+	}
+	p.error = join("unknown name ", ident)
+	return nil, false
+}
+
+@(private = "file")
+lex_parse_expr :: proc(p: ^Lex_Parser) -> (^Lex_Value, bool) {
+	val, ok := lex_parse_primary(p)
+	if !ok {
+		return nil, false
+	}
+	for {
+		save_pos := p.pos
+		kw, has_kw := lex_read_ident(p)
+		if has_kw && kw == "with" {
+			if val.kind != .Record {
+				p.error = "'with' applies to a record"
+				return nil, false
+			}
+			overlay, ov_ok := lex_parse_record(p)
+			if !ov_ok {
+				return nil, false
+			}
+			val = lex_record_merge(val, overlay)
+			continue
+		}
+		p.pos = save_pos
+		break
+	}
+	return val, true
+}
+
+// ============================================================================
+// Typed Module_Description conversion & validation
+// ============================================================================
+
+@(private = "file")
+Description_Field :: enum {
+	Name,
+	About,
+	Form,
+	Category,
+	Subjects,
+	Keywords,
+	Imports,
+	Children,
+	Defines,
+	Target,
+	Placement,
+	Boot_Image,
+	Outside_Source,
+	Menu,
+	Processes,
+}
+
+@(private = "file")
+description_field_of_name :: proc(name: string) -> (field: Description_Field, known: bool) {
+	switch name {
+	case "name":           return .Name, true
+	case "about":          return .About, true
+	case "form":           return .Form, true
+	case "category":       return .Category, true
+	case "subjects":       return .Subjects, true
+	case "keywords":       return .Keywords, true
+	case "imports":        return .Imports, true
+	case "children":       return .Children, true
+	case "defines":        return .Defines, true
+	case "target":         return .Target, true
+	case "placement":      return .Placement, true
+	case "boot_image":     return .Boot_Image, true
+	case "outside_source": return .Outside_Source, true
+	case "menu":           return .Menu, true
+	case "processes":      return .Processes, true
+	}
+	return .Name, false
+}
+
+@(private = "file")
+description_field_name :: proc(field: Description_Field) -> string {
+	switch field {
+	case .Name:           return "name"
+	case .About:          return "about"
+	case .Form:           return "form"
+	case .Category:       return "category"
+	case .Subjects:       return "subjects"
+	case .Keywords:       return "keywords"
+	case .Imports:        return "imports"
+	case .Children:       return "children"
+	case .Defines:        return "defines"
+	case .Target:         return "target"
+	case .Placement:      return "placement"
+	case .Boot_Image:     return "boot_image"
+	case .Outside_Source: return "outside_source"
+	case .Menu:           return "menu"
+	case .Processes:      return "processes"
+	}
+	return ""
+}
+
+@(private = "file")
+slice_contains_string :: proc(items: []string, target: string) -> bool {
+	for item in items {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+read_texts_value :: proc(folder, field: string, v: ^Lex_Value, names_of_modules: bool) -> (texts: []string, problem: Module_Description_Problem) {
+	if v.kind != .List {
+		return nil, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = field, detail = lex_value_kind_words(v.kind)}
+	}
+	list := rt.alloc_slice(string, len(v.items))
+	for index in 0 ..< len(v.items) {
+		item := v.items[index]
+		if item.kind != .Text {
+			return nil, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = field, detail = lex_value_kind_words(item.kind)}
+		}
+		list[index] = item.text
+		if names_of_modules && !module_name_is_valid(list[index]) {
+			return nil, Module_Description_Problem{refusal = .Name_Not_Valid, folder = folder, field = field, detail = list[index]}
+		}
+		if !names_of_modules && rt.str_trim_space(list[index]) == "" {
+			return nil, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = field, detail = "an empty Text"}
+		}
+		if slice_contains_string(list[:index], list[index]) {
+			return nil, Module_Description_Problem{refusal = .Written_Twice, folder = folder, field = field, detail = list[index]}
+		}
+	}
+	return list, {}
+}
+
+@(private = "file")
+read_subjects_value :: proc(folder, field: string, v: ^Lex_Value) -> (subjects: mod.Subjects, problem: Module_Description_Problem) {
+	if v.kind != .List {
+		return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = field, detail = lex_value_kind_words(v.kind)}
+	}
+	for item in v.items {
+		if item.kind != .Member {
+			return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = field, detail = lex_value_kind_words(item.kind)}
+		}
+		subj, ok := parse_subject(item.text)
+		if !ok {
+			return {}, Module_Description_Problem{refusal = .Unknown_Member, folder = folder, field = field, detail = item.text}
+		}
+		if subj in subjects {
+			return {}, Module_Description_Problem{refusal = .Written_Twice, folder = folder, field = field, detail = join(".", subject_name(subj))}
+		}
+		subjects += {subj}
+	}
+	return subjects, {}
+}
+
+@(private = "file")
+lex_record_entry_less :: proc(left, right: Lex_Record_Entry) -> bool {
+	return rt.str_less(left.name, right.name)
+}
+
+@(private = "file")
+read_defines_value :: proc(folder, field: string, v: ^Lex_Value) -> (defines: []string, problem: Module_Description_Problem) {
+	if v.kind != .Record {
+		return nil, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = field, detail = lex_value_kind_words(v.kind)}
+	}
+	if len(v.fields) == 0 {
+		return nil, {}
+	}
+	sorted := rt.clone_slice(v.fields)
+	sort.in_place_merge_sort(sorted, lex_record_entry_less)
+	list := rt.alloc_slice(string, len(sorted))
+	for index in 0 ..< len(sorted) {
+		entry := sorted[index]
+		switch entry.value.kind {
+		case .Boolean:
+			list[index] = join(entry.name, "=", entry.value.boolean ? "true" : "false")
+		case .Integer:
+			list[index] = join(entry.name, "=", rt.fmt_i64(entry.value.integer))
+		case .Text:
+			list[index] = join(entry.name, "=", entry.value.text)
+		case .Member, .List, .Record:
+			return nil, Module_Description_Problem{refusal = .Define_Kind, folder = folder, field = entry.name, detail = lex_value_kind_words(entry.value.kind)}
+		}
+	}
+	return list, {}
+}
+
+@(private = "file")
+read_description_value :: proc(folder: string, rec: ^Lex_Value) -> (description: Module_Description, problem: Module_Description_Problem) {
+	if rec.kind != .Record {
+		return {}, Module_Description_Problem{refusal = .Not_A_Description, folder = folder}
+	}
+	written: [Description_Field]bool
+	for entry in rec.fields {
+		name := entry.name
+		val := entry.value
+		field, known := description_field_of_name(name)
+		if !known {
+			return {}, Module_Description_Problem{refusal = .Unknown_Field, folder = folder, field = name}
+		}
+		written[field] = true
+		switch field {
+		case .Name:
+			if val.kind != .Text {
+				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
+			}
+			description.name = val.text
+			if !module_name_is_valid(description.name) {
+				return {}, Module_Description_Problem{refusal = .Name_Not_Valid, folder = folder, field = name, detail = description.name}
+			}
+		case .About:
+			if val.kind != .Text {
+				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
+			}
+			description.about = val.text
+			if refusal := about_refusal(description.about); refusal != .None {
+				return {}, Module_Description_Problem{refusal = refusal, folder = folder, field = name}
+			}
+		case .Form:
+			if val.kind != .Member {
+				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
+			}
+			form, ok := parse_module_form(val.text)
+			if !ok {
+				return {}, Module_Description_Problem{refusal = .Unknown_Member, folder = folder, field = name, detail = val.text}
+			}
+			description.form = form
+		case .Category:
+			if val.kind != .Member {
+				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
+			}
+			cat, ok := parse_module_category(val.text)
+			if !ok || cat == .None {
+				return {}, Module_Description_Problem{refusal = .Unknown_Member, folder = folder, field = name, detail = val.text}
+			}
+			description.category = cat
+		case .Subjects:
+			subj, sp := read_subjects_value(folder, name, val)
+			if sp.refusal != .None {
+				return {}, sp
+			}
+			description.subjects = subj
+		case .Keywords:
+			kw, kp := read_texts_value(folder, name, val, false)
+			if kp.refusal != .None {
+				return {}, kp
+			}
+			description.keywords = kw
+		case .Imports:
+			imp, ip := read_texts_value(folder, name, val, true)
+			if ip.refusal != .None {
+				return {}, ip
+			}
+			description.imports = imp
+		case .Children:
+			ch, cp := read_texts_value(folder, name, val, true)
+			if cp.refusal != .None {
+				return {}, cp
+			}
+			description.children = ch
+		case .Defines:
+			defs, dp := read_defines_value(folder, name, val)
+			if dp.refusal != .None {
+				return {}, dp
+			}
+			description.defines = defs
+		case .Target:
+			if val.kind != .Member {
+				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
+			}
+			t, ok := parse_module_target(val.text)
+			if !ok {
+				return {}, Module_Description_Problem{refusal = .Unknown_Member, folder = folder, field = name, detail = val.text}
+			}
+			description.target = t
+		case .Placement:
+			if val.kind != .Member {
+				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
+			}
+			pl, ok := parse_module_placement(val.text)
+			if !ok {
+				return {}, Module_Description_Problem{refusal = .Unknown_Member, folder = folder, field = name, detail = val.text}
+			}
+			description.placement = pl
+		case .Boot_Image:
+			if val.kind != .Text {
+				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
+			}
+			image := val.text
+			p := join(BUILD_FOLDER, "/boot_", image, ".image")
+			images := TEST_BOOT_IMAGES
+			if !slice_contains_string(images[:], p) {
+				return {}, Module_Description_Problem{refusal = .Boot_Image_Unknown, folder = folder, field = name, detail = image}
+			}
+			description.boot_image = p
+		case .Outside_Source:
+			if val.kind != .Text {
+				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
+			}
+			work := val.text
+			sources := OUTSIDE_SOURCES
+			found := false
+			for s in sources {
+				if s.work == work {
+					description.outside_source = s
+					found = true
+				}
+			}
+			if !found {
+				return {}, Module_Description_Problem{refusal = .Outside_Source_Unknown, folder = folder, field = name, detail = work}
+			}
+		case .Menu:
+			if val.kind != .Member {
+				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
+			}
+			m, ok := parse_menu_presence(val.text)
+			if !ok {
+				return {}, Module_Description_Problem{refusal = .Unknown_Member, folder = folder, field = name, detail = val.text}
+			}
+			description.menu = m
+		case .Processes:
+			if val.kind != .Member {
+				return {}, Module_Description_Problem{refusal = .Field_Kind, folder = folder, field = name, detail = lex_value_kind_words(val.kind)}
+			}
+			pr, ok := parse_module_processes(val.text)
+			if !ok {
+				return {}, Module_Description_Problem{refusal = .Unknown_Member, folder = folder, field = name, detail = val.text}
+			}
+			description.processes = pr
+		}
+	}
+	required := [3]Description_Field{.Name, .About, .Form}
+	for field in required {
+		if !written[field] {
+			return {}, Module_Description_Problem{refusal = .Missing_Field, folder = folder, field = description_field_name(field)}
+		}
+	}
+	description.source = folder
+	if (description.form == .Kernel) != (description.placement == .Boot_Volume) {
+		return {}, Module_Description_Problem{
+			refusal = .Form_Placement,
+			folder  = folder,
+			field   = "placement",
+			detail  = join("the form .", module_form_name(description.form), " and the placement .", module_placement_name(description.placement), " do not go together: a kernel, and only a kernel, is on the boot volume"),
+		}
+	}
+	if description.boot_image != "" && description.placement != .Boot_Images {
+		return {}, Module_Description_Problem{refusal = .Boot_Image_Placement, folder = folder, field = "boot_image", detail = module_placement_name(description.placement)}
+	}
+	if written[.Processes] && description.form != .Process {
+		return {}, Module_Description_Problem{refusal = .Processes_Form, folder = folder, field = "processes", detail = module_form_name(description.form)}
+	}
+	if description.target == .Hex0 {
+		if description.form != .Callable {
+			return {}, Module_Description_Problem{refusal = .Form_Placement, folder = folder, field = "target", detail = join("target .Hex0 takes the form .Callable only, not .", module_form_name(description.form))}
+		}
+		if len(description.imports) != 0 || len(description.children) != 0 || len(description.defines) != 0 || description.outside_source.folder != "" {
+			return {}, Module_Description_Problem{refusal = .Form_Placement, folder = folder, field = "target", detail = "target .Hex0 takes no imports, children, defines or outside_source"}
+		}
+	}
+	category, category_problem := module_category_of_row(description)
+	if category_problem != "" {
+		return {}, Module_Description_Problem{refusal = .Category_Not_Allowed, folder = folder, field = "category", detail = category_problem}
+	}
+	if written[.Menu] {
+		switch category {
+		case .Application, .System_Tool, .Developer_Tool, .Demonstration:
+		case .None, .Service, .Library, .Test:
+			return {}, Module_Description_Problem{refusal = .Menu_Category, folder = folder, field = "menu", detail = module_category_name(category)}
+		}
+	}
+	return description, {}
+}
+
+// module_descriptions_of_text evaluates the text of one module.lex of the folder and reads it.
+module_descriptions_of_text :: proc(text: string, folder: string) -> (descriptions: []Module_Description, problem: Module_Description_Problem) {
+	parser := Lex_Parser{source = text, pos = 0}
+	root, ok := lex_parse_expr(&parser)
+	if !ok {
+		return nil, Module_Description_Problem{
+			refusal = .Not_Evaluated,
+			folder  = folder,
+			detail  = join(folder, "/", MODULE_DESCRIPTION_FILE_NAME, ": ", parser.error),
+		}
+	}
+	if lex_peek(&parser) != 0 {
+		return nil, Module_Description_Problem{
+			refusal = .Not_Evaluated,
+			folder  = folder,
+			detail  = join(folder, "/", MODULE_DESCRIPTION_FILE_NAME, ": trailing tokens after declaration"),
+		}
+	}
+	list := rt.arr_make(Module_Description)
+	switch root.kind {
+	case .Record:
+		desc, p := read_description_value(folder, root)
+		if p.refusal != .None {
+			return nil, p
+		}
+		rt.arr_push(&list, desc)
+	case .List:
+		if len(root.items) == 0 {
+			return nil, Module_Description_Problem{refusal = .Empty_List, folder = folder}
+		}
+		for item in root.items {
+			if item.kind != .Record {
+				return nil, Module_Description_Problem{refusal = .Not_A_Description, folder = folder}
+			}
+			desc, p := read_description_value(folder, item)
+			if p.refusal != .None {
+				return nil, p
+			}
+			rt.arr_push(&list, desc)
+		}
+	case .Integer, .Boolean, .Text, .Member:
+		return nil, Module_Description_Problem{refusal = .Not_A_Description, folder = folder}
+	}
+	return rt.arr_slice(&list), {}
+}
+
+@(private = "file")
+Named_Index :: struct {
+	index: int,
+	name:  string,
+}
+
+@(private = "file")
+named_index_less :: proc(left, right: Named_Index) -> bool {
+	return rt.str_less(left.name, right.name)
+}
+
+// module_descriptions_resolve checks the descriptions as a whole, and returns
+// them in deterministic build order (each module after its imports and children,
+// with ties broken lexicographically by name).
+module_descriptions_resolve :: proc(descriptions: []Module_Description) -> (ordered: []Module_Description, problem: Module_Description_Problem) {
+	index_of := rt.map_str_make(int)
+	for description, index in descriptions {
+		if earlier, twice := rt.map_str_get(&index_of, description.name); twice {
+			return nil, Module_Description_Problem{refusal = .Module_Name_Twice, folder = description.source, field = description.name, detail = descriptions[earlier].source}
+		}
+		rt.map_str_set(&index_of, description.name, index)
+	}
+	for description in descriptions {
+		for name in description.imports {
+			if !rt.map_str_has(&index_of, name) {
+				return nil, Module_Description_Problem{refusal = .Unknown_Import, folder = description.source, field = "imports", detail = name}
+			}
+		}
+		for name in description.children {
+			if !rt.map_str_has(&index_of, name) {
+				return nil, Module_Description_Problem{refusal = .Unknown_Child, folder = description.source, field = "children", detail = name}
+			}
+		}
+	}
+	sorted := rt.alloc_slice(Named_Index, len(descriptions))
+	for description, index in descriptions {
+		sorted[index] = Named_Index{index = index, name = description.name}
+	}
+	if len(sorted) > 1 {
+		sort.in_place_merge_sort(sorted, named_index_less)
+	}
+	placed := rt.alloc_slice(bool, len(descriptions))
+	result := rt.arr_make(Module_Description)
+	for len(rt.arr_slice(&result)) < len(descriptions) {
+		progressed := false
+		for item in sorted {
+			index := item.index
+			if placed[index] {
+				continue
+			}
+			ready := true
+			for name in descriptions[index].imports {
+				dep, _ := rt.map_str_get(&index_of, name)
+				if !placed[dep] {
+					ready = false
+					break
+				}
+			}
+			if ready {
+				for name in descriptions[index].children {
+					dep, _ := rt.map_str_get(&index_of, name)
+					if !placed[dep] {
+						ready = false
+						break
+					}
+				}
+			}
+			if ready {
+				placed[index] = true
+				rt.arr_push(&result, descriptions[index])
+				progressed = true
+				break
+			}
+		}
+		if !progressed {
+			start := -1
+			for item in sorted {
+				if !placed[item.index] {
+					start = item.index
+					break
+				}
+			}
+			chain := rt.arr_make(int)
+			current := start
+			for {
+				seen_at := -1
+				chain_slice := rt.arr_slice(&chain)
+				for c, ci in chain_slice {
+					if c == current {
+						seen_at = ci
+						break
+					}
+				}
+				if seen_at >= 0 {
+					words := rt.sb_make()
+					for idx in chain_slice[seen_at:] {
+						rt.sb_write(&words, descriptions[idx].name)
+						rt.sb_write(&words, " -> ")
+					}
+					rt.sb_write(&words, descriptions[current].name)
+					return nil, Module_Description_Problem{refusal = .Import_Cycle, folder = descriptions[current].source, field = "imports", detail = rt.sb_str(&words)}
+				}
+				rt.arr_push(&chain, current)
+				next := -1
+				for name in descriptions[current].imports {
+					dep, _ := rt.map_str_get(&index_of, name)
+					if !placed[dep] {
+						next = dep
+						break
+					}
+				}
+				if next < 0 {
+					for name in descriptions[current].children {
+						dep, _ := rt.map_str_get(&index_of, name)
+						if !placed[dep] {
+							next = dep
+							break
+						}
+					}
+				}
+				current = next
+			}
+		}
+	}
+	return rt.arr_slice(&result), {}
+}
+
+// module_description_folders gives the folder of each module of the system:
+// the kernel, the bootstrap seed, and each folder of each module group.
+module_description_folders :: proc() -> (folders: []string, ok: bool) {
+	list := rt.arr_make(string)
+	rt.arr_push(&list, SOURCE_FOLDER_KERNEL)
+	rt.arr_push(&list, BOOTSTRAP_SEED_FOLDER)
+	starts := MODULE_GROUP_SOURCES
+	for group in Module_Group {
+		start := starts[group]
+		group_folder := rt.str_trim_suffix(start, "/")
+		entries, listed := rt.list_dir(group_folder)
+		if !listed {
+			rt.err_str(join("modustool: cannot read the folder ", group_folder, "\n"))
+			return nil, false
+		}
+		for entry in entries {
+			if entry.is_directory {
+				rt.arr_push(&list, join(start, entry.name))
+			}
+		}
+	}
+	result := rt.arr_slice(&list)
+	rt.str_sort(result)
+	return result, true
+}
+
+// module_descriptions_of_folder reads the module.lex of one folder, and
+// refuses a folder with module.txt or with no module.lex.
+module_descriptions_of_folder :: proc(folder: string) -> (descriptions: []Module_Description, problem: Module_Description_Problem) {
+	if rt.file_exists(join(folder, "/", MODULE_TEXT_FILE_NAME)) {
+		return nil, Module_Description_Problem{refusal = .Module_Text_File, folder = folder}
+	}
+	p := join(folder, "/", MODULE_DESCRIPTION_FILE_NAME)
+	text, read_ok := rt.read_text(p)
+	if !read_ok {
+		if !rt.file_exists(p) {
+			return nil, Module_Description_Problem{refusal = .No_Description_File, folder = folder}
+		}
+		return nil, Module_Description_Problem{refusal = .Not_Evaluated, folder = folder, detail = join(p, ": the declaration was not read")}
+	}
+	return module_descriptions_of_text(text, folder)
+}
+
+// module_descriptions_read reads the description of each module of the system,
+// and gives them in the order of the build.
+module_descriptions_read :: proc() -> (descriptions: []Module_Description, problem: Module_Description_Problem) {
+	folders, listed := module_description_folders()
+	if !listed {
+		return nil, Module_Description_Problem{refusal = .Not_Evaluated, folder = SOURCE_FOLDER_MODULES, detail = "the folders of the modules were not listed"}
+	}
+	all := rt.arr_make(Module_Description)
+	for folder in folders {
+		read, refused := module_descriptions_of_folder(folder)
+		if refused.refusal != .None {
+			return nil, refused
+		}
+		rt.arr_push_slice(&all, read)
+	}
+	return module_descriptions_resolve(rt.arr_slice(&all))
+}
+
+@(private = "file")
+module_descriptions_loaded: bool
+@(private = "file")
+module_descriptions_cache: []Module_Description
+module_descriptions_read_duration: i64
+
+// module_descriptions gives the modules of the system in the order of the build,
+// caching them after the first read.
+module_descriptions :: proc() -> []Module_Description {
+	if !module_descriptions_loaded {
+		started := rt.utc_now_ns()
+		descriptions, problem := module_descriptions_read()
+		if problem.refusal != .None {
+			rt.err_str(join("modustool: ", module_description_problem_sentence(problem), "\n"))
+			linux.process_exit(EXIT_FAILURE)
+		}
+		module_descriptions_read_duration = rt.utc_now_ns() - started
+		module_descriptions_cache = descriptions
+		module_descriptions_loaded = true
+	}
+	return module_descriptions_cache
+}
+
+// module_descriptions_check verifies all system and outside module.lex files.
+module_descriptions_check :: proc() -> bool {
+	descriptions, problem := module_descriptions_read()
+	if problem.refusal != .None {
+		rt.err_str(join("modustool: ", module_description_problem_sentence(problem), "\n"))
+		return false
+	}
+	folders := rt.arr_make(string)
+	kinds, kinds_ok := rt.list_dir(SOURCE_FOLDER_OUTSIDE)
+	if !kinds_ok {
+		rt.err_str(join("modustool: cannot read the folder ", SOURCE_FOLDER_OUTSIDE, "\n"))
+		return false
+	}
+	for kind in kinds {
+		if !kind.is_directory {
+			continue
+		}
+		kind_path := join(SOURCE_FOLDER_OUTSIDE, "/", kind.name)
+		entries, entries_ok := rt.list_dir(kind_path)
+		if !entries_ok {
+			rt.err_str(join("modustool: cannot read the folder ", kind_path, "\n"))
+			return false
+		}
+		for entry in entries {
+			folder := join(kind_path, "/", entry.name)
+			if entry.is_directory && (rt.file_exists(join(folder, "/", MODULE_DESCRIPTION_FILE_NAME)) || rt.file_exists(join(folder, "/", MODULE_TEXT_FILE_NAME))) {
+				rt.arr_push(&folders, folder)
+			}
+		}
+	}
+	folder_list := rt.arr_slice(&folders)
+	rt.str_sort(folder_list)
+	hold := true
+	for folder in folder_list {
+		read, refused := module_descriptions_of_folder(folder)
+		if refused.refusal != .None {
+			rt.err_str(join("modustool: ", module_description_problem_sentence(refused), "\n"))
+			hold = false
+			continue
+		}
+		if len(read) != 1 {
+			rt.err_str(join("modustool: ", folder, "/", MODULE_DESCRIPTION_FILE_NAME, ": the module description was not read: the folder of an outside module gives one module, and its value is a list of ", rt.fmt_int(len(read)), "\n"))
+			hold = false
+			continue
+		}
+		for name in read[0].imports {
+			of_the_system := false
+			for description in descriptions {
+				if description.name == name && description.form != .Kernel {
+					of_the_system = true
+				}
+			}
+			if !of_the_system {
+				rt.err_str(join("modustool: ", folder, "/", MODULE_DESCRIPTION_FILE_NAME, ": the module description was not read: the import ", name, " is not a module of the system\n"))
+				hold = false
+			}
+		}
+	}
+	if hold {
+		rt.out_str(join("modustool: the module descriptions read: ", rt.fmt_int(len(descriptions)), " modules of the system, ", rt.fmt_int(len(folder_list)), " outside modules\n"))
+	}
+	return hold
+}

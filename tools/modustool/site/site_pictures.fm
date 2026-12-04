@@ -1,0 +1,51 @@
+// The pictures of the repository that the site copies: the screen pictures
+// are stored with no compression, and the site writes them compressed. The
+// pictures of the mark are not here: the generator of the pictures of the
+// mark draws and encodes each of them (mark_pictures.fm), and the site
+// asks for the rows of its table of the uses.
+module site
+
+import "formula:image"
+import "resources"
+import "rt"
+
+// site_png_compress gives a PNG file with the same pixels as another, written
+// by the encoder of the tool (resources.png_encode: adaptive row filtering
+// chosen for each row, then RFC 1950/1951 deflate from formula:compress).
+// The screen pictures of the repository are stored with no compression, about
+// 6.2 MB for 1920 by 1080. The encoder reads no clock, no random number and
+// no thread, so the same pixels give the same bytes at each build of the same
+// compiler. Only 8 bits a channel: the pictures of the repository have no
+// other depth.
+site_png_compress :: proc(data: []u8) -> (compressed: []u8, ok: bool) {
+	header, hdr_err := image.png_decode_header(data)
+	if hdr_err != .None || header.bit_depth != 8 {
+		return nil, false
+	}
+	source, dec_ok := rt.png_decode(data)
+	if !dec_ok || source.width <= 0 || source.height <= 0 {
+		return nil, false
+	}
+	if header.channels == 3 {
+		pixel_count := source.width * source.height
+		rgb := rt.alloc_bytes(pixel_count * 3, 1)
+		if rgb == nil {
+			return nil, false
+		}
+		for i in 0 ..< pixel_count {
+			rgb[i * 3 + 0] = source.pixels[i * 4 + 0]
+			rgb[i * 3 + 1] = source.pixels[i * 4 + 1]
+			rgb[i * 3 + 2] = source.pixels[i * 4 + 2]
+		}
+		output, save_err := resources.png_encode(source.width, source.height, 3, rgb)
+		if save_err != .None {
+			return nil, false
+		}
+		return output, true
+	}
+	output, save_err := resources.png_encode(source.width, source.height, 4, source.pixels)
+	if save_err != .None {
+		return nil, false
+	}
+	return output, true
+}

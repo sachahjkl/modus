@@ -1,0 +1,422 @@
+// The measure history: the measure record of each release, one file for
+// each release in docs/measures/releases/, and a chart of each measure over
+// the releases on the page of the measured numbers.
+module checks
+
+import "formula:collections"
+import "formula:sort"
+import "formula:strings"
+import module "modus:contract/module"
+import rt "../rt"
+import foundation "../foundation"
+import build "../build"
+
+MEASURE_HISTORY_FOLDER :: MEASURE_RECORD_FOLDER + "/releases"
+MEASURE_HISTORY_FILE_EXTENSION :: ".txt"
+
+// The SVG of one chart, in the units of its view box.
+MEASURE_HISTORY_CHART_WIDTH :: 600
+MEASURE_HISTORY_CHART_HEIGHT :: 120
+// Room around the places of the points, so that a square at the edge or at
+// the top is whole.
+MEASURE_HISTORY_CHART_MARGIN :: 6
+MEASURE_HISTORY_POINT_SIZE :: 6
+// A chart compares: a measure with fewer points has no chart.
+MEASURE_HISTORY_LEAST_POINTS :: 2
+
+// One release of the history: its file, and the record that it holds.
+Measure_History_Release :: struct {
+	release: Release_Number, // From the name of the file, not from the line "release" of the record.
+	path:    string,
+	text:    string,
+	record:  Measure_Record,
+}
+
+// Which way of a number is the faster system.
+Measure_Faster :: enum {
+	Higher,
+	Lower,
+}
+
+// The one number of a line of a log that the chart of a measure follows.
+Measure_History_Series :: struct {
+	sentence: string, // The sentence of measure_entries: the identity of the measure.
+	title:    string,
+	before:   string, // The words of the line just before the number.
+	after:    string, // The words just after it: its unit as the log writes it.
+	unit:     string, // The unit in words.
+	faster:   Measure_Faster,
+}
+
+// The number that each chart follows.
+measure_history_series := [22]Measure_History_Series {
+	{sentence = "Kernel entries in one second, with 1, 2 and 4 processes that each take the locks of their own objects", title = "Kernel entries in one second, 4 processes", before = "4 lockers ", after = "", unit = "kernel entries in one second", faster = .Higher},
+	{sentence = "Reads of the time in one second from the time page, with no kernel entry", title = "Reads of the time page in one second", before = "the time page: ", after = " reads in one second", unit = "reads in one second", faster = .Higher},
+	{sentence = "Wakes in one second of two threads that wake each other on a busy machine, under the strategy EEVDF", title = "Wakes in one second, EEVDF on a busy machine", before = "a spinner on each processor: ", after = " wakes in one second", unit = "wakes in one second", faster = .Higher},
+	{sentence = "One glyph of the vector font, from its outline and from the glyph cache", title = "One glyph from its outline, scale 1", before = "scale 1 ", after = " ns", unit = "nanoseconds", faster = .Lower},
+	{sentence = COMPOSITOR_FULL_FRAME_SENTENCE, title = "A full frame of the compositor at 1920 x 1080", before = " windows in ", after = " us", unit = "microseconds", faster = .Lower},
+	{sentence = "Blocks read in one second from a virtio disk, through the block service in user space", title = "Blocks read in one second, 32 in flight", before = "32 in flight: ", after = " blocks in one second", unit = "blocks in one second", faster = .Higher},
+	{sentence = "1000 commits of a process to its private store, one commit for each step", title = "1000 commits to a private store", before = "1000 commits in ", after = " ms", unit = "milliseconds", faster = .Lower},
+	{sentence = "The header and the checksum of one UDP datagram, in the process that sends it", title = "The header and the checksum of one UDP datagram", before = "1472 bytes: ", after = " ns", unit = "nanoseconds", faster = .Lower},
+	{sentence = "The round trip of one UDP datagram", title = "The round trip of one UDP datagram, the middle of 1000", before = "at least, ", after = " us in the middle", unit = "microseconds", faster = .Lower},
+	{sentence = "UDP datagrams in one second, with 64 in flight", title = "UDP datagrams in one second, 64 in flight", before = "64 datagrams in flight: ", after = " datagrams in one second", unit = "datagrams in one second", faster = .Higher},
+	{sentence = "TCP: 1 MiB that the process `fetch` receives from a server of the host", title = "TCP: 1 MiB received", before = "as expected, ", after = " MB/s", unit = "megabytes in one second", faster = .Higher},
+	{sentence = "TCP: 1 MiB that the process `fetch` sends to a server of the host", title = "TCP: 1 MiB sent", before = "the same hash, ", after = " MB/s", unit = "megabytes in one second", faster = .Higher},
+	{sentence = "ChaCha20-Poly1305: the seal of one QUIC datagram of 1200 bytes, through the module `cryptography`", title = "The seal of one QUIC datagram of 1200 bytes", before = "ChaCha20-Poly1305: ", after = " ns for 1200 bytes", unit = "nanoseconds", faster = .Lower},
+	{sentence = "A clear and a present of a frame of 1920 x 1080 on the processor", title = "A clear and a present at 1920 x 1080, the least of 21", before = PROCESSOR_FRAME_LEAST, after = PROCESSOR_FRAME_MEDIAN, unit = "microseconds", faster = .Lower},
+	{sentence = "A full frame of the compositor at 1920 x 1080 with 4 windows, on the processor", title = "A full frame of the compositor at 1920 x 1080, the least of 21", before = PROCESSOR_FRAME_LEAST, after = PROCESSOR_FRAME_MEDIAN, unit = "microseconds", faster = .Lower},
+	{sentence = "A frame of the compositor at 1920 x 1080 in its damage, on the processor", title = "A frame of the compositor in its damage at 1920 x 1080, the least of 21", before = PROCESSOR_FRAME_LEAST, after = PROCESSOR_FRAME_MEDIAN, unit = "microseconds", faster = .Lower},
+	{sentence = "The execution of a draw table of a desktop at 1920 x 1080, on the processor", title = "A draw table of a desktop at 1920 x 1080, the least of 21", before = PROCESSOR_FRAME_LEAST, after = PROCESSOR_FRAME_MEDIAN, unit = "microseconds", faster = .Lower},
+	{sentence = "The time of a frame of the compositor, from the first record that it reads to the flip", title = "The time of a frame, from its first record to the flip, the least", before = QUALITY_LEAST, after = QUALITY_MEDIAN, unit = "microseconds", faster = .Lower},
+	{sentence = "The time of a key to the screen, through the console", title = "A key to the screen through the console, the least", before = QUALITY_LEAST, after = QUALITY_MEDIAN, unit = "microseconds", faster = .Lower},
+	{sentence = "The start of a window, from Process_Start to its first frame", title = "The start of the window of locks", before = QUALITY_WINDOW_START_TAIL, after = QUALITY_MICROSECONDS, unit = "microseconds", faster = .Lower},
+	{sentence = LOG_RECORDS_OF_THE_START_SENTENCE, title = "The log records up to a usable machine", before = "up to \"kernel: ok\", ", after = " up to \"root: the machine is usable\"", unit = "log records", faster = .Lower},
+	{sentence = LOG_MODULE_FILES_SENTENCE, title = "The module file of the root service", before = "module files: root ", after = " bytes, ", unit = "bytes", faster = .Lower},
+}
+
+// What the release command or the history command does with a record.
+Measure_History_Copy_Decision :: enum {
+	Write,
+	Same_Run,
+	Refused,
+}
+
+// The copy that the release command writes after the other files.
+Measure_History_Copy :: struct {
+	write: bool,
+	path:  string,
+	text:  string,
+}
+
+// One place of a chart: a release of the history, with or without a number.
+Measure_History_Point :: struct {
+	release:    string,
+	present:    bool,
+	value:      f64,
+	value_text: string,
+	commit:     string,
+	time:       string,
+	host:       string,
+	missing:    string,
+}
+
+measure_history_file_path :: proc(number: Release_Number) -> string {
+	return foundation.join(MEASURE_HISTORY_FOLDER, "/", release_number_text(number), MEASURE_HISTORY_FILE_EXTENSION)
+}
+
+// measure_history_file_release gives the release that a file of the history names.
+measure_history_file_release :: proc(name: string) -> (number: Release_Number, ok: bool) {
+	if !rt.str_has_suffix(name, MEASURE_HISTORY_FILE_EXTENSION) {
+		return Release_Number{}, false
+	}
+	stem := name[:len(name) - len(MEASURE_HISTORY_FILE_EXTENSION)]
+	parsed, parsed_ok := release_number_parse(stem)
+	if !parsed_ok {
+		return Release_Number{}, false
+	}
+	return parsed, release_number_text(parsed) == stem
+}
+
+// measure_history_same_run says whether two records are one run of the full check.
+measure_history_same_run :: proc(a, b: Measure_Record) -> bool {
+	return a.time == b.time && a.commit == b.commit
+}
+
+// measure_history_newest_before gives the copy of the highest release that
+// comes before a release, in any order of the list.
+measure_history_newest_before :: proc(releases: []Measure_History_Release, number: Release_Number) -> (newest: Measure_History_Release, found: bool) {
+	for candidate in releases {
+		if !release_number_less(candidate.release, number) {
+			continue
+		}
+		if !found || release_number_less(newest.release, candidate.release) {
+			newest = candidate
+			found = true
+		}
+	}
+	return newest, found
+}
+
+// measure_history_copy_decide decides whether a release gets a copy of a record.
+measure_history_copy_decide :: proc(record_text: string, earlier: []Measure_History_Release, number: Release_Number) -> (decision: Measure_History_Copy_Decision, same_run_release: Release_Number, problem: string) {
+	record, parse_problem := measure_record_parse(record_text)
+	if parse_problem != "" {
+		return .Refused, Release_Number{}, parse_problem
+	}
+	if newest, found := measure_history_newest_before(earlier, number); found && measure_history_same_run(newest.record, record) {
+		return .Same_Run, newest.release, ""
+	}
+	return .Write, Release_Number{}, ""
+}
+
+@(private = "file")
+measure_history_release_less :: proc(a, b: Measure_History_Release) -> bool {
+	return release_number_less(a.release, b.release)
+}
+
+// measure_history_read reads each copy of the folder, oldest release first.
+measure_history_read :: proc(folder: string) -> (releases: []Measure_History_Release, problem: string) {
+	if !rt.file_exists(folder) {
+		return nil, ""
+	}
+	entries, listed := rt.list_dir(folder)
+	if !listed {
+		return nil, foundation.join(folder, ": cannot list the folder")
+	}
+	found := rt.arr_make(Measure_History_Release)
+	for entry in entries {
+		number, name_ok := measure_history_file_release(entry.name)
+		if !name_ok || entry.is_directory {
+			return nil, foundation.join(folder, "/", entry.name, ": each file of the measure history is named <release number>", MEASURE_HISTORY_FILE_EXTENSION)
+		}
+		p := foundation.join(folder, "/", entry.name)
+		data, read_ok := rt.read_text(p)
+		if !read_ok {
+			return nil, foundation.join(p, ": cannot read")
+		}
+		record, parse_problem := measure_record_parse(data)
+		if parse_problem != "" {
+			return nil, foundation.join(p, ": ", parse_problem)
+		}
+		rt.arr_push(&found, Measure_History_Release{release = number, path = p, text = data, record = record})
+	}
+	result := rt.arr_slice(&found)
+	if len(result) > 1 {
+		sort.in_place_merge_sort(result, measure_history_release_less)
+	}
+	return result, ""
+}
+
+// measure_history_value reads the number that a series follows from a line of a log.
+measure_history_value :: proc(series: Measure_History_Series, line: string) -> (text: string, value: f64, ok: bool) {
+	place := rt.str_index(line, series.before)
+	if place < 0 || series.before == "" {
+		return "", 0, false
+	}
+	rest := line[place + len(series.before):]
+	length := 0
+	has_point := false
+	for length < len(rest) {
+		character := rest[length]
+		if character >= '0' && character <= '9' {
+			length += 1
+			continue
+		}
+		if character == '.' && !has_point && length > 0 && length + 1 < len(rest) && rest[length + 1] >= '0' && rest[length + 1] <= '9' {
+			has_point = true
+			length += 1
+			continue
+		}
+		break
+	}
+	if length == 0 || !rt.str_has_prefix(rest[length:], series.after) {
+		return "", 0, false
+	}
+	parsed, parsed_ok := rt.parse_f64(rest[:length])
+	if !parsed_ok {
+		return "", 0, false
+	}
+	return rest[:length], parsed, true
+}
+
+// measure_history_points gives one place for each release of the history.
+measure_history_points :: proc(series: Measure_History_Series, releases: []Measure_History_Release) -> (points: []Measure_History_Point, present_count: int) {
+	points = rt.alloc_slice(Measure_History_Point, len(releases))
+	for history_release, index in releases {
+		point := Measure_History_Point {
+			release = release_number_text(history_release.release),
+			commit  = history_release.record.commit,
+			time    = history_release.record.time,
+			host    = history_release.record.host,
+			missing = "the record has no line of this measure",
+		}
+		for number in history_release.record.numbers {
+			if number.sentence != series.sentence || !number.found {
+				continue
+			}
+			text, value, ok := measure_history_value(series, number.line)
+			if ok {
+				point.present = true
+				point.value = value
+				point.value_text = text
+				point.missing = ""
+				present_count += 1
+			} else {
+				point.missing = "the line has no number in the words of this chart"
+			}
+			break
+		}
+		points[index] = point
+	}
+	return points, present_count
+}
+
+// measure_history_point_x gives the place of a release on the horizontal axis.
+measure_history_point_x :: proc(index, count: int) -> int {
+	left :: MEASURE_HISTORY_CHART_MARGIN
+	right :: MEASURE_HISTORY_CHART_WIDTH - MEASURE_HISTORY_CHART_MARGIN
+	if count <= 1 {
+		return MEASURE_HISTORY_CHART_WIDTH / 2
+	}
+	return left + index * (right - left) / (count - 1)
+}
+
+// measure_history_point_y gives the height of a number on a scale from zero to most.
+measure_history_point_y :: proc(value, most: f64) -> int {
+	top :: MEASURE_HISTORY_CHART_MARGIN
+	bottom :: MEASURE_HISTORY_CHART_HEIGHT - MEASURE_HISTORY_CHART_MARGIN
+	if most <= 0 || value <= 0 {
+		return bottom
+	}
+	return bottom - int(value / most * f64(bottom - top) + 0.5)
+}
+
+@(private = "file")
+measure_history_line_write :: proc(b: ^strings.String_Builder, places: ^collections.Dynamic_Array(string)) {
+	slice_places := rt.arr_slice(places)
+	if len(slice_places) >= 2 {
+		rt.sb_write(b, "<polyline class=\"measure-history-line\" points=\"")
+		rt.sb_write(b, rt.str_join(slice_places, " "))
+		rt.sb_write(b, "\"/>\n")
+	}
+	rt.arr_clear(places)
+}
+
+// measure_history_chart_svg writes the chart of one series.
+measure_history_chart_svg :: proc(points: []Measure_History_Point, label: string) -> string {
+	b := rt.sb_make()
+	top :: MEASURE_HISTORY_CHART_MARGIN
+	bottom :: MEASURE_HISTORY_CHART_HEIGHT - MEASURE_HISTORY_CHART_MARGIN
+	half :: MEASURE_HISTORY_POINT_SIZE / 2
+	most := 0.0
+	for point in points {
+		if point.present && point.value > most {
+			most = point.value
+		}
+	}
+	rt.sb_write(&b, "<svg class=\"measure-history-chart\" viewBox=\"0 0 ")
+	rt.sb_write_int(&b, MEASURE_HISTORY_CHART_WIDTH)
+	rt.sb_write_byte(&b, ' ')
+	rt.sb_write_int(&b, MEASURE_HISTORY_CHART_HEIGHT)
+	rt.sb_write(&b, "\" role=\"img\" aria-label=\"")
+	foundation.html_escape(&b, label)
+	rt.sb_write(&b, "\">\n")
+	rt.sb_write(&b, "<line class=\"measure-history-scale\" x1=\"0\" y1=\"")
+	rt.sb_write_int(&b, top)
+	rt.sb_write(&b, "\" x2=\"")
+	rt.sb_write_int(&b, MEASURE_HISTORY_CHART_WIDTH)
+	rt.sb_write(&b, "\" y2=\"")
+	rt.sb_write_int(&b, top)
+	rt.sb_write(&b, "\"/>\n")
+	rt.sb_write(&b, "<line class=\"measure-history-scale\" x1=\"0\" y1=\"")
+	rt.sb_write_int(&b, bottom)
+	rt.sb_write(&b, "\" x2=\"")
+	rt.sb_write_int(&b, MEASURE_HISTORY_CHART_WIDTH)
+	rt.sb_write(&b, "\" y2=\"")
+	rt.sb_write_int(&b, bottom)
+	rt.sb_write(&b, "\"/>\n")
+
+	line_places := rt.arr_make(string)
+	for point, index in points {
+		if !point.present {
+			measure_history_line_write(&b, &line_places)
+			continue
+		}
+		rt.arr_push(&line_places, foundation.join(rt.fmt_int(measure_history_point_x(index, len(points))), ",", rt.fmt_int(measure_history_point_y(point.value, most))))
+	}
+	measure_history_line_write(&b, &line_places)
+	for point, index in points {
+		if !point.present {
+			continue
+		}
+		rt.sb_write(&b, "<rect class=\"measure-history-point\" x=\"")
+		rt.sb_write_int(&b, measure_history_point_x(index, len(points)) - half)
+		rt.sb_write(&b, "\" y=\"")
+		rt.sb_write_int(&b, measure_history_point_y(point.value, most) - half)
+		rt.sb_write(&b, "\" width=\"")
+		rt.sb_write_int(&b, MEASURE_HISTORY_POINT_SIZE)
+		rt.sb_write(&b, "\" height=\"")
+		rt.sb_write_int(&b, MEASURE_HISTORY_POINT_SIZE)
+		rt.sb_write(&b, "\"><title>")
+		foundation.html_escape(&b, point.release)
+		rt.sb_write(&b, ": ")
+		foundation.html_escape(&b, point.value_text)
+		rt.sb_write(&b, "</title></rect>\n")
+	}
+	rt.sb_write(&b, "</svg>\n")
+	return rt.sb_str(&b)
+}
+
+// The CSS rules of the charts of the history.
+SITE_MEASURE_HISTORY_RULES :: "\n/* The charts of the measure history: a line and its points over the\n   releases, from zero, in the accent of the measure. */\n.measure-history-chart { display: block; width: 100%; height: auto; margin: 0 0 4px; background: var(--track); }\n.measure-history-scale { stroke: var(--dim); stroke-width: 1px; vector-effect: non-scaling-stroke; }\n.measure-history-line { fill: none; stroke: var(--accent-graphic); stroke-width: 2px; vector-effect: non-scaling-stroke; }\n.measure-history-point { fill: var(--accent-graphic); }\n.measure-history-releases { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 16px; margin: 0 0 8px; color: var(--dim); font-family: var(--mono); font-size: 12px; line-height: 16px; }\n.measure-history-numbers { margin: 0 0 8px; font-size: 14px; line-height: 20px; }\n.measure-history-numbers ul { list-style: none; margin: 4px 0 0; padding: 0; }\n.measure-history-numbers li { margin: 0; padding: 2px 0; overflow-wrap: anywhere; }\n"
+
+@(private = "file")
+sb_write_quoted :: proc(b: ^strings.String_Builder, text: string) {
+	rt.sb_write_byte(b, '"')
+	for i in 0 ..< len(text) {
+		c := text[i]
+		switch c {
+		case '"':
+			rt.sb_write(b, "\\\"")
+		case '\\':
+			rt.sb_write(b, "\\\\")
+		case '\n':
+			rt.sb_write(b, "\\n")
+		case '\r':
+			rt.sb_write(b, "\\r")
+		case '\t':
+			rt.sb_write(b, "\\t")
+		case:
+			rt.sb_write_byte(b, c)
+		}
+	}
+	rt.sb_write_byte(b, '"')
+}
+
+// record_text gives a record as Name{field = value, field = "text"}.
+record_text :: proc(file: []u8, described: module.Record, record: []u8) -> string {
+	builder := rt.sb_make()
+	rt.sb_write(&builder, module.string_at(file, described.name_offset, described.name_count))
+	rt.sb_write_byte(&builder, '{')
+	for number in 0 ..< int(described.field_count) {
+		item, _ := module.field(file, described, u32(number))
+		if number > 0 {
+			rt.sb_write(&builder, ", ")
+		}
+		rt.sb_write(&builder, module.string_at(file, item.name_offset, item.name_count))
+		rt.sb_write(&builder, " = ")
+		value := build.field_value(record, item)
+		if item.type == u8(module.Type.Text) {
+			sb_write_quoted(&builder, value)
+		} else {
+			rt.sb_write(&builder, value)
+		}
+	}
+	rt.sb_write_byte(&builder, '}')
+	return rt.sb_str(&builder)
+}
+
+// measure_history_release_example gives one release of the history.
+measure_history_release_example :: proc(release: Release_Number, time_text, commit, locks_line: string) -> Measure_History_Release {
+	numbers := rt.alloc_slice(Measure_Record_Number, 1)
+	if locks_line != "" {
+		numbers[0] = Measure_Record_Number{sentence = measure_history_series[0].sentence, found = true, log = TEST_OUTPUT_MEASURE, line_number = 99, matching_lines = 1, machine = "The machine of `modustool measure`", line = locks_line}
+	} else {
+		numbers[0] = Measure_Record_Number{sentence = measure_history_series[0].sentence, absent = "build/test_output_measure.txt: no file"}
+	}
+	record := Measure_Record {
+		time          = time_text,
+		release       = "0.91.0",
+		commit        = commit,
+		tree          = .Clean,
+		host          = "AMD Ryzen 7 5800X 8-Core Processor, 16 logical processors; QEMU with KVM",
+		checks_passed = 1858,
+		numbers       = numbers,
+	}
+	return Measure_History_Release{release = release, path = measure_history_file_path(release), text = measure_record_format(record), record = record}
+}
+
+// measure_history_locks_line_example gives a line of the lock measure.
+measure_history_locks_line_example :: proc(four_lockers: string) -> string {
+	return foundation.join("[locks] locks: kernel entries in one second, each locker on its own objects: 1 locker 7616000, 2 lockers 13041706, 4 lockers ", four_lockers)
+}

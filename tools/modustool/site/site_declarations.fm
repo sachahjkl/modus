@@ -1,0 +1,465 @@
+// The declarations of the sources on the site (docs/SITE.md, "The
+// declarations of the sources"). The tool reads every procedure, type,
+// constant and global variable that the sources of the system declare at
+// the top of a module, with the Formula parser, into one declaration
+// index. A code span of a guide, of a news entry or of a source comment that
+// names one of them becomes a link to it, with a short card that the page
+// holds once; a code span that is a fragment of Formula/Odin is colored by
+// the tokenizer, as the blocks of code are.
+module site
+
+import "formula:strings"
+import "modus:contract/value_kinds"
+import "rt"
+import "foundation"
+import "build"
+
+// The id of the card of a declaration on a page is this prefix and the
+// place of the declaration in the index; its first sentence has the suffix
+// of the type cards too, so that a screen reader reads it with the link.
+SITE_DECLARATION_CARD_PREFIX :: "declaration-"
+// The spans that the command names when it counts the spans that are
+// ambiguous or that name no declaration.
+SITE_DECLARATION_FIRST_LISTED :: 5
+// Inside a fragment of code, a name shorter than this is a local of the
+// example ("a", "d"), not a reference.
+SITE_DECLARATION_SHORTEST_NAME_IN_CODE :: 3
+
+// The value kind of each kind of declaration: its icon and its color.
+site_declaration_value_kinds := [build.Declaration_Kind]value_kinds.Value_Kind {
+	.Procedure = .Procedure,
+	.Type      = .Type,
+	.Constant  = .Constant,
+	.Variable  = .Variable,
+}
+
+// What became of the code spans that name a declaration, for the summary of
+// the command: a stale name in a guide is then seen.
+Site_Declaration_Span_Counts :: struct {
+	linked:          int,
+	ambiguous:       int,
+	not_found:       int,
+	first_ambiguous: [SITE_DECLARATION_FIRST_LISTED]string,
+	first_not_found: [SITE_DECLARATION_FIRST_LISTED]string,
+}
+
+// site_declarations_read makes the declaration index of the sources of the
+// system. A file that the parser refuses is counted, not fatal: the build
+// of the system checks its sources.
+site_declarations_read :: proc(site: ^Site) -> bool {
+	site.declarations = build.declaration_index_make()
+	return build.declaration_index_fill(&site.declarations, nil)
+}
+
+// site_context_folders gives the folders of the index that a text names:
+// "src/library/modus/graphics" and "src/library/modus/graphics/blend.fm" both give
+// "src/library/modus/graphics". The heading and the paragraph of a span give the
+// packages that the span most likely means.
+site_context_folders :: proc(index: ^build.Declaration_Index, text: string) -> []string {
+	folders := rt.arr_make(string)
+	if index == nil || index.declarations.count == 0 {
+		return rt.arr_slice(&folders)
+	}
+	start := 0
+	for start < len(text) {
+		for start < len(text) && rt.str_index_byte(" `()[],;\"'*", text[start]) >= 0 {
+			start += 1
+		}
+		end := start
+		for end < len(text) && rt.str_index_byte(" `()[],;\"'*", text[end]) < 0 {
+			end += 1
+		}
+		word := rt.str_trim_right(text[start:end], ".:")
+		if colon := rt.str_index_byte(word, ':'); colon > 0 {
+			word = word[:colon]
+		}
+		if rt.str_contains(word, "/") {
+			candidate := rt.str_trim_suffix(word, "/")
+			if foundation.path_is_system_source(candidate) || rt.str_has_suffix(candidate, foundation.SOURCE_EXTENSION_ODIN) {
+				candidate = candidate[:max(rt.str_last_index_byte(candidate, '/'), 0)]
+			}
+			if rt.map_str_has(&index.folders, candidate) {
+				rt.arr_push(&folders, candidate)
+			}
+		}
+		start = end
+	}
+	return rt.arr_slice(&folders)
+}
+
+// site_declaration_count records what became of a span that has the form
+// of a name, with its place, so that the command names the first ones.
+site_declaration_count :: proc(site: ^Site, resolution: build.Declaration_Resolution, place, code: string) {
+	counts := &site.declaration_spans
+	// A span is listed once, among the first ones.
+	listed :: proc(list: ^[SITE_DECLARATION_FIRST_LISTED]string, entry: string) {
+		for slot in 0 ..< SITE_DECLARATION_FIRST_LISTED {
+			if list[slot] == entry {
+				return
+			}
+			if list[slot] == "" {
+				list[slot] = entry
+				return
+			}
+		}
+	}
+	entry := foundation.join(place, ": `", code, "`")
+	switch resolution {
+	case .Linked:
+		counts.linked += 1
+	case .Ambiguous:
+		counts.ambiguous += 1
+		listed(&counts.first_ambiguous, entry)
+	case .Not_Found:
+		counts.not_found += 1
+		listed(&counts.first_not_found, entry)
+	}
+}
+
+// site_declaration_summary gives the lines that the command prints: the
+// declarations of the index and the files that the parser refused, then
+// the code spans that have the form of a name: linked, ambiguous and not
+// found, with the first ones of the last two. A name that is not found does
+// not stop the command: many spans are words of a log or of a command.
+site_declaration_summary :: proc(site: ^Site) -> []string {
+	lines := rt.arr_make(string)
+	index := &site.declarations
+	counts := site.declaration_spans
+	by_kind: [build.Declaration_Kind]int
+	decls := rt.arr_slice(&index.declarations)
+	for declaration in decls {
+		by_kind[declaration.kind] += 1
+	}
+	pb := rt.sb_make()
+	rt.sb_write_int(&pb, len(decls))
+	rt.sb_write(&pb, " declarations of the sources: ")
+	rt.sb_write_int(&pb, by_kind[.Procedure])
+	rt.sb_write(&pb, " procedures, ")
+	rt.sb_write_int(&pb, by_kind[.Type])
+	rt.sb_write(&pb, " types, ")
+	rt.sb_write_int(&pb, by_kind[.Constant])
+	rt.sb_write(&pb, " constants, ")
+	rt.sb_write_int(&pb, by_kind[.Variable])
+	rt.sb_write(&pb, " global variables; ")
+	rt.sb_write_int(&pb, index.files_not_parsed)
+	rt.sb_write(&pb, " files not parsed")
+	if index.first_file_not_parsed != "" {
+		rt.sb_write(&pb, ", the first: ")
+		rt.sb_write(&pb, index.first_file_not_parsed)
+	}
+	rt.arr_push(&lines, rt.sb_str(&pb))
+	first :: proc(list: [SITE_DECLARATION_FIRST_LISTED]string) -> string {
+		parts := rt.arr_make(string)
+		for item in list {
+			if item != "" {
+				rt.arr_push(&parts, item)
+			}
+		}
+		return rt.str_join(rt.arr_slice(&parts), "; ")
+	}
+	sb := rt.sb_make()
+	rt.sb_write_int(&sb, counts.linked)
+	rt.sb_write(&sb, " code spans name a declaration and link to it, ")
+	rt.sb_write_int(&sb, counts.ambiguous)
+	rt.sb_write(&sb, " are ambiguous, ")
+	rt.sb_write_int(&sb, counts.not_found)
+	rt.sb_write(&sb, " name no declaration")
+	rt.arr_push(&lines, rt.sb_str(&sb))
+	if counts.ambiguous > 0 {
+		rt.arr_push(&lines, foundation.join("ambiguous, the first: ", first(counts.first_ambiguous)))
+	}
+	if counts.not_found > 0 {
+		rt.arr_push(&lines, foundation.join("no declaration, the first: ", first(counts.first_not_found)))
+	}
+	return rt.arr_slice(&lines)
+}
+
+// site_declaration_card_id gives the id of the card of a declaration.
+site_declaration_card_id :: proc(place: int) -> string {
+	return foundation.join(SITE_DECLARATION_CARD_PREFIX, rt.fmt_int(place))
+}
+
+// site_declaration_export_page gives the place of a declaration on the page
+// of its module when it is an export of a module of the build, or "".
+site_declaration_export_page :: proc(site: ^Site, declaration: build.Indexed_Declaration) -> string {
+	if declaration.kind != .Procedure {
+		return ""
+	}
+	for item in site.reference.modules {
+		if item.build.source != declaration.folder {
+			continue
+		}
+		for export in item.description.exports {
+			if export.name == declaration.name {
+				return foundation.join(item.page, "#export-", foundation.text_slug(export.name))
+			}
+		}
+	}
+	return ""
+}
+
+// site_declaration_address gives the link of a declaration from a page: the
+// page of its module for an export, else its line in the repository at the
+// commit of the build.
+site_declaration_address :: proc(site: ^Site, from_page: string, declaration: build.Indexed_Declaration) -> string {
+	if page := site_declaration_export_page(site, declaration); page != "" {
+		return site_page_link(site, from_page, page)
+	}
+	return foundation.join(site_repository_file(site, declaration.file), "#L", rt.fmt_int(declaration.line))
+}
+
+// site_declaration_type_key gives the key of the type card of a declaration
+// that is a type of the contract, or "".
+site_declaration_type_key :: proc(site: ^Site, declaration: build.Indexed_Declaration) -> string {
+	if declaration.kind != .Type || !rt.str_has_prefix(declaration.folder, foundation.SOURCE_FOLDER_CONTRACT + "/") {
+		return ""
+	}
+	key := foundation.join(declaration.package_name, ".", declaration.name)
+	if _, found := site_type_index(site, key); found {
+		return key
+	}
+	return ""
+}
+
+// site_declaration_reference writes a code span that names a declaration:
+// a type of the contract as the reference to its type card; another
+// declaration as a link in the color and with the icon of its kind, whose
+// card the script opens when the pointer rests on it or the focus reaches
+// it. With no script the link works and no card opens.
+site_declaration_reference :: proc(site: ^Site, b: ^strings.String_Builder, from_page, code: string, place: int) {
+	decls := rt.arr_slice(&site.declarations.declarations)
+	declaration := decls[place]
+	if key := site_declaration_type_key(site, declaration); key != "" {
+		site_type_reference(site, b, key, code, true)
+		return
+	}
+	id := site_declaration_card_id(place)
+	rt.sb_write(b, "<a class=\"declaration-reference\" href=\"")
+	foundation.html_escape(b, site_declaration_address(site, from_page, declaration))
+	rt.sb_write(b, "\" data-declaration-card=\"")
+	rt.sb_write(b, id)
+	rt.sb_write(b, "\" aria-describedby=\"")
+	rt.sb_write(b, id)
+	rt.sb_write(b, SITE_TYPE_CARD_SUMMARY_SUFFIX)
+	rt.sb_write(b, "\">")
+	site_value(b, site_declaration_value_kinds[declaration.kind], code, true)
+	rt.sb_write(b, "</a>")
+}
+
+// site_declaration_link_in_code writes a name inside a colored fragment of
+// code as a link to its declaration, with no card: the link is enough
+// inside an expression.
+site_declaration_link_in_code :: proc(site: ^Site, b: ^strings.String_Builder, from_page, text: string, class: Site_Code_Class, place: int) {
+	decls := rt.arr_slice(&site.declarations.declarations)
+	declaration := decls[place]
+	rt.sb_write(b, "<a class=\"declaration-link\" href=\"")
+	foundation.html_escape(b, site_declaration_address(site, from_page, declaration))
+	rt.sb_write(b, "\">")
+	if class != .None && site_code_classes[class].name != "" {
+		rt.sb_write(b, "<span class=\"c-")
+		rt.sb_write(b, site_code_classes[class].name)
+		rt.sb_write(b, "\">")
+		foundation.html_escape(b, text)
+		rt.sb_write(b, "</span>")
+	} else {
+		foundation.html_escape(b, text)
+	}
+	rt.sb_write(b, "</a>")
+}
+
+// The commands that start a code span of a shell: such a span is not Formula/Odin.
+SITE_COMMAND_NAMES :: [42]string{"modustool", "nix", "formula", "odin", "git", "gh", "qemu-system-x86_64", "qemu-img", "cargo", "make", "sh", "bash", "fish", "cd", "ls", "cat", "curl", "ssh", "sudo", "rm", "cp", "mv", "mkdir", "echo", "grep", "rg", "objdump", "readelf", "llvm-objdump", "swtpm", "sbsign", "openssl", "python", "node", "zstd", "sha256sum", "dd", "printf", "basenc", "sops", "lsblk", "sync"}
+
+// site_code_span_is_odin tells whether a code span that is not a single
+// name is a fragment of Formula/Odin that the site colors. The test leaves a span
+// plain when it is unsure; it refuses:
+//   a text that the tokenizer refuses, or of one token;
+//   a command of a shell (its first word is a known command, or it has
+//   "--", "$" or "~/");
+//   a path (a "/" with no space on either side) or a file name;
+//   a setting "NAME=value" (an "=" with no space on either side);
+//   a line of a log or of prose: two names or values side by side with no
+//   operator between ("test return_fault", "1031293 us"), or two labels
+//   "name: " in one span ("kernel: boot: firmware");
+//   a combination of keys or names with "+" alone ("Ctrl+C"): a fragment
+//   must hold one part that only code has (a keyword, a literal, a bracket,
+//   ":", "::", "->", "^", "." between names, "#" or "@").
+site_code_span_is_odin :: proc(code: string) -> bool {
+	text := rt.str_trim_space(code)
+	if text == "" || (rt.str_contains(text, "--") && !rt.str_contains(text, "---")) || rt.str_contains_any(text, "$\\") || rt.str_contains(text, "~/") {
+		return false
+	}
+	first_word := text
+	if space := rt.str_index_byte(text, ' '); space >= 0 {
+		first_word = text[:space]
+	}
+	commands := SITE_COMMAND_NAMES
+	for command in commands {
+		if first_word == command {
+			return false
+		}
+	}
+	if rt.str_has_prefix(text, "./") || rt.str_has_prefix(text, "/") {
+		return false
+	}
+	for index in 0 ..< len(text) {
+		if text[index] == '/' && index > 0 && index + 1 < len(text) && text[index - 1] != ' ' && text[index + 1] != ' ' {
+			return false
+		}
+		// "NAME=value" with no space is a setting of a command or of the
+		// environment, not an assignment of the code.
+		if text[index] == '=' && index > 0 && index + 1 < len(text) && foundation.is_word_byte(text[index - 1]) && foundation.is_word_byte(text[index + 1]) {
+			return false
+		}
+	}
+	labels := 0
+	for index in 1 ..< len(text) {
+		if text[index] == ':' && index + 1 < len(text) && text[index + 1] == ' ' && foundation.is_word_byte(text[index - 1]) {
+			labels += 1
+		}
+	}
+	if labels >= 2 {
+		return false
+	}
+	tokens, ok := build.odin_tokens(text)
+	if !ok || len(tokens) < 2 {
+		return false
+	}
+	is_operand :: proc(token: build.Odin_Token, source: string) -> bool {
+		if token.kind == .Ident || token.kind == .Number || token.kind == .String || token.kind == .Rune {
+			return true
+		}
+		if token.kind == .Keyword {
+			word := source[token.start:token.end]
+			return word == "true" || word == "false" || word == "nil"
+		}
+		return false
+	}
+	has_code_part := false
+	for token, index in tokens {
+		if token.kind == .Comment {
+			return false
+		}
+		if index > 0 && is_operand(token, text) && is_operand(tokens[index - 1], text) {
+			return false
+		}
+		tok_text := text[token.start:token.end]
+		if token.kind == .Number || token.kind == .String || token.kind == .Rune || token.kind == .Keyword || token.kind == .Directive || token.kind == .Attribute {
+			has_code_part = true
+		} else {
+			switch tok_text {
+			case "(", "[", "{", ":", "::", ":=", "->", "^", ".", "..", "..<", "..=", "<<", ">>", "==", "!=", "=":
+				has_code_part = true
+			}
+		}
+		// An extension after a name and a period is a file: "build.sh".
+		if token.kind == .Ident && index >= 2 && tokens[index - 1].kind == .Punct && text[tokens[index - 1].start:tokens[index - 1].end] == "." && tokens[index - 1].start == tokens[index - 2].end {
+			extensions := build.SPAN_FILE_EXTENSIONS
+			for extension in extensions {
+				if tok_text == extension && token.end == len(text) {
+					return false
+				}
+			}
+		}
+	}
+	return has_code_part
+}
+
+// site_declaration_code_span writes a code span that may name a declaration
+// or be a fragment of Formula/Odin, and tells whether it wrote it. A span of one
+// name is resolved and counted; a fragment of Formula/Odin is colored, each name of
+// the index in it a link; any other span is left to the caller.
+site_declaration_code_span :: proc(site: ^Site, b: ^strings.String_Builder, from_page, place, code: string, context_folders: []string) -> bool {
+	if site == nil {
+		return false
+	}
+	span, is_name := build.declaration_span_read(code)
+	// "header.size" is a field of a value, not a name after its package:
+	// it is not counted, and it is colored as a fragment of code. With no
+	// index (a test of the renderer alone) no name is resolved.
+	if is_name && (site.declarations.declarations.count == 0 || (span.qualifier != "" && !rt.map_str_has(&site.declarations.packages, span.qualifier))) {
+		is_name = false
+	}
+	if is_name {
+		found, resolution := build.declaration_resolve(&site.declarations, span, context_folders)
+		site_declaration_count(site, resolution, place, code)
+		if resolution != .Linked {
+			return false
+		}
+		site_declaration_reference(site, b, from_page, code, found)
+		return true
+	}
+	if !site_code_span_is_odin(code) {
+		return false
+	}
+	links := Site_Code_Links{site = site, from_page = from_page, context_folders = context_folders}
+	rt.sb_write(b, "<code class=\"code-inline\">")
+	if !site_code_odin(site, b, code, "", &links) {
+		foundation.html_escape(b, code)
+	}
+	rt.sb_write(b, "</code>")
+	return true
+}
+
+// site_declaration_cards_html gives the cards of the declarations that the
+// text of a page links to: one for each declaration, in the order of the
+// first link to it, at the end of the text, as the type cards.
+site_declaration_cards_html :: proc(site: ^Site, from_page, body: string) -> string {
+	seen := rt.map_str_make(bool)
+	b := rt.sb_make()
+	for id in site_attribute_values(body, "data-declaration-card=\"") {
+		if rt.map_str_has(&seen, id) || !rt.str_has_prefix(id, SITE_DECLARATION_CARD_PREFIX) {
+			continue
+		}
+		rt.map_str_set(&seen, id, true)
+		place := foundation.decimal_digits_value(id[len(SITE_DECLARATION_CARD_PREFIX):])
+		if place < 0 || place >= site.declarations.declarations.count {
+			continue // The check of the page names it.
+		}
+		if rt.sb_len(&b) == 0 {
+			rt.sb_write(&b, "<div class=\"declaration-cards\">\n")
+		}
+		site_declaration_card_write(site, &b, from_page, place)
+	}
+	if rt.sb_len(&b) > 0 {
+		rt.sb_write(&b, "</div>\n")
+	}
+	return rt.sb_str(&b)
+}
+
+// site_declaration_card_write writes the card of a declaration: its name
+// as the link to it, its kind and its package, its one line colored, the
+// first sentence of its comment, and its file and line.
+site_declaration_card_write :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, place: int) {
+	decls := rt.arr_slice(&site.declarations.declarations)
+	declaration := decls[place]
+	id := site_declaration_card_id(place)
+	address := site_declaration_address(site, from_page, declaration)
+	rt.sb_write(b, "<div class=\"declaration-card\" id=\"")
+	rt.sb_write(b, id)
+	rt.sb_write(b, "\" popover>\n<p class=\"declaration-card-title\"><a href=\"")
+	foundation.html_escape(b, address)
+	rt.sb_write(b, "\">")
+	site_value(b, site_declaration_value_kinds[declaration.kind], declaration.name, true)
+	rt.sb_write(b, "</a> <span class=\"declaration-card-kind\">")
+	foundation.html_escape(b, foundation.join(build.declaration_kind_names[declaration.kind], " of the package ", declaration.package_name))
+	rt.sb_write(b, "</span></p>\n<pre class=\"declaration-card-signature\"><code>")
+	if !site_code_odin(site, b, declaration.signature, "", nil) {
+		foundation.html_escape(b, declaration.signature)
+	}
+	rt.sb_write(b, "</code></pre>\n<p class=\"declaration-card-summary\" id=\"")
+	rt.sb_write(b, id)
+	rt.sb_write(b, SITE_TYPE_CARD_SUMMARY_SUFFIX)
+	rt.sb_write(b, "\">")
+	if declaration.first_sentence != "" {
+		foundation.html_escape(b, site_source_comment_plain(site, declaration.first_sentence))
+		rt.sb_write_byte(b, '.')
+	} else {
+		foundation.html_escape(b, foundation.join("A ", build.declaration_kind_names[declaration.kind], " with no comment in its source."))
+	}
+	rt.sb_write(b, "</p>\n<p class=\"declaration-card-place\"><a href=\"")
+	foundation.html_escape(b, foundation.join(site_repository_file(site, declaration.file), "#L", rt.fmt_int(declaration.line)))
+	rt.sb_write(b, "\">")
+	foundation.html_escape(b, foundation.join(declaration.file, ":", rt.fmt_int(declaration.line)))
+	rt.sb_write(b, "</a></p>\n</div>\n")
+}

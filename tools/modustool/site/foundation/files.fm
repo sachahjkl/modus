@@ -1,0 +1,441 @@
+// The files and the texts that each package of the tool reads and writes:
+// a folder made or emptied, a file read, moved or copied, the files of a
+// folder, the lines of a text and of a manifest, and the small readers of
+// a text that several concerns share
+// (src/md/infrastructure/repository_layout.md, "The tool in packages").
+module foundation
+
+import "base:intrinsics"
+import "formula:collections"
+import "formula:format"
+import "formula:strings"
+import rt "../rt"
+
+EXIT_OK      :: 0
+EXIT_FAILURE :: 1
+EXIT_USAGE   :: 2
+
+// A command of the tool: its name is the first argument, and about is the
+// line of `modustool help`.
+Command :: struct {
+	name:  string,
+	about: string,
+	run:   proc(args: []string) -> int,
+}
+
+// The count of the checks that passed in this process.
+test_passed_count: int
+
+// test_passed_print records and prints one passed check line.
+test_passed_print :: proc(parts: ..string) {
+	test_passed_count += 1
+	rt.out_str("modustool: test passed: ")
+	for part in parts {
+		rt.out_str(part)
+	}
+	rt.out_str("\n")
+}
+
+// run starts a host process and reports whether it exited with code 0.
+run :: proc(command: []string) -> bool {
+	if len(command) == 0 {
+		return false
+	}
+	_, exit_code, ok := rt.run_capture(command[0], command[1:])
+	if !ok {
+		rt.err_str(join("modustool: cannot start ", command[0], "\n"))
+		return false
+	}
+	if exit_code != 0 {
+		rt.err_str(join("modustool: ", command[0], " failed (code ", rt.fmt_int(exit_code), ")\n"))
+		return false
+	}
+	return true
+}
+
+// test_processors_of gives the processors that a test counts on.
+test_processors_of :: proc(host_processors: int, nix_build_cores: string) -> int {
+	cores, is_number := rt.parse_int(nix_build_cores)
+	if !is_number || cores <= 0 {
+		return host_processors
+	}
+	return min(host_processors, cores)
+}
+
+// The one role of a time in a test of the tool: it ends a test that hangs (120 s in ns).
+HANG_BOUND :: i64(120) * 1_000_000_000
+
+// The calls and the names of an allocator.
+ALLOCATOR_CALLS :: [6]string{"make", "new", "new_clone", "delete", "free", "free_all"}
+
+join :: proc(parts: ..string) -> string {
+	return rt.str_concat(parts)
+}
+
+read_file :: proc(p: string) -> (data: []u8, ok: bool) {
+	data, ok = rt.read_file(p)
+	if !ok {
+		rt.err_str(join("modustool: cannot read ", p, "\n"))
+		return nil, false
+	}
+	return data, true
+}
+
+// file_move copies a file and removes the source.
+file_move :: proc(source, destination: string) -> bool {
+	if !rt.copy_file(source, destination) {
+		return false
+	}
+	return rt.remove_file(source)
+}
+
+SOURCE_EXTENSION_ODIN    :: ".odin"
+SOURCE_EXTENSION_FORMULA :: ".fm"
+
+// path_is_system_source reports whether path names a Formula source file.
+path_is_system_source :: proc(p: string) -> bool {
+	return rt.str_has_suffix(p, SOURCE_EXTENSION_FORMULA)
+}
+
+// source_files_in_folder gives the sorted non-test .fm files directly in folder.
+source_files_in_folder :: proc(folder: string) -> (paths: []string, ok: bool) {
+	entries, listed := rt.list_dir(folder)
+	if !listed {
+		rt.err_str(join("modustool: cannot list ", folder, "\n"))
+		return nil, false
+	}
+	list := rt.arr_make(string)
+	for entry in entries {
+		if entry.is_directory {
+			continue
+		}
+		if path_is_system_source(entry.name) && !rt.str_has_suffix(entry.name, "_test.fm") {
+			rt.arr_push(&list, join(folder, "/", entry.name))
+		}
+	}
+	result := rt.arr_slice(&list)
+	rt.str_sort(result)
+	return result, true
+}
+
+// source_for_odin_parser is kept as a passthrough for callers migrated from Odin AST readers;
+// rt.fm_tokenize and rt.fm_parse_file read Formula `.fm` files directly.
+source_for_odin_parser :: proc(p, source: string) -> string {
+	_ = p
+	return source
+}
+
+// files_with_suffix gives the sorted paths of the files of a folder that end with suffix.
+files_with_suffix :: proc(folder, suffix: string) -> (paths: []string, ok: bool) {
+	entries, listed := rt.list_dir(folder)
+	if !listed {
+		rt.err_str(join("modustool: cannot list ", folder, "\n"))
+		return nil, false
+	}
+	list := rt.arr_make(string)
+	for entry in entries {
+		if !entry.is_directory && rt.str_has_suffix(entry.name, suffix) {
+			rt.arr_push(&list, join(folder, "/", entry.name))
+		}
+	}
+	result := rt.arr_slice(&list)
+	rt.str_sort(result)
+	return result, true
+}
+
+// make_folder makes a folder and each folder above it.
+make_folder :: proc(p: string) -> bool {
+	for _ in 0 ..< 4 {
+		if rt.make_dir_all(p) || rt.file_exists(p) {
+			return true
+		}
+	}
+	rt.err_str(join("modustool: cannot create ", p, "\n"))
+	return false
+}
+
+reset_folder :: proc(p: string) -> bool {
+	if rt.file_exists(p) {
+		if !rt.remove_tree(p) {
+			rt.err_str(join("modustool: cannot remove ", p, "\n"))
+			return false
+		}
+	}
+	return make_folder(p)
+}
+
+// file_copy_as_new writes the bytes of source to a new file target.
+file_copy_as_new :: proc(target, source: string) -> bool {
+	bytes, read_ok := rt.read_file(source)
+	if !read_ok {
+		rt.err_str(join("modustool: cannot read ", source, "\n"))
+		return false
+	}
+	_ = rt.remove_file(target)
+	if !rt.write_file(target, bytes) {
+		rt.err_str(join("modustool: cannot write ", target, "\n"))
+		return false
+	}
+	return true
+}
+
+// source_files_of_a_folder appends the .fm files of a folder and of its subfolders.
+source_files_of_a_folder :: proc(folder: string, files: ^collections.Dynamic_Array(string)) -> bool {
+	entries, listed := rt.list_dir(folder)
+	if !listed {
+		rt.err_str(join("modustool: cannot list ", folder, "\n"))
+		return false
+	}
+	for entry in entries {
+		p := join(folder, "/", entry.name)
+		if entry.is_directory {
+			if !source_files_of_a_folder(p, files) {
+				return false
+			}
+		} else if path_is_system_source(entry.name) {
+			rt.arr_push(files, p)
+		}
+	}
+	return true
+}
+
+// read_text_file_quiet reads a file that can be absent, with no message.
+read_text_file_quiet :: proc(p: string) -> (text: string, ok: bool) {
+	return rt.read_text(p)
+}
+
+// read_text_file reads one text file of the repository.
+read_text_file :: proc(p: string) -> (text: string, ok: bool) {
+	data := read_file(p) or_return
+	return transmute(string)data, true
+}
+
+// html_escape writes a text of a file as HTML text: each character that
+// HTML reads as markup becomes its reference.
+html_escape :: proc(builder: ^strings.String_Builder, text: string) {
+	for index in 0 ..< len(text) {
+		switch text[index] {
+		case '&':
+			rt.sb_write(builder, "&amp;")
+		case '<':
+			rt.sb_write(builder, "&lt;")
+		case '>':
+			rt.sb_write(builder, "&gt;")
+		case '"':
+			rt.sb_write(builder, "&quot;")
+		case '\'':
+			rt.sb_write(builder, "&#39;")
+		case:
+			rt.sb_write_byte(builder, text[index])
+		}
+	}
+}
+
+// png_size reads the width and the height of a PNG file from its header chunk.
+png_size :: proc(data: []u8) -> (width, height: int, ok: bool) {
+	signature := [8]u8{0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'}
+	if len(data) < 24 {
+		return 0, 0, false
+	}
+	for index in 0 ..< len(signature) {
+		if data[index] != signature[index] {
+			return 0, 0, false
+		}
+	}
+	if transmute(string)data[12:16] != "IHDR" {
+		return 0, 0, false
+	}
+	w := int(data[16]) << 24 | int(data[17]) << 16 | int(data[18]) << 8 | int(data[19])
+	h := int(data[20]) << 24 | int(data[21]) << 16 | int(data[22]) << 8 | int(data[23])
+	return w, h, true
+}
+
+// lines_of_text splits a file into lines with no carriage return.
+lines_of_text :: proc(content: string) -> []string {
+	return rt.str_split_lines(content)
+}
+
+// decimal_digits_value gives the value of a text of decimal digits, or -1.
+decimal_digits_value :: proc(text: string) -> int {
+	if len(text) == 0 || len(text) > 12 {
+		return -1
+	}
+	value := 0
+	for character in transmute([]u8)text {
+		if character < '0' || character > '9' {
+			return -1
+		}
+		value = value * 10 + int(character - '0')
+	}
+	return value
+}
+
+// manifest_lines gives the lines of a manifest that are not comments, each as its fields.
+manifest_lines :: proc(p: string) -> (lines: [][]string, ok: bool) {
+	text, read_ok := read_text_file(p)
+	if !read_ok {
+		return nil, false
+	}
+	list := rt.arr_make([]string)
+	for line in lines_of_text(text) {
+		if len(line) == 0 || line[0] == '#' {
+			continue
+		}
+		rt.arr_push(&list, rt.str_fields(line))
+	}
+	return rt.arr_slice(&list), true
+}
+
+CRYPTOGRAPHY_FOLDER   :: SOURCE_FOLDER_PUBLIC + "/cryptography"
+CRYPTOGRAPHY_MANIFEST :: CRYPTOGRAPHY_FOLDER + "/origin.manifest"
+
+// text_slug gives an id from a text: the lowercase letters and the digits,
+// one "-" for each run of other characters, none at the ends.
+text_slug :: proc(text: string) -> string {
+	builder := rt.sb_make()
+	dash := false
+	for index in 0 ..< len(text) {
+		character := text[index]
+		if character >= 'A' && character <= 'Z' {
+			character += 'a' - 'A'
+		}
+		if (character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') {
+			if dash && rt.sb_len(&builder) > 0 {
+				rt.sb_write_byte(&builder, '-')
+			}
+			rt.sb_write_byte(&builder, character)
+			dash = false
+		} else {
+			dash = true
+		}
+	}
+	if rt.sb_len(&builder) == 0 {
+		return "part"
+	}
+	return rt.sb_str(&builder)
+}
+
+is_word_byte :: proc(character: u8) -> bool {
+	return (character >= 'a' && character <= 'z') || (character >= 'A' && character <= 'Z') || (character >= '0' && character <= '9') || character == '_' || character >= 0x80
+}
+
+// json_string_write writes a text as a JSON string. Each character that
+// can end the string or a line of a script is escaped, also when the JSON
+// is put inside a page or a script: the quote, the backslash, the control
+// characters, < > & (no "</script>" in the text), U+2028 and U+2029 (line
+// ends for a script). A byte that is not UTF-8 becomes U+FFFD.
+json_string_write :: proc(b: ^strings.String_Builder, text: string) {
+	RUNE_ERROR :: u32(0xFFFD)
+	rt.sb_write_byte(b, '"')
+	index := 0
+	for index < len(text) {
+		character, size := rt.utf8_decode(text[index:])
+		if character == RUNE_ERROR && size <= 1 {
+			rt.sb_write(b, "\\ufffd")
+			size = 1
+		} else if character == '"' {
+			rt.sb_write(b, "\\\"")
+		} else if character == '\\' {
+			rt.sb_write(b, "\\\\")
+		} else if character == '\n' {
+			rt.sb_write(b, "\\n")
+		} else if character == '<' {
+			rt.sb_write(b, "\\u003c")
+		} else if character == '>' {
+			rt.sb_write(b, "\\u003e")
+		} else if character == '&' {
+			rt.sb_write(b, "\\u0026")
+		} else if character == 0x2028 {
+			rt.sb_write(b, "\\u2028")
+		} else if character == 0x2029 {
+			rt.sb_write(b, "\\u2029")
+		} else if character < 0x20 || character == 0x7F {
+			rt.sb_write(b, "\\u")
+			rt.sb_write_hex(b, u64(character), false, 4)
+		} else {
+			rt.sb_write(b, text[index:index + size])
+		}
+		if size <= 0 {
+			size = 1
+		}
+		index += size
+	}
+	rt.sb_write_byte(b, '"')
+}
+
+// quoted_text_after gives the text between the first two quotes after start.
+quoted_text_after :: proc(line: string, start: int = 0) -> (text: string, end: int, found: bool) {
+	if start < 0 || start >= len(line) {
+		return "", 0, false
+	}
+	first := rt.str_index_byte(line[start:], '"')
+	if first < 0 {
+		return "", 0, false
+	}
+	first += start + 1
+	second := rt.str_index_byte(line[first:], '"')
+	if second < 0 {
+		return "", 0, false
+	}
+	return line[first:first + second], first + second + 1, true
+}
+
+// enum_member_at gives the member of an enum at a place, from 0, in the
+// order of its members.
+enum_member_at :: proc($Enum: typeid, place: int) -> Enum where intrinsics.type_is_enum(Enum) {
+	count := 0
+	for member in Enum {
+		if count == place {
+			return member
+		}
+		count += 1
+	}
+	rt.err_str(rt.fmt1("modustool: enum_member_at place {} is out of range\n", format.value(place)))
+	first: Enum
+	return first
+}
+
+// markdown_comment_line splits a line of a Formula/Odin source into its code and
+// its comment, as a part of the Markdown of the comment: the marker "//"
+// and one space go, the indentation after them stays. is_comment is true for a
+// line "//" with no text: an empty line of the comment.
+markdown_comment_line :: proc(line: string) -> (code: string, comment: string, is_comment: bool) {
+	syntax, _ := comment_syntax_of(".fm")
+	quote: u8 = 0
+	for index := 0; index < len(line); index += 1 {
+		character := line[index]
+		if quote != 0 {
+			if character == '\\' && rt.str_index_byte(syntax.escaped_quotes, quote) >= 0 {
+				index += 1
+			} else if character == quote {
+				quote = 0
+			}
+		} else if rt.str_index_byte(syntax.escaped_quotes, character) >= 0 || rt.str_index_byte(syntax.raw_quotes, character) >= 0 {
+			quote = character
+		} else if rt.str_has_prefix(line[index:], syntax.marker) {
+			text := rt.str_trim_right_space(line[index + len(syntax.marker):])
+			text = rt.str_trim_prefix(text, " ")
+			text = rt.str_replace_all(text, "\t", "    ")
+			return rt.str_trim_space(line[:index]), text, true
+		}
+	}
+	return rt.str_trim_space(line), "", false
+}
+
+// markdown_comment_add adds a line to the Markdown of a comment. An empty
+// line stays: it separates two paragraphs.
+markdown_comment_add :: proc(comment, line: string) -> string {
+	if comment == "" && rt.str_trim_space(line) == "" {
+		return ""
+	}
+	if comment == "" {
+		return line
+	}
+	return join(comment, "\n", line)
+}
+
+// markdown_comment_end gives the Markdown of a comment with no empty line
+// at its end.
+markdown_comment_end :: proc(comment: string) -> string {
+	return rt.str_trim_right(comment, " \n")
+}

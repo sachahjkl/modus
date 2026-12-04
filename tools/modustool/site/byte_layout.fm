@@ -1,0 +1,953 @@
+// The byte layouts (docs/SITE.md, "The byte layouts"): the diagram of the
+// bytes of one record of a format, in the manner of the header diagrams of
+// the RFCs, which the site writes in the place of a fence `byte-layout` of a
+// guide. The size and alignment come from the compiler (size_of / align_of),
+// and the fields, offsets, field type texts, and comments come from the
+// Formula parser (rt.fm_parse_file), cross-checked against the compiler sizes.
+// The body of the fence is the text form of the layouts: the site and
+// `modustool check` refuse another body, and `modustool byte-layouts write`
+// writes it again, so neither the diagram nor the raw Markdown can differ
+// from the code. The design: src/md/features/byte_layout.md.
+module site
+
+import "formula:collections"
+import "formula:strings"
+import "modus:contract/draw_record"
+import "modus:contract/errors"
+import module "modus:contract/module"
+import op "modus:contract/operation"
+import "modus:contract/output"
+import "modus:contract/ring"
+import "modus:contract/store"
+import "rt"
+import "foundation"
+import "build"
+import "checks"
+
+// A row of a diagram: 8 bytes, so that a 64-bit field of the format is one
+// rectangle and never crosses two rows.
+BYTE_LAYOUT_ROW_BYTES :: 8
+// The language of a fenced block of a guide that marks the place of
+// layouts; the names of the layouts follow it on the same line.
+BYTE_LAYOUT_FENCE_LANGUAGE :: "byte-layout"
+BYTE_LAYOUT_FORMAT_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/module/format.fm"
+BYTE_LAYOUT_FACTS_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/module/facts.fm"
+BYTE_LAYOUT_RECORD_STREAMS_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/module/record_streams.fm"
+BYTE_LAYOUT_ENUMS_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/module/enums.fm"
+BYTE_LAYOUT_MEMBER_TEXTS_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/module/member_texts.fm"
+BYTE_LAYOUT_PARAMETER_SETTINGS_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/module/parameter_settings.fm"
+BYTE_LAYOUT_OUTPUT_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/output/output.fm"
+BYTE_LAYOUT_WIRING_LIST_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/output/wiring_list.fm"
+BYTE_LAYOUT_DRAW_RECORD_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/draw_record/draw_record.fm"
+BYTE_LAYOUT_RING_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/ring/ring.fm"
+BYTE_LAYOUT_ERRORS_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/errors/errors.fm"
+BYTE_LAYOUT_OPERATION_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/operation/operation.fm"
+BYTE_LAYOUT_STORE_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/store/store.fm"
+// A rectangle of whole rows with more rows than this is drawn folded: a
+// block of the disk is 512 rows, and a diagram of that height hides the
+// fields around its arrays. One cache line of rows is still drawn whole.
+BYTE_LAYOUT_FOLD_ROWS :: 8
+// The rows of the grid of a folded rectangle: its first row and its last
+// row, each with its offset, so that the jump of the offsets shows the fold.
+BYTE_LAYOUT_FOLDED_ROWS :: 2
+// The folder whose Markdown files the check and the command read: the
+// guides that the site shows.
+BYTE_LAYOUT_DOCUMENT_FOLDER :: "docs"
+
+// One layout that a fence can name: a struct of a contract, or one word.
+Byte_Layout_Source :: struct {
+	key:            string, // The name that a fence gives: "module.Header".
+	file:           string, // The source file that the parser reads.
+	declaration:    string, // The struct in that file, or the constant whose comment a word takes.
+	size:           int,    // Compiler-verified size_of(T); 0 for a table with no record of a fixed size.
+	alignment:      int,    // Compiler-verified align_of(T); 0 for a table with no record of a fixed size.
+	word_size:      int,    // A word: its size as the contract states it; 0 for a struct.
+	word_type_text: string, // A word: the type text (e.g. "u64").
+	what:           string, // One line: what one record of this layout is; for a table with no record, why.
+}
+
+// One field of a layout, or one run of bytes that no field uses.
+Byte_Layout_Field :: struct {
+	name:       string,
+	type_text:  string, // As the source writes it: "[PARAMETER_CAPACITY]u32".
+	offset:     int,
+	size:       int,
+	is_padding: bool,
+	comment:    string, // The Markdown of the comment of the field in the source, or "".
+}
+
+Byte_Layout :: struct {
+	key:    string,
+	what:   string,
+	size:   int,
+	fields: []Byte_Layout_Field, // In the order of their offsets, with a row for each run of padding.
+}
+
+// One rectangle of a diagram: a field, or the part of a field in one row,
+// or a field over whole rows.
+Byte_Layout_Piece :: struct {
+	field:     int, // The index of the field in the layout.
+	row:       int, // From 0.
+	column:    int, // The byte of the row where it starts, from 0.
+	span:      int, // Its bytes in the row.
+	rows:      int, // The rows that it covers: more than 1 only for a field over whole rows.
+	first:     bool, // The first piece of its field: it holds the size, the others say "continued".
+	folded:    bool, // More than BYTE_LAYOUT_FOLD_ROWS rows: drawn with BYTE_LAYOUT_FOLDED_ROWS rows of the grid.
+	grid_row:  int, // The row of the grid, from 0: the row less the rows that the folds before it hide.
+	grid_rows: int, // The rows of the grid that it covers.
+}
+
+// A field of a struct as the parser reads it.
+Byte_Layout_Source_Field :: struct {
+	name:      string,
+	type_text: string,
+	comment:   string,
+}
+
+// A declaration of a source file as the parser reads it: the fields of a
+// struct, or the comment of a constant.
+Byte_Layout_Declaration :: struct {
+	is_struct:  bool,
+	is_packed:  bool,
+	fields:     []Byte_Layout_Source_Field,
+	raw_fields: []rt.Fm_Field,
+	comment:    string,
+}
+
+// byte_layout_table_sources gives the layout of one record of each table
+// kind of the module format. A table with no record of a fixed size has no
+// type information and states why. A host test fails on a table kind that
+// has neither, so a new table of the format reaches the guide.
+byte_layout_table_sources :: proc() -> [module.Table_Kind]Byte_Layout_Source {
+	file :: BYTE_LAYOUT_FORMAT_FILE
+	return [module.Table_Kind]Byte_Layout_Source {
+		.None               = {what = "the entry 0 of the table directory names no table"},
+		.Segments           = {key = "module.Segment", file = file, declaration = "Segment", size = size_of(module.Segment), alignment = align_of(module.Segment), what = "one record of the table Segments"},
+		.Imports            = {key = "module.Import", file = file, declaration = "Import", size = size_of(module.Import), alignment = align_of(module.Import), what = "one record of the table Imports"},
+		.Import_Slots       = {key = "module.Import_Slot", file = file, declaration = "Import_Slot", size = size_of(module.Import_Slot), alignment = align_of(module.Import_Slot), what = "one record of the table Import_Slots"},
+		.Exports            = {key = "module.Export", file = file, declaration = "Export", size = size_of(module.Export), alignment = align_of(module.Export), what = "one record of the table Exports"},
+		.Rebases            = {key = "module.Rebases", file = file, declaration = "REBASE_WORD_SIZE", size = size_of(u64), alignment = align_of(u64), word_size = module.REBASE_WORD_SIZE, word_type_text = "u64", what = "one word of the table Rebases"},
+		.Functions          = {key = "module.Function", file = file, declaration = "Function", size = size_of(module.Function), alignment = align_of(module.Function), what = "one record of the table Functions"},
+		.Strings            = {what = "the table Strings is bytes, with no record"},
+		.Documentation      = {key = "module.Documentation", file = file, declaration = "Documentation", size = size_of(module.Documentation), alignment = align_of(module.Documentation), what = "one record of the table Documentation"},
+		.Records            = {key = "module.Record", file = file, declaration = "Record", size = size_of(module.Record), alignment = align_of(module.Record), what = "one record of the table Records"},
+		.Fields             = {key = "module.Field", file = file, declaration = "Field", size = size_of(module.Field), alignment = align_of(module.Field), what = "one record of the table Fields"},
+		.Floor              = {key = "module.Floor", file = file, declaration = "Floor", size = size_of(module.Floor), alignment = align_of(module.Floor), what = "the record 1 of the table Floor"},
+		.Facts              = {key = "module.Fact", file = BYTE_LAYOUT_FACTS_FILE, declaration = "Fact", size = size_of(module.Fact), alignment = align_of(module.Fact), what = "one record of the table Facts"},
+		.Own_Hash           = {key = "module.Own_Hash_Place", file = BYTE_LAYOUT_FACTS_FILE, declaration = "Own_Hash_Place", size = size_of(module.Own_Hash_Place), alignment = align_of(module.Own_Hash_Place), what = "the record 1 of the table Own_Hash"},
+		.Record_Outputs     = {key = "module.Record_Output", file = BYTE_LAYOUT_RECORD_STREAMS_FILE, declaration = "Record_Output", size = size_of(module.Record_Output), alignment = align_of(module.Record_Output), what = "one record of the table Record_Outputs"},
+		.Record_Inputs      = {key = "module.Record_Input", file = BYTE_LAYOUT_RECORD_STREAMS_FILE, declaration = "Record_Input", size = size_of(module.Record_Input), alignment = align_of(module.Record_Input), what = "one record of the table Record_Inputs"},
+		.Enums              = {key = "module.Enum_Type", file = BYTE_LAYOUT_ENUMS_FILE, declaration = "Enum_Type", size = size_of(module.Enum_Type), alignment = align_of(module.Enum_Type), what = "one record of the table Enums"},
+		.Members            = {key = "module.Member", file = BYTE_LAYOUT_ENUMS_FILE, declaration = "Member", size = size_of(module.Member), alignment = align_of(module.Member), what = "one record of the table Members"},
+		.Member_Texts       = {key = "module.Member_Text", file = BYTE_LAYOUT_MEMBER_TEXTS_FILE, declaration = "Member_Text", size = size_of(module.Member_Text), alignment = align_of(module.Member_Text), what = "one record of the table Member_Texts"},
+		.Parameter_Settings = {key = "module.Parameter_Setting", file = BYTE_LAYOUT_PARAMETER_SETTINGS_FILE, declaration = "Parameter_Setting", size = size_of(module.Parameter_Setting), alignment = align_of(module.Parameter_Setting), what = "one record of the table Parameter_Settings"},
+	}
+}
+
+// byte_layout_draw_record_sources gives the layout of a draw record and of
+// the fields of each of its kinds (docs/INTERFACE.md, "2.1 Draw record").
+byte_layout_draw_record_sources :: proc() -> []Byte_Layout_Source {
+	file :: BYTE_LAYOUT_DRAW_RECORD_FILE
+	sources := [8]Byte_Layout_Source {
+		{key = "draw_record.Draw_Record", file = file, declaration = "Draw_Record", size = size_of(draw_record.Draw_Record), alignment = align_of(draw_record.Draw_Record), what = "one record of a draw table"},
+		{key = "draw_record.Rectangle_Fields", file = file, declaration = "Rectangle_Fields", size = size_of(draw_record.Rectangle_Fields), alignment = align_of(draw_record.Rectangle_Fields), what = "the fields of a Rectangle"},
+		{key = "draw_record.Gradient_Fields", file = file, declaration = "Gradient_Fields", size = size_of(draw_record.Gradient_Fields), alignment = align_of(draw_record.Gradient_Fields), what = "the fields of a Gradient"},
+		{key = "draw_record.Text_Fields", file = file, declaration = "Text_Fields", size = size_of(draw_record.Text_Fields), alignment = align_of(draw_record.Text_Fields), what = "the fields of a Text"},
+		{key = "draw_record.Picture_Fields", file = file, declaration = "Picture_Fields", size = size_of(draw_record.Picture_Fields), alignment = align_of(draw_record.Picture_Fields), what = "the fields of a Picture"},
+		{key = "draw_record.Text_Grid_Fields", file = file, declaration = "Text_Grid_Fields", size = size_of(draw_record.Text_Grid_Fields), alignment = align_of(draw_record.Text_Grid_Fields), what = "the fields of a Text_Grid"},
+		{key = "draw_record.Path_Fields", file = file, declaration = "Path_Fields", size = size_of(draw_record.Path_Fields), alignment = align_of(draw_record.Path_Fields), what = "the fields of a Path"},
+		{key = "draw_record.Path_Point_Record", file = file, declaration = "Path_Point_Record", size = size_of(draw_record.Path_Point_Record), alignment = align_of(draw_record.Path_Point_Record), what = "one point of a path in the text table"},
+	}
+	return rt.clone_slice(sources[:])
+}
+
+// byte_layout_kernel_sources gives the layouts of the records that cross
+// the border of the kernel (docs/ARCHITECTURE.md, "K4. Rings and wait"):
+// the record of a ring and its counters, the error record of a completion
+// that fails, the context of a process, and the log.
+byte_layout_kernel_sources :: proc() -> []Byte_Layout_Source {
+	file :: BYTE_LAYOUT_OPERATION_FILE
+	sources := [6]Byte_Layout_Source {
+		{key = "ring.Record", file = BYTE_LAYOUT_RING_FILE, declaration = "Record", size = size_of(ring.Record), alignment = align_of(ring.Record), what = "one command or one completion of a ring, the kernel ring included"},
+		{key = "ring.Counters", file = BYTE_LAYOUT_RING_FILE, declaration = "Counters", size = size_of(ring.Counters), alignment = align_of(ring.Counters), what = "the counters of one queue of a ring, in its head page"},
+		{key = "errors.Error_Record", file = BYTE_LAYOUT_ERRORS_FILE, declaration = "Error_Record", size = size_of(errors.Error_Record), alignment = align_of(errors.Error_Record), what = "the values of a completion that fails"},
+		{key = "operation.Context", file = file, declaration = "Context", size = size_of(op.Context), alignment = align_of(op.Context), what = "the context of a process, at CONTEXT_ADDRESS"},
+		{key = "operation.Log_Record", file = file, declaration = "Log_Record", size = size_of(op.Log_Record), alignment = align_of(op.Log_Record), what = "one record of the log of the kernel"},
+		{key = "operation.Log_Fact", file = file, declaration = "Log_Fact", size = size_of(op.Log_Fact), alignment = align_of(op.Log_Fact), what = "the bytes of a log record after the name, for the form Fact"},
+	}
+	return rt.clone_slice(sources[:])
+}
+
+// byte_layout_fault_ring_sources gives the layouts of the fault ring
+// (docs/ARCHITECTURE.md, "The fault ring"): the thread record of the
+// handler, which holds the ring, and one record of the ring.
+byte_layout_fault_ring_sources :: proc() -> []Byte_Layout_Source {
+	file :: BYTE_LAYOUT_OPERATION_FILE
+	sources := [2]Byte_Layout_Source {
+		{key = "operation.Thread_Record", file = file, declaration = "Thread_Record", size = size_of(op.Thread_Record), alignment = align_of(op.Thread_Record), what = "the start of the first page of the thread area of a thread"},
+		{key = "operation.Fault_Record", file = file, declaration = "Fault_Record", size = size_of(op.Fault_Record), alignment = align_of(op.Fault_Record), what = "one record of the fault ring"},
+	}
+	return rt.clone_slice(sources[:])
+}
+
+// byte_layout_storage_sources gives the layouts of the blocks of the data
+// disk and of the records inside them (docs/STORAGE.md, "3. The format on
+// the disk"), in the order of a walk from the root block.
+byte_layout_storage_sources :: proc() -> []Byte_Layout_Source {
+	file :: BYTE_LAYOUT_STORE_FILE
+	sources := [17]Byte_Layout_Source {
+		{key = "store.Root", file = file, declaration = "Root", size = size_of(store.Root), alignment = align_of(store.Root), what = "the root block, at block 0 or block 1"},
+		{key = "store.Store_Table_Page", file = file, declaration = "Store_Table_Page", size = size_of(store.Store_Table_Page), alignment = align_of(store.Store_Table_Page), what = "one page of the store table"},
+		{key = "store.Store_Entry", file = file, declaration = "Store_Entry", size = size_of(store.Store_Entry), alignment = align_of(store.Store_Entry), what = "the cell of one store in a page of the store table"},
+		{key = "store.Pointer", file = file, declaration = "Pointer", size = size_of(store.Pointer), alignment = align_of(store.Pointer), what = "how a block names another block"},
+		{key = "store.Store_Block", file = file, declaration = "Store_Block", size = size_of(store.Store_Block), alignment = align_of(store.Store_Block), what = "the block of one store"},
+		{key = "store.Tree_Header", file = file, declaration = "Tree_Header", size = size_of(store.Tree_Header), alignment = align_of(store.Tree_Header), what = "the start of a node and of an object node"},
+		{key = "store.Entry", file = file, declaration = "Entry", size = size_of(store.Entry), alignment = align_of(store.Entry), what = "the record of a leaf after its name of 256 bytes"},
+		{key = "store.Object_Node", file = file, declaration = "Object_Node", size = size_of(store.Object_Node), alignment = align_of(store.Object_Node), what = "one node of the block tree of an object"},
+		{key = "store.Object_Child", file = file, declaration = "Object_Child", size = size_of(store.Object_Child), alignment = align_of(store.Object_Child), what = "one child of an object node"},
+		{key = "store.Version_Index", file = file, declaration = "Version_Index", size = size_of(store.Version_Index), alignment = align_of(store.Version_Index), what = "the block that names the version leaves of one object"},
+		{key = "store.Version_Leaf", file = file, declaration = "Version_Leaf", size = size_of(store.Version_Leaf), alignment = align_of(store.Version_Leaf), what = "one block of version entries of one object"},
+		{key = "store.Version_Entry", file = file, declaration = "Version_Entry", size = size_of(store.Version_Entry), alignment = align_of(store.Version_Entry), what = "one version of an object"},
+		{key = "store.Count_Page", file = file, declaration = "Count_Page", size = size_of(store.Count_Page), alignment = align_of(store.Count_Page), what = "a leaf of the count tree: the counts of names and the owners of 512 blocks"},
+		{key = "store.Count_Directory", file = file, declaration = "Count_Directory", size = size_of(store.Count_Directory), alignment = align_of(store.Count_Directory), what = "a directory of the count tree: 128 children"},
+		{key = "store.Count_Child", file = file, declaration = "Count_Child", size = size_of(store.Count_Child), alignment = align_of(store.Count_Child), what = "one child of a directory of the count tree"},
+		{key = "store.Release_List", file = file, declaration = "Release_List", size = size_of(store.Release_List), alignment = align_of(store.Release_List), what = "a list of the states of a release in the removal queue, which names the next list"},
+		{key = "store.Release_State", file = file, declaration = "Release_State", size = size_of(store.Release_State), alignment = align_of(store.Release_State), what = "one state of a release list"},
+	}
+	return rt.clone_slice(sources[:])
+}
+
+// byte_layout_sources gives every layout that a fence can name: the header
+// of a module file, the entry of its table directory, the record of each
+// table kind, in the order of the file, then the draw record, the output
+// ring, the kernel records, the fault ring and the data disk.
+byte_layout_sources :: proc() -> []Byte_Layout_Source {
+	file :: BYTE_LAYOUT_FORMAT_FILE
+	list := rt.arr_make(Byte_Layout_Source)
+	rt.arr_push(&list, Byte_Layout_Source{key = "module.Header", file = file, declaration = "Header", size = size_of(module.Header), alignment = align_of(module.Header), what = "the start of the file"})
+	rt.arr_push(&list, Byte_Layout_Source{key = "module.Table_Entry", file = file, declaration = "Table_Entry", size = size_of(module.Table_Entry), alignment = align_of(module.Table_Entry), what = "one entry of the table directory"})
+	tables := byte_layout_table_sources()
+	for source in tables {
+		if source.size > 0 {
+			rt.arr_push(&list, source)
+		}
+	}
+	rt.arr_push_slice(&list, byte_layout_draw_record_sources())
+	rt.arr_push_slice(&list, byte_layout_output_ring_sources())
+	rt.arr_push_slice(&list, byte_layout_kernel_sources())
+	rt.arr_push_slice(&list, byte_layout_fault_ring_sources())
+	rt.arr_push_slice(&list, byte_layout_storage_sources())
+	return rt.arr_slice(&list)
+}
+
+// byte_layout_output_ring_sources gives the layouts of the shared memory of
+// an output ring (src/md/features/module_outputs.md, "The ring and its
+// records"): the word at the start of each compartment, and the end words
+// of the head page.
+byte_layout_output_ring_sources :: proc() -> []Byte_Layout_Source {
+	file :: BYTE_LAYOUT_OUTPUT_FILE
+	sources := [4]Byte_Layout_Source {
+		{key = "output.Compartment_Word", file = file, declaration = "Compartment_Word", size = size_of(output.Compartment_Word), alignment = align_of(output.Compartment_Word), what = "the start of each compartment of an output ring"},
+		{key = "output.End_Words", file = file, declaration = "End_Words", size = size_of(output.End_Words), alignment = align_of(output.End_Words), what = "the end words in the end page of a wiring"},
+		{key = "output.Wiring_List_Head", file = BYTE_LAYOUT_WIRING_LIST_FILE, declaration = "Wiring_List_Head", size = size_of(output.Wiring_List_Head), alignment = align_of(output.Wiring_List_Head), what = "the head of a wiring list"},
+		{key = "output.Wiring", file = BYTE_LAYOUT_WIRING_LIST_FILE, declaration = "Wiring", size = size_of(output.Wiring), alignment = align_of(output.Wiring), what = "one row of a wiring list"},
+	}
+	return rt.clone_slice(sources[:])
+}
+
+// byte_layout_source_size gives the bytes of one record or word of a source.
+byte_layout_source_size :: proc(source: Byte_Layout_Source) -> int {
+	if source.word_size > 0 {
+		return source.word_size
+	}
+	return source.size
+}
+
+// byte_layout_comment gives the Markdown of the comment of a field: the
+// lines before it, then the comment at the end of its line.
+byte_layout_comment :: proc(before, line: string) -> string {
+	above, after := build.markdown_of(before), build.markdown_of(line)
+	if above == "" {
+		return after
+	}
+	if after == "" {
+		return above
+	}
+	return foundation.join(above, "\n", after)
+}
+
+// byte_layout_declarations_read reads the top-level constant declarations
+// of a source file with the Formula parser: the fields of each struct, with
+// their type as the source writes it and their comment, and the comment of
+// each other constant.
+byte_layout_declarations_read :: proc(path: string) -> (declarations: collections.Hash_Map(string, Byte_Layout_Declaration), problem: string) {
+	declarations = rt.map_str_make(Byte_Layout_Declaration)
+	source, read_ok := foundation.read_text_file(path)
+	if !read_ok {
+		return declarations, foundation.join("cannot read ", path)
+	}
+	parsed := rt.fm_parse_file(source)
+	for decl in parsed.decls {
+		if decl.name == "" || decl.kind == .Variable {
+			continue
+		}
+		found := Byte_Layout_Declaration{
+			comment = byte_layout_comment(decl.doc_comment, site_decl_trailing_comment(source, decl.end_offset)),
+		}
+		if decl.kind == .Struct {
+			found.is_struct = true
+			found.is_packed = decl.is_packed
+			found.raw_fields = decl.fields
+			fields := rt.arr_make(Byte_Layout_Source_Field)
+			for field in decl.fields {
+				comment := byte_layout_comment(field.doc_comment, field.line_comment)
+				rt.arr_push(&fields, Byte_Layout_Source_Field{
+					name      = field.name,
+					type_text = field.type_text,
+					comment   = comment,
+				})
+			}
+			found.fields = rt.arr_slice(&fields)
+		}
+		rt.map_str_set(&declarations, decl.name, found)
+	}
+	return declarations, ""
+}
+
+// byte_layout_make gives the layout of one source: the offset and the size
+// of each field computed from the parsed contract types and cross-checked
+// against the compiler size, its type and its comment from the declaration
+// of the source, and a row of padding for each run of bytes that no field uses.
+byte_layout_make :: proc(source: Byte_Layout_Source, declarations: ^collections.Hash_Map(string, Byte_Layout_Declaration), env: ^Site_Type_Env = nil) -> (layout: Byte_Layout, problem: string) {
+	if source.size <= 0 {
+		return Byte_Layout{}, foundation.join("the byte layout ", source.key, " has no type information")
+	}
+	declaration, found := rt.map_str_get(declarations, source.declaration)
+	if !found {
+		return Byte_Layout{}, foundation.join(source.file, ": no declaration ", source.declaration, " for the byte layout ", source.key)
+	}
+	layout = Byte_Layout{key = source.key, what = source.what, size = byte_layout_source_size(source)}
+	fields := rt.arr_make(Site_Type_Field)
+	comments := rt.map_str_make(string)
+	if source.word_size > 0 {
+		if source.size != source.word_size {
+			return Byte_Layout{}, foundation.join("the byte layout ", source.key, " is a word of ", rt.fmt_int(source.word_size), " bytes, and its type ", source.word_type_text, " has ", rt.fmt_int(source.size), " bytes")
+		}
+		rt.arr_push(&fields, Site_Type_Field{name = "word", type_text = source.word_type_text, offset = 0, size = source.word_size})
+		rt.map_str_set(&comments, "word", declaration.comment)
+	} else {
+		if !declaration.is_struct {
+			return Byte_Layout{}, foundation.join("the byte layout ", source.key, " names ", source.declaration, ", which is not a struct")
+		}
+		local_env: Site_Type_Env
+		active_env := env
+		if active_env == nil {
+			local_env = site_type_env_make()
+			active_env = &local_env
+		}
+		folder := source.file
+		if slash := rt.str_last_index_byte(folder, '/'); slash >= 0 {
+			folder = folder[:slash]
+		}
+		pkg, _ := site_type_env_load_folder(active_env, folder)
+		computed, computed_size, _, ok := site_compute_struct_layout(active_env, pkg, declaration.raw_fields, declaration.is_packed, nil, false, 0)
+		if !ok {
+			return Byte_Layout{}, foundation.join(source.file, ": cannot compute field layout for ", source.declaration)
+		}
+		if computed_size != source.size {
+			return Byte_Layout{}, foundation.join(source.file, ": the struct ", source.declaration, " has ", rt.fmt_int(computed_size), " bytes in the parser layout and ", rt.fmt_int(source.size), " bytes in the compiler")
+		}
+		for f, index in computed {
+			rt.arr_push(&fields, f)
+			if index < len(declaration.fields) {
+				rt.map_str_set(&comments, f.name, declaration.fields[index].comment)
+			}
+		}
+	}
+	rows, _ := site_type_layout(rt.arr_slice(&fields), layout.size)
+	list := rt.arr_make(Byte_Layout_Field)
+	for row in rows {
+		field := Byte_Layout_Field{
+			name       = row.name,
+			type_text  = row.type_text,
+			offset     = row.offset,
+			size       = row.size,
+			is_padding = row.is_padding,
+		}
+		if !row.is_padding {
+			comment, _ := rt.map_str_get(&comments, row.name)
+			field.comment = comment
+		}
+		rt.arr_push(&list, field)
+	}
+	layout.fields = rt.arr_slice(&list)
+	return layout, ""
+}
+
+// byte_layouts_read gives every layout of byte_layout_sources by its key,
+// or prints each fault and gives false.
+byte_layouts_read :: proc() -> (layouts: collections.Hash_Map(string, Byte_Layout), ok: bool) {
+	layouts = rt.map_str_make(Byte_Layout)
+	files := rt.map_str_make(collections.Hash_Map(string, Byte_Layout_Declaration))
+	env := site_type_env_make()
+	ok = true
+	for source in byte_layout_sources() {
+		declarations, read := rt.map_str_get(&files, source.file)
+		if !read {
+			problem: string
+			declarations, problem = byte_layout_declarations_read(source.file)
+			if problem != "" {
+				rt.err_str(foundation.join("modustool: byte layouts: ", problem, "\n"))
+				return layouts, false
+			}
+			rt.map_str_set(&files, source.file, declarations)
+		}
+		layout, problem := byte_layout_make(source, &declarations, &env)
+		if problem != "" {
+			rt.err_str(foundation.join("modustool: byte layouts: ", problem, "\n"))
+			ok = false
+			continue
+		}
+		rt.map_str_set(&layouts, source.key, layout)
+	}
+	return layouts, ok
+}
+
+// byte_layout_row_count gives the rows of 8 bytes of a record of a size.
+byte_layout_row_count :: proc(size: int) -> int {
+	return (size + BYTE_LAYOUT_ROW_BYTES - 1) / BYTE_LAYOUT_ROW_BYTES
+}
+
+// byte_layout_pieces gives the rectangles of a layout. A field that starts
+// at a row and covers two rows or more is one rectangle of whole rows; any
+// other field has one rectangle for each row that it crosses. A rectangle
+// of more than BYTE_LAYOUT_FOLD_ROWS rows is folded, and the rectangles
+// after it move up by the rows that it hides.
+byte_layout_pieces :: proc(layout: Byte_Layout) -> []Byte_Layout_Piece {
+	pieces := rt.arr_make(Byte_Layout_Piece)
+	hidden_rows := 0
+	for field, index in layout.fields {
+		start := field.offset
+		end := field.offset + field.size
+		first := true
+		for start < end {
+			piece := Byte_Layout_Piece{
+				field  = index,
+				row    = start / BYTE_LAYOUT_ROW_BYTES,
+				column = start % BYTE_LAYOUT_ROW_BYTES,
+				rows   = 1,
+				first  = first,
+			}
+			if piece.column == 0 && end - start >= 2 * BYTE_LAYOUT_ROW_BYTES {
+				piece.span = BYTE_LAYOUT_ROW_BYTES
+				piece.rows = (end - start) / BYTE_LAYOUT_ROW_BYTES
+			} else {
+				piece.span = min(BYTE_LAYOUT_ROW_BYTES - piece.column, end - start)
+			}
+			piece.grid_row = piece.row - hidden_rows
+			piece.grid_rows = piece.rows
+			if piece.rows > BYTE_LAYOUT_FOLD_ROWS {
+				piece.folded = true
+				piece.grid_rows = BYTE_LAYOUT_FOLDED_ROWS
+				hidden_rows += piece.rows - BYTE_LAYOUT_FOLDED_ROWS
+			}
+			rt.arr_push(&pieces, piece)
+			start += piece.span * piece.rows
+			first = false
+		}
+	}
+	return rt.arr_slice(&pieces)
+}
+
+// byte_layout_grid_row_offsets gives the offset of each row of the grid of
+// a layout: each row of 8 bytes, but the rows inside a folded rectangle,
+// which shows only its first row and its last row.
+byte_layout_grid_row_offsets :: proc(layout: Byte_Layout) -> []int {
+	row_count := byte_layout_row_count(layout.size)
+	hidden := rt.alloc_slice(bool, row_count)
+	for piece in byte_layout_pieces(layout) {
+		if piece.folded {
+			for row in piece.row + 1 ..< piece.row + piece.rows - 1 {
+				hidden[row] = true
+			}
+		}
+	}
+	offsets := rt.arr_make(int)
+	for row in 0 ..< row_count {
+		if !hidden[row] {
+			rt.arr_push(&offsets, row * BYTE_LAYOUT_ROW_BYTES)
+		}
+	}
+	return rt.arr_slice(&offsets)
+}
+
+// byte_layout_of_type gives the layout of a source from its struct definition
+// and compiler size, with no comment: the rows of its grid are known for CSS
+// rule generation.
+byte_layout_of_type :: proc(source: Byte_Layout_Source, env: ^Site_Type_Env = nil) -> Byte_Layout {
+	layout := Byte_Layout{key = source.key, size = byte_layout_source_size(source)}
+	fields := rt.arr_make(Site_Type_Field)
+	if source.word_size > 0 || source.file == "" {
+		rt.arr_push(&fields, Site_Type_Field{name = "word", offset = 0, size = layout.size})
+	} else {
+		local_env: Site_Type_Env
+		active_env := env
+		if active_env == nil {
+			local_env = site_type_env_make()
+			active_env = &local_env
+		}
+		folder := source.file
+		if slash := rt.str_last_index_byte(folder, '/'); slash >= 0 {
+			folder = folder[:slash]
+		}
+		pkg, loaded := site_type_env_load_folder(active_env, folder)
+		added := false
+		if loaded && pkg != nil {
+			if parsed, found := rt.map_str_get(&pkg.decls, source.declaration); found && parsed.decl.kind == .Struct {
+				computed, _, _, ok := site_compute_struct_layout(active_env, pkg, parsed.decl.fields, parsed.decl.is_packed, nil, false, 0)
+				if ok {
+					rt.arr_push_slice(&fields, computed)
+					added = true
+				}
+			}
+		}
+		if !added {
+			rt.arr_push(&fields, Site_Type_Field{name = "word", offset = 0, size = layout.size})
+		}
+	}
+	rows, _ := site_type_layout(rt.arr_slice(&fields), layout.size)
+	list := rt.arr_make(Byte_Layout_Field)
+	for row in rows {
+		rt.arr_push(&list, Byte_Layout_Field{name = row.name, offset = row.offset, size = row.size, is_padding = row.is_padding})
+	}
+	layout.fields = rt.arr_slice(&list)
+	return layout
+}
+
+// byte_layout_pad_left gives a text with spaces before it, to a width.
+byte_layout_pad_left :: proc(text: string, width: int) -> string {
+	if len(text) >= width {
+		return text
+	}
+	spaces := rt.str_repeat(" ", width - len(text))
+	return foundation.join(spaces, text)
+}
+
+// byte_layout_pad_right gives a text with spaces after it, to a width.
+byte_layout_pad_right :: proc(text: string, width: int) -> string {
+	if len(text) >= width {
+		return text
+	}
+	spaces := rt.str_repeat(" ", width - len(text))
+	return foundation.join(text, spaces)
+}
+
+// byte_layout_text_line writes one line of the text form: the offset and
+// the size at the right of their columns, the name at the left of its
+// column, then the type, and no space at the end.
+byte_layout_text_line :: proc(b: ^strings.String_Builder, offset, size, name, type_text: string, name_width: int) {
+	text := foundation.join(byte_layout_pad_left(offset, 6), "  ", byte_layout_pad_left(size, 4), "  ", byte_layout_pad_right(name, name_width), "  ", type_text)
+	rt.sb_write(b, rt.str_trim_right(text, " "))
+	rt.sb_write_byte(b, '\n')
+}
+
+// byte_layout_text gives the text form of a layout, for a reader of the
+// raw Markdown: a line that names it, then one line for each field with
+// its offset, its size, its name and its type. A list, not a grid of
+// characters: a field of one byte would have a column too narrow for its
+// name. Each line ends with a line feed; no line ends with a space.
+byte_layout_text :: proc(layout: Byte_Layout) -> string {
+	name_width := len("field")
+	for field in layout.fields {
+		name_width = max(name_width, len(field.name))
+	}
+	b := rt.sb_make()
+	rt.sb_write(&b, layout.key)
+	rt.sb_write(&b, ", ")
+	rt.sb_write(&b, site_type_size_text(layout.size))
+	rt.sb_write(&b, ": ")
+	rt.sb_write(&b, layout.what)
+	rt.sb_write_byte(&b, '\n')
+	byte_layout_text_line(&b, "offset", "size", "field", "type", name_width)
+	for field in layout.fields {
+		byte_layout_text_line(&b, rt.fmt_int(field.offset), rt.fmt_int(field.size), field.name, field.type_text, name_width)
+	}
+	return rt.sb_str(&b)
+}
+
+// byte_layouts_text gives the body of a fence: the text form of each
+// layout, an empty line between two.
+byte_layouts_text :: proc(layouts: []Byte_Layout) -> string {
+	parts := rt.arr_make(string)
+	for layout in layouts {
+		rt.arr_push(&parts, byte_layout_text(layout))
+	}
+	return rt.str_join(rt.arr_slice(&parts), "\n")
+}
+
+// byte_layout_fence_keys gives the names of the layouts of an opening line
+// of a fence, or false when the fence is not a fence of layouts.
+byte_layout_fence_keys :: proc(language: string) -> (keys: []string, is_layout: bool) {
+	words := rt.str_fields(language)
+	if len(words) == 0 || words[0] != BYTE_LAYOUT_FENCE_LANGUAGE {
+		return nil, false
+	}
+	return words[1:], true
+}
+
+// byte_layouts_of_keys gives the layouts that a fence names, and a fault
+// for a fence that names none or a name that is not a layout.
+byte_layouts_of_keys :: proc(keys: []string, layouts: ^collections.Hash_Map(string, Byte_Layout)) -> (found: []Byte_Layout, problem: string) {
+	if len(keys) == 0 {
+		return nil, foundation.join("a fence ", BYTE_LAYOUT_FENCE_LANGUAGE, " names no layout; the layouts are ", byte_layout_key_list())
+	}
+	list := rt.arr_make(Byte_Layout)
+	for key in keys {
+		layout, is_layout := rt.map_str_get(layouts, key)
+		if !is_layout {
+			return nil, foundation.join("a fence ", BYTE_LAYOUT_FENCE_LANGUAGE, " names ", key, ", which is not a layout; the layouts are ", byte_layout_key_list())
+		}
+		rt.arr_push(&list, layout)
+	}
+	return rt.arr_slice(&list), ""
+}
+
+// byte_layout_key_list gives the names of the layouts, in their order.
+byte_layout_key_list :: proc() -> string {
+	keys := rt.arr_make(string)
+	for source in byte_layout_sources() {
+		rt.arr_push(&keys, source.key)
+	}
+	return rt.str_join(rt.arr_slice(&keys), ", ")
+}
+
+// byte_layout_document_rewrite gives a Markdown text with the body of each
+// fence of layouts made again from the code, and the faults of its fences.
+// A fence of layouts starts at the start of its line, so that its body is
+// the text with no indentation.
+byte_layout_document_rewrite :: proc(content, path: string, layouts: ^collections.Hash_Map(string, Byte_Layout)) -> (rewritten: string, fences: int, problems: []string) {
+	lines := foundation.lines_of_text(content)
+	list := rt.arr_make(string)
+	found_problems := rt.arr_make(string)
+	index := 0
+	for index < len(lines) {
+		line := lines[index]
+		trimmed := rt.str_trim_left(line, " ")
+		keys, is_layout := byte_layout_fence_keys(rt.str_has_prefix(trimmed, "```") ? trimmed[3:] : "")
+		if !is_layout {
+			rt.arr_push(&list, line)
+			index += 1
+			continue
+		}
+		if trimmed != line {
+			rt.arr_push(&found_problems, foundation.join(path, ", line ", rt.fmt_int(index + 1), ": a fence ", BYTE_LAYOUT_FENCE_LANGUAGE, " starts at the start of its line"))
+		}
+		end := index + 1
+		for end < len(lines) && rt.str_trim_space(lines[end]) != "```" {
+			end += 1
+		}
+		if end >= len(lines) {
+			rt.arr_push(&found_problems, foundation.join(path, ", line ", rt.fmt_int(index + 1), ": a fence ", BYTE_LAYOUT_FENCE_LANGUAGE, " has no end"))
+			rt.arr_push_slice(&list, lines[index:])
+			break
+		}
+		fences += 1
+		found, problem := byte_layouts_of_keys(keys, layouts)
+		if problem != "" {
+			rt.arr_push(&found_problems, foundation.join(path, ", line ", rt.fmt_int(index + 1), ": ", problem))
+			rt.arr_push_slice(&list, lines[index:end + 1])
+		} else {
+			rt.arr_push(&list, line)
+			body := rt.str_trim_suffix(byte_layouts_text(found), "\n")
+			body_lines := rt.str_split(body, "\n")
+			rt.arr_push_slice(&list, body_lines)
+			rt.arr_push(&list, lines[end])
+		}
+		index = end + 1
+	}
+	joined := rt.str_join(rt.arr_slice(&list), "\n")
+	return joined, fences, rt.arr_slice(&found_problems)
+}
+
+// byte_layout_documents_rewrite rewrites the fences of each Markdown file
+// of the guides. With write, it writes each file whose text changes; else
+// each such file is a fault.
+byte_layout_documents_rewrite :: proc(write: bool) -> bool {
+	layouts, layouts_ok := byte_layouts_read()
+	if !layouts_ok {
+		return false
+	}
+	layout_count := len(byte_layout_sources())
+	paths, paths_ok := foundation.files_with_suffix(BYTE_LAYOUT_DOCUMENT_FOLDER, ".md")
+	if !paths_ok {
+		rt.err_str(foundation.join("modustool: byte layouts: cannot list ", BYTE_LAYOUT_DOCUMENT_FOLDER, "\n"))
+		return false
+	}
+	problems := rt.arr_make(string)
+	fences, written := 0, 0
+	for path in paths {
+		content, read_ok := foundation.read_text_file(path)
+		if !read_ok {
+			rt.arr_push(&problems, foundation.join("cannot read ", path))
+			continue
+		}
+		rewritten, count, found := byte_layout_document_rewrite(content, path, &layouts)
+		fences += count
+		rt.arr_push_slice(&problems, found)
+		if rewritten == content {
+			continue
+		}
+		if !write {
+			rt.arr_push(&problems, foundation.join(path, ": a fence ", BYTE_LAYOUT_FENCE_LANGUAGE, " does not hold the text that the code gives: run `modustool byte-layouts write`"))
+			continue
+		}
+		if !rt.write_text(path, rewritten) {
+			rt.arr_push(&problems, foundation.join("cannot write ", path))
+			continue
+		}
+		written += 1
+		rt.out_str(foundation.join("modustool: byte layouts: wrote the fences of ", path, "\n"))
+	}
+	problems_slice := rt.arr_slice(&problems)
+	if len(problems_slice) > 0 {
+		checks.problems_print(problems_slice)
+		rt.err_str(foundation.join("modustool: test failed: the byte layouts of the guides have ", rt.fmt_int(len(problems_slice)), " problems\n"))
+		return false
+	}
+	if write {
+		rt.out_str(foundation.join("modustool: byte layouts: ", rt.fmt_int(layout_count), " layouts, ", rt.fmt_int(fences), " fences, ", rt.fmt_int(written), " files written\n"))
+		return true
+	}
+	foundation.test_passed_print(rt.fmt_int(layout_count), " byte layouts; the ", rt.fmt_int(fences), " fences ", BYTE_LAYOUT_FENCE_LANGUAGE, " of the guides hold the text that the code gives")
+	return true
+}
+
+// byte_layouts_check is the check of `modustool check`: each fence of
+// layouts of the guides holds the text that the code gives.
+byte_layouts_check :: proc() -> bool {
+	return byte_layout_documents_rewrite(false)
+}
+
+run_byte_layouts :: proc(args: []string) -> int {
+	usage_text :: "modustool byte-layouts write | check"
+	if len(args) == 1 && args[0] == "write" {
+		return byte_layout_documents_rewrite(true) ? 0 : foundation.EXIT_FAILURE
+	}
+	if len(args) == 1 && args[0] == "check" {
+		return byte_layouts_check() ? 0 : foundation.EXIT_FAILURE
+	}
+	if len(args) > 0 {
+		rt.err_str(foundation.join("modustool: byte-layouts has no command ", args[0], "\n"))
+	}
+	rt.err_str(usage_text + "\n")
+	return foundation.EXIT_USAGE
+}
+
+// byte_layout_name_html writes a name with a place to break after each
+// "_", so that a long name wraps at a word in a narrow rectangle.
+byte_layout_name_html :: proc(b: ^strings.String_Builder, name: string) {
+	parts := rt.str_split(name, "_")
+	for part, index in parts {
+		if index > 0 {
+			rt.sb_write(b, "_<wbr>")
+		}
+		foundation.html_escape(b, part)
+	}
+}
+
+// byte_layout_title gives the title of a rectangle: what a pointer that
+// rests on it shows.
+byte_layout_title :: proc(site: ^Site, field: Byte_Layout_Field) -> string {
+	if field.is_padding {
+		return foundation.join("padding: offset ", rt.fmt_int(field.offset), ", ", site_type_size_text(field.size), " that no field uses")
+	}
+	title := foundation.join(field.name, ": ", field.type_text, ", offset ", rt.fmt_int(field.offset), ", ", site_type_size_text(field.size))
+	if field.comment == "" {
+		return title
+	}
+	comment := site_source_comment_plain(site, field.comment)
+	if comment == "" {
+		return title
+	}
+	return foundation.join(title, ". ", comment)
+}
+
+// byte_layout_html writes the diagram of one layout: a figure with its
+// caption, then a grid of 9 columns (the offsets, then the 8 bytes of a
+// row) in a box that scrolls sideways on a narrow screen. Each rectangle is
+// placed by classes: a page holds no style attribute.
+byte_layout_html :: proc(site: ^Site, b: ^strings.String_Builder, id: string, layout: Byte_Layout) {
+	rt.sb_write(b, "<figure class=\"byte-layout\" id=\"")
+	rt.sb_write(b, id)
+	rt.sb_write(b, "\">\n<figcaption>")
+	if _, is_type := site_type_index(site, layout.key); is_type {
+		site_type_reference(site, b, layout.key, layout.key, false)
+	} else {
+		rt.sb_write(b, "<code>")
+		foundation.html_escape(b, layout.key)
+		rt.sb_write(b, "</code>")
+	}
+	rt.sb_write(b, ", ")
+	foundation.html_escape(b, site_type_size_text(layout.size))
+	rt.sb_write(b, ": ")
+	foundation.html_escape(b, layout.what)
+	rt.sb_write(b, "</figcaption>\n<div class=\"byte-layout-box\" role=\"region\" tabindex=\"0\" aria-label=\"The bytes of ")
+	foundation.html_escape(b, layout.key)
+	rt.sb_write(b, "\"><div class=\"byte-layout-grid\">\n")
+	// The rulers: the byte of the row, then its bits.
+	rt.sb_write(b, "<span class=\"byte-ruler byte-ruler-corner\">byte</span>")
+	for column in 0 ..< BYTE_LAYOUT_ROW_BYTES {
+		rt.sb_write(b, "<span class=\"byte-ruler byte-column-")
+		rt.sb_write_int(b, column + 1)
+		rt.sb_write(b, "\">")
+		rt.sb_write_int(b, column)
+		rt.sb_write(b, "</span>")
+	}
+	rt.sb_write(b, "\n<span class=\"byte-ruler byte-ruler-bits byte-ruler-corner\">bit</span>")
+	for column in 0 ..< BYTE_LAYOUT_ROW_BYTES {
+		rt.sb_write(b, "<span class=\"byte-ruler byte-ruler-bits byte-column-")
+		rt.sb_write_int(b, column + 1)
+		rt.sb_write(b, "\">")
+		rt.sb_write_int(b, column * 8)
+		rt.sb_write(b, "–")
+		rt.sb_write_int(b, column * 8 + 7)
+		rt.sb_write(b, "</span>")
+	}
+	rt.sb_write_byte(b, '\n')
+	for offset, grid_row in byte_layout_grid_row_offsets(layout) {
+		rt.sb_write(b, "<span class=\"byte-offset byte-row-")
+		rt.sb_write_int(b, grid_row + 1)
+		rt.sb_write(b, "\">")
+		rt.sb_write_int(b, offset)
+		rt.sb_write(b, "</span>\n")
+	}
+	for piece in byte_layout_pieces(layout) {
+		field := layout.fields[piece.field]
+		class := "byte-cell"
+		if field.is_padding {
+			class = "byte-cell byte-cell-padding"
+		} else if !piece.first {
+			class = "byte-cell byte-cell-continued"
+		}
+		if piece.folded {
+			class = foundation.join(class, " byte-cell-folded")
+		}
+		rt.sb_write(b, "<div class=\"")
+		rt.sb_write(b, class)
+		rt.sb_write(b, " byte-column-")
+		rt.sb_write_int(b, piece.column + 1)
+		rt.sb_write(b, " byte-span-")
+		rt.sb_write_int(b, piece.span)
+		rt.sb_write(b, " byte-row-")
+		rt.sb_write_int(b, piece.grid_row + 1)
+		rt.sb_write(b, " byte-rows-")
+		rt.sb_write_int(b, piece.grid_rows)
+		rt.sb_write(b, "\" title=\"")
+		foundation.html_escape(b, byte_layout_title(site, field))
+		rt.sb_write(b, "\"><code>")
+		byte_layout_name_html(b, field.name)
+		rt.sb_write(b, "</code><span class=\"byte-cell-size\">")
+		if piece.first && piece.folded {
+			foundation.html_escape(b, foundation.join(site_type_size_text(field.size), ", ", rt.fmt_int(piece.rows), " rows folded"))
+		} else if piece.first {
+			foundation.html_escape(b, site_type_size_text(field.size))
+		} else {
+			rt.sb_write(b, "continued")
+		}
+		rt.sb_write(b, "</span></div>\n")
+	}
+	rt.sb_write(b, "</div></div>\n</figure>\n")
+}
+
+// byte_layout_fence_write writes the diagrams of a fence of layouts of a
+// guide in the place of its block. A fence that names no layout, or whose
+// body is not the text that the code gives, is a fault that stops the
+// command; it is recorded in the second pass over the guides only, so that
+// it is printed once.
+byte_layout_fence_write :: proc(renderer: ^Site_Renderer, keys: []string, body: string, line: int) {
+	site := renderer.site
+	place := foundation.join(site_renderer_place(renderer), ", line ", rt.fmt_int(line))
+	found, problem := byte_layouts_of_keys(keys, &site.byte_layouts)
+	if problem == "" && body != byte_layouts_text(found) {
+		problem = foundation.join("the fence ", BYTE_LAYOUT_FENCE_LANGUAGE, " does not hold the text that the code gives: run `modustool byte-layouts write`")
+	}
+	if problem != "" && !site.document_headings_pending {
+		rt.arr_push(&site.byte_layout_problems, foundation.join(place, ": ", problem))
+	}
+	for layout in found {
+		id := site_unique_id(renderer, foundation.join("byte-layout-", foundation.text_slug(layout.key)))
+		byte_layout_html(site, &renderer.builder, id, layout)
+	}
+}
+
+// The rules of the diagrams that hold no number of rows. The lines are the
+// outline of each rectangle, 1 pixel in the gap of 1 pixel of the grid, so
+// two neighbours share one line at every zoom. The colors are the tokens of
+// the site: they follow its light and its dark form.
+BYTE_LAYOUT_RULES :: `
+.byte-layout { margin: 0 0 16px; }
+.byte-layout figcaption { padding: 0 0 8px; color: var(--text); }
+.byte-layout-box { overflow-x: auto; padding: 1px; }
+.byte-layout-box:focus-visible { outline: 2px solid var(--line); outline-offset: 2px; }
+.byte-layout-grid { display: grid; grid-template-columns: max-content repeat(8, minmax(6em, 1fr)); grid-template-rows: auto auto; grid-auto-rows: minmax(40px, auto); gap: 1px; font-family: var(--mono); font-size: 13px; line-height: 16px; }
+.byte-ruler { grid-row: 1; padding: 0 4px; color: var(--dim); font-size: 12px; text-align: center; font-variant-numeric: tabular-nums; }
+.byte-ruler-bits { grid-row: 2; padding-bottom: 4px; }
+.byte-ruler-corner { grid-column: 1; text-align: right; }
+.byte-offset { grid-column: 1; padding: 4px 8px 0 0; color: var(--dim); text-align: right; font-variant-numeric: tabular-nums; }
+.byte-cell { display: flex; flex-direction: column; justify-content: center; align-items: center; min-width: 0; padding: 4px 2px; background: var(--card-top); outline: 1px solid var(--dim); text-align: center; overflow-wrap: anywhere; cursor: help; }
+.byte-cell code { background: none; padding: 0; font-size: 13px; overflow-wrap: anywhere; }
+.byte-cell-size { color: var(--dim); font-size: 12px; }
+.byte-cell-continued code { color: var(--dim); }
+.byte-cell-padding { background: var(--background); color: var(--dim); }
+.byte-cell-padding code { color: var(--dim); }
+.byte-cell-folded { outline-style: dashed; }
+`
+
+// byte_layout_most_grid_rows gives the most rows of the grid of a layout of
+// the table of sources, folds counted.
+byte_layout_most_grid_rows :: proc() -> int {
+	most_rows := 1
+	env := site_type_env_make()
+	for source in byte_layout_sources() {
+		most_rows = max(most_rows, len(byte_layout_grid_row_offsets(byte_layout_of_type(source, &env))))
+	}
+	return most_rows
+}
+
+// byte_layout_rules gives the rules of the diagrams: the rules above, then
+// the place classes of a rectangle. The rows go up to the most rows of the
+// grid of a layout of today, from the same table of sources, so a larger
+// record gets its rules at the same build. The first column of the grid
+// holds the offsets, and the first two rows the rulers.
+byte_layout_rules :: proc() -> string {
+	most_rows := byte_layout_most_grid_rows()
+	b := rt.sb_make()
+	rt.sb_write(&b, BYTE_LAYOUT_RULES)
+	for column in 1 ..= BYTE_LAYOUT_ROW_BYTES {
+		rt.sb_write(&b, ".byte-column-")
+		rt.sb_write_int(&b, column)
+		rt.sb_write(&b, " { grid-column-start: ")
+		rt.sb_write_int(&b, column + 1)
+		rt.sb_write(&b, "; }\n")
+	}
+	for span in 1 ..= BYTE_LAYOUT_ROW_BYTES {
+		rt.sb_write(&b, ".byte-span-")
+		rt.sb_write_int(&b, span)
+		rt.sb_write(&b, " { grid-column-end: span ")
+		rt.sb_write_int(&b, span)
+		rt.sb_write(&b, "; }\n")
+	}
+	for row in 1 ..= most_rows {
+		rt.sb_write(&b, ".byte-row-")
+		rt.sb_write_int(&b, row)
+		rt.sb_write(&b, " { grid-row-start: ")
+		rt.sb_write_int(&b, row + 2)
+		rt.sb_write(&b, "; }\n")
+		rt.sb_write(&b, ".byte-rows-")
+		rt.sb_write_int(&b, row)
+		rt.sb_write(&b, " { grid-row-end: span ")
+		rt.sb_write_int(&b, row)
+		rt.sb_write(&b, "; }\n")
+	}
+	return rt.sb_str(&b)
+}

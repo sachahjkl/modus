@@ -1,0 +1,513 @@
+// The news on the site (docs/SITE.md, "The news"): the page of the news, the
+// newest entries on the home, the Atom feed news.xml, the film of an entry
+// that has one, and a link from each release to the entries that name it. The entries are the files of news/
+// (tools/modustool/site/checks/news.fm); the site adds no sentence to them.
+module site
+
+import "build"
+import "checks"
+import "formula:format"
+import "formula:strings"
+import "foundation"
+import "resources"
+import "rt"
+
+SITE_NEWS_FEED :: "news.xml"
+// The entries that the home shows.
+SITE_NEWS_HOME_COUNT :: 3
+// The folder of the site that holds the films of the news.
+SITE_FILM_FOLDER :: "films"
+// The type of a film of the site, for a browser and for a feed reader.
+SITE_FILM_TYPE :: "video/webm"
+// The codec of a film, as a browser reads it before it asks for the file:
+// AV1, the main profile (0), the level 5.0 (12, the first level that holds
+// a picture of 3840 by 2160, twice the reference screen of the system, and
+// of 2048 by 1536, twice a screen of 1024 by 768), the main
+// tier (M), 8 bits a channel. A browser that does not play it never asks
+// for the file.
+SITE_FILM_CODEC :: "av01.0.12M.08"
+// The attribute of the source of a film. Its value holds double quotes, so
+// single quotes are around it.
+SITE_FILM_SOURCE_TYPE :: "type='" + SITE_FILM_TYPE + "; codecs=\"" + SITE_FILM_CODEC + "\"'"
+
+// The class of the accent of a kind: the colored mark of its card.
+site_news_kind_classes := [checks.News_Kind]string {
+	.Shown    = "accent-process",
+	.Measured = "accent-memory",
+	.Decided  = "accent-kernel",
+	.Fixed    = "accent-machine",
+}
+
+// One entry as the site shows it.
+Site_News :: struct {
+	entry:          checks.News_Entry,
+	anchor:         string, // Its id on the page of the news.
+	body:           string, // The HTML of its text, rendered once for the page and the feed.
+	picture:        string, // Its path in the site, or "".
+	picture_width:  int,
+	picture_height: int,
+	picture_alt:    string,
+	film:           string, // Its path in the site, or "". An entry with a film has a picture.
+	film_width:     int, // The width and the height of the pictures of the film, in pixels.
+	film_height:    int,
+	film_bytes:     int,
+}
+
+// site_news_anchor gives the id of an entry on the page of the news: from its file
+// name, which no other entry has.
+site_news_anchor :: proc(entry: checks.News_Entry) -> string {
+	return foundation.join("news-", foundation.text_slug(rt.str_trim_suffix(entry.file_name, ".md")))
+}
+
+// site_news_read reads and checks the entries, before any page is written.
+site_news_read :: proc(site: ^Site) -> bool {
+	problems := rt.arr_make(string)
+	entries := checks.news_read(checks.NEWS_FOLDER, &problems)
+	checks.news_files_problems(entries, site.changelog, &problems)
+	if problems.count > 0 {
+		checks.problems_print(rt.arr_slice(&problems))
+		rt.err_str("modustool: site: the news does not have its form; `modustool news check` says the same\n")
+		return false
+	}
+	news := rt.arr_make(Site_News)
+	for entry in entries {
+		item := Site_News{entry = entry, anchor = site_news_anchor(entry)}
+		if entry.picture != checks.NEWS_NONE {
+			data := foundation.read_file(entry.picture) or_return
+			item.picture_width, item.picture_height, _ = foundation.png_size(data)
+			item.picture = foundation.join(resources.SITE_PICTURE_FOLDER, "/", build.file_name_of_path(entry.picture))
+			rt.map_str_set(&site.copies, item.picture, entry.picture)
+			// The alt text: the caption of the picture in README.md, the
+			// description of the mark, or the title of the entry.
+			if caption, has_caption := rt.map_str_get(&site.readme.captions, entry.picture); has_caption && caption != "" {
+				item.picture_alt = caption
+			} else if rt.str_has_prefix(entry.picture, resources.LOGO_FOLDER + "/") {
+				item.picture_alt = site.readme.mark_description
+			} else {
+				item.picture_alt = entry.title
+			}
+		}
+		if checks.news_entry_has_film(entry) && item.picture != "" {
+			// The site copies the file as it is: it needs no encoder.
+			data := foundation.read_file(entry.film) or_return
+			film_width, film_height, sized := checks.film_document_picture_size(data)
+			if !sized {
+				rt.err_str(foundation.join("modustool: site: the film ", entry.film, " states no width and no height of its pictures\n"))
+				return false
+			}
+			item.film = foundation.join(SITE_FILM_FOLDER, "/", build.file_name_of_path(entry.film))
+			item.film_width, item.film_height, item.film_bytes = film_width, film_height, len(data)
+			rt.map_str_set(&site.copies, item.film, entry.film)
+		}
+		rt.arr_push(&news, item)
+	}
+	site.news = rt.arr_slice(&news)
+	return true
+}
+
+// site_news_lead gives the first sentence of the first paragraph of an
+// entry: its line on the home and its summary in the feed.
+site_news_lead :: proc(entry: checks.News_Entry) -> string {
+	paragraphs := site_paragraphs(foundation.lines_of_text(entry.text))
+	if len(paragraphs) == 0 {
+		return entry.title
+	}
+	return site_first_sentence(paragraphs[0])
+}
+
+// site_news_meta writes the line under the title of an entry: its kind, its
+// date, its release and its guide.
+site_news_meta :: proc(site: ^Site, b: ^strings.String_Builder, from_page: string, entry: checks.News_Entry, with_links: bool) {
+	rt.sb_write(b, "<p class=\"news-meta\"><span class=\"news-kind\">")
+	rt.sb_write(b, checks.news_kind_names[entry.kind])
+	rt.sb_write(b, "</span> <time datetime=\"")
+	rt.sb_write(b, entry.date)
+	rt.sb_write(b, "\">")
+	rt.sb_write(b, entry.date)
+	rt.sb_write(b, "</time>")
+	if !with_links {
+		rt.sb_write(b, "</p>\n")
+		return
+	}
+	if entry.release == checks.NEWS_NEXT_RELEASE {
+		rt.sb_write(b, " - in the next release")
+	} else {
+		rt.sb_write(b, " - <a href=\"")
+		rt.sb_write(b, site_page_link(site, from_page, site_section_page(.Releases)))
+		rt.sb_write_byte(b, '#')
+		rt.sb_write(b, site_release_id(entry.release))
+		rt.sb_write(b, "\">release ")
+		rt.sb_write(b, entry.release)
+		rt.sb_write(b, "</a>")
+	}
+	if entry.guide != checks.NEWS_NONE {
+		if page, is_page := rt.map_str_get(&site.documents, entry.guide); is_page {
+			title := entry.guide
+			for guide in rt.arr_slice(&site.guides) {
+				if guide.source == entry.guide {
+					title = guide.title
+				}
+			}
+			rt.sb_write(b, " - the guide <a href=\"")
+			rt.sb_write(b, site_page_link(site, from_page, page))
+			rt.sb_write(b, "\">")
+			foundation.html_escape(b, title)
+			rt.sb_write(b, "</a>")
+		}
+	}
+	rt.sb_write(b, "</p>\n")
+}
+
+// site_news_picture writes the picture of an entry, as a link to its file.
+site_news_picture :: proc(b: ^strings.String_Builder, from_page: string, item: Site_News, class: string) {
+	if item.picture == "" {
+		return
+	}
+	link := site_relative(from_page, item.picture)
+	rt.sb_write(b, "<figure class=\"")
+	rt.sb_write(b, class)
+	rt.sb_write(b, "\"><a href=\"")
+	rt.sb_write(b, link)
+	rt.sb_write(b, "\"><img src=\"")
+	rt.sb_write(b, link)
+	rt.sb_write(b, "\" width=\"")
+	rt.sb_write_int(b, item.picture_width)
+	rt.sb_write(b, "\" height=\"")
+	rt.sb_write_int(b, item.picture_height)
+	rt.sb_write(b, "\" loading=\"lazy\" decoding=\"async\" alt=\"")
+	site_plain(b, item.picture_alt)
+	rt.sb_write(b, "\"></a></figure>\n")
+}
+
+// site_film_size_text gives the size of a film for a reader, who chooses
+// with it whether to load the film on a slow link.
+site_film_size_text :: proc(bytes: int) -> string {
+	return foundation.join(rt.fmt_f64(f64(bytes) / (1024.0 * 1024.0), 1), " MiB")
+}
+
+// site_news_film writes the film of an entry on the page of the news. The
+// film plays only when the reader starts it, and a browser loads only its
+// head before that: the picture of the entry stands in its place. The
+// width and the height of the film keep its room on the page before any
+// byte of it came. The picture inside the element is for a browser with no
+// video element, and the caption links to the file for each reader.
+site_news_film :: proc(b: ^strings.String_Builder, from_page: string, item: Site_News) {
+	if item.film == "" {
+		return
+	}
+	film_link := site_relative(from_page, item.film)
+	picture_link := site_relative(from_page, item.picture)
+	rt.sb_write(b, "<figure class=\"news-film\"><video controls preload=\"metadata\" playsinline muted loop poster=\"")
+	rt.sb_write(b, picture_link)
+	rt.sb_write(b, "\" width=\"")
+	rt.sb_write_int(b, item.film_width)
+	rt.sb_write(b, "\" height=\"")
+	rt.sb_write_int(b, item.film_height)
+	rt.sb_write(b, "\"><source src=\"")
+	rt.sb_write(b, film_link)
+	rt.sb_write(b, "\" ")
+	rt.sb_write(b, SITE_FILM_SOURCE_TYPE)
+	rt.sb_write(b, "><a href=\"")
+	rt.sb_write(b, film_link)
+	rt.sb_write(b, "\"><img src=\"")
+	rt.sb_write(b, picture_link)
+	rt.sb_write(b, "\" width=\"")
+	rt.sb_write_int(b, item.picture_width)
+	rt.sb_write(b, "\" height=\"")
+	rt.sb_write_int(b, item.picture_height)
+	rt.sb_write(b, "\" loading=\"lazy\" decoding=\"async\" alt=\"")
+	site_plain(b, item.picture_alt)
+	rt.sb_write(b, "\"></a></video><figcaption>Film: <a href=\"")
+	rt.sb_write(b, film_link)
+	rt.sb_write(b, "\">")
+	rt.sb_write(b, build.file_name_of_path(item.film))
+	rt.sb_write(b, "</a>, WebM with AV1, ")
+	rt.sb_write(b, site_film_size_text(item.film_bytes))
+	rt.sb_write(b, ".</figcaption></figure>\n")
+}
+
+// site_news_film_card_picture writes the picture of an entry with a film
+// on a card of the home. A card is a third of the width of the page: a
+// film of the whole screen is not readable there, and three players on
+// the first page would each ask for a part of their file. So the card
+// shows the picture, with a mark that says in a word that the entry has a
+// film, and the picture links to the entry, where the film is.
+site_news_film_card_picture :: proc(b: ^strings.String_Builder, from_page: string, item: Site_News, entry_link: string) {
+	rt.sb_write(b, "<figure class=\"news-card-picture\"><a class=\"film-link\" href=\"")
+	rt.sb_write(b, entry_link)
+	rt.sb_write(b, "\"><img src=\"")
+	rt.sb_write(b, site_relative(from_page, item.picture))
+	rt.sb_write(b, "\" width=\"")
+	rt.sb_write_int(b, item.picture_width)
+	rt.sb_write(b, "\" height=\"")
+	rt.sb_write_int(b, item.picture_height)
+	rt.sb_write(b, "\" loading=\"lazy\" decoding=\"async\" alt=\"")
+	site_plain(b, item.picture_alt)
+	rt.sb_write(b, "\"><span class=\"film-mark\">film</span></a></figure>\n")
+}
+
+// site_news_add writes the page of the news: every entry, newest first.
+site_news_add :: proc(site: ^Site) {
+	if len(site.news) == 0 {
+		return
+	}
+	path := site_section_page(.News)
+	b := rt.sb_make()
+	rt.sb_write(&b, "<h1>News</h1>\n")
+	// The same entries as a feed: the subscribe menu names it, so the text
+	// does not.
+	site_subscribe_menu_html(&b, path, SITE_NEWS_FEED)
+	rt.sb_write(&b, "<p>What a reader can now see or use in ")
+	rt.sb_write(&b, SITE_SYSTEM_NAME)
+	rt.sb_write(&b, ", newest first: ")
+	rt.sb_write_int(&b, len(site.news))
+	rt.sb_write(&b, " entries. Each entry is one file of <code>")
+	rt.sb_write(&b, checks.NEWS_FOLDER)
+	rt.sb_write(&b, "/</code>, written in the step that made the thing, and never moved or merged. The technical list of the changes of each release is on the page <a href=\"")
+	rt.sb_write(&b, site_page_link(site, path, site_section_page(.Releases)))
+	rt.sb_write(&b, "\">Releases</a>.</p>\n<p>Each entry has a kind, which its color shows: <strong>Shown</strong>, a new thing runs in the system; <strong>Measured</strong>, a number about a thing that exists, with its conditions; <strong>Decided</strong>, a choice that a reader sees, as a name, a mark or a font; <strong>Fixed</strong>, a thing that failed now works. An entry links to its release and to the guide that explains the thing.</p>\n")
+	rt.sb_write(&b, "<p class=\"source\">The kinds: <span class=\"news-kind accent-process\">Shown</span> a reader can now see or use a new thing; <span class=\"news-kind accent-memory\">Measured</span> a number about a thing that exists, with its conditions; <span class=\"news-kind accent-kernel\">Decided</span> a choice of design that a reader sees; <span class=\"news-kind accent-machine\">Fixed</span> a thing that a reader saw fail now works.</p>\n")
+	// One renderer for the page: the ids of the page stay unique, and each
+	// term of the glossary links once.
+	renderer := site_renderer_make(site, path, checks.NEWS_FOLDER + "/" + checks.NEWS_FOLDER_GUIDE)
+	sources := rt.arr_make(string)
+	rt.arr_push(&sources, checks.NEWS_FOLDER + "/" + checks.NEWS_FOLDER_GUIDE)
+	// The anchors of the entries first: an id that the text makes cannot take one.
+	for item in site.news {
+		rt.map_str_set(&renderer.ids, item.anchor, true)
+	}
+	for &item in site.news {
+		entry := item.entry
+		renderer.source = foundation.join(checks.NEWS_FOLDER, "/", entry.file_name)
+		rt.sb_clear(&renderer.builder)
+		site_render_markdown(&renderer, entry.text, entry.text_line)
+		item.body = rt.str_clone(rt.sb_str(&renderer.builder))
+
+		rt.sb_write(&b, "<article class=\"card news-entry ")
+		rt.sb_write(&b, site_news_kind_classes[entry.kind])
+		rt.sb_write(&b, "\" id=\"")
+		rt.sb_write(&b, item.anchor)
+		rt.sb_write(&b, "\">\n<h2>")
+		foundation.html_escape(&b, entry.title)
+		rt.sb_write(&b, "</h2>\n")
+		site_news_meta(site, &b, path, entry, true)
+		// A picture stands beside the text. A film stands under it, over
+		// the width of the card: in the column of a picture it is too
+		// small to read.
+		switch {
+		case item.film != "":
+			rt.sb_write(&b, "<div class=\"news-body with-film\">\n<div class=\"prose\">\n")
+		case item.picture != "":
+			rt.sb_write(&b, "<div class=\"news-body with-picture\">\n<div class=\"prose\">\n")
+		case:
+			rt.sb_write(&b, "<div class=\"news-body\">\n<div class=\"prose\">\n")
+		}
+		rt.sb_write(&b, item.body)
+		rt.sb_write(&b, "</div>\n")
+		if item.film != "" {
+			site_news_film(&b, path, item)
+		} else {
+			site_news_picture(&b, path, item, "news-picture")
+		}
+		rt.sb_write(&b, "</div>\n<p class=\"source\">From <a href=\"")
+		rt.sb_write(&b, site_repository_file(site, renderer.source))
+		rt.sb_write(&b, "\"><code>")
+		rt.sb_write(&b, checks.NEWS_FOLDER)
+		rt.sb_write_byte(&b, '/')
+		rt.sb_write(&b, entry.file_name)
+		rt.sb_write(&b, "</code></a>.</p>\n</article>\n")
+	}
+	newest := site.news[0].entry
+	description := rt.fmt3("What a reader can now see or use in {}, newest first: {} dated reports, the newest on {}.", format.value(SITE_SYSTEM_NAME), format.value(len(site.news)), format.value(newest.date))
+	site_page_add(site, Site_Page{path = path, title = "News", description = site_description_cut(description), section = .News, crumbs = site_crumbs(.Home), body = rt.sb_str(&b), sources = rt.arr_slice(&sources)})
+}
+
+// site_news_home writes the newest entries on the home: the door to the
+// page of the news.
+site_news_home :: proc(site: ^Site, b: ^strings.String_Builder) {
+	if len(site.news) == 0 {
+		return
+	}
+	home := site_section_page(.Home)
+	news_link := site_page_link(site, home, site_section_page(.News))
+	rt.sb_write(b, "<section aria-labelledby=\"news\">\n<h2 id=\"news\">News</h2>\n<div class=\"news-cards\">\n")
+	for item in site.news[:min(len(site.news), SITE_NEWS_HOME_COUNT)] {
+		entry := item.entry
+		// A card with no picture says so: its text then starts right
+		// under its line of the kind, in the row of the pictures.
+		without_picture: string = item.picture == "" ? " news-card-without-picture" : ""
+		rt.sb_write(b, "<article class=\"card news-card ")
+		rt.sb_write(b, site_news_kind_classes[entry.kind])
+		rt.sb_write(b, without_picture)
+		rt.sb_write(b, "\">\n<h3><a href=\"")
+		rt.sb_write(b, news_link)
+		rt.sb_write_byte(b, '#')
+		rt.sb_write(b, item.anchor)
+		rt.sb_write(b, "\">")
+		foundation.html_escape(b, entry.title)
+		rt.sb_write(b, "</a></h3>\n")
+		site_news_meta(site, b, home, entry, false)
+		if item.film != "" {
+			site_news_film_card_picture(b, home, item, foundation.join(news_link, "#", item.anchor))
+		} else {
+			site_news_picture(b, home, item, "news-card-picture")
+		}
+		rt.sb_write(b, "<p>")
+		site_inline(b, site_news_lead(entry))
+		rt.sb_write(b, "</p>\n</article>\n")
+	}
+	rt.sb_write(b, "</div>\n<p><a href=\"")
+	rt.sb_write(b, news_link)
+	rt.sb_write(b, "\">Every news entry</a> - <a href=\"")
+	rt.sb_write(b, site_relative(home, SITE_NEWS_FEED))
+	rt.sb_write(b, "\">the feed</a></p>\n</section>\n")
+}
+
+// site_news_of_release writes, under a release on the page of the
+// releases, the entries that name it.
+site_news_of_release :: proc(site: ^Site, b: ^strings.String_Builder, from_page, release_number: string) {
+	count := 0
+	for item in site.news {
+		if item.entry.release != release_number {
+			continue
+		}
+		rt.sb_write(b, count == 0 ? "<p class=\"news-links\">News: " : ", ")
+		rt.sb_write(b, "<a href=\"")
+		rt.sb_write(b, site_page_link(site, from_page, site_section_page(.News)))
+		rt.sb_write_byte(b, '#')
+		rt.sb_write(b, item.anchor)
+		rt.sb_write(b, "\">")
+		foundation.html_escape(b, item.entry.title)
+		rt.sb_write(b, "</a>")
+		count += 1
+	}
+	if count > 0 {
+		rt.sb_write(b, "</p>\n")
+	}
+}
+
+// site_feed_address gives the address of a file of the site that is not a
+// page, for a file at the root of the site that another program reads (a
+// feed): absolute when the site has an address, else relative to the root.
+// A reader resolves a relative address against the address that it
+// fetched the file from.
+site_feed_address :: proc(site: ^Site, path: string) -> string {
+	if site.address == "" {
+		return path
+	}
+	return site_file_address(site.address, path)
+}
+
+// site_feed_page_address gives the address of a page (its file, with an
+// anchor or none) for a file at the root of the site that another program
+// reads (a feed, llms.txt): with a site address the absolute address of
+// its folder, else the link from the root, which names its index.html.
+site_feed_page_address :: proc(site: ^Site, target: string) -> string {
+	if site.address == "" {
+		return site_page_link(site, SITE_PAGE, target)
+	}
+	page_path, anchor := target, ""
+	if hash := rt.str_index_byte(target, '#'); hash >= 0 {
+		page_path, anchor = target[:hash], target[hash:]
+	}
+	return foundation.join(site_page_address(site.address, page_path), anchor)
+}
+
+// site_xml_escape writes a text for XML: the five characters of markup.
+site_xml_escape :: proc(b: ^strings.String_Builder, text: string) {
+	foundation.html_escape(b, text)
+}
+
+// site_news_feed gives the Atom feed of the news (RFC 4287). The id of
+// the feed and of each entry is the address of its file in the repository,
+// on master: an entry file is never moved, so its id never changes, also
+// when the site gets an address.
+site_news_feed :: proc(site: ^Site) -> string {
+	b := rt.sb_make()
+	rt.sb_write(&b, "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<feed xmlns=\"http://www.w3.org/2005/Atom\">\n")
+	rt.sb_write(&b, "<title>News of ")
+	rt.sb_write(&b, SITE_SYSTEM_NAME)
+	rt.sb_write(&b, "</title>\n<subtitle>What a reader can now see or use in ")
+	rt.sb_write(&b, SITE_SYSTEM_NAME)
+	rt.sb_write(&b, ", newest first.</subtitle>\n<id>")
+	rt.sb_write(&b, checks.REPOSITORY_ADDRESS)
+	rt.sb_write(&b, "/tree/master/")
+	rt.sb_write(&b, checks.NEWS_FOLDER)
+	rt.sb_write(&b, "</id>\n<updated>")
+	rt.sb_write(&b, site.news[0].entry.date)
+	rt.sb_write(&b, "T00:00:00Z</updated>\n")
+	site_feed_author(site, &b)
+	rt.sb_write(&b, "<link rel=\"alternate\" type=\"text/html\" href=\"")
+	site_xml_escape(&b, site_feed_page_address(site, site_section_page(.News)))
+	rt.sb_write(&b, "\"/>\n")
+	if site.address != "" {
+		rt.sb_write(&b, "<link rel=\"self\" type=\"application/atom+xml\" href=\"")
+		site_xml_escape(&b, site_feed_address(site, SITE_NEWS_FEED))
+		rt.sb_write(&b, "\"/>\n")
+	}
+	rt.sb_write(&b, "<icon>")
+	rt.sb_write(&b, site_feed_address(site, resources.SITE_PICTURE_FOLDER + "/" + resources.SITE_ICON_192))
+	rt.sb_write(&b, "</icon>\n")
+	for item in site.news {
+		entry := item.entry
+		rt.sb_write(&b, "<entry>\n<title>")
+		site_xml_escape(&b, entry.title)
+		rt.sb_write(&b, "</title>\n<id>")
+		rt.sb_write(&b, checks.REPOSITORY_ADDRESS)
+		rt.sb_write(&b, "/blob/master/")
+		rt.sb_write(&b, checks.NEWS_FOLDER)
+		rt.sb_write_byte(&b, '/')
+		rt.sb_write(&b, entry.file_name)
+		rt.sb_write(&b, "</id>\n<link rel=\"alternate\" type=\"text/html\" href=\"")
+		site_xml_escape(&b, site_feed_page_address(site, foundation.join(site_section_page(.News), "#", item.anchor)))
+		rt.sb_write(&b, "\"/>\n")
+		if item.film != "" {
+			// The film as a file that goes with the entry: a feed reader
+			// offers it, and knows its type and its size before it asks.
+			rt.sb_write(&b, "<link rel=\"enclosure\" type=\"" + SITE_FILM_TYPE + "\" href=\"")
+			site_xml_escape(&b, site_feed_address(site, item.film))
+			rt.sb_write(&b, "\" length=\"")
+			rt.sb_write_int(&b, item.film_bytes)
+			rt.sb_write(&b, "\"/>\n")
+		}
+		rt.sb_write(&b, "<published>")
+		rt.sb_write(&b, entry.date)
+		rt.sb_write(&b, "T00:00:00Z</published>\n<updated>")
+		rt.sb_write(&b, entry.date)
+		rt.sb_write(&b, "T00:00:00Z</updated>\n<category term=\"")
+		rt.sb_write(&b, checks.news_kind_names[entry.kind])
+		rt.sb_write(&b, "\"/>\n<summary>")
+		plain := rt.sb_make()
+		site_plain(&plain, site_news_lead(entry))
+		// The summary is text: site_plain escaped it for HTML, which is
+		// also an escape for XML.
+		rt.sb_write(&b, rt.sb_str(&plain))
+		rt.sb_write(&b, "</summary>\n<content type=\"html\">")
+		// The content is HTML in a text: its markup is escaped once more.
+		html := rt.sb_make()
+		rt.sb_write(&html, item.body)
+		if item.picture != "" {
+			rt.sb_write(&html, "<p><img src=\"")
+			rt.sb_write(&html, site_feed_address(site, item.picture))
+			rt.sb_write(&html, "\" width=\"")
+			rt.sb_write_int(&html, item.picture_width)
+			rt.sb_write(&html, "\" height=\"")
+			rt.sb_write_int(&html, item.picture_height)
+			rt.sb_write(&html, "\" alt=\"")
+			site_plain(&html, item.picture_alt)
+			rt.sb_write(&html, "\"></p>")
+		}
+		if item.film != "" {
+			// A link, not a video element: many feed readers remove one.
+			rt.sb_write(&html, "<p><a href=\"")
+			rt.sb_write(&html, site_feed_address(site, item.film))
+			rt.sb_write(&html, "\">Film</a> (WebM with AV1, ")
+			rt.sb_write(&html, site_film_size_text(item.film_bytes))
+			rt.sb_write(&html, ")</p>")
+		}
+		site_xml_escape(&b, rt.sb_str(&html))
+		rt.sb_write(&b, "</content>\n</entry>\n")
+	}
+	rt.sb_write(&b, "</feed>\n")
+	return rt.sb_str(&b)
+}

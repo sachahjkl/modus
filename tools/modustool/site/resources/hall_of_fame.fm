@@ -1,0 +1,188 @@
+// The portraits of the module hall_of_fame (src/md/features/hall_of_fame.md).
+// The pictures and their credits are resources of the repository; the
+// command "portraits" converts each picture to the pixels that the module
+// holds, so that a build decodes no PNG file. The credits file is the one
+// list of the portraits: the command, the page of the licenses of the site
+// and a host test read it.
+module resources
+
+import "formula:format"
+import "formula:image"
+import foundation "../foundation"
+import rt "../rt"
+
+HALL_OF_FAME_RESOURCE_FOLDER :: "resources/hall_of_fame"
+HALL_OF_FAME_CREDITS_FILE :: HALL_OF_FAME_RESOURCE_FOLDER + "/CREDITS.md"
+HALL_OF_FAME_MODULE_FOLDER :: foundation.DEMONSTRATION_MODULE_SOURCES + "hall_of_fame"
+HALL_OF_FAME_MODULE_FILE :: HALL_OF_FAME_MODULE_FOLDER + "/main.fm"
+HALL_OF_FAME_PORTRAIT_FOLDER :: HALL_OF_FAME_MODULE_FOLDER + "/portraits"
+// Each picture of the resources is a crop of this size.
+HALL_OF_FAME_SOURCE_WIDTH :: 480
+HALL_OF_FAME_SOURCE_HEIGHT :: 640
+// Each pixel of a portrait is the mean of a square of this side of the
+// source: a whole divisor, so that no pixel of the source counts twice.
+HALL_OF_FAME_REDUCTION :: 5
+// The size of a portrait in the process: PORTRAIT_WIDTH and
+// PORTRAIT_HEIGHT of src/modules/demonstrations/hall_of_fame/main.fm.
+HALL_OF_FAME_PORTRAIT_WIDTH :: HALL_OF_FAME_SOURCE_WIDTH / HALL_OF_FAME_REDUCTION
+HALL_OF_FAME_PORTRAIT_HEIGHT :: HALL_OF_FAME_SOURCE_HEIGHT / HALL_OF_FAME_REDUCTION
+#assert(HALL_OF_FAME_PORTRAIT_WIDTH * HALL_OF_FAME_REDUCTION == HALL_OF_FAME_SOURCE_WIDTH)
+#assert(HALL_OF_FAME_PORTRAIT_HEIGHT * HALL_OF_FAME_REDUCTION == HALL_OF_FAME_SOURCE_HEIGHT)
+
+// One row of the table of the credits file: a picture of the resources and
+// what its credit says.
+Hall_Of_Fame_Credit :: struct {
+	file:    string, // The picture in HALL_OF_FAME_RESOURCE_FOLDER: "linus_torvalds.png".
+	person:  string, // The name of the person in the picture.
+	source:  string, // Where the picture comes from, as the file writes it.
+	address: string, // The first address "https://..." of the source.
+	author:  string, // Who made the picture.
+	license: string, // The license of the picture, as the file writes it.
+}
+
+// hall_of_fame_credits_parse reads the rows of the table of the credits
+// file: each line that starts with "| `" is a row of five cells, the file
+// in backquotes, the person, the source, the author and the license. A row
+// with another count of cells, a file that is not a PNG name of lower case
+// letters, digits and "_", an empty cell or a source with no address is a
+// problem.
+hall_of_fame_credits_parse :: proc(content: string) -> (credits: []Hall_Of_Fame_Credit, problem: string) {
+	rows := rt.arr_make(Hall_Of_Fame_Credit)
+	for line, index in foundation.lines_of_text(content) {
+		if !rt.str_has_prefix(line, "| `") {
+			continue
+		}
+		inner := rt.str_trim_suffix(rt.str_trim_space(line[len("| "):]), " |")
+		cells := rt.str_split(inner, " | ")
+		if len(cells) != 5 {
+			return nil, rt.fmt3("{}: line {}: a row has {} cells, not 5", format.value(HALL_OF_FAME_CREDITS_FILE), format.value(index + 1), format.value(len(cells)))
+		}
+		for i in 0 ..< len(cells) {
+			cells[i] = rt.str_trim_space(cells[i])
+			if cells[i] == "" {
+				return nil, rt.fmt2("{}: line {}: a cell is empty", format.value(HALL_OF_FAME_CREDITS_FILE), format.value(index + 1))
+			}
+		}
+		credit := Hall_Of_Fame_Credit {
+			file    = rt.str_trim_suffix(rt.str_trim_prefix(cells[0], "`"), "`"),
+			person  = cells[1],
+			source  = cells[2],
+			author  = cells[3],
+			license = cells[4],
+		}
+		stem := rt.str_trim_suffix(credit.file, ".png")
+		if !rt.str_has_suffix(credit.file, ".png") || stem == "" || !hall_of_fame_name_valid(stem) {
+			return nil, rt.fmt3("{}: line {}: \"{}\" is not the name of a PNG file of lower case letters, digits and _", format.value(HALL_OF_FAME_CREDITS_FILE), format.value(index + 1), format.value(credit.file))
+		}
+		start := rt.str_index(credit.source, "https://")
+		if start < 0 {
+			return nil, rt.fmt2("{}: line {}: the source has no address https://", format.value(HALL_OF_FAME_CREDITS_FILE), format.value(index + 1))
+		}
+		credit.address = credit.source[start:]
+		// An address of Wikimedia Commons can hold parentheses, so only a
+		// space, a comma or a semicolon ends it.
+		if end := rt.str_index_any(credit.address, " ,;"); end > 0 {
+			credit.address = credit.address[:end]
+		}
+		rt.arr_push(&rows, credit)
+	}
+	if rows.count == 0 {
+		return nil, rt.fmt1("{}: the table has no row", format.value(HALL_OF_FAME_CREDITS_FILE))
+	}
+	return rt.arr_slice(&rows), ""
+}
+
+// hall_of_fame_name_valid says if a name has only lower case letters,
+// digits and "_": the name of a file of the module folder.
+hall_of_fame_name_valid :: proc(name: string) -> bool {
+	for character in transmute([]u8)name {
+		if !((character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') || character == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+// hall_of_fame_credits_read reads and parses the credits file.
+hall_of_fame_credits_read :: proc() -> (credits: []Hall_Of_Fame_Credit, problem: string) {
+	data, ok := rt.read_text(HALL_OF_FAME_CREDITS_FILE)
+	if !ok {
+		return nil, rt.fmt1("cannot read {}", format.value(HALL_OF_FAME_CREDITS_FILE))
+	}
+	return hall_of_fame_credits_parse(data)
+}
+
+// hall_of_fame_pixels_path gives the file of the pixels of a picture of the
+// resources, in the folder of the module.
+hall_of_fame_pixels_path :: proc(picture_file: string) -> string {
+	return foundation.join(HALL_OF_FAME_PORTRAIT_FOLDER, "/", rt.str_trim_suffix(picture_file, ".png"), ".pixels")
+}
+
+// run_portraits converts each picture of the credits file to its pixels:
+// HALL_OF_FAME_PORTRAIT_WIDTH x HALL_OF_FAME_PORTRAIT_HEIGHT colors of 32
+// bits (0x00RRGGBB), line after line, each the mean of a square of
+// HALL_OF_FAME_REDUCTION x HALL_OF_FAME_REDUCTION pixels of the source.
+run_portraits :: proc(args: []string) -> int {
+	_ = args
+	credits, problem := hall_of_fame_credits_read()
+	if problem != "" {
+		rt.err_str(foundation.join("modustool: ", problem, "\n"))
+		return foundation.EXIT_FAILURE
+	}
+	if !foundation.make_folder(HALL_OF_FAME_PORTRAIT_FOLDER) {
+		return foundation.EXIT_FAILURE
+	}
+	for credit in credits {
+		source_path := foundation.join(HALL_OF_FAME_RESOURCE_FOLDER, "/", credit.file)
+		source, ok := foundation.read_file(source_path)
+		if !ok {
+			return foundation.EXIT_FAILURE
+		}
+		header, hdr_err := image.png_decode_header(source)
+		if hdr_err != .None {
+			rt.err_str(foundation.join("modustool: cannot decode ", source_path, "\n"))
+			return foundation.EXIT_FAILURE
+		}
+		picture, dec_ok := rt.png_decode(source)
+		if !dec_ok {
+			rt.err_str(foundation.join("modustool: cannot decode ", source_path, "\n"))
+			return foundation.EXIT_FAILURE
+		}
+		if header.channels < 3 || header.bit_depth != 8 || picture.width != HALL_OF_FAME_SOURCE_WIDTH || picture.height != HALL_OF_FAME_SOURCE_HEIGHT {
+			rt.err_str(rt.fmt4("modustool: {} has {}x{} pixels of {} channels: it must have 480x640 pixels of 3 or 4 channels of 8 bits\n", format.value(source_path), format.value(picture.width), format.value(picture.height), format.value(int(header.channels))))
+			return foundation.EXIT_FAILURE
+		}
+		bytes := picture.pixels
+		out_bytes := rt.alloc_bytes(HALL_OF_FAME_PORTRAIT_WIDTH * HALL_OF_FAME_PORTRAIT_HEIGHT * 4, 4)
+		for y in 0 ..< HALL_OF_FAME_PORTRAIT_HEIGHT {
+			for x in 0 ..< HALL_OF_FAME_PORTRAIT_WIDTH {
+				sums: [3]int
+				for row in 0 ..< HALL_OF_FAME_REDUCTION {
+					for column in 0 ..< HALL_OF_FAME_REDUCTION {
+						source_x := x * HALL_OF_FAME_REDUCTION + column
+						source_y := y * HALL_OF_FAME_REDUCTION + row
+						// formula:image.png_decode produces RGBA8 (4 bytes per pixel).
+						texel := bytes[(source_y * picture.width + source_x) * 4:]
+						sums[0] += int(texel[0])
+						sums[1] += int(texel[1])
+						sums[2] += int(texel[2])
+					}
+				}
+				count :: HALL_OF_FAME_REDUCTION * HALL_OF_FAME_REDUCTION
+				color := u32((sums[0] + count / 2) / count) << 16 | u32((sums[1] + count / 2) / count) << 8 | u32((sums[2] + count / 2) / count)
+				off := (y * HALL_OF_FAME_PORTRAIT_WIDTH + x) * 4
+				out_bytes[off + 0] = u8(color)
+				out_bytes[off + 1] = u8(color >> 8)
+				out_bytes[off + 2] = u8(color >> 16)
+				out_bytes[off + 3] = u8(color >> 24)
+			}
+		}
+		output := hall_of_fame_pixels_path(credit.file)
+		if !rt.write_file(output, out_bytes) {
+			rt.err_str(foundation.join("modustool: cannot write ", output, "\n"))
+			return foundation.EXIT_FAILURE
+		}
+		rt.out_str(rt.fmt4("modustool: wrote {}: {}x{} pixels from {}\n", format.value(output), format.value(HALL_OF_FAME_PORTRAIT_WIDTH), format.value(HALL_OF_FAME_PORTRAIT_HEIGHT), format.value(source_path)))
+	}
+	return 0
+}

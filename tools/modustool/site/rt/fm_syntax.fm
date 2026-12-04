@@ -1,0 +1,1036 @@
+// Pure-Formula lexer and declaration/struct/enum parser for `.fm` (and `.odin`)
+// source files, replacing `core:odin/{tokenizer,parser,ast}` for the Modus
+// site generator's code highlighting, declaration index, byte layouts, and
+// contract type catalog.
+module rt
+
+import "formula:collections"
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+
+Fm_Token_Kind :: enum u8 {
+	EOF = 0,
+	Invalid,
+	Ident,
+	Keyword,
+	Number,
+	String,
+	Rune,
+	Comment,
+	Directive,
+	Attribute,
+	Operator,
+	Punct,
+	Newline,
+}
+
+Fm_Token :: struct {
+	kind:   Fm_Token_Kind,
+	text:   string,
+	offset: int,
+	line:   int,
+	column: int,
+}
+
+fm_is_ident_start :: proc(c: u8) -> bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 0x80
+}
+
+fm_is_ident_continue :: proc(c: u8) -> bool {
+	return fm_is_ident_start(c) || (c >= '0' && c <= '9')
+}
+
+fm_is_keyword :: proc(word: string) -> bool {
+	switch word {
+	case "module", "package", "import", "foreign",
+	     "proc", "struct", "union", "enum", "bit_set", "bit_field", "map", "dynamic", "distinct", "matrix",
+	     "if", "else", "when", "for", "in", "not_in", "switch", "case", "break", "continue", "fallthrough",
+	     "defer", "return", "do", "where", "using", "context", "asm",
+	     "cast", "auto_cast", "transmute", "or_else", "or_return", "or_break", "or_continue",
+	     "true", "false", "nil", "typeid", "any":
+		return true
+	}
+	return false
+}
+
+// Tokenizes a Formula (or Odin) source string into tokens using an explicit arena.
+fm_tokenize_in :: proc(arena: ^memory.Arena, source: string) -> []Fm_Token {
+	tokens := collections.array_make(arena, Fm_Token)
+	_ = collections.array_reserve(&tokens, max(len(source) / 4, 64))
+	n := len(source)
+	i := 0
+	line := 1
+	col := 1
+
+	for i < n {
+		c := source[i]
+
+		// Horizontal whitespace
+		if c == ' ' || c == '\t' || c == '\r' {
+			i += 1
+			col += 1
+			continue
+		}
+
+		// Newline
+		if c == '\n' {
+			arr_push(&tokens, Fm_Token{kind = .Newline, text = source[i:i + 1], offset = i, line = line, column = col})
+			i += 1
+			line += 1
+			col = 1
+			continue
+		}
+
+		start := i
+		start_line := line
+		start_col := col
+
+		// Line comment //
+		if c == '/' && i + 1 < n && source[i + 1] == '/' {
+			for i < n && source[i] != '\n' {
+				i += 1
+				col += 1
+			}
+			end := i
+			if end > start && source[end - 1] == '\r' do end -= 1
+			arr_push(&tokens, Fm_Token{kind = .Comment, text = source[start:end], offset = start, line = start_line, column = start_col})
+			continue
+		}
+
+		// Nested block comment /* ... */
+		if c == '/' && i + 1 < n && source[i + 1] == '*' {
+			depth := 1
+			i += 2
+			col += 2
+			for i < n && depth > 0 {
+				if source[i] == '/' && i + 1 < n && source[i + 1] == '*' {
+					depth += 1
+					i += 2
+					col += 2
+				} else if source[i] == '*' && i + 1 < n && source[i + 1] == '/' {
+					depth -= 1
+					i += 2
+					col += 2
+				} else if source[i] == '\n' {
+					i += 1
+					line += 1
+					col = 1
+				} else {
+					i += 1
+					col += 1
+				}
+			}
+			arr_push(&tokens, Fm_Token{kind = .Comment, text = source[start:i], offset = start, line = start_line, column = start_col})
+			continue
+		}
+
+		// Double-quoted string
+		if c == '"' {
+			i += 1
+			col += 1
+			for i < n {
+				if source[i] == '\\' && i + 1 < n {
+					i += 2
+					col += 2
+					continue
+				}
+				if source[i] == '"' {
+					i += 1
+					col += 1
+					break
+				}
+				if source[i] == '\n' {
+					line += 1
+					col = 1
+				} else {
+					col += 1
+				}
+				i += 1
+			}
+			arr_push(&tokens, Fm_Token{kind = .String, text = source[start:i], offset = start, line = start_line, column = start_col})
+			continue
+		}
+
+		// Raw backtick string
+		if c == '`' {
+			i += 1
+			col += 1
+			for i < n {
+				if source[i] == '`' {
+					i += 1
+					col += 1
+					break
+				}
+				if source[i] == '\n' {
+					line += 1
+					col = 1
+				} else {
+					col += 1
+				}
+				i += 1
+			}
+			arr_push(&tokens, Fm_Token{kind = .String, text = source[start:i], offset = start, line = start_line, column = start_col})
+			continue
+		}
+
+		// Single-quoted rune
+		if c == '\'' {
+			i += 1
+			col += 1
+			for i < n {
+				if source[i] == '\\' && i + 1 < n {
+					i += 2
+					col += 2
+					continue
+				}
+				if source[i] == '\'' {
+					i += 1
+					col += 1
+					break
+				}
+				if source[i] == '\n' do break
+				i += 1
+				col += 1
+			}
+			arr_push(&tokens, Fm_Token{kind = .Rune, text = source[start:i], offset = start, line = start_line, column = start_col})
+			continue
+		}
+
+		// Directive (#packed, #assert, #collection, #+build, etc.)
+		if c == '#' {
+			i += 1
+			col += 1
+			if i < n && source[i] == '+' {
+				for i < n && source[i] != '\n' {
+					i += 1
+					col += 1
+				}
+				arr_push(&tokens, Fm_Token{kind = .Comment, text = source[start:i], offset = start, line = start_line, column = start_col})
+				continue
+			}
+			for i < n && fm_is_ident_continue(source[i]) {
+				i += 1
+				col += 1
+			}
+			arr_push(&tokens, Fm_Token{kind = .Directive, text = source[start:i], offset = start, line = start_line, column = start_col})
+			continue
+		}
+
+		// Attribute (@test, @(private), etc.)
+		if c == '@' {
+			i += 1
+			col += 1
+			for i < n && fm_is_ident_continue(source[i]) {
+				i += 1
+				col += 1
+			}
+			arr_push(&tokens, Fm_Token{kind = .Attribute, text = source[start:i], offset = start, line = start_line, column = start_col})
+			continue
+		}
+
+		// Number
+		if c >= '0' && c <= '9' {
+			i += 1
+			col += 1
+			for i < n {
+				ch := source[i]
+				if (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' {
+					i += 1
+					col += 1
+				} else if ch == '.' && i + 1 < n && source[i + 1] >= '0' && source[i + 1] <= '9' {
+					i += 1
+					col += 1
+				} else {
+					break
+				}
+			}
+			arr_push(&tokens, Fm_Token{kind = .Number, text = source[start:i], offset = start, line = start_line, column = start_col})
+			continue
+		}
+
+		// Identifier or keyword
+		if fm_is_ident_start(c) {
+			i += 1
+			col += 1
+			for i < n && fm_is_ident_continue(source[i]) {
+				i += 1
+				col += 1
+			}
+			word := source[start:i]
+			kind: Fm_Token_Kind = fm_is_keyword(word) ? .Keyword : .Ident
+			arr_push(&tokens, Fm_Token{kind = kind, text = word, offset = start, line = start_line, column = start_col})
+			continue
+		}
+
+		// Multi-char operators & punctuation
+		if i + 2 < n {
+			s3 := source[i:i + 3]
+			if s3 == "..<" || s3 == "..=" || s3 == "<<=" || s3 == ">>=" || s3 == "---" || s3 == "&&=" || s3 == "||=" {
+				i += 3
+				col += 3
+				arr_push(&tokens, Fm_Token{kind = .Operator, text = s3, offset = start, line = start_line, column = start_col})
+				continue
+			}
+		}
+		if i + 1 < n {
+			s2 := source[i:i + 2]
+			if s2 == "::" || s2 == ":=" || s2 == "->" || s2 == "==" || s2 == "!=" ||
+			   s2 == "<=" || s2 == ">=" || s2 == "<<" || s2 == ">>" || s2 == "&&" || s2 == "||" ||
+			   s2 == "+=" || s2 == "-=" || s2 == "*=" || s2 == "/=" || s2 == "%=" ||
+			   s2 == "&=" || s2 == "|=" || s2 == "~=" || s2 == "&~" || s2 == ".." {
+				i += 2
+				col += 2
+				arr_push(&tokens, Fm_Token{kind = .Operator, text = s2, offset = start, line = start_line, column = start_col})
+				continue
+			}
+		}
+
+		// Single-char punctuation vs operator
+		i += 1
+		col += 1
+		kind: Fm_Token_Kind = .Operator
+		switch c {
+		case '(', ')', '[', ']', '{', '}', ',', ';', '.', ':':
+			kind = .Punct
+		}
+		arr_push(&tokens, Fm_Token{kind = kind, text = source[start:i], offset = start, line = start_line, column = start_col})
+	}
+
+	return collections.array_slice(&tokens)
+}
+
+// Tokenizes a Formula (or Odin) source string into tokens with 1-based line
+// and column positions. Comments and newlines are preserved as tokens.
+fm_tokenize :: proc(source: string) -> []Fm_Token {
+	return fm_tokenize_in(site_arena, source)
+}
+
+// Dedicated scratch arena for ephemeral token arrays inside `fm_parse_file`.
+fm_tok_slab: []u8
+fm_tok_arena: memory.Arena
+
+fm_tok_scratch :: proc() -> ^memory.Arena {
+	if len(fm_tok_slab) == 0 {
+		slab, ok := os.memory_allocate(64 * 1024 * 1024)
+		if ok {
+			fm_tok_slab = slab
+			fm_tok_arena = memory.arena_make(slab)
+		} else {
+			return site_arena
+		}
+	}
+	memory.arena_reset(&fm_tok_arena, memory.Arena_Mark{used = 0})
+	return &fm_tok_arena
+}
+
+// ============================================================================
+// High-level Formula declaration / struct / enum parser
+// ============================================================================
+
+Fm_Decl_Kind :: enum u8 {
+	Unknown = 0,
+	Proc,
+	Struct,
+	Enum,
+	Bit_Set,
+	Union,
+	Distinct,
+	Array_Type,
+	Type_Alias,
+	Constant,
+	Variable,
+}
+
+Fm_Field :: struct {
+	name:         string,
+	type_text:    string,
+	doc_comment:  string,
+	line_comment: string,
+	line:         int,
+}
+
+Fm_Enum_Member :: struct {
+	name:         string,
+	value_expr:   string,
+	has_value:    bool,
+	value:        i64,
+	doc_comment:  string,
+	line_comment: string,
+	line:         int,
+}
+
+Fm_Import :: struct {
+	alias: string,
+	path:  string,
+	line:  int,
+}
+
+Fm_Decl :: struct {
+	name:         string,
+	kind:         Fm_Decl_Kind,
+	line:         int,
+	end_line:     int,
+	start_offset: int,
+	end_offset:   int,
+	doc_comment:  string, // Raw comment block immediately above declaration
+	line_comment: string,
+	source_text:  string, // Exact source slice of the declaration
+	type_text:    string, // For enum backing type, distinct base, alias RHS, variable type, etc.
+	is_packed:    bool,
+	is_private:   bool,
+	fields:       []Fm_Field,
+	members:      []Fm_Enum_Member,
+	variants:     []string, // For union
+	elem_text:    string,   // For bit_set[Elem; Backing] or [N]Elem
+	backing_text: string,   // For bit_set[Elem; Backing] or enum Backing
+	array_len:    string,   // For [N]Elem
+}
+
+Fm_File_Decls :: struct {
+	module_name: string,
+	imports:     []Fm_Import,
+	decls:       []Fm_Decl,
+}
+
+fm_slice :: proc(source: string, start, end: int) -> string {
+	s := max(start, 0)
+	e := min(end, len(source))
+	if e <= s do return ""
+	return source[s:e]
+}
+
+fm_unquote :: proc(s: string) -> string {
+	if len(s) >= 2 && ((s[0] == '"' && s[len(s) - 1] == '"') || (s[0] == '`' && s[len(s) - 1] == '`')) {
+		return s[1:len(s) - 1]
+	}
+	return s
+}
+
+fm_comment_text_strip :: proc(raw: string) -> string {
+	t := strings.trim_space(raw)
+	if strings.has_prefix(t, "//") {
+		t = t[2:]
+		if len(t) > 0 && t[0] == ' ' do t = t[1:]
+		return t
+	}
+	if strings.has_prefix(t, "/*") && strings.has_suffix(t, "*/") && len(t) >= 4 {
+		return strings.trim_space(t[2:len(t) - 2])
+	}
+	return t
+}
+
+// Skips Newline and Comment tokens starting at idx, returning next significant token index.
+fm_next_sig :: proc(tokens: []Fm_Token, idx: int) -> int {
+	i := idx
+	for i < len(tokens) && (tokens[i].kind == .Newline || tokens[i].kind == .Comment) {
+		i += 1
+	}
+	return i
+}
+
+// Collects consecutive comment lines immediately preceding `target_line`
+// (with no blank lines in between).
+fm_collect_doc_comment :: proc(tokens: []Fm_Token, decl_tok_idx: int) -> string {
+	if decl_tok_idx <= 0 do return ""
+	expected_line := tokens[decl_tok_idx].line - 1
+	// Walk backwards over attributes (e.g. @(private)) on lines just above decl
+	j := decl_tok_idx - 1
+	for j >= 0 {
+		if tokens[j].kind == .Newline {
+			j -= 1
+			continue
+		}
+		if tokens[j].kind == .Attribute || tokens[j].text == "(" || tokens[j].text == ")" || tokens[j].text == "=" || tokens[j].text == "," {
+			if tokens[j].line >= expected_line {
+				expected_line = tokens[j].line - 1
+				j -= 1
+				continue
+			}
+		}
+		break
+	}
+	// Now walk backwards collecting contiguous // comments.
+	lines := arr_make(string)
+	for j >= 0 {
+		if tokens[j].kind == .Newline {
+			j -= 1
+			continue
+		}
+		if tokens[j].kind == .Comment && tokens[j].line == expected_line {
+			// Skip build tag comments
+			if strings.has_prefix(tokens[j].text, "#+") do break
+			arr_push(&lines, tokens[j].text)
+			expected_line -= 1
+			j -= 1
+			continue
+		}
+		break
+	}
+	collected := arr_slice(&lines)
+	if len(collected) == 0 do return ""
+	// Reverse to top-down order.
+	b := sb_make()
+	for k := len(collected) - 1; k >= 0; k -= 1 {
+		if k < len(collected) - 1 do sb_write_byte(&b, '\n')
+		sb_write(&b, collected[k])
+	}
+	return sb_str(&b)
+}
+
+// Finds matching closing delimiter `close_tok` starting at `open_idx` (which holds `open_tok`).
+fm_find_matching :: proc(tokens: []Fm_Token, open_idx: int, open_tok, close_tok: string) -> int {
+	depth := 0
+	for i := open_idx; i < len(tokens); i += 1 {
+		if tokens[i].text == open_tok {
+			depth += 1
+		} else if tokens[i].text == close_tok {
+			depth -= 1
+			if depth == 0 do return i
+		}
+	}
+	return len(tokens) - 1
+}
+
+// Parses fields inside `{ ... }` of a struct.
+fm_parse_struct_fields :: proc(source: string, tokens: []Fm_Token, open_brace, close_brace: int) -> []Fm_Field {
+	fields := arr_make(Fm_Field)
+	i := open_brace + 1
+	for i < close_brace {
+		i = fm_next_sig(tokens, i)
+		if i >= close_brace do break
+		if tokens[i].text == "," || tokens[i].text == ";" {
+			i += 1
+			continue
+		}
+		// Skip directives/attributes like `using`
+		if tokens[i].text == "using" {
+			i += 1
+			i = fm_next_sig(tokens, i)
+		}
+		if i >= close_brace do break
+
+		// Collect one or more comma-separated field names before `:`
+		first_name_idx := i
+		doc := fm_collect_doc_comment(tokens, first_name_idx)
+		names := arr_make(string)
+		names_line := tokens[i].line
+		for i < close_brace && tokens[i].kind == .Ident {
+			arr_push(&names, tokens[i].text)
+			i = fm_next_sig(tokens, i + 1)
+			if i < close_brace && tokens[i].text == "," {
+				i = fm_next_sig(tokens, i + 1)
+			} else {
+				break
+			}
+		}
+		if i >= close_brace || tokens[i].text != ":" {
+			// Skip to next comma or newline
+			for i < close_brace && tokens[i].text != "," && tokens[i].kind != .Newline {
+				i += 1
+			}
+			continue
+		}
+		i = fm_next_sig(tokens, i + 1)
+		if i >= close_brace do break
+
+		// Scan type expression until top-level `,` or newline or `}`
+		type_start := tokens[i].offset
+		type_end := type_start
+		depth_p := 0
+		depth_b := 0
+		depth_c := 0
+		last_type_line := tokens[i].line
+		for i < close_brace {
+			t := tokens[i]
+			if depth_p == 0 && depth_b == 0 && depth_c == 0 {
+				if t.text == "," || t.text == ";" || t.kind == .Newline || t.kind == .Comment {
+					break
+				}
+			}
+			if t.text == "(" { depth_p += 1 } else if t.text == ")" && depth_p > 0 { depth_p -= 1 }
+			if t.text == "[" { depth_b += 1 } else if t.text == "]" && depth_b > 0 { depth_b -= 1 }
+			if t.text == "{" { depth_c += 1 } else if t.text == "}" && depth_c > 0 { depth_c -= 1 }
+			if t.kind != .Newline && t.kind != .Comment {
+				type_end = t.offset + len(t.text)
+				last_type_line = t.line
+			}
+			i += 1
+		}
+		type_str := strings.trim_space(fm_slice(source, type_start, type_end))
+
+		// Check for trailing line comment on the same line (possibly after `,`)
+		line_comment := ""
+		for i < close_brace && (tokens[i].text == "," || tokens[i].text == ";") {
+			i += 1
+		}
+		if i < close_brace && tokens[i].kind == .Comment && tokens[i].line == last_type_line {
+			line_comment = tokens[i].text
+			i += 1
+		}
+
+		for fname in arr_slice(&names) {
+			arr_push(&fields, Fm_Field{
+				name         = fname,
+				type_text    = type_str,
+				doc_comment  = doc,
+				line_comment = line_comment,
+				line         = names_line,
+			})
+		}
+	}
+	return arr_slice(&fields)
+}
+
+// Parses members inside `{ ... }` of an enum.
+fm_parse_enum_members :: proc(source: string, tokens: []Fm_Token, open_brace, close_brace: int) -> []Fm_Enum_Member {
+	members := arr_make(Fm_Enum_Member)
+	next_val: i64 = 0
+	i := open_brace + 1
+	for i < close_brace {
+		i = fm_next_sig(tokens, i)
+		if i >= close_brace do break
+		if tokens[i].text == "," || tokens[i].text == ";" {
+			i += 1
+			continue
+		}
+		if tokens[i].kind != .Ident {
+			i += 1
+			continue
+		}
+		m_idx := i
+		m_name := tokens[i].text
+		m_line := tokens[i].line
+		doc := fm_collect_doc_comment(tokens, m_idx)
+		i = fm_next_sig(tokens, i + 1)
+
+		has_val := false
+		val_expr := ""
+		val: i64 = next_val
+
+		if i < close_brace && tokens[i].text == "=" {
+			i = fm_next_sig(tokens, i + 1)
+			vstart := i < close_brace ? tokens[i].offset : 0
+			vend := vstart
+			depth := 0
+			for i < close_brace {
+				t := tokens[i]
+				if depth == 0 && (t.text == "," || t.text == ";" || t.kind == .Newline || t.kind == .Comment) {
+					break
+				}
+				if t.text == "(" || t.text == "[" || t.text == "{" do depth += 1
+				if (t.text == ")" || t.text == "]" || t.text == "}") && depth > 0 do depth -= 1
+				if t.kind != .Newline && t.kind != .Comment {
+					vend = t.offset + len(t.text)
+				}
+				i += 1
+			}
+			val_expr = strings.trim_space(fm_slice(source, vstart, vend))
+			has_val = true
+			if parsed, ok := fm_eval_simple_int(val_expr); ok {
+				val = parsed
+			}
+		}
+		next_val = val + 1
+
+		line_comment := ""
+		for i < close_brace && (tokens[i].text == "," || tokens[i].text == ";") {
+			i += 1
+		}
+		if i < close_brace && tokens[i].kind == .Comment && tokens[i].line == m_line {
+			line_comment = tokens[i].text
+			i += 1
+		}
+
+		arr_push(&members, Fm_Enum_Member{
+			name         = m_name,
+			value_expr   = val_expr,
+			has_value    = has_val,
+			value        = val,
+			doc_comment  = doc,
+			line_comment = line_comment,
+			line         = m_line,
+		})
+	}
+	return arr_slice(&members)
+}
+
+// Evaluates simple integer literals / hex / binary / shift / unary minus expressions.
+fm_eval_simple_int :: proc(expr: string) -> (i64, bool) {
+	s := strings.trim_space(expr)
+	if len(s) == 0 do return 0, false
+	if s[0] == '(' && s[len(s) - 1] == ')' {
+		return fm_eval_simple_int(s[1:len(s) - 1])
+	}
+	// Handle 1 << N
+	if idx := strings.index_string(s, "<<"); idx >= 0 {
+		lhs, lok := fm_eval_simple_int(s[:idx])
+		rhs, rok := fm_eval_simple_int(s[idx + 2:])
+		if lok && rok && rhs >= 0 && rhs < 63 {
+			return lhs << u64(rhs), true
+		}
+	}
+	// Handle hex 0x...
+	neg := false
+	if s[0] == '-' {
+		neg = true
+		s = strings.trim_space(s[1:])
+	}
+	// Strip underscores
+	clean := str_remove_all(s, "_")
+	if strings.has_prefix(clean, "0x") || strings.has_prefix(clean, "0X") {
+		v, ok := strings.parse_hex(clean[2:])
+		if !ok do return 0, false
+		return neg ? -i64(v) : i64(v), true
+	}
+	if strings.has_prefix(clean, "0b") || strings.has_prefix(clean, "0B") {
+		v: u64 = 0
+		for k in 2 ..< len(clean) {
+			if clean[k] != '0' && clean[k] != '1' do return 0, false
+			v = (v << 1) | u64(clean[k] - '0')
+		}
+		return neg ? -i64(v) : i64(v), true
+	}
+	v, ok := strings.parse_int(clean)
+	if !ok do return 0, false
+	return neg ? -v : v, true
+}
+
+// Parses a Formula (or Odin) file for module name, imports, and top-level declarations.
+fm_parse_file :: proc(source: string) -> Fm_File_Decls {
+	tokens := fm_tokenize_in(fm_tok_scratch(), source)
+	imports := arr_make(Fm_Import)
+	decls := arr_make(Fm_Decl)
+	mod_name := ""
+
+	n := len(tokens)
+	i := 0
+	pending_private := false
+	brace_depth := 0
+
+	for i < n {
+		t := tokens[i]
+		if t.kind == .Newline || t.kind == .Comment {
+			i += 1
+			continue
+		}
+		if t.text == "{" {
+			brace_depth += 1
+			i += 1
+			continue
+		}
+		if t.text == "}" {
+			if brace_depth > 0 do brace_depth -= 1
+			i += 1
+			continue
+		}
+		if brace_depth > 0 {
+			i += 1
+			continue
+		}
+
+		// Track @(private...) attribute
+		if t.kind == .Attribute {
+			if t.text == "@private" {
+				pending_private = true
+				i += 1
+				continue
+			}
+			if t.text == "@" && i + 1 < n && tokens[i + 1].text == "(" {
+				close := fm_find_matching(tokens, i + 1, "(", ")")
+				for k := i + 1; k <= close; k += 1 {
+					if tokens[k].text == "private" {
+						pending_private = true
+					}
+				}
+				i = close + 1
+				continue
+			}
+			i += 1
+			continue
+		}
+
+		// module / package declaration
+		if (t.text == "module" || t.text == "package") && mod_name == "" {
+			next := fm_next_sig(tokens, i + 1)
+			if next < n && (tokens[next].kind == .Ident || tokens[next].kind == .Keyword) {
+				mod_name = tokens[next].text
+				i = next + 1
+				continue
+			}
+		}
+
+		// import declaration
+		if t.text == "import" {
+			imp_line := t.line
+			next := fm_next_sig(tokens, i + 1)
+			if next < n && tokens[next].kind == .String {
+				arr_push(&imports, Fm_Import{path = fm_unquote(tokens[next].text), line = imp_line})
+				i = next + 1
+				continue
+			} else if next < n && tokens[next].kind == .Ident {
+				alias := tokens[next].text
+				p_idx := fm_next_sig(tokens, next + 1)
+				if p_idx < n && tokens[p_idx].kind == .String {
+					arr_push(&imports, Fm_Import{alias = alias, path = fm_unquote(tokens[p_idx].text), line = imp_line})
+					i = p_idx + 1
+					continue
+				}
+			}
+			i += 1
+			continue
+		}
+
+		// Top-level declaration: `Ident :: ...` or `Ident := ...` or `Ident : Type ...`
+		if t.kind == .Ident {
+			next := fm_next_sig(tokens, i + 1)
+			if next < n && (tokens[next].text == "::" || tokens[next].text == ":=" || tokens[next].text == ":") {
+				decl_idx := i
+				decl_name := t.text
+				decl_op := tokens[next].text
+				doc := fm_collect_doc_comment(tokens, decl_idx)
+				is_priv := pending_private
+				pending_private = false
+
+				rhs_idx := fm_next_sig(tokens, next + 1)
+				if rhs_idx >= n do break
+
+				decl := Fm_Decl{
+					name         = decl_name,
+					line         = t.line,
+					end_line     = t.line,
+					start_offset = t.offset,
+					end_offset   = t.offset + len(t.text),
+					doc_comment  = doc,
+					is_private   = is_priv,
+				}
+
+				if decl_op == ":=" || decl_op == ":" {
+					decl.kind = .Variable
+					// Scan to end of statement (respecting braces/parens/brackets)
+					k := rhs_idx
+					d_p, d_b, d_c := 0, 0, 0
+					for k < n {
+						tk := tokens[k]
+						if d_p == 0 && d_b == 0 && d_c == 0 && (tk.kind == .Newline || tk.text == ";") {
+							break
+						}
+						if tk.text == "(" { d_p += 1 } else if tk.text == ")" && d_p > 0 { d_p -= 1 }
+						if tk.text == "[" { d_b += 1 } else if tk.text == "]" && d_b > 0 { d_b -= 1 }
+						if tk.text == "{" { d_c += 1 } else if tk.text == "}" && d_c > 0 { d_c -= 1 }
+						if tk.kind != .Newline && tk.kind != .Comment {
+							decl.end_offset = tk.offset + len(tk.text)
+							decl.end_line = tk.line
+						}
+						k += 1
+					}
+					decl.source_text = fm_slice(source, decl.start_offset, decl.end_offset)
+					arr_push(&decls, decl)
+					i = k
+					continue
+				}
+
+				// decl_op == "::"
+				rhs := tokens[rhs_idx]
+				if rhs.text == "proc" {
+					decl.kind = .Proc
+					// Scan until body `{ ... }` or end of line (for proc groups / foreign procs)
+					k := rhs_idx + 1
+					d_p, d_b := 0, 0
+					for k < n {
+						tk := tokens[k]
+						if d_p == 0 && d_b == 0 && tk.text == "{" {
+							close := fm_find_matching(tokens, k, "{", "}")
+							decl.end_offset = tokens[close].offset + len(tokens[close].text)
+							decl.end_line = tokens[close].line
+							decl.source_text = fm_slice(source, decl.start_offset, decl.end_offset)
+							k = close + 1
+							break
+						}
+						if d_p == 0 && d_b == 0 && tk.kind == .Newline && k > rhs_idx + 1 {
+							break
+						}
+						if tk.text == "(" { d_p += 1 } else if tk.text == ")" && d_p > 0 { d_p -= 1 }
+						if tk.text == "[" { d_b += 1 } else if tk.text == "]" && d_b > 0 { d_b -= 1 }
+						if tk.kind != .Newline && tk.kind != .Comment {
+							decl.end_offset = tk.offset + len(tk.text)
+							decl.end_line = tk.line
+						}
+						k += 1
+					}
+					if len(decl.source_text) == 0 {
+						decl.source_text = fm_slice(source, decl.start_offset, decl.end_offset)
+					}
+					arr_push(&decls, decl)
+					i = k
+					continue
+				}
+
+				if rhs.text == "struct" {
+					decl.kind = .Struct
+					k := fm_next_sig(tokens, rhs_idx + 1)
+					for k < n && tokens[k].text != "{" {
+						if tokens[k].text == "#packed" do decl.is_packed = true
+						k += 1
+					}
+					if k < n && tokens[k].text == "{" {
+						close := fm_find_matching(tokens, k, "{", "}")
+						decl.fields = fm_parse_struct_fields(source, tokens, k, close)
+						decl.end_offset = tokens[close].offset + len(tokens[close].text)
+						decl.end_line = tokens[close].line
+						decl.source_text = fm_slice(source, decl.start_offset, decl.end_offset)
+						arr_push(&decls, decl)
+						i = close + 1
+						continue
+					}
+				}
+
+				if rhs.text == "enum" {
+					decl.kind = .Enum
+					k := fm_next_sig(tokens, rhs_idx + 1)
+					if k < n && tokens[k].text != "{" {
+						decl.backing_text = tokens[k].text
+						decl.type_text = tokens[k].text
+						k = fm_next_sig(tokens, k + 1)
+					}
+					for k < n && tokens[k].text != "{" do k += 1
+					if k < n && tokens[k].text == "{" {
+						close := fm_find_matching(tokens, k, "{", "}")
+						decl.members = fm_parse_enum_members(source, tokens, k, close)
+						decl.end_offset = tokens[close].offset + len(tokens[close].text)
+						decl.end_line = tokens[close].line
+						decl.source_text = fm_slice(source, decl.start_offset, decl.end_offset)
+						arr_push(&decls, decl)
+						i = close + 1
+						continue
+					}
+				}
+
+				if rhs.text == "bit_set" {
+					decl.kind = .Bit_Set
+					k := fm_next_sig(tokens, rhs_idx + 1)
+					if k < n && tokens[k].text == "[" {
+						close := fm_find_matching(tokens, k, "[", "]")
+						inner := strings.trim_space(fm_slice(source, tokens[k].offset + 1, tokens[close].offset))
+						if semi := strings.index_byte(inner, ';'); semi >= 0 {
+							decl.elem_text = strings.trim_space(inner[:semi])
+							decl.backing_text = strings.trim_space(inner[semi + 1:])
+						} else {
+							decl.elem_text = inner
+						}
+						decl.type_text = fm_slice(source, rhs.offset, tokens[close].offset + 1)
+						decl.end_offset = tokens[close].offset + 1
+						decl.end_line = tokens[close].line
+						decl.source_text = fm_slice(source, decl.start_offset, decl.end_offset)
+						arr_push(&decls, decl)
+						i = close + 1
+						continue
+					}
+				}
+
+				if rhs.text == "union" {
+					decl.kind = .Union
+					k := fm_next_sig(tokens, rhs_idx + 1)
+					for k < n && tokens[k].text != "{" do k += 1
+					if k < n && tokens[k].text == "{" {
+						close := fm_find_matching(tokens, k, "{", "}")
+						variants := arr_make(string)
+						vi := k + 1
+						for vi < close {
+							vi = fm_next_sig(tokens, vi)
+							if vi >= close do break
+							if tokens[vi].text == "," || tokens[vi].text == ";" {
+								vi += 1
+								continue
+							}
+							vstart := tokens[vi].offset
+							vend := vstart
+							dp, db := 0, 0
+							for vi < close {
+								vt := tokens[vi]
+								if dp == 0 && db == 0 && (vt.text == "," || vt.text == ";" || vt.kind == .Newline || vt.kind == .Comment) {
+									break
+								}
+								if vt.text == "(" { dp += 1 } else if vt.text == ")" && dp > 0 { dp -= 1 }
+								if vt.text == "[" { db += 1 } else if vt.text == "]" && db > 0 { db -= 1 }
+								if vt.kind != .Newline && vt.kind != .Comment {
+									vend = vt.offset + len(vt.text)
+								}
+								vi += 1
+							}
+							vtext := strings.trim_space(fm_slice(source, vstart, vend))
+							if len(vtext) > 0 do arr_push(&variants, vtext)
+						}
+						decl.variants = arr_slice(&variants)
+						decl.end_offset = tokens[close].offset + 1
+						decl.end_line = tokens[close].line
+						decl.source_text = fm_slice(source, decl.start_offset, decl.end_offset)
+						arr_push(&decls, decl)
+						i = close + 1
+						continue
+					}
+				}
+
+				if rhs.text == "distinct" {
+					decl.kind = .Distinct
+					k := fm_next_sig(tokens, rhs_idx + 1)
+					tstart := k < n ? tokens[k].offset : rhs.offset
+					tend := tstart
+					for k < n && tokens[k].kind != .Newline && tokens[k].kind != .Comment && tokens[k].text != ";" {
+						tend = tokens[k].offset + len(tokens[k].text)
+						decl.end_line = tokens[k].line
+						k += 1
+					}
+					decl.type_text = strings.trim_space(fm_slice(source, tstart, tend))
+					decl.end_offset = tend
+					decl.source_text = fm_slice(source, decl.start_offset, decl.end_offset)
+					arr_push(&decls, decl)
+					i = k
+					continue
+				}
+
+				// Array type alias or constant / other expression
+				k := rhs_idx
+				d_p, d_b, d_c := 0, 0, 0
+				for k < n {
+					tk := tokens[k]
+					if d_p == 0 && d_b == 0 && d_c == 0 && (tk.kind == .Newline || tk.kind == .Comment || tk.text == ";") {
+						break
+					}
+					if tk.text == "(" { d_p += 1 } else if tk.text == ")" && d_p > 0 { d_p -= 1 }
+					if tk.text == "[" { d_b += 1 } else if tk.text == "]" && d_b > 0 { d_b -= 1 }
+					if tk.text == "{" { d_c += 1 } else if tk.text == "}" && d_c > 0 { d_c -= 1 }
+					if tk.kind != .Newline && tk.kind != .Comment {
+						decl.end_offset = tk.offset + len(tk.text)
+						decl.end_line = tk.line
+					}
+					k += 1
+				}
+				rhs_text := strings.trim_space(fm_slice(source, rhs.offset, decl.end_offset))
+				decl.type_text = rhs_text
+				if rhs.text == "[" && !strings.contains(rhs_text, "{") {
+					decl.kind = .Array_Type
+					if cb := strings.index_byte(rhs_text, ']'); cb > 0 {
+						decl.array_len = strings.trim_space(rhs_text[1:cb])
+						decl.elem_text = strings.trim_space(rhs_text[cb + 1:])
+					}
+				} else {
+					decl.kind = .Constant
+				}
+				decl.source_text = fm_slice(source, decl.start_offset, decl.end_offset)
+				arr_push(&decls, decl)
+				i = k
+				continue
+			}
+		}
+
+		pending_private = false
+		i += 1
+	}
+
+	return Fm_File_Decls{
+		module_name = mod_name,
+		imports     = arr_slice(&imports),
+		decls       = arr_slice(&decls),
+	}
+}

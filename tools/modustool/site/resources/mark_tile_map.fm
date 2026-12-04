@@ -1,0 +1,562 @@
+// The tile map of the animations of the mark, a part of the generator of
+// the pictures of the mark (mark_pictures.fm; docs/TOOLS.md, "The
+// pictures of the mark"). A tile map is one picture that holds a tile for
+// each distinct frame of its animations and, under them, a tile for each
+// drawn form of their moves. Its table says where each tile is, how long
+// each picture of an animation stays, and how the heron moves, in whole
+// cells. A script that plays the animations copies tiles and places them:
+// it computes no picture.
+module resources
+
+import "formula:collections"
+import "formula:format"
+import "formula:memory"
+import "formula:strings"
+import "modus:graphics"
+import "modus:mark"
+import foundation "../foundation"
+import rt "../rt"
+
+// One step of the play of an animation on the home: one picture for a
+// time. The picture is the sprite of a frame, or a drawn form of that
+// frame above the water of the sprite.
+Mark_Play_Step :: struct {
+	milliseconds: int, // How long the picture stays.
+	sprite:       int, // The sprite of the frame: its water, and its heron when form is -1.
+	form:         int, // The drawn form of the heron above the water, or -1: the sprite itself.
+}
+
+// The drawn forms of all the moves. Two steps with the same cells are one
+// drawing.
+Mark_Forms :: struct {
+	drawn: collections.Dynamic_Array(mark.Form_Cells), // The distinct drawings.
+	forms: collections.Dynamic_Array(mark.Form), // For each drawing, the form that it is.
+	steps: [mark.Animation][]Mark_Play_Step, // For each animation, its steps in the order of play.
+}
+
+@(private = "file")
+form_cells_equal :: proc(a, b: ^mark.Form_Cells) -> bool {
+	if a.columns != b.columns || a.rows != b.rows || a.first_column != b.first_column || a.first_row != b.first_row {
+		return false
+	}
+	for row in 0 ..< mark.FORM_ROWS_MOST {
+		for col in 0 ..< mark.FORM_COLUMNS_MOST {
+			if a.cells[row][col] != b.cells[row][col] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// mark_forms gives the steps of each animation and the drawings that
+// they show. The steps of an animation change where a frame starts and
+// where a key of its move gives another form; two steps that follow each
+// other with the same picture are one step. An animation whose frames are
+// not among the sprites has no step. Without the forms, each step shows
+// the sprite of its frame: for a place that shows no move, as the icon of
+// a tab.
+mark_forms :: proc(sprites: ^Mark_Sprites, with_forms := true) -> (forms: Mark_Forms, ok: bool) {
+	forms.drawn = rt.arr_make(mark.Form_Cells)
+	forms.forms = rt.arr_make(mark.Form)
+	for animation in mark.Animation {
+		if len(sprites.of_frame[animation]) == 0 {
+			continue
+		}
+		duration := mark.animation_duration(animation)
+		steps := rt.arr_make(Mark_Play_Step)
+		frame := 1
+		frame_start := 0
+		at := 0
+		for at < duration {
+			row, row_found := mark.animation_frame(animation, frame)
+			if !row_found {
+				rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", format.value(mark.animation_names[animation]), format.value(frame)))
+				return {}, false
+			}
+			frame_end := frame_start + int(row.duration_milliseconds)
+			// The next time where the picture can change: the end of the
+			// frame, or the next key of the move.
+			change := min(frame_end, duration)
+			for key in mark.move_keys {
+				if key.animation == animation && key.at_milliseconds > at && key.at_milliseconds < change {
+					change = key.at_milliseconds
+				}
+			}
+			pose := mark.move_pose(animation, at, mark.Move_Travel{})
+			step := Mark_Play_Step {
+				milliseconds = change - at,
+				sprite       = sprites.of_frame[animation][frame - 1],
+				form         = -1,
+			}
+			if with_forms && pose.form != .Natural {
+				drawn, drawn_found := mark.form_cells(pose.form, animation, frame)
+				if !drawn_found {
+					rt.err_str(rt.fmt3("modustool: the frame {} of the animation {} of the mark has no form {}\n", format.value(frame), format.value(mark.animation_names[animation]), format.value(mark.form_names[pose.form])))
+					return {}, false
+				}
+				drawn_slice := rt.arr_slice(&forms.drawn)
+				for index in 0 ..< len(drawn_slice) {
+					if form_cells_equal(&drawn_slice[index], &drawn) {
+						step.form = index
+						break
+					}
+				}
+				if step.form < 0 {
+					step.form = forms.drawn.count
+					rt.arr_push(&forms.drawn, drawn)
+					rt.arr_push(&forms.forms, pose.form)
+				}
+			}
+			steps_slice := rt.arr_slice(&steps)
+			if count := len(steps_slice); count > 0 && steps_slice[count - 1].sprite == step.sprite && steps_slice[count - 1].form == step.form {
+				steps_slice[count - 1].milliseconds += step.milliseconds
+			} else {
+				rt.arr_push(&steps, step)
+			}
+			at = change
+			if at >= frame_end {
+				frame += 1
+				frame_start = frame_end
+			}
+		}
+		forms.steps[animation] = rt.arr_slice(&steps)
+	}
+	return forms, true
+}
+
+// The box of a drawn form in a sheet, in cells: the natural heron above
+// the water, with the room that the forms take at its left, at its right
+// and above it. Each drawing is in such a box, so the script places each
+// one in the same way.
+MARK_FORM_BOX_COLUMNS :: mark.FORM_REACH_LEFT + mark.BODY_COLUMNS + mark.FORM_REACH_RIGHT
+MARK_FORM_BOX_ROWS :: mark.BODY_ROWS + mark.FORM_REACH_UP
+#assert(MARK_FORM_BOX_COLUMNS == mark.FORM_COLUMNS_MOST)
+#assert(MARK_FORM_BOX_ROWS == mark.FORM_ROWS_MOST)
+
+// Where the sprites of the frames and the drawings of the forms are in a
+// sheet, in pixels. The frames are at the top, in rows; the forms are
+// under them, in rows of their own box.
+Mark_Sheet_Layout :: struct {
+	width:          int, // The sheet.
+	height:         int,
+	sprite_width:   int, // One sprite of a frame.
+	sprite_height:  int,
+	sprite_columns: int, // The sprites in one row.
+	form_width:     int, // One drawing of a form.
+	form_height:    int,
+	form_columns:   int, // The drawings in one row.
+	form_top:       int, // The first row of pixels of the drawings.
+}
+
+// The sprites of a tile map are in rows of this many when no width is
+// asked: one row of all the sprites at 8 pixels for a cell is wider than a
+// browser decodes in a picture.
+MARK_TILE_MAP_COLUMNS :: 16
+
+// mark_sheet_shape gives the count of the columns and of the rows of
+// a sheet of a count of sprites, in rows of at most columns_most.
+mark_sheet_shape :: proc(sprite_count: int, columns_most := MARK_TILE_MAP_COLUMNS) -> (columns, rows: int) {
+	columns = max(1, min(sprite_count, columns_most))
+	rows = (sprite_count + columns - 1) / columns
+	return
+}
+
+// mark_sheet_layout gives the layout of a sheet of a picture of the
+// mark, for a count of sprites and a count of drawn forms (0: a sheet with
+// no form, as the sheet of the icon), with rows of at most width_most
+// pixels (0: rows of MARK_TILE_MAP_COLUMNS sprites).
+mark_sheet_layout :: proc(picture: Mark_Picture, sprite_count, form_count: int, width_most := 0) -> (layout: Mark_Sheet_Layout) {
+	layout.sprite_width, layout.sprite_height = mark_picture_size(picture)
+	columns_most := MARK_TILE_MAP_COLUMNS
+	if width_most > 0 {
+		columns_most = max(1, width_most / layout.sprite_width)
+	}
+	columns, rows := mark_sheet_shape(sprite_count, columns_most)
+	layout.sprite_columns = columns_most
+	layout.width = layout.sprite_width * columns
+	layout.height = layout.sprite_height * rows
+	layout.form_top = layout.height
+	layout.form_width = MARK_FORM_BOX_COLUMNS * picture.mark_cell
+	layout.form_height = MARK_FORM_BOX_ROWS * picture.mark_cell
+	layout.form_columns = 1
+	if form_count > 0 {
+		layout.width = max(layout.width, layout.form_width)
+		layout.form_columns = layout.width / layout.form_width
+		if width_most > 0 {
+			layout.form_columns = max(1, width_most / layout.form_width)
+			layout.width = max(layout.width, layout.form_width * min(form_count, layout.form_columns))
+		}
+		layout.height += layout.form_height * ((form_count + layout.form_columns - 1) / layout.form_columns)
+	}
+	return
+}
+
+// mark_form_pixels draws one form in its box, in the colors of a
+// picture of the mark: four bytes for each pixel, by row.
+mark_form_pixels :: proc(picture: Mark_Picture, drawn: ^mark.Form_Cells) -> []u8 {
+	cell := picture.mark_cell
+	width := MARK_FORM_BOX_COLUMNS * cell
+	height := MARK_FORM_BOX_ROWS * cell
+	pixels := rt.alloc_bytes(width * height * 4, 1)
+	for y in 0 ..< height {
+		for x in 0 ..< width {
+			c, covered := mark.form_cells_pixel(drawn, cell, x - mark.FORM_REACH_LEFT * cell, y - mark.FORM_REACH_UP * cell, picture.variant, picture.on_light)
+			if !covered {
+				continue // Transparent: the four bytes stay 0.
+			}
+			base := (y * width + x) * 4
+			pixels[base + 0] = u8(c >> 16)
+			pixels[base + 1] = u8(c >> 8)
+			pixels[base + 2] = u8(c)
+			pixels[base + 3] = 0xFF
+		}
+	}
+	return pixels
+}
+
+// A tile map: how its tiles are drawn, its sprites, its drawn forms and
+// the steps of its animations, and where each tile is.
+Mark_Tile_Map :: struct {
+	picture: Mark_Picture, // How a tile is drawn: the variant, the cell, the color scheme.
+	sprites: Mark_Sprites, // The distinct frames.
+	forms:   Mark_Forms, // The drawn forms, and the steps of each animation.
+	layout:  Mark_Sheet_Layout, // The places of the tiles, in pixels.
+}
+
+// mark_tile_map_build gives the tile map of one animation or of all, with
+// the drawn forms of the moves or with the frames only, in rows of at most
+// width_most pixels (0: rows of MARK_TILE_MAP_COLUMNS sprites). The caller
+// asks mark_request_refusal first, or gives a row of the table of the
+// uses.
+mark_tile_map_build :: proc(picture: Mark_Picture, has_animation: bool, animation: mark.Animation, with_forms: bool, width_most: int) -> (tile_map: Mark_Tile_Map, ok: bool) {
+	tile_map.picture = picture
+	tile_map.sprites = mark_sprites(has_animation, animation) or_return
+	tile_map.forms = mark_forms(&tile_map.sprites, with_forms) or_return
+	tile_map.layout = mark_sheet_layout(picture, tile_map.sprites.cells.count, tile_map.forms.drawn.count, width_most)
+	return tile_map, true
+}
+
+// mark_tile_map_pixels gives the pixels of a tile map: each sprite drawn
+// as the picture of the tile map, from the left, in rows from the top; the
+// places after the last sprite are empty. Under the sprites, each drawn
+// form in the box of a form. Four bytes for each pixel: a tile map is
+// transparent.
+mark_tile_map_pixels :: proc(tile_map: ^Mark_Tile_Map) -> (pixels: []u8, width, height, channels: int) {
+	layout := tile_map.layout
+	channels = 4
+	width = layout.width
+	height = layout.height
+	pixels = rt.alloc_bytes(width * height * channels, 1)
+	sprite_cells := rt.arr_slice(&tile_map.sprites.cells)
+	for index in 0 ..< len(sprite_cells) {
+		sprite := mark_picture_pixels(tile_map.picture, &sprite_cells[index])
+		row_bytes := layout.sprite_width * channels
+		left := (index % layout.sprite_columns) * layout.sprite_width
+		top := (index / layout.sprite_columns) * layout.sprite_height
+		for row in 0 ..< layout.sprite_height {
+			dst_off := ((top + row) * width + left) * channels
+			src_off := row * row_bytes
+			_ = memory.bytes_copy(pixels[dst_off:dst_off + row_bytes], sprite[src_off:src_off + row_bytes])
+		}
+	}
+	form_drawn := rt.arr_slice(&tile_map.forms.drawn)
+	for index in 0 ..< len(form_drawn) {
+		form := mark_form_pixels(tile_map.picture, &form_drawn[index])
+		row_bytes := layout.form_width * channels
+		left := (index % layout.form_columns) * layout.form_width
+		top := layout.form_top + (index / layout.form_columns) * layout.form_height
+		for row in 0 ..< layout.form_height {
+			dst_off := ((top + row) * width + left) * channels
+			src_off := row * row_bytes
+			_ = memory.bytes_copy(pixels[dst_off:dst_off + row_bytes], form[src_off:src_off + row_bytes])
+		}
+	}
+	return
+}
+
+// mark_tile_map_png gives the PNG file of a tile map, the smallest that
+// the encoder writes for its pixels.
+mark_tile_map_png :: proc(tile_map: ^Mark_Tile_Map) -> (file: []u8, ok: bool) {
+	if tile_map.layout.width > MARK_PICTURE_SIDE_MOST || tile_map.layout.height > MARK_PICTURE_SIDE_MOST {
+		rt.err_str(rt.fmt4("modustool: the tile map {} of the mark is {} by {} pixels: a side is at most {}; ask for narrower rows\n", format.value(tile_map.picture.file_name), format.value(tile_map.layout.width), format.value(tile_map.layout.height), format.value(MARK_PICTURE_SIDE_MOST)))
+		return nil, false
+	}
+	pixels, width, height, channels := mark_tile_map_pixels(tile_map)
+	return mark_pixels_png(tile_map.picture.file_name, width, height, channels, pixels)
+}
+
+// mark_tile_map_table_fields_write writes the fields of the table of a
+// tile map, with no brace around them, so that a caller adds fields of its
+// own.
+mark_tile_map_table_fields_write :: proc(b: ^strings.String_Builder, tile_map: ^Mark_Tile_Map) {
+	layout := tile_map.layout
+	rt.sb_write(b, "\"sprites\":")
+	rt.sb_write_int(b, tile_map.sprites.cells.count)
+	rt.sb_write(b, ",\"columns\":")
+	rt.sb_write_int(b, layout.sprite_columns)
+	rt.sb_write(b, ",\"cells\":")
+	rt.sb_write_int(b, mark.MARK_GRID_SIZE)
+	rt.sb_write(b, ",\"tile\":{\"width\":")
+	rt.sb_write_int(b, layout.sprite_width)
+	rt.sb_write(b, ",\"height\":")
+	rt.sb_write_int(b, layout.sprite_height)
+	rt.sb_write(b, ",\"water\":")
+	rt.sb_write_int(b, mark.WATER_ROWS * tile_map.picture.mark_cell)
+	rt.sb_write(b, "},\"forms\":")
+	mark_forms_table_write(b, tile_map.picture, &tile_map.forms, layout)
+	rt.sb_write(b, ",\"animations\":[")
+	first_animation := true
+	for animation in mark.Animation {
+		frames := tile_map.sprites.of_frame[animation]
+		if len(frames) == 0 {
+			continue
+		}
+		if !first_animation {
+			rt.sb_write_byte(b, ',')
+		}
+		first_animation = false
+		rt.sb_write(b, "{\"name\":")
+		foundation.json_string_write(b, mark.animation_names[animation])
+		rt.sb_write(b, ",\"duration\":")
+		rt.sb_write_int(b, mark.animation_duration(animation))
+		rt.sb_write(b, ",\"frames\":[")
+		for sprite, frame_index in frames {
+			row, _ := mark.animation_frame(animation, frame_index + 1)
+			if frame_index > 0 {
+				rt.sb_write_byte(b, ',')
+			}
+			rt.sb_write_byte(b, '[')
+			rt.sb_write_int(b, sprite)
+			rt.sb_write_byte(b, ',')
+			rt.sb_write_int(b, int(row.duration_milliseconds))
+			rt.sb_write_byte(b, ']')
+		}
+		rt.sb_write_byte(b, ']')
+		mark_animation_play_write(b, animation, &tile_map.forms)
+		rt.sb_write_byte(b, '}')
+	}
+	rt.sb_write_byte(b, ']')
+}
+
+// The distinct frames of the animations of a tile map. Two frames with the
+// same cells (a frame of an animation that is the still heron again, a pose
+// that an animation takes two times) are one sprite.
+Mark_Sprites :: struct {
+	cells:    collections.Dynamic_Array(mark.Mark_Cells), // The first is the still heron.
+	of_frame: [mark.Animation][]int, // For each animation of the tile map, the sprite of its frames 1, 2, ...; none for the others.
+}
+
+// mark_sprites gives the sprites of every animation, or of one.
+mark_sprites :: proc(has_animation := false, only := mark.Animation.Blink) -> (sprites: Mark_Sprites, ok: bool) {
+	sprites.cells = rt.arr_make(mark.Mark_Cells)
+	rt.arr_push(&sprites.cells, mark.still_cells(.Modus_Heron))
+	for animation in mark.Animation {
+		if has_animation && animation != only {
+			continue
+		}
+		count := mark.animation_frame_count(animation)
+		places := rt.alloc_slice(int, count)
+		for frame in 1 ..= count {
+			cells, found := mark.animation_frame_cells(animation, frame)
+			if !found {
+				rt.err_str(rt.fmt2("modustool: the animation {} of the mark has no frame {}\n", format.value(mark.animation_names[animation]), format.value(frame)))
+				return {}, false
+			}
+			place := -1
+			known_slice := rt.arr_slice(&sprites.cells)
+			for index in 0 ..< len(known_slice) {
+				if mark.cells_differ_count(&known_slice[index], &cells) == 0 {
+					place = index
+					break
+				}
+			}
+			if place < 0 {
+				place = sprites.cells.count
+				rt.arr_push(&sprites.cells, cells)
+			}
+			places[frame - 1] = place
+		}
+		sprites.of_frame[animation] = places
+	}
+	return sprites, true
+}
+
+// mark_move_fault_text gives the sentence of a fault of the keys of
+// the moves, or "" for a table with no fault.
+mark_move_fault_text :: proc(table: []mark.Move_Key) -> string {
+	fault, animation, at := mark.move_keys_fault(table)
+	what := ""
+	switch fault {
+	case .None:
+		return ""
+	case .Times:
+		what = "the keys do not go from 0 to the end of the animation, each later than the one before"
+	case .Ends:
+		what = "the first or the last key is not the natural heron in its place"
+	case .Two_Ways:
+		what = "the way to this key goes to the right and upward at once"
+	case .Edge:
+		what = "a key past the right edge must hold, and the next one must be past the left edge"
+	case .Foot_In_Water:
+		what = "the key moves the heron while a foot is in the water"
+	case .Foot_Not_Above_Leg:
+		what = "the form of the key leaves out the last row of a frame with a foot in the water"
+	}
+	return rt.fmt3("the move of {}, the key at {} ms: {}", format.value(mark.animation_names[animation]), format.value(at), format.value(what))
+}
+
+// mark_forms_table_write writes the part of the table of the script
+// that says where the drawn forms are in a sheet of the home, in pixels.
+mark_forms_table_write :: proc(b: ^strings.String_Builder, home: Mark_Picture, forms: ^Mark_Forms, layout: Mark_Sheet_Layout) {
+	names := [9]string{"count", "columns", "top", "width", "height", "left", "up", "reachLeft", "reachRight"}
+	values := [9]int {
+		forms.drawn.count,
+		layout.form_columns,
+		layout.form_top,
+		layout.form_width,
+		layout.form_height,
+		mark.FORM_REACH_LEFT * home.mark_cell,
+		mark.FORM_REACH_UP * home.mark_cell,
+		mark.FORM_REACH_LEFT,
+		mark.FORM_REACH_RIGHT,
+	}
+	rt.sb_write_byte(b, '{')
+	for name, index in names {
+		if index > 0 {
+			rt.sb_write_byte(b, ',')
+		}
+		foundation.json_string_write(b, name)
+		rt.sb_write_byte(b, ':')
+		rt.sb_write_int(b, values[index])
+	}
+	rt.sb_write_byte(b, '}')
+}
+
+// mark_animation_play_write writes, for one animation, what the script plays.
+mark_animation_play_write :: proc(b: ^strings.String_Builder, animation: mark.Animation, forms: ^Mark_Forms) {
+	rt.sb_write(b, ",\"steps\":[")
+	for step, index in forms.steps[animation] {
+		if index > 0 {
+			rt.sb_write_byte(b, ',')
+		}
+		rt.sb_write_byte(b, '[')
+		rt.sb_write_int(b, step.milliseconds)
+		rt.sb_write_byte(b, ',')
+		rt.sb_write_int(b, step.sprite)
+		rt.sb_write_byte(b, ',')
+		rt.sb_write_int(b, step.form)
+		rt.sb_write_byte(b, ']')
+	}
+	rt.sb_write_byte(b, ']')
+	if !mark.animation_moves(animation) {
+		return
+	}
+	rt.sb_write(b, ",\"motion\":[")
+	first := true
+	for key in mark.move_keys {
+		if key.animation != animation {
+			continue
+		}
+		if !first {
+			rt.sb_write_byte(b, ',')
+		}
+		first = false
+		rt.sb_write_byte(b, '[')
+		rt.sb_write_int(b, key.at_milliseconds)
+		rt.sb_write_byte(b, ',')
+		rt.sb_write_int(b, key.cells_right)
+		rt.sb_write_byte(b, ',')
+		rt.sb_write_int(b, key.cells_up)
+		rt.sb_write_byte(b, ',')
+		rt.sb_write_int(b, int(key.edge))
+		rt.sb_write_byte(b, ',')
+		rt.sb_write_int(b, int(key.pace))
+		rt.sb_write_byte(b, ']')
+	}
+	rt.sb_write_byte(b, ']')
+}
+
+// The picture of the forms for a developer, a part of the picture that
+// `modustool logo` writes.
+MARK_ANIMATIONS_CHARACTER_WIDTH :: 8 // The font of the picture, 8 by 16.
+MARK_ANIMATIONS_FORM_BOX_WIDTH :: MARK_FORM_BOX_COLUMNS * MARK_ANIMATIONS_CELL_SIZE
+MARK_ANIMATIONS_FORM_BOX_HEIGHT :: (MARK_FORM_BOX_ROWS + mark.WATER_ROWS) * MARK_ANIMATIONS_CELL_SIZE
+
+// mark_animation_forms_height gives the height of the row of the forms of
+// an animation in the picture: 0 for an animation that does not move.
+mark_animation_forms_height :: proc(animation: mark.Animation) -> int {
+	if !mark.animation_moves(animation) {
+		return 0
+	}
+	// A heading, the boxes, two lines of text under each box.
+	return MARK_ANIMATIONS_LINE + MARK_ANIMATIONS_FORM_BOX_HEIGHT + 2 * MARK_ANIMATIONS_LINE + MARK_ANIMATIONS_GAP
+}
+
+// mark_animation_forms_width gives the width of the widest row of forms.
+mark_animation_forms_width :: proc(forms: ^Mark_Forms) -> int {
+	most := 0
+	for animation in mark.Animation {
+		count := 0
+		for step in forms.steps[animation] {
+			if step.form >= 0 {
+				count += 1
+			}
+		}
+		most = max(most, count)
+	}
+	return most * (MARK_ANIMATIONS_FORM_BOX_WIDTH + MARK_ANIMATIONS_GAP)
+}
+
+// mark_animation_forms_draw draws the row of the forms of an animation at
+// (x, y) of the picture.
+mark_animation_forms_draw :: proc(canvas: graphics.Canvas, x, y: int, animation: mark.Animation, sprites: ^Mark_Sprites, forms: ^Mark_Forms) {
+	cell := MARK_ANIMATIONS_CELL_SIZE
+	graphics.text(canvas, x, y, rt.fmt1("the forms of the move of {}: whole cells; the standing leg and the water keep their place", format.value(mark.animation_names[animation])), graphics.DARK_DIM)
+	box_x := x
+	at := 0
+	drawn_slice := rt.arr_slice(&forms.drawn)
+	forms_slice := rt.arr_slice(&forms.forms)
+	sprite_cells := rt.arr_slice(&sprites.cells)
+	for step in forms.steps[animation] {
+		start := at
+		at += step.milliseconds
+		if step.form < 0 {
+			continue
+		}
+		drawn := &drawn_slice[step.form]
+		box_y := y + MARK_ANIMATIONS_LINE
+		graphics.fill(canvas, box_x, box_y, MARK_ANIMATIONS_FORM_BOX_WIDTH, MARK_ANIMATIONS_FORM_BOX_HEIGHT, graphics.DARK_CARD_TOP)
+		// The place of the natural heron in the box.
+		heron_x := box_x + mark.FORM_REACH_LEFT * cell
+		heron_y := box_y + mark.FORM_REACH_UP * cell
+		// The water of the frame: a view of the picture that holds its two
+		// rows only, so that the frame draws nothing above them.
+		water_y := heron_y + mark.BODY_ROWS * cell
+		water := graphics.Canvas {
+			pixels = canvas.pixels[water_y * canvas.stride + heron_x:],
+			width  = mark.mark_size(cell),
+			height = mark.WATER_ROWS * cell,
+			stride = canvas.stride,
+		}
+		mark.cells_draw(water, .Modus_Heron, &sprite_cells[step.sprite], 0, -mark.BODY_ROWS * cell, cell, .Smooth, false)
+		mark.form_cells_draw(canvas, drawn, heron_x, heron_y, cell, .Smooth, false)
+		origin := "the frame"
+		switch mark.form_origin(forms_slice[step.form]) {
+		case .Frame:
+		case .Lines:
+			origin = "lines"
+		case .Corrected:
+			origin = "lines, corrected"
+		}
+		caption := [2]string {
+			rt.fmt4("{} ms: {}, {} by {}", format.value(start), format.value(mark.form_names[forms_slice[step.form]]), format.value(drawn.columns), format.value(drawn.rows)),
+			origin,
+		}
+		for line, index in caption {
+			assert(len(line) * MARK_ANIMATIONS_CHARACTER_WIDTH <= MARK_ANIMATIONS_FORM_BOX_WIDTH)
+			graphics.text(canvas, box_x, box_y + MARK_ANIMATIONS_FORM_BOX_HEIGHT + 4 + index * MARK_ANIMATIONS_LINE, line, graphics.DARK_DIM)
+		}
+		box_x += MARK_ANIMATIONS_FORM_BOX_WIDTH + MARK_ANIMATIONS_GAP
+	}
+}

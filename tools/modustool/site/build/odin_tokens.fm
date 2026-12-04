@@ -1,0 +1,135 @@
+// The tokens of a Formula (or Odin) source that the declaration index and the
+// colors of the code on the site both read: the reader of a word of the language.
+module build
+
+import "formula:collections"
+import rt "../rt"
+import foundation "../foundation"
+
+// The built-in types of Formula/Odin: a name of this list in code is of the
+// class Type.
+ODIN_BUILT_IN_TYPES :: [56]string {
+	"bool", "b8", "b16", "b32", "b64",
+	"int", "uint", "uintptr", "rawptr", "any", "typeid",
+	"i8", "i16", "i32", "i64", "i128", "u8", "u16", "u32", "u64", "u128", "byte",
+	"i16le", "i32le", "i64le", "i128le", "u16le", "u32le", "u64le", "u128le",
+	"i16be", "i32be", "i64be", "i128be", "u16be", "u32be", "u64be", "u128be",
+	"f16", "f32", "f64", "f16le", "f32le", "f64le", "f16be", "f32be", "f64be",
+	"complex32", "complex64", "complex128", "quaternion64", "quaternion128", "quaternion256",
+	"rune", "string", "cstring",
+}
+
+// The extensions of the files that a span names: "boot.image" and "flake.nix"
+// are files, not a name after its package.
+SPAN_FILE_EXTENSIONS :: [39]string {
+	"fm", "lex", "odin", "md", "nix", "lock", "json", "js", "css", "html",
+	"txt", "png", "svg", "ico", "xml", "toml", "yaml", "yml", "sh", "image",
+	"img", "efi", "bin", "manifest", "license", "webmanifest", "c", "h", "rs",
+	"py", "asm", "ld", "log", "pem", "der", "wgsl", "hex0", "hex1", "hex2",
+}
+
+// One token of a source text: its kind and its byte offsets in the text.
+Odin_Token :: struct {
+	kind:  rt.Fm_Token_Kind,
+	start: int,
+	end:   int,
+}
+
+// odin_tokens gives the tokens of a text, or false when the tokenizer produces
+// an invalid or out-of-order token. Comments are kept as tokens and spaces and
+// line feeds are skipped; the caller writes the bytes between two tokens as
+// they are.
+odin_tokens :: proc(source: string) -> (tokens: []Odin_Token, ok: bool) {
+	raw := rt.fm_tokenize(source)
+	list := rt.arr_make(Odin_Token)
+	position := 0
+	for tok in raw {
+		if tok.kind == .Newline || tok.kind == .EOF {
+			continue
+		}
+		start := tok.offset
+		end := tok.offset + len(tok.text)
+		// Each token after the one before it, inside the text: else the
+		// output would not be the text.
+		if tok.kind == .Invalid || start < position || end < start || end > len(source) || len(rt.arr_slice(&list)) > len(source) {
+			return nil, false
+		}
+		rt.arr_push(&list, Odin_Token{kind = tok.kind, start = start, end = end})
+		position = end
+	}
+	return rt.arr_slice(&list), true
+}
+
+// is_odin_word tells whether a name is a keyword of the language or a built-in
+// type: no declaration of the sources has it.
+is_odin_word :: proc(name: string) -> bool {
+	built_in := ODIN_BUILT_IN_TYPES
+	for type_name in built_in {
+		if name == type_name {
+			return true
+		}
+	}
+	return rt.fm_is_keyword(name)
+}
+
+// name_is_capital tells whether a name starts with a capital letter.
+name_is_capital :: proc(name: string) -> bool {
+	return len(name) > 0 && name[0] >= 'A' && name[0] <= 'Z'
+}
+
+// name_is_constant tells whether a name is in capitals, with at least two
+// letters: PAGE_SIZE.
+name_is_constant :: proc(name: string) -> bool {
+	letters := 0
+	for character in transmute([]u8)name {
+		switch {
+		case character >= 'a' && character <= 'z':
+			return false
+		case character >= 'A' && character <= 'Z':
+			letters += 1
+		}
+	}
+	return letters >= 2
+}
+
+// file_name_of_path gives the name of a file after the last "/" of its path.
+file_name_of_path :: proc(p: string) -> string {
+	return p[rt.str_last_index_byte(p, '/') + 1:]
+}
+
+// path_without_dots resolves the parts "." and ".." of a relative path.
+path_without_dots :: proc(p: string) -> string {
+	parts := rt.arr_make(string)
+	for part in rt.str_split(p, "/") {
+		switch part {
+		case "", ".":
+		case "..":
+			s := rt.arr_slice(&parts)
+			if len(s) > 0 && s[len(s) - 1] != ".." {
+				parts.count -= 1
+			} else {
+				rt.arr_push(&parts, part)
+			}
+		case:
+			rt.arr_push(&parts, part)
+		}
+	}
+	return rt.str_join(rt.arr_slice(&parts), "/")
+}
+
+// odin_files_under adds the path of each Formula source file of a folder and
+// of its subfolders, excluding tests, to paths.
+odin_files_under :: proc(folder: string, paths: ^collections.Dynamic_Array(string)) {
+	entries, listed := rt.list_dir(folder)
+	if !listed {
+		return
+	}
+	for entry in entries {
+		p := foundation.join(folder, "/", entry.name)
+		if entry.is_directory {
+			odin_files_under(p, paths)
+		} else if foundation.path_is_system_source(entry.name) && !rt.str_has_suffix(entry.name, "_test.fm") && !rt.str_has_suffix(entry.name, "_test.odin") {
+			rt.arr_push(paths, p)
+		}
+	}
+}

@@ -1,0 +1,845 @@
+module resources
+
+import "formula:collections"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:sort"
+import "modus:contract/font_characters"
+import "modus:contract/font_outlines"
+import "modus:vector_font"
+import foundation "../foundation"
+import rt "../rt"
+
+// The vector fonts of the system (docs/FONTS.md).
+
+VECTOR_FONT_SOURCES_VARIABLE :: "VECTOR_FONT_SOURCES"
+VECTOR_FONT_FOLDER :: "resources/fonts"
+VECTOR_FONT_BUILD_FOLDER :: foundation.BUILD_FOLDER + "/fonts"
+CANDIDATES_PICTURE :: VECTOR_FONT_BUILD_FOLDER + "/candidates.png"
+
+// The default font of the system: one line to change (docs/FONTS.md, "The
+// font file").
+DEFAULT_VECTOR_FONT :: "paper_mono"
+
+// The candidates, in the order of the picture. family: the name that the
+// subset carries. A font with a Reserved Font Name (SIL OFL 1.1) is renamed
+// in its subset: a subset is a Modified Version (OFL FAQ 2.6).
+Vector_Font_Candidate :: struct {
+	name:         string, // The file name in resources/fonts, and the key in VECTOR_FONT_SOURCES.
+	family:       string,
+	license:      string,
+	license_file: string, // The full text of the license, in resources/fonts.
+	zero_form:    Zero_Form,
+}
+
+// The form of the zero in a subset. Slashed: the glyph that the feature
+// "zero" of the table GSUB gives for '0' (a single substitution), read from
+// the font file; a font with no such feature keeps its zero, and the tool
+// says so. The default zero of Paper Mono looks like its capital O.
+Zero_Form :: enum u8 {
+	Of_The_Font,
+	Slashed,
+}
+ZERO_FEATURE :: vector_font.Feature_Tag{'z', 'e', 'r', 'o'}
+
+vector_font_candidates := [7]Vector_Font_Candidate {
+	{"paper_mono", "Paper Mono ASCII", "SIL OFL 1.1, no Reserved Font Name", "OFL.txt", .Slashed},
+	{"dejavu_sans_mono", "DejaVu Sans Mono ASCII", "Bitstream Vera license; DejaVu changes in the public domain", "BITSTREAM_VERA_LICENSE.txt", .Of_The_Font},
+	{"jetbrains_mono", "JetBrains Mono ASCII", "SIL OFL 1.1, no Reserved Font Name", "OFL.txt", .Of_The_Font},
+	{"ibm_mono", "IBM Mono ASCII", "SIL OFL 1.1, Reserved Font Name Plex: renamed", "OFL.txt", .Of_The_Font},
+	{"fira_mono", "Fira Mono ASCII", "SIL OFL 1.1", "OFL.txt", .Of_The_Font},
+	{"commit_mono", "CommitMono ASCII", "SIL OFL 1.1 in the font file; MIT in its repository", "OFL.txt", .Of_The_Font},
+	{"iosevka", "Iosevka ASCII", "SIL OFL 1.1, no Reserved Font Name", "OFL.txt", .Of_The_Font},
+}
+
+// The weight of the default font for emphasis (the titles of the cards):
+// subset with the candidates, drawn at scale 1 only. Paper Mono has a
+// SemiBold and no Bold: the SemiBold is the emphasis.
+vector_font_emphasis := [1]Vector_Font_Candidate {
+	{"paper_mono_semibold", "Paper Mono ASCII SemiBold", "SIL OFL 1.1, no Reserved Font Name", "OFL.txt", .Slashed},
+}
+EMPHASIS_VECTOR_FONT :: "paper_mono_semibold"
+
+// The interface font (docs/FONTS.md, section 12): proportional, its two
+// weights. Not a candidate of the picture: the grid of cells is not its
+// place.
+vector_font_interface := [2]Vector_Font_Candidate {
+	{"b612", "B612 ASCII", "SIL OFL 1.1, no Reserved Font Name", "OFL.txt", .Of_The_Font},
+	{"b612_bold", "B612 ASCII Bold", "SIL OFL 1.1, no Reserved Font Name", "OFL.txt", .Of_The_Font},
+}
+INTERFACE_VECTOR_FONT :: "b612"
+INTERFACE_EMPHASIS_VECTOR_FONT :: "b612_bold"
+
+// The font of the scripts that the fonts of the faces lack (docs/FONTS.md,
+// "13.4 The subsets"): proportional, the last font of each fallback chain.
+vector_font_script_fallback := [1]Vector_Font_Candidate {
+	{"noto_sans", "Noto Sans LGC", "SIL OFL 1.1, no Reserved Font Name", "OFL.txt", .Of_The_Font},
+}
+SCRIPT_FALLBACK_VECTOR_FONT :: "noto_sans"
+
+@(private = "file")
+Subset_Request :: struct {
+	candidate:    Vector_Font_Candidate,
+	proportional: bool,
+}
+
+run_vector_fonts :: proc(args: []string) -> int {
+	_ = args
+	sources, _ := os.environment_get(rt.site_arena, VECTOR_FONT_SOURCES_VARIABLE)
+	if sources == "" {
+		rt.err_str("modustool: " + VECTOR_FONT_SOURCES_VARIABLE + " is not set. Use the development shell: nix develop\n")
+		return foundation.EXIT_FAILURE
+	}
+	_ = foundation.make_folder(VECTOR_FONT_FOLDER)
+	_ = foundation.make_folder(VECTOR_FONT_BUILD_FOLDER)
+	rt.out_str("font               source     subset   composite  advance  x-height cap      pairs  zero\n")
+	all := rt.arr_make(Subset_Request)
+	for candidate in vector_font_candidates {
+		rt.arr_push(&all, Subset_Request{candidate, false})
+	}
+	for candidate in vector_font_emphasis {
+		rt.arr_push(&all, Subset_Request{candidate, false})
+	}
+	for candidate in vector_font_interface {
+		rt.arr_push(&all, Subset_Request{candidate, true})
+	}
+	for candidate in vector_font_script_fallback {
+		rt.arr_push(&all, Subset_Request{candidate, true})
+	}
+	source_items := rt.str_split(sources, ";")
+	for request in rt.arr_slice(&all) {
+		candidate := request.candidate
+		p := ""
+		key_prefix := foundation.join(candidate.name, "=")
+		for item in source_items {
+			if rt.str_has_prefix(item, key_prefix) {
+				p = item[len(key_prefix):]
+			}
+		}
+		if p == "" {
+			rt.err_str(rt.fmt2("modustool: {} has no {}\n", format.value(VECTOR_FONT_SOURCES_VARIABLE), format.value(candidate.name)))
+			return foundation.EXIT_FAILURE
+		}
+		source, read := foundation.read_file(p)
+		if !read {
+			return foundation.EXIT_FAILURE
+		}
+		subset, report, ok := font_subset(source, candidate, request.proportional)
+		if !ok {
+			rt.err_str(rt.fmt2("modustool: {}: {}\n", format.value(p), format.value(report.problem)))
+			return foundation.EXIT_FAILURE
+		}
+		output := foundation.join(VECTOR_FONT_FOLDER, "/", candidate.name, ".ttf")
+		if !rt.write_file(output, subset) {
+			rt.err_str(foundation.join("modustool: cannot write ", output, "\n"))
+			return foundation.EXIT_FAILURE
+		}
+		license_path := foundation.join(VECTOR_FONT_FOLDER, "/", candidate.name, ".license")
+		if !rt.write_text(license_path, report.license_text) {
+			rt.err_str(foundation.join("modustool: cannot write ", license_path, "\n"))
+			return foundation.EXIT_FAILURE
+		}
+		line := rt.sb_make()
+		rt.sb_write(&line, candidate.name)
+		rt.sb_write(&line, " ")
+		rt.sb_write_int(&line, len(source))
+		rt.sb_write(&line, " ")
+		rt.sb_write_int(&line, len(subset))
+		rt.sb_write(&line, " ")
+		rt.sb_write_int(&line, report.composites)
+		rt.sb_write(&line, " ")
+		rt.sb_write_int(&line, report.measures.advance)
+		rt.sb_write(&line, " ")
+		rt.sb_write_int(&line, report.measures.x_height)
+		rt.sb_write(&line, " ")
+		rt.sb_write_int(&line, report.measures.cap_height)
+		rt.sb_write(&line, " ")
+		rt.sb_write_int(&line, report.pairs)
+		rt.sb_write(&line, " ")
+		rt.sb_write(&line, report.zero)
+		rt.sb_write_byte(&line, '\n')
+		rt.out_str(rt.sb_str(&line))
+		for equivalent in rt.arr_slice(&report.equivalents) {
+			eq_line := rt.sb_make()
+			rt.sb_write(&eq_line, "modustool: ")
+			rt.sb_write(&eq_line, candidate.name)
+			rt.sb_write(&eq_line, " has no glyph for U+")
+			rt.sb_write_hex(&eq_line, u64(equivalent.character), true, 4)
+			rt.sb_write(&eq_line, ": its subset draws it with the glyph of U+")
+			rt.sb_write_hex(&eq_line, u64(equivalent.taken_from), true, 4)
+			rt.sb_write_byte(&eq_line, '\n')
+			rt.out_str(rt.sb_str(&eq_line))
+		}
+		if candidate.zero_form == .Slashed && report.zero_glyph == 0 {
+			rt.out_str(rt.fmt1("modustool: {} has no single substitution of the feature zero for '0': its subset keeps the zero of the font\n", format.value(candidate.name)))
+		}
+	}
+	if !candidates_picture_write() {
+		return foundation.EXIT_FAILURE
+	}
+	rt.out_str(rt.fmt2("modustool: the subsets are in {}, the picture of the choice is {}\n", format.value(VECTOR_FONT_FOLDER), format.value(CANDIDATES_PICTURE)))
+	return 0
+}
+
+Subset_Report :: struct {
+	problem:      string,
+	composites:   int, // Glyphs made of glyphs, made simple.
+	pairs:        int, // The pair adjustments between the characters of the subset that it keeps.
+	zero_glyph:   int, // The glyph of the source that the subset draws for '0' in place of the glyph of the cmap; 0: the zero of the font.
+	zero:         string, // For the table of the command: "slashed (glyph n)" or "of the font".
+	measures:     vector_font.Font_Measures,
+	license_text: string,
+	equivalents:  collections.Dynamic_Array(Equivalent_Glyph), // The characters that the font lacks and that take the glyph of their equivalent.
+}
+
+// The glyphs of a subset: .notdef, then the characters of a glyph cache in
+// the order of their character index: the glyph of the index i is i + 1.
+SUBSET_GLYPHS :: 1 + font_characters.CHARACTER_COUNT
+
+// subset_character gives the character of a glyph of a subset, past
+// .notdef.
+subset_character :: proc(glyph: int) -> rune {
+	character, _ := font_characters.character_of_index(glyph - 1)
+	return character
+}
+
+// past_cache_ranges_of gives the runs of the characters past the glyph
+// cache that the subset of a font holds.
+past_cache_ranges_of :: proc(name: string) -> []font_outlines.Character_Range {
+	if name == INTERFACE_VECTOR_FONT || name == INTERFACE_EMPHASIS_VECTOR_FONT {
+		return font_outlines.interface_past_cache_ranges[:]
+	}
+	if name == DEFAULT_VECTOR_FONT || name == EMPHASIS_VECTOR_FONT {
+		return font_outlines.cell_past_cache_ranges[:]
+	}
+	if name == SCRIPT_FALLBACK_VECTOR_FONT {
+		return font_outlines.script_fallback_past_cache_ranges[:]
+	}
+	return nil
+}
+
+// past_cache_characters_of gives the characters of past_cache_ranges_of, in the
+// order of the code points. Their glyphs come after the glyphs of the
+// characters of the cache.
+past_cache_characters_of :: proc(name: string) -> []rune {
+	characters := rt.arr_make(rune)
+	for range in past_cache_ranges_of(name) {
+		for character := range.first; character <= range.last; character += 1 {
+			rt.arr_push(&characters, character)
+		}
+	}
+	return rt.arr_slice(&characters)
+}
+
+// A character of the subset that the font lacks, drawn with the glyph of
+// another character.
+Equivalent_Glyph :: struct {
+	character:  rune,
+	taken_from: rune,
+}
+
+@(rodata)
+equivalent_characters := [2]Equivalent_Glyph{{character = 0xA0, taken_from = ' '}, {character = 0xAD, taken_from = '-'}}
+
+// subset_glyph_of gives the glyph of the source that the subset draws for a
+// character: its own glyph, or the glyph of its equivalent when the font
+// lacks it. taken_from is the character whose glyph it is.
+subset_glyph_of :: proc(font: ^vector_font.Font_File, character: rune) -> (glyph: int, taken_from: rune, problem: vector_font.Font_Problem) {
+	glyph, problem = vector_font.glyph_of(font, character)
+	if problem != .No_Glyph {
+		return glyph, character, problem
+	}
+	for equivalent in equivalent_characters {
+		if equivalent.character == character {
+			glyph, problem = vector_font.glyph_of(font, equivalent.taken_from)
+			return glyph, equivalent.taken_from, problem
+		}
+	}
+	return 0, character, problem
+}
+
+// font_subset writes a TrueType file with the characters of a glyph cache
+// of a font, from the first face of a collection.
+font_subset :: proc(source: []u8, candidate: Vector_Font_Candidate, proportional: bool) -> (subset: []u8, report: Subset_Report, ok: bool) {
+	face, face_problem := vector_font.collection_face_offset(source, 0)
+	font, problem := vector_font.font_open(source, face)
+	if face_problem != .None || problem != .None {
+		report.problem = vector_font.font_problem_names[face_problem != .None ? face_problem : problem]
+		return nil, report, false
+	}
+	mem_buf := rt.alloc_slice(vector_font.Render_Memory, 1)
+	render_mem := &mem_buf[0]
+	report.measures, problem = vector_font.font_measures(&font, render_mem)
+	if problem != .None || (!report.measures.monospace && !proportional) {
+		report.problem = problem != .None ? vector_font.font_problem_names[problem] : "the font is not monospace"
+		return nil, report, false
+	}
+	report.zero = "of the font"
+	report.equivalents = rt.arr_make(Equivalent_Glyph)
+	kern: []u8
+	if proportional {
+		report.measures, problem = vector_font.proportional_measures(&font, report.measures)
+		if problem != .None {
+			report.problem = vector_font.font_problem_names[problem]
+			return nil, report, false
+		}
+		pair_table, pair_problem := vector_font.pair_table_open(&font)
+		if pair_problem != .None {
+			report.problem = rt.fmt1("the table kern: {}", format.value(vector_font.font_problem_names[pair_problem]))
+			return nil, report, false
+		}
+		kern, report.pairs = kern_table_write(&font, &pair_table, past_cache_characters_of(candidate.name))
+	}
+	past_cache_characters := past_cache_characters_of(candidate.name)
+	glyph_count := SUBSET_GLYPHS + len(past_cache_characters)
+	glyphs := rt.arr_make(u8)
+	offsets := rt.alloc_slice(u32, glyph_count + 1)
+	advances := rt.alloc_slice(u16, glyph_count)
+	left_sides := rt.alloc_slice(i16, glyph_count)
+	box := [4]i32{max(i32), max(i32), min(i32), min(i32)}
+	most_points, most_contours := 0, 0
+	outline := vector_font.Outline{points = render_mem.points[:], contour_ends = render_mem.contours[:]}
+	for index in 0 ..< glyph_count {
+		glyph := 0
+		if index > 0 {
+			character: rune
+			if index < SUBSET_GLYPHS {
+				character = subset_character(index)
+			} else {
+				character = past_cache_characters[index - SUBSET_GLYPHS]
+			}
+			taken_from: rune
+			glyph, taken_from, problem = subset_glyph_of(&font, character)
+			if problem != .None {
+				b := rt.sb_make()
+				rt.sb_write(&b, "the character U+")
+				rt.sb_write_hex(&b, u64(character), true, 4)
+				rt.sb_write(&b, ": ")
+				rt.sb_write(&b, vector_font.font_problem_names[problem])
+				report.problem = rt.sb_str(&b)
+				return nil, report, false
+			}
+			if taken_from != character {
+				rt.arr_push(&report.equivalents, Equivalent_Glyph{character = character, taken_from = taken_from})
+			}
+			if character == '0' && candidate.zero_form == .Slashed {
+				substitute, substitution_problem := vector_font.single_substitution(&font, ZERO_FEATURE, glyph)
+				if substitution_problem == .None {
+					glyph = substitute
+					report.zero_glyph = substitute
+					report.zero = rt.fmt1("slashed (glyph {})", format.value(substitute))
+				} else if substitution_problem != .No_Feature {
+					report.problem = rt.fmt1("the table GSUB: {}", format.value(vector_font.font_problem_names[substitution_problem]))
+					return nil, report, false
+				}
+			}
+		}
+		if is_composite(&font, glyph) {
+			report.composites += 1
+		}
+		if problem = vector_font.glyph_outline(&font, glyph, &outline); problem != .None {
+			report.problem = rt.fmt2("the glyph {}: {}", format.value(glyph), format.value(vector_font.font_problem_names[problem]))
+			return nil, report, false
+		}
+		offsets[index] = u32(glyphs.count)
+		advances[index] = u16(outline.advance)
+		if outline.point_count > 0 {
+			glyph_box := simple_glyph_write(&glyphs, &outline)
+			left_sides[index] = i16(glyph_box[0])
+			box = {min(box[0], glyph_box[0]), min(box[1], glyph_box[1]), max(box[2], glyph_box[2]), max(box[3], glyph_box[3])}
+			most_points = max(most_points, outline.point_count)
+			most_contours = max(most_contours, outline.contour_count)
+		}
+	}
+	offsets[glyph_count] = u32(glyphs.count)
+	tables := rt.arr_make(Subset_Table)
+	if font.os2.length > 0 {
+		rt.arr_push(&tables, Subset_Table{"OS/2", rt.clone_slice(source[font.os2.offset:font.os2.offset + font.os2.length])})
+	}
+	rt.arr_push(&tables, Subset_Table{"cmap", character_map_write(past_cache_characters)})
+	rt.arr_push(&tables, Subset_Table{"glyf", rt.arr_slice(&glyphs)})
+	head := rt.clone_slice(source[font.head.offset:font.head.offset + 54])
+	put_u32(head, 8, 0) // checkSumAdjustment, set at the end.
+	put_u16(head, 36, u16(i16(box[0])))
+	put_u16(head, 38, u16(i16(box[1])))
+	put_u16(head, 40, u16(i16(box[2])))
+	put_u16(head, 42, u16(i16(box[3])))
+	put_u16(head, 50, 1) // Long offsets in loca.
+	rt.arr_push(&tables, Subset_Table{"head", head})
+	hhea := rt.clone_slice(source[font.hhea.offset:font.hhea.offset + 36])
+	max_advance := u16(0)
+	for adv in advances {
+		if adv > max_advance {
+			max_advance = adv
+		}
+	}
+	put_u16(hhea, 10, max_advance) // advanceWidthMax.
+	put_u16(hhea, 34, u16(glyph_count))
+	rt.arr_push(&tables, Subset_Table{"hhea", hhea})
+	metrics := rt.alloc_bytes(4 * glyph_count, 1)
+	for index in 0 ..< glyph_count {
+		put_u16(metrics, 4 * index, advances[index])
+		put_u16(metrics, 4 * index + 2, u16(left_sides[index]))
+	}
+	rt.arr_push(&tables, Subset_Table{"hmtx", metrics})
+	if len(kern) > 0 {
+		rt.arr_push(&tables, Subset_Table{"kern", kern})
+	}
+	loca := rt.alloc_bytes(4 * (glyph_count + 1), 1)
+	for offset, index in offsets {
+		put_u32(loca, 4 * index, offset)
+	}
+	rt.arr_push(&tables, Subset_Table{"loca", loca})
+	maxp := rt.alloc_bytes(32, 1)
+	put_u32(maxp, 0, 0x00010000)
+	put_u16(maxp, 4, u16(glyph_count))
+	put_u16(maxp, 6, u16(most_points))
+	put_u16(maxp, 8, u16(most_contours))
+	put_u16(maxp, 14, 2) // maxZones.
+	rt.arr_push(&tables, Subset_Table{"maxp", maxp})
+	copyright := name_string(&font, 0)
+	license := name_string(&font, 13)
+	license_place := name_string(&font, 14)
+	rt.arr_push(&tables, Subset_Table{"name", name_table_write(candidate.family, copyright, license, license_place)})
+	post := rt.alloc_bytes(32, 1)
+	put_u32(post, 0, 0x00030000)
+	if font.post.length >= 32 {
+		_ = memory.bytes_copy(post[4:16], source[font.post.offset + 4:font.post.offset + 16])
+	}
+	put_u32(post, 12, proportional ? 0 : 1) // isFixedPitch.
+	rt.arr_push(&tables, Subset_Table{"post", post})
+	subset = sfnt_write(rt.arr_slice(&tables))
+
+	added := rt.sb_make()
+	for character in font_characters.added_characters {
+		rt.sb_write(&added, " U+")
+		rt.sb_write_hex(&added, u64(character), true, 4)
+	}
+	past_cache := rt.sb_make()
+	if len(past_cache_characters) > 0 {
+		rt.sb_write(&added, ",")
+		rt.sb_write(&past_cache, "the ")
+		rt.sb_write_int(&past_cache, len(past_cache_characters))
+		rt.sb_write(&past_cache, " characters that each process draws from the outlines, in these runs:\n")
+		for range in past_cache_ranges_of(candidate.name) {
+			rt.sb_write(&past_cache, "U+")
+			rt.sb_write_hex(&past_cache, u64(range.first), true, 4)
+			rt.sb_write(&past_cache, " to U+")
+			rt.sb_write_hex(&past_cache, u64(range.last), true, 4)
+			rt.sb_write_byte(&past_cache, '\n')
+		}
+	}
+	extra := rt.sb_make()
+	if proportional {
+		rt.sb_write(&extra, "; the ")
+		rt.sb_write_int(&extra, report.pairs)
+		rt.sb_write(&extra, " pair adjustments of its table kern between\nthese characters")
+	}
+	if report.zero_glyph != 0 {
+		rt.sb_write(&extra, ";\nthe character 0 is the glyph ")
+		rt.sb_write_int(&extra, report.zero_glyph)
+		rt.sb_write(&extra, " of the source, the slashed zero of its\nfeature zero")
+	}
+	lic := rt.sb_make()
+	rt.sb_write(&lic, copyright)
+	rt.sb_write(&lic, "\n\nThis file is a subset of ")
+	rt.sb_write(&lic, candidate.name)
+	rt.sb_write(&lic, ", made by \"modustool vector_fonts\" (docs/FONTS.md):\nthe characters 32 to 126, the characters U+00A0 to U+00FF, the characters")
+	rt.sb_write(&lic, rt.sb_str(&added))
+	rt.sb_write_byte(&lic, '\n')
+	rt.sb_write(&lic, rt.sb_str(&past_cache))
+	rt.sb_write(&lic, "and the glyph .notdef, each glyph a simple glyph\n(")
+	rt.sb_write_int(&lic, report.composites)
+	rt.sb_write(&lic, " glyphs made of glyphs were made simple), no hinting instructions, no\nOpenType layout tables")
+	rt.sb_write(&lic, rt.sb_str(&extra))
+	rt.sb_write(&lic, ". The subset carries the name \"")
+	rt.sb_write(&lic, candidate.family)
+	rt.sb_write(&lic, "\".\nLicense of the source: ")
+	rt.sb_write(&lic, candidate.license)
+	rt.sb_write(&lic, ".\n\nThe text of the license in the source font file:\n\n")
+	rt.sb_write(&lic, license)
+	rt.sb_write(&lic, "\n\nURL of the license: ")
+	rt.sb_write(&lic, license_place)
+	rt.sb_write(&lic, "\nThe full text of the license: ")
+	rt.sb_write(&lic, candidate.license_file)
+	rt.sb_write(&lic, ", in this folder.\n")
+	report.license_text = rt.sb_str(&lic)
+	return subset, report, true
+}
+
+// kern_table_write gives a kern table of version 0 with one subtable of
+// format 0.
+@(private = "file")
+kern_table_write :: proc(font: ^vector_font.Font_File, pair_table: ^vector_font.Pair_Table, past_cache_characters: []rune) -> (table: []u8, count: int) {
+	character_of_glyph :: proc(glyph: int, past_chars: []rune) -> rune {
+		if glyph < SUBSET_GLYPHS {
+			return subset_character(glyph)
+		}
+		return past_chars[glyph - SUBSET_GLYPHS]
+	}
+	if pair_table.count == 0 {
+		return nil, 0
+	}
+	glyph_count := SUBSET_GLYPHS + len(past_cache_characters)
+	pairs := rt.arr_make(u8)
+	for left in 1 ..< glyph_count {
+		for right in 1 ..< glyph_count {
+			adjustment := vector_font.character_pair_adjustment(font, pair_table, character_of_glyph(left, past_cache_characters), character_of_glyph(right, past_cache_characters))
+			if adjustment != 0 {
+				append_u16(&pairs, u16(left))
+				append_u16(&pairs, u16(right))
+				append_u16(&pairs, u16(i16(adjustment)))
+				count += 1
+			}
+		}
+	}
+	if count == 0 {
+		return nil, 0
+	}
+	out := rt.arr_make(u8)
+	append_u16(&out, 0) // version
+	append_u16(&out, 1) // one subtable
+	append_u16(&out, 0) // the version of the subtable
+	append_u16(&out, u16(vector_font.KERN_SUBTABLE_HEADER_SIZE + pairs.count))
+	append_u16(&out, 0x0001) // format 0, horizontal
+	append_u16(&out, u16(count))
+	power := 1
+	exponent := 0
+	for power * 2 <= count {
+		power *= 2
+		exponent += 1
+	}
+	append_u16(&out, u16(vector_font.KERN_PAIR_SIZE * power)) // searchRange
+	append_u16(&out, u16(exponent)) // entrySelector
+	append_u16(&out, u16(vector_font.KERN_PAIR_SIZE * (count - power))) // rangeShift
+	rt.arr_push_slice(&out, rt.arr_slice(&pairs))
+	return rt.arr_slice(&out), count
+}
+
+// is_composite says if a glyph is made of other glyphs.
+@(private = "file")
+is_composite :: proc(font: ^vector_font.Font_File, glyph: int) -> bool {
+	loca := font.bytes[font.loca.offset:font.loca.offset + font.loca.length]
+	start := font.long_offsets ? int(get_u32(loca, 4 * glyph)) : 2 * int(get_u16(loca, 2 * glyph))
+	end := font.long_offsets ? int(get_u32(loca, 4 * glyph + 4)) : 2 * int(get_u16(loca, 2 * glyph + 2))
+	if end <= start {
+		return false
+	}
+	return i16(get_u16(font.bytes, font.glyf.offset + start)) < 0
+}
+
+// simple_glyph_write appends a simple glyph: each coordinate as a 16-bit
+// difference, no instruction. It pads to 4 bytes and gives the box.
+@(private = "file")
+simple_glyph_write :: proc(out: ^collections.Dynamic_Array(u8), outline: ^vector_font.Outline) -> (box: [4]i32) {
+	box = {max(i32), max(i32), min(i32), min(i32)}
+	for point in outline.points[:outline.point_count] {
+		box = {min(box[0], point.x), min(box[1], point.y), max(box[2], point.x), max(box[3], point.y)}
+	}
+	append_u16(out, u16(outline.contour_count))
+	for value in box {
+		append_u16(out, u16(i16(value)))
+	}
+	for end in outline.contour_ends[:outline.contour_count] {
+		append_u16(out, u16(end - 1))
+	}
+	append_u16(out, 0) // No instruction.
+	for point in outline.points[:outline.point_count] {
+		rt.arr_push(out, point.on_curve ? u8(1) : u8(0)) // 16-bit differences on both axes.
+	}
+	previous: i32
+	for point in outline.points[:outline.point_count] {
+		append_u16(out, u16(i16(point.x - previous)))
+		previous = point.x
+	}
+	previous = 0
+	for point in outline.points[:outline.point_count] {
+		append_u16(out, u16(i16(point.y - previous)))
+		previous = point.y
+	}
+	for out.count % 4 != 0 {
+		rt.arr_push(out, u8(0))
+	}
+	return box
+}
+
+@(private = "file")
+Character_Map_Segment :: struct {
+	first, last: u16,
+	delta:       int,
+}
+
+@(private = "file")
+character_map_segment_less :: proc(a, b: Character_Map_Segment) -> bool {
+	return a.first < b.first
+}
+
+// character_map_write gives a cmap with one subtable of format 4.
+@(private = "file")
+character_map_write :: proc(past_cache_characters: []rune) -> []u8 {
+	segments := rt.arr_make(Character_Map_Segment)
+	rt.arr_push(&segments, Character_Map_Segment{first = font_characters.ASCII_FIRST, last = font_characters.ASCII_LAST, delta = 1 - font_characters.ASCII_FIRST})
+	rt.arr_push(&segments, Character_Map_Segment{first = font_characters.LATIN_FIRST, last = font_characters.LATIN_LAST, delta = 1 + font_characters.ASCII_COUNT - font_characters.LATIN_FIRST})
+	for character, offset in font_characters.added_characters {
+		rt.arr_push(&segments, Character_Map_Segment{first = u16(character), last = u16(character), delta = 1 + font_characters.ADDED_FIRST_INDEX + offset - int(character)})
+	}
+	for character, offset in past_cache_characters {
+		glyph := SUBSET_GLYPHS + offset
+		seg_slice := rt.arr_slice(&segments)
+		last := len(seg_slice) - 1
+		if offset > 0 && character == past_cache_characters[offset - 1] + 1 {
+			seg_slice[last].last = u16(character)
+		} else {
+			rt.arr_push(&segments, Character_Map_Segment{first = u16(character), last = u16(character), delta = glyph - int(character)})
+		}
+	}
+	seg_sorted := rt.arr_slice(&segments)
+	if len(seg_sorted) > 1 {
+		sort.in_place_merge_sort(seg_sorted, character_map_segment_less)
+	}
+	// The last one maps 0xFFFF to the glyph 0.
+	rt.arr_push(&segments, Character_Map_Segment{first = 0xFFFF, last = 0xFFFF, delta = 1})
+	all_segments := rt.arr_slice(&segments)
+	count := len(all_segments)
+	power := 1
+	exponent := 0
+	for power * 2 <= count {
+		power *= 2
+		exponent += 1
+	}
+	out := rt.arr_make(u8)
+	append_u16(&out, 0)
+	append_u16(&out, 1)
+	append_u16(&out, 3) // Windows, Unicode basic plane.
+	append_u16(&out, 1)
+	append_u32(&out, 12)
+	append_u16(&out, 4)
+	append_u16(&out, u16(16 + 8 * count)) // length
+	append_u16(&out, 0) // language
+	append_u16(&out, u16(2 * count))
+	append_u16(&out, u16(2 * power)) // searchRange
+	append_u16(&out, u16(exponent)) // entrySelector
+	append_u16(&out, u16(2 * count - 2 * power)) // rangeShift
+	for segment in all_segments {
+		append_u16(&out, segment.last)
+	}
+	append_u16(&out, 0) // reservedPad
+	for segment in all_segments {
+		append_u16(&out, segment.first)
+	}
+	for segment in all_segments {
+		append_u16(&out, u16((segment.delta + 0x10000) % 0x10000))
+	}
+	for _ in all_segments {
+		append_u16(&out, 0)
+	}
+	return rt.arr_slice(&out)
+}
+
+// name_string gives a name of the font (Windows, Unicode) as UTF-16 code
+// units turned to bytes: ASCII stays, another character becomes "?" but
+// for the copyright sign.
+@(private = "file")
+name_string :: proc(font: ^vector_font.Font_File, name_id: int) -> string {
+	table := font.bytes[font.name.offset:font.name.offset + font.name.length]
+	if len(table) < 6 {
+		return ""
+	}
+	count := int(get_u16(table, 2))
+	storage := int(get_u16(table, 4))
+	for index in 0 ..< count {
+		record := 6 + 12 * index
+		if record + 12 > len(table) {
+			break
+		}
+		if get_u16(table, record) != 3 || int(get_u16(table, record + 6)) != name_id {
+			continue
+		}
+		length := int(get_u16(table, record + 8))
+		offset := storage + int(get_u16(table, record + 10))
+		if offset + length > len(table) {
+			break
+		}
+		builder := rt.sb_make()
+		for at := offset; at + 1 < offset + length; at += 2 {
+			unit := get_u16(table, at)
+			if unit == 0xA9 {
+				rt.sb_write(&builder, "(c)")
+			} else if unit == '\n' || (unit >= 32 && unit < 127) {
+				rt.sb_write_byte(&builder, u8(unit))
+			} else {
+				rt.sb_write_byte(&builder, '?')
+			}
+		}
+		return rt.sb_str(&builder)
+	}
+	return ""
+}
+
+@(private = "file")
+Name_Table_Entry :: struct {
+	id:   u16,
+	text: string,
+}
+
+// name_table_write gives a name table of format 0 with the copyright, the
+// family, the style, the full name, the license and its place.
+@(private = "file")
+name_table_write :: proc(family, copyright, license, license_place: string) -> []u8 {
+	names := [6]Name_Table_Entry{{0, copyright}, {1, family}, {2, "Regular"}, {4, family}, {13, license}, {14, license_place}}
+	out := rt.arr_make(u8)
+	append_u16(&out, 0)
+	append_u16(&out, u16(len(names)))
+	append_u16(&out, u16(6 + 12 * len(names)))
+	offset := 0
+	for name in names {
+		append_u16(&out, 3)
+		append_u16(&out, 1)
+		append_u16(&out, 0x409)
+		append_u16(&out, name.id)
+		append_u16(&out, u16(2 * len(name.text)))
+		append_u16(&out, u16(offset))
+		offset += 2 * len(name.text)
+	}
+	for name in names {
+		for character in transmute([]u8)name.text {
+			append_u16(&out, u16(character))
+		}
+	}
+	return rt.arr_slice(&out)
+}
+
+Subset_Table :: struct {
+	tag:  string,
+	data: []u8,
+}
+
+// sfnt_write gives a TrueType file of tables in the order of their tags,
+// with the checksums and the checksum adjustment of head. The font of the
+// name of the mark is written with it too (mark_font.fm).
+sfnt_write :: proc(tables: []Subset_Table) -> []u8 {
+	count := len(tables)
+	out := rt.arr_make(u8)
+	append_u32(&out, 0x00010000)
+	append_u16(&out, u16(count))
+	power := 1
+	exponent := 0
+	for power * 2 <= count {
+		power *= 2
+		exponent += 1
+	}
+	append_u16(&out, u16(16 * power))
+	append_u16(&out, u16(exponent))
+	append_u16(&out, u16(16 * count - 16 * power))
+	offset := 12 + 16 * count
+	head_offset := 0
+	for table in tables {
+		rt.arr_push_slice(&out, transmute([]u8)table.tag)
+		append_u32(&out, table_checksum(table.data))
+		append_u32(&out, u32(offset))
+		append_u32(&out, u32(len(table.data)))
+		if table.tag == "head" {
+			head_offset = offset
+		}
+		offset += ((len(table.data) + 3) / 4) * 4
+	}
+	for table in tables {
+		rt.arr_push_slice(&out, table.data)
+		for out.count % 4 != 0 {
+			rt.arr_push(&out, u8(0))
+		}
+	}
+	result := rt.arr_slice(&out)
+	put_u32(result, head_offset + 8, 0xB1B0AFBA - table_checksum(result))
+	return result
+}
+
+// table_checksum gives the checksum of a table or of a whole file: the sum
+// of its words of 32 bits, big endian, with zeros after its last byte up to
+// a whole word. The sum wraps at 32 bits.
+table_checksum :: proc(data: []u8) -> (sum: u32) {
+	for at := 0; at < len(data); at += 4 {
+		word: u32
+		for index in 0 ..< 4 {
+			word <<= 8
+			if at + index < len(data) {
+				word |= u32(data[at + index])
+			}
+		}
+		sum += word
+	}
+	return sum
+}
+
+get_u16 :: proc(data: []u8, at: int) -> u16 {
+	if at < 0 || at + 2 > len(data) {
+		return 0
+	}
+	return (u16(data[at]) << 8) | u16(data[at + 1])
+}
+
+get_u32 :: proc(data: []u8, at: int) -> u32 {
+	return (u32(get_u16(data, at)) << 16) | u32(get_u16(data, at + 2))
+}
+
+put_u16 :: proc(data: []u8, at: int, value: u16) {
+	data[at] = u8(value >> 8)
+	data[at + 1] = u8(value)
+}
+
+put_u32 :: proc(data: []u8, at: int, value: u32) {
+	put_u16(data, at, u16(value >> 16))
+	put_u16(data, at + 2, u16(value))
+}
+
+append_u16 :: proc(out: ^collections.Dynamic_Array(u8), value: u16) {
+	rt.arr_push(out, u8(value >> 8))
+	rt.arr_push(out, u8(value))
+}
+
+append_u32 :: proc(out: ^collections.Dynamic_Array(u8), value: u32) {
+	append_u16(out, u16(value >> 16))
+	append_u16(out, u16(value))
+}
+
+FONT_OUTLINES_OUTPUT :: VECTOR_FONT_BUILD_FOLDER + "/font_outlines.bin"
+
+// The fonts of the resource of the outlines, by the names that
+// text_rendering.outline_font_name gives: the fonts of the faces and the
+// font of the missing scripts.
+FONT_OUTLINES_FONTS :: [5]string{INTERFACE_VECTOR_FONT, INTERFACE_EMPHASIS_VECTOR_FONT, DEFAULT_VECTOR_FONT, EMPHASIS_VECTOR_FONT, SCRIPT_FALLBACK_VECTOR_FONT}
+
+// font_outlines_write writes the resource of the font outlines from the
+// subsets in resources/fonts, checks it with the reader of the modules,
+// and gives it as a resource of the boot image.
+font_outlines_write :: proc() -> (resource: Resource_File, ok: bool) {
+	_ = foundation.make_folder(VECTOR_FONT_BUILD_FOLDER)
+	names := FONT_OUTLINES_FONTS
+	fonts: [5]font_outlines.Font_Input
+	for name, index in names {
+		if len(name) == 0 || len(name) >= font_outlines.NAME_SIZE {
+			rt.err_str(rt.fmt3("modustool: the font {} has a name of {} bytes; the font outlines hold names of 1 to {} bytes\n", format.value(name), format.value(len(name)), format.value(font_outlines.NAME_SIZE - 1)))
+			return {}, false
+		}
+		bytes := foundation.read_file(foundation.join(VECTOR_FONT_FOLDER, "/", name, ".ttf")) or_return
+		fonts[index] = {name = name, bytes = bytes}
+	}
+	size := font_outlines.resource_size(fonts[:])
+	out := rt.alloc_bytes(size, 8)
+	if _, written := font_outlines.resource_write(fonts[:], out); !written {
+		rt.err_str("modustool: the font outlines cannot be written: a name or a file is refused\n")
+		return {}, false
+	}
+	room_buf := rt.alloc_slice(font_outlines.Record_Room, 1)
+	room := &room_buf[0]
+	if _, problem := font_outlines.validate(out, room[:]); problem.kind != .None {
+		rt.err_str(rt.fmt1("modustool: the font outlines are refused: {}\n", format.value(font_outlines.problem_sentences[problem.kind])))
+		return {}, false
+	}
+	if !rt.write_file(FONT_OUTLINES_OUTPUT, out) {
+		rt.err_str(foundation.join("modustool: cannot write ", FONT_OUTLINES_OUTPUT, "\n"))
+		return {}, false
+	}
+	return Resource_File{name = font_outlines.RESOURCE_NAME, path = FONT_OUTLINES_OUTPUT}, true
+}

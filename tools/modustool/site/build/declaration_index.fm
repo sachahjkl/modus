@@ -1,0 +1,403 @@
+// The declaration index: each declaration of the sources of the system,
+// with its kind, its signature and its place. Each build writes the link
+// pages of the manual from it, and the site shows it
+// (docs/SITE.md, "The declarations of the sources").
+module build
+
+import "formula:collections"
+import rt "../rt"
+import foundation "../foundation"
+
+// comment_links gives each link "[label](target)" of the text of a comment,
+// outside its code spans, with the byte where it starts.
+comment_links :: proc(text: string) -> (targets: []string, starts: []int) {
+	target_list := rt.arr_make(string)
+	start_list := rt.arr_make(int)
+	index := 0
+	for index < len(text) {
+		switch text[index] {
+		case '`':
+			end := rt.str_index_byte(text[index + 1:], '`')
+			if end < 0 {
+				index = len(text)
+				continue
+			}
+			index += end + 2
+			continue
+		case '[':
+			if _, target, end, found := markdown_link_at(text, index); found {
+				rt.arr_push(&target_list, target)
+				rt.arr_push(&start_list, index)
+				index = end
+				continue
+			}
+		}
+		index += 1
+	}
+	return rt.arr_slice(&target_list), rt.arr_slice(&start_list)
+}
+
+// The folders whose declarations the index holds: the sources of the system.
+DECLARATION_INDEX_FOLDERS :: [7]string {
+	foundation.SOURCE_FOLDER_KERNEL,
+	foundation.SOURCE_FOLDER_BOOT,
+	foundation.SOURCE_FOLDER_PUBLIC,
+	foundation.SOURCE_FOLDER_DRIVER,
+	foundation.SOURCE_FOLDER_LEX,
+	foundation.SOURCE_FOLDER_INTERNAL,
+	foundation.SOURCE_FOLDER_MODULES,
+}
+
+Declaration_Kind :: enum {
+	Procedure,
+	Type,
+	Constant,
+	Variable,
+}
+
+declaration_kind_names := [Declaration_Kind]string {
+	.Procedure = "procedure",
+	.Type      = "type",
+	.Constant  = "constant",
+	.Variable  = "global variable",
+}
+
+// One declaration at the top of a package of the sources.
+Indexed_Declaration :: struct {
+	name:           string,
+	package_name:   string, // The name after "module" / "package" in its file.
+	folder:         string, // The folder of its file: "src/library/modus/graphics".
+	file:           string,
+	line:           int,
+	kind:           Declaration_Kind,
+	signature:      string, // One line, with no body and no comment.
+	first_sentence: string, // Of the comment above it, or of its line; or "".
+	comment:        string, // The Markdown of the comment above it, or of its line; or "".
+}
+
+// The declaration index: each declaration, the declarations of each name,
+// and the folders that hold one.
+Declaration_Index :: struct {
+	declarations:          collections.Dynamic_Array(Indexed_Declaration),
+	by_name:               collections.Hash_Map(string, collections.Dynamic_Array(int)),
+	folders:               collections.Hash_Map(string, bool),
+	packages:              collections.Hash_Map(string, bool),
+	files_not_parsed:      int,
+	first_file_not_parsed: string,
+}
+
+// declaration_index_make gives an empty index.
+declaration_index_make :: proc() -> Declaration_Index {
+	return Declaration_Index{
+		declarations = rt.arr_make(Indexed_Declaration),
+		by_name      = rt.map_str_make(collections.Dynamic_Array(int)),
+		folders      = rt.map_str_make(bool),
+		packages     = rt.map_str_make(bool),
+	}
+}
+
+// declaration_index_add adds one declaration to an index.
+declaration_index_add :: proc(index: ^Declaration_Index, declaration: Indexed_Declaration) {
+	rt.arr_push(&index.declarations, declaration)
+	place := len(rt.arr_slice(&index.declarations)) - 1
+	list, found := rt.map_str_get(&index.by_name, declaration.name)
+	if !found {
+		list = rt.arr_make(int)
+	}
+	rt.arr_push(&list, place)
+	rt.map_str_set(&index.by_name, declaration.name, list)
+	rt.map_str_set(&index.folders, declaration.folder, true)
+	rt.map_str_set(&index.packages, declaration.package_name, true)
+	rt.map_str_set(&index.packages, declaration.folder[rt.str_last_index_byte(declaration.folder, '/') + 1:], true)
+}
+
+// declaration_one_line gives a text of Formula/Odin on one line: its tokens
+// with no comment, one space where the text had spaces, no space inside
+// the brackets and no comma before a closing bracket.
+declaration_one_line :: proc(text: string) -> string {
+	tokens, ok := odin_tokens(text)
+	if !ok {
+		words := rt.str_fields(text)
+		return rt.str_join(words, " ")
+	}
+	parts := rt.arr_make(string)
+	previous_end := -1
+	previous_tok := ""
+	for token in tokens {
+		if token.kind == .Comment {
+			continue
+		}
+		tok_text := text[token.start:token.end]
+		closing := tok_text == ")" || tok_text == "]" || tok_text == "}"
+		if closing {
+			s := rt.arr_slice(&parts)
+			if len(s) > 0 && s[len(s) - 1] == "," {
+				parts.count -= 1
+			}
+		}
+		opened := previous_tok == "(" || previous_tok == "[" || previous_tok == "{"
+		if previous_end >= 0 && token.start > previous_end && !closing && !opened && tok_text != "," {
+			rt.arr_push(&parts, " ")
+		}
+		rt.arr_push(&parts, tok_text)
+		previous_end = token.end
+		previous_tok = tok_text
+	}
+	return rt.str_concat(rt.arr_slice(&parts))
+}
+
+// declaration_first_brace gives the offset in a text of its first "{", or -1.
+declaration_first_brace :: proc(text: string) -> int {
+	tokens, ok := odin_tokens(text)
+	if !ok {
+		return -1
+	}
+	for token in tokens {
+		if token.kind == .Punct && text[token.start:token.end] == "{" {
+			return token.start
+		}
+	}
+	return -1
+}
+
+@(private = "file")
+declaration_kind_of_fm :: proc(decl: rt.Fm_Decl) -> Declaration_Kind {
+	switch decl.kind {
+	case .Variable:
+		return .Variable
+	case .Proc:
+		return .Procedure
+	case .Struct, .Enum, .Bit_Set, .Union, .Distinct, .Array_Type, .Type_Alias:
+		return .Type
+	case .Constant, .Unknown:
+		rhs := rt.str_trim_space(decl.type_text)
+		// Type expressions such as `^T`, `[^]T`, `[]T`, `map[...]`, `bit_field`, `matrix[...]`, `proc(...)`
+		if rt.str_has_prefix(rhs, "^") || rt.str_has_prefix(rhs, "[]") || rt.str_has_prefix(rhs, "map[") || rt.str_has_prefix(rhs, "bit_field") || rt.str_has_prefix(rhs, "matrix[") || rt.str_has_prefix(rhs, "proc") {
+			return .Type
+		}
+		// Capitalized non-ALL_CAPS alias `Name :: Other_Name` or `Name :: pkg.Other_Name`
+		if name_is_capital(decl.name) && !name_is_constant(decl.name) {
+			if dot := rt.str_index_byte(rhs, '.'); dot > 0 {
+				if foundation.is_odin_identifier(rhs[:dot]) && foundation.is_odin_identifier(rhs[dot + 1:]) {
+					return .Type
+				}
+			} else if foundation.is_odin_identifier(rhs) {
+				return .Type
+			}
+		}
+		return .Constant
+	}
+	return .Constant
+}
+
+@(private = "file")
+declaration_signature_of_fm :: proc(decl: rt.Fm_Decl) -> string {
+	text := decl.source_text
+	if text == "" {
+		return ""
+	}
+	if decl.kind == .Proc {
+		// Cut before the procedure body `{` (skipping any `{` inside `()` / `[]`).
+		tokens, ok := odin_tokens(text)
+		if ok {
+			d_p := 0
+			d_b := 0
+			for tok in tokens {
+				if tok.kind == .Comment {
+					continue
+				}
+				tt := text[tok.start:tok.end]
+				if d_p == 0 && d_b == 0 && tt == "{" {
+					text = text[:tok.start]
+					break
+				}
+				if tt == "(" { d_p += 1 } else if tt == ")" && d_p > 0 { d_p -= 1 }
+				if tt == "[" { d_b += 1 } else if tt == "]" && d_b > 0 { d_b -= 1 }
+			}
+		}
+		return declaration_one_line(text)
+	}
+	if brace := declaration_first_brace(text); brace >= 0 {
+		text = foundation.join(text[:brace], "{...}")
+	}
+	return declaration_one_line(text)
+}
+
+// declarations_of_file gives the declarations of one Formula source file.
+declarations_of_file :: proc(p, source: string) -> (found: []Indexed_Declaration, parsed: bool) {
+	parsed_file := rt.fm_parse_file(source)
+	if parsed_file.module_name == "" {
+		return nil, false
+	}
+	list := rt.arr_make(Indexed_Declaration)
+	slash := rt.str_last_index_byte(p, '/')
+	folder := slash > 0 ? p[:slash] : ""
+	for decl in parsed_file.decls {
+		if decl.name == "" || decl.name == "_" {
+			continue
+		}
+		description := markdown_of(decl.doc_comment)
+		if description == "" {
+			description = markdown_of(decl.line_comment)
+		}
+		first := about_of(description, "")
+		rt.arr_push(&list, Indexed_Declaration{
+			name           = decl.name,
+			package_name   = parsed_file.module_name,
+			folder         = folder,
+			file           = p,
+			line           = decl.line,
+			kind           = declaration_kind_of_fm(decl),
+			signature      = declaration_signature_of_fm(decl),
+			first_sentence = first,
+			comment        = description,
+		})
+	}
+	return rt.arr_slice(&list), true
+}
+
+// declaration_index_fill adds the declarations of the sources of the system
+// to an index. With non-empty names, it parses only files whose text holds one
+// of them.
+declaration_index_fill :: proc(index: ^Declaration_Index, names: []string) -> bool {
+	paths := rt.arr_make(string)
+	folders := DECLARATION_INDEX_FOLDERS
+	for folder in folders {
+		odin_files_under(folder, &paths)
+	}
+	for p in rt.arr_slice(&paths) {
+		source, read_ok := foundation.read_text_file_quiet(p)
+		if !read_ok {
+			rt.err_str(foundation.join("modustool: cannot read ", p, "\n"))
+			return false
+		}
+		if len(names) > 0 && !text_holds_one_of(source, names) {
+			continue
+		}
+		found, parsed := declarations_of_file(p, source)
+		if !parsed {
+			index.files_not_parsed += 1
+			if index.first_file_not_parsed == "" {
+				index.first_file_not_parsed = p
+			}
+			continue
+		}
+		for declaration in found {
+			declaration_index_add(index, declaration)
+		}
+	}
+	return true
+}
+
+// text_holds_one_of tells whether a text holds one of these names.
+text_holds_one_of :: proc(text: string, names: []string) -> bool {
+	for name in names {
+		if rt.str_contains(text, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// The forms of a code span that can name a declaration: a name, a name with
+// empty parentheses, and either one after the name of its package.
+Declaration_Span :: struct {
+	qualifier: string,
+	name:      string,
+	called:    bool,
+}
+
+// declaration_span_read reads the form of a code span: a name, "name()",
+// "package.name" or "package.name()".
+declaration_span_read :: proc(code: string) -> (span: Declaration_Span, is_name: bool) {
+	text := code
+	if rt.str_has_suffix(text, "()") {
+		text = text[:len(text) - 2]
+		span.called = true
+	}
+	if period := rt.str_index_byte(text, '.'); period >= 0 {
+		span.qualifier = text[:period]
+		text = text[period + 1:]
+		extensions := SPAN_FILE_EXTENSIONS
+		for extension in extensions {
+			if text == extension {
+				return Declaration_Span{}, false
+			}
+		}
+		if !foundation.is_odin_identifier(span.qualifier) {
+			return Declaration_Span{}, false
+		}
+	}
+	if !foundation.is_odin_identifier(text) || is_odin_word(text) {
+		return Declaration_Span{}, false
+	}
+	span.name = text
+	return span, true
+}
+
+// is_plain_word tells whether a name is lowercase letters only.
+is_plain_word :: proc(name: string) -> bool {
+	for character in transmute([]u8)name {
+		if character < 'a' || character > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+// What the resolution of a name gives.
+Declaration_Resolution :: enum {
+	Linked,
+	Ambiguous,
+	Not_Found,
+}
+
+// declaration_in_context tells whether a declaration is in one of the folders
+// that the text around a span names, or under one of them.
+declaration_in_context :: proc(declaration: Indexed_Declaration, context_folders: []string) -> bool {
+	for folder in context_folders {
+		if declaration.folder == folder || rt.str_has_prefix(declaration.folder, foundation.join(folder, "/")) {
+			return true
+		}
+	}
+	return false
+}
+
+// declaration_resolve finds the declaration that a span names.
+declaration_resolve :: proc(index: ^Declaration_Index, span: Declaration_Span, context_folders: []string) -> (place: int, resolution: Declaration_Resolution) {
+	list, found := rt.map_str_get(&index.by_name, span.name)
+	list_slice := rt.arr_slice(&list)
+	if !found || len(list_slice) == 0 {
+		return -1, .Not_Found
+	}
+	decls := rt.arr_slice(&index.declarations)
+	candidates := rt.arr_make(int)
+	for candidate in list_slice {
+		declaration := decls[candidate]
+		if span.qualifier != "" && declaration.package_name != span.qualifier && declaration.folder[rt.str_last_index_byte(declaration.folder, '/') + 1:] != span.qualifier {
+			continue
+		}
+		if span.called && declaration.kind != .Procedure {
+			continue
+		}
+		rt.arr_push(&candidates, candidate)
+	}
+	cand_slice := rt.arr_slice(&candidates)
+	if len(cand_slice) == 0 {
+		return -1, .Not_Found
+	}
+	placed := rt.arr_make(int)
+	for candidate in cand_slice {
+		if declaration_in_context(decls[candidate], context_folders) {
+			rt.arr_push(&placed, candidate)
+		}
+	}
+	placed_slice := rt.arr_slice(&placed)
+	if len(placed_slice) == 1 {
+		return placed_slice[0], .Linked
+	}
+	if len(cand_slice) == 1 && (span.qualifier != "" || span.called || !is_plain_word(span.name)) {
+		return cand_slice[0], .Linked
+	}
+	return -1, .Ambiguous
+}

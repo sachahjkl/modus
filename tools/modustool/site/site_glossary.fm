@@ -1,0 +1,441 @@
+// The pages of the glossary (docs/SITE.md, "The glossary"), written from the
+// terms that glossary_read gives: one page for each group with its entries,
+// and an index that lists every term from A to Z.
+module site
+
+import "build"
+import "formula:collections"
+import "formula:format"
+import "formula:sort"
+import "formula:strings"
+import "foundation"
+import "rt"
+
+// The script of the index of the glossary: it sends an address of an entry
+// at the index to the page of the group of the term. The index is whole
+// with no script.
+SITE_GLOSSARY_SCRIPT :: "glossary.js"
+
+// The most bytes of one page of the glossary, before compression. The
+// glossary was one page; when its explanations made it larger than this, it
+// became one page for each group.
+SITE_GLOSSARY_PAGE_BYTE_LIMIT :: 1_000_000
+
+// site_glossary_group_page gives the page of a group: a folder under the
+// glossary, named by the slug of the heading of the group.
+site_glossary_group_page :: proc(group_id: string) -> string {
+	parts := [3]string{SITE_GLOSSARY_FOLDER, "/", group_id}
+	return site_page_file(rt.str_concat(parts[:]))
+}
+
+// site_glossary_page_paths gives the pages of the glossary: the index, then
+// the page of each group in the order of the index of the folder.
+site_glossary_page_paths :: proc(glossary: build.Glossary) -> []string {
+	paths := rt.arr_make(string)
+	rt.arr_push(&paths, site_page_file(SITE_GLOSSARY_FOLDER))
+	for group in glossary.groups {
+		rt.arr_push(&paths, site_glossary_group_page(group.id))
+	}
+	return rt.arr_slice(&paths)
+}
+
+// site_glossary_documents_add gives each file of the glossary its page: the
+// index of the folder is the index of the glossary, and the file of a group
+// is the page of the group. A file of the glossary is named by its path
+// from the root only: its name alone is the name of other files.
+site_glossary_documents_add :: proc(site: ^Site) {
+	rt.map_str_set(&site.documents, build.GLOSSARY_INDEX_FILE, site_page_file(SITE_GLOSSARY_FOLDER))
+	for group in site.glossary.groups {
+		rt.map_str_set(&site.documents, group.file, site_glossary_group_page(group.id))
+	}
+}
+
+// site_glossary_group_of_page gives the place of the group whose page is
+// path in the groups of the glossary, or -1.
+site_glossary_group_of_page :: proc(glossary: build.Glossary, path: string) -> int {
+	for group, index in glossary.groups {
+		if site_glossary_group_page(group.id) == path {
+			return index
+		}
+	}
+	return -1
+}
+
+// site_glossary_anchor_page gives the page that holds an id of the
+// glossary: the page of the group for a term or a group, else the index.
+site_glossary_anchor_page :: proc(site: ^Site, id: string) -> string {
+	for group in site.glossary.groups {
+		if group.id == id {
+			return site_glossary_group_page(group.id)
+		}
+		for term in group.terms {
+			if term.id == id {
+				return site_glossary_group_page(group.id)
+			}
+		}
+	}
+	return site_page_file(SITE_GLOSSARY_FOLDER)
+}
+
+// site_glossary_term_count_words gives "1 term", "42 terms" or "no term".
+site_glossary_term_count_words :: proc(count: int) -> string {
+	switch count {
+	case 0:
+		return "no term"
+	case 1:
+		return "1 term"
+	}
+	return rt.fmt1("{} terms", format.value(count))
+}
+
+// site_glossary_write writes the entries of one group: each term an entry
+// with its anchor, its short definition set apart, its explanation, and the
+// words that it replaces. The list "On this page" reads the headings, so it
+// is the list of the terms of the group.
+site_glossary_write :: proc(renderer: ^Site_Renderer, group: build.Glossary_Group) {
+	b := &renderer.builder
+	if group.introduction != "" {
+		site_render_markdown(renderer, group.introduction, group.introduction_line)
+	}
+	for term in group.terms {
+		rt.map_str_set(&renderer.ids, term.id, true)
+		// An entry links the first use of each other term in it: a reader
+		// who opens one entry finds its neighbours there. It never links
+		// its own term.
+		renderer.linked_terms = rt.map_str_make(bool)
+		rt.map_str_set(&renderer.linked_terms, term.id, true)
+		rt.arr_push(&renderer.headings, Site_Heading{level = 2, text = term.name, id = term.id, first_paragraph = term.definition})
+		rt.sb_write(b, "<div class=\"term-entry\">\n<h2 id=\"")
+		rt.sb_write(b, term.id)
+		rt.sb_write(b, "\">")
+		foundation.html_escape(b, term.name)
+		rt.sb_write(b, "</h2>\n<p class=\"term-definition\">")
+		site_render_inline(renderer, term.definition)
+		rt.sb_write(b, "</p>\n")
+		if term.explanation != "" {
+			site_render_markdown(renderer, term.explanation, term.explanation_line)
+		}
+		if term.avoided != "" {
+			rt.sb_write(b, "<p class=\"term-avoided\"><span class=\"term-avoided-label\">Do not use</span> ")
+			site_glossary_avoided_write(b, term.avoided)
+			rt.sb_write(b, "</p>\n")
+		}
+		rt.sb_write(b, "</div>\n")
+	}
+}
+
+// site_glossary_avoided_write writes the words that a term replaces. A word
+// in code marks is code, the rest is text. No word links: these words name
+// what the system does not call its concept.
+site_glossary_avoided_write :: proc(b: ^strings.String_Builder, words: string) {
+	rest := words
+	for {
+		open := rt.str_index_byte(rest, '`')
+		if open < 0 {
+			break
+		}
+		closing := rt.str_index_byte(rest[open + 1:], '`')
+		if closing < 0 {
+			break
+		}
+		foundation.html_escape(b, rest[:open])
+		rt.sb_write(b, "<code>")
+		foundation.html_escape(b, rest[open + 1:open + 1 + closing])
+		rt.sb_write(b, "</code>")
+		rest = rest[open + 1 + closing + 1:]
+	}
+	foundation.html_escape(b, rest)
+}
+
+// site_glossary_name_less orders two names of terms as a dictionary does:
+// the letters with no regard to case.
+site_glossary_name_less :: proc(a, b: string) -> bool {
+	for index in 0 ..< min(len(a), len(b)) {
+		left, right := site_lower(a[index]), site_lower(b[index])
+		if left != right {
+			return left < right
+		}
+	}
+	return len(a) < len(b)
+}
+
+@(private = "file")
+site_glossary_term_less :: proc(a, b: build.Glossary_Term) -> bool {
+	return site_glossary_name_less(a.name, b.name)
+}
+
+// site_glossary_letter gives the letter under which the index lists a
+// name: its first letter in upper case, or "#" for a name that starts with
+// a digit or a sign.
+site_glossary_letter :: proc(name: string) -> string {
+	if name == "" {
+		return "#"
+	}
+	first := name[0]
+	if first >= 'a' && first <= 'z' {
+		first -= 'a' - 'A'
+	}
+	if first >= 'A' && first <= 'Z' {
+		buf := rt.alloc_bytes(1, 1)
+		buf[0] = first
+		return transmute(string)buf
+	}
+	return "#"
+}
+
+// site_glossary_letter_id gives the id of the heading of a letter of the
+// index.
+site_glossary_letter_id :: proc(letter: string) -> string {
+	if letter == "#" {
+		return "letter-signs"
+	}
+	parts := [2]string{"letter-", foundation.text_slug(letter)}
+	return rt.str_concat(parts[:])
+}
+
+// site_glossary_index_write writes the index of the glossary: the
+// introduction of the file, how to find a term, the groups with their
+// counts, then every term from A to Z as a compact row (name, link to its
+// entry on the page of its group, and group as a dim label) with no
+// repeated short definition. Each row keeps the anchor of its term, as the
+// entry on the page of the group has: an address of an entry that names the
+// index, from before the split, finds the row with no script, and the
+// script of the page follows the link of the row to the entry.
+site_glossary_index_write :: proc(site: ^Site, index_page: string) -> string {
+	glossary := site.glossary
+	renderer := site_renderer_make(site, index_page, build.GLOSSARY_INDEX_FILE)
+	// The index links each term by its own row: no word of a definition
+	// links a term, so that a link to a term never names the index.
+	for term in site.terms {
+		rt.map_str_set(&renderer.linked_terms, term.id, true)
+	}
+	terms := rt.clone_slice(build.glossary_terms_in_order(glossary))
+	if len(terms) > 1 {
+		sort.in_place_merge_sort(terms, site_glossary_term_less)
+	}
+	for term in terms {
+		rt.map_str_set(&renderer.ids, term.id, true)
+	}
+	title_id := site_unique_id(&renderer, foundation.text_slug(glossary.title))
+	groups_id := site_unique_id(&renderer, "groups")
+	terms_id := site_unique_id(&renderer, "terms-from-a-to-z")
+
+	b := &renderer.builder
+	rt.sb_write(b, "<article class=\"prose\">\n<h1 id=\"")
+	rt.sb_write(b, title_id)
+	rt.sb_write(b, "\">")
+	foundation.html_escape(b, glossary.title)
+	rt.sb_write(b, "</h1>\n")
+	if glossary.introduction != "" {
+		site_render_markdown(&renderer, glossary.introduction, glossary.introduction_line)
+	}
+	rt.sb_write(b, "<p>To find a term, look for its word in the <a href=\"#")
+	rt.sb_write(b, terms_id)
+	rt.sb_write(b, "\">list from A to Z</a>, or type it in the search. A term on any page of the site links to its entry at its first use. The entries are on ")
+	rt.sb_write_int(b, len(glossary.groups))
+	rt.sb_write(b, " pages, one for each <a href=\"#")
+	rt.sb_write(b, groups_id)
+	rt.sb_write(b, "\">group</a> of concepts; each page lists its terms under \"On this page\".</p>\n")
+
+	// The groups, in the order of the file.
+	rt.sb_write(b, "<h2 id=\"")
+	rt.sb_write(b, groups_id)
+	rt.sb_write(b, "\">The groups</h2>\n<ul class=\"glossary-groups\">\n")
+	for group in glossary.groups {
+		rt.sb_write(b, "<li><a href=\"")
+		rt.sb_write(b, site_page_link(site, index_page, site_glossary_group_page(group.id)))
+		rt.sb_write(b, "\">")
+		foundation.html_escape(b, group.name)
+		rt.sb_write(b, "</a> <span class=\"glossary-count\">")
+		rt.sb_write(b, site_glossary_term_count_words(len(group.terms)))
+		rt.sb_write(b, "</span></li>\n")
+	}
+	rt.sb_write(b, "</ul>\n")
+
+	// The letters, then the terms under each letter.
+	letters := rt.arr_make(string)
+	for term in terms {
+		letter := site_glossary_letter(term.name)
+		letter_slice := rt.arr_slice(&letters)
+		if len(letter_slice) == 0 || letter_slice[len(letter_slice) - 1] != letter {
+			rt.arr_push(&letters, letter)
+		}
+	}
+	rt.sb_write(b, "<h2 id=\"")
+	rt.sb_write(b, terms_id)
+	rt.sb_write(b, "\">The terms from A to Z</h2>\n<nav class=\"glossary-letters\" aria-label=\"Letters\">\n")
+	for letter in rt.arr_slice(&letters) {
+		rt.sb_write(b, "<a href=\"#")
+		rt.sb_write(b, site_glossary_letter_id(letter))
+		rt.sb_write(b, "\">")
+		rt.sb_write(b, letter)
+		rt.sb_write(b, "</a>\n")
+	}
+	rt.sb_write(b, "</nav>\n")
+	current_letter := ""
+	for term in terms {
+		letter := site_glossary_letter(term.name)
+		if letter != current_letter {
+			if current_letter != "" {
+				rt.sb_write(b, "</ul>\n")
+			}
+			letter_id := site_unique_id(&renderer, site_glossary_letter_id(letter))
+			rt.sb_write(b, "<h3 id=\"")
+			rt.sb_write(b, letter_id)
+			rt.sb_write(b, "\">")
+			rt.sb_write(b, letter)
+			rt.sb_write(b, "</h3>\n<ul class=\"glossary-index\">\n")
+			current_letter = letter
+		}
+		group_link := site_page_link(site, index_page, site_glossary_group_page(term.group_id))
+		rt.sb_write(b, "<li id=\"")
+		rt.sb_write(b, term.id)
+		rt.sb_write(b, "\"><a href=\"")
+		rt.sb_write(b, group_link)
+		rt.sb_write_byte(b, '#')
+		rt.sb_write(b, term.id)
+		rt.sb_write(b, "\">")
+		foundation.html_escape(b, term.name)
+		rt.sb_write(b, "</a> <span class=\"glossary-index-group\">")
+		foundation.html_escape(b, term.group)
+		rt.sb_write(b, "</span></li>\n")
+	}
+	if current_letter != "" {
+		rt.sb_write(b, "</ul>\n")
+	}
+	rt.sb_write(b, "</article>\n")
+	return rt.sb_str(&renderer.builder)
+}
+
+// site_glossary_pages_add adds the page of each group and the index of the
+// glossary, and gives the entry of the index in the reference.
+site_glossary_pages_add :: proc(site: ^Site) -> Site_Reference_Entry {
+	glossary := site.glossary
+	index_page := site_page_file(SITE_GLOSSARY_FOLDER)
+	title := glossary.title
+	term_count := len(build.glossary_terms_in_order(glossary))
+	group_crumbs := rt.arr_make(Site_Crumb)
+	rt.arr_push_slice(&group_crumbs, site_crumbs(.Reference))
+	rt.arr_push(&group_crumbs, Site_Crumb{title = title, path = index_page})
+
+	for group, group_index in glossary.groups {
+		path := site_glossary_group_page(group.id)
+		renderer := site_renderer_make(site, path, group.file)
+		renderer.glossary = true
+		rt.map_str_set(&renderer.ids, group.id, true)
+		site_glossary_write(&renderer, group)
+		b := rt.sb_make()
+		rt.sb_write(&b, "<article class=\"prose\">\n<h1 id=\"")
+		rt.sb_write(&b, group.id)
+		rt.sb_write(&b, "\">")
+		foundation.html_escape(&b, group.name)
+		rt.sb_write(&b, "</h1>\n<p class=\"glossary-group-place\">A group of the <a href=\"")
+		rt.sb_write(&b, site_page_link(site, path, index_page))
+		rt.sb_write(&b, "\">glossary</a>, with ")
+		rt.sb_write(&b, site_glossary_term_count_words(len(group.terms)))
+		rt.sb_write(&b, ". The index of the glossary lists the terms of every group from A to Z.</p>\n")
+		rt.sb_write(&b, rt.sb_str(&renderer.builder))
+		rt.sb_write(&b, "</article>\n<nav class=\"neighbours\" aria-label=\"Other groups of the glossary\">\n")
+		if group_index > 0 {
+			previous := glossary.groups[group_index - 1]
+			rt.sb_write(&b, "<a rel=\"prev\" href=\"")
+			rt.sb_write(&b, site_page_link(site, path, site_glossary_group_page(previous.id)))
+			rt.sb_write(&b, "\">Previous: ")
+			foundation.html_escape(&b, previous.name)
+			rt.sb_write(&b, "</a>\n")
+		}
+		if group_index + 1 < len(glossary.groups) {
+			next := glossary.groups[group_index + 1]
+			rt.sb_write(&b, "<a rel=\"next\" href=\"")
+			rt.sb_write(&b, site_page_link(site, path, site_glossary_group_page(next.id)))
+			rt.sb_write(&b, "\">Next: ")
+			foundation.html_escape(&b, next.name)
+			rt.sb_write(&b, "</a>\n")
+		}
+		rt.sb_write(&b, "</nav>\n")
+		description := site_description_cut(rt.fmt3("The group {} of the glossary of {}: {}, each with its definition, what it is for, how it differs from the word of other systems, and the words that it replaces.", format.value(group.name), format.value(SITE_SYSTEM_NAME), format.value(site_glossary_term_count_words(len(group.terms)))))
+		site_page_add(site, Site_Page{path = path, title = rt.fmt2("{}: {}", format.value(title), format.value(group.name)), description = description, section = .Reference, crumbs = rt.arr_slice(&group_crumbs), body = rt.sb_str(&b), sources = site_sources(group.file), layout = .Documentation})
+	}
+
+	description := site_description_cut(rt.fmt3("The {} terms of {} from A to Z: each term with its group and a link to its entry on the page of one of the {} groups.", format.value(term_count), format.value(SITE_SYSTEM_NAME), format.value(len(glossary.groups))))
+	site_page_add(site, Site_Page{path = index_page, title = title, description = description, section = .Reference, crumbs = site_crumbs(.Reference), body = site_glossary_index_write(site, index_page), sources = site_sources(build.GLOSSARY_INDEX_FILE), layout = .Documentation, script = SITE_GLOSSARY_SCRIPT})
+	return Site_Reference_Entry{path = index_page, title = title, what = "Each term of the project: its definition, what it is for, and how it works. A term on another page links here.", source = build.GLOSSARY_INDEX_FILE, count = term_count, kind = .Term}
+}
+
+// site_glossary_problems checks the pages of the glossary as the command
+// writes them: each page is written and has at most
+// SITE_GLOSSARY_PAGE_BYTE_LIMIT bytes; the index has one row for each term,
+// with the anchor of the term and the page of its group; and the page of
+// the group has the entry at the same anchor.
+site_glossary_problems :: proc(site: ^Site, written: ^collections.Hash_Map(string, string)) -> []string {
+	problems := rt.arr_make(string)
+	for path in site_glossary_page_paths(site.glossary) {
+		html, found := rt.map_str_get(written, path)
+		if !found {
+			rt.arr_push(&problems, rt.fmt1("{}: a page of the glossary that the command does not write", format.value(path)))
+			continue
+		}
+		if len(html) > SITE_GLOSSARY_PAGE_BYTE_LIMIT {
+			rt.arr_push(&problems, rt.fmt3("{}: {} bytes; a page of the glossary has at most {}", format.value(path), format.value(len(html)), format.value(SITE_GLOSSARY_PAGE_BYTE_LIMIT)))
+		}
+	}
+	index_page := site_page_file(SITE_GLOSSARY_FOLDER)
+	index_html, _ := rt.map_str_get(written, index_page)
+	for group in site.glossary.groups {
+		group_page := site_glossary_group_page(group.id)
+		group_html, _ := rt.map_str_get(written, group_page)
+		group_link := site_page_link(site, index_page, group_page)
+		for term in group.terms {
+			id_attribute := rt.fmt1(" id=\"{}\"", format.value(term.id))
+			if count := rt.str_count(index_html, id_attribute); count != 1 {
+				rt.arr_push(&problems, rt.fmt3("{}: {} elements with the id {}; the index has one row for each term", format.value(index_page), format.value(count), format.value(term.id)))
+			}
+			row := rt.fmt3("<li id=\"{}\"><a href=\"{}#{}\">", format.value(term.id), format.value(group_link), format.value(term.id))
+			if !rt.str_contains(index_html, row) {
+				rt.arr_push(&problems, rt.fmt4("{}: the row of the term {} does not link to its entry on the page of its group, {}#{}", format.value(index_page), format.value(site_diagram_quote(term.name)), format.value(group_link), format.value(term.id)))
+			}
+			if count := rt.str_count(group_html, id_attribute); count != 1 {
+				rt.arr_push(&problems, rt.fmt4("{}: {} elements with the id {}; the page of the group {} has the entry of each of its terms once", format.value(group_page), format.value(count), format.value(term.id), format.value(site_diagram_quote(group.name))))
+			}
+		}
+	}
+	return rt.arr_slice(&problems)
+}
+
+// site_glossary_script gives the script of the index of the glossary. An
+// address of an entry that names the index (a link of another site, a page
+// in a cache, a search engine) finds the row of the term, reads the link
+// to its entry on the page of its group, and replaces the address in the
+// history, so that "back" does not come again to the index. A row holds
+// its own link: the script needs no second file and no duplicate attribute.
+site_glossary_script :: proc() -> string {
+	return `// The glossary is one page for each group. An address of an entry at
+// the index goes to the entry on the page of its group.
+(function () {
+  "use strict";
+  function follow() {
+    var hash = window.location.hash;
+    if (hash.indexOf("#term-") !== 0) {
+      return;
+    }
+    var id;
+    try {
+      id = decodeURIComponent(hash.slice(1));
+    } catch (error) {
+      return;
+    }
+    var row = document.getElementById(id);
+    if (!row) {
+      return;
+    }
+    var link = row.querySelector("a[href]");
+    var target = link ? link.getAttribute("href") : "";
+    if (target) {
+      window.location.replace(target);
+    }
+  }
+  follow();
+  window.addEventListener("hashchange", follow);
+})();
+`
+}

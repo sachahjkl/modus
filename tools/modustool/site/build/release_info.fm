@@ -1,0 +1,712 @@
+// Release constants and key helpers, bootstrap seed source description,
+// start grant sets check, REUSE/SPDX license mapping, measure record paths,
+// and log fact line rendering needed by site and checks.
+module build
+
+import "formula:collections"
+import "formula:crypto"
+import "formula:encoding"
+import module "modus:contract/module"
+import op "modus:contract/operation"
+import pr "modus:contract/plans_recipes"
+import "modus:contract/start_grant"
+import rt "../rt"
+import foundation "../foundation"
+
+// ============================================================================
+// Release image & key constants and helpers (from release_image.odin,
+// modules.odin, release_no_tests.odin, secure_boot.odin, system_description.odin)
+// ============================================================================
+
+BOOT_IMAGE                        :: foundation.BUILD_FOLDER + "/boot.image"
+BOOT_IMAGE_RELEASE                :: foundation.BUILD_FOLDER + "/boot_release.image"
+RELEASE_NUMBER_SOURCE             :: foundation.SOURCE_FOLDER_CONTRACT + "/release/release.fm"
+SIGNING_KEY_PUBLIC_SUFFIX         :: ".public"
+FIRMWARE_CERTIFICATE_FILE_NAME    :: "firmware_signing_key.crt"
+RELEASE_OUTPUT_FOLDER             :: "dist"
+RELEASE_DISK_FOLDER               :: foundation.BUILD_FOLDER + "/release"
+RELEASE_NOTES_FILE                :: foundation.BUILD_FOLDER + "/release_notes.md"
+RELEASE_CHECKSUM_FILE_NAME        :: "SHA256SUMS.txt"
+RELEASE_SIGNATURE_SUFFIX          :: ".sig"
+RELEASE_IMAGE_ARCHITECTURE        :: "x86_64"
+RELEASE_COMPRESSED_SUFFIX         :: ".zst"
+RELEASE_SIGNING_KEY_FILE_NAME     :: "release_signing_key"
+RELEASE_PUBLIC_KEY_FILE           :: foundation.RESOURCE_FOLDER + "/keys/" + RELEASE_SIGNING_KEY_FILE_NAME + SIGNING_KEY_PUBLIC_SUFFIX
+RELEASE_KEY_SIZE                  :: 32
+RELEASE_FIRMWARE_CERTIFICATE_FILE :: foundation.RESOURCE_FOLDER + "/keys/" + FIRMWARE_CERTIFICATE_FILE_NAME
+ROOT_SERVICE_MODULE               :: "root"
+PEM_START                         :: "-----BEGIN "
+
+ED25519_PUBLIC_KEY_INFO_PREFIX      :: [12]u8{0x30, 0x2A, 0x30, 0x05, 0x06, 0x03, 0x2B, 0x65, 0x70, 0x03, 0x21, 0x00}
+ED25519_PUBLIC_KEY_INFO_PREFIX_SIZE :: 12
+
+// release_image_file_name gives the name of the compressed image of a release:
+// modus-0.92.0-x86_64.img.zst.
+release_image_file_name :: proc(release_number: string) -> string {
+	return foundation.join("modus-", release_number, "-", RELEASE_IMAGE_ARCHITECTURE, ".img", RELEASE_COMPRESSED_SUFFIX)
+}
+
+// base64url_bytes decodes unpadded base64url strictly.
+base64url_bytes :: proc(text: string) -> (bytes: []u8, ok: bool) {
+	trimmed := rt.str_trim_space(text)
+	if rt.str_contains(trimmed, "=") {
+		return nil, false
+	}
+	n, err := encoding.base64url_decoded_len(transmute([]u8)trimmed)
+	if err != .None || n < 0 {
+		return nil, false
+	}
+	if n == 0 {
+		return nil, true
+	}
+	buf := rt.alloc_bytes(n, 1)
+	written, derr := encoding.base64url_decode_string(buf, trimmed)
+	if derr != .None {
+		return nil, false
+	}
+	return written, true
+}
+
+// release_key_decode reads a 32-byte base64url key text.
+release_key_decode :: proc(text: string) -> (key: [RELEASE_KEY_SIZE]u8, ok: bool) {
+	decoded, decoded_ok := base64url_bytes(text)
+	if !decoded_ok || len(decoded) != RELEASE_KEY_SIZE {
+		return key, false
+	}
+	for i in 0 ..< RELEASE_KEY_SIZE {
+		key[i] = decoded[i]
+		decoded[i] = 0
+	}
+	return key, true
+}
+
+// release_public_key_pem gives an Ed25519 public key in SubjectPublicKeyInfo
+// PEM format, for OpenSSL.
+release_public_key_pem :: proc(public_key: [RELEASE_KEY_SIZE]u8) -> string {
+	prefix := ED25519_PUBLIC_KEY_INFO_PREFIX
+	der: [ED25519_PUBLIC_KEY_INFO_PREFIX_SIZE + RELEASE_KEY_SIZE]u8
+	for i in 0 ..< ED25519_PUBLIC_KEY_INFO_PREFIX_SIZE {
+		der[i] = prefix[i]
+	}
+	for i in 0 ..< RELEASE_KEY_SIZE {
+		der[ED25519_PUBLIC_KEY_INFO_PREFIX_SIZE + i] = public_key[i]
+	}
+	enc_len := encoding.base64_encoded_len(len(der), true)
+	buf := rt.alloc_bytes(enc_len, 1)
+	written, err := encoding.base64_encode(buf, der[:])
+	if err != .None {
+		return ""
+	}
+	body := transmute(string)written
+	return foundation.join("-----BEGIN PUBLIC KEY-----\n", body, "\n-----END PUBLIC KEY-----\n")
+}
+
+// pem_body_bytes decodes the base64 body of the first PEM block in text.
+pem_body_bytes :: proc(text: string) -> (bytes: []u8, ok: bool) {
+	body := rt.sb_make()
+	inside := false
+	for raw_line in foundation.lines_of_text(text) {
+		line := rt.str_trim_space(raw_line)
+		if rt.str_has_prefix(line, PEM_START) {
+			inside = true
+			continue
+		}
+		if rt.str_has_prefix(line, "-----END ") {
+			if !inside {
+				return nil, false
+			}
+			decoded, decoded_ok := rt.base64_decode(rt.sb_str(&body))
+			if !decoded_ok || len(decoded) == 0 {
+				return nil, false
+			}
+			return decoded, true
+		}
+		if inside {
+			rt.sb_write(&body, line)
+		}
+	}
+	return nil, false
+}
+
+// ============================================================================
+// Bootstrap seed description (from bootstrap_seed.odin)
+// ============================================================================
+
+BOOTSTRAP_SEED_SOURCE :: "src/bootstrap/hex0/hex0.hex0"
+BOOTSTRAP_SEED_NAME   :: "hex0"
+
+// hex0_text_bytes parses commented hexadecimal into raw bytes.
+hex0_text_bytes :: proc(text: []u8) -> []u8 {
+	bytes := rt.arr_make(u8)
+	in_comment := false
+	high: u8 = 0
+	have_high := false
+	for character in text {
+		if in_comment {
+			in_comment = character != '\n'
+			continue
+		}
+		digit: u8 = 0
+		if character == '#' || character == ';' {
+			in_comment = true
+			continue
+		} else if character >= '0' && character <= '9' {
+			digit = character - '0'
+		} else if character >= 'A' && character <= 'F' {
+			digit = character - 'A' + 10
+		} else if character >= 'a' && character <= 'f' {
+			digit = character - 'a' + 10
+		} else {
+			continue
+		}
+		if have_high {
+			rt.arr_push(&bytes, (high << 4) | digit)
+		} else {
+			high = digit
+		}
+		have_high = !have_high
+	}
+	return rt.arr_slice(&bytes)
+}
+
+// bootstrap_seed_source_description reads the export description of the
+// bootstrap seed directly from its hex0 module bytes so the reference site
+// renders hex0 without a Formula source package to parse.
+bootstrap_seed_source_description :: proc(about: string) -> (description: Source_Description, ok: bool) {
+	source, read_ok := foundation.read_file(BOOTSTRAP_SEED_SOURCE)
+	if !read_ok {
+		return Source_Description{}, false
+	}
+	file := hex0_text_bytes(source)
+	if module.validate(file) != .None {
+		rt.err_str(foundation.join("modustool: ", BOOTSTRAP_SEED_SOURCE, ": the module is not valid\n"))
+		return Source_Description{}, false
+	}
+	export_index, is_stage := pr.stage_export(file)
+	if !is_stage {
+		return Source_Description{}, false
+	}
+	function, fn_ok := module.function(file, export_index)
+	if !fn_ok {
+		return Source_Description{}, false
+	}
+	count := int(function.parameter_count)
+	parameters := rt.alloc_slice(module.Type, count)
+	names := rt.alloc_slice(string, count)
+	directions := rt.alloc_slice(module.Direction, count)
+	details := rt.alloc_slice(u32, count)
+	needs := rt.alloc_slice(module.Parameter_Need, count)
+	for index in 0 ..< count {
+		parameters[index], _ = module.function_parameter_type(function, index)
+		names[index] = module.string_at(file, function.parameter_names[index], u32(function.parameter_name_counts[index]))
+		directions[index], _ = module.function_parameter_direction(function, index)
+		details[index] = function.parameter_details[index]
+		needs[index], _ = module.parameter_need_of_word(function.parameter_needs[index])
+	}
+	result_type, _ := module.function_result_type(function)
+	exports := rt.alloc_slice(Export_Description, 1)
+	exports[0] = Export_Description{
+		name       = module.string_at(file, function.name_offset, function.name_count),
+		parameters = parameters,
+		names      = names,
+		result     = result_type,
+		about      = about,
+		details    = details,
+		directions = directions,
+		needs      = needs,
+	}
+	return Source_Description{
+		about    = about,
+		exports  = exports,
+		category = .Service,
+	}, true
+}
+
+// ============================================================================
+// Start grant sets check (from start_grant_sets_check.odin)
+// ============================================================================
+
+START_GRANT_SETS_TABLE :: "start_grant_sets"
+SYSTEM_PART_NAMES_LIST :: "system_part_names"
+
+SYSTEM_PARTS_THAT_SERVE := [5]string {
+	"compositor",
+	"powerbox",
+	"disk_processes",
+	"devices",
+	"principals",
+}
+
+@(private = "file")
+slice_has_str :: proc(items: []string, target: string) -> bool {
+	for item in items {
+		if item == target {
+			return true
+		}
+	}
+	return false
+}
+
+// system_part_grants_hold says if the row of a part of the system has the
+// grants of its starter: System_Part, with Serve for serving system parts
+// only, and no term.
+system_part_grants_hold :: proc(row: foundation.Start_Grant_Set_Row) -> bool {
+	expected := rt.arr_make(string)
+	rt.arr_push(&expected, start_grant.GRANT_NAMES[.System_Part])
+	serving := SYSTEM_PARTS_THAT_SERVE
+	if slice_has_str(serving[:], row.name) {
+		rt.arr_push(&expected, start_grant.GRANT_NAMES[.Serve])
+	}
+	exp_slice := rt.arr_slice(&expected)
+	if row.terms != "" || len(row.grants) != len(exp_slice) {
+		return false
+	}
+	for grant in exp_slice {
+		if !slice_has_str(row.grants, grant) {
+			return false
+		}
+	}
+	return true
+}
+
+// start_grant_sets_problems gives each fault of the rows against the modules
+// of a build and the parts of the system.
+start_grant_sets_problems :: proc(rows: []foundation.Start_Grant_Set_Row, system_parts: []string, builds: []foundation.Module_Description, file: string) -> []string {
+	problems := rt.arr_make(string)
+	named := rt.map_str_make(bool)
+	for row in rows {
+		if rt.map_str_has(&named, row.name) {
+			rt.arr_push(&problems, foundation.join(file, ", line ", rt.fmt_int(row.line), ": the process ", row.name, " has a second row in ", START_GRANT_SETS_TABLE))
+		}
+		rt.map_str_set(&named, row.name, true)
+		in_image := false
+		for b in builds {
+			if b.name == row.name && foundation.module_in_a_boot_image(b) {
+				in_image = true
+			}
+		}
+		if !in_image || row.name == ROOT_SERVICE_MODULE {
+			rt.arr_push(&problems, foundation.join(file, ", line ", rt.fmt_int(row.line), ": the row ", row.name, " names no process that the root service starts from the boot image"))
+		}
+		for grant in row.grants {
+			known := false
+			for member in start_grant.Grant {
+				if start_grant.GRANT_NAMES[member] == grant {
+					known = true
+				}
+			}
+			if !known {
+				rt.arr_push(&problems, foundation.join(file, ", line ", rt.fmt_int(row.line), ": the row ", row.name, " names the grant ", grant, ", which is no start grant"))
+			}
+		}
+		has_start_policy := slice_has_str(row.grants, start_grant.GRANT_NAMES[.Start_Policy])
+		if has_start_policy != (row.name == foundation.START_POLICY_MODULE) || (has_start_policy && len(row.grants) != 1) {
+			rt.arr_push(&problems, foundation.join(file, ", line ", rt.fmt_int(row.line), ": the row ", row.name, " has invalid Start_Policy grants: Start_Policy is for ", foundation.START_POLICY_MODULE, " alone"))
+		}
+		system_part := slice_has_str(system_parts, row.name)
+		has_system_part := slice_has_str(row.grants, start_grant.GRANT_NAMES[.System_Part])
+		if has_system_part && !system_part {
+			rt.arr_push(&problems, foundation.join(file, ", line ", rt.fmt_int(row.line), ": the row ", row.name, " has the grant System_Part, and ", row.name, " is not in ", SYSTEM_PART_NAMES_LIST))
+		} else if system_part && row.name != ROOT_SERVICE_MODULE && !system_part_grants_hold(row) {
+			rt.arr_push(&problems, foundation.join(file, ", line ", rt.fmt_int(row.line), ": the row ", row.name, " of a part of the system has invalid grants or terms \"", row.terms, "\""))
+		}
+	}
+	for b in builds {
+		if b.form != .Process || !foundation.module_in_a_boot_image(b) || b.name == ROOT_SERVICE_MODULE {
+			continue
+		}
+		if !rt.map_str_has(&named, b.name) {
+			rt.arr_push(&problems, foundation.join(file, ": the process ", b.name, " of the boot image has no row in ", START_GRANT_SETS_TABLE))
+		}
+	}
+	for part in system_parts {
+		if part != ROOT_SERVICE_MODULE && !rt.map_str_has(&named, part) {
+			rt.arr_push(&problems, foundation.join(file, ": ", SYSTEM_PART_NAMES_LIST, " names ", part, ", which has no row in ", START_GRANT_SETS_TABLE))
+		}
+	}
+	return rt.arr_slice(&problems)
+}
+
+// start_grant_sets_read reads the rows and the list of system parts from the
+// source of the root service.
+start_grant_sets_read :: proc(text: string) -> (rows: []foundation.Start_Grant_Set_Row, system_parts: []string, problem: string) {
+	rows, problem = foundation.start_grant_set_table_read(text, foundation.ROOT_START_GRANT_SETS_FILE, START_GRANT_SETS_TABLE)
+	if problem != "" {
+		return nil, nil, problem
+	}
+	system_parts, problem = foundation.string_list_read(text, foundation.ROOT_START_GRANT_SETS_FILE, SYSTEM_PART_NAMES_LIST)
+	return rows, system_parts, problem
+}
+
+// ============================================================================
+// REUSE / SPDX license mapping (from licenses.odin)
+// ============================================================================
+
+REUSE_LICENSE_NONE     :: "NONE"
+REUSE_NO_LICENSE_WORDS :: "All rights reserved"
+
+spdx_names := [12][2]string {
+	{"SIL OFL 1.1", "OFL-1.1"},
+	{"Bitstream Vera license", "Bitstream-Vera"},
+	{"MIT License", "MIT"},
+	{"MIT", "MIT"},
+	{"CC-BY-NC-4.0", "CC-BY-NC-4.0"},
+	{"BSD-1-Clause", "BSD-1-Clause"},
+	{"zlib", "Zlib"},
+	{"CC BY-SA 4.0", "CC-BY-SA-4.0"},
+	{"CC BY 4.0", "CC-BY-4.0"},
+	{"CC BY 3.0", "CC-BY-3.0"},
+	{"CC0", "CC0-1.0"},
+	{"GNU GENERAL PUBLIC LICENSE", "GPL-2.0-or-later"},
+}
+
+// reuse_spdx_of_record_words gives the SPDX identifier that the words of a
+// record name, or "" when the words name none that the site translates.
+reuse_spdx_of_record_words :: proc(words: string) -> string {
+	for pair in spdx_names {
+		if rt.str_has_prefix(words, pair[0]) {
+			return pair[1]
+		}
+	}
+	if rt.str_has_prefix(words, REUSE_NO_LICENSE_WORDS) {
+		return REUSE_LICENSE_NONE
+	}
+	return ""
+}
+
+// ============================================================================
+// Measure records & log fact line rendering (from repeat.odin,
+// log_measures.odin, fact_render.odin, fact_step.odin, fact_catalog_kept.odin)
+// ============================================================================
+
+REPRODUCIBLE_BUILD_RECORD  :: foundation.BUILD_FOLDER + "/reproducible_build.txt"
+LOG_MEASURES_RECORD        :: foundation.BUILD_FOLDER + "/log_measures.txt"
+FACT_LINE_MODULE_TAG_BYTES :: op.LOG_FACT_LINE_MODULE_HASH_BYTES
+FACT_LINE_MARK             :: "] #"
+
+Fact_Catalog_Module :: struct {
+	hash: [module.HASH_SIZE]u8,
+	path: string,
+	file: []u8,
+}
+
+Fact_Catalog :: struct {
+	modules: collections.Dynamic_Array(Fact_Catalog_Module),
+}
+
+Fact_Line :: struct {
+	module_tag:  [FACT_LINE_MODULE_TAG_BYTES]u8,
+	key_tag:     u32,
+	values:      [op.LOG_FACT_VALUES_MOST]u8,
+	value_count: int,
+	part_count:  int,
+}
+
+Fact_Line_Place :: struct {
+	start:     int,
+	end:       int,
+	raw_count: int,
+	process:   string,
+	line:      Fact_Line,
+}
+
+module_tag_of :: proc(hash: [module.HASH_SIZE]u8) -> [FACT_LINE_MODULE_TAG_BYTES]u8 {
+	tag: [FACT_LINE_MODULE_TAG_BYTES]u8
+	for i in 0 ..< FACT_LINE_MODULE_TAG_BYTES {
+		tag[i] = hash[i]
+	}
+	return tag
+}
+
+@(private = "file")
+hashes_equal :: proc(a, b: [module.HASH_SIZE]u8) -> bool {
+	for i in 0 ..< module.HASH_SIZE {
+		if a[i] != b[i] do return false
+	}
+	return true
+}
+
+@(private = "file")
+tags_equal :: proc(a, b: [FACT_LINE_MODULE_TAG_BYTES]u8) -> bool {
+	for i in 0 ..< FACT_LINE_MODULE_TAG_BYTES {
+		if a[i] != b[i] do return false
+	}
+	return true
+}
+
+fact_catalog_add :: proc(catalog: ^Fact_Catalog, hash: [module.HASH_SIZE]u8, p: string, file: []u8) -> (problem: string) {
+	tag := module_tag_of(hash)
+	for item in rt.arr_slice(&catalog.modules) {
+		if hashes_equal(item.hash, hash) {
+			return ""
+		}
+		if tags_equal(module_tag_of(item.hash), tag) {
+			return "two module files share the same log fact module tag"
+		}
+	}
+	rt.arr_push(&catalog.modules, Fact_Catalog_Module{hash = hash, path = rt.str_clone(p), file = file})
+	return ""
+}
+
+fact_catalog_of_build :: proc() -> (catalog: Fact_Catalog, problem: string) {
+	catalog.modules = rt.arr_make(Fact_Catalog_Module)
+	for b in foundation.module_descriptions() {
+		p := foundation.module_path(b.name)
+		file, readable := rt.read_file(p)
+		if !readable {
+			continue
+		}
+		hash := crypto.blake3_hash(file)
+		if problem = fact_catalog_add(&catalog, hash, p, nil); problem != "" {
+			return catalog, problem
+		}
+	}
+	return catalog, ""
+}
+
+fact_catalog_file :: proc(catalog: ^Fact_Catalog, tag: [FACT_LINE_MODULE_TAG_BYTES]u8) -> []u8 {
+	items := rt.arr_slice(&catalog.modules)
+	for i in 0 ..< len(items) {
+		item := &items[i]
+		if !tags_equal(module_tag_of(item.hash), tag) {
+			continue
+		}
+		if len(item.file) == 0 && item.path != "" {
+			file, readable := rt.read_file(item.path)
+			if !readable || !hashes_equal(crypto.blake3_hash(file), item.hash) || module.validate(file) != .None {
+				return nil
+			}
+			item.file = file
+		}
+		return item.file
+	}
+	return nil
+}
+
+@(private = "file")
+fact_hex_digit :: proc(character: u8) -> (value: u8, ok: bool) {
+	if character >= '0' && character <= '9' {
+		return character - '0', true
+	}
+	if character >= 'a' && character <= 'f' {
+		return character - 'a' + 10, true
+	}
+	return 0, false
+}
+
+@(private = "file")
+fact_hex_byte_at :: proc(text: string, place: int) -> (value: u8, ok: bool) {
+	if place + 1 >= len(text) {
+		return 0, false
+	}
+	high, hok := fact_hex_digit(text[place])
+	if !hok do return 0, false
+	low, lok := fact_hex_digit(text[place + 1])
+	if !lok do return 0, false
+	return (high << 4) | low, true
+}
+
+@(private = "file")
+fact_line_values_parse :: proc(encoded: string, values: []u8) -> (count: int, ok: bool) {
+	RUN_LAST :: op.LOG_FACT_LINE_ZERO_RUN_FIRST + u8(op.LOG_FACT_LINE_ZERO_RUN_MOST - 1)
+	place := 0
+	last_run := 0
+	for place < len(encoded) {
+		character := encoded[place]
+		if character >= op.LOG_FACT_LINE_ZERO_RUN_FIRST && character <= RUN_LAST {
+			if last_run != 0 && last_run != op.LOG_FACT_LINE_ZERO_RUN_MOST {
+				return 0, false
+			}
+			last_run = int(character - op.LOG_FACT_LINE_ZERO_RUN_FIRST) + 1
+			if count + last_run > len(values) {
+				return 0, false
+			}
+			count += last_run
+			place += 1
+			continue
+		}
+		if place + 1 >= len(encoded) {
+			return 0, false
+		}
+		high, hok := fact_hex_digit(encoded[place])
+		if !hok do return 0, false
+		low, lok := fact_hex_digit(encoded[place + 1])
+		if !lok do return 0, false
+		value := (high << 4) | low
+		if value == 0 || count >= len(values) {
+			return 0, false
+		}
+		values[count] = value
+		count += 1
+		place += 2
+		last_run = 0
+	}
+	if last_run != 0 {
+		return 0, false
+	}
+	return count, true
+}
+
+fact_line_parse :: proc(text: string) -> (line: Fact_Line, ok: bool) {
+	HASH_DIGITS :: 2 * FACT_LINE_MODULE_TAG_BYTES
+	KEY_DIGITS  :: 2 * op.LOG_FACT_LINE_KEY_BYTES
+	HEAD        :: 1 + HASH_DIGITS + 1 + KEY_DIGITS
+	if len(text) < HEAD || text[0] != '#' || text[1 + HASH_DIGITS] != ':' {
+		return Fact_Line{}, false
+	}
+	for index in 0 ..< FACT_LINE_MODULE_TAG_BYTES {
+		b, bok := fact_hex_byte_at(text, 1 + 2 * index)
+		if !bok do return Fact_Line{}, false
+		line.module_tag[index] = b
+	}
+	for index in 0 ..< op.LOG_FACT_LINE_KEY_BYTES {
+		key_byte, bok := fact_hex_byte_at(text, 2 + HASH_DIGITS + 2 * index)
+		if !bok do return Fact_Line{}, false
+		line.key_tag = (line.key_tag << 8) | u32(key_byte)
+	}
+	rest := text[HEAD:]
+	line.part_count = 1
+	if len(rest) > 0 && rest[0] == op.LOG_FACT_LINE_PART_COUNT_MARK {
+		if len(rest) < 2 || rest[1] < '2' || rest[1] > '0' + u8(op.LOG_FACT_RECORDS_MOST) {
+			return Fact_Line{}, false
+		}
+		line.part_count = int(rest[1] - '0')
+		rest = rest[2:]
+	}
+	part := 0
+	if len(rest) > 0 && rest[0] == ' ' {
+		if len(rest) == 1 {
+			return Fact_Line{}, false
+		}
+		end := rt.str_index_byte(rest, op.LOG_FACT_LINE_PART_MARK)
+		if end < 0 {
+			end = len(rest)
+		}
+		if end == 1 {
+			return Fact_Line{}, false
+		}
+		count, cok := fact_line_values_parse(rest[1:end], line.values[:op.LOG_FACT_VALUE_CAPACITY])
+		if !cok do return Fact_Line{}, false
+		line.value_count = count
+		rest = rest[end:]
+	}
+	for len(rest) > 0 {
+		if rest[0] != op.LOG_FACT_LINE_PART_MARK {
+			return Fact_Line{}, false
+		}
+		part += 1
+		if part >= line.part_count {
+			return Fact_Line{}, false
+		}
+		end := rt.str_index_byte(rest[1:], op.LOG_FACT_LINE_PART_MARK)
+		end = end < 0 ? len(rest) : end + 1
+		start := part * op.LOG_FACT_VALUE_CAPACITY
+		avail := min(op.LOG_FACT_VALUE_CAPACITY, len(line.values) - start)
+		count, cok := fact_line_values_parse(rest[1:end], line.values[start:start + avail])
+		if !cok do return Fact_Line{}, false
+		line.value_count = count == 0 ? max(line.value_count, start) : start + count
+		rest = rest[end:]
+	}
+	if part != line.part_count - 1 {
+		return Fact_Line{}, false
+	}
+	if line.part_count > 1 {
+		line.value_count = max(line.value_count, (line.part_count - 1) * op.LOG_FACT_VALUE_CAPACITY)
+	}
+	return line, true
+}
+
+fact_key_of_tag :: proc(file: []u8, tag: u32) -> (key: u64, ok: bool) {
+	for row_index in 1 ..< module.count(file, .Facts) {
+		row, _, row_ok := module.fact(file, row_index)
+		if !row_ok || op.log_fact_key_tag(row.key) != tag {
+			continue
+		}
+		if ok {
+			return 0, false
+		}
+		key = row.key
+		ok = true
+	}
+	return key, ok
+}
+
+fact_values_most :: proc(file: []u8, description: module.Record) -> int {
+	if module.record_has_text_view(file, description) {
+		return int(description.size) + op.LOG_FACT_TEXT_AREA_BYTES_MOST
+	}
+	return int(description.size)
+}
+
+fact_values_render :: proc(file: []u8, key: u64, values: []u8) -> (sentence: string, rendered: bool) {
+	written: [module.FACT_SENTENCE_BYTES_MOST]u8
+	count, _, refusal := module.fact_sentence_write(file, key, values, written[:], nil)
+	if refusal != .None {
+		return "", false
+	}
+	return rt.str_clone(transmute(string)written[:count]), true
+}
+
+fact_line_render :: proc(catalog: ^Fact_Catalog, text: string) -> (sentence: string, rendered: bool) {
+	line, parsed := fact_line_parse(text)
+	if !parsed do return "", false
+	file := fact_catalog_file(catalog, line.module_tag)
+	if len(file) == 0 {
+		return "", false
+	}
+	key, kok := fact_key_of_tag(file, line.key_tag)
+	if !kok do return "", false
+	_, _, description, fok := module.fact_find(file, key)
+	if !fok do return "", false
+	most := fact_values_most(file, description)
+	if line.value_count > most {
+		return "", false
+	}
+	return fact_values_render(file, key, line.values[:most])
+}
+
+fact_lines_render :: proc(catalog: ^Fact_Catalog, text: string, places: ^collections.Dynamic_Array(Fact_Line_Place) = nil) -> (rendered_text: string, fact_lines: int) {
+	if !rt.str_contains(text, FACT_LINE_MARK) {
+		return text, 0
+	}
+	builder := rt.sb_make()
+	rest := text
+	for len(rest) > 0 {
+		end := rt.str_index_byte(rest, '\n')
+		line := end < 0 ? rest : rest[:end + 1]
+		rest = rest[len(line):]
+		body := rt.str_trim_right(line, "\r\n")
+		mark := rt.str_index(body, FACT_LINE_MARK)
+		if mark > 0 && body[0] == '[' && rt.str_index_byte(body[:mark], ']') < 0 {
+			if sentence, rendered := fact_line_render(catalog, body[mark + 2:]); rendered {
+				start := rt.sb_len(&builder)
+				rt.sb_write(&builder, body[:mark + 2])
+				rt.sb_write(&builder, sentence)
+				rt.sb_write(&builder, line[len(body):])
+				fact_lines += 1
+				if places != nil {
+					parsed, _ := fact_line_parse(body[mark + 2:])
+					process := rt.str_clone(body[1:mark])
+					rt.arr_push(places, Fact_Line_Place{start = start, end = rt.sb_len(&builder), raw_count = len(line), process = process, line = parsed})
+				}
+				continue
+			}
+		}
+		rt.sb_write(&builder, line)
+	}
+	return rt.sb_str(&builder), fact_lines
+}
+
+// fact_lines_render_of_build renders log fact lines in text using the built
+// module files in build/modules.
+fact_lines_render_of_build :: proc(text: string) -> (rendered: string, problem: string) {
+	if !rt.str_contains(text, FACT_LINE_MARK) {
+		return text, ""
+	}
+	catalog, cprob := fact_catalog_of_build()
+	if cprob != "" {
+		return text, cprob
+	}
+	rendered, _ = fact_lines_render(&catalog, text)
+	return rendered, ""
+}

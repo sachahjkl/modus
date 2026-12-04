@@ -1,12 +1,68 @@
 // Pure-Formula `modustool` CLI entry point (zero Odin, zero libc).
 module main
 
+#collection modus "../../src/library/modus"
+#collection lex   "../../src/library/lex"
+
 import "commands"
 import "formula:format"
 import "formula:memory"
 import "formula:os"
+import site_pkg "site"
+import site_foundation "site/foundation"
+import site_rt "site/rt"
 
-MAIN_ARENA_BYTES :: 256 * 1024 * 1024
+MAIN_ARENA_BYTES :: 1024 * 1024 * 1024
+
+// Command summary table shown in the site's reference page for modustool.
+site_tool_commands :: proc() -> [20]site_foundation.Command {
+	return [20]site_foundation.Command{
+		{name = "help", about = "show the commands of modustool"},
+		{name = "version", about = "show modustool and system release version"},
+		{name = "check", about = "run static repository checks"},
+		{name = "sbom", about = "generate or verify CycloneDX 1.6 SBOM"},
+		{name = "library-imports", about = "verify import layer boundaries across src/ and tools/"},
+		{name = "module-build", about = "build an external Formula module against the public SDK"},
+		{name = "sdk-check", about = "build and verify all outside-module SDK examples"},
+		{name = "cache-server", about = "run the BLAKE3 HTTP Lex object cache server"},
+		{name = "machine", about = "run live headless QEMU/OVMF machine scenarios"},
+		{name = "build", about = "build kernel.module, modules, signed boot.image, and BOOTX64.EFI"},
+		{name = "boot", about = "build the UEFI boot program BOOTX64.EFI"},
+		{name = "kernel", about = "build kernel.module and verify zero SIMD instructions"},
+		{name = "modules", about = "build all system, application, library, demonstration, and test modules"},
+		{name = "boot-run", about = "assemble the UEFI FAT32 image and boot it in QEMU"},
+		{name = "bootstrap-verify", about = "verify the full hex0 to modus bootstrap chain and boot in QEMU"},
+		{name = "run", about = "inspect or launch a headless QEMU scenario"},
+		{name = "test", about = "run all native unit tests in parallel"},
+		{name = "site", about = "build the static site of modus"},
+		{name = "bench", about = "run speed, size, and boot benchmarks"},
+		{name = "self-test", about = "show how to run modustool unit tests"},
+	}
+}
+
+run_site_command :: proc(arena: ^memory.Arena, opts: commands.Cli_Options) -> int {
+	slab, slab_ok := os.memory_allocate(4 * 1024 * 1024 * 1024)
+	use_arena := arena
+	local_arena: memory.Arena
+	if slab_ok {
+		local_arena = memory.arena_make(slab)
+		use_arena = &local_arena
+	}
+	defer if slab_ok {
+		_ = os.memory_free(slab)
+	}
+
+	prev := site_rt.arena_set(use_arena)
+	defer _ = site_rt.arena_set(prev)
+
+	target_dir := len(opts.out_dir) > 0 ? opts.out_dir : commands.SITE_DEFAULT_OUT
+	target_addr := len(opts.site_address) > 0 ? opts.site_address : site_pkg.SITE_ADDRESS
+	cmds := site_tool_commands()
+	if !site_pkg.site_build_to_folder(target_dir, target_addr, cmds[:]) {
+		return commands.EXIT_FAILURE
+	}
+	return commands.EXIT_OK
+}
 
 print_help :: proc() {
 	commands.out_str("modustool ")
@@ -97,7 +153,7 @@ main :: proc() -> int {
 	case .Test:
 		return commands.cmd_test(&arena, opts)
 	case .Site:
-		return commands.cmd_site(&arena, opts)
+		return run_site_command(&arena, opts)
 	case .Sbom:
 		return commands.cmd_sbom(&arena, opts)
 	case .Library_Imports:

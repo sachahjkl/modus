@@ -1,0 +1,52 @@
+// Browser machine constants, static page files, and trust hash helpers
+// needed by the site generator (src/md/features/browser_machine.md).
+module build
+
+import "modus:contract/system_description"
+import rt "../rt"
+import foundation "../foundation"
+
+BROWSER_MACHINE_FOLDER             :: foundation.BUILD_FOLDER + "/browser_machine"
+BROWSER_MACHINE_KERNEL_FILE        :: "modulus_kernel.wasm"
+BROWSER_MACHINE_BOOT_IMAGE_FILE    :: "boot.image"
+BROWSER_MACHINE_HOST_FILE          :: "browser_machine_host.js"
+BROWSER_MACHINE_KERNEL_PATH        :: BROWSER_MACHINE_FOLDER + "/" + BROWSER_MACHINE_KERNEL_FILE
+BROWSER_MACHINE_BOOT_IMAGE_PATH    :: BROWSER_MACHINE_FOLDER + "/" + BROWSER_MACHINE_BOOT_IMAGE_FILE
+BROWSER_MACHINE_HOST_PATH          :: BROWSER_MACHINE_FOLDER + "/" + BROWSER_MACHINE_HOST_FILE
+BROWSER_MACHINE_DESKTOP_PAGE_FILE  :: "desktop/index.html"
+BROWSER_MACHINE_CONSOLE_PAGE_FILE  :: "console/index.html"
+BROWSER_MACHINE_CONSOLE_IMAGE_FILE :: "console.image"
+BROWSER_MACHINE_CONSOLE_IMAGE_PATH :: BROWSER_MACHINE_FOLDER + "/" + BROWSER_MACHINE_CONSOLE_IMAGE_FILE
+BROWSER_MACHINE_TRUST_SUFFIX       :: ".trust"
+
+// One static file of the browser machine pages.
+Browser_Machine_Page_File :: struct {
+	name: string,
+	text: string,
+}
+
+BROWSER_MACHINE_PAGE_FILES := [7]Browser_Machine_Page_File {
+	{BROWSER_MACHINE_DESKTOP_PAGE_FILE, string(#load("../../build/browser_machine/browser_machine.html"))},
+	{BROWSER_MACHINE_CONSOLE_PAGE_FILE, string(#load("../../build/browser_machine/browser_machine_console.html"))},
+	{"browser_machine.css", string(#load("../../build/browser_machine/browser_machine.css"))},
+	{"browser_machine_console_page.js", string(#load("../../build/browser_machine/browser_machine_console_page.js"))},
+	{"browser_machine_page.js", string(#load("../../build/browser_machine/browser_machine_page.js"))},
+	{"browser_machine_worker.js", string(#load("../../build/browser_machine/browser_machine_worker.js"))},
+	{BROWSER_MACHINE_HOST_FILE, string(#load("../../build/browser_machine/browser_machine_host.js"))},
+}
+
+// browser_machine_trust_hash_hex gives the BLAKE3 hash of the system
+// description of a signed boot image, in 64 lowercase hexadecimal digits;
+// found is false for an image with no description and its signature.
+browser_machine_trust_hash_hex :: proc(image: []u8) -> (hex: string, found: bool) {
+	description, _, has_description := system_description.trust_resources(image)
+	if !has_description {
+		return "", false
+	}
+	return rt.blake3_hex(description), true
+}
+
+// base64url_text gives bytes in base64url with no padding.
+base64url_text :: proc(bytes: []u8) -> string {
+	return rt.base64url_encode(bytes)
+}

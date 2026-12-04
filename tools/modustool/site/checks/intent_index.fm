@@ -1,0 +1,296 @@
+// The intent folder (src/md/README.md; https://srcmd.org).
+module checks
+
+import "formula:collections"
+import "formula:sort"
+import rt "../rt"
+import foundation "../foundation"
+import build "../build"
+
+// The folder of the intent files, from the root of the repository.
+INTENT_FOLDER :: "src/md"
+// The start of the path of each intent file.
+INTENT_PREFIX :: INTENT_FOLDER + "/"
+// The entry point of the folder: the overview and the file index.
+INTENT_README :: "README.md"
+// The heading of the file index, as the standard writes it.
+INTENT_INDEX_HEADING :: "## File Index"
+
+// One Markdown file of the intent folder.
+Intent_File :: struct {
+	path:    string, // From the intent folder: "features/palette.md".
+	content: string,
+}
+
+// One relative link of an intent file.
+Intent_Link :: struct {
+	target: string, // As the file writes it, with no anchor: "../../docs/CONSOLE.md".
+	line:   int, // The line of the link, from 1.
+	text:   string, // The line that holds the link.
+	after:  int, // The byte of the line after the ")" of the link: the labels of a pointer start there.
+}
+
+// intent_files_under adds each Markdown file of a folder and of its folders.
+intent_files_under :: proc(folder, inside: string, files: ^collections.Dynamic_Array(Intent_File)) -> bool {
+	entries, listed := rt.list_dir(folder)
+	if !listed {
+		return false
+	}
+	for entry in entries {
+		p := foundation.join(folder, "/", entry.name)
+		relative := rt.str_clone(entry.name)
+		if inside != "" {
+			relative = foundation.join(inside, "/", entry.name)
+		}
+		if entry.is_directory {
+			if !intent_files_under(p, relative, files) {
+				return false
+			}
+		} else if rt.str_has_suffix(entry.name, ".md") {
+			content, read_ok := foundation.read_text_file_quiet(p)
+			if !read_ok {
+				return false
+			}
+			rt.arr_push(files, Intent_File{path = relative, content = content})
+		}
+	}
+	return true
+}
+
+@(private = "file")
+intent_file_less :: proc(first, second: Intent_File) -> bool {
+	return rt.str_less(first.path, second.path)
+}
+
+// intent_files_read gives each Markdown file of the intent folder, in the
+// order of the paths.
+intent_files_read :: proc() -> (files: []Intent_File, ok: bool) {
+	list := rt.arr_make(Intent_File)
+	if !intent_files_under(INTENT_FOLDER, "", &list) {
+		return nil, false
+	}
+	result := rt.arr_slice(&list)
+	if len(result) > 1 {
+		sort.in_place_merge_sort(result, intent_file_less)
+	}
+	return result, true
+}
+
+// intent_has_title tells whether the first heading of a file, outside the
+// fences of code, is a heading of level 1.
+intent_has_title :: proc(content: string) -> bool {
+	fenced := false
+	for line in foundation.lines_of_text(content) {
+		if rt.str_has_prefix(rt.str_trim_space(line), "```") {
+			fenced = !fenced
+			continue
+		}
+		if fenced {
+			continue
+		}
+		if level, _ := build.heading_level(line); level > 0 {
+			return level == 1
+		}
+	}
+	return false
+}
+
+// intent_links gives each link "[text](target)" of a file whose target is a path.
+intent_links :: proc(content: string) -> []Intent_Link {
+	links := rt.arr_make(Intent_Link)
+	fenced := false
+	for line, line_index in foundation.lines_of_text(content) {
+		if rt.str_has_prefix(rt.str_trim_space(line), "```") {
+			fenced = !fenced
+			continue
+		}
+		if fenced {
+			continue
+		}
+		position := 0
+		for position < len(line) {
+			if line[position] == '`' {
+				span_end := rt.str_index_byte(line[position + 1:], '`')
+				if span_end < 0 {
+					break
+				}
+				position += span_end + 2
+				continue
+			}
+			if line[position] != ']' || position + 1 >= len(line) || line[position + 1] != '(' {
+				position += 1
+				continue
+			}
+			target_end := rt.str_index_byte(line[position + 2:], ')')
+			if target_end < 0 {
+				break
+			}
+			target := line[position + 2:position + 2 + target_end]
+			position += 2 + target_end + 1
+			if anchor := rt.str_index_byte(target, '#'); anchor >= 0 {
+				target = target[:anchor]
+			}
+			if target == "" || rt.str_contains(target, "://") || rt.str_has_prefix(target, "mailto:") {
+				continue
+			}
+			rt.arr_push(&links, Intent_Link{target = target, line = line_index + 1, text = line, after = position})
+		}
+	}
+	return rt.arr_slice(&links)
+}
+
+// intent_link_path gives the path, from the root of the repository, that a
+// relative link names.
+intent_link_path :: proc(file, target: string) -> (p: string, ok: bool) {
+	parts := rt.arr_make(string)
+	slash := rt.str_last_index_byte(file, '/')
+	folder := slash > 0 ? file[:slash] : ""
+	for part in rt.str_split(folder, "/") {
+		if part != "" {
+			rt.arr_push(&parts, part)
+		}
+	}
+	if rt.str_has_prefix(target, "/") {
+		return "", false
+	}
+	for part in rt.str_split(target, "/") {
+		if part == "" || part == "." {
+			continue
+		}
+		if part == ".." {
+			if parts.count == 0 {
+				return "", false
+			}
+			parts.count -= 1
+			continue
+		}
+		rt.arr_push(&parts, part)
+	}
+	if parts.count == 0 {
+		return "", false
+	}
+	return rt.str_join(rt.arr_slice(&parts), "/"), true
+}
+
+// intent_index_entry reads one line of the file index: "- [text](target): description".
+intent_index_entry :: proc(line: string) -> (target: string, description: string, ok: bool) {
+	if !rt.str_has_prefix(line, "- [") {
+		return "", "", false
+	}
+	middle := rt.str_index(line, "](")
+	if middle < 0 {
+		return "", "", false
+	}
+	target_end := rt.str_index_byte(line[middle + 2:], ')')
+	if target_end < 0 {
+		return "", "", false
+	}
+	found := line[middle + 2:middle + 2 + target_end]
+	rest := line[middle + 2 + target_end + 1:]
+	if !rt.str_has_prefix(rest, ": ") {
+		return "", "", false
+	}
+	words := rt.str_trim_space(rest[2:])
+	if found == "" || words == "" {
+		return "", "", false
+	}
+	return found, words, true
+}
+
+// intent_index_problems gives each fault of the intent folder.
+intent_index_problems :: proc(files: []Intent_File, outside_exists: proc(p: string) -> bool) -> []string {
+	problems := rt.arr_make(string)
+	known := rt.map_str_make(bool)
+	readme := -1
+	for file, file_index in files {
+		rt.map_str_set(&known, file.path, true)
+		if file.path == INTENT_README {
+			readme = file_index
+		}
+	}
+	for file in files {
+		from := foundation.join(INTENT_PREFIX, file.path)
+		if !intent_has_title(file.content) {
+			rt.arr_push(&problems, foundation.join(from, ": the first heading of the file is not a heading of level 1"))
+		}
+		for link in intent_links(file.content) {
+			p, inside_repository := intent_link_path(from, link.target)
+			exists := false
+			if inside_repository && rt.str_has_prefix(p, INTENT_PREFIX) {
+				exists = rt.map_str_has(&known, p[len(INTENT_PREFIX):])
+			} else if inside_repository {
+				exists = outside_exists(p)
+			}
+			if !exists {
+				rt.arr_push(&problems, foundation.join(from, ", line ", rt.fmt_int(link.line), ": the link to ", link.target, " names no file of the repository"))
+			}
+		}
+	}
+	if readme < 0 {
+		rt.arr_push(&problems, foundation.join(INTENT_PREFIX, INTENT_README, " does not exist: the intent folder has no entry point"))
+		return rt.arr_slice(&problems)
+	}
+	listed := rt.map_str_make(int)
+	index_headings := 0
+	in_index := false
+	fenced := false
+	for line, line_index in foundation.lines_of_text(files[readme].content) {
+		trimmed := rt.str_trim_space(line)
+		if rt.str_has_prefix(trimmed, "```") {
+			fenced = !fenced
+			continue
+		}
+		if fenced {
+			continue
+		}
+		if level, _ := build.heading_level(line); level > 0 {
+			in_index = line == INTENT_INDEX_HEADING
+			if in_index {
+				index_headings += 1
+			}
+			continue
+		}
+		if !in_index || trimmed == "" {
+			continue
+		}
+		target, _, is_entry := intent_index_entry(line)
+		if !is_entry {
+			rt.arr_push(&problems, foundation.join(INTENT_PREFIX, INTENT_README, ", line ", rt.fmt_int(line_index + 1), ": a line of the file index is one link and a description, \"- [path](path): description\""))
+			continue
+		}
+		if rt.str_has_prefix(target, "/") || rt.str_contains(target, "..") || rt.str_contains(target, "://") || rt.str_contains(target, "#") {
+			rt.arr_push(&problems, foundation.join(INTENT_PREFIX, INTENT_README, ", line ", rt.fmt_int(line_index + 1), ": the entry ", target, " is not a path from the intent folder"))
+			continue
+		}
+		if target == INTENT_README {
+			rt.arr_push(&problems, foundation.join(INTENT_PREFIX, INTENT_README, ", line ", rt.fmt_int(line_index + 1), ": the file index lists the other files, not itself"))
+			continue
+		}
+		if !rt.map_str_has(&known, target) {
+			rt.arr_push(&problems, foundation.join(INTENT_PREFIX, INTENT_README, ", line ", rt.fmt_int(line_index + 1), ": the entry ", target, " names no file of the intent folder"))
+			continue
+		}
+		prev, _ := rt.map_str_get(&listed, target)
+		rt.map_str_set(&listed, target, prev + 1)
+	}
+	if index_headings != 1 {
+		rt.arr_push(&problems, foundation.join(INTENT_PREFIX, INTENT_README, " has ", rt.fmt_int(index_headings), " headings \"", INTENT_INDEX_HEADING, "\": it has exactly one"))
+	}
+	for file in files {
+		if file.path == INTENT_README {
+			continue
+		}
+		count, _ := rt.map_str_get(&listed, file.path)
+		if count == 0 {
+			rt.arr_push(&problems, foundation.join(INTENT_PREFIX, file.path, " is not in the file index of ", INTENT_README))
+		} else if count != 1 {
+			rt.arr_push(&problems, foundation.join(INTENT_PREFIX, file.path, " is ", rt.fmt_int(count), " times in the file index of ", INTENT_README))
+		}
+	}
+	return rt.arr_slice(&problems)
+}
+
+// intent_repository_path_exists tells whether a path from the root of the repository exists.
+intent_repository_path_exists :: proc(p: string) -> bool {
+	return rt.file_exists(p)
+}
