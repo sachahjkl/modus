@@ -31,8 +31,8 @@ TEST_VOLUME_FORMULA_KERNEL :: build.FORMULA_BUILD_FOLDER + "/test_volume_formula
 // formula_kernel_scenario_steps builds the live QEMU scenario that boots the
 // Formula-compiled kernel through SMP, root, compositor, console command
 // execution, and clean shutdown.
-formula_kernel_scenario_steps :: proc() -> []Step {
-	steps := make([dynamic]Step, context.temp_allocator)
+formula_kernel_scenario_steps :: proc(allocator := context.allocator) -> []Step {
+	steps := make([dynamic]Step, allocator)
 	append(&steps,
 		Step{kind = .Wait, text = "boot program: started"},
 		Step{kind = .Wait, text = "boot program: the kernel and each module and resource have the hash of the system description"},
@@ -116,6 +116,7 @@ formula_kernel_tests_run :: proc(part: ^Test_Part_Run) -> bool {
 	build.boot_volume_ready_note(TEST_VOLUME_FORMULA_KERNEL)
 
 	steps := formula_kernel_scenario_steps()
+	defer delete(steps)
 	return machine_test(part, steps, {
 		volume      = TEST_VOLUME_FORMULA_KERNEL,
 		output      = TEST_OUTPUT_FORMULA_KERNEL,

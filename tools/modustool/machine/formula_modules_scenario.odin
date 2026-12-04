@@ -44,8 +44,8 @@ TEST_VOLUME_FORMULA_MODULES :: build.FORMULA_BUILD_FOLDER + "/test_volume_formul
 
 // formula_modules_scenario_steps builds the live QEMU scenario that verifies
 // the 100% Formula user-space Modus boot image inside a Formula-booted machine.
-formula_modules_scenario_steps :: proc() -> []Step {
-	steps := make([dynamic]Step, context.temp_allocator)
+formula_modules_scenario_steps :: proc(allocator := context.allocator) -> []Step {
+	steps := make([dynamic]Step, allocator)
 	append(&steps,
 		// Formula-compiled BOOTX64.EFI -> Ed25519 + BLAKE3 verification of all 159 Formula modules -> kernel -> SMP -> Formula root & system services.
 		Step{kind = .Wait, text = "boot program: started"},
@@ -384,6 +384,7 @@ formula_modules_tests_run :: proc(part: ^Test_Part_Run) -> bool {
 	}
 
 	steps := formula_modules_scenario_steps()
+	defer delete(steps)
 	return machine_test(part, steps, {
 		volume               = TEST_VOLUME_FORMULA_MODULES,
 		output               = TEST_OUTPUT_FORMULA_MODULES,

@@ -8,7 +8,7 @@ import "core:testing"
 // change of the sentence breaks this test, not the command in silence.
 @(test)
 the_floors_command_reads_the_template_of_the_fact :: proc(t: ^testing.T) {
-	source, read_error := os.read_entire_file("src/modules/system/root/facts_start.odin", context.temp_allocator)
+	source, read_error := os.read_entire_file("src/modules/system/root/facts_start.fm", context.temp_allocator)
 	if !testing.expect(t, read_error == nil) {
 		return
 	}

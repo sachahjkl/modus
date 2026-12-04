@@ -877,7 +877,7 @@ library_import_breaches_of_source :: proc(file, source: string, form: Library_So
 	{
 		context.allocator = virtual.arena_allocator(&arena)
 		tree := ast.new_from_positions(ast.File, {}, {})
-		tree.src = foundation.source_for_odin_parser(file, source, context.allocator)
+		tree.src = foundation.source_for_odin_parser(file, source, context.temp_allocator)
 		tree.fullpath = file
 		reader := parser.default_parser()
 		// The check reports a file that the parser refuses in its own words.
@@ -1025,7 +1025,7 @@ library_tool_import_breaches_of_source :: proc(file, source: string) -> []Librar
 	{
 		context.allocator = virtual.arena_allocator(&arena)
 		tree := ast.new_from_positions(ast.File, {}, {})
-		tree.src = foundation.source_for_odin_parser(file, source, context.allocator)
+		tree.src = foundation.source_for_odin_parser(file, source, context.temp_allocator)
 		tree.fullpath = file
 		reader := parser.default_parser()
 		reader.err = foundation.tokenizer_quiet_error

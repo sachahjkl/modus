@@ -15,13 +15,13 @@ role_holder_module_file_in :: proc(t: ^testing.T, base_folder: string, holder: s
 	if !testing.expectf(t, described, "describe_package failed for default role holder %s (%s)", holder, folder) {
 		return nil, false
 	}
-	paths, listed := foundation.files_with_suffix(folder, ".odin")
+	paths, listed := foundation.source_files_in_folder(folder)
 	if !testing.expectf(t, listed, "listing sources failed for %s", folder) {
 		return nil, false
 	}
 	sources := make([dynamic]Fact_Source, context.temp_allocator)
 	for path in paths {
-		if strings.has_suffix(path, "_test.odin") || strings.has_suffix(path, "_wasm64p32.odin") {
+		if strings.has_suffix(path, "_test.odin") || strings.has_suffix(path, "_test.fm") || strings.has_suffix(path, "_wasm64p32.odin") || strings.has_suffix(path, "_wasm64p32.fm") {
 			continue
 		}
 		text, read_ok := foundation.read_text_file(path)

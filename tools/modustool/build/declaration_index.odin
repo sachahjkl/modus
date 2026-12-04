@@ -281,7 +281,7 @@ declarations_of_file :: proc(path, source: string) -> (found: []Indexed_Declarat
 	{
 		context.allocator = virtual.arena_allocator(&arena)
 		file := ast.new_from_positions(ast.File, {}, {})
-		file.src = foundation.source_for_odin_parser(path, source, context.allocator)
+		file.src = foundation.source_for_odin_parser(path, source, context.temp_allocator)
 		file.fullpath = path
 		reader := parser.default_parser()
 		// The command reports a file that the parser refuses by its count.

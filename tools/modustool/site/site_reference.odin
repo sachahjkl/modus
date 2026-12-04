@@ -22,7 +22,7 @@ SITE_CALL_OUTCOME_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/call_outcome/cal
 SITE_ERRORS_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/errors/errors.odin"
 SITE_FIXED_ADDRESSES_FILE :: checks.FIXED_ADDRESSES_FOLDER + "/fixed_addresses.odin"
 // The rule of the root service for the budget that a module asks for.
-SITE_ROOT_BUDGETS_FILE :: foundation.SYSTEM_MODULE_SOURCES + "root/budgets.odin"
+SITE_ROOT_BUDGETS_FILE :: foundation.SYSTEM_MODULE_SOURCES + "root/budgets.fm"
 SITE_START_GRANT_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/start_grant/start_grant.odin"
 // The reader of the module.lex of each module folder.
 SITE_MODULES_FILE :: foundation.TOOL_SOURCE_FOLDER + "/foundation/module_description_reader.odin"

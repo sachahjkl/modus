@@ -175,7 +175,7 @@ The kernel tracks `node.peak_used = max(peak_used, own + child_charge)` in `budg
 
 Layer 1 (built): `src/modulus/budget_tree` with exhaustive host tests and AST guard, `Budget_Create` (`limit_pages` in `values[6]`), `Budget_Read` (`Budget_Read_Kind` in `values[1]`), `Budget_Update` (operation 37, gated by `Right.Control`, stripped from `CONTEXT_BUDGET`), `Process_Report.budget_peak_pages`, and kernel integration (`x86-64` and `wasm64p32`).
 
-Layer 2 (built): `src/library/internal/root/budget_policy` three-profile hierarchy (`apps` container, strict vs elastic system services, zero-reserved disk/session containers) in `root`, deletion of `Budget_Grow`, `unbounded`, and Shift+Enter unbounded start, two-tier `Floor` (`Budget_Floor_Passed` checked for Tier 1 system services only), and live QEMU Day-1 breaking + `Budget_Update` tests in `src/modules/demonstrations/budget/main.odin`.
+Layer 2 (built): `src/library/internal/root/budget_policy` three-profile hierarchy (`apps` container, strict vs elastic system services, zero-reserved disk/session containers) in `root`, deletion of `Budget_Grow`, `unbounded`, and Shift+Enter unbounded start, two-tier `Floor` (`Budget_Floor_Passed` checked for Tier 1 system services only), and live QEMU Day-1 breaking + `Budget_Update` tests in `src/modules/demonstrations/budget/main.fm`.
 
 Layer 3 (built): `Commit_Flag.Reclaimable` and `.Pin` on `Memory_Commit` (0 new kernel ops), pure `src/modulus/reclaim_queue` FIFO/LRU queue + `budget_tree.probe_spend` and `can_reclaim_victim` with host tests, bounded synchronous reclaim under `frame_lock` before refusal cooldown, and live QEMU single- and two-process reclaim tests.
 

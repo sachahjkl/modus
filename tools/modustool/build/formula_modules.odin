@@ -2338,11 +2338,51 @@ formula_module_debug_object_write :: proc(name: string, module_bytes: []u8, proc
 	return true
 }
 
-// formula_module_install compiles `desc` with Formula, writes `<name>.module`
-// and `<name>.debug` into `foundation.module_build_folder`, clears any stale
-// Odin incremental build records (so a later default build rebuilds with Odin),
-// and logs compile time and binary size comparison.
-formula_module_install :: proc(toolchain: Formula_Toolchain, desc: foundation.Module_Description, release := true) -> (result: Formula_Module_Result, ok: bool) {
+// Scalar summary returned by one parallel Formula module install so worker
+// threads never pass temporary-allocated byte slices across threads.
+Formula_Install_Summary :: struct {
+	module_bytes: int,
+	odin_bytes:   int,
+	exports:      int,
+	rebases:      u32,
+	compile_time: time.Duration,
+	ok:           bool,
+}
+
+@(private = "file")
+formula_module_install_log :: proc(name: string, summary: Formula_Install_Summary) {
+	if summary.odin_bytes > 0 {
+		delta := summary.module_bytes - summary.odin_bytes
+		sign := delta >= 0 ? "+" : ""
+		fmt.printfln(
+			"modustool: formula module %s: %d bytes (Odin/LLVM: %d bytes, %s%d bytes) in %.1f ms (%d exports, %d rebases)",
+			name,
+			summary.module_bytes,
+			summary.odin_bytes,
+			sign,
+			delta,
+			time.duration_milliseconds(summary.compile_time),
+			summary.exports,
+			summary.rebases,
+		)
+	} else {
+		fmt.printfln(
+			"modustool: formula module %s: %d bytes in %.1f ms (%d exports, %d rebases)",
+			name,
+			summary.module_bytes,
+			time.duration_milliseconds(summary.compile_time),
+			summary.exports,
+			summary.rebases,
+		)
+	}
+}
+
+@(private = "file")
+formula_module_install_core :: proc(
+	toolchain: Formula_Toolchain,
+	desc: foundation.Module_Description,
+	release := true,
+) -> (result: Formula_Module_Result, summary: Formula_Install_Summary, ok: bool) {
 	// Capture any existing Odin-built `.module` size before overwriting when a
 	// valid Odin build record is present beside it.
 	odin_size := 0
@@ -2359,7 +2399,7 @@ formula_module_install :: proc(toolchain: Formula_Toolchain, desc: foundation.Mo
 	foundation.make_folder(module_folder) or_return
 	if err := os.write_entire_file(foundation.module_path(desc.name), built.module_bytes); err != nil {
 		fmt.eprintfln("modustool: cannot write %s: %v", foundation.module_path(desc.name), err)
-		return {}, false
+		return {}, {}, false
 	}
 	if debug_information {
 		formula_module_debug_object_write(desc.name, built.module_bytes, built.procedures) or_return
@@ -2372,31 +2412,101 @@ formula_module_install :: proc(toolchain: Formula_Toolchain, desc: foundation.Mo
 	// Write empty reached-fact list so downstream readers see consistent state.
 	_ = module_reached_facts_write(desc.name, nil)
 
-	if odin_size > 0 {
-		delta := len(built.module_bytes) - odin_size
-		sign := delta >= 0 ? "+" : ""
-		fmt.printfln(
-			"modustool: formula module %s: %d bytes (Odin/LLVM: %d bytes, %s%d bytes) in %.1f ms (%d exports, %d rebases)",
-			desc.name,
-			len(built.module_bytes),
-			odin_size,
-			sign,
-			delta,
-			time.duration_milliseconds(built.compile_time),
-			int(module.count(built.module_bytes, .Exports)) - 1,
-			module.count(built.module_bytes, .Rebases),
-		)
-	} else {
-		fmt.printfln(
-			"modustool: formula module %s: %d bytes in %.1f ms (%d exports, %d rebases)",
-			desc.name,
-			len(built.module_bytes),
-			time.duration_milliseconds(built.compile_time),
-			int(module.count(built.module_bytes, .Exports)) - 1,
-			module.count(built.module_bytes, .Rebases),
-		)
+	summary = Formula_Install_Summary{
+		module_bytes = len(built.module_bytes),
+		odin_bytes   = odin_size,
+		exports      = int(module.count(built.module_bytes, .Exports)) - 1,
+		rebases      = module.count(built.module_bytes, .Rebases),
+		compile_time = built.compile_time,
+		ok           = true,
 	}
+	return built, summary, true
+}
+
+// formula_module_install compiles `desc` with Formula, writes `<name>.module`
+// and `<name>.debug` into `foundation.module_build_folder`, clears any stale
+// Odin incremental build records (so a later default build rebuilds with Odin),
+// and logs compile time and binary size comparison.
+formula_module_install :: proc(toolchain: Formula_Toolchain, desc: foundation.Module_Description, release := true) -> (result: Formula_Module_Result, ok: bool) {
+	built, summary := formula_module_install_core(toolchain, desc, release) or_return
+	formula_module_install_log(desc.name, summary)
 	return built, true
+}
+
+// formula_modules_install_level compiles and installs a slice of independent
+// same-level Formula modules across up to `workers` OS threads, printing logs
+// deterministically in slice order after workers join.
+formula_modules_install_level :: proc(
+	toolchain: Formula_Toolchain,
+	descs: []foundation.Module_Description,
+	workers := 0,
+	release := true,
+	verbose := false,
+) -> (summaries: []Formula_Install_Summary, all_ok: bool) {
+	if len(descs) == 0 {
+		return nil, true
+	}
+	summaries = make([]Formula_Install_Summary, len(descs), context.temp_allocator)
+	Install_Level_Context :: struct {
+		toolchain: Formula_Toolchain,
+		descs:     []foundation.Module_Description,
+		summaries: []Formula_Install_Summary,
+		release:   bool,
+		cursor:    int,
+	}
+	level_worker :: proc(t: ^thread.Thread) {
+		ctx := (^Install_Level_Context)(t.data)
+		for {
+			slot := sync.atomic_add(&ctx.cursor, 1)
+			if slot >= len(ctx.descs) {
+				break
+			}
+			free_all(context.temp_allocator)
+			_, summary, ok := formula_module_install_core(ctx.toolchain, ctx.descs[slot], ctx.release)
+			summary.ok = ok
+			ctx.summaries[slot] = summary
+		}
+	}
+	effective_workers := workers
+	if effective_workers <= 0 {
+		effective_workers = foundation.test_processors_of(os.get_processor_core_count(), os.get_env("NIX_BUILD_CORES", context.temp_allocator))
+	}
+	worker_count := min(max(effective_workers, 1), len(descs))
+	if worker_count <= 1 {
+		for desc, slot in descs {
+			_, summary, ok := formula_module_install_core(toolchain, desc, release)
+			summary.ok = ok
+			summaries[slot] = summary
+		}
+	} else {
+		ctx := Install_Level_Context{
+			toolchain = toolchain,
+			descs     = descs,
+			summaries = summaries,
+			release   = release,
+			cursor    = 0,
+		}
+		threads := make([]^thread.Thread, worker_count, context.temp_allocator)
+		for i in 0 ..< worker_count {
+			threads[i] = thread.create(level_worker)
+			threads[i].data = &ctx
+			thread.start(threads[i])
+		}
+		for i in 0 ..< worker_count {
+			thread.join(threads[i])
+			thread.destroy(threads[i])
+		}
+	}
+	all_ok = true
+	for desc, slot in descs {
+		if !summaries[slot].ok {
+			fmt.eprintfln("modustool: the Formula build of %s failed", desc.name)
+			all_ok = false
+		} else if verbose {
+			formula_module_install_log(desc.name, summaries[slot])
+		}
+	}
+	return summaries, all_ok
 }
 
 // formula_module_description_find locates one module description by name.

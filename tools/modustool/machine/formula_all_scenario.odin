@@ -34,8 +34,8 @@ TEST_VOLUME_FORMULA_ALL :: build.FORMULA_ALL_VOLUME
 // formula_all_scenario_steps builds the live QEMU scenario that boots the 100%
 // Formula operating system through SMP, system services, GUI applications,
 // console calls, live module replacement, and clean shutdown.
-formula_all_scenario_steps :: proc() -> []Step {
-	steps := make([dynamic]Step, context.temp_allocator)
+formula_all_scenario_steps :: proc(allocator := context.allocator) -> []Step {
+	steps := make([dynamic]Step, allocator)
 	append(&steps,
 		// Formula BOOTX64.EFI -> Ed25519 + BLAKE3 checks -> Formula kernel -> 4 SMP CPUs -> Formula root & system services.
 		Step{kind = .Wait, text = "boot program: started"},
@@ -197,6 +197,7 @@ formula_all_tests_run :: proc(part: ^Test_Part_Run) -> bool {
 	}
 
 	steps := formula_all_scenario_steps()
+	defer delete(steps)
 	return machine_test(part, steps, {
 		volume               = TEST_VOLUME_FORMULA_ALL,
 		output               = TEST_OUTPUT_FORMULA_ALL,

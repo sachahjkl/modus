@@ -83,7 +83,7 @@ service_deadline_uses_of_source :: proc(file, source: string) -> (uses: []Servic
 	{
 		context.allocator = virtual.arena_allocator(&arena)
 		tree := ast.new_from_positions(ast.File, {}, {})
-		tree.src = foundation.source_for_odin_parser(file, source, context.allocator)
+		tree.src = foundation.source_for_odin_parser(file, source, context.temp_allocator)
 		tree.fullpath = file
 		reader := parser.default_parser()
 		reader.err = foundation.tokenizer_quiet_error

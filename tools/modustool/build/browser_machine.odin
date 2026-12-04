@@ -13,6 +13,7 @@ import "core:time"
 import "modus:contract/blake3"
 import info "modus:contract/boot_info"
 import "modus:contract/image_tree"
+import module "modus:contract/module"
 import "modus:contract/modus_source"
 import op "modus:contract/operation"
 import "modus:contract/pointer_pictures"
@@ -1047,9 +1048,11 @@ browser_machine_damaged_module_boot :: proc(boot_image: string, trust_hash_hex: 
 	}
 	changed, root_found := false, false
 	root_tag: [FACT_LINE_MODULE_TAG_BYTES]u8
+	root_file: []u8
 	for &entry in modules {
 		if system_description.name_of(&entry.name) == "root" {
 			root_tag = module_tag_of(entry.hash)
+			root_file, _ = info.image_entry_bytes(image, &entry)
 			root_found = true
 		}
 		if system_description.name_of(&entry.name) != BROWSER_MACHINE_DAMAGED_MODULE {
@@ -1075,6 +1078,19 @@ browser_machine_damaged_module_boot :: proc(boot_image: string, trust_hash_hex: 
 	// serial port. The Node program ends at the first line of the root
 	// service with the key tag; the check below reads that line whole.
 	refusal_key_tag := op.log_fact_key_tag(fact_key("root", "Image_File_Hash_Wrong"))
+	if root_file != nil && module.validate(root_file) == .None {
+		for index in 1 ..< module.count(root_file, .Facts) {
+			row, ok := module.record(root_file, .Facts, index, module.Fact)
+			if !ok {
+				continue
+			}
+			template := module.string_at(root_file, row.template_offset, row.template_count)
+			if strings.has_prefix(template, "root: the file {file} of the boot image does not have the hash of its entry") {
+				refusal_key_tag = op.log_fact_key_tag(row.key)
+				break
+			}
+		}
+	}
 	refusal_tag := fmt.tprintf(":%06x", refusal_key_tag)
 	refused_file := value_kinds.module_name_field(BROWSER_MACHINE_DAMAGED_MODULE)
 	started := time.tick_now()

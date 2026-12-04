@@ -297,7 +297,7 @@ The machines with this firmware run with four processors, as every other machine
 | The trust record | `src/library/modus/contract/boot_info/boot_info.odin` (`Boot_Trust`) |
 | The checks and the measure of the boot program | `src/boot/trust.odin` |
 | The stop of the boot program, on the boot display, and the read of the memory map | `src/boot/main.odin` (`stop`, `boot_stop`, `read_memory_map`), `src/library/internal/boot_program/firmware_memory_map` |
-| The check of the root service | `src/modules/system/root/trust.odin` |
+| The check of the root service | `src/modules/system/root/trust.fm` |
 | The line of the trust and the line of the check on the boot display | `src/library/driver/bootscreen/bootscreen.odin` (`trust_line`, `check_line`) |
 | The places of the card of the boot image | `src/library/driver/bootscreen/image_card` |
 | The signature, the keys, the key numbers, the command `key` | `tools/modustool/build/system_description.odin`, `resources/keys/key_numbers` |

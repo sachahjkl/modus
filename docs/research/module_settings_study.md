@@ -50,7 +50,7 @@ The short answer of this note:
 - **The setter and the getters**: \`settings.set(font, ..., scale)\` with one optional Enum parameter for each setting, and a getter export for each, which the parameter names (\`src/md/features/enum_parameters.md\`). The palette builds a row of buttons from this description, with no list of its own. **This is already a static schema in the module metadata**, and it works.
 - **The kept record**: \`Kept_Settings\`, version 3, one object of the private store of \`settings\` (\`src/library/modus/contract/settings/settings.odin:775\`). A record of another version gives the defaults. \`src/md/features/data_evolution.md\` gives the rule after 1.0: the object carries its description, and a migration is derived or declared.
 - **The plan** (\`src/md/features/declarations.md\`, "The plan"): it lists "the settings, each a member of \`Setting\` with its value" as a field. That field is not built.
-- **The start grant sets** (\`src/modules/system/root/start_grant_sets.odin\`): a table in the source of the root service. It holds grants, and also store quotas (\`store_blocks\`), terminal sizes, and the list of the services that a process can connect to. \`src/md/api/root_service_split.md\` already plans to move it out of the code of the root service.
+- **The start grant sets** (\`src/modules/system/root/start_grant_sets.fm\`): a table in the source of the root service. It holds grants, and also store quotas (\`store_blocks\`), terminal sizes, and the list of the services that a process can connect to. \`src/md/api/root_service_split.md\` already plans to move it out of the code of the root service.
 
 What is missing:
 
@@ -75,10 +75,10 @@ Each line was read in the worktree at its \`file:line\`.
 |---|---|---|---|---|
 | (a) | \`src/library/internal/settings/appearance/appearance.odin:17-18\` | \`LIGHT_FROM_SECOND\`, \`DARK_FROM_SECOND\` | 07:00, 19:00 | The rule of \`auto\` is a taste and a latitude. A pair with an invariant (light before dark), the example of section 6.4 |
 | (a) duplicate | \`src/library/internal/settings/appearance_rule/appearance_rule.odin:17-18\` | \`LIGHT_START_SECOND\`, \`DARK_START_SECOND\` | 07:00, 19:00 | A second copy of the same rule. A fault today: two values of one fact. The log template asserts the first copy only (\`src/modules/system/settings/facts.odin:30\`) |
-| (a) | \`src/modules/system/compositor/desktop_features.odin:1090\` | literal \`8_000\` in \`queue_post\` | 8 s | The time that a notification shows. The contract already states its range: \`NOTIFICATION_MIN_TTL_MS\` and \`NOTIFICATION_MAX_TTL_MS\`, 1 s to 60 s (\`src/library/modus/contract/desktop_layout/desktop_layout.odin:34-35\`), and nothing reads it |
+| (a) | \`src/modules/system/compositor/desktop_features.fm:1090\` | literal \`8_000\` in \`queue_post\` | 8 s | The time that a notification shows. The contract already states its range: \`NOTIFICATION_MIN_TTL_MS\` and \`NOTIFICATION_MAX_TTL_MS\`, 1 s to 60 s (\`src/library/modus/contract/desktop_layout/desktop_layout.odin:34-35\`), and nothing reads it |
 | (a) | \`src/library/modus/contract/notifications/notifications.odin:73\` | \`do_not_disturb\` | false at each start | A choice of the principal that a restart of the compositor loses |
-| (a) | \`src/modules/system/compositor/desktop_features.odin:49\` | \`desktop_bar_position\` | \`.Top\` at each start | The edge of the bar: chosen in a menu, lost at a restart |
-| (a) | \`src/modules/system/compositor/desktop_features.odin:120\` | magnifier factor \`16\` | 2× | The zoom of the magnifier. Its range is a contract: \`ASSISTIVE_MAGNIFY_FACTOR_LEAST\`, \`_MOST\` 12 to 64 eighths (\`src/library/internal/compositor/bar/assistive.odin:204-205\`) |
+| (a) | \`src/modules/system/compositor/desktop_features.fm:49\` | \`desktop_bar_position\` | \`.Top\` at each start | The edge of the bar: chosen in a menu, lost at a restart |
+| (a) | \`src/modules/system/compositor/desktop_features.fm:120\` | magnifier factor \`16\` | 2× | The zoom of the magnifier. Its range is a contract: \`ASSISTIVE_MAGNIFY_FACTOR_LEAST\`, \`_MOST\` 12 to 64 eighths (\`src/library/internal/compositor/bar/assistive.odin:204-205\`) |
 | (a) | \`src/library/internal/compositor/bar/title_press.odin:11,16\` | \`DOUBLE_PRESS_MILLISECONDS\`, \`PRESS_STILL_DISTANCE\` | 400 ms; 4 px | Double press time and distance: an accessibility setting in each desktop of today |
 | (a) | \`src/library/modus/interface/scroll_bar.odin:79\` | \`SCROLL_WHEEL_LINES_PER_NOTCH\` | 3 | Lines for one notch of the wheel |
 | (a) | \`src/library/modus/graphics/scroll_bar.odin:25-26\` | \`SCROLL_BAR_REPEAT_AFTER\`, \`SCROLL_BAR_REPEAT_EVERY\` | 400 ms; 60 ms | The repeat of a held button. The same choice as the repeat of a held key, which the input service does not have yet |
@@ -89,7 +89,7 @@ Each line was read in the worktree at its \`file:line\`.
 | (c) | \`src/library/modus/graphics/rules.odin:12-22\` | \`GAP\`, \`MARGIN\`, \`TEXT_*\` | 8, 16, 14 to 48 | Design tokens. The size of text for a reader is the scale setting (\`src/md/features/accessibility.md\`), not a second setting of each token |
 | (c) | \`src/library/internal/compositor/bar/window_free_place.odin:20-24\` | \`CASCADE_*\` | 64, 56, 40, 32 | Design of the placement |
 | (c) | \`src/library/modus/graphics/forced_colors.odin:16-17\` | WCAG ratios | 7:1, 4.5:1 | An outside standard |
-| (s) | \`src/modules/system/root/start_grant_sets.odin:44-45\` | \`TERMINAL_COLUMNS_DEFAULT\`, \`TERMINAL_ROWS_DEFAULT\` | 96 × 26 | The first size of a terminal. A resized terminal keeps its size as state of its window |
+| (s) | \`src/modules/system/root/start_grant_sets.fm:44-45\` | \`TERMINAL_COLUMNS_DEFAULT\`, \`TERMINAL_ROWS_DEFAULT\` | 96 × 26 | The first size of a terminal. A resized terminal keeps its size as state of its window |
 
 ### 3.2 Policy of the trusted path
 
@@ -99,7 +99,7 @@ Each line was read in the worktree at its \`file:line\`.
 | (c) floor | \`src/library/modus/contract/plans_recipes/private_store.odin:172\` | \`PLAN_DISPLAY_ARM_MILLISECONDS\` | 500 ms | The same protection for the dialog of a plan, with another value. A fault: one concept, two numbers. One arm time of the trusted display, in one contract |
 | (a) above floor | the two above | — | — | A principal with a slow hand can ask for a longer arm time. The setting takes values at or above the floor only |
 | (b) | \`powerbox_core.odin:54,57,61,65\` | \`RATE_LIMIT_MILLISECONDS\`, \`DIALOG_EXPIRY_MILLISECONDS\`, \`QUIET_TIME_AFTER_REFUSAL_MILLISECONDS\`, \`MAX_WHOLE_REFUSALS_PER_RUN\` | 500 ms; 60 s; 60 s; 3 | How much a process may ask the principal. A policy, with a floor in the contract |
-| (b) | \`src/modules/system/compositor/desktop_features.odin:119\` | \`min_interval_ms = 500\` | 500 ms | The rate of notifications of one source. The contract default is 1 000 ms (\`notifications.odin:95\`): two values again |
+| (b) | \`src/modules/system/compositor/desktop_features.fm:119\` | \`min_interval_ms = 500\` | 500 ms | The rate of notifications of one source. The contract default is 1 000 ms (\`notifications.odin:95\`): two values again |
 | (b) | \`src/library/modus/contract/notifications/notifications.odin:18\` | \`CARDS_PER_SOURCE_LIMIT\` | 3 | Cards of one source at once |
 
 ### 3.3 Storage, network and remote access
@@ -107,32 +107,32 @@ Each line was read in the worktree at its \`file:line\`.
 | Class | Where | Name | Value | Why this class |
 |---|---|---|---|---|
 | (b) | \`src/library/internal/storage/storage_retention/retention.odin:13-15\` | \`KEEP_ALL_MILLISECONDS\`, \`HOUR_MILLISECONDS\`, \`DAY_MILLISECONDS\` | 10 min, then hourly for a day, then daily | The retention rule. [\`docs/PROPERTIES.md\`](../PROPERTIES.md), "Persistence", leaves "who sets the retention rule" open. Answer: the plan, for each principal, with the store as an instance |
-| (c) | \`src/modules/system/storage/engine.odin:27\` | \`RETENTION_INTERVAL\` | 60 s | The cost of the rule, not the rule |
-| (b) | \`src/modules/system/root/start_grant_sets.odin:43\` and the \`store_blocks\` terms of its rows (\`:95\`, \`:109\`, \`:202\`, \`:268\`, \`:277\`) | \`STORE_BLOCKS_DEFAULT\` and quotas | 64 blocks; 3 to 12 000 | The quota of each private store: a decision of principal 0 |
-| (b) | \`src/modules/system/network/main.odin:90-93\` | \`LOCAL_ADDRESS\`, \`GATEWAY_ADDRESS\`, \`PREFIX\`, \`NETWORK_MASK\` | 10.0.2.15/24 via 10.0.2.2 | The network of the machine. A policy of the plan, or a fact that DHCP gives |
+| (c) | \`src/modules/system/storage/engine.fm:27\` | \`RETENTION_INTERVAL\` | 60 s | The cost of the rule, not the rule |
+| (b) | \`src/modules/system/root/start_grant_sets.fm:43\` and the \`store_blocks\` terms of its rows (\`:95\`, \`:109\`, \`:202\`, \`:268\`, \`:277\`) | \`STORE_BLOCKS_DEFAULT\` and quotas | 64 blocks; 3 to 12 000 | The quota of each private store: a decision of principal 0 |
+| (b) | \`src/modules/system/network/main.fm:90-93\` | \`LOCAL_ADDRESS\`, \`GATEWAY_ADDRESS\`, \`PREFIX\`, \`NETWORK_MASK\` | 10.0.2.15/24 via 10.0.2.2 | The network of the machine. A policy of the plan, or a fact that DHCP gives |
 | (b) | \`src/library/modus/contract/remote/remote.odin:45,51\`; \`remote_display/remote_display.odin:35\` | \`LISTEN_PORT\`, \`HOST_ADDRESS\` | 7100, 7101; 10.0.2.2 | Where the remote services listen, and the one host that they admit |
-| (b) | \`src/modules/system/root/network.odin:25\` | \`QUIC_ECHO_PORT\` | 4433 | A port of a demonstration |
-| (b) | \`src/modules/system/remote/main.odin:135,142-149,163\`; \`remote_display/main.odin:113\` | \`IDLE_TIMEOUT_MILLISECONDS\`, \`REQUEST_TIME_LIMIT\`, \`ANSWER_TIME_LIMIT\`, \`RELEASE_TIME_LIMIT\`, \`CALL_LIMIT\` | 30 s; 10 s; 5 s | How long a remote client may hold a connection or a call |
+| (b) | \`src/modules/system/root/network.fm:25\` | \`QUIC_ECHO_PORT\` | 4433 | A port of a demonstration |
+| (b) | \`src/modules/system/remote/main.fm:135,142-149,163\`; \`remote_display/main.odin:113\` | \`IDLE_TIMEOUT_MILLISECONDS\`, \`REQUEST_TIME_LIMIT\`, \`ANSWER_TIME_LIMIT\`, \`RELEASE_TIME_LIMIT\`, \`CALL_LIMIT\` | 30 s; 10 s; 5 s | How long a remote client may hold a connection or a call |
 | (b) | \`src/library/modus/quic/server.odin:111\` | \`SERVER_LIMITS_DEFAULT\` | 15 rates | Limits of a QUIC server against a flood. A default of the library; the server that uses it reads its policy |
 | (c) | \`src/library/modus/tcp/tcp.odin:39-50\` | \`RTO_*\`, \`RETRIES\`, \`DELAYED_ACK\`, \`TIME_WAIT\` | RFC 6298, 9293 | Values of the standards, with one reasoned change (\`RTO_LEAST\`) |
 | (c) | \`src/library/modus/quic/connection.odin:49-83\` | QUIC constants | RFC 9000, 9002 | Standards |
-| (c) | \`src/modules/system/date/main.odin:184\` | \`RESYNC_MILLISECONDS\` | 10 s | The cost of a read of the clock |
-| (c) | \`src/modules/system/root/entropy.odin:40-41\` | \`FRESH_BYTES_PERIOD_MILLISECONDS\`, \`FRESH_BYTES_REFUSALS_LIMIT\` | 30 s; 3 | A mechanism of security |
+| (c) | \`src/modules/system/date/main.fm:184\` | \`RESYNC_MILLISECONDS\` | 10 s | The cost of a read of the clock |
+| (c) | \`src/modules/system/root/entropy.fm:40-41\` | \`FRESH_BYTES_PERIOD_MILLISECONDS\`, \`FRESH_BYTES_REFUSALS_LIMIT\` | 30 s; 3 | A mechanism of security |
 
 ### 3.4 Start, budgets and supervision
 
 | Class | Where | Name | Value | Why this class |
 |---|---|---|---|---|
-| (b) | \`src/modules/system/root/start_grant_sets.odin\` (the whole table \`start_grant_sets\`) | grants, \`callable\`, \`on_demand\`, \`asks_acts\` | one row per module | The authority of each process of the image. It is the default plan of the signed image (property 23: "the signed boot image gives the default holder of each role"). The plan of principal 0 changes it with a difference. The table stays as the default; it leaves the source of the root service (\`src/md/api/root_service_split.md\`) |
-| (b) | \`src/modules/system/root/budgets.odin:25,69\` | \`LEAST_BUDGET\`, \`budget_exceptions\` | 2 048 pages; 3 rows | A budget written as code (AUDIT: D-const) |
+| (b) | \`src/modules/system/root/start_grant_sets.fm\` (the whole table \`start_grant_sets\`) | grants, \`callable\`, \`on_demand\`, \`asks_acts\` | one row per module | The authority of each process of the image. It is the default plan of the signed image (property 23: "the signed boot image gives the default holder of each role"). The plan of principal 0 changes it with a difference. The table stays as the default; it leaves the source of the root service (\`src/md/api/root_service_split.md\`) |
+| (b) | \`src/modules/system/root/budgets.fm:25,69\` | \`LEAST_BUDGET\`, \`budget_exceptions\` | 2 048 pages; 3 rows | A budget written as code (AUDIT: D-const) |
 | (b) | \`src/library/modus/contract/module/format.odin:517\` | \`LARGEST_BUDGET_PAGES\` | 16 384 pages | The largest budget that a module may ask for (AUDIT, rank 2) |
-| (b) | \`src/modules/system/root/budgets.odin:51\` | \`LOG_RECORDS_OF_LIMITS\` | 40 per s | A log rate written for one module |
-| (b) | \`src/modules/system/root/devices_delegation.odin:34\`; \`disk_processes_delegation.odin:44\`; \`wirings.odin:34\`; \`principals.odin:72\`; \`principals_delegation.odin:40\` | \`*_RESTART_LIMIT\` | 3 | The restarts of a delegated service. The start list already has a restart bound for each row (\`start_list.RESTART_LIMIT\`): these rows join it |
+| (b) | \`src/modules/system/root/budgets.fm:51\` | \`LOG_RECORDS_OF_LIMITS\` | 40 per s | A log rate written for one module |
+| (b) | \`src/modules/system/root/devices_delegation.fm:34\`; \`disk_processes_delegation.odin:44\`; \`wirings.odin:34\`; \`principals.odin:72\`; \`principals_delegation.odin:40\` | \`*_RESTART_LIMIT\` | 3 | The restarts of a delegated service. The start list already has a restart bound for each row (\`start_list.RESTART_LIMIT\`): these rows join it |
 | (b) | \`src/modules/system/linux/main.odin:36\`; \`guest_builder/main.odin:38-39\`; \`guest_builder.odin:39-47\`; \`guest_registers.odin:9\` | guest memory, disks, processors | 128 MiB to 1 GiB; 4 | Budgets of a guest: a term of the plan or of the recipe (AUDIT: D-const) |
 | (c) | \`src/library/modus/contract/operation/operation.odin:1395\` | \`REQUEST_DEFAULT\` | 3 000 µs | A contract of the scheduler. The strategy itself is not a setting ([\`docs/FONTS.md\`](../FONTS.md), "7. The setting"); its choice across a stop is (b) |
-| (c) | \`src/modules/system/root/main.odin:485\` | \`SHORTAGE_KEEP\` | 24 pages | The reserve of the root service |
+| (c) | \`src/modules/system/root/main.fm:485\` | \`SHORTAGE_KEEP\` | 24 pages | The reserve of the root service |
 | (c) fault | \`src/library/modus/system/test_bounds.odin:14\` used by \`answer_wait.odin:15\`, \`entropy_read_deadline.odin:10\`, \`devices_delegation.odin:38\`, \`wirings.odin:37\`, \`start_policy.odin:60\`, \`plans/roles.odin:18\`, \`gpu_device/main.odin:47\`, \`sound/main.odin:90\`, \`wiring_core.odin:45\` | \`TEST_HANG_BOUND_MILLISECONDS\` | 60 s | A bound of the tests serves as a deadline of production code. The two concepts must part: an answer deadline of a contract (c, one name per contract), and the hang bound of the tests. Neither is a setting: a principal who tunes a timeout fixes nothing |
-| (c) | \`src/modules/system/tpm/main.odin:92-113\` | \`STEP_BOUND_MILLISECONDS\`, \`REQUEST_BOUND_MILLISECONDS\`, \`UNSEAL_TRIES\` | 120 s; 300 s; 3 | The TPM: a device bound and a protection against guessing |
+| (c) | \`src/modules/system/tpm/main.fm:92-113\` | \`STEP_BOUND_MILLISECONDS\`, \`REQUEST_BOUND_MILLISECONDS\`, \`UNSEAL_TRIES\` | 120 s; 300 s; 3 | The TPM: a device bound and a protection against guessing |
 
 ### 3.5 Applications
 
@@ -142,7 +142,7 @@ Each line was read in the worktree at its \`file:line\`.
 | (a) module | \`src/modules/system/monitor/main.odin:79\` | \`INTERVAL\` | 500 ms | The refresh of the monitor |
 | (c) | \`src/library/internal/notes/note_list/note_list.odin:24,28\`; \`src/library/internal/paint/paint_model/paint_model.odin:832-833\` | pause and longest wait | 1 s; 5 s | The bound of property 9 ("a stop loses at most 5 seconds"). A setting would break a property |
 | (c) | \`paint_model.odin:906\` | \`KEEP_RETRY_MILLISECONDS\` | 5 s | The same bound |
-| (c) | \`src/modules/system/compositor/main.odin:163\`; \`terminal/main.odin:183\` | \`FRAME_INTERVAL\`, \`FRAME_TIME\` | 16 ms | Must follow the refresh of the display in force: a fact of the device, not a choice |
+| (c) | \`src/modules/system/compositor/main.fm:163\`; \`terminal/main.odin:183\` | \`FRAME_INTERVAL\`, \`FRAME_TIME\` | 16 ms | Must follow the refresh of the display in force: a fact of the device, not a choice |
 | (host) | \`tools/modustool/agent_runner/model.odin:77-79\`, \`:190\`, \`:205\`; \`command.odin:16\` | \`MODUS_ASSISTANT_ENDPOINT\`, \`_KEY\`, \`_MODEL\`; \`MODEL_ANSWER_DEADLINE\`; \`SYSTEM_PROMPT\`; \`IDLE_PAUSE\` | variables of the host; 120 s; a text; 500 ms | The runner is a program of the host. Its endpoint and its key never reach the machine (\`src/md/features/assistant.md\`). They are options of \`modustool assistant\` and the keyring of the host, never a setting of modus |
 
 ### 3.6 Faults that the inventory found

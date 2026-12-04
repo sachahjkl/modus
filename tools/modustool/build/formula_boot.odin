@@ -704,6 +704,17 @@ formula_boot_prepare :: proc(toolchain: Formula_Toolchain) -> bool {
 	defer sync.mutex_unlock(&formula_prepare_mutex)
 	foundation.make_folder(foundation.BUILD_FOLDER) or_return
 	foundation.make_folder(FORMULA_BUILD_FOLDER) or_return
+	// Mirror repository `resources/` beside `FORMULA_MODUS_TREE_FOLDER` so
+	// native `.fm` sources synced from `src/` resolve relative `#load(".../resources/...")`
+	// paths identically to their repository locations.
+	if os.is_dir("resources") {
+		resources_link := FORMULA_BUILD_FOLDER + "/resources"
+		_ = os.remove(resources_link)
+		if link_err := os.symlink("../../resources", resources_link); link_err != nil {
+			fmt.eprintfln("modustool: cannot link %s: %v", resources_link, link_err)
+			return false
+		}
+	}
 	foundation.reset_folder(FORMULA_MODUS_TREE_FOLDER) or_return
 	if formula_src_has_odin_files("src") {
 		translate_binary := toolchain.translate_path

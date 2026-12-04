@@ -83,8 +83,8 @@ A log record (`glossary/running_code.md`) keeps its text and the value runs of t
 On the serial port, each line of a process starts with the name of the process in brackets; a line of the kernel has no head. A record carries no name that its writer chooses to group it: a reader chooses records by process and by level. Two lines of the console, from the machine test:
 
 ```
-[console] error: the instruction is at peek + 0x4 in probe (src/modules/tests/probe/probe.odin:18)
-[console] error: frame 0: peek + 0x4 in probe (src/modules/tests/probe/probe.odin:18), the instruction
+[console] error: the instruction is at peek + 0x4 in probe (src/modules/tests/probe/probe.fm:18)
+[console] error: frame 0: peek + 0x4 in probe (src/modules/tests/probe/probe.fm:18), the instruction
 ```
 
 ### The writer states the kind
@@ -321,7 +321,7 @@ The debug object also holds what a debugger shows: the types, the global variabl
 Lines of the machine test, after the console called the module `probe`, which tests the sandbox of an isolated call and reads an address that it must not read. Frame 1 is in a part of `host` that no procedure of its debug object holds:
 
 ```
-[console] error: frame 0: peek + 0x4 in probe (src/modules/tests/probe/probe.odin:18), the instruction
+[console] error: frame 0: peek + 0x4 in probe (src/modules/tests/probe/probe.fm:18), the instruction
 [console] error: frame 1: host + 0x2e14
 [console] error: frame 2: entry + 0x224d in host (src/library/modus/system/service.odin:337)
 ```
@@ -348,9 +348,9 @@ The root service gives the debug access: the handle of the process with the righ
 The rule compares two sets of grants. It names no process:
 
 1. **The caller acts for the principal whose session runs the process.** The caller holds the grant to act for the principal, and the process is in the session of the same principal (`PRINCIPALS.md`). A process of the machine does not debug a process of a named principal, and a process of one principal does not debug a process of another.
-2. **Each grant of the process is a grant that the caller holds.** A debugger acts with each handle of the process that it debugs and reads each byte of it, so the right `Debug` on a process is each grant of that process. The grants of the process are those that the root service gave it at its start, which the root service keeps in the state of the process that runs (`Started.start_grant_set` in `src/modules/system/root/main.odin`): the rule reads no table by the name of a process, so it holds for a process that comes from a disk as for a process of the boot image.
+2. **Each grant of the process is a grant that the caller holds.** A debugger acts with each handle of the process that it debugs and reads each byte of it, so the right `Debug` on a process is each grant of that process. The grants of the process are those that the root service gave it at its start, which the root service keeps in the state of the process that runs (`Started.start_grant_set` in `src/modules/system/root/main.fm`): the rule reads no table by the name of a process, so it holds for a process that comes from a disk as for a process of the boot image.
 3. **A revoked grant is not a grant that the caller holds.** After `revoke("console", "machine")`, the console does not debug a process that has a right of the machine.
-4. **A grant refuses the debug access for each caller when what it reaches belongs to that one process.** Two holders of such a grant do not hold the same thing, so the caller does not hold what the process holds. The grants (`GRANTS_OF_ONE_PROCESS` in `src/modules/system/root/main.odin`): Serve (a service holds what its callers lent it and what it keeps for them); Store and History_Store (a store of its own: a caller that acts for the principal reads each store of that principal and writes only its own, and through the registers of the process a debugger would write the store of the process); Terminal (a terminal of its own, with the keys typed in it); Network (an endpoint names its own remote and its own ports); Connect (the services that a process can connect to are its own list); Data_Disk, Scratch_Disk, Network_Device and Sound_Device (a device service started for the process alone); Principals (a ring of its own, and the records of the principals); Remote_Clients (a connection for a row of the client table acts for the principal of that row, which is not the principal of the caller); Start_Policy (a root ring that starts and stops the processes of the machine, which no caller holds); Screen_Capture (the copy of the screen and the input of the desktop, which show and drive each window of the principal in front); Plans (the roles page, which names the holders of the roles of the machine). Each other grant reaches one thing that each of its holders reaches: the machine by its rights, the boot image, the debug image, the replacement table, the settings page, the date page, the records of the log, the commands of the root ring.
+4. **A grant refuses the debug access for each caller when what it reaches belongs to that one process.** Two holders of such a grant do not hold the same thing, so the caller does not hold what the process holds. The grants (`GRANTS_OF_ONE_PROCESS` in `src/modules/system/root/main.fm`): Serve (a service holds what its callers lent it and what it keeps for them); Store and History_Store (a store of its own: a caller that acts for the principal reads each store of that principal and writes only its own, and through the registers of the process a debugger would write the store of the process); Terminal (a terminal of its own, with the keys typed in it); Network (an endpoint names its own remote and its own ports); Connect (the services that a process can connect to are its own list); Data_Disk, Scratch_Disk, Network_Device and Sound_Device (a device service started for the process alone); Principals (a ring of its own, and the records of the principals); Remote_Clients (a connection for a row of the client table acts for the principal of that row, which is not the principal of the caller); Start_Policy (a root ring that starts and stops the processes of the machine, which no caller holds); Screen_Capture (the copy of the screen and the input of the desktop, which show and drive each window of the principal in front); Plans (the roles page, which names the holders of the roles of the machine). Each other grant reaches one thing that each of its holders reaches: the machine by its rights, the boot image, the debug image, the replacement table, the settings page, the date page, the records of the log, the commands of the root ring.
 5. **A revocation ends a debugging that the rule no longer gives.** After each revocation of a grant of a caller, the root service checks each debugging of that caller against the rule again, and ends each one that fails: the process is given back as on a detach, with no thread left stopped. So `revoke("console", "machine")` ends the debugging of `clock` by the console, and `revoke("remote", "acts_for_principal")` ends each debugging of the host. The end needs nothing of the caller. `detach()` needs no grant either.
 
 What follows from the rule:
@@ -816,7 +816,7 @@ modustool: src/library/modus/sentence/parse_test.odin:4: the test imports "core:
 
 ## The table of the start grant sets of the root service
 
-The root service gives each process of the boot image the start grant set of its row in the table `start_grant_sets` (`src/modules/system/root/start_grant_sets.odin`): its start grants and the other terms of its start grant set. A name with no row gets the zero start grant set, so the tool keeps the table whole (`tools/modustool/build/start_grant_sets_check.odin`). It reads the rows with the parser of Odin and refuses:
+The root service gives each process of the boot image the start grant set of its row in the table `start_grant_sets` (`src/modules/system/root/start_grant_sets.fm`): its start grants and the other terms of its start grant set. A name with no row gets the zero start grant set, so the tool keeps the table whole (`tools/modustool/build/start_grant_sets_check.odin`). It reads the rows with the parser of Odin and refuses:
 
 - a module of the boot image (a module description with `form = .Process`, in the boot image, not the module of a disk process) with no row, the root service apart;
 - a row that names no module of the boot image, a disk process or the root service;
@@ -829,7 +829,7 @@ The root service gives each process of the boot image the start grant set of its
 **When it runs.** Before the first compiler of each build starts, after the check of the imports, and when `modustool site` reads the table for the page of the grants. A fault stops the build with the file and the line:
 
 ```
-modustool: src/modules/system/root/start_grant_sets.odin: the process clock of the boot image has no row in start_grant_sets: write its start grant set, with no grant when it needs none
+modustool: src/modules/system/root/start_grant_sets.fm: the process clock of the boot image has no row in start_grant_sets: write its start grant set, with no grant when it needs none
 ```
 
 The host test `the_table_of_the_start_grant_sets_is_whole` gives each fault to the check, the test `each_start_grant_set_takes_each_context_slot_once` checks that the handles of each row take one context slot each, and `the_layout_of_a_device_service_takes_each_slot_once` tries the ring of a device contract in each slot of the layout of a device service.
@@ -865,7 +865,7 @@ These rules of the system are checked when the tool builds, not only read.
 - a binding whose first result is `call_outcome.Call_Outcome` and that has no attribute `require_results`: a caller could drop the outcome.
 
 ```
-modustool: src/modules/demonstrations/imports/main.odin:73: the binding gcd gives a call outcome: give it the attribute @(require_results), so that a caller cannot drop the outcome
+modustool: src/modules/demonstrations/imports/main.fm:73: the binding gcd gives a call outcome: give it the attribute @(require_results), so that a caller cannot drop the outcome
 ```
 
 No check reads the literal form of a `return`: the compiler holds the rule. The design: `src/md/api/call_outcome.md`.
@@ -901,15 +901,15 @@ A second short list names the casts of a design, each with its reason: the dispa
 An alias of one of the three enums (`Outcome :: op.Stop_Outcome`), a chain of aliases, a `distinct` type and a `#type` of one, in a file or inside a procedure, are the enum for the check. A short list names the faults of a design, each with its file, its kind, its count and its reason: the machine test of the refusals of `Process_Stop` in `address_space`, and the machine test of a kind of no operation in `errors`. Another count in the file refuses the row and its faults. A refused form stops the check with its place:
 
 ```
-modustool: src/modules/demonstrations/frames/main.odin:144: a mention of the operation Process_State outside the support package system: use system.stop, system.process_stop, system.process_state, system.process_stop_wait or system.process_place (src/md/api/process_stop.md)
+modustool: src/modules/demonstrations/frames/main.fm:144: a mention of the operation Process_State outside the support package system: use system.stop, system.process_stop, system.process_state, system.process_stop_wait or system.process_place (src/md/api/process_stop.md)
 ```
 
 What the check does not see: a `#partial switch`, a constant declared inside a procedure or a `when` block, an enum declared inside a procedure, a value past 255 on either side of 0, a value computed from a constant of another package, and a family whose members share neither their first nor their last word. Review holds them. The design: `src/md/infrastructure/choice_constants.md`.
 
-**The table of the checked entries of an image.** The check refuses each source of `src/` and `tools/` that names the field `image_checks` of `system.Load_Source` (a read of the field, or the field in a literal), but the loader (`src/library/modus/system/load.odin`), the root service (`src/modules/system/root/main.odin`) and the host tests of the loader. A process that gave such a table could load a file of an image that nothing checked (`TRUSTED_BOOT.md`, "Layer 1: the signed system description").
+**The table of the checked entries of an image.** The check refuses each source of `src/` and `tools/` that names the field `image_checks` of `system.Load_Source` (a read of the field, or the field in a literal), but the loader (`src/library/modus/system/load.odin`), the root service (`src/modules/system/root/main.fm`) and the host tests of the loader. A process that gave such a table could load a file of an image that nothing checked (`TRUSTED_BOOT.md`, "Layer 1: the signed system description").
 
 ```
-modustool: src/modules/system/console/main.odin:12: names the field image_checks of system.Load_Source, which only the root service gives (src/modules/system/root/main.odin)
+modustool: src/modules/system/console/main.odin:12: names the field image_checks of system.Load_Source, which only the root service gives (src/modules/system/root/main.fm)
 ```
 
 **A package variable is constant data.** A module with an entry has no start of the runtime: the loader maps its data as the file holds it (`MODULE_CONTRACT.md`, "Package variables are constant data at the load"). `global_initializer_check` (`tools/modustool/checks/global_initializer_check.odin`) parses each source of the kernel, of the boot program, of the modules and of the source library that is not a test and not for the host alone, one folder as one package. It reads the bodies of the `when` blocks too, and not the body of a procedure literal, which runs when it is called. It refuses a package variable whose initializer holds:
@@ -1014,7 +1014,7 @@ It runs outside the build and outside `modustool check`, and it can take minutes
 ```
 nix develop -c modustool similarity
 nix develop -c modustool similarity near src/modules/system/console/commands.odin:120
-nix develop -c modustool similarity pair src/modules/system/root/main.odin:300 src/modules/system/unlock/main.odin:410
+nix develop -c modustool similarity pair src/modules/system/root/main.fm:300 src/modules/system/unlock/main.fm:410
 ```
 
 - With no argument, it prints the report with the first 30 families of each list and the time of each phase, and writes the whole report and two tables in `build/similarity/`.

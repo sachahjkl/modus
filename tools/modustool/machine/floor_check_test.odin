@@ -9,7 +9,7 @@ import "core:testing"
 // check in silence.
 @(test)
 the_floor_mark_is_in_the_fact_of_the_root_service :: proc(t: ^testing.T) {
-	source, read_error := os.read_entire_file("src/modules/system/root/facts_start.odin", context.temp_allocator)
+	source, read_error := os.read_entire_file("src/modules/system/root/facts_start.fm", context.temp_allocator)
 	if !testing.expect(t, read_error == nil, "the facts of the starts of the root service are readable") {
 		return
 	}

@@ -554,7 +554,7 @@ each_declaration_of_the_repository_agrees_with_its_export :: proc(t: ^testing.T)
 			}
 		}
 		paths := make([dynamic]string, context.temp_allocator)
-		own_files, listed := foundation.files_with_suffix(build.source, ".odin")
+		own_files, listed := foundation.source_files_in_folder(build.source)
 		if !testing.expectf(t, listed, "the folder %s was not listed", build.source) {
 			return
 		}
@@ -616,7 +616,7 @@ modules_that_draw_through_the_drawing_module_follow_its_rules :: proc(t: ^testin
 		processes += 1
 		testing.expectf(t, slice.contains(build.imports, foundation.DRAWING_MODULE), "%s has the setting and does not import the drawing module", build.name)
 		testing.expectf(t, library_place >= 0 && library_place < index, "%s draws through the module, and the module is not before it in the table", build.name)
-		paths, listed := foundation.files_with_suffix(build.source, ".odin")
+		paths, listed := foundation.source_files_in_folder(build.source)
 		if !testing.expectf(t, listed, "the folder %s was not listed", build.source) {
 			return
 		}

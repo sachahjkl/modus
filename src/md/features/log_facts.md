@@ -433,7 +433,7 @@ A reader that renders needs the module file in its catalog. The catalog is a gra
 
 ### The facts of the root service
 
-The root service is the first writer that converts: its lines of the processes, the connections, the grants and the devices are the lines that a reader groups. The fact types are in `src/modules/system/root/facts.odin`.
+The root service is the first writer that converts: its lines of the processes, the connections, the grants and the devices are the lines that a reader groups. The fact types are in `src/modules/system/root/facts.fm`.
 
 | Line | Fact types | Fields |
 |---|---|---|
@@ -465,7 +465,7 @@ The rules that decided each line:
 
 ### The facts of the compositor and of the windows
 
-The compositor and the package `interface` are the second writers that convert: the lines of the windows and the element lines are the lines that a reader groups by window, and that the tool reads to press an element. The fact types of the compositor are in `src/modules/system/compositor/facts.odin`; those of a window are in `src/library/modus/interface/element_places.odin`, beside their writer.
+The compositor and the package `interface` are the second writers that convert: the lines of the windows and the element lines are the lines that a reader groups by window, and that the tool reads to press an element. The fact types of the compositor are in `src/modules/system/compositor/facts.fm`; those of a window are in `src/library/modus/interface/element_places.odin`, beside their writer.
 
 | Line | Fact types | Fields |
 |---|---|---|
@@ -496,7 +496,7 @@ The rules that decided each line, past those of the root service:
 
 ### The facts of the storage service and of the disk
 
-The storage service and the block service are the third writers that convert: the lines of the disk, of the commits, of the open of the disk, of the stores and of the erase are the lines that a reader groups by store or by object, and filters on a fault of the disk. The fact types are in `src/modules/system/storage/facts.odin` and `src/modules/system/block/facts.odin`. The package of the storage service is `storage_service`, and the package of the block service is `block_service`, so their fact names are `storage_service.Disk_Silent` and `block_service.Device_Silent`.
+The storage service and the block service are the third writers that convert: the lines of the disk, of the commits, of the open of the disk, of the stores and of the erase are the lines that a reader groups by store or by object, and filters on a fault of the disk. The fact types are in `src/modules/system/storage/facts.fm` and `src/modules/system/block/facts.odin`. The package of the storage service is `storage_service`, and the package of the block service is `block_service`, so their fact names are `storage_service.Disk_Silent` and `block_service.Device_Silent`.
 
 | Line | Fact types | Fields |
 |---|---|---|
@@ -528,7 +528,7 @@ The rules that decided each line, past those of the root service and of the comp
 
 ### The facts of the device services and of the network
 
-The device services, the network service, `remote` and `remote_display` are the fourth writers that convert: a device found, a device that does not answer, a record or a word refused, and a key that a handshake refuses or takes are the lines that a reader groups by device, by process or by key, and filters on a refusal. The fact types are in a file `facts.odin` of each module: `src/modules/system/{remote,remote_display,network,frame,entropy,input,sound,tpm}/facts.odin`. The entropy lines of the root service that say a refused read are in `src/modules/system/root/facts.odin`.
+The device services, the network service, `remote` and `remote_display` are the fourth writers that convert: a device found, a device that does not answer, a record or a word refused, and a key that a handshake refuses or takes are the lines that a reader groups by device, by process or by key, and filters on a refusal. The fact types are in a file `facts.odin` of each module: `src/modules/system/{remote,remote_display,network,frame,entropy,input,sound,tpm}/facts.odin`. The entropy lines of the root service that say a refused read are in `src/modules/system/root/facts.fm`.
 
 | Line | Fact types | Fields |
 |---|---|---|

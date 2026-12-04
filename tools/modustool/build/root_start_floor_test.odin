@@ -3,7 +3,6 @@ package build
 import "core:odin/ast"
 import "core:odin/parser"
 import "core:os"
-import "core:path/filepath"
 import "core:strings"
 import "core:testing"
 import "modustool:foundation"
@@ -70,16 +69,16 @@ left_text :: proc(expr: ^ast.Expr) -> string {
 @(private = "file")
 root_procedures :: proc(t: ^testing.T) -> map[string]^ast.Proc_Lit {
 	procedures := make(map[string]^ast.Proc_Lit, context.temp_allocator)
-	matches, glob_error := filepath.glob(ROOT_SOURCE_FOLDER + "/*.odin", context.temp_allocator)
-	testing.expect(t, glob_error == nil && len(matches) > 0, "the sources of the root service are not found")
+	matches, listed := foundation.source_files_in_folder(ROOT_SOURCE_FOLDER)
+	testing.expect(t, listed && len(matches) > 0, "the sources of the root service are not found")
 	for path in matches {
-		if strings.has_suffix(path, "_test.odin") {
+		if strings.has_suffix(path, "_test.odin") || strings.has_suffix(path, "_test.fm") {
 			continue
 		}
 		source, read_error := os.read_entire_file(path, context.temp_allocator)
 		testing.expectf(t, read_error == nil, "%s cannot be read", path)
 		file := ast.new_from_positions(ast.File, {}, {})
-		file.src = string(source)
+		file.src = foundation.source_for_odin_parser(path, string(source))
 		file.fullpath = path
 		reader := parser.default_parser()
 		reader.err = foundation.tokenizer_quiet_error

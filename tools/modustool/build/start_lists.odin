@@ -951,7 +951,7 @@ start_policy_source_check :: proc() -> bool {
 	}{{foundation.join(foundation.SYSTEM_MODULE_SOURCES, foundation.START_POLICY_MODULE), start_policy_source_problems}, {WIRING_ROWS_FOLDER, wiring_rows_source_problems}}
 	ok := true
 	for check in checks {
-		paths := foundation.files_with_suffix(check.folder, ".odin") or_return
+		paths := foundation.source_files_in_folder(check.folder) or_return
 		sources := make([dynamic][2]string, context.temp_allocator)
 		for path in paths {
 			text := foundation.read_text_file(path) or_return

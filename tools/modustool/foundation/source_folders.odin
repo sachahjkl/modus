@@ -406,7 +406,7 @@ FONT_OUTPUT :: SOURCE_FOLDER_PUBLIC + "/graphics/font.odin"
 BOOT_DISPLAY_FONT_OUTPUT :: SOURCE_FOLDER_DRIVER + "/bootscreen/spleen_sizes.odin"
 
 // The table of the start grant sets of the root service (start_grant_sets_check.odin).
-ROOT_START_GRANT_SETS_FILE :: SYSTEM_MODULE_SOURCES + "root/start_grant_sets.odin"
+ROOT_START_GRANT_SETS_FILE :: SYSTEM_MODULE_SOURCES + "root/start_grant_sets.fm"
 
 SYSTEM_GRANTS_FILE :: SYSTEM_LIBRARY_FOLDER + "/grants.odin"
 

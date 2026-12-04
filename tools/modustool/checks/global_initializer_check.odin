@@ -254,7 +254,7 @@ global_initializer_uses_of_package :: proc(sources: [][2]string) -> (uses: []Glo
 		types := make(map[string]bool)
 		for source in sources {
 			tree := ast.new_from_positions(ast.File, {}, {})
-			tree.src = foundation.source_for_odin_parser(source[0], source[1], context.allocator)
+			tree.src = foundation.source_for_odin_parser(source[0], source[1], context.temp_allocator)
 			tree.fullpath = source[0]
 			reader := parser.default_parser()
 			reader.err = foundation.tokenizer_quiet_error

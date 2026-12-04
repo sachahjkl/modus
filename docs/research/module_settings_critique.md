@@ -113,7 +113,7 @@ B writes that two persistence layers break property 22, then recommends two pers
 
 ### 4.7 The presentation record does not hide what B says it hides
 
-- **The time zone.** B says that an untrusted window can no longer read it. The date page holds `zone_offset_seconds` (checked, `src/library/modus/contract/date/date.odin:60`), and the root service maps the date page into each disk process with a window (checked, `src/modules/system/root/disk_processes.odin:431`). The zone leaves the settings page and stays readable.
+- **The time zone.** B says that an untrusted window can no longer read it. The date page holds `zone_offset_seconds` (checked, `src/library/modus/contract/date/date.odin:60`), and the root service maps the date page into each disk process with a window (checked, `src/modules/system/root/disk_processes.fm:431`). The zone leaves the settings page and stays readable.
 - **The fingerprint.** Scale, font, stripe order, grid fit, contrast, motion and appearance are still given to each window. B lowers the entropy; it does not end the fingerprint.
 - **The covert channel.** A caller that acts for the principal can still change the appearance at a rhythm, and each window receives a record. B does not name this channel. A does.
 

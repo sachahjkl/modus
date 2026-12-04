@@ -264,6 +264,7 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 		}
 		build_measure.record_checks += time.tick_since(checks_started)
 		formula_ok := true
+		formula_user_descs := make([dynamic]foundation.Module_Description, 0, len(formula_indexes), context.temp_allocator)
 		for index in formula_indexes {
 			desc := foundation.module_descriptions()[index]
 			if desc.form == .Kernel {
@@ -283,19 +284,32 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 				}
 				continue
 			}
-			res, built := formula_module_install(formula_toolchain, desc, release = true)
-			if !built {
-				fmt.eprintfln("modustool: the Formula build of %s failed", desc.name)
+			append(&formula_user_descs, desc)
+		}
+		if len(formula_user_descs) > 0 {
+			level_started := time.tick_now()
+			summaries, level_ok := formula_modules_install_level(
+				formula_toolchain,
+				formula_user_descs[:],
+				workers = host_processes,
+				release = true,
+				verbose = len(build_formula_modules) > 0,
+			)
+			formula_total_time += time.tick_since(level_started)
+			if !level_ok {
 				formula_ok = false
-				continue
 			}
-			done_count += 1
-			formula_built_count += 1
-			formula_total_time += res.compile_time
-			formula_total_bytes += len(res.module_bytes)
-			if res.odin_bytes > 0 {
-				formula_odin_bytes += res.odin_bytes
-				formula_compared += 1
+			for summary in summaries {
+				if !summary.ok {
+					continue
+				}
+				done_count += 1
+				formula_built_count += 1
+				formula_total_bytes += summary.module_bytes
+				if summary.odin_bytes > 0 {
+					formula_odin_bytes += summary.odin_bytes
+					formula_compared += 1
+				}
 			}
 		}
 		step_started := time.tick_now()

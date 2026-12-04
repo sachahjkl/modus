@@ -38,8 +38,8 @@ formula_owned_text :: proc(owned: ^[dynamic]string, format: string, args: ..any)
 
 // formula_boot_scenario_steps builds the live QEMU scenario that verifies the
 // Formula boot program and runs `answer.module` inside Modus.
-formula_boot_scenario_steps :: proc(answer_size: int, answer_hash: string, owned: ^[dynamic]string) -> []Step {
-	steps := make([dynamic]Step, context.temp_allocator)
+formula_boot_scenario_steps :: proc(answer_size: int, answer_hash: string, owned: ^[dynamic]string, allocator := context.allocator) -> []Step {
+	steps := make([dynamic]Step, allocator)
 	append(&steps,
 		// Boot program (compiled by Formula) -> Ed25519 + BLAKE3 -> kernel -> SMP -> root -> console.
 		Step{kind = .Wait, text = "boot program: started"},
@@ -103,6 +103,7 @@ formula_boot_tests_run :: proc(part: ^Test_Part_Run) -> bool {
 		delete(owned)
 	}
 	steps := formula_boot_scenario_steps(len(answer_bytes), answer_hash, &owned)
+	defer delete(steps)
 	served_bytes := slice.clone(answer_bytes)
 	defer delete(served_bytes)
 	served := [1]Listener_File{{path = FORMULA_ANSWER_HTTP_PATH, bytes = served_bytes}}

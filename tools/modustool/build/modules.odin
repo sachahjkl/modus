@@ -635,6 +635,15 @@ module_linked_file :: proc(name: string) -> string {
 // build_module runs the two steps of the build of a module, one after the
 // other: the compile step, then the conversion.
 build_module :: proc(build: foundation.Module_Description) -> bool {
+	if formula_folder_is_native(build.source) || formula_module_selected(build.name) {
+		toolchain, problem := formula_toolchain_find()
+		if problem != "" {
+			fmt.eprintfln("modustool: native Formula module %s: %s", build.name, problem)
+			return false
+		}
+		_, ok := formula_module_install(toolchain, build, release = true)
+		return ok
+	}
 	return module_compile(build) && module_convert(build)
 }
 

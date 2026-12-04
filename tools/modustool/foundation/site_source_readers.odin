@@ -386,7 +386,7 @@ start_grant_set_table_read :: proc(content, file, table: string) -> (rows: []Sta
 	defer virtual.arena_destroy(&arena)
 	context.allocator = virtual.arena_allocator(&arena)
 	tree := ast.new_from_positions(ast.File, {}, {})
-	tree.src = source_for_odin_parser(file, content, context.allocator)
+	tree.src = source_for_odin_parser(file, content, context.temp_allocator)
 	tree.fullpath = file
 	reader := parser.default_parser()
 	reader.err = tokenizer_quiet_error
@@ -505,7 +505,7 @@ string_list_read :: proc(content, file, list_name: string) -> (texts: []string, 
 	defer virtual.arena_destroy(&arena)
 	context.allocator = virtual.arena_allocator(&arena)
 	tree := ast.new_from_positions(ast.File, {}, {})
-	tree.src = source_for_odin_parser(file, content, context.allocator)
+	tree.src = source_for_odin_parser(file, content, context.temp_allocator)
 	tree.fullpath = file
 	reader := parser.default_parser()
 	reader.err = tokenizer_quiet_error

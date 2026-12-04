@@ -49,6 +49,6 @@ image_checks_check_allows_the_loader_the_root_service_and_their_tests :: proc(t:
 	testing.expect(t, !image_checks_path_allowed("src/library/modus/system/sub/load_test.odin"))
 	testing.expect(t, !image_checks_path_allowed("src/library/modus/interface/load_test.odin"))
 	testing.expect(t, image_checks_path_allowed("src/library/modus/system/load_checks_test.odin"))
-	testing.expect(t, image_checks_path_allowed("src/modules/system/root/main.odin"))
+	testing.expect(t, image_checks_path_allowed("src/modules/system/root/main.fm"))
 	testing.expect(t, image_checks_path_allowed("src/library/modus/system/load.odin"))
 }

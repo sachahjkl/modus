@@ -493,7 +493,7 @@ A pending change starts from the state of the object at the first pending change
 
 **The pool of a connection.** The pending changes of a connection are a pool of its own: memory of the service that the connection takes at its first change and gives back at its commit, at the drop of its last object, or at its end. A pool holds at most the limit of blocks of the store of the connection: a change past it is refused with `Over_Limit`, unit `Pending`, and the blocks before it stay pending. The memory grows with the changes, one memory object after another: when the budget of the service refuses it, the change is refused with `Full` and the record of the budget. A commit of pending changes takes, from the same pool, the tables of the room of its changes (the object nodes that its blocks can copy, their writes and their counts), and gives them back at its end: a commit of the pending changes of a large text is one commit.
 
-**The exports, as the service declares them** (`src/modules/system/storage/ranges.odin`, `main.odin`):
+**The exports, as the service declares them** (`src/modules/system/storage/ranges.fm`, `main.odin`):
 
 ```odin
 write_range  :: proc "c" (place: i64, name: ^string, offset: i64, data: ^string, error: ^errors.Error_Record) -> i64

@@ -37,7 +37,7 @@ When keys are chosen externally (glyph descriptors, hashes, IP addresses, names)
 - **Future candidates**:
   - **Storage hash index** (`src/library/internal/storage/storage_mount/hash_index.odin`, [hash_index.md](hash_index.md)): up to 262 144 object roots keyed by `(hash_prefix, size, store)`, currently seeded linear probing at 1/2 load with a hard `HASH_PROBE_LIMIT` and single-slot-per-key rule. Candidate for `Hash_Index(u32, ...)` when its probe bound and duplicate-key rules are adapted.
   - **QUIC per-address budgets** (`src/library/modus/quic/server_budgets.odin`): 1 024 entries keyed by remote IPv4 address (`u32`), currently scanned linearly; hostile remote addresses make a seeded Swiss table a direct fit.
-  - **QUIC and TCP connection tables** (`src/library/modus/quic/server.odin`, `src/library/modus/tcp/`) and **storage block cache** (`src/modules/system/storage/engine.odin`, 64 cached blocks): small today, candidates for `Hash_Index` if their capacities grow beyond linear-scan range.
+  - **QUIC and TCP connection tables** (`src/library/modus/quic/server.odin`, `src/library/modus/tcp/`) and **storage block cache** (`src/modules/system/storage/engine.fm`, 64 cached blocks): small today, candidates for `Hash_Index` if their capacities grow beyond linear-scan range.
 - **Stay linear scans**: small name tables with tens of entries (`disk_process.Grant_Table`, `root` roles and running processes, `console` commands and variables, `network` ARP neighbors, `storage` store names).
 - **Excluded**: the kernel wait table (`modulus:word_table`: a bucket for each page frame, intrusive lists of the words and their waiters, keyed by the physical address of the word). The kernel imports no support packages and executes no SSE2 instructions.
 

@@ -432,7 +432,7 @@ Do not use: maximum budget, cap, ceiling.
 
 A budget exception is a row of a starter that gives one process, by its name, other limits in time, with the reason beside it.
 
-A row gives a limit in time that a request cannot hold: the root service has one, a limit of processor time (`processor_exceptions` in `src/modules/system/root/budgets.odin`), and one table of limits of log records. No row gives pages: the largest budget is the share of the machine for each process. The name of a disk process never selects a row: a name gives nothing.
+A row gives a limit in time that a request cannot hold: the root service has one, a limit of processor time (`processor_exceptions` in `src/modules/system/root/budgets.fm`), and one table of limits of log records. No row gives pages: the largest budget is the share of the machine for each process. The name of a disk process never selects a row: a name gives nothing.
 
 Do not use: budget override, special case.
 

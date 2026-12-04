@@ -43,4 +43,4 @@ Flat source text couples a definition's identity to its human-readable name, mix
 
 ## State
 
-Built: `modus:ast_codebase` (`ast.odin`, `hash.odin`, `codec.odin`, `editor.odin`, `emit.odin`, and exhaustive host tests in `ast_codebase_test.odin`) and the native `code` desktop application (`src/modules/applications/code/facts.odin`, `main.odin`), wired into the boot image, start grant sets, bar icons, and Start Menu. Left: live C compilation dispatch from inside `code`.
+Built: `modus:ast_codebase` (`ast.odin`, `hash.odin`, `codec.odin`, `editor.odin`, `emit.odin`, and exhaustive host tests in `ast_codebase_test.odin`) and the native `code` desktop application (`src/modules/applications/code/facts.fm`, `main.odin`), wired into the boot image, start grant sets, bar icons, and Start Menu. Left: live C compilation dispatch from inside `code`.

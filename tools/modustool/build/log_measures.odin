@@ -128,13 +128,32 @@ Log_Measures :: struct {
 	shape_refused:             [LOG_RECORD_SHAPE_COUNT]int, // The lines that one record of the shape cannot hold.
 }
 
+@(private = "file")
+machine_usable_fact_tag :: proc(root_module_file: []u8) -> u32 {
+	if root_module_file != nil && module.validate(root_module_file) == .None {
+		for index in 1 ..< module.count(root_module_file, .Facts) {
+			row, ok := module.record(root_module_file, .Facts, index, module.Fact)
+			if !ok {
+				continue
+			}
+			template := module.string_at(root_module_file, row.template_offset, row.template_count)
+			if strings.has_prefix(template, LOG_MEASURE_MACHINE_USABLE) {
+				return op.log_fact_key_tag(row.key)
+			}
+		}
+	}
+	return op.log_fact_key_tag(fact_key(LOG_MEASURE_MACHINE_USABLE_PROCESS, LOG_MEASURE_MACHINE_USABLE_FACT))
+}
+
 // log_measures_read reads the measures of a serial log, as QEMU wrote it:
 // one line for each record of a fact, and each text whole on one line. It
 // counts the log records only (log_line_body): the lines of the firmware
-// and of the boot program come before the log exists.
-log_measures_read :: proc(log: string) -> (measures: Log_Measures) {
+// and of the boot program come before the log exists. When root_module_file
+// is provided, the Machine_Usable fact key tag is read from its .Facts table
+// so both Odin and native Formula root modules match.
+log_measures_read :: proc(log: string, root_module_file: []u8 = nil) -> (measures: Log_Measures) {
 	measures.records_to_kernel_ready, measures.records_to_machine_usable = -1, -1
-	machine_usable_tag := op.log_fact_key_tag(fact_key(LOG_MEASURE_MACHINE_USABLE_PROCESS, LOG_MEASURE_MACHINE_USABLE_FACT))
+	machine_usable_tag := machine_usable_fact_tag(root_module_file)
 	records := 0
 	for raw_line in strings.split_lines(log, context.temp_allocator) {
 		line := strings.trim_right(raw_line, "\r")
@@ -249,7 +268,7 @@ log_measures_write :: proc(log_path: string) -> bool {
 			module_files[index] = file
 		}
 	}
-	measures := log_measures_read(string(log))
+	measures := log_measures_read(string(log), module_files[0])
 	if problem := log_measures_missing_line(log_path, measures); problem != "" {
 		fmt.eprintfln("modustool: test failed: %s", problem)
 		return false

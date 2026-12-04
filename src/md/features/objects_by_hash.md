@@ -12,7 +12,7 @@ This file records the one form: **an object is read through the storage service,
 
 Today the word "resource" names three things with no common call:
 
-- **A file of the boot image that the root service maps into one process.** The root service finds it by name, maps its pages read-only, and writes its address and its size into two numbered context values that the receiver knows by heart. Example: the compositor previously read its pointer theme at context values 6 and 7 (`src/modules/system/compositor/pointer_picture.odin`).
+- **A file of the boot image that the root service maps into one process.** The root service finds it by name, maps its pages read-only, and writes its address and its size into two numbered context values that the receiver knows by heart. Example: the compositor previously read its pointer theme at context values 6 and 7 (`src/modules/system/compositor/pointer_picture.fm`).
 - **A file at a fixed address range in each process.** The font outlines and the script font set. The root service checks each one and maps it at a fixed range of the process, outside any call ([script_fonts.md](script_fonts.md), [glyphs_on_demand.md](glyphs_on_demand.md)).
 - **A search of the whole image** by a process with the grant `Image` (`system.image_resource_find`).
 

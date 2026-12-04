@@ -17,7 +17,7 @@ These facts come from the code and the intent files of the current tree. Each on
 
 | Part | Today | What it means for several principals |
 |---|---|---|
-| The records of the root service | `principal_records` has `PRINCIPAL_CAPACITY` places, and the root service asserts that this is 2: principal 0 and one named principal (`src/modules/system/root/principals.odin`) | Each rule that reads "the named principal" reads place 1. `principal_create` is refused when place 1 holds a record |
+| The records of the root service | `principal_records` has `PRINCIPAL_CAPACITY` places, and the root service asserts that this is 2: principal 0 and one named principal (`src/modules/system/root/principals.fm`) | Each rule that reads "the named principal" reads place 1. `principal_create` is refused when place 1 holds a record |
 | The session in front | `desktop_principal()` gives the first named principal that is unlocked, else principal 0 | With one unlocked principal at most, "the unlocked principal" and "the session in front" are one fact. With kept sessions they are two facts |
 | The lock | `principal_lock` stops each process of the session; no process is frozen, because no kernel operation freezes a process | A switch that keeps a session can not use the lock as it is |
 | `unlock` | One `unlock` runs at a time. It keeps one file of a named principal, the object `principal` in its store | Several files, and a choice of the principal at the prompt |

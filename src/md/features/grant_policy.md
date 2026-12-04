@@ -60,4 +60,4 @@ See [wide_grants.md](wide_grants.md), [powerbox.md](powerbox.md), [declarations.
 
 ## State
 
-Built: freestanding contract `modus:contract/grant_policy` (timed grant terms, overflow-safe per-grant quotas, machine grant and signer policy locks, and adversarial host tests), freestanding `internal:root/grant_expiry` (`Grant_Expiry_Table`, earliest-deadline lookup, non-dropping bounded sweep, and adversarial host tests), and the companion state module `src/modules/system/root/grant_expiry.odin` in `root`. Plan schema wiring and live powerbox/`allow` duration options build on these types next.
+Built: freestanding contract `modus:contract/grant_policy` (timed grant terms, overflow-safe per-grant quotas, machine grant and signer policy locks, and adversarial host tests), freestanding `internal:root/grant_expiry` (`Grant_Expiry_Table`, earliest-deadline lookup, non-dropping bounded sweep, and adversarial host tests), and the companion state module `src/modules/system/root/grant_expiry.fm` in `root`. Plan schema wiring and live powerbox/`allow` duration options build on these types next.

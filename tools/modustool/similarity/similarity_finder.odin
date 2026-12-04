@@ -341,7 +341,7 @@ similarity_read_sources :: proc(analysis: ^Similarity_Analysis, sources: []Simil
 			trees := make([]^ast.File, package_end - package_start)
 			for index in package_start ..< package_end {
 				tree := ast.new_from_positions(ast.File, {}, {})
-				tree.src = files[index].text
+				tree.src = foundation.source_for_odin_parser(files[index].path, files[index].text)
 				tree.fullpath = files[index].path
 				reader := parser.default_parser()
 				if parser.parse_file(&reader, tree) && tree.syntax_error_count == 0 {

@@ -96,8 +96,8 @@ Stop_Word_Exception :: struct {
 // word that it must refuse, which no procedure of the library sends.
 @(rodata)
 STOP_WORD_EXCEPTIONS := [?]Stop_Word_Exception {
-	{foundation.DEMONSTRATION_MODULE_SOURCES + "address_space/main.odin", .Operation_Named, 1, "the machine test of the refusals of Process_Stop: it writes, in command records, the outcome words that the kernel must refuse, which system.stop and system.process_stop never send"},
-	{foundation.DEMONSTRATION_MODULE_SOURCES + "errors/main.odin", .Operation_Conversion, 1, "the machine test of a kind of no operation: it writes, on purpose, the word one past the last operation, which the kernel must refuse with Unknown_Operation"},
+	{foundation.DEMONSTRATION_MODULE_SOURCES + "address_space/main.fm", .Operation_Named, 1, "the machine test of the refusals of Process_Stop: it writes, in command records, the outcome words that the kernel must refuse, which system.stop and system.process_stop never send"},
+	{foundation.DEMONSTRATION_MODULE_SOURCES + "errors/main.fm", .Operation_Conversion, 1, "the machine test of a kind of no operation: it writes, on purpose, the word one past the last operation, which the kernel must refuse with Unknown_Operation"},
 }
 
 // An exception whose count of faults is not the count that it holds.

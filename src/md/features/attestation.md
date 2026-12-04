@@ -77,6 +77,6 @@ A remote fleet update arrives as a `Signed_Plan_Envelope` carrying `version` (`1
 
 ## State
 
-Built: the freestanding contract package `modus:contract/attestation` (role-holder measurement, attestation payload wire encoding and verification, and signed plan verification with host unit tests) and `root_role_holders_measure` in `src/modules/system/root/role_measurement.odin`.
+Built: the freestanding contract package `modus:contract/attestation` (role-holder measurement, attestation payload wire encoding and verification, and signed plan verification with host unit tests) and `root_role_holders_measure` in `src/modules/system/root/role_measurement.fm`.
 
 Left: wiring `root_role_holders_measure` into the TPM PCR extend call at start before `start_policy` runs, exposing signed-plan enrollment in `plans`, and adding a multi-machine QEMU attestation test.

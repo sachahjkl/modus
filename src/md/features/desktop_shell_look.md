@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The bar and its menus are the first thing that a principal sees after the boot. This file records their look: the heron button that opens the start menu, the button of the windows, the window plates, the tray, the clock, the start menu in two panes, the menu of the windows, and the module icons that the title bars, the plates and the menus share. The places are in `src/library/internal/compositor/bar` (`bar.odin`, `icons.odin`); the compositor draws them (`src/modules/system/compositor/start_menu.odin`, `desktop_features.odin`).
+The bar and its menus are the first thing that a principal sees after the boot. This file records their look: the heron button that opens the start menu, the button of the windows, the window plates, the tray, the clock, the start menu in two panes, the menu of the windows, and the module icons that the title bars, the plates and the menus share. The places are in `src/library/internal/compositor/bar` (`bar.odin`, `icons.odin`); the compositor draws them (`src/modules/system/compositor/start_menu.fm`, `desktop_features.odin`).
 
 ## Constraints
 
