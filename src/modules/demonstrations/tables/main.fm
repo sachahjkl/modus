@@ -35,7 +35,7 @@
 //
 // **What it does not prove**: a way that does not start is shown as
 // "refused" and its cases fail; the process does not retry it.
-package tables
+module tables
 
 import "base:intrinsics"
 import "modus:contract/call_outcome"

@@ -34,7 +34,7 @@
 //
 // **What it does not prove**: the times depend on the machine and on QEMU;
 // the process prints them as measures and asserts no speed-up.
-package processors
+module processors
 
 import "modus:contract/call_outcome"
 import "modus:display"

@@ -499,7 +499,7 @@ planned_pages_of :: proc "contextless" (policy: Module_Budget_Policy, machine_pa
 		return pages, true
 	case .Share_Parts:
 		scaled := (u128(machine_pages) * u128(policy.share_parts)) / u128(BUDGET_SHARE_PARTS_WHOLE)
-		pages = u64(min(scaled, u128(max(u64))))
+		pages = scaled > u128(max(u64)) ? max(u64) : u64(scaled)
 		if policy.has_ceiling && policy.ceiling_pages < pages {
 			pages = policy.ceiling_pages
 		}

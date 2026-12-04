@@ -107,7 +107,7 @@
 //
 // **What it does not prove**: the wakes in one second and the shares are
 // measures of this host, printed and not checked.
-package scheduler
+module scheduler
 
 import "base:intrinsics"
 import "modus:contract/call_outcome"

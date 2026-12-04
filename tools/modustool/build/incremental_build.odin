@@ -1300,6 +1300,7 @@ module_records_write :: proc(build: foundation.Module_Description, step: Module_
 		_ = os.remove(convert_record_path)
 		return false
 	}
+	_ = os.remove(formula_module_stamp_path(build.name))
 	return module_step_records_write(steps, build_inputs.table, step == .Built, source_files, load_files)
 }
 

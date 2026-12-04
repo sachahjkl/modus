@@ -356,6 +356,27 @@ test_parallel_worker_pool :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	}
 }
 
+test_formula_stamp_roundtrip_and_refusals :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// Refusals first: empty, bad header, short hash, missing output.
+	_, _, _, ok0 := commands.parse_formula_stamp(arena, "")
+	testing.expect(t, !ok0)
+	_, _, _, ok1 := commands.parse_formula_stamp(arena, "bad header\nkey a\noutput b c\n")
+	testing.expect(t, !ok1)
+	_, _, _, ok2 := commands.parse_formula_stamp(arena, commands.FORMULA_STAMP_HEADER + "\nkey deadbeef\noutput deadbeef x.module\n")
+	testing.expect(t, !ok2)
+
+	// Valid round-trip.
+	k_hex, kh_ok := commands.blake3_hex(arena, crypto.blake3_hash(transmute([]u8)string("inputs-v1")))
+	o_hex, oh_ok := commands.blake3_hex(arena, crypto.blake3_hash(transmute([]u8)string("module-bytes-v1")))
+	testing.expect(t, kh_ok && oh_ok)
+	txt := commands.format_formula_stamp(arena, k_hex, o_hex, "build/tool_fm/work/modules/math/math.module")
+	pk, po, pp, parsed := commands.parse_formula_stamp(arena, txt)
+	testing.expect(t, parsed)
+	testing.expect_value(t, pk, k_hex)
+	testing.expect_value(t, po, o_hex)
+	testing.expect_value(t, pp, "build/tool_fm/work/modules/math/math.module")
+}
+
 run_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, arena: ^memory.Arena)) {
 	mark := memory.arena_mark(arena)
 	fn(t, arena)
@@ -377,5 +398,6 @@ run_all :: proc() -> int {
 	run_one(&t, &arena, test_v9_module_validation)
 	run_one(&t, &arena, test_simd_vector_verifier)
 	run_one(&t, &arena, test_parallel_worker_pool)
+	run_one(&t, &arena, test_formula_stamp_roundtrip_and_refusals)
 	return t.failed
 }

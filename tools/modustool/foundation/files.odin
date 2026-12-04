@@ -66,8 +66,9 @@ source_files_in_folder :: proc(folder: string) -> (paths: []string, ok: bool) {
 }
 
 // source_for_odin_parser normalizes a Formula `.fm` file header (`module <name>`)
-// to `package <name>` so Modus's Odin AST-based checks and package describers
-// inspect `.fm` sources identically to `.odin` sources while keeping line numbers.
+// to `package <name>` and comments out top-level Formula `#run` directives so
+// Modus's Odin AST-based checks and package describers inspect `.fm` sources
+// identically to `.odin` sources while keeping line numbers.
 source_for_odin_parser :: proc(path, source: string, allocator := context.temp_allocator) -> string {
 	if !strings.has_suffix(path, SOURCE_EXTENSION_FORMULA) {
 		return source
@@ -111,10 +112,40 @@ source_for_odin_parser :: proc(path, source: string, allocator := context.temp_a
 		}
 		break
 	}
+	normalized := source
 	if strings.has_prefix(source[i:], "module") && i + 6 < len(source) && (source[i + 6] == ' ' || source[i + 6] == '\t') {
-		return strings.concatenate({source[:i], "package", source[i + 6:]}, allocator)
+		normalized = strings.concatenate({source[:i], "package", source[i + 6:]}, allocator)
 	}
-	return source
+	if !strings.contains(normalized, "#run") {
+		return normalized
+	}
+	b := strings.builder_make(0, len(normalized) + 16, allocator)
+	in_raw_string := false
+	at_line_start := true
+	pos := 0
+	for pos < len(normalized) {
+		ch := normalized[pos]
+		if ch == '`' {
+			in_raw_string = !in_raw_string
+			strings.write_byte(&b, ch)
+			at_line_start = false
+			pos += 1
+			continue
+		}
+		if !in_raw_string && at_line_start && strings.has_prefix(normalized[pos:], "#run") &&
+			(pos + 4 == len(normalized) || normalized[pos + 4] == ' ' || normalized[pos + 4] == '\t' || normalized[pos + 4] == '{') {
+			strings.write_string(&b, "//")
+			at_line_start = false
+		}
+		strings.write_byte(&b, ch)
+		if ch == '\n' {
+			at_line_start = true
+		} else if ch != ' ' && ch != '\t' && ch != '\r' {
+			at_line_start = false
+		}
+		pos += 1
+	}
+	return strings.to_string(b)
 }
 
 // files_with_suffix gives the paths of the files of a folder that end with suffix.

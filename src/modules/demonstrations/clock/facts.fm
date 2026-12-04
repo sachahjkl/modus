@@ -1,4 +1,4 @@
-package clock
+module clock
 
 import "modus:contract/errors"
 

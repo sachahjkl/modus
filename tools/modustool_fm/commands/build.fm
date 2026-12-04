@@ -674,7 +674,48 @@ is_non_test_fm :: proc "contextless" (name: string) -> bool {
 }
 
 @(private)
-sync_native_fm_walk :: proc(arena: ^memory.Arena, src_dir: string, dst_dir: string, count: ^int) -> bool {
+is_non_test_odin :: proc "contextless" (name: string) -> bool {
+	return strings.has_suffix(name, ".odin") && !strings.has_suffix(name, "_test.odin") && !strings.contains(name, "_test_")
+}
+
+// Reports whether `folder` has been permanently migrated to native `.fm`
+// sources (at least one non-test `.fm` file and zero non-test `.odin` files).
+folder_is_native_fm :: proc(arena: ^memory.Arena, folder: string) -> bool {
+	if len(folder) == 0 || !os.is_directory(folder) do return false
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	entries, ok := os.list_directory(arena, folder)
+	if !ok do return false
+	has_fm := false
+	has_odin := false
+	for e in entries {
+		if e.is_directory do continue
+		if is_non_test_fm(e.name) do has_fm = true
+		else if is_non_test_odin(e.name) do has_odin = true
+	}
+	return has_fm && !has_odin
+}
+
+@(private)
+files_have_same_blake3 :: proc(arena: ^memory.Arena, a_path: string, b_path: string) -> bool {
+	if !is_regular_file(b_path) do return false
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	ab, aok := os.read_entire_file(arena, a_path)
+	if !aok do return false
+	bb, bok := os.read_entire_file(arena, b_path)
+	if !bok do return false
+	if len(ab) != len(bb) do return false
+	ha := crypto.blake3_hash(ab)
+	hb := crypto.blake3_hash(bb)
+	for i in 0 ..< 32 {
+		if ha[i] != hb[i] do return false
+	}
+	return true
+}
+
+@(private)
+sync_native_fm_walk :: proc(arena: ^memory.Arena, src_dir: string, dst_dir: string, count: ^int, updated: ^int) -> bool {
 	entries, ok := os.list_directory(arena, src_dir)
 	if !ok do return true
 	has_native := false
@@ -686,12 +727,21 @@ sync_native_fm_walk :: proc(arena: ^memory.Arena, src_dir: string, dst_dir: stri
 	}
 	if has_native {
 		if !make_directory_all(arena, dst_dir) do return false
-		// Remove stale translated .fm files in this package before overlaying native .fm.
+		// Remove stale `.fm` files in `dst_dir` that do not exist as native `.fm` in `src_dir`.
 		if existing, list_ok := os.list_directory(arena, dst_dir); list_ok {
 			for ex in existing {
 				if !ex.is_directory && strings.has_suffix(ex.name, ".fm") {
-					p, _ := path.join(arena, dst_dir, ex.name)
-					_ = os.remove_file(p)
+					still_there := false
+					for se in entries {
+						if !se.is_directory && se.name == ex.name && is_non_test_fm(se.name) {
+							still_there = true
+							break
+						}
+					}
+					if !still_there {
+						p, _ := path.join(arena, dst_dir, ex.name)
+						_ = os.remove_file(p)
+					}
 				}
 			}
 		}
@@ -699,7 +749,10 @@ sync_native_fm_walk :: proc(arena: ^memory.Arena, src_dir: string, dst_dir: stri
 			if !entry.is_directory && is_non_test_fm(entry.name) {
 				s, _ := path.join(arena, src_dir, entry.name)
 				d, _ := path.join(arena, dst_dir, entry.name)
-				if !os.copy_file(arena, s, d) do return false
+				if !files_have_same_blake3(arena, s, d) {
+					if !os.copy_file(arena, s, d) do return false
+					updated^ += 1
+				}
 				count^ += 1
 			}
 		}
@@ -709,18 +762,39 @@ sync_native_fm_walk :: proc(arena: ^memory.Arena, src_dir: string, dst_dir: stri
 		if src_dir == "src" && (entry.name == "md" || entry.name == "outside") do continue
 		next_src, _ := path.join(arena, src_dir, entry.name)
 		next_dst, _ := path.join(arena, dst_dir, entry.name)
-		if !sync_native_fm_walk(arena, next_src, next_dst, count) do return false
+		if !sync_native_fm_walk(arena, next_src, next_dst, count, updated) do return false
 	}
 	return true
 }
 
 prepare_formula_tree :: proc(arena: ^memory.Arena, tc: Toolchain, clean: bool) -> bool {
+	t0 := os.monotonic_nanoseconds()
+	if !make_directory_all(arena, WORK_ROOT) {
+		err_str("modustool_fm: cannot create Formula work root\n")
+		return false
+	}
+	if os.is_directory("resources") {
+		_ = make_symlink("../../../resources", WORK_ROOT + "/resources")
+	}
+
 	boot_main := WORK_MODUS_TREE + "/boot/main.fm"
 	if !clean && is_regular_file(boot_main) && is_regular_file(WORK_MODUS_TREE + "/modulus/main.fm") {
+		// Incrementally overlay only changed native `.fm` files from `src/` so edits
+		// in `src/modules/` are picked up immediately without re-running `formula-translate`.
+		native_files := 0
+		updated_files := 0
+		if !sync_native_fm_walk(arena, "src", WORK_MODUS_TREE, &native_files, &updated_files) {
+			err_str("modustool_fm: failed syncing native .fm sources\n")
+			return false
+		}
+		if updated_files > 0 {
+			elapsed := os.monotonic_nanoseconds() - t0
+			args := [3]format.Value{format.value(updated_files), format.value(native_files), format.value(format_duration_ms(arena, elapsed))}
+			out_fmt(arena, "modustool_fm: [PREP] synced {} changed of {} native .fm files in {}\n", args[:])
+		}
 		return true
 	}
 
-	t0 := os.monotonic_nanoseconds()
 	if len(tc.formula_translate) == 0 {
 		err_str("modustool_fm: `formula-translate` not found on PATH or FORMULA_TRANSLATE_BIN\n")
 		return false
@@ -749,7 +823,8 @@ prepare_formula_tree :: proc(arena: ^memory.Arena, tc: Toolchain, clean: bool) -
 	}
 
 	native_files := 0
-	if !sync_native_fm_walk(arena, "src", WORK_MODUS_TREE, &native_files) {
+	updated_files := 0
+	if !sync_native_fm_walk(arena, "src", WORK_MODUS_TREE, &native_files, &updated_files) {
 		err_str("modustool_fm: failed syncing native .fm sources\n")
 		return false
 	}
@@ -1303,11 +1378,11 @@ generate_module_build_fm :: proc(
 			for exp_idx in 0 ..< len(dep.exports) {
 				exp := dep.exports[exp_idx]
 				if exp.link_name == "entry" do continue
-				_ = strings.builder_append_string(&b, "\t{\n\t\tstub := compiler.procedure_place(w, ")
+				_ = strings.builder_append_string(&b, "\t{\n\t\tslot_assigned := false\n\t\tslot_offset := u64(0)\n\t\tfor p_idx in 0 ..< compiler.procedure_count(w) {\n\t\t\tif compiler.procedure_size(w, p_idx) == 6 && compiler.procedure_name(w, p_idx) == ")
 				_ = append_quoted_literal(&b, exp.link_name)
-				_ = strings.builder_append_string(&b, ")\n\t\tif stub >= 0 {\n\t\t\tassert(stub + 6 <= rodata)\n\t\t\tslot_offset := slots_base + u64(slots_count) * 8\n\t\t\tdisp := i64(slot_offset) - i64(stub + 6)\n\t\t\trel := u32(i32(disp))\n\t\t\timage_bytes[stub + 0] = 0xFF\n\t\t\timage_bytes[stub + 1] = 0x25\n\t\t\timage_bytes[stub + 2] = u8(rel)\n\t\t\timage_bytes[stub + 3] = u8(rel >> 8)\n\t\t\timage_bytes[stub + 4] = u8(rel >> 16)\n\t\t\timage_bytes[stub + 5] = u8(rel >> 24)\n")
+				_ = strings.builder_append_string(&b, " {\n\t\t\t\tstub := compiler.procedure_start(w, p_idx)\n\t\t\t\tassert(stub >= 0 && stub + 6 <= rodata)\n\t\t\t\tif !slot_assigned {\n\t\t\t\t\tslot_offset = slots_base + u64(slots_count) * 8\n")
 				iargs := [2]format.Value{format.value(dep_idx + 1), format.value(exp_idx + 1)}
-				_ = format.write_template(&b, "\t\t\tslots_buffer[slots_count] = module.Import_Slot{{memory_offset = slot_offset, import_index = {}, export_index = {}}}\n\t\t\tslots_count += 1\n\t\t}}\n\t}}\n", iargs[:])
+				_ = format.write_template(&b, "\t\t\t\t\tslots_buffer[slots_count] = module.Import_Slot{{memory_offset = slot_offset, import_index = {}, export_index = {}}}\n\t\t\t\t\tslots_count += 1\n\t\t\t\t\tslot_assigned = true\n\t\t\t\t}}\n\t\t\t\tdisp := i64(slot_offset) - i64(stub + 6)\n\t\t\t\trel := u32(i32(disp))\n\t\t\t\timage_bytes[stub + 0] = 0xFF\n\t\t\t\timage_bytes[stub + 1] = 0x25\n\t\t\t\timage_bytes[stub + 2] = u8(rel)\n\t\t\t\timage_bytes[stub + 3] = u8(rel >> 8)\n\t\t\t\timage_bytes[stub + 4] = u8(rel >> 16)\n\t\t\t\timage_bytes[stub + 5] = u8(rel >> 24)\n\t\t\t}}\n\t\t}}\n\t}}\n", iargs[:])
 			}
 		}
 		_ = strings.builder_append_string(&b, "\timport_slots := slots_buffer[:slots_count]\n\tif slots_count > 0 { cursor += module_image.pages_round(u64(slots_count) * 8) }\n")
@@ -1342,8 +1417,16 @@ generate_module_build_fm :: proc(
 	}
 	bound_base := cursor
 	bound_size := 0
+	rt_proc_count := compiler.procedure_count(w)
 	for rb in rt_bindings {
-		if compiler.procedure_place(w, rb.name) >= 0 {
+		has_stub := false
+		for p_idx in 0 ..< rt_proc_count {
+			if compiler.procedure_size(w, p_idx) == 6 && compiler.procedure_name(w, p_idx) == rb.name {
+				has_stub = true
+				break
+			}
+		}
+		if has_stub {
 			bound_size = align_up_16(bound_size) + len(rb.code)
 		}
 	}
@@ -1352,19 +1435,31 @@ generate_module_build_fm :: proc(
 		bound_bytes = compiler.bytes_new(bound_size)
 		bound_at := 0
 		for rb in rt_bindings {
-			place := compiler.procedure_place(w, rb.name)
-			if place >= 0 {
-				assert(place + 5 <= rodata)
+			has_stub := false
+			for p_idx in 0 ..< rt_proc_count {
+				if compiler.procedure_size(w, p_idx) == 6 && compiler.procedure_name(w, p_idx) == rb.name {
+					has_stub = true
+					break
+				}
+			}
+			if has_stub {
 				bound_at = align_up_16(bound_at)
-				copy(bound_bytes[bound_at:bound_at + len(rb.code)], rb.code)
-				disp := i64(bound_base + u64(bound_at)) - i64(place + 5)
-				rel := u32(i32(disp))
-				image_bytes[place + 0] = 0xE9
-				image_bytes[place + 1] = u8(rel)
-				image_bytes[place + 2] = u8(rel >> 8)
-				image_bytes[place + 3] = u8(rel >> 16)
-				image_bytes[place + 4] = u8(rel >> 24)
+				rb_offset := bound_at
+				copy(bound_bytes[rb_offset:rb_offset + len(rb.code)], rb.code)
 				bound_at += len(rb.code)
+				for p_idx in 0 ..< rt_proc_count {
+					if compiler.procedure_size(w, p_idx) == 6 && compiler.procedure_name(w, p_idx) == rb.name {
+						place := compiler.procedure_start(w, p_idx)
+						assert(place >= 0 && place + 5 <= rodata)
+						disp := i64(bound_base + u64(rb_offset)) - i64(place + 5)
+						rel := u32(i32(disp))
+						image_bytes[place + 0] = 0xE9
+						image_bytes[place + 1] = u8(rel)
+						image_bytes[place + 2] = u8(rel >> 8)
+						image_bytes[place + 3] = u8(rel >> 16)
+						image_bytes[place + 4] = u8(rel >> 24)
+					}
+				}
 			}
 		}
 		cursor += module_image.pages_round(u64(bound_size))
@@ -1418,13 +1513,214 @@ generate_module_build_fm :: proc(
 	return strings.builder_to_string(&b)
 }
 
+FORMULA_STAMP_HEADER :: "formula build stamp, form 1"
+FORMULA_STAMP_FILE   :: ".formula_build_stamp"
+
+@(private)
+str_greater :: proc "contextless" (a: string, b: string) -> bool {
+	limit := len(a) if len(a) < len(b) else len(b)
+	for i in 0 ..< limit {
+		if a[i] != b[i] do return a[i] > b[i]
+	}
+	return len(a) > len(b)
+}
+
+@(private)
+sort_strings :: proc(values: []string) {
+	for i := 1; i < len(values); i += 1 {
+		key := values[i]
+		j := i - 1
+		for j >= 0 && str_greater(values[j], key) {
+			values[j + 1] = values[j]
+			j -= 1
+		}
+		values[j + 1] = key
+	}
+}
+
+@(private)
+stamp_append_field :: proc(b: ^strings.String_Builder, label: string, value: string) {
+	_ = strings.builder_append_string(b, label)
+	_ = strings.builder_append_byte(b, '=')
+	_ = strings.builder_append_string(b, value)
+	_ = strings.builder_append_byte(b, '\n')
+}
+
+@(private)
+hash_dir_files_into :: proc(arena: ^memory.Arena, b: ^strings.String_Builder, dir_path: string, prefix: string, recursive: bool) {
+	entries, ok := os.list_directory(arena, dir_path)
+	if !ok do return
+	names := collections.array_make(arena, string)
+	for e in entries {
+		if strings.has_prefix(e.name, ".") do continue
+		_ = collections.array_append(&names, e.name)
+	}
+	name_slice := collections.array_slice(&names)
+	sort_strings(name_slice)
+	for name in name_slice {
+		full, _ := path.join(arena, dir_path, name)
+		rel := name
+		if len(prefix) > 0 {
+			rb := strings.builder_make(arena)
+			_ = strings.builder_append_string(&rb, prefix)
+			_ = strings.builder_append_byte(&rb, '/')
+			_ = strings.builder_append_string(&rb, name)
+			rel = strings.builder_to_string(&rb)
+		}
+		if os.is_directory(full) {
+			if recursive {
+				hash_dir_files_into(arena, b, full, rel, true)
+			}
+			continue
+		}
+		mark := memory.arena_mark(arena)
+		bytes, rok := os.read_entire_file(arena, full)
+		digest: crypto.Digest_256
+		if rok {
+			digest = crypto.blake3_hash(bytes)
+		}
+		memory.arena_reset(arena, mark)
+		if rok {
+			alphabet := "0123456789abcdef"
+			hex_buf: [64]u8
+			for i in 0 ..< 32 {
+				v := digest[i]
+				hex_buf[i * 2 + 0] = alphabet[v >> 4]
+				hex_buf[i * 2 + 1] = alphabet[v & 0x0F]
+			}
+			_ = strings.builder_append_string(b, "file ")
+			_ = strings.builder_append_string(b, rel)
+			_ = strings.builder_append_byte(b, ' ')
+			_ = strings.builder_append_string(b, transmute(string)hex_buf[:])
+			_ = strings.builder_append_byte(b, '\n')
+		}
+	}
+}
+
+@(private)
+compute_toolchain_fingerprint :: proc(arena: ^memory.Arena, tc: Toolchain) -> string {
+	b := strings.builder_make(arena)
+	ver_args := [1]string{"--version"}
+	vres, vran := os.run_process_capture(arena, tc.formula_bin, ver_args[:])
+	if vran && vres.exit_code == 0 {
+		vtxt := transmute(string)vres.stdout_bytes
+		if len(vtxt) == 0 do vtxt = transmute(string)vres.stderr_bytes
+		stamp_append_field(&b, "version", strings.trim_space(vtxt))
+	} else {
+		stamp_append_field(&b, "version", "unknown")
+	}
+	if bin_bytes, bok := os.read_entire_file(arena, tc.formula_bin); bok {
+		if hex, hok := blake3_hex(arena, crypto.blake3_hash(bin_bytes)); hok {
+			stamp_append_field(&b, "compiler_blake3", hex)
+		}
+	}
+	if len(tc.formula_library) > 0 && os.is_directory(tc.formula_library) {
+		lib_b := strings.builder_make(arena)
+		hash_dir_files_into(arena, &lib_b, tc.formula_library, "", true)
+		lib_hex, hok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.builder_to_string(&lib_b)))
+		if hok do stamp_append_field(&b, "formula_lib_blake3", lib_hex)
+	}
+	fp_hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.builder_to_string(&b)))
+	if !ok do return ""
+	return fp_hex
+}
+
+@(private)
+compute_library_tree_hash :: proc(arena: ^memory.Arena) -> string {
+	b := strings.builder_make(arena)
+	hash_dir_files_into(arena, &b, WORK_MODUS_TREE + "/library", "library", true)
+	hash_dir_files_into(arena, &b, WORK_MODUS_TREE + "/modulus", "modulus", true)
+	hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.builder_to_string(&b)))
+	if !ok do return ""
+	return hex
+}
+
+format_formula_stamp :: proc(arena: ^memory.Arena, key_hex: string, output_hex: string, output_path: string) -> string {
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, FORMULA_STAMP_HEADER)
+	_ = strings.builder_append_string(&b, "\nkey ")
+	_ = strings.builder_append_string(&b, key_hex)
+	_ = strings.builder_append_string(&b, "\noutput ")
+	_ = strings.builder_append_string(&b, output_hex)
+	_ = strings.builder_append_byte(&b, ' ')
+	_ = strings.builder_append_string(&b, output_path)
+	_ = strings.builder_append_byte(&b, '\n')
+	return strings.builder_to_string(&b)
+}
+
+parse_formula_stamp :: proc(arena: ^memory.Arena, text: string) -> (key_hex: string, output_hex: string, output_path: string, ok: bool) {
+	lines, lok := strings.split_byte(arena, text, '\n')
+	if !lok || len(lines) < 3 do return "", "", "", false
+	if strings.trim_space(lines[0]) != FORMULA_STAMP_HEADER do return "", "", "", false
+	got_key := false
+	got_out := false
+	for i in 1 ..< len(lines) {
+		line := strings.trim_space(lines[i])
+		if len(line) == 0 do continue
+		if strings.has_prefix(line, "key ") {
+			k := line[4:]
+			if len(k) != 64 || got_key do return "", "", "", false
+			key_hex = k
+			got_key = true
+		} else if strings.has_prefix(line, "output ") {
+			rest := line[7:]
+			sp := strings.index_byte(rest, ' ')
+			if sp != 64 || sp + 1 >= len(rest) || got_out do return "", "", "", false
+			output_hex = rest[:sp]
+			output_path = rest[sp + 1:]
+			got_out = true
+		} else {
+			return "", "", "", false
+		}
+	}
+	if !got_key || !got_out do return "", "", "", false
+	return key_hex, output_hex, output_path, true
+}
+
+@(private)
+compute_module_stamp_key :: proc(
+	arena: ^memory.Arena,
+	desc: Module_Desc,
+	src_dir: string,
+	build_fm_src: string,
+	release: bool,
+	toolchain_fp: string,
+	lib_tree_hash: string,
+) -> string {
+	b := strings.builder_make(arena)
+	stamp_append_field(&b, "toolchain", toolchain_fp)
+	stamp_append_field(&b, "library_tree", lib_tree_hash)
+	stamp_append_field(&b, "release", "1" if release else "0")
+	stamp_append_field(&b, "name", desc.name)
+	stamp_append_field(&b, "source", desc.source)
+	for def in desc.defines {
+		stamp_append_field(&b, "def_k", def.key)
+		stamp_append_field(&b, "def_v", def.value)
+	}
+	if bf_hex, hok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)build_fm_src)); hok {
+		stamp_append_field(&b, "build_fm", bf_hex)
+	}
+	// Hash module's repository folder (includes native `.fm` sources and `module.lex`).
+	hash_dir_files_into(arena, &b, desc.source, "repo", false)
+	// Also hash prepared work folder for any still-`.odin` translated modules.
+	if src_dir != desc.source {
+		hash_dir_files_into(arena, &b, src_dir, "work", false)
+	}
+	key_hex, ok := blake3_hex(arena, crypto.blake3_hash(transmute([]u8)strings.builder_to_string(&b)))
+	if !ok do return ""
+	return key_hex
+}
+
 @(private)
 Module_Level_Job_Context :: struct {
-	tc:           Toolchain,
-	release:      bool,
-	all_results:  []Module_Compile_Result,
+	tc:            Toolchain,
+	release:       bool,
+	clean:         bool,
+	toolchain_fp:  string,
+	lib_tree_hash: string,
+	all_results:   []Module_Compile_Result,
 	level_indices: []int,
-	name_to_idx:  ^collections.Hash_Map(string, int),
+	name_to_idx:   ^collections.Hash_Map(string, int),
 }
 
 @(private)
@@ -1458,18 +1754,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		_ = collections.array_append(&deps, &ctx.all_results[dep_idx])
 	}
 
-	// Scan exported procedures (into worker arena, then clone needed strings into persistent out buffer later? No:
-	// store exports only for modules built here — allocate a small dedicated slice via os.memory_allocate if needed,
-	// or re-scan if depended on. Even simpler: only library/callable modules are imported, and `scan_module_exports`
-	// runs in microseconds. We already pre-scanned exports on the main arena before launching workers!).
 	build_fm_src := generate_module_build_fm(worker_arena, desc, rel_src, res.exports, collections.array_slice(&deps))
-
-	bfile_builder := strings.builder_make(worker_arena)
-	_ = strings.builder_append_string(&bfile_builder, WORK_MODUS_TREE)
-	_ = strings.builder_append_string(&bfile_builder, "/mod_build_")
-	_ = strings.builder_append_string(&bfile_builder, desc.name)
-	_ = strings.builder_append_string(&bfile_builder, "_gen.fm")
-	build_fm_path := strings.builder_to_string(&bfile_builder)
 
 	out_dir, _ := path.join(worker_arena, WORK_MODULES_DIR, desc.name)
 	if !make_directory_all(worker_arena, out_dir) {
@@ -1478,6 +1763,47 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		res.compile_ns = os.monotonic_nanoseconds() - t0
 		return
 	}
+
+	mod_file_builder := strings.builder_make(worker_arena)
+	_ = strings.builder_append_string(&mod_file_builder, out_dir)
+	_ = strings.builder_append_byte(&mod_file_builder, '/')
+	_ = strings.builder_append_string(&mod_file_builder, desc.name)
+	_ = strings.builder_append_string(&mod_file_builder, ".module")
+	mod_file_path := strings.builder_to_string(&mod_file_builder)
+
+	stamp_path, _ := path.join(worker_arena, out_dir, FORMULA_STAMP_FILE)
+	stamp_key := compute_module_stamp_key(worker_arena, desc, translated_dir, build_fm_src, ctx.release, ctx.toolchain_fp, ctx.lib_tree_hash)
+
+	// Incremental BLAKE3 cache check: skip invoking `formula` when inputs and output match.
+	if !ctx.clean && len(stamp_key) == 64 && is_regular_file(stamp_path) && is_regular_file(mod_file_path) {
+		if stamp_txt, sok := read_text_file(worker_arena, stamp_path); sok {
+			s_key, s_out_hex, s_out_path, parsed := parse_formula_stamp(worker_arena, stamp_txt)
+			if parsed && s_key == stamp_key && s_out_path == mod_file_path {
+				if cached_bytes, rok := os.read_entire_file(worker_arena, mod_file_path); rok {
+					cached_hash := crypto.blake3_hash(cached_bytes)
+					if cached_hex, hok := blake3_hex(worker_arena, cached_hash); hok && cached_hex == s_out_hex {
+						_, verr := validate_v9_module(cached_bytes)
+						if verr == .None {
+							res.ok = true
+							res.skipped = true
+							res.module_bytes = len(cached_bytes)
+							res.hash = cached_hash
+							res.compile_ns = os.monotonic_nanoseconds() - t0
+							return
+						}
+					}
+				}
+			}
+		}
+	}
+
+	bfile_builder := strings.builder_make(worker_arena)
+	_ = strings.builder_append_string(&bfile_builder, WORK_MODUS_TREE)
+	_ = strings.builder_append_string(&bfile_builder, "/mod_build_")
+	_ = strings.builder_append_string(&bfile_builder, desc.name)
+	_ = strings.builder_append_string(&bfile_builder, "_gen.fm")
+	build_fm_path := strings.builder_to_string(&bfile_builder)
+
 	if !write_text_file(build_fm_path, build_fm_src) {
 		res.ok = false
 		res.error_text = "cannot write module build.fm"
@@ -1519,13 +1845,6 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		return
 	}
 
-	mod_file_builder := strings.builder_make(worker_arena)
-	_ = strings.builder_append_string(&mod_file_builder, out_dir)
-	_ = strings.builder_append_byte(&mod_file_builder, '/')
-	_ = strings.builder_append_string(&mod_file_builder, desc.name)
-	_ = strings.builder_append_string(&mod_file_builder, ".module")
-	mod_file_path := strings.builder_to_string(&mod_file_builder)
-
 	mod_bytes, read_ok := os.read_entire_file(worker_arena, mod_file_path)
 	if !read_ok {
 		res.ok = false
@@ -1541,23 +1860,33 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 		return
 	}
 
+	out_hash := crypto.blake3_hash(mod_bytes)
+	if len(stamp_key) == 64 {
+		if out_hex, hok := blake3_hex(worker_arena, out_hash); hok {
+			stamp_text := format_formula_stamp(worker_arena, stamp_key, out_hex, mod_file_path)
+			_ = write_text_file(stamp_path, stamp_text)
+		}
+	}
+
 	res.ok = true
 	res.module_bytes = len(mod_bytes)
-	res.hash = crypto.blake3_hash(mod_bytes)
+	res.hash = out_hash
 	res.compile_ns = os.monotonic_nanoseconds() - t0
 }
 
 Modules_Build_Stats :: struct {
-	ok:           bool,
-	built_count:  int,
-	failed_count: int,
-	total_bytes:  int,
-	wall_ns:      i64,
-	cpu_sum_ns:   i64,
-	workers_used: int,
+	ok:             bool,
+	built_count:    int,
+	compiled_count: int,
+	kept_count:     int,
+	failed_count:   int,
+	total_bytes:    int,
+	wall_ns:        i64,
+	cpu_sum_ns:     i64,
+	workers_used:   int,
 }
 
-build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, jobs: int, filter_csv: string) -> Modules_Build_Stats {
+build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool, jobs: int, filter_csv: string, clean := false) -> Modules_Build_Stats {
 	stats: Modules_Build_Stats
 	t_wall := os.monotonic_nanoseconds()
 
@@ -1676,14 +2005,24 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 	}
 
 	// Pre-allocate results and pre-scan exports on the main arena (read-only during parallel execution).
+	// Read native `.fm` modules directly from `src/modules/` without waiting on translated copies.
 	results, res_ok := memory.arena_allocate_slice(arena, Module_Compile_Result, len(final_slice))
 	if !res_ok do return stats
+	native_direct_count := 0
 	for i in 0 ..< len(final_slice) {
 		results[i].desc = final_slice[i]
-		rel_src := strings.trim_prefix(final_slice[i].source, "src/")
-		tdir, _ := path.join(arena, WORK_MODUS_TREE, rel_src)
-		results[i].exports = scan_module_exports(arena, tdir)
+		if folder_is_native_fm(arena, final_slice[i].source) {
+			results[i].exports = scan_module_exports(arena, final_slice[i].source)
+			native_direct_count += 1
+		} else {
+			rel_src := strings.trim_prefix(final_slice[i].source, "src/")
+			tdir, _ := path.join(arena, WORK_MODUS_TREE, rel_src)
+			results[i].exports = scan_module_exports(arena, tdir)
+		}
 	}
+
+	toolchain_fp := compute_toolchain_fingerprint(arena, tc)
+	lib_tree_hash := compute_library_tree_hash(arena)
 
 	workers := jobs
 	if workers <= 0 do workers = processor_count()
@@ -1703,6 +2042,9 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 		job_ctx := Module_Level_Job_Context{
 			tc            = tc,
 			release       = release,
+			clean         = clean,
+			toolchain_fp  = toolchain_fp,
+			lib_tree_hash = lib_tree_hash,
 			all_results   = results,
 			level_indices = idx_slice,
 			name_to_idx   = &name_to_idx,
@@ -1715,6 +2057,11 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 		stats.cpu_sum_ns += r.compile_ns
 		if r.ok {
 			stats.built_count += 1
+			if r.skipped {
+				stats.kept_count += 1
+			} else {
+				stats.compiled_count += 1
+			}
 			stats.total_bytes += r.module_bytes
 		} else {
 			stats.failed_count += 1
@@ -1728,13 +2075,15 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 		if r.ok && shown < 10 {
 			hex, _ := blake3_hex(arena, r.hash)
 			short_hex := hex[:16] if len(hex) >= 16 else hex
-			margs := [4]format.Value{
+			tag := "cached" if r.skipped else "built "
+			margs := [5]format.Value{
 				format.value(r.desc.name),
 				format.value(r.module_bytes),
 				format.value(short_hex),
+				format.value(tag),
 				format.value(format_duration_ms(arena, r.compile_ns)),
 			}
-			out_fmt(arena, "  module {:<24} {:>8} B  blake3={}  ({})\n", margs[:])
+			out_fmt(arena, "  module {:<24} {:>8} B  blake3={}  [{}] ({})\n", margs[:])
 			shown += 1
 		}
 	}
@@ -1753,15 +2102,18 @@ build_modules_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool
 		}
 	}
 
-	sargs := [6]format.Value{
+	sargs := [9]format.Value{
 		format.value(stats.built_count),
 		format.value(len(final_slice)),
+		format.value(stats.compiled_count),
+		format.value(stats.kept_count),
+		format.value(native_direct_count),
 		format.value(stats.total_bytes),
 		format.value(format_duration_ms(arena, stats.wall_ns)),
 		format.value(format_duration_ms(arena, stats.cpu_sum_ns)),
 		format.value(workers),
 	}
-	out_fmt(arena, "modustool_fm: [MODULES] {}/{} modules compiled & v9-validated ({} bytes) in {} wall ({} sum across {} threads)\n", sargs[:])
+	out_fmt(arena, "modustool_fm: [MODULES] {}/{} modules v9-validated ({} compiled, {} kept via BLAKE3 cache, {} native .fm; {} bytes) in {} wall ({} sum across {} threads)\n", sargs[:])
 	return stats
 }
 
@@ -1790,7 +2142,7 @@ cmd_modules :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	if len(filter) == 0 && len(opts.subcommand) > 0 {
 		filter = opts.subcommand
 	}
-	res := build_modules_formula(arena, tc, opts.release, opts.jobs, filter)
+	res := build_modules_formula(arena, tc, opts.release, opts.jobs, filter, opts.clean)
 	return EXIT_OK if res.ok else EXIT_FAILURE
 }
 
@@ -1805,7 +2157,7 @@ cmd_build :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	bres := build_boot_formula(arena, tc, opts.release, kres.module_path)
 	if !bres.ok do return EXIT_FAILURE
 
-	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, opts.module_filter)
+	mres := build_modules_formula(arena, tc, opts.release, opts.jobs, opts.module_filter, opts.clean)
 	total_ns := os.monotonic_nanoseconds() - t_all
 
 	sargs := [4]format.Value{

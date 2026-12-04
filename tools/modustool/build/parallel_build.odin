@@ -1,5 +1,6 @@
 package build
 
+import "modus:contract/blake3"
 import "core:fmt"
 import "core:os"
 import "core:strconv"
@@ -180,7 +181,14 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 	// first process starts.
 	foundation.make_folder(foundation.module_build_folder) or_return
 	formula_toolchain: Formula_Toolchain
+	formula_stamp_cache: Formula_Stamp_Cache
+	has_formula_stamp_cache := false
+	defer if has_formula_stamp_cache {
+		formula_stamp_cache_destroy(&formula_stamp_cache)
+	}
+	formula_tree_prepared := false
 	formula_built_count := 0
+	formula_kept_count := 0
 	formula_total_time: time.Duration
 	formula_total_bytes := 0
 	formula_odin_bytes := 0
@@ -206,7 +214,8 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 			fmt.eprintfln("modustool: %s: %s", flag, problem)
 			return false
 		}
-		formula_boot_prepare(formula_toolchain) or_return
+		formula_stamp_cache = formula_stamp_cache_init(formula_toolchain, build_inputs.table, build_inputs.tool_identity)
+		has_formula_stamp_cache = true
 	}
 	// The modules whose steps of this build are done, kept and cached ones too.
 	done_count := 0
@@ -218,6 +227,8 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 		// What the build does with each module of the level.
 		checks_started := time.tick_now()
 		formula_indexes := make([dynamic]int, context.temp_allocator)
+		formula_keys := make([dynamic]blake3.Hash, context.temp_allocator)
+		formula_keys_ok := make([dynamic]bool, context.temp_allocator)
 		compile_indexes := make([dynamic]int, context.temp_allocator)
 		convert_indexes := make([dynamic]int, context.temp_allocator)
 		convert_steps := make([dynamic]Module_Step, context.temp_allocator)
@@ -227,8 +238,38 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 			}
 			desc := foundation.module_descriptions()[index]
 			if formula_module_selected(desc.name) || formula_folder_is_native(desc.source) || (build_formula_kernel && desc.form == .Kernel && desc.name == "kernel") {
+				if desc.form != .Kernel && has_formula_stamp_cache && build_inputs.usable {
+					if !build_whole {
+						kept, key, key_ok, reason := formula_module_stamp_is_kept(&formula_stamp_cache, desc, true, debug_information)
+						if kept {
+							kept_count += 1
+							done_count += 1
+							formula_kept_count += 1
+							continue
+						}
+						built_count += 1
+						append(&formula_indexes, index)
+						append(&formula_keys, key)
+						append(&formula_keys_ok, key_ok)
+						if built_count + converted_count <= BUILT_MODULE_NAMES_MOST {
+							fmt.sbprintf(&step_names, "%s%s (formula: %s)", built_count + converted_count > 1 ? ", " : "", desc.name, reason)
+						}
+						continue
+					}
+					key, key_ok := formula_module_stamp_key(&formula_stamp_cache, desc, true, debug_information)
+					built_count += 1
+					append(&formula_indexes, index)
+					append(&formula_keys, key)
+					append(&formula_keys_ok, key_ok)
+					if built_count + converted_count <= BUILT_MODULE_NAMES_MOST {
+						fmt.sbprintf(&step_names, "%s%s (formula: a whole build)", built_count + converted_count > 1 ? ", " : "", desc.name)
+					}
+					continue
+				}
 				built_count += 1
 				append(&formula_indexes, index)
+				append(&formula_keys, blake3.Hash{})
+				append(&formula_keys_ok, false)
 				if built_count + converted_count <= BUILT_MODULE_NAMES_MOST {
 					fmt.sbprintf(&step_names, "%s%s (formula)", built_count + converted_count > 1 ? ", " : "", desc.name)
 				}
@@ -264,8 +305,14 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 		}
 		build_measure.record_checks += time.tick_since(checks_started)
 		formula_ok := true
+		if len(formula_indexes) > 0 && !formula_tree_prepared {
+			formula_boot_prepare(formula_toolchain) or_return
+			formula_tree_prepared = true
+		}
 		formula_user_descs := make([dynamic]foundation.Module_Description, 0, len(formula_indexes), context.temp_allocator)
-		for index in formula_indexes {
+		formula_user_keys := make([dynamic]blake3.Hash, 0, len(formula_indexes), context.temp_allocator)
+		formula_user_keys_ok := make([dynamic]bool, 0, len(formula_indexes), context.temp_allocator)
+		for index, f_slot in formula_indexes {
 			desc := foundation.module_descriptions()[index]
 			if desc.form == .Kernel {
 				kres, built := formula_kernel_install(formula_toolchain, desc)
@@ -285,6 +332,8 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 				continue
 			}
 			append(&formula_user_descs, desc)
+			append(&formula_user_keys, formula_keys[f_slot])
+			append(&formula_user_keys_ok, formula_keys_ok[f_slot])
 		}
 		if len(formula_user_descs) > 0 {
 			level_started := time.tick_now()
@@ -299,7 +348,8 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 			if !level_ok {
 				formula_ok = false
 			}
-			for summary in summaries {
+			stamp_writes_started := time.tick_now()
+			for summary, slot in summaries {
 				if !summary.ok {
 					continue
 				}
@@ -310,7 +360,17 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 					formula_odin_bytes += summary.odin_bytes
 					formula_compared += 1
 				}
+				desc := formula_user_descs[slot]
+				if has_formula_stamp_cache && formula_user_keys_ok[slot] {
+					required := formula_module_required_outputs(desc.name, debug_information)
+					if mod_hash, wrote := formula_build_stamp_write(formula_module_stamp_path(desc.name), formula_user_keys[slot], required); wrote {
+						formula_stamp_cache_record_module_hash(&formula_stamp_cache, desc.name, mod_hash)
+					}
+				} else {
+					_ = os.remove(formula_module_stamp_path(desc.name))
+				}
 			}
+			build_measure.record_writes += time.tick_since(stamp_writes_started)
 		}
 		step_started := time.tick_now()
 		_, compiled := module_step_host_processes_run(tool_path, compile_indexes[:], MODULE_STEP_COMPILE, host_processes)
@@ -344,20 +404,23 @@ build_modules_in_parallel :: proc(module_filter: []bool = nil) -> bool {
 		}
 	}
 	if formula_built_count > 0 {
+		kept_suffix := formula_kept_count > 0 ? fmt.tprintf(" (%d kept from cache)", formula_kept_count) : ""
 		if formula_compared == formula_built_count {
 			fmt.printfln(
-				"modustool: formula modules summary: %d real modules compiled with Formula in %.1f ms (%d bytes vs Odin/LLVM %d bytes)",
+				"modustool: formula modules summary: %d real modules compiled with Formula in %.1f ms (%d bytes vs Odin/LLVM %d bytes)%s",
 				formula_built_count,
 				time.duration_milliseconds(formula_total_time),
 				formula_total_bytes,
 				formula_odin_bytes,
+				kept_suffix,
 			)
 		} else {
 			fmt.printfln(
-				"modustool: formula modules summary: %d real modules compiled with Formula in %.1f ms (%d bytes)",
+				"modustool: formula modules summary: %d real modules compiled with Formula in %.1f ms (%d bytes)%s",
 				formula_built_count,
 				time.duration_milliseconds(formula_total_time),
 				formula_total_bytes,
+				kept_suffix,
 			)
 		}
 	}

@@ -1,4 +1,4 @@
-package locks
+module locks
 
 import "modus:contract/call_outcome"
 import op "modus:contract/operation"

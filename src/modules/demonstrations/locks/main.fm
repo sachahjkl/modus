@@ -43,7 +43,7 @@
 // **What it does not prove.** A count of waits says how often a lock was
 // contended, not how long: the times are printed as measures, and depend
 // on the host of the run.
-package locks
+module locks
 
 import "modus:contract/call_outcome"
 import "base:intrinsics"

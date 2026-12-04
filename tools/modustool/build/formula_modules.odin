@@ -33,6 +33,11 @@ BUILD_FORMULA_MODULES_PREFIX :: "--formula-modules="
 // programs and their compiled `.module` outputs.
 FORMULA_MODULES_FOLDER :: FORMULA_BUILD_FOLDER + "/modules"
 
+// Incremental build stamp written inside `build/modules/<name>/` beside the
+// compiled `<name>.module` / `<name>.debug` outputs.
+FORMULA_BUILD_STAMP_FILE_NAME :: ".formula_build_stamp"
+FORMULA_BUILD_STAMP_FIRST_LINE :: "formula build stamp, form 1"
+
 // Module names selected for Formula compilation during `modustool build`.
 // Empty in default builds so the Odin/LLVM path stays unchanged unless opted in.
 build_formula_modules: []string
@@ -929,23 +934,30 @@ build :: proc() {
 				}
 				for lookup_name in names {
 					strings.write_string(&b, "\t{\n")
-					strings.write_string(&b, "\t\tstub := compiler.procedure_place(w, ")
+					strings.write_string(&b, "\t\tslot_assigned := false\n")
+					strings.write_string(&b, "\t\tslot_offset := u64(0)\n")
+					strings.write_string(&b, "\t\tfor p_idx in 0 ..< compiler.procedure_count(w) {\n")
+					strings.write_string(&b, "\t\t\tif compiler.procedure_size(w, p_idx) == 6 && compiler.procedure_name(w, p_idx) == ")
 					formula_string_literal_write(&b, lookup_name)
-					strings.write_string(&b, ")\n")
-					strings.write_string(&b, "\t\tif stub >= 0 {\n")
-					strings.write_string(&b, "\t\t\tassert(stub + 6 <= rodata)\n")
-					strings.write_string(&b, "\t\t\tslot_offset := slots_base + u64(slots_count) * 8\n")
-					strings.write_string(&b, "\t\t\tdisp := i64(slot_offset) - i64(stub + 6)\n")
-					strings.write_string(&b, "\t\t\tassert(disp >= -2147483648 && disp <= 2147483647)\n")
-					strings.write_string(&b, "\t\t\trel := u32(i32(disp))\n")
-					strings.write_string(&b, "\t\t\timage_bytes[stub + 0] = 0xFF\n")
-					strings.write_string(&b, "\t\t\timage_bytes[stub + 1] = 0x25\n")
-					strings.write_string(&b, "\t\t\timage_bytes[stub + 2] = u8(rel)\n")
-					strings.write_string(&b, "\t\t\timage_bytes[stub + 3] = u8(rel >> 8)\n")
-					strings.write_string(&b, "\t\t\timage_bytes[stub + 4] = u8(rel >> 16)\n")
-					strings.write_string(&b, "\t\t\timage_bytes[stub + 5] = u8(rel >> 24)\n")
-					fmt.sbprintf(&b, "\t\t\tslots_buffer[slots_count] = module.Import_Slot{{memory_offset = slot_offset, import_index = %d, export_index = %d}}\n", bind.import_index, bind.export_index)
-					strings.write_string(&b, "\t\t\tslots_count += 1\n")
+					strings.write_string(&b, " {\n")
+					strings.write_string(&b, "\t\t\t\tstub := compiler.procedure_start(w, p_idx)\n")
+					strings.write_string(&b, "\t\t\t\tassert(stub >= 0 && stub + 6 <= rodata)\n")
+					strings.write_string(&b, "\t\t\t\tif !slot_assigned {\n")
+					strings.write_string(&b, "\t\t\t\t\tslot_offset = slots_base + u64(slots_count) * 8\n")
+					fmt.sbprintf(&b, "\t\t\t\t\tslots_buffer[slots_count] = module.Import_Slot{{memory_offset = slot_offset, import_index = %d, export_index = %d}}\n", bind.import_index, bind.export_index)
+					strings.write_string(&b, "\t\t\t\t\tslots_count += 1\n")
+					strings.write_string(&b, "\t\t\t\t\tslot_assigned = true\n")
+					strings.write_string(&b, "\t\t\t\t}\n")
+					strings.write_string(&b, "\t\t\t\tdisp := i64(slot_offset) - i64(stub + 6)\n")
+					strings.write_string(&b, "\t\t\t\tassert(disp >= -2147483648 && disp <= 2147483647)\n")
+					strings.write_string(&b, "\t\t\t\trel := u32(i32(disp))\n")
+					strings.write_string(&b, "\t\t\t\timage_bytes[stub + 0] = 0xFF\n")
+					strings.write_string(&b, "\t\t\t\timage_bytes[stub + 1] = 0x25\n")
+					strings.write_string(&b, "\t\t\t\timage_bytes[stub + 2] = u8(rel)\n")
+					strings.write_string(&b, "\t\t\t\timage_bytes[stub + 3] = u8(rel >> 8)\n")
+					strings.write_string(&b, "\t\t\t\timage_bytes[stub + 4] = u8(rel >> 16)\n")
+					strings.write_string(&b, "\t\t\t\timage_bytes[stub + 5] = u8(rel >> 24)\n")
+					strings.write_string(&b, "\t\t\t}\n")
 					strings.write_string(&b, "\t\t}\n")
 					strings.write_string(&b, "\t}\n")
 				}
@@ -990,8 +1002,16 @@ build :: proc() {
 	}
 	bound_base := cursor
 	bound_size := 0
+	rt_proc_count := compiler.procedure_count(w)
 	for rb in rt_bindings {
-		if compiler.procedure_place(w, rb.name) >= 0 {
+		has_stub := false
+		for p_idx in 0 ..< rt_proc_count {
+			if compiler.procedure_size(w, p_idx) == 6 && compiler.procedure_name(w, p_idx) == rb.name {
+				has_stub = true
+				break
+			}
+		}
+		if has_stub {
 			bound_size = align_up_16(bound_size) + len(rb.code)
 		}
 	}
@@ -1000,20 +1020,32 @@ build :: proc() {
 		bound_bytes = compiler.bytes_new(bound_size)
 		bound_at := 0
 		for rb in rt_bindings {
-			place := compiler.procedure_place(w, rb.name)
-			if place >= 0 {
-				assert(place + 5 <= rodata)
+			has_stub := false
+			for p_idx in 0 ..< rt_proc_count {
+				if compiler.procedure_size(w, p_idx) == 6 && compiler.procedure_name(w, p_idx) == rb.name {
+					has_stub = true
+					break
+				}
+			}
+			if has_stub {
 				bound_at = align_up_16(bound_at)
-				copy(bound_bytes[bound_at:bound_at + len(rb.code)], rb.code)
-				disp := i64(bound_base + u64(bound_at)) - i64(place + 5)
-				assert(disp >= -2147483648 && disp <= 2147483647)
-				rel := u32(i32(disp))
-				image_bytes[place + 0] = 0xE9
-				image_bytes[place + 1] = u8(rel)
-				image_bytes[place + 2] = u8(rel >> 8)
-				image_bytes[place + 3] = u8(rel >> 16)
-				image_bytes[place + 4] = u8(rel >> 24)
+				rb_offset := bound_at
+				copy(bound_bytes[rb_offset:rb_offset + len(rb.code)], rb.code)
 				bound_at += len(rb.code)
+				for p_idx in 0 ..< rt_proc_count {
+					if compiler.procedure_size(w, p_idx) == 6 && compiler.procedure_name(w, p_idx) == rb.name {
+						place := compiler.procedure_start(w, p_idx)
+						assert(place >= 0 && place + 5 <= rodata)
+						disp := i64(bound_base + u64(rb_offset)) - i64(place + 5)
+						assert(disp >= -2147483648 && disp <= 2147483647)
+						rel := u32(i32(disp))
+						image_bytes[place + 0] = 0xE9
+						image_bytes[place + 1] = u8(rel)
+						image_bytes[place + 2] = u8(rel >> 8)
+						image_bytes[place + 3] = u8(rel >> 16)
+						image_bytes[place + 4] = u8(rel >> 24)
+					}
+				}
 			}
 		}
 		cursor += module_image.pages_round(u64(bound_size))
@@ -2338,6 +2370,718 @@ formula_module_debug_object_write :: proc(name: string, module_bytes: []u8, proc
 	return true
 }
 
+// ============================================================================
+// Incremental BLAKE3 content-hashed build cache for Formula modules
+// ============================================================================
+
+// Cached identity of a Formula toolchain, computed once per build so 148+
+// Formula modules never spawn `formula --version` or re-hash the compiler
+// binary repeatedly.
+Formula_Toolchain_Identity :: struct {
+	compiler_path:    string,
+	compiler_version: string,
+	compiler_hash:    blake3.Hash,
+	library_hash:     blake3.Hash,
+	translate_hash:   blake3.Hash,
+	valid:            bool,
+}
+
+// Memoized outgoing imports and `#load` file paths of one source folder.
+Formula_Folder_Scan :: struct {
+	direct_folders: []string,
+	load_files:     []string,
+}
+
+// Parsed contents of one `.formula_build_stamp` file.
+Formula_Build_Stamp :: struct {
+	key:     blake3.Hash,
+	outputs: []Record_Output,
+}
+
+// Per-build reusable state for Formula incremental stamp computation.
+// Accessed only from the coordinator thread between parallel build levels.
+Formula_Stamp_Cache :: struct {
+	table:               ^Input_File_Table,
+	owns_table:          bool,
+	tool_identity:       blake3.Hash,
+	toolchain_id:        Formula_Toolchain_Identity,
+	folder_scans:        map[string]Formula_Folder_Scan,
+	built_module_hashes: map[string]blake3.Hash,
+	module_programs:     [6]string,
+}
+
+// formula_module_stamp_path returns `build/modules/<name>/.formula_build_stamp`.
+formula_module_stamp_path :: proc(name: string) -> string {
+	return foundation.join(foundation.module_build_folder, "/", name, "/", FORMULA_BUILD_STAMP_FILE_NAME)
+}
+
+// formula_module_required_outputs returns every output file that must exist
+// and match its recorded BLAKE3 hash for a Formula module stamp hit.
+formula_module_required_outputs :: proc(name: string, with_debug: bool, allocator := context.temp_allocator) -> []string {
+	list := make([dynamic]string, 0, 3, allocator)
+	append(&list, foundation.module_path(name))
+	if with_debug {
+		append(&list, debug_object_path(name))
+	}
+	append(&list, module_reached_facts_file(name))
+	return list[:]
+}
+
+@(private = "file")
+formula_key_add_bytes :: proc(buf: ^[dynamic]u8, label: string, value: []u8) {
+	label_bytes := transmute([]u8)label
+	append(buf, ..label_bytes)
+	append(buf, 0)
+	size := transmute([8]u8)u64le(len(value))
+	append(buf, ..size[:])
+	append(buf, ..value)
+}
+
+@(private = "file")
+formula_key_add :: proc(buf: ^[dynamic]u8, label, value: string) {
+	formula_key_add_bytes(buf, label, transmute([]u8)value)
+}
+
+@(private = "file")
+formula_collect_files_recursive :: proc(folder: string, paths: ^[dynamic]string, allocator := context.temp_allocator) {
+	entries, err := os.read_all_directory_by_path(folder, context.temp_allocator)
+	if err != nil {
+		return
+	}
+	for entry in entries {
+		if strings.has_prefix(entry.name, ".") {
+			continue
+		}
+		full := strings.concatenate({folder, "/", entry.name}, allocator)
+		#partial switch entry.type {
+		case .Directory:
+			formula_collect_files_recursive(full, paths, allocator)
+		case .Regular:
+			append(paths, full)
+		}
+	}
+}
+
+// formula_folder_tree_hash hashes every regular file under `folder` in sorted
+// relative-path order. Used for `toolchain.library_folder` and C outside sources.
+@(private = "file")
+formula_folder_tree_hash :: proc(folder: string) -> (hash: blake3.Hash, ok: bool) {
+	clean := strings.trim_right(folder, "/")
+	if clean == "" || !os.is_dir(clean) {
+		return {}, false
+	}
+	paths := make([dynamic]string, context.temp_allocator)
+	formula_collect_files_recursive(clean, &paths, context.temp_allocator)
+	slice.sort(paths[:])
+	contents := file_contents_read_in_parallel(paths[:], context.temp_allocator)
+	buf := make([dynamic]u8, context.temp_allocator)
+	prefix := strings.concatenate({clean, "/"}, context.temp_allocator)
+	for path, idx in paths {
+		rel := strings.trim_prefix(path, prefix)
+		formula_key_add(&buf, "tree_file", rel)
+		if !contents[idx].readable {
+			return {}, false
+		}
+		h := contents[idx].hash
+		formula_key_add_bytes(&buf, "tree_hash", h[:])
+	}
+	return blake3.hash(buf[:]), true
+}
+
+// formula_toolchain_identity_compute measures `formula --version`, the BLAKE3
+// hash of the `formula` binary, the content hash of `toolchain.library_folder`,
+// and the BLAKE3 hash of `toolchain.translate_path` (when present).
+formula_toolchain_identity_compute :: proc(toolchain: Formula_Toolchain, allocator := context.allocator) -> Formula_Toolchain_Identity {
+	id := Formula_Toolchain_Identity{
+		compiler_path = strings.clone(toolchain.compiler_path, allocator),
+	}
+	compiler_content := file_content_read(toolchain.compiler_path)
+	if !compiler_content.readable {
+		return id
+	}
+	id.compiler_hash = compiler_content.hash
+
+	state, stdout, stderr, exec_err := os.process_exec({command = {toolchain.compiler_path, "--version"}}, context.temp_allocator)
+	if exec_err != nil || !state.exited || !state.success {
+		return id
+	}
+	ver_raw := len(stdout) > 0 ? string(stdout) : string(stderr)
+	id.compiler_version = strings.clone(strings.trim_space(ver_raw), allocator)
+
+	if toolchain.library_folder != "" {
+		lib_hash, lib_ok := formula_folder_tree_hash(toolchain.library_folder)
+		if !lib_ok {
+			return id
+		}
+		id.library_hash = lib_hash
+	}
+	if toolchain.translate_path != "" {
+		trans_content := file_content_read(toolchain.translate_path)
+		if trans_content.readable {
+			id.translate_hash = trans_content.hash
+		}
+	}
+	id.valid = true
+	return id
+}
+
+formula_toolchain_identity_destroy :: proc(id: ^Formula_Toolchain_Identity, allocator := context.allocator) {
+	delete(id.compiler_path, allocator)
+	delete(id.compiler_version, allocator)
+	id^ = {}
+}
+
+// formula_stamp_cache_init initializes a per-build Formula stamp cache.
+// When `table` is nil, creates a lightweight on-demand `Input_File_Table`
+// rooted at the current working directory.
+formula_stamp_cache_init :: proc(
+	toolchain: Formula_Toolchain,
+	table: ^Input_File_Table = nil,
+	tool_identity: blake3.Hash = {},
+) -> Formula_Stamp_Cache {
+	cache: Formula_Stamp_Cache
+	if table != nil {
+		cache.table = table
+		cache.owns_table = false
+	} else {
+		root, err := os.get_working_directory(context.temp_allocator)
+		if err != nil || root == "" {
+			root = "."
+		}
+		tbl := new(Input_File_Table)
+		tbl.started = time.now()
+		tbl.root = strings.clone(root)
+		cache.table = tbl
+		cache.owns_table = true
+	}
+	cache.tool_identity = tool_identity
+	cache.toolchain_id = formula_toolchain_identity_compute(toolchain)
+	cache.folder_scans = make(map[string]Formula_Folder_Scan)
+	cache.built_module_hashes = make(map[string]blake3.Hash)
+	for prog, idx in build_inputs.module_programs {
+		if prog != "" {
+			cache.module_programs[idx] = strings.clone(prog)
+		} else {
+			names := [6]string{"odin", "llc", "nasm", "ld.lld", "clang", "opt"}
+			cache.module_programs[idx] = strings.clone(host_program_identity(names[idx]))
+		}
+	}
+	return cache
+}
+
+formula_stamp_cache_destroy :: proc(cache: ^Formula_Stamp_Cache) {
+	if cache.owns_table && cache.table != nil {
+		input_file_table_destroy(cache.table)
+	}
+	formula_toolchain_identity_destroy(&cache.toolchain_id)
+	for k, scan in cache.folder_scans {
+		delete(k)
+		for f in scan.direct_folders {
+			delete(f)
+		}
+		delete(scan.direct_folders)
+		for l in scan.load_files {
+			delete(l)
+		}
+		delete(scan.load_files)
+	}
+	delete(cache.folder_scans)
+	for k in cache.built_module_hashes {
+		delete(k)
+	}
+	delete(cache.built_module_hashes)
+	for prog in cache.module_programs {
+		delete(prog)
+	}
+	cache^ = {}
+}
+
+// formula_source_load_paths extracts relative file paths from `#load("...")`
+// directives in `source` (skipping `//` line comments) and resolves each path
+// relative to `folder`.
+@(private = "file")
+formula_source_load_paths :: proc(source, folder: string, out: ^[dynamic]string) {
+	rest := source
+	for raw_line in strings.split_lines_iterator(&rest) {
+		line := raw_line
+		if comment := strings.index(line, "//"); comment >= 0 {
+			line = line[:comment]
+		}
+		cursor := line
+		for {
+			idx := strings.index(cursor, "#load(")
+			if idx < 0 {
+				break
+			}
+			after := cursor[idx + len("#load("):]
+			q1 := strings.index_byte(after, '"')
+			if q1 < 0 {
+				break
+			}
+			tail := after[q1 + 1:]
+			q2 := strings.index_byte(tail, '"')
+			if q2 <= 0 {
+				break
+			}
+			rel := tail[:q2]
+			if rel != "" && !strings.has_prefix(rel, "/") {
+				resolved := path_without_dots(foundation.join(folder, "/", rel))
+				if strings.has_prefix(folder, "/") && !strings.has_prefix(resolved, "/") {
+					resolved = foundation.join("/", resolved)
+				}
+				if resolved != "" {
+					append(out, resolved)
+				}
+			}
+			cursor = tail[q2 + 1:]
+		}
+	}
+}
+
+@(private = "file")
+formula_stamp_cache_scan_folder :: proc(cache: ^Formula_Stamp_Cache, folder: string) -> Formula_Folder_Scan {
+	clean := strings.trim_right(folder, "/")
+	if cached, found := cache.folder_scans[clean]; found {
+		return cached
+	}
+	names, readable := input_folder_file_names(cache.table, clean)
+	if !readable {
+		empty: Formula_Folder_Scan
+		cache.folder_scans[strings.clone(clean)] = empty
+		return empty
+	}
+	imports := make([dynamic]string, context.temp_allocator)
+	loads := make([dynamic]string, context.temp_allocator)
+	for name in names {
+		is_fm := strings.has_suffix(name, ".fm") && !strings.has_suffix(name, "_test.fm") && !strings.contains(name, "_test_")
+		is_odin := strings.has_suffix(name, ".odin") && !strings.has_suffix(name, "_test.odin") && !strings.contains(name, "_test_")
+		if !is_fm && !is_odin {
+			continue
+		}
+		full_path := input_path(cache.table, foundation.join(clean, "/", name))
+		bytes, read_err := os.read_entire_file(full_path, context.temp_allocator)
+		if read_err != nil {
+			continue
+		}
+		text := string(bytes)
+		imported_folders_of_source(text, clean, &imports)
+		formula_source_load_paths(text, clean, &loads)
+	}
+	slice.sort(imports[:])
+	dedup_imports := make([dynamic]string)
+	for item, idx in imports {
+		trimmed := strings.trim_right(item, "/")
+		if trimmed == "" || (idx > 0 && strings.trim_right(imports[idx - 1], "/") == trimmed) {
+			continue
+		}
+		candidate := trimmed
+		if strings.has_prefix(clean, "/") && !strings.has_prefix(candidate, "/") && !os.is_dir(input_path(cache.table, candidate)) {
+			abs_candidate := foundation.join("/", candidate)
+			if os.is_dir(abs_candidate) {
+				candidate = abs_candidate
+			}
+		}
+		if os.is_dir(input_path(cache.table, candidate)) {
+			append(&dedup_imports, strings.clone(candidate))
+		}
+	}
+	slice.sort(loads[:])
+	dedup_loads := make([dynamic]string)
+	for item, idx in loads {
+		if item == "" || (idx > 0 && loads[idx - 1] == item) {
+			continue
+		}
+		append(&dedup_loads, strings.clone(item))
+	}
+	scan := Formula_Folder_Scan{
+		direct_folders = dedup_imports[:],
+		load_files     = dedup_loads[:],
+	}
+	cache.folder_scans[strings.clone(clean)] = scan
+	return scan
+}
+
+// formula_module_stamp_key computes the BLAKE3 content hash over every input
+// that determines `<name>.module` and `<name>.debug`: compiler version & binary
+// hash, `formula:` library hash, translator binary hash, modustool identity,
+// build flags/defines, `module.lex` + module folder files, every transitively
+// imported source package folder and `#load` file, C outside sources and `.asm`
+// files (for object-linked modules), `start_grant_sets.fm`, and the built
+// `.module` bytes of every declared import and child.
+formula_module_stamp_key :: proc(
+	cache: ^Formula_Stamp_Cache,
+	desc: foundation.Module_Description,
+	release: bool,
+	with_debug: bool,
+	extra_defines: []string = nil,
+	import_overrides: map[string][]u8 = nil,
+) -> (key: blake3.Hash, ok: bool) {
+	if cache == nil || cache.table == nil || !cache.toolchain_id.valid {
+		return {}, false
+	}
+	buf := make([dynamic]u8, context.temp_allocator)
+	formula_key_add(&buf, "subject", foundation.join("formula module ", desc.name))
+	tool_id := cache.tool_identity
+	formula_key_add_bytes(&buf, "tool", tool_id[:])
+	formula_key_add(&buf, "compiler_version", cache.toolchain_id.compiler_version)
+	comp_hash := cache.toolchain_id.compiler_hash
+	formula_key_add_bytes(&buf, "compiler_hash", comp_hash[:])
+	lib_hash := cache.toolchain_id.library_hash
+	formula_key_add_bytes(&buf, "formula_library_hash", lib_hash[:])
+	trans_hash := cache.toolchain_id.translate_hash
+	formula_key_add_bytes(&buf, "translate_hash", trans_hash[:])
+
+	formula_key_add(&buf, "release", release ? "release" : "debug")
+	formula_key_add(&buf, "debug_object", with_debug ? "with_debug" : "without_debug")
+	formula_key_add(&buf, "name", desc.name)
+	formula_key_add(&buf, "source", desc.source)
+	formula_key_add(&buf, "form", fmt.tprintf("%v", desc.form))
+	formula_key_add(&buf, "target", fmt.tprintf("%v", desc.target))
+	formula_key_add(&buf, "about", desc.about)
+	formula_key_add(&buf, "category", fmt.tprintf("%v", desc.category))
+	formula_key_add(&buf, "subjects", fmt.tprintf("%d", transmute(u16)desc.subjects))
+	formula_key_add(&buf, "processes", fmt.tprintf("%v", desc.processes))
+	for d in desc.defines {
+		formula_key_add(&buf, "define", d)
+	}
+	for d in extra_defines {
+		formula_key_add(&buf, "extra_define", d)
+	}
+	for imp in desc.imports {
+		formula_key_add(&buf, "import", imp)
+	}
+	for child in desc.children {
+		formula_key_add(&buf, "child", child)
+	}
+
+	// `start_grant_sets.fm` decides derived wiring budgets (`floor_wiring_derived`).
+	grants_file := input_file(cache.table, foundation.ROOT_START_GRANT_SETS_FILE)
+	if grants_file.readable {
+		h := grants_file.hash
+		formula_key_add(&buf, "grants_file", foundation.ROOT_START_GRANT_SETS_FILE)
+		formula_key_add_bytes(&buf, "grants_hash", h[:])
+	}
+
+	// BFS over module folder + generated build.fm contract imports + transitive imports.
+	visited := make(map[string]bool, context.temp_allocator)
+	queue := make([dynamic]string, context.temp_allocator)
+	load_set := make(map[string]bool, context.temp_allocator)
+	load_list := make([dynamic]string, context.temp_allocator)
+
+	enqueue_folder :: proc(folder: string, visited: ^map[string]bool, queue: ^[dynamic]string) {
+		clean := strings.trim_right(folder, "/")
+		if clean == "" || clean in visited^ {
+			return
+		}
+		visited^[clean] = true
+		append(queue, clean)
+	}
+
+	enqueue_folder(desc.source, &visited, &queue)
+	// Packages imported by the generated Formula `#run` build file itself.
+	for fixed_pkg in ([4]string{
+		foundation.SOURCE_FOLDER_CONTRACT + "/module",
+		foundation.SOURCE_FOLDER_CONTRACT + "/module_file_writer",
+		foundation.SOURCE_FOLDER_CONTRACT + "/operation",
+		foundation.SOURCE_FOLDER_CONTRACT + "/value_kinds",
+	}) {
+		if os.is_dir(input_path(cache.table, fixed_pkg)) {
+			enqueue_folder(fixed_pkg, &visited, &queue)
+		}
+	}
+
+	for cursor := 0; cursor < len(queue); cursor += 1 {
+		folder := queue[cursor]
+		scan := formula_stamp_cache_scan_folder(cache, folder)
+		for next in scan.direct_folders {
+			enqueue_folder(next, &visited, &queue)
+		}
+		for lf in scan.load_files {
+			if lf not_in load_set {
+				load_set[lf] = true
+				append(&load_list, lf)
+			}
+		}
+	}
+
+	slice.sort(queue[:])
+	for folder in queue {
+		names, readable := input_folder_file_names(cache.table, folder)
+		formula_key_add(&buf, "folder", folder)
+		if !readable {
+			return {}, false
+		}
+		for name in names {
+			path := foundation.join(folder, "/", name)
+			formula_key_add(&buf, "folder_file", name)
+			f := input_file(cache.table, path)
+			if !f.readable {
+				formula_key_add(&buf, "unreadable", "")
+				continue
+			}
+			h := f.hash
+			formula_key_add_bytes(&buf, "content", h[:])
+		}
+	}
+
+	slice.sort(load_list[:])
+	for lf in load_list {
+		f := input_file(cache.table, lf)
+		if !f.readable {
+			continue
+		}
+		h := f.hash
+		formula_key_add(&buf, "load_file", lf)
+		formula_key_add_bytes(&buf, "load_content", h[:])
+	}
+
+	// Object-linked modules also depend on nasm/lld/clang, runtime/module `.asm`,
+	// and C outside-source files and compile commands.
+	if formula_module_needs_object_link(desc) {
+		for prog in cache.module_programs {
+			formula_key_add(&buf, "host_program", prog)
+		}
+		asm_files, asm_ok := module_assembly_files(desc)
+		if !asm_ok {
+			return {}, false
+		}
+		sorted_asm := slice.clone(asm_files, context.temp_allocator)
+		slice.sort(sorted_asm)
+		for asm_path in sorted_asm {
+			f := input_file(cache.table, asm_path)
+			if !f.readable {
+				return {}, false
+			}
+			h := f.hash
+			formula_key_add(&buf, "asm_file", asm_path)
+			formula_key_add_bytes(&buf, "asm_content", h[:])
+		}
+		if desc.outside_source.folder != "" {
+			c_cmds, c_ok := outside_source_c_commands(desc.outside_source, foundation.join("the module ", desc.name), "objects")
+			if !c_ok {
+				return {}, false
+			}
+			for cmd in c_cmds {
+				formula_key_add(&buf, "c_cmd_start", "")
+				for arg in cmd {
+					formula_key_add(&buf, "c_arg", arg)
+				}
+			}
+			c_tree_hash, c_tree_ok := formula_folder_tree_hash(desc.outside_source.folder)
+			if !c_tree_ok {
+				return {}, false
+			}
+			formula_key_add(&buf, "outside_folder", desc.outside_source.folder)
+			formula_key_add_bytes(&buf, "outside_hash", c_tree_hash[:])
+		}
+	}
+
+	// Built dependency `.module` files (imports and children).
+	dep_names := make([dynamic]string, 0, len(desc.imports) + len(desc.children), context.temp_allocator)
+	for imp in desc.imports {
+		append(&dep_names, imp)
+	}
+	for child in desc.children {
+		append(&dep_names, child)
+	}
+	for dep in dep_names {
+		dep_hash: blake3.Hash
+		if import_overrides != nil {
+			if override_bytes, exists := import_overrides[dep]; exists {
+				dep_hash = blake3.hash(override_bytes)
+				formula_key_add(&buf, "dep_module", dep)
+				formula_key_add_bytes(&buf, "dep_hash", dep_hash[:])
+				continue
+			}
+		}
+		if cached_hash, found := cache.built_module_hashes[dep]; found {
+			dep_hash = cached_hash
+		} else {
+			dep_content := file_content_read(foundation.module_import_path(dep))
+			if !dep_content.readable {
+				return {}, false
+			}
+			dep_hash = dep_content.hash
+			cache.built_module_hashes[strings.clone(dep)] = dep_hash
+		}
+		formula_key_add(&buf, "dep_module", dep)
+		formula_key_add_bytes(&buf, "dep_hash", dep_hash[:])
+	}
+
+	return blake3.hash(buf[:]), true
+}
+
+// formula_build_stamp_text formats a `.formula_build_stamp` file.
+formula_build_stamp_text :: proc(stamp: Formula_Build_Stamp) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	fmt.sbprintf(&b, "%s\n", FORMULA_BUILD_STAMP_FIRST_LINE)
+	fmt.sbprintf(&b, "key %s\n", hash_as_hexadecimal(stamp.key))
+	for out in stamp.outputs {
+		fmt.sbprintf(&b, "output %s %s\n", hash_as_hexadecimal(out.hash), out.path)
+	}
+	return strings.to_string(b)
+}
+
+// formula_build_stamp_parse parses a `.formula_build_stamp` file. Any unknown
+// or damaged line invalidates the stamp so the module rebuilds safely.
+formula_build_stamp_parse :: proc(text: string) -> (stamp: Formula_Build_Stamp, ok: bool) {
+	outputs := make([dynamic]Record_Output, context.temp_allocator)
+	rest := text
+	line_number := 0
+	key_count := 0
+	for line in strings.split_lines_iterator(&rest) {
+		line_number += 1
+		if line_number == 1 {
+			if line != FORMULA_BUILD_STAMP_FIRST_LINE {
+				return {}, false
+			}
+			continue
+		}
+		switch {
+		case line == "":
+		case strings.has_prefix(line, "key "):
+			stamp.key = hash_from_hexadecimal(line[len("key "):]) or_return
+			key_count += 1
+		case strings.has_prefix(line, "output "):
+			fields := line[len("output "):]
+			space := strings.index_byte(fields, ' ')
+			if space < 0 || space + 1 >= len(fields) {
+				return {}, false
+			}
+			h := hash_from_hexadecimal(fields[:space]) or_return
+			append(&outputs, Record_Output{path = fields[space + 1:], hash = h})
+		case:
+			return {}, false
+		}
+	}
+	if key_count != 1 || len(outputs) == 0 {
+		return {}, false
+	}
+	stamp.outputs = outputs[:]
+	return stamp, true
+}
+
+formula_build_stamp_read :: proc(path: string) -> (stamp: Formula_Build_Stamp, ok: bool) {
+	bytes, err := os.read_entire_file(path, context.temp_allocator)
+	if err != nil {
+		return {}, false
+	}
+	return formula_build_stamp_parse(string(bytes))
+}
+
+// formula_build_stamp_write hashes `output_paths` and writes `.formula_build_stamp`.
+// Removes any stale stamp on failure so an outdated stamp never stays on disk.
+formula_build_stamp_write :: proc(path: string, key: blake3.Hash, output_paths: []string) -> (module_hash: blake3.Hash, ok: bool) {
+	contents := file_contents_read_in_parallel(output_paths, context.temp_allocator)
+	outputs := make([]Record_Output, len(output_paths), context.temp_allocator)
+	for out_path, idx in output_paths {
+		if !contents[idx].readable {
+			_ = os.remove(path)
+			return {}, false
+		}
+		outputs[idx] = {path = out_path, hash = contents[idx].hash}
+	}
+	stamp := Formula_Build_Stamp{key = key, outputs = outputs}
+	if err := os.write_entire_file(path, formula_build_stamp_text(stamp)); err != nil {
+		_ = os.remove(path)
+		return {}, false
+	}
+	if len(outputs) > 0 {
+		return outputs[0].hash, true
+	}
+	return {}, true
+}
+
+// formula_stamp_cache_record_module_hash records the verified BLAKE3 hash of
+// `<name>.module` so downstream levels avoid re-reading it from disk.
+formula_stamp_cache_record_module_hash :: proc(cache: ^Formula_Stamp_Cache, name: string, hash: blake3.Hash) {
+	if cache == nil {
+		return
+	}
+	if name in cache.built_module_hashes {
+		cache.built_module_hashes[name] = hash
+	} else {
+		cache.built_module_hashes[strings.clone(name)] = hash
+	}
+}
+
+// formula_module_stamp_verify_outputs reads `stamp_path`, compares its key to
+// `expected_key`, and verifies every path in `required_outputs` exists on disk
+// with its recorded BLAKE3 hash.
+formula_module_stamp_verify_outputs :: proc(
+	stamp_path: string,
+	expected_key: blake3.Hash,
+	required_outputs: []string,
+	module_output_path := "",
+) -> (kept: bool, mod_hash: blake3.Hash, has_mod_hash: bool, reason: string) {
+	stamp, has_stamp := formula_build_stamp_read(stamp_path)
+	if !has_stamp {
+		return false, {}, false, "no formula build stamp"
+	}
+	if stamp.key != expected_key {
+		return false, {}, false, "an input changed"
+	}
+	for req in required_outputs {
+		found := false
+		for out in stamp.outputs {
+			if out.path == req {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false, {}, false, OUTPUT_CHANGED_REASON
+		}
+	}
+	paths := make([]string, len(stamp.outputs), context.temp_allocator)
+	for out, idx in stamp.outputs {
+		paths[idx] = out.path
+	}
+	contents := file_contents_read_in_parallel(paths, context.temp_allocator)
+	for out, idx in stamp.outputs {
+		if !contents[idx].readable || contents[idx].hash != out.hash {
+			return false, {}, false, OUTPUT_CHANGED_REASON
+		}
+		if module_output_path != "" && out.path == module_output_path {
+			mod_hash = contents[idx].hash
+			has_mod_hash = true
+		}
+	}
+	return true, mod_hash, has_mod_hash, ""
+}
+
+// formula_module_stamp_is_kept reports whether `desc` has a valid
+// `.formula_build_stamp` matching `formula_module_stamp_key` and every required
+// output (`<name>.module`, `<name>.debug` when `with_debug`, and side outputs)
+// exists on disk with its recorded BLAKE3 hash.
+formula_module_stamp_is_kept :: proc(
+	cache: ^Formula_Stamp_Cache,
+	desc: foundation.Module_Description,
+	release: bool,
+	with_debug: bool,
+	extra_defines: []string = nil,
+) -> (kept: bool, key: blake3.Hash, key_ok: bool, reason: string) {
+	key, key_ok = formula_module_stamp_key(cache, desc, release, with_debug, extra_defines)
+	if !key_ok {
+		return false, {}, false, "an input cannot be read"
+	}
+	required := formula_module_required_outputs(desc.name, with_debug)
+	mod_path := foundation.module_path(desc.name)
+	ok_kept, mod_hash, has_mod_hash, why := formula_module_stamp_verify_outputs(
+		formula_module_stamp_path(desc.name),
+		key,
+		required,
+		mod_path,
+	)
+	if !ok_kept {
+		return false, key, true, why
+	}
+	if has_mod_hash {
+		formula_stamp_cache_record_module_hash(cache, desc.name, mod_hash)
+	}
+	return true, key, true, ""
+}
+
 // Scalar summary returned by one parallel Formula module install so worker
 // threads never pass temporary-allocated byte slices across threads.
 Formula_Install_Summary :: struct {
@@ -2347,6 +3091,7 @@ Formula_Install_Summary :: struct {
 	rebases:      u32,
 	compile_time: time.Duration,
 	ok:           bool,
+	kept:         bool,
 }
 
 @(private = "file")
@@ -2423,12 +3168,63 @@ formula_module_install_core :: proc(
 	return built, summary, true
 }
 
+// formula_module_install_cached checks the incremental `.formula_build_stamp`
+// for `desc` using `stamp_cache`. When `!build_whole` and the stamp + outputs
+// match, skips compilation and sets `summary.kept = true`. Otherwise compiles
+// and installs `desc` and writes a fresh `.formula_build_stamp`.
+formula_module_install_cached :: proc(
+	toolchain: Formula_Toolchain,
+	stamp_cache: ^Formula_Stamp_Cache,
+	desc: foundation.Module_Description,
+	release := true,
+	verbose := false,
+) -> (summary: Formula_Install_Summary, ok: bool) {
+	key: blake3.Hash
+	key_ok := false
+	if stamp_cache != nil {
+		if !build_whole {
+			kept, computed_key, ok_k, _ := formula_module_stamp_is_kept(stamp_cache, desc, release, debug_information)
+			key = computed_key
+			key_ok = ok_k
+			if kept {
+				return Formula_Install_Summary{ok = true, kept = true}, true
+			}
+		} else {
+			key, key_ok = formula_module_stamp_key(stamp_cache, desc, release, debug_information)
+		}
+	}
+	_, built_summary, built_ok := formula_module_install_core(toolchain, desc, release)
+	if !built_ok {
+		return {}, false
+	}
+	if key_ok {
+		required := formula_module_required_outputs(desc.name, debug_information)
+		if mod_hash, wrote := formula_build_stamp_write(formula_module_stamp_path(desc.name), key, required); wrote {
+			formula_stamp_cache_record_module_hash(stamp_cache, desc.name, mod_hash)
+		}
+	} else {
+		_ = os.remove(formula_module_stamp_path(desc.name))
+	}
+	if verbose {
+		formula_module_install_log(desc.name, built_summary)
+	}
+	return built_summary, true
+}
+
 // formula_module_install compiles `desc` with Formula, writes `<name>.module`
 // and `<name>.debug` into `foundation.module_build_folder`, clears any stale
 // Odin incremental build records (so a later default build rebuilds with Odin),
-// and logs compile time and binary size comparison.
+// writes `.formula_build_stamp`, and logs compile time and binary size comparison.
 formula_module_install :: proc(toolchain: Formula_Toolchain, desc: foundation.Module_Description, release := true) -> (result: Formula_Module_Result, ok: bool) {
+	stamp_cache := formula_stamp_cache_init(toolchain, build_inputs.table, build_inputs.tool_identity)
+	defer formula_stamp_cache_destroy(&stamp_cache)
+	key, key_ok := formula_module_stamp_key(&stamp_cache, desc, release, debug_information)
 	built, summary := formula_module_install_core(toolchain, desc, release) or_return
+	if key_ok {
+		_, _ = formula_build_stamp_write(formula_module_stamp_path(desc.name), key, formula_module_required_outputs(desc.name, debug_information))
+	} else {
+		_ = os.remove(formula_module_stamp_path(desc.name))
+	}
 	formula_module_install_log(desc.name, summary)
 	return built, true
 }

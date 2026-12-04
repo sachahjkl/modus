@@ -1,4 +1,4 @@
-package locks
+module locks
 
 import "base:intrinsics"
 import op "modus:contract/operation"

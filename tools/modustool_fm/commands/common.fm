@@ -24,6 +24,7 @@ EXIT_USAGE   :: 2
 // Linux x86-64 syscalls not yet wrapped in `formula:os` / `formula:linux`.
 SYS_GETCWD           :: uintptr(79)
 SYS_RMDIR            :: uintptr(84)
+SYS_SYMLINK          :: uintptr(88)
 SYS_SCHED_GETAFFINITY :: uintptr(204)
 
 // Parsed CLI command selector.
@@ -206,6 +207,19 @@ make_directory_all :: proc(arena: ^memory.Arena, dir_path: string) -> bool {
 		}
 	}
 	return os.is_directory(dir_path)
+}
+
+// Creates a symbolic link at `link_path` pointing to `target` via Linux `SYS_SYMLINK`.
+make_symlink :: proc(target: string, link_path: string) -> bool {
+	if len(target) == 0 || len(link_path) == 0 || len(target) >= 1024 || len(link_path) >= 1024 do return false
+	_ = os.remove_file(link_path)
+	c_target: [1024]u8
+	c_link: [1024]u8
+	for i in 0 ..< len(target) do c_target[i] = target[i]
+	c_target[len(target)] = 0
+	for i in 0 ..< len(link_path) do c_link[i] = link_path[i]
+	c_link[len(link_path)] = 0
+	return i64(intrinsics.syscall(SYS_SYMLINK, uintptr(&c_target[0]), uintptr(&c_link[0]))) == 0
 }
 
 // Removes an empty directory via Linux `SYS_RMDIR`.

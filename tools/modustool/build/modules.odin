@@ -1268,7 +1268,8 @@ Build_Command_Options :: struct {
 	host_processes:       int,    // 0: default (processor count).
 }
 
-BUILD_COMMAND_USAGE :: "build [whole] [--fast] [--formula-all] [--formula-boot] [--formula-kernel] [--formula-modules[=<list>]] [--cache <dir>] [volume_name] [host_processes]"
+BUILD_CLEAN_FLAG :: "--clean"
+BUILD_COMMAND_USAGE :: "build [whole|--clean] [--fast] [--formula-all] [--formula-boot] [--formula-kernel] [--formula-modules[=<list>]] [--cache <dir>] [volume_name] [host_processes]"
 
 // build_arguments_parse parses the arguments of `modustool build`. It refuses
 // duplicate options, unknown flags, non-positive process counts, unknown
@@ -1281,9 +1282,9 @@ build_arguments_parse :: proc(args: []string) -> (options: Build_Command_Options
 	for index := 0; index < len(args); index += 1 {
 		argument := args[index]
 		switch {
-		case argument == "whole":
+		case argument == "whole" || argument == BUILD_CLEAN_FLAG:
 			if options.whole {
-				return {}, "build: `whole` is written two times; the form: `" + BUILD_COMMAND_USAGE + "`"
+				return {}, fmt.tprintf("build: `%s` is written two times; the form: `%s`", argument, BUILD_COMMAND_USAGE)
 			}
 			options.whole = true
 		case argument == BUILD_FAST_FLAG:

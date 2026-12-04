@@ -16,7 +16,7 @@
 // a reader sees**: no window; one line of the log for each output, then
 // "bootstrap_chain: each stage gave the bytes of the host", or a line
 // "bootstrap_chain: WRONG: ...". It stops itself with Done, or Failed.
-package bootstrap_chain
+module bootstrap_chain
 
 import "modus:contract/blake3"
 import "modus:contract/call_outcome"

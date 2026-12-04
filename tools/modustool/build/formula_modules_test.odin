@@ -1,8 +1,10 @@
 package build
 
+import "modus:contract/blake3"
 import "modus:contract/call_outcome"
 import "modus:contract/errors"
 import module "modus:contract/module"
+import "core:fmt"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -459,4 +461,223 @@ formula_modules_collect_mixes_native_fm_and_odin_imports :: proc(t: ^testing.T) 
 	}
 	testing.expect(t, has_math_fm, "collected native src/modules/libraries/math/math.fm")
 	testing.expect(t, has_contract_odin, "transitively collected still-.odin call_outcome contract")
+}
+
+// Incremental BLAKE3 Formula build stamps:
+//   (a) second check with identical inputs and intact outputs is a cache hit,
+//   (b) editing a source byte, `module.lex`, an imported library byte, or
+//       corrupting/deleting an output causes an immediate cache miss,
+//   (c) changing `defines`, `release`, or `with_debug` invalidates the stamp,
+//   (d) `--clean` parses as a whole build and refuses duplicates.
+@(test)
+formula_module_incremental_stamp_hit_and_invalidations :: proc(t: ^testing.T) {
+	// `--clean` CLI parsing and duplicate refusals.
+	clean_opts, clean_err := build_arguments_parse([]string{BUILD_CLEAN_FLAG})
+	testing.expect_value(t, clean_err, "")
+	testing.expect(t, clean_opts.whole, "`--clean` enables whole rebuild")
+	_, dup_clean := build_arguments_parse([]string{BUILD_CLEAN_FLAG, BUILD_CLEAN_FLAG})
+	testing.expect(t, dup_clean != "", "duplicate `--clean` is refused")
+	_, mixed_clean := build_arguments_parse([]string{"whole", BUILD_CLEAN_FLAG})
+	testing.expect(t, mixed_clean != "", "`whole` combined with `--clean` is refused")
+
+	// Stamp parser refuses empty, wrong header, missing key, or truncated hash.
+	zero_hex := hash_as_hexadecimal(blake3.hash(nil))
+	bad_stamps := []string{
+		"",
+		fmt.tprintf("wrong header\nkey %s\noutput %s a\n", zero_hex, zero_hex),
+		FORMULA_BUILD_STAMP_FIRST_LINE + "\n",
+		fmt.tprintf("%s\nkey deadbeef\noutput %s a\n", FORMULA_BUILD_STAMP_FIRST_LINE, zero_hex),
+		fmt.tprintf("%s\nkey %s\nunknown field\n", FORMULA_BUILD_STAMP_FIRST_LINE, zero_hex),
+	}
+	for bad in bad_stamps {
+		_, parsed := formula_build_stamp_parse(bad)
+		testing.expect(t, !parsed, "damaged formula build stamp is refused")
+	}
+
+	root, tmp_err := os.make_directory_temp("", "modus_fm_stamp_*", context.temp_allocator)
+	testing.expect_value(t, tmp_err, nil)
+	if tmp_err != nil {
+		return
+	}
+	defer _ = os.remove_all(root)
+
+	lib_dir := fmt.tprintf("%s/lib", root)
+	mod_dir := fmt.tprintf("%s/mod", root)
+	out_dir := fmt.tprintf("%s/out", root)
+	testing.expect_value(t, os.make_directory_all(lib_dir), nil)
+	testing.expect_value(t, os.make_directory_all(mod_dir), nil)
+	testing.expect_value(t, os.make_directory_all(out_dir), nil)
+
+	lib_file := fmt.tprintf("%s/helper.fm", lib_dir)
+	mod_file := fmt.tprintf("%s/main.fm", mod_dir)
+	lex_file := fmt.tprintf("%s/module.lex", mod_dir)
+	testing.expect_value(t, os.write_entire_file(lib_file, "module helper\nVALUE :: 41\n"), nil)
+	testing.expect_value(t, os.write_entire_file(mod_file, "module sample\nimport \"../lib\"\nanswer :: proc() -> int { return lib.VALUE + 1 }\n"), nil)
+	testing.expect_value(t, os.write_entire_file(lex_file, "{ name = \"sample\", about = \"Sample\", form = .Callable }\n"), nil)
+
+	mod_out := fmt.tprintf("%s/sample.module", out_dir)
+	dbg_out := fmt.tprintf("%s/sample.debug", out_dir)
+	rf_out := fmt.tprintf("%s/reached_facts.list", out_dir)
+	stamp_path := fmt.tprintf("%s/%s", out_dir, FORMULA_BUILD_STAMP_FILE_NAME)
+	testing.expect_value(t, os.write_entire_file(mod_out, "FAKE_MODULE_BYTES"), nil)
+	testing.expect_value(t, os.write_entire_file(dbg_out, "FAKE_DEBUG_BYTES"), nil)
+	testing.expect_value(t, os.write_entire_file(rf_out, ""), nil)
+	required := []string{mod_out, dbg_out, rf_out}
+
+	make_cache :: proc(root_dir: string) -> Formula_Stamp_Cache {
+		tbl := new(Input_File_Table)
+		tbl.root = strings.clone(root_dir)
+		cache := Formula_Stamp_Cache{
+			table               = tbl,
+			owns_table          = true,
+			tool_identity       = blake3.hash(transmute([]u8)string("tool-v1")),
+			folder_scans        = make(map[string]Formula_Folder_Scan),
+			built_module_hashes = make(map[string]blake3.Hash),
+			toolchain_id = Formula_Toolchain_Identity{
+				compiler_path    = strings.clone("/bin/formula"),
+				compiler_version = strings.clone("formula 0.3.0"),
+				compiler_hash    = blake3.hash(transmute([]u8)string("compiler-bin-v1")),
+				library_hash     = blake3.hash(transmute([]u8)string("formula-lib-v1")),
+				valid            = true,
+			},
+		}
+		return cache
+	}
+
+	desc := foundation.Module_Description{
+		name   = "sample",
+		source = mod_dir,
+		about  = "Sample",
+		form   = .Callable,
+		target = .Freestanding,
+	}
+
+	// (a) Initial stamp write -> immediate second check is a cache hit.
+	cache1 := make_cache(root)
+	key1, ok1 := formula_module_stamp_key(&cache1, desc, release = true, with_debug = true)
+	formula_stamp_cache_destroy(&cache1)
+	testing.expect(t, ok1, "initial formula stamp key computes cleanly")
+	_, wrote := formula_build_stamp_write(stamp_path, key1, required)
+	testing.expect(t, wrote, "formula build stamp writes cleanly")
+
+	cache2 := make_cache(root)
+	key2, ok2 := formula_module_stamp_key(&cache2, desc, release = true, with_debug = true)
+	formula_stamp_cache_destroy(&cache2)
+	testing.expect(t, ok2 && key2 == key1, "unchanged inputs yield identical BLAKE3 stamp key")
+	hit, _, _, why := formula_module_stamp_verify_outputs(stamp_path, key2, required, mod_out)
+	testing.expectf(t, hit, "second check is a cache hit (reason=%s)", why)
+
+	// (b1) Editing 1 byte in module source causes a cache miss.
+	testing.expect_value(t, os.write_entire_file(mod_file, "module sample\nimport \"../lib\"\nanswer :: proc() -> int { return lib.VALUE + 2 }\n"), nil)
+	cache3 := make_cache(root)
+	key_src_edit, ok3 := formula_module_stamp_key(&cache3, desc, release = true, with_debug = true)
+	formula_stamp_cache_destroy(&cache3)
+	testing.expect(t, ok3 && key_src_edit != key1, "editing a module source byte changes stamp key")
+	hit_src, _, _, _ := formula_module_stamp_verify_outputs(stamp_path, key_src_edit, required, mod_out)
+	testing.expect(t, !hit_src, "source byte edit causes a cache miss")
+	// Restore module source.
+	testing.expect_value(t, os.write_entire_file(mod_file, "module sample\nimport \"../lib\"\nanswer :: proc() -> int { return lib.VALUE + 1 }\n"), nil)
+
+	// (b2) Editing 1 byte in a transitively imported library file causes a cache miss.
+	testing.expect_value(t, os.write_entire_file(lib_file, "module helper\nVALUE :: 42\n"), nil)
+	cache4 := make_cache(root)
+	key_lib_edit, ok4 := formula_module_stamp_key(&cache4, desc, release = true, with_debug = true)
+	formula_stamp_cache_destroy(&cache4)
+	testing.expect(t, ok4 && key_lib_edit != key1, "editing an imported library byte changes stamp key")
+	hit_lib, _, _, _ := formula_module_stamp_verify_outputs(stamp_path, key_lib_edit, required, mod_out)
+	testing.expect(t, !hit_lib, "imported library byte edit causes a cache miss")
+	// Restore library source.
+	testing.expect_value(t, os.write_entire_file(lib_file, "module helper\nVALUE :: 41\n"), nil)
+
+	// (b3) Editing module.lex invalidates the stamp.
+	testing.expect_value(t, os.write_entire_file(lex_file, "{ name = \"sample\", about = \"Sample v2\", form = .Callable }\n"), nil)
+	cache5 := make_cache(root)
+	key_lex_edit, ok5 := formula_module_stamp_key(&cache5, desc, release = true, with_debug = true)
+	formula_stamp_cache_destroy(&cache5)
+	testing.expect(t, ok5 && key_lex_edit != key1, "editing module.lex changes stamp key")
+	testing.expect_value(t, os.write_entire_file(lex_file, "{ name = \"sample\", about = \"Sample\", form = .Callable }\n"), nil)
+
+	// (c) Changing defines or release flag invalidates the stamp.
+	cache6 := make_cache(root)
+	key_debug_mode, ok6 := formula_module_stamp_key(&cache6, desc, release = false, with_debug = true)
+	desc_defined := desc
+	desc_defined.defines = {"EXTRA_FLAG=true"}
+	key_defined, ok7 := formula_module_stamp_key(&cache6, desc_defined, release = true, with_debug = true)
+	key_no_dbg, ok8 := formula_module_stamp_key(&cache6, desc, release = true, with_debug = false)
+	formula_stamp_cache_destroy(&cache6)
+	testing.expect(t, ok6 && key_debug_mode != key1, "switching release -> debug changes stamp key")
+	testing.expect(t, ok7 && key_defined != key1, "adding a define changes stamp key")
+	testing.expect(t, ok8 && key_no_dbg != key1, "switching debug_information flag changes stamp key")
+
+	// (d) Corrupting or deleting an output file causes an immediate cache miss.
+	testing.expect_value(t, os.write_entire_file(dbg_out, "CORRUPTED_DEBUG"), nil)
+	hit_corrupt, _, _, _ := formula_module_stamp_verify_outputs(stamp_path, key1, required, mod_out)
+	testing.expect(t, !hit_corrupt, "mutating .debug output invalidates stamp")
+	testing.expect_value(t, os.remove(dbg_out), nil)
+	hit_missing, _, _, _ := formula_module_stamp_verify_outputs(stamp_path, key1, required, mod_out)
+	testing.expect(t, !hit_missing, "deleting .debug output invalidates stamp")
+}
+
+// End-to-end Formula toolchain test: verifies `formula_toolchain_identity_compute`
+// and real module stamp consistency on `calendar` when `FORMULA_BIN` or
+// `FORMULA_SOURCE` is available.
+@(test)
+formula_module_real_toolchain_stamp_cache_when_present :: proc(t: ^testing.T) {
+	if os.get_env(FORMULA_SOURCE_ENV, context.temp_allocator) == "" && os.get_env(FORMULA_BIN_ENV, context.temp_allocator) == "" {
+		return
+	}
+	tc, problem := formula_toolchain_find()
+	testing.expect_value(t, problem, "")
+	if problem != "" {
+		return
+	}
+	cal_desc, found := formula_module_description_find("calendar")
+	testing.expect(t, found, "calendar module exists")
+	if !found {
+		return
+	}
+	cache := formula_stamp_cache_init(tc)
+	defer formula_stamp_cache_destroy(&cache)
+	testing.expect(t, cache.toolchain_id.valid, "formula toolchain identity computes cleanly")
+	testing.expect(t, strings.contains(cache.toolchain_id.compiler_version, "formula"), "formula --version captured")
+
+	key_rel, ok_rel := formula_module_stamp_key(&cache, cal_desc, release = true, with_debug = true)
+	key_rel2, ok_rel2 := formula_module_stamp_key(&cache, cal_desc, release = true, with_debug = true)
+	key_dbg, ok_dbg := formula_module_stamp_key(&cache, cal_desc, release = false, with_debug = true)
+	key_def, ok_def := formula_module_stamp_key(&cache, cal_desc, release = true, with_debug = true, extra_defines = {"TEST_CACHE_FLAG=1"})
+	testing.expect(t, ok_rel && ok_rel2 && key_rel == key_rel2, "real calendar stamp key is deterministic")
+	testing.expect(t, ok_dbg && key_dbg != key_rel, "real calendar stamp key changes with release flag")
+	testing.expect(t, ok_def && key_def != key_rel, "real calendar stamp key changes with extra define")
+
+	// Compile calendar once, write outputs + stamp into an isolated temp dir,
+	// verify second check is a cache hit and flag change is a cache miss.
+	res, built_ok := formula_module_build_to_bytes(tc, cal_desc, nil, release = true, allocator = context.temp_allocator)
+	testing.expect(t, built_ok, "calendar compiles with Formula")
+	if !built_ok {
+		return
+	}
+	tmp_dir, tmp_err := os.make_directory_temp("", "modus_fm_real_stamp_*", context.temp_allocator)
+	testing.expect_value(t, tmp_err, nil)
+	if tmp_err != nil {
+		return
+	}
+	defer _ = os.remove_all(tmp_dir)
+
+	mod_path := fmt.tprintf("%s/calendar.module", tmp_dir)
+	dbg_path := fmt.tprintf("%s/calendar.debug", tmp_dir)
+	rf_path := fmt.tprintf("%s/reached_facts.list", tmp_dir)
+	stamp_path := fmt.tprintf("%s/%s", tmp_dir, FORMULA_BUILD_STAMP_FILE_NAME)
+	testing.expect_value(t, os.write_entire_file(mod_path, res.module_bytes), nil)
+	testing.expect_value(t, os.write_entire_file(dbg_path, "dbg"), nil)
+	testing.expect_value(t, os.write_entire_file(rf_path, ""), nil)
+	required := []string{mod_path, dbg_path, rf_path}
+	_, wrote := formula_build_stamp_write(stamp_path, key_rel, required)
+	testing.expect(t, wrote, "real calendar stamp writes cleanly")
+
+	hit, _, _, why := formula_module_stamp_verify_outputs(stamp_path, key_rel2, required, mod_path)
+	testing.expectf(t, hit, "second check on real calendar is a cache hit (reason=%s)", why)
+	miss_dbg, _, _, _ := formula_module_stamp_verify_outputs(stamp_path, key_dbg, required, mod_path)
+	testing.expect(t, !miss_dbg, "release->debug change misses real calendar stamp")
+	miss_def, _, _, _ := formula_module_stamp_verify_outputs(stamp_path, key_def, required, mod_path)
+	testing.expect(t, !miss_def, "define change misses real calendar stamp")
 }

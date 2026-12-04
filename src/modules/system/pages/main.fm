@@ -34,7 +34,7 @@
 // **What it does not prove**: it reads the tables of one process, its own.
 // It shows the state at one moment, every 500 ms; it does not watch each
 // change of a mapping.
-package pages
+module pages
 
 import info "modus:contract/boot_info"
 import op "modus:contract/operation"

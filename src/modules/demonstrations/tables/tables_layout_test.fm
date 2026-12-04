@@ -1,0 +1,129 @@
+// Pure-Formula layout test suite for `tables`.
+module tables
+
+import "modus:contract/scale_factor"
+import "modus:graphics"
+import "modus:interface"
+import "modus:layout"
+
+@(private = "file")
+tables_test_tree: layout.Box_Tree
+
+@(private = "file")
+area_inside :: proc(inner, outer: interface.Area) -> bool {
+	return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height
+}
+
+@(private = "file")
+areas_apart :: proc(first, second: interface.Area) -> bool {
+	return first.x + first.width <= second.x || second.x + second.width <= first.x || first.y + first.height <= second.y || second.y + second.height <= first.y
+}
+
+@(private = "file")
+tables_layout_refuses_bad_inputs :: proc() -> int {
+	places, ok := tables_layout(nil, WIDTH, HEIGHT, 240, 220)
+	if ok || places != {} do return 1
+	bad_cases := [11][4]int{
+		{0, HEIGHT, 240, 220},
+		{WIDTH, 0, 240, 220},
+		{-1, HEIGHT, 240, 220},
+		{WIDTH, -1, 240, 220},
+		{WIDTH, HEIGHT, -1, 220},
+		{WIDTH, HEIGHT, 240, -1},
+		{layout.LENGTH_LIMIT + 1, HEIGHT, 240, 220},
+		{WIDTH, layout.LENGTH_LIMIT + 1, 240, 220},
+		{WIDTH, HEIGHT, layout.LENGTH_LIMIT + 1, 220},
+		{WIDTH, HEIGHT, 240, layout.LENGTH_LIMIT + 1},
+		{max(int), HEIGHT, 240, 220},
+	}
+	for c in bad_cases {
+		places, ok = tables_layout(&tables_test_tree, c[0], c[1], c[2], c[3])
+		if ok || places != {} do return 2
+	}
+	return 0
+}
+
+@(private = "file")
+tables_layout_nominal_and_edge_sizes :: proc() -> int {
+	nominal, ok := tables_layout(&tables_test_tree, WIDTH, HEIGHT, 248, 228)
+	if !ok do return 10
+	if nominal.cases_card != (interface.Area{16, 16, WIDTH - 32, 248}) do return 11
+	if nominal.hostile_card != (interface.Area{16, 280, WIDTH - 32, 228}) do return 12
+	if nominal.measures_card != (interface.Area{16, HEIGHT - 16 - MEASURES_HEIGHT, WIDTH - 32, MEASURES_HEIGHT}) do return 13
+
+	for size in ([3][2]int{{WIDTH, HEIGHT}, {1280, 800}, {layout.LENGTH_LIMIT, layout.LENGTH_LIMIT}}) {
+		window := interface.Area{0, 0, size[0], size[1]}
+		for heights in ([4][2]int{{0, 0}, {CARD_HEAD + LINE, CARD_HEAD}, {248, 228}, {248, 400}}) {
+			places, size_ok := tables_layout(&tables_test_tree, size[0], size[1], heights[0], heights[1])
+			if !size_ok do return 14
+			cards := [3]interface.Area{places.cases_card, places.hostile_card, places.measures_card}
+			for card, i in cards {
+				if !area_inside(card, window) do return 15
+				for other in cards[i + 1:] {
+					if !areas_apart(card, other) do return 16
+				}
+			}
+			for col, i in places.cases_columns {
+				col_area := interface.Area{int(col.x), places.cases_content.y, int(col.width), places.cases_content.height}
+				if col.width <= 0 || !area_inside(col_area, places.cases_content) do return 17
+				for next in places.cases_columns[i + 1:] {
+					if col.x + col.width > next.x do return 18
+				}
+			}
+			for col, i in places.hostile_columns {
+				col_area := interface.Area{int(col.x), places.hostile_content.y, int(col.width), places.hostile_content.height}
+				if col.width <= 0 || !area_inside(col_area, places.hostile_content) do return 19
+				for next in places.hostile_columns[i + 1:] {
+					if col.x + col.width > next.x do return 20
+				}
+			}
+			for col, i in places.measures_columns {
+				col_area := interface.Area{int(col.x), places.measures_content.y, int(col.width), places.measures_content.height}
+				if col.width <= 0 || !area_inside(col_area, places.measures_content) do return 21
+				for next in places.measures_columns[i + 1:] {
+					if col.x + col.width > next.x do return 22
+				}
+			}
+		}
+	}
+
+	for size in ([3][2]int{{1, 1}, {16, 16}, {320, 240}}) {
+		places, edge_ok := tables_layout(&tables_test_tree, size[0], size[1], 100, 100)
+		if !edge_ok do return 23
+		cards := [3]interface.Area{places.cases_card, places.hostile_card, places.measures_card}
+		for card, i in cards {
+			for other in cards[i + 1:] {
+				if !areas_apart(card, other) do return 24
+			}
+		}
+		for col, i in places.cases_columns {
+			for next in places.cases_columns[i + 1:] {
+				if col.x + col.width > next.x do return 25
+			}
+		}
+		for col, i in places.hostile_columns {
+			for next in places.hostile_columns[i + 1:] {
+				if col.x + col.width > next.x do return 26
+			}
+		}
+		for col, i in places.measures_columns {
+			for next in places.measures_columns[i + 1:] {
+				if col.x + col.width > next.x do return 27
+			}
+		}
+	}
+
+	for scale in scale_factor.Scale {
+		sw := scale_factor.screen_pixel_of_logical_pixel(i32(WIDTH), scale)
+		sh := scale_factor.screen_pixel_of_logical_pixel(i32(HEIGHT), scale)
+		if sw < i64(WIDTH) || sh < i64(HEIGHT) do return 28
+	}
+	_ = graphics.MARGIN
+	return 0
+}
+
+run_layout_tests :: proc() -> int {
+	if rc := tables_layout_refuses_bad_inputs(); rc != 0 do return rc
+	if rc := tables_layout_nominal_and_edge_sizes(); rc != 0 do return rc
+	return 0
+}

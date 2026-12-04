@@ -1,4 +1,4 @@
-package pages
+module pages
 
 import "modus:contract/value_kinds"
 

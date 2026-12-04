@@ -1,0 +1,94 @@
+// Pure-Formula layout test suite for `processors`.
+module processors
+
+import "modus:contract/scale_factor"
+import "modus:graphics"
+import "modus:interface"
+import "modus:layout"
+
+@(private = "file")
+processors_test_tree: layout.Box_Tree
+
+@(private = "file")
+area_inside :: proc(inner, outer: interface.Area) -> bool {
+	return inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height
+}
+
+@(private = "file")
+areas_apart :: proc(first, second: interface.Area) -> bool {
+	return first.x + first.width <= second.x || second.x + second.width <= first.x || first.y + first.height <= second.y || second.y + second.height <= first.y
+}
+
+@(private = "file")
+processors_layout_refuses_bad_sizes :: proc() -> int {
+	tokens, _ := layout.tokens_for(.Dark, .Standard)
+	bad_sizes := [6][2]int{
+		{0, HEIGHT},
+		{WIDTH, 0},
+		{-1, HEIGHT},
+		{WIDTH, -1},
+		{layout.LENGTH_LIMIT + 1, HEIGHT},
+		{WIDTH, layout.LENGTH_LIMIT + 1},
+	}
+	for size in bad_sizes {
+		places, ok := processors_window_layout(&processors_test_tree, size[0], size[1], 4, tokens)
+		if ok || places != {} do return 1
+	}
+	return 0
+}
+
+@(private = "file")
+processors_layout_non_overlap :: proc() -> int {
+	for appearance in graphics.Appearance {
+		tokens, tok_ok := layout.tokens_for(appearance, .Standard)
+		if !tok_ok do return 10
+		for size in ([2][2]int{{WIDTH, HEIGHT}, {1024, 576}}) {
+			window := interface.Area{0, 0, size[0], size[1]}
+			for proc_count in ([3]int{1, 4, PROCESSOR_ROWS}) {
+				places, ok := processors_window_layout(&processors_test_tree, size[0], size[1], proc_count, tokens)
+				if !ok do return 11
+				if !area_inside(places.header, window) do return 12
+				if !area_inside(places.picture, window) do return 13
+				if !area_inside(places.panel, window) do return 14
+				if !areas_apart(places.header, places.picture) do return 15
+				if !areas_apart(places.header, places.panel) do return 16
+				if !areas_apart(places.picture, places.panel) do return 17
+				if places.picture.width != PICTURE_WIDTH || places.picture.height != PICTURE_HEIGHT do return 18
+
+				rows: [64]interface.Area
+				row_count := 0
+				rows[row_count] = places.summary; row_count += 1
+				for i in 0 ..< proc_count {
+					rows[row_count] = places.processor_rows[i]; row_count += 1
+				}
+				rows[row_count] = places.times_header; row_count += 1
+				for i in 0 ..< 3 {
+					rows[row_count] = places.time_rows[i]; row_count += 1
+				}
+				rows[row_count] = places.workers_header; row_count += 1
+				for i in 0 ..< WORKER_COUNT {
+					rows[row_count] = places.worker_rows[i]; row_count += 1
+				}
+				rows[row_count] = places.lock_waits; row_count += 1
+				for i in 0 ..< row_count {
+					if proc_count <= 4 && !area_inside(rows[i], places.panel) do return 19
+					for j in i + 1 ..< row_count {
+						if !areas_apart(rows[i], rows[j]) do return 20
+					}
+				}
+			}
+			for scale in scale_factor.Scale {
+				sw := scale_factor.screen_pixel_of_logical_pixel(i32(size[0]), scale)
+				sh := scale_factor.screen_pixel_of_logical_pixel(i32(size[1]), scale)
+				if sw < i64(size[0]) || sh < i64(size[1]) do return 21
+			}
+		}
+	}
+	return 0
+}
+
+run_layout_tests :: proc() -> int {
+	if rc := processors_layout_refuses_bad_sizes(); rc != 0 do return rc
+	if rc := processors_layout_non_overlap(); rc != 0 do return rc
+	return 0
+}

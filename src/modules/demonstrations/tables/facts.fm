@@ -1,4 +1,4 @@
-package tables
+module tables
 
 import "modus:contract/call_outcome"
 import "modus:contract/errors"

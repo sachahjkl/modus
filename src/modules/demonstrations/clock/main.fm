@@ -24,7 +24,7 @@
 // **Its grants**: **Connect** to the compositor only, for the notification
 // at the end of the timer, and **Image**, for the description of the
 // exports of the compositor.
-package clock
+module clock
 
 import "internal:clock/clock_model"
 import "modus:contract/call_outcome"

@@ -10,7 +10,7 @@
 // that a process creates between two rounds sum to under one process
 // weight. This file holds the round, the two exports that the principal
 // calls, the processes of the cases, and the cases with their measure.
-package scheduler
+module scheduler
 
 import "base:intrinsics"
 import "internal:scheduler/share_order"
