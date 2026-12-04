@@ -21,15 +21,15 @@
     lib = inputs.nixpkgs.lib;
 
     # Formula, the low-level compiler for modus modules, kernel, boot program,
-    # and modustool, pinned at v0.4.1. Built from freestanding C11 (`bootstrap/formula.c`
+    # and modustool, pinned at v0.4.2. Built from freestanding C11 (`bootstrap/formula.c`
     # + `bootstrap/system_linux.s`) with zero libc and zero Odin, alongside its
-    # standard library (`share/formula/library`).
-    formulaRelease = "0.4.1";
+    # standard library (`share/formula/library`, including `formula:lexer` and `formula:parser`).
+    formulaRelease = "0.4.2";
     formulaSrc = pkgs.fetchFromGitHub {
       owner = "sachahjkl";
       repo = "formula";
-      rev = "623a50f02aa38092dbc7a3ee3e7a1031163f6e90";
-      hash = "sha256-AEGS8VBs5rsxs99nvBids1g1+dc72pUFjOWjzWN00v4=";
+      rev = "32f2ac35418b35b3c122acac3d2d5a39a1cae2b5";
+      hash = "sha256-iJMPC46w9FGoaFvXgph3B7o4Z4f11KBGWH5swVxRKaw=";
     };
     formula = pkgs.stdenvNoCC.mkDerivation {
       pname = "formula";

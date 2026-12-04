@@ -174,11 +174,27 @@ discover_test_files_walk :: proc(
 		if entry.is_directory {
 			discover_test_files_walk(arena, full, domain, out)
 		} else if strings.has_suffix(entry.name, "_test.fm") {
-			src, rok := read_text_file(arena, full)
 			mode := Test_Mode.Invalid
 			entry_proc := ""
+			read_mark := memory.arena_mark(arena)
+			src, rok := read_text_file(arena, full)
 			if rok {
-				mode, entry_proc = detect_test_entry(src)
+				det_mode, det_proc := detect_test_entry(src)
+				mode = det_mode
+				if len(det_proc) > 0 {
+					tmp_buf: [256]u8
+					n := len(det_proc)
+					if n > len(tmp_buf) do n = len(tmp_buf)
+					for bi in 0 ..< n do tmp_buf[bi] = det_proc[bi]
+					memory.arena_reset(arena, read_mark)
+					if cloned, cok := memory.arena_clone_string(arena, string(tmp_buf[:n])); cok {
+						entry_proc = cloned
+					}
+				} else {
+					memory.arena_reset(arena, read_mark)
+				}
+			} else {
+				memory.arena_reset(arena, read_mark)
 			}
 			_ = collections.array_append(out, Test_Case{
 				file_path  = full,
@@ -434,7 +450,7 @@ run_one_test_worker :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ct
 
 	if tc_case.mode == .Formula_Test {
 		_ = collections.array_append(&cmd, "test")
-		_ = collections.array_append(&cmd, tc_case.dir_path)
+		_ = collections.array_append(&cmd, tc_case.file_path)
 	} else {
 		_ = collections.array_append(&cmd, "--collection")
 		_ = collections.array_append(&cmd, "modus=" + WORK_SRC_VIEW + "/library/modus")
