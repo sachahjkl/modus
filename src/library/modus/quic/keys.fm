@@ -1,5 +1,6 @@
 module quic
 
+import "base:intrinsics"
 import build_target "base:target"
 
 // The keys of packet protection (RFC 9001, section 5): the procedures of the
@@ -431,12 +432,12 @@ when build_target.OS == .Freestanding || build_target.OS == .Modus {
 		erase_secret_bytes :: proc "c" (destination: rawptr, count: int) -> rawptr ---
 	}
 } else {
-	foreign import memory "../../../runtime/memory_for_host_tests.asm"
-	@(default_calling_convention = "c")
-	foreign memory {
-		// The same procedure for a build on the host: the host tests and the modus tool link the assembly
-		// file of the runtime made for them.
-		erase_secret_bytes :: proc(destination: rawptr, count: int) -> rawptr ---
+	// Host test implementation using volatile zeroing without requiring an external NASM archive under `formula run`.
+	erase_secret_bytes :: proc "c" (destination: rawptr, count: int) -> rawptr {
+		if destination != nil && count > 0 {
+			intrinsics.mem_zero_volatile(destination, count)
+		}
+		return destination
 	}
 }
 

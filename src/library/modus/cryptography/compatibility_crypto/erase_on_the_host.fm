@@ -2,13 +2,19 @@
 #+build !modus
 module compatibility_crypto
 
-// The tests on the host link the host form of src/runtime/memory.asm. The path
-// is from this folder; the assembler includes src/runtime/memory.asm from the
-// root of the repository, where the modus tool runs the tests.
-foreign import memory "../../../../runtime/memory_for_host_tests.asm"
+import "base:intrinsics"
 
-@(default_calling_convention = "c")
-foreign memory {
-	erase_secret_bytes :: proc(destination: rawptr, count: int) -> rawptr ---
-	erase_stack_below_the_caller :: proc() ---
+// Host test implementation of secret wiping without requiring an external NASM
+// archive under `formula run`. Uses `mem_zero_volatile` so release builds
+// cannot elide the wipe.
+erase_secret_bytes :: proc "c" (destination: rawptr, count: int) -> rawptr {
+	if destination != nil && count > 0 {
+		intrinsics.mem_zero_volatile(destination, count)
+	}
+	return destination
+}
+
+erase_stack_below_the_caller :: proc "c" () {
+	scratch: [256]u8
+	intrinsics.mem_zero_volatile(&scratch[0], len(scratch))
 }
