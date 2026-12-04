@@ -252,7 +252,7 @@ Do not use: expression, watch expression, selector, accessor.
 
 A debug place is the text that names a place of a debugged process for the debugger service: a procedure, a file and a line, an address or a value path of a global.
 
-`break_at` takes a procedure (`debug_target::add_step`) or a file and a line (`src/modules/tests/debug_target/main.odin:82`); `watch` and `memory` take an address (`0x403010`) or a global (`debug_target::rounds`). The service parses it: the console and the window of the debugger pass the text as it is, and compute no address. The window of the debugger has a field for it, with the buttons break at, watch and memory.
+`break_at` takes a procedure (`debug_target::add_step`) or a file and a line (`src/modules/tests/debug_target/main.fm:82`); `watch` and `memory` take an address (`0x403010`) or a global (`debug_target::rounds`). The service parses it: the console and the window of the debugger pass the text as it is, and compute no address. The window of the debugger has a field for it, with the buttons break at, watch and memory.
 
 It is not a place of the storage service ("Place"), which a connection holds as a number.
 

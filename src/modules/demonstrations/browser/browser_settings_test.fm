@@ -1,0 +1,110 @@
+module browser
+
+import "formula:memory"
+import "formula:strings"
+import "formula:testing"
+import "modus:contract/chosen_values"
+import "modus:contract/plan_values"
+
+// The border of a home at its edges: the empty text, the bound of 160
+// bytes, one past it, a text that is not UTF-8, and addresses that the
+// browser refuses; a text that it takes is kept in its canonical form.
+@(private = "file")
+a_home_is_read_at_its_border :: proc(t: ^testing.T) {
+	scratch_backing: [16384]u8
+	arena := memory.arena_make(scratch_backing[:])
+
+	room: [ADDRESS_CAPACITY + 8]u8
+	_, empty, _ := home_problem_of("", room[:])
+	testing.expect_value(t, empty, Home_Problem.Too_Short)
+	// HOME_BYTES_MOST bytes: "http://h/" and a path of 64 bytes is the
+	// longest path; a long query fills the rest.
+	b := strings.builder_make(&arena)
+	_ = strings.builder_append_string(&b, "http://h/")
+	_ = strings.builder_append_repeated(&b, 'p', 63)
+	_ = strings.builder_append_byte(&b, '?')
+	_ = strings.builder_append_repeated(&b, 'q', HOME_BYTES_MOST - 9 - 63 - 1)
+	at_bound := strings.builder_to_string(&b)
+	testing.expect_value(t, len(at_bound), HOME_BYTES_MOST)
+	canonical, bound_problem, _ := home_problem_of(at_bound, room[:])
+	testing.expect(t, bound_problem == .None && canonical == at_bound)
+
+	b_past := strings.builder_make(&arena)
+	_ = strings.builder_append_string(&b_past, at_bound)
+	_ = strings.builder_append_byte(&b_past, 'q')
+	past := strings.builder_to_string(&b_past)
+	_, past_problem, _ := home_problem_of(past, room[:])
+	testing.expect_value(t, past_problem, Home_Problem.Too_Long)
+
+	for text in ([?]string{"modus://\xff", "http://a/\xc3", "\xed\xa0\x80"}) {
+		_, utf8_problem, _ := home_problem_of(text, room[:])
+		testing.expect(t, utf8_problem == .Not_Utf8, "non-utf8 text must be refused")
+	}
+	Refused :: struct {
+		text:    string,
+		address: Address_Problem,
+	}
+	for item in ([?]Refused{{"ftp://example.org", .Scheme_Unknown}, {"http://", .Host_Empty}, {"   ", .Empty}, {"http://a b", .Host_Byte_Refused}, {"http://a:0/", .Port_Refused}, {"http://a:65536/", .Port_Refused}}) {
+		_, problem, address_problem := home_problem_of(item.text, room[:])
+		testing.expect(t, problem == .Address_Refused && address_problem == item.address, "refused home address problem mismatch")
+	}
+	guide, guide_problem, _ := home_problem_of("  modus://guide  ", room[:])
+	testing.expect(t, guide_problem == .None && guide == "modus://guide")
+	testing.expect(t, home_border("modus://forms") && !home_border("") && !home_border(past))
+}
+
+@(private = "file")
+settings_record_of :: proc(arena: ^memory.Arena, text: string) -> chosen_values.Record {
+	bytes, ok := memory.arena_allocate_bytes(arena, chosen_values.HEADER_SIZE + chosen_values.ENTRY_SIZE + len(text), 8)
+	assert(ok)
+	changes := [1]chosen_values.Change{{name = HOME_NAME, kind = .Choose_Text, text = text}}
+	written, _ := chosen_values.write_record({}, changes[:], bytes)
+	record, _ := chosen_values.read_record(bytes[:written])
+	return record
+}
+
+// The precedence of the home: a lock of the plan hides a choice, a choice
+// hides a default of the plan, and a text that the border refuses holds as
+// no value at each layer.
+@(private = "file")
+the_home_is_read_by_its_layer :: proc(t: ^testing.T) {
+	scratch_backing: [16384]u8
+	arena := memory.arena_make(scratch_backing[:])
+
+	room: [ADDRESS_CAPACITY + 8]u8
+	home, layer := home_of_record({}, {}, room[:])
+	testing.expect(t, home == HOME_DEFAULT && layer == .Contract_Default)
+
+	b_long := strings.builder_make(&arena)
+	_ = strings.builder_append_repeated(&b_long, 'a', HOME_BYTES_MOST + 1)
+	too_long := strings.builder_to_string(&b_long)
+
+	for text in ([?]string{"", "ftp://x", too_long}) {
+		bad := settings_record_of(&arena, text)
+		home, layer = home_of_record(bad, {defaults = bad, locks = bad}, room[:])
+		testing.expect(t, home == HOME_DEFAULT && layer == .Contract_Default, "refused home text must not be taken")
+	}
+	// A word of the name home is no text: it holds as no value.
+	word_bytes: [chosen_values.HEADER_SIZE + chosen_values.ENTRY_SIZE]u8
+	word_changes := [1]chosen_values.Change{{name = HOME_NAME, kind = .Choose, value = 1}}
+	written, _ := chosen_values.write_record({}, word_changes[:], word_bytes[:])
+	word_record, _ := chosen_values.read_record(word_bytes[:written])
+	home, layer = home_of_record(word_record, {}, room[:])
+	testing.expect(t, home == HOME_DEFAULT && layer == .Contract_Default)
+	chosen := settings_record_of(&arena, "http://example.org/start")
+	defaults := settings_record_of(&arena, "modus://forms")
+	locks := settings_record_of(&arena, "modus://properties")
+	home, layer = home_of_record({}, plan_values.Owner_Values{defaults = defaults}, room[:])
+	testing.expect(t, home == "modus://forms" && layer == .Plan_Default)
+	home, layer = home_of_record(chosen, plan_values.Owner_Values{defaults = defaults}, room[:])
+	testing.expect(t, home == "http://example.org/start" && layer == .Chosen)
+	home, layer = home_of_record(chosen, plan_values.Owner_Values{defaults = defaults, locks = locks}, room[:])
+	testing.expect(t, home == "modus://properties" && layer == .Locked)
+}
+
+run_browser_settings_tests :: proc() -> int {
+	t: testing.T
+	a_home_is_read_at_its_border(&t)
+	the_home_is_read_by_its_layer(&t)
+	return t.failed
+}

@@ -22,10 +22,10 @@ LINUX_BUILD_INIT_FOLDER :: foundation.BUILD_FOLDER + "/linux_build_init"
 // does not read.
 LINUX_BUILD_MODULES :: [?]Linux_Guest_Module{.Virtio_Ring, .Virtio, .Virtio_Mmio, .Virtio_Block}
 
-// linux_build_init_compile builds the init: the package for the target
-// freestanding_amd64_sysv as objects, its assembly and the memory
-// procedures of the runtime, linked as a static ELF that starts at _start.
-// It gives the bytes of the ELF, in temporary memory.
+// linux_build_init_compile builds the init with Formula (`formula:elf`
+// `write_object`), its assembly and the memory procedures of the runtime,
+// linked as a static ELF that starts at _start. It gives the bytes of the
+// ELF, in temporary memory.
 linux_build_init_compile :: proc() -> (elf: []u8, ok: bool) {
 	folder := LINUX_BUILD_INIT_FOLDER
 	os.remove_all(folder)
@@ -33,26 +33,52 @@ linux_build_init_compile :: proc() -> (elf: []u8, ok: bool) {
 		fmt.eprintfln("modustool: cannot make %s: %v", folder, error)
 		return nil, false
 	}
-	foundation.run({"odin", "build", LINUX_BUILD_INIT_SOURCE, "-target:freestanding_amd64_sysv", "-no-entry-point", "-build-mode:obj", "-vet", foundation.SOURCE_LIBRARY_FLAG, strings.concatenate({"-out:", folder, "/init.o"}, context.temp_allocator)}) or_return
+	toolchain, tc_problem := formula_toolchain_find()
+	if tc_problem != "" {
+		fmt.eprintfln("modustool: linux_build_init: %s", tc_problem)
+		return nil, false
+	}
+	if !os.is_dir(FORMULA_MODUS_TREE_FOLDER + "/guest/linux_build_init") {
+		formula_boot_prepare(toolchain) or_return
+	}
+	build_file := FORMULA_MODUS_TREE_FOLDER + "/modus_linux_build_init_build.fm"
+	build_source :: `module build
+
+import "base:compiler"
+import "formula:elf"
+
+#run build()
+
+build :: proc() {
+	w := compiler.workspace_create()
+	assert(compiler.workspace_compile(w, "guest/linux_build_init"))
+	assert(elf.write_object(w, "init.o"))
+}
+`
+	if err := os.write_entire_file(build_file, build_source); err != nil {
+		fmt.eprintfln("modustool: cannot write %s: %v", build_file, err)
+		return nil, false
+	}
+	compile_cmd := make([dynamic]string, context.temp_allocator)
+	append(&compile_cmd, toolchain.compiler_path, "--release")
+	if toolchain.library_folder != "" {
+		append(&compile_cmd, "--collection", foundation.join("formula=", toolchain.library_folder))
+	}
+	append(
+		&compile_cmd,
+		"--collection", foundation.join("modus=", FORMULA_MODUS_TREE_FOLDER, "/library/modus"),
+		"--define", "TARGET_OS=Freestanding",
+		"--out", folder,
+		"build", build_file,
+	)
+	foundation.run(compile_cmd[:]) or_return
+	init_object := strings.concatenate({folder, "/init.o"}, context.temp_allocator)
 	calls := strings.concatenate({folder, "/calls.asm.o"}, context.temp_allocator)
 	memory := strings.concatenate({folder, "/memory.asm.o"}, context.temp_allocator)
 	foundation.run({"nasm", "-f", "elf64", "-o", calls, LINUX_BUILD_INIT_SOURCE + "/linux_calls.asm"}) or_return
 	foundation.run({"nasm", "-f", "elf64", "-o", memory, RUNTIME_MEMORY}) or_return
-	entries, list_error := os.read_all_directory_by_path(folder, context.temp_allocator)
-	if list_error != nil {
-		fmt.eprintfln("modustool: cannot list %s: %v", folder, list_error)
-		return nil, false
-	}
 	output := strings.concatenate({folder, "/init"}, context.temp_allocator)
-	command := make([dynamic]string, context.temp_allocator)
-	append(&command, "ld.lld", "-static", "-e", "_start", "-o", output)
-	for entry in entries {
-		if strings.has_prefix(entry.name, "init-") && strings.has_suffix(entry.name, ".o") {
-			append(&command, entry.fullpath)
-		}
-	}
-	append(&command, calls, memory)
-	foundation.run(command[:]) or_return
+	foundation.run({"ld.lld", "-static", "-e", "_start", "-o", output, init_object, calls, memory}) or_return
 	bytes, read_error := os.read_entire_file(output, context.temp_allocator)
 	if read_error != nil || !strings.has_prefix(string(bytes), "\x7fELF") {
 		fmt.eprintfln("modustool: cannot read the init %s, or it is no ELF file", output)

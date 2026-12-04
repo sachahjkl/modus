@@ -45,12 +45,13 @@ Bootstrap_Chibicc_Formula_Report :: struct {
 	diagnostic:              string,
 }
 
-// bootstrap_formula_c_program loads `FORMULA_SOURCE/src/formula.c` and every
-// sibling `.c` and `.h` file into a `C_Program` suitable for `c_stage_compile`.
-// `export_names` holds a single sentinel so Formula's internal C procedures
-// are compiled as standard C functions rather than Modus ABI exports.
+// bootstrap_formula_c_program loads `FORMULA_SOURCE/bootstrap/formula.c` and
+// every sibling `.c` and `.h` file into a `C_Program` suitable for
+// `c_stage_compile`. `export_names` holds a single sentinel so Formula's
+// internal C procedures are compiled as standard C functions rather than Modus
+// ABI exports.
 bootstrap_formula_c_program :: proc(formula_source_dir: string, allocator := context.temp_allocator) -> (program: C_Program, unit: C_Program_File, ok: bool) {
-	src_dir := foundation.join(strings.trim_right(formula_source_dir, "/"), "/src")
+	src_dir := foundation.join(strings.trim_right(formula_source_dir, "/"), "/bootstrap")
 	if !os.is_dir(src_dir) {
 		fmt.eprintfln("modustool: bootstrap_formula: %s is not a directory", src_dir)
 		return {}, {}, false
@@ -116,7 +117,7 @@ bootstrap_chibicc_compile_formula :: proc(
 	report.first_difference_offset = -1
 	program, unit, loaded := bootstrap_formula_c_program(formula_source_dir, context.temp_allocator)
 	if !loaded {
-		report.diagnostic = strings.clone("cannot load FORMULA_SOURCE/src files", allocator)
+		report.diagnostic = strings.clone("cannot load FORMULA_SOURCE/bootstrap files", allocator)
 		return report, false
 	}
 	report.source_files = 1 + len(program.headers)

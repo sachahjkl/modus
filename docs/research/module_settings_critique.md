@@ -97,7 +97,7 @@ B says that a changed description of a setting changes the module hash, and coun
 
 ### 4.3 The five-year examples have no first user
 
-Firewall rules, ICC profiles, keyboard chords and plugin schemas are not in the system. A design for them is speculative. B is right on a narrower point, with evidence of today: the time zone and the language list already do not fit the Enum description, and `settings` serves them with `set_time_zone` and `set_languages` (checked, `src/modules/system/settings/main.odin:522`, `:590`). That evidence is enough to refuse a scalar table.
+Firewall rules, ICC profiles, keyboard chords and plugin schemas are not in the system. A design for them is speculative. B is right on a narrower point, with evidence of today: the time zone and the language list already do not fit the Enum description, and `settings` serves them with `set_time_zone` and `set_languages` (checked, `src/modules/system/settings/main.fm:522`, `:590`). That evidence is enough to refuse a scalar table.
 
 ### 4.4 B binds a role setting to the contract and keeps it in the store of the holder
 

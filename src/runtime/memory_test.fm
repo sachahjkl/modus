@@ -1,0 +1,223 @@
+// The tests of src/runtime/memory.asm on the host, compiled with Formula and
+// linked against memory_for_host_tests.asm (which includes src/runtime/memory.asm
+// with HOST defined so the object exports the long names only).
+module memory
+
+import "base:intrinsics"
+import "formula:memory"
+import "formula:os"
+import "formula:testing"
+
+@(default_calling_convention = "c")
+foreign _ {
+	copy_bytes_without_overlap :: proc(destination, source: rawptr, count: int) -> rawptr ---
+	copy_bytes_with_overlap :: proc(destination, source: rawptr, count: int) -> rawptr ---
+	fill_bytes_with_value :: proc(destination: rawptr, value: i32, count: int) -> rawptr ---
+	erase_secret_bytes :: proc(destination: rawptr, count: int) -> rawptr ---
+	erase_stack_below_the_caller :: proc() ---
+}
+
+@(private = "file")
+AREA :: 4096
+
+// pattern gives a byte that differs at each place and in each area.
+@(private = "file")
+pattern :: proc(area: []u8, seed: int) {
+	for index in 0 ..< len(area) {
+		area[index] = u8((index * 31 + seed * 7 + index / 251) & 0xFF)
+	}
+}
+
+// move_by_bytes is the meaning of memmove: the bytes of the source as they
+// were before the call.
+@(private = "file")
+move_by_bytes :: proc(area: []u8, scratch: []u8, destination, source, count: int) {
+	for i in 0 ..< count {
+		scratch[i] = area[source + i]
+	}
+	for i in 0 ..< count {
+		area[destination + i] = scratch[i]
+	}
+}
+
+@(private = "file")
+copy_each_size_and_alignment :: proc(t: ^testing.T) {
+	source: [AREA]u8
+	result: [AREA]u8
+	expected: [AREA]u8
+	pattern(source[:], 1)
+	for count in 0 ..= 300 {
+		for to in 0 ..< 16 {
+			for from in 0 ..< 16 {
+				pattern(result[:], 2)
+				pattern(expected[:], 2)
+				for i in 0 ..< count {
+					expected[64 + to + i] = source[64 + from + i]
+				}
+				given := copy_bytes_without_overlap(&result[64 + to], &source[64 + from], count)
+				if given != rawptr(&result[64 + to]) || !memory.bytes_equal(result[:], expected[:]) {
+					testing.expect(t, false, "copy mismatch")
+					return
+				}
+			}
+		}
+	}
+}
+
+@(private = "file")
+move_each_size_alignment_and_overlap :: proc(t: ^testing.T) {
+	area: [AREA]u8
+	expected: [AREA]u8
+	scratch: [AREA]u8
+	for count in 0 ..= 300 {
+		// The distances: none, small ones both ways, and the ones near the count.
+		distances := [?]int{0, 1, -1, 2, -2, 3, -3, 7, -7, 8, -8, 15, -15, 16, -16, 17, -17, 31, -31, 63, -63, 64, -64, 65, -65, count / 2, -count / 2, count - 1, -(count - 1), count, -count, count + 1, -(count + 1)}
+		for alignment in 0 ..< 16 {
+			for distance in distances {
+				source := 512 + alignment
+				destination := source + distance
+				pattern(area[:], count + alignment)
+				pattern(expected[:], count + alignment)
+				move_by_bytes(expected[:], scratch[:], destination, source, count)
+				given := copy_bytes_with_overlap(&area[destination], &area[source], count)
+				if given != rawptr(&area[destination]) || !memory.bytes_equal(area[:], expected[:]) {
+					testing.expect(t, false, "move mismatch")
+					return
+				}
+			}
+		}
+	}
+}
+
+@(private = "file")
+fill_each_size_and_alignment :: proc(t: ^testing.T) {
+	area: [AREA]u8
+	expected: [AREA]u8
+	for count in 0 ..= 300 {
+		for to in 0 ..< 16 {
+			for value in ([?]u8{0, 0xA5, 0xFF}) {
+				pattern(area[:], 3)
+				pattern(expected[:], 3)
+				for i in 0 ..< count {
+					expected[64 + to + i] = value
+				}
+				given := fill_bytes_with_value(&area[64 + to], i32(value) | 0x7700, count) // Only the low byte counts.
+				if given != rawptr(&area[64 + to]) || !memory.bytes_equal(area[:], expected[:]) {
+					testing.expect(t, false, "fill mismatch")
+					return
+				}
+			}
+		}
+	}
+}
+
+// The sizes where the form changes (2048, 4096, 1 MiB), and around them.
+@(private = "file")
+large_sizes :: proc(t: ^testing.T) {
+	SIZE :: 4 << 20 // The source in the middle, and the destination one count and 64 bytes away.
+	area, ok1 := os.memory_allocate(SIZE)
+	expected, ok2 := os.memory_allocate(SIZE)
+	scratch, ok3 := os.memory_allocate(2 << 20)
+	testing.expect(t, ok1 && ok2 && ok3, "allocate large buffers")
+	if !ok1 || !ok2 || !ok3 do return
+	defer _ = os.memory_free(area)
+	defer _ = os.memory_free(expected)
+	defer _ = os.memory_free(scratch)
+
+	counts := [?]int{2047, 2048, 2049, 4095, 4096, 4097, 65536 + 5, (1 << 20) - 1, 1 << 20, (1 << 20) + 13}
+	for count in counts {
+		for distance in ([?]int{-4096, -17, -1, 1, 17, 4096, count + 64, -(count + 64)}) {
+			source := SIZE / 2 - count / 2 + 3
+			destination := source + distance
+			pattern(area, count)
+			pattern(expected, count)
+			move_by_bytes(expected, scratch, destination, source, count)
+			_ = copy_bytes_with_overlap(&area[destination], &area[source], count)
+			testing.expect(t, memory.bytes_equal(area, expected), "large move mismatch")
+			if distance == count + 64 || distance == -(count + 64) {
+				pattern(area, count)
+				_ = copy_bytes_without_overlap(&area[destination], &area[source], count)
+				testing.expect(t, memory.bytes_equal(area, expected), "large copy mismatch")
+			}
+		}
+		pattern(area, count)
+		pattern(expected, count)
+		for i in 0 ..< count {
+			expected[5 + i] = 0x3C
+		}
+		_ = fill_bytes_with_value(&area[5], 0x3C, count)
+		testing.expect(t, memory.bytes_equal(area, expected), "large fill mismatch")
+	}
+}
+
+// erase_secret_bytes writes 0 in each byte of the range, and no byte
+// around it.
+@(private = "file")
+erase_each_size :: proc(t: ^testing.T) {
+	area: [300]u8
+	for count in 0 ..< 256 {
+		for i in 0 ..< len(area) {
+			area[i] = 0xA5
+		}
+		result := erase_secret_bytes(&area[16], count)
+		testing.expect(t, result == rawptr(&area[16]))
+		for index in 0 ..< len(area) {
+			wanted: u8 = index >= 16 && index < 16 + count ? 0 : 0xA5
+			if area[index] != wanted {
+				testing.expect(t, false, "erase mismatch")
+				return
+			}
+		}
+	}
+}
+
+// fill_a_frame_with_a_pattern writes a pattern in a local area of 4 KiB and
+// gives its address: after the return, the area is below the stack pointer
+// of the caller, where a secret of a callee stays.
+@(private = "file")
+fill_a_frame_with_a_pattern :: #force_no_inline proc "contextless" () -> uintptr {
+	area: [4096]u8
+	for i in 0 ..< len(area) {
+		area[i] = 0xA5
+	}
+	intrinsics.volatile_store(&area[0], 0xA5)
+	return uintptr(&area[0])
+}
+
+// erase_stack_below_the_caller writes 0 in the frames below the stack
+// pointer of its caller: the frame of a procedure that returned is zero
+// after it. The bytes are read by a loop with no call, so that no frame
+// takes the area again before the count.
+@(private = "file")
+erase_the_stack_below_the_caller :: proc(t: ^testing.T) {
+	address := fill_a_frame_with_a_pattern()
+	pattern_before := 0
+	for index in 0 ..< 4096 {
+		if intrinsics.volatile_load((^u8)(address + uintptr(index))) == 0xA5 {
+			pattern_before += 1
+		}
+	}
+	address = fill_a_frame_with_a_pattern()
+	erase_stack_below_the_caller()
+	nonzero_after := 0
+	for index in 0 ..< 4096 {
+		if intrinsics.volatile_load((^u8)(address + uintptr(index))) != 0 {
+			nonzero_after += 1
+		}
+	}
+	// The pattern was there before (the test proves itself), and no byte
+	// of it is left after the erasure.
+	testing.expect(t, pattern_before > 3000)
+	testing.expect_value(t, nonzero_after, 0)
+}
+
+run_memory_tests :: proc() -> int {
+	t: testing.T
+	copy_each_size_and_alignment(&t)
+	move_each_size_alignment_and_overlap(&t)
+	fill_each_size_and_alignment(&t)
+	large_sizes(&t)
+	erase_each_size(&t)
+	erase_the_stack_below_the_caller(&t)
+	return t.failed
+}

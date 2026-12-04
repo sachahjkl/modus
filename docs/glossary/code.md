@@ -638,7 +638,7 @@ Do not use: symbol table, function table.
 
 The line table is the table of a debug object that gives, for each range of the code of a module, the source file and the line that the code comes from.
 
-The code from the offset of a row up to the next row comes from its line. The rows are sorted by their offset, so a reader finds the line of an instruction with one binary search. A row with the file 0 says that the code after it has no source line. For a return address the reader looks up the byte before it, so the line is that of the call. Example: the machine test checks that the stack of `fault` names the lines 15 and 20 of `src/modules/demonstrations/fault/main.odin`.
+The code from the offset of a row up to the next row comes from its line. The rows are sorted by their offset, so a reader finds the line of an instruction with one binary search. A row with the file 0 says that the code after it has no source line. For a return address the reader looks up the byte before it, so the line is that of the call. Example: the machine test checks that the stack of `fault` names the lines 15 and 20 of `src/modules/demonstrations/fault/main.fm`.
 
 The design: `docs/MODULE_CONTRACT.md`, "The debug object".
 

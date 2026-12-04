@@ -330,7 +330,7 @@ Lines of the machine test, after the console called the module `probe`, which te
 
 A debugger stops a process where its author asks, shows its threads, its registers, its stack and its variables, and runs it one instruction at a time. The debugger of the system is a service, the process `debugger`. Each command of the debugger is an export of that service, and each export gives a table of records: the console, a window and a developer on another machine call the same exports.
 
-The code is `src/modules/system/debugger` (the service), `src/library/internal/debugger/debugging` (the parts with no kernel operation: the path of a value, the walk of the frames, the place of a breakpoint, the location of a variable, the text of a value), `src/library/modus/contract/debug_object` (the reader of the debug objects) and `src/modules/system/console/debugger_commands.odin` (the short names). The kernel part is in `ARCHITECTURE.md`, "The debugger of a process"; the reasons of the form are in "The debugger: the design" below.
+The code is `src/modules/system/debugger` (the service), `src/library/internal/debugger/debugging` (the parts with no kernel operation: the path of a value, the walk of the frames, the place of a breakpoint, the location of a variable, the text of a value), `src/library/modus/contract/debug_object` (the reader of the debug objects) and `src/modules/system/console/debugger_commands.fm` (the short names). The kernel part is in `ARCHITECTURE.md`, "The debugger of a process"; the reasons of the form are in "The debugger: the design" below.
 
 ### The service
 
@@ -398,7 +398,7 @@ Each export gives a table, or a failure with its call outcome and an error recor
 | `locals(thread, frame)` | One row for each parameter and each local variable that is visible at the instruction of the frame: its name, its role, its type, its value or "not readable", its location |
 | `value(thread, frame, path)` | One variable or one global by a path: one row for each field of a record, each element of an array or of a slice, or one row for a value with no part. Each row: the name, the type, the value, the address |
 | `source(thread, frame)` | One row: the line number, the path of the file, and the hash of the file at the build. The system holds no source text |
-| `break_at(place)` | An execute breakpoint at a procedure (`fault::three`) or at a file and a line (`src/modules/demonstrations/fault/main.odin:15`). One row for each breakpoint |
+| `break_at(place)` | An execute breakpoint at a procedure (`fault::three`) or at a file and a line (`src/modules/demonstrations/fault/main.fm:15`). One row for each breakpoint |
 | `watch(place, length)` | A data breakpoint on 1, 2, 4 or 8 bytes that the process writes, at an address or at a global. One row for each breakpoint |
 | `breaks()`, `break_remove(number)` | The breakpoints of the debugger; remove one |
 | `step(thread)` | One instruction. The row of the thread at its new instruction; `pending` 1 when the step did not end before the 60 s hang bound |
@@ -550,7 +550,7 @@ With no process attached, the left pane lists the processes that the window can 
 
 | Button | The debug place | The export |
 |---|---|---|
-| break at (or Enter in the field) | A procedure (`debug_target::add_step`), or a file and a line (`src/modules/tests/debug_target/main.odin:82`) | `break_at` |
+| break at (or Enter in the field) | A procedure (`debug_target::add_step`), or a file and a line (`src/modules/tests/debug_target/main.fm:82`) | `break_at` |
 | watch | An address (`0x403010`) or a global (`debug_target::rounds`). A last word `1`, `2`, `4` or `8` after a space is the bytes of the watch: 8 with none | `watch` |
 | memory | An address or a global: the memory view shows 128 bytes from it | `memory` |
 
@@ -736,7 +736,7 @@ A span that starts with `tools/` is read too: the tool is no source of the syste
 |---|---|
 | `src/modulus/enter.fm`, `src/library/modus/system`, `tools/modustool/main.odin` | A file or a folder: it must exist |
 | `src/modulus/enter.fm:34` | The path before the `:`. A line number is not checked |
-| `src/modules/system/*/main.odin`, `src/modules/system/<name>/main.odin` | A name that is not written out ends the path at the folder before it: `src/modules/system` must exist |
+| `src/modules/system/*/main.fm`, `src/modules/system/<name>/main.fm` | A name that is not written out ends the path at the folder before it: `src/modules/system` must exist |
 | `build/modules/x`, `docs/reference/modules/` | Not a source path: the name of a source folder is inside a longer path |
 | `modustool check`, `kernel`, `"modus:contract/ring"` | Not a source path: the span does not start with the name of a folder and a `/` |
 

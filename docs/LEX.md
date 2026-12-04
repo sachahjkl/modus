@@ -388,7 +388,7 @@ Record outputs (`server.requests`, `server.log`) and record inputs (`server.orde
 
 ### Short forms for frequent stream tasks
 
-Three built-in console commands expand into validated wiring lists (`src/modules/system/console/tables.odin`) with zero special paths in the root service, and `collector` exports chain verification after `connect("collector")`:
+Three built-in console commands expand into validated wiring lists (`src/modules/system/console/tables.fm`) with zero special paths in the root service, and `collector` exports chain verification after `connect("collector")`:
 
 | Short form | Expansion or action | Refused inputs |
 |---|---|---|

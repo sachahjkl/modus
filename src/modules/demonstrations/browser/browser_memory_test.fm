@@ -1,0 +1,84 @@
+module browser
+
+import "formula:os"
+import "formula:testing"
+import "modus:contract/call_outcome"
+import "modus:contract/errors"
+import op "modus:contract/operation"
+import "modus:system"
+import "modus:web"
+
+// The memory of the document for the host tests: arenas over reservations
+// of the heap, whose commits a fake accepts, as an arena of a process grows
+// from its budget.
+
+@(private = "file")
+TEST_RESERVE_PAGES :: 2048 // 8 MiB for each part: the pages built into the browser and the tests.
+
+@(private = "file")
+test_page_change :: proc "contextless" (arena: ^system.Arena, range: op.Page_Range, flags: op.Commit_Flags, error: ^errors.Error_Record) -> call_outcome.Call_Outcome {
+	return .Succeeded
+}
+
+@(private = "file")
+test_arena :: proc() -> system.Arena {
+	// The arenas are globals of the process that outlive each test: their
+	// memory is of the host OS virtual allocator, not of one test's stack.
+	bytes, ok := os.memory_allocate(TEST_RESERVE_PAGES * system.PAGE_SIZE)
+	if !ok {
+		return {}
+	}
+	return system.arena_of_reservation(raw_data(bytes), TEST_RESERVE_PAGES, test_page_change)
+}
+
+// browser_test_memory_make gives the document and the tables of the window
+// their arenas, once.
+@(private)
+browser_test_memory_make :: proc() {
+	if document_tree.grow != nil {
+		return
+	}
+	for &arena in document_arenas {
+		arena = test_arena()
+	}
+	for &arena in table_arenas {
+		arena = test_arena()
+	}
+	web.document_memory_bind(&document_arenas, &document_tree, &sheet, &document_layout)
+}
+
+@(private = "file")
+browser_test_memory_allocator_binds_arenas :: proc(t: ^testing.T) {
+	browser_test_memory_make()
+	testing.expect(t, document_tree.grow != nil, "document_tree.grow bound")
+	testing.expect(t, sheet.grow != nil, "sheet.grow bound")
+	testing.expect(t, document_layout.grow != nil, "document_layout.grow bound")
+	for arena in document_arenas {
+		testing.expect(t, arena.base != nil, "document arena allocated")
+		testing.expect_value(t, arena.reserved_pages, u64(TEST_RESERVE_PAGES))
+	}
+	for arena in table_arenas {
+		testing.expect(t, arena.base != nil, "table arena allocated")
+		testing.expect_value(t, arena.reserved_pages, u64(TEST_RESERVE_PAGES))
+	}
+	first_base := document_arenas[.Nodes].base
+	browser_test_memory_make()
+	testing.expect(t, document_arenas[.Nodes].base == first_base, "browser_test_memory_make is idempotent")
+
+	probe_bytes, ok := os.memory_allocate(2 * system.PAGE_SIZE)
+	testing.expect(t, ok, "probe allocation succeeded")
+	if ok {
+		defer _ = os.memory_free(probe_bytes)
+		probe := system.arena_of_reservation(raw_data(probe_bytes), 2, test_page_change)
+		ptr, status := system.arena_push(&probe, 64, 8)
+		testing.expect_value(t, status, call_outcome.Call_Outcome.Succeeded)
+		testing.expect(t, ptr != nil, "arena_push returned storage")
+		testing.expect_value(t, probe.used_bytes, u64(64))
+	}
+}
+
+run_browser_memory_tests :: proc() -> int {
+	t: testing.T
+	browser_test_memory_allocator_binds_arenas(&t)
+	return t.failed
+}

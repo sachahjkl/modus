@@ -890,7 +890,7 @@ formula_kernel_install :: proc(toolchain: Formula_Toolchain, desc: foundation.Mo
 		return {}, false
 	}
 	if debug_information {
-		formula_module_debug_object_write(desc.name, result.module_bytes, nil) or_return
+		formula_module_debug_object_write(desc.name, desc.source, result.module_bytes, nil) or_return
 	}
 	_ = os.remove(module_compile_record_path(desc.name))
 	_ = os.remove(module_convert_record_path(desc.name))

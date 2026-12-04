@@ -43,4 +43,4 @@ A raw screencast of console commands and 64-character hexadecimal hashes teaches
 
 ## State
 
-Built: `tools/modustool/machine/tutorial_film_compose.odin`, seven-chapter `tutorial_film_scenario.odin`, `db_browser`-focused `tutorial_film_setup.odin`, typed `Lexicon_Build` and `Provenance` record results in `src/modules/system/console/recipes_wiring.odin`, upgraded Lex v3 `src/outside/lexicons/db_browser/lexicon.lex`, and host tests in `tools/modustool/machine/tutorial_film_test.odin`.
+Built: `tools/modustool/machine/tutorial_film_compose.odin`, seven-chapter `tutorial_film_scenario.odin`, `db_browser`-focused `tutorial_film_setup.odin`, typed `Lexicon_Build` and `Provenance` record results in `src/modules/system/console/recipes_wiring.fm`, upgraded Lex v3 `src/outside/lexicons/db_browser/lexicon.lex`, and host tests in `tools/modustool/machine/tutorial_film_test.odin`.

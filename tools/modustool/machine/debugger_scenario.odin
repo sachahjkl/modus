@@ -107,7 +107,7 @@ scenario_debugger := [?]Step {
 TEST_OUTPUT_DEBUGGER_COMMANDS :: foundation.BUILD_FOLDER + "/test_output_debugger_commands.txt"
 
 // The source file of the module debug_target, as its debug object names it.
-DEBUG_TARGET_SOURCE_FILE :: foundation.TEST_MODULE_SOURCES + "debug_target/main.odin"
+DEBUG_TARGET_SOURCE_FILE :: foundation.TEST_MODULE_SOURCES + "debug_target/main.fm"
 
 // The line of the second statement of the procedure add_step of that
 // file, a volatile store. The compiler gives

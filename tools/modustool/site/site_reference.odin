@@ -26,7 +26,7 @@ SITE_ROOT_BUDGETS_FILE :: foundation.SYSTEM_MODULE_SOURCES + "root/budgets.fm"
 SITE_START_GRANT_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/start_grant/start_grant.odin"
 // The reader of the module.lex of each module folder.
 SITE_MODULES_FILE :: foundation.TOOL_SOURCE_FOLDER + "/foundation/module_description_reader.odin"
-SITE_CONSOLE_COMMAND_FILES :: [?]string{foundation.SYSTEM_MODULE_SOURCES + "console/commands.odin", foundation.SYSTEM_MODULE_SOURCES + "console/debugger_commands.odin", foundation.SYSTEM_MODULE_SOURCES + "console/tables.odin", foundation.SYSTEM_MODULE_SOURCES + "console/facts.odin"}
+SITE_CONSOLE_COMMAND_FILES :: [?]string{foundation.SYSTEM_MODULE_SOURCES + "console/commands.fm", foundation.SYSTEM_MODULE_SOURCES + "console/debugger_commands.fm", foundation.SYSTEM_MODULE_SOURCES + "console/tables.fm", foundation.SYSTEM_MODULE_SOURCES + "console/facts.fm"}
 
 // The folder of each page of a generated table: site_page_file gives its file.
 SITE_OPERATIONS_FOLDER :: SITE_REFERENCE_FOLDER + "/operations"

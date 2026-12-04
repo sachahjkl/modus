@@ -85,8 +85,8 @@
     formulaSrc = pkgs.fetchFromGitHub {
       owner = "sachahjkl";
       repo = "formula";
-      rev = "032857b4e401ef3c8d24ed2ab279432de002db46";
-      hash = "sha256-+H9WXLOE/pXAGSUf3w7aNUg6qhXVKef2JC1jXMymugc=";
+      rev = "31fdeedc12cc86fab3969840aead1deac4fb7bbe";
+      hash = "sha256-ezWaPeglPWzPR1iUnyynEHsfzRI6Y17whMvlfnBJYZw=";
     };
     formula = pkgs.stdenvNoCC.mkDerivation {
       pname = "formula";
@@ -99,8 +99,8 @@
       buildPhase = ''
         runHook preBuild
         clang -std=c11 -ffreestanding -fno-builtin -nostdinc -fno-stack-protector \
-          -fno-pic -fno-pie -Wall -Wextra -Werror -O2 -Isrc -c -o formula.o src/formula.c
-        as -o system_linux.o src/system_linux.s
+          -fno-pic -fno-pie -Wall -Wextra -Werror -O2 -Ibootstrap -c -o formula.o bootstrap/formula.c
+        as -o system_linux.o bootstrap/system_linux.s
         ld -static -nostdlib -e _start -o formula formula.o system_linux.o
         runHook postBuild
       '';

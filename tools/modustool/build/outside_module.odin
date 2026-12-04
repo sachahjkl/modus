@@ -202,6 +202,53 @@ outside_module_build :: proc(folder, out: string) -> bool {
 	foundation.module_import_folder = foundation.MODULE_BUILD_FOLDER
 	outside_source_folder = folder
 	debug_information = true
+	if formula_folder_is_native(build.source) {
+		toolchain, tc_problem := formula_toolchain_find()
+		if tc_problem != "" {
+			fmt.eprintfln("modustool: module-build: %s: %s", build.name, tc_problem)
+			return false
+		}
+		if !os.is_dir(FORMULA_MODUS_TREE_FOLDER + "/library/modus") {
+			formula_boot_prepare(toolchain) or_return
+		}
+		// Enforce outside-module source boundary before syncing or compiling.
+		collected := formula_module_sources_collect(build.source) or_return
+		root, root_error := os.get_working_directory(context.temp_allocator)
+		if root_error != nil {
+			fmt.eprintfln("modustool: module-build: cannot read the folder of the system: %v", root_error)
+			return false
+		}
+		library_by_name := foundation.join(root, "/", foundation.SOURCE_FOLDER_PUBLIC)
+		library_by_link := library_by_name
+		if resolved, resolve_error := os.get_absolute_path(foundation.SOURCE_FOLDER_PUBLIC, context.temp_allocator); resolve_error == nil {
+			library_by_link = resolved
+		}
+		for item in collected {
+			path := item.path
+			if !strings.has_prefix(path, "/") {
+				path = foundation.join(root, "/", path)
+			}
+			if !outside_module_source_has_a_place(path, build.source, library_by_link, "", build.target) && !outside_module_source_has_a_place(path, build.source, library_by_name, "", build.target) {
+				fmt.eprintfln("modustool: module-build: %s: the source %s is refused: a source of a module is in the folder of the module (%s) or under it, in the source library %s (%s), or in the libraries of the compiler. Remove the import that names its package", build.name, path, build.source, foundation.SOURCE_LIBRARY_NAME, foundation.SOURCE_FOLDER_PUBLIC)
+				return false
+			}
+		}
+		dest_dir := foundation.join(FORMULA_MODUS_TREE_FOLDER, "/outside/", build.name)
+		foundation.reset_folder(dest_dir) or_return
+		fm_files := foundation.files_with_suffix(build.source, ".fm") or_return
+		for src_path in fm_files {
+			if strings.has_suffix(src_path, "_test.fm") {
+				continue
+			}
+			dst_path := foundation.join(dest_dir, src_path[strings.last_index_byte(src_path, '/'):])
+			foundation.file_copy_as_new(dst_path, src_path) or_return
+		}
+		_, installed := formula_module_install(toolchain, build, release = true)
+		if !installed {
+			return false
+		}
+		return outside_module_report(build)
+	}
 	if !module_compile(build) || !outside_module_sources_hold(build) || !module_convert(build) {
 		return false
 	}
@@ -367,7 +414,8 @@ outside_module_examples_check :: proc() -> bool {
 outside_module_example_build :: proc(tool_path, system_folder: string, example: Outside_Module_Example) -> (folder: string, ok: bool) {
 	folder = foundation.join(THIRD_PARTY_EXAMPLE_FOLDER, "/", example.name)
 	foundation.reset_folder(folder) or_return
-	sources := foundation.files_with_suffix(example.source, ".odin") or_return
+	source_suffix := formula_folder_is_native(example.source) ? ".fm" : ".odin"
+	sources := foundation.files_with_suffix(example.source, source_suffix) or_return
 	assembly := foundation.files_with_suffix(example.source, ".asm") or_return
 	if len(sources) == 0 {
 		fmt.eprintfln("modustool: test failed: %s has no source file", example.source)
@@ -408,7 +456,8 @@ outside_module_example_build :: proc(tool_path, system_folder: string, example: 
 @(private = "file")
 outside_module_example_check :: proc(tool_path, system_folder: string, example: Outside_Module_Example) -> bool {
 	folder := outside_module_example_build(tool_path, system_folder, example) or_return
-	sources := foundation.files_with_suffix(example.source, ".odin") or_return
+	source_suffix := formula_folder_is_native(example.source) ? ".fm" : ".odin"
+	sources := foundation.files_with_suffix(example.source, source_suffix) or_return
 	out := foundation.join(folder, "/", OUTSIDE_MODULE_OUTPUT_FOLDER)
 	built := foundation.read_file(foundation.join(out, "/", example.name, ".module")) or_return
 	if load_error := module.validate(built); load_error != .None {

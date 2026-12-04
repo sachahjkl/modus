@@ -154,7 +154,7 @@ formula_module_eligibility_problem :: proc(desc: foundation.Module_Description) 
 	if desc.form == .Kernel {
 		return fmt.tprintf("module `%s` is a kernel module; Formula module builds do not compile kernel modules yet", desc.name)
 	}
-	if !strings.has_prefix(desc.source, "src/") {
+	if !strings.has_prefix(desc.source, "src/") && (outside_source_folder == "" || desc.source != outside_source_folder) {
 		return fmt.tprintf("module `%s` source `%s` is not under `src/`", desc.name, desc.source)
 	}
 	return ""
@@ -186,10 +186,13 @@ formula_modules_validate :: proc(names: []string) -> string {
 // formula_module_translated_source maps a Modus module source folder
 // (`src/modules/...`) to its path inside `FORMULA_MODUS_TREE_FOLDER`.
 formula_module_translated_source :: proc(desc: foundation.Module_Description) -> (rel_path: string, ok: bool) {
-	if !strings.has_prefix(desc.source, "src/") {
-		return "", false
+	if strings.has_prefix(desc.source, "src/") {
+		return strings.trim_prefix(desc.source, "src/"), true
 	}
-	return strings.trim_prefix(desc.source, "src/"), true
+	if outside_source_folder != "" && desc.source == outside_source_folder {
+		return foundation.join("outside/", desc.name), true
+	}
+	return "", false
 }
 
 // formula_module_folder returns the per-module Formula build directory under
@@ -1509,7 +1512,6 @@ formula_module_procs_parse :: proc(text: string, code_end: u64, allocator := con
 
 // formula_module_code_end finds the end offset of the executable segment in a
 // validated `.module` file.
-@(private = "file")
 formula_module_code_end :: proc(module_file: []u8) -> u64 {
 	code_end: u64 = 0
 	for index in 1 ..< module.count(module_file, .Segments) {
@@ -2345,16 +2347,93 @@ formula_modules_build_parallel :: proc(
 	return out, true
 }
 
+// formula_module_debug_rows_of_source scans non-test source files in
+// `source_folder` for top-level procedure declarations so Formula debug objects
+// carry file paths, 1-based start lines, and BLAKE3 content hashes without DWARF.
+@(private = "file")
+formula_module_debug_rows_of_source :: proc(
+	source_folder: string,
+	procedures: []Debug_Procedure,
+) -> (
+	rows: []Debug_Row,
+	file_hashes: map[string][32]u8,
+) {
+	if source_folder == "" || !os.is_dir(source_folder) {
+		return nil, nil
+	}
+	Proc_Loc :: struct {
+		path: string,
+		line: u32,
+	}
+	locs := make(map[string]Proc_Loc, context.temp_allocator)
+	file_hashes = make(map[string][32]u8, context.temp_allocator)
+
+	use_fm := formula_folder_has_native_sources(source_folder)
+	suffix := use_fm ? ".fm" : ".odin"
+	files, ok := foundation.files_with_suffix(source_folder, suffix)
+	if !ok || len(files) == 0 {
+		return nil, nil
+	}
+	for file_path in files {
+		if strings.has_suffix(file_path, "_test.fm") || strings.has_suffix(file_path, "_test.odin") {
+			continue
+		}
+		content, read_ok := foundation.read_file(file_path)
+		if !read_ok {
+			continue
+		}
+		recorded := file_path
+		if outside_source_folder != "" {
+			if out_path, is_out := outside_source_path(file_path, outside_source_folder); is_out {
+				recorded = out_path
+			}
+		}
+		file_hashes[recorded] = blake3.hash(content)
+		rest := string(content)
+		line_no := u32(0)
+		for line in strings.split_lines_iterator(&rest) {
+			line_no += 1
+			if len(line) == 0 || line[0] == ' ' || line[0] == '\t' || line[0] == '/' {
+				continue
+			}
+			sep := strings.index(line, " :: ")
+			if sep <= 0 {
+				continue
+			}
+			rhs := strings.trim_space(line[sep + 4:])
+			if !strings.contains(rhs, "proc") {
+				continue
+			}
+			pname := strings.trim_space(line[:sep])
+			if len(pname) > 0 && pname not_in locs {
+				locs[strings.clone(pname, context.temp_allocator)] = Proc_Loc{path = recorded, line = line_no}
+			}
+		}
+	}
+	out_rows := make([dynamic]Debug_Row, 0, len(procedures), context.temp_allocator)
+	for item in procedures {
+		lookup := item.name
+		if sep := strings.last_index(lookup, "::"); sep >= 0 {
+			lookup = lookup[sep + 2:]
+		}
+		if loc, found := locs[lookup]; found {
+			append(&out_rows, Debug_Row{address = item.start, path = loc.path, line = loc.line})
+		}
+	}
+	return out_rows[:], file_hashes
+}
+
 // formula_module_debug_object_write encodes a valid Modus `.debug` object for a
 // Formula-compiled module so `debug_image_write` and fault stack traces work
 // without an ELF/DWARF link step.
-formula_module_debug_object_write :: proc(name: string, module_bytes: []u8, procedures: []Debug_Procedure) -> bool {
+formula_module_debug_object_write :: proc(name: string, source_folder: string, module_bytes: []u8, procedures: []Debug_Procedure) -> bool {
 	code_end := formula_module_code_end(module_bytes)
 	if code_end == 0 {
 		fmt.eprintfln("modustool: Formula module %s has no executable segment for debug object", name)
 		return false
 	}
-	object, encode_error := debug_object_encode(procedures, nil, code_end, blake3.hash(module_bytes), nil, {})
+	line_rows, file_hashes := formula_module_debug_rows_of_source(source_folder, procedures)
+	object, encode_error := debug_object_encode(procedures, line_rows, code_end, blake3.hash(module_bytes), file_hashes, {})
 	if encode_error != "" {
 		fmt.eprintfln("modustool: Formula debug object of %s: %s", name, encode_error)
 		return false
@@ -3147,7 +3226,7 @@ formula_module_install_core :: proc(
 		return {}, {}, false
 	}
 	if debug_information {
-		formula_module_debug_object_write(desc.name, built.module_bytes, built.procedures) or_return
+		formula_module_debug_object_write(desc.name, desc.source, built.module_bytes, built.procedures) or_return
 	}
 	// Clear Odin build records so a subsequent default build (without
 	// `--formula-modules`) rebuilds the module with Odin instead of keeping

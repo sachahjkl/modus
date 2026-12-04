@@ -1382,7 +1382,7 @@ A template is an expression: it takes values and gives values, and the compiler 
 
 - LLVM calls `memcpy`, `memmove` and `memset` by these names for the copies of records and for `intrinsics.mem_copy` and `mem_zero`. These calls stay calls whatever the body is: a template cannot be the target of a call. The kernel calls the copies only that way.
 - The forms are chosen by size at run time (under 16 bytes, 16 to 64, the string instructions, the loop of 64 bytes). A template with the same instructions is not faster; inlined at each call, it makes the code larger.
-- The host tests (`src/runtime/memory_test.odin`, `src/runtime/without_vector_registers`) assemble the same file with `HOST` defined, and so test the code that the system runs.
+- The host tests (`src/runtime/memory_test.fm`, `src/runtime/without_vector_registers`) assemble the same file with `HOST` defined, and so test the code that the system runs.
 
 The copy of `user_copy_from_process` and `user_copy_to_process` is a template (`rep movsb`), not a call by name: it is the one copy of the kernel with that form.
 
