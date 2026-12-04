@@ -1,10 +1,10 @@
 # Scheduling strategies
 
-Status: built. The kernel runs three strategies (`src/modulus/strategy.odin`), and this guide is their design, with the research behind it. The system takes ideas from CFS, EEVDF and `sched_ext`, and it can change from one strategy to another while it runs.
+Status: built. The kernel runs three strategies (`src/modulus/strategy.fm`), and this guide is their design, with the research behind it. The system takes ideas from CFS, EEVDF and `sched_ext`, and it can change from one strategy to another while it runs.
 
 **The idea in plain words.** A scheduling strategy decides which ready thread runs next on a processor. This system has three (round robin, fair, EEVDF), each as six procedures of the kernel, and a process with the right **Schedule** on the machine changes the strategy of the whole machine while it runs, with no stop.
 
-**For whom.** A reader who wants to know how the system shares the processors, and a reader who changes `src/modulus/strategy.odin`.
+**For whom.** A reader who wants to know how the system shares the processors, and a reader who changes `src/modulus/strategy.fm`.
 
 **Read before.** `ARCHITECTURE.md`, "K3. Scheduler" and, for the locks, "Rules that keep each path correct". After this guide, the picture of the process `scheduler`.
 
@@ -60,7 +60,7 @@ The BPF verifier proves that each callback is memory safe and ends. The kernel k
 
 ### A strategy is six procedures over the data of a run queue
 
-From `sched_ext`: a strategy is a small set of callbacks. Here it is six procedures of the kernel (`src/modulus/strategy.odin`):
+From `sched_ext`: a strategy is a small set of callbacks. Here it is six procedures of the kernel (`src/modulus/strategy.fm`):
 
 | Procedure | When | It decides |
 |---|---|---|

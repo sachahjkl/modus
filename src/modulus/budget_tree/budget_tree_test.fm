@@ -1,0 +1,614 @@
+// Pure-Formula unit test suite for `budget_tree`, runnable via:
+//   formula run src/modulus/budget_tree run_budget_tree_tests
+module budget_tree
+
+import "formula:memory"
+import "formula:os"
+import "formula:strings"
+import "formula:testing"
+
+@(private = "file")
+day_one_breaking_scenario :: proc(t: ^testing.T) {
+	nodes: [16]Node
+	ROOT :: u32(1)
+	S :: u32(2)
+	APPS :: u32(3)
+	A :: u32(4)
+	B :: u32(5)
+	S2 :: u32(6)
+	C :: u32(7)
+
+	TOTAL :: u64(1000)
+	HEADROOM :: u64(200)
+	APPS_LIMIT :: TOTAL - HEADROOM // 800
+
+	init_root(nodes[:], ROOT, TOTAL)
+	testing.expect(t, check_invariants(nodes[:], ROOT, TOTAL))
+
+	// System service S: tight (reserved == limit == 100), commits 40 of its 100.
+	testing.expect_value(t, create_child(nodes[:], ROOT, S, 100, 0, 10, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, nodes[S].limit, u64(100))
+	testing.expect_value(t, spend(nodes[:], S, 40, 10, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+
+	// Apps container: reserved = 0, limit = 800.
+	testing.expect_value(t, create_child(nodes[:], ROOT, APPS, 0, APPS_LIMIT, 10, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+
+	// Elastic apps A and B under apps: reserved = 50 each, limit = APPS_LIMIT.
+	testing.expect_value(t, create_child(nodes[:], APPS, A, 50, APPS_LIMIT, 10, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], APPS, B, 50, APPS_LIMIT, 10, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect(t, check_invariants(nodes[:], ROOT, TOTAL))
+
+	// A commits repeatedly past reserved all the way to apps.limit - B.reserved = 750.
+	// Succeeding elastic commits never stall or latch cooldown.
+	for _ in 0 ..< 15 {
+		testing.expect_value(t, spend(nodes[:], A, 50, 10, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+		testing.expect_value(t, nodes[A].elastic_cooldown_until_ms, u64(0))
+		testing.expect_value(t, nodes[A].elastic_refusals, u64(0))
+	}
+	testing.expect_value(t, nodes[A].own, u64(750))
+	testing.expect_value(t, nodes[APPS].charge, u64(800))
+
+	// One more page for A exhausts apps.limit (B's 50 reserved pages stay protected).
+	testing.expect_value(t, spend(nodes[:], A, 1, 10, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Shared_Pool)
+	testing.expect_value(t, nodes[A].elastic_refusals, u64(1))
+	testing.expect_value(t, nodes[A].elastic_cooldown_until_ms, u64(10 + ELASTIC_REFUSAL_COOLDOWN_MS))
+
+	// While A holds apps.limit:
+	// 1. S commits its remaining 60 reserved pages: succeeds unconditionally.
+	testing.expect_value(t, spend(nodes[:], S, 60, 10, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, nodes[S].own, u64(100))
+	// 2. Root starts a new system process S2 (reserved = 80) from system headroom: succeeds.
+	testing.expect_value(t, create_child(nodes[:], ROOT, S2, 80, 80, 10, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], S2, 80, 10, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	// 3. B commits its own 50 reserved pages: succeeds unconditionally.
+	testing.expect_value(t, spend(nodes[:], B, 50, 10, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	// 4. B attempts elastic commit: refused with Shared_Pool and latches cooldown.
+	testing.expect_value(t, spend(nodes[:], B, 10, 20, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Shared_Pool)
+	testing.expect_value(t, nodes[B].elastic_refusals, u64(1))
+	testing.expect_value(t, nodes[B].elastic_cooldown_until_ms, u64(20 + ELASTIC_REFUSAL_COOLDOWN_MS))
+	// Retrying during cooldown returns Cooldown without extending deadline.
+	testing.expect_value(t, spend(nodes[:], B, 10, 500, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Cooldown)
+	testing.expect_value(t, nodes[B].elastic_cooldown_until_ms, u64(20 + ELASTIC_REFUSAL_COOLDOWN_MS))
+
+	// A returns half its arena (375 pages) via Memory_Decommit.
+	give_back(nodes[:], A, 375)
+	testing.expect_value(t, nodes[A].own, u64(375))
+	testing.expect_value(t, nodes[APPS].charge, u64(425))
+	testing.expect(t, check_invariants(nodes[:], ROOT, TOTAL))
+
+	// During B's cooldown, B's elastic commit is still refused.
+	testing.expect_value(t, spend(nodes[:], B, 200, 1019, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Cooldown)
+	// Once cooldown elapses, B immediately commits the freed elastic pages.
+	testing.expect_value(t, spend(nodes[:], B, 200, 1020, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, nodes[B].own, u64(250))
+
+	// A creates child budget C (reserved = 0, limit = APPS_LIMIT) and C grows elastically.
+	testing.expect_value(t, create_child(nodes[:], A, C, 0, APPS_LIMIT, 1020, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], C, 100, 1020, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, nodes[C].own, u64(100))
+	testing.expect_value(t, nodes[A].sub_used, u64(475))
+	testing.expect_value(t, nodes[A].charge, u64(475))
+	testing.expect_value(t, nodes[APPS].charge, u64(725))
+	testing.expect(t, check_invariants(nodes[:], ROOT, TOTAL))
+}
+
+@(private = "file")
+cooldown_never_triggers_on_own_limit_or_reserved :: proc(t: ^testing.T) {
+	nodes: [8]Node
+	ROOT :: u32(1)
+	TIGHT :: u32(2)
+	ELASTIC :: u32(3)
+	SIBLING :: u32(4)
+
+	init_root(nodes[:], ROOT, 500)
+	testing.expect_value(t, create_child(nodes[:], ROOT, TIGHT, 100, 100, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], ROOT, ELASTIC, 100, 300, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], ROOT, SIBLING, 0, 500, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+
+	// Tight budget hitting its own limit never latches cooldown.
+	testing.expect_value(t, spend(nodes[:], TIGHT, 101, 50, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Own_Limit)
+	testing.expect_value(t, nodes[TIGHT].elastic_cooldown_until_ms, u64(0))
+	testing.expect_value(t, nodes[TIGHT].elastic_refusals, u64(0))
+
+	// Elastic budget hitting its own limit never latches cooldown.
+	testing.expect_value(t, spend(nodes[:], ELASTIC, 301, 50, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Own_Limit)
+	testing.expect_value(t, nodes[ELASTIC].elastic_cooldown_until_ms, u64(0))
+	testing.expect_value(t, nodes[ELASTIC].elastic_refusals, u64(0))
+
+	// Sibling takes the remaining 300 pages of root pool.
+	testing.expect_value(t, spend(nodes[:], SIBLING, 300, 50, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+
+	// Elastic fails on shared pool -> cooldown latches.
+	testing.expect_value(t, spend(nodes[:], ELASTIC, 150, 50, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Shared_Pool)
+	testing.expect_value(t, nodes[ELASTIC].elastic_cooldown_until_ms, u64(1050))
+	testing.expect_value(t, nodes[ELASTIC].elastic_refusals, u64(1))
+
+	// Even during cooldown, spends strictly inside ELASTIC.reserved succeed immediately.
+	testing.expect_value(t, spend(nodes[:], ELASTIC, 40, 60, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], ELASTIC, 60, 60, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, nodes[ELASTIC].own, u64(100))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 500))
+}
+
+@(private = "file")
+parent_reservation_shields_grandparent_from_elastic_child :: proc(t: ^testing.T) {
+	nodes: [8]Node
+	ROOT :: u32(1)
+	PARENT :: u32(2)
+	CHILD :: u32(3)
+	HOG :: u32(4)
+
+	init_root(nodes[:], ROOT, 400)
+	testing.expect_value(t, create_child(nodes[:], ROOT, PARENT, 200, 400, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], ROOT, HOG, 0, 400, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	// Hog consumes all remaining 200 unreserved pages of root.
+	testing.expect_value(t, spend(nodes[:], HOG, 200, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+
+	// Child under PARENT has reserved = 0, limit = 400.
+	// Spending up to 200 is absorbed by PARENT.reserved without needing any pages from ROOT.
+	testing.expect_value(t, create_child(nodes[:], PARENT, CHILD, 0, 400, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], CHILD, 200, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, nodes[PARENT].charge, u64(200))
+	testing.expect_value(t, nodes[CHILD].elastic_refusals, u64(0))
+
+	// Page 201 spills past PARENT.reserved into ROOT (exhausted by HOG).
+	testing.expect_value(t, spend(nodes[:], CHILD, 1, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Shared_Pool)
+	testing.expect_value(t, nodes[CHILD].elastic_refusals, u64(1))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 400))
+}
+
+@(private = "file")
+mid_tree_release_reparents_live_objects_and_grandchildren :: proc(t: ^testing.T) {
+	nodes: [8]Node
+	ROOT :: u32(1)
+	MID :: u32(2)
+	GRAND_A :: u32(3)
+	GRAND_B :: u32(4)
+
+	init_root(nodes[:], ROOT, 1000)
+	testing.expect_value(t, create_child(nodes[:], ROOT, MID, 300, 800, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], MID, 50, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], MID, GRAND_A, 100, 400, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], MID, GRAND_B, 0, 400, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], GRAND_A, 30, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], GRAND_B, 40, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, nodes[ROOT].charge, u64(300))
+	testing.expect_value(t, nodes[ROOT].sub_used, u64(120))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+
+	// Release MID: MID's unused reservation returns to ROOT; MID.own moves to ROOT.own; grandchildren reparent.
+	release_child(nodes[:], MID)
+	testing.expect(t, !nodes[MID].live)
+	testing.expect_value(t, nodes[GRAND_A].parent, ROOT)
+	testing.expect_value(t, nodes[GRAND_B].parent, ROOT)
+	testing.expect_value(t, nodes[ROOT].own, u64(50))
+	testing.expect_value(t, nodes[ROOT].sub_used, u64(120))
+	testing.expect_value(t, nodes[ROOT].charge, u64(190))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+
+	// Returning reparented objects and grandchildren brings ROOT back to zero.
+	give_back(nodes[:], GRAND_A, 30)
+	give_back(nodes[:], GRAND_B, 40)
+	release_child(nodes[:], GRAND_A)
+	release_child(nodes[:], GRAND_B)
+	give_back(nodes[:], ROOT, 50)
+	testing.expect_value(t, nodes[ROOT].own, u64(0))
+	testing.expect_value(t, nodes[ROOT].sub_used, u64(0))
+	testing.expect_value(t, nodes[ROOT].charge, u64(0))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+}
+
+@(private = "file")
+bounds_validation_and_peak_tracking :: proc(t: ^testing.T) {
+	nodes: [8]Node
+	ROOT :: u32(1)
+	CHILD :: u32(2)
+	GRAND :: u32(3)
+
+	init_root(nodes[:], ROOT, 1000)
+
+	testing.expect_value(t, create_child(nodes[:], ROOT, CHILD, 100, 50, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Invalid_Bounds)
+	testing.expect_value(t, create_child(nodes[:], ROOT, CHILD, 100, 1001, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Parent_Limit)
+	testing.expect_value(t, create_child(nodes[:], ROOT, CHILD, 100, 0, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, nodes[CHILD].limit, u64(100))
+
+	testing.expect_value(t, spend(nodes[:], CHILD, 30, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, nodes[CHILD].peak_used, u64(30))
+	testing.expect_value(t, create_child(nodes[:], CHILD, GRAND, 40, 40, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, nodes[CHILD].peak_used, u64(70))
+	testing.expect_value(t, available_own(&nodes[CHILD]), u64(30))
+	testing.expect_value(t, spend(nodes[:], CHILD, max(u64), 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Own_Limit)
+	give_back(nodes[:], CHILD, 30)
+	testing.expect_value(t, nodes[CHILD].peak_used, u64(70))
+	release_child(nodes[:], GRAND)
+	testing.expect_value(t, nodes[CHILD].peak_used, u64(70))
+	testing.expect_value(t, available_own(&nodes[CHILD]), u64(100))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+}
+
+@(private = "file")
+update_bounds_raises_lowers_and_enforces_constraints :: proc(t: ^testing.T) {
+	nodes: [8]Node
+	ROOT :: u32(1)
+	APPS :: u32(2)
+	APP_A :: u32(3)
+	CHILD :: u32(4)
+
+	init_root(nodes[:], ROOT, 1000)
+	testing.expect_value(t, create_child(nodes[:], ROOT, APPS, 0, 800, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], APPS, APP_A, 100, 400, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], APP_A, 150, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], APP_A, CHILD, 50, 250, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+
+	testing.expect_value(t, update_bounds(nodes[:], ROOT, 0, 500, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Invalid_Bounds)
+	testing.expect_value(t, update_bounds(nodes[:], APP_A, 300, 200, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Invalid_Bounds)
+	testing.expect_value(t, update_bounds(nodes[:], APP_A, 100, 801, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Parent_Limit)
+	testing.expect_value(t, update_bounds(nodes[:], APP_A, 100, 199, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Below_Demand)
+	testing.expect_value(t, update_bounds(nodes[:], APP_A, 100, 240, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Below_Demand)
+
+	testing.expect_value(t, update_bounds(nodes[:], APP_A, 300, 600, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, nodes[APP_A].reserved, u64(300))
+	testing.expect_value(t, nodes[APP_A].limit, u64(600))
+	testing.expect_value(t, nodes[APP_A].charge, u64(300))
+	testing.expect_value(t, nodes[APPS].charge, u64(300))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+
+	testing.expect_value(t, update_bounds(nodes[:], APP_A, 50, 250, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, nodes[APP_A].charge, u64(200))
+	testing.expect_value(t, nodes[APPS].charge, u64(200))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+
+	testing.expect_value(t, update_bounds(nodes[:], APP_A, 801, 801, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Parent_Limit)
+	testing.expect_value(t, nodes[APP_A].reserved, u64(50))
+	testing.expect_value(t, nodes[APP_A].limit, u64(250))
+
+	release_child(nodes[:], CHILD)
+	give_back(nodes[:], APP_A, 120)
+	testing.expect_value(t, update_bounds(nodes[:], APP_A, 30, 50, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, nodes[APP_A].peak_used, u64(200))
+	testing.expect_value(t, nodes[APP_A].limit, u64(50))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+}
+
+@(private = "file")
+next_rand :: proc(state: ^u64) -> u64 {
+	x := state^
+	x ~= x << 13
+	x ~= x >> 7
+	x ~= x << 17
+	state^ = x
+	return x
+}
+
+@(private = "file")
+randomized_stress_preserves_every_invariant :: proc(t: ^testing.T) {
+	nodes: [32]Node
+	ROOT :: u32(1)
+	TOTAL :: u64(4096)
+	init_root(nodes[:], ROOT, TOTAL)
+
+	rng: u64 = 0x9E37_79B9_7F4A_7C15
+	now_ms: u64 = 100
+	for _ in 0 ..< 10_000 {
+		now_ms += next_rand(&rng) % 250
+		action := next_rand(&rng) % 12
+		switch {
+		case action < 3:
+			live_list: [32]u32
+			live_count := 0
+			free_slot: u32 = 0
+			for i := u32(1); i < u32(len(nodes)); i += 1 {
+				if nodes[i].live {
+					live_list[live_count] = i
+					live_count += 1
+				} else if free_slot == 0 {
+					free_slot = i
+				}
+			}
+			if free_slot != 0 && live_count > 0 {
+				parent := live_list[next_rand(&rng) % u64(live_count)]
+				p_limit := nodes[parent].limit
+				reserved := p_limit == 0 ? 0 : next_rand(&rng) % (min(p_limit, u64(512)) + 1)
+				limit_arg: u64
+				if next_rand(&rng) % 2 == 0 {
+					limit_arg = 0
+				} else if p_limit >= reserved {
+					limit_arg = reserved + (next_rand(&rng) % (p_limit - reserved + 1))
+				}
+				_ = create_child(nodes[:], parent, free_slot, reserved, limit_arg, now_ms, ELASTIC_REFUSAL_COOLDOWN_MS)
+			}
+		case action < 6:
+			idx := u32(1 + next_rand(&rng) % u64(len(nodes) - 1))
+			if nodes[idx].live {
+				amount := next_rand(&rng) % 300
+				_ = spend(nodes[:], idx, amount, now_ms, ELASTIC_REFUSAL_COOLDOWN_MS)
+			}
+		case action < 9:
+			idx := u32(1 + next_rand(&rng) % u64(len(nodes) - 1))
+			if nodes[idx].live && nodes[idx].own > 0 {
+				amount := 1 + next_rand(&rng) % nodes[idx].own
+				give_back(nodes[:], idx, amount)
+			}
+		case action < 11:
+			idx := u32(2 + next_rand(&rng) % u64(len(nodes) - 2))
+			if nodes[idx].live {
+				p_limit := nodes[nodes[idx].parent].limit
+				new_res := p_limit == 0 ? 0 : next_rand(&rng) % (min(p_limit, u64(512)) + 1)
+				new_lim := p_limit == 0 ? 0 : next_rand(&rng) % (p_limit + 1)
+				_ = update_bounds(nodes[:], idx, new_res, new_lim, now_ms, ELASTIC_REFUSAL_COOLDOWN_MS)
+			}
+		case:
+			idx := u32(2 + next_rand(&rng) % u64(len(nodes) - 2))
+			if nodes[idx].live {
+				release_child(nodes[:], idx)
+			}
+		}
+		if !testing.expect(t, check_invariants(nodes[:], ROOT, TOTAL), "invariants broken during stress") {
+			return
+		}
+	}
+}
+
+@(private = "file")
+budget_tree_probe_spend_and_reclaim_eligibility :: proc(t: ^testing.T) {
+	nodes: [16]Node
+	ROOT :: u32(1)
+	APPS :: u32(2)
+	SVC :: u32(3)
+	STRICT_SVC :: u32(4)
+	APP_A :: u32(5)
+	APP_B :: u32(6)
+	APP_STRICT :: u32(7)
+
+	init_root(nodes[:], ROOT, 1000)
+	testing.expect_value(t, create_child(nodes[:], ROOT, APPS, 0, 700, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], ROOT, SVC, 100, 400, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], ROOT, STRICT_SVC, 100, 100, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], APPS, APP_A, 50, 700, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], APPS, APP_B, 50, 700, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], APPS, APP_STRICT, 100, 100, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+
+	testing.expect_value(t, spend(nodes[:], APP_A, 550, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], APP_STRICT, 80, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], SVC, 150, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+
+	outcome, bottleneck, deficit := probe_spend(nodes[:], APP_B, 150, 100, ELASTIC_REFUSAL_COOLDOWN_MS)
+	testing.expect_value(t, outcome, Spend_Outcome.Shared_Pool)
+	testing.expect_value(t, bottleneck, APPS)
+	testing.expect_value(t, deficit, u64(100))
+	testing.expect_value(t, nodes[APP_B].elastic_cooldown_until_ms, u64(0))
+	testing.expect_value(t, nodes[APP_B].elastic_refusals, u64(0))
+
+	testing.expect(t, can_reclaim_victim(nodes[:], ROOT, APP_B, APPS, APP_A))
+	testing.expect(t, !can_reclaim_victim(nodes[:], ROOT, APP_B, APPS, APP_STRICT))
+	testing.expect(t, !can_reclaim_victim(nodes[:], ROOT, APP_B, APPS, SVC))
+	testing.expect(t, !can_reclaim_victim(nodes[:], ROOT, APP_B, ROOT, SVC))
+
+	testing.expect(t, can_reclaim_victim(nodes[:], ROOT, SVC, ROOT, APP_A))
+	testing.expect(t, can_reclaim_victim(nodes[:], ROOT, SVC, ROOT, SVC))
+	testing.expect(t, !can_reclaim_victim(nodes[:], ROOT, SVC, ROOT, STRICT_SVC))
+
+	give_back(nodes[:], APP_A, 500)
+	testing.expect(t, !can_reclaim_victim(nodes[:], ROOT, APP_B, APPS, APP_A))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+}
+
+@(private = "file")
+budget_tree_reclaimable_accounting_and_reparent :: proc(t: ^testing.T) {
+	nodes: [8]Node
+	ROOT :: u32(1)
+	APPS :: u32(2)
+	CHILD :: u32(3)
+
+	init_root(nodes[:], ROOT, 1000)
+	testing.expect_value(t, create_child(nodes[:], ROOT, APPS, 0, 800, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, create_child(nodes[:], APPS, CHILD, 50, 800, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	testing.expect_value(t, spend(nodes[:], CHILD, 400, 0, ELASTIC_REFUSAL_COOLDOWN_MS), Spend_Outcome.Ok)
+	add_reclaimable(nodes[:], CHILD, 250)
+	testing.expect_value(t, non_reclaimable(&nodes[APPS]), u64(150))
+	testing.expect_value(t, nodes[APPS].sub_reclaimable, u64(250))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+
+	sub_reclaimable(nodes[:], CHILD, 100)
+	testing.expect_value(t, non_reclaimable(&nodes[APPS]), u64(250))
+	testing.expect_value(t, nodes[APPS].sub_reclaimable, u64(150))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+
+	release_child(nodes[:], CHILD)
+	testing.expect_value(t, nodes[APPS].own, u64(400))
+	testing.expect_value(t, nodes[APPS].own_reclaimable, u64(150))
+	testing.expect_value(t, non_reclaimable(&nodes[APPS]), u64(250))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+
+	give_back(nodes[:], APPS, 350)
+	testing.expect_value(t, nodes[APPS].own, u64(50))
+	testing.expect_value(t, nodes[APPS].own_reclaimable, u64(50))
+	testing.expect_value(t, non_reclaimable(&nodes[APPS]), u64(0))
+	testing.expect(t, check_invariants(nodes[:], ROOT, 1000))
+}
+
+// Source guard: every mutation of budget_page_nodes or *.amounts.pages across
+// src/modulus/*.fm must go through budget_tree.
+@(private = "file")
+is_ident_char :: proc(c: u8) -> bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+@(private = "file")
+lhs_mutates_budget_pages :: proc(lhs: string) -> bool {
+	if strings.contains(lhs, ".amounts.pages") {
+		return true
+	}
+	// Check for identifier token `budget_page_nodes` on the LHS.
+	needle :: "budget_page_nodes"
+	bytes := transmute([]u8)lhs
+	n := len(needle)
+	for i := 0; i + n <= len(bytes); i += 1 {
+		if lhs[i : i + n] == needle {
+			before_ok := i == 0 || !is_ident_char(bytes[i - 1])
+			after_ok := i + n == len(bytes) || !is_ident_char(bytes[i + n])
+			if before_ok && after_ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Counts assignment statements in `source` whose LHS mutates `budget_page_nodes`
+// or `.amounts.pages` (ignoring comments, string literals, `==`, `!=`, `<=`, `>=`, `:=`).
+@(private = "file")
+count_budget_page_assignments :: proc(source: string) -> int {
+	bytes := transmute([]u8)source
+	count := 0
+	line_start := 0
+	in_block_comment := 0
+	in_raw_string := false
+	for line_start < len(bytes) {
+		line_end := line_start
+		for line_end < len(bytes) && bytes[line_end] != '\n' {
+			line_end += 1
+		}
+		// Find an assignment operator on this line outside comments/strings.
+		in_str := false
+		in_chr := false
+		assign_at := -1
+		i := line_start
+		for i < line_end {
+			c := bytes[i]
+			if in_raw_string {
+				if c == '`' do in_raw_string = false
+				i += 1
+				continue
+			}
+			if in_block_comment > 0 {
+				if c == '/' && i + 1 < line_end && bytes[i + 1] == '*' {
+					in_block_comment += 1
+					i += 2
+				} else if c == '*' && i + 1 < line_end && bytes[i + 1] == '/' {
+					in_block_comment -= 1
+					i += 2
+				} else {
+					i += 1
+				}
+				continue
+			}
+			if in_str {
+				if c == '\\' && i + 1 < line_end {
+					i += 2
+					continue
+				}
+				if c == '"' do in_str = false
+				i += 1
+				continue
+			}
+			if in_chr {
+				if c == '\\' && i + 1 < line_end {
+					i += 2
+					continue
+				}
+				if c == '\'' do in_chr = false
+				i += 1
+				continue
+			}
+			if c == '/' && i + 1 < line_end && bytes[i + 1] == '/' {
+				break
+			}
+			if c == '/' && i + 1 < line_end && bytes[i + 1] == '*' {
+				in_block_comment += 1
+				i += 2
+				continue
+			}
+			if c == '"' {
+				in_str = true
+				i += 1
+				continue
+			}
+			if c == '\'' {
+				in_chr = true
+				i += 1
+				continue
+			}
+			if c == '`' {
+				in_raw_string = true
+				i += 1
+				continue
+			}
+			if c == '=' {
+				prev := i > line_start ? bytes[i - 1] : u8(0)
+				next := i + 1 < line_end ? bytes[i + 1] : u8(0)
+				// Exclude `==`, `!=`, `<=`, `>=`, `:=`, `=>`.
+				if next != '=' && next != '>' && prev != '=' && prev != '!' && prev != '<' && prev != '>' && prev != ':' {
+					assign_at = i
+					break
+				}
+			}
+			i += 1
+		}
+		if assign_at > line_start {
+			lhs := source[line_start:assign_at]
+			if lhs_mutates_budget_pages(lhs) {
+				count += 1
+			}
+		}
+		line_start = line_end + 1
+	}
+	return count
+}
+
+@(private = "file")
+the_kernel_changes_budget_pages_at_this_package_alone :: proc(t: ^testing.T) {
+	forms := "module k\nf :: proc() {\n\tbudget_page_nodes[1].own += 1\n\tbudget_page_nodes[1] = {}\n\tbudgets[1].amounts.pages -= 1\n\tb.amounts.pages = 3\n\tamounts.pages = 5\n}\n"
+	testing.expect_value(t, count_budget_page_assignments(forms), 4)
+
+	slab, ok := os.memory_allocate(4 * 1024 * 1024)
+	testing.expect(t, ok)
+	if !ok do return
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	folder :: "src/modulus"
+	if !os.is_directory(folder) {
+		testing.expect(t, false, "src/modulus directory is missing")
+		return
+	}
+	entries, list_ok := os.list_directory(&arena, folder)
+	testing.expect(t, list_ok, "src/modulus directory is readable")
+	if !list_ok do return
+
+	fm_checked := 0
+	for entry in entries {
+		if entry.is_directory || !strings.has_suffix(entry.name, ".fm") {
+			continue
+		}
+		mark := memory.arena_mark(&arena)
+		full_path := strings.builder_make(&arena)
+		_ = strings.builder_append_string(&full_path, folder)
+		_ = strings.builder_append_byte(&full_path, '/')
+		_ = strings.builder_append_string(&full_path, entry.name)
+		bytes, read_ok := os.read_entire_file(&arena, strings.builder_to_string(&full_path))
+		testing.expect(t, read_ok, "kernel source file is readable")
+		if read_ok {
+			fm_checked += 1
+			hits := count_budget_page_assignments(transmute(string)bytes)
+			testing.expect_value(t, hits, 0)
+		}
+		memory.arena_reset(&arena, mark)
+	}
+	testing.expect(t, fm_checked > 0, "expected kernel .fm files in src/modulus")
+}
+
+run_budget_tree_tests :: proc() -> int {
+	t: testing.T
+	day_one_breaking_scenario(&t)
+	cooldown_never_triggers_on_own_limit_or_reserved(&t)
+	parent_reservation_shields_grandparent_from_elastic_child(&t)
+	mid_tree_release_reparents_live_objects_and_grandchildren(&t)
+	bounds_validation_and_peak_tracking(&t)
+	update_bounds_raises_lowers_and_enforces_constraints(&t)
+	randomized_stress_preserves_every_invariant(&t)
+	budget_tree_probe_spend_and_reclaim_eligibility(&t)
+	budget_tree_reclaimable_accounting_and_reparent(&t)
+	the_kernel_changes_budget_pages_at_this_package_alone(&t)
+	return t.failed
+}

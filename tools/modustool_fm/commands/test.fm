@@ -1,0 +1,396 @@
+// Parallel pure-Formula unit test runner (`modustool_fm test`).
+// Discovers all `*_test.fm` suites under `src/modules/`, `src/modulus/`, and
+// `tools/modustool_fm/tests/`, prepares the shared Formula source tree once,
+// and executes every suite across a `formula:threads` worker pool.
+module commands
+
+import "formula:collections"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+
+Test_Mode :: enum u8 {
+	Invalid = 0,
+	Formula_Test,
+	Formula_Run,
+}
+
+Test_Domain :: enum u8 {
+	Tool = 0,
+	Modules,
+	Modulus,
+}
+
+Test_Case :: struct {
+	file_path:  string,
+	dir_path:   string,
+	entry_proc: string,
+	mode:       Test_Mode,
+	domain:     Test_Domain,
+}
+
+TEST_DIAG_CAPACITY :: 2048
+
+Test_Case_Result :: struct {
+	passed:      bool,
+	exit_code:   int,
+	duration_ns: i64,
+	diag_buf:    [TEST_DIAG_CAPACITY]u8,
+	diag_len:    int,
+}
+
+@(private)
+Test_Run_Context :: struct {
+	tc:      Toolchain,
+	cases:   []Test_Case,
+	results: []Test_Case_Result,
+}
+
+@(private)
+is_ident_byte :: proc "contextless" (b: u8) -> bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+// Inspects a `*_test.fm` source file and returns how `formula` should execute it:
+//   - `.Formula_Test` when the file contains a `// run:` directive (`formula test <dir>`)
+//   - `.Formula_Run` with the exported `run_* :: proc() -> int` name (`formula run <dir> <proc>`)
+//   - `.Invalid` when neither is present.
+detect_test_entry :: proc "contextless" (source: string) -> (mode: Test_Mode, entry_proc: string) {
+	bytes := transmute([]u8)source
+	prev_private := false
+	pos := 0
+	for pos < len(bytes) {
+		line_start := pos
+		for pos < len(bytes) && bytes[pos] != '\n' {
+			pos += 1
+		}
+		line_end := pos
+		if pos < len(bytes) && bytes[pos] == '\n' {
+			pos += 1
+		}
+		if line_end > line_start && bytes[line_end - 1] == '\r' {
+			line_end -= 1
+		}
+		line := source[line_start:line_end]
+		trimmed := strings.trim_space(line)
+		if strings.has_prefix(trimmed, "// run:") {
+			return .Formula_Test, ""
+		}
+		if strings.has_prefix(trimmed, "@(private") {
+			prev_private = true
+			continue
+		}
+		was_private := prev_private
+		prev_private = false
+		if was_private do continue
+		if strings.has_prefix(line, "run_") {
+			id_end := 0
+			for id_end < len(line) && is_ident_byte(line[id_end]) {
+				id_end += 1
+			}
+			ident := line[:id_end]
+			rest := trim_left_bytes(line[id_end:], " \t")
+			if strings.has_prefix(rest, "::") {
+				rest = trim_left_bytes(rest[2:], " \t")
+				if strings.has_prefix(rest, "proc() -> int") {
+					return .Formula_Run, ident
+				}
+			}
+		}
+	}
+	return .Invalid, ""
+}
+
+// Returns the last non-empty trimmed line of `text`, or "" if none exists.
+last_non_empty_line :: proc "contextless" (text: string) -> string {
+	bytes := transmute([]u8)text
+	end := len(bytes)
+	for end > 0 {
+		for end > 0 && (bytes[end - 1] == '\n' || bytes[end - 1] == '\r' || bytes[end - 1] == ' ' || bytes[end - 1] == '\t') {
+			end -= 1
+		}
+		if end == 0 do return ""
+		start := end
+		for start > 0 && bytes[start - 1] != '\n' {
+			start -= 1
+		}
+		trimmed := strings.trim_space(text[start:end])
+		if len(trimmed) > 0 do return trimmed
+		end = start
+	}
+	return ""
+}
+
+// Reports whether `tc` matches the `--filter` substring (empty filter matches all).
+matches_test_filter :: proc "contextless" (tc: Test_Case, filter: string) -> bool {
+	if len(filter) == 0 do return true
+	return strings.contains(tc.file_path, filter) || strings.contains(tc.entry_proc, filter)
+}
+
+@(private)
+string_less :: proc "contextless" (a: string, b: string) -> bool {
+	ab := transmute([]u8)a
+	bb := transmute([]u8)b
+	n := len(ab)
+	if len(bb) < n do n = len(bb)
+	for i in 0 ..< n {
+		if ab[i] != bb[i] do return ab[i] < bb[i]
+	}
+	return len(ab) < len(bb)
+}
+
+@(private)
+sort_test_cases :: proc(cases: []Test_Case) {
+	for i := 1; i < len(cases); i += 1 {
+		key := cases[i]
+		j := i - 1
+		for j >= 0 && string_less(key.file_path, cases[j].file_path) {
+			cases[j + 1] = cases[j]
+			j -= 1
+		}
+		cases[j + 1] = key
+	}
+}
+
+@(private)
+discover_test_files_walk :: proc(
+	arena: ^memory.Arena,
+	dir: string,
+	domain: Test_Domain,
+	out: ^collections.Dynamic_Array(Test_Case),
+) {
+	if !os.is_directory(dir) do return
+	entries, ok := os.list_directory(arena, dir)
+	if !ok do return
+	for entry in entries {
+		if strings.has_prefix(entry.name, ".") do continue
+		full, join_ok := path.join(arena, dir, entry.name)
+		if !join_ok do continue
+		if entry.is_directory {
+			discover_test_files_walk(arena, full, domain, out)
+		} else if strings.has_suffix(entry.name, "_test.fm") {
+			src, rok := read_text_file(arena, full)
+			mode := Test_Mode.Invalid
+			entry_proc := ""
+			if rok {
+				mode, entry_proc = detect_test_entry(src)
+			}
+			_ = collections.array_append(out, Test_Case{
+				file_path  = full,
+				dir_path   = dir,
+				entry_proc = entry_proc,
+				mode       = mode,
+				domain     = domain,
+			})
+		}
+	}
+}
+
+// Discovers all `*_test.fm` files under `src/modules/`, `src/modulus/`, and
+// `tools/modustool_fm/tests/`, sorted by path and filtered by `filter`.
+discover_all_tests :: proc(arena: ^memory.Arena, filter: string) -> []Test_Case {
+	all := collections.array_make(arena, Test_Case)
+	discover_test_files_walk(arena, "src/modules", .Modules, &all)
+	discover_test_files_walk(arena, "src/modulus", .Modulus, &all)
+	discover_test_files_walk(arena, "tools/modustool_fm/tests", .Tool, &all)
+	slice_all := collections.array_slice(&all)
+	sort_test_cases(slice_all)
+	if len(filter) == 0 do return slice_all
+
+	filtered := collections.array_make(arena, Test_Case)
+	for tc in slice_all {
+		if matches_test_filter(tc, filter) {
+			_ = collections.array_append(&filtered, tc)
+		}
+	}
+	return collections.array_slice(&filtered)
+}
+
+@(private)
+append_diag :: proc "contextless" (res: ^Test_Case_Result, text: string) {
+	if len(text) == 0 || res.diag_len >= TEST_DIAG_CAPACITY do return
+	bytes := transmute([]u8)text
+	avail := TEST_DIAG_CAPACITY - res.diag_len
+	n := len(bytes)
+	if n > avail do n = avail
+	for i in 0 ..< n {
+		res.diag_buf[res.diag_len + i] = bytes[i]
+	}
+	res.diag_len += n
+}
+
+@(private)
+run_one_test_worker :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ctx: rawptr) {
+	ctx := (^Test_Run_Context)(raw_ctx)
+	if ctx == nil do return
+	tc_case := ctx.cases[task_index]
+	res := &ctx.results[task_index]
+
+	t0 := os.monotonic_nanoseconds()
+	if tc_case.mode == .Invalid {
+		res.passed = false
+		res.exit_code = -1
+		res.duration_ns = os.monotonic_nanoseconds() - t0
+		append_diag(res, "no `// run:` directive or exported `run_* :: proc() -> int` found")
+		return
+	}
+
+	cmd := collections.array_make(worker_arena, string)
+	if len(ctx.tc.formula_library) > 0 {
+		b := strings.builder_make(worker_arena)
+		_ = strings.builder_append_string(&b, "formula=")
+		_ = strings.builder_append_string(&b, ctx.tc.formula_library)
+		_ = collections.array_append(&cmd, "--collection")
+		_ = collections.array_append(&cmd, strings.builder_to_string(&b))
+	}
+
+	if tc_case.mode == .Formula_Test {
+		_ = collections.array_append(&cmd, "test")
+		_ = collections.array_append(&cmd, tc_case.dir_path)
+	} else {
+		_ = collections.array_append(&cmd, "--collection")
+		_ = collections.array_append(&cmd, "modus=" + WORK_MODUS_TREE + "/library/modus")
+		_ = collections.array_append(&cmd, "--collection")
+		_ = collections.array_append(&cmd, "driver=" + WORK_MODUS_TREE + "/library/driver")
+		_ = collections.array_append(&cmd, "--collection")
+		_ = collections.array_append(&cmd, "internal=" + WORK_MODUS_TREE + "/library/internal")
+		_ = collections.array_append(&cmd, "--collection")
+		_ = collections.array_append(&cmd, "modulus=" + WORK_MODUS_TREE + "/modulus")
+		if tc_case.domain == .Modules {
+			_ = collections.array_append(&cmd, "--define")
+			_ = collections.array_append(&cmd, "TARGET_OS=Freestanding")
+		}
+		_ = collections.array_append(&cmd, "run")
+		_ = collections.array_append(&cmd, tc_case.dir_path)
+		_ = collections.array_append(&cmd, tc_case.entry_proc)
+	}
+
+	proc_res, ran := os.run_process_capture(worker_arena, ctx.tc.formula_bin, collections.array_slice(&cmd))
+	res.duration_ns = os.monotonic_nanoseconds() - t0
+	if !ran {
+		res.passed = false
+		res.exit_code = -1
+		append_diag(res, "failed to launch formula process")
+		return
+	}
+	res.exit_code = proc_res.exit_code
+	stdout_txt := transmute(string)proc_res.stdout_bytes
+	stderr_txt := transmute(string)proc_res.stderr_bytes
+
+	if tc_case.mode == .Formula_Test {
+		res.passed = proc_res.exit_code == 0
+	} else {
+		res.passed = proc_res.exit_code == 0 && last_non_empty_line(stdout_txt) == "0"
+	}
+
+	if !res.passed {
+		if len(stderr_txt) > 0 {
+			append_diag(res, stderr_txt)
+		}
+		if len(stdout_txt) > 0 {
+			if res.diag_len > 0 do append_diag(res, "\nstdout: ")
+			append_diag(res, stdout_txt)
+		}
+	}
+}
+
+cmd_test :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	t_total := os.monotonic_nanoseconds()
+	tc := discover_toolchain(arena)
+	if len(tc.formula_bin) == 0 {
+		err_str("modustool_fm: test: `formula` not found on PATH or FORMULA_BIN\n")
+		return EXIT_FAILURE
+	}
+
+	cases := discover_all_tests(arena, opts.test_filter)
+	if len(cases) == 0 {
+		if len(opts.test_filter) > 0 {
+			a := [1]format.Value{format.value(opts.test_filter)}
+			err_fmt(arena, "modustool_fm: test: 0 *_test.fm suites matched filter `{}`\n", a[:])
+		} else {
+			err_str("modustool_fm: test: 0 *_test.fm suites found\n")
+		}
+		return EXIT_FAILURE
+	}
+
+	needs_tree := false
+	for c in cases {
+		if c.domain == .Modules || c.domain == .Modulus {
+			needs_tree = true
+			break
+		}
+	}
+	if needs_tree {
+		if !prepare_formula_tree(arena, tc, opts.clean) {
+			return EXIT_FAILURE
+		}
+	}
+
+	res_bytes, alloc_ok := memory.arena_allocate_bytes(arena, len(cases) * size_of(Test_Case_Result), align_of(Test_Case_Result))
+	if !alloc_ok {
+		err_str("modustool_fm: test: cannot allocate test results buffer\n")
+		return EXIT_FAILURE
+	}
+	results := ([^]Test_Case_Result)(raw_data(res_bytes))[:len(cases)]
+
+	ctx := Test_Run_Context{
+		tc      = tc,
+		cases   = cases,
+		results = results,
+	}
+	_ = run_parallel_tasks(len(cases), opts.jobs, 8 * 1024 * 1024, run_one_test_worker, rawptr(&ctx))
+
+	passed := 0
+	failed := 0
+	modules_count := 0
+	modulus_count := 0
+	tool_count := 0
+	for i in 0 ..< len(cases) {
+		c := cases[i]
+		r := results[i]
+		switch c.domain {
+		case .Modules:
+			modules_count += 1
+		case .Modulus:
+			modulus_count += 1
+		case .Tool:
+			tool_count += 1
+		}
+		if r.passed {
+			passed += 1
+		} else {
+			failed += 1
+			label := c.entry_proc
+			if c.mode == .Formula_Test do label = "formula test"
+			a := [4]format.Value{
+				format.value(c.file_path),
+				format.value(label),
+				format.value(r.exit_code),
+				format.value(format_duration_ms(arena, r.duration_ns)),
+			}
+			err_fmt(arena, "modustool_fm: FAIL {} ({}, exit {}, {})\n", a[:])
+			if r.diag_len > 0 {
+				err_str(transmute(string)r.diag_buf[:r.diag_len])
+				if r.diag_buf[r.diag_len - 1] != '\n' do err_str("\n")
+			}
+		}
+	}
+
+	elapsed_str := format_duration_ms(arena, os.monotonic_nanoseconds() - t_total)
+	summary_args := [6]format.Value{
+		format.value(passed),
+		format.value(len(cases)),
+		format.value(modules_count),
+		format.value(modulus_count),
+		format.value(tool_count),
+		format.value(elapsed_str),
+	}
+	if failed == 0 {
+		out_fmt(arena, "modustool_fm: test passed: {}/{} suites ({} modules, {} modulus, {} tool) in {}\n", summary_args[:])
+		return EXIT_OK
+	}
+	err_fmt(arena, "modustool_fm: test failed: {}/{} suites passed ({} modules, {} modulus, {} tool) in {}\n", summary_args[:])
+	return EXIT_FAILURE
+}

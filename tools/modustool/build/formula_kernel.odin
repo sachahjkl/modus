@@ -1,7 +1,6 @@
 package build
 
 import info "modus:contract/boot_info"
-import iommu "modulus:iommu"
 import module "modus:contract/module"
 import "modus:contract/system_description"
 import "core:fmt"
@@ -86,7 +85,7 @@ Foreign_Global :: struct {
 	size: int,
 }
 
-FOREIGN_GLOBALS :: [8]Foreign_Global{
+FOREIGN_GLOBALS :: [11]Foreign_Global{
 	{"interrupt_stubs", 80 * 8},
 	{"user_access_guard", 1},
 	{"model_specific_register_trial_read_instruction", 1},
@@ -95,6 +94,9 @@ FOREIGN_GLOBALS :: [8]Foreign_Global{
 	{"resume_return", 1},
 	{"ap_start_begin", 1},
 	{"ap_start_end", 1},
+	{"edge_counting", 1},
+	{"edge_counters", 1},
+	{"edge_counter_count", 8},
 }
 
 KERNEL_SHSTRTAB :: [?]u8{
@@ -178,9 +180,9 @@ write_kernel_object :: proc(w: compiler.Workspace, out_name: string) -> bool {
 	assert(rodata_start >= 0 && data_start >= rodata_start && len(image) >= data_start && len(code_refs) % 3 == 0)
 
 	fg_defs := FOREIGN_GLOBALS
-	fg_data_off: [8]int
-	fg_sym_idx: [8]int
-	fg_present: [8]bool
+	fg_data_off: [11]int
+	fg_sym_idx: [11]int
+	fg_present: [11]bool
 	for i in 0 ..< len(fg_defs) {
 		place := compiler.global_place(w, fg_defs[i].name)
 		if place >= data_start {
@@ -620,11 +622,12 @@ formula_kernel_stack_rules := Kernel_Stack_Rules {
 		{"memmove", 0},
 		{"fill_bytes_with_value", 0},
 		{"memset", 0},
+		{"__sanitizer_cov_trace_pc_guard", 0},
 	},
 	recursions = {
 		{"execute", 2},
 		{"overflow", 0},
-		{"tables_free", iommu.DOMAIN_TABLE_LEVELS_MOST},
+		{"tables_free", IOMMU_DOMAIN_TABLE_LEVELS_MOST},
 		{"walk", info.PAGE_TABLE_LEVELS},
 	},
 	indirect_calls = {
@@ -707,8 +710,18 @@ formula_kernel_compile_command :: proc(
 		"--define", test_build_checks ? "TEST_BUILD_CHECKS_LOCK_ORDER=true" : "TEST_BUILD_CHECKS_LOCK_ORDER=false",
 		"--define", test_build_checks ? "TEST_BUILD_CHECKS_FRAME_SUMS=true" : "TEST_BUILD_CHECKS_FRAME_SUMS=false",
 		"--define", test_build_checks ? "TEST_BUILD_CHECKS_PLACEMENT=true" : "TEST_BUILD_CHECKS_PLACEMENT=false",
-		"--define", foundation.KERNEL_EDGE_COUNTERS_SETTING + "=false",
 	)
+	has_edge_define := false
+	edge_prefix := foundation.KERNEL_EDGE_COUNTERS_SETTING + "="
+	for define in defines {
+		if strings.has_prefix(define, edge_prefix) {
+			has_edge_define = true
+			break
+		}
+	}
+	if !has_edge_define {
+		append(&command, "--define", foundation.KERNEL_EDGE_COUNTERS_SETTING + "=false")
+	}
 	for define in defines {
 		append(&command, "--define", define)
 	}
@@ -754,16 +767,9 @@ formula_kernel_build :: proc(
 		return {}, false
 	}
 
-	// Extra defines from module.lex (sorted for deterministic invocations).
-	extra_defines := make([dynamic]string, context.temp_allocator)
-	for key, val in desc.defines {
-		append(&extra_defines, fmt.tprintf("%s=%v", key, val))
-	}
-	slice.sort(extra_defines[:])
-
 	// 1. Compile `src/modulus/` with Formula (`--no-simd`) -> `kernel_formula.o`.
 	compile_started := time.tick_now()
-	foundation.run(formula_kernel_compile_command(toolchain, objects_folder, release, extra_defines[:])) or_return
+	foundation.run(formula_kernel_compile_command(toolchain, objects_folder, release, desc.defines)) or_return
 	compile_time := time.tick_since(compile_started)
 
 	// 2. Assemble `processor.asm` and `memory.asm -DWITHOUT_VECTOR_REGISTERS` (identical to modules.odin).
@@ -772,6 +778,8 @@ formula_kernel_build :: proc(
 		name := source[strings.last_index(source, "/") + 1:]
 		if source == RUNTIME_MEMORY {
 			foundation.run({"nasm", "-f", "elf64", "-DWITHOUT_VECTOR_REGISTERS", "-o", foundation.join(objects_folder, "/", name, ".o"), source}) or_return
+		} else if source == KERNEL_EDGE_COUNTERS_ASSEMBLY {
+			foundation.run({"nasm", "-f", "elf64", "-DEDGE_COUNT=1", "-o", foundation.join(objects_folder, "/", name, ".o"), source}) or_return
 		} else {
 			foundation.run({"nasm", "-f", "elf64", "-o", foundation.join(objects_folder, "/", name, ".o"), source}) or_return
 		}
@@ -873,7 +881,8 @@ formula_kernel_build :: proc(
 // `foundation.module_path(desc.name)` for `modustool build --formula-kernel`
 // and `modustool build --formula-all`.
 formula_kernel_install :: proc(toolchain: Formula_Toolchain, desc: foundation.Module_Description, release := true) -> (result: Formula_Kernel_Result, ok: bool) {
-	result = formula_kernel_build(toolchain, desc, release) or_return
+	work_folder := desc.name == system_description.KERNEL_ENTRY_NAME ? FORMULA_KERNEL_FOLDER : foundation.join(FORMULA_KERNEL_FOLDER, "/", desc.name)
+	result = formula_kernel_build(toolchain, desc, release, work_folder = work_folder) or_return
 	module_folder := foundation.join(foundation.module_build_folder, "/", desc.name)
 	foundation.make_folder(module_folder) or_return
 	if err := os.write_entire_file(foundation.module_path(desc.name), result.module_bytes); err != nil {

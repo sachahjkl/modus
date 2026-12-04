@@ -10,14 +10,14 @@
 
 ## Subsystems moving out of `src/modulus`
 
-1. **Structured logging (`Log`, `Log_Read`, `Log_Fact`, color `Value_Run`s, and UTF-8 filtering in `src/modulus/serial.odin`).**
+1. **Structured logging (`Log`, `Log_Read`, `Log_Fact`, color `Value_Run`s, and UTF-8 filtering in `src/modulus/serial.fm`).**
    - Keep only raw emergency panic/boot serial output in the kernel.
    - Move structured log rings, fact encoding, color runs, and UTF-8 filtering into a dedicated user-space log service and an opt-in `modus:*` logging library.
 2. **Deterministic record-and-replay (former kernel recorder and `replay_filter`).**
    - Move history management, checkpoint orchestration, and replay filtering out of the kernel core into an opt-in user-space recorder service over minimal debug/trap primitives.
 3. **Kernel-side module-list tracking (`Process_Module`).**
    - The root service and starters already know which module bytes and mappings they placed in a process. Remove kernel-maintained module metadata tables and serve module inspection from user space.
-4. **Diagnostic formatting (`src/modulus/diagnose.odin`, former kernel event rings).**
+4. **Diagnostic formatting (`src/modulus/diagnose.fm`, former kernel event rings).**
    - The kernel emits compact typed fault/event records only. Human-readable diagnostic formatting moves into user-space tools and libraries.
 5. **Extra scheduling strategies (`Strategy_Set`).**
    - Keep EEVDF as the one kernel scheduler and remove alternate scheduling strategy machinery and switches.
@@ -45,6 +45,6 @@ Implemented across three commits:
   - Removed `Log_Read` and per-process kernel `own_log_*` rings (`log` service filters the global log ring by process slot and serial).
 - **Kernel code size (`src/modulus` non-test `.odin`)**: reduced from **32,798 lines** (26,486 top-level + 6,312 subpackages) to **25,438 lines** (19,816 top-level + 5,622 subpackages), a net reduction of **7,360 lines**:
   - Deleted kernel deterministic record-and-replay (`record_replay.odin` and `replay_filter`).
-  - Replaced post-hoc lock-reacquiring error forensics in `src/modulus/diagnose.odin` (~1,880 lines) with compact typed `Error_Record` emission and stack-trace capture (~96 lines).
-  - Slimmed `src/modulus/serial.odin` (~1,220 lines -> ~760 lines) by removing `Value_Run` color-run handling, kernel UTF-8 rewriting, serial micro-benchmarking, idle-drain windows, and per-process own-log rings while keeping minimal `Log` / `Log_Fact` and early-boot/panic serial output.
+  - Replaced post-hoc lock-reacquiring error forensics in `src/modulus/diagnose.fm` (~1,880 lines) with compact typed `Error_Record` emission and stack-trace capture (~96 lines).
+  - Slimmed `src/modulus/serial.fm` (~1,220 lines -> ~760 lines) by removing `Value_Run` color-run handling, kernel UTF-8 rewriting, serial micro-benchmarking, idle-drain windows, and per-process own-log rings while keeping minimal `Log` / `Log_Fact` and early-boot/panic serial output.
   - Counted kernel edges (`kernel_edge_counters`) fell from 9,061 to 8,640.

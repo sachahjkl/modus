@@ -295,20 +295,20 @@ The machines with this firmware run with four processors, as every other machine
 |---|---|
 | The format, its reader and its checks | `src/library/modus/contract/system_description/system_description.odin` |
 | The trust record | `src/library/modus/contract/boot_info/boot_info.odin` (`Boot_Trust`) |
-| The checks and the measure of the boot program | `src/boot/trust.odin` |
-| The stop of the boot program, on the boot display, and the read of the memory map | `src/boot/main.odin` (`stop`, `boot_stop`, `read_memory_map`), `src/library/internal/boot_program/firmware_memory_map` |
+| The checks and the measure of the boot program | `src/boot/trust.fm` |
+| The stop of the boot program, on the boot display, and the read of the memory map | `src/boot/main.fm` (`stop`, `boot_stop`, `read_memory_map`), `src/library/internal/boot_program/firmware_memory_map` |
 | The check of the root service | `src/modules/system/root/trust.fm` |
 | The line of the trust and the line of the check on the boot display | `src/library/driver/bootscreen/bootscreen.odin` (`trust_line`, `check_line`) |
 | The places of the card of the boot image | `src/library/driver/bootscreen/image_card` |
 | The signature, the keys, the key numbers, the command `key` | `tools/modustool/build/system_description.odin`, `resources/keys/key_numbers` |
 | The eighteen machines of `test trusted_boot`, and the plant of another system with swtpm alone | `tools/modustool/machine/trusted_boot_scenario.odin` |
-| The check and the raise of the TPM floors by the boot program | `src/boot/trust.odin` (`floors_check`, `floor_raise`) |
+| The check and the raise of the TPM floors by the boot program | `src/boot/trust.fm` (`floors_check`, `floor_raise`) |
 | The commands of the indices of the floors, the checks of their answers, the decisions | `src/library/driver/tpm2` |
 | The firmware signing key, `sbsign`, the variable store with Secure Boot | `tools/modustool/build/secure_boot.odin` |
 | The release volume, the GPT disk, the release signature, `release`, `verify`, `key write` | `tools/modustool/build/release_image.odin` |
 | The Ed25519 code of the boot program | `src/library/modus/cryptography/ed25519` (`docs/CRYPTOGRAPHY.md`) |
 | The TPM service, after the start | `src/modules/system/tpm`, `src/library/driver/tpm2`, `src/library/modus/contract/tpm_service` |
-| The key R, the load options and the rescue boot entry | `src/boot/rescue.odin`; the start request and the record of the load options in `src/library/modus/contract/boot_info/boot_info.odin` |
+| The key R, the load options and the rescue boot entry | `src/boot/rescue.fm`; the start request and the record of the load options in `src/library/modus/contract/boot_info/boot_info.odin` |
 
 ## 10. The TPM floors
 

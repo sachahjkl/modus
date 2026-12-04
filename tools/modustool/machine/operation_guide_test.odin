@@ -278,7 +278,7 @@ the_counters_that_must_be_zero_are_checked :: proc(t: ^testing.T) {
 // release refuses in the bytes of a kernel module.
 @(test)
 the_boot_line_of_the_counters_is_the_line_of_the_kernel :: proc(t: ^testing.T) {
-	source, error := os.read_entire_file(foundation.SOURCE_FOLDER_KERNEL + "/edge_counters.odin", context.temp_allocator)
+	source, error := os.read_entire_file(foundation.SOURCE_FOLDER_KERNEL + "/edge_counters.fm", context.temp_allocator)
 	testing.expect(t, error == nil, "the test runs from the root of the repository")
 	declaration := strings.concatenate({"TEST_BUILD_LINE_EDGE_COUNTERS :: \"", fuzz.KERNEL_EDGE_COUNTERS_LINE_START, "\""}, context.temp_allocator)
 	testing.expectf(t, strings.contains(string(source), declaration), "the kernel does not declare %s", declaration)

@@ -15,7 +15,7 @@ import "formula:strings"
 import "formula:sync"
 import "formula:threads"
 
-MODUSTOOL_FM_VERSION :: "0.2.0-wave2"
+MODUSTOOL_FM_VERSION :: "0.3.0-wave3a"
 
 EXIT_OK      :: 0
 EXIT_FAILURE :: 1
@@ -39,6 +39,7 @@ Cli_Command :: enum u8 {
 	Boot_Run,
 	Run,
 	Bench,
+	Test,
 	Self_Test,
 }
 
@@ -52,6 +53,7 @@ Cli_Options :: struct {
 	jobs:            int,
 	timeout_seconds: int,
 	module_filter:   string,
+	test_filter:     string,
 	positional:      []string,
 	error_message:   string,
 }
@@ -378,6 +380,8 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 		opts.command = .Run
 	case "bench":
 		opts.command = .Bench
+	case "test":
+		opts.command = .Test
 	case "self-test":
 		opts.command = .Self_Test
 	case:
@@ -423,6 +427,15 @@ parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
 			opts.jobs = int(parsed)
 		} else if strings.has_prefix(arg, "--modules=") {
 			opts.module_filter = arg[len("--modules="):]
+		} else if arg == "--filter" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--filter` requires a substring argument"
+				return opts
+			}
+			i += 1
+			opts.test_filter = args[i]
+		} else if strings.has_prefix(arg, "--filter=") {
+			opts.test_filter = arg[len("--filter="):]
 		} else if strings.has_prefix(arg, "--timeout=") {
 			parsed, ok := strings.parse_int(arg[len("--timeout="):])
 			if !ok || parsed <= 0 {

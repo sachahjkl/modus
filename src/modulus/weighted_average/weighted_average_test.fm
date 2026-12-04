@@ -1,0 +1,105 @@
+// Pure-Formula unit test suite for `weighted_average`, runnable via:
+//   formula --collection modus=build/formula/modus/library/modus \
+//           --collection modulus=build/formula/modus/modulus \
+//           run src/modulus/weighted_average run_weighted_average_tests
+module weighted_average
+
+import "formula:testing"
+import op "modus:contract/operation"
+
+@(private = "file")
+test_weights_buf: [THREADS_MOST]u32
+
+@(private = "file")
+test_keys_buf: [THREADS_MOST]i64
+
+// reference gives the mean of the same clamped keys with a 128-bit sum,
+// rounded down, on the host.
+@(private = "file")
+reference :: proc(weights: []u32, keys: []i64) -> i64 {
+	sum: i128
+	total: i128
+	for weight, index in weights {
+		sum += i128(weight) * i128(clamp(keys[index], -KEY_LIMIT, KEY_LIMIT))
+		total += i128(weight)
+	}
+	if total == 0 {
+		return 0
+	}
+	quotient := sum / total
+	if sum % total != 0 && sum < 0 {
+		quotient -= 1
+	}
+	return i64(quotient)
+}
+
+@(private = "file")
+mean_of :: proc(weights: []u32, keys: []i64) -> i64 {
+	sum: Weighted_Sum
+	for weight, index in weights {
+		add(&sum, weight, keys[index])
+	}
+	return mean(sum)
+}
+
+// The edges first: no thread, a weight of 0, one thread at each clamp,
+// keys past the clamp, the largest table at the full weight and the
+// largest key of each sign, where a sum of 64 bits overflows.
+@(private = "file")
+the_mean_holds_at_the_edges :: proc(t: ^testing.T) {
+	testing.expect_value(t, mean(Weighted_Sum{}), i64(0))
+	w0 := [1]u32{0}; k0 := [1]i64{KEY_LIMIT}
+	testing.expect_value(t, mean_of(w0[:], k0[:]), i64(0))
+	w1 := [1]u32{1}; k1 := [1]i64{KEY_LIMIT}
+	testing.expect_value(t, mean_of(w1[:], k1[:]), KEY_LIMIT)
+	k2 := [1]i64{-KEY_LIMIT}
+	testing.expect_value(t, mean_of(w1[:], k2[:]), -KEY_LIMIT)
+	wf := [1]u32{op.WEIGHT_FULL}; kmax := [1]i64{max(i64)}; kmin := [1]i64{min(i64)}
+	testing.expect_value(t, mean_of(wf[:], kmax[:]), KEY_LIMIT)
+	testing.expect_value(t, mean_of(wf[:], kmin[:]), -KEY_LIMIT)
+	w_pair := [2]u32{1, 3}; k_pair := [2]i64{10, -20}
+	testing.expect_value(t, mean_of(w_pair[:], k_pair[:]), i64(-13))
+	w_eq := [2]u32{1, 1}; k_eq := [2]i64{-1, 0}
+	testing.expect_value(t, mean_of(w_eq[:], k_eq[:]), i64(-1))
+
+	weights := test_weights_buf[:]
+	keys := test_keys_buf[:]
+	for sign in ([?]i64{1, -1}) {
+		for index in 0 ..< THREADS_MOST {
+			weights[index] = op.WEIGHT_FULL
+			keys[index] = sign * KEY_LIMIT
+		}
+		testing.expect_value(t, mean_of(weights, keys), sign * KEY_LIMIT)
+		testing.expect_value(t, mean_of(weights, keys), reference(weights, keys))
+	}
+	// Half of each side, and one thread of weight 1 far behind.
+	for index in 0 ..< THREADS_MOST {
+		keys[index] = index % 2 == 0 ? KEY_LIMIT : -KEY_LIMIT + 1
+		weights[index] = index == 0 ? 1 : op.WEIGHT_FULL
+	}
+	testing.expect_value(t, mean_of(weights, keys), reference(weights, keys))
+}
+
+// Mixed weights and keys, against the 128-bit sum.
+@(private = "file")
+the_mean_matches_a_wide_sum :: proc(t: ^testing.T) {
+	weights: [97]u32
+	keys: [97]i64
+	state := u64(0x9E37_79B9_7F4A_7C15)
+	for round in 0 ..< 200 {
+		count := 1 + round % len(weights)
+		for index in 0 ..< count {
+			state = state * 6364136223846793005 + 1442695040888963407
+			weights[index] = u32(state >> 40) % (op.WEIGHT_FULL + 1)
+			keys[index] = i64(state) >> u64(round % 20)
+		}
+		testing.expect_value(t, mean_of(weights[:count], keys[:count]), reference(weights[:count], keys[:count]))
+	}
+}
+
+run_weighted_average_tests :: proc() -> int {
+	t: testing.T
+	the_mean_holds_at_the_edges(&t)
+	the_mean_matches_a_wide_sum(&t)
+	return t.failed
+}

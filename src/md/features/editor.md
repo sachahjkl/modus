@@ -92,7 +92,7 @@ The walk keeps the generation that the editor shows after a restore, and a list 
 |---|---|
 | Edit the text of the editor | `start("edit")` |
 | Edit a text of a store | `edit(notes, "today.txt")` |
-| Edit a source of a lexicon, in its console | `lexicons.enter(kernel)`, then `edit(kernel, "src/modulus/enter.odin")`; in the child console, `kernel` is the store that the field `development` of the lexicon grants |
+| Edit a source of a lexicon, in its console | `lexicons.enter(kernel)`, then `edit(kernel, "src/modulus/enter.fm")`; in the child console, `kernel` is the store that the field `development` of the lexicon grants |
 | See the versions of the text | `versions(notes, "today.txt")` |
 
 ## The refused forms

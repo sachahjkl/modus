@@ -747,7 +747,7 @@ Enum_Cast_Exception :: struct {
 // The justified casts. Each row names one place of a design.
 @(rodata)
 ENUM_CAST_EXCEPTIONS := [?]Enum_Cast_Exception {
-	{foundation.SOURCE_FOLDER_KERNEL + "/enter.odin", "op.Operation", 1, "the dispatch of the kernel on the kind of a command record: its default branch refuses a kind of no operation and reads the bit of a table of error details, at no cost to a command with no table (src/md/features/kernel_error_details.md)"},
+	{foundation.SOURCE_FOLDER_KERNEL + "/enter.fm", "op.Operation", 1, "the dispatch of the kernel on the kind of a command record: its default branch refuses a kind of no operation and reads the bit of a table of error details, at no cost to a command with no table (src/md/features/kernel_error_details.md)"},
 	{foundation.DEMONSTRATION_MODULE_SOURCES + "errors/main.fm", "op.Operation", 1, "the machine test of the refusal of a kind of no operation: it writes, on purpose, the word one past the last operation, which the kernel must refuse with Unknown_Operation"},
 }
 

@@ -370,6 +370,13 @@ file_write_with_a_hole_at_its_end :: proc(path: string, data: []u8) -> bool {
 	return true
 }
 
+// boot_uses_formula reports whether a boot volume compiles BOOTX64.EFI with
+// Formula (formula:pe). True whenever `src/boot/` has been migrated to native
+// `.fm` sources, or when opted in via `volume.formula_boot` / `--formula-boot`.
+boot_uses_formula :: proc(volume: Boot_Volume) -> bool {
+	return volume.formula_boot || build_formula_boot || formula_folder_is_native(foundation.SOURCE_FOLDER_BOOT)
+}
+
 // boot_volume_build builds one boot volume in this process: the boot image
 // of the volume with its system description and its description signature
 // (system_description.odin), the boot program that holds it, and the volume
@@ -395,7 +402,7 @@ boot_volume_build :: proc(volume: Boot_Volume) -> bool {
 	step_started = time.tick_now()
 	foundation.reset_folder(folder) or_return
 	boot_volume_system_key_write(volume) or_return
-	use_formula := volume.formula_boot || build_formula_boot
+	use_formula := boot_uses_formula(volume)
 	compile_time: time.Duration
 	if use_formula {
 		toolchain, problem := formula_toolchain_find()
@@ -580,7 +587,7 @@ boot_volume_key_inputs :: proc(volume: Boot_Volume, shared: Boot_Volume_Shared_I
 	settings := make([dynamic]string, context.temp_allocator)
 	append(&settings, ..shared.settings)
 	append(&settings, "optimization", optimization_mode_argument(optimization))
-	if volume.formula_boot || build_formula_boot {
+	if boot_uses_formula(volume) {
 		append(&settings, "boot compiler", "formula")
 		toolchain, problem := formula_toolchain_find()
 		if problem == "" {
@@ -859,7 +866,7 @@ boot_volumes_build :: proc(needed_paths: []string) -> bool {
 	if len(to_build) == 0 {
 		return true
 	}
-	any_formula_boot := build_formula_boot
+	any_formula_boot := build_formula_boot || formula_folder_is_native(foundation.SOURCE_FOLDER_BOOT)
 	for volume in to_build {
 		any_formula_boot = any_formula_boot || volume.formula_boot
 	}
@@ -875,7 +882,7 @@ boot_volumes_build :: proc(needed_paths: []string) -> bool {
 	tool_path := foundation.tool_executable_path() or_return
 	commands := make([][]string, len(to_build), context.temp_allocator)
 	for volume, place in to_build {
-		use_formula := volume.formula_boot || build_formula_boot
+		use_formula := boot_uses_formula(volume)
 		command := make([dynamic]string, context.temp_allocator)
 		append(&command, tool_path, "volume", boot_volume_name(volume.path), optimization_mode_argument(build_optimization_mode))
 		if use_formula {

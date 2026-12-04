@@ -1,0 +1,3 @@
+type: Changed
+
+**Native Formula boot loader, kernel, kernel unit tests, and parallel `modustool_fm test`.** The UEFI boot loader (`src/boot/`, 5 files) and the kernel (`src/modulus/`, 68 source files and 26 unit test suites) now live permanently as native `.fm` sources with zero `.odin` files remaining. `modustool build` compiles `BOOTX64.EFI` via `formula:pe` and builds `kernel.module` (with `--no-simd`, the zero-SIMD disassembly proof, and stack-depth checks) via Formula by default without extra flags. `modustool_fm test [--filter=SUBSTR] [--jobs N]` discovers and runs all 44 native `*_test.fm` unit test suites across `src/modules/`, `src/modulus/`, and `tools/modustool_fm/tests/` in parallel over `formula:threads`.

@@ -57,6 +57,18 @@ module_build_outputs :: proc(build: foundation.Module_Description) -> []Build_Ou
 // The outputs of the boot program: the program, and the object that Odin made.
 BOOT_PROGRAM_OUTPUTS :: [2]Build_Output{{kind = "boot program", path = BOOT_PROGRAM}, {kind = "object", path = BOOT_PROGRAM_OBJECT}}
 
+boot_program_build_outputs :: proc() -> []Build_Output {
+	if build_formula_boot || formula_folder_is_native(foundation.SOURCE_FOLDER_BOOT) {
+		out := make([]Build_Output, 1, context.temp_allocator)
+		out[0] = {kind = "boot program", path = BOOT_PROGRAM}
+		return out
+	}
+	out := make([]Build_Output, len(BOOT_PROGRAM_OUTPUTS), context.temp_allocator)
+	all := BOOT_PROGRAM_OUTPUTS
+	copy(out, all[:])
+	return out
+}
+
 // One output over several builds: each distinct content, in the order of its
 // first build, and the count of builds that gave it.
 Distinct_Results :: struct {
@@ -256,7 +268,7 @@ repeat_all :: proc(count: int) -> int {
 			append(&all, Distinct_Results{owner = build.name, output = output})
 		}
 	}
-	for output in BOOT_PROGRAM_OUTPUTS {
+	for output in boot_program_build_outputs() {
 		append(&all, Distinct_Results{owner = "boot", output = output})
 	}
 	for number in 1 ..= count {
@@ -332,7 +344,7 @@ outputs_same_after_second_build :: proc() -> bool {
 		append(&all, Distinct_Results{owner = "pointers", output = {kind = "pointer theme file", path = path}})
 	}
 	// The build of `test` made the boot program of the main boot volume.
-	for output in BOOT_PROGRAM_OUTPUTS {
+	for output in boot_program_build_outputs() {
 		append(&all, Distinct_Results{owner = "boot", output = output})
 	}
 	for &result in all {
@@ -376,7 +388,7 @@ repro_hashes_text :: proc(allocator := context.temp_allocator) -> (text: string,
 	for path in theme_paths {
 		append(&all, Distinct_Results{owner = "pointers", output = {kind = "pointer theme file", path = path}})
 	}
-	for output in BOOT_PROGRAM_OUTPUTS {
+	for output in boot_program_build_outputs() {
 		append(&all, Distinct_Results{owner = "boot", output = output})
 	}
 	b := strings.builder_make(allocator)

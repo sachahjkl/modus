@@ -641,6 +641,10 @@ build_module :: proc(build: foundation.Module_Description) -> bool {
 			fmt.eprintfln("modustool: native Formula module %s: %s", build.name, problem)
 			return false
 		}
+		if build.form == .Kernel {
+			_, ok := formula_kernel_install(toolchain, build, release = true)
+			return ok
+		}
 		_, ok := formula_module_install(toolchain, build, release = true)
 		return ok
 	}

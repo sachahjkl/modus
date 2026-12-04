@@ -71,7 +71,7 @@ Algorithms and specifications implemented from scratch in `src/` without copying
 
 | Algorithm | Authors | Upstream | Reference license | Place | Funding |
 |---|---|---|---|---|---|
-| EEVDF (Earliest Eligible Virtual Deadline First) scheduling | Ion Stoica, Hussein Abdel-Wahab; Peter Zijlstra (Linux EEVDF) | EEVDF paper (1995), Linux scheduler | Paper / GPL-2.0 | `src/modulus/schedule.odin` | https://www.linuxfoundation.org/about/donate |
+| EEVDF (Earliest Eligible Virtual Deadline First) scheduling | Ion Stoica, Hussein Abdel-Wahab; Peter Zijlstra (Linux EEVDF) | EEVDF paper (1995), Linux scheduler | Paper / GPL-2.0 | `src/modulus/schedule.fm` | https://www.linuxfoundation.org/about/donate |
 | Exact-area analytic glyph rasterizer | Raph Levien, Sean Barrett | font-rs, stb_truetype 2 | Apache-2.0 / MIT | `src/library/modus/vector_font/raster.odin` | https://github.com/sponsors/raphlinus |
 | Exact-area analytic path and text rasterizer | Raph Levien, Sean Barrett | font-rs, stb_truetype 2 | Apache-2.0 / MIT | `src/library/modus/text_rendering/raster.odin` | https://github.com/sponsors/raphlinus |
 | Copy-on-write B-tree object store | Kent Overstreet, Fuchsia Fxfs authors | bcachefs, Fuchsia Fxfs | GPL-2.0 / BSD-3-Clause | `src/library/internal/storage/storage_tree/storage_tree.odin` | https://www.patreon.com/bcachefs |

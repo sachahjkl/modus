@@ -32,4 +32,4 @@ The boot volume is the disk from which the firmware starts the machine. It holds
 
 ## State
 
-Built: computed FAT32 volume sizing (`volume_layout_of`), computed debug image bound in `boot_info.debug_image_bound` and `src/boot/debug_image.odin`, and pure kernel range validation in `boot_info.debug_image_pages` with host tests.
+Built: computed FAT32 volume sizing (`volume_layout_of`), computed debug image bound in `boot_info.debug_image_bound` and `src/boot/debug_image.fm`, and pure kernel range validation in `boot_info.debug_image_pages` with host tests.

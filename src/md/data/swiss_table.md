@@ -23,8 +23,8 @@ Lookups in modus fall into two distinct classes. Only the second belongs in a ha
 
 When the system itself issues an identifier to a caller, it indexes directly into a fixed array by slot and checks a generation or serial counter. No hash table is needed and no collision can occur:
 
-- **Kernel handles** (`src/modulus/process.odin`): `Process.handles` is a fixed array of `Handle_Slot`; an `op.Handle` packs `(index + 1) | (generation << 16)`. Closing increments `generation`, so stale handles fail in one array read.
-- **Kernel objects and waits** (`src/modulus/process.odin`, `src/modulus/wait.odin`): `processes[slot].serial`, `threads[slot].serial`, `regions[slot].serial`, and `thread.wait_serial`.
+- **Kernel handles** (`src/modulus/process.fm`): `Process.handles` is a fixed array of `Handle_Slot`; an `op.Handle` packs `(index + 1) | (generation << 16)`. Closing increments `generation`, so stale handles fail in one array read.
+- **Kernel objects and waits** (`src/modulus/process.fm`, `src/modulus/wait.fm`): `processes[slot].serial`, `threads[slot].serial`, `regions[slot].serial`, and `thread.wait_serial`.
 - **Process references across services** (`root`, `monitor`, `inspect`, `debugger`, `log`): `(process_slot, process_serial)` pairs (`process_page.row_find`, `logged_disk_process[slot]`).
 - **Compositor surfaces, clipboards, and key serials** (`src/modules/system/compositor/`): `surface_serial`, `resize_serial`, `clipboard.lend_serial`, and `key_serial`.
 - **Host tool candidates** (`tools/modustool/`): dense tables addressed by internal handles in host tools belong in Odin's `core:container/handle_map` (slot + generation). Outside-key symbol and path maps in `tools/modustool` (`site/`, `similarity/`, `build/`) already use Odin's built-in `map`.

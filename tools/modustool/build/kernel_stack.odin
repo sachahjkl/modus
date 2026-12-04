@@ -1,7 +1,6 @@
 package build
 
 import info "modus:contract/boot_info"
-import iommu "modulus:iommu"
 import op "modus:contract/operation"
 import "core:fmt"
 import "core:os"
@@ -14,6 +13,10 @@ import "modustool:foundation"
 // the linked kernel, and the arguments pushed outside a frame from the scan
 // of the stack pointer. Each rule that the graph cannot read is a row of a
 // table below, with its reason.
+
+// Maximum domain page-table levels of the IOMMU (src/modulus/iommu/iommu.fm,
+// DOMAIN_TABLE_LEVELS_MOST: 4-level Intel VT-d / AMD-Vi translation tables).
+IOMMU_DOMAIN_TABLE_LEVELS_MOST :: 4
 
 // The frame that interrupt_common and kernel_enter push before they call
 // kernel_interrupt: the 15 registers, the vector, the error code, and the
@@ -189,7 +192,7 @@ kernel_stack_rules := Kernel_Stack_Rules {
 		// The self test fills the stack on purpose, until the guard page.
 		{"kernel::self_test.overflow", 0},
 		// One call for each level of the tables of a domain of the IOMMU.
-		{"kernel::[iommu.odin]::tables_free", iommu.DOMAIN_TABLE_LEVELS_MOST},
+		{"kernel::[iommu.odin]::tables_free", IOMMU_DOMAIN_TABLE_LEVELS_MOST},
 		// One call for each level of a page table of the processor.
 		{"kernel::mappings_report.walk", info.PAGE_TABLE_LEVELS},
 	},

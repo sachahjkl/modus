@@ -110,7 +110,7 @@ A run that fails its check costs the record its colors, never its text: the text
 
 ### The cost of the value runs
 
-On the path of `log` in the kernel: one store of 6 bytes for each value, and at most 12 runs on the stack (72 bytes, `KERNEL_LOG_RUN_LIMIT` in `src/modulus/serial.odin`). In `log_record`, under the log lock: one pass over the runs for each record, at most 32 steps. No allocation. The serial port gets the same bytes as a record with no runs.
+On the path of `log` in the kernel: one store of 6 bytes for each value, and at most 12 runs on the stack (72 bytes, `KERNEL_LOG_RUN_LIMIT` in `src/modulus/serial.fm`). In `log_record`, under the log lock: one pass over the runs for each record, at most 32 steps. No allocation. The serial port gets the same bytes as a record with no runs.
 
 ### Log facts
 
@@ -734,8 +734,8 @@ A span that starts with `tools/` is read too: the tool is no source of the syste
 
 | Span | How the check reads it |
 |---|---|
-| `src/modulus/enter.odin`, `src/library/modus/system`, `tools/modustool/main.odin` | A file or a folder: it must exist |
-| `src/modulus/enter.odin:34` | The path before the `:`. A line number is not checked |
+| `src/modulus/enter.fm`, `src/library/modus/system`, `tools/modustool/main.odin` | A file or a folder: it must exist |
+| `src/modulus/enter.fm:34` | The path before the `:`. A line number is not checked |
 | `src/modules/system/*/main.odin`, `src/modules/system/<name>/main.odin` | A name that is not written out ends the path at the folder before it: `src/modules/system` must exist |
 | `build/modules/x`, `docs/reference/modules/` | Not a source path: the name of a source folder is inside a longer path |
 | `modustool check`, `kernel`, `"modus:contract/ring"` | Not a source path: the span does not start with the name of a folder and a `/` |
@@ -808,7 +808,7 @@ The package of the kernel itself holds the state of the kernel, and this rule do
 **When it runs.** Before the first compiler of each build starts: `build`, `test`, `run`, `measure`, `screenshots`, `film`, `repeat`, and `module <name>` with no step. `modustool check` runs it first, and `modustool library-imports` runs it alone. A refused import, and a test with no build line, stop the build with the file, the line and the text:
 
 ```
-modustool: src/modulus/serial.odin:12: the import "modus:sentence" is refused: a source of src/modulus imports a package of base:, under modus:contract/ or under modulus:, by a path with no ".."; the kernel imports no support package and no internal part
+modustool: src/modulus/serial.fm:12: the import "modus:sentence" is refused: a source of src/modulus imports a package of base:, under modus:contract/ or under modulus:, by a path with no ".."; the kernel imports no support package and no internal part
 modustool: src/library/modus/sentence/parse_test.odin:4: the test imports "core:testing" and has no build line: a test of src/ that imports a package of core: starts with "#+build !freestanding", so that no build of the system reads it
 ```
 

@@ -80,6 +80,7 @@ import "modustool:foundation"
 // the imports of its origin: both may import a package of the core library.
 LIBRARY_IMPORT_BASE_START :: "base:"
 LIBRARY_IMPORT_CORE_START :: "core:"
+LIBRARY_IMPORT_FORMULA_START :: "formula:"
 
 // The build line of a host test: the compiler builds the file for the host
 // only, and no build of the system reads it.
@@ -371,7 +372,7 @@ library_import_is_allowed :: proc(path: string, form: Library_Source_Form) -> bo
 			return true
 		}
 	}
-	return form.test && library_import_names_a_package_under(path, LIBRARY_IMPORT_CORE_START)
+	return form.test && (library_import_names_a_package_under(path, LIBRARY_IMPORT_CORE_START) || library_import_names_a_package_under(path, LIBRARY_IMPORT_FORMULA_START))
 }
 
 // library_import_rule_words gives the rule of a file, as the message of a

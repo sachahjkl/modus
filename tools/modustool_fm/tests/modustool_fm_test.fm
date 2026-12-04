@@ -178,24 +178,24 @@ test_roadmap_validation :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 @(private)
 mock_path_exists :: proc(p: string) -> bool {
-	return p == "src/modulus/main.odin" || p == "src/modules" || p == "tools/modustool_fm/main.fm"
+	return p == "src/modulus/main.fm" || p == "src/modules" || p == "tools/modustool_fm/main.fm"
 }
 
 test_source_paths_checker :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	starts := commands.build_source_path_starts(arena)
 
-	p1, ok1 := commands.source_path_of_span("src/modulus/main.odin:42", starts)
+	p1, ok1 := commands.source_path_of_span("src/modulus/main.fm:42", starts)
 	testing.expect(t, ok1)
-	testing.expect_value(t, p1, "src/modulus/main.odin")
+	testing.expect_value(t, p1, "src/modulus/main.fm")
 
-	p2, ok2 := commands.source_path_of_span("src/modules/*/main.odin", starts)
+	p2, ok2 := commands.source_path_of_span("src/modules/*/main.fm", starts)
 	testing.expect(t, ok2)
 	testing.expect_value(t, p2, "src/modules")
 
 	_, ok3 := commands.source_path_of_span("build/modules/kernel.module", starts)
 	testing.expect(t, !ok3)
 
-	doc := "See `src/modulus/main.odin:10` and `tools/modustool_fm/main.fm`.\n```\n`src/modulus/does_not_exist.odin`\n```\nMissing: `src/modulus/missing.odin`.\n"
+	doc := "See `src/modulus/main.fm:10` and `tools/modustool_fm/main.fm`.\n```\n`src/modulus/does_not_exist.fm`\n```\nMissing: `src/modulus/missing.fm`.\n"
 	probs, spans := commands.check_document_source_paths(arena, "docs/test.md", doc, starts, mock_path_exists)
 	testing.expect_value(t, spans, 3)
 	testing.expect_value(t, len(probs), 1)
@@ -514,6 +514,84 @@ test_signed_boot_image_encode_and_ed25519_verify :: proc(t: ^testing.T, arena: ^
 	testing.expect(t, crypto.ed25519_verify(pub, msg[:], sig))
 }
 
+test_test_cli_and_discovery :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	// Refusals first: missing --filter value and non-positive --jobs.
+	bad_f := [2]string{"test", "--filter"}
+	of_bad := commands.parse_cli_args(arena, bad_f[:])
+	testing.expect(t, len(of_bad.error_message) > 0)
+
+	bad_j := [2]string{"test", "--jobs=0"}
+	oj_bad := commands.parse_cli_args(arena, bad_j[:])
+	testing.expect(t, len(oj_bad.error_message) > 0)
+
+	// Valid `test` command forms.
+	a0 := [1]string{"test"}
+	o0 := commands.parse_cli_args(arena, a0[:])
+	testing.expect_value(t, o0.command, .Test)
+	testing.expect_value(t, o0.test_filter, "")
+	testing.expect_value(t, o0.jobs, 0)
+	testing.expect_value(t, o0.error_message, "")
+
+	a1 := [3]string{"test", "--filter=iommu", "--jobs=6"}
+	o1 := commands.parse_cli_args(arena, a1[:])
+	testing.expect_value(t, o1.command, .Test)
+	testing.expect_value(t, o1.test_filter, "iommu")
+	testing.expect_value(t, o1.jobs, 6)
+	testing.expect_value(t, o1.error_message, "")
+
+	a2 := [5]string{"test", "--filter", "terminal_wrap", "-j", "2"}
+	o2 := commands.parse_cli_args(arena, a2[:])
+	testing.expect_value(t, o2.command, .Test)
+	testing.expect_value(t, o2.test_filter, "terminal_wrap")
+	testing.expect_value(t, o2.jobs, 2)
+	testing.expect_value(t, o2.error_message, "")
+
+	// Entry point detection: // run:, exported run_* :: proc() -> int, skipping @(private), and invalid files.
+	m1, p1 := commands.detect_test_entry("module x\n// run: run_all() == 0\nrun_all :: proc() -> int { return 0 }\n")
+	testing.expect_value(t, m1, .Formula_Test)
+	testing.expect_value(t, p1, "")
+
+	m2, p2 := commands.detect_test_entry("module x\n@(private)\nrun_helper :: proc() -> int { return 0 }\nrun_slot_set_tests :: proc() -> int {\n\treturn 0\n}\n")
+	testing.expect_value(t, m2, .Formula_Run)
+	testing.expect_value(t, p2, "run_slot_set_tests")
+
+	m3, p3 := commands.detect_test_entry("module x\nhelper :: proc() {}\n")
+	testing.expect_value(t, m3, .Invalid)
+	testing.expect_value(t, p3, "")
+
+	// Output parsing helper for `formula run`.
+	testing.expect_value(t, commands.last_non_empty_line("0\n"), "0")
+	testing.expect_value(t, commands.last_non_empty_line("\n  0\r\n\n"), "0")
+	testing.expect_value(t, commands.last_non_empty_line("info line\n3\n"), "3")
+	testing.expect_value(t, commands.last_non_empty_line("   \n\t\r\n"), "")
+
+	// Substring filter matching.
+	sample := commands.Test_Case{
+		file_path  = "src/modulus/iommu/amd_vi_test.fm",
+		dir_path   = "src/modulus/iommu",
+		entry_proc = "run_amd_vi_tests",
+		mode       = .Formula_Run,
+		domain     = .Modulus,
+	}
+	testing.expect(t, commands.matches_test_filter(sample, ""))
+	testing.expect(t, commands.matches_test_filter(sample, "iommu"))
+	testing.expect(t, commands.matches_test_filter(sample, "amd_vi"))
+	testing.expect(t, !commands.matches_test_filter(sample, "clock_layout"))
+
+	// Live discovery on repository finds this tool suite and native modulus/module suites.
+	self_cases := commands.discover_all_tests(arena, "modustool_fm_test")
+	testing.expect_value(t, len(self_cases), 1)
+	if len(self_cases) == 1 {
+		testing.expect_value(t, self_cases[0].mode, .Formula_Test)
+		testing.expect_value(t, self_cases[0].domain, .Tool)
+	}
+	all_cases := commands.discover_all_tests(arena, "")
+	testing.expect(t, len(all_cases) >= 44)
+	for tc in all_cases {
+		testing.expect(t, tc.mode != .Invalid)
+	}
+}
+
 run_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, arena: ^memory.Arena)) {
 	mark := memory.arena_mark(arena)
 	fn(t, arena)
@@ -539,5 +617,6 @@ run_all :: proc() -> int {
 	run_one(&t, &arena, test_native_os_032857b_apis)
 	run_one(&t, &arena, test_fat32_volume_encode_and_refusals)
 	run_one(&t, &arena, test_signed_boot_image_encode_and_ed25519_verify)
+	run_one(&t, &arena, test_test_cli_and_discovery)
 	return t.failed
 }
