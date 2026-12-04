@@ -35,7 +35,7 @@ This guide describes the line that is typed at the console: Lex, the language th
 
 ## What the console owns
 
-The console owns the line that the input edits: its bytes, the caret, the line history, and the completion list. The terminal draws them and gives the keys. The terminal holds a surface, the two memory objects that it shares with its process (the terminal ring and the text region), and a handle that reads the state of the process. A line is UTF-8: a key of the layout of France types é in its two bytes, and each key moves the caret over a whole character, or removes a whole character (`docs/glossary/text.md`, "Text encoding"). The procedures that change the line are in `src/library/modus/line_editor`: they have no state of their own and make no kernel call, so host tests run each key (`src/library/modus/line_editor/line_editor_test.odin`). The console uses them in `src/modules/system/console/main.fm` and `src/modules/system/console/completion.fm`.
+The console owns the line that the input edits: its bytes, the caret, the line history, and the completion list. The terminal draws them and gives the keys. The terminal holds a surface, the two memory objects that it shares with its process (the terminal ring and the text region), and a handle that reads the state of the process. A line is UTF-8: a key of the layout of France types é in its two bytes, and each key moves the caret over a whole character, or removes a whole character (`docs/glossary/text.md`, "Text encoding"). The procedures that change the line are in `src/library/modus/line_editor`: they have no state of their own and make no kernel call, so host tests run each key (`src/library/modus/line_editor/line_editor_test.fm`). The console uses them in `src/modules/system/console/main.fm` and `src/modules/system/console/completion.fm`.
 
 ## Lex
 
@@ -540,7 +540,7 @@ A line has one result, and the console draws it by its kind. No command writes t
 
 ### The drawers
 
-One drawer exists for each kind of result. A drawer knows no command: it reads the value, and for a record or a table the description of its record. The drawers are in `src/library/modus/console_results`: they have no state, call no allocator and make no kernel call, and host tests draw each kind into a text (`src/library/modus/console_results/console_results_test.odin`). A drawer writes parts of a line to the console with what each part is; the console chooses the color.
+One drawer exists for each kind of result. A drawer knows no command: it reads the value, and for a record or a table the description of its record. The drawers are in `src/library/modus/console_results`: they have no state, call no allocator and make no kernel call, and host tests draw each kind into a text (`src/library/modus/console_results`). A drawer writes parts of a line to the console with what each part is; the console chooses the color.
 
 | Kind | What the drawer writes |
 |---|---|
@@ -571,7 +571,7 @@ console     4        3               412         38       1830211
 
 ![A table of the console: each field in the color of its value kind](screenshots/console_value_kinds.png)
 
-**The colors.** A value has the color of its value kind, from the one table that the window of the log and the site read (`src/library/modus/graphics/value_colors.odin`; `docs/DESIGN.md`, "The colors of values"). The console sends the kind (`Style.value_kind`), and the terminal chooses its color in the appearance in force. The colors in the table below are those of the dark appearance. The kind of a field comes from the description of its record (`MODULE_CONTRACT.md`, "The unit of an Integer field" and "The kind of a field"):
+**The colors.** A value has the color of its value kind, from the one table that the window of the log and the site read (`src/library/modus/graphics/value_colors.fm`; `docs/DESIGN.md`, "The colors of values"). The console sends the kind (`Style.value_kind`), and the terminal chooses its color in the appearance in force. The colors in the table below are those of the dark appearance. The kind of a field comes from the description of its record (`MODULE_CONTRACT.md`, "The unit of an Integer field" and "The kind of a field"):
 
 | Value | Value kind | Color |
 |---|---|---|
@@ -833,7 +833,7 @@ One state loses a key. While Escape can stop a call of the line, the console mus
 
 Escape has one more meaning, and only in one state: while the line waits in a call of a sandboxed process or of a service, or for the next record of a record stream ("Streams"), Escape stops that wait at once, also when keys wait. While the line is in no such call (a built-in command, a direct call, the drawing of the result), Escape waits as each key, and then closes the list that the keys before it opened. So `clear()`, then `mcnt`, Escape and Tab typed before `clear()` ended, give what they give when typed slowly: the list opens at `m`, Escape closes it, Tab opens it again.
 
-The rules are `line_editor.running_key_action` and `line_editor.running_key_can_be_taken` (`src/library/modus/line_editor/running_keys.odin`), with their host tests. A direct call that does not return cannot be stopped: the module runs in the thread of the lines; `isolate` such a module.
+The rules are `line_editor.running_key_action` and `line_editor.running_key_can_be_taken` (`src/library/modus/line_editor/running_keys.fm`), with their host tests. A direct call that does not return cannot be stopped: the module runs in the thread of the lines; `isolate` such a module.
 
 A chosen name replaces the whole name at the caret, also its part after the caret, up to a dot. A command or an export gets its `(`, unless a `(` follows; a name in quotes gets its closing quote, unless one follows.
 
@@ -891,7 +891,7 @@ The tests pin these orders on real names of the system (the exports of `monitor`
 
 The pass back takes the latest place of each character: `set` in `manual.segments` takes the second `e`, not the `e` beside the `s`. A search of the best window costs more work for each name; the order above is the result of the bounded rule. For ASCII names and queries, a portable 128-bit vector form computes the exact same score and places (`docs/SIMD.md`, "10. The fuzzy match"); any byte past ASCII falls back to the scalar reference.
 
-**Frecency.** A name that matches gains a bonus of `min(bit_length(score >> 7), 8)` points (`src/library/modus/line_editor/frecency.odin`; `src/md/features/fuzzy_match.md`). The table holds up to 64 keys (FNV-1a 64-bit hash of the name bytes, 0 mapped to 1). Each use decays every score by `ceil(score / 32)` (removing entries that reach 0) and adds 1024 to each distinct name in the use (up to 16 names, capped below 32 768). One use gives a bonus of 4; regular use gives at most 8, which stays below every structural bonus (a run is 16, a segment start is 24, the name start is 32). The bonus never makes an unmatched name match and never changes the drawn match places. In the console, each line added to the line history counts one use of its identifier names and the part after each last dot; the table is rebuilt from the kept lines at load and emptied by `history_clear()`. The history search adds no frecency bonus because its tie order is age.
+**Frecency.** A name that matches gains a bonus of `min(bit_length(score >> 7), 8)` points (`src/library/modus/line_editor/frecency.fm`; `src/md/features/fuzzy_match.md`). The table holds up to 64 keys (FNV-1a 64-bit hash of the name bytes, 0 mapped to 1). Each use decays every score by `ceil(score / 32)` (removing entries that reach 0) and adds 1024 to each distinct name in the use (up to 16 names, capped below 32 768). One use gives a bonus of 4; regular use gives at most 8, which stays below every structural bonus (a run is 16, a segment start is 24, the name start is 32). The bonus never makes an unmatched name match and never changes the drawn match places. In the console, each line added to the line history counts one use of its identifier names and the part after each last dot; the table is rebuilt from the kept lines at load and emptied by `history_clear()`. The history search adds no frecency bonus because its tie order is age.
 
 The palette of the desktop ranks its entries with the same match, the same frecency bonus and the same order (`src/library/modus/line_editor`; `DESIGN.md`, "Palette"). Its tie order is: the entries chosen lately, the newest first; then the kind of the entry; then the order of its table.
 
@@ -964,7 +964,7 @@ The console colors each part of a line by what it is: a function name, a type, a
 
 The edit line, the line that the console writes back when Enter is pressed, and the rows of the completion list are colored by what each part is in Lex. One scanner reads them: `src/library/lex/console_language`. The parser of Lex (`src/library/lex/lex_parser`) reads its names, numbers and texts with the same procedures (`space_end`, `name_end`, `number_end`, `text_end`), so the colors and the parser agree on where a token starts and ends. The scanner calls no allocator, keeps no state, and never stops at a fault: a byte that the language does not take is one token of the kind Unknown.
 
-**The kinds.** The console sends kinds, not colors (`terminal.Code_Kind`). The terminal maps each kind to a class of the colors of code (`terminal.code_kind_classes`), and each class to a color of the design rules (`src/library/modus/graphics/code_colors.odin`, the table that the site reads too: `docs/DESIGN.md`, section 4). One table changes the colors of every terminal.
+**The kinds.** The console sends kinds, not colors (`terminal.Code_Kind`). The terminal maps each kind to a class of the colors of code (`terminal.code_kind_classes`), and each class to a color of the design rules (`src/library/modus/graphics/code_colors.fm`, the table that the site reads too: `docs/DESIGN.md`, section 4). One table changes the colors of every terminal.
 
 | Kind | What | Class | Color | On the background `0x0B1018` | On the card `0x17212E` |
 |---|---|---|---|---|---|
@@ -978,7 +978,7 @@ The edit line, the line that the console writes back when Enter is pressed, and 
 | Words | The words of a row that are not code: "export of", "command", "3 lines ago"; a comment of a line, `// …` | Comment | `0x9CA6B2` | 7.73 | 6.58 |
 | Unknown | A name that is no command, module or variable; a byte that Lex does not take | Comment | `0x9CA6B2` | 7.73 | 6.58 |
 
-A part with no class has the color of the text around it: the tone of the line, or the text color `0xDCE4EC` in a row of the list (14.84 and 12.64). A host test computes each contrast on the background and on both colors of the card; the bound is 4.5 (`src/library/modus/terminal/code_runs_test.odin`).
+A part with no class has the color of the text around it: the tone of the line, or the text color `0xDCE4EC` in a row of the list (14.84 and 12.64). A host test computes each contrast on the background and on both colors of the card; the bound is 4.5 (`src/library/modus/terminal`).
 
 **A line that is typed.** The console makes the runs of the edit line at each key that changes it, before it sends the line:
 

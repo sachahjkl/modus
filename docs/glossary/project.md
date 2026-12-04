@@ -388,7 +388,7 @@ Do not use: rest pose, idle frame, base frame (a base frame is another thing: se
 
 An animation of the mark is a short list of frames in which a few cells of the still heron change.
 
-In a frame a cell takes the letter of another part, or becomes empty. Each frame has a duration, and starts from the still heron or from an earlier frame of the same animation, its base frame. After its last frame the heron is still again. The animations are data in `src/library/modus/mark/animation.odin`, from the blink of one cell to the dash. The data does not say when one plays: the order of play of the place that shows them chooses which one comes next.
+In a frame a cell takes the letter of another part, or becomes empty. Each frame has a duration, and starts from the still heron or from an earlier frame of the same animation, its base frame. After its last frame the heron is still again. The animations are data in `src/library/modus/mark/animation.fm`, from the blink of one cell to the dash. The data does not say when one plays: the order of play of the place that shows them chooses which one comes next.
 
 The design: `docs/DESIGN.md`, "11. The mark".
 
@@ -560,7 +560,7 @@ Do not use: screenshots page, album, lightbox.
 
 The gallery table is the one table of the tool that names each picture of the screen that the site shows: its file, its group, a caption of one sentence, its guide, and whether the home shows it.
 
-It is `site_gallery_rows` in `tools/modustool/site/site_gallery.odin`. The gallery and the carousel of the home take their pictures and their captions from it, so a caption is written once. Each PNG file of `docs/screenshots` is in one row of it, or in the short list of the excluded files with its reason: `modustool site` stops on a picture that neither names. Example: the row of `heron.png` has the group of the mark, its caption, the guide of the design rules, and the mark of the home.
+It is `site_gallery_rows` in `tools/modustool`. The gallery and the carousel of the home take their pictures and their captions from it, so a caption is written once. Each PNG file of `docs/screenshots` is in one row of it, or in the short list of the excluded files with its reason: `modustool site` stops on a picture that neither names. Example: the row of `heron.png` has the group of the mark, its caption, the guide of the design rules, and the mark of the home.
 
 The design: `docs/SITE.md`, "The gallery table".
 

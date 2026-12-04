@@ -146,4 +146,4 @@ Compile a freestanding C source with `clang --target=x86_64-unknown-none-elf -ff
 
 ## State
 
-Built: the language-neutral `Module_Manifest` type and strict parser (`tools/modustool/build/manifest.odin`), the hardened ELF reader and freestanding `ET_REL` converter (`tools/modustool/build/elf.odin`, `tools/modustool/build/convert.odin`, `tools/modustool/build/relocatable_elf.odin`), and adversarial host tests covering both synthetic `ET_REL` objects and freestanding C compiled with `clang`. Left: a CLI subcommand exposing `convert-object` for external build systems and debug-object generation from `ET_REL` DWARF sections.
+Built: the language-neutral `Module_Manifest` type and strict parser (`tools/modustool/commands/build.fm`), the hardened ELF reader and freestanding `ET_REL` converter (`tools/modustool/commands/build.fm`, `tools/modustool/commands/build.fm`, `tools/modustool/commands/build.fm`), and adversarial host tests covering both synthetic `ET_REL` objects and freestanding C compiled with `clang`. Left: a CLI subcommand exposing `convert-object` for external build systems and debug-object generation from `ET_REL` DWARF sections.

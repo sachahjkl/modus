@@ -2,7 +2,7 @@
 
 A stopped process has two facts, kept apart: its stop cause, which the kernel records and no process can forge, and its stop outcome, which a process chooses only when it stops itself. This file records the two enums, how they cross the border of the kernel, their readers, the error record of a failed stop as a later step, the migration from the open stop code, and the forms that were refused.
 
-The operation is in `src/library/modus/contract/operation/operation.odin`, `Process_Stop` and `Process_State`. The terms are in [`docs/glossary/running_code.md`](../../../docs/glossary/running_code.md), "Stop cause" and "Stop outcome".
+The operation is in `src/library/modus/contract/operation/operation.fm`, `Process_Stop` and `Process_State`. The terms are in [`docs/glossary/running_code.md`](../../../docs/glossary/running_code.md), "Stop cause" and "Stop outcome".
 
 ## The purpose
 

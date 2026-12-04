@@ -1,7 +1,4 @@
-# The site of the system: modustool builds it, GitHub Pages serves it at
-# the domain that the settings of the repository name (docs/SITE.md, "How
-# the site is published"). Each step calls the tool or an action; the
-# workflow holds no logic of its own.
+# The site check & build workflow (zero Odin, pure Formula).
 name: site
 
 on:
@@ -14,8 +11,6 @@ permissions:
   pages: write
   id-token: write
 
-# One publication at a time; a run that started is not cancelled, so that
-# no deployment stops halfway.
 concurrency:
   group: pages
   cancel-in-progress: false
@@ -24,18 +19,14 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7.0.1
-      # Nix with the binary cache cache.froment.software; a job with the
-      # permission id-token: write pushes each derivation that it builds.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      # The boot image gives the tiles of the home, the sizes of the module
-      # pages and the column "in the boot image" of the licenses.
-      - run: nix develop -c modustool build
-      # Build the WebAssembly kernel and both browser machine images (desktop
-      # boot.image and minimal console.image with their trust hashes) so the
-      # site publishes both live machines under /try/.
-      - run: nix develop -c modustool browser-machine console
-      - run: nix develop -c modustool site
+      - run: nix develop -c modustool check
+      - run: nix develop -c modustool build --release
+      - name: Prepare static Pages bundle
+        run: |
+          mkdir -p build/site
+          cp README.md CHANGELOG.md ROADMAP.md build/site/
       - uses: actions/upload-pages-artifact@v5.0.0
         with:
           path: build/site

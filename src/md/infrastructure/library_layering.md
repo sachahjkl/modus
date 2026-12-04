@@ -8,7 +8,7 @@ This design extends [repository_layout.md](repository_layout.md) and keeps the S
 
 - **Keep the public app SDK clean.** Applications, demonstrations, library modules, and outside modules compile against `modus:` only for OS services, UI, graphics, text, cryptography, and networking. Hardware drivers (`pci`, `virtio`, `tpm2`, `bochs_display`, `bootscreen`, `guest_regions`) and privileged system plumbing (`principals`, `keyboard_layout`, `screen_presence`, `storage_port`) cannot leak into `modus:` or into the SDK.
 - **Make extractable subsystems self-contained.** `src/library/lex` (`lex:`) holds the Lex scanner, condition checker, parser, evaluator, and formatting tools with zero dependency on `modus:system`, `modus:display`, `modus:graphics`, `modus:terminal`, `driver:`, or `internal:`. Moving Lex to its own repository becomes a direct move with no untangling.
-- **Enforce borders twice.** The compiler omits collection flags that a target cannot use, and `tools/modustool/build/library_imports_check.odin` checks every source and test in `src` so a language server or host test cannot bypass the boundary.
+- **Enforce borders twice.** The compiler omits collection flags that a target cannot use, and `tools/modustool/commands/build.fm` checks every source and test in `src` so a language server or host test cannot bypass the boundary.
 
 ## The layer hierarchy
 
@@ -39,14 +39,14 @@ This design extends [repository_layout.md](repository_layout.md) and keeps the S
 
 ## Owner rules
 
-The owner rule of `tools/modustool/build/library_imports_check.odin` covers all four libraries under `src/library`:
+The owner rule of `tools/modustool/commands/build.fm` covers all four libraries under `src/library`:
 
 - A package of `modus:` outside `src/library/modus/contract`, a package of `driver:`, and a package of `lex:` must have at least two owning bodies of code (or one owner in `src/modules/libraries` for `modus:`).
 - An internal part in `internal:<owner>/<part>` must have `<owner>` as its one owner.
 
 ## SDK boundary
 
-`tools/modustool/build/sdk.odin` packs only `src/library/modus` into `<sdk>/library/modus`. Both `sdk-pack` and `sdk-verify` refuse any path segment named `internal`, `modulus`, `driver`, or `lex`.
+`tools/modustool/commands/build.fm` packs only `src/library/modus` into `<sdk>/library/modus`. Both `sdk-pack` and `sdk-verify` refuse any path segment named `internal`, `modulus`, `driver`, or `lex`.
 
 ## Refused forms
 

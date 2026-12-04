@@ -6,7 +6,7 @@ The repository holds a copy of the cryptography of `core:crypto` in `src/library
 
 Odin refuses one program that imports two packages of one name ("Duplicate declaration of 'package _subtle'"). With the names of the origin, a host program could not import both the copy and `core:crypto`:
 
-- The tool `tools/modustool` imports the copy through the system description, the replacement rows and QUIC. Before the rename, it could not import `core:crypto` and carried its own SipHash in `tools/modustool/build/fact_key.odin`.
+- The tool `tools/modustool` imports the copy through the system description, the replacement rows and QUIC. Before the rename, it could not import `core:crypto` and carried its own SipHash in `tools/modustool/commands/build.fm`.
 - A host program that uses `gui_toolkit` imports `core:crypto/hash` and MD5. It could not also import the QUIC packages of the system. The native viewer of the remote display is such a program.
 
 A name that `core:crypto` does not use removes the clash for each host program at once.
@@ -30,7 +30,7 @@ Only the declared name collides: two packages of one declared name in one progra
 - **One prefix, then the name of the origin whole.** The check derives the name of the copy from the name of the origin with one concatenation. A reader sees the origin name in each name. `_chacha20` and `chacha20` stay two names: `modus__chacha20` and `modus_chacha20`. The double `_` is the leading `_` of an internal package of the origin.
 - **The folders keep the names of the origin.** The path of a taken file is the path of its origin under another start. The rule `"core:crypto/` to `"modus:cryptography/` stays one rule, and the manifest and the reuse list keep their paths.
 - **No import changes for the name.** The check never adds an alias. Each importer in `src/` and `tools/` keeps its import as it was, and its code keeps `sha2.` and `ed25519.`.
-- **One table in the check.** `cryptography_packages` in `tools/modustool/checks/cryptography_origin.odin` names each folder of the copy with the package name of its origin. For a taken file, the check finds the row of its folder. It then needs the line `package <name of the origin>` exactly one time, as a whole line, and puts the line of the copy in its place. A comment line that starts with the same words is another line (`argon2id` has one). The check refuses a folder with no row, and a package line that is missing or doubled.
+- **One table in the check.** `cryptography_packages` in `tools/modustool/commands/check.fm` names each folder of the copy with the package name of its origin. For a taken file, the check finds the row of its folder. It then needs the line `package <name of the origin>` exactly one time, as a whole line, and puts the line of the copy in its place. A comment line that starts with the same words is another line (`argon2id` has one). The check refuses a folder with no row, and a package line that is missing or doubled.
 - **A file of the system in a folder of the copy declares the package of the copy.** Each file of one folder must declare one name, and a file in the place of a hardware dispatch, or a test, could keep the name of the origin and bring the clash back. The check reads its package line beside its hash.
 - The compatibility layer (`compatibility_crypto`, ...) and the vectors had their own names already. They keep them.
 
@@ -51,4 +51,4 @@ Only the declared name collides: two packages of one declared name in one progra
 
 ## State
 
-The packages are renamed, and the check and its host tests accept the new names and refuse each other difference. A host test of the tool imports `core:crypto/sha2` and the copy of `sha2` in one package, and both give the SHA-256 of FIPS 180-2. `tools/modustool/build/fact_key.odin` now calls `core:crypto/siphash` directly.
+The packages are renamed, and the check and its host tests accept the new names and refuse each other difference. A host test of the tool imports `core:crypto/sha2` and the copy of `sha2` in one package, and both give the SHA-256 of FIPS 180-2. `tools/modustool/commands/build.fm` now calls `core:crypto/siphash` directly.

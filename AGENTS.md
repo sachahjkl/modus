@@ -39,9 +39,9 @@ Each kind of content has one place. The intent of a design is in `src/md`. A gui
 
 ## Changelog
 
-- `CHANGELOG.md`, at the root of the repository, records each release in the Keep a Changelog format. Its version numbers are in `src/library/modus/contract/release/release.odin`.
+- `CHANGELOG.md`, at the root of the repository, records each release in the Keep a Changelog format. Its version numbers are in `src/library/modus/contract/release/release.fm`.
 - A branch adds one fragment in `changelog.d/` for each change that a reader notices (`modustool changelog new`; read `changelog.d/README.md`). A change that a reader sees always gets its fragment.
-- Never edit `CHANGELOG.md` or `src/library/modus/contract/release/release.odin`: `modustool changelog release` writes them.
+- Never edit `CHANGELOG.md` or `src/library/modus/contract/release/release.fm`: `modustool changelog release` writes them.
 - `modustool ship` makes a release: it assembles the fragments, commits, makes the signed tag `v<number>` and pushes both. The tag starts the release workflow, which publishes the signed release image (`src/md/infrastructure/releases.md`, `src/md/infrastructure/release_image.md`).
 - `modustool changelog check` checks the fragments and the file; `modustool check` runs it.
 
@@ -64,7 +64,7 @@ Each kind of content has one place. The intent of a design is in `src/md`. A gui
 - Each step adds one capability to a system that works. Each step is a tested commit on `master`.
 - Before 1.0, nothing is kept for compatibility: a behaviour, a sentence, a format or an interface changes when a better one is designed. Do not copy an old behaviour only because it exists. A test that the change breaks is read to its cause; if the new behaviour is the right one, change the test, the guide and the changelog fragment, not the code.
 - Finished work is merged into `master` and pushed, and its branch is deleted. No branch stays after its work is done.
-- All automation is a command of `tools/modustool`. Run it with `nix develop -c modustool <command>`. The tool uses the Odin standard library only.
+- All automation is a command of `tools/modustool`. Run it with `nix develop -c modustool <command>`. The tool is written in pure Formula with zero Odin and zero libc.
 - Keep the documentation up to date: a change of the code changes, in the same commit, each document that describes it: the intent file, the guide of its subject, the glossary, `README.md`, the changelog fragment and the news entry when a reader sees the change. A document that says what the code no longer does is a fault, as a failing test is.
 - Features first: write several features in parallel. A merge needs its build and the test of its own part. The full check, the release and the publication of the site run once, at the end of a batch.
 - Kernel code, concurrent code and code that reads the network get an independent review before the merge: a fresh read of the change, often by a new agent session.
@@ -72,7 +72,7 @@ Each kind of content has one place. The intent of a design is in `src/md`. A gui
 - A guide never names a person or a role of the project, a step or a date of a decision. It states the rule.
 - A news entry never says "the owner". It states the fact.
 - Names: no esoteric, over-compressed name of a type, a function, a field or a file. Use long, descriptive names of complete words (`copy_bytes_without_overlap`, not `memcpy`).
-- The code of the system runs on modus, not on a host. A source of `src/` that is not a test imports `base:`, `modus:`, `internal:` (for its own module only), or `modulus:` (in `src/modulus` only): never `core:os`, `core:thread`, `core:sync`, `core:fmt`, `core:time` or any other package of the core library, because they call the host. It reaches the machine through the operations of the kernel and the support packages (`modus:system`). The one exception is the copy of the cryptography of Odin, which the reuse list names. A rich module or a ported module that uses `gui_toolkit` is not a source of `src/`: it is an outside module (`src/md/infrastructure/third_party_module.md`), and it imports `gt:` packages and the core library of Odin on the target modus (`src/md/features/desktop_to_browser.md`, "The toolkit of rich modules").
+- The code of the system runs on modus, not on a host. A source of `src/` that is not a test imports `base:`, `modus:`, `driver:`, `lex:`, `internal:` (for its own module only), or `modulus:` (in `src/modulus` only), and never calls host OS APIs directly. It reaches the machine through the operations of the kernel and the support packages (`modus:system`). The repository contains zero `.odin` files and zero Odin compiler or patched LLVM dependencies (`modustool check zero_odin`).
 - A test file of `src/` that imports a package of the core library starts with `#+build !freestanding`, so that no build of the system reads it.
 - A closed set of choices is an `enum`, never a family of integer constants (`MODE_A :: 0`, `MODE_B :: 1`) passed as a `u64` or an `int`. Give the enum the values of its contract explicitly when the values cross a border.
 - A word of transport (a value of the context, a field of a record, an argument of an operation, a word of a ring) becomes its enum at one place only, at the border, and that place refuses a value that names no member. Past the border, the code passes the enum, never the word, and each `switch` on it is checked whole by the compiler (no `#partial` on a closed set, no default case that turns an unknown value into a known one).

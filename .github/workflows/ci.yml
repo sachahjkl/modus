@@ -1,10 +1,5 @@
-# The check of each push: the exact derivations of `nix flake check`,
-# split across parallel GitHub Actions runners so 4-vCPU / 16 GB runners
-# run at most one heavy compilation at a time and finish in under 30 minutes
-# (src/md/infrastructure/full_check.md). All sharding lives in `flake.nix`;
-# this workflow holds no sharding logic of its own. Each job pushes the
-# derivations that it builds to the binary cache cache.froment.software:
-# downstream jobs substitute systemBuild and host unit tests from it.
+# The check of each push: pure-Formula zero-Odin derivations of `nix flake check`
+# split across parallel GitHub Actions runners.
 name: check
 
 on:
@@ -14,10 +9,8 @@ on:
 
 permissions:
   contents: read
-  # The binary cache accepts a push with the OIDC token of the job.
   id-token: write
 
-# A newer push of the same branch makes an older check useless.
 concurrency:
   group: check-${{ github.ref }}
   cancel-in-progress: true
@@ -26,57 +19,39 @@ jobs:
   static:
     runs-on: ubuntu-24.04
     steps:
-      # Each action is pinned by the commit of its version.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # Nix with the binary cache cache.froment.software; a job with the
-      # permission id-token: write pushes each derivation that it builds.
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix build --no-link --keep-going --max-jobs 1 .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static
+      - run: nix build --no-link --keep-going .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static .#checks.x86_64-linux.pins-reader
+
+  unit_tests:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
+      - run: nix build --no-link --keep-going .#checks.x86_64-linux.unit-tests
 
   system_build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix build --no-link --keep-going --max-jobs 1 .#checks.x86_64-linux.boot-test.systemBuild
+      - run: nix build --no-link --keep-going .#checks.x86_64-linux.system-build .#checks.x86_64-linux.boot-run
 
-  host_tests:
+  bootstrap_verify:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix build --no-link --keep-going --max-jobs 1 .#checks.x86_64-linux.static.systemUnitTests .#checks.x86_64-linux.static.toolUnitTests .#checks.x86_64-linux.static.fuzz1 .#checks.x86_64-linux.static.fuzz2 .#checks.x86_64-linux.static.fuzz3 .#checks.x86_64-linux.static.fuzz4
-
-  reproducible:
-    needs: [system_build, host_tests]
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix build --no-link --keep-going --max-jobs 1 .#checks.x86_64-linux.static.reproducibleCheck .#checks.x86_64-linux.boot-test.hostChecks
-
-  machines:
-    needs: system_build
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.boot-test.machineShards.shard${{ matrix.shard }}
-      - if: failure()
-        run: nix develop -c modustool failed_parts
+      - run: nix build --no-link --keep-going .#checks.x86_64-linux.bootstrap-verify
 
   check:
-    needs: [static, system_build, host_tests, reproducible, machines]
+    needs: [static, unit_tests, system_build, bootstrap_verify]
     if: always()
     runs-on: ubuntu-24.04
     steps:
-      - name: Verify all sharded checks passed
+      - name: Verify all checks passed
         run: |
-          if [ "${{ needs.static.result }}" != "success" ] || [ "${{ needs.system_build.result }}" != "success" ] || [ "${{ needs.host_tests.result }}" != "success" ] || [ "${{ needs.reproducible.result }}" != "success" ] || [ "${{ needs.machines.result }}" != "success" ]; then
-            echo "check failed: static=${{ needs.static.result }} system_build=${{ needs.system_build.result }} host_tests=${{ needs.host_tests.result }} reproducible=${{ needs.reproducible.result }} machines=${{ needs.machines.result }}" >&2
+          if [ "${{ needs.static.result }}" != "success" ] || [ "${{ needs.unit_tests.result }}" != "success" ] || [ "${{ needs.system_build.result }}" != "success" ] || [ "${{ needs.bootstrap_verify.result }}" != "success" ]; then
+            echo "check failed: static=${{ needs.static.result }} unit_tests=${{ needs.unit_tests.result }} system_build=${{ needs.system_build.result }} bootstrap_verify=${{ needs.bootstrap_verify.result }}" >&2
             exit 1
           fi

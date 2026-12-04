@@ -4,7 +4,7 @@ These rules say how a process of this system looks. They are taken from the boot
 
 A new graphical module follows these rules. The modules of the desktop that came before do not follow all of them yet: see "State" at the end.
 
-**Why rules.** One look across the system lets a reader trust what a screen says: a value always has the font of the cells and the color of its kind, a concept always has its color, and each number on a screen names the record that it comes from. The rules live as one table of color tokens (`src/library/modus/graphics/rules.odin`), with a value in the dark and in the light appearance, so a change of a color changes every process and the site at once.
+**Why rules.** One look across the system lets a reader trust what a screen says: a value always has the font of the cells and the color of its kind, a concept always has its color, and each number on a screen names the record that it comes from. The rules live as one table of color tokens (`src/library/modus/graphics/rules.fm`), with a value in the dark and in the light appearance, so a change of a color changes every process and the site at once.
 
 **For whom.** A reader who writes a graphical module, and a reader who changes the desktop or the site.
 
@@ -14,7 +14,7 @@ A new graphical module follows these rules. The modules of the desktop that came
 
 ![The boot display, the model of the rules: the stages of the start on a line of time, the memory, the machine, the boot image, the processes](screenshots/boot.png)
 
-The rules live as one table in `src/library/modus/graphics/rules.odin`: the spacing tokens, the text size tokens, and the color tokens (the surfaces, the colors of the concepts and the colors of the desktop) in the dark and the light appearance, with `mix`, `shade`, `block` and `gradient`. The compositor and the processes read a token through the appearance in force (`graphics.colors.text`); the boot display reads the dark values (`graphics.DARK_TEXT`). A process does not repeat a color of the rules as its own constant. The tables of this guide name a token `colors.text`.
+The rules live as one table in `src/library/modus/graphics/rules.fm`: the spacing tokens, the text size tokens, and the color tokens (the surfaces, the colors of the concepts and the colors of the desktop) in the dark and the light appearance, with `mix`, `shade`, `block` and `gradient`. The compositor and the processes read a token through the appearance in force (`graphics.colors.text`); the boot display reads the dark values (`graphics.DARK_TEXT`). A process does not repeat a color of the rules as its own constant. The tables of this guide name a token `colors.text`.
 
 ## 1. What is on the screen
 
@@ -62,7 +62,7 @@ A surface that lies over the desktop, as a menu or a dialog, takes three more to
 
 ## 4. Color
 
-Color carries meaning, so each color names one concept of the system: the kernel is always blue, a process always green, a failure always coral. The table is in `src/library/modus/graphics/rules.odin`, and every process reads it.
+Color carries meaning, so each color names one concept of the system: the kernel is always blue, a process always green, a failure always coral. The table is in `src/library/modus/graphics/rules.fm`, and every process reads it.
 
 One color is one concept, as one term is one concept.
 
@@ -117,7 +117,7 @@ A gauge is a bar on the track whose length is a share: the memory in use, the pr
 
 - A share at a threshold is in the higher step. A share past 100 % is very high.
 - Three steps, never a continuous hue: each color keeps one meaning, and the number beside the gauge says the value.
-- Each color of each step keeps 3 to 1 as a graphic on the track and on the background, in both appearances; host tests compute each pair (`src/library/modus/graphics/intensity_test.odin`).
+- Each color of each step keeps 3 to 1 as a graphic on the track and on the background, in both appearances; host tests compute each pair (`src/library/modus/graphics`).
 - The design: `src/md/features/monitor_window.md`.
 
 ### The appearances
@@ -128,12 +128,12 @@ The desktop has two appearances: dark and light. The setting `appearance` choose
 - **The light appearance is the light form of the site.** The background is the light background of the mark, a card is white, the text is the dark background of the dark appearance. A concept is its accent at the shade that its value kind has on the light page of the site: the same color in a window and on a page.
 - **What does not change.** The blue of the title bar, the chosen blue, the red of the close button, and white on them: white keeps its contrast on them in both. The pointer is black and white. The boot display is dark: the boot program draws before any setting is read, and the display is the model of the rules. A picture keeps its pixels; the heron button stays night blue, and its heron keeps the colors of the dark background.
 - **The colors of code, of values and of the scroll bar** have a value in each appearance: `code_class_color`, `value_kind_color` and `scroll_bar_colors_of` take the appearance.
-- **The contrast.** Each pair that a rule of this guide names keeps its bound in both appearances: a text 4.5 to 1, a large text and a graphic 3 to 1. A series color is a text on the background and on a card, and a graphic on the track; a link keeps 4.5 to 1 on the track, the band of a link with the focus. Host tests compute each pair from the table (`src/library/modus/graphics/appearance_test.odin`, `palette_colors_test.odin`, `value_colors_test.odin`). A concept is never a text on the track: in the light appearance it has about 3.6 to 1 there.
+- **The contrast.** Each pair that a rule of this guide names keeps its bound in both appearances: a text 4.5 to 1, a large text and a graphic 3 to 1. A series color is a text on the background and on a card, and a graphic on the track; a link keeps 4.5 to 1 on the track, the band of a link with the focus. Host tests compute each pair from the table (`src/library/modus/graphics`, `palette_colors_test.odin`, `value_colors_test.odin`). A concept is never a text on the track: in the light appearance it has about 3.6 to 1 there.
 - **The windows of the processes** take each color from the tokens, so each follows the appearance. Two things stay dark: the boot display, and the stage of `heron`, a picture of the dark mark on its dark background.
 
 ### The colors of code
 
-Code has one set of colors wherever it is shown: on the site, and in the console of the system. The table is `src/library/modus/graphics/code_colors.odin` (`Code_Class`, `code_class_colors`); the site (`tools/modustool/site/site_code.odin`) and the terminal (`src/library/modus/terminal/code_runs.odin`) read it. Each class is an accent of the concepts, moved toward white on a dark surface and toward black on the light page of the site.
+Code has one set of colors wherever it is shown: on the site, and in the console of the system. The table is `src/library/modus/graphics/code_colors.fm` (`Code_Class`, `code_class_colors`); the site (`tools/modustool`) and the terminal (`src/library/modus/terminal/code_runs.fm`) read it. Each class is an accent of the concepts, moved toward white on a dark surface and toward black on the light page of the site.
 
 | Class | What | Accent | Dark: shade, color | Light: shade |
 |---|---|---|---|---|
@@ -151,7 +151,7 @@ Code has one set of colors wherever it is shown: on the site, and in the console
 
 ### The colors of values
 
-A technical value has one color wherever it is shown: on the site, and in the processes of the system that show values of mixed kinds, as the log does. The kinds are the value kinds (`glossary/project.md`, `src/library/modus/contract/value_kinds`), one enumeration for the site and the system. The colors are one table, `src/library/modus/graphics/value_colors.odin` (`value_kind_colors`); the site (`tools/modustool/site/site_values.odin`), the process `log` and the drawers of the console read it. The console gives a field of a record the kind that its description states (`CONSOLE.md`, "The drawers"). The site keeps only what is its own: the title and the meaning of each kind (`docs/SITE.md`, "The kinds of values"). The icon of each kind is one table too ("The icons of the kinds"). No kind and no color is new: the log uses the kinds of the site, so no new decoration exists.
+A technical value has one color wherever it is shown: on the site, and in the processes of the system that show values of mixed kinds, as the log does. The kinds are the value kinds (`glossary/project.md`, `src/library/modus/contract/value_kinds`), one enumeration for the site and the system. The colors are one table, `src/library/modus/graphics/value_colors.fm` (`value_kind_colors`); the site (`tools/modustool`), the process `log` and the drawers of the console read it. The console gives a field of a record the kind that its description states (`CONSOLE.md`, "The drawers"). The site keeps only what is its own: the title and the meaning of each kind (`docs/SITE.md`, "The kinds of values"). The icon of each kind is one table too ("The icons of the kinds"). No kind and no color is new: the log uses the kinds of the site, so no new decoration exists.
 
 The kinds that the log writes, on a dark surface (contrast on the background `0x0B1018`, the top of a card `0x17212E`; a band of a row of the log is the top of a card):
 
@@ -165,7 +165,7 @@ The kinds that the log writes, on a dark surface (contrast on the background `0x
 | Status | Failed | `0xF06060` | 5.94 / 5.06 |
 
 - A part with no kind has the color of the text around it.
-- Each kind has at least 4.5 to 1 on the background and on both colors of a card, in both appearances (`src/library/modus/graphics/value_colors_test.odin`), and on both surfaces of a table of the site in both forms (`tools/modustool/site/site_values_test.odin`).
+- Each kind has at least 4.5 to 1 on the background and on both colors of a card, in both appearances (`src/library/modus/graphics`), and on both surfaces of a table of the site in both forms (`tools/modustool`).
 - A color is never the only sign: the text of the value and its unit say the same fact.
 
 ### The icons of the kinds
@@ -215,7 +215,7 @@ The desktop lists four kinds of things that are not values (`kind_icons.Desktop_
 
 - **Where the icons show**: the site; the rows of the palette and the candidates of a field of its form (section 9).
 - **Where they do not show**: a list whose rows are all of one kind and of one state (a menu of the bar), a heading of a group, a text grid of cells (the console and the completion list of the terminal: an icon is not a character of the font).
-- A host test draws each icon as text in its log, and checks that each icon is 12 by 12 cells, has at least 12 cells, differs from each other icon, and that its rectangles cover each of its cells once (`src/library/modus/kind_icons/kind_icons_test.odin`).
+- A host test draws each icon as text in its log, and checks that each icon is 12 by 12 cells, has at least 12 cells, differs from each other icon, and that its rectangles cover each of its cells once (`src/library/modus/kind_icons`).
 
 ## 5. Text
 
@@ -264,7 +264,7 @@ The spaces between the elements come from a few named lengths, the spacing token
 | `margin` | 16 | The space inside a card, from its border to its content |
 | `title` | 40 | The height of the title of a card |
 
-- The tokens are the constants `graphics.GAP`, `graphics.MARGIN` and `graphics.TITLE` of `src/library/modus/graphics/rules.odin`, beside the text size tokens `graphics.TEXT_CAPTION` to `graphics.TEXT_LARGEST`.
+- The tokens are the constants `graphics.GAP`, `graphics.MARGIN` and `graphics.TITLE` of `src/library/modus/graphics/rules.fm`, beside the text size tokens `graphics.TEXT_CAPTION` to `graphics.TEXT_LARGEST`.
 - A space between two elements of the desktop is a token, or a sum of tokens. A size that a content gives (the width of a text, of a picture, of a column of values) is that size, with no round up.
 - A line of text is its text size (section 5). The height of a text is its lines times its line: 14 for a caption, 24 for a page heading, 32 for the number of a card.
 - A label under its value takes no token: it starts at the line of the value. A space between two elements that say two things is a token.
@@ -411,7 +411,7 @@ The desktop is the screen of the compositor: the background, the bar, the window
 | A candidate of a field of a form: a process or a module | Module | The color of a module |
 | A candidate of a field of a form: a grant | Grant | The color of a grant |
 
-  - **The colors of the icons**: each one has at least 3 to 1 on both colors of a card (3.66 for the red, 3.78 for the blue of the title bar, 4.60 for the dim color). The deep red `colors.stop_process` has 2.56 there: it is the fill of the row that asks for a second Enter, not the color of an icon. `colors.not_usable` has 2.14: a module with no window has the dim color. On the chosen row and on the row that asks, each icon is white: no color of a kind keeps 3 to 1 on `colors.chosen`. The fact that the color said is then in the words at the right and in the detail line. A host test computes each pair (`src/library/modus/graphics/palette_colors_test.odin`).
+  - **The colors of the icons**: each one has at least 3 to 1 on both colors of a card (3.66 for the red, 3.78 for the blue of the title bar, 4.60 for the dim color). The deep red `colors.stop_process` has 2.56 there: it is the fill of the row that asks for a second Enter, not the color of an icon. `colors.not_usable` has 2.14: a module with no window has the dim color. On the chosen row and on the row that asks, each icon is white: no color of a kind keeps 3 to 1 on `colors.chosen`. The fact that the color said is then in the words at the right and in the detail line. A host test computes each pair (`src/library/modus/graphics`).
   - **The kind** is said in words at the right, in the dim color: `window`, `module`, `close a window`, `command`, `export`; `setting` for a setting row, and for a value alone `setting`, or `setting, in use` for the value that the machine uses now; a command with parameters says `command, needs arguments`. A color never stands alone for a fact (section 4).
   - **The name** of a module or of a window is in the interface font. A command is code: its name is in the font of the cells, in the color of a name of the colors of code, and its parameters and its result follow it in the dim color. A signature longer than its room is cut at the end of a parameter, with `, ...)`, or shows `(...)`: it is never cut inside a parameter, and it never reaches the words at the right. A command with parameters is dim as a whole.
   - **The matched characters**: a line of 2 pixels in the color of the kernel is under each matched character of a name.
@@ -508,13 +508,13 @@ A chosen row is the chosen line of a list, of a menu of the bar, of the palette,
 - A matched character of a chosen row in a grid of cells is the reverse: the chosen blue on a white cell, 4.67 to 1. In a list of the interface font, the line of 2 pixels under the searched part, or under each matched character, is white.
 - A title bar is not a chosen row: it keeps its gradient from `colors.title`. An open button draws its white label on `colors.chosen` too (4.67).
 - The row of the palette that asks for a second Enter is not in `colors.chosen`: its fill is `colors.stop_process`, the concept of what it does, and its text is white: 6.3 to 1.
-- A host test computes the contrast of the text and of a matched character on the chosen row (`src/library/modus/terminal/code_runs_test.odin`). A second host test computes the pairs of the palette: white on the chosen row, white on `colors.stop_process`, white and each color of code on the track of the input band, the dim color on the surface of a card, the dim placeholder of the input band as a large text, at 3 to 1, and each color of an icon of a row on the surface of a card, at 3 to 1 (`src/library/modus/graphics/palette_colors_test.odin`).
+- A host test computes the contrast of the text and of a matched character on the chosen row (`src/library/modus/terminal`). A second host test computes the pairs of the palette: white on the chosen row, white on `colors.stop_process`, white and each color of code on the track of the input band, the dim color on the surface of a card, the dim placeholder of the input band as a large text, at 3 to 1, and each color of an icon of a row on the surface of a card, at 3 to 1 (`src/library/modus/graphics`).
 
 - An element that takes input can take the focus, and the keyboard reaches it: Tab, Enter, Space, the arrows (`docs/INTERFACE.md`, section 4).
 
 ### The scroll bar
 
-A view that shows a part of a longer content has a scroll bar at its right (or under it, for a content that is wider): the lines of a terminal, the text of `manual`, a list, the palette. Each one is the same element (`docs/INTERFACE.md`, "4.1 The scroll bar"), and the scroll bars of the site are the same form (`docs/SITE.md`, "The scroll bars"). The sizes, the stops and the colors are one table, `src/library/modus/graphics/scroll_bar.odin`: the interface package draws from it, and the modus tool writes the style sheet of the site from it.
+A view that shows a part of a longer content has a scroll bar at its right (or under it, for a content that is wider): the lines of a terminal, the text of `manual`, a list, the palette. Each one is the same element (`docs/INTERFACE.md`, "4.1 The scroll bar"), and the scroll bars of the site are the same form (`docs/SITE.md`, "The scroll bars"). The sizes, the stops and the colors are one table, `src/library/modus/graphics/scroll_bar.fm`: the interface package draws from it, and the modus tool writes the style sheet of the site from it.
 
 ![The scroll bar of the console with the pointer over its arrow button: the bar is lit and the button is blue](screenshots/scroll_bar.png)
 
@@ -667,7 +667,7 @@ The heron has two variants. A request for a picture of the mark names one: nothi
 - For an icon of the site the cell size says which it is. An icon of one pixel for a cell is a small icon: cells. An icon of two pixels or more for a cell is a picture: smooth. So the entry of 32 pixels of `favicon.ico` is cells, and its entry of 48 pixels and the icons of 180, 192 and 512 pixels are smooth, at 2, 7, 8, 21 and 12 pixels for a cell. The vector icon has no pixel of its own: it is the cells, one rectangle for each run of cells of one color.
 - The smooth variant needs at least 2 pixels for a cell (`SMOOTH_CELL_SIZE_LEAST`). With one pixel for a cell the centre of the pixel is the centre of the cell: that picture is the cells variant, and its request must say so. A procedure of `src/library/modus/mark` draws nothing for the smooth variant at one pixel, and the generator of the tool refuses it with a sentence.
 - The cells variant is allowed at each cell size: it gives the look of one color for a cell at a size where a picture has more pixels.
-- One generator in the tool makes each file of the mark (`tools/modustool/resources/mark_pictures.odin`; `TOOLS.md`, "The pictures of the mark"). `modustool logo` and `modustool site` hold no number of a picture: each asks the generator for its rows of the table of the uses, below. `modustool mark uses` prints the table.
+- One generator in the tool makes each file of the mark (`tools/modustool`; `TOOLS.md`, "The pictures of the mark"). `modustool logo` and `modustool site` hold no number of a picture: each asks the generator for its rows of the table of the uses, below. `modustool mark uses` prints the table.
 
 The table of the uses (`mark_uses`) is the one table of the files of the mark. Each row is one file; an icon file has one row for each of its entries. "Cell" is the pixels of a side of a cell of the heron.
 
@@ -700,14 +700,14 @@ What the system draws is not a file, and follows the same rule. The process `her
 
 The font of the name of the mark (`glossary/project.md`) is the letters of `mark.modus_name_letters` as a TrueType file. A page that writes "modus" in it shows the letters of the files of the mark, and the text stays text.
 
-- The file: `resources/logo/modus_mark.ttf`, written by `modustool logo` (`tools/modustool/resources/mark_font.odin`). The tool writes each table itself: `OS/2`, `cmap`, `glyf`, `head`, `hhea`, `hmtx`, `loca`, `maxp`, `name` and `post`. The file holds no date: the same letters and the same license give the same bytes. `modustool check` compares the bytes of the file with the bytes that the data gives.
+- The file: `resources/logo/modus_mark.ttf`, written by `modustool logo` (`tools/modustool`). The tool writes each table itself: `OS/2`, `cmap`, `glyf`, `head`, `hhea`, `hmtx`, `loca`, `maxp`, `name` and `post`. The file holds no date: the same letters and the same license give the same bytes. `modustool check` compares the bytes of the file with the bytes that the data gives.
 - The glyphs, 7: the glyph of a character that the font does not have (no contour), the space, and `m`, `o`, `d`, `u`, `s`. The capitals `M`, `O`, `D`, `U`, `S` have the glyphs of the small letters: the name of the mark has small letters only, so a text "Modus" still shows the mark. No other character has a glyph: a browser takes it from the next font.
 - The outline of a glyph is the union of its cells: it goes around the whole letter, with a second contour for the hole of the `o` and of the `d`. It is not one square for each cell: two squares that share a side can show a thin line between them when a browser smooths the edges. Each point is a corner of a cell. An outer contour turns clockwise and a hole the other way. The font has no curve and no instruction.
 - The units: a cell is 128 units and the em is 1024 units, 8 cells. The 7 rows of the name are above the baseline (the ascent, 896 units) and one empty row is under it (the descent, 128 units): the letters stand on the baseline of a text beside them. The letters with no stem are 5 rows high (640 units).
 - The advance of each glyph is 896 units: the 5 columns of a letter and the gap of 2 columns. So "modus" in the font has the proportions of `name_draw`: 33 columns from the left of the `m` to the right of the `s`, and the gap after the `s` is empty.
 - The sizes: a font size of 8 pixels gives cells of one pixel. A font size that is a multiple of 8 pixels draws whole cells; another size blurs the squares. A text in this font starts on a whole pixel.
 - The names in the file: the family "modus mark", the style "Regular", the line of the copyright and the text of the license of the repository (`LICENSE`).
-- The test (`tools/modustool/resources/mark_font_test.odin`): the reader of fonts of the system (`src/library/modus/vector_font`), which did not write the file, opens it. For each letter, the outline sampled at the centre of each cell, with the rule of the winding that is not zero, is the cells of `mark.modus_name_letters`, and the area of the outline is the area of those cells. The test also checks the checksum of each table and of the file, the glyph of each character, the advances, and that two builds give the same bytes.
+- The test (`tools/modustool`): the reader of fonts of the system (`src/library/modus/vector_font`), which did not write the file, opens it. For each letter, the outline sampled at the centre of each cell, with the rule of the winding that is not zero, is the cells of `mark.modus_name_letters`, and the area of the outline is the area of those cells. The test also checks the checksum of each table and of the file, the glyph of each character, the advances, and that two builds give the same bytes.
 - Where it is used: the site (`SITE.md`, "The name of the mark"). The system draws the name from the cells with `name_draw`, with no font.
 
 ### The marks of lexpkgs
@@ -736,8 +736,8 @@ lexpkgs, the catalog of libraries of modus, has its mark drawn by the same data 
 
 The mark has idle animations: 15 of them. They play in three places: on the large mark of the home of the site, on the icon of its tab, and in the window of the process `heron` of the system. On the site they respect the choice of the visitor about motion. No mark that stands beside a text or a control moves: not the mark of the bar of the site, not the mark of the bar of the desktop.
 
-- An animation of the mark moves a few cells of the still heron. It does not draw the bird again. The data is in `src/library/modus/mark/animation.odin`, beside the table of the still heron, in the same cells and letters. A cell that moves takes the gradient of its part over the box of that part in the still heron.
-- The data of an animation says what the heron does, not when. Which animation plays next, and how long the heron is still between two, is one rule for each place that plays them: `src/library/modus/mark/play.odin` (`next_animation`, `still_time`). The site states it in `SITE.md`, "The rhythm of the animations"; the process `heron` calls it.
+- An animation of the mark moves a few cells of the still heron. It does not draw the bird again. The data is in `src/library/modus/mark/animation.fm`, beside the table of the still heron, in the same cells and letters. A cell that moves takes the gradient of its part over the box of that part in the still heron.
+- The data of an animation says what the heron does, not when. Which animation plays next, and how long the heron is still between two, is one rule for each place that plays them: `src/library/modus/mark/play.fm` (`next_animation`, `still_time`). The site states it in `SITE.md`, "The rhythm of the animations"; the process `heron` calls it.
 
 | Animation | Frames (duration, cells changed from the still heron) | Time |
 |---|---|---|
@@ -779,11 +779,11 @@ The mark has idle animations: 15 of them. They play in three places: on the larg
 - Reduced motion: when the browser says that the visitor asks for reduced motion, nothing moves, and the still picture stays. A change of that choice while the page is open stops or starts the play.
 - A hidden tab: the play stops, no timer runs, and the icon is the still icon again.
 - `modustool logo` writes `build/mark_animations.png`: each animation as a row of its frames at cells of 8 pixels, with the durations, for a reader to look at.
-- The bar of the desktop does not play the animations. The data is ready for it: `animation_frame_cells` gives the cells of a frame, and `cells_draw` draws them. To play them, the compositor needs one picture of 24 x 24 pixels for each distinct frame, drawn at the start as the still heron is, and one timer that changes the generation of the Picture record of the bar. The rule of the choice and of the still times is the rule of `src/library/modus/mark/play.odin`.
+- The bar of the desktop does not play the animations. The data is ready for it: `animation_frame_cells` gives the cells of a frame, and `cells_draw` draws them. To play them, the compositor needs one picture of 24 x 24 pixels for each distinct frame, drawn at the start as the still heron is, and one timer that changes the generation of the Picture record of the bar. The rule of the choice and of the still times is the rule of `src/library/modus/mark/play.fm`.
 
 ### The moves
 
-During four animations the heron squashes, stretches, lifts, or crosses the window. The data is in `src/library/modus/mark/motion.odin`; the home of the site and the process `heron` of the system play it.
+During four animations the heron squashes, stretches, lifts, or crosses the window. The data is in `src/library/modus/mark/motion.fm`; the home of the site and the process `heron` of the system play it.
 
 The rule: a cell of the heron never changes its form. It is a square of one size at a place of the grid. So a squashed heron is not the picture of the heron made wider: it is another drawing of the heron, in the same cells, with more columns and fewer rows. And the heron travels by whole cells: its place is a whole count of cells from its place of rest. No transform changes the size of a picture of the heron, and nothing rounds a smooth move to the grid: the drawings and the places are cells from the start.
 

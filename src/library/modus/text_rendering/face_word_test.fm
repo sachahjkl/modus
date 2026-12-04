@@ -1,0 +1,33 @@
+#+build !freestanding
+#+build !modus
+module text_rendering
+
+import _ft "formula:testing"
+
+import "formula:testing"
+
+@(test)
+face_word_that_names_no_face_is_refused :: proc(t: ^testing.T) {
+	// The edges first: None, one past the last member, a negative word and
+	// the largest words.
+	for word in ([6]i64{i64(Face.None), i64(max(Face)) + 1, -1, min(i64), max(i64), 256 + i64(Face.Interface)}) {
+		face, ok := face_of_word(word)
+		testing.expect(t, !ok, "the word %d is read as the face %v")
+		testing.expect_value(t, face, Face.None)
+	}
+	// Each member but None is read back as itself.
+	for member in Face {
+		if member == .None {
+			continue
+		}
+		face, ok := face_of_word(i64(member))
+		testing.expect(t, ok)
+		testing.expect_value(t, face, member)
+	}
+}
+
+run_face_word_test :: proc() -> int {
+	state: _ft.T
+	face_word_that_names_no_face_is_refused(&state)
+	return state.failed
+}

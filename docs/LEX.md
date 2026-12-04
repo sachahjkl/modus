@@ -409,7 +409,7 @@ collector.verify_chain()
 
 ### Large payloads: the body region
 
-An output ring compartment holds records up to 256 bytes. A record output whose records carry larger payloads uses a **body region** (`src/library/modus/contract/output/body_region.odin`): a ring-buffered shared memory object owned by the writer and mapped read-only by readers.
+An output ring compartment holds records up to 256 bytes. A record output whose records carry larger payloads uses a **body region** (`src/library/modus/contract/output/body_region.fm`): a ring-buffered shared memory object owned by the writer and mapped read-only by readers.
 
 - **`Body_Region_Header` (64 bytes at offset 0):** carries two zero words (no format header: the region is shared memory inside one image), power-of-two alignment (`8 ..= 64`), `data_capacity`, monotonic wrap `generation` (from `1`), `write_offset`, `previous_wrap_offset`, `next_serial`, `total_written`, and zeroed reserved words.
 - **`Body_Reference` (16 bytes inside a record):** carries aligned `offset`, exact byte `length`, `generation`, and `serial`.

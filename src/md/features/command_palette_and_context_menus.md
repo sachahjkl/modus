@@ -1,6 +1,6 @@
 # Per-application command palettes and compact context menus
 
-Every desktop window in `modus` can provide its own right-click context menu and fuzzy-filtered command palette through `modus:interface` (`src/library/modus/interface/context_menu.odin`, `src/library/modus/interface/command_palette.odin`), while the compositor keeps the desktop background menu, taskbar plate menu, and window titlebar menu.
+Every desktop window in `modus` can provide its own right-click context menu and fuzzy-filtered command palette through `modus:interface` (`src/library/modus/interface/context_menu.fm`, `src/library/modus/interface/command_palette.fm`), while the compositor keeps the desktop background menu, taskbar plate menu, and window titlebar menu.
 
 ## Purpose
 

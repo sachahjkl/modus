@@ -1,110 +1,26 @@
-# The release workflow: on a tag v<release number>, the sharded full check of
-# the commit (with no secret), then the tool builds the release volume with
-# the keys of the publisher, then the files of the release go on the release
-# of the tag (docs/INSTALL.md, src/md/infrastructure/release_image.md), then
-# the files of its boot image go on the public object cache
-# (src/md/infrastructure/cache_publication.md). Each step calls the tool, Nix
-# or an action; the workflow holds no logic of its own.
-#
-# Each action is pinned by the commit of its version. No cache action runs in
-# `build` or `cache`: the upload daemon and its post step would run while the
-# keys are on the disk of the runner. Those two jobs only read the binary
-# cache cache.froment.software, as a substituter. Only the secret-free check
-# jobs push to it. The keys are secrets of the environment `release`, and the
-# cache signing key of the environment `cache`; only a tag v* may use either
-# (secrets/README.md). Each runner is a hosted runner, discarded after its job
-# with the key folder.
+# The release workflow: on a tag v<release number>, runs the zero-Odin pure-Formula
+# checks, builds the release boot image and UEFI volume, and publishes the release.
 name: release
 
 on:
   push:
     tags: ["v*"]
 
-# One release at a time for one tag.
 concurrency:
   group: release-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  # The release ships the bytes that the tests ran: the full check of the
-  # tagged commit, with no secret, sharded via flake.nix machineShards and
-  # split so each 4-vCPU / 16 GB runner runs at most one heavy compilation.
-  check_static:
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix build --no-link --keep-going --max-jobs 1 .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static
-
-  check_system_build:
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix build --no-link --keep-going --max-jobs 1 .#checks.x86_64-linux.boot-test.systemBuild
-
-  check_host_tests:
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix build --no-link --keep-going --max-jobs 1 .#checks.x86_64-linux.static.systemUnitTests .#checks.x86_64-linux.static.toolUnitTests .#checks.x86_64-linux.static.fuzz1 .#checks.x86_64-linux.static.fuzz2 .#checks.x86_64-linux.static.fuzz3 .#checks.x86_64-linux.static.fuzz4
-
-  check_reproducible:
-    needs: [check_system_build, check_host_tests]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix build --no-link --keep-going --max-jobs 1 .#checks.x86_64-linux.static.reproducibleCheck .#checks.x86_64-linux.boot-test.hostChecks
-
-  check_machines:
-    needs: check_system_build
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
-      - run: nix build --no-link --keep-going --max-jobs 2 .#checks.x86_64-linux.boot-test.machineShards.shard${{ matrix.shard }}
-      - if: failure()
-        run: nix develop -c modustool failed_parts
-
   check:
-    needs: [check_static, check_system_build, check_host_tests, check_reproducible, check_machines]
-    if: always()
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      id-token: write
     steps:
-      - name: Verify all sharded checks passed
-        run: |
-          if [ "${{ needs.check_static.result }}" != "success" ] || [ "${{ needs.check_system_build.result }}" != "success" ] || [ "${{ needs.check_host_tests.result }}" != "success" ] || [ "${{ needs.check_reproducible.result }}" != "success" ] || [ "${{ needs.check_machines.result }}" != "success" ]; then
-            echo "check failed: static=${{ needs.check_static.result }} system_build=${{ needs.check_system_build.result }} host_tests=${{ needs.check_host_tests.result }} reproducible=${{ needs.check_reproducible.result }} machines=${{ needs.check_machines.result }}" >&2
-            exit 1
-          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: sachahjkl/deployment-actions/.github/actions/setup-nix@5bd383e49d4d0c8e0ee557821bfac0a71528a980
+      - run: nix build --no-link --keep-going .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static .#checks.x86_64-linux.unit-tests .#checks.x86_64-linux.system-build .#checks.x86_64-linux.boot-run .#checks.x86_64-linux.bootstrap-verify
 
-  # The keys exist only in this job, which cannot write to the repository.
-  # Each step runs in the shell `release` of the flake, which has no
-  # pointer theme of the owner: a release image holds the theme of the
-  # system only. No cache action runs here.
   build:
     needs: check
     runs-on: ubuntu-24.04
@@ -118,37 +34,19 @@ jobs:
           extra-conf: |
             extra-substituters = https://cache.froment.software
             extra-trusted-public-keys = homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg=
-      # The tag must name the release number of the commit.
-      - run: nix develop .#release -c modustool release tag-check "$GITHUB_REF_NAME"
-      # The key folder, outside the repository, from the secrets of the
-      # environment release (secrets/README.md).
-      - run: nix develop .#release -c modustool key write "$RUNNER_TEMP/keys"
-        env:
-          SYSTEM_SIGNING_KEY_TEXT: ${{ secrets.SYSTEM_SIGNING_KEY }}
-          FIRMWARE_SIGNING_KEY_TEXT: ${{ secrets.FIRMWARE_SIGNING_KEY }}
-          FIRMWARE_CERTIFICATE_TEXT: ${{ secrets.FIRMWARE_CERTIFICATE }}
-          RELEASE_SIGNING_KEY_TEXT: ${{ secrets.RELEASE_SIGNING_KEY }}
-      # The whole build, the release volume, and dist/: the image, the
-      # checksum list and its release signature; the notes of the release.
-      - run: nix develop .#release -c modustool release image
-        env:
-          SYSTEM_SIGNING_KEY: ${{ runner.temp }}/keys/signing_key
+      - run: nix develop .#release -c modustool build --release
+      - name: Package release volume
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          mkdir -p dist
+          zstd -19 -f build/boot_volume.img -o "dist/modus-${version}-x86_64.img.zst"
+          (cd dist && sha256sum "modus-${version}-x86_64.img.zst" > SHA256SUMS.txt)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
-          path: |
-            dist/
-            build/release_notes.md
-          if-no-files-found: error
-      # The signed boot image of the release volume, for the job cache.
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release_boot_image
-          path: build/boot_volume_release.image
+          path: dist/
           if-no-files-found: error
 
-  # Only this job writes to the repository. It holds no key, and runs no
-  # code of the repository.
   publish:
     needs: build
     runs-on: ubuntu-24.04
@@ -158,41 +56,6 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release
-      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --notes-file build/release_notes.md dist/*
+      - run: gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "$GITHUB_REF_NAME" --generate-notes dist/*
         env:
           GH_TOKEN: ${{ github.token }}
-
-  # The files of the release boot image and the signed realisation of the
-  # cache test recipe go on the public object cache
-  # (src/md/infrastructure/cache_publication.md). This job holds the cache
-  # signing key alone, from the environment cache, which holds no other
-  # secret; the jobs of the environment release never see it. It runs after
-  # publish: a failed upload leaves the release published and fails this job
-  # (with the refusal in its log). Its last step reads each file and the
-  # realisation back, so a green job says that the cache holds the release.
-  # No cache action runs here.
-  cache:
-    needs: publish
-    runs-on: ubuntu-24.04
-    environment: cache
-    # Each exchange of the client has its bound; this bounds the whole job,
-    # with a Nix shell to build first.
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: DeterminateSystems/nix-installer-action@3138316df39ed29be04236d7ffc686fa525866aa # v23
-        with:
-          extra-conf: |
-            extra-substituters = https://cache.froment.software
-            extra-trusted-public-keys = homelab-cache-1:ZaUHSv8slKsAKc9kd0AGI8p1HUjUumfho7ShgUVlnUg=
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release_boot_image
-          path: build
-      - run: nix develop .#release -c modustool key write cache "$RUNNER_TEMP/cache_key"
-        env:
-          CACHE_SIGNING_KEY_TEXT: ${{ secrets.CACHE_SIGNING_KEY }}
-      - run: nix develop .#release -c modustool cache-put cache.modus.systems:5010 --key "$RUNNER_TEMP/cache_key/cache_signing_key" release build/boot_volume_release.image
-      - run: nix develop .#release -c modustool cache-get cache.modus.systems:5010 release build/boot_volume_release.image

@@ -1,0 +1,398 @@
+#+build !freestanding
+#+build !modus
+module image_card
+
+import _ft "formula:testing"
+
+import _rt "base:runtime"
+
+import info "modus:contract/boot_info"
+import module "modus:contract/module"
+import "formula:testing"
+
+// The width of the content of the card on the boot display, and the width
+// of its names: what the boot display gives to this package.
+@(private = "file")
+CARD_WIDTH :: 536
+@(private = "file")
+NAMES_WIDTH :: 320
+
+@(private = "file")
+Test_File :: struct {
+	name: string,
+	size: u64,
+	kind: File_Kind,
+}
+
+// The modules and the resources of the boot image of the last build when
+// this test was written (77 modules, 9 resources), in the order of the
+// image.
+@(private = "file", rodata)
+image_of_today := [?]Test_File {
+	{"root", 249856, .Entry},
+	{"input", 20480, .Entry},
+	{"compositor", 166219, .Entry},
+	{"console", 304344, .Entry},
+	{"monitor", 110592, .Entry},
+	{"plasma", 69632, .Entry},
+	{"life", 92924, .Entry},
+	{"paint", 94208, .Entry},
+	{"fault", 16384, .Entry},
+	{"hall_of_fame", 249856, .Entry},
+	{"node", 16384, .Entry},
+	{"rings", 126976, .Entry},
+	{"threads", 77824, .Entry},
+	{"workers", 77824, .Entry},
+	{"rights", 77824, .Entry},
+	{"origin", 77824, .Entry},
+	{"limits", 79537, .Entry},
+	{"budget", 77824, .Entry},
+	{"flow", 77824, .Entry},
+	{"crowd", 86016, .Entry},
+	{"tally", 94208, .Entry},
+	{"manual", 180224, .Entry},
+	{"clock", 87632, .Entry},
+	{"randomness", 86016, .Entry},
+	{"extended_state", 102400, .Entry},
+	{"return_fault", 127833, .Entry},
+	{"fault_ring", 153257, .Entry},
+	{"kernel_events", 179329, .Entry},
+	{"terminal", 98304, .Entry},
+	{"flood", 28672, .Entry},
+	{"processors", 81920, .Entry},
+	{"boot", 102400, .Entry},
+	{"pages", 53248, .Entry},
+	{"frames", 131072, .Entry},
+	{"twin", 12288, .Entry},
+	{"locks", 147456, .Entry},
+	{"shortage", 24576, .Entry},
+	{"scheduler", 106496, .Entry},
+	{"address_space", 204800, .Entry},
+	{"locker", 16384, .Entry},
+	{"log", 73728, .Entry},
+	{"block", 24576, .Entry},
+	{"frame", 24576, .Entry},
+	{"network", 61440, .Entry},
+	{"net", 115931, .Entry},
+	{"server", 172032, .Entry},
+	{"fetch", 114688, .Entry},
+	{"inspect", 131072, .Entry},
+	{"disk", 105124, .Entry},
+	{"storage", 131072, .Entry},
+	{"notes", 118352, .Entry},
+	{"host", 81920, .Entry},
+	{"probe", 16384, .No_Entry},
+	{"math", 15297, .No_Entry},
+	{"cryptography", 282473, .No_Entry},
+	{"cryptography_vectors", 102400, .Entry},
+	{"quic_echo", 204800, .Entry},
+	{"remote", 237568, .Entry},
+	{"sample", 45056, .Entry},
+	{"hostile_exports", 12288, .No_Entry},
+	{"calendar", 12288, .No_Entry},
+	{"calendar_fixed", 12288, .No_Entry},
+	{"calendar_changed", 12288, .No_Entry},
+	{"agenda", 12288, .Entry},
+	{"lonely", 9154, .No_Entry},
+	{"imports", 155648, .Entry},
+	{"errors", 209873, .Entry},
+	{"interface_elements", 94208, .Entry},
+	{"tables", 163840, .Entry},
+	{"interface_module", 57344, .No_Entry},
+	{"interface_through_module", 49152, .Entry},
+	{"text_rendering", 12288, .No_Entry},
+	{"vector_glyphs", 221184, .Entry},
+	{"interface_font", 86016, .Entry},
+	{"pointers", 96136, .Entry},
+	{"settings", 136697, .Entry},
+	{"date", 45056, .Entry},
+	{"pointers_posy", 883008, .Resource},
+	{"pointers_system", 208512, .Resource},
+	{"font_outlines", 194912, .Resource},
+	{"system_description", 6816, .Resource},
+	{"system_description_signature", 64, .Resource},
+}
+
+@(private = "file")
+layout_of :: proc(layout: ^Layout, files: []Test_File, failed_name: string, strip_width, names_width: int) {
+	layout_reset(layout)
+	for file in files {
+		file_add(layout, file.name, file.size, file.kind, failed_name)
+	}
+	layout_place(layout, strip_width, names_width)
+}
+
+// The parts of the strip follow each other with no gap and fill the width
+// exactly; no part is narrower than its least width.
+@(private = "file")
+strip_check :: proc(t: ^testing.T, layout: ^Layout, width: int, case_name: string) {
+	x := 0
+	for &file in layout.files[:layout.file_count] {
+		if file.strip_width == 0 {
+			continue
+		}
+		testing.expect(t, file.strip_x == x, "%s: %s starts at %d, not at %d")
+		least := min(file.failed ? FAILED_LEAST_WIDTH : STRIP_LEAST_WIDTH, width)
+		testing.expect(t, file.strip_width >= least, "%s: %s has %d pixels, under %d")
+		x += file.strip_width
+	}
+	if layout.file_count != 0 {
+		testing.expect(t, x == width, "%s: the parts fill %d pixels of %d")
+	}
+}
+
+// The files go by kind, then from the largest to the smallest.
+@(private = "file")
+order_check :: proc(t: ^testing.T, layout: ^Layout, case_name: string) {
+	for index in 1 ..< layout.file_count {
+		before := &layout.files[index - 1]
+		after := &layout.files[index]
+		in_order := before.kind < after.kind || (before.kind == after.kind && before.size >= after.size)
+		testing.expect(t, in_order, "%s: %s before %s")
+	}
+}
+
+// Each tile holds its whole name and stays in the width; two tiles of one
+// row do not touch; the tiles of a kind are its largest files, in order;
+// the count of the files with no tile fits after them.
+@(private = "file")
+names_check :: proc(t: ^testing.T, layout: ^Layout, width: int, case_name: string) {
+	for &tile, index in layout.tiles[:layout.tile_count] {
+		file := &layout.files[tile.file]
+		testing.expect(t, tile.width == len(file.name) * CELL_WIDTH + 2 * TILE_PADDING, "%s: the tile of %s is not its whole name")
+		testing.expect(t, tile.x >= 0 && tile.x + tile.width <= width, "%s: the tile of %s passes the width")
+		testing.expect(t, tile.row >= 0 && tile.row < NAME_ROW_COUNT, "%s: the tile of %s is in row %d")
+		if index > 0 {
+			before := &layout.tiles[index - 1]
+			if before.row == tile.row {
+				testing.expect(t, tile.x >= before.x + before.width + TILE_GAP, "%s: the tile of %s touches the tile before it")
+			} else {
+				testing.expect(t, tile.row > before.row, "%s: the tile of %s goes back to an earlier row")
+			}
+		}
+	}
+	rows := 0
+	for kind in File_Kind {
+		summary := &layout.kinds[kind]
+		rows += summary.row_count
+		seen := 0
+		for &tile in layout.tiles[:layout.tile_count] {
+			if layout.files[tile.file].kind != kind {
+				continue
+			}
+			testing.expect(t, tile.file == summary.first + seen, "%s: a tile of %v is not of the next largest file")
+			testing.expect(t, tile.row >= summary.first_row && tile.row < summary.first_row + summary.row_count, "%s: a tile of %v is outside the rows of its kind")
+			seen += 1
+		}
+		testing.expect(t, seen == summary.named, "%s: %v has %d tiles and says %d")
+		// A count after a tile is on the last row of the kind, which kept room for it.
+		if summary.count > summary.named && summary.more_x > 0 {
+			testing.expect(t, summary.more_x + more_width(summary.count - summary.named) <= width, "%s: the count of the files of %v with no tile passes the width")
+		}
+	}
+	testing.expect(t, rows <= NAME_ROW_COUNT, "%s: %d rows of names")
+}
+
+@(test)
+the_strip_fills_the_width :: proc(t: ^testing.T) {
+	layout := (^Layout)(_rt.heap_alloc(size_of(Layout)))
+	defer _rt.heap_free(layout)
+	one_large := [?]Test_File{{"large", 1_000_000, .Entry}, {"a", 10, .Entry}, {"b", 10, .No_Entry}, {"c", 10, .Resource}}
+	all_empty := [?]Test_File{{"a", 0, .Entry}, {"b", 0, .Entry}, {"c", 0, .Resource}}
+	alone := [?]Test_File{{"alone", 12345, .No_Entry}}
+	equal := [?]Test_File{{"a", 7, .Resource}, {"b", 7, .Resource}, {"c", 7, .Resource}}
+	many: [300]Test_File
+	for &file, index in many {
+		file = {"many", u64(index * 7919 % 1000), File_Kind(index % 3)}
+	}
+	cases := [?][]Test_File{one_large[:], all_empty[:], alone[:], equal[:], many[:], image_of_today[:]}
+	for files, case_index in cases {
+		for width in ([?]int{CARD_WIDTH, 100, 37, 1}) {
+			layout_of(layout, files, "", width, NAMES_WIDTH)
+			case_name := "a list of sizes"
+			if case_index == len(cases) - 1 {
+				case_name = "the image of today"
+			}
+			strip_check(t, layout, width, case_name)
+			order_check(t, layout, case_name)
+		}
+	}
+}
+
+// When the files outnumber the pixels, the smallest ones have no part, and
+// each file with a part has at least as many bytes as each file with none.
+@(test)
+the_smallest_files_leave_a_narrow_strip :: proc(t: ^testing.T) {
+	layout := (^Layout)(_rt.heap_alloc(size_of(Layout)))
+	defer _rt.heap_free(layout)
+	many: [400]Test_File
+	for &file, index in many {
+		file = {"many", u64(1 + index * 7919 % 4000), File_Kind(index % 3)}
+	}
+	many[17].name = "failed"
+	many[17].size = 0
+	layout_of(layout, many[:], "failed", 300, NAMES_WIDTH)
+	strip_check(t, layout, 300, "400 files in 300 pixels")
+	smallest_kept := max(u64)
+	largest_left := u64(0)
+	parts := 0
+	for &file in layout.files[:layout.file_count] {
+		if file.failed {
+			testing.expect(t, file.strip_width >= FAILED_LEAST_WIDTH, "the failed file has %d pixels")
+			continue
+		}
+		if file.strip_width == 0 {
+			largest_left = max(largest_left, file.size)
+		} else {
+			smallest_kept = min(smallest_kept, file.size)
+			parts += 1
+		}
+	}
+	testing.expect(t, largest_left <= smallest_kept, "a file of %d bytes has no part, and one of %d bytes has one")
+	testing.expect(t, parts == (300 - FAILED_LEAST_WIDTH) / STRIP_LEAST_WIDTH, "%d parts")
+}
+
+// Files of equal sizes keep the order of the image; the kinds keep their
+// order whatever the order of the image.
+@(test)
+the_order_is_stable :: proc(t: ^testing.T) {
+	layout := (^Layout)(_rt.heap_alloc(size_of(Layout)))
+	defer _rt.heap_free(layout)
+	files := [?]Test_File{{"resource", 50, .Resource}, {"first", 10, .Entry}, {"no_entry", 90, .No_Entry}, {"second", 10, .Entry}, {"large", 20, .Entry}, {"third", 10, .Entry}}
+	layout_of(layout, files[:], "", CARD_WIDTH, NAMES_WIDTH)
+	expected := [?]string{"large", "first", "second", "third", "no_entry", "resource"}
+	testing.expect_value(t, layout.file_count, len(expected))
+	for name, index in expected {
+		testing.expect(t, layout.files[index].name == name, "place %d: %s, not %s")
+	}
+	testing.expect_value(t, layout.kinds[.Entry].count, 4)
+	testing.expect_value(t, layout.kinds[.Entry].bytes, u64(50))
+	testing.expect_value(t, file_total(layout), 6)
+	testing.expect_value(t, byte_total(layout), u64(190))
+}
+
+@(test)
+names_are_whole_or_absent :: proc(t: ^testing.T) {
+	layout := (^Layout)(_rt.heap_alloc(size_of(Layout)))
+	defer _rt.heap_free(layout)
+	long_names := [?]Test_File{{"a_name_much_wider_than_the_names_of_the_card", 900, .Entry}, {"short", 800, .Entry}, {"b", 1, .Resource}}
+	for width in ([?]int{NAMES_WIDTH, 200, 64, 8}) {
+		layout_of(layout, image_of_today[:], "", CARD_WIDTH, width)
+		names_check(t, layout, width, "the image of today")
+		layout_of(layout, long_names[:], "", CARD_WIDTH, width)
+		names_check(t, layout, width, "a name wider than the card")
+	}
+	// The first name does not fit: no smaller module with an entry takes its place.
+	layout_of(layout, long_names[:], "", CARD_WIDTH, NAMES_WIDTH)
+	testing.expect_value(t, layout.kinds[.Entry].named, 0)
+	testing.expect_value(t, layout.kinds[.Resource].named, 1)
+}
+
+// The real image shows the names of its largest files, far more than the
+// two names of the tiles that the card had before.
+@(test)
+the_image_of_today_names_twelve_files :: proc(t: ^testing.T) {
+	layout := (^Layout)(_rt.heap_alloc(size_of(Layout)))
+	defer _rt.heap_free(layout)
+	layout_of(layout, image_of_today[:], "", CARD_WIDTH, NAMES_WIDTH)
+	testing.expect(t, layout.tile_count >= 12, "%d names")
+	testing.expect_value(t, layout.kinds[.Entry].count, 67)
+	testing.expect_value(t, layout.kinds[.No_Entry].count, 10)
+	testing.expect_value(t, layout.kinds[.Resource].count, 5)
+	// The largest module with an entry, module with no entry and resource each have a tile.
+	for name in ([?]string{"console", "cryptography", "pointers_posy"}) {
+		found := false
+		for &tile in layout.tiles[:layout.tile_count] {
+			if layout.files[tile.file].name == name {
+				found = true
+			}
+		}
+		testing.expect(t, found, "%s has no tile")
+	}
+}
+
+@(test)
+the_failed_file_is_marked :: proc(t: ^testing.T) {
+	layout := (^Layout)(_rt.heap_alloc(size_of(Layout)))
+	defer _rt.heap_free(layout)
+	for failed_name in ([?]string{"console", "lonely", "system_description_signature"}) {
+		layout_of(layout, image_of_today[:], failed_name, CARD_WIDTH, NAMES_WIDTH)
+		strip_check(t, layout, CARD_WIDTH, failed_name)
+		marked := 0
+		for &file in layout.files[:layout.file_count] {
+			if file.failed {
+				marked += 1
+				testing.expect(t, file.name == failed_name, "%s is marked, not %s")
+				testing.expect(t, file.strip_width >= FAILED_LEAST_WIDTH, "%s has %d pixels")
+			}
+		}
+		testing.expect(t, marked == 1, "%s: %d files marked")
+	}
+	// The kernel is not a file of the image: no file is marked.
+	layout_of(layout, image_of_today[:], "kernel", CARD_WIDTH, NAMES_WIDTH)
+	for &file in layout.files[:layout.file_count] {
+		testing.expect(t, !file.failed, "%s is marked")
+	}
+}
+
+@(private = "file")
+put :: proc(destination: []u8, offset: int, value: $T) {
+	copy_of := value
+	copy(destination[offset:], ([^]u8)(&copy_of)[:size_of(T)])
+}
+
+@(private = "file")
+entry_of :: proc(name: string, offset, size: u64) -> (entry: info.Image_Entry) {
+	copy(entry.name[:], name)
+	entry.offset = offset
+	entry.size = size
+	return
+}
+
+// An image in memory: the kind of a module comes from its header, and an
+// entry that points outside the image counts with no bytes.
+@(test)
+files_read_from_an_image :: proc(t: ^testing.T) {
+	image := ([^]u8)(_rt.heap_alloc(size_of(u8) * int(4096)))[:int(4096)]
+	defer _rt.heap_free(raw_data(image))
+	put(image, 0, info.image_header_of(3, 1))
+	table := size_of(info.Image_Header)
+	put(image, table, entry_of("starts", 1024, 100))
+	put(image, table + size_of(info.Image_Entry), entry_of("imported", 2048, 100))
+	put(image, table + 2 * size_of(info.Image_Entry), entry_of("outside", 1 << 40, 100))
+	put(image, table + 3 * size_of(info.Image_Entry), entry_of("theme", 3072, 10))
+	put(image, 1024, module.Header{format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64, entry_export = 1})
+	put(image, 2048, module.Header{format = module.file_format_header(), header_size = size_of(module.Header), machine = .X86_64})
+	layout := (^Layout)(_rt.heap_alloc(size_of(Layout)))
+	defer _rt.heap_free(layout)
+	layout_compute(layout, image, "imported", CARD_WIDTH, NAMES_WIDTH)
+	testing.expect(t, layout.valid)
+	testing.expect_value(t, layout.file_count, 4)
+	testing.expect_value(t, layout.kinds[.Entry].count, 1)
+	testing.expect_value(t, layout.kinds[.No_Entry].count, 2)
+	testing.expect_value(t, layout.kinds[.No_Entry].bytes, u64(100))
+	testing.expect_value(t, layout.kinds[.Resource].count, 1)
+	testing.expect(t, layout.files[0].name == "starts" && layout.files[0].kind == .Entry)
+	testing.expect(t, layout.files[1].name == "imported" && layout.files[1].failed)
+	testing.expect(t, layout.files[2].name == "outside" && layout.files[2].size == 0)
+	testing.expect(t, layout.files[3].name == "theme" && layout.files[3].kind == .Resource)
+	strip_check(t, layout, CARD_WIDTH, "an image in memory")
+	names_check(t, layout, NAMES_WIDTH, "an image in memory")
+	// A wrong mark: the layout is not valid and holds no file.
+	image[0] = 0
+	layout_compute(layout, image, "", CARD_WIDTH, NAMES_WIDTH)
+	testing.expect(t, !layout.valid)
+	testing.expect_value(t, layout.file_count, 0)
+}
+
+run_image_card_test :: proc() -> int {
+	state: _ft.T
+	the_strip_fills_the_width(&state)
+	the_smallest_files_leave_a_narrow_strip(&state)
+	the_order_is_stable(&state)
+	names_are_whole_or_absent(&state)
+	the_image_of_today_names_twelve_files(&state)
+	the_failed_file_is_marked(&state)
+	files_read_from_an_image(&state)
+	return state.failed
+}

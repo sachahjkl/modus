@@ -247,7 +247,7 @@ Under Kernel Diet ([kernel_diet.md](../infrastructure/kernel_diet.md)), the in-k
 The opt-in user-space contracts and checks remain:
 
 - Contract `src/library/modus/contract/input_history` defines the fixed-layout input history header, record headers, payloads (`Kernel_Completion`, `Cycle_Counter`, `Processor_Identification`, `Page_Delta`, `History_End`), strict border readers/writers, page-delta encoder/validator/applier, checkpoint ring, `step_back_plan`, `watch_back`, and pure divergence comparator `replay_step_check`, with host tests.
-- Tool check `tools/modustool/checks/processor_random_check.odin` refuses `rdrand` and `rdseed` anywhere in `src/` outside `random.entropy_gather` (`src/library/modus/random/entropy.odin`).
-- Tool CLI `tools/modustool/machine/replay_cli.odin` (`modustool replay`) inspects exported input histories offline.
+- Tool check `tools/modustool/commands/check.fm` refuses `rdrand` and `rdseed` anywhere in `src/` outside `random.entropy_gather` (`src/library/modus/random/entropy.fm`).
+- Tool CLI `tools/modustool/commands/run.fm` (`modustool replay`) inspects exported input histories offline.
 
 Future record-and-replay builds in user space on top of debug/trap primitives and `input_history`.

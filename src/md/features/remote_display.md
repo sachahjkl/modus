@@ -78,7 +78,7 @@ Each record is a header (its kind and the length of its body) and a body of a fi
 
 The first viewer is a native program in a repository of its own, which runs on Linux, macOS and Windows and uses `gui_toolkit` as a library. It is not a part of `gui_toolkit`: the toolkit holds what several programs share, and the viewer is one program. A part of the viewer that a second program needs later moves into the toolkit then. The viewer reuses:
 
-- the packages `modus:quic` and `modus:contract/remote_display` from a copy of the repository of the system that its flake pins. The QUIC package reads and writes bytes only, and the tool already runs it on the host in its peer (`tools/modustool/machine/peer_remote.odin`);
+- the packages `modus:quic` and `modus:contract/remote_display` from a copy of the repository of the system that its flake pins. The QUIC package reads and writes bytes only, and the tool already runs it on the host in its peer (`tools/modustool/commands/run.fm`);
 - the form of the client key of the peer: an Ed25519 key, which the viewer keeps in the store of secrets of the toolkit and shows, so that a principal allows it;
 - the draw layer of the toolkit, which shows the screen as one picture and changes only its damage rectangles.
 
@@ -245,8 +245,8 @@ The first layer and protocol version 2 are built on the side of the system: the 
 Left of the first layer: the native viewer, a program of its own that uses `gui_toolkit`; the session in front of layer 4; the row of machine policy that lowers the cost of the screen pictures, which waits for machine policy in the plan. The layers, in their order:
 
 1. The viewer, a program of its own that uses `gui_toolkit`, and the rest of the first layer above.
-2. The interface for agents (freestanding contract `Agent_Capture_Mode`, `Agent_Screen_Request`, `Agent_Screen_Response`, and `Settle_Tracker` in `src/library/modus/contract/remote_display/agent_gateway.odin` with host tests; service wiring remains).
-3. A gateway to a browser by WebTransport, with the display token (freestanding contract `Gateway_Transport`, signed 1-day `Display_Token` with `absolute_end_unix` ceiling, `Token_Revocation_List`, `display_token_verify_and_renew`, and binary `gateway_frame_encode` / `gateway_frame_decode` in `src/library/modus/contract/remote_display/agent_gateway.odin` with host tests; service wiring remains).
+2. The interface for agents (freestanding contract `Agent_Capture_Mode`, `Agent_Screen_Request`, `Agent_Screen_Response`, and `Settle_Tracker` in `src/library/modus/contract/remote_display/agent_gateway.fm` with host tests; service wiring remains).
+3. A gateway to a browser by WebTransport, with the display token (freestanding contract `Gateway_Transport`, signed 1-day `Display_Token` with `absolute_end_unix` ceiling, `Token_Revocation_List`, `display_token_verify_and_renew`, and binary `gateway_frame_encode` / `gateway_frame_decode` in `src/library/modus/contract/remote_display/agent_gateway.fm` with host tests; service wiring remains).
 4. A gateway to a browser by WebSocket, sharing the same token and binary gateway frame encoder/decoder.
 5. A gateway to VNC, then to RDP.
 6. A video codec, when a measure of the bandwidth needs it.

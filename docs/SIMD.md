@@ -8,14 +8,14 @@ This document says which procedures of the system compute with vectors, in which
 
 | Procedure | Scalar form | Vector form | Values for each step |
 |---|---|---|---|
-| The blend of a glyph | `blend_coverage_row_in_order` (`src/library/modus/graphics/blend.odin`) | `blend_coverage_row_sse2` (`src/library/modus/graphics/blend_vectors_amd64.odin`) | 4 pixels |
-| The blend of colors with straight alpha: the colors of the draw records and the pictures with alpha | `blend_straight_alpha_row_scalar` (`src/library/modus/graphics/blend.odin`) | `blend_straight_alpha_row_sse2` (`src/library/modus/graphics/blend_vectors_amd64.odin`) | 4 pixels |
-| The blend of a picture with premultiplied alpha | `blend_premultiplied_alpha_row_scalar` (`src/library/modus/graphics/blend.odin`) | `blend_premultiplied_alpha_row_sse2` (`src/library/modus/graphics/blend_vectors_amd64.odin`) | 4 pixels |
-| The BLAKE3 hash of a subtree of four chunks | `chunk_value`, four times (`src/library/modus/contract/blake3/blake3.odin`) | `four_chunk_values_side_by_side` (`src/library/modus/contract/blake3/chunks_side_by_side_amd64.odin`) | 4 chunks |
-| The check of a text: UTF-8 with no control character | `text_valid_byte_by_byte` (`src/library/modus/contract/text_encoding/text_encoding.odin`) | `text_valid_sixteen_bytes_at_a_time` (`src/library/modus/contract/text_encoding/text_valid_sixteen_bytes_at_a_time.odin`) | 16 bytes |
-| The 16-tag group match of a Swiss table | `group_match_tag_scalar`, `group_match_empty_scalar`, `group_match_free_scalar` (`src/library/modus/hash_table/group_match.odin`) | `group_match_tag_sse2`, `group_match_empty_sse2`, `group_match_free_sse2` (`src/library/modus/hash_table/group_match_amd64.odin`) | 16 control bytes |
-| The fuzzy match of a query against a name | `fuzzy_match_scalar` (`src/library/modus/line_editor/fuzzy_match.odin`) | `fuzzy_match_vectors` (`src/library/modus/line_editor/fuzzy_match_vectors.odin`) | 16 bytes |
-| The triangles of the processor back end of the WebGPU subset | `rasterize_triangle_scalar` (`src/library/modus/contract/webgpu_subset/software_3d.odin`) | `rasterize_triangle_simd` (same file) | 4 pixels |
+| The blend of a glyph | `blend_coverage_row_in_order` (`src/library/modus/graphics/blend.fm`) | `blend_coverage_row_sse2` (`src/library/modus/graphics/blend_vectors_amd64.fm`) | 4 pixels |
+| The blend of colors with straight alpha: the colors of the draw records and the pictures with alpha | `blend_straight_alpha_row_scalar` (`src/library/modus/graphics/blend.fm`) | `blend_straight_alpha_row_sse2` (`src/library/modus/graphics/blend_vectors_amd64.fm`) | 4 pixels |
+| The blend of a picture with premultiplied alpha | `blend_premultiplied_alpha_row_scalar` (`src/library/modus/graphics/blend.fm`) | `blend_premultiplied_alpha_row_sse2` (`src/library/modus/graphics/blend_vectors_amd64.fm`) | 4 pixels |
+| The BLAKE3 hash of a subtree of four chunks | `chunk_value`, four times (`src/library/modus/contract/blake3/blake3.fm`) | `four_chunk_values_side_by_side` (`src/library/modus/contract/blake3/chunks_side_by_side_amd64.fm`) | 4 chunks |
+| The check of a text: UTF-8 with no control character | `text_valid_byte_by_byte` (`src/library/modus/contract/text_encoding/text_encoding.fm`) | `text_valid_sixteen_bytes_at_a_time` (`src/library/modus/contract/text_encoding/text_valid_sixteen_bytes_at_a_time.fm`) | 16 bytes |
+| The 16-tag group match of a Swiss table | `group_match_tag_scalar`, `group_match_empty_scalar`, `group_match_free_scalar` (`src/library/modus/hash_table/group_match.fm`) | `group_match_tag_sse2`, `group_match_empty_sse2`, `group_match_free_sse2` (`src/library/modus/hash_table/group_match_amd64.fm`) | 16 control bytes |
+| The fuzzy match of a query against a name | `fuzzy_match_scalar` (`src/library/modus/line_editor/fuzzy_match.fm`) | `fuzzy_match_vectors` (`src/library/modus/line_editor/fuzzy_match_vectors.fm`) | 16 bytes |
+| The triangles of the processor back end of the WebGPU subset | `rasterize_triangle_scalar` (`src/library/modus/contract/webgpu_subset/software_3d.fm`) | `rasterize_triangle_simd` (same file) | 4 pixels |
 
 **What this document is not.** It is not the rule on the vector registers of the kernel. The kernel has no vector instruction at all, and it saves the registers of each thread: `docs/ARCHITECTURE.md`, "The extended state of the processor". It is not the design of the blend in linear light either: `docs/FONTS.md`, "The blend in linear light".
 
@@ -51,7 +51,7 @@ blend_premultiplied_alpha_row :: #force_inline proc "contextless" (to: [^]Color,
 - the edge values often: 0, 1, 254 and 255 in each byte, whole words of 0, of all ones and of full coverage;
 - guard words before and after each row: a form that writes outside its columns changes them.
 
-When a test fails, it gives the first wrong pixel, the value of each form, and the count of pixels changed outside the drawn columns. The tests of the blends are in `src/library/modus/graphics/blend_vectors_test_amd64.odin` (`coverage_forms_give_the_bytes_of_the_scalar_form`, `coverage_forms_meet_each_channel_value`, `premultiplied_forms_give_the_bytes_of_the_scalar_form`, `premultiplied_forms_meet_each_channel_value`, `straight_alpha_forms_give_the_bytes_of_the_scalar_form`, `straight_alpha_forms_meet_each_channel_value`, `coverage_forms_with_alpha_give_the_bytes_of_the_scalar_form`). The tests of the hash are in `src/library/modus/contract/blake3/chunks_side_by_side_test_amd64.odin` (`sse2_form_gives_the_hash_of_the_scalar_form`, `subtrees_side_by_side_at_each_counter`). The tests of the check of a text are in `src/library/modus/contract/text_encoding/text_valid_sixteen_bytes_at_a_time_test.odin` (section 6). The test of the 16-tag group match is in `src/library/modus/hash_table/hash_table_test.odin` (`group_forms_give_the_mask_of_the_scalar_form`). The tests of the fuzzy match are in `src/library/modus/line_editor/fuzzy_match_vectors_test.odin` (`vector_form_at_the_edges`, `vector_form_gives_the_result_of_the_scalar_form`). `modustool check` runs them.
+When a test fails, it gives the first wrong pixel, the value of each form, and the count of pixels changed outside the drawn columns. The tests of the blends are in `src/library/modus/graphics` (`coverage_forms_give_the_bytes_of_the_scalar_form`, `coverage_forms_meet_each_channel_value`, `premultiplied_forms_give_the_bytes_of_the_scalar_form`, `premultiplied_forms_meet_each_channel_value`, `straight_alpha_forms_give_the_bytes_of_the_scalar_form`, `straight_alpha_forms_meet_each_channel_value`, `coverage_forms_with_alpha_give_the_bytes_of_the_scalar_form`). The tests of the hash are in `src/library/modus/contract/blake3` (`sse2_form_gives_the_hash_of_the_scalar_form`, `subtrees_side_by_side_at_each_counter`). The tests of the check of a text are in `src/library/modus/contract/text_encoding` (section 6). The test of the 16-tag group match is in `src/library/modus/hash_table` (`group_forms_give_the_mask_of_the_scalar_form`). The tests of the fuzzy match are in `src/library/modus/line_editor` (`vector_form_at_the_edges`, `vector_form_gives_the_result_of_the_scalar_form`). `modustool check` runs them.
 
 ## 2. One form: SSE2
 
@@ -62,7 +62,7 @@ The vector forms use the 128-bit registers of SSE2. Two facts make this form fre
 
 So a vector form needs no test of the processor and no choice at the start of a process: on amd64 the public procedure runs the SSE2 form, and on another target the scalar form.
 
-**How a module is compiled.** A module is compiled for the plain x86-64 processor, with SSE2: for a module, `llc` gets no `-mattr` and no `-mcpu` (`build_module` in `tools/modustool/build/modules.odin`). The kernel is the one exception, in the other direction: it is compiled with every vector feature off (`KERNEL_TARGET_FEATURES`), and the build refuses a kernel that has a vector instruction outside the save and the restore of the extended state (`tools/modustool/build/vector_check.odin`). No vector form runs in the kernel.
+**How a module is compiled.** A module is compiled for the plain x86-64 processor, with SSE2: for a module, `llc` gets no `-mattr` and no `-mcpu` (`build_module` in `tools/modustool/commands/build.fm`). The kernel is the one exception, in the other direction: it is compiled with every vector feature off (`KERNEL_TARGET_FEATURES`), and the build refuses a kernel that has a vector instruction outside the save and the restore of the extended state (`tools/modustool/commands/module_format.fm`). No vector form runs in the kernel.
 
 **How a vector form is written.** The arithmetic is written with `base:intrinsics` on `#simd[N]T` types: `simd_shuffle`, `simd_select`, `simd_lanes_eq`, `simd_shr`, `simd_shl`, `simd_bit_and`, `simd_bit_or`, `simd_bit_xor`, `simd_reduce_or`, `simd_reduce_and`, `simd_extract`, `unaligned_load`, `unaligned_store`, the operators `+ - *`, and `cast` between element widths. The compiler lowers them to SSE2 instructions. No form names an instruction of the processor, and no form is written in assembler.
 
@@ -112,9 +112,9 @@ AVX-512 gives 512-bit registers (16 pixels, 16 chunks of BLAKE3 side by side), m
 
 **What it is.** A glyph of the vector font is a rectangle of coverage words from the private glyph cache: for each pixel, how much of each color stripe of the screen the shape covers. The blend mixes the text color over the pixels of the canvas with that coverage, in linear light (`docs/FONTS.md`, "3. Subpixel bands"; `docs/FONTS.md`, "The blend in linear light"). It is the cost of every text of the system.
 
-**The hot loop** is `blend_coverage_row_in_order` (`src/library/modus/graphics/blend.odin`): for each pixel with partial coverage, three channels, each `square_root[(d * d * (255 - a) + c * c * a) >> 12]`, with `d` the pixel, `c` the color and `a` the coverage. `docs/FONTS.md`, section 5, gives its cost: a glyph from the glyph cache costs about 9 times a glyph of Spleen.
+**The hot loop** is `blend_coverage_row_in_order` (`src/library/modus/graphics/blend.fm`): for each pixel with partial coverage, three channels, each `square_root[(d * d * (255 - a) + c * c * a) >> 12]`, with `d` the pixel, `c` the color and `a` the coverage. `docs/FONTS.md`, section 5, gives its cost: a glyph from the glyph cache costs about 9 times a glyph of Spleen.
 
-**The SSE2 form** is `blend_coverage_row_sse2` in `src/library/modus/graphics/blend_vectors_amd64.odin`, 4 pixels at a time. Each byte of the four pixels gets one lane of 16 bits (16 lanes, which the compiler splits in two registers), because the product of two bytes fits in 16 bits.
+**The SSE2 form** is `blend_coverage_row_sse2` in `src/library/modus/graphics/blend_vectors_amd64.fm`, 4 pixels at a time. Each byte of the four pixels gets one lane of 16 bits (16 lanes, which the compiler splits in two registers), because the product of two bytes fits in 16 bits.
 
 | Part | Form |
 |---|---|
@@ -181,7 +181,7 @@ The compositor draws each frame of the screen. This table says, for each kind of
 
 **The form** is the one of the reference implementation of BLAKE3 for many chunks: the chunks of a subtree side by side, one chunk in each lane. The other candidate, the compression of one block of one chunk with the 16 words in 4 vectors (one row in each), gives less: the message words must be moved between lanes at each round.
 
-- `src/library/modus/contract/blake3/chunks_side_by_side_amd64.odin` (`four_chunk_values_side_by_side`): the 16 words of the state of 4 chunks in 16 vectors of 4 words. A round is the 8 mixes of the scalar form, each on whole vectors (`mix_lanes`). The words of a block of the 4 chunks are turned with a transpose of 4 x 4 words (shuffles). The counter of each chunk is computed for each lane in 64 bits, so a low word that passes 2^32 between two lanes is right.
+- `src/library/modus/contract/blake3/chunks_side_by_side_amd64.fm` (`four_chunk_values_side_by_side`): the 16 words of the state of 4 chunks in 16 vectors of 4 words. A round is the 8 mixes of the scalar form, each on whole vectors (`mix_lanes`). The words of a block of the 4 chunks are turned with a transpose of 4 x 4 words (shuffles). The counter of each chunk is computed for each lane in 64 bits, so a low word that passes 2^32 between two lanes is right.
 - `subtree_value` takes this path for a subtree of exactly 4 chunks. The left part of a tree is always a power of two of whole chunks, so every input of more than 4096 bytes has such subtrees. The parents of the chunk values are the scalar form.
 - Scalar: an input of 4096 bytes or less, the last part of a tree that is not a power of two of chunks, the parents, the root.
 
@@ -262,7 +262,7 @@ nix develop -c odin test src/library/modus/line_editor -o:speed -microarch:x86-6
 
 **What it is.** A Swiss table (`src/library/modus/hash_table`; intent in `src/md/data/swiss_table.md`) groups 16 slots together with 16 consecutive 1-byte control tags (`Empty = 0x00`, `Deleted = 0x01`, or full `0x80 | (hash & 0x7F)`). Each probe step tests all 16 control bytes of a group at once and returns a 16-bit mask where bit `i` marks lane `i`.
 
-**The SSE2 form** (`src/library/modus/hash_table/group_match_amd64.odin`) loads 16 control bytes as `#simd[16]u8` and uses `base:intrinsics` only:
+**The SSE2 form** (`src/library/modus/hash_table/group_match_amd64.fm`) loads 16 control bytes as `#simd[16]u8` and uses `base:intrinsics` only:
 
 | Operation | Intrinsics | Lowered SSE2 instructions |
 |---|---|---|
@@ -299,7 +299,7 @@ nix develop -c odin test src/library/modus/fast_hash -o:speed -microarch:x86-64 
 
 **Where it runs.** The console completion and the ranking thread of the palette match each candidate name against the typed query (`fuzzy_match`, `rank_candidates`). The scoring rule is in `docs/CONSOLE.md`, "3. The fuzzy match", and the design is in `src/md/features/fuzzy_match.md`.
 
-**The portable vector form** is `fuzzy_match_vectors` in `src/library/modus/line_editor/fuzzy_match_vectors.odin`. It uses `#simd[16]u8` vectors and `base:intrinsics` only, so it compiles on every architecture without a target guard: SSE2 on x86-64, NEON on ARM64.
+**The portable vector form** is `fuzzy_match_vectors` in `src/library/modus/line_editor/fuzzy_match_vectors.fm`. It uses `#simd[16]u8` vectors and `base:intrinsics` only, so it compiles on every architecture without a target guard: SSE2 on x86-64, NEON on ARM64.
 
 - **Blocks of 16 bytes.** The name is read in at most 8 blocks (`NAME_SCAN_LIMIT = 128`). A partial last block is copied into zeros so no load reads past the slice of the caller.
 - **ASCII check.** All blocks are OR-ed and `simd_extract_msbs` checks bit 7. Any name or query with a byte past ASCII falls back to `fuzzy_match_scalar`.
@@ -348,7 +348,7 @@ nix develop -c odin test src/library/modus/fast_hash -o:speed -microarch:x86-64 
 
 The vector form writes each pixel through `write_fragment_pixel`, as the scalar form does. So no load and no store passes the slice of the caller, and the blend of a pixel reads the result of the pixel before it, in the same order as the scalar form.
 
-**The host tests** (`src/library/modus/contract/webgpu_subset/rasterizer_forms_test.odin`) run each stream in each form through `software_3d_execute_in_form`, which is private to the package. They compare each color byte, each depth value and the summary (`pixels_shaded`, `triangles_rasterized`). The textures start with the same random content, so a pass with `Load_Op.Load` blends and tests depth over it. Each test runs the widths 1, 3, 5, 17, 63, 64 and 65 and the formats `RGBA8_Unorm`, `BGRA8_Unorm` and `R8_Unorm`:
+**The host tests** (`src/library/modus/contract/webgpu_subset`) run each stream in each form through `software_3d_execute_in_form`, which is private to the package. They compare each color byte, each depth value and the summary (`pixels_shaded`, `triangles_rasterized`). The textures start with the same random content, so a pass with `Load_Op.Load` blends and tests depth over it. Each test runs the widths 1, 3, 5, 17, 63, 64 and 65 and the formats `RGBA8_Unorm`, `BGRA8_Unorm` and `R8_Unorm`:
 
 - `cube_forms_give_the_same_bytes`: a cube of 12 triangles, turned and seen in perspective, with its 24-bit depth buffer, at 8 angles, at heights of 1 and 37, with `Clear` and `Load`.
 - `blended_triangle_forms_give_the_same_bytes`: 6 translucent 3D triangles that overlap, `Src_Alpha` and `One_Minus_Src_Alpha`, with alphas from below 0 to above 1, vertices behind the eye, with and without a depth buffer.

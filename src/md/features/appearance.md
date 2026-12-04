@@ -53,7 +53,7 @@ The border of a card is not a token: it is its accent, through `graphics.card_bo
 
 ## The contrast rules hold in both appearances
 
-The host tests compute each pair that a rule of `docs/DESIGN.md` names, in each appearance (`src/library/modus/graphics/appearance_test.odin`, `palette_colors_test.odin`, `value_colors_test.odin`):
+The host tests compute each pair that a rule of `docs/DESIGN.md` names, in each appearance (`src/library/modus/graphics`, `palette_colors_test.odin`, `value_colors_test.odin`):
 
 - the text and the dim color on the background and on both colors of a card, and the text on the track, at 4.5 to 1;
 - each concept that is drawn as a text (the firmware, the boot program, the kernel, a process, memory, the machine, a module with no entry, a resource, a failure, a warning, a measure near its limit, a link) on the background and on both colors of a card, at 4.5 to 1;

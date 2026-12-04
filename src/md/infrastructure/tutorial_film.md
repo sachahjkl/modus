@@ -28,7 +28,7 @@ A raw screencast of console commands and 64-character hexadecimal hashes teaches
 
 ### Card splicing and ASS subtitle composition
 
-`tools/modustool/machine/tutorial_film_compose.odin` generates the chaptered 1920 by 1080 film deterministically in pure Odin before invoking `ffmpeg`:
+`tools/modustool/commands/run.fm` generates the chaptered 1920 by 1080 film deterministically in pure Odin before invoking `ffmpeg`:
 
 - **Chapter cards**: pure Odin writes 1920 by 1080 RGB `.ppm` backgrounds (dark surface `#11151B`, 1-pixel border `#30363D`, 6-pixel rectangular left accent bar in the semantic accent color of `docs/DESIGN.md`) and splices them into `pictures.ffconcat` at exact cue boundaries (`0.000` for Chapter 1, chapter-start cues for Chapters 2 through 6, and end-of-recording for Chapter 7, repeating the final `file` line without a duration and passing `-t <total_ms>` to `ffmpeg` so the final card lasts exactly 4.0 s without trailing blank frames).
 - **Cue-shifted ASS subtitles (`tutorial.ass`)**: maps every raw cue timestamp through the cumulative duration of preceding spliced cards, emitting exact-pixel (`PlayResX: 1920`, `PlayResY: 1080`) vector card boxes and text using the repository fonts in `resources/fonts/` (`B612 ASCII Bold`, `B612 ASCII`, `JetBrains Mono ASCII`). `ffmpeg` burns them with `-vf "fps=30,scale=1920:1080:flags=neighbor,ass=filename=...:fontsdir=resources/fonts,scale=out_color_matrix=bt709:out_range=tv"`.
@@ -43,4 +43,4 @@ A raw screencast of console commands and 64-character hexadecimal hashes teaches
 
 ## State
 
-Built: `tools/modustool/machine/tutorial_film_compose.odin`, seven-chapter `tutorial_film_scenario.odin`, `db_browser`-focused `tutorial_film_setup.odin`, typed `Lexicon_Build` and `Provenance` record results in `src/modules/system/console/recipes_wiring.fm`, upgraded Lex v3 `src/outside/lexicons/db_browser/lexicon.lex`, and host tests in `tools/modustool/machine/tutorial_film_test.odin`.
+Built: `tools/modustool/commands/run.fm`, seven-chapter `tutorial_film_scenario.odin`, `db_browser`-focused `tutorial_film_setup.odin`, typed `Lexicon_Build` and `Provenance` record results in `src/modules/system/console/recipes_wiring.fm`, upgraded Lex v3 `src/outside/lexicons/db_browser/lexicon.lex`, and host tests in `tools/modustool/commands/run.fm`.

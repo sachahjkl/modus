@@ -121,7 +121,7 @@ A reader of bytes from a disk, a file, an object of a store or another machine m
 | `Realisation_Object` | `modus:contract/plans_recipes` | `MODREAL1` | yes | `MODREALS` v2 |
 | `Lexicon_Object` | `modus:contract/plans_recipes` | `MODLEXN1` | yes | `MODLEXNO` v3 |
 | `Recipe_Object` | `modus:contract/plans_recipes` | `MODRCP01` | yes | `MODRECIP` v3 |
-| `Resumable_Put_State` | `tools/modustool/cache_server` | `MODRPUT1` | yes: a file of the server | `MODRPUTS` v2 |
+| `Resumable_Put_State` | `tools/modustool` | `MODRPUT1` | yes: a file of the server | `MODRPUTS` v2 |
 | `Replay_History` | `modus:contract/replay_engine` | u64 `1LPERDOM`, u32 version 1 | yes: a file of the tool | `MODREPLH` v2 |
 | `Input_History` | `modus:contract/input_history` | u64 `SIHSUDOM`, u32 version 1 | yes: a recorded file | `MODINHIS` v2 |
 | `Operation_Sequence` | `modus:contract/operation_sequence` | u64 `OPERSEQS`, no version | yes: tool to machine | `OPERSEQS` v2 |

@@ -4,7 +4,7 @@
 
 The tray of the bar shows the state of the desktop. Three parts of it also open a card over the desktop, a tray widget: the button of the control center, the button of the notifications, and the clock. A tray widget gives the principal the state and the acts of the desktop that the compositor owns, one press from the bar, with no module to start: the bar edge, the magnifier, the appearance and the display in force, the history of the notifications, and the month of today.
 
-The places, the hit tests, the history of the notifications, the grid of a month and the state of the press are in `src/library/internal/compositor/bar/tray_widgets.odin`, so a host test gives each edge. The compositor draws and acts (`src/modules/system/compositor/tray_widgets.fm`).
+The places, the hit tests, the history of the notifications, the grid of a month and the state of the press are in `src/library/internal/compositor/bar/tray_widgets.fm`, so a host test gives each edge. The compositor draws and acts (`src/modules/system/compositor/tray_widgets.fm`).
 
 ## Constraints
 

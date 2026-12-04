@@ -161,7 +161,7 @@ The format puts no limit of look on what a process draws. Each bound of a kind (
 
 A grid as text runs needs one `Text` record for each run of one color in each row, and a `Rectangle` for each run of reverse or filled cells. A plain terminal is one run for each row: about 32 records. The worst case is one run for each cell: 3 328 runs and up to 3 328 rectangles, past the 512 records of a usual window memory.
 
-The measure: the terminal at 104 by 32 cells, in the frame of a plain text, of colored code, and of one color for each cell (foreground only and filled), plus a full 1 920 by 1 080 terminal (240 by 67 cells), in both forms, through `interface` (`src/library/modus/interface/text_grid_measure_test.odin`, `-o:speed -microarch:x86-64 -define:MEASURE=true`, pixel-for-pixel equal in whole canvas, four damage quadrants, and incremental single-cell damage). It gives the records, the bytes of the two tables, and the least time of build, difference, and draw across 100 rounds (40 rounds for 1 920 by 1 080):
+The measure: the terminal at 104 by 32 cells, in the frame of a plain text, of colored code, and of one color for each cell (foreground only and filled), plus a full 1 920 by 1 080 terminal (240 by 67 cells), in both forms, through `interface` (`src/library/modus/interface`, `-o:speed -microarch:x86-64 -define:MEASURE=true`, pixel-for-pixel equal in whole canvas, four damage quadrants, and incremental single-cell damage). It gives the records, the bytes of the two tables, and the least time of build, difference, and draw across 100 rounds (40 rounds for 1 920 by 1 080):
 
 | Frame | Form | Records (bytes) | Text table | Build | Diff (1 cell) | Draw whole | Draw 4 quads |
 |---|---|---:|---:|---:|---:|---:|---:|

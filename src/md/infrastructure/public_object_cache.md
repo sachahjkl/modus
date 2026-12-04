@@ -23,7 +23,7 @@ An address that a person finds in a plan, in a log or in a search must say what 
 | `/status.json` | The same facts as a record, for a monitor |
 | `/style.css` | The style sheet of the site, made once at the start |
 
-`--endpoint <host:port>` is the public address that the page shows (the host behind a proxy does not know its own name); with none, the page shows the listen address. The deployment passes its public name, `--endpoint cache.modus.systems:5010`: no default claims a host that runs. `--site <address>` is the address of the site; by default, the address that the tool gives the site (`SITE_ADDRESS` of `tools/modustool/site`), so a move of the site changes one constant. The page links to the site and takes the font of the name and the heron from it.
+`--endpoint <host:port>` is the public address that the page shows (the host behind a proxy does not know its own name); with none, the page shows the listen address. The deployment passes its public name, `--endpoint cache.modus.systems:5010`: no default claims a host that runs. `--site <address>` is the address of the site; by default, the address that the tool gives the site (`SITE_ADDRESS` of `tools/modustool`), so a move of the site changes one constant. The page links to the site and takes the font of the name and the heron from it.
 
 The two values reach a page and a header, so the command refuses them at its border, and the page escapes each use all the same:
 
@@ -70,7 +70,7 @@ Refused: a library of HTTP for a closed set of paths; keep-alive, which makes th
 
 ### The look
 
-The page uses the style sheet of the site, from the same procedure of the tool (`site_style_sheet` of `tools/modustool/site`): its colors come from the color tokens of the system, its light form follows `prefers-color-scheme`, its bar has the heron and the name of the mark. The tool makes it once at the start and keeps it. The font of the name and the pictures of the heron are files of the site, named by their address on the site. A font of another host loads only when that host allows it: GitHub Pages sends `Access-Control-Allow-Origin: *` with each answer, and the proxy of Cloudflare passes it ([`docs/SITE.md`](../../../docs/SITE.md), "How the site is published"). A host of the site that does not send it gives a page whose name falls back to the monospace font in the same box.
+The page uses the style sheet of the site, from the same procedure of the tool (`site_style_sheet` of `tools/modustool`): its colors come from the color tokens of the system, its light form follows `prefers-color-scheme`, its bar has the heron and the name of the mark. The tool makes it once at the start and keeps it. The font of the name and the pictures of the heron are files of the site, named by their address on the site. A font of another host loads only when that host allows it: GitHub Pages sends `Access-Control-Allow-Origin: *` with each answer, and the proxy of Cloudflare passes it ([`docs/SITE.md`](../../../docs/SITE.md), "How the site is published"). A host of the site that does not send it gives a page whose name falls back to the monospace font in the same box.
 
 - **Refused: a style sheet written for the page.** It drifts from the site at the first change of a color.
 - **Refused: a link to the `style.css` of the site.** The page of one build then takes the classes of another build.
@@ -103,4 +103,4 @@ The lines of the policy follow the fields of `Substitution` (`sources`, `signers
 
 ## State
 
-Built: the listener of the page in `tools/modustool/cache_server` (`cache_status.odin`, `cache_status_http.odin`, `cache_status_page.odin`), the counts kept at each write, and host tests of each refusal of the reader, of the one deadline against a client that never reads and one that reads slowly, of the escape of each value of the page, and of the counts under a concurrent writer.
+Built: the listener of the page in `tools/modustool` (`cache_status.odin`, `cache_status_http.odin`, `cache_status_page.odin`), the counts kept at each write, and host tests of each refusal of the reader, of the one deadline against a client that never reads and one that reads slowly, of the escape of each value of the page, and of the counts under a concurrent writer.

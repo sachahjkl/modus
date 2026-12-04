@@ -4,7 +4,7 @@
 
 `docs/CREDITS.md` is the one canonical document for every work of others that modus ships, reimplements, or draws ideas from. It unifies the former reuse list of `docs/PROPERTIES.md` with reimplemented algorithms, design inspirations, and upstream funding links. A reader sees in one place who produced the code, algorithms, and ideas that the system uses, under which licence, and how to fund or repay upstream authors if modus makes money.
 
-The check of the tool is `reuse_list_check` (`tools/modustool/checks/reuse_list.odin`), documented in [`docs/TOOLS.md`](../../../docs/TOOLS.md), "The reuse list". The site renders the document on the page "Credits and licences" (`docs/reference/licenses/`), documented in [`docs/SITE.md`](../../../docs/SITE.md), "The pages".
+The check of the tool is `reuse_list_check` (`tools/modustool/commands/check.fm`), documented in [`docs/TOOLS.md`](../../../docs/TOOLS.md), "The reuse list". The site renders the document on the page "Credits and licences" (`docs/reference/licenses/`), documented in [`docs/SITE.md`](../../../docs/SITE.md), "The pages".
 
 ## Constraints
 

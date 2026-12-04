@@ -24,7 +24,7 @@ A key of its own, an Ed25519 key pair, separate from the signing key and from th
 
 ### The client
 
-`tools/modustool/cache_server/cache_client.odin` is the one client of the binary protocol: the commands use it, and the host tests of `cache-serve` drive the server through it.
+`tools/modustool` is the one client of the binary protocol: the commands use it, and the host tests of `cache-serve` drive the server through it.
 
 - **One connection, one request at a time, one deadline for each exchange.** The send of a request and the read of its whole answer share one deadline, by default the hang bound of the tool (120 s). Each send and each read waits at most the time that remains, and the client checks the deadline between two reads: a server that sends one byte before each timeout still ends at the deadline (`Deadline_Passed`). A bound of each read alone let such a server hold the client for hours. A socket option that the system refuses refuses the exchange. The endpoint is `host:port` with the rule of `--endpoint` ([public_object_cache.md](public_object_cache.md), "One program"); the host name is resolved once.
 - **The border of an answer.** The client reads the head of 12 bytes and refuses, before it allocates: a wrong magic, a version that is not 2, a kind or a status that names no member, a body past `MAX_RESPONSE_BODY_BYTES`, which is one frame, its proof and its head. It then reads the body whole or refuses the answer as cut. An answer whose kind is not the kind of the request is refused, and so is `Not_Found` or `Out_Of_Range` as the answer to a `Has` or a put: only a get finds nothing, or asks past the end.

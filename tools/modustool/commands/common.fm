@@ -1,0 +1,578 @@
+// Shared workspace, formatting, OS extensions, CLI parsing, toolchain
+// discovery, BLAKE3 hex encoding, and multi-threaded worker pool utilities
+// for `modustool`.
+module commands
+
+import "base:intrinsics"
+import "formula:collections"
+import "formula:crypto"
+import "formula:format"
+import "formula:linux"
+import "formula:memory"
+import "formula:os"
+import "formula:path"
+import "formula:strings"
+import "formula:sync"
+import "formula:threads"
+
+MODUSTOOL_VERSION :: "0.4.0-wave4"
+
+EXIT_OK      :: 0
+EXIT_FAILURE :: 1
+EXIT_USAGE   :: 2
+
+// Linux x86-64 syscalls not yet wrapped in `formula:os` / `formula:linux`.
+SYS_KILL    :: uintptr(62)
+SYS_SYMLINK :: uintptr(88)
+SYS_CHMOD   :: uintptr(90)
+SIGKILL     :: uintptr(9)
+
+// Parsed CLI command selector.
+Cli_Command :: enum u8 {
+	None = 0,
+	Help,
+	Version,
+	Check,
+	Build,
+	Modules,
+	Boot,
+	Kernel,
+	Boot_Run,
+	Bootstrap_Verify,
+	Run,
+	Bench,
+	Test,
+	Self_Test,
+}
+
+// Parsed CLI options shared across subcommands.
+Cli_Options :: struct {
+	command:         Cli_Command,
+	subcommand:      string,
+	release:         bool,
+	formula_all:     bool,
+	clean:           bool,
+	jobs:            int,
+	timeout_seconds: int,
+	module_filter:   string,
+	test_filter:     string,
+	positional:      []string,
+	error_message:   string,
+}
+
+// Resolved host toolchain paths discovered from environment and PATH.
+Toolchain :: struct {
+	formula_bin:         string,
+	formula_library:     string,
+	formula_source:      string,
+	lex_bin:             string,
+	clang_bin:           string,
+	chibicc_bin:         string,
+	as_bin:              string,
+	ld_bin:              string,
+	nasm_bin:            string,
+	lld_bin:             string,
+	objdump_bin:         string,
+	qemu_bin:            string,
+	ovmf_code:           string,
+	ovmf_vars:           string,
+	stage0_posix_source: string,
+}
+
+// ============================================================================
+// Output and formatting helpers
+// ============================================================================
+
+out_str :: proc(text: string) {
+	_ = os.write_standard_output(text)
+}
+
+err_str :: proc(text: string) {
+	_ = os.write_standard_error(text)
+}
+
+out_fmt :: proc(arena: ^memory.Arena, template: string, args: []format.Value) {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	if text, ok := format.format_arena(arena, template, args); ok {
+		out_str(text)
+	}
+}
+
+err_fmt :: proc(arena: ^memory.Arena, template: string, args: []format.Value) {
+	mark := memory.arena_mark(arena)
+	defer memory.arena_reset(arena, mark)
+	if text, ok := format.format_arena(arena, template, args); ok {
+		err_str(text)
+	}
+}
+
+// Formats a duration in nanoseconds as milliseconds with 1 decimal place (e.g. "12.4 ms").
+format_duration_ms :: proc(arena: ^memory.Arena, elapsed_ns: i64) -> string {
+	ns := elapsed_ns
+	if ns < 0 do ns = 0
+	tenths := (ns + 50_000) / 100_000
+	whole := tenths / 10
+	frac := tenths % 10
+	args := [2]format.Value{format.value(whole), format.value(frac)}
+	text, ok := format.format_arena(arena, "{}.{} ms", args[:])
+	if !ok do return "0.0 ms"
+	return text
+}
+
+// Formats a 32-byte BLAKE3 digest into 64 lowercase hexadecimal ASCII characters.
+blake3_hex :: proc(arena: ^memory.Arena, digest: crypto.Digest_256) -> (hex: string, ok: bool) {
+	alphabet := "0123456789abcdef"
+	buf, alloc_ok := memory.arena_allocate_bytes(arena, 64, 1)
+	if !alloc_ok do return "", false
+	for i in 0 ..< 32 {
+		b := digest[i]
+		buf[i * 2 + 0] = alphabet[b >> 4]
+		buf[i * 2 + 1] = alphabet[b & 0x0F]
+	}
+	return transmute(string)buf, true
+}
+
+// Returns the first 16 hex characters of a BLAKE3 digest for concise logs.
+blake3_short_hex :: proc(arena: ^memory.Arena, data: []u8) -> string {
+	digest := crypto.blake3_hash(data)
+	full, ok := blake3_hex(arena, digest)
+	if !ok || len(full) < 16 do return "0000000000000000"
+	return full[:16]
+}
+
+// ============================================================================
+// OS helpers built on native `formula:os` (`032857b`+)
+// ============================================================================
+
+// Creates a symbolic link at `link_path` pointing to `target` via Linux `SYS_SYMLINK`.
+make_symlink :: proc(target: string, link_path: string) -> bool {
+	if len(target) == 0 || len(link_path) == 0 || len(target) >= 1024 || len(link_path) >= 1024 do return false
+	_ = os.remove_file(link_path)
+	c_target: [1024]u8
+	c_link: [1024]u8
+	for i in 0 ..< len(target) do c_target[i] = target[i]
+	c_target[len(target)] = 0
+	for i in 0 ..< len(link_path) do c_link[i] = link_path[i]
+	c_link[len(link_path)] = 0
+	return i64(intrinsics.syscall(SYS_SYMLINK, uintptr(&c_target[0]), uintptr(&c_link[0]))) == 0
+}
+
+// Marks `file_path` executable (mode 0755) via Linux `SYS_CHMOD`.
+chmod_exec :: proc(file_path: string) -> bool {
+	if len(file_path) == 0 || len(file_path) >= 1024 do return false
+	c_path: [1024]u8
+	for i in 0 ..< len(file_path) do c_path[i] = file_path[i]
+	c_path[len(file_path)] = 0
+	return i64(intrinsics.syscall(SYS_CHMOD, uintptr(&c_path[0]), uintptr(0o755))) == 0
+}
+
+// Recursively removes a directory tree or single file if it exists, delegating
+// to native `os.remove_tree`.
+remove_all :: proc(target: string) -> bool {
+	if len(target) == 0 || !os.path_exists(target) do return true
+	return os.remove_tree(target)
+}
+
+// Reads a file into arena as a UTF-8 string.
+read_text_file :: proc(arena: ^memory.Arena, file_path: string) -> (text: string, ok: bool) {
+	bytes, read_ok := os.read_entire_file(arena, file_path)
+	if !read_ok do return "", false
+	return transmute(string)bytes, true
+}
+
+// Writes a UTF-8 string to a file.
+write_text_file :: proc(file_path: string, text: string) -> bool {
+	return os.write_entire_file(file_path, transmute([]u8)text)
+}
+
+// Checks whether a path is a regular file (exists and is not a directory).
+is_regular_file :: proc(file_path: string) -> bool {
+	return os.path_exists(file_path) && !os.is_directory(file_path)
+}
+
+// ============================================================================
+// String helpers
+// ============================================================================
+
+// Returns true if text contains any byte from chars.
+contains_any_byte :: proc "contextless" (text: string, chars: string) -> bool {
+	t := transmute([]u8)text
+	c := transmute([]u8)chars
+	for tb in t {
+		for cb in c {
+			if tb == cb do return true
+		}
+	}
+	return false
+}
+
+// Returns the byte offset of the last occurrence of needle in text, or -1.
+last_index_string :: proc "contextless" (text: string, needle: string) -> int {
+	if len(needle) == 0 do return len(text)
+	if len(needle) > len(text) do return -1
+	t := transmute([]u8)text
+	n := transmute([]u8)needle
+	for start := len(t) - len(n); start >= 0; start -= 1 {
+		if memory.bytes_equal(t[start : start + len(n)], n) {
+			return start
+		}
+	}
+	return -1
+}
+
+// Trims trailing occurrences of any byte in cutset.
+trim_right_bytes :: proc "contextless" (text: string, cutset: string) -> string {
+	t := transmute([]u8)text
+	c := transmute([]u8)cutset
+	end := len(t)
+	for end > 0 {
+		matched := false
+		for cb in c {
+			if t[end - 1] == cb {
+				matched = true
+				break
+			}
+		}
+		if !matched do break
+		end -= 1
+	}
+	return text[:end]
+}
+
+// Trims leading occurrences of any byte in cutset.
+trim_left_bytes :: proc "contextless" (text: string, cutset: string) -> string {
+	t := transmute([]u8)text
+	c := transmute([]u8)cutset
+	start := 0
+	for start < len(t) {
+		matched := false
+		for cb in c {
+			if t[start] == cb {
+				matched = true
+				break
+			}
+		}
+		if !matched do break
+		start += 1
+	}
+	return text[start:]
+}
+
+// Appends a Formula/C double-quoted string literal with byte-accurate escapes.
+append_quoted_literal :: proc(builder: ^strings.String_Builder, text: string) -> bool {
+	if !strings.builder_append_byte(builder, '"') do return false
+	bytes := transmute([]u8)text
+	for ch in bytes {
+		switch ch {
+		case '\\':
+			if !strings.builder_append_string(builder, "\\\\") do return false
+		case '"':
+			if !strings.builder_append_string(builder, "\\\"") do return false
+		case '\n':
+			if !strings.builder_append_string(builder, "\\n") do return false
+		case '\r':
+			if !strings.builder_append_string(builder, "\\r") do return false
+		case '\t':
+			if !strings.builder_append_string(builder, "\\t") do return false
+		case:
+			if ch >= 0x20 && ch <= 0x7E {
+				if !strings.builder_append_byte(builder, ch) do return false
+			} else {
+				if !strings.builder_append_string(builder, "\\x") do return false
+				if !strings.builder_append_hex(builder, u64(ch), false, 2) do return false
+			}
+		}
+	}
+	return strings.builder_append_byte(builder, '"')
+}
+
+// Computes the lowercase ASCII slug used to compare roadmap/changelog summaries.
+text_slug :: proc(arena: ^memory.Arena, text: string) -> string {
+	builder := strings.builder_make(arena)
+	in_sep := true
+	bytes := transmute([]u8)text
+	for ch in bytes {
+		lower := strings.ascii_lower_byte(ch)
+		if (lower >= 'a' && lower <= 'z') || (lower >= '0' && lower <= '9') {
+			_ = strings.builder_append_byte(&builder, lower)
+			in_sep = false
+		} else if !in_sep {
+			_ = strings.builder_append_byte(&builder, '-')
+			in_sep = true
+		}
+	}
+	s := strings.builder_to_string(&builder)
+	return trim_right_bytes(s, "-")
+}
+
+// ============================================================================
+// Toolchain discovery
+// ============================================================================
+
+find_on_path :: proc(arena: ^memory.Arena, path_env: string, name: string) -> string {
+	if len(path_env) == 0 || len(name) == 0 do return ""
+	dirs, ok := strings.split_byte(arena, path_env, ':')
+	if !ok do return ""
+	for dir in dirs {
+		if len(dir) == 0 do continue
+		candidate, join_ok := path.join(arena, dir, name)
+		if !join_ok do continue
+		if is_regular_file(candidate) {
+			return candidate
+		}
+	}
+	return ""
+}
+
+discover_toolchain :: proc(arena: ^memory.Arena) -> Toolchain {
+	tc: Toolchain
+	path_env, _ := os.environment_get(arena, "PATH")
+
+	if bin, ok := os.environment_get(arena, "FORMULA_BIN"); ok && is_regular_file(bin) {
+		tc.formula_bin = bin
+	} else {
+		tc.formula_bin = find_on_path(arena, path_env, "formula")
+	}
+
+	if lib, ok := os.environment_get(arena, "FORMULA_LIBRARY"); ok && os.is_directory(lib) {
+		tc.formula_library = lib
+	} else if len(tc.formula_bin) > 0 {
+		bin_dir := path.parent(tc.formula_bin)
+		parent_dir := path.parent(bin_dir)
+		probe, join_ok := path.join(arena, parent_dir, "share/formula/library")
+		if join_ok && os.is_directory(probe) {
+			tc.formula_library = probe
+		}
+	}
+
+	if src, ok := os.environment_get(arena, "FORMULA_SOURCE"); ok && os.is_directory(src) {
+		tc.formula_source = src
+	}
+	if lex_env, ok := os.environment_get(arena, "LEX_BIN"); ok && is_regular_file(lex_env) {
+		tc.lex_bin = lex_env
+	} else {
+		tc.lex_bin = find_on_path(arena, path_env, "lex")
+	}
+	tc.clang_bin = find_on_path(arena, path_env, "clang")
+	tc.chibicc_bin = find_on_path(arena, path_env, "chibicc")
+	tc.as_bin = find_on_path(arena, path_env, "as")
+	tc.ld_bin = find_on_path(arena, path_env, "ld")
+	tc.nasm_bin = find_on_path(arena, path_env, "nasm")
+	tc.lld_bin = find_on_path(arena, path_env, "ld.lld")
+	tc.objdump_bin = find_on_path(arena, path_env, "llvm-objdump")
+	tc.qemu_bin = find_on_path(arena, path_env, "qemu-system-x86_64")
+	tc.ovmf_code, _ = os.environment_get(arena, "OVMF_CODE")
+	tc.ovmf_vars, _ = os.environment_get(arena, "OVMF_VARS")
+	tc.stage0_posix_source, _ = os.environment_get(arena, "STAGE0_POSIX_SOURCE")
+	return tc
+}
+
+// ============================================================================
+// CLI argument parser
+// ============================================================================
+
+parse_cli_args :: proc(arena: ^memory.Arena, args: []string) -> Cli_Options {
+	opts: Cli_Options
+	opts.release = true // default to release for OS builds unless --debug is passed
+	if len(args) == 0 {
+		opts.command = .Help
+		return opts
+	}
+
+	cmd := args[0]
+	switch cmd {
+	case "help", "-h", "--help":
+		opts.command = .Help
+		return opts
+	case "version", "-v", "--version":
+		opts.command = .Version
+		return opts
+	case "check":
+		opts.command = .Check
+	case "build":
+		opts.command = .Build
+	case "modules":
+		opts.command = .Modules
+	case "boot":
+		opts.command = .Boot
+	case "kernel":
+		opts.command = .Kernel
+	case "boot-run", "qemu-boot":
+		opts.command = .Boot_Run
+	case "bootstrap-verify", "bootstrap_verify":
+		opts.command = .Bootstrap_Verify
+	case "run":
+		opts.command = .Run
+	case "bench":
+		opts.command = .Bench
+	case "test":
+		opts.command = .Test
+	case "self-test":
+		opts.command = .Self_Test
+	case:
+		msg_args := [1]format.Value{format.value(cmd)}
+		if msg, ok := format.format_arena(arena, "unknown command `{}`", msg_args[:]); ok {
+			opts.error_message = msg
+		} else {
+			opts.error_message = "unknown command"
+		}
+		return opts
+	}
+
+	pos := collections.array_make(arena, string)
+	i := 1
+	for i < len(args) {
+		arg := args[i]
+		if arg == "--release" {
+			opts.release = true
+		} else if arg == "--debug" {
+			opts.release = false
+		} else if arg == "--formula-all" {
+			opts.formula_all = true
+		} else if arg == "--clean" {
+			opts.clean = true
+		} else if arg == "--jobs" || arg == "-j" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--jobs` requires a positive integer argument"
+				return opts
+			}
+			i += 1
+			parsed, ok := strings.parse_int(args[i])
+			if !ok || parsed <= 0 {
+				opts.error_message = "`--jobs` expects a positive integer"
+				return opts
+			}
+			opts.jobs = int(parsed)
+		} else if strings.has_prefix(arg, "--jobs=") {
+			parsed, ok := strings.parse_int(arg[len("--jobs="):])
+			if !ok || parsed <= 0 {
+				opts.error_message = "`--jobs=` expects a positive integer"
+				return opts
+			}
+			opts.jobs = int(parsed)
+		} else if strings.has_prefix(arg, "--modules=") {
+			opts.module_filter = arg[len("--modules="):]
+		} else if arg == "--filter" {
+			if i + 1 >= len(args) {
+				opts.error_message = "`--filter` requires a substring argument"
+				return opts
+			}
+			i += 1
+			opts.test_filter = args[i]
+		} else if strings.has_prefix(arg, "--filter=") {
+			opts.test_filter = arg[len("--filter="):]
+		} else if strings.has_prefix(arg, "--timeout=") {
+			parsed, ok := strings.parse_int(arg[len("--timeout="):])
+			if !ok || parsed <= 0 {
+				opts.error_message = "`--timeout=` expects a positive integer (seconds)"
+				return opts
+			}
+			opts.timeout_seconds = int(parsed)
+		} else if strings.has_prefix(arg, "-") {
+			msg_args := [1]format.Value{format.value(arg)}
+			if msg, ok := format.format_arena(arena, "unknown option `{}`", msg_args[:]); ok {
+				opts.error_message = msg
+			} else {
+				opts.error_message = "unknown option"
+			}
+			return opts
+		} else {
+			if len(opts.subcommand) == 0 {
+				opts.subcommand = arg
+			}
+			_ = collections.array_append(&pos, arg)
+		}
+		i += 1
+	}
+	opts.positional = collections.array_slice(&pos)
+	return opts
+}
+
+// ============================================================================
+// Parallel worker pool built on `formula:threads` + `Atomic(int)`
+// ============================================================================
+
+// Callback invoked by each worker thread for item `index` with a dedicated
+// per-worker arena (never shared across threads).
+Parallel_Task_Proc :: #type proc(worker_arena: ^memory.Arena, task_index: int, user_data: rawptr)
+
+Parallel_Pool_State :: struct {
+	task_count:       int,
+	worker_arena_cap: int,
+	next_index:       Atomic(int),
+	completed:        Atomic(int),
+	callback:         Parallel_Task_Proc,
+	user_data:        rawptr,
+	lock:             sync.Spin_Lock,
+}
+
+@(private)
+parallel_worker_entry :: proc "contextless" (raw_state: rawptr) {
+	push_context {} {
+		state := (^Parallel_Pool_State)(raw_state)
+		if state == nil || state.callback == nil do return
+
+		arena_cap := state.worker_arena_cap
+		if arena_cap <= 0 do arena_cap = 8 * 1024 * 1024
+		slab, alloc_ok := os.memory_allocate(arena_cap)
+		if !alloc_ok do return
+		defer _ = os.memory_free(slab)
+		arena := memory.arena_make(slab)
+
+		for {
+			idx := state.next_index.add(1, .Acq_Rel)
+			if idx >= state.task_count do break
+			memory.arena_clear(&arena)
+			state.callback(&arena, idx, state.user_data)
+			_ = state.completed.add(1, .Acq_Rel)
+		}
+	}
+}
+
+// Runs `task_count` independent jobs across up to `worker_count` OS threads
+// using atomic work-stealing. Each worker receives its own isolated arena.
+run_parallel_tasks :: proc(
+	task_count: int,
+	worker_count: int,
+	worker_arena_bytes: int,
+	callback: Parallel_Task_Proc,
+	user_data: rawptr,
+) -> int {
+	if task_count <= 0 || callback == nil do return 0
+
+	workers := worker_count
+	if workers <= 0 do workers = os.processor_count()
+	if workers > task_count do workers = task_count
+	if workers > 32 do workers = 32
+
+	state: Parallel_Pool_State
+	state.task_count = task_count
+	state.worker_arena_cap = worker_arena_bytes
+	state.callback = callback
+	state.user_data = user_data
+
+	if workers <= 1 {
+		parallel_worker_entry(rawptr(&state))
+		return state.completed.load(.Acquire)
+	}
+
+	handles: [32]threads.Thread
+	spawned := 0
+	for i in 0 ..< workers {
+		handle, ok := threads.thread_spawn(parallel_worker_entry, rawptr(&state))
+		if ok {
+			handles[spawned] = handle
+			spawned += 1
+		}
+	}
+	if spawned == 0 {
+		// Fallback to current thread if OS thread spawn failed.
+		parallel_worker_entry(rawptr(&state))
+		return state.completed.load(.Acquire)
+	}
+	for i in 0 ..< spawned {
+		_ = threads.thread_join(&handles[i])
+	}
+	return state.completed.load(.Acquire)
+}

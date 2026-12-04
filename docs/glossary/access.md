@@ -316,7 +316,7 @@ A right is one kind of operation that a handle permits on its object.
 
 The rights are Give, Read, Write, Execute, Control, Inspect, Devices, Stop, Spend, Physical, Schedule, Commit, Events, Debug and Counters. Each one means something for each kind of object: Read on a memory object is a mapping that reads, Control on a process starts and stops it. A new object has each right of its kind; `Handle_Give` copies a handle with a part of its rights, and no operation adds a right. Narrow rights let a process give exactly what another needs: Commit pays pages of one object, and nothing more.
 
-The list: `src/library/modus/contract/operation/operation.odin`.
+The list: `src/library/modus/contract/operation/operation.fm`.
 
 Do not use: permission, privilege, mode.
 
@@ -424,7 +424,7 @@ Do not use: overhead, estimate, automatic budget.
 
 The largest budget is the most pages, processes and threads that a starter gives to one process: no size passes it.
 
-A floor of a start above it is the size: the floor is what the process needs. For a process of the boot image it is one share of the pages and of the threads of the machine, a quarter unless the plan of principal 0 gives another share, never less than 16384 pages and 32 threads (`module.largest_budget_of_machine`). A disk process has 16384 pages, one process and 4 threads, and a floor above one of these does not start (`src/library/modus/disk_process/budget.odin`).
+A floor of a start above it is the size: the floor is what the process needs. For a process of the boot image it is one share of the pages and of the threads of the machine, a quarter unless the plan of principal 0 gives another share, never less than 16384 pages and 32 threads (`module.largest_budget_of_machine`). A disk process has 16384 pages, one process and 4 threads, and a floor above one of these does not start (`src/library/modus/disk_process/budget.fm`).
 
 Do not use: maximum budget, cap, ceiling.
 
@@ -502,7 +502,7 @@ Do not use: capability set, permission, privilege.
 
 A recorded grant is a handle, or a connection, that the root service gave a process and can end while the process runs.
 
-The root service records it by the process and by one of eleven names in lower case (`Root_Grant` and `root_grant_names` in `src/library/modus/system/grants.odin`): `log`, `machine`, `image`, `store`, `debug`, `wirings`. `grants("notes")` in the console shows the recorded grants of a process, and `revoke("notes", "store")` ends one: the kernel ends each handle and each mapping that came from it.
+The root service records it by the process and by one of eleven names in lower case (`Root_Grant` and `root_grant_names` in `src/library/modus/system/grants.fm`): `log`, `machine`, `image`, `store`, `debug`, `wirings`. `grants("notes")` in the console shows the recorded grants of a process, and `revoke("notes", "store")` ends one: the kernel ends each handle and each mapping that came from it.
 
 A recorded grant is not a start grant, which says what the root service gives a process by its name, and whose name has capital letters (`Store`).
 

@@ -6,7 +6,6 @@ This file holds the planned work of modus. **Now** is the work that is in progre
 
 - **A pass over every window of the desktop.** Each window is used as a principal uses it, and each defect becomes an entry of this file, so a release shows no defect that a first user finds in ten minutes.
 - **Windows of the system built from the interface library.** Settings, inspect, monitor, manual, unlock and remote use the widgets of the interface library: text fields, tables that scroll and sort, copy, and no demonstration data in a tool of the system.
-- **Remaining system modules and kernel migrated to native Formula.** Each package under `src/` builds from native `.fm` sources with the pinned Formula compiler, so the system drops Odin and LLVM from its default build.
 
 ## Next
 

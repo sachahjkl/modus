@@ -44,7 +44,7 @@ An air-gapped machine cannot reach a QUIC object cache over the network. `modus:
 
 ### Host CLI commands
 
-`tools/modustool/cache_server/closure_cli.odin` provides two host commands over on-disk cache stores:
+`tools/modustool` provides two host commands over on-disk cache stores:
 
 - `modustool cache-export --dir <cache_dir> <root_hash> <out_file> [--realisation <recipe_hash>]`: walks `root_hash` bottom-up from `<cache_dir>`, verifies every object hash, and writes `<out_file>` atomically.
 - `modustool cache-import --dir <cache_dir> <in_file> [--signer <public_key_file>]`: streams `<in_file>`, verifies every object hash and any trailing realisation signature, and commits verified objects (and realisation) atomically into `<cache_dir>`.
@@ -62,4 +62,4 @@ An air-gapped machine cannot reach a QUIC object cache over the network. `modus:
 
 ## State
 
-Built in `src/library/modus/contract/program_tree` (`program_tree.odin`, `program_tree_test.odin`), `src/library/modus/contract/object_cache` (`closure_stream.odin`, `closure_stream_test.odin`), and `tools/modustool/cache_server` (`closure_cli.odin`, `closure_cli_test.odin`).
+Built in `src/library/modus/contract/program_tree` (`program_tree.odin`, `program_tree_test.odin`), `src/library/modus/contract/object_cache` (`closure_stream.odin`, `closure_stream_test.odin`), and `tools/modustool` (`closure_cli.odin`, `closure_cli_test.odin`).

@@ -101,7 +101,7 @@ Layer 3 needs layer 2, and the QUIC client of the object cache inside the system
 
 ### The checks
 
-Host tests take the real files of `src/outside/lexicons/collatz`, and the catalog of the lexicon of modus over the tree of the repository (`tools/modustool/build/application_lexicon_test.odin`):
+Host tests take the real files of `src/outside/lexicons/collatz`, and the catalog of the lexicon of modus over the tree of the repository (`tools/modustool/commands/build.fm`):
 
 - the tree hash of the folder, from the bytes of its files;
 - the evaluation of `lexicon.lex` of collatz through the output `lexicons` of the lexicon of modus, and with a pin of the tree of this source, which give one recipe; its builder is the entry `module` of the recipe of `c_builder`, and its inputs are `assembler`, `compiler`, `host`, and `source`;

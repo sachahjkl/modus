@@ -20,7 +20,7 @@ The guide: [`docs/INTERFACE.md`](../../../docs/INTERFACE.md), "The text in a box
 
 ## The chosen form
 
-Three procedures of `src/library/modus/interface/text.odin` hold the rule:
+Three procedures of `src/library/modus/interface/text.fm` hold the rule:
 
 - `text_wrap_line` gives the first line of a text in a width, and the rest. The caller loops over the rest.
 - `text_wrapped_line_count` gives the count of the lines, so that a caller knows the height of a row before it draws it.

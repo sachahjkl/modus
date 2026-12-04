@@ -83,7 +83,7 @@ The block cache of the storage service caches on-disk bytes (ciphertext for encr
 
 ### Vector XChaCha20 and the measure
 
-The system includes the 128-bit SIMD ChaCha20 core (`src/library/modus/cryptography/_chacha20/simd128/chacha20_simd128.odin`, imported from Odin `dev-2026-11a` with baseline SSE2 target features on `amd64` and NEON on `arm64`, backed by `compatibility_simd`). On the host, built with `-o:speed`, the median of 21 runs of 4096 blocks of 4096 bytes (`store_encryption_measure_test.odin`, opt-in with `-define:STORE_ENCRYPTION_MEASURE=true`): a copy of a block 30 ns, a block of data (vector XChaCha20 encrypt plus outer BLAKE3 check) 11.3 µs (vector XChaCha20 alone 3.35 µs, about 1.22 GB/s, compared with 33.5 µs for portable XChaCha20), and a full 11-entry B+ tree leaf (split SIV seal plus open) 40.3 µs.
+The system includes the 128-bit SIMD ChaCha20 core (`src/library/modus/cryptography/_chacha20/simd128/chacha20_simd128.fm`, imported from Odin `dev-2026-11a` with baseline SSE2 target features on `amd64` and NEON on `arm64`, backed by `compatibility_simd`). On the host, built with `-o:speed`, the median of 21 runs of 4096 blocks of 4096 bytes (`store_encryption_measure_test.odin`, opt-in with `-define:STORE_ENCRYPTION_MEASURE=true`): a copy of a block 30 ns, a block of data (vector XChaCha20 encrypt plus outer BLAKE3 check) 11.3 µs (vector XChaCha20 alone 3.35 µs, about 1.22 GB/s, compared with 33.5 µs for portable XChaCha20), and a full 11-entry B+ tree leaf (split SIV seal plus open) 40.3 µs.
 
 ## Refused forms
 

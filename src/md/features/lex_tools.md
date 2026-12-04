@@ -36,7 +36,7 @@ The linter runs two complementary passes over caller-owned buffers and reports s
 
 `lex_lint` uses a 512-node inline stack workspace for small snippets and falls back to the token pass if a larger file fills the inline tier; `lex_lint_with_storage` accepts caller-allocated `lex_parser.Tree_Storage` so `modustool lex lint` and arena-backed modules lint arbitrarily large files without hitting the inline cap.
 
-### Host CLI (`tools/modustool/lex_cli/`)
+### Host CLI (`tools/modustool/`)
 
 `modustool lex fmt [--check] <file>...` formats one or more `.lex` files in place (or exits with status 1 if any file differs under `--check`). `modustool lex lint <file>...` prints `path:line:column: severity: kind: message` diagnostics and exits with status 1 when any diagnostic is reported. See [`docs/LEX.md`](../../../docs/LEX.md), "9. Formatting, linting and evaluation (`modustool lex`)".
 
@@ -57,5 +57,5 @@ The linter runs two complementary passes over caller-owned buffers and reports s
 
 ## State
 
-Built: freestanding formatter (`format.odin`), static linter (`lint.odin`), host unit tests (`lex_tools_test.odin`), host CLI (`tools/modustool/lex_cli/`), and guide section in `docs/LEX.md`.
+Built: freestanding formatter (`format.odin`), static linter (`lint.odin`), host unit tests (`lex_tools_test.odin`), host CLI (`tools/modustool/`), and guide section in `docs/LEX.md`.
 Left: wiring editor keybindings in `edit` to invoke the in-OS formatter helper on demand.

@@ -248,7 +248,7 @@ A color token is a named color of the design rules that has one value in each ap
 
 `graphics.Color_Tokens` holds each token; `graphics.colors` holds their values in the appearance in force of a process, so a drawer writes `graphics.colors.text` and draws the text of the dark or of the light appearance. The `DARK_` constants of the package are the values of the dark appearance, for constant tables and for what is always dark (the boot display, the mark). White, black and the ink of a text on white are not tokens: they are the same in both appearances.
 
-The design: `src/md/features/appearance.md`, and `src/library/modus/graphics/rules.odin`.
+The design: `src/md/features/appearance.md`, and `src/library/modus/graphics/rules.fm`.
 
 Do not use: palette color (the palette is a panel of the desktop), design token, swatch.
 

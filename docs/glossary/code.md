@@ -162,7 +162,7 @@ Do not use: override list, LD_PRELOAD, redirection table.
 
 ### Loader
 
-The loader is the code in user space that builds a process or a module space from a module and its imports (`src/library/modus/system/load.odin`).
+The loader is the code in user space that builds a process or a module space from a module and its imports (`src/library/modus/system/load.fm`).
 
 The kernel loads no module: it maps memory objects and records what the loader asserts. The loader finds each module by hash in its load source, maps its segments, rebases them, binds each import slot, and writes a module record. On a failure the module space stays as it was, and the caller receives a load error. The loader runs in the process that starts another process, such as the root service, or in a process that loads a module for itself. It has no search path.
 
@@ -332,7 +332,7 @@ Examples of kinds: an empty argument, a handle that was revoked (`Handle_Ended`)
 
 The documentation of an export names the kinds that it gives, and `manual` shows them.
 
-The list: `src/library/modus/contract/errors/errors.odin`.
+The list: `src/library/modus/contract/errors/errors.fm`.
 
 Do not use: error code, errno value, exception type.
 

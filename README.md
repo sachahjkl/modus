@@ -309,7 +309,9 @@ modustool run
 
 | Command | Action |
 |---|---|
-| `build` | Build the modules, the boot image and the boot program. One host process for each module, as many at once as the processors; `build <host_processes>` sets the count. A module or a boot volume whose inputs are the same as at its last build is kept; `build whole` builds all |
+| `build` | Build `kernel.module` (0-SIMD verified), all freestanding `src/modules/` in parallel with BLAKE3 caching, signed `build/boot.image`, `BOOTX64.EFI`, and UEFI FAT32 `build/boot_volume.img` purely with Formula (zero Odin) |
+| `boot-run` | Assemble a pure-Formula Ed25519+BLAKE3 signed UEFI FAT32 image and verify live headless QEMU/OVMF boot (5/5 milestones) |
+| `bootstrap-verify` | Prove the full zero-Odin bootstrap chain (`hex0..cc_amd64` -> `chibicc == clang` Formula v0.4.0 -> byte-identical Modus + Lex Object Cache + live QEMU/OVMF boot) |
 | `module` | `module <name> with_checks\|without_checks with_debug_information\|without_debug_information [compile\|convert]`: build one module of the table, or run one of its two steps alone (the parallel build runs it for each step) |
 | `module-build` | `module-build <folder> [--system <folder>] [--out <folder>]`: build one module from a folder of another project, with its file `module.lex` ("Build a module of your own", below) |
 | `cache-serve` | `cache-serve --dir <folder> [--listen <host:port>] [--signer-key <path>] [--authorized-key <path>] [--status-listen <host:port>] [--endpoint <host:port>] [--site <address>]`: serve an object cache of objects and signed realisations, and with `--status-listen` its page and `status.json` |
@@ -319,13 +321,15 @@ modustool run
 | `test` | Build, start the machine, act as the input (keys, pointer), check the log, save pictures |
 | `screenshots` | `test`, then copy the pictures to `docs/screenshots/`. The pictures are compressed PNG files; `screenshots compress` compresses, with no machine, each PNG file of `docs/screenshots/` and `resources/` that is not compressed yet |
 | `film [terminal \| palette \| heron \| boot \| desktop \| console \| program]` | Build, start the machine, film a scenario while it types, write `build/films/<name>.mp4`, `build/films/<name>.webm` and the film cues `build/films/<name>.cues`, and `docs/films/<name>.webm` when a news entry names the film (not a test; no argument: the terminal) |
-| `font` | Convert the BDF file of the font to `src/library/modus/graphics/font.odin` |
+| `font` | Convert the BDF file of the font to `src/library/modus/graphics/font.fm` |
 | `pointers` | Convert the pointer manifests of `resources/pointers/` to pointer theme files in `build/pointers/`, and print a table of each theme (`build` does it too) |
 | `vector_fonts` | Subset the candidate vector fonts to `resources/fonts/`, and draw the picture of the choice `build/fonts/candidates.png` |
 | `portraits` | Convert each picture of `resources/hall_of_fame/CREDITS.md` to the pixels of a portrait in `src/modules/demonstrations/hall_of_fame/portraits/` |
 | `mark` | `mark still`, `frame`, `animation`, `tile_map` or `table`, with `--variant smooth\|cells`, `--cell <pixels>`, `--scheme dark\|light`, `--format png\|ico\|svg\|apng`: make one file of the mark; `mark uses` prints each file of the mark and its variant |
 | `repeat` | `repeat <module> <count>`: build one module again and again, and count the distinct modules, LLVM IR files and objects; `repeat all <count>`: every module and the boot program, one row each. Each distinct result is kept in `build/different_builds/` |
-| `check` | `odin check -vet` and `odin test` of the host code, then `test` |
+| `check` | Validate `CHANGELOG.md`, `changelog.d/`, `ROADMAP.md`, all doc source path spans, all 191 `module.lex` manifests, and zero `.odin` files in the repository |
+| `test` | Run all native `*_test.fm` unit test suites across `src/modules/`, `src/modulus/`, `src/runtime/`, `src/library/`, and `tools/modustool/tests/` in parallel |
+| `bench` | Measure static check speed, BLAKE3 throughput, thread pool dispatch, warm incremental rebuild time, and binary sizes |
 | `site` | Write the site of the system in `build/site/`: one page from the documents, the pictures and the logs of the last machine tests (`docs/SITE.md`) |
 | `release` | `release image`: with the keys of the publisher only, build the release volume and write the compressed GPT disk image, `SHA256SUMS.txt` and its release signature in `dist/`; `release tag-check <tag>`: check that a tag names the release number (`docs/INSTALL.md`) |
 | `verify` | `verify <image> SHA256SUMS.txt`: check the release signature of the checksum list, then the SHA-256 of the image |
@@ -339,7 +343,7 @@ In the machine, type `help()` in the console. The button "start" of the bar open
 A module can be written in a folder of another project, with no copy of the sources of the system.
 
 - Clone this repository, and build it: `nix develop -c modustool build`.
-- In a folder of your project, write one Odin package. Import the packages of the system from the source library: `import "modus:system"`.
+- In a folder of your project, write one Formula module. Import the packages of the system from the source library: `import "modus:system"`.
 - In the same folder, write the file `module.lex`, the description of the module: its name, its line of help and its form.
 
 ```

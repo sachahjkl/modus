@@ -1,6 +1,6 @@
 # The address of the machine: DHCP, or a static address of the plan
 
-State: **Decided.** Built: the client as a pure package with its host tests (`internal:network/dhcp_client`), the static address of the plan with its border (`dhcp_client.static_of`), the input and output of the client in the network service (`src/modules/system/network/dhcp.fm`), and its machine case: the peer of the machine tests is a DHCP server (`tools/modustool/machine/peer_dhcp.odin`).
+State: **Decided.** Built: the client as a pure package with its host tests (`internal:network/dhcp_client`), the static address of the plan with its border (`dhcp_client.static_of`), the input and output of the client in the network service (`src/modules/system/network/dhcp.fm`), and its machine case: the peer of the machine tests is a DHCP server (`tools/modustool/commands/run.fm`).
 
 ## Purpose
 

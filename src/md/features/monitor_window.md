@@ -53,7 +53,7 @@ A gauge is a bar on the track whose length is a share: the gauge of each metric 
 - **The color is never the only sign.** The share is written at the right of each bar, and the number of each metric card above its gauge.
 - **The new token `near_limit`.** Dark `0xF2843C`, an orange between the yellow of `warning` and the coral of `failed`. Light `0xA85C29`, `shade(DARK_NEAR_LIMIT, 70)`: the shade that keeps 4.5 to 1 on the light surfaces, by the rule of every concept.
 
-The contrast of each color of a gauge, which the host tests compute (`src/library/modus/graphics/intensity_test.odin`, `appearance_test.odin`):
+The contrast of each color of a gauge, which the host tests compute (`src/library/modus/graphics`, `appearance_test.odin`):
 
 | Color | Dark: on the track `0x1C2633` | Dark: on the background | Light: on the track `0xD6DBE0` | Light: on the background |
 |---|---|---|---|---|

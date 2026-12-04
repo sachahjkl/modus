@@ -38,7 +38,7 @@ The taken code keeps the folders of its origin, so that its import paths need on
 |---|---|
 | `src/library/modus/cryptography/<name>/` | The files that are taken, with the folder names of the origin (`_chacha20`, `chacha20`, `_subtle`, ...), so that the import paths of the origin need one rule only. The files of a folder declare `package modus_<name of the origin package>`; an import names the package by the last element of its path, as in the origin: `import "modus:cryptography/sha2"` gives `sha2.` |
 | `src/library/modus/cryptography/compatibility_crypto`, `compatibility_endian`, `compatibility_bits`, `compatibility_bytes`, `compatibility_memory` | The compatibility layer: the helpers of the origin (`zero_explicit`, `compare_constant_time`, the little-endian loads, `rotate_left32`, `add_u64`, `alias_inexactly`, and the `zero` and `zero_explicit` of `core:mem`) over the primitives of this system. The packages have their own names; the import keeps the name of the origin as its alias |
-| `src/library/modus/cryptography/chacha20/chacha20_implementation_portable.odin` | A file of this system in the place of `chacha20_impl.odin` of the origin: that file chooses among three implementations with `core:sys/info`, which a module does not have. The one implementation here is the portable one of the origin, unchanged |
+| `src/library/modus/cryptography/chacha20/chacha20_implementation_portable.fm` | A file of this system in the place of `chacha20_impl.odin` of the origin: that file chooses among three implementations with `core:sys/info`, which a module does not have. The one implementation here is the portable one of the origin, unchanged |
 | `src/library/modus/cryptography/origin.manifest` | One line for each file that is taken: the file, the file of the origin, the BLAKE3 hash of the origin file |
 
 **`erase_secret_bytes`** (`src/runtime/memory.asm`): the compatibility `zero_explicit` calls it.
@@ -54,7 +54,7 @@ A reader must be able to trust that the cryptography is the code of its origin, 
 - the origin file, under `ODIN_ROOT` of the compiler that built the tool, has the BLAKE3 hash of the manifest. If not, the compiler of the flake changed;
 - the origin with the listed changes is the file of the repository, byte for byte.
 
-The listed changes, all in `tools/modustool/checks/cryptography_origin.odin` (`cryptography_packages` and `cryptography_import_changes`, applied in this order):
+The listed changes, all in `tools/modustool/commands/check.fm` (`cryptography_packages` and `cryptography_import_changes`, applied in this order):
 1. The first line: "// Altered source: Odin dev-2026-11a, <origin path>; only its package name and its imports changed (...)".
 2. The line `package <name>` of the origin, a whole line exactly one time, becomes `package modus_<name>`. The name is the one of the row of the folder of the origin in `cryptography_packages`; a folder with no row, and a package line that is missing or doubled, fail the check.
 3. `"core:crypto"` becomes `crypto "modus:cryptography/compatibility_crypto"`.
@@ -75,7 +75,7 @@ A new file comes with `modustool cryptography-take <origin> <file>`, which write
 
 ### Listed adjustments
 
-A taken file can also have listed adjustments: `cryptography_adjustments` in `tools/modustool/checks/cryptography_origin.odin` names, for one file of the origin, lines of the origin and the lines in their place. The lines of the origin must be in the origin exactly one time: when the origin changes them, the check fails and the adjustment must be read again. The first line of an adjusted file says so.
+A taken file can also have listed adjustments: `cryptography_adjustments` in `tools/modustool/commands/check.fm` names, for one file of the origin, lines of the origin and the lines in their place. The lines of the origin must be in the origin exactly one time: when the origin changes them, the check fails and the adjustment must be read again. The first line of an adjusted file says so.
 
 There are five groups of adjustments.
 
@@ -93,7 +93,7 @@ There are five groups of adjustments.
 
 Each primitive passes the published vectors of its standard, on the host and on the machine. The table names each primitive, the packages of the origin that hold it, and its vectors.
 
-41 files are taken, in 24 package folders (`src/library/modus/cryptography/origin.manifest`). Each line of the table has a host test with its published vectors (`src/library/modus/cryptography/vectors`), and the module runs the same vectors on the machine (section 6).
+41 files are taken, in 24 package folders (`src/library/modus/cryptography/origin.manifest`). Each line of the table has a host test with its published vectors (`src/library/modus/cryptography`), and the module runs the same vectors on the machine (section 6).
 
 | Primitive | Origin packages | Vectors |
 |---|---|---|

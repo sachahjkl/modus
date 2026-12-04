@@ -77,7 +77,7 @@ A new entry must read only. The host test `test_lex_line_classification_is_a_str
 
 ### Host stdio JSON-RPC adapter (`modustool agent-bridge`)
 
-On the host, `tools/modustool/agent_bridge` provides a line-delimited JSON-RPC 2.0 adapter (`modustool agent-bridge`) that:
+On the host, `tools/modustool` provides a line-delimited JSON-RPC 2.0 adapter (`modustool agent-bridge`) that:
 
 - parses each JSON request line strictly and rejects malformed JSON, unknown methods, missing required fields, or invalid binary frames;
 - runs `bridge_authorize_command` and validates every payload against the contract borders before touching any transport;
@@ -109,4 +109,4 @@ On the host, `tools/modustool/agent_bridge` provides a line-delimited JSON-RPC 2
 
 ## State
 
-Built: the freestanding contract package `src/library/modus/contract/agent_bridge` (`"MODAGBRG"` binary framing, closed enums, `bridge_authorize_command`, `classify_lex_sensitive_action`, `bridge_authorize_approved_act`, the read-only list of `Eval_Lex`, `Eval_Step`, and adversarial host tests), the host JSON-RPC stdio adapter `tools/modustool/agent_bridge` (pluggable `Machine_Transport`, real `remote` QUIC call transport adapter, read-only multi-line `eval_step` via `internal:assistant/agent_step`, single-use `eval_approved_act` with hard `act_requires_principal_proof` refusal, append-only BLAKE3 act collector verification, and comprehensive host tests), and the CLI command `modustool agent-bridge`. Built: `ask_wide_grant`, through the stream `Wide_Grant_Ask` of `remote`. Live `remote_display` frame/input streaming over the peer relay and end-to-end machine tests remain.
+Built: the freestanding contract package `src/library/modus/contract/agent_bridge` (`"MODAGBRG"` binary framing, closed enums, `bridge_authorize_command`, `classify_lex_sensitive_action`, `bridge_authorize_approved_act`, the read-only list of `Eval_Lex`, `Eval_Step`, and adversarial host tests), the host JSON-RPC stdio adapter `tools/modustool` (pluggable `Machine_Transport`, real `remote` QUIC call transport adapter, read-only multi-line `eval_step` via `internal:assistant/agent_step`, single-use `eval_approved_act` with hard `act_requires_principal_proof` refusal, append-only BLAKE3 act collector verification, and comprehensive host tests), and the CLI command `modustool agent-bridge`. Built: `ask_wide_grant`, through the stream `Wide_Grant_Ask` of `remote`. Live `remote_display` frame/input streaming over the peer relay and end-to-end machine tests remain.

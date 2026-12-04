@@ -25,7 +25,7 @@ No page holds a text that a person must remember to update: each page is generat
 - After the checks of the pages, the command makes the index of the search and checks it against the pages (see "The search"); a failure stops it in the same way.
 - At its end the command prints: the pages and their bytes, the count of the redirect pages and the count of each generation of old addresses, the other files, the bytes of the style sheet and the count of the icons inside it, the entries and the bytes of the index of the search and the bytes of the script, the bytes of each page of the glossary with its bound (see "The glossary"), the guides, the news entries, the terms of the glossary, the commit and the release, the numbers that are not measured, the cells of the licenses that are not recorded, the count of the document references and the first three whose labels found no heading (see "The references to documents"), the count of the declarations of the sources and of the files that the parser refused, and the count of the code spans that link to a declaration, that are ambiguous and that name no declaration, with the first five of the last two (see "The declarations of the sources"), the counts of the module graph and its modules with no entry that no module imports (see "The module graph"), each part of a guide that the renderer did not understand, the parts that it did not write with no site address (or, with one, the parts that it wrote), and the count of the pictures of the repository that it compressed, with their bytes before and after, and the count and the bytes of the thumbnails of the gallery, with the bytes of the same pictures at full size.
 - Before any of these, the command checks the gallery table against the folder `docs/screenshots` (see "The gallery table"); a picture that the table does not name stops it.
-- `modustool check` runs the host tests of the site (`tools/modustool/site/site_test.odin`, `site_render_test.odin`) and checks that each picture that `README.md` names is a file of the repository. It does not write the site.
+- `modustool check` runs the host tests of the site (`tools/modustool`, `site_render_test.odin`) and checks that each picture that `README.md` names is a file of the repository. It does not write the site.
 
 ## The pages
 
@@ -42,7 +42,7 @@ A page named by a folder (`news/`) is the `index.html` of that folder (see "The 
 | `docs/reference/` | The list of the reference tables below |
 | `docs/reference/glossary/` | `docs/glossary/README.md` and every term of the folder from A to Z, each row with the anchor `term-<name>` (see "The glossary") |
 | `docs/reference/glossary/<group>/` | One file of `docs/glossary/`, by the slug of the heading of its group: each term of the group is an entry with the anchor `term-<name>` |
-| `docs/reference/commands/` | `COMMANDS` in `tools/modustool/main.odin`: the comment above `COMMANDS ::` (what the tool is and how to run a command) at the top; for each command its name, the comment lines just above its entry as its documentation (the first sentence is the cell "What it does"), and its help, the line that `modustool help` prints |
+| `docs/reference/commands/` | `COMMANDS` in `tools/modustool/main.fm`: the comment above `COMMANDS ::` (what the tool is and how to run a command) at the top; for each command its name, the comment lines just above its entry as its documentation (the first sentence is the cell "What it does"), and its help, the line that `modustool help` prints |
 | `docs/reference/numbers/` | The list `measure_entries`, the measure record `docs/measures/measures.txt` and the logs of `build/` that are newer than it, and the measure history `docs/measures/releases/` (see "The measure history") |
 | `docs/reference/licenses/` | **Credits and licences**: the three tables of `docs/CREDITS.md` (Reused code, Reimplemented algorithms, Inspirations, with upstream funding links), followed by the generated license tables of what the system holds and what builds and tests it (see "The licenses"). `docs/CREDITS.md` maps here and is not published as a separate guide; the footer of every page links to it as "Credits and licences" |
 | `releases/` | All of `CHANGELOG.md`, newest first; each release shows its release time, `2026-11-15 18:48 UTC`, or its day alone for an old release whose time no record holds; each release has the anchor `release-<number>`, each of its changes the anchor `release-<number>-change-<its place in the release, from 1>`, and a line with a link to each news entry that names it; the subscribe menu under the heading (see "The subscribe menu") |
@@ -68,7 +68,7 @@ The tool reads the commit from the files of git (`.git`, `HEAD`, the reference, 
 
 An address names a folder, not a file: `/docs/reference/licenses/`, not `licenses.html`. The guides and the reference are two parts under one section, Docs, with an index page of its own.
 
-- Each page is the `index.html` of its own folder: `docs/reference/licenses/index.html`, `docs/guides/NETWORK/index.html`, `news/index.html`. The home is `index.html` at the root. `site_page_file` in `tools/modustool/site/site_frame.odin` gives the file of a page from its folder; no other code writes the path of a page.
+- Each page is the `index.html` of its own folder: `docs/reference/licenses/index.html`, `docs/guides/NETWORK/index.html`, `news/index.html`. The home is `index.html` at the root. `site_page_file` in `tools/modustool` gives the file of a page from its folder; no other code writes the path of a page.
 - The folders come from one place: `SITE_DOCS_FOLDER` (`docs`), `SITE_GUIDE_FOLDER` and `SITE_REFERENCE_FOLDER` under it, the folder of each reference table under the reference, and `site_section_folders` for the page of each section. A change of these lines moves the pages, the links, the canonical addresses, the sitemap, the page graphs, the feeds, `llms.txt` and the index of the search together.
 - The address of a page is its folder with a final slash: `/docs/reference/licenses/`. GitHub Pages serves the `index.html` of a folder at that address, and it redirects the address with no final slash to it.
 - `site_page_link` writes each link from a page to a page, in one of two forms:
@@ -106,7 +106,7 @@ The old addresses were public. Two generations of them exist, and each old addre
 
 ## The Markdown that the site renders
 
-The renderer (`tools/modustool/site/site_render.odin`) knows the Markdown that the documents of `docs/` use:
+The renderer (`tools/modustool`) knows the Markdown that the documents of `docs/` use:
 
 - headings `#` to `######`, each with an id from its text (lowercase letters and digits, `-` between words; `-2`, `-3` for a repeated id);
 - paragraphs, joined lines;
@@ -135,7 +135,7 @@ Each guide has the documentation layout (see "The two layouts"): its headings of
 
 ## The glossary
 
-The glossary (`docs/glossary/`) is one folder, read by one reader: `glossary_read` (`tools/modustool/build/glossary.odin`). The pages of the glossary, the links to a term on the other pages, the entries of the search, the page graph, the references to a term, the link pages of the manual and the check of the tool all take the terms that it gives.
+The glossary (`docs/glossary/`) is one folder, read by one reader: `glossary_read` (`tools/modustool/commands/build.fm`). The pages of the glossary, the links to a term on the other pages, the entries of the search, the page graph, the references to a term, the link pages of the manual and the check of the tool all take the terms that it gives.
 
 ### The files of the folder
 
@@ -276,7 +276,7 @@ Not done: the page graph of the news names no `VideoObject` for a film.
 
 The roadmap is a page of the site, beside the page of the releases: the work that is planned, beside the work that is done.
 
-`roadmap/` shows `ROADMAP.md`, the planned work of the system (`glossary/project.md`, "Roadmap"). It is the other half of `releases/`: the releases list the work that is done, the roadmap the work that is planned. The form of the file and its check are in `TOOLS.md`, "The roadmap"; the code of the page is `tools/modustool/site/site_roadmap.odin`.
+`roadmap/` shows `ROADMAP.md`, the planned work of the system (`glossary/project.md`, "Roadmap"). It is the other half of `releases/`: the releases list the work that is done, the roadmap the work that is planned. The form of the file and its check are in `TOOLS.md`, "The roadmap"; the code of the page is `tools/modustool/commands/check.fm`.
 
 - `modustool site` reads the file with the reader of `modustool roadmap check` (`roadmap_read`), before it writes a page. A fault of form stops the command with the line of the fault, and no page is written. The site does not apply the rule of the changelog summaries: that rule is for a commit, not for a page.
 - The page adds no sentence to an entry. Its first paragraphs say what the four sections are and where the work that is done is; a line names the file.
@@ -327,8 +327,8 @@ The documentation is generated, and a reader searches all of it. The search need
 `search.js` is written by the tool: plain JavaScript, no library and no build step, about 250 lines, loaded with `defer` by each page.
 
 - On the first key in the box, it fetches `search.json` from the folder of the script. A page opened from a file cannot read another file in the browsers of today: the script then says so under the box, and the site stays whole by its links.
-- The match and the order are those of the completion list of the console (`CONSOLE.md`, section 3; `src/library/modus/line_editor/fuzzy_match.odin`): `lower`, `fuzzy_match`, `ranked_before` and `rank_candidates`, ported rule for rule on the UTF-8 bytes of the query and of the title. The tie order is the kind: of two entries with one score, a module comes before a guide section that has its name.
-- Two things keep the script in step with the console. The tool writes the constants of `src/library/modus/line_editor` (the points of each rule, the bounds) into the script. And one table of queries, names, scores and orders, `site_search_match_names` and `site_search_match_orders` in `tools/modustool/site/site_search.odin`, is run twice: by the host test `site_search_matcher_table` over the matcher of Odin, and by the script over its own matcher when the address of a page has `?selftest=1` (it prints one line in the console of the browser, "search self test: N of N cases pass" or the first case that fails, when the script runs during the load and again when the list opens; the same line is the attribute `data-search-self-test` of the root element and the first words under the box). A change of the rule in Odin fails the host test until the table has the new scores; the new table then fails the self test of the script until the script has the new rule. No code of the repository runs the script: the self test is run in a browser.
+- The match and the order are those of the completion list of the console (`CONSOLE.md`, section 3; `src/library/modus/line_editor/fuzzy_match.fm`): `lower`, `fuzzy_match`, `ranked_before` and `rank_candidates`, ported rule for rule on the UTF-8 bytes of the query and of the title. The tie order is the kind: of two entries with one score, a module comes before a guide section that has its name.
+- Two things keep the script in step with the console. The tool writes the constants of `src/library/modus/line_editor` (the points of each rule, the bounds) into the script. And one table of queries, names, scores and orders, `site_search_match_names` and `site_search_match_orders` in `tools/modustool`, is run twice: by the host test `site_search_matcher_table` over the matcher of Odin, and by the script over its own matcher when the address of a page has `?selftest=1` (it prints one line in the console of the browser, "search self test: N of N cases pass" or the first case that fails, when the script runs during the load and again when the list opens; the same line is the attribute `data-search-self-test` of the root element and the first words under the box). A change of the rule in Odin fails the host test until the table has the new scores; the new table then fails the self test of the script until the script has the new rule. No code of the repository runs the script: the self test is run in a browser.
 - The chart of the docs home counts the matches of each kind (see "The docs home"). One more table, `site_search_kind_cases`, holds its cases: a query over a group of names, the tie order that the list keeps (a tie order stands for a kind), the count of the matches of each tie order, the count that the list keeps and its first name. The empty query is the field with no text, and gives the counts of the whole group. The host test `site_search_kind_cases_table` runs it over the matcher of the console, and the self test of the script runs it over its own.
 - A third table, `site_search_segment_cases`, holds the segments of the bar of that chart: the counts of the kinds, and the start and the width of each segment in thousandths of the bar. The host test `site_search_segment_cases_table` runs it over `site_search_chart_segments`, and the self test of the script over its own segments. The tool writes the least share of a segment into the rule of the script (`leastShare`).
 
@@ -348,7 +348,7 @@ With no script, the site is whole: every page is reachable by its links, and the
 
 ## The docs home
 
-The docs home is the index page of the guides and of the reference, with a search field that searches all of them. The code is `tools/modustool/site/site_docs_home.odin`.
+The docs home is the index page of the guides and of the reference, with a search field that searches all of them. The code is `tools/modustool`.
 
 `docs/` is a door to the docs, not a list: the presentation layout (one centred column, no tree, no "On this page"), the title "Docs", and from the top:
 
@@ -365,7 +365,7 @@ The text of the page needs the entries of the index, and the index has an entry 
 
 ### The chart of what the search finds
 
-The counts under the field are a chart, not a paragraph: a block of text under a search field takes room and tells a reader little. The chart follows the field. Its point is that it moves while the reader types: it is under the field, in a compact form that does not push the cards away. The code is `site_search_chart` in `tools/modustool/site/site_docs_home.odin`, and the part of `search.js` that follows the field.
+The counts under the field are a chart, not a paragraph: a block of text under a search field takes room and tells a reader little. The chart follows the field. Its point is that it moves while the reader types: it is under the field, in a compact form that does not push the cards away. The code is `site_search_chart` in `tools/modustool`, and the part of `search.js` that follows the field.
 
 With no script, the chart is whole and static:
 
@@ -389,7 +389,7 @@ With the script, the chart follows the field:
 
 ## The home
 
-Six rules shape the home: the text of a news card with no picture starts at its top; the start is a line of time with its facts, not a set of boxes; a measure is a chart or nothing; the newest release has the emphasis of its words; a click on the heron starts an animation; each button has its states ("The states of a control"). The code is `tools/modustool/site/site_home.odin`; its host tests are `site_home_test.odin`; the intent is `src/md/features/site_home.md`.
+Six rules shape the home: the text of a news card with no picture starts at its top; the start is a line of time with its facts, not a set of boxes; a measure is a chart or nothing; the newest release has the emphasis of its words; a click on the heron starts an animation; each button has its states ("The states of a control"). The code is `tools/modustool`; its host tests are `site_home_test.odin`; the intent is `src/md/features/site_home.md`.
 
 The home does the tour: it shows the system. From its top: the head (the heron, the name, the tagline, the doors), the news, "What it is", the line of time of the start, the tiles of the boot image, the charts of the measures, the carousel, the band of the newest release, the download section.
 
@@ -464,7 +464,7 @@ The summary of a change is the bold words at its start (`site_change_summary`); 
 
 ### The download section
 
-One card after the band of the newest release, and the same card on the page of the releases, after its first paragraphs (`tools/modustool/site/site_download.odin`). It starts with the list of the three files of the newest release, each a link to the file on the release of the tag `v<number>` of the repository: the release image, the checksum list and the release signature. No sentence comes before the list: the band above the card, or the heading of the release, gives the number, and each link holds the tag. Then the release signing key, as text in a code span that breaks at any character, with links to its two files in the site. Then the certificate of the firmware signing key, with links to its DER and PEM files. Then the command of the tool that verifies the files, and a link to the guide `docs/INSTALL.md`, "2. Verify the files".
+One card after the band of the newest release, and the same card on the page of the releases, after its first paragraphs (`tools/modustool`). It starts with the list of the three files of the newest release, each a link to the file on the release of the tag `v<number>` of the repository: the release image, the checksum list and the release signature. No sentence comes before the list: the band above the card, or the heading of the release, gives the number, and each link holds the tag. Then the release signing key, as text in a code span that breaks at any character, with links to its two files in the site. Then the certificate of the firmware signing key, with links to its DER and PEM files. Then the command of the tool that verifies the files, and a link to the guide `docs/INSTALL.md`, "2. Verify the files".
 
 - **The files of the site**: `release_signing_key.public` and `release_signing_key.pem` from `resources/keys/release_signing_key.public`, `firmware_signing_key.crt` and `firmware_signing_key.cer` (DER) from `resources/keys/firmware_signing_key.crt`. A file of another form stops the command.
 - **With no release signing key** in the repository, the card has one line: "No release publishes a disk image yet." It names no file and links no steps for files that do not exist.
@@ -485,7 +485,7 @@ A click, a tap, Enter or Space on the large heron plays one animation at once.
 
 ## The gallery
 
-The home shows a few pictures in a carousel, and the gallery shows all of them. The code is `tools/modustool/site/site_gallery.odin`; its host tests are `site_gallery_test.odin`.
+The home shows a few pictures in a carousel, and the gallery shows all of them. The code is `tools/modustool`; its host tests are `site_gallery_test.odin`.
 
 Before it, the home showed 20 pictures in 7 groups, from a list of its own, and a picture that the list did not name was on no page: 91 of the 111 pictures of `docs/screenshots` were not on the site.
 
@@ -621,7 +621,7 @@ Not done: the page graph names no `ImageGallery` for the page; the script has no
 
 ## What other sites read
 
-The site gives a search engine a sitemap and a page graph in JSON-LD. The code is `tools/modustool/site/site_metadata.odin`; its host tests are `site_metadata_test.odin`, with a site address and with none.
+The site gives a search engine a sitemap and a page graph in JSON-LD. The code is `tools/modustool`; its host tests are `site_metadata_test.odin`, with a site address and with none.
 
 A canonical address, an address of Open Graph and an `@id` of JSON-LD must be absolute: a relative one is wrong for the program that receives it. So each part that needs one is written only with a site address (`glossary/project.md`), and the command lists the parts that it did not write.
 
@@ -668,7 +668,7 @@ Not verified against a validator of schema.org or the documents of a search engi
 
 Each `img` has `width`, `height` and an alt text (a check of the pages). The pictures below the first screen have `loading="lazy"` and `decoding="async"`: the pictures of the carousel of the home, the thumbnails of the gallery, the pictures of the news and of the guides. The mark of the home and the heron of the bar are on the first screen and load at once. A film of a news entry is a `video` element with its `width`, its `height` and a `poster` ("The film of a news entry"); the check of the links of a page reads `poster` as it reads `href`, `src` and `srcset`.
 
-Each PNG file that the site copies from the repository (the screen pictures, the pictures of the news and of the guides, the icons) is written again through `site_png_compress` (`tools/modustool/site/site_pictures.odin`): it decodes the file and encodes the same pixels with the encoder of the standard library, `core:image/png` (a row filter chosen for each row, then the deflate of `core:compress/deflate` at its default level 5). The screen pictures of `docs/screenshots` are stored with no compression (`png_encode` of `tools/modustool/machine/machine.odin`): about 6.2 MB for 1920 by 1080, three bytes for each pixel. The command prints the count of the pictures and their bytes before and after. The output is the same bytes at each build: the encoder reads no clock, no random number and no thread, and its buffers start at zero; a host test encodes each picture twice and compares the bytes, and compares the pixels of the two files byte for byte. A picture of 16 bits a channel stops the command: the repository has none.
+Each PNG file that the site copies from the repository (the screen pictures, the pictures of the news and of the guides, the icons) is written again through `site_png_compress` (`tools/modustool`): it decodes the file and encodes the same pixels with the encoder of the standard library, `core:image/png` (a row filter chosen for each row, then the deflate of `core:compress/deflate` at its default level 5). The screen pictures of `docs/screenshots` are stored with no compression (`png_encode` of `tools/modustool/commands/run.fm`): about 6.2 MB for 1920 by 1080, three bytes for each pixel. The command prints the count of the pictures and their bytes before and after. The output is the same bytes at each build: the encoder reads no clock, no random number and no thread, and its buffers start at zero; a host test encodes each picture twice and compares the bytes, and compares the pixels of the two files byte for byte. A picture of 16 bits a channel stops the command: the repository has none.
 
 No picture is written at half its width as a second candidate of a `srcset`. The thumbnails of the gallery are another case: a thumbnail is the `src` of its element, so every reader gets it, and the picture at its full size is behind its link (see "The thumbnails"). A browser takes a picture of 512 pixels from a `srcset` only when its place, times the density of the screen, is at most 512 pixels: the place of a picture of the home was 556 pixels on a wide screen, and a phone of density 2 or 3 needs more than 512 pixels for its whole width. So nearly no reader gets the half picture, and its 2 by 2 mean blurs the text of a screen picture. A build that wrote them measured about 60 000 bytes for each half picture; the compressed whole picture is expected near 150 000 bytes (the command prints the measure), so a half picture saves about 90 000 bytes, for that rare reader only. The rule: a version for `srcset` earns its place only when the common screens choose it and it saves at least half of the bytes; the half pictures fail the first part.
 
@@ -779,7 +779,7 @@ The measure history (`glossary/project.md`) is the folder `docs/measures/release
 
 The page of the measured numbers has a section "Each measure over the releases", after the table. It says how many releases the history holds, and the noise: each point is one run of the full check on a host that runs other work, two runs of one build differ, and a step that is not larger than that spread says nothing. When the copies name more than one host, a paragraph says that a change of the host is not a change of the system, and each list names the host of each release.
 
-**The number that a chart follows.** A measure is the same across releases when its sentence of `measure_entries` is the same; a measure that changes its meaning gets a new sentence. The table `measure_history_series` (`tools/modustool/checks/measure_history.odin`) gives, for each sentence, the one number that its chart follows: the words of the line just before it and just after it, the unit in words, and whether a higher or a lower number is faster. A line whose words changed gives no number for its release. The second build gives a fact, not a number: it has no chart. A host test checks that each sentence of the table is a sentence of `measure_entries`, and that each series reads its number from the line of today.
+**The number that a chart follows.** A measure is the same across releases when its sentence of `measure_entries` is the same; a measure that changes its meaning gets a new sentence. The table `measure_history_series` (`tools/modustool/commands/check.fm`) gives, for each sentence, the one number that its chart follows: the words of the line just before it and just after it, the unit in words, and whether a higher or a lower number is faster. A line whose words changed gives no number for its release. The second build gives a fact, not a number: it has no chart. A host test checks that each sentence of the table is a sentence of `measure_entries`, and that each series reads its number from the line of today.
 
 **A chart** is drawn for each measure with a number in two releases or more, in the card and the grid of the charts of the home, in the accent of the measure:
 
@@ -798,7 +798,7 @@ Two tables: what the system holds, and what builds and tests it and is not a par
 | Rows | Files and the form the reader relies on |
 |---|---|
 | The system | `LICENSE`: line 1 names the license, a line `Copyright ...` |
-| The vector fonts | The lists `vector_font_candidates`, `vector_font_emphasis`, `vector_font_interface` and `vector_font_script_fallback` of `tools/modustool/resources/vector_fonts.odin`; for each, `resources/fonts/<name>.license`: line 1 the copyright, with the address of the source in parentheses at its end; a line `... carries the name "<family>".`; a line `License of the source: <words>.` In the boot image: the fonts of the faces and the font of the missing scripts, in the font outlines (`FONT_OUTLINES_FONTS`) |
+| The vector fonts | The lists `vector_font_candidates`, `vector_font_emphasis`, `vector_font_interface` and `vector_font_script_fallback` of `tools/modustool`; for each, `resources/fonts/<name>.license`: line 1 the copyright, with the address of the source in parentheses at its end; a line `... carries the name "<family>".`; a line `License of the source: <words>.` In the boot image: the fonts of the faces and the font of the missing scripts, in the font outlines (`FONT_OUTLINES_FONTS`) |
 | Spleen | `src/library/modus/graphics/FONT_LICENSE`: line 1 `... comes from Spleen 8x16 <version>`, line 2 `(<address>).`, a line `SPDX-License-Identifier: <identifier>`, a line `Copyright ...` |
 | The pointer themes | `resources/pointers/system.manifest` and `posy.manifest`: the lines `theme <name>`, `license <SPDX identifier>`, `attribution <text>` |
 | The cryptography | `src/library/modus/cryptography/LICENSE.odin.txt` (`(zlib)`, `tag <release>`, `(https://...)`), `LICENSE.fiat-crypto.txt` (`(BSD-1-Clause)`), the count of the lines of `origin.manifest` |
@@ -812,7 +812,7 @@ The cells that no file records are listed by the command. They are the licenses 
 
 ## The look
 
-The site follows `DESIGN.md`, with the colors of `src/library/modus/graphics/rules.odin` and `src/library/modus/mark`: the style sheet repeats no color of the rules as its own number. The elements of the system carry information where they appear:
+The site follows `DESIGN.md`, with the colors of `src/library/modus/graphics/rules.fm` and `src/library/modus/mark`: the style sheet repeats no color of the rules as its own number. The elements of the system carry information where they appear:
 
 - the bar at the top, as the bar of the desktop: the heron at the left, then the name of the system in the font of the name of the mark, three sections as buttons and the others in one menu under its button, as a menu of the bar of the desktop (see "The buttons and the menu of the bar"), the current one marked by a line in the blue of the title bar; under 720 pixels, the sections and the search are behind one menu button (see "The site menu");
 - the news cards of the home, side by side on a wide screen: the title, the line of the kind and the date, and the picture of each card of a row start at the same height, whatever the length of a title. Each card takes four rows of the grid of the cards and shares them (`grid-template-rows: subgrid`): the title, the line of the kind, the picture, the text. The content of a card starts at its top, with no empty room between two of its parts (see "The home", "The rule of a card"): a card with no picture has its text in the row of the pictures, right under its line of the kind (`.news-card-without-picture`). The picture boxes have one ratio, 4 by 3, the ratio of the screen pictures; a picture of another ratio is shown whole in the box (`object-fit: contain`), not cut. A browser with no subgrid shows the cards as blocks, and a title keeps the room of two lines on a wide screen, so that the common case aligns. No title is cut. On a narrow screen (one column) nothing changes. The cards of the page News stand one under the other at every width: no row to align;
@@ -841,7 +841,7 @@ Code takes the text color, because the dim color on the track is 4.33. The color
 
 A table wider than its column scrolls inside its box: a column of a table is never compressed to fit.
 
-The writer of each generated table states the kind of each column (`Site_Column_Kind` in `tools/modustool/site/site_pages.odin`), because it knows what the column holds. `site_table_start` writes the class of the kind on each header cell, and `site_table_end` writes it on each cell of the body, by the place of the cell in its row. The style sheet gives each kind its least width as a `width` on the header cell: in the automatic layout of a table, that width is a least width, and a table with more room shares it in proportion to those widths.
+The writer of each generated table states the kind of each column (`Site_Column_Kind` in `tools/modustool`), because it knows what the column holds. `site_table_start` writes the class of the kind on each header cell, and `site_table_end` writes it on each cell of the body, by the place of the cell in its row. The style sheet gives each kind its least width as a `width` on the header cell: in the automatic layout of a table, that width is a least width, and a table with more room shares it in proportion to those widths.
 
 | Kind | Holds | Least width | Wraps |
 |---|---|---|---|
@@ -884,7 +884,7 @@ On a narrow screen, the sections of the bar are in a menu.
 
 ### The buttons and the menu of the bar
 
-Seven sections do not fit the one line of the bar near 720 pixels, so four of them are in one menu. The code is `tools/modustool/site/site_bar.odin`; its host tests are `site_bar_test.odin`; the intent is `src/md/features/site_bar.md`.
+Seven sections do not fit the one line of the bar near 720 pixels, so four of them are in one menu. The code is `tools/modustool`; its host tests are `site_bar_test.odin`; the intent is `src/md/features/site_bar.md`.
 
 The bar is one line of 41 pixels, and the parts under it are placed by that height ("The polish of the browser's parts"). Seven sections stand under the home. The bar names them all:
 
@@ -926,7 +926,7 @@ Refused: a second line of the bar; smaller text; icons with no word; one menu bu
 
 ### The subscribe menu
 
-The code is `tools/modustool/site/site_subscribe.odin`; its host tests are `site_subscribe_test.odin`; the intent is `src/md/features/site_subscribe.md`.
+The code is `tools/modustool`; its host tests are `site_subscribe_test.odin`; the intent is `src/md/features/site_subscribe.md`.
 
 The subscribe menu (`glossary/project.md`) is on the two pages that show the changes: `releases/` and `news/`. It stands under the heading of the page, at the left edge of the text column.
 
@@ -948,7 +948,7 @@ The label of the feed is "Atom feed": the two feeds are Atom, and the site write
 
 ### The states of a control
 
-A button shows when the pointer is over it and when it is pressed. The code is `tools/modustool/site/site_controls.odin`; the intent is `src/md/features/site_bar.md`.
+A button shows when the pointer is over it and when it is pressed. The code is `tools/modustool`; the intent is `src/md/features/site_bar.md`.
 
 A site control (`glossary/project.md`) is a part of a page that a reader presses. Before this rule a button had no sign of the pointer: a link under the pointer takes the track color, and a button is already a rectangle of the track.
 
@@ -981,7 +981,7 @@ The host test `site_controls_have_their_states` checks, for each control of the 
 
 ### The two layouts
 
-A page of the documentation has three columns, as the documentation of Odin has: the tree at the left, the text in the middle, the list "On this page" at the right. The code is `tools/modustool/site/site_documentation.odin`.
+A page of the documentation has three columns, as the documentation of Odin has: the tree at the left, the text in the middle, the list "On this page" at the right. The code is `tools/modustool`.
 
 The writer of each page states its layout (`Site_Page.layout`); the tool does not guess it from a path.
 
@@ -1008,7 +1008,7 @@ Print shows the middle column only: the bar, the tree, "On this page", the bread
 
 ### The tree lines
 
-A navigation of the site that is a tree shows its levels by tree lines (`glossary/project.md`), as a file tree does, not by its indentation alone. The rule is one for every tree: each list under an item of another list, inside a `nav` element, has the class `tree-lines` (`SITE_TREE_LINES_LIST_OPEN` in `tools/modustool/site/site_documentation.odin`), and the style sheet draws the lines of each item of such a list. No tree has a rule of its own for the indentation of a level.
+A navigation of the site that is a tree shows its levels by tree lines (`glossary/project.md`), as a file tree does, not by its indentation alone. The rule is one for every tree: each list under an item of another list, inside a `nav` element, has the class `tree-lines` (`SITE_TREE_LINES_LIST_OPEN` in `tools/modustool`), and the style sheet draws the lines of each item of such a list. No tree has a rule of its own for the indentation of a level.
 
 The trees of the site:
 
@@ -1053,9 +1053,9 @@ The host tests: `site_documentation_tree_has_tree_lines` (each list under an ite
 
 ### The kinds of values
 
-A technical value, such as a handle or a number, is in the monospace font, with a color and an icon. The rule of the two fonts of the desktop holds (`DESIGN.md`, "5. Text"): a name or an explanation in the reading font, a value in the monospace font. The code is `tools/modustool/site/site_values.odin`.
+A technical value, such as a handle or a number, is in the monospace font, with a color and an icon. The rule of the two fonts of the desktop holds (`DESIGN.md`, "5. Text"): a name or an explanation in the reading font, a value in the monospace font. The code is `tools/modustool`.
 
-The value kinds (`glossary/project.md`) are one enumeration of the system, `value_kinds.Value_Kind` (`src/library/modus/contract/value_kinds`), with the name of each kind (`VALUE_KIND_NAMES`, the class `value-<name>`): a log record of the system keeps the same kinds. The color of each kind is one table of the system, `src/library/modus/graphics/value_colors.odin`: an accent of `src/library/modus/graphics/rules.odin` with a `graphics.shade` for each color scheme (`DESIGN.md`, "The colors of values"); the process `log` reads the same table. The icon of each kind is its kind icon (`glossary/desktop.md`), one table of the system too, `src/library/modus/kind_icons` (12 by 12 cells, `#` a cell; `DESIGN.md`, "The icons of the kinds"): the palette of the desktop draws the same cells. The table of the site, `site_value_kinds`, gives each kind what only the site shows: its title and its meaning. The contrast is that of the text of a value on the two surfaces of a table: the background and the band of every second row (dark: `0x0B1018`, `0x17212E`; light: `0xF4F6F8`, white). A host test computes each one.
+The value kinds (`glossary/project.md`) are one enumeration of the system, `value_kinds.Value_Kind` (`src/library/modus/contract/value_kinds`), with the name of each kind (`VALUE_KIND_NAMES`, the class `value-<name>`): a log record of the system keeps the same kinds. The color of each kind is one table of the system, `src/library/modus/graphics/value_colors.fm`: an accent of `src/library/modus/graphics/rules.fm` with a `graphics.shade` for each color scheme (`DESIGN.md`, "The colors of values"); the process `log` reads the same table. The icon of each kind is its kind icon (`glossary/desktop.md`), one table of the system too, `src/library/modus/kind_icons` (12 by 12 cells, `#` a cell; `DESIGN.md`, "The icons of the kinds"): the palette of the desktop draws the same cells. The table of the site, `site_value_kinds`, gives each kind what only the site shows: its title and its meaning. The contrast is that of the text of a value on the two surfaces of a table: the background and the band of every second row (dark: `0x0B1018`, `0x17212E`; light: `0xF4F6F8`, white). A host test computes each one.
 
 | Kind | Icon | Accent | Dark: color, contrast | Light: shade, color, contrast |
 |---|---|---|---|---|
@@ -1123,7 +1123,7 @@ What the site does:
 - `search.js`, which each page loads, asks for `version.json` once in each view of a page, with `cache: "no-store"` (past the cache of the browser) and a query `?at=<time in milliseconds>` (an address that no cache of the edge holds). It never asks again in the same view.
 - When the page and the file both name a commit and the two differ, the script puts one line under the bar: "This page is from an older build: reload", where "reload" is a button that calls `location.reload()`. The line has `role="status"`, the dim color, and no style attribute (`.build-notice` in the style sheet). The page never reloads by itself.
 - Nothing is shown when the commits are equal, when the page or the file names no commit, when the fetch fails or answers with an error, or when its text is not JSON: a page opened from a file shows nothing.
-- The rule is one function of the script (`olderBuild`). The self test of the script (`?selftest=1`) runs it over the table `site_build_notice_cases` of `tools/modustool/site/site_search.odin`; the host test `site_older_build_notice` checks the file, the table and the parts of the script.
+- The rule is one function of the script (`olderBuild`). The self test of the script (`?selftest=1`) runs it over the table `site_build_notice_cases` of `tools/modustool`; the host test `site_older_build_notice` checks the file, the table and the parts of the script.
 
 What it cannot do:
 
@@ -1134,7 +1134,7 @@ What it cannot do:
 
 ## The mark on the site
 
-The site asks the generator of the pictures of the mark for its pictures (`tools/modustool/resources/mark_pictures.odin`; `TOOLS.md`, "The pictures of the mark"). The list is the rows of the site of the table of the uses of the mark (`DESIGN.md`, "The variants of the mark"); the site holds no number of a picture of its own:
+The site asks the generator of the pictures of the mark for its pictures (`tools/modustool`; `TOOLS.md`, "The pictures of the mark"). The list is the rows of the site of the table of the uses of the mark (`DESIGN.md`, "The variants of the mark"); the site holds no number of a picture of its own:
 
 | File | Variant, cells | Size | Use |
 |---|---|---|---|
@@ -1168,7 +1168,7 @@ The alt text of the heron of the home is the description of the mark of `README.
 
 ### The name of the mark
 
-Where the site shows the name of the system as the mark, the name is text in the font of the name of the mark (`glossary/project.md`; `DESIGN.md`, "The font of the name"). The code is `tools/modustool/site/site_mark_name.odin`.
+Where the site shows the name of the system as the mark, the name is text in the font of the name of the mark (`glossary/project.md`; `DESIGN.md`, "The font of the name"). The code is `tools/modustool`.
 
 - The places: the bar (after the heron), the foot (before "· by"), and the title of the home (the `h1`, beside the heron). The name in a sentence stays in the reading font: "the documentation of modus" is prose, not the mark.
 - The markup, one constant (`SITE_MARK_NAME_HTML`): `<span class="mark-name">modus</span>`. The text is `SITE_SYSTEM_NAME`. It is real text: a reader selects it, a search of the page finds it, and a screen reader says "modus".
@@ -1192,7 +1192,7 @@ Where the site shows the name of the system as the mark, the name is text in the
 
 ### The rhythm of the animations
 
-The animations of the mark (`DESIGN.md`, "The animations") play on the large heron of the home and on the icon of its tab. `src/library/modus/mark` holds the 15 animations as frames of cells, and the rule of the choice and of the still times (`src/library/modus/mark/play.odin`): the process `heron` of the system plays by the same rule. `mark_animation.js` runs the rule on the page, and `tools/modustool/site/site_mark_schedule.odin` ties the script to it.
+The animations of the mark (`DESIGN.md`, "The animations") play on the large heron of the home and on the icon of its tab. `src/library/modus/mark` holds the 15 animations as frames of cells, and the rule of the choice and of the still times (`src/library/modus/mark/play.fm`): the process `heron` of the system plays by the same rule. `mark_animation.js` runs the rule on the page, and `tools/modustool` ties the script to it.
 
 The choice of the next animation:
 
@@ -1224,7 +1224,7 @@ The still times:
 - With no script the page shows the still picture.
 - A press on the heron plays one animation at once (see "A press on the heron").
 
-How the script and the system agree on the rule. The rule is written two times: in Odin in `src/library/modus/mark/play.odin` (`next_animation`, `still_time`, `play_step`), which the host tests of `src/library/modus/mark` run and the process `heron` calls, and in the script, which the page runs. One list ties them: the tool runs the rule of `src/library/modus/mark` with a generator of a fixed seed (`mark.Number_Generator`) and writes its first 33 steps (two rounds and three steps) into the table of the script. The self test of the script (`?selftest=1`) runs the rule of the script with the same generator and compares each step. The generator is the same arithmetic on both sides: `state = state × 1664525 + 1013904223` in 32 bits, and the number is the upper 16 bits modulo the bound. The page itself takes its numbers from `Math.random`.
+How the script and the system agree on the rule. The rule is written two times: in Odin in `src/library/modus/mark/play.fm` (`next_animation`, `still_time`, `play_step`), which the host tests of `src/library/modus/mark` run and the process `heron` calls, and in the script, which the page runs. One list ties them: the tool runs the rule of `src/library/modus/mark` with a generator of a fixed seed (`mark.Number_Generator`) and writes its first 33 steps (two rounds and three steps) into the table of the script. The self test of the script (`?selftest=1`) runs the rule of the script with the same generator and compares each step. The generator is the same arithmetic on both sides: `state = state × 1664525 + 1013904223` in 32 bits, and the number is the upper 16 bits modulo the bound. The page itself takes its numbers from `Math.random`.
 
 The tests:
 
@@ -1243,7 +1243,7 @@ A development aid: `#heron=<name>` at the end of the address of the home plays o
 
 ### The moves of the heron
 
-An animation of `src/library/modus/mark` changes cells. On the home, four animations also move the heron: the dash, the hop, the stretch and the flap. The rule of a move is data of `src/library/modus/mark` (`DESIGN.md`, "The moves"): the forms of the heron, each drawn in whole cells, and the keys of each move, in whole cells. The site holds no rule of its own: the generator of the pictures of the mark writes the tile maps and their table (`tools/modustool/resources/mark_tile_map.odin`).
+An animation of `src/library/modus/mark` changes cells. On the home, four animations also move the heron: the dash, the hop, the stretch and the flap. The rule of a move is data of `src/library/modus/mark` (`DESIGN.md`, "The moves"): the forms of the heron, each drawn in whole cells, and the keys of each move, in whole cells. The site holds no rule of its own: the generator of the pictures of the mark writes the tile maps and their table (`tools/modustool`).
 
 The rule of the site: a cell of the heron is always a square of 8 pixels of the page at a place of the grid. Each picture and each canvas of the home has 8 pixels for a cell, and the page shows each at its own size (see "The mark on the site"). No transform changes the size of a picture of the heron. A squashed or a stretched heron is a drawing in whole cells that the tool made; a move puts the heron at a whole count of cells from its place: in pixels of the page, a multiple of 8.
 
@@ -1267,7 +1267,7 @@ The bytes of a tile map. Its pixels are red, green, blue and alpha, 8 bits each,
 
 ### The icons
 
-Each icon is a row of the table of the uses of the mark (`DESIGN.md`, "The variants of the mark"), and the generator of the pictures of the mark makes its file (`TOOLS.md`, "The pictures of the mark"). `tools/modustool/site/site_icons.odin` holds what is not the mark: the list of the icons of the manifest, and the checks.
+Each icon is a row of the table of the uses of the mark (`DESIGN.md`, "The variants of the mark"), and the generator of the pictures of the mark makes its file (`TOOLS.md`, "The pictures of the mark"). `tools/modustool` holds what is not the mark: the list of the icons of the manifest, and the checks.
 
 The heron is pixels: each raster icon is the drawing of `src/library/modus/mark` at a whole cell size, centred with an even margin, never scaled by a filter. The entry of 32 pixels of `favicon.ico` is the cells variant; each other raster icon has two pixels or more for a cell and is the smooth variant.
 
@@ -1304,15 +1304,15 @@ Under the heading, a paragraph says what a property, its status and its state ar
 
 ## The reference tables
 
-Each table is read from the text of the file that defines the thing (`tools/modustool/foundation/site_source_readers.odin`): the comments of a contract are its documentation, and the compiler drops them. Each row links to its line in the file, at the commit of the build. Under each table, the page names the file. Each reader knows one form; when a file loses it, the command stops with the file and the line.
+Each table is read from the text of the file that defines the thing (`tools/modustool`): the comments of a contract are its documentation, and the compiler drops them. Each row links to its line in the file, at the commit of the build. Under each table, the page names the file. Each reader knows one form; when a file loses it, the command stops with the file and the line.
 
 | Page | Read from | The form |
 |---|---|---|
-| Kernel operations | `Operation` and `Status` in `src/library/modus/contract/operation/operation.odin` | An enumeration: a line `<Name> :: enum <type> {`, one member a line (`<Name> = <decimal>,` or `<Name>,`, with a comment `// ...` or not), a line `}`. A line that is only a comment continues the comment of the member above it. The comment of an operation is `(<parameters>) -> <result>. <text>` or `(<parameters>): <text>`: the parameters and the result exist only as these words, and the table shows them |
-| The context of a process | The constants `CONTEXT_...` and `ROOT_...` of `src/library/modus/contract/operation/operation.odin` from the line `CONTEXT_HANDLES ::`, and `GRANT_...` of `src/library/modus/system/grants.odin` | `<NAME> :: <decimal>`, with the comment lines just above it and the comment of its line. `CONTEXT_HANDLES` and `CONTEXT_VALUES` are the sizes, and a name that ends in `_COUNT` is a count: not roles. A name with `_VALUE_` is a value, another a handle. Three tables: the roles that the system fixes for each process, the roles of the first process (`ROOT_...`), and the roles of a process that the root service starts. The page starts with the comment above `CONTEXT_HANDLES` (what the context is, and why a process finds each thing at a fixed place); the comment above `CONTEXT_VALUES` (how the values are numbered) heads the first table |
-| Error kinds and units | `Kind`, `Unit` and `UNIT_NAMES` in `src/library/modus/contract/errors/errors.odin` | Enumerations; a table `UNIT_NAMES := [Unit]string {` of lines `.<Name> = "<text>",` |
-| Grants of the root service | `Grant` in `src/library/modus/contract/start_grant/start_grant.odin` (each member has its number: `<Name> = <number>,`); the table `start_grant_sets` in `src/modules/system/root/start_grant_sets.fm`; `Root_Grant` and `root_grant_names` in `src/library/modus/system/grants.odin` | Enumerations and a table of names. `start_grant_sets` is read by the parser of Odin (`start_grant_set_table_read`): each row is a record literal with no type, with the fields `name` (a string), `grants` (a set of members with no type: `{.Inspect, .Image}`) and `terms` (a record with no type and no comment inside it), each at most once. The comment of a row is the comment lines above it and the comment of its own lines. The table of the page has one row for each module: its grants, its other terms as the source writes them, and the comment. Any other form (a constant, a typed literal, an expression, another field, a field twice, a row with no name) stops the command with its line, and so does each fault that stops the build (`docs/TOOLS.md`, "The table of the start grant sets of the root service"): a module of the boot image with no row, a row of no module, a module with two rows, a grant that `Grant` does not have |
-| Fixed ranges | `Fixed_Range` in `src/library/modus/contract/fixed_addresses/fixed_addresses.odin` | An enumeration. The address is `fixed_addresses.range_of` of the compiled contract. The page starts with the comment of the package (why an address is fixed, and the band), then the start of the band and the size of a slot from the compiled contract |
+| Kernel operations | `Operation` and `Status` in `src/library/modus/contract/operation/operation.fm` | An enumeration: a line `<Name> :: enum <type> {`, one member a line (`<Name> = <decimal>,` or `<Name>,`, with a comment `// ...` or not), a line `}`. A line that is only a comment continues the comment of the member above it. The comment of an operation is `(<parameters>) -> <result>. <text>` or `(<parameters>): <text>`: the parameters and the result exist only as these words, and the table shows them |
+| The context of a process | The constants `CONTEXT_...` and `ROOT_...` of `src/library/modus/contract/operation/operation.fm` from the line `CONTEXT_HANDLES ::`, and `GRANT_...` of `src/library/modus/system/grants.fm` | `<NAME> :: <decimal>`, with the comment lines just above it and the comment of its line. `CONTEXT_HANDLES` and `CONTEXT_VALUES` are the sizes, and a name that ends in `_COUNT` is a count: not roles. A name with `_VALUE_` is a value, another a handle. Three tables: the roles that the system fixes for each process, the roles of the first process (`ROOT_...`), and the roles of a process that the root service starts. The page starts with the comment above `CONTEXT_HANDLES` (what the context is, and why a process finds each thing at a fixed place); the comment above `CONTEXT_VALUES` (how the values are numbered) heads the first table |
+| Error kinds and units | `Kind`, `Unit` and `UNIT_NAMES` in `src/library/modus/contract/errors/errors.fm` | Enumerations; a table `UNIT_NAMES := [Unit]string {` of lines `.<Name> = "<text>",` |
+| Grants of the root service | `Grant` in `src/library/modus/contract/start_grant/start_grant.fm` (each member has its number: `<Name> = <number>,`); the table `start_grant_sets` in `src/modules/system/root/start_grant_sets.fm`; `Root_Grant` and `root_grant_names` in `src/library/modus/system/grants.fm` | Enumerations and a table of names. `start_grant_sets` is read by the parser of Odin (`start_grant_set_table_read`): each row is a record literal with no type, with the fields `name` (a string), `grants` (a set of members with no type: `{.Inspect, .Image}`) and `terms` (a record with no type and no comment inside it), each at most once. The comment of a row is the comment lines above it and the comment of its own lines. The table of the page has one row for each module: its grants, its other terms as the source writes them, and the comment. Any other form (a constant, a typed literal, an expression, another field, a field twice, a row with no name) stops the command with its line, and so does each fault that stops the build (`docs/TOOLS.md`, "The table of the start grant sets of the root service"): a module of the boot image with no row, a row of no module, a module with two rows, a grant that `Grant` does not have |
+| Fixed ranges | `Fixed_Range` in `src/library/modus/contract/fixed_addresses/fixed_addresses.fm` | An enumeration. The address is `fixed_addresses.range_of` of the compiled contract. The page starts with the comment of the package (why an address is fixed, and the band), then the start of the band and the size of a slot from the compiled contract |
 | Commands of the console | `src/modules/system/console/commands.fm`, `src/modules/system/console/tables.fm` | Lines `command("<name>", {.<Kind>, ...}, .<Kind>, "<help>", <procedure>)`; the signature as `help()` prints it, `Value` for the kind None of a parameter. The comment lines just above a line `command(` are the documentation of the command: the text of its symbol, and the first sentence of it is the cell "What it does"; the help is a fact of the symbol, "What help() prints". The page starts with the comment above `Command :: struct` (what a command is, and how commands compose), and the section "The commands of tables" with the comment above `tables_start` |
 
 Each page starts with what the thing is: the comment above its declaration in the source (`comment_above_declaration`), when the source has one, as a quote that names its file, with its document references (see "The references to documents"). Then the table. A cell that holds a comment of the source (a member of an enumeration, a role, a grant, a range, the comment of a case of the root service) has its document references too.
@@ -1337,7 +1337,7 @@ What the tables cannot show:
 
 `docs/reference/modules/` lists each module of the module descriptions (the `module.lex` of each module folder) in its group, one table and one heading for each: Kernel (a module that runs in kernel mode), Modules with an entry (a description with `form = .Process`: a module with an entry function that the root service starts), Modules with no entry (the others). The documentation tree has the same groups. A row gives its name, whether it is in the boot image, its count of exports, its imports and its purpose. `docs/reference/modules/<name>/` gives:
 
-- its documentation: the comment before `package` in its source, the text that the build writes into the module (`describe_package` of `tools/modustool/build/describe.odin`), then its document references; its purpose is the first sentence, with no pointer;
+- its documentation: the comment before `package` in its source, the text that the build writes into the module (`describe_package` of `tools/modustool/commands/build.fm`), then its document references; its purpose is the first sentence, with no pointer;
 - for a module that is a build of the source of another module with settings of its own (`defines` of its module description), a first paragraph before the documentation: "The module `kernel` built with the setting `TEST_BUILD_SKIPS_THE_INSTRUCTION_ADDRESS_CHECK=true`", then the comment above its record in its `module.lex`, which says why it exists. The documentation after it is the comment of the shared source, which describes the other module. Its description for other sites names its source and its settings;
 - its source folder, its size in the boot image of the last build (or that the image is not built), its build settings (the `defines` of its row, or "none"), its imports and the modules that import it;
 - its kind (its group);
@@ -1350,7 +1350,7 @@ The index of the modules links to the page of the module graph.
 
 ## The module graph
 
-The module graph shows the imports of each module, to debug a module and to see its dependencies. The code is `tools/modustool/site/site_module_graph.odin`; its host tests are `site_module_graph_test.odin`. The same facts for what runs now are `manual.edges()` (`MODULE_CONTRACT.md`, "Replacement of an import").
+The module graph shows the imports of each module, to debug a module and to see its dependencies. The code is `tools/modustool`; its host tests are `site_module_graph_test.odin`. The same facts for what runs now are `manual.edges()` (`MODULE_CONTRACT.md`, "Replacement of an import").
 
 `docs/reference/module-graph/` draws the module graph (`glossary/code.md`) of the build. The reference index, the card of the reference of the docs home and the tree list it after the modules, and the index of the modules links to it.
 
@@ -1400,7 +1400,7 @@ The identity card (`glossary/project.md`) of a module: its name (a link to its p
 
 ## The references to documents
 
-A reference to a document in a text, such as "docs/ARCHITECTURE.md, systems K1 to K5", is a link with a style of its own, not bare text that a reader cannot follow. The code is `tools/modustool/site/site_document_references.odin`, with the reader of a pointer in `tools/modustool/checks/document_pointers.odin`, because the rule on comments reads the same pointers; its host tests are `site_document_references_test.odin`.
+A reference to a document in a text, such as "docs/ARCHITECTURE.md, systems K1 to K5", is a link with a style of its own, not bare text that a reader cannot follow. The code is `tools/modustool`, with the reader of a pointer in `tools/modustool/commands/check.fm`, because the rule on comments reads the same pointers; its host tests are `site_document_references_test.odin`.
 
 A comment of the source names a document for a person who reads the code: a document pointer (`glossary/project.md`). The rule of the comments allows it. On a page, the path and a label such as "U3" or "section 8" mean nothing: the site writes a document reference (`glossary/project.md`) in its place.
 
@@ -1455,7 +1455,7 @@ A name of a document on a page is a reference to a real place, or a link, or it 
 
 ## The Markdown of a source comment
 
-A source comment is Markdown: bold, italics, lists and links to declarations, so that the text that the site takes from the code reads as the guides do. The code is `tools/modustool/build/comment_markdown.odin`, `comment_links.odin` and the mode for comments of `site_render.odin`; the host tests are `comment_markdown_test.odin`. The reader of the same part for the modules of the system is `src/library/internal/manual/source_comment_markdown` (see "The reader of the system"). `docs/TOOLS.md`, "The form of a documented comment", is the rule for the author of a comment.
+A source comment is Markdown: bold, italics, lists and links to declarations, so that the text that the site takes from the code reads as the guides do. The code is `tools/modustool/commands/build.fm`, `comment_links.odin` and the mode for comments of `site_render.odin`; the host tests are `comment_markdown_test.odin`. The reader of the same part for the modules of the system is `src/library/internal/manual/source_comment_markdown` (see "The reader of the system"). `docs/TOOLS.md`, "The form of a documented comment", is the rule for the author of a comment.
 
 A source comment is Markdown in a small part, written by the renderer of the guides (`Site_Renderer.comment`): one renderer, and a mode that refuses what a comment does not have.
 
@@ -1494,7 +1494,7 @@ The check: before it writes a page, the command reads every comment of the sourc
 
 ### The text that a module carries
 
-The documentation of a module is the same comments (`describe_package`). The module carries each comment as its author wrote it, with its marks, in the form of `src/library/modus/contract/module/format.odin`, `Documentation`. The one line of a module and the help of an export are the first sentence of the comment with the marks removed (`documentation_text_of_markdown`, `about_of`): the console prints that line, so it has no mark. The description keeps the Markdown too (`Module_Description.markdown`, `Export_Description.markdown`): the site renders it.
+The documentation of a module is the same comments (`describe_package`). The module carries each comment as its author wrote it, with its marks, in the form of `src/library/modus/contract/module/format.fm`, `Documentation`. The one line of a module and the help of an export are the first sentence of the comment with the marks removed (`documentation_text_of_markdown`, `about_of`): the console prints that line, so it has no mark. The description keeps the Markdown too (`Module_Description.markdown`, `Export_Description.markdown`): the site renders it.
 
 ### The reader of the system
 
@@ -1535,7 +1535,7 @@ When it starts, `manual` checks the page of its own module, whose comments have 
 
 ## The types
 
-Each data type has a card: its kind, its size, its alignment and its fields. The code is `tools/modustool/site/site_types.odin`; its host tests are `site_types_test.odin`.
+Each data type has a card: its kind, its size, its alignment and its fields. The code is `tools/modustool`; its host tests are `site_types_test.odin`.
 
 ### What a type card holds
 
@@ -1547,7 +1547,7 @@ Each type has a type card (`glossary/project.md`). The facts come from the compi
 | Enum | The same packages | Its base type; a table of the members, with each value in decimal and in hexadecimal (a negative value as the bytes of its base hold it) |
 | Bit set | The same packages; each one of the contract is an alias | Its enum, its underlying type, the type that the alias names; a table of the bits and their masks |
 | Distinct | The same packages | Its base |
-| Wire form (`glossary/project.md`) | The members of `Type` of `src/library/modus/contract/module` but None | The comment of the member in `src/library/modus/contract/module/format.odin`; one word of a call, a register or a word of the stack (`PARAMETER_CAPACITY`); the types of the module contract that the comment names (`Table_Place`, `Function`); for Handle, the size of `Handle` in a record; a link to the guide of the module contract. A fact that only the guide states is not copied |
+| Wire form (`glossary/project.md`) | The members of `Type` of `src/library/modus/contract/module` but None | The comment of the member in `src/library/modus/contract/module/format.fm`; one word of a call, a register or a word of the stack (`PARAMETER_CAPACITY`); the types of the module contract that the comment names (`Table_Place`, `Function`); for Handle, the size of `Handle` in a record; a link to the guide of the module contract. A fact that only the guide states is not copied |
 | Record of a module | Each record of `Module_Description.records` of each module | The size and the offsets of the description that the build writes; the size of a field from its wire form (an Integer of its detail, 8 for 0; a Handle of `size_of(Handle)`; a Text of its detail); the alignment is the largest of its fields |
 | Basic | `u8` to `i64`, `int`, `bool`, `rawptr`, `uintptr`, `string`, `[]u8` (`site_basic_types`) | Its size and alignment, and one line of what it is |
 
@@ -1600,16 +1600,16 @@ A code span of a guide, of a news entry or of a source comment that names a type
 
 ## The byte layouts
 
-A byte layout (`glossary/project.md`) draws one record of a format as the header diagrams of the RFCs do: where each byte is. The code is `tools/modustool/site/byte_layout.odin`; its host tests are `byte_layout_test.odin`. The design and the refused forms are in `src/md/features/byte_layout.md`.
+A byte layout (`glossary/project.md`) draws one record of a format as the header diagrams of the RFCs do: where each byte is. The code is `tools/modustool`; its host tests are `byte_layout_test.odin`. The design and the refused forms are in `src/md/features/byte_layout.md`.
 
 ### The table of sources
 
-`byte_layout_sources` names each layout that a guide can show, by a key: `module.Header`, `module.Table_Entry`, then the record of each table kind of the module format (`byte_layout_table_sources`: `module.Segment`, `module.Import`, `module.Import_Slot`, `module.Export`, `module.Rebases`, `module.Function`, `module.Documentation`, `module.Record`, `module.Field`, `module.Budget_Request`, `module.Fact`, `module.Own_Hash_Place`). The records of the tables Facts and Own_Hash are in `src/library/modus/contract/module/facts.odin`, the others in `format.odin`. A table kind with no record of a fixed size states why: the table Strings is bytes. The rebase table is words: its layout is one word of `REBASE_WORD_SIZE` bytes, with the comment of that constant. Then come the records of the draw table, of the output ring, of the kernel (`ring.Record`, `ring.Counters`, `errors.Error_Record`, `operation.Context`, `operation.Log_Record`, `operation.Log_Fact`), of the fault ring (`operation.Thread_Record`, `operation.Fault_Record`) and of the data disk (`store.Root`, `store.Store_Entry`, `store.Pointer`, `store.Store_Block`, `store.Tree_Header`, `store.Entry`, `store.Object_Node`, `store.Object_Child`, `store.Version_Index`, `store.Version_Leaf`, `store.Version_Entry`). Each struct is read in the file of its contract.
+`byte_layout_sources` names each layout that a guide can show, by a key: `module.Header`, `module.Table_Entry`, then the record of each table kind of the module format (`byte_layout_table_sources`: `module.Segment`, `module.Import`, `module.Import_Slot`, `module.Export`, `module.Rebases`, `module.Function`, `module.Documentation`, `module.Record`, `module.Field`, `module.Budget_Request`, `module.Fact`, `module.Own_Hash_Place`). The records of the tables Facts and Own_Hash are in `src/library/modus/contract/module/facts.fm`, the others in `format.odin`. A table kind with no record of a fixed size states why: the table Strings is bytes. The rebase table is words: its layout is one word of `REBASE_WORD_SIZE` bytes, with the comment of that constant. Then come the records of the draw table, of the output ring, of the kernel (`ring.Record`, `ring.Counters`, `errors.Error_Record`, `operation.Context`, `operation.Log_Record`, `operation.Log_Fact`), of the fault ring (`operation.Thread_Record`, `operation.Fault_Record`) and of the data disk (`store.Root`, `store.Store_Entry`, `store.Pointer`, `store.Store_Block`, `store.Tree_Header`, `store.Entry`, `store.Object_Node`, `store.Object_Child`, `store.Version_Index`, `store.Version_Leaf`, `store.Version_Entry`). Each struct is read in the file of its contract.
 
 The facts of a layout:
 
 - The offset and the size of each field come from the compiler: `type_info_of` of the struct, as the tool imports it from `modus:contract/module`. They are the layout of the struct that the system uses, not a sum of sizes.
-- The type of each field as the source writes it (`[PARAMETER_CAPACITY]u32`), and its comment, come from the parser of Odin, which reads the struct in `src/library/modus/contract/module/format.odin`. The comment is the lines before the field and the comment at the end of its line.
+- The type of each field as the source writes it (`[PARAMETER_CAPACITY]u32`), and its comment, come from the parser of Odin, which reads the struct in `src/library/modus/contract/module/format.fm`. The comment is the lines before the field and the comment at the end of its line.
 - The parser and the type information must name the same fields in the same order. The command stops when they do not.
 - A run of bytes that no field uses is a row "padding".
 
@@ -1655,7 +1655,7 @@ The id of a diagram is `byte-layout-<key>`, as the rule of the ids gives it (`by
 
 ## The diagrams
 
-A fence `mermaid` of a guide is a diagram. The tool draws it as a picture in SVG inside the page when it builds the site: no script, no library of another host, no fetch. The code is `tools/modustool/site/site_diagram_source.odin` (the reader), `site_diagram_layout.odin` (the layout) and `site_diagram.odin` (the markup and the rules of the style sheet); its host tests are `site_diagram_test.odin`. The design and the refused forms are in `src/md/features/site_diagrams.md`.
+A fence `mermaid` of a guide is a diagram. The tool draws it as a picture in SVG inside the page when it builds the site: no script, no library of another host, no fetch. The code is `tools/modustool` (the reader), `site_diagram_layout.odin` (the layout) and `site_diagram.odin` (the markup and the rules of the style sheet); its host tests are `site_diagram_test.odin`. The design and the refused forms are in `src/md/features/site_diagrams.md`.
 
 ### What the tool reads
 
@@ -1709,7 +1709,7 @@ For each picture the tests check that no two boxes overlap (a node lies inside i
 
 ## The colors of the code
 
-The code on a page is colored by the tool, with no library of another project. The code is `tools/modustool/site/site_code.odin`; its host tests are `site_code_test.odin`. The colors of the classes are the table of the colors of code of the system (`src/library/modus/graphics/code_colors.odin`, `docs/DESIGN.md`, section 4), which the terminal of the system reads too: a type has one color on the site and in the console.
+The code on a page is colored by the tool, with no library of another project. The code is `tools/modustool`; its host tests are `site_code_test.odin`. The colors of the classes are the table of the colors of code of the system (`src/library/modus/graphics/code_colors.fm`, `docs/DESIGN.md`, section 4), which the terminal of the system reads too: a type has one color on the site and in the console.
 
 The tool colors the code when it writes the pages: static markup, no script, no request, nothing new in the Content-Security-Policy. Not Shiki: it is a library of Node, and the automation of the repository is commands of the Odin tool, with no script of another language. Odin is read by the tokenizer of the compiler itself (`core:odin/tokenizer`), and Lex is read by the scanner of the language (`src/library/lex/console_language`) and the unit and kind tables of the parser (`src/library/lex/lex_parser`), not by a grammar of regular expressions: a token is what the language sees.
 
@@ -1748,7 +1748,7 @@ The size: the declarations of the page of the types are 963 lines, 53 KB of text
 
 ## The declarations of the sources
 
-A code span in a guide that names a procedure links to its declaration, and a code span that holds an expression is colored. The index of the declarations is `tools/modustool/build/declaration_index.odin`, because each build also writes the link pages of the manual from it; the pages and the links of the site are `tools/modustool/site/site_declarations.odin`, and its host tests are `site_declarations_test.odin`.
+A code span in a guide that names a procedure links to its declaration, and a code span that holds an expression is colored. The index of the declarations is `tools/modustool/commands/build.fm`, because each build also writes the link pages of the manual from it; the pages and the links of the site are `tools/modustool`, and its host tests are `site_declarations_test.odin`.
 
 ### The declaration index
 
@@ -1766,7 +1766,7 @@ The tree of the parser of each file lives in an arena of its own, freed before t
 The code spans of the guides, the glossary, the news entries and the source comments (the descriptions of the modules, the text of each symbol, each cell of a reference table that holds a comment) take one path, after the document references, the rows of the reference tables and the files of the repository. A code span of a heading stays code.
 
 1. A span whose whole text is a name (`blend_coverage_row_in_order`), `name()`, `package.name` or `package.name()` is looked for in the index. A file name with a known extension (`boot.image`, `flake.nix`), a keyword and a built-in type are not names. A span `value.field` whose first part is no package of the index is a field, not a name: it goes to the next step.
-2. The resolution (`declaration_resolve`): the declarations with that name; with `package.`, those of that package (its name or the last part of its folder); with `()`, the procedures. If one of them is in a folder that the text around the span names (the heading of level 2, the heading of level 3, the paragraph: `src/library/modus/graphics`, or a file under it as `src/library/modus/graphics/blend.odin`), that one. Else, when one declaration is left, that one; but a common word (lowercase letters only: `count`, `build`) needs `package.`, `()` or a folder of the text. Else the span stays code, and is counted as ambiguous. A source comment names no folder around its spans.
+2. The resolution (`declaration_resolve`): the declarations with that name; with `package.`, those of that package (its name or the last part of its folder); with `()`, the procedures. If one of them is in a folder that the text around the span names (the heading of level 2, the heading of level 3, the paragraph: `src/library/modus/graphics`, or a file under it as `src/library/modus/graphics/blend.fm`), that one. Else, when one declaration is left, that one; but a common word (lowercase letters only: `count`, `build`) needs `package.`, `()` or a folder of the text. Else the span stays code, and is counted as ambiguous. A source comment names no folder around its spans.
 3. A span that is not a name and that is a fragment of Odin is colored by the tokenizer and the classes of the blocks of code (`site_code_odin`), in a `<code class="code-inline">`. Each name in it that the index resolves by the same rule is a link, with no card: the link is enough inside an expression. A name of fewer than 3 letters is a local of the example (`a`, `d`) and does not link.
 4. Any other span stays code.
 
@@ -1805,7 +1805,7 @@ The command prints the declarations of the index by kind, the files that the par
 
 ## The polish of the browser's parts
 
-The site styles the parts that the browser draws: the scroll bars, the color of a selection. In the design of the system: square, the colors of the palette, both color schemes, and nothing more. The rules are `SITE_POLISH_RULES` in `tools/modustool/site/site_style.odin`, after the colors, so that print and the forced colors win over them.
+The site styles the parts that the browser draws: the scroll bars, the color of a selection. In the design of the system: square, the colors of the palette, both color schemes, and nothing more. The rules are `SITE_POLISH_RULES` in `tools/modustool`, after the colors, so that print and the forced colors win over them.
 
 - Scroll bars: see "The scroll bars". `scrollbar-gutter: stable` on the page.
 - `color-scheme: dark light` on the root; each page already has `<meta name="color-scheme" content="dark light">`.
@@ -1827,7 +1827,7 @@ A host test checks that the style sheet holds each of these rules, has no `outli
 
 ### The scroll bars
 
-The scroll bars of the site are the scroll bar of the system (`DESIGN.md`, "The scroll bar"), written from the same table: `src/library/modus/graphics/scroll_bar.odin` holds the sizes, the stops of each gradient and the colors of the dark and of the light form. The system draws from it; the modus tool writes the variables of the style sheet from it. A change of a number of the table changes both. The rules are `SITE_SCROLL_RULES` and `site_scroll_variables` in `tools/modustool/site/site_style.odin`. They apply to every part that scrolls: the page, the tree, "On this page", the table boxes, the blocks of code, the open menu, the list of the search, the cards of the types and of the declarations, and the row of the carousel of the home.
+The scroll bars of the site are the scroll bar of the system (`DESIGN.md`, "The scroll bar"), written from the same table: `src/library/modus/graphics/scroll_bar.fm` holds the sizes, the stops of each gradient and the colors of the dark and of the light form. The system draws from it; the modus tool writes the variables of the style sheet from it. A change of a number of the table changes both. The rules are `SITE_SCROLL_RULES` and `site_scroll_variables` in `tools/modustool`. They apply to every part that scrolls: the page, the tree, "On this page", the table boxes, the blocks of code, the open menu, the list of the search, the cards of the types and of the declarations, and the row of the carousel of the home.
 
 The form, 17 pixels wide, all rectangular:
 
@@ -1861,7 +1861,7 @@ The home shows one tile for each module of `build/boot.image`: the width from th
 
 ## How the site is published
 
-A GitHub workflow publishes the site. The site is at `https://modus.systems/` (`SITE_ADDRESS` in `tools/modustool/site/site_frame.odin`). `modustool site --address https://<host>/<path>` writes it for another address for one run (see "What other sites read").
+A GitHub workflow publishes the site. The site is at `https://modus.systems/` (`SITE_ADDRESS` in `tools/modustool`). `modustool site --address https://<host>/<path>` writes it for another address for one run (see "What other sites read").
 
 The site workflow (`glossary/project.md`), `.github/workflows/site.yml`, runs at each push to `master` and by hand (`workflow_dispatch`). It holds no logic: each step calls the tool or an action, and each action is pinned by a version tag.
 

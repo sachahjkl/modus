@@ -9,7 +9,7 @@ A new window takes a place in the work area of the desktop where it covers no wi
 
 ## Constraints
 
-- **A window is whole on the screen when it fits** (`new_window_place` of `src/library/internal/compositor/bar/window_place.odin`): in the work area, under or over the bar by its edge.
+- **A window is whole on the screen when it fits** (`new_window_place` of `src/library/internal/compositor/bar/window_place.fm`): in the work area, under or over the bar by its edge.
 - **The loop of the compositor waits for no process** and does no work in proportion to the data at each frame: the choice runs once for each new window, over the windows that show, at most the clients of the compositor.
 - **The places are in pixels of the desktop**, which the scale in force already gives: the outer box of a window is its surface at the scale in force and its frame.
 

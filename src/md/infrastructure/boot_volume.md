@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The boot volume is the disk from which the firmware starts the machine. It holds two files: the boot program (`EFI/BOOT/BOOTX64.EFI`), and the debug image (`DEBUG/OBJECTS.IMG`). The tool writes the volume itself (`tools/modustool/build/volume.odin`), so no third-party program takes part.
+The boot volume is the disk from which the firmware starts the machine. It holds two files: the boot program (`EFI/BOOT/BOOTX64.EFI`), and the debug image (`DEBUG/OBJECTS.IMG`). The tool writes the volume itself (`tools/modustool/commands/boot_volume.fm`), so no third-party program takes part.
 
 ## Constraints
 

@@ -1,0 +1,1430 @@
+// The open of a data disk (src/library/modus/contract/store): which root to use,
+// the check of its metadata and count tree, and the hash index of current objects.
+// The storage service runs it at its start; the modus tool runs the same code on
+// the host, on each image of a disk that a loss of power can leave
+// (tools/modustool, power_loss.odin). Pure code: no kernel operation, no
+// allocation. The blocks come from a Block_Reader that the caller gives.
+//
+// Single mount mode: counts of block names always live in the on-disk Count_Tree
+// backed by a bounded LRU cache (which the storage service marks Reclaimable
+// when idle). If the count tree is missing, incomplete, or has any checksum or
+// format mismatch at mount, offline_repair rebuilds it synchronously before the
+// service accepts calls.
+module storage_mount
+
+import "base:intrinsics"
+import "modus:contract/format_header"
+import format "modus:contract/store"
+import "internal:storage/block_counts"
+import block_tree "internal:storage/storage_object"
+import tree "internal:storage/storage_tree"
+
+BLOCK_SIZE :: format.BLOCK_SIZE // The bytes of one block of the disk.
+SCRATCH_BLOCKS :: format.OBJECT_FANOUT + 2 // The blocks of data of one object node, read in one request.
+
+// The source of the blocks of a disk: the storage service reads them
+// through its block service, the tool from an image in memory.
+Block_Reader :: struct {
+	// read reads the blocks of `numbers` into `into`, one after the other
+	// (len(numbers) * BLOCK_SIZE bytes). false: the device reported an error.
+	read: proc "contextless" (reader: ^Block_Reader, numbers: []u64, into: []u8) -> bool,
+	// check gives the check of the bytes of a block that read gave. nil:
+	// format.check. The modus tool gives the check that it computed for
+	// the same bytes before: its images differ in a few blocks.
+	check: proc "contextless" (reader: ^Block_Reader, number: u64, bytes: []u8) -> u64,
+	// value gives the value of the bytes of a block of data at the block
+	// `index` of its object. nil: storage_object.block_value. The tool
+	// gives the value that it computed before, as for check.
+	value: proc "contextless" (reader: ^Block_Reader, number: u64, index: u64, bytes: ^block_tree.Block) -> format.Block_Value,
+	data: rawptr, // The state of the caller.
+}
+
+// check_of_block gives the check of the bytes of a block: from the reader
+// when it has its own, else the first 8 bytes of their BLAKE3 hash.
+check_of_block :: proc "contextless" (reader: ^Block_Reader, number: u64, bytes: []u8) -> u64 {
+	return reader.check != nil ? reader.check(reader, number, bytes) : format.check(bytes)
+}
+
+// value_of_block gives the value of a block of data at the block `index` of
+// its object: from the reader when it has its own, else computed.
+value_of_block :: proc "contextless" (reader: ^Block_Reader, number: u64, index: u64, bytes: ^block_tree.Block) -> format.Block_Value {
+	return reader.value != nil ? reader.value(reader, number, index, bytes) : block_tree.block_value(bytes, index)
+}
+
+// Reader_Source reads the nodes of the trees through a Block_Reader, for
+// src/library/internal/storage/storage_tree.
+Reader_Source :: struct {
+	using source: tree.Source,
+	reader:       ^Block_Reader, // Where the blocks come from.
+	disk_size:    u64, // The blocks of the disk: a Pointer at or past it is Wrong.
+}
+
+// reader_source makes the source of the nodes of a disk.
+reader_source :: proc "contextless" (reader: ^Block_Reader, disk_size: u64) -> Reader_Source {
+	return {source = {read = reader_source_read}, reader = reader, disk_size = disk_size}
+}
+
+// reader_source_read reads one node and compares it with the check of its
+// Pointer. The blocks 0 and 1 (the roots) and a block past the disk are
+// Wrong: no Pointer names them.
+reader_source_read :: proc "contextless" (source: ^tree.Source, pointer: format.Pointer, into: ^tree.Block) -> tree.Read {
+	from := (^Reader_Source)(source)
+	if pointer.block < 2 || pointer.block >= from.disk_size {
+		return .Wrong
+	}
+	numbers := [1]u64{pointer.block}
+	if !from.reader.read(from.reader, numbers[:], into[:]) {
+		return .Device
+	}
+	return check_of_block(from.reader, pointer.block, into[:]) == pointer.check ? .Good : .Wrong
+}
+
+// Object_Source reads the block trees of objects through a Block_Reader,
+// for src/library/internal/storage/storage_object: the modus tool reads the objects of an image
+// with it.
+Object_Source :: struct {
+	using source: block_tree.Source,
+	reader:       ^Block_Reader, // Where the blocks come from.
+	disk_size:    u64, // The blocks of the disk.
+}
+
+// object_source makes the source of the block trees of a disk.
+object_source :: proc "contextless" (reader: ^Block_Reader, disk_size: u64) -> Object_Source {
+	return {source = {read_node = object_source_read_node, read_block = object_source_read_block, value = object_source_value}, reader = reader, disk_size = disk_size}
+}
+
+// object_source_value is the `value` of an object source.
+object_source_value :: proc "contextless" (source: ^block_tree.Source, number: u64, index: u64, bytes: ^block_tree.Block) -> format.Block_Value {
+	return value_of_block((^Object_Source)(source).reader, number, index, bytes)
+}
+
+// object_source_read_node reads one object node and compares it with the
+// check of its Pointer.
+object_source_read_node :: proc "contextless" (source: ^block_tree.Source, pointer: format.Pointer, into: ^block_tree.Block) -> block_tree.Read {
+	from := (^Object_Source)(source)
+	if pointer.block < 2 || pointer.block >= from.disk_size {
+		return .Wrong
+	}
+	numbers := [1]u64{pointer.block}
+	if !from.reader.read(from.reader, numbers[:], into[:]) {
+		return .Device
+	}
+	return check_of_block(from.reader, pointer.block, into[:]) == pointer.check ? .Good : .Wrong
+}
+
+// object_source_read_block reads one block of data with no check: its
+// check is its value, which the caller compares.
+object_source_read_block :: proc "contextless" (source: ^block_tree.Source, number: u64, into: ^block_tree.Block) -> block_tree.Read {
+	from := (^Object_Source)(source)
+	if number < 2 || number >= from.disk_size {
+		return .Wrong
+	}
+	numbers := [1]u64{number}
+	return from.reader.read(from.reader, numbers[:], into[:]) ? .Good : .Device
+}
+
+// The counts of one store, as its store block keeps them and as the walk
+// finds them.
+Store_Counts :: struct {
+	objects:        u64, // `format.Store_Block.objects`.
+	trees:          u64, // `format.Store_Block.trees`.
+	current_blocks: u64, // `format.Store_Block.current_blocks`.
+	node_blocks:    u64, // `format.Store_Block.node_blocks`.
+	removing:       u64, // `format.Store_Block.removing`.
+}
+
+// store_counts_of gives the counts that a store block keeps.
+store_counts_of :: proc "contextless" (block: ^format.Store_Block) -> Store_Counts {
+	return {objects = block.objects, trees = block.trees, current_blocks = block.current_blocks, node_blocks = block.node_blocks, removing = block.removing}
+}
+
+// The head of a store block: its fields with no padding. The open and the
+// service keep one for each store; a whole block of 4096 bytes for each of
+// the thousands of stores of the table would cost 64 MiB.
+Store_Head :: struct {
+	tree:           format.Pointer,
+	removals:       format.Pointer,
+	next_removal:   u64,
+	objects:        u64,
+	trees:          u64,
+	current_blocks: u64,
+	node_blocks:    u64,
+	removing:       u64,
+	flags:          format.Store_Flags,
+}
+
+// store_head_of gives the head of a store block. Unknown flag bits default to
+// empty here; callers that read untrusted disk blocks validate block.flags
+// through format.store_flags_of_word first.
+store_head_of :: proc "contextless" (block: ^format.Store_Block) -> Store_Head {
+	flags, _ := format.store_flags_of_word(block.flags)
+	return {tree = block.tree, removals = block.removals, next_removal = block.next_removal, objects = block.objects, trees = block.trees, current_blocks = block.current_blocks, node_blocks = block.node_blocks, removing = block.removing, flags = flags}
+}
+
+// store_block_of gives the store block of a head, with zero bytes in its
+// reserved fields and its padding.
+store_block_of :: proc "contextless" (head: Store_Head) -> (block: format.Store_Block) {
+	block.tree, block.removals, block.next_removal = head.tree, head.removals, head.next_removal
+	block.objects, block.trees, block.current_blocks = head.objects, head.trees, head.current_blocks
+	block.node_blocks, block.removing = head.node_blocks, head.removing
+	block.flags = transmute(u64)head.flags
+	return block
+}
+
+// The owner of a page of the store table: no store, and no free block.
+STORE_TABLE_OWNER :: format.STORE_TABLE_OWNER
+COUNT_TREE_OWNER :: format.COUNT_TREE_OWNER
+
+// The pages of the count tree that one commit writes at most: a commit
+// whose counts change more leaves is refused, as each other capacity of a
+// commit.
+COUNT_STAGING_PAGES :: 1024
+
+// The least pages of a count tree cache: one page per level plus slack.
+COUNT_CACHE_PAGES_LEAST :: u64(format.COUNT_LEVEL_LIMIT + 2)
+
+// Default cache pages for host tools and tests.
+COUNT_CACHE_PAGES_DEFAULT :: u64(64)
+
+// Maximum LRU cache pages requested by the storage service (~16 MiB,
+// backed by Reclaimable memory when idle), halved while budget refuses.
+COUNT_CACHE_PAGES_MOST :: u64(4096)
+
+// The wrong blocks and the blocks with damage under them that the service
+// keeps: two sets of 16 places for each page of the cache, at least 256,
+// each one full at half its places. Past a full set the service stops its
+// changes, as the damage is not known whole.
+DAMAGE_SLOTS_OF_A_PAGE :: 16
+DAMAGE_SLOTS_LEAST :: 256
+
+// The nodes of the trees of the stores that the open reads, each once: a
+// node named two times is a fault of the engine, and a disk whose trees
+// name one node again and again does not make the open read it again and
+// again. Past half of the set, the open stops at one read for each block of
+// the disk in all.
+VISITED_SLOTS_OF_A_PAGE :: 128
+
+// REFERENCE_LIMIT is the most names of one block that a count holds: the
+// open and a commit refuse a count past it.
+REFERENCE_LIMIT :: u64(max(u32))
+
+// What the open knows of a disk. The storage service keeps it while it
+// runs; the tool makes one for each image.
+//
+// All per-block counts live in the on-disk Count_Tree read through a
+// bounded LRU cache (`counts.frames` / `counts.slots`). In the storage
+// service the primary cache lives in a dedicated Uncommitted memory object
+// marked Reclaimable while idle, with a tiny always-committed fallback
+// cache inside `state_memory` so extreme memory pressure never stops I/O.
+State :: struct {
+	root:               format.Root, // The root that the open uses.
+	root_place:         u64, // 0 or 1: the place of the root on the disk.
+	disk_size:          u64, // The blocks of the disk that the service uses: at most capacity.
+	capacity:           u64, // The blocks that the disk capacity holds (state_bind).
+	bound_memory:       []u8, // Caller's primary state allocation (for clean free in host tools).
+	// The pages of the store table, as the open read them; the service
+	// keeps them up to date, and changes the counts of the cells.
+	store_pages:        [format.STORE_PAGE_CAPACITY]format.Store_Table_Page,
+	// A page with a wrong check: the open and the service serve no store of
+	// it, and make no new store in it.
+	store_page_damaged: [format.STORE_PAGE_CAPACITY]bool,
+	// The head of each store.
+	store_heads:        [format.STORE_CAPACITY]Store_Head,
+	store_versions:     [format.STORE_CAPACITY]u64, // The versions of the objects of each store.
+	store_shared:       [format.STORE_CAPACITY]u64, // The blocks of each store with a reference count of 2 or more.
+	store_recount:      [format.STORE_CAPACITY]u64, // Distinct blocks of each store (updated by offline repair or store cell).
+	// The walk found a fault of the engine in the store: its counts are not
+	// trusted, and the service makes no change in it.
+	store_faulty:       [format.STORE_CAPACITY]bool,
+	store_damaged:      [format.STORE_CAPACITY]bool, // Its store block or a node of one of its trees is wrong.
+	store_damaged_objects: [format.STORE_CAPACITY]u64, // Objects with a wrong object node or a wrong block of data.
+	scratch:            [SCRATCH_BLOCKS * BLOCK_SIZE]u8, // The blocks of one read.
+	// One object node for each level of the block tree that a walk is in.
+	object_nodes:       [format.OBJECT_LEVEL_LIMIT]format.Object_Node,
+	// One walk for each level of trees inside trees.
+	walks:              [format.NESTING_LIMIT + 1]tree.Walk,
+	store_walk:         Store_Walk,
+	// The roots of the current objects by their hash (hash_index.odin).
+	hash_index:         Hash_Index,
+	// The count tree that the root names, read through a cache, and the
+	// pages of the commit in progress.
+	count_source:       block_counts.Source,
+	counts:             block_counts.Counts,
+	count_commit:       block_counts.Commit,
+	count_staging:      []block_counts.Frame,
+	count_staged_slots: []i32,
+	// Primary (Reclaimable) cache slices and always-committed fallback cache.
+	primary_frames:     []block_counts.Frame,
+	primary_slots:      []i32,
+	fallback_frames:    []block_counts.Frame,
+	fallback_slots:     []i32,
+	using_fallback:     bool,
+	// Wrong blocks and blocks with damage under them, in two open-addressed sets.
+	wrong_set:          []u64,
+	damaged_set:        []u64,
+	wrong_set_count:    int,
+	damaged_set_count:  int,
+	damage_set_full:    bool,
+	// Nodes read during mount walk so cycles or duplicate tree pointers stop immediately.
+	visited:            []u64,
+	visited_count:      u64,
+	node_reads:         u64,
+}
+
+// What the open of a disk found: the counts, the damage, which root it
+// used, and whether offline repair of the count tree is required.
+Mount :: struct {
+	generation:              u64, // The generation of the root that the open uses.
+	stores:                  u64, // The stores of the root.
+	objects:                 u64, // The objects of all the stores.
+	trees:                   u64, // The trees inside the trees of the stores.
+	removing:                u64, // The trees in the removal queues.
+	checked:                 u64, // Blocks read and compared with their check.
+	wrong:                   u64, // Blocks with a wrong check, or that break a rule of the format.
+	damaged_objects:         u64, // Objects with a wrong object node or a wrong block of data.
+	damaged_stores:          u64, // Stores whose store block or a node of a tree is wrong.
+	needs_format:            bool, // No commit followed the first root: the disk holds no object, the caller formats it.
+	first_cut:               bool, // The disk had only a first root with a wrong check: a format that a stop cut.
+	older:                   bool, // The newest root named a wrong block and the root before it names none: the root before it is used.
+	cut:                     u64, // Not 0: the generation that a root with a wrong check gives; the open does not use it.
+	failed:                  bool, // No root is usable, or the device reported an error.
+	other_format_version:    bool, // A root place holds the magic of the root with another version, and no root of this version: the disk is refused whole.
+	found_format_version:    u32, // With other_format_version: the version that the root place states.
+	versions:                u64, // The versions of all the objects.
+	damaged_versions:        u64, // Versions with a wrong object node or a wrong block of data, or in a wrong leaf.
+	shared:                  u64, // Blocks with a reference count of 2 or more (populated by offline repair).
+	named_twice:             u64, // Blocks of one name that the root names two times.
+	named_by_two_stores:     u64, // Blocks named from two stores.
+	stores_with_wrong_count: u64, // Stores whose on-disk count differed during repair.
+	reference_overflow:      u64, // Blocks with more names than a count holds.
+	stores_recounted:        u64, // Stores recounted during offline repair.
+	damaged_store_pages:     u64, // Pages of the store table with a wrong check: their stores are not served.
+	count_tree_damaged:      bool, // The count tree of the root has a checksum or format mismatch.
+	count_tree_needs_repair: bool, // The count tree is missing, incomplete, or damaged: run offline_repair before serving.
+	no_memory:               bool, // The budget did not pay for the mount state.
+	repeated_hashes:         u64, // Roots of current objects sharing hash prefix + size in the same store.
+}
+
+// The places of the tables of a State in the memory that state_bind /
+// state_bind_split take.
+State_Layout :: struct {
+	hash_records:    u64, // Offset in state_memory of hash index records.
+	hash_slots:      u64, // Offset in state_memory of hash index slots.
+	hash_capacity:   u64, // Records and slots of the hash index: power of two.
+	staging_frames:  u64, // Offset in state_memory of commit staging frames.
+	staging_slots:   u64, // Offset in state_memory of commit staging slot table.
+	staging_slot_count: u64, // Power of two >= 2 * COUNT_STAGING_PAGES.
+	fallback_frames: u64, // Offset in state_memory of always-committed fallback frames.
+	fallback_slots:  u64, // Offset in state_memory of always-committed fallback slots.
+	fallback_slot_count: u64,
+	damage_sets:     u64, // Offset in state_memory of wrong_set, damaged_set, visited.
+	visited_slots:   u64, // Power of two.
+	damage_slots:    u64, // Power of two.
+	state_bytes:     u64, // Total bytes of always-committed state_memory (8-byte aligned).
+	// Separate Reclaimable cache layout (relative to cache_memory base 0):
+	cache_pages:     u64, // Frames of the primary LRU cache.
+	cache_slots:     u64, // Offset in cache_memory of the primary cache slot index.
+	cache_slot_count: u64, // Power of two >= 2 * cache_pages.
+	cache_bytes:     u64, // Total bytes of cache_memory (8-byte aligned).
+	bytes:           u64, // state_bytes + cache_bytes for callers using a single buffer.
+}
+
+@(private)
+power_of_two_at_least :: proc "contextless" (count: u64) -> u64 {
+	size := u64(2)
+	for size < count {
+		size *= 2
+	}
+	return size
+}
+
+// state_layout computes the memory layout for a disk of `blocks` blocks, a
+// hash index of `hash_roots` roots, and a Count_Tree LRU cache of
+// `cache_pages` frames.
+state_layout :: proc "contextless" (blocks: u64, hash_roots: u64, cache_pages: u64 = COUNT_CACHE_PAGES_DEFAULT) -> (layout: State_Layout, ok: bool) {
+	if !format.disk_blocks_valid(blocks) {
+		return {}, false
+	}
+	if cache_pages < COUNT_CACHE_PAGES_LEAST || cache_pages > u64(1) << 30 {
+		return {}, false
+	}
+	if hash_roots == 0 || hash_roots > u64(1) << 40 {
+		return {}, false
+	}
+	#assert(format.DISK_BLOCKS_MAX < u64(1) << 52)
+	layout.hash_capacity = power_of_two_at_least(2 * hash_roots)
+
+	cursor: u64
+	layout.hash_records = cursor
+	cursor += layout.hash_capacity * size_of(Root_Record)
+	layout.hash_slots = cursor
+	cursor += layout.hash_capacity * size_of(u64)
+
+	layout.staging_frames = cursor
+	cursor += COUNT_STAGING_PAGES * size_of(block_counts.Frame)
+	layout.staging_slot_count = power_of_two_at_least(2 * COUNT_STAGING_PAGES)
+	layout.staging_slots = cursor
+	cursor += layout.staging_slot_count * size_of(i32)
+	cursor = (cursor + 7) &~ u64(7)
+
+	layout.fallback_frames = cursor
+	cursor += COUNT_CACHE_PAGES_LEAST * size_of(block_counts.Frame)
+	layout.fallback_slot_count = power_of_two_at_least(2 * COUNT_CACHE_PAGES_LEAST)
+	layout.fallback_slots = cursor
+	cursor += layout.fallback_slot_count * size_of(i32)
+	cursor = (cursor + 7) &~ u64(7)
+
+	layout.damage_sets = cursor
+	layout.visited_slots = power_of_two_at_least(VISITED_SLOTS_OF_A_PAGE * cache_pages)
+	layout.damage_slots = power_of_two_at_least(max(DAMAGE_SLOTS_OF_A_PAGE * cache_pages, DAMAGE_SLOTS_LEAST))
+	cursor += (2 * layout.damage_slots + layout.visited_slots) * size_of(u64)
+	layout.state_bytes = (cursor + 7) &~ u64(7)
+
+	// Reclaimable primary LRU cache layout.
+	layout.cache_pages = cache_pages
+	cache_cursor := cache_pages * size_of(block_counts.Frame)
+	layout.cache_slot_count = power_of_two_at_least(2 * cache_pages)
+	layout.cache_slots = cache_cursor
+	cache_cursor += layout.cache_slot_count * size_of(i32)
+	layout.cache_bytes = (cache_cursor + 7) &~ u64(7)
+
+	layout.bytes = layout.state_bytes + layout.cache_bytes
+	return layout, true
+}
+
+// state_bind_split binds a State to separate always-committed `state_memory`
+// and Reclaimable `cache_memory` buffers.
+state_bind_split :: proc "contextless" (state: ^State, state_memory: []u8, cache_memory: []u8, blocks: u64, hash_roots: u64, cache_pages: u64 = COUNT_CACHE_PAGES_DEFAULT) -> bool {
+	layout, ok := state_layout(blocks, hash_roots, cache_pages)
+	if !ok || u64(len(state_memory)) < layout.state_bytes || u64(len(cache_memory)) < layout.cache_bytes {
+		return false
+	}
+	if uintptr(raw_data(state_memory)) & 7 != 0 || uintptr(raw_data(cache_memory)) & 7 != 0 {
+		return false
+	}
+	sbase := raw_data(state_memory)
+	cbase := raw_data(cache_memory)
+
+	state.bound_memory = state_memory
+	state.hash_index.records = ([^]Root_Record)(&sbase[layout.hash_records])[:layout.hash_capacity]
+	state.hash_index.slots = ([^]u64)(&sbase[layout.hash_slots])[:layout.hash_capacity]
+	state.hash_index.slot_bits = 0
+	for u64(1) << state.hash_index.slot_bits < layout.hash_capacity {
+		state.hash_index.slot_bits += 1
+	}
+
+	state.count_staging = ([^]block_counts.Frame)(&sbase[layout.staging_frames])[:COUNT_STAGING_PAGES]
+	state.count_staged_slots = ([^]i32)(&sbase[layout.staging_slots])[:layout.staging_slot_count]
+
+	state.fallback_frames = ([^]block_counts.Frame)(&sbase[layout.fallback_frames])[:COUNT_CACHE_PAGES_LEAST]
+	state.fallback_slots = ([^]i32)(&sbase[layout.fallback_slots])[:layout.fallback_slot_count]
+
+	damage := layout.damage_slots
+	state.wrong_set = ([^]u64)(&sbase[layout.damage_sets])[:damage]
+	state.damaged_set = ([^]u64)(&sbase[layout.damage_sets])[damage:2 * damage]
+	state.visited = ([^]u64)(&sbase[layout.damage_sets])[2 * damage:2 * damage + layout.visited_slots]
+
+	state.primary_frames = ([^]block_counts.Frame)(cbase)[:layout.cache_pages]
+	state.primary_slots = ([^]i32)(&cbase[layout.cache_slots])[:layout.cache_slot_count]
+	state.counts.frames = state.primary_frames
+	state.counts.slots = state.primary_slots
+	state.using_fallback = false
+
+	state.capacity = blocks
+	state_tables_clear(state)
+	return true
+}
+
+// state_bind binds a State to a single contiguous buffer of at least
+// layout.bytes (convenience wrapper for host tools and tests).
+state_bind :: proc "contextless" (state: ^State, memory: []u8, blocks: u64, hash_roots: u64, cache_pages: u64 = COUNT_CACHE_PAGES_DEFAULT) -> bool {
+	layout, ok := state_layout(blocks, hash_roots, cache_pages)
+	if !ok || u64(len(memory)) < layout.bytes {
+		return false
+	}
+	return state_bind_split(state, memory[:layout.state_bytes], memory[layout.state_bytes:layout.bytes], blocks, hash_roots, cache_pages)
+}
+
+// state_use_fallback_cache switches the active count tree cache to the small
+// always-committed fallback buffer inside state_memory when the Reclaimable
+// primary cache could not be re-committed under memory pressure.
+state_use_fallback_cache :: proc "contextless" (state: ^State) {
+	if !state.using_fallback {
+		block_counts.counts_rebind_cache(&state.counts, state.fallback_frames, state.fallback_slots)
+		state.using_fallback = true
+	}
+}
+
+// state_use_primary_cache restores the large Reclaimable LRU cache after it
+// has been pinned or re-committed.
+state_use_primary_cache :: proc "contextless" (state: ^State, clear_entries: bool) {
+	if state.using_fallback {
+		block_counts.counts_rebind_cache(&state.counts, state.primary_frames, state.primary_slots)
+		state.using_fallback = false
+	} else if clear_entries {
+		block_counts.cache_clear(&state.counts)
+	}
+}
+
+// state_tables_clear sets the damage sets, visited set, and hash index to zero.
+state_tables_clear :: proc "contextless" (state: ^State) {
+	zero_words :: proc "contextless" (words: []u64) {
+		if len(words) > 0 {
+			intrinsics.mem_zero(raw_data(words), len(words) * size_of(u64))
+		}
+	}
+	zero_words(state.wrong_set)
+	zero_words(state.damaged_set)
+	zero_words(state.visited)
+	state.visited_count = 0
+	state.node_reads = 0
+	state.damage_set_full = false
+	state.wrong_set_count, state.damaged_set_count = 0, 0
+	hash_index_reset(state)
+}
+
+// store_cell gives the cell of the store of a number in the pages of the open.
+store_cell :: #force_inline proc "contextless" (state: ^State, number: int) -> ^format.Store_Entry {
+	page, cell := format.store_place(number)
+	return &state.store_pages[page].cells[cell]
+}
+
+// store_numbers gives the count of the numbers of stores that the pages of
+// the root hold: each cell of each page, free or not.
+store_numbers :: #force_inline proc "contextless" (state: ^State) -> int {
+	return int(min(state.root.store_page_count, format.STORE_PAGE_CAPACITY)) * format.STORES_OF_A_PAGE
+}
+
+// wrong_block says if a block was read and found wrong.
+wrong_block :: proc "contextless" (state: ^State, number: u64) -> bool {
+	return block_set_has(state.wrong_set, number)
+}
+
+// wrong_block_set records that a block is wrong.
+wrong_block_set :: proc "contextless" (state: ^State, number: u64) {
+	block_set_add(state, state.wrong_set, &state.wrong_set_count, number)
+}
+
+// damaged_under says if the block tree under a block has a wrong block.
+damaged_under :: proc "contextless" (state: ^State, number: u64) -> bool {
+	return block_set_has(state.damaged_set, number)
+}
+
+// damaged_under_set records that the block tree under a block has a wrong block.
+damaged_under_set :: proc "contextless" (state: ^State, number: u64) {
+	block_set_add(state, state.damaged_set, &state.damaged_set_count, number)
+}
+
+// used says if a block is in use: roots 0 and 1, or any block with a nonzero
+// reference count in the count tree.
+used :: proc "contextless" (state: ^State, number: u64) -> bool {
+	return number < 2 || block_count(state, number) != 0
+}
+
+// block_count gives the count of names of a block as the last commit left it.
+// A page that cannot be read gives 0 and records the failure in
+// state.counts.failure.
+block_count :: proc "contextless" (state: ^State, number: u64) -> u32 {
+	count, _, _ := block_counts.count_get(&state.counts, number)
+	return count
+}
+
+// block_owner gives the owner of a block as the last commit left it.
+block_owner :: proc "contextless" (state: ^State, number: u64) -> u16 {
+	_, owner, _ := block_counts.count_get(&state.counts, number)
+	return owner
+}
+
+// blocks_in_use gives the blocks in use: the two places of the root, plus
+// each block whose count in the count tree is not 0.
+blocks_in_use :: proc "contextless" (state: ^State) -> u64 {
+	free, outcome := block_counts.free_blocks(&state.counts)
+	if outcome != .Good {
+		return 2
+	}
+	blocks := state.counts.disk_blocks
+	return blocks > free ? blocks - free : 2
+}
+
+// node_visited records a node that mount reads, and says if it read it before.
+// A set past half full records no more.
+node_visited :: proc "contextless" (state: ^State, number: u64) -> bool {
+	if block_set_has(state.visited, number) {
+		return true
+	}
+	if 2 * (state.visited_count + 1) <= u64(len(state.visited)) {
+		mask := u64(len(state.visited) - 1)
+		at := (number * 0x9E37_79B9_7F4A_7C15 >> 20) & mask
+		for state.visited[at] != 0 {
+			at = (at + 1) & mask
+		}
+		state.visited[at] = number
+		state.visited_count += 1
+	}
+	return false
+}
+
+// Open-addressed block set (0 is empty; block 0 is a root block).
+@(private)
+block_set_has :: proc "contextless" (set: []u64, number: u64) -> bool {
+	if len(set) == 0 || number == 0 {
+		return false
+	}
+	mask := u64(len(set) - 1)
+	at := (number * 0x9E37_79B9_7F4A_7C15 >> 20) & mask
+	for _ in 0 ..< len(set) {
+		if set[at] == number {
+			return true
+		}
+		if set[at] == 0 {
+			return false
+		}
+		at = (at + 1) & mask
+	}
+	return false
+}
+
+@(private)
+block_set_add :: proc "contextless" (state: ^State, set: []u64, filled: ^int, number: u64) {
+	if len(set) == 0 || number == 0 || block_set_has(set, number) {
+		return
+	}
+	mask := u64(len(set) - 1)
+	at := (number * 0x9E37_79B9_7F4A_7C15 >> 20) & mask
+	if 2 * (filled^ + 1) > len(set) {
+		state.damage_set_full = true
+		return
+	}
+	filled^ += 1
+	for set[at] != 0 {
+		at = (at + 1) & mask
+	}
+	set[at] = number
+}
+
+// What a read of blocks gave.
+Read :: enum {
+	Good, // Each block has its check.
+	Wrong, // A block does not have the check of its Pointer, or a Pointer names no block of the disk.
+	Device, // The device reported an error.
+}
+
+// read_checked reads blocks into the scratch of the state, from `first_slot`
+// on, and compares each one with the check of its Pointer.
+read_checked :: proc "contextless" (state: ^State, reader: ^Block_Reader, pointers: []format.Pointer, first_slot: int) -> (wrong: u64, result: Read) {
+	numbers: [SCRATCH_BLOCKS]u64
+	if first_slot + len(pointers) > SCRATCH_BLOCKS {
+		return u64(len(pointers)), .Wrong
+	}
+	for pointer, index in pointers {
+		if pointer.block < 2 || pointer.block >= state.disk_size {
+			return u64(len(pointers)), .Wrong
+		}
+		numbers[index] = pointer.block
+	}
+	into := state.scratch[first_slot * BLOCK_SIZE:][:len(pointers) * BLOCK_SIZE]
+	if !reader.read(reader, numbers[:len(pointers)], into) {
+		return 0, .Device
+	}
+	for pointer, index in pointers {
+		if check_of_block(reader, pointer.block, into[index * BLOCK_SIZE:][:BLOCK_SIZE]) != pointer.check {
+			wrong += 1
+		}
+	}
+	return wrong, wrong == 0 ? .Good : .Wrong
+}
+
+// scratch_block gives one block of the scratch.
+scratch_block :: proc "contextless" (state: ^State, index: int) -> []u8 {
+	return state.scratch[index * BLOCK_SIZE:][:BLOCK_SIZE]
+}
+
+// single reads and checks one metadata block into scratch block 0.
+single :: proc "contextless" (state: ^State, reader: ^Block_Reader, pointer: format.Pointer, result: ^Mount) -> Read {
+	wrong, outcome := read_checked(state, reader, {pointer}, 0)
+	result.checked += 1
+	if outcome == .Wrong {
+		result.wrong += wrong
+		wrong_block_set(state, pointer.block)
+	}
+	return outcome
+}
+
+// The walk of one store during mount.
+Store_Walk :: struct {
+	state:             ^State,
+	reader:            ^Block_Reader,
+	source:            Reader_Source,
+	result:            ^Mount,
+	store_index:       int,
+	candidate_gen:     u64, // Generation of the candidate root being mounted.
+	store_gen:         u64, // Store_Block.store_generation of the store being walked.
+	nesting:           int,
+	in_removals:       bool,
+	encrypted:         bool,
+	device:            bool,
+	broken:            bool,
+}
+
+// verify_object_state checks the block tree of one object state (used at mount
+// only for entries written by the newest commit generation so torn or dropped
+// last-commit writes trigger fallback to the previous valid root in O(commit)
+// without walking the entire disk).
+@(private)
+verify_object_state :: proc "contextless" (state: ^State, reader: ^Block_Reader, root: format.Pointer, size: u64, result: ^Mount, encrypted: bool) -> Read {
+	if root.block == 0 {
+		return .Good
+	}
+	if size > format.OBJECT_SIZE_LIMIT {
+		result.wrong += 1
+		wrong_block_set(state, root.block)
+		damaged_under_set(state, root.block)
+		return .Wrong
+	}
+	return verify_object_child(state, reader, {block = root.block, check = root.check}, format.object_levels(size), 0, size, false, result, encrypted)
+}
+
+@(private)
+verify_object_child :: proc "contextless" (state: ^State, reader: ^Block_Reader, child: format.Object_Child, level: int, base: u64, size: u64, value_known: bool, result: ^Mount, encrypted: bool) -> Read {
+	if child.block < 2 || child.block >= state.disk_size {
+		result.wrong += 1
+		return .Wrong
+	}
+	if wrong_block(state, child.block) || damaged_under(state, child.block) {
+		return .Wrong
+	}
+	numbers := [1]u64{child.block}
+	if level == 0 {
+		bytes := (^block_tree.Block)(raw_data(scratch_block(state, 0)))
+		if !reader.read(reader, numbers[:], bytes[:]) {
+			return .Device
+		}
+		result.checked += 1
+		if encrypted {
+			if check_of_block(reader, child.block, bytes[:]) != child.check {
+				result.wrong += 1
+				wrong_block_set(state, child.block)
+				damaged_under_set(state, child.block)
+				return .Wrong
+			}
+			return .Good
+		}
+		val := value_of_block(reader, child.block, base, bytes)
+		if format.value_check(val) != child.check || (value_known && val != child.value) || block_tree.is_zero(bytes[:]) {
+			result.wrong += 1
+			wrong_block_set(state, child.block)
+			damaged_under_set(state, child.block)
+			return .Wrong
+		}
+		return .Good
+	}
+	node := &state.object_nodes[level - 1]
+	if !reader.read(reader, numbers[:], ([^]u8)(node)[:BLOCK_SIZE]) {
+		return .Device
+	}
+	result.checked += 1
+	if check_of_block(reader, child.block, ([^]u8)(node)[:BLOCK_SIZE]) != child.check || !block_tree.node_valid(node, level, base, size, encrypted) {
+		result.wrong += 1
+		wrong_block_set(state, child.block)
+		damaged_under_set(state, child.block)
+		return .Wrong
+	}
+	span := format.object_span(level - 1)
+	damaged := false
+	if level == 1 {
+		unread_numbers: [format.OBJECT_FANOUT]u64
+		unread_places: [format.OBJECT_FANOUT]int
+		unread_count := 0
+		for &item, place in node.children {
+			if item.block == 0 {
+				continue
+			}
+			if item.block < 2 || item.block >= state.disk_size {
+				result.wrong += 1
+				damaged = true
+				continue
+			}
+			unread_numbers[unread_count] = item.block
+			unread_places[unread_count] = place
+			unread_count += 1
+		}
+		if unread_count != 0 {
+			if !reader.read(reader, unread_numbers[:unread_count], state.scratch[:unread_count * BLOCK_SIZE]) {
+				return .Device
+			}
+			result.checked += u64(unread_count)
+			for i in 0 ..< unread_count {
+				item := &node.children[unread_places[i]]
+				bytes := (^block_tree.Block)(raw_data(scratch_block(state, i)))
+				bad := encrypted ? (check_of_block(reader, item.block, bytes[:]) != item.check) : (value_of_block(reader, item.block, base + u64(unread_places[i]), bytes) != item.value || block_tree.is_zero(bytes[:]))
+				if bad {
+					result.wrong += 1
+					wrong_block_set(state, item.block)
+					damaged_under_set(state, item.block)
+					damaged = true
+				}
+			}
+		}
+	} else {
+		for place in 0 ..< format.OBJECT_FANOUT {
+			item := node.children[place]
+			if item.block == 0 {
+				continue
+			}
+			child_outcome := verify_object_child(state, reader, item, level - 1, base + u64(place) * span, size, true, result, encrypted)
+			if child_outcome == .Device {
+				return .Device
+			}
+			if child_outcome == .Wrong {
+				damaged = true
+			}
+		}
+	}
+	if damaged {
+		damaged_under_set(state, child.block)
+		return .Wrong
+	}
+	return .Good
+}
+
+// walk reads the store table pages, store blocks, B+ tree nodes, version
+// indexes/leaves, and verifies the Count_Tree of a candidate root.
+walk :: proc "contextless" (state: ^State, reader: ^Block_Reader, candidate: ^format.Root, result: ^Mount) -> bool {
+	state_tables_clear(state)
+	result.count_tree_damaged = false
+	result.count_tree_needs_repair = false
+	if !count_tree_bind(state, reader, candidate) {
+		return false
+	}
+	state.store_pages = {}
+	state.store_page_damaged = {}
+	state.store_versions = {}
+	state.store_shared = {}
+	state.store_recount = {}
+	state.store_faulty = {}
+	state.store_damaged = {}
+	state.store_damaged_objects = {}
+	state.store_heads = {}
+	result.stores, result.objects, result.trees, result.removing = 0, 0, 0, 0
+	result.checked, result.wrong = 0, 0
+	result.damaged_objects, result.damaged_stores, result.named_twice, result.stores_with_wrong_count = 0, 0, 0, 0
+	result.versions, result.damaged_versions, result.shared, result.named_by_two_stores = 0, 0, 0, 0
+	result.reference_overflow, result.stores_recounted, result.repeated_hashes = 0, 0, 0
+	result.damaged_store_pages = 0
+
+	pages := int(min(candidate.store_page_count, format.STORE_PAGE_CAPACITY))
+	for page in 0 ..< pages {
+		if !store_page_read(state, reader, candidate.store_pages[page], page, result) {
+			return false
+		}
+	}
+	for page in 0 ..< pages {
+		if state.store_page_damaged[page] {
+			continue
+		}
+		for &store, cell in state.store_pages[page].cells {
+			if store.name[0] == 0 {
+				continue
+			}
+			result.stores += 1
+			ok := walk_store(state, reader, &store, page * format.STORES_OF_A_PAGE + cell, candidate.generation, result)
+			state.store_walk = {}
+			if !ok {
+				return false
+			}
+		}
+	}
+	return verify_count_tree(state, candidate, result)
+}
+
+// count_tree_complete says if the count tree of a root claims to hold every
+// block count of its disk.
+count_tree_complete :: proc "contextless" (root: ^format.Root) -> bool {
+	if root.counts_complete != 1 {
+		return false
+	}
+	return root.counts.block != 0 || root.store_page_count == 0
+}
+
+// count_source_read reads one block of the count tree through the reader.
+count_source_read :: proc "contextless" (source: ^block_counts.Source, number: u64, into: ^block_counts.Block) -> bool {
+	reader := (^Block_Reader)(source.data)
+	numbers := [1]u64{number}
+	return reader.read(reader, numbers[:], into[:])
+}
+
+// count_tree_bind attaches the count tree reader of a root to the state.
+count_tree_bind :: proc "contextless" (state: ^State, reader: ^Block_Reader, candidate: ^format.Root) -> bool {
+	state.count_source = {read = count_source_read, data = reader}
+	blocks := min(candidate.disk_blocks, state.disk_size)
+	if !format.disk_blocks_valid(blocks) {
+		blocks = state.disk_size
+	}
+	frames := state.using_fallback ? state.fallback_frames : state.primary_frames
+	slots := state.using_fallback ? state.fallback_slots : state.primary_slots
+	return block_counts.counts_bind(&state.counts, &state.count_source, candidate.counts, blocks, frames, slots)
+}
+
+// verify_count_tree verifies every allocated page of the on-disk count tree at
+// mount time (checksum, format header, and free-block sum invariants). A
+// missing, incomplete, or mismatched count tree flags count_tree_needs_repair
+// so offline repair rebuilds it synchronously before serving calls.
+verify_count_tree :: proc "contextless" (state: ^State, candidate: ^format.Root, result: ^Mount) -> bool {
+	if !count_tree_complete(candidate) {
+		result.count_tree_needs_repair = true
+		return true
+	}
+	if candidate.counts.block == 0 {
+		return true
+	}
+	_, outcome := verify_count_page(state, state.counts.levels, 0, result)
+	switch outcome {
+	case .Good:
+		return true
+	case .Device:
+		return false
+	case .Wrong:
+		result.count_tree_damaged = true
+		result.count_tree_needs_repair = true
+		block_counts.counts_failure_clear(&state.counts)
+		return true
+	}
+	return true
+}
+
+@(private)
+verify_count_page :: proc "contextless" (state: ^State, level: int, first: u64, result: ^Mount) -> (free: u64, outcome: block_counts.Read) {
+	frame, read_outcome := block_counts.page_get(&state.counts, level, first)
+	if read_outcome != .Good {
+		return 0, read_outcome
+	}
+	if frame == nil {
+		return format.count_free_blocks(level, first, state.counts.disk_blocks), .Good
+	}
+	result.checked += 1
+	if level == 0 {
+		page := (^format.Count_Page)(&frame.bytes)
+		end := min(first + format.COUNTS_OF_A_PAGE, state.counts.disk_blocks)
+		for number in first ..< end {
+			if number >= 2 && page.counts[number - first] == 0 {
+				free += 1
+			}
+		}
+		return free, .Good
+	}
+	// Copy children before recursing because the LRU cache can evict `frame`.
+	children := (^format.Count_Directory)(&frame.bytes).children
+	span := format.count_span(level - 1)
+	for child, place in children {
+		child_first := first + u64(place) * span
+		if child.block == 0 {
+			expected := format.count_free_blocks(level - 1, child_first, state.counts.disk_blocks)
+			if child.free != 0 && child.free != expected {
+				return 0, .Wrong
+			}
+			free += expected
+			continue
+		}
+		child_free, child_outcome := verify_count_page(state, level - 1, child_first, result)
+		if child_outcome != .Good {
+			return 0, child_outcome
+		}
+		if child_free != child.free {
+			return 0, .Wrong
+		}
+		free += child_free
+	}
+	return free, .Good
+}
+
+// store_page_read reads and validates one page of the store table.
+store_page_read :: proc "contextless" (state: ^State, reader: ^Block_Reader, pointer: format.Pointer, page: int, result: ^Mount) -> bool {
+	if pointer.block < 2 || pointer.block >= state.disk_size {
+		result.wrong += 1
+		result.damaged_store_pages += 1
+		state.store_page_damaged[page] = true
+		return true
+	}
+	if node_visited(state, pointer.block) {
+		result.named_twice += 1
+		result.damaged_store_pages += 1
+		state.store_page_damaged[page] = true
+		return true
+	}
+	wrong, outcome := read_checked(state, reader, {pointer}, 0)
+	result.checked += 1
+	switch outcome {
+	case .Device:
+		return false
+	case .Wrong:
+		result.wrong += wrong
+		wrong_block_set(state, pointer.block)
+		result.damaged_store_pages += 1
+		state.store_page_damaged[page] = true
+		return true
+	case .Good:
+	}
+	read := (^format.Store_Table_Page)(raw_data(scratch_block(state, 0)))
+	valid := read.kind == u32(format.Block_Kind.Store_Table_Page) && read.reserved == 0 && read.unused == 0
+	for &cell in read.cells {
+		if cell.name[0] == format.OWNED_CELL_MARK {
+			tag_nonzero := false
+			for byte in cell.name[1:] {
+				if byte != 0 {
+					tag_nonzero = true
+					break
+				}
+			}
+			valid &&= tag_nonzero
+			continue
+		}
+		if cell.name[0] == format.RECLAIMING_CELL_MARK {
+			for byte in cell.name[1:] {
+				if byte != 0 {
+					valid = false
+				}
+			}
+			continue
+		}
+		ended := false
+		for byte in cell.name {
+			if ended && byte != 0 {
+				valid = false
+			}
+			ended ||= byte == 0
+		}
+		valid &&= cell.name[format.NAME_CAPACITY - 1] == 0
+	}
+	if !valid {
+		result.wrong += 1
+		wrong_block_set(state, pointer.block)
+		result.damaged_store_pages += 1
+		state.store_page_damaged[page] = true
+		return true
+	}
+	state.store_pages[page] = read^
+	return true
+}
+
+// walk_store walks one store's Store_Block, B+ tree nodes, and version index/leaves.
+walk_store :: proc "contextless" (state: ^State, reader: ^Block_Reader, store: ^format.Store_Entry, index: int, candidate_gen: u64, result: ^Mount) -> bool {
+	if node_visited(state, store.store.block) {
+		result.named_twice += 1
+		state.store_faulty[index] = true
+		return true
+	}
+	switch single(state, reader, store.store, result) {
+	case .Device:
+		return false
+	case .Wrong:
+		result.damaged_stores += 1
+		state.store_damaged[index] = true
+		return true
+	case .Good:
+	}
+	block_bytes := (^format.Store_Block)(raw_data(scratch_block(state, 0)))
+	if _, flags_ok := format.store_flags_of_word(block_bytes.flags); !flags_ok {
+		result.wrong += 1
+		wrong_block_set(state, store.store.block)
+		result.damaged_stores += 1
+		state.store_damaged[index] = true
+		return true
+	}
+	head := &state.store_heads[index]
+	head^ = store_head_of(block_bytes)
+	on_disk := store_counts_of(block_bytes)
+	walking := &state.store_walk
+	walking^ = {
+		state         = state,
+		reader        = reader,
+		source        = reader_source(reader, state.disk_size),
+		result        = result,
+		store_index   = index,
+		candidate_gen = candidate_gen,
+		store_gen     = block_bytes.store_generation,
+		encrypted     = format.cell_uses_encrypted_layout(store.name),
+	}
+	roots := [2]format.Pointer{head.tree, head.removals}
+	for root, which in roots {
+		walking.in_removals = which == 1
+		walk_one_tree(walking, root, 0)
+		if walking.device {
+			return false
+		}
+		if walking.broken {
+			break
+		}
+	}
+	if walking.broken {
+		result.damaged_stores += 1
+		state.store_damaged[index] = true
+	}
+	state.store_recount[index] = store.used
+	result.objects += on_disk.objects
+	result.trees += on_disk.trees
+	result.removing += on_disk.removing
+	return true
+}
+
+// walk_one_tree walks one B+ tree of a store and nested trees inside it.
+walk_one_tree :: proc "contextless" (walking: ^Store_Walk, root: format.Pointer, nesting: int) -> (entries: u64) {
+	if nesting > format.NESTING_LIMIT {
+		walking.broken = true
+		return 0
+	}
+	state := walking.state
+	one := &state.walks[nesting]
+	one.source = &walking.source.source
+	one.shape = tree.TREE_SHAPE
+	one.visit_node = visit_node_of_store
+	one.visit_record = visit_entry_of_store
+	one.data = walking
+	one.encrypted = walking.encrypted
+	one.nodes, one.records = 0, 0
+	before := walking.nesting
+	walking.nesting = nesting
+	failure := tree.walk_tree(one, root)
+	one.source = nil
+	one.data = nil
+	one.visit_node = nil
+	one.visit_record = nil
+	walking.nesting = before
+	switch failure {
+	case .Device:
+		walking.device = true
+	case .Wrong, .Damaged, .Full, .Write:
+		if one.failed_block != 0 && !wrong_block(state, one.failed_block) {
+			wrong_block_set(state, one.failed_block)
+			walking.result.wrong += 1
+		}
+		walking.broken = true
+	case .None:
+	}
+	return one.records
+}
+
+visit_node_of_store :: proc "contextless" (one: ^tree.Walk, pointer: format.Pointer) -> bool {
+	walking := (^Store_Walk)(one.data)
+	if pointer.block < 2 || pointer.block >= walking.state.disk_size {
+		return true
+	}
+	state := walking.state
+	if node_visited(state, pointer.block) || state.node_reads >= state.disk_size {
+		walking.result.named_twice += 1
+		state.store_faulty[walking.store_index] = true
+		return false
+	}
+	state.node_reads += 1
+	walking.result.checked += 1
+	return true
+}
+
+visit_entry_of_store :: proc "contextless" (one: ^tree.Walk, _: []u8, value: []u8) {
+	walking := (^Store_Walk)(one.data)
+	state := walking.state
+	result := walking.result
+	index := walking.store_index
+	entry := (^format.Entry)(raw_data(value))^
+	queued := walking.in_removals && walking.nesting == 0
+	if queued && entry.kind == u64(format.Entry_Kind.Release) {
+		if entry.size != 0 || (!walking.encrypted && entry.generation != 0) || entry.versions.block != 0 {
+			walking.broken = true
+			one.failure = .Damaged
+			return
+		}
+		list_pointer := entry.pointer
+		for lists := u64(0); list_pointer.block != 0; lists += 1 {
+			if lists >= state.disk_size {
+				return
+			}
+			if list_pointer.block < 2 || list_pointer.block >= state.disk_size {
+				result.wrong += 1
+				return
+			}
+			switch single(state, walking.reader, list_pointer, result) {
+			case .Device:
+				walking.device = true
+				one.failure = .Device
+				return
+			case .Wrong:
+				return
+			case .Good:
+			}
+			list := (^format.Release_List)(raw_data(scratch_block(state, 0)))^
+			if !format.release_list_valid(&list) {
+				result.wrong += 1
+				wrong_block_set(state, list_pointer.block)
+				return
+			}
+			list_pointer = list.next
+		}
+		return
+	}
+	if queued && entry.kind != u64(format.Entry_Kind.Tree) {
+		walking.broken = true
+		one.failure = .Damaged
+		return
+	}
+	kind, kind_ok := format.entry_kind_of_word(entry.kind)
+	if !kind_ok {
+		walking.broken = true
+		one.failure = .Damaged
+		return
+	}
+	switch kind {
+	case .Object:
+		// Check data blocks for entries written at the candidate root's
+		// generation (O(last commit)), catching torn/hidden last writes so
+		// mount falls back to the previous valid root without an O(disk) scan.
+		// In encrypted stores `entry.generation` is ciphertext, so check the
+		// store block's plaintext `store_generation` instead.
+		check_data := walking.encrypted ? (walking.store_gen == walking.candidate_gen) : (entry.generation == walking.candidate_gen)
+		if check_data && entry.pointer.block != 0 {
+			switch verify_object_state(state, walking.reader, entry.pointer, entry.size, result, walking.encrypted) {
+			case .Device:
+				walking.device = true
+				one.failure = .Device
+				return
+			case .Wrong:
+				result.damaged_objects += 1
+				state.store_damaged_objects[index] += 1
+			case .Good:
+			}
+		}
+		if !walking.encrypted && hash_index_name(state, entry.hash, entry.pointer, entry.size, owner = u16(index + 1)) {
+			result.repeated_hashes += 1
+		}
+		if entry.versions.block != 0 && !walk_versions(walking, entry.versions) {
+			walking.device = true
+			one.failure = .Device
+			return
+		}
+	case .Tree:
+		if entry.versions.block != 0 || (!walking.encrypted && entry.hash != {}) || entry.pointer.block == 0 && (entry.size != 0 || entry.pointer.check != 0) {
+			walking.broken = true
+			one.failure = .Damaged
+			return
+		}
+		if entry.pointer.block != 0 {
+			_ = walk_one_tree(walking, entry.pointer, walking.nesting + 1)
+			if walking.device {
+				one.failure = .Device
+				return
+			}
+			if walking.broken {
+				one.failure = .Damaged
+				return
+			}
+		}
+	case .None, .Release:
+		walking.broken = true
+		one.failure = .Damaged
+	}
+}
+
+// walk_versions checks the version index and leaves of an object and counts
+// its versions.
+walk_versions :: proc "contextless" (walking: ^Store_Walk, versions: format.Pointer) -> bool {
+	state := walking.state
+	reader := walking.reader
+	result := walking.result
+	index := walking.store_index
+	switch single(state, reader, versions, result) {
+	case .Device:
+		return false
+	case .Wrong:
+		result.damaged_versions += 1
+		return true
+	case .Good:
+	}
+	version_index := (^format.Version_Index)(raw_data(scratch_block(state, 0)))^
+	if version_index.leaf_count > format.VERSION_INDEX_CAPACITY {
+		result.wrong += 1
+		wrong_block_set(state, versions.block)
+		result.damaged_versions += 1
+		return true
+	}
+	for leaf_pointer in version_index.leaves[:version_index.leaf_count] {
+		switch single(state, reader, leaf_pointer, result) {
+		case .Device:
+			return false
+		case .Wrong:
+			result.damaged_versions += 1
+			continue
+		case .Good:
+		}
+		leaf := (^format.Version_Leaf)(raw_data(scratch_block(state, 0)))^
+		if leaf.count == 0 || leaf.count > format.VERSION_LEAF_CAPACITY {
+			result.wrong += 1
+			wrong_block_set(state, leaf_pointer.block)
+			result.damaged_versions += 1
+			continue
+		}
+		for &entry in leaf.entries[:leaf.count] {
+			if entry.size > format.OBJECT_SIZE_LIMIT {
+				result.wrong += 1
+				if entry.root.block != 0 {
+					wrong_block_set(state, entry.root.block)
+				}
+				result.damaged_versions += 1
+			}
+		}
+		result.versions += leaf.count
+		state.store_versions[index] += leaf.count
+	}
+	return true
+}
+
+// mount finds the valid root with the highest generation, walks its trees and
+// verifies its count tree. Falls back to the older valid root if the newest
+// root names a wrong block and the older root names none.
+//
+// A disk with no commit (block 0 is zero bytes) needs a format: the caller
+// writes the first root (mount writes nothing).
+mount :: proc "contextless" (state: ^State, reader: ^Block_Reader, disk_blocks: u64) -> (result: Mount) {
+	state.disk_size = min(disk_blocks, state.capacity)
+	if state.disk_size < format.DISK_BLOCKS_MIN {
+		result.failed = true
+		return result
+	}
+	numbers := [2]u64{0, 1}
+	if !reader.read(reader, numbers[:], state.scratch[:2 * BLOCK_SIZE]) {
+		result.failed = true
+		return result
+	}
+	candidates: [2]format.Root
+	zero := [2]bool{true, true}
+	for index in 0 ..< 2 {
+		bytes := scratch_block(state, index)
+		for byte in bytes {
+			if byte != 0 {
+				zero[index] = false
+			}
+		}
+		intrinsics.mem_copy_non_overlapping(&candidates[index], raw_data(bytes), BLOCK_SIZE)
+	}
+	readings := [2]format_header.Header_Reading{format.root_format_reading(&candidates[0]), format.root_format_reading(&candidates[1])}
+	if !format.root_valid(&candidates[0], disk_blocks) && !format.root_valid(&candidates[1], disk_blocks) {
+		for reading in readings {
+			if reading.refusal == .Other_Version {
+				result.other_format_version = true
+				result.found_format_version = reading.found_version
+				result.failed = true
+				return result
+			}
+		}
+	}
+	if zero[0] && (zero[1] || !format.root_valid(&candidates[1], state.disk_size)) {
+		result.needs_format = true
+		result.first_cut = !zero[1]
+		return result
+	}
+	order := [2]int{0, 1}
+	if candidates[1].generation > candidates[0].generation {
+		order = {1, 0}
+	}
+	first, walked := -1, -1
+	for index in order {
+		if !format.root_valid(&candidates[index], state.disk_size) {
+			if format_header.accepted(readings[index]) {
+				result.cut = candidates[index].generation
+			} else if readings[index].refusal == .Other_Version {
+				result.other_format_version = true
+				result.found_format_version = readings[index].found_version
+			}
+			continue
+		}
+		if first < 0 {
+			first = index
+		}
+		if !walk(state, reader, &candidates[index], &result) {
+			result.failed = true
+			return result
+		}
+		walked = index
+		if result.wrong == 0 {
+			break
+		}
+	}
+	if first < 0 {
+		result.failed = true
+		return result
+	}
+	result.other_format_version = false
+	result.found_format_version = 0
+	if result.wrong != 0 && walked != first {
+		if !walk(state, reader, &candidates[first], &result) {
+			result.failed = true
+			return result
+		}
+		walked = first
+	}
+	result.older = walked != first
+	state.root = candidates[walked]
+	state.root_place = u64(walked)
+	result.generation = state.root.generation
+	return result
+}
+
+// versions_read reads the version entries of an object, the oldest first,
+// checked, into `into`. ok is false when the index or a leaf is wrong.
+versions_read :: proc "contextless" (state: ^State, reader: ^Block_Reader, versions: format.Pointer, into: []format.Version_Entry) -> (count: int, ok: bool) {
+	if versions.block == 0 {
+		return 0, true
+	}
+	if _, outcome := read_checked(state, reader, {versions}, 0); outcome != .Good {
+		return 0, false
+	}
+	version_index := (^format.Version_Index)(raw_data(scratch_block(state, 0)))^
+	for leaf_pointer in version_index.leaves[:min(version_index.leaf_count, format.VERSION_INDEX_CAPACITY)] {
+		if _, outcome := read_checked(state, reader, {leaf_pointer}, 0); outcome != .Good {
+			return count, false
+		}
+		leaf := (^format.Version_Leaf)(raw_data(scratch_block(state, 0)))
+		for entry in leaf.entries[:min(leaf.count, format.VERSION_LEAF_CAPACITY)] {
+			if count < len(into) {
+				into[count] = entry
+			}
+			count += 1
+		}
+	}
+	return count, true
+}
+
+// version_leaves_full says if an object can take no more version with no
+// compaction: its index has its last leaf, and that leaf is full.
+version_leaves_full :: proc "contextless" (leaf_count: int, last_leaf_count: u64) -> bool {
+	return leaf_count >= format.VERSION_INDEX_CAPACITY && last_leaf_count >= format.VERSION_LEAF_CAPACITY
+}
+
+// version_leaves_compact moves the entries of leaves to the first leaves,
+// each one full but the last, in their order (the oldest first).
+version_leaves_compact :: proc "contextless" (leaves: []format.Version_Leaf) -> (used: int) {
+	to_leaf, to_place: int
+	for from_leaf in 0 ..< len(leaves) {
+		count := int(min(leaves[from_leaf].count, format.VERSION_LEAF_CAPACITY))
+		for from_place in 0 ..< count {
+			entry := leaves[from_leaf].entries[from_place]
+			leaves[to_leaf].entries[to_place] = entry
+			to_place += 1
+			if to_place == format.VERSION_LEAF_CAPACITY {
+				leaves[to_leaf].count = format.VERSION_LEAF_CAPACITY
+				to_leaf += 1
+				to_place = 0
+			}
+		}
+	}
+	used = to_leaf
+	if to_place != 0 {
+		leaves[to_leaf].count = u64(to_place)
+		for place in to_place ..< format.VERSION_LEAF_CAPACITY {
+			leaves[to_leaf].entries[place] = {}
+		}
+		used += 1
+	}
+	for index in used ..< len(leaves) {
+		leaves[index].count = 0
+		leaves[index].entries = {}
+	}
+	return used
+}

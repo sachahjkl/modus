@@ -26,7 +26,7 @@ The root service starts a process and its terminal, and gives the two a terminal
 
 A terminal is not a TTY: no escape sequence and no line discipline exist. The process edits its own line and sends records with a kind and typed fields.
 
-The contract: `src/library/modus/terminal/terminal.odin`.
+The contract: `src/library/modus/terminal/terminal.fm`.
 
 Do not use: TTY, pty, terminal emulator, standard output, standard input.
 
@@ -36,7 +36,7 @@ A shared queue is one queue of records in shared memory that several threads wri
 
 Each record has a turn word that says whose turn it is on it. A writer takes a count with one compare-and-exchange, writes the record, then changes the turn word; a reader does the same. So two writers never have the same count, and a reader never reads a record before its writer completed it. Use a shared queue when several threads take work from one place; use a ring for one writer and one reader.
 
-The contract: `src/library/modus/contract/ring/shared.odin`.
+The contract: `src/library/modus/contract/ring/shared.fm`.
 
 Do not use: MPMC queue, channel, work queue, mailbox.
 
@@ -234,7 +234,7 @@ The terminal ring is the ring between a process and its terminal.
 
 In the command queue, a record from the process has a kind (text, status, clear, edit line, hint line, completion list, runs of code), a count of bytes in the text region and a style; it has no place on the screen. In the completion queue, a record from the terminal is a key record; it holds 4096 keys. The terminal never waits for a process: a key that finds the queue full is lost and counted. A record whose kind names no record is refused and counted, with one line at the first one.
 
-The contract: `src/library/modus/terminal/terminal.odin`.
+The contract: `src/library/modus/terminal/terminal.fm`.
 
 Do not use: escape sequence, control character, stream.
 
@@ -332,7 +332,7 @@ Do not use: history (alone), scrollback, command log.
 
 ### Line history file
 
-The line history file is the line history as bytes, kept in the history store: a version, the lines, and a BLAKE3 hash (`src/library/modus/line_editor/history_file.odin`).
+The line history file is the line history as bytes, kept in the history store: a version, the lines, and a BLAKE3 hash (`src/library/modus/line_editor/history_file.fm`).
 
 A file that fails a check gives an empty history: a damaged file never stops the console.
 
@@ -392,7 +392,7 @@ Do not use: lexeme, word (for this).
 
 A code kind is what a part of a line of the console or of a row of its list is: a function, a module, a type, a parameter, a variable, a number, a text, an unfinished text, an operator, the arrow, words that are not code, or unknown.
 
-A process sends kinds, not colors; the terminal maps each kind to a code class (`src/library/modus/terminal/code_runs.odin`).
+A process sends kinds, not colors; the terminal maps each kind to a code class (`src/library/modus/terminal/code_runs.fm`).
 
 The design: `docs/CONSOLE.md`, "7. The colors of the code".
 

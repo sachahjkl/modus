@@ -9,7 +9,7 @@ A recipe of the guest builder names a Linux kernel and an initial archive by the
 
 ## Constraints
 
-- The kernel of Nixpkgs builds virtio, its ring, the transport of the windows and the block device as modules: the archive carries them and `init` loads them before it reads a disk (`tools/modustool/build/linux_guest_modules.odin`).
+- The kernel of Nixpkgs builds virtio, its ring, the transport of the windows and the block device as modules: the archive carries them and `init` loads them before it reads a disk (`tools/modustool/commands/build.fm`).
 - A file of the output disk carries the BLAKE3 hash of its bytes (MODGBDSK): the writer of the disk computes BLAKE3. A shell script of busybox cannot.
 - [`docs/PROPERTIES.md`](../../../docs/PROPERTIES.md), "19. A command is a function: no text between processes": the command of the spec is text that goes into the guest, a foreign world, and nowhere else.
 - A source of `src/` that is not a test imports `base:` and `modus:` only: the guest program reaches Linux through its system calls, made by a few lines of assembly, not through the core library of Odin.
@@ -44,7 +44,7 @@ Refused: the command as root, the way of the first form. Root in the guest write
 
 ### The archive and the recipe
 
-The tool builds `init` and assembles the archive from the flake inputs: `init`, a static busybox, the virtio modules, the folders and `/dev/console` (`tools/modustool/build/linux_build_image.odin`). The archive is deterministic: the same inputs give the same bytes, so its hash names it. The machine test writes the kernel, the archive, the inputs and the recipe into the private store of `recipes` by their hashes, and computes on the host the tree hash that the output must have.
+The tool builds `init` and assembles the archive from the flake inputs: `init`, a static busybox, the virtio modules, the folders and `/dev/console` (`tools/modustool/commands/build.fm`). The archive is deterministic: the same inputs give the same bytes, so its hash names it. The machine test writes the kernel, the archive, the inputs and the recipe into the private store of `recipes` by their hashes, and computes on the host the tree hash that the output must have.
 
 ## Refused forms
 

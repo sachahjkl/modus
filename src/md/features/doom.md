@@ -71,7 +71,7 @@ Some machines lack a virtio sound device, such as the browser machine or default
 
 ### Machine verification
 
-QEMU machine tests use `qmp_key_state_command` in `tools/modustool/machine/qmp.odin` to hold movement and fire keys down across multiple 35 Hz tics, verifying live rendering, input response, and pointer-lock release via `Super`. Browser machine verification boots the same module in WebAssembly with `Lock pointer` relative motion.
+QEMU machine tests use `qmp_key_state_command` in `tools/modustool/commands/run.fm` to hold movement and fire keys down across multiple 35 Hz tics, verifying live rendering, input response, and pointer-lock release via `Super`. Browser machine verification boots the same module in WebAssembly with `Lock pointer` relative motion.
 
 ## The refused forms
 

@@ -1,0 +1,104 @@
+// Built-in benchmark suite (`modustool bench`):
+// Measures static check throughput, BLAKE3 hashing speed, parallel worker
+// dispatch overhead, pure-Formula OS build + incremental rebuild speeds,
+// binary sizes, and live headless QEMU boot time.
+module commands
+
+import "formula:crypto"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+
+@(private)
+Bench_Worker_Ctx :: struct {
+	counter: Atomic(int),
+}
+
+@(private)
+bench_worker_noop :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ctx: rawptr) {
+	_ = worker_arena
+	_ = task_index
+	ctx := (^Bench_Worker_Ctx)(raw_ctx)
+	if ctx != nil {
+		_ = ctx.counter.add(1, .Relaxed)
+	}
+}
+
+cmd_bench :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
+	out_str("modustool: running Wave 4 zero-Odin benchmarks...\n")
+
+	// 1. Static checks timing (all 5 checks).
+	t_chk := os.monotonic_nanoseconds()
+	c1 := run_check_changelog(arena)
+	c2 := run_check_roadmap(arena)
+	c3 := run_check_source_paths(arena)
+	c4 := run_check_modules_catalog(arena)
+	c5 := run_check_zero_odin(arena)
+	chk_ns := os.monotonic_nanoseconds() - t_chk
+
+	// 2. BLAKE3 hashing throughput on a 4 MiB buffer.
+	buf, alloc_ok := memory.arena_allocate_bytes(arena, 4 * 1024 * 1024, 64)
+	b3_ns: i64 = 0
+	if alloc_ok {
+		for i in 0 ..< len(buf) {
+			buf[i] = u8(i & 0xFF)
+		}
+		t_b3 := os.monotonic_nanoseconds()
+		_ = crypto.blake3_hash(buf)
+		b3_ns = os.monotonic_nanoseconds() - t_b3
+	}
+
+	// 3. `formula:threads` worker pool dispatch (1000 tasks across host CPUs).
+	bctx: Bench_Worker_Ctx
+	cpus := os.processor_count()
+	t_pool := os.monotonic_nanoseconds()
+	done := run_parallel_tasks(1000, cpus, 64 * 1024, bench_worker_noop, rawptr(&bctx))
+	pool_ns := os.monotonic_nanoseconds() - t_pool
+
+	// 4. Incremental module rebuild timing (warm BLAKE3 cache pass).
+	tc := discover_toolchain(arena)
+	warm_ns: i64 = 0
+	warm_ok := false
+	if len(tc.formula_bin) > 0 && prepare_source_view(arena, false) {
+		t_warm := os.monotonic_nanoseconds()
+		mres := build_modules_formula(arena, tc, opts.release, opts.jobs, "", false)
+		warm_ns = os.monotonic_nanoseconds() - t_warm
+		warm_ok = mres.ok
+	}
+
+	// 5. Binary sizes.
+	tool_sz, tool_ok := os.file_size("build/tool/modustool")
+	kern_sz, kern_ok := os.file_size(WORK_KERNEL_DIR + "/kernel.module")
+	efi_sz, efi_ok := os.file_size(WORK_BOOT_DIR + "/BOOTX64.EFI")
+	img_sz, img_ok := os.file_size("build/boot.image")
+
+	out_str("\n=== modustool Wave 4 bench summary ===\n")
+	all_chk := c1 && c2 && c3 && c4 && c5
+	a1 := [2]format.Value{format.value(format_duration_ms(arena, chk_ns)), format.value("PASS" if all_chk else "FAIL")}
+	out_fmt(arena, "  static checks (all 5) : {} ({})\n", a1[:])
+	a2 := [1]format.Value{format.value(format_duration_ms(arena, b3_ns))}
+	out_fmt(arena, "  BLAKE3 (4 MiB)        : {}\n", a2[:])
+	a3 := [3]format.Value{format.value(done), format.value(cpus), format.value(format_duration_ms(arena, pool_ns))}
+	out_fmt(arena, "  thread pool ({} jobs, {} threads): {}\n", a3[:])
+	if warm_ok {
+		aw := [1]format.Value{format.value(format_duration_ms(arena, warm_ns))}
+		out_fmt(arena, "  warm modules rebuild  : {}\n", aw[:])
+	}
+	if tool_ok {
+		af := [1]format.Value{format.value(tool_sz)}
+		out_fmt(arena, "  binary modustool      : {} bytes\n", af[:])
+	}
+	if kern_ok {
+		ak := [1]format.Value{format.value(kern_sz)}
+		out_fmt(arena, "  binary kernel.module  : {} bytes\n", ak[:])
+	}
+	if efi_ok {
+		ae := [1]format.Value{format.value(efi_sz)}
+		out_fmt(arena, "  binary BOOTX64.EFI    : {} bytes\n", ae[:])
+	}
+	if img_ok {
+		ai := [1]format.Value{format.value(img_sz)}
+		out_fmt(arena, "  signed build/boot.image: {} bytes\n", ai[:])
+	}
+	return EXIT_OK if all_chk else EXIT_FAILURE
+}

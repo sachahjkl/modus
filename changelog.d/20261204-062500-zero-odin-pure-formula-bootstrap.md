@@ -1,0 +1,3 @@
+type: Changed
+
+**Zero-Odin pure-Formula repository, `modustool`, and verified `hex0` to Modus bootstrap.** All remaining `src/library/` and `src/outside/` sources and 317 library unit test suites now build natively as Formula `.fm` files with zero `.odin` files anywhere in the repository; `tools/modustool/` runs in pure Formula with zero `formula-translate` step; `flake.nix` and GitHub workflows drop Odin, patched LLVM 18, and `formula-translate` in favor of pinned Formula `v0.4.0` and pure-Formula `lex`; and `modustool bootstrap-verify` proves `hex0..cc_amd64`, `chibicc == clang` Formula builds of Modus, Lex Object Cache hits, and live headless QEMU/OVMF boot.

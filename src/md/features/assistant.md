@@ -186,7 +186,7 @@ The runner keeps the conversation that the model reads: the last 16 requests wit
 
 ## State
 
-Built: this design, the contract package `src/library/modus/contract/assistant` with host tests, the module `src/modules/applications/assistant`, the act dialog of the compositor (`act_ask` and `act_poll`, with the state in `src/library/internal/compositor/bar`), the command `modustool assistant` in `tools/modustool/agent_runner` with its border of the model reply, its HTTP client and its fake model, with host tests, and the machine test part `assistant`.
+Built: this design, the contract package `src/library/modus/contract/assistant` with host tests, the module `src/modules/applications/assistant`, the act dialog of the compositor (`act_ask` and `act_poll`, with the state in `src/library/internal/compositor/bar`), the command `modustool assistant` in `tools/modustool` with its border of the model reply, its HTTP client and its fake model, with host tests, and the machine test part `assistant`.
 
 Built too: the result of an act as a table or a record, drawn by `modus:console_results`, with host tests of the border of `act_table` and of the reader of the runner.
 

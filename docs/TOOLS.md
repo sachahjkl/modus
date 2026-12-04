@@ -607,7 +607,7 @@ A comment must stay true for a reader who has only the source file. A number of 
 
 `modustool check` reads each comment of the sources and refuses a comment that names a property, a choice, a step, a review or a decision by its number, its label or its date. A comment gives the reason itself, in plain words. When the reason is long, a pointer names a document and its heading, as `(docs/MODULE_CONTRACT.md, "Did not fit, across calls")`, or a numbered section, as `(docs/CONSOLE.md, section 3)`.
 
-The check reads the `.odin`, `.asm` and `.nix` files of `src/modulus`, `src/boot`, `src/runtime`, `src/library/modus/contract`, `src/library/modus`, `src/library/internal`, `src/modules` and `tools`, with their tests, and `flake.nix`. It reads a comment with the scanner of the site (`tools/modustool/foundation/site_source_readers.odin`): the lines of comment that follow each other are one text. A form that a line break cuts is found, at the line where it starts. A string of the code is not a comment.
+The check reads the `.odin`, `.asm` and `.nix` files of `src/modulus`, `src/boot`, `src/runtime`, `src/library/modus/contract`, `src/library/modus`, `src/library/internal`, `src/modules` and `tools`, with their tests, and `flake.nix`. It reads a comment with the scanner of the site (`tools/modustool`): the lines of comment that follow each other are one text. A form that a line break cuts is found, at the line where it starts. A string of the code is not a comment.
 
 | Form | Example | Message |
 |---|---|---|
@@ -643,7 +643,7 @@ The check prefers a comment breach that it does not see to a correct comment tha
 - a step of one digit, and a date of a decision with no word of a decision in the 48 bytes before it;
 - a comment `/* ... */`, and a line of a string that runs over several lines (the scanner reads one line at a time).
 
-A file that `src/library/modus/cryptography/origin.manifest` lists is not read: it is taken from the cryptography of Odin, `modustool cryptography-origin` proves that it is its origin with listed changes only, and its comments are those of Odin. A file is exempt only by a manifest that the table of exemptions of `tools/modustool/checks/comment_rule_check.odin` names, with the reason.
+A file that `src/library/modus/cryptography/origin.manifest` lists is not read: it is taken from the cryptography of Odin, `modustool cryptography-origin` proves that it is its origin with listed changes only, and its comments are those of Odin. A file is exempt only by a manifest that the table of exemptions of `tools/modustool/commands/check.fm` names, with the reason.
 
 The marks of Markdown (next section) are not words: a list item, a mark of bold or a link is not a breach, and a breach in bold or in a list item is still a breach. The host test `comment_markdown_and_the_comment_rules` checks both.
 
@@ -694,7 +694,7 @@ The folder `src/md` holds the intent files (`glossary/project.md`, "Intent file"
 
 **Why a check.** A reader who starts work on a part reads the file index first, and opens only the files that it lists. A file that the index does not list is a design that nobody finds. An entry with no file sends a reader nowhere. Both faults come from a change that touched one side only, so a check keeps the two the same set.
 
-`modustool check` runs `intent_index_check` (`tools/modustool/checks/intent_index.odin`). It reads each `.md` file of `src/md` and of its folders, and refuses:
+`modustool check` runs `intent_index_check` (`tools/modustool/commands/check.fm`). It reads each `.md` file of `src/md` and of its folders, and refuses:
 
 | Fault | Message |
 |---|---|
@@ -724,17 +724,17 @@ The link opens the guide for a reader of the repository. The labels after it are
 
 ## The source paths in the documents
 
-A code span of a document that names a file of the repository is a link on the site. A span whose file is gone stays plain code, with no error: the link is lost in silence. A source that moves, or that gets a new name, must change each document that names it. `modustool check` runs `source_paths_check` (`tools/modustool/checks/source_paths_check.odin`), which is the proof of that change.
+A code span of a document that names a file of the repository is a link on the site. A span whose file is gone stays plain code, with no error: the link is lost in silence. A source that moves, or that gets a new name, must change each document that names it. `modustool check` runs `source_paths_check` (`tools/modustool/commands/check.fm`), which is the proof of that change.
 
 **What it reads.** Each document of `docs/` but the records of their time, `README.md`, `AGENTS.md`, and each intent file of `src/md`. In them, each code span outside a fence of code, also a span of a heading.
 
-**Which span is a source path.** A span that starts with the path of a folder of the sources, or with the last part of that path, then a `/`. The folders of the sources are the constants of `tools/modustool/foundation/source_folders.odin`. The last part is the name that a folder had before a move: a span that still starts with it is read, and is refused, so an old path cannot stay in a document. The first part of a path that has more parts is not a start: under it, an intent file names a folder of a later state or of a refused form, and such a span names nothing on purpose.
+**Which span is a source path.** A span that starts with the path of a folder of the sources, or with the last part of that path, then a `/`. The folders of the sources are the constants of `tools/modustool`. The last part is the name that a folder had before a move: a span that still starts with it is read, and is refused, so an old path cannot stay in a document. The first part of a path that has more parts is not a start: under it, an intent file names a folder of a later state or of a refused form, and such a span names nothing on purpose.
 
 A span that starts with `tools/` is read too: the tool is no source of the system, but a guide names its files, and a file of the tool that moves into a package must change each document that names it. A future folder of the tool is then named in words, not in a span.
 
 | Span | How the check reads it |
 |---|---|
-| `src/modulus/enter.fm`, `src/library/modus/system`, `tools/modustool/main.odin` | A file or a folder: it must exist |
+| `src/modulus/enter.fm`, `src/library/modus/system`, `tools/modustool/main.fm` | A file or a folder: it must exist |
 | `src/modulus/enter.fm:34` | The path before the `:`. A line number is not checked |
 | `src/modules/system/*/main.fm`, `src/modules/system/<name>/main.fm` | A name that is not written out ends the path at the folder before it: `src/modules/system` must exist |
 | `build/modules/x`, `docs/reference/modules/` | Not a source path: the name of a source folder is inside a longer path |
@@ -752,7 +752,7 @@ A path is read from the root of the repository. A path that names nothing gives 
 
 ## The imports of the sources of the system
 
-The system has three source libraries (`modus`, `internal`, `modulus`), and the compiler accepts each package of `modus` in each source: an import of a support package compiles in the kernel, and so does an import of a package of the core library. Six rules are then held by the tool, with `library_imports_check` (`tools/modustool/build/library_imports_check.odin`): a source that is not a test imports no package of the core library, which reaches the host; the kernel imports no support package and no internal part; a kernel part is imported from the kernel only; an internal part is imported from its module only; a support package has two owners or more (or one owner of the group `libraries`); and no relative import lands in the folder of a module from outside it, in `src/` or in `tools/`.
+The system has three source libraries (`modus`, `internal`, `modulus`), and the compiler accepts each package of `modus` in each source: an import of a support package compiles in the kernel, and so does an import of a package of the core library. Six rules are then held by the tool, with `library_imports_check` (`tools/modustool/commands/build.fm`): a source that is not a test imports no package of the core library, which reaches the host; the kernel imports no support package and no internal part; a kernel part is imported from the kernel only; an internal part is imported from its module only; a support package has two owners or more (or one owner of the group `libraries`); and no relative import lands in the folder of a module from outside it, in `src/` or in `tools/`.
 
 **The kernel parts.** A kernel part is a pure package in a folder under `src/modulus`, with host tests: `iommu`, `acpi_processors`, `debug_exception`, `processor_counters`, `stolen_time`, `time_base`, `delivery_count`, `replay_filter`, `software_exit`, `slot_set`, `table_sizes`, `mapping_order`, `weighted_average`, `word_table`, `budget_peak`. It is imported through the source library `modulus`, with the flag `-collection:modulus=src/modulus`: `import "modulus:iommu"`. The tool gives that flag to the compile of the kernel, to the host test of each folder under `src/modulus`, and to its own compile, because two fuzz targets and the depth of the kernel stack read two kernel parts. No other module and no other host test gets it, so the compiler refuses a kernel part there. The check refuses it too in each file of `src/` outside `src/modulus`, because a language server gives one set of source libraries to every folder.
 
@@ -816,7 +816,7 @@ modustool: src/library/modus/sentence/parse_test.odin:4: the test imports "core:
 
 ## The table of the start grant sets of the root service
 
-The root service gives each process of the boot image the start grant set of its row in the table `start_grant_sets` (`src/modules/system/root/start_grant_sets.fm`): its start grants and the other terms of its start grant set. A name with no row gets the zero start grant set, so the tool keeps the table whole (`tools/modustool/build/start_grant_sets_check.odin`). It reads the rows with the parser of Odin and refuses:
+The root service gives each process of the boot image the start grant set of its row in the table `start_grant_sets` (`src/modules/system/root/start_grant_sets.fm`): its start grants and the other terms of its start grant set. A name with no row gets the zero start grant set, so the tool keeps the table whole (`tools/modustool/commands/build.fm`). It reads the rows with the parser of Odin and refuses:
 
 - a module of the boot image (a module description with `form = .Process`, in the boot image, not the module of a disk process) with no row, the root service apart;
 - a row that names no module of the boot image, a disk process or the root service;
@@ -836,7 +836,7 @@ The host test `the_table_of_the_start_grant_sets_is_whole` gives each fault to t
 
 ## The start lists
 
-Each boot image holds two resources that the start policy reads: `start_list` and `rescue_list` (`src/md/features/start_policy.md`). The rows of each list are a table of the tool (`tools/modustool/build/start_lists.odin`): the default lists, and the one-row lists of the machines of the shortage and of the operation sequences. The tool writes each list through the contract `start_list`, reads it back through its border, and refuses at each build of an image:
+Each boot image holds two resources that the start policy reads: `start_list` and `rescue_list` (`src/md/features/start_policy.md`). The rows of each list are a table of the tool (`tools/modustool/commands/build.fm`): the default lists, and the one-row lists of the machines of the shortage and of the operation sequences. The tool writes each list through the contract `start_list`, reads it back through its border, and refuses at each build of an image:
 
 - a list that the border refuses: a name that is not a module name, more rows than a list holds, two rows of one module;
 - a row that names no module with an entry in that image;
@@ -855,11 +855,11 @@ The list of the image `missing_console` has a row of the console that names a mo
 
 These rules of the system are checked when the tool builds, not only read.
 
-**The count of the kernel operations.** `PROPERTIES.md` states how many operations the kernel has, in the sentence "The kernel has <number> operations". The enumeration `Operation` of `src/library/modus/contract/operation/operation.odin` declares them. The tool counts the members of the enumeration, without `None`, and compares the two numbers. A new operation is then refused until the property states the new count, with its reason.
+**The count of the kernel operations.** `PROPERTIES.md` states how many operations the kernel has, in the sentence "The kernel has <number> operations". The enumeration `Operation` of `src/library/modus/contract/operation/operation.fm` declares them. The tool counts the members of the enumeration, without `None`, and compares the two numbers. A new operation is then refused until the property states the new count, with its reason.
 
 **No source of the system calls an allocator.** A process has no heap: its memory is a mapping that it asks the kernel for, or a variable of its module. The tool reads each source file of the kernel, of the boot program, of the modules and of the source library that is not a test, and refuses a line that calls `make`, `new`, `new_clone`, `delete`, `free` or `free_all`, or that names `context.allocator`, `context.temp_allocator` or `[dynamic]`. A comment and the text of a string are not read. A procedure of the system whose name ends with one of these words, as `caller_grant_make`, is not a call of the built-in procedure. The compiler also gets `-default-to-nil-allocator`: with it a call of an allocator fails when the process runs; the check refuses the call before the process exists.
 
-**The read of a call outcome is forced.** An export that can fail gives its call outcome first, then its value (`MODULE_CONTRACT.md`, "8. Errors that diagnose"); the sign of a value means nothing. The description of the build refuses an export with an error record that does not give `call_outcome.Call_Outcome` first, so such a module does not build. A caller in Odin binds an import in a `foreign` block. `outcome_binding_check` (`tools/modustool/checks/outcome_binding_check.odin`) parses each source file of `src/modules`, of the public and the internal source library and of `src/outside` that is not a test, and refuses:
+**The read of a call outcome is forced.** An export that can fail gives its call outcome first, then its value (`MODULE_CONTRACT.md`, "8. Errors that diagnose"); the sign of a value means nothing. The description of the build refuses an export with an error record that does not give `call_outcome.Call_Outcome` first, so such a module does not build. A caller in Odin binds an import in a `foreign` block. `outcome_binding_check` (`tools/modustool/commands/check.fm`) parses each source file of `src/modules`, of the public and the internal source library and of `src/outside` that is not a test, and refuses:
 
 - a binding whose last parameter is `error` and whose first result is not `call_outcome.Call_Outcome`: the binding of an export that can fail reads no outcome;
 - a binding whose first result is `call_outcome.Call_Outcome` and that has no attribute `require_results`: a caller could drop the outcome.
@@ -870,7 +870,7 @@ modustool: src/modules/demonstrations/imports/main.fm:73: the binding gcd gives 
 
 No check reads the literal form of a `return`: the compiler holds the rule. The design: `src/md/api/call_outcome.md`.
 
-**A closed set of choices is an enum.** A set of choices is an `enum`, never a family of integer constants passed as an integer. A word that carries a choice across a border (a value of the context, a field of a record, a word of a ring) becomes its member at one place, which refuses a word that names no member, and each `switch` on the member names each member. `choice_constant_check` (`tools/modustool/checks/choice_constant_check.odin`) parses each source of the kernel, of the boot program, of the modules, of the source library and of the tool that is not a test. A constant that a file names with the name of an imported package (`modus:`, or `modustool:` for a package of the tool) is a use of the constant of that package. It keeps the constants of each package whose value is from -255 to 255: an integer or a character literal, a negation of one (`ERROR_NAME :: -3`), or a value computed from them and from other constants of the package (`B :: A + 1`, `KEY_EXTENDED | 0x53`), in a declaration of one name or of several. It refuses two constants or more of one package, with the same first word, or with the same last word when their first word gives no family (`READ_REQUEST`, `WRITE_REQUEST`), that the code uses as choices:
+**A closed set of choices is an enum.** A set of choices is an `enum`, never a family of integer constants passed as an integer. A word that carries a choice across a border (a value of the context, a field of a record, a word of a ring) becomes its member at one place, which refuses a word that names no member, and each `switch` on the member names each member. `choice_constant_check` (`tools/modustool/commands/check.fm`) parses each source of the kernel, of the boot program, of the modules, of the source library and of the tool that is not a test. A constant that a file names with the name of an imported package (`modus:`, or `modustool:` for a package of the tool) is a use of the constant of that package. It keeps the constants of each package whose value is from -255 to 255: an integer or a character literal, a negation of one (`ERROR_NAME :: -3`), or a value computed from them and from other constants of the package (`B :: A + 1`, `KEY_EXTENDED | 0x53`), in a declaration of one name or of several. It refuses two constants or more of one package, with the same first word, or with the same last word when their first word gives no family (`READ_REQUEST`, `WRITE_REQUEST`), that the code uses as choices:
 
 - a value of a `case`, except in a `switch` on `len(...)`, whose cases are quantities;
 - an operand of `==` or `!=` whose other operand is a variable, not a constant, with a word of a choice in its name (`mode`, `kind`, `state`, `form`, `level`, `stage`, `strength`, `role`, `phase`, `action`, `origin`, `change`, `step`, `round`, `variety`, `reason`, `request`, `choice`, `strategy`, `answer`);
@@ -906,13 +906,13 @@ modustool: src/modules/demonstrations/frames/main.fm:144: a mention of the opera
 
 What the check does not see: a `#partial switch`, a constant declared inside a procedure or a `when` block, an enum declared inside a procedure, a value past 255 on either side of 0, a value computed from a constant of another package, and a family whose members share neither their first nor their last word. Review holds them. The design: `src/md/infrastructure/choice_constants.md`.
 
-**The table of the checked entries of an image.** The check refuses each source of `src/` and `tools/` that names the field `image_checks` of `system.Load_Source` (a read of the field, or the field in a literal), but the loader (`src/library/modus/system/load.odin`), the root service (`src/modules/system/root/main.fm`) and the host tests of the loader. A process that gave such a table could load a file of an image that nothing checked (`TRUSTED_BOOT.md`, "Layer 1: the signed system description").
+**The table of the checked entries of an image.** The check refuses each source of `src/` and `tools/` that names the field `image_checks` of `system.Load_Source` (a read of the field, or the field in a literal), but the loader (`src/library/modus/system/load.fm`), the root service (`src/modules/system/root/main.fm`) and the host tests of the loader. A process that gave such a table could load a file of an image that nothing checked (`TRUSTED_BOOT.md`, "Layer 1: the signed system description").
 
 ```
 modustool: src/modules/system/console/main.odin:12: names the field image_checks of system.Load_Source, which only the root service gives (src/modules/system/root/main.fm)
 ```
 
-**A package variable is constant data.** A module with an entry has no start of the runtime: the loader maps its data as the file holds it (`MODULE_CONTRACT.md`, "Package variables are constant data at the load"). `global_initializer_check` (`tools/modustool/checks/global_initializer_check.odin`) parses each source of the kernel, of the boot program, of the modules and of the source library that is not a test and not for the host alone, one folder as one package. It reads the bodies of the `when` blocks too, and not the body of a procedure literal, which runs when it is called. It refuses a package variable whose initializer holds:
+**A package variable is constant data.** A module with an entry has no start of the runtime: the loader maps its data as the file holds it (`MODULE_CONTRACT.md`, "Package variables are constant data at the load"). `global_initializer_check` (`tools/modustool/commands/check.fm`) parses each source of the kernel, of the boot program, of the modules and of the source library that is not a test and not for the host alone, one folder as one package. It reads the bodies of the `when` blocks too, and not the body of a procedure literal, which runs when it is called. It refuses a package variable whose initializer holds:
 
 - a slice expression (`params[:]`), or the operator `&`;
 - the name of a package variable of the same package, in any of its files;
@@ -927,15 +927,15 @@ The compiler makes each of these a step of the start of a program, and the varia
 modustool: src/library/modus/contract/root_delegation/role_catalog.odin:368: the package variable settings_faces has in its initializer a slice expression: the compiler makes it a step of the start of a program, which a module never runs, so it stays zero on the machine; write the slices as literals inside the table (docs/MODULE_CONTRACT.md, "Package variables are constant data at the load")
 ```
 
-**The display texts of the modules.** Each display text of a module — a `member_texts` table, a `Setting_Text` title, explanation or value label, a `*_EXPLANATION` constant, a `window_problem_texts` sentence, an action bar item, a button label, and a context menu item — must obey `docs/WRITING.md`. `display_text_check` (`tools/modustool/checks/display_text_check.odin`) parses each non-test source under `src/modules` and refuses forbidden words (`invalid`, `illegal`, `fatal`, `catastrophic`, `please`, `sorry`, `abort`, `kill`, `terminate`, `unable to`), contractions, `Error` or `Failure` titles, `failed` with no cause after it, non-sentence case, a label that ends with a period, and a sentence that lacks an end period or question mark.
+**The display texts of the modules.** Each display text of a module — a `member_texts` table, a `Setting_Text` title, explanation or value label, a `*_EXPLANATION` constant, a `window_problem_texts` sentence, an action bar item, a button label, and a context menu item — must obey `docs/WRITING.md`. `display_text_check` (`tools/modustool/commands/check.fm`) parses each non-test source under `src/modules` and refuses forbidden words (`invalid`, `illegal`, `fatal`, `catastrophic`, `please`, `sorry`, `abort`, `kill`, `terminate`, `unable to`), contractions, `Error` or `Failure` titles, `failed` with no cause after it, non-sentence case, a label that ends with a period, and a sentence that lacks an end period or question mark.
 
-**A bound of the tests is for a check.** `service_deadline_check` (`tools/modustool/checks/service_deadline_check.odin`) refuses `TEST_HANG_BOUND_MILLISECONDS` and `TEST_PROGRESS_OVERALL_BOUND_MILLISECONDS` in each source of `src/` but a host test, a test module, a demonstration (each is a case of a machine test) and `src/library/modus/system/test_bounds.odin`. A service or a library that waits for another part of the machine names a deadline of its contract from `system.ANSWER_BOUND_MILLISECONDS`, which is not over the hang bound of the tests, so that the line of the service that gives up comes before the report of the check.
+**A bound of the tests is for a check.** `service_deadline_check` (`tools/modustool/commands/check.fm`) refuses `TEST_HANG_BOUND_MILLISECONDS` and `TEST_PROGRESS_OVERALL_BOUND_MILLISECONDS` in each source of `src/` but a host test, a test module, a demonstration (each is a case of a machine test) and `src/library/modus/system/test_bounds.fm`. A service or a library that waits for another part of the machine names a deadline of its contract from `system.ANSWER_BOUND_MILLISECONDS`, which is not over the hang bound of the tests, so that the line of the service that gives up comes before the report of the check.
 
 **When they run.** `modustool check` runs the nine after the check of the imports, and `modustool rule-checks` runs them alone. Host tests of the tool hold the same conditions on the sources of the repository.
 
 ## The reuse list
 
-`CREDITS.md` is the one checked document for reused code, the licenses of the build inputs, reimplemented algorithms, design inspirations, and upstream funding links. `modustool check` runs `reuse_list_check` (`tools/modustool/checks/reuse_list.odin`), which verifies all four tables of `CREDITS.md` and compares Reused code with the records of the repository. The design: `src/md/infrastructure/credits_and_licences.md`.
+`CREDITS.md` is the one checked document for reused code, the licenses of the build inputs, reimplemented algorithms, design inspirations, and upstream funding links. `modustool check` runs `reuse_list_check` (`tools/modustool/commands/check.fm`), which verifies all four tables of `CREDITS.md` and compares Reused code with the records of the repository. The design: `src/md/infrastructure/credits_and_licences.md`.
 
 **The form of the four tables.**
 
@@ -948,7 +948,7 @@ modustool: src/library/modus/contract/root_delegation/role_catalog.odin:368: the
 
 | Works | Record |
 |---|---|
-| The fonts | The three lists of `tools/modustool/resources/vector_fonts.odin`; for each, `resources/fonts/<name>.license`, its line `License of the source: <words>.`, and the license file of the list |
+| The fonts | The three lists of `tools/modustool`; for each, `resources/fonts/<name>.license`, its line `License of the source: <words>.`, and the license file of the list |
 | Spleen 8x16 | `src/library/modus/graphics/FONT_LICENSE`, its line `SPDX-License-Identifier: <identifier>` |
 | The pointer themes | Each theme that the build makes (`pointer_theme_builds`) whose manifest has a line `license` that is not the license of `LICENSE` |
 | The cryptography of Odin | `src/library/modus/cryptography/origin.manifest`: one line or more gives the work of `LICENSE.odin.txt`; a line under `_fiat/` gives the work of `LICENSE.fiat-crypto.txt` |
@@ -1021,7 +1021,7 @@ nix develop -c modustool similarity pair src/modules/system/root/main.fm:300 src
 - `near <file>:<line>` prints the procedures whose similarity score with the procedure that holds the line is 0.5 or more, at most 20, each with its template and its blanks.
 - `pair <file>:<line> <file>:<line>` prints the score of two procedures, whatever its value, with their template and each blank.
 
-**What it does not read.** The copies of the works of others that `src/library/modus/cryptography/origin.manifest` names, and the sources that a command of the tool writes: `src/library/modus/graphics/font.odin`, and each file whose first line starts with `// This file is the output of`. The report lists each file that it does not read, with the reason. It keeps three areas apart in each measure: the system (`src/`, no test), the tool (`tools/`, no test), and the tests (a file `_test.odin`, a scenario of the tool, a file whose first line is a build tag with `!freestanding`).
+**What it does not read.** The copies of the works of others that `src/library/modus/cryptography/origin.manifest` names, and the sources that a command of the tool writes: `src/library/modus/graphics/font.fm`, and each file whose first line starts with `// This file is the output of`. The report lists each file that it does not read, with the reason. It keeps three areas apart in each measure: the system (`src/`, no test), the tool (`tools/`, no test), and the tests (a file `_test.odin`, a scenario of the tool, a file whose first line is a build tag with `!freestanding`).
 
 **The normal form.** Before it compares, the finder removes the differences that do not change what the code does: the layout, the comments, the parentheses, the names of the locals (each one becomes the order of its declaration in its procedure), the name of an import, the direction of a comparison (`a > b` is `b < a`), a negated equality, a double negation, `x += y` (it is `x = x + y`), the order of the operands of `==`, `!=`, `&`, `|` and `~` when both are pure, a counted `for` loop (it is `for i in a..<b`), a negated condition with two branches, a boolean return (`if c { return true }; return false` is `return c`), and the arithmetic of integer literals. The order of `+`, `*`, `&&` and `||`, the names of the fields and the names of the globals stay: without the types, the syntax does not prove that they are the same behaviour.
 
@@ -1079,7 +1079,7 @@ The template hash does not change when a file moves, when a local is renamed, or
 
 ## A module from a source outside the repository
 
-`modustool module-build` builds an outside module (`glossary/communication.md`, "Outside module"): a module whose source is in a folder of another project. It writes the module file and the debug object. The build is the build of a module of the system: the same two steps, in the same procedures (`MODULE_CONTRACT.md`, "The steps of one module, as implemented"). The code is `tools/modustool/build/outside_module.odin`.
+`modustool module-build` builds an outside module (`glossary/communication.md`, "Outside module"): a module whose source is in a folder of another project. It writes the module file and the debug object. The build is the build of a module of the system: the same two steps, in the same procedures (`MODULE_CONTRACT.md`, "The steps of one module, as implemented"). The code is `tools/modustool/commands/build.fm`.
 
 **What the folder holds.** One Odin package, its `.asm` files if it has some, and its module description, `module.lex` (`glossary/code.md`, "Module description"). A source imports the packages of the system from the source library `modus`: `import "modus:system"`.
 
@@ -1234,7 +1234,7 @@ builds the module of a recipe with clang: each file with the flags of a C file o
 
 ## The SDK
 
-The SDK (`glossary/communication.md`, "SDK") packages the public surface of modus into a self-contained directory so a developer can build an outside module in Odin or in any compiled language with no repository checkout and no Nix. The design is `src/md/infrastructure/sdk.md` and `src/md/infrastructure/language_neutral_abi.md`; the code is `tools/modustool/build/sdk.odin`.
+The SDK (`glossary/communication.md`, "SDK") packages the public surface of modus into a self-contained directory so a developer can build an outside module in Odin or in any compiled language with no repository checkout and no Nix. The design is `src/md/infrastructure/sdk.md` and `src/md/infrastructure/language_neutral_abi.md`; the code is `tools/modustool/commands/build.fm`.
 
 **What an SDK directory holds.**
 
@@ -1259,7 +1259,7 @@ modustool sdk-convert <object.o> <module.manifest> <output.modus> [--sdk <sdk-di
 
 ## The self-hosting check
 
-`modustool self-host` verifies that `modustool` builds itself to identical bytes in two isolated staging directories. The design is in `src/md/features/bootstrap.md`; the code is `tools/modustool/build/bootstrap.odin`.
+`modustool self-host` verifies that `modustool` builds itself to identical bytes in two isolated staging directories. The design is in `src/md/features/bootstrap.md`; the code is `tools/modustool/commands/bootstrap.fm`.
 
 ```
 modustool self-host [--staging-dir <folder>]
@@ -1271,7 +1271,7 @@ modustool self-host [--staging-dir <folder>]
 
 ## The self-hosting of the C compiler
 
-`modustool c-self-host` verifies that the C compiler builds itself through the assembler of modus: `chibicc` built by clang compiles the sources of `chibicc`, and two stages built by `chibicc` have one BLAKE3 hash. The design is in `src/md/features/bootstrap.md`, "The self-hosting of the C compiler"; the code is `tools/modustool/build/c_self_host.odin`. It runs in a shell of the flake: it reads the outside source of `chibicc` through the variable `CHIBICC_SOURCE`, and runs clang, nasm and ld.lld.
+`modustool c-self-host` verifies that the C compiler builds itself through the assembler of modus: `chibicc` built by clang compiles the sources of `chibicc`, and two stages built by `chibicc` have one BLAKE3 hash. The design is in `src/md/features/bootstrap.md`, "The self-hosting of the C compiler"; the code is `tools/modustool/commands/build.fm`. It runs in a shell of the flake: it reads the outside source of `chibicc` through the variable `CHIBICC_SOURCE`, and runs clang, nasm and ld.lld.
 
 ```
 modustool c-self-host [--libraries]
@@ -1362,7 +1362,7 @@ All the automation of the project is one program of the host, `tools/modustool`.
 | `release image`, `release tag-check <tag>` | The files of a release in `dist/`: the GPT disk image of the release volume compressed with zstd, `SHA256SUMS.txt` and its release signature, with the keys of the publisher only and the pointer theme of the system only; the check that a tag names the release number (`INSTALL.md`, `src/md/infrastructure/release_image.md`) |
 | `verify <image> <checksum list>` | Verifies the release signature of the checksum list with `resources/keys/release_signing_key.public`, then the SHA-256 of the image (`INSTALL.md`, "2. Verify the files") |
 | `font`, `vector_fonts`, `pointers`, `logo`, `portraits` | Convert a source (a font, a pointer theme, the mark, the pictures of the hall of fame) into the files of the repository. A build reads the result, never the source |
-| `unicode_tables` | Writes `src/library/modus/text_rendering/unicode_tables.odin` from the Unicode Character Database of `UNICODE_DATA_SOURCE`: the bidi classes, the marks, the combining classes, the joining types, the mirrored pairs, the compositions and the presentation forms of Arabic (`src/md/features/written_shaping.md`). A generated file: change the command, then run it |
+| `unicode_tables` | Writes `src/library/modus/text_rendering/unicode_tables.fm` from the Unicode Character Database of `UNICODE_DATA_SOURCE`: the bidi classes, the marks, the combining classes, the joining types, the mirrored pairs, the compositions and the presentation forms of Arabic (`src/md/features/written_shaping.md`). A generated file: change the command, then run it |
 | `script_fonts` | Writes the script font set of `SCRIPT_FONT_SOURCES` to `build/fonts/script_fonts.bin`, checks it as a machine does, and prints its hash; each build writes it too, with its name, the resource `script_fonts_name` of the boot image (`src/md/features/script_fonts.md`) |
 | `mark <what> [options]` | Makes one file of the mark: the still mark, a frame, an animation, a tile map, the table of a tile map, the picture for a developer, as a PNG file, an icon file, a vector file or an animated PNG file; `mark uses` prints the table of the uses ("The pictures of the mark") |
 | `similarity`, `similarity near <file>:<line>`, `similarity pair <file>:<line> <file>:<line>` | Measures how similar the code pieces of `src/` and `tools/` are: families with their factoring template, ranked by the nodes that a factoring saves, in `build/similarity/`; or the procedures most similar to one; or the score of two procedures ("The similarity finder") |
@@ -1482,7 +1482,7 @@ In the check of the flake, each part runs in a part derivation of its own ("The 
 
 `modustool test <part>` runs one part only, for the work on it, and builds only the boot volumes of its row ("The incremental build", "The volumes of a command"). `modustool test --fast [--no-shots] [--cache <dir>] <part>` (with optional `steps ...`) builds user modules in fast iteration mode (`Optimization_Mode.None`) and builds only the modules and boot volumes of `<part>` before running it; `--no-shots` skips `.Shot` QMP screenshot captures during iteration runs while default `modustool test`, `modustool check` and `modustool screenshots` keep full screenshot verification; `--cache <dir>` (or `MODUS_BUILD_CACHE`) opts into the shared host module build cache; `test --fast` requires a part name, and `--fast`, `--no-shots` and `--cache` are refused with `from <folder>`. An argument that is not a part is refused before the build: the command prints the parts that it knows and ends with the exit code 2.
 
-The table is in the tool (`test_parts`, `tools/modustool/machine/test_parts.odin`), and a host test checks each line below against it: a new part is one row there, one line here, and one entry in `tools/modustool/machine/test_part_files.json`, which names the scenario files of the part. The file that holds the run procedure of the part registers it (`test_part_scenario_register`); a host test refuses a part whose run no file of its own registers.
+The table is in the tool (`test_parts`, `tools/modustool/commands/run.fm`), and a host test checks each line below against it: a new part is one row there, one line here, and one entry in `tools/modustool/machine/test_part_files.json`, which names the scenario files of the part. The file that holds the run procedure of the part registers it (`test_part_scenario_register`); a host test refuses a part whose run no file of its own registers.
 
 #### A step range
 
@@ -1621,7 +1621,7 @@ The instruction address is RIP in 64-bit code, and the base of CS plus EIP in th
 - **The firmware**: its flash, which QEMU maps under 4 GiB with the sizes of the code file and of the variable store of the machine, and the copy of the end of the flash under 1 MiB. A processor that waits for its start is at the reset vector, in the flash.
 - **No known code**: any other address. The firmware also runs code that it copied to memory, and the boot program is where the firmware loaded it; the tool knows neither range, so such an address is no known code. The registers in the file still give it.
 
-This read never makes a test fail, and never hides the first fault: the line of the failed step comes first. If QEMU ended or does not answer, the tool writes one line, "modustool: the processors of <log> at the failure: none: ...", and goes on. A text that the reader of the tool refuses gives one line with the fault, and the file keeps the text. A host test gives the reader damaged texts first (`tools/modustool/machine/processor_state_test.odin`).
+This read never makes a test fail, and never hides the first fault: the line of the failed step comes first. If QEMU ended or does not answer, the tool writes one line, "modustool: the processors of <log> at the failure: none: ...", and goes on. A text that the reader of the tool refuses gives one line with the fault, and the file keeps the text. A host test gives the reader damaged texts first (`tools/modustool/commands/run.fm`).
 
 ### The operation sequences
 
@@ -1675,7 +1675,7 @@ The corpus of the kernel operations is in `tools/modustool/fuzz/fuzzing_corpus/o
 
 ### The disk of the disk processes
 
-The part `disk_processes` needs a data disk that holds a module file before any machine runs. The tool writes that disk itself (`tools/modustool/build/module_disk.odin`, the writer that `module-disk` uses too): a file `build/test_disk_modules_disk.img` in the format of the storage service (`STORAGE.md`, "3. The format on the disk"), with the store `module_files`, whose root tree holds the module files and, for the test, a disk grant table, and the store `module_files.principal.1` of the named principal 1, with a module file and a disk grant table. The writer makes one commit of a new disk: the blocks of data and the object nodes of each file, one leaf with the entries in the order of their names, the store block, then the root. A block of zero bytes is a hole, as in the storage service. The writer changes no disk that exists, and takes at most the 24 entries of one leaf.
+The part `disk_processes` needs a data disk that holds a module file before any machine runs. The tool writes that disk itself (`tools/modustool/commands/build.fm`, the writer that `module-disk` uses too): a file `build/test_disk_modules_disk.img` in the format of the storage service (`STORAGE.md`, "3. The format on the disk"), with the store `module_files`, whose root tree holds the module files and, for the test, a disk grant table, and the store `module_files.principal.1` of the named principal 1, with a module file and a disk grant table. The writer makes one commit of a new disk: the blocks of data and the object nodes of each file, one leaf with the entries in the order of their names, the store block, then the root. A block of zero bytes is a hole, as in the storage service. The writer changes no disk that exists, and takes at most the 24 entries of one leaf.
 
 The tool prints one line for each file, with the hash that the command `start_from_disk` names:
 
@@ -1736,7 +1736,7 @@ Host tests check the writer with the code of the open of the storage service (`s
 
 ### The clock of a test machine
 
-The setting `appearance` is `auto` on a new disk, and `auto` follows the hour of the day (`docs/DESIGN.md`, "The appearances"). So the tool gives each test machine a real-time clock at 01:00 UTC of the day of the host (`-rtc base=`, `tools/modustool/machine/machine_clock.odin`): each picture of a test is in the dark appearance, whatever the hour of the run, and a run has six hours before 07:00. `modustool run` gives the machine the clock of the host.
+The setting `appearance` is `auto` on a new disk, and `auto` follows the hour of the day (`docs/DESIGN.md`, "The appearances"). So the tool gives each test machine a real-time clock at 01:00 UTC of the day of the host (`-rtc base=`, `tools/modustool/commands/run.fm`): each picture of a test is in the dark appearance, whatever the hour of the run, and a run has six hours before 07:00. `modustool run` gives the machine the clock of the host.
 
 The tool keeps the difference between the clock that it gave and the clock of the host. Each check of a date of the machine (the step `Date`, a call with `date_after`, the field `Date` of `server`) takes the difference off, then checks the date by order against the clock of the host.
 
@@ -1897,7 +1897,7 @@ The outputs of the record are the files of the volume that a machine or a test r
 
 **Fast iteration mode (`--fast`), per-volume module filtering, and shared host module cache (`MODUS_BUILD_CACHE` / `--cache <dir>`).** `modustool build --fast [volume]` and `modustool test --fast <part>` run with `Optimization_Mode.None` (`src/md/infrastructure/fast_build.md`). User modules compile with `odin build -o:none -use-single-module -no-thread-local`, run `opt -O1 -S` on the IR before `facts_reached`, and compile objects with `llc -O1` (so stack slot coloring keeps inlined frames inside `STACK_PAGES`). Kernel modules (`src/modulus`) and library modules (`text_rendering`, `drawing`, `store_library`) always compile with `-o:speed` and `llc -O3` so stack frames stay fixed-size for `kernel_stack_check` and library modules carry no read-only relocation tables. The boot program (`src/boot`) always compiles with `-o:speed` so dead `text_rendering` branches are eliminated before `lld-link /nodefaultlib`. When `--fast` targets specific boot volume(s), the tool compiles only the modules belonging to those volume(s)' boot images, their kernels, and their transitive `imports` and `children` (for example, `build --fast console` compiles only the 13 console modules plus `text_rendering` and `kernel`, and `build --fast secure_boot` skips all test-only modules). Opting into `MODUS_BUILD_CACHE=<dir>` or `--cache <dir>` stores finished module artifacts (`.module`, `.debug`, `sources.list`, `reached_facts.list`, `kernel_stack.measure`) keyed by canonical repo-relative `Build_Key_Inputs` BLAKE3 hashes with atomic writes and BLAKE3 integrity verification on read, reusing unchanged modules across worktrees and branch switches. `modustool build`, `modustool build whole`, `modustool test <part>`, `modustool check`, `modustool repeat`, `modustool screenshots`, `modustool measure`, `modustool release`, `modustool ship`, and `nix flake check` continue using `Optimization_Mode.Speed` (`-o:speed` and `llc -O3`), building all modules without the shared host cache.
 
-The volumes of the parts are in the table of the parts (`test_parts`, `tools/modustool/machine/test_parts.odin`), and those of the other commands in `command_volumes`, with the procedures that start the machines of each row: a host test reads the sources of the tool and fails when such a procedure names a volume that is not in its row, or is in no row.
+The volumes of the parts are in the table of the parts (`test_parts`, `tools/modustool/commands/run.fm`), and those of the other commands in `command_volumes`, with the procedures that start the machines of each row: a host test reads the sources of the tool and fails when such a procedure names a volume that is not in its row, or is in no row.
 
 A volume that a command does not need is not built and not checked. It stays with its record, and the next command that needs it compares the record with the inputs of that time. A machine never starts from such a volume: the tool starts a machine only from a volume that the build of the same host process built or kept, and refuses any other with an error.
 
@@ -1917,7 +1917,7 @@ One whole build before the incremental build, on a host with 16 processors, read
 
 ### The floors measured
 
-Each machine test fails on a line `root: <module> passed its floor before its first state of work` (`tools/modustool/machine/floor_check.odin`): the floor that the module states is below the peak of its budget there (`MODULE_CONTRACT.md`, "The floor of a module"). `modustool floors measured <log> ...` reads the lines `root: <module> reached its first state of work with a peak of <n> pages, for a floor of <m> pages` of the logs of machine runs, raw or rendered, and prints for each module with an entry the larger peak of its lines, its floor, and the working memory that its source states so that the floor is the peak. A module whose working memory is marked `Measure pending` and that has no line in the logs is named: it says no first state of work. The command changes no file; the host tests `the_floors_command_reads_the_peaks_of_a_log` and `the_measured_working_memory_makes_the_floor_the_peak` give its edges.
+Each machine test fails on a line `root: <module> passed its floor before its first state of work` (`tools/modustool/commands/run.fm`): the floor that the module states is below the peak of its budget there (`MODULE_CONTRACT.md`, "The floor of a module"). `modustool floors measured <log> ...` reads the lines `root: <module> reached its first state of work with a peak of <n> pages, for a floor of <m> pages` of the logs of machine runs, raw or rendered, and prints for each module with an entry the larger peak of its lines, its floor, and the working memory that its source states so that the floor is the peak. A module whose working memory is marked `Measure pending` and that has no line in the logs is named: it says no first state of work. The command changes no file; the host tests `the_floors_command_reads_the_peaks_of_a_log` and `the_measured_working_memory_makes_the_floor_the_peak` give its edges.
 
 ### The deepest stack of the kernel
 
@@ -1928,7 +1928,7 @@ Each processor has one kernel stack of 16 pages (65 536 bytes, `op.KERNEL_STACK_
 | What | Where it comes from |
 |---|---|
 | The frame of each compiled procedure | The section `.stack_sizes` of the linked file: `llc -stack-size-section` writes the address and the bytes of each frame. No segment holds the section, so the module file does not change |
-| The frame of each procedure of assembly that compiled code calls | The table `assembly_frames` of `kernel_stack_rules` in `tools/modustool/build/kernel_stack.odin`: the bytes that it pushes, read from its source |
+| The frame of each procedure of assembly that compiled code calls | The table `assembly_frames` of `kernel_stack_rules` in `tools/modustool/commands/build.fm`: the bytes that it pushes, read from its source |
 | The calls | The listing of `llvm-objdump -d` of the linked kernel, which the check of the vector instructions reads too: a `call` to the start of a procedure is a call, a jump to the start of another procedure is a tail call |
 | The arguments pushed outside a frame, and the indirect tail calls | The scan of the stack pointer (`glossary/running_code.md`) through each compiled procedure of the listing: the count at a call, less the frame, is pushed under the callee; a jump through a register at a count of 0 is a tail call |
 | The places where the kernel starts on the stack | The table `entries` of `kernel_stack_rules`: `kernel_interrupt` from a process (the frame of 22 values and a return address above it), `kernel_interrupt` after a return that the processor refused (48 bytes more), `first_run`, `schedule_from_the_top` and `processor_entry` (a null return address) |
@@ -1988,14 +1988,14 @@ A build key holds the path of each source, so a move of a folder builds each mod
 
 The machine test acts as the keyboard and the mouse of the machine. Each key and each move goes to the virtual keyboard and the virtual mouse of QEMU, so the input service of the system reads them from the keyboard controller as it reads real devices. The tool has no other way in: no export of the system takes a key or a move.
 
-The tool talks to QEMU on its machine protocol (QMP), on a Unix socket beside the log of the machine (`build/test_output*.qmp`). A second socket of the same protocol is for the worker of a film only ("The film"). A command is one line of JSON, and QEMU answers each command with one line: the tool knows when QEMU did it (`tools/modustool/machine/qmp.odin`, `qmp_socket_linux.odin`, `machine_input.odin`). The monitor of QEMU for a reader stays on the standard input: the tool ends QEMU through it.
+The tool talks to QEMU on its machine protocol (QMP), on a Unix socket beside the log of the machine (`build/test_output*.qmp`). A second socket of the same protocol is for the worker of a film only ("The film"). A command is one line of JSON, and QEMU answers each command with one line: the tool knows when QEMU did it (`tools/modustool/commands/run.fm`, `qmp_socket_linux.odin`, `machine_input.odin`). The monitor of QEMU for a reader stays on the standard input: the tool ends QEMU through it.
 
 **No wait is a fixed time.** After an input, the tool waits for a condition, with the bound of a hang ("The bounds of the tests"):
 
 - **Keys.** The keys of a typed line, with its Enter, are one list. One command of QMP (`input-send-event`) presses and releases several keys with no time between two events. The queue of the virtual keyboard holds 16 bytes, and QEMU drops, with no error, a byte that finds it full; a key is 3 bytes, a key with a prefix (an arrow, Page Up) 5, a key with Shift 6. So the tool cuts the list into commands of 16 bytes at most, and sends the next command when the keyboard controller says that it holds no byte: the system read the bytes before. The tool reads the status of the controller through QEMU, and the read changes nothing in the machine.
 - **The condition after the keys.** When the process `remote` runs, the tool reads the count of key records of `compositor.pointer()` before the list, and goes on when the count grew by one record for each press and each release: one call for each read of the count, not several for each key. A count that stops short is a failure, and the message has the count. The same read gives `keys_refused`, the key records that the compositor lost because a window did not read: a number above 0 is a failure. Before `remote` runs, and when the scenario revoked its grant, the condition is that the system read each byte of the keyboard. The input service takes a byte of the keyboard from the controller only when the input ring has room for its record (`ARCHITECTURE.md`, "The path of a key"), so "the controller holds no byte" also says that the input ring took each key record.
 - **The dependency on QEMU.** "The controller holds no byte" is bit 0 of the status port at 0. QEMU sets that bit again inside the read of the data port while the queue of the device holds a byte, so the bit at 0 means that the queue is empty. This holds while the property `kbd-throttle` of the i8042 device is false, which is its default; with `kbd-throttle` true the bit stays 0 for 1 ms after each byte, and the condition is false. The tool does not set that property.
-- **The echo of a line of the console.** The two conditions above stop at the compositor or at the input ring. A key then goes through the ring of the window and the terminal ring. The console writes each line that it enters on the log, as `[console] > text`, before it runs it. So after the keys of a step `Type` that goes to the console, the tool waits for that line of the log: each key of the line and its Enter reached the console, in order. A line with no echo fails at the step that typed it. The message names the line, gives the counts `keys`, `keys_waiting` and `keys_refused` of the compositor when the tool can call it, and quotes each line of the log that says that a queue refused a record or that the input ring was full. The tool waits for the echo only when it knows that the console takes the line now (`tools/modustool/machine/console_echo.odin`):
+- **The echo of a line of the console.** The two conditions above stop at the compositor or at the input ring. A key then goes through the ring of the window and the terminal ring. The console writes each line that it enters on the log, as `[console] > text`, before it runs it. So after the keys of a step `Type` that goes to the console, the tool waits for that line of the log: each key of the line and its Enter reached the console, in order. A line with no echo fails at the step that typed it. The message names the line, gives the counts `keys`, `keys_waiting` and `keys_refused` of the compositor when the tool can call it, and quotes each line of the log that says that a queue refused a record or that the input ring was full. The tool waits for the echo only when it knows that the console takes the line now (`tools/modustool/commands/run.fm`):
   - The console is in front: the last step that changed the front window was the step `Front` of the console, or a step `Click_Element` or `Wheel` in the console. A step `Wheel` in another window makes that window the front one, and so does a step `Resize`, which drags the bottom left corner of a window and waits for the line of the compositor with its new size. A step `Click_Absolute` or `Press_Absolute` makes the window that it presses the front one. A step `Launch`, `Move`, `Close`, `Click` or `Drag`, a step `Click_Element` in another window or in the palette, the key of the palette, and a typed line that has `start(` make the front window unknown. The tool then waits for no echo, as for a line typed into the window of another process.
   - No line can still run: a step `Wait` passed since the step `Type` before. The console enters a line only when the line before it ended. A line typed with no `Wait` since the line before it is owed: the tool waits for its echo, in order, at the next step `Type` of the console that has a `Wait` before it.
   - A step `Keys` and a step `Key` have no echo: they enter no line.
@@ -2047,7 +2047,7 @@ A picture shows a window that its process drew after the line of the log that th
 1. each process sent the picture of its last change;
 2. the compositor drew each picture that it received.
 
-A picture that is taken too early is wrong, and no test fails. So the tool reads the two facts, and takes the picture when they hold. The code is `tools/modustool/machine/screen_settle.odin`.
+A picture that is taken too early is wrong, and no test fails. So the tool reads the two facts, and takes the picture when they hold. The code is `tools/modustool/commands/run.fm`.
 
 **The condition by calls.** When the tool can call the compositor through `remote`, it makes three reads in this order: `monitor.processes()`, then `compositor.windows()` and `compositor.screen()`, then `monitor.processes()` again. The screen is settled when, for each window:
 
@@ -2076,7 +2076,7 @@ The hang bound ends a wait for a screen that never settles. The test fails, and 
 
 ### The film
 
-`modustool film [--fast] [<name>]` builds the main boot volume, starts a test machine, runs the scenario of the film, and writes two files from the same pictures: `build/films/<name>.mp4` and `build/films/<name>.webm`. Passing `--fast` (before or after `<name>`) compiles user modules in fast iteration mode (`Optimization_Mode.None`) and builds only the modules needed by the main boot volume; omitting `--fast` uses `-o:speed`. It copies the MP4 file and three of its pictures, as PNG files, to a new folder of the development log (`<date>_film_<name>`). It copies the WebM file to `docs/films/<name>.webm` when a news entry names the film ("The film of a document"). A film is not a test: no check runs it. The code is `tools/modustool/machine/film.odin`.
+`modustool film [--fast] [<name>]` builds the main boot volume, starts a test machine, runs the scenario of the film, and writes two files from the same pictures: `build/films/<name>.mp4` and `build/films/<name>.webm`. Passing `--fast` (before or after `<name>`) compiles user modules in fast iteration mode (`Optimization_Mode.None`) and builds only the modules needed by the main boot volume; omitting `--fast` uses `-o:speed`. It copies the MP4 file and three of its pictures, as PNG files, to a new folder of the development log (`<date>_film_<name>`). It copies the WebM file to `docs/films/<name>.webm` when a news entry names the film ("The film of a document"). A film is not a test: no check runs it. The code is `tools/modustool/commands/run.fm`.
 
 | Film | What it shows | Scenario |
 |---|---|---|
@@ -2147,7 +2147,7 @@ A film cue (`glossary/project.md`, "Film cue") is a named moment of a film: the 
 - A film with no cue writes an empty cue file, so the file of an earlier run never stays beside a new film.
 - Why: a film has the speed of the machine, so a time that an editor guesses drifts from the film on another host. An editor places a caption at the time of its cue. The time of a cue is the time of the film: the first picture of a film is at its start.
 
-The code is `film_cue_note`, `film_cue_text` and `film_cue_name_problem` in `tools/modustool/machine/film.odin`. The design: `src/md/infrastructure/film_cues.md`.
+The code is `film_cue_note`, `film_cue_text` and `film_cue_name_problem` in `tools/modustool/commands/run.fm`. The design: `src/md/infrastructure/film_cues.md`.
 
 ### The film of a document
 
@@ -2159,7 +2159,7 @@ A news entry can name a film: `film: docs/films/<name>.webm` in its head (`news/
 - The bound of 4 MiB: each version of the file stays in the history of the repository, and a reader of the site loads it on a phone. The film of the palette, 36.8 s of the whole screen, has 1.5 MiB.
 - A film is not the same bytes at each run: the pictures are taken at the times of the host. Run the command to change the film, and commit the new file only then.
 
-The tool reads the width and the height of the pictures from the file itself (`film_document_picture_size`: the element `Tracks` of the segment, the first track with `PixelWidth` and `PixelHeight`). The site states them on the `video` element (`SITE.md`, "The film of a news entry"). The code is `tools/modustool/machine/film_document.odin`, which writes the film, and `tools/modustool/checks/film_document_check.odin`, which reads it for the check of the news.
+The tool reads the width and the height of the pictures from the file itself (`film_document_picture_size`: the element `Tracks` of the segment, the first track with `PixelWidth` and `PixelHeight`). The site states them on the `video` element (`SITE.md`, "The film of a news entry"). The code is `tools/modustool/commands/run.fm`, which writes the film, and `tools/modustool/commands/check.fm`, which reads it for the check of the news.
 
 **A film shows time; a test waits for conditions.** A scenario of a test has no fixed time ("How the tool sends input and waits"). A film is for a viewer, who must see a text being typed and must have the time to read a state. So a film has two kinds of step with a fixed time, and they exist only in the scenario of a film:
 
@@ -2174,7 +2174,7 @@ These times never stand for a condition. After each key of `Film_Type` the tool 
 
 ### The pictures of the mark
 
-One generator makes each file of the mark (`tools/modustool/resources/mark_pictures.odin`, `mark_formats.odin`, `mark_tile_map.odin`, `mark_developer_picture.odin`). The data of the mark is in `src/library/modus/mark`; the generator turns a request into the bytes of a file. Three commands ask it:
+One generator makes each file of the mark (`tools/modustool`, `mark_formats.odin`, `mark_tile_map.odin`, `mark_developer_picture.odin`). The data of the mark is in `src/library/modus/mark`; the generator turns a request into the bytes of a file. Three commands ask it:
 
 | Command | What it asks |
 |---|---|
@@ -2287,7 +2287,7 @@ A release (`glossary/project.md`, "Release") is one section of `CHANGELOG.md`, o
 **What `ship` does, in order.**
 
 1. It refuses a branch other than `master`, a tree with changes that are not committed, and a `master` that does not hold `origin/master` after a fetch.
-2. It takes the newest release: the higher of `RELEASE_NUMBER` in `src/library/modus/contract/release/release.odin`, read from the file, and of the highest tag `v*`. It takes the next number from it.
+2. It takes the newest release: the higher of `RELEASE_NUMBER` in `src/library/modus/contract/release/release.fm`, read from the file, and of the highest tag `v*`. It takes the next number from it.
 3. It runs `changelog release`. If that fails, it puts the tree back to the last commit, and removes the copy of the measure record that git does not track yet.
 4. It commits `CHANGELOG.md`, the source of the release number, the deleted fragments and the copy of the measure record, with the message `Release <number>`.
 5. It builds the checks of the flake on the release commit: `nix build --no-link --keep-going --max-jobs 2 --cores 8 .#checks.x86_64-linux.pre-commit .#checks.x86_64-linux.static .#checks.x86_64-linux.boot-test`. The release commit changes `RELEASE_NUMBER`, an input of every module, so the checks of the commit before are not the checks of the release. If a check fails, `ship` undoes the commit and stops.
@@ -2309,7 +2309,7 @@ A release (`glossary/project.md`, "Release") is one section of `CHANGELOG.md`, o
 | The order | The release numbers descend and the release times do not rise. Two headings with a time compare by the minute; with a day alone, by the day |
 | The release links | One for each release, in the order of the releases, each with the address of its release tag; no link for a number that is not a release; no empty line between two links; nothing after them |
 
-The code is `tools/modustool/checks/changelog.odin` and `tools/modustool/checks/ship.odin`; the host tests are `changelog_test.odin` and `ship_test.odin`. A test checks the plan of git commands as data, and never runs git.
+The code is `tools/modustool/commands/check.fm` and `tools/modustool/commands/check.fm`; the host tests are `changelog_test.odin` and `ship_test.odin`. A test checks the plan of git commands as data, and never runs git.
 
 ### The merge queue
 
@@ -2350,7 +2350,7 @@ Run it from the main working tree, on `master`, with no change in the tree. The 
 
 The queue stops after `QUEUE_FAULT_LIMIT` (2) branches at fault, and it never starts a check past the budget. The budget is the worst case of two branches at fault, so it stops only a run where a check fails with no branch at fault, as a check that fails once. The branches that were not checked stay branches, and the report says why.
 
-The exit status is 0 when every branch merged, and 1 otherwise. The code is `tools/modustool/checks/merge_queue.odin`. The host tests, `merge_queue_test.odin`, give the run of the groups a host with no git and no Nix, whose checks fail from a list, and check the refusals, the messages, the side of a conflict, the halves, the budget at each size up to the limit, the order of the merges, and each stop.
+The exit status is 0 when every branch merged, and 1 otherwise. The code is `tools/modustool/commands/check.fm`. The host tests, `merge_queue_test.odin`, give the run of the groups a host with no git and no Nix, whose checks fail from a list, and check the refusals, the messages, the side of a conflict, the halves, the budget at each size up to the limit, the order of the merges, and each stop.
 
 ### The rename of the library
 
@@ -2361,13 +2361,13 @@ The exit status is 0 when every branch merged, and 1 otherwise. The code is `too
 - It rewrites the path of each import line and each old form of a comment in a `.odin` file, and each old form of a `.md`, `.txt` or `.manifest` file. It does not read the news entries, the fragments, `CHANGELOG.md`, `docs/measures/`, the designs that name the old forms on purpose, or its own source and test.
 - It prints each move, each file changed with its count, and each line that still holds an old form: a string of a source, which a developer changes by hand.
 
-It is idempotent: a second run moves nothing and rewrites nothing. So a branch that was made before the rename merges `master`, then runs it, and its own additions at the old places move and change. The code is `tools/modustool/checks/library_rename.odin`; the host tests, `library_rename_test.odin`, run it on a temporary tree with a host that moves with no git, three times: before the rename, again, and after a branch added files at the old places.
+It is idempotent: a second run moves nothing and rewrites nothing. So a branch that was made before the rename merges `master`, then runs it, and its own additions at the old places move and change. The code is `tools/modustool/commands/check.fm`; the host tests, `library_rename_test.odin`, run it on a temporary tree with a host that moves with no git, three times: before the rename, again, and after a branch added files at the old places.
 
 ### The comparison of two measure records
 
 `modustool measure-compare <record before> <record after>` reads two measure records: `docs/measures/measures.txt`, a copy of a release in `docs/measures/releases/`, or the record of a build that a full check wrote before a change. For each measure of the first record, it prints its line in each record. For a measure that a series of the measure history follows, it prints the number of each and the ratio of the second to the first. A measure that one record does not hold, or that one run did not give, is named, with no number. It asserts nothing: two runs of one build differ, and the host runs other work.
 
-A change that moves the code of a writer, as a module that writes log facts in place of lines, compares the record of the full check before it with the record after it: the records of the log up to the start of the desktop, and the module files of the root service and of the compositor ("The measures of the log facts"). The code is `tools/modustool/checks/measure_compare.odin`, and its host test `measure_compare_test.odin`.
+A change that moves the code of a writer, as a module that writes log facts in place of lines, compares the record of the full check before it with the record after it: the records of the log up to the start of the desktop, and the module files of the root service and of the compositor ("The measures of the log facts"). The code is `tools/modustool/commands/check.fm`, and its host test `measure_compare_test.odin`.
 
 ### The roadmap
 
@@ -2421,24 +2421,24 @@ A few lines that say what the file is.
 
 **The last rule, and its limit.** The tool cannot know that a work is done. It knows that an entry of the changelog has the summary of an entry of the roadmap. So the fragment that ends a planned work takes the summary of its roadmap entry as its bold summary, and the check then fails until the entry is removed: the removal cannot be forgotten in that commit. A fragment with another summary is not seen: the rule helps the writer who follows it, and proves nothing about the others. Two summaries that are equal by chance name two works with one name; the roadmap entry then takes a more exact summary. Two summaries are compared with no regard to the case and to the marks (`roadmap_summary_key`).
 
-The code is `tools/modustool/checks/roadmap.odin`; the host tests are `roadmap_test.odin`. The page of the site: `SITE.md`, "The roadmap".
+The code is `tools/modustool/commands/check.fm`; the host tests are `roadmap_test.odin`. The page of the site: `SITE.md`, "The roadmap".
 
 ## The bounds of the tests
 
 A test checks a condition: a value, a state, a line of the log. A test that depends on the speed of the computer that runs it fails on a loaded host with no fault of the system, so no test asserts a speed.
 
 - **A time in a test has one role: to end a hang.** The bound is generous, and the same for each wait that has no reason of its own. It is never tuned to how fast the work is on some host.
-  - A step of a machine test, and each wait of the tool after an input (the keys, the pointer, a reply of QEMU): `HANG_BOUND`, 120 s (`tools/modustool/foundation/processes.odin`). The QUIC cases and the cases of `remote` of the peer, the HTTP client of the host, the calls of the host, the wait for a key and the start of swtpm use the same bound. A TCP case of the peer has `CASE_TIME_LIMIT`, 180 s: one case runs several timers of the server of 10 s and more, in time of the machine.
+  - A step of a machine test, and each wait of the tool after an input (the keys, the pointer, a reply of QEMU): `HANG_BOUND`, 120 s (`tools/modustool`). The QUIC cases and the cases of `remote` of the peer, the HTTP client of the host, the calls of the host, the wait for a key and the start of swtpm use the same bound. A TCP case of the peer has `CASE_TIME_LIMIT`, 180 s: one case runs several timers of the server of 10 s and more, in time of the machine.
   - The first Wait of a machine, its boot: `BOOT_HANG_BOUND`, 180 s.
-  - The checks of a process that a machine test runs: `system.TEST_HANG_BOUND_MILLISECONDS`, 60 s (`src/library/modus/system/test_bounds.odin`). It is under the bound of a step, so that the process writes its own report of the hang before the tool ends the machine.
+  - The checks of a process that a machine test runs: `system.TEST_HANG_BOUND_MILLISECONDS`, 60 s (`src/library/modus/system/test_bounds.fm`). It is under the bound of a step, so that the process writes its own report of the hang before the tool ends the machine.
 - **A case that can count its progress has a bound on a stall.** It ends when its count does not grow for `system.TEST_HANG_BOUND_MILLISECONDS`, or after `system.TEST_PROGRESS_OVERALL_BOUND_MILLISECONDS` (600 s) in all. The report names the step where the count stopped: a step that stays still tells a lost wake from a slow host. The Wait for the line of such a case has `PROGRESS_CASE_HANG_BOUND_SECONDS` (660 s), more than the overall bound of the process.
 - **A number of speed is a measure.** A duration, a rate, a count in one second or "at most N ms" is printed, and can go to the measure record (`docs/measures/measures.txt`). It never makes a test fail. A rate over a duration is measured in a measure run only ("A check by count, a measure by time").
 - **A behaviour in time of the system is checked by order and by its own clock.** A deadline that ends a wait, a budget of processor time that throttles a process, a timer of TCP, the idle timeout of QUIC and the clock are behaviours. The check has a lower bound where the behaviour is "not before" ("the idle end held its bound": the end came no earlier than the idle timeout, in time of the machine). Its upper side is the hang bound only, and the line prints how late the end came. A wake is checked by a deadline that is the hang bound: a wait that ended before its deadline was woken.
 - **A test waits for a condition, never for a fixed time.** A thread that must be in its wait before a wake is read with `Thread_State` or `Process_State` until it is `Waiting`. A stress of a fixed time goes on until each side did its work at least once.
 
-`modustool check` checks the steps of the machine tests (`tools/modustool/checks/test_bound_check.odin`). The field `seconds` of a step is a named constant, never a number, and a line of comment just above the constant gives its reason. The steps with a bound of their own today: the long case of the fault ring (its progress) and the firmware of the TPM and of Secure Boot (a command of the TPM that the firmware abandons costs it about two minutes).
+`modustool check` checks the steps of the machine tests (`tools/modustool/commands/check.fm`). The field `seconds` of a step is a named constant, never a number, and a line of comment just above the constant gives its reason. The steps with a bound of their own today: the long case of the fault ring (its progress) and the firmware of the TPM and of Secure Boot (a command of the TPM that the firmware abandons costs it about two minutes).
 
-The same check reads each `time.sleep` of the tool: its period is a name, and no digit stands outside a name in it (`time.Millisecond * 20` is refused too). A poll inside a bounded wait sleeps `CONDITION_POLL_PERIOD` (`tools/modustool/machine/machine_input.odin`); any other period is a constant with its reason, as the pause between the sends of the HTTP case "split" (`HTTP_SPLIT_SEND_PAUSE`), which shapes the input and waits for no state.
+The same check reads each `time.sleep` of the tool: its period is a name, and no digit stands outside a name in it (`time.Millisecond * 20` is refused too). A poll inside a bounded wait sleeps `CONDITION_POLL_PERIOD` (`tools/modustool/commands/run.fm`); any other period is a constant with its reason, as the pause between the sends of the HTTP case "split" (`HTTP_SPLIT_SEND_PAUSE`), which shapes the input and waits for no state.
 
 The check does not read the checks of the processes: `system.time() + 1000` is a poll interval in one place and a bound in another, and no rule on the text tells them apart. The rule for them is this section.
 

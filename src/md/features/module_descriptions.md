@@ -26,9 +26,9 @@ The terms Module description, Module recipe, Subject, Output description, Toolch
 | `module.txt` of each outside module | name, imports, defines, library, target | 4 files: `core_probe`, `core_probe_panic`, `db_browser`, `store_explorer` |
 | The package comment of each module | the first sentence, which the manual and the identity card of the site show | one for each module |
 | The constant `MODULE_BUDGET` of the source | the stated budget | stays in the source |
-| `tools/modustool/build/boot_volumes.odin` | the boot volumes: their kernel, their images, their keys | not a module description; it moves to the lexicon of modus with the boot images ("The boot images are recipes") |
-| `tools/modustool/build/default_plan.odin` | the default budget of 8 modules in the plan of principal 0 | not a module description: a value of the default plan, with its reason beside it; it stays |
-| `tools/modustool/build/library_imports_check.odin` | the rules of the imports of a source | not a module description: a rule of the repository; it reads the module descriptions where it read the table |
+| `tools/modustool/commands/boot_volume.fm` | the boot volumes: their kernel, their images, their keys | not a module description; it moves to the lexicon of modus with the boot images ("The boot images are recipes") |
+| `tools/modustool/commands/build.fm` | the default budget of 8 modules in the plan of principal 0 | not a module description: a value of the default plan, with its reason beside it; it stays |
+| `tools/modustool/commands/build.fm` | the rules of the imports of a source | not a module description: a rule of the repository; it reads the module descriptions where it read the table |
 
 The budget stays in the source: the module states it in its own file ([module_budget_request.md](module_budget_request.md)), and the build counts it from there.
 
@@ -246,8 +246,8 @@ Each layer adds one capability to a system that works:
 
 ## State
 
-Done: layer 1. The 185 files `module.lex` describe the 188 modules, and the 4 outside modules have one each; `tools/modustool/foundation/module_description_reader.odin` reads them.
+Done: layer 1. The 185 files `module.lex` describe the 188 modules, and the 4 outside modules have one each; `tools/modustool` reads them.
 
-Done, layer 2 less the boot images: `subtree`, `entries` and `field`; `lexicon.lex` at the root with `module_recipe`, `modules` and the C tools, whose builder is the module build ("The module build before the toolchain seed"); the output entries of a recipe, which the service `recipes` realises from its local store or a cache before a build. Host tests: `tools/modustool/build/application_lexicon_test.odin` checks one recipe for each description that the tool reads, the refusal of an import of no module, of a cycle and of a name twice, the re-key of one module and its importer and no other, and that collatz forces the 4 module recipes of the C tools of all the catalog and realises those 4 and no other. The evaluation of the catalog reads the descriptions in about a second on the host, most of it the hash of the files of the repository.
+Done, layer 2 less the boot images: `subtree`, `entries` and `field`; `lexicon.lex` at the root with `module_recipe`, `modules` and the C tools, whose builder is the module build ("The module build before the toolchain seed"); the output entries of a recipe, which the service `recipes` realises from its local store or a cache before a build. Host tests: `tools/modustool/commands/build.fm` checks one recipe for each description that the tool reads, the refusal of an import of no module, of a cycle and of a name twice, the re-key of one module and its importer and no other, and that collatz forces the 4 module recipes of the C tools of all the catalog and realises those 4 and no other. The evaluation of the catalog reads the descriptions in about a second on the host, most of it the hash of the files of the repository.
 
 Left: the toolchain seed and the guest build of a module recipe; the boot images as recipes and `images.lex`; the layers 3 and 4; the about sentences written by hand. The flake builds the system as one derivation.

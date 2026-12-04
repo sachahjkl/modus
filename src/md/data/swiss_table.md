@@ -33,11 +33,11 @@ When the system itself issues an identifier to a caller, it indexes directly int
 
 When keys are chosen externally (glyph descriptors, hashes, IP addresses, names):
 
-- **First user — private glyph cache** (`src/library/modus/text_rendering/private_cache.odin`): up to 4 096 entries keyed by a packed 64-bit glyph key, queried on every glyph of every drawn text run in every window process. Switched from a custom chained table to `hash_table.Hash_Index`.
+- **First user — private glyph cache** (`src/library/modus/text_rendering/private_cache.fm`): up to 4 096 entries keyed by a packed 64-bit glyph key, queried on every glyph of every drawn text run in every window process. Switched from a custom chained table to `hash_table.Hash_Index`.
 - **Future candidates**:
-  - **Storage hash index** (`src/library/internal/storage/storage_mount/hash_index.odin`, [hash_index.md](hash_index.md)): up to 262 144 object roots keyed by `(hash_prefix, size, store)`, currently seeded linear probing at 1/2 load with a hard `HASH_PROBE_LIMIT` and single-slot-per-key rule. Candidate for `Hash_Index(u32, ...)` when its probe bound and duplicate-key rules are adapted.
-  - **QUIC per-address budgets** (`src/library/modus/quic/server_budgets.odin`): 1 024 entries keyed by remote IPv4 address (`u32`), currently scanned linearly; hostile remote addresses make a seeded Swiss table a direct fit.
-  - **QUIC and TCP connection tables** (`src/library/modus/quic/server.odin`, `src/library/modus/tcp/`) and **storage block cache** (`src/modules/system/storage/engine.fm`, 64 cached blocks): small today, candidates for `Hash_Index` if their capacities grow beyond linear-scan range.
+  - **Storage hash index** (`src/library/internal/storage/storage_mount/hash_index.fm`, [hash_index.md](hash_index.md)): up to 262 144 object roots keyed by `(hash_prefix, size, store)`, currently seeded linear probing at 1/2 load with a hard `HASH_PROBE_LIMIT` and single-slot-per-key rule. Candidate for `Hash_Index(u32, ...)` when its probe bound and duplicate-key rules are adapted.
+  - **QUIC per-address budgets** (`src/library/modus/quic/server_budgets.fm`): 1 024 entries keyed by remote IPv4 address (`u32`), currently scanned linearly; hostile remote addresses make a seeded Swiss table a direct fit.
+  - **QUIC and TCP connection tables** (`src/library/modus/quic/server.fm`, `src/library/modus/tcp/`) and **storage block cache** (`src/modules/system/storage/engine.fm`, 64 cached blocks): small today, candidates for `Hash_Index` if their capacities grow beyond linear-scan range.
 - **Stay linear scans**: small name tables with tens of entries (`disk_process.Grant_Table`, `root` roles and running processes, `console` commands and variables, `network` ARP neighbors, `storage` store names).
 - **Excluded**: the kernel wait table (`modulus:word_table`: a bucket for each page frame, intrusive lists of the words and their waiters, keyed by the physical address of the word). The kernel imports no support packages and executes no SSE2 instructions.
 
@@ -79,7 +79,7 @@ When keys are chosen externally (glyph descriptors, hashes, IP addresses, names)
 
 ## First user: the private glyph cache
 
-`src/library/modus/text_rendering/private_cache.odin` (`Private_Cache`) is the first user outside the kernel. It maps packed 64-bit glyph keys to up to 4 096 `Private_Entry` records in every process that draws text (`compositor`, `terminal`, `settings`, `drawing`, and all window processes).
+`src/library/modus/text_rendering/private_cache.fm` (`Private_Cache`) is the first user outside the kernel. It maps packed 64-bit glyph keys to up to 4 096 `Private_Entry` records in every process that draws text (`compositor`, `terminal`, `settings`, `drawing`, and all window processes).
 
 - Switched from its custom chained bucket array (`buckets: [8192]u16`, 16 384 bytes, plus `next_in_bucket` chain pointers) to `hash_table.Hash_Index(u16, 340)` (5 440 slots, 4 760 capacity at 7/8 load, 75.3% peak load at 4 096 entries, 16 344 bytes).
 - Keeps `size_of(Glyph_Memory)` within the exact 354-page budget (`display.GLYPH_MEMORY_PAGES_IN_THE_BUDGETS`) declared by every window process.
@@ -112,4 +112,4 @@ Both packages are clean Odin implementations of published algorithms, with no co
 
 ## State
 
-Built: `src/library/modus/fast_hash` (rapidhash V3 + word mixers, 6 host tests including 105 reference vectors and opt-in host measure), `src/library/modus/hash_table` (`Hash_Table`, `Hash_Index`, `Slice_Hash_Index`, SSE2 and scalar 16-tag group match, host tests including deterministic fuzz operations and opt-in host measure), and the first user `src/library/modus/text_rendering/private_cache.odin`. Left: adopting `Hash_Index` in `quic/server_budgets.odin` and evaluating `storage_mount/hash_index.odin` against its probe-bound rules.
+Built: `src/library/modus/fast_hash` (rapidhash V3 + word mixers, 6 host tests including 105 reference vectors and opt-in host measure), `src/library/modus/hash_table` (`Hash_Table`, `Hash_Index`, `Slice_Hash_Index`, SSE2 and scalar 16-tag group match, host tests including deterministic fuzz operations and opt-in host measure), and the first user `src/library/modus/text_rendering/private_cache.fm`. Left: adopting `Hash_Index` in `quic/server_budgets.odin` and evaluating `storage_mount/hash_index.odin` against its probe-bound rules.

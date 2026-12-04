@@ -1,0 +1,94 @@
+// Pure-Formula `modustool` CLI entry point (zero Odin, zero libc).
+module main
+
+import "commands"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+
+MAIN_ARENA_BYTES :: 256 * 1024 * 1024
+
+print_help :: proc() {
+	commands.out_str("modustool ")
+	commands.out_str(commands.MODUSTOOL_VERSION)
+	commands.out_str(" - pure-Formula automation and OS builder for modus\n\n")
+	commands.out_str("Usage:\n")
+	commands.out_str("  modustool <command> [options] [arguments]\n\n")
+	commands.out_str("Commands:\n")
+	commands.out_str("  help                                 Show this help message\n")
+	commands.out_str("  version                              Show modustool and system release version\n")
+	commands.out_str("  check [changelog|roadmap|source_paths|catalog|zero_odin|static]\n")
+	commands.out_str("                                       Run static repository checks (default: static)\n")
+	commands.out_str("  build [--release|--debug] [--clean] [--jobs N] [--modules=a,b]\n")
+	commands.out_str("                                       Build kernel.module, modules, signed boot.image, BOOTX64.EFI\n")
+	commands.out_str("  boot [--release|--debug] [--clean]   Build Formula BOOTX64.EFI via formula:pe\n")
+	commands.out_str("  kernel [--release|--debug] [--clean] Build Formula kernel.module + 0-SIMD proof\n")
+	commands.out_str("  modules [--release|--debug] [--jobs N] [--modules=a,b]\n")
+	commands.out_str("                                       Parallel Formula build of src/modules/\n")
+	commands.out_str("  boot-run [--release|--debug] [--clean] [--timeout=N]\n")
+	commands.out_str("                                       Assemble pure-Formula UEFI FAT32 image & boot live in QEMU\n")
+	commands.out_str("  bootstrap-verify [--timeout=N]       Verify hex0->cc_amd64->chibicc->Formula->Modus + Lex cache + QEMU boot\n")
+	commands.out_str("  run <scenario|list>                  Inspect or launch headless QEMU/OVMF\n")
+	commands.out_str("  test [--filter=SUBSTR] [--jobs N] [--clean]\n")
+	commands.out_str("                                       Run all native *_test.fm unit tests in parallel\n")
+	commands.out_str("  bench                                Run built-in speed, size, and boot benchmarks\n")
+}
+
+main :: proc() -> int {
+	slab, alloc_ok := os.memory_allocate(MAIN_ARENA_BYTES)
+	if !alloc_ok {
+		commands.err_str("modustool: cannot allocate working arena\n")
+		return commands.EXIT_FAILURE
+	}
+	defer _ = os.memory_free(slab)
+	arena := memory.arena_make(slab)
+
+	args, args_ok := os.command_line_arguments(&arena)
+	cli_args: []string
+	if args_ok && len(args) > 1 {
+		cli_args = args[1:]
+	}
+
+	opts := commands.parse_cli_args(&arena, cli_args)
+	if len(opts.error_message) > 0 {
+		a := [1]format.Value{format.value(opts.error_message)}
+		commands.err_fmt(&arena, "modustool: {}\nRun `modustool help` for usage.\n", a[:])
+		return commands.EXIT_USAGE
+	}
+
+	switch opts.command {
+	case .None, .Help:
+		print_help()
+		return commands.EXIT_OK
+	case .Version:
+		rel, rok := commands.read_release_number_source(&arena)
+		if !rok do rel = "unknown"
+		a := [2]format.Value{format.value(commands.MODUSTOOL_VERSION), format.value(rel)}
+		commands.out_fmt(&arena, "modustool {} (modus {})\n", a[:])
+		return commands.EXIT_OK
+	case .Check:
+		return commands.cmd_check(&arena, opts)
+	case .Build:
+		return commands.cmd_build(&arena, opts)
+	case .Boot:
+		return commands.cmd_boot(&arena, opts)
+	case .Kernel:
+		return commands.cmd_kernel(&arena, opts)
+	case .Modules:
+		return commands.cmd_modules(&arena, opts)
+	case .Boot_Run:
+		return commands.cmd_boot_run(&arena, opts)
+	case .Bootstrap_Verify:
+		return commands.cmd_bootstrap_verify(&arena, opts)
+	case .Run:
+		return commands.cmd_run(&arena, opts)
+	case .Bench:
+		return commands.cmd_bench(&arena, opts)
+	case .Test:
+		return commands.cmd_test(&arena, opts)
+	case .Self_Test:
+		commands.out_str("modustool: run unit tests with `formula test tools/modustool/tests`\n")
+		return commands.EXIT_OK
+	}
+	return commands.EXIT_USAGE
+}

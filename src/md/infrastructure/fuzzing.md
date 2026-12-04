@@ -124,7 +124,7 @@ A run prints each new finding with its signature and its minimized file, the edg
 
 ### The kernel operations
 
-The kernel is fuzzed as syzkaller fuzzes a kernel: by operation sequences whose arguments follow `OPERATIONS` of `src/library/modus/contract/operation/forms.odin`, run by a process inside a machine, and guided by the edge counters of a test kernel. The generator of the sequences is a generated target of this engine. The sequence format, the grammar, the machine, the test kernel, the oracles of the kernel and the confirmation on the kernel that ships are in [kernel_fuzzing.md](kernel_fuzzing.md). What changed from the first form of this section: the mailbox is a range of the memory file of the machine and no longer an `ivshmem` device, the callback of the counters is in assembly with no ignore list, the test kernel counts a process by its name or by its creator, and a step of a sequence never waits.
+The kernel is fuzzed as syzkaller fuzzes a kernel: by operation sequences whose arguments follow `OPERATIONS` of `src/library/modus/contract/operation/forms.fm`, run by a process inside a machine, and guided by the edge counters of a test kernel. The generator of the sequences is a generated target of this engine. The sequence format, the grammar, the machine, the test kernel, the oracles of the kernel and the confirmation on the kernel that ships are in [kernel_fuzzing.md](kernel_fuzzing.md). What changed from the first form of this section: the mailbox is a range of the memory file of the machine and no longer an `ivshmem` device, the callback of the counters is in assembly with no ignore list, the test kernel counts a process by its name or by its creator, and a step of a sequence never waits.
 
 ## The refused forms
 

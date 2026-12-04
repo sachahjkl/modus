@@ -47,6 +47,6 @@ The steps and their lines are in [`docs/TOOLS.md`](../../../docs/TOOLS.md), "How
 
 ## State
 
-Built: the element lines of the interface package (`element_places.odin`), as log facts that the tool reads by their fields (`tools/modustool/build/element_facts.odin`), the names of the buttons, text inputs and scroll bars, the rows of the debugger and of `inspect`, the colors of `paint`, the elements of the palette, the step `Click_Element`, and the step `Close` that brings its window to the front.
+Built: the element lines of the interface package (`element_places.odin`), as log facts that the tool reads by their fields (`tools/modustool/commands/build.fm`), the names of the buttons, text inputs and scroll bars, the rows of the debugger and of `inspect`, the colors of `paint`, the elements of the palette, the step `Click_Element`, and the step `Close` that brings its window to the front.
 
 Left: the window `pointers` builds its frames with no window layer, so its button stays a press at a place; the steps `Point` read the shape of the pointer at a place, which is what they test.

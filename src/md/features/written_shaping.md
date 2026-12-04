@@ -12,7 +12,7 @@ The written shaper of the text rendering places one glyph for each character ([t
 - **The stored text is not changed.** A composition is a choice of a glyph, not a change of bytes. The cluster of each placed glyph is the first byte of its characters.
 - **No allocation, a bound of work.** Each step runs over a bounded window of the text.
 - **A call of the library module stays under 16 KiB of stack** (`CALL_STACK_BOUND`, measured by a host test): the shaper and the order of a line live on the stack of a worker thread of the caller.
-- **The data comes from Unicode, not from a guess.** The tables are generated from the pinned Unicode Character Database by the modus tool (`modustool unicode_tables`, `src/library/modus/text_rendering/unicode_tables.odin`).
+- **The data comes from Unicode, not from a guess.** The tables are generated from the pinned Unicode Character Database by the modus tool (`modustool unicode_tables`, `src/library/modus/text_rendering/unicode_tables.fm`).
 
 ## The chosen form
 

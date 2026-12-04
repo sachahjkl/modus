@@ -1,0 +1,53 @@
+// Exercises Formula standard library primitives and modus system contracts.
+module core_probe
+
+import "formula:memory"
+import "formula:sync"
+import "modus:system"
+
+// Plan value: minimal working memory for freestanding probe checks on one thread.
+MODULE_BUDGET :: system.Stated_Budget {
+	working_memory_pages = 256,
+	processes            = 1,
+	threads              = 1,
+}
+
+PAGE_SIZE :: 4096
+
+check_arena_buffers :: proc() {
+	backing: [32768]u8
+	arena := memory.arena_make(backing[:])
+	sizes := [?]int{32, 128, 1024, 4096}
+	for iter in 0 ..< 4 {
+		mark := memory.arena_mark(&arena)
+		for sz, idx in sizes {
+			buf, ok := memory.arena_allocate_bytes(&arena, sz, 16)
+			if !ok || len(buf) != sz {
+				panic("core_probe: arena allocation failed")
+			}
+			fill := u8((iter * 13 + idx * 7 + 1) & 0xFF)
+			for i in 0 ..< sz {
+				buf[i] = fill ~ u8(i & 0xFF)
+			}
+			for i in 0 ..< sz {
+				if buf[i] != (fill ~ u8(i & 0xFF)) {
+					panic("core_probe: arena buffer byte mismatch")
+				}
+			}
+		}
+		memory.arena_reset(&arena, mark)
+	}
+}
+
+check_spin_lock :: proc() {
+	lock: sync.Spin_Lock
+	sync.spin_lock_acquire(&lock)
+	sync.spin_lock_release(&lock)
+}
+
+main :: proc() {
+	system.log(.Info, "core_probe: start")
+	check_arena_buffers()
+	check_spin_lock()
+	system.log(.Info, "core_probe: ok")
+}
