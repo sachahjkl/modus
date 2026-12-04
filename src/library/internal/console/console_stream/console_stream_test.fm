@@ -1,0 +1,400 @@
+#+build !freestanding
+module console_stream
+
+import "formula:memory"
+import "formula:testing"
+import "lex:console_condition"
+import mod "modus:contract/module"
+import "modus:contract/output"
+import "modus:sentence"
+
+// A module file of these tests: two records and two record outputs.
+//
+// The records: 1 "Counted", two unsigned Integers of 8 bytes; 2 "Other",
+// one unsigned Integer of 8 bytes. The record outputs, sorted by name:
+// 1 "counts" of Counted; 2 "mixed", generic.
+@(private = "file")
+CS_Test_File :: struct {
+	records:      [8]mod.Record,
+	record_count: int,
+	fields:       [16]mod.Field,
+	field_count:  int,
+	strings:      [512]u8,
+	string_len:   int,
+	outputs:      [8]mod.Record_Output,
+	output_count: int,
+	inputs:       [8]mod.Record_Input,
+	input_count:  int,
+}
+
+@(private = "file")
+COUNTED :: 1
+@(private = "file")
+OTHER :: 2
+
+@(private = "file")
+cs_string_add :: proc(parts: ^CS_Test_File, text: string) -> (offset, count: u32) {
+	offset = u32(parts.string_len)
+	copy(parts.strings[parts.string_len:], text)
+	parts.string_len += len(text)
+	return offset, u32(len(text))
+}
+
+@(private = "file")
+cs_field_add :: proc(parts: ^CS_Test_File, name: string, offset: u32) {
+	name_offset, name_count := cs_string_add(parts, name)
+	parts.fields[parts.field_count] = mod.Field{name_offset = name_offset, name_count = name_count, offset = offset, type = u8(mod.Type.Integer), unsigned = true}
+	parts.field_count += 1
+}
+
+@(private = "file")
+cs_record_add :: proc(parts: ^CS_Test_File, name: string, size, field_count: u32) {
+	name_offset, name_count := cs_string_add(parts, name)
+	parts.records[parts.record_count] = mod.Record{name_offset = name_offset, name_count = name_count, size = size, first_field = u32(parts.field_count), field_count = field_count}
+	parts.record_count += 1
+}
+
+@(private = "file")
+cs_output_add :: proc(parts: ^CS_Test_File, name: string, record: u32, pairing: mod.Record_Output_Pairing, about_offset, about_count: u32) {
+	name_offset, name_count := cs_string_add(parts, name)
+	parts.outputs[parts.output_count] = mod.Record_Output{name_offset = name_offset, name_count = name_count, about_offset = about_offset, about_count = about_count, text_offset = about_offset, text_count = about_count, record = record, pairing = u8(pairing)}
+	parts.output_count += 1
+}
+
+@(private = "file")
+cs_input_add :: proc(parts: ^CS_Test_File, name: string, record: u32, wirings: mod.Wiring_Count, about_offset, about_count: u32) {
+	name_offset, name_count := cs_string_add(parts, name)
+	parts.inputs[parts.input_count] = mod.Record_Input{name_offset = name_offset, name_count = name_count, about_offset = about_offset, about_count = about_count, text_offset = about_offset, text_count = about_count, record = record, wirings = u8(wirings)}
+	parts.input_count += 1
+}
+
+@(private = "file")
+test_file_parts :: proc() -> (parts: CS_Test_File) {
+	parts.strings[0] = 0
+	parts.string_len = 1
+	parts.record_count = 1
+	parts.field_count = 1
+	cs_record_add(&parts, "Counted", 16, 2)
+	cs_field_add(&parts, "serial", 0)
+	cs_field_add(&parts, "status", 8)
+	cs_record_add(&parts, "Other", 8, 1)
+	cs_field_add(&parts, "serial", 0)
+	about_offset, about_count := cs_string_add(&parts, "One line of help.")
+	parts.output_count = 1
+	cs_output_add(&parts, "counts", COUNTED, .Unpaired, about_offset, about_count)
+	cs_output_add(&parts, "mixed", 0, .Unpaired, about_offset, about_count)
+	parts.input_count = 1
+	cs_input_add(&parts, "orders", COUNTED, .One, about_offset, about_count)
+	cs_input_add(&parts, "sources", 0, .Many_Types, about_offset, about_count)
+	return parts
+}
+
+@(private = "file")
+bytes_of :: proc(items: []$T) -> []u8 {
+	return ([^]u8)(raw_data(items))[:len(items) * size_of(T)]
+}
+
+@(private = "file")
+cs_dir_add :: proc(buf: []u8, pos: ^int, directory: ^[mod.TABLE_COUNT]mod.Table_Entry, kind: mod.Table_Kind, bytes: []u8, count, record_size: u32) {
+	for pos^ % 8 != 0 {
+		buf[pos^] = 0
+		pos^ += 1
+	}
+	directory[kind] = {offset = u64(pos^), count = count, record_size = record_size}
+	copy(buf[pos^:], bytes)
+	pos^ += len(bytes)
+}
+
+// test_file writes a module file of the parts: the header, the directory
+// and each table, with no segment.
+@(private = "file")
+test_file :: proc(arena: ^memory.Arena, parts: ^CS_Test_File) -> []u8 {
+	tmp: [8192]u8
+	pos := size_of(mod.Header) + mod.TABLE_COUNT * size_of(mod.Table_Entry)
+	directory: [mod.TABLE_COUNT]mod.Table_Entry
+	cs_dir_add(tmp[:], &pos, &directory, .Records, bytes_of(parts.records[:parts.record_count]), u32(parts.record_count), size_of(mod.Record))
+	cs_dir_add(tmp[:], &pos, &directory, .Fields, bytes_of(parts.fields[:parts.field_count]), u32(parts.field_count), size_of(mod.Field))
+	cs_dir_add(tmp[:], &pos, &directory, .Strings, parts.strings[:parts.string_len], u32(parts.string_len), 1)
+	cs_dir_add(tmp[:], &pos, &directory, .Record_Outputs, bytes_of(parts.outputs[:parts.output_count]), u32(parts.output_count), size_of(mod.Record_Output))
+	cs_dir_add(tmp[:], &pos, &directory, .Record_Inputs, bytes_of(parts.inputs[:parts.input_count]), u32(parts.input_count), size_of(mod.Record_Input))
+	(^mod.Header)(&tmp[0])^ = {format = mod.file_format_header(), header_size = size_of(mod.Header), machine = .X86_64, table_count = mod.TABLE_COUNT}
+	(^[mod.TABLE_COUNT]mod.Table_Entry)(&tmp[size_of(mod.Header)])^ = directory
+	out, _ := memory.arena_allocate_bytes(arena, pos, 8)
+	copy(out, tmp[:pos])
+	return out
+}
+
+// A typed name has one dot, with a part on each side: a name with no dot,
+// a dot first or last, two dots and an empty name are refused.
+@(test)
+a_typed_name_with_no_owner_or_no_stream_is_refused :: proc(t: ^testing.T) {
+	for name in ([?]string{"", ".", "server", ".requests", "server.", "a.b.c", "server..requests"}) {
+		_, _, ok := typed_name_split(name)
+		testing.expect(t, !ok, "invalid typed name must be refused")
+	}
+	owner, stream, ok := typed_name_split("s.r")
+	testing.expect(t, ok && owner == "s" && stream == "r")
+	owner, stream, ok = typed_name_split("server.requests")
+	testing.expect(t, ok && owner == "server" && stream == "requests")
+}
+
+// A name that the module does not declare is Absent, a generic record
+// output is Generic and gives no description, and a damaged row is
+// Damaged, never a match. The record output of a description comes last.
+@(test)
+a_record_output_is_found_only_by_its_whole_name :: proc(t: ^testing.T) {
+	backing: [16384]u8
+	arena := memory.arena_make(backing[:])
+	parts := test_file_parts()
+	file := test_file(&arena, &parts)
+	for name in ([?]string{"", "count", "countss", "Counts", "counts ", "requests"}) {
+		_, _, found := record_output_find(file, name)
+		testing.expect_value(t, found, Output_Find.Absent)
+	}
+	index, record, found := record_output_find(file, "mixed")
+	testing.expect(t, found == .Generic && index == 2 && record == 0)
+
+	damaged := test_file_parts()
+	damaged.outputs[1].reserved[0] = 1
+	_, _, found = record_output_find(test_file(&arena, &damaged), "counts")
+	testing.expect_value(t, found, Output_Find.Damaged)
+
+	// A table that names no row and a file of no table.
+	_, _, found = record_output_find(nil, "counts")
+	testing.expect_value(t, found, Output_Find.Absent)
+
+	index, record, found = record_output_find(file, "counts")
+	testing.expect(t, found == .Found && index == 1 && record == COUNTED)
+}
+
+// The names of the record outputs, for a sentence: each row that the
+// contract takes, in its order.
+@(test)
+the_names_of_the_record_outputs_are_listed :: proc(t: ^testing.T) {
+	backing: [8192]u8
+	arena := memory.arena_make(backing[:])
+	buffer: [128]u8
+	writer := sentence.Writer{buffer = buffer[:]}
+	record_output_names_write(&writer, nil)
+	testing.expect_value(t, sentence.written(&writer), "")
+	writer = {buffer = buffer[:]}
+	parts := test_file_parts()
+	record_output_names_write(&writer, test_file(&arena, &parts))
+	testing.expect_value(t, sentence.written(&writer), "counts, mixed")
+}
+
+@(private = "file")
+note_text :: proc(buf: ^[256]u8, note: Note) -> (text: string, written: bool) {
+	writer := sentence.Writer{buffer = buf[:]}
+	written = note_write(&writer, note)
+	return sentence.written(&writer), written
+}
+
+// A joined record of 0 writes nothing; of 1 and of the largest count, its
+// count. Each end word has its own sentence, and None says that it is none.
+@(test)
+each_note_has_its_sentence :: proc(t: ^testing.T) {
+	buf: [256]u8
+	text, written := note_text(&buf, {kind = .Joined, count = 0})
+	testing.expect(t, !written && text == "")
+	text, written = note_text(&buf, {kind = .Joined, count = 1})
+	testing.expect(t, written && text == "joined after 1 record")
+	text, _ = note_text(&buf, {kind = .Joined, count = max(u64)})
+	testing.expect_value(t, text, "joined after 18446744073709551615 records")
+	text, _ = note_text(&buf, {kind = .Gap, count = 1})
+	testing.expect_value(t, text, "1 record is missing here: the ring had no room for it")
+	text, _ = note_text(&buf, {kind = .Gap, count = 3})
+	testing.expect_value(t, text, "3 records are missing here: the ring had no room for them")
+	text, _ = note_text(&buf, {kind = .Clean_End, count = 0})
+	testing.expect_value(t, text, "the stream ended after 0 records")
+	text, _ = note_text(&buf, {kind = .Error_End, count = 1})
+	testing.expect_value(t, text, "the stream ended with an error after 1 record")
+	text, _ = note_text(&buf, {kind = .Escape, count = 0})
+	testing.expect_value(t, text, "Escape closed the stream after 0 rows")
+	wanted := [output.End_Word]string {
+		.None           = "the stream ended: no end word",
+		.Writer_Stopped = "the stream ended: the writer stopped",
+		.Reader_Stopped = "the stream ended: the reader stopped",
+		.Asker_Stopped  = "the stream ended: the asker stopped",
+		.Revoked        = "the stream ended: the wiring was revoked",
+		.Refused        = "the stream ended: a side refused its end",
+		.Side_Closed    = "the stream ended: the writer closed its end",
+	}
+	for sentence_wanted, word in wanted {
+		text, written = note_text(&buf, {kind = .Ended_By, end_word = word})
+		testing.expect(t, written && text == sentence_wanted, "end word sentence mismatch")
+	}
+}
+
+// The edges of the count first: 0, a negative count, a row size of 0 or
+// negative, a capacity of no row and a negative capacity; then the last
+// row that fits, the one past it, and a count that is reached.
+@(test)
+the_read_of_first_and_table_stops_at_its_bound :: proc(t: ^testing.T) {
+	testing.expect_value(t, collect_step_of(0, 0, 16, 1024), Collect_Step.Done)
+	testing.expect_value(t, collect_step_of(0, -1, 16, 1024), Collect_Step.Done)
+	testing.expect_value(t, collect_step_of(0, min(int), 16, 1024), Collect_Step.Done)
+	testing.expect_value(t, collect_step_of(0, 3, 0, 1024), Collect_Step.Done)
+	testing.expect_value(t, collect_step_of(0, 3, -16, 1024), Collect_Step.Done)
+	testing.expect_value(t, collect_step_of(0, 3, 16, 15), Collect_Step.Too_Large)
+	testing.expect_value(t, collect_step_of(0, 3, 16, -1), Collect_Step.Too_Large)
+	testing.expect_value(t, collect_step_of(0, TABLE_ROWS_WANTED_ALL, 16, 0), Collect_Step.Too_Large)
+	testing.expect_value(t, collect_step_of(63, TABLE_ROWS_WANTED_ALL, 16, 1024), Collect_Step.Keep)
+	testing.expect_value(t, collect_step_of(64, TABLE_ROWS_WANTED_ALL, 16, 1024), Collect_Step.Too_Large)
+	testing.expect_value(t, collect_step_of(64, 64, 16, 1024), Collect_Step.Done)
+	testing.expect_value(t, collect_step_of(3, 3, 16, 1024), Collect_Step.Done)
+	testing.expect_value(t, collect_step_of(4, 3, 16, 1024), Collect_Step.Done)
+	testing.expect_value(t, collect_step_of(2, 3, 16, 1024), Collect_Step.Keep)
+	testing.expect_value(t, collect_step_of(0, 1, 16, 16), Collect_Step.Keep)
+}
+
+// A sum is refused, with nothing written, for a side with no description,
+// two different records, a side that is not whole rows, and rows past the
+// memory, at one byte past it. Then the sums: an empty side, and two
+// tables whose rows fill the memory exactly.
+@(test)
+a_sum_of_two_tables_is_whole_or_refused :: proc(t: ^testing.T) {
+	backing: [8192]u8
+	arena := memory.arena_make(backing[:])
+	parts := test_file_parts()
+	file := test_file(&arena, &parts)
+	one := [16]u8{1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0}
+	two := [32]u8{}
+	for &value, index in two {
+		value = u8(100 + index)
+	}
+	into: [48]u8
+	untouched :: proc(t: ^testing.T, into: []u8) {
+		for value in into {
+			if value != 0 {
+				testing.expect(t, false, "a refused sum wrote a byte")
+				return
+			}
+		}
+	}
+	written, refusal := table_sum(file, 0, one[:], file, COUNTED, two[:], into[:])
+	testing.expect(t, written == 0 && refusal == .No_Description)
+	written, refusal = table_sum(file, COUNTED, one[:], file, 3, two[:], into[:])
+	testing.expect(t, written == 0 && refusal == .No_Description)
+	written, refusal = table_sum(nil, COUNTED, one[:], file, COUNTED, two[:], into[:])
+	testing.expect(t, written == 0 && refusal == .No_Description)
+	written, refusal = table_sum(file, COUNTED, one[:], file, OTHER, two[:], into[:])
+	testing.expect(t, written == 0 && refusal == .Different_Records)
+	written, refusal = table_sum(file, COUNTED, one[:15], file, COUNTED, two[:], into[:])
+	testing.expect(t, written == 0 && refusal == .Not_Whole_Rows)
+	written, refusal = table_sum(file, COUNTED, one[:], file, COUNTED, two[:17], into[:])
+	testing.expect(t, written == 0 && refusal == .Not_Whole_Rows)
+	written, refusal = table_sum(file, COUNTED, one[:], file, COUNTED, two[:], into[:47])
+	testing.expect(t, written == 0 && refusal == .Too_Large)
+	untouched(t, into[:])
+
+	written, refusal = table_sum(file, COUNTED, nil, file, COUNTED, nil, into[:0])
+	testing.expect(t, written == 0 && refusal == .None)
+	written, refusal = table_sum(file, COUNTED, one[:], file, COUNTED, two[:], into[:])
+	testing.expect(t, written == 48 && refusal == .None)
+	testing.expect(t, into[0] == 1 && into[8] == 2 && into[16] == 100 && into[47] == 131)
+}
+
+// Each refusal of a sum has its sentence, and the sentence of a command
+// that needs a Table names the two ways to make one.
+@(test)
+the_refusals_have_their_sentences :: proc(t: ^testing.T) {
+	buffer: [256]u8
+	writer := sentence.Writer{buffer = buffer[:]}
+	sum_refusal_write(&writer, .Different_Records, "Counted", "Other", 0)
+	testing.expect_value(t, sentence.written(&writer), "\"+\" joins two tables of one record: the left one has records Counted, the right one Other")
+	writer = {buffer = buffer[:]}
+	sum_refusal_write(&writer, .Too_Large, "", "", 4096)
+	testing.expect_value(t, sentence.written(&writer), "\"+\": the rows of the two tables do not fit the 4096 bytes that the line has left")
+	writer = {buffer = buffer[:]}
+	sum_refusal_write(&writer, .None, "", "", 0)
+	testing.expect_value(t, sentence.written(&writer), "")
+	writer = {buffer = buffer[:]}
+	table_needed_write(&writer, "sort")
+	testing.expect_value(t, sentence.written(&writer), "sort takes a Table; a Stream has no end: first(s, n) or table(s) makes one")
+	writer = {buffer = buffer[:]}
+	table_too_large_write(&writer, 2048, 32768)
+	testing.expect_value(t, sentence.written(&writer), "table: the stream gave 2048 rows and no end, and the line holds 32768 bytes of rows; first(s, n) keeps the first rows")
+}
+
+// A record input is found by its whole name only: a name of a record
+// output is no record input, a generic one is Generic, a damaged row is
+// Damaged. The record input of a description comes last.
+@(test)
+a_record_input_is_found_only_by_its_whole_name :: proc(t: ^testing.T) {
+	backing: [16384]u8
+	arena := memory.arena_make(backing[:])
+	parts := test_file_parts()
+	file := test_file(&arena, &parts)
+	for name in ([?]string{"", "order", "Orders", "counts", "orders "}) {
+		_, _, found := record_input_find(file, name)
+		testing.expect_value(t, found, Output_Find.Absent)
+	}
+	index, record, found := record_input_find(file, "sources")
+	testing.expect(t, found == .Generic && index == 2 && record == 0)
+	damaged := test_file_parts()
+	damaged.inputs[1].reserved[6] = 1
+	_, _, found = record_input_find(test_file(&arena, &damaged), "orders")
+	testing.expect_value(t, found, Output_Find.Damaged)
+	index, record, found = record_input_find(file, "orders")
+	testing.expect(t, found == .Found && index == 1 && record == COUNTED)
+}
+
+// Each operator of the console has the operator of the contract with the
+// same sign, and none names None.
+@(test)
+each_operator_of_the_console_has_its_operator_of_a_wiring :: proc(t: ^testing.T) {
+	for comparison in console_condition.Comparison {
+		wiring := comparison_of(comparison)
+		testing.expect(t, wiring != .None, "comparison must map to non-None")
+		testing.expect_value(t, output.condition_comparison_texts[wiring], console_condition.COMPARISON_TEXTS[comparison])
+	}
+}
+
+// A row of a start names the module at one end: neither end and both ends
+// are refused; then each end alone.
+@(test)
+a_row_of_a_start_names_the_module_at_one_end :: proc(t: ^testing.T) {
+	_, _, refusal := start_row_ends("server", "shop", "collector")
+	testing.expect_value(t, refusal, Start_Row_Refusal.No_End_Of_Module)
+	_, _, refusal = start_row_ends("server", "server", "server")
+	testing.expect_value(t, refusal, Start_Row_Refusal.Module_Twice)
+	_, _, refusal = start_row_ends("server", "", "")
+	testing.expect_value(t, refusal, Start_Row_Refusal.No_End_Of_Module)
+	writer_is_child, reader_is_child, accepted := start_row_ends("server", "server", "collector")
+	testing.expect(t, writer_is_child && !reader_is_child && accepted == .None)
+	writer_is_child, reader_is_child, accepted = start_row_ends("server", "shop", "server")
+	testing.expect(t, !writer_is_child && reader_is_child && accepted == .None)
+}
+
+// The bounds of a list: no row, one row past the most, one handle past the
+// most, a negative count, more conditions than rows. Then the largest list,
+// a condition for each row, which fits the list page.
+@(test)
+a_list_of_a_start_fits_its_bounds :: proc(t: ^testing.T) {
+	refused := [?][3]int{{0, 0, 0}, {-1, 0, 0}, {output.WIRING_LIST_ROW_LIMIT + 1, 0, 0}, {1, output.WIRING_LIST_HANDLE_LIMIT + 1, 0}, {1, -1, 0}, {1, 0, 2}, {1, 0, -1}}
+	for counts in refused {
+		_, fits := start_list_fits(counts[0], counts[1], counts[2])
+		testing.expect(t, !fits, "out-of-bounds list counts must not fit")
+	}
+	start, fits := start_list_fits(1, 0, 1)
+	testing.expect(t, fits && start == output.wiring_terms_start(1, 0))
+	start, fits = start_list_fits(output.WIRING_LIST_ROW_LIMIT, output.WIRING_LIST_HANDLE_LIMIT, output.WIRING_LIST_ROW_LIMIT)
+	testing.expect(t, fits && start == output.wiring_terms_start(output.WIRING_LIST_ROW_LIMIT, output.WIRING_LIST_HANDLE_LIMIT))
+}
+
+run_console_stream_test :: proc() -> int {
+	state: testing.T
+	a_typed_name_with_no_owner_or_no_stream_is_refused(&state)
+	a_record_output_is_found_only_by_its_whole_name(&state)
+	the_names_of_the_record_outputs_are_listed(&state)
+	each_note_has_its_sentence(&state)
+	the_read_of_first_and_table_stops_at_its_bound(&state)
+	a_sum_of_two_tables_is_whole_or_refused(&state)
+	the_refusals_have_their_sentences(&state)
+	a_record_input_is_found_only_by_its_whole_name(&state)
+	each_operator_of_the_console_has_its_operator_of_a_wiring(&state)
+	a_row_of_a_start_names_the_module_at_one_end(&state)
+	a_list_of_a_start_fits_its_bounds(&state)
+	return state.failed
+}

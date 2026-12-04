@@ -1,0 +1,100 @@
+#+build !freestanding
+module store_encryption
+
+import _rt "base:runtime"
+import "formula:os"
+import "formula:testing"
+import "modus:contract/store"
+
+// The cost of the encryption of a store on the host, as a measure: it is
+// measured, never a bound of a test (src/md/features/store_encryption.md,
+// "Vector XChaCha20 and the measure"). Opt-in: --define STORE_ENCRYPTION_MEASURE=true.
+@(private = "file")
+STORE_ENCRYPTION_MEASURE :: #config(STORE_ENCRYPTION_MEASURE, false)
+@(private = "file")
+MEASURE_BLOCKS :: 4096 // 16 MiB of blocks: enough runs that one block is a small part of the time.
+@(private = "file")
+MEASURE_RUNS :: 21 // The median of 21 runs, as the measure runs of the system.
+
+@(test)
+the_cost_of_the_encryption_of_a_block :: proc(t: ^testing.T) {
+	when !STORE_ENCRYPTION_MEASURE {
+		return
+	}
+	keys := test_measure_keys()
+	block := (^Block)(_rt.heap_alloc(size_of(Block)))
+	defer _rt.heap_free(block)
+	copy_target := (^Block)(_rt.heap_alloc(size_of(Block)))
+	defer _rt.heap_free(copy_target)
+	for index in 0 ..< BLOCK_SIZE {
+		block[index] = u8(index * 13)
+	}
+	leaf := (^Block)(_rt.heap_alloc(size_of(Block)))
+	defer _rt.heap_free(leaf)
+	hdr := (^store.Tree_Header)(leaf)
+	hdr^ = {level = 0, count = store.LEAF_CAPACITY, kind = u32(store.Block_Kind.Tree_Node)}
+	stride :: size_of(store.Entry_Name) + size_of(store.Entry)
+	for i in 0 ..< store.LEAF_CAPACITY {
+		base := store.TREE_HEADER_SIZE + i * stride
+		(^store.Entry_Name)(&leaf[base])^ = store.entry_name("measured-entry-name")
+		(^store.Entry)(&leaf[base + size_of(store.Entry_Name)])^ = {
+			kind    = u64(store.Entry_Kind.Object),
+			size    = 4096,
+			pointer = {block = u64(10 + i), check = u64(100 + i)},
+		}
+	}
+	median :: proc(runs: ^[MEASURE_RUNS]i64) -> i64 {
+		for i in 1 ..< MEASURE_RUNS {
+			for j := i; j > 0 && runs[j] < runs[j - 1]; j -= 1 {
+				tmp := runs[j]
+				runs[j] = runs[j - 1]
+				runs[j - 1] = tmp
+			}
+		}
+		return runs[MEASURE_RUNS / 2]
+	}
+	copies, data, nodes: [MEASURE_RUNS]i64
+	for run in 0 ..< MEASURE_RUNS {
+		start := os.monotonic_nanoseconds()
+		for number in u64(0) ..< MEASURE_BLOCKS {
+			copy_target^ = block^
+			copy_target[0] ~= u8(number)
+		}
+		copies[run] = os.monotonic_nanoseconds() - start
+		start = os.monotonic_nanoseconds()
+		for number in u64(0) ..< MEASURE_BLOCKS {
+			_ = data_block_encrypt(&keys, number, number, block)
+		}
+		data[run] = os.monotonic_nanoseconds() - start
+		start = os.monotonic_nanoseconds()
+		for number in u64(0) ..< MEASURE_BLOCKS {
+			check, _ := tree_node_seal(&keys, number, leaf)
+			_ = tree_node_open(&keys, number, check, leaf)
+		}
+		nodes[run] = os.monotonic_nanoseconds() - start
+	}
+	_ = median(&copies)
+	_ = median(&data)
+	_ = median(&nodes)
+	testing.expect(t, true)
+}
+
+@(private = "file")
+test_measure_keys :: proc() -> Store_Keys {
+	storage: Key
+	identifier: [32]u8
+	salt: Salt
+	for index in 0 ..< 32 {
+		storage[index] = u8(index + 1)
+		identifier[index] = u8(index + 40)
+		salt[index] = u8(index + 90)
+	}
+	keys, _ := store_keys_of(storage, identifier, salt)
+	return keys
+}
+
+run_store_encryption_measure_test :: proc() -> int {
+	state: testing.T
+	the_cost_of_the_encryption_of_a_block(&state)
+	return state.failed
+}

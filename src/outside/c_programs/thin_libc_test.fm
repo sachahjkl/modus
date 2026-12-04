@@ -1,0 +1,1459 @@
+#+build !freestanding
+// The host tests of the thin libc of the C programs: its output and its
+// reading of numbers against the C library of the host, its heap under
+// random work, its sort, its jumps, its memory streams and its math.
+module c_programs
+
+import "formula:collections"
+import "formula:format"
+import "formula:memory"
+import "formula:sort"
+import "formula:strings"
+import "formula:testing"
+import "modus:contract/errors"
+import module "modus:contract/module"
+
+DOUBLE_FORMATS :: [25]string{
+	"%.14g", "%.17g", "%g", "%e", "%.3e", "%f", "%.0f", "%.20f", "%10.3f",
+	"%-12.4g|", "%+.2e", "%#.0f", "%#g", "%G", "%E", "%.0e", "%.1g", "%08.2f",
+	"% f", "%.30g", "%.0g", "%#.3g", "%-+9.1f|", "%.400f", "%F",
+}
+
+double_edges :: proc(arena: ^memory.Arena) -> []u64 {
+	values := [28]f64{
+		0, 1, 0.5, 0.1, 1e-300, 2.2250738585072014e-308, 1.7976931348623157e308,
+		123456789012345678, 9.5, 0.125, 2.5, 3.5, 1e21, 1e-5, 0.0001, 123.456,
+		999999.5, 1e15, 1e16, 0.05, 0.15, 0.25, 0.35, 1.5e-7,
+		9.999999999999999e22, 5e-5, 99.995, 0.000123456789,
+	}
+	edges := collections.array_make(arena, u64)
+	for value in values {
+		bits := transmute(u64)value
+		_ = collections.array_append(&edges, bits)
+		_ = collections.array_append(&edges, bits | (u64(1) << 63))
+	}
+	// The least subnormal, the largest subnormal, the infinities and NaNs.
+	specials := [7]u64{
+		1,
+		0x000fffffffffffff,
+		0x7ff0000000000000,
+		0xfff0000000000000,
+		0x7ff8000000000000,
+		0xfff8000000000000,
+		0x8000000000000000,
+	}
+	for s in specials {
+		_ = collections.array_append(&edges, s)
+	}
+	return collections.array_slice(&edges)
+}
+
+// The bound of a text that an export copies with its zero
+// (TEXT_BYTE_LIMIT of programs/entry.c).
+TEXT_BYTE_LIMIT :: 4096
+
+// format_call calls call_format_double or call_format_integer over the bytes of
+// output, with used bytes in use, and gives the answer and the bytes in use
+// after the call.
+format_call :: proc(arena: ^memory.Arena, loaded: Loaded_Module, export_name: string, format_text: string, value: u64, output: []u8, used := 0) -> (answer: Call_Answer, count_after: int) {
+	place := bytes_place(arena, output, used)
+	answer = call(loaded, export_name, text_word(arena, format_text), value, word_of(place))
+	return answer, int(place.count)
+}
+
+@(test)
+thin_libc_formats_doubles_as_the_c_library_of_the_host :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	arena, backing, a_ok := make_test_arena(32 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	generator := Generator{0x5eed_0001}
+	values := collections.array_make(&arena, u64)
+	for e in double_edges(&arena) {
+		_ = collections.array_append(&values, e)
+	}
+	for _ in 0 ..< 1500 {
+		bits := next_word(&generator)
+		if (bits >> 52) & 0x7ff == 0x7ff {
+			continue
+		}
+		_ = collections.array_append(&values, bits)
+	}
+	val_slice := collections.array_slice(&values)
+
+	// Build one batched host oracle request for all (format, value) pairs.
+	req := strings.builder_make(&arena)
+	for fmt_text in DOUBLE_FORMATS {
+		for bits in val_slice {
+			le_append_u8(&req, ORACLE_OP_FORMAT_DOUBLE)
+			le_append_u32(&req, u32(len(fmt_text)))
+			_ = strings.builder_append_string(&req, fmt_text)
+			le_append_u64(&req, bits)
+		}
+	}
+	resp, o_ok := host_oracle_run(&arena, strings.builder_to_bytes(&req))
+	if !expect_msg(t, o_ok, "host oracle failed for format double") do return
+
+	found: [2048]u8
+	mismatches := 0
+	rpos := 0
+	for fmt_text in DOUBLE_FORMATS {
+		mark := memory.arena_mark(&arena)
+		for bits in val_slice {
+			expected_count := i32(le_read_u32(resp, rpos))
+			rpos += 4
+			expected_len := int(le_read_u32(resp, rpos))
+			rpos += 4
+			expected_text := string(resp[rpos : rpos + expected_len])
+			rpos += expected_len
+
+			answer, found_count := format_call(&arena, loaded, "call_format_double", fmt_text, bits, found[:])
+			found_text := string(found[:found_count])
+			// glibc writes no zero after the point of "%#g" when the rounding
+			// carries into a new digit ("1.e+06"); C keeps the zeros of the
+			// precision with "#", and the thin libc writes them.
+			if fmt_text == "%#g" && strings.contains(expected_text, ".e") {
+				fixed, _ := string_replace_once(&arena, expected_text, ".e", ".00000e")
+				_ = expect_msg(t, found_text == fixed, "format %#g mismatch after glibc adjustment")
+				continue
+			}
+			if answer.outcome != .Succeeded || i64(expected_count) != answer.value || expected_text != found_text {
+				mismatches += 1
+				if mismatches < 10 {
+					_ = expect_msg(t, false, "format double mismatch with host")
+				}
+			}
+		}
+		memory.arena_reset(&arena, mark)
+	}
+	_ = expect_val(t, rpos, len(resp))
+	_ = expect_val(t, mismatches, 0)
+}
+
+// The values of errno of glibc on x86-64, which the thin libc takes too.
+ERRNO_INVALID_ARGUMENT :: 22
+
+Integer_Format_Kind :: enum u8 {
+	Signed_Int         = 0,
+	Unsigned_Int       = 1,
+	Signed_Long_Long   = 2,
+	Unsigned_Long_Long = 3,
+}
+
+@(test)
+thin_libc_formats_integers_as_the_c_library_of_the_host :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	arena, backing, a_ok := make_test_arena(4 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	Integer_Format :: struct {
+		text: string,
+		kind: Integer_Format_Kind,
+	}
+	formats := [31]Integer_Format{
+		{"%d", .Signed_Int}, {"%5d", .Signed_Int}, {"%-5d|", .Signed_Int}, {"%05d", .Signed_Int}, {"%+d", .Signed_Int}, {"% d", .Signed_Int},
+		{"%.0d", .Signed_Int}, {"%.3d", .Signed_Int}, {"%hhd", .Signed_Int}, {"%hd", .Signed_Int}, {"%i", .Signed_Int}, {"%+.0i|", .Signed_Int},
+		{"%u", .Unsigned_Int}, {"%x", .Unsigned_Int}, {"%X", .Unsigned_Int}, {"%#x", .Unsigned_Int}, {"%o", .Unsigned_Int}, {"%#o", .Unsigned_Int},
+		{"%#.0o", .Unsigned_Int}, {"%hhu", .Unsigned_Int}, {"%hx", .Unsigned_Int}, {"%#08x", .Unsigned_Int},
+		{"%lld", .Signed_Long_Long}, {"%ld", .Signed_Long_Long}, {"%+20lld|", .Signed_Long_Long}, {"%zd", .Signed_Long_Long},
+		{"%llx", .Unsigned_Long_Long}, {"%#llX", .Unsigned_Long_Long}, {"%llu", .Unsigned_Long_Long}, {"%-24llo|", .Unsigned_Long_Long}, {"%jx", .Unsigned_Long_Long},
+	}
+	values := [19]i64{
+		0, 1, -1, 7, -7, 42, 255, 256, -128, -129, 65535, 65536,
+		0x7fffffff, -0x80000000, 4294967295, 4294967296, max(i64), min(i64), 1234567890123,
+	}
+
+	req := strings.builder_make(&arena)
+	for fmt_item in formats {
+		for value in values {
+			le_append_u8(&req, ORACLE_OP_FORMAT_INT)
+			le_append_u8(&req, u8(fmt_item.kind))
+			le_append_u32(&req, u32(len(fmt_item.text)))
+			_ = strings.builder_append_string(&req, fmt_item.text)
+			le_append_u64(&req, u64(value))
+		}
+	}
+	resp, o_ok := host_oracle_run(&arena, strings.builder_to_bytes(&req))
+	if !expect_msg(t, o_ok, "host oracle failed for format integer") do return
+
+	found: [128]u8
+	rpos := 0
+	for fmt_item in formats {
+		for value in values {
+			expected_count := i32(le_read_u32(resp, rpos))
+			rpos += 4
+			expected_len := int(le_read_u32(resp, rpos))
+			rpos += 4
+			expected_text := string(resp[rpos : rpos + expected_len])
+			rpos += expected_len
+
+			answer, found_count := format_call(&arena, loaded, "call_format_integer", fmt_item.text, u64(value), found[:])
+			_ = expect_msg(
+				t,
+				answer.outcome == .Succeeded && i64(expected_count) == answer.value && expected_text == string(found[:found_count]),
+				"format integer mismatch with host",
+			)
+		}
+	}
+	_ = expect_val(t, rpos, len(resp))
+}
+
+@(test)
+thin_libc_format_refuses_bad_texts_and_unknown_conversions :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	arena, backing, a_ok := make_test_arena(4 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	buffer: [16]u8
+	memory.bytes_fill(buffer[:], 0xaa)
+	untouched :: proc(t: ^testing.T, buf: []u8, count: int, location := #caller_location) {
+		_ = expect_val(t, count, 0, location)
+		_ = expect_msg(t, bytes_all_of(buf, 0xaa), "a refused call writes no byte", location)
+	}
+	// A text one byte past its bound is refused before it is read.
+	answer, count := format_call(&arena, loaded, "call_format_integer", string_repeat(&arena, "a", TEXT_BYTE_LIMIT + 1), 1, buffer[:])
+	_ = expect_refusal(t, answer, .Argument_Refused, .Too_Long, 1)
+	_ = expect_val(t, answer.error.unit, i64(errors.Unit.Bytes))
+	_ = expect_val(t, answer.error.value, i64(TEXT_BYTE_LIMIT + 1))
+	_ = expect_val(t, answer.error.limit, i64(TEXT_BYTE_LIMIT))
+	_ = expect_val(t, answer.error.operation, i64(2))
+	untouched(t, buffer[:], count)
+	// A byte 0 would end the text early: it is refused with its place.
+	answer, count = format_call(&arena, loaded, "call_format_integer", "%d\x00%s", 1, buffer[:])
+	_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Byte, 1)
+	_ = expect_val(t, answer.error.value, i64(2))
+	untouched(t, buffer[:], count)
+	// A text or an output that names no memory.
+	bad_text, _ := memory.arena_allocate(&arena, Text_Place)
+	bad_text^ = Text_Place{0, 5}
+	place := bytes_place(&arena, buffer[:])
+	answer = call(loaded, "call_format_integer", word_of(bad_text), 1, word_of(place))
+	_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 1)
+	no_memory, _ := memory.arena_allocate(&arena, module.Table_Place)
+	no_memory^ = module.Table_Place{address = 0, count = 0, capacity = 16}
+	answer = call(loaded, "call_format_double", text_word(&arena, "%g"), 0, word_of(no_memory))
+	_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 3)
+	_ = expect_val(t, answer.error.operation, i64(1))
+	_ = expect_val(t, no_memory.count, u64(0))
+	// A format holds exactly one conversion of the kind of the value: found
+	// names the byte that the border refuses.
+	Refused_Format :: struct {
+		export_name: string,
+		text:        string,
+		found:       i64,
+	}
+	refused_formats := [17]Refused_Format{
+		{"call_format_integer", "%s", 1},
+		{"call_format_integer", "%n", 1},
+		{"call_format_integer", "%p", 1},
+		{"call_format_integer", "%d %d", 3},
+		{"call_format_integer", "%k", 1},
+		{"call_format_integer", "%a", 1},
+		{"call_format_integer", "%5", 2},
+		{"call_format_integer", "%l", 2},
+		{"call_format_integer", "%*d", 1},
+		{"call_format_integer", "%f", 1},
+		{"call_format_integer", "", 0},
+		{"call_format_integer", "text", 4},
+		{"call_format_integer", "%%", 2},
+		{"call_format_double", "%d", 1},
+		{"call_format_double", "%lld", 1},
+		{"call_format_double", "%g%g", 2},
+		{"call_format_double", "%s", 1},
+	}
+	for refused in refused_formats {
+		answer, count = format_call(&arena, loaded, refused.export_name, refused.text, 1, buffer[:])
+		_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 1)
+		_ = expect_val(t, answer.error.found, refused.found)
+		_ = expect_val(t, count, 0)
+	}
+	_ = expect_msg(t, bytes_all_of(buffer[:], 0xaa), "a refused format writes no byte")
+	// A precision past what the thin libc formats passes the border and is
+	// refused by snprintf.
+	answer, count = format_call(&arena, loaded, "call_format_integer", "%.99999999999d", 1, buffer[:])
+	_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 1)
+	// The text and its percent sign around the one conversion are kept.
+	answer, count = format_call(&arena, loaded, "call_format_integer", "%% %d%%", 5, buffer[:])
+	_ = expect_success(t, answer)
+	_ = expect_val(t, string(buffer[:count]), "% 5%")
+	// The bound itself is taken.
+	longest := string_concat(&arena, []string{"%d", string_repeat(&arena, "a", TEXT_BYTE_LIMIT - 2)})
+	long_out, _ := memory.arena_allocate_bytes(&arena, TEXT_BYTE_LIMIT + 1, 8)
+	answer, count = format_call(&arena, loaded, "call_format_integer", longest, 1, long_out)
+	_ = expect_success(t, answer)
+	_ = expect_val(t, answer.value, i64(TEXT_BYTE_LIMIT - 1))
+	_ = expect_val(t, count, TEXT_BYTE_LIMIT - 1)
+	// The count is the count of the whole text; the place holds what fits and
+	// its terminating zero, and no byte past the capacity changes.
+	answer, count = format_call(&arena, loaded, "call_format_integer", "%d", 1234567, buffer[:5])
+	_ = expect_success(t, answer)
+	_ = expect_val(t, answer.value, i64(7))
+	_ = expect_val(t, count, 4)
+	_ = expect_val(t, cstring_slice(buffer[:]), "1234")
+	_ = expect_val(t, buffer[5], u8(0xaa))
+	// A capacity of 0 writes nothing.
+	answer, count = format_call(&arena, loaded, "call_format_integer", "%d", 99, buffer[:0])
+	_ = expect_val(t, answer.value, i64(2))
+	_ = expect_val(t, count, 0)
+	_ = expect_val(t, buffer[0], u8('1'))
+	// A capacity of 1 holds the terminating zero only.
+	answer, count = format_call(&arena, loaded, "call_format_integer", "%d", 99, buffer[:1])
+	_ = expect_val(t, answer.value, i64(2))
+	_ = expect_val(t, count, 0)
+	_ = expect_val(t, buffer[0], u8(0))
+	_ = expect_val(t, buffer[1], u8('2'))
+	// The text goes after the bytes in use.
+	copy(buffer[:], "ab")
+	answer, count = format_call(&arena, loaded, "call_format_integer", "%d", 7, buffer[:], 2)
+	_ = expect_val(t, count, 3)
+	_ = expect_val(t, string(buffer[:3]), "ab7")
+	// An output that overlaps the format is refused: the second place names it.
+	shared, _ := memory.arena_allocate_bytes(&arena, 16, 8)
+	copy(shared, "%d")
+	text, _ := memory.arena_allocate(&arena, Text_Place)
+	text^ = Text_Place{word_of(raw_data(shared)), 2}
+	answer = call(loaded, "call_format_integer", word_of(text), 1, word_of(bytes_place(&arena, shared[1:])))
+	_ = expect_refusal(t, answer, .Argument_Refused, .Overlap, 3)
+	_ = expect_val(t, answer.error.found, i64(1))
+	_ = expect_val(t, string(shared[:2]), "%d")
+}
+
+double_texts :: proc(arena: ^memory.Arena, generator: ^Generator) -> (out: []string, ok: bool) {
+	texts := collections.array_make(arena, string)
+	fixed := [73]string{
+		"", " ", "+", "-", ".", "e5", "1e", "1e+", "1e-x", "0x", "0x.p1", "0xg", "inf", "-Infinity", "INFINITY", "infinit", "nan", "-NaN", "nan(123)", "nan(", "nan()",
+		"1.5e309", "-1.5e309", "1e-400", "4.9406564584124654e-324", "2.4703282292062327e-324", "2.4703282292062328e-324", "2.2250738585072011e-308",
+		"2.2250738585072014e-308", "1.7976931348623157e308", "1.7976931348623158e308", "1.7976931348623159e308", "  -0.0", "1e100000", "1e-100000",
+		"0x1p-1074", "0x1p-1075", "0x1.8p-1075", "0x1.fffffffffffff8p1023", "0x1.fffffffffffff7p1023", "0x1p1024", "9007199254740993", "9007199254740995",
+		"0x1.00000000000008p0", "0x1.000000000000081p0", "0x1.0000000000000800000000001p0", "1_000", "42.", ".5", "0.", "00012", "-.75e2",
+		"123456789012345678901234567890", "0.000000000000000000000000000001", "1e23", "8.98846567431158e307", "3.14159265358979323846264338327950288",
+		"0x.8p1", "0X1P+2", "0x1p", "0x1p+", "1e+5x", "\t\n 7", "0.1", "0.3", "1.0000000000000002", "0.30000000000000004", "0x0p0", "-0x0.0p99999",
+		"0x123456789abcdef0123p-80", "0x0.0000000000001p-1022", "0x1.fffffffffffffp-1023", "0x1.ffffffffffffep-1023",
+	}
+	for s in fixed {
+		_ = collections.array_append(&texts, s)
+	}
+	_ = collections.array_append(&texts, string_concat(arena, []string{"1", string_repeat(arena, "0", 1000)}))
+	_ = collections.array_append(&texts, string_concat(arena, []string{"0.", string_repeat(arena, "0", 400), "1"}))
+	_ = collections.array_append(&texts, string_concat(arena, []string{string_repeat(arena, "9", 900), "e-600"}))
+
+	Item_Kind :: enum u8 {
+		Direct_Format,
+		Case3_Tie,
+		Case4_Literal,
+	}
+	Gen_Item :: struct {
+		kind:           Item_Kind,
+		case3_add_tail: bool,
+		literal:        string,
+	}
+	items := collections.array_make(arena, Gen_Item)
+	req := strings.builder_make(arena)
+
+	for _ in 0 ..< 2000 {
+		bits := next_word(generator)
+		switch next_below(generator, 5) {
+		case 0:
+			le_append_u8(&req, ORACLE_OP_FORMAT_DOUBLE)
+			le_append_u32(&req, u32(len("%.17g")))
+			_ = strings.builder_append_string(&req, "%.17g")
+			le_append_u64(&req, bits)
+			_ = collections.array_append(&items, Gen_Item{kind = .Direct_Format})
+		case 1:
+			le_append_u8(&req, ORACLE_OP_FORMAT_DOUBLE)
+			le_append_u32(&req, u32(len("%.25e")))
+			_ = strings.builder_append_string(&req, "%.25e")
+			le_append_u64(&req, bits)
+			_ = collections.array_append(&items, Gen_Item{kind = .Direct_Format})
+		case 2:
+			le_append_u8(&req, ORACLE_OP_FORMAT_DOUBLE)
+			le_append_u32(&req, u32(len("%a")))
+			_ = strings.builder_append_string(&req, "%a")
+			le_append_u64(&req, bits)
+			_ = collections.array_append(&items, Gen_Item{kind = .Direct_Format})
+		case 3:
+			if (bits >> 52) & 0x7ff >= 0x7fe {
+				continue
+			}
+			low_bits := bits & ~(u64(1) << 63)
+			le_append_u8(&req, ORACLE_OP_FORMAT_DOUBLE)
+			le_append_u32(&req, u32(len("%a")))
+			_ = strings.builder_append_string(&req, "%a")
+			le_append_u64(&req, low_bits)
+			add_tail := next_below(generator, 2) == 0
+			_ = collections.array_append(&items, Gen_Item{kind = .Case3_Tie, case3_add_tail = add_tail})
+		case 4:
+			digits := next_below(generator, 30) + 1
+			b := strings.builder_make(arena)
+			for _ in u64(0) ..< digits {
+				_ = strings.builder_append_byte(&b, u8('0' + next_below(generator, 10)))
+			}
+			_ = strings.builder_append_byte(&b, 'e')
+			_ = strings.builder_append_int(&b, i64(next_below(generator, 700)) - 350)
+			_ = collections.array_append(&items, Gen_Item{kind = .Case4_Literal, literal = strings.builder_to_string(&b)})
+		}
+	}
+
+	resp, o_ok := host_oracle_run(arena, strings.builder_to_bytes(&req))
+	if !o_ok do return nil, false
+
+	rpos := 0
+	for item in collections.array_slice(&items) {
+		switch item.kind {
+		case .Case4_Literal:
+			_ = collections.array_append(&texts, item.literal)
+		case .Direct_Format:
+			rpos += 4 // ret_count
+			olen := int(le_read_u32(resp, rpos))
+			rpos += 4
+			text := string(resp[rpos : rpos + olen])
+			rpos += olen
+			_ = collections.array_append(&texts, text)
+		case .Case3_Tie:
+			rpos += 4 // ret_count
+			olen := int(le_read_u32(resp, rpos))
+			rpos += 4
+			text := string(resp[rpos : rpos + olen])
+			rpos += olen
+			p := strings.index_byte(text, 'p')
+			if p < 0 {
+				continue
+			}
+			mantissa := text[:p]
+			if strings.index_byte(mantissa, '.') < 0 {
+				mantissa = string_concat(arena, []string{mantissa, "."})
+			}
+			dot := strings.index_byte(mantissa, '.')
+			fraction_digits := len(mantissa) - dot - 1
+			middle := strings.builder_make(arena)
+			_ = strings.builder_append_string(&middle, mantissa)
+			if 13 - fraction_digits > 0 {
+				_ = strings.builder_append_repeated(&middle, '0', 13 - fraction_digits)
+			}
+			_ = strings.builder_append_string(&middle, "8")
+			if item.case3_add_tail {
+				_ = strings.builder_append_string(&middle, "0000001")
+			}
+			_ = strings.builder_append_string(&middle, text[p:])
+			_ = collections.array_append(&texts, strings.builder_to_string(&middle))
+		}
+	}
+	return collections.array_slice(&texts), true
+}
+
+// One row of a parse export (record Parse_Result of c_programs.manifest).
+Parse_Result :: struct {
+	value:        u64,
+	end:          u64,
+	error_number: i64,
+}
+#assert(size_of(Parse_Result) == 24)
+
+parse_call :: proc(arena: ^memory.Arena, loaded: Loaded_Module, export_name: string, text: string, has_base := false, base: i64 = 0) -> (row: Parse_Result, answer: Call_Answer) {
+	rows: [1]Parse_Result
+	place := rows_place(arena, rows[:])
+	if has_base {
+		answer = call(loaded, export_name, text_word(arena, text), u64(base), word_of(place))
+	} else {
+		answer = call(loaded, export_name, text_word(arena, text), word_of(place))
+	}
+	if answer.outcome == .Succeeded {
+		assert(place.count == 1)
+	}
+	return rows[0], answer
+}
+
+@(test)
+thin_libc_reads_doubles_as_the_c_library_of_the_host :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	arena, backing, a_ok := make_test_arena(16 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	generator := Generator{0x5eed_0002}
+	texts, dt_ok := double_texts(&arena, &generator)
+	if !expect_msg(t, dt_ok, "double_texts generation failed") do return
+
+	req := strings.builder_make(&arena)
+	for text in texts {
+		le_append_u8(&req, ORACLE_OP_STRTOD)
+		le_append_u32(&req, u32(len(text)))
+		_ = strings.builder_append_string(&req, text)
+	}
+	resp, o_ok := host_oracle_run(&arena, strings.builder_to_bytes(&req))
+	if !expect_msg(t, o_ok, "host oracle failed for strtod") do return
+
+	mismatches := 0
+	rpos := 0
+	for text in texts {
+		expected_bits := le_read_u64(resp, rpos)
+		expected_end := le_read_u64(resp, rpos + 8)
+		expected_errno := i64(le_read_u64(resp, rpos + 16))
+		rpos += 24
+
+		mark := memory.arena_mark(&arena)
+		row, answer := parse_call(&arena, loaded, "call_parse_double", text)
+		memory.arena_reset(&arena, mark)
+
+		expected := transmute(f64)expected_bits
+		same_bits := row.value == expected_bits || (expected != expected && ((row.value >> 52) & 0x7ff) == 0x7ff && (row.value & 0xfffffffffffff) != 0 && (row.value >> 63) == (expected_bits >> 63))
+		if answer.outcome != .Succeeded || !same_bits || row.end != expected_end || row.error_number != expected_errno {
+			mismatches += 1
+			if mismatches < 12 {
+				_ = expect_msg(t, false, "strtod mismatch with host")
+			}
+		}
+	}
+	_ = expect_val(t, rpos, len(resp))
+	_ = expect_val(t, mismatches, 0)
+}
+
+@(test)
+thin_libc_reads_integers_as_the_c_library_of_the_host :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	arena, backing, a_ok := make_test_arena(4 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	texts := [34]string{
+		"0", "-0", "123", "-123", " +42", "0x1f", "0X1F", "0x", "0xg", "077", "08", "1z", "z", "", "  ", "-", "+-1",
+		"9223372036854775807", "9223372036854775808", "-9223372036854775808", "-9223372036854775809",
+		"18446744073709551615", "18446744073709551616", "-18446744073709551615", "-18446744073709551616",
+		"-1", "zz", "ZZ", "1010", "0b101", "99999999999999999999999999", "\t\v\f\r\n 5",
+		"-0x8000000000000000", "-0x8000000000000001",
+	}
+	bases := [9]i64{0, 2, 8, 10, 16, 36, 1, 37, -1}
+
+	req := strings.builder_make(&arena)
+	for text in texts {
+		for base in bases {
+			le_append_u8(&req, ORACLE_OP_STRTOLL_STRTOULL)
+			le_append_u32(&req, u32(len(text)))
+			_ = strings.builder_append_string(&req, text)
+			le_append_u32(&req, u32(i32(base)))
+		}
+	}
+	resp, o_ok := host_oracle_run(&arena, strings.builder_to_bytes(&req))
+	if !expect_msg(t, o_ok, "host oracle failed for strtoll/strtoull") do return
+
+	rpos := 0
+	for text in texts {
+		for base in bases {
+			expected_signed := i64(le_read_u64(resp, rpos + 0))
+			expected_signed_end := le_read_u64(resp, rpos + 8)
+			expected_signed_errno := i64(le_read_u64(resp, rpos + 16))
+			expected_unsigned := le_read_u64(resp, rpos + 24)
+			expected_unsigned_end := le_read_u64(resp, rpos + 32)
+			expected_unsigned_errno := i64(le_read_u64(resp, rpos + 40))
+			rpos += 48
+
+			mark := memory.arena_mark(&arena)
+			signed, signed_answer := parse_call(&arena, loaded, "call_parse_integer", text, true, base)
+			_ = expect_msg(
+				t,
+				signed_answer.outcome == .Succeeded && i64(signed.value) == expected_signed && signed.end == expected_signed_end && signed.error_number == expected_signed_errno,
+				"strtoll mismatch with host",
+			)
+			unsigned, unsigned_answer := parse_call(&arena, loaded, "call_parse_unsigned", text, true, base)
+			_ = expect_msg(
+				t,
+				unsigned_answer.outcome == .Succeeded && unsigned.value == expected_unsigned && unsigned.end == expected_unsigned_end && unsigned.error_number == expected_unsigned_errno,
+				"strtoull mismatch with host",
+			)
+			memory.arena_reset(&arena, mark)
+		}
+	}
+	_ = expect_val(t, rpos, len(resp))
+}
+
+@(test)
+thin_libc_parse_refuses_bad_texts_bases_and_full_tables :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	arena, backing, a_ok := make_test_arena(4 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	_, answer := parse_call(&arena, loaded, "call_parse_double", string_repeat(&arena, "1", TEXT_BYTE_LIMIT + 1))
+	_ = expect_refusal(t, answer, .Argument_Refused, .Too_Long, 1)
+	_ = expect_val(t, answer.error.operation, i64(3))
+	_, answer = parse_call(&arena, loaded, "call_parse_integer", "12\x003", true, 10)
+	_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Byte, 1)
+	_ = expect_val(t, answer.error.value, i64(2))
+	// The base is an int of C: one past each end of it is refused.
+	for base in ([4]i64{i64(max(i32)) + 1, i64(min(i32)) - 1, max(i64), min(i64)}) {
+		_, answer = parse_call(&arena, loaded, "call_parse_unsigned", "1", true, base)
+		_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 2)
+	}
+	// A table with no free row is refused, and its count stays.
+	full: [1]Parse_Result
+	place := rows_place(&arena, full[:], 1)
+	answer = call(loaded, "call_parse_double", text_word(&arena, "1.5"), word_of(place))
+	_ = expect_refusal(t, answer, .Budget_Or_Capacity_Exhausted, .Too_Small, 2)
+	_ = expect_val(t, answer.error.unit, i64(errors.Unit.Records))
+	_ = expect_val(t, place.count, u64(1))
+	_ = expect_val(t, full[0], Parse_Result{})
+	// The longest text of the bound reads whole.
+	row, row_answer := parse_call(&arena, loaded, "call_parse_double", string_repeat(&arena, "0", TEXT_BYTE_LIMIT))
+	_ = expect_success(t, row_answer)
+	_ = expect_val(t, row.end, u64(TEXT_BYTE_LIMIT))
+}
+
+// ---- The heap: a run of steps ------------------------------------------------------
+
+Heap_Operation :: enum u8 {
+	Init       = 1,
+	Allocate   = 2,
+	Release    = 3,
+	Release_At = 4,
+	Resize     = 5,
+	Verify     = 6,
+	Check      = 7,
+	Write_Word = 8,
+	Copy_Word  = 9,
+}
+
+Heap_Step_Status :: enum u8 {
+	Done          = 0,
+	Refused       = 1,
+	Content_Lost  = 2,
+	Outside_Arena = 3,
+}
+
+Heap_Fault :: enum u8 {
+	None                 = 0,
+	Not_Initialized      = 1,
+	Damaged_Header       = 2,
+	Block_Past_Top       = 3,
+	Free_List_Disorder   = 4,
+	Adjacent_Free_Blocks = 5,
+	Live_Count_Mismatch  = 6,
+	Free_Block_At_Top    = 7,
+}
+
+Heap_Step :: struct {
+	operation:  Heap_Operation,
+	pattern:    u8,
+	from_block: u8,
+	_:          u8,
+	block:      u32,
+	offset:     i64,
+	size:       i64,
+	word:       u64,
+	source:     i64,
+}
+#assert(size_of(Heap_Step) == 40)
+
+Heap_Block :: struct {
+	offset:  u64,
+	size:    u64,
+	pattern: u8,
+	in_use:  u8,
+	_:       [6]u8,
+}
+#assert(size_of(Heap_Block) == 24)
+
+Heap_Outcome :: struct {
+	status:           Heap_Step_Status,
+	fault:            Heap_Fault,
+	has_free_blocks:  u8,
+	_:                [5]u8,
+	block_offset:     u64,
+	start:            u64,
+	capacity:         u64,
+	top:              u64,
+	live_bytes:       u64,
+	peak_bytes:       u64,
+	refused_requests: u64,
+	refused_releases: u64,
+}
+#assert(size_of(Heap_Outcome) == 72)
+
+heap_run :: proc(arena: ^memory.Arena, loaded: Loaded_Module, heap_arena: []u8, steps: []Heap_Step, blocks: []Heap_Block, outcome_room := -1) -> (outcomes: []Heap_Outcome, answer: Call_Answer) {
+	cap_rows := outcome_room < 0 ? len(steps) : outcome_room
+	all, _ := memory.arena_allocate_slice(arena, Heap_Outcome, cap_rows)
+	place := rows_place(arena, all)
+	answer = call(loaded, "call_heap_run", word_of(bytes_place(arena, heap_arena, len(heap_arena))), word_of(rows_place(arena, steps, len(steps))), word_of(rows_place(arena, blocks, len(blocks))), word_of(place))
+	return all[:int(place.count)], answer
+}
+
+aligned_arena :: proc(arena: ^memory.Arena, size: int) -> []u8 {
+	storage, _ := memory.arena_allocate_bytes(arena, size + 16, 16)
+	start := (16 - int(uintptr(raw_data(storage)) % 16)) % 16
+	return storage[start : start + size]
+}
+
+@(test)
+thin_libc_heap_run_refuses_bad_steps_at_its_border :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	mem_arena, backing, a_ok := make_test_arena(4 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	arena := aligned_arena(&mem_arena, 4096)
+	blocks, _ := memory.arena_allocate_slice(&mem_arena, Heap_Block, 2)
+	good := Heap_Step{operation = .Init, size = 4096}
+	Bad_Step :: struct {
+		step:     Heap_Step,
+		kind:     errors.Kind,
+		argument: i64,
+	}
+	bad := [14]Bad_Step{
+		{{operation = Heap_Operation(0)}, .Bad_Value, 2},
+		{{operation = Heap_Operation(10)}, .Bad_Value, 2},
+		{{operation = Heap_Operation(255)}, .Bad_Value, 2},
+		{{operation = .Allocate, block = 2, size = 8}, .Out_Of_Range, 3},
+		{{operation = .Release_At, from_block = 1, block = max(u32)}, .Out_Of_Range, 3},
+		{{operation = .Release_At, from_block = 2}, .Bad_Value, 2},
+		{{operation = .Init, offset = 1, size = 4096}, .Out_Of_Range, 1},
+		{{operation = .Init, offset = 4097}, .Out_Of_Range, 1},
+		{{operation = .Init, offset = -1, size = 8}, .Out_Of_Range, 1},
+		{{operation = .Init, size = -1}, .Out_Of_Range, 1},
+		{{operation = .Allocate, block = 0, size = -1}, .Out_Of_Range, 2},
+		{{operation = .Allocate, block = 0, size = min(i64)}, .Out_Of_Range, 2},
+		{{operation = .Resize, block = 0, size = -1}, .Out_Of_Range, 2},
+		{{operation = .Resize, block = 0, size = min(i64)}, .Out_Of_Range, 2},
+	}
+	for case_of in bad {
+		steps := [2]Heap_Step{good, case_of.step}
+		outcomes, answer := heap_run(&mem_arena, loaded, arena, steps[:], blocks)
+		_ = expect_refusal(t, answer, .Argument_Refused, case_of.kind, case_of.argument)
+		_ = expect_val(t, answer.error.found, i64(2))
+		_ = expect_val(t, answer.error.operation, i64(12))
+		_ = expect_val(t, len(outcomes), 0)
+		_ = expect_msg(t, bytes_all_of(arena, 0), "a refused run writes no byte of the arena")
+	}
+	// A table of outcomes one row too small.
+	steps := [2]Heap_Step{good, {operation = .Check}}
+	outcomes, answer := heap_run(&mem_arena, loaded, arena, steps[:], blocks, 1)
+	_ = expect_refusal(t, answer, .Budget_Or_Capacity_Exhausted, .Too_Small, 4)
+	_ = expect_val(t, answer.error.value, i64(1))
+	_ = expect_val(t, answer.error.limit, i64(2))
+	_ = expect_val(t, len(outcomes), 0)
+	// An arena that names no memory.
+	no_memory, _ := memory.arena_allocate(&mem_arena, module.Table_Place)
+	no_memory^ = module.Table_Place{address = 0, count = 4096, capacity = 4096}
+	out2, _ := memory.arena_allocate_slice(&mem_arena, Heap_Outcome, 2)
+	answer = call(loaded, "call_heap_run", word_of(no_memory), word_of(rows_place(&mem_arena, steps[:], 2)), word_of(rows_place(&mem_arena, blocks, 2)), word_of(rows_place(&mem_arena, out2)))
+	_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 1)
+	// Places that overlap where the run writes one, and steps past their capacity.
+	outcome_rows, _ := memory.arena_allocate_slice(&mem_arena, Heap_Outcome, 2)
+	in_arena := ([^]Heap_Outcome)(raw_data(arena))[:2]
+	answer = call(loaded, "call_heap_run", word_of(bytes_place(&mem_arena, arena, len(arena))), word_of(rows_place(&mem_arena, steps[:], 2)), word_of(rows_place(&mem_arena, blocks, 2)), word_of(rows_place(&mem_arena, in_arena)))
+	_ = expect_refusal(t, answer, .Argument_Refused, .Overlap, 4)
+	_ = expect_val(t, answer.error.found, i64(1))
+	answer = call(loaded, "call_heap_run", word_of(bytes_place(&mem_arena, arena, len(arena))), word_of(rows_place(&mem_arena, steps[:], 2)), word_of(rows_place(&mem_arena, blocks, 2)), word_of(rows_place(&mem_arena, blocks[1:], 0)))
+	_ = expect_refusal(t, answer, .Argument_Refused, .Overlap, 4)
+	_ = expect_val(t, answer.error.found, i64(3))
+	too_many := rows_place(&mem_arena, steps[:], 2)
+	too_many.count = 3
+	answer = call(loaded, "call_heap_run", word_of(bytes_place(&mem_arena, arena, len(arena))), word_of(too_many), word_of(rows_place(&mem_arena, blocks, 2)), word_of(rows_place(&mem_arena, outcome_rows)))
+	_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 2)
+	// An append place past its capacity is refused too.
+	past := rows_place(&mem_arena, outcome_rows, 2)
+	past.count = 3
+	answer = call(loaded, "call_heap_run", word_of(bytes_place(&mem_arena, arena, len(arena))), word_of(rows_place(&mem_arena, steps[:], 2)), word_of(rows_place(&mem_arena, blocks, 2)), word_of(past))
+	_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 4)
+	_ = expect_val(t, past.count, u64(3))
+	_ = expect_msg(t, bytes_all_of(arena, 0), "a refused run writes no byte of the arena")
+	// No step: nothing to do.
+	outcomes, answer = heap_run(&mem_arena, loaded, arena, nil, blocks)
+	_ = expect_success(t, answer)
+	_ = expect_val(t, answer.value, i64(0))
+}
+
+@(test)
+thin_libc_heap_refuses_bad_arenas_and_bad_releases :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	mem_arena, backing, a_ok := make_test_arena(4 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	arena := aligned_arena(&mem_arena, 4096 + 16)
+	blocks, _ := memory.arena_allocate_slice(&mem_arena, Heap_Block, 8)
+	steps := collections.array_make(&mem_arena, Heap_Step)
+	add_step :: proc(steps: ^collections.Dynamic_Array(Heap_Step), step: Heap_Step) -> int {
+		_ = collections.array_append(steps, step)
+		return steps.count - 1
+	}
+	never_check := add_step(&steps, {operation = .Check})
+	never_allocate := add_step(&steps, {operation = .Allocate, block = 7, size = 8})
+	too_small := collections.array_make(&mem_arena, int)
+	for size in ([6]i64{0, 1, 16, 31, 32, 47}) {
+		_ = collections.array_append(&too_small, add_step(&steps, {operation = .Init, size = size}))
+	}
+	smallest := add_step(&steps, {operation = .Init, size = 48})
+	unaligned_small := add_step(&steps, {operation = .Init, offset = 1, size = 62})
+	unaligned := add_step(&steps, {operation = .Init, offset = 1, size = 63})
+	first := add_step(&steps, {operation = .Allocate, block = 0, size = 0})
+	second := add_step(&steps, {operation = .Allocate, block = 1, size = 1})
+	whole_arena := add_step(&steps, {operation = .Init, size = 4096})
+	refused_sizes := collections.array_make(&mem_arena, int)
+	for size in ([3]i64{4097, max(i64), 4064 - 15}) {
+		_ = collections.array_append(&refused_sizes, add_step(&steps, {operation = .Allocate, block = 0, size = size}))
+	}
+	whole := add_step(&steps, {operation = .Allocate, block = 0, size = 4064 - 16})
+	whole_release := add_step(&steps, {operation = .Release, block = 0})
+	a := add_step(&steps, {operation = .Allocate, block = 1, size = 100, pattern = 1})
+	b := add_step(&steps, {operation = .Allocate, block = 2, size = 100, pattern = 2})
+	copied := add_step(&steps, {operation = .Copy_Word, from_block = 1, block = 1, offset = 8, source = -8})
+	Release_Place :: struct {
+		from_block: u8,
+		block:      u32,
+		offset:     i64,
+	}
+	places := [9]Release_Place{
+		{1, 1, 1}, {1, 1, 16}, {1, 1, -16}, {1, 2, 112}, {1, 2, 96},
+		{0, 0, 0}, {0, 0, 4096 + 8}, {0, 0, -1 << 20}, {0, 0, max(i64) - 15},
+	}
+	bad_releases := collections.array_make(&mem_arena, int)
+	for place in places {
+		_ = collections.array_append(&bad_releases, add_step(&steps, {operation = .Release_At, from_block = place.from_block, block = place.block, offset = place.offset}))
+	}
+	after_bad := add_step(&steps, {operation = .Check})
+	release_none := add_step(&steps, {operation = .Release, block = 5})
+	release_a := add_step(&steps, {operation = .Release, block = 1})
+	release_a_again := add_step(&steps, {operation = .Release, block = 1})
+	resize_a := add_step(&steps, {operation = .Resize, block = 1, size = 10})
+	after_twice := add_step(&steps, {operation = .Check})
+	release_b := add_step(&steps, {operation = .Release, block = 2})
+	c := add_step(&steps, {operation = .Allocate, block = 3, size = 64})
+	damage := add_step(&steps, {operation = .Write_Word, from_block = 1, block = 3, offset = -8, word = 0x1234})
+	damaged_check := add_step(&steps, {operation = .Check})
+	release_c := add_step(&steps, {operation = .Release, block = 3})
+	outside := add_step(&steps, {operation = .Write_Word, offset = 4096 + 16 - 7, word = 1})
+	inside := add_step(&steps, {operation = .Write_Word, offset = 4096 + 16 - 8, word = 0})
+
+	step_slice := collections.array_slice(&steps)
+	outcomes, answer := heap_run(&mem_arena, loaded, arena, step_slice, blocks)
+	if !expect_success(t, answer) {
+		return
+	}
+	_ = expect_val(t, answer.value, i64(len(step_slice)))
+	_ = expect_val(t, len(outcomes), len(step_slice))
+	_ = expect_val(t, outcomes[never_check].fault, Heap_Fault.Not_Initialized)
+	_ = expect_val(t, outcomes[never_allocate].status, Heap_Step_Status.Refused)
+	for index in collections.array_slice(&too_small) {
+		_ = expect_val(t, outcomes[index].status, Heap_Step_Status.Refused)
+	}
+	_ = expect_val(t, outcomes[smallest].status, Heap_Step_Status.Done)
+	_ = expect_val(t, outcomes[unaligned_small].status, Heap_Step_Status.Refused)
+	_ = expect_val(t, outcomes[unaligned].status, Heap_Step_Status.Done)
+	_ = expect_val(t, outcomes[unaligned].start, u64(16))
+	_ = expect_val(t, outcomes[unaligned].capacity, u64(32))
+	_ = expect_val(t, outcomes[first].status, Heap_Step_Status.Done)
+	_ = expect_msg(t, outcomes[first].block_offset != 0, "a request of 0 bytes gives a block")
+	_ = expect_val(t, outcomes[second].status, Heap_Step_Status.Refused)
+	_ = expect_val(t, outcomes[second].refused_requests, u64(1))
+	_ = expect_val(t, outcomes[whole_arena].capacity, u64(4064))
+	for index in collections.array_slice(&refused_sizes) {
+		_ = expect_val(t, outcomes[index].status, Heap_Step_Status.Refused)
+	}
+	_ = expect_val(t, outcomes[whole].status, Heap_Step_Status.Done)
+	_ = expect_val(t, outcomes[whole_release].status, Heap_Step_Status.Done)
+	_ = expect_val(t, outcomes[whole_release].top, u64(0))
+	_ = expect_msg(t, outcomes[a].status == .Done && outcomes[b].status == .Done, "alloc a and b done")
+	_ = expect_msg(t, outcomes[a].block_offset % 16 == 0 && outcomes[b].block_offset % 16 == 0, "alloc a and b aligned")
+	_ = expect_val(t, outcomes[copied].status, Heap_Step_Status.Done)
+	before := outcomes[copied]
+	for index in collections.array_slice(&bad_releases) {
+		_ = expect_val(t, outcomes[index].status, Heap_Step_Status.Refused)
+	}
+	_ = expect_val(t, outcomes[after_bad].refused_releases, before.refused_releases + u64(len(places)))
+	_ = expect_val(t, outcomes[after_bad].live_bytes, before.live_bytes)
+	_ = expect_val(t, outcomes[after_bad].top, before.top)
+	_ = expect_val(t, outcomes[after_bad].fault, Heap_Fault.None)
+	_ = expect_val(t, outcomes[release_none].status, Heap_Step_Status.Done)
+	_ = expect_val(t, outcomes[release_a].status, Heap_Step_Status.Done)
+	_ = expect_val(t, outcomes[release_a_again].status, Heap_Step_Status.Refused)
+	_ = expect_val(t, outcomes[resize_a].status, Heap_Step_Status.Refused)
+	_ = expect_val(t, outcomes[after_twice].fault, Heap_Fault.None)
+	_ = expect_val(t, outcomes[release_b].status, Heap_Step_Status.Done)
+	_ = expect_val(t, outcomes[release_b].top, u64(0))
+	_ = expect_val(t, outcomes[release_b].live_bytes, u64(0))
+	_ = expect_val(t, outcomes[release_b].has_free_blocks, u8(0))
+	_ = expect_val(t, outcomes[c].status, Heap_Step_Status.Done)
+	_ = expect_val(t, outcomes[damage].status, Heap_Step_Status.Done)
+	_ = expect_val(t, outcomes[damaged_check].fault, Heap_Fault.Damaged_Header)
+	_ = expect_val(t, outcomes[release_c].status, Heap_Step_Status.Refused)
+	_ = expect_val(t, outcomes[outside].status, Heap_Step_Status.Outside_Arena)
+	_ = expect_val(t, outcomes[inside].status, Heap_Step_Status.Done)
+	_ = expect_val(t, blocks[1].in_use, u8(0))
+	_ = expect_val(t, blocks[3].in_use, u8(1))
+	_ = expect_val(t, blocks[3].size, u64(64))
+}
+
+@(test)
+thin_libc_heap_refuses_blocks_outside_the_arena_and_damaged_free_links :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	mem_arena, backing, a_ok := make_test_arena(4 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	arena := aligned_arena(&mem_arena, 4096)
+	blocks := [4]Heap_Block{
+		{offset = 1 << 40, size = 8, in_use = 1},
+		{offset = 4000, size = 200, in_use = 1},
+		{offset = 4089, size = 8, in_use = 1},
+		{offset = 4088, size = 8, in_use = 1},
+	}
+	steps := [4]Heap_Step{
+		{operation = .Verify, block = 0},
+		{operation = .Verify, block = 1},
+		{operation = .Verify, block = 2},
+		{operation = .Verify, block = 3},
+	}
+	outcomes, answer := heap_run(&mem_arena, loaded, arena, steps[:], blocks[:])
+	if !expect_success(t, answer) {
+		return
+	}
+	_ = expect_val(t, outcomes[0].status, Heap_Step_Status.Outside_Arena)
+	_ = expect_val(t, outcomes[1].status, Heap_Step_Status.Outside_Arena)
+	_ = expect_val(t, outcomes[2].status, Heap_Step_Status.Outside_Arena)
+	_ = expect_val(t, outcomes[3].status, Heap_Step_Status.Done)
+
+	links, _ := memory.arena_allocate_slice(&mem_arena, Heap_Block, 4)
+	damaged := [10]Heap_Step{
+		{operation = .Init, size = 4096},
+		{operation = .Allocate, block = 0, size = 32},
+		{operation = .Allocate, block = 1, size = 32},
+		{operation = .Allocate, block = 2, size = 32},
+		{operation = .Release, block = 0},
+		{operation = .Check},
+		{operation = .Write_Word, from_block = 1, block = 0, offset = 0, word = 0x1234},
+		{operation = .Allocate, block = 3, size = 64},
+		{operation = .Release, block = 1},
+		{operation = .Check},
+	}
+	outcomes, answer = heap_run(&mem_arena, loaded, arena, damaged[:], links)
+	if !expect_success(t, answer) {
+		return
+	}
+	_ = expect_val(t, outcomes[5].fault, Heap_Fault.None)
+	_ = expect_val(t, outcomes[6].status, Heap_Step_Status.Done)
+	_ = expect_val(t, outcomes[7].status, Heap_Step_Status.Refused)
+	_ = expect_val(t, outcomes[8].status, Heap_Step_Status.Refused)
+	_ = expect_val(t, outcomes[8].live_bytes, outcomes[6].live_bytes)
+	_ = expect_val(t, outcomes[9].fault, Heap_Fault.Free_List_Disorder)
+
+	self_blocks, _ := memory.arena_allocate_slice(&mem_arena, Heap_Block, 6)
+	self_cycle := [11]Heap_Step{
+		{operation = .Init, size = 4096},
+		{operation = .Allocate, block = 0, size = 32},
+		{operation = .Allocate, block = 1, size = 32},
+		{operation = .Allocate, block = 2, size = 32},
+		{operation = .Allocate, block = 3, size = 32},
+		{operation = .Release, block = 0},
+		{operation = .Release, block = 2},
+		{operation = .Copy_Word, from_block = 1, block = 0, offset = 96, source = 0},
+		{operation = .Release, block = 1},
+		{operation = .Allocate, block = 4, size = 64},
+		{operation = .Check},
+	}
+	outcomes, answer = heap_run(&mem_arena, loaded, arena, self_cycle[:], self_blocks)
+	if !expect_success(t, answer) {
+		return
+	}
+	_ = expect_val(t, outcomes[7].status, Heap_Step_Status.Done)
+	_ = expect_val(t, outcomes[8].status, Heap_Step_Status.Refused)
+	_ = expect_val(t, outcomes[8].live_bytes, outcomes[7].live_bytes)
+	_ = expect_val(t, outcomes[9].status, Heap_Step_Status.Refused)
+	_ = expect_val(t, outcomes[10].fault, Heap_Fault.Free_List_Disorder)
+
+	two_blocks, _ := memory.arena_allocate_slice(&mem_arena, Heap_Block, 7)
+	two_cycle := [14]Heap_Step{
+		{operation = .Init, size = 4096},
+		{operation = .Allocate, block = 0, size = 32},
+		{operation = .Allocate, block = 1, size = 32},
+		{operation = .Allocate, block = 2, size = 32},
+		{operation = .Allocate, block = 3, size = 32},
+		{operation = .Allocate, block = 4, size = 32},
+		{operation = .Allocate, block = 5, size = 32},
+		{operation = .Release, block = 0},
+		{operation = .Release, block = 2},
+		{operation = .Release, block = 4},
+		{operation = .Copy_Word, from_block = 1, block = 0, offset = 192, source = 0},
+		{operation = .Allocate, block = 6, size = 64},
+		{operation = .Release, block = 5},
+		{operation = .Check},
+	}
+	outcomes, answer = heap_run(&mem_arena, loaded, arena, two_cycle[:], two_blocks)
+	if !expect_success(t, answer) {
+		return
+	}
+	_ = expect_val(t, outcomes[10].status, Heap_Step_Status.Done)
+	_ = expect_val(t, outcomes[11].status, Heap_Step_Status.Refused)
+	_ = expect_val(t, outcomes[12].status, Heap_Step_Status.Refused)
+	_ = expect_val(t, outcomes[12].live_bytes, outcomes[10].live_bytes)
+	_ = expect_val(t, outcomes[13].fault, Heap_Fault.Free_List_Disorder)
+}
+
+@(test)
+thin_libc_heap_keeps_contents_under_random_work :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	mem_arena, backing, a_ok := make_test_arena(16 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	STEP_COUNT :: 20000
+	heap_arena, _ := memory.arena_allocate_bytes(&mem_arena, 1 << 20, 16)
+	steps := collections.array_make(&mem_arena, Heap_Step)
+	_ = collections.array_append(&steps, Heap_Step{operation = .Init, size = i64(len(heap_arena))})
+	blocks, _ := memory.arena_allocate_slice(&mem_arena, Heap_Block, STEP_COUNT)
+	live := collections.array_make(&mem_arena, u32)
+	next_block: u32 = 0
+	generator := Generator{0x5eed_0003}
+	for step in 0 ..< STEP_COUNT {
+		choice := next_below(&generator, 10)
+		if choice < 5 || live.count == 0 {
+			_ = collections.array_append(&steps, Heap_Step{operation = .Allocate, block = next_block, size = i64(next_below(&generator, 3000)), pattern = u8(next_word(&generator))})
+			_ = collections.array_append(&live, next_block)
+			next_block += 1
+		} else {
+			index := int(next_below(&generator, u64(live.count)))
+			live_slice := collections.array_slice(&live)
+			block := live_slice[index]
+			_ = collections.array_append(&steps, Heap_Step{operation = .Verify, block = block})
+			if choice < 8 {
+				_ = collections.array_append(&steps, Heap_Step{operation = .Release, block = block})
+				// unordered_remove
+				live_slice[index] = live_slice[live.count - 1]
+				live.count -= 1
+			} else {
+				_ = collections.array_append(&steps, Heap_Step{operation = .Resize, block = block, size = i64(next_below(&generator, 6000)), pattern = u8(next_word(&generator))})
+			}
+		}
+		if step % 97 == 0 {
+			_ = collections.array_append(&steps, Heap_Step{operation = .Check})
+		}
+	}
+	for block in collections.array_slice(&live) {
+		_ = collections.array_append(&steps, Heap_Step{operation = .Release, block = block})
+	}
+	_ = collections.array_append(&steps, Heap_Step{operation = .Check})
+	step_slice := collections.array_slice(&steps)
+	outcomes, answer := heap_run(&mem_arena, loaded, heap_arena, step_slice, blocks)
+	if !expect_success(t, answer) {
+		return
+	}
+	refused := 0
+	for outcome, index in outcomes {
+		switch outcome.status {
+		case .Done:
+		case .Refused:
+			refused += 1
+			if step_slice[index].operation != .Allocate && step_slice[index].operation != .Resize {
+				_ = expect_msg(t, false, "unexpected step refusal")
+				return
+			}
+		case .Content_Lost, .Outside_Arena:
+			_ = expect_msg(t, false, "heap step content lost or outside arena")
+			return
+		}
+		if outcome.fault != .None {
+			_ = expect_msg(t, false, "heap check reported fault")
+			return
+		}
+	}
+	last := outcomes[len(outcomes) - 1]
+	_ = expect_val(t, last.live_bytes, u64(0))
+	_ = expect_val(t, last.top, u64(0))
+	_ = expect_val(t, last.refused_releases, u64(0))
+
+	buf: [256]u8
+	farena := memory.arena_make(buf[:])
+	args := [3]format.Value{format.value(len(step_slice)), format.value(last.peak_bytes), format.value(refused)}
+	line, l_ok := format.format_arena(&farena, "c_programs: heap of 1 MiB, {0} steps, peak {1} bytes, {2} refused requests", args[:])
+	if l_ok do print_line(line)
+}
+
+@(private = "file")
+i64_less :: proc(a, b: i64) -> bool {
+	return a < b
+}
+
+@(private = "file")
+i64_slice_equal :: proc "contextless" (a, b: []i64) -> bool {
+	if len(a) != len(b) do return false
+	for i in 0 ..< len(a) {
+		if a[i] != b[i] do return false
+	}
+	return true
+}
+
+@(test)
+thin_libc_sorts_as_the_reference :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	arena, backing, a_ok := make_test_arena(4 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	generator := Generator{0x5eed_0004}
+	for count in ([7]int{0, 1, 2, 3, 10, 1000, 4097}) {
+		for shape in 0 ..< 4 {
+			mark := memory.arena_mark(&arena)
+			values, _ := memory.arena_allocate_slice(&arena, i64, count)
+			for i in 0 ..< count {
+				switch shape {
+				case 0:
+					values[i] = i64(next_word(&generator))
+				case 1:
+					values[i] = i64(next_below(&generator, 4)) - 2
+				case 2:
+					values[i] = i64(i)
+				case 3:
+					values[i] = i64(count - i)
+				}
+			}
+			if count > 1 {
+				values[count / 2] = min(i64)
+				values[0] = max(i64)
+			}
+			expected, _ := memory.arena_allocate_slice(&arena, i64, count)
+			for i in 0 ..< count {
+				expected[i] = values[i]
+			}
+			sort.sort_slice(expected, i64_less)
+			answer := call(loaded, "call_sort_integers", word_of(rows_place(&arena, values, count)))
+			_ = expect_success(t, answer)
+			_ = expect_val(t, answer.value, i64(count))
+			_ = expect_msg(t, i64_slice_equal(values, expected), "qsort mismatch with reference")
+			memory.arena_reset(&arena, mark)
+		}
+	}
+	// Rows that name no memory.
+	no_memory, _ := memory.arena_allocate(&arena, module.Table_Place)
+	no_memory^ = module.Table_Place{address = 0, count = 3, capacity = 3}
+	_ = expect_refusal(t, call(loaded, "call_sort_integers", word_of(no_memory)), .Argument_Refused, .Bad_Address, 1)
+	// A place that holds more rows than its capacity is refused.
+	three := [3]i64{3, 2, 1}
+	over := rows_place(&arena, three[:], 3)
+	over.count = 4
+	answer := call(loaded, "call_sort_integers", word_of(over))
+	_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Address, 1)
+	_ = expect_val(t, answer.error.limit, i64(3))
+	_ = expect_msg(t, three[0] == 3 && three[1] == 2 && three[2] == 1, "refused sort must not mutate rows")
+	// A place whose rows wrap the address space is refused.
+	wrap, _ := memory.arena_allocate(&arena, module.Table_Place)
+	wrap^ = module.Table_Place{address = max(u64) - 7, count = 2, capacity = 2}
+	_ = expect_refusal(t, call(loaded, "call_sort_integers", word_of(wrap)), .Argument_Refused, .Bad_Address, 1)
+}
+
+// The deepest jump that the export takes (JUMP_DEPTH_LIMIT of programs/entry.c).
+JUMP_DEPTH_LIMIT :: 5000
+
+@(test)
+thin_libc_jumps_back_through_frames :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	// A depth or a value past its bound is refused before any frame.
+	for depth in ([4]i64{-1, JUMP_DEPTH_LIMIT + 1, max(i64), min(i64)}) {
+		answer := call(loaded, "call_jump", u64(depth), 5)
+		_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 1)
+		_ = expect_val(t, answer.error.limit, i64(JUMP_DEPTH_LIMIT))
+	}
+	for value in ([2]i64{i64(max(i32)) + 1, i64(min(i32)) - 1}) {
+		_ = expect_refusal(t, call(loaded, "call_jump", 3, u64(value)), .Argument_Refused, .Bad_Value, 2)
+	}
+	for depth in ([6]u64{0, 1, 2, 17, 500, JUMP_DEPTH_LIMIT}) {
+		answer := call(loaded, "call_jump", depth, 5)
+		_ = expect_msg(t, answer.outcome == .Succeeded && answer.value == 5000, "longjmp returned unexpected result")
+	}
+	// longjmp with 0 makes setjmp give 1, as C asks.
+	_ = expect_val(t, call(loaded, "call_jump", 3, 0).value, i64(1000))
+	_ = expect_val(t, call(loaded, "call_jump", 3, transmute(u64)i64(-2)).value, i64(-2000))
+	// The module still runs after the jumps: its stack and its registers are whole.
+	_ = expect_val(t, call(loaded, "call_jump", 1, 9).value, i64(9000))
+}
+
+// The rows of the stream exports (c_programs.manifest).
+Stream_Write_Summary :: struct {
+	written: u64,
+	error:   u8,
+	_:       [7]u8,
+}
+#assert(size_of(Stream_Write_Summary) == 16)
+
+Stream_Read_Summary :: struct {
+	byte_sum:   u64,
+	line_count: u64,
+}
+#assert(size_of(Stream_Read_Summary) == 16)
+
+STREAM_REPEAT_LIMIT :: 4096
+
+stream_write :: proc(arena: ^memory.Arena, loaded: Loaded_Module, text: string, repeat: i64, buffer: []u8) -> (summary: Stream_Write_Summary, answer: Call_Answer) {
+	rows: [1]Stream_Write_Summary
+	answer = call(loaded, "call_stream_write", text_word(arena, text), u64(repeat), word_of(bytes_place(arena, buffer)), word_of(rows_place(arena, rows[:])))
+	return rows[0], answer
+}
+
+stream_read :: proc(arena: ^memory.Arena, loaded: Loaded_Module, text: string) -> (summary: Stream_Read_Summary, answer: Call_Answer) {
+	rows: [1]Stream_Read_Summary
+	answer = call(loaded, "call_stream_read_lines", word_of(bytes_place(arena, transmute([]u8)text, len(text))), word_of(rows_place(arena, rows[:])))
+	return rows[0], answer
+}
+
+@(test)
+thin_libc_memory_streams_hold_their_bounds :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	arena, backing, a_ok := make_test_arena(4 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	buffer: [16]u8
+	memory.bytes_fill(buffer[:], 0xaa)
+	for repeat in ([3]i64{-1, STREAM_REPEAT_LIMIT + 1, min(i64)}) {
+		_, answer := stream_write(&arena, loaded, "abc", repeat, buffer[:10])
+		_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 2)
+	}
+	no_room: [0]Stream_Write_Summary
+	answer := call(loaded, "call_stream_write", text_word(&arena, "abc"), 1, word_of(bytes_place(&arena, buffer[:10])), word_of(rows_place(&arena, no_room[:])))
+	_ = expect_refusal(t, answer, .Budget_Or_Capacity_Exhausted, .Too_Small, 4)
+	_, answer = stream_write(&arena, loaded, string_repeat(&arena, "x", TEXT_BYTE_LIMIT + 1), 1, buffer[:10])
+	_ = expect_refusal(t, answer, .Argument_Refused, .Too_Long, 1)
+	_ = expect_msg(t, bytes_all_of(buffer[:], 0xaa), "a refused write changes no byte")
+
+	summary, sw_answer := stream_write(&arena, loaded, "abc", 3, buffer[:10])
+	_ = expect_success(t, sw_answer)
+	_ = expect_val(t, summary, Stream_Write_Summary{written = 9})
+	_ = expect_val(t, string(buffer[:9]), "abcabcabc")
+	// A write past the capacity writes what fits and sets the error.
+	summary, sw_answer = stream_write(&arena, loaded, "abc", 4, buffer[:10])
+	_ = expect_val(t, summary, Stream_Write_Summary{written = 10, error = 1})
+	_ = expect_val(t, sw_answer.value, i64(10))
+	_ = expect_val(t, string(buffer[:10]), "abcabcabca")
+	_ = expect_val(t, buffer[10], u8(0xaa))
+	summary, _ = stream_write(&arena, loaded, "abc", 1, buffer[:0])
+	_ = expect_val(t, summary, Stream_Write_Summary{written = 0, error = 1})
+	summary, _ = stream_write(&arena, loaded, "", 5, buffer[:10])
+	_ = expect_val(t, summary, Stream_Write_Summary{})
+	big_buf, _ := memory.arena_allocate_bytes(&arena, 2 * STREAM_REPEAT_LIMIT, 8)
+	summary, sw_answer = stream_write(&arena, loaded, "ab", STREAM_REPEAT_LIMIT, big_buf)
+	_ = expect_val(t, summary, Stream_Write_Summary{written = 2 * STREAM_REPEAT_LIMIT})
+
+	text := "hello\nworld\n\na line of more than fifteen bytes\nlast"
+	sum: u64 = 0
+	for b in transmute([]u8)text {
+		sum += u64(b)
+	}
+	read_summary, sr_answer := stream_read(&arena, loaded, text)
+	_ = expect_success(t, sr_answer)
+	_ = expect_val(t, read_summary, Stream_Read_Summary{byte_sum = sum, line_count = 4})
+	_ = expect_val(t, sr_answer.value, i64(sum))
+	read_summary, sr_answer = stream_read(&arena, loaded, "")
+	_ = expect_success(t, sr_answer)
+	_ = expect_val(t, read_summary, Stream_Read_Summary{})
+	// Bytes that name no memory are refused.
+	no_memory, _ := memory.arena_allocate(&arena, module.Table_Place)
+	no_memory^ = module.Table_Place{address = 0, count = 5, capacity = 5}
+	rows: [1]Stream_Read_Summary
+	_ = expect_refusal(t, call(loaded, "call_stream_read_lines", word_of(no_memory), word_of(rows_place(&arena, rows[:]))), .Argument_Refused, .Bad_Address, 1)
+	// A program has no path: each name is refused.
+	for name in ([4]string{"source.c", "", "/etc/passwd", "include/stddef.h"}) {
+		answer = call(loaded, "call_open_by_name", text_word(&arena, name))
+		_ = expect_msg(t, answer.outcome == .Succeeded && answer.value == 1, "fopen must be refused with ENOENT")
+	}
+	_ = expect_refusal(t, call(loaded, "call_open_by_name", text_word(&arena, string_repeat(&arena, "n", TEXT_BYTE_LIMIT + 1))), .Argument_Refused, .Too_Long, 1)
+}
+
+// The members of the enum Math_Operation of c_programs.manifest.
+Math_Operation :: enum u64 {
+	Floor          = 1,
+	Ceil           = 2,
+	Trunc          = 3,
+	Fabs           = 4,
+	Fmod           = 5,
+	Sqrt           = 6,
+	Ldexp          = 7,
+	Frexp_Fraction = 8,
+	Frexp_Exponent = 9,
+	Exp            = 10,
+	Log            = 11,
+	Log2           = 12,
+	Log10          = 13,
+	Pow            = 14,
+	Sin            = 15,
+	Cos            = 16,
+	Tan            = 17,
+	Asin           = 18,
+	Acos           = 19,
+	Atan           = 20,
+	Atan2          = 21,
+}
+
+math_bits :: proc(loaded: Loaded_Module, operation: Math_Operation, left_bits: u64, right_bits: u64) -> u64 {
+	answer := call(loaded, "call_math", u64(operation), left_bits, right_bits)
+	assert(answer.outcome == .Succeeded)
+	return u64(answer.value)
+}
+
+@(test)
+thin_libc_math_matches_the_c_library_of_the_host :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	arena, backing, a_ok := make_test_arena(16 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	generator := Generator{0x5eed_0005}
+	values := collections.array_make(&arena, u64)
+	for e in double_edges(&arena) {
+		_ = collections.array_append(&values, e)
+	}
+	for _ in 0 ..< 3000 {
+		_ = collections.array_append(&values, next_word(&generator))
+	}
+	val_slice := collections.array_slice(&values)
+
+	exponents, _ := memory.arena_allocate_slice(&arena, i64, len(val_slice))
+	req := strings.builder_make(&arena)
+	for bits, index in val_slice {
+		other_bits := val_slice[(index * 7 + 3) % len(val_slice)]
+		exponent := i64(next_below(&generator, 2300)) - 1150
+		exponents[index] = exponent
+
+		ops := [9]Math_Operation{.Floor, .Ceil, .Trunc, .Fabs, .Fmod, .Sqrt, .Ldexp, .Frexp_Fraction, .Frexp_Exponent}
+		rights := [9]u64{0, 0, 0, 0, other_bits, 0, u64(exponent), 0, 0}
+		for k in 0 ..< 9 {
+			le_append_u8(&req, ORACLE_OP_MATH)
+			le_append_u32(&req, u32(ops[k]))
+			le_append_u64(&req, bits)
+			le_append_u64(&req, rights[k])
+		}
+	}
+	pairs := [8][2]f64{
+		{1e300, 3}, {-1e300, 3}, {5e-324, 3e-324}, {1.7976931348623157e308, 4.9e-324},
+		{7, -2}, {-7, 2}, {0, 1}, {1, 1e-300},
+	}
+	for pair in pairs {
+		le_append_u8(&req, ORACLE_OP_MATH)
+		le_append_u32(&req, u32(Math_Operation.Fmod))
+		le_append_u64(&req, transmute(u64)pair[0])
+		le_append_u64(&req, transmute(u64)pair[1])
+	}
+
+	resp, o_ok := host_oracle_run(&arena, strings.builder_to_bytes(&req))
+	if !expect_msg(t, o_ok, "host oracle failed for math") do return
+
+	same :: proc(expected_bits: u64, found_bits: u64) -> bool {
+		expected := transmute(f64)expected_bits
+		if expected != expected {
+			return ((found_bits >> 52) & 0x7ff) == 0x7ff && (found_bits & 0xfffffffffffff) != 0
+		}
+		return expected_bits == found_bits
+	}
+
+	rpos := 0
+	for bits, index in val_slice {
+		value := transmute(f64)bits
+		other_bits := val_slice[(index * 7 + 3) % len(val_slice)]
+		exponent := exponents[index]
+		ops := [8]Math_Operation{.Floor, .Ceil, .Trunc, .Fabs, .Fmod, .Sqrt, .Ldexp, .Frexp_Fraction}
+		rights := [8]u64{0, 0, 0, 0, other_bits, 0, u64(exponent), 0}
+		for k in 0 ..< 8 {
+			expected_bits := le_read_u64(resp, rpos)
+			rpos += 8
+			found := math_bits(loaded, ops[k], bits, rights[k])
+			_ = expect_msg(t, same(expected_bits, found), "thin libc math mismatch with host")
+		}
+		frexp_exponent := i64(le_read_u64(resp, rpos))
+		rpos += 8
+		if value == value && value - value == 0 {
+			_ = expect_val(t, i64(math_bits(loaded, .Frexp_Exponent, bits, 0)), frexp_exponent)
+		}
+	}
+	// fmod with a large ratio and with subnormals is exact.
+	for pair in pairs {
+		expected_bits := le_read_u64(resp, rpos)
+		rpos += 8
+		found := math_bits(loaded, .Fmod, transmute(u64)pair[0], transmute(u64)pair[1])
+		_ = expect_msg(t, same(expected_bits, found), "fmod pair mismatch")
+	}
+	_ = expect_val(t, rpos, len(resp))
+
+	// A word that names no operation is refused at the border.
+	for word in ([4]u64{0, 22, 255, max(u64)}) {
+		answer := call(loaded, "call_math", word, 0, 0)
+		_ = expect_refusal(t, answer, .Argument_Refused, .Bad_Value, 1)
+		_ = expect_val(t, u64(answer.error.value), word)
+		_ = expect_val(t, answer.error.operation, i64(6))
+	}
+	// The exponent of ldexp is an int of C.
+	_ = expect_refusal(t, call(loaded, "call_math", u64(Math_Operation.Ldexp), transmute(u64)f64(1), u64(i64(max(i32)) + 1)), .Argument_Refused, .Bad_Value, 3)
+}
+
+run_thin_libc_test :: proc() -> int {
+	state: testing.T
+	thin_libc_formats_doubles_as_the_c_library_of_the_host(&state)
+	thin_libc_formats_integers_as_the_c_library_of_the_host(&state)
+	thin_libc_format_refuses_bad_texts_and_unknown_conversions(&state)
+	thin_libc_reads_doubles_as_the_c_library_of_the_host(&state)
+	thin_libc_reads_integers_as_the_c_library_of_the_host(&state)
+	thin_libc_parse_refuses_bad_texts_bases_and_full_tables(&state)
+	thin_libc_heap_run_refuses_bad_steps_at_its_border(&state)
+	thin_libc_heap_refuses_bad_arenas_and_bad_releases(&state)
+	thin_libc_heap_refuses_blocks_outside_the_arena_and_damaged_free_links(&state)
+	thin_libc_heap_keeps_contents_under_random_work(&state)
+	thin_libc_sorts_as_the_reference(&state)
+	thin_libc_jumps_back_through_frames(&state)
+	thin_libc_memory_streams_hold_their_bounds(&state)
+	thin_libc_math_matches_the_c_library_of_the_host(&state)
+	return state.failed
+}

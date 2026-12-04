@@ -1,0 +1,100 @@
+#+build !freestanding
+module store_work
+
+import _rt "base:runtime"
+import "formula:testing"
+
+@(test)
+a_queue_gives_its_records_in_order_and_refuses_past_its_capacity :: proc(t: ^testing.T) {
+	queue := (^Queue(Request))(_rt.heap_alloc(size_of(Queue(Request))))
+	defer _rt.heap_free(queue)
+	queue^ = {}
+	request := (^Request)(_rt.heap_alloc(size_of(Request)))
+	defer _rt.heap_free(request)
+	request^ = {}
+	out := (^Request)(_rt.heap_alloc(size_of(Request)))
+	defer _rt.heap_free(out)
+	out^ = {}
+	testing.expect(t, !queue_pop(queue, out))
+	for round in 0 ..< 3 {
+		for index in 0 ..< QUEUE_CAPACITY {
+			request.serial = u64(round * 100 + index)
+			testing.expect(t, queue_push(queue, request))
+		}
+		testing.expect(t, queue_full(queue))
+		request.serial = 999
+		testing.expect(t, !queue_push(queue, request))
+		for index in 0 ..< QUEUE_CAPACITY {
+			testing.expect(t, queue_pop(queue, out))
+			testing.expect_value(t, out.serial, u64(round * 100 + index))
+		}
+		out.serial = 7
+		testing.expect(t, !queue_pop(queue, out))
+		testing.expect_value(t, out.serial, u64(7))
+		// The next round starts at another place of the ring.
+		testing.expect(t, queue_push(queue, request))
+		testing.expect(t, queue_pop(queue, out))
+	}
+}
+
+@(test)
+a_queue_with_a_damaged_count_or_place_refuses_each_act :: proc(t: ^testing.T) {
+	queue := (^Queue(Result))(_rt.heap_alloc(size_of(Queue(Result))))
+	defer _rt.heap_free(queue)
+	queue^ = {}
+	item := (^Result)(_rt.heap_alloc(size_of(Result)))
+	defer _rt.heap_free(item)
+	item^ = {}
+	for bad in ([?][2]int{{-1, 0}, {QUEUE_CAPACITY + 1, 0}, {1, -1}, {1, QUEUE_CAPACITY}, {max(int), 0}, {1, min(int)}}) {
+		queue.count, queue.first = bad[0], bad[1]
+		testing.expect(t, !queue_push(queue, item), "a push into a damaged queue is refused")
+		testing.expect(t, !queue_pop(queue, item), "a pop from a damaged queue is refused")
+		testing.expect_value(t, queue.count, bad[0])
+	}
+}
+
+@(test)
+a_name_and_the_bytes_past_their_bounds_are_refused :: proc(t: ^testing.T) {
+	request := (^Request)(_rt.heap_alloc(size_of(Request)))
+	defer _rt.heap_free(request)
+	request^ = {}
+	over_buf: [NAME_BYTES + 1]u8
+	for i in 0 ..< len(over_buf) {
+		over_buf[i] = 'n'
+	}
+	testing.expect(t, !name_set("", &request.name, &request.name_count))
+	testing.expect(t, !name_set(string(over_buf[:]), &request.name, &request.name_count))
+	testing.expect_value(t, request.name_count, 0)
+	testing.expect(t, name_set(string(over_buf[:NAME_BYTES]), &request.name, &request.name_count))
+	testing.expect_value(t, request.name_count, NAME_BYTES)
+}
+
+// One Write in flight: a second take is refused until the first is done.
+// The read memory: free, held by a result, free again after the release.
+@(test)
+the_write_gate_and_the_read_hold_give_the_memory_to_one_thread_at_a_time :: proc(t: ^testing.T) {
+	gate: Write_Gate
+	testing.expect(t, write_gate_take(&gate))
+	testing.expect(t, !write_gate_take(&gate))
+	testing.expect(t, !write_gate_take(&gate))
+	write_gate_done(&gate)
+	testing.expect(t, write_gate_take(&gate))
+	hold: Read_Hold
+	testing.expect(t, read_hold_free(&hold))
+	read_hold_set(&hold)
+	testing.expect(t, !read_hold_free(&hold))
+	read_hold_release(&hold)
+	testing.expect(t, read_hold_free(&hold))
+	// A damaged word from the memory of the process is not free.
+	hold.held = max(u32)
+	testing.expect(t, !read_hold_free(&hold))
+}
+
+run_store_work_test :: proc() -> int {
+	state: testing.T
+	a_queue_gives_its_records_in_order_and_refuses_past_its_capacity(&state)
+	a_queue_with_a_damaged_count_or_place_refuses_each_act(&state)
+	a_name_and_the_bytes_past_their_bounds_are_refused(&state)
+	the_write_gate_and_the_read_hold_give_the_memory_to_one_thread_at_a_time(&state)
+	return state.failed
+}

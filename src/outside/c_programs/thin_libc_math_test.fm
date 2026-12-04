@@ -1,0 +1,384 @@
+#+build !freestanding
+// The host test of the elementary functions of the thin libc
+// (thin_libc/modus_thin_libc_math.c): pow, exp and the logarithms against
+// the host C math library, at the special cases of Annex F of C, at the
+// exact powers, and at random values.
+module c_programs
+
+import "formula:collections"
+import "formula:math"
+import "formula:memory"
+import "formula:strings"
+import "formula:testing"
+
+@(private = "file")
+ordered_double_bits :: proc(bits: u64) -> i64 {
+	magnitude := i64(bits & 0x7fffffffffffffff)
+	if bits >> 63 != 0 {
+		return -magnitude
+	}
+	return magnitude
+}
+
+// The distance in units in the last place between two doubles of one sign;
+// two NaNs are at 0, a NaN and a number at the largest distance.
+units_in_last_place :: proc(expected: f64, found_bits: u64) -> u64 {
+	found := transmute(f64)found_bits
+	if expected != expected || found != found {
+		if expected != expected && found != found {
+			return 0
+		}
+		return u64(0xffffffffffffffff)
+	}
+	difference := ordered_double_bits(transmute(u64)expected) - ordered_double_bits(found_bits)
+	if difference < 0 {
+		return u64(-difference)
+	}
+	return u64(difference)
+}
+
+// A zero, an infinity and a NaN are exact, with their sign: an error of one
+// unit there changes the class of the result.
+special_result_matches :: proc(expected: f64, found_bits: u64) -> bool {
+	if expected != expected {
+		return ((found_bits >> 52) & 0x7ff) == 0x7ff && (found_bits & 0xfffffffffffff) != 0
+	}
+	return transmute(u64)expected == found_bits
+}
+
+@(private = "file")
+is_inf_f64 :: proc(value: f64) -> bool {
+	return (transmute(u64)value & 0x7fffffffffffffff) == 0x7ff0000000000000
+}
+
+@(private = "file")
+nan_f64 :: proc() -> f64 {
+	return transmute(f64)u64(0x7ff8000000000000)
+}
+
+@(private = "file")
+inf_f64 :: proc() -> f64 {
+	return transmute(f64)u64(0x7ff0000000000000)
+}
+
+@(private = "file")
+ldexp_one :: proc(exponent: int) -> f64 {
+	if exponent >= -1022 && exponent <= 1023 {
+		return transmute(f64)(u64(exponent + 1023) << 52)
+	}
+	if exponent >= -1074 && exponent < -1022 {
+		return transmute(f64)(u64(1) << u64(exponent + 1074))
+	}
+	if exponent > 1023 {
+		return inf_f64()
+	}
+	return 0.0
+}
+
+@(private = "file")
+pow10_small :: proc(exponent: int) -> f64 {
+	switch exponent {
+	case -4:
+		return 1e-4
+	case -3:
+		return 1e-3
+	case -2:
+		return 1e-2
+	case -1:
+		return 1e-1
+	case 0:
+		return 1.0
+	case 1:
+		return 10.0
+	case 2:
+		return 100.0
+	case 3:
+		return 1000.0
+	case 4:
+		return 10000.0
+	}
+	return 1.0
+}
+
+Elementary_Function :: struct {
+	operation: Math_Operation,
+	name:      string,
+	bound:     u64, // The largest error in units in the last place.
+}
+
+@(private = "file")
+elementary_functions :: proc() -> [12]Elementary_Function {
+	return [12]Elementary_Function{
+		{.Exp, "Exp", 1},
+		{.Log, "Log", 1},
+		{.Log2, "Log2", 1},
+		// log10 of glibc is off by up to 2 units; the test below pins two inputs
+		// where the thin libc gives the correct rounding and the host does not.
+		{.Log10, "Log10", 2},
+		{.Pow, "Pow", 1},
+		{.Sin, "Sin", 1},
+		{.Cos, "Cos", 1},
+		{.Tan, "Tan", 2},
+		{.Asin, "Asin", 2},
+		{.Acos, "Acos", 2},
+		{.Atan, "Atan", 2},
+		{.Atan2, "Atan2", 2},
+	}
+}
+
+uniform :: proc(generator: ^Generator, low: f64, high: f64) -> f64 {
+	unit := f64(next_word(generator) >> 11) / 9007199254740992.0 // 2^53
+	return low + (high - low) * unit
+}
+
+// The inputs of one function: the edges, random bits, and the ranges where
+// its algorithm changes its path.
+elementary_inputs :: proc(arena: ^memory.Arena, operation: Math_Operation, generator: ^Generator) -> [][2]f64 {
+	inputs := collections.array_make(arena, [2]f64)
+	edges := double_edges(arena)
+	for left in edges {
+		for right_index in 0 ..< 6 {
+			right := edges[(int(left % 97) + right_index * 13) % len(edges)]
+			_ = collections.array_append(&inputs, [2]f64{transmute(f64)left, transmute(f64)right})
+		}
+	}
+	for _ in 0 ..< 2000 {
+		_ = collections.array_append(&inputs, [2]f64{transmute(f64)next_word(generator), transmute(f64)next_word(generator)})
+	}
+	for _ in 0 ..< 4000 {
+		pair: [2]f64
+		switch operation {
+		case .Exp:
+			pair = [2]f64{uniform(generator, -746, 710), 0}
+		case .Log, .Log2, .Log10:
+			pair = [2]f64{uniform(generator, 0, 4), 0}
+			if next_below(generator, 2) == 0 {
+				pair[0] = 1 + uniform(generator, -1, 1) * ldexp_one(-int(next_below(generator, 50)))
+			}
+		case .Pow:
+			switch next_below(generator, 4) {
+			case 0:
+				pair = [2]f64{uniform(generator, 0, 100), uniform(generator, -150, 150)}
+			case 1:
+				// A base near 1 and a large exponent: the error of ln x is
+				// multiplied by y.
+				pair = [2]f64{1 + uniform(generator, -1, 1) * ldexp_one(-(10 + int(next_below(generator, 40)))), uniform(generator, -1e12, 1e12)}
+			case 2:
+				pair = [2]f64{-uniform(generator, 0, 10), f64(i64(next_below(generator, 601)) - 300)}
+			case 3:
+				pair = [2]f64{transmute(f64)(next_word(generator) & 0x7fffffffffffffff), uniform(generator, -3, 3)}
+			}
+		case .Sin, .Cos, .Tan:
+			switch next_below(generator, 4) {
+			case 0:
+				pair = [2]f64{uniform(generator, -10, 10), 0}
+			case 1:
+				pair = [2]f64{uniform(generator, -1e6, 1e6), 0}
+			case 2:
+				// The doubles nearest a multiple of pi/2, where the reduction
+				// cancels the most bits.
+				pair = [2]f64{f64(next_below(generator, 200000)) * (math.PI / 2.0), 0}
+			case 3:
+				pair = [2]f64{transmute(f64)((next_word(generator) & 0x3fffffffffffffff) | 0x4100000000000000), 0}
+			}
+		case .Asin, .Acos:
+			pair = [2]f64{uniform(generator, -1, 1), 0}
+			if next_below(generator, 2) == 0 {
+				pair[0] = 1 - ldexp_one(-int(next_below(generator, 53)))
+			}
+		case .Atan:
+			pair = [2]f64{uniform(generator, -3, 3) * pow10_small(int(next_below(generator, 9)) - 4), 0}
+		case .Atan2:
+			pair = [2]f64{uniform(generator, -10, 10), uniform(generator, -10, 10)}
+		case .Floor, .Ceil, .Trunc, .Fabs, .Fmod, .Sqrt, .Ldexp, .Frexp_Fraction, .Frexp_Exponent:
+		}
+		_ = collections.array_append(&inputs, pair)
+	}
+	return collections.array_slice(&inputs)
+}
+
+@(test)
+thin_libc_elementary_functions_match_the_host_within_their_bound :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	arena, backing, a_ok := make_test_arena(16 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	generator := Generator{0x5eed_0006}
+	funcs := elementary_functions()
+	for function in funcs {
+		mark := memory.arena_mark(&arena)
+		largest: u64 = 0
+		failures := 0
+		inputs := elementary_inputs(&arena, function.operation, &generator)
+
+		req := strings.builder_make(&arena)
+		for pair in inputs {
+			le_append_u8(&req, ORACLE_OP_MATH)
+			le_append_u32(&req, u32(function.operation))
+			le_append_u64(&req, transmute(u64)pair[0])
+			le_append_u64(&req, transmute(u64)pair[1])
+		}
+		resp, o_ok := host_oracle_run(&arena, strings.builder_to_bytes(&req))
+		if !expect_msg(t, o_ok, "host oracle failed for elementary function") {
+			memory.arena_reset(&arena, mark)
+			return
+		}
+		_ = expect_val(t, len(resp), len(inputs) * 8)
+
+		for pair, idx in inputs {
+			expected_bits := le_read_u64(resp, idx * 8)
+			expected := transmute(f64)expected_bits
+			found := math_bits(loaded, function.operation, transmute(u64)pair[0], transmute(u64)pair[1])
+			special := expected == 0 || expected != expected || is_inf_f64(expected)
+			distance := units_in_last_place(expected, found)
+			passed: bool
+			if special {
+				passed = special_result_matches(expected, found)
+			} else {
+				passed = distance <= function.bound
+				if distance > largest {
+					largest = distance
+				}
+			}
+			if !passed {
+				failures += 1
+				if failures <= 5 {
+					mb := strings.builder_make(&arena)
+					_ = strings.builder_append_string(&mb, function.name)
+					_ = strings.builder_append_string(&mb, " past bound: ulp=")
+					_ = strings.builder_append_int(&mb, i64(distance))
+					_ = expect_msg(t, false, strings.builder_to_string(&mb))
+				}
+			}
+		}
+		_ = expect_val(t, failures, 0)
+		lb := strings.builder_make(&arena)
+		_ = strings.builder_append_string(&lb, "thin libc ")
+		_ = strings.builder_append_string(&lb, function.name)
+		_ = strings.builder_append_string(&lb, ": ")
+		_ = strings.builder_append_int(&lb, i64(len(inputs)))
+		_ = strings.builder_append_string(&lb, " inputs, largest error ")
+		_ = strings.builder_append_int(&lb, i64(largest))
+		_ = strings.builder_append_string(&lb, " units in the last place")
+		print_line(strings.builder_to_string(&lb))
+		memory.arena_reset(&arena, mark)
+	}
+}
+
+@(test)
+thin_libc_log10_rounds_correctly_where_the_host_does_not :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	// The correct roundings, from log10 at 300 bits of mpmath.
+	cases := [2][2]u64{
+		{0x3fe20988644cb9c8, 0xbfcfde93410ab973},
+		{0x3fefffff79b41f0f, 0xbe7d297f29e114e2},
+	}
+	for pair in cases {
+		_ = expect_val(t, math_bits(loaded, .Log10, pair[0], 0), pair[1])
+	}
+	// Exact powers of ten and of two give exact logarithms.
+	ten := f64(1)
+	for exponent in 0 ..= 22 {
+		_ = expect_val(t, transmute(f64)math_bits(loaded, .Log10, transmute(u64)ten, 0), f64(exponent))
+		ten *= 10
+	}
+	for exponent in -1074 ..= 1023 {
+		_ = expect_val(t, transmute(f64)math_bits(loaded, .Log2, transmute(u64)ldexp_one(exponent), 0), f64(exponent))
+	}
+}
+
+@(test)
+thin_libc_pow_follows_annex_f_and_gives_exact_powers :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	arena, backing, a_ok := make_test_arena(4 * 1024 * 1024)
+	if !expect_msg(t, a_ok, "allocate arena") do return
+	defer free_test_arena(backing)
+
+	nan := nan_f64()
+	infinity := inf_f64()
+	bases := [18]f64{
+		0, -0.0, 1, -1, 0.5, -0.5, 2, -2, -3, infinity, -infinity, nan,
+		5e-324, 1e-310, 1.7976931348623157e308, -1.7976931348623157e308,
+		0.9999999999999999, 1.0000000000000002,
+	}
+	exponents := [26]f64{
+		0, -0.0, 1, -1, 0.5, -0.5, 2, -2, 3, -3, 1.5, -1.5, infinity, -infinity, nan,
+		1e20, -1e20, 9007199254740992, 9007199254740994, 4503599627370497,
+		1023, 1024, -1074, -1075, 1e300, -1e300,
+	}
+
+	req := strings.builder_make(&arena)
+	for x in bases {
+		for y in exponents {
+			le_append_u8(&req, ORACLE_OP_MATH)
+			le_append_u32(&req, u32(Math_Operation.Pow))
+			le_append_u64(&req, transmute(u64)x)
+			le_append_u64(&req, transmute(u64)y)
+		}
+	}
+	resp, o_ok := host_oracle_run(&arena, strings.builder_to_bytes(&req))
+	if !expect_msg(t, o_ok, "host oracle failed for pow Annex F") do return
+	_ = expect_val(t, len(resp), len(bases) * len(exponents) * 8)
+
+	idx := 0
+	for x in bases {
+		for y in exponents {
+			expected := transmute(f64)le_read_u64(resp, idx * 8)
+			idx += 1
+			found := math_bits(loaded, .Pow, transmute(u64)x, transmute(u64)y)
+			if expected == 0 || expected != expected || is_inf_f64(expected) {
+				_ = expect_msg(t, special_result_matches(expected, found), "pow special result mismatch")
+			} else {
+				_ = expect_msg(t, units_in_last_place(expected, found) <= 1, "pow ulp > 1")
+			}
+		}
+	}
+
+	// A NaN gives 1 with an exponent of zero or a base of one, as Annex F says.
+	_ = expect_val(t, math_bits(loaded, .Pow, transmute(u64)nan, transmute(u64)f64(0)), transmute(u64)f64(1))
+	_ = expect_val(t, math_bits(loaded, .Pow, transmute(u64)f64(1), transmute(u64)nan), transmute(u64)f64(1))
+	_ = expect_val(t, math_bits(loaded, .Pow, transmute(u64)f64(-1), transmute(u64)infinity), transmute(u64)f64(1))
+	// A negative base with an exponent that is not an integer has no real power.
+	neg_frac := transmute(f64)math_bits(loaded, .Pow, transmute(u64)f64(-8), transmute(u64)(1.0 / 3.0))
+	_ = expect_msg(t, neg_frac != neg_frac, "pow(-8, 1/3) must be NaN")
+	// The exact powers are exact.
+	for exponent in -1074 ..= 1023 {
+		_ = expect_msg(t, math_bits(loaded, .Pow, transmute(u64)f64(2), transmute(u64)f64(exponent)) == transmute(u64)ldexp_one(exponent), "pow(2, exponent) exact")
+	}
+	ten := f64(1)
+	for exponent in 0 ..= 22 {
+		_ = expect_msg(t, math_bits(loaded, .Pow, transmute(u64)f64(10), transmute(u64)f64(exponent)) == transmute(u64)ten, "pow(10, exponent) exact")
+		ten *= 10
+	}
+	three := f64(1)
+	for exponent in 0 ..= 33 {
+		_ = expect_msg(t, math_bits(loaded, .Pow, transmute(u64)f64(3), transmute(u64)f64(exponent)) == transmute(u64)three, "pow(3, exponent) exact")
+		expected_neg := three
+		if exponent % 2 != 0 {
+			expected_neg = -three
+		}
+		_ = expect_msg(t, math_bits(loaded, .Pow, transmute(u64)f64(-3), transmute(u64)f64(exponent)) == transmute(u64)expected_neg, "pow(-3, exponent) exact")
+		three *= 3
+	}
+}
+
+run_thin_libc_math_test :: proc() -> int {
+	t: testing.T
+	thin_libc_elementary_functions_match_the_host_within_their_bound(&t)
+	thin_libc_log10_rounds_correctly_where_the_host_does_not(&t)
+	thin_libc_pow_follows_annex_f_and_gives_exact_powers(&t)
+	return int(t.failed)
+}

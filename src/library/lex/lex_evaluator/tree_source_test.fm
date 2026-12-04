@@ -1,0 +1,214 @@
+#+build !freestanding
+#+build !modus
+module lex_evaluator
+
+import "formula:collections"
+import "formula:memory"
+import "formula:strings"
+import "formula:testing"
+import "modus:contract/blake3"
+import "modus:contract/declaration_eval"
+import "modus:contract/tree_hash"
+
+// A tree source for the tests of the evaluator: the nodes and the files of
+// trees given as lists of files. A named tree keeps its root node under the
+// key that the test gives, so a test names a tree by a word; the bundle of
+// the process checks the hash of each object, and its own tests check that.
+
+Test_Tree_File :: struct {
+	path:    string,
+	content: string,
+}
+
+@(private = "file")
+Test_Tree_Object :: struct {
+	key:   blake3.Hash,
+	bytes: []u8,
+}
+
+Test_Tree_Source :: struct {
+	arena:   ^memory.Arena,
+	objects: collections.Dynamic_Array(Test_Tree_Object),
+	bundle:  []u8,
+}
+
+@(private = "file")
+ts_arena_backing: [8 * 1024 * 1024]u8
+
+@(private = "file")
+ts_arena: memory.Arena
+
+@(private = "file")
+ts_arena_ensure :: proc() -> ^memory.Arena {
+	if len(ts_arena.buffer) == 0 || memory.arena_remaining(&ts_arena) < 256 * 1024 {
+		ts_arena = memory.arena_make(ts_arena_backing[:])
+	}
+	return &ts_arena
+}
+
+test_tree_object_put :: proc(source: ^Test_Tree_Source, key: blake3.Hash, bytes: []u8) {
+	items := collections.array_slice(&source.objects)
+	for i in 0 ..< len(items) {
+		if items[i].key == key {
+			items[i].bytes = bytes
+			return
+		}
+	}
+	_ = collections.array_append(&source.objects, Test_Tree_Object{key = key, bytes = bytes})
+}
+
+test_tree_object_remove :: proc(source: ^Test_Tree_Source, key: blake3.Hash) -> []u8 {
+	items := collections.array_slice(&source.objects)
+	for i in 0 ..< len(items) {
+		if items[i].key == key {
+			old := items[i].bytes
+			last := source.objects.count - 1
+			items[i] = items[last]
+			source.objects.count = last
+			return old
+		}
+	}
+	return nil
+}
+
+@(private = "file")
+test_tree_store :: proc(source: ^Test_Tree_Source, key: blake3.Hash, bytes: []u8) {
+	test_tree_object_put(source, key, bytes)
+}
+
+test_tree_source_make :: proc() -> ^Test_Tree_Source {
+	arena := ts_arena_ensure()
+	source, ok := memory.arena_allocate(arena, Test_Tree_Source)
+	assert(ok)
+	source.arena = arena
+	source.objects = collections.array_make(arena, Test_Tree_Object)
+	return source
+}
+
+// test_tree_put keeps the files of one tree, its node under key, and gives
+// key. Each folder under it is a node under its own tree hash.
+test_tree_put :: proc(source: ^Test_Tree_Source, key: blake3.Hash, files: []Test_Tree_File) -> blake3.Hash {
+	node := test_tree_node(source, files)
+	test_tree_store(source, key, node)
+	return key
+}
+
+// test_tree_put_real keeps the files of one tree under the tree hash of its
+// node, as a store keeps it, and gives that hash.
+test_tree_put_real :: proc(source: ^Test_Tree_Source, files: []Test_Tree_File) -> blake3.Hash {
+	node := test_tree_node(source, files)
+	hash, _ := tree_hash.tree_hash(node)
+	test_tree_store(source, hash, node)
+	return hash
+}
+
+@(private = "file")
+Test_Tree_Folder :: struct {
+	name:  string,
+	files: collections.Dynamic_Array(Test_Tree_File),
+}
+
+@(private = "file")
+test_tree_node :: proc(source: ^Test_Tree_Source, files: []Test_Tree_File) -> []u8 {
+	arena := source.arena
+	entries := collections.array_make(arena, tree_hash.Tree_Entry)
+	folders := collections.array_make(arena, Test_Tree_Folder)
+	for file in files {
+		slash := strings.index_byte(file.path, '/')
+		if slash < 0 {
+			bytes := transmute([]u8)file.content
+			hash := blake3.hash(bytes)
+			test_tree_store(source, hash, bytes)
+			entry, _ := tree_hash.tree_entry_make(.Object, file.path, hash)
+			_ = collections.array_append(&entries, entry)
+			continue
+		}
+		folder_name := file.path[:slash]
+		folder_idx := -1
+		folder_slice := collections.array_slice(&folders)
+		for i in 0 ..< len(folder_slice) {
+			if folder_slice[i].name == folder_name {
+				folder_idx = i
+				break
+			}
+		}
+		if folder_idx < 0 {
+			new_folder := Test_Tree_Folder{
+				name  = folder_name,
+				files = collections.array_make(arena, Test_Tree_File),
+			}
+			_ = collections.array_append(&folders, new_folder)
+			folder_idx = folders.count - 1
+		}
+		folder_slice = collections.array_slice(&folders)
+		_ = collections.array_append(&folder_slice[folder_idx].files, Test_Tree_File{
+			path    = file.path[slash + 1:],
+			content = file.content,
+		})
+	}
+	folder_slice := collections.array_slice(&folders)
+	for i in 0 ..< len(folder_slice) {
+		hash := test_tree_put_real(source, collections.array_slice(&folder_slice[i].files))
+		entry, _ := tree_hash.tree_entry_make(.Tree, folder_slice[i].name, hash)
+		_ = collections.array_append(&entries, entry)
+	}
+	entry_slice := collections.array_slice(&entries)
+	for i := 1; i < len(entry_slice); i += 1 {
+		key := entry_slice[i]
+		j := i - 1
+		for j >= 0 {
+			a := entry_slice[j]
+			b := key
+			if tree_hash.compare_name_bytes(a.name[:a.name_length], b.name[:b.name_length]) <= 0 {
+				break
+			}
+			entry_slice[j + 1] = entry_slice[j]
+			j -= 1
+		}
+		entry_slice[j + 1] = key
+	}
+	encoded, _ := memory.arena_allocate_bytes(arena, tree_hash.tree_encoded_size(entry_slice))
+	written, _ := tree_hash.tree_encode(entry_slice, encoded)
+	return encoded[:written]
+}
+
+// test_tree_loader reads the files of the folder of the root from bundle,
+// and the objects of the trees from source.
+test_tree_loader :: proc(source: ^Test_Tree_Source) -> Declaration_Loader {
+	return {
+		data = source,
+		load_path = proc "contextless" (data: rawptr, path: string) -> (string, bool) {
+			source := (^Test_Tree_Source)(data)
+			return declaration_eval.bundle_lookup_path(source.bundle, path)
+		},
+		load_object = proc "contextless" (data: rawptr, kind: tree_hash.Tree_Entry_Kind, hash: blake3.Hash) -> ([]u8, bool) {
+			_ = kind
+			source := (^Test_Tree_Source)(data)
+			for i in 0 ..< source.objects.count {
+				if source.objects.data[i].key == hash {
+					return source.objects.data[i].bytes, true
+				}
+			}
+			return nil, false
+		},
+	}
+}
+
+// test_tree_bundle_entries gives the objects of source as entries of a
+// bundle, under their real hashes only: a node kept under a word is no
+// object of a store.
+test_tree_bundle_entries :: proc(source: ^Test_Tree_Source, entries: ^collections.Dynamic_Array(declaration_eval.Bundle_Input_Entry)) {
+	items := collections.array_slice(&source.objects)
+	for item in items {
+		if node_hash, refusal := tree_hash.tree_hash(item.bytes); refusal == .None && node_hash == item.key {
+			_ = collections.array_append(entries, declaration_eval.Bundle_Input_Entry{kind = .Tree_Node, hash = item.key, content = string(item.bytes)})
+		} else if blake3.hash(item.bytes) == item.key {
+			_ = collections.array_append(entries, declaration_eval.Bundle_Input_Entry{kind = .Blob, hash = item.key, content = string(item.bytes)})
+		}
+	}
+}
+
+run_tree_source_test :: proc() -> int {
+	state: testing.T
+	return state.failed
+}

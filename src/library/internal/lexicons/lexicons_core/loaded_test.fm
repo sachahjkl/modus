@@ -1,0 +1,218 @@
+#+build !freestanding
+module lexicons_core
+
+import _rt "base:runtime"
+import "formula:memory"
+import "formula:strings"
+import "formula:testing"
+import "lex:lex_evaluator"
+import "modus:contract/blake3"
+import "modus:contract/declaration_eval"
+import "modus:contract/lexicon_pins"
+import pr "modus:contract/plans_recipes"
+
+@(private = "file")
+LOADED_TEST_COMMIT :: "6e8a012f30289ebcf888dd6f41e99ace06f3b84e"
+
+@(private = "file")
+loaded_tables_init :: proc(table: ^Loaded_Lexicons) -> ^pr.Memory_Private_Store {
+	store := (^pr.Memory_Private_Store)(_rt.heap_alloc(size_of(pr.Memory_Private_Store)))
+	loaded_lexicons_init(table, pr.memory_private_store_port(store))
+	return store
+}
+
+@(private = "file")
+loaded_pins_text :: proc(buf: []u8, kernel_tree, odin_tree: blake3.Hash) -> string {
+	pins: [2]lexicon_pins.Pin
+	pins[0], _, _ = lexicon_pins.pin_make("kernel", "https://github.com/sachahjkl/modus", LOADED_TEST_COMMIT, kernel_tree)
+	pins[1], _, _ = lexicon_pins.pin_make("odin", "https://github.com/sachahjkl/odin", LOADED_TEST_COMMIT, odin_tree)
+	written, problem := lexicon_pins.pins_write_text(pins[:], buf)
+	assert(problem.refusal == .None)
+	return string(buf[:written])
+}
+
+@(private = "file")
+loaded_pins_evaluation :: proc(text: string, out_buf: []u8) -> []u8 {
+	workspace := (^lex_evaluator.Declaration_Workspace)(_rt.heap_alloc(size_of(lex_evaluator.Declaration_Workspace)))
+	defer _rt.heap_free(workspace)
+	workspace^ = {}
+	pools := lex_evaluator.declaration_pools_of_scale(0)
+	ws_bytes := lex_evaluator.declaration_workspace_bytes(pools)
+	raw := _rt.heap_alloc(ws_bytes + 64)
+	defer _rt.heap_free(raw)
+	aligned := ([^]u8)(uintptr((uintptr(raw) + 63) &~ uintptr(63)))
+	carved := lex_evaluator.declaration_workspace_carve(workspace, aligned[:ws_bytes], pools)
+	assert(carved)
+	written, fits := lex_evaluator.declaration_evaluate_to_buffer(workspace, text, "", {stack_bytes = 2 * 1024 * 1024}, out_buf)
+	assert(fits)
+	return out_buf[:written]
+}
+
+@(private = "file")
+loaded_hash :: proc(tag: u8) -> blake3.Hash {
+	data := [3]u8{'l', 'd', tag}
+	return blake3.hash(data[:])
+}
+
+@(private = "file")
+lexicon_evaluation_bytes :: proc(buffer: []u8) -> int {
+	writer := declaration_eval.output_writer_start(buffer, {status = .Ok})
+	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Lexicon))
+	declaration_eval.output_write_u8(&writer, u8(declaration_eval.Value_Tag.Record))
+	declaration_eval.output_write_u32(&writer, 3)
+	declaration_eval.output_write_string(&writer, "about")
+	declaration_eval.output_write_text(&writer, "Provides a test lexicon.")
+	declaration_eval.output_write_string(&writer, "license")
+	declaration_eval.output_write_text(&writer, "MIT")
+	declaration_eval.output_write_string(&writer, "source")
+	declaration_eval.output_write_tree(&writer, loaded_hash(7))
+	return writer.written
+}
+
+@(private = "file")
+hash_hex :: proc(buf: ^[64]u8, hash: blake3.Hash) -> string {
+	digits := "0123456789abcdef"
+	for value, index in hash {
+		buf[2 * index] = digits[value >> 4]
+		buf[2 * index + 1] = digits[value & 0x0F]
+	}
+	return string(buf[:])
+}
+
+@(test)
+an_update_moves_one_input_as_one_line :: proc(t: ^testing.T) {
+	state := (^Lexicons_State)(_rt.heap_alloc(size_of(Lexicons_State)))
+	defer _rt.heap_free(state)
+	state^ = {}
+	table := (^Loaded_Lexicons)(_rt.heap_alloc(size_of(Loaded_Lexicons)))
+	defer _rt.heap_free(table)
+	table^ = {}
+	state_init(state)
+	store := loaded_tables_init(table)
+	defer _rt.heap_free(store)
+	evaluation: [512]u8
+	evaluation_length := lexicon_evaluation_bytes(evaluation[:])
+	pins_text_buf: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
+	pins_eval_buf: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
+	pins := loaded_pins_evaluation(loaded_pins_text(pins_text_buf[:], loaded_hash(2), loaded_hash(4)), pins_eval_buf[:])
+	kernel := transmute([]u8)string("kernel")
+	count, refusal := load_lexicon(table, state, 1, kernel, evaluation[:evaluation_length], pins)
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
+	testing.expect_value(t, count, 2)
+	_, registered := lookup_lexicon(state, "kernel")
+	testing.expect(t, registered, "a loaded lexicon is registered for enter")
+
+	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
+	outcome: Pin_Update_Outcome
+	outcome, refusal = update_pin(table, state, 1, kernel, transmute([]u8)string("odin"), loaded_hash(9), old_text[:], new_text[:])
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
+	testing.expect_value(t, outcome.changed_lines, 1)
+	// The tree of odin is line 10: "{", five lines of kernel, then the
+	// name, the address and the commit of odin.
+	testing.expect_value(t, outcome.line_number, 10)
+	hex_buf: [64]u8
+	line_backing: [256]u8
+	line_arena := memory.arena_make(line_backing[:])
+	line_b := strings.builder_make(&line_arena)
+	strings.builder_append_string(&line_b, "    tree = blake3:")
+	strings.builder_append_string(&line_b, hash_hex(&hex_buf, loaded_hash(9)))
+	strings.builder_append_string(&line_b, ",")
+	testing.expect(t, string(outcome.new_line) == strings.builder_to_string(&line_b), "the new line is the tree of odin")
+	testing.expect(t, outcome.old_tree_hash == loaded_hash(4), "the old tree of the input")
+	testing.expect(t, outcome.new_tree_hash == loaded_hash(9), "the new tree of the input")
+	lexicon := find_loaded(table, 1, kernel)
+	testing.expect(t, lexicon.pins[1].tree == loaded_hash(9), "the pin moved")
+	testing.expect(t, lexicon_pins.pin_commit(&lexicon.pins[1]) == LOADED_TEST_COMMIT, "the commit of the pin stays")
+	testing.expect(t, lexicon.pins[0].tree == loaded_hash(2), "the other pin stays")
+
+	outcome, refusal = update_pin(table, state, 1, kernel, transmute([]u8)string("odin"), loaded_hash(9), old_text[:], new_text[:])
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
+	testing.expect_value(t, outcome.changed_lines, 0)
+}
+
+@(test)
+an_update_refuses_and_leaves_the_pins :: proc(t: ^testing.T) {
+	state := (^Lexicons_State)(_rt.heap_alloc(size_of(Lexicons_State)))
+	defer _rt.heap_free(state)
+	state^ = {}
+	table := (^Loaded_Lexicons)(_rt.heap_alloc(size_of(Loaded_Lexicons)))
+	defer _rt.heap_free(table)
+	table^ = {}
+	state_init(state)
+	store := loaded_tables_init(table)
+	defer _rt.heap_free(store)
+	evaluation: [512]u8
+	evaluation_length := lexicon_evaluation_bytes(evaluation[:])
+	pins_text_buf: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
+	pins_eval_buf: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
+	pins := loaded_pins_evaluation(loaded_pins_text(pins_text_buf[:], loaded_hash(2), loaded_hash(4)), pins_eval_buf[:])
+	kernel := transmute([]u8)string("kernel")
+	load_lexicon(table, state, 1, kernel, evaluation[:evaluation_length], pins)
+	before := find_loaded(table, 1, kernel).pins
+	old_text, new_text: [lexicon_pins.PINS_TEXT_BYTES_MOST]u8
+
+	Refusal_Case :: struct {
+		principal: u64,
+		lexicon:   string,
+		input:     string,
+		hash:      blake3.Hash,
+		refusal:   pr.Lexicon_Refusal,
+	}
+	cases := [?]Refusal_Case{
+		{2, "kernel", "odin", loaded_hash(9), .Unknown_Lexicon},
+		{1, "other", "odin", loaded_hash(9), .Unknown_Lexicon},
+		{1, "kernel", "nasm", loaded_hash(9), .Pin_Not_Found},
+		{1, "kernel", "", loaded_hash(9), .Invalid_Pin_Name},
+		{1, "kernel", "o-d", loaded_hash(9), .Invalid_Pin_Name},
+		{1, "kernel", "odin", {}, .Zero_Hash},
+	}
+	for item in cases {
+		_, refusal := update_pin(table, state, item.principal, transmute([]u8)item.lexicon, transmute([]u8)item.input, item.hash, old_text[:], new_text[:])
+		testing.expect_value(t, refusal, item.refusal)
+	}
+	_, refusal := update_pin(table, state, 1, kernel, transmute([]u8)string("odin"), loaded_hash(9), old_text[:10], new_text[:])
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Buffer_Too_Small)
+	testing.expect(t, find_loaded(table, 1, kernel).pins == before, "a refused update moves no pin")
+}
+
+@(test)
+a_refused_load_changes_no_lexicon :: proc(t: ^testing.T) {
+	state := (^Lexicons_State)(_rt.heap_alloc(size_of(Lexicons_State)))
+	defer _rt.heap_free(state)
+	state^ = {}
+	table := (^Loaded_Lexicons)(_rt.heap_alloc(size_of(Loaded_Lexicons)))
+	defer _rt.heap_free(table)
+	table^ = {}
+	state_init(state)
+	store := loaded_tables_init(table)
+	defer _rt.heap_free(store)
+	evaluation: [512]u8
+	evaluation_length := lexicon_evaluation_bytes(evaluation[:])
+	kernel := transmute([]u8)string("kernel")
+	bad_eval_buf: [lexicon_pins.PINS_OUTPUT_BYTES_MOST]u8
+	_, refusal := load_lexicon(table, state, 1, kernel, evaluation[:evaluation_length], loaded_pins_evaluation("{ kernel = nonsense }", bad_eval_buf[:]))
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Pins_Refused)
+	testing.expect(t, find_loaded(table, 1, kernel) == nil, "a refused load keeps no lexicon")
+	_, refusal = load_lexicon(table, state, 1, kernel, evaluation[:10], nil)
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Bad_Evaluation)
+
+	name := [2]u8{'p', 'a'}
+	for index in 0 ..< MAX_LOADED_LEXICONS {
+		name[1] = 'a' + u8(index)
+		_, refusal = load_lexicon(table, state, 1, name[:], evaluation[:evaluation_length], nil)
+		testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
+	}
+	_, refusal = load_lexicon(table, state, 1, kernel, evaluation[:evaluation_length], nil)
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.Lexicon_Limit_Reached)
+	name[1] = 'a'
+	_, refusal = load_lexicon(table, state, 1, name[:], evaluation[:evaluation_length], nil)
+	testing.expect_value(t, refusal, pr.Lexicon_Refusal.None)
+}
+
+run_loaded_test :: proc() -> int {
+	state: testing.T
+	an_update_moves_one_input_as_one_line(&state)
+	an_update_refuses_and_leaves_the_pins(&state)
+	a_refused_load_changes_no_lexicon(&state)
+	return state.failed
+}

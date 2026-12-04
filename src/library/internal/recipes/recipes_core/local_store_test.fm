@@ -1,0 +1,497 @@
+#+build !freestanding
+module recipes_core
+
+import _rt "base:runtime"
+import "formula:testing"
+import "modus:contract/blake3"
+import pr "modus:contract/plans_recipes"
+
+// A private store in memory with each procedure of the port: objects of
+// any size, a commit order for the listing, and the blocks of the store
+// with its limit. A write that would pass the limit is refused, as the
+// storage service refuses it.
+Large_Object :: struct {
+	name:       string,
+	bytes:      []u8,
+	generation: i64,
+}
+
+Large_Store :: struct {
+	entries:     [^]Large_Object,
+	count:       int,
+	capacity:    int,
+	generation:  i64,
+	block_limit: i64, // 0: no limit.
+	removes:     int,
+}
+
+@(private = "file")
+large_blocks_of :: proc "contextless" (length: int) -> i64 {
+	return i64((length + 4095) / 4096) + 1
+}
+
+@(private = "file")
+large_blocks :: proc "contextless" (store: ^Large_Store) -> (blocks: i64) {
+	for index in 0 ..< store.count {
+		blocks += large_blocks_of(len(store.entries[index].bytes))
+	}
+	return blocks
+}
+
+@(private = "file")
+large_store_lower_bound :: proc "contextless" (store: ^Large_Store, name: string) -> (int, bool) {
+	lo := 0
+	hi := store.count
+	for lo < hi {
+		mid := lo + (hi - lo) / 2
+		if store.entries[mid].name < name {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo < store.count && store.entries[lo].name == name {
+		return lo, true
+	}
+	return lo, false
+}
+
+@(private = "file")
+large_store_has :: proc "contextless" (store: ^Large_Store, name: string) -> bool {
+	_, found := large_store_lower_bound(store, name)
+	return found
+}
+
+large_store_destroy :: proc(store: ^Large_Store) {
+	for index in 0 ..< store.count {
+		if len(store.entries[index].name) > 0 {
+			_rt.heap_free(raw_data(store.entries[index].name))
+		}
+		if len(store.entries[index].bytes) > 0 {
+			_rt.heap_free(raw_data(store.entries[index].bytes))
+		}
+	}
+	if store.entries != nil {
+		_rt.heap_free(store.entries)
+	}
+	store.entries = nil
+	store.count = 0
+	store.capacity = 0
+}
+
+@(private = "file")
+large_store_grow :: proc "contextless" (store: ^Large_Store) {
+	new_cap := store.capacity == 0 ? 64 : store.capacity * 2
+	new_entries := ([^]Large_Object)(_rt.heap_alloc(size_of(Large_Object) * new_cap))
+	for index in 0 ..< store.count {
+		new_entries[index] = store.entries[index]
+	}
+	if store.entries != nil {
+		_rt.heap_free(store.entries)
+	}
+	store.entries = new_entries
+	store.capacity = new_cap
+}
+
+large_store_port :: proc(store: ^Large_Store) -> pr.Private_Store_Port {
+	return {
+		user = store,
+		read = proc "contextless" (user: rawptr, name: string, into: []u8) -> (int, pr.Private_Store_Status) {
+			store := (^Large_Store)(user)
+			idx, found := large_store_lower_bound(store, name)
+			if !found {
+				return 0, .Absent
+			}
+			object := store.entries[idx]
+			if len(object.bytes) > len(into) {
+				return 0, .Too_Large
+			}
+			return copy(into, object.bytes), .Ok
+		},
+		write = proc "contextless" (user: rawptr, name: string, data: []u8) -> pr.Private_Store_Status {
+			store := (^Large_Store)(user)
+			idx, found := large_store_lower_bound(store, name)
+			old_blocks := found ? large_blocks_of(len(store.entries[idx].bytes)) : i64(0)
+			blocks := large_blocks(store) + large_blocks_of(len(data)) - old_blocks
+			if store.block_limit != 0 && blocks > store.block_limit {
+				return .Failed
+			}
+			bytes: []u8
+			if len(data) > 0 {
+				bytes = ([^]u8)(_rt.heap_alloc(len(data)))[:len(data)]
+				copy(bytes, data)
+			}
+			store.generation += 1
+			if found {
+				if len(store.entries[idx].bytes) > 0 {
+					_rt.heap_free(raw_data(store.entries[idx].bytes))
+				}
+				store.entries[idx].bytes = bytes
+				store.entries[idx].generation = store.generation
+			} else {
+				if store.count == store.capacity {
+					large_store_grow(store)
+				}
+				for shift := store.count; shift > idx; shift -= 1 {
+					store.entries[shift] = store.entries[shift - 1]
+				}
+				key: string
+				if len(name) > 0 {
+					key_buf := ([^]u8)(_rt.heap_alloc(len(name)))[:len(name)]
+					copy(key_buf, name)
+					key = string(key_buf)
+				}
+				store.entries[idx] = {name = key, bytes = bytes, generation = store.generation}
+				store.count += 1
+			}
+			return .Ok
+		},
+		read_range = proc "contextless" (user: rawptr, name: string, offset: u64, into: []u8) -> (int, pr.Private_Store_Status) {
+			store := (^Large_Store)(user)
+			idx, found := large_store_lower_bound(store, name)
+			if !found {
+				return 0, .Absent
+			}
+			object := store.entries[idx]
+			if offset >= u64(len(object.bytes)) {
+				return 0, .Ok
+			}
+			return copy(into, object.bytes[offset:]), .Ok
+		},
+		remove = proc "contextless" (user: rawptr, name: string) -> pr.Private_Store_Status {
+			store := (^Large_Store)(user)
+			idx, found := large_store_lower_bound(store, name)
+			if !found {
+				return .Absent
+			}
+			if len(store.entries[idx].name) > 0 {
+				_rt.heap_free(raw_data(store.entries[idx].name))
+			}
+			if len(store.entries[idx].bytes) > 0 {
+				_rt.heap_free(raw_data(store.entries[idx].bytes))
+			}
+			for shift := idx; shift + 1 < store.count; shift += 1 {
+				store.entries[shift] = store.entries[shift + 1]
+			}
+			store.count -= 1
+			store.removes += 1
+			return .Ok
+		},
+		list = proc "contextless" (user: rawptr, after: string, rows: []pr.Private_Store_Entry, names: []u8) -> (int, pr.Private_Store_Status) {
+			store := (^Large_Store)(user)
+			count, used := 0, 0
+			for index in 0 ..< store.count {
+				entry := store.entries[index]
+				if entry.name <= after {
+					continue
+				}
+				if count == len(rows) || used + len(entry.name) > len(names) {
+					break
+				}
+				copy(names[used:], entry.name)
+				rows[count] = {
+					name_offset = used,
+					name_count  = len(entry.name),
+					size        = i64(len(entry.bytes)),
+					generation  = entry.generation,
+				}
+				used += len(entry.name)
+				count += 1
+			}
+			return count, .Ok
+		},
+		usage = proc "contextless" (user: rawptr) -> (i64, i64, pr.Private_Store_Status) {
+			store := (^Large_Store)(user)
+			// A store always has a limit: no limit of the test is the largest.
+			return large_blocks(store), store.block_limit != 0 ? store.block_limit : 1 << 40, .Ok
+		},
+	}
+}
+
+// A builder that gives an output in memory of its own, of the size that
+// the recipe names in its arguments, and counts its builds.
+Large_Builder :: struct {
+	output: []u8,
+	builds: int,
+}
+
+@(private = "file")
+large_builder_invoke :: proc "contextless" (sandbox: ^pr.Builder_Sandbox_Spec, staging: []u8, user_data: rawptr) -> ([]u8, bool) {
+	_ = sandbox
+	_ = staging
+	builder := (^Large_Builder)(user_data)
+	builder.builds += 1
+	return builder.output, true
+}
+
+@(private = "file")
+large_spec_fill :: proc(spec: ^pr.Recipe_Spec, tag: int) {
+	spec^ = {}
+	spec.builder_hash = blake3.hash(transmute([]u8)string("a large builder"))
+	spec.output_kind = .Blob
+	spec.input_count = 1
+	tag_bytes := transmute([8]u8)i64(tag)
+	spec.inputs[0], _ = pr.recipe_input_make("src", .Blob, blake3.hash(tag_bytes[:]))
+}
+
+@(private = "file")
+large_output :: proc(size: int, seed: u8) -> []u8 {
+	bytes := ([^]u8)(_rt.heap_alloc(size))[:size]
+	for index in 0 ..< size {
+		bytes[index] = u8(index * 31) ~ seed
+	}
+	return bytes
+}
+
+// An output at each edge of the staging, past it, and past 16 MiB, the old
+// bound of one object of a cache: built from memory of the builder, kept in
+// the store, read back after a start with its hash checked, and read into a
+// buffer of its size only. The bound of an output is the bound of an object
+// of the protocol (object_cache.MAX_OBJECT_BYTES, 4 PiB), a format property
+// that no memory of a test holds: the free space of the store is the bound
+// that holds in practice.
+@(test)
+an_output_of_any_size_reaches_the_store_and_comes_back :: proc(t: ^testing.T) {
+	state := (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
+	defer _rt.heap_free(state)
+	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
+	defer _rt.heap_free(spec)
+	store: Large_Store
+	defer large_store_destroy(&store)
+	state_init(state, large_store_port(&store))
+	sizes := [?]int{1, STAGING_BYTES - 1, STAGING_BYTES, STAGING_BYTES + 1, 1024 * 1024 + 1, 16 * 1024 * 1024 + 1}
+	for size, index in sizes {
+		out_buf := large_output(size, u8(index))
+		defer _rt.heap_free(raw_data(out_buf))
+		builder := Large_Builder{output = out_buf}
+		large_spec_fill(spec, index)
+		built := build_recipe(state, spec, .Prefer_Cache, {}, nil, large_builder_invoke, nil, nil, &builder)
+		testing.expect(t, built.outcome == .Built_Locally && built.output_hash == blake3.hash(builder.output), "output builds locally with matching hash")
+		state_init(state, large_store_port(&store))
+		again := build_recipe(state, spec, .Prefer_Cache, {}, nil, large_builder_invoke, nil, nil, &builder)
+		testing.expect(t, again.outcome == .From_Cache && builder.builds == 1, "output comes from store after start")
+		length, found := output_length(state, again.output_hash)
+		testing.expect(t, found && length == u64(size))
+		into := ([^]u8)(_rt.heap_alloc(size))[:size]
+		defer _rt.heap_free(raw_data(into))
+		read, refusal := output_read(state, again.output_hash, into)
+		testing.expect(t, refusal == .None && string(read) == string(builder.output), "output reads back identically")
+		_, short := output_read(state, again.output_hash, into[:size - 1])
+		testing.expect_value(t, short, pr.Recipe_Refusal.Buffer_Too_Small)
+	}
+	_, absent := output_read(state, blake3.hash(transmute([]u8)string("no output")), nil)
+	testing.expect_value(t, absent, pr.Recipe_Refusal.Cache_Miss)
+}
+
+// The retention rule keeps the outputs under their share of the store: the
+// oldest realisations go, with their outputs, and the newest stay. An
+// output larger than the whole share is refused and removes nothing.
+@(test)
+the_retention_rule_removes_the_oldest_realisations :: proc(t: ^testing.T) {
+	state := (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
+	defer _rt.heap_free(state)
+	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
+	defer _rt.heap_free(spec)
+	store: Large_Store
+	defer large_store_destroy(&store)
+	state_init(state, large_store_port(&store))
+	store.block_limit = 400 // A share of 300 blocks: about 7 outputs of 40 blocks.
+	OUTPUT :: 39 * 4096
+	hashes: [12]blake3.Hash
+	for index in 0 ..< len(hashes) {
+		out_buf := large_output(OUTPUT, u8(index))
+		builder := Large_Builder{output = out_buf}
+		large_spec_fill(spec, index)
+		built := build_recipe(state, spec, .Prefer_Cache, {}, nil, large_builder_invoke, nil, nil, &builder)
+		_rt.heap_free(raw_data(out_buf))
+		testing.expect(t, built.outcome == .Built_Locally, "output builds locally")
+		hashes[index] = built.output_hash
+		blocks, limit := large_usage(&store)
+		testing.expect(t, blocks <= limit / 100 * RETENTION_PERCENT, "store blocks stay within retention percent")
+	}
+	testing.expect(t, state.counters.retention_removals > 0)
+	// No more than the outputs need: a share of 300 blocks holds 7 outputs
+	// of 42 blocks with their heads, and the last build needed room for one.
+	heads := 0
+	for index in 0 ..< store.count {
+		key := store.entries[index].name
+		if len(key) > len(pr.REALISATION_OBJECT_PREFIX) && key[:len(pr.REALISATION_OBJECT_PREFIX)] == pr.REALISATION_OBJECT_PREFIX {
+			heads += 1
+		}
+	}
+	testing.expect_value(t, heads, 7)
+	testing.expect_value(t, state.counters.retention_removals, u64(len(hashes) - 7))
+	// The newest are whole in the store; the oldest went.
+	newest := pr.blob_object_name(hashes[len(hashes) - 1])
+	testing.expect(t, large_store_has(&store, pr.private_object_name_text(&newest)))
+	oldest := pr.blob_object_name(hashes[0])
+	testing.expect(t, !large_store_has(&store, pr.private_object_name_text(&oldest)))
+	// The oldest builds again, and is the newest then.
+	out_again := large_output(OUTPUT, 0)
+	defer _rt.heap_free(raw_data(out_again))
+	builder := Large_Builder{output = out_again}
+	state_init(state, large_store_port(&store))
+	store.block_limit = 400
+	large_spec_fill(spec, 0)
+	again := build_recipe(state, spec, .Prefer_Cache, {}, nil, large_builder_invoke, nil, nil, &builder)
+	testing.expect_value(t, again.outcome, pr.Recipe_Build_Outcome.Built_Locally)
+
+	// Past the share: refused, and no remove.
+	removes := store.removes
+	huge_buf := large_output(310 * 4096, 7)
+	defer _rt.heap_free(raw_data(huge_buf))
+	huge := Large_Builder{output = huge_buf}
+	large_spec_fill(spec, 200)
+	refused := build_recipe(state, spec, .Prefer_Cache, {}, nil, large_builder_invoke, nil, nil, &huge)
+	testing.expect_value(t, refused.refusal, pr.Recipe_Refusal.Store_Full)
+	testing.expect_value(t, store.removes, removes)
+}
+
+@(private = "file")
+large_usage :: proc(store: ^Large_Store) -> (blocks: i64, limit: i64) {
+	return large_blocks(store), store.block_limit
+}
+
+// More realisations than the index holds: the index forgets the least
+// recently used, and a build of it reads it back from the store.
+@(test)
+the_index_forgets_and_the_store_remembers :: proc(t: ^testing.T) {
+	state := (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
+	defer _rt.heap_free(state)
+	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
+	defer _rt.heap_free(spec)
+	store: Large_Store
+	defer large_store_destroy(&store)
+	state_init(state, large_store_port(&store))
+	out_buf := large_output(10, 1)
+	defer _rt.heap_free(raw_data(out_buf))
+	builder := Large_Builder{output = out_buf}
+	for index in 0 ..= REALISATION_INDEX_CAPACITY {
+		for b in 0 ..< 10 {
+			out_buf[b] = u8(b * 31) ~ u8(index)
+		}
+		out_buf[0] = u8(index >> 8)
+		large_spec_fill(spec, index)
+		built := build_recipe(state, spec, .Prefer_Cache, {}, nil, large_builder_invoke, nil, nil, &builder)
+		if !testing.expect(t, built.outcome == .Built_Locally, "realisation builds locally") {
+			return
+		}
+	}
+	builds := builder.builds
+	large_spec_fill(spec, 0)
+	first := build_recipe(state, spec, .Prefer_Cache, {}, nil, large_builder_invoke, nil, nil, &builder)
+	testing.expect_value(t, first.outcome, pr.Recipe_Build_Outcome.From_Cache)
+	testing.expect_value(t, builder.builds, builds)
+	testing.expect_value(t, state.counters.cache_hits_store, u64(1))
+}
+
+// Even the removal of each realisation that the rule may remove cannot make
+// room: the rule refuses with Store_Full, and removes nothing. An output
+// that a registered recipe, the build that runs, or a holder of the service
+// names as an input is never removed, and the rule removes the others.
+@(test)
+the_retention_rule_keeps_inputs_and_removes_nothing_in_vain :: proc(t: ^testing.T) {
+	state := (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
+	defer _rt.heap_free(state)
+	registry := (^Recipe_Registry)(_rt.heap_alloc(size_of(Recipe_Registry)))
+	defer _rt.heap_free(registry)
+	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
+	defer _rt.heap_free(spec)
+	store: Large_Store
+	defer large_store_destroy(&store)
+	state_init(state, large_store_port(&store))
+	state.registry = registry
+	store.block_limit = 400 // A share of 300 blocks.
+	OUTPUT :: 39 * 4096 // 40 blocks, and 2 of its head.
+	hashes: [7]blake3.Hash
+	for index in 0 ..< len(hashes) {
+		out_buf := large_output(OUTPUT, u8(index))
+		builder := Large_Builder{output = out_buf}
+		large_spec_fill(spec, index)
+		built := build_recipe(state, spec, .Prefer_Cache, {}, nil, large_builder_invoke, nil, nil, &builder)
+		_rt.heap_free(raw_data(out_buf))
+		testing.expect_value(t, built.outcome, pr.Recipe_Build_Outcome.Built_Locally)
+		hashes[index] = built.output_hash
+	}
+	// The first two outputs are inputs: of a registered recipe, and of a
+	// holder of the service.
+	consumer := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
+	defer _rt.heap_free(consumer)
+	consumer.builder_hash = blake3.hash(transmute([]u8)string("a consumer"))
+	consumer.output_kind = .Blob
+	consumer.input_count = 1
+	consumer.inputs[0], _ = pr.recipe_input_make("first", .Blob, hashes[0])
+	_, registered := register_recipe(registry, consumer)
+	testing.expect_value(t, registered, pr.Recipe_Refusal.None)
+	Keep :: struct {
+		hash: blake3.Hash,
+	}
+	keep := Keep{hash = hashes[1]}
+	state.retention_keep = proc "contextless" (hash: blake3.Hash, user_data: rawptr) -> bool {
+		return hash == (^Keep)(user_data).hash
+	}
+	state.retention_keep_user = &keep
+
+	// 5 realisations may go, about 210 blocks; an output of 280 blocks needs
+	// more than they free: refused, and nothing removed.
+	removes := store.removes
+	objects := store.count
+	huge_buf := large_output(279 * 4096, 9)
+	defer _rt.heap_free(raw_data(huge_buf))
+	huge := Large_Builder{output = huge_buf}
+	large_spec_fill(spec, 100)
+	refused := build_recipe(state, spec, .Prefer_Cache, {}, nil, large_builder_invoke, nil, nil, &huge)
+	testing.expect_value(t, refused.refusal, pr.Recipe_Refusal.Store_Full)
+	testing.expect_value(t, store.removes, removes)
+	testing.expect_value(t, store.count, objects)
+
+	// An output that fits once two realisations go: the protected ones stay.
+	more_buf := large_output(OUTPUT, 20)
+	defer _rt.heap_free(raw_data(more_buf))
+	more := Large_Builder{output = more_buf}
+	large_spec_fill(spec, 20)
+	built := build_recipe(state, spec, .Prefer_Cache, {}, nil, large_builder_invoke, nil, nil, &more)
+	testing.expect_value(t, built.outcome, pr.Recipe_Build_Outcome.Built_Locally)
+	testing.expect(t, state.counters.retention_removals >= 1)
+	for kept in hashes[:2] {
+		name := pr.blob_object_name(kept)
+		testing.expect(t, large_store_has(&store, pr.private_object_name_text(&name)), "a protected input stays in the store")
+	}
+	third := pr.blob_object_name(hashes[2])
+	testing.expect(t, !large_store_has(&store, pr.private_object_name_text(&third)), "the oldest output that no input names goes first")
+}
+
+// The index holds a realisation and forgot its output: the store answers,
+// and the recipe does not build again.
+@(test)
+a_forgotten_output_of_a_known_realisation_comes_from_the_store :: proc(t: ^testing.T) {
+	state := (^Recipes_State)(_rt.heap_alloc(size_of(Recipes_State)))
+	defer _rt.heap_free(state)
+	spec := (^pr.Recipe_Spec)(_rt.heap_alloc(size_of(pr.Recipe_Spec)))
+	defer _rt.heap_free(spec)
+	store: Large_Store
+	defer large_store_destroy(&store)
+	state_init(state, large_store_port(&store))
+	out_buf := large_output(100, 1)
+	defer _rt.heap_free(raw_data(out_buf))
+	builder := Large_Builder{output = out_buf}
+	large_spec_fill(spec, 1)
+	first := build_recipe(state, spec, .Prefer_Cache, {}, nil, large_builder_invoke, nil, nil, &builder)
+	testing.expect_value(t, first.outcome, pr.Recipe_Build_Outcome.Built_Locally)
+	for index in 0 ..< len(state.objects) {
+		state.objects[index] = {}
+	}
+	again := build_recipe(state, spec, .Prefer_Cache, {}, nil, large_builder_invoke, nil, nil, &builder)
+	testing.expect_value(t, again.outcome, pr.Recipe_Build_Outcome.From_Cache)
+	testing.expect_value(t, builder.builds, 1)
+}
+
+run_local_store_test :: proc() -> int {
+	state: testing.T
+	an_output_of_any_size_reaches_the_store_and_comes_back(&state)
+	the_retention_rule_removes_the_oldest_realisations(&state)
+	the_index_forgets_and_the_store_remembers(&state)
+	the_retention_rule_keeps_inputs_and_removes_nothing_in_vain(&state)
+	a_forgotten_output_of_a_known_realisation_comes_from_the_store(&state)
+	return state.failed
+}

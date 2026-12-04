@@ -1,0 +1,562 @@
+#+build !freestanding
+module module_files_core
+
+import _rt "base:runtime"
+import "formula:testing"
+import "modus:contract/blake3"
+import "modus:contract/errors"
+import "modus:contract/storage_status"
+import "modus:disk_process"
+
+@(private = "file")
+FAKE_SLOTS :: 8
+
+@(private = "file")
+Fake_Buffer :: struct {
+	data: [^]u8,
+	len:  int,
+	cap:  int,
+}
+
+@(private = "file")
+fake_buf_free :: proc "contextless" (buf: ^Fake_Buffer) {
+	if buf.data != nil {
+		_rt.heap_free(buf.data)
+	}
+	buf^ = {}
+}
+
+@(private = "file")
+fake_buf_resize :: proc "contextless" (buf: ^Fake_Buffer, new_len: int) {
+	if new_len <= buf.cap {
+		if new_len > buf.len {
+			for i in buf.len ..< new_len {
+				buf.data[i] = 0
+			}
+		}
+		buf.len = new_len
+		return
+	}
+	new_cap := buf.cap
+	if new_cap < 64 {
+		new_cap = 64
+	}
+	for new_cap < new_len {
+		new_cap *= 2
+	}
+	fresh := ([^]u8)(_rt.heap_alloc(new_cap))
+	for i in 0 ..< new_len {
+		fresh[i] = 0
+	}
+	if buf.data != nil {
+		if buf.len > 0 {
+			copy(fresh[:buf.len], buf.data[:buf.len])
+		}
+		_rt.heap_free(buf.data)
+	}
+	buf.data = fresh
+	buf.cap = new_cap
+	buf.len = new_len
+}
+
+@(private = "file")
+fake_buf_slice :: proc "contextless" (buf: ^Fake_Buffer) -> []u8 {
+	if buf == nil || buf.len <= 0 || buf.data == nil {
+		return nil
+	}
+	return buf.data[:buf.len]
+}
+
+@(private = "file")
+Fake_Entry :: struct {
+	used:     bool,
+	name:     [disk_process.STAGING_NAME_LIMIT]u8,
+	name_len: int,
+	buf:      Fake_Buffer,
+}
+
+@(private = "file")
+Fake_Version :: struct {
+	used:     bool,
+	name:     [disk_process.STAGING_NAME_LIMIT]u8,
+	name_len: int,
+	count:    int,
+}
+
+// A store in memory with the semantics of the calls of a file stream, as
+// the storage service has them: the pending changes of an object are apart
+// from its committed bytes until a commit, a drop forgets them, a remove
+// removes the committed object and leaves its pending changes held, and a
+// clone makes a version of its target.
+@(private = "file")
+Fake_Store :: struct {
+	committed:     [FAKE_SLOTS]Fake_Entry,
+	pending:       [FAKE_SLOTS]Fake_Entry,
+	versions:      [FAKE_SLOTS]Fake_Version,
+	commits:       int,
+	drops:         int,
+	writes:        int,
+	write_failing: int, // The write_range that fails, counted from 1; 0: none.
+	drop_refused:  bool, // Each drop_pending is refused, and drops nothing.
+}
+
+@(private = "file")
+fake_store_destroy :: proc(store: ^Fake_Store) {
+	for i in 0 ..< FAKE_SLOTS {
+		if store.committed[i].used {
+			fake_buf_free(&store.committed[i].buf)
+		}
+		if store.pending[i].used {
+			fake_buf_free(&store.pending[i].buf)
+		}
+	}
+}
+
+@(private = "file")
+fake_entry_find :: proc "contextless" (entries: ^[FAKE_SLOTS]Fake_Entry, name: string) -> ^Fake_Entry {
+	for i in 0 ..< FAKE_SLOTS {
+		if entries[i].used && string(entries[i].name[:entries[i].name_len]) == name {
+			return &entries[i]
+		}
+	}
+	return nil
+}
+
+@(private = "file")
+fake_entry_get_or_add :: proc "contextless" (entries: ^[FAKE_SLOTS]Fake_Entry, name: string) -> ^Fake_Entry {
+	if existing := fake_entry_find(entries, name); existing != nil {
+		return existing
+	}
+	for i in 0 ..< FAKE_SLOTS {
+		if !entries[i].used {
+			entries[i] = {used = true}
+			entries[i].name_len = copy(entries[i].name[:], name)
+			return &entries[i]
+		}
+	}
+	return nil
+}
+
+@(private = "file")
+fake_entry_delete :: proc "contextless" (entries: ^[FAKE_SLOTS]Fake_Entry, name: string) {
+	if existing := fake_entry_find(entries, name); existing != nil {
+		fake_buf_free(&existing.buf)
+		existing^ = {}
+	}
+}
+
+@(private = "file")
+fake_pending_count :: proc "contextless" (store: ^Fake_Store) -> int {
+	n := 0
+	for i in 0 ..< FAKE_SLOTS {
+		if store.pending[i].used {
+			n += 1
+		}
+	}
+	return n
+}
+
+@(private = "file")
+fake_version_count :: proc "contextless" (store: ^Fake_Store, name: string) -> int {
+	for i in 0 ..< FAKE_SLOTS {
+		if store.versions[i].used && string(store.versions[i].name[:store.versions[i].name_len]) == name {
+			return store.versions[i].count
+		}
+	}
+	return 0
+}
+
+@(private = "file")
+fake_version_inc :: proc "contextless" (store: ^Fake_Store, name: string) {
+	for i in 0 ..< FAKE_SLOTS {
+		if store.versions[i].used && string(store.versions[i].name[:store.versions[i].name_len]) == name {
+			store.versions[i].count += 1
+			return
+		}
+	}
+	for i in 0 ..< FAKE_SLOTS {
+		if !store.versions[i].used {
+			store.versions[i] = {used = true, count = 1}
+			store.versions[i].name_len = copy(store.versions[i].name[:], name)
+			return
+		}
+	}
+}
+
+@(private = "file")
+fake_of :: proc "contextless" (user: rawptr) -> ^Fake_Store {
+	return (^Fake_Store)(user)
+}
+
+@(private = "file")
+fake_pending :: proc "contextless" (store: ^Fake_Store, name: string) -> ^Fake_Buffer {
+	if entry := fake_entry_find(&store.pending, name); entry != nil {
+		return &entry.buf
+	}
+	entry := fake_entry_get_or_add(&store.pending, name)
+	if committed := fake_entry_find(&store.committed, name); committed != nil {
+		fake_buf_resize(&entry.buf, committed.buf.len)
+		if committed.buf.len > 0 {
+			copy(entry.buf.data[:committed.buf.len], committed.buf.data[:committed.buf.len])
+		}
+	}
+	return &entry.buf
+}
+
+@(private = "file")
+fake_write_range :: proc "contextless" (user: rawptr, name: string, offset: u64, bytes: []u8, error: ^errors.Error_Record) -> storage_status.Status {
+	store := fake_of(user)
+	store.writes += 1
+	if store.writes == store.write_failing {
+		error^ = errors.error_make(.Full, .Blocks)
+		return .Failed
+	}
+	pending := fake_pending(store, name)
+	end := int(offset) + len(bytes)
+	if pending.len < end {
+		fake_buf_resize(pending, end)
+	}
+	if len(bytes) > 0 {
+		copy(pending.data[int(offset):end], bytes)
+	}
+	return .Ok
+}
+
+@(private = "file")
+fake_set_size :: proc "contextless" (user: rawptr, name: string, size: u64, error: ^errors.Error_Record) -> storage_status.Status {
+	_ = error
+	store := fake_of(user)
+	pending := fake_pending(store, name)
+	fake_buf_resize(pending, int(size))
+	return .Ok
+}
+
+@(private = "file")
+fake_commit :: proc "contextless" (user: rawptr, name: string, error: ^errors.Error_Record) -> storage_status.Status {
+	_ = error
+	store := fake_of(user)
+	pending := fake_entry_find(&store.pending, name)
+	if pending == nil {
+		return .Failed
+	}
+	committed := fake_entry_get_or_add(&store.committed, name)
+	fake_buf_free(&committed.buf)
+	committed.buf = pending.buf
+	pending.buf = {}
+	pending^ = {}
+	store.commits += 1
+	return .Ok
+}
+
+@(private = "file")
+fake_clone :: proc "contextless" (user: rawptr, name: string, new_name: string, error: ^errors.Error_Record) -> storage_status.Status {
+	_ = error
+	store := fake_of(user)
+	source := fake_entry_find(&store.committed, name)
+	if source == nil {
+		return .Failed
+	}
+	dst := fake_entry_get_or_add(&store.committed, new_name)
+	fake_buf_resize(&dst.buf, source.buf.len)
+	if source.buf.len > 0 {
+		copy(dst.buf.data[:source.buf.len], source.buf.data[:source.buf.len])
+	}
+	fake_version_inc(store, new_name)
+	return .Ok
+}
+
+@(private = "file")
+fake_remove :: proc "contextless" (user: rawptr, name: string, error: ^errors.Error_Record) -> storage_status.Status {
+	_ = error
+	store := fake_of(user)
+	fake_entry_delete(&store.committed, name)
+	return .Ok
+}
+
+@(private = "file")
+fake_drop_pending :: proc "contextless" (user: rawptr, name: string, error: ^errors.Error_Record) -> storage_status.Status {
+	store := fake_of(user)
+	if store.drop_refused {
+		error^ = errors.error_make(.Refused, .Pending)
+		return .Failed
+	}
+	store.drops += 1
+	fake_entry_delete(&store.pending, name)
+	return .Ok
+}
+
+@(private = "file")
+fake_file_store :: proc(store: ^Fake_Store) -> File_Store {
+	return {
+		user         = store,
+		write_range  = fake_write_range,
+		set_size     = fake_set_size,
+		commit       = fake_commit,
+		clone        = fake_clone,
+		remove       = fake_remove,
+		drop_pending = fake_drop_pending,
+	}
+}
+
+@(private = "file")
+bytes_of :: proc(count: int, seed: u8) -> []u8 {
+	raw := ([^]u8)(_rt.heap_alloc(count))
+	bytes := raw[:count]
+	for &byte, index in bytes {
+		byte = u8(index * 7) + seed
+	}
+	return bytes
+}
+
+@(private = "file")
+free_bytes :: proc(bytes: []u8) {
+	if raw_data(bytes) != nil {
+		_rt.heap_free(raw_data(bytes))
+	}
+}
+
+// stream_whole writes bytes as a file of nickname, the head piece first,
+// then pieces of WRITE_PIECE, as receive and put do.
+@(private = "file")
+stream_whole :: proc(store: ^File_Store, nickname: string, bytes: []u8, head: int) -> (hash: blake3.Hash, status: storage_status.Status) {
+	stream: File_Stream
+	if status = file_stream_begin(&stream, store, nickname); status != .Ok {
+		return
+	}
+	if status = file_stream_piece(&stream, bytes[:head]); status != .Ok {
+		return
+	}
+	for at := head; at < len(bytes); at += WRITE_PIECE {
+		if status = file_stream_piece(&stream, bytes[at:min(at + WRITE_PIECE, len(bytes))]); status != .Ok {
+			return
+		}
+	}
+	return file_stream_end(&stream)
+}
+
+@(private = "file")
+staging_of :: proc(buf: ^[disk_process.STAGING_NAME_LIMIT]u8, nickname: string) -> string {
+	return disk_process.staging_name_write(buf, nickname)
+}
+
+// The edges of a piece and of a step of commits, each with the head of
+// the answer before it: the nickname holds the bytes, one version, and no
+// staging object or pending change stays.
+@(test)
+a_file_at_each_edge_reaches_its_nickname_whole :: proc(t: ^testing.T) {
+	sizes := [?]int{1, WRITE_PIECE - 1, WRITE_PIECE, WRITE_PIECE + 1, COMMIT_STEP_BYTES - 1, COMMIT_STEP_BYTES, COMMIT_STEP_BYTES + 1}
+	staging_buf: [disk_process.STAGING_NAME_LIMIT]u8
+	for size in sizes {
+		for head in ([?]int{0, 1, 100}) {
+			if head > size {
+				continue
+			}
+			fake: Fake_Store
+			defer fake_store_destroy(&fake)
+			store := fake_file_store(&fake)
+			bytes := bytes_of(size, u8(head))
+			defer free_bytes(bytes)
+			hash, status := stream_whole(&store, "hello", bytes, head)
+			testing.expect(t, status == .Ok, "stream_whole ok")
+			testing.expect(t, hash == blake3.hash(bytes), "the hash is not the hash of the bytes")
+			held_entry := fake_entry_find(&fake.committed, "hello")
+			testing.expect(t, held_entry != nil)
+			held := fake_buf_slice(&held_entry.buf)
+			testing.expect(t, len(held) == size && string(held) == string(bytes), "the nickname holds the exact bytes")
+			testing.expect_value(t, fake_version_count(&fake, "hello"), 1)
+			staging_left := fake_entry_find(&fake.committed, staging_of(&staging_buf, "hello")) != nil
+			testing.expect(t, !staging_left)
+			testing.expect_value(t, fake_pending_count(&fake), 0)
+			// One commit for each full step, and the last: a file under 2 MiB
+			// has one step at most, whatever its head.
+			testing.expect(t, fake.commits == size / COMMIT_STEP_BYTES + 1, "expected commit count")
+		}
+	}
+}
+
+// A head that is not a whole piece moves each step: the step commits at
+// the first piece that brings the pending bytes to 1 MiB or past it.
+@(test)
+the_head_of_the_answer_shifts_the_steps :: proc(t: ^testing.T) {
+	fake: Fake_Store
+	defer fake_store_destroy(&fake)
+	store := fake_file_store(&fake)
+	stream: File_Stream
+	testing.expect_value(t, file_stream_begin(&stream, &store, "hello"), storage_status.Status.Ok)
+	bytes := bytes_of(2 * COMMIT_STEP_BYTES, 3)
+	defer free_bytes(bytes)
+	testing.expect_value(t, file_stream_piece(&stream, bytes[:100]), storage_status.Status.Ok)
+	at := 100
+	for at + WRITE_PIECE <= COMMIT_STEP_BYTES {
+		testing.expect_value(t, file_stream_piece(&stream, bytes[at:at + WRITE_PIECE]), storage_status.Status.Ok)
+		at += WRITE_PIECE
+	}
+	// 100 bytes and 31 pieces: 100 bytes short of 1 MiB, no commit yet.
+	testing.expect_value(t, stream.written, COMMIT_STEP_BYTES - WRITE_PIECE + 100)
+	testing.expect_value(t, fake.commits, 0)
+	testing.expect_value(t, file_stream_piece(&stream, bytes[at:at + WRITE_PIECE]), storage_status.Status.Ok)
+	testing.expect_value(t, fake.commits, 1)
+	testing.expect_value(t, stream.committed, COMMIT_STEP_BYTES + 100)
+	// The nickname does not exist before the end: a step is on the
+	// staging object.
+	named := fake_entry_find(&fake.committed, "hello") != nil
+	testing.expect(t, !named)
+	file_stream_abandon(&stream)
+}
+
+// A body that ends early, and a store that refuses a piece: the file
+// before stays under the nickname, the pending changes are dropped, and
+// the staging object goes.
+@(test)
+a_write_that_stops_keeps_the_file_before :: proc(t: ^testing.T) {
+	fake: Fake_Store
+	defer fake_store_destroy(&fake)
+	store := fake_file_store(&fake)
+	old := bytes_of(3 * WRITE_PIECE, 9)
+	defer free_bytes(old)
+	_, status := stream_whole(&store, "hello", old, 0)
+	testing.expect_value(t, status, storage_status.Status.Ok)
+
+	// The body ends after one step and one piece more.
+	stream: File_Stream
+	testing.expect_value(t, file_stream_begin(&stream, &store, "hello"), storage_status.Status.Ok)
+	new_bytes := bytes_of(COMMIT_STEP_BYTES + WRITE_PIECE, 1)
+	defer free_bytes(new_bytes)
+	for at := 0; at < len(new_bytes); at += WRITE_PIECE {
+		testing.expect_value(t, file_stream_piece(&stream, new_bytes[at:at + WRITE_PIECE]), storage_status.Status.Ok)
+	}
+	file_stream_abandon(&stream)
+	held := fake_buf_slice(&fake_entry_find(&fake.committed, "hello").buf)
+	testing.expect(t, string(held) == string(old))
+	testing.expect_value(t, fake_version_count(&fake, "hello"), 1)
+	staging_buf: [disk_process.STAGING_NAME_LIMIT]u8
+	staging_left := fake_entry_find(&fake.committed, staging_of(&staging_buf, "hello")) != nil
+	testing.expect(t, !staging_left)
+	testing.expect_value(t, fake_pending_count(&fake), 0)
+	drops := fake.drops
+	// A second abandon does nothing.
+	file_stream_abandon(&stream)
+	testing.expect_value(t, fake.drops, drops)
+
+	// The third write_range is refused: its status and the error record of
+	// the store come back, and nothing changed under the nickname.
+	fake.writes = 0
+	fake.write_failing = 3
+	fail_bytes := bytes_of(5 * WRITE_PIECE, 2)
+	defer free_bytes(fail_bytes)
+	_, status = stream_whole(&store, "hello", fail_bytes, 0)
+	testing.expect_value(t, status, storage_status.Status.Failed)
+	held2 := fake_buf_slice(&fake_entry_find(&fake.committed, "hello").buf)
+	testing.expect(t, string(held2) == string(old))
+	testing.expect_value(t, fake_pending_count(&fake), 0)
+}
+
+// A shorter file over a longer one, and over a longer staging object that
+// a stop left: the nickname holds the new bytes and no tail of the old.
+@(test)
+a_shorter_file_replaces_a_longer_one_whole :: proc(t: ^testing.T) {
+	fake: Fake_Store
+	defer fake_store_destroy(&fake)
+	store := fake_file_store(&fake)
+	long_bytes := bytes_of(COMMIT_STEP_BYTES + 5, 4)
+	defer free_bytes(long_bytes)
+	_, status := stream_whole(&store, "hello", long_bytes, 0)
+	testing.expect_value(t, status, storage_status.Status.Ok)
+	staging_buf: [disk_process.STAGING_NAME_LIMIT]u8
+	staging_entry := fake_entry_get_or_add(&fake.committed, staging_of(&staging_buf, "hello"))
+	fake_buf_resize(&staging_entry.buf, 4 * WRITE_PIECE)
+	short := bytes_of(WRITE_PIECE + 1, 5)
+	defer free_bytes(short)
+	_, status = stream_whole(&store, "hello", short, 1)
+	testing.expect_value(t, status, storage_status.Status.Ok)
+	held := fake_buf_slice(&fake_entry_find(&fake.committed, "hello").buf)
+	testing.expect(t, len(held) == len(short) && string(held) == string(short))
+	testing.expect_value(t, fake_version_count(&fake, "hello"), 2)
+	staging_left := fake_entry_find(&fake.committed, staging_of(&staging_buf, "hello")) != nil
+	testing.expect(t, !staging_left)
+}
+
+// A staging name is never a nickname: it passes NAME_LIMIT, and the
+// listing and the import scan skip it.
+@(test)
+a_staging_name_is_no_nickname :: proc(t: ^testing.T) {
+	staging_buf: [disk_process.STAGING_NAME_LIMIT]u8
+	name := staging_of(&staging_buf, "a")
+	testing.expect(t, disk_process.staging_name_is(name))
+	testing.expect(t, len(name) > disk_process.NAME_LIMIT)
+	testing.expect(t, disk_process.nickname_refusal(name, len(name), 1, .Read).kind != 0)
+	testing.expect(t, !disk_process.staging_name_is(disk_process.STAGING_PREFIX))
+	testing.expect(t, !disk_process.staging_name_is("hello"))
+	longest: [disk_process.NAME_LIMIT]u8
+	for &byte in longest {
+		byte = 'z'
+	}
+	longest_staging_buf: [disk_process.STAGING_NAME_LIMIT]u8
+	testing.expect_value(t, len(staging_of(&longest_staging_buf, string(longest[:]))), disk_process.STAGING_NAME_LIMIT)
+}
+
+// The total deadline of a body: the start allowance, then the bytes at the
+// least rate.
+@(test)
+the_total_deadline_follows_the_length :: proc(t: ^testing.T) {
+	testing.expect_value(t, receive_total_deadline(0, 0), u64(RECEIVE_START_MILLISECONDS))
+	testing.expect_value(t, receive_total_deadline(0, RECEIVE_LEAST_BYTES_PER_SECOND), u64(RECEIVE_START_MILLISECONDS + 1000))
+	testing.expect_value(t, receive_total_deadline(0, disk_process.FILE_BYTES_LIMIT), u64(RECEIVE_START_MILLISECONDS + 1_024_000))
+	testing.expect_value(t, receive_total_deadline(5, 1), u64(5 + RECEIVE_START_MILLISECONDS))
+}
+
+// A drop that the store refuses: the abandon reports it, the pending
+// changes stay held, a remove does not drop them, and the next write of
+// the nickname drops them before it writes. A drop refused at the start of
+// a write stops the write: it never writes over pending changes.
+@(test)
+a_refused_drop_is_reported_then_dropped_by_the_next_write :: proc(t: ^testing.T) {
+	fake: Fake_Store
+	defer fake_store_destroy(&fake)
+	store := fake_file_store(&fake)
+	old := bytes_of(WRITE_PIECE, 3)
+	defer free_bytes(old)
+	_, status := stream_whole(&store, "hello", old, 0)
+	testing.expect_value(t, status, storage_status.Status.Ok)
+
+	stream: File_Stream
+	testing.expect_value(t, file_stream_begin(&stream, &store, "hello"), storage_status.Status.Ok)
+	mid_bytes := bytes_of(WRITE_PIECE, 4)
+	defer free_bytes(mid_bytes)
+	testing.expect_value(t, file_stream_piece(&stream, mid_bytes), storage_status.Status.Ok)
+	fake.drop_refused = true
+	file_stream_abandon(&stream)
+	testing.expect(t, stream.pending_kept)
+	staging_buf: [disk_process.STAGING_NAME_LIMIT]u8
+	held_pending := fake_entry_find(&fake.pending, staging_of(&staging_buf, "hello")) != nil
+	testing.expect(t, held_pending, "a remove leaves the pending changes held")
+	testing.expect(t, string(fake_buf_slice(&fake_entry_find(&fake.committed, "hello").buf)) == string(old))
+
+	// The drop is refused again: the next write does not start.
+	again: File_Stream
+	testing.expect_value(t, file_stream_begin(&again, &store, "hello"), storage_status.Status.Failed)
+	testing.expect(t, !again.open)
+	testing.expect_value(t, again.store_error.kind, i64(errors.Kind.Refused))
+
+	// The store drops again: the next write drops the held changes first,
+	// and writes the new file whole.
+	fake.drop_refused = false
+	new_bytes := bytes_of(WRITE_PIECE + 7, 5)
+	defer free_bytes(new_bytes)
+	_, status = stream_whole(&store, "hello", new_bytes, 0)
+	testing.expect_value(t, status, storage_status.Status.Ok)
+	testing.expect(t, string(fake_buf_slice(&fake_entry_find(&fake.committed, "hello").buf)) == string(new_bytes))
+	testing.expect_value(t, fake_pending_count(&fake), 0)
+}
+
+run_file_stream_test :: proc() -> int {
+	state: testing.T
+	a_file_at_each_edge_reaches_its_nickname_whole(&state)
+	the_head_of_the_answer_shifts_the_steps(&state)
+	a_write_that_stops_keeps_the_file_before(&state)
+	a_shorter_file_replaces_a_longer_one_whole(&state)
+	a_staging_name_is_no_nickname(&state)
+	the_total_deadline_follows_the_length(&state)
+	a_refused_drop_is_reported_then_dropped_by_the_next_write(&state)
+	return state.failed
+}

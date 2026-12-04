@@ -1,0 +1,2127 @@
+#+build !freestanding
+// The host test of the C programs: it builds the thin libc and its test
+// programs with a pure-Formula C module builder, proves that the module
+// imports nothing and holds no instruction that reaches the host, then loads
+// a copy of the module for each test and calls its typed exports.
+module c_programs
+
+import "formula:collections"
+import "formula:format"
+import "formula:linux"
+import "formula:memory"
+import "formula:os"
+import "formula:sort"
+import "formula:strings"
+import "formula:sync"
+import "formula:testing"
+import "modus:contract/blake3"
+import "modus:contract/call_outcome"
+import "modus:contract/errors"
+import "modus:contract/format_header"
+import module "modus:contract/module"
+import "modus:contract/module_file_writer"
+import op "modus:contract/operation"
+import "modus:contract/release"
+import "modus:contract/value_kinds"
+
+LEXPKGS_SOURCE_VARIABLE :: "LEXPKGS_SOURCE"
+
+// The C files of the test module: the thin libc and the test programs.
+@(private)
+C_SOURCES_LIST :: [9]string{
+	"thin_libc/modus_thin_libc.c",
+	"thin_libc/modus_thin_libc_memory.c",
+	"thin_libc/modus_thin_libc_math.c",
+	"programs/store_vfs.c",
+	"programs/script_output.c",
+	"programs/codec.c",
+	"programs/script.c",
+	"programs/kv_store.c",
+	"programs/entry.c",
+}
+
+// The flags of clang for each C file of an outside source, matching
+// tools/modustool/build/modules.odin (c_compile_flags).
+@(private)
+C_COMPILE_FLAGS :: [21]string{
+	"--target=x86_64-unknown-none-elf",
+	"-std=gnu11",
+	"-O2",
+	"-ffreestanding",
+	"-nostdinc",
+	"-fPIC",
+	"-fvisibility=hidden",
+	"-fno-omit-frame-pointer",
+	"-mno-omit-leaf-frame-pointer",
+	"-mlong-double-64",
+	"-fno-stack-protector",
+	"-fno-stack-clash-protection",
+	"-fcf-protection=none",
+	"-fzero-call-used-regs=skip",
+	"-U_FORTIFY_SOURCE",
+	"-Wno-format-security",
+	"-fno-asynchronous-unwind-tables",
+	"-fno-unwind-tables",
+	"-fno-common",
+	"-ffunction-sections",
+	"-fdata-sections",
+}
+
+// The warning flags of the test module: every warning is an error.
+@(private)
+C_WARNING_FLAGS :: [5]string{
+	"-Wall",
+	"-Wextra",
+	"-Werror",
+	"-Wno-unused-parameter",
+	"-Wno-unused-command-line-argument",
+}
+
+@(private)
+C_INCLUDE_FOLDERS :: [3]string{
+	"thin_libc/include",
+	"thin_libc",
+	"programs",
+}
+
+// Instructions that reach the host or the privileged machine. int3 is allowed
+// only as trailing padding before the start of a function.
+@(private)
+C_HOST_INSTRUCTIONS :: [26]string{
+	"syscall", "sysenter", "sysexit", "sysret", "int", "into",
+	"in", "out", "ins", "outs", "hlt", "cli", "sti", "cpuid",
+	"rdtsc", "rdtscp", "rdrand", "rdseed", "rdpid", "lgdt", "lidt",
+	"wrmsr", "rdmsr", "invlpg", "swapgs", "iretq",
+}
+
+// The answer of an export that can fail, Modus_Answer in C: the call
+// outcome in rax and the value in rdx (System V ABI).
+C_Answer :: struct {
+	outcome: call_outcome.Call_Outcome,
+	value:   i64,
+}
+#assert(size_of(C_Answer) == 16)
+
+Built_Module :: struct {
+	file:                   []u8,
+	problem:                string,
+	undefined_symbols:      string,
+	host_instruction_lines: []string,
+	headers_outside:        []string,
+	instruction_count:      int,
+	digest:                 blake3.Hash,
+	backing:                []u8,
+}
+
+Loaded_Module :: struct {
+	file:   []u8,
+	memory: []u8,
+}
+
+// The answer of one call of an export: the pair Modus_Answer and the error
+// record that the export wrote. A record of a call that succeeded is zero.
+Call_Answer :: struct {
+	outcome: call_outcome.Call_Outcome,
+	value:   i64,
+	error:   errors.Error_Record,
+}
+
+// A Text parameter: the address of its bytes and their count (Glue_Text of
+// the glue of lexpkgs).
+Text_Place :: struct {
+	address: u64,
+	count:   u64,
+}
+
+// A generator of the test, with a fixed seed: each run tries the same inputs.
+Generator :: struct {
+	state: u64,
+}
+
+next_word :: proc(generator: ^Generator) -> u64 {
+	generator.state ~= generator.state << 13
+	generator.state ~= generator.state >> 7
+	generator.state ~= generator.state << 17
+	return generator.state
+}
+
+next_below :: proc(generator: ^Generator, bound: u64) -> u64 {
+	return next_word(generator) % bound
+}
+
+// ============================================================================
+// Shared test memory, formatting, and byte helpers
+// ============================================================================
+
+make_test_arena :: proc(size: int) -> (arena: memory.Arena, backing: []u8, ok: bool) {
+	buf, alloc_ok := os.memory_allocate(size)
+	if !alloc_ok do return {}, nil, false
+	return memory.arena_make(buf), buf, true
+}
+
+free_test_arena :: proc(backing: []u8) {
+	if len(backing) > 0 {
+		_ = os.memory_free(backing)
+	}
+}
+
+print_line :: proc(text: string) {
+	_ = os.write_standard_output(text)
+	_ = os.write_standard_output("\n")
+}
+
+print_fail_msg :: proc(msg: string, loc := #caller_location) {
+	buf: [512]u8
+	arena := memory.arena_make(buf[:])
+	b := strings.builder_make(&arena)
+	_ = strings.builder_append_string(&b, "FAIL ")
+	_ = strings.builder_append_string(&b, loc.file)
+	_ = strings.builder_append_byte(&b, ':')
+	_ = strings.builder_append_int(&b, i64(loc.line))
+	_ = strings.builder_append_string(&b, ": ")
+	_ = strings.builder_append_string(&b, msg)
+	_ = strings.builder_append_byte(&b, '\n')
+	_ = os.write_standard_error(strings.builder_to_string(&b))
+}
+
+expect_msg :: proc(t: ^testing.T, condition: bool, message: string, loc := #caller_location) -> bool {
+	if !condition {
+		print_fail_msg(message, loc)
+	}
+	return testing.expect(t, condition, message, loc)
+}
+
+expect_val :: proc(t: ^testing.T, actual, expected: $V, loc := #caller_location) -> bool {
+	if actual != expected {
+		print_fail_msg("expect_value mismatch", loc)
+	}
+	return testing.expect_value(t, actual, expected, loc)
+}
+
+bytes_all_of :: proc "contextless" (data: []u8, value: u8) -> bool {
+	for b in data {
+		if b != value do return false
+	}
+	return true
+}
+
+cstring_slice :: proc "contextless" (buf: []u8) -> string {
+	n := 0
+	for n < len(buf) && buf[n] != 0 {
+		n += 1
+	}
+	return string(buf[:n])
+}
+
+string_repeat :: proc(arena: ^memory.Arena, text: string, count: int) -> string {
+	if count <= 0 || len(text) == 0 do return ""
+	b := strings.builder_make(arena)
+	_ = strings.builder_reserve(&b, len(text) * count)
+	for _ in 0 ..< count {
+		_ = strings.builder_append_string(&b, text)
+	}
+	return strings.builder_to_string(&b)
+}
+
+string_concat :: proc(arena: ^memory.Arena, parts: []string) -> string {
+	total := 0
+	for p in parts {
+		total += len(p)
+	}
+	b := strings.builder_make(arena)
+	_ = strings.builder_reserve(&b, total)
+	for p in parts {
+		_ = strings.builder_append_string(&b, p)
+	}
+	return strings.builder_to_string(&b)
+}
+
+string_count_substring :: proc "contextless" (text: string, needle: string) -> int {
+	if len(needle) == 0 || len(needle) > len(text) do return 0
+	count := 0
+	pos := 0
+	for pos <= len(text) - len(needle) {
+		rel := strings.index_string(text[pos:], needle)
+		if rel < 0 do break
+		count += 1
+		pos += rel + len(needle)
+	}
+	return count
+}
+
+string_replace_once :: proc(arena: ^memory.Arena, text: string, old_str: string, new_str: string) -> (out: string, replaced: bool) {
+	idx := strings.index_string(text, old_str)
+	if idx < 0 do return text, false
+	b := strings.builder_make(arena)
+	_ = strings.builder_append_string(&b, text[:idx])
+	_ = strings.builder_append_string(&b, new_str)
+	_ = strings.builder_append_string(&b, text[idx + len(old_str):])
+	return strings.builder_to_string(&b), true
+}
+
+trim_right_slash :: proc "contextless" (path: string) -> string {
+	end := len(path)
+	for end > 0 && path[end - 1] == '/' {
+		end -= 1
+	}
+	return path[:end]
+}
+
+le_read_u16 :: proc "contextless" (b: []u8, off: int) -> u16 {
+	return u16(b[off]) | (u16(b[off + 1]) << 8)
+}
+
+le_read_u32 :: proc "contextless" (b: []u8, off: int) -> u32 {
+	return u32(b[off]) |
+		(u32(b[off + 1]) << 8) |
+		(u32(b[off + 2]) << 16) |
+		(u32(b[off + 3]) << 24)
+}
+
+le_read_u64 :: proc "contextless" (b: []u8, off: int) -> u64 {
+	return u64(le_read_u32(b, off)) | (u64(le_read_u32(b, off + 4)) << 32)
+}
+
+le_write_u32 :: proc "contextless" (b: []u8, off: int, v: u32) {
+	b[off + 0] = u8(v & 0xFF)
+	b[off + 1] = u8((v >> 8) & 0xFF)
+	b[off + 2] = u8((v >> 16) & 0xFF)
+	b[off + 3] = u8((v >> 24) & 0xFF)
+}
+
+le_write_u64 :: proc "contextless" (b: []u8, off: int, v: u64) {
+	le_write_u32(b, off, u32(v & 0xFFFFFFFF))
+	le_write_u32(b, off + 4, u32(v >> 32))
+}
+
+le_append_u8 :: proc(b: ^strings.String_Builder, v: u8) {
+	_ = strings.builder_append_byte(b, v)
+}
+
+le_append_u32 :: proc(b: ^strings.String_Builder, v: u32) {
+	tmp: [4]u8
+	le_write_u32(tmp[:], 0, v)
+	_ = strings.builder_append_bytes(b, tmp[:])
+}
+
+le_append_u64 :: proc(b: ^strings.String_Builder, v: u64) {
+	tmp: [8]u8
+	le_write_u64(tmp[:], 0, v)
+	_ = strings.builder_append_bytes(b, tmp[:])
+}
+
+// ============================================================================
+// C11 Contract Header Generator (modus_types.h, modus_call_outcome.h,
+// modus_errors.h, modus_module.h) derived directly from Modus contracts
+// ============================================================================
+
+@(private = "file")
+sb_line :: proc(b: ^strings.String_Builder, text: string) {
+	_ = strings.builder_append_string(b, text)
+	_ = strings.builder_append_byte(b, '\n')
+}
+
+@(private = "file")
+c_header_begin :: proc(b: ^strings.String_Builder, guard: string, title: string, includes: []string) {
+	sb_line(b, "/*")
+	_ = strings.builder_append_string(b, " * ")
+	sb_line(b, title)
+	_ = strings.builder_append_string(b, " * Generated for modus release ")
+	_ = strings.builder_append_string(b, release.RELEASE_NUMBER)
+	sb_line(b, ".")
+	sb_line(b, " */")
+	_ = strings.builder_append_string(b, "#ifndef ")
+	sb_line(b, guard)
+	_ = strings.builder_append_string(b, "#define ")
+	sb_line(b, guard)
+	sb_line(b, "")
+	for inc in includes {
+		_ = strings.builder_append_string(b, "#include ")
+		sb_line(b, inc)
+	}
+	sb_line(b, "")
+	sb_line(b, "#ifdef __cplusplus")
+	sb_line(b, "extern \"C\" {")
+	sb_line(b, "#endif")
+	sb_line(b, "")
+}
+
+@(private = "file")
+c_header_end :: proc(b: ^strings.String_Builder, guard: string) {
+	sb_line(b, "#ifdef __cplusplus")
+	sb_line(b, "}")
+	sb_line(b, "#endif")
+	sb_line(b, "")
+	_ = strings.builder_append_string(b, "#endif /* ")
+	_ = strings.builder_append_string(b, guard)
+	sb_line(b, " */")
+}
+
+@(private = "file")
+c_emit_size_assert :: proc(b: ^strings.String_Builder, c_type: string, expected_size: int) {
+	_ = strings.builder_append_string(b, "_Static_assert(sizeof(")
+	_ = strings.builder_append_string(b, c_type)
+	_ = strings.builder_append_string(b, ") == ")
+	_ = strings.builder_append_uint(b, u64(expected_size))
+	_ = strings.builder_append_string(b, "U, \"")
+	_ = strings.builder_append_string(b, c_type)
+	sb_line(b, " size must match contract\");")
+}
+
+@(private = "file")
+c_emit_offset_assert :: proc(b: ^strings.String_Builder, c_type: string, c_field: string, expected_offset: uintptr) {
+	_ = strings.builder_append_string(b, "_Static_assert(offsetof(")
+	_ = strings.builder_append_string(b, c_type)
+	_ = strings.builder_append_string(b, ", ")
+	_ = strings.builder_append_string(b, c_field)
+	_ = strings.builder_append_string(b, ") == ")
+	_ = strings.builder_append_uint(b, u64(expected_offset))
+	_ = strings.builder_append_string(b, "U, \"")
+	_ = strings.builder_append_string(b, c_type)
+	_ = strings.builder_append_byte(b, '.')
+	_ = strings.builder_append_string(b, c_field)
+	sb_line(b, " offset must match contract\");")
+}
+
+@(private = "file")
+c_emit_define_u :: proc(b: ^strings.String_Builder, prefix: string, name: string, c_type: string, val: u64, suffix: string) {
+	_ = strings.builder_append_string(b, "#define ")
+	_ = strings.builder_append_string(b, prefix)
+	_ = strings.builder_append_byte(b, '_')
+	_ = strings.builder_append_string(b, name)
+	_ = strings.builder_append_string(b, " ((")
+	_ = strings.builder_append_string(b, c_type)
+	_ = strings.builder_append_byte(b, ')')
+	_ = strings.builder_append_uint(b, val)
+	_ = strings.builder_append_string(b, suffix)
+	sb_line(b, ")")
+}
+
+@(private = "file")
+c_emit_define_i :: proc(b: ^strings.String_Builder, prefix: string, name: string, c_type: string, val: i64, suffix: string) {
+	_ = strings.builder_append_string(b, "#define ")
+	_ = strings.builder_append_string(b, prefix)
+	_ = strings.builder_append_byte(b, '_')
+	_ = strings.builder_append_string(b, name)
+	_ = strings.builder_append_string(b, " ((")
+	_ = strings.builder_append_string(b, c_type)
+	_ = strings.builder_append_byte(b, ')')
+	_ = strings.builder_append_int(b, val)
+	_ = strings.builder_append_string(b, suffix)
+	sb_line(b, ")")
+}
+
+@(private = "file")
+c_emit_hex64_define :: proc(b: ^strings.String_Builder, name: string, val: u64) {
+	_ = strings.builder_append_string(b, "#define ")
+	_ = strings.builder_append_string(b, name)
+	_ = strings.builder_append_string(b, " ((uint64_t)0x")
+	_ = strings.builder_append_hex(b, val, true, 16)
+	sb_line(b, "ULL)")
+}
+
+@(private = "file")
+c_emit_u32_define :: proc(b: ^strings.String_Builder, name: string, val: u64) {
+	_ = strings.builder_append_string(b, "#define ")
+	_ = strings.builder_append_string(b, name)
+	_ = strings.builder_append_string(b, " ((uint32_t)")
+	_ = strings.builder_append_uint(b, val)
+	sb_line(b, "U)")
+}
+
+@(private = "file")
+c_emit_u64_define :: proc(b: ^strings.String_Builder, name: string, val: u64) {
+	_ = strings.builder_append_string(b, "#define ")
+	_ = strings.builder_append_string(b, name)
+	_ = strings.builder_append_string(b, " ((uint64_t)")
+	_ = strings.builder_append_uint(b, val)
+	sb_line(b, "ULL)")
+}
+
+@(private = "file")
+c_render_modus_types_h :: proc(arena: ^memory.Arena) -> string {
+	b := strings.builder_make(arena)
+	incs := [3]string{"<stdbool.h>", "<stddef.h>", "<stdint.h>"}
+	c_header_begin(&b, "MODUS_TYPES_H", "modus_types.h - Fundamental C11 contract types for modus", incs[:])
+
+	_ = strings.builder_append_string(&b, "#define MODUS_RELEASE_NUMBER \"")
+	_ = strings.builder_append_string(&b, release.RELEASE_NUMBER)
+	sb_line(&b, "\"")
+	c_emit_u64_define(&b, "MODUS_PAGE_SIZE", u64(op.PAGE_SIZE))
+	c_emit_u32_define(&b, "MODUS_HASH_SIZE", u64(module.HASH_SIZE))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint32_t Modus_Handle;")
+	c_emit_size_assert(&b, "Modus_Handle", size_of(op.Handle))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint32_t Modus_Rights;")
+	c_emit_size_assert(&b, "Modus_Rights", size_of(op.Rights))
+	sb_line(&b, "")
+
+	_ = strings.builder_append_string(&b, "typedef uint8_t Modus_Hash[")
+	_ = strings.builder_append_uint(&b, u64(module.HASH_SIZE))
+	sb_line(&b, "];")
+	c_emit_size_assert(&b, "Modus_Hash", module.HASH_SIZE)
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint8_t Modus_Value_Kind;")
+	c_emit_size_assert(&b, "Modus_Value_Kind", size_of(value_kinds.Value_Kind))
+	for m in value_kinds.Value_Kind {
+		raw := value_kinds.VALUE_KIND_NAMES[m]
+		if len(raw) == 0 do raw = "none"
+		upper, _ := strings.ascii_upper(arena, raw)
+		c_emit_define_u(&b, "MODUS_VALUE_KIND", upper, "Modus_Value_Kind", u64(m), "U")
+	}
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint8_t Modus_Size_Unit;")
+	c_emit_size_assert(&b, "Modus_Size_Unit", size_of(value_kinds.Size_Unit))
+	c_emit_define_u(&b, "MODUS_SIZE_UNIT", "BYTES", "Modus_Size_Unit", u64(value_kinds.Size_Unit.Bytes), "U")
+	c_emit_define_u(&b, "MODUS_SIZE_UNIT", "KIBIBYTES", "Modus_Size_Unit", u64(value_kinds.Size_Unit.Kibibytes), "U")
+	c_emit_define_u(&b, "MODUS_SIZE_UNIT", "MEBIBYTES", "Modus_Size_Unit", u64(value_kinds.Size_Unit.Mebibytes), "U")
+	c_emit_define_u(&b, "MODUS_SIZE_UNIT", "PAGES", "Modus_Size_Unit", u64(value_kinds.Size_Unit.Pages), "U")
+	c_emit_define_u(&b, "MODUS_SIZE_UNIT", "BLOCKS", "Modus_Size_Unit", u64(value_kinds.Size_Unit.Blocks), "U")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint8_t Modus_Duration_Unit;")
+	c_emit_size_assert(&b, "Modus_Duration_Unit", size_of(value_kinds.Duration_Unit))
+	c_emit_define_u(&b, "MODUS_DURATION_UNIT", "NANOSECONDS", "Modus_Duration_Unit", u64(value_kinds.Duration_Unit.Nanoseconds), "U")
+	c_emit_define_u(&b, "MODUS_DURATION_UNIT", "MICROSECONDS", "Modus_Duration_Unit", u64(value_kinds.Duration_Unit.Microseconds), "U")
+	c_emit_define_u(&b, "MODUS_DURATION_UNIT", "MILLISECONDS", "Modus_Duration_Unit", u64(value_kinds.Duration_Unit.Milliseconds), "U")
+	c_emit_define_u(&b, "MODUS_DURATION_UNIT", "SECONDS", "Modus_Duration_Unit", u64(value_kinds.Duration_Unit.Seconds), "U")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint8_t Modus_Field_Kind;")
+	c_emit_size_assert(&b, "Modus_Field_Kind", size_of(value_kinds.Field_Kind))
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "PLAIN", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Plain), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "HEXADECIMAL", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Hexadecimal), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "STATUS", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Status), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "MODULE_NAME", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Module_Name), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "HASH", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Hash), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "FACT_VALUES", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Fact_Values), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "HEXADECIMAL_SIXTEEN_DIGITS", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Hexadecimal_Sixteen_Digits), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "HASH_HEAD", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Hash_Head), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "HUNDREDTHS", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Hundredths), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "NANOSECONDS_AS_MICROSECONDS", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Nanoseconds_As_Microseconds), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "TENTHS", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Tenths), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "HEXADECIMAL_NO_LEADING_ZERO", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Hexadecimal_No_Leading_Zero), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "TIME_OF_DAY", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Time_Of_Day), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "TEXT_VIEW", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Text_View), "U")
+	c_emit_define_u(&b, "MODUS_FIELD_KIND", "LOG_BODY", "Modus_Field_Kind", u64(value_kinds.Field_Kind.Log_Body), "U")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Integer_Unit {")
+	sb_line(&b, "\tModus_Value_Kind kind;")
+	sb_line(&b, "\tuint8_t unit;")
+	sb_line(&b, "} Modus_Integer_Unit;")
+	c_emit_size_assert(&b, "Modus_Integer_Unit", size_of(value_kinds.Integer_Unit))
+	c_emit_offset_assert(&b, "Modus_Integer_Unit", "kind", offset_of(value_kinds.Integer_Unit, kind))
+	c_emit_offset_assert(&b, "Modus_Integer_Unit", "unit", offset_of(value_kinds.Integer_Unit, unit))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Value_Run {")
+	sb_line(&b, "\tuint8_t start;")
+	sb_line(&b, "\tuint8_t length;")
+	sb_line(&b, "\tuint8_t kind;")
+	sb_line(&b, "} Modus_Value_Run;")
+	c_emit_size_assert(&b, "Modus_Value_Run", size_of(value_kinds.Value_Run))
+	c_emit_offset_assert(&b, "Modus_Value_Run", "start", offset_of(value_kinds.Value_Run, start))
+	c_emit_offset_assert(&b, "Modus_Value_Run", "length", offset_of(value_kinds.Value_Run, length))
+	c_emit_offset_assert(&b, "Modus_Value_Run", "kind", offset_of(value_kinds.Value_Run, kind))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Value_Run_In_Call {")
+	sb_line(&b, "\tuint16_t start;")
+	sb_line(&b, "\tuint16_t length;")
+	sb_line(&b, "\tuint8_t kind;")
+	sb_line(&b, "\tuint8_t reserved;")
+	sb_line(&b, "} Modus_Value_Run_In_Call;")
+	c_emit_size_assert(&b, "Modus_Value_Run_In_Call", size_of(value_kinds.Value_Run_In_Call))
+	c_emit_offset_assert(&b, "Modus_Value_Run_In_Call", "start", offset_of(value_kinds.Value_Run_In_Call, start))
+	c_emit_offset_assert(&b, "Modus_Value_Run_In_Call", "length", offset_of(value_kinds.Value_Run_In_Call, length))
+	c_emit_offset_assert(&b, "Modus_Value_Run_In_Call", "kind", offset_of(value_kinds.Value_Run_In_Call, kind))
+	c_emit_offset_assert(&b, "Modus_Value_Run_In_Call", "reserved", offset_of(value_kinds.Value_Run_In_Call, reserved))
+	sb_line(&b, "")
+
+	c_header_end(&b, "MODUS_TYPES_H")
+	return strings.builder_to_string(&b)
+}
+
+@(private = "file")
+c_render_modus_call_outcome_h :: proc(arena: ^memory.Arena) -> string {
+	b := strings.builder_make(arena)
+	incs := [1]string{"\"modus_types.h\""}
+	c_header_begin(&b, "MODUS_CALL_OUTCOME_H", "modus_call_outcome.h - The call outcome of an export that can fail", incs[:])
+
+	sb_line(&b, "typedef uint64_t Modus_Call_Outcome;")
+	c_emit_size_assert(&b, "Modus_Call_Outcome", size_of(call_outcome.Call_Outcome))
+	for m in call_outcome.Call_Outcome {
+		upper, _ := strings.ascii_upper(arena, call_outcome.CALL_OUTCOME_NAMES[m])
+		c_emit_define_u(&b, "MODUS_CALL_OUTCOME", upper, "Modus_Call_Outcome", u64(m), "ULL")
+	}
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint8_t Modus_Effect_Group;")
+	c_emit_size_assert(&b, "Modus_Effect_Group", size_of(call_outcome.Effect_Group))
+	for g in call_outcome.Effect_Group {
+		upper, _ := strings.ascii_upper(arena, call_outcome.EFFECT_GROUP_NAMES[g])
+		c_emit_define_u(&b, "MODUS_EFFECT_GROUP", upper, "Modus_Effect_Group", u64(g), "U")
+	}
+	sb_line(&b, "")
+
+	sb_line(&b, "static inline Modus_Effect_Group modus_effect_group_of(Modus_Call_Outcome outcome) {")
+	sb_line(&b, "\tswitch (outcome) {")
+	for m in call_outcome.Call_Outcome {
+		oname, _ := strings.ascii_upper(arena, call_outcome.CALL_OUTCOME_NAMES[m])
+		gname, _ := strings.ascii_upper(arena, call_outcome.EFFECT_GROUP_NAMES[call_outcome.EFFECT_GROUP_OF[m]])
+		_ = strings.builder_append_string(&b, "\tcase MODUS_CALL_OUTCOME_")
+		_ = strings.builder_append_string(&b, oname)
+		_ = strings.builder_append_string(&b, ": return MODUS_EFFECT_GROUP_")
+		_ = strings.builder_append_string(&b, gname)
+		sb_line(&b, ";")
+	}
+	sb_line(&b, "\tdefault: return MODUS_EFFECT_GROUP_CHANGE_IN_DOUBT;")
+	sb_line(&b, "\t}")
+	sb_line(&b, "}")
+	sb_line(&b, "")
+
+	sb_line(&b, "#if defined(__GNUC__) || defined(__clang__)")
+	sb_line(&b, "#define MODUS_MUST_READ __attribute__((warn_unused_result))")
+	sb_line(&b, "#else")
+	sb_line(&b, "#define MODUS_MUST_READ")
+	sb_line(&b, "#endif")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Answer {")
+	sb_line(&b, "\tModus_Call_Outcome outcome;")
+	sb_line(&b, "\tint64_t value;")
+	sb_line(&b, "} Modus_Answer;")
+	c_emit_size_assert(&b, "Modus_Answer", size_of(C_Answer))
+	c_emit_offset_assert(&b, "Modus_Answer", "outcome", offset_of(C_Answer, outcome))
+	c_emit_offset_assert(&b, "Modus_Answer", "value", offset_of(C_Answer, value))
+	sb_line(&b, "")
+
+	c_header_end(&b, "MODUS_CALL_OUTCOME_H")
+	return strings.builder_to_string(&b)
+}
+
+@(private = "file")
+c_render_modus_errors_h :: proc(arena: ^memory.Arena) -> string {
+	b := strings.builder_make(arena)
+	incs := [1]string{"\"modus_types.h\""}
+	c_header_begin(&b, "MODUS_ERRORS_H", "modus_errors.h - Structured error record contract for modus", incs[:])
+
+	sb_line(&b, "typedef int64_t Modus_Error_Kind;")
+	c_emit_size_assert(&b, "Modus_Error_Kind", size_of(errors.Kind))
+	for m in errors.Kind {
+		upper, _ := strings.ascii_upper(arena, errors.KIND_NAMES[m])
+		c_emit_define_i(&b, "MODUS_ERROR_KIND", upper, "Modus_Error_Kind", i64(m), "LL")
+	}
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef int64_t Modus_Error_Unit;")
+	c_emit_size_assert(&b, "Modus_Error_Unit", size_of(errors.Unit))
+	for m in errors.Unit {
+		upper, _ := strings.ascii_upper(arena, errors.UNIT_MEMBER_NAMES[m])
+		c_emit_define_i(&b, "MODUS_ERROR_UNIT", upper, "Modus_Error_Unit", i64(m), "LL")
+	}
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef int64_t Modus_Error_End;")
+	c_emit_size_assert(&b, "Modus_Error_End", size_of(errors.End))
+	c_emit_define_i(&b, "MODUS_ERROR_END", "UNKNOWN", "Modus_Error_End", i64(errors.End.Unknown), "LL")
+	c_emit_define_i(&b, "MODUS_ERROR_END", "CLOSED", "Modus_Error_End", i64(errors.End.Closed), "LL")
+	c_emit_define_i(&b, "MODUS_ERROR_END", "REVOKED", "Modus_Error_End", i64(errors.End.Revoked), "LL")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef int64_t Modus_Error_Unanswered;")
+	c_emit_size_assert(&b, "Modus_Error_Unanswered", size_of(errors.Unanswered))
+	c_emit_define_i(&b, "MODUS_ERROR_UNANSWERED", "NOT_SAID", "Modus_Error_Unanswered", i64(errors.Unanswered.Not_Said), "LL")
+	c_emit_define_i(&b, "MODUS_ERROR_UNANSWERED", "HARDWARE_ADDRESS", "Modus_Error_Unanswered", i64(errors.Unanswered.Hardware_Address), "LL")
+	c_emit_define_i(&b, "MODUS_ERROR_UNANSWERED", "ECHO", "Modus_Error_Unanswered", i64(errors.Unanswered.Echo), "LL")
+	c_emit_define_i(&b, "MODUS_ERROR_UNANSWERED", "DEVICE", "Modus_Error_Unanswered", i64(errors.Unanswered.Device), "LL")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Error_Record {")
+	sb_line(&b, "\tint64_t kind;")
+	sb_line(&b, "\tint64_t unit;")
+	sb_line(&b, "\tint64_t operation;")
+	sb_line(&b, "\tint64_t argument;")
+	sb_line(&b, "\tint64_t value;")
+	sb_line(&b, "\tint64_t limit;")
+	sb_line(&b, "\tint64_t found;")
+	sb_line(&b, "} Modus_Error_Record;")
+	c_emit_size_assert(&b, "Modus_Error_Record", size_of(errors.Error_Record))
+	c_emit_offset_assert(&b, "Modus_Error_Record", "kind", offset_of(errors.Error_Record, kind))
+	c_emit_offset_assert(&b, "Modus_Error_Record", "unit", offset_of(errors.Error_Record, unit))
+	c_emit_offset_assert(&b, "Modus_Error_Record", "operation", offset_of(errors.Error_Record, operation))
+	c_emit_offset_assert(&b, "Modus_Error_Record", "argument", offset_of(errors.Error_Record, argument))
+	c_emit_offset_assert(&b, "Modus_Error_Record", "value", offset_of(errors.Error_Record, value))
+	c_emit_offset_assert(&b, "Modus_Error_Record", "limit", offset_of(errors.Error_Record, limit))
+	c_emit_offset_assert(&b, "Modus_Error_Record", "found", offset_of(errors.Error_Record, found))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Error_Record_Fact_Fields {")
+	sb_line(&b, "\tuint64_t kind;")
+	sb_line(&b, "\tuint64_t unit;")
+	sb_line(&b, "\tint64_t operation;")
+	sb_line(&b, "\tint64_t argument;")
+	sb_line(&b, "\tint64_t value;")
+	sb_line(&b, "\tint64_t limit;")
+	sb_line(&b, "\tint64_t found;")
+	sb_line(&b, "} Modus_Error_Record_Fact_Fields;")
+	c_emit_size_assert(&b, "Modus_Error_Record_Fact_Fields", size_of(errors.Error_Record_Fact_Fields))
+	c_emit_offset_assert(&b, "Modus_Error_Record_Fact_Fields", "kind", offset_of(errors.Error_Record_Fact_Fields, kind))
+	c_emit_offset_assert(&b, "Modus_Error_Record_Fact_Fields", "unit", offset_of(errors.Error_Record_Fact_Fields, unit))
+	c_emit_offset_assert(&b, "Modus_Error_Record_Fact_Fields", "operation", offset_of(errors.Error_Record_Fact_Fields, operation))
+	c_emit_offset_assert(&b, "Modus_Error_Record_Fact_Fields", "argument", offset_of(errors.Error_Record_Fact_Fields, argument))
+	c_emit_offset_assert(&b, "Modus_Error_Record_Fact_Fields", "value", offset_of(errors.Error_Record_Fact_Fields, value))
+	c_emit_offset_assert(&b, "Modus_Error_Record_Fact_Fields", "limit", offset_of(errors.Error_Record_Fact_Fields, limit))
+	c_emit_offset_assert(&b, "Modus_Error_Record_Fact_Fields", "found", offset_of(errors.Error_Record_Fact_Fields, found))
+	sb_line(&b, "")
+
+	c_header_end(&b, "MODUS_ERRORS_H")
+	return strings.builder_to_string(&b)
+}
+
+@(private = "file")
+c_render_modus_module_h :: proc(arena: ^memory.Arena) -> string {
+	b := strings.builder_make(arena)
+	incs := [1]string{"\"modus_types.h\""}
+	c_header_begin(&b, "MODUS_MODULE_H", "modus_module.h - Module binary format contract for modus", incs[:])
+
+	mfh := module.file_format_header()
+	magic_u64 := transmute(u64)mfh.magic
+	c_emit_hex64_define(&b, "MODUS_MODULE_MAGIC", magic_u64)
+	c_emit_u32_define(&b, "MODUS_MODULE_VERSION", u64(mfh.version))
+	c_emit_u64_define(&b, "MODUS_MODULE_PAGE_SIZE", u64(module.PAGE_SIZE))
+	c_emit_u32_define(&b, "MODUS_MODULE_HASH_SIZE", u64(module.HASH_SIZE))
+	c_emit_hex64_define(&b, "MODUS_MODULE_UNDERSTOOD_FEATURES", module.UNDERSTOOD_FEATURES)
+	c_emit_u32_define(&b, "MODUS_MODULE_TABLE_COUNT", u64(module.TABLE_COUNT))
+	c_emit_u32_define(&b, "MODUS_MODULE_PARAMETER_CAPACITY", u64(module.PARAMETER_CAPACITY))
+	c_emit_u32_define(&b, "MODUS_MODULE_CALL_WORD_CAPACITY", u64(module.CALL_WORD_CAPACITY))
+	c_emit_u32_define(&b, "MODUS_MODULE_RECORD_SIZE_LIMIT", u64(module.RECORD_SIZE_LIMIT))
+	c_emit_u32_define(&b, "MODUS_MODULE_HANDLE_CAPACITY", u64(module.HANDLE_CAPACITY))
+	c_emit_u32_define(&b, "MODUS_MODULE_REBASE_WORD_SIZE", u64(module.REBASE_WORD_SIZE))
+	c_emit_u32_define(&b, "MODUS_MODULE_REBASE_BITMAP_LOCATIONS", u64(module.REBASE_BITMAP_LOCATIONS))
+	c_emit_u32_define(&b, "MODUS_MODULE_FACT_TEMPLATE_BYTES_MOST", u64(module.FACT_TEMPLATE_BYTES_MOST))
+	c_emit_u32_define(&b, "MODUS_MODULE_ENUM_MEMBER_CAPACITY", u64(module.ENUM_MEMBER_CAPACITY))
+	c_emit_u32_define(&b, "MODUS_MODULE_ENUM_MEMBER_NAME_CAPACITY", u64(module.ENUM_MEMBER_NAME_CAPACITY))
+	c_emit_u32_define(&b, "MODUS_MODULE_MEMBER_TEXT_CAPACITY", u64(module.MEMBER_TEXT_CAPACITY))
+	c_emit_u32_define(&b, "MODUS_MODULE_RECORD_STREAM_INDEX_MOST", u64(module.RECORD_STREAM_INDEX_MOST))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint32_t Modus_Module_Machine;")
+	c_emit_size_assert(&b, "Modus_Module_Machine", size_of(module.Machine))
+	c_emit_define_u(&b, "MODUS_MODULE_MACHINE", "NONE", "Modus_Module_Machine", u64(module.Machine.None), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_MACHINE", "X86_64", "Modus_Module_Machine", u64(module.Machine.X86_64), "U")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint32_t Modus_Module_Table_Kind;")
+	c_emit_size_assert(&b, "Modus_Module_Table_Kind", size_of(module.Table_Kind))
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "NONE", "Modus_Module_Table_Kind", u64(module.Table_Kind.None), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "SEGMENTS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Segments), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "IMPORTS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Imports), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "IMPORT_SLOTS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Import_Slots), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "EXPORTS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Exports), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "REBASES", "Modus_Module_Table_Kind", u64(module.Table_Kind.Rebases), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "FUNCTIONS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Functions), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "STRINGS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Strings), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "DOCUMENTATION", "Modus_Module_Table_Kind", u64(module.Table_Kind.Documentation), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "RECORDS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Records), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "FIELDS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Fields), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "FLOOR", "Modus_Module_Table_Kind", u64(module.Table_Kind.Floor), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "FACTS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Facts), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "OWN_HASH", "Modus_Module_Table_Kind", u64(module.Table_Kind.Own_Hash), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "RECORD_OUTPUTS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Record_Outputs), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "RECORD_INPUTS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Record_Inputs), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "ENUMS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Enums), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "MEMBERS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Members), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "MEMBER_TEXTS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Member_Texts), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TABLE_KIND", "PARAMETER_SETTINGS", "Modus_Module_Table_Kind", u64(module.Table_Kind.Parameter_Settings), "U")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint32_t Modus_Module_Segment_Flag;")
+	c_emit_size_assert(&b, "Modus_Module_Segment_Flag", size_of(module.Segment_Flag))
+	c_emit_define_u(&b, "MODUS_MODULE_SEGMENT_FLAG", "READ", "Modus_Module_Segment_Flag", u64(module.Segment_Flag.Read), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_SEGMENT_FLAG", "WRITE", "Modus_Module_Segment_Flag", u64(module.Segment_Flag.Write), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_SEGMENT_FLAG", "EXECUTE", "Modus_Module_Segment_Flag", u64(module.Segment_Flag.Execute), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_SEGMENT_FLAG", "READ_ONLY_AFTER_LOAD", "Modus_Module_Segment_Flag", u64(module.Segment_Flag.Read_Only_After_Load), "U")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint8_t Modus_Module_Type;")
+	c_emit_size_assert(&b, "Modus_Module_Type", size_of(module.Type))
+	c_emit_define_u(&b, "MODUS_MODULE_TYPE", "NONE", "Modus_Module_Type", u64(module.Type.None), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TYPE", "INTEGER", "Modus_Module_Type", u64(module.Type.Integer), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TYPE", "TEXT", "Modus_Module_Type", u64(module.Type.Text), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TYPE", "RECORD", "Modus_Module_Type", u64(module.Type.Record), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TYPE", "HANDLE", "Modus_Module_Type", u64(module.Type.Handle), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TYPE", "TABLE", "Modus_Module_Type", u64(module.Type.Table), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TYPE", "BYTES", "Modus_Module_Type", u64(module.Type.Bytes), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TYPE", "ENUM", "Modus_Module_Type", u64(module.Type.Enum), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_TYPE", "ENUM_SET", "Modus_Module_Type", u64(module.Type.Enum_Set), "U")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint8_t Modus_Module_Direction;")
+	c_emit_size_assert(&b, "Modus_Module_Direction", size_of(module.Direction))
+	c_emit_define_u(&b, "MODUS_MODULE_DIRECTION", "READ", "Modus_Module_Direction", u64(module.Direction.Read), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_DIRECTION", "CHANGE", "Modus_Module_Direction", u64(module.Direction.Change), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_DIRECTION", "APPEND", "Modus_Module_Direction", u64(module.Direction.Append), "U")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint8_t Modus_Module_Record_Output_Pairing;")
+	c_emit_size_assert(&b, "Modus_Module_Record_Output_Pairing", size_of(module.Record_Output_Pairing))
+	c_emit_define_u(&b, "MODUS_MODULE_RECORD_OUTPUT_PAIRING", "UNPAIRED", "Modus_Module_Record_Output_Pairing", u64(module.Record_Output_Pairing.Unpaired), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_RECORD_OUTPUT_PAIRING", "PAIRED", "Modus_Module_Record_Output_Pairing", u64(module.Record_Output_Pairing.Paired), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_RECORD_OUTPUT_PAIRING", "BY_PRINCIPAL", "Modus_Module_Record_Output_Pairing", u64(module.Record_Output_Pairing.By_Principal), "U")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint8_t Modus_Module_Wiring_Count;")
+	c_emit_size_assert(&b, "Modus_Module_Wiring_Count", size_of(module.Wiring_Count))
+	c_emit_define_u(&b, "MODUS_MODULE_WIRING_COUNT", "ONE", "Modus_Module_Wiring_Count", u64(module.Wiring_Count.One), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_WIRING_COUNT", "MANY", "Modus_Module_Wiring_Count", u64(module.Wiring_Count.Many), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_WIRING_COUNT", "MANY_TYPES", "Modus_Module_Wiring_Count", u64(module.Wiring_Count.Many_Types), "U")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint8_t Modus_Module_Category;")
+	c_emit_size_assert(&b, "Modus_Module_Category", size_of(module.Module_Category))
+	c_emit_define_u(&b, "MODUS_MODULE_CATEGORY", "NONE", "Modus_Module_Category", u64(module.Module_Category.None), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_CATEGORY", "APPLICATION", "Modus_Module_Category", u64(module.Module_Category.Application), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_CATEGORY", "SYSTEM_TOOL", "Modus_Module_Category", u64(module.Module_Category.System_Tool), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_CATEGORY", "DEVELOPER_TOOL", "Modus_Module_Category", u64(module.Module_Category.Developer_Tool), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_CATEGORY", "SERVICE", "Modus_Module_Category", u64(module.Module_Category.Service), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_CATEGORY", "LIBRARY", "Modus_Module_Category", u64(module.Module_Category.Library), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_CATEGORY", "DEMONSTRATION", "Modus_Module_Category", u64(module.Module_Category.Demonstration), "U")
+	c_emit_define_u(&b, "MODUS_MODULE_CATEGORY", "TEST", "Modus_Module_Category", u64(module.Module_Category.Test), "U")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint8_t Modus_Subject;")
+	c_emit_size_assert(&b, "Modus_Subject", size_of(module.Subject))
+	c_emit_define_u(&b, "MODUS_SUBJECT", "GRAPHICS", "Modus_Subject", u64(module.Subject.Graphics), "U")
+	c_emit_define_u(&b, "MODUS_SUBJECT", "TEXT", "Modus_Subject", u64(module.Subject.Text), "U")
+	c_emit_define_u(&b, "MODUS_SUBJECT", "NETWORK", "Modus_Subject", u64(module.Subject.Network), "U")
+	c_emit_define_u(&b, "MODUS_SUBJECT", "STORAGE", "Modus_Subject", u64(module.Subject.Storage), "U")
+	c_emit_define_u(&b, "MODUS_SUBJECT", "SECURITY", "Modus_Subject", u64(module.Subject.Security), "U")
+	c_emit_define_u(&b, "MODUS_SUBJECT", "PROCESSES", "Modus_Subject", u64(module.Subject.Processes), "U")
+	c_emit_define_u(&b, "MODUS_SUBJECT", "MEMORY", "Modus_Subject", u64(module.Subject.Memory), "U")
+	c_emit_define_u(&b, "MODUS_SUBJECT", "TIME", "Modus_Subject", u64(module.Subject.Time), "U")
+	c_emit_define_u(&b, "MODUS_SUBJECT", "SOUND", "Modus_Subject", u64(module.Subject.Sound), "U")
+	c_emit_define_u(&b, "MODUS_SUBJECT", "INPUT", "Modus_Subject", u64(module.Subject.Input), "U")
+	c_emit_define_u(&b, "MODUS_SUBJECT", "FAULTS", "Modus_Subject", u64(module.Subject.Faults), "U")
+	c_emit_define_u(&b, "MODUS_SUBJECT", "KERNEL", "Modus_Subject", u64(module.Subject.Kernel), "U")
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint32_t Modus_Module_Segment_Flags;")
+	c_emit_size_assert(&b, "Modus_Module_Segment_Flags", size_of(module.Segment_Flags))
+	sb_line(&b, "typedef uint16_t Modus_Subjects;")
+	c_emit_size_assert(&b, "Modus_Subjects", size_of(module.Subjects))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Format_Header {")
+	sb_line(&b, "\tuint8_t magic[8];")
+	sb_line(&b, "\tuint32_t version;")
+	sb_line(&b, "} Modus_Format_Header;")
+	c_emit_size_assert(&b, "Modus_Format_Header", size_of(format_header.Header))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Module_Header {")
+	sb_line(&b, "\tModus_Format_Header format;")
+	sb_line(&b, "\tuint32_t header_size;")
+	sb_line(&b, "\tuint64_t must_understand;")
+	sb_line(&b, "\tModus_Module_Machine machine;")
+	sb_line(&b, "\tuint32_t table_count;")
+	sb_line(&b, "\tuint64_t memory_size;")
+	sb_line(&b, "\tuint32_t entry_export;")
+	sb_line(&b, "\tModus_Module_Category category;")
+	sb_line(&b, "\tuint8_t processes;")
+	sb_line(&b, "\tModus_Subjects subjects;")
+	sb_line(&b, "} Modus_Module_Header;")
+	c_emit_size_assert(&b, "Modus_Module_Header", size_of(module.Header))
+	c_emit_offset_assert(&b, "Modus_Module_Header", "format", offset_of(module.Header, format))
+	c_emit_offset_assert(&b, "Modus_Module_Header", "header_size", offset_of(module.Header, header_size))
+	c_emit_offset_assert(&b, "Modus_Module_Header", "must_understand", offset_of(module.Header, must_understand))
+	c_emit_offset_assert(&b, "Modus_Module_Header", "machine", offset_of(module.Header, machine))
+	c_emit_offset_assert(&b, "Modus_Module_Header", "table_count", offset_of(module.Header, table_count))
+	c_emit_offset_assert(&b, "Modus_Module_Header", "memory_size", offset_of(module.Header, memory_size))
+	c_emit_offset_assert(&b, "Modus_Module_Header", "entry_export", offset_of(module.Header, entry_export))
+	c_emit_offset_assert(&b, "Modus_Module_Header", "category", offset_of(module.Header, category))
+	c_emit_offset_assert(&b, "Modus_Module_Header", "processes", offset_of(module.Header, processes))
+	c_emit_offset_assert(&b, "Modus_Module_Header", "subjects", offset_of(module.Header, subjects))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Module_Table_Entry {")
+	sb_line(&b, "\tuint64_t offset;")
+	sb_line(&b, "\tuint32_t count;")
+	sb_line(&b, "\tuint32_t record_size;")
+	sb_line(&b, "} Modus_Module_Table_Entry;")
+	c_emit_size_assert(&b, "Modus_Module_Table_Entry", size_of(module.Table_Entry))
+	c_emit_offset_assert(&b, "Modus_Module_Table_Entry", "offset", offset_of(module.Table_Entry, offset))
+	c_emit_offset_assert(&b, "Modus_Module_Table_Entry", "count", offset_of(module.Table_Entry, count))
+	c_emit_offset_assert(&b, "Modus_Module_Table_Entry", "record_size", offset_of(module.Table_Entry, record_size))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Module_Segment {")
+	sb_line(&b, "\tuint64_t file_offset;")
+	sb_line(&b, "\tuint64_t file_size;")
+	sb_line(&b, "\tuint64_t memory_offset;")
+	sb_line(&b, "\tuint64_t memory_size;")
+	sb_line(&b, "\tModus_Module_Segment_Flags flags;")
+	sb_line(&b, "\tuint32_t reserved;")
+	sb_line(&b, "} Modus_Module_Segment;")
+	c_emit_size_assert(&b, "Modus_Module_Segment", size_of(module.Segment))
+	c_emit_offset_assert(&b, "Modus_Module_Segment", "file_offset", offset_of(module.Segment, file_offset))
+	c_emit_offset_assert(&b, "Modus_Module_Segment", "file_size", offset_of(module.Segment, file_size))
+	c_emit_offset_assert(&b, "Modus_Module_Segment", "memory_offset", offset_of(module.Segment, memory_offset))
+	c_emit_offset_assert(&b, "Modus_Module_Segment", "memory_size", offset_of(module.Segment, memory_size))
+	c_emit_offset_assert(&b, "Modus_Module_Segment", "flags", offset_of(module.Segment, flags))
+	c_emit_offset_assert(&b, "Modus_Module_Segment", "reserved", offset_of(module.Segment, reserved))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Module_Import {")
+	_ = strings.builder_append_string(&b, "\tuint8_t hash[")
+	_ = strings.builder_append_uint(&b, u64(module.HASH_SIZE))
+	sb_line(&b, "];")
+	sb_line(&b, "} Modus_Module_Import;")
+	c_emit_size_assert(&b, "Modus_Module_Import", size_of(module.Import))
+	c_emit_offset_assert(&b, "Modus_Module_Import", "hash", offset_of(module.Import, hash))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Module_Import_Slot {")
+	sb_line(&b, "\tuint64_t memory_offset;")
+	sb_line(&b, "\tuint32_t import_index;")
+	sb_line(&b, "\tuint32_t export_index;")
+	sb_line(&b, "} Modus_Module_Import_Slot;")
+	c_emit_size_assert(&b, "Modus_Module_Import_Slot", size_of(module.Import_Slot))
+	c_emit_offset_assert(&b, "Modus_Module_Import_Slot", "memory_offset", offset_of(module.Import_Slot, memory_offset))
+	c_emit_offset_assert(&b, "Modus_Module_Import_Slot", "import_index", offset_of(module.Import_Slot, import_index))
+	c_emit_offset_assert(&b, "Modus_Module_Import_Slot", "export_index", offset_of(module.Import_Slot, export_index))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Module_Export {")
+	sb_line(&b, "\tuint64_t code_offset;")
+	sb_line(&b, "\tuint32_t function;")
+	sb_line(&b, "\tuint32_t reserved;")
+	sb_line(&b, "} Modus_Module_Export;")
+	c_emit_size_assert(&b, "Modus_Module_Export", size_of(module.Export))
+	c_emit_offset_assert(&b, "Modus_Module_Export", "code_offset", offset_of(module.Export, code_offset))
+	c_emit_offset_assert(&b, "Modus_Module_Export", "function", offset_of(module.Export, function))
+	c_emit_offset_assert(&b, "Modus_Module_Export", "reserved", offset_of(module.Export, reserved))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Module_Table_Place {")
+	sb_line(&b, "\tuint64_t address;")
+	sb_line(&b, "\tuint64_t count;")
+	sb_line(&b, "\tuint64_t capacity;")
+	sb_line(&b, "} Modus_Module_Table_Place;")
+	c_emit_size_assert(&b, "Modus_Module_Table_Place", size_of(module.Table_Place))
+	c_emit_offset_assert(&b, "Modus_Module_Table_Place", "address", offset_of(module.Table_Place, address))
+	c_emit_offset_assert(&b, "Modus_Module_Table_Place", "count", offset_of(module.Table_Place, count))
+	c_emit_offset_assert(&b, "Modus_Module_Table_Place", "capacity", offset_of(module.Table_Place, capacity))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef struct Modus_Module_Function {")
+	sb_line(&b, "\tuint32_t name_offset;")
+	sb_line(&b, "\tuint32_t name_count;")
+	sb_line(&b, "\tuint32_t about_offset;")
+	sb_line(&b, "\tuint32_t about_count;")
+	_ = strings.builder_append_string(&b, "\tuint32_t parameter_names[")
+	_ = strings.builder_append_uint(&b, u64(module.PARAMETER_CAPACITY))
+	sb_line(&b, "];")
+	sb_line(&b, "\tuint8_t parameter_count;")
+	sb_line(&b, "\tuint8_t result;")
+	_ = strings.builder_append_string(&b, "\tuint8_t parameters[")
+	_ = strings.builder_append_uint(&b, u64(module.PARAMETER_CAPACITY))
+	sb_line(&b, "];")
+	_ = strings.builder_append_string(&b, "\tuint8_t parameter_name_counts[")
+	_ = strings.builder_append_uint(&b, u64(module.PARAMETER_CAPACITY))
+	sb_line(&b, "];")
+	_ = strings.builder_append_string(&b, "\tModus_Module_Direction parameter_directions[")
+	_ = strings.builder_append_uint(&b, u64(module.PARAMETER_CAPACITY))
+	sb_line(&b, "];")
+	_ = strings.builder_append_string(&b, "\tuint8_t parameter_needs[")
+	_ = strings.builder_append_uint(&b, u64(module.PARAMETER_CAPACITY))
+	sb_line(&b, "];")
+	sb_line(&b, "\tuint16_t reserved;")
+	sb_line(&b, "\tuint32_t text_offset;")
+	sb_line(&b, "\tuint32_t text_count;")
+	_ = strings.builder_append_string(&b, "\tuint32_t parameter_details[")
+	_ = strings.builder_append_uint(&b, u64(module.PARAMETER_CAPACITY))
+	sb_line(&b, "];")
+	sb_line(&b, "\tuint32_t result_detail;")
+	sb_line(&b, "\tuint32_t error_record;")
+	sb_line(&b, "} Modus_Module_Function;")
+	c_emit_size_assert(&b, "Modus_Module_Function", size_of(module.Function))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "name_offset", offset_of(module.Function, name_offset))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "name_count", offset_of(module.Function, name_count))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "about_offset", offset_of(module.Function, about_offset))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "about_count", offset_of(module.Function, about_count))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "parameter_names", offset_of(module.Function, parameter_names))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "parameter_count", offset_of(module.Function, parameter_count))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "result", offset_of(module.Function, result))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "parameters", offset_of(module.Function, parameters))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "parameter_name_counts", offset_of(module.Function, parameter_name_counts))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "parameter_directions", offset_of(module.Function, parameter_directions))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "parameter_needs", offset_of(module.Function, parameter_needs))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "reserved", offset_of(module.Function, reserved))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "text_offset", offset_of(module.Function, text_offset))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "text_count", offset_of(module.Function, text_count))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "parameter_details", offset_of(module.Function, parameter_details))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "result_detail", offset_of(module.Function, result_detail))
+	c_emit_offset_assert(&b, "Modus_Module_Function", "error_record", offset_of(module.Function, error_record))
+	sb_line(&b, "")
+
+	sb_line(&b, "typedef uint64_t Modus_Module_Presence;")
+	_ = strings.builder_append_string(&b, "#define MODUS_MODULE_PRESENCE_ABSENT ")
+	_ = strings.builder_append_uint(&b, u64(module.Presence.Absent))
+	sb_line(&b, "ull")
+	_ = strings.builder_append_string(&b, "#define MODUS_MODULE_PRESENCE_GIVEN ")
+	_ = strings.builder_append_uint(&b, u64(module.Presence.Given))
+	sb_line(&b, "ull")
+	sb_line(&b, "")
+
+	c_header_end(&b, "MODUS_MODULE_H")
+	return strings.builder_to_string(&b)
+}
+
+@(private = "file")
+generate_contract_headers :: proc(arena: ^memory.Arena, output_dir: string) -> string {
+	if !os.make_directory_all(output_dir) {
+		return "cannot create contract headers directory"
+	}
+	Header_File :: struct {
+		name: string,
+		body: string,
+	}
+	files := [4]Header_File{
+		{"modus_types.h", c_render_modus_types_h(arena)},
+		{"modus_call_outcome.h", c_render_modus_call_outcome_h(arena)},
+		{"modus_errors.h", c_render_modus_errors_h(arena)},
+		{"modus_module.h", c_render_modus_module_h(arena)},
+	}
+	for f in files {
+		parts := [3]string{output_dir, "/", f.name}
+		dest := string_concat(arena, parts[:])
+		if !os.write_entire_file(dest, transmute([]u8)f.body) {
+			return "cannot write contract header"
+		}
+	}
+	return ""
+}
+
+// ============================================================================
+// Pure-Formula C Module Builder (clang -> .d check -> ld.lld -r ->
+// llvm-nm -u -> llvm-objdump -d -> ld.lld -shared -> ELF64 -> Modus v9)
+// ============================================================================
+
+@(private = "file")
+C_Header_Folders :: struct {
+	c_programs_dir:   string,
+	glue:             string,
+	contract_headers: string,
+	manifest_text:    string,
+	problem:          string,
+}
+
+@(private = "file")
+header_folders_once: sync.Once
+@(private = "file")
+header_folders_shared: C_Header_Folders
+@(private = "file")
+header_folders_backing: []u8
+
+@(private = "file")
+c_header_folders :: proc() -> C_Header_Folders {
+	if sync.once_begin(&header_folders_once) {
+		defer sync.once_complete(&header_folders_once)
+		arena, backing, alloc_ok := make_test_arena(4 * 1024 * 1024)
+		if !alloc_ok {
+			header_folders_shared.problem = "cannot allocate arena for header folders"
+			return header_folders_shared
+		}
+		header_folders_backing = backing
+
+		cwd, cwd_ok := os.current_working_directory(&arena)
+		if !cwd_ok || len(cwd) == 0 {
+			header_folders_shared.problem = "cannot read current working directory"
+			return header_folders_shared
+		}
+		c_dir_parts := [2]string{trim_right_slash(cwd), "/src/outside/c_programs"}
+		header_folders_shared.c_programs_dir = string_concat(&arena, c_dir_parts[:])
+
+		manifest_parts := [2]string{header_folders_shared.c_programs_dir, "/c_programs.manifest"}
+		manifest_bytes, m_ok := os.read_entire_file(&arena, string_concat(&arena, manifest_parts[:]))
+		if !m_ok {
+			header_folders_shared.problem = "cannot read src/outside/c_programs/c_programs.manifest"
+			return header_folders_shared
+		}
+		header_folders_shared.manifest_text = string(manifest_bytes)
+
+		lexpkgs, found := os.environment_get(&arena, LEXPKGS_SOURCE_VARIABLE)
+		lexpkgs = trim_right_slash(lexpkgs)
+		if !found || len(lexpkgs) == 0 {
+			header_folders_shared.problem = "LEXPKGS_SOURCE is not set: run the test inside nix develop"
+			return header_folders_shared
+		}
+		glue_parts := [2]string{lexpkgs, "/glue"}
+		header_folders_shared.glue = string_concat(&arena, glue_parts[:])
+
+		pid := linux.process_identifier()
+		hb := strings.builder_make(&arena)
+		_ = strings.builder_append_string(&hb, "/tmp/c_programs_contract_headers_")
+		_ = strings.builder_append_int(&hb, pid)
+		header_folders_shared.contract_headers = strings.builder_to_string(&hb)
+
+		header_folders_shared.problem = generate_contract_headers(&arena, header_folders_shared.contract_headers)
+	}
+	return header_folders_shared
+}
+
+@(private = "file")
+manifest_text_shared :: proc() -> string {
+	return c_header_folders().manifest_text
+}
+
+@(private = "file")
+parse_manifest_export_names :: proc(arena: ^memory.Arena, manifest_text: string) -> []string {
+	names := collections.array_make(arena, string)
+	lines, ok := strings.split_byte(arena, manifest_text, '\n')
+	if !ok do return nil
+	for raw_line in lines {
+		line := strings.trim_space(raw_line)
+		if strings.has_prefix(line, "export ") {
+			name := strings.trim_space(line[len("export "):])
+			if len(name) > 0 {
+				_ = collections.array_append(&names, name)
+			}
+		}
+	}
+	return collections.array_slice(&names)
+}
+
+@(private = "file")
+ELF_PT_LOAD        :: u32(1)
+@(private = "file")
+ELF_PT_INTERP      :: u32(3)
+@(private = "file")
+ELF_PT_TLS         :: u32(7)
+@(private = "file")
+ELF_PT_GNU_RELRO   :: u32(0x6474E552)
+@(private = "file")
+ELF_PF_X           :: u32(1)
+@(private = "file")
+ELF_PF_W           :: u32(2)
+@(private = "file")
+ELF_PF_R           :: u32(4)
+@(private = "file")
+ELF_SHT_PROGBITS   :: u32(1)
+@(private = "file")
+ELF_SHT_SYMTAB     :: u32(2)
+@(private = "file")
+ELF_SHT_RELA       :: u32(4)
+@(private = "file")
+ELF_SHT_DYNSYM     :: u32(11)
+@(private = "file")
+ELF_SHF_ALLOC      :: u64(2)
+@(private = "file")
+ELF_R_X86_64_NONE     :: u32(0)
+@(private = "file")
+ELF_R_X86_64_64       :: u32(1)
+@(private = "file")
+ELF_R_X86_64_GLOB_DAT :: u32(6)
+@(private = "file")
+ELF_R_X86_64_JMP_SLOT :: u32(7)
+@(private = "file")
+ELF_R_X86_64_RELATIVE :: u32(8)
+
+@(private = "file")
+align_up_u64 :: proc "contextless" (value: u64, align: u64) -> u64 {
+	if align <= 1 do return value
+	return (value + align - 1) & ~(align - 1)
+}
+
+@(private = "file")
+u64_less :: proc(a: u64, b: u64) -> bool {
+	return a < b
+}
+
+@(private = "file")
+elf_cstr :: proc "contextless" (elf: []u8, str_off: u64, str_sz: u64, name_idx: u32) -> string {
+	if u64(name_idx) >= str_sz do return ""
+	start := int(str_off + u64(name_idx))
+	limit := int(str_off + str_sz)
+	if limit > len(elf) do limit = len(elf)
+	end := start
+	for end < limit && elf[end] != 0 {
+		end += 1
+	}
+	return transmute(string)(elf[start:end])
+}
+
+@(private = "file")
+elf_shared_to_v9_module :: proc(arena: ^memory.Arena, elf: []u8, export_names: []string) -> (out_file: []u8, problem: string) {
+	if len(elf) < 64 do return nil, "ELF file shorter than 64-byte header"
+	if elf[0] != 0x7F || elf[1] != 'E' || elf[2] != 'L' || elf[3] != 'F' || elf[4] != 2 || elf[5] != 1 {
+		return nil, "input is not a 64-bit little-endian ELF file"
+	}
+	e_type := le_read_u16(elf, 16)
+	e_machine := le_read_u16(elf, 18)
+	if e_type != 3 || e_machine != 0x3E {
+		return nil, "input is not an x86-64 shared object (ET_DYN)"
+	}
+	e_phoff := le_read_u64(elf, 32)
+	e_shoff := le_read_u64(elf, 40)
+	e_phentsize := u64(le_read_u16(elf, 54))
+	e_phnum := u64(le_read_u16(elf, 56))
+	e_shentsize := u64(le_read_u16(elf, 58))
+	e_shnum := u64(le_read_u16(elf, 60))
+	e_shstrndx := u64(le_read_u16(elf, 62))
+
+	if e_phentsize < 56 || e_phoff + e_phnum * e_phentsize > u64(len(elf)) {
+		return nil, "ELF program headers out of bounds"
+	}
+	if e_shentsize < 64 || e_shoff + e_shnum * e_shentsize > u64(len(elf)) {
+		return nil, "ELF section headers out of bounds"
+	}
+	if e_shstrndx == 0 || e_shstrndx >= e_shnum {
+		return nil, "ELF missing section string table"
+	}
+
+	shstr_hdr := int(e_shoff + e_shstrndx * e_shentsize)
+	shstr_off := le_read_u64(elf, shstr_hdr + 24)
+	shstr_sz := le_read_u64(elf, shstr_hdr + 32)
+
+	has_relro := false
+	relro_start: u64 = 0
+	relro_end: u64 = 0
+	for i in u64(0) ..< e_phnum {
+		p := int(e_phoff + i * e_phentsize)
+		p_type := le_read_u32(elf, p + 0)
+		p_vaddr := le_read_u64(elf, p + 16)
+		p_memsz := le_read_u64(elf, p + 40)
+		if p_type == ELF_PT_INTERP do return nil, "PT_INTERP forbidden in module"
+		if p_type == ELF_PT_TLS && p_memsz != 0 do return nil, "PT_TLS forbidden in module"
+		if p_type == ELF_PT_GNU_RELRO {
+			has_relro = true
+			relro_start = p_vaddr
+			relro_end = p_vaddr + p_memsz
+		}
+	}
+
+	page_sz := u64(module.PAGE_SIZE)
+	segs := collections.array_make(arena, module_file_writer.Segment_Part)
+	memory_size: u64 = 0
+	for i in u64(0) ..< e_phnum {
+		p := int(e_phoff + i * e_phentsize)
+		p_type := le_read_u32(elf, p + 0)
+		if p_type != ELF_PT_LOAD do continue
+		p_flags := le_read_u32(elf, p + 4)
+		p_offset := le_read_u64(elf, p + 8)
+		p_vaddr := le_read_u64(elf, p + 16)
+		p_filesz := le_read_u64(elf, p + 32)
+		p_memsz := le_read_u64(elf, p + 40)
+		if p_memsz == 0 do continue
+		if p_filesz > p_memsz || p_offset + p_filesz > u64(len(elf)) {
+			return nil, "PT_LOAD segment out of bounds"
+		}
+		start := p_vaddr & ~(page_sz - 1)
+		end := align_up_u64(p_vaddr + p_memsz, page_sz)
+		if start < memory_size do return nil, "overlapping PT_LOAD pages"
+		memory_size = end
+		seg_mem_size := end - start
+		buf, alloc_ok := memory.arena_allocate_bytes(arena, int(seg_mem_size), 8)
+		if !alloc_ok do return nil, "arena exhausted allocating segment"
+		flags: module.Segment_Flags = {}
+		if (p_flags & ELF_PF_R) != 0 do flags |= {.Read}
+		if (p_flags & ELF_PF_W) != 0 do flags |= {.Write}
+		if (p_flags & ELF_PF_X) != 0 do flags |= {.Execute}
+		if has_relro && (.Write in flags) && p_vaddr >= relro_start && p_vaddr + p_memsz <= relro_end {
+			flags |= {.Read_Only_After_Load}
+		}
+		if (.Write in flags) && (.Execute in flags) {
+			return nil, "segment is both writable and executable"
+		}
+		_ = collections.array_append(&segs, module_file_writer.Segment_Part{
+			memory_offset = start,
+			memory_size   = seg_mem_size,
+			flags         = flags,
+			data          = buf,
+		})
+	}
+	seg_slice := collections.array_slice(&segs)
+
+	// Copy allocated PROGBITS sections (skipping .eh_frame*) and locate .symtab and .dynsym.
+	has_symtab := false
+	symtab_off: u64 = 0
+	symtab_sz: u64 = 0
+	symtab_link: u32 = 0
+	has_dynsym := false
+	dynsym_off: u64 = 0
+	dynsym_sz: u64 = 0
+
+	for i in u64(0) ..< e_shnum {
+		s := int(e_shoff + i * e_shentsize)
+		sh_name := le_read_u32(elf, s + 0)
+		sh_type := le_read_u32(elf, s + 4)
+		sh_flags := le_read_u64(elf, s + 8)
+		sh_addr := le_read_u64(elf, s + 16)
+		sh_offset := le_read_u64(elf, s + 24)
+		sh_size := le_read_u64(elf, s + 32)
+		sh_link := le_read_u32(elf, s + 40)
+		sname := elf_cstr(elf, shstr_off, shstr_sz, sh_name)
+
+		if sh_type == ELF_SHT_SYMTAB {
+			has_symtab = true
+			symtab_off = sh_offset
+			symtab_sz = sh_size
+			symtab_link = sh_link
+		} else if sh_type == ELF_SHT_DYNSYM {
+			has_dynsym = true
+			dynsym_off = sh_offset
+			dynsym_sz = sh_size
+		} else if sh_type == ELF_SHT_PROGBITS && (sh_flags & ELF_SHF_ALLOC) != 0 && sh_size > 0 {
+			if strings.has_prefix(sname, ".eh_frame") do continue
+			if sh_offset + sh_size > u64(len(elf)) do return nil, "PROGBITS section out of bounds"
+			for seg in seg_slice {
+				if sh_addr >= seg.memory_offset {
+					into := sh_addr - seg.memory_offset
+					if into <= u64(len(seg.data)) && sh_size <= u64(len(seg.data)) - into {
+						_ = memory.bytes_copy(seg.data[int(into) : int(into + sh_size)], elf[int(sh_offset) : int(sh_offset + sh_size)])
+					}
+				}
+			}
+		}
+	}
+	if !has_symtab || u64(symtab_link) >= e_shnum {
+		return nil, "ELF missing .symtab"
+	}
+	strtab_hdr := int(e_shoff + u64(symtab_link) * e_shentsize)
+	strtab_off := le_read_u64(elf, strtab_hdr + 24)
+	strtab_sz := le_read_u64(elf, strtab_hdr + 32)
+	sym_count := symtab_sz / 24
+
+	// Resolve every manifest export from .symtab.
+	exports_arr := collections.array_make(arena, module_file_writer.Export_Part)
+	for exp_name in export_names {
+		found := false
+		code_offset: u64 = 0
+		for i in u64(0) ..< sym_count {
+			sym_pos := int(symtab_off + i * 24)
+			st_name := le_read_u32(elf, sym_pos + 0)
+			st_info := elf[sym_pos + 4]
+			st_shndx := le_read_u16(elf, sym_pos + 6)
+			st_value := le_read_u64(elf, sym_pos + 8)
+			if st_shndx == 0 || st_shndx >= 0xFF00 do continue
+			if (st_info & 0xF) != 2 do continue // STT_FUNC
+			name := elf_cstr(elf, strtab_off, strtab_sz, st_name)
+			if name == exp_name {
+				code_offset = st_value
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, string_concat(arena, []string{"manifest export not found in linked ELF: ", exp_name})
+		}
+		_ = collections.array_append(&exports_arr, module_file_writer.Export_Part{
+			name        = exp_name,
+			code_offset = code_offset,
+		})
+	}
+
+	// Process allocated RELA sections into rebases and patch segment words.
+	dynsym_count := has_dynsym ? (dynsym_sz / 24) : 0
+	rebases_arr := collections.array_make(arena, u64)
+	for i in u64(0) ..< e_shnum {
+		s := int(e_shoff + i * e_shentsize)
+		sh_type := le_read_u32(elf, s + 4)
+		sh_flags := le_read_u64(elf, s + 8)
+		sh_offset := le_read_u64(elf, s + 24)
+		sh_size := le_read_u64(elf, s + 32)
+		if sh_type != ELF_SHT_RELA || (sh_flags & ELF_SHF_ALLOC) == 0 do continue
+		rela_count := sh_size / 24
+		for r_idx in u64(0) ..< rela_count {
+			r_pos := int(sh_offset + r_idx * 24)
+			r_offset := le_read_u64(elf, r_pos + 0)
+			r_info := le_read_u64(elf, r_pos + 8)
+			r_addend := le_read_u64(elf, r_pos + 16)
+			r_type := u32(r_info & 0xFFFFFFFF)
+			r_sym := r_info >> 32
+			if r_type == ELF_R_X86_64_NONE do continue
+			val: u64 = 0
+			if r_type == ELF_R_X86_64_RELATIVE {
+				val = r_addend
+			} else if r_type == ELF_R_X86_64_64 || r_type == ELF_R_X86_64_GLOB_DAT || r_type == ELF_R_X86_64_JMP_SLOT {
+				if !has_dynsym || r_sym >= dynsym_count do return nil, "RELA symbol index out of range"
+				sym_pos := int(dynsym_off + r_sym * 24)
+				st_shndx := le_read_u16(elf, sym_pos + 6)
+				st_value := le_read_u64(elf, sym_pos + 8)
+				if st_shndx == 0 do return nil, "undefined symbol in linked ELF"
+				val = st_value
+				if r_type == ELF_R_X86_64_64 do val += r_addend
+			} else {
+				return nil, "unsupported relocation type in linked ELF"
+			}
+			patched := false
+			for seg in seg_slice {
+				if r_offset >= seg.memory_offset {
+					into := r_offset - seg.memory_offset
+					if into + 8 <= u64(len(seg.data)) && (.Write in seg.flags) && (.Execute not_in seg.flags) {
+						le_write_u64(seg.data, int(into), val)
+						patched = true
+						break
+					}
+				}
+			}
+			if !patched do return nil, "rebase target not in writable segment"
+			_ = collections.array_append(&rebases_arr, r_offset)
+		}
+	}
+	rebases := collections.array_slice(&rebases_arr)
+	sort.sort_slice(rebases, u64_less)
+
+	parts := module_file_writer.Module_Parts{
+		segments = seg_slice,
+		exports  = collections.array_slice(&exports_arr),
+		rebases  = rebases,
+		about    = "The thin libc of the C programs of modus, its adapters, and their test programs.",
+	}
+	needed, size_refusal := module_file_writer.file_size_needed(parts)
+	if size_refusal.refusal != .None {
+		return nil, "module_file_writer.file_size_needed refused the module"
+	}
+	out_buf, out_ok := memory.arena_allocate_bytes(arena, int(needed), 8)
+	if !out_ok do return nil, "arena exhausted allocating module file"
+	written, write_refusal := module_file_writer.write(parts, out_buf)
+	if write_refusal.refusal != .None {
+		return nil, "module_file_writer.write refused the module"
+	}
+	return out_buf[:int(written)], ""
+}
+
+@(private = "file")
+c_build_folder_counter: Atomic(int)
+
+@(private = "file")
+build_module_into :: proc() -> (built: Built_Module) {
+	folders := c_header_folders()
+	if folders.problem != "" {
+		built.problem = folders.problem
+		return
+	}
+
+	result_arena, result_backing, res_ok := make_test_arena(4 * 1024 * 1024)
+	if !res_ok {
+		built.problem = "cannot allocate result arena"
+		return
+	}
+	built.backing = result_backing
+
+	work_arena, work_backing, work_ok := make_test_arena(32 * 1024 * 1024)
+	if !work_ok {
+		built.problem = "cannot allocate work arena"
+		return
+	}
+	defer free_test_arena(work_backing)
+
+	seq := c_build_folder_counter.add(1, .Acq_Rel)
+	pid := linux.process_identifier()
+	wb := strings.builder_make(&work_arena)
+	_ = strings.builder_append_string(&wb, "/tmp/c_module_c_programs_")
+	_ = strings.builder_append_int(&wb, pid)
+	_ = strings.builder_append_byte(&wb, '_')
+	_ = strings.builder_append_int(&wb, i64(seq))
+	work := strings.builder_to_string(&wb)
+	_ = os.remove_tree(work)
+	if !os.make_directory_all(work) {
+		built.problem = "cannot create work folder"
+		return
+	}
+	defer _ = os.remove_tree(work)
+
+	// Build common compile flags.
+	base_flags := collections.array_make(&work_arena, string)
+	for f in C_COMPILE_FLAGS {
+		_ = collections.array_append(&base_flags, f)
+	}
+	for f in C_WARNING_FLAGS {
+		_ = collections.array_append(&base_flags, f)
+	}
+	for inc in C_INCLUDE_FOLDERS {
+		_ = collections.array_append(&base_flags, "-I")
+		_ = collections.array_append(&base_flags, string_concat(&work_arena, []string{folders.c_programs_dir, "/", inc}))
+	}
+	_ = collections.array_append(&base_flags, "-I")
+	_ = collections.array_append(&base_flags, folders.glue)
+	_ = collections.array_append(&base_flags, "-I")
+	_ = collections.array_append(&base_flags, folders.contract_headers)
+
+	objects := collections.array_make(&work_arena, string)
+	dependencies := collections.array_make(&work_arena, string)
+	opts := os.Process_Options{working_directory = work}
+
+	for src, index in C_SOURCES_LIST {
+		ob := strings.builder_make(&work_arena)
+		_ = strings.builder_append_string(&ob, work)
+		_ = strings.builder_append_string(&ob, "/object_")
+		_ = strings.builder_append_int(&ob, i64(index))
+		_ = strings.builder_append_string(&ob, ".o")
+		obj_path := strings.builder_to_string(&ob)
+
+		db := strings.builder_make(&work_arena)
+		_ = strings.builder_append_string(&db, work)
+		_ = strings.builder_append_string(&db, "/object_")
+		_ = strings.builder_append_int(&db, i64(index))
+		_ = strings.builder_append_string(&db, ".d")
+		dep_path := strings.builder_to_string(&db)
+
+		src_path := string_concat(&work_arena, []string{folders.c_programs_dir, "/", src})
+
+		args := collections.array_make(&work_arena, string)
+		for f in collections.array_slice(&base_flags) {
+			_ = collections.array_append(&args, f)
+		}
+		_ = collections.array_append(&args, "-MD")
+		_ = collections.array_append(&args, "-MF")
+		_ = collections.array_append(&args, dep_path)
+		_ = collections.array_append(&args, "-c")
+		_ = collections.array_append(&args, "-o")
+		_ = collections.array_append(&args, obj_path)
+		_ = collections.array_append(&args, src_path)
+
+		res, run_ok := os.run_process_capture_with_options(&work_arena, "clang", collections.array_slice(&args), opts)
+		if !run_ok || res.exit_code != 0 {
+			msg := string_concat(&result_arena, []string{"clang refused ", src, ":\n", string(res.stdout_bytes), string(res.stderr_bytes)})
+			built.problem = msg
+			return
+		}
+		_ = collections.array_append(&objects, obj_path)
+		_ = collections.array_append(&dependencies, dep_path)
+	}
+
+	// Verify .d dependency files contain only allowed header folders.
+	allowed_folders := [3]string{folders.c_programs_dir, folders.glue, folders.contract_headers}
+	outside := collections.array_make(&result_arena, string)
+	for dep_path in collections.array_slice(&dependencies) {
+		dep_bytes, read_ok := os.read_entire_file(&work_arena, dep_path)
+		if !read_ok {
+			built.problem = "cannot read dependency file"
+			return
+		}
+		// Replace "\\\n" with " " and split into whitespace-delimited fields.
+		cleaned := strings.builder_make(&work_arena)
+		i := 0
+		for i < len(dep_bytes) {
+			if dep_bytes[i] == '\\' && i + 1 < len(dep_bytes) && dep_bytes[i + 1] == '\n' {
+				_ = strings.builder_append_byte(&cleaned, ' ')
+				i += 2
+			} else {
+				_ = strings.builder_append_byte(&cleaned, dep_bytes[i])
+				i += 1
+			}
+		}
+		joined := strings.builder_to_string(&cleaned)
+		field_index := 0
+		pos := 0
+		for pos < len(joined) {
+			for pos < len(joined) && strings.is_ascii_space(joined[pos]) {
+				pos += 1
+			}
+			if pos >= len(joined) do break
+			start := pos
+			for pos < len(joined) && !strings.is_ascii_space(joined[pos]) {
+				pos += 1
+			}
+			tok := joined[start:pos]
+			if field_index > 0 && len(tok) > 0 {
+				inside := false
+				for folder in allowed_folders {
+					if strings.has_prefix(tok, folder) {
+						inside = true
+						break
+					}
+				}
+				if !inside {
+					cloned, _ := memory.arena_clone_string(&result_arena, tok)
+					_ = collections.array_append(&outside, cloned)
+				}
+			}
+			field_index += 1
+		}
+	}
+	built.headers_outside = collections.array_slice(&outside)
+
+	// Relocatable link: ld.lld -r -o combined.o objects...
+	combined := string_concat(&work_arena, []string{work, "/combined.o"})
+	r_args := collections.array_make(&work_arena, string)
+	_ = collections.array_append(&r_args, "-r")
+	_ = collections.array_append(&r_args, "-o")
+	_ = collections.array_append(&r_args, combined)
+	for o in collections.array_slice(&objects) {
+		_ = collections.array_append(&r_args, o)
+	}
+	r_res, r_ok := os.run_process_capture_with_options(&work_arena, "ld.lld", collections.array_slice(&r_args), opts)
+	if !r_ok || r_res.exit_code != 0 {
+		built.problem = string_concat(&result_arena, []string{"ld.lld -r failed:\n", string(r_res.stdout_bytes), string(r_res.stderr_bytes)})
+		return
+	}
+
+	// Check undefined symbols: llvm-nm -u combined.o
+	nm_args := [2]string{"-u", combined}
+	nm_res, nm_ok := os.run_process_capture_with_options(&work_arena, "llvm-nm", nm_args[:], opts)
+	if !nm_ok || nm_res.exit_code != 0 {
+		built.problem = string_concat(&result_arena, []string{"llvm-nm failed:\n", string(nm_res.stdout_bytes), string(nm_res.stderr_bytes)})
+		return
+	}
+	undef_trimmed := strings.trim_space(string(nm_res.stdout_bytes))
+	built.undefined_symbols, _ = memory.arena_clone_string(&result_arena, undef_trimmed)
+
+	// Disassemble and verify no host instructions (with int3 padding rule).
+	od_args := [3]string{"-d", "--no-show-raw-insn", combined}
+	od_res, od_ok := os.run_process_capture_with_options(&work_arena, "llvm-objdump", od_args[:], opts)
+	if !od_ok || od_res.exit_code != 0 {
+		built.problem = string_concat(&result_arena, []string{"llvm-objdump failed:\n", string(od_res.stdout_bytes), string(od_res.stderr_bytes)})
+		return
+	}
+	host_lines := collections.array_make(&result_arena, string)
+	padding := collections.array_make(&work_arena, string)
+	disasm_lines, _ := strings.split_byte(&work_arena, string(od_res.stdout_bytes), '\n')
+	for raw_line in disasm_lines {
+		line := strings.trim_suffix(raw_line, "\r")
+		tab1 := strings.index_byte(line, '\t')
+		if tab1 < 0 || !strings.has_suffix(strings.trim_space(line[:tab1]), ":") {
+			collections.array_clear(&padding)
+			continue
+		}
+		after_tab1 := line[tab1 + 1:]
+		tab2 := strings.index_byte(after_tab1, '\t')
+		mnemonic_part := tab2 >= 0 ? after_tab1[:tab2] : after_tab1
+		mnemonic := strings.trim_space(mnemonic_part)
+		sp := strings.index_byte(mnemonic, ' ')
+		if sp >= 0 {
+			mnemonic = mnemonic[:sp]
+		}
+		if len(mnemonic) == 0 {
+			continue
+		}
+		built.instruction_count += 1
+		if mnemonic == "int3" {
+			_ = collections.array_append(&padding, line)
+			continue
+		}
+		// An int3 followed by another instruction in the same function is not padding.
+		for p in collections.array_slice(&padding) {
+			cloned, _ := memory.arena_clone_string(&result_arena, p)
+			_ = collections.array_append(&host_lines, cloned)
+		}
+		collections.array_clear(&padding)
+		for host in C_HOST_INSTRUCTIONS {
+			matched := mnemonic == host
+			if !matched && len(mnemonic) == len(host) + 1 && strings.has_prefix(mnemonic, host) {
+				last := mnemonic[len(host)]
+				if last == 'b' || last == 'l' || last == 'w' {
+					matched = true
+				}
+			}
+			if matched {
+				cloned, _ := memory.arena_clone_string(&result_arena, line)
+				_ = collections.array_append(&host_lines, cloned)
+			}
+		}
+	}
+	built.host_instruction_lines = collections.array_slice(&host_lines)
+
+	// Parse manifest exports and link shared ELF with --gc-sections keeping exports.
+	export_names := parse_manifest_export_names(&work_arena, folders.manifest_text)
+	if len(export_names) == 0 {
+		built.problem = "manifest has no exports"
+		return
+	}
+	linked_elf := string_concat(&work_arena, []string{work, "/linked.elf"})
+	sh_args := collections.array_make(&work_arena, string)
+	_ = collections.array_append(&sh_args, "-shared")
+	_ = collections.array_append(&sh_args, "-Bsymbolic")
+	_ = collections.array_append(&sh_args, "-z")
+	_ = collections.array_append(&sh_args, "max-page-size=4096")
+	_ = collections.array_append(&sh_args, "-z")
+	_ = collections.array_append(&sh_args, "common-page-size=4096")
+	_ = collections.array_append(&sh_args, "-z")
+	_ = collections.array_append(&sh_args, "separate-loadable-segments")
+	_ = collections.array_append(&sh_args, "--build-id=none")
+	_ = collections.array_append(&sh_args, "--gc-sections")
+	for exp_name in export_names {
+		_ = collections.array_append(&sh_args, "-u")
+		_ = collections.array_append(&sh_args, exp_name)
+	}
+	_ = collections.array_append(&sh_args, "-o")
+	_ = collections.array_append(&sh_args, linked_elf)
+	_ = collections.array_append(&sh_args, combined)
+
+	sh_res, sh_ok := os.run_process_capture_with_options(&work_arena, "ld.lld", collections.array_slice(&sh_args), opts)
+	if !sh_ok || sh_res.exit_code != 0 {
+		built.problem = string_concat(&result_arena, []string{"ld.lld -shared failed:\n", string(sh_res.stdout_bytes), string(sh_res.stderr_bytes)})
+		return
+	}
+
+	elf_bytes, elf_read_ok := os.read_entire_file(&work_arena, linked_elf)
+	if !elf_read_ok {
+		built.problem = "cannot read linked.elf"
+		return
+	}
+
+	mod_bytes, conv_problem := elf_shared_to_v9_module(&result_arena, elf_bytes, export_names)
+	if conv_problem != "" {
+		built.problem = conv_problem
+		return
+	}
+	built.file = mod_bytes
+	built.digest = blake3.hash(mod_bytes)
+	return
+}
+
+build_module :: proc() -> Built_Module {
+	return build_module_into()
+}
+
+delete_built_module :: proc(built: Built_Module) {
+	free_test_arena(built.backing)
+}
+
+@(private = "file")
+built_once: sync.Once
+@(private = "file")
+built_shared: Built_Module
+
+shared_module :: proc() -> ^Built_Module {
+	if sync.once_begin(&built_once) {
+		defer sync.once_complete(&built_once)
+		built_shared = build_module()
+	}
+	return &built_shared
+}
+
+// ============================================================================
+// Module loader, unloader, and C ABI dispatcher
+// ============================================================================
+
+load_module :: proc(t: ^testing.T) -> (loaded: Loaded_Module, ok: bool) {
+	return load_built_module(t, shared_module())
+}
+
+load_built_module :: proc(t: ^testing.T, built: ^Built_Module) -> (loaded: Loaded_Module, ok: bool) {
+	if !expect_msg(t, built.problem == "", built.problem) {
+		return {}, false
+	}
+	file := built.file
+	if !expect_val(t, module.validate(file), module.Error.None) {
+		return {}, false
+	}
+	head, _ := module.header(file)
+	mem, alloc_ok := linux.memory_allocate(int(head.memory_size))
+	if !expect_msg(t, alloc_ok, "the host gave no memory for the module") {
+		return {}, false
+	}
+	module.copy_segments(file, mem)
+	if !expect_val(t, module.rebase(file, mem, uintptr(raw_data(mem))), module.Error.None) {
+		_ = linux.memory_free(mem)
+		return {}, false
+	}
+	for index in u32(1) ..< module.count(file, .Segments) {
+		segment, _ := module.record(file, .Segments, index, module.Segment)
+		if .Execute in segment.flags {
+			seg_slice := mem[segment.memory_offset : segment.memory_offset + segment.memory_size]
+			_ = expect_msg(t, linux.memory_protect(seg_slice, linux.PROT_READ | linux.PROT_EXEC), "mprotect RX failed")
+		}
+	}
+	return Loaded_Module{file = file, memory = mem}, true
+}
+
+unload_module :: proc(loaded: Loaded_Module) {
+	_ = linux.memory_free(loaded.memory)
+}
+
+// call calls an export with the words of its parameters (System V ABI) and
+// the error record last.
+call :: proc(loaded: Loaded_Module, name: string, arguments: ..u64) -> (answer: Call_Answer) {
+	index := module.export_find(loaded.file, name)
+	assert(index != 0)
+	address, found := module.export_address(loaded.file, uintptr(raw_data(loaded.memory)), index)
+	assert(found)
+	code := rawptr(address)
+	e := &answer.error
+	a := arguments
+	result: C_Answer
+	switch len(arguments) {
+	case 1:
+		fn := transmute(proc "c" (_: u64, _: ^errors.Error_Record) -> C_Answer)code
+		result = fn(a[0], e)
+	case 2:
+		fn := transmute(proc "c" (_, _: u64, _: ^errors.Error_Record) -> C_Answer)code
+		result = fn(a[0], a[1], e)
+	case 3:
+		fn := transmute(proc "c" (_, _, _: u64, _: ^errors.Error_Record) -> C_Answer)code
+		result = fn(a[0], a[1], a[2], e)
+	case 4:
+		fn := transmute(proc "c" (_, _, _, _: u64, _: ^errors.Error_Record) -> C_Answer)code
+		result = fn(a[0], a[1], a[2], a[3], e)
+	case 5:
+		fn := transmute(proc "c" (_, _, _, _, _: u64, _: ^errors.Error_Record) -> C_Answer)code
+		result = fn(a[0], a[1], a[2], a[3], a[4], e)
+	case 8:
+		fn := transmute(proc "c" (_, _, _, _, _, _, _, _: u64, _: ^errors.Error_Record) -> C_Answer)code
+		result = fn(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], e)
+	case:
+		panic("no export of the module takes that many words")
+	}
+	answer.outcome = result.outcome
+	answer.value = result.value
+	return
+}
+
+// The word of a pointer: the address of a place, a text or a record.
+word_of :: proc "contextless" (pointer: rawptr) -> u64 {
+	return u64(uintptr(pointer))
+}
+
+// The word of a Text parameter, allocated in arena.
+text_word :: proc(arena: ^memory.Arena, text: string) -> u64 {
+	place, ok := memory.arena_allocate(arena, Text_Place)
+	assert(ok)
+	place^ = Text_Place{address = word_of(raw_data(text)), count = u64(len(text))}
+	return word_of(place)
+}
+
+// The place of bytes, with count bytes in use.
+bytes_place :: proc(arena: ^memory.Arena, bytes: []u8, count := 0) -> ^module.Table_Place {
+	place, ok := memory.arena_allocate(arena, module.Table_Place)
+	assert(ok)
+	place^ = module.Table_Place{address = word_of(raw_data(bytes)), count = u64(count), capacity = u64(len(bytes))}
+	return place
+}
+
+// The place of a table of rows, with count rows in use.
+rows_place :: proc(arena: ^memory.Arena, rows: []$T, count := 0) -> ^module.Table_Place {
+	place, ok := memory.arena_allocate(arena, module.Table_Place)
+	assert(ok)
+	place^ = module.Table_Place{address = word_of(raw_data(rows)), count = u64(count), capacity = u64(len(rows))}
+	return place
+}
+
+expect_refusal :: proc(t: ^testing.T, answer: Call_Answer, outcome: call_outcome.Call_Outcome, kind: errors.Kind, argument: i64, location := #caller_location) -> bool {
+	ok := expect_val(t, answer.outcome, outcome, location)
+	ok &= expect_val(t, errors.Kind(answer.error.kind), kind, location)
+	ok &= expect_val(t, answer.error.argument, argument, location)
+	return ok
+}
+
+expect_success :: proc(t: ^testing.T, answer: Call_Answer, location := #caller_location) -> bool {
+	ok := expect_msg(t, answer.outcome == .Succeeded, "the call failed", location)
+	ok &= expect_val(t, answer.error, errors.Error_Record{}, location)
+	return ok
+}
+
+// ============================================================================
+// Host glibc / libm batched binary oracle (compiled once with clang -O2 -lm)
+// ============================================================================
+
+ORACLE_OP_FORMAT_DOUBLE     :: u8(1)
+ORACLE_OP_FORMAT_INT        :: u8(2)
+ORACLE_OP_STRTOD            :: u8(3)
+ORACLE_OP_STRTOLL_STRTOULL  :: u8(4)
+ORACLE_OP_MATH              :: u8(5)
+
+@(private = "file")
+HOST_ORACLE_C_SOURCE :: `#include <errno.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static uint32_t rd32(const uint8_t *p) {
+  uint32_t v; memcpy(&v, p, 4); return v;
+}
+static uint64_t rd64(const uint8_t *p) {
+  uint64_t v; memcpy(&v, p, 8); return v;
+}
+static void wr32(FILE *f, uint32_t v) { fwrite(&v, 4, 1, f); }
+static void wr64(FILE *f, uint64_t v) { fwrite(&v, 8, 1, f); }
+
+int main(int argc, char **argv) {
+  if (argc != 3) return 2;
+  FILE *in = fopen(argv[1], "rb");
+  if (!in) return 3;
+  fseek(in, 0, SEEK_END);
+  long sz = ftell(in);
+  fseek(in, 0, SEEK_SET);
+  uint8_t *buf = (uint8_t *)malloc((size_t)(sz > 0 ? sz : 1));
+  if (!buf) { fclose(in); return 4; }
+  if (sz > 0 && fread(buf, 1, (size_t)sz, in) != (size_t)sz) {
+    free(buf); fclose(in); return 5;
+  }
+  fclose(in);
+
+  FILE *out = fopen(argv[2], "wb");
+  if (!out) { free(buf); return 6; }
+
+  size_t pos = 0;
+  size_t len = (size_t)sz;
+  char tmp_fmt[4096];
+  char tmp_out[2048];
+  char tmp_txt[8192];
+
+  while (pos < len) {
+    uint8_t op = buf[pos++];
+    if (op == 1) {
+      uint32_t flen = rd32(buf + pos); pos += 4;
+      if (flen >= sizeof(tmp_fmt)) { fclose(out); free(buf); return 10; }
+      memcpy(tmp_fmt, buf + pos, flen); tmp_fmt[flen] = 0; pos += flen;
+      uint64_t bits = rd64(buf + pos); pos += 8;
+      double v; memcpy(&v, &bits, 8);
+      int n = snprintf(tmp_out, sizeof(tmp_out), tmp_fmt, v);
+      uint32_t olen = (uint32_t)strlen(tmp_out);
+      wr32(out, (uint32_t)(int32_t)n);
+      wr32(out, olen);
+      if (olen > 0) fwrite(tmp_out, 1, olen, out);
+    } else if (op == 2) {
+      uint8_t kind = buf[pos++];
+      uint32_t flen = rd32(buf + pos); pos += 4;
+      if (flen >= sizeof(tmp_fmt)) { fclose(out); free(buf); return 11; }
+      memcpy(tmp_fmt, buf + pos, flen); tmp_fmt[flen] = 0; pos += flen;
+      uint64_t val = rd64(buf + pos); pos += 8;
+      int n = 0;
+      if (kind == 0) n = snprintf(tmp_out, sizeof(tmp_out), tmp_fmt, (int32_t)(int64_t)val);
+      else if (kind == 1) n = snprintf(tmp_out, sizeof(tmp_out), tmp_fmt, (uint32_t)val);
+      else if (kind == 2) n = snprintf(tmp_out, sizeof(tmp_out), tmp_fmt, (long long)(int64_t)val);
+      else n = snprintf(tmp_out, sizeof(tmp_out), tmp_fmt, (unsigned long long)val);
+      uint32_t olen = (uint32_t)strlen(tmp_out);
+      wr32(out, (uint32_t)(int32_t)n);
+      wr32(out, olen);
+      if (olen > 0) fwrite(tmp_out, 1, olen, out);
+    } else if (op == 3) {
+      uint32_t tlen = rd32(buf + pos); pos += 4;
+      if (tlen >= sizeof(tmp_txt)) { fclose(out); free(buf); return 12; }
+      memcpy(tmp_txt, buf + pos, tlen); tmp_txt[tlen] = 0; pos += tlen;
+      char *end = NULL;
+      errno = 0;
+      double v = strtod(tmp_txt, &end);
+      int err = errno;
+      uint64_t bits = 0; memcpy(&bits, &v, 8);
+      uint64_t end_off = (uint64_t)(end - tmp_txt);
+      wr64(out, bits);
+      wr64(out, end_off);
+      wr64(out, (uint64_t)(int64_t)err);
+    } else if (op == 4) {
+      uint32_t tlen = rd32(buf + pos); pos += 4;
+      if (tlen >= sizeof(tmp_txt)) { fclose(out); free(buf); return 13; }
+      memcpy(tmp_txt, buf + pos, tlen); tmp_txt[tlen] = 0; pos += tlen;
+      int32_t base = (int32_t)rd32(buf + pos); pos += 4;
+      char *end1 = NULL;
+      errno = 0;
+      long long sv = strtoll(tmp_txt, &end1, base);
+      int serr = errno;
+      uint64_t send_off = (serr == EINVAL) ? 0 : (uint64_t)(end1 - tmp_txt);
+      char *end2 = NULL;
+      errno = 0;
+      unsigned long long uv = strtoull(tmp_txt, &end2, base);
+      int uerr = errno;
+      uint64_t uend_off = (uerr == EINVAL) ? 0 : (uint64_t)(end2 - tmp_txt);
+      wr64(out, (uint64_t)(int64_t)sv);
+      wr64(out, send_off);
+      wr64(out, (uint64_t)(int64_t)serr);
+      wr64(out, (uint64_t)uv);
+      wr64(out, uend_off);
+      wr64(out, (uint64_t)(int64_t)uerr);
+    } else if (op == 5) {
+      uint32_t mop = rd32(buf + pos); pos += 4;
+      uint64_t lbits = rd64(buf + pos); pos += 8;
+      uint64_t rbits = rd64(buf + pos); pos += 8;
+      double left, right;
+      memcpy(&left, &lbits, 8);
+      memcpy(&right, &rbits, 8);
+      double res = 0.0;
+      uint64_t out_bits = 0;
+      int exp_out = 0;
+      switch (mop) {
+      case 1: res = floor(left); memcpy(&out_bits, &res, 8); break;
+      case 2: res = ceil(left); memcpy(&out_bits, &res, 8); break;
+      case 3: res = trunc(left); memcpy(&out_bits, &res, 8); break;
+      case 4: res = fabs(left); memcpy(&out_bits, &res, 8); break;
+      case 5: res = fmod(left, right); memcpy(&out_bits, &res, 8); break;
+      case 6: res = sqrt(left); memcpy(&out_bits, &res, 8); break;
+      case 7: res = ldexp(left, (int)(int64_t)rbits); memcpy(&out_bits, &res, 8); break;
+      case 8: res = frexp(left, &exp_out); memcpy(&out_bits, &res, 8); break;
+      case 9: (void)frexp(left, &exp_out); out_bits = (uint64_t)(int64_t)exp_out; break;
+      case 10: res = exp(left); memcpy(&out_bits, &res, 8); break;
+      case 11: res = log(left); memcpy(&out_bits, &res, 8); break;
+      case 12: res = log2(left); memcpy(&out_bits, &res, 8); break;
+      case 13: res = log10(left); memcpy(&out_bits, &res, 8); break;
+      case 14: res = pow(left, right); memcpy(&out_bits, &res, 8); break;
+      case 15: res = sin(left); memcpy(&out_bits, &res, 8); break;
+      case 16: res = cos(left); memcpy(&out_bits, &res, 8); break;
+      case 17: res = tan(left); memcpy(&out_bits, &res, 8); break;
+      case 18: res = asin(left); memcpy(&out_bits, &res, 8); break;
+      case 19: res = acos(left); memcpy(&out_bits, &res, 8); break;
+      case 20: res = atan(left); memcpy(&out_bits, &res, 8); break;
+      case 21: res = atan2(left, right); memcpy(&out_bits, &res, 8); break;
+      default: fclose(out); free(buf); return 14;
+      }
+      wr64(out, out_bits);
+    } else {
+      fclose(out); free(buf); return 15;
+    }
+  }
+  fclose(out);
+  free(buf);
+  return 0;
+}
+`
+
+@(private = "file")
+host_oracle_once: sync.Once
+@(private = "file")
+host_oracle_bin: string
+@(private = "file")
+host_oracle_problem: string
+@(private = "file")
+host_oracle_backing: []u8
+@(private = "file")
+host_oracle_seq: Atomic(int)
+
+host_oracle_ensure :: proc() -> (bin_path: string, ok: bool) {
+	if sync.once_begin(&host_oracle_once) {
+		defer sync.once_complete(&host_oracle_once)
+		arena, backing, alloc_ok := make_test_arena(1024 * 1024)
+		if !alloc_ok {
+			host_oracle_problem = "cannot allocate oracle arena"
+			return "", false
+		}
+		host_oracle_backing = backing
+		pid := linux.process_identifier()
+		sb := strings.builder_make(&arena)
+		_ = strings.builder_append_string(&sb, "/tmp/c_programs_host_oracle_")
+		_ = strings.builder_append_int(&sb, pid)
+		prefix := strings.builder_to_string(&sb)
+		src_path := string_concat(&arena, []string{prefix, ".c"})
+		bin := string_concat(&arena, []string{prefix, ".bin"})
+		if !os.write_entire_file(src_path, transmute([]u8)string(HOST_ORACLE_C_SOURCE)) {
+			host_oracle_problem = "cannot write host oracle C source"
+			return "", false
+		}
+		defer _ = os.remove_file(src_path)
+		compiler, has_cc := os.environment_get(&arena, "CC")
+		if !has_cc || len(compiler) == 0 {
+			compiler = "cc"
+		}
+		args := [7]string{"-std=gnu11", "-O2", "-Wno-format-security", "-o", bin, src_path, "-lm"}
+		res, run_ok := os.run_process_capture(&arena, compiler, args[:])
+		if !run_ok || res.exit_code != 0 {
+			host_oracle_problem = string_concat(&arena, []string{compiler, " failed on host oracle: ", string(res.stderr_bytes)})
+			return "", false
+		}
+		host_oracle_bin = bin
+	}
+	return host_oracle_bin, len(host_oracle_bin) > 0 && len(host_oracle_problem) == 0
+}
+
+host_oracle_run :: proc(arena: ^memory.Arena, request: []u8) -> (response: []u8, ok: bool) {
+	bin, ready := host_oracle_ensure()
+	if !ready {
+		print_fail_msg(host_oracle_problem)
+		return nil, false
+	}
+	pid := linux.process_identifier()
+	seq := host_oracle_seq.add(1, .Acq_Rel)
+	pb := strings.builder_make(arena)
+	_ = strings.builder_append_string(&pb, "/tmp/c_programs_oracle_io_")
+	_ = strings.builder_append_int(&pb, pid)
+	_ = strings.builder_append_byte(&pb, '_')
+	_ = strings.builder_append_int(&pb, i64(seq))
+	prefix := strings.builder_to_string(&pb)
+	in_path := string_concat(arena, []string{prefix, ".in"})
+	out_path := string_concat(arena, []string{prefix, ".out"})
+	if !os.write_entire_file(in_path, request) {
+		return nil, false
+	}
+	defer _ = os.remove_file(in_path)
+	defer _ = os.remove_file(out_path)
+
+	args := [2]string{in_path, out_path}
+	code, run_ok := os.run_process(arena, bin, args[:])
+	if !run_ok || code != 0 {
+		return nil, false
+	}
+	return os.read_entire_file(arena, out_path)
+}
+
+// ============================================================================
+// The 3 @(test) procedures of c_programs_test
+// ============================================================================
+
+@(test)
+c_programs_build_freestanding_with_no_import_and_no_host_instruction :: proc(t: ^testing.T) {
+	built := shared_module()
+	if !expect_msg(t, built.problem == "", built.problem) {
+		return
+	}
+	_ = expect_msg(t, built.undefined_symbols == "", "the object needs symbols that no file defines")
+	_ = expect_msg(t, len(built.host_instruction_lines) == 0, "the object holds instructions that reach the host")
+	_ = expect_msg(t, len(built.headers_outside) == 0, "the compiler read headers outside the C programs")
+	_ = expect_msg(t, built.instruction_count > 1000, "the disassembly must list the instructions of the object")
+	_ = expect_val(t, module.validate(built.file), module.Error.None)
+	// Record 0 of a table is the empty record: a count of 1 is no import.
+	_ = expect_val(t, module.count(built.file, .Imports), u32(1))
+	_ = expect_msg(t, module.count(built.file, .Import_Slots) <= 1, "the module has no import slot")
+	// Index 0 of the export table is reserved.
+	_ = expect_val(t, int(module.count(built.file, .Exports)), string_count_substring(manifest_text_shared(), "\nexport ") + 1)
+	_ = expect_msg(t, module.count(built.file, .Rebases) > 0, "the tables of function pointers of the VFS need rebases")
+
+	buf: [256]u8
+	arena := memory.arena_make(buf[:])
+	args := [4]format.Value{
+		format.value(len(built.file)),
+		format.value(built.instruction_count),
+		format.value(int(module.count(built.file, .Exports)) - 1),
+		format.value(int(module.count(built.file, .Rebases))),
+	}
+	line, line_ok := format.format_arena(&arena, "c_programs: module of {0} bytes, {1} instructions, {2} exports, {3} rebase words", args[:])
+	if line_ok {
+		print_line(line)
+	}
+}
+
+@(test)
+c_programs_build_is_deterministic :: proc(t: ^testing.T) {
+	shared := shared_module()
+	if !expect_msg(t, shared.problem == "", shared.problem) {
+		return
+	}
+	again := build_module()
+	defer delete_built_module(again)
+	_ = expect_msg(t, again.problem == "", again.problem)
+	_ = expect_msg(t, again.digest == shared.digest, "two builds of one source must give the same bytes")
+}
+
+@(test)
+c_programs_manifest_names_each_export_once :: proc(t: ^testing.T) {
+	loaded, ok := load_module(t)
+	if !ok {
+		return
+	}
+	defer unload_module(loaded)
+	// A name that the manifest does not hold finds no export.
+	_ = expect_val(t, module.export_find(loaded.file, "malloc"), u32(0))
+	_ = expect_val(t, module.export_find(loaded.file, "setjmp"), u32(0))
+	_ = expect_msg(t, module.export_find(loaded.file, "call_store_run") != 0, "call_store_run must be exported")
+	// The exports of the integer form are gone.
+	_ = expect_val(t, module.export_find(loaded.file, "call_kv_open"), u32(0))
+	_ = expect_val(t, module.export_find(loaded.file, "call_heap_init"), u32(0))
+}
+
+run_c_programs_test :: proc() -> int {
+	state: testing.T
+	c_programs_build_freestanding_with_no_import_and_no_host_instruction(&state)
+	c_programs_build_is_deterministic(&state)
+	c_programs_manifest_names_each_export_once(&state)
+	return state.failed
+}

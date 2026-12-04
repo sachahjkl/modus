@@ -1,0 +1,38 @@
+#+build !freestanding
+module conversation
+
+import _rt "base:runtime"
+import "formula:testing"
+import "modus:contract/format_header"
+
+// Each case of the format header goes through the border of the format:
+// the version 0, one before, one after, the largest u32, another magic and
+// a header of 11 bytes are each refused; the good bytes read last.
+@(test)
+the_conversation_refuses_each_header_case :: proc(t: ^testing.T) {
+	source := (^Conversation)(_rt.heap_alloc(size_of(Conversation)))
+	defer _rt.heap_free(source)
+	destination := (^Conversation)(_rt.heap_alloc(size_of(Conversation)))
+	defer _rt.heap_free(destination)
+	encoded_size := int(persist_encoded_size(source))
+	good_buf := ([^]u8)(_rt.heap_alloc(encoded_size))[:encoded_size]
+	defer _rt.heap_free(raw_data(good_buf))
+	written, refusal := persist_encode(source, good_buf)
+	testing.expect_value(t, refusal, Persist_Refusal.None)
+	good := good_buf[:written]
+	changed_buf := ([^]u8)(_rt.heap_alloc(len(good)))[:len(good)]
+	defer _rt.heap_free(raw_data(changed_buf))
+	for header_case in format_header.Header_Case {
+		copy(changed_buf, good)
+		changed := format_header.header_case_write(changed_buf, .Assistant_Conversation, header_case)
+		refused := persist_decode(destination, changed) != .None
+		testing.expect(t, refused, "Assistant_Conversation header case taken")
+	}
+	testing.expect_value(t, persist_decode(destination, good), Persist_Refusal.None)
+}
+
+run_format_header_cases_test :: proc() -> int {
+	state: testing.T
+	the_conversation_refuses_each_header_case(&state)
+	return state.failed
+}

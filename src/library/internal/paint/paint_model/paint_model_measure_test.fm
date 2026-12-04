@@ -1,0 +1,168 @@
+#+build !freestanding
+module paint_model
+
+import _rt "base:runtime"
+import "formula:format"
+import "formula:memory"
+import "formula:os"
+import "formula:testing"
+import "modus:graphics"
+
+// The measures of time of this package run only with --define MEASURE=true:
+// a test that measures time is opt-in, and a normal run prints no time.
+@(private = "file")
+MEASURE :: #config(MEASURE, false)
+
+@(private = "file")
+measure_alloc_colors :: proc(count: int) -> []graphics.Color {
+	bytes := count * size_of(graphics.Color)
+	raw := _rt.heap_alloc(bytes)
+	memory.bytes_zero(([^]u8)(raw)[:bytes])
+	return ([^]graphics.Color)(raw)[:count]
+}
+
+@(private = "file")
+measure_alloc_spans :: proc(count: int) -> []Fill_Span {
+	bytes := count * size_of(Fill_Span)
+	raw := _rt.heap_alloc(bytes)
+	memory.bytes_zero(([^]u8)(raw)[:bytes])
+	return ([^]Fill_Span)(raw)[:count]
+}
+
+@(private = "file")
+measure_alloc_bytes :: proc(count: int) -> []u8 {
+	raw := _rt.heap_alloc(count)
+	bytes := ([^]u8)(raw)[:count]
+	memory.bytes_zero(bytes)
+	return bytes
+}
+
+// The work of a fill of the sky of a photo of 6000 x 4000 on the thread
+// that runs it: the copy before the change, the fill, the record of its
+// undo step and the undo. It prints each time; it asserts none.
+@(test)
+the_measures_of_a_fill_on_a_photo :: proc(t: ^testing.T) {
+	when !MEASURE {
+		return
+	}
+	WIDTH :: 6000
+	HEIGHT :: 4000
+	photo := Picture{pixels = measure_alloc_colors(WIDTH * HEIGHT)}
+	defer _rt.heap_free(raw_data(photo.pixels))
+	picture_extend(&photo, WIDTH, HEIGHT)
+	state := u32(7)
+	for &pixel in photo.pixels[:200 * WIDTH] {
+		state = state * 1_664_525 + 1_013_904_223
+		pixel = state >> 8
+	}
+	for &pixel in photo.pixels[200 * WIDTH:] {
+		pixel = 0x87CEEB
+	}
+	before := measure_alloc_colors(WIDTH * HEIGHT)
+	defer _rt.heap_free(raw_data(before))
+	start := os.monotonic_nanoseconds()
+	copy(before, photo.pixels)
+	copied := os.monotonic_nanoseconds() - start
+	spans := measure_alloc_spans(1 << 16)
+	defer _rt.heap_free(raw_data(spans))
+	fill_mem := Fill_Memory{spans = spans}
+	start = os.monotonic_nanoseconds()
+	box, fill_outcome := fill_region(&photo, 3000, 3000, 0x228B22, &fill_mem)
+	filled := os.monotonic_nanoseconds() - start
+	bound := WIDTH * HEIGHT * size_of(graphics.Color)
+	history := History{ring = measure_alloc_bytes(bound)}
+	defer _rt.heap_free(raw_data(history.ring))
+	scratch := (^History_Scratch)(_rt.heap_alloc(size_of(History_Scratch)))
+	memory.bytes_zero(([^]u8)(scratch)[:size_of(History_Scratch)])
+	defer _rt.heap_free(scratch)
+	start = os.monotonic_nanoseconds()
+	outcome := history_record(&history, before, photo.pixels, WIDTH, box, bound, scratch)
+	recorded := os.monotonic_nanoseconds() - start
+	start = os.monotonic_nanoseconds()
+	_, undone := history_undo(&history, &photo, scratch)
+	undo_time := os.monotonic_nanoseconds() - start
+	testing.expect(t, fill_outcome == .Done && outcome == .Kept && undone)
+	pixels := (box.right - box.left) * (box.bottom - box.top)
+	buf: [512]u8
+	args := [6]format.Value{format.value(pixels), format.value(copied), format.value(filled), format.value(fill_mem.peak), format.value(recorded), format.value(undo_time)}
+	if written, ok := format.format_slice(buf[:], "measure: a fill of {} pixels of a photo of 6000 x 4000: copy before {}ns, fill {}ns ({} spans at most), record {}ns, undo {}ns\n", args[:]); ok {
+		_ = os.write_standard_output(transmute(string)written)
+	}
+}
+
+// A fill of a maze of 6000 x 4000, walls at each odd pixel of each odd
+// row: the worst case of the stack of spans that a picture can make. It
+// prints the time and the most spans that waited; it asserts none.
+@(test)
+the_measures_of_a_fill_of_a_maze :: proc(t: ^testing.T) {
+	when !MEASURE {
+		return
+	}
+	WIDTH :: 6000
+	HEIGHT :: 4000
+	maze := Picture{pixels = measure_alloc_colors(WIDTH * HEIGHT)}
+	defer _rt.heap_free(raw_data(maze.pixels))
+	picture_extend(&maze, WIDTH, HEIGHT)
+	for row := 1; row < HEIGHT; row += 2 {
+		for column := 1; column < WIDTH; column += 2 {
+			maze.pixels[row * WIDTH + column] = 0
+		}
+	}
+	spans := measure_alloc_spans(WIDTH * HEIGHT / 2)
+	defer _rt.heap_free(raw_data(spans))
+	fill_mem := Fill_Memory{spans = spans}
+	start := os.monotonic_nanoseconds()
+	_, outcome := fill_region(&maze, 0, 0, 0x228B22, &fill_mem)
+	filled := os.monotonic_nanoseconds() - start
+	testing.expect_value(t, outcome, Fill_Outcome.Done)
+	buf: [512]u8
+	args := [3]format.Value{format.value(filled), format.value(fill_mem.peak), format.value(fill_mem.peak * size_of(Fill_Span))}
+	if written, ok := format.format_slice(buf[:], "measure: a fill of a maze of 6000 x 4000: {}ns, {} spans at most ({} bytes)\n", args[:]); ok {
+		_ = os.write_standard_output(transmute(string)written)
+	}
+}
+
+// The work of the window at the start of a stroke on a photo of 6000 x
+// 4000: before, the copy of the whole picture, then the first segment;
+// after, the first segment, which copies the tiles that it writes. It
+// prints each time; it asserts none.
+@(test)
+the_measures_of_a_stroke_start :: proc(t: ^testing.T) {
+	when !MEASURE {
+		return
+	}
+	WIDTH :: 6000
+	HEIGHT :: 4000
+	photo := Picture{pixels = measure_alloc_colors(WIDTH * HEIGHT)}
+	defer _rt.heap_free(raw_data(photo.pixels))
+	picture_extend(&photo, WIDTH, HEIGHT)
+	copy_pixels := measure_alloc_colors(WIDTH * HEIGHT)
+	defer _rt.heap_free(raw_data(copy_pixels))
+	// The copy is touched once first, so neither way pays its first pages.
+	copy(copy_pixels, photo.pixels)
+	start := os.monotonic_nanoseconds()
+	copy(copy_pixels, photo.pixels)
+	segment_draw(&photo, 3000, 2000, 3001, 2000, 21, 0xFF0000)
+	whole := os.monotonic_nanoseconds() - start
+	copy_before := (^Copy_Before)(_rt.heap_alloc(size_of(Copy_Before)))
+	memory.bytes_zero(([^]u8)(copy_before)[:size_of(Copy_Before)])
+	defer _rt.heap_free(copy_before)
+	copy_before.pixels = copy_pixels
+	start = os.monotonic_nanoseconds()
+	photo.before = copy_before
+	segment_draw(&photo, 3100, 2100, 3101, 2100, 21, 0x00FF00)
+	tiles := os.monotonic_nanoseconds() - start
+	buf: [512]u8
+	args := [3]format.Value{format.value(whole), format.value(tiles), format.value(copy_before.copied)}
+	if written, ok := format.format_slice(buf[:], "measure: the start of a stroke of 21 pixels on a photo of 6000 x 4000: {}ns with the copy of the picture, {}ns with the copy of {} tiles\n", args[:]); ok {
+		_ = os.write_standard_output(transmute(string)written)
+	}
+}
+
+run_paint_model_measure_test :: proc() -> int {
+	state: testing.T
+	the_measures_of_a_fill_on_a_photo(&state)
+	the_measures_of_a_fill_of_a_maze(&state)
+	the_measures_of_a_stroke_start(&state)
+	return state.failed
+}

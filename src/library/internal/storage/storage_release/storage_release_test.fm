@@ -1,0 +1,493 @@
+#+build !freestanding
+module storage_release
+
+import _rt "base:runtime"
+import "formula:testing"
+import format "modus:contract/store"
+
+@(private = "file")
+NODE_BASE :: u64(100)
+@(private = "file")
+NODE_CAPACITY :: 8192
+@(private = "file")
+MAP_SLOTS :: 32768 // Power of 2; holds >13 000 entries at <0.5 load factor.
+@(private = "file")
+BROKEN_CAPACITY :: 16
+
+@(private = "file")
+I64_Slot :: struct {
+	used:   bool,
+	number: u64,
+	value:  i64,
+}
+
+// An object in memory: its nodes, the counts of names that the last commit
+// left, and the changes of the step in progress.
+@(private = "file")
+Test_Object :: struct {
+	using releaser: Releaser,
+	nodes:          [^]Object_Node,
+	node_present:   [^]bool,
+	counts:         [^]I64_Slot,
+	changes:        [^]I64_Slot,
+	changed_slots:  [^]int,
+	changed_len:    int,
+	broken:         [BROKEN_CAPACITY]u64,
+	broken_count:   int,
+	next:           u64, // The next block of a node.
+}
+
+@(private = "file")
+map_hash :: proc "contextless" (number: u64) -> int {
+	h := number * 0x9E3779B97F4A7C15
+	return int((h ~ (h >> 32)) & u64(MAP_SLOTS - 1))
+}
+
+@(private = "file")
+map_get :: proc "contextless" (slots: [^]I64_Slot, number: u64) -> i64 {
+	idx := map_hash(number)
+	for _ in 0 ..< MAP_SLOTS {
+		if !slots[idx].used {
+			return 0
+		}
+		if slots[idx].number == number {
+			return slots[idx].value
+		}
+		idx = (idx + 1) & (MAP_SLOTS - 1)
+	}
+	return 0
+}
+
+@(private = "file")
+map_set :: proc "contextless" (slots: [^]I64_Slot, number: u64, value: i64) -> (slot_idx: int, inserted: bool) {
+	idx := map_hash(number)
+	for _ in 0 ..< MAP_SLOTS {
+		if !slots[idx].used {
+			slots[idx] = {used = true, number = number, value = value}
+			return idx, true
+		}
+		if slots[idx].number == number {
+			slots[idx].value = value
+			return idx, false
+		}
+		idx = (idx + 1) & (MAP_SLOTS - 1)
+	}
+	assert(false)
+	return 0, false
+}
+
+@(private = "file")
+map_add :: proc "contextless" (slots: [^]I64_Slot, number: u64, delta: i64) -> (slot_idx: int, inserted: bool) {
+	idx := map_hash(number)
+	for _ in 0 ..< MAP_SLOTS {
+		if !slots[idx].used {
+			slots[idx] = {used = true, number = number, value = delta}
+			return idx, true
+		}
+		if slots[idx].number == number {
+			slots[idx].value += delta
+			return idx, false
+		}
+		idx = (idx + 1) & (MAP_SLOTS - 1)
+	}
+	assert(false)
+	return 0, false
+}
+
+@(private = "file")
+changes_clear :: proc "contextless" (object: ^Test_Object) {
+	for i in 0 ..< object.changed_len {
+		object.changes[object.changed_slots[i]] = {}
+	}
+	object.changed_len = 0
+}
+
+@(private = "file")
+broken_has :: proc "contextless" (object: ^Test_Object, number: u64) -> bool {
+	for i in 0 ..< object.broken_count {
+		if object.broken[i] == number {
+			return true
+		}
+	}
+	return false
+}
+
+@(private = "file")
+broken_set :: proc "contextless" (object: ^Test_Object, number: u64) {
+	if broken_has(object, number) {
+		return
+	}
+	assert(object.broken_count < BROKEN_CAPACITY)
+	object.broken[object.broken_count] = number
+	object.broken_count += 1
+}
+
+@(private = "file")
+broken_remove :: proc "contextless" (object: ^Test_Object, number: u64) {
+	for i in 0 ..< object.broken_count {
+		if object.broken[i] == number {
+			object.broken[i] = object.broken[object.broken_count - 1]
+			object.broken_count -= 1
+			return
+		}
+	}
+}
+
+@(private = "file")
+node_set :: proc "contextless" (object: ^Test_Object, number: u64, node: Object_Node) {
+	idx := int(number - NODE_BASE)
+	assert(number >= NODE_BASE && idx < NODE_CAPACITY)
+	object.nodes[idx] = node
+	object.node_present[idx] = true
+}
+
+@(private = "file")
+node_get :: proc "contextless" (object: ^Test_Object, number: u64) -> (Object_Node, bool) {
+	if number < NODE_BASE {
+		return {}, false
+	}
+	idx := int(number - NODE_BASE)
+	if idx >= NODE_CAPACITY || !object.node_present[idx] {
+		return {}, false
+	}
+	return object.nodes[idx], true
+}
+
+@(private = "file")
+test_count_after :: proc "contextless" (releaser: ^Releaser, number: u64) -> i64 {
+	object := (^Test_Object)(releaser)
+	return map_get(object.counts, number) + map_get(object.changes, number)
+}
+
+@(private = "file")
+test_drop :: proc "contextless" (releaser: ^Releaser, number: u64) {
+	object := (^Test_Object)(releaser)
+	slot, inserted := map_add(object.changes, number, -1)
+	if inserted {
+		object.changed_slots[object.changed_len] = slot
+		object.changed_len += 1
+	}
+}
+
+@(private = "file")
+test_drop_whole :: proc "contextless" (releaser: ^Releaser, child: Object_Child, level: int) {
+	object := (^Test_Object)(releaser)
+	test_drop(releaser, child.block)
+	if level == 0 || test_count_after(releaser, child.block) != 0 {
+		return
+	}
+	if broken_has(object, child.block) {
+		object.device = true
+		return
+	}
+	node, _ := node_get(object, child.block)
+	for item in node.children {
+		if item.block != 0 {
+			test_drop_whole(releaser, item, level - 1)
+		}
+	}
+}
+
+@(private = "file")
+test_read_node :: proc "contextless" (releaser: ^Releaser, child: Object_Child, level: int, into: ^Object_Node) -> Read {
+	object := (^Test_Object)(releaser)
+	if broken_has(object, child.block) {
+		return .Device
+	}
+	node, found := node_get(object, child.block)
+	if !found || int(node.header.level) != level {
+		return .Wrong
+	}
+	into^ = node
+	return .Good
+}
+
+@(private = "file")
+object_make :: proc() -> ^Test_Object {
+	object := (^Test_Object)(_rt.heap_alloc(size_of(Test_Object)))
+	object.releaser = {count_after = test_count_after, drop = test_drop, drop_whole = test_drop_whole, read_node = test_read_node}
+	object.nodes = ([^]Object_Node)(_rt.heap_alloc(size_of(Object_Node) * NODE_CAPACITY))
+	object.node_present = ([^]bool)(_rt.heap_alloc(size_of(bool) * NODE_CAPACITY))
+	object.counts = ([^]I64_Slot)(_rt.heap_alloc(size_of(I64_Slot) * MAP_SLOTS))
+	object.changes = ([^]I64_Slot)(_rt.heap_alloc(size_of(I64_Slot) * MAP_SLOTS))
+	object.changed_slots = ([^]int)(_rt.heap_alloc(size_of(int) * MAP_SLOTS))
+	object.next = NODE_BASE
+	return object
+}
+
+@(private = "file")
+object_free :: proc(object: ^Test_Object) {
+	_rt.heap_free(object.nodes)
+	_rt.heap_free(object.node_present)
+	_rt.heap_free(object.counts)
+	_rt.heap_free(object.changes)
+	_rt.heap_free(object.changed_slots)
+	_rt.heap_free(object)
+}
+
+// node_make makes a node of a level over `count` blocks of data from the
+// data block `first`, the data block n at the block data_block(n), and
+// gives its child; each block has one name.
+@(private = "file")
+node_make :: proc(object: ^Test_Object, level: int, first: u64, count: u64, data_block: proc(n: u64) -> u64) -> Object_Child {
+	node: Object_Node
+	node.header = {level = u32(level), kind = u32(format.Block_Kind.Object_Node)}
+	span := format.object_span(level - 1)
+	blocks: u64 = 1
+	for place in u64(0) ..< format.OBJECT_FANOUT {
+		start := first + place * span
+		if start >= first + count {
+			break
+		}
+		if level == 1 {
+			number := data_block(start)
+			_, _ = map_set(object.counts, number, 1)
+			node.children[place] = {block = number, blocks = 1}
+			blocks += 1
+		} else {
+			child_count := first + count - start
+			if span < child_count {
+				child_count = span
+			}
+			node.children[place] = node_make(object, level - 1, start, child_count, data_block)
+			blocks += node.children[place].blocks
+		}
+	}
+	number := object.next
+	object.next += 1
+	node_set(object, number, node)
+	_, _ = map_set(object.counts, number, 1)
+	return {block = number, blocks = blocks}
+}
+
+// commit puts the changes of a step in the counts, and gives the leaves
+// that they changed.
+@(private = "file")
+commit :: proc(t: ^testing.T, object: ^Test_Object) -> (leaves: int) {
+	seen := ([^]I64_Slot)(_rt.heap_alloc(size_of(I64_Slot) * MAP_SLOTS))
+	defer _rt.heap_free(seen)
+	for i in 0 ..< object.changed_len {
+		ch := object.changes[object.changed_slots[i]]
+		_, _ = map_add(object.counts, ch.number, ch.value)
+		after := map_get(object.counts, ch.number)
+		testing.expect(t, after >= 0, "a block count dropped below 0")
+		_, inserted := map_set(seen, ch.number / format.COUNTS_OF_A_PAGE, 1)
+		if inserted {
+			leaves += 1
+		}
+	}
+	changes_clear(object)
+	return leaves
+}
+
+// release_all runs steps until the state is free, each one committed, and
+// checks the leaves of each step. crash_every: a step out of that many is
+// lost, as a loss of power before its root, and runs again.
+@(private = "file")
+release_all :: proc(t: ^testing.T, object: ^Test_Object, root: Object_Child, size: u64, leaves: int, crash_every: int = 0) -> (steps: int) {
+	cursor: u64
+	for attempt := 1; ; attempt += 1 {
+		saved := cursor
+		done := step(&object.releaser, {block = root.block}, size, &cursor, leaves)
+		testing.expect(t, !object.device)
+		if crash_every != 0 && attempt % crash_every == 0 {
+			changes_clear(object)
+			cursor = saved
+			continue
+		}
+		changed := commit(t, object)
+		testing.expect(t, changed <= leaves, "a step changed more leaves than its room")
+		steps += 1
+		if done {
+			return steps
+		}
+		testing.expect(t, cursor > saved || changed > 0, "each step frees something")
+		if steps > 100_000 {
+			testing.fail_now(t, "the release does not end")
+		}
+	}
+}
+
+@(private = "file")
+all_free :: proc(t: ^testing.T, object: ^Test_Object, label: string) {
+	for i in 0 ..< MAP_SLOTS {
+		if object.counts[i].used {
+			testing.expect(t, object.counts[i].value == 0, label)
+		}
+	}
+}
+
+// An object of 1000 blocks of data, each in a leaf of the count tree of its
+// own: no step changes more leaves than its room, and the object is free.
+@(test)
+a_fragmented_object_is_freed_in_steps_of_its_leaves :: proc(t: ^testing.T) {
+	object := object_make()
+	defer object_free(object)
+	spread :: proc(n: u64) -> u64 {return 1_000_000 + n * format.COUNTS_OF_A_PAGE}
+	root := node_make(object, 2, 0, 1000, spread)
+	steps := release_all(t, object, root, 1000 * format.BLOCK_SIZE, 256)
+	testing.expect(t, steps >= 4, "1000 leaves in steps of 256")
+	all_free(t, object, "fragmented")
+}
+
+// A loss of power before the root of some steps: the step runs again from
+// the cursor of the last commit, and the end is the same.
+@(test)
+a_lost_step_runs_again :: proc(t: ^testing.T) {
+	object := object_make()
+	defer object_free(object)
+	spread :: proc(n: u64) -> u64 {return 1_000_000 + n * format.COUNTS_OF_A_PAGE}
+	root := node_make(object, 2, 0, 1000, spread)
+	release_all(t, object, root, 1000 * format.BLOCK_SIZE, 100, crash_every = 3)
+	all_free(t, object, "lost steps")
+}
+
+// A child of level 2 holds 4161 blocks: with a room of 64 leaves it does
+// not go whole, and the step walks into it.
+@(test)
+a_child_of_level_two_is_walked_into :: proc(t: ^testing.T) {
+	object := object_make()
+	defer object_free(object)
+	dense :: proc(n: u64) -> u64 {return 10_000_000 + n}
+	whole := u64(format.OBJECT_FANOUT * format.OBJECT_FANOUT)
+	root := node_make(object, 3, 0, whole + 10, dense)
+	root_node, _ := node_get(object, root.block)
+	level_two := root_node.children[0]
+	testing.expect_value(t, level_two.blocks, u64(whole + format.OBJECT_FANOUT + 1))
+	release_all(t, object, root, (whole + 10) * format.BLOCK_SIZE, 64)
+	all_free(t, object, "level two")
+}
+
+// A node that another state names too loses one name, and its children
+// keep theirs; the root of a state of one block, and a shared root before
+// any step, are one name.
+@(test)
+a_shared_node_and_the_edges_lose_one_name :: proc(t: ^testing.T) {
+	object := object_make()
+	defer object_free(object)
+	dense :: proc(n: u64) -> u64 {return 20_000 + n}
+	root := node_make(object, 2, 0, 200, dense)
+	root_node, _ := node_get(object, root.block)
+	shared := root_node.children[1]
+	_, _ = map_set(object.counts, shared.block, 2)
+	release_all(t, object, root, 200 * format.BLOCK_SIZE, 1024)
+	testing.expect_value(t, map_get(object.counts, shared.block), i64(1))
+	shared_node, _ := node_get(object, shared.block)
+	for item in shared_node.children {
+		testing.expect(t, map_get(object.counts, item.block) == 1, "a child of the shared node keeps its name")
+	}
+
+	one := object_make()
+	defer object_free(one)
+	_, _ = map_set(one.counts, 7, 1)
+	cursor: u64
+	testing.expect(t, step(&one.releaser, {block = 7}, 10, &cursor, 4))
+	testing.expect_value(t, test_count_after(&one.releaser, 7), i64(0))
+
+	shared_root := object_make()
+	defer object_free(shared_root)
+	top := node_make(shared_root, 1, 0, 10, dense)
+	_, _ = map_set(shared_root.counts, top.block, 2)
+	cursor = 0
+	testing.expect(t, step(&shared_root.releaser, {block = top.block}, 10 * format.BLOCK_SIZE, &cursor, 4))
+	testing.expect_value(t, test_count_after(&shared_root.releaser, top.block), i64(1))
+	testing.expect_value(t, test_count_after(&shared_root.releaser, 20_000), i64(1))
+}
+
+// A read that fails on the device stops the step: it says so, and its
+// commit is refused by its caller.
+@(test)
+a_failed_read_stops_the_step :: proc(t: ^testing.T) {
+	object := object_make()
+	defer object_free(object)
+	dense :: proc(n: u64) -> u64 {return 30_000 + n}
+	root := node_make(object, 2, 0, 200, dense)
+	root_node, _ := node_get(object, root.block)
+	broken_block := root_node.children[2].block
+	broken_set(object, broken_block)
+	cursor: u64
+	testing.expect(t, !step(&object.releaser, {block = root.block}, 200 * format.BLOCK_SIZE, &cursor, 1024))
+	testing.expect(t, object.device)
+	// A room of no leaf frees nothing.
+	cursor = 0
+	changes_clear(object)
+	broken_remove(object, broken_block)
+	testing.expect(t, !step(&object.releaser, {block = root.block}, 200 * format.BLOCK_SIZE, &cursor, 0))
+	testing.expect_value(t, object.changed_len, 0)
+	testing.expect_value(t, cursor, u64(0))
+}
+
+// Thousands of versions released in one commit: each version shares all
+// its nodes of level 1 with the state that stays but one, which has one
+// block of its own. release_names counts the names that each release
+// changes, a hundred or so, not the 4161 blocks of the state; each one
+// fits a room of 200 with the changes of the releases before it, and the
+// blocks that stay keep their names.
+@(test)
+thousands_of_versions_release_their_own_blocks :: proc(t: ^testing.T) {
+	object := object_make()
+	defer object_free(object)
+	dense :: proc(n: u64) -> u64 {return 40_000_000 + n}
+	whole := u64(format.OBJECT_FANOUT * format.OBJECT_FANOUT)
+	kept := node_make(object, 2, 0, whole, dense)
+	kept_node, _ := node_get(object, kept.block)
+	VERSIONS :: 3000
+	roots := ([^]Object_Child)(_rt.heap_alloc(size_of(Object_Child) * VERSIONS))[:VERSIONS]
+	defer _rt.heap_free(raw_data(roots))
+	for &root, version in roots {
+		// One node of level 1 of its own, over 64 blocks: one of its own,
+		// 63 of the state that stays.
+		changed := version % format.OBJECT_FANOUT
+		own: Object_Node
+		own.header = {level = 1, kind = u32(format.Block_Kind.Object_Node)}
+		base, _ := node_get(object, kept_node.children[changed].block)
+		own.children = base.children
+		block := 50_000_000 + u64(version)
+		_, _ = map_set(object.counts, block, 1)
+		own.children[0] = {block = block, blocks = 1}
+		for item in own.children[1:] {
+			_, _ = map_add(object.counts, item.block, 1)
+		}
+		own_number := object.next
+		object.next += 1
+		node_set(object, own_number, own)
+		_, _ = map_set(object.counts, own_number, 1)
+		top: Object_Node
+		top.header = {level = 2, kind = u32(format.Block_Kind.Object_Node)}
+		top.children = kept_node.children
+		top.children[changed] = {block = own_number, blocks = 65}
+		for item, place in top.children {
+			if place != changed {
+				_, _ = map_add(object.counts, item.block, 1)
+			}
+		}
+		root = {block = object.next}
+		object.next += 1
+		node_set(object, root.block, top)
+		_, _ = map_set(object.counts, root.block, 1)
+	}
+	for root in roots {
+		names, within := release_names(&object.releaser, {block = root.block}, whole * format.BLOCK_SIZE, 200)
+		testing.expect(t, within && names <= 200, "a version must fit within 200 name changes")
+		test_drop_whole(&object.releaser, root, 2)
+	}
+	commit(t, object)
+	for item in kept_node.children {
+		testing.expect(t, map_get(object.counts, item.block) == 1, "a node of the state that stays keeps one name")
+	}
+	testing.expect_value(t, map_get(object.counts, 50_000_000), i64(0))
+	// A room too small for one version: past its limit.
+	_, within := release_names(&object.releaser, {block = kept.block}, whole * format.BLOCK_SIZE, 10)
+	testing.expect(t, !within, "the state that stays holds more than 10 names")
+}
+
+run_storage_release_test :: proc() -> int {
+	state: testing.T
+	a_fragmented_object_is_freed_in_steps_of_its_leaves(&state)
+	a_lost_step_runs_again(&state)
+	a_child_of_level_two_is_walked_into(&state)
+	a_shared_node_and_the_edges_lose_one_name(&state)
+	a_failed_read_stops_the_step(&state)
+	thousands_of_versions_release_their_own_blocks(&state)
+	return state.failed
+}

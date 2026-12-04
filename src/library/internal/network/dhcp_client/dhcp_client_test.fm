@@ -1,0 +1,427 @@
+#+build !freestanding
+module dhcp_client
+
+import _rt "base:runtime"
+import "formula:memory"
+import "formula:testing"
+import "modus:contract/chosen_values"
+import "modus:contract/plan_values"
+import "modus:network"
+
+@(private = "file")
+HARDWARE :: [6]u8{0x52, 0x54, 0x00, 0x12, 0x34, 0x56}
+@(private = "file")
+TRANSACTION :: u32(0x1234_5678)
+@(private = "file")
+SERVER :: u32(0x0A00_0202) // 10.0.2.2
+@(private = "file")
+ADDRESS :: u32(0x0A00_020F) // 10.0.2.15
+@(private = "file")
+MASK :: u32(0xFFFF_FF00)
+
+// Test_Option: one option of a test message.
+@(private = "file")
+Test_Option :: struct {
+	code:  u8,
+	bytes: []u8,
+}
+
+@(private = "file")
+Option_List :: struct {
+	items: [16]Test_Option,
+	count: int,
+}
+
+@(private = "file")
+opt_append :: proc(list: ^Option_List, opt: Test_Option) {
+	list.items[list.count] = opt
+	list.count += 1
+}
+
+@(private = "file")
+opt_remove :: proc(list: ^Option_List, index: int) {
+	for i := index; i < list.count - 1; i += 1 {
+		list.items[i] = list.items[i + 1]
+	}
+	list.count -= 1
+}
+
+@(private = "file")
+opt_slice :: proc(list: ^Option_List) -> []Test_Option {
+	return list.items[:list.count]
+}
+
+@(private = "file")
+word_bytes :: proc(arena: ^memory.Arena, value: u32) -> []u8 {
+	bytes, _ := memory.arena_allocate_bytes(arena, 4, 1)
+	be32_put(bytes, 0, value)
+	return bytes
+}
+
+// reply_of writes a BOOTREPLY with its options, then END.
+@(private = "file")
+reply_of :: proc(arena: ^memory.Arena, address: u32, options: []Test_Option) -> []u8 {
+	message, _ := memory.arena_allocate_bytes(arena, MESSAGE_CAPACITY, 1)
+	for &b in message {
+		b = 0
+	}
+	message[0], message[1], message[2] = 2, 1, 6
+	be32_put(message, 4, TRANSACTION)
+	be32_put(message, 16, address)
+	hardware := HARDWARE
+	copy(message[28:34], hardware[:])
+	be32_put(message, FIXED_SIZE, MAGIC_COOKIE)
+	at := MESSAGE_LEAST
+	for option in options {
+		message[at], message[at + 1] = option.code, u8(len(option.bytes))
+		copy(message[at + 2:], option.bytes)
+		at += 2 + len(option.bytes)
+	}
+	message[at] = u8(Option.End)
+	return message
+}
+
+// good_options gives the options of a good ACK or OFFER.
+@(private = "file")
+good_options :: proc(arena: ^memory.Arena, kind: Message_Type) -> Option_List {
+	options: Option_List
+	type_byte, _ := memory.arena_allocate_bytes(arena, 1, 1)
+	type_byte[0] = u8(kind)
+	opt_append(&options, Test_Option{u8(Option.Message_Type), type_byte})
+	opt_append(&options, Test_Option{u8(Option.Server), word_bytes(arena, SERVER)})
+	opt_append(&options, Test_Option{u8(Option.Lease_Time), word_bytes(arena, 86400)})
+	opt_append(&options, Test_Option{u8(Option.Subnet_Mask), word_bytes(arena, MASK)})
+	opt_append(&options, Test_Option{u8(Option.Router), word_bytes(arena, SERVER)})
+	return options
+}
+
+@(private = "file")
+Hostile_Case :: struct {
+	message: []u8,
+	problem: Reply_Problem,
+}
+
+// Each field of a hostile message is refused at the border, at each edge,
+// and the client changes nothing for it.
+@(test)
+a_hostile_reply_is_refused :: proc(t: ^testing.T) {
+	backing := ([^]u8)(_rt.heap_alloc(128 * 1024))
+	defer _rt.heap_free(backing)
+	arena := memory.arena_make(backing[:128 * 1024])
+
+	good_opts := good_options(&arena, .Ack)
+	good := reply_of(&arena, ADDRESS, opt_slice(&good_opts))
+	reply, problem := reply_read(good, TRANSACTION, HARDWARE)
+	testing.expect(t, problem == .None && reply.kind == .Ack && reply.address == ADDRESS && reply.prefix == 24 && reply.renew_seconds == 43200 && reply.rebind_seconds == 75600)
+
+	cases: [128]Hostile_Case
+	case_count := 0
+	add_case :: proc(cases: ^[128]Hostile_Case, count: ^int, message: []u8, problem: Reply_Problem) {
+		cases[count^] = Hostile_Case{message, problem}
+		count^ += 1
+	}
+
+	add_case(&cases, &case_count, good[:MESSAGE_LEAST - 1], .Too_Short)
+	add_case(&cases, &case_count, good[:0], .Too_Short)
+	{
+		opts := good_options(&arena, .Ack)
+		m := reply_of(&arena, ADDRESS, opt_slice(&opts)); m[0] = 1
+		add_case(&cases, &case_count, m, .Not_A_Reply)
+		n := reply_of(&arena, ADDRESS, opt_slice(&opts)); n[2] = 16
+		add_case(&cases, &case_count, n, .Not_Ethernet)
+		o := reply_of(&arena, ADDRESS, opt_slice(&opts)); be32_put(o, 4, TRANSACTION + 1)
+		add_case(&cases, &case_count, o, .Other_Transaction)
+		p := reply_of(&arena, ADDRESS, opt_slice(&opts)); p[33] ~= 1
+		add_case(&cases, &case_count, p, .Other_Client)
+		q := reply_of(&arena, ADDRESS, opt_slice(&opts)); q[FIXED_SIZE] = 0
+		add_case(&cases, &case_count, q, .No_Cookie)
+	}
+	// An option whose length passes the end, and a code at the last byte.
+	{
+		opts := good_options(&arena, .Ack)
+		m := reply_of(&arena, ADDRESS, opt_slice(&opts))
+		m[MESSAGE_LEAST + 1] = 255
+		add_case(&cases, &case_count, m[:MESSAGE_LEAST + 100], .Option_Past_End)
+		n := good[:MESSAGE_LEAST + 1]
+		add_case(&cases, &case_count, n, .Option_Past_End)
+	}
+	// A byte after END that is not padding.
+	{
+		opts := good_options(&arena, .Ack)
+		m := reply_of(&arena, ADDRESS, opt_slice(&opts))
+		m[len(m) - 1] = 7
+		add_case(&cases, &case_count, m, .Bytes_After_End)
+	}
+	twice := good_options(&arena, .Ack)
+	opt_append(&twice, Test_Option{u8(Option.Server), word_bytes(&arena, SERVER)})
+	add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&twice)), .Option_Twice)
+
+	long_type := good_options(&arena, .Ack)
+	long_type.items[0].bytes = word_bytes(&arena, 5)
+	add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&long_type)), .Bad_Option_Length)
+
+	short_router := good_options(&arena, .Ack)
+	short_router.items[4].bytes = word_bytes(&arena, SERVER)[:3]
+	add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&short_router)), .Bad_Option_Length)
+
+	no_type := good_options(&arena, .Ack)
+	opt_remove(&no_type, 0)
+	add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&no_type)), .No_Message_Type)
+
+	for kind in ([?]u8{0, 1, 3, 4, 7, 8, 9, 255}) {
+		other := good_options(&arena, .Ack)
+		kb, _ := memory.arena_allocate_bytes(&arena, 1, 1)
+		kb[0] = kind
+		other.items[0].bytes = kb
+		add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&other)), .Bad_Message_Type)
+	}
+	no_server := good_options(&arena, .Ack)
+	opt_remove(&no_server, 1)
+	add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&no_server)), .No_Server)
+
+	no_lease := good_options(&arena, .Ack)
+	opt_remove(&no_lease, 2)
+	add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&no_lease)), .No_Lease)
+
+	zero_lease := good_options(&arena, .Ack)
+	zero_lease.items[2].bytes = word_bytes(&arena, 0)
+	add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&zero_lease)), .Zero_Lease)
+
+	for mask in ([?]u32{0, 0xFF00_FF00, 0xFE00_0000, 0xFFFF_FFFE, 0xFFFF_FFFF, 0x00FF_FFFF}) {
+		bad := good_options(&arena, .Ack)
+		bad.items[3].bytes = word_bytes(&arena, mask)
+		add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&bad)), .Bad_Mask)
+	}
+	no_mask := good_options(&arena, .Ack)
+	opt_remove(&no_mask, 3)
+	add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&no_mask)), .Bad_Mask)
+
+	for address in ([?]u32{0, 0xFFFF_FFFF, 0x0A00_0200, 0x0A00_02FF, 0x7F00_0001, 0xE000_0001, 0xF000_0001, 0x0000_0001}) {
+		opts := good_options(&arena, .Ack)
+		add_case(&cases, &case_count, reply_of(&arena, address, opt_slice(&opts)), .Bad_Address)
+	}
+	for router in ([?]u32{0x0A00_0302, 0x0A00_0200, 0x0A00_02FF, 0xC0A8_0001}) {
+		outside := good_options(&arena, .Ack)
+		outside.items[4].bytes = word_bytes(&arena, router)
+		add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&outside)), .Router_Outside)
+	}
+	Times :: struct {
+		renew, rebind: u32,
+	}
+	for times in ([?]Times{{50000, 40000}, {43200, 43200}, {80000, 86400}, {86400, 90000}, {1, 86400}}) {
+		bad := good_options(&arena, .Ack)
+		opt_append(&bad, Test_Option{u8(Option.Renew_Time), word_bytes(&arena, times.renew)})
+		opt_append(&bad, Test_Option{u8(Option.Rebind_Time), word_bytes(&arena, times.rebind)})
+		add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&bad)), .Bad_Times)
+	}
+	overload := good_options(&arena, .Ack)
+	overload_val := [1]u8{3}
+	opt_append(&overload, Test_Option{u8(Option.Overload), overload_val[:]})
+	add_case(&cases, &case_count, reply_of(&arena, ADDRESS, opt_slice(&overload)), .Overload)
+
+	for i in 0 ..< case_count {
+		item := cases[i]
+		_, refused := reply_read(item.message, TRANSACTION, HARDWARE)
+		testing.expect_value(t, refused, item.problem)
+	}
+	// A refused reply changes nothing of a client that waits for an offer.
+	client: Client
+	client_start(&client, HARDWARE, 0)
+	out: [MESSAGE_CAPACITY]u8
+	first := client_tick(&client, out[:], 0, TRANSACTION)
+	testing.expect(t, first.send && first.broadcast && client.phase == .Selecting)
+	before := client
+	for i in 0 ..< case_count {
+		item := cases[i]
+		output, _ := client_receive(&client, item.message, out[:], 10)
+		testing.expect(t, !output.send && output.event == .None)
+		testing.expect(t, client == before)
+	}
+	// What is taken at the edges: a NAK needs no lease, a router list of
+	// two, an infinite lease with no times, a prefix of 8 and of 30.
+	nak: Option_List
+	nak_byte := [1]u8{u8(Message_Type.Nak)}
+	opt_append(&nak, Test_Option{u8(Option.Message_Type), nak_byte[:]})
+	opt_append(&nak, Test_Option{u8(Option.Server), word_bytes(&arena, SERVER)})
+	nak_reply, nak_problem := reply_read(reply_of(&arena, 0, opt_slice(&nak)), TRANSACTION, HARDWARE)
+	testing.expect(t, nak_problem == .None && nak_reply.kind == .Nak)
+
+	two_routers := good_options(&arena, .Ack)
+	two_routers_buf, _ := memory.arena_allocate_bytes(&arena, 8, 1)
+	be32_put(two_routers_buf, 0, SERVER)
+	be32_put(two_routers_buf, 4, 0x0A00_0203)
+	two_routers.items[4].bytes = two_routers_buf
+	_, two_problem := reply_read(reply_of(&arena, ADDRESS, opt_slice(&two_routers)), TRANSACTION, HARDWARE)
+	testing.expect_value(t, two_problem, Reply_Problem.None)
+
+	infinite := good_options(&arena, .Ack)
+	infinite.items[2].bytes = word_bytes(&arena, INFINITE_LEASE)
+	_, infinite_problem := reply_read(reply_of(&arena, ADDRESS, opt_slice(&infinite)), TRANSACTION, HARDWARE)
+	testing.expect_value(t, infinite_problem, Reply_Problem.None)
+
+	for mask in ([?]u32{0xFF00_0000, 0xFFFF_FFFC}) {
+		edge := good_options(&arena, .Ack)
+		edge.items[3].bytes = word_bytes(&arena, mask)
+		edge.items[4].bytes = word_bytes(&arena, mask == 0xFF00_0000 ? 0x0A00_0001 : 0x0A00_020D)
+		address := mask == 0xFF00_0000 ? ADDRESS : u32(0x0A00_020E)
+		_, edge_problem := reply_read(reply_of(&arena, address, opt_slice(&edge)), TRANSACTION, HARDWARE)
+		testing.expect_value(t, edge_problem, Reply_Problem.None)
+	}
+}
+
+// The exchange: DISCOVER, OFFER, REQUEST of the offer, ACK; an ACK of
+// another server or of another address is no answer; the waits double up
+// to their last one; T1 renews by unicast, T2 rebinds by broadcast, and the
+// end of the lease drops the address and starts again.
+@(test)
+the_exchange_and_the_times_of_a_lease :: proc(t: ^testing.T) {
+	backing := ([^]u8)(_rt.heap_alloc(32 * 1024))
+	defer _rt.heap_free(backing)
+	arena := memory.arena_make(backing[:32 * 1024])
+
+	client: Client
+	out: [MESSAGE_CAPACITY]u8
+	client_start(&client, HARDWARE, 1000)
+	testing.expect(t, !client_tick(&client, out[:], 999, TRANSACTION).send)
+	discover := client_tick(&client, out[:], 1000, TRANSACTION)
+	testing.expect(t, discover.send && discover.broadcast && !discover.from_address && discover.length >= MESSAGE_LEAST)
+	testing.expect(t, out[0] == 1 && be32(out[:], 4) == TRANSACTION && out[MESSAGE_LEAST] == u8(Option.Message_Type) && out[MESSAGE_LEAST + 2] == u8(Message_Type.Discover))
+	// The waits double: 4 s, 8 s, ... up to 64 s.
+	now := u64(1000)
+	for expected in ([?]u64{8_000, 16_000, 32_000, 64_000, 64_000}) {
+		now = client.deadline
+		again := client_tick(&client, out[:], now, TRANSACTION + 9)
+		testing.expect(t, again.send && client.wait == expected && client.transaction == TRANSACTION, "expected doubled wait")
+	}
+	offer_opts := good_options(&arena, .Offer)
+	offer, _ := client_receive(&client, reply_of(&arena, ADDRESS, opt_slice(&offer_opts)), out[:], now)
+	testing.expect(t, offer.send && offer.broadcast && !offer.from_address && client.phase == .Requesting)
+	testing.expect(t, out[MESSAGE_LEAST + 2] == u8(Message_Type.Request) && be32(out[:], MESSAGE_LEAST + 5) == ADDRESS)
+	// An ACK of another server, or of another address, is no answer.
+	other_server := good_options(&arena, .Ack)
+	other_server.items[1].bytes = word_bytes(&arena, 0x0A00_0203)
+	ignored, _ := client_receive(&client, reply_of(&arena, ADDRESS, opt_slice(&other_server)), out[:], now)
+	testing.expect(t, ignored.event == .None && client.phase == .Requesting)
+	ack_opts := good_options(&arena, .Ack)
+	ignored, _ = client_receive(&client, reply_of(&arena, ADDRESS + 1, opt_slice(&ack_opts)), out[:], now)
+	testing.expect(t, ignored.event == .None && client.phase == .Requesting)
+	bound, _ := client_receive(&client, reply_of(&arena, ADDRESS, opt_slice(&ack_opts)), out[:], now)
+	testing.expect(t, bound.event == .Bound && client.phase == .Bound && client.lease.address == ADDRESS)
+	start := now
+	testing.expect_value(t, client.deadline, start + 43200 * 1000)
+	// A message to a client that holds its lease and waits for no answer
+	// changes nothing.
+	stray, _ := client_receive(&client, reply_of(&arena, ADDRESS, opt_slice(&ack_opts)), out[:], start + 5)
+	testing.expect(t, stray.event == .None && client.bound_at == start)
+	// T1: a REQUEST by unicast to the server, with the address in ciaddr.
+	renew := client_tick(&client, out[:], start + 43200 * 1000, TRANSACTION + 1)
+	testing.expect(t, renew.send && !renew.broadcast && renew.from_address && renew.destination == SERVER && client.phase == .Renewing && be32(out[:], 12) == ADDRESS)
+	// T2: a REQUEST by broadcast, from the address held, which ciaddr names
+	// (RFC 2131, section 4.4.5).
+	rebind := client_tick(&client, out[:], start + 75600 * 1000, TRANSACTION + 2)
+	testing.expect(t, rebind.send && rebind.broadcast && rebind.from_address && client.phase == .Rebinding && be32(out[:], 12) == ADDRESS)
+	// The end of the lease: the address is lost, and the next tick sends a
+	// DISCOVER of a new transaction.
+	lost := client_tick(&client, out[:], start + 86400 * 1000, TRANSACTION + 3)
+	testing.expect(t, lost.event == .Lost && client.phase == .Init)
+	again := client_tick(&client, out[:], start + 86400 * 1000, TRANSACTION + 4)
+	testing.expect(t, again.send && !again.from_address && client.phase == .Selecting && client.transaction == TRANSACTION + 4)
+}
+
+// A NAK to a REQUEST starts again from DISCOVER; a NAK to a renewal drops
+// the address; a renewal of another address is no answer.
+@(test)
+a_refused_request_starts_again :: proc(t: ^testing.T) {
+	backing := ([^]u8)(_rt.heap_alloc(32 * 1024))
+	defer _rt.heap_free(backing)
+	arena := memory.arena_make(backing[:32 * 1024])
+
+	client: Client
+	out: [MESSAGE_CAPACITY]u8
+	client_start(&client, HARDWARE, 0)
+	client_tick(&client, out[:], 0, TRANSACTION)
+	offer_opts := good_options(&arena, .Offer)
+	client_receive(&client, reply_of(&arena, ADDRESS, opt_slice(&offer_opts)), out[:], 1)
+	nak: Option_List
+	nak_byte := [1]u8{u8(Message_Type.Nak)}
+	opt_append(&nak, Test_Option{u8(Option.Message_Type), nak_byte[:]})
+	opt_append(&nak, Test_Option{u8(Option.Server), word_bytes(&arena, SERVER)})
+	refused, _ := client_receive(&client, reply_of(&arena, 0, opt_slice(&nak)), out[:], 2)
+	testing.expect(t, refused.event == .None && client.phase == .Init)
+	client_tick(&client, out[:], 2, TRANSACTION)
+	client_receive(&client, reply_of(&arena, ADDRESS, opt_slice(&offer_opts)), out[:], 3)
+	ack_opts := good_options(&arena, .Ack)
+	client_receive(&client, reply_of(&arena, ADDRESS, opt_slice(&ack_opts)), out[:], 4)
+	testing.expect(t, client.phase == .Bound)
+	client_tick(&client, out[:], 4 + 43200 * 1000, TRANSACTION + 1)
+	testing.expect(t, client.phase == .Renewing)
+	other := good_options(&arena, .Ack)
+	// The transaction of the renewal.
+	moved := reply_of(&arena, ADDRESS + 1, opt_slice(&other))
+	be32_put(moved, 4, TRANSACTION + 1)
+	ignored, _ := client_receive(&client, moved, out[:], 5 + 43200 * 1000)
+	testing.expect(t, ignored.event == .None && client.phase == .Renewing)
+	nak_renew := reply_of(&arena, 0, opt_slice(&nak))
+	be32_put(nak_renew, 4, TRANSACTION + 1)
+	lost, _ := client_receive(&client, nak_renew, out[:], 6 + 43200 * 1000)
+	testing.expect(t, lost.event == .Lost && client.phase == .Init)
+}
+
+@(private = "file")
+dhcp_plan_of :: proc(arena: ^memory.Arena, changes: []chosen_values.Change) -> (plan: plan_values.Owner_Values) {
+	bytes, _ := memory.arena_allocate_bytes(arena, chosen_values.HEADER_SIZE + 8 * chosen_values.ENTRY_SIZE + 64, 1)
+	written, _ := chosen_values.write_record({}, changes, bytes)
+	plan.locks, _ = chosen_values.read_record(bytes[:written])
+	return plan
+}
+
+// The static address of the plan: no text asks DHCP; one text without the
+// other, and texts that network.interface_address_of_text refuses, start
+// DHCP with the problem; a whole address is taken. The edges of each text
+// are the tests of modus:network.
+@(test)
+a_static_address_of_the_plan_is_read_at_its_border :: proc(t: ^testing.T) {
+	backing := ([^]u8)(_rt.heap_alloc(32 * 1024))
+	defer _rt.heap_free(backing)
+	arena := memory.arena_make(backing[:32 * 1024])
+
+	_, none_found, none_problem := static_of({})
+	testing.expect(t, !none_found && none_problem == .None)
+	Static_Case :: struct {
+		address, gateway: string,
+		problem:          network.Interface_Text_Problem,
+	}
+	for item in ([?]Static_Case{{"10.0.2.15/24", "", .Gateway_Text}, {"", "10.0.2.2", .Address_Text}, {"10.0.2.15", "10.0.2.2", .Prefix_Text}, {"10.0.2.15/33", "10.0.2.2", .Prefix_Length}, {"10.0.2.255/24", "10.0.2.2", .Local_Address}, {"10.0.2.15/24", "10.0.3.2", .Gateway}}) {
+		changes: [2]chosen_values.Change
+		change_count := 0
+		if item.address != "" {
+			changes[change_count] = chosen_values.Change{name = STATIC_ADDRESS_FIELD, kind = .Choose_Text, text = item.address}
+			change_count += 1
+		}
+		if item.gateway != "" {
+			changes[change_count] = chosen_values.Change{name = STATIC_GATEWAY_FIELD, kind = .Choose_Text, text = item.gateway}
+			change_count += 1
+		}
+		_, found, problem := static_of(dhcp_plan_of(&arena, changes[:change_count]))
+		testing.expect(t, found && problem == item.problem, "static address problem mismatch")
+	}
+	// A word in place of a text is no text: the plan gives no address.
+	word_changes := [1]chosen_values.Change{{name = STATIC_ADDRESS_FIELD, kind = .Choose, value = u64(ADDRESS)}}
+	_, word_found, _ := static_of(dhcp_plan_of(&arena, word_changes[:]))
+	testing.expect(t, !word_found)
+	good_changes := [2]chosen_values.Change{
+		{name = STATIC_ADDRESS_FIELD, kind = .Choose_Text, text = "10.0.2.15/24"},
+		{name = STATIC_GATEWAY_FIELD, kind = .Choose_Text, text = "10.0.2.2"},
+	}
+	static, found, problem := static_of(dhcp_plan_of(&arena, good_changes[:]))
+	testing.expect(t, found && problem == .None && static.address == ADDRESS && static.mask == MASK && static.prefix == 24 && static.gateway == SERVER)
+}
+
+run_dhcp_client_test :: proc() -> int {
+	state: testing.T
+	a_hostile_reply_is_refused(&state)
+	the_exchange_and_the_times_of_a_lease(&state)
+	a_refused_request_starts_again(&state)
+	a_static_address_of_the_plan_is_read_at_its_border(&state)
+	return state.failed
+}

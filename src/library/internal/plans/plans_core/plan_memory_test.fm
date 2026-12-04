@@ -1,0 +1,142 @@
+#+build !freestanding
+module plans_core
+
+import _rt "base:runtime"
+import "formula:memory"
+import "formula:testing"
+import pr "modus:contract/plans_recipes"
+
+// The memory of the core in the tests: the heap, with a count of the
+// blocks taken and given, and a bound of the bytes that a test lowers to
+// play a budget that pays no more.
+Test_Memory :: struct {
+	blocks_out: int,
+	bytes_left: int,
+}
+
+test_memory_port :: proc(mem: ^Test_Memory) -> Memory_Port {
+	mem.bytes_left = max(int)
+	return {user = mem, take = test_memory_take, give = test_memory_give}
+}
+
+@(private = "file")
+test_memory_take :: proc "contextless" (user: rawptr, bytes: int) -> []u8 {
+	context = Context{}
+	mem := (^Test_Memory)(user)
+	if bytes > mem.bytes_left {
+		return nil
+	}
+	mem.bytes_left -= bytes
+	mem.blocks_out += 1
+	if bytes <= 0 {
+		return nil
+	}
+	raw := _rt.heap_alloc(bytes)
+	buf := ([^]u8)(raw)[:bytes]
+	memory.bytes_zero(buf)
+	return buf
+}
+
+@(private = "file")
+test_memory_give :: proc "contextless" (user: rawptr, block: []u8) {
+	context = Context{}
+	mem := (^Test_Memory)(user)
+	if mem.bytes_left <= max(int) - len(block) {
+		mem.bytes_left += len(block)
+	}
+	mem.blocks_out -= 1
+	if len(block) > 0 {
+		_rt.heap_free(raw_data(block))
+	}
+}
+
+TEST_PLAN_CAPACITY :: 64
+
+test_alloc_zero_bytes :: proc(count: int) -> []u8 {
+	if count <= 0 {
+		return nil
+	}
+	raw := _rt.heap_alloc(count)
+	buf := ([^]u8)(raw)[:count]
+	memory.bytes_zero(buf)
+	return buf
+}
+
+test_plans_state_new :: proc() -> ^Plans_State {
+	raw := _rt.heap_alloc(size_of(Plans_State))
+	memory.bytes_zero(([^]u8)(raw)[:size_of(Plans_State)])
+	return (^Plans_State)(raw)
+}
+
+test_plans_state_free :: proc(state: ^Plans_State) {
+	if state == nil {
+		return
+	}
+	forget(state)
+	if state.memory.user != nil {
+		_rt.heap_free(state.memory.user)
+		state.memory.user = nil
+	}
+	_rt.heap_free(state)
+}
+
+test_store_free :: proc(store: ^pr.Memory_Private_Store) {
+	if store == nil {
+		return
+	}
+	if len(store.large_bytes) > 0 {
+		_rt.heap_free(raw_data(store.large_bytes))
+		store.large_bytes = nil
+	}
+	_rt.heap_free(store)
+}
+
+test_plan :: proc(principal: u64, count: u32, capacity := TEST_PLAN_CAPACITY) -> pr.Plan_Spec {
+	bytes, _ := pr.plan_bytes_for(max(int(count), capacity))
+	plan := pr.plan_of_memory(principal, test_alloc_zero_bytes(bytes))
+	plan.entry_count = count
+	return plan
+}
+
+test_plan_copy :: proc(plan: ^pr.Plan_Spec) -> pr.Plan_Spec {
+	copied := test_plan(plan.principal, 0, max(len(plan.entries), 1))
+	pr.plan_copy(&copied, plan)
+	return copied
+}
+
+// plans_test_state_init starts state with a memory store that the test frees.
+plans_test_state_init :: proc(state: ^Plans_State, display_slot: u32) -> ^pr.Memory_Private_Store {
+	store_raw := _rt.heap_alloc(size_of(pr.Memory_Private_Store))
+	memory.bytes_zero(([^]u8)(store_raw)[:size_of(pr.Memory_Private_Store)])
+	store := (^pr.Memory_Private_Store)(store_raw)
+	// Room for the generation objects of the largest plans of the tests.
+	store.large_bytes = test_alloc_zero_bytes(4 * 1024 * 1024)
+	mem_raw := _rt.heap_alloc(size_of(Test_Memory))
+	memory.bytes_zero(([^]u8)(mem_raw)[:size_of(Test_Memory)])
+	mem := (^Test_Memory)(mem_raw)
+	state_init(state, display_slot, pr.memory_private_store_port(store), test_memory_port(mem))
+	return store
+}
+
+@(test)
+test_plan_memory_port_tracks_blocks_and_budget :: proc(t: ^testing.T) {
+	mem: Test_Memory
+	port := test_memory_port(&mem)
+	mem.bytes_left = 128
+	block := port.take(port.user, 64)
+	testing.expect_value(t, len(block), 64)
+	testing.expect_value(t, mem.blocks_out, 1)
+	testing.expect_value(t, mem.bytes_left, 64)
+	refused := port.take(port.user, 65)
+	testing.expect(t, refused == nil)
+	testing.expect_value(t, mem.blocks_out, 1)
+	port.give(port.user, block)
+	testing.expect_value(t, mem.blocks_out, 0)
+	testing.expect_value(t, mem.bytes_left, 128)
+}
+
+run_plan_memory_test :: proc() -> int {
+	state: testing.T
+	test_plan_memory_port_tracks_blocks_and_budget(&state)
+	return state.failed
+}
