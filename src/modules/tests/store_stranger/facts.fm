@@ -1,6 +1,6 @@
-module store_stranger
+#module store_stranger
 
-import "modus:contract/value_kinds"
+#import "modus:contract/value_kinds"
 
 // The log facts of the test module store_stranger (src/md/features/log_facts.md).
 

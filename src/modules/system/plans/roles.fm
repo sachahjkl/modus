@@ -3,18 +3,18 @@
 // "Apply, the difference and the rollback"). The core lends the roles page
 // once; the service writes there the whole set of the role overrides of a
 // generation, and the core takes it whole or refuses it whole.
-module plans_service
+#module plans_service
 
-import "base:intrinsics"
-import "internal:plans/plans_core"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/plan_values"
-import "modus:contract/value_kinds"
-import rd "modus:contract/root_delegation"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:plans/plans_core"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/plan_values"
+#import "modus:contract/value_kinds"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:system"
 
 // The bound of the wait for the completion of a Plan_Roles: the core
 // answers at once, so only a core that hangs meets it.

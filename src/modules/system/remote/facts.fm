@@ -1,9 +1,9 @@
-module remote_service
+#module remote_service
 
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
-import "modus:quic"
-import "modus:quic_server"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
+#import "modus:quic"
+#import "modus:quic_server"
 
 // The log facts of the remote service (src/md/features/log_facts.md, "The
 // facts of the device services and of the network"): the keys of the

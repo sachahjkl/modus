@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/fixed_addresses"
-import op "modus:contract/operation"
-import "formula:testing"
+#import "modus:contract/fixed_addresses"
+op :: #import "modus:contract/operation"
+#import "std:testing"
 
 // The modules of a process end before the band of the fixed ranges: a
 // module and the page with no memory after it end at MODULES_END or

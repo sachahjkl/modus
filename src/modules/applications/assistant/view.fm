@@ -1,12 +1,12 @@
-module assistant_window
+#module assistant_window
 
-import "internal:assistant/conversation"
-import "internal:assistant/conversation_view"
-import "internal:assistant/result_lines"
-import "modus:contract/text_encoding"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "internal:assistant/conversation"
+#import "internal:assistant/conversation_view"
+#import "internal:assistant/result_lines"
+#import "modus:contract/text_encoding"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 // The view of the conversation (src/md/features/assistant.md, "The view of
 // the conversation"): the entries, oldest first, in a view that scrolls,

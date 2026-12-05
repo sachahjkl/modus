@@ -1,4 +1,4 @@
-module plans_recipes
+#module plans_recipes
 
 // The stage builder (src/md/features/bootstrap.md, "The stage form"): a
 // recipe of it runs one stage of the bootstrap chain. Its input "stage" is
@@ -7,9 +7,9 @@ module plans_recipes
 // the module in a call host with no grant and no clock, and keeps the output
 // of the stage as one blob.
 
-import "modus:contract/blake3"
-import module "modus:contract/module"
-import "modus:contract/object_cache"
+#import "modus:contract/blake3"
+module :: #import "modus:contract/module"
+#import "modus:contract/object_cache"
 
 STAGE_BUILDER_DOMAIN :: "modus builder stage v1"
 

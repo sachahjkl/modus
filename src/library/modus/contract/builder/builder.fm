@@ -3,11 +3,11 @@
 // build in the private store of the service recipes, the name of the
 // export, and the bound of one build. The service recipes and each builder
 // agree on it; a host test checks the context that the service makes.
-module builder
+#module builder
 
-import "modus:contract/blake3"
-import "modus:contract/isolated"
-import op "modus:contract/operation"
+#import "modus:contract/blake3"
+#import "modus:contract/isolated"
+op :: #import "modus:contract/operation"
 
 // The slots of the context of a builder. The call host takes the call
 // ring and the call region, as each call host; the two stores are shares

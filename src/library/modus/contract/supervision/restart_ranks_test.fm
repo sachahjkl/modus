@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module supervision
+#module supervision
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/role_contract"
+#import "std:testing"
+#import "modus:contract/role_contract"
 
 @(test)
 test_restart_rank_refusal_border_parser :: proc(t: ^testing.T) {

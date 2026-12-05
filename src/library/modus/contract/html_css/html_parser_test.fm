@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module html_css
+#module html_css
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/draw_record"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/draw_record"
 
 // The tests of the tree builder after the WHATWG: each tries a page that
 // the standard reads in one exact way, or a page that tries to break the

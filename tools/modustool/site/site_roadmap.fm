@@ -2,14 +2,14 @@
 // planned work, beside the page of the releases, which lists the work that
 // is done. The entries are those of ROADMAP.md (tools/modustool/site/checks/roadmap.fm);
 // the site adds no sentence to them.
-module site
+#module site
 
-import "checks"
-import "formula:collections"
-import "formula:format"
-import "formula:strings"
-import "foundation"
-import "rt"
+#import "checks"
+#import "std:collections"
+#import "std:format"
+#import "std:strings"
+#import "foundation"
+#import "rt"
 
 SITE_ROADMAP_FOLDER :: "roadmap"
 

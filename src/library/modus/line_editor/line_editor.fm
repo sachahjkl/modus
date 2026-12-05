@@ -15,9 +15,9 @@
 // The text of a line is UTF-8 (src/md/data/text_encoding.md, "The chosen
 // form"). The caret is a place in bytes, before a whole
 // character; each key moves it, removes or inserts a whole character.
-module line_editor
+#module line_editor
 
-import "modus:contract/text_encoding"
+#import "modus:contract/text_encoding"
 
 // The bytes of one line: a pipeline of several stages, a pasted hash with
 // a long call, a record literal of many fields. A text process shows the

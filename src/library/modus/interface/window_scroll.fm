@@ -1,9 +1,9 @@
-module interface
+#module interface
 
-import "modus:contract/draw_record"
-import "modus:display"
-import "modus:graphics"
-import "modus:system"
+#import "modus:contract/draw_record"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:system"
 
 // The scroll of a window whose layout is larger than its view, the logical
 // size of its surface (src/md/features/window_scroll.md). The compositor

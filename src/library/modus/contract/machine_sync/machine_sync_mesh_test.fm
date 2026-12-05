@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module machine_sync
+#module machine_sync
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/object_cache"
-import "modus:contract/role_contract"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/object_cache"
+#import "modus:contract/role_contract"
 
 @(private = "file")
 LOCAL_MACHINE :: [32]u8{0 = 0x11}

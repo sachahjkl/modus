@@ -4,16 +4,16 @@
 //
 // Zero heap allocations, zero kernel driver code; frames move directly between
 // the NIC's DMA descriptor rings and the client's frame and read regions.
-module frame_service
+#module frame_service
 
-import "driver:driver_harness"
-import "driver:igc"
-import "driver:pci"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/frame"
-import "modus:contract/ring"
-import "modus:system"
+#import "driver:driver_harness"
+#import "driver:igc"
+#import "driver:pci"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/frame"
+#import "modus:contract/ring"
+#import "modus:system"
 
 // Package-level BSS state so descriptor slot metadata never sits on the stack.
 igc_ctrl: igc.Controller

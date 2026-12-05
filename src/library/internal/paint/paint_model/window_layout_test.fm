@@ -1,14 +1,14 @@
 #+build !freestanding
-module paint_model
+#module paint_model
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:contract/scale_factor"
-import "modus:graphics"
-import "modus:layout"
+#import "std:testing"
+#import "modus:contract/scale_factor"
+#import "modus:graphics"
+#import "modus:layout"
 
 @(private = "file")
 rect_inside :: proc(inner, outer: layout.Rect) -> bool {

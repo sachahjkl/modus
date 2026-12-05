@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/ring"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
 
 // The kernel ring of these cases: the smallest ring, in memory of the test.
 @(private = "file")

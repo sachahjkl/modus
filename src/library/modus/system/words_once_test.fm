@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "formula:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "std:testing"
 
 // A list with no word twice is kept whole; a word twice keeps its first
 // place and the order of the others; a word with two values ends the wait

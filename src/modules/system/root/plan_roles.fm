@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The roles of the plan of principal 0, which the holder of Plans gives
 // with the command Plan_Roles (modus:contract/root_ring;
@@ -14,17 +14,17 @@ module root
 // change keeps running; a new start or a new connection reaches the new
 // holder.
 
-import "base:intrinsics"
-import "internal:root/role_policy"
-import "modus:contract/call_outcome"
-import "modus:contract/blake3"
-import "modus:contract/isolated"
-import "modus:contract/ring"
-import "modus:contract/role_contract"
-import rd "modus:contract/root_delegation"
-import "modus:contract/root_ring"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:root/role_policy"
+#import "modus:contract/call_outcome"
+#import "modus:contract/blake3"
+#import "modus:contract/isolated"
+#import "modus:contract/ring"
+#import "modus:contract/role_contract"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/root_ring"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The bytes behind the overrides of role_holder_names.
 role_override_names: role_policy.Override_Names

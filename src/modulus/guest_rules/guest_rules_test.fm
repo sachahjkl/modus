@@ -1,11 +1,11 @@
 // Pure-Formula unit test suite for `guest_rules`, runnable via:
 //   formula --collection modus=build/formula/modus/library/modus \
 //           run src/modulus/guest_rules run_guest_rules_tests
-module guest_rules
+#module guest_rules
 
-import "formula:testing"
-import "modus:contract/byte_order"
-import op "modus:contract/operation"
+#import "std:testing"
+#import "modus:contract/byte_order"
+op :: #import "modus:contract/operation"
 
 // The word of EVENTINJ, bit by bit, for each kind (the AMD manual, volume
 // 2, "Event Injection").

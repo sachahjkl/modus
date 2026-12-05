@@ -11,11 +11,11 @@
 //
 // See [scale factor](term:scale-factor) and
 // [logical pixel](term:logical-pixel).
-module scale_factor
+#module scale_factor
 
-import "modus:contract/draw_record"
-import "modus:contract/enum_word"
-import "modus:contract/reference_screen"
+#import "modus:contract/draw_record"
+#import "modus:contract/enum_word"
+#import "modus:contract/reference_screen"
 
 // The eighths of the scale 1: a logical pixel that is one pixel of the
 // screen.

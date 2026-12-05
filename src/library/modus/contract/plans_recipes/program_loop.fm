@@ -1,18 +1,18 @@
-module plans_recipes
+#module plans_recipes
 
 // The recipe of a C program and the lexicon that holds its source
 // (src/md/features/program_loop.md): the hash of the native C builder,
 // the recipe of one C source, and the evaluation of a lexicon that
 // lexicons.new makes with no lexicon.lex.
 
-import "modus:contract/blake3"
-import "modus:contract/declaration_eval"
-import "modus:contract/errors"
-import "modus:contract/lexicon_metadata"
-import module "modus:contract/module"
-import "modus:contract/object_cache"
-import "modus:contract/root_delegation"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/errors"
+#import "modus:contract/lexicon_metadata"
+module :: #import "modus:contract/module"
+#import "modus:contract/object_cache"
+#import "modus:contract/root_delegation"
+#import "modus:contract/tree_hash"
 
 // The context of the hash of the native C builder.
 C_BUILDER_DOMAIN :: "modus builder c v1"

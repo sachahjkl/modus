@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module text_rendering
+#module text_rendering
 
-import "formula:testing"
-import "modus:contract/text_encoding"
-import "modus:vector_font"
+#import "std:testing"
+#import "modus:contract/text_encoding"
+#import "modus:vector_font"
 
 // The shapers of Khmer, Myanmar and USE (khmer.fm, myanmar.fm,
 // universal.fm) against HarfBuzz. The expected glyphs come from HarfBuzz

@@ -1,7 +1,7 @@
-module store
+#module store
 
-import "modus:contract/enum_word"
-import "modus:contract/text_encoding"
+#import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
 
 // Strict object path parser and validator for read-only object lookups across
 // granted trees (src/md/features/objects_by_hash.md).

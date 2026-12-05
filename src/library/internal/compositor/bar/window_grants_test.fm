@@ -1,8 +1,8 @@
 #+build !freestanding
-module bar
+#module bar
 
-import "formula:memory"
-import "formula:testing"
+#import "std:memory"
+#import "std:testing"
 
 @(private = "file")
 grants_repeat_byte :: proc(buf: []u8, ch: u8) -> string {

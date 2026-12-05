@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import "formula:testing"
-import "modus:contract/fixed_addresses"
-import op "modus:contract/operation"
-import "modus:contract/start_grant"
+#import "std:testing"
+#import "modus:contract/fixed_addresses"
+op :: #import "modus:contract/operation"
+#import "modus:contract/start_grant"
 
 // A slot of the context takes one handle. The slots that the edges name
 // are refused first: -1, one past the last handle, the largest slot, and

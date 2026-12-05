@@ -42,24 +42,24 @@
 // See [surface](term:surface), [whole frame](term:whole-frame),
 // [resizable window](term:resizable-window) and
 // [compositor](term:compositor).
-module display
+#module display
 
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "base:intrinsics"
-import "modus:contract/errors"
-import "modus:graphics"
-import "modus:contract/ring"
-import "modus:key_path"
-import "modus:contract/fixed_addresses"
-import "modus:contract/font_outlines"
-import op "modus:contract/operation"
-import "modus:text_rendering"
-import "modus:contract/pointer_pictures"
-import "modus:contract/scale_factor"
-import "modus:contract/settings"
-import "modus:contract/text_encoding"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/errors"
+#import "modus:graphics"
+#import "modus:contract/ring"
+#import "modus:key_path"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/font_outlines"
+op :: #import "modus:contract/operation"
+#import "modus:text_rendering"
+#import "modus:contract/pointer_pictures"
+#import "modus:contract/scale_factor"
+#import "modus:contract/settings"
+#import "modus:contract/text_encoding"
+#import "modus:system"
 
 // A command of a process to the compositor, on the ring of its window.
 Command :: enum u32 {
@@ -1046,8 +1046,8 @@ open :: proc "contextless" (ctx: ^system.Context, width, height: int, title: str
 	case height < 1 || height > SURFACE_LIMIT:
 		errors.fail(error, 0, .Bad_Value, .None, 3, i64(height), SURFACE_LIMIT)
 		return {}, false
-	case len(title) > len(system.Name) - 1:
-		errors.fail(error, 0, .Too_Long, .Bytes, 4, i64(len(title)), len(system.Name) - 1)
+	case len(title) > size_of(system.Name) - 1:
+		errors.fail(error, 0, .Too_Long, .Bytes, 4, i64(len(title)), size_of(system.Name) - 1)
 		return {}, false
 	}
 	text_settings_open(ctx)

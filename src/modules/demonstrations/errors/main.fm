@@ -77,26 +77,26 @@
 // refuses: the root service lets it call no service), and **Debug_Image**
 // (the names of the stack trace). Its log handle has the right Give, for
 // its child.
-module errors_process
+#module errors_process
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/fixed_addresses"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:storage"
-import store "modus:contract/store"
-import terminal "modus:terminal"
-import "modus:contract/ring"
-import "modus:random"
-import "modus:contract/root_ring"
-import "modus:contract/value_kinds"
-import "modus:system"
-import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:storage"
+store :: #import "modus:contract/store"
+terminal :: #import "modus:terminal"
+#import "modus:contract/ring"
+#import "modus:random"
+#import "modus:contract/root_ring"
+#import "modus:contract/value_kinds"
+#import "modus:system"
+#import "base:intrinsics"
 
 // The tool counts the module, its stacks and the window at the largest scale
 // (measured peak at ready 3135 pages for a floor of 6017 pages); fault, its

@@ -1,7 +1,7 @@
-module terminal_records
+#module terminal_records
 
-import op "modus:contract/operation"
-import "modus:system"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // The context of a terminal that draws no window: serial_terminal and
 // grid_terminal (src/md/features/console_renderers.md, "The context of a

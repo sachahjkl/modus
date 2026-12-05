@@ -1,7 +1,7 @@
-module debugging
+#module debugging
 
-import debug_object "modus:contract/debug_object"
-import "modus:sentence"
+debug_object :: #import "modus:contract/debug_object"
+#import "modus:sentence"
 
 // The bounds of the text of one value.
 VALUE_DEPTH_LIMIT :: 3 // A record in a record in a record: a deeper one is written "{...}". A type can name itself.

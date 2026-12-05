@@ -1,10 +1,10 @@
-module kernel
+#module kernel
 
-import info "modus:contract/boot_info"
-import "modus:contract/bridge_requester"
-import "modulus:iommu"
-import op "modus:contract/operation"
-import "base:intrinsics"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/bridge_requester"
+#import "modulus:iommu"
+op :: #import "modus:contract/operation"
+#import "base:intrinsics"
 
 // The IOMMU (src/md/infrastructure/iommu.md): the kernel owns the tables of
 // the remapping units, and a device reaches only the pages that its service

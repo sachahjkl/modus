@@ -2,13 +2,13 @@
 // a part of the generator of the pictures of the mark (mark_pictures.fm;
 // docs/TOOLS.md, "The pictures of the mark"). The row of the drawn forms of
 // an animation that moves is in mark_tile_map.fm.
-module resources
+#module resources
 
-import "formula:format"
-import "modus:graphics"
-import "modus:mark"
-import foundation "../foundation"
-import rt "../rt"
+#import "std:format"
+#import "modus:graphics"
+#import "modus:mark"
+foundation :: #import "../foundation"
+rt :: #import "../rt"
 
 // The picture of every frame for a developer, written by `modustool logo`
 // and by `modustool mark developer` into the build folder: one row for

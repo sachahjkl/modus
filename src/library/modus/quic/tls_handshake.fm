@@ -1,4 +1,4 @@
-module quic
+#module quic
 
 // The handshake of TLS 1.3 as QUIC carries it (RFC 8446, RFC 9001,
 // docs/QUIC.md): the messages go in CRYPTO frames at their encryption
@@ -28,9 +28,9 @@ module quic
 // CONNECTION_CLOSE of QUIC, 0x100 + alert, RFC 9001 section 4.8) and an
 // error record whose found field is the alert.
 
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:random"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:random"
 
 // The value of the `legacy_version` field of a ClientHello and a ServerHello of TLS 1.3: 0x0303, the number of TLS 1.2.
 //

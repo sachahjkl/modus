@@ -34,16 +34,16 @@
 // **What it does not prove**: it reads the tables of one process, its own.
 // It shows the state at one moment, every 500 ms; it does not watch each
 // change of a mapping.
-module pages
+#module pages
 
-import info "modus:contract/boot_info"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
-import "modus:system"
+info :: #import "modus:contract/boot_info"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
+#import "modus:system"
 
 // Format property: window edge margin and single text line height in logical pixels.
 MARGIN :: 12

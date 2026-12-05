@@ -1,14 +1,14 @@
-module isolated
+#module isolated
 
 // The ready completion of a call ring (src/md/api/call_ring_ready.md): the
 // first completion that the serving side sends, once it maps the ring with
 // the consent to receive handles. A caller sends its first call only after
 // it; until then the kernel has no receiver for a lent handle.
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import "modus:contract/ring"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+#import "modus:contract/ring"
 
 // The tag of the first completion of a call ring. No call has it: a caller
 // numbers its calls from 1.

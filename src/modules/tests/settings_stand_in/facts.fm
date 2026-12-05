@@ -1,4 +1,4 @@
-module settings_stand_in
+#module settings_stand_in
 
 // The log facts of the test module settings_stand_in
 // (src/md/features/log_facts.md). No field has the name of a column of the

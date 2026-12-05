@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module input_history
+#module input_history
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
 
 // The simulated window process of the tests below: it starts with no shared
 // mapping, waits for its handles, maps the ring of its compositor with Write

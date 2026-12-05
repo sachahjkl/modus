@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:testing"
-import "modus:graphics"
+#import "std:testing"
+#import "modus:graphics"
 
 // The outline of the focus (src/md/features/accessibility.md, "3. Keyboard
 // access to everything"): 2 pixels in the strong text, outside the area of

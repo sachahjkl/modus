@@ -4,14 +4,14 @@
 // colors. Each procedure works in the memory of the caller, so a host test
 // drives each one on a picture of its own
 // (src/md/features/paint_application.md).
-module paint_model
+#module paint_model
 
-import "base:intrinsics"
-import "modus:contract/format_header"
-import "modus:contract/lz4"
-import "modus:contract/store"
-import "modus:graphics"
-import "modus:text_rendering"
+#import "base:intrinsics"
+#import "modus:contract/format_header"
+#import "modus:contract/lz4"
+#import "modus:contract/store"
+#import "modus:graphics"
+#import "modus:text_rendering"
 
 // The bounds of a picture. They are bounds of cost of one memory object,
 // not a size: the memory of a picture is the caller's, which its budget

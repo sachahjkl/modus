@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module scale_factor
+#module scale_factor
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/draw_record"
-import "modus:contract/reference_screen"
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:contract/reference_screen"
 
 // The border refuses each word that names no count of the range: 0, 1, 7
 // (one under the scale 1), 17 (one past the largest member), 255, a word

@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/isolated"
-import module "modus:contract/module"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
 
 // The deadline of a call: no deadline never passes, even at the largest
 // time; a deadline passes at its own time and after it, and not one

@@ -1,15 +1,15 @@
-module system
+#module system
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import info "modus:contract/boot_info"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
 
 // The caller side of one description, three ways to call
 // (docs/MODULE_CONTRACT.md, "Tables and bytes as parameters"):

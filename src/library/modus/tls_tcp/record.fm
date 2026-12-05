@@ -1,11 +1,11 @@
 // RFC 8446 section 5 TLS 1.3 record framing and AEAD record protection.
 // Reuses modus:cryptography_primitives with zero heap allocations.
-module tls_tcp
+#module tls_tcp
 
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:cryptography_primitives"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:cryptography_primitives"
 
 // Decoded 5-byte TLS record header.
 Record_Header :: struct {

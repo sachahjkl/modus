@@ -3,18 +3,18 @@
 // "Plan records"). The core lends the values pages once; the service
 // writes there the whole set of the values of a generation, and the core
 // takes it whole or refuses it whole.
-module plans_service
+#module plans_service
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "internal:plans/plans_core"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/plan_values"
-import rd "modus:contract/root_delegation"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "internal:plans/plans_core"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/plan_values"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:system"
 
 // The values pages that the core lent, mapped.
 values_pages: [^]u8

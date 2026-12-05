@@ -1,7 +1,7 @@
 #+build amd64
-module image_decode
+#module image_decode
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // SSE2 vector forms of the baseline JPEG 8x8 integer 2D IDCT and YCbCr to
 // RGBA row conversion (docs/SIMD.md). Both match their scalar references bit

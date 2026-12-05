@@ -1,6 +1,6 @@
-module mark
+#module mark
 
-import "modus:graphics"
+#import "modus:graphics"
 
 // The moves of the heron (docs/DESIGN.md, "The mark", "The moves"): during
 // some animations the heron squashes, stretches, lifts, or crosses the

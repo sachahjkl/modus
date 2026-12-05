@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module sentence
+#module sentence
 
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/errors"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/errors"
 
 // An error detail is an error record: the sentence of a record writes it,
 // after the number of the detail.

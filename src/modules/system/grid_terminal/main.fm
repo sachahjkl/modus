@@ -9,13 +9,13 @@
 // compositor, and sends each press to its process: it is the one process
 // that writes the screen. Zero compositor, zero window chrome, zero
 // TrueType.
-module grid_terminal
+#module grid_terminal
 
-import "internal:grid_terminal/grid_renderer"
-import "modus:contract/ring"
-import "modus:graphics"
-import "modus:system"
-import terminal_records "modus:terminal"
+#import "internal:grid_terminal/grid_renderer"
+#import "modus:contract/ring"
+#import "modus:graphics"
+#import "modus:system"
+terminal_records :: #import "modus:terminal"
 
 // The size of the grid when the context gives none in the bounds.
 DEFAULT_COLUMNS :: 80

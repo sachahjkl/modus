@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module graphics
+#module graphics
 
-import "formula:math"
-import "formula:testing"
+#import "std:math"
+#import "std:testing"
 
 // color_contrast_mode_of_word accepts every defined mode and refuses unknown words.
 @(test)

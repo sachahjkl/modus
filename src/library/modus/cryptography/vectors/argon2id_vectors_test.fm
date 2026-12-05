@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module vectors
+#module vectors
 
-import _rt "base:runtime"
-import "formula:encoding"
-import "formula:memory"
-import "formula:testing"
-import "modus:cryptography/argon2id"
-import "modus:cryptography/blake2b"
+_rt :: #import "base:runtime"
+encoding :: #import "std:encoding/base"
+#import "std:memory"
+#import "std:testing"
+#import "modus:cryptography/argon2id"
+#import "modus:cryptography/blake2b"
 
 @(private = "file")
 hex_of_bytes :: proc(arena: ^memory.Arena, data: []byte) -> string {

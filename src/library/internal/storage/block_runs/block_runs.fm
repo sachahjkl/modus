@@ -4,7 +4,7 @@
 // reported REQUEST_BLOCKS_LIMIT when both disk block numbers and data-region
 // slots are contiguous (src/md/features/storage_coalesce_and_group_commit.md).
 // This package is freestanding and allocates no memory.
-module block_runs
+#module block_runs
 
 // Request names one block transfer between disk block `number` and data-region
 // slot `slot`.

@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module manual_pages
+#module manual_pages
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/format_header"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/format_header"
 
 // sample_file makes a valid file of three pages, in the order of their
 // targets.

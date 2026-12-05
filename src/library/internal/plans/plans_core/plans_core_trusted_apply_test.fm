@@ -1,14 +1,14 @@
 #+build !freestanding
-module plans_core
+#module plans_core
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/format_header"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/start_grant"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/start_grant"
 
 // A trusted display that a test drives: it gives serials from 1, keeps the
 // texts of the last dialog, and answers each poll with the decision that the

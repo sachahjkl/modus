@@ -7,15 +7,15 @@
 // package has no state of its own, calls no allocator and makes no call of
 // the system: a host test reads each line. The window paints the lines in
 // the font of the cells.
-module result_lines
+#module result_lines
 
-import "internal:assistant/conversation"
-import assistant_contract "modus:contract/assistant"
-import "modus:contract/cut_mark"
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
-import "modus:console_results"
-import "modus:sentence"
+#import "internal:assistant/conversation"
+assistant_contract :: #import "modus:contract/assistant"
+#import "modus:contract/cut_mark"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
+#import "modus:console_results"
+#import "modus:sentence"
 
 // The lines of one result. A row is one line, so a table takes a head,
 // 8 rows and the two notes of the drawer, and a record a name and one line

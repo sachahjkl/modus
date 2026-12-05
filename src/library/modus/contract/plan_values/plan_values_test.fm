@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module plan_values
+#module plan_values
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/chosen_values"
-import "modus:contract/format_header"
+#import "std:testing"
+#import "modus:contract/chosen_values"
+#import "modus:contract/format_header"
 
 // record_of writes a record of chosen values of changes into a buffer.
 @(private = "file")

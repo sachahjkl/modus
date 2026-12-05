@@ -1,4 +1,4 @@
-module console
+#module console
 
 // A plan written in the console (src/md/features/declarations.md, "A plan
 // written in the console"): the names of the evaluation that make the
@@ -11,14 +11,14 @@ module console
 // of a line. A plan longer than a line stays the Later entry of ROADMAP.md,
 // "A plan longer than one line".
 
-import "modus:contract/blake3"
-import "modus:contract/isolated"
-import "modus:contract/module"
-import pr "modus:contract/plans_recipes"
-import "lex:lex_evaluator"
-import "internal:console/plan_reader"
-import "modus:sentence"
-import "modus:system"
+#import "modus:contract/blake3"
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+pr :: #import "modus:contract/plans_recipes"
+#import "lex:lex_evaluator"
+#import "internal:console/plan_reader"
+#import "modus:sentence"
+#import "modus:system"
 
 // The names of the evaluation that make the values of a plan. They have no
 // effect, and come before a command of the same name.

@@ -5,9 +5,9 @@
 //
 // Not here: the allocators. The caller of Argon2id supplies its blocks (a
 // listed adjustment of argon2id.odin), so the code allocates nothing.
-module compatibility_memory
+#module compatibility_memory
 
-import crypto "modus:cryptography/compatibility_crypto"
+crypto :: #import "modus:cryptography/compatibility_crypto"
 
 // The result of Argon2id. Out_Of_Memory: the blocks that the caller
 // supplied are fewer than the parameters ask, or not aligned on 8 bytes.

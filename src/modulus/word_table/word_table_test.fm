@@ -1,8 +1,8 @@
 // Pure-Formula unit test suite for `word_table`, runnable via:
 //   formula run src/modulus/word_table run_word_table_tests
-module word_table
+#module word_table
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 TEST_FRAMES :: 16

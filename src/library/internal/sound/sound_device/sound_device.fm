@@ -6,10 +6,10 @@
 //
 // The package has no state of its own and makes no kernel call, so a host
 // test gives each answer that a device must not give.
-module sound_device
+#module sound_device
 
-import op "modus:contract/operation"
-import "modus:contract/timed_stream"
+op :: #import "modus:contract/operation"
+#import "modus:contract/timed_stream"
 
 // The code of a control answer that succeeded (virtio 1.2, 5.14.6).
 ANSWER_OK :: 0x8000

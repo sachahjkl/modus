@@ -1,17 +1,17 @@
 #+build !freestanding
-module palette
+#module palette
 
-import _rt "base:runtime"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/draw_record"
-import "modus:contract/palette_table"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:kind_icons"
-import "modus:line_editor"
+_rt :: #import "base:runtime"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:contract/palette_table"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:kind_icons"
+#import "modus:line_editor"
 
 @(private = "file")
 MODULE_NAMES := [?]string{"boot", "pages", "log", "console", "monitor", "plasma", "life", "paint", "sample", "clock"}

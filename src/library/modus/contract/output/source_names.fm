@@ -1,7 +1,7 @@
-module output
+#module output
 
-import "base:intrinsics"
-import "modus:contract/text_encoding"
+#import "base:intrinsics"
+#import "modus:contract/text_encoding"
 
 // The names of the source of a wiring, for its reader
 // (src/md/features/module_outputs.md, "The collector"). The collector keys

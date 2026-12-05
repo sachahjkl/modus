@@ -31,10 +31,10 @@
 //
 // **Start**: by `output_wiring` only. **What a reader sees**: nothing in
 // the log of the kernel. It stops itself with the outcome Done.
-module log_flood
+#module log_flood
 
-import "base:intrinsics"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:system"
 
 // The counts of the test, which the asker shares.
 FLOOD_LINES :: 600

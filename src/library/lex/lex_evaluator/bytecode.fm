@@ -1,10 +1,10 @@
 // Flat 32-bit register bytecode ISA, compiled chunks, prototypes, and call-site
 // descriptors for the Lex v2 VM (src/md/features/declarations.md, "Lex v2 engine").
-module lex_evaluator
+#module lex_evaluator
 
-import "modus:contract/blake3"
-import "modus:contract/value_kinds"
-import "lex:lex_parser"
+#import "modus:contract/blake3"
+#import "modus:contract/value_kinds"
+#import "lex:lex_parser"
 
 // Fixed-width 32-bit VM instruction:
 //   ABC:  [ op:8 | A:8 | B:8 | C:8 ]

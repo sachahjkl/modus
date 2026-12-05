@@ -1,8 +1,8 @@
-module sentence
+#module sentence
 
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The text of a description: what a process shows to a reader about the
 // types of an export (module.Function).

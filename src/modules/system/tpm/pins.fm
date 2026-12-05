@@ -9,13 +9,13 @@
 // index of the shape of a pin whose policy names other PCR values, or an
 // index of another shape, is removed and defined again with the policy of
 // now.
-module tpm_device_service
+#module tpm_device_service
 
-import "modus:contract/tpm_attestation"
-import "modus:contract/tpm_service"
-import "modus:contract/value_kinds"
-import "modus:system"
-import "driver:tpm2"
+#import "modus:contract/tpm_attestation"
+#import "modus:contract/tpm_service"
+#import "modus:contract/value_kinds"
+#import "modus:system"
+#import "driver:tpm2"
 
 // pin_policy_now computes the policy of PCR 7 and PCR 11 now, in a trial
 // session: the policy of each pin that this system writes.

@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module sentence
+#module sentence
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
-import "formula:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
+#import "std:testing"
 
 // A writer counts the bytes that its buffer does not hold, and its text
 // ends with the cut mark: never a text cut in silence.

@@ -4,17 +4,17 @@
 // with Ed25519 + BLAKE3 (`formula:crypto`), builds `BOOTX64.EFI` (`formula:pe`),
 // writes a standalone FAT32 UEFI disk image, and boots Modus live in QEMU/OVMF
 // with ZERO Odin invoked.
-module commands
+#module commands
 
-import "base:intrinsics"
-import "formula:collections"
-import "formula:crypto"
-import "formula:format"
-import "formula:linux"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:crypto"
+#import "std:format"
+#import "std:sys/linux"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
 
 WORK_BOOT_RUN_DIR :: WORK_ROOT + "/boot_run"
 

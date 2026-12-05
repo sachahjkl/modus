@@ -8,21 +8,21 @@
 // to write, and checks the tag of a table that it reads. The core decides
 // each grant: it checks again each table that this service read, with the
 // decoder of the disk.
-module principals_service
+#module principals_service
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import rd "modus:contract/root_delegation"
-import "modus:contract/storage_status"
-import "modus:disk_process"
-import "driver:principals"
-import "modus:storage"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/storage_status"
+#import "modus:disk_process"
+#import "driver:principals"
+#import "modus:storage"
+#import "modus:system"
 
 #assert(rd.TABLE_BYTES == disk_process.TABLE_SIZE)
 

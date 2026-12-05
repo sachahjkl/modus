@@ -1,8 +1,8 @@
-module shortage
+#module shortage
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
 
 // The log facts of the test of the shortage of frames
 // (src/md/features/log_facts.md): each line, as a record of fields. Each

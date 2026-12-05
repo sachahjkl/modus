@@ -1,13 +1,13 @@
 // Pure-Formula unit test suite for `tls_tcp`, runnable via:
 //   formula --collection modus=build/formula/modus/library/modus \
 //           --define TARGET_OS=Freestanding run src/modules/libraries/tls_tcp run_tls_tcp_tests
-module tls_tcp_module
+#module tls_tcp_module
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:quic"
-import "modus:system"
-import "modus:tls_tcp"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:quic"
+#import "modus:system"
+#import "modus:tls_tcp"
 
 @(private = "file")
 UNTOUCHED :: u8(0xA5)

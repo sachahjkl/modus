@@ -52,24 +52,24 @@
 // version of the [draw record](term:draw-record). A draw record of another
 // version has exports with other names, so a module that reads the records
 // in another way cannot take the place of this one.
-module drawing
+#module drawing
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
-import "base:intrinsics"
-import "modus:contract/draw_record"
-import "modus:contract/enum_word"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/font_outlines"
-import "modus:contract/scale_factor"
-import "modus:contract/value_kinds"
-import "modus:contract/venus_vulkan"
-import "modus:contract/webgpu_subset"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/draw_record"
+#import "modus:contract/enum_word"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/font_outlines"
+#import "modus:contract/scale_factor"
+#import "modus:contract/value_kinds"
+#import "modus:contract/venus_vulkan"
+#import "modus:contract/webgpu_subset"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 // The names of the exports say which draw record they read.
 #assert(interface.DRAW_RECORD_VERSION == 20)
@@ -207,7 +207,7 @@ drawing_fonts_validation_room: font_outlines.Record_Room
 process_text_load :: proc "contextless" (force_reload := false) {
 	if !process_text.loaded || force_reload {
 		context_record := &no_context
-		when build_target.OS == .Freestanding {
+		#if build_target.OS == .Freestanding {
 			context_record = system.context_record()
 		}
 		process_text.interface_font = {}

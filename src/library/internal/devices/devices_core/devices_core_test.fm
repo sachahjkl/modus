@@ -1,11 +1,11 @@
 #+build !freestanding
-module devices_core
+#module devices_core
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/pci_topology"
-import rd "modus:contract/root_delegation"
+#import "std:testing"
+#import "modus:contract/pci_topology"
+rd :: #import "modus:contract/root_delegation"
 
 @(private = "file")
 make_virtio_device :: proc(bus, dev, fn: u8, device_id: u16, bar_base: u64) -> rd.Pci_Discovered_Device {

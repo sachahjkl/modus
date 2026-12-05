@@ -1,7 +1,7 @@
-module text_rendering
+#module text_rendering
 
-import "base:intrinsics"
-import "modus:hash_table"
+#import "base:intrinsics"
+#import "modus:hash_table"
 
 // The private glyph cache (src/md/features/text_rendering.md, "The cache"):
 // the glyphs that this copy of the package drew, in its own memory, which

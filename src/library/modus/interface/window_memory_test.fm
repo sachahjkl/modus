@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:testing"
-import "modus:graphics"
+#import "std:testing"
+#import "modus:graphics"
 
 // The smallest window memory: one record and four bytes of text in each
 // table. The records and the bytes past them must be refused, and the

@@ -17,19 +17,19 @@
 //
 // This is a contract package: it imports base and contract packages only,
 // calls no kernel operation, and allocates no memory.
-module agent_bridge
+#module agent_bridge
 
-import assistant_contract "modus:contract/assistant"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
-import "modus:contract/remote"
-import "modus:contract/remote_display"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
-import "modus:contract/wide_grants"
+assistant_contract :: #import "modus:contract/assistant"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+#import "modus:contract/remote"
+#import "modus:contract/remote_display"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
+#import "modus:contract/wide_grants"
 
 // The magic and the version of an Agent Bridge frame are the row
 // Agent_Bridge_Message of format_header. Version 3: the format header.

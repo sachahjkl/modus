@@ -3,9 +3,9 @@
 // services and host driver tests (src/md/features/device_services.md).
 //
 // Allocates no memory and calls no kernel operation.
-module driver_harness
+#module driver_harness
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // Format property: PCIe all-ones return values produced when a link drops or
 // a device is surprise-unplugged.

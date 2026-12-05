@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module module
+#module module
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/format_header"
+#import "std:testing"
+#import "modus:contract/format_header"
 
 // The fuzz finding of the target module_file (tools/modustool/fuzz/fuzzing_corpus):
 // 80 bytes whose table of segments states 0x04000000 records of no byte.

@@ -21,12 +21,12 @@
 // **Start**: in a wiring list whose row to `filter.source` carries the
 // terms. **What a reader sees**: no window; the records that pass, in
 // `kept`. It stops itself with Done when `kept` ended.
-module filter
+#module filter
 
-import "modus:contract/errors"
-import "modus:contract/module"
-import "modus:contract/output"
-import "modus:system"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+#import "modus:contract/output"
+#import "modus:system"
 
 // The stream to filter, with its condition as wiring terms.
 source: system.Record_Input_With_Terms(system.Any_Record, output.Condition_Terms)

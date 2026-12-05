@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module operation
+#module operation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The list pages at each edge of the frame list: the inline pages, one list
 // page, the top page, the limit of an object, one past it, and the counts

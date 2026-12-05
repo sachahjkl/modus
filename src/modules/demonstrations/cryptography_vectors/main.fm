@@ -31,16 +31,16 @@
 // answers on those inputs. They do not show that it runs in constant time,
 // or that it has no fault on other inputs. The speeds are measures of the
 // host of the run.
-module cryptography_vectors
+#module cryptography_vectors
 
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 // The pair of a procedure of the call form, as one value that a check
 // compares.
@@ -62,7 +62,7 @@ refused_argument :: proc "contextless" (outcome: call_outcome.Call_Outcome, valu
 	return outcome == .Argument_Refused && value == 0
 }
 
-foreign _ {
+#foreign _ {
 	@(require_results)
 	seal_with_chacha20_poly1305 :: proc "c" (key, nonce, additional, text: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
 	@(require_results)

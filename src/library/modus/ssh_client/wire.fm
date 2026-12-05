@@ -3,10 +3,10 @@
 // All serialization writes into caller-supplied byte buffers with zero heap allocation.
 // Wire message type bytes convert through enum_word.member_of_word at one border so
 // unknown opcodes are refused instead of cast to undefined members.
-module ssh_client
+#module ssh_client
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 CLIENT_BANNER :: "SSH-2.0-modus"
 MAX_BANNER_LENGTH :: 255

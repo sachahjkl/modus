@@ -1,6 +1,6 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The limits of a budget: processor time and log records. A process cannot
 // take all the processor time or fill the log: each resource has a limit.

@@ -7,12 +7,12 @@
 // RETENTION_PERCENT guard of the store; the retention pass keeps the puts of
 // the window and of the window before it, and past them only what a recipe or
 // a realisation names.
-module recipes_core
+#module recipes_core
 
-import "modus:contract/blake3"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
 
 // Format/call-region bound: largest inline object accepted by recipes.put.
 PUT_OBJECT_BYTES_MOST :: 32 * 1024

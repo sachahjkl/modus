@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module fresh_bytes
+#module fresh_bytes
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import op "modus:contract/operation"
-import "modus:contract/fixed_addresses"
-import "formula:testing"
+op :: #import "modus:contract/operation"
+#import "modus:contract/fixed_addresses"
+#import "std:testing"
 
 test_bytes :: proc(first: u8) -> (bytes: [BYTES]u8) {
 	for &byte, index in bytes {

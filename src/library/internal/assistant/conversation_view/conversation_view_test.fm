@@ -1,7 +1,7 @@
 #+build !freestanding
-module conversation_view
+#module conversation_view
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 places_pool: [32]Places

@@ -14,16 +14,16 @@
 // command (docs/MODULE_CONTRACT.md, "A module from a disk").
 //
 // The design: (src/md/api/root_ring.md).
-module root_ring
+#module root_ring
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/memory_screen"
-import "modus:contract/replacement_list"
-import "modus:contract/ring"
-import "modus:contract/start_grant"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/memory_screen"
+#import "modus:contract/replacement_list"
+#import "modus:contract/ring"
+#import "modus:contract/start_grant"
 
 // The ring to the root service. The name of the process is in values[0..4],
 // but for `Start_From_Disk`, whose hash takes those values.

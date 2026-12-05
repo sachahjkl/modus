@@ -1,8 +1,8 @@
 #+build !freestanding
 #+build !modus
-module graphics
+#module graphics
 
-import "formula:testing"
+#import "std:testing"
 
 // The least contrast of a text of normal size (WCAG 2), and of a large
 // text: a text of 24 pixels or more.

@@ -1,6 +1,6 @@
-module build_check
+#module build_check
 
-import "modus:contract/value_kinds"
+#import "modus:contract/value_kinds"
 
 // The log facts of the test module build_check
 // (src/md/features/log_facts.md). A text view is the last field.

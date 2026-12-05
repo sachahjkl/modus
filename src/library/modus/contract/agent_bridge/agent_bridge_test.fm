@@ -1,18 +1,18 @@
 #+build !freestanding
 #+build !modus
-module agent_bridge
+#module agent_bridge
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/format_header"
-import "modus:contract/remote"
-import "modus:contract/remote_display"
-import "modus:contract/value_kinds"
-import "modus:contract/wide_grants"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/format_header"
+#import "modus:contract/remote"
+#import "modus:contract/remote_display"
+#import "modus:contract/value_kinds"
+#import "modus:contract/wide_grants"
 
 @(private = "file")
 make_client_key :: proc(seed: u8) -> (key: [32]u8) {

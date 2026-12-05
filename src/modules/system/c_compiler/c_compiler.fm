@@ -32,14 +32,14 @@
 // It has no entry: it runs in the call host of its caller, with no grant.
 // Its memory is an arena of the budget of the call host, made at each call
 // and ended at its return.
-module c_compiler
+#module c_compiler
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
-import "internal:c_compiler/program_files"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
+#import "internal:c_compiler/program_files"
+#import "modus:system"
 
 // The bytes of a source that the module takes: 64 MiB, more than one
 // amalgamation of SQLite (9 MB). The source is copied before the C part
@@ -114,7 +114,7 @@ Compile_Result :: enum i32 {
 	Refused = 1, // chibicc ended through exit: the diagnostic says why.
 }
 
-foreign _ {
+#foreign _ {
 	// The C entry: a procedure of the C part of this module, not of an
 	// import. It gives a word of Compile_Result.
 	chibicc_compile :: proc "c" (call: ^Compile_Call) -> i32 ---

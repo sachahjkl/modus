@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/draw_record"
-import "modus:graphics"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:graphics"
 
 // The canvas of the tests of a path: wider than one band of columns and
 // higher than one band of rows, so that a path crosses the edges of the

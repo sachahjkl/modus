@@ -4,9 +4,9 @@
 //
 // This is a contract package: it imports base packages and contract packages
 // only, calls no kernel operation, and allocates no memory.
-module supervision
+#module supervision
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Maximum automatic retries that a client library performs for one in-flight
 // call when a holder stops and a new holder takes over the connection.

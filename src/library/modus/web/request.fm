@@ -1,4 +1,4 @@
-module web
+#module web
 
 // The head of an HTTP/1.1 request (RFC 9112 section 2 to 6, RFC 9110), read
 // as hostile input: each length is checked before a byte is read, each part
@@ -6,7 +6,7 @@ module web
 // that the server answers. Nothing is allocated: the request is a record of
 // fixed size, and the target is copied into it.
 
-import "modus:contract/store"
+#import "modus:contract/store"
 
 REQUEST_HEAD_LIMIT :: 8192 // The bytes of a request head, with its empty line: 431 over it.
 REQUEST_FIELD_LIMIT :: 64 // Header fields of one request: 431 over it.

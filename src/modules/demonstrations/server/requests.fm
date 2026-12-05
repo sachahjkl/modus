@@ -1,7 +1,7 @@
-module server
+#module server
 
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The access records of server as a record output
 // (src/md/features/module_outputs.md, "The migration"). A reader wires

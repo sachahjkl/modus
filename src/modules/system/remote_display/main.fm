@@ -47,26 +47,26 @@
 // that a principal allowed for the view, the keys of that machine reach
 // the desktop only for a key allowed for the input, and the bar shows each
 // session.
-module remote_display_service
+#module remote_display_service
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/memory_screen"
-import op "modus:contract/operation"
-import "modus:contract/pointer_pictures"
-import "modus:contract/remote"
-import protocol "modus:contract/remote_display"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:interface"
-import "modus:quic"
-import "modus:quic_server"
-import "modus:random"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/memory_screen"
+op :: #import "modus:contract/operation"
+#import "modus:contract/pointer_pictures"
+#import "modus:contract/remote"
+protocol :: #import "modus:contract/remote_display"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:interface"
+#import "modus:quic"
+#import "modus:quic_server"
+#import "modus:random"
+#import "modus:system"
 
 // The copy of the screen and the two pictures of the capture face are three
 // screen pictures (screen_pictures), which the root service pays at the size
@@ -78,7 +78,7 @@ MODULE_BUDGET :: system.Stated_Budget{screen_pictures = 3}
 // The QUIC connection and stream table allocated before ready.
 MODULE_START_OBJECTS :: [?]system.Start_Object{TABLE_PAGES}
 
-foreign _ {
+#foreign _ {
 	@(require_results)
 	seal_with_chacha20_poly1305 :: proc "c" (key, nonce, additional, text: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
 	@(require_results)

@@ -5,9 +5,9 @@
 // and allocates no memory. All Ed25519 signature checks run through a
 // caller-supplied callback so the contract stays independent of the support
 // cryptography library.
-module machine_mesh
+#module machine_mesh
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // Fixed byte sizes for Ed25519 public keys and signatures.
 PUBLIC_KEY_SIZE :: 32

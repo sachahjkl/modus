@@ -1,4 +1,4 @@
-module network
+#module network
 
 // The address of an interface as a plan of principal 0 writes it
 // (src/md/features/dhcp_client.md, "The static address of the plan"): the

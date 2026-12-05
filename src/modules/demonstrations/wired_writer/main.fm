@@ -14,9 +14,9 @@
 // **Start**: by the default start policy, or by `start("wired_writer")`.
 // **What a reader sees**: no window; one line "wired_writer: wrote 16
 // numbers to 1 reader, and ended numbers".
-module wired_writer
+#module wired_writer
 
-import "modus:system"
+#import "modus:system"
 
 // One number and its square. wired_reader declares the same record: the
 // root service compares the two descriptions at the wiring.

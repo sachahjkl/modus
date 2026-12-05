@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module operation
+#module operation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/enum_word"
-import "formula:testing"
-import "modus:contract/errors"
+#import "modus:contract/enum_word"
+#import "std:testing"
+#import "modus:contract/errors"
 
 // The table place is the layout of an Append table: three words.
 @(test)

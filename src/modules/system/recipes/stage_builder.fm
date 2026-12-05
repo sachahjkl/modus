@@ -8,19 +8,19 @@
 // Each build makes new memory objects for the module, the text and the
 // output: a memory object of an earlier build would give the call host of
 // one recipe the bytes of another.
-module recipes_service
+#module recipes_service
 
-import "internal:recipes/recipes_core"
-import "modus:contract/blake3"
-import "modus:contract/builder"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import pr "modus:contract/plans_recipes"
-import "driver:storage_port"
-import "modus:system"
+#import "internal:recipes/recipes_core"
+#import "modus:contract/blake3"
+#import "modus:contract/builder"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+pr :: #import "modus:contract/plans_recipes"
+#import "driver:storage_port"
+#import "modus:system"
 
 // Plan value: the text of one stage, the sum of its inputs. The largest text
 // of the chain is a source of a C compiler with its library, under 1 MiB;

@@ -10,15 +10,15 @@
 //     content hashing and v9 `.module` validation.
 //   - Assembles signed Ed25519+BLAKE3 `build/boot.image` and UEFI FAT32
 //     `build/boot_volume.img`.
-module commands
+#module commands
 
-import "formula:collections"
-import "formula:crypto"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
+#import "std:collections"
+#import "std:crypto"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
 
 WORK_ROOT        :: "build/tool/work"
 WORK_SRC_VIEW    :: WORK_ROOT + "/src"
@@ -30,10 +30,10 @@ WORK_MODULES_DIR :: WORK_ROOT + "/modules"
 // Embedded Formula #run build scripts for BOOTX64.EFI and kernel_formula.o
 // ============================================================================
 
-BOOT_BUILD_FM :: `module build
+BOOT_BUILD_FM :: `#module build
 
-import "base:compiler"
-import "formula:pe"
+#import "base:compiler"
+#import "std:binary/pe"
 
 #run build()
 
@@ -93,10 +93,10 @@ build :: proc() {
 }
 `
 
-KERNEL_BUILD_FM :: `module build
+KERNEL_BUILD_FM :: `#module build
 
-import "base:compiler"
-import "formula:elf"
+#import "base:compiler"
+#import "std:binary/elf"
 
 #run build()
 
@@ -841,7 +841,7 @@ build_kernel_formula :: proc(arena: ^memory.Arena, tc: Toolchain, release: bool,
 	if release do _ = collections.array_append(&cmd, "--release")
 	if len(tc.formula_library) > 0 {
 		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "formula=")
+		_ = strings.builder_append_string(&b, "std=")
 		_ = strings.builder_append_string(&b, tc.formula_library)
 		_ = collections.array_append(&cmd, "--collection")
 		_ = collections.array_append(&cmd, strings.builder_to_string(&b))
@@ -1094,7 +1094,7 @@ build_boot_formula :: proc(
 	if release do _ = collections.array_append(&cmd, "--release")
 	if len(tc.formula_library) > 0 {
 		b := strings.builder_make(arena)
-		_ = strings.builder_append_string(&b, "formula=")
+		_ = strings.builder_append_string(&b, "std=")
 		_ = strings.builder_append_string(&b, tc.formula_library)
 		_ = collections.array_append(&cmd, "--collection")
 		_ = collections.array_append(&cmd, strings.builder_to_string(&b))
@@ -1682,9 +1682,9 @@ generate_module_build_fm :: proc(
 		if exp.link_name == "entry" do has_entry = true
 	}
 	b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&b, "module build\n\nimport \"base:compiler\"\nimport \"formula:module_image\"\nimport module \"modus:contract/module\"\nimport writer \"modus:contract/module_file_writer\"\n")
+	_ = strings.builder_append_string(&b, "#module build\n\n#import \"base:compiler\"\n#import \"std:binary/module_image\"\nmodule :: #import \"modus:contract/module\"\nwriter :: #import \"modus:contract/module_file_writer\"\n")
 	if has_entry {
-		_ = strings.builder_append_string(&b, "import op \"modus:contract/operation\"\nimport \"modus:contract/ring\"\nimport \"modus:contract/scale_factor\"\n")
+		_ = strings.builder_append_string(&b, "op :: #import \"modus:contract/operation\"\n#import \"modus:contract/ring\"\n#import \"modus:contract/scale_factor\"\n")
 	}
 	_ = strings.builder_append_string(&b, "\n#run build()\n\n")
 	_ = strings.builder_append_string(&b, MODULE_RUNTIME_PRELUDE_FM)
@@ -2235,7 +2235,7 @@ compile_one_module_worker :: proc(worker_arena: ^memory.Arena, task_index: int, 
 	if ctx.release do _ = collections.array_append(&cmd, "--release")
 	if len(ctx.tc.formula_library) > 0 {
 		lb := strings.builder_make(worker_arena)
-		_ = strings.builder_append_string(&lb, "formula=")
+		_ = strings.builder_append_string(&lb, "std=")
 		_ = strings.builder_append_string(&lb, ctx.tc.formula_library)
 		_ = collections.array_append(&cmd, "--collection")
 		_ = collections.array_append(&cmd, strings.builder_to_string(&lb))

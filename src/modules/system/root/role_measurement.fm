@@ -5,12 +5,12 @@
 // central role_holder_names table, verifies its boot-image entry hash through
 // image_entry_give, and computes the order-invariant BLAKE3 digest via
 // modus:contract/attestation.
-module root
+#module root
 
-import "modus:contract/attestation"
-import "modus:contract/blake3"
-import "modus:contract/role_contract"
-import "modus:system"
+#import "modus:contract/attestation"
+#import "modus:contract/blake3"
+#import "modus:contract/role_contract"
+#import "modus:system"
 
 #assert(len(role_contract.Role) <= attestation.ROLE_HOLDER_CAPACITY)
 

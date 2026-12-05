@@ -1,11 +1,11 @@
 #+build !freestanding
-module plans_core
+#module plans_core
 
-import "formula:testing"
-import "modus:contract/chosen_values"
-import "modus:contract/plan_values"
-import pr "modus:contract/plans_recipes"
-import rd "modus:contract/root_delegation"
+#import "std:testing"
+#import "modus:contract/chosen_values"
+#import "modus:contract/plan_values"
+pr :: #import "modus:contract/plans_recipes"
+rd :: #import "modus:contract/root_delegation"
 
 @(private = "file")
 resend_sends: int

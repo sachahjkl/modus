@@ -1,9 +1,9 @@
-module remote_display_service
+#module remote_display_service
 
-import "modus:contract/value_kinds"
-import "modus:quic"
-import "modus:quic_server"
-import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
+#import "modus:quic"
+#import "modus:quic_server"
+#import "modus:contract/call_outcome"
 
 // The log facts of the remote display (src/md/features/log_facts.md, "The
 // facts of the device services and of the network"): the viewer keys that

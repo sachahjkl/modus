@@ -12,23 +12,23 @@
 // the proof of `unlock`, Create_Grant in the collector, the wiring of the
 // act records of `remote` and of the trusted display, the mark, and the end.
 // It never waits: each answer comes in a later pass of its loop.
-module root
+#module root
 
-import "base:intrinsics"
-import "internal:root/wide_grant_flow"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import "modus:contract/remote"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:contract/wide_grants"
-import "modus:display"
-import "driver:principals"
-import "modus:random"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:root/wide_grant_flow"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+#import "modus:contract/remote"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:contract/wide_grants"
+#import "modus:display"
+#import "driver:principals"
+#import "modus:random"
+#import "modus:system"
 
 // The pages of the region of the ring of a collector: the startup principal
 // identifier header followed by one grant request.

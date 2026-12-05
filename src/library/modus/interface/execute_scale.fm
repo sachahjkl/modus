@@ -1,4 +1,4 @@
-module interface
+#module interface
 
 // The execution of a draw table at a scale factor
 // (src/md/features/desktop_to_browser.md, "The reference screen"). The
@@ -17,10 +17,10 @@ module interface
 // - a picture keeps its own pixels: each pixel of the screen takes the
 //   pixel of the logical pixel that holds it.
 
-import "modus:contract/draw_record"
-import "modus:contract/scale_factor"
-import "modus:graphics"
-import "modus:text_rendering"
+#import "modus:contract/draw_record"
+#import "modus:contract/scale_factor"
+#import "modus:graphics"
+#import "modus:text_rendering"
 
 // rectangle_at_scale gives the box of a record on the screen: each edge by
 // scale_factor.screen_edge.

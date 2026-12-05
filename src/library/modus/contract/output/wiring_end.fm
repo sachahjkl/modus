@@ -1,4 +1,4 @@
-module output
+#module output
 
 // The end words of a wiring as the root service writes them
 // (src/md/features/module_outputs.md, "The end of a stream"). An end page

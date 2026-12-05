@@ -1,7 +1,7 @@
 // Request serial deduplication table: pure fixed-capacity helper guaranteeing
 // at-most-once execution for Serial_Tracked calls across holder restarts
 // (src/md/features/supervision.md, "The rule that makes a replay safe").
-module supervision
+#module supervision
 
 // One committed (request_serial -> result_word) entry kept for a client.
 Committed_Request_Entry :: struct {

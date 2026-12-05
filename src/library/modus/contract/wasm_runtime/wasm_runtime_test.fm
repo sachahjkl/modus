@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module wasm_runtime
+#module wasm_runtime
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 wasm_module_executes_arithmetic_memory_and_enforces_sandbox_bounds :: proc(t: ^testing.T) {

@@ -1,14 +1,14 @@
-module root
+#module root
 
-import info "modus:contract/boot_info"
-import op "modus:contract/operation"
-import "modus:contract/call_outcome"
-import "modus:contract/ring"
-import "modus:contract/tpm_service"
-import "modus:contract/value_kinds"
-import "modus:random"
-import "modus:system"
-import "driver:tpm2"
+info :: #import "modus:contract/boot_info"
+op :: #import "modus:contract/operation"
+#import "modus:contract/call_outcome"
+#import "modus:contract/ring"
+#import "modus:contract/tpm_service"
+#import "modus:contract/value_kinds"
+#import "modus:random"
+#import "modus:system"
+#import "driver:tpm2"
 
 // The TPM service (src/md/features/tpm_sealed_machine_key.md): the device
 // service of the TPM. This service starts it at boot when the boot program

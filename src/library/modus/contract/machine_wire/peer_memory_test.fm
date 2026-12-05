@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module machine_wire
+#module machine_wire
 
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
-import "modus:contract/machine_sync"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "modus:contract/machine_sync"
 
 // The memory of a peer of the tests: two stores with TEST_STORE_ENTRIES
 // entries in each version, more than the entries of one page, and objects

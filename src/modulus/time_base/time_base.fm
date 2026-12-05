@@ -12,7 +12,7 @@
 // host tests.
 //
 // This package allocates no memory and calls no kernel operation.
-module time_base
+#module time_base
 
 // The leaves that state the frequency of the cycle counter.
 FREQUENCY_RATIO_LEAF :: u32(0x15)

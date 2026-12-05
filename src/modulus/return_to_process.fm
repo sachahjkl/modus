@@ -1,6 +1,6 @@
-module kernel
+#module kernel
 
-import op "modus:contract/operation"
+op :: #import "modus:contract/operation"
 
 // The return to a process (docs/ARCHITECTURE.md, "The return to a
 // process"). The kernel returns to a thread with iretq, from the frame that
@@ -64,7 +64,7 @@ TEST_BUILD_LINE_WITHOUT_RETURN_CHECK :: "kernel: TEST BUILD: the check of the in
 // return_to_process_log names, at boot, a kernel of the test with a check
 // skipped.
 return_to_process_log :: proc "contextless" () {
-	when TEST_BUILD_SKIPS_THE_INSTRUCTION_ADDRESS_CHECK {
+	#if TEST_BUILD_SKIPS_THE_INSTRUCTION_ADDRESS_CHECK {
 		log(TEST_BUILD_LINE_WITHOUT_RETURN_CHECK)
 	}
 }
@@ -91,7 +91,7 @@ return_frame_prepare :: proc "contextless" (frame: ^Frame) -> (refusal: Return_R
 	frame.cs = SELECTOR_USER_CODE
 	frame.ss = SELECTOR_USER_DATA
 	frame.rflags = frame.rflags & RETURN_FLAGS_OF_A_PROCESS | USER_FLAGS
-	when !TEST_BUILD_SKIPS_THE_INSTRUCTION_ADDRESS_CHECK {
+	#if !TEST_BUILD_SKIPS_THE_INSTRUCTION_ADDRESS_CHECK {
 		if frame.rip >= USER_END {
 			return .Instruction_Address, frame.rip
 		}
@@ -140,7 +140,7 @@ return_refused_by_the_processor :: proc "contextless" (frame: ^Frame) -> ! {
 // are dead: run and resume never return. So a chain of refusals in a row
 // uses the stack of one schedule and one run, whatever its length.
 schedule_on_a_fresh_stack :: proc "contextless" (cpu: ^Processor) -> ! {
-	when KERNEL_EDGE_COUNTERS {
+	#if KERNEL_EDGE_COUNTERS {
 		edge_counting_set(false)
 	}
 	stack_switch(cpu.stack_top, rawptr(schedule_from_the_top))

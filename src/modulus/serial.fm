@@ -1,12 +1,12 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
-import "modulus:delivery_count"
-import "modulus:time_base"
-import "modus:contract/cut_mark"
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+#import "base:intrinsics"
+#import "modulus:delivery_count"
+#import "modulus:time_base"
+#import "modus:contract/cut_mark"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The log of the kernel: its records, the serial writer that writes their
 // lines on the serial port, and the stop of the machine. The serial port is

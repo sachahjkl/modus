@@ -1,4 +1,4 @@
-module text_model
+#module text_model
 
 // Incremental search over the text of the editor (src/md/features/editor.md).
 //
@@ -8,7 +8,7 @@ module text_model
 // finds the matches that overlap a visible row with one binary search
 // (search_first_match_overlapping).
 
-import "modus:contract/text_encoding"
+#import "modus:contract/text_encoding"
 
 // The most bytes of a search query: UTF-8 with no control character.
 SEARCH_QUERY_CAPACITY :: 1024

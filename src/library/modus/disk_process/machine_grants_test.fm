@@ -1,8 +1,8 @@
 #+build !freestanding
 #+build !modus
-module disk_process
+#module disk_process
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 machine_id_of :: proc(seed: u8) -> (id: [MACHINE_GRANT_IDENTIFIER_SIZE]u8) {

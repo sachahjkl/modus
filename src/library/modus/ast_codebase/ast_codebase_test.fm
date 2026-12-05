@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module ast_codebase
+#module ast_codebase
 
-import _rt "base:runtime"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
+_rt :: #import "base:runtime"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
 
 @(test)
 alpha_equivalence_and_structural_sensitivity :: proc(t: ^testing.T) {

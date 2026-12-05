@@ -7,11 +7,11 @@
 //
 // The package has no state and no kernel call, so a host test runs the rule
 // at each edge.
-module appearance
+#module appearance
 
-import "modus:contract/date"
-import "modus:contract/settings"
-import "modus:sentence"
+#import "modus:contract/date"
+#import "modus:contract/settings"
+#import "modus:sentence"
 
 SECONDS_OF_A_DAY :: 86_400
 LIGHT_FROM_SECOND :: 7 * 3_600 // 07:00 of the local time: the light appearance starts.

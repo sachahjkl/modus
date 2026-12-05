@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import "formula:testing"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+#import "std:testing"
 
 // A context that gave no handle, or a handle of the wrong kind or with a
 // missing right, is refused; each other outcome is a failure, which a start

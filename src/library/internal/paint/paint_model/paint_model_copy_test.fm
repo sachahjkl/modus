@@ -1,14 +1,14 @@
 #+build !freestanding
-module paint_model
+#module paint_model
 
-import "base:intrinsics"
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
-import "formula:threads"
-import "modus:graphics"
-import "modus:system"
+#import "base:intrinsics"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "std:threads"
+#import "modus:graphics"
+#import "modus:system"
 
 // The tests of the copy before a change, tile by tile, and of the cancel
 // of an undo.

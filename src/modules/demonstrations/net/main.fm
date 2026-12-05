@@ -53,20 +53,20 @@
 // the gateway is the peer of the modus tool (`tools/modustool/machine/peer.odin`),
 // not a stack of another project; the test of TCP against libslirp is the
 // process fetch.
-module net
+#module net
 
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/datagram"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:network"
-import "modus:system"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/datagram"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:network"
+#import "modus:system"
 
 // The window is built with the interface package (docs/INTERFACE.md).
 window_memory: interface.Window_Memory(1024, 16384)

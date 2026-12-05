@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module remote_display
+#module remote_display
 
-import "formula:crypto"
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
+#import "std:crypto"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
 
 @(private = "file")
 make_test_keypair :: proc(seed_byte: u8) -> (seed: crypto.Ed25519_Seed, public_bytes: [DISPLAY_TOKEN_PUBLIC_KEY_SIZE]u8) {

@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/draw_record"
-import "modus:graphics"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:graphics"
 
 // The cost of the clip stack (src/md/api/draw_table.md, "What costs more
 // than version 10"): 256 rectangles under CLIP_DEPTH_LIMIT nested clips

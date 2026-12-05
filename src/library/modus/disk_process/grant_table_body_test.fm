@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module disk_process
+#module disk_process
 
-import "formula:testing"
-import "modus:contract/format_header"
-import rd "modus:contract/root_delegation"
+#import "std:testing"
+#import "modus:contract/format_header"
+rd :: #import "modus:contract/root_delegation"
 
 // The table that the principals service gives the root service is read
 // again with table_body_decode: a forged or damaged table gives no row. Each

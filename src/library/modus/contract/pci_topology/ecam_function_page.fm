@@ -8,9 +8,9 @@
 //
 // Pure freestanding contract: zero kernel calls, zero host imports, zero
 // heap allocation.
-module pci_topology
+#module pci_topology
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Format property: PCIe ECAM assigns one 4 KiB page per (bus, device, function).
 ECAM_FUNCTION_PAGE_BYTES :: u64(4096)

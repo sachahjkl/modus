@@ -35,17 +35,17 @@
 //
 // **What it does not prove.** The rates are measures of the host of the
 // run. The check is of order and of count, not of speed.
-module crowd
+#module crowd
 
-import "modus:contract/call_outcome"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:system"
-import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:system"
+#import "base:intrinsics"
 
 // The tool counts the module, its load, its stacks and 5 threads, its window at the largest scale.
 MODULE_BUDGET :: system.Stated_Budget{threads = 5, window_width = WIDTH, window_height = HEIGHT}

@@ -10,10 +10,10 @@
 // the runtime on each target and the slow path of a pick.
 //
 // This package allocates no memory and calls no kernel operation.
-module weighted_average
+#module weighted_average
 
-import op "modus:contract/operation"
-import "modulus:table_sizes"
+op :: #import "modus:contract/operation"
+#import "modulus:table_sizes"
 
 // The largest distance of a key to the queue clock, in weighted cycles.
 KEY_LIMIT :: i64(1) << 44

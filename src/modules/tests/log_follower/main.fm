@@ -32,14 +32,14 @@
 // running. **What a reader sees**: no window; one line
 // "log_follower: ...: as it must", or a line "log_follower: WRONG: ...".
 // It stops itself with the outcome Done, or Failed after a WRONG line.
-module log_follower
+#module log_follower
 
-import op "modus:contract/operation"
-import "modus:contract/call_outcome"
-import "modus:contract/output"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:system"
+op :: #import "modus:contract/operation"
+#import "modus:contract/call_outcome"
+#import "modus:contract/output"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:system"
 
 // One row of log.follow, as the log service declares it: this process
 // reads it as the asker, whose end the root service checks by its size.

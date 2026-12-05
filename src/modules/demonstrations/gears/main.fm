@@ -15,15 +15,15 @@
 // the three uniform buffers with meshing ratios 1.0x, -2.0x, and +2.0x, runs
 // `webgpu_subset.software_3d_execute` into the BGRA8_Unorm pixel buffer and
 // Depth24_Plus depth buffer, and presents the picture through `interface`.
-module gears
+#module gears
 
-import "internal:gears/gears_mesh"
-import "modus:contract/byte_order"
-import "modus:contract/webgpu_subset"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "internal:gears/gears_mesh"
+#import "modus:contract/byte_order"
+#import "modus:contract/webgpu_subset"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 WIDTH :: 320
 HEIGHT :: 240

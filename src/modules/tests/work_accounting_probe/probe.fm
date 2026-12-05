@@ -6,14 +6,14 @@
 // scratch memory, and work thread itself on that client budget — never on the
 // service's own budget. Exhaustion or revocation of one client affects only
 // that client's work thread and never starves sibling clients.
-module work_accounting_probe
+#module work_accounting_probe
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/work_budget"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/work_budget"
+#import "modus:system"
 
 // Default budget requirements for the probe service: one work thread stack,
 // 8 pages of per-connection scratch space, and a 50 ms/s minimum time limit.

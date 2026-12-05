@@ -1,4 +1,4 @@
-module bar
+#module bar
 
 // The tags of the commands whose asker left before their answer came: the
 // Opens of a store picker that the principal closed while the powerbox

@@ -1,8 +1,8 @@
-module module
+#module module
 
-import op "modus:contract/operation"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
+op :: #import "modus:contract/operation"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
 
 // The log facts of a module, and its own-hash place
 // (src/md/features/log_facts.md, "The fact table of the module file").

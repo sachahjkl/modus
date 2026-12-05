@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module html_css
+#module html_css
 
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 
 // The memory of the host tests: a tree, a style sheet and a layout tree
 // whose parts grow from the heap, as the arenas of a process grow from its

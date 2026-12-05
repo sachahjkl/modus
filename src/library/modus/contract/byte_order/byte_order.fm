@@ -11,7 +11,7 @@
 // shorter than the offset and the size stops the process on the check of
 // the bounds of the slice: the caller checks its lengths first, as each
 // reader of a header does.
-module byte_order
+#module byte_order
 
 // read_u16_big_endian reads a number of 16 bits in network order: the most
 // significant byte first.

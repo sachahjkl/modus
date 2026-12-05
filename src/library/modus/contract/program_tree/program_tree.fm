@@ -9,11 +9,11 @@
 //
 // This contract package imports no support or host package and allocates no
 // memory.
-module program_tree
+#module program_tree
 
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
+#import "modus:contract/tree_hash"
 
 // Canonical top-level entry names of a content tree program tree.
 ENTRY_MODULE_NAME :: "module"

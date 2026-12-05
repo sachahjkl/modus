@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module module
+#module module
 
-import "formula:testing"
-import "modus:contract/value_kinds"
+#import "std:testing"
+#import "modus:contract/value_kinds"
 
 @(private = "file")
 FIELD_KIND_TABLES :: int(Table_Kind.Fields) + 1

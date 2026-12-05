@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import "base:intrinsics"
-import "modus:contract/operation"
+#import "base:intrinsics"
+#import "modus:contract/operation"
 
 // A host test links the procedures of a module that can enter the kernel,
 // when the test drives a procedure that calls them on another path. The

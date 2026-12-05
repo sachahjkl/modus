@@ -1,4 +1,4 @@
-module vector_font
+#module vector_font
 
 // The spacing of a proportional font (docs/FONTS.md, section 12): the
 // advance of each glyph (hmtx, read by glyph_advance) and the pair

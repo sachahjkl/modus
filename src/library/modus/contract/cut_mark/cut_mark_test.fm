@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module cut_mark
+#module cut_mark
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/text_encoding"
+#import "std:testing"
+#import "modus:contract/text_encoding"
 
 // fill writes a text in a buffer as a writer does: the bytes that fit, and
 // the count of the others.

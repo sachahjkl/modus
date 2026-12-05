@@ -1,7 +1,7 @@
-module text_rendering
+#module text_rendering
 
-import "modus:contract/font_characters"
-import "modus:contract/text_encoding"
+#import "modus:contract/font_characters"
+#import "modus:contract/text_encoding"
 
 // The direction of a line (UAX #9, the Unicode Bidirectional Algorithm;
 // src/md/features/written_shaping.md, "The direction of a line"). The

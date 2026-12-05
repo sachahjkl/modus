@@ -11,9 +11,9 @@
 //    Interactive applications, demonstrations, tests, and disk processes.
 //
 // This package allocates no memory and calls no kernel operation.
-module budget_policy
+#module budget_policy
 
-import "modus:contract/root_plan_values"
+#import "modus:contract/root_plan_values"
 
 // Three root-managed budget profiles.
 Profile :: enum u8 {

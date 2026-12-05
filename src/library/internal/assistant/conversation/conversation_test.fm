@@ -1,14 +1,14 @@
 #+build !freestanding
-module conversation
+#module conversation
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import bridge_contract "modus:contract/agent_bridge"
-import assistant_contract "modus:contract/assistant"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+bridge_contract :: #import "modus:contract/agent_bridge"
+assistant_contract :: #import "modus:contract/assistant"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
 
 @(private = "file")
 ARENA_BYTES :: 16 * 1024 * 1024

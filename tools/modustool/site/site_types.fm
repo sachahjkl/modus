@@ -4,21 +4,21 @@
 // type come from the compiler (size_of / align_of), and the fields,
 // offsets, members, declarations, comments and lines come from the Formula
 // parser (rt.fm_parse_file), cross-checked against the compiler sizes.
-module site
+#module site
 
-import "formula:collections"
-import "formula:format"
-import "formula:strings"
-import "modus:contract/errors"
-import "modus:contract/fixed_addresses"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/start_grant"
-import "modus:contract/value_kinds"
-import "rt"
-import "foundation"
-import "build"
-import "checks"
+#import "std:collections"
+#import "std:format"
+#import "std:strings"
+#import "modus:contract/errors"
+#import "modus:contract/fixed_addresses"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/start_grant"
+#import "modus:contract/value_kinds"
+#import "rt"
+#import "foundation"
+#import "build"
+#import "checks"
 
 SITE_TYPES_FOLDER :: SITE_REFERENCE_FOLDER + "/types"
 SITE_TYPES_FILE :: "tools/modustool/site/site_types.fm"

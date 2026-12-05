@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import op "modus:contract/operation"
-import "modus:contract/output"
+#import "std:testing"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
 
 // The places of a list at their edges: the last word that fits is taken,
 // one more is refused and changes nothing; a word with a flag needs two

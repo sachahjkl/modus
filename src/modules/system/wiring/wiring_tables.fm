@@ -5,12 +5,12 @@
 // each. A wiring needs a registered process, so the growth of the processes
 // reserves the arenas before any growth of the wirings; a growth of the
 // wirings before it pushes into zero arenas, which refuse.
-module wiring
+#module wiring
 
-import "base:intrinsics"
-import "internal:wiring/wiring_core"
-import "modus:contract/call_outcome"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:wiring/wiring_core"
+#import "modus:contract/call_outcome"
+#import "modus:system"
 
 // The calls of the reservation of the arenas: the kernel in the service,
 // fakes in a host test, which has no kernel.

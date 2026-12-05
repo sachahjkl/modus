@@ -8,9 +8,9 @@
 //
 // Contract package: imports base and contract packages only, calls no kernel
 // operation, and allocates no memory.
-module machine_mesh
+#module machine_mesh
 
-import "modus:contract/principals_rules"
+#import "modus:contract/principals_rules"
 
 // Local directory record of one named principal on this machine.
 Local_Principal_Entry :: struct {

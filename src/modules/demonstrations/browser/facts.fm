@@ -1,7 +1,7 @@
-module browser
+#module browser
 
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
 
 // The log facts of the browser (src/md/features/log_facts.md). An address
 // has no small bound, so it is a text view, a last field. The counts come

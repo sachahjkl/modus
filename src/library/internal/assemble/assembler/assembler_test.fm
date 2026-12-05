@@ -1,14 +1,14 @@
 #+build !freestanding
-module assembler
+#module assembler
 
-import "base:intrinsics"
-import _ft "formula:testing"
-import "formula:linux"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import module "modus:contract/module"
-import writer "modus:contract/module_file_writer"
+#import "base:intrinsics"
+_ft :: #import "std:testing"
+#import "std:sys/linux"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+module :: #import "modus:contract/module"
+writer :: #import "modus:contract/module_file_writer"
 
 @(private = "file")
 Test_Workspace_Block :: struct {

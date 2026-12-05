@@ -1,4 +1,4 @@
-module blake3
+#module blake3
 
 // The incremental form of the hash: an input that comes in pieces gives the
 // same hash as the whole input given to `hash`, `derive_key` or

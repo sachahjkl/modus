@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module html_css
+#module html_css
 
-import "formula:testing"
-import "modus:contract/draw_record"
+#import "std:testing"
+#import "modus:contract/draw_record"
 
 @(private = "file")
 make_test_origin :: proc(principal_id: u64, host: string) -> Document_Origin {

@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module module
+#module module
 
-import "formula:testing"
-import "modus:contract/format_header"
+#import "std:testing"
+#import "modus:contract/format_header"
 
 // The border of the format header of a module file: a file shorter than a
 // header, each byte of the magic changed, version 0, the next version, the

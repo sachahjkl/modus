@@ -7,17 +7,17 @@
 //   - `sbom`: builds and verifies the CycloneDX 1.6 Software Bill of Materials
 //     from `flake.lock`, `MODUS_SBOM_COMPONENTS`, `docs/CREDITS.md`, `pins.lex`,
 //     `LICENSE`, and `lexicon.lex`.
-module commands
+#module commands
 
-import "formula:collections"
-import "formula:crypto"
-import "formula:encoding"
-import "formula:format"
-import "formula:json"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
+#import "std:collections"
+#import "std:crypto"
+encoding :: #import "std:encoding/base"
+#import "std:format"
+#import "std:encoding/json"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
 
 // ============================================================================
 // 1. Library Import Boundary Checker
@@ -245,7 +245,7 @@ library_import_is_allowed :: proc "contextless" (imp: string, form: Library_Sour
 			return true
 		}
 	}
-	if form.is_test && (import_has_prefix(imp, "formula:") || import_has_prefix(imp, "core:")) {
+	if form.is_test && (import_has_prefix(imp, "std:") || import_has_prefix(imp, "core:")) {
 		return true
 	}
 	return false
@@ -385,29 +385,12 @@ extract_fm_imports :: proc(arena: ^memory.Arena, source: string) -> []Extracted_
 			pos += 1
 			continue
 		}
-		// Match keyword `import` (skipping `foreign import ...`).
-		if ch == 'i' && pos + 6 < n && source[pos : pos + 6] == "import" &&
-			(pos == 0 || !is_ident_char(bytes[pos - 1])) &&
-			(bytes[pos + 6] == ' ' || bytes[pos + 6] == '\t') {
-			// Check whether the immediately preceding non-whitespace word on this line is `foreign`.
-			back := pos
-			for back > 0 && (bytes[back - 1] == ' ' || bytes[back - 1] == '\t') {
-				back -= 1
-			}
-			is_foreign := back >= 7 && source[back - 7 : back] == "foreign" &&
-				(back == 7 || !is_ident_char(bytes[back - 8]))
-			if is_foreign {
-				pos += 6
-				continue
-			}
+		// Match `#import "<path>"` (both bare `#import "..."` and `alias :: #import "..."`).
+		if ch == '#' && pos + 7 < n && source[pos : pos + 7] == "#import" &&
+			(bytes[pos + 7] == ' ' || bytes[pos + 7] == '\t') {
 			imp_line := line
-			cur := pos + 6
+			cur := pos + 7
 			for cur < n && (bytes[cur] == ' ' || bytes[cur] == '\t') do cur += 1
-			// Optional alias identifier before quoted path.
-			if cur < n && ((bytes[cur] >= 'a' && bytes[cur] <= 'z') || (bytes[cur] >= 'A' && bytes[cur] <= 'Z') || bytes[cur] == '_') {
-				for cur < n && is_ident_char(bytes[cur]) do cur += 1
-				for cur < n && (bytes[cur] == ' ' || bytes[cur] == '\t') do cur += 1
-			}
 			if cur < n && (bytes[cur] == '"' || bytes[cur] == '`') {
 				quote := bytes[cur]
 				cur += 1

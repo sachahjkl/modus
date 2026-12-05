@@ -1,6 +1,6 @@
-module lex_evaluator
+#module lex_evaluator
 
-import "modus:contract/errors"
+#import "modus:contract/errors"
 
 // A list that a host keeps past the line that made it: a variable of the
 // console (src/md/features/declarations.md, "The functions of layer 4 as

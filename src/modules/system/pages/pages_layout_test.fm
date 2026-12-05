@@ -1,9 +1,9 @@
 // Pure-Formula layout test suite for `pages`.
-module pages
+#module pages
 
-import "modus:contract/scale_factor"
-import "modus:interface"
-import "modus:layout"
+#import "modus:contract/scale_factor"
+#import "modus:interface"
+#import "modus:layout"
 
 @(private = "file")
 pages_test_tree: layout.Box_Tree

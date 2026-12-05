@@ -1,13 +1,13 @@
-module inspect
+#module inspect
 
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "internal:inspect/addresses"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
-import "modus:system"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "internal:inspect/addresses"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
+#import "modus:system"
 
 // The window follows docs/DESIGN.md: cards with a title in the accent of
 // their concept and a caption that names their record, rectangles only, the

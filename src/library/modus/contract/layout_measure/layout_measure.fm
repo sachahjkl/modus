@@ -5,9 +5,9 @@
 // is as wide as its widest child, a row is as wide as the sum of its children
 // plus gaps) and top-down placed rectangles for any container size.
 // Zero dynamic allocations and zero kernel operations.
-module layout_measure
+#module layout_measure
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 MAX_LAYOUT_NODES :: 128
 

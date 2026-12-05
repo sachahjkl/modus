@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module storage_status
+#module storage_status
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/call_outcome"
+#import "std:testing"
+#import "modus:contract/call_outcome"
 
 // A commit that the state before refuses as damaged keeps the pending
 // changes of the connection; only a race lost drops them. Each outcome is

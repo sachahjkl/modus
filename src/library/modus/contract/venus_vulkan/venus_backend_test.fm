@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module venus_vulkan
+#module venus_vulkan
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/virtio_gpu"
-import "modus:contract/webgpu_subset"
+#import "std:testing"
+#import "modus:contract/virtio_gpu"
+#import "modus:contract/webgpu_subset"
 
 @(private = "file")
 Fixture :: struct {

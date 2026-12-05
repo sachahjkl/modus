@@ -3,16 +3,16 @@
 // The code of the exports of the module cryptography on the host: what a
 // caller sees, with hostile arguments and with bytes that another thread
 // changes during the call.
-module cryptography_primitives
+#module cryptography_primitives
 
-import "base:intrinsics"
-import _rt "base:runtime"
-import "formula:encoding"
-import "formula:memory"
-import "formula:testing"
-import "formula:threads"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
+#import "base:intrinsics"
+_rt :: #import "base:runtime"
+encoding :: #import "std:encoding/base"
+#import "std:memory"
+#import "std:testing"
+#import "std:threads"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
 
 // The pair of a procedure of the call form, as one value that a check
 // compares.

@@ -1,19 +1,19 @@
-module console
+#module console
 
-import "modus:contract/call_outcome"
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/root_ring"
-import "lex:console_condition"
-import "modus:console_results"
-import "internal:console/console_stream"
-import "modus:sentence"
-import "modus:system"
-import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/root_ring"
+#import "lex:console_condition"
+#import "modus:console_results"
+#import "internal:console/console_stream"
+#import "modus:sentence"
+#import "modus:system"
+#import "base:intrinsics"
 
 // The record streams of the console (src/md/features/module_outputs.md,
 // "The console form"; docs/CONSOLE.md, "Streams").

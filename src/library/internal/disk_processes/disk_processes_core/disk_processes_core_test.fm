@@ -1,13 +1,13 @@
 #+build !freestanding
-module disk_processes_core
+#module disk_processes_core
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/errors"
-import rd "modus:contract/root_delegation"
-import "modus:disk_process"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/errors"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:disk_process"
 
 // The tests drive the machine as the shell of the service does, against a
 // store of the test, and check each event at the border of the core, as

@@ -1,8 +1,8 @@
 // Live cross-thread hardware-counter profiler and W^X external pager integrated
 // into the debugger service.
-module debugger
+#module debugger
 
-import "modus:contract/processor_profiler"
+#import "modus:contract/processor_profiler"
 
 debugger_profiler: processor_profiler.Profiler_Session
 debugger_external_pager: processor_profiler.External_Pager

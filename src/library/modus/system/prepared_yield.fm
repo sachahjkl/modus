@@ -1,4 +1,4 @@
-module system
+#module system
 
 // The table of prepared modules as a cache that yields its room
 // (src/md/features/module_outputs.md, "The budget"). Each prepared part

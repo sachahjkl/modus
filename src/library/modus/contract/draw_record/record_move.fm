@@ -1,4 +1,4 @@
-module draw_record
+#module draw_record
 
 // The move of a record by a step, in 1/64 pixel. The window layer of the
 // interface package moves each record of a frame by the scroll of a window

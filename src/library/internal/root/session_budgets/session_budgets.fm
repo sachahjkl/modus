@@ -1,6 +1,6 @@
-module session_budgets
+#module session_budgets
 
-import op "modus:contract/operation"
+op :: #import "modus:contract/operation"
 
 // Per-session reserved budget calculation and storage block accounting
 // (src/md/features/several_principals.md, "The rest").

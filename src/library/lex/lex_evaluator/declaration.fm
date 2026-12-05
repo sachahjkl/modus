@@ -5,16 +5,16 @@
 // Every pool is carved from caller-supplied memory (no static 16-tree, 1024-field,
 // or 2048-list caps). Serialization and structural equality charge
 // EVALUATION_BUDGET_STEPS to defeat exponential DAG expansion.
-module lex_evaluator
+#module lex_evaluator
 
-import "lex:console_language"
-import "modus:contract/blake3"
-import "modus:contract/declaration_eval"
-import "modus:contract/plans_recipes"
-import "modus:contract/text_encoding"
-import "modus:contract/tree_hash"
-import "modus:hash_table"
-import "lex:lex_parser"
+#import "lex:console_language"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/plans_recipes"
+#import "modus:contract/text_encoding"
+#import "modus:contract/tree_hash"
+#import "modus:hash_table"
+#import "lex:lex_parser"
 
 // ---- Plan value constructors shared by both modes.
 

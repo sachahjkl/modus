@@ -32,14 +32,14 @@
 // then "counters: ok". A fault gives "counters: failed: " and what came.
 //
 // The design: src/md/features/processor_counters.md.
-module counters
+#module counters
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The 2 MiB measurement region allocated during the test; the tool counts
 // the module, its load and its thread.

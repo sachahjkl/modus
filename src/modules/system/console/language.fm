@@ -1,15 +1,15 @@
-module console
+#module console
 
-import "modus:contract/errors"
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
-import "lex:console_condition"
-import "lex:console_language"
-import "internal:console/console_stream"
-import "lex:lex_evaluator"
-import "lex:lex_parser"
-import "modus:sentence"
-import "modus:system"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
+#import "lex:console_condition"
+#import "lex:console_language"
+#import "internal:console/console_stream"
+#import "lex:lex_evaluator"
+#import "lex:lex_parser"
+#import "modus:sentence"
+#import "modus:system"
 
 // The console as the evaluation host of Lex in mode `console`.
 //

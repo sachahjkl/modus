@@ -14,10 +14,10 @@
 // so the host tests check each format with no machine.
 //
 // This package allocates no memory and calls no kernel operation.
-module iommu
+#module iommu
 
-import "modus:contract/bridge_requester"
-import "modulus:slot_set"
+#import "modus:contract/bridge_requester"
+#import "modulus:slot_set"
 
 // The table DMAR: the ACPI header, the host address width minus 1, the
 // flags, 10 reserved bytes, then the remapping structures.

@@ -6,16 +6,16 @@
 // not on modus: it reaches Linux through its system calls
 // (linux_calls.asm), and it reads and writes the disks with the contract
 // of the guest builder, as the host does.
-module linux_build_init
+#module linux_build_init
 
-import "base:intrinsics"
-import "modus:contract/byte_order"
-import gb "modus:contract/guest_builder"
+#import "base:intrinsics"
+#import "modus:contract/byte_order"
+gb :: #import "modus:contract/guest_builder"
 
-foreign import calls "linux_calls.asm"
+calls :: #foreign "linux_calls.asm"
 
 @(default_calling_convention = "sysv")
-foreign calls {
+#foreign calls {
 	linux_call :: proc(number: uintptr, a: uintptr = 0, b: uintptr = 0, c: uintptr = 0, d: uintptr = 0, e: uintptr = 0, f: uintptr = 0) -> int ---
 	port_in32 :: proc(port: u32) -> u32 ---
 	port_out32 :: proc(port: u32, value: u32) ---

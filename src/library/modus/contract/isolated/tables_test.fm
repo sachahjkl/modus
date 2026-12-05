@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module isolated
+#module isolated
 
-import "formula:os"
-import "formula:random"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import op "modus:contract/operation"
+#import "std:os"
+#import "std:random"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
 
 // The tests of tables and bytes as parameters: what the caller writes, the
 // receiver reads; what the callee answers, the caller copies back, never

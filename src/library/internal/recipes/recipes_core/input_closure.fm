@@ -1,10 +1,10 @@
-module recipes_core
+#module recipes_core
 
-import "modus:contract/blake3"
-import "modus:contract/builder"
-import "modus:contract/errors"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+#import "modus:contract/builder"
+#import "modus:contract/errors"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
 
 // The objects of the inputs of one build (src/md/features/recipes.md, "The
 // builder"): the input store of a builder holds each object of each input,

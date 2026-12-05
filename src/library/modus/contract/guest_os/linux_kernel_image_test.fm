@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module guest_os
+#module guest_os
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/byte_order"
-import op "modus:contract/operation"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/byte_order"
+op :: #import "modus:contract/operation"
 
 // The test of a real kernel of Linux: the bzImage that Nixpkgs builds, which
 // the development shell names in MODUS_LINUX_KERNEL_IMAGE (flake.nix). With

@@ -1,9 +1,9 @@
-module monitor
+#module monitor
 
-import "formula:testing"
-import "internal:monitor/sample_history"
-import "modus:interface"
-import "modus:layout"
+#import "std:testing"
+#import "internal:monitor/sample_history"
+#import "modus:interface"
+#import "modus:layout"
 
 // area_inside says if an area lies whole inside another one.
 @(private = "file")

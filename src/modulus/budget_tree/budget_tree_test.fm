@@ -1,11 +1,11 @@
 // Pure-Formula unit test suite for `budget_tree`, runnable via:
 //   formula run src/modulus/budget_tree run_budget_tree_tests
-module budget_tree
+#module budget_tree
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 
 @(private = "file")
 day_one_breaking_scenario :: proc(t: ^testing.T) {

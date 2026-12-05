@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module trigonometry
+#module trigonometry
 
-import "formula:math"
-import "formula:testing"
+#import "std:math"
+#import "std:testing"
 
 @(private = "file")
 sign_bit_f64 :: proc "contextless" (value: f64) -> bool {

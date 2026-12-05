@@ -1,13 +1,13 @@
 // Headless QEMU/OVMF runner (`modustool run <volume|boot>`).
 // Discovers QEMU, OVMF firmware, and assembled UEFI boot volumes and launches
 // headless QEMU with serial output.
-module commands
+#module commands
 
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
 
 cmd_run :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	tc := discover_toolchain(arena)

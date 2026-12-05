@@ -1,11 +1,11 @@
-module sample
+#module sample
 
-import "base:intrinsics"
-import "formula:testing"
-import "formula:threads"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:system"
+#import "base:intrinsics"
+#import "std:testing"
+#import "std:threads"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:system"
 
 @(private = "file")
 Shared :: struct {

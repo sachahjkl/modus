@@ -37,15 +37,15 @@
 // connect("date")
 // date.now()
 // ```
-module date_service
+#module date_service
 
-import "base:intrinsics"
-import "modus:contract/date"
-import "modus:contract/fixed_addresses"
-import "modus:contract/settings"
-import "modus:contract/value_kinds"
-import "modus:calendar"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/date"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/settings"
+#import "modus:contract/value_kinds"
+#import "modus:calendar"
+#import "modus:system"
 
 PORT_INDEX :: 0x70
 PORT_DATA :: 0x71

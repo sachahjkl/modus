@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module machine_mesh
+#module machine_mesh
 
-import "formula:crypto"
-import "formula:testing"
-import "modus:contract/blake3"
+#import "std:crypto"
+#import "std:testing"
+#import "modus:contract/blake3"
 
 @(private = "file")
 seed_test_keypair :: proc(seed_byte: u8) -> (private_seed: crypto.Ed25519_Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) {

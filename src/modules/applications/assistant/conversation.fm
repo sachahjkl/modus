@@ -1,12 +1,12 @@
-module assistant_window
+#module assistant_window
 
-import "internal:assistant/conversation"
-import assistant_contract "modus:contract/assistant"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "internal:assistant/conversation"
+assistant_contract :: #import "modus:contract/assistant"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The exports that the agent runner calls through remote
 // (src/md/features/assistant.md, "The exports of the window"). The state

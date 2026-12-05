@@ -1,9 +1,9 @@
 #+build !freestanding
-module bar
+#module bar
 
-import "formula:testing"
-import "modus:calendar"
-import "modus:interface"
+#import "std:testing"
+#import "modus:calendar"
+#import "modus:interface"
 
 // Settings_Raise names the window of settings by the handle of its ring:
 // the word 0, a word past 32 bits, the largest word and the handle of no

@@ -10,7 +10,7 @@
 // tag that the Lookup of RFC 4647 (section 3.4) tries next. It reads no
 // registry: a well-formed tag that names no language is taken, as RFC 5646
 // lets a reader do.
-module language_tag
+#module language_tag
 
 TAG_CAPACITY :: 35 // The bytes of a tag at most: a language, an extended language, a script, a region and two variants fit.
 SUBTAG_CAPACITY :: 8 // The characters of a subtag at most.

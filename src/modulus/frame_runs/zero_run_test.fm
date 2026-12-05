@@ -1,8 +1,8 @@
 // Pure-Formula unit test suite for `frame_runs` zero-run state machine, runnable via:
 //   formula run src/modulus/frame_runs run_zero_run_tests
-module frame_runs
+#module frame_runs
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 zero_run_refuses_bad_alignment_overflow_and_bounds :: proc(t: ^testing.T) {

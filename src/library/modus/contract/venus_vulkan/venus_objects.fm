@@ -1,6 +1,6 @@
-module venus_vulkan
+#module venus_vulkan
 
-import "modus:contract/webgpu_subset"
+#import "modus:contract/webgpu_subset"
 
 // The encoders of the Vulkan objects that a translated stream names: the
 // image of a render target and its view, the memory bind of an image, the

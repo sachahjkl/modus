@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module operation
+#module operation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // Each interrupt stack of the slot of a processor starts one guard page
 // after the stack before it, the first after the stack of the double

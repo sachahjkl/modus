@@ -3,7 +3,7 @@
 // record through act_emit, and run the act only when the record left. The
 // trusted display joins its input into one record for each change of the
 // window that takes it (Input_Target).
-module wide_grants
+#module wide_grants
 
 // What the write of a record on the ring `acts` gave, as the writer reads
 // it from its output. The module maps its status to this set at its border.

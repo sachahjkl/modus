@@ -1,8 +1,8 @@
-module venus_vulkan
+#module venus_vulkan
 
-import "modus:contract/byte_order"
-import "modus:contract/virtio_gpu"
-import "modus:contract/webgpu_subset"
+#import "modus:contract/byte_order"
+#import "modus:contract/virtio_gpu"
+#import "modus:contract/webgpu_subset"
 
 // The GPU back end of the WebGPU subset: a validated webgpu_subset command
 // stream becomes the Venus commands that record and submit one command

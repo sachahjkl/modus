@@ -1,4 +1,4 @@
-module probe
+#module probe
 
 // The log fact of the library module probe (src/md/features/log_facts.md).
 // The fact template is the sentence that the line wrote before it was a

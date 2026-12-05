@@ -15,9 +15,9 @@
 // window; one line "output_count_reader: ...: as it must", or a line
 // "output_count_reader: WRONG: ...". It stops itself with the outcome
 // Done, or Failed after a WRONG line.
-module output_count_reader
+#module output_count_reader
 
-import "modus:system"
+#import "modus:system"
 
 // The record of output_counter: the same record description, so the root
 // service wires the two.

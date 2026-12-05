@@ -10,18 +10,18 @@
 // - **Acts_For_Principal**: lists and opens all stores of the caller's principal.
 // - **Open_Editor**: a root ring restricted to Root_Command.Start_Edit so
 //   Ctrl+E launches `edit` directly on the selected object.
-module files
+#module files
 
-import core "internal:files/files_core"
-import "modus:calendar"
-import "modus:contract/enum_word"
-import "modus:contract/text_encoding"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import box_layout "modus:layout"
-import "modus:system"
-import "modus:text_model"
+core :: #import "internal:files/files_core"
+#import "modus:calendar"
+#import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+box_layout :: #import "modus:layout"
+#import "modus:system"
+#import "modus:text_model"
 
 #assert(core.ACTION_BAR_HEIGHT == interface.ACTION_BAR_ROW_HEIGHT)
 #assert(core.SCROLL_BAR_THICKNESS == interface.SCROLL_BAR_THICKNESS)

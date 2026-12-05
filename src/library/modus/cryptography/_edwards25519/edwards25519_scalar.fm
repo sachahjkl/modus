@@ -1,7 +1,7 @@
 // Altered source: Odin dev-2026-11a, core/crypto/_edwards25519/edwards25519_scalar.odin; only its package name and its imports changed (src/library/modus/cryptography/origin.manifest, docs/CRYPTOGRAPHY.md).
-module modus__edwards25519
+#module modus__edwards25519
 
-import field "modus:cryptography/_fiat/field_scalar25519"
+field :: #import "modus:cryptography/_fiat/field_scalar25519"
 
 Scalar :: field.Montgomery_Domain_Field_Element
 

@@ -1,11 +1,11 @@
 #+build !freestanding
-module console_stream
+#module console_stream
 
-import "formula:memory"
-import "formula:testing"
-import mod "modus:contract/module"
-import "modus:contract/output"
-import "modus:contract/wide_grants"
+#import "std:memory"
+#import "std:testing"
+mod :: #import "modus:contract/module"
+#import "modus:contract/output"
+#import "modus:contract/wide_grants"
 
 @(private = "file")
 SF_Test_File :: struct {

@@ -1,4 +1,4 @@
-module remote_service
+#module remote_service
 
 // The outbound links of this machine to its paired machines
 // (src/md/features/several_machines.md, "The outbound link").
@@ -26,21 +26,21 @@ module remote_service
 // an error record; mesh_request_result gives the end of a request when it
 // came.
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/machine_mesh"
-import "modus:contract/machine_wire"
-import "modus:contract/object_cache"
-import "modus:contract/remote"
-import "modus:contract/ring"
-import "modus:contract/role_contract"
-import "modus:network"
-import "modus:quic"
-import "modus:quic_server"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/machine_mesh"
+#import "modus:contract/machine_wire"
+#import "modus:contract/object_cache"
+#import "modus:contract/remote"
+#import "modus:contract/ring"
+#import "modus:contract/role_contract"
+#import "modus:network"
+#import "modus:quic"
+#import "modus:quic_server"
+#import "modus:system"
 
 // The outbound links at one time: the paired machines of a principal (a
 // laptop, a desktop, builders) that this machine reaches together. A link

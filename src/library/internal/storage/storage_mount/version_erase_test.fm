@@ -1,10 +1,10 @@
 #+build !freestanding
-module storage_mount
+#module storage_mount
 
-import _rt "base:runtime"
-import "formula:testing"
-import format "modus:contract/store"
-import block_tree "internal:storage/storage_object"
+_rt :: #import "base:runtime"
+#import "std:testing"
+format :: #import "modus:contract/store"
+block_tree :: #import "internal:storage/storage_object"
 
 // The erase of versions through a loss of power
 // (src/md/features/version_erase.md). The object "a" has two versions; the

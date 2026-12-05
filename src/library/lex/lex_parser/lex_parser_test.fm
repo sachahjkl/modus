@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module lex_parser
+#module lex_parser
 
-import "formula:format"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "lex:console_condition"
-import "modus:contract/value_kinds"
-import "modus:hash_table"
+#import "std:format"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "lex:console_condition"
+#import "modus:contract/value_kinds"
+#import "modus:hash_table"
 
 @(private = "file")
 lp_arena_backing: [4 * 1024 * 1024]u8

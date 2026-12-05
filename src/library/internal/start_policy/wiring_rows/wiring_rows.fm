@@ -6,11 +6,11 @@
 // start policy gives it the lend through its root ring as a procedure, and
 // keeps only the calls (src/md/features/start_policy.md, "The rescue
 // start policy").
-module wiring_rows
+#module wiring_rows
 
-import "modus:contract/call_outcome"
-import "modus:contract/output"
-import "modus:contract/start_list"
+#import "modus:contract/call_outcome"
+#import "modus:contract/output"
+#import "modus:contract/start_list"
 
 // The bytes of the list page in which the start policy writes the wiring
 // list of one start.

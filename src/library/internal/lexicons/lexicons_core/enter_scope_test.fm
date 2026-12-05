@@ -1,11 +1,11 @@
 #+build !freestanding
-module lexicons_core
+#module lexicons_core
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import pr "modus:contract/plans_recipes"
+#import "std:testing"
+#import "modus:contract/blake3"
+pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 pu_hash :: proc(tag: string) -> blake3.Hash {

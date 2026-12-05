@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module module
+#module module
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The test of range_holds at its edges: the values of a hostile file reach
 // it, so no case may wrap.

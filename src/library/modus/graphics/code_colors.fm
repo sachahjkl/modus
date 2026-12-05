@@ -1,4 +1,4 @@
-module graphics
+#module graphics
 
 // The colors of code (docs/DESIGN.md, section 4, "The colors of code"): the
 // one table that the site of the system and the terminal read, so that a

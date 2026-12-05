@@ -1,15 +1,15 @@
-module root
+#module root
 
-import "modus:contract/root_ring"
-import "modus:contract/call_outcome"
-import "modus:contract/datagram"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/object_cache"
-import "modus:contract/remote"
-import "modus:contract/remote_display"
-import "modus:contract/ring"
-import "modus:system"
+#import "modus:contract/root_ring"
+#import "modus:contract/call_outcome"
+#import "modus:contract/datagram"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/object_cache"
+#import "modus:contract/remote"
+#import "modus:contract/remote_display"
+#import "modus:contract/ring"
+#import "modus:system"
 
 // The network. The network service is the one client of the frame service of
 // the network device; it starts when a process with the grant Network starts

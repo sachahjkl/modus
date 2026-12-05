@@ -9,9 +9,9 @@
 //     SharedArrayBuffer (COI) and in non-COI single-thread cooperative mode.
 //   - Compiled_Block_Cache: basic-block IR decode cache (compiled tier) for
 //     hot x86-64 guest instruction sequences.
-module browser_vm_runtime
+#module browser_vm_runtime
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 SECTOR_BYTES :: 512
 MAX_JOURNAL_ENTRIES :: 64

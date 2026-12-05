@@ -1,8 +1,8 @@
 // Bounded UI <-> worker ring queues and pluggable storage inspection routines
 // for store_explorer (src/md/features/store_explorer.md).
-module store_explorer_core
+#module store_explorer_core
 
-import "modus:contract/blake3"
+#import "modus:contract/blake3"
 
 // Plan value: 16 queued interactive requests between UI and worker; full queues
 // refuse new requests explicitly (.Queue_Full) without blocking the UI thread.

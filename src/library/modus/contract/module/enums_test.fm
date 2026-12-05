@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module module
+#module module
 
-import _rt "base:runtime"
-import "formula:collections"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
+_rt :: #import "base:runtime"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
 
 // One enum of a test file: its name, its size and sign, and its members.
 @(private = "file")

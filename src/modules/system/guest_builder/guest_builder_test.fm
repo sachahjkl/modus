@@ -1,13 +1,13 @@
-module guest_builder_module
+#module guest_builder_module
 
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/blake3"
-import contract "modus:contract/guest_builder"
-import "modus:contract/guest_os"
-import "driver:guest_regions"
-import op "modus:contract/operation"
-import "modus:system"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/blake3"
+contract :: #import "modus:contract/guest_builder"
+#import "modus:contract/guest_os"
+#import "driver:guest_regions"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 @(private = "file")
 test_runner_storage: contract.Guest_Sandbox_Runner

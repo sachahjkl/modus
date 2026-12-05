@@ -21,13 +21,13 @@
 // **Start**: by `output_wiring` only. **What a reader sees**: no window;
 // one line "output_side: ...: as it must", or a line "output_side: WRONG:
 // ...". Its asker stops it.
-module output_side
+#module output_side
 
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/ring"
-import "modus:system"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/ring"
+#import "modus:system"
 
 // The record of its record output, as the asker reads it.
 Probe :: struct {

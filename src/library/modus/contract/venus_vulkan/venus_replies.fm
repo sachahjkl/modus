@@ -1,6 +1,6 @@
-module venus_vulkan
+#module venus_vulkan
 
-import "modus:contract/text_encoding"
+#import "modus:contract/text_encoding"
 
 // The replies. The driver side decodes a reply with the decode_*_reply
 // procedures: each checks the command type, refuses an unknown VkResult, and

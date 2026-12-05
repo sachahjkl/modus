@@ -1,8 +1,8 @@
 #+build !freestanding
 #+build !modus
-module compatibility_crypto
+#module compatibility_crypto
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // Host test implementation of secret wiping without requiring an external NASM
 // archive under `formula run`. Uses `mem_zero_volatile` so release builds

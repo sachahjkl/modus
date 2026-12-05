@@ -1,16 +1,16 @@
 #+build !freestanding
-module result_lines
+#module result_lines
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "internal:assistant/conversation"
-import bridge_contract "modus:contract/agent_bridge"
-import assistant_contract "modus:contract/assistant"
-import "modus:console_results"
-import "modus:contract/cut_mark"
-import "modus:contract/value_kinds"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "internal:assistant/conversation"
+bridge_contract :: #import "modus:contract/agent_bridge"
+assistant_contract :: #import "modus:contract/assistant"
+#import "modus:console_results"
+#import "modus:contract/cut_mark"
+#import "modus:contract/value_kinds"
 
 @(private = "file")
 Column :: struct {

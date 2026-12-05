@@ -1,13 +1,13 @@
 #+build !freestanding
-module log_history
+#module log_history
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+#import "std:testing"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // A history, a filter and a view of one test: the history is too large for
 // the stack.

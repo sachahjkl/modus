@@ -1,4 +1,4 @@
-module devices_service
+#module devices_service
 
 // Log facts emitted by the delegated devices service.
 

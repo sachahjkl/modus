@@ -1,9 +1,9 @@
 // TLS 1.3 over TCP (RFC 8446) types, closed enumerations, and wire borders.
 // Pure freestanding code with zero allocations.
-module tls_tcp
+#module tls_tcp
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
 
 // RFC 8446 record layer limits.
 RECORD_HEADER_SIZE :: 5

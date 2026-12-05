@@ -32,21 +32,21 @@
 // **What it does not prove.** It speaks plain HTTP over TCP, with no
 // encryption, to one listener of the tool on the host. The design of the
 // network is in docs/NETWORK.md.
-module fetch
+#module fetch
 
-import "modus:contract/call_outcome"
-import "modus:contract/datagram"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:network"
-import "modus:random"
-import "modus:system"
-import "modus:tcp"
-import "modus:web"
+#import "modus:contract/call_outcome"
+#import "modus:contract/datagram"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:network"
+#import "modus:random"
+#import "modus:system"
+#import "modus:tcp"
+#import "modus:web"
 
 REMOTE :: 0x0A000264 // 10.0.2.100
 REMOTE_PORT :: 80

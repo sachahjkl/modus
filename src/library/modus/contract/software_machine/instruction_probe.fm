@@ -6,7 +6,7 @@
 // 15-byte architectural limit and maps to an opcode form implemented by
 // `cpu.odin`, `integer_instructions.odin`, and `sse.odin`. Used by the build
 // tool to check every executable segment of every boot-image module.
-module software_machine
+#module software_machine
 
 // Classification of one decoded x86-64 instruction byte sequence.
 Instruction_Probe_Status :: enum u8 {

@@ -1,10 +1,10 @@
 #+build !freestanding
-module storage_mount
+#module storage_mount
 
-import _rt "base:runtime"
-import "formula:testing"
-import format "modus:contract/store"
-import block_tree "internal:storage/storage_object"
+_rt :: #import "base:runtime"
+#import "std:testing"
+format :: #import "modus:contract/store"
+block_tree :: #import "internal:storage/storage_object"
 
 // A refused commit and the commit after it
 // (src/md/features/dropped_write.md). The object "a" holds its first

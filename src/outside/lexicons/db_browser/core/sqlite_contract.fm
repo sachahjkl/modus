@@ -1,10 +1,10 @@
 // The records and the closed Value_Kind enum of pkgs/sqlite/sqlite.manifest
 // of lexpkgs (src/md/features/db_browser.md). Each size and each offset
 // matches the C types of pkgs/sqlite/sqlite_entry.c there.
-module db_browser_core
+#module db_browser_core
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
 
 SQLITE_COLUMN_NAME_BYTES :: 64
 SQLITE_PAGE_SIZE :: 4096

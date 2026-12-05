@@ -1,8 +1,8 @@
 // Pure-Formula unit test suite for `delivery_count`, runnable via:
 //   formula run src/modulus/delivery_count run_delivery_count_tests
-module delivery_count
+#module delivery_count
 
-import "formula:testing"
+#import "std:testing"
 
 // No count, a count that did not grow and a count that went back give no
 // line, whatever the last line was.

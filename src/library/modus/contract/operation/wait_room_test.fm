@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module operation
+#module operation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The pages of a wait room at the edges: no room up to the inline words,
 // the first word past them, the words of one page, one past them, the most

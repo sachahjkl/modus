@@ -1,6 +1,6 @@
-module ring
+#module ring
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The ring of compartments: a ring whose command queue holds compartments of a size
 // that both sides compute, and whose completion queue holds the records of

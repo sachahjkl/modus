@@ -1,4 +1,4 @@
-module text_rendering
+#module text_rendering
 
 // The syllable machine of the shapers of Khmer, Myanmar and USE
 // (src/md/features/written_shaping.md, "The syllable machine"). A grammar

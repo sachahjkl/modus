@@ -3,12 +3,12 @@
 // and the presses; the rules of the act are here, so a host test checks
 // them (src/md/features/powerbox.md, "The relation to the other paths").
 // A plan is applied whole: the dialog has no tick, only accept and refuse.
-module bar
+#module bar
 
-import op "modus:contract/operation"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/powerbox"
-import "modus:contract/text_encoding"
+op :: #import "modus:contract/operation"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/powerbox"
+#import "modus:contract/text_encoding"
 
 // The bounds of the contract of a plan: one fact in one place.
 PLAN_DIFFERENCE_NAME_BYTES :: pr.PLAN_DISPLAY_NAME_BYTES

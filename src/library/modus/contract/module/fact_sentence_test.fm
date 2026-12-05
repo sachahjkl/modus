@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module module
+#module module
 
-import _rt "base:runtime"
-import "formula:collections"
-import "formula:memory"
-import "formula:testing"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+_rt :: #import "base:runtime"
+#import "std:collections"
+#import "std:memory"
+#import "std:testing"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The key of the fact whose template is valid, and of the fact whose
 // template names a field that the record does not have.

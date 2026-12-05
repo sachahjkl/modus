@@ -4,10 +4,10 @@
 //
 // Extends `modus:contract/work_budget` without duplicating the package:
 // freestanding, zero kernel calls, zero host imports, and zero heap allocation.
-module work_budget
+#module work_budget
 
-import "modus:contract/enum_word"
-import "modus:contract/isolated"
+#import "modus:contract/enum_word"
+#import "modus:contract/isolated"
 
 // Plan value: matches the maximum concurrent connections held by one shared
 // service so every connected client owns one accounting slot.

@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module work_budget
+#module work_budget
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 module_floor_refusals_glyph_copies_and_overflow :: proc(t: ^testing.T) {

@@ -1,9 +1,9 @@
 #+build !freestanding
-module storage_retention
+#module storage_retention
 
-import "formula:testing"
-import "modus:contract/chosen_values"
-import "modus:contract/plan_values"
+#import "std:testing"
+#import "modus:contract/chosen_values"
+#import "modus:contract/plan_values"
 
 @(private = "file")
 MINUTE :: 60 * 1000

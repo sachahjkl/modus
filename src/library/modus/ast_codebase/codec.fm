@@ -15,11 +15,11 @@
 //   List items (list_count * 4 bytes)
 //   Definitions (def_count variable-length records)
 //   Name Table (name_count variable-length records)
-module ast_codebase
+#module ast_codebase
 
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
 
 // Format property: the header of a stream: the row Codebase_Syntax_Tree of
 // format_header, the flags (u16), the count of nodes, of list items, of

@@ -1,8 +1,8 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modulus:weighted_average"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modulus:weighted_average"
 
 // The EEVDF scheduler (docs/SCHEDULING.md). The generic code of schedule.odin
 // keeps the list of each queue, the run locks, the balance between processors

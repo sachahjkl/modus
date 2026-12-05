@@ -5,17 +5,17 @@
 // Dialog_Record payloads (with principal-scoped Store_Share picker candidates)
 // to the trusted Display role holder, verifies trusted local answers with
 // anti-clickjacking arm delay and expiry bounds, and tracks issued grants.
-module powerbox_service
+#module powerbox_service
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/powerbox"
-import "modus:contract/ring"
-import "modus:contract/role_contract"
-import "modus:contract/value_kinds"
-import "internal:powerbox/powerbox_core"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/powerbox"
+#import "modus:contract/ring"
+#import "modus:contract/role_contract"
+#import "modus:contract/value_kinds"
+#import "internal:powerbox/powerbox_core"
+#import "modus:system"
 
 // The pages of the arena that holds the grants that processes hold.
 TABLE_PAGES :: 512

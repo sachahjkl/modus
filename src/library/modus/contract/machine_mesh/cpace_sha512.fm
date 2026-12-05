@@ -4,9 +4,9 @@
 // Zero allocations, no core: imports, and explicit volatile erasure of hash
 // state after finalization because CPace hashes secret pairing codes and
 // shared curve points.
-module machine_mesh
+#module machine_mesh
 
-import "modus:contract/byte_order"
+#import "modus:contract/byte_order"
 
 // Fixed SHA-512 block and digest sizes in bytes.
 SHA512_BLOCK_SIZE :: 128

@@ -1,10 +1,10 @@
 // Thin library module exposing SSH-2 client framing and validation exports so
 // processes share one verified SSH-2 client implementation.
-module ssh_client_module
+#module ssh_client_module
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:ssh_client"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:ssh_client"
 
 // client_banner writes the SSH-2 client identification banner ("SSH-2.0-modus\r\n")
 // into result and returns the byte count (or the needed size if result is shorter).

@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module document_picker
+#module document_picker
 
-import _rt "base:runtime"
-import "formula:testing"
+_rt :: #import "base:runtime"
+#import "std:testing"
 
 @(private = "file")
 Test_Tables :: struct {

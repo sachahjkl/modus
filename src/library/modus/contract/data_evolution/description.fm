@@ -7,12 +7,12 @@
 //
 // This package allocates no memory and imports only contract packages, so the
 // kernel, modules, and host tools share one implementation.
-module data_evolution
+#module data_evolution
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/text_encoding"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
 
 // Domain separation context string for BLAKE3 derive_key over canonical stored
 // type descriptions.

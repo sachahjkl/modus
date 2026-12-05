@@ -8,10 +8,10 @@
 //
 // This is a freestanding contract package: it imports base and contract
 // packages only, calls no kernel operation, and allocates no memory.
-module interface_messages
+#module interface_messages
 
-import "modus:contract/language_tag"
-import "modus:contract/text_encoding"
+#import "modus:contract/language_tag"
+#import "modus:contract/text_encoding"
 
 // Maximum byte length of a single MF2 message pattern.
 MESSAGE_PATTERN_MAX_BYTES :: 4096

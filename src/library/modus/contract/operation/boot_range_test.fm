@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module operation
+#module operation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import info "modus:contract/boot_info"
-import "formula:testing"
+info :: #import "modus:contract/boot_info"
+#import "std:testing"
 
 @(private = "file")
 PAGE :: 4096 // The pages of a run, as boot_range_add counts them.

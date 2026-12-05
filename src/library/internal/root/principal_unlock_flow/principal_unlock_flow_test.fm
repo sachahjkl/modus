@@ -1,11 +1,11 @@
 #+build !freestanding
-module principal_unlock_flow
+#module principal_unlock_flow
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "driver:principals"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "driver:principals"
 
 @(test)
 storage_key_border_and_ring_room_refusals :: proc(t: ^testing.T) {

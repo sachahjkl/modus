@@ -5,9 +5,9 @@
 //
 // Pure freestanding contract package: no kernel calls, no host imports, and
 // no dynamic allocation.
-module origin_browser
+#module origin_browser
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Format property: RFC 1035 DNS hostname maximum length in bytes.
 ORIGIN_HOST_MAX_BYTES :: 253

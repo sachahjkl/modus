@@ -1,16 +1,16 @@
-module console
+#module console
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "lex:console_language"
-import "modus:console_results"
-import "lex:lex_evaluator"
-import "modus:contract/root_ring"
-import "modus:system"
-import terminal "modus:terminal"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "lex:console_language"
+#import "modus:console_results"
+#import "lex:lex_evaluator"
+#import "modus:contract/root_ring"
+#import "modus:system"
+terminal :: #import "modus:terminal"
 
 // The result of a line, and how the console draws it.
 //

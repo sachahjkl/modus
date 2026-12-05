@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The script font set of the machine (src/md/features/script_fonts.md):
 // the fonts of Hebrew, Arabic, Thai, Devanagari, the ideographs, the emoji
@@ -17,15 +17,15 @@ module root
 // persists the verified bytes asynchronously to the local script_fonts store
 // when a data disk is present.
 
-import "internal:root/role_policy"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/font_outlines"
-import "modus:contract/isolated"
-import "modus:contract/ring"
-import rd "modus:contract/root_delegation"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "internal:root/role_policy"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/font_outlines"
+#import "modus:contract/isolated"
+#import "modus:contract/ring"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // Where the set of this start stands (role_policy.Script_Fonts_Stage).
 Script_Fonts_Stage :: role_policy.Script_Fonts_Stage

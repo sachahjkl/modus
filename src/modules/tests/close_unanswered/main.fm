@@ -13,12 +13,12 @@
 // button, the line `close_unanswered: the close is asked, and this window
 // never answers it`, then the line of the compositor that the window did
 // not answer within the bound, then the stop.
-module close_unanswered
+#module close_unanswered
 
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 WIDTH :: 160
 HEIGHT :: 80

@@ -1,12 +1,12 @@
 // The measure record: the file of the repository that holds the measured
 // numbers of the last full check, and the facts of its run.
-module checks
+#module checks
 
-import "modus:contract/reference_screen"
-import "modus:graphics"
-import rt "../rt"
-import foundation "../foundation"
-import build "../build"
+#import "modus:contract/reference_screen"
+#import "modus:graphics"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
+build :: #import "../build"
 
 MEASURE_RECORD_FOLDER :: "docs/measures"
 MEASURE_RECORD_FILE :: MEASURE_RECORD_FOLDER + "/measures.txt"

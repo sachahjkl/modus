@@ -7,10 +7,10 @@
 // package walks and peels a reclaiming store without any encryption key.
 // Every step produces a valid copy-on-write store tree with exact counts
 // so a crash or power loss at any commit resumes cleanly at the next mount.
-module store_reclaim
+#module store_reclaim
 
-import "internal:storage/storage_tree"
-import format "modus:contract/store"
+#import "internal:storage/storage_tree"
+format :: #import "modus:contract/store"
 
 Block :: [format.BLOCK_SIZE]u8
 

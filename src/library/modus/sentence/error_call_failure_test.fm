@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module sentence
+#module sentence
 
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/supervision"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/supervision"
 
 // Callee_Stopped decodes op.Stop_Cause and op.Stop_Outcome into words and
 // never prints raw numbers for known or unknown words.

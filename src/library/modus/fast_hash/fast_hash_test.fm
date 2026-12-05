@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module fast_hash
+#module fast_hash
 
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
 
 // One vector of the reference: rapidhash_withSeed of the first `length`
 // bytes of the input of reference_input, from rapidhash.h (rapidhash V3,

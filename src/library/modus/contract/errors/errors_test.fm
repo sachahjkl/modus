@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module errors
+#module errors
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // An error record comes from another process. Each word of its kind, its
 // unit and its end that names no member is refused first: -1, one past the

@@ -1,6 +1,6 @@
-module palette
+#module palette
 
-import "modus:display"
+#import "modus:display"
 
 // Go to: an entry whose act name an open window names offers to go there
 // (src/md/features/palette.md, "The form of an entry, from its descriptions"). Each window gives the set of its act names as hashes, in one

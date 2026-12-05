@@ -24,15 +24,15 @@
 // A process says which cryptography it runs by the hash of this module: the
 // hash names exactly the code that runs. The names of the algorithms stay as
 // their standards write them.
-module cryptography
+#module cryptography
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
-import "modus:cryptography_primitives"
-import "modus:cryptography/argon2id"
-import crypto "modus:cryptography/compatibility_crypto"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
+#import "modus:cryptography_primitives"
+#import "modus:cryptography/argon2id"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+#import "modus:system"
 
 // seal_with_chacha20_poly1305 encrypts a text and appends its tag of 16 bytes (RFC 8439).
 //

@@ -21,9 +21,9 @@
 //
 // This is a contract package: it imports no support package, calls no
 // kernel operation and allocates no memory.
-module format_header
+#module format_header
 
-import "modus:contract/byte_order"
+#import "modus:contract/byte_order"
 
 // Format property: the size of the magic, then of the whole header.
 MAGIC_SIZE :: 8

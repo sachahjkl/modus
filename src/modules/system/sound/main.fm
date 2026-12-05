@@ -29,19 +29,19 @@
 // after it took a period: QEMU reports none. It corrects no drift of the
 // clock of the device; it only holds the periods of a device that takes
 // them faster than their time.
-module sound_device_service
+#module sound_device_service
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/timed_stream"
-import "modus:contract/value_kinds"
-import "internal:sound/sound_device"
-import "driver:pci"
-import "modus:system"
-import "driver:virtio"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/timed_stream"
+#import "modus:contract/value_kinds"
+#import "internal:sound/sound_device"
+#import "driver:pci"
+#import "modus:system"
+#import "driver:virtio"
 
 // The contiguous audio period buffer allocated before ready; the tool counts
 // the module, its load and its thread.

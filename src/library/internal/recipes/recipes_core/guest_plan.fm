@@ -5,10 +5,10 @@
 // and its archive, and the pages that the budget of the service has left:
 // a larger grant gives larger input disks, and a build whose fixed needs
 // do not fit is refused with Memory_Past_Bound before anything is made.
-module recipes_core
+#module recipes_core
 
-import gb "modus:contract/guest_builder"
-import pr "modus:contract/plans_recipes"
+gb :: #import "modus:contract/guest_builder"
+pr :: #import "modus:contract/plans_recipes"
 
 PLAN_PAGE_BYTES :: gb.GUEST_PAGE_BYTES
 

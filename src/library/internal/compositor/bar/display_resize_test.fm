@@ -1,9 +1,9 @@
 #+build !freestanding
-module bar
+#module bar
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 canvas_pages_of_refuses_bad_edges_and_rounds_up :: proc(t: ^testing.T) {

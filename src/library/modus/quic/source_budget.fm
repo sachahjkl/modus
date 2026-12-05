@@ -1,4 +1,4 @@
-module quic
+#module quic
 
 // Per-source-range admission budgets for new QUIC connections.
 //

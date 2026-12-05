@@ -1,11 +1,11 @@
 #+build !freestanding
-module appearance
+#module appearance
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/date"
-import "modus:contract/settings"
-import "formula:testing"
+#import "modus:contract/date"
+#import "modus:contract/settings"
+#import "std:testing"
 
 // 2026-11-16 00:00:00 UTC, in milliseconds since 1970.
 DAY_START :: i64(1_794_787_200) * 1000

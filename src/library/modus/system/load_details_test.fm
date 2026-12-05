@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/blake3"
-import info "modus:contract/boot_info"
-import module "modus:contract/module"
-import "formula:testing"
+#import "modus:contract/blake3"
+info :: #import "modus:contract/boot_info"
+module :: #import "modus:contract/module"
+#import "std:testing"
 
 // The details of a load (docs/MODULE_CONTRACT.md, section 8, "The table of
 // error details"): each import that is missing or has the wrong hash, not

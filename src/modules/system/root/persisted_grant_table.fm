@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The disk grant table of each principal on the disk, under a key that only
 // `unlock` gives (docs/PRINCIPALS.md, "Principal 0 and its machine passphrase";
@@ -40,17 +40,17 @@ module root
 // change. A principals service that starts again holds no key: a write then
 // fails until the next unlock gives the key again.
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import rd "modus:contract/root_delegation"
-import "modus:contract/root_ring"
-import "modus:disk_process"
-import "driver:principals"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/root_ring"
+#import "modus:disk_process"
+#import "driver:principals"
+#import "modus:system"
 
 #assert(rd.TABLE_BYTES == disk_process.TABLE_SIZE)
 

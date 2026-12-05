@@ -5,9 +5,9 @@
 // runs.
 //
 // This package allocates no memory and calls no kernel operation.
-module table_sizes
+#module table_sizes
 
-import op "modus:contract/operation"
+op :: #import "modus:contract/operation"
 
 // The usable pages of memory for each process slot: 4 MiB. A process slot
 // costs about 200 KiB of the kernel with its threads and its memory objects,

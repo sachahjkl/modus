@@ -6,10 +6,10 @@
 // Context_Menu on right-click; typing filters entries live and marks the
 // matched characters, Up/Down or the pointer chooses a row, Enter or a press
 // on the row triggers it, Escape or a press outside closes the menu.
-module interface
+#module interface
 
-import "modus:display"
-import "modus:graphics"
+#import "modus:display"
+#import "modus:graphics"
 
 // Plan value: caps a single context menu to 32 entries without heap allocation.
 CONTEXT_MENU_MAX_ITEMS :: 32

@@ -9,11 +9,11 @@
 //
 // This package allocates no memory, calls no kernel operation, and imports
 // only other contract packages.
-module memory_screen
+#module memory_screen
 
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
-import "modus:contract/reference_screen"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
+#import "modus:contract/reference_screen"
 
 // Pixel format: 32-bit opaque 0x00RRGGBB, matching reference_screen and
 // remote_display.

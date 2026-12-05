@@ -29,7 +29,7 @@
 // The kernel and the processes share this package: the kernel checks the
 // text of a line of the log with it, and the palette table, the store and
 // the cut mark use it.
-module text_encoding
+#module text_encoding
 
 // The character that a reader draws for an invalid sequence, and for a character that
 // the font lacks: one replacement glyph (src/md/data/text_encoding.md).

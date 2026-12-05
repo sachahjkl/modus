@@ -12,13 +12,13 @@
 // modus:contract/chosen_values: one form of entry, one reader, one border.
 //
 // This package allocates no memory and calls no kernel operation.
-module plan_values
+#module plan_values
 
-import "base:intrinsics"
-import "modus:contract/chosen_values"
-import "modus:contract/enum_word"
-import "modus:contract/fixed_addresses"
-import "modus:contract/format_header"
+#import "base:intrinsics"
+#import "modus:contract/chosen_values"
+#import "modus:contract/enum_word"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/format_header"
 
 // Where an owner maps the page of its plan values.
 OWNER_PAGE_ADDRESS :: fixed_addresses.PLAN_VALUES_PAGE_ADDRESS

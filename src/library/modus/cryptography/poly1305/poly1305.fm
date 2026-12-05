@@ -5,12 +5,12 @@
 See:
 - [[ https://datatracker.ietf.org/doc/html/rfc8439 ]]
 */
-module modus_poly1305
+#module modus_poly1305
 
-import crypto "modus:cryptography/compatibility_crypto"
-import field "modus:cryptography/_fiat/field_poly1305"
-import endian "modus:cryptography/compatibility_endian"
-import bits "modus:cryptography/compatibility_bits"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+field :: #import "modus:cryptography/_fiat/field_poly1305"
+endian :: #import "modus:cryptography/compatibility_endian"
+bits :: #import "modus:cryptography/compatibility_bits"
 
 // KEY_SIZE is the Poly1305 key size in bytes.
 KEY_SIZE :: 32

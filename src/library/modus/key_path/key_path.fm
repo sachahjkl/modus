@@ -20,10 +20,10 @@
 // - `Loss_Period`: a writer that must refuse a record writes one line in
 //   the log when the loss begins and one line, with the count, when it
 //   ends: not one line for each record.
-module key_path
+#module key_path
 
-import "modus:contract/ring"
-import "base:intrinsics"
+#import "modus:contract/ring"
+#import "base:intrinsics"
 
 // A time when a queue refuses records, from the first refusal to the
 // moment when the queue takes a record again.

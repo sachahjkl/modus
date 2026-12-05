@@ -6,13 +6,13 @@
 // worker via `work_event`. The worker opens `storage.Client`, loads the stored
 // `"conversation"` object once at start into `read_arena`, and commits dirty
 // snapshots asynchronously.
-module assistant_window
+#module assistant_window
 
-import "modus:contract/call_outcome"
-import "internal:assistant/conversation"
-import "modus:contract/errors"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "internal:assistant/conversation"
+#import "modus:contract/errors"
+#import "modus:storage"
+#import "modus:system"
 
 // Format property: object name inside assistant's private store.
 CONVERSATION_OBJECT_NAME :: "conversation"

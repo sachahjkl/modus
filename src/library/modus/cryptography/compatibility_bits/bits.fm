@@ -2,9 +2,9 @@
 // over the intrinsics of the compiler: a compatibility layer, so that the
 // code taken from Odin compiles unchanged in a module of this system
 // (docs/CRYPTOGRAPHY.md). The names are the names of the origin.
-module compatibility_bits
+#module compatibility_bits
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // rotate_left32 rotates the bits of a word of 32 bits left by k.
 rotate_left32 :: #force_inline proc "contextless" (x: u32, k: int) -> u32 {

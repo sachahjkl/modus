@@ -5,7 +5,7 @@
 //
 // This package allocates no memory, holds no global state, and calls no
 // hardware instruction or kernel operation.
-module extended_switch
+#module extended_switch
 
 // Zero marks no thread in a processor cache and no processor in a thread
 // state, so zero-initialized records always require a restore.

@@ -1,17 +1,17 @@
 #+build !freestanding
-module conversation
+#module conversation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:contract/format_header"
-import assistant_contract "modus:contract/assistant"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
+#import "std:testing"
+#import "modus:contract/format_header"
+assistant_contract :: #import "modus:contract/assistant"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
 
 @(private = "file")
 build_sample_conversation :: proc(conv: ^Conversation) {

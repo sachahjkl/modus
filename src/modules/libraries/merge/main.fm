@@ -27,11 +27,11 @@
 // merge.sources) + wire(beta.out, merge.sources))`, then read
 // `merge.merged`. **What a reader sees**: no window; the records of the
 // sources in `merged`. It stops itself with Done when `merged` ended.
-module merge
+#module merge
 
-import "modus:contract/errors"
-import "modus:contract/module"
-import "modus:system"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+#import "modus:system"
 
 // The streams to join, each of the record that the first one fixed.
 sources: system.Record_Input(system.Any_Record, .Many)

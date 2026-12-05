@@ -1,4 +1,4 @@
-module debugger
+#module debugger
 
 // The debug object of the module of a disk process
 // (docs/MODULE_CONTRACT.md, "The debug object of a disk process"). That
@@ -18,17 +18,17 @@ module debugger
 // name. The object is used only when `debug_object.check` takes it and
 // when the hash that it names is the hash of the module record.
 
-import "modus:contract/call_outcome"
-import debug_object "modus:contract/debug_object"
-import "modus:contract/storage_status"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:disk_process"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/call_outcome"
+debug_object :: #import "modus:contract/debug_object"
+#import "modus:contract/storage_status"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:disk_process"
+#import "modus:storage"
+#import "modus:system"
 
 // Hang bound of Debug_Store and the storage read of a debug object: matches
 // system.ANSWER_BOUND_MILLISECONDS (60 s) so a loaded host never cuts off a

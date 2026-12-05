@@ -10,13 +10,13 @@
 //   - Conflict fork when both sides diverged from the common base version,
 //     preserving both parent commits and conflict values in data so no commit
 //     is ever silently overwritten by last-writer-wins.
-module machine_mesh
+#module machine_mesh
 
-import "modus:contract/format_header"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/tree_hash"
+#import "modus:contract/format_header"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/tree_hash"
 
 // Format property: the frame header of store sync frames: the row
 // Store_Sync_Message of format_header, the kind, three zero bytes and the

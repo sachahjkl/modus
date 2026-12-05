@@ -1,8 +1,8 @@
-module guest_os
+#module guest_os
 
-import "modus:contract/byte_order"
-import op "modus:contract/operation"
-import "modus:contract/text_encoding"
+#import "modus:contract/byte_order"
+op :: #import "modus:contract/operation"
+#import "modus:contract/text_encoding"
 
 // The 64-bit boot protocol of Linux on x86 (Documentation/arch/x86/boot.rst,
 // "64-bit Boot Protocol"): the process loads the kernel, writes the zero

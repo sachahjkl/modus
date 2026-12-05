@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
 
 // A refusal on an object of the callee is never a fault of the caller: no
 // change of the arguments or of the grants of the caller makes it run.

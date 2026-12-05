@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module network
+#module network
 
-import "formula:random"
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:system"
+#import "std:random"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:system"
 
 @(private = "file")
 LOCAL :: Hardware{0x52, 0x54, 0x00, 0x12, 0x34, 0x56}

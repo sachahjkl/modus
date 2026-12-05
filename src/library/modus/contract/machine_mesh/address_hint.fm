@@ -8,12 +8,12 @@
 // machine name, no public key in the clear, and grants zero authority: a peer
 // that recognizes the tag only tries the address and lets the authenticated
 // handshake decide.
-module machine_mesh
+#module machine_mesh
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
 
 // The field sizes of one local address hint datagram. Its magic and its
 // version are the row Address_Hint of format_header.

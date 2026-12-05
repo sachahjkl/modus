@@ -5,13 +5,13 @@
 //
 // No allocator and no kernel operation: the storage service and the host
 // tests call the same procedures.
-module principal_keys
+#module principal_keys
 
-import "base:intrinsics"
-import "modus:contract/isolated"
-import format "modus:contract/store"
-import "driver:principals"
-import "internal:storage/store_encryption"
+#import "base:intrinsics"
+#import "modus:contract/isolated"
+format :: #import "modus:contract/store"
+#import "driver:principals"
+#import "internal:storage/store_encryption"
 
 Principal_Storage :: struct {
 	identity_set: bool,

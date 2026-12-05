@@ -1,6 +1,6 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The reader of the ACPI tables that the firmware gives, through the
 // direct map. The IOMMU and the search of the processors use it. A browser

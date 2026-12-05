@@ -1,17 +1,17 @@
-module text_rendering_module
+#module text_rendering_module
 
-import "base:intrinsics"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "formula:threads"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/font_outlines"
-import "modus:system"
-import "modus:text_rendering"
-import "modus:vector_font"
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "std:threads"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/font_outlines"
+#import "modus:system"
+#import "modus:text_rendering"
+#import "modus:vector_font"
 
 // The measures of this file run only with --define MEASURE=true: a test
 // that measures time is opt-in, and a normal run prints nothing.

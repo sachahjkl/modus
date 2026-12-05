@@ -1,16 +1,16 @@
-module quic
+#module quic
 
-import "base:intrinsics"
-import build_target "base:target"
+#import "base:intrinsics"
+build_target :: #import "base:target"
 
 // The keys of packet protection (RFC 9001, section 5): the procedures of the
 // module `cryptography` that the library calls, the derivation of keys with
 // HKDF-Expand-Label, the Initial keys from a connection identifier, and the
 // integrity tag of a Retry packet.
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
 
 // Cryptography holds the procedures of the module `cryptography` that QUIC calls.
 //
@@ -425,8 +425,8 @@ secret_erase :: proc "contextless" (data: rawptr, count: int) {
 	erase_secret_bytes(data, count)
 }
 
-when build_target.OS == .Freestanding || build_target.OS == .Modus {
-	foreign _ {
+#if build_target.OS == .Freestanding || build_target.OS == .Modus {
+	#foreign _ {
 		// The procedure of the runtime of a module of the system that writes `count` zero bytes at
 		// `destination`. `secret_erase` is its one caller.
 		erase_secret_bytes :: proc "c" (destination: rawptr, count: int) -> rawptr ---

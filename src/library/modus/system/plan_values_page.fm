@@ -1,8 +1,8 @@
-module system
+#module system
 
-import "modus:contract/fixed_addresses"
-import op "modus:contract/operation"
-import "modus:contract/plan_values"
+#import "modus:contract/fixed_addresses"
+op :: #import "modus:contract/operation"
+#import "modus:contract/plan_values"
 
 // The copy of the plan values page in the memory of one reader. The records
 // that plan_values_of_process gives point into it, never into the page:

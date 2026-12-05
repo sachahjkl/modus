@@ -21,28 +21,28 @@
 // from the unlock key of the principal and authenticated on every block read; stores of principal 0 stay in clear.
 //
 // The design: `docs/STORAGE.md`; the large objects: [read_range](storage.read_range) and the exports after it.
-module storage_service
+#module storage_service
 
-import "modus:contract/block"
-import "modus:contract/date"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/format_header"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "internal:storage/service_state"
-import "internal:storage/share_quota"
-import "internal:storage/storage_retention"
-import format "modus:contract/store"
-import answers "modus:storage"
-import "base:intrinsics"
-import block_tree "internal:storage/storage_object"
-import tree "internal:storage/storage_tree"
-import "modus:random"
-import "modus:system"
+#import "modus:contract/block"
+#import "modus:contract/date"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/format_header"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "internal:storage/service_state"
+#import "internal:storage/share_quota"
+#import "internal:storage/storage_retention"
+format :: #import "modus:contract/store"
+answers :: #import "modus:storage"
+#import "base:intrinsics"
+block_tree :: #import "internal:storage/storage_object"
+tree :: #import "internal:storage/storage_tree"
+#import "modus:random"
+#import "modus:system"
 
 // Computed start-time bounds for state_memory_open at HASH_ROOTS_MOST (2^17)
 // and COUNT_CACHE_PAGES_MOST (4096), plus the transient offline repair

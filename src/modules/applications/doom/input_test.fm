@@ -1,7 +1,7 @@
-module doom
+#module doom
 
-import "formula:testing"
-import "modus:display"
+#import "std:testing"
+#import "modus:display"
 
 @(private = "file")
 doom_key_mapping_covers_controls_and_refuses_unknown :: proc(t: ^testing.T) {

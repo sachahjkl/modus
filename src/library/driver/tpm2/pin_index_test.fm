@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module tpm2
+#module tpm2
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import info "modus:contract/boot_info"
-import "modus:contract/tpm_attestation"
-import "modus:contract/tpm_service"
-import "formula:testing"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/tpm_attestation"
+#import "modus:contract/tpm_service"
+#import "std:testing"
 
 // The commands of the indices of the pins against their bytes, and the
 // decision on each answer of TPM2_NV_ReadPublic and TPM2_NV_Read of a pin

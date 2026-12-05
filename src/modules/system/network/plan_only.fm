@@ -1,9 +1,9 @@
-module network_service
+#module network_service
 
-import module "modus:contract/module"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:network"
+module :: #import "modus:contract/module"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:network"
 
 // plan_only describes the plan-only values of the network service: a static address of the machine in place of DHCP. Only the plan of principal 0 gives them (src/md/features/dhcp_client.md, "The static address of the plan"); the console types a plan by this description. The network service serves no call: the description is in its module file only.
 //

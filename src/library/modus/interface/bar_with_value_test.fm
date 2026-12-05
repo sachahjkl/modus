@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:testing"
-import "modus:graphics"
+#import "std:testing"
+#import "modus:graphics"
 
 @(private = "file")
 Bar_Frame :: struct {

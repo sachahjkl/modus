@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module use_shaping
+#module use_shaping
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 use_shaping_border_words :: proc(t: ^testing.T) {

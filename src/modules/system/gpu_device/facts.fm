@@ -1,7 +1,7 @@
-module gpu_device_service
+#module gpu_device_service
 
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
 
 // The log facts of the GPU device service: device readiness, Venus capability
 // probing, 2D scanout binding, and fatal device failures. Each Text field uses

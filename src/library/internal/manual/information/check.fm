@@ -1,8 +1,8 @@
-module information
+#module information
 
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
-import "modus:system"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // What is wrong in a module file, or in a question.
 Problem_Kind :: enum u32 {

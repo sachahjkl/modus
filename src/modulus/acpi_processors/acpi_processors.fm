@@ -7,9 +7,9 @@
 // (src/md/infrastructure/fuzzing.md, "The targets, in order of value").
 //
 // This package allocates no memory and calls no kernel operation.
-module acpi_processors
+#module acpi_processors
 
-import "modus:contract/byte_order"
+#import "modus:contract/byte_order"
 
 // The table APIC: the ACPI header of 36 bytes, the address of the local
 // controllers (4 bytes), the flags (4 bytes), then the entries. Each entry

@@ -5,15 +5,15 @@
 // result is a picture of boxes and lines in whole pixels, which the writer
 // turns into SVG and the tests check: no two boxes overlap, each text is
 // inside its box, each line ends at its two boxes.
-module site
+#module site
 
-import "formula:collections"
-import "formula:format"
-import "formula:sort"
-import "formula:utf8"
-import "modus:vector_font"
-import "resources"
-import "rt"
+#import "std:collections"
+#import "std:format"
+#import "std:sort"
+#import "std:text/utf8"
+#import "modus:vector_font"
+#import "resources"
+#import "rt"
 
 // The font of the text of the diagrams: the interface font of the system,
 // which the site serves, so its advances are known when the tool lays out

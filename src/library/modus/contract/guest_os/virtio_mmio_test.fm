@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module guest_os
+#module guest_os
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
 
 // The layout of the queues of a test driver: queue n at 0x1_0000 + n *
 // 0x1_0000; its descriptors, then its available ring at +0x1000 and its

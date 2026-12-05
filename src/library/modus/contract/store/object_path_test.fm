@@ -1,8 +1,8 @@
 #+build !freestanding
 #+build !modus
-module store
+#module store
 
-import "formula:testing"
+#import "std:testing"
 
 // Border check: unknown words for Object_Path_Problem are refused, and every
 // member round-trips cleanly.

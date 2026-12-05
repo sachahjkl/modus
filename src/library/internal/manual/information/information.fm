@@ -1,9 +1,9 @@
-module information
+#module information
 
-import "modus:contract/cut_mark"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:system"
+#import "modus:contract/cut_mark"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // The modules that a process can see, and the replacements of the
 // machine. Today: the boot image that the process was granted

@@ -1,4 +1,4 @@
-module root
+#module root
 
 // A disk process: a process whose module file is an object of the store
 // `module_files` of the storage service, and not a file of the boot image
@@ -21,23 +21,23 @@ module root
 // grant that a command gives: the store of the nickname, so it follows the
 // nickname to its next file.
 
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import process_page "modus:contract/disk_process_page"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/start_grant"
-import "modus:disk_process"
-import "modus:display"
-import "driver:principals"
-import "modus:random"
-import "modus:storage"
-import "modus:contract/root_ring"
-import "modus:system"
-import "modus:contract/value_kinds"
-import "internal:root/start_policy_rules"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+process_page :: #import "modus:contract/disk_process_page"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/start_grant"
+#import "modus:disk_process"
+#import "modus:display"
+#import "driver:principals"
+#import "modus:random"
+#import "modus:storage"
+#import "modus:contract/root_ring"
+#import "modus:system"
+#import "modus:contract/value_kinds"
+#import "internal:root/start_policy_rules"
 
 // The disk grant table of each principal. With no machine passphrase, no
 // key signs the table of principal 0: it lasts until the machine stops.

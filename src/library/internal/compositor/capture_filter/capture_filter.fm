@@ -1,4 +1,4 @@
-module capture_filter
+#module capture_filter
 
 // Capture masking for windows that must never enter Screen_View or
 // remote_display frames (src/md/features/several_principals.md,

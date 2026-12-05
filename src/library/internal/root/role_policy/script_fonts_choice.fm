@@ -1,9 +1,9 @@
-module role_policy
+#module role_policy
 
-import "modus:contract/blake3"
-import "modus:contract/format_header"
-import "modus:contract/font_outlines"
-import ilp "modus:contract/interface_language_pack"
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+#import "modus:contract/font_outlines"
+ilp :: #import "modus:contract/interface_language_pack"
 
 // The choice and live object-cache fallback state machine of the script font
 // set of a start (src/md/features/script_fonts.md).

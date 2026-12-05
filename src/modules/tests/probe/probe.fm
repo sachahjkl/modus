@@ -21,11 +21,11 @@
 // count()                 1: a new process
 // spin()                  Escape stops the call
 // ```
-module probe
+#module probe
 
-import op "modus:contract/operation"
-import "modus:system"
-import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modus:system"
+#import "base:intrinsics"
 
 // peek reads 8 bytes at an address. In a call host, the address space has
 // only the module, the call ring and the call region.

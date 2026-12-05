@@ -6,11 +6,11 @@
 //   - Size-blocks family: blocks only (incompatible with byte-sized units).
 //   - Time family: ns (1), us (1000), ms (1_000_000), s (1_000_000_000).
 // Zero silent truncation and zero wrapping.
-module lex_evaluator
+#module lex_evaluator
 
-import "lex:console_language"
-import "modus:contract/enum_word"
-import "modus:contract/value_kinds"
+#import "lex:console_language"
+#import "modus:contract/enum_word"
+#import "modus:contract/value_kinds"
 
 // Closed set of unit dimension families.
 @(private)

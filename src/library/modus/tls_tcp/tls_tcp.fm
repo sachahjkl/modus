@@ -1,8 +1,8 @@
 // Full RFC 8446 TLS 1.3 client and server byte-stream state machine over TCP records.
 // Pure freestanding zero-allocation code reusing modus:cryptography_primitives.
-module tls_tcp
+#module tls_tcp
 
-import "modus:contract/byte_order"
+#import "modus:contract/byte_order"
 
 // Configuration supplied by the caller to initialize a TLS 1.3 session.
 Tls_Config :: struct {

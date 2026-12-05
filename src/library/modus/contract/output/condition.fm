@@ -1,11 +1,11 @@
-module output
+#module output
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/module"
-import "modus:contract/ring"
-import "modus:contract/text_encoding"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+#import "modus:contract/ring"
+#import "modus:contract/text_encoding"
 
 // The condition of a wiring (src/md/features/module_outputs.md, "The
 // condition of a wiring"): one field of the record of the record output,

@@ -1,11 +1,11 @@
 #+build !freestanding
-module principal_closes
+#module principal_closes
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/start_list"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/start_list"
 
 // Each reserved word of a request that is not 0 is refused, the largest
 // too, and the refusal forgets no mark.

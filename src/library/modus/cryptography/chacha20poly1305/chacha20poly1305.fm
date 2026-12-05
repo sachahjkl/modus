@@ -8,12 +8,12 @@ See:
 - [[ https://www.rfc-editor.org/rfc/rfc8439 ]]
 - [[ https://datatracker.ietf.org/doc/html/draft-arciszewski-xchacha-03 ]]
 */
-module modus_chacha20poly1305
+#module modus_chacha20poly1305
 
-import crypto "modus:cryptography/compatibility_crypto"
-import "modus:cryptography/chacha20"
-import "modus:cryptography/poly1305"
-import endian "modus:cryptography/compatibility_endian"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+#import "modus:cryptography/chacha20"
+#import "modus:cryptography/poly1305"
+endian :: #import "modus:cryptography/compatibility_endian"
 
 // KEY_SIZE is the chacha20poly1305 key size in bytes.
 KEY_SIZE :: chacha20.KEY_SIZE
@@ -34,7 +34,7 @@ _validate_common_slice_sizes :: proc (tag, iv, aad, text: []byte, is_xchacha: bo
 	ensure(len(iv) == expected_iv_len, "crypto/chacha20poly1305: invalid IV size")
 
 	#assert(size_of(int) == 8 || size_of(int) <= 4)
-	when size_of(int) == 8 {
+	#if size_of(int) == 8 {
 		// A_MAX = 2^64 - 1 due to the length field limit.
 		// P_MAX = 64 * (2^32 - 1) due to the IETF ChaCha20 counter limit.
 		//

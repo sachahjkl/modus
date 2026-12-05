@@ -1,11 +1,11 @@
-module display_conformance
+#module display_conformance
 
-import "formula:testing"
-import "modus:contract/draw_record"
-import "modus:contract/module"
-import "modus:contract/module_file_writer"
-import "modus:contract/role_contract"
-import "modus:contract/scale_factor"
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:contract/module"
+#import "modus:contract/module_file_writer"
+#import "modus:contract/role_contract"
+#import "modus:contract/scale_factor"
 
 // Fault injection flags for adversarial mock Display holders so each
 // conformance case is proven to catch real non-compliance.

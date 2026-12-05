@@ -107,20 +107,20 @@
 //
 // **What it does not prove**: the wakes in one second and the shares are
 // measures of this host, printed and not checked.
-module scheduler
+#module scheduler
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:random"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:random"
+#import "modus:system"
 
 // The tool counts the module, its load, its stacks and 5 processes, 24 threads, its window at the largest scale.
 MODULE_BUDGET :: system.Stated_Budget{processes = 5, threads = 24, window_width = WIDTH, window_height = HEIGHT}

@@ -1,14 +1,14 @@
-module compositor
+#module compositor
 
-import "internal:compositor/bar"
-import process_page "modus:contract/disk_process_page"
-import "modus:contract/palette_table"
-import "modus:contract/pointer_pictures"
-import "modus:contract/settings"
-import "modus:contract/value_kinds"
-import "internal:compositor/palette"
-import "modus:interface"
-import "modus:system"
+#import "internal:compositor/bar"
+process_page :: #import "modus:contract/disk_process_page"
+#import "modus:contract/palette_table"
+#import "modus:contract/pointer_pictures"
+#import "modus:contract/settings"
+#import "modus:contract/value_kinds"
+#import "internal:compositor/palette"
+#import "modus:interface"
+#import "modus:system"
 
 // The log facts of the compositor (src/md/features/log_facts.md, "The facts
 // of the compositor and of the windows"): the lines of the windows that a

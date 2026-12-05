@@ -7,7 +7,7 @@
 // - .Wrap wraps groups across multiple rows (each group moves whole when it
 //   fits on one line; a group wider than one line wraps its items), keeping
 //   pinned groups at the end of the last row.
-module interface
+#module interface
 
 // Plan value: maximum groups and items in one adaptive toolbar without heap allocation.
 TOOLBAR_MAX_GROUPS :: 16

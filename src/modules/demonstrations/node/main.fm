@@ -23,12 +23,12 @@
 // - `VALUE_WORK_TIME`: the milliseconds that it holds each record.
 //
 // It writes nothing on the log and has no window.
-module node
+#module node
 
-import "modus:contract/call_outcome"
-import "modus:relay"
-import "modus:contract/ring"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:relay"
+#import "modus:contract/ring"
+#import "modus:system"
 
 // The entry of a node: it maps its four memory objects, then passes records
 // for ever.

@@ -1,7 +1,7 @@
-module root
+#module root
 
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
 
 // The log facts of the principals, of their sessions and of the trust of
 // the boot (src/md/features/log_facts.md). Each fact template is the

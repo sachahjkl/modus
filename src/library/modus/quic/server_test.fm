@@ -5,12 +5,12 @@
 // delay of 5 ms and a fake clock. The tests feed the server what a network
 // can bring: many clients at once, a flood of forged Initials from many
 // addresses, a client that vanishes in its handshake, another version.
-module quic
+#module quic
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/errors"
-import "modus:random"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/errors"
+#import "modus:random"
 
 HARNESS_RECORDS :: 16
 HARNESS_CLIENT_LIMIT :: 32

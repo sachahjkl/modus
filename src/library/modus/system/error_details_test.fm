@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/errors"
-import "formula:testing"
+#import "modus:contract/errors"
+#import "std:testing"
 
 // A nil table: the caller asked for no details. Nothing is written, and the
 // call goes on.

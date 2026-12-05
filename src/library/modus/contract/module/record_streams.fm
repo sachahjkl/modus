@@ -1,4 +1,4 @@
-module module
+#module module
 
 // The record outputs and the record inputs of a module
 // (src/md/features/module_outputs.md, "The declaration in the module").

@@ -1,11 +1,11 @@
-module assistant_window
+#module assistant_window
 
-import "internal:assistant/conversation"
-import "internal:assistant/result_lines"
-import assistant_contract "modus:contract/assistant"
-import "modus:console_results"
-import "modus:graphics"
-import "modus:interface"
+#import "internal:assistant/conversation"
+#import "internal:assistant/result_lines"
+assistant_contract :: #import "modus:contract/assistant"
+#import "modus:console_results"
+#import "modus:graphics"
+#import "modus:interface"
 
 // The typed result of an act, painted as the console draws a result
 // (src/md/features/assistant.md, "The result of an act"). The lines, their

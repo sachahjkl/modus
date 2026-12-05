@@ -1,8 +1,8 @@
-module interface
+#module interface
 
-import "modus:contract/accessibility"
-import "modus:display"
-import "modus:graphics"
+#import "modus:contract/accessibility"
+#import "modus:display"
+#import "modus:graphics"
 
 // The action bar (docs/INTERFACE.md, "4.4 The action bar"): the band at
 // the bottom of a window that names its keys. Each item is the keycaps of

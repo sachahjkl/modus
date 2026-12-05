@@ -12,9 +12,9 @@
 // array, the text after it at the end. A typed key moves the gap to the
 // caret, then writes into it, so a run of keys at one place copies no byte
 // of the rest of the text.
-module text_model
+#module text_model
 
-import "modus:contract/text_encoding"
+#import "modus:contract/text_encoding"
 
 // Inline capacity of a zero-value Text when the caller supplies no external
 // buffer or growth callback (src/md/features/editor.md, "The text model").

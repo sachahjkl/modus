@@ -10,14 +10,14 @@
 // when idle). If the count tree is missing, incomplete, or has any checksum or
 // format mismatch at mount, offline_repair rebuilds it synchronously before the
 // service accepts calls.
-module storage_mount
+#module storage_mount
 
-import "base:intrinsics"
-import "modus:contract/format_header"
-import format "modus:contract/store"
-import "internal:storage/block_counts"
-import block_tree "internal:storage/storage_object"
-import tree "internal:storage/storage_tree"
+#import "base:intrinsics"
+#import "modus:contract/format_header"
+format :: #import "modus:contract/store"
+#import "internal:storage/block_counts"
+block_tree :: #import "internal:storage/storage_object"
+tree :: #import "internal:storage/storage_tree"
 
 BLOCK_SIZE :: format.BLOCK_SIZE // The bytes of one block of the disk.
 SCRATCH_BLOCKS :: format.OBJECT_FANOUT + 2 // The blocks of data of one object node, read in one request.

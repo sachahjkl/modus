@@ -18,13 +18,13 @@
 // reader, then "output_measure: ...: as it must", or a line
 // "output_measure: WRONG: ...". It stops itself with the outcome Done, or
 // Failed after a WRONG line.
-module output_measure
+#module output_measure
 
-import "modus:contract/call_outcome"
-import "modus:contract/output"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/output"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:system"
 
 // The counts of readers of the measure of the fan-out.
 READER_COUNTS :: [4]int{1, 2, 4, 8}

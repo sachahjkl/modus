@@ -1,8 +1,8 @@
 // Pure-Formula unit test suite for `virtual_interrupt_controller`, runnable via:
 //   formula run src/modulus/virtual_interrupt_controller run_virtual_interrupt_controller_tests
-module virtual_interrupt_controller
+#module virtual_interrupt_controller
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 set_pending :: proc(pending: ^Pending_Words, vector: u8) -> bool {

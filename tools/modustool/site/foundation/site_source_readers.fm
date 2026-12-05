@@ -3,10 +3,10 @@
 // that its file has now, and no more. When a file loses that form, the
 // reader gives the file and the line, and the command `site` stops: a table
 // never shows a part of a file that the reader did not understand.
-module foundation
+#module foundation
 
-import "formula:collections"
-import rt "../rt"
+#import "std:collections"
+rt :: #import "../rt"
 
 // One member of an enumeration, as its file writes it.
 Enumeration_Member :: struct {

@@ -13,9 +13,9 @@
 //
 // No allocator and no kernel operation: the root service and the host
 // tests call the same procedures.
-module principals
+#module principals
 
-import "modus:contract/root_ring"
+#import "modus:contract/root_ring"
 
 // The state of the session of one principal.
 Session_State :: enum u8 {

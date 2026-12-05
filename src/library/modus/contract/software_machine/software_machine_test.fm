@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module software_machine
+#module software_machine
 
-import _rt "base:runtime"
-import _ft "formula:testing"
-import "formula:testing"
-import "modus:contract/byte_order"
+_rt :: #import "base:runtime"
+_ft :: #import "std:testing"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 // Test physical machine fixture with a bump frame allocator inside a flat RAM
 // slice and exact x86-64 4-level page-table builders matching `modulus`.

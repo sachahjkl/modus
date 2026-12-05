@@ -30,13 +30,13 @@
 // starter.
 //
 // The design: docs/MODULE_CONTRACT.md, "The isolated call, as implemented".
-module host
+#module host
 
-import op "modus:contract/operation"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import "modus:contract/ring"
-import "modus:system"
+op :: #import "modus:contract/operation"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+#import "modus:contract/ring"
+#import "modus:system"
 
 file: []u8
 region: []u8

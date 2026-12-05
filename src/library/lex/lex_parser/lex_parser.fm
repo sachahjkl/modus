@@ -23,14 +23,14 @@
 //
 // The package has no state, calls no allocator and makes no kernel call:
 // every buffer is supplied by the caller via Tree_Storage or Console_Tree_Buffers.
-module lex_parser
+#module lex_parser
 
-import "lex:console_condition"
-import "lex:console_language"
-import module "modus:contract/module"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
-import "modus:hash_table"
+#import "lex:console_condition"
+#import "lex:console_language"
+module :: #import "modus:contract/module"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
+#import "modus:hash_table"
 
 // The bytes of the longest console line.
 TEXT_BYTES_MOST :: 4096

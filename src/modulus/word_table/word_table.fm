@@ -13,7 +13,7 @@
 //
 // The caller holds the lock of the bucket (lock_of). This package allocates
 // no memory and calls no kernel operation; host tests count its steps.
-module word_table
+#module word_table
 
 PAGE_SIZE :: 4096
 // The distinct words of 32 bits in one frame: the most first entries in

@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module frame
+#module frame
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The kind of a command record comes from a client of the frame service:
 // None, one past the last command and the largest word are refused, and

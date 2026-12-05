@@ -1,14 +1,14 @@
 #+build !freestanding
-module wiring_rows
+#module wiring_rows
 
-import "base:intrinsics"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/output"
-import "modus:contract/start_list"
-import "modus:contract/wide_grants"
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/output"
+#import "modus:contract/start_list"
+#import "modus:contract/wide_grants"
 
 // The lends of one test: the readers lent in order, and the lend that
 // fails (from 1; 0: none).

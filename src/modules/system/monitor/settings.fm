@@ -1,4 +1,4 @@
-module monitor
+#module monitor
 
 // The settings of the monitor (src/md/features/module_settings.md, "Module
 // settings"): the monitor owns them, keeps the choices of the principal in
@@ -6,15 +6,15 @@ module monitor
 // The store is read after the first picture, on the worker of the keeper:
 // until then the period of the plan or of the contract holds.
 
-import "modus:contract/call_outcome"
-import "modus:contract/chosen_values"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import "modus:contract/plan_values"
-import "modus:contract/value_kinds"
-import "modus:kept_choices"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/chosen_values"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+#import "modus:contract/plan_values"
+#import "modus:contract/value_kinds"
+#import "modus:kept_choices"
+#import "modus:storage"
+#import "modus:system"
 
 // The object of the kept record, at the root of the private store.
 KEPT_OBJECT_NAME :: "settings"

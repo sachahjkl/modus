@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module storage
+#module storage
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/storage_status"
-import "formula:testing"
-import block "modus:contract/block"
-import "modus:system"
+#import "modus:contract/storage_status"
+#import "std:testing"
+block :: #import "modus:contract/block"
+#import "modus:system"
 
 // The kind of a Listed row comes from the storage service. Each word that
 // names no entry is refused first: None, one past the last kind, a

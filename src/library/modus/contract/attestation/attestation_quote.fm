@@ -5,12 +5,12 @@
 // TPM PCR digest, the active plan hash of principal 0, the canonical
 // role-holder measurement digest, and a fresh 32-byte verifier nonce into a
 // fixed-size little-endian wire record signed by an attestation key.
-module attestation
+#module attestation
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
 
 // Format property: domain separation prefix prepended to the signed payload bytes.
 ATTESTATION_DOMAIN :: "modus tpm attestation v1"

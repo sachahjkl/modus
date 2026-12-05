@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/scale_factor"
-import "modus:display"
+#import "std:testing"
+#import "modus:contract/scale_factor"
+#import "modus:display"
 
 @(test)
 interface_frame_handles_independent_per_view_zoom_shortcuts :: proc(t: ^testing.T) {

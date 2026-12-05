@@ -1,10 +1,10 @@
-module resources
+#module resources
 
-import "formula:format"
-import "modus:graphics"
-import "modus:text_rendering"
-import foundation "../foundation"
-import rt "../rt"
+#import "std:format"
+#import "modus:graphics"
+#import "modus:text_rendering"
+foundation :: #import "../foundation"
+rt :: #import "../rt"
 
 // The picture of the choice of the font (docs/FONTS.md, "The font file"):
 // the same lines of the system in each candidate and in Spleen, at the

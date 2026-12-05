@@ -8,15 +8,15 @@
 // tree view, drag-and-drop reorder list, tooltips, modal dialog, right-click
 // context menu, Ctrl+K command palette, action bar, and damage-by-difference
 // metrics (docs/INTERFACE.md; src/md/features/rich_widgets.md).
-module interface_elements
+#module interface_elements
 
-import "modus:contract/enum_word"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
-import "modus:system"
+#import "modus:contract/enum_word"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
+#import "modus:system"
 
 // Initial, minimum, and maximum logical window sizes. Literals so modustool
 // computes MODULE_BUDGET directly.

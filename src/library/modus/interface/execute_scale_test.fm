@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:testing"
-import "modus:contract/draw_record"
-import "modus:contract/scale_factor"
-import "modus:graphics"
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:contract/scale_factor"
+#import "modus:graphics"
 
 // The execution of a draw table at a scale factor (execute_scale.fm):
 // each test tries to break the one rule of the edges, the parts of a

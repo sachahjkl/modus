@@ -1,9 +1,9 @@
-module kernel
+#module kernel
 
-import info "modus:contract/boot_info"
-import op "modus:contract/operation"
-import "modulus:page_attributes"
-import "base:intrinsics"
+info :: #import "modus:contract/boot_info"
+op :: #import "modus:contract/operation"
+#import "modulus:page_attributes"
+#import "base:intrinsics"
 
 // The record of how the machine started (op.Boot_Report). The kernel reads
 // the cycle counter of the processor at the end of each stage. The counter

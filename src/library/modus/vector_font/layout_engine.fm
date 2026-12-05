@@ -1,4 +1,4 @@
-module vector_font
+#module vector_font
 
 // The engine of the lookups of GSUB and GPOS over a buffer of glyphs
 // (src/md/features/written_shaping.md, "The engine of the lookups"): the

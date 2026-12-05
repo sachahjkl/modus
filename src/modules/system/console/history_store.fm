@@ -1,4 +1,4 @@
-module console
+#module console
 
 // The line history across a stop (docs/CONSOLE.md, section 6). The history
 // is the state of the console: it goes to a store of its own in the
@@ -27,14 +27,14 @@ module console
 // file runs. A file that a
 // check refuses gives an empty history and one log line.
 
-import "modus:contract/call_outcome"
-import "modus:contract/blake3"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
-import "modus:line_editor"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/blake3"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
+#import "modus:line_editor"
+#import "modus:storage"
+#import "modus:system"
 
 HISTORY_OBJECT_NAME :: "line_history"
 // The bound of the wait for the connection at the start of the console:

@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module module_file_writer
+#module module_file_writer
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import module "modus:contract/module"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+module :: #import "modus:contract/module"
 
 // The parts of the tests: a code segment, a constant segment that the
 // loader never writes, a segment that the loader writes once (one import slot and

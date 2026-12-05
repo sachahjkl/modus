@@ -38,15 +38,15 @@
 //
 // **Its grants**: none. The root service maps the font outlines into each
 // process that it starts.
-module interface_font
+#module interface_font
 
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
-import "modus:text_rendering"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
+#import "modus:text_rendering"
 
 WIDTH :: 800
 HEIGHT :: 760
@@ -241,7 +241,7 @@ script_line_tell :: proc "contextless" (face: text_rendering.Face) {
 		// This module has the fast part only: the library module holds
 		// each font of the set (src/md/features/text_rendering.md, "Where
 		// the written shaping lives").
-		when !text_rendering.WRITTEN_SHAPING_COMPILED_IN {
+		#if !text_rendering.WRITTEN_SHAPING_COMPILED_IN {
 			if !text_rendering.font_at(&text_rendering.state.font_set, font).held {
 				system.log_fact(.Error, Script_Font_Not_Held{font = u64(font)})
 				return
@@ -283,7 +283,7 @@ script_line_tell :: proc "contextless" (face: text_rendering.Face) {
 		}
 	}
 	system.log_fact(.Info, Script_Line_Drawn{glyphs = u64(count)})
-	when !text_rendering.WRITTEN_SHAPING_COMPILED_IN {
+	#if !text_rendering.WRITTEN_SHAPING_COMPILED_IN {
 		system.log_fact(.Info, Script_Line_Through_Module{fonts = u64(card(text_rendering.SCRIPT_FONTS))})
 	}
 }

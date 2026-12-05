@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module key_path
+#module key_path
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/ring"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/ring"
 
 // The memory of the smallest ring: 32 records in each queue.
 @(private = "file")

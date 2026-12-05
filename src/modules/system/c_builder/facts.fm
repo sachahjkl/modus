@@ -1,6 +1,6 @@
-module c_builder
+#module c_builder
 
-import "modus:contract/value_kinds"
+#import "modus:contract/value_kinds"
 
 // Log facts emitted by the C builder module.
 

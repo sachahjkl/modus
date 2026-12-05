@@ -1,8 +1,8 @@
-module graphics
+#module graphics
 
-import "modus:contract/font_characters"
-import "modus:contract/text_encoding"
-import "modus:text_rendering"
+#import "modus:contract/font_characters"
+#import "modus:contract/text_encoding"
+#import "modus:text_rendering"
 
 // The text of the system (docs/FONTS.md). Two fonts draw on one grid of
 // cells: a cell is half the text size wide, a half up, and two widths high

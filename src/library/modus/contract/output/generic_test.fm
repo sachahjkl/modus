@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module output
+#module output
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/module"
-import op "modus:contract/operation"
+#import "std:testing"
+#import "modus:contract/module"
+op :: #import "modus:contract/operation"
 
 // The writer side: a generic record output Paired takes the type of the
 // source of its pair, whatever its record input says. The refusals: one

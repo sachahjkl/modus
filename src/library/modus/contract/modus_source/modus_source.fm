@@ -26,13 +26,13 @@
 //
 // This is a contract package: it imports no support package, calls no kernel
 // operation, and allocates no memory.
-module modus_source
+#module modus_source
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+#import "modus:contract/tree_hash"
 
 // Name of the resource entry in a boot image.
 RESOURCE_NAME :: "modus_source"

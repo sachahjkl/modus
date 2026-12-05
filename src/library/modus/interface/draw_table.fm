@@ -33,13 +33,13 @@
 // See [interface package](term:interface-package),
 // [draw record](term:draw-record) and
 // [damage by difference](term:damage-by-difference).
-module interface
+#module interface
 
-import "modus:contract/draw_record"
-import "modus:contract/scale_factor"
-import "modus:display"
-import "modus:graphics"
-import "modus:text_rendering"
+#import "modus:contract/draw_record"
+#import "modus:contract/scale_factor"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:text_rendering"
 
 // The names of the contract that the package and its callers use. One
 // concept keeps one name: these are the names of the contract.

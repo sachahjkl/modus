@@ -1,7 +1,7 @@
-module bar
+#module bar
 
-import "modus:graphics"
-import "modus:interface"
+#import "modus:graphics"
+#import "modus:interface"
 
 // The icons of the system: squares of ICON_SIZE pixels made of whole
 // rectangles, so each edge falls on a pixel at scale 1 and the icon stays

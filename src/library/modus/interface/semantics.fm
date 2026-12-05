@@ -4,11 +4,11 @@
 // Each interactive or structural widget wraps its own draw calls with
 // draw_element_push and draw_element_pop so the drawn pixels and the semantic
 // tree come from one single pass over the draw table.
-module interface
+#module interface
 
-import "modus:contract/accessibility"
-import "modus:contract/draw_record"
-import "modus:contract/text_encoding"
+#import "modus:contract/accessibility"
+#import "modus:contract/draw_record"
+#import "modus:contract/text_encoding"
 
 // Options for draw_element_push: optional WAI-ARIA 1.2 states, explicit name,
 // value/range, text caret, structural indices, and same-frame relations.

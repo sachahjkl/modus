@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module output
+#module output
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // A page with each name written: the border gives both back, with their
 // lengths, at the bound of 31 bytes and at 1 byte.

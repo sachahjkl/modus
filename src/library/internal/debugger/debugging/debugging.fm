@@ -26,9 +26,9 @@
 // computes no location that the tables do not give.
 //
 // See [debugger](term:debugger) and [debug object](term:debug-object).
-module debugging
+#module debugging
 
-import debug_object "modus:contract/debug_object"
+debug_object :: #import "modus:contract/debug_object"
 
 // The memory of the debugged process, as its reader gives it. `read` fills
 // `into` whole from `address` and gives true, or gives false and the bytes

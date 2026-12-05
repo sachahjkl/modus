@@ -2,7 +2,7 @@
 // opened from the viewer mark in the bar (src/md/features/remote_display.md,
 // "The authority"). Holds no kernel handle and allocates no memory so host
 // tests exercise every state transition, hit-test edge, and refusal.
-module bar
+#module bar
 
 // Maximum viewers shown in the bar popover; asserted equal to
 // display.CAPTURE_VIEWER_CAPACITY in the compositor.

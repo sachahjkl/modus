@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module bochs_display
+#module bochs_display
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/reference_screen"
+#import "std:testing"
+#import "modus:contract/reference_screen"
 
 TEST_WIDTH :: reference_screen.WIDTH
 TEST_HEIGHT :: reference_screen.HEIGHT

@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module virtio_gpu
+#module virtio_gpu
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/byte_order"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 // The command words and the sizes of the Linux header virtio_gpu.h: a wrong
 // word or size makes the host refuse every command of the context.

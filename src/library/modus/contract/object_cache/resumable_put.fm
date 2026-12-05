@@ -8,10 +8,10 @@
 //
 // This contract file imports no support or host package and allocates no
 // memory.
-module object_cache
+#module object_cache
 
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
 
 // Inline capacity: 64 u64 words track a sliding 4096-frame (4 GiB) receive
 // bitmap ahead of contiguous_frames in 512 bytes with zero heap allocation.

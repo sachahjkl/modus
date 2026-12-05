@@ -1,10 +1,10 @@
 #+build !freestanding
-module assembler
+#module assembler
 
-import _ft "formula:testing"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
+_ft :: #import "std:testing"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
 
 @(test)
 byte_and_word_moves_have_the_bytes_of_the_manual :: proc(t: ^testing.T) {

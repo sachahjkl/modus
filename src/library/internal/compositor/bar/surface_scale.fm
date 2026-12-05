@@ -1,12 +1,12 @@
-module bar
+#module bar
 
 // The checks of the compositor for the surface of a window at a scale
 // (src/md/features/window_resize.md, "The rescale: one state machine on
 // each side"), and the screen geometry of the frame of a window, as pure
 // procedures: a host test gives them each refused case, and each corner.
 
-import "modus:contract/scale_factor"
-import "modus:display"
+#import "modus:contract/scale_factor"
+#import "modus:display"
 
 // The largest logical width and height of a window: the limit of
 // display.SURFACE_LIMIT, which this package does not import.

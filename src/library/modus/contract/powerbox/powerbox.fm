@@ -7,14 +7,14 @@
 // refuses zero and unknown values. This is a contract package: it imports base
 // and contract packages only, calls no kernel operation, and allocates no
 // memory.
-module powerbox
+#module powerbox
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/remote"
-import "modus:contract/remote_display"
-import "modus:contract/text_encoding"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/remote"
+#import "modus:contract/remote_display"
+#import "modus:contract/text_encoding"
 
 // The arm time of each consent door of the trusted display: the grant
 // dialog, the difference of a plan and the act of an agent. An answer counts

@@ -12,6 +12,21 @@
       url = "https://flakehub.com/f/cachix/git-hooks.nix/0.1";
       inputs.nixpkgs.follows = "nixpkgs";
     };
+    formula = {
+      url = "github:sachahjkl/formula/v0.6.3";
+      inputs = {
+        nixpkgs.follows = "nixpkgs";
+        git-hooks.follows = "git-hooks";
+      };
+    };
+    lex = {
+      url = "github:sachahjkl/lex/fd108f7008a4f172965e656bdfd975b6904387e4";
+      inputs = {
+        nixpkgs.follows = "nixpkgs";
+        git-hooks.follows = "git-hooks";
+        formula.follows = "formula";
+      };
+    };
   };
 
   outputs = inputs: let
@@ -20,98 +35,14 @@
     pkgs = inputs.nixpkgs.legacyPackages.${system};
     lib = inputs.nixpkgs.lib;
 
-    # Formula, the low-level compiler for modus modules, kernel, boot program,
-    # and modustool, pinned at v0.4.2. Built from freestanding C11 (`bootstrap/formula.c`
-    # + `bootstrap/system_linux.s`) with zero libc and zero Odin, alongside its
-    # standard library (`share/formula/library`, including `formula:lexer` and `formula:parser`).
-    formulaRelease = "0.4.2";
-    formulaSrc = pkgs.fetchFromGitHub {
-      owner = "sachahjkl";
-      repo = "formula";
-      rev = "32f2ac35418b35b3c122acac3d2d5a39a1cae2b5";
-      hash = "sha256-iJMPC46w9FGoaFvXgph3B7o4Z4f11KBGWH5swVxRKaw=";
-    };
-    formula = pkgs.stdenvNoCC.mkDerivation {
-      pname = "formula";
-      version = formulaRelease;
-      src = formulaSrc;
-      nativeBuildInputs = [
-        pkgs.llvmPackages_18.clang-unwrapped
-        pkgs.binutils-unwrapped
-      ];
-      buildPhase = ''
-        runHook preBuild
-        clang -std=c11 -ffreestanding -fno-builtin -nostdinc -fno-stack-protector \
-          -fno-pic -fno-pie -Wall -Wextra -Werror -O2 -Ibootstrap -c -o formula.o bootstrap/formula.c
-        as -o system_linux.o bootstrap/system_linux.s
-        ld -static -nostdlib -e _start -o formula formula.o system_linux.o
-        runHook postBuild
-      '';
-      installPhase = ''
-        runHook preInstall
-        mkdir -p $out/bin $out/share/formula/library
-        cp formula $out/bin/formula
-        chmod 0755 $out/bin/formula
-        cp -r library/. $out/share/formula/library/
-        runHook postInstall
-      '';
-      doInstallCheck = true;
-      installCheckPhase = ''
-        runHook preInstallCheck
-        unset FORMULA_ROOT
-        test "$($out/bin/formula --version)" = "formula ${formulaRelease}"
-        runHook postInstallCheck
-      '';
-      meta = {
-        description = "A low-level, data-oriented programming language";
-        homepage = "https://formula.modus.systems/";
-        license = lib.licenses.mit;
-        mainProgram = "formula";
-        platforms = ["x86_64-linux"];
-      };
-    };
+    # Formula v0.6.3 self-hosted compiler and `std:` standard library
+    # (`share/formula/library`) from the pinned flake input.
+    formulaSrc = inputs.formula;
+    formula = inputs.formula.packages.${system}.default;
 
-    # Pure-Formula Lex evaluator, formatter, and linter (`sachahjkl/lex`),
-    # compiled with Formula (zero Odin, zero libc).
-    lexRelease = "0.1.0";
-    lexSrc = pkgs.fetchFromGitHub {
-      owner = "sachahjkl";
-      repo = "lex";
-      rev = "4cbec79ff069aadf755571f62938ca8f79e311ed";
-      hash = "sha256-ohQUuf+gO8ruTh2KFdZfF/whnA2WHgRWfDEK3AOS7dM=";
-    };
-    lex = pkgs.stdenvNoCC.mkDerivation {
-      pname = "lex";
-      version = lexRelease;
-      src = lexSrc;
-      nativeBuildInputs = [formula];
-      buildPhase = ''
-        runHook preBuild
-        export HOME=$TMPDIR
-        formula --release --collection lex=src --out build build build.fm
-        runHook postBuild
-      '';
-      installPhase = ''
-        runHook preInstall
-        mkdir -p $out/bin
-        cp build/lex $out/bin/lex
-        chmod 0755 $out/bin/lex
-        runHook postInstall
-      '';
-      doInstallCheck = true;
-      installCheckPhase = ''
-        runHook preInstallCheck
-        test "$($out/bin/lex version)" = "lex ${lexRelease}"
-        runHook postInstallCheck
-      '';
-      meta = {
-        description = "A typed, lazy expression and declaration language";
-        homepage = "https://lex.modus.systems/";
-        license = lib.licenses.mit;
-        mainProgram = "lex";
-        platforms = ["x86_64-linux"];
-      };
-    };
+    # Pure-Formula Lex evaluator, formatter, and linter (`sachahjkl/lex`)
+    # from the pinned flake input.
+    lex = inputs.lex.packages.${system}.default;
 
     # QEMU with no io_uring: its main loop then waits on epoll. With io_uring,
     # QEMU 10.2 sometimes misses the wake-up of a finished request, so the
@@ -493,18 +424,6 @@
         license = sbomLicense (package.meta.license or []);
       };
     sbomComponents = pkgs.writeText "modus-sbom-components.json" (builtins.unsafeDiscardStringContext (builtins.toJSON [
-      (sbomSource {
-        name = "formula";
-        version = formulaRelease;
-        type = "application";
-        fetch = formulaSrc;
-      })
-      (sbomSource {
-        name = "lex";
-        version = lexRelease;
-        type = "application";
-        fetch = lexSrc;
-      })
       (sbomDerivationSource chibiccSource)
       (sbomDerivationSource doomgenericSource)
       (sbomDerivationSource (cProgramRecipe "sqlite"))

@@ -28,13 +28,13 @@
 // that draw it: the boot program, the root service and this process draw the same record
 // (`bootscreen.Data`) with the same package; the kernel draws nothing. The
 // rules of the picture are in docs/DESIGN.md.
-module boot
+#module boot
 
-import "driver:bootscreen"
-import "driver:bootscreen/collect"
-import "modus:display"
-import "modus:interface"
-import "modus:system"
+#import "driver:bootscreen"
+#import "driver:bootscreen/collect"
+#import "modus:display"
+#import "modus:interface"
+#import "modus:system"
 
 INTERVAL :: 500
 

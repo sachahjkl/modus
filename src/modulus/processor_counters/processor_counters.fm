@@ -11,7 +11,7 @@
 // gives the counter plan: a pure function, with host tests. Each processor
 // then takes the trial of the registers of the plan (trial_steps_of_plan,
 // trial_step_outcome), pure functions too.
-module processor_counters
+#module processor_counters
 
 // The four events of the thread counters, in the order of
 // op.Thread_Counters. The general counter n of the processor counts the

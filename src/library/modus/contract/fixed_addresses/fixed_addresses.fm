@@ -30,9 +30,9 @@
 // `ranges_mapped(&ctx.values)` is set.
 //
 // See [fixed range](term:fixed-range) and [mapped ranges](term:mapped-ranges).
-module fixed_addresses
+#module fixed_addresses
 
-import op "modus:contract/operation"
+op :: #import "modus:contract/operation"
 
 // The band of the fixed ranges: one slot of 1 TiB for each range.
 BAND_START :: 0x0000_3000_0000_0000

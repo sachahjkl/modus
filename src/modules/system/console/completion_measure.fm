@@ -1,4 +1,4 @@
-module console
+#module console
 
 // The measure of one key with the completion list open: the three parts of
 // the work of the first thread for a key that changes the name at the
@@ -12,11 +12,11 @@ module console
 // batch that an interrupt or another process cut is longer, and the least
 // one is the time of the work.
 
-import "modus:contract/code_runs"
-import "modus:contract/value_kinds"
-import "modus:line_editor"
-import "modus:system"
-import terminal "modus:terminal"
+#import "modus:contract/code_runs"
+#import "modus:contract/value_kinds"
+#import "modus:line_editor"
+#import "modus:system"
+terminal :: #import "modus:terminal"
 
 COMPLETION_MEASURE_BATCHES :: 20
 COMPLETION_MEASURE_KEYS :: 10

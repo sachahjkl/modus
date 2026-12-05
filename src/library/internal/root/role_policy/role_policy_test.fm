@@ -1,11 +1,11 @@
 #+build !freestanding
-module role_policy
+#module role_policy
 
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/module"
-import "modus:contract/module_file_writer"
-import "modus:contract/role_contract"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/module"
+#import "modus:contract/module_file_writer"
+#import "modus:contract/role_contract"
 
 @(private = "file")
 make_hash :: proc(tag: u8) -> role_contract.Contract_Hash {

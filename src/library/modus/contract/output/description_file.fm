@@ -1,7 +1,7 @@
-module output
+#module output
 
-import "base:intrinsics"
-import "modus:contract/module"
+#import "base:intrinsics"
+#import "modus:contract/module"
 
 // The description of the record of a wiring, for its reader
 // (src/md/features/module_outputs.md, "How an end reaches a process"). A

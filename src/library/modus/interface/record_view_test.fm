@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "modus:contract/draw_record"
-import "modus:graphics"
+#import "modus:contract/draw_record"
+#import "modus:graphics"
 
 // What a test of the package reads of a draw record, through the border:
 // its kind, its rectangle in pixels, and the fields of its kind under one

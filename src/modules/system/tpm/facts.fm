@@ -1,7 +1,7 @@
-module tpm_device_service
+#module tpm_device_service
 
-import "modus:contract/tpm_service"
-import "modus:contract/value_kinds"
+#import "modus:contract/tpm_service"
+#import "modus:contract/value_kinds"
 
 // The log facts of the TPM service (src/md/features/log_facts.md, "The
 // facts of the device services and of the network"): the seals, the

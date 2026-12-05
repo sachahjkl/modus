@@ -1,15 +1,15 @@
-module console
+#module console
 
-import "formula:strings"
-import "formula:sync"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/ring"
-import "lex:lex_parser"
-import "modus:line_editor"
-import "modus:system"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/ring"
+#import "lex:lex_parser"
+#import "modus:line_editor"
+#import "modus:system"
 
 // Console tests share package globals (commands, scratch, failure); serialize
 // them so concurrent callers never race.

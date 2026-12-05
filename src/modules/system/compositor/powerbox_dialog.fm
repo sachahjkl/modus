@@ -6,19 +6,19 @@
 // process can spoof, cover, or click-jack a grant approval, and while a wide
 // agent grant is active an unforgeable mark stays visible in the bar and
 // revokes immediately on Ctrl+Shift+Escape.
-module compositor
+#module compositor
 
-import "base:intrinsics"
-import "internal:compositor/bar"
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/powerbox"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:compositor/bar"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/powerbox"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 POWERBOX_DIALOG_WIDTH :: 440
 POWERBOX_DIALOG_HEIGHT :: 160

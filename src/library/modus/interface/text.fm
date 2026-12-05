@@ -1,10 +1,10 @@
-module interface
+#module interface
 
-import "modus:contract/draw_record"
-import "modus:contract/scale_factor"
-import "modus:contract/text_encoding"
-import "modus:graphics"
-import "modus:text_rendering"
+#import "modus:contract/draw_record"
+#import "modus:contract/scale_factor"
+#import "modus:contract/text_encoding"
+#import "modus:graphics"
+#import "modus:text_rendering"
 
 // The fonts that the package can measure (docs/FONTS.md, section 12.6).
 // Cells_8x16: the grid of the font of the cells, 8 x 16 pixels at scale 1;

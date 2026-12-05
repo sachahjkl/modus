@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The root ring in this service: the dispatch of each command that a
 // process writes on its root ring (modus:contract/root_ring;
@@ -22,17 +22,17 @@ module root
 //    refuses (root_ring.refuse): the completion holds them as they are, and
 //    no status is mapped to an outcome.
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import rd "modus:contract/root_delegation"
-import "modus:contract/root_ring"
-import "modus:contract/wide_grants"
-import "modus:disk_process"
-import "internal:root/start_policy_rules"
-import "driver:principals"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/root_ring"
+#import "modus:contract/wide_grants"
+#import "modus:disk_process"
+#import "internal:root/start_policy_rules"
+#import "driver:principals"
+#import "modus:system"
 
 // grants_manage_only reports whether a caller holds the narrow Grants_Manage
 // grant without full Root_Ring authority. Such a caller can only inspect and

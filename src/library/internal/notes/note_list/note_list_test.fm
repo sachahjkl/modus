@@ -1,8 +1,8 @@
 #+build !freestanding
-module note_list
+#module note_list
 
-import _rt "base:runtime"
-import "formula:testing"
+_rt :: #import "base:runtime"
+#import "std:testing"
 
 @(test)
 a_title_is_the_first_line_cut_after_a_whole_character :: proc(t: ^testing.T) {

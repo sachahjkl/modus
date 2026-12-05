@@ -16,6 +16,30 @@
         "type": "github"
       }
     },
+    "formula": {
+      "inputs": {
+        "git-hooks": [
+          "git-hooks"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796506596,
+        "narHash": "sha256-rQR8p+s/BfSG+1jjDLDivohJtKi3zY7b83NRO85qv64=",
+        "owner": "sachahjkl",
+        "repo": "formula",
+        "rev": "34ec980be9c444f7c227517ca5ba9a45b48bdff2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sachahjkl",
+        "ref": "v0.6.3",
+        "repo": "formula",
+        "type": "github"
+      }
+    },
     "git-hooks": {
       "inputs": {
         "flake-compat": "flake-compat",
@@ -36,6 +60,33 @@
         "url": "https://flakehub.com/f/cachix/git-hooks.nix/0.1"
       }
     },
+    "lex": {
+      "inputs": {
+        "formula": [
+          "formula"
+        ],
+        "git-hooks": [
+          "git-hooks"
+        ],
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1796500130,
+        "narHash": "sha256-0V/xpSlLb1V/d8a+0YsLx38m8W3HBf4eUruFqkxK0o8=",
+        "owner": "sachahjkl",
+        "repo": "lex",
+        "rev": "fd108f7008a4f172965e656bdfd975b6904387e4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sachahjkl",
+        "repo": "lex",
+        "rev": "fd108f7008a4f172965e656bdfd975b6904387e4",
+        "type": "github"
+      }
+    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1793865203,
@@ -52,7 +103,9 @@
     },
     "root": {
       "inputs": {
+        "formula": "formula",
         "git-hooks": "git-hooks",
+        "lex": "lex",
         "nixpkgs": "nixpkgs"
       }
     }

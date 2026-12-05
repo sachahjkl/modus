@@ -1,14 +1,14 @@
 #+build !freestanding
-module replacement_rules
+#module replacement_rules
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/replacement_list"
-import "modus:contract/root_ring"
-import "internal:root/replacement_signature"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/replacement_list"
+#import "modus:contract/root_ring"
+#import "internal:root/replacement_signature"
 
 // The facts of a Replace that runs: the sender holds the grant, the entry 3
 // of 12 replaces a module of the image by a signed row, with no chain.

@@ -1,6 +1,6 @@
-module bootscreen
+#module bootscreen
 
-import "modus:graphics"
+#import "modus:graphics"
 
 // The scale of the boot display (src/md/features/boot_display_scale.md):
 // one scale in eighths from the size of the screen, snapped to the sizes

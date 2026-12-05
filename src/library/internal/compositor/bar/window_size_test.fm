@@ -1,9 +1,9 @@
 #+build !freestanding
-module bar
+#module bar
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The frame of the compositor: borders of 2, a title of 24.
 @(private = "file")

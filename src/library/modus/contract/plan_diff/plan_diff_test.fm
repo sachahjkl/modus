@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module plan_diff
+#module plan_diff
 
-import "formula:format"
-import "formula:testing"
-import "modus:contract/blake3"
+#import "std:format"
+#import "std:testing"
+#import "modus:contract/blake3"
 
 @(private = "file")
 make_hash :: proc(tag: u8) -> blake3.Hash {

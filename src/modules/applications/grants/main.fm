@@ -7,17 +7,17 @@
 // - **Grants_Manage**: a root ring restricted strictly to reading and
 //   revoking grants of the caller's own principal session (never Allow,
 //   Start, Stop, Replace, or Acts_For_Principal).
-module grants_window
+#module grants_window
 
-import "internal:grants/grants_model"
-import "modus:contract/module"
-import "modus:contract/reference_screen"
-import "modus:contract/scale_factor"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import box_layout "modus:layout"
-import "modus:system"
+#import "internal:grants/grants_model"
+#import "modus:contract/module"
+#import "modus:contract/reference_screen"
+#import "modus:contract/scale_factor"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+box_layout :: #import "modus:layout"
+#import "modus:system"
 
 // Two threads run the interface loop and the background worker; the tool
 // counts the module, its fixed tables, its stacks and its window at the

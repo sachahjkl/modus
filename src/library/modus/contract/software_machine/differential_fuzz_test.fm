@@ -2,15 +2,15 @@
 #+build !modus
 #+build linux
 #+build amd64
-module software_machine
+#module software_machine
 
-import "base:intrinsics"
-import _rt "base:runtime"
-import "formula:linux"
-import "formula:math"
-import "formula:memory"
-import _ft "formula:testing"
-import "formula:testing"
+#import "base:intrinsics"
+_rt :: #import "base:runtime"
+#import "std:sys/linux"
+#import "std:math"
+#import "std:memory"
+_ft :: #import "std:testing"
+#import "std:testing"
 
 // Differential host fuzzer for software_machine against native x86-64 hardware
 // execution (src/md/features/browser_machine.md, "The order of the work").

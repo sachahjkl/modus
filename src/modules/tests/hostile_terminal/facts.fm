@@ -1,6 +1,6 @@
-module hostile_terminal
+#module hostile_terminal
 
-import "modus:contract/value_kinds"
+#import "modus:contract/value_kinds"
 
 // The log facts of the hostile terminal client
 // (src/md/features/log_facts.md): each line, as a record of fields. Each fact template is the sentence that the line wrote before it

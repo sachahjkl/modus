@@ -4,11 +4,11 @@
 // only in the head of the page, which a browser hides. It is a details
 // element, as the project menu of the bar, so it opens and closes with no
 // script.
-module site
+#module site
 
-import "checks"
-import "formula:strings"
-import "rt"
+#import "checks"
+#import "std:strings"
+#import "rt"
 
 // The word of the button of the menu.
 SITE_SUBSCRIBE_MENU_NAME :: "Subscribe"

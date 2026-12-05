@@ -42,12 +42,12 @@
 // is a count of bytes, and each check refuses a text with an invalid sequence. A
 // capacity holds fewer characters than bytes when a text has characters
 // outside ASCII; a writer cuts a text at a whole character.
-module palette_table
+#module palette_table
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
 
 // The version of the palette protocol, which the role contract of the
 // display names. The table itself is shared memory between modules of one

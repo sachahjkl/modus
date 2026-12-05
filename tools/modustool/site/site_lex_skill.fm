@@ -1,10 +1,10 @@
 // Generated Lex agent skill file (`lex/SKILL.md`) and compact landing-page
 // robot prompt section for the Lex guide on `modus.systems`.
-module site
+#module site
 
-import "formula:format"
-import "foundation"
-import "rt"
+#import "std:format"
+#import "foundation"
+#import "rt"
 
 // Path of the generated Lex skill file inside the built site (`https://modus.systems/lex/SKILL.md`).
 SITE_LEX_SKILL_FILE :: "lex/SKILL.md"

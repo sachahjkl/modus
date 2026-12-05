@@ -1,4 +1,4 @@
-module kernel
+#module kernel
 
 // The interrupt controller of each processor of a browser machine, in
 // software (src/md/features/browser_machine.md, "The timer and the cycle
@@ -12,14 +12,14 @@ module kernel
 // clock of the page is the time base, and the page gives the count of the
 // processors.
 
-import "base:intrinsics"
-import "modulus:delivery_count"
-import interrupts "modulus:virtual_interrupt_controller"
+#import "base:intrinsics"
+#import "modulus:delivery_count"
+interrupts :: #import "modulus:virtual_interrupt_controller"
 
-foreign import page_interrupts "modus_page"
+page_interrupts :: #foreign "modus_page"
 
 @(default_calling_convention = "contextless")
-foreign page_interrupts {
+#foreign page_interrupts {
 	// The device lines that the models of the page raised since the last
 	// call, one bit for each line of the 8259, and clears them: the PS/2
 	// keyboard is line 1, its mouse line 12.
@@ -146,7 +146,7 @@ apic_send :: proc "contextless" (id: u32, value: u32) -> (sent: bool) {
 	// The vector is set before the word, so the target that clears its
 	// word and then looks at its vectors sees it.
 	intrinsics.atomic_store(&pending_vector_words[id], 1)
-	when intrinsics.has_target_feature("atomics") {
+	#if intrinsics.has_target_feature("atomics") {
 		_ = intrinsics.wasm_memory_atomic_notify32(&pending_vector_words[id], 1)
 	}
 	return true

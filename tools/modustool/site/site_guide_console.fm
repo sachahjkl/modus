@@ -8,12 +8,12 @@
 // that boots the site's existing `browser_machine_worker.js` + `console.image`
 // + `modulus_kernel.wasm` lazily on demand and renders COM2 dom_terminal JSON
 // updates inline with full keyboard access.
-module site
+#module site
 
-import "build"
-import "formula:strings"
-import "foundation"
-import "rt"
+#import "build"
+#import "std:strings"
+#import "foundation"
+#import "rt"
 
 // Format property: external script file written beside style.css at site root.
 SITE_GUIDE_CONSOLE_SCRIPT :: "guide_console.js"

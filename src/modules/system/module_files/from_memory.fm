@@ -1,4 +1,4 @@
-module module_files
+#module module_files
 
 // The module files that a caller gives in memory, and reads back
 // (src/md/features/program_loop.md, "Why each part is where it is"): the
@@ -6,14 +6,14 @@ module module_files
 // module_files with no network, then reads it back to run it. The service
 // stays the one writer of the module files of the store.
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "internal:module_files/module_files_core"
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
-import "modus:disk_process"
-import "modus:storage"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "internal:module_files/module_files_core"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
+#import "modus:disk_process"
+#import "modus:storage"
+#import "modus:system"
 
 // nickname_check copies a nickname of a call one time, then checks the copy:
 // the caller can change its call region during the call. It gives the

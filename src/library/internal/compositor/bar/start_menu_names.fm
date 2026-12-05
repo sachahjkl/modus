@@ -1,7 +1,7 @@
 // This file is the output of the build of the tool
 // (tools/modustool/build/start_menu_names.odin), from the table of the
 // modules. Do not change it by hand.
-module bar
+#module bar
 
 // The modules of the start menu: the applications, then the tools, then
 // the demonstrations, each section in the order of the alphabet.

@@ -6,11 +6,11 @@
 // claims, and mints strictly attenuated per-device Device_Grant_Spec records.
 //
 // Allocates no memory and calls no kernel operation.
-module devices_core
+#module devices_core
 
-import op "modus:contract/operation"
-import "modus:contract/pci_topology"
-import rd "modus:contract/root_delegation"
+op :: #import "modus:contract/operation"
+#import "modus:contract/pci_topology"
+rd :: #import "modus:contract/root_delegation"
 
 // Plan value: maximum simultaneously bound PCI devices tracked by the devices service.
 MAX_DEVICE_BINDINGS :: 32

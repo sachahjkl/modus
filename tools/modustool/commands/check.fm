@@ -5,14 +5,14 @@
 //   - `catalog`: validates all `module.lex` manifests & dependency levels.
 //   - `zero_odin`: asserts zero `.odin` files remain anywhere in the repository.
 //   - `static` (or default): runs all five validators.
-module commands
+#module commands
 
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
 
 CHANGELOG_FILE           :: "CHANGELOG.md"
 FRAGMENT_FOLDER          :: "changelog.d"

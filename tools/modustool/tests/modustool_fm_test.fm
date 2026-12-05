@@ -5,13 +5,13 @@
 // verbatim Modus static site generation (modus mark font, diagram font,
 // graphics color tokens, animated mark, diagrams, byte layouts, module graph,
 // types, glossary, gallery, search, browser machine), and zero broken links.
-module modustool_fm_test
+#module modustool_fm_test
 
-import "../commands"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
+#import "../commands"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 
 // run: run_site_tests() == 0
 

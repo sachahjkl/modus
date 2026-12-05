@@ -1,4 +1,4 @@
-module network_service
+#module network_service
 
 // The address of the machine (src/md/features/dhcp_client.md): a static
 // address that the plan of principal 0 gives, or the address that the
@@ -7,11 +7,11 @@ module network_service
 // client the time and each datagram to UDP port 68, and sends what the
 // client writes.
 
-import "internal:network/dhcp_client"
-import "modus:contract/value_kinds"
-import "modus:network"
-import "modus:random"
-import "modus:system"
+#import "internal:network/dhcp_client"
+#import "modus:contract/value_kinds"
+#import "modus:network"
+#import "modus:random"
+#import "modus:system"
 
 // The address in force: 0.0.0.0 until the plan or a lease gives one. Each
 // check of a frame and of an endpoint reads these.

@@ -1,12 +1,12 @@
 #+build !freestanding
-module agent_step
+#module agent_step
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:contract/wide_grants"
+#import "std:testing"
+#import "modus:contract/wide_grants"
 
 @(private = "file")
 Fake_Machine :: struct {

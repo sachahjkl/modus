@@ -1,10 +1,10 @@
 #+build !freestanding
-module tablet
+#module tablet
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/virtio_input"
+#import "std:testing"
+#import "modus:contract/virtio_input"
 
 @(private = "file")
 QEMU_RANGE :: virtio_input.Axis_Range{virtio_input.ABSOLUTE_AXIS_DEFAULT_MINIMUM, virtio_input.ABSOLUTE_AXIS_DEFAULT_MAXIMUM}

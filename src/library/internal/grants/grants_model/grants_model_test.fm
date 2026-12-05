@@ -1,14 +1,14 @@
 #+build !freestanding
-module grants_model
+#module grants_model
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import rd "modus:contract/root_delegation"
-import "modus:contract/root_ring"
-import "modus:contract/wide_grants"
-import "modus:disk_process"
-import "modus:system"
+#import "std:testing"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/root_ring"
+#import "modus:contract/wide_grants"
+#import "modus:disk_process"
+#import "modus:system"
 
 @(test)
 border_refuses_unknown_bits_and_handles_empty_rows :: proc(t: ^testing.T) {

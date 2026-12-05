@@ -4,12 +4,12 @@
 // sequence diagram with participants and messages. Each other line is a
 // problem with its line, so that the command stops on a diagram that the
 // tool cannot draw, never draws a part of it.
-module site
+#module site
 
-import "formula:collections"
-import "formula:format"
-import "formula:utf8"
-import "rt"
+#import "std:collections"
+#import "std:format"
+#import "std:text/utf8"
+#import "rt"
 
 Site_Diagram_Kind :: enum {
 	Flowchart,

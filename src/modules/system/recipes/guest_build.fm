@@ -10,20 +10,20 @@
 // the store client. The service thread holds it while it answers a call or
 // a ring command. The build thread holds it during a build, and leaves it
 // only while the guest runs: the service then answers each other call.
-module recipes_service
+#module recipes_service
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "internal:recipes/recipes_core"
-import "modus:contract/blake3"
-import gb "modus:contract/guest_builder"
-import "modus:contract/guest_os"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "driver:guest_regions"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "internal:recipes/recipes_core"
+#import "modus:contract/blake3"
+gb :: #import "modus:contract/guest_builder"
+#import "modus:contract/guest_os"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "driver:guest_regions"
+#import "modus:system"
 
 // The buffers of one guest build, made at its start from its plan and given
 // back at its end.

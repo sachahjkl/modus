@@ -1,4 +1,4 @@
-module vector_font
+#module vector_font
 
 // One glyph into one cell of the grid (docs/FONTS.md, "The grid"): the
 // advance of the font is exactly the width of the cell, the line is the

@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module network
+#module network
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/datagram"
-import "formula:testing"
+#import "modus:contract/datagram"
+#import "std:testing"
 
 // Two endpoints and the machine. Endpoint A has a grant of port 7 and
 // received a datagram from port 9; endpoint B has a grant of port 5353 and

@@ -3,9 +3,9 @@
 // thread"): which keys act while the store works, how much room of the
 // queue an act needs before it starts, and which result the window takes.
 // The window keeps a Session and asks it before each act and each result.
-module note_session
+#module note_session
 
-import "internal:notes/store_work"
+#import "internal:notes/store_work"
 
 // What the left pane shows, and what the keys do.
 Mode :: enum u8 {

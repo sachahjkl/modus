@@ -1,14 +1,14 @@
-module debugger_window
+#module debugger_window
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/module"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:interface"
-import "modus:sentence"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:interface"
+#import "modus:sentence"
+#import "modus:system"
 
 // The side of the job: each call of the service runs here, on the worker
 // thread of interface.Background_Work, never on the thread of the window

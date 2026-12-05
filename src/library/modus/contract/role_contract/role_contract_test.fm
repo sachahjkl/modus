@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module role_contract
+#module role_contract
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/module"
-import "modus:contract/module_file_writer"
-import op "modus:contract/operation"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/module"
+#import "modus:contract/module_file_writer"
+op :: #import "modus:contract/operation"
 
 @(private = "file")
 test_value_field := [1]module_file_writer.Field_Description{

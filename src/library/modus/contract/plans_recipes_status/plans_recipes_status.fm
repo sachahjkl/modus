@@ -4,9 +4,9 @@
 // This package is a leaf contract package with no dependency on module, so
 // module/contract_enums.odin can import it and map each member to its name for
 // Status fields (value_kinds.Contract_Enum).
-module plans_recipes_status
+#module plans_recipes_status
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Where a generation stands against the current generation of its principal.
 // A rollback leaves the later generations: the next apply writes the

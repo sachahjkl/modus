@@ -2,7 +2,7 @@
 // tokens, the text size tokens, the surfaces, the colors of the concepts and
 // the colors of the desktop. The boot display, the compositor and the other
 // modules read this one table.
-module graphics
+#module graphics
 
 // The spacing tokens, in logical pixels (docs/DESIGN.md, "6. Spacing"). A
 // space between two elements of the desktop is a token or a sum of tokens,

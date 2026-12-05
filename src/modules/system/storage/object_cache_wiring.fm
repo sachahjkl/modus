@@ -1,22 +1,22 @@
 // Read-only boot-image tree serving, split object cache, durable pin exports,
 // and principal-lock/reclaim eviction for the storage service
 // (src/md/features/objects_by_hash.md).
-module storage_service
+#module storage_service
 
-import "base:intrinsics"
-import object_cache "internal:storage/object_cache"
-import "internal:storage/service_state"
-import "modus:contract/blake3"
-import info "modus:contract/boot_info"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/font_outlines"
-import "modus:contract/image_tree"
-import "modus:contract/isolated"
-import op "modus:contract/operation"
-import "modus:contract/storage_object"
-import format "modus:contract/store"
-import "modus:system"
+#import "base:intrinsics"
+object_cache :: #import "internal:storage/object_cache"
+#import "internal:storage/service_state"
+#import "modus:contract/blake3"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/font_outlines"
+#import "modus:contract/image_tree"
+#import "modus:contract/isolated"
+op :: #import "modus:contract/operation"
+#import "modus:contract/storage_object"
+format :: #import "modus:contract/store"
+#import "modus:system"
 
 // Format property: kernel handle table places reserved for non-cache handles
 // (context handles, wait set, DMA region, disk tables, and transient creation

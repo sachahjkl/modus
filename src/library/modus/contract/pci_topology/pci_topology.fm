@@ -1,9 +1,9 @@
 // Pure freestanding PCIe-to-PCI bridge enumeration, multi-root-bus ACPI MCFG
 // segment tracking, and AMD-Vi IOMMU Interrupt Remapping & multi-device IVMD
 // reserved memory contracts (src/md/features/device_services.md).
-module pci_topology
+#module pci_topology
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 MAX_ROOT_BUSES :: 8
 MAX_BRIDGES :: 32

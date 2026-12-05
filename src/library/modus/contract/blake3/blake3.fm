@@ -15,11 +15,11 @@
 // glyph caches and the debug objects.
 //
 // Example: `blake3.hash(file)` is the name of a module in the boot image.
-module blake3
+#module blake3
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 HASH_SIZE :: 32 // The bytes of a hash.
 BLOCK_SIZE :: 64 // The bytes of one block of the compression.
@@ -240,7 +240,7 @@ subtree_value :: proc "contextless" (input: []u8, chunk_counter: u64, side_by_si
 	if len(input) <= CHUNK_SIZE {
 		return chunk_value(input, chunk_counter, {})
 	}
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		if side_by_side && len(input) == 4 * CHUNK_SIZE {
 			return subtree_value_of_four_chunks_sse2(input, chunk_counter)
 		}

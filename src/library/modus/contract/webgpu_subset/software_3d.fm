@@ -20,13 +20,13 @@
 // All backing buffers, textures, pipeline shader bindings, and indexed vertex
 // lookups are validated before any pixel or buffer byte is modified.
 // This file allocates no memory and calls no kernel operation.
-module webgpu_subset
+#module webgpu_subset
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
-import "base:intrinsics"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // Maximum representable 24-bit depth value (represents NDC z = 1.0).
 DEPTH24_MAX :: u32(0x00FF_FFFF)
@@ -737,7 +737,7 @@ Rasterizer_Form :: enum u8 {
 // SSE2 is in every x86-64 processor (docs/SIMD.md, "2. One form: SSE2"), so
 // the form is chosen at compile time, with no test of the processor.
 @(private)
-RASTERIZER_FORM_OF_TARGET :: Rasterizer_Form.Vector when build_target.ARCH == .amd64 else Rasterizer_Form.Scalar
+RASTERIZER_FORM_OF_TARGET :: Rasterizer_Form.Vector #if build_target.ARCH == .amd64 else Rasterizer_Form.Scalar
 
 // Where the fragments of one draw go.
 @(private = "file")

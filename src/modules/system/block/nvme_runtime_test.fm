@@ -3,15 +3,15 @@
 //           --collection driver=build/formula/modus/library/driver \
 //           --collection internal=build/formula/modus/library/internal \
 //           --define TARGET_OS=Freestanding run src/modules/system/block run_nvme_runtime_tests
-module block_service
+#module block_service
 
-import "driver:driver_harness"
-import "driver:pci"
-import "modus:contract/block"
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/nvme"
-import "modus:system"
+#import "driver:driver_harness"
+#import "driver:pci"
+#import "modus:contract/block"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/nvme"
+#import "modus:system"
 
 @(private = "file")
 test_nvme_queue_mem: [pci.QUEUE_PAGES * system.PAGE_SIZE]u8

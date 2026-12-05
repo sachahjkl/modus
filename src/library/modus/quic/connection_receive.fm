@@ -1,4 +1,4 @@
-module quic
+#module quic
 
 // The receive path of a connection: each datagram of the peer, each packet in
 // it, and each frame in each packet, read as hostile input.
@@ -17,7 +17,7 @@ module quic
 // Each field is read with its length checked first (`Frame_Reader`): no read
 // goes past the end of a packet.
 
-import "modus:contract/errors"
+#import "modus:contract/errors"
 
 // connection_datagram_receive takes one datagram from the peer, and processes
 // each packet in it.

@@ -1,6 +1,6 @@
-module interface_font
+#module interface_font
 
-import "modus:contract/value_kinds"
+#import "modus:contract/value_kinds"
 
 // The log facts of interface_font (src/md/features/log_facts.md): each fact
 // template is the line that the process wrote before it was a fact, so a

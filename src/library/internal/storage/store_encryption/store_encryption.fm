@@ -18,14 +18,14 @@
 //
 // No allocator and no kernel operation: the storage service and the host
 // tests call the same procedures.
-module store_encryption
+#module store_encryption
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/store"
-import "modus:cryptography_primitives"
-import "driver:principals"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/store"
+#import "modus:cryptography_primitives"
+#import "driver:principals"
 
 KEY_SIZE :: 32 // Format property: a key of BLAKE3 and of XChaCha20.
 SALT_SIZE :: 32 // Format property: 256 random bits, so two stores never draw one salt.

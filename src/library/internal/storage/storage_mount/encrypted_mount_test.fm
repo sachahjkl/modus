@@ -1,10 +1,10 @@
 #+build !freestanding
-module storage_mount
+#module storage_mount
 
-import "formula:testing"
-import format "modus:contract/store"
-import block_tree "internal:storage/storage_object"
-import "internal:storage/store_encryption"
+#import "std:testing"
+format :: #import "modus:contract/store"
+block_tree :: #import "internal:storage/storage_object"
+#import "internal:storage/store_encryption"
 
 @(private = "file")
 enc_mount_keys :: proc() -> store_encryption.Store_Keys {

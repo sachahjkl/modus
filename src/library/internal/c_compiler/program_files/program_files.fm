@@ -17,7 +17,7 @@
 // new lines. The package reads both at the border of the export, and
 // writes a file list for a host program. It allocates nothing and calls no
 // kernel operation.
-module program_files
+#module program_files
 
 // The bounds of a file list: the headers of a real program, as the
 // sources of SQLite or of a compiler hold them. A name is a name of the

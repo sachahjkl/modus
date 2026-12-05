@@ -1,8 +1,8 @@
-module module
+#module module
 
-import "base:intrinsics"
-import "modus:contract/format_header"
-import "modus:contract/value_kinds"
+#import "base:intrinsics"
+#import "modus:contract/format_header"
+#import "modus:contract/value_kinds"
 
 // What is not valid in a module file: the result of `header`, `validate` and
 // `rebase`, and `Load_Error.file_error` at the stage `Read`. A loader maps no

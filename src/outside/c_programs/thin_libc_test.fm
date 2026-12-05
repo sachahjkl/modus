@@ -2,16 +2,16 @@
 // The host tests of the thin libc of the C programs: its output and its
 // reading of numbers against the C library of the host, its heap under
 // random work, its sort, its jumps, its memory streams and its math.
-module c_programs
+#module c_programs
 
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:sort"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/errors"
-import module "modus:contract/module"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:sort"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
 
 DOUBLE_FORMATS :: [25]string{
 	"%.14g", "%.17g", "%g", "%e", "%.3e", "%f", "%.0f", "%.20f", "%10.3f",

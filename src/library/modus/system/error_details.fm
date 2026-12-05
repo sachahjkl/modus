@@ -1,9 +1,9 @@
-module system
+#module system
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/ring"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
 
 // The table of error details (docs/MODULE_CONTRACT.md, section 8, "The table
 // of error details"): an optional Append table of error records that the

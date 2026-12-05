@@ -1,16 +1,16 @@
-module root
+#module root
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/entropy_service"
-import "modus:contract/errors"
-import "modus:contract/fresh_bytes"
-import "modus:contract/ring"
-import "internal:root/entropy_read_deadline"
-import "driver:pci"
-import "modus:random"
-import "modus:system"
-import "modus:contract/value_kinds"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/entropy_service"
+#import "modus:contract/errors"
+#import "modus:contract/fresh_bytes"
+#import "modus:contract/ring"
+#import "internal:root/entropy_read_deadline"
+#import "driver:pci"
+#import "modus:random"
+#import "modus:system"
+#import "modus:contract/value_kinds"
 
 // The entropy service (src/md/features/entropy_device.md): the device
 // service of the entropy device, with this service as its one client. This

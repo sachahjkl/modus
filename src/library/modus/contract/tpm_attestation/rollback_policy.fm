@@ -7,7 +7,7 @@
 // 2. TPM2_PolicyAuthorize verification under a pinned publisher key digest,
 //    computing the authorized policy digest independently of PCR 7 while
 //    refusing any key number or policy version below the current floor.
-module tpm_attestation
+#module tpm_attestation
 
 // Bounds for publisher key numbers and policy security versions (64-bit NV
 // bit-field floor indices in the TPM).

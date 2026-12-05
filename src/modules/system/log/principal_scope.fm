@@ -1,12 +1,12 @@
-module log
+#module log
 
-import "base:intrinsics"
-import "internal:log/scope_rules"
-import module "modus:contract/module"
-import "modus:contract/log_scope"
-import op "modus:contract/operation"
-import "driver:principals"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:log/scope_rules"
+module :: #import "modus:contract/module"
+#import "modus:contract/log_scope"
+op :: #import "modus:contract/operation"
+#import "driver:principals"
+#import "modus:system"
 
 // The principal of each record of the whole log, and its number in the
 // scope of that principal (src/md/features/log_reader_scope.md, "The scope

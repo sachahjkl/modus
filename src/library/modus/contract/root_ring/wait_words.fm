@@ -1,6 +1,6 @@
-module root_ring
+#module root_ring
 
-import op "modus:contract/operation"
+op :: #import "modus:contract/operation"
 
 // The words of the one wait of the loop of the root service
 // (src/md/features/module_outputs.md, "The words of the wait of the root

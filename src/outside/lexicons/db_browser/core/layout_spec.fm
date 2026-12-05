@@ -1,8 +1,8 @@
 // Responsive split-pane layout solver and pointer hit-testing for db_browser
 // built on modus:layout (src/md/features/db_browser.md).
-module db_browser_core
+#module db_browser_core
 
-import box_layout "modus:layout"
+box_layout :: #import "modus:layout"
 
 // Plan values: default, minimum, and maximum logical window dimensions.
 // Largest dimensions match db_browser's MODULE_BUDGET window surface size.

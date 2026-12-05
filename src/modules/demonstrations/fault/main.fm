@@ -4,10 +4,10 @@
 // The write is three calls deep: the stop report has a stack trace from the
 // frame pointers, with the instruction in three and the return addresses in
 // two, one and entry (process `errors`).
-module fault
+#module fault
 
-import "modus:system"
-import "base:intrinsics"
+#import "modus:system"
+#import "base:intrinsics"
 
 depth: u64 // Each function writes it after its call: no call is the last instruction of a function.
 

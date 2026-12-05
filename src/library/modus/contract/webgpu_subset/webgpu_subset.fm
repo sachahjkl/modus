@@ -6,10 +6,10 @@
 // Shaders arrive exclusively as precompiled SPIR-V words; this system holds no
 // runtime WGSL compiler. All wire integers are little-endian. This package
 // allocates no memory and calls no kernel operation.
-module webgpu_subset
+#module webgpu_subset
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // Fixed size of one encoded GPU command record, in bytes.
 COMMAND_RECORD_SIZE :: 48

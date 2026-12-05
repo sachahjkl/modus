@@ -1,6 +1,6 @@
-module iommu
+#module iommu
 
-import "modus:contract/bridge_requester"
+#import "modus:contract/bridge_requester"
 
 // The formats of the IOMMU of AMD (AMD-Vi) that the kernel reads and
 // writes: the ACPI table IVRS, the registers of a unit, the entry of the

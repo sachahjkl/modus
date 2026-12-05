@@ -1,13 +1,13 @@
-module grants_window
+#module grants_window
 
 // Pure box-tree layout for the desktop Grants window
 // (src/md/features/grants_window.md and src/md/features/box_layout.md).
 // No kernel calls: host tests verify bounds, dark and light element tokens,
 // and zero overlap.
 
-import "modus:graphics"
-import "modus:interface"
-import box_layout "modus:layout"
+#import "modus:graphics"
+#import "modus:interface"
+box_layout :: #import "modus:layout"
 
 // Initial, minimum, and maximum window dimensions in logical pixels.
 WIDTH :: 680

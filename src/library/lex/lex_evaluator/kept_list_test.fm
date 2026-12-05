@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module lex_evaluator
+#module lex_evaluator
 
-import "formula:collections"
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
-import "modus:contract/errors"
-import "lex:lex_parser"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "modus:contract/errors"
+#import "lex:lex_parser"
 
 @(private = "file")
 kl_arena: memory.Arena

@@ -1,7 +1,7 @@
 #+build amd64
-module hash_table
+#module hash_table
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The SSE2 forms of the group matches of group_match.odin: one load of the
 // 16 control bytes, one compare of 16 lanes, and the bit 7 of each lane

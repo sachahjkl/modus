@@ -5,9 +5,9 @@
 // each frame reads the places in logarithmic time: no frame does work in
 // proportion to the conversation. The package makes no call of the system,
 // so a host test drives each rule.
-module conversation_view
+#module conversation_view
 
-import assistant_contract "modus:contract/assistant"
+assistant_contract :: #import "modus:contract/assistant"
 
 // The entries that the view places: each entry of the conversation.
 ENTRY_CAPACITY :: assistant_contract.CONVERSATION_ENTRY_CAPACITY

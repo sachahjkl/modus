@@ -27,16 +27,16 @@
 //
 // See [kernel operation](term:kernel-operation) and
 // (docs/ARCHITECTURE.md, "U9. Base library").
-module system
+#module system
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "base:intrinsics"
 
 // The names of the contract that a process uses most, so that it writes
 // `system.Handle` and imports no contract package for them.
@@ -51,7 +51,7 @@ WAIT_FOREVER :: op.WAIT_FOREVER
 
 // The procedures in assembly of `runtime`: the instructions that Odin does
 // not give.
-foreign _ {
+#foreign _ {
 	// system_enter is the `syscall` instruction: the kernel executes the
 	// commands of the kernel ring, then waits until `wait` when it is not 0,
 	// and gives the time. Call `enter`, which counts it.
@@ -400,7 +400,7 @@ stop_by_fault :: proc "contextless" () -> ! {
 
 // context_record gives the context of this process: it is at a fixed address.
 context_record :: #force_inline proc "contextless" () -> ^Context {
-	when build_target.OS == .Freestanding || build_target.OS == .Modus {
+	#if build_target.OS == .Freestanding || build_target.OS == .Modus {
 		return (^Context)(uintptr(op.CONTEXT_ADDRESS))
 	} else {
 		// A host test has no process: its context is empty, so a log

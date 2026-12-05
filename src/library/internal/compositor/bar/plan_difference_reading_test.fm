@@ -1,13 +1,13 @@
 #+build !freestanding
-module bar
+#module bar
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:strings"
-import "formula:sync"
-import "formula:testing"
-import "formula:threads"
-import op "modus:contract/operation"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+#import "std:threads"
+op :: #import "modus:contract/operation"
 
 @(private = "file")
 PDR_ARENA_BYTES :: 32 * 1024 * 1024

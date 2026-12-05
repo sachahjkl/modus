@@ -1,8 +1,8 @@
-module root
+#module root
 
-import "modus:contract/call_outcome"
-import "modus:contract/date"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/date"
+#import "modus:system"
 
 // The date (src/library/modus/contract/date): this service creates the date page, gives it
 // with Write and the two ports of the real-time clock to the process

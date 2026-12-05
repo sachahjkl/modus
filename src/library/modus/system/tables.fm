@@ -1,6 +1,6 @@
-module system
+#module system
 
-import module "modus:contract/module"
+module :: #import "modus:contract/module"
 
 // Tables and bytes as parameters of an export, in Odin
 // (docs/MODULE_CONTRACT.md, "Tables and bytes as parameters").

@@ -1,12 +1,12 @@
 #+build !freestanding
-module grant_expiry
+#module grant_expiry
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:contract/grant_policy"
+#import "std:testing"
+#import "modus:contract/grant_policy"
 
 @(test)
 grant_expiry_refusals_leave_table_unchanged :: proc(t: ^testing.T) {

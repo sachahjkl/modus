@@ -13,12 +13,12 @@
 //   names an Audit space eligible for hash-chain verification.
 //
 // No state, no allocator, no kernel calls.
-module console_stream
+#module console_stream
 
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/wide_grants"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/wide_grants"
 
 // Module and stream names referenced by short-form expansions.
 COLLECTOR_MODULE_NAME :: "collector"

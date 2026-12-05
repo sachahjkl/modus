@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module plans_recipes
+#module plans_recipes
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
+#import "std:testing"
 
 // The list gives the names in byte order, page after page, and a remove
 // takes a name out of it. A page of rows whose names do not fit the bytes

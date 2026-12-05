@@ -11,11 +11,11 @@
 // flushes the staged batch and runs that store solo so grouping never causes a
 // spurious capacity refusal. This package is freestanding and allocates no
 // memory.
-module group_commit
+#module group_commit
 
-import "base:intrinsics"
-import format "modus:contract/store"
-import "internal:storage/store_encryption"
+#import "base:intrinsics"
+format :: #import "modus:contract/store"
+#import "internal:storage/store_encryption"
 
 Block :: [format.BLOCK_SIZE]u8
 

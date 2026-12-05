@@ -9,14 +9,14 @@
 //
 // This is a contract package: it imports base and contract packages only,
 // calls no kernel operation, and allocates no memory.
-module storage_object_contract
+#module storage_object_contract
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/store"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/store"
 
 // The records cross a call region between a client and the storage
 // service of one boot image: they carry no format header, as the contract

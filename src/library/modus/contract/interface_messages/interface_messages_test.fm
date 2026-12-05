@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module interface_messages
+#module interface_messages
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
 
 // Helper to reseal a mutated interface language pack's BLAKE3 trailer so tests exercise
 // structural and semantic validation past the digest check.

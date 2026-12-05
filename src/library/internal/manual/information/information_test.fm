@@ -1,16 +1,16 @@
 #+build !freestanding
-module information
+#module information
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:random"
-import "formula:testing"
-import "modus:contract/blake3"
-import info "modus:contract/boot_info"
-import mod "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:system"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:random"
+#import "std:testing"
+#import "modus:contract/blake3"
+info :: #import "modus:contract/boot_info"
+mod :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // A module file that the test writes: two segments, a record, three
 // exports (an entry, one with a Record of a handle, one with a Table

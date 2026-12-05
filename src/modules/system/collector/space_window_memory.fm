@@ -4,12 +4,12 @@
 // object whose window of a slot is committed when a space opens and
 // decommitted when it closes; the table of the places and the buffer of
 // the index, each in an arena that grows by commits and never moves.
-module collector_service
+#module collector_service
 
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modus:contract/wide_grants"
-import "modus:system"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modus:contract/wide_grants"
+#import "modus:system"
 
 Space_Memory :: struct {
 	windows_memory:   system.Handle,

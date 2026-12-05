@@ -2,9 +2,9 @@
 //
 // The font is Spleen 8x16 2.1.0, Copyright (c) 2018-2024, Frederic Cambus.
 // Its license is BSD 2-Clause: see src/library/modus/graphics/FONT_LICENSE.
-module graphics
+#module graphics
 
-import "modus:contract/font_characters"
+#import "modus:contract/font_characters"
 
 // One glyph is one byte per line, from the top. Bit 7 is the left pixel.
 // The glyphs are in the order of font_characters.character_index: the comment

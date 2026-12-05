@@ -1,8 +1,8 @@
 // Responsive split-pane layout solver and hit-testing for store_explorer
 // built on modus:layout (src/md/features/store_explorer.md).
-module store_explorer_core
+#module store_explorer_core
 
-import box_layout "modus:layout"
+box_layout :: #import "modus:layout"
 
 // Plan values: default, minimum, and maximum logical window dimensions.
 DEFAULT_WIDTH :: 1080

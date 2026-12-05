@@ -1,4 +1,4 @@
-module stops_failed
+#module stops_failed
 
 // The log fact of stops_failed (src/md/features/log_facts.md). The fact
 // template is the sentence that the line wrote before it was a fact, so

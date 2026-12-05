@@ -14,10 +14,10 @@
 // memory is (a global, a part of a record, pages of an arena). It calls no
 // allocator and no operation of the kernel. A table of all zero is empty
 // and valid, as the pages of a new memory object are.
-module hash_table
+#module hash_table
 
-import "base:intrinsics"
-import "modus:fast_hash"
+#import "base:intrinsics"
+#import "modus:fast_hash"
 
 // The slots of one group: the control bytes that one compare of 16 lanes
 // reads.
@@ -240,10 +240,10 @@ Insert_Outcome :: enum u8 {
 // hash_of_key gives the hash of the bytes of a key with a prepared seed: a
 // key of one word takes one folded multiply, any other key rapidhash.
 hash_of_key :: #force_inline proc "contextless" (key: ^$Key, prepared_seed: u64) -> u64 {
-	when intrinsics.type_is_struct(Key) {
+	#if intrinsics.type_is_struct(Key) {
 		#assert(!intrinsics.type_struct_has_implicit_padding(Key), "a key with padding has bytes that its value does not fix")
 	}
-	when size_of(Key) == 8 {
+	#if size_of(Key) == 8 {
 		return fast_hash.mix_word_with_prepared_seed(u64(intrinsics.unaligned_load((^u64le)(key))), prepared_seed)
 	} else {
 		return fast_hash.hash_bytes_with_prepared_seed(([^]u8)(key)[:size_of(Key)], prepared_seed)

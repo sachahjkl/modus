@@ -10,7 +10,7 @@
 //
 // This package holds no global state and imports nothing, so every rule runs
 // under host tests and in the freestanding x86-64 and wasm64p32 kernels.
-module memory_pressure
+#module memory_pressure
 
 // Container memory pressure state matching `operation.Memory_Pressure_Level`.
 Level :: enum u32 {

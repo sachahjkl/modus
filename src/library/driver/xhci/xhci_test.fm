@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module xhci
+#module xhci
 
-import _ft "formula:testing"
-import _rt "base:runtime"
+_ft :: #import "std:testing"
+_rt :: #import "base:runtime"
 
-import "formula:memory"
-import "formula:testing"
-import "driver:driver_harness"
-import "modus:contract/usb"
+#import "std:memory"
+#import "std:testing"
+#import "driver:driver_harness"
+#import "modus:contract/usb"
 
 // Synthetic xHCI 1.2 hardware emulator backing Register_IO + DMA memory for
 // deterministic host unit tests and adversarial fault-injection replay.

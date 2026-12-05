@@ -12,13 +12,13 @@
 // that stops it on a page fault. A line "script_fonts_writer: WRONG: ..."
 // says that no set was mapped, or that the write passed: a fault of the
 // storage service, the root service, or the kernel.
-module script_fonts_writer
+#module script_fonts_writer
 
-import "base:intrinsics"
-import "modus:contract/font_outlines"
-import "modus:contract/value_kinds"
-import "modus:storage"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/font_outlines"
+#import "modus:contract/value_kinds"
+#import "modus:storage"
+#import "modus:system"
 
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {

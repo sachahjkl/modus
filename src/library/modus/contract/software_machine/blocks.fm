@@ -1,4 +1,4 @@
-module software_machine
+#module software_machine
 
 // The decoded blocks of the software processor and their coherence
 // (src/md/features/browser_machine.md, "How the software processor works").
@@ -11,7 +11,7 @@ module software_machine
 // the block. The one executor runs both paths, so a block changes no
 // result: only the count of the translations and of the prefix loops.
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The blocks of one processor. A power of two: the slot of a block is bits
 // of the hash of its key. 4096 blocks hold the hot loops of compositor,

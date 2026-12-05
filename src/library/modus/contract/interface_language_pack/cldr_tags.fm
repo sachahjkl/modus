@@ -1,8 +1,8 @@
 // Strict BCP 47 syntax parser, pinned CLDR validity tables, and canonical
 // alias mapping (src/md/features/interface_language.md).
-module interface_language_pack
+#module interface_language_pack
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Format property: canonical BCP 47 tags handled by modus stay within 64 ASCII bytes.
 CLDR_TAG_TEXT_LIMIT :: 64

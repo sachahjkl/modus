@@ -3,19 +3,19 @@
 // The published test vectors of each primitive that the system took from
 // Odin's core:crypto (docs/CRYPTOGRAPHY.md), on the host. The same code runs
 // in the module `cryptography` on the machine (modustool test crypto).
-module vectors
+#module vectors
 
-import "formula:encoding"
-import "formula:memory"
-import "formula:testing"
-import "modus:cryptography/aes"
-import "modus:cryptography/chacha20poly1305"
-import "modus:cryptography/ed25519"
-import "modus:cryptography/hkdf"
-import "modus:cryptography/hmac"
-import "modus:cryptography/poly1305"
-import "modus:cryptography/sha2"
-import "modus:cryptography/x25519"
+encoding :: #import "std:encoding/base"
+#import "std:memory"
+#import "std:testing"
+#import "modus:cryptography/aes"
+#import "modus:cryptography/chacha20poly1305"
+#import "modus:cryptography/ed25519"
+#import "modus:cryptography/hkdf"
+#import "modus:cryptography/hmac"
+#import "modus:cryptography/poly1305"
+#import "modus:cryptography/sha2"
+#import "modus:cryptography/x25519"
 
 @(private = "file")
 bytes_of :: proc(arena: ^memory.Arena, text: string) -> []byte {

@@ -1,8 +1,8 @@
-module palette
+#module palette
 
-import "modus:contract/palette_table"
-import "modus:graphics"
-import "modus:interface"
+#import "modus:contract/palette_table"
+#import "modus:graphics"
+#import "modus:interface"
 
 // The setting row
 // (src/md/features/palette.md, "The form of an entry, from its descriptions"):

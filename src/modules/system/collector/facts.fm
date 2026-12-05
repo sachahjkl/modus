@@ -1,4 +1,4 @@
-module collector_service
+#module collector_service
 
 
 // Log facts emitted by the freestanding collector service. Field names avoid

@@ -1,8 +1,8 @@
 // Altered source: Odin dev-2026-11a, core/crypto/_aes/ct64/helpers.odin; only its package name and its imports changed (src/library/modus/cryptography/origin.manifest, docs/CRYPTOGRAPHY.md).
-module modus_aes_ct64
+#module modus_aes_ct64
 
-import "modus:cryptography/_aes"
-import endian "modus:cryptography/compatibility_endian"
+#import "modus:cryptography/_aes"
+endian :: #import "modus:cryptography/compatibility_endian"
 
 @(require_results)
 load_interleaved :: proc "contextless" (src: []byte) -> (u64, u64) #no_bounds_check {

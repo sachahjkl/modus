@@ -1,15 +1,15 @@
 #+build !freestanding
-module store_explorer_core
+#module store_explorer_core
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/declaration_eval"
-import "modus:contract/lexicon_pins"
-import box_layout "modus:layout"
-import "lex:lex_evaluator"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/lexicon_pins"
+box_layout :: #import "modus:layout"
+#import "lex:lex_evaluator"
 
 @(private = "file")
 ascii_lower :: proc(arena: ^memory.Arena, text: string) -> string {

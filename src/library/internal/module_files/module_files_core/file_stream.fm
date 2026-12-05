@@ -7,12 +7,12 @@
 // under the nickname and runs, and no pending block of the storage service
 // stays held. The module module_files gives the calls of its client of
 // the storage service, and a host test gives a store in memory.
-module module_files_core
+#module module_files_core
 
-import "modus:contract/blake3"
-import "modus:contract/errors"
-import "modus:contract/storage_status"
-import "modus:disk_process"
+#import "modus:contract/blake3"
+#import "modus:contract/errors"
+#import "modus:contract/storage_status"
+#import "modus:disk_process"
 
 // The bytes of one write_range: the call region of a connection has 64 KiB,
 // and holds the arguments too.

@@ -3,18 +3,18 @@
 // Owns storage.Client, open subtree storage.Place stack, off-thread filtering,
 // chunked BLAKE3 hashing, copy-on-write version preview/compare/restore, and
 // Root_Command.Start_Edit launches over GRANT_ROOT.
-module files
+#module files
 
-import "base:intrinsics"
-import core "internal:files/files_core"
-import "modus:ast_codebase"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:contract/storage_status"
-import "modus:storage"
-import "modus:system"
+#import "base:intrinsics"
+core :: #import "internal:files/files_core"
+#import "modus:ast_codebase"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:contract/storage_status"
+#import "modus:storage"
+#import "modus:system"
 
 // Plan value: 128 KiB worker stack for storage RPCs, root-ring waits, codebase syntax tree cycle validation, and BLAKE3 streaming.
 WORKER_THREAD_STACK_PAGES :: u64(32)

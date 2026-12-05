@@ -1,4 +1,4 @@
-module powerbox_service
+#module powerbox_service
 
 // Log facts emitted by the delegated powerbox service. Field names avoid the
 // reserved log table header names (number, time, process, level).

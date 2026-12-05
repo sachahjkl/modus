@@ -2,7 +2,7 @@
 // places (src/md/features/box_layout.md). The tree is a value of a fixed
 // size that the caller puts where its memory is: no procedure of the package
 // calls an allocator, and a tree of all zero is a tree that no frame began.
-module layout
+#module layout
 
 // The two axes of a layout. A box has one size on each.
 Axis :: enum u8 {

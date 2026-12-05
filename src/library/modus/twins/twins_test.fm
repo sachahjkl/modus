@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module twins
+#module twins
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The word of VALUE_MODE crosses the border of the context. Each word that
 // names no mode is refused first: one past the last mode, a word past 32

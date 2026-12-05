@@ -1,4 +1,4 @@
-module quic
+#module quic
 
 // The frames of QUIC version 1 (RFC 9000, section 19), and the error codes
 // of a connection (RFC 9000, section 20.1). The reading of each frame is in

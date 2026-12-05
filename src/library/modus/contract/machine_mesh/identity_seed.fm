@@ -7,10 +7,10 @@
 // monotonic revocation updates for offline root signing.
 //
 // This contract file imports no support or host package and allocates no memory.
-module machine_mesh
+#module machine_mesh
 
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
 
 // Format property: domain separation context string for deriving a machine's
 // Ed25519 identity seed from its TPM-sealed machine key

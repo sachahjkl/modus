@@ -1,4 +1,4 @@
-module interface
+#module interface
 
 // The drawing of a Path record (src/md/api/draw_table.md, "The kinds"). The
 // coverage of each pixel is its exact area, in integers: each line segment
@@ -23,9 +23,9 @@ module interface
 // (1 KiB), all on the stack of the caller: no allocator, and the same
 // memory whatever the size of the cut.
 
-import "modus:contract/draw_record"
-import "modus:contract/scale_factor"
-import "modus:graphics"
+#import "modus:contract/draw_record"
+#import "modus:contract/scale_factor"
+#import "modus:graphics"
 
 // The rows and the columns of one band of the accumulation. Each segment of
 // the path is walked once for each band: more rows walk fewer times and

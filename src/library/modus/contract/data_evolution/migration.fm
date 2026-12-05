@@ -23,11 +23,11 @@
 //
 // Execution is fail-closed: any refused record leaves destination buffers
 // completely untouched.
-module data_evolution
+#module data_evolution
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
 
 // Fixed capacities for plans and stated-loss reports.
 MAX_RENAMES_PER_PLAN :: MAX_FIELDS_PER_TYPE

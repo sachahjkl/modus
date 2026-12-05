@@ -28,12 +28,12 @@
 //     Packed file payload bytes for entries 0 ..< entry_count in entry order.
 //     Any remaining bytes in a fixed-size block device past total_image_bytes
 //     must be zero.
-module guest_builder
+#module guest_builder
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/tree_hash"
 
 // The magic and the version of a guest builder disk are the row
 // Guest_Builder_Disk of format_header.

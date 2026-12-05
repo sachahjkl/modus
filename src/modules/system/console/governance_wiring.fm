@@ -1,13 +1,13 @@
 // Live console pre-call / wide-grant confirmation policy, CLDR en/fr
 // localized prompt labels, and role contract listing integrated into console.
-module console
+#module console
 
-import "modus:contract/console_prompt"
-import "modus:contract/locale_cldr"
-import "modus:contract/blake3"
-import "modus:system"
-import "modus:contract/role_contract"
-import "modus:contract/tree_hash"
+#import "modus:contract/console_prompt"
+#import "modus:contract/locale_cldr"
+#import "modus:contract/blake3"
+#import "modus:system"
+#import "modus:contract/role_contract"
+#import "modus:contract/tree_hash"
 
 console_active_locale: locale_cldr.Locale_Id = .En_US
 

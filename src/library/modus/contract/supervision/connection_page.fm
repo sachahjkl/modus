@@ -1,11 +1,11 @@
 // Connection page: fixed-layout shared page written by the root service and
 // mapped read-only by the client and the role holder so a connection survives
 // holder restarts without a new grant (src/md/features/supervision.md).
-module supervision
+#module supervision
 
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modus:contract/role_contract"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modus:contract/role_contract"
 
 // Fixed-layout shared memory record placed at offset 0 of a connection page.
 // The root service is the sole writer; clients and holders map it read-only

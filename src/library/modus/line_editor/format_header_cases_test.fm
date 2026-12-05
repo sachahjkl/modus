@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module line_editor
+#module line_editor
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/format_header"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/format_header"
 
 // Each case of the format header goes through the border of the format:
 // the version 0, one before, one after, the largest u32, another magic and

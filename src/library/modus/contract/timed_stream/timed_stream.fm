@@ -28,11 +28,11 @@
 // This package allocates no memory and calls no kernel operation.
 //
 // See [timed stream](term:timed-stream) and [sound service](term:sound-service).
-module timed_stream
+#module timed_stream
 
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/ring"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
 
 // The role of the stream ring in the context of the sound service.
 SERVICE_RING :: 0

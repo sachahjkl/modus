@@ -54,10 +54,10 @@
 // the parameter `address`: a `uintptr` in the register 5 (`rdi`).
 //
 // See [debug object](term:debug-object) and [debug image](term:debug-image).
-module debug_object
+#module debug_object
 
-import "base:intrinsics"
-import "modus:contract/format_header"
+#import "base:intrinsics"
+#import "modus:contract/format_header"
 
 // The magic and the version are the row Debug_Object of format_header: the
 // bytes "DEBUGOBJ", then the version. A reader refuses another.

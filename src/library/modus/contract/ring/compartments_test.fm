@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module ring
+#module ring
 
-import _rt "base:runtime"
-import mem "formula:memory"
-import "formula:testing"
+_rt :: #import "base:runtime"
+mem :: #import "std:memory"
+#import "std:testing"
 
 // A byte that no compartment of these cases holds, to see each byte that an
 // operation wrote where it must not.

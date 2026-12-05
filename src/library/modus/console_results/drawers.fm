@@ -1,13 +1,13 @@
-module console_results
+#module console_results
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
-import "modus:sentence"
-import "modus:text_rendering"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
+#import "modus:sentence"
+#import "modus:text_rendering"
 
 // What a part of a drawn result is. The caller of a drawer chooses the
 // color of each part: a value has the color of its value kind

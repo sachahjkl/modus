@@ -1,10 +1,10 @@
 // Pure freestanding assistive suite: screen reader announcement generator,
 // keyboard focus traversal, viewport magnifier transform, and 8-dot Unicode
 // refreshable Braille display encoder (src/md/features/accessibility.md).
-module screen_reader
+#module screen_reader
 
-import "modus:contract/accessibility"
-import "modus:contract/enum_word"
+#import "modus:contract/accessibility"
+#import "modus:contract/enum_word"
 
 MAX_ANNOUNCEMENT_BYTES :: 256
 MAX_BRAILLE_CELLS :: 80 // Standard 40- or 80-cell refreshable Braille display

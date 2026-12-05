@@ -30,14 +30,14 @@
 // - "workers: the lock lost no addition";
 // - "workers: ok, 4 threads computed T tiles: A B C D" after the first
 //   picture.
-module workers
+#module workers
 
-import "modus:contract/call_outcome"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
-import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
+#import "base:intrinsics"
 
 // The tool counts the module, the nine threads and the window at the largest
 // scale (measured peak at ready 1142 pages for a floor of 2775 pages); glyph

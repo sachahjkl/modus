@@ -3,10 +3,10 @@
 // process writes it in a log fact, which a reader of another process
 // renders, so it is a contract: each reader compiles its names in
 // (value_kinds.Contract_Enum).
-module storage_status
+#module storage_status
 
-import "modus:contract/call_outcome"
-import block "modus:contract/block"
+#import "modus:contract/call_outcome"
+block :: #import "modus:contract/block"
 
 // The result of a call of a client of the storage service. The values
 // cross the log in a fact: each value is explicit.

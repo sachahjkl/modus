@@ -56,18 +56,18 @@
 // ```
 //
 // See [terminal](term:terminal) and [terminal ring](term:terminal-ring).
-module terminal_records
+#module terminal_records
 
-import "modus:contract/code_runs"
-import "modus:contract/enum_word"
-import "modus:contract/cut_mark"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/reference_screen"
-import "modus:contract/ring"
-import "modus:contract/scale_factor"
-import "modus:contract/text_encoding"
-import "modus:system"
+#import "modus:contract/code_runs"
+#import "modus:contract/enum_word"
+#import "modus:contract/cut_mark"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/reference_screen"
+#import "modus:contract/ring"
+#import "modus:contract/scale_factor"
+#import "modus:contract/text_encoding"
+#import "modus:system"
 
 // The roles of the context of a process that has a terminal, and of the
 // terminal itself: slots of the one table of the context slots

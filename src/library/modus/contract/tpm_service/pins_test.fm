@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module tpm_service
+#module tpm_service
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/tpm_attestation"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/tpm_attestation"
 
 // The principal identifier of the pins of these tests.
 TEST_IDENTIFIER :: tpm_attestation.Identifier{0 = 0xA1, 31 = 0x5C}

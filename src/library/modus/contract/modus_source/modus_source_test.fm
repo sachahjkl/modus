@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module modus_source
+#module modus_source
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/tree_hash"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/tree_hash"
 
 @(private = "file")
 test_hash :: proc(label: string) -> blake3.Hash {

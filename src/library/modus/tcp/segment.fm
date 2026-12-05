@@ -6,9 +6,9 @@
 // with no IPv4 header. Numbers are in the order of the machine; a segment
 // holds them in network order (the first byte is the high byte). An IPv4
 // address is a u32: 10.0.2.15 is 0x0A00020F.
-module tcp
+#module tcp
 
-import "modus:contract/byte_order"
+#import "modus:contract/byte_order"
 
 PROTOCOL :: 6 // The protocol number of TCP in the IPv4 header.
 HEADER :: 20 // The header with no option.

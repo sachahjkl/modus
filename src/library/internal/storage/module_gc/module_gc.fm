@@ -15,14 +15,14 @@
 //   corrupt root, corrupt or missing tree, cycle, depth exceeded, device
 //   error, or capacity limit), aborts immediately with sweep_count == 0 and
 //   deletes nothing.
-module module_gc
+#module module_gc
 
-import "modus:contract/blake3"
-import "modus:contract/format_header"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import format "modus:contract/store"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+format :: #import "modus:contract/store"
+#import "modus:contract/tree_hash"
 
 // Strict maximum tree nesting depth traversed during mark (matches store.NESTING_LIMIT).
 MAX_TRAVERSAL_DEPTH :: format.NESTING_LIMIT

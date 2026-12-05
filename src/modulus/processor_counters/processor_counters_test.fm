@@ -1,8 +1,8 @@
 // Pure-Formula unit test suite for `processor_counters`, runnable via:
 //   formula run src/modulus/processor_counters run_processor_counters_tests
-module processor_counters
+#module processor_counters
 
-import "formula:testing"
+#import "std:testing"
 
 // The vendor strings of leaf 0, as the three registers give them.
 @(private = "file")

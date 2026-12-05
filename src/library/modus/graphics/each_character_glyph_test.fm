@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module graphics
+#module graphics
 
-import "formula:memory"
-import "formula:os"
-import "formula:sync"
-import "formula:testing"
-import "modus:text_rendering"
-import "modus:vector_font"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
+#import "modus:text_rendering"
+#import "modus:vector_font"
 
 // The font files, read here apart from the resource of the outlines that
 // the drawing reads: the expected glyph of a character is the one that the

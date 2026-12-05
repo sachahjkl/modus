@@ -1,10 +1,10 @@
-module locks
+#module locks
 
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modus:lockers"
-import "modus:random"
-import "modus:system"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modus:lockers"
+#import "modus:random"
+#import "modus:system"
 
 // Two processes wait each on the word at one offset of a page that no
 // instruction of theirs touched. The kernel makes the page of each present

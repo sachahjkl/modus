@@ -1,10 +1,10 @@
-module interface
+#module interface
 
-import "modus:contract/accessibility"
-import "modus:contract/text_encoding"
-import "modus:display"
-import "modus:graphics"
-import "modus:kind_icons"
+#import "modus:contract/accessibility"
+#import "modus:contract/text_encoding"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:kind_icons"
 
 // The elements of the rules (docs/DESIGN.md, section 10). Each one appends
 // draw records to the table of the frame; an element that takes input

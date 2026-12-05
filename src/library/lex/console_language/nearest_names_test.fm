@@ -1,8 +1,8 @@
 #+build !freestanding
 #+build !modus
-module console_language
+#module console_language
 
-import "formula:testing"
+#import "std:testing"
 
 // The edges of the distance: an empty name, a name past the longest, a
 // negative bound, the bound and one past it; then the edits that it counts.

@@ -1,6 +1,6 @@
-module bar
+#module bar
 
-import "modus:display"
+#import "modus:display"
 
 // The window switcher (src/md/features/window_switcher.md): Alt+Tab opens
 // a card that lists the windows from the one in front, the most recently

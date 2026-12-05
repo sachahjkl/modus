@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
 // Adversarial host tests for modus:contract/language_analysis .
-module language_analysis
+#module language_analysis
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/byte_order"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 @(private = "file")
 last_index_string :: proc(text: string, needle: string) -> int {

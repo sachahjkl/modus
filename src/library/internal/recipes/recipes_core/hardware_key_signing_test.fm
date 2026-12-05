@@ -1,12 +1,12 @@
 #+build !freestanding
-module recipes_core
+#module recipes_core
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/format_header"
-import "modus:contract/blake3"
-import "modus:contract/hardware_keys"
+#import "std:testing"
+#import "modus:contract/format_header"
+#import "modus:contract/blake3"
+#import "modus:contract/hardware_keys"
 
 @(private = "file")
 realisation_test_verify :: proc "contextless" (

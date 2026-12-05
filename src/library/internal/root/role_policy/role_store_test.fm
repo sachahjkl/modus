@@ -1,9 +1,9 @@
 #+build !freestanding
-module role_policy
+#module role_policy
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // A holder that the plan puts in place of the default one, and the default
 // one after a restart, get the store of the role and the grants of its row;

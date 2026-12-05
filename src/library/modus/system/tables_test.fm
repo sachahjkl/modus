@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // bytes_append never writes at or after the capacity, also when the count
 // is near 2^64, as a hostile caller gives it.

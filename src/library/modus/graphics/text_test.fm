@@ -1,16 +1,16 @@
 #+build !freestanding
 #+build !modus
-module graphics
+#module graphics
 
-import "formula:color"
-import "formula:format"
-import "formula:math"
-import "formula:memory"
-import "formula:os"
-import "formula:sync"
-import "formula:testing"
-import "modus:contract/font_characters"
-import "modus:text_rendering"
+#import "std:media/color"
+#import "std:format"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
+#import "modus:contract/font_characters"
+#import "modus:text_rendering"
 
 @(private = "file")
 text_test_print :: proc(template: string, args: []format.Value) {

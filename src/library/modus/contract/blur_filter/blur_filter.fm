@@ -3,7 +3,7 @@
 //
 // Operates strictly in integer arithmetic with caller-supplied scratch buffer
 // (zero dynamic allocation, zero floating-point drift, exact edge clamping).
-module blur_filter
+#module blur_filter
 
 MAX_BLUR_RADIUS :: 64
 MAX_SURFACE_DIM :: 4096

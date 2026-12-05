@@ -24,10 +24,10 @@
 //
 // **Its grant**: **Terminal**: the terminal ring and the text region that
 // it shares with its terminal. Nothing else.
-module flood
+#module flood
 
-import "modus:system"
-import terminal "modus:terminal"
+#import "modus:system"
+terminal :: #import "modus:terminal"
 
 STATUS_LINES :: 1 << 16 // The lines between two statuses.
 KEY_LINES :: 256 // The lines between two looks at the keys.

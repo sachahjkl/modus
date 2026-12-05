@@ -1,10 +1,10 @@
-module site
+#module site
 
-import "build"
-import "checks"
-import "formula:strings"
-import "foundation"
-import "rt"
+#import "build"
+#import "checks"
+#import "std:strings"
+#import "foundation"
+#import "rt"
 
 // The download section of the home and of the page of the releases: the
 // files of the newest release, the release signing key, and the steps that

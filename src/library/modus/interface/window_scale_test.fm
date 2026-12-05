@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:testing"
-import "modus:contract/ring"
-import "modus:contract/scale_factor"
-import "modus:display"
-import "modus:graphics"
+#import "std:testing"
+#import "modus:contract/ring"
+#import "modus:contract/scale_factor"
+#import "modus:display"
+#import "modus:graphics"
 
 // A press lands on the element that the screen shows there, at each scale.
 // The compositor gives each pointer event in logical pixels; the frame of a

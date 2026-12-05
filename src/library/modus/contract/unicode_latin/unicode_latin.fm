@@ -9,10 +9,10 @@
 //    in reader order instead of raw UTF-8 codepoint order.
 //
 // Zero dynamic allocations, zero kernel operations, and strict UTF-8 borders.
-module unicode_latin
+#module unicode_latin
 
-import "modus:contract/enum_word"
-import "modus:contract/text_encoding"
+#import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
 
 // Supported collation locales for Latin sorting.
 Collation_Locale :: enum u8 {

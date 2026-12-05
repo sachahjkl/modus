@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module memory_screen
+#module memory_screen
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import op "modus:contract/operation"
+#import "std:testing"
+op :: #import "modus:contract/operation"
 
 @(test)
 source_of_word_refuses_unknown_and_none :: proc(t: ^testing.T) {

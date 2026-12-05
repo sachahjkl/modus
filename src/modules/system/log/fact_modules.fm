@@ -1,7 +1,7 @@
-module log
+#module log
 
-import module "modus:contract/module"
-import "modus:system"
+module :: #import "modus:contract/module"
+#import "modus:system"
 
 // The boot image: the catalog in which the window finds the module file of
 // a log fact. Empty with no grant: each fact then shows its raw form.

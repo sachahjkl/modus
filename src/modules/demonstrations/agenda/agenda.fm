@@ -16,11 +16,11 @@
 // ```
 //
 // The design: (docs/MODULE_CONTRACT.md, "Replacement of an import").
-module agenda
+#module agenda
 
-import "modus:system"
+#import "modus:system"
 
-foreign _ {
+#foreign _ {
 	days_in_month :: proc "c" (month, year: i64) -> i64 ---
 }
 

@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module plans_recipes
+#module plans_recipes
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/format_header"
-import "modus:contract/object_cache"
-import "modus:contract/value_kinds"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+#import "modus:contract/object_cache"
+#import "modus:contract/value_kinds"
 
 // header_cases_refused gives each case of format_header to a decoder, on a
 // copy of good bytes, and checks the refusal of each one.

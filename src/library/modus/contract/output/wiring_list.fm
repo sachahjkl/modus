@@ -1,10 +1,10 @@
-module output
+#module output
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/module"
-import "modus:contract/ring"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+#import "modus:contract/ring"
 
 // The wiring list: the rows that an asker lends the root service with
 // `Wire` (one row) or with `Start` (the wiring of the child before its

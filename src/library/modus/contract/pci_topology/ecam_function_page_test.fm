@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module pci_topology
+#module pci_topology
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 ecam_refusal_border_and_validation_edges :: proc(t: ^testing.T) {

@@ -12,10 +12,10 @@
 // command that it reads.
 //
 // This package allocates no memory and calls no kernel operation.
-module venus_vulkan
+#module venus_vulkan
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // The wire format that a Venus capset must announce (vn_protocol.py,
 // VN_WIRE_FORMAT_VERSION).

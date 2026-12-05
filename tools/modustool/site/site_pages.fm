@@ -2,16 +2,16 @@
 // from files of the repository or from the logs of the last machine tests.
 // The home is the front door and shows the system; every other page is
 // documentation: a guide (a document of docs/) or a reference table.
-module site
+#module site
 
-import "formula:collections"
-import "formula:strings"
-import "modus:contract/value_kinds"
-import "rt"
-import "foundation"
-import "resources"
-import "build"
-import "checks"
+#import "std:collections"
+#import "std:strings"
+#import "modus:contract/value_kinds"
+#import "rt"
+#import "foundation"
+#import "resources"
+#import "build"
+#import "checks"
 
 // The file of the table of the commands of the tool.
 SITE_TOOL_MAIN_FILE :: "tools/modustool/main.fm"

@@ -1,7 +1,7 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
-import "modulus:extended_switch"
+#import "base:intrinsics"
+#import "modulus:extended_switch"
 
 // The scheduler (docs/ARCHITECTURE.md, "Scheduler"; docs/ARCHITECTURE.md,
 // "Locks of the kernel", "The scheduler"). Each processor has a run queue:
@@ -106,7 +106,7 @@ placement_home :: proc "contextless" (set: u64, home: u32) -> u32 {
 // queue_push puts a thread at the end of the queue of its home. The caller
 // holds the run lock of the home.
 queue_push :: proc "contextless" (thread: ^Thread) {
-	when TEST_BUILD_CHECKS_PLACEMENT {
+	#if TEST_BUILD_CHECKS_PLACEMENT {
 		if !thread_allowed(thread, thread.home) {
 			fault_report_begin()
 			log("kernel: a thread entered the run queue of processor ", u64(thread.home), ", which is not in its placement ", Hex(thread.processors))

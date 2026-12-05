@@ -23,7 +23,7 @@
 // NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 // SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-module modus_field_poly1305
+#module modus_field_poly1305
 
 // This file provides arithmetic on the field Z/(2^130 - 5) using
 // unsaturated 64-bit integer arithmetic.  It is derived primarily
@@ -34,8 +34,8 @@ module modus_field_poly1305
 // At some point, it may be worth adding support to fiat-crypto for
 // generating Odin output.
 
-import fiat "modus:cryptography/_fiat"
-import bits "modus:cryptography/compatibility_bits"
+fiat :: #import "modus:cryptography/_fiat"
+bits :: #import "modus:cryptography/compatibility_bits"
 
 Loose_Field_Element :: distinct [3]u64
 Tight_Field_Element :: distinct [3]u64

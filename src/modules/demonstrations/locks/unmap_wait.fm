@@ -1,10 +1,10 @@
-module locks
+#module locks
 
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modus:lockers"
-import "modus:random"
-import "modus:system"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modus:lockers"
+#import "modus:random"
+#import "modus:system"
 
 // A wait does not keep its frame: a process whose thread waits on a word of
 // its own memory object unmaps the object and closes it, so its frames

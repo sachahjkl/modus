@@ -24,16 +24,16 @@
 //     frames, of the moves and of the rule of the choice written into it: no
 //     other request.
 // The home loads the script; no other page does.
-module site
+#module site
 
-import "formula:collections"
-import "formula:format"
-import "formula:image"
-import "formula:strings"
-import "foundation"
-import "modus:mark"
-import "resources"
-import "rt"
+#import "std:collections"
+#import "std:format"
+#import "std:media/image"
+#import "std:strings"
+#import "foundation"
+#import "modus:mark"
+#import "resources"
+#import "rt"
 
 SITE_MARK_ANIMATION_SCRIPT :: "mark_animation.js"
 // The icon of the tab that the script draws during an animation: the size

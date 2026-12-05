@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module vector_font
+#module vector_font
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/font_characters"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/font_characters"
 
 // The subsets of B612 that "modustool vector_fonts" writes. The values
 // below were read by hand in the files of B612 1.008 (the commit of

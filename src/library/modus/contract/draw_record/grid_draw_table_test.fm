@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module draw_record
+#module draw_record
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 grid_rows_emit_draw_table_coalesces_spans_and_passes_record_border :: proc(t: ^testing.T) {

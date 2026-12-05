@@ -29,14 +29,14 @@
 //
 // The board wraps at its edges: a cell at the right edge has neighbours at
 // the left edge.
-module life
+#module life
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 COLUMNS :: 96
 ROWS :: 64

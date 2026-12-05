@@ -5,12 +5,12 @@
 // host. A link is a claim of its author: a target that names nothing stops
 // `modustool site` with its file and its line, where a code span that
 // names nothing stays code.
-module site
+#module site
 
-import "build"
-import "formula:format"
-import "foundation"
-import "rt"
+#import "build"
+#import "std:format"
+#import "foundation"
+#import "rt"
 
 // The prefix of a target that names a term of the glossary: "term:handle".
 SITE_TERM_TARGET_PREFIX :: "term:"

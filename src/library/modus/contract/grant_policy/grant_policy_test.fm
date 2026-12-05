@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module grant_policy
+#module grant_policy
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 make_signer_key :: proc(seed: u8) -> Signer_Key {

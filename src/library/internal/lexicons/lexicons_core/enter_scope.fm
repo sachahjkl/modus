@@ -6,12 +6,12 @@
 // grant escalation past what the caller already holds.
 //
 // This file imports base and contract packages only and allocates no memory.
-module lexicons_core
+#module lexicons_core
 
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/text_encoding"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/text_encoding"
 
 // Closed set of refusals returned by Lexicon_Enter_Scope validation.
 Enter_Scope_Refusal :: enum u8 {

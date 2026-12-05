@@ -1,10 +1,10 @@
 // Pure-Formula unit test suite for `frame_runs`, runnable via:
 //   formula run src/modulus/frame_runs run_frame_runs_tests
-module frame_runs
+#module frame_runs
 
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
 
 @(private = "file")
 Test_Machine :: struct {

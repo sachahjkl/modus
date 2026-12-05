@@ -8,9 +8,9 @@
 //
 // Freestanding, zero allocation, caller-supplied slices and hash seed (0 is
 // valid and deterministic for zero-handle declaration_eval).
-module lex_parser
+#module lex_parser
 
-import "modus:hash_table"
+#import "modus:hash_table"
 
 // Interned compile-time symbol identifier. 0 is NO_SYM (ZII); valid symbols
 // start at 1.

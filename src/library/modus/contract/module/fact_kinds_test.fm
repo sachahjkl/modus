@@ -1,15 +1,15 @@
 #+build !freestanding
 #+build !modus
-module module
+#module module
 
-import _rt "base:runtime"
-import "formula:collections"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+_rt :: #import "base:runtime"
+#import "std:collections"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The kinds of a field that a line of a module wrote before the facts and
 // that the first kinds did not write: 16 hexadecimal digits, the head of a

@@ -23,11 +23,11 @@
 //
 // See [fresh bytes page](term:fresh-bytes-page) and
 // [fresh bytes refresh](term:fresh-bytes-refresh).
-module fresh_bytes
+#module fresh_bytes
 
-import "base:intrinsics"
-import "modus:contract/fixed_addresses"
-import op "modus:contract/operation"
+#import "base:intrinsics"
+#import "modus:contract/fixed_addresses"
+op :: #import "modus:contract/operation"
 
 PAGE_ADDRESS :: fixed_addresses.FRESH_BYTES_PAGE_ADDRESS // Where a process maps its fresh bytes page.
 

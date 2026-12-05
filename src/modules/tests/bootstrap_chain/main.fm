@@ -16,19 +16,19 @@
 // a reader sees**: no window; one line of the log for each output, then
 // "bootstrap_chain: each stage gave the bytes of the host", or a line
 // "bootstrap_chain: WRONG: ...". It stops itself with Done, or Failed.
-module bootstrap_chain
+#module bootstrap_chain
 
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:storage"
+#import "modus:system"
 
 // The memory objects of the texts that it puts, one at a time: the largest
 // text is under 1 MiB.

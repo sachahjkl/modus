@@ -1,7 +1,7 @@
-module display_role_planner
+#module display_role_planner
 
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
 
 // The log facts of the test module display_role_planner.
 

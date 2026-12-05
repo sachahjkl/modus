@@ -2,13 +2,13 @@
 //   formula --collection modus=build/formula/modus/library/modus \
 //           --collection internal=build/formula/modus/library/internal \
 //           --define TARGET_OS=Freestanding run src/modules/system/c_builder run_parse_tests
-module c_builder
+#module c_builder
 
-import "modus:contract/blake3"
-import "modus:contract/declaration_eval"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/value_kinds"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/value_kinds"
 
 @(private = "file")
 encode_record_with_path :: proc(buf: []u8, field_name: string, path_value: string) -> []u8 {

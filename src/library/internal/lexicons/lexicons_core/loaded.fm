@@ -14,12 +14,12 @@
 // reads. A load and an update write that object whole before the
 // memory changes, so a refusal of the store changes nothing, and a service
 // that starts again reads each lexicon back at its first use.
-module lexicons_core
+#module lexicons_core
 
-import "modus:contract/blake3"
-import "modus:contract/format_header"
-import "modus:contract/lexicon_pins"
-import pr "modus:contract/plans_recipes"
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+#import "modus:contract/lexicon_pins"
+pr :: #import "modus:contract/plans_recipes"
 
 // The lexicons that the service keeps loaded at once, across principals.
 MAX_LOADED_LEXICONS :: 8

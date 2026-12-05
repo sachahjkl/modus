@@ -5,16 +5,16 @@
 // code spans, bold, links and pictures. Anything else is shown as text, and
 // the renderer records it, so that the command lists what it did not
 // understand. Every text of a file is escaped.
-module site
+#module site
 
-import "build"
-import "checks"
-import "formula:collections"
-import "formula:format"
-import "formula:strings"
-import "foundation"
-import "resources"
-import "rt"
+#import "build"
+#import "checks"
+#import "std:collections"
+#import "std:format"
+#import "std:strings"
+#import "foundation"
+#import "resources"
+#import "rt"
 
 Site_Heading :: struct {
 	level:           int,

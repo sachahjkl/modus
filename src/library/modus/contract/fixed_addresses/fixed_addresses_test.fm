@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module fixed_addresses
+#module fixed_addresses
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import op "modus:contract/operation"
-import "formula:testing"
+op :: #import "modus:contract/operation"
+#import "std:testing"
 
 // Each pair of ranges: no two overlap, and each is inside the band on a
 // page. Each named address is the address of its member.

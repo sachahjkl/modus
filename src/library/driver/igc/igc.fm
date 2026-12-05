@@ -3,12 +3,12 @@
 // (src/md/features/device_services.md).
 //
 // Allocates no memory and calls no kernel operation.
-module igc
+#module igc
 
-import "base:intrinsics"
-import "driver:driver_harness"
-import "driver:pci"
-import "modus:contract/byte_order"
+#import "base:intrinsics"
+#import "driver:driver_harness"
+#import "driver:pci"
+#import "modus:contract/byte_order"
 
 // Format property: PCI class/subclass/prog-if identifying an Ethernet controller.
 PCI_OFFSET_PROG_IF :: 0x09

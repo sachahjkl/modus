@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module text_rendering
+#module text_rendering
 
-import "formula:testing"
-import "modus:vector_font"
+#import "std:testing"
+#import "modus:vector_font"
 
 // The cache of the walk of each font of the script font set: no font is
 // refused at its open, and for each script of each table and each feature

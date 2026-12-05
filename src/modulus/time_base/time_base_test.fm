@@ -1,8 +1,8 @@
 // Pure-Formula unit test suite for `time_base`, runnable via:
 //   formula run src/modulus/time_base run_time_base_tests
-module time_base
+#module time_base
 
-import "formula:testing"
+#import "std:testing"
 
 // A crystal of 25 MHz and a ratio of 152 / 2: a cycle counter of 1.9 GHz,
 // as a processor of the tests states it.

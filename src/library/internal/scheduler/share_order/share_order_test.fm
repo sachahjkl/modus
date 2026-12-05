@@ -1,9 +1,9 @@
 #+build !freestanding
-module share_order
+#module share_order
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // Zero inputs, equal ratios, inverted ratios, and max(u64) boundaries.
 @(test)

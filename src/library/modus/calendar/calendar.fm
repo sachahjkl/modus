@@ -6,9 +6,9 @@
 // The days from 1970 use the algorithm of Howard Hinnant ("chrono-compatible
 // low-level date algorithms"): eras of 400 years, each of 146097 days, so
 // the rules of 4, 100 and 400 years come from one division.
-module calendar
+#module calendar
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 SECONDS_IN_A_DAY :: 86400 // No leap second.
 

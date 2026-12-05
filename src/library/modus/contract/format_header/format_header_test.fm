@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module format_header
+#module format_header
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // Each row: a magic of 8 bytes that no other row has, a version of 1 or
 // more and a name with its article.

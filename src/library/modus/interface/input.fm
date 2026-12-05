@@ -1,7 +1,7 @@
-module interface
+#module interface
 
-import "modus:contract/scale_factor"
-import "modus:display"
+#import "modus:contract/scale_factor"
+#import "modus:display"
 
 KEY_CAPACITY :: 16 // Plan value: keys buffered per frame before remaining events wait in the window ring.
 // Inline capacity: fast tier for typical windows (observed desktop windows hold

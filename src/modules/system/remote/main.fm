@@ -75,25 +75,25 @@
 // checks as a call from inside, a lost datagram never runs a call two
 // times, and a call acts only for a principal that allowed the key of its
 // client.
-module remote_service
+#module remote_service
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/format_header"
-import "modus:contract/isolated"
-import "modus:contract/machine_wire"
-import "modus:contract/remote"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:contract/wide_grants"
-import "modus:display"
-import "modus:interface"
-import "modus:quic"
-import "modus:quic_server"
-import "modus:random"
-import "modus:contract/root_ring"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/format_header"
+#import "modus:contract/isolated"
+#import "modus:contract/machine_wire"
+#import "modus:contract/remote"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:contract/wide_grants"
+#import "modus:display"
+#import "modus:interface"
+#import "modus:quic"
+#import "modus:quic_server"
+#import "modus:random"
+#import "modus:contract/root_ring"
+#import "modus:system"
 
 // The tool counts the module, its stack, its window at the largest scale and
 // the QUIC connection/stream/buffer table in MODULE_START_OBJECTS. Mesh
@@ -102,7 +102,7 @@ MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIG
 // The QUIC connection, stream and call buffer table created before ready.
 MODULE_START_OBJECTS :: [?]system.Start_Object{TABLE_PAGES}
 
-foreign _ {
+#foreign _ {
 	@(require_results)
 	seal_with_chacha20_poly1305 :: proc "c" (key, nonce, additional, text: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
 	@(require_results)

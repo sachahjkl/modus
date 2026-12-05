@@ -1,11 +1,11 @@
-module log
+#module log
 
-import "base:intrinsics"
-import "internal:log/scope_rules"
-import "modus:contract/isolated"
-import op "modus:contract/operation"
-import "driver:principals"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:log/scope_rules"
+#import "modus:contract/isolated"
+op :: #import "modus:contract/operation"
+#import "driver:principals"
+#import "modus:system"
 
 // log.follow: the records of the principal of the reader from the next
 // one on, as a record output of this service, which the console reads as

@@ -1,17 +1,17 @@
 #+build !freestanding
 #+build !modus
-module root_ring
+#module root_ring
 
-import "base:intrinsics"
-import _rt "base:runtime"
-import "formula:os"
-import "formula:testing"
-import "formula:threads"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/replacement_list"
-import "modus:contract/ring"
-import "modus:contract/start_grant"
+#import "base:intrinsics"
+_rt :: #import "base:runtime"
+#import "std:os"
+#import "std:testing"
+#import "std:threads"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/replacement_list"
+#import "modus:contract/ring"
+#import "modus:contract/start_grant"
 
 // values[5] of a Start: one past the last member and the largest word name
 // nothing; each member comes back from its word, last.

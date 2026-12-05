@@ -5,12 +5,12 @@
 //
 // This package is a contract between the kernel and the recorder or replayer:
 // it holds no kernel operation call and imports no support package.
-module input_history
+#module input_history
 
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
-import op "modus:contract/operation"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+op :: #import "modus:contract/operation"
 
 // Every input history starts with the row Input_History of format_header.
 // The page size in bytes for page deltas.

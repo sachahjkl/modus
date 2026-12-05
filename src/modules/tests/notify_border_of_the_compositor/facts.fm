@@ -1,6 +1,6 @@
-module notify_border_of_the_compositor
+#module notify_border_of_the_compositor
 
-import "modus:contract/errors"
+#import "modus:contract/errors"
 
 // The log facts of the test of the border of compositor.notify for a caller
 // that does not act for the principal (src/md/features/tray_widgets.md,

@@ -1,17 +1,17 @@
 #+build !freestanding
 #+build !modus
-module principals
+#module principals
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/settings"
-import "modus:cryptography_primitives"
-import "driver:tpm2"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/settings"
+#import "modus:cryptography_primitives"
+#import "driver:tpm2"
 
 // The pair of a procedure of the call form, as one value that a check
 // compares.

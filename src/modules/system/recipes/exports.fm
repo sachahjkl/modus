@@ -1,19 +1,19 @@
 // The exports of the recipes service (src/md/features/recipes.md, "The
 // builder"; src/md/features/declarations.md, "The services of the
 // declarations").
-module recipes_service
+#module recipes_service
 
-import "base:intrinsics"
-import "internal:recipes/recipes_core"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:recipes/recipes_core"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The failures of the exports of this file, each with its error record:
 // - Grant_Or_Right_Missing: No_Grant, Connection (the call came through no

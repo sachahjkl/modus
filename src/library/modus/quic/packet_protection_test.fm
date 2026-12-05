@@ -5,14 +5,14 @@
 // calls the procedures of the support package `cryptography_primitives`, which
 // the module `cryptography` exports, so the tests run the code that the
 // module ships.
-module quic
+#module quic
 
-import _rt "base:runtime"
-import "formula:encoding"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:cryptography_primitives"
+_rt :: #import "base:runtime"
+encoding :: #import "std:encoding/base"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:cryptography_primitives"
 
 // The pair of a procedure of the call form, as one value that a check
 // compares.

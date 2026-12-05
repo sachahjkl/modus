@@ -41,20 +41,20 @@
 // **What it does not prove**: the share of a process is its processor time
 // over the elapsed time of one processor, so a process with several
 // threads on several processors shows 100% at most.
-module monitor
+#module monitor
 
-import "modus:contract/call_outcome"
-import process_page "modus:contract/disk_process_page"
-import "modus:contract/draw_record"
-import "modus:contract/value_kinds"
-import op "modus:contract/operation"
-import "internal:monitor/sample_history"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:kept_choices"
-import "modus:layout"
-import "modus:system"
+#import "modus:contract/call_outcome"
+process_page :: #import "modus:contract/disk_process_page"
+#import "modus:contract/draw_record"
+#import "modus:contract/value_kinds"
+op :: #import "modus:contract/operation"
+#import "internal:monitor/sample_history"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:kept_choices"
+#import "modus:layout"
+#import "modus:system"
 
 // The window is built with the interface package (docs/INTERFACE.md). The
 // text table holds the points of the three graphs too: 2 916 bytes each.

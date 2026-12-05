@@ -3,11 +3,11 @@
 // (src/md/features/supervision.md, "A needed row that a principal closed
 // does not escalate"). A pure part, which the host tests: the root service
 // holds the one table and calls these procedures in its loop.
-module principal_closes
+#module principal_closes
 
-import "modus:contract/call_outcome"
-import "modus:contract/root_ring"
-import "modus:contract/start_list"
+#import "modus:contract/call_outcome"
+#import "modus:contract/root_ring"
+#import "modus:contract/start_list"
 
 // Who asked the first stop of a process that the root service started. The
 // first ask is set once and never changes: a close that comes after another

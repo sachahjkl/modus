@@ -3,13 +3,13 @@
 // docs/DESIGN.md): its dark form is the dark appearance of the system, its
 // light form the light one. The site repeats no color of the rules as its
 // own number.
-module site
+#module site
 
-import "formula:strings"
-import "modus:graphics"
-import "rt"
-import "foundation"
-import "checks"
+#import "std:strings"
+#import "modus:graphics"
+#import "rt"
+#import "foundation"
+#import "checks"
 
 // The level of graphics.mix for a percent.
 site_percent :: proc(percent: u32) -> u32 {

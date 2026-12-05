@@ -1,4 +1,4 @@
-module fault
+#module fault
 
 // The log facts of the demonstration fault (src/md/features/log_facts.md,
 // "The facts of the demonstrations"): two lines with no value, each a fact

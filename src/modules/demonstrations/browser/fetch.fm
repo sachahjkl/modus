@@ -1,6 +1,6 @@
-module browser
+#module browser
 
-import "modus:contract/http_client"
+#import "modus:contract/http_client"
 
 // The fetch of a page of HTTP or HTTPS: the request that the origin worker
 // sends, and the policy that it applies to the answer before a byte of it

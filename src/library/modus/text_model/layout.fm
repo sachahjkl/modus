@@ -1,4 +1,4 @@
-module text_model
+#module text_model
 
 // The layout of a text in the window: its display rows. A program
 // computes it once after each change of the text or of the width of its

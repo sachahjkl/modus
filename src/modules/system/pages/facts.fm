@@ -1,6 +1,6 @@
-module pages
+#module pages
 
-import "modus:contract/value_kinds"
+#import "modus:contract/value_kinds"
 
 // The log facts of the window of the page tables
 // (src/md/features/log_facts.md): the mappings of the kernel half and of

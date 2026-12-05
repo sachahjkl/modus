@@ -5,18 +5,18 @@
 //
 // This is a contract package: it imports base and contract packages only,
 // calls no kernel operation, and allocates no memory.
-module plans_recipes
+#module plans_recipes
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/chosen_values"
-import "modus:contract/enum_word"
-import "modus:contract/plan_values"
-import "modus:contract/powerbox"
-import "modus:contract/role_contract"
-import "modus:contract/start_grant"
-import "modus:contract/text_encoding"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/chosen_values"
+#import "modus:contract/enum_word"
+#import "modus:contract/plan_values"
+#import "modus:contract/powerbox"
+#import "modus:contract/role_contract"
+#import "modus:contract/start_grant"
+#import "modus:contract/text_encoding"
 
 // Domain separation context string for canonical plan digests.
 PLAN_HASH_DOMAIN :: "modus plan v1"

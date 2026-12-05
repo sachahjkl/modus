@@ -1,9 +1,9 @@
 #+build !freestanding
-module storage_release
+#module storage_release
 
-import _rt "base:runtime"
-import "formula:testing"
-import format "modus:contract/store"
+_rt :: #import "base:runtime"
+#import "std:testing"
+format :: #import "modus:contract/store"
 
 @(private = "file")
 NODE_BASE :: u64(100)

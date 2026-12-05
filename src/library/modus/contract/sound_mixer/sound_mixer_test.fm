@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module sound_mixer
+#module sound_mixer
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/timed_stream"
+#import "std:testing"
+#import "modus:contract/timed_stream"
 
 // Border enum decoders must reject out-of-range words and round-trip every
 // valid member.

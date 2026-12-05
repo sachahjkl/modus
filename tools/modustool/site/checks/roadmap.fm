@@ -2,11 +2,11 @@
 // ROADMAP.md holds the planned work, in three sections: what is in work
 // now, what comes next, what comes later; then, optional, what may be done
 // one day and is not decided.
-module checks
+#module checks
 
-import "formula:collections"
-import rt "../rt"
-import foundation "../foundation"
+#import "std:collections"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
 
 ROADMAP_FILE :: "ROADMAP.md"
 ROADMAP_TITLE :: "# Roadmap"

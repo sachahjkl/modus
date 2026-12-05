@@ -1,10 +1,10 @@
 #+build !freestanding
-module recipes_core
+#module recipes_core
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/blake3"
-import pr "modus:contract/plans_recipes"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/blake3"
+pr :: #import "modus:contract/plans_recipes"
 
 // A private store in memory with each procedure of the port: objects of
 // any size, a commit order for the listing, and the blocks of the store

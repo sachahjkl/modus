@@ -1,4 +1,4 @@
-module quic
+#module quic
 
 // The transport parameters of QUIC version 1 (RFC 9000, section 18): what
 // each side tells the other in the quic_transport_parameters extension of

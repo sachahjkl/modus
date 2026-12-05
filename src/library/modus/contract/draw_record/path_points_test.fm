@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module draw_record
+#module draw_record
 
-import "formula:math"
-import _ft "formula:testing"
-import "formula:testing"
+#import "std:math"
+_ft :: #import "std:testing"
+#import "std:testing"
 
 @(private = "file")
 point_of :: proc(command: Path_Command, x: i32 = 0, y: i32 = 0) -> Path_Point_Record {

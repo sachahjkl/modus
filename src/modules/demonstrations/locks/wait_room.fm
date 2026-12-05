@@ -1,15 +1,15 @@
-module locks
+#module locks
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:lockers"
-import "modus:random"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:lockers"
+#import "modus:random"
+#import "modus:system"
 
 // The wait room of the kernel at its edges (op.Thread_Control_Command.
 // Wait_Room): a wait of one word past the words that a thread has with no

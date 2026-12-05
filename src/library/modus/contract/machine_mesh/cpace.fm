@@ -9,9 +9,9 @@
 // confirmation tags. A wrong pairing code, mismatched channel identifier,
 // mismatched associated data, or invalid/identity public point is strictly
 // refused before either side accepts.
-module machine_mesh
+#module machine_mesh
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Ciphersuite domain separation identifiers per IRTF draft-irtf-cfrg-cpace.
 CPACE_DSI :: "CPaceRistretto255"

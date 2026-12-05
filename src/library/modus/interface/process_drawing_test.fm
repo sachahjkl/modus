@@ -1,8 +1,8 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:sync"
+#import "std:sync"
 
 // The drawing state of a process is one for each process: the blend
 // tables and the faces of its text state (graphics.text_state), and the

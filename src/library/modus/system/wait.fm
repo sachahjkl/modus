@@ -1,10 +1,10 @@
-module system
+#module system
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "base:intrinsics"
 
 // The wait: the one way for a thread to wait for something else than a
 // time. A thread waits while each word of a list holds a value. The words

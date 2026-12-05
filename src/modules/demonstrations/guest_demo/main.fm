@@ -45,13 +45,13 @@
 // "guest_demo: failed: " and what came.
 //
 // The design: src/md/features/guest.md.
-module guest_demo
+#module guest_demo
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // One page of guest code/data memory created before ready.
 GUEST_MEMORY_PAGES :: 1

@@ -1,9 +1,9 @@
-module text_rendering
+#module text_rendering
 
-import "base:intrinsics"
-import "modus:contract/font_characters"
-import "modus:contract/text_encoding"
-import "modus:vector_font"
+#import "base:intrinsics"
+#import "modus:contract/font_characters"
+#import "modus:contract/text_encoding"
+#import "modus:vector_font"
 
 // Text shaping (docs/FONTS.md, "12.3 The text shaping module"): the characters of a
 // text become placed glyphs, with the advance of each character and the
@@ -340,7 +340,7 @@ is_sara_am :: #force_inline proc "contextless" (character: rune) -> bool {
 // cluster, so a text that another thread changes gives other glyphs, and
 // never a read or a write past a table.
 cluster_read :: proc "contextless" (set: ^Font_Set, face: Face, text: []u8, place: int, sara_am_taken := -1) -> (cluster: Cluster, ok: bool) {
-	when WRITTEN_SHAPING_COMPILED_IN {
+	#if WRITTEN_SHAPING_COMPILED_IN {
 		return cluster_read_written(set, face, text, place, sara_am_taken)
 	} else {
 		// A simple character before a simple character, or the end, is a
@@ -798,7 +798,7 @@ INDIC_SHAPED_RECORDS_BYTES :: size_of(Indic_Syllable) + size_of(vector_font.Engi
 SYLLABIC_SHAPED_RECORDS_BYTES :: size_of(Syllabic_Text) + size_of(vector_font.Engine_Buffer) + vector_font.ENGINE_GLYPH_LIMIT * size_of(u32) + max(size_of(Universal_Work) + INDIC_SYLLABLE_LIMIT * (size_of(u32) + size_of(bool)) + size_of(Syllable_Categories) + SYLLABIC_WINDOW_LIMIT, vector_font.ENGINE_GLYPH_LIMIT * size_of(Indic_Place)) + vector_font.ENGINE_DEEPEST_RECORDS_BYTES
 @(private)
 BIDI_RECORDS_BYTES :: BIDI_GLYPH_LIMIT * (size_of(u8) + size_of(u16)) + BIDI_GLYPH_LIMIT * (size_of(Bidi_Class) + size_of(u8)) + (BIDI_DEPTH_LIMIT + 2) + BIDI_BRACKET_STACK_LIMIT * (size_of(rune) + size_of(u16)) + BIDI_BRACKET_PAIR_LIMIT * 2 * size_of(u16)
-SHAPE_STACK_RECORDS_BYTES :: 2 * size_of(Shaped) + max(SHAPER_NEXT_RECORDS_BYTES, INDIC_SHAPED_RECORDS_BYTES, SYLLABIC_SHAPED_RECORDS_BYTES, BIDI_RECORDS_BYTES)
+SHAPE_STACK_RECORDS_BYTES :: 2 * size_of(Shaped) + max(SHAPER_NEXT_RECORDS_BYTES, max(INDIC_SHAPED_RECORDS_BYTES, max(SYLLABIC_SHAPED_RECORDS_BYTES, BIDI_RECORDS_BYTES)))
 
 // shape places the characters of a text: it writes the placed glyphs that
 // fit from the start of placed, and gives the count of the full answer
@@ -821,7 +821,7 @@ shape :: proc "contextless" (spacing: ^Spacing, text: []u8, placed: []Placed_Gly
 	if count, width, simple = shape_simple(spacing, text, placed, false); simple {
 		return count, width, true
 	}
-	when WRITTEN_SHAPING_COMPILED_IN {
+	#if WRITTEN_SHAPING_COMPILED_IN {
 		return shape_written(spacing, text, placed)
 	} else {
 		called: bool
@@ -940,7 +940,7 @@ text_fit :: proc "contextless" (spacing: ^Spacing, text: []u8, room: i64) -> (co
 	if count, simple = text_fit_simple(spacing, text, room, false); simple {
 		return count
 	}
-	when WRITTEN_SHAPING_COMPILED_IN {
+	#if WRITTEN_SHAPING_COMPILED_IN {
 		return text_fit_written(spacing, text, room)
 	} else {
 		called: bool
@@ -1110,7 +1110,7 @@ chain_glyph :: proc "contextless" (set: ^Font_Set, face: Face, character: rune, 
 			// The library module holds the font, and walks the whole chain
 			// with the same fonts: its answer is the answer of this walk.
 			if opened.held {
-				when !WRITTEN_SHAPING_COMPILED_IN {
+				#if !WRITTEN_SHAPING_COMPILED_IN {
 					if set == &state.font_set {
 						font, glyph_index = held_glyph_find(face, character)
 						return font, glyph_index, false

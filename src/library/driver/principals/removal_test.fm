@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module principals
+#module principals
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/format_header"
-import "modus:contract/byte_order"
-import "modus:contract/tpm_attestation"
-import "modus:contract/tpm_service"
+#import "std:testing"
+#import "modus:contract/format_header"
+#import "modus:contract/byte_order"
+#import "modus:contract/tpm_attestation"
+#import "modus:contract/tpm_service"
 
 // Hostile bytes, wrong transitions, and same-run slot reuse are refused.
 @(test)

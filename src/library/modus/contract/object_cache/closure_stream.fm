@@ -26,12 +26,12 @@
 //
 // This contract file imports no support or host package and allocates no
 // memory.
-module object_cache
+#module object_cache
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
 
 // The magic and the version of a closure stream are the row Closure_Stream
 // of format_header.

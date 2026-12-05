@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import op "modus:contract/operation"
-import "modus:contract/ring"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
 
 @(private = "file")
 Call_Test_Ring :: struct {

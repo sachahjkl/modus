@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module root_ring
+#module root_ring
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import op "modus:contract/operation"
+#import "std:testing"
+op :: #import "modus:contract/operation"
 
 // The words of the wait at the edges: no place, one place, the places of a
 // machine of 1 GiB, the largest count of places, and a negative count,

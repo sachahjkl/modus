@@ -1,13 +1,13 @@
-module module
+#module module
 
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/plans_recipes_status"
-import "modus:contract/pointer_pictures"
-import "modus:contract/storage_status"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/plans_recipes_status"
+#import "modus:contract/pointer_pictures"
+#import "modus:contract/storage_status"
+#import "modus:contract/value_kinds"
 
 // The members of the contract enums that a field of the kind Status holds
 // (value_kinds.Contract_Enum): their names, their words in a sentence, and

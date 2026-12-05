@@ -1,9 +1,9 @@
-module line_editor
+#module line_editor
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/text_encoding"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/text_encoding"
 
 // The line history as bytes, to keep it in a store across a stop of the
 // process (docs/CONSOLE.md, section 6). The bytes come back from a disk:

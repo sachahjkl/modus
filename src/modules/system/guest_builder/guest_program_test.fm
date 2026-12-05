@@ -1,15 +1,15 @@
-module guest_builder_module
+#module guest_builder_module
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import contract "modus:contract/guest_builder"
-import "modus:contract/guest_os"
-import "driver:guest_regions"
-import op "modus:contract/operation"
-import sm "modus:contract/software_machine"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+contract :: #import "modus:contract/guest_builder"
+#import "modus:contract/guest_os"
+#import "driver:guest_regions"
+op :: #import "modus:contract/operation"
+sm :: #import "modus:contract/software_machine"
 
 // A build from end to end on the host, with no kernel: a real program of
 // 64 bits boots through linux_boot_prepare as a vmlinux, in long mode with

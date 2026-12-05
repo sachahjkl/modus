@@ -1,7 +1,7 @@
 // The part of `core:bytes` that the cryptography of `core:crypto` uses: a
 // compatibility layer (docs/CRYPTOGRAPHY.md); the names are the names of
 // the origin.
-module compatibility_bytes
+#module compatibility_bytes
 
 // alias says if two byte ranges share a byte.
 alias :: proc "contextless" (a, b: []byte) -> bool {

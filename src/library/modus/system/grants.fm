@@ -1,12 +1,12 @@
-module system
+#module system
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/fixed_addresses"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/root_ring"
-import "modus:contract/start_grant"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/fixed_addresses"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/root_ring"
+#import "modus:contract/start_grant"
 
 // The context slots of a process that the root service starts: the one
 // table of the handles 0 to 13 and of the values 0 to 8, 13, 18 and 19, whose

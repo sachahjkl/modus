@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/accessibility"
-import "modus:display"
-import "modus:graphics"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/accessibility"
+#import "modus:display"
+#import "modus:graphics"
 
 // The outline of the focus follows the origin of the focus
 // (src/md/features/accessibility.md, "The outline follows the origin of the

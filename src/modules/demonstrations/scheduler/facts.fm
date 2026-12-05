@@ -1,9 +1,9 @@
-module scheduler
+#module scheduler
 
-import "modus:contract/call_outcome"
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/call_outcome"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The log facts of scheduler (src/md/features/log_facts.md): each fact
 // template is the line that the process wrote before it was a fact, so a

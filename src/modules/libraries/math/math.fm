@@ -26,10 +26,10 @@
 // fibonacci, which stops at the last number that fits, and gcd, which
 // refuses the one integer that has no absolute value. power(10, 19), for
 // example, wraps.
-module math
+#module math
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
 
 // gcd gives the greatest common divisor.
 //

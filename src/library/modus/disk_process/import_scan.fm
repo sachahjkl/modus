@@ -1,4 +1,4 @@
-module disk_process
+#module disk_process
 
 // The import scan: how the root service finds an import of a disk process
 // that the boot image does not hold, by the hash of the bytes of a file of
@@ -11,7 +11,7 @@ module disk_process
 // and no kernel operation: the host tests run each rule
 // (import_scan_test.odin).
 
-import op "modus:contract/operation"
+op :: #import "modus:contract/operation"
 
 // The most objects of the root tree that one scan notes: the installed
 // programs and libraries of a principal. The line of a refusal says when

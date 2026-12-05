@@ -5,11 +5,11 @@
 // 720 pixels. So three sections are buttons, and three are the lines of
 // one menu that opens under its button, as a menu of the bar of the
 // desktop does.
-module site
+#module site
 
-import "formula:format"
-import "formula:strings"
-import "rt"
+#import "std:format"
+#import "std:strings"
+#import "rt"
 
 // The sections that are buttons of the bar, in their order. They are what
 // a first reader looks for: try the system in the browser, read what it is

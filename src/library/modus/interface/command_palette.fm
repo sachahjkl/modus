@@ -2,10 +2,10 @@
 // modus:interface. Any window can embed a Command_Palette_State and offer
 // fuzzy-filtered keyboard and pointer access to all of its commands without
 // duplicating filtering, ranking, scrolling, or overlay drawing.
-module interface
+#module interface
 
-import "modus:display"
-import "modus:graphics"
+#import "modus:display"
+#import "modus:graphics"
 
 // Plan value: covers all commands of a rich desktop application in a single
 // flat table without heap allocation.

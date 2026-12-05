@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module kept_choices
+#module kept_choices
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/chosen_values"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/chosen_values"
 
 // stored_record writes a record of chosen values into the bytes of the job,
 // as the store gives it, and gives its length.

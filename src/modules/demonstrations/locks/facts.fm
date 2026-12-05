@@ -1,8 +1,8 @@
-module locks
+#module locks
 
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The log facts of locks (src/md/features/log_facts.md): each fact template
 // is the line that the process wrote before it was a fact, so a wait of a

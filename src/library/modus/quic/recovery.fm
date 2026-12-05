@@ -1,4 +1,4 @@
-module quic
+#module quic
 
 // Acknowledgements and loss detection (RFC 9002): the round-trip time, the
 // packet threshold and the time threshold, and the probe timeout.

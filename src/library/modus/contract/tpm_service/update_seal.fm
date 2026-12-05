@@ -4,11 +4,11 @@
 // Defines the region layout and border validation of Update_Policy_Bundle for
 // Seal_Authorized, Unseal_Authorized, and Owner_Protect. Allocates no memory
 // and calls no kernel operation.
-module tpm_service
+#module tpm_service
 
-import "modus:contract/enum_word"
-import "modus:contract/tpm_attestation"
-import "modus:contract/tpm_policy"
+#import "modus:contract/enum_word"
+#import "modus:contract/tpm_attestation"
+#import "modus:contract/tpm_policy"
 
 // Format property: offset in the 4 KiB TPM region holding Update_Policy_Bundle,
 // placed after REGION_PIN (2560 + 160 = 2720), aligned to 32 bytes.

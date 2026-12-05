@@ -1,4 +1,4 @@
-module assembler
+#module assembler
 
 // The instructions of the subset and their encodings (src/md/features/assembler.md,
 // "The subset"). Each form has one encoding, the one of the Intel manual

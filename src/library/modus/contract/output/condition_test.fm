@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module output
+#module output
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/errors"
-import "modus:contract/module"
-import "modus:contract/value_kinds"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+#import "modus:contract/value_kinds"
 
 // The record of these tests, "Probe", of 128 bytes: a multiple of 8, the
 // alignment of its Integer of 8 bytes, as module.record_type requires; the

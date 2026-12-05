@@ -1,8 +1,8 @@
-module module
+#module module
 
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The load error as log facts (src/md/features/log_facts.md, "The load
 // error as facts"). A Load_Error has four names with their hashes, an

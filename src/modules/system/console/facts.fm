@@ -1,13 +1,13 @@
-module console
+#module console
 
-import info "modus:contract/boot_info"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:console_results"
-import "lex:lex_parser"
-import "modus:system"
-import terminal "modus:terminal"
+info :: #import "modus:contract/boot_info"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:console_results"
+#import "lex:lex_parser"
+#import "modus:system"
+terminal :: #import "modus:terminal"
 
 // The log facts in the console (src/md/features/log_facts.md, "The reader
 // path"; src/md/features/log_facts.md, "Filters of a reader: one form").

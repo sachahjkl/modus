@@ -4,10 +4,10 @@
 // streaming token pass (malformed tokens, empty input, empty pipe targets,
 // redundant parentheses) and an AST pass via modus:lex_parser (duplicate record
 // fields, parse errors, empty records/lists, shadowed and unused `let` bindings).
-module lex_tools
+#module lex_tools
 
-import "lex:console_language"
-import "lex:lex_parser"
+#import "lex:console_language"
+#import "lex:lex_parser"
 
 // Inline capacity: fast-path AST buffer for lex_lint on small declarations
 // (~12.5 KiB on the stack). Larger files use lex_lint_with_storage with

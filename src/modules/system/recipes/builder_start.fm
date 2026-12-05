@@ -4,24 +4,24 @@
 // places of its private store, and calls its export build with a bound.
 // The output hash is the tree hash of the store "out", frozen into the
 // place of the objects after the call host and the shares ended.
-module recipes_service
+#module recipes_service
 
-import "internal:recipes/recipes_core"
-import "modus:contract/blake3"
-import "modus:contract/builder"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import "modus:contract/modus_source"
-import op "modus:contract/operation"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/storage_status"
-import "modus:contract/tree_hash"
-import "modus:contract/value_kinds"
-import "modus:storage"
-import "driver:storage_port"
-import "modus:system"
+#import "internal:recipes/recipes_core"
+#import "modus:contract/blake3"
+#import "modus:contract/builder"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+#import "modus:contract/modus_source"
+op :: #import "modus:contract/operation"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/storage_status"
+#import "modus:contract/tree_hash"
+#import "modus:contract/value_kinds"
+#import "modus:storage"
+#import "driver:storage_port"
+#import "modus:system"
 
 // What the start of a builder takes from the context of this service.
 builder_image: []u8

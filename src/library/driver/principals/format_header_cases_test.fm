@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module principals
+#module principals
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/format_header"
+#import "std:testing"
+#import "modus:contract/format_header"
 
 // header_cases_refused gives each case of format_header to a decoder, on a
 // copy of good bytes: each one is refused, and the good bytes read last.

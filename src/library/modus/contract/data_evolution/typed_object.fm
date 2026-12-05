@@ -17,12 +17,12 @@
 // reader computes each table's description hash from the validated canonical
 // description bytes and refuses any record with non-zero padding, invalid UTF-8
 // text, or an unknown enum value.
-module data_evolution
+#module data_evolution
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/text_encoding"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/text_encoding"
 
 // Format property: the format header, then the count of the tables.
 TYPED_OBJECT_HEADER_SIZE :: 16

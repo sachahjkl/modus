@@ -4,9 +4,9 @@
 // Provides a bounded fixed-arena implementation of `libghostty-vt`'s explicit
 // `Ghostty_Allocator` vtable backed solely by caller-supplied static pages
 // (zero host heap, zero kernel calls, deterministic OOM bounds).
-module ghostty_vt
+#module ghostty_vt
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 MIN_COLS :: u16(1)
 MAX_COLS :: u16(512)

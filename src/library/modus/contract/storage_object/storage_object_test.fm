@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module storage_object_contract
+#module storage_object_contract
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
 
 @(private = "file")
 sample_hash :: proc(seed: u8) -> blake3.Hash {

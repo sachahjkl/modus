@@ -18,12 +18,12 @@
 // Both decompress_block_reference (byte-by-byte oracle) and decompress_block
 // (8-byte word fast path) strictly validate every token, length extension,
 // offset, and output bound so hostile inputs never read or write out of bounds.
-module lz4
+#module lz4
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
-import "base:intrinsics"
-import "modus:contract/byte_order"
+#import "base:intrinsics"
+#import "modus:contract/byte_order"
 
 // Minimum length of a back-reference match in the LZ4 block format.
 MINIMUM_MATCH_LENGTH :: 4
@@ -196,7 +196,7 @@ compress_block :: proc "contextless" (source: []u8, destination: []u8, hash_tabl
 
 			// Extend the match forward up to match_limit using 8-byte comparisons.
 			match_length := MINIMUM_MATCH_LENGTH
-			when build_target.ENDIAN == .Little {
+			#if build_target.ENDIAN == .Little {
 				for position + match_length + 8 <= match_limit {
 					difference := read_u64_unaligned(source_pointer, position + match_length) ~ read_u64_unaligned(source_pointer, candidate + match_length)
 					if difference != 0 {

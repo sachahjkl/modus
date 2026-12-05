@@ -5,10 +5,10 @@
 // fixed-capacity table, computes the earliest upcoming deadline for the root
 // wait loop (with no background timer thread), and sweeps expired grants into
 // caller-supplied storage without dropping entries when the output slice fills.
-module grant_expiry
+#module grant_expiry
 
-import "modus:contract/enum_word"
-import "modus:contract/grant_policy"
+#import "modus:contract/enum_word"
+#import "modus:contract/grant_policy"
 
 // Plan value: default tracking table of 256 concurrent timed ordinary grants
 // across all principals and grant classes in the root service, sized to cover

@@ -1,11 +1,11 @@
-module log_reader
+#module log_reader
 
-import "modus:contract/call_outcome"
-import "modus:contract/isolated"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:random"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/isolated"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:random"
+#import "modus:system"
 
 // The facts of several records (src/md/features/log_facts.md, "A fact of
 // several records"), through the kernel:

@@ -4,15 +4,15 @@
 // Two-thread architecture: this UI thread never blocks on storage, hashing,
 // or filtering; it renders only visible rows from double-buffered immutable
 // snapshots published by worker.odin.
-module store_explorer
+#module store_explorer
 
-import "core"
-import "modus:calendar"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import box_layout "modus:layout"
-import "modus:system"
+#import "core"
+#import "modus:calendar"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+box_layout :: #import "modus:layout"
+#import "modus:system"
 
 #assert(core.ACTION_BAR_HEIGHT == interface.ACTION_BAR_ROW_HEIGHT)
 #assert(core.SCROLL_BAR_THICKNESS == interface.SCROLL_BAR_THICKNESS)

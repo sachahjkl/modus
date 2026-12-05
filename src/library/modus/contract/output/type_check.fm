@@ -1,6 +1,6 @@
-module output
+#module output
 
-import "modus:contract/module"
+#import "modus:contract/module"
 
 // The type check of a wiring (src/md/features/module_outputs.md, "The
 // wiring and its rights"): the root service compares the record

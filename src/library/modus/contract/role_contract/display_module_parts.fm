@@ -1,9 +1,9 @@
-module role_contract
+#module role_contract
 
-import "modus:contract/display_choices"
-import "modus:contract/module"
-import "modus:contract/module_file_writer"
-import "modus:contract/notifications"
+#import "modus:contract/display_choices"
+#import "modus:contract/module"
+#import "modus:contract/module_file_writer"
+#import "modus:contract/notifications"
 
 // The parts of a module file that fills the contract of Display and holds no
 // code: what a host test of a holder, of the check of a holder and of the

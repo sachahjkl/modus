@@ -1,6 +1,6 @@
-module text_rendering
+#module text_rendering
 
-import "modus:vector_font"
+#import "modus:vector_font"
 
 // The model of Myanmar (src/md/features/written_shaping.md, "The models"),
 // as HarfBuzz implements it (hb-ot-shaper-myanmar.cc): the grammar of a

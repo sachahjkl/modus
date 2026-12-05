@@ -1,4 +1,4 @@
-module bar
+#module bar
 
 // The decisions of the compositor that keep a window from a state with no
 // way out (src/md/features/window_resize.md, "The rescale: one state
@@ -7,7 +7,7 @@ module bar
 // full ring of the window does not take, and the background that a surface
 // leaves in its window.
 
-import "modus:contract/ring"
+#import "modus:contract/ring"
 
 // drag_ended_by_release says if the release of the surface of a window
 // ends the drag of the principal in progress: the drag of that window. The

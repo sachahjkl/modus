@@ -56,15 +56,15 @@
 //
 // The locks of the kernel and their order are in docs/ARCHITECTURE.md,
 // "Locks of the kernel".
-module kernel
+#module kernel
 
-import info "modus:contract/boot_info"
-import "modus:contract/fixed_addresses"
-import "modus:contract/format_header"
-import "modulus:budget_tree"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "base:intrinsics"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/format_header"
+#import "modulus:budget_tree"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "base:intrinsics"
 
 KERNEL_MARK :: "kernel: ok"
 ROOT_NAME :: "root"
@@ -140,7 +140,7 @@ entry :: proc "c" (boot: ^info.Boot_Info) -> ! {
 	stolen_time_log()
 	log("kernel: free memory ", Size{free_frames * PAGE_SIZE >> 20, .Mebibytes})
 	log("kernel: framebuffer ", u64(boot.framebuffer.width), "x", u64(boot.framebuffer.height), " at ", Hex(boot.framebuffer.address))
-	when KERNEL_EDGE_COUNTERS {
+	#if KERNEL_EDGE_COUNTERS {
 		edge_counters_start()
 	}
 	// Before any device service: from translation on, a device reaches only

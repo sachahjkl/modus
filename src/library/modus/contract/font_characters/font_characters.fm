@@ -9,7 +9,7 @@
 // then 95 to 190, then 191 for the euro sign. Another character has no
 // character index: it takes the fallback chain of its face, or the
 // replacement glyph (src/md/data/text_encoding.md).
-module font_characters
+#module font_characters
 
 // The two ranges of the characters.
 ASCII_FIRST :: 32 // The space.

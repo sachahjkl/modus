@@ -1,13 +1,13 @@
-module console
+#module console
 
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
-import "lex:console_condition"
-import "modus:console_results"
-import "internal:console/console_stream"
-import "lex:lex_evaluator"
-import "lex:lex_parser"
-import "modus:sentence"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
+#import "lex:console_condition"
+#import "modus:console_results"
+#import "internal:console/console_stream"
+#import "lex:lex_evaluator"
+#import "lex:lex_parser"
+#import "modus:sentence"
 
 // Tables: a value that holds records of one record description, one after
 // the other (module.Type.Table). A Table result of an export gives one, and

@@ -1,8 +1,8 @@
 #+build !freestanding
 #+build !modus
-module text_rendering
+#module text_rendering
 
-import "formula:testing"
+#import "std:testing"
 
 // The fast part and the written part (src/md/features/text_rendering.md,
 // "Where the written shaping lives"): on a simple text, both give each

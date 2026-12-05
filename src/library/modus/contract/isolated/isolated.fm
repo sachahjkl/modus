@@ -94,15 +94,15 @@
 //   call host.
 //
 // See [isolated call](term:isolated-call) and [call host](term:call-host).
-module isolated
+#module isolated
 
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/fixed_addresses"
-import module "modus:contract/module"
-import "modus:contract/ring"
-import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/fixed_addresses"
+module :: #import "modus:contract/module"
+#import "modus:contract/ring"
+#import "base:intrinsics"
 
 // The roles of the context of a call host.
 GRANT_RING :: 0 // Memory: the call ring.

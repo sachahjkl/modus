@@ -6,11 +6,11 @@
 //
 // This package holds no state and runs no instruction of the processor, so
 // a host test checks each encoding.
-module guest_rules
+#module guest_rules
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
 
 // An event in EXITINTINFO and in EVENTINJ (the AMD manual, volume 2,
 // "Event Injection"): bits 0 to 7 the vector, 8 to 10 the type, bit 11 an

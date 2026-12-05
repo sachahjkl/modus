@@ -1,4 +1,4 @@
-module vector_font
+#module vector_font
 
 // The outlines of CFF and CFF2 (src/md/features/script_fonts.md, "A reader
 // of CFF and CFF2"): the Compact Font Format of the tables "CFF " and

@@ -1,12 +1,12 @@
 #+build !freestanding
-module bar
+#module bar
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/scale_factor"
-import "modus:contract/settings"
-import "modus:display"
+#import "std:testing"
+#import "modus:contract/scale_factor"
+#import "modus:contract/settings"
+#import "modus:display"
 
 // A page that the read refuses keeps the scale in force: the all-zero page,
 // a page whose writer is in its change (an odd count), and a page whose

@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module line_editor
+#module line_editor
 
-import _rt "base:runtime"
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
+_rt :: #import "base:runtime"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 
 // The vector form against the scalar form: the same score, the same
 // places, the same match, for every input (docs/SIMD.md, "1. The rule of

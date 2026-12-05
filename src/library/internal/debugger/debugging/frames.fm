@@ -1,4 +1,4 @@
-module debugging
+#module debugging
 
 // The frames of one stack walk. A deeper stack is cut at this count.
 FRAME_CAPACITY :: 32

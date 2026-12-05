@@ -2,11 +2,11 @@
 // with its kind, its signature and its place. Each build writes the link
 // pages of the manual from it, and the site shows it
 // (docs/SITE.md, "The declarations of the sources").
-module build
+#module build
 
-import "formula:collections"
-import rt "../rt"
-import foundation "../foundation"
+#import "std:collections"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
 
 // comment_links gives each link "[label](target)" of the text of a comment,
 // outside its code spans, with the byte where it starts.

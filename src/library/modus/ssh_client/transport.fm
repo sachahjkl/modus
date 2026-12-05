@@ -5,14 +5,14 @@
 // All cryptographic primitives are reused from modus:cryptography_primitives and
 // modus:cryptography (chacha20, poly1305, compatibility_crypto) with zero duplicate
 // implementations and explicit secret erasure.
-module ssh_client
+#module ssh_client
 
-import "modus:contract/byte_order"
-import "modus:contract/errors"
-import "modus:cryptography/chacha20"
-import crypto "modus:cryptography/compatibility_crypto"
-import "modus:cryptography/poly1305"
-import "modus:cryptography_primitives"
+#import "modus:contract/byte_order"
+#import "modus:contract/errors"
+#import "modus:cryptography/chacha20"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+#import "modus:cryptography/poly1305"
+#import "modus:cryptography_primitives"
 
 // Zero context for cryptography calls: no allocator and no thread-local RNG.
 @(private)

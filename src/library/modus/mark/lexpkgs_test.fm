@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module mark
+#module mark
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // A word becomes a mark only through the table of the names: each name
 // gives its member, and a word that names no mark is refused, also a name

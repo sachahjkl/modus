@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:display"
+#import "std:testing"
+#import "modus:display"
 
 @(test)
 command_palette_filters_navigates_and_triggers :: proc(t: ^testing.T) {

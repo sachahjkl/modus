@@ -10,12 +10,12 @@
 // this border, then replaces its overrides in one step: a set that one
 // override refuses changes nothing. A rollback is a set of the generation
 // that it goes back to, with the same check and the same one step.
-module root_delegation
+#module root_delegation
 
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
-import "modus:contract/role_contract"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
+#import "modus:contract/role_contract"
 
 // The most role overrides of one set: one for each role that a plan can
 // give, with room left.

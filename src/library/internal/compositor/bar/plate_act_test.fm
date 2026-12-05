@@ -1,9 +1,9 @@
 #+build !freestanding
-module bar
+#module bar
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 a_press_minimizes_the_group_in_front_raises_one_behind_and_restores_one_minimized :: proc(t: ^testing.T) {

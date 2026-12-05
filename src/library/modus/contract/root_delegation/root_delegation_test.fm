@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module root_delegation
+#module root_delegation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import op "modus:contract/operation"
-import "modus:contract/remote"
-import "modus:contract/role_contract"
+#import "std:testing"
+#import "modus:contract/blake3"
+op :: #import "modus:contract/operation"
+#import "modus:contract/remote"
+#import "modus:contract/role_contract"
 
 @(private = "file")
 fill_nickname :: proc(dst: ^[NICKNAME_CAPACITY]u8, name: string) -> u8 {

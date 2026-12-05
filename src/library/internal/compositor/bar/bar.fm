@@ -5,11 +5,11 @@
 // test. The two read this one table. The palette
 // (src/library/internal/compositor/palette) lists the same names.
 // src/md/features/desktop_shell_look.md holds the design of the look.
-module bar
+#module bar
 
-import process_page "modus:contract/disk_process_page"
-import "modus:mark"
-import "modus:text_rendering"
+process_page :: #import "modus:contract/disk_process_page"
+#import "modus:mark"
+#import "modus:text_rendering"
 
 // The sections of the start menu, in its order: by the module category of
 // each module (src/md/features/desktop_shell_look.md, "The start menu").

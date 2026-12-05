@@ -24,11 +24,11 @@
 //
 // See [disk process page](term:disk-process-page) and
 // [hash prefix](term:hash-prefix).
-module disk_process_page
+#module disk_process_page
 
-import "base:intrinsics"
-import "modus:contract/fixed_addresses"
-import op "modus:contract/operation"
+#import "base:intrinsics"
+#import "modus:contract/fixed_addresses"
+op :: #import "modus:contract/operation"
 
 PAGE_ADDRESS :: fixed_addresses.DISK_PROCESS_PAGE_ADDRESS // Where a process maps the disk process page.
 

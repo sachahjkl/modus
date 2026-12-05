@@ -2,12 +2,12 @@
 //   formula --collection modus=build/formula/modus/library/modus \
 //           --collection internal=build/formula/modus/library/internal \
 //           --define TARGET_OS=Freestanding run src/modules/demonstrations/server run_layout_tests
-module server
+#module server
 
-import "modus:contract/scale_factor"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
+#import "modus:contract/scale_factor"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
 
 @(private = "file")
 server_test_tree: layout.Box_Tree

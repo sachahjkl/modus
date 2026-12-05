@@ -5,13 +5,13 @@
 // draw and how; the generator gives the bytes of the file, or the sentence
 // of a refusal. The data of the mark is in src/library/modus/mark; no other file of
 // the tool calls its drawing procedures for a picture file.
-module resources
+#module resources
 
-import "formula:collections"
-import "formula:format"
-import "modus:mark"
-import foundation "../foundation"
-import rt "../rt"
+#import "std:collections"
+#import "std:format"
+#import "modus:mark"
+foundation :: #import "../foundation"
+rt :: #import "../rt"
 
 // One picture of a mark: how it is drawn. The mark is a member of
 // mark.Mark: the heron of modus, or a mark of lexpkgs. It is in a variant

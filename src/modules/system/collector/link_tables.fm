@@ -3,11 +3,11 @@
 // and the lists of tags that a pass fills grow together in arenas of the
 // budget, never move, and hold one entry for each place of the table of the
 // ends of the process, so input_tags and output_pairs always fit them.
-module collector_service
+#module collector_service
 
-import "base:intrinsics"
-import "modus:contract/wide_grants"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/wide_grants"
+#import "modus:system"
 
 Link_Tables :: struct {
 	links:        system.Arena,

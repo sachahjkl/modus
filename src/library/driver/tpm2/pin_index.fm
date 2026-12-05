@@ -8,10 +8,10 @@
 // PCR 11 with the values of the definition writes it: the system that
 // defined it, after its measure, with the same state of Secure Boot. The
 // payload is the one of modus:contract/tpm_attestation.
-module tpm2
+#module tpm2
 
-import "modus:contract/tpm_attestation"
-import "modus:contract/tpm_service"
+#import "modus:contract/tpm_attestation"
+#import "modus:contract/tpm_service"
 
 COMMAND_NV_WRITE :: u32(0x0000_0137)
 

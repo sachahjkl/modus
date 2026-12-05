@@ -4,18 +4,18 @@
 // Evaluates recipes.build requests against local content-addressed storage,
 // remote object_cache substitution policies, and deterministic sandboxed
 // builders, hashing outputs with tree_hash and recording provenance.
-module recipes_service
+#module recipes_service
 
-import "base:intrinsics"
-import "internal:recipes/recipes_core"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "driver:storage_port"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:recipes/recipes_core"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "driver:storage_port"
+#import "modus:system"
 
 // The tool counts the module, its imports, its load, four processes and four
 // threads. Post-ready C builds and guest builds draw from recipes's default

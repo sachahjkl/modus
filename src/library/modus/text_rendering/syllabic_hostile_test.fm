@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module text_rendering
+#module text_rendering
 
-import "formula:collections"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/text_encoding"
-import "modus:vector_font"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/text_encoding"
+#import "modus:vector_font"
 
 // The shapers of Khmer, Myanmar and USE against hostile text: the syllable
 // machine chooses the longest match and the first pattern on a tie, the

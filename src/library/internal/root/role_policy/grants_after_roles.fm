@@ -1,4 +1,4 @@
-module role_policy
+#module role_policy
 
 // The grants of the connections after a change of the roles
 // (src/md/features/declarations.md, "The trusted display of a plan"). The
@@ -8,7 +8,7 @@ module role_policy
 // service ring has room for those grants: else nothing changes, so no
 // connection keeps a trust that its caller lost.
 
-import "modus:contract/role_contract"
+#import "modus:contract/role_contract"
 
 // grants_room_short says if a service ring has no room for the grants that
 // a change of the roles writes on it: changed[n] grants for the ring of

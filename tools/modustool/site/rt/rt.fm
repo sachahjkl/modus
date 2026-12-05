@@ -1,22 +1,22 @@
 // Shared runtime, arena, string, formatting, OS, time, PNG, and JSON helpers
 // for the pure-Formula verbatim port of Modus's site generator.
-module rt
+#module rt
 
-import "base:intrinsics"
-import "formula:collections"
-import "formula:crypto"
-import "formula:encoding"
-import "formula:format"
-import "formula:image"
-import "formula:json"
-import "formula:linux"
-import "formula:math"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:sort"
-import "formula:strings"
-import "formula:utf8"
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:crypto"
+encoding :: #import "std:encoding/base"
+#import "std:format"
+#import "std:media/image"
+#import "std:encoding/json"
+#import "std:sys/linux"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:sort"
+#import "std:strings"
+#import "std:text/utf8"
 
 // Global working arena bound for the duration of a site generation or check.
 site_arena: ^memory.Arena

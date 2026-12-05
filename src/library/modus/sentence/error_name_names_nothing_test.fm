@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module sentence
+#module sentence
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/errors"
-import "formula:testing"
+#import "modus:contract/errors"
+#import "std:testing"
 
 // A name or a number that names nothing gives an error record, and the
 // record gives a sentence that names the argument. The machine test waits

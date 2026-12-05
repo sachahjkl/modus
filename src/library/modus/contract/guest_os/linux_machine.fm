@@ -1,7 +1,7 @@
-module guest_os
+#module guest_os
 
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
 
 // The machine of a Linux guest of 64 bits that a process runs with
 // `Guest_Run`: the answer to each exit that the kernel gives back. It holds

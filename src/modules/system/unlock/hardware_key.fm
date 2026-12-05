@@ -4,14 +4,14 @@
 // Connects internal:unlock/hardware_key_runtime to unlock's imported
 // cryptography module (ed25519_verify) so enrolled hardware tokens can
 // verify principal unlock challenges with UP+UV and monotonic sign counters.
-module unlock
+#module unlock
 
-import hwk_rt "internal:unlock/hardware_key_runtime"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/hardware_keys"
+hwk_rt :: #import "internal:unlock/hardware_key_runtime"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/hardware_keys"
 
-foreign _ {
+#foreign _ {
 	@(require_results)
 	ed25519_verify :: proc "c" (public, message, signature: ^string, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
 }

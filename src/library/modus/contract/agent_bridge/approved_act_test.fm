@@ -1,15 +1,15 @@
 #+build !freestanding
 #+build !modus
-module agent_bridge
+#module agent_bridge
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import assistant_contract "modus:contract/assistant"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/remote"
-import "modus:contract/wide_grants"
+#import "std:testing"
+assistant_contract :: #import "modus:contract/assistant"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/remote"
+#import "modus:contract/wide_grants"
 
 @(private = "file")
 approved_test_policy :: proc(client_key: [32]u8, now_ms: u64) -> Bridge_Client_Policy {

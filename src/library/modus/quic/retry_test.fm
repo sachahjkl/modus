@@ -4,12 +4,12 @@
 // client through a Retry; the tokens that must not open; the Retries that a
 // client must refuse; the budgets of the work of a server; the answers of
 // the closing state.
-module quic
+#module quic
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
 
 // The pair of a procedure of the call form, as one value that a check
 // compares.

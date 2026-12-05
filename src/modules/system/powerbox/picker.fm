@@ -4,20 +4,20 @@
 // storage service: this service asks the root service, which gives it,
 // for one call of `stores`, a connection that acts for the principal and
 // reads only, and ends it after the call.
-module powerbox_service
+#module powerbox_service
 
-import "base:intrinsics"
-import "internal:powerbox/powerbox_core"
-import "modus:contract/blake3"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/powerbox"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:storage"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:powerbox/powerbox_core"
+#import "modus:contract/blake3"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/powerbox"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:storage"
+#import "modus:system"
 
 // Hang bound of a wait for the store list: matches system.ANSWER_BOUND_MILLISECONDS
 // so a slow storage answer never fails prematurely; a refusal from root or a

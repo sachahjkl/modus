@@ -1,6 +1,6 @@
-module notes
+#module notes
 
-import "modus:contract/errors"
+#import "modus:contract/errors"
 
 // The log facts of notes (src/md/features/log_facts.md). A machine test
 // waits on these sentences: the title of a note is its first line, so a

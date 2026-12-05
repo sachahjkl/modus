@@ -1,9 +1,9 @@
-module kernel
+#module kernel
 
-import info "modus:contract/boot_info"
-import "modulus:acpi_processors"
-import "modulus:time_base"
-import "base:intrinsics"
+info :: #import "modus:contract/boot_info"
+#import "modulus:acpi_processors"
+#import "modulus:time_base"
+#import "base:intrinsics"
 
 // The interrupt controller of each processor (local APIC): the timer, and
 // the interrupts that one processor sends to another. It also holds the

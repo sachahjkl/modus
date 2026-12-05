@@ -1,8 +1,8 @@
 #+build !freestanding
 #+build !modus
-module tpm_service
+#module tpm_service
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 INTERVAL :: WAIT_REPORT_INTERVAL_MILLISECONDS

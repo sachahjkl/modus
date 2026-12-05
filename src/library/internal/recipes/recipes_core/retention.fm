@@ -5,12 +5,12 @@
 // nothing names: no realisation of the store, no recipe of the store or of
 // the registry, and no put of this run of the service. A pass that cannot read
 // all that it must, or whose marks pass their bound, removes nothing.
-module recipes_core
+#module recipes_core
 
-import "modus:contract/blake3"
-import gb "modus:contract/guest_builder"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+gb :: #import "modus:contract/guest_builder"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
 
 // Plan value: default output block limit for a builder whose recipe sets
 // output_block_limit = 0 (16 384 blocks of 4 KiB = 64 MiB, matching

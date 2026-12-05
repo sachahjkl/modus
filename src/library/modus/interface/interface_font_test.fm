@@ -1,17 +1,17 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import _rt "base:runtime"
-import "formula:sync"
-import "formula:testing"
-import "modus:contract/draw_record"
-import "modus:contract/font_outlines"
-import "modus:contract/scale_factor"
-import "modus:contract/settings"
-import "modus:display"
-import "modus:graphics"
-import "modus:text_rendering"
+_rt :: #import "base:runtime"
+#import "std:sync"
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:contract/font_outlines"
+#import "modus:contract/scale_factor"
+#import "modus:contract/settings"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:text_rendering"
 
 // The interface font of the tests: the faces B612 Regular and B612 Bold,
 // from the font outlines that interface_outlines_open opened.

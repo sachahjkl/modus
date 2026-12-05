@@ -1,6 +1,6 @@
-module clock
+#module clock
 
-import "modus:contract/errors"
+#import "modus:contract/errors"
 
 // The log facts of the clock application (src/md/features/log_facts.md).
 // A Text field comes last, and holds its longest text and a zero byte.

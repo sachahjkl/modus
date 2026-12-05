@@ -1,9 +1,9 @@
 // Exercises Formula standard library primitives and modus system contracts.
-module core_probe
+#module core_probe
 
-import "formula:memory"
-import "formula:sync"
-import "modus:system"
+#import "std:memory"
+#import "std:sync"
+#import "modus:system"
 
 // Plan value: minimal working memory for freestanding probe checks on one thread.
 MODULE_BUDGET :: system.Stated_Budget {

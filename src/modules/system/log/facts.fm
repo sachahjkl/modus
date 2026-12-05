@@ -1,7 +1,7 @@
-module log
+#module log
 
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
 
 // The log facts of the window log (src/md/features/log_facts.md, "The
 // migration"): each line, as a record of fields. Each fact

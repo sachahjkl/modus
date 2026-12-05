@@ -2,18 +2,18 @@
 // difference of a plan and gives the decision of the principal
 // (src/md/features/declarations.md, "Apply, the difference and the
 // rollback"). The port of the private store is modus:storage_port.
-module plans_service
+#module plans_service
 
-import "internal:plans/plans_core"
-import "modus:contract/blake3"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/module"
-import description "modus:contract/plan_value_description"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/ring"
-import "modus:contract/role_contract"
-import "modus:system"
+#import "internal:plans/plans_core"
+#import "modus:contract/blake3"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+description :: #import "modus:contract/plan_value_description"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/ring"
+#import "modus:contract/role_contract"
+#import "modus:system"
 
 // The ring to the root service: Connect to the display, and Plan_Roles.
 // Both wait for their own completion by its tag, one at a time: the service

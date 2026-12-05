@@ -4,12 +4,12 @@
 // Operates strictly over driver_harness.Register_IO and driver_harness.Dma_Memory
 // with zero kernel calls and zero heap allocation so the live usb_xhci device
 // service and adversarial host fault-injection tests run one state machine.
-module xhci
+#module xhci
 
-import "base:intrinsics"
-import "driver:driver_harness"
-import "modus:contract/enum_word"
-import "modus:contract/usb"
+#import "base:intrinsics"
+#import "driver:driver_harness"
+#import "modus:contract/enum_word"
+#import "modus:contract/usb"
 
 // Format property: xHCI page size and minimum BAR0 register window size.
 PAGE_SIZE :: u64(4096)

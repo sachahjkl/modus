@@ -4,7 +4,7 @@
 // table and draws the rows; the places and the acts are here, so a host
 // test reads the same layout as the screen
 // (src/md/features/powerbox.md, "The grant").
-module bar
+#module bar
 
 // A process holds at most 32 requested grants, and the windows of all the
 // processes share this table: past it, a new grant is refused, never cut.

@@ -1,12 +1,12 @@
-module text_rendering
+#module text_rendering
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/text_encoding"
-import "modus:system"
-import "modus:vector_font"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/text_encoding"
+#import "modus:system"
+#import "modus:vector_font"
 
 // The two parts of the package (src/md/features/text_rendering.md, "Where
 // the written shaping lives"). The fast part places a text of simple
@@ -173,7 +173,7 @@ held_font_take :: proc "contextless" (held: Held_Font) -> (missing: Outline_Font
 // compiled in, or the exports of the library module text_rendering. Each
 // gives called false when the module refused the call, as before its open:
 // the caller then places the text one character at a time.
-when WRITTEN_SHAPING_COMPILED_IN {
+#if WRITTEN_SHAPING_COMPILED_IN {
 	// The written part is compiled in: the fonts of the state are open
 	// whole, so nothing is held.
 	@(private)
@@ -188,7 +188,7 @@ when WRITTEN_SHAPING_COMPILED_IN {
 } else {
 	// The declarations name the records of the package: the check of the
 	// declarations of an import reads the layout of a struct by its name.
-	foreign _ {
+	#foreign _ {
 		@(require_results, link_name = "process_fonts_open")
 		module_process_fonts_open :: proc "c" (boot: ^system.Bytes_To_Read, scripts: ^system.Bytes_To_Read, held: ^system.Table_To_Append(Held_Font), error: ^errors.Error_Record) -> (outcome: call_outcome.Call_Outcome, value: i64) ---
 		@(require_results, link_name = "process_fonts_places")

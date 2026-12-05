@@ -14,10 +14,10 @@
 //   only, and accepted picks mint one attenuated single-store handle;
 // - Plan_Difference dialogs apply whole or refuse whole with no per-item ticks
 //   and no duration choice.
-module powerbox_core
+#module powerbox_core
 
-import "modus:contract/blake3"
-import "modus:contract/powerbox"
+#import "modus:contract/blake3"
+#import "modus:contract/powerbox"
 
 // Maximum concurrent pending dialogs queued for a single session.
 MAX_PENDING_DIALOGS :: 3

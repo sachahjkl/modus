@@ -9,20 +9,20 @@
 // c_compiler and assembles the text via assemble in zero-grant child call
 // hosts, validates the resulting module, and writes it to the output store
 // under "module".
-module c_builder
+#module c_builder
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
-import "modus:contract/value_kinds"
-import "modus:storage"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
+#import "modus:contract/value_kinds"
+#import "modus:storage"
+#import "modus:system"
 
 // Format property: piece size fitting inside a storage call region.
 STORE_PIECE_BYTES :: 32 * 1024

@@ -12,10 +12,10 @@
 // The boot program, the root service and the process `boot` compute the
 // card with this package. It uses integers only and allocates nothing,
 // because the boot program has no allocator.
-module image_card
+#module image_card
 
-import info "modus:contract/boot_info"
-import module "modus:contract/module"
+info :: #import "modus:contract/boot_info"
+module :: #import "modus:contract/module"
 
 // What a file of the boot image is: the kind sets its color and its row.
 File_Kind :: enum u8 {

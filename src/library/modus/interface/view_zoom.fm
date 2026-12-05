@@ -4,10 +4,10 @@
 // Every view that calls frame_begin gets independent Ctrl++/Ctrl+-/Ctrl+0 zoom
 // (0.5x to 4.0x in eighths) composed in one exact rounding step with the
 // desktop scale factor, with zero per-program zoom code.
-module interface
+#module interface
 
-import "modus:contract/scale_factor"
-import "modus:display"
+#import "modus:contract/scale_factor"
+#import "modus:display"
 
 // view_zoom_current returns the active per-view zoom of state (.One when unset).
 view_zoom_current :: proc "contextless" (state: ^Interface_State) -> scale_factor.View_Zoom {

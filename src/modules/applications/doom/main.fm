@@ -10,18 +10,18 @@
 // The image ships Freedoom Phase 1 in the tree `freedoom`. An IWAD that the
 // principal places in the private store `doom` (`freedoom1.wad`, `doom1.wad`,
 // `doom.wad`, `freedoom2.wad`, or `doom2.wad`) wins over it.
-module doom
+#module doom
 
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/storage_object"
-import "modus:contract/storage_status"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/storage_object"
+#import "modus:contract/storage_status"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:storage"
+#import "modus:system"
 
 // The circular audio sample region shared with the sound service before ready.
 MODULE_START_OBJECTS :: [?]system.Start_Object{SOUND_REGION_PAGES}

@@ -17,11 +17,11 @@
 // range and each byte of text once, and the reads after it need no check.
 //
 // See [link page](term:link-page) and [resource](term:resource).
-module manual_pages
+#module manual_pages
 
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/text_encoding"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/text_encoding"
 
 // The magic and the version are the row Manual_Pages of format_header: the
 // bytes "MANPAGES", then the version. A reader refuses another.

@@ -1,16 +1,16 @@
 #+build !freestanding
 #+build !modus
-module wiring_service
+#module wiring_service
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/ring"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/ring"
 
 // Unknown command words, None, and max(u32) are refused before any field is read.
 @(test)

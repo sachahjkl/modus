@@ -1,12 +1,12 @@
 #+build !freestanding
-module replacement_signature
+#module replacement_signature
 
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/format_header"
-import "modus:contract/replacement_list"
-import "modus:contract/system_description"
-import "modus:cryptography/ed25519"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/format_header"
+#import "modus:contract/replacement_list"
+#import "modus:contract/system_description"
+#import "modus:cryptography/ed25519"
 
 // list_encode gives the bytes of a list: the header, then the rows. The
 // tool has the same procedure; a source of the system calls no allocator.

@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module locale_cldr
+#module locale_cldr
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 cldr_locales_plurals_messages_and_azerty_keyboard :: proc(t: ^testing.T) {

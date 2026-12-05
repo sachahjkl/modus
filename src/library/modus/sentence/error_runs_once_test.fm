@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module sentence
+#module sentence
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/errors"
-import module "modus:contract/module"
-import "formula:testing"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+#import "std:testing"
 
 // The two records of the rule of a module that runs once on the machine:
 // the start while a process of its file runs says that another runs it, and

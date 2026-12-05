@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module unicode_latin
+#module unicode_latin
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 nfc_check_refuses_nfd_and_normalizes_latin :: proc(t: ^testing.T) {

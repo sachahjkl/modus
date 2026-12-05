@@ -11,7 +11,7 @@
 // strings holds addresses that a loader writes, and the drawing module,
 // which reads the settings page, must have no such data
 // (docs/MODULE_CONTRACT.md, "A library as a module").
-module language_tag
+#module language_tag
 
 // The calendar of a locale: the keyword `ca` of the extension `u`.
 Calendar :: enum u8 {

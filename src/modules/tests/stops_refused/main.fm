@@ -12,9 +12,9 @@
 // **What a reader sees.** No window: the line `stops_refused: it refuses
 // its context on purpose`, once, and the lines of the root service and of
 // the start policy about its stop.
-module stops_refused
+#module stops_refused
 
-import "modus:system"
+#import "modus:system"
 
 @(export, link_name = "entry")
 entry :: proc "c" (_: ^system.Context) -> ! {

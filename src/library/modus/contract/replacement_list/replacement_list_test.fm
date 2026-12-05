@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module replacement_list
+#module replacement_list
 
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/format_header"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/format_header"
 
 // list_of writes a list as the tool does: the header, then the rows.
 @(private = "file")

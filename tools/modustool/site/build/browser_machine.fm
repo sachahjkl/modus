@@ -1,10 +1,10 @@
 // Browser machine constants, static page files, and trust hash helpers
 // needed by the site generator (src/md/features/browser_machine.md).
-module build
+#module build
 
-import "modus:contract/system_description"
-import rt "../rt"
-import foundation "../foundation"
+#import "modus:contract/system_description"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
 
 BROWSER_MACHINE_FOLDER             :: foundation.BUILD_FOLDER + "/browser_machine"
 BROWSER_MACHINE_KERNEL_FILE        :: "modulus_kernel.wasm"

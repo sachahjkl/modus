@@ -1,6 +1,6 @@
-module db_browser
+#module db_browser
 
-import "modus:contract/errors"
+#import "modus:contract/errors"
 
 // Structured log facts of db_browser (src/md/features/log_facts.md).
 

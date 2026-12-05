@@ -1,10 +1,10 @@
-module browser
+#module browser
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/html_css"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/html_css"
 
 // The tests of the fetch: the request that the browser writes, and the
 // policy that it applies to each answer, edge by edge.

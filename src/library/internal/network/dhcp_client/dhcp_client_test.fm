@@ -1,12 +1,12 @@
 #+build !freestanding
-module dhcp_client
+#module dhcp_client
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/chosen_values"
-import "modus:contract/plan_values"
-import "modus:network"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/chosen_values"
+#import "modus:contract/plan_values"
+#import "modus:network"
 
 @(private = "file")
 HARDWARE :: [6]u8{0x52, 0x54, 0x00, 0x12, 0x34, 0x56}

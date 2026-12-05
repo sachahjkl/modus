@@ -7,14 +7,14 @@
 // an isolated per-USB-device Device_Endpoint_Grant token, configures Boot
 // Protocol, reads reports through EP0 GET_REPORT and Interrupt-IN polling,
 // decodes them with driver:usb_hid, and emits structured input facts.
-module usb_hid_service
+#module usb_hid_service
 
-import "driver:usb_hid"
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/usb"
-import "modus:system"
+#import "driver:usb_hid"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/usb"
+#import "modus:system"
 
 // Plan value: calm 50 Hz idle polling cadence for non-blocking Interrupt-IN reads.
 POLL_INTERVAL_MILLISECONDS :: u64(20)

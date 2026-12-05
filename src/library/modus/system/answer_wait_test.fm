@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import op "modus:contract/operation"
-import "formula:testing"
+op :: #import "modus:contract/operation"
+#import "std:testing"
 
 // A deadline is never in the past and never wraps. The edges come first:
 // the largest time, one below it, the last time whose sum still fits and

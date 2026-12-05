@@ -1,15 +1,15 @@
 // Compact 16-byte VM values, 24-byte tagged-union thunks, sorted UTF-8 record
 // shapes, console host-border values, and deterministic evaluation profiling
 // (src/md/features/declarations.md, "Lex v2 engine").
-module lex_evaluator
+#module lex_evaluator
 
-import "lex:console_condition"
-import "lex:console_language"
-import "modus:contract/blake3"
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
-import "modus:hash_table"
-import "lex:lex_parser"
+#import "lex:console_condition"
+#import "lex:console_language"
+#import "modus:contract/blake3"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
+#import "modus:hash_table"
+#import "lex:lex_parser"
 
 // Evaluation step budget shared by both modes. Every VM instruction, thunk
 // force, bulk string/list op, overlay compaction, structural comparison, and

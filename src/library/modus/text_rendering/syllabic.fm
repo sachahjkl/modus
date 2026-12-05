@@ -1,7 +1,7 @@
-module text_rendering
+#module text_rendering
 
-import "modus:contract/text_encoding"
-import "modus:vector_font"
+#import "modus:contract/text_encoding"
+#import "modus:vector_font"
 
 // The shapers of Khmer, Myanmar and the Universal Shaping Engine
 // (src/md/features/written_shaping.md, "Khmer, Myanmar and the Universal

@@ -4,9 +4,9 @@
 // heron, in the colors of the parts of the heron. The crates are the main
 // mark; the heron with a crate is a secondary mark, for a place that wants
 // to say that lexpkgs comes from modus.
-module mark
+#module mark
 
-import "modus:graphics"
+#import "modus:graphics"
 
 // Three crates stacked on the water: two at the bottom, one on top. Each
 // crate is one part in a color of the heron, with a pale lid one cell wider

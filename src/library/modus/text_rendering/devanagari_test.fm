@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module text_rendering
+#module text_rendering
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:vector_font"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:vector_font"
 
 // The shaper of Devanagari (indic.fm) against HarfBuzz. The expected
 // glyphs come from HarfBuzz 12.3.0, through uharfbuzz 0.53.2 of nixpkgs, on

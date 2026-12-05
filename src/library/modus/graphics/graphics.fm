@@ -20,9 +20,9 @@
 //   log and of the classes of code.
 //
 // See (docs/DESIGN.md) for the rules and (docs/FONTS.md) for the text.
-module graphics
+#module graphics
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // A color is 0x00RRGGBB.
 Color :: u32

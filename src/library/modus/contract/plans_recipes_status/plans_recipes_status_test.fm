@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module plans_recipes_status
+#module plans_recipes_status
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 status_word_borders_refuse_zero_and_out_of_range :: proc(t: ^testing.T) {

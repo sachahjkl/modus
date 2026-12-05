@@ -1,8 +1,8 @@
 #+build !freestanding
 #+build !modus
-module text_rendering
+#module text_rendering
 
-import "formula:testing"
+#import "std:testing"
 
 // The place of a glyph of text: the nearest third of a pixel, a half
 // toward the next position, on each side of 0. A position_count of 1 gives

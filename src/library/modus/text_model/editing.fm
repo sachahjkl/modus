@@ -1,4 +1,4 @@
-module text_model
+#module text_model
 
 // The edits that a developer makes each day on whole words and whole
 // lines: the moves by word, the word and the line of a double and a triple

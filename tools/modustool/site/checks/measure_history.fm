@@ -1,15 +1,15 @@
 // The measure history: the measure record of each release, one file for
 // each release in docs/measures/releases/, and a chart of each measure over
 // the releases on the page of the measured numbers.
-module checks
+#module checks
 
-import "formula:collections"
-import "formula:sort"
-import "formula:strings"
-import module "modus:contract/module"
-import rt "../rt"
-import foundation "../foundation"
-import build "../build"
+#import "std:collections"
+#import "std:sort"
+#import "std:strings"
+module :: #import "modus:contract/module"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
+build :: #import "../build"
 
 MEASURE_HISTORY_FOLDER :: MEASURE_RECORD_FOLDER + "/releases"
 MEASURE_HISTORY_FILE_EXTENSION :: ".txt"

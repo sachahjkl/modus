@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module ssh_client
+#module ssh_client
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/text_encoding"
-import "modus:cryptography_primitives"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/text_encoding"
+#import "modus:cryptography_primitives"
 
 // The pair of a procedure of the call form, as one value that a check
 // compares.

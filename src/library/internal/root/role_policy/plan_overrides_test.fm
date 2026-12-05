@@ -1,12 +1,12 @@
 #+build !freestanding
-module role_policy
+#module role_policy
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/role_contract"
-import rd "modus:contract/root_delegation"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/role_contract"
+rd :: #import "modus:contract/root_delegation"
 
 // The boot image of these tests: two modules that fill each contract, and
 // one that fills none.

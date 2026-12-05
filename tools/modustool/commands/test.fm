@@ -3,14 +3,14 @@
 // `src/runtime/`, `src/library/`, and `tools/modustool/tests/`, prepares the
 // zero-copy non-test symlink view once, and executes every suite across a
 // `formula:threads` worker pool.
-module commands
+#module commands
 
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
 
 Test_Mode :: enum u8 {
 	Invalid = 0,
@@ -306,7 +306,7 @@ run_runtime_asm_test :: proc(
 	}
 
 	b := strings.builder_make(worker_arena)
-	_ = strings.builder_append_string(&b, "module build\n\nimport \"base:compiler\"\nimport \"formula:elf\"\n\n#run build()\n\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_compile(w, \"src\"))\n\tassert(elf.write_object(w, \"test.o\", ")
+	_ = strings.builder_append_string(&b, "#module build\n\n#import \"base:compiler\"\n#import \"std:binary/elf\"\n\n#run build()\n\nbuild :: proc() {\n\tw := compiler.workspace_create()\n\tassert(compiler.workspace_compile(w, \"src\"))\n\tassert(elf.write_object(w, \"test.o\", ")
 	_ = append_quoted_literal(&b, tc_case.entry_proc)
 	_ = strings.builder_append_string(&b, "))\n}\n")
 	build_fm, bfm_ok := path.join(worker_arena, work_dir, "build.fm")
@@ -322,7 +322,7 @@ run_runtime_asm_test :: proc(
 	fcmd := collections.array_make(worker_arena, string)
 	if len(tc.formula_library) > 0 {
 		lb := strings.builder_make(worker_arena)
-		_ = strings.builder_append_string(&lb, "formula=")
+		_ = strings.builder_append_string(&lb, "std=")
 		_ = strings.builder_append_string(&lb, tc.formula_library)
 		_ = collections.array_append(&fcmd, "--collection")
 		_ = collections.array_append(&fcmd, strings.builder_to_string(&lb))
@@ -442,7 +442,7 @@ run_one_test_worker :: proc(worker_arena: ^memory.Arena, task_index: int, raw_ct
 	cmd := collections.array_make(worker_arena, string)
 	if len(ctx.tc.formula_library) > 0 {
 		b := strings.builder_make(worker_arena)
-		_ = strings.builder_append_string(&b, "formula=")
+		_ = strings.builder_append_string(&b, "std=")
 		_ = strings.builder_append_string(&b, ctx.tc.formula_library)
 		_ = collections.array_append(&cmd, "--collection")
 		_ = collections.array_append(&cmd, strings.builder_to_string(&b))

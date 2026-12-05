@@ -1,10 +1,10 @@
 // The tokens of a Formula (or Odin) source that the declaration index and the
 // colors of the code on the site both read: the reader of a word of the language.
-module build
+#module build
 
-import "formula:collections"
-import rt "../rt"
-import foundation "../foundation"
+#import "std:collections"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
 
 // The built-in types of Formula/Odin: a name of this list in code is of the
 // class Type.

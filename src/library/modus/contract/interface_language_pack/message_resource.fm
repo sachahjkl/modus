@@ -4,11 +4,11 @@
 // Zero runtime template parsing: build tools compile `.mf2` files into sorted
 // flat binary tables (the row Message_Table of format_header), and processes validate and format messages
 // directly from immutable bytes.
-module interface_language_pack
+#module interface_language_pack
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
 
 // The magic and the version of a compiled MessageFormat 2 table are the
 // row Message_Table of format_header.

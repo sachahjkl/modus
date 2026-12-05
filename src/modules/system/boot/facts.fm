@@ -1,4 +1,4 @@
-module boot
+#module boot
 
 // The log facts of the window of the boot (src/md/features/log_facts.md):
 // the stages, the memory ranges and the processes that it shows, as a

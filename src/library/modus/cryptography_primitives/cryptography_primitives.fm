@@ -28,21 +28,21 @@
 //   the frames of the origin hold expanded keys and hash states.
 //
 // The names of the algorithms stay as their standards write them.
-module cryptography_primitives
+#module cryptography_primitives
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
-import "modus:cryptography/aes"
-import "modus:cryptography/chacha20"
-import "modus:cryptography/chacha20poly1305"
-import bytes "modus:cryptography/compatibility_bytes"
-import crypto "modus:cryptography/compatibility_crypto"
-import "modus:cryptography/ed25519"
-import "modus:cryptography/hkdf"
-import "modus:cryptography/hmac"
-import "modus:cryptography/sha2"
-import x25519_curve "modus:cryptography/x25519"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
+#import "modus:cryptography/aes"
+#import "modus:cryptography/chacha20"
+#import "modus:cryptography/chacha20poly1305"
+bytes :: #import "modus:cryptography/compatibility_bytes"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+#import "modus:cryptography/ed25519"
+#import "modus:cryptography/hkdf"
+#import "modus:cryptography/hmac"
+#import "modus:cryptography/sha2"
+x25519_curve :: #import "modus:cryptography/x25519"
 
 TAG_SIZE :: 16
 NONCE_SIZE :: 12

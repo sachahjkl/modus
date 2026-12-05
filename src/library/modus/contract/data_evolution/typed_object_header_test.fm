@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module data_evolution
+#module data_evolution
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
 
 // The format header of a typed object at its border: each byte of the
 // magic changed, version 0, the version before, the next version and the

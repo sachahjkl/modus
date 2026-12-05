@@ -2,11 +2,11 @@
 // (src/md/features/rich_widgets.md): styled buttons with tactile
 // hover/pressed/disabled states, toggle switches, segmented controls, tab
 // bars, draggable sliders, status badges, and drag-and-drop reorderable lists.
-module interface
+#module interface
 
-import "modus:contract/accessibility"
-import "modus:display"
-import "modus:graphics"
+#import "modus:contract/accessibility"
+#import "modus:display"
+#import "modus:graphics"
 
 // Visual role of a styled button.
 Button_Variant :: enum u8 {

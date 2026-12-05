@@ -55,17 +55,17 @@
 // of power gives the old record or the new one, never a mix. At boot the
 // root service starts `settings` for one pass with no window: it reads the
 // record and writes the page.
-module settings
+#module settings
 
-import "base:intrinsics"
-import "modus:contract/chosen_values"
-import "modus:contract/enum_word"
-import "modus:contract/fixed_addresses"
-import "modus:contract/language_tag"
-import "modus:contract/module"
-import "modus:contract/plan_values"
-import op "modus:contract/operation"
-import "modus:contract/scale_factor"
+#import "base:intrinsics"
+#import "modus:contract/chosen_values"
+#import "modus:contract/enum_word"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/language_tag"
+#import "modus:contract/module"
+#import "modus:contract/plan_values"
+op :: #import "modus:contract/operation"
+#import "modus:contract/scale_factor"
 
 PAGE_ADDRESS :: fixed_addresses.SETTINGS_PAGE_ADDRESS // Where a process maps the settings page.
 // Where a process with a surface maps a page of its own, in the format of

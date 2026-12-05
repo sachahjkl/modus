@@ -1,7 +1,7 @@
-module operation
+#module operation
 
-import "modus:contract/enum_word"
-import "modus:contract/errors"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
 
 // What a process says about its work when it stops itself
 // (src/md/api/process_stop.md). The process passes it to `Process_Stop`

@@ -1,6 +1,6 @@
-module image_decode
+#module image_decode
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
 // Freestanding, zero-allocation PNG decoder supporting bit depth 8 and
 // color types Grayscale (0), Truecolor (2), Indexed (3), Grayscale+Alpha (4),
@@ -14,9 +14,9 @@ import build_target "base:target"
 // streaming scratch, a validation pass verifies the entire DEFLATE stream,
 // Adler-32, filter bytes, and palette indices before the write pass runs.
 
-import "base:intrinsics"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // Standard 8-byte PNG file signature.
 PNG_SIGNATURE :: [8]u8{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}
@@ -861,7 +861,7 @@ paeth_predictor :: #force_inline proc "contextless" (a, b, c: u8) -> u8 {
 
 // png_unfilter_row applies a PNG scanline filter in the target's vector form.
 png_unfilter_row :: #force_inline proc "contextless" (filter: Png_Filter, dst: []u8, raw: []u8, prev: []u8, bytes_per_pixel: int) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		png_unfilter_row_simd(filter, dst, raw, prev, bytes_per_pixel)
 	} else {
 		png_unfilter_row_scalar(filter, dst, raw, prev, bytes_per_pixel)

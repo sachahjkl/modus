@@ -1,9 +1,9 @@
-module address_space
+#module address_space
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The log facts of the demonstration address_space
 // (src/md/features/log_facts.md, "The facts of the demonstrations"): its

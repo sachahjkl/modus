@@ -25,14 +25,14 @@
 // sees**: no window; one line "generic_wiring: ...: as it must" for each
 // case, then "generic_wiring: ok", or a line "generic_wiring: WRONG: ...".
 // It stops itself with Done, or Failed after a WRONG line.
-module generic_wiring
+#module generic_wiring
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/output"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/output"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:system"
 
 // The probe of generic_source.
 Probe :: struct {

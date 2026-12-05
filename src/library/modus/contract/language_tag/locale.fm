@@ -15,9 +15,9 @@
 // language alone), a private use (`-x-`), an extension other than `u`,
 // an attribute of `u`, a keyword of `u` outside `ca`, `co`, `fw`, `hc`,
 // `ms`, `nu` and `rg`, a third variant, a repeated variant or keyword.
-module language_tag
+#module language_tag
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 LOCALE_TEXT_CAPACITY :: 128 // The bytes of the text of a locale at most: its longest canonical text is 117 bytes.
 LANGUAGE_BYTES :: 8 // A language subtag of 2 to 8 letters.

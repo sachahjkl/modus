@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module html_css
+#module html_css
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/draw_record"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/draw_record"
 
 // The tests of the CSS engine: the selectors and their specificity, the
 // cascade, and the layout of borders, text alignment, tables and display.

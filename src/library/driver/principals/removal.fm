@@ -1,8 +1,8 @@
-module principals
+#module principals
 
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
 
 // Durable state machine for self-removal of a named principal
 // (src/md/features/several_principals.md, "The rest").

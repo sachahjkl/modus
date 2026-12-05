@@ -1,10 +1,10 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modulus:extended_switch"
-import "modulus:guest_rules"
-import "modulus:word_table"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modulus:extended_switch"
+#import "modulus:guest_rules"
+#import "modulus:word_table"
 
 // A guest (src/md/features/guest.md; docs/ARCHITECTURE.md, "A guest"): a
 // process whose page table is the nested page table of a guest processor,

@@ -1,4 +1,4 @@
-module bar
+#module bar
 
 // The presses on a title bar: a double press toggles the maximize of its
 // window, and a drag of a maximized window gives it back its size of

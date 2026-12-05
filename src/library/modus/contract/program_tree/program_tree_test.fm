@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module program_tree
+#module program_tree
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/tree_hash"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/tree_hash"
 
 @(private = "file")
 sample_hash :: proc(tag: u8) -> blake3.Hash {

@@ -1,8 +1,8 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:testing"
+#import "std:testing"
 
 // The element names of a frame: a button by its label, a text input by its
 // placeholder, a part of a scroll bar by two words; the first element of a

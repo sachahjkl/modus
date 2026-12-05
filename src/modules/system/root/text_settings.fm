@@ -1,13 +1,13 @@
-module root
+#module root
 
-import "modus:contract/root_ring"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/ring"
-import "modus:contract/settings"
-import "modus:display"
-import "driver:principals"
-import "modus:system"
+#import "modus:contract/root_ring"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/ring"
+#import "modus:contract/settings"
+#import "modus:display"
+#import "driver:principals"
+#import "modus:system"
 
 // The text settings of the system (docs/FONTS.md): this service creates the
 // settings page and maps the page (or each window's presentation page) into

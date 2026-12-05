@@ -1,11 +1,11 @@
 #+build !freestanding
-module hardware_key_runtime
+#module hardware_key_runtime
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/format_header"
-import "modus:contract/hardware_keys"
+#import "std:testing"
+#import "modus:contract/format_header"
+#import "modus:contract/hardware_keys"
 
 @(private = "file")
 verify_accept :: proc "contextless" (

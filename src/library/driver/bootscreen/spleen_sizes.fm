@@ -2,9 +2,9 @@
 //
 // The font is Spleen 12x24, 16x32 and 32x64 2.1.0, Copyright (c) 2018-2024, Frederic Cambus.
 // Its license is BSD 2-Clause: see src/library/modus/graphics/FONT_LICENSE.
-module bootscreen
+#module bootscreen
 
-import "modus:contract/font_characters"
+#import "modus:contract/font_characters"
 
 // One glyph is one row per line, from the top: 16 bits for a width up to
 // 16, with the left pixel in bit 15, and 32 bits for 32x64, with the left

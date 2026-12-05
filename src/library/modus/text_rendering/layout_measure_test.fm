@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module text_rendering
+#module text_rendering
 
-import "formula:format"
-import "formula:os"
-import "formula:testing"
+#import "std:format"
+#import "std:os"
+#import "std:testing"
 
 // The time of the shaping of a line of each script that reads the tables
 // GSUB and GPOS of its font: printed as a measure, never asserted. Opt-in:
@@ -23,7 +23,7 @@ print_measure :: proc(template: string, args: []format.Value) {
 
 @(test)
 the_time_of_a_line_of_each_script :: proc(t: ^testing.T) {
-	when !MEASURE {
+	#if !MEASURE {
 		return
 	}
 	test_state_take()

@@ -3,26 +3,26 @@
 // programs with a pure-Formula C module builder, proves that the module
 // imports nothing and holds no instruction that reaches the host, then loads
 // a copy of the module for each test and calls its typed exports.
-module c_programs
+#module c_programs
 
-import "formula:collections"
-import "formula:format"
-import "formula:linux"
-import "formula:memory"
-import "formula:os"
-import "formula:sort"
-import "formula:strings"
-import "formula:sync"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/format_header"
-import module "modus:contract/module"
-import "modus:contract/module_file_writer"
-import op "modus:contract/operation"
-import "modus:contract/release"
-import "modus:contract/value_kinds"
+#import "std:collections"
+#import "std:format"
+#import "std:sys/linux"
+#import "std:memory"
+#import "std:os"
+#import "std:sort"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/format_header"
+module :: #import "modus:contract/module"
+#import "modus:contract/module_file_writer"
+op :: #import "modus:contract/operation"
+#import "modus:contract/release"
+#import "modus:contract/value_kinds"
 
 LEXPKGS_SOURCE_VARIABLE :: "LEXPKGS_SOURCE"
 

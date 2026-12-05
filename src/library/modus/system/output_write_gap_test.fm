@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:sync"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/output"
-import "modus:contract/ring"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:sync"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/output"
+#import "modus:contract/ring"
 
 // Serializes host seam tests because stream_ends and wiring_ring are
 // package-level state shared across host seam tests.

@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module accessibility
+#module accessibility
 
-import "base:intrinsics"
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/draw_record"
+#import "base:intrinsics"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/draw_record"
 
 @(private = "package")
 Test_Builder :: struct {

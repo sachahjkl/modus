@@ -5,10 +5,10 @@
 // the kernel. Each step takes a word only in the stage that waits for it,
 // and only with the tag or the flow that it waits for; any other word is
 // refused with its Flow_Refusal and changes nothing.
-module wide_grant_flow
+#module wide_grant_flow
 
-import "modus:contract/blake3"
-import "modus:contract/wide_grants"
+#import "modus:contract/blake3"
+#import "modus:contract/wide_grants"
 
 // After a refused screen, the key gets no screen for this long, on the
 // clock of the system.

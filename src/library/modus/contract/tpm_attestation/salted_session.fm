@@ -5,10 +5,10 @@
 // Parameter encryption keeps secrets confidential across a discrete TPM bus.
 // Every session requires non-zero salt and non-zero distinct caller and TPM
 // nonces; a refused call never mutates session state or output buffers.
-module tpm_attestation
+#module tpm_attestation
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // Standard 32-byte SHA-256 session nonce size.
 NONCE_SIZE :: 32

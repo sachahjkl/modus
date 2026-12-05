@@ -11,12 +11,12 @@
 // Revoking a stolen machine signs a new list with a higher sequence number
 // marking that machine Revoked (or omitting it) while preserving the principal's
 // root identity across every remaining machine.
-module machine_mesh
+#module machine_mesh
 
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
-import "modus:contract/remote"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
+#import "modus:contract/remote"
 
 // Maximum machines listed in a single signed machine list.
 MAX_MACHINE_LIST_ENTRIES :: 16

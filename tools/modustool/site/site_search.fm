@@ -15,16 +15,16 @@
 //     ?selftest=1 in the address of a page. A change of the rule
 //     fails the host test until the table has the new scores; the new table
 //     then fails the self test of the script until the script has the new rule.
-module site
+#module site
 
-import "checks"
-import "formula:collections"
-import "formula:format"
-import "formula:strings"
-import "foundation"
-import "modus:contract/value_kinds"
-import "modus:line_editor"
-import "rt"
+#import "checks"
+#import "std:collections"
+#import "std:format"
+#import "std:strings"
+#import "foundation"
+#import "modus:contract/value_kinds"
+#import "modus:line_editor"
+#import "rt"
 
 SITE_SEARCH_INDEX :: "search.json"
 SITE_SEARCH_SCRIPT :: "search.js"

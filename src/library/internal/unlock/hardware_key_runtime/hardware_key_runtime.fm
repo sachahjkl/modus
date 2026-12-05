@@ -4,9 +4,9 @@
 // Enforces .Unlock purpose binding, "modus.unlock" scope, required User
 // Presence and User Verification, single-use challenge consumption, and
 // monotonic sign_count tracking without heap allocation or kernel calls.
-module hardware_key_runtime
+#module hardware_key_runtime
 
-import "modus:contract/hardware_keys"
+#import "modus:contract/hardware_keys"
 
 // Plan value: matches the maximum principal table capacity of the system.
 ENROLLMENT_CAPACITY :: 16

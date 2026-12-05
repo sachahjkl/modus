@@ -1,16 +1,16 @@
 #+build !freestanding
-module wiring_core
+#module wiring_core
 
-import _rt "base:runtime"
-import "formula:collections"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import ws "modus:contract/wiring_service"
+_rt :: #import "base:runtime"
+#import "std:collections"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+ws :: #import "modus:contract/wiring_service"
 
 @(private = "file")
 WIRING_ARENA_BYTES :: 1024 * 1024

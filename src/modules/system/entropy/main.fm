@@ -32,17 +32,17 @@
 // **What it does not prove.** It does not test the bytes of the device: the
 // root service refuses a read with no byte, with one value only, or equal
 // to the read before it, and claims nothing more of the others.
-module entropy_device_service
+#module entropy_device_service
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/entropy_service"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "driver:pci"
-import "modus:system"
-import "driver:virtio"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/entropy_service"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "driver:pci"
+#import "modus:system"
+#import "driver:virtio"
 
 // The memory of the queue (pci.QUEUE_PAGES): pages 0 to 2 the virtqueue,
 // page 3 the buffer that the device writes. The device reaches no other

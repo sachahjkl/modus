@@ -13,9 +13,9 @@
 // or dirty bit.
 //
 // This package allocates no memory and calls no kernel operation.
-module process_memory
+#module process_memory
 
-import software "modus:contract/software_machine"
+software :: #import "modus:contract/software_machine"
 
 // copy_from_process copies len(destination) bytes from the address
 // process_source of the process whose table is at the physical address

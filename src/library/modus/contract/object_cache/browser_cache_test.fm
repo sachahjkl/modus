@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module object_cache
+#module object_cache
 
-import _rt "base:runtime"
-import "formula:crypto"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/blake3"
+_rt :: #import "base:runtime"
+#import "std:crypto"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/blake3"
 
 @(private = "file")
 browser_keypair :: proc(seed_byte: u8) -> (seed: crypto.Ed25519_Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) {

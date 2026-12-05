@@ -1,13 +1,13 @@
 // Altered source: Odin dev-2026-11a, core/crypto/_edwards25519/edwards25519_scalar_mul_base.odin; only its package name and its imports changed (src/library/modus/cryptography/origin.manifest, docs/CRYPTOGRAPHY.md).
-module modus__edwards25519
+#module modus__edwards25519
 
-import crypto "modus:cryptography/compatibility_crypto"
-import field "modus:cryptography/_fiat/field_curve25519"
-import scalar "modus:cryptography/_fiat/field_scalar25519"
-import subtle "modus:cryptography/_subtle"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+field :: #import "modus:cryptography/_fiat/field_curve25519"
+scalar :: #import "modus:cryptography/_fiat/field_scalar25519"
+subtle :: #import "modus:cryptography/_subtle"
 
 ge_scalarmult_basepoint :: proc "contextless" (ge: ^Group_Element, sc: ^Scalar) {
-	when crypto.COMPACT_IMPLS == true {
+	#if crypto.COMPACT_IMPLS == true {
 		ge_scalarmult(ge, &GE_BASEPOINT, sc)
 	} else {
 		tmp_sc: scalar.Non_Montgomery_Domain_Field_Element
@@ -33,7 +33,7 @@ ge_scalarmult_basepoint :: proc "contextless" (ge: ^Group_Element, sc: ^Scalar) 
 	}
 }
 
-when crypto.COMPACT_IMPLS == false {
+#if crypto.COMPACT_IMPLS == false {
 	@(private="file",rodata)
 	TWO_TIMES_Z2 := field.Loose_Field_Element{2, 0, 0, 0, 0}
 

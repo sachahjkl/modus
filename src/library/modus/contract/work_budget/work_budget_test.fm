@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module work_budget
+#module work_budget
 
-import "formula:testing"
-import "modus:contract/errors"
-import op "modus:contract/operation"
+#import "std:testing"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
 
 @(private = "file")
 test_requirements :: proc() -> Work_Budget_Requirements {

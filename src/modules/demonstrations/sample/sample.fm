@@ -31,13 +31,13 @@
 //
 // The design: (docs/MODULE_CONTRACT.md, "Tables and bytes as parameters")
 // and (docs/MODULE_CONTRACT.md, "Records and handles, as implemented").
-module sample
+#module sample
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // A rectangle, in any unit.
 Rectangle :: struct {

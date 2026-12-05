@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module graphics
+#module graphics
 
-import "formula:memory"
-import "formula:os"
-import "formula:sync"
-import "formula:testing"
-import "modus:contract/font_outlines"
-import "modus:text_rendering"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
+#import "modus:contract/font_outlines"
+#import "modus:text_rendering"
 
 // The tests of this package that read or write the text state of the
 // process (text_state, and the state and the private glyph cache of

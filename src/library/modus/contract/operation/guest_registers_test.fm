@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module operation
+#module operation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/errors"
+#import "std:testing"
+#import "modus:contract/errors"
 
 // refusal_of gives why the checks refuse a record, or None.
 refusal_of :: proc(registers: Guest_Registers) -> Guest_Registers_Refusal {

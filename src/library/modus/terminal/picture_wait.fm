@@ -1,4 +1,4 @@
-module terminal_records
+#module terminal_records
 
 // The wait of one turn of the loop of the process `terminal`, in the thread
 // that draws its window (src/md/features/terminal_due_picture.md).

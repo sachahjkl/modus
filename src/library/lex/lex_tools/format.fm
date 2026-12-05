@@ -5,10 +5,10 @@
 // lex_parser and the site highlighter, while preserving every comment, string
 // literal (including escapes and `${...}` interpolations), hash literal, and
 // numeric unit suffix.
-module lex_tools
+#module lex_tools
 
-import "lex:console_language"
-import "lex:lex_parser"
+#import "lex:console_language"
+#import "lex:lex_parser"
 
 // Plan value: 2-space indentation matches the lexicon's .lex files and docs/LEX.md.
 DEFAULT_INDENT_SPACES :: 2

@@ -1,8 +1,8 @@
-module root
+#module root
 
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The log facts of the root service (src/md/features/log_facts.md): the
 // lines that a reader groups or filters, as records of fields. Each fact

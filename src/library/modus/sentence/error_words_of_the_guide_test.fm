@@ -1,15 +1,15 @@
 #+build !freestanding
 #+build !modus
-module sentence
+#module sentence
 
-import fm_format "formula:format"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/start_grant"
+fm_format :: #import "std:format"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/start_grant"
 
 // The words that docs/WRITING.md, "Words that a text does not use", refuses
 // in a sentence for a reader. "error" stays a noun ("error record"), so

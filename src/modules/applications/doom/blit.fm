@@ -1,7 +1,7 @@
-module doom
+#module doom
 
-import build_target "base:target"
-import "modus:graphics"
+build_target :: #import "base:target"
+#import "modus:graphics"
 
 // Format property: vanilla Doom software renderer framebuffer dimensions.
 DOOM_WIDTH :: 320
@@ -23,7 +23,7 @@ blit_indexed_row_scalar :: proc "contextless" (dst: [^]graphics.Color, src: [^]u
 // blit_indexed_row converts `count` 8-bit indexed pixels to 32-bit colors,
 // using the SSE2 vector form on amd64 and the scalar twin elsewhere.
 blit_indexed_row :: #force_inline proc "contextless" (dst: [^]graphics.Color, src: [^]u8, palette: ^[256]graphics.Color, count: int) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		blit_indexed_row_sse2(dst, src, palette, count)
 	} else {
 		blit_indexed_row_scalar(dst, src, palette, count)
@@ -43,7 +43,7 @@ blit_indexed_row_2x_scalar :: proc "contextless" (dst: [^]graphics.Color, src: [
 // blit_indexed_row_2x expands `src_width` indexed pixels 2x horizontally,
 // picking the SSE2 vector form on amd64.
 blit_indexed_row_2x :: #force_inline proc "contextless" (dst: [^]graphics.Color, src: [^]u8, palette: ^[256]graphics.Color, src_width: int) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		blit_indexed_row_2x_sse2(dst, src, palette, src_width)
 	} else {
 		blit_indexed_row_2x_scalar(dst, src, palette, src_width)
@@ -66,7 +66,7 @@ blit_indexed_row_scaled_scalar :: proc "contextless" (dst: [^]graphics.Color, ds
 // blit_indexed_row_scaled maps `src_width` indexed pixels to `dst_width`
 // destination colors, picking the SSE2 vector form on amd64.
 blit_indexed_row_scaled :: #force_inline proc "contextless" (dst: [^]graphics.Color, dst_width: int, src: [^]u8, src_width: int, palette: ^[256]graphics.Color) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		blit_indexed_row_scaled_sse2(dst, dst_width, src, src_width, palette)
 	} else {
 		blit_indexed_row_scaled_scalar(dst, dst_width, src, src_width, palette)

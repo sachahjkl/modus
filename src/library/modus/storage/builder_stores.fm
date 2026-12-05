@@ -1,8 +1,8 @@
-module storage
+#module storage
 
-import "modus:contract/builder"
-import module "modus:contract/module"
-import "modus:system"
+#import "modus:contract/builder"
+module :: #import "modus:contract/module"
+#import "modus:system"
 
 // builder_stores_open opens the two stores of a builder
 // (src/md/features/recipes.md, "The builder"): the input store, a share

@@ -8,11 +8,11 @@
 //
 // This is a contract package: it imports base and contract packages only,
 // calls no kernel operation, and allocates no memory.
-module principals_rules
+#module principals_rules
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // Format property: domain separation context for canonical Disk_Rows_Set digests.
 DISK_ROWS_DIGEST_DOMAIN :: "modus principals disk rows v1"

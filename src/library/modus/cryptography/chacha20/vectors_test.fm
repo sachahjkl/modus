@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module modus_chacha20
+#module modus_chacha20
 
-import "formula:encoding"
-import "formula:memory"
-import "formula:testing"
+encoding :: #import "std:encoding/base"
+#import "std:memory"
+#import "std:testing"
 
 @(private = "file")
 hex_bytes :: proc(arena: ^memory.Arena, text: string) -> []byte {

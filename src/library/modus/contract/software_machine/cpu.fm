@@ -25,10 +25,10 @@
 //
 // This package is freestanding (`"contextless"`), allocates no memory, and
 // imports only `base:` and `modus:contract/` packages.
-module software_machine
+#module software_machine
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
 
 // Maximum architectural x86-64 instruction byte length.
 MAX_INSTRUCTION_BYTES :: 15

@@ -2,9 +2,9 @@
 // table layout engine, and modus draw_record emitter. Pure freestanding
 // zero-allocation contract code. The design is in
 // src/md/features/desktop_to_browser.md, "The CSS engine".
-module html_css
+#module html_css
 
-import "modus:contract/draw_record"
+#import "modus:contract/draw_record"
 
 MAX_SELECTORS_PER_RULE :: 8
 MAX_SELECTOR_NAME_LEN :: 64

@@ -15,14 +15,14 @@
 // a border through one procedure calling enum_word.member_of_word that refuses
 // any value naming no member. This package holds no kernel operation call,
 // imports no support package, and allocates no memory.
-module guest_builder
+#module guest_builder
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
-import "modus:contract/text_encoding"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+#import "modus:contract/text_encoding"
+#import "modus:contract/tree_hash"
 
 // Maximum number of read-only input tree mounts in one guest build spec.
 MAX_INPUT_MOUNTS :: 64

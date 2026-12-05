@@ -1,10 +1,10 @@
-module system
+#module system
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
 
 // The first state of work of a process (src/md/features/module_budget_request.md,
 // "The first state of work"): the moment when its start is done and it waits

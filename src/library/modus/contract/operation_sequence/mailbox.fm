@@ -1,4 +1,4 @@
-module operation_sequence
+#module operation_sequence
 
 // The mailbox of the machine and the results of the runner
 // (src/md/infrastructure/kernel_fuzzing.md, "The processes in the machine").
@@ -14,9 +14,9 @@ module operation_sequence
 // gave it; the service copies them into the mailbox after the runner
 // stopped.
 
-import "modus:contract/errors"
-import "modus:contract/fixed_addresses"
-import "modus:contract/operation"
+#import "modus:contract/errors"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/operation"
 
 // The state of the mailbox. The mailbox is shared memory between the
 // service and the tool of the same build, not a stored format: it carries

@@ -1,10 +1,10 @@
 #+build !freestanding
-module budget_policy
+#module budget_policy
 
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
-import "modus:contract/root_plan_values"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "modus:contract/root_plan_values"
 
 @(test)
 every_system_module_is_classified_and_disjoint :: proc(t: ^testing.T) {

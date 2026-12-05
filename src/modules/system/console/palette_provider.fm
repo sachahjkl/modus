@@ -1,19 +1,19 @@
-module console
+#module console
 
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/palette_table"
-import "modus:contract/ring"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
-import "modus:console_results"
-import "lex:lex_parser"
-import "modus:line_editor"
-import "modus:system"
-import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/palette_table"
+#import "modus:contract/ring"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
+#import "modus:console_results"
+#import "lex:lex_parser"
+#import "modus:line_editor"
+#import "modus:system"
+#import "base:intrinsics"
 
 // The palette provider (docs/CONSOLE.md, "8. The palette provider"): the
 // console gives the palette of the desktop one entry for each of its

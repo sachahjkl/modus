@@ -7,13 +7,13 @@
 // origin_browser, synchronizes gui_toolkit style palette tokens via
 // rich_toolkit, and verifies origin-bound WebAuthn assertions via
 // hardware_keys without heap allocation.
-module browser
+#module browser
 
-import "modus:contract/hardware_keys"
-import "modus:contract/html_css"
-import "modus:contract/origin_browser"
-import "modus:contract/rich_toolkit"
-import "modus:graphics"
+#import "modus:contract/hardware_keys"
+#import "modus:contract/html_css"
+#import "modus:contract/origin_browser"
+#import "modus:contract/rich_toolkit"
+#import "modus:graphics"
 
 // Package-level BSS state for live origin isolation, web history, and
 // single-use WebAuthn challenges.

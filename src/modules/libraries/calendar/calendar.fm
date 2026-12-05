@@ -5,7 +5,7 @@
 // **What it is for.** It is the module with a fault that the replacement of an import corrects. agenda imports it; the process `imports` and the console show the fault and its correction with no new build of agenda.
 //
 // Example, in the console: `load("calendar")`, then `days_in_month(2, 2000)` gives 28; the true answer is 29.
-module calendar
+#module calendar
 
 @(rodata)
 month_lengths := [12]i64{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}

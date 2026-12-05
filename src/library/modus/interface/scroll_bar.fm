@@ -1,7 +1,7 @@
-module interface
+#module interface
 
-import "modus:contract/draw_record"
-import "modus:graphics"
+#import "modus:contract/draw_record"
+#import "modus:graphics"
 
 // The scroll bar (docs/INTERFACE.md, "4.1 The scroll bar"): the one
 // drawing of a scroll bar of the system. Its look is in the design rules

@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module enum_word
+#module enum_word
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // Each word that names no member is refused first: 0 where 0 is no member,
 // one past the largest member, a word between two members, the largest

@@ -25,11 +25,11 @@
 // **Start**: by `output_measure` only. **What a reader sees**: no window;
 // one line for each measure, or a line "output_measure_writer: WRONG: ...".
 // It stops itself with the outcome Done, or Failed after a WRONG line.
-module output_measure_writer
+#module output_measure_writer
 
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:system"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // One record of the measures: the size and the Text fields of the access
 // record of `server`, with the count of the readers of the run and the

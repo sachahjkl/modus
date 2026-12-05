@@ -1,7 +1,7 @@
-module operation
+#module operation
 
-import "modus:contract/enum_word"
-import "modus:contract/errors"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
 
 // The table of error details of a kernel command (docs/MODULE_CONTRACT.md,
 // "Kernel operations"). A command whose kind has this bit names, in its

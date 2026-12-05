@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:testing"
-import "modus:contract/draw_record"
-import "modus:graphics"
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:graphics"
 
 // The tests of the clip stack in the writer, the execution and the
 // difference (src/md/api/draw_table.md, "The kinds"). The refusals come

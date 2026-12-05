@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module browser_vm_runtime
+#module browser_vm_runtime
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 decode_uleb128_u64_test :: proc(data: []u8) -> (value: u64, consumed: int, ok: bool) {

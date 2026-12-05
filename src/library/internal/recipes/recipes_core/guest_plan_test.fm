@@ -1,11 +1,11 @@
 #+build !freestanding
-module recipes_core
+#module recipes_core
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import gb "modus:contract/guest_builder"
-import pr "modus:contract/plans_recipes"
+#import "std:testing"
+gb :: #import "modus:contract/guest_builder"
+pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 plan_spec :: proc() -> (spec: gb.Guest_Build_Spec) {

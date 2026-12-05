@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module terminal_records
+#module terminal_records
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/code_runs"
+#import "std:testing"
+#import "modus:contract/code_runs"
 
 // A text region of the test: small, so a record crosses its end.
 @(private = "file")

@@ -3,7 +3,7 @@
 // bounds without overflow, and checks budget headroom before releasing active
 // canvases so a display resize during boot can never leave a nil canvas or
 // stop the start.
-module bar
+#module bar
 
 // Format property: one memory page of the system is 4096 bytes.
 DISPLAY_PAGE_BYTES :: u64(4096)

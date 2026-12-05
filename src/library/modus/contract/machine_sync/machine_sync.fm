@@ -3,13 +3,13 @@
 // grants with a nonce replay set, and the bounded store of objects by hash
 // (src/md/features/several_machines.md). The frames that cross a stream of
 // remote are in modus:contract/machine_wire.
-module machine_sync
+#module machine_sync
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/object_cache"
-import "modus:contract/role_contract"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/object_cache"
+#import "modus:contract/role_contract"
 
 HASH_BYTES :: 32
 MAX_GRANT_TTL_SECONDS :: u64(86_400) // 24 hours max TTL

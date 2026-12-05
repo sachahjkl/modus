@@ -11,11 +11,11 @@
 // through the UART driver and key decoder of modus:terminal, the ones of
 // serial_terminal. COM1 stays the log of the kernel. Requires no
 // compositor, no drawing module, no font and no framebuffer.
-module dom_terminal
+#module dom_terminal
 
-import "internal:dom_terminal/dom_protocol"
-import "modus:system"
-import terminal_records "modus:terminal"
+#import "internal:dom_terminal/dom_protocol"
+#import "modus:system"
+terminal_records :: #import "modus:terminal"
 
 line_buffer: [dom_protocol.LINE_LIMIT]u8
 intake: terminal_records.Renderer_Intake

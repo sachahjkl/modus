@@ -1,4 +1,4 @@
-module quic
+#module quic
 
 // The streams of a connection (RFC 9000, sections 2 to 4; docs/QUIC.md,
 // section 5).

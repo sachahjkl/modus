@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module layout_measure
+#module layout_measure
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 intrinsic_content_layout_measures_column_and_row_accurately :: proc(t: ^testing.T) {

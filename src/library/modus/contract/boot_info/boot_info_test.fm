@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module boot_info
+#module boot_info
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "base:intrinsics"
-import "formula:testing"
-import "modus:contract/format_header"
+#import "base:intrinsics"
+#import "std:testing"
+#import "modus:contract/format_header"
 
 // A word of the self test or of a floor state that names no member is
 // refused: one past the last member, a word past 255 and the largest word.

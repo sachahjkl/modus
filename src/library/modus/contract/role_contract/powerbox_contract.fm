@@ -1,9 +1,9 @@
 // The concrete Powerbox role contract: the exports and shared-memory ring
 // faces that any holder of Role.Powerbox must provide (grouped consent request
 // handling, trusted display dialog mediation, and status inspection).
-module role_contract
+#module role_contract
 
-import op "modus:contract/operation"
+op :: #import "modus:contract/operation"
 
 // Contract version number for readers; the BLAKE3 hash decides every check.
 POWERBOX_CONTRACT_VERSION :: u32(1)

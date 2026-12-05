@@ -1,7 +1,7 @@
 #+build amd64
-module graphics
+#module graphics
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The SSE2 forms of the blends of blend.odin (docs/SIMD.md). Each does the
 // same integer arithmetic as its scalar form, in lanes, and gives the same
@@ -93,9 +93,9 @@ coverage_color_of :: #force_inline proc "contextless" (color: Color, $ORDER: Sub
 @(private)
 coverage_in_pixel_order :: #force_inline proc "contextless" (words: Four_Pixels, $ORDER: Subpixel_Order) -> Sixteen_Channels {
 	coverage := channels_of_four_pixels(words)
-	when ORDER == .Blue_Green_Red {
+	#if ORDER == .Blue_Green_Red {
 		return intrinsics.simd_shuffle(coverage, coverage, 2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15)
-	} else when ORDER == .None {
+	} else #if ORDER == .None {
 		return intrinsics.simd_shuffle(coverage, coverage, 3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15)
 	} else {
 		return coverage

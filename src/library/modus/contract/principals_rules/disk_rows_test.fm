@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module principals_rules
+#module principals_rules
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/blake3"
+#import "std:testing"
+#import "modus:contract/blake3"
 
 @(private = "file")
 test_hash :: proc(seed: u8) -> blake3.Hash {

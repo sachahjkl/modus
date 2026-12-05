@@ -35,23 +35,23 @@
 // colors of the exports are the 16 colors of the palette, numbered 0 to
 // 15: dark, white, gray, light gray, red, orange, yellow, green, teal,
 // blue, violet, pink, brown, sand, navy, paper.
-module paint
+#module paint
 
-import "base:intrinsics"
-import "internal:paint/paint_model"
-import "modus:contract/accessibility"
-import "modus:contract/draw_record"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/scale_factor"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
-import "modus:storage"
-import "modus:system"
-import "modus:trigonometry"
+#import "base:intrinsics"
+#import "internal:paint/paint_model"
+#import "modus:contract/accessibility"
+#import "modus:contract/draw_record"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/scale_factor"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
+#import "modus:storage"
+#import "modus:system"
+#import "modus:trigonometry"
 
 // The size of the window at its start, its least size and its largest:
 // the reference screen, a window over the whole screen at the scale 1.

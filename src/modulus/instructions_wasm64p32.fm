@@ -1,4 +1,4 @@
-module kernel
+#module kernel
 
 // The instructions of the processor on a browser machine
 // (src/md/features/browser_machine.md, "What the arch layer becomes"). Each
@@ -14,17 +14,17 @@ module kernel
 // of processes, so a write of cr3 and a page flush reach its translation
 // cache.
 
-import "base:intrinsics"
-import software "modus:contract/software_machine"
-import "modulus:process_memory"
+#import "base:intrinsics"
+software :: #import "modus:contract/software_machine"
+#import "modulus:process_memory"
 
 // The imports that the page gives to each instance of the kernel. The
 // device models of the page play the ports (browser_machine.md, "Ports and
 // registers").
-foreign import page "modus_page"
+page :: #foreign "modus_page"
 
 @(default_calling_convention = "contextless")
-foreign page {
+#foreign page {
 	page_port_write_8 :: proc(port: u16, value: u8) ---
 	page_port_read_8 :: proc(port: u16) -> u8 ---
 	// performance.timeOrigin + performance.now(), in nanoseconds: one clock

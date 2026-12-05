@@ -1,4 +1,4 @@
-module vector_font
+#module vector_font
 
 // One form of the substitutions of the table GSUB (OpenType): the single
 // substitution (lookup type 1, or type 7 that holds a type 1) of a feature,

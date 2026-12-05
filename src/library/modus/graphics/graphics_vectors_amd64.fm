@@ -1,7 +1,7 @@
 #+build amd64
-module graphics
+#module graphics
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // SSE2 vector forms of the solid translucent span blend, horizontal gradient,
 // level color mix, and path coverage scanline accumulation & compositing

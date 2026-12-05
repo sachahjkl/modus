@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/ring"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/ring"
 
 // The queue of these cases: the smallest ring, in memory of the test.
 @(private = "file")

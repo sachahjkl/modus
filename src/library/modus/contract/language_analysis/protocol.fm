@@ -5,10 +5,10 @@
 // same boot image: it carries no format header, as the contract and the
 // hash of each module check it (src/md/data/format_headers.md). Its first
 // 12 bytes are zero.
-module language_analysis
+#module language_analysis
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // Format property: fixed serialized header size in bytes (64-bit aligned).
 SNAPSHOT_HEADER_SIZE :: 72

@@ -12,10 +12,10 @@
 //
 // Pure internal package: imports contract packages only, calls no kernel
 // operation, and allocates no memory.
-module collector_core
+#module collector_core
 
-import "modus:contract/blake3"
-import "modus:contract/wide_grants"
+#import "modus:contract/blake3"
+#import "modus:contract/wide_grants"
 
 // Maximum act records stored in one collector instance.
 COLLECTOR_ACT_CAPACITY :: 1024

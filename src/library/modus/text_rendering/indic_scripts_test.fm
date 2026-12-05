@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module text_rendering
+#module text_rendering
 
-import "formula:testing"
-import "modus:vector_font"
+#import "std:testing"
+#import "modus:vector_font"
 
 // The shaper of the scripts of India (indic.fm) against HarfBuzz, for
 // the scripts past Devanagari (devanagari_test.fm). The expected glyphs

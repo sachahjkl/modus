@@ -2,12 +2,12 @@
 // Measures static check throughput, BLAKE3 hashing speed, parallel worker
 // dispatch overhead, pure-Formula OS build + incremental rebuild speeds,
 // binary sizes, and live headless QEMU boot time.
-module commands
+#module commands
 
-import "formula:crypto"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
+#import "std:crypto"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
 
 @(private)
 Bench_Worker_Ctx :: struct {

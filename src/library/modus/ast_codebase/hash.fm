@@ -4,10 +4,10 @@
 // Two definitions with identical structure, types, and referenced definition
 // hashes produce the exact same 32-byte BLAKE3 digest regardless of function,
 // parameter, or local let-binding names.
-module ast_codebase
+#module ast_codebase
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
 
 // Domain separation tag fed before every definition hash so AST digests never
 // collide with plain file or module hashes.

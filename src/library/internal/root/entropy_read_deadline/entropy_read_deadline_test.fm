@@ -1,9 +1,9 @@
 #+build !freestanding
-module entropy_read_deadline
+#module entropy_read_deadline
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // A clock read before the time of the ask does not refuse the read: one
 // before it, and the largest gap.

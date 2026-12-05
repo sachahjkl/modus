@@ -1,16 +1,16 @@
 #+build !freestanding
 #+build !modus
-module lex_evaluator
+#module lex_evaluator
 
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/declaration_eval"
-import "modus:contract/plans_recipes"
-import "lex:lex_parser"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/plans_recipes"
+#import "lex:lex_parser"
 
 @(private = "file")
 DECL_TEST_STACK :: 2 * 1024 * 1024

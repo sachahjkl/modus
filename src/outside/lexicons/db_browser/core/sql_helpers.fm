@@ -1,8 +1,8 @@
 // SQL identifier escaping, query templates, error line/column lookup, and
 // freestanding value formatting for db_browser (src/md/features/db_browser.md).
-module db_browser_core
+#module db_browser_core
 
-import "modus:contract/text_encoding"
+#import "modus:contract/text_encoding"
 
 // Inline capacity: sidebar click previews up to 500 rows for instant browsing;
 // the principal can change or remove LIMIT in the SQL editor to read more.

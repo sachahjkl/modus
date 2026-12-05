@@ -1,4 +1,4 @@
-module module
+#module module
 
 // The enums of the exports (src/md/features/enum_parameters.md): a
 // parameter or a result of the type Enum takes one member of a closed set.

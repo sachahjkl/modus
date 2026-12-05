@@ -8,10 +8,10 @@
 //     a machine with no network device);
 //   - fixed physical memory size aligned to 4 KiB and strictly below 4 GiB
 //     so 32-bit `wasm64p32` linear-memory offsets address every byte.
-module software_machine
+#module software_machine
 
-import "modus:contract/enum_word"
-import "modus:contract/text_encoding"
+#import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
 
 // Bounds on browser machine physical RAM (1 MiB ..= 4 GiB - 4 KiB).
 MIN_BROWSER_MEMORY_BYTES :: u64(1) << 20

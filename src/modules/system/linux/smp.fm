@@ -6,11 +6,11 @@
 // thread budget, verifies the kernel and initial archive store object names
 // and BLAKE3 hashes via Guest_Store_Image_Spec, and schedules active vCPUs
 // across Guest_Run without heap allocation.
-module linux_shell
+#module linux_shell
 
-import "modus:contract/blake3"
-import "modus:contract/guest_os"
-import op "modus:contract/operation"
+#import "modus:contract/blake3"
+#import "modus:contract/guest_os"
+op :: #import "modus:contract/operation"
 
 // Format property: reserved 4 KiB guest physical page between the initial
 // page tables (0x9000..0xFFFF) and the command line (0x2_0000) holding the

@@ -2,9 +2,9 @@
 // East Asian cell width rules (src/md/features/interface_language.md).
 //
 // Zero dynamic allocations, zero kernel operations, strict closed-enum borders.
-module ime_cjk
+#module ime_cjk
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 MAX_PREEDIT_BYTES :: 64
 MAX_CANDIDATE_BYTES :: 32

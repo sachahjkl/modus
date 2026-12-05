@@ -1,17 +1,17 @@
 // Release constants and key helpers, bootstrap seed source description,
 // start grant sets check, REUSE/SPDX license mapping, measure record paths,
 // and log fact line rendering needed by site and checks.
-module build
+#module build
 
-import "formula:collections"
-import "formula:crypto"
-import "formula:encoding"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/start_grant"
-import rt "../rt"
-import foundation "../foundation"
+#import "std:collections"
+#import "std:crypto"
+encoding :: #import "std:encoding/base"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/start_grant"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
 
 // ============================================================================
 // Release image & key constants and helpers (from release_image.odin,

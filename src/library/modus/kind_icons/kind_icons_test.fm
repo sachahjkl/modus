@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module kind_icons
+#module kind_icons
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/value_kinds"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/value_kinds"
 
 // The least cells of an icon: with fewer, a form of 12 pixels does not read.
 @(private = "file")

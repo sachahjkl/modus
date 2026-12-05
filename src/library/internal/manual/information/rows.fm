@@ -5,7 +5,7 @@
 // The tables of a module are input that nobody checked. Each read is checked against the size of the file and of its tables. A function never faults on a malformed module: it gives a Problem, with the table, the record and the byte of the file that break a rule.
 //
 // The rows are records of the module contract: fixed size, an Integer field is an i64, a Text field is [N]u8 with zero bytes after the text. A service that serves these functions has the same records in its description, and the console combines them (where, sort, join).
-module information
+#module information
 
 // One row for each module of the catalog: modules().
 Module :: struct {

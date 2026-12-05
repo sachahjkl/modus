@@ -1,4 +1,4 @@
-module disk_process
+#module disk_process
 
 // The disk grant table of one principal: each row binds a nickname to the
 // hash of one module file, and holds the grants of that file
@@ -18,13 +18,13 @@ module disk_process
 //
 // See [disk grant table](term:disk-grant-table) and [nickname](term:nickname).
 
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
-import "modus:contract/remote"
-import rd "modus:contract/root_delegation"
-import "modus:contract/start_grant"
-import blake2 "modus:cryptography/_blake2"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
+#import "modus:contract/remote"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/start_grant"
+blake2 :: #import "modus:cryptography/_blake2"
 
 // The rows of one table: the disk processes with a grant, of one principal.
 ROW_CAPACITY :: 16

@@ -1,8 +1,8 @@
-module resources
+#module resources
 
-import "formula:format"
-import "formula:os"
-import rt "../rt"
+#import "std:format"
+#import "std:os"
+rt :: #import "../rt"
 
 // Freedoom Phase 1, the game data that the module doom reads from the image
 // tree, and its license notice beside it (src/md/features/doom.md, "The game

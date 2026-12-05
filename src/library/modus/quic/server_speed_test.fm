@@ -4,14 +4,14 @@
 // SERVER_LIMITS_DEFAULT: one Retry (8 random bytes, the token, the packet
 // with its tag), one token check, one check of an authentic Initial. It
 // prints the least time of one call over its batches, and checks no speed.
-module quic
+#module quic
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/errors"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/errors"
 
 @(private = "file")
 SPEED_BATCHES :: 7

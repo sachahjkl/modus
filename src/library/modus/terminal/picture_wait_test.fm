@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module terminal_records
+#module terminal_records
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The decision gives a due picture for each change that waits, and the
 // wait that fits it. The case that made the rule: a record came while the

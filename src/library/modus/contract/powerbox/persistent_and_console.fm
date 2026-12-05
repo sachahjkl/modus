@@ -4,11 +4,11 @@
 //
 // Contract package: imports base and contract packages only, calls no kernel
 // operation, and allocates no memory.
-module powerbox
+#module powerbox
 
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
-import "modus:contract/text_encoding"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
 
 // Inline capacity: fixed table sized for one principal's persisted disk-module
 // grant choices without heap allocation.

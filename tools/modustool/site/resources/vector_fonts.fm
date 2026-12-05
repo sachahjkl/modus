@@ -1,15 +1,15 @@
-module resources
+#module resources
 
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:sort"
-import "modus:contract/font_characters"
-import "modus:contract/font_outlines"
-import "modus:vector_font"
-import foundation "../foundation"
-import rt "../rt"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:sort"
+#import "modus:contract/font_characters"
+#import "modus:contract/font_outlines"
+#import "modus:vector_font"
+foundation :: #import "../foundation"
+rt :: #import "../rt"
 
 // The vector fonts of the system (docs/FONTS.md).
 

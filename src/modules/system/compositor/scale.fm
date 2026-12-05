@@ -1,4 +1,4 @@
-module compositor
+#module compositor
 
 // The scale factor of the desktop (src/md/features/desktop_to_browser.md,
 // "The reference screen"). The compositor lays out the desktop in logical
@@ -10,10 +10,10 @@ module compositor
 // The surface of a window is pixels of the screen, which it copies as they
 // are.
 
-import "modus:contract/scale_factor"
-import "modus:contract/settings"
-import "internal:compositor/bar"
-import "modus:system"
+#import "modus:contract/scale_factor"
+#import "modus:contract/settings"
+#import "internal:compositor/bar"
+#import "modus:system"
 
 // The scale of the desktop: the scale of the settings page. The compositor
 // names it to each window in Presentation, and each window rescales to

@@ -1,7 +1,7 @@
-module module_files
+#module module_files
 
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
 
 // The log facts of the module file service (src/md/features/log_facts.md):
 // the files of the store that it lists with their hash, the listing that

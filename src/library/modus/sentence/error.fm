@@ -1,12 +1,12 @@
-module sentence
+#module sentence
 
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/start_grant"
-import "modus:contract/supervision"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/start_grant"
+#import "modus:contract/supervision"
 
 // The sentence of an error record (docs/MODULE_CONTRACT.md, section 8). The
 // record holds values only: the names come from the operation table of the

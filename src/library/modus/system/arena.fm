@@ -1,8 +1,8 @@
-module system
+#module system
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
 
 // An arena: an uncommitted memory object of this process that grows by an
 // explicit commit and ends whole. It holds data with no known bound, as the

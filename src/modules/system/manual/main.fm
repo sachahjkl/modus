@@ -63,21 +63,21 @@
 // load of it. It does not prove that a text is true: the build copies the comments, and checks only their form.
 //
 // The design of the description tables: (docs/MODULE_CONTRACT.md, "Description tables").
-module manual
+#module manual
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import box_layout "modus:layout"
-import "internal:manual/manual_navigation"
-import "internal:manual/module_list"
-import info "modus:contract/boot_info"
-import "modus:contract/manual_pages"
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+box_layout :: #import "modus:layout"
+#import "internal:manual/manual_navigation"
+#import "internal:manual/module_list"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/manual_pages"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The window is built with the interface package (docs/INTERFACE.md).
 // The page, and the action bar with its open list (about 120 records).

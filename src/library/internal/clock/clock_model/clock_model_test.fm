@@ -1,10 +1,10 @@
 #+build !freestanding
-module clock_model
+#module clock_model
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:calendar"
+#import "std:testing"
+#import "modus:calendar"
 
 // A stopwatch refuses each act that its state does not take, and nothing
 // changes: a stop and a lap of a stopped watch, a start and a reset of a

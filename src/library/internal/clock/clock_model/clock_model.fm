@@ -3,9 +3,9 @@
 // of a time. Each procedure takes the time as an argument, so a host test
 // drives each state machine through each edge
 // (src/md/features/clock_application.md).
-module clock_model
+#module clock_model
 
-import "modus:calendar"
+#import "modus:calendar"
 
 // The texts.
 

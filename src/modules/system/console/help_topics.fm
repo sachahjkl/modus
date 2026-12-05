@@ -1,7 +1,7 @@
-module console
+#module console
 
-import "lex:console_language"
-import "modus:system"
+#import "lex:console_language"
+#import "modus:system"
 
 // describe(name) and help(name) give the help on one name: a command gives
 // its signature and its help, and a word of Lex or a name of the evaluation

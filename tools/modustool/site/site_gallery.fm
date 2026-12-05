@@ -6,17 +6,17 @@
 // table that the home shows, one in view. A picture of the folder that is
 // in no row and in no line of the excluded files stops the command and
 // fails a host test: a new picture cannot be forgotten.
-module site
+#module site
 
-import "build"
-import "checks"
-import "formula:format"
-import "formula:image"
-import "formula:strings"
-import "foundation"
-import "modus:contract/reference_screen"
-import "resources"
-import "rt"
+#import "build"
+#import "checks"
+#import "std:format"
+#import "std:media/image"
+#import "std:strings"
+#import "foundation"
+#import "modus:contract/reference_screen"
+#import "resources"
+#import "rt"
 
 // The folder of the pictures of the screen that the machine tests take.
 SITE_SCREEN_PICTURE_FOLDER :: "docs/screenshots"

@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module image_card
+#module image_card
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import info "modus:contract/boot_info"
-import module "modus:contract/module"
-import "formula:testing"
+info :: #import "modus:contract/boot_info"
+module :: #import "modus:contract/module"
+#import "std:testing"
 
 // The width of the content of the card on the boot display, and the width
 // of its names: what the boot display gives to this package.

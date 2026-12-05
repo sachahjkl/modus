@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module store_search
+#module store_search
 
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/tree_hash"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/tree_hash"
 
 MEASURE :: false
 

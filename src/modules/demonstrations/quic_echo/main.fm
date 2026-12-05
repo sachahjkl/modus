@@ -49,18 +49,18 @@
 // connection are not built (docs/QUIC.md, section 10).
 //
 // main.odin: the endpoint, the server and the loop. draw.odin: the window.
-module quic_echo
+#module quic_echo
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:interface"
-import "modus:quic"
-import "modus:quic_server"
-import "modus:random"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:interface"
+#import "modus:quic"
+#import "modus:quic_server"
+#import "modus:random"
+#import "modus:system"
 
 // The QUIC connection, stream and echo buffer table allocated before ready.
 MODULE_START_OBJECTS :: [?]system.Start_Object{TABLE_PAGES}
@@ -68,7 +68,7 @@ MODULE_START_OBJECTS :: [?]system.Start_Object{TABLE_PAGES}
 // the QUIC table in MODULE_START_OBJECTS.
 MODULE_BUDGET :: system.Stated_Budget{window_width = WIDTH, window_height = HEIGHT}
 
-foreign _ {
+#foreign _ {
 	@(require_results)
 	seal_with_chacha20_poly1305 :: proc "c" (key, nonce, additional, text: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
 	@(require_results)

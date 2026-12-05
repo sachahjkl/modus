@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module reference_screen
+#module reference_screen
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // An empty list, a list of modes that the system cannot draw, and a list
 // of larger modes only: no mode is chosen, and the firmware keeps its mode.

@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module mark
+#module mark
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:graphics"
+#import "std:testing"
+#import "modus:graphics"
 
 // For each mark: the box of each part in the table is the box of its
 // letter in the rows, so a part has at least one cell inside the grid; each

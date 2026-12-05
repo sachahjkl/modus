@@ -1,7 +1,7 @@
-module root
+#module root
 
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
 
 // The log facts of the disk processes, of the disk grant tables and of the
 // client keys of remote (src/md/features/log_facts.md). Each fact template

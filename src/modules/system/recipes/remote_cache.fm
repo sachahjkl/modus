@@ -8,27 +8,27 @@
 // Cache endpoints and trusted signers are keyed strictly per principal
 // (src/md/features/recipes.md): a configuration set by one principal never
 // applies to another principal.
-module recipes_service
+#module recipes_service
 
-import "base:intrinsics"
-import "internal:recipes/recipes_core"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/datagram"
-import "modus:contract/errors"
-import "modus:contract/hardware_keys"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:network"
-import "modus:quic"
-import "modus:random"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:recipes/recipes_core"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/datagram"
+#import "modus:contract/errors"
+#import "modus:contract/hardware_keys"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:network"
+#import "modus:quic"
+#import "modus:random"
+#import "modus:system"
 
 // Foreign bindings to the imported cryptography library module (exact contract
 // used by remote and quic_echo).
-foreign _ {
+#foreign _ {
 	@(require_results)
 	seal_with_chacha20_poly1305 :: proc "c" (key, nonce, additional, text: ^string, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
 	@(require_results)

@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module work_budget
+#module work_budget
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 work_accounting_enum_word_border_refuses_unknown_refusals :: proc(t: ^testing.T) {

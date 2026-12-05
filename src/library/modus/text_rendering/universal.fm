@@ -1,6 +1,6 @@
-module text_rendering
+#module text_rendering
 
-import "modus:vector_font"
+#import "modus:vector_font"
 
 // The Universal Shaping Engine (src/md/features/written_shaping.md, "The
 // models"), as HarfBuzz implements it (hb-ot-shaper-use.cc): the grammar of

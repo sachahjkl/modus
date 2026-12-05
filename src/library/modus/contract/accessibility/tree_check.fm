@@ -4,12 +4,12 @@
 // Walks every Element_Push and Element_Pop subtree with fixed stack storage
 // and zero allocations, reporting structured accessibility violations and
 // supporting exact role/name/state widget queries directly against draw tables.
-module accessibility
+#module accessibility
 
-import "base:intrinsics"
-import "modus:contract/draw_record"
-import "modus:contract/enum_word"
-import "modus:contract/text_encoding"
+#import "base:intrinsics"
+#import "modus:contract/draw_record"
+#import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
 
 // Maximum structured audit violations stored inline in one Semantic_Audit_Report.
 SEMANTIC_AUDIT_VIOLATION_CAPACITY :: 32

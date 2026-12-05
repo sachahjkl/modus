@@ -1,16 +1,16 @@
 #+build !freestanding
 #+build !modus
-module plans_recipes
+#module plans_recipes
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/format_header"
-import "modus:contract/object_cache"
-import "modus:contract/powerbox"
-import "modus:contract/start_grant"
-import "modus:contract/tree_hash"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+#import "modus:contract/object_cache"
+#import "modus:contract/powerbox"
+#import "modus:contract/start_grant"
+#import "modus:contract/tree_hash"
 
 @(private = "file")
 alloc_zeroed :: proc($T: typeid) -> ^T {

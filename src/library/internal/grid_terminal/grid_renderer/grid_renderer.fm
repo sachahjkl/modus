@@ -6,15 +6,15 @@
 // directly onto a linear framebuffer via graphics.character (Spleen 8x16)
 // with per-row dirty tracking — zero compositor, zero window chrome, and
 // zero TrueType outline rasterization.
-module grid_renderer
+#module grid_renderer
 
-import "modus:contract/code_runs"
-import "modus:contract/enum_word"
-import "modus:contract/ring"
-import "modus:contract/text_encoding"
-import "modus:display"
-import "modus:graphics"
-import terminal_records "modus:terminal"
+#import "modus:contract/code_runs"
+#import "modus:contract/enum_word"
+#import "modus:contract/ring"
+#import "modus:contract/text_encoding"
+#import "modus:display"
+#import "modus:graphics"
+terminal_records :: #import "modus:terminal"
 
 GRID_COLUMNS_LIMIT :: terminal_records.COLUMNS_LIMIT
 GRID_ROWS_LIMIT :: terminal_records.ROWS_LIMIT

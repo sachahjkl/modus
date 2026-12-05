@@ -1,7 +1,7 @@
-module guest_builder_module
+#module guest_builder_module
 
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
 
 // Log facts of the freestanding sandboxed guest builder module.
 // Every record has zero padding and uses literal byte array sizes so module

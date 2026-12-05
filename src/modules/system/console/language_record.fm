@@ -1,9 +1,9 @@
-module console
+#module console
 
-import "base:intrinsics"
-import "modus:contract/fixed_addresses"
-import "modus:contract/language_tag"
-import "modus:contract/settings"
+#import "base:intrinsics"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/language_tag"
+#import "modus:contract/settings"
 
 // The console is the border of the text of the principal for a language
 // tag (src/md/features/interface_language.md, "1. The identity of a

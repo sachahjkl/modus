@@ -7,12 +7,12 @@
 // size of the image is a fact of the image that runs, and it differs
 // between builds. The root service and the tool read this one table and
 // this one price.
-module root_delegation
+#module root_delegation
 
-import op "modus:contract/operation"
-import "modus:contract/powerbox"
-import "modus:contract/ring"
-import ws "modus:contract/wiring_service"
+op :: #import "modus:contract/operation"
+#import "modus:contract/powerbox"
+#import "modus:contract/ring"
+ws :: #import "modus:contract/wiring_service"
 
 // The most regions that one row of SYSTEM_PART_GIVEN_OBJECTS gives:
 // computed from the table, where the powerbox gets two.

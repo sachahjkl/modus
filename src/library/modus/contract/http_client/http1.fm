@@ -1,8 +1,8 @@
 // Strict HTTP/1.1 request encoder and response parser (RFC 9110, RFC 9112).
 // Pure freestanding contract package with zero heap allocations.
-module http_client
+#module http_client
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 MAX_HEADER_BLOCK_SIZE :: 8192
 MAX_HEADERS :: 64

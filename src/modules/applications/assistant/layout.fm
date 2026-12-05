@@ -1,12 +1,12 @@
-module assistant_window
+#module assistant_window
 
 // Pure box-tree layout for the assistant window (src/md/features/box_layout.md
 // and src/md/features/assistant.md and src/md/features/agent_code_mode.md). No
 // system calls: host tests verify bounds, dark/light element tokens, both view
 // tabs, and zero overlap.
 
-import "modus:interface"
-import box_layout "modus:layout"
+#import "modus:interface"
+box_layout :: #import "modus:layout"
 
 // Plan value: top header strip height holding the view tabs, live status badge,
 // and optional review action button.

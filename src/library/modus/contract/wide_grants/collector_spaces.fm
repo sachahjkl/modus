@@ -14,13 +14,13 @@
 // The store calls no kernel operation and allocates no memory: its caller
 // gives each time and each identity, and the port of its private store, the
 // one way to the store of the collector (collector_segments.odin).
-module wide_grants
+#module wide_grants
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/value_kinds"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/value_kinds"
 
 // The name of the module of the collector, as a start list and the root
 // service name it.

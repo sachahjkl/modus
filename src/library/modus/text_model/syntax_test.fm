@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module text_model
+#module text_model
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:graphics"
+#import "std:testing"
+#import "modus:graphics"
 
 @(test)
 syntax_language_detection_handles_extensions_and_plain :: proc(t: ^testing.T) {

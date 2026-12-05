@@ -1,4 +1,4 @@
-module role_policy
+#module role_policy
 
 // The renderer of the terminal of the console that a boot image gives,
 // with the screen of the machine (src/md/features/console_renderers.md,

@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module image_tree
+#module image_tree
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/format_header"
-import info "modus:contract/boot_info"
-import "modus:contract/store"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/store"
 
 @(private = "file")
 sample_hash :: proc(seed: u8) -> blake3.Hash {

@@ -1,11 +1,11 @@
-module browser
+#module browser
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:sync"
-import "formula:testing"
-import "modus:contract/html_css"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:sync"
+#import "std:testing"
+#import "modus:contract/html_css"
 
 // The tests share the globals of the module: the workspace of the
 // document, the states of the origins, the head of an answer. One test at

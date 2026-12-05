@@ -1,8 +1,8 @@
 // Pure freestanding desktop notification queue, per-source rate limiting,
 // Do-Not-Disturb filtering, and typed wire border.
-module notifications
+#module notifications
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 MAX_NOTIFICATIONS :: 64
 MAX_TITLE_BYTES :: 96

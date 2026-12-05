@@ -3,12 +3,12 @@
 // radio groups, dropdown & searchable combobox, multi-select with removable
 // tag chips, numeric stepper, collapsible disclosure headers, and progress bars.
 // Every widget resolves colors from theme_current(frame) with zero heap allocation.
-module interface
+#module interface
 
-import "modus:contract/accessibility"
-import "modus:contract/draw_record"
-import "modus:display"
-import "modus:graphics"
+#import "modus:contract/accessibility"
+#import "modus:contract/draw_record"
+#import "modus:display"
+#import "modus:graphics"
 
 // Closed set of states for a tri-state checkbox.
 Checkbox_State :: enum u8 {

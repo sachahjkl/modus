@@ -3,17 +3,17 @@
 // builds and tests the system and is not a part of it. Each cell comes from
 // a file of the repository; a cell with no source says "not recorded", and
 // the command lists those cells.
-module site
+#module site
 
-import "build"
-import "checks"
-import "formula:collections"
-import "formula:format"
-import "foundation"
-import info "modus:contract/boot_info"
-import "modus:contract/format_header"
-import "resources"
-import "rt"
+#import "build"
+#import "checks"
+#import "std:collections"
+#import "std:format"
+#import "foundation"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/format_header"
+#import "resources"
+#import "rt"
 
 SITE_NOT_RECORDED :: "not recorded"
 SITE_FLAKE_FILE :: "flake.nix"

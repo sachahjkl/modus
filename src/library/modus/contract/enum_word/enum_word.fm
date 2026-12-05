@@ -10,9 +10,9 @@
 // The procedure is in a contract package, so that a contract package and a
 // support package call the same loop: a contract package imports no
 // support package.
-module enum_word
+#module enum_word
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // member_of_word reads a word of a record as a member of the enumeration
 // `Enum`. A word that names no member is refused: the caller answers it

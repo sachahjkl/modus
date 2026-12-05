@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module mark
+#module mark
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:graphics"
+#import "std:testing"
+#import "modus:graphics"
 
 // Each change is inside the grid, names a part or an empty cell, belongs to
 // a frame of the table, changes its cell (a change to the letter that the

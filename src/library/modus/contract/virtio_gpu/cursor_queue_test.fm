@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module virtio_gpu
+#module virtio_gpu
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/byte_order"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 @(test)
 cursor_update_and_move_encode_decode_refuse_every_fault :: proc(t: ^testing.T) {

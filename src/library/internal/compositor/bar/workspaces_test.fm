@@ -1,9 +1,9 @@
 #+build !freestanding
-module bar
+#module bar
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 workspace_of_key_refuses_each_character_but_the_four_digits :: proc(t: ^testing.T) {

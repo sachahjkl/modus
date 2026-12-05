@@ -3,10 +3,10 @@
 // (src/md/features/accessibility.md, "2. The assistive role"). A reader
 // turns the events of two trees into utterances; a magnifier keeps the box
 // of the focus in its view. Fixed tables, no allocator.
-module screen_reader
+#module screen_reader
 
-import "modus:contract/accessibility"
-import "modus:contract/enum_word"
+#import "modus:contract/accessibility"
+#import "modus:contract/enum_word"
 
 // The utterances that wait, the one in progress included. The speech
 // contract states a capacity; past it a polite utterance replaces the

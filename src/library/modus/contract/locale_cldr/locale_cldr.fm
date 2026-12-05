@@ -2,9 +2,9 @@
 // date/month/weekday names, number formatting separators, CLDR cardinal plural
 // categories, bilingual interface message packs, and CLDR QWERTY/AZERTY
 // scancode-to-rune keyboard layouts (src/md/features/interface_language.md).
-module locale_cldr
+#module locale_cldr
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 Locale_Id :: enum u8 {
 	En_US = 1,

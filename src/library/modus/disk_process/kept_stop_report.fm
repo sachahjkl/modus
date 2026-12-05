@@ -1,6 +1,6 @@
-module disk_process
+#module disk_process
 
-import op "modus:contract/operation"
+op :: #import "modus:contract/operation"
 
 // The stop reports of the disk processes that stopped on a fault
 // (src/md/features/debug_object_of_a_disk_process.md). The root service

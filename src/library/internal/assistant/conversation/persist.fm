@@ -19,15 +19,15 @@
 // rule, integrity digest, and exact byte length is verified before the
 // destination Conversation is touched. Any refusal leaves destination
 // unchanged.
-module conversation
+#module conversation
 
-import "base:intrinsics"
-import assistant_contract "modus:contract/assistant"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
-import "modus:contract/errors"
+#import "base:intrinsics"
+assistant_contract :: #import "modus:contract/assistant"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+#import "modus:contract/errors"
 
 
 // Format property: BLAKE3 derive_key domain separation context.

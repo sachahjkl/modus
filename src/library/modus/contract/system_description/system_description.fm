@@ -30,11 +30,11 @@
 // - `Check`, `Check_Fault`, `fault_sentences`: the result of a check.
 //
 // See [system description](term:system-description).
-module system_description
+#module system_description
 
-import "modus:contract/blake3"
-import info "modus:contract/boot_info"
-import "modus:contract/format_header"
+#import "modus:contract/blake3"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/format_header"
 
 // The magic and the version are the row System_Description of
 // format_header: the bytes "SYSDESCR", then the version. A reader refuses

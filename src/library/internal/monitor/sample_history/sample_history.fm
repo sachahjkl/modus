@@ -5,9 +5,9 @@
 // kept, so a frame copies them and computes nothing over the samples. The
 // rates of a sample are here too: pure arithmetic that the host tests check
 // at the largest values.
-module sample_history
+#module sample_history
 
-import "modus:contract/draw_record"
+#import "modus:contract/draw_record"
 
 // The samples that a history keeps: 60 s at one sample each 500 ms.
 SAMPLE_HISTORY_LENGTH :: 120

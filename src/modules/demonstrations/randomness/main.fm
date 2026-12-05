@@ -42,15 +42,15 @@
 // **What it does not prove**: even bars are no test of quality; a weak
 // generator gives them too. The quality of the seed rests on the sources of
 // the processor (docs/RANDOMNESS.md, section 3).
-module randomness
+#module randomness
 
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:random"
-import "modus:system"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:random"
+#import "modus:system"
 
 LINE :: interface.TABLE_LINE
 WIDTH :: 896

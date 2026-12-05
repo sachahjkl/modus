@@ -22,13 +22,13 @@
 //
 // See [boot program](term:boot-program), [boot record](term:boot-record)
 // and [boot image](term:boot-image).
-module boot_info
+#module boot_info
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
 
 // The boot record, the boot image and the load options start with their
 // rows of format_header: Boot_Information ("BOOTINFO"), Boot_Image
@@ -48,7 +48,7 @@ KERNEL_BASE :: 0xFFFF_FFFF_8000_0000
 // direct map. A kernel for WebAssembly addresses physical memory as offsets
 // in its linear memory, with no translation
 // (src/md/features/browser_machine.md, "What the arch layer becomes").
-when build_target.ARCH == .wasm32 || build_target.ARCH == .wasm64p32 {
+#if build_target.ARCH == .wasm32 || build_target.ARCH == .wasm64p32 {
 	DIRECT_MAP_POINTER_BASE :: uintptr(0)
 } else {
 	DIRECT_MAP_POINTER_BASE :: uintptr(DIRECT_MAP_BASE)

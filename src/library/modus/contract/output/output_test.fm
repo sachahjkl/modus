@@ -1,16 +1,16 @@
 #+build !freestanding
 #+build !modus
-module output
+#module output
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/errors"
-import "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
 
 // The record of these tests, 64 bytes, each byte of one field: `value`, an
 // unsigned Integer of 8 bytes; `level`, an unsigned Integer of 1 byte of

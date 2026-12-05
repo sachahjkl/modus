@@ -1,4 +1,4 @@
-module declaration_eval_module
+#module declaration_eval_module
 
 // Log facts of the sandboxed declaration evaluator module.
 

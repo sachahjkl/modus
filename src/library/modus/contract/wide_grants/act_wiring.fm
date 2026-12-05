@@ -12,15 +12,15 @@
 //
 // Contract package: imports base and contract packages only, calls no kernel
 // operation, and allocates no memory.
-module wide_grants
+#module wide_grants
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/output"
-import pr "modus:contract/plans_recipes"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/output"
+pr :: #import "modus:contract/plans_recipes"
 
 // Name of the record output declared by each wide-grant act producer.
 ACT_OUTPUT_NAME :: "acts"

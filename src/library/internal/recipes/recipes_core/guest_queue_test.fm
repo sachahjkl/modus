@@ -1,13 +1,13 @@
 #+build !freestanding
-module recipes_core
+#module recipes_core
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import pr "modus:contract/plans_recipes"
+#import "std:testing"
+#import "modus:contract/blake3"
+pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 job_of :: proc(principal: u64, tag: u8) -> Guest_Queue_Job {

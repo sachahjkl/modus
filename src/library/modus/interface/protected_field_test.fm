@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:strings"
-import "formula:testing"
+#import "std:strings"
+#import "std:testing"
 
 @(test)
 protected_text_input_hides_text_and_refuses_clipboard_copy :: proc(t: ^testing.T) {

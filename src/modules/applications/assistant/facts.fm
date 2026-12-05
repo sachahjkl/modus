@@ -1,4 +1,4 @@
-module assistant_window
+#module assistant_window
 
 // The log facts of the assistant (src/md/features/log_facts.md). A machine
 // test waits on these sentences. The Text fields are the last fields: the

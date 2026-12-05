@@ -3,17 +3,17 @@
 // and the card that each opens. The places and the rules are in
 // src/library/internal/compositor/bar (tray_widgets.odin); this file draws
 // the buttons and the cards, and does the act of each part.
-module compositor
+#module compositor
 
-import "internal:compositor/bar"
-import "modus:contract/accessibility"
-import "modus:contract/date"
-import "modus:contract/ring"
-import "modus:contract/settings"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "internal:compositor/bar"
+#import "modus:contract/accessibility"
+#import "modus:contract/date"
+#import "modus:contract/ring"
+#import "modus:contract/settings"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 // The state of the buttons and of the open card.
 tray_state: bar.Tray_State

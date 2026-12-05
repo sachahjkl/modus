@@ -2,15 +2,15 @@
 // The pure state transitions and key/bar decisions live in
 // src/library/internal/compositor/bar/pointer_lock.odin so host tests cover
 // every path.
-module compositor
+#module compositor
 
-import "internal:compositor/bar"
-import "modus:contract/ring"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:key_path"
-import "modus:system"
+#import "internal:compositor/bar"
+#import "modus:contract/ring"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:key_path"
+#import "modus:system"
 
 pointer_lock_state: bar.Pointer_Lock_State
 

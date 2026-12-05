@@ -19,9 +19,9 @@
 // gives plain memory.
 //
 // See [screen page](term:screen-page) and [page flip](term:page-flip).
-module bochs_display
+#module bochs_display
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The standard VGA of QEMU on the bus.
 VENDOR :: 0x1234

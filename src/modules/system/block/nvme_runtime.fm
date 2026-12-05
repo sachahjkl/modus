@@ -5,19 +5,19 @@
 // Statistics) onto an NVMe PCIe controller's Admin and I/O Submission and
 // Completion Queues through BAR0 registers and DMA queue memory, with zero
 // kernel driver code and zero heap allocation.
-module block_service
+#module block_service
 
-import "base:intrinsics"
-import "driver:driver_harness"
-import "modus:contract/block"
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/nvme"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "driver:pci"
-import "modus:system"
+#import "base:intrinsics"
+#import "driver:driver_harness"
+#import "modus:contract/block"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/nvme"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "driver:pci"
+#import "modus:system"
 
 // Format property: PCI class/subclass/prog-if identifying an NVMe Express
 // controller in PCI configuration space offsets 0x09..0x0B.

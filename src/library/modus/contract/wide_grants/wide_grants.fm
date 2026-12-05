@@ -7,13 +7,13 @@
 //
 // This is a contract package: it imports base and contract packages only,
 // calls no kernel operation, and allocates no memory.
-module wide_grants
+#module wide_grants
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
 
 // Maximum explicit target window identifiers bound to a single wide grant.
 MAX_TARGET_WINDOWS :: 16

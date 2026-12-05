@@ -1,13 +1,13 @@
-module system
+#module system
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import op "modus:contract/operation"
-import module "modus:contract/module"
-import "modus:contract/ring"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+op :: #import "modus:contract/operation"
+module :: #import "modus:contract/module"
+#import "modus:contract/ring"
 
 // A service that serves its own exports: other processes call the exports of
 // this process with isolated calls (package isolated), while it runs.

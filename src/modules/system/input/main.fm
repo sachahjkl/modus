@@ -51,23 +51,23 @@
 // emulates, with two keyboard layouts (src/library/driver/keyboard_layout);
 // AltGr, the right Alt key, gives the third level of the layout of France.
 // It has no USB.
-module input
+#module input
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:display"
-import "modus:key_path"
-import "driver:pci"
-import "driver:virtio"
-import "driver:keyboard_layout"
-import "internal:input/ps2_controller"
-import "internal:input/tablet"
-import "modus:contract/fixed_addresses"
-import "modus:contract/input_context"
-import "modus:contract/ring"
-import "modus:contract/settings"
-import "modus:contract/virtio_input"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:display"
+#import "modus:key_path"
+#import "driver:pci"
+#import "driver:virtio"
+#import "driver:keyboard_layout"
+#import "internal:input/ps2_controller"
+#import "internal:input/tablet"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/input_context"
+#import "modus:contract/ring"
+#import "modus:contract/settings"
+#import "modus:contract/virtio_input"
+#import "modus:system"
 
 // The context of this service is the layout of modus:contract/input_context,
 // which the root service writes. modus:virtio reads the BARs of the tablet

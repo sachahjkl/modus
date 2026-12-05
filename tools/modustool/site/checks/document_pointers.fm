@@ -1,9 +1,9 @@
 // Document pointers, fixed addresses constants, film document (WebM) size reader,
 // and line_after helper shared with the site generator.
-module checks
+#module checks
 
-import rt "../rt"
-import foundation "../foundation"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
 
 // The words that start a label of a place in a document: "section 8",
 // "sections 4 and 5", "property <n>".

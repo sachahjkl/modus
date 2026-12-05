@@ -25,19 +25,19 @@
 // "linux: shell: <line>" for each line of the shell, and at the end
 // "linux: the guest halted after N exits: the process ends" when the guest
 // runs `poweroff`.
-module linux_shell
+#module linux_shell
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import gb "modus:contract/guest_builder"
-import "modus:contract/guest_os"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "driver:guest_regions"
-import "modus:storage"
-import "modus:system"
-import terminal "modus:terminal"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+gb :: #import "modus:contract/guest_builder"
+#import "modus:contract/guest_os"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "driver:guest_regions"
+#import "modus:storage"
+#import "modus:system"
+terminal :: #import "modus:terminal"
 
 // The memory of the guest comes from the budget that the starter granted
 // (src/md/features/linux_shell.md, "The machine"): the pages that the

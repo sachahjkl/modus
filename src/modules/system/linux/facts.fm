@@ -1,7 +1,7 @@
-module linux_shell
+#module linux_shell
 
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
 
 // The log facts of the process `linux` (src/md/features/linux_shell.md).
 

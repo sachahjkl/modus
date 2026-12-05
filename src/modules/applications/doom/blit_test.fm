@@ -1,7 +1,7 @@
-module doom
+#module doom
 
-import "formula:testing"
-import "modus:graphics"
+#import "std:testing"
+#import "modus:graphics"
 
 @(private = "file")
 BLIT_TEST_SEED :: u64(0xD00D_F00D_1993_1210)

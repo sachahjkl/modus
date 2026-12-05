@@ -8,14 +8,14 @@
 // display consent dialog, poll on the worker thread with Escape cancellation
 // until the principal decides, and return the committed Plan_Generation_Row
 // table directly.
-module console
+#module console
 
-import "base:intrinsics"
-import "internal:console/plan_reader"
-import module "modus:contract/module"
-import pr "modus:contract/plans_recipes"
-import "modus:sentence"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:console/plan_reader"
+module :: #import "modus:contract/module"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:sentence"
+#import "modus:system"
 
 // Plan value: poll interval while the trusted display consent dialog is open.
 // Escape wakes the wait immediately via work.cancel.

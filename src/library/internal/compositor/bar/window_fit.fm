@@ -1,4 +1,4 @@
-module bar
+#module bar
 
 // The fit of a window into the work area (src/md/features/window_scroll.md,
 // "The compositor clamps"; window_resize.md, "The fit at a new scale"). A

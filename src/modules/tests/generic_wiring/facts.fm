@@ -1,7 +1,7 @@
-module generic_wiring
+#module generic_wiring
 
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
 
 // The log facts of the test module generic_wiring (src/md/features/log_facts.md):
 // each line, as a record of fields. Each fact template is the sentence

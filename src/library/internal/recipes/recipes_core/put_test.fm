@@ -1,11 +1,11 @@
 #+build !freestanding
-module recipes_core
+#module recipes_core
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/blake3"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/blake3"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
 
 @(private = "file")
 NOW :: u64(10 * PUT_WINDOW_SECONDS)
@@ -94,8 +94,7 @@ put_object_quota_and_windows :: proc(t: ^testing.T) {
 	_, other := put_object(state, ledger, 8, NOW + 302, 1, past[:])
 	testing.expect_value(t, other, pr.Recipe_Refusal.None)
 	hashes := (^[2 * PUT_PRINCIPALS_MOST * PUT_OBJECTS_PER_PRINCIPAL_MOST]blake3.Hash)(
-		_rt.heap_alloc(size_of([2 * PUT_PRINCIPALS_MOST * PUT_OBJECTS_PER_PRINCIPAL_MOST]blake3.Hash)),
-	)
+		_rt.heap_alloc(size_of([2 * PUT_PRINCIPALS_MOST * PUT_OBJECTS_PER_PRINCIPAL_MOST]blake3.Hash)))
 	defer _rt.heap_free(hashes)
 	testing.expect_value(t, len(put_hashes(ledger, hashes)), PUT_OBJECTS_PER_PRINCIPAL_MOST + 1)
 

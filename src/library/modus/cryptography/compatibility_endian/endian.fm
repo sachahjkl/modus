@@ -3,9 +3,9 @@
 // of the length (the callers check it). A compatibility layer
 // (docs/CRYPTOGRAPHY.md); the names are the names of the origin. The machine
 // is little endian (x86-64).
-module compatibility_endian
+#module compatibility_endian
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The loads (`unchecked_get_`) and the stores (`unchecked_put_`) of 32 and
 // 64 bits, little-endian (`le`) or big-endian (`be`), at the first bytes of

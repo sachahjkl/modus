@@ -1,13 +1,13 @@
 #+build !freestanding
-module role_policy
+#module role_policy
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/role_contract"
-import rd "modus:contract/root_delegation"
+#import "std:testing"
+#import "modus:contract/blake3"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/role_contract"
+rd :: #import "modus:contract/root_delegation"
 
 // The image of these tests: one other holder of Plans, and one other
 // holder of Display.
@@ -18,10 +18,10 @@ other_display_hash :: blake3.Hash{0 = 9, 31 = 9}
 
 @(private = "file")
 name_of_hash :: proc "contextless" (user: rawptr, hash: blake3.Hash) -> (name: string, found: bool) {
-	#partial switch hash {
-	case other_plans_hash:
+	if hash == other_plans_hash {
 		return "other_plans", true
-	case other_display_hash:
+	}
+	if hash == other_display_hash {
 		return "other_display", true
 	}
 	return "", false

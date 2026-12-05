@@ -1,9 +1,9 @@
 #+build !freestanding
-module plans_core
+#module plans_core
 
-import "formula:testing"
-import "modus:contract/blake3"
-import pr "modus:contract/plans_recipes"
+#import "std:testing"
+#import "modus:contract/blake3"
+pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 generation_test_hash :: proc(tag: u8) -> blake3.Hash {

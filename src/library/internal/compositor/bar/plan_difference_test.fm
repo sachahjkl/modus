@@ -1,11 +1,11 @@
 #+build !freestanding
-module bar
+#module bar
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/powerbox"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/powerbox"
 
 @(private = "file")
 PD_ARENA_BYTES :: 8 * 1024 * 1024

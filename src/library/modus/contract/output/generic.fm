@@ -1,6 +1,6 @@
-module output
+#module output
 
-import "modus:contract/module"
+#import "modus:contract/module"
 
 // The rules of the generic record inputs and outputs
 // (src/md/features/module_outputs.md, "The decisions of the generic record

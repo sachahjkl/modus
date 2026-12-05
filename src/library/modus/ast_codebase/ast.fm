@@ -4,7 +4,7 @@
 // zero-initialized records are valid and never alias node 1. Human-readable
 // names live in a separate Name_Table mapping names to 32-byte BLAKE3 hashes
 // so renaming is O(1) and never alters content identity.
-module ast_codebase
+#module ast_codebase
 
 // Node_Id indexes a node in Codebase.nodes using 1-based numbering.
 // NODE_NONE (0) means no node.

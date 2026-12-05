@@ -6,9 +6,9 @@
 // no dynamic allocation. Owning services enforce per-grant quotas on their own
 // data paths, and the root service enforces timed expiry and machine policy
 // locks without adding data-plane accounting to the kernel.
-module grant_policy
+#module grant_policy
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Format property: an Ed25519 public signing key is 32 bytes.
 SIGNER_KEY_BYTES :: 32

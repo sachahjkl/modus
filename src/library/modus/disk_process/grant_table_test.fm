@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module disk_process
+#module disk_process
 
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/remote"
-import rd "modus:contract/root_delegation"
-import "modus:contract/root_ring"
-import "modus:contract/start_grant"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/remote"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/root_ring"
+#import "modus:contract/start_grant"
 
 @(private = "file")
 hash_of :: proc(first: u8) -> (hash: [HASH_SIZE]u8) {

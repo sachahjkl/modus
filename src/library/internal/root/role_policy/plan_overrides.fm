@@ -1,4 +1,4 @@
-module role_policy
+#module role_policy
 
 // The overrides of the roles that the plan of principal 0 gives
 // (src/md/features/declarations.md, "Apply, the difference and the
@@ -7,9 +7,9 @@ module role_policy
 // set in one step. A set that one override refuses changes nothing, so the
 // core never runs with half of a plan.
 
-import "modus:contract/blake3"
-import "modus:contract/role_contract"
-import rd "modus:contract/root_delegation"
+#import "modus:contract/blake3"
+#import "modus:contract/role_contract"
+rd :: #import "modus:contract/root_delegation"
 
 // The bytes of the name of a module of the boot image, with zero bytes
 // after the name.

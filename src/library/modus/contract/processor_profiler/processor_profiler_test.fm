@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module processor_profiler
+#module processor_profiler
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 profiler_computes_deltas_ipc_and_refuses_backwards_counters :: proc(t: ^testing.T) {

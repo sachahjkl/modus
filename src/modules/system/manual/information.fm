@@ -1,13 +1,13 @@
-module manual
+#module manual
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/value_kinds"
-import "modus:graphics"
-import "internal:manual/information"
-import "modus:sentence"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/value_kinds"
+#import "modus:graphics"
+#import "internal:manual/information"
+#import "modus:sentence"
+#import "modus:system"
 
 // The manual is also the service of the information of the modules,
 // through functions and with no query language: each export below gives a

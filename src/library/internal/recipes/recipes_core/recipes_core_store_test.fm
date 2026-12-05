@@ -1,13 +1,13 @@
 #+build !freestanding
-module recipes_core
+#module recipes_core
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/format_header"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/value_kinds"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/value_kinds"
 
 // recipes_test_state_init starts state with a memory store that the test
 // frees.

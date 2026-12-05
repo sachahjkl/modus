@@ -37,19 +37,19 @@
 // [passphrase](term:passphrase), [recovery key](term:recovery-key),
 // [authorization value](term:authorization-value) and
 // [TPM secret](term:tpm-secret).
-module principals
+#module principals
 
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/settings"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
-import blake2 "modus:cryptography/_blake2"
-import crypto "modus:cryptography/compatibility_crypto"
-import "modus:cryptography_primitives"
-import "driver:tpm2"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/settings"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
+blake2 :: #import "modus:cryptography/_blake2"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+#import "modus:cryptography_primitives"
+#import "driver:tpm2"
 
 // Principal 0 is the machine. Its record exists at each boot, and its
 // session needs no unlock.
@@ -1118,7 +1118,7 @@ MACHINE_TPM_PASSPHRASE_ADDITIONAL_SIZE :: MACHINE_TPM_PASSPHRASE_OFFSET_PCRS // 
 MACHINE_TPM_PASSPHRASE_RECOVERY_ADDITIONAL_SIZE :: MACHINE_OFFSET_SALT // The recovery seal: the magic, the format and the parameters.
 // The largest of the three forms of the record: the read of `unlock` takes
 // each one.
-MACHINE_RECORD_LIMIT :: max(MACHINE_FILE_SIZE, MACHINE_TPM_FILE_SIZE, MACHINE_TPM_PASSPHRASE_FILE_SIZE)
+MACHINE_RECORD_LIMIT :: max(MACHINE_FILE_SIZE, max(MACHINE_TPM_FILE_SIZE, MACHINE_TPM_PASSPHRASE_FILE_SIZE))
 
 // The record of a machine key sealed by the TPM with the machine
 // passphrase, decoded.

@@ -6,9 +6,9 @@
 //
 // Pure freestanding contract package: no kernel calls, no host imports, and
 // no dynamic allocation.
-module html_extensions
+#module html_extensions
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Plan value: maximum nested `<template>` or insertion-mode stack depth,
 // bounding parser state memory on hostile deeply nested HTML documents.

@@ -1,6 +1,6 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The instructions of the processor that the kernel executes on its own
 // paths, as instruction templates (`asm` procedures of Odin): the compiler
@@ -40,7 +40,7 @@ import "base:intrinsics"
 // input tied to an output: the caller drops the outputs that the
 // instruction does not change, and gives 0 as the first value of al for
 // in.
-port_write_8_in_registers :: asm(port: u16, value: u8) -> (port_after: u16, value_after: u8) [
+port_write_8_in_registers :: #asm(port: u16, value: u8) -> (port_after: u16, value_after: u8) [
 	port -> port_after   = %dx,
 	value -> value_after = %al,
 	#volatile,
@@ -58,7 +58,7 @@ port_write_8 :: #force_inline proc "contextless" (port: u16, value: u8) {
 software_code_frames_invalidate :: #force_inline proc "contextless" (first_frame: u64, count: u64) {
 }
 
-port_read_8_in_registers :: asm(port: u16, before: u8) -> (port_after: u16, value: u8) [
+port_read_8_in_registers :: #asm(port: u16, before: u8) -> (port_after: u16, value: u8) [
 	port -> port_after = %dx,
 	before -> value    = %al,
 	#volatile,
@@ -75,7 +75,7 @@ port_read_8 :: #force_inline proc "contextless" (port: u16) -> u8 {
 
 // model_specific_register_read_halves is rdmsr: the number of the register
 // in ecx, the value in edx (the high 32 bits) and eax (the low 32 bits).
-model_specific_register_read_halves :: asm(index: u32) -> (low, high: u32) [
+model_specific_register_read_halves :: #asm(index: u32) -> (low, high: u32) [
 	index = %ecx,
 	low   = %eax,
 	high  = %edx,
@@ -92,7 +92,7 @@ model_specific_register_read :: #force_inline proc "contextless" (index: u32) ->
 
 // model_specific_register_write_halves is wrmsr: the number of the register
 // in ecx, the value in edx (the high 32 bits) and eax (the low 32 bits).
-model_specific_register_write_halves :: asm(index: u32, low: u32, high: u32) [
+model_specific_register_write_halves :: #asm(index: u32, low: u32, high: u32) [
 	index = %ecx,
 	low   = %eax,
 	high  = %edx,
@@ -108,7 +108,7 @@ model_specific_register_write :: #force_inline proc "contextless" (index: u32, v
 
 // extended_control_register_write_halves is xsetbv: XCR0 when index is 0.
 // CR4.OSXSAVE must be set before.
-extended_control_register_write_halves :: asm(index: u32, low: u32, high: u32) [
+extended_control_register_write_halves :: #asm(index: u32, low: u32, high: u32) [
 	index = %ecx,
 	low   = %eax,
 	high  = %edx,
@@ -124,11 +124,11 @@ extended_control_register_write :: #force_inline proc "contextless" (index: u32,
 
 // The control registers. cr0 and cr4 hold the modes of the processor, cr2
 // the address of the last page fault, and cr3 the page table.
-control_register_0_read :: asm() -> (value: u64) [#volatile, #clobber memory, #clobber %flags] {
+control_register_0_read :: #asm() -> (value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov value, %cr0
 }
 
-control_register_0_write :: asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
+control_register_0_write :: #asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov %cr0, value
 }
 
@@ -137,57 +137,57 @@ control_register_0_write :: asm(value: u64) [#volatile, #clobber memory, #clobbe
 // start of a processor writes 6 and 7; the switch to a thread that has
 // breakpoints writes 0 to 3 and 7, the switch away writes 7, and a debug
 // exception of a process reads and writes 6 (breakpoints.odin).
-debug_register_6_write :: asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
+debug_register_6_write :: #asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov %dr6, value
 }
 
-debug_register_6_read :: asm() -> (value: u64) [#volatile, #clobber memory, #clobber %flags] {
+debug_register_6_read :: #asm() -> (value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov value, %dr6
 }
 
-debug_register_0_write :: asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
+debug_register_0_write :: #asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov %dr0, value
 }
 
-debug_register_1_write :: asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
+debug_register_1_write :: #asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov %dr1, value
 }
 
-debug_register_2_write :: asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
+debug_register_2_write :: #asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov %dr2, value
 }
 
-debug_register_3_write :: asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
+debug_register_3_write :: #asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov %dr3, value
 }
 
-debug_register_7_write :: asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
+debug_register_7_write :: #asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov %dr7, value
 }
 
-control_register_2_read :: asm() -> (value: u64) [#volatile, #clobber memory, #clobber %flags] {
+control_register_2_read :: #asm() -> (value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov value, %cr2
 }
 
-control_register_3_read :: asm() -> (value: u64) [#volatile, #clobber memory, #clobber %flags] {
+control_register_3_read :: #asm() -> (value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov value, %cr3
 }
 
-control_register_3_write :: asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
+control_register_3_write :: #asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov %cr3, value
 }
 
-control_register_4_read :: asm() -> (value: u64) [#volatile, #clobber memory, #clobber %flags] {
+control_register_4_read :: #asm() -> (value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov value, %cr4
 }
 
-control_register_4_write :: asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
+control_register_4_write :: #asm(value: u64) [#volatile, #clobber memory, #clobber %flags] {
 	mov %cr4, value
 }
 
 // page_flush makes the processor forget its translation of the page that
 // holds this address (invlpg).
-page_flush :: asm(address: u64) [#volatile, #clobber memory] {
+page_flush :: #asm(address: u64) [#volatile, #clobber memory] {
 	invlpg [address]
 }
 
@@ -196,26 +196,26 @@ page_flush :: asm(address: u64) [#volatile, #clobber memory] {
 // does not snoop the caches, as an IOMMU that is not coherent, then reads
 // the new bytes. The processor orders it after each earlier write and
 // before each later write, also a write to a register of a device.
-cache_line_write_back :: asm(address: rawptr) [#volatile, #clobber memory] {
+cache_line_write_back :: #asm(address: rawptr) [#volatile, #clobber memory] {
 	clflush [address]
 }
 
 // interrupt_table_load loads the interrupt table from its descriptor
 // (lidt): the limit (2 bytes) and the address (8 bytes).
-interrupt_table_load :: asm(descriptor: rawptr) [#volatile, #clobber memory] {
+interrupt_table_load :: #asm(descriptor: rawptr) [#volatile, #clobber memory] {
 	lidt [descriptor]
 }
 
 // task_register_load loads the task register (ltr) with the selector of
 // the task state in the segment table.
-task_register_load :: asm(selector: u16) [#volatile, #clobber memory] {
+task_register_load :: #asm(selector: u16) [#volatile, #clobber memory] {
 	ltr selector
 }
 
 // processor_self gives the record of the processor that runs it. In the
 // kernel, the gs base is the address of that record, and the field self is
 // at offset 16 of the record (Processor, in src/modulus/processor.odin).
-processor_self :: asm() -> (cpu: ^Processor) [#volatile, #clobber memory] {
+processor_self :: #asm() -> (cpu: ^Processor) [#volatile, #clobber memory] {
 	mov cpu, [%gs: 16]
 }
 
@@ -223,7 +223,7 @@ processor_self :: asm() -> (cpu: ^Processor) [#volatile, #clobber memory] {
 // upward (the direction flag is clear in the kernel). The three registers
 // change, so each input is tied to an output in the same register; the
 // caller drops the outputs.
-copy_bytes_upward :: asm(destination: u64, source: u64, count: u64) -> (destination_end: u64, source_end: u64, count_left: u64) [
+copy_bytes_upward :: #asm(destination: u64, source: u64, count: u64) -> (destination_end: u64, source_end: u64, count_left: u64) [
 	destination -> destination_end = %rdi,
 	source -> source_end           = %rsi,
 	count -> count_left            = %rcx,
@@ -242,7 +242,7 @@ copy_bytes_upward :: asm(destination: u64, source: u64, count: u64) -> (destinat
 // processor refuses the memory of processes to the kernel everywhere else.
 // An interrupt in the copy clears AC in interrupt_common, and its iretq
 // gives back the flags of the copy.
-copy_bytes_upward_with_process_access :: asm(destination: u64, source: u64, count: u64) -> (destination_end: u64, source_end: u64, count_left: u64) [
+copy_bytes_upward_with_process_access :: #asm(destination: u64, source: u64, count: u64) -> (destination_end: u64, source_end: u64, count_left: u64) [
 	destination -> destination_end = %rdi,
 	source -> source_end           = %rsi,
 	count -> count_left            = %rcx,

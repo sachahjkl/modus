@@ -1,11 +1,11 @@
 // RFC 8446 section 7.1 TLS 1.3 key schedule using modus:cryptography_primitives.
 // Zero duplicate cryptographic code and zero allocations.
-module tls_tcp
+#module tls_tcp
 
-import "modus:contract/byte_order"
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
-import "modus:cryptography_primitives"
+#import "modus:contract/byte_order"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
+#import "modus:cryptography_primitives"
 
 HKDF_LABEL_PREFIX :: "tls13 "
 HKDF_LABEL_MAX_LEN :: 249 // 255 - len("tls13 ")

@@ -13,9 +13,9 @@
 // **Start**: `start("output_counter")` in the console. **What a reader
 // sees**: no window; one line when it starts, and one line each time its
 // reader leaves. It runs until a principal stops it: `stop("output_counter")`.
-module output_counter
+#module output_counter
 
-import "modus:system"
+#import "modus:system"
 
 // One record of the count: its serial, and a status of the form of the
 // status of an HTTP answer.

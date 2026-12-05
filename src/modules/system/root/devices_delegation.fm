@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The bridge of the core to the delegated devices service
 // (src/md/api/root_service_split.md, "The order of the start").
@@ -21,14 +21,14 @@ module root
 // line: no data disk, no network device, no sound device, no entropy
 // device.
 
-import "base:intrinsics"
-import "modus:contract/pci_topology"
-import "modus:contract/ring"
-import rd "modus:contract/root_delegation"
-import op "modus:contract/operation"
-import "driver:pci"
-import "modus:random"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/pci_topology"
+#import "modus:contract/ring"
+rd :: #import "modus:contract/root_delegation"
+op :: #import "modus:contract/operation"
+#import "driver:pci"
+#import "modus:random"
+#import "modus:system"
 
 // The bound of the starts of the devices service, as for each delegated
 // service of the start.

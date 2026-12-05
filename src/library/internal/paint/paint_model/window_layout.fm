@@ -1,6 +1,6 @@
-module paint_model
+#module paint_model
 
-import "modus:layout"
+#import "modus:layout"
 
 // Window layout geometry constants for paint (src/md/features/paint_application.md).
 LAYOUT_GAP :: 4

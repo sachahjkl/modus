@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module input_history
+#module input_history
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import op "modus:contract/operation"
+#import "std:testing"
+op :: #import "modus:contract/operation"
 
 // Adversarial edge tests for Checkpoint_Ring initialization, ordering,
 // user-space bounds, and ring eviction.

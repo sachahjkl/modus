@@ -25,11 +25,11 @@
 // "Virtual I/O Device (VIRTIO) Version 1.2", section 4.1.
 //
 // See [virtio](term:virtio) and [device service](term:device-service).
-module virtio
+#module virtio
 
-import "base:intrinsics"
-import "driver:pci"
-import "modus:system"
+#import "base:intrinsics"
+#import "driver:pci"
+#import "modus:system"
 
 // The capabilities of a virtio device in its configuration (kind 9).
 CAPABILITY_VIRTIO :: 0x09

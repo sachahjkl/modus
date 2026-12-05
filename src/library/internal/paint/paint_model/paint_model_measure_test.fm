@@ -1,12 +1,12 @@
 #+build !freestanding
-module paint_model
+#module paint_model
 
-import _rt "base:runtime"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
-import "modus:graphics"
+_rt :: #import "base:runtime"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "modus:graphics"
 
 // The measures of time of this package run only with --define MEASURE=true:
 // a test that measures time is opt-in, and a normal run prints no time.
@@ -42,7 +42,7 @@ measure_alloc_bytes :: proc(count: int) -> []u8 {
 // undo step and the undo. It prints each time; it asserts none.
 @(test)
 the_measures_of_a_fill_on_a_photo :: proc(t: ^testing.T) {
-	when !MEASURE {
+	#if !MEASURE {
 		return
 	}
 	WIDTH :: 6000
@@ -95,7 +95,7 @@ the_measures_of_a_fill_on_a_photo :: proc(t: ^testing.T) {
 // prints the time and the most spans that waited; it asserts none.
 @(test)
 the_measures_of_a_fill_of_a_maze :: proc(t: ^testing.T) {
-	when !MEASURE {
+	#if !MEASURE {
 		return
 	}
 	WIDTH :: 6000
@@ -128,7 +128,7 @@ the_measures_of_a_fill_of_a_maze :: proc(t: ^testing.T) {
 // prints each time; it asserts none.
 @(test)
 the_measures_of_a_stroke_start :: proc(t: ^testing.T) {
-	when !MEASURE {
+	#if !MEASURE {
 		return
 	}
 	WIDTH :: 6000

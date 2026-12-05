@@ -1,4 +1,4 @@
-module quic
+#module quic
 
 // A connection identifier: 0 to `CONNECTION_ID_LIMIT` bytes.
 //

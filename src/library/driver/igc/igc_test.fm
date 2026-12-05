@@ -1,14 +1,14 @@
 #+build !freestanding
-module igc
+#module igc
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "driver:driver_harness"
-import "driver:pci"
-import "modus:contract/byte_order"
+#import "std:testing"
+#import "driver:driver_harness"
+#import "driver:pci"
+#import "modus:contract/byte_order"
 
 // Simulated Intel Ethernet NIC (I225-V / 82576 igb / 82574L e1000e) backing
 // Register_IO and DMA descriptor rings on the host for adversarial testing.

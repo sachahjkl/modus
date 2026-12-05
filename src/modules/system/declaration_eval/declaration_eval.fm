@@ -7,15 +7,15 @@
 // (carrying a caller-supplied hash seed), and a lent memory object for the
 // canonical serialized output or refusal. Zero static bundle/output/workspace
 // BSS caps: all buffers are carved from the process arena bounded by its budget.
-module declaration_eval_module
+#module declaration_eval_module
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import contract "modus:contract/declaration_eval"
-import "modus:contract/errors"
-import "lex:lex_evaluator"
-import "lex:lex_parser"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+contract :: #import "modus:contract/declaration_eval"
+#import "modus:contract/errors"
+#import "lex:lex_evaluator"
+#import "lex:lex_parser"
+#import "modus:system"
 
 SOURCE_BYTES_MOST :: lex_parser.DECLARATION_TEXT_BYTES_MOST
 FIELD_PATH_BYTES_MOST :: 256

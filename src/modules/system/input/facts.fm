@@ -1,4 +1,4 @@
-module input
+#module input
 
 // The log facts of the input service (src/md/features/log_facts.md, "The
 // facts of the device services and of the network"): the bytes and the

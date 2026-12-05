@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module software_machine
+#module software_machine
 
-import _ft "formula:testing"
-import "formula:testing"
+_ft :: #import "std:testing"
+#import "std:testing"
 
 // What the bus of a test saw.
 @(private = "file")

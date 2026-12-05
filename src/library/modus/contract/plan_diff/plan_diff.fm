@@ -6,10 +6,10 @@
 // no dynamic allocation. Computes exact canonical diffs between current and
 // target grant sets so the trusted display always gates grant additions and
 // widenings behind explicit principal consent.
-module plan_diff
+#module plan_diff
 
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
 
 // Format property: catalog or module holder identifier max UTF-8 length.
 PLAN_HOLDER_NAME_BYTES :: 64

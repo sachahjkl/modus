@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module tpm_attestation
+#module tpm_attestation
 
-import "formula:crypto"
-import "formula:testing"
-import "modus:contract/byte_order"
+#import "std:crypto"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 @(private = "file")
 make_filled_nonce :: proc(seed: u8) -> (out: [NONCE_SIZE]u8) {

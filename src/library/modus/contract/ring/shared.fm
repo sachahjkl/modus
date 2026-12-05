@@ -25,9 +25,9 @@
 // numbers in the head or in the turn words cannot make another thread use
 // memory out of the queue: each place is a count and the mask. It can make
 // the other threads lose records or read the same record again.
-module ring
+#module ring
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 SHARED_CAPACITY :: 64 // The capacity of the smallest shared queue.
 SHARED_CAPACITY_LIMIT :: 1 << 16 // The largest capacity that `shared_open` takes: 65536 records.

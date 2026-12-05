@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module line_editor
+#module line_editor
 
-import _rt "base:runtime"
-import "formula:collections"
-import "formula:memory"
-import "formula:testing"
+_rt :: #import "base:runtime"
+#import "std:collections"
+#import "std:memory"
+#import "std:testing"
 
 // A deterministic model of the two threads of a process that owns an edit
 // line (the console, src/modules/system/console/main.odin), driven by a

@@ -1,10 +1,10 @@
 // Altered source: Odin dev-2026-11a, core/crypto/_fiat/field_scalar25519/field.odin; only its package name and its imports changed (src/library/modus/cryptography/origin.manifest, docs/CRYPTOGRAPHY.md).
-module modus_field_scalar25519
+#module modus_field_scalar25519
 
-import crypto "modus:cryptography/compatibility_crypto"
-import subtle "modus:cryptography/_subtle"
-import endian "modus:cryptography/compatibility_endian"
-import bits "modus:cryptography/compatibility_bits"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+subtle :: #import "modus:cryptography/_subtle"
+endian :: #import "modus:cryptography/compatibility_endian"
+bits :: #import "modus:cryptography/compatibility_bits"
 
 @(private, rodata)
 _TWO_168 := Montgomery_Domain_Field_Element {

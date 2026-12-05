@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module lexicon_pins
+#module lexicon_pins
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/declaration_eval"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
 
 @(private = "file")
 TREE_A :: blake3.Hash{0 = 0xe3, 1 = 0x65, 31 = 0x54}

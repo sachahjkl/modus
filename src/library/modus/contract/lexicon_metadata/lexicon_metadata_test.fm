@@ -1,8 +1,8 @@
 #+build !freestanding
 #+build !modus
-module lexicon_metadata
+#module lexicon_metadata
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 spdx_tables_are_strictly_sorted :: proc(t: ^testing.T) {

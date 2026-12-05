@@ -2,10 +2,10 @@
 //   formula --collection modus=build/formula/modus/library/modus \
 //           --collection modulus=build/formula/modus/modulus \
 //           run src/modulus/iommu run_amd_vi_tests
-module iommu
+#module iommu
 
-import "formula:testing"
-import "modus:contract/bridge_requester"
+#import "std:testing"
+#import "modus:contract/bridge_requester"
 
 // A table IVRS that a test builds, block after block.
 @(private = "file")

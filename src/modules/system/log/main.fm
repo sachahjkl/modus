@@ -48,24 +48,24 @@
 // log.records(0)
 // log.records(0) |> where(level = Error)
 // ```
-module log
+#module log
 
-import "base:intrinsics"
-import "internal:log/log_history"
-import "modus:contract/accessibility"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/isolated"
-import "modus:contract/log_scope"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/scale_factor"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:log/log_history"
+#import "modus:contract/accessibility"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/isolated"
+#import "modus:contract/log_scope"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/scale_factor"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
+#import "modus:system"
 
 // The size of the window at its start, and its bounds. At the least size
 // the filter bar, the head of the detail pane and four rows fit, and the

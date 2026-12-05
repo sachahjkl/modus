@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module tree_hash
+#module tree_hash
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
 
 @(private = "file")
 make_sample_hash :: proc(seed: u8) -> blake3.Hash {

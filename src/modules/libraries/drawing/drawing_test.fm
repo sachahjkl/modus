@@ -1,19 +1,19 @@
-module drawing
+#module drawing
 
-import "formula:memory"
-import "formula:os"
-import "formula:sync"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/draw_record"
-import "modus:contract/errors"
-import "modus:contract/font_outlines"
-import "modus:contract/scale_factor"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
-import "modus:text_rendering"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/draw_record"
+#import "modus:contract/errors"
+#import "modus:contract/font_outlines"
+#import "modus:contract/scale_factor"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
+#import "modus:text_rendering"
 
 // The text state of the graphics package and the text of the module are
 // one for the host process of the tests, and the tests run on several threads: each

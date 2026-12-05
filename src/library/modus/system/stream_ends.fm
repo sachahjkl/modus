@@ -1,6 +1,6 @@
-module system
+#module system
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
 // The library of the record outputs and the record inputs
 // (src/md/features/module_outputs.md, "Fan-out and flow control";
@@ -16,13 +16,13 @@ import build_target "base:target"
 // its own lock around each call. Each queue then has one writer and one
 // reader.
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/ring"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/ring"
 
 // The ends of a process have no count: the table grows in an arena that
 // its budget pays, one place for each end that the wiring service gives
@@ -147,7 +147,7 @@ Stream_End_Table :: struct {
 @(private = "package")
 stream_end_table: Stream_End_Table
 
-when build_target.OS != .Freestanding && build_target.OS != .Modus {
+#if build_target.OS != .Freestanding && build_target.OS != .Modus {
 	// A host test gives the memory of the table and the places that its
 	// budget pays: the seam then grows the table in it with no kernel.
 	@(private = "package")
@@ -164,7 +164,7 @@ when build_target.OS != .Freestanding && build_target.OS != .Modus {
 @(private = "package")
 stream_ends_grow :: proc "contextless" () -> bool {
 	table := &stream_end_table
-	when build_target.OS != .Freestanding && build_target.OS != .Modus {
+	#if build_target.OS != .Freestanding && build_target.OS != .Modus {
 		if stream_ends_host_seam_active {
 			if table.count >= stream_ends_host_paid || table.count >= len(stream_ends_host_backing) || table.count >= len(closed_tags_host_backing) {
 				return false
@@ -251,7 +251,7 @@ wiring_ring: ring.Ring
 @(private = "file")
 wiring_ring_memory: Handle
 
-when build_target.OS != .Freestanding && build_target.OS != .Modus {
+#if build_target.OS != .Freestanding && build_target.OS != .Modus {
 	// Host tests enable this seam to drive the output_write loop against
 	// host-allocated rings without calling kernel map/unmap/close or reading
 	// the thread record.
@@ -291,7 +291,7 @@ wiring_ring_ready :: proc "contextless" () -> bool {
 	if wiring_ring.head != nil {
 		return true
 	}
-	when build_target.OS != .Freestanding && build_target.OS != .Modus {
+	#if build_target.OS != .Freestanding && build_target.OS != .Modus {
 		if stream_ends_host_seam_active {
 			return false
 		}
@@ -500,7 +500,7 @@ handle_through :: proc "contextless" (handle: op.Handle, needed: Rights) -> bool
 // stream_end_close unmaps and closes what an end holds, and frees it.
 @(private = "file")
 stream_end_close :: proc "contextless" (end: ^Stream_End) {
-	when build_target.OS != .Freestanding && build_target.OS != .Modus {
+	#if build_target.OS != .Freestanding && build_target.OS != .Modus {
 		if stream_ends_host_seam_active {
 			end^ = {}
 			return
@@ -944,7 +944,7 @@ output_write_any :: proc "contextless" (stream: ^Record_Output(Any_Record, $pair
 // one.
 @(private = "file")
 output_size_known :: proc "contextless" (stream: ^Record_Output($Record_Type, $pairing)) -> bool {
-	when Record_Type == Any_Record {
+	#if Record_Type == Any_Record {
 		return stream.state.record_size != 0
 	} else {
 		return true
@@ -957,7 +957,7 @@ output_size_known :: proc "contextless" (stream: ^Record_Output($Record_Type, $p
 // no end: an end opened with another size would be closed.
 @(private = "file")
 output_ends_live :: proc "contextless" (stream: ^Record_Output($Record_Type, $pairing)) -> int {
-	when Record_Type == Any_Record {
+	#if Record_Type == Any_Record {
 		if stream.state.record_size == 0 {
 			return 0
 		}
@@ -999,7 +999,7 @@ output_write_bytes :: proc "contextless" (state: ^Output_State, bytes: []u8, wai
 		// reader that reads, or reads all and waits, between the decision
 		// and the wait ends the wait at once.
 		waiting: Wait
-		when build_target.OS != .Freestanding && build_target.OS != .Modus {
+		#if build_target.OS != .Freestanding && build_target.OS != .Modus {
 			if !stream_ends_host_seam_active {
 				waiting = wait_begin()
 			}
@@ -1193,7 +1193,7 @@ writer_end_close_with_record :: proc "contextless" (state: ^Output_State, end: ^
 		// The read is loaded before the push: a reader that reads after
 		// a refused push changes it, and the wait ends at once.
 		waiting: Wait
-		when build_target.OS != .Freestanding && build_target.OS != .Modus {
+		#if build_target.OS != .Freestanding && build_target.OS != .Modus {
 			if !stream_ends_host_seam_active {
 				waiting = wait_begin()
 			}
@@ -1390,13 +1390,13 @@ output_gap :: proc "contextless" (stream: ^Record_Output($Record_Type, $pairing)
 	if !output_size_known(stream) {
 		return .Bad_Record
 	}
-	when pairing == .By_Principal {
+	#if pairing == .By_Principal {
 		// A record output of principals says a loss to the rings of one
 		// principal only: output_gap_principal.
 		return .Bad_Record
 	}
 	record_size := u32(size_of(Record_Type))
-	when Record_Type == Any_Record {
+	#if Record_Type == Any_Record {
 		record_size = state.record_size
 	}
 	return output_gap_bytes(state, record_size, count, {})

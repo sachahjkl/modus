@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module sentence
+#module sentence
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/errors"
-import "formula:testing"
+#import "modus:contract/errors"
+#import "std:testing"
 
 // A failed call whose callee wrote no record gives a record of zeros. Its
 // sentence says that the call failed with no record, never "no error".

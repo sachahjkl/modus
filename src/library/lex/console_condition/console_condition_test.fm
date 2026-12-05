@@ -1,15 +1,15 @@
 #+build !freestanding
 #+build !modus
-module console_condition
+#module console_condition
 
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:testing"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:sentence"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:testing"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:sentence"
 
 // The record of the tests: a field of each type and kind that a condition
 // meets, in the order of their offsets.

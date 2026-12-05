@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module text_rendering
+#module text_rendering
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/text_encoding"
-import "modus:vector_font"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/text_encoding"
+#import "modus:vector_font"
 
 // The shaper of the scripts of India against hostile text: each character
 // of the text draws, the work stays inside the budget of the call, and the

@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module datagram
+#module datagram
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The kind of a record of an endpoint ring and of the control ring comes
 // from another process: None, one past the last member and the largest

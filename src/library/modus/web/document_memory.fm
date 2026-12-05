@@ -1,4 +1,4 @@
-module web
+#module web
 
 // The memory of a document of the web: the tree, the style sheet and the
 // layout tree of html_css in arenas of the budget of the process, one for
@@ -8,9 +8,9 @@ module web
 // and a part that the budget does not pay cuts the document there, which
 // it says (truncated).
 
-import "modus:contract/call_outcome"
-import "modus:contract/html_css"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/html_css"
+#import "modus:system"
 
 // The arenas of the memory of a document, one for each part that grows.
 Document_Arena :: enum u8 {

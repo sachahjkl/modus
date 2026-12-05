@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module module
+#module module
 
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/pointer_pictures"
-import "modus:contract/storage_status"
-import "modus:contract/value_kinds"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/pointer_pictures"
+#import "modus:contract/storage_status"
+#import "modus:contract/value_kinds"
 
 // For each contract enum, the words that name no member come first: one
 // past the last member, the largest word of 32 bits, and the largest word,

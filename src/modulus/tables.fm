@@ -1,10 +1,10 @@
-module kernel
+#module kernel
 
-import op "modus:contract/operation"
-import "modulus:frame_runs"
-import "modulus:reclaim_queue"
-import "modulus:table_sizes"
-import "modulus:word_table"
+op :: #import "modus:contract/operation"
+#import "modulus:frame_runs"
+#import "modulus:reclaim_queue"
+#import "modulus:table_sizes"
+#import "modulus:word_table"
 
 // The tables of the kernel whose size follows the memory of the machine
 // (src/md/data/table_sizes.md). The kernel chooses the sizes once, at its

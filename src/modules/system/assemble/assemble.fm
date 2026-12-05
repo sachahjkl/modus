@@ -19,16 +19,16 @@
 // Its memory is an arena of the budget of the call host, made at each call
 // and ended at its return: the copy of the text and the workspace of the
 // assembler. So an idle module holds no page of a workspace.
-module assemble
+#module assemble
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import writer "modus:contract/module_file_writer"
-import "modus:contract/value_kinds"
-import "internal:assemble/assembler"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+writer :: #import "modus:contract/module_file_writer"
+#import "modus:contract/value_kinds"
+#import "internal:assemble/assembler"
+#import "modus:system"
 
 // The bytes of a text that the module takes: a program of many units, as
 // the package takes it. The text is copied before it is read: in an

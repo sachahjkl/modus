@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module supervision
+#module supervision
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import "modus:contract/role_contract"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+#import "modus:contract/role_contract"
 
 @(test)
 border_converters_refuse_zero_and_unknown_words :: proc(t: ^testing.T) {

@@ -1,4 +1,4 @@
-module line_editor
+#module line_editor
 
 // The vector form of the fuzzy match (src/md/features/fuzzy_match.md, "The
 // vector form"). It uses portable 128-bit vectors (#simd[16]u8) and
@@ -9,7 +9,7 @@ module line_editor
 // passes find the places of the scalar form from a mask of each query
 // character.
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 @(private)
 BLOCK_SIZE :: 16 // The bytes of the name in one vector.

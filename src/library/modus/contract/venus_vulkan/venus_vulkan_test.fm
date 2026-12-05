@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module venus_vulkan
+#module venus_vulkan
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/byte_order"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 // The command words of xmls/VK_EXT_command_serialization.xml and the
 // structure types of vulkan_core.h: the renderer dispatches on these numbers.

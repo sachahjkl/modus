@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module console_language
+#module console_language
 
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/code_runs"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/code_runs"
 
 // The names of a console of the tests.
 @(private = "file")

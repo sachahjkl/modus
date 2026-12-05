@@ -1,8 +1,8 @@
-module system
+#module system
 
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import "base:intrinsics"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+#import "base:intrinsics"
 
 // A reader of the records of the log (operation.Log_Record). The process
 // needs the memory object of the log with the right Read.

@@ -4,12 +4,12 @@
 // interface package) and readers (assistive holders and tests).
 //
 // This package holds no kernel operation calls and imports no support package.
-module accessibility
+#module accessibility
 
-import "base:intrinsics"
-import "modus:contract/draw_record"
-import "modus:contract/enum_word"
-import "modus:contract/text_encoding"
+#import "base:intrinsics"
+#import "modus:contract/draw_record"
+#import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
 
 // Re-export the shared draw-record element types so every writer and reader
 // compiles against one single set of closed enums and bounds.

@@ -21,13 +21,13 @@
 //
 // This package holds no kernel operation call, imports no support package,
 // and allocates no memory.
-module object_cache
+#module object_cache
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
+#import "modus:contract/tree_hash"
 
 // The QUIC application protocol (ALPN) of the object cache.
 APPLICATION_PROTOCOL :: "modus-object-cache"

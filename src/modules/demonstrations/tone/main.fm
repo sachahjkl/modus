@@ -31,15 +31,15 @@
 // **The stop**: with no stream ring, no sample region, a refused `Attach`
 // or `Start`, or a case that does not get its refusal, it writes the
 // reason on the log and stops with `Failed`.
-module tone
+#module tone
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "modus:contract/timed_stream"
-import "modus:contract/value_kinds"
-import "modus:system"
-import "modus:trigonometry"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:contract/timed_stream"
+#import "modus:contract/value_kinds"
+#import "modus:system"
+#import "modus:trigonometry"
 
 // The sample region: 500 ms of frames, and the rest of its last page.
 TONE_FRAMES :: timed_stream.FRAME_RATE / 2

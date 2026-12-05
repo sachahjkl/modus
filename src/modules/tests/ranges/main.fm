@@ -20,14 +20,14 @@
 //
 // The exports that it calls: [write_range](storage.write_range), [set_size](storage.set_size) and
 // [commit](storage.commit) of the storage service.
-module ranges
+#module ranges
 
-import "modus:contract/errors"
-import "modus:contract/storage_status"
-import format "modus:contract/store"
-import "modus:contract/value_kinds"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/errors"
+#import "modus:contract/storage_status"
+format :: #import "modus:contract/store"
+#import "modus:contract/value_kinds"
+#import "modus:storage"
+#import "modus:system"
 
 GIB :: u64(1) << 30
 BLOCK :: 4096

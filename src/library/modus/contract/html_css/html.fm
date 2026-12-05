@@ -6,10 +6,10 @@
 // and the parts of the standard that it leaves out are in
 // src/md/features/desktop_to_browser.md, "The HTML parser".
 // Pure freestanding contract package: no allocation, no recursion.
-module html_css
+#module html_css
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
 
 // The nodes, the attributes and the text of one document are in memory of
 // the caller, which grows as the parse needs it (Dom_Grow): a document has

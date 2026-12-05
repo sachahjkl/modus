@@ -9,14 +9,14 @@
 // **What a reader sees**: no window; one line "store_stranger: ...", or
 // a line "store_stranger: WRONG: ...". It stops itself with Done, or
 // Failed after a WRONG line.
-module store_stranger
+#module store_stranger
 
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/module"
-import "modus:system"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+#import "modus:system"
 
 // Page tables for mapping the boot image plus the display call connection.
 BOOT_IMAGE_AND_CONNECTION_PAGES :: 32

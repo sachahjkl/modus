@@ -1,11 +1,11 @@
 #+build !freestanding
-module plans_core
+#module plans_core
 
-import "formula:testing"
-import "modus:contract/blake3"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/role_contract"
-import rd "modus:contract/root_delegation"
+#import "std:testing"
+#import "modus:contract/blake3"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/role_contract"
+rd :: #import "modus:contract/root_delegation"
 
 // A core that a test drives: it keeps the set in force, as the root service
 // does with role_policy.holder_overrides_replace, and refuses a set on

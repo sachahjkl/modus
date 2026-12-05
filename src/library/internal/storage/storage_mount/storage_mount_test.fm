@@ -1,12 +1,12 @@
 #+build !freestanding
-module storage_mount
+#module storage_mount
 
-import _rt "base:runtime"
-import "formula:testing"
-import format "modus:contract/store"
-import "modus:contract/format_header"
-import "internal:storage/block_counts"
-import block_tree "internal:storage/storage_object"
+_rt :: #import "base:runtime"
+#import "std:testing"
+format :: #import "modus:contract/store"
+#import "modus:contract/format_header"
+#import "internal:storage/block_counts"
+block_tree :: #import "internal:storage/storage_object"
 
 // A disk built in memory, block by block, and read through a Block_Reader.
 // Shared across sibling *_test.fm files in storage_mount.

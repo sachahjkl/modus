@@ -1,17 +1,17 @@
-module interface_module
+#module interface_module
 
-import "base:intrinsics"
-import "formula:os"
-import "formula:sync"
-import "formula:testing"
-import "formula:threads"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/font_outlines"
-import "modus:display"
-import "modus:interface"
-import "modus:system"
-import "modus:text_rendering"
+#import "base:intrinsics"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
+#import "std:threads"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/font_outlines"
+#import "modus:display"
+#import "modus:interface"
+#import "modus:system"
+#import "modus:text_rendering"
 
 // The pair of an export, as one value that a test compares.
 @(private = "file")

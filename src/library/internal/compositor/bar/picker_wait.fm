@@ -2,7 +2,7 @@
 // store picker ring: ensures every in-flight Open, Page, or Pick request has
 // a bounded deadline so a stalled or stopped powerbox never leaves the trusted
 // picker waiting indefinitely.
-module bar
+#module bar
 
 // Closed set of stages of the trusted display store picker client.
 Picker_Stage :: enum u8 {

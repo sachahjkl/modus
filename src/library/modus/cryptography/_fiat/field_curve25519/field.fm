@@ -1,7 +1,7 @@
 // Altered source: Odin dev-2026-11a, core/crypto/_fiat/field_curve25519/field.odin; only its package name and its imports changed (src/library/modus/cryptography/origin.manifest, docs/CRYPTOGRAPHY.md).
-module modus_field_curve25519
+#module modus_field_curve25519
 
-import crypto "modus:cryptography/compatibility_crypto"
+crypto :: #import "modus:cryptography/compatibility_crypto"
 
 zero_explicit :: crypto.zero_explicit
 

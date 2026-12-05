@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module plans_recipes
+#module plans_recipes
 
-import "formula:testing"
-import "modus:contract/blake3"
+#import "std:testing"
+#import "modus:contract/blake3"
 
 @(private = "file")
 Fake_Realisation :: struct {

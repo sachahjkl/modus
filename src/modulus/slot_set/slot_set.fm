@@ -15,9 +15,9 @@
 // the kernel with its atomics, on the word that word_place gives.
 //
 // This package allocates no memory and calls no kernel operation.
-module slot_set
+#module slot_set
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // A set of the slots 0 to capacity - 1.
 Slot_Set :: struct($capacity: int) where capacity > 0 {

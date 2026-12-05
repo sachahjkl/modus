@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module log_scope
+#module log_scope
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "modus:contract/isolated"
-import "formula:testing"
+#import "modus:contract/isolated"
+#import "std:testing"
 
 // The grant that the root service writes gives back the slot and the
 // serial, next to the principal and the bit to act for it.

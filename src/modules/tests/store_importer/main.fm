@@ -23,14 +23,14 @@
 // the nickname that the root service gave, so the window of a disk process
 // cannot have the title of a process of the system. Its budget holds one
 // process, so it starts no child under such a name either.
-module store_importer
+#module store_importer
 
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
-foreign _ {
+#foreign _ {
 	triple :: proc "c" (value: i64) -> i64 ---
 }
 

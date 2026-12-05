@@ -3,14 +3,14 @@
 // (docs/ARCHITECTURE.md, "The extended state of the processor"). The same cases
 // as src/runtime/memory_test.fm for the three procedures whose kernel form
 // differs. A package of its own: the two objects have the same names.
-module memory_without_vector_registers
+#module memory_without_vector_registers
 
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
 
 @(default_calling_convention = "c")
-foreign _ {
+#foreign _ {
 	copy_bytes_without_overlap :: proc(destination, source: rawptr, count: int) -> rawptr ---
 	copy_bytes_with_overlap :: proc(destination, source: rawptr, count: int) -> rawptr ---
 	fill_bytes_with_value :: proc(destination: rawptr, value: i32, count: int) -> rawptr ---

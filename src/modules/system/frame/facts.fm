@@ -1,6 +1,6 @@
-module frame_service
+#module frame_service
 
-import "modus:contract/value_kinds"
+#import "modus:contract/value_kinds"
 
 // The log facts of the frame service (src/md/features/log_facts.md, "The
 // facts of the device services and of the network"): the device found and

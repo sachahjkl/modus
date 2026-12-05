@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import _rt "base:runtime"
-import "formula:sync"
-import "formula:testing"
-import "modus:contract/draw_record"
-import "modus:graphics"
+_rt :: #import "base:runtime"
+#import "std:sync"
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:graphics"
 
 // The colors with alpha of the draw records (docs/INTERFACE.md, "2.1 Draw
 // record"): an opaque record draws the pixels of the drawing before alpha,

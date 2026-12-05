@@ -10,11 +10,11 @@
 // log of the kernel: the text of the terminal never mixes with its lines.
 // Requires no compositor, no drawing module, no TrueType font, and no
 // framebuffer.
-module serial_terminal
+#module serial_terminal
 
-import "internal:serial_terminal/ansi_terminal"
-import "modus:system"
-import terminal_records "modus:terminal"
+#import "internal:serial_terminal/ansi_terminal"
+#import "modus:system"
+terminal_records :: #import "modus:terminal"
 
 // The size of the screen when the context gives none in the bounds.
 DEFAULT_COLUMNS :: 80

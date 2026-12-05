@@ -1,7 +1,7 @@
 // The tables of the written shaper (src/md/features/written_shaping.md),
 // written by "modustool unicode_tables" from the Unicode Character
 // Database 17.0.0. Do not edit: change the generator, then run it again.
-module text_rendering
+#module text_rendering
 
 UNICODE_VERSION :: "17.0.0"
 

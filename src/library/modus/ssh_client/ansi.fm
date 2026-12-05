@@ -4,9 +4,9 @@
 // bold, underline, reverse, cursor move/home, erase in display/line) into bounded
 // terminal grid edits. Malformed, oversized, or truncated sequences never panic or
 // access outside the grid bounds.
-module ssh_client
+#module ssh_client
 
-import "modus:contract/text_encoding"
+#import "modus:contract/text_encoding"
 
 MAX_GRID_COLS :: 160
 MAX_GRID_ROWS :: 64

@@ -1,8 +1,8 @@
 // Pure-Formula unit test suite for `acpi_processors`, runnable via:
 //   formula run src/modulus/acpi_processors run_acpi_processors_tests
-module acpi_processors
+#module acpi_processors
 
-import "formula:testing"
+#import "std:testing"
 
 // A table APIC that a test builds, entry after entry.
 @(private = "file")

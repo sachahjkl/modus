@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The words of the one wait of the loop of this service (root_loop_pass)
 // (src/md/features/module_outputs.md, "The words of the wait of the root
@@ -7,9 +7,9 @@ module root
 // set is made with the places, at the start of this service
 // (root_tables_start).
 
-import "modus:contract/root_ring"
-import "driver:principals"
-import "modus:system"
+#import "modus:contract/root_ring"
+#import "driver:principals"
+#import "modus:system"
 
 #assert(root_ring.ROOT_WAIT_PERSISTED_TABLES == principals.PRINCIPAL_CAPACITY)
 

@@ -25,16 +25,16 @@
 //
 // **Its grants**: none. Its budget from the root service holds 1280 pages,
 // 1 process and 4 threads: the limits that the steps reach.
-module budget
+#module budget
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The tool counts the module, its load, its stacks and 4 threads, its window at the largest scale.
 MODULE_BUDGET :: system.Stated_Budget{threads = 4, window_width = WIDTH, window_height = HEIGHT}

@@ -1,19 +1,19 @@
 // Shared workspace, formatting, OS extensions, CLI parsing, toolchain
 // discovery, BLAKE3 hex encoding, and multi-threaded worker pool utilities
 // for `modustool`.
-module commands
+#module commands
 
-import "base:intrinsics"
-import "formula:collections"
-import "formula:crypto"
-import "formula:format"
-import "formula:linux"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
-import "formula:sync"
-import "formula:threads"
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:crypto"
+#import "std:format"
+#import "std:sys/linux"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "std:sync"
+#import "std:threads"
 
 MODUSTOOL_VERSION :: "0.4.1"
 

@@ -24,15 +24,15 @@
 //   refuses after the core took the set gives the core the roles of the
 //   generation in force again. The core and the store then name one
 //   generation.
-module plans_core
+#module plans_core
 
-import "modus:contract/blake3"
-import "modus:contract/chosen_values"
-import "modus:contract/plan_values"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/powerbox"
-import "modus:contract/role_contract"
-import rd "modus:contract/root_delegation"
+#import "modus:contract/blake3"
+#import "modus:contract/chosen_values"
+#import "modus:contract/plan_values"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/powerbox"
+#import "modus:contract/role_contract"
+rd :: #import "modus:contract/root_delegation"
 
 // Maximum distinct principals tracked simultaneously.
 MAX_PRINCIPALS :: 8

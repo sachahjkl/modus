@@ -1,13 +1,13 @@
 // Pure-Formula unit test suite for `process_memory`, runnable via:
 //   formula --collection modus=build/formula/modus/library/modus \
 //           run src/modulus/process_memory run_process_memory_tests
-module process_memory
+#module process_memory
 
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
-import "modus:contract/byte_order"
-import software "modus:contract/software_machine"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "modus:contract/byte_order"
+software :: #import "modus:contract/software_machine"
 
 // A memory of 4 MiB: frame 0 stays empty, the tables come from the bottom,
 // and the 2 MiB frame at 2 MiB is the large page of the tests.

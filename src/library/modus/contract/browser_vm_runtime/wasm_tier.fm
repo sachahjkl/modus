@@ -14,9 +14,9 @@
 //
 // Two-pass emission measures exact section lengths before writing into `out`,
 // so any refusal leaves `out` untouched.
-module browser_vm_runtime
+#module browser_vm_runtime
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Format property: WebAssembly 1.0 binary magic ("\0asm") and version 1 header.
 WASM_BINARY_HEADER :: [8]u8{0x00, 0x61, 0x73, 0x6D, 0x01, 0x00, 0x00, 0x00}

@@ -19,14 +19,14 @@
 // difference "difference_hostile", which the scenario refuses with
 // Escape; one line "difference_hostile: ..." for each case, or a line
 // "difference_hostile: WRONG: ...".
-module difference_hostile
+#module difference_hostile
 
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/module"
-import "modus:system"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+#import "modus:system"
 
 // The items of the difference that the second case revokes: enough pages
 // that the worker of the display reads them in several copies.

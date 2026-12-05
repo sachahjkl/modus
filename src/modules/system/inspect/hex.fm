@@ -1,10 +1,10 @@
-module inspect
+#module inspect
 
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 // The bytes of the memory of this process itself (docs/TOOLS.md): the
 // reports of the kernel give no byte of another process, and this tool has

@@ -1,4 +1,4 @@
-module compositor
+#module compositor
 
 // The pointer (docs/POINTERS.md): the compositor maps the pointer theme
 // objects from the granted `pointer_themes` tree through the storage service
@@ -11,17 +11,17 @@ module compositor
 // there. An animated shape wakes the compositor at the time of its next
 // frame, and only while it shows.
 
-import "modus:contract/enum_word"
-import "modus:contract/pointer_pictures"
-import "modus:contract/ring"
-import "modus:contract/settings"
-import "modus:contract/value_kinds"
-import "internal:compositor/bar"
-import "modus:graphics"
-import "modus:interface"
-import "internal:compositor/palette"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/enum_word"
+#import "modus:contract/pointer_pictures"
+#import "modus:contract/ring"
+#import "modus:contract/settings"
+#import "modus:contract/value_kinds"
+#import "internal:compositor/bar"
+#import "modus:graphics"
+#import "modus:interface"
+#import "internal:compositor/palette"
+#import "modus:storage"
+#import "modus:system"
 
 // Exact image-tree paths mapped through storage, in the preference order of
 // pointer_pictures.RESOURCE_PREFERENCE.

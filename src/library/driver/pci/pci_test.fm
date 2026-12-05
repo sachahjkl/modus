@@ -1,11 +1,11 @@
 #+build !freestanding
-module pci
+#module pci
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "base:intrinsics"
-import "formula:testing"
-import "driver:driver_harness"
+#import "base:intrinsics"
+#import "std:testing"
+#import "driver:driver_harness"
 
 @(private = "file")
 write_cfg_u16 :: proc(cfg: []u8, offset: u32, value: u16) {

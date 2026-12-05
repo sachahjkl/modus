@@ -2,11 +2,11 @@
 // history of the rows that the window keeps, the processes that wrote
 // them, the rows that the filter takes, the state of the view, and the
 // take of the records that makes the rows.
-module log_history
+#module log_history
 
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The rows that the window keeps, the processes that wrote them, the rows
 // that the filter takes, and the state of the view
@@ -29,7 +29,7 @@ TEXT_JOIN_RECORDS :: (op.LOG_TEXT_BYTES_MOST + op.LOG_TEXT_CAPACITY - 1) / op.LO
 
 // Format property: the longest text of a row: a joined text, the sentence
 // of a fact, or the raw lines of the records of one fact.
-ENTRY_TEXT_BYTES_MOST :: max(TEXT_JOIN_RECORDS * op.LOG_TEXT_CAPACITY, module.FACT_SENTENCE_BYTES_MOST, len(op.LOG_FACT_JOIN_BROKEN_MARK) + op.LOG_FACT_RECORDS_MOST * op.LOG_FACT_LINE_BYTES_MOST)
+ENTRY_TEXT_BYTES_MOST :: max(TEXT_JOIN_RECORDS * op.LOG_TEXT_CAPACITY, max(module.FACT_SENTENCE_BYTES_MOST, len(op.LOG_FACT_JOIN_BROKEN_MARK) + op.LOG_FACT_RECORDS_MOST * op.LOG_FACT_LINE_BYTES_MOST))
 // Format property: the most value runs of a row: each run of each record
 // of a joined text, or one run for each field of a fact.
 ENTRY_RUNS_MOST :: max(TEXT_JOIN_RECORDS * op.LOG_RUN_CAPACITY, module.FACT_SENTENCE_RUNS_MOST)

@@ -10,12 +10,12 @@
 // program, which a module never runs, and stays zero on the machine
 // (docs/MODULE_CONTRACT.md, "Package variables are constant data at the
 // load").
-module root_delegation
+#module root_delegation
 
-import "modus:contract/blake3"
-import op "modus:contract/operation"
-import "modus:contract/palette_table"
-import "modus:contract/role_contract"
+#import "modus:contract/blake3"
+op :: #import "modus:contract/operation"
+#import "modus:contract/palette_table"
+#import "modus:contract/role_contract"
 
 // Version number of the first canonical contract catalog revision.
 CORE_ROLE_CONTRACT_VERSION :: u32(1)

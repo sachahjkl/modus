@@ -1,4 +1,4 @@
-module principals_service
+#module principals_service
 
 // Log facts emitted by the delegated principals service.
 

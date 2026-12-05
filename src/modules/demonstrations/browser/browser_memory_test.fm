@@ -1,12 +1,12 @@
-module browser
+#module browser
 
-import "formula:os"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:system"
-import "modus:web"
+#import "std:os"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:system"
+#import "modus:web"
 
 // The memory of the document for the host tests: arenas over reservations
 // of the heap, whose commits a fake accepts, as an arena of a process grows

@@ -8,10 +8,10 @@
 // granted USB device and never touches another device or the xHCI controller.
 //
 // Contract package: freestanding, zero allocations, calls no kernel operation.
-module usb
+#module usb
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // Plan value: ring capacity and context slots matching other device services.
 RING_CAPACITY :: 32

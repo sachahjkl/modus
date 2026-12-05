@@ -1,10 +1,10 @@
 #+build !freestanding
-module bar
+#module bar
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:display"
+#import "std:testing"
+#import "modus:display"
 
 // Unfocused windows, missing focus, and open desktop modals are refused
 // without changing pointer lock state.

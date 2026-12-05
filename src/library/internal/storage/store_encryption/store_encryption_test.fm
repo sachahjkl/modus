@@ -1,10 +1,10 @@
 #+build !freestanding
-module store_encryption
+#module store_encryption
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/store"
-import "driver:principals"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/store"
+#import "driver:principals"
 
 @(private = "file")
 filled :: proc($T: typeid, first: u8) -> (value: T) {

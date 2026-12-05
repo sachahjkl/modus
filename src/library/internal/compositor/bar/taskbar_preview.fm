@@ -1,4 +1,4 @@
-module bar
+#module bar
 
 // The preview of a group of windows under its plate: when it shows, and
 // when it closes (src/md/features/desktop_shell_look.md, "The preview

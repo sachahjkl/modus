@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module guest_os
+#module guest_os
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import op "modus:contract/operation"
+#import "std:testing"
+op :: #import "modus:contract/operation"
 
 // Each decoded form of mov, with its size, its register and its length.
 @(test)

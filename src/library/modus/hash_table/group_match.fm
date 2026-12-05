@@ -1,6 +1,6 @@
-module hash_table
+#module hash_table
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
 // The match of one group of 16 control bytes: a mask of 16 bits, bit i for
 // the control byte i. The public procedures choose the form by the target
@@ -11,7 +11,7 @@ import build_target "base:target"
 // group_match_tag gives the control bytes equal to a tag: the full slots
 // whose key can be the key searched.
 group_match_tag :: #force_inline proc "contextless" (controls: ^[GROUP_WIDTH]u8, tag: u8) -> u16 {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		return group_match_tag_sse2(controls, tag)
 	} else {
 		return group_match_tag_scalar(controls, tag)
@@ -21,7 +21,7 @@ group_match_tag :: #force_inline proc "contextless" (controls: ^[GROUP_WIDTH]u8,
 // group_match_empty gives the empty slots: a slot that no key took since
 // the last rebuild of the table. A search stops at a group that has one.
 group_match_empty :: #force_inline proc "contextless" (controls: ^[GROUP_WIDTH]u8) -> u16 {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		return group_match_empty_sse2(controls)
 	} else {
 		return group_match_empty_scalar(controls)
@@ -31,7 +31,7 @@ group_match_empty :: #force_inline proc "contextless" (controls: ^[GROUP_WIDTH]u
 // group_match_free gives the slots that an insert can take: empty or
 // deleted, the control bytes with bit 7 clear.
 group_match_free :: #force_inline proc "contextless" (controls: ^[GROUP_WIDTH]u8) -> u16 {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		return group_match_free_sse2(controls)
 	} else {
 		return group_match_free_scalar(controls)

@@ -1,6 +1,6 @@
-module venus_vulkan
+#module venus_vulkan
 
-import "modus:contract/webgpu_subset"
+#import "modus:contract/webgpu_subset"
 
 // The command decoder of the renderer side. It reads each command that this
 // package encodes, with the rules of the generated vn_decode_vk* functions:

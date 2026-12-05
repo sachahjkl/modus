@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module text_encoding
+#module text_encoding
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
 
 // both_forms_answer checks that the two forms of text_valid give the
 // expected answer for bytes, and that neither writes to them.
@@ -188,7 +188,7 @@ forms_agree :: proc(t: ^testing.T, bytes: []u8, what: string, loc := #caller_loc
 // its second byte, and across it at its first byte.
 @(test)
 every_window_of_three_bytes_across_a_group_boundary :: proc(t: ^testing.T) {
-	stride := 1 when EXHAUSTIVE else WINDOW_STRIDE
+	stride := 1 #if EXHAUSTIVE else WINDOW_STRIDE
 	buffer: [32]u8
 	for window := 0; window < 1 << 24; window += stride {
 		for place in 13 ..= 15 {

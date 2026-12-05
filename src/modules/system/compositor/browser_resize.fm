@@ -1,4 +1,4 @@
-module compositor
+#module compositor
 
 // Live browser viewport resize (src/md/features/browser_machine.md):
 // when the browser machine backs GRANT_FRAMEBUFFER with a trailing Browser_Resize
@@ -8,13 +8,13 @@ module compositor
 // into screen.pixels, and publishes ack_seq with .Release so the browser never
 // observes a half-resized framebuffer.
 
-import "base:intrinsics"
-import "internal:compositor/bar"
-import info "modus:contract/boot_info"
-import "modus:contract/ring"
-import "modus:contract/settings"
-import "modus:display"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:compositor/bar"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/ring"
+#import "modus:contract/settings"
+#import "modus:display"
+#import "modus:system"
 
 browser_resize_page: ^info.Browser_Resize_Page
 browser_resize_last_seq: u32

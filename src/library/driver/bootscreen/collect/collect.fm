@@ -1,11 +1,11 @@
 // The reader of the boot display: it fills a bootscreen.Data with the
 // records of the kernel. The process needs the machine with the right
 // Inspect.
-module collect
+#module collect
 
-import "driver:bootscreen"
-import op "modus:contract/operation"
-import "modus:system"
+#import "driver:bootscreen"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // data fills a Data with the boot report, the system report, the report of
 // each processor, the report of each process, and the name of the

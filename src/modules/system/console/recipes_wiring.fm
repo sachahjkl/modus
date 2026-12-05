@@ -5,19 +5,19 @@
 // Exposes dotted service commands (recipes.ingest_tree, recipes.build_lexicon,
 // recipes.provenance, recipes.deliver_module, recipes.collect_garbage, and the
 // one-step lexicons.install).
-module console
+#module console
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/declaration_eval"
-import module "modus:contract/module"
-import "modus:contract/modus_source"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
-import "modus:disk_process"
-import "modus:storage"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+module :: #import "modus:contract/module"
+#import "modus:contract/modus_source"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
+#import "modus:disk_process"
+#import "modus:storage"
+#import "modus:system"
 
 // Inline capacity / format bounds for console lexicon ingestion and bundling.
 // Format property: tree_hash allows at most 4096 entries per directory node.

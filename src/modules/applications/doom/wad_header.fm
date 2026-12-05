@@ -1,4 +1,4 @@
-module doom
+#module doom
 
 // Format property: a WAD starts with a header of 12 bytes (the kind, the count
 // of lumps and the offset of the lump table), whose first four bytes are

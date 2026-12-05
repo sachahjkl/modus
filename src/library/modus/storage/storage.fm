@@ -41,18 +41,18 @@
 //
 // See [storage service](term:storage-service), [place](term:place) and
 // [private store](term:private-store).
-module storage
+#module storage
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/fixed_addresses"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import "modus:contract/ring"
-import "modus:contract/storage_status"
-import store_contract "modus:contract/store"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+#import "modus:contract/ring"
+#import "modus:contract/storage_status"
+store_contract :: #import "modus:contract/store"
+#import "modus:system"
 
 // The slots of the context of a process with a private store, in the one
 // table of the context slots (src/library/modus/system/grants.odin).

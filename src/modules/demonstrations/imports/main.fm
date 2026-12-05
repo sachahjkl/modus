@@ -47,17 +47,17 @@
 // **Its grants**: **Image**, to load the modules of the boot image, and
 // **Inspect**, to read its module records and to measure with the cycle
 // counter.
-module imports
+#module imports
 
-import "base:intrinsics"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:random"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:random"
+#import "modus:system"
 
 // The budget of each of the two child processes that import calendar.
 CHILD_BUDGET_PAGES :: 256
@@ -70,7 +70,7 @@ MODULE_BUDGET :: system.Stated_Budget{processes = 3, threads = 3, window_width =
 // The window is built with the interface package (docs/INTERFACE.md).
 window_memory: interface.Window_Memory(512, 8192)
 
-foreign _ {
+#foreign _ {
 	days_in_month :: proc "c" (month, year: i64) -> i64 ---
 }
 

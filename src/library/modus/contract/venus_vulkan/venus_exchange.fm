@@ -1,6 +1,6 @@
-module venus_vulkan
+#module venus_vulkan
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The exchange of a command and its reply through the ring (Mesa vn_ring.c
 // and vn_cs.c, virglrenderer vkr_ring.c and vkr_cs.c). The renderer writes

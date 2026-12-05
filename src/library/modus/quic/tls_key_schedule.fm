@@ -1,12 +1,12 @@
-module quic
+#module quic
 
 // The key schedule of TLS 1.3 with SHA-256 (RFC 8446, section 7.1), as
 // QUIC uses it: no pre-shared key, so the early secret comes from zeros, and
 // no 0-RTT secret. Each secret is a record of the handshake in memory of the
 // caller, erased when the handshake ends.
 
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
 
 // The bytes of a SHA-256 hash: 32.
 //

@@ -5,9 +5,9 @@
 // fresh 32-byte nonce, with PCR 7 (Secure Boot), PCR 11 (signed system
 // description), and PCR 12 (start policy) all selected in the SHA-256 bank,
 // and a composite PCR digest matching SHA-256(PCR7 || PCR11 || PCR12).
-module tpm_attestation
+#module tpm_attestation
 
-import "modus:contract/byte_order"
+#import "modus:contract/byte_order"
 
 // TPM_GENERATED_VALUE magic identifying genuine TPM-produced attestation data.
 TPM_GENERATED_VALUE :: u32(0xFF54_4347)

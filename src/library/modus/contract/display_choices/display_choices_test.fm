@@ -1,15 +1,15 @@
 #+build !freestanding
 #+build !modus
-module display_choices
+#module display_choices
 
-import _ft "formula:testing"
-import "formula:testing"
-import "modus:contract/chosen_values"
-import "modus:contract/desktop_shell"
-import "modus:contract/module"
-import "modus:contract/notifications"
-import "modus:contract/plan_values"
-import "modus:contract/powerbox"
+_ft :: #import "std:testing"
+#import "std:testing"
+#import "modus:contract/chosen_values"
+#import "modus:contract/desktop_shell"
+#import "modus:contract/module"
+#import "modus:contract/notifications"
+#import "modus:contract/plan_values"
+#import "modus:contract/powerbox"
 
 // The border refuses each value out of its range or that names no member,
 // at each edge, and takes each edge inside.

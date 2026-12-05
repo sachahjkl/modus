@@ -1,4 +1,4 @@
-module system
+#module system
 
 // The hang bound of the checks of a process, in milliseconds of the machine
 // (docs/TOOLS.md, "The bounds of the tests"). A check tests a condition (a

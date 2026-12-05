@@ -15,11 +15,11 @@
 // bytes.
 //
 // See [font outlines](term:font-outlines).
-module font_outlines
+#module font_outlines
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/format_header"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
 
 // The magic and the version are the row Font_Outlines of format_header:
 // the bytes "OUTLINES", then the version. A reader refuses another.

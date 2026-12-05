@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module language_tag
+#module language_tag
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // Each tag that is not well-formed is refused with its problem: no byte,
 // one byte past the bound, a byte outside ASCII or a sign, an empty

@@ -1,16 +1,16 @@
 #+build !freestanding
 #+build !modus
-module storage_port
+#module storage_port
 
-import _ft "formula:testing"
-import _rt "base:runtime"
+_ft :: #import "std:testing"
+_rt :: #import "base:runtime"
 
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/errors"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/storage_status"
-import store "modus:contract/store"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/errors"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/storage_status"
+store :: #import "modus:contract/store"
 
 @(private = "file")
 Fake_Store :: struct {

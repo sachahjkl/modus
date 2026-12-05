@@ -2,10 +2,10 @@
 //   formula --collection modus=build/formula/modus/library/modus \
 //           --collection internal=build/formula/modus/library/internal \
 //           --define TARGET_OS=Freestanding run src/modules/system/wiring run_wiring_tables_tests
-module wiring
+#module wiring
 
-import "modus:contract/call_outcome"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:system"
 
 @(private = "file")
 fake_creates: int

@@ -1,10 +1,10 @@
-module browser
+#module browser
 
-import "formula:testing"
-import "modus:contract/format_header"
-import "modus:contract/hardware_keys"
-import "modus:contract/origin_browser"
-import "modus:contract/rich_toolkit"
+#import "std:testing"
+#import "modus:contract/format_header"
+#import "modus:contract/hardware_keys"
+#import "modus:contract/origin_browser"
+#import "modus:contract/rich_toolkit"
 
 @(private = "file")
 test_hwk_verify_accept :: proc "contextless" (

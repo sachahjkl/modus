@@ -1,27 +1,27 @@
-module console
+#module console
 
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import info "modus:contract/boot_info"
-import "modus:contract/isolated"
-import op "modus:contract/operation"
-import module "modus:contract/module"
-import "modus:contract/remote"
-import "modus:contract/ring"
-import "modus:contract/start_grant"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
-import "modus:contract/wide_grants"
-import "modus:disk_process"
-import "driver:principals"
-import "modus:random"
-import "modus:contract/root_ring"
-import "modus:contract/enum_word"
-import "lex:lex_evaluator"
-import "lex:lex_parser"
-import "modus:system"
-import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/isolated"
+op :: #import "modus:contract/operation"
+module :: #import "modus:contract/module"
+#import "modus:contract/remote"
+#import "modus:contract/ring"
+#import "modus:contract/start_grant"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
+#import "modus:contract/wide_grants"
+#import "modus:disk_process"
+#import "driver:principals"
+#import "modus:random"
+#import "modus:contract/root_ring"
+#import "modus:contract/enum_word"
+#import "lex:lex_evaluator"
+#import "lex:lex_parser"
+#import "modus:system"
+#import "base:intrinsics"
 
 // A command: a function with typed parameters and a typed result.
 //
@@ -3261,8 +3261,8 @@ request_record :: proc "contextless" (kind: root_ring.Root_Command, name: string
 	}
 	// The ring holds a name of 31 bytes: a longer name is refused here,
 	// because a cut name can be the name of another process.
-	if len(name) >= len(system.Name) {
-		return {kind = u32(call_outcome.Call_Outcome.Argument_Refused), values = errors.ring_fail(u32(kind), .Too_Long, .Bytes, 1, i64(len(name)), len(system.Name) - 1)}, true
+	if len(name) >= size_of(system.Name) {
+		return {kind = u32(call_outcome.Call_Outcome.Argument_Refused), values = errors.ring_fail(u32(kind), .Too_Long, .Bytes, 1, i64(len(name)), size_of(system.Name) - 1)}, true
 	}
 	packed := system.name_pack(name)
 	request_count += 1
@@ -3542,7 +3542,7 @@ start_process :: proc "contextless" (arguments: []Value) -> Value {
 		case .Table:
 			// The ring holds a name of 31 bytes: request refuses a longer one,
 			// as a cut name can be the name of another process.
-			if len(name) >= len(system.Name) {
+			if len(name) >= size_of(system.Name) {
 				return request(.Start, name)
 			}
 			return start_with_list(name, arguments[1])
@@ -3554,7 +3554,7 @@ start_process :: proc "contextless" (arguments: []Value) -> Value {
 	}
 	// The ring holds a name of 31 bytes: request refuses a longer one, as
 	// a cut name can be the name of another process.
-	if len(name) >= len(system.Name) {
+	if len(name) >= size_of(system.Name) {
 		return request(.Start, name)
 	}
 	// Boot-image names and disk-process nicknames are disjoint in root.

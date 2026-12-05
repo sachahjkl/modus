@@ -11,14 +11,14 @@
 // the screen memory only when no present is in flight: the damage of the
 // frames in between waits and goes with the next present. It never waits
 // for an answer in its loop.
-module compositor
+#module compositor
 
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/virtio_gpu"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/virtio_gpu"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 GRANT_GPU_RING :: 4
 // Slot 12 matches root.COMPOSITOR_GRANT_GPU_PROCESS and stays disjoint from

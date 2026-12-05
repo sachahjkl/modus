@@ -12,9 +12,9 @@
 //   last write overlapping a hardware data watchpoint strictly before the
 //   current execution position, then computes the exact forward replay plan
 //   to stop at that write.
-module input_history
+#module input_history
 
-import op "modus:contract/operation"
+op :: #import "modus:contract/operation"
 
 // Maximum checkpoints retained simultaneously in one Checkpoint_Ring.
 CHECKPOINT_RING_CAPACITY :: 32

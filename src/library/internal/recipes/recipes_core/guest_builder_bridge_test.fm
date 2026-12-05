@@ -1,15 +1,15 @@
 #+build !freestanding
-module recipes_core
+#module recipes_core
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/errors"
-import gb "modus:contract/guest_builder"
-import "modus:contract/object_cache"
-import op "modus:contract/operation"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/errors"
+gb :: #import "modus:contract/guest_builder"
+#import "modus:contract/object_cache"
+op :: #import "modus:contract/operation"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
 
 // A guest that the tests script: what it does with its disks and how it
 // ends, in place of a Linux kernel on Guest_Run.

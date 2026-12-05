@@ -1,6 +1,6 @@
-module system
+#module system
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // A lock: one thread holds it at a time. The zero value is a free lock.
 // It is one word of memory. A thread enters the kernel only to wait for a

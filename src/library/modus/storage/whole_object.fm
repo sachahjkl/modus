@@ -1,7 +1,7 @@
-module storage
+#module storage
 
-import "modus:contract/errors"
-import "modus:contract/storage_status"
+#import "modus:contract/errors"
+#import "modus:contract/storage_status"
 
 // A whole object of any size, in pieces of a call region. A call region
 // holds 64 KiB with the name and the record of the call, so a text larger

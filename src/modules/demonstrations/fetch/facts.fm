@@ -1,7 +1,7 @@
-module fetch
+#module fetch
 
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
 
 // The log facts of the demonstration fetch (src/md/features/log_facts.md,
 // "The facts of the demonstrations"): its cases and the counts of its

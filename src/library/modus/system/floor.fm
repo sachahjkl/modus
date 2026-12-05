@@ -1,9 +1,9 @@
-module system
+#module system
 
-import "base:intrinsics"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/start_list"
+#import "base:intrinsics"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/start_list"
 
 // The floor of a module and the size of its budget
 // (src/md/features/module_budget_request.md). The floor is a fact of the
@@ -247,7 +247,7 @@ Start_List_Reserves :: struct {
 // when the reserves hold a row of each place, or a name longer than a name
 // of a module: no page is kept.
 start_list_reserve_add :: proc "contextless" (reserves: ^Start_List_Reserves, name: string, size: u64) -> (ok: bool) {
-	if reserves.count >= len(reserves.rows) || len(name) >= len(Name) {
+	if reserves.count >= len(reserves.rows) || len(name) >= size_of(Name) {
 		return false
 	}
 	reserve := &reserves.rows[reserves.count]

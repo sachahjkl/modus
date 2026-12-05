@@ -1,4 +1,4 @@
-module vector_font
+#module vector_font
 
 // The coverage of a glyph by exact area, in integers (docs/FONTS.md,
 // "Fixed point"). Each line segment of the outline adds its signed area to

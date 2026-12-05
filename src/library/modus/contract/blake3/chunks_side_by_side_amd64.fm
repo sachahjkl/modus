@@ -1,7 +1,7 @@
 #+build amd64
-module blake3
+#module blake3
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The chunks of a subtree compressed side by side (docs/SIMD.md): one chunk
 // in each lane of an SSE2 register of four words of 32 bits, so one

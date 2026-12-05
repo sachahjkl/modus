@@ -4,9 +4,9 @@
 //
 // Pure freestanding zero-allocation contract package so user-space NVMe
 // device services and host tests share one validated protocol border.
-module nvme
+#module nvme
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Hardware page size for PRP1/PRP2 DMA buffers (4 KiB).
 PAGE_SIZE :: u64(4096)

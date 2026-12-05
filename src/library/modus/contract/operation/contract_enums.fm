@@ -1,4 +1,4 @@
-module operation
+#module operation
 
 // The names of the members of the contract enums of this package that a
 // field of the kind Status holds (value_kinds.Contract_Enum), and their

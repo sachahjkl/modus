@@ -47,21 +47,21 @@
 // main.odin: the TCP side and the loop. http.odin: the requests and the
 // answers. pages.odin: the pages of the store, and the exports. draw.odin:
 // the window.
-module server
+#module server
 
-import "modus:contract/byte_order"
-import "modus:contract/date"
-import "modus:contract/call_outcome"
-import "modus:contract/datagram"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:interface"
-import "modus:network"
-import "modus:storage"
-import "modus:random"
-import "modus:system"
-import "modus:tcp"
+#import "modus:contract/byte_order"
+#import "modus:contract/date"
+#import "modus:contract/call_outcome"
+#import "modus:contract/datagram"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:interface"
+#import "modus:network"
+#import "modus:storage"
+#import "modus:random"
+#import "modus:system"
+#import "modus:tcp"
 
 // The TCP connection buffer pool allocated before ready.
 MODULE_START_OBJECTS :: [?]system.Start_Object{BUFFER_PAGES}

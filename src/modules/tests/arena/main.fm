@@ -29,13 +29,13 @@
 // took the same pages again with no commit, and its end gave every page
 // back to the budget: as it must", or a line "arena: WRONG: ...". The
 // process stops with `Done`, or with `Failed` after a WRONG line.
-module arena
+#module arena
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // entry runs the test, writes its result on the log, and stops.
 @(export, link_name = "entry")

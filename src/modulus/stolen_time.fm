@@ -1,7 +1,7 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
-import "modulus:stolen_time"
+#import "base:intrinsics"
+#import "modulus:stolen_time"
 
 // The stolen time of a processor (docs/ARCHITECTURE.md, "Processor time";
 // src/md/features/stolen_time.md): under KVM the cycle counter goes on

@@ -1,6 +1,6 @@
-module venus_vulkan
+#module venus_vulkan
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The Venus ring: a command ring in a shared blob resource, read by the
 // renderer while the driver writes (Mesa vn_ring.c, virglrenderer vkr_ring.c).

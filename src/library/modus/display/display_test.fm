@@ -1,22 +1,22 @@
 #+build !freestanding
 #+build !modus
-module display
+#module display
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/memory_screen"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/scale_factor"
-import "modus:contract/text_encoding"
-import "modus:key_path"
-import "modus:system"
-import "formula:testing"
-import "modus:contract/settings"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/memory_screen"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/scale_factor"
+#import "modus:contract/text_encoding"
+#import "modus:key_path"
+#import "modus:system"
+#import "std:testing"
+#import "modus:contract/settings"
 
 // A part of Capture_Viewers is refused with a count past the capacity, a
 // place that is not a multiple of a part or that is past the count, and a

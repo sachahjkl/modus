@@ -1,8 +1,8 @@
-module console
+#module console
 
-import op "modus:contract/operation"
-import "modus:contract/work_budget"
-import "modus:system"
+op :: #import "modus:contract/operation"
+#import "modus:contract/work_budget"
+#import "modus:system"
 
 // work(process) gives the work that services did for a process, one row
 // for each of its connections (src/md/features/work_accounting.md, "What

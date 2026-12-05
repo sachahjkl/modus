@@ -5,9 +5,9 @@
 // part of the compositor: no call of the kernel, no drawing. The compositor
 // gives each window an id that it never gives again in one run, and asks
 // this part what each line, each key and each press does.
-module wide_grant_view
+#module wide_grant_view
 
-import "modus:contract/wide_grants"
+#import "modus:contract/wide_grants"
 
 // The lines of the screen, in order: the two scopes, the duration, then
 // one line for each window offered.

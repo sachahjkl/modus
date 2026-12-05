@@ -3,11 +3,11 @@
 // pictures of the mark are not here: the generator of the pictures of the
 // mark draws and encodes each of them (mark_pictures.fm), and the site
 // asks for the rows of its table of the uses.
-module site
+#module site
 
-import "formula:image"
-import "resources"
-import "rt"
+#import "std:media/image"
+#import "resources"
+#import "rt"
 
 // site_png_compress gives a PNG file with the same pixels as another, written
 // by the encoder of the tool (resources.png_encode: adaptive row filtering

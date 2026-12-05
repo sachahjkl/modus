@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module terminal_records
+#module terminal_records
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/code_runs"
-import "modus:contract/ring"
-import "modus:system"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/code_runs"
+#import "modus:contract/ring"
+#import "modus:system"
 
 // A terminal of the test on host memory, and the intake that reads what
 // it wrote: each record of the commands goes through the intake, as a

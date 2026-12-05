@@ -13,10 +13,10 @@
 // until the system has a date. An hour and a day are counted from the
 // format: the buckets do not move from one application to the next, so a
 // version that the rule keeps stays kept until it changes zone.
-module storage_retention
+#module storage_retention
 
-import "modus:contract/chosen_values"
-import "modus:contract/plan_values"
+#import "modus:contract/chosen_values"
+#import "modus:contract/plan_values"
 
 KEEP_ALL_MILLISECONDS :: 10 * 60 * 1000 // The age under which each version is kept: 10 minutes.
 HOUR_MILLISECONDS :: 60 * 60 * 1000 // The bucket of the zone of the hours, and its end at one day.

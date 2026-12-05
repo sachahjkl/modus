@@ -1,9 +1,9 @@
 #+build !freestanding
-module storage_tree
+#module storage_tree
 
-import _rt "base:runtime"
-import "formula:testing"
-import "internal:storage/store_encryption"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "internal:storage/store_encryption"
 
 @(private = "file")
 enc_test_keys :: proc() -> store_encryption.Store_Keys {

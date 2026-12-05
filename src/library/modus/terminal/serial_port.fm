@@ -1,8 +1,8 @@
-module terminal_records
+#module terminal_records
 
-import "base:intrinsics"
-import "modus:contract/ring"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/ring"
+#import "modus:system"
 
 // The UART of the second serial port, COM2, as serial_terminal and
 // dom_terminal drive it (src/md/features/console_renderers.md, "One key

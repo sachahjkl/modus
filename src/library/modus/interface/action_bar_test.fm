@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:testing"
-import "modus:display"
+#import "std:testing"
+#import "modus:display"
 
 // The tests of the action bar: the fit of the items, the overflow at
 // several widths, the order of priority, the place of the list, the keys of

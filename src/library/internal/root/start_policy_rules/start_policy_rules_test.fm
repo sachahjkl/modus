@@ -1,14 +1,14 @@
 #+build !freestanding
-module start_policy_rules
+#module start_policy_rules
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/errors"
-import "modus:contract/call_outcome"
-import "modus:contract/module"
-import "modus:contract/root_ring"
-import "modus:contract/start_list"
+#import "std:testing"
+#import "modus:contract/errors"
+#import "modus:contract/call_outcome"
+#import "modus:contract/module"
+#import "modus:contract/root_ring"
+#import "modus:contract/start_list"
 
 // The facts of a Start that runs: the sender runs, the name does not run,
 // it is in the image, and it is no start policy.

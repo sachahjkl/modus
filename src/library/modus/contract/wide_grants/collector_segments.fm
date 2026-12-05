@@ -24,14 +24,14 @@
 // segments at a time, oldest first. The index keeps where the kept records
 // start, with the hash of the segment and the link of the record before
 // them: the chain of what stays is whole, and starts at those anchors.
-module wide_grants
+#module wide_grants
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/value_kinds"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/value_kinds"
 
 // The records of one segment.
 SPACE_SEGMENT_RECORDS :: 16

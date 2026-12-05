@@ -9,12 +9,12 @@
 // The device service does not write the configuration: the root service
 // enables the device, gives it the right to use memory (bus master), and
 // sets its message interrupt (MSI-X) before the start of the service.
-module pci
+#module pci
 
-import "base:intrinsics"
-import "driver:driver_harness"
-import op "modus:contract/operation"
-import "modus:system"
+#import "base:intrinsics"
+#import "driver:driver_harness"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // The roles of the context of a device service of a PCI device.
 GRANT_INTERRUPT :: 1 // A message interrupt (operation.Device_Kind.Message).

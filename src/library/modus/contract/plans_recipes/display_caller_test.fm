@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module plans_recipes
+#module plans_recipes
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/isolated"
+#import "std:testing"
+#import "modus:contract/isolated"
 
 @(test)
 plan_display_caller_refuses_each_grant_that_names_no_holder_of_plans :: proc(t: ^testing.T) {

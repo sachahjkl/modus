@@ -34,10 +34,10 @@
 // This package allocates no memory and calls no kernel operation.
 //
 // See [TPM service](term:tpm-service).
-module tpm_service
+#module tpm_service
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
 
 // The handles of the context of the service: the ring, the region, the
 // page of the registers of the CRB interface of the TPM, and the measure

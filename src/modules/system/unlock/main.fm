@@ -115,26 +115,26 @@
 // derivation of Argon2id, and nothing counts or slows the tries.
 //
 // The design: (docs/PRINCIPALS.md, "4. The unlock and the lock").
-module unlock
+#module unlock
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "modus:contract/settings"
-import "modus:contract/text_encoding"
-import "modus:contract/tpm_service"
-import "modus:disk_process"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "driver:keyboard_layout"
-import "driver:principals"
-import "modus:random"
-import "modus:storage"
-import "modus:contract/root_ring"
-import "modus:system"
-import "driver:tpm2"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:contract/settings"
+#import "modus:contract/text_encoding"
+#import "modus:contract/tpm_service"
+#import "modus:disk_process"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "driver:keyboard_layout"
+#import "driver:principals"
+#import "modus:random"
+#import "modus:storage"
+#import "modus:contract/root_ring"
+#import "modus:system"
+#import "driver:tpm2"
 
 // The Argon2id work buffer allocated before ready.
 DERIVATION_MEMORY_PAGES :: 4864
@@ -155,7 +155,7 @@ Argon2id_Cost :: struct {
 	tag_bytes:        i64,
 }
 
-foreign _ {
+#foreign _ {
 	@(require_results)
 	argon2id :: proc "c" (password, salt: ^string, cost: ^Argon2id_Cost, work: ^system.Bytes_To_Change, result: ^[]u8, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
 	@(require_results)

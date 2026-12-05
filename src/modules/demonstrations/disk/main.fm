@@ -56,18 +56,18 @@
 // the host of the run, not of a real disk: they are printed as measures,
 // and no test compares them to a bound. The measures use the first 4096
 // blocks (16 MiB) of the disk only.
-module disk
+#module disk
 
-import "base:intrinsics"
-import "modus:contract/block"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/block"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 // The window is built with the interface package (docs/INTERFACE.md).
 window_memory: interface.Window_Memory(512, 8192)

@@ -12,10 +12,10 @@
 //
 // This package holds no state and runs no instruction of the processor, so
 // a host test checks each encoding.
-module page_attributes
+#module page_attributes
 
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
 
 // The register of the page attribute table (IA32_PAT).
 MODEL_SPECIFIC_REGISTER_PAGE_ATTRIBUTE_TABLE :: u32(0x277)

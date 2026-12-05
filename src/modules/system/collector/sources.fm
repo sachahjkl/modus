@@ -10,14 +10,14 @@
 // ring only into a link, which keeps it pending until its space keeps it;
 // a link with a pending record reads no more of its ring, so the ring
 // fills and holds its writer. No record is lost in the collector.
-module collector_service
+#module collector_service
 
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/module"
-import "modus:contract/output"
-import "modus:contract/wide_grants"
-import "modus:system"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+#import "modus:contract/output"
+#import "modus:contract/wide_grants"
+#import "modus:system"
 
 // The streams to keep, each with the terms of its space.
 sources: system.Record_Input_With_Terms(system.Any_Record, wide_grants.Space_Terms, .Many_Types)

@@ -11,7 +11,7 @@
 // firmware offers the mode.
 //
 // See [reference screen](term:reference-screen).
-module reference_screen
+#module reference_screen
 
 WIDTH :: 1920 // In pixels of the screen.
 HEIGHT :: 1080

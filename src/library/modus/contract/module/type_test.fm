@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module module
+#module module
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // A byte of a type that names no type is refused by each border: one past
 // the last type, a byte in the middle of the rest, and the largest byte. An

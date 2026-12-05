@@ -1,6 +1,6 @@
-module frames
+#module frames
 
-import "modus:contract/call_outcome"
+#import "modus:contract/call_outcome"
 
 // The log facts of the demonstration frames (src/md/features/log_facts.md,
 // "The facts of the demonstrations"): its measures and its cases, as

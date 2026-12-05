@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:disk_process"
-import "formula:testing"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:disk_process"
+#import "std:testing"
 
 // The test that breaks the division on its first day
 // (docs/research/budgets_as_policy_critique.md, section 12): a start list
@@ -273,12 +273,12 @@ the_reserves_of_a_start_list_keep_each_divided_size :: proc(t: ^testing.T) {
 	reserves = {}
 	testing.expect_value(t, start_list_reserved_pages(&reserves, "clock"), u64(0))
 	// The edges.
-	long_name: [len(Name)]u8
+	long_name: [size_of(Name)]u8
 	for &byte in long_name {
 		byte = 'a'
 	}
 	testing.expect(t, !start_list_reserve_add(&reserves, string(long_name[:]), 1))
-	testing.expect(t, start_list_reserve_add(&reserves, string(long_name[:len(Name) - 1]), 1))
+	testing.expect(t, start_list_reserve_add(&reserves, string(long_name[:size_of(Name) - 1]), 1))
 	reserves = {}
 	for index in 0 ..< len(reserves.rows) {
 		testing.expect(t, start_list_reserve_add(&reserves, "row", 1))

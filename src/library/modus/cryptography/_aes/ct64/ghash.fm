@@ -21,10 +21,10 @@
 // NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
 // THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-module modus_aes_ct64
+#module modus_aes_ct64
 
-import "modus:cryptography/_aes"
-import endian "modus:cryptography/compatibility_endian"
+#import "modus:cryptography/_aes"
+endian :: #import "modus:cryptography/compatibility_endian"
 
 @(private = "file")
 bmul64 :: proc "contextless" (x, y: u64) -> u64 {

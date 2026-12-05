@@ -44,22 +44,22 @@
 //
 // Then `notes: the note is "...", B bytes, generation G` after each
 // commit.
-module notes
+#module notes
 
-import "base:intrinsics"
-import "modus:calendar"
-import "modus:contract/enum_word"
-import "modus:contract/value_kinds"
-import "internal:notes/note_list"
-import "internal:notes/note_session"
-import "internal:notes/store_work"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import box_layout "modus:layout"
-import "modus:storage"
-import "modus:system"
-import "modus:text_model"
+#import "base:intrinsics"
+#import "modus:calendar"
+#import "modus:contract/enum_word"
+#import "modus:contract/value_kinds"
+#import "internal:notes/note_list"
+#import "internal:notes/note_session"
+#import "internal:notes/store_work"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+box_layout :: #import "modus:layout"
+#import "modus:storage"
+#import "modus:system"
+#import "modus:text_model"
 
 // The window is built with the interface package (docs/INTERFACE.md).
 window_memory: interface.Window_Memory(1024, 16384)

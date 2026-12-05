@@ -18,15 +18,15 @@
 // procedure that takes the state of the spaces and the connection as
 // arguments: the host tests drive those procedures with the connections of
 // a principal, of a stranger and of a source.
-module collector_service
+#module collector_service
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/date"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/wide_grants"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/date"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/wide_grants"
+#import "modus:system"
 
 // The failures of the exports of this file, each with its error record:
 // - Grant_Or_Right_Missing: No_Grant, Connection (the call came through no

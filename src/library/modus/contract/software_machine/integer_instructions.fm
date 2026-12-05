@@ -2,7 +2,7 @@
 // the bit tests and scans, bswap, the double shifts, movnti, rdtsc and
 // cpuid. Each one writes its register or memory as its last action, and
 // processor_step gives back the registers and flags of a faulted one.
-module software_machine
+#module software_machine
 
 // The operation of bt, bts, btr and btc on the bit that they test.
 Bit_Test_Operation :: enum u8 {

@@ -1,12 +1,12 @@
-module kernel
+#module kernel
 
-import "modulus:budget_tree"
-import info "modus:contract/boot_info"
-import "base:intrinsics"
-import "modulus:frame_runs"
-import "modulus:page_attributes"
-import "modulus:reclaim_queue"
-import "modulus:word_table"
+#import "modulus:budget_tree"
+info :: #import "modus:contract/boot_info"
+#import "base:intrinsics"
+#import "modulus:frame_runs"
+#import "modulus:page_attributes"
+#import "modulus:reclaim_queue"
+#import "modulus:word_table"
 
 // Memory: the page frames, and the page tables of address spaces
 // (docs/ARCHITECTURE.md, "Memory").
@@ -57,7 +57,7 @@ memory_start :: proc "contextless" (boot: ^info.Boot_Info) {
 	}
 	// A pointer of the kernel for WebAssembly has 32 bits, and the direct map
 	// is the linear memory from offset 0: a frame past 4 GiB has no pointer.
-	when size_of(uintptr) < size_of(u64) {
+	#if size_of(uintptr) < size_of(u64) {
 		if boot.direct_map_size > 1 << 32 || top > 1 << 32 {
 			log("kernel: the memory of the machine passes 4 GiB, which a pointer of the kernel cannot reach")
 			machine_stop(.Start_Failed)
@@ -323,7 +323,7 @@ frame_take_held :: proc "contextless" () -> u64 {
 // subtracts its taken from reserved_pages. The caller holds the frame lock.
 @(private = "file")
 cache_refill_held :: proc "contextless" (cache: ^Frame_Cache) {
-	when TEST_BUILD_CHECKS_FRAME_SUMS {
+	#if TEST_BUILD_CHECKS_FRAME_SUMS {
 		// Only this processor writes refills: a read with no lock.
 		if (cache.refills + 1) % 64 == 0 {
 			caches_drain()
@@ -381,7 +381,7 @@ caches_drain :: proc "contextless" () {
 		cache.taken = 0
 		lock_free(&cache.lock, .Cache)
 	}
-	when TEST_BUILD_CHECKS_FRAME_SUMS {
+	#if TEST_BUILD_CHECKS_FRAME_SUMS {
 		frames_check()
 	}
 }
@@ -398,7 +398,7 @@ frames_counted :: proc "contextless" () -> (free: u64, reserved: u64) {
 		reserved -= cache.taken
 		lock_free(&cache.lock, .Cache)
 	}
-	when TEST_BUILD_CHECKS_FRAME_SUMS {
+	#if TEST_BUILD_CHECKS_FRAME_SUMS {
 		frames_check()
 	}
 	return free, reserved
@@ -626,7 +626,7 @@ page_entries_release :: proc "contextless" (table: u64, address: u64, holder_lev
 // freed_tables_add links a table that left its page table. The test build
 // checks the count: no entry of the table is present.
 freed_tables_add :: proc "contextless" (freed: ^Freed_Tables, table: u64) {
-	when TEST_BUILD_CHECKS_LOCK_ORDER {
+	#if TEST_BUILD_CHECKS_LOCK_ORDER {
 		for entry in direct(table, [512]u64) {
 			if entry & PAGE_PRESENT != 0 {
 				page_table_count_broken("a table with no held entry has a present entry")

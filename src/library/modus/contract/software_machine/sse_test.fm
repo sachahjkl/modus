@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module software_machine
+#module software_machine
 
-import _ft "formula:testing"
-import "formula:testing"
+_ft :: #import "std:testing"
+#import "std:testing"
 
 // A machine for the tests of the vector and integer extensions: a code
 // page, a data page, a page that is read only, and an address that no page

@@ -40,16 +40,16 @@
 // **What it does not prove.** The widest level that it uses is the level
 // of the processor of the run: under QEMU with no AVX-512, the zmm and k
 // registers are not checked. The rules are in docs/SIMD.md.
-module extended_state
+#module extended_state
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:display"
-import "modus:graphics"
-import sets "modus:instruction_sets"
-import "modus:interface"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:display"
+#import "modus:graphics"
+sets :: #import "modus:instruction_sets"
+#import "modus:interface"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The tool counts the module, its load, its stacks and 32 threads, its window at the largest scale.
 MODULE_BUDGET :: system.Stated_Budget{threads = 32, window_width = WIDTH, window_height = HEIGHT}
@@ -99,7 +99,7 @@ level_names := [Level]string {
 	.Avx_512_With_Wide_Opmasks = "zmm0 to zmm31 and k0 to k7 (64 bits)",
 }
 
-foreign _ {
+#foreign _ {
 	registers_hold :: proc "c" (expected, seen: ^Register_Image, level: Level, rounds, spins: u64) ---
 	registers_store :: proc "c" (seen: ^Register_Image, level: Level) ---
 	registers_enter_repeatedly :: proc "c" (expected: ^Register_Image, level: Level, count: u64) ---

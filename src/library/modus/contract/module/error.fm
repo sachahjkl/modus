@@ -1,6 +1,6 @@
-module module
+#module module
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // The error of a load: a record that the caller of a loader owns. Zero is
 // "no error". It is data, not text: a process in any language reads it,

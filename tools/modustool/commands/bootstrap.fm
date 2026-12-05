@@ -11,15 +11,15 @@
 //      populate -> warm hit with 0 rebuilds and byte-identical BLAKE3 outputs).
 //   4. Live headless QEMU/OVMF 5/5 milestone boot of the `chibicc`-Formula-built
 //      Modus image.
-module commands
+#module commands
 
-import "formula:collections"
-import "formula:crypto"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
+#import "std:collections"
+#import "std:crypto"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
 
 WORK_BOOTSTRAP_DIR :: WORK_ROOT + "/bootstrap"
 
@@ -500,7 +500,7 @@ cmd_bootstrap_verify :: proc(arena: ^memory.Arena, opts: Cli_Options) -> int {
 	src_driver_dir, _ := path.join(arena, tc.formula_source, "src/driver")
 	fm_lib_dir, _ := path.join(arena, tc.formula_source, "library")
 	fm_lib_coll_b := strings.builder_make(arena)
-	_ = strings.builder_append_string(&fm_lib_coll_b, "formula=")
+	_ = strings.builder_append_string(&fm_lib_coll_b, "std=")
 	_ = strings.builder_append_string(&fm_lib_coll_b, fm_lib_dir)
 	fm_lib_coll := strings.builder_to_string(&fm_lib_coll_b)
 

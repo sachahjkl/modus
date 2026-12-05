@@ -19,12 +19,12 @@
 //
 // All numbers are little-endian. This package allocates no memory and calls
 // no kernel operation.
-module machine_wire
+#module machine_wire
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
-import "modus:contract/remote"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+#import "modus:contract/remote"
 
 // Format property: the header of each mesh frame, as offsets: the stream
 // header of remote, the kind word, the message word, then body_bytes. The

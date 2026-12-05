@@ -1,9 +1,9 @@
-module palette
+#module palette
 
-import "modus:contract/enum_word"
-import "modus:contract/palette_table"
-import "modus:contract/value_kinds"
-import "modus:line_editor"
+#import "modus:contract/enum_word"
+#import "modus:contract/palette_table"
+#import "modus:contract/value_kinds"
+#import "modus:line_editor"
 
 // The form of an entry with parameters (docs/DESIGN.md, "Palette"): the
 // input band shows the call, with one field for each parameter. A field has

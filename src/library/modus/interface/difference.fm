@@ -1,6 +1,6 @@
-module interface
+#module interface
 
-import "modus:contract/draw_record"
+#import "modus:contract/draw_record"
 
 DAMAGE_CAPACITY :: 8 // The rectangles that one frame keeps, as the compositor does.
 

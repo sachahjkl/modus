@@ -1,7 +1,7 @@
-module boot_info
+#module boot_info
 
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
 
 // Browser machine live viewport resize control page (src/md/features/browser_machine.md).
 //

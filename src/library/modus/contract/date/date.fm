@@ -29,12 +29,12 @@
 // ```
 //
 // See [date page](term:date-page) and [date](term:date).
-module date
+#module date
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import "modus:contract/fixed_addresses"
-import op "modus:contract/operation"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/fixed_addresses"
+op :: #import "modus:contract/operation"
 
 PAGE_ADDRESS :: fixed_addresses.DATE_PAGE_ADDRESS // Where a process maps the date page.
 GRANT_PAGE :: 6 // The handle of the context of the process `date`: the page, with Read and Write.

@@ -1,7 +1,7 @@
 // Pure freestanding external/rich-module ABI bridge:
 //   - Transitive outside-module import resolver with cycle detection & hash pinning
 //   - gui_toolkit modus style palette & spacing tokens matching docs/DESIGN.md
-module rich_toolkit
+#module rich_toolkit
 
 // Plan value: one root module plus up to 64 transitive outside-module imports
 // matching the per-process module table capacity.

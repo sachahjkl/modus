@@ -1,15 +1,15 @@
-module compositor
+#module compositor
 
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import "modus:contract/pointer_pictures"
-import "modus:contract/ring"
-import "modus:contract/scale_factor"
-import "modus:contract/value_kinds"
-import "internal:compositor/bar"
-import "modus:display"
-import "modus:graphics"
-import "modus:system"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+#import "modus:contract/pointer_pictures"
+#import "modus:contract/ring"
+#import "modus:contract/scale_factor"
+#import "modus:contract/value_kinds"
+#import "internal:compositor/bar"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:system"
 
 // The windows that the principal resizes (src/md/features/window_resize.md).
 //

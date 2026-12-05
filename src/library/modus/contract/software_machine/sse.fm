@@ -10,10 +10,10 @@
 // A result that is not a number never comes from the host: the host gives a
 // NaN whose sign and payload WebAssembly does not fix. The rules of x86-64
 // (Intel SDM, volume 1, section 4.8.3.5 and table 11-1) choose each NaN here.
-module software_machine
+#module software_machine
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
 
 // MXCSR of a new thread: every exception masked, round to nearest.
 MXCSR_START :: u32(0x1F80)

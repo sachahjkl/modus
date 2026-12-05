@@ -33,16 +33,16 @@
 //
 // **What it does not prove.** The rates are measures of the host of the
 // run, printed and never compared to a bound.
-module flow
+#module flow
 
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:system"
-import "base:intrinsics"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:system"
+#import "base:intrinsics"
 
 // The tool counts the module, its load, its stacks and 3 threads, its window at the largest scale.
 MODULE_BUDGET :: system.Stated_Budget{threads = 3, window_width = WIDTH, window_height = HEIGHT}

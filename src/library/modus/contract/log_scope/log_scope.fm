@@ -38,11 +38,11 @@
 // is 12 and whose `process_serial` is 3.
 //
 // See [log scope](term:log-scope) and [own records](term:own-records).
-module log_scope
+#module log_scope
 
-import "base:intrinsics"
-import "modus:contract/isolated"
-import op "modus:contract/operation"
+#import "base:intrinsics"
+#import "modus:contract/isolated"
+op :: #import "modus:contract/operation"
 
 OWN_SERIAL_BITS :: 32 // The bits of the process serial in the amount: bits 0 to 31.
 OWN_SERIAL_MASK :: u64(1) << OWN_SERIAL_BITS - 1

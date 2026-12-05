@@ -16,9 +16,9 @@
 // These rules call no kernel operation: the collector gives them the bytes
 // that it read, and a Forward_Port that writes and ends the rings of the
 // pairs. The host tests drive them with a port in memory.
-module wide_grants
+#module wide_grants
 
-import "modus:contract/errors"
+#import "modus:contract/errors"
 
 // The forward queue gives each source its part (FORWARD_QUEUE_PER_SPACE_LIMIT)
 // up to these sources that forward at once; past them a full queue holds

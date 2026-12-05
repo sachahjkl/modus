@@ -5,12 +5,12 @@
 // announcements (Super+Alt+S toggle state, Polite vs Assertive priority,
 // bounded utterance ring, rate and pitch bounds, and role/name/state speech
 // formatting) to the multi-process sound mixer (modus:contract/sound_mixer).
-module speech_output
+#module speech_output
 
-import "modus:contract/accessibility"
-import "modus:contract/enum_word"
-import "modus:contract/sound_mixer"
-import "modus:contract/text_encoding"
+#import "modus:contract/accessibility"
+#import "modus:contract/enum_word"
+#import "modus:contract/sound_mixer"
+#import "modus:contract/text_encoding"
 
 // Maximum queued speech utterances held in one bounded ring.
 SPEECH_QUEUE_CAPACITY :: 16

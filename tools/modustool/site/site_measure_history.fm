@@ -1,13 +1,13 @@
 // The page of the measure history on the site: a chart of each measure over
 // the releases, from the measure history that the package checks reads.
-module site
+#module site
 
-import "checks"
-import "formula:format"
-import "formula:strings"
-import "foundation"
-import "modus:contract/value_kinds"
-import "rt"
+#import "checks"
+#import "std:format"
+#import "std:strings"
+#import "foundation"
+#import "modus:contract/value_kinds"
+#import "rt"
 
 // site_measure_history_write writes the section of the page of the measured
 // numbers that draws each measure over the releases. It draws a chart only

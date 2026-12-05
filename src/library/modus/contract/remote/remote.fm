@@ -39,14 +39,14 @@
 // bytes, and no field whose size depends on a language or a machine.
 //
 // This package allocates no memory and calls no kernel operation.
-module remote
+#module remote
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/format_header"
-import "modus:contract/isolated"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/format_header"
+#import "modus:contract/isolated"
 
 // The UDP port of the listen grant of the remote service, on the address of
 // the machine.

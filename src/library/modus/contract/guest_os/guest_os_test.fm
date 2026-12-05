@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module guest_os
+#module guest_os
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/byte_order"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 @(test)
 linux_guest_boot_and_nt_pe64_compat_contracts :: proc(t: ^testing.T) {

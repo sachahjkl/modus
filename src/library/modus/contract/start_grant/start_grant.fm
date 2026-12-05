@@ -25,9 +25,9 @@
 // not change: a new start grant takes the next number, at the end.
 //
 // See [start grant](term:start-grant).
-module start_grant
+#module start_grant
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // What a process receives, by name. A process that is not here receives a
 // ring to the compositor and nothing else.

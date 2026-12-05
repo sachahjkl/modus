@@ -1,8 +1,8 @@
-module console
+#module console
 
-import "modus:contract/errors"
-import "modus:contract/palette_table"
-import "modus:contract/value_kinds"
+#import "modus:contract/errors"
+#import "modus:contract/palette_table"
+#import "modus:contract/value_kinds"
 
 // The log facts that the console writes (src/md/features/log_facts.md,
 // "The migration"): each line, as a record of fields. The

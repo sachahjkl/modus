@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module keyboard_layout
+#module keyboard_layout
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/font_characters"
-import "modus:contract/settings"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/font_characters"
+#import "modus:contract/settings"
 
 // The scan codes that the tests press.
 @(private = "file")

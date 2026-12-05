@@ -17,11 +17,11 @@
 // a checksum under a text of its own. The checksum finds a damaged or
 // partly written index; it proves no origin: the policy of the index
 // decides who writes it.
-module tpm_attestation
+#module tpm_attestation
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
 
 // Each payload starts with its row of format_header: Machine_Key_Pin
 // ("MODUSMKP") and Principal_File_Pin ("MODUSPFP"). A new layout is a new

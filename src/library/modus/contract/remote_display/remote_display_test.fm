@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module remote_display
+#module remote_display
 
-import _rt "base:runtime"
-import "formula:collections"
-import "formula:memory"
-import "formula:random"
-import "formula:testing"
-import "modus:contract/memory_screen"
-import "modus:contract/pointer_pictures"
+_rt :: #import "base:runtime"
+#import "std:collections"
+#import "std:memory"
+#import "std:random"
+#import "std:testing"
+#import "modus:contract/memory_screen"
+#import "modus:contract/pointer_pictures"
 
 // The screen of the tests: the screen of the test machine.
 @(private = "file")

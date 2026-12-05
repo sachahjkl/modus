@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module module
+#module module
 
-import _rt "base:runtime"
-import "formula:collections"
-import "formula:memory"
-import "formula:testing"
+_rt :: #import "base:runtime"
+#import "std:collections"
+#import "std:memory"
+#import "std:testing"
 
 // The parts of a module file of these tests: three records, their fields,
 // the strings, two record outputs and two record inputs. Each table holds

@@ -37,14 +37,14 @@
 //
 // The tree hash uses BLAKE3 derive-key mode under TREE_HASH_DOMAIN so a tree
 // hash can never collide with a plain object hash (blake3.hash).
-module tree_hash
+#module tree_hash
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
-import "modus:contract/store"
-import "modus:contract/text_encoding"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+#import "modus:contract/store"
+#import "modus:contract/text_encoding"
 
 // Size in bytes of the canonical tree header: the format header, then the
 // count of the entries.

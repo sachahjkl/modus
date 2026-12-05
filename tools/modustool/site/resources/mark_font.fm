@@ -14,15 +14,15 @@
 // baseline and one empty row under it. At a font size of 8 pixels a cell is
 // one pixel, so each font size that is a multiple of 8 pixels draws whole
 // cells.
-module resources
+#module resources
 
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:sort"
-import "modus:mark"
-import foundation "../foundation"
-import rt "../rt"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:sort"
+#import "modus:mark"
+foundation :: #import "../foundation"
+rt :: #import "../rt"
 
 // The file in the repository, beside the pictures of the mark.
 MARK_FONT_FILE_NAME :: "modus_mark.ttf"

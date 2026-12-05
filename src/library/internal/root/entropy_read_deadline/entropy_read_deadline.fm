@@ -1,8 +1,8 @@
 // The deadline of a read of the entropy device that the root service asked
 // for: a pure part, which the host tests (src/md/features/missing_hardware.md).
-module entropy_read_deadline
+#module entropy_read_deadline
 
-import "modus:system"
+#import "modus:system"
 
 // The time that a read has, from the moment the root service asked for it.
 // It is the answer bound of the services, not a measure of the speed of

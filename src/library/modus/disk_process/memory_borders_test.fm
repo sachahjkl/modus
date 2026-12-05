@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module disk_process
+#module disk_process
 
-import "formula:testing"
-import "modus:contract/errors"
+#import "std:testing"
+#import "modus:contract/errors"
 
 @(private = "file")
 expect_refusal :: proc(t: ^testing.T, record: errors.Error_Record, kind: errors.Kind, argument: i64, loc := #caller_location) {

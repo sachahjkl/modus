@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module sentence
+#module sentence
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/errors"
-import "modus:contract/start_grant"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/errors"
+#import "modus:contract/start_grant"
 
 // A refused debug access names the start grant that refuses by its name,
 // in the words of the log of the root service.

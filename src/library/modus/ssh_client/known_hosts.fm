@@ -3,9 +3,9 @@
 // No silent trust-on-first-use is permitted: an unknown host is always refused
 // with Unknown_Host_Key, and a changed host key is always refused with
 // Host_Key_Mismatch using constant-time key comparison.
-module ssh_client
+#module ssh_client
 
-import crypto "modus:cryptography/compatibility_crypto"
+crypto :: #import "modus:cryptography/compatibility_crypto"
 
 MAX_KNOWN_HOSTS :: 32
 MAX_HOST_NAME_LENGTH :: 128

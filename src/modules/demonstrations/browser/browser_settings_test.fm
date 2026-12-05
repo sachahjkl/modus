@@ -1,10 +1,10 @@
-module browser
+#module browser
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/chosen_values"
-import "modus:contract/plan_values"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/chosen_values"
+#import "modus:contract/plan_values"
 
 // The border of a home at its edges: the empty text, the bound of 160
 // bytes, one past it, a text that is not UTF-8, and addresses that the

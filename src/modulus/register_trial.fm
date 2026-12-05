@@ -1,4 +1,4 @@
-module kernel
+#module kernel
 
 // A register trial (docs/glossary/running_code.md, "Register trial"): one access of the
 // kernel to a model-specific register that the processor can refuse with a

@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module image_decode
+#module image_decode
 
-import "base:intrinsics"
-import _rt "base:runtime"
-import build_target "base:target"
-import "formula:math"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/byte_order"
+#import "base:intrinsics"
+_rt :: #import "base:runtime"
+build_target :: #import "base:target"
+#import "std:math"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 // Exhaustive adversarial host tests and opt-in SIMD throughput benchmarks for
 // the freestanding PNG and baseline JPEG decoders.
@@ -954,7 +954,7 @@ png_decodes_all_color_types_filters_and_deflate_modes :: proc(t: ^testing.T) {
 
 @(test)
 png_unfilter_simd_matches_scalar_all_edges :: proc(t: ^testing.T) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		GUARD :: 16
 		widths := [?]int{0, 1, 2, 3, 4, 5, 7, 8, 11, 12, 15, 16, 17, 31, 32, 33, 63, 64, 65, 257}
 		MAX_BYTES :: GUARD + 15 + 257 * 4 + GUARD
@@ -1310,7 +1310,7 @@ jpeg_decodes_grayscale_444_422_and_420_with_restarts :: proc(t: ^testing.T) {
 
 @(test)
 jpeg_idct_and_ycbcr_simd_match_scalar_bit_for_bit :: proc(t: ^testing.T) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		rng := Test_Rng{state = 0xD1B54A32D192ED03}
 		coeffs: [64]i32
 		out_scalar, out_simd: [64]u8
@@ -1756,7 +1756,7 @@ image_decode_simd_throughput_measure :: proc(t: ^testing.T) {
 	if !MEASURE_CODECS {
 		return
 	}
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		RUNS :: 5
 		rng := Test_Rng{state = 99}
 

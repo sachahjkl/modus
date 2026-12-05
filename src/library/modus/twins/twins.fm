@@ -1,7 +1,7 @@
 // What the process `frames` and its process `twin` agree on (paging,
 // second part). `frames` starts each twin with one mode, and reads what the
 // twin did.
-module twins
+#module twins
 
 // The roles of the context of a twin.
 GRANT_PAGE :: 0 // Memory, with Read and Write: one page that `frames` also maps. Twin_Mode.Write_Page only.

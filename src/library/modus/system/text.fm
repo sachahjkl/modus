@@ -1,13 +1,13 @@
-module system
+#module system
 
-import "base:intrinsics"
-import "modus:contract/cut_mark"
-import module "modus:contract/module"
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
-import "modus:sentence"
+#import "base:intrinsics"
+#import "modus:contract/cut_mark"
+module :: #import "modus:contract/module"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
+#import "modus:sentence"
 
 // Text without an allocator: src/library/modus/sentence. These names stay in this
 // library, so a process writes system.Writer and system.format.

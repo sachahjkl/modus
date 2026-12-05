@@ -9,9 +9,9 @@
 // the rule, with host tests.
 //
 // This package allocates no memory and calls no kernel operation.
-module software_exit
+#module software_exit
 
-import software "modus:contract/software_machine"
+software :: #import "modus:contract/software_machine"
 
 // The vectors of x86-64 that the software processor can give.
 Exception_Vector :: enum u8 {

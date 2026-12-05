@@ -20,12 +20,12 @@
 // one line "output_reader: ...: as it must", or a line "output_reader:
 // WRONG: ...". It stops itself with the outcome Done, or Failed after a
 // WRONG line.
-module output_reader
+#module output_reader
 
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/value_kinds"
-import "modus:system"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // One probe, as the writer describes it: the type check compares the two
 // descriptions.

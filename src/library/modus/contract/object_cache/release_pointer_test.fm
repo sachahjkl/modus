@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module object_cache
+#module object_cache
 
-import "formula:crypto"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
+#import "std:crypto"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
 
 @(private = "file")
 pointer_key :: proc() -> (seed: crypto.Ed25519_Seed, public_bytes: [PUBLIC_KEY_SIZE]u8) {

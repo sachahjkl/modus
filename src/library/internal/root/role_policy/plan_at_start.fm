@@ -1,4 +1,4 @@
-module role_policy
+#module role_policy
 
 // The read of the plan of principal 0 at the start of the machine
 // (src/md/features/declarations.md, "The plan of principal 0 at the
@@ -8,7 +8,7 @@ module role_policy
 // Loaded, after the stop of that holder, or at the hang bound, whichever
 // comes first. A machine that cannot hold a plan does not wait at all.
 
-import rd "modus:contract/root_delegation"
+rd :: #import "modus:contract/root_delegation"
 
 // Why the core reads no plan before the start policy, or None when it
 // reads one.

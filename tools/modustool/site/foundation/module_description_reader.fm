@@ -1,12 +1,12 @@
 // The reader of the module descriptions: the file module.lex in the folder
 // of each module, parsed and evaluated into typed Module_Description records.
-module foundation
+#module foundation
 
-import "formula:linux"
-import "formula:sort"
-import info "modus:contract/boot_info"
-import mod "modus:contract/module"
-import rt "../rt"
+#import "std:sys/linux"
+#import "std:sort"
+info :: #import "modus:contract/boot_info"
+mod :: #import "modus:contract/module"
+rt :: #import "../rt"
 
 MODULE_DESCRIPTION_FILE_NAME :: "module.lex"
 MODULE_TEXT_FILE_NAME        :: "module.txt"

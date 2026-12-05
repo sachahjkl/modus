@@ -3,16 +3,16 @@
 // configuration of zstd, the scripting language over the configuration of
 // Lua, and the VFS of SQLite with the key-value store that uses it. Each
 // call is one run over the memory that the test lends.
-module c_programs
+#module c_programs
 
-import "formula:collections"
-import "formula:hash"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "formula:threads"
-import "modus:contract/errors"
-import "modus:contract/module"
+#import "std:collections"
+#import "std:hash"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "std:threads"
+#import "modus:contract/errors"
+#import "modus:contract/module"
 
 @(private = "file")
 P_MIN_I64 :: i64(-9223372036854775807 - 1)
@@ -1624,7 +1624,7 @@ slot_mutation_worker :: proc "contextless" (data: rawptr) {
 
 @(test)
 store_run_survives_slots_that_change_during_the_run :: proc(t: ^testing.T) {
-	when !C_PROGRAMS_MUTATION_TEST {
+	#if !C_PROGRAMS_MUTATION_TEST {
 		return
 	}
 	loaded, ok := load_module(t)

@@ -1,4 +1,4 @@
-module wired_writer
+#module wired_writer
 
 // The log facts of the writer of the demonstration pair
 // (src/md/features/log_facts.md). The fact template is the sentence that

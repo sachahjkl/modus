@@ -1,12 +1,12 @@
 // The glossary of the project (docs/SITE.md, "The glossary") and the Markdown
 // line and comment helpers shared by the glossary, the manual, the declaration
 // index, and the site.
-module build
+#module build
 
-import "formula:collections"
-import "formula:format"
-import rt "../rt"
-import foundation "../foundation"
+#import "std:collections"
+#import "std:format"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
 
 // ============================================================================
 // Markdown line helpers (from markdown_lines.odin)

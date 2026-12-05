@@ -5,7 +5,7 @@
 // All angles are in turns (1.0 is a full circle, 0.25 is a right angle).
 // Turns trigonometry stays local here because contract packages do not import
 // support packages such as modus:trigonometry.
-module webgpu_subset
+#module webgpu_subset
 
 // Format property: from 2^52 on, each f64 is a whole number of turns.
 @(private = "file")

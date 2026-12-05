@@ -27,9 +27,9 @@
 //
 // This file: the variable-length integers (RFC 9000, section 16) and the
 // packet numbers (RFC 9000, section 17.1 and appendix A).
-module quic
+#module quic
 
-import "modus:contract/errors"
+#import "modus:contract/errors"
 
 // The largest value that a variable-length integer holds: 2^62 - 1, in the encoding of 8 bytes.
 //

@@ -4,9 +4,9 @@
 // "... and N bytes more", where N is each byte of the text that the place
 // does not hold. The kernel and the processes share this package, so one
 // mark reads the same in each log line and each record.
-module cut_mark
+#module cut_mark
 
-import "modus:contract/text_encoding"
+#import "modus:contract/text_encoding"
 
 MARK_START :: "... and " // The text before the count of the mark.
 MARK_END :: " bytes more" // The text after the count.

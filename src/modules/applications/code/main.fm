@@ -5,17 +5,17 @@
 // All storage I/O runs off the window thread via interface.Background_Work,
 // and all AST projection and C preview lowering run only on edits or toggles,
 // never inside draw().
-module code
+#module code
 
-import "modus:ast_codebase"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import box_layout "modus:layout"
-import "modus:storage"
-import "modus:system"
-import "modus:text_model"
+#import "modus:ast_codebase"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+box_layout :: #import "modus:layout"
+#import "modus:storage"
+#import "modus:system"
+#import "modus:text_model"
 
 // Window surface limits (resizable from 480x320 up to 1280x960, 880x600 default).
 WIDTH :: 880

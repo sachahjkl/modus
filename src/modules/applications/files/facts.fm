@@ -1,6 +1,6 @@
-module files
+#module files
 
-import "modus:contract/errors"
+#import "modus:contract/errors"
 
 // Structured log facts of files (src/md/features/log_facts.md).
 

@@ -5,7 +5,7 @@
 // The boxes are added in pre-order, a parent before each of its children,
 // so the order of the array is a pre-order and its reverse visits each
 // child before its parent. No pass needs a stack or a recursion.
-module layout
+#module layout
 
 // solve sizes and places each box of the tree. Each box then has its rect,
 // its clipped rect, its content size and its clamped scroll offsets.

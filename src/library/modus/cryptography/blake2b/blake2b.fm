@@ -6,7 +6,7 @@ See:
 - [[ https://datatracker.ietf.org/doc/html/rfc7693 ]]
 - [[ https://www.blake2.net ]]
 */
-module modus_blake2b
+#module modus_blake2b
 
 /*
     Copyright 2021 zhibog
@@ -16,7 +16,7 @@ module modus_blake2b
         zhibog, dotbmp:  Initial implementation.
 */
 
-import "../_blake2"
+#import "../_blake2"
 
 // DIGEST_SIZE is the BLAKE2b digest size in bytes.
 DIGEST_SIZE :: _blake2.BLAKE2B_SIZE

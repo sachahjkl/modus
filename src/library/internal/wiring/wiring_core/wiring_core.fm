@@ -10,15 +10,15 @@
 //
 // It makes no kernel calls and imports no support package, so adversarial
 // host tests exercise every branch directly.
-module wiring_core
+#module wiring_core
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/ring"
-import ws "modus:contract/wiring_service"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/ring"
+ws :: #import "modus:contract/wiring_service"
 
 // The ends of one service that one asker holds through its connections: a
 // share, so that two askers cannot take the ends of a service from the

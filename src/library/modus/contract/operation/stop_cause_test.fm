@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module operation
+#module operation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/errors"
+#import "std:testing"
+#import "modus:contract/errors"
 
 // A cause word that names no member is refused: one past the last member,
 // the largest word of 32 bits, a word past 32 bits whose low bits name a

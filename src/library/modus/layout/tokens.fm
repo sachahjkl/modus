@@ -2,9 +2,9 @@
 // role, taken from the one table of the color tokens and from the spacing
 // tokens of graphics (src/md/features/box_layout.md, "The element tokens").
 // This file holds no color value: a second table of values would drift.
-module layout
+#module layout
 
-import "modus:graphics"
+#import "modus:graphics"
 
 // The colors and the lengths that an element draws with.
 Element_Tokens :: struct {

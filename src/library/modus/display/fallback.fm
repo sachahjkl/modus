@@ -1,11 +1,11 @@
-module display
+#module display
 
-import "modus:contract/call_outcome"
-import "modus:contract/font_outlines"
-import "modus:graphics"
-import "modus:storage"
-import "modus:system"
-import "modus:text_rendering"
+#import "modus:contract/call_outcome"
+#import "modus:contract/font_outlines"
+#import "modus:graphics"
+#import "modus:storage"
+#import "modus:system"
+#import "modus:text_rendering"
 
 // Every glyph drawn by its process (src/md/features/text_rendering.md):
 // the side of a process. At startup the process maps "fonts/font_outlines"
@@ -79,7 +79,7 @@ fallback_load_from_bytes :: proc "contextless" (boot_bytes: []u8, scripts_bytes:
 	// The script font set, when published by root under the "fonts" tree: with
 	// none, each character of those scripts is the replacement glyph, and no
 	// line says so (src/md/features/script_fonts.md).
-	when text_rendering.WRITTEN_SHAPING_COMPILED_IN {
+	#if text_rendering.WRITTEN_SHAPING_COMPILED_IN {
 		if len(scripts_bytes) > 0 {
 			if scripts, script_problem := font_outlines.validate(scripts_bytes, outlines_room[:]); script_problem.kind == .None {
 				missing += text_rendering.script_fonts_open(&scripts)

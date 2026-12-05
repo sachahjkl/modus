@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:strings"
-import "formula:testing"
-import "modus:display"
+#import "std:strings"
+#import "std:testing"
+#import "modus:display"
 
 @(private = "file")
 DESKTOP_ITEMS := [4]Context_Menu_Item{

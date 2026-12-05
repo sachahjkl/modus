@@ -8,10 +8,10 @@
 // of creation. An object of the store with another name is a note too,
 // under its own name. The title of a note is its first line: a change of
 // the first line renames the note, with no rename of its object.
-module note_list
+#module note_list
 
-import "modus:contract/store"
-import "modus:contract/text_encoding"
+#import "modus:contract/store"
+#import "modus:contract/text_encoding"
 
 // Inline capacity: fast tier for typical note collections (observed <= 256
 // notes). Past this count, a list configured with list_init_overflow moves to

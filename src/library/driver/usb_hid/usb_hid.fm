@@ -8,10 +8,10 @@
 // Configuration/Interface descriptors identifying boot HID keyboards and mice.
 //
 // Zero heap allocations, zero kernel operations.
-module usb_hid
+#module usb_hid
 
-import "modus:contract/enum_word"
-import "modus:contract/usb"
+#import "modus:contract/enum_word"
+#import "modus:contract/usb"
 
 // Format property: USB HID 1.11 interface class, boot subclass, and class
 // descriptor type wire values.

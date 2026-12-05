@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module sentence
+#module sentence
 
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/errors"
-import op "modus:contract/operation"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
 
 // A value of a record that names no member is said as such: the sentence
 // never takes it for a member. The values past the members come first:

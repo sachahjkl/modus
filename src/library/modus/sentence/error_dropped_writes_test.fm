@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module sentence
+#module sentence
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/errors"
-import "formula:testing"
+#import "modus:contract/errors"
+#import "std:testing"
 
 // A commit that the read back refused: the sentence says that the disk did
 // not keep the blocks, and that the store keeps its state, not that the

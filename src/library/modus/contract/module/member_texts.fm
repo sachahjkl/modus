@@ -1,7 +1,7 @@
-module module
+#module module
 
-import "modus:contract/language_tag"
-import "modus:contract/text_encoding"
+#import "modus:contract/language_tag"
+#import "modus:contract/text_encoding"
 
 // The display texts of the members (src/md/features/enum_parameters.md,
 // "The display text of a member"): a member has a name, which a line types

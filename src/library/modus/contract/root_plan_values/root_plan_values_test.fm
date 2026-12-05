@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module root_plan_values
+#module root_plan_values
 
-import "formula:testing"
-import "modus:contract/chosen_values"
-import "modus:contract/memory_screen"
-import "modus:contract/plan_values"
+#import "std:testing"
+#import "modus:contract/chosen_values"
+#import "modus:contract/memory_screen"
+#import "modus:contract/plan_values"
 
 @(private = "file")
 Values_Storage :: struct {

@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module layout
+#module layout
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:graphics"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:graphics"
 
 @(private = "file")
 SUB :: SUBPIXELS_PER_PIXEL

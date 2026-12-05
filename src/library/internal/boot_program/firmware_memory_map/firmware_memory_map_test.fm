@@ -1,12 +1,12 @@
 #+build !freestanding
-module firmware_memory_map
+#module firmware_memory_map
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import info "modus:contract/boot_info"
-import "formula:testing"
+info :: #import "modus:contract/boot_info"
+#import "std:testing"
 
 // The size of a buffer: the refusals first, each with no pages. A map of 0
 // bytes, a step of 1 byte and one byte below the minimum, a map one byte

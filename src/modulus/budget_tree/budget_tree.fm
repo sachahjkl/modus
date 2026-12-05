@@ -18,7 +18,7 @@
 //
 // This package holds no global state and imports nothing, so every rule runs
 // under host tests as well as in the freestanding x86-64 and wasm64p32 kernels.
-module budget_tree
+#module budget_tree
 
 // Default refusal cooldown for elastic spends that fail due to shared-pool
 // exhaustion: bounds the cross-budget observation rate without stalling

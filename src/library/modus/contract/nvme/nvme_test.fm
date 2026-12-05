@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module nvme
+#module nvme
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
+#import "std:testing"
 
 // Verify hardware sizes, closed enum borders, and doorbell offset edge cases.
 @(test)

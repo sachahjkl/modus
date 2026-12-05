@@ -1,10 +1,10 @@
 // Freestanding library module exposing the fixed-arena libghostty-vt C-ABI
 // bridge and ANSI/VT100/xterm terminal grid exports (src/md/features/ghostty_vt.md).
-module ghostty_vt_module
+#module ghostty_vt_module
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/ghostty_vt"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/ghostty_vt"
 
 // vt_arena_bytes returns the fixed memory footprint required by one terminal
 // instance for the requested (cols, rows, scrollback) grid, or an error record

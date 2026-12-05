@@ -1,10 +1,10 @@
 #+build !freestanding
-module source_comment_markdown
+#module source_comment_markdown
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
 
 // shown gives the blocks and the spans of a text as one line, so that a
 // test compares the whole reading with one text.

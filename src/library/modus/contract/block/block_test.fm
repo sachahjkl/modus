@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module block
+#module block
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "formula:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "std:testing"
 
 // A completion says that the device did not answer only with the outcome
 // of a failed device, the kind No_Answer and the device as what did not

@@ -1,14 +1,14 @@
-module storage_port
+#module storage_port
 
 // The objects of any size of a private store, by ranges: the call region
 // of a connection holds 64 KiB with the arguments, so a whole object of
 // more passes in pieces (src/md/features/recipes.md, "The local store").
 
-import "modus:contract/errors"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/storage_status"
-import store "modus:contract/store"
-import "modus:storage"
+#import "modus:contract/errors"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/storage_status"
+store :: #import "modus:contract/store"
+#import "modus:storage"
 
 // The bytes of one write_range: the call region holds them with the
 // arguments.

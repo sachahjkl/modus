@@ -8,12 +8,12 @@
 // connection, and the associated data of each side is its machine identity
 // key, so the confirmation tags prove the same code, the same connection and
 // both identity keys at once.
-module machine_mesh
+#module machine_mesh
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/remote"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/remote"
 
 // A pairing code holds 50 bits: ten characters of base32.
 PAIRING_CODE_BITS :: 50

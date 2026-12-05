@@ -1,4 +1,4 @@
-module operation
+#module operation
 
 // The join of a log fact of several records (src/md/features/log_facts.md,
 // "A fact of several records"). The kernel writes the records of one fact

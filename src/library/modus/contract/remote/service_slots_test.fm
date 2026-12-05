@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module remote
+#module remote
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 slot_key :: proc(name: string, row: int, serial: u64) -> (key: Service_Slot_Key) {

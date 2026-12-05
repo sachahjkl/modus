@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module output
+#module output
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The order that broke the rule of one end word: the writer closes, the
 // root service writes Side_Closed, then the writer stops before the reader

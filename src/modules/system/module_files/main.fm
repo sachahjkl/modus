@@ -39,24 +39,24 @@
 //
 // The design: (src/md/features/processes_from_a_disk.md, "How the file
 // reaches the disk").
-module module_files
+#module module_files
 
-import "internal:module_files/module_files_core"
-import "modus:contract/blake3"
-import "modus:contract/storage_status"
-import "modus:contract/datagram"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:disk_process"
-import "modus:network"
-import "modus:random"
-import "modus:storage"
-import "modus:system"
-import "modus:tcp"
-import "modus:web"
+#import "internal:module_files/module_files_core"
+#import "modus:contract/blake3"
+#import "modus:contract/storage_status"
+#import "modus:contract/datagram"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:disk_process"
+#import "modus:network"
+#import "modus:random"
+#import "modus:storage"
+#import "modus:system"
+#import "modus:tcp"
+#import "modus:web"
 
 // The TCP send and receive buffers of the four connections, allocated before
 // ready; the tool counts the module, its load and its thread. A file passes

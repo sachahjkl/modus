@@ -1,11 +1,11 @@
 #+build !freestanding
-module start_policy_rules
+#module start_policy_rules
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/start_list"
-import "modus:contract/supervision"
+#import "std:testing"
+#import "modus:contract/start_list"
+#import "modus:contract/supervision"
 
 @(test)
 supervision_tree_refuses_invalid_init_and_registration :: proc(t: ^testing.T) {

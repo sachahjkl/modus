@@ -3,7 +3,7 @@
 // The module calendar forgets the rule of the 400 years. This module has the same export with the same description, and the correct rule: a leap year is a year that 4 divides, except a year that 100 divides and 400 does not. A replacement {calendar, calendar_fixed} gives this module to each module that imports calendar, with no new build of that module.
 //
 // **What it is for.** It is the correction that the replacement gives: `replace("calendar", "calendar_fixed")` in the console, then each new load of a module that imports calendar gets this module. A process that loaded before keeps what it loaded.
-module calendar_fixed
+#module calendar_fixed
 
 @(rodata)
 month_lengths := [12]i64{31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}

@@ -3,15 +3,15 @@
 // list "On this page" at the right. Also the documented symbols of the
 // reference pages, the versions of the files that change between builds,
 // and the check of the layout of a page.
-module site
+#module site
 
-import "formula:collections"
-import "formula:format"
-import "formula:strings"
-import "foundation"
-import "modus:contract/blake3"
-import "modus:contract/value_kinds"
-import "rt"
+#import "std:collections"
+#import "std:format"
+#import "std:strings"
+#import "foundation"
+#import "modus:contract/blake3"
+#import "modus:contract/value_kinds"
+#import "rt"
 
 // The starts of the tree and of the list "On this page": the check of a
 // page counts them, so each one is written by this file only.

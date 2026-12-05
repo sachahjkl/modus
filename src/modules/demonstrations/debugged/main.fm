@@ -49,17 +49,17 @@
 // "debugged: failed: N cases of 24". The process has no window.
 //
 // The design: (docs/TOOLS.md, "The debugger: the design").
-module debugged
+#module debugged
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:random"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:random"
+#import "modus:system"
 
 CHILD_BUDGET_PAGES :: 256
 // Two child processes at a time: the debugged process and a second debugger.
@@ -160,7 +160,7 @@ image: []u8
 log_handle: system.Handle
 right_count: int
 
-foreign _ {
+#foreign _ {
 	load_stack_selector_then_syscall :: proc "c" (selector: ^u64) ---
 }
 

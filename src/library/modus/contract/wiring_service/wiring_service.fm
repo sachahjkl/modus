@@ -21,15 +21,15 @@
 // Give only, and the wiring ring memory of each stream process.
 //
 // This package calls no kernel operation and imports no support package.
-module wiring_service
+#module wiring_service
 
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/ring"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/ring"
 
 // The context slots of the `wiring` delegated service.
 SERVICE_RING :: 0 // Memory (Read, Write): command and response ring from the core.

@@ -27,14 +27,14 @@
 //
 // **Its grants**: none of the root service. The board and its role come
 // from `locks`.
-module locker
+#module locker
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import "modus:lockers"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:lockers"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:system"
 
 // entries enters the kernel with one cheap operation on an own object,
 // until the time is end or the count is limit (0: no limit).

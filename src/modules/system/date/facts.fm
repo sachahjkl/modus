@@ -1,7 +1,7 @@
-module date_service
+#module date_service
 
-import "modus:contract/settings"
-import "modus:contract/value_kinds"
+#import "modus:contract/settings"
+#import "modus:contract/value_kinds"
 
 // The log facts of the date service (src/md/features/log_facts.md): the
 // time zone that it writes in the date page, the first date of the

@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module disk_process
+#module disk_process
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import op "modus:contract/operation"
+#import "std:testing"
+op :: #import "modus:contract/operation"
 
 // A report of a page fault at address 0 in a module at 0x400000, three
 // frames in the module and one frame that no module record holds: a word

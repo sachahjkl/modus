@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module guest_os
+#module guest_os
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:contract/byte_order"
-import op "modus:contract/operation"
+#import "std:testing"
+#import "modus:contract/byte_order"
+op :: #import "modus:contract/operation"
 
 TEST_MEMORY_BYTES :: 64 * 1024 * 1024
 TEST_BZ_IMAGE_BYTES :: 0x2000

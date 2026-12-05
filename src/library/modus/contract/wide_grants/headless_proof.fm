@@ -4,12 +4,12 @@
 // Contract package: imports base and contract packages only, calls no kernel
 // operation, and allocates no memory. Signature verification crosses an
 // injected verifier callback so callers wire Ed25519 outside the contract.
-module wide_grants
+#module wide_grants
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
 
 // The wire form of a proof starts with the row Headless_Proof of
 // format_header; the version field of a proof is the version of that row.

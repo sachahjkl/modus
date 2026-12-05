@@ -6,14 +6,14 @@
 // generation to its private store, and rolls back without writing a new
 // plan record. The roles of the plan of principal 0 go to the root service
 // core with the command Plan_Roles before each commit (roles.odin).
-module plans_service
+#module plans_service
 
-import "internal:plans/plans_core"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
-import "driver:storage_port"
-import "modus:system"
+#import "internal:plans/plans_core"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
+#import "driver:storage_port"
+#import "modus:system"
 
 // Status record returned by the status() export.
 Plans_Status :: struct {

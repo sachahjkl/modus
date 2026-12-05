@@ -2,9 +2,9 @@
 // (src/md/features/bar_edge.md), window decoration mode (Server vs Client CSD),
 // grouped taskbar entries for multi-window modules, and system tray icons
 // (src/md/features/desktop_to_browser.md, "A. The desktop foundations").
-module desktop_shell
+#module desktop_shell
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 MAX_TASKBAR_GROUPS :: 24
 MAX_TRAY_ICONS :: 8

@@ -16,7 +16,7 @@
 //
 // This package is pure and freestanding so host tests verify every transition
 // and refusal edge directly.
-module memory_wx
+#module memory_wx
 
 // Access is the write-xor-execute category of one live mapping.
 Access :: enum u8 {

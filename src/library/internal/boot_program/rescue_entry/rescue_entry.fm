@@ -9,9 +9,9 @@
 // description in UTF-16 with a zero unit after it, the device path, then
 // the optional data, which is here the record of the load options of
 // modus:contract/boot_info.
-module rescue_entry
+#module rescue_entry
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The description of the rescue entry in the boot menu of the firmware.
 DESCRIPTION :: "modus (rescue)"

@@ -1,17 +1,17 @@
-module settings_process
+#module settings_process
 
-import "formula:memory"
-import "formula:sync"
-import "formula:testing"
-import "modus:contract/chosen_values"
-import "modus:contract/isolated"
-import "modus:contract/module"
-import "modus:contract/module_file_writer"
-import "modus:contract/scale_factor"
-import "modus:contract/settings"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
+#import "std:memory"
+#import "std:sync"
+#import "std:testing"
+#import "modus:contract/chosen_values"
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+#import "modus:contract/module_file_writer"
+#import "modus:contract/scale_factor"
+#import "modus:contract/settings"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
 
 @(private = "file")
 area_inside :: proc(inner, outer: interface.Area) -> bool {

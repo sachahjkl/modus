@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module root_ring
+#module root_ring
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/store"
+#import "std:testing"
+#import "modus:contract/store"
 
 @(test)
 edit_store_validate_refuses_invalid_names_and_accepts_bounds :: proc(t: ^testing.T) {

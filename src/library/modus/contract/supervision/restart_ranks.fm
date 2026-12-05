@@ -8,10 +8,10 @@
 //
 // Contract package: imports base and contract packages only, calls no kernel
 // operation, and allocates no memory.
-module supervision
+#module supervision
 
-import "modus:contract/enum_word"
-import "modus:contract/role_contract"
+#import "modus:contract/enum_word"
+#import "modus:contract/role_contract"
 
 // Format property: covers all closed members of role_contract.Role inside one
 // fixed stack table without heap allocation.

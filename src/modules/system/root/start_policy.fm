@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The start of the start policy, and its rescue (src/md/features/start_policy.md).
 //
@@ -9,20 +9,20 @@ module root
 // the start policy holds it. The policy says itself when the machine is
 // usable (Machine_Usable); this service does not judge what it started.
 
-import info "modus:contract/boot_info"
-import "modus:contract/call_outcome"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import rd "modus:contract/root_delegation"
-import "modus:contract/root_ring"
-import "modus:contract/start_list"
-import "modus:contract/value_kinds"
-import "internal:root/principal_closes"
-import "internal:root/start_policy_rules"
-import "modus:disk_process"
-import "driver:pci"
-import "driver:principals"
-import "modus:system"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/call_outcome"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/root_ring"
+#import "modus:contract/start_list"
+#import "modus:contract/value_kinds"
+#import "internal:root/principal_closes"
+#import "internal:root/start_policy_rules"
+#import "modus:disk_process"
+#import "driver:pci"
+#import "driver:principals"
+#import "modus:system"
 
 // What this service waits for of the start policy. The decisions on the
 // commands of a start policy are in the private part start_policy_rules,

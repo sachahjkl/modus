@@ -1,6 +1,6 @@
-module bar
+#module bar
 
-import "modus:display"
+#import "modus:display"
 
 // Pointer lock state and input routing rules for the compositor
 // (src/md/features/doom.md). The zero value is unlocked.

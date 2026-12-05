@@ -2,14 +2,14 @@
 // open: the start menu, in two panes, and the menu of the windows. The bar
 // package gives each place (src/library/internal/compositor/bar); the
 // design of the look is src/md/features/desktop_shell_look.md.
-module compositor
+#module compositor
 
-import "internal:compositor/bar"
-import "modus:contract/ring"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "internal:compositor/bar"
+#import "modus:contract/ring"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 // The look of the heron button. Each look has its own picture of the heron
 // on its plate (bar_mark_build in main.odin).

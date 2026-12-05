@@ -21,9 +21,9 @@
 // Answer_Unreadable, never a member that the word does not name.
 //
 // See [call outcome](term:call-outcome) and [effect group](term:effect-group).
-module call_outcome
+#module call_outcome
 
-import "modus:contract/errors"
+#import "modus:contract/errors"
 
 // How a call ended. The values are the contract and never move: they cross
 // each border of the system in a register or in the kind of a completion.

@@ -1,15 +1,15 @@
 // The pages of the glossary (docs/SITE.md, "The glossary"), written from the
 // terms that glossary_read gives: one page for each group with its entries,
 // and an index that lists every term from A to Z.
-module site
+#module site
 
-import "build"
-import "formula:collections"
-import "formula:format"
-import "formula:sort"
-import "formula:strings"
-import "foundation"
-import "rt"
+#import "build"
+#import "std:collections"
+#import "std:format"
+#import "std:sort"
+#import "std:strings"
+#import "foundation"
+#import "rt"
 
 // The script of the index of the glossary: it sends an address of an entry
 // at the index to the page of the group of the term. The index is whole

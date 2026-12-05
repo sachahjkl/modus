@@ -67,29 +67,29 @@
 // is: "settings: the appearance in force is dark: auto, light from 07:00 to
 // 19:00 of the local time; the local time is 01:04 with a zone of 0 s, at
 // 1794791040 s since 1970".
-module settings_process
+#module settings_process
 
-import "base:intrinsics"
-import "modus:contract/accessibility"
-import "modus:contract/chosen_values"
-import "modus:contract/date"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/language_tag"
-import "modus:contract/module"
-import "modus:contract/plan_values"
-import "modus:contract/scale_factor"
-import "modus:contract/settings"
-import "modus:contract/value_kinds"
-import "internal:settings/appearance"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
-import "modus:storage"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/accessibility"
+#import "modus:contract/chosen_values"
+#import "modus:contract/date"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/language_tag"
+#import "modus:contract/module"
+#import "modus:contract/plan_values"
+#import "modus:contract/scale_factor"
+#import "modus:contract/settings"
+#import "modus:contract/value_kinds"
+#import "internal:settings/appearance"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
+#import "modus:storage"
+#import "modus:system"
 
 // The size of the window at its start, its least size and its largest
 // size, in logical pixels (src/md/features/settings_window.md). Each place

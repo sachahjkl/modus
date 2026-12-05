@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/cut_mark"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/cut_mark"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 @(private = "file")
 repeat_byte :: proc(arena: ^memory.Arena, ch: u8, count: int) -> string {

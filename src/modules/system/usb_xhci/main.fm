@@ -6,17 +6,17 @@
 // via Memory_Physical, drives the pure freestanding driver:xhci state machine,
 // enumerates connected USB devices, and serves isolated per-USB-device endpoint
 // handle grants over modus:contract/usb.
-module usb_xhci_service
+#module usb_xhci_service
 
-import "driver:driver_harness"
-import "driver:pci"
-import "driver:usb_hid"
-import "driver:xhci"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "modus:contract/usb"
-import "modus:system"
+#import "driver:driver_harness"
+#import "driver:pci"
+#import "driver:usb_hid"
+#import "driver:xhci"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:contract/usb"
+#import "modus:system"
 
 // Reserve working pages for optional hardware xHCI scratchpad DMA buffers
 // (real AMD Matisse xHCI requests up to 31 4 KiB scratchpad pages).

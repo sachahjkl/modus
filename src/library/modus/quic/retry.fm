@@ -1,4 +1,4 @@
-module quic
+#module quic
 
 // Retry (RFC 9000, sections 8.1.2 and 17.2.5; RFC 9001, section 5.8): a
 // server answers an Initial that carries no token with a Retry packet, and
@@ -26,8 +26,8 @@ module quic
 // An attacker on the path can do worse anyway (drop the datagrams). A
 // replay gives nothing to an attacker off the path.
 
-import "modus:contract/byte_order"
-import "modus:contract/errors"
+#import "modus:contract/byte_order"
+#import "modus:contract/errors"
 
 // The format number of a retry token of this server: its first byte, and the first byte of its additional data.
 //

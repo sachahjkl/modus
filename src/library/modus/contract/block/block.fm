@@ -30,10 +30,10 @@
 // waits for the completion of the first one.
 //
 // This package allocates no memory and calls no kernel operation.
-module block
+#module block
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
 
 BLOCK_SIZE :: 4096 // The bytes of one block: the unit of each request.
 RING_CAPACITY :: 256 // The capacity of the block ring.

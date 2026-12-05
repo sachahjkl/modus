@@ -28,9 +28,9 @@
 // contract package holds no cryptography.
 //
 // See [replacement row](term:replacement-row).
-module replacement_list
+#module replacement_list
 
-import "modus:contract/format_header"
+#import "modus:contract/format_header"
 
 // The magic and the version are the row Replacement_List of format_header:
 // the bytes "REPLLIST", then the version. A reader refuses another.

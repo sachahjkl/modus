@@ -1,13 +1,13 @@
-module quic_echo
+#module quic_echo
 
 // The window: the public key of the server (a client pins it), its
 // connections with their counts, and what the server refused.
 
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:quic"
-import "modus:quic_server"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:quic"
+#import "modus:quic_server"
 
 WIDTH :: 960
 HEIGHT :: 640

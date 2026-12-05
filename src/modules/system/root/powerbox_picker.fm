@@ -7,15 +7,15 @@
 // makes it when the powerbox asks, gives its handles to the powerbox for
 // one call of `stores`, and ends it when the powerbox says that the call
 // ended, or at its bound.
-module root
+#module root
 
-import "modus:contract/call_outcome"
-import "modus:contract/powerbox"
-import "modus:contract/root_ring"
-import "modus:contract/ring"
-import "modus:disk_process"
-import "driver:principals"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/powerbox"
+#import "modus:contract/root_ring"
+#import "modus:contract/ring"
+#import "modus:disk_process"
+#import "driver:principals"
+#import "modus:system"
 
 // The ring and the region between the holder of Display and the
 // powerbox: made once, so a holder or a powerbox that starts again finds

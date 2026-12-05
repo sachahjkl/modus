@@ -1,6 +1,6 @@
-module kernel
+#module kernel
 
-import "modus:contract/operation_sequence"
+#import "modus:contract/operation_sequence"
 
 // The counted kernel (src/md/infrastructure/kernel_fuzzing.md, "The test
 // kernel"): the module kernel_edge_counters of
@@ -28,8 +28,8 @@ TEST_BUILD_LINE_EDGE_COUNTERS :: "kernel: TEST BUILD: edge counters at "
 EDGE_COUNTED_PROCESS_NAME :: "operation_sequence_runner"
 #assert(EDGE_COUNTED_PROCESS_NAME == operation_sequence.RUNNER_NAME)
 
-when KERNEL_EDGE_COUNTERS {
-	foreign _ {
+#if KERNEL_EDGE_COUNTERS {
+	#foreign _ {
 		// 1 while the kernel runs the code of a counted process. One word
 		// of the machine: the counted kernel runs on one processor
 		// (edge_counters_start).

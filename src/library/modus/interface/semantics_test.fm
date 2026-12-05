@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/accessibility"
-import "modus:contract/draw_record"
-import "modus:graphics"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/accessibility"
+#import "modus:contract/draw_record"
+#import "modus:graphics"
 
 @(private = "file")
 Semantic_Test_Memory :: struct {

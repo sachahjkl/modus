@@ -15,11 +15,11 @@
 // one line of measures in the run of one reader, or a line
 // "output_measure_reader: WRONG: ...". It stops itself with the outcome
 // Done, or Failed after a WRONG line.
-module output_measure_reader
+#module output_measure_reader
 
-import "modus:contract/output"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/output"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The record of the writer: the type check of the root service compares
 // the two descriptions at the wiring.

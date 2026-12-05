@@ -1,8 +1,8 @@
-module monitor
+#module monitor
 
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
-import process_page "modus:contract/disk_process_page"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
+process_page :: #import "modus:contract/disk_process_page"
 
 // The log facts of the monitor (src/md/features/log_facts.md, "The
 // migration"): each line, as a record of fields. Each fact

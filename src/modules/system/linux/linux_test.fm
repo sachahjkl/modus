@@ -1,13 +1,13 @@
-module linux_shell
+#module linux_shell
 
-import "formula:memory"
-import "formula:testing"
-import gb "modus:contract/guest_builder"
-import "modus:contract/guest_os"
-import op "modus:contract/operation"
-import "modus:display"
-import "modus:system"
-import terminal "modus:terminal"
+#import "std:memory"
+#import "std:testing"
+gb :: #import "modus:contract/guest_builder"
+#import "modus:contract/guest_os"
+op :: #import "modus:contract/operation"
+#import "modus:display"
+#import "modus:system"
+terminal :: #import "modus:terminal"
 
 // The keys that send nothing first: a function key, Control with a key that
 // is no letter, a character past the last code point, a surrogate, and a

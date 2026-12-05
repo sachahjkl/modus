@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module machine_mesh
+#module machine_mesh
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/principals_rules"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/principals_rules"
 
 @(private = "file")
 local_key_of :: proc(seed: u8) -> (k: [PUBLIC_KEY_SIZE]u8) {

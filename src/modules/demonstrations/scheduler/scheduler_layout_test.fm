@@ -1,10 +1,10 @@
 // Pure-Formula layout test suite for `scheduler`.
-module scheduler
+#module scheduler
 
-import "modus:contract/scale_factor"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
+#import "modus:contract/scale_factor"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
 
 @(private = "file")
 scheduler_test_tree: layout.Box_Tree

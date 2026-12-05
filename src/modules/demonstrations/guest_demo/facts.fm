@@ -1,7 +1,7 @@
-module guest_demo
+#module guest_demo
 
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
 
 // The log facts of the demonstration guest_demo
 // (src/md/features/log_facts.md, "The facts of the demonstrations"): its

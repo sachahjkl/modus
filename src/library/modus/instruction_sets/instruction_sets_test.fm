@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module instruction_sets
+#module instruction_sets
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // A processor of these tests has every set that this package knows.
 every_set_of_the_processor :: proc(extended_control_register_0: u64, osxsave: bool) -> Processor_Facts {

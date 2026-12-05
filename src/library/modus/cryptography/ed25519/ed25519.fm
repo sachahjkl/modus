@@ -7,11 +7,11 @@ See:
 - [[ https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.186-5.pdf ]]
 - [[ https://eprint.iacr.org/2020/1244.pdf ]]
 */
-module modus_ed25519
+#module modus_ed25519
 
-import crypto "modus:cryptography/compatibility_crypto"
-import grp "modus:cryptography/_edwards25519"
-import "modus:cryptography/sha2"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+grp :: #import "modus:cryptography/_edwards25519"
+#import "modus:cryptography/sha2"
 
 // PRIVATE_KEY_SIZE is the byte-encoded private key size.
 PRIVATE_KEY_SIZE :: 32

@@ -26,9 +26,9 @@
 //   cells, and its travel in whole cells.
 //
 // See [mark](term:mark) and (docs/DESIGN.md, "The mark").
-module mark
+#module mark
 
-import "modus:graphics"
+#import "modus:graphics"
 
 // A mark is a square of this many cells on each side.
 MARK_GRID_SIZE :: 24

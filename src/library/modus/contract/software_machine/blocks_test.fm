@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module software_machine
+#module software_machine
 
-import "base:intrinsics"
-import _rt "base:runtime"
-import "formula:memory"
-import _ft "formula:testing"
-import "formula:testing"
-import "modus:contract/byte_order"
+#import "base:intrinsics"
+_rt :: #import "base:runtime"
+#import "std:memory"
+_ft :: #import "std:testing"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 // The places of the machine of the tests of the decoded blocks. The code
 // pages follow each other from BLOCKS_CODE_ADDRESS; the same frames are

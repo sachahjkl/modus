@@ -13,18 +13,18 @@
 //                                      returns 200 with Content-Length and empty body
 //                                      or 404.
 //       GET  /health                   returns 200 JSON status + object count.
-module commands
+#module commands
 
-import "formula:crypto"
-import "formula:format"
-import "formula:http"
-import "formula:memory"
-import "formula:net"
-import "formula:os"
-import "formula:path"
-import "formula:socket"
-import "formula:strings"
-import "formula:threads"
+#import "std:crypto"
+#import "std:format"
+#import "std:net/http"
+#import "std:memory"
+net :: #import "std:net/address"
+#import "std:os"
+#import "std:path"
+#import "std:net/socket"
+#import "std:strings"
+#import "std:threads"
 
 CACHE_DEFAULT_LISTEN :: "127.0.0.1:8080"
 CACHE_DEFAULT_DIR    :: "build/cache_store"

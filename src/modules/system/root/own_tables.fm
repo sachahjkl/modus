@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The tables of this service: its mappings and its handles, 1024 places of
 // each, as each process (op.MAPPING_REPORT_CAPACITY,
@@ -10,8 +10,8 @@ module root
 // prepared parts used least recently (handles_room_make). A start that a
 // full table refuses still says the count of each table.
 
-import op "modus:contract/operation"
-import "modus:system"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // The process slot of this service, found once by its name; 0 until then.
 own_slot: u64

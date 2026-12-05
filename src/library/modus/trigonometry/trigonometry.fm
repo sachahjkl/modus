@@ -12,7 +12,7 @@
 // A derivative of a function of an angle in turns gains that factor: the
 // derivative of cosine(t) is -2π · sine(t). Code that takes a formula of
 // calculus from a book, written for radians, must add it.
-module trigonometry
+#module trigonometry
 
 // From 2^52 on, each f64 is a whole number: a whole count of turns.
 WHOLE_NUMBERS_FROM :: 4503599627370496.0

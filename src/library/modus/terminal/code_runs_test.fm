@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module terminal_records
+#module terminal_records
 
-import "formula:color"
-import "formula:testing"
-import "modus:contract/code_runs"
-import "modus:graphics"
+#import "std:media/color"
+#import "std:testing"
+#import "modus:contract/code_runs"
+#import "modus:graphics"
 
 // The least contrast of a color of code on the surfaces where the terminal
 // draws code: the text and the edit line on the background, a row of the

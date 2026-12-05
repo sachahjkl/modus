@@ -34,14 +34,14 @@
 //
 // **What it does not prove.** The rates are measures of the host of the
 // run: no test compares them to a bound.
-module time_page
+#module time_page
 
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 DURATION :: 1000 // Milliseconds of one measure, in a measure run.
 // The reads of the check of each way. A read with a kernel entry costs

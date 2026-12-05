@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module operation
+#module operation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/enum_word"
-import "formula:testing"
+#import "modus:contract/enum_word"
+#import "std:testing"
 
 // An enumeration with a hole in its numbering and no member at 0: a test of
 // the range would let the word of the hole pass.

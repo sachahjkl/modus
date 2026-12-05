@@ -1,9 +1,9 @@
 #+build !freestanding
-module bar
+#module bar
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // Each abandoned Open keeps its tag until its late answer: a second Open
 // abandoned before the first answer does not push the first one out.

@@ -3,11 +3,11 @@
 //
 // Zero heap allocation: all scratch buffers are bounded on the stack and
 // secret material is explicitly erased on key derivation and session destroy.
-module ssh_client
+#module ssh_client
 
-import "modus:contract/errors"
-import crypto "modus:cryptography/compatibility_crypto"
-import "modus:cryptography_primitives"
+#import "modus:contract/errors"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+#import "modus:cryptography_primitives"
 
 MAX_KEXINIT_SIZE :: 2048
 MAX_AUTH_SIGN_DATA :: 1024

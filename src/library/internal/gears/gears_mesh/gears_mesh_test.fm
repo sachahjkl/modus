@@ -1,11 +1,11 @@
 #+build !freestanding
-module gears_mesh
+#module gears_mesh
 
-import _ft "formula:testing"
-import "formula:math"
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:contract/webgpu_subset"
+_ft :: #import "std:testing"
+#import "std:math"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/webgpu_subset"
 
 @(private = "file")
 is_finite_f32 :: proc(value: f32) -> bool {

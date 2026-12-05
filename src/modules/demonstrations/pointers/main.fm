@@ -41,17 +41,17 @@
 // tile.
 //
 // The design: `docs/POINTERS.md`.
-module pointers
+#module pointers
 
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
-import "modus:contract/pointer_pictures"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
+#import "modus:contract/pointer_pictures"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:storage"
+#import "modus:system"
 
 // The logical picture in which the window draws by hand before its first frame.
 HAND_PICTURE_PAGES :: 671

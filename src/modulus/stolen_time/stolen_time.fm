@@ -13,7 +13,7 @@
 // host tests.
 //
 // This package allocates no memory and calls no kernel operation.
-module stolen_time
+#module stolen_time
 
 // The hypervisor bit: ECX of CPUID leaf 1 has it on a guest of any
 // hypervisor.

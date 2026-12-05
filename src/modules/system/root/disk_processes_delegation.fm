@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The bridge of the core to the delegated service disk_processes
 // (src/md/api/root_service_split.md, "The disk processes").
@@ -20,19 +20,19 @@ module root
 // nickname, never with a grant that the service names
 // (disk_processes.odin).
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/blake3"
-import "modus:contract/errors"
-import "modus:contract/font_outlines"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import rd "modus:contract/root_delegation"
-import "modus:contract/root_ring"
-import "modus:contract/value_kinds"
-import "modus:disk_process"
-import "modus:random"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/blake3"
+#import "modus:contract/errors"
+#import "modus:contract/font_outlines"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/root_ring"
+#import "modus:contract/value_kinds"
+#import "modus:disk_process"
+#import "modus:random"
+#import "modus:system"
 
 #assert(rd.LOAD_IMPORT_CAPACITY == disk_process.SCAN_WANTED_CAPACITY)
 #assert(rd.LOAD_REPLACEMENT_CAPACITY == system.REPLACEMENT_CAPACITY)

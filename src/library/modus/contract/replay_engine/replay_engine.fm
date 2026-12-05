@@ -5,11 +5,11 @@
 // Operates strictly in caller-supplied memory with zero allocator calls and
 // zero host imports so both the freestanding debugger service and host
 // `modustool replay` share one contract and border.
-module replay_engine
+#module replay_engine
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
 
 // A serialized replay history starts with the row Replay_History of
 // format_header.

@@ -10,14 +10,14 @@
 //
 // Allocates no memory and calls no kernel operation. Must live in static BSS
 // or a mapped buffer, never on a stack.
-module disk_processes_core
+#module disk_processes_core
 
-import "modus:contract/blake3"
-import "modus:contract/errors"
-import "modus:contract/font_outlines"
-import "modus:contract/object_cache"
-import "modus:quic"
-import "modus:random"
+#import "modus:contract/blake3"
+#import "modus:contract/errors"
+#import "modus:contract/font_outlines"
+#import "modus:contract/object_cache"
+#import "modus:quic"
+#import "modus:random"
 
 // Plan value: QUIC idle timeout in milliseconds for object-cache fetches.
 CACHE_FETCHER_IDLE_TIMEOUT_MS :: 30_000

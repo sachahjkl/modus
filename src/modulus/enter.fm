@@ -1,14 +1,14 @@
-module kernel
+#module kernel
 
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modulus:budget_tree"
-import "modulus:slot_set"
-import "modus:contract/text_encoding"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modulus:budget_tree"
+#import "modulus:slot_set"
+#import "modus:contract/text_encoding"
 
 // The kernel entry (docs/ARCHITECTURE.md, "Rings and wait"). It executes the
 // command records of the kernel ring
@@ -509,7 +509,7 @@ execute :: proc "contextless" (index: u32, command: ring.Record, results: ^[7]u6
 		// cannot regain a clock by omitting the flag.
 		no_clock := process.no_clock || .No_Clock in transmute(op.Process_Flags)v[3]
 		created := process_create(budget.object, name[:v[2]], no_clock = no_clock) or_return
-		when KERNEL_EDGE_COUNTERS {
+		#if KERNEL_EDGE_COUNTERS {
 			edge_counted_mark(created, process_index, name[:v[2]])
 		}
 		handle := handle_insert(process, {kind = .Process, rights = RIGHTS_PROCESS, object = created})

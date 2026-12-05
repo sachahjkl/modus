@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module object_cache
+#module object_cache
 
-import "formula:crypto"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/tree_hash"
+#import "std:crypto"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/tree_hash"
 
 @(private = "file")
 closure_test_hash :: proc(tag: u8) -> blake3.Hash {

@@ -15,10 +15,10 @@
 // no other document out of reach.
 //
 // Zero dynamic allocations, zero kernel operations, strict drop-only delivery.
-module document_picker
+#module document_picker
 
-import "modus:contract/enum_word"
-import "modus:contract/store"
+#import "modus:contract/enum_word"
+#import "modus:contract/store"
 
 // Format property: matches the 255-byte object name limit of the store format
 // (src/md/data/storage_capacity.md).

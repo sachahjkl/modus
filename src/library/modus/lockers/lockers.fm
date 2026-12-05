@@ -3,9 +3,9 @@
 // waits for a command on the board, works on its own objects from the time
 // `start` to the time `end` or until it did `limit` operations, writes what
 // it counted, and waits again.
-module lockers
+#module lockers
 
-import "modus:contract/fixed_addresses"
+#import "modus:contract/fixed_addresses"
 
 // The roles of the context of a locker.
 GRANT_BOARD :: 0 // Memory, with Read and Write: the board, one page that `locks` also maps.

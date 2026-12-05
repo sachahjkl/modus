@@ -5,10 +5,10 @@
 See:
 - [[ https://nvlpubs.nist.gov/nistpubs/FIPS/NIST.FIPS.198-1.pdf ]]
 */
-module modus_hmac
+#module modus_hmac
 
-import crypto "modus:cryptography/compatibility_crypto"
-import hash "modus:cryptography/compatibility_hash"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+hash :: #import "modus:cryptography/compatibility_hash"
 
 // sum will compute the HMAC with the specified algorithm and key
 // over msg, and write the computed tag to dst.  It requires that

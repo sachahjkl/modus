@@ -6,9 +6,9 @@
 // draw(). Cursor navigation, inline literal/identifier editing, operator
 // wrapping, call wrapping, hole jumping, and O(1) renaming all maintain a
 // valid AST at every keystroke.
-module ast_codebase
+#module ast_codebase
 
-import "modus:graphics"
+#import "modus:graphics"
 
 // Format property: maximum display bytes for one projected token.
 TOKEN_TEXT_LIMIT :: 64

@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module operation
+#module operation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/call_outcome"
+#import "std:testing"
+#import "modus:contract/call_outcome"
 
 // The arguments of a Memory_Read that the kernel refuses before it reads a
 // page: the edges of the object, of the length and of the limit.

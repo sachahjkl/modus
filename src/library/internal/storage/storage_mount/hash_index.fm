@@ -1,7 +1,7 @@
-module storage_mount
+#module storage_mount
 
-import "base:intrinsics"
-import format "modus:contract/store"
+#import "base:intrinsics"
+format :: #import "modus:contract/store"
 
 // The hash index (docs/STORAGE.md, "4.7 The same object one time"): for each
 // block that is the root of the current state of an object, the first 8

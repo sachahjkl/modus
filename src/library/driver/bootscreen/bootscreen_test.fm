@@ -1,15 +1,15 @@
 #+build !freestanding
 #+build !modus
-module bootscreen
+#module bootscreen
 
-import _ft "formula:testing"
-import _rt "base:runtime"
+_ft :: #import "std:testing"
+_rt :: #import "base:runtime"
 
-import "formula:sync"
-import "formula:testing"
-import info "modus:contract/boot_info"
-import "modus:contract/font_characters"
-import "modus:graphics"
+#import "std:sync"
+#import "std:testing"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/font_characters"
+#import "modus:graphics"
 
 // The scale of the boot display (src/md/features/boot_display_scale.md):
 // the pure procedure of the place, snapped to the sizes of Spleen, its

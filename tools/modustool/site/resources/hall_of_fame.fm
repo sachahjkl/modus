@@ -4,12 +4,12 @@
 // holds, so that a build decodes no PNG file. The credits file is the one
 // list of the portraits: the command, the page of the licenses of the site
 // and a host test read it.
-module resources
+#module resources
 
-import "formula:format"
-import "formula:image"
-import foundation "../foundation"
-import rt "../rt"
+#import "std:format"
+#import "std:media/image"
+foundation :: #import "../foundation"
+rt :: #import "../rt"
 
 HALL_OF_FAME_RESOURCE_FOLDER :: "resources/hall_of_fame"
 HALL_OF_FAME_CREDITS_FILE :: HALL_OF_FAME_RESOURCE_FOLDER + "/CREDITS.md"

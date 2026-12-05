@@ -1,4 +1,4 @@
-module block_counts
+#module block_counts
 
 // The count tree of a disk: the count of names and the owner of each block,
 // in leaves of 512 blocks under directories of 128 children
@@ -9,8 +9,8 @@ module block_counts
 // nothing: the caller writes the pages of a commit with the other blocks of
 // the commit, before the root.
 
-import "base:intrinsics"
-import format "modus:contract/store"
+#import "base:intrinsics"
+format :: #import "modus:contract/store"
 
 Block :: [format.BLOCK_SIZE]u8
 Pointer :: format.Pointer

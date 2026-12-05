@@ -3,10 +3,10 @@
 // firmware context bundle helpers (src/md/features/device_services.md).
 //
 // Contract package: freestanding, zero allocations, calls no kernel operation.
-module root_delegation
+#module root_delegation
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
 
 // Plan value: maximum principal Device_Grant bindings persisted per principal.
 DEVICE_GRANT_CAPACITY :: 16

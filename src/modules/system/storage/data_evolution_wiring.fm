@@ -8,10 +8,10 @@
 // refused forms"). They bind the contract package to the one copy of the
 // object that the border checks, so that the owner reads and migrates only
 // bytes that no other party can change after the check.
-module storage_service
+#module storage_service
 
-import "modus:contract/blake3"
-import "modus:contract/data_evolution"
+#import "modus:contract/blake3"
+#import "modus:contract/data_evolution"
 
 // The largest typed object that the border copies. An object past it is
 // refused whole, never read in part.

@@ -1,8 +1,8 @@
 #+build !freestanding
 #+build !modus
-module graphics
+#module graphics
 
-import "formula:testing"
+#import "std:testing"
 
 // The contrast rules of docs/DESIGN.md hold in each appearance
 // (src/md/features/appearance.md, "The contrast rules hold in both

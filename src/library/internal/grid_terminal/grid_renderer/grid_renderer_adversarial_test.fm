@@ -1,16 +1,16 @@
 #+build !freestanding
-module grid_renderer
+#module grid_renderer
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "modus:contract/code_runs"
-import "formula:testing"
-import "modus:contract/ring"
-import "modus:display"
-import "modus:graphics"
-import terminal_records "modus:terminal"
+#import "modus:contract/code_runs"
+#import "std:testing"
+#import "modus:contract/ring"
+#import "modus:display"
+#import "modus:graphics"
+terminal_records :: #import "modus:terminal"
 
 @(private = "file")
 test_canvas :: proc(columns, rows: int) -> (graphics.Canvas, []graphics.Color) {

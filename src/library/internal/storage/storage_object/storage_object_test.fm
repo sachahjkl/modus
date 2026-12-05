@@ -1,10 +1,10 @@
 #+build !freestanding
-module storage_object
+#module storage_object
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/blake3"
-import format "modus:contract/store"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/blake3"
+format :: #import "modus:contract/store"
 
 // Simple growable allocation tracker so each test frees all temporary buffers cleanly.
 @(private = "file")

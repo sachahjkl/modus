@@ -4,10 +4,10 @@
 // the store: it puts a request in a queue, and reads the result later. The
 // queues are pure here, with host tests; the module holds their lock and
 // their events.
-module store_work
+#module store_work
 
-import "base:intrinsics"
-import "modus:contract/store"
+#import "base:intrinsics"
+#import "modus:contract/store"
 
 // The bytes of a note go between the two threads in memory that each
 // thread owns in turn, never in the records of the queues, so a note has

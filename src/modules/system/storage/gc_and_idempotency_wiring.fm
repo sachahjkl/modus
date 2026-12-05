@@ -1,11 +1,11 @@
 // Live mark-and-sweep module_files garbage collector and idempotent request
 // serial deduplication log integrated into the storage service
 // (src/md/features/declarations.md) and (src/md/features/supervision.md).
-module storage_service
+#module storage_service
 
-import "internal:storage/module_gc"
-import "modus:contract/blake3"
-import "modus:contract/supervision"
+#import "internal:storage/module_gc"
+#import "modus:contract/blake3"
+#import "modus:contract/supervision"
 
 storage_gc_state: module_gc.Collector_State
 storage_serial_log: supervision.Request_Serial_Log

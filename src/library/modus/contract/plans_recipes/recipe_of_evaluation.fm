@@ -1,9 +1,9 @@
-module plans_recipes
+#module plans_recipes
 
-import "modus:contract/blake3"
-import "modus:contract/declaration_eval"
-import "modus:contract/object_cache"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/object_cache"
+#import "modus:contract/tree_hash"
 
 // The one identity of a recipe (src/md/features/application_lexicons.md,
 // "One identity for a recipe"): a recipe that a declaration names, as the

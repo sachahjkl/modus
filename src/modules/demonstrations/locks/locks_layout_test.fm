@@ -1,10 +1,10 @@
 // Pure-Formula layout test suite for `locks`.
-module locks
+#module locks
 
-import "modus:contract/scale_factor"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
+#import "modus:contract/scale_factor"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
 
 @(private = "file")
 locks_test_tree: layout.Box_Tree

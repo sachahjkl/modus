@@ -18,10 +18,10 @@
 //
 // This package is freestanding (`"contextless"`), allocates no memory, and
 // imports only `base:` and `modus:contract/` packages.
-module software_machine
+#module software_machine
 
-import "base:intrinsics"
-import "modus:contract/byte_order"
+#import "base:intrinsics"
+#import "modus:contract/byte_order"
 
 // Standard 4 KiB page geometry and 2 MiB large page geometry.
 PAGE_SIZE :: u64(4096)

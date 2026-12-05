@@ -9,15 +9,15 @@
 // border that both the setter and the reader of the kept record call.
 //
 // This package allocates no memory and calls no kernel operation.
-module display_choices
+#module display_choices
 
-import "modus:contract/chosen_values"
-import "modus:contract/desktop_shell"
-import "modus:contract/enum_word"
-import "modus:contract/module"
-import "modus:contract/notifications"
-import "modus:contract/plan_values"
-import "modus:contract/powerbox"
+#import "modus:contract/chosen_values"
+#import "modus:contract/desktop_shell"
+#import "modus:contract/enum_word"
+#import "modus:contract/module"
+#import "modus:contract/notifications"
+#import "modus:contract/plan_values"
+#import "modus:contract/powerbox"
 
 // The settings of the role, in the order of the rows of the state export.
 // The values cross the call region in the argument of reset, so they are

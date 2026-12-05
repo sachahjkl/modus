@@ -7,9 +7,9 @@
 //
 // The package has no state of its own and makes no kernel call, so a host
 // test presses each key of each layout.
-module keyboard_layout
+#module keyboard_layout
 
-import "modus:contract/settings"
+#import "modus:contract/settings"
 
 // The keys of scan code set 1 that the tables hold: 0x01 to 0x39, the main
 // block of the keyboard. A key past them gives no character, but the key

@@ -10,12 +10,12 @@
 // ring, waits for its completion with the hang bound, and writes one line.
 //
 // **What a reader sees.** No window: the line `iommu: ...` on the log.
-module iommu_client
+#module iommu_client
 
-import "modus:contract/block"
-import "modus:contract/call_outcome"
-import "modus:contract/ring"
-import "modus:system"
+#import "modus:contract/block"
+#import "modus:contract/call_outcome"
+#import "modus:contract/ring"
+#import "modus:system"
 
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {

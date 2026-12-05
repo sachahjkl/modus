@@ -45,9 +45,9 @@
 // `src/library/modus/system` adds the waits (`system.send`, `system.receive`). See
 // [ring](term:ring), [command record](term:command-record) and
 // (docs/ARCHITECTURE.md, "K4. Rings and wait").
-module ring
+#module ring
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 CAPACITY :: 32 // The capacity of the smallest ring.
 PAGE_COUNT :: 2 // The pages of the smallest ring.

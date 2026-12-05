@@ -13,14 +13,14 @@
 // node of a tree and a file, each checked against its hash at the border
 // (src/md/features/lexicon_inputs.md, "The evaluation of a declaration
 // reference").
-module declaration_eval
+#module declaration_eval
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/text_encoding"
-import "modus:contract/tree_hash"
-import "modus:contract/value_kinds"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
+#import "modus:contract/tree_hash"
+#import "modus:contract/value_kinds"
 
 // ---- Read-only input bundle format.
 //

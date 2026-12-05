@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module powerbox
+#module powerbox
 
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/remote"
-import "modus:contract/remote_display"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/remote"
+#import "modus:contract/remote_display"
 
 @(private = "file")
 make_hash :: proc(tag: u8) -> blake3.Hash {

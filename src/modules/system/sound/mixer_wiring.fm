@@ -1,8 +1,8 @@
 // Live multi-stream mixer, microphone capture indicator, and device crystal
 // clock-drift tracker integrated into the sound system service.
-module sound_device_service
+#module sound_device_service
 
-import "modus:contract/sound_mixer"
+#import "modus:contract/sound_mixer"
 
 sound_live_mixer: sound_mixer.Mixer_State
 sound_live_capture: sound_mixer.Capture_State

@@ -15,10 +15,10 @@
 //
 // See [pointer theme file](term:pointer-theme-file), [pointer form](term:pointer-form),
 // [pointer picture](term:pointer-picture) and [hot spot](term:hot-spot).
-module pointer_pictures
+#module pointer_pictures
 
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
 
 // The magic and the version are the row Pointer_Pictures of format_header:
 // the bytes "POINTERS", then the version. A reader refuses another.

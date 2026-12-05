@@ -1,16 +1,16 @@
 #+build !freestanding
-module store_reclaim
+#module store_reclaim
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/format_header"
-import "internal:storage/block_counts"
-import "internal:storage/storage_mount"
-import block_tree "internal:storage/storage_object"
-import "internal:storage/storage_release"
-import "internal:storage/store_encryption"
-import format "modus:contract/store"
-import "driver:principals"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/format_header"
+#import "internal:storage/block_counts"
+#import "internal:storage/storage_mount"
+block_tree :: #import "internal:storage/storage_object"
+#import "internal:storage/storage_release"
+#import "internal:storage/store_encryption"
+format :: #import "modus:contract/store"
+#import "driver:principals"
 
 // ---------------------------------------------------------------------
 // In-memory store test disk with real Copy-on-Write commits and full

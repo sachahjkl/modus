@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module vector_font
+#module vector_font
 
-import _rt "base:runtime"
-import "formula:random"
-import "formula:testing"
+_rt :: #import "base:runtime"
+#import "std:random"
+#import "std:testing"
 
 // The anchors of the marks (positioning.fm) and the multiple
 // substitution (substitution.fm) on the script fonts, then on their

@@ -1,6 +1,6 @@
-module role_policy
+#module role_policy
 
-import "modus:contract/role_contract"
+#import "modus:contract/role_contract"
 
 // The module name of the holder of each role: the default of the boot image,
 // and the override that a plan of principal 0 installs. The root service

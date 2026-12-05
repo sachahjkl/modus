@@ -8,9 +8,9 @@
 // own copy and/or the imported drawing module copy), and child module floors.
 //
 // Pure freestanding contract extending `modus:contract/work_budget`.
-module work_budget
+#module work_budget
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Computed bound: matches MAX_WORK_BUDGET_PAGES (kernel memory object limit)
 // so a counted floor never exceeds addressable memory limits.

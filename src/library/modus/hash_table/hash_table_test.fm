@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module hash_table
+#module hash_table
 
-import _rt "base:runtime"
-import build_target "base:target"
-import "formula:memory"
-import "formula:testing"
-import "modus:fast_hash"
+_rt :: #import "base:runtime"
+build_target :: #import "base:target"
+#import "std:memory"
+#import "std:testing"
+#import "modus:fast_hash"
 
 // A generator with a fixed seed, so each host gets the same inputs:
 // splitmix64.
@@ -41,7 +41,7 @@ matches_snapshot :: proc(value: ^$T, snap: []u8) -> bool {
 
 @(test)
 group_forms_give_the_mask_of_the_scalar_form :: proc(t: ^testing.T) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		random := Test_Random{state = 1}
 		controls: [GROUP_WIDTH]u8
 		// Each byte value in each lane, the other lanes random.

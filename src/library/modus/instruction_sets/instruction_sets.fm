@@ -10,7 +10,7 @@
 //
 // See [usable instruction set](term:usable-instruction-set) and
 // (docs/SIMD.md).
-module instruction_sets
+#module instruction_sets
 
 // One instruction set of the x86-64 processor. A set before Popcnt uses the
 // vector registers: it is usable only when the kernel saves them.
@@ -120,7 +120,7 @@ LEAF_7_EBX_AVX512_VL :: 1 << 31
 
 // processor_identification_read is the instruction CPUID of a leaf and a
 // subleaf.
-processor_identification_read :: asm(leaf: u32, subleaf: u32) -> (a, b, c, d: u32) [
+processor_identification_read :: #asm(leaf: u32, subleaf: u32) -> (a, b, c, d: u32) [
 	leaf -> a    = %eax,
 	b            = %ebx,
 	subleaf -> c = %ecx,
@@ -132,7 +132,7 @@ processor_identification_read :: asm(leaf: u32, subleaf: u32) -> (a, b, c, d: u3
 
 // extended_control_register_read is the instruction XGETBV: the extended
 // control register `number`. It is an invalid opcode without OSXSAVE.
-extended_control_register_read :: asm(number: u32) -> (low, high: u32) [
+extended_control_register_read :: #asm(number: u32) -> (low, high: u32) [
 	number = %ecx,
 	low    = %eax,
 	high   = %edx,

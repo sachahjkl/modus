@@ -1,13 +1,13 @@
-module drawing
+#module drawing
 
-import "formula:os"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/draw_record"
-import "modus:contract/errors"
-import "modus:contract/venus_vulkan"
-import "modus:contract/webgpu_subset"
-import "modus:system"
+#import "std:os"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/draw_record"
+#import "modus:contract/errors"
+#import "modus:contract/venus_vulkan"
+#import "modus:contract/webgpu_subset"
+#import "modus:system"
 
 // The GPU back end of the module: draw_table_to_venus_20 writes the Venus
 // stream of a frame, refuses each word of its target that names nothing,

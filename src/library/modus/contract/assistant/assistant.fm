@@ -2,9 +2,9 @@
 // on the host (src/md/features/assistant.md): the bounds of the texts, the
 // kinds and the states of an act, and the borders of their words. Both
 // sides compile it in: the module assistant and the tool.
-module assistant
+#module assistant
 
-import "modus:contract/text_encoding"
+#import "modus:contract/text_encoding"
 
 // The bytes of the text of one request of the principal (4 KiB so a user
 // can paste an error or a code snippet).

@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module machine_mesh
+#module machine_mesh
 
-import _rt "base:runtime"
-import "formula:crypto"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/tree_hash"
+_rt :: #import "base:runtime"
+#import "std:crypto"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/tree_hash"
 
 // ============================================================================
 // Test helpers (Ed25519 signing/verification and deterministic fixture keys)

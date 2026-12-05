@@ -3,15 +3,15 @@
 // (src/md/features/accessibility.md, "2. The assistive role"). The rules
 // and the places are in src/library/internal/compositor/bar (assistive.odin),
 // so a host test reads the same table and the same marks.
-module compositor
+#module compositor
 
-import "internal:compositor/bar"
-import "modus:contract/accessibility"
-import "modus:contract/screen_reader"
-import "modus:contract/value_kinds"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "internal:compositor/bar"
+#import "modus:contract/accessibility"
+#import "modus:contract/screen_reader"
+#import "modus:contract/value_kinds"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 // The name of each kind of holder, as the log and the rows of the export
 // say it.

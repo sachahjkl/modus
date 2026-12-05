@@ -11,9 +11,9 @@
 // reader shows each value in the color of its kind. The text itself does
 // not change: the serial port, the machine tests and a reader that ignores
 // the runs read the same bytes as before (docs/TOOLS.md, "The log").
-module value_kinds
+#module value_kinds
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // What a value is: the kind of a part of a text. See
 // [value run](term:value-run).

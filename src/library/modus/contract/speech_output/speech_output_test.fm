@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module speech_output
+#module speech_output
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/accessibility"
-import "modus:contract/sound_mixer"
+#import "std:testing"
+#import "modus:contract/accessibility"
+#import "modus:contract/sound_mixer"
 
 // Border converters accept every closed member and refuse every unknown word.
 @(test)

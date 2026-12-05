@@ -23,12 +23,12 @@
 // checks the output against its hash, and builds nothing. A retention rule
 // removes the oldest realisations when an output would pass the share of the
 // store.
-module recipes_core
+#module recipes_core
 
-import "modus:contract/blake3"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
 
 // The entries of the index of the local store in memory. A full index
 // forgets the entry that was used least recently: the store keeps it, and

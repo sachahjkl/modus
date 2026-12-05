@@ -1,6 +1,6 @@
-module entropy_device_service
+#module entropy_device_service
 
-import "modus:contract/call_outcome"
+#import "modus:contract/call_outcome"
 
 // The log facts of the entropy service (src/md/features/log_facts.md, "The
 // facts of the device services and of the network"): the device found and

@@ -1,6 +1,6 @@
-module text_rendering
+#module text_rendering
 
-import "modus:vector_font"
+#import "modus:vector_font"
 
 // The rasterizer at any text size (src/md/features/text_rendering.md, "The
 // rasterizer"): the exact area in integers of vector_font, its filter of
@@ -232,7 +232,7 @@ raster_begin_in :: proc "contextless" (set: ^Font_Set, face: Face, font: Outline
 	job.outline = outline_of(&outline_memory)
 	opened := font_at(set, font)
 	// A font that the library module holds: the module reads the outline.
-	when !WRITTEN_SHAPING_COMPILED_IN {
+	#if !WRITTEN_SHAPING_COMPILED_IN {
 		if opened.held {
 			if set != &state.font_set || !held_glyph_outline(face, font, glyph_index, &job.outline) {
 				return {}, .Refused

@@ -1,6 +1,6 @@
-module text_rendering
+#module text_rendering
 
-import "modus:contract/text_encoding"
+#import "modus:contract/text_encoding"
 
 // The cells of a character in a grid of cells: a terminal gives each
 // character the cells of its East Asian Width (Unicode Standard Annex 11).

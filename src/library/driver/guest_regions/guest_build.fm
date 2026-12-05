@@ -6,16 +6,16 @@
 // modus:contract/guest_builder. The module guest_builder and the service
 // recipes run their builds with it, so the two never answer an exit in two
 // ways.
-module guest_regions
+#module guest_regions
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import gb "modus:contract/guest_builder"
-import "modus:contract/guest_os"
-import op "modus:contract/operation"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+gb :: #import "modus:contract/guest_builder"
+#import "modus:contract/guest_os"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // The name of the guest process of a build in the reports of the kernel.
 GUEST_BUILD_PROCESS_NAME :: "guest build"

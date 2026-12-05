@@ -47,12 +47,12 @@
 //
 // The design is in (docs/ARCHITECTURE.md, "Kernel systems") and in
 // (docs/ARCHITECTURE.md, "The virtual memory of a process").
-module operation
+#module operation
 
-import info "modus:contract/boot_info"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
 
 // The bytes of one page: the unit of each mapping, of each memory object and
 // of each budget of pages. It is the small page of the x86-64 processor.

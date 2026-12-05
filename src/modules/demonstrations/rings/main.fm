@@ -40,18 +40,18 @@
 // a key, "rings: the key a adds a record: N records in all", "rings: node N
 // stopped alone" when the kernel stopped it, and
 // "rings: node N does not run: M records wait in the ring before it".
-module rings
+#module rings
 
-import "modus:contract/call_outcome"
-import "modus:contract/draw_record"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import op "modus:contract/operation"
-import "modus:relay"
-import "modus:contract/ring"
-import "modus:random"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/draw_record"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+op :: #import "modus:contract/operation"
+#import "modus:relay"
+#import "modus:contract/ring"
+#import "modus:random"
+#import "modus:system"
 
 // The tool counts the module, the six start budgets (MODULE_START_BUDGETS),
 // the threads and the window at the largest scale (measured peak at ready

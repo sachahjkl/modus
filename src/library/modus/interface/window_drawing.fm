@@ -1,14 +1,14 @@
-module interface
+#module interface
 
-import "modus:contract/draw_record"
+#import "modus:contract/draw_record"
 // The bindings of the drawing module, which only some builds compile in,
 // name the call outcome.
-@(require) import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/scale_factor"
-import "modus:display"
-import "modus:graphics"
-import "modus:system"
+@(require) #import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/scale_factor"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:system"
 
 // A module built with this setting draws its window through the drawing
 // module (docs/INTERFACE.md, section 7): window_frame_end calls the two
@@ -278,7 +278,7 @@ Module_Canvas_Shape :: struct {
 	scale:           i64, // The word of the scale of the records: a count of eighths of scale_factor.Scale, or 0 for records in pixels of the canvas.
 }
 
-when DRAWING_THROUGH_MODULE {
+#if DRAWING_THROUGH_MODULE {
 	// The names of the exports hold the version of the draw record: a
 	// module with another version has other names, so the loader refuses
 	// it in place of a draw of records that it reads wrong. A new version
@@ -287,7 +287,7 @@ when DRAWING_THROUGH_MODULE {
 
 	// The declarations name the record of the contract: the check of the
 	// declarations of an import reads the layout of a struct by its name.
-	foreign _ {
+	#foreign _ {
 		@(link_name = "drawing_fonts_set")
 		@(require_results)
 		module_drawing_fonts_set :: proc "c" (boot: ^system.Bytes_To_Read, scripts: ^system.Bytes_To_Read, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---

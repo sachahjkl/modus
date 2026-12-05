@@ -2,10 +2,10 @@
 //   formula --collection modus=build/formula/modus/library/modus \
 //           --collection internal=build/formula/modus/library/internal \
 //           --define TARGET_OS=Freestanding run src/modules/system/terminal run_wrap_tests
-module terminal_process
+#module terminal_process
 
-import "modus:display"
-import terminal "modus:terminal"
+#import "modus:display"
+terminal :: #import "modus:terminal"
 
 @(private = "file")
 test_lines_storage: [LINE_CAPACITY]Line

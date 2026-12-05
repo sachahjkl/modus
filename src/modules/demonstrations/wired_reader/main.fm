@@ -16,9 +16,9 @@
 // within the hang bound, the fact "wired_reader: no writer came ..." and
 // the stop Done. A record that breaks the order gives a line
 // "wired_reader: WRONG: ..." and the stop Failed.
-module wired_reader
+#module wired_reader
 
-import "modus:system"
+#import "modus:system"
 
 // One number and its square, as wired_writer describes it.
 Wired_Number :: struct {

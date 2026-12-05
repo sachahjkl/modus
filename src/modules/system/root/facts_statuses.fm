@@ -1,8 +1,8 @@
-module root
+#module root
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
 
 // The log facts of the root service whose line says the status of a kernel
 // operation (src/md/features/log_facts.md, "Field kinds"). The line wrote

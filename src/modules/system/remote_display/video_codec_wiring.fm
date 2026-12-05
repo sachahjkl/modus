@@ -1,7 +1,7 @@
 // Live tile-delta + LZ4 screen video codec integration for remote_display.
-module remote_display_service
+#module remote_display_service
 
-import "modus:contract/video_codec"
+#import "modus:contract/video_codec"
 
 remote_display_encode_tile_frame :: proc "contextless" (
 	width, height: u16,

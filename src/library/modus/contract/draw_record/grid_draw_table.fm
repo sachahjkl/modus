@@ -6,7 +6,7 @@
 // Font_Kind.Cells_8x16) into caller-owned record and UTF-8 text slices.
 // Validates every cell and measures capacity before writing so a refusal
 // leaves caller buffers untouched.
-module draw_record
+#module draw_record
 
 // Format property: default Spleen 8x16 monospace cell size in logical pixels.
 GRID_CELL_WIDTH_DEFAULT :: i32(8)

@@ -1,8 +1,8 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modulus:processor_counters"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modulus:processor_counters"
 
 // The counters of a thread (docs/ARCHITECTURE.md, "The counters of a
 // thread"; src/md/features/processor_counters.md): the kernel programs the

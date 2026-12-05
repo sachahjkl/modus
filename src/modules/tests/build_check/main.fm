@@ -18,19 +18,19 @@
 // reader sees**: no window; one line of the log for each check, then
 // "build_check: each check of the builders passed", or a line
 // "build_check: WRONG: ...". It stops itself with Done, or Failed.
-module build_check
+#module build_check
 
-import "modus:contract/call_outcome"
-import "modus:contract/blake3"
-import "modus:contract/declaration_eval"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // Page tables for mapping the boot image plus the recipes call connection.
 BOOT_IMAGE_AND_CONNECTION_PAGES :: 32

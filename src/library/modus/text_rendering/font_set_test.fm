@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module text_rendering
+#module text_rendering
 
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
-import "modus:vector_font"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "modus:vector_font"
 
 @(private = "file")
 candidate_file := #load("../../../../resources/fonts/jetbrains_mono.ttf")

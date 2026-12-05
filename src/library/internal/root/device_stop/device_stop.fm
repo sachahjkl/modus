@@ -4,9 +4,9 @@
 // stop of its service and the reap, also on a machine with no IOMMU. When a
 // device service stops on its own, the reap turns Bus Master off before
 // closing its queue memory.
-module device_stop
+#module device_stop
 
-import "modus:contract/call_outcome"
+#import "modus:contract/call_outcome"
 
 // What the root service does when a process with the start grant Sound_Device
 // starts (src/md/features/missing_hardware.md): a second process is refused

@@ -29,15 +29,15 @@
 // ```
 //
 // See [boot display](term:boot-display).
-module bootscreen
+#module bootscreen
 
-import info "modus:contract/boot_info"
-import "driver:bootscreen/image_card"
-import "modus:graphics"
-import "modus:interface"
-import "modus:mark"
-import op "modus:contract/operation"
-import "base:intrinsics"
+info :: #import "modus:contract/boot_info"
+#import "driver:bootscreen/image_card"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:mark"
+op :: #import "modus:contract/operation"
+#import "base:intrinsics"
 
 WIDTH :: 976 // The logical size of the panel: the size of the display at scale 1.
 HEIGHT :: 708 // Logical pixels: the panel at scale 1 leaves a bar and a title on a screen of 768 lines.

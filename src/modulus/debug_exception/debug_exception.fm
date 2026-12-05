@@ -9,7 +9,7 @@
 // docs/ARCHITECTURE.md, "The fault ring".
 //
 // This package allocates no memory and calls no kernel operation.
-module debug_exception
+#module debug_exception
 
 // INT1_OPCODE is the one byte of the instruction int1 (icebp).
 INT1_OPCODE :: 0xF1

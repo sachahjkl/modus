@@ -4,10 +4,10 @@
 // each principal has a part of the memory of its own, bounded by a share
 // that the caller fixes (src/md/features/desktop_to_browser.md, "The share
 // of a principal"). Zero heap allocations.
-module http_client
+#module http_client
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
 
 // The jar and the cache are in memory of the caller, which grows (the grow
 // procedures below): they hold the cookies and the responses of the

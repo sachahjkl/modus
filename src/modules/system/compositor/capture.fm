@@ -1,4 +1,4 @@
-module compositor
+#module compositor
 
 // The capture face and the input face (src/md/features/remote_display.md,
 // "The service"): a copy of the screen for the service of the remote
@@ -19,17 +19,17 @@ module compositor
 // service draws from its own state: the service names its viewers, and
 // cannot hide the mark.
 
-import "modus:contract/memory_screen"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "internal:compositor/bar"
-import "internal:compositor/capture_filter"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:contract/wide_grants"
-import "modus:key_path"
-import "modus:system"
+#import "modus:contract/memory_screen"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "internal:compositor/bar"
+#import "internal:compositor/capture_filter"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:contract/wide_grants"
+#import "modus:key_path"
+#import "modus:system"
 
 // The largest code of a key of a viewer: a scan code of set 1, with the
 // bit of its prefix.

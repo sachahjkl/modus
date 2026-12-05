@@ -80,9 +80,9 @@
 // global error state exists.
 //
 // This package allocates no memory and calls no kernel operation.
-module datagram
+#module datagram
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 RING_CAPACITY :: 256 // The capacity of the datagram ring.
 UDP_HEADER :: 8 // The header of UDP: the two ports, the length and the checksum.

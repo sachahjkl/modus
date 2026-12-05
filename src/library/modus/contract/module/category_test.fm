@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module module
+#module module
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // category_test_file gives the least valid module file, a header and an
 // empty table directory, with a category word, a tag word and a processes

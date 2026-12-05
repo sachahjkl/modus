@@ -2,15 +2,15 @@
 // BLAKE3 hex formatting, UTF-8 vs binary inspection, precomputed syntax
 // carries, editor target resolution, and canonical 16-byte hex dump
 // formatting for files (src/md/features/store_explorer.md).
-module files_core
+#module files_core
 
-import "modus:ast_codebase"
-import "modus:contract/format_header"
-import "modus:contract/blake3"
-import "modus:contract/root_ring"
-import "modus:contract/store"
-import "modus:contract/text_encoding"
-import "modus:text_model"
+#import "modus:ast_codebase"
+#import "modus:contract/format_header"
+#import "modus:contract/blake3"
+#import "modus:contract/root_ring"
+#import "modus:contract/store"
+#import "modus:contract/text_encoding"
+#import "modus:text_model"
 
 // Format property: store entry name maximum length is 255 bytes.
 ENTRY_NAME_MAX_BYTES :: 255

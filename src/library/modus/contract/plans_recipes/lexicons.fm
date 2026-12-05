@@ -5,14 +5,14 @@
 //
 // This is a contract package: it imports base and contract packages only,
 // calls no kernel operation, and allocates no memory.
-module plans_recipes
+#module plans_recipes
 
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
-import "modus:contract/lexicon_metadata"
-import "modus:contract/object_cache"
-import "modus:contract/powerbox"
-import "modus:contract/text_encoding"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
+#import "modus:contract/lexicon_metadata"
+#import "modus:contract/object_cache"
+#import "modus:contract/powerbox"
+#import "modus:contract/text_encoding"
 
 // Structural bounds on source resolver requests, and the development
 // field of a lexicon.

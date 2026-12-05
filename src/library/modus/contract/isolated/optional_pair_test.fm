@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module isolated
+#module isolated
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/errors"
-import "modus:contract/module"
+#import "std:testing"
+#import "modus:contract/errors"
+#import "modus:contract/module"
 
 // An optional parameter crosses the call region as a pair. Given, its
 // Presence word and its value reach the words before and at its index in

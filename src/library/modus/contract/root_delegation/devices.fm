@@ -6,11 +6,11 @@
 // duplicate identities are refused. A Device_Grant_Spec carries only the
 // registers, interrupt, read-only configuration view, and IOMMU permission of
 // one device, never config-write or elevated machine rights.
-module root_delegation
+#module root_delegation
 
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
-import "modus:contract/role_contract"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
+#import "modus:contract/role_contract"
 
 // Maximum PCI identities held in one Device_Identity_Table.
 DEVICE_IDENTITY_CAPACITY :: 32

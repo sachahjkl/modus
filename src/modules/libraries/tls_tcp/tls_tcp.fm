@@ -15,14 +15,14 @@
 //   checks and reads the copy only.
 // - **A refusal is an error record** and a negative result, and it writes
 //   no byte and no record of the caller.
-module tls_tcp_module
+#module tls_tcp_module
 
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:quic"
-import "modus:system"
-import "modus:tls_tcp"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:quic"
+#import "modus:system"
+#import "modus:tls_tcp"
 
 // The form of the header of a QUIC packet, from the Header Form bit of its
 // first byte (RFC 9000, section 17.2).

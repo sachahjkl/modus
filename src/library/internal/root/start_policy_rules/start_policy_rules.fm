@@ -1,13 +1,13 @@
 // The decisions of the root service on the commands of a start policy: the
 // refusals that the grant Start_Policy gets past the table of the senders.
 // A pure part, which the host tests (src/md/features/start_policy.md).
-module start_policy_rules
+#module start_policy_rules
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/module"
-import "modus:contract/root_ring"
-import "modus:contract/start_list"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+#import "modus:contract/root_ring"
+#import "modus:contract/start_list"
 
 // What the root service waits for of the start policy.
 Stage :: enum u8 {

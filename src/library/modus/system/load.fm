@@ -1,16 +1,16 @@
-module system
+#module system
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import info "modus:contract/boot_info"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/fixed_addresses"
-import op "modus:contract/operation"
-import module "modus:contract/module"
-import "modus:contract/ring"
-import "modus:contract/system_description"
-import "modus:contract/value_kinds"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/fixed_addresses"
+op :: #import "modus:contract/operation"
+module :: #import "modus:contract/module"
+#import "modus:contract/ring"
+#import "modus:contract/system_description"
+#import "modus:contract/value_kinds"
 
 // The loader (docs/ARCHITECTURE.md, U3): it builds a process from a module
 // and its imports. It runs in user space. The kernel only creates the empty

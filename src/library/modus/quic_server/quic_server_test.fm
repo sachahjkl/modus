@@ -1,18 +1,18 @@
 #+build !freestanding
 #+build !modus
-module quic_server
+#module quic_server
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/datagram"
-import "modus:contract/ring"
-import "modus:network"
-import "modus:quic"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/datagram"
+#import "modus:contract/ring"
+#import "modus:network"
+#import "modus:quic"
 
 // Helper: creates a valid in-memory ring (32-record capacity = 2 pages) and
 // full 512 KiB datagram region on the heap/stack for host tests.

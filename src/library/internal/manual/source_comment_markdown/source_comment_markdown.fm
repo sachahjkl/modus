@@ -17,7 +17,7 @@
 // checked against the length of the text, and the work is in proportion to
 // the length of the text: no search runs twice over the same bytes for
 // marks that have no end.
-module source_comment_markdown
+#module source_comment_markdown
 
 // What a block is.
 Block_Kind :: enum u8 {

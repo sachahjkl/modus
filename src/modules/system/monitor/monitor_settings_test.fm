@@ -1,10 +1,10 @@
-module monitor
+#module monitor
 
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/chosen_values"
-import module "modus:contract/module"
-import "modus:contract/plan_values"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/chosen_values"
+module :: #import "modus:contract/module"
+#import "modus:contract/plan_values"
 
 // The sample period at its border: one under the least, one past the
 // most, 0 and the largest word hold as no value at each layer; the least

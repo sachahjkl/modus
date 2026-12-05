@@ -4,12 +4,12 @@
 // Encodes keyframes and inter-frame temporal XOR deltas over 16x16 RGBA tiles
 // with LZ4 compression, achieving high compression ratios on desktop frames
 // while guaranteeing exact pixel-for-pixel lossless reconstruction.
-module video_codec
+#module video_codec
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
-import "modus:contract/lz4"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+#import "modus:contract/lz4"
 
 TILE_DIM :: 16
 TILE_BYTES :: TILE_DIM * TILE_DIM * 4 // 1024 bytes per 16x16 RGBA tile

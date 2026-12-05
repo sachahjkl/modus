@@ -1,4 +1,4 @@
-module vector_font
+#module vector_font
 
 // A glyph of a proportional font (docs/FONTS.md, section 12.4): not in a
 // cell of the grid, but at its origin, at one of the subpixel positions of

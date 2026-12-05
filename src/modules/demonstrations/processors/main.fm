@@ -34,17 +34,17 @@
 //
 // **What it does not prove**: the times depend on the machine and on QEMU;
 // the process prints them as measures and asserts no speed-up.
-module processors
+#module processors
 
-import "modus:contract/call_outcome"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:system"
-import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:system"
+#import "base:intrinsics"
 
 // The tool counts the module, its load, its stacks and 9 threads, its window at the largest scale.
 MODULE_BUDGET :: system.Stated_Budget{threads = 9, window_width = WIDTH, window_height = HEIGHT}

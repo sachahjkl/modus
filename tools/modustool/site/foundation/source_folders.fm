@@ -2,9 +2,9 @@
 // writes where each is (src/md/infrastructure/repository_layout.md). Each
 // other path of a source in the tool is made from these constants, so the
 // move of a folder is a change of one line of this file.
-module foundation
+#module foundation
 
-import rt "../rt"
+rt :: #import "../rt"
 
 SOURCE_FOLDER_KERNEL   :: "src/modulus" // The kernel.
 SOURCE_FOLDER_BOOT     :: "src/boot" // The boot program.

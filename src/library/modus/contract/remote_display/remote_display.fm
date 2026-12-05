@@ -25,13 +25,13 @@
 //
 // All numbers are little-endian. This package allocates no memory and calls
 // no kernel operation.
-module remote_display
+#module remote_display
 
-import "base:intrinsics"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
-import "modus:contract/memory_screen"
-import "modus:contract/pointer_pictures"
+#import "base:intrinsics"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
+#import "modus:contract/memory_screen"
+#import "modus:contract/pointer_pictures"
 
 // The UDP port of the listen grant of the service, on the address of the
 // machine. The listen grant admits the address of the host only, as the one

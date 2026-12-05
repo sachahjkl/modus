@@ -29,13 +29,13 @@
 // datagrams with `udp_header_write` and `udp_data_read`.
 //
 // See [network service](term:network-service) and (docs/NETWORK.md).
-module network
+#module network
 
-import "modus:contract/byte_order"
-import "modus:contract/datagram"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "modus:system"
+#import "modus:contract/byte_order"
+#import "modus:contract/datagram"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:system"
 
 Hardware :: [6]u8 // A hardware address of Ethernet.
 BROADCAST :: Hardware{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF} // The hardware address of each device of the link.

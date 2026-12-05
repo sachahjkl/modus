@@ -1,4 +1,4 @@
-module output
+#module output
 
 // The rule of an asker for one end of a wiring
 // (src/md/features/module_outputs.md, "The wiring and its rights"). The

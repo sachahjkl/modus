@@ -1,4 +1,4 @@
-module boot
+#module boot
 
 // The records of the UEFI specification that the boot program uses. A field
 // that the boot program does not call has the type rawptr.

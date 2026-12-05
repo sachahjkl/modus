@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module usb_hid
+#module usb_hid
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/usb"
+#import "std:testing"
+#import "modus:contract/usb"
 
 @(test)
 hid_descriptor_classification_and_config_tree_matching :: proc(t: ^testing.T) {

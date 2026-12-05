@@ -1,4 +1,4 @@
-module line_editor
+#module line_editor
 
 // Where the caret is, for a completion: what the names must match, and
 // which bytes a chosen name replaces. The language of the line is the one

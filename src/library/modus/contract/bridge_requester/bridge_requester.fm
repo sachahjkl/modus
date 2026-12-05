@@ -11,7 +11,7 @@
 // host tests check the rule with no machine.
 //
 // This package allocates no memory and calls no kernel operation.
-module bridge_requester
+#module bridge_requester
 
 // The words of the configuration of a function that the kernel and the
 // root service read to know the kind of a bridge: the first 256 bytes, the

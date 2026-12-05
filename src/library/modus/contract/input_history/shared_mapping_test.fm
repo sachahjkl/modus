@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module input_history
+#module input_history
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
 
 @(private = "file")
 alloc_zero_bytes :: proc(n: int) -> []u8 {

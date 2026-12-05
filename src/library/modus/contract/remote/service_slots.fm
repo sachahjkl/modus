@@ -1,6 +1,6 @@
-module remote
+#module remote
 
-import "modus:contract/isolated"
+#import "modus:contract/isolated"
 
 // Reclamation of Refused service connection slots in the remote service
 // (src/md/api/call_ring_ready.md): a slot stays Refused only while its

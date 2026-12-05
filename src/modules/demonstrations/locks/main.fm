@@ -43,19 +43,19 @@
 // **What it does not prove.** A count of waits says how often a lock was
 // contended, not how long: the times are printed as measures, and depend
 // on the host of the run.
-module locks
+#module locks
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
-import "modus:lockers"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:random"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
+#import "modus:lockers"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:random"
+#import "modus:system"
 
 BOARD_PAGES :: 1
 LOCKER_BUDGET_PAGES :: 1024

@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module blake3
+#module blake3
 
-import _rt "base:runtime"
-import "formula:encoding"
-import "formula:testing"
+_rt :: #import "base:runtime"
+encoding :: #import "std:encoding/base"
+#import "std:testing"
 
 // The official test vectors of BLAKE3 (test_vectors/test_vectors.json in
 // github.com/BLAKE3-team/BLAKE3): the input size, and the first 32 bytes of

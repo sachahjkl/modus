@@ -1,7 +1,7 @@
-module edit
+#module edit
 
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
 
 // The context gives no private store: the text is not kept.
 @(log_fact = "edit: no store: the text is not kept")

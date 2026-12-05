@@ -1,10 +1,10 @@
-module root
+#module root
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:contract/fresh_bytes"
-import "modus:random"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:contract/fresh_bytes"
+#import "modus:random"
+#import "modus:system"
 
 // The fresh bytes (src/md/features/fresh_bytes.md): this service creates
 // one memory object with one page for each place of `started`, and maps

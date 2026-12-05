@@ -1,15 +1,15 @@
 #+build !freestanding
 #+build !modus
-module display
+#module display
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:contract/ring"
-import "modus:contract/scale_factor"
-import "modus:contract/settings"
+#import "std:testing"
+#import "modus:contract/ring"
+#import "modus:contract/scale_factor"
+#import "modus:contract/settings"
 
 // A due decline and a due release behind a full command ring: nothing goes
 // while the ring is full and nothing is lost; with room for one record the

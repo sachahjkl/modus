@@ -1,10 +1,10 @@
 // Altered source: Odin dev-2026-11a, core/crypto/aes/aes_ctr.odin; only its package name and its imports changed (src/library/modus/cryptography/origin.manifest, docs/CRYPTOGRAPHY.md).
-module modus_aes
+#module modus_aes
 
-import bytes "modus:cryptography/compatibility_bytes"
-import "modus:cryptography/_aes/ct64"
-import endian "modus:cryptography/compatibility_endian"
-import bits "modus:cryptography/compatibility_bits"
+bytes :: #import "modus:cryptography/compatibility_bytes"
+#import "modus:cryptography/_aes/ct64"
+endian :: #import "modus:cryptography/compatibility_endian"
+bits :: #import "modus:cryptography/compatibility_bits"
 
 // CTR_IV_SIZE is the size of the CTR mode IV in bytes.
 CTR_IV_SIZE :: 16

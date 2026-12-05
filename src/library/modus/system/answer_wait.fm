@@ -1,6 +1,6 @@
-module system
+#module system
 
-import op "modus:contract/operation"
+op :: #import "modus:contract/operation"
 
 // The wait for an answer from another part of the machine: a device that
 // answers a request of its device service, or a device service that answers

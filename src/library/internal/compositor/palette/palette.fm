@@ -19,13 +19,13 @@
 // address of the newest one (`panel_adopt`), so its loop never ranks. A
 // list holds the texts of its own entries, and its ranking points at them:
 // a list is never copied.
-module palette
+#module palette
 
-import process_page "modus:contract/disk_process_page"
-import "modus:contract/palette_table"
-import "modus:display"
-import "modus:interface"
-import "modus:line_editor"
+process_page :: #import "modus:contract/disk_process_page"
+#import "modus:contract/palette_table"
+#import "modus:display"
+#import "modus:interface"
+#import "modus:line_editor"
 
 // The state of the panel. One value says all of it: no state is a pair of
 // flags.

@@ -1,9 +1,9 @@
-module errors_process
+#module errors_process
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The log facts of the demonstration errors (src/md/features/log_facts.md,
 // "The facts of the demonstrations"): its measures, its counts and the

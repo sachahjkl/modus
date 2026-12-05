@@ -1,4 +1,4 @@
-module vector_font
+#module vector_font
 
 // The walk of the scripts and the features of GSUB and GPOS, kept for a
 // font (src/md/features/written_shaping.md, "The engine of the lookups"):

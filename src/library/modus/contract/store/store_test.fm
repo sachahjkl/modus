@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module store
+#module store
 
-import "formula:testing"
-import "modus:contract/format_header"
+#import "std:testing"
+#import "modus:contract/format_header"
 
 // A word of the kind of an entry that names no kind is refused: one past
 // the last kind, a word past 255 and the largest word. The record keeps its

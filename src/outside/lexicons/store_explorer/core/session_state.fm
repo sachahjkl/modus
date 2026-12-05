@@ -1,6 +1,6 @@
 // Explicit UI/worker session state machine and docs/WRITING.md-compliant
 // sentences for store_explorer (src/md/features/store_explorer.md).
-module store_explorer_core
+#module store_explorer_core
 
 Sidebar_Mode :: enum u8 {
 	Browse   = 0,

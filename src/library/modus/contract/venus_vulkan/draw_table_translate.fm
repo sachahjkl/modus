@@ -1,9 +1,9 @@
-module venus_vulkan
+#module venus_vulkan
 
-import "modus:contract/byte_order"
-import "modus:contract/draw_record"
-import "modus:contract/virtio_gpu"
-import "modus:contract/webgpu_subset"
+#import "modus:contract/byte_order"
+#import "modus:contract/draw_record"
+#import "modus:contract/virtio_gpu"
+#import "modus:contract/webgpu_subset"
 
 // The GPU back end of the draw table: a draw table becomes a stream of the
 // WebGPU subset (webgpu_subset.draw_table_translate_to_webgpu), and that

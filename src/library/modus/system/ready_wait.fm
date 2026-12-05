@@ -1,4 +1,4 @@
-module system
+#module system
 
 // The wait for the ready completion of a call ring
 // (src/md/api/call_ring_ready.md): the first completion, which the call
@@ -12,10 +12,10 @@ module system
 // loaded host that takes many times longer, and a bound tuned to a fast
 // host would end a connection that is correct.
 
-import "base:intrinsics"
-import "modus:contract/isolated"
-import op "modus:contract/operation"
-import "modus:contract/ring"
+#import "base:intrinsics"
+#import "modus:contract/isolated"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
 
 // connection_ready_step reads the ring once, after the caller read the
 // state of the serving process. A completion in the ring decides first: a

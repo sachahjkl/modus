@@ -10,10 +10,10 @@
 // src/library/modus/mark with a generator of a fixed seed and writes the steps into
 // the table of the script, and the self test of the script (?selftest=1)
 // runs its own rule with the same generator and compares each step.
-module site
+#module site
 
-import "modus:mark"
-import "rt"
+#import "modus:mark"
+#import "rt"
 
 // The list that keeps the script in agreement with the rule: the first
 // steps of a play that starts with an empty memory, with this seed. Two

@@ -28,20 +28,20 @@
 //
 // See [start list](term:start-list), [start row](term:start-row) and
 // [machine parts page](term:machine-parts-page).
-module start_list
+#module start_list
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/call_outcome"
-import "modus:contract/fixed_addresses"
-import "modus:contract/format_header"
-import module "modus:contract/module"
-import "modus:contract/memory_screen"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/ring"
-import "modus:contract/wide_grants"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/call_outcome"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/format_header"
+module :: #import "modus:contract/module"
+#import "modus:contract/memory_screen"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/ring"
+#import "modus:contract/wide_grants"
 
 // The names of the two lists in the resource table of the boot image.
 START_LIST_RESOURCE :: "start_list"

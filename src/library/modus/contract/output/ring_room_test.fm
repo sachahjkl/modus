@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module output
+#module output
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/errors"
+#import "std:testing"
+#import "modus:contract/errors"
 
 // The counts that a hostile reader writes: a read one past the write, at
 // the first counts and at the last ones, and a read that leaves one

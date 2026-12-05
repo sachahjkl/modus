@@ -2,10 +2,10 @@
 //   formula --collection modus=build/formula/modus/library/modus \
 //           --collection modulus=build/formula/modus/modulus \
 //           run src/modulus/weighted_average run_weighted_average_tests
-module weighted_average
+#module weighted_average
 
-import "formula:testing"
-import op "modus:contract/operation"
+#import "std:testing"
+op :: #import "modus:contract/operation"
 
 @(private = "file")
 test_weights_buf: [THREADS_MOST]u32

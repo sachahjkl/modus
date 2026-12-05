@@ -4,16 +4,16 @@
 //
 // This is a contract package: it imports base and contract packages only,
 // calls no kernel operation, and allocates no memory.
-module plans_recipes
+#module plans_recipes
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
-import "modus:contract/object_cache"
-import "modus:contract/plans_recipes_status"
-import "modus:contract/tree_hash"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
+#import "modus:contract/object_cache"
+#import "modus:contract/plans_recipes_status"
+#import "modus:contract/tree_hash"
 
 // Domain separation context string passed to blake3.derive_key so recipe
 // hashes are cryptographically separated from objects, trees, and plans.

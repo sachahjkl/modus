@@ -1,11 +1,11 @@
 // The intent folder (src/md/README.md; https://srcmd.org).
-module checks
+#module checks
 
-import "formula:collections"
-import "formula:sort"
-import rt "../rt"
-import foundation "../foundation"
-import build "../build"
+#import "std:collections"
+#import "std:sort"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
+build :: #import "../build"
 
 // The folder of the intent files, from the root of the repository.
 INTENT_FOLDER :: "src/md"

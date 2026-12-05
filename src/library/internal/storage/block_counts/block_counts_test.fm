@@ -1,9 +1,9 @@
 #+build !freestanding
-module block_counts
+#module block_counts
 
-import _rt "base:runtime"
-import "formula:testing"
-import format "modus:contract/store"
+_rt :: #import "base:runtime"
+#import "std:testing"
+format :: #import "modus:contract/store"
 
 @(private = "file")
 BLOCK_TABLE_CAPACITY :: 256

@@ -11,11 +11,11 @@
 // **Start**: only `frames` starts it, from the boot image. Its row of
 // `start_grant_sets` has no grant. It has no window and writes nothing on the
 // log.
-module twin
+#module twin
 
-import "base:intrinsics"
-import "modus:system"
-import "modus:twins"
+#import "base:intrinsics"
+#import "modus:system"
+#import "modus:twins"
 
 // The entry of twin: it does what its mode says, then sleeps until
 // `frames` stops it.

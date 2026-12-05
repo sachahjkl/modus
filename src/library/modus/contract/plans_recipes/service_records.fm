@@ -7,17 +7,17 @@
 // a recipe and a pin cross the call as tables of fixed rows: a hash is a
 // field of 32 bytes, a name is a Text (its bytes, then zeros), and each
 // closed set travels as a word that the border turns into its enum.
-module plans_recipes
+#module plans_recipes
 
-import "modus:contract/blake3"
-import "modus:contract/chosen_values"
-import "modus:contract/declaration_eval"
-import "modus:contract/lexicon_metadata"
-import "modus:contract/lexicon_pins"
-import "modus:contract/object_cache"
-import "modus:contract/plans_recipes_status"
-import "modus:contract/tree_hash"
-import "modus:contract/value_kinds"
+#import "modus:contract/blake3"
+#import "modus:contract/chosen_values"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/lexicon_metadata"
+#import "modus:contract/lexicon_pins"
+#import "modus:contract/object_cache"
+#import "modus:contract/plans_recipes_status"
+#import "modus:contract/tree_hash"
+#import "modus:contract/value_kinds"
 
 // The context string of the hash of the builder that the recipes service
 // runs itself: the tree of the inputs of a recipe, by their names.

@@ -33,15 +33,15 @@
 //   completion queue.
 //
 // See [output ring](term:output-ring) and [compartment word](term:compartment-word).
-module output
+#module output
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/text_encoding"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/text_encoding"
 
 // The bytes of the compartment word, at the start of each compartment.
 COMPARTMENT_WORD_SIZE :: 8

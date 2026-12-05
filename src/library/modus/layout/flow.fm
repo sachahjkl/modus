@@ -1,7 +1,7 @@
 // Flow wrapping: places variable-size items across as many horizontal lines as
 // needed inside a bounding rectangle with integer gaps and per-line alignment
 // (src/md/features/box_layout.md). Zero floats, zero heap allocation.
-module layout
+#module layout
 
 // One item given to flow_wrap: its measured logical width and height.
 Flow_Item :: struct {

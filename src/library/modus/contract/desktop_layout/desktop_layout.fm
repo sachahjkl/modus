@@ -4,10 +4,10 @@
 //
 // Zero dynamic allocations, zero kernel operations, strict closed-enum borders,
 // and zero state mutation on any refusal.
-module desktop_layout
+#module desktop_layout
 
-import "modus:contract/enum_word"
-import "modus:contract/notifications"
+#import "modus:contract/enum_word"
+#import "modus:contract/notifications"
 
 // Geometry rectangle in logical desktop pixels.
 Rect :: struct {

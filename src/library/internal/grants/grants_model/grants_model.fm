@@ -2,13 +2,13 @@
 // confirmation state for the desktop Grants window
 // (src/md/features/grants_window.md). Freestanding, zero allocations, and
 // tested on the host.
-module grants_model
+#module grants_model
 
-import rd "modus:contract/root_delegation"
-import "modus:contract/root_ring"
-import "modus:contract/wide_grants"
-import "modus:disk_process"
-import "modus:system"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/root_ring"
+#import "modus:contract/wide_grants"
+#import "modus:disk_process"
+#import "modus:system"
 
 // Inline capacity: typical desktop sessions hold under 24 processes with
 // revocable grants. Overflow past this count increments processes_truncated
@@ -38,7 +38,7 @@ ALL_DISK_GRANTS_MASK :: u64(1 << len(disk_process.Disk_Grant)) - 1
 
 // One running process of the current principal that holds or lost grants.
 Process_Row :: struct {
-	name:        [len(system.Name) - 1]u8,
+	name:        [size_of(system.Name) - 1]u8,
 	name_length: int,
 	granted:     system.Root_Grants,
 	revoked:     system.Root_Grants,

@@ -7,11 +7,11 @@
 // **Start**: `start("memory_read_border")` in the console. **What a reader
 // sees**: no window; one line "memory_read_border: ..." with the time of
 // the read of 1 MiB, or a line "memory_read_border: WRONG: ...".
-module memory_read_border
+#module memory_read_border
 
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import "modus:system"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 OBJECT_PAGES :: 4
 OBJECT_BYTES :: OBJECT_PAGES * system.PAGE_SIZE

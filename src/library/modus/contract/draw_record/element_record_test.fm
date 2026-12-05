@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module draw_record
+#module draw_record
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 element_push_record :: proc(element: u32, role: Element_Role = .Button, left := 0, top := 0, right := 80, bottom := 24) -> Draw_Record {

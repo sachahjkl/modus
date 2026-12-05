@@ -1,8 +1,8 @@
-module storage_service
+#module storage_service
 
-import keys "internal:storage/principal_keys"
-import "modus:contract/isolated"
-import "modus:system"
+keys :: #import "internal:storage/principal_keys"
+#import "modus:contract/isolated"
+#import "modus:system"
 
 // The keys of each named principal whose session runs, in the memory of
 // this service only (internal:storage/principal_keys).

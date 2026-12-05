@@ -28,14 +28,14 @@
 // principal, "lexicon_<principal>_<hash of the name>": the name, the
 // evaluation of its lexicon.lex and the text of its pins.lex, in one write,
 // so a pin and the lexicon that it belongs to never disagree.
-module plans_recipes
+#module plans_recipes
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/isolated"
-import "modus:contract/object_cache"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/isolated"
+#import "modus:contract/object_cache"
 
 // The outcome of one access of the private store.
 Private_Store_Status :: enum u8 {

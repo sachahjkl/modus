@@ -1,10 +1,10 @@
 // Pure-Formula unit test suite for `debug_exception`, runnable via:
 //   formula --collection modus=build/formula/modus/library/modus \
 //           run src/modulus/debug_exception run_debug_exception_tests
-module debug_exception
+#module debug_exception
 
-import "formula:testing"
-import op "modus:contract/operation"
+#import "std:testing"
+op :: #import "modus:contract/operation"
 
 @(private = "file")
 INT1 :: Process_Byte{value = INT1_OPCODE, readable = true}

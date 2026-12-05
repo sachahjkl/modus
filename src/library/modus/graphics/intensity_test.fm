@@ -1,8 +1,8 @@
 #+build !freestanding
 #+build !modus
-module graphics
+#module graphics
 
-import "formula:testing"
+#import "std:testing"
 
 // Each threshold at its edges: one under it, at it, one past it; then 0,
 // 100 %, one past 100 % and the largest share. A share at a threshold is in

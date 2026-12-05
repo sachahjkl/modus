@@ -1,11 +1,11 @@
 #+build !freestanding
-module sound_device
+#module sound_device
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import op "modus:contract/operation"
-import "modus:contract/timed_stream"
+#import "std:testing"
+op :: #import "modus:contract/operation"
+#import "modus:contract/timed_stream"
 
 // An answer of PCM_INFO for `count` streams: each an output stream of the
 // one format, unless the caller changes it.

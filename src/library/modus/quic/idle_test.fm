@@ -3,12 +3,12 @@
 // The idle timeout when the peer goes silent: the bound holds whatever the
 // probes of this side. Each test cuts the channel of the endpoints in both
 // ways, and drives the fake clock of the endpoints.
-module quic
+#module quic
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/errors"
-import "modus:random"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/errors"
+#import "modus:random"
 
 // idle_bound gives the latest end of a connection that receives nothing:
 // its last activity plus the larger of its idle timeout and three probe

@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module lex_tools
+#module lex_tools
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "lex:lex_parser"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "lex:lex_parser"
 
 @(private = "file")
 lt_join_lines :: proc(arena: ^memory.Arena, lines: []string) -> string {

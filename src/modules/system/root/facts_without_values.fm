@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The log facts of the root service whose line holds no value
 // (src/md/features/log_facts.md): a fact type with no field, whose

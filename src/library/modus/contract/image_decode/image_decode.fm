@@ -6,10 +6,10 @@
 // an output RGBA pixel buffer (4 bytes per pixel: R, G, B, A). Every
 // refusal validates headers, checksums, and entropy streams before touching
 // output_rgba so a rejected image leaves output_rgba completely unchanged.
-module image_decode
+#module image_decode
 
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
 
 RGBA_BYTES_PER_PIXEL :: 4
 

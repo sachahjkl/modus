@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module module
+#module module
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The borders of parameter directions and load error words refuse unknown
 // values at the edges (one past the last member, 255/max) and round-trip

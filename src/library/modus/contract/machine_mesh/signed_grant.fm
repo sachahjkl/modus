@@ -7,12 +7,12 @@
 // the machine that issued it, its lifetime is either bounded to at most one
 // day (MAX_SHORT_GRANT_LIFE_MS) or bound to a signed, monotonic revocation
 // list checked by the serving machine.
-module machine_mesh
+#module machine_mesh
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
 
 // Maximum lifetime in milliseconds of a short-lived grant that does not
 // require an accompanying revocation list check (24 hours).

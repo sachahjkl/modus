@@ -1,21 +1,21 @@
-module kernel
+#module kernel
 
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modulus:budget_tree"
-import "modulus:memory_pressure"
-import "modulus:reclaim_queue"
-import "modulus:extended_switch"
-import "modulus:frame_runs"
-import "modulus:memory_wx"
-import "modulus:page_attributes"
-import "modulus:processor_counters"
-import "modulus:mapping_order"
-import "modulus:slot_set"
-import "modulus:table_sizes"
-import "modulus:word_table"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modulus:budget_tree"
+#import "modulus:memory_pressure"
+#import "modulus:reclaim_queue"
+#import "modulus:extended_switch"
+#import "modulus:frame_runs"
+#import "modulus:memory_wx"
+#import "modulus:page_attributes"
+#import "modulus:processor_counters"
+#import "modulus:mapping_order"
+#import "modulus:slot_set"
+#import "modulus:table_sizes"
+#import "modulus:word_table"
 
 // The objects, the handle tables, the processes and their threads
 // (docs/ARCHITECTURE.md, "Handle table"). The scheduler is in schedule.odin
@@ -1195,7 +1195,7 @@ device_cache_type_release :: proc "contextless" (region_index: u32, type: page_a
 	counts := &regions[region_index].cache_mappings
 	if counts[type] == 0 {
 		// A release with no claim: a count of another mapping would go.
-		when TEST_BUILD_CHECKS_LOCK_ORDER {
+		#if TEST_BUILD_CHECKS_LOCK_ORDER {
 			log("kernel: a cache type count of a memory object of a device would go below 0")
 			machine_stop(.Invariant_Broken)
 		}
@@ -1220,7 +1220,7 @@ region_wx_release :: proc "contextless" (region_index: u32, access: memory_wx.Ac
 	lock_take(&frame_lock, .Frame)
 	defer lock_free(&frame_lock, .Frame)
 	if !memory_wx.release(&regions[region_index].wx, access) {
-		when TEST_BUILD_CHECKS_LOCK_ORDER {
+		#if TEST_BUILD_CHECKS_LOCK_ORDER {
 			log("kernel: a W^X mapping count of a memory object would go below 0")
 			machine_stop(.Invariant_Broken)
 		}
@@ -1292,7 +1292,7 @@ region_release :: proc "contextless" (index: u32) {
 	// The test build checks the committed pages before the frame lock: the
 	// walk of each slot of a large object does not hold the lock that each
 	// processor needs to take a frame.
-	when TEST_BUILD_CHECKS_FRAME_SUMS {
+	#if TEST_BUILD_CHECKS_FRAME_SUMS {
 		if region.uncommitted {
 			committed_slots: u64
 			for page in 0 ..< region.page_count {
@@ -1849,7 +1849,7 @@ unmap :: proc "contextless" (process: ^Process, mapping: ^Mapping) {
 			page_table_count_broken("a held entry has no table")
 		}
 		read_entries := walked_present_pages != mapping.present_page_count
-		when TEST_BUILD_CHECKS_LOCK_ORDER {
+		#if TEST_BUILD_CHECKS_LOCK_ORDER {
 			read_entries = true
 		}
 		entries := ([^]u64)(entry)
@@ -1873,7 +1873,7 @@ unmap :: proc "contextless" (process: ^Process, mapping: ^Mapping) {
 	page_tables_free(process.table, &process.budget, &freed)
 	// The test build checks the count of the present pages against the
 	// walk that this loop made anyway: one comparison, no other walk.
-	when TEST_BUILD_CHECKS_LOCK_ORDER {
+	#if TEST_BUILD_CHECKS_LOCK_ORDER {
 		if walked_present_pages != mapping.present_page_count {
 			present_count_broken(mapping, walked_present_pages)
 		}
@@ -2530,7 +2530,7 @@ process_cleanup :: proc "contextless" (index: u32) {
 	// The control block and the extended state of a guest: no run holds
 	// the process now.
 	guest_end(index)
-	when TEST_BUILD_CHECKS_LOCK_ORDER {
+	#if TEST_BUILD_CHECKS_LOCK_ORDER {
 		if process.demotion_table_count != 0 {
 			page_table_count_broken("parked demotion tables outlived the mappings of their process")
 		}
@@ -2693,7 +2693,7 @@ kernel_interrupt :: proc "c" (frame: ^Frame) {
 			thread.frame.error = debug_status_take()
 		}
 	}
-	when KERNEL_EDGE_COUNTERS {
+	#if KERNEL_EDGE_COUNTERS {
 		// The counted kernel counts the code that a counted process asked
 		// for: its commands and its exceptions, and not a tick, a device
 		// or the scheduler (edge_counters.odin).
@@ -2812,7 +2812,7 @@ kernel_interrupt :: proc "c" (frame: ^Frame) {
 			process_fault(thread.process, frame, fault_address)
 		}
 	}
-	when KERNEL_EDGE_COUNTERS {
+	#if KERNEL_EDGE_COUNTERS {
 		// Before the return, the wait and the scheduler, which run the
 		// code of other threads.
 		edge_counting_set(false)

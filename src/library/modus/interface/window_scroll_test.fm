@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/draw_record"
-import "modus:contract/ring"
-import "modus:contract/scale_factor"
-import "modus:display"
-import "modus:graphics"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:contract/ring"
+#import "modus:contract/scale_factor"
+#import "modus:display"
+#import "modus:graphics"
 
 // The view of a layout: a layout that fits on both axes scrolls on none;
 // one unit past the view on one axis scrolls on it, and its bar can make

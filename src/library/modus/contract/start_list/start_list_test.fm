@@ -1,19 +1,19 @@
 #+build !freestanding
 #+build !modus
-module start_list
+#module start_list
 
-import "base:intrinsics"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/format_header"
-import "modus:contract/memory_screen"
-import "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/ring"
-import "modus:contract/wide_grants"
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/format_header"
+#import "modus:contract/memory_screen"
+#import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/ring"
+#import "modus:contract/wide_grants"
 
 @(private = "file")
 test_arena_backing: [512 * 1024]u8

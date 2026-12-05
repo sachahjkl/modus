@@ -14,19 +14,19 @@
 //
 // Each act but "make" and "copy" fails, so the build is refused and nothing
 // is kept. The log lines of the module say what the sandbox refused.
-module builder_probe
+#module builder_probe
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/declaration_eval"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import op "modus:contract/operation"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
-import "modus:storage"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+op :: #import "modus:contract/operation"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
+#import "modus:storage"
+#import "modus:system"
 
 // What the recipe asks of the builder.
 Probe_Act :: enum u8 {

@@ -24,12 +24,12 @@
 // which it keeps there. It opens no window. The copy that the test builds
 // with FAULTS_AFTER_THE_START writes one line more, then stops on a page
 // fault: `stop_report("outsider_fault")` names its frames.
-module visitor
+#module visitor
 
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modus:storage"
-import "modus:system"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modus:storage"
+#import "modus:system"
 
 // The object of the store that holds the count of the starts.
 VISITS_OBJECT :: "visits"
@@ -58,7 +58,7 @@ FAULTS_AFTER_THE_START :: #config(FAULTS_AFTER_THE_START, false)
 @(export, link_name = "entry")
 entry :: proc "c" (ctx: ^system.Context) -> ! {
 	system.log_fact(.Info, Running{})
-	when BUILT_OUTSIDE {
+	#if BUILT_OUTSIDE {
 		system.log(.Info, "visitor: built outside the sources of the system")
 	}
 	client, has_store := storage.open(ctx)
@@ -87,7 +87,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 	if has_store {
 		visits_count(&client)
 	}
-	when FAULTS_AFTER_THE_START {
+	#if FAULTS_AFTER_THE_START {
 		fault_one(ctx)
 	}
 	sleep_for_ever()

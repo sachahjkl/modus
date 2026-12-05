@@ -5,10 +5,10 @@
 //
 // All numbers on the wire are little-endian. This package allocates no
 // memory and calls no kernel operation.
-module virtio_input
+#module virtio_input
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // The virtqueue indices of a virtio input device.
 EVENT_QUEUE_INDEX :: 0

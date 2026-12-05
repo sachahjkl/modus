@@ -6,12 +6,12 @@
 // one semantic model with zero duplicate types. Protected fields never leak
 // value text onto the wire. All procedures are contextless and leave caller
 // outputs untouched on refusal.
-module accessibility
+#module accessibility
 
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
-import "modus:contract/text_encoding"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
 
 // Format property: the little-endian wire header (the row
 // Remote_Semantic_Tree of format_header, the node count as a u16, two zero

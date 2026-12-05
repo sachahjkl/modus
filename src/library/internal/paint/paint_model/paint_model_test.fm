@@ -1,16 +1,16 @@
 #+build !freestanding
-module paint_model
+#module paint_model
 
-import "base:intrinsics"
-import _rt "base:runtime"
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/format_header"
-import "modus:contract/store"
-import "modus:graphics"
+#import "base:intrinsics"
+_rt :: #import "base:runtime"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/format_header"
+#import "modus:contract/store"
+#import "modus:graphics"
 
 @(private = "file")
 colors_equal :: proc(first, second: []graphics.Color) -> bool {

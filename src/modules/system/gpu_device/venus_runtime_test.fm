@@ -3,13 +3,13 @@
 //           --collection driver=build/formula/modus/library/driver \
 //           --collection internal=build/formula/modus/library/internal \
 //           --define TARGET_OS=Freestanding run src/modules/system/gpu_device run_venus_runtime_tests
-module gpu_device_service
+#module gpu_device_service
 
-import "modus:contract/byte_order"
-import op "modus:contract/operation"
-import "driver:pci"
-import "modus:contract/venus_vulkan"
-import "driver:virtio"
+#import "modus:contract/byte_order"
+op :: #import "modus:contract/operation"
+#import "driver:pci"
+#import "modus:contract/venus_vulkan"
+#import "driver:virtio"
 
 @(private = "file")
 venus_test_blob: [VENUS_COMBINED_BLOB_BYTES]u8

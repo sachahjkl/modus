@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module input_history
+#module input_history
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
 
 // The page of the variables in these tests, and the address of one of them.
 @(private = "file")

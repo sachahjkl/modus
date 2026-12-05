@@ -1,6 +1,6 @@
-module bar
+#module bar
 
-import "modus:graphics"
+#import "modus:graphics"
 
 // The places of the windows on the screen. The compositor moves the windows;
 // these procedures hold no state, so a host test checks each edge.

@@ -1,11 +1,11 @@
-module console
+#module console
 
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/blake3"
-import "lex:lex_evaluator"
-import "modus:line_editor"
-import "modus:system"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "lex:lex_evaluator"
+#import "modus:line_editor"
+#import "modus:system"
 
 @(private = "file")
 lexicon_test_ws: lex_evaluator.Declaration_Workspace

@@ -4,9 +4,9 @@
 // opens it, and a filter on the words of the name, the group and the
 // subjects (src/md/features/manual_module_list.md). The list is made when the
 // filter or the open groups change, never in a frame.
-module module_list
+#module module_list
 
-import module "modus:contract/module"
+module :: #import "modus:contract/module"
 
 // The groups of the list, in its order.
 List_Group :: enum u8 {

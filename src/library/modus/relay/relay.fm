@@ -5,7 +5,7 @@
 // time, and puts it in the ring after it. The `rings` process starts the
 // nodes and shows them. It reads the same memory as the nodes: it shows the
 // real content of each ring.
-module relay
+#module relay
 
 NODE_COUNT :: 6 // The nodes of the demonstration.
 

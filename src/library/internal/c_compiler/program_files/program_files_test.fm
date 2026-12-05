@@ -1,11 +1,11 @@
 #+build !freestanding
-module program_files
+#module program_files
 
-import _ft "formula:testing"
-import "formula:linux"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
+_ft :: #import "std:testing"
+#import "std:sys/linux"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
 
 @(private = "file")
 list_of :: proc(arena: ^memory.Arena, files: []File) -> []u8 {

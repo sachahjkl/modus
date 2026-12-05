@@ -4,7 +4,7 @@
 //
 // This is a contract package: it imports base and contract packages only,
 // allocates no memory, and calls no kernel operation.
-module root_delegation
+#module root_delegation
 
 // Maximum length in bytes of a disk process nickname, matching the root ring
 // transport bound.

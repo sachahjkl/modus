@@ -8,11 +8,11 @@
 // every requested field stays inside both the enrolled mask and the signed
 // envelope mask, and the Ed25519 signature verifies over the canonical
 // domain-separated signing bytes.
-module attestation
+#module attestation
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // Format property: domain separation prefix prepended to signed plan bytes.
 SIGNED_PLAN_DOMAIN :: "modus signed plan v1"

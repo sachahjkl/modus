@@ -1,7 +1,7 @@
-module guest_os
+#module guest_os
 
-import "modus:contract/byte_order"
-import op "modus:contract/operation"
+#import "modus:contract/byte_order"
+op :: #import "modus:contract/operation"
 
 // The memory of a guest as the process that runs it sees it: the bytes of
 // the guest physical addresses 0 to len(bytes) - 1, mapped in the process.

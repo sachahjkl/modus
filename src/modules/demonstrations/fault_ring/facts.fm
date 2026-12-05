@@ -1,8 +1,8 @@
-module fault_ring
+#module fault_ring
 
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The log facts of the demonstration fault_ring
 // (src/md/features/log_facts.md, "The facts of the demonstrations"): its

@@ -1,11 +1,11 @@
-module compositor
+#module compositor
 
-import "base:intrinsics"
-import clipboard_rules "internal:compositor/clipboard"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:system"
+#import "base:intrinsics"
+clipboard_rules :: #import "internal:compositor/clipboard"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:system"
 
 // The clipboard (src/md/features/clipboard.md): one slot of the
 // compositor, which a process reaches only at a key of the principal.

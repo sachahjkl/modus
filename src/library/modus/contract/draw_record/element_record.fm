@@ -3,10 +3,10 @@
 // live modes, tristate toggles and expanded states, the fields of an
 // Element_Push record, the 16-byte detail record, and the unified order
 // border of clips and elements.
-module draw_record
+#module draw_record
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
 
 // The most nested element pushes open at one time: a bound of cost for the
 // reader stack, as CLIP_DEPTH_LIMIT is for clips.

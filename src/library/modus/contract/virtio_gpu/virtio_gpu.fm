@@ -7,10 +7,10 @@
 //
 // All wire integers are little-endian. This package allocates no memory and
 // calls no kernel operation.
-module virtio_gpu
+#module virtio_gpu
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // PCI identity of a modern VirtIO-GPU device (0x1040 + device type 16).
 PCI_VENDOR_ID :: 0x1AF4

@@ -22,11 +22,11 @@
 // - `Sink`, `Part`: where a drawer writes.
 // - `draw_integer`, `draw_text`, `draw_record`, `draw_table`, `draw_handle`,
 //   `draw_bytes`, `draw_failure`: the drawers.
-module console_results
+#module console_results
 
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
-import "modus:sentence"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
+#import "modus:sentence"
 
 // A field of a record that the console describes: a column of a table that
 // a command makes, or a field that `join` or `columns` takes from a table.

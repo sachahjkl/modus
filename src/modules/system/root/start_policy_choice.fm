@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The choice of a start policy from the disk by principal 0
 // (src/md/features/start_policy.md, "A start policy from the disk").
@@ -14,18 +14,18 @@ module root
 // measures it into PCR 12, and starts it with the grant Start_Policy only.
 // Each refusal on that way starts the rescue start policy, with its line.
 
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/call_outcome"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:contract/start_list"
-import "internal:root/start_policy_rules"
-import "modus:disk_process"
-import "driver:principals"
-import "modus:random"
-import "modus:system"
-import "modus:contract/value_kinds"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/call_outcome"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:contract/start_list"
+#import "internal:root/start_policy_rules"
+#import "modus:disk_process"
+#import "driver:principals"
+#import "modus:random"
+#import "modus:system"
+#import "modus:contract/value_kinds"
 
 // What the read of the choice waits for, before any start policy runs.
 Start_Policy_Choice_Stage :: enum u8 {

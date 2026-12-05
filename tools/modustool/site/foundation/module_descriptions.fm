@@ -3,10 +3,10 @@
 // sources, the folders of the module files of a build, and the names of
 // the modules that the tool itself uses. The descriptions are the files
 // module.lex (module_description_reader.fm).
-module foundation
+#module foundation
 
-import mod "modus:contract/module"
-import rt "../rt"
+mod :: #import "modus:contract/module"
+rt :: #import "../rt"
 
 // Module_Target selects the compiler target and runtime environment of a module.
 Module_Target :: enum u8 {

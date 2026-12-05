@@ -8,13 +8,13 @@
 //
 // Every refusal happens before domain state mutation. Allocates no memory and
 // calls no kernel operation.
-module principals_core
+#module principals_core
 
-import "modus:contract/blake3"
-import "modus:contract/remote"
-import "modus:contract/role_contract"
-import rd "modus:contract/root_delegation"
-import "driver:principals"
+#import "modus:contract/blake3"
+#import "modus:contract/remote"
+#import "modus:contract/role_contract"
+rd :: #import "modus:contract/root_delegation"
+#import "driver:principals"
 
 // Fixed capacities of the principals service state.
 // The capacity of the machine: one number for the root service and this

@@ -8,12 +8,12 @@
 //
 // This is a contract package: it imports base and contract packages only,
 // calls no kernel operation, and allocates no memory.
-module attestation
+#module attestation
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/role_contract"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/role_contract"
 
 // Format property: domain separation context string for BLAKE3 derive_key.
 ROLE_MEASUREMENT_DOMAIN :: "modus role holders v1"

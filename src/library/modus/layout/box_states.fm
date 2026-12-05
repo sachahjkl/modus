@@ -1,8 +1,8 @@
 // The state of a box across frames, by its identity, and the box input of
 // one frame (src/md/features/box_layout.md, "The chosen form").
-module layout
+#module layout
 
-import "modus:hash_table"
+#import "modus:hash_table"
 
 // The groups of 16 slots of the state table: 1024 slots, of which the table
 // fills 7 of each 8.

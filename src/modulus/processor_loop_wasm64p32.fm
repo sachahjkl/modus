@@ -1,4 +1,4 @@
-module kernel
+#module kernel
 
 // The processor loop of a browser machine (src/md/features/browser_machine.md,
 // "The processor loop"), and the names that processor.asm defines on x86-64
@@ -11,16 +11,16 @@ module kernel
 // shadow stack pointer back to the top of the stack of its processor, and
 // calls modus_processor_loop_run again.
 
-import "base:intrinsics"
-import software "modus:contract/software_machine"
-import "modulus:software_exit"
+#import "base:intrinsics"
+software :: #import "modus:contract/software_machine"
+#import "modulus:software_exit"
 
 #assert(!KERNEL_EDGE_COUNTERS, "the counted kernel counts the edges of the build for x86-64 only")
 
-foreign import page_loop "modus_page"
+page_loop :: #foreign "modus_page"
 
 @(default_calling_convention = "contextless")
-foreign page_loop {
+#foreign page_loop {
 	// Throws to the worker: the end of each path that does not return.
 	page_processor_loop_unwind :: proc() -> ! ---
 	// Ends the worker of this processor for good: the machine stopped.
@@ -123,7 +123,7 @@ idle_wait :: proc "c" () {
 		if bound == 0 {
 			continue
 		}
-		when intrinsics.has_target_feature("atomics") {
+		#if intrinsics.has_target_feature("atomics") {
 			_ = intrinsics.wasm_memory_atomic_wait32(word, 0, i64(bound))
 		} else {
 			// Prepare a clean re-entry into schedule() so a browser worker can
@@ -244,7 +244,7 @@ frame_to_software_processor :: proc "contextless" (frame: ^Frame) {
 	cpu.timestamp_disable = processor_self().tsd_loaded
 	cpu.cycle_counter_read = software_processor_cycle_counter_read
 	cpu.blocks = &software_processor_blocks
-	when !intrinsics.has_target_feature("atomics") {
+	#if !intrinsics.has_target_feature("atomics") {
 		software_processor_blocks.trust_write_tracking = true
 	}
 	// The map of the task state of this processor: ports_switch opened

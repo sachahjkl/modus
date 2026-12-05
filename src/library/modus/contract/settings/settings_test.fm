@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module settings
+#module settings
 
-import "formula:testing"
-import "modus:contract/chosen_values"
-import "modus:contract/language_tag"
-import "modus:contract/module"
-import "modus:contract/plan_values"
-import "modus:contract/scale_factor"
+#import "std:testing"
+#import "modus:contract/chosen_values"
+#import "modus:contract/language_tag"
+#import "modus:contract/module"
+#import "modus:contract/plan_values"
+#import "modus:contract/scale_factor"
 
 // A writer that stops in a change (an odd count) does not stop a reader:
 // after READ_TRIES reads it gives the defaults, and refuses the page.

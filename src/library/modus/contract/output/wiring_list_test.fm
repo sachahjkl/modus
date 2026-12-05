@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module output
+#module output
 
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/errors"
-import "modus:contract/module"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/errors"
+#import "modus:contract/module"
 
 // The rows of these tests have two lent handles, and their terms start
 // after a list of three rows and two handles.

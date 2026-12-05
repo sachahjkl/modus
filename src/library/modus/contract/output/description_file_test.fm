@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module output
+#module output
 
-import "formula:testing"
-import "modus:contract/module"
-import "modus:contract/value_kinds"
+#import "std:testing"
+#import "modus:contract/module"
+#import "modus:contract/value_kinds"
 
 @(private = "file")
 described_fields :: proc() -> [3]Test_Field {

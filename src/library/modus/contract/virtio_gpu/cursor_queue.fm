@@ -5,9 +5,9 @@
 // for the dedicated cursor virtqueue (CURSOR_QUEUE_INDEX == 1) so pointer
 // movement updates hardware scanout overlays with zero compositor redraw frames.
 // All procedures are contextless and write nothing on refusal.
-module virtio_gpu
+#module virtio_gpu
 
-import "modus:contract/byte_order"
+#import "modus:contract/byte_order"
 
 // Format property: VirtIO-GPU 1.2 hardware cursor resources are strictly 64x64
 // 32-bit BGRA/ARGB pixels (16384 bytes) with hotspots in 0..=63.

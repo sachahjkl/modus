@@ -17,13 +17,13 @@
 // **Start**: `start("surface_budget_edges")` in the console. **What a
 // reader sees**: a small window with one colour; one line
 // "surface_budget_edges: ..." , or a line "surface_budget_edges: WRONG: ...".
-module surface_budget_edges
+#module surface_budget_edges
 
-import "modus:contract/ring"
-import "modus:contract/scale_factor"
-import "modus:display"
-import "modus:graphics"
-import "modus:system"
+#import "modus:contract/ring"
+#import "modus:contract/scale_factor"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:system"
 
 WIDTH :: 100
 HEIGHT :: 100

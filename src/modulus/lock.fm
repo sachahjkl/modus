@@ -1,8 +1,8 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modulus:slot_set"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modulus:slot_set"
 
 // The locks of the kernel (docs/ARCHITECTURE.md, "Locks of the kernel").
 //
@@ -37,7 +37,7 @@ lock_take :: proc "contextless" (lock: ^Lock, kind: op.Lock_Kind) {
 		return
 	}
 	cpu := processor_self()
-	when TEST_BUILD_CHECKS_LOCK_ORDER {
+	#if TEST_BUILD_CHECKS_LOCK_ORDER {
 		lock_order_check(cpu, kind)
 	}
 	ticket := intrinsics.atomic_add(&lock.next, 1)

@@ -12,11 +12,11 @@
 // immutable subtree. Across commits, Subtree_Index_Cache reuses unchanged
 // subtrees in O(1) with no file watcher and reindexes only subtrees whose
 // tree_hash changed.
-module store_search
+#module store_search
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
 
 // Number of inverted bigram buckets per subtree index.
 BIGRAM_BUCKET_COUNT :: 4096

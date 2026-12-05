@@ -2,9 +2,9 @@
 // The tables of the wiring service on the heap of a host, for its host
 // tests: a machine grows them in arenas of the budget of the service
 // (src/modules/system/wiring). No build of the system reads this file.
-module wiring_core
+#module wiring_core
 
-import "base:runtime"
+#import "base:runtime"
 
 // The entries that a table on the heap holds at most: a host test that
 // passes it asks for a budget that a test does not reach.

@@ -1,11 +1,11 @@
 #+build !freestanding
-module ansi_terminal
+#module ansi_terminal
 
-import _ft "formula:testing"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/code_runs"
-import terminal_records "modus:terminal"
+_ft :: #import "std:testing"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/code_runs"
+terminal_records :: #import "modus:terminal"
 
 @(test)
 ansi_render_emits_truecolor_tones_and_sanitizes_escape :: proc(t: ^testing.T) {

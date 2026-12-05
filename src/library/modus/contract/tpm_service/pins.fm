@@ -6,10 +6,10 @@
 //
 // Each decision is here, apart from the process, so that the host tests
 // check the exact rule that unlock and the service run.
-module tpm_service
+#module tpm_service
 
-import "modus:contract/enum_word"
-import "modus:contract/tpm_attestation"
+#import "modus:contract/enum_word"
+#import "modus:contract/tpm_attestation"
 
 // What a pin pins. Its word crosses the ring, so each value is explicit.
 Pin_Kind :: enum u64 {

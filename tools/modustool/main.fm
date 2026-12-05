@@ -1,16 +1,16 @@
 // Pure-Formula `modustool` CLI entry point (zero Odin, zero libc).
-module main
+#module main
 
 #collection modus "../../src/library/modus"
 #collection lex   "../../src/library/lex"
 
-import "commands"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import site_pkg "site"
-import site_foundation "site/foundation"
-import site_rt "site/rt"
+#import "commands"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+site_pkg :: #import "site"
+site_foundation :: #import "site/foundation"
+site_rt :: #import "site/rt"
 
 MAIN_ARENA_BYTES :: 1024 * 1024 * 1024
 

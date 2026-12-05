@@ -1,4 +1,4 @@
-module debugger
+#module debugger
 
 // The stop report of a disk process that stopped on a fault, named with no
 // attach (src/md/features/debug_object_of_a_disk_process.md). The root
@@ -9,14 +9,14 @@ module debugger
 // and gives it to this service with the connection that reads the debug
 // object of its module.
 
-import debug_object "modus:contract/debug_object"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:disk_process"
-import "modus:system"
+debug_object :: #import "modus:contract/debug_object"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:disk_process"
+#import "modus:system"
 
 // One frame of the stop report of a disk process: stop_report(). 256
 // bytes, the most that a row of a described record has.

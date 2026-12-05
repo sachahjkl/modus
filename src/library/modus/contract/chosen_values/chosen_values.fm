@@ -18,12 +18,12 @@
 // The record is bytes of the caller: no count is fixed; the room of the
 // caller bounds it. This package allocates no memory and calls no kernel
 // operation.
-module chosen_values
+#module chosen_values
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
-import "modus:contract/text_encoding"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+#import "modus:contract/text_encoding"
 
 // Format property: the size of the header: the row Chosen_Values of
 // format_header, the count of the entries, the bytes of the texts after the

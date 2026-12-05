@@ -123,18 +123,18 @@
 // the log service and for the module of its children; and the log with the
 // right Give, so that each child writes its records. A child receives the
 // log only.
-module log_reader
+#module log_reader
 
-import "modus:contract/call_outcome"
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:random"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:random"
+#import "modus:system"
 
 // The two child processes and the storm child started during the test.
 MODULE_START_BUDGETS :: [?]system.Start_Budget{CHILD_PAGES, CHILD_PAGES, STORM_PAGES}

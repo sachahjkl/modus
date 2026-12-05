@@ -1,6 +1,6 @@
-module text_rendering
+#module text_rendering
 
-import "modus:contract/text_encoding"
+#import "modus:contract/text_encoding"
 
 // The breaks of the lines of a text in a box (docs/INTERFACE.md, "The text
 // in a box"; src/md/features/text_box.md): the text goes on more lines

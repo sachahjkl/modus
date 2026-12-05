@@ -1,4 +1,4 @@
-module output_counter
+#module output_counter
 
 // The log facts of the test module output_counter (src/md/features/log_facts.md):
 // each line, as a record of fields. Each fact template is the sentence

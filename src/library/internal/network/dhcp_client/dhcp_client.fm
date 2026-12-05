@@ -6,12 +6,12 @@
 // messages and a clock of their own.
 //
 // This package allocates no memory and calls no kernel operation.
-module dhcp_client
+#module dhcp_client
 
-import "modus:contract/chosen_values"
-import "modus:contract/enum_word"
-import "modus:contract/plan_values"
-import "modus:network"
+#import "modus:contract/chosen_values"
+#import "modus:contract/enum_word"
+#import "modus:contract/plan_values"
+#import "modus:network"
 
 CLIENT_PORT :: 68
 SERVER_PORT :: 67

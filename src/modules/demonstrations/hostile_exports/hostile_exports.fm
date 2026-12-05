@@ -20,13 +20,13 @@
 //
 // The lesson: an isolated call protects the caller; a direct call trusts
 // the module.
-module hostile_exports
+#module hostile_exports
 
-import "modus:contract/enum_word"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:system"
+#import "modus:contract/enum_word"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // The value of the Memory_Map command that holds the memory handle, from 1:
 // the argument that an error record of the kernel names for it.

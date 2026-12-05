@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module text_encoding
+#module text_encoding
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 bytes_of :: proc(text: string) -> []u8 {

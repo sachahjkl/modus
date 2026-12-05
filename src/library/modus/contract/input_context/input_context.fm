@@ -10,7 +10,7 @@
 // The root service checks the two shared slots against package pci.
 //
 // This package allocates no memory and calls no kernel operation.
-module input_context
+#module input_context
 
 GRANT_RING :: 0 // The input ring, which the compositor reads.
 GRANT_PORTS :: 1 // The ports of the PS/2 controller.

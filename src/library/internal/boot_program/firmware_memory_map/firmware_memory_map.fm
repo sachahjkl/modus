@@ -9,9 +9,9 @@
 // list, fits := firmware_memory_map.list_begin(ranges[:], usable_count)
 // status := firmware_memory_map.list_add(&list, start, page_count, kind)
 // ```
-module firmware_memory_map
+#module firmware_memory_map
 
-import info "modus:contract/boot_info"
+info :: #import "modus:contract/boot_info"
 
 // The descriptor of the UEFI specification is 40 bytes. A firmware can
 // state a larger step between two descriptors, never a smaller one: a

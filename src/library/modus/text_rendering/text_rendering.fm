@@ -25,12 +25,12 @@
 // See [text size](term:text-size), [face](term:face),
 // [fallback chain](term:fallback-chain) and
 // [private glyph cache](term:private-glyph-cache).
-module text_rendering
+#module text_rendering
 
-import "modus:contract/enum_word"
-import "modus:contract/font_outlines"
-import "modus:contract/text_encoding"
-import "modus:vector_font"
+#import "modus:contract/enum_word"
+#import "modus:contract/font_outlines"
+#import "modus:contract/text_encoding"
+#import "modus:vector_font"
 
 // ---- The text size.
 
@@ -694,7 +694,7 @@ fonts_of_outlines_open :: proc "contextless" (set: ^Font_Set, outlines: ^font_ou
 				// font whose tables pass the bound of the fill is refused. The
 				// fast part opens no script font for its state: the library
 				// module holds them (written_part.odin).
-				when WRITTEN_SHAPING_COMPILED_IN {
+				#if WRITTEN_SHAPING_COMPILED_IN {
 					if font in SCRIPT_FONTS && set == &state.font_set && !layout_cache_of(font, &font_at(set, font).file) {
 						font_at(set, font)^ = {}
 						missing += {font}
@@ -825,7 +825,7 @@ chain_of :: proc "contextless" (face: Face, character: rune) -> Chain {
 	}
 	// The scripts of the syllabic shapers past India: rows of the written
 	// part only (src/md/features/written_shaping.md, "The chains").
-	when WRITTEN_SHAPING_COMPILED_IN {
+	#if WRITTEN_SHAPING_COMPILED_IN {
 		if chain, found := syllabic_chain_of(kind, character); found {
 			return chain
 		}

@@ -5,15 +5,15 @@
 // build.odin_tokens), not by a grammar of regular expressions. The output
 // holds every byte of the source: the text of the output with its tags
 // removed is the source.
-module site
+#module site
 
-import "formula:strings"
-import "lex:console_language"
-import "lex:lex_parser"
-import "modus:graphics"
-import "rt"
-import "foundation"
-import "build"
+#import "std:strings"
+#import "lex:console_language"
+#import "lex:lex_parser"
+#import "modus:graphics"
+#import "rt"
+#import "foundation"
+#import "build"
 
 // The classes of the code. Each one has a short class name, because a page
 // of declarations holds thousands of them:

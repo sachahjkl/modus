@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The plan of principal 0 at the start of the machine
 // (src/md/features/declarations.md, "The plan of principal 0 at the
@@ -15,10 +15,10 @@ module root
 // bound. A rescue, a machine with no data disk, and a boot image with no
 // holder of Plans or of Storage do not wait: the roles of the image hold.
 
-import "internal:root/role_policy"
-import rd "modus:contract/root_delegation"
-import "modus:disk_process"
-import "modus:system"
+#import "internal:root/role_policy"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:disk_process"
+#import "modus:system"
 
 plan_at_start: role_policy.Plan_At_Start
 

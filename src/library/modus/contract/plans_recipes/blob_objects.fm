@@ -1,9 +1,9 @@
-module plans_recipes
+#module plans_recipes
 
 // The content-addressed objects of the recipes service by their hashes
 // (src/md/features/recipes.md, "The local store of the realisations").
 
-import "modus:contract/blake3"
+#import "modus:contract/blake3"
 
 // blob_object_name gives the exact 64 lowercase hexadecimal digits of a
 // content hash, so all content-addressed objects (blobs, canonical trees,

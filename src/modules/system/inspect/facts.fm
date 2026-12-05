@@ -1,7 +1,7 @@
-module inspect
+#module inspect
 
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The log facts of inspect (src/md/features/log_facts.md, "The
 // migration"): each line, as a record of fields. Each fact

@@ -1,8 +1,8 @@
-module root
+#module root
 
-import op "modus:contract/operation"
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
+op :: #import "modus:contract/operation"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
 
 // The log facts of the start policy and of its choice by principal 0
 // (src/md/features/log_facts.md). Each fact template is the sentence that

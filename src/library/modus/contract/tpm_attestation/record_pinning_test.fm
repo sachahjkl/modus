@@ -1,15 +1,15 @@
 #+build !freestanding
 #+build !modus
-module tpm_attestation
+#module tpm_attestation
 
 // The host tests of the pin payloads, of their rules, and of the announce
 // and the settle around a write of the disk
 // (src/md/features/tpm_sealed_machine_key.md, "The pin of the record").
 
-import "formula:crypto"
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
+#import "std:crypto"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
 
 // The principal identifier of the pins of these tests.
 @(private = "file")

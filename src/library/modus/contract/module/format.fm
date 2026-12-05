@@ -37,12 +37,12 @@
 //   (`load.odin`): why a load failed.
 //
 // See [module](term:module) and [export](term:export).
-module module
+#module module
 
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The magic and the version of a module file are the row Module_File of
 // format_header: the bytes "MODULE", two zero bytes, then the version. A

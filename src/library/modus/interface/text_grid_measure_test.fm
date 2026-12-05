@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/text_encoding"
-import "modus:graphics"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/text_encoding"
+#import "modus:graphics"
 
 // The text grid measured against text runs (src/md/api/draw_table.md,
 // "The text grid: the measure that decides"): compares Text_Grid against

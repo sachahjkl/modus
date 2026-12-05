@@ -3,10 +3,10 @@
 // compositor keeps the table and draws the marks; the rules are here, so a
 // host test reads the same table and the same places as the screen
 // (src/md/features/accessibility.md, "2. The assistive role").
-module bar
+#module bar
 
-import "modus:contract/enum_word"
-import "modus:contract/text_encoding"
+#import "modus:contract/enum_word"
+#import "modus:contract/text_encoding"
 
 // A magnifier and a screen reader run together, with room for a switch
 // input and an on-screen keyboard: past this, a new holder is refused.

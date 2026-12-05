@@ -1,12 +1,12 @@
-module remote_service
+#module remote_service
 
-import "modus:contract/call_outcome"
-import "modus:contract/remote"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:quic_server"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/remote"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:quic_server"
+#import "modus:system"
 
 // An answer with an error record: the call ran, and the service gave its
 // error as a value. Not the color "failed" (no call failed to run), and not

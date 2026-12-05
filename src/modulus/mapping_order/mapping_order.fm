@@ -11,7 +11,7 @@
 // `address` (the first byte) and `page_count`.
 //
 // This package allocates no memory and calls no kernel operation.
-module mapping_order
+#module mapping_order
 
 PAGE_SIZE :: 4096
 

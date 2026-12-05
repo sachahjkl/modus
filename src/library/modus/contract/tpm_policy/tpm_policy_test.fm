@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module tpm_policy
+#module tpm_policy
 
-import "formula:crypto"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
+#import "std:crypto"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
 
 @(private = "file")
 test_digest :: proc(seed: u8) -> blake3.Hash {

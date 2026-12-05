@@ -31,13 +31,13 @@
 // [sequence step](term:sequence-step),
 // [argument source](term:argument-source) and
 // [sequence area](term:sequence-area).
-module operation_sequence
+#module operation_sequence
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
-import "modus:contract/operation"
-import "modus:contract/ring"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+#import "modus:contract/operation"
+#import "modus:contract/ring"
 
 // A sequence starts with the row Operation_Sequence of format_header. The
 // reader refuses another magic and another version.

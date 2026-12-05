@@ -1,6 +1,6 @@
-module kernel
+#module kernel
 
-import "modulus:page_attributes"
+#import "modulus:page_attributes"
 
 // page_attribute_table_setup writes the page attribute table of the kernel
 // on the processor that runs it, before any process: a page has one cache

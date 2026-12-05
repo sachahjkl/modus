@@ -1,15 +1,15 @@
-module manual
+#module manual
 
-import "modus:contract/blake3"
-import "modus:contract/manual_pages"
-import "modus:display"
-import "internal:manual/manual_navigation"
-import "modus:graphics"
-import "modus:interface"
-import markdown "internal:manual/source_comment_markdown"
-import module "modus:contract/module"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/blake3"
+#import "modus:contract/manual_pages"
+#import "modus:display"
+#import "internal:manual/manual_navigation"
+#import "modus:graphics"
+#import "modus:interface"
+markdown :: #import "internal:manual/source_comment_markdown"
+module :: #import "modus:contract/module"
+#import "modus:storage"
+#import "modus:system"
 
 // The text of a page: rows of parts. A part of a row is a run of text with
 // one font and one color. The facts of a module (its sizes, its imports, the

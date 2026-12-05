@@ -1,4 +1,4 @@
-module kernel
+#module kernel
 
 // page_attribute_table_setup does nothing on the software processor: it
 // has no cache, and a page has no cache type. A write of the register would

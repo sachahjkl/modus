@@ -1,7 +1,7 @@
 // The pure rules of the workspaces of the desktop
 // (src/md/features/workspaces.md). The compositor keeps the workspace of
 // each window and the shown workspace, and calls these rules.
-module bar
+#module bar
 
 // A workspace of the desktop. Four is a plan value: the digits 1 to 4, which
 // the left hand reaches with Control and Shift. A fifth workspace is one

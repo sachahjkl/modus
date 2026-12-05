@@ -3,13 +3,13 @@
 // folder, the lines of a text and of a manifest, and the small readers of
 // a text that several concerns share
 // (src/md/infrastructure/repository_layout.md, "The tool in packages").
-module foundation
+#module foundation
 
-import "base:intrinsics"
-import "formula:collections"
-import "formula:format"
-import "formula:strings"
-import rt "../rt"
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:format"
+#import "std:strings"
+rt :: #import "../rt"
 
 EXIT_OK      :: 0
 EXIT_FAILURE :: 1

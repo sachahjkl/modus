@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module root_delegation
+#module root_delegation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import op "modus:contract/operation"
+#import "std:testing"
+op :: #import "modus:contract/operation"
 
 // The refusal of a Lookup_Identity at the border of the core: only
 // Unknown_Identity and Invalid_Pci_Id with zero words after them answer.

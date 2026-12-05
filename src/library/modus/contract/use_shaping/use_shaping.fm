@@ -6,9 +6,9 @@
 // Pure freestanding contract package: no kernel calls, no host imports, and
 // no dynamic allocation. Covers Sinhala, Lao, Khmer, Myanmar, Tibetan,
 // Javanese, Balinese, and Mongolian (plus Phags-Pa topographical forms).
-module use_shaping
+#module use_shaping
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Format property: matches the 16-item syllable cluster bound of written_shaping.md
 // so caller stack buffers stay compact on freestanding worker threads.

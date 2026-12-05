@@ -1,4 +1,4 @@
-module storage_release
+#module storage_release
 
 // The release of a large state in steps (src/md/data/storage_capacity.md,
 // "A large state is released in steps"): the walk of one step, from the
@@ -7,7 +7,7 @@ module storage_release
 // goes. A step stops at its bound of blocks and at its bound of leaves of
 // the count tree, so that the pages of its commit fit the staging.
 
-import format "modus:contract/store"
+format :: #import "modus:contract/store"
 
 Object_Child :: format.Object_Child
 Object_Node :: format.Object_Node

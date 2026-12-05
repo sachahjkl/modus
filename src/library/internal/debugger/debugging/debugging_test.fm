@@ -1,12 +1,12 @@
 #+build !freestanding
-module debugging
+#module debugging
 
-import _ft "formula:testing"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import debug_object "modus:contract/debug_object"
-import "modus:sentence"
+_ft :: #import "std:testing"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+debug_object :: #import "modus:contract/debug_object"
+#import "modus:sentence"
 
 // Memory that a test made by hand, in the place of the memory of a
 // debugged process.

@@ -1,4 +1,4 @@
-module budget
+#module budget
 
 // The log facts of the demonstration budget (src/md/features/log_facts.md,
 // "The facts of the demonstrations"). Each fact template is the sentence

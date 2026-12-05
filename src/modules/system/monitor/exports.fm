@@ -1,14 +1,14 @@
-module monitor
+#module monitor
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/value_kinds"
-import process_page "modus:contract/disk_process_page"
-import op "modus:contract/operation"
-import "modus:disk_process"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/value_kinds"
+process_page :: #import "modus:contract/disk_process_page"
+op :: #import "modus:contract/operation"
+#import "modus:disk_process"
+#import "modus:system"
 
 // The monitor is also a service: its exports give what its window shows, as
 // tables of records, not text. The console calls them through a

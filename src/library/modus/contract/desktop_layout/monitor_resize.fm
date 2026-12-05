@@ -5,7 +5,7 @@
 // fits inside the stated double-buffered surface page budget and computes
 // non-overlapping header, graph, and process table rectangles together with
 // deterministic visible process row and graph column counts.
-module desktop_layout
+#module desktop_layout
 
 // Format property: hardware memory page size and 32-bit BGRA surface pixel width.
 MONITOR_PAGE_BYTES :: u64(4096)

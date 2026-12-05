@@ -1,4 +1,4 @@
-module remote_service
+#module remote_service
 
 // The state of this machine among the other machines of its principal
 // (src/md/features/several_machines.md): its identity, the pairing by a code,
@@ -17,19 +17,19 @@ module remote_service
 // for remote; until then a pairing lasts until the service stops, as the
 // design says of a machine with no machine key.
 
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/machine_mesh"
-import "modus:contract/machine_sync"
-import "modus:contract/machine_wire"
-import "modus:contract/object_cache"
-import op "modus:contract/operation"
-import "modus:contract/remote"
-import "modus:contract/role_contract"
-import "modus:random"
-import "modus:system"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/machine_mesh"
+#import "modus:contract/machine_sync"
+#import "modus:contract/machine_wire"
+#import "modus:contract/object_cache"
+op :: #import "modus:contract/operation"
+#import "modus:contract/remote"
+#import "modus:contract/role_contract"
+#import "modus:random"
+#import "modus:system"
 
 // The state of the mesh: in the data of the process, never on a stack.
 mesh: machine_wire.Peer

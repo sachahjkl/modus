@@ -1,7 +1,7 @@
-module doom
+#module doom
 
-import "modus:contract/enum_word"
-import "modus:display"
+#import "modus:contract/enum_word"
+#import "modus:display"
 
 // Doom key codes from doomkeys.h that cross the C input bridge.
 Doom_Key :: enum u8 {

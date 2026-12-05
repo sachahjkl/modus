@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module tls_tcp
+#module tls_tcp
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/byte_order"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 @(private = "file")
 make_test_configs :: proc(suite: Tls_Cipher_Suite, restrict: bool) -> (client_cfg: Tls_Config, server_cfg: Tls_Config) {

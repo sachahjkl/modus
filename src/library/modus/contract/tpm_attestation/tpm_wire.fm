@@ -9,10 +9,10 @@
 // of the buffer before it writes a byte, so a refused call leaves the
 // buffer as it was. A decoder takes the bytes from a device: it checks each
 // size against the bytes that it holds before a use.
-module tpm_attestation
+#module tpm_attestation
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 COMMAND_HIERARCHY_CHANGE_AUTH :: u32(0x0000_0129)
 

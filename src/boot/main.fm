@@ -15,19 +15,19 @@
 //   5. reads the keys again, writes the boot entry "modus (rescue)" when
 //      it is absent, reads the memory map and leaves the firmware services;
 //   6. starts the entry of the kernel with a Boot_Info record.
-module boot
+#module boot
 
-import info "modus:contract/boot_info"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
-import "modus:contract/fixed_addresses"
-import "modus:contract/reference_screen"
-import "driver:bootscreen"
-import "internal:boot_program/firmware_memory_map"
-import "modus:graphics"
-import op "modus:contract/operation"
-import module "modus:contract/module"
-import "base:intrinsics"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/reference_screen"
+#import "driver:bootscreen"
+#import "internal:boot_program/firmware_memory_map"
+#import "modus:graphics"
+op :: #import "modus:contract/operation"
+module :: #import "modus:contract/module"
+#import "base:intrinsics"
 
 kernel_file := #load(#config(KERNEL_MODULE, "../../build/modules/kernel.module"))
 // The tool can give another boot image, for the test of a start that fails.
@@ -40,7 +40,7 @@ display_data: bootscreen.Data
 BOOT_SELF_TEST_WORD :: u64(#config(SELF_TEST, 0))
 #assert(BOOT_SELF_TEST_WORD <= u64(max(info.Self_Test)))
 
-foreign _ {
+#foreign _ {
 	boot_jump :: proc "win64" (page_table: u64, entry: u64, boot: u64, stack: u64) -> ! ---
 }
 

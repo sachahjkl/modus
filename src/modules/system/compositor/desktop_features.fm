@@ -2,21 +2,21 @@
 // workspaces, edge-snapping, urgency-badged notifications with balanced
 // spacing, viewport magnifier, positionable bar/tray state, and a live
 // right-click filterable context menu.
-module compositor
+#module compositor
 
-import "internal:compositor/bar"
-import "modus:contract/desktop_layout"
-import "modus:contract/enum_word"
-import "modus:contract/desktop_shell"
-import "modus:contract/notifications"
-import "modus:contract/ring"
-import "modus:contract/screen_reader"
-import "modus:contract/settings"
-import "modus:contract/value_kinds"
-import "modus:system"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
+#import "internal:compositor/bar"
+#import "modus:contract/desktop_layout"
+#import "modus:contract/enum_word"
+#import "modus:contract/desktop_shell"
+#import "modus:contract/notifications"
+#import "modus:contract/ring"
+#import "modus:contract/screen_reader"
+#import "modus:contract/settings"
+#import "modus:contract/value_kinds"
+#import "modus:system"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
 
 NOTIFICATION_BANNER_WIDTH :: 312
 NOTIFICATION_BANNER_HEIGHT :: 62

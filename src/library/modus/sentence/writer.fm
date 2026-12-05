@@ -20,11 +20,11 @@
 // buffer: [128]u8
 // text := sentence.format(buffer[:], "loaded ", u64(count), " modules in ", sentence.Duration{spent, .Microseconds})
 // ```
-module sentence
+#module sentence
 
-import "modus:contract/call_outcome"
-import "modus:contract/cut_mark"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/cut_mark"
+#import "modus:contract/value_kinds"
 
 // Text without an allocator: a Part is a string or a value with a kind, and
 // format writes parts in a buffer.

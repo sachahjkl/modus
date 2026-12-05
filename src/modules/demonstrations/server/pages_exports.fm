@@ -1,17 +1,17 @@
 #+build freestanding
-module server
+#module server
 
 // Freestanding-only module exports for the server service. Kept in a separate
 // freestanding file so the exported symbol `remove` does not collide with host
 // libc `remove` during host unit tests.
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/value_kinds"
-import "modus:storage"
-import "modus:system"
-import "modus:web"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/value_kinds"
+#import "modus:storage"
+#import "modus:system"
+#import "modus:web"
 
 // index_write writes the names of the pages in the store.
 @(private = "file")

@@ -20,10 +20,10 @@
 //     floating-point arithmetic.
 //
 // This package allocates no memory and calls no kernel operation.
-module sound_mixer
+#module sound_mixer
 
-import "modus:contract/enum_word"
-import "modus:contract/timed_stream"
+#import "modus:contract/enum_word"
+#import "modus:contract/timed_stream"
 
 // Maximum concurrent playback streams in one mixer instance.
 MAX_MIXER_STREAMS :: 8

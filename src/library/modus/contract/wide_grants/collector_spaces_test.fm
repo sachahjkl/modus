@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module wide_grants
+#module wide_grants
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import pr "modus:contract/plans_recipes"
+#import "std:testing"
+pr :: #import "modus:contract/plans_recipes"
 
 // The principal identifier of the stores of these tests.
 TEST_COLLECTOR_IDENTIFIER :: [COLLECTOR_IDENTIFIER_SIZE]u8{0 = 0xC0, 31 = 0x11}

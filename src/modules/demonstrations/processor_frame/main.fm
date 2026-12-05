@@ -33,16 +33,16 @@
 // **What it does not prove.** The records of each window are in the form
 // of the compositor, not its code: the compositor keeps its procedures.
 // The pointer, the rings and the page flip are not in the frame.
-module processor_frame
+#module processor_frame
 
-import "modus:contract/draw_record"
-import "modus:contract/errors"
-import "modus:contract/reference_screen"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "modus:contract/draw_record"
+#import "modus:contract/errors"
+#import "modus:contract/reference_screen"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 // The process draws through the drawing module only: the interface
 // package declares its exports with this setting, which the row of the

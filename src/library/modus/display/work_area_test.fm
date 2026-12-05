@@ -1,15 +1,15 @@
 #+build !freestanding
 #+build !modus
-module display
+#module display
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "modus:contract/ring"
-import "modus:contract/role_contract"
-import "modus:contract/scale_factor"
-import "formula:testing"
+#import "modus:contract/ring"
+#import "modus:contract/role_contract"
+#import "modus:contract/scale_factor"
+#import "std:testing"
 
 // The window ring of the display contract carries each event of Event_Kind
 // but None: the count of the contract follows the enum, so a new event

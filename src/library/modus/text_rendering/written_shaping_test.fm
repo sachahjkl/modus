@@ -1,16 +1,16 @@
 #+build !freestanding
 #+build !modus
-module text_rendering
+#module text_rendering
 
-import "formula:collections"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/font_characters"
-import "modus:contract/font_outlines"
-import "modus:vector_font"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/font_characters"
+#import "modus:contract/font_outlines"
+#import "modus:vector_font"
 
 // The tests of the written shaper (src/md/features/written_shaping.md) and
 // of the script fonts (src/md/features/script_fonts.md). The script fonts

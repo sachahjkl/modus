@@ -1,8 +1,8 @@
 #+build !freestanding
-module wide_cells
+#module wide_cells
 
-import _ft "formula:testing"
-import "formula:testing"
+_ft :: #import "std:testing"
+#import "std:testing"
 
 @(private = "file")
 Test_Cell :: Cell(u8)

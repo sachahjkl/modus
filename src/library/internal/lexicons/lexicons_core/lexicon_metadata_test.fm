@@ -1,13 +1,13 @@
 #+build !freestanding
-module lexicons_core
+#module lexicons_core
 
-import _rt "base:runtime"
-import "formula:testing"
-import "lex:lex_evaluator"
-import "modus:contract/blake3"
-import "modus:contract/lexicon_metadata"
-import mod "modus:contract/module"
-import pr "modus:contract/plans_recipes"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "lex:lex_evaluator"
+#import "modus:contract/blake3"
+#import "modus:contract/lexicon_metadata"
+mod :: #import "modus:contract/module"
+pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 eval_lexicon_source :: proc(t: ^testing.T, source: string, out_buf: []u8) -> []u8 {

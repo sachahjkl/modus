@@ -6,7 +6,7 @@
 //
 // The functions read and write memory that the caller gives, and allocate
 // nothing. A head that breaks a rule gives ok = false.
-module web
+#module web
 
 LARGE_SIZE :: 1 << 20 // The bytes of the page /large and of a body to /sink.
 HEAD_LIMIT :: 2048 // The bytes of the head of a request or a response, at most.

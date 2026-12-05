@@ -24,15 +24,15 @@
 // of the boot image and of four commands of the console, one line for each
 // process that it starts, then
 // "disk_start_policy: the console runs: the machine is usable".
-module disk_start_policy
+#module disk_start_policy
 
-import op "modus:contract/operation"
-import "modus:contract/call_outcome"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:contract/start_list"
-import "modus:contract/value_kinds"
-import "modus:system"
+op :: #import "modus:contract/operation"
+#import "modus:contract/call_outcome"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:contract/start_list"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The order of this start policy: the input service and the holder of the
 // display, by its role, when the machine has a screen, then the console,

@@ -1,14 +1,14 @@
-module compositor
+#module compositor
 
 // The screen of memory (src/md/features/screen_of_memory.md): on a machine
 // with no screen, the frame is the screen, and a viewer of the remote
 // display with the input can ask another size, through the capture face.
 
-import "modus:contract/memory_screen"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:system"
+#import "modus:contract/memory_screen"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:system"
 
 // The frame is a screen of memory: no framebuffer, no screen page.
 screen_of_memory: bool

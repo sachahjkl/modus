@@ -1,6 +1,6 @@
-module bar
+#module bar
 
-import "modus:display"
+#import "modus:display"
 
 // The edges of a window and the size that a drag of them gives
 // (src/md/features/window_resize.md). The compositor resizes the windows;

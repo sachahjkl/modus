@@ -9,12 +9,12 @@
 //
 // This is a contract package: it imports base packages and contract packages
 // only, calls no kernel operation, and allocates no memory.
-module role_contract
+#module role_contract
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/module"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/module"
 
 // A BLAKE3 digest that identifies a role contract or a module file.
 Contract_Hash :: blake3.Hash

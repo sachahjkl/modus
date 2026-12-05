@@ -3,14 +3,14 @@
 // column-resizable multi-select data table, expandable tree view, multi-line
 // text input, hover tooltip, and modal dialog.
 // Every widget resolves colors from theme_current(frame) with zero heap allocation.
-module interface
+#module interface
 
-import "modus:contract/accessibility"
-import "modus:contract/draw_record"
-import "modus:contract/text_encoding"
-import "modus:display"
-import "modus:graphics"
-import "modus:text_model"
+#import "modus:contract/accessibility"
+#import "modus:contract/draw_record"
+#import "modus:contract/text_encoding"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:text_model"
 
 // Plan value: ratio bounds matching modus:layout.split_pane (10% .. 90% of 10 000).
 SPLIT_RATIO_MIN :: 1_000

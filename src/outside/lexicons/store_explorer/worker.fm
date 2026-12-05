@@ -2,13 +2,13 @@
 // (src/md/features/store_explorer.md).
 // Owns storage.Client, open subtree storage.Place stack, off-thread filtering,
 // chunked BLAKE3 hashing, and copy-on-write version preview/compare/restore.
-module store_explorer
+#module store_explorer
 
-import "core"
-import "modus:contract/errors"
-import "modus:contract/storage_status"
-import "modus:storage"
-import "modus:system"
+#import "core"
+#import "modus:contract/errors"
+#import "modus:contract/storage_status"
+#import "modus:storage"
+#import "modus:system"
 
 // Plan value: 64 KiB worker stack for storage RPCs and BLAKE3 streaming.
 WORKER_THREAD_STACK_PAGES :: u64(16)

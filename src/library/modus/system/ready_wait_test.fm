@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/isolated"
-import op "modus:contract/operation"
-import "modus:contract/ring"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/isolated"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
 
 // A call ring in the memory of the test: the serving side and the caller
 // open the same pages, as two processes map one memory object.

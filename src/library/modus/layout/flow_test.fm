@@ -1,9 +1,9 @@
 #+build !freestanding
-module layout
+#module layout
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 flow_wrap_refuses_invalid_inputs_without_mutation :: proc(t: ^testing.T) {

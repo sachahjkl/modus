@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The bridge of the core to the delegated principals service
 // (src/md/api/root_service_split.md, "State").
@@ -25,15 +25,15 @@ module root
 // and the core keeps its rule. A service that does not start in three
 // starts leaves the core with no mirror, with one line.
 
-import "base:intrinsics"
-import "modus:contract/remote"
-import "modus:contract/ring"
-import rd "modus:contract/root_delegation"
-import op "modus:contract/operation"
-import "modus:disk_process"
-import "driver:principals"
-import "modus:random"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/remote"
+#import "modus:contract/ring"
+rd :: #import "modus:contract/root_delegation"
+op :: #import "modus:contract/operation"
+#import "modus:disk_process"
+#import "driver:principals"
+#import "modus:random"
+#import "modus:system"
 
 // The bound of the starts of the principals service, as for each delegated
 // service of the start.

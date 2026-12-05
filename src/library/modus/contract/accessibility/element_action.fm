@@ -4,7 +4,7 @@
 // action in the input of the next frame, so a holder acts only by an action
 // that the element declared. The check is here, in the contract, so that
 // the window layer, the compositor and each holder refuse the same requests.
-module accessibility
+#module accessibility
 
 // Why an action is refused. Value 0 names no refusal.
 Element_Action_Refusal :: enum u8 {

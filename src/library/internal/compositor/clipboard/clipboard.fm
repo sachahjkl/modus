@@ -3,7 +3,7 @@
 // the clipboard, and which records of a window the compositor takes. The
 // compositor holds the state and calls these procedures, so a host test
 // gives them each refused case.
-module clipboard
+#module clipboard
 
 // The bit Control of the modifiers of a key record (display.MODIFIER_CONTROL).
 // The compositor asserts that the two are the same.

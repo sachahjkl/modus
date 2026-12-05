@@ -1,13 +1,13 @@
 #+build !freestanding
-module grid_resize
+#module grid_resize
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:terminal"
+#import "std:testing"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:terminal"
 
 make_cell :: proc(ch: rune) -> interface.Text_Grid_Cell {
 	return {character = ch, color = 0xFFFFFF}

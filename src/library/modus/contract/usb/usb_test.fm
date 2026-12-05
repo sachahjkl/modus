@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module usb
+#module usb
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 usb_descriptors_and_endpoint_grant_isolation :: proc(t: ^testing.T) {

@@ -1,9 +1,9 @@
-module resources
+#module resources
 
-import "formula:color"
-import "modus:contract/pointer_pictures"
-import "modus:graphics"
-import foundation "../foundation"
+#import "std:media/color"
+#import "modus:contract/pointer_pictures"
+#import "modus:graphics"
+foundation :: #import "../foundation"
 
 // Pointer theme metadata, resource descriptor, and WCAG 2 contrast helpers
 // shared by the site generator, reuse list, and resource builders.

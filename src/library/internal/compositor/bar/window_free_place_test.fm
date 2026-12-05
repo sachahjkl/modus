@@ -1,7 +1,7 @@
 #+build !freestanding
-module bar
+#module bar
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 FREE_PLACE_WORK :: Box{0, HEIGHT, 1536, 832}

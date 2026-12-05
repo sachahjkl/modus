@@ -1,6 +1,6 @@
-module bar
+#module bar
 
-import "modus:graphics"
+#import "modus:graphics"
 
 // The place of a new window (src/md/features/window_placement.md): a free
 // place of the work area with the most room, then the first cascade place

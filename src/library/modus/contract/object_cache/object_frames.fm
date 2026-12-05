@@ -12,9 +12,9 @@
 // The parents of the tree of frames are numbered in pre-order, the root 0:
 // the outboard of a blob holds the two child values of each parent at its
 // number, so the proof of a frame is one read for each level.
-module object_cache
+#module object_cache
 
-import "modus:contract/blake3"
+#import "modus:contract/blake3"
 
 // The bytes of one frame: every frame of an object but the last holds
 // this many. The bound protects the memory of each side of a connection.

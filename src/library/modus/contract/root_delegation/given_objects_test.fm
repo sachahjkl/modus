@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module root_delegation
+#module root_delegation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import op "modus:contract/operation"
-import "modus:contract/powerbox"
-import "modus:contract/ring"
-import ws "modus:contract/wiring_service"
+#import "std:testing"
+op :: #import "modus:contract/operation"
+#import "modus:contract/powerbox"
+#import "modus:contract/ring"
+ws :: #import "modus:contract/wiring_service"
 
 // The image part alone: the edges of one table of the lowest level (512
 // pages), and the image of the fast build of 17 090 pages. A range of two

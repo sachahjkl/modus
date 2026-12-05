@@ -14,12 +14,12 @@
 // Each spends a resource of the machine, so only the plan of principal 0
 // gives it; no setter takes it. This package allocates no memory and calls
 // no kernel operation.
-module root_plan_values
+#module root_plan_values
 
-import "modus:contract/chosen_values"
-import "modus:contract/memory_screen"
-import module "modus:contract/module"
-import "modus:contract/plan_values"
+#import "modus:contract/chosen_values"
+#import "modus:contract/memory_screen"
+module :: #import "modus:contract/module"
+#import "modus:contract/plan_values"
 
 // The owner of the values of the root service in a set of plan values.
 OWNER :: "root"

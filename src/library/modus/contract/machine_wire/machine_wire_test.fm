@@ -1,20 +1,20 @@
 #+build !freestanding
 #+build !modus
-module machine_wire
+#module machine_wire
 
-import "formula:crypto"
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/format_header"
-import "modus:contract/machine_mesh"
-import "modus:contract/machine_sync"
-import "modus:contract/object_cache"
-import "modus:contract/remote"
-import "modus:contract/role_contract"
+#import "std:crypto"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/format_header"
+#import "modus:contract/machine_mesh"
+#import "modus:contract/machine_sync"
+#import "modus:contract/object_cache"
+#import "modus:contract/remote"
+#import "modus:contract/role_contract"
 
 // ---- Helpers ----
 

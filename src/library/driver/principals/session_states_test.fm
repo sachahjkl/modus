@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module principals
+#module principals
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/root_ring"
+#import "std:testing"
+#import "modus:contract/root_ring"
 
 // Each event that has no meaning in a state is refused, and the state
 // stays: the refusals first, the paths that pass last.

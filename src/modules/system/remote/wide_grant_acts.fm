@@ -5,10 +5,10 @@
 // writes a Call_Made record onto `acts` without blocking, before the call
 // runs. Each status but Ok refuses the call: a full ring, and also a ring
 // with no reader, whose record no one keeps (wide_grants.act_emit).
-module remote_service
+#module remote_service
 
-import "modus:contract/wide_grants"
-import "modus:system"
+#import "modus:contract/wide_grants"
+#import "modus:system"
 
 // The act records of the calls of a key while a wide grant of that key
 // holds.

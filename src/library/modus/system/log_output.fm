@@ -1,11 +1,11 @@
-module system
+#module system
 
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/ring"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/ring"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
 
 // The record output `log` of this process (src/md/features/log_facts.md,
 // "The record output `log`"). When the wiring list of its start wires

@@ -1,12 +1,12 @@
 #+build !freestanding
-module module_files_core
+#module module_files_core
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/errors"
-import "modus:contract/storage_status"
-import "modus:disk_process"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/errors"
+#import "modus:contract/storage_status"
+#import "modus:disk_process"
 
 @(private = "file")
 FAKE_SLOTS :: 8

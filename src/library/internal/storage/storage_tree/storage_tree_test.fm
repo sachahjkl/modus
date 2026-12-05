@@ -1,9 +1,9 @@
 #+build !freestanding
-module storage_tree
+#module storage_tree
 
-import _rt "base:runtime"
-import "formula:testing"
-import format "modus:contract/store"
+_rt :: #import "base:runtime"
+#import "std:testing"
+format :: #import "modus:contract/store"
 
 // A disk in memory: a block is written one time, and never written again,
 // as copy on write needs. Shared with sibling encrypted_walk_test.fm.

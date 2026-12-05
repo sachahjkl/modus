@@ -130,20 +130,20 @@
 //      code, or, on a processor that gives the held trap at the stub of
 //      int1, a stop of the child as a fault of a debug exception, with the
 //      instruction address 0. The line says which.
-module fault_ring
+#module fault_ring
 
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "base:intrinsics"
-import "modus:contract/fixed_addresses"
-import "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:random"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:random"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // One child at a time, started with CHILD_PAGES before ready.
 MODULE_START_BUDGETS :: [?]system.Start_Budget{CHILD_PAGES}
@@ -208,7 +208,7 @@ Spin_Cells :: struct {
 	value: u64, // r12, written at each turn.
 }
 
-foreign _ {
+#foreign _ {
 	spin_and_publish :: proc "c" (parameter: rawptr) -> ! --- // The parameter is a ^Spin_Cells.
 	divide_and_skip :: proc "c" () -> u64 ---
 	two_byte_breakpoint :: proc "c" () ---
@@ -824,7 +824,7 @@ kinds_handler :: proc "c" (_: rawptr) -> ! {
 // The divide error comes from the instruction div itself. A division that
 // the compiler writes is guarded: it tests the divisor first and runs an
 // invalid instruction for a zero, so the processor never sees the division.
-divide_in_registers :: asm(low: u64, high: u64, divisor: u64) -> (quotient: u64, remainder: u64) [
+divide_in_registers :: #asm(low: u64, high: u64, divisor: u64) -> (quotient: u64, remainder: u64) [
 	low -> quotient   = %rax,
 	high -> remainder = %rdx,
 	#volatile,
@@ -844,7 +844,7 @@ divide_by_zero :: proc "contextless" () {
 
 // cli is privileged for a process (its I/O privilege level is 0): the
 // processor gives a protection fault with the error code 0.
-interrupts_off :: asm() [#volatile, #clobber memory, #clobber %flags] {
+interrupts_off :: #asm() [#volatile, #clobber memory, #clobber %flags] {
 	cli
 }
 

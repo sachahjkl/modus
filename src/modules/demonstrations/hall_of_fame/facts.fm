@@ -1,4 +1,4 @@
-module hall_of_fame
+#module hall_of_fame
 
 // The log facts of the demonstration hall_of_fame
 // (src/md/features/log_facts.md, "The facts of the demonstrations"). Each

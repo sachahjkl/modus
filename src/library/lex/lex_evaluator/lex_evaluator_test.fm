@@ -1,16 +1,16 @@
 #+build !freestanding
 #+build !modus
-module lex_evaluator
+#module lex_evaluator
 
-import "base:intrinsics"
-import "formula:collections"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import module "modus:contract/module"
-import "modus:contract/module_file_writer"
-import "lex:lex_parser"
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+module :: #import "modus:contract/module"
+#import "modus:contract/module_file_writer"
+#import "lex:lex_parser"
 
 // The fake host of the tests. Each call is an effect: the host writes its
 // name in the log, in the order of the runs, and gives the number of the

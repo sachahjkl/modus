@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module terminal_records
+#module terminal_records
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import op "modus:contract/operation"
-import "modus:system"
+#import "std:testing"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // The context of serial_terminal: the ports with no right in the slot of
 // the device, no input ring, no screen value; each slot once. A slot that

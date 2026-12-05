@@ -3,7 +3,7 @@
 // APIC, no xsave, no virtualization, no processor counters and no
 // hypervisor, so the kernel takes the paths of a machine that lacks them,
 // and a process sees the same answer as the kernel.
-module software_machine
+#module software_machine
 
 IDENTIFICATION_HIGHEST_BASIC_LEAF :: 1
 IDENTIFICATION_HIGHEST_EXTENDED_LEAF :: 0x8000_0001

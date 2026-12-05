@@ -4,13 +4,13 @@
 // principal, and the mark of a grant that holds. Each record crosses the
 // control ring of the compositor in its seven values; this file is the one
 // writer and the one border of each.
-module wide_grants
+#module wide_grants
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/format_header"
-import "modus:contract/remote"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/format_header"
+#import "modus:contract/remote"
 
 // The windows that one screen offers, and that one answer names: two words
 // of two ids of 32 bits.

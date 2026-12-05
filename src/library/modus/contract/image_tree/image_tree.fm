@@ -18,15 +18,15 @@
 // and every non-root node is targeted by exactly one Tree entry in its parent.
 //
 // Every routine is pure, contextless, and allocates no memory.
-module image_tree
+#module image_tree
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import info "modus:contract/boot_info"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
-import "modus:contract/store"
-import "modus:contract/system_description"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
+#import "modus:contract/store"
+#import "modus:contract/system_description"
 
 // Resource name of the canonical image-tree manifest in the boot image.
 RESOURCE_NAME :: "image_tree"

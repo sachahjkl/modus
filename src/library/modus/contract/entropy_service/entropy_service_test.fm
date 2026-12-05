@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module entropy_service
+#module entropy_service
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The bytes of a read go through the values of a completion and come back
 // the same, in order, for each count up to the limit.

@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module byte_order
+#module byte_order
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // A write touches its own bytes only: the bytes before and after keep their
 // value. The guard byte is a value that no write of the cases puts there.

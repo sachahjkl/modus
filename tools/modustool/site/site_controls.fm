@@ -18,11 +18,11 @@
 // No state changes a size: a state changes a background, a color of a text
 // or the color of a border that the control has at rest. So nothing beside
 // a control moves. No state has a transition: a state shows at once.
-module site
+#module site
 
-import "formula:strings"
-import "modus:graphics"
-import "rt"
+#import "std:strings"
+#import "modus:graphics"
+#import "rt"
 
 // The three forms of a control: each has its own colors for its states.
 Site_Control_Form :: enum {

@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:testing"
-import "modus:display"
+#import "std:testing"
+#import "modus:display"
 
 // Unbacked Interface_State keeps 64 focusable elements inline and counts any
 // past 64 in focus_overflow without mutating the 64 kept entries.

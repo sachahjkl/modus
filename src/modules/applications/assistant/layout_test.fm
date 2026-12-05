@@ -1,8 +1,8 @@
-module assistant_window
+#module assistant_window
 
-import "formula:testing"
-import "modus:interface"
-import box_layout "modus:layout"
+#import "std:testing"
+#import "modus:interface"
+box_layout :: #import "modus:layout"
 
 @(private = "file")
 layout_test_tree: box_layout.Box_Tree

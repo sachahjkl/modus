@@ -2,13 +2,13 @@
 #+build !modus
 // Host unit tests for debugger step-back, branch-count interrupt points,
 // planted rdrand divergence detection, and binary history codec.
-module replay_engine
+#module replay_engine
 
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
 
 @(test)
 replay_engine_refuses_bad_words_ordering_and_corrupt_buffers :: proc(t: ^testing.T) {

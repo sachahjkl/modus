@@ -1,16 +1,16 @@
 #+build !freestanding
 #+build !modus
-module lex_evaluator
+#module lex_evaluator
 
-import "formula:collections"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/declaration_eval"
-import "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
 
 // The tests of the inputs of a lexicon through its pins
 // (src/md/features/lexicon_inputs.md, "The tests that must break the

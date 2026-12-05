@@ -1,4 +1,4 @@
-module plans_core
+#module plans_core
 
 // The plan values of principal 0 (src/md/features/module_settings.md,
 // "Plan records"): the Value entries of a plan, which the holder of Plans
@@ -13,10 +13,10 @@ module plans_core
 // values of the generation in force again, so the core never holds the
 // values of one generation with the roles of another.
 
-import "modus:contract/chosen_values"
-import "modus:contract/plan_values"
-import pr "modus:contract/plans_recipes"
-import rd "modus:contract/root_delegation"
+#import "modus:contract/chosen_values"
+#import "modus:contract/plan_values"
+pr :: #import "modus:contract/plans_recipes"
+rd :: #import "modus:contract/root_delegation"
 
 // The port of the values of the machine: the command Plan_Values of the
 // root ring. answered is false with no answer, or with a refusal that

@@ -1,12 +1,12 @@
 // The news of the system (docs/glossary/project.md, "News entry"; docs/SITE.md,
 // "The news"). Each entry is one file of news/, named by its date and its subject.
-module checks
+#module checks
 
-import "formula:collections"
-import "formula:sort"
-import rt "../rt"
-import foundation "../foundation"
-import build "../build"
+#import "std:collections"
+#import "std:sort"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
+build :: #import "../build"
 
 NEWS_FOLDER :: "news"
 // The one file of the news folder that is not an entry.

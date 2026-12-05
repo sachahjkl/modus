@@ -4,19 +4,19 @@
 // for each module. Each table is read from the file that defines the thing;
 // no text of a table is typed here. Under each table, the page names the
 // file that it was read from, at the commit of the build.
-module site
+#module site
 
-import "formula:collections"
-import "formula:strings"
-import "modus:contract/enum_word"
-import "modus:contract/fixed_addresses"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "rt"
-import "foundation"
-import "build"
-import "checks"
+#import "std:collections"
+#import "std:strings"
+#import "modus:contract/enum_word"
+#import "modus:contract/fixed_addresses"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "rt"
+#import "foundation"
+#import "build"
+#import "checks"
 
 SITE_OPERATION_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/operation/operation.fm"
 SITE_CALL_OUTCOME_FILE :: foundation.SOURCE_FOLDER_CONTRACT + "/call_outcome/call_outcome.fm"

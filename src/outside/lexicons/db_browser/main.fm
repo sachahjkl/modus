@@ -5,16 +5,16 @@
 // viewport rows from an immutable double-buffered Result_Snapshot; worker.odin
 // owns the private store connection and runs sqlite.module inside a zero-grant
 // child call host.
-module db_browser
+#module db_browser
 
-import "core"
-import "modus:calendar"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import box_layout "modus:layout"
-import "modus:system"
-import "modus:text_model"
+#import "core"
+#import "modus:calendar"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+box_layout :: #import "modus:layout"
+#import "modus:system"
+#import "modus:text_model"
 
 #assert(core.ACTION_BAR_HEIGHT == interface.ACTION_BAR_ROW_HEIGHT)
 #assert(core.SCROLL_BAR_THICKNESS == interface.SCROLL_BAR_THICKNESS)

@@ -1,8 +1,8 @@
-module start_policy
+#module start_policy
 
-import op "modus:contract/operation"
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
+op :: #import "modus:contract/operation"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
 
 // Log facts of start_policy (src/md/features/log_facts.md).
 LIST_PROBLEM_FIELD_BYTES :: 56

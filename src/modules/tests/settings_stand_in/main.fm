@@ -14,13 +14,13 @@
 // principal 0 gives. **What a reader sees**: no window; one line
 // "settings_stand_in: the start policy started the holder of the role
 // Settings for the pass 1" (Boot).
-module settings_stand_in
+#module settings_stand_in
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/scale_factor"
-import "modus:contract/settings"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/scale_factor"
+#import "modus:contract/settings"
+#import "modus:system"
 
 // set_time_zone refuses each zone: this holder keeps no setting.
 //

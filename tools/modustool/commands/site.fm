@@ -1,13 +1,13 @@
 // Site default output constant and independent relative-link verifier used
 // by `modustool` tests. The real Modus static site generator lives in
 // `tools/modustool/site/` and is invoked directly from `tools/modustool/main.fm`.
-module commands
+#module commands
 
-import "formula:collections"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
 
 SITE_DEFAULT_OUT :: "build/site"
 

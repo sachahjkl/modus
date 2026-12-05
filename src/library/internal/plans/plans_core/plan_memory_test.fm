@@ -1,10 +1,10 @@
 #+build !freestanding
-module plans_core
+#module plans_core
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import pr "modus:contract/plans_recipes"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+pr :: #import "modus:contract/plans_recipes"
 
 // The memory of the core in the tests: the heap, with a count of the
 // blocks taken and given, and a bound of the bytes that a test lowers to

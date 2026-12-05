@@ -9,9 +9,9 @@
 // that the core makes for one call. The core checks each table that the
 // service read with the decoder of the disk (disk_process.table_body_decode),
 // so a service that lies gives no row that the disk could not give.
-module root_delegation
+#module root_delegation
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // The bytes of a persisted table, with its tag: disk_process.TABLE_SIZE,
 // which the core checks with an assertion. A contract package does not

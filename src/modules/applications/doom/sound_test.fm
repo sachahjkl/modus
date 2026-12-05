@@ -1,7 +1,7 @@
-module doom
+#module doom
 
-import "formula:testing"
-import "modus:contract/timed_stream"
+#import "std:testing"
+#import "modus:contract/timed_stream"
 
 @(private = "file")
 make_dmx_lump :: proc(dst: []u8, rate: u16, samples: []u8) -> []u8 {

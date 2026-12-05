@@ -2,13 +2,13 @@
 // the measured numbers and the logs that they come from, and the escape of
 // every text of a file. The pages are in site_frame.fm and
 // site_pages.fm; the pictures of the screen are in site_gallery.fm.
-module site
+#module site
 
-import "formula:strings"
-import "modus:graphics"
-import "rt"
-import "foundation"
-import "checks"
+#import "std:strings"
+#import "modus:graphics"
+#import "rt"
+#import "foundation"
+#import "checks"
 
 SITE_FOLDER :: foundation.BUILD_FOLDER + "/site"
 SITE_PAGE :: "index.html"

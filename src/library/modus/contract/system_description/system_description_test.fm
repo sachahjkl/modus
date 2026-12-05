@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module system_description
+#module system_description
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/blake3"
-import info "modus:contract/boot_info"
-import "modus:contract/format_header"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/blake3"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/format_header"
 
 @(private = "file")
 alloc_zero_bytes :: proc(n: int) -> []u8 {

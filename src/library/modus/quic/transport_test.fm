@@ -4,12 +4,12 @@
 // and a server, joined by a channel that the test controls (loss, reorder,
 // duplicates, delay) and a fake clock. Each run is the same: the channel
 // draws from a generator with a fixed seed.
-module quic
+#module quic
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/errors"
-import "modus:random"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/errors"
+#import "modus:random"
 
 CHANNEL_LIMIT :: 512
 

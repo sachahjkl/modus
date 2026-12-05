@@ -1,10 +1,10 @@
 #+build !freestanding
-module screen_budgets
+#module screen_budgets
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/memory_screen"
-import "formula:testing"
+#import "modus:contract/memory_screen"
+#import "std:testing"
 
 // A growth with a handle of 0, or one handle for both processes, is
 // refused and changes nothing; a second growth is taken during a

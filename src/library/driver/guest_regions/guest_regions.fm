@@ -5,11 +5,11 @@
 // and the copy of the kernel image at the top of it
 // (src/md/features/foreign_systems.md, "The machine of a Linux guest"). The
 // guest builder and the process `linux` run their guests with it.
-module guest_regions
+#module guest_regions
 
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import "modus:system"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // The memory of the guest is mapped in mappings of at least 2 MiB, so that
 // the process has at most REGIONS_MOST mappings in the guest.

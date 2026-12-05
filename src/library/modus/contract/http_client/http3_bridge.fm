@@ -1,8 +1,8 @@
 // RFC 9114 HTTP/3 framing bridge (QUIC variable-length integers, HEADERS and DATA frames).
 // Pure freestanding contract code reusing the same strict HTTP header validation rules.
-module http_client
+#module http_client
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 QUIC_VARINT_MAX :: u64((1 << 62) - 1)
 

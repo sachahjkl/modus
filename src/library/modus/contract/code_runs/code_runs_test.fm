@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module code_runs
+#module code_runs
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 test_run :: proc(start: u16, length: u8, kind: Code_Kind) -> Code_Run {

@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The growth of the budgets of a screen of memory (src/md/features/screen_of_memory.md,
 // "The growth of the budgets"): one command of the service of the remote
@@ -7,14 +7,14 @@ module root
 // one is held replaces it; each one ends when its process closes it, or at
 // the stop of its process.
 
-import "internal:root/screen_budgets"
-import "modus:contract/call_outcome"
-import "modus:contract/memory_screen"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:system"
+#import "internal:root/screen_budgets"
+#import "modus:contract/call_outcome"
+#import "modus:contract/memory_screen"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:system"
 
 // The extra budgets that this service holds a handle of.
 screen_budget_table: screen_budgets.Table

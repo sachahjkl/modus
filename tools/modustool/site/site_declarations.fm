@@ -6,13 +6,13 @@
 // names one of them becomes a link to it, with a short card that the page
 // holds once; a code span that is a fragment of Formula/Odin is colored by
 // the tokenizer, as the blocks of code are.
-module site
+#module site
 
-import "formula:strings"
-import "modus:contract/value_kinds"
-import "rt"
-import "foundation"
-import "build"
+#import "std:strings"
+#import "modus:contract/value_kinds"
+#import "rt"
+#import "foundation"
+#import "build"
 
 // The id of the card of a declaration on a page is this prefix and the
 // place of the declaration in the index; its first sentence has the suffix

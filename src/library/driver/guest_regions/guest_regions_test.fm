@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module guest_regions
+#module guest_regions
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The region of a mapping of the memory of the guest: 2 MiB, and more past
 // REGIONS_MOST regions, so that the mappings of a guest stay under the

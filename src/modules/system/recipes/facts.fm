@@ -1,7 +1,7 @@
-module recipes_service
+#module recipes_service
 
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
 
 // Log facts emitted by the delegated recipes service.
 

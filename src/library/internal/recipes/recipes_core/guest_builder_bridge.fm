@@ -19,13 +19,13 @@
 //   - verifies input disk immutability, exit code 0, hang bound, and zero
 //     sandbox violations, then unpacks the output disk into canonical content tree
 //     bytes and verifies its exact recursive tree_hash.
-module recipes_core
+#module recipes_core
 
-import "modus:contract/blake3"
-import gb "modus:contract/guest_builder"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+gb :: #import "modus:contract/guest_builder"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
 
 // The bytes of the paths of the files of one input disk, and of the
 // directories that lead to them.

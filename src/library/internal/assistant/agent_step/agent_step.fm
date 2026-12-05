@@ -23,16 +23,16 @@
 //
 // Pure freestanding package: imports base and modus packages only, allocates
 // no memory, and makes no host or kernel calls.
-module agent_step
+#module agent_step
 
-import "base:intrinsics"
-import "modus:contract/agent_bridge"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/text_encoding"
-import "modus:contract/wide_grants"
-import "lex:lex_evaluator"
-import "lex:lex_parser"
+#import "base:intrinsics"
+#import "modus:contract/agent_bridge"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/text_encoding"
+#import "modus:contract/wide_grants"
+#import "lex:lex_evaluator"
+#import "lex:lex_parser"
 
 // Plan value: maximum Lex lines in one agent step (agent_code_mode.md).
 STEP_LINE_CAPACITY :: agent_bridge.AGENT_STEP_LINE_CAPACITY

@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module terminal_records
+#module terminal_records
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/ring"
-import "modus:display"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/ring"
+#import "modus:display"
 
 // The bytes of one key of the page of the console (browser_machine_console.html)
 // and of a terminal of the host, as the reader types it.

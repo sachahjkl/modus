@@ -9,12 +9,12 @@
 // **Start**: `start("output_liar")` in the console. **What a reader
 // sees**: no window; one line "output_liar: ...: as it must", or a line
 // "output_liar: WRONG: ...". Its starter stops it.
-module output_liar
+#module output_liar
 
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/ring"
-import "modus:system"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/ring"
+#import "modus:system"
 
 // The record of output_counter: the console reads it with the same
 // condition.

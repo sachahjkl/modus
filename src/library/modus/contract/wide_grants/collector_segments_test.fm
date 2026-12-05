@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module wide_grants
+#module wide_grants
 
-import _rt "base:runtime"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import pr "modus:contract/plans_recipes"
+_rt :: #import "base:runtime"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 PRINCIPAL :: u64(6)

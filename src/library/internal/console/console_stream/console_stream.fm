@@ -7,12 +7,12 @@
 // The package has no state, calls no allocator and makes no kernel call:
 // each procedure reads memory of the caller and writes into memory of the
 // caller, so host tests give each input.
-module console_stream
+#module console_stream
 
-import module "modus:contract/module"
-import "modus:contract/output"
-import "lex:console_condition"
-import "modus:sentence"
+module :: #import "modus:contract/module"
+#import "modus:contract/output"
+#import "lex:console_condition"
+#import "modus:sentence"
 
 // ---- The typed name.
 

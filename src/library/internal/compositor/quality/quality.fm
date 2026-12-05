@@ -5,7 +5,7 @@
 // (src/md/features/desktop_to_browser.md, "The three measures on the path of the system").
 // The compositor holds the state, reads the clock and writes the lines, so
 // a host test gives these procedures each refused case.
-module quality
+#module quality
 
 // The two quality profiles (docs/glossary/desktop.md, "Quality profile").
 Quality_Profile :: enum {

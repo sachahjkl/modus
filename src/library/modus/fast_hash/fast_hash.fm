@@ -7,9 +7,9 @@
 // It is not a hash of identity or of security: BLAKE3 stays for those. A
 // table whose keys another party chooses takes a seed that the party does
 // not know.
-module fast_hash
+#module fast_hash
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The default secret words of rapidhash.
 SECRET :: [8]u64 {

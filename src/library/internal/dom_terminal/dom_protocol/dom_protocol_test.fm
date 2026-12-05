@@ -1,14 +1,14 @@
 #+build !freestanding
-module dom_protocol
+#module dom_protocol
 
-import _ft "formula:testing"
-import "formula:json"
-import "formula:linux"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/code_runs"
-import terminal_records "modus:terminal"
+_ft :: #import "std:testing"
+#import "std:encoding/json"
+#import "std:sys/linux"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/code_runs"
+terminal_records :: #import "modus:terminal"
 
 @(private = "file")
 rune_count :: proc(text: string) -> int {

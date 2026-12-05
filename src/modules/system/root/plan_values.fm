@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The plan values of principal 0 (src/md/features/module_settings.md,
 // "Plan records"), which the holder of Plans gives with the command
@@ -26,14 +26,14 @@ module root
 // so the values reach storage, and the quota of each store open by then,
 // at that change and not at their start.
 
-import "base:intrinsics"
-import "internal:root/role_policy"
-import "modus:contract/call_outcome"
-import "modus:contract/plan_values"
-import rd "modus:contract/root_delegation"
-import "modus:contract/root_plan_values"
-import "modus:contract/root_ring"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:root/role_policy"
+#import "modus:contract/call_outcome"
+#import "modus:contract/plan_values"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/root_plan_values"
+#import "modus:contract/root_ring"
+#import "modus:system"
 
 // The values pages: the handle of the core, and its mapping.
 plan_values_memory: system.Handle

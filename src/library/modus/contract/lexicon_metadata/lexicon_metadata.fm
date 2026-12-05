@@ -5,11 +5,11 @@
 //
 // This is a contract package: it imports base and contract packages only,
 // calls no kernel operation, and allocates no memory.
-module lexicon_metadata
+#module lexicon_metadata
 
-import "modus:contract/enum_word"
-import module "modus:contract/module"
-import "modus:contract/text_encoding"
+#import "modus:contract/enum_word"
+module :: #import "modus:contract/module"
+#import "modus:contract/text_encoding"
 
 // Bounds on metadata fields and collections.
 ABOUT_BYTES_MOST :: 160

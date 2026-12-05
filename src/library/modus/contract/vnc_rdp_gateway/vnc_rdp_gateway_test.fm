@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module vnc_rdp_gateway
+#module vnc_rdp_gateway
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 vnc_rfb_banner_events_and_raw_update_round_trip :: proc(t: ^testing.T) {

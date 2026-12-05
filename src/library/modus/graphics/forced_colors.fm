@@ -5,9 +5,9 @@
 // dark and light palettes stay in the one color token table with flat surfaces
 // (no decorative gradients or dot grid) and mathematically guaranteed WCAG AAA
 // (>= 7.0:1) contrast ratios across foreground and surface pairs.
-module graphics
+#module graphics
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Colors is the palette alias of Color_Tokens returned by contrast-mode queries.
 Colors :: Color_Tokens

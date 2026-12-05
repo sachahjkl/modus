@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module output
+#module output
 
-import "formula:testing"
-import "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+#import "std:testing"
+#import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The fields of Log_Output_Record as the tool writes them for a module that
 // declares the record: each one after the one before, from the first byte.

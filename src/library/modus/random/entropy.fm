@@ -1,9 +1,9 @@
-module random
+#module random
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import op "modus:contract/operation"
-import crypto "modus:cryptography/compatibility_crypto"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+op :: #import "modus:contract/operation"
+crypto :: #import "modus:cryptography/compatibility_crypto"
 
 // The sources of entropy of the root service (docs/RANDOMNESS.md). The
 // claim is no more than the sources: the processor's rdseed (an entropy
@@ -54,7 +54,7 @@ Processor_Read :: #type proc "contextless" () -> (value: u64, ok: bool)
 // use runs the instruction again. An inline instruction that the compiler
 // took as a pure function kept one value for a loop (a machine test found
 // rdrand with 1 good value and 255 "repeated" ones).
-processor_seed_value :: asm() -> (value: u64, good: bool) [
+processor_seed_value :: #asm() -> (value: u64, good: bool) [
 	good = %flags.c,
 	#volatile,
 ] {
@@ -62,7 +62,7 @@ processor_seed_value :: asm() -> (value: u64, good: bool) [
 }
 
 // processor_random_value is rdrand, as processor_seed_value is rdseed.
-processor_random_value :: asm() -> (value: u64, good: bool) [
+processor_random_value :: #asm() -> (value: u64, good: bool) [
 	good = %flags.c,
 	#volatile,
 ] {

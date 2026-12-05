@@ -4,7 +4,7 @@
 // Both lists stay in strict ascending ASCII byte order for binary search.
 // The evaluator and the lexicons service check licenses with zero network
 // access and zero allocations.
-module lexicon_metadata
+#module lexicon_metadata
 
 // Pinned version of the SPDX License List carried by this build.
 SPDX_LIST_VERSION :: "3.26"

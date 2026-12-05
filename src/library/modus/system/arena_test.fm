@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "formula:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "std:testing"
 
 // The arithmetic of an arena with no kernel (src/md/features/memory_without_a_bound.md):
 // a fake reservation pays each commit from a count of pages, as a budget

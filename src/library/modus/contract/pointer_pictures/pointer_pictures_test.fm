@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module pointer_pictures
+#module pointer_pictures
 
-import "formula:os"
-import "formula:testing"
-import "modus:contract/format_header"
+#import "std:os"
+#import "std:testing"
+#import "modus:contract/format_header"
 
 // sample_file makes a valid file: the arrow at the sizes 4 and 8, one frame
 // each; wait at the size 4, three frames of 100 ms. The wait frames share

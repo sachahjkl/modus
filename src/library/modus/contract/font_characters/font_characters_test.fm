@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module font_characters
+#module font_characters
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The character index has no hole and covers the two ranges and the added
 // characters: each index gives a character whose index is that index. The

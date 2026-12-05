@@ -1,11 +1,11 @@
 // Credits, reuse list, font license, pointer manifest, and cryptography origin
 // definitions shared with the site generator.
-module checks
+#module checks
 
-import "formula:collections"
-import rt "../rt"
-import foundation "../foundation"
-import build "../build"
+#import "std:collections"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
+build :: #import "../build"
 
 // ============================================================================
 // Cryptography origin constants (from cryptography_origin.odin)

@@ -7,16 +7,16 @@
 // the transport, never from the frame: a body that names another key is
 // refused. The service remote holds one Peer and calls serve for each stream
 // whose first word is the word of Request_Kind.Mesh.
-module machine_wire
+#module machine_wire
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/machine_mesh"
-import "modus:contract/machine_sync"
-import "modus:contract/object_cache"
-import "modus:contract/remote"
-import "modus:contract/role_contract"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/machine_mesh"
+#import "modus:contract/machine_sync"
+#import "modus:contract/object_cache"
+#import "modus:contract/remote"
+#import "modus:contract/role_contract"
 
 // The bytes of an object that one frame carries at most: an object of any
 // size crosses in pieces of this size, each one request and one answer.

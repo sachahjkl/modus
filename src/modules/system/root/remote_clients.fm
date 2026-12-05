@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The client keys of the remote service (docs/PRINCIPALS.md, "The client
 // keys of remote"; src/md/features/remote_client_keys.md).
@@ -29,14 +29,14 @@ module root
 // new serial. Rows are keyed by (principal_identifier, public_key), so two
 // principals can allow the same public key independently.
 
-import "modus:contract/call_outcome"
-import "modus:contract/isolated"
-import "modus:contract/remote"
-import "modus:contract/ring"
-import "modus:disk_process"
-import "driver:principals"
-import "modus:contract/root_ring"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/isolated"
+#import "modus:contract/remote"
+#import "modus:contract/ring"
+#import "modus:disk_process"
+#import "driver:principals"
+#import "modus:contract/root_ring"
+#import "modus:system"
 
 // The rows of every principal fit in the client table, so a key of a disk
 // grant table always gets a row of its own.

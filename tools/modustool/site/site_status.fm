@@ -6,14 +6,14 @@
 // is a summary that the tool writes: each cell is a part of one of the two
 // documents. The planned work is not on this page: one line leads to the
 // page of the roadmap (site_roadmap.fm).
-module site
+#module site
 
-import "checks"
-import "formula:format"
-import "formula:strings"
-import "foundation"
-import "modus:contract/value_kinds"
-import "rt"
+#import "checks"
+#import "std:format"
+#import "std:strings"
+#import "foundation"
+#import "modus:contract/value_kinds"
+#import "rt"
 
 SITE_DEMONSTRATIONS_FILE :: "docs/DEMONSTRATIONS.md"
 

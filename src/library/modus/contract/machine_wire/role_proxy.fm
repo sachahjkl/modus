@@ -11,12 +11,12 @@
 // that the contract marks idempotent, and sends it again when the link holds
 // again. A call that starts while the link is broken does not start
 // (Role_Proxy_Status.Unreachable). No call waits past its bound.
-module machine_wire
+#module machine_wire
 
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/role_contract"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/role_contract"
 
 ROLE_CALLS_AT_ONCE :: 8
 ROLE_ARGUMENT_LIMIT :: 1024

@@ -1,10 +1,10 @@
 #+build !freestanding
-module principal_keys
+#module principal_keys
 
-import "formula:testing"
-import "modus:contract/isolated"
-import format "modus:contract/store"
-import "driver:principals"
+#import "std:testing"
+#import "modus:contract/isolated"
+format :: #import "modus:contract/store"
+#import "driver:principals"
 
 @(private = "file")
 words_of :: proc(first: u64) -> [7]u64 {

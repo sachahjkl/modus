@@ -2,10 +2,10 @@
 //   formula --collection modus=build/formula/modus/library/modus \
 //           --collection modulus=build/formula/modus/modulus \
 //           run src/modulus/iommu run_iommu_tests
-module iommu
+#module iommu
 
-import "formula:testing"
-import "modus:contract/bridge_requester"
+#import "std:testing"
+#import "modus:contract/bridge_requester"
 
 store_16 :: proc(bytes: []u8, offset: int, value: u16) {
 	bytes[offset] = u8(value)

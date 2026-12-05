@@ -1,4 +1,4 @@
-module bar
+#module bar
 
 // The acts of the desktop by keys alone (src/md/features/accessibility.md,
 // "3. Keyboard access to everything"): the move and the resize of the

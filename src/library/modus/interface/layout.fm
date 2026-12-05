@@ -1,6 +1,6 @@
-module interface
+#module interface
 
-import "modus:graphics"
+#import "modus:graphics"
 
 // An area of the surface, where an element draws.
 Area :: struct {

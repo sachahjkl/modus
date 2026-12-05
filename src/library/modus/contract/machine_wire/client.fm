@@ -21,14 +21,14 @@
 // mesh_answer_accept, mesh_link_broken, mesh_link_expire). A caller whose
 // transport answers at once, such as a host test or a scheduler, uses
 // mesh_connect and mesh_exchange over a Mesh_Transport.
-module machine_wire
+#module machine_wire
 
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/machine_mesh"
-import "modus:contract/object_cache"
-import "modus:contract/role_contract"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/machine_mesh"
+#import "modus:contract/object_cache"
+#import "modus:contract/role_contract"
 
 // The requests that one link has in flight at most.
 MESH_REQUESTS_AT_ONCE :: 4

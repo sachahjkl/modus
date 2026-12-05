@@ -34,14 +34,14 @@
 // for each case that failed, then the cost of a lent handle: "origin: lend a
 // handle and take it back: N ns with 4 kernel entries; copy and close: M ns
 // with 2".
-module origin
+#module origin
 
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The tool counts the module, its load, its stacks and 2 processes, its window at the largest scale.
 MODULE_BUDGET :: system.Stated_Budget{processes = 2, window_width = WIDTH, window_height = HEIGHT}

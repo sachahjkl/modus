@@ -1,6 +1,6 @@
-module counters
+#module counters
 
-import "modus:contract/call_outcome"
+#import "modus:contract/call_outcome"
 
 // The log facts of the demonstration counters (src/md/features/log_facts.md,
 // "The facts of the demonstrations"): its cases, its failures and its

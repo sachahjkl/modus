@@ -1,7 +1,7 @@
-module guest_os
+#module guest_os
 
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
 
 // The decode of the instruction of a memory exit on a device: the kernel
 // gives the guest physical address and the access, not the instruction, so

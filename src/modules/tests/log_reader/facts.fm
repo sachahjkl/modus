@@ -1,9 +1,9 @@
-module log_reader
+#module log_reader
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The log facts of the lines of log_reader (src/md/features/log_facts.md):
 // its checks, its refusals and its measures, as records of fields. Each

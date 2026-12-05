@@ -42,18 +42,18 @@
 // and the machine goes on", or "return_fault: failed: N cases of 5".
 //
 // The design: (docs/ARCHITECTURE.md, "The return to a process").
-module return_fault
+#module return_fault
 
-import "modus:contract/enum_word"
-import "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import sets "modus:instruction_sets"
-import "modus:interface"
-import "modus:random"
-import "modus:system"
+#import "modus:contract/enum_word"
+#import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+sets :: #import "modus:instruction_sets"
+#import "modus:interface"
+#import "modus:random"
+#import "modus:system"
 
 // One child at a time, started before the first frame with its budget.
 MODULE_START_BUDGETS :: [?]system.Start_Budget{CHILD_BUDGET_PAGES}
@@ -85,7 +85,7 @@ Role :: enum u64 {
 	Stack_At_A_Syscall  = 5,
 }
 
-foreign _ {
+#foreign _ {
 	jump_to_the_last_instruction :: proc "c" (address: rawptr, with_avx: bool) -> ! ---
 	spin_with_a_stack_that_is_not_canonical :: proc "c" () -> ! ---
 	syscall_with_nested_task :: proc "c" (before: ^u64) -> u64 ---

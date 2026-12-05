@@ -4,11 +4,11 @@
 // Provides the registered lexicons and the ephemeral child console contexts
 // for lexicons.enter and exit with zero installed state. The pins of the
 // loaded lexicons are in loaded.odin.
-module lexicons_core
+#module lexicons_core
 
-import "modus:contract/blake3"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/powerbox"
+#import "modus:contract/blake3"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/powerbox"
 
 // Maximum simultaneously open lexicon child consoles tracked by the service.
 MAX_ACTIVE_CONSOLES :: 16

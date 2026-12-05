@@ -9,7 +9,7 @@
 // with host tests.
 //
 // This package allocates no memory and calls no kernel operation.
-module virtual_interrupt_controller
+#module virtual_interrupt_controller
 
 VECTOR_COUNT :: 256
 PENDING_WORD_COUNT :: VECTOR_COUNT / 64

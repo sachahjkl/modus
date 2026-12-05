@@ -1,4 +1,4 @@
-module terminal_records
+#module terminal_records
 
 // The decoder of the keys that a terminal of the reader sends on the second
 // serial port, as VT100 sequences and UTF-8: serial_terminal and
@@ -7,7 +7,7 @@ module terminal_records
 // display.MODIFIER_*, refuses a malformed or overlong CSI sequence and
 // overlong or surrogate UTF-8, and never waits for a byte.
 
-import "modus:display"
+#import "modus:display"
 
 Vt_State :: enum u8 {
 	Ground = 0,

@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:display"
-import "modus:graphics"
-import "modus:text_model"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:text_model"
 
 // The tests of the multi-line text input (src/md/features/rich_widgets.md,
 // "The multi-line text input"). Its state holds its text and its rows

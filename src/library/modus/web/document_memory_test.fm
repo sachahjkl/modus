@@ -1,16 +1,16 @@
 #+build !freestanding
 #+build !modus
-module web
+#module web
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/html_css"
-import op "modus:contract/operation"
-import "modus:system"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/html_css"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // The memory of a document over reservations of the heap, whose commits
 // and decommits a fake accepts, as an arena of a process does with its

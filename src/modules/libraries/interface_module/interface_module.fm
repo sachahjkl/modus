@@ -24,18 +24,18 @@
 // (`src/modules/libraries/drawing`), which each module with a window imports. This
 // module keeps the elements only: it shows what one element call through a
 // border costs, and why the elements stay compiled into each module.
-module interface_module
+#module interface_module
 
-import "base:intrinsics"
-import "modus:contract/accessibility"
-import "modus:contract/draw_record"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
-import "modus:text_rendering"
+#import "base:intrinsics"
+#import "modus:contract/accessibility"
+#import "modus:contract/draw_record"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
+#import "modus:text_rendering"
 
 // A rectangle of the surface: the place of an element.
 Area :: struct {

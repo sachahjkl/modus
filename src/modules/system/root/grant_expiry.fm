@@ -1,9 +1,9 @@
 // Companion state and helpers for timed ordinary grants and machine grant
 // policy in the root service (src/md/features/grant_policy.md).
-module root
+#module root
 
-import "internal:root/grant_expiry"
-import "modus:contract/grant_policy"
+#import "internal:root/grant_expiry"
+#import "modus:contract/grant_policy"
 
 root_grant_expiry_table: grant_expiry.Grant_Expiry_Table
 root_machine_grant_policy: grant_policy.Machine_Grant_Policy

@@ -1,12 +1,12 @@
 #+build !freestanding
-module role_policy
+#module role_policy
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/role_contract"
-import rd "modus:contract/root_delegation"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/role_contract"
+rd :: #import "modus:contract/root_delegation"
 
 @(test)
 grants_room_short_refuses_a_ring_with_less_room_than_its_grants :: proc(t: ^testing.T) {

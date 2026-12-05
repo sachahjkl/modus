@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module blake3
+#module blake3
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
+#import "std:testing"
 
 // The incremental hash gives the hash of the whole input for each size at
 // an edge of a block, of a chunk and of a subtree, whatever the cut of the

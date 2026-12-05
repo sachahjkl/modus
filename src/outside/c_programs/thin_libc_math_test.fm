@@ -3,13 +3,13 @@
 // (thin_libc/modus_thin_libc_math.c): pow, exp and the logarithms against
 // the host C math library, at the special cases of Annex F of C, at the
 // exact powers, and at random values.
-module c_programs
+#module c_programs
 
-import "formula:collections"
-import "formula:math"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
+#import "std:collections"
+#import "std:math"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
 
 @(private = "file")
 ordered_double_bits :: proc(bits: u64) -> i64 {

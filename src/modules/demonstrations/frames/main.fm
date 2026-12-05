@@ -31,18 +31,18 @@
 //
 // **What it does not prove.** The times are measures of the host of the
 // run; no case checks a speed.
-module frames
+#module frames
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import op "modus:contract/operation"
-import "modus:random"
-import "modus:contract/value_kinds"
-import "modus:system"
-import "modus:twins"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+op :: #import "modus:contract/operation"
+#import "modus:random"
+#import "modus:contract/value_kinds"
+#import "modus:system"
+#import "modus:twins"
 
 // The 32 MiB test object allocated during the start cases.
 MODULE_START_OBJECTS :: [?]system.Start_Object{LARGE_PAGES}

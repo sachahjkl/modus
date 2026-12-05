@@ -15,9 +15,9 @@
 // Pure kernel part: no package mutable state, no allocator, no hardware
 // instructions. Host tests exercise 4 KiB, 2 MiB, and 1 GiB boundaries,
 // quotas, partial-decommit abuse, budget-slot reuse, and 4 GiB maps.
-module frame_runs
+#module frame_runs
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 PAGE_SIZE :: u64(4096)
 RUN_2M_PAGES :: u64(512)

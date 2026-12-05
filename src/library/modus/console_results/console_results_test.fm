@@ -1,16 +1,16 @@
 #+build !freestanding
 #+build !modus
-module console_results
+#module console_results
 
-import _rt "base:runtime"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import "modus:contract/module_file_writer"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:graphics"
+_rt :: #import "base:runtime"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+#import "modus:contract/module_file_writer"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:graphics"
 
 // What the drawers of a test wrote: the text, with a line feed at each end
 // of a line, and the parts of each kind.

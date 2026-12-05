@@ -12,9 +12,9 @@
 // **What a reader sees.** No window: the line `stops_failed: it fails on
 // purpose` at each start, and the lines of the root service and of the
 // start policy about each stop.
-module stops_failed
+#module stops_failed
 
-import "modus:system"
+#import "modus:system"
 
 @(export, link_name = "entry")
 entry :: proc "c" (_: ^system.Context) -> ! {

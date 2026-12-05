@@ -1,4 +1,4 @@
-module server
+#module server
 
 // The HTTP side of each connection (RFC 9112): the bytes of a connection
 // are read into the input of its session; a request head is read there
@@ -7,12 +7,12 @@ module server
 // the requests). One answer at a time for each connection: the next head is
 // read when the answer before it is all in the send buffer.
 
-import "modus:contract/date"
-import "modus:contract/value_kinds"
-import "modus:calendar"
-import "modus:system"
-import "modus:tcp"
-import "modus:web"
+#import "modus:contract/date"
+#import "modus:contract/value_kinds"
+#import "modus:calendar"
+#import "modus:system"
+#import "modus:tcp"
+#import "modus:web"
 
 // The limits of a connection that makes no progress (milliseconds), so
 // that one host cannot keep a record for ever. 10 s is long for a request

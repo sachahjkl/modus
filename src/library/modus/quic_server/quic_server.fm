@@ -7,14 +7,14 @@
 // completion draining, and QUIC server exchange pass. Keeping one
 // freestanding, zero-allocation implementation ensures any fix applies to
 // every service at once.
-module quic_server
+#module quic_server
 
-import "modus:contract/call_outcome"
-import "modus:contract/datagram"
-import "modus:contract/ring"
-import "modus:network"
-import "modus:quic"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/datagram"
+#import "modus:contract/ring"
+#import "modus:network"
+#import "modus:quic"
+#import "modus:system"
 
 // The datagram region: 256 places of 2048 bytes each.
 PLACE_SIZE :: 2048

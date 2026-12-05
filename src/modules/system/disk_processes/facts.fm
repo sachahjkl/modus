@@ -1,4 +1,4 @@
-module disk_processes_service
+#module disk_processes_service
 
 // Log facts emitted by the delegated disk_processes service. The core
 // writes the lines of each load: this service writes its start, its fault,

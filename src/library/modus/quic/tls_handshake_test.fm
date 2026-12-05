@@ -6,13 +6,13 @@
 // each message cut at each length, each byte changed, messages out of order,
 // and 20 000 random messages; then the key of a client that a server asks
 // for: allowed, refused, not proven, absent, and requests that are refused.
-module quic
+#module quic
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:random"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:random"
 
 // The pair of a procedure of the call form, as one value that a check
 // compares.

@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module operation
+#module operation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // A value that names no command reaches the three procedures of the rights
 // of Thread_Control only through a cast that skips the border of the

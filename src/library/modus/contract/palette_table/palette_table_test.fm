@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module palette_table
+#module palette_table
 
-import "base:intrinsics"
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "formula:threads"
-import "modus:contract/value_kinds"
+#import "base:intrinsics"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "std:threads"
+#import "modus:contract/value_kinds"
 
 @(private = "file")
 copy_str :: proc(dst: []u8, src: string) -> u8 {

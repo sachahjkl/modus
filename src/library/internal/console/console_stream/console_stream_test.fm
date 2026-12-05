@@ -1,12 +1,12 @@
 #+build !freestanding
-module console_stream
+#module console_stream
 
-import "formula:memory"
-import "formula:testing"
-import "lex:console_condition"
-import mod "modus:contract/module"
-import "modus:contract/output"
-import "modus:sentence"
+#import "std:memory"
+#import "std:testing"
+#import "lex:console_condition"
+mod :: #import "modus:contract/module"
+#import "modus:contract/output"
+#import "modus:sentence"
 
 // A module file of these tests: two records and two record outputs.
 //

@@ -15,11 +15,11 @@
 // hash of the object comes from the values of the parts before its last
 // block and from the bytes of its last block: a commit hashes the blocks
 // that it changed, the nodes above them, and the path of the last block.
-module storage_object
+#module storage_object
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import format "modus:contract/store"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+format :: #import "modus:contract/store"
 
 // The names of the format of the disk and of BLAKE3 that this package uses.
 BLOCK_SIZE :: format.BLOCK_SIZE

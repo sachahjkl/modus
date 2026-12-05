@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module text_model
+#module text_model
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 text_with :: proc(bytes: string) -> ^Text {

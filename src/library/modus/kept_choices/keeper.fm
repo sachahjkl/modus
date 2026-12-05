@@ -1,4 +1,4 @@
-module kept_choices
+#module kept_choices
 
 // The keeper of the chosen values of one owner (src/md/features/
 // module_settings.md, "Module settings"): the kept record of the owner, the
@@ -7,7 +7,7 @@ module kept_choices
 // calls the store. worker.odin runs the jobs on a worker thread, so the
 // loop of an owner with a window never waits for the store.
 
-import "modus:contract/chosen_values"
+#import "modus:contract/chosen_values"
 
 // The room of the kept record: one page holds about a hundred names. A
 // record past it is read as one that this release cannot read, and stays

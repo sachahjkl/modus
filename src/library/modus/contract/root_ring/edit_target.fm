@@ -1,7 +1,7 @@
-module root_ring
+#module root_ring
 
-import "modus:contract/store"
-import "modus:contract/text_encoding"
+#import "modus:contract/store"
+#import "modus:contract/text_encoding"
 
 // The target of an editor started with edit(store, name)
 // (src/md/features/editor.md). The root service writes one Edit_Target

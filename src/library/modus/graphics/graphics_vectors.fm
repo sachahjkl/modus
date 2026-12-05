@@ -1,6 +1,6 @@
-module graphics
+#module graphics
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
 // Vector forms and scalar references for the hot drawing spans of the
 // compositor and the draw table (docs/SIMD.md):
@@ -28,7 +28,7 @@ PATH_COVERAGE_FULL_SHIFT :: 13
 // starting at to, in linear light with a gamma of 2. Alpha 0 leaves every
 // pixel untouched; alpha 255 writes color & 0x00FFFFFF to every pixel.
 blend_span :: #force_inline proc "contextless" (to: [^]Color, count: int, color: u32, square_root: ^[4096]u8) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		blend_span_simd(to, count, color, square_root)
 	} else {
 		blend_span_scalar(to, count, color, square_root)
@@ -74,7 +74,7 @@ blend_span_scalar :: proc "contextless" (to: [^]Color, count: int, color: u32, s
 // first ..< first + len(row) of a horizontal line of total columns from
 // start (column 0) to end (column total - 1).
 horizontal_gradient_span :: #force_inline proc "contextless" (row: []Color, start, end: Color, total, first: int) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		horizontal_gradient_span_simd(row, start, end, total, first)
 	} else {
 		horizontal_gradient_span_scalar(row, start, end, total, first)
@@ -104,7 +104,7 @@ horizontal_gradient_span_scalar :: proc "contextless" (row: []Color, start, end:
 // horizontal_gradient_with_alpha_span fills row with straight-alpha colors
 // (0xAARRGGBB) stepping alpha, red, green, and blue across a horizontal line.
 horizontal_gradient_with_alpha_span :: #force_inline proc "contextless" (row: []u32, start, end: u32, total, first: int) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		horizontal_gradient_with_alpha_span_simd(row, start, end, total, first)
 	} else {
 		horizontal_gradient_with_alpha_span_scalar(row, start, end, total, first)
@@ -134,7 +134,7 @@ horizontal_gradient_with_alpha_span_scalar :: proc "contextless" (row: []u32, st
 // mix_with_alpha_span writes mix_with_alpha(start, end, u32(levels[i])) into
 // row[i] for each pixel in min(len(row), len(levels)).
 mix_with_alpha_span :: #force_inline proc "contextless" (row: []u32, start, end: u32, levels: []u8) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		mix_with_alpha_span_simd(row, start, end, levels)
 	} else {
 		mix_with_alpha_span_scalar(row, start, end, levels)
@@ -155,7 +155,7 @@ mix_with_alpha_span_scalar :: proc "contextless" (row: []u32, start, end: u32, l
 // PATH_COVERAGE_FULL_PIXEL, scales by the straight alpha of color, and blends
 // onto to[0 ..< count] in linear light. Returns the final running sum.
 path_coverage_span :: #force_inline proc "contextless" (to: [^]Color, cells: [^]i32, count: int, color: u32, square_root: ^[4096]u8, initial_sum: i32 = 0) -> i32 {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		return path_coverage_span_simd(to, cells, count, color, square_root, initial_sum)
 	} else {
 		return path_coverage_span_scalar(to, cells, count, color, square_root, initial_sum)

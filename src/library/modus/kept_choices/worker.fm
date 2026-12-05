@@ -1,14 +1,14 @@
-module kept_choices
+#module kept_choices
 
 // The keeper with its store, on a worker thread: the loop of the owner
 // asks, waits on the end of a job with its other waits, and takes it.
 
-import "modus:contract/chosen_values"
-import "modus:contract/errors"
-import "modus:contract/storage_status"
-import "modus:interface"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/chosen_values"
+#import "modus:contract/errors"
+#import "modus:contract/storage_status"
+#import "modus:interface"
+#import "modus:storage"
+#import "modus:system"
 
 // A keeper lives as long as its process: its worker holds its address, so
 // it is a global variable of the owner.

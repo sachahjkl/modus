@@ -1,11 +1,11 @@
-module debugger
+#module debugger
 
-import "modus:contract/call_outcome"
-import debug_object "modus:contract/debug_object"
-import "modus:contract/value_kinds"
-import "modus:disk_process"
-import "modus:contract/storage_status"
-import "modus:system"
+#import "modus:contract/call_outcome"
+debug_object :: #import "modus:contract/debug_object"
+#import "modus:contract/value_kinds"
+#import "modus:disk_process"
+#import "modus:contract/storage_status"
+#import "modus:system"
 
 // The log facts of the debugger (src/md/features/log_facts.md): the debug
 // objects that it reads from the store or refuses, the sessions that it

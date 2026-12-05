@@ -1,12 +1,12 @@
 #+build !freestanding
-module recipes_core
+#module recipes_core
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
 
 // The output entries of a recipe (src/md/features/recipes.md, "An output
 // entry as an input"): an entry of a recipe with no realisation, an entry

@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module venus_vulkan
+#module venus_vulkan
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/byte_order"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 @(test)
 reply_frame_encode_decode_refuses_corrupt_truncated_and_oversized :: proc(t: ^testing.T) {

@@ -4,16 +4,16 @@
 // imports, and for a module with an entry what the root service gives it. Each fact is
 // read from the source that the build reads: the list of the builds, the
 // source of the module (describe.fm), and the root service.
-module site
+#module site
 
-import "formula:collections"
-import "formula:strings"
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
-import "modus:graphics"
-import "rt"
-import "foundation"
-import "build"
+#import "std:collections"
+#import "std:strings"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
+#import "modus:graphics"
+#import "rt"
+#import "foundation"
+#import "build"
 
 // site_module_by_name gives the module of the module descriptions with this name.
 site_module_by_name :: proc(site: ^Site, name: string) -> (item: Site_Module, found: bool) {

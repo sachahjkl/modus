@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module network
+#module network
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The mask of each prefix length: 0, 1, 8, 16, 24, 31, 32 bits, and each
 // length past 32 refused.

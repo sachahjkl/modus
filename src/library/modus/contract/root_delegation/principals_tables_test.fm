@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module root_delegation
+#module root_delegation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The borders of the table commands of the principals service: each word
 // that names no member, each principal at and past the bound, and each

@@ -19,20 +19,20 @@
 //   The term **asks_acts** lets it ask the trusted display for an act
 //   dialog, and for nothing else that serves the principal: it acts for
 //   nobody.
-module assistant_window
+#module assistant_window
 
-import "internal:assistant/conversation"
-import "internal:assistant/conversation_view"
-import assistant_contract "modus:contract/assistant"
-import "modus:contract/errors"
-import "modus:contract/module"
-import "modus:contract/reference_screen"
-import "modus:contract/scale_factor"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import box_layout "modus:layout"
-import "modus:system"
+#import "internal:assistant/conversation"
+#import "internal:assistant/conversation_view"
+assistant_contract :: #import "modus:contract/assistant"
+#import "modus:contract/errors"
+#import "modus:contract/module"
+#import "modus:contract/reference_screen"
+#import "modus:contract/scale_factor"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+box_layout :: #import "modus:layout"
+#import "modus:system"
 
 // Room for a table of the processes: about 90 cells of the font of the
 // cells, and 24 lines.

@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module operation_sequence
+#module operation_sequence
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/fixed_addresses"
-import "modus:contract/operation"
+#import "std:testing"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/operation"
 
 // The places of the mailbox do not meet: the header fits its page, the
 // sequence place holds the largest sequence, and the results start on a

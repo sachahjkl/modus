@@ -14,13 +14,13 @@
 // `trigonometry.sine` once at the start, and a palette of 256 colors from
 // three sines a third of a turn apart. Each pixel is the sum of four sines
 // of its place and of the frame number, in integers.
-module plasma
+#module plasma
 
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
-import "modus:trigonometry"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
+#import "modus:trigonometry"
 
 WIDTH :: 320
 HEIGHT :: 200

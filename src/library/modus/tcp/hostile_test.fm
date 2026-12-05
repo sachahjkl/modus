@@ -1,9 +1,9 @@
 #+build !freestanding
 #+build !modus
-module tcp
+#module tcp
 
-import "formula:testing"
-import "modus:contract/byte_order"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 // The tests of the faults that a read of the library as hostile input
 // found, and the cases that it found with no test. Each test failed before

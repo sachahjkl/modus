@@ -1,9 +1,9 @@
-module isolated
+#module isolated
 
-import "modus:contract/errors"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "base:intrinsics"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "base:intrinsics"
 
 // Tables and bytes as parameters in an isolated call
 // (docs/MODULE_CONTRACT.md, "Tables and bytes as parameters").

@@ -15,9 +15,9 @@
 // cell or a work row (`glyph.odin`, `placed.odin`).
 //
 // See [font](term:font) and [outline](term:outline).
-module vector_font
+#module vector_font
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
 // What is wrong with a font file or with a glyph. Each reader of this
 // package gives one, never a fault.
@@ -285,7 +285,7 @@ font_open :: proc "contextless" (bytes: []u8, directory: int = 0) -> (font: Font
 		font.map_groups = long_map_groups_check(bytes[long_map.offset:][:long_map.length]) or_return
 	}
 	if font.cff.version != 0 {
-		when CFF_COMPILED_IN {
+		#if CFF_COMPILED_IN {
 			cff_open(&font) or_return
 		} else {
 			return font, .Unknown_Format
@@ -493,7 +493,7 @@ glyph_outline :: proc "contextless" (font: ^Font_File, glyph: int, outline: ^Out
 	}
 	outline.advance = glyph_advance(font, glyph)
 	if font.cff.version != 0 {
-		when CFF_COMPILED_IN {
+		#if CFF_COMPILED_IN {
 			return cff_glyph_outline(font, glyph, outline)
 		} else {
 			return .Unknown_Format

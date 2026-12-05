@@ -1,7 +1,7 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
-import "modulus:slot_set"
+#import "base:intrinsics"
+#import "modulus:slot_set"
 
 // The sets of slots that several processors write with no common lock: the
 // holders of a process (handle_insert, which holds the lock of the process

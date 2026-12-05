@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module sentence
+#module sentence
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/errors"
-import "formula:testing"
+#import "modus:contract/errors"
+#import "std:testing"
 
 // A process that unmaps the code of the module that its starter recorded:
 // the sentence names the address, the module of the starter and who can

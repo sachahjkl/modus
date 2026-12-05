@@ -1,12 +1,12 @@
 // Pure argument and input parsing helpers for the C builder module
 // (src/md/features/application_lexicons.md, "The catalog of the system").
-module c_builder
+#module c_builder
 
-import "modus:contract/blake3"
-import "modus:contract/declaration_eval"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
 
 // Format property: maximum path depth inside a project source tree.
 MAX_SOURCE_PATH_SEGMENTS :: 32

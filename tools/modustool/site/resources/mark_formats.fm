@@ -10,15 +10,15 @@
 //     animation, with the time of each frame.
 // So a format adds no second way to compute a color of the heron, and a
 // test reads each format back into the pixels of the picture.
-module resources
+#module resources
 
-import "formula:collections"
-import "formula:format"
-import "formula:hash"
-import "formula:memory"
-import "modus:mark"
-import foundation "../foundation"
-import rt "../rt"
+#import "std:collections"
+#import "std:format"
+#import "std:hash"
+#import "std:memory"
+#import "modus:mark"
+foundation :: #import "../foundation"
+rt :: #import "../rt"
 
 // The format of the file of a request.
 Mark_Format :: enum {

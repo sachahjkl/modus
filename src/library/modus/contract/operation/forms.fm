@@ -1,4 +1,4 @@
-module operation
+#module operation
 
 // The form of each kernel operation: its name, and the name and the form of
 // each parameter. The kernel reads the forms to find the error record of an

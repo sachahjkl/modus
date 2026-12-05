@@ -116,23 +116,23 @@
 // [named principal](term:named-principal) (docs/PRINCIPALS.md). It does not
 // show that a process that is not the console cannot reach these commands:
 // that is the work of the grants of the root service.
-module console
+#module console
 
-import "modus:contract/code_runs"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
-import "lex:lex_evaluator"
-import "modus:display"
-import "modus:key_path"
-import "modus:line_editor"
-import "modus:random"
-import "modus:system"
-import terminal "modus:terminal"
-import "modus:text_rendering"
-import "base:intrinsics"
+#import "modus:contract/code_runs"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
+#import "lex:lex_evaluator"
+#import "modus:display"
+#import "modus:key_path"
+#import "modus:line_editor"
+#import "modus:random"
+#import "modus:system"
+terminal :: #import "modus:terminal"
+#import "modus:text_rendering"
+#import "base:intrinsics"
 
 // Itself and four sandboxes, each a call host with its thread. The tool counts
 // the module and six thread stacks (measured peak at ready 2552 pages for a

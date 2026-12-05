@@ -1,4 +1,4 @@
-module disk_process
+#module disk_process
 
 // Machine grants: rows of principal 0's disk grant table, tagged with the
 // machine key, conferring scoped authority over the machine to named
@@ -18,7 +18,7 @@ module disk_process
 // - Machine recovery key restores both scopes to an existing named principal
 //   on the chooser.
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Plan value: maximum machine grant rows in principal 0's disk grant table,
 // holding every admitted principal with room past PRINCIPAL_CAPACITY - 1.

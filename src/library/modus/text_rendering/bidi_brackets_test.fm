@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module text_rendering
+#module text_rendering
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
 
 // The levels of the glyphs of a line, by the byte of each.
 @(private = "file")

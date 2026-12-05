@@ -5,7 +5,7 @@
 // commit check that prevents a limited share from exceeding its own quota or
 // thinning versions of the parent store in one freestanding package owned by
 // the storage service.
-module share_quota
+#module share_quota
 
 // Closed set of reasons why a share block limit request at storage.share is
 // accepted or refused.

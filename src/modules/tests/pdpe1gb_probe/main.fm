@@ -2,12 +2,12 @@
 // across schedule(), 1 GiB PDPT leaf mappings, zero-allocation demotion via
 // Process.demotion_tables, and run reclamation on a 4 GiB pdpe1gb machine
 // (src/md/features/frames_of_a_process.md).
-module pdpe1gb_probe
+#module pdpe1gb_probe
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // The tool counts the module, its load and its thread. The 1 GiB test object
 // allocates after ready from pdpe1gb_probe's row in test_plan_values.

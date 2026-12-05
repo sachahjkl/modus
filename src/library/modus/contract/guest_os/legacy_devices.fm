@@ -1,4 +1,4 @@
-module guest_os
+#module guest_os
 
 // The legacy devices of a personal computer that a Linux guest of 64 bits
 // uses with no firmware table: the serial port 8250 (its console), the

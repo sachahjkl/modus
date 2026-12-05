@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module display
+#module display
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "modus:contract/ring"
-import "modus:system"
-import "formula:testing"
+#import "modus:contract/ring"
+#import "modus:system"
+#import "std:testing"
 
 // The close of a window (src/md/features/window_close.md): the event
 // Close_Asked, and the one answer Close_Ready of the library.

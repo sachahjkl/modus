@@ -2,9 +2,9 @@
 //   formula --collection modus=build/formula/modus/library/modus \
 //           --collection internal=build/formula/modus/library/internal \
 //           --define TARGET_OS=Freestanding run src/modules/system/debugger_window run_act_queue_tests
-module debugger_window
+#module debugger_window
 
-import "modus:system"
+#import "modus:system"
 
 @(private = "file")
 queue_empty :: proc() {

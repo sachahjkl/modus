@@ -3,13 +3,13 @@
 // the site is built, with no script and no other file than the font. The
 // text of the diagram stays in the page under the picture. A diagram that
 // the tool cannot draw stops the command with its file and its line.
-module site
+#module site
 
-import "formula:format"
-import "formula:strings"
-import "foundation"
-import "resources"
-import "rt"
+#import "std:format"
+#import "std:strings"
+#import "foundation"
+#import "resources"
+#import "rt"
 
 // The font of the diagrams in the site, and the name of its family in the
 // style sheet. The text of a picture asks for this font only, so the

@@ -14,11 +14,11 @@
 //   [24..28] segment_length u32 (power of two in [4, 262144])
 //   [28..32] segment_count  u32 (>= 1)
 //   [32..]   fingerprints   (segment_count + 2) * segment_length bytes
-module xor_filter
+#module xor_filter
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
 
 // Format property: the byte length of the serialized filter header, and the
 // place of each field after the format header.

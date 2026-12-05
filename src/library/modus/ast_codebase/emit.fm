@@ -1,6 +1,6 @@
 // Lowering from content-addressed AST definitions to freestanding C and Lex
 // (src/md/features/codebase_ast.md).
-module ast_codebase
+#module ast_codebase
 
 @(private = "file")
 Emit_Writer :: struct {

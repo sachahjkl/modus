@@ -6,14 +6,14 @@
 // or of a symbol states the kind of each value that it writes; no text is
 // classified by its look, but a column of the kind Number or Date, whose
 // writer already stated what it holds.
-module site
+#module site
 
-import "formula:strings"
-import "foundation"
-import "modus:contract/value_kinds"
-import "modus:graphics"
-import "modus:kind_icons"
-import "rt"
+#import "std:strings"
+#import "foundation"
+#import "modus:contract/value_kinds"
+#import "modus:graphics"
+#import "modus:kind_icons"
+#import "rt"
 
 // The icons are the kind icons of the system (src/library/modus/kind_icons): pixel
 // forms on a grid of 12 by 12 cells, as the heron of the mark is. Each cell

@@ -3,13 +3,13 @@
 // that its file has now. When the form changes, the reader says which line
 // does not have the expected form, and the command `site` stops, so that the
 // site never shows a part of a file that it did not understand.
-module site
+#module site
 
-import "checks"
-import "formula:collections"
-import "formula:format"
-import "foundation"
-import "rt"
+#import "checks"
+#import "std:collections"
+#import "std:format"
+#import "foundation"
+#import "rt"
 
 SITE_README_FILE :: "README.md"
 SITE_DESIGN_FILE :: "docs/DESIGN.md"

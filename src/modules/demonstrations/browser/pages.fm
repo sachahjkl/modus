@@ -1,8 +1,8 @@
-module browser
+#module browser
 
-import "modus:contract/html_css"
-import "modus:graphics"
-import "modus:system"
+#import "modus:contract/html_css"
+#import "modus:graphics"
+#import "modus:system"
 
 // The addresses and the pages built into the browser. Nothing here reads
 // the network: each page is HTML and CSS that this file writes into a

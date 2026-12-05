@@ -15,12 +15,12 @@
 //   record serialization).
 // - Closure exports disable early cutoff and fall back to file-hash matching.
 // - Any evaluation that executed `trace(...)` opts out of L2 caching.
-module lex_evaluator
+#module lex_evaluator
 
-import "modus:contract/blake3"
-import "modus:contract/declaration_eval"
-import "modus:hash_table"
-import "lex:lex_parser"
+#import "modus:contract/blake3"
+#import "modus:contract/declaration_eval"
+#import "modus:hash_table"
+#import "lex:lex_parser"
 
 // Caller-supplied sizing for a Query_Cache.
 Query_Cache_Pools :: struct {

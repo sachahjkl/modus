@@ -53,18 +53,18 @@
 // **What it does not protect.** The secret crosses the interface of the TPM
 // in clear: no session encrypts the parameters. A software TPM on the host
 // sees each secret anyway.
-module tpm_device_service
+#module tpm_device_service
 
-import "base:intrinsics"
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "modus:contract/tpm_service"
-import "modus:contract/value_kinds"
-import "modus:random"
-import "modus:system"
-import "driver:tpm2"
+#import "base:intrinsics"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:contract/tpm_service"
+#import "modus:contract/value_kinds"
+#import "modus:random"
+#import "modus:system"
+#import "driver:tpm2"
 
 // The registers of locality 0 of the CRB interface, from the start of its
 // page (TCG PC Client Platform TPM Profile, the CRB interface).

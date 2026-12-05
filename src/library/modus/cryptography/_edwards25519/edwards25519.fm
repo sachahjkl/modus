@@ -1,5 +1,5 @@
 // Altered source: Odin dev-2026-11a, core/crypto/_edwards25519/edwards25519.odin; only its package name and its imports changed (src/library/modus/cryptography/origin.manifest, docs/CRYPTOGRAPHY.md).
-module modus__edwards25519
+#module modus__edwards25519
 
 /*
 This implements the edwards25519 composite-order group, primarily for
@@ -12,8 +12,8 @@ See:
 - https://www.hyperelliptic.org/EFD/g1p/auto-twisted-extended-1.html
 */
 
-import crypto "modus:cryptography/compatibility_crypto"
-import field "modus:cryptography/_fiat/field_curve25519"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+field :: #import "modus:cryptography/_fiat/field_curve25519"
 
 zero_explicit :: crypto.zero_explicit
 

@@ -1,4 +1,4 @@
-module bar
+#module bar
 
 // The close of a window as a state machine with no ring and no clock
 // (src/md/features/window_close.md): the compositor gives it the press, the
@@ -6,7 +6,7 @@ module bar
 // control ring, and it says what to send. The zero value is a window with
 // no close, so a slot that Client_Remove clears starts again from it.
 
-import "modus:display"
+#import "modus:display"
 
 Window_Close :: struct {
 	asked_at:        u64, // The time of the system of the press, in milliseconds, or 0: no close.

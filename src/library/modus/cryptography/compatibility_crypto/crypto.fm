@@ -6,9 +6,9 @@
 // Not here: rand_bytes and random_generator of the origin, which ask the
 // operating system for entropy. A process of this system has its own
 // generator (src/library/modus/random), seeded by the root service.
-module compatibility_crypto
+#module compatibility_crypto
 
-import subtle "modus:cryptography/_subtle"
+subtle :: #import "modus:cryptography/_subtle"
 
 // zero_explicit writes 0 in len bytes at data, with erase_secret_bytes of
 // src/runtime/memory.asm: a call that the compiler cannot remove.

@@ -1,9 +1,9 @@
 // The wire contract for syntax-highlighted code runs (docs/CONSOLE.md, section 7).
 // A producer (such as the Lex scanner in console_language) sends kinds, not colors,
 // and a renderer maps each kind to a color class of the appearance in force.
-module code_runs
+#module code_runs
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // What a run of code is.
 Code_Kind :: enum u8 {

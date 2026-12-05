@@ -6,10 +6,10 @@
 // for any request: each byte is accepted only after its BLAKE3 hash, and a
 // realisation only after its recipe hash, its signer and its Ed25519
 // signature. A refused answer changes nothing: the caller drops the bytes.
-module object_cache
+#module object_cache
 
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
 
 // The largest body of one blob that a single fetch() of the page holds whole
 // in memory (16 MiB). Larger blobs need ranged fetches with proofs.

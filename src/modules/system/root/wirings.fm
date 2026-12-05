@@ -1,4 +1,4 @@
-module root
+#module root
 
 // Delegated wiring core bridge (src/md/api/root_service_split.md).
 //
@@ -19,19 +19,19 @@ module root
 // - driving in-flight requests to `wiring` asynchronously from
 //   `root_loop_pass` so the core never blocks on the delegated service.
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:contract/wide_grants"
-import ws "modus:contract/wiring_service"
-import "internal:root/start_policy_rules"
-import "modus:random"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:contract/wide_grants"
+ws :: #import "modus:contract/wiring_service"
+#import "internal:root/start_policy_rules"
+#import "modus:random"
+#import "modus:system"
 
 // Bound on restarts of the delegated wiring service after a crash.
 WIRING_RESTART_LIMIT :: 3

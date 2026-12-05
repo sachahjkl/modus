@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module object_cache
+#module object_cache
 
-import _rt "base:runtime"
-import "formula:crypto"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/tree_hash"
+_rt :: #import "base:runtime"
+#import "std:crypto"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/tree_hash"
 
 @(private = "file")
 make_sample_hash :: proc(seed: u8) -> blake3.Hash {

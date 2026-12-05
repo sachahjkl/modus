@@ -4,9 +4,9 @@
 // collector: a machine commits it from the budget of the collector
 // (src/modules/system/collector/space_window_memory.odin). No build of the
 // system reads this file.
-module wide_grants
+#module wide_grants
 
-import "base:runtime"
+#import "base:runtime"
 
 // The places that a table on the heap holds at most: a host test that
 // passes it asks for a budget that a test does not reach.

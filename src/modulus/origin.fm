@@ -1,9 +1,9 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modulus:slot_set"
+#import "base:intrinsics"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modulus:slot_set"
 
 // The origin tree: what came from which handle. Kernel state is flat tables
 // with no pointer tree, so the tree is one table of links below

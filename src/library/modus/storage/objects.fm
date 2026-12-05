@@ -1,16 +1,16 @@
 // Client helpers for read-only object mapping (map_object) and durable pin
 // management (pin_object, unpin_object, list_pins) on the storage service
 // (src/md/features/objects_by_hash.md).
-module storage
+#module storage
 
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/storage_object"
-import "modus:contract/storage_status"
-import store_contract "modus:contract/store"
-import "modus:system"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/storage_object"
+#import "modus:contract/storage_status"
+store_contract :: #import "modus:contract/store"
+#import "modus:system"
 
 // Format property: exact maximum byte length of a Map_Object_Request buffer
 // (60-byte header + OBJECT_PATH_LIMIT bytes).

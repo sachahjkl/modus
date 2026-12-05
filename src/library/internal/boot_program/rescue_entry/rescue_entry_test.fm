@@ -1,9 +1,9 @@
 #+build !freestanding
-module rescue_entry
+#module rescue_entry
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // A node of a device path of a length, with its type and subtype.
 @(private = "file")

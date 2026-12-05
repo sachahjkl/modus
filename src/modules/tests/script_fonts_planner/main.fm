@@ -22,20 +22,20 @@
 // script font set ...", then "script_fonts_planner: the principal accepted
 // the plan: generation 1, ..." or a line "script_fonts_planner: WRONG:
 // ...". It stops itself with Done, or Failed after a WRONG line.
-module script_fonts_planner
+#module script_fonts_planner
 
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/font_outlines"
-import "modus:contract/isolated"
-import "modus:contract/module"
-import "modus:contract/powerbox"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/role_contract"
-import "modus:contract/value_kinds"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/font_outlines"
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+#import "modus:contract/powerbox"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/role_contract"
+#import "modus:contract/value_kinds"
+#import "modus:storage"
+#import "modus:system"
 
 NAMES_A_CUT_SET :: #config(SCRIPT_FONTS_PLANNER_NAMES_A_CUT_SET, false)
 
@@ -48,7 +48,7 @@ MODULE_START_OBJECTS :: [?]system.Start_Object{BOOT_IMAGE_AND_CONNECTION_PAGES}
 CUT_BYTES :: 8
 // The name of the plan, which the dialog shows: the tool tells the dialogs
 // apart by it.
-PLAN_NAME :: "the cut font outlines" when NAMES_A_CUT_SET else "the font outlines"
+PLAN_NAME :: "the cut font outlines" #if NAMES_A_CUT_SET else "the font outlines"
 // The time between two polls of the decision of the principal.
 POLL_MILLISECONDS :: 20
 
@@ -130,7 +130,7 @@ entry :: proc "c" (ctx: ^system.Context) -> ! {
 		wrong("the font outlines of the boot image do not open; the problem", u64(problem.kind))
 	}
 	set := outlines.bytes
-	when NAMES_A_CUT_SET {
+	#if NAMES_A_CUT_SET {
 		set = set[:len(set) - CUT_BYTES]
 	}
 	hash := blake3.hash(set)

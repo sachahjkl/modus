@@ -1,6 +1,6 @@
-module kernel
+#module kernel
 
-import info "modus:contract/boot_info"
+info :: #import "modus:contract/boot_info"
 
 // A browser machine starts each other processor as a worker of the page on
 // the same shared memory (src/md/features/browser_machine.md, "Several

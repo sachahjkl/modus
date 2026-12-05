@@ -4,7 +4,7 @@
 // Slot 0 is reserved as the sentinel/null index. This package holds no global
 // state and imports nothing, so every operation runs in host tests and in the
 // freestanding x86-64 and wasm64p32 kernels.
-module reclaim_queue
+#module reclaim_queue
 
 // Intrusive link entry for one region index.
 Link :: struct {

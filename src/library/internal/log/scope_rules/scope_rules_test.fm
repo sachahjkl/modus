@@ -1,11 +1,11 @@
 #+build !freestanding
-module scope_rules
+#module scope_rules
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/log_scope"
-import "driver:principals"
+#import "std:testing"
+#import "modus:contract/log_scope"
+#import "driver:principals"
 
 @(test)
 root_fact_resets_when_first_part_is_lost_or_mismatched :: proc(t: ^testing.T) {

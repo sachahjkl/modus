@@ -4,13 +4,13 @@
 // what the search finds, then a card for each part of the docs.
 // Every count comes from the data that the pages and the index of the
 // search show; no count is typed.
-module site
+#module site
 
-import "formula:format"
-import "formula:strings"
-import "foundation"
-import "modus:contract/value_kinds"
-import "rt"
+#import "std:format"
+#import "std:strings"
+#import "foundation"
+#import "modus:contract/value_kinds"
+#import "rt"
 
 // One row of a card of the docs home. The two cards (the guides and the
 // reference) share one form: a lead (a number of a reading order or the

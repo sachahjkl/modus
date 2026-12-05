@@ -1,15 +1,15 @@
-module storage_service
+#module storage_service
 
-import "base:intrinsics"
-import gc_batch "internal:storage/group_commit"
-import principal_keys "internal:storage/principal_keys"
-import "internal:storage/storage_mount"
-import "modus:contract/errors"
-import format "modus:contract/store"
-import "driver:principals"
-import "modus:random"
-import "internal:storage/store_encryption"
-import "modus:system"
+#import "base:intrinsics"
+gc_batch :: #import "internal:storage/group_commit"
+principal_keys :: #import "internal:storage/principal_keys"
+#import "internal:storage/storage_mount"
+#import "modus:contract/errors"
+format :: #import "modus:contract/store"
+#import "driver:principals"
+#import "modus:random"
+#import "internal:storage/store_encryption"
+#import "modus:system"
 
 // The stores of a named principal (src/md/features/store_encryption.md).
 // Their cell keeps the name tag of their name, with OWNED_CELL_MARK as its

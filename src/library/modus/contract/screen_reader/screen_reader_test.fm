@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module screen_reader
+#module screen_reader
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 screen_reader_magnifier_and_braille_end_to_end :: proc(t: ^testing.T) {

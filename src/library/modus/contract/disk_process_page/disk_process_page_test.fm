@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module disk_process_page
+#module disk_process_page
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import op "modus:contract/operation"
-import "formula:testing"
+op :: #import "modus:contract/operation"
+#import "std:testing"
 
 // A row that the root service writes is found by its process slot and its
 // process serial, with its nickname and its hash; another serial in the

@@ -1,10 +1,10 @@
-module locks
+#module locks
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // A wake needs Write on its word. One memory object, mapped with Write and
 // a second time read-only: a thread waits on the word through the mapping

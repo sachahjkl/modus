@@ -1,9 +1,9 @@
-module log_history
+#module log_history
 
-import "modus:contract/enum_word"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+#import "modus:contract/enum_word"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The take of the records: each record that the window reads becomes a
 // part of a row, and each whole text or whole fact becomes a row of the

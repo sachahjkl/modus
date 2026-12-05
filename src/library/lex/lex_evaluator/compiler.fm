@@ -4,10 +4,10 @@
 // Compiles a lex_parser.Syntax_Tree directly into contiguous bytecode Protos,
 // canonical UTF-8 byte-order sorted Record_Shapes, and Call_Site_Descs inside
 // caller-owned evaluation pools. Zero heap allocation, zero global state.
-module lex_evaluator
+#module lex_evaluator
 
-import "lex:console_language"
-import "lex:lex_parser"
+#import "lex:console_language"
+#import "lex:lex_parser"
 
 // Maximum nesting of lexical function/thunk scopes during compilation.
 // Matches parser depth bound plus headroom for synthetic thunks.

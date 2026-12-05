@@ -82,12 +82,12 @@
 // - `name_refusal`: the rule of a name.
 //
 // See [store](term:store), [tree](term:tree) and [version](term:version).
-module store
+#module store
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/format_header"
-import "modus:contract/text_encoding"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+#import "modus:contract/text_encoding"
 
 BLOCK_SIZE :: 4096 // The bytes of one block of the disk: one page, one block of the block service.
 // The root block starts with the row Store_Root of format_header: the

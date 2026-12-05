@@ -1,19 +1,19 @@
 #+build !freestanding
 #+build !modus
-module text_rendering
+#module text_rendering
 
-import "base:intrinsics"
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:sync"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/font_characters"
-import "modus:contract/font_outlines"
-import "modus:contract/text_encoding"
-import "modus:vector_font"
+#import "base:intrinsics"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/font_characters"
+#import "modus:contract/font_outlines"
+#import "modus:contract/text_encoding"
+#import "modus:vector_font"
 
 @(private = "file")
 b612_file := #load("../../../../resources/fonts/b612.ttf")

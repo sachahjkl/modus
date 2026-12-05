@@ -33,18 +33,18 @@
 // one process.
 //
 // The design: (docs/STORAGE.md, "Versions, thinning and the limit") and (docs/STORAGE.md, "A loss of power").
-module persistence_check
+#module persistence_check
 
-import "modus:contract/errors"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
-import "modus:calendar"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/errors"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
+#import "modus:calendar"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
+#import "modus:storage"
+#import "modus:system"
 
 // The window is built with the interface package (docs/INTERFACE.md).
 window_memory: interface.Window_Memory(512, 8192)

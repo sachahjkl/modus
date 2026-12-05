@@ -9,13 +9,13 @@
 // A set of processors is a `u64`: bit n is the processor n. The cases
 // write sets of the 4 processors of the machine test; a case that needs
 // more processors than the machine has says so and checks nothing.
-module scheduler
+#module scheduler
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 PLACEMENT_SAMPLES :: 50 // Reports of one thread, after the first one that shows it inside its set.
 PLACEMENT_LIMIT_ROUNDS :: 1000

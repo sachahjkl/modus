@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/ring"
+#import "std:testing"
+#import "modus:contract/ring"
 
 // A writer that writes one record after each record that the reader takes:
 // the reader ends its turn after the records that the queue held at the

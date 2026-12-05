@@ -1,8 +1,8 @@
-module terminal_records
+#module terminal_records
 
-import "modus:contract/code_runs"
-import "modus:contract/enum_word"
-import "modus:contract/ring"
+#import "modus:contract/code_runs"
+#import "modus:contract/enum_word"
+#import "modus:contract/ring"
 
 // The intake of a terminal renderer that draws no window: serial_terminal,
 // grid_terminal and dom_terminal (src/md/features/console_renderers.md,

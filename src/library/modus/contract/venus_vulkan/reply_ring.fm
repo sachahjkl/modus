@@ -6,9 +6,9 @@
 // command types, and per-request payload bounds. Refuses truncated, corrupt,
 // misaligned, mismatched-sequence, or oversized replies without mutating
 // caller state or output slices.
-module venus_vulkan
+#module venus_vulkan
 
-import "modus:contract/byte_order"
+#import "modus:contract/byte_order"
 
 // Format property: deterministic 24-byte little-endian reply frame header
 // framing host Vulkan replies by sequence number. The frames live in

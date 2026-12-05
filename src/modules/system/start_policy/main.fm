@@ -1,16 +1,16 @@
 // The default and rescue start policy (src/md/features/start_policy.md):
 // starts each row in order, sends Machine_Usable once needed rows run, then
 // restarts stopped rows within their restart bound. Bounded to 400 lines.
-module start_policy
+#module start_policy
 
-import "modus:contract/call_outcome"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:contract/start_list"
-import "modus:contract/value_kinds"
-import ws "modus:contract/wiring_service"
-import "internal:start_policy/wiring_rows"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:contract/start_list"
+#import "modus:contract/value_kinds"
+ws :: #import "modus:contract/wiring_service"
+#import "internal:start_policy/wiring_rows"
+#import "modus:system"
 
 // Process stop notices wired from the root service core.
 stops: system.Record_Input(ws.Process_Stop_Notice)

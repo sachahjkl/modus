@@ -1,14 +1,14 @@
 // The changelog of the system (docs/glossary/project.md, "Changelog", "Release",
 // "Fragment"). CHANGELOG.md holds the releases, newest first, in the format
 // of Keep a Changelog 1.1.0.
-module checks
+#module checks
 
-import "formula:collections"
-import "formula:sort"
-import "formula:strings"
-import rt "../rt"
-import foundation "../foundation"
-import build "../build"
+#import "std:collections"
+#import "std:sort"
+#import "std:strings"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
+build :: #import "../build"
 
 CHANGELOG_FILE :: "CHANGELOG.md"
 FRAGMENT_FOLDER :: "changelog.d"

@@ -12,15 +12,15 @@
 //     (`agenda`, `tally`, `visitor`, `db_browser`, `store_explorer`) completely
 //     outside the repository tree, builds each via `module-build`, and
 //     validates both `.module` and `.debug` outputs.
-module commands
+#module commands
 
-import "formula:collections"
-import "formula:crypto"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
+#import "std:collections"
+#import "std:crypto"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
 
 DEBUG_OBJECT_MAGIC       :: "DEBUGOBJ"
 DEBUG_OBJECT_VERSION     :: u32(2)
@@ -553,12 +553,12 @@ build_outside_module :: proc(
 		return res
 	}
 
-	// Compile strictly against `formula:` and `modus:` ONLY (never `internal:`, `driver:`, `modulus:`).
+	// Compile strictly against `std:` and `modus:` ONLY (never `internal:`, `driver:`, `modulus:`).
 	cmd := collections.array_make(arena, string)
 	if release do _ = collections.array_append(&cmd, "--release")
 	if len(tc.formula_library) > 0 {
 		lb := strings.builder_make(arena)
-		_ = strings.builder_append_string(&lb, "formula=")
+		_ = strings.builder_append_string(&lb, "std=")
 		_ = strings.builder_append_string(&lb, tc.formula_library)
 		_ = collections.array_append(&cmd, "--collection")
 		_ = collections.array_append(&cmd, strings.builder_to_string(&lb))

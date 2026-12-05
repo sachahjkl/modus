@@ -5,11 +5,11 @@
 // Pure freestanding zero-allocation contract code: imports only base: and
 // modus:contract/*. Ed25519 signature verification runs through a caller-
 // supplied callback so this contract stays independent of support packages.
-module remote_display
+#module remote_display
 
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
 
 // ============================================================================
 // 1. Agent screen capture and settle state machine

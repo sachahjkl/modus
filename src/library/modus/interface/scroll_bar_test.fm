@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:testing"
-import "modus:contract/draw_record"
-import "modus:display"
-import "modus:graphics"
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:display"
+#import "modus:graphics"
 
 // The tests of the scroll bar: its geometry, the part under a point, what
 // a press, a hold, a page and a drag do, and the draw records of each

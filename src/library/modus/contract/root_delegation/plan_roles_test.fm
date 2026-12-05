@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module root_delegation
+#module root_delegation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The steps Loaded and Committed are members of the border; the word after the
 // last step and the largest word are refused.

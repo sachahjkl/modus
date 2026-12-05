@@ -65,24 +65,24 @@
 // Then `edit: undo: the text has N bytes, the caret at byte C, ...` and the
 // same for redo, and `edit: the selection has N bytes, from byte A to byte
 // B, over L lines` after a selection with Shift or the pointer.
-module edit
+#module edit
 
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/fixed_addresses"
-import "modus:contract/root_ring"
-import "modus:contract/storage_status"
-import store_contract "modus:contract/store"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
-import "modus:text_model"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:line_editor"
-import box_layout "modus:layout"
-import "modus:storage"
-import "modus:system"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/root_ring"
+#import "modus:contract/storage_status"
+store_contract :: #import "modus:contract/store"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
+#import "modus:text_model"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:line_editor"
+box_layout :: #import "modus:layout"
+#import "modus:storage"
+#import "modus:system"
 
 // The window is built with the interface package (docs/INTERFACE.md).
 window_memory: interface.Window_Memory(1024, 16384)

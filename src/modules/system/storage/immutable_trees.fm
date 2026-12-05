@@ -1,15 +1,15 @@
-module storage_service
+#module storage_service
 
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import format "modus:contract/store"
-import "modus:contract/tree_hash"
-import "modus:contract/value_kinds"
-import "internal:storage/immutable_tree"
-import "internal:storage/module_gc"
-import tree "internal:storage/storage_tree"
-import "modus:system"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+format :: #import "modus:contract/store"
+#import "modus:contract/tree_hash"
+#import "modus:contract/value_kinds"
+#import "internal:storage/immutable_tree"
+#import "internal:storage/module_gc"
+tree :: #import "internal:storage/storage_tree"
+#import "modus:system"
 
 // Immutable content-addressed trees and mark-and-sweep garbage collection for
 // the storage service (src/md/features/declarations.md;

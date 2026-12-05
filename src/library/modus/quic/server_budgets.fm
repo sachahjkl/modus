@@ -1,4 +1,4 @@
-module quic
+#module quic
 
 // The budgets of the work of new connections (docs/QUIC.md, section 6), and
 // the tokens that already took a record.

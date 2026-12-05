@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module wide_grants
+#module wide_grants
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/format_header"
+#import "std:testing"
+#import "modus:contract/format_header"
 
 // The border of an answer refuses each wrong word first: no flow, a
 // decision that names nothing, a refusal with words, scopes that name no

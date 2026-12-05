@@ -1,8 +1,8 @@
-module quic_echo
+#module quic_echo
 
-import "modus:contract/value_kinds"
-import "modus:quic"
-import "modus:quic_server"
+#import "modus:contract/value_kinds"
+#import "modus:quic"
+#import "modus:quic_server"
 
 // The log facts of quic_echo (src/md/features/log_facts.md): each fact
 // template is the line that the process wrote before it was a fact, so a

@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module lex_evaluator
+#module lex_evaluator
 
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
-import "modus:contract/declaration_eval"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "modus:contract/declaration_eval"
 
 @(private = "file")
 QC_File_Map :: struct {

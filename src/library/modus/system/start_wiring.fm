@@ -1,10 +1,10 @@
-module system
+#module system
 
-import "modus:contract/call_outcome"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/ring"
+#import "modus:contract/call_outcome"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/ring"
 
 // The wiring of a process before its first instruction
 // (src/md/features/module_outputs.md, "The wiring list of a start"). A

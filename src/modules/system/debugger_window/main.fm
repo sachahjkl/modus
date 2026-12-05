@@ -52,15 +52,15 @@
 // `break_at`, `watch` and `memory` take it in the console. A click on a row
 // does what a key does: a thread or a frame is chosen, a source line gets a
 // breakpoint, a breakpoint is removed.
-module debugger_window
+#module debugger_window
 
-import "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import box_layout "modus:layout"
-import "modus:system"
+#import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+box_layout :: #import "modus:layout"
+#import "modus:system"
 
 // The tool counts the module, its load, its two threads (the window and the
 // worker of interface.Background_Work, which runs each call of the service)

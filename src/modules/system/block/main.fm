@@ -63,17 +63,17 @@
 // declares with `Memory_Physical`
 // (docs/ARCHITECTURE.md, "K5. Device grant and interrupts"). The design of the storage above it is in
 // docs/STORAGE.md.
-module block_service
+#module block_service
 
-import "modus:contract/call_outcome"
-import "modus:contract/block"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "driver:pci"
-import "modus:system"
-import "driver:virtio"
+#import "modus:contract/call_outcome"
+#import "modus:contract/block"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "driver:pci"
+#import "modus:system"
+#import "driver:virtio"
 
 FEATURE_FLUSH :: 9 // The device has a cache for writes, and the request Flush.
 

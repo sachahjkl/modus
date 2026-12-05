@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module console_prompt
+#module console_prompt
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 wide_grant_policy_restart_groups_and_service_time_charging :: proc(t: ^testing.T) {

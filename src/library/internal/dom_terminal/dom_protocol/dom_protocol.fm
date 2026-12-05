@@ -1,4 +1,4 @@
-module dom_protocol
+#module dom_protocol
 
 // The lines that dom_terminal writes on the second serial port for a page
 // that draws the terminal with the document of a browser
@@ -15,9 +15,9 @@ module dom_protocol
 // sequence becomes one '?'. A line that does not fit its buffer is not
 // written at all, so the page never reads half an object.
 
-import "modus:contract/code_runs"
-import "modus:contract/text_encoding"
-import terminal_records "modus:terminal"
+#import "modus:contract/code_runs"
+#import "modus:contract/text_encoding"
+terminal_records :: #import "modus:terminal"
 
 // The bytes of the longest line: an edit line of EDIT_TEXT_LIMIT bytes,
 // escaped to at most two bytes for each byte, with EDIT_CODE_RUN_LIMIT

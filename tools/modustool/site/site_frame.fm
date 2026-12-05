@@ -7,16 +7,16 @@
 //
 // This file holds the record of the site, the command, the frame of every
 // page (the bar, the breadcrumbs, the foot) and the checks of the pages.
-module site
+#module site
 
-import "formula:collections"
-import "formula:sort"
-import "formula:strings"
-import "rt"
-import "foundation"
-import "resources"
-import "build"
-import "checks"
+#import "std:collections"
+#import "std:sort"
+#import "std:strings"
+#import "rt"
+#import "foundation"
+#import "resources"
+#import "build"
+#import "checks"
 
 // The address of the site: the pages get canonical addresses, Open Graph,
 // a JSON-LD graph and a sitemap from it. An empty address gives a site of

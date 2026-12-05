@@ -3,14 +3,14 @@
 // principal from the powerbox by pages, and the powerbox checks the pick
 // against its copy of the list. The compositor holds no list of stores and
 // no connection to the storage service.
-module compositor
+#module compositor
 
-import "base:intrinsics"
-import "internal:compositor/bar"
-import "modus:contract/enum_word"
-import "modus:contract/powerbox"
-import "modus:contract/ring"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:compositor/bar"
+#import "modus:contract/enum_word"
+#import "modus:contract/powerbox"
+#import "modus:contract/ring"
+#import "modus:system"
 
 picker_ring: ring.Ring
 picker_region: []u8

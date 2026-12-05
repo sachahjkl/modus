@@ -1,7 +1,7 @@
-module guest_os
+#module guest_os
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // Devices of the guest in the form of the virtio specification, version
 // 1.2: the transport "virtio over MMIO", version 2, and split virtqueues.

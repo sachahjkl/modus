@@ -1,4 +1,4 @@
-module guest_os
+#module guest_os
 
 // The console line: the bytes that a Linux guest writes on its serial port,
 // turned into lines of text for a terminal of the system

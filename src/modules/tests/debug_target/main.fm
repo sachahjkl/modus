@@ -34,10 +34,10 @@
 // (tools/modustool/machine/debugger_scenario.odin, DEBUG_TARGET_LINE_OF_THE_LOAD
 // and DEBUG_TARGET_LINE_OF_THE_STORE): a change of this file above that
 // procedure changes those two numbers.
-module debug_target
+#module debug_target
 
-import "base:intrinsics"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:system"
 
 // Its main thread, and one thread that only waits.
 MODULE_BUDGET :: system.Stated_Budget{threads = 2}

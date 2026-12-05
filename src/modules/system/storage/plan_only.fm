@@ -1,9 +1,9 @@
-module storage_service
+#module storage_service
 
-import module "modus:contract/module"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "internal:storage/storage_retention"
+module :: #import "modus:contract/module"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "internal:storage/storage_retention"
 
 // plan_only describes the plan-only values of the storage service: the two times of the retention rule of the versions. Only the plan of principal 0 gives them (src/md/features/module_settings.md, "Plan records"); the console types a plan by this description. Each call is refused.
 //

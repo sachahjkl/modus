@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module machine_sync
+#module machine_sync
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/role_contract"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/role_contract"
 
 @(test)
 merkle_sync_peer_authenticated_grant_replay_defense :: proc(t: ^testing.T) {

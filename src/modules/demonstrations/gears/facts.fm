@@ -1,4 +1,4 @@
-module gears
+#module gears
 
 // The log facts of gears (src/md/features/log_facts.md).
 

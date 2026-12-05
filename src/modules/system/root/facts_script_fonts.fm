@@ -1,7 +1,7 @@
-module root
+#module root
 
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
 
 // The facts of the script font set of the machine (script_fonts.odin).
 

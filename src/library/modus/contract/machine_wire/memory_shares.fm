@@ -1,4 +1,4 @@
-module machine_wire
+#module machine_wire
 
 // The shares of the memory of the mesh (src/md/features/several_machines.md,
 // "State"): the tables of a peer grow from the budget of

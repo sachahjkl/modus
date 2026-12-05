@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module venus_vulkan
+#module venus_vulkan
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/byte_order"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 // The round trip of each object and recording command of the 2D draw: the
 // encoder writes it, the decoder of the renderer side reads it back whole,

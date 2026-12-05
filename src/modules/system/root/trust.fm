@@ -1,11 +1,11 @@
-module root
+#module root
 
-import "modus:contract/blake3"
-import info "modus:contract/boot_info"
-import op "modus:contract/operation"
-import "modus:contract/system_description"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/blake3"
+info :: #import "modus:contract/boot_info"
+op :: #import "modus:contract/operation"
+#import "modus:contract/system_description"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The check of the root service (docs/TRUSTED_BOOT.md, "Layer 1: the signed system description").
 //

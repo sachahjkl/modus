@@ -1,7 +1,7 @@
-module network
+#module network
 
-import "modus:contract/datagram"
-import "modus:contract/errors"
+#import "modus:contract/datagram"
+#import "modus:contract/errors"
 
 // The decisions of the network service on the grant word of a command of the
 // control ring, as functions with no input or output, so that the host

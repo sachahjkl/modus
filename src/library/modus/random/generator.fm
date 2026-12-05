@@ -37,15 +37,15 @@
 //
 // See [random generator](term:random-generator),
 // [random seed](term:random-seed) and [seed strength](term:seed-strength).
-module random
+#module random
 
-import "base:intrinsics"
-import "modus:contract/errors"
-import "modus:contract/fresh_bytes"
-import op "modus:contract/operation"
-import "modus:system"
-import "modus:cryptography/chacha20"
-import crypto "modus:cryptography/compatibility_crypto"
+#import "base:intrinsics"
+#import "modus:contract/errors"
+#import "modus:contract/fresh_bytes"
+op :: #import "modus:contract/operation"
+#import "modus:system"
+#import "modus:cryptography/chacha20"
+crypto :: #import "modus:cryptography/compatibility_crypto"
 
 SEED_SIZE :: 32 // The bytes of a seed and of a key of ChaCha20.
 REFILL_BLOCKS :: 13 // The blocks of 64 bytes of ChaCha20 of one refill: 832 bytes.

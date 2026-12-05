@@ -8,7 +8,7 @@
 // host tests.
 //
 // This package allocates no memory and calls no kernel operation.
-module delivery_count
+#module delivery_count
 
 // highest_power_of_two_at_most gives the largest power of two that is not
 // above value, and 0 for 0.

@@ -14,14 +14,14 @@
 // starts other bytes.
 //
 // Allocates no memory and calls no kernel operation.
-module disk_processes_core
+#module disk_processes_core
 
-import "modus:contract/blake3"
-import "modus:contract/errors"
-import "modus:contract/object_cache"
-import "modus:contract/rich_toolkit"
-import rd "modus:contract/root_delegation"
-import "modus:disk_process"
+#import "modus:contract/blake3"
+#import "modus:contract/errors"
+#import "modus:contract/object_cache"
+#import "modus:contract/rich_toolkit"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:disk_process"
 
 #assert(disk_process.FILE_BYTES_LIMIT == rd.MODULE_BYTES_LIMIT)
 #assert(disk_process.SCAN_WANTED_CAPACITY == rd.LOAD_IMPORT_CAPACITY)

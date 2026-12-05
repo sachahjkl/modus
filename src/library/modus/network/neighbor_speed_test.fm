@@ -4,12 +4,12 @@
 // that it does not hold, the worst find, and a learn that replaces the
 // oldest entry while requests wait for other addresses. It prints the least
 // time of one call over its batches, and checks no speed.
-module network
+#module network
 
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
 
 @(test)
 the_cost_of_a_full_table_of_neighbors :: proc(t: ^testing.T) {

@@ -29,7 +29,7 @@
 //
 // The design is in (docs/MODULE_CONTRACT.md, "8. Errors that diagnose"). See
 // [error record](term:error-record).
-module errors
+#module errors
 
 // The error record: what a call that failed says about why, as seven
 // integers.

@@ -5,9 +5,9 @@
 // Hardware_Key_Purpose.Approve_Wide_Grant, "modus.wide_grant" scope, User
 // Presence and User Verification, single-use challenge consumption, and
 // per-principal monotonic sign counters without heap allocation.
-module wide_grant_flow
+#module wide_grant_flow
 
-import "modus:contract/hardware_keys"
+#import "modus:contract/hardware_keys"
 
 // Format property: canonical scope string bound to every wide-grant approval.
 WIDE_GRANT_HARDWARE_SCOPE :: "modus.wide_grant"

@@ -1,9 +1,9 @@
-module interface
+#module interface
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:system"
 
 // The background work of a window: one worker thread that runs one job at a
 // time, so that a call that waits for another process never runs on the

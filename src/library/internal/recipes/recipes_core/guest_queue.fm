@@ -8,12 +8,12 @@
 // queued a build may cancel it: a waiting build leaves the queue, a running
 // build ends at the next exit of its guest. This file is the state
 // machine; the service holds its lock around each call.
-module recipes_core
+#module recipes_core
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import gb "modus:contract/guest_builder"
-import pr "modus:contract/plans_recipes"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+gb :: #import "modus:contract/guest_builder"
+pr :: #import "modus:contract/plans_recipes"
 
 // The guest builds that the service holds: the running one and the ones
 // that wait.

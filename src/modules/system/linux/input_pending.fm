@@ -3,9 +3,9 @@
 // receive buffers that its driver posted hold; a paste of the terminal
 // gives up to the limit of the clipboard at once. The bytes wait here, and
 // go to the guest as it posts buffers, so no character of a paste is lost.
-module linux_shell
+#module linux_shell
 
-import "modus:contract/guest_os"
+#import "modus:contract/guest_os"
 
 // The bytes that wait for room in the guest: a whole paste, and the keys
 // typed after it.

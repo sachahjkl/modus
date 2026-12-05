@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module operation_sequence
+#module operation_sequence
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/operation"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/operation"
 
 // The tests write a whole sequence with the writer, damage one word of its
 // bytes, and check the refusal of the reader: its problem, its index, its

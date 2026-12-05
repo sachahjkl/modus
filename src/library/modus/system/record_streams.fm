@@ -1,8 +1,8 @@
-module system
+#module system
 
-import "base:intrinsics"
-import module "modus:contract/module"
-import "modus:contract/output"
+#import "base:intrinsics"
+module :: #import "modus:contract/module"
+#import "modus:contract/output"
 
 // The declarations of the record outputs and the record inputs of a module
 // (docs/MODULE_CONTRACT.md, "The record outputs and the record inputs").

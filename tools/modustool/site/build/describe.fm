@@ -1,18 +1,18 @@
 // Package source description, record/enum layout extraction, floor count,
 // comment Markdown conversion, and field value rendering for Modus modules
 // (ported from describe.odin, convert.odin, floor_count.odin).
-module build
+#module build
 
-import "formula:collections"
-import "formula:strings"
-import module "modus:contract/module"
-import "modus:contract/module_file_writer"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/scale_factor"
-import "modus:contract/value_kinds"
-import rt "../rt"
-import foundation "../foundation"
+#import "std:collections"
+#import "std:strings"
+module :: #import "modus:contract/module"
+#import "modus:contract/module_file_writer"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/scale_factor"
+#import "modus:contract/value_kinds"
+rt :: #import "../rt"
+foundation :: #import "../foundation"
 
 // ============================================================================
 // Core description types (from convert.odin, facts.odin, record_streams.odin)
@@ -1062,7 +1062,7 @@ file_package_doc_comment :: proc(tokens: []rt.Fm_Token) -> string {
 		if tok.kind == .Newline || tok.kind == .Comment {
 			continue
 		}
-		if tok.text == "module" || tok.text == "package" {
+		if tok.text == "#module" || tok.text == "module" || tok.text == "package" {
 			return rt.fm_collect_doc_comment(tokens, i)
 		}
 		break

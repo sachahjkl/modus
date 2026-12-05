@@ -1,4 +1,4 @@
-module server
+#module server
 
 // The pages that the server serves by name: objects of its private store in
 // the storage service, as each process has one. The server reads them into
@@ -15,9 +15,9 @@ module server
 // The store holds each page under its name, and one object PAGE_INDEX_NAME
 // with the names of the pages.
 
-import "modus:storage"
-import "modus:system"
-import "modus:web"
+#import "modus:storage"
+#import "modus:system"
+#import "modus:web"
 
 PAGE_CAPACITY :: 16
 PAGE_SIZE_LIMIT :: 60 * 1024 // Bytes of one page: the call region of a connection has 64 KiB.

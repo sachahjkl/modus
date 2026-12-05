@@ -5,9 +5,9 @@
 // tokens from theme_current(frame). When no custom theme is pushed on the
 // frame, widget_theme_default() derives every role directly from the active
 // graphics.colors table (dark, light, and forced high-contrast modes).
-module interface
+#module interface
 
-import "modus:graphics"
+#import "modus:graphics"
 
 // Plan value: nested themed subtrees in one frame (window -> card -> panel -> modal -> popup).
 THEME_STACK_CAPACITY :: 8

@@ -1,11 +1,11 @@
-module terminal_records
+#module terminal_records
 
 // Terminal-side color mapping and ring transmission for syntax-highlighted
 // code runs (modus:contract/code_runs).
 
-import "modus:contract/code_runs"
-import "modus:contract/ring"
-import "modus:graphics"
+#import "modus:contract/code_runs"
+#import "modus:contract/ring"
+#import "modus:graphics"
 
 #assert(code_runs.CODE_RUN_LIMIT == RUN_LIMIT / size_of(code_runs.Code_Run))
 #assert(EDIT_TEXT_LIMIT <= int(max(u16)))

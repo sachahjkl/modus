@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module isolated
+#module isolated
 
-import "formula:random"
-import "formula:testing"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import module "modus:contract/module"
+#import "std:random"
+#import "std:testing"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
 
 @(private = "file")
 description :: proc(types: ..module.Type) -> (function: module.Function) {

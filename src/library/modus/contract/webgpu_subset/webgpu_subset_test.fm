@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module webgpu_subset
+#module webgpu_subset
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:contract/draw_record"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/draw_record"
 
 @(test)
 enum_and_usage_borders :: proc(t: ^testing.T) {

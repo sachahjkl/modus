@@ -1,4 +1,4 @@
-module network
+#module network
 
 // The address of the interface of the network service: its own address,
 // its gateway and the length of the prefix of its network. The prefix

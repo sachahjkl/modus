@@ -1,7 +1,7 @@
-module module
+#module module
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
 
 // The optional parameters and the settings of a parameter
 // (src/md/features/module_settings.md, "The description of a parameter").

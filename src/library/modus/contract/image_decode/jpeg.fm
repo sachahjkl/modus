@@ -1,6 +1,6 @@
-module image_decode
+#module image_decode
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
 // Freestanding, zero-allocation baseline sequential DCT JPEG decoder
 // (ITU-T T.81): validates SOI, DQT (8-bit quantization tables), DHT (DC/AC
@@ -13,9 +13,9 @@ import build_target "base:target"
 // without writing pixels; Pass 2 runs dequantization, separable integer 2D
 // IDCT (SSE2 on amd64), and YCbCr to RGBA conversion (SSE2 on amd64).
 
-import "base:intrinsics"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // Closed set of JPEG markers handled directly by the baseline decoder.
 Jpeg_Marker :: enum u8 {
@@ -163,7 +163,7 @@ YCBCR_CB_TO_B :: i32(7258)
 // jpeg_idct_8x8 transforms an 8x8 block of dequantized DCT coefficients into
 // 8x8 unsigned 8-bit sample values (level-shifted by +128 and clamped to 0..255).
 jpeg_idct_8x8 :: #force_inline proc "contextless" (coeffs: ^[64]i32, out_pixels: ^[64]u8) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		jpeg_idct_8x8_simd(coeffs, out_pixels)
 	} else {
 		jpeg_idct_8x8_scalar(coeffs, out_pixels)
@@ -289,7 +289,7 @@ jpeg_idct_8x8_scalar :: proc "contextless" (coeffs: ^[64]i32, out_pixels: ^[64]u
 // jpeg_ycbcr_to_rgba_row converts count pixels from separate Y, Cb, Cr planes
 // into interleaved 4-byte RGBA pixels (with alpha 255).
 jpeg_ycbcr_to_rgba_row :: #force_inline proc "contextless" (y, cb, cr: [^]u8, out_rgba: [^]u8, count: int) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		jpeg_ycbcr_to_rgba_row_simd(y, cb, cr, out_rgba, count)
 	} else {
 		jpeg_ycbcr_to_rgba_row_scalar(y, cb, cr, out_rgba, count)

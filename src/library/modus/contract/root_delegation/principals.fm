@@ -5,11 +5,11 @@
 //
 // The core cannot import the state machine of the service, so each record
 // that crosses the region is defined here, once, for both sides.
-module root_delegation
+#module root_delegation
 
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
 
 // The bytes of the name of a named principal: the name limit of the
 // principals of the core.

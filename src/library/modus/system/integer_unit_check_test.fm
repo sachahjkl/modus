@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import "formula:strings"
-import "formula:testing"
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
+#import "std:strings"
+#import "std:testing"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
 
 // The unit of an Integer parameter is part of the meaning of an export
 // (docs/MODULE_CONTRACT.md, "The unit of an Integer parameter"): the check

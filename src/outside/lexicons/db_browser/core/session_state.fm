@@ -1,6 +1,6 @@
 // Explicit UI/worker session state machine and docs/WRITING.md-compliant
 // status sentences for db_browser (src/md/features/db_browser.md).
-module db_browser_core
+#module db_browser_core
 
 // Inline capacity: newest CoW versions displayed in the sidebar Versions list.
 VERSION_LIST_CAPACITY :: 128

@@ -1,9 +1,9 @@
-module kernel
+#module kernel
 
-import "modus:contract/bridge_requester"
-import "modulus:iommu"
-import op "modus:contract/operation"
-import "base:intrinsics"
+#import "modus:contract/bridge_requester"
+#import "modulus:iommu"
+op :: #import "modus:contract/operation"
+#import "base:intrinsics"
 
 // The IOMMU of AMD (AMD-Vi): the procedures of this vendor behind the side
 // of the kernel that does not know the vendor (iommu.odin;

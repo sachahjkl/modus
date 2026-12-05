@@ -1,9 +1,9 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
-import "modulus:debug_exception"
-import op "modus:contract/operation"
-import "modulus:word_table"
+#import "base:intrinsics"
+#import "modulus:debug_exception"
+op :: #import "modus:contract/operation"
+#import "modulus:word_table"
 
 // The breakpoints of a thread, and the read of the memory of a process
 // (docs/ARCHITECTURE.md, "The debugger of a process").

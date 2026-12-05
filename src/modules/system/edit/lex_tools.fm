@@ -1,8 +1,8 @@
 // Freestanding Lex formatting and linting helpers for the in-OS editor
 // (src/md/features/lex_tools.md).
-module edit
+#module edit
 
-import "lex:lex_tools"
+#import "lex:lex_tools"
 
 // edit_format_lex_buffer formats a Lex text buffer into `out` using canonical
 // spacing and 2-space indentation.

@@ -5,11 +5,11 @@
 // lifecycle, present and frame validation, invalid draw and surface record
 // refusal, and two-client isolation. It never names a specific holder module
 // and imports contract packages only.
-module display_conformance
+#module display_conformance
 
-import "modus:contract/draw_record"
-import "modus:contract/role_contract"
-import "modus:contract/scale_factor"
+#import "modus:contract/draw_record"
+#import "modus:contract/role_contract"
+#import "modus:contract/scale_factor"
 
 // Closed set of conformance cases run against a Display holder.
 Conformance_Case :: enum u8 {

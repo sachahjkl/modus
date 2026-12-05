@@ -1,7 +1,7 @@
-module kernel
+#module kernel
 
-import info "modus:contract/boot_info"
-import "modulus:frame_runs"
+info :: #import "modus:contract/boot_info"
+#import "modulus:frame_runs"
 
 // Architecture-specific frame-run support on x86-64
 // (src/md/features/frames_of_a_process.md, "The other machines").

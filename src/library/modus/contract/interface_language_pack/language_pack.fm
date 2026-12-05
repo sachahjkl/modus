@@ -2,12 +2,12 @@
 // referencing BLAKE3 object-cache hashes so a machine fetches only the
 // languages and scripts its plan names (src/md/features/interface_language.md;
 // src/md/features/script_fonts.md).
-module interface_language_pack
+#module interface_language_pack
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/format_header"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/format_header"
 
 // The magics and the versions of the two manifests are the rows
 // Language_Pack_Manifest and Script_Font_Manifest of format_header.

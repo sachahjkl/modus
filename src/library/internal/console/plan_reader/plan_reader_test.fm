@@ -1,21 +1,21 @@
 #+build !freestanding
-module plan_reader
+#module plan_reader
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "lex:lex_evaluator"
-import "lex:lex_parser"
-import "modus:contract/blake3"
-import "modus:contract/chosen_values"
-import mod "modus:contract/module"
-import "modus:contract/module_file_writer"
-import description "modus:contract/plan_value_description"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/role_contract"
-import "modus:contract/value_kinds"
-import "modus:sentence"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "lex:lex_evaluator"
+#import "lex:lex_parser"
+#import "modus:contract/blake3"
+#import "modus:contract/chosen_values"
+mod :: #import "modus:contract/module"
+#import "modus:contract/module_file_writer"
+description :: #import "modus:contract/plan_value_description"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/role_contract"
+#import "modus:contract/value_kinds"
+#import "modus:sentence"
 
 // The boot image of the tests: a holder of Display, the browser, and the
 // holder of Storage with its plan-only values; another holder of Display

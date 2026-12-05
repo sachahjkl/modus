@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module language_tag
+#module language_tag
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
 
 // read_written reads a text, and gives the canonical text of its record.
 @(private = "file")

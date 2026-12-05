@@ -2,12 +2,12 @@
 //   formula --collection modus=build/formula/modus/library/modus \
 //           --collection internal=build/formula/modus/library/internal \
 //           --define TARGET_OS=Freestanding run src/modules/demonstrations/hall_of_fame run_layout_tests
-module hall_of_fame
+#module hall_of_fame
 
-import "modus:contract/scale_factor"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
+#import "modus:contract/scale_factor"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
 
 @(private = "file")
 hall_test_tree: layout.Box_Tree

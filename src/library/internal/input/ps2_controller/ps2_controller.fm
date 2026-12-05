@@ -1,7 +1,7 @@
 // The status port of the PS/2 controller, and the decision of each read of
 // the drain at the start of the input service: a pure part, which the host
 // tests (src/md/features/missing_hardware.md).
-module ps2_controller
+#module ps2_controller
 
 STATUS_OUTPUT_FULL :: 1 << 0 // A byte waits in the data port.
 STATUS_INPUT_FULL :: 1 << 1 // The controller has not taken the last byte written to it.

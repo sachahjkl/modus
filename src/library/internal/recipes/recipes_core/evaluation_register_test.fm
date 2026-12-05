@@ -1,15 +1,15 @@
 #+build !freestanding
-module recipes_core
+#module recipes_core
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/builder"
-import "modus:contract/call_outcome"
-import "modus:contract/declaration_eval"
-import "modus:contract/errors"
-import pr "modus:contract/plans_recipes"
-import "lex:lex_evaluator"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/builder"
+#import "modus:contract/call_outcome"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/errors"
+pr :: #import "modus:contract/plans_recipes"
+#import "lex:lex_evaluator"
 
 @(private = "file")
 registered_count :: proc(registry: ^Recipe_Registry) -> (count: int) {

@@ -5,10 +5,10 @@
 // flanks, and valleys) directly into caller-supplied Vertex_Lit_3D and u16
 // index buffers. Every angle is in turns through modus:trigonometry. This
 // package allocates no memory and calls no kernel operation.
-module gears_mesh
+#module gears_mesh
 
-import "modus:contract/webgpu_subset"
-import "modus:trigonometry"
+#import "modus:contract/webgpu_subset"
+#import "modus:trigonometry"
 
 // Format property: fewer than 3 teeth cannot form a closed gear polygon, and
 // 128 teeth * 48 vertices = 6144 stays well below the 65535 ceiling of u16.

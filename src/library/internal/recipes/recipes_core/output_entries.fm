@@ -1,9 +1,9 @@
-module recipes_core
+#module recipes_core
 
-import "modus:contract/blake3"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/object_cache"
-import "modus:contract/tree_hash"
+#import "modus:contract/blake3"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/object_cache"
+#import "modus:contract/tree_hash"
 
 // The output entries of a recipe (src/md/features/recipes.md, "An output
 // entry as an input"): before a builder runs, each input and the builder

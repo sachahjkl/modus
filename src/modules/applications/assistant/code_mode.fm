@@ -6,16 +6,16 @@
 // conversation.Conversation only when talk.layout_serial or the active filter
 // changes, keeping unchanged frames O(1) with zero heap allocation and zero
 // main-thread I/O.
-module assistant_window
+#module assistant_window
 
-import "internal:assistant/conversation"
-import "internal:assistant/conversation_view"
-import assistant_contract "modus:contract/assistant"
-import "modus:contract/enum_word"
-import "modus:graphics"
-import "modus:interface"
-import "modus:kind_icons"
-import "modus:system"
+#import "internal:assistant/conversation"
+#import "internal:assistant/conversation_view"
+assistant_contract :: #import "modus:contract/assistant"
+#import "modus:contract/enum_word"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:kind_icons"
+#import "modus:system"
 
 // Active top-level view of the assistant window.
 Assistant_View_Tab :: enum u8 {

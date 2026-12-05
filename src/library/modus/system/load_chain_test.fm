@@ -1,15 +1,15 @@
 #+build !freestanding
 #+build !modus
-module system
+#module system
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "formula:threads"
-import "modus:contract/blake3"
-import "modus:contract/fixed_addresses"
-import module "modus:contract/module"
-import op "modus:contract/operation"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "std:threads"
+#import "modus:contract/blake3"
+#import "modus:contract/fixed_addresses"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
 
 // A module with no code whose one import is the module of next_hash: the
 // header, its table of imports (the record 0 is no import), and a mark.

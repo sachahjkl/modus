@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module graphics
+#module graphics
 
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:sync"
-import "formula:testing"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
 
 // The cost of the text, part by part, on the host (docs/FONTS.md, section
 // 5): run with `taskset -c N` and -o:speed. Each number is the least of

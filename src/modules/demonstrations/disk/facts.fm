@@ -1,6 +1,6 @@
-module disk
+#module disk
 
-import "modus:contract/errors"
+#import "modus:contract/errors"
 
 // The log facts of the demonstration disk (src/md/features/log_facts.md,
 // "The facts of the demonstrations"): its runs, its measures and its

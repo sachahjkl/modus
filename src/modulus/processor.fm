@@ -1,9 +1,9 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modulus:extended_switch"
-import "modulus:stolen_time"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modulus:extended_switch"
+#import "modulus:stolen_time"
 
 // The processor: segments, the interrupt table, the interrupt controller and
 // the timer. The frame layout is the one of src/modulus/processor.asm.

@@ -1,17 +1,17 @@
 #+build !freestanding
 #+build !modus
-module wide_grants
+#module wide_grants
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/format_header"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import pr "modus:contract/plans_recipes"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/format_header"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+pr :: #import "modus:contract/plans_recipes"
 
 @(private = "file")
 act_test_hash :: proc(label: string) -> blake3.Hash {

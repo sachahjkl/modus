@@ -18,10 +18,10 @@
 // This package allocates no memory and calls no kernel operation.
 //
 // See [entropy service](term:entropy-service).
-module entropy_service
+#module entropy_service
 
-import "modus:contract/enum_word"
-import "modus:contract/ring"
+#import "modus:contract/enum_word"
+#import "modus:contract/ring"
 
 // The role of the entropy ring in the context of the entropy service.
 SERVICE_RING :: 0

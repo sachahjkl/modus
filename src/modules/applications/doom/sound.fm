@@ -1,10 +1,10 @@
-module doom
+#module doom
 
-import "modus:contract/call_outcome"
-import "modus:contract/ring"
-import "modus:contract/timed_stream"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/ring"
+#import "modus:contract/timed_stream"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // Format property: Doom mixes up to 8 simultaneous DMX sound channels.
 SOUND_CHANNELS :: 8

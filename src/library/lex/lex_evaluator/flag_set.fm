@@ -1,10 +1,10 @@
 // The flag set `.read | .write`: the operator "|" on members and sets, and
 // the typing of a set by the enum of its receiver
 // (src/md/features/flag_sets.md).
-module lex_evaluator
+#module lex_evaluator
 
-import module "modus:contract/module"
-import "lex:lex_parser"
+module :: #import "modus:contract/module"
+#import "lex:lex_parser"
 
 // The largest value of a member that a flag set holds. Format property: a
 // call carries the set in one register of 64 bits, and bit n is the member

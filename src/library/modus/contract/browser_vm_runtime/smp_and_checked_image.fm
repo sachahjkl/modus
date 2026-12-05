@@ -10,10 +10,10 @@
 //      state (Unchecked, Hashing, Verified, Refused) so Image-grant holders
 //      (console, log, manual) wait until a file is verified and fail closed
 //      permanently on any hash or size mismatch.
-module browser_vm_runtime
+#module browser_vm_runtime
 
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
 
 // Plan value: browser engines cap workers at 4 on desktop Chromium and 2 on
 // Firefox; 8 slots leave headroom for higher-core desktops while keeping the

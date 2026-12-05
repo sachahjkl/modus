@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module timed_stream
+#module timed_stream
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/errors"
+#import "std:testing"
+#import "modus:contract/errors"
 
 // A good record, which each case changes in one value.
 @(private = "file")

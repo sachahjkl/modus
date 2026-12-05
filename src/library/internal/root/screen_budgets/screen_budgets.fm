@@ -7,9 +7,9 @@
 // the share, until it drains: a release does not prove that the process
 // closed its handle and its objects. A pure part, which the host tests: the
 // handles are the words of the root service.
-module screen_budgets
+#module screen_budgets
 
-import "modus:contract/memory_screen"
+#import "modus:contract/memory_screen"
 
 // The process of an extra budget.
 Side :: enum u8 {

@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The tables of this service that have an entry for each place, one place
 // for each process slot of the machine but its own: `started`, the fresh
@@ -8,11 +8,11 @@ module root
 // src/md/data/table_sizes.md), in one arena that its budget pays: a small
 // machine pays no entry for a place that no process can take.
 
-import "modus:contract/call_outcome"
-import op "modus:contract/operation"
-import rd "modus:contract/root_delegation"
-import "modus:contract/root_ring"
-import "modus:system"
+#import "modus:contract/call_outcome"
+op :: #import "modus:contract/operation"
+rd :: #import "modus:contract/root_delegation"
+#import "modus:contract/root_ring"
+#import "modus:system"
 
 // The process slots of this machine: a walk over the slots reads them,
 // never op.PROCESS_SLOTS_MOST.

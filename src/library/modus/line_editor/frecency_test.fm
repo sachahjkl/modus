@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module line_editor
+#module line_editor
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
+#import "std:testing"
 
 // One use gives FRECENCY_USE_WEIGHT and a bonus of 4; a table that does
 // not hold a name gives 0; an empty table and no table give 0.

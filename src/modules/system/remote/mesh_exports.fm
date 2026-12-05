@@ -8,19 +8,19 @@
 // (isolated.CALLER_ACTS_FOR_PRINCIPAL), validates all arguments at the border,
 // never blocks the service loop, and writes a complete error record on each
 // refusal.
-module remote_service
+#module remote_service
 
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/machine_mesh"
-import "modus:contract/machine_wire"
-import "modus:contract/object_cache"
-import "modus:contract/role_contract"
-import "modus:contract/value_kinds"
-import "modus:quic_server"
-import "modus:system"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/machine_mesh"
+#import "modus:contract/machine_wire"
+#import "modus:contract/object_cache"
+#import "modus:contract/role_contract"
+#import "modus:contract/value_kinds"
+#import "modus:quic_server"
+#import "modus:system"
 
 // Aggregate mesh counters returned by mesh_status().
 Mesh_Status :: struct {

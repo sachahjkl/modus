@@ -1,15 +1,15 @@
 // Freestanding shared library module combining HTTP/1.1 framing, WHATWG-subset
 // HTML/CSS layout, and PNG/JPEG image probing so per-origin browser processes
 // share one verified read-only engine module.
-module web_engine_module
+#module web_engine_module
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/html_css"
-import "modus:contract/http_client"
-import "modus:contract/image_decode"
-import "modus:system"
-import "modus:web"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/html_css"
+#import "modus:contract/http_client"
+#import "modus:contract/image_decode"
+#import "modus:system"
+#import "modus:web"
 
 // The document of a call: its tree, its style sheet and its boxes are in
 // arenas of the budget of the process that imports this module, made at

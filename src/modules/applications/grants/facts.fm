@@ -1,4 +1,4 @@
-module grants_window
+#module grants_window
 
 // Log facts of the desktop Grants window (src/md/features/grants_window.md).
 // Text fields come last so the serial line trims trailing zero bytes cleanly.

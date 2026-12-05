@@ -1,7 +1,7 @@
-module sound_device_service
+#module sound_device_service
 
-import "modus:contract/call_outcome"
-import "modus:contract/value_kinds"
+#import "modus:contract/call_outcome"
+#import "modus:contract/value_kinds"
 
 // The log facts of the sound service (src/md/features/log_facts.md, "The
 // facts of the device services and of the network"): the device found and

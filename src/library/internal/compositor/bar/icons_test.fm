@@ -1,10 +1,10 @@
 #+build !freestanding
-module bar
+#module bar
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:interface"
+#import "std:testing"
+#import "modus:interface"
 
 // Each icon draws at least two rectangles, each inside its square of
 // ICON_SIZE pixels, wherever the corner is: an icon never paints the text

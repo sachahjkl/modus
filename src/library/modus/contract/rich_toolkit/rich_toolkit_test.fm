@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module rich_toolkit
+#module rich_toolkit
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 outside_module_transitive_imports_and_gui_toolkit_style :: proc(t: ^testing.T) {

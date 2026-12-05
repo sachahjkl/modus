@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module vector_font
+#module vector_font
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
 
 @(private = "file")
 placed_b612_regular := #load("../../../../resources/fonts/b612.ttf")

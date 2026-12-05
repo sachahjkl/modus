@@ -3,11 +3,11 @@
 // landing page (`try/index.html`), the static files of both the desktop and
 // console pages, and the built WebAssembly kernel and boot images copied
 // beside them when present.
-module site
+#module site
 
-import "build"
-import "foundation"
-import "rt"
+#import "build"
+#import "foundation"
+#import "rt"
 
 // site_try_add adds the Try section page (`try/index.html`) presenting both
 // live WebAssembly machines: the fast Web Console (`/console/`)

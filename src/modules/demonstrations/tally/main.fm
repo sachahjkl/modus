@@ -27,14 +27,14 @@
 // ```
 //
 // The design: (docs/MODULE_CONTRACT.md, "3. Static is dynamic").
-module tally
+#module tally
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 // The window is built with the interface package (docs/INTERFACE.md).
 window_memory: interface.Window_Memory(512, 8192)

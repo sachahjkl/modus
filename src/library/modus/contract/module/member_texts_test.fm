@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module module
+#module module
 
-import _rt "base:runtime"
-import "formula:collections"
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
+_rt :: #import "base:runtime"
+#import "std:collections"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
 
 // One row of a test file: the enum index, the member number, the language
 // tag and the text. text_offset or tag_offset not 0 places the text or the

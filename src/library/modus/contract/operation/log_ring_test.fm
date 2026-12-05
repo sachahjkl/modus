@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module operation
+#module operation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The record that the kernel writes over now is the record
 // `written - LOG_RECORD_CAPACITY`: while the kernel writes record W,

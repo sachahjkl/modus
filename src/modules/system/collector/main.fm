@@ -4,20 +4,20 @@
 // Maintains the per-principal append-only BLAKE3 hash-chained act record store
 // and enforces wide-grant proofs, window bounds, monotonic expiry, instant
 // revocation, sensitive-action blocks, and fail-closed recording.
-module collector_service
+#module collector_service
 
-import "base:intrinsics"
-import "internal:collector/collector_core"
-import "modus:contract/call_outcome"
-import "modus:contract/date"
-import "modus:contract/errors"
-import "modus:contract/output"
-import "modus:contract/ring"
-import "modus:contract/start_list"
-import "modus:contract/value_kinds"
-import "modus:contract/wide_grants"
-import "driver:storage_port"
-import "modus:system"
+#import "base:intrinsics"
+#import "internal:collector/collector_core"
+#import "modus:contract/call_outcome"
+#import "modus:contract/date"
+#import "modus:contract/errors"
+#import "modus:contract/output"
+#import "modus:contract/ring"
+#import "modus:contract/start_list"
+#import "modus:contract/value_kinds"
+#import "modus:contract/wide_grants"
+#import "driver:storage_port"
+#import "modus:system"
 
 // Its wiring pages are the rings of the act records of a wide grant, which
 // the root service asks in its name: the pages of an asker, and for each act

@@ -9,9 +9,9 @@
 // - Not_Idempotent: never auto-resends; returns Holder_Stopped_In_Flight;
 // - Single-retry bound: at most MAX_AUTOMATIC_RETRIES (1) automatic retry per
 //   call, preventing infinite restart loops if the new holder also stops.
-module supervision
+#module supervision
 
-import "modus:contract/call_outcome"
+#import "modus:contract/call_outcome"
 
 // Lifecycle state of one tracked client call across holder restarts.
 Client_Call_State :: enum u32 {

@@ -1,12 +1,12 @@
-module resources
+#module resources
 
-import "formula:collections"
-import "formula:compress"
-import "formula:format"
-import "formula:image"
-import "formula:memory"
-import foundation "../foundation"
-import rt "../rt"
+#import "std:collections"
+#import "std:archive/compress"
+#import "std:format"
+#import "std:media/image"
+#import "std:memory"
+foundation :: #import "../foundation"
+rt :: #import "../rt"
 
 // The PNG files of the tool: the pictures of the screen, the picture of the
 // font candidates and the files of the mark. One encoder writes them all,

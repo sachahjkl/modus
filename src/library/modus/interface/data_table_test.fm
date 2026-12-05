@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import "formula:strings"
-import "formula:testing"
-import "modus:display"
+#import "std:strings"
+#import "std:testing"
+#import "modus:display"
 
 // The options of a large table: the cells of the rows in view only, one
 // chosen row, columns that the caller draws, and the page keys.

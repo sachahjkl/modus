@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module sentence
+#module sentence
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
-import "formula:testing"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
+#import "std:testing"
 
 // field_type_text writes the type of one field, as the console and the
 // manual show it.

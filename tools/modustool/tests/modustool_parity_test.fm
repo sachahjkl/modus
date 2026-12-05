@@ -3,19 +3,19 @@
 //   - `sdk`: `DEBUGOBJ` v2 encoding, validation, and refusal paths.
 //   - `cache_server`: live loopback HTTP PUT / GET / HEAD / corrupt-upload / on-disk-corruption tests.
 //   - `machine`: CLI parsing for all new commands and `STARTLST` v6 / `IMGTREEF` v2 encoders.
-module modustool_test
+#module modustool_test
 
-import "../commands"
-import "formula:collections"
-import "formula:crypto"
-import "formula:http"
-import "formula:json"
-import "formula:memory"
-import "formula:net"
-import "formula:os"
-import "formula:path"
-import "formula:strings"
-import "formula:testing"
+#import "../commands"
+#import "std:collections"
+#import "std:crypto"
+#import "std:net/http"
+#import "std:encoding/json"
+#import "std:memory"
+net :: #import "std:net/address"
+#import "std:os"
+#import "std:path"
+#import "std:strings"
+#import "std:testing"
 
 // run: run_modustool_fm_all() == 0
 
@@ -25,13 +25,13 @@ test_library_import_boundaries :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	_ = collections.map_set(&mod_map, "calendar", "src/modules/libraries/calendar")
 	_ = collections.map_set(&mod_map, "notes", "src/modules/applications/notes")
 
-	// Kernel: allows base:, modus:contract/*, modulus:*; refuses modus:system, formula:os, ..
+	// Kernel: allows base:, modus:contract/*, modulus:*; refuses modus:system, std:os, ..
 	kf := commands.Library_Source_Form{kind = .Kernel}
 	testing.expect(t, commands.library_import_is_allowed("base:intrinsics", kf))
 	testing.expect(t, commands.library_import_is_allowed("modus:contract/ring", kf))
 	testing.expect(t, commands.library_import_is_allowed("modulus:iommu", kf))
 	testing.expect(t, !commands.library_import_is_allowed("modus:system", kf))
-	testing.expect(t, !commands.library_import_is_allowed("formula:os", kf))
+	testing.expect(t, !commands.library_import_is_allowed("std:os", kf))
 	testing.expect(t, !commands.library_import_is_allowed("driver:pci", kf))
 	testing.expect(t, !commands.library_import_is_allowed("modus:contract/../system", kf))
 
@@ -65,14 +65,14 @@ test_library_import_boundaries :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect(t, !commands.library_private_import_allowed(arena, "src/modules/applications/notes/main.fm", "internal:storage/tree", af, &mod_map))
 	testing.expect(t, commands.library_private_import_allowed(arena, "src/modules/applications/notes/foo_test.fm", "internal:calendar/calc", commands.Library_Source_Form{kind = .Application, is_test = true}, &mod_map))
 
-	// Import extractor ignores comments, strings, and `foreign import`.
-	sample_src := `module sample
-// import "formula:os"
-/* import "driver:pci" */
-import "modus:contract/errors"
-import m "modus:system"
-foreign import memory "../../../../runtime/memory.asm"
-msg :: "import \"bad\""
+	// Import extractor ignores comments, strings, and `#foreign`.
+	sample_src := `#module sample
+// #import "std:os"
+/* #import "driver:pci" */
+#import "modus:contract/errors"
+m :: #import "modus:system"
+memory :: #foreign "../../../../runtime/memory.asm"
+msg :: "#import \"bad\""
 `
 	imps := commands.extract_fm_imports(arena, sample_src)
 	testing.expect_value(t, len(imps), 2)
@@ -104,7 +104,7 @@ test_fact_templates_and_contracts :: proc(t: ^testing.T, arena: ^memory.Arena) {
 
 	// Full source check: detects missing field and duplicate fact type name.
 	seen := collections.map_make(arena, string, string, collections.hash_string, collections.equal_string)
-	good_src := `module demo
+	good_src := `#module demo
 @(log_fact = "demo: ok, count {count}")
 Ready :: struct {
 	count: u64,
@@ -114,7 +114,7 @@ Ready :: struct {
 	testing.expect_value(t, len(p_ok), 0)
 	testing.expect_value(t, cnt_ok, 1)
 
-	bad_src := `module demo
+	bad_src := `#module demo
 @(log_fact = "demo: missing {ghost}")
 Ready :: struct {
 	actual: u64,

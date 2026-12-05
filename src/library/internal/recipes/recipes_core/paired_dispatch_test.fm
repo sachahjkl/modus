@@ -1,16 +1,16 @@
 #+build !freestanding
-module recipes_core
+#module recipes_core
 
-import _rt "base:runtime"
-import "formula:crypto"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/machine_mesh"
-import "modus:contract/machine_wire"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
+_rt :: #import "base:runtime"
+#import "std:crypto"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/machine_mesh"
+#import "modus:contract/machine_wire"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
 
 @(private = "file")
 pd_keypair :: proc "contextless" (seed_byte: u8) -> (seed: crypto.Ed25519_Seed, pub: [machine_mesh.PUBLIC_KEY_SIZE]u8) {

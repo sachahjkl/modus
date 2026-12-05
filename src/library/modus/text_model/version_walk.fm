@@ -1,4 +1,4 @@
-module text_model
+#module text_model
 
 // Undo and redo as a walk over the versions of the object in the store
 // (src/md/features/editor.md, "The chosen form"). Ctrl+Z restores the

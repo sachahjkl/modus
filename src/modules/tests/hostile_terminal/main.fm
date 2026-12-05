@@ -26,13 +26,13 @@
 // terminal: `terminal: hostile_terminal sent a record of the kind 0, which
 // names no record: it is refused` and, at the stop, `terminal:
 // hostile_terminal stopped after 3 records whose kind names no record`.
-module hostile_terminal
+#module hostile_terminal
 
-import "base:intrinsics"
-import "modus:contract/ring"
-import "modus:contract/value_kinds"
-import "modus:system"
-import terminal "modus:terminal"
+#import "base:intrinsics"
+#import "modus:contract/ring"
+#import "modus:contract/value_kinds"
+#import "modus:system"
+terminal :: #import "modus:terminal"
 
 // The words of the kind of a record that name no record.
 @(rodata)

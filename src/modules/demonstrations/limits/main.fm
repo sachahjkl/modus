@@ -33,15 +33,15 @@
 // used more than its limit. Under KVM the kernel does not charge the
 // [stolen time](term:stolen-time), so a loaded host does not raise a bar
 // past its limit.
-module limits
+#module limits
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import op "modus:contract/operation"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+op :: #import "modus:contract/operation"
+#import "modus:system"
 
 // The tool counts the module, its load, its stacks and 5 threads, its window at the largest scale.
 MODULE_BUDGET :: system.Stated_Budget{threads = 5, window_width = WIDTH, window_height = HEIGHT}

@@ -4,11 +4,11 @@
 // A recipe is registered once by its hash and built by that hash: the call
 // of a build carries 32 bytes, not the 8 KiB of a recipe, and two callers
 // that register one recipe share its realisation.
-module recipes_core
+#module recipes_core
 
-import "modus:contract/blake3"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
+#import "modus:contract/blake3"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
 
 // The recipes that the service holds at once.
 MAX_REGISTERED_RECIPES :: 16

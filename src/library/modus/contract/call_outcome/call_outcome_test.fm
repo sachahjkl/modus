@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module call_outcome
+#module call_outcome
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "modus:contract/errors"
-import "formula:testing"
+#import "modus:contract/errors"
+#import "std:testing"
 
 // The border refuses each word that names no member first: one past the
 // last member, a word far past it, the largest word, and the words whose

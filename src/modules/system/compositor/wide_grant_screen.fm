@@ -10,16 +10,16 @@
 // draws the mark with Wide_Grant_Mark; the compositor answers on its
 // control ring. Only the keys and the pointer of the input service reach
 // the screen, the card of the mark and a window marked local.
-module compositor
+#module compositor
 
-import "internal:compositor/bar"
-import "internal:compositor/wide_grant_view"
-import "modus:contract/ring"
-import "modus:contract/wide_grants"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
+#import "internal:compositor/bar"
+#import "internal:compositor/wide_grant_view"
+#import "modus:contract/ring"
+#import "modus:contract/wide_grants"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
 
 WIDE_GRANT_SCREEN_WIDTH :: 480
 WIDE_GRANT_SCREEN_LINE :: 24

@@ -1,8 +1,8 @@
-module bootscreen
+#module bootscreen
 
-import "modus:contract/font_characters"
-import "modus:contract/text_encoding"
-import "modus:graphics"
+#import "modus:contract/font_characters"
+#import "modus:contract/text_encoding"
+#import "modus:graphics"
 
 // The text of the boot display (src/md/features/boot_display_scale.md,
 // "The text"): Spleen only, in each drawer, as the console of Linux takes a

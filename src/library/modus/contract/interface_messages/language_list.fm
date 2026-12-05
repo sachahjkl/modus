@@ -3,9 +3,9 @@
 //
 // This package is a freestanding contract package: it imports base and
 // contract packages only, calls no kernel operation, and allocates no memory.
-module interface_messages
+#module interface_messages
 
-import "modus:contract/language_tag"
+#import "modus:contract/language_tag"
 
 // Maximum number of preferred languages held in one Language_List.
 LANGUAGE_LIST_CAPACITY :: 8

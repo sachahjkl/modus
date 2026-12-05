@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module graphics
+#module graphics
 
-import build_target "base:target"
-import "formula:format"
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
+build_target :: #import "base:target"
+#import "std:format"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
 
 // Exhaustive adversarial equivalence tests and opt-in throughput measures
 // for blend_span_simd, horizontal_gradient_span_simd,
@@ -70,7 +70,7 @@ print_measure_line :: proc(arena: ^memory.Arena, name: string, best_scalar, best
 
 @(test)
 blend_span_simd_matches_scalar_all_edges :: proc(t: ^testing.T) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		table: [4096]u8
 		square_root_table_fill(&table)
 		rng := Vector_Random{state = 0x9E3779B97F4A7C15}
@@ -143,7 +143,7 @@ blend_span_matches_blend_straight_alpha_row :: proc(t: ^testing.T) {
 
 @(test)
 horizontal_gradient_span_simd_matches_scalar_all_edges :: proc(t: ^testing.T) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		MAX_BUF :: GUARD_PIXELS + 3 + 1023 + GUARD_PIXELS
 		scalar_buf, simd_buf: [MAX_BUF]Color
 		totals := [?]int{-10, 0, 1, 2, 3, 4, 17, 256, 1023, 4096}
@@ -205,7 +205,7 @@ horizontal_gradient_span_simd_matches_scalar_all_edges :: proc(t: ^testing.T) {
 
 @(test)
 mix_with_alpha_span_simd_matches_scalar_all_levels :: proc(t: ^testing.T) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		// Exhaustively verify every level 0..255 against every edge channel pair.
 		levels: [256]u8
 		for i in 0 ..< 256 {
@@ -258,7 +258,7 @@ mix_with_alpha_span_simd_matches_scalar_all_levels :: proc(t: ^testing.T) {
 
 @(test)
 path_coverage_span_simd_matches_scalar_all_edges :: proc(t: ^testing.T) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		table: [4096]u8
 		square_root_table_fill(&table)
 		rng := Vector_Random{state = 0xD1B54A32D192ED03}
@@ -368,7 +368,7 @@ graphics_vectors_throughput_measure :: proc(t: ^testing.T) {
 	if !MEASURE_VECTORS {
 		return
 	}
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		table: [4096]u8
 		square_root_table_fill(&table)
 		PIXELS :: 1920

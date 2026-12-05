@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module terminal_records
+#module terminal_records
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
+#import "std:testing"
 
 // The parts of an edit line: past the limit first (a part that passes it
 // is cut after a whole character, and the line keeps what came before),

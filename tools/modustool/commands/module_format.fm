@@ -1,13 +1,13 @@
 // Pure-Formula Modus v9 `.module` binary format validator, ELF64 shared-object
 // to v9 `.module` converter (for `kernel.module`), and x86-64 forbidden
 // vector/SIMD/x87/AMX/opmask/virtualization disassembly verifier.
-module commands
+#module commands
 
-import "formula:collections"
-import "formula:format"
-import "formula:memory"
-import "formula:sort"
-import "formula:strings"
+#import "std:collections"
+#import "std:format"
+#import "std:memory"
+#import "std:sort"
+#import "std:strings"
 
 // ============================================================================
 // Modus v9 `.module` binary contract constants

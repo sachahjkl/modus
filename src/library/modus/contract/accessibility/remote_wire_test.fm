@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module accessibility
+#module accessibility
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
 
 @(private = "file")
 append_tree_text :: proc(tree: ^Semantic_Tree, s: string) -> (first: u32, count: u16) {

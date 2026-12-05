@@ -34,17 +34,17 @@
 // in turn, and runs the calls one after the other.
 //
 // This file allocates no memory and calls no kernel operation.
-module recipes_core
+#module recipes_core
 
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/machine_mesh"
-import "modus:contract/machine_wire"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/role_contract"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/machine_mesh"
+#import "modus:contract/machine_wire"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/role_contract"
 
 DAG_RECIPE_CAPACITY :: 32
 DISTRIBUTED_PEER_CAPACITY :: 4

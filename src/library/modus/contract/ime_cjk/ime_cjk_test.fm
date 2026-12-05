@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module ime_cjk
+#module ime_cjk
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 cjk_ime_candidates_and_double_width_cells :: proc(t: ^testing.T) {

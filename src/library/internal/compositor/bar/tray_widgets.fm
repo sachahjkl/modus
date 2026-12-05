@@ -3,10 +3,10 @@
 // bar, the card that each opens, the history of the notifications, and the
 // grid of a month. The compositor draws and acts; these procedures hold
 // the places and the rules, so a host test gives each edge.
-module bar
+#module bar
 
-import "modus:calendar"
-import "modus:contract/enum_word"
+#import "modus:calendar"
+#import "modus:contract/enum_word"
 
 // A tray widget: a card that a part of the tray opens. The words cross the
 // border of the export tray_widget_open.

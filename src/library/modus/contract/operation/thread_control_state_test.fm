@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module operation
+#module operation
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/errors"
+#import "std:testing"
+#import "modus:contract/errors"
 
 // Unknown words are refused by thread_control_state_refusal_of_word at the
 // edges: one past the last member, shifted past u8, and max(u64).

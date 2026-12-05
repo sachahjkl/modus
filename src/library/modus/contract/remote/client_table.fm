@@ -1,6 +1,6 @@
-module remote
+#module remote
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The client table: the keys of the clients of the remote service that a
 // principal allowed, each with that principal (docs/PRINCIPALS.md, "The

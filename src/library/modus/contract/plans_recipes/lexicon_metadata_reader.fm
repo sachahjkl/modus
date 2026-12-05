@@ -5,11 +5,11 @@
 // Operates directly on canonical declaration_eval output buffers with zero
 // allocations so the lexicons service, console, and bill of materials read
 // every field from one place.
-module plans_recipes
+#module plans_recipes
 
-import "modus:contract/declaration_eval"
-import "modus:contract/lexicon_metadata"
-import module "modus:contract/module"
+#import "modus:contract/declaration_eval"
+#import "modus:contract/lexicon_metadata"
+module :: #import "modus:contract/module"
 
 // Kind of tree-relative path referenced by lexicon or output metadata.
 Metadata_Path_Kind :: enum u8 {

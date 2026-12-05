@@ -9,9 +9,9 @@
 // the history, with no replay. A write by an instruction of the process
 // itself is not an input and is not in the history: only a replay with a
 // data breakpoint finds it (watch_back_plan).
-module input_history
+#module input_history
 
-import op "modus:contract/operation"
+op :: #import "modus:contract/operation"
 
 // The most bytes that one watch back covers: one page, the size of the
 // largest range of a page delta.

@@ -2,9 +2,9 @@
 //   formula --collection modus=build/formula/modus/library/modus \
 //           --collection internal=build/formula/modus/library/internal \
 //           --define TARGET_OS=Freestanding run src/modules/system/debugger run_processes_tests
-module debugger
+#module debugger
 
-import "modus:system"
+#import "modus:system"
 
 @(private = "file")
 with_name :: proc(packed: [4]u64, next: u64) -> [7]u64 {

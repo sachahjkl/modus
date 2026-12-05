@@ -3,7 +3,7 @@
 // and the order in which Tab moves the focus between the links of a page.
 // It has no state of its own: the process keeps a History, and the host
 // tests check the two rules with no window.
-module manual_navigation
+#module manual_navigation
 
 // The places that the history keeps. A principal who goes back more than
 // this far finds the oldest pages forgotten: the count is in

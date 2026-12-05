@@ -1,9 +1,9 @@
-module kernel
+#module kernel
 
-import "modus:contract/enum_word"
-import "base:intrinsics"
-import op "modus:contract/operation"
-import "modulus:extended_switch"
+#import "modus:contract/enum_word"
+#import "base:intrinsics"
+op :: #import "modus:contract/operation"
+#import "modulus:extended_switch"
 
 // The control of a thread (docs/ARCHITECTURE.md, "The control of a
 // thread"): Thread_Control stops a thread, reads and writes its registers

@@ -1,10 +1,10 @@
 #+build !freestanding
-module wide_grant_view
+#module wide_grant_view
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/wide_grants"
+#import "std:testing"
+#import "modus:contract/wide_grants"
 
 @(private = "file")
 SHOW :: wide_grants.Screen_Show{flow_serial = 4, principal_id = 1, authorities = {.View_Screen, .Send_Input}, duration_ms = wide_grants.SCREEN_DURATION_UNTIL_LOCK, client_key_head = 0xAB}

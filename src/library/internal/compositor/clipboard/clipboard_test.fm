@@ -1,9 +1,9 @@
 #+build !freestanding
-module clipboard
+#module clipboard
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // The keys that are no key of the clipboard come first: c, x and v with no
 // Control, Control with another character, with no character, and with

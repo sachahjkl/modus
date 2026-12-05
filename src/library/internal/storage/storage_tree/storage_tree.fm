@@ -36,9 +36,9 @@
 // ```
 //
 // See [tree](term:tree) and (docs/STORAGE.md).
-module storage_tree
+#module storage_tree
 
-import format "modus:contract/store"
+format :: #import "modus:contract/store"
 
 // The names of the format of the disk that this package uses.
 BLOCK_SIZE :: format.BLOCK_SIZE

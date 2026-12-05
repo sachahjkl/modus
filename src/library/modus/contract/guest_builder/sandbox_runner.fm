@@ -11,11 +11,11 @@
 //   - answers CPUID deterministically with no host hardware leakage;
 //   - extracts and hashes the output disk only when the guest cleanly exits
 //     with exit code 0 and zero sandbox violations.
-module guest_builder
+#module guest_builder
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import op "modus:contract/operation"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+op :: #import "modus:contract/operation"
 
 // Bounded capture buffer for guest diagnostic serial output (never parsed as
 // commands and never included in the output tree hash).

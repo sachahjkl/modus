@@ -1,12 +1,12 @@
-module palette
+#module palette
 
-import "modus:contract/enum_word"
-import "modus:contract/palette_table"
-import "modus:contract/value_kinds"
-import "modus:graphics"
-import "modus:interface"
-import "modus:kind_icons"
-import "modus:line_editor"
+#import "modus:contract/enum_word"
+#import "modus:contract/palette_table"
+#import "modus:contract/value_kinds"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:kind_icons"
+#import "modus:line_editor"
 
 // The geometry of the panel (docs/DESIGN.md, "Palette"). From the top: the
 // input band, the list, a gap, the detail line, the footer, a margin.

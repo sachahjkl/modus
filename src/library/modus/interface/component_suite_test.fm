@@ -1,13 +1,13 @@
 #+build !freestanding
-module interface
+#module interface
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:display"
-import "modus:graphics"
+#import "std:testing"
+#import "modus:display"
+#import "modus:graphics"
 
 @(private = "file")
 Suite_Harness :: struct {

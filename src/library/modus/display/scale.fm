@@ -1,4 +1,4 @@
-module display
+#module display
 
 // The scale factor of a window (src/md/features/desktop_to_browser.md, "The
 // reference screen"; the rescale: src/md/features/window_resize.md, "The
@@ -12,15 +12,15 @@ module display
 // pointer, a size that Resized asks for and the size limits are logical
 // pixels, which mean the same at each scale.
 
-import "modus:contract/call_outcome"
-import "modus:contract/enum_word"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "modus:contract/scale_factor"
-import "modus:contract/settings"
-import "modus:contract/value_kinds"
-import "modus:graphics"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/enum_word"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:contract/scale_factor"
+#import "modus:contract/settings"
+#import "modus:contract/value_kinds"
+#import "modus:graphics"
+#import "modus:system"
 
 // The largest width and height of a surface in pixels of the screen that
 // the words of a window can name: a window of SURFACE_LIMIT logical pixels

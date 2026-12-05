@@ -4,13 +4,13 @@
 // validation, source path span checking, Modus v9 `.module` header/W^X
 // validation, kernel forbidden SIMD/x87 disassembly checking,
 // `formula:threads` parallel worker scheduling, and hex0/Lex-cache bootstrap helpers.
-module modustool_test
+#module modustool_test
 
-import "../commands"
-import "formula:crypto"
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
+#import "../commands"
+#import "std:crypto"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
 
 // run: run_all() == 0
 

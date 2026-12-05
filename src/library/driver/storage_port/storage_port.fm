@@ -3,11 +3,11 @@
 // plans_recipes.Private_Store_Port, and this package binds that port to the
 // private store that the root service gave the process
 // (src/md/features/declarations.md, "Storage").
-module storage_port
+#module storage_port
 
-import pr "modus:contract/plans_recipes"
-import "modus:storage"
-import "modus:system"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:storage"
+#import "modus:system"
 
 // The connection to the private store of the process.
 store_client: storage.Client

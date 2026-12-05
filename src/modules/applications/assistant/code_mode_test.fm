@@ -1,14 +1,14 @@
-module assistant_window
+#module assistant_window
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "internal:assistant/conversation"
-import assistant_contract "modus:contract/assistant"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:interface"
-import box_layout "modus:layout"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "internal:assistant/conversation"
+assistant_contract :: #import "modus:contract/assistant"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:interface"
+box_layout :: #import "modus:layout"
 
 @(private = "file")
 code_mode_test_conv: conversation.Conversation

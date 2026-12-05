@@ -1,12 +1,12 @@
 #+build !freestanding
-module immutable_tree
+#module immutable_tree
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/blake3"
-import format "modus:contract/store"
-import "modus:contract/tree_hash"
-import "internal:storage/storage_tree"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/blake3"
+format :: #import "modus:contract/store"
+#import "modus:contract/tree_hash"
+#import "internal:storage/storage_tree"
 
 @(private = "file")
 Large_Object_Slot :: struct {
@@ -394,7 +394,7 @@ FULL_SIZE_FOLDERS :: #config(FULL_SIZE_FOLDERS, false)
 
 @(test)
 opt_in_a_folder_of_the_format_size_freezes_in_parts :: proc(t: ^testing.T) {
-	when FULL_SIZE_FOLDERS {
+	#if FULL_SIZE_FOLDERS {
 		folder_edges(t, tree_hash.FOLDER_SHAPE, "nodes of 4096")
 	}
 }

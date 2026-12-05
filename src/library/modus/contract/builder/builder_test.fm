@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module builder
+#module builder
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import op "modus:contract/operation"
+#import "std:testing"
+#import "modus:contract/blake3"
+op :: #import "modus:contract/operation"
 
 @(private = "file")
 recipe_of_test :: proc() -> blake3.Hash {

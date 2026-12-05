@@ -5,16 +5,16 @@
 // frame stack (zero C-stack recursion for calls, tail calls, thunk forces,
 // map, and filter). Both `.Console` and `.Declaration` modes share this single
 // VM; every operation charges EVALUATION_BUDGET_STEPS.
-module lex_evaluator
+#module lex_evaluator
 
-import "lex:console_condition"
-import "lex:console_language"
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
-import "modus:hash_table"
-import "lex:lex_parser"
+#import "lex:console_condition"
+#import "lex:console_language"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
+#import "modus:hash_table"
+#import "lex:lex_parser"
 
 // Compaction threshold for chained lazy `with` overlays (inline capacity:
 // above 16 chained overlays, compact Thunk_Refs into a flat Lazy_Record

@@ -72,18 +72,18 @@
 //
 // **What it does not prove.** The time of a picture is a measure of the
 // host of the run: no test compares it to a bound.
-module heron
+#module heron
 
-import "modus:contract/enum_word"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:mark"
-import "modus:random"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/enum_word"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:mark"
+#import "modus:random"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The stage: the part of the window where the heron stands and moves. It
 // is cut in square tiles; each tile is one picture of the window, with a

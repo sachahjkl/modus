@@ -3,10 +3,10 @@
 // (src/md/features/processor_counters.md).
 //
 // Zero dynamic allocations, zero kernel operations, strict bounds & W^X checks.
-module processor_profiler
+#module processor_profiler
 
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
 
 MAX_PROFILED_THREADS :: 32
 

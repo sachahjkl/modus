@@ -1,11 +1,11 @@
-module disk_process
+#module disk_process
 
 // The disk grant table of a principal as the whole set of rows that the
 // root service gives the delegated principals service
 // (src/md/api/root_service_split.md, "State").
 
-import "modus:contract/remote"
-import rd "modus:contract/root_delegation"
+#import "modus:contract/remote"
+rd :: #import "modus:contract/root_delegation"
 
 #assert(NAME_LIMIT == rd.NICKNAME_CAPACITY)
 #assert(HASH_SIZE == len(rd.Disk_Row_Entry{}.module_hash))

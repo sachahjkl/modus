@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module webgpu_subset
+#module webgpu_subset
 
-import "formula:math"
-import "formula:memory"
-import "formula:os"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/byte_order"
+#import "std:math"
+#import "std:memory"
+#import "std:os"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/byte_order"
 
 // The speed measure runs only with -define:MEASURE=true: a test checks no
 // speed, it prints it.

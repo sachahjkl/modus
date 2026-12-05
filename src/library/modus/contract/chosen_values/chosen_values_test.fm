@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module chosen_values
+#module chosen_values
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/format_header"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/format_header"
 
 @(private = "file")
 alloc_zero_bytes :: proc(n: int) -> []u8 {

@@ -1,11 +1,11 @@
 #+build !freestanding
-module bar
+#module bar
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/ring"
-import "modus:contract/scale_factor"
+#import "std:testing"
+#import "modus:contract/ring"
+#import "modus:contract/scale_factor"
 
 // The release of a surface ends the drag of that window only: no drag (-1)
 // is ended by nothing, a drag of another window goes on, and the first and

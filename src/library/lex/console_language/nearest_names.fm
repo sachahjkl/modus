@@ -1,4 +1,4 @@
-module console_language
+#module console_language
 
 // The names near a name that the console does not know: a command, a field,
 // a variable or a topic of help. A name typed with one or two faults gets

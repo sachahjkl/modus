@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module random
+#module random
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/errors"
-import "modus:contract/fixed_addresses"
-import "modus:contract/fresh_bytes"
-import op "modus:contract/operation"
-import "modus:cryptography/chacha20"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/errors"
+#import "modus:contract/fixed_addresses"
+#import "modus:contract/fresh_bytes"
+op :: #import "modus:contract/operation"
+#import "modus:cryptography/chacha20"
 
 @(private = "file")
 seed_of :: proc(first: u8) -> (seed: [SEED_SIZE]u8) {

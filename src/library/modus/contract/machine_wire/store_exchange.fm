@@ -35,12 +35,12 @@
 // answers it again, unchanged, from its first page. Any other offer whose
 // common version differs from the common version of the receiver is
 // refused, and changes nothing.
-module machine_wire
+#module machine_wire
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/machine_mesh"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/machine_mesh"
 
 STORE_ENTRY_WIRE_SIZE :: 2 * blake3.HASH_SIZE // The identifier and the hash.
 STORE_CONFLICT_WIRE_SIZE :: 4 * blake3.HASH_SIZE // The identifier, the base, the two sides.

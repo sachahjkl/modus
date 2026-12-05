@@ -8,9 +8,9 @@
 //
 // Pure kernel part: no package mutable state, no allocator, and no hardware
 // instructions.
-module frame_runs
+#module frame_runs
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Format property: one 2 MiB page-directory entry (512 pages of 4 KiB).
 // Zeroing a 1 GiB run in 2 MiB slices takes 512 bounded steps and keeps each

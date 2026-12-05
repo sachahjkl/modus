@@ -11,10 +11,10 @@
 // Two-phase dry-run validation guarantees zero bytes are written to any caller
 // buffer when an input record, clip order, path, or buffer capacity fails.
 // This file allocates no memory and calls no kernel operation.
-module webgpu_subset
+#module webgpu_subset
 
-import "modus:contract/byte_order"
-import "modus:contract/draw_record"
+#import "modus:contract/byte_order"
+#import "modus:contract/draw_record"
 
 // 32-byte 2D vertex shared between draw_table_translate_to_webgpu and the
 // processor Solid_Color_2D backend. Colors are linear-light RGB (gamma 2)

@@ -5,11 +5,11 @@
 //
 // Pure freestanding contract: zero kernel calls, zero host imports, and zero
 // dynamic allocation.
-module guest_os
+#module guest_os
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // Plan value: matches the kernel's maximum guest processors per guest (32);
 // at runtime guest_madt_build also caps vcpu_count by the process thread budget.

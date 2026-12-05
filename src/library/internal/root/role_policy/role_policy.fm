@@ -10,11 +10,11 @@
 //   binding;
 // - non-role services resolve only from a caller's declared local dependencies
 //   to a plan-bound module hash, never through a global name lookup.
-module role_policy
+#module role_policy
 
-import "modus:contract/enum_word"
-import "modus:contract/role_contract"
-import "modus:contract/text_encoding"
+#import "modus:contract/enum_word"
+#import "modus:contract/role_contract"
+#import "modus:contract/text_encoding"
 
 // Maximum active role holders tracked across all scopes.
 HOLDER_CAPACITY :: 64

@@ -8,11 +8,11 @@
 //
 // This is a contract package: it imports base and contract packages only,
 // calls no kernel operation, and allocates no memory.
-module hardware_keys
+#module hardware_keys
 
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/enum_word"
 
 // Format property: domain separation prefix prepended to signed assertion bytes.
 HARDWARE_KEY_DOMAIN :: "modus hardware key assertion v1"

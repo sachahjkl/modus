@@ -2,13 +2,13 @@
 //   formula --collection modus=build/formula/modus/library/modus \
 //           --collection internal=build/formula/modus/library/internal \
 //           --define TARGET_OS=Freestanding run src/modules/system/terminal run_layout_tests
-module terminal_process
+#module terminal_process
 
-import "internal:terminal/grid_resize"
-import "modus:contract/scale_factor"
-import "modus:graphics"
-import "modus:interface"
-import "modus:layout"
+#import "internal:terminal/grid_resize"
+#import "modus:contract/scale_factor"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:layout"
 
 @(private = "file")
 terminal_test_tree: layout.Box_Tree

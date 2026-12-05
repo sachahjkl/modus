@@ -1,10 +1,10 @@
-module display
+#module display
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/ring"
-import "modus:system"
-import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/ring"
+#import "modus:system"
+#import "base:intrinsics"
 
 // The two answers of a process to the clipboard keys of the principal
 // (src/md/features/clipboard.md). The compositor holds the clipboard; a

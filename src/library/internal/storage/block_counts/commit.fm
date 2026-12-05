@@ -1,7 +1,7 @@
-module block_counts
+#module block_counts
 
-import "base:intrinsics"
-import format "modus:contract/store"
+#import "base:intrinsics"
+format :: #import "modus:contract/store"
 
 // Why the new pages of a commit could not be made.
 Commit_Failure :: enum u8 {

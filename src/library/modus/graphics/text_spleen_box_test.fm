@@ -1,12 +1,12 @@
 #+build !freestanding
 #+build !modus
-module graphics
+#module graphics
 
-import "formula:memory"
-import "formula:os"
-import "formula:sync"
-import "formula:testing"
-import "modus:text_rendering"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
+#import "modus:text_rendering"
 
 // With Spleen in force, the ink of each character of the font of the cells
 // stays inside the box of its measure, at each text size (interface.text_width

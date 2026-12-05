@@ -1,10 +1,10 @@
 // Pure freestanding full-system guest VM contracts (Linux bzImage boot
 // protocol, e820 memory map, VM-exit dispatch for Linux and the Wren browser
 // in a guest) and NT PE32+ user-process compatibility layer contracts.
-module guest_os
+#module guest_os
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 LINUX_BOOT_HEADER_MAGIC :: u32(0x53726448) // "HdrS"
 E820_MAX_ENTRIES :: 16

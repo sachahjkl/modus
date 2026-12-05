@@ -1,4 +1,4 @@
-module text_rendering
+#module text_rendering
 
 // The properties of a character that the written shaper reads
 // (src/md/features/written_shaping.md): each a search by halves in a table

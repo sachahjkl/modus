@@ -4,10 +4,10 @@
 // Verifies canonical hardware-key assertions bound strictly to
 // Hardware_Key_Purpose.Sign_Realisation, the recipe output hash scope, user
 // presence, and a monotonic signature counter without heap allocation.
-module recipes_core
+#module recipes_core
 
-import "modus:contract/blake3"
-import "modus:contract/hardware_keys"
+#import "modus:contract/blake3"
+#import "modus:contract/hardware_keys"
 
 // Format property: "realisation:" prefix + 64 lowercase hex digits of BLAKE3 hash.
 REALISATION_SCOPE_PREFIX :: "realisation:"

@@ -1,4 +1,4 @@
-module key_path
+#module key_path
 
 // The packets of a PS/2 mouse, as code with no kernel entry, so that a test
 // of the host runs them. The input service gives each byte of the mouse to

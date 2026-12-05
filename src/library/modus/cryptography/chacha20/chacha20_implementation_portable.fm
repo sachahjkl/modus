@@ -4,14 +4,14 @@
 // arm64, 128-bit SIMD (SSE2 / NEON) is guaranteed by the architecture, so
 // _chacha20/simd128 is the default; other architectures use _chacha20/ref.
 // The names are the names of the origin (docs/CRYPTOGRAPHY.md).
-module modus_chacha20
+#module modus_chacha20
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
-import "modus:cryptography/_chacha20/ref"
-import "modus:cryptography/_chacha20/simd128"
+#import "modus:cryptography/_chacha20/ref"
+#import "modus:cryptography/_chacha20/simd128"
 
-DEFAULT_IMPLEMENTATION :: Implementation.Simd128 when (build_target.ARCH == .amd64 || build_target.ARCH == .arm64) else Implementation.Portable
+DEFAULT_IMPLEMENTATION :: Implementation.Simd128 #if (build_target.ARCH == .amd64 || build_target.ARCH == .arm64) else Implementation.Portable
 
 Implementation :: enum {
 	Portable,

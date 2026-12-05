@@ -1,8 +1,8 @@
 // Flat language analysis table rows, zero-copy encoder, hostile-input validator, and
 // typed readers (src/md/features/language_analysis.md).
-module language_analysis
+#module language_analysis
 
-import "modus:contract/byte_order"
+#import "modus:contract/byte_order"
 
 // Format property: serialized byte widths of each flat table row.
 DIAGNOSTIC_ROW_SIZE :: 32

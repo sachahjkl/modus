@@ -21,11 +21,11 @@
 // NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF
 // THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-module modus_aes_ct64
+#module modus_aes_ct64
 
-import crypto "modus:cryptography/compatibility_crypto"
-import "modus:cryptography/_aes"
-import endian "modus:cryptography/compatibility_endian"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+#import "modus:cryptography/_aes"
+endian :: #import "modus:cryptography/compatibility_endian"
 
 @(private, require_results)
 sub_word :: proc "contextless" (x: u32) -> u32 {

@@ -11,16 +11,16 @@
 // Cache_Quic_Client holds ~5.5 MiB of fixed buffers (including 4 pipelined
 // 1 MiB response slots) and must live in static memory or a heap/page
 // allocation, never on a stack.
-module recipes_core
+#module recipes_core
 
-import "modus:contract/blake3"
-import "modus:contract/builder"
-import "modus:contract/errors"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/tree_hash"
-import "modus:quic"
-import "modus:random"
+#import "modus:contract/blake3"
+#import "modus:contract/builder"
+#import "modus:contract/errors"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/tree_hash"
+#import "modus:quic"
+#import "modus:random"
 
 // Plan value: bounded window of concurrent 1 MiB Get_Object frames in flight
 // over independent bidirectional QUIC streams (matches the server's

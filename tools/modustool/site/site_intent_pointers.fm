@@ -1,12 +1,12 @@
 // The pointers of an intent file to a guide, checked against the pages of
 // the site: the check of the intent folder reads the files, the site knows
 // each heading of each guide.
-module site
+#module site
 
-import "checks"
-import "formula:format"
-import "foundation"
-import "rt"
+#import "checks"
+#import "std:format"
+#import "foundation"
+#import "rt"
 
 // intent_pointer_problems checks each link of an intent file to a guide
 // that has the heading of a place after it:

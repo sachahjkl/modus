@@ -19,13 +19,13 @@
 // descriptions, and with `module.record_streams_check`.
 //
 // See [module file writer](term:module-file-writer).
-module module_file_writer
+#module module_file_writer
 
-import "base:intrinsics"
-import "modus:contract/language_tag"
-import module "modus:contract/module"
-import "modus:contract/text_encoding"
-import "modus:contract/value_kinds"
+#import "base:intrinsics"
+#import "modus:contract/language_tag"
+module :: #import "modus:contract/module"
+#import "modus:contract/text_encoding"
+#import "modus:contract/value_kinds"
 
 // The name of the export that a loader starts: the header names it in
 // `entry_export`.

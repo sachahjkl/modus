@@ -1,16 +1,16 @@
-module root
+#module root
 
-import "modus:contract/block"
-import "modus:contract/datagram"
-import "modus:contract/date"
-import "modus:contract/frame"
-import "modus:contract/remote"
-import "modus:contract/settings"
-import "modus:contract/tpm_service"
-import "modus:contract/wide_grants"
-import "modus:disk_process"
-import "driver:principals"
-import "modus:system"
+#import "modus:contract/block"
+#import "modus:contract/datagram"
+#import "modus:contract/date"
+#import "modus:contract/frame"
+#import "modus:contract/remote"
+#import "modus:contract/settings"
+#import "modus:contract/tpm_service"
+#import "modus:contract/wide_grants"
+#import "modus:disk_process"
+#import "driver:principals"
+#import "modus:system"
 
 // The slots that a contract package or a support package names for its
 // reader, checked against the one table of the context slots

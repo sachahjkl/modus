@@ -1,11 +1,11 @@
-module settings_process
+#module settings_process
 
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/settings"
-import "modus:contract/value_kinds"
-import "internal:settings/appearance"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/settings"
+#import "modus:contract/value_kinds"
+#import "internal:settings/appearance"
+#import "modus:system"
 
 // The log facts of settings (src/md/features/log_facts.md, "The
 // migration"): each line, as a record of fields. Each fact template is the

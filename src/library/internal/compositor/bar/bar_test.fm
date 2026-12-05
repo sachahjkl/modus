@@ -1,11 +1,11 @@
 #+build !freestanding
-module bar
+#module bar
 
-import _rt "base:runtime"
-import "formula:sync"
-import "formula:testing"
-import "modus:contract/font_outlines"
-import "modus:text_rendering"
+_rt :: #import "base:runtime"
+#import "std:sync"
+#import "std:testing"
+#import "modus:contract/font_outlines"
+#import "modus:text_rendering"
 
 // The font outlines of B612, opened once for the tests of this package in
 // the state of the text rendering: the measure of the names of the bar. The

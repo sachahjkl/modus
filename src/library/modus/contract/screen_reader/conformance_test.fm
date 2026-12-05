@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module screen_reader
+#module screen_reader
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:contract/accessibility"
-import "modus:contract/draw_record"
+#import "std:testing"
+#import "modus:contract/accessibility"
+#import "modus:contract/draw_record"
 
 // The conformance suite of a reader and of a magnifier: the record output
 // of utterances in place of sound, the view in place of pixels

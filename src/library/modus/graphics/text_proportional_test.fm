@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module graphics
+#module graphics
 
-import "formula:memory"
-import "formula:os"
-import "formula:sync"
-import "formula:testing"
-import "formula:utf8"
-import "modus:contract/font_characters"
-import "modus:text_rendering"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
+#import "std:text/utf8"
+#import "modus:contract/font_characters"
+#import "modus:text_rendering"
 
 // glyphs_by_hand_draw draws placed glyphs of character indices of the
 // face Interface at the size of the body, each glyph of the face taken

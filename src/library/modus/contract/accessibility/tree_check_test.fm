@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module accessibility
+#module accessibility
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/draw_record"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/draw_record"
 
 // semantic_audit_issue_of_word accepts every defined issue member and refuses
 // every byte outside the closed enum.

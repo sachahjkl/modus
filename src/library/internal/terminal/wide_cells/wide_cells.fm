@@ -12,9 +12,9 @@
 //
 // The cells carry a payload of the caller (the style of the cell): this
 // package decides where a character goes, never how it is drawn.
-module wide_cells
+#module wide_cells
 
-import "modus:text_rendering"
+#import "modus:text_rendering"
 
 // What a cell holds.
 Cell_Part :: enum u8 {

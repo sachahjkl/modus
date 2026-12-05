@@ -17,12 +17,12 @@
 // works as before. A pin is written only when a seal is allowed (Secure
 // Boot on): its policy names PCR 7, and a pin written with Secure Boot off
 // would bind the record to a boot program that nothing verified.
-module unlock
+#module unlock
 
-import "modus:contract/tpm_attestation"
-import "modus:contract/tpm_service"
-import "driver:principals"
-import "modus:system"
+#import "modus:contract/tpm_attestation"
+#import "modus:contract/tpm_service"
+#import "driver:principals"
+#import "modus:system"
 
 // The root service gave the ring and the region of the TPM service. It
 // stays true when the service stops or fails, unlike has_tpm.

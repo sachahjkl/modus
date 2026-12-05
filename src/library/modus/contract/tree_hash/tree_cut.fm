@@ -7,9 +7,9 @@
 // The cut streams: a node of entries is written when one more entry comes,
 // and the parts of the levels above wait on a pool. So a folder of any
 // size needs one node of entries and one node of parts for each level.
-module tree_hash
+#module tree_hash
 
-import "modus:contract/blake3"
+#import "modus:contract/blake3"
 
 // The size of the nodes of a folder. A folder has one form for one shape:
 // the format gives FOLDER_SHAPE; a host test takes small nodes so that a

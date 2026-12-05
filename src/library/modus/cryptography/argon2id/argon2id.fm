@@ -4,12 +4,12 @@ package argon2id implements the Argon2id password hashing algorithm.
 
 See: [[ https://datatracker.ietf.org/doc/rfc9106/ ]]
 */
-module modus_argon2id
+#module modus_argon2id
 
-import "modus:cryptography/blake2b"
-import endian "modus:cryptography/compatibility_endian"
-import bits "modus:cryptography/compatibility_bits"
-import mem "modus:cryptography/compatibility_memory"
+#import "modus:cryptography/blake2b"
+endian :: #import "modus:cryptography/compatibility_endian"
+bits :: #import "modus:cryptography/compatibility_bits"
+mem :: #import "modus:cryptography/compatibility_memory"
 
 // Implementation based on the RFC, Monocypher (CC0-1.0), and the reference
 // code (CC0-1.0).

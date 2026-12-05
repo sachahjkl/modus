@@ -1,12 +1,12 @@
-module module_files
+#module module_files
 
 // The client of the storage service of this service, as the calls of the
 // write of a file (module_files_core, file_stream.odin).
 
-import "internal:module_files/module_files_core"
-import "modus:contract/errors"
-import "modus:contract/storage_status"
-import "modus:storage"
+#import "internal:module_files/module_files_core"
+#import "modus:contract/errors"
+#import "modus:contract/storage_status"
+#import "modus:storage"
 
 // The calls of the client of this service.
 client_file_store := module_files_core.File_Store {

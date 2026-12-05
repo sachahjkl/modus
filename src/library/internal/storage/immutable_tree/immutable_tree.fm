@@ -15,12 +15,12 @@
 // - `tree_read`, `tree_entry`, `tree_walk_path`: read and traverse immutable
 //   trees strictly through the tree_hash contract border, verifying canonical
 //   validity and exact domain-separated hash match on every node.
-module immutable_tree
+#module immutable_tree
 
-import "modus:contract/blake3"
-import format "modus:contract/store"
-import "modus:contract/tree_hash"
-import "internal:storage/storage_tree"
+#import "modus:contract/blake3"
+format :: #import "modus:contract/store"
+#import "modus:contract/tree_hash"
+#import "internal:storage/storage_tree"
 
 // Length in bytes of a canonical lowercase hexadecimal BLAKE3 hash name.
 HASH_HEX_LENGTH :: 2 * blake3.HASH_SIZE

@@ -1,4 +1,4 @@
-module recipes_service
+#module recipes_service
 
 // The native C builder (src/md/features/program_loop.md, "The native C
 // builder"): the module c_compiler of the boot image in a call host, then
@@ -13,15 +13,15 @@ module recipes_service
 // let a call host that writes nothing pass the bytes of the earlier build
 // as its output.
 
-import "internal:recipes/recipes_core"
-import "modus:contract/blake3"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import pr "modus:contract/plans_recipes"
-import "modus:system"
+#import "internal:recipes/recipes_core"
+#import "modus:contract/blake3"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:system"
 
 // The first memory object of the text of the assembly: about 8 bytes of
 // text for each byte of C, 1 MiB at least; and of the module: a quarter of

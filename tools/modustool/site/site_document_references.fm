@@ -7,15 +7,15 @@
 // One procedure writes the text of each source comment that a page shows;
 // the renderer of the guides writes a code span that names a document with
 // the same markup, so a reference to a document has one look on every page.
-module site
+#module site
 
-import "build"
-import "checks"
-import "formula:collections"
-import "formula:format"
-import "formula:strings"
-import "foundation"
-import "rt"
+#import "build"
+#import "checks"
+#import "std:collections"
+#import "std:format"
+#import "std:strings"
+#import "foundation"
+#import "rt"
 
 // The start of the markup of a reference to a document: the check of a
 // test and the style sheet know it by its class.

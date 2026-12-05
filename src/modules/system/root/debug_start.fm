@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The start of a process held before its first instruction for the debugger
 // service (Root_Command.Debug_Start): the kernel records or replays a process
@@ -8,10 +8,10 @@ module root
 // the handle with Debug under the rule of Debug, and lets the process run
 // when the debugger asks, or when the debug access ends.
 
-import "modus:contract/call_outcome"
-import "modus:contract/root_ring"
-import "modus:contract/start_grant"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/root_ring"
+#import "modus:contract/start_grant"
+#import "modus:system"
 
 // debug_start runs Debug_Start for the debugger service holder, on behalf
 // of the caller of its connection with the call ring of record_values[4].

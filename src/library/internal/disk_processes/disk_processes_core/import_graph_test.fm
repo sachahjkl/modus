@@ -1,13 +1,13 @@
 #+build !freestanding
-module disk_processes_core
+#module disk_processes_core
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import rd "modus:contract/root_delegation"
+#import "std:testing"
+#import "modus:contract/blake3"
+rd :: #import "modus:contract/root_delegation"
 
 // Drives the disk_processes_core machine end-to-end with a diamond outside
 // module DAG (root -> A, B -> C) and verifies rich_toolkit post-order

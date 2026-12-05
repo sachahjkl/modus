@@ -1,7 +1,7 @@
-module terminal_process
+#module terminal_process
 
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
 
 // The log facts of the terminal (src/md/features/log_facts.md, "The
 // migration"): each line, as a record of fields. Each fact

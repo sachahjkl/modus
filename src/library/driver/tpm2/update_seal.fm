@@ -7,10 +7,10 @@
 // Before setting the owner hierarchy authorization value, the storage primary
 // key is made persistent via TPM2_EvictControl so unseal runs before the owner
 // authorization value is known.
-module tpm2
+#module tpm2
 
-import "modus:contract/byte_order"
-import "modus:contract/tpm_attestation"
+#import "modus:contract/byte_order"
+#import "modus:contract/tpm_attestation"
 
 // Format property: TPM 2.0 command codes for persistent handles, external
 // signature verification, NV floor policies, and authorized policies.

@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module graphics
+#module graphics
 
-import "formula:collections"
-import "formula:memory"
-import "formula:os"
-import "formula:sync"
-import "formula:testing"
-import "modus:contract/font_characters"
-import "modus:text_rendering"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:sync"
+#import "std:testing"
+#import "modus:contract/font_characters"
+#import "modus:text_rendering"
 
 // The glyphs of the tests of the blend: the characters of ASCII of one
 // face, at the sizes of the scales 1 to TEST_SCALE_COUNT and at each

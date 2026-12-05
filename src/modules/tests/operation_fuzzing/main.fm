@@ -10,16 +10,16 @@
 // sequences only, whose boot image holds it, with the machine with the
 // right Physical only, the boot image and the log. A release refuses an
 // image that holds it.
-module operation_fuzzing
+#module operation_fuzzing
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/operation_sequence"
-import "modus:random"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/operation_sequence"
+#import "modus:random"
+#import "modus:system"
 
 // The budget of each sequence, from the budget of this process: the
 // runner, its areas, its results and what its steps create.

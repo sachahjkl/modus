@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module desktop_layout
+#module desktop_layout
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 @(test)
 monitor_resize_refuses_invalid_bounds_scale_and_budget :: proc(t: ^testing.T) {

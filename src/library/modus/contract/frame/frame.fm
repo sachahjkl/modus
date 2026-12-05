@@ -46,7 +46,7 @@
 // computes no check. The client builds and checks each frame.
 //
 // This package allocates no memory and calls no kernel operation.
-module frame
+#module frame
 
 FRAME_LIMIT :: 1514 // An Ethernet frame with 1500 bytes of data, with no check sequence.
 FRAME_LEAST :: 60 // The device adds zero bytes to a shorter frame that it sends.

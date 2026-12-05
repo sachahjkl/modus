@@ -1,9 +1,9 @@
 // Pure-Formula unit test suite for `iommu` window table, runnable via:
 //   formula --collection modulus=build/formula/modus/modulus \
 //           run src/modulus/iommu run_window_table_tests
-module iommu
+#module iommu
 
-import "formula:testing"
+#import "std:testing"
 
 // The refusals first: the window 0, a window past the count, a window that
 // is free, then the table full at WINDOW_COUNT - 1 windows; the last case is

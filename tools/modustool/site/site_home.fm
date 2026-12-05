@@ -3,13 +3,13 @@
 // machine, the charts of the measures, and the band of the newest release.
 // Each one is drawn from a record of the repository, with no script: a
 // width is a number of the record, and each number is also text.
-module site
+#module site
 
-import "formula:strings"
-import "modus:contract/value_kinds"
-import "rt"
-import "foundation"
-import "checks"
+#import "std:strings"
+#import "modus:contract/value_kinds"
+#import "rt"
+#import "foundation"
+#import "checks"
 
 // What the card of a stage of the start says: what the stage does, which
 // code runs it, and the guide that explains it. The key is the name of the

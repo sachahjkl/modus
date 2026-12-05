@@ -5,9 +5,9 @@
 // device services and the compositor. Every procedure is contextless, performs
 // checked arithmetic, converts enum words at the border, and leaves caller
 // state untouched on any refusal.
-module display_class
+#module display_class
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Format property: 16K scanout bound keeps row stride (<= 65536 bytes) and
 // total 32-bit RGBA framebuffer size (<= 1 GiB) within checked u32/u64 math.

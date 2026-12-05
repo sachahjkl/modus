@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module lex_parser
+#module lex_parser
 
-import "formula:format"
-import "formula:testing"
-import "modus:hash_table"
+#import "std:format"
+#import "std:testing"
+#import "modus:hash_table"
 
 @(test)
 interner_refuses_bad_buffers_and_capacity :: proc(t: ^testing.T) {

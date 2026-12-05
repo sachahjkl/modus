@@ -32,15 +32,15 @@
 //
 // **What it does not prove**: the times are measures of this host, not
 // bounds.
-module vector_glyphs
+#module vector_glyphs
 
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
-import "modus:text_rendering"
-import "modus:vector_font"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
+#import "modus:text_rendering"
+#import "modus:vector_font"
 
 // The logical picture in which the window draws by hand before its first frame.
 HAND_PICTURE_PAGES :: 693

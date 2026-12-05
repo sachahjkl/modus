@@ -2,9 +2,9 @@
 // rounding step with the desktop Scale factor so every view gets crisp vector
 // and outline-font zoom with zero per-program zoom boilerplate
 // (src/md/features/desktop_to_browser.md, "A. The desktop foundations").
-module scale_factor
+#module scale_factor
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // Independent per-view zoom factor, in eighths of 1.0x (4 = 0.5x, 8 = 1.0x, 32 = 4.0x).
 VIEW_ZOOM_MIN_EIGHTHS :: u8(4)

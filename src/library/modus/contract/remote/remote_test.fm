@@ -1,16 +1,16 @@
 #+build !freestanding
 #+build !modus
-module remote
+#module remote
 
-import _rt "base:runtime"
-import "formula:random"
-import _ft "formula:testing"
-import "formula:testing"
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/format_header"
-import "modus:contract/isolated"
+_rt :: #import "base:runtime"
+#import "std:random"
+_ft :: #import "std:testing"
+#import "std:testing"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/format_header"
+#import "modus:contract/isolated"
 
 @(private = "file")
 request_make :: proc() -> (request: Request) {

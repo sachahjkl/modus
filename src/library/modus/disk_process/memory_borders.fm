@@ -1,4 +1,4 @@
-module disk_process
+#module disk_process
 
 // The borders of the module files that a caller gives in memory and reads
 // back (module_files.put and module_files.read,
@@ -6,7 +6,7 @@ module disk_process
 // chose, as an error record that is empty when the value is accepted. They
 // read no state, so a host test gives them each edge.
 
-import "modus:contract/errors"
+#import "modus:contract/errors"
 
 // What a call does with a nickname: it decides the refusal of the two names
 // that the store keeps for itself.

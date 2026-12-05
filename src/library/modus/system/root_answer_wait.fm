@@ -1,4 +1,4 @@
-module system
+#module system
 
 // The wait for the answer of the root service to a request of its ring: a
 // Connect, which can start the service first, and the Disconnect of a
@@ -8,9 +8,9 @@ module system
 // never a time of a start, which a loaded host makes many times longer
 // (src/md/api/call_ring_ready.md, "The bound is the hang bound").
 
-import "modus:contract/call_outcome"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
+#import "modus:contract/call_outcome"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
 
 // The abandoned Connect tags that a caller remembers so a later drain of
 // its root ring closes their late handles.

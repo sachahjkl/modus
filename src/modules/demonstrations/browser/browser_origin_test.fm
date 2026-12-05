@@ -1,9 +1,9 @@
-module browser
+#module browser
 
-import "formula:memory"
-import "formula:strings"
-import "formula:testing"
-import "modus:contract/html_css"
+#import "std:memory"
+#import "std:strings"
+#import "std:testing"
+#import "modus:contract/html_css"
 
 // The tests of the origin worker: the border of its messages, and the
 // proof that a page of one origin reads nothing of another.

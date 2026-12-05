@@ -1,4 +1,4 @@
-module root
+#module root
 
 // The connection through which the debugger service reads the debug object
 // of a disk process
@@ -17,10 +17,10 @@ module root
 // connection to a caller that acts for the principal of the process, with
 // no debug access (src/md/features/debug_object_of_a_disk_process.md).
 
-import "modus:contract/call_outcome"
-import "modus:disk_process"
-import "modus:contract/root_ring"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:disk_process"
+#import "modus:contract/root_ring"
+#import "modus:system"
 
 // The caller record of that connection. This service is no row of its own
 // table of started processes, so the connection has this record as its

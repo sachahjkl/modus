@@ -1,15 +1,15 @@
 #+build !freestanding
 #+build !modus
-module declaration_eval
+#module declaration_eval
 
-import _rt "base:runtime"
-import "formula:format"
-import "formula:memory"
-import _ft "formula:testing"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/tree_hash"
+_rt :: #import "base:runtime"
+#import "std:format"
+#import "std:memory"
+_ft :: #import "std:testing"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/tree_hash"
 
 // declaration_path_valid refuses every hostile or non-.lex path and accepts
 // valid relative paths inside a tree.

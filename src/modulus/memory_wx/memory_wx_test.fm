@@ -1,8 +1,8 @@
 // Pure-Formula unit test suite for `memory_wx`, runnable via:
 //   formula run src/modulus/memory_wx run_memory_wx_tests
-module memory_wx
+#module memory_wx
 
-import "formula:testing"
+#import "std:testing"
 
 @(private = "file")
 TEST_PRESENT :: u64(1) << 0

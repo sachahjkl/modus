@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module screen_presence
+#module screen_presence
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
-import "modus:contract/call_outcome"
+#import "std:testing"
+#import "modus:contract/call_outcome"
 
 // A refused map is no screen, whatever the size: each outcome that is not
 // Succeeded.

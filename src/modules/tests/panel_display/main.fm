@@ -5,23 +5,23 @@
 //
 // Only the plan_and_audit test image includes this module; the release boot
 // image excludes it.
-module panel_display
+#module panel_display
 
-import "modus:contract/call_outcome"
-import "modus:contract/desktop_shell"
-import "modus:contract/display_choices"
-import "modus:contract/errors"
-import "modus:contract/isolated"
-import "modus:contract/module"
-import "modus:contract/notifications"
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/scale_factor"
-import "modus:contract/settings"
-import "modus:display"
-import "modus:graphics"
-import "driver:screen_presence"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "modus:contract/desktop_shell"
+#import "modus:contract/display_choices"
+#import "modus:contract/errors"
+#import "modus:contract/isolated"
+#import "modus:contract/module"
+#import "modus:contract/notifications"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/scale_factor"
+#import "modus:contract/settings"
+#import "modus:display"
+#import "modus:graphics"
+#import "driver:screen_presence"
+#import "modus:system"
 
 // The tool counts the module, its load and its thread; no software backbuffer
 // is allocated because pixels blit directly to screen, and client surfaces are

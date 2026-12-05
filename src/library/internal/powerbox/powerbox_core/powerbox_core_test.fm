@@ -1,11 +1,11 @@
 #+build !freestanding
-module powerbox_core
+#module powerbox_core
 
-import _rt "base:runtime"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/powerbox"
+_rt :: #import "base:runtime"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/powerbox"
 
 @(private = "file")
 TRUSTED_DISPLAY_SLOT :: u32(5)

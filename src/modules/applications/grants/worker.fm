@@ -1,16 +1,16 @@
 // Off-thread root-ring worker for the desktop Grants window
 // (src/md/features/grants_window.md). Every root-ring query and revocation
 // runs inside interface.Background_Work so the window thread never blocks.
-module grants_window
+#module grants_window
 
-import "internal:grants/grants_model"
-import "modus:contract/call_outcome"
-import "modus:contract/ring"
-import "modus:contract/root_ring"
-import "modus:contract/start_grant"
-import "modus:disk_process"
-import "modus:interface"
-import "modus:system"
+#import "internal:grants/grants_model"
+#import "modus:contract/call_outcome"
+#import "modus:contract/ring"
+#import "modus:contract/root_ring"
+#import "modus:contract/start_grant"
+#import "modus:disk_process"
+#import "modus:interface"
+#import "modus:system"
 
 // Format property: bounded status line length shown in the window header.
 STATUS_TEXT_CAPACITY :: 160
@@ -25,7 +25,7 @@ Worker_Job_Kind :: enum u8 {
 
 Worker_Request :: struct {
 	kind:                Worker_Job_Kind,
-	process_name:        [len(system.Name) - 1]u8,
+	process_name:        [size_of(system.Name) - 1]u8,
 	process_length:      int,
 	root_grant:          system.Root_Grant,
 	wide_key:            [32]u8,

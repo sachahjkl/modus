@@ -1,4 +1,4 @@
-module console
+#module console
 
 // The loop of a program written in the system
 // (src/md/features/program_loop.md): build reads the C source of a lexicon
@@ -9,13 +9,13 @@ module console
 // its export main. Each step is a call of a service by its name, as a line
 // of the principal would make it.
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/errors"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/value_kinds"
-import "modus:disk_process"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/errors"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/value_kinds"
+#import "modus:disk_process"
+#import "modus:system"
 
 // The pages of the first memory of a module: a small program fits them.
 // A larger module gives its bytes in the Too_Small error record of the

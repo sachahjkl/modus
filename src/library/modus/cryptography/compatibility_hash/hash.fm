@@ -3,9 +3,9 @@
 // The origin package imports every hash of Odin, `core:io` and `core:os`;
 // this one dispatches to src/library/modus/cryptography/sha2 and nothing else. The
 // names are the names of the origin.
-module compatibility_hash
+#module compatibility_hash
 
-import "modus:cryptography/sha2"
+#import "modus:cryptography/sha2"
 
 MAX_DIGEST_SIZE :: 64 // The largest digest: SHA-512.
 MAX_BLOCK_SIZE :: sha2.BLOCK_SIZE_512 // The largest block: 128 bytes.

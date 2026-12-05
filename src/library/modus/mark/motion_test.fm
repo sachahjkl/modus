@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module mark
+#module mark
 
-import "formula:collections"
-import "formula:memory"
-import "formula:testing"
-import "modus:graphics"
+#import "std:collections"
+#import "std:memory"
+#import "std:testing"
+#import "modus:graphics"
 
 // The forms that the keys of the moves use, each with a frame that plays
 // while its key holds: what a place that plays the moves draws.

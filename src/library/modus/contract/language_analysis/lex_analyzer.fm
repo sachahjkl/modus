@@ -3,7 +3,7 @@
 //
 // Self-contained inside modus:contract/language_analysis so contract packages
 // import no support packages.
-module language_analysis
+#module language_analysis
 
 // Inline capacity bounds sized for interactive Lex project and plan files.
 LEX_ANALYZE_DIAGNOSTICS_LIMIT :: 64

@@ -1,4 +1,4 @@
-module remote_display
+#module remote_display
 
 // The screen piece coder: the pixels of one screen piece without loss, in the manner of QOI
 // (the Quite OK Image format), for opaque pixels 0x00RRGGBB. Each screen piece is

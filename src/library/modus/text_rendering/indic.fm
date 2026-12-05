@@ -1,7 +1,7 @@
-module text_rendering
+#module text_rendering
 
-import "modus:contract/text_encoding"
-import "modus:vector_font"
+#import "modus:contract/text_encoding"
+#import "modus:vector_font"
 
 // The shaper of the scripts of India (src/md/features/written_shaping.md,
 // "The scripts of India"): the OpenType specification of the Indic scripts,

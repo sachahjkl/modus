@@ -7,9 +7,9 @@
 // freestanding and zero-allocation across the boot program, kernel, and
 // services. AES-128 computes the S-box algebraically in GF(2^8) with no
 // secret-indexed lookup tables.
-module tpm_attestation
+#module tpm_attestation
 
-import "modus:contract/byte_order"
+#import "modus:contract/byte_order"
 
 SHA256_SIZE :: 32
 SHA256_BLOCK_SIZE :: 64

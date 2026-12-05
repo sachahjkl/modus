@@ -7,14 +7,14 @@
 //   - `let name = { ... } in [ ... ]` with `name with { ... }` overrides
 //   - String literals (with `\"`, `\\`, `\n`, `\t`), booleans, `.Enum` tags,
 //     string arrays `[ "a", "b" ]`, and define maps `{ KEY = true }`.
-module commands
+#module commands
 
-import "formula:collections"
-import "formula:memory"
-import "formula:os"
-import "formula:path"
-import "formula:sort"
-import "formula:strings"
+#import "std:collections"
+#import "std:memory"
+#import "std:os"
+#import "std:path"
+#import "std:sort"
+#import "std:strings"
 
 // One key-value define from `defines = { KEY = val }`.
 Module_Define :: struct {

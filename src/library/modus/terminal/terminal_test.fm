@@ -1,14 +1,14 @@
 #+build !freestanding
 #+build !modus
-module terminal_records
+#module terminal_records
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import op "modus:contract/operation"
-import "modus:contract/ring"
-import "modus:contract/scale_factor"
-import "modus:system"
-import "formula:testing"
+op :: #import "modus:contract/operation"
+#import "modus:contract/ring"
+#import "modus:contract/scale_factor"
+#import "modus:system"
+#import "std:testing"
 
 // The grid of the largest terminal covers the logical screen at the
 // default scale and at each larger one: a maximized terminal there is

@@ -1,10 +1,10 @@
 #+build !freestanding
 #+build !modus
-module draw_record
+#module draw_record
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // A step of one page of scroll up, in units: 300 pixels.
 @(private = "file")

@@ -10,16 +10,16 @@
 // address, an Open Graph address or a JSON-LD id that is relative is wrong
 // for the reader that receives it, so the site writes none rather than a
 // wrong one.
-module site
+#module site
 
-import "checks"
-import "formula:collections"
-import "formula:format"
-import "formula:json"
-import "formula:strings"
-import "foundation"
-import "resources"
-import "rt"
+#import "checks"
+#import "std:collections"
+#import "std:format"
+#import "std:encoding/json"
+#import "std:strings"
+#import "foundation"
+#import "resources"
+#import "rt"
 
 SITE_SITEMAP :: "sitemap.xml"
 SITE_ROBOTS :: "robots.txt"

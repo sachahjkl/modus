@@ -14,11 +14,11 @@
 // A text that the package does not assemble whole is refused with a
 // `Refusal_Record`: what is wrong, its line and its column from 1, and its
 // offset in the text. No part of a refused text is given.
-module assembler
+#module assembler
 
-import "base:intrinsics"
-import module "modus:contract/module"
-import writer "modus:contract/module_file_writer"
+#import "base:intrinsics"
+module :: #import "modus:contract/module"
+writer :: #import "modus:contract/module_file_writer"
 
 // The bounds of a text. A bound is a cost that the workspace pays, not a
 // rule of the language. The caller gives the memory of the workspace, so
@@ -306,7 +306,7 @@ workspace_scale_of_text :: proc "contextless" (text_bytes: u64) -> uint {
 
 // The alignment of the memory that workspace_carve takes, and of each table
 // in it: the largest alignment of a record of the tables.
-WORKSPACE_ALIGNMENT :: max(align_of(Label), align_of(Reference), align_of(Data_Reference), align_of(u64), align_of(Label_Slot), align_of(Export_Declaration), align_of(writer.Export_Part))
+WORKSPACE_ALIGNMENT :: max(align_of(Label), max(align_of(Reference), max(align_of(Data_Reference), max(align_of(u64), max(align_of(Label_Slot), max(align_of(Export_Declaration), align_of(writer.Export_Part)))))))
 
 // workspace_layout gives the offset of each slice of a workspace of these
 // bounds in one block of memory, and the bytes of the block. The tables come

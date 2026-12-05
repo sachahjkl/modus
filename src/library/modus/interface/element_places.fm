@@ -1,7 +1,7 @@
-module interface
+#module interface
 
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // The element places (src/md/infrastructure/test_pointer.md): each frame
 // keeps the rectangle of each element that has an element name, and a

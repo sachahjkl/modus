@@ -6,12 +6,12 @@
 // popup) directly into 24-bit TrueColor ANSI escape sequences over a
 // caller-supplied byte buffer, with zero compositor, zero drawing module,
 // and zero framebuffer.
-module ansi_terminal
+#module ansi_terminal
 
-import "modus:contract/code_runs"
-import "modus:contract/text_encoding"
-import "modus:graphics"
-import terminal_records "modus:terminal"
+#import "modus:contract/code_runs"
+#import "modus:contract/text_encoding"
+#import "modus:graphics"
+terminal_records :: #import "modus:terminal"
 
 // Writer appends UTF-8 and ANSI bytes into a caller-supplied slice.
 Byte_Sink :: struct {

@@ -1,15 +1,15 @@
 #+build !freestanding
-module immutable_tree
+#module immutable_tree
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import _rt "base:runtime"
+_rt :: #import "base:runtime"
 
-import "formula:testing"
-import "modus:contract/blake3"
-import format "modus:contract/store"
-import "modus:contract/tree_hash"
-import "internal:storage/storage_tree"
+#import "std:testing"
+#import "modus:contract/blake3"
+format :: #import "modus:contract/store"
+#import "modus:contract/tree_hash"
+#import "internal:storage/storage_tree"
 
 // Fixed-capacity in-memory B+ tree disk + content-addressed immutable object
 // store for host tests (contextless-safe for callbacks).

@@ -2,15 +2,15 @@
 // newest entries on the home, the Atom feed news.xml, the film of an entry
 // that has one, and a link from each release to the entries that name it. The entries are the files of news/
 // (tools/modustool/site/checks/news.fm); the site adds no sentence to them.
-module site
+#module site
 
-import "build"
-import "checks"
-import "formula:format"
-import "formula:strings"
-import "foundation"
-import "resources"
-import "rt"
+#import "build"
+#import "checks"
+#import "std:format"
+#import "std:strings"
+#import "foundation"
+#import "resources"
+#import "rt"
 
 SITE_NEWS_FEED :: "news.xml"
 // The entries that the home shows.

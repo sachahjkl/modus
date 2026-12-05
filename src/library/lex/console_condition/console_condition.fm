@@ -9,12 +9,12 @@
 // refusal. The console reads the value of a field that is no status with
 // its own parser, and gives its kind here. The package has no state, calls
 // no allocator and makes no kernel call: host tests give each input.
-module console_condition
+#module console_condition
 
-import module "modus:contract/module"
-import "modus:contract/value_kinds"
-import "lex:console_language"
-import "modus:sentence"
+module :: #import "modus:contract/module"
+#import "modus:contract/value_kinds"
+#import "lex:console_language"
+#import "modus:sentence"
 
 // The operators of a condition.
 Comparison :: enum u8 {

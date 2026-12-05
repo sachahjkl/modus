@@ -22,11 +22,11 @@
 // one line "output_writer: ...: as it must" for each case, or a line
 // "output_writer: WRONG: ...". It stops itself with the outcome Done, or
 // Failed after a WRONG line.
-module output_writer
+#module output_writer
 
-import "modus:contract/output"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/output"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 // Computed: page-table headroom for 27+ concurrently mapped large wiring rings
 // during revoked_case before the process exits.

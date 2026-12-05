@@ -1,11 +1,11 @@
 #+build !freestanding
 #+build !modus
-module output
+#module output
 
-import "base:intrinsics"
-import "formula:memory"
-import "formula:testing"
-import "modus:contract/errors"
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:testing"
+#import "modus:contract/errors"
 
 @(private = "file")
 sentinel_fill :: proc(buf: []u8, marker: u8) {

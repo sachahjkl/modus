@@ -4,11 +4,11 @@
 
 See: [[ https://www.rfc-editor.org/rfc/rfc5869 ]]
 */
-module modus_hkdf
+#module modus_hkdf
 
-import crypto "modus:cryptography/compatibility_crypto"
-import hash "modus:cryptography/compatibility_hash"
-import "modus:cryptography/hmac"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+hash :: #import "modus:cryptography/compatibility_hash"
+#import "modus:cryptography/hmac"
 
 // extract_and_expand derives output keying material (OKM) via the
 // HKDF-Extract and HKDF-Expand algorithms, with the specified has

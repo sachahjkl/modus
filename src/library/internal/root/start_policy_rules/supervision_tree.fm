@@ -5,11 +5,11 @@
 // Pure freestanding state machine: monotonic clock timestamps are passed as
 // arguments, window_milliseconds == 0 counts over whole uptime without ever
 // reading a clock, and every refusal leaves the tree unchanged.
-module start_policy_rules
+#module start_policy_rules
 
-import op "modus:contract/operation"
-import "modus:contract/start_list"
-import "modus:contract/supervision"
+op :: #import "modus:contract/operation"
+#import "modus:contract/start_list"
+#import "modus:contract/supervision"
 
 // Maximum supervised children tracked in one supervision tree.
 SUPERVISION_NODE_CAPACITY :: start_list.ROW_CAPACITY

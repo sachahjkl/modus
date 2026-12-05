@@ -1,4 +1,4 @@
-module module
+#module module
 
 // error_details_parameter gives the index, from 0, of the table of error
 // details of an export (docs/MODULE_CONTRACT.md, section 8, "The table of

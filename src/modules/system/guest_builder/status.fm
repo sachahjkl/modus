@@ -1,15 +1,15 @@
 // The exports of the guest builder that run no guest: the counts of its
 // builds, and the check of the disks of a build before it runs
 // (src/md/features/recipes.md, "The three kinds of builder").
-module guest_builder_module
+#module guest_builder_module
 
-import "base:intrinsics"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import contract "modus:contract/guest_builder"
-import "modus:contract/value_kinds"
-import "driver:guest_regions"
-import "modus:system"
+#import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+contract :: #import "modus:contract/guest_builder"
+#import "modus:contract/value_kinds"
+#import "driver:guest_regions"
+#import "modus:system"
 
 // The counts of the builds of this process and the end of the last one.
 Guest_Builder_Status :: struct {

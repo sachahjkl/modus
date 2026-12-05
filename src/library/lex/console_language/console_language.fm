@@ -9,10 +9,10 @@
 // reads a line that is not finished: a text with no end quote, a name the
 // input still types, any byte. It never stops at a fault: a byte that the
 // language does not take is one token of the kind Unknown.
-module console_language
+#module console_language
 
-import "modus:contract/blake3"
-import "modus:contract/code_runs"
+#import "modus:contract/blake3"
+#import "modus:contract/code_runs"
 
 // The kinds of tokens. The parser reads the operators one byte at a time;
 // the arrow '->' is a token of the signatures, not of an expression. The

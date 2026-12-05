@@ -1,8 +1,8 @@
-module kernel
+#module kernel
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
 
 // The fault ring (docs/ARCHITECTURE.md, "The fault ring"). A process names
 // one of its threads as its fault handler (Fault_Handler_Set), with the

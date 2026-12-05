@@ -1,4 +1,4 @@
-module graphics
+#module graphics
 
 // The intensity steps of a gauge (docs/DESIGN.md, "The intensity of a
 // gauge"; src/md/features/monitor_window.md). A gauge is a bar whose length

@@ -3,10 +3,10 @@
 // export of an address, and the band of an address space with its gaps
 // folded. Pure code: no kernel operation, no allocation, so the modus tool
 // tests it on the host.
-module addresses
+#module addresses
 
-import module "modus:contract/module"
-import op "modus:contract/operation"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
 
 // What a mapping is, from the facts of the kernel: its flags, and the
 // module record that holds its address.

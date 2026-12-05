@@ -1,4 +1,4 @@
-module text_model
+#module text_model
 
 // Lightweight, zero-allocation syntax highlighting for the editor and the
 // store explorer inspector (src/md/features/editor.md).
@@ -9,7 +9,7 @@ module text_model
 // frame. During a frame, syntax_highlight_row scans only the visible display
 // row (at most 80 cells), keeping frame cost O(visible cells).
 
-import "modus:graphics"
+#import "modus:graphics"
 
 // Supported languages for syntax highlighting, chosen from the object name.
 Syntax_Language :: enum u8 {

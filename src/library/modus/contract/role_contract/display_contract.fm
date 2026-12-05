@@ -1,13 +1,13 @@
 // The concrete Display role contract: the exports and shared-memory ring faces
 // that any holder of the Display role must provide (surfaces, presentation,
 // control, input, palette, capture, and screen/window/pointer inspection).
-module role_contract
+#module role_contract
 
-import "modus:contract/display_choices"
-import "modus:contract/draw_record"
-import "modus:contract/notifications"
-import op "modus:contract/operation"
-import "modus:contract/palette_table"
+#import "modus:contract/display_choices"
+#import "modus:contract/draw_record"
+#import "modus:contract/notifications"
+op :: #import "modus:contract/operation"
+#import "modus:contract/palette_table"
 
 // Contract version number for readers; the BLAKE3 hash decides every check.
 // 3: Surface_Create, Surface_Resize, Surface_Rescale and Capture_Open give

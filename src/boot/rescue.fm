@@ -1,4 +1,4 @@
-module boot
+#module boot
 
 // The two ways to ask for the rescue start policy at one start, with no
 // change on the disk (src/md/features/start_policy.md, "The rescue key";
@@ -7,11 +7,11 @@ module boot
 // and the boot entry "modus (rescue)", whose load options hold a tagged
 // record. Both give the same Rescue in the boot record.
 
-import info "modus:contract/boot_info"
-import "modus:contract/format_header"
-import "internal:boot_program/rescue_entry"
-import "driver:bootscreen"
-import "base:intrinsics"
+info :: #import "modus:contract/boot_info"
+#import "modus:contract/format_header"
+#import "internal:boot_program/rescue_entry"
+#import "driver:bootscreen"
+#import "base:intrinsics"
 
 // The keys that one read takes from the buffer of the firmware at most: a
 // firmware that always gives a key must not hold the boot program.

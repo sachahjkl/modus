@@ -8,21 +8,21 @@
 // `modustool check` refuse another body, and `modustool byte-layouts write`
 // writes it again, so neither the diagram nor the raw Markdown can differ
 // from the code. The design: src/md/features/byte_layout.md.
-module site
+#module site
 
-import "formula:collections"
-import "formula:strings"
-import "modus:contract/draw_record"
-import "modus:contract/errors"
-import module "modus:contract/module"
-import op "modus:contract/operation"
-import "modus:contract/output"
-import "modus:contract/ring"
-import "modus:contract/store"
-import "rt"
-import "foundation"
-import "build"
-import "checks"
+#import "std:collections"
+#import "std:strings"
+#import "modus:contract/draw_record"
+#import "modus:contract/errors"
+module :: #import "modus:contract/module"
+op :: #import "modus:contract/operation"
+#import "modus:contract/output"
+#import "modus:contract/ring"
+#import "modus:contract/store"
+#import "rt"
+#import "foundation"
+#import "build"
+#import "checks"
 
 // A row of a diagram: 8 bytes, so that a 64-bit field of the format is one
 // rectangle and never crosses two rows.

@@ -20,11 +20,11 @@
 //   objects during collect_garbage and erase_versions.
 //
 // Every routine is pure, contextless, and allocates no memory.
-module storage_object_cache
+#module storage_object_cache
 
-import "base:intrinsics"
-import "modus:contract/blake3"
-import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/blake3"
+#import "modus:contract/enum_word"
 
 // Format property: page size of the machine (4096 bytes), matching kernel pages
 // and store disk blocks.

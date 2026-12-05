@@ -1,6 +1,6 @@
-module vector_font
+#module vector_font
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // The table GDEF (OpenType): the class of each glyph (base, ligature, mark,
 // component), the attachment class of each mark, and the mark sets that a

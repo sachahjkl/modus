@@ -1,4 +1,4 @@
-module console
+#module console
 
 // The colors of the code of the console (docs/CONSOLE.md, section 7): the
 // edit line at each key, the line that the console writes back when the
@@ -6,12 +6,12 @@ module console
 // src/library/lex/console_language gives what each part is; the console gives the
 // roles of its names; the terminal maps each kind to a color.
 
-import "modus:contract/code_runs"
-import "lex:console_language"
-import "lex:lex_evaluator"
-import "modus:line_editor"
-import "modus:system"
-import terminal "modus:terminal"
+#import "modus:contract/code_runs"
+#import "lex:console_language"
+#import "lex:lex_evaluator"
+#import "modus:line_editor"
+#import "modus:system"
+terminal :: #import "modus:terminal"
 
 // console_name_role gives what a name is for this console now: a command or
 // an export, a command that makes a record, a service or a module that the

@@ -83,28 +83,28 @@
 // **What it proves**: a text output with no kernel entry for each line, and
 // a writer that never waits for the screen. It does not prove fairness
 // between two writers: one terminal serves one process.
-module terminal_process
+#module terminal_process
 
-import "modus:contract/code_runs"
-import "modus:contract/call_outcome"
-import "internal:terminal/grid_resize"
-import "internal:terminal/wide_cells"
-import "modus:contract/enum_word"
-import op "modus:contract/operation"
-import "modus:contract/reference_screen"
-import "modus:display"
-import "modus:text_rendering"
-import "modus:graphics"
-import "modus:interface"
-import "modus:key_path"
-import "modus:kind_icons"
-import box_layout "modus:layout"
-import "modus:contract/value_kinds"
-import "modus:contract/ring"
-import "modus:contract/text_encoding"
-import "modus:system"
-import terminal "modus:terminal"
-import "base:intrinsics"
+#import "modus:contract/code_runs"
+#import "modus:contract/call_outcome"
+#import "internal:terminal/grid_resize"
+#import "internal:terminal/wide_cells"
+#import "modus:contract/enum_word"
+op :: #import "modus:contract/operation"
+#import "modus:contract/reference_screen"
+#import "modus:display"
+#import "modus:text_rendering"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:key_path"
+#import "modus:kind_icons"
+box_layout :: #import "modus:layout"
+#import "modus:contract/value_kinds"
+#import "modus:contract/ring"
+#import "modus:contract/text_encoding"
+#import "modus:system"
+terminal :: #import "modus:terminal"
+#import "base:intrinsics"
 
 // The floor window size holds the initial terminal surface at scale 2;
 // resizing up to the reference screen draws from the growth factor of the

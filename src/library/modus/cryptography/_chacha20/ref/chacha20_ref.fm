@@ -1,9 +1,9 @@
 // Altered source: Odin dev-2026-11a, core/crypto/_chacha20/ref/chacha20_ref.odin; only its package name and its imports changed (src/library/modus/cryptography/origin.manifest, docs/CRYPTOGRAPHY.md).
-module modus_chacha20_ref
+#module modus_chacha20_ref
 
-import "modus:cryptography/_chacha20"
-import endian "modus:cryptography/compatibility_endian"
-import bits "modus:cryptography/compatibility_bits"
+#import "modus:cryptography/_chacha20"
+endian :: #import "modus:cryptography/compatibility_endian"
+bits :: #import "modus:cryptography/compatibility_bits"
 
 // At least with LLVM21 force_inline produces identical perf to
 // manual inlining, yay.

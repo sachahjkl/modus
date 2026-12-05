@@ -4,9 +4,9 @@
 //   - Remembered per-module powerbox grants & trusted-display plan diff summary
 //   - Start-row restart windows, escalation after usable boot, restart groups/ranks
 //   - Service CPU time charged to caller process in Process_Report
-module console_prompt
+#module console_prompt
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // ============================================================================
 // 1. Pre-call & Wide-Grant Per-Act Confirmation Policy

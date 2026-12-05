@@ -1,9 +1,9 @@
-module storage_service
+#module storage_service
 
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import format "modus:contract/store"
-import "modus:contract/value_kinds"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+format :: #import "modus:contract/store"
+#import "modus:contract/value_kinds"
 
 // The log facts of the storage service (src/md/features/log_facts.md, "The
 // facts of the storage service and of the disk"): the lines of the disk,

@@ -1,8 +1,8 @@
-module browser
+#module browser
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
-import "modus:contract/html_css"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
+#import "modus:contract/html_css"
 
 // The origin worker: the state of each document origin, and the parse of
 // its pages, behind one border of messages (src/md/features/

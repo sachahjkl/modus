@@ -39,10 +39,10 @@
 //
 // See [draw record](term:draw-record), [draw table](term:draw-table) and
 // [clip stack](term:clip-stack).
-module draw_record
+#module draw_record
 
-import "base:intrinsics"
-import "modus:contract/enum_word"
+#import "base:intrinsics"
+#import "modus:contract/enum_word"
 
 // The version of the form of the record. A change of a kind, of a field,
 // of a bound that changes what a record draws, or of a rule of the

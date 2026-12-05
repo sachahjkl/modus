@@ -1,4 +1,4 @@
-module graphics
+#module graphics
 
 // The scroll bar (docs/DESIGN.md, "The scroll bar"): the one
 // table of its sizes, of the stops of its gradients and of its colors. The

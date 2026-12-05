@@ -10,10 +10,10 @@
 //
 // Contract package: imports base and contract packages only, calls no kernel
 // operation, and allocates no memory.
-module wide_grants
+#module wide_grants
 
-import "modus:contract/byte_order"
-import "modus:contract/enum_word"
+#import "modus:contract/byte_order"
+#import "modus:contract/enum_word"
 
 // Canonical source and output name of the machine audit space in principal 0's
 // collector.

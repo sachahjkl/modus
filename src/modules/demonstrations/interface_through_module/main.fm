@@ -30,17 +30,17 @@
 //
 // **Its grant**: **Image**: it reads the size of the code of
 // `interface_module` in the boot image.
-module interface_through_module
+#module interface_through_module
 
-import "modus:contract/draw_record"
-import "modus:contract/call_outcome"
-import "modus:contract/errors"
-import "modus:contract/value_kinds"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import module "modus:contract/module"
-import "modus:system"
+#import "modus:contract/draw_record"
+#import "modus:contract/call_outcome"
+#import "modus:contract/errors"
+#import "modus:contract/value_kinds"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+module :: #import "modus:contract/module"
+#import "modus:system"
 
 // The records of the module, as this process declares them: the layout is
 // the description.
@@ -69,7 +69,7 @@ Canvas_Shape :: struct {
 
 Drawn :: system.Table_To_Append(draw_record.Draw_Record)
 
-foreign _ {
+#foreign _ {
 	@(require_results)
 	draw_background :: proc "c" (drawn: ^system.Table_To_Append(draw_record.Draw_Record), area: ^Area, error: ^errors.Error_Record) -> (call_outcome.Call_Outcome, i64) ---
 	@(require_results)

@@ -4,10 +4,10 @@
 // Because the semantic tree is reconstructed directly from the draw records
 // and byte table of a frame, the drawn pixels and the semantic description
 // cannot drift. All structures are fixed-capacity and require no allocator.
-module accessibility
+#module accessibility
 
-import "modus:contract/draw_record"
-import "modus:contract/text_encoding"
+#import "modus:contract/draw_record"
+#import "modus:contract/text_encoding"
 
 // Fixed capacities of one frame's flat semantic tree.
 SEMANTIC_TREE_NODE_CAPACITY :: 256

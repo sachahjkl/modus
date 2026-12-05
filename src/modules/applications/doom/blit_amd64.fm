@@ -1,8 +1,8 @@
 #+build amd64
-module doom
+#module doom
 
-import "base:intrinsics"
-import "modus:graphics"
+#import "base:intrinsics"
+#import "modus:graphics"
 
 // SSE2 vector forms of the Doom indexed-to-BGRA32 palette blit (docs/SIMD.md).
 // Every vector store writes four 32-bit pixels inside the caller's slice, with

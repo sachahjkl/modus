@@ -1,4 +1,4 @@
-module plans_recipes
+#module plans_recipes
 
 // Realisation-based check of the native bootstrap chain
 // (src/md/features/bootstrap.md, "The checks"): reads the realisation and
@@ -8,8 +8,8 @@ module plans_recipes
 // changed byte in one output makes the check fail with the stage name and,
 // when bytes are compared, the exact offset of the first different byte.
 
-import "modus:contract/blake3"
-import "modus:contract/object_cache"
+#import "modus:contract/blake3"
+#import "modus:contract/object_cache"
 
 // How one stage of the bootstrap chain is verified against its realisation.
 Bootstrap_Chain_Check_Kind :: enum u8 {

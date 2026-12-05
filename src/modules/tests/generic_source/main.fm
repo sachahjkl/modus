@@ -14,9 +14,9 @@
 //
 // **Start**: by `generic_wiring` only. **What a reader sees**: no window;
 // one line when it wrote, or "generic_source: WRONG: ...".
-module generic_source
+#module generic_source
 
-import "modus:system"
+#import "modus:system"
 
 // One probe: its side (1: left, 2: right), its number on its side, and its
 // mark.

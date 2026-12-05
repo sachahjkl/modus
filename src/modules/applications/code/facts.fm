@@ -1,4 +1,4 @@
-module code
+#module code
 
 // Structured log facts for the AST code editor (src/md/features/codebase_ast.md).
 // Text fields stay last because the log fact wire line stops at the final

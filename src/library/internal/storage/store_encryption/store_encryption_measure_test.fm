@@ -1,10 +1,10 @@
 #+build !freestanding
-module store_encryption
+#module store_encryption
 
-import _rt "base:runtime"
-import "formula:os"
-import "formula:testing"
-import "modus:contract/store"
+_rt :: #import "base:runtime"
+#import "std:os"
+#import "std:testing"
+#import "modus:contract/store"
 
 // The cost of the encryption of a store on the host, as a measure: it is
 // measured, never a bound of a test (src/md/features/store_encryption.md,
@@ -18,7 +18,7 @@ MEASURE_RUNS :: 21 // The median of 21 runs, as the measure runs of the system.
 
 @(test)
 the_cost_of_the_encryption_of_a_block :: proc(t: ^testing.T) {
-	when !STORE_ENCRYPTION_MEASURE {
+	#if !STORE_ENCRYPTION_MEASURE {
 		return
 	}
 	keys := test_measure_keys()

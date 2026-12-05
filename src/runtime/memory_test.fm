@@ -1,15 +1,15 @@
 // The tests of src/runtime/memory.asm on the host, compiled with Formula and
 // linked against memory_for_host_tests.asm (which includes src/runtime/memory.asm
 // with HOST defined so the object exports the long names only).
-module memory
+#module memory
 
-import "base:intrinsics"
-import "formula:memory"
-import "formula:os"
-import "formula:testing"
+#import "base:intrinsics"
+#import "std:memory"
+#import "std:os"
+#import "std:testing"
 
 @(default_calling_convention = "c")
-foreign _ {
+#foreign _ {
 	copy_bytes_without_overlap :: proc(destination, source: rawptr, count: int) -> rawptr ---
 	copy_bytes_with_overlap :: proc(destination, source: rawptr, count: int) -> rawptr ---
 	fill_bytes_with_value :: proc(destination: rawptr, value: i32, count: int) -> rawptr ---

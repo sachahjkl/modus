@@ -1,13 +1,13 @@
 #+build !freestanding
 #+build !modus
-module ring
+#module ring
 
-import "base:intrinsics"
-import _rt "base:runtime"
-import mem "formula:memory"
-import "formula:os"
-import "formula:testing"
-import "formula:threads"
+#import "base:intrinsics"
+_rt :: #import "base:runtime"
+mem :: #import "std:memory"
+#import "std:os"
+#import "std:testing"
+#import "std:threads"
 
 // The bound of a stall of the cases with two threads or more: the hang
 // bound of the checks of a process (docs/TOOLS.md, "The bounds of the

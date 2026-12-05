@@ -5,14 +5,14 @@
 // makes its file (mark_pictures.fm, mark_formats.fm): this file holds
 // no number of a picture. The link elements of the head of a page are in
 // site_frame.fm.
-module site
+#module site
 
-import "formula:collections"
-import "formula:format"
-import "formula:json"
-import "foundation"
-import "resources"
-import "rt"
+#import "std:collections"
+#import "std:format"
+#import "std:encoding/json"
+#import "foundation"
+#import "resources"
+#import "rt"
 
 // One icon of the manifest: a file of the table of the uses of the mark,
 // for any use or for a phone that cuts the icon to a shape.

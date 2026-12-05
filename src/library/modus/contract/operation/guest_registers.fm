@@ -1,6 +1,6 @@
-module operation
+#module operation
 
-import "modus:contract/enum_word"
+#import "modus:contract/enum_word"
 
 // The guest processors that one guest process can have: `Guest_Run` names
 // one by its index, from 0 to `GUEST_PROCESSOR_CAPACITY - 1`. Each one has

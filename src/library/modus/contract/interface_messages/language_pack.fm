@@ -14,13 +14,13 @@
 //
 // This is a freestanding contract package: it imports base and contract
 // packages only, calls no kernel operation, and allocates no memory.
-module interface_messages
+#module interface_messages
 
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/format_header"
-import "modus:contract/language_tag"
-import "modus:contract/text_encoding"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/format_header"
+#import "modus:contract/language_tag"
+#import "modus:contract/text_encoding"
 
 // The magic and the version of a pack are the row Interface_Language_Pack
 // of format_header.

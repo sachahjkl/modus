@@ -1,11 +1,11 @@
 // Immutable worker-produced Explorer_Snapshot, off-thread filtering,
 // BLAKE3 hex formatting, UTF-8 vs binary inspection, and canonical 16-byte
 // hex dump formatting for store_explorer (src/md/features/store_explorer.md).
-module store_explorer_core
+#module store_explorer_core
 
-import "modus:contract/blake3"
-import "modus:contract/store"
-import "modus:contract/text_encoding"
+#import "modus:contract/blake3"
+#import "modus:contract/store"
+#import "modus:contract/text_encoding"
 
 // Format property: store entry name maximum length is 255 bytes.
 ENTRY_NAME_MAX_BYTES :: 255

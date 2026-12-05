@@ -7,9 +7,9 @@
 //
 // All field arithmetic, scalar reduction, and scalar multiplication run in
 // constant time with zero allocations and explicit erasure of secret copies.
-module machine_mesh
+#module machine_mesh
 
-import "modus:contract/byte_order"
+#import "modus:contract/byte_order"
 
 // Fixed encoded sizes for Ristretto255 group elements and scalars.
 RISTRETTO255_ELEMENT_SIZE :: 32

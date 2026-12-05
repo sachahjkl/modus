@@ -1,16 +1,16 @@
 #+build !freestanding
 #+build !modus
-module interface
+#module interface
 
-import _rt "base:runtime"
-import "formula:testing"
-import "modus:contract/draw_record"
-import "modus:contract/ring"
-import "modus:contract/scale_factor"
-import "modus:display"
-import "modus:graphics"
-import "modus:kind_icons"
-import "modus:text_rendering"
+_rt :: #import "base:runtime"
+#import "std:testing"
+#import "modus:contract/draw_record"
+#import "modus:contract/ring"
+#import "modus:contract/scale_factor"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:kind_icons"
+#import "modus:text_rendering"
 
 @(private = "file")
 Tables :: struct {

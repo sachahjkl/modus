@@ -33,14 +33,14 @@
 // ...", then "shortage: ok, the stacks were drained for takes that cannot
 // fail, a new object failed only when its budget could pay no page, and
 // each frame returned", or "shortage: wrong". Then the machine stops.
-module shortage
+#module shortage
 
-import "modus:contract/call_outcome"
-import "base:intrinsics"
-import "modus:contract/errors"
-import op "modus:contract/operation"
-import "modus:contract/value_kinds"
-import "modus:system"
+#import "modus:contract/call_outcome"
+#import "base:intrinsics"
+#import "modus:contract/errors"
+op :: #import "modus:contract/operation"
+#import "modus:contract/value_kinds"
+#import "modus:system"
 
 THREAD_COUNT :: 4
 OBJECT_PAGES :: 4096 // The first size of the objects; it halves when the budget cannot pay it.

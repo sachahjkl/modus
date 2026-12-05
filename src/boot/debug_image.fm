@@ -1,6 +1,6 @@
-module boot
+#module boot
 
-import "base:intrinsics"
+#import "base:intrinsics"
 
 // The debug image (docs/MODULE_CONTRACT.md, "Debug information"): the debug
 // objects of the modules, one file of the boot volume beside the boot

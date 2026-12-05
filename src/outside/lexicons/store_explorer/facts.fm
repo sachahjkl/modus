@@ -1,6 +1,6 @@
-module store_explorer
+#module store_explorer
 
-import "modus:contract/errors"
+#import "modus:contract/errors"
 
 // Structured log facts of store_explorer (src/md/features/log_facts.md).
 

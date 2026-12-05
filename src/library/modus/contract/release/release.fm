@@ -5,6 +5,6 @@
 // `modustool changelog release <number>`, which `modustool ship` runs,
 // writes the line below; nothing else changes it. `modustool changelog
 // check` fails when it is not the newest release of CHANGELOG.md.
-module release
+#module release
 
 RELEASE_NUMBER :: "0.117.0"

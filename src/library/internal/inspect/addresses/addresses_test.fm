@@ -1,10 +1,10 @@
 #+build !freestanding
-module addresses
+#module addresses
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import op "modus:contract/operation"
-import "formula:testing"
+op :: #import "modus:contract/operation"
+#import "std:testing"
 
 // Two mappings that follow each other have no gap; a gap is one folded part
 // of its fixed width; the parts fill the band, in order.

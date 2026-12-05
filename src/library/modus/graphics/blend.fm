@@ -1,6 +1,6 @@
-module graphics
+#module graphics
 
-import build_target "base:target"
+build_target :: #import "base:target"
 
 // The blends of src/library/modus/graphics: one family, three kinds of
 // cover of a pixel of the canvas.
@@ -53,7 +53,7 @@ blend_premultiplied_alpha :: proc "contextless" (canvas: Canvas, x, y: int, sour
 // blend_premultiplied_alpha_row blends one row in the form of the target.
 @(private)
 blend_premultiplied_alpha_row :: #force_inline proc "contextless" (to: [^]Color, from: [^]u32, count: int) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		blend_premultiplied_alpha_row_sse2(to, from, count)
 	} else {
 		blend_premultiplied_alpha_row_scalar(to, from, count)
@@ -139,7 +139,7 @@ blend_coverage_row_in_form_of_target :: #force_inline proc "contextless" (line: 
 	if alpha == 0 {
 		return
 	}
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		blend_coverage_row_sse2(line, words, first, last, color, ORDER, square_root, alpha)
 	} else {
 		blend_coverage_row_in_order(line, words, first, last, color, ORDER, square_root, alpha)
@@ -179,9 +179,9 @@ blend_coverage_row_in_order :: #force_inline proc "contextless" (line: [^]Color,
 			continue
 		}
 		red, green, blue: u32
-		when ORDER == .Red_Green_Blue {
+		#if ORDER == .Red_Green_Blue {
 			red, green, blue = word >> 16 & 0xFF, word >> 8 & 0xFF, word & 0xFF
-		} else when ORDER == .Blue_Green_Red {
+		} else #if ORDER == .Blue_Green_Red {
 			red, green, blue = word & 0xFF, word >> 8 & 0xFF, word >> 16 & 0xFF
 		} else {
 			red = word >> 24
@@ -259,7 +259,7 @@ blend_copy :: proc "contextless" (canvas: Canvas, x, y: int, source: Canvas, squ
 // blend_straight_alpha_row blends one row in the form of the target.
 @(private)
 blend_straight_alpha_row :: #force_inline proc "contextless" (to: [^]Color, from: [^]u32, count: int, square_root: ^[4096]u8) {
-	when build_target.ARCH == .amd64 {
+	#if build_target.ARCH == .amd64 {
 		blend_straight_alpha_row_sse2(to, from, count, square_root)
 	} else {
 		blend_straight_alpha_row_scalar(to, from, count, square_root)
@@ -433,9 +433,9 @@ blend_glyph_rows_in_order :: #force_inline proc "contextless" (canvas_row: [^]Co
 				continue
 			}
 			red, green, blue: u32
-			when ORDER == .Red_Green_Blue {
+			#if ORDER == .Red_Green_Blue {
 				red, green, blue = word >> 16 & 0xFF, word >> 8 & 0xFF, word & 0xFF
-			} else when ORDER == .Blue_Green_Red {
+			} else #if ORDER == .Blue_Green_Red {
 				red, green, blue = word & 0xFF, word >> 8 & 0xFF, word >> 16 & 0xFF
 			} else {
 				red = word >> 24

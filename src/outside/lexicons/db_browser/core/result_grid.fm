@@ -1,7 +1,7 @@
 // Immutable worker-produced Result_Snapshot, off-thread deterministic sorting,
 // and O(1) viewport cell display lookup for db_browser
 // (src/md/features/db_browser.md).
-module db_browser_core
+#module db_browser_core
 
 // Inline capacities sized for interactive browsing inside db_browser's budget.
 // Exceeding SNAPSHOT_MAX_CELLS or SNAPSHOT_MAX_ROWS drops no partial row and

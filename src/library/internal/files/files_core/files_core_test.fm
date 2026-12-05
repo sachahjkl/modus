@@ -1,14 +1,14 @@
 #+build !freestanding
-module files_core
+#module files_core
 
-import _rt "base:runtime"
-import "formula:strings"
-import "formula:testing"
-import "modus:ast_codebase"
-import "modus:contract/blake3"
-import "modus:contract/root_ring"
-import box_layout "modus:layout"
-import "modus:text_model"
+_rt :: #import "base:runtime"
+#import "std:strings"
+#import "std:testing"
+#import "modus:ast_codebase"
+#import "modus:contract/blake3"
+#import "modus:contract/root_ring"
+box_layout :: #import "modus:layout"
+#import "modus:text_model"
 
 @(private = "file")
 alloc_zeroed :: proc($T: typeid) -> ^T {

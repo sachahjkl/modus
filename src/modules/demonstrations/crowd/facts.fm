@@ -1,4 +1,4 @@
-module crowd
+#module crowd
 
 // The log facts of the demonstration crowd (src/md/features/log_facts.md,
 // "The facts of the demonstrations"): each run of the queue and the end, as

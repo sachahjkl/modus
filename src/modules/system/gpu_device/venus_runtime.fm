@@ -6,12 +6,12 @@
 // Venus Ring and Reply_Stream in place, emits vkCreateRingMESA and
 // vkNotifyRingMESA control streams for SUBMIT_3D, and drives validated client
 // stream submission and reply exchange without heap allocation.
-module gpu_device_service
+#module gpu_device_service
 
-import op "modus:contract/operation"
-import "modus:contract/venus_vulkan"
-import "modus:contract/virtio_gpu"
-import "modus:system"
+op :: #import "modus:contract/operation"
+#import "modus:contract/venus_vulkan"
+#import "modus:contract/virtio_gpu"
+#import "modus:system"
 
 // Format property: VIRTIO_GPU_SHM_ID_HOST_VISIBLE in virtio_gpu.h.
 VIRTIO_GPU_SHM_ID_HOST_VISIBLE :: u8(1)

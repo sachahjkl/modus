@@ -1,8 +1,8 @@
 // Pure-Formula unit test suite for `slot_set`, runnable via:
 //   formula run src/modulus/slot_set run_slot_set_tests
-module slot_set
+#module slot_set
 
-import "formula:testing"
+#import "std:testing"
 
 // The refusals first: a slot at the capacity and past it, and the largest
 // slot, change nothing and are never in the set.

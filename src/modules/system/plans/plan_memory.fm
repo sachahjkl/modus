@@ -2,10 +2,10 @@
 // has any count of entries, so each plan, each difference and each list
 // of the trusted display has a block of its size, which the budget of the
 // service pays.
-module plans_service
+#module plans_service
 
-import "internal:plans/plans_core"
-import "modus:system"
+#import "internal:plans/plans_core"
+#import "modus:system"
 
 // The blocks have the sizes of the powers of two from one page: a block
 // that comes back goes on the list of its size, and the next take of that

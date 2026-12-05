@@ -7,7 +7,7 @@
 // to each process still reflects the kernel scheduler's weights alone.
 //
 // This package allocates no memory and calls no kernel operation.
-module share_order
+#module share_order
 
 PROCESSOR_CAPACITY :: 64
 PROCESS_CAPACITY :: 4

@@ -1,4 +1,4 @@
-module store_importer
+#module store_importer
 
 // The log facts of the importer of a library of the store
 // (src/md/features/log_facts.md): each line, as a record of fields. Each

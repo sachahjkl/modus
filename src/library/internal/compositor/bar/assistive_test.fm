@@ -1,9 +1,9 @@
 #+build !freestanding
-module bar
+#module bar
 
-import _ft "formula:testing"
+_ft :: #import "std:testing"
 
-import "formula:testing"
+#import "std:testing"
 
 // attach refuses each kind word that names no member, None, an empty, long,
 // damaged or control nickname, and a full registry; each refusal changes

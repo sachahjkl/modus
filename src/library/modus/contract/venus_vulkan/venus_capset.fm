@@ -1,6 +1,6 @@
-module venus_vulkan
+#module venus_vulkan
 
-import "modus:contract/byte_order"
+#import "modus:contract/byte_order"
 
 // The Venus capset (struct virgl_renderer_capset_venus of venus_hw.h): what
 // the renderer of the host supports. An older host sends a shorter capset;

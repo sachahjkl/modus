@@ -1,4 +1,4 @@
-module storage_mount
+#module storage_mount
 
 // Offline count-tree repair at mount time.
 //
@@ -12,11 +12,11 @@ module storage_mount
 // writes the updated Root (generation + 1, counts_complete = 1), flushes,
 // reads back, and calls block_counts.commit_install.
 
-import "base:intrinsics"
-import format "modus:contract/store"
-import "internal:storage/block_counts"
-import block_tree "internal:storage/storage_object"
-import tree "internal:storage/storage_tree"
+#import "base:intrinsics"
+format :: #import "modus:contract/store"
+#import "internal:storage/block_counts"
+block_tree :: #import "internal:storage/storage_object"
+tree :: #import "internal:storage/storage_tree"
 
 // Default ceiling for sparse leaves allocated in one offline repair workspace.
 // 4096 leaves cover up to 2,097,152 live blocks (8 GiB of live data) in a

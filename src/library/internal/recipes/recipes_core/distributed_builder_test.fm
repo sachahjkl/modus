@@ -1,19 +1,19 @@
 #+build !freestanding
-module recipes_core
+#module recipes_core
 
-import _rt "base:runtime"
-import "formula:crypto"
-import "formula:testing"
-import "modus:contract/blake3"
-import "modus:contract/byte_order"
-import "modus:contract/call_outcome"
-import "modus:contract/machine_mesh"
-import "modus:contract/machine_sync"
-import "modus:contract/machine_wire"
-import "modus:contract/object_cache"
-import pr "modus:contract/plans_recipes"
-import "modus:contract/role_contract"
-import "modus:contract/tree_hash"
+_rt :: #import "base:runtime"
+#import "std:crypto"
+#import "std:testing"
+#import "modus:contract/blake3"
+#import "modus:contract/byte_order"
+#import "modus:contract/call_outcome"
+#import "modus:contract/machine_mesh"
+#import "modus:contract/machine_sync"
+#import "modus:contract/machine_wire"
+#import "modus:contract/object_cache"
+pr :: #import "modus:contract/plans_recipes"
+#import "modus:contract/role_contract"
+#import "modus:contract/tree_hash"
 
 // A simulation of four machines of one principal: laptop A, which runs the
 // scheduler; builders B and C; cache D. Each machine is a machine_wire.Peer;

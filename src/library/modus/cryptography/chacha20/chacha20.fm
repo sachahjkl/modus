@@ -6,11 +6,11 @@ See:
 - [[ https://datatracker.ietf.org/doc/html/rfc8439 ]]
 - [[ https://datatracker.ietf.org/doc/draft-irtf-cfrg-xchacha/03/ ]]
 */
-module modus_chacha20
+#module modus_chacha20
 
-import bytes "modus:cryptography/compatibility_bytes"
-import crypto "modus:cryptography/compatibility_crypto"
-import "modus:cryptography/_chacha20"
+bytes :: #import "modus:cryptography/compatibility_bytes"
+crypto :: #import "modus:cryptography/compatibility_crypto"
+#import "modus:cryptography/_chacha20"
 
 // KEY_SIZE is the (X)ChaCha20 key size in bytes.
 KEY_SIZE :: _chacha20.KEY_SIZE

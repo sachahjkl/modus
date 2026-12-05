@@ -27,14 +27,14 @@
 // to 1000: 500500", then "threads: ok, 4 threads draw in one surface" when
 // each square has a frame, and "threads: thread N stopped at frame F" or
 // "started" after a key.
-module threads
+#module threads
 
-import "modus:contract/call_outcome"
-import "modus:display"
-import "modus:graphics"
-import "modus:interface"
-import "modus:system"
-import "base:intrinsics"
+#import "modus:contract/call_outcome"
+#import "modus:display"
+#import "modus:graphics"
+#import "modus:interface"
+#import "modus:system"
+#import "base:intrinsics"
 
 // The tool counts the module, the six threads and the window at the largest
 // scale (measured peak at ready 939 pages for a floor of 2048 pages); glyph
