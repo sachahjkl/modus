@@ -7,7 +7,12 @@
 // types, glossary, gallery, search, browser machine), and zero broken links.
 #module modustool_fm_test
 
+#collection modus "../../../src/library/modus"
+#collection lex   "../../../src/library/lex"
+
 #import "../commands"
+site_pkg :: #import "../site"
+site_rt :: #import "../site/rt"
 #import "std:memory"
 #import "std:os"
 #import "std:strings"
@@ -129,6 +134,94 @@ test_real_site_output_fidelity :: proc(t: ^testing.T, arena: ^memory.Arena) {
 	testing.expect_value(t, len(broken), 0)
 }
 
+test_site_flake_lock_parsing :: proc(t: ^testing.T, arena: ^memory.Arena) {
+	prev := site_rt.arena_set(arena)
+	defer _ = site_rt.arena_set(prev)
+
+	sample_flake :: `
+    buildTools = [
+      formula
+      lex
+      pkgs.nasm
+    ];
+    OVMF_CODE = "${pkgs.OVMF.fd}/FV/OVMF_CODE.fd";
+    FONT_SOURCE = "${pkgs.spleen}/share/fonts/misc";
+    "dejavu_sans_mono=${pkgs.dejavu_fonts}/share/fonts/truetype/DejaVuSansMono.ttf"
+`
+	flake, flake_problem := site_pkg.site_flake_parse(sample_flake)
+	testing.expect_value(t, flake_problem, "")
+	testing.expect_value(t, len(flake.build_tools), 3)
+	testing.expect_value(t, flake.build_tools[0], "formula")
+	testing.expect_value(t, flake.build_tools[1], "lex")
+	testing.expect_value(t, flake.firmware_package, "OVMF")
+	testing.expect_value(t, flake.spleen_package, "spleen")
+
+	sample_lock :: `{
+  "nodes": {
+    "formula": {
+      "inputs": {
+        "nixpkgs": ["nixpkgs"]
+      },
+      "locked": {
+        "narHash": "sha256-rQR8p+s/BfSG+1jjDLDivohJtKi3zY7b83NRO85qv64=",
+        "owner": "sachahjkl",
+        "repo": "formula",
+        "rev": "34ec980be9c444f7c227517ca5ba9a45b48bdff2",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sachahjkl",
+        "ref": "v0.6.3",
+        "repo": "formula",
+        "type": "github"
+      }
+    },
+    "lex": {
+      "locked": {
+        "narHash": "sha256-0V/xpSlLb1V/d8a+0YsLx38m8W3HBf4eUruFqkxK0o8=",
+        "owner": "sachahjkl",
+        "repo": "lex",
+        "rev": "fd108f7008a4f172965e656bdfd975b6904387e4",
+        "type": "github"
+      },
+      "original": {
+        "owner": "sachahjkl",
+        "repo": "lex",
+        "rev": "fd108f7008a4f172965e656bdfd975b6904387e4",
+        "type": "github"
+      }
+    },
+    "nixpkgs": {
+      "locked": {
+        "rev": "c56a87d8e41ce69bd2af57eb35dcc117a9dfca33"
+      }
+    }
+  }
+}`
+	formula_in, fprob := site_pkg.site_flake_lock_input(sample_lock, "formula")
+	testing.expect_value(t, fprob, "")
+	testing.expect_value(t, formula_in.owner, "sachahjkl")
+	testing.expect_value(t, formula_in.repo, "formula")
+	testing.expect_value(t, formula_in.ref, "v0.6.3")
+	testing.expect_value(t, formula_in.rev, "34ec980be9c444f7c227517ca5ba9a45b48bdff2")
+	testing.expect_value(t, formula_in.nar_hash, "sha256-rQR8p+s/BfSG+1jjDLDivohJtKi3zY7b83NRO85qv64=")
+	testing.expect_value(t, site_pkg.site_flake_lock_input_version(formula_in), "v0.6.3 (34ec980be9c4), sha256-rQR8p+s/BfSG+1jjDLDivohJtKi3zY7b83NRO85qv64=")
+
+	lex_in, lprob := site_pkg.site_flake_lock_input(sample_lock, "lex")
+	testing.expect_value(t, lprob, "")
+	testing.expect_value(t, lex_in.owner, "sachahjkl")
+	testing.expect_value(t, lex_in.repo, "lex")
+	testing.expect_value(t, lex_in.ref, "")
+	testing.expect_value(t, site_pkg.site_flake_lock_input_version(lex_in), "fd108f7008a4, sha256-0V/xpSlLb1V/d8a+0YsLx38m8W3HBf4eUruFqkxK0o8=")
+
+	nix_in, nprob := site_pkg.site_flake_lock_input(sample_lock, "nixpkgs")
+	testing.expect_value(t, nprob, "")
+	testing.expect_value(t, nix_in.rev, "c56a87d8e41ce69bd2af57eb35dcc117a9dfca33")
+
+	_, missing_prob := site_pkg.site_flake_lock_input(sample_lock, "absent")
+	testing.expect(t, len(missing_prob) > 0)
+}
+
 run_site_one :: proc(t: ^testing.T, arena: ^memory.Arena, fn: proc(t: ^testing.T, arena: ^memory.Arena)) {
 	mark := memory.arena_mark(arena)
 	fn(t, arena)
@@ -144,6 +237,7 @@ run_site_tests :: proc() -> int {
 	t: testing.T
 	run_site_one(&t, &arena, test_site_cli_parsing)
 	run_site_one(&t, &arena, test_site_link_verifier)
+	run_site_one(&t, &arena, test_site_flake_lock_parsing)
 	run_site_one(&t, &arena, test_real_site_output_fidelity)
 	return t.failed
 }

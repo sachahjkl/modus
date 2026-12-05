@@ -65,8 +65,6 @@ Site_Flake_Fetcher :: struct {
 
 // What the site reads in flake.nix. The forms it relies on, each a whole
 // line after its indentation:
-//   odinRelease = "<release>";
-//   owner = "<owner>"; repo = "<repository>"; hash = "<hash>"; (the first ones after odinRelease)
 //   buildTools = [<item> <item> ...];
 //   config.allowUnfreePredicate = package: inputs.nixpkgs.lib.getName package == "<name>";
 //   <fetcher> = name: hash: (and its url line)
@@ -75,16 +73,21 @@ Site_Flake_Fetcher :: struct {
 //   OVMF_CODE = "${pkgs.<package>.fd}/<path>";
 //   FONT_SOURCE = "${pkgs.<package>}/<path>";
 Site_Flake :: struct {
-	odin_release:     string,
-	odin_owner:       string,
-	odin_repository:  string,
-	odin_hash:        string,
 	build_tools:      []string,
 	unfree_allowed:   string,
 	fetchers:         collections.Hash_Map(string, Site_Flake_Fetcher),
 	font_sources:     collections.Hash_Map(string, Site_Flake_Source),
 	firmware_package: string,
 	spleen_package:   string,
+}
+
+// One pinned flake input node read from flake.lock.
+Site_Flake_Lock_Input :: struct {
+	owner:    string,
+	repo:     string,
+	rev:      string,
+	ref:      string,
+	nar_hash: string,
 }
 
 @(private = "file")
@@ -111,7 +114,6 @@ site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string
 	flake.fetchers = rt.map_str_make(Site_Flake_Fetcher)
 	flake.font_sources = rt.map_str_make(Site_Flake_Source)
 	lines := foundation.lines_of_text(content)
-	odin_line := -1
 	in_build_tools := false
 	build_tools := rt.arr_make(string)
 	current_fetcher := ""
@@ -136,15 +138,6 @@ site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string
 			continue
 		}
 		switch {
-		case rt.str_has_prefix(line, "odinRelease = ") || rt.str_has_prefix(line, "formulaRelease = "):
-			flake.odin_release, _, _ = foundation.quoted_text_after(line)
-			odin_line = index
-		case odin_line >= 0 && flake.odin_owner == "" && rt.str_has_prefix(line, "owner = "):
-			flake.odin_owner, _, _ = foundation.quoted_text_after(line)
-		case odin_line >= 0 && flake.odin_repository == "" && rt.str_has_prefix(line, "repo = "):
-			flake.odin_repository, _, _ = foundation.quoted_text_after(line)
-		case odin_line >= 0 && flake.odin_hash == "" && rt.str_has_prefix(line, "hash = \""):
-			flake.odin_hash, _, _ = foundation.quoted_text_after(line)
 		case rt.str_has_prefix(line, "buildTools = [") && rt.str_has_suffix(line, "];"):
 			inner := line[len("buildTools = ["):len(line) - len("];")]
 			for item in rt.str_split(inner, " ") {
@@ -222,8 +215,6 @@ site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string
 	}
 	flake.build_tools = rt.arr_slice(&build_tools)
 	switch {
-	case flake.odin_release == "" || flake.odin_owner == "" || flake.odin_repository == "" || flake.odin_hash == "":
-		return Site_Flake{}, SITE_FLAKE_FILE + ": the lines formulaRelease/odinRelease = \"<release>\", then owner = \"...\", repo = \"...\" and hash = \"...\" are expected"
 	case len(flake.build_tools) == 0:
 		return Site_Flake{}, SITE_FLAKE_FILE + ": the line buildTools = [<item> ...]; is expected"
 	case flake.firmware_package == "":
@@ -234,24 +225,84 @@ site_flake_parse :: proc(content: string) -> (flake: Site_Flake, problem: string
 	return flake, ""
 }
 
-// site_flake_lock_revision reads the commit of nixpkgs in flake.lock: the
-// first line "rev": "<commit>" after the line "nixpkgs": {.
-site_flake_lock_revision :: proc(content: string) -> (revision: string, problem: string) {
-	in_nixpkgs := false
-	for line in foundation.lines_of_text(content) {
-		trimmed := rt.str_trim_space(line)
-		if trimmed == "\"nixpkgs\": {" {
-			in_nixpkgs = true
+// site_flake_lock_input reads one locked input node ("<name>": { ... }) from
+// flake.lock: owner, repo, rev and narHash from "locked", and ref from "original".
+site_flake_lock_input :: proc(content: string, node_name: string) -> (input: Site_Flake_Lock_Input, problem: string) {
+	Section :: enum {
+		None,
+		Locked,
+		Original,
+	}
+	header := foundation.join("\"", node_name, "\": {")
+	in_node := false
+	depth := 0
+	section := Section.None
+	for raw_line in foundation.lines_of_text(content) {
+		line := rt.str_trim_space(raw_line)
+		if !in_node {
+			if line == header {
+				in_node = true
+				depth = 1
+			}
 			continue
 		}
-		if in_nixpkgs && rt.str_has_prefix(trimmed, "\"rev\": \"") {
-			text, _, found := foundation.quoted_text_after(trimmed, len("\"rev\":"))
-			if found && text != "" {
-				return text, ""
+		if depth == 1 {
+			if line == "\"locked\": {" {
+				section = .Locked
+			} else if line == "\"original\": {" {
+				section = .Original
+			}
+		} else if depth == 2 {
+			switch section {
+			case .Locked:
+				switch {
+				case rt.str_has_prefix(line, "\"owner\": \""):
+					input.owner, _, _ = foundation.quoted_text_after(line, len("\"owner\":"))
+				case rt.str_has_prefix(line, "\"repo\": \""):
+					input.repo, _, _ = foundation.quoted_text_after(line, len("\"repo\":"))
+				case rt.str_has_prefix(line, "\"rev\": \""):
+					input.rev, _, _ = foundation.quoted_text_after(line, len("\"rev\":"))
+				case rt.str_has_prefix(line, "\"narHash\": \""):
+					input.nar_hash, _, _ = foundation.quoted_text_after(line, len("\"narHash\":"))
+				}
+			case .Original:
+				if rt.str_has_prefix(line, "\"ref\": \"") {
+					input.ref, _, _ = foundation.quoted_text_after(line, len("\"ref\":"))
+				}
+			case .None:
+			}
+		}
+		if rt.str_has_suffix(line, "{") {
+			depth += 1
+		}
+		if rt.str_has_prefix(line, "}") {
+			depth -= 1
+			if depth == 1 {
+				section = .None
+			} else if depth <= 0 {
+				break
 			}
 		}
 	}
-	return "", SITE_FLAKE_LOCK_FILE + ": no line \"rev\": \"<commit>\" after the line \"nixpkgs\": {"
+	if !in_node || input.rev == "" {
+		return Site_Flake_Lock_Input{}, foundation.join(SITE_FLAKE_LOCK_FILE, ": no line \"rev\": \"<commit>\" in node ", header)
+	}
+	return input, ""
+}
+
+// site_flake_lock_input_version formats a locked flake input's version text.
+site_flake_lock_input_version :: proc(input: Site_Flake_Lock_Input) -> string {
+	short_rev := input.rev[:min(12, len(input.rev))]
+	if input.ref != "" && input.nar_hash != "" {
+		return foundation.join(input.ref, " (", short_rev, "), ", input.nar_hash)
+	}
+	if input.ref != "" {
+		return foundation.join(input.ref, " (", short_rev, ")")
+	}
+	if input.nar_hash != "" {
+		return foundation.join(short_rev, ", ", input.nar_hash)
+	}
+	return short_rev
 }
 
 site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: string) -> (licenses: Site_Licenses, ok: bool) {
@@ -280,11 +331,20 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 		return Site_Licenses{}, fail(flake_problem)
 	}
 	lock_text := foundation.read_text_file(SITE_FLAKE_LOCK_FILE) or_return
-	nixpkgs_revision, lock_problem := site_flake_lock_revision(lock_text)
+	nixpkgs_input, lock_problem := site_flake_lock_input(lock_text, "nixpkgs")
 	if lock_problem != "" {
 		return Site_Licenses{}, fail(lock_problem)
 	}
-	nixpkgs_version := foundation.join("nixpkgs ", nixpkgs_revision[:min(12, len(nixpkgs_revision))])
+	nixpkgs_version := foundation.join("nixpkgs ", nixpkgs_input.rev[:min(12, len(nixpkgs_input.rev))])
+	formula_input, formula_problem := site_flake_lock_input(lock_text, "formula")
+	if formula_problem != "" || formula_input.owner == "" || formula_input.repo == "" || formula_input.nar_hash == "" {
+		if formula_problem == "" {
+			formula_problem = SITE_FLAKE_LOCK_FILE + ": node \"formula\" must record owner, repo, rev and narHash"
+		}
+		return Site_Licenses{}, fail(formula_problem)
+	}
+	lex_input, lex_problem := site_flake_lock_input(lock_text, "lex")
+	has_lex_input := lex_problem == "" && lex_input.owner != "" && lex_input.repo != ""
 
 	// The system itself.
 	license_text := foundation.read_text_file(resources.REPOSITORY_LICENSE_FILE) or_return
@@ -475,10 +535,14 @@ site_licenses_read :: proc(boot_image: []Site_Image_Entry, release_number: strin
 			license       = SITE_NOT_RECORDED,
 			in_boot_image = "no",
 		}
-		if tool == "odin" {
-			row.what = "Odin compiler"
-			row.version = foundation.join(flake.odin_release, ", ", flake.odin_hash)
-			row.author_address = foundation.join("https://github.com/", flake.odin_owner, "/", flake.odin_repository)
+		if tool == "formula" {
+			row.what = "Formula compiler"
+			row.version = site_flake_lock_input_version(formula_input)
+			row.author_address = foundation.join("https://github.com/", formula_input.owner, "/", formula_input.repo)
+		} else if tool == "lex" && has_lex_input {
+			row.what = "Lex evaluator"
+			row.version = site_flake_lock_input_version(lex_input)
+			row.author_address = foundation.join("https://github.com/", lex_input.owner, "/", lex_input.repo)
 		} else if rt.str_has_prefix(tool, "pkgs.") {
 			row.what = foundation.join("package ", tool[len("pkgs."):])
 			row.version = nixpkgs_version
